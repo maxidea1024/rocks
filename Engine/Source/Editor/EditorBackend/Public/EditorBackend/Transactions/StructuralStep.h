@@ -1,29 +1,36 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
 
+class TransactionHistory;
+
 // Transaction의 구조 단계 하나다(생성·삭제·Attach —
-// Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.6절·17.11절 ST4c3b). 기록부는 World를
-// 모른다: 구조 진입점(ST4c3c StructuralEdits)이 World 기록(`StructuralRecord`)을 이 인터페이스로
-// 구현해 TransactionHistory::RecordStructural로 넘기고, 기록부는 값 단계와 같은 순서 규칙으로
+// Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.6절·17.11절 ST4c3b·c2 리뷰). 기록부는
+// World를 모른다: 구조 진입점(ST4c3c StructuralEdits)이 World 기록을 이 인터페이스로 구현해
+// TransactionHistory::RecordStructural로 넘기고, 기록부는 값 단계와 같은 순서 규칙으로
 // 적용한다(undo는 뒤에서부터, redo는 앞에서부터).
 //
-// 교환 상태는 기록부가 단계 칸에 둔다: 더할 때 "다시 할 쪽이 아님"(값 대상의 redoSide 거짓과
-// 같다)이고, Apply가 성공할 때만 뒤집는다. 앞 방향에서 적용되지 않은 단계는 건너뛴다.
+// 교환 상태는 단계가 항목마다 쥔다: 기록부는 방향마다 늘 Apply를 부르고, 단계는 아직 목표 쪽이
+// 아닌 항목만 옮긴다(같은 방향을 다시 불러도 같은 결과). 그래서 부분 실패 뒤 같은 방향을 다시
+// 적용하면 남은 항목만 하고, 반대 방향은 옮긴 항목만 되돌린다.
+//
+// 적용 한 번의 순서(기록부): 모든 구조 단계 CheckApply → Prepare → (첫 쓰기) 단계마다 Apply →
+// AppendChanged → 바꾼 것이 있으면 기록부 전체의 덮인 고정 놓기 → Finish.
 //
 // 수명: Transaction이 소유하고 Transaction을 버릴 때(예산·redo 목록 해제·Reset) 부순다. 소멸자가
-// "없음" 쪽의 hold를 놓는다(17.8절). TransactionHistory가 Registry보다 먼저 부서지므로 hold도
+// "없음" 쪽의 hold·고정을 놓는다(17.8절). TransactionHistory가 Registry보다 먼저 부서지므로 hold도
 // Registry보다 먼저 놓인다. 소유 스레드(게임 스레드) 전용이다.
 //
 // 사용 예(구조 진입점):
-//   if (auto entered = history.CheckStructuralEntry(); !entered) { return entered; }
+//   if (auto reserved = history.ReserveStructural(); !reserved) { return reserved; }
 //   ... World를 바꾸고 기록을 만든다 ...
 //   UniquePtr<StructuralStep> step = ...;
-//   if (auto recorded = history.RecordStructural(step); !recorded) { ... 되돌린다 ... }
+//   (void)history.RecordStructural(step);   // 확보한 뒤라 실패하지 않는다
 class StructuralStep {
 public:
     virtual ~StructuralStep() = default;
@@ -32,25 +39,55 @@ public:
     // 않고 아무것도 바꾸지 않는다.
     virtual Result<void> CheckApply() const noexcept = 0;
 
-    // 쪽을 뒤집는다. toRedoSide는 적용 뒤의 교환 상태다(undo면 참 — 값 대상과 같다). 실패하면
-    // 쪽은 그대로여야 한다(기록부가 교환 상태를 뒤집지 않는다).
+    // 첫 쓰기 전 준비다(할당해도 된다 — World 기록은 "있음" 항목의 부분 트리를 다시 구해
+    // Objects()를 맞춘다). 실패는 쓰기 전 실패다. 기본은 할 일이 없다.
+    virtual Result<void> Prepare() noexcept {
+        return Result<void>::Success();
+    }
+
+    // 항목마다 목표 쪽으로 옮긴다. toRedoSide는 적용 뒤의 교환 상태다(undo면 참 — 값 대상과
+    // 같다). 이미 그 쪽인 항목은 아무것도 하지 않는다. 일부만 옮기고 실패할 수 있다(옮긴 것은
+    // AppendChanged가 알린다).
     virtual Result<void> Apply(bool toRedoSide) noexcept = 0;
 
-    // handle이 이 단계의 hold·부분 트리에 든 객체인지다(참조 기록 고정에서 뺀다 — 17.11절 A2).
+    // 마지막 Apply가 있음으로 바꾼 객체를 revived에, 없음으로 바꾼 객체를 removed에 붙이고 바꾼
+    // 수(목록에 싣지 않는 변경 — 부착 — 포함)를 낸다(붙이기 실패와 관계없이). 기록부가 자리를
+    // 확보해 둔다(Prepare 뒤 Objects() 합). 0보다 크면 기록부가 덮인 고정을 놓고 Finish를 부르며,
+    // 실패한 Apply도 쓴 것으로 센다. 기본은 0이다.
+    virtual usize AppendChanged(Array<ObjectHandle>& revived,
+                                Array<ObjectHandle>& removed) const noexcept {
+        (void)revived;
+        (void)removed;
+        return 0;
+    }
+
+    // 적용으로 객체를 바꾼 뒤, 기록부가 덮인 고정을 놓은 다음 부른다(World 기록은 여기서 회수한다).
+    // RecordStructural도 더한 뒤 부른다. 기본은 할 일이 없다.
+    virtual void Finish() noexcept {
+    }
+
+    // handle이 이 단계의 hold·부분 트리에 든 객체인지다(기록부 전체의 참조 기록 고정에서 뺀다 —
+    // 17.11절 A2·c2 리뷰).
     virtual bool Covers(ObjectHandle handle) const noexcept = 0;
+
+    // 이 단계가 쥔 고정(스냅샷 import 등) 중 covering이 덮는 것을 놓는다. 기본은 고정이 없다.
+    virtual void ReleaseCoveredPins(const StructuralStep& covering) noexcept {
+        (void)covering;
+    }
+
+    // 고정을 history의 지금 덮개(TransactionHistory::IsCovered)로 다시 잡는다(덮던 단계를 버린 뒤 —
+    // 17.11절 c2 재검토). 기본은 고정이 없다.
+    virtual void RefreshPins(const TransactionHistory& history) noexcept {
+        (void)history;
+    }
 
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).
     virtual usize BoxCount() const noexcept = 0;
 
-    // 이 단계가 만들거나 없애는 객체 handle이다(적용 통지의 되살린·없앤 목록 — 17.11절 c2). 기본은
+    // 이 단계가 만들거나 없애는 객체 handle이다(통지 목록 확보의 크기 — 17.11절 c2). 기본은
     // 없음이다.
     virtual Span<const ObjectHandle> Objects() const noexcept {
         return {};
-    }
-
-    // 지금 Objects()가 있는 쪽인지다(적용이 성공한 뒤 기록부가 통지 목록을 고른다).
-    virtual bool ObjectsPresent() const noexcept {
-        return true;
     }
 
     // 지금 쥔 스냅샷 byte다(스냅샷 예산 — TransactionLimits::maxSnapshotBytes).

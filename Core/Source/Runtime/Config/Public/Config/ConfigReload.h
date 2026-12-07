@@ -15,8 +15,8 @@
 // - 있으면 ConfigContext::ReplaceLayerText(사용자 층은 AddUserFileText(replace))로 그 (층, 태그)
 //   입력을 바꾼다. 내용이 거부되면 옛 입력을 그대로 두고 진단을 Error 로그로 남긴다.
 // - 없으면(지워졌으면) Unset(층, 태그)로 그 파일의 값을 뺀다.
-// 층과 태그는 LoadConfigFiles와 같다: `<Branch>.json` → Engine·Project·User,
-// `<플랫폼>/<Branch>.json` → EnginePlatform·ProjectPlatform(플랫폼은 문맥의 플랫폼과 부모 사슬).
+// 층과 태그는 LoadConfigFiles와 같다: `<Branch>.json5` → Engine·Project(User는 `<Branch>.json`),
+// `<플랫폼>/<Branch>.json5` → EnginePlatform·ProjectPlatform(플랫폼은 문맥의 플랫폼과 부모 사슬).
 // 그 밖의 경로(임시 파일·모르는 branch·모르는 폴더)는 무시한다. 감시 이벤트를 잃었으면(Overflow)
 // 그 루트의 모든 branch 파일을 다시 읽는다.
 //
@@ -59,7 +59,7 @@ public:
     // hook을 빼고 감시기를 닫는다. 여러 번 불러도 된다. sync hook 안에서는 부르지 않는다.
     void Stop() noexcept;
 
-    // root 폴더의 relative(Config 폴더 기준, '/' 구분 — `Render.json`·`Android/Render.json`)가
+    // root 폴더의 relative(Config 폴더 기준, '/' 구분 — `Render.json5`·`Android/Render.json5`)가
     // 바뀌었다고 표시한다(감시기 visitor와 시험이 부른다). 빈 relative는 그 루트 전체다(Overflow).
     // 같은 표시는 한 번만 남는다. 값은 다음 Sync에서 바뀐다. 오류: root 범위 InvalidArgument, 할당
     // 실패.

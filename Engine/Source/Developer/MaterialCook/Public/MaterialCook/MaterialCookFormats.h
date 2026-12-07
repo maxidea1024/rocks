@@ -15,7 +15,7 @@
 //   }
 namespace rocks {
 
-// <엔진 폴더>/Config/ShaderFormats/<id>.json 전부를 id 순으로 읽어 형식 사실을 out에 쓴다(out을
+// <엔진 폴더>/Config/ShaderFormats/<id>.json5 전부를 id 순으로 읽어 형식 사실을 out에 쓴다(out을
 // 비우고 채운다). 오류: 엔진 폴더·형식 폴더를 찾지 못함 NotFound, 정의를 읽지 못함 InvalidArgument
 // (영어 Log에 파일·이유), 할당 실패.
 ROCKS_MATERIALCOOK_API Result<void>

@@ -239,6 +239,8 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     const SlotHandle slot = *actorIndex_.Find(actor.slot);
+    const ActorRecord* finished = actors_.Find(slot);
+    const uint32 ledgerEntry = finished != nullptr ? finished->ledgerEntry : 0;
     actorIndex_.Erase(actor.slot);
     componentNameCounters_.Erase(actor.slot);
     auto removed = actors_.TryRemove(slot);
@@ -246,6 +248,10 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     ++destroyedTotal_;
     gcPending_ = true;
     destroyedDuringCycle_ = true;
+    // 외부 장부 통지(Docs/Design/Prefab 12.2.3절 — 레코드를 지운 뒤 한 번).
+    if (ledgerEntry != 0 && ledgerRelease_ != nullptr) {
+        ledgerRelease_(actor, ledgerEntry, ledgerUser_);
+    }
 }
 
 void World::FlushDestroys() noexcept {

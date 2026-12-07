@@ -1,5 +1,6 @@
 #include "../Core/MakeWidgetElement.h"
 #include <UiWidget/Effects/OffscreenLayerWidget.h>
+#include <Core/Move.h>
 #include <UiFramework/Effects/OffscreenLayer.h>
 
 namespace rocks::ui {
@@ -45,10 +46,40 @@ void OffscreenLayerWidget::RequestRender() noexcept {
     }
 }
 
+void OffscreenLayerWidget::SetEffectMaterial(SharedPtr<MaterialBrush> brush) noexcept {
+    effectMaterial_ = Move(brush);
+    if (auto live = CachedElement()) {
+        ApplyProperties(*live);
+    }
+}
+
+const SharedPtr<MaterialBrush>& OffscreenLayerWidget::GetEffectMaterial() const noexcept {
+    return effectMaterial_;
+}
+
+void OffscreenLayerWidget::SetTextureParameter(Name parameter) noexcept {
+    effectTextureParameter_ = parameter;
+    if (auto live = CachedElement()) {
+        ApplyProperties(*live);
+    }
+}
+
+Name OffscreenLayerWidget::GetTextureParameter() const noexcept {
+    return effectTextureParameter_;
+}
+
+SharedPtr<MaterialBrush> OffscreenLayerWidget::AnimatedMaterial() const noexcept {
+    return effectMaterial_;
+}
+
 void OffscreenLayerWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<OffscreenLayer>(element);
     (void)native.SetEffectTint(effectTint_);
     (void)native.SetPhase(phase_, phaseCount_);
+    // 같은 값이면 요소가 아무것도 하지 않는다(tint·phase 때마다 다시 넣어도 갱신·진단이 없다 —
+    // Docs/Design/UiToolkit 41.14절 2항).
+    native.SetTextureParameter(effectTextureParameter_);
+    native.SetEffectMaterial(effectMaterial_);
 }
 
 } // namespace rocks::ui

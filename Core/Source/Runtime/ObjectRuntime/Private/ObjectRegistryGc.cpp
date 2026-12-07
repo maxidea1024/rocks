@@ -351,6 +351,20 @@ Result<GcProgress> ObjectRegistry::StepCollection(const ObjectAccessContext& acc
     return Result<GcProgress>::Success(progress);
 }
 
+Result<void>
+ObjectRegistry::CheckCollectSafepoint(const ObjectAccessContext& access) const noexcept {
+    if (auto valid = CheckAccess(access); !valid) {
+        return valid;
+    }
+
+    platform::LockGuard lock(gate_);
+    if (processing_ || constructions_ || totalBorrows_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<GcReport> ObjectRegistry::Collect(const ObjectAccessContext& access,
                                          WorkerScheduler* scheduler, GcReclaim reclaim) noexcept {
     auto valid = CheckAccess(access);

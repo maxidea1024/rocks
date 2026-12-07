@@ -16,7 +16,7 @@
 #include <Collision/CollisionTypes.h>
 
 // 충돌 데이터 시험이다(Docs/Design/CollisionData.ko.md 7절 — CD1): 채널·응답·충돌 켬 값과 판정,
-// 응답 묶음 연산, 엔진 기본 profile 데이터(Engine/Config/Engine.json — UE BaseEngine.ini와 같은
+// 응답 묶음 연산, 엔진 기본 profile 데이터(Engine/Config/Engine.json5 — UE BaseEngine.ini와 같은
 // 내용), 표 생성 규칙과 진단, 실효 충돌 값 해석, BodySettings 기본값, 프로젝트 층 배열 연산.
 using namespace rocks;
 namespace collision_data_tests_file {
@@ -25,7 +25,7 @@ using rocks::test::config::ConfigFixture;
 
 namespace {
 
-constexpr const char* EngineConfigPath = "Engine/Config/Engine.json";
+constexpr const char* EngineConfigPath = "Engine/Config/Engine.json5";
 
 // 기대표의 profile 하나가 바꾸는 칸의 최대 수다(UE 기본 profile 중 가장 많은 것이 8칸).
 constexpr usize MaxExpectedOverrides = 8;
@@ -101,7 +101,7 @@ bool ReadFile(const char* path, Array<uint8>& out) noexcept {
     return ok && closed;
 }
 
-// Engine/Config/Engine.json에서 "Collision" 섹션만 떼어 `{ "Collision": … }` 문서로 쓴다. 다른
+// Engine/Config/Engine.json5에서 "Collision" 섹션만 떼어 `{ "Collision": … }` 문서로 쓴다. 다른
 // 섹션의 설정 struct를 이 시험에 등록하지 않아도 되게 한다.
 bool ExtractCollisionSection(Allocator& allocator, StringBuilderBase& out) noexcept {
     Array<uint8> bytes(allocator);
@@ -142,13 +142,13 @@ struct CollisionConfig {
 
     bool AddEngineLayer(StringView text) noexcept {
         return Context()
-            .AddLayerText(config::ConfigLayer::Engine, "Engine.json", "Engine", "<engine>", text)
+            .AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>", text)
             .IsOk();
     }
 
     bool AddProjectLayer(StringView text) noexcept {
         return Context()
-            .AddLayerText(config::ConfigLayer::Project, "Engine.json", "Engine", "<project>", text)
+            .AddLayerText(config::ConfigLayer::Project, "Engine.json5", "Engine", "<project>", text)
             .IsOk();
     }
 

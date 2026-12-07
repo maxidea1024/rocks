@@ -43,7 +43,7 @@ namespace {
 bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept;
 
 struct Run {
-    // 기본 엔진 디렉터리는 빈 fixture다(빈 EngineContent.json — Docs/Design/AssetSystem 10.4절 EC2
+    // 기본 엔진 디렉터리는 빈 fixture다(빈 EngineContent.json5 — Docs/Design/AssetSystem 10.4절 EC2
     // 세부 5: 저장소 목록의 엔진 기본 머티리얼을 쿠킹하지 않는다). 시험이 엔진 칸을 바꾸면
     // 그것이다.
     Run(Allocator& allocator, ImporterState& state) noexcept
@@ -195,10 +195,10 @@ struct StageRegistration {
     bool ok = false;
 };
 
-// 빈 엔진 필수 목록이다(Docs/Design/AssetSystem 10.4절 — EngineContent.json은 필수 파일).
+// 빈 엔진 필수 목록이다(Docs/Design/AssetSystem 10.4절 — EngineContent.json5은 필수 파일).
 constexpr StringView NoRequiredAssets = "{\"requiredAssets\": []}\n";
 
-// 임시 엔진 디렉터리 fixture를 채운다: 저장소의 Windows 프로필 사본과 빈 EngineContent.json(문맥
+// 임시 엔진 디렉터리 fixture를 채운다: 저장소의 Windows 프로필 사본과 빈 EngineContent.json5(문맥
 // 엔진 디렉터리 재정의 — 실제 저장소 Engine/Saved·Content를 건드리지 않는다).
 bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept {
     char source[1024] = {};
@@ -210,16 +210,16 @@ bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept {
     StringBuilder<1100> profilePath(allocator);
     Array<uint8> profileBytes(allocator);
     bool existed = false;
-    return profilePath.TryAppendFormat("{}/Config/TargetProfiles/Windows.json",
+    return profilePath.TryAppendFormat("{}/Config/TargetProfiles/Windows.json5",
                                        StringView(source, found.Value())) &&
            ReadWholeFile(platform::PhysicalFileSystem(), profilePath.View(), 1024 * 1024,
                          profileBytes, existed) &&
            existed && engine.MakeDirectory("Config") &&
            engine.MakeDirectory("Config/TargetProfiles") &&
-           engine.WriteFile("Config/TargetProfiles/Windows.json",
+           engine.WriteFile("Config/TargetProfiles/Windows.json5",
                             StringView(reinterpret_cast<const char*>(profileBytes.Data()),
                                        profileBytes.Size())) &&
-           engine.WriteFile("Config/EngineContent.json", NoRequiredAssets);
+           engine.WriteFile("Config/EngineContent.json5", NoRequiredAssets);
 }
 
 // 쿠킹할 프로젝트다: Rock(Hard 참조 → Rock_extra)과 Rock_extra, 쿠킹 규칙(전부).
@@ -237,7 +237,7 @@ struct CookScene {
     }
 
     bool Settings(StringView text) noexcept {
-        return scene.WriteFile("Config/CookSettings.json", text);
+        return scene.WriteFile("Config/CookSettings.json5", text);
     }
 
     // `--profile=Windows`와 프로젝트 옵션에 extra를 더해 쿠킹한다.
@@ -429,10 +429,10 @@ TEST(AssetCookCommand_EngineCook) {
           engine.DirectoryExists("Saved/Cooked/Windows/Shaders") &&
           !cook.scene.Exists("Saved/Cooked/Windows/CookedManifest.rman"));
 
-    REQUIRE(engine.WriteFile("Config/CookSettings.json", "{"));
+    REQUIRE(engine.WriteFile("Config/CookSettings.json5", "{"));
     CHECK(cook.run.Cook(args) == 1);
-    CHECK(cook.run.Error("Config/CookSettings.json"));
-    REQUIRE(engine.WriteFile("Config/CookSettings.json", "{\"cookDevelopmentShaders\": true}"));
+    CHECK(cook.run.Error("Config/CookSettings.json5"));
+    REQUIRE(engine.WriteFile("Config/CookSettings.json5", "{\"cookDevelopmentShaders\": true}"));
 
     StringBuilder<512> saved(env.allocator);
     REQUIRE(saved.TryAppendFormat("{}/Saved", engine.root.Root()));
@@ -468,11 +468,11 @@ Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table)
 } // namespace
 
 // PhysicsModule 7.1.30절 PH6e3c: 프로세스 설정 문맥(HostSettings — 엔진 층 파일 없이 코드 기본값)을
-// 건 asset-cook은 처리기 등록 전에 프로젝트 `Config/Engine.json`으로 Project 층을 바꾼다(시험 섹션
+// 건 asset-cook은 처리기 등록 전에 프로젝트 `Config/Engine.json5`으로 Project 층을 바꾼다(시험 섹션
 // TracePresets 값이 등록 때 이미 바뀜). 파일이 없으면 코드 기본값, 있다가 없어지면 그 층을
 // 비운다(앞 값이 남지 않음), 거부되는 파일(모르는 섹션)은 명령 실패(파일 이름·진단 이름)이고
 // 처리기를 등록하지 않는다. 엔진 전용 쿠킹(`--engine`)은 프로젝트 층을 넣지 않는다(엔진 Config의
-// 거부되는 Engine.json도 읽지 않는다).
+// 거부되는 Engine.json5도 읽지 않는다).
 TEST(AssetCookCommand_ProjectEngineSettings) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -496,7 +496,7 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
     CHECK(cook.Cook() == 0);
     CHECK(presets().IsEmpty() && probe.registrations == 1 && probe.atRegistration == 0);
 
-    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json5",
                                  "{ \"TracePresets\": { \"default\": [\"cpu\", \"frame\"] } }\n"));
     CHECK(cook.Cook() == 0);
     REQUIRE(presets().Size() == 2);
@@ -504,22 +504,22 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
     CHECK(probe.registrations == 2 && probe.atRegistration == 2);
 
     // 같은 문맥으로 다시 쿠킹해도 입력이 쌓이지 않고(바꿈), 파일이 없어지면 층이 빈다.
-    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json5",
                                  "{ \"TracePresets\": { \"default\": [\"log\"] } }\n"));
     CHECK(cook.Cook() == 0);
     REQUIRE(presets().Size() == 1);
     CHECK(presets()[0].View() == "log");
-    REQUIRE(cook.scene.RemoveFile("Config/Engine.json"));
+    REQUIRE(cook.scene.RemoveFile("Config/Engine.json5"));
     CHECK(cook.Cook() == 0);
     CHECK(presets().IsEmpty() && probe.atRegistration == 0);
 
-    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json5",
                                  "{ \"TracePresets\": { \"default\": [\"cpu\"] } }\n"));
     CHECK(cook.Cook() == 0);
     const usize registered = probe.registrations;
-    REQUIRE(cook.scene.WriteFile("Config/Engine.json", "{ \"NoSuchSection\": {} }\n"));
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json5", "{ \"NoSuchSection\": {} }\n"));
     CHECK(cook.Cook() == 1);
-    CHECK(cook.run.Error("asset-cook: ") && cook.run.Error("Config/Engine.json") &&
+    CHECK(cook.run.Error("asset-cook: ") && cook.run.Error("Config/Engine.json5") &&
           cook.run.captured.out.IsEmpty());
     CHECK(probe.registrations == registered);
     // 거부된 파일은 앞 입력을 지우지 않는다(바꿈이 거부되면 옛 입력 유지 — 명령은 실패했다).
@@ -527,7 +527,7 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
 
     CommandScene engine("cook-command-project-settings-engine");
     REQUIRE(engine.ready && PrepareEngine(env.allocator, engine));
-    REQUIRE(engine.WriteFile("Config/Engine.json", "{ \"NoSuchSection\": {} }\n"));
+    REQUIRE(engine.WriteFile("Config/Engine.json5", "{ \"NoSuchSection\": {} }\n"));
     cook.run.context.engineDirectory = engine.root.Root();
     const StringView engineArgs[] = {"--engine", "--profile=Windows"};
     CHECK(cook.run.Cook(engineArgs) == 0);
@@ -579,7 +579,7 @@ struct RequiredScene {
         ready = ready && !id.IsEmpty() && Require("/Engine/Materials/Rock", id.View(), "TestAsset");
     }
 
-    // EngineContent.json을 항목 하나로 쓴다.
+    // EngineContent.json5을 항목 하나로 쓴다.
     bool Require(StringView path, StringView assetId, StringView type) noexcept {
         auto text = TryFormat(json.GetAllocator(),
                               "{{\"requiredAssets\": [{{\"path\": \"{}\", \"id\": \"{}\", "
@@ -590,7 +590,7 @@ struct RequiredScene {
         }
 
         json = Move(text.Value());
-        return engine.WriteFile("Config/EngineContent.json", json.View());
+        return engine.WriteFile("Config/EngineContent.json5", json.View());
     }
 
     CookScene cook;
@@ -651,14 +651,14 @@ TEST(AssetCookCommand_EngineRequiredAssets) {
 
     // 엔진 콘텐츠 설정이 바뀌면 부분 쿠킹은 병합할 수 없다.
     CHECK(cook.Cook() == 0);
-    REQUIRE(scene.engine.WriteFile("Config/EngineContent.json", NoRequiredAssets));
+    REQUIRE(scene.engine.WriteFile("Config/EngineContent.json5", NoRequiredAssets));
     CHECK(cook.Cook({"/Game/Rock"}) == 1);
     CHECK(cook.run.Error("IncompatibleCook: "));
     CHECK(cook.Cook() == 0);
     CHECK(cook.run.Out("published targets 2 "));
 }
 
-// 엔진 필수 에셋 거부(10.4절 결정 1·3): EngineContent.json이 없으면 설정 오류(NotFound), 항목 칸
+// 엔진 필수 에셋 거부(10.4절 결정 1·3): EngineContent.json5이 없으면 설정 오류(NotFound), 항목 칸
 // 위반은 `invalid requiredAssets[<n>].<칸>`, 검사 실패(없는 경로·다른 id·다른 타입)는 오류 진단으로
 // 게시하지 않는다.
 TEST(AssetCookCommand_EngineContentRejects) {
@@ -667,10 +667,10 @@ TEST(AssetCookCommand_EngineContentRejects) {
     RequiredScene scene(env, "cook-required-rejects", "cook-required-rejects-engine");
     REQUIRE(scene.ready);
     CookScene& cook = scene.cook;
-    REQUIRE(scene.engine.RemoveFile("Config/EngineContent.json"));
+    REQUIRE(scene.engine.RemoveFile("Config/EngineContent.json5"));
     CHECK(cook.Cook() == 1);
     CHECK(cook.run.Error("InvalidSetting: ") &&
-          cook.run.Error("Config/EngineContent.json: the file does not exist (NotFound)"));
+          cook.run.Error("Config/EngineContent.json5: the file does not exist (NotFound)"));
 
     struct Bad {
         StringView path;
@@ -691,7 +691,7 @@ TEST(AssetCookCommand_EngineContentRejects) {
     }
 
     REQUIRE(scene.engine.WriteFile(
-        "Config/EngineContent.json",
+        "Config/EngineContent.json5",
         "{\"requiredAssets\": [{\"path\": \"/Engine/A\", \"id\": "
         "\"00000000-0000-0000-0000-000000000001\", \"type\": \"TestAsset\"}, {\"path\": "
         "\"/engine/a\", \"id\": \"00000000-0000-0000-0000-000000000002\", \"type\": "
@@ -699,7 +699,7 @@ TEST(AssetCookCommand_EngineContentRejects) {
     CHECK(cook.Cook() == 1);
     CHECK(cook.run.Error("invalid requiredAssets[1].path"));
     REQUIRE(scene.engine.WriteFile(
-        "Config/EngineContent.json",
+        "Config/EngineContent.json5",
         "{\"requiredAssets\": [{\"path\": \"/Engine/A\", \"id\": "
         "\"00000000-0000-0000-0000-000000000001\", \"type\": \"TestAsset\"}, {\"path\": "
         "\"/Engine/B\", \"id\": \"00000000-0000-0000-0000-000000000001\", \"type\": "
@@ -765,7 +765,8 @@ TEST(AssetCookCommand_EngineEditorContent) {
     CHECK(cook.run.Error("NeverCookReferenced: /Engine/Editor/Tool: warning") &&
           cook.run.Out("published targets 4 "));
 
-    REQUIRE(scene.engine.WriteFile("Config/CookSettings.json", "{\"alwaysCook\": [\"/Engine/\"]}"));
+    REQUIRE(
+        scene.engine.WriteFile("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Engine/\"]}"));
     const StringView engineArgs[] = {"--engine", "--profile=Windows"};
     CHECK(cook.run.Cook(engineArgs) == 0);
     CHECK(cook.run.Out("asset-cook: Windows published targets 2 ") &&
@@ -801,27 +802,29 @@ TEST(AssetCookCommand_ConfigRejects) {
     };
 
     CHECK(rejects("--profile=Nope",
-                  "TargetProfiles/Nope.json: the file does not exist (InvalidArgument)"));
+                  "TargetProfiles/Nope.json5: the file does not exist (InvalidArgument)"));
     CHECK(
         rejects("--profile=No-pe",
                 "asset-cook: InvalidSetting: TargetProfiles/No-pe: invalid id (InvalidArgument)"));
 
     REQUIRE(cook.scene.MakeDirectory("Config/TargetProfiles"));
-    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json", "{"));
-    CHECK(rejects("--profile=Windows", "Config/TargetProfiles/Windows.json: invalid JSON at "));
-    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json", "{\"id\": \"Other\"}"));
-    CHECK(rejects("--profile=Windows", "Config/TargetProfiles/Windows.json: invalid id"));
-    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json", "{\"bulkAlignment\": 3}"));
+    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json5", "{"));
+    CHECK(rejects("--profile=Windows", "Config/TargetProfiles/Windows.json5: invalid JSON5 at "));
+    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json5", "{\"id\": \"Other\"}"));
+    CHECK(rejects("--profile=Windows", "Config/TargetProfiles/Windows.json5: invalid id"));
+    REQUIRE(cook.scene.WriteFile("Config/TargetProfiles/Windows.json5", "{\"bulkAlignment\": 3}"));
     CHECK(rejects("--profile=Windows",
                   "InvalidSetting: TargetProfiles/Windows: invalid bulkAlignment"));
-    REQUIRE(cook.scene.RemoveFile("Config/TargetProfiles/Windows.json"));
+    REQUIRE(cook.scene.RemoveFile("Config/TargetProfiles/Windows.json5"));
 
     const auto settings = [&](StringView text, StringView expected) noexcept {
         return cook.Settings(text) && rejects("--profile=Windows", expected);
     };
 
-    CHECK(settings("[", "Config/CookSettings.json: invalid JSON at "));
-    CHECK(settings("{\"nope\": 1}", "Config/CookSettings.json: invalid values"));
+    CHECK(settings("[", "Config/CookSettings.json5: invalid JSON5 at "));
+    CHECK(settings("{\"nope\": 1}", "Config/CookSettings.json5: invalid values"));
+    // JSON5로 읽는다(주석·따옴표 없는 키·끝 쉼표 — 문법은 통과하고 값에서 거부된다).
+    CHECK(settings("// c\n{ nope: 1, }", "Config/CookSettings.json5: invalid values"));
     CHECK(cook.run.Error("asset-cook: UnknownProperty: "));
     CHECK(settings("{\"alwaysCook\": [\"/Game/\", \"bad\"]}", "invalid alwaysCook[1]"));
     CHECK(settings("{\"neverCook\": [\"bad\"]}", "invalid neverCook[0]"));
@@ -840,10 +843,10 @@ TEST(AssetCookCommand_ConfigRejects) {
     }
 
     CHECK(settings(large.View(),
-                   "Config/CookSettings.json: the file is too large (CapacityExceeded)"));
-    REQUIRE(cook.scene.RemoveFile("Config/CookSettings.json") &&
-            cook.scene.MakeDirectory("Config/CookSettings.json"));
-    CHECK(rejects("--profile=Windows", "Config/CookSettings.json: cannot read ("));
+                   "Config/CookSettings.json5: the file is too large (CapacityExceeded)"));
+    REQUIRE(cook.scene.RemoveFile("Config/CookSettings.json5") &&
+            cook.scene.MakeDirectory("Config/CookSettings.json5"));
+    CHECK(rejects("--profile=Windows", "Config/CookSettings.json5: cannot read ("));
 }
 
 // 너겟 설정: 거부 칸마다 실패 줄, 읽기 오류, 열기 실패로 꺼지면 경고 뒤 쿠킹(0), required면 실패.
@@ -853,13 +856,14 @@ TEST(AssetCookCommand_NuggetSettings) {
     CookScene cook(env.allocator, "cook-command-nugget");
     REQUIRE(cook.ready);
     const auto rejects = [&](StringView text, StringView expected) noexcept {
-        return cook.scene.WriteFile("Config/AssetNuggets.json", text) && cook.Cook() == 1 &&
-               cook.run.Error("Config/AssetNuggets.json: ") && cook.run.Error(expected);
+        return cook.scene.WriteFile("Config/AssetNuggets.json5", text) && cook.Cook() == 1 &&
+               cook.run.Error("Config/AssetNuggets.json5: ") && cook.run.Error(expected);
     };
 
-    CHECK(rejects("{", "InvalidSetting: ") && cook.run.Error("invalid JSON at "));
+    CHECK(rejects("{", "InvalidSetting: ") && cook.run.Error("invalid JSON5 at "));
     CHECK(rejects("[]", "the root is not an object"));
     CHECK(rejects("{\"nope\": 1}", "unknown key"));
+    CHECK(rejects("/* JSON5 */ { nope: 1, }", "unknown key")); // 문법은 JSON5로 통과
     CHECK(rejects("{\"backend\": \"x\"}", "invalid backend"));
     CHECK(rejects("{\"required\": \"x\"}", "invalid required"));
     CHECK(rejects("{\"localPath\": 1}", "invalid localPath"));
@@ -872,18 +876,18 @@ TEST(AssetCookCommand_NuggetSettings) {
     }
 
     CHECK(rejects(large.View(), "the file is too large (CapacityExceeded)"));
-    REQUIRE(cook.scene.RemoveFile("Config/AssetNuggets.json") &&
-            cook.scene.MakeDirectory("Config/AssetNuggets.json"));
-    CHECK(cook.Cook() == 1 && cook.run.Error("Config/AssetNuggets.json: cannot read ("));
+    REQUIRE(cook.scene.RemoveFile("Config/AssetNuggets.json5") &&
+            cook.scene.MakeDirectory("Config/AssetNuggets.json5"));
+    CHECK(cook.Cook() == 1 && cook.run.Error("Config/AssetNuggets.json5: cannot read ("));
 
     // 열기 실패(로컬 경로가 파일 아래)는 required가 아니면 경고 뒤 쿠킹, required면 실패 줄이다.
-    REQUIRE(cook.scene.RemoveDirectory("Config/AssetNuggets.json"));
-    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json",
+    REQUIRE(cook.scene.RemoveDirectory("Config/AssetNuggets.json5"));
+    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json5",
                                  "{\"localPath\": \"Rock.trock/nuggets\"}"));
     CHECK(cook.Cook() == 0);
     CHECK(cook.run.Error(": warning NuggetCacheDisabled\n") &&
           cook.run.Error("Rock.trock/nuggets") && cook.run.Out("published targets 2"));
-    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json",
+    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json5",
                                  "{\"localPath\": \"Rock.trock/nuggets\", \"required\": true}"));
     CHECK(cook.Cook() == 1);
     CHECK(cook.run.Error(": cannot open the nugget cache\n") && cook.run.captured.out.IsEmpty());
@@ -957,7 +961,7 @@ TEST(AssetCookCommand_OutputFailures) {
     REQUIRE(cook.Settings("{\"nope\": 1}"));
     CHECK(cook.Cook() == -1);
     REQUIRE(cook.Settings(AlwaysAll));
-    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json",
+    REQUIRE(cook.scene.WriteFile("Config/AssetNuggets.json5",
                                  "{\"localPath\": \"Rock.trock/nuggets\"}"));
     CHECK(cook.Cook() == -1);
 }
@@ -1349,19 +1353,19 @@ TEST(NuggetGcCommand_CollectsAndRejects) {
     CHECK(run.Out("nugget-gc: removed 1 (") && run.Out(" kept 0 (0 bytes) skipped 0"));
 
     REQUIRE(scene.MakeDirectory("Config") &&
-            scene.WriteFile("Config/AssetNuggets.json", "{\"backend\": \"off\"}"));
+            scene.WriteFile("Config/AssetNuggets.json5", "{\"backend\": \"off\"}"));
     CHECK(gc({"--max-bytes=0", "--unused-days=0"}) == 0);
     CHECK(run.Out("nugget-gc: the nugget cache is off\n"));
-    REQUIRE(scene.WriteFile("Config/AssetNuggets.json", "{\"backend\": \"rockpile\"}"));
+    REQUIRE(scene.WriteFile("Config/AssetNuggets.json5", "{\"backend\": \"rockpile\"}"));
     CHECK(gc({"--max-bytes=0", "--unused-days=0"}) == 1);
     CHECK(run.Error(
         "nugget-gc: Unsupported: rockpile: the Rockpile nugget backend is not available"));
-    REQUIRE(scene.WriteFile("Config/AssetNuggets.json", "{"));
+    REQUIRE(scene.WriteFile("Config/AssetNuggets.json5", "{"));
     CHECK(gc({"--max-bytes=0", "--unused-days=0"}) == 1);
     CHECK(run.Error("nugget-gc: InvalidSetting: ") && run.Error("cannot read the nugget settings"));
 
     // 읽기 전용: 로컬 루트의 tmp 자리를 파일로 두면 tmp를 만들 수 없다.
-    REQUIRE(scene.WriteFile("Config/AssetNuggets.json",
+    REQUIRE(scene.WriteFile("Config/AssetNuggets.json5",
                             "{\"backend\": \"filesystem\", \"localPath\": \"Shared\"}") &&
             scene.MakeDirectory("Shared") && scene.WriteFile("Shared/tmp", "file"));
     CHECK(gc({"--max-bytes=0", "--unused-days=0"}) == 1);

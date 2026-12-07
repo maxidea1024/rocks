@@ -151,7 +151,7 @@ struct ConfigContextOptions {
 // 출처 하나다(값 스택의 한 칸). view는 문맥의 입력 기록을 빌린다(다음 Sync까지 유효).
 struct ConfigSourceRef {
     ConfigLayer layer = ConfigLayer::CodeDefault;
-    // 묶음 이름(파일 층은 Config 폴더 기준 상대 파일 이름 — `Android/Render.json`).
+    // 묶음 이름(파일 층은 Config 폴더 기준 상대 파일 이름 — `Android/Render.json5`).
     StringView tag;
     // 사람이 읽는 출처(파일 경로·`<memory>`·`--set` 등).
     StringView sourceName;

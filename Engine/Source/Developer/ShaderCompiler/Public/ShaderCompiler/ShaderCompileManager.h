@@ -136,7 +136,7 @@ struct ShaderFormatSnapshot {
     Array<uint8> bytes;
 };
 
-// directory/<id>.json을 읽어 snapshot을 만든다. 오류는 ShaderFormatStatus다.
+// directory/<id>.json5를 읽어 snapshot을 만든다. 오류는 ShaderFormatStatus다.
 ROCKS_SHADERCOMPILER_API ShaderFormatStatus
 LoadShaderFormatSnapshot(const char* directory, StringView id, ShaderFormatSnapshot& out) noexcept;
 

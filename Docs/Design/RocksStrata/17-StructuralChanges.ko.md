@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 13(2026-12-07 — ST4c3c c2 상세: World 구조 기록·Actor 진입점·통지 목록·스냅샷 예산, 17.11절).
+상태: 개정 16(2026-12-07 — ST4c3c c3 설계: Component·부착 기록, 삭제의 기록된 떼기·UE 승격, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -293,11 +293,11 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 - **잠정 기록:** 잠정 기록(drag 중)은 열린 값 단계에만 있다. 구조 진입점은 진행 중 `InteractiveEdit`뿐 아니라 열린 편집(관찰자 `OnBeforeEdit`와 `OnAfterEdit` 사이 — 기록기가 센다)이 있어도 `Busy`다. 그래서 봉인이 잠정 기록을 가르지 않는다. 첫 기록 찾기(`FindTarget`)는 열린 마지막 값 단계만 본다.
 - **빈 Transaction 판정:** `End`·`Cancel`의 "확정된 기록 없음"은 확정된 값 기록도 구조 단계도 없음이다(구조 단계만 있는 Spawn을 버리지 않는다). 상자 수·잠정 기록 철회도 단계 목록 전체를 센다.
 - **여러 단계의 실패 계약:** 적용에 쓸 작업 배열(단계별 ApplyUndo 대상 목록)은 첫 단계를 쓰기 전에 모두 확보한다. 첫 단계를 쓰기 전 오류는 지금처럼 Failure(아무것도 쓰지 않음)다. 첫 단계를 쓴 뒤의 오류(ApplyUndo 진입 실패·구조 적용 실패)는 Success와 단계별 실패로 집계하고, 그 단계의 교환 상태(`redoSide`·`presentSide`)는 그대로 둔다. 기록기의 적용 결과 받기(`appliedResults_`)는 단계마다 비운다.
-- **구조 단계 건너뜀:** 구조 단계의 교환 상태가 이번 방향과 맞지 않으면(앞 방향에서 적용되지 않음) 값 단계처럼 건너뜀으로 센다.
+- **구조 단계 건너뜀(개정 14에서 없앰):** 구조 단계는 항목마다 있음 표시를 쥐고 방향마다 늘 적용한다(아래 "ST4c3c c2 리뷰 반영"). 건너뜀은 값 대상만 센다.
 - **적용 전 구조 검사(개정 11):** undo·redo·Cancel 모두 첫 쓰기 전에 이번 방향의 구조 단계마다 `CheckApply`를 보고 하나라도 아니면(World Tick·hook 안 — `Busy`) 아무것도 쓰지 않고 그 오류로 실패한다(위치·Transaction 그대로). 값 단계를 쓴 뒤 일시적 Busy로 구조 단계가 실패해 undo 위치가 옮겨지고, 이어진 새 편집이 redo 목록과 함께 "없음" 쪽 hold를 버려 삭제가 영구가 되는 일을 막는다.
 - **Cancel:** 열린 편집 안(편집 관찰자 콜백)의 Cancel은 구조 진입과 같이 `Busy`다. 적용 전 검사 뒤에도 구조 적용이 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게). 그때 사건은 Started → Finalized이고, id는 취소된 id로 기억되어 바깥 범위의 늦은 `End`·같은 id의 `Cancel`은 아무것도 하지 않는 성공이다. 남은 Transaction의 undo는 쪽이 맞는 것(실패한 구조 단계)만 다시 시도하고, 그 뒤 redo는 취소했던 값 편집까지 되살린다(값 대상의 쪽 규칙 그대로).
 - **"쓴 뒤"의 뜻(개정 11):** 값 단계는 쓰인 객체(written·partial)가 하나라도 있어야 쓴 것이다. 대상이 모두 실패한 값 단계 뒤의 첫 실패는 아직 첫 쓰기 전 실패다.
-- **참조 기록 고정(A2 — UE `FTransaction::AddReferencedObjects`):** 참조 기록이 가리키는 반대쪽 handle은 기록부가 `RootRef`로 고정한다. 그러지 않으면 편집으로 끊긴 하위 객체가 회수되어 undo가 영구 `StaleHandle`이다. 같은 Transaction의 구조 기록 hold가 덮는 handle은 고정하지 않는다(17.3절 5단계 회수를 막지 않게). 고정은 그 기록이 버려질 때 놓는다.
+- **참조 기록 고정(A2 — UE `FTransaction::AddReferencedObjects`):** 참조 기록이 가리키는 반대쪽 handle은 기록부가 `RootRef`로 고정한다. 그러지 않으면 편집으로 끊긴 하위 객체가 회수되어 undo가 영구 `StaleHandle`이다. 구조 기록 hold가 덮는 handle은 고정하지 않는다(17.3절 5단계 회수를 막지 않게 — 개정 14부터 기록부 전체의 구조 단계를 본다). 고정은 그 기록이 버려질 때 놓는다.
 - **예산 계수:** 참조 기록은 원소 수만큼 상자 수에 센다(10만 원소 배열이 1로 세지지 않게).
 - **AfterUndo 순서:** 값 단계마다 ApplyUndo를 부르므로 한 undo 안에서 `AfterUndo`가 단계마다 따로 불린다. 15.4절 "대상 순서"는 단계 안에서만 보장된다.
 - **구현 경계(개정 9):** ST4c3b는 World에 기대지 않는다. 구조 단계는 EditorBackend의 추상 `StructuralStep`(`EditorBackend/Transactions/StructuralStep.h`)이고 ST4c3c가 World로 구현한다(`StructuralRecord`). 시험은 가짜 구조 단계로 순서·건너뜀·실패 계약을 고정한다.
@@ -347,9 +347,9 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 - **스냅샷 예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 64 MiB). `TransactionHistory::SnapshotBytes()`는 모든 Transaction 구조 단계의 합이다. Begin의 오래된 것 버리기는 Transaction 수·상자 수·스냅샷 byte 중 하나라도 넘으면 계속한다.
 - **기록부 Registry:** `TransactionHistory::Registry()`. 진입점은 그것이 `world.Objects()`인지 본다(아니면 `InvalidArgument` — 다른 Registry의 기록부).
 - **World 구조 기록(`SubtreeRecord`, EditorBackend 내부):** 항목 여럿을 담는다(삭제 한 번의 루트마다 하나, Spawn은 하나). 항목은 루트·Level·위치(Level `actors` 색인)·노드 목록(`CollectSubtree`)·스냅샷 byte·외부 handle·hold·있음 표시다. 기록 종류가 redo 쪽의 있음을 정한다(Spawn은 있음, 삭제는 없음). `Apply(toRedoSide)`는 그에 맞춰 없애기 또는 되살리기다.
-  - **없애기(있음 → 없음):** 있는 항목마다 노드 목록·Level·위치를 지금 상태에서 다시 구한다. 모두 스냅샷을 찍는다(17.5절 설정 — 하나라도 실패하면 아무것도 바꾸지 않고 그 오류). 그 뒤 모두 `DestroyActor(root, hold)`, `Settle` 한 번, 동기 `Collect` 한 번이다. 회수되지 않은 노드(`InspectLifecycle`이 `Retired`가 아님)는 Warning이다(회수 대기 — 되살리기 전에 다시 수집한다).
-  - **되살리기(없음 → 있음):** 회수 대기 노드가 있으면 먼저 `Collect` 한 번이다. 항목을 (Level, 위치) 오름차순으로 `RestoreActor`한다. 위치는 없앨 때의 색인이라, 오름차순으로 넣으면 같은 Level의 여러 항목이 원래 순서로 돌아간다. 성공한 항목은 스냅샷·외부 handle을 버리고 hold를 놓는다(17.8절). 실패하면 거기서 멈추고 그 오류다.
-  - **부분 실패:** 있음 표시는 항목마다다. 실패한 단계는 기록부가 쪽을 뒤집지 않는다(17.11절 ST4c3b). 그래서 같은 방향을 다시 적용하면 남은 항목만 한다.
+  - **없애기(있음 → 없음):** 있는 항목마다 노드 목록·Level·위치를 지금 상태에서 다시 구한다. 모두 스냅샷을 찍는다(17.5절 설정 — 하나라도 실패하면 아무것도 바꾸지 않고 그 오류). 그 뒤 모두 `DestroyActor(root, hold)`, `Settle` 한 번, 동기 `Collect` 한 번이다(`Collect`는 기록부가 덮인 고정을 놓은 뒤의 `Finish` — 개정 14). 회수되지 않은 노드(`InspectLifecycle`이 `Retired`가 아님)는 Warning이다(회수 대기 — 되살리기 전에 다시 수집한다).
+  - **되살리기(없음 → 있음):** 회수 대기 노드가 있으면 먼저 `Collect` 한 번이다. 항목을 (Level, 위치) 오름차순으로 `RestoreActor`한다. 위치는 없앨 때의 색인이라, 오름차순으로 넣으면 같은 Level의 여러 항목이 원래 순서로 돌아간다. 성공한 항목은 스냅샷·외부 handle·import 고정을 버리고 hold를 놓는다(17.8절). 실패한 항목은 없음으로 두고 같은 Level의 뒤 항목은 건너뛴 뒤(개정 15 — 위치 색인이 어긋난다) 다른 Level을 계속하고 첫 오류다.
+  - **부분 실패:** 있음 표시는 항목마다다. 기록부는 구조 단계를 방향마다 늘 적용하고(개정 14), 이미 그 쪽인 항목은 아무것도 하지 않는다. 그래서 같은 방향을 다시 적용하면 남은 항목만 한다.
   - `CheckApply`는 `world.CheckSettle()`, `Covers`는 정렬한 노드 목록의 이분 탐색, `BoxCount`는 항목 수, `SnapshotBytes`는 스냅샷 byte 합이다.
   - 수명: 기록이 World를 가리킨다. 기록부(`RegistryEditing`)는 World보다 먼저 부순다(hold가 Registry보다 먼저 놓이는 15.2절 순서와 같다).
 - **진입점(`EditorBackend/WorldEditing/StructuralEdits.h`):**
@@ -358,15 +358,67 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
   - `DestroyActorsRecorded(history, world, actors)`:
     1. 검사: 빈 목록·중복은 `InvalidArgument`, 이 World의 파괴 대기 아닌 Actor여야 한다(`GetActorState` 오류 그대로, `PendingDestroy`는 `InvalidArgument`).
     2. 루트마다 `CollectSubtree`로 삭제 집합을 만든다(노드 → 루트 번호, 정렬).
-    3. **부착 검사(c3 전까지):** 삭제 집합 밖 SceneComponent가 안쪽에 붙어 있거나, 한 루트의 노드가 다른 삭제 루트의 노드에 붙어 있으면 `Unsupported`다. 기록 없는 떼기(`DetachForDestroy`)로 잃지 않게 막는다. c3이 기록된 Detach로 대신한다. 부분 트리에서 삭제되지 않는 바깥 부모로의 부착은 받는다 — `RestoreActor`가 다시 붙인다.
+    3. **부착 검사(c3에서 없앰 — 아래 "c3 상세"의 기록된 떼기·승격으로 대신한다):** 삭제 집합 밖 SceneComponent가 안쪽에 붙어 있거나, 한 루트의 노드가 다른 삭제 루트의 노드에 붙어 있으면 `Unsupported`다. 기록 없는 떼기(`DetachForDestroy`)로 잃지 않게 막는다. c3이 기록된 Detach로 대신한다. 부분 트리에서 삭제되지 않는 바깥 부모로의 부착은 받는다 — `RestoreActor`가 다시 붙인다.
     4. `CutStrongReferences(삭제 집합, 거르기)`:
        - 항목 거르기는 World 장부 간선(Level `actors`, Actor `components`·`rootComponent`)을 뺀다.
        - 간선 거르기는 owner와 대상이 같은 루트의 부분 트리면 뺀다. 다른 루트 사이와 바깥 owner의 간선은 끊는다.
        - Required 필드 검사(c1 리뷰)는 간선 거르기가 남긴 handle이 있는 필드만 본다 — 같은 루트 안 Required 참조는 삭제를 막지 않는다.
        - 모양 `None` 항목은 owner가 삭제 집합 밖이면 남겨 `Unsupported`가 된다. owner가 안이면 루트가 하나일 때만 뺀다(부분 트리 안 간선 — 스냅샷이 담는다). 루트가 여럿이면 어느 루트를 가리키는지 알 수 없어 남긴다(`Unsupported` — 루트별로 지운다).
     5. 기록(루트마다 항목, (Level, 위치) 순)을 만들어 스냅샷·파괴·`Settle`(분리)까지 하고 `RecordStructural`한 뒤 동기 `Collect`(회수)한다. 회수를 기록 뒤에 두는 까닭: 4의 끊기 기록이 끊긴 대상(삭제 노드)을 고정하고 있고, 그 고정은 `RecordStructural`이 구조 단계가 덮는 handle로 놓는다. 먼저 수집하면 지운 노드가 회수 대기로 남는다. 분리가 실패하면 아무것도 지우지 않고 그 오류다(일부 파괴 요청만 실패하면 지운 것은 기록한다). `RecordStructural`이 실패하면 기록으로 되살리고 그 오류다.
-    - 끊기 뒤의 실패(스냅샷 할당 등)는 끊기 기록을 열린 Transaction에 남긴 채 오류를 돌려준다. 실패한 명령의 Transaction은 호출자(명령 계층 ST4d)가 Cancel한다.
+    - 끊기 뒤의 실패는 개정 14에서 바뀌었다(끊기 영수증으로 되돌린다 — 아래).
   - 시험(EditorTests, 편집 World): Spawn undo·redo 왕복과 같은 handle, 삭제 undo·redo 여러 번(Level 순서·handle·Entity ID), 바깥 강한 참조 끊기와 되살리기, 두 루트가 서로 참조, 루트 하나 안 참조는 그대로, 바깥 부모 부착 유지, 바깥 자식 부착 `Unsupported`, 열린 Transaction 없음 기록 없이 진행, 통지 목록, 스냅샷 예산 버리기, 게임 World `Unsupported`, 다른 Registry `InvalidArgument`.
+
+**ST4c3c c2 리뷰 반영(개정 14)**
+
+- **덮개는 기록부 전체다(리뷰 상 1·하 7):** 참조 기록 고정·다리 고정·스냅샷 import 고정은 기록부의 모든 Transaction(떼어 둔 redo 목록·예산 초과분 포함)의 구조 단계가 덮는 handle을 빼고 쥔다(`TransactionHistory::IsCovered(handle)`). 다른 Transaction의 참조 기록이 지운 노드를 고정해 회수가 막히고, 그 삭제의 undo가 영구 실패해 앞 기록까지 막히던 길을 닫는다. 구조 단계를 더할 때와 구조 단계가 객체를 바꾼 적용 뒤마다 기록부 전체에서 그 단계가 덮는 고정을 놓는다(값 기록의 고정과 다른 구조 단계의 import 고정 — 그리고 그 단계 자신의 import 고정 중 다른 구조 단계가 덮는 것). 덮인 handle은 그 단계의 hold가 "없음" 동안 같은 generation을 지키고, "있음" 동안은 살아 있는 객체다. 남는 빈틈: "있음" 동안 기록 밖에서 그 객체를 지워 회수되면 덮였던 기록의 적용이 그 객체의 실패로 알린다(로그).
+- **덮개는 기록 순서와 맞는다:** undo·redo는 Transaction 순서의 역·정방향이라, 한 handle을 덮는 단계가 "없음"인 동안 그 handle을 쓰는 기록은 그 단계보다 뒤에 적용되지 않는다(삭제 뒤 Transaction은 지운 handle을 담을 수 없고, Spawn 앞 Transaction도 그렇다).
+- **스냅샷 import 고정(리뷰 상 2 — UE `FTransaction::AddReferencedObjects`):** "없음" 항목은 스냅샷의 강한 import(바깥 대상)를 `RootRef`로 쥔다. 바깥 대상이 지운 Actor만의 강한 참조로 살던 객체(예: Level 패키지 Outer의 Actor 아닌 객체)여도 회수되지 않는다. 약한 import는 쥐지 않는다(약한 참조 규칙). 되살리면 놓는다. 고정 실패는 Warning이다(되살리기가 그 import의 실패로 알린다).
+- **`StructuralStep` 계약(리뷰 중 3·4·8):**
+  - `Apply(toRedoSide)`는 항목마다 목표 쪽으로 옮긴다. 이미 그 쪽인 항목은 아무것도 하지 않는다(같은 방향을 다시 불러도 같은 결과). 일부만 옮기고 실패할 수 있다.
+  - 기록부는 구조 단계를 방향마다 늘 적용한다(쪽 표시로 건너뛰지 않는다 — 단계 칸의 `redoSide`는 없앤다). 부분 실패 뒤 redo가 남은 항목을 건너뛰거나, 되살린 항목을 둔 채 끊기 값 단계가 다시 적용되는 어긋남이 없다.
+  - `Prepare()`(새): 첫 쓰기 전에 부른다. 할당해도 된다(World 기록은 "있음" 항목의 부분 트리를 다시 구한다 — 통지 목록 확보의 크기). 실패는 쓰기 전 실패다.
+  - `AppendChanged(revived, removed)`(새): 마지막 `Apply`가 있음·없음을 바꾼 객체를 붙이고 그 수를 낸다(성공·실패 모두). 기록부는 첫 쓰기 전에 각 목록을 이번 적용 모든 구조 단계의 `Prepare` 뒤 `Objects()` 합만큼 확보한다. 적용 중 다시 구한 부분 트리는 그 순간 있는 노드뿐이고, 그것은 `Prepare` 때 있었거나 앞 단계가 되살린 노드라 합을 넘지 않는다.
+  - "쓴 것"(개정 15에서 바뀜 — 아래): 구조 단계는 성공했거나 바꾼 객체가 있으면 쓴 것이다. 바꾼 것 없이 실패한 첫 단계만 쓰기 전 실패(Failure)다. 바꾼 것이 있는 실패는 단계별 실패이고 통지 목록에 실린다.
+  - `Finish()`(새): 적용으로 객체를 바꾼 단계마다 기록부가 덮인 고정을 놓은 뒤 부른다. World 기록은 여기서 동기 `Collect`로 회수한다(그 전에는 다른 기록의 고정이 회수를 막을 수 있다). `RecordStructural`도 단계를 더하고 고정을 놓은 뒤 `Finish`를 부른다 — 진입점은 회수를 따로 부르지 않는다.
+  - `ReleaseCoveredPins(covering)`(새): 이 단계가 쥔 고정(import) 중 covering이 덮는 것을 놓는다.
+- **기록 확보(리뷰 중 5의 일부):** `TransactionHistory::ReserveStructural()`이 단계 칸과 단계 목록 자리를 미리 확보한다(구조 진입 검사 포함). 확보한 뒤의 `RecordStructural`은 할당하지 않는다(실패 처리는 개정 15에서 바뀌었다 — 아래). 진입점은 World를 바꾸기 전에 확보한다 — 지운 뒤 기록하지 못해 되살리는 경로(회수를 막는 끊기 고정 때문에 되살릴 수도 없던 경로)를 없앤다.
+- **끊기 영수증(리뷰 중 5):** `CutStrongReferences(targets, filter, edge, user, receipt)`가 쓴 (owner, 필드)와 끊기 전 기록을 `CutReceipt`에 남긴다(새로 넣은 기록은 Transaction의 것을 가리키고, 첫 기록 규칙으로 버릴 기록은 영수증이 쥔다). `RevertCut(receipt)`은 그 기록으로 되쓰고(ApplyUndo) 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께 기록으로 남는다. 영수증은 같은 열린 Transaction에서만 쓴다(아니면 `InvalidArgument`).
+  - 진입점은 스냅샷 실패 등 아무것도 지우지 못한 실패에서 `RevertCut` 뒤 오류다(끊기만 담은 Transaction이 확정되지 않는다).
+  - 일부 파괴 요청만 실패하면 지운 것은 기록하고, 남은 Actor로 가는 끊긴 참조는 끊긴 채 기록에 남는다(Error 로그 — undo가 되돌린다). 남은 Actor의 참조만 되돌리면 같은 필드가 지운 Actor를 함께 가리켜 owner 원자 되쓰기가 실패하기 때문이다. 파괴 요청 실패는 검사 뒤라 할당 실패뿐이다.
+- **진입·적용 전 검사(리뷰 중 6):** 공통 진입은 `world.CheckSettle()`(Tick·hook 안 `Busy`)도 본다. 삭제 진입과 World 기록의 `CheckApply`는 코어 `ObjectRegistry::CheckCollectSafepoint(access)`(새 — 개정 15에서 이름과 증분 cycle 처리가 바뀌었다, 아래)도 본다. 쓰기 전에 거부해 회수 대기로 남는 일을 막는다.
+- **노드 목록 다시 만들기(리뷰 하 9):** 덮개·통지 목록은 새 배열에 만든 뒤 맞바꾼다. 할당이 실패하면 옛 목록을 둔다(Warning).
+- **적용 안 정리(리뷰 하 11):** 구조 적용의 `Settle`은 이 기록과 무관한 미룬 편집 효과·파괴 대기도 처리한다. 그 안의 hook 편집은 적용 중이라 기록되지 않는다(15.4절 적용 중 편집 규칙). 문서로만 남긴다.
+- **남은 것(리뷰 하 10):** 루트가 여럿일 때 안쪽 owner의 모양 `None`은 같은 루트 안이어도 `Unsupported`다(안전한 쪽 — 루트별로 지운다).
+- 시험: 다른 Transaction이 고정한 노드 삭제 뒤 undo·redo, 바깥 비-Actor 객체만 가리키던 Actor 삭제·Collect 뒤 undo, 여러 루트 중 일부 되살리기 실패 뒤 redo·undo와 통지(이름 점유로 실패시킨다), 끊기 영수증 되돌리기, hook·Borrow 안 삭제 진입 `Busy`, 가짜 구조 단계의 늘 적용·부분 실패 계약.
+
+**ST4c3c c2 재검토 반영(개정 15)**
+
+- **확보 풀(재검토 1):** `ReserveStructural(steps = 1)`은 단계 칸 steps개를 기록부의 확보 풀에 쌓고 단계 목록 자리를 steps + 1(hook 값 단계)만큼 잡는다(0은 `InvalidArgument`). 풀에 칸이 남은 동안 `RecordStructural`은 구조 진입 검사를 다시 하지 않는다 — 열린 Transaction(아니면 `NotFound`)과 적용 중이 아님(`Busy`)만 본다. 진입점이 World를 바꾸는 사이 hook이 연 Interactive 편집 등이 이미 바꾼 World의 기록을 막지 않게 한다. 중첩 진입이 칸이나 자리를 먼저 쓰면 자리를 늘린다(그때만 할당). Transaction이 닫히면(End 바깥·성공한 Cancel — 실패한 Cancel은 Transaction과 함께 풀을 남긴다) 버린다. 칸은 소비자에 묶이지 않으므로 남은 칸이 다음 기록의 진입 검사를 건너뛰게 하지 않는다: `ReserveStructural`이 중간에 실패하면 넣은 칸을 돌려놓고(아무것도 바꾸지 않는다), 진입점은 확보 뒤 기록 없이 끝나면 `CancelReservation(steps)`로 돌려놓는다(진입점 안 guard).
+- **확보한 기록의 실패는 Fatal이 아니다(재검토 1):** 그 사이 hook이 Transaction을 닫거나 자리를 다시 늘리지 못하면 `RecordStructural`이 실패한다. Spawn은 만든 Actor를 파괴 요청하고 그 오류다. 삭제는 Error 로그 뒤 지운 것을 되살리고(`RestoreAll` — 되살리지 못한 Actor는 Error 로그와 함께 기록 없이 지워진 채다) 끊기를 되돌린 뒤(`RevertCut`) 그 오류다. c3에서는 바꾼 부착도 되돌린다. `RevertCut`은 hook이 닫은 Transaction도 다룬다: Cancel했으면 Cancel이 끊기를 이미 되돌렸으니 무동작 성공이고, End로 닫았으면 그 Transaction이 가장 최근이라 그 기록으로 되돌리고 기록을 빼며, 끊기만 담아 비었으면 End처럼 버린다. 그 뒤 다른 Transaction이 열렸거나 더해졌으면 `InvalidArgument`다(Error 로그 — 끊기는 그 Transaction의 undo가 되돌린다).
+- **같은 Level 건너뜀(재검토 2):** 되살리기에서 실패한 항목 뒤의 같은 Level 항목은 건너뛴다(Warning). 위치 색인은 실패한 항목 자리를 셈에 넣은 값이라 넣으면 순서가 어긋난다. 항목이 (Level, 위치) 순이라 같은 Level 항목은 이웃한다. 다른 Level은 계속한다. c3의 Component 항목은 owner Actor가 같은 묶음이다.
+- **잃은 루트(재검토 3):** "있음" 항목의 루트가 기록 밖(관찰자·스크립트의 직접 파괴)에서 낡은 handle이거나 파괴 요청 상태(`InspectLifecycle`이 `Alive`가 아님)면, 또는 World 상태가 파괴 대기(기록 밖 파괴 요청 뒤 정리 전 — lifecycle은 아직 `Alive`)면 그 항목을 `lost`로 표시하고 Warning 뒤 모든 적용에서 건너뛴다. `Prepare`는 그 때문에 실패하지 않는다 — 나머지 항목과 같은 Transaction의 다른 단계를 막지 않는다.
+- **증분 cycle 닫기(재검토 4):** 코어 검사는 `CheckCollectSafepoint(access)`다(처리·생성 트랜잭션·Borrow 중 `Busy`, 증분 cycle은 보지 않는다 — 접근 규칙 오류는 그 오류). 증분 cycle은 회수 앞에서 닫는다: `Marking`은 `CancelCollection`, `Sweeping`·`Reclaiming`은 `FinishCollectionDeferringReclaim`(분류된 객체는 회수 목록에 남는다 — 다음 `Collect`·`DrainRetired`가 회수한다). 둘 다 같은 safepoint 조건이라 검사를 통과했으면 실패하지 않는다(실패하면 Warning 뒤 회수를 건너뛴다 — 회수 대기, 되살리기 전에 다시 수집한다). 편집 World의 증분 GC는 삭제가 끊어도 된다(다음 프레임이 다시 시작한다).
+- **끊기 뒤 hook 편집(재검토 5):** `CutReceipt`는 끊은 직후 각 (owner, 필드)의 내용을 찍어 둔다(미리 확보 — 찍지 못한 항목은 보지 않는다). `RevertCut`은 되쓰기 전에 지금 내용과 견주어 다르면 Warning이다(그 사이 hook이 같은 필드를 바꿨다 — 되돌리기가 그 값을 덮는다). 되돌리기는 그대로 한다(끊기 전 상태가 기준이다). 찍기는 성공한 삭제에도 끊은 필드마다 한 번이다(끊기 자체와 같은 차수 — 영수증은 끊은 직후가 아니면 그 상태를 알 수 없다). 찍지 못하면 Warning이다(감지만 꺼진다).
+- **재고정(재검토 6):** 덮개는 기록부 전체라, 덮던 구조 단계가 기록부에서 빠지면 그것 때문에 놓았던 고정이 다시 필요하다. `ReleaseRemoved`가 구조 단계가 있는 Transaction을 버린 뒤와, `Cancel`이 구조 단계가 있는 Transaction을 버린 뒤 기록부 전체를 다시 고정한다(`RefreshAllPins` — 참조 기록은 `PinReferences`로 다시 계산, 구조 단계는 새 가상 `RefreshPins(history)`). World 기록은 "없음" 항목의 강한 import 목록(스냅샷 때 남긴다)을 지금 덮개 밖의 것만 다시 고정한다. 이미 회수된 대상은 고정하지 못해 Warning이다(되살리기가 그 import의 실패로 알린다). 비용: 구조 단계가 있는 Transaction을 버릴 때마다 기록부 전체의 참조 기록을 다시 센다(기록부 예산 안 — ST4c3d에서 꽉 찬 기록부로 잰다).
+- **"쓴 것"(재검토 7):** 구조 단계는 바꾼 객체가 있어야 쓴 것이다. 이미 목표 쪽이라 바꾼 것 없이 성공한 단계는 쓴 것이 아니다 — 뒤 단계가 바꾼 것 없이 실패하면 적용 전체가 Failure이고 위치가 그대로다.
+- 시험: 삭제 도중 hook이 End로 닫으면 되살리기·끊기 되돌리기·빈 Transaction 버림, 닫힌·Cancel한·뒤에 다른 Transaction이 있는 영수증의 `RevertCut`, `CancelReservation` 뒤 진입 검사, `Sweeping` 중 삭제, 덮던 삭제를 버린 뒤 앞 삭제의 import 재고정(root 수), 정리 전 기록 밖 파괴 뒤 redo의 lost, 바꾼 것 없는 성공 뒤 실패의 Failure, 확보 칸이 남은 동안 Interactive 편집 중 기록·칸을 다 쓰면 `Busy`·닫힌 뒤 풀 버림, redo 쪽 버림과 Cancel 뒤 재고정(Collect에 살아남음), Entity ID 점유로 앞 항목이 실패하면 같은 Level 뒤 항목도 없는 채이고 점유를 치운 뒤 원래 순서로 되살림, 기록 밖에서 지운 Spawn 루트의 undo·redo 건너뜀, `Marking` 중 삭제가 cycle을 닫고 슬롯을 붙잡음, 코어 `CheckCollectSafepoint`(Borrow·생성 중 `Busy`, 증분 cycle 중·취소 뒤 성공).
+
+**ST4c3c c3 상세(개정 16)**
+
+UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 Actor를 `KeepWorldTransform`으로 떼고 자신도 부모에서 `KeepWorldTransform`으로 뗀다(LevelActor.cpp `Detach this actor's children`·`Detach from anything we were attached to` — 모두 Modify로 Transaction에 남는다). Component 삭제(서브오브젝트 편집기)는 Instance Component만 받고 `USceneComponent::DestroyComponent(bPromoteChildren = true)`로 자식을 승격한다(SceneComponent.cpp:1351 — 루트가 아니면 자신을 부모에서 `KeepWorld`로 떼고, 자식 중 EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그 부모에 `KeepWorld`로 붙이고, 나머지 자식을 승격한 자식 아래에 `KeepWorld`로 붙인다).
+
+- **진입점(`EditorBackend/WorldEditing/StructuralEdits.h`):**
+  - `AddComponentRecorded(history, world, actor, type)`(템플릿 `<T>` 포함): `World::AddComponent`의 결과를 Spawn 종류 부분 트리 기록으로 남긴다(루트가 Component). 실패 규칙은 `SpawnActorRecorded`와 같다(확보 → 추가 → 기록, 기록 실패면 파괴 요청).
+  - `DestroyComponentsRecorded(history, world, components)`: 아래 Component 삭제다.
+  - `AttachRecorded(history, world, child, parent, rules = KeepWorldTransform(), socket = {})`·`DetachRecorded(history, world, child, rule = KeepWorld)`: 부착 하나를 바꾸고 부착 기록으로 남긴다(UE 편집 부착·떼기의 기본이 `KeepWorldTransform`이다). child·parent는 이 World의 파괴 대기 아닌 SceneComponent다. 오류는 `SceneComponent::AttachTo`·`Detach`의 오류다(아무것도 바꾸지 않는다). 이미 그 상태면 기록 없이 성공이다.
+- **부착 기록(`AttachRecord` — `StructuralStep`):** 항목은 (child, 전 상태, 뒤 상태)이고 상태는 (부모, socket, 상대 Transform)이다. 적용은 redo면 앞에서부터 뒤 상태로, undo면 뒤에서부터 전 상태로 항목마다 옮긴다. 지금 상태가 목표와 같으면 건너뛴다(같은 방향을 다시 불러도 같다 — 같은 child가 여러 항목에 나와도 순서대로 거치면 끝 상태가 맞다). 옮기기는 목표 부모가 없으면 `Detach(KeepRelative)`, 있으면 `AttachTo(부모, KeepRelativeTransform, socket)` 뒤 상대 Transform이 다르면 `SetRelativeTransform(목표)`다(성분 비교 — 기록한 값을 그대로 되쓴다). 실패한 항목은 Warning 뒤 계속하고 첫 오류다(Mobility 거부·없는 부모 등). `Covers`·`Objects`는 비어 있다(부착은 객체를 없애거나 되살리지 않는다). `AppendChanged`는 옮긴 항목 수만 낸다. `CheckApply`는 `CheckSettle`이다. 기록은 진입점이 World를 바꾸면서 항목을 더한다(그때 할당 — 할당이 실패하면 이미 옮긴 항목을 거꾸로 되돌리고 그 오류).
+- **부분 트리 기록의 Component 항목:** 항목의 루트가 Actor면 owner는 Level·위치는 Level actors 색인이고, Component면 owner는 소유 Actor·위치는 `Actor::Components()` 색인이다. 없애기는 `DestroyComponent(root, hold)`, 되살리기는 `RestoreComponent(owner, snapshot, imports, hold, position)`이다. (owner, 위치) 오름차순·같은 owner 뒤 항목 건너뜀·잃은 루트 규칙은 Actor 항목과 같다. 한 기록은 한 종류의 루트만 담는다.
+- **부분 트리 기록이 부착을 함께 쥔다:** 삭제 기록은 안에 부착 기록 하나를 둔다(단계 하나 — 확보 1, 기록 실패의 되돌리기 하나). 없애기는 부착 항목을 뒤 상태로 옮긴 뒤(redo 다시 적용 — 처음 삭제 때는 이미 그 상태라 건너뛴다) 루트를 없앤다. 되살리기는 루트를 되살린 뒤 부착 항목을 전 상태로 옮긴다. 스냅샷은 떼어 낸 뒤 찍으므로 되살린 루트는 바깥 부모 없이 돌아오고 부착 기록이 원래 부모·socket·상대 Transform으로 다시 붙인다.
+- **Actor 삭제의 떼기(c2의 부착 검사를 대신):** 파괴 전에 기록하며 뗀다(KeepWorld). (1) 삭제 노드인 SceneComponent의 부모가 같은 루트의 부분 트리 밖이면(바깥 또는 다른 삭제 루트) 뗀다. (2) 삭제 노드에 붙은 자식이 삭제 집합 밖이면 뗀다(다른 삭제 루트의 자식은 (1)이 그쪽에서 뗀다). 같은 루트 안 부착은 스냅샷이 담는다.
+- **Component 삭제(UE 승격):** 받는 것은 이 World의 파괴 대기 아닌 Component다(소유 Actor도 파괴 대기가 아니어야 한다). 루트 Component(`Actor::RootComponent()`)와 선언 subobject(`ObjectRegistry::GetOrigin`이 `ClassSubobject` — UE Native 생성 Component)는 `Unsupported`다(되살리기가 `rootComponent`·subobject 필드를 되돌리지 않는다 — UE도 Instance Component만 지운다). 목록 순서대로 하나씩 SceneComponent면 UE `DestroyComponent(true)`의 비루트 경로를 기록하며 한다: 자신을 부모에서 떼고(KeepWorld — 부모가 없으면 건너뜀), 지금 자식 중 EditorOnly 타입(`TypeFlags::EditorOnly`) 아닌 첫 자식(없으면 첫 자식)을 그 부모에 붙이고(KeepWorld, socket 없음 — UE와 같다. 부모가 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld). 다른 Actor의 자식도 같다(UE 비루트 경로는 owner를 거르지 않는다). 뒤 Component의 자식 목록은 앞 Component 처리 뒤의 것이다. UE와 다른 점: 부모 자식 목록 안 순서는 Rocks에서 영속하지 않아(부모에서 유도) 승격한 자식을 옛 자리에 끼우지 않는다.
+- **삭제 순서(Actor·Component 같다):** 진입 검사·`CheckCollectSafepoint` → 검증 → 삭제 집합 → 1단계 끊기(영수증) → `ReserveStructural(1)` → 기록 만들기 → 기록하며 떼기·승격 → 없애기(`Detach` — 스냅샷·파괴·정리) → `RecordStructural`(회수). 끊기 뒤 실패는 부착 기록을 전 상태로 되돌리고(`Apply` undo 쪽) `RevertCut` 뒤 오류다. 없애기가 아무것도 지우지 못하면 같다. 기록 실패면 되살리기(`RestoreAll`) 뒤 부착을 되돌리고 `RevertCut`이다(c2 재검토와 같은 길).
+- **통지:** 부착 변경은 SceneComponent의 부착 통지(기존 경로)로 알린다. TransactionEvent의 revived·removed는 부분 트리 노드만이다.
+- 시험: AttachRecorded·DetachRecorded undo·redo 왕복(부모·socket·상대 Transform 정확히), 같은 상태 기록 없음, 바깥 Actor가 붙은 Actor 삭제 undo가 다시 붙임(월드 위치 유지 확인), 바깥 부모에 붙은 Actor 삭제·undo, 서로 붙은 두 루트 함께 삭제·undo, AddComponentRecorded undo·redo(같은 handle·이름·Components 순서), DestroyComponentsRecorded 승격(EditorOnly 아닌 첫 자식이 부모로, 나머지는 그 아래 — KeepWorld 월드 위치 유지)·undo가 원래 계층·순서로, 부모와 자식 Component 함께 삭제, 루트·선언 subobject `Unsupported`, 잃은 Component 루트 건너뜀.
 
 **ST4c3d — 비용 측정**
 
@@ -376,6 +428,9 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-07 | ST4c3c c3 설계(17.11절): `AddComponentRecorded`·`DestroyComponentsRecorded`·`AttachRecorded`·`DetachRecorded`, `AttachRecord`(항목별 전·뒤 부착 상태), 부분 트리 기록의 Component 항목·안에 쥔 부착 기록, Actor 삭제의 기록된 떼기(UE `UWorld::DestroyActor`), Component 삭제의 UE 승격(`DestroyComponent(true)` 비루트 경로), 루트·선언 subobject `Unsupported`, c2 부착 검사 없앰 |
+| 15 | 2026-12-07 | ST4c3c c2 재검토(17.11절): `ReserveStructural(steps)` 확보 풀·확보 기록의 진입 검사 생략·`CancelReservation`, hook이 닫은 Transaction의 `RevertCut`, 확보 기록 실패 Fatal 없앰(Spawn 파괴·삭제 되살리기와 `RevertCut`), 같은 Level 뒤 항목 건너뜀, 잃은 루트 `lost`, 코어 `CheckCollectSafepoint`(이름 바꿈)·증분 cycle 닫기, 끊기 뒤 hook 편집 Warning, `RefreshAllPins`·`StructuralStep::RefreshPins`, 바꾼 것 없는 성공은 쓴 것이 아님 |
+| 14 | 2026-12-07 | ST4c3c c2 리뷰(17.11절): 덮개는 기록부 전체(`IsCovered`), 스냅샷 강한 import 고정, `StructuralStep` 늘 적용·항목별 부분 실패·`Prepare`·`AppendChanged`·`Finish`·`ReleaseCoveredPins`(단계 칸 `redoSide` 없앰), `ReserveStructural`, 끊기 영수증 `CutReceipt`·`RevertCut`, 진입 `CheckSettle`·코어 `ObjectRegistry::CheckCollect`, 노드 목록 맞바꾸기 |
 | 13 | 2026-12-07 | ST4c3c c2 상세(17.11절): 간선 거르기(`EdgeFilter`), `World::CheckSettle`, `StructuralStep`의 `Objects`·`ObjectsPresent`·`SnapshotBytes`, `TransactionEvent::revived`·`removed`, `maxSnapshotBytes`, `SubtreeRecord`(항목 여럿·없애기·되살리기·부분 실패), `SpawnActorRecorded`·`DestroyActorsRecorded`(부착 검사 — c3 전까지 `Unsupported`, 루트 사이 참조 끊기) |
 | 12 | 2026-12-07 | ST4c3c1 리뷰: `CutStrongReferences` 대상별 실패는 쓰인 owner를 되돌려 "아무것도 쓰지 않음", Required 필드 끊기 `Unsupported`(`StrongReferenceField::required`), `FindStrongReferrers`는 생성 트랜잭션 중 `Busy`, 다리 고정은 기록 내용까지(단계 사이 빈틈), 대상별 결과를 받지 못하면 Fatal, 끊기의 관찰자 origin |
 | 11 | 2026-12-07 | ST4c3b 리뷰: undo·redo·Cancel 모두 적용 전 구조 단계 `CheckApply`, 값 단계의 "쓴 것"은 쓰인 객체가 있을 때, 적용 동안 다리 고정, origin `Undo` 편집 취소도 열린 편집을 닫음, 열린 편집 안 Cancel `Busy`, 취소 유지 경로 의미, 예산 계수 다시 세기 |

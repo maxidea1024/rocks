@@ -8,7 +8,7 @@
 // 이름은 모든 대상에 있는 Engine 모듈이 가져야 같은 프로젝트 설정 파일을 서버도 읽는다. 값은
 // 호스트가 부트에서 읽어 SplashScreen에 넘긴다(SplashScreen은 Config를 모른다).
 //
-// 프로젝트 설정 예(<Project>/Config/Engine.json):
+// 프로젝트 설정 예(<Project>/Config/Engine.json5):
 //   "Settings": {
 //     "ui.splash.game.show_progress_text": true,
 //     "ui.splash.game.copyright": "(c) 2026 My Studio"

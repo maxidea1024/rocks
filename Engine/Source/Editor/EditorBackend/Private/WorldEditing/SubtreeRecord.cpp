@@ -1,12 +1,18 @@
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/FieldCodecHooks.h>
+#include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/World.h>
@@ -30,11 +36,40 @@ bool IsReclaimed(World& world, ObjectHandle node) noexcept {
     return state && state.Value() == ObjectLifecycle::Retired;
 }
 
+// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
+// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
+void CollectNow(World& world, const char* what) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    const GcPhase phase = objects.CollectionPhase();
+    Result<void> closed = Result<void>::Success();
+    if (phase == GcPhase::Marking) {
+        closed = objects.CancelCollection(world.Access());
+    } else if (phase != GcPhase::Idle) {
+        closed = objects.FinishCollectionDeferringReclaim(world.Access());
+    }
+
+    if (!closed) {
+        Log::Warning(LogEditorBackend,
+                     "{What} could not close the running incremental collection ({Error})", what,
+                     ErrorCodeName(closed.Error()));
+        return;
+    }
+
+    if (auto collected = objects.Collect(world.Access()); !collected) {
+        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
+                     what, ErrorCodeName(collected.Error()));
+    }
+}
+
 } // namespace
 
-SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind) noexcept
-    : allocator_(allocator), world_(world), kind_(kind), entries_(allocator), objects_(allocator),
-      covered_(allocator) {
+SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept
+    : allocator_(allocator), world_(world), kind_(kind), roots_(roots), attach_(allocator, world),
+      entries_(allocator), objects_(allocator), covered_(allocator) {
+}
+
+StringView SubtreeRecord::RootNoun() const noexcept {
+    return roots_ == Roots::Actor ? StringView("Actor") : StringView("Component");
 }
 
 Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
@@ -48,8 +83,12 @@ Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
 }
 
 Result<void> SubtreeRecord::DescribePresent() noexcept {
+    if (!AnyPresent()) {
+        return Result<void>::Success();
+    }
+
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present) {
+        if (!entry->present || entry->lost) {
             continue;
         }
 
@@ -63,33 +102,72 @@ Result<void> SubtreeRecord::DescribePresent() noexcept {
 
 Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
     entry.nodes.Clear();
+    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
+    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+    // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
+    // 하 4).
+    auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
+    bool pending = true;
+    if (roots_ == Roots::Actor) {
+        auto actorState = world_.GetActorState(entry.root);
+        pending = !actorState || actorState.Value() == ActorState::PendingDestroy;
+    } else {
+        auto componentState = world_.GetComponentState(entry.root);
+        pending = !componentState || componentState.Value() == ComponentState::PendingDestroy;
+    }
+
+    if (!state || state.Value() != ObjectLifecycle::Alive || pending) {
+        Log::Warning(LogEditorBackend,
+                     "{Kind} #{Slot} was destroyed outside the transaction history; its recorded "
+                     "change is skipped",
+                     RootNoun(), entry.root.slot);
+        entry.lost = true;
+        return Result<void>::Success();
+    }
+
     if (auto collected = world_.CollectSubtree(entry.root, entry.nodes); !collected) {
         return collected;
     }
 
-    auto level = world_.GetActorLevel(entry.root);
-    if (!level) {
-        return Result<void>::Failure(level.Error());
-    }
-
-    entry.level = level.Value();
     const ObjectHandle root = entry.root;
     bool listed = false;
     usize position = 0;
-    auto found = world_.With<Level>(entry.level, [&](Level& value) noexcept {
-        const Span<const ObjectHandle> actors = value.Actors();
-        for (usize index = 0; index < actors.Size() && !listed; ++index) {
-            listed = actors[index] == root;
+    const auto find = [&](Span<const ObjectHandle> list) noexcept {
+        for (usize index = 0; index < list.Size() && !listed; ++index) {
+            listed = list[index] == root;
             position = index;
         }
-    });
-    if (!found) {
-        return Result<void>::Failure(found.Error());
+    };
+    if (roots_ == Roots::Actor) {
+        auto level = world_.GetActorLevel(root);
+        if (!level) {
+            return Result<void>::Failure(level.Error());
+        }
+
+        entry.owner = level.Value();
+        auto found =
+            world_.With<Level>(entry.owner, [&](Level& value) noexcept { find(value.Actors()); });
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+    } else {
+        auto owner = world_.With<Component>(
+            root, [](Component& value) noexcept { return value.GetOwner(); });
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        entry.owner = owner.Value();
+        auto found = world_.With<Actor>(entry.owner,
+                                        [&](Actor& value) noexcept { find(value.Components()); });
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
     }
 
-    // GetActorLevel이 준 Level의 actors에 없으면 World 장부가 어긋났다(계약 위반).
+    // owner 목록에 없으면 World 장부가 어긋났다(계약 위반).
     if (!listed) {
-        platform::Fatal("An actor is missing from the actor list of its own level");
+        platform::Fatal("A structural record root is missing from the list of its own owner");
     }
 
     entry.position = static_cast<uint32>(position);
@@ -119,8 +197,55 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         (void)entry.imports.TryPushBack(external.target);
     }
 
+    PinImports(entry, saved.Value().Externals());
     entry.snapshot = saved.Value().TakeBytes();
     return Result<void>::Success();
+}
+
+void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
+    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
+    // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
+    entry.pins.Clear();
+    entry.strongImports.Clear();
+    usize strong = 0;
+    for (const GraphExternal& external : externals) {
+        strong += external.weakOnly ? 0 : 1;
+    }
+
+    usize failed = 0;
+    ErrorCode firstError = ErrorCode::None;
+    Result<void> reserved = entry.pins.TryReserve(strong);
+    if (reserved) {
+        reserved = entry.strongImports.TryReserve(strong);
+    }
+
+    if (!reserved) {
+        failed = strong;
+        firstError = reserved.Error();
+    }
+
+    for (usize index = 0; failed == 0 && index < externals.Size(); ++index) {
+        if (externals[index].weakOnly) {
+            continue;
+        }
+
+        (void)entry.strongImports.TryPushBack(externals[index].target);
+        auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
+        if (!pin) {
+            ++failed;
+            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+            continue;
+        }
+
+        (void)entry.pins.TryPushBack(Move(pin.Value()));
+    }
+
+    if (failed != 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                     "alive ({Error}); restoring it may fail",
+                     failed, entry.root.slot, ErrorCodeName(firstError));
+    }
 }
 
 Result<void> SubtreeRecord::RebuildObjects() noexcept {
@@ -129,11 +254,12 @@ Result<void> SubtreeRecord::RebuildObjects() noexcept {
         total += entry->nodes.Size();
     }
 
-    objects_.Clear();
-    covered_.Clear();
-    Result<void> reserved = objects_.TryReserve(total);
+    // 새 배열에 만든 뒤 맞바꾼다 — 할당이 실패하면 옛 덮개가 남아 고정 제외가 사라지지 않는다.
+    Array<ObjectHandle> objects(allocator_);
+    Array<ObjectHandle> covered(allocator_);
+    Result<void> reserved = objects.TryReserve(total);
     if (reserved) {
-        reserved = covered_.TryReserve(total);
+        reserved = covered.TryReserve(total);
     }
 
     if (!reserved) {
@@ -141,26 +267,24 @@ Result<void> SubtreeRecord::RebuildObjects() noexcept {
     }
 
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        (void)objects_.TryAppend(entry->nodes.View());
+        (void)objects.TryAppend(entry->nodes.View());
     }
 
-    (void)covered_.TryAppend(objects_.View());
-    algo::Sort(covered_.View(), &ObjectHandleLess);
+    (void)covered.TryAppend(objects.View());
+    algo::Sort(covered.View(), &ObjectHandleLess);
+    objects_ = Move(objects);
+    covered_ = Move(covered);
     return Result<void>::Success();
 }
 
-Result<void> SubtreeRecord::RemoveAll() noexcept {
-    const Result<void> detached = Detach();
-    if (AnyAbsent()) {
-        Reclaim();
-    }
-
-    return detached.IsOk() ? Result<void>::Success() : Result<void>::Failure(detached.Error());
-}
-
 Result<void> SubtreeRecord::Detach() noexcept {
+    // 부착을 먼저 뒤 상태로 옮긴다(처음 삭제 때는 이미 그 상태다 — redo 다시 적용). 실패는 항목별
+    // Warning이고 없애기는 계속한다(World가 남은 부착을 기록 없이 끊고, undo가 전 상태로 되붙인다).
+    const Result<void> reattached = attach_.MoveAll(true);
+    const ErrorCode attachError = reattached ? ErrorCode::None : reattached.Error();
     if (!AnyPresent()) {
-        return Result<void>::Success();
+        return attachError == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(attachError);
     }
 
     if (auto described = DescribePresent(); !described) {
@@ -170,7 +294,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
     // 모두 찍은 뒤 모두 파괴한다(17.3절 3단계) — 하나라도 못 찍으면 아무것도 바꾸지 않는다.
     Result<void> prepared = Result<void>::Success();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present && prepared) {
+        if (entry->present && !entry->lost && prepared) {
             prepared = Snapshot(*entry);
         }
     }
@@ -180,6 +304,8 @@ Result<void> SubtreeRecord::Detach() noexcept {
             if (entry->present) {
                 entry->snapshot.Empty();
                 entry->imports.Empty();
+                entry->strongImports.Empty();
+                entry->pins.Empty();
             }
         }
 
@@ -188,54 +314,63 @@ Result<void> SubtreeRecord::Detach() noexcept {
 
     ErrorCode firstError = ErrorCode::None;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present) {
+        if (!entry->present || entry->lost) {
             continue;
         }
 
-        if (auto destroyed = world_.DestroyActor(entry->root, entry->hold); !destroyed) {
-            Log::Warning(LogEditorBackend, "Actor #{Slot} could not be deleted ({Error})",
-                         entry->root.slot, ErrorCodeName(destroyed.Error()));
+        const Result<void> destroyed = roots_ == Roots::Actor
+                                           ? world_.DestroyActor(entry->root, entry->hold)
+                                           : world_.DestroyComponent(entry->root, entry->hold);
+        if (!destroyed) {
+            Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be deleted ({Error})",
+                         RootNoun(), entry->root.slot, ErrorCodeName(destroyed.Error()));
             firstError = firstError == ErrorCode::None ? destroyed.Error() : firstError;
             entry->snapshot.Empty();
             entry->imports.Empty();
+            entry->strongImports.Empty();
+            entry->pins.Empty();
             continue;
         }
 
         entry->present = false;
+        entry->changed = true;
+        reclaimDue_ = true;
     }
 
-    // 정리(이름 놓기 — 17.3절 5단계). 회수는 Reclaim이다.
+    // 정리(이름 놓기 — 17.3절 5단계). 회수는 Finish다.
     if (auto settled = world_.Settle(); !settled) {
-        Log::Warning(LogEditorBackend, "Deleting actors could not settle the world ({Error})",
+        Log::Warning(LogEditorBackend, "Deleting objects could not settle the world ({Error})",
                      ErrorCodeName(settled.Error()));
     }
 
-    // 되살리기는 (Level, 위치) 오름차순이다 — 없앨 때의 색인이라 같은 Level의 여러 항목이 원래
+    // 되살리기는 (owner, 위치) 오름차순이다 — 없앨 때의 색인이라 같은 owner의 여러 항목이 원래
     // 순서로 돌아간다.
     algo::Sort(entries_.View(), [](const UniquePtr<SubtreeEntry>& left,
                                    const UniquePtr<SubtreeEntry>& right) noexcept {
-        if (!(left->level == right->level)) {
-            return ObjectHandleLess(left->level, right->level);
+        if (!(left->owner == right->owner)) {
+            return ObjectHandleLess(left->owner, right->owner);
         }
 
         return left->position < right->position;
     });
     if (auto rebuilt = RebuildObjects(); !rebuilt) {
-        Log::Warning(LogEditorBackend, "A deleted actor list could not be reordered ({Error})",
+        Log::Warning(LogEditorBackend, "A deleted object list could not be reordered ({Error})",
                      ErrorCodeName(rebuilt.Error()));
     }
 
+    firstError = firstError == ErrorCode::None ? attachError : firstError;
     return firstError == ErrorCode::None ? Result<void>::Success()
                                          : Result<void>::Failure(firstError);
 }
 
-void SubtreeRecord::Reclaim() noexcept {
-    // 동기 회수로 슬롯을 붙잡는다(17.3절 5단계). 회수되지 않은 노드는 회수 대기다.
-    if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
-        Log::Warning(LogEditorBackend,
-                     "Deleting actors could not collect the deleted objects ({Error})",
-                     ErrorCodeName(collected.Error()));
+void SubtreeRecord::Finish() noexcept {
+    if (!reclaimDue_) {
+        return;
     }
+
+    // 동기 회수로 슬롯을 붙잡는다(17.3절 5단계). 회수되지 않은 노드는 회수 대기다.
+    reclaimDue_ = false;
+    CollectNow(world_, "Deleting objects");
 
     usize pending = 0;
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
@@ -270,39 +405,66 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
     // 회수 대기 노드는 다시 수집한다(17.3절 5단계 — 그래도 남으면 RestoreActor가 실패한다).
     if (pending) {
-        if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
-            Log::Warning(LogEditorBackend,
-                         "Restoring actors could not collect the deleted objects ({Error})",
-                         ErrorCodeName(collected.Error()));
-        }
+        CollectNow(world_, "Restoring objects");
     }
 
+    // 실패한 항목은 없음으로 두고 나머지를 계속 되살린다(첫 오류를 돌려준다 — 같은 방향을 다시
+    // 적용하면 남은 항목만 한다). 같은 Level의 뒤 항목은 위치 색인이 실패한 항목 자리를 셈에 넣어
+    // 어긋나므로 건너뛴다(17.11절 c2 재검토 — 항목은 (Level, 위치) 순이라 이웃한다).
+    ErrorCode firstError = ErrorCode::None;
+    ObjectHandle failedOwner{};
+    bool anyFailed = false;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
         }
 
-        auto restored = world_.RestoreActor(entry->level, entry->snapshot.View(),
-                                            entry->imports.View(), entry->hold, entry->position);
+        if (anyFailed && entry->owner == failedOwner) {
+            Log::Warning(LogEditorBackend,
+                         "{Kind} #{Slot} is not restored because an earlier one of the same owner "
+                         "could not be restored",
+                         RootNoun(), entry->root.slot);
+            continue;
+        }
+
+        auto restored =
+            roots_ == Roots::Actor
+                ? world_.RestoreActor(entry->owner, entry->snapshot.View(), entry->imports.View(),
+                                      entry->hold, entry->position)
+                : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
+                                          entry->imports.View(), entry->hold, entry->position);
         if (!restored) {
-            Log::Warning(LogEditorBackend, "Actor #{Slot} could not be restored ({Error})",
-                         entry->root.slot, ErrorCodeName(restored.Error()));
-            return Result<void>::Failure(restored.Error());
+            Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be restored ({Error})",
+                         RootNoun(), entry->root.slot, ErrorCodeName(restored.Error()));
+            firstError = firstError == ErrorCode::None ? restored.Error() : firstError;
+            failedOwner = entry->owner;
+            anyFailed = true;
+            continue;
         }
 
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
         entry->snapshot.Empty();
         entry->imports.Empty();
+        entry->strongImports.Empty();
+        entry->pins.Empty();
         entry->hold.Release();
         entry->present = true;
+        entry->changed = true;
     }
 
-    return Result<void>::Success();
+    // 되살린 뒤 부착을 전 상태로 옮긴다(되살리지 못한 노드가 낀 항목은 항목별 실패다).
+    const Result<void> reattached = attach_.MoveAll(false);
+    if (!reattached && firstError == ErrorCode::None) {
+        firstError = reattached.Error();
+    }
+
+    return firstError == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(firstError);
 }
 
 bool SubtreeRecord::AnyPresent() const noexcept {
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present) {
+        if (entry->present && !entry->lost) {
             return true;
         }
     }
@@ -321,13 +483,53 @@ bool SubtreeRecord::AnyAbsent() const noexcept {
 }
 
 Result<void> SubtreeRecord::CheckApply() const noexcept {
-    return world_.CheckSettle();
+    if (auto settled = world_.CheckSettle(); !settled) {
+        return settled;
+    }
+
+    return world_.Objects().CheckCollectSafepoint(world_.Access());
+}
+
+Result<void> SubtreeRecord::Prepare() noexcept {
+    return DescribePresent();
 }
 
 Result<void> SubtreeRecord::Apply(bool toRedoSide) noexcept {
-    // redo 쪽은 작업 전 상태다: 삭제면 있음, Spawn이면 없음.
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        entry->changed = false;
+    }
+
+    // redo 쪽은 작업 전 상태다: 삭제면 있음, Spawn이면 없음. 이미 그 쪽인 항목은 그대로다.
     const bool wantPresent = toRedoSide == (kind_ == Kind::Destroy);
-    return wantPresent ? RestoreAll() : RemoveAll();
+    return wantPresent ? RestoreAll() : Detach();
+}
+
+usize SubtreeRecord::AppendChanged(Array<ObjectHandle>& revived,
+                                   Array<ObjectHandle>& removed) const noexcept {
+    usize changed = 0;
+    Result<void> listed = Result<void>::Success();
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->changed) {
+            continue;
+        }
+
+        changed += entry->nodes.Size();
+        if (listed) {
+            listed = (entry->present ? revived : removed).TryAppend(entry->nodes.View());
+        }
+    }
+
+    // 부착 변경은 바꾼 수에만 센다(통지는 SceneComponent 경로). 자리는 기록부가 확보했다(Prepare 뒤
+    // Objects() 합) — 넘치면 계약이 어긋났다.
+    changed += attach_.MovedCount();
+    if (!listed) {
+        Log::Warning(LogEditorBackend,
+                     "Objects changed by a structural undo could not be listed ({Error}); "
+                     "listeners may miss them",
+                     ErrorCodeName(listed.Error()));
+    }
+
+    return changed;
 }
 
 bool SubtreeRecord::Covers(ObjectHandle handle) const noexcept {
@@ -335,15 +537,60 @@ bool SubtreeRecord::Covers(ObjectHandle handle) const noexcept {
 }
 
 usize SubtreeRecord::BoxCount() const noexcept {
-    return entries_.Size();
+    return entries_.Size() + attach_.EntryCount();
 }
 
 Span<const ObjectHandle> SubtreeRecord::Objects() const noexcept {
     return objects_.View();
 }
 
-bool SubtreeRecord::ObjectsPresent() const noexcept {
-    return !AnyAbsent();
+void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        for (usize index = entry->pins.Size(); index > 0; --index) {
+            if (covering.Covers(entry->pins[index - 1].Handle())) {
+                (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
+            }
+        }
+    }
+}
+
+void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            continue;
+        }
+
+        entry->pins.Clear();
+        usize failed = 0;
+        ErrorCode firstError = ErrorCode::None;
+        if (auto reserved = entry->pins.TryReserve(entry->strongImports.Size()); !reserved) {
+            failed = entry->strongImports.Size();
+            firstError = reserved.Error();
+        }
+
+        for (usize index = 0; failed == 0 && index < entry->strongImports.Size(); ++index) {
+            const ObjectHandle target = entry->strongImports[index];
+            if (history.IsCovered(target)) {
+                continue;
+            }
+
+            auto pin = world_.Objects().TryPin<Object>(world_.Access(), target);
+            if (!pin) {
+                ++failed;
+                firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+                continue;
+            }
+
+            (void)entry->pins.TryPushBack(Move(pin.Value()));
+        }
+
+        if (failed != 0) {
+            Log::Warning(LogEditorBackend,
+                         "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                         "alive again ({Error}); restoring it may fail",
+                         failed, entry->root.slot, ErrorCodeName(firstError));
+        }
+    }
 }
 
 usize SubtreeRecord::SnapshotBytes() const noexcept {

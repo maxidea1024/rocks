@@ -192,6 +192,13 @@ struct ManagerReleaseQueue {
     ManagerSlot* head = nullptr;
 };
 
+// Discard 통지 관찰자 칸이다(11.7절 15).
+struct ManagerDiscardObserver {
+    AssetDiscardObserver observer = nullptr;
+    void* user = nullptr;
+    uint64 id = 0;
+};
+
 struct AssetManager::Impl {
     Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept;
     ~Impl();
@@ -210,6 +217,15 @@ struct AssetManager::Impl {
     bool shutDown = false;
     // callback·보류 명령 실행 중인지다(Pump·LoadBlocking·Shutdown은 WrongContext — 11.7절 5).
     bool inCallback = false;
+
+    // Discard 통지 관찰자(등록 순서)와 다음 id다(11.7절 15).
+    ManagerDiscardObserver discardObservers[MaxAssetDiscardObservers] = {};
+    uint32 discardObserverCount = 0;
+    uint64 nextDiscardObserver = 1;
+    // 이번 Pump에 Discard를 시작한 단위의 구성 AssetId와 단위마다 끝 자리다(ProcessClosing이 모으고
+    // NotifyDiscards가 부른다 — 단위 표를 도는 중에 관찰자를 부르지 않는다). 용량은 Pump가 잡는다.
+    Array<AssetId> discardedAssets;
+    Array<uint32> discardedUnitEnds;
 
     // handle 슬롯(고정 블록)과 빈 칸 목록, 살아 있는 handle 객체 수(다른 스레드가 줄인다)다.
     ManagerSlotBlock* blocks[ManagerMaxSlotBlocks] = {};
@@ -317,6 +333,8 @@ struct AssetManager::Impl {
     uint64 LoaderHolds(uint32 unit) const noexcept;
     void JudgeClosing() noexcept;
     uint32 ProcessClosing(uint32 maxDiscards) noexcept;
+    // ProcessClosing이 모은 단위마다 Discard 관찰자를 부른다(11.7절 15).
+    void NotifyDiscards() noexcept;
     void EndUnit(uint32 unit) noexcept;
 };
 

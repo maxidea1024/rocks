@@ -12,7 +12,7 @@
 #include <TargetProfiles/TargetProfile.h>
 
 // 쿠킹 설정이다(Docs/Design/AssetSystem 10절, 10.2절 결정 2·3 — A4a). 대상 프로파일(TargetProfile —
-// TargetProfiles 모듈, 10.3.1절 A4f1)과 쿠킹 규칙(CookSettings — `Config/CookSettings.json`)을
+// TargetProfiles 모듈, 10.3.1절 A4f1)과 쿠킹 규칙(CookSettings — `Config/CookSettings.json5`)을
 // ReflectionText ImportJson으로 읽는다(struct 재귀 멤버 병합·배열 통째 교체). 두 설정의 SHA-256은
 // 쿠킹 매니페스트 헤더·cookKey 입력이다(NuggetKeyWriter WriteReflected — 필드 이름·타입·값).
 //
@@ -93,7 +93,7 @@ struct EngineRequiredAsset {
     ROCKS_PROPERTY() String type;
 };
 
-// 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json` — 10.4절 결정 1)이다. 엔진이 정하고
+// 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json5` — 10.4절 결정 1)이다. 엔진이 정하고
 // 프로젝트가 덮지 않는다. requiredAssets는 모든 쿠킹(프로젝트·엔진 전용)의 뿌리다.
 ROCKS_STRUCT()
 struct EngineContentSettings {
@@ -108,9 +108,9 @@ struct EngineContentSettings {
 // 설정 파일 크기 상한이다(TargetProfiles 설정 JSON 층과 같다).
 inline constexpr usize CookConfigMaxFileBytes = ConfigJsonMaxFileBytes;
 // 프로젝트 설정 디렉터리 안의 쿠킹 규칙 파일이다.
-inline constexpr StringView CookSettingsFile = "CookSettings.json";
+inline constexpr StringView CookSettingsFile = "CookSettings.json5";
 // 엔진 설정 디렉터리 안의 엔진 콘텐츠 설정 파일이다(10.4절 — 필수).
-inline constexpr StringView EngineContentFile = "EngineContent.json";
+inline constexpr StringView EngineContentFile = "EngineContent.json5";
 
 // 설정을 읽는 문맥이다. 모두 빌림이고 호출 동안 살아 있어야 한다. registry·access·types는 설정
 // struct의 리플렉션 타입이 등록된 곳이다(쿠커는 에디터 Registry를 쓴다).
@@ -213,7 +213,7 @@ ROCKS_ASSETCOOKER_API Result<ContentHash> HashTargetProfile(const CookConfigCont
 ROCKS_ASSETCOOKER_API Result<ContentHash> HashCookSettings(const CookConfigContext& context,
                                                            const CookSettings& settings) noexcept;
 
-// 엔진 콘텐츠 설정을 읽는다(`<engineConfigDirectory>/EngineContent.json` — 10.4절 결정 1). 파일은
+// 엔진 콘텐츠 설정을 읽는다(`<engineConfigDirectory>/EngineContent.json5` — 10.4절 결정 1). 파일은
 // 필수다: 없으면 NotFound(failure: code InvalidSetting, file EngineContent, field None — 조용히 빈
 // 목록으로 대체하지 않는다). 거부(InvalidSetting): JSON 문법·대입 진단(CookSettings와 같다),
 // RequiredAsset(index = 항목, item = 칸): path가 `/Engine` 논리 경로가 아님·에디터 콘텐츠
