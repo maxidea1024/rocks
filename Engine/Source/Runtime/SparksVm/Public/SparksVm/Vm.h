@@ -335,6 +335,9 @@ private:
     // host 명령(GETF·SETF·GETCTX·CALLN·NEWLIT — VmHostCalls.cpp, SparksVm 6.2절)을 실행한다.
     VmFaultKind CallHost(Opcode op, uint32 word, uint32 extra, const Banks& banks,
                          ErrorCode& error) noexcept;
+    // 캡처 중 refs[0..count)에 component 초안 handle이 있는지다(EI2f9 f9-D3 — 초안은 버퍼·언어
+    // 함수·리터럴 인자로 가지 않는다). 캡처 밖이면 거짓.
+    bool DraftAmong(const uint64* refs, uint32 count) const noexcept;
     // NEWC(ScriptRuntime 12절 EI2f9 f9-D3): 초기값 캡처 중에만 host의 초안 handle로 초안을 만든다.
     VmFaultKind NewComponentDraft(uint32 word, const Banks& banks, ErrorCode& error) noexcept;
     // EMIT(SparksRuntime 2.3절)을 session 발행 큐에 넣는다.

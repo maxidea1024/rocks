@@ -24,11 +24,12 @@ constexpr StringView Schema = R"({ "format": 1, "package": "Rocks", "module": "F
 { "name": "Collider", "id": "53534454000000000000000000000003", "kind": "object", "base": "Component", "fields": [
   { "name": "Radius", "id": "53534454000000000000000000000301", "type": "float32", "access": "readWrite" },
   { "name": "Count", "id": "53534454000000000000000000000302", "type": "int32", "access": "readWrite" },
-  { "name": "Label", "id": "53534454000000000000000000000303", "type": "string", "access": "readWrite" } ] }
+  { "name": "Label", "id": "53534454000000000000000000000303", "type": "string", "access": "readWrite" },
+  { "name": "Target", "id": "53534454000000000000000000000304", "type": "Component?", "access": "readWrite" } ] }
 ] })";
 
 constexpr StringView Program = R"(open class Owner : Thing {
-    let Range = Collider(Radius: 200.0, Count: 3, Label: "r");
+    let Range = Collider(Radius: 200.0, Count: 3, Label: "r", Target: null);
     let Plain = Collider();
     var Score = 2;
 }
@@ -40,6 +41,7 @@ class Child : Owner {
 class Spare : Thing {
     var First: Collider?;
     var Second: Collider?;
+    var Pack: Array<Collider>;
 
     fn Twice() {
         let made = Collider(Count: 1);
@@ -49,6 +51,22 @@ class Spare : Thing {
 
     fn Once() {
         First = Collider(Count: 1);
+    }
+
+    fn Nest() {
+        let inner = Collider();
+        First = Collider(Target: inner);
+    }
+
+    fn Reread() {
+        First = Collider();
+        Second = First;
+    }
+
+    fn Listed() {
+        let made = Collider();
+        First = made;
+        Pack = [made];
     }
 }
 
@@ -71,6 +89,7 @@ constexpr uint64 TypeBinding = 50;
 constexpr uint64 RadiusBinding = 1;
 constexpr uint64 CountBinding = 2;
 constexpr uint64 LabelBinding = 3;
+constexpr uint64 TargetBinding = 4;
 constexpr uint64 DraftBase = uint64(1) << 62;
 
 // 엔진 없이 session을 돌리는 host다: 초안 handle은 DraftBase + index(drift면 호출마다 늘어난다 —
@@ -81,6 +100,7 @@ public:
     bool drift = false;
     uint32 handed = 0;
     uint32 setFields = 0;
+    uint32 aliveDrafts = 0;
 
     Result<VmHostBinding> Bind(const VmBindRequest& request,
                                StringBuilderBase& reason) noexcept override {
@@ -99,6 +119,9 @@ public:
             } else if (request.name == "Collider.Label") {
                 binding.id = LabelBinding;
                 binding.bank = 2;
+            } else if (request.name == "Collider.Target") {
+                binding.id = TargetBinding;
+                binding.bank = 1;
             } else {
                 reason.AppendFormat("'{}' is not a fixture field", request.name);
                 return Result<VmHostBinding>::Failure(ErrorCode::Unsupported);
@@ -112,7 +135,8 @@ public:
     }
 
     bool IsAlive(uint64 handle) noexcept override {
-        // 초안 handle은 객체가 아니다(VM이 넘기지 않는다 — 넘기면 시험이 실패하게 거짓).
+        // 초안 handle은 객체가 아니다(VM이 넘기지 않는다 — 넘기면 센다).
+        aliveDrafts += handle >= DraftBase ? 1 : 0;
         return handle != 0 && handle < DraftBase;
     }
 
@@ -271,13 +295,17 @@ TEST(ScriptSession_ComponentDraftsAreCaptured) {
     CHECK(scene.initial.refs[range] == 0);
     CHECK(scene.initial.refs[plain] == 0);
 
-    // Range의 쓰기 셋(인자 순서), Plain은 쓰기 없음.
-    CHECK(scene.initial.componentWrites.Size() == 3);
+    // Range의 쓰기 넷(인자 순서 — Scalar·Buf·Ref), Plain은 쓰기 없음.
+    CHECK(scene.initial.componentWrites.Size() == 4);
     const uint32 radius = scene.WriteOf(0, RadiusBinding);
     const uint32 count = scene.WriteOf(0, CountBinding);
     const uint32 label = scene.WriteOf(0, LabelBinding);
     REQUIRE(radius != NoBytecodeIndex && count != NoBytecodeIndex && label != NoBytecodeIndex);
-    CHECK(radius < count && count < label);
+    const uint32 target = scene.WriteOf(0, TargetBinding);
+    REQUIRE(target != NoBytecodeIndex);
+    CHECK(radius < count && count < label && label < target);
+    CHECK(scene.initial.componentWrites[target].bank == 1);
+    CHECK(scene.initial.componentValues[scene.initial.componentWrites[target].at] == 0);
     CHECK(!scene.initial.componentWrites[count].local);
     CHECK(scene.initial.componentWrites[count].bank == 0);
     CHECK(scene.initial.componentValues[scene.initial.componentWrites[count].at] == 3);
@@ -294,6 +322,11 @@ TEST(ScriptSession_ComponentDraftsAreCaptured) {
     CHECK(call.Binding() == LabelBinding);
     REQUIRE(call.Buffers().Size() == 1);
     CHECK(VmStringOf(call.Buffers()[0]) == StringView("r"));
+    REQUIRE(scene.session.DraftWriteCall(scene.initial, target, call));
+    CHECK(call.Binding() == TargetBinding);
+    REQUIRE(call.Refs().Size() == 1);
+    CHECK(call.Refs()[0] == 0);
+    CHECK(call.Scalars().Size() == 0);
     CHECK(!scene.session.DraftWriteCall(
         scene.initial, static_cast<uint32>(scene.initial.componentWrites.Size()), call));
 
@@ -350,6 +383,15 @@ TEST(ScriptSession_ComponentDraftContract) {
     Scene scene(allocator);
     REQUIRE(scene.Build(allocator));
     scene.PatchInitializer("Spare", "DropInit");
+    CHECK(NeedsInit(scene.Capture("Spare")));
+    // 초안 비교(Alive)는 host에 초안을 넘기지 않는다.
+    CHECK(scene.host.aliveDrafts == 0);
+    // 초안을 다른 초안의 값으로·임시 저장소에서 다시 읽기·배열 원소로 담기는 계약 위반이다.
+    scene.PatchInitializer("Spare", "Spare.Nest");
+    CHECK(NeedsInit(scene.Capture("Spare")));
+    scene.PatchInitializer("Spare", "Spare.Reread");
+    CHECK(NeedsInit(scene.Capture("Spare")));
+    scene.PatchInitializer("Spare", "Spare.Listed");
     CHECK(NeedsInit(scene.Capture("Spare")));
     scene.PatchInitializer("Spare", "ReadInit");
     CHECK(NeedsInit(scene.Capture("Spare")));

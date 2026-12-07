@@ -34,6 +34,20 @@ bool VmExecution::Alive(uint64 handle) noexcept {
     return handle != 0 && host != nullptr && host->IsAlive(handle);
 }
 
+bool VmExecution::DraftAmong(const uint64* refs, uint32 count) const noexcept {
+    if (session_ == nullptr || session_->capture_ == nullptr) {
+        return false;
+    }
+
+    for (uint32 at = 0; at < count; ++at) {
+        if (session_->DraftIndex(refs[at]) != NoBytecodeIndex) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 VmFaultKind VmExecution::NewComponentDraft(uint32 word, const Banks& banks,
                                            ErrorCode& error) noexcept {
     // 실행 중 component 생성은 full이고 reload의 재생성은 L2다(SL 4.5절) — 캡처 밖 NEWC는 계약
@@ -358,6 +372,12 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         }
 
         if (uint32(current.frame[bank]) - current.registers[bank] < binding.slots) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        // 리터럴 인자에 초안을 두지 않는다(EI2f9 f9-D3).
+        if (DraftAmong(banks.r + current.registers[1],
+                       uint32(current.frame[1]) - current.registers[1])) {
             return VmFaultKind::ContractViolation;
         }
 
