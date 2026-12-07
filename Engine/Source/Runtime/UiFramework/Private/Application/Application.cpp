@@ -1,6 +1,7 @@
 #include <UiFramework/Application/Application.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
 
 namespace rocks::ui {
@@ -102,6 +103,8 @@ Application::~Application() noexcept {
         host_->SetLinkService({});
         host_->SetWindowAttentionService({});
         host_->SetModalWindowService({});
+        // 이 Application보다 오래 사는 요소가 catalog를 붙잡지 않게 한다.
+        host_->SetTextContext(TextContextSnapshot());
     }
 }
 
@@ -328,6 +331,35 @@ void Application::SyncStyleRevision() noexcept {
     cache_.SetTheme(&theme_, themeRevision_);
     if (root_) {
         InvalidateSubtreeLayout(*root_);
+    }
+}
+
+void Application::SetTextContextProvider(TextContextProvider* provider) noexcept {
+    textProvider_ = provider;
+}
+
+void Application::SyncTextContext() noexcept {
+    if (!host_) {
+        return;
+    }
+
+    TextContextProvider* provider =
+        textProvider_ != nullptr ? textProvider_ : DefaultTextContextProvider();
+    if (provider == nullptr) {
+        if (host_->TextContext().IsValid()) {
+            host_->SetTextContext(TextContextSnapshot());
+        }
+
+        return;
+    }
+
+    TextContextSnapshot context = provider->Acquire();
+    if (!context.IsValid()) {
+        platform::Fatal("A text context provider returned an invalid context");
+    }
+
+    if (context.Revision() != host_->TextRevision()) {
+        host_->SetTextContext(Move(context));
     }
 }
 
@@ -778,6 +810,7 @@ Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutSc
     EnsureFrame();
     frameBegun_ = false;
     SyncStyleRevision();
+    SyncTextContext();
     AdvanceTimers();
     AdvanceToolTips();
     AdvanceAnalogRepeats();

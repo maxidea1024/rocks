@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Process.h>
 #include <TestSupport/ProcessProbe.h>
 #include <string.h>
@@ -92,6 +93,16 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         (void)Loc("FatalTest.Unused", "{Count}").Format({{"Count", 1}, {"Extra", value}});
     } else if (scenario == "format-code-kind") {
         (void)Loc("FatalTest.Kind", "{Count, plural, other {#}}").Format({{"Count", value}});
+    } else if (scenario == "provider-scope-order") {
+        // 바깥 범위를 먼저 닫는다(안쪽부터 닫는 규칙 위반).
+        SourceTextContextProvider first;
+        SourceTextContextProvider second;
+        alignas(TextContextProviderScope) unsigned char outer[sizeof(TextContextProviderScope)];
+        alignas(TextContextProviderScope) unsigned char inner[sizeof(TextContextProviderScope)];
+        auto* outerScope = InitializeAt<TextContextProviderScope>(outer, &first);
+        auto* innerScope = InitializeAt<TextContextProviderScope>(inner, &second);
+        DestroyAt(outerScope);
+        DestroyAt(innerScope);
     } else if (scenario == "format-not-source") {
         Text formatted = Text::Format(pattern, {{"Name", value}});
         (void)Text::Format(formatted, {{"Name", value}});
@@ -173,6 +184,11 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {
     CheckFatal("loc-invalid-utf8", "A Loc or Invariant literal is not valid UTF-8");
+}
+
+TEST(TextContextProviderScopesClosedOutOfOrderAreFatal) {
+    CheckFatal("provider-scope-order",
+               "TextContextProviderScope instances were not closed innermost first");
 }
 
 TEST(TextFormatContractViolationsAreFatal) {
