@@ -40,6 +40,8 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 94(2026-12-07): RS6c 구현 기록(29.8절) — 일곱 장치 통과, `SpatialUpscaler` 검사, 사슬 LDR 중간 출력, 화면 비율 실패 Warning·`--resize-at-frame`, 월드 화면 50·150·resize 항목, FXAA 동점 갈래를 펼치는 CPU 기준, dither FXAA 중간 단별 대조, FXAA 기본 기준 영상, 리뷰 반영(화면 비율 적용 증거 검사·동점 9번째부터 CPU 비교 값·경고 표지 초기화·인자 수 상수), 후속 RS-T16.
+- 개정 93(2026-12-07): 29.8절 RS6c 설계 — view 출력 사각형·화면 비율(UE ceil·min 8 올림, 자동 비율 BasedOnDisplayResolution), 사슬 순서 tone map → FXAA → upscale과 RGBA8Unorm 부호화 중간, `Upscaler` interface(계획 12.1절 — `RetireView`), 내장 spatial(Nearest·Bilinear·Catmull-Rom 5표본), FXAA preset 29(RS6c 기본 Fxaa — UE temporal 없을 때 내려간 값), tone map sharpen(음수 max는 bloom 합 뒤), 양자화 dither(UE grain 식, `frameIndex`), CPU 참조·시험. 나머지 upscale 방식은 RS-T15.
 - 개정 92(2026-12-07): RS6b 구현 기록(29.7절) — 일곱 장치 통과, 축소 상수 `sourceRect`(GLSL ES 예약어 `input` 피함), bloom을 넣은 월드 화면 기준 영상.
 - 개정 91(2026-12-07): 29.7절 RS6b bloom 설계(UE BM_SOG 6단 — 축소 사슬·threshold·Gaussian 커널 식·fast blur·additive·tone map 합성, 셰이더 타입 둘, CPU 참조, 시험).
 - 개정 90(2026-12-07): RS6a 구현(29.6절) — 노출 이력 갈마들기, 결정적 histogram, 스왑체인 표시 대상, GLES 상수 멤버 이름 규칙, self-test 다섯 프레임 구성, 29.3절 평균 휘도 범위 정정(늘 흰점 × 0.18).

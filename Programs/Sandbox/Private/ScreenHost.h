@@ -321,6 +321,8 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     bool scenesWarned_ = false;
+    // render.screen_percentage가 범위 밖이라 100%로 그렸다고 알렸다(값이 바뀌면 다시 알린다).
+    float screenPercentageWarned_ = 0.0f;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
     Array<InspectorEntry> inspectors_;

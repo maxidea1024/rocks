@@ -34,6 +34,8 @@ constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf"
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
+constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
+constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -431,6 +433,10 @@ constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomDownsampleConstants>()};
 constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
+constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
+constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakePostChainType(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
@@ -459,6 +465,11 @@ constexpr shader::ShaderTypeDesc BloomDownsampleComputeDesc =
 constexpr shader::ShaderTypeDesc BloomBlurComputeDesc =
     MakePostChainType(BloomBlurComputeType, BloomBlurSource, "BloomBlurCompute",
                       shader::ShaderStageCompute, BloomBlurLayouts);
+constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
+    PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
+constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
+    MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
+                      shader::ShaderStagePixel, PostUpscaleLayouts);
 
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
@@ -492,6 +503,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &PostTonemapPixelDesc,
                                                    &BloomDownsampleComputeDesc,
                                                    &BloomBlurComputeDesc,
+                                                   &PostFxaaPixelDesc,
+                                                   &PostUpscalePixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
