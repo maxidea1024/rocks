@@ -282,6 +282,34 @@ struct Fixture {
         return out;
     }
 
+    // scene의 자식 목록이 expected와 순서까지 같은지다.
+    bool ChildrenAre(ObjectHandle scene, std::initializer_list<ObjectHandle> expected) noexcept {
+        auto same = world->With<SceneComponent>(scene, [&](SceneComponent& value) noexcept {
+            const Span<const ObjectHandle> children = value.Children();
+            if (children.Size() != expected.size()) {
+                return false;
+            }
+
+            usize index = 0;
+            for (const ObjectHandle handle : expected) {
+                if (!(children[index++] == handle)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        return same && same.Value();
+    }
+
+    // parent 자식 목록 안 child를 index 자리로 옮긴다(기록 없는 준비).
+    bool Reorder(ObjectHandle parent, ObjectHandle child, usize index) noexcept {
+        auto placed = world->With<SceneComponent>(parent, [&](SceneComponent& value) noexcept {
+            return value.ReorderChild(child, index);
+        });
+        return placed.IsOk();
+    }
+
     // probe의 강한 참조를 기록되는 편집으로 바꾼다(열린 Transaction의 참조 기록이 옛 대상을 쥔다).
     bool EditPoint(ObjectHandle probe, ObjectHandle target) noexcept {
         auto lease = types.Acquire(TypeIdOf<ReferenceProbeComponent>());
@@ -1287,6 +1315,212 @@ TEST(StructuralEdit_ComponentDeleteRefusals) {
     const ObjectHandle twice[] = {extra, extra};
     CHECK(ErrorOf(DestroyComponentsRecorded(history, world, twice)) == ErrorCode::InvalidArgument);
     CHECK(fixture.IsAlive(root) && fixture.IsAlive(part.Value()));
+}
+
+// 부착 되쓰기(SceneComponent::RestoreAttachment)는 열린 Transaction에 값 기록을 남기지 않는다
+// (17.11절 c3 리뷰 중 1 — 실패 경로의 되돌리기). 부모·socket·상대 값·자리를 그대로 쓴다.
+// ReorderChild는 끝을 넘는 색인을 끝으로, 자식이 아니면 InvalidArgument다.
+TEST(StructuralEdit_RestoreAttachmentIsNotRecorded) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle first = fixture.MakeScene(actor.Value(), root, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle second = fixture.MakeScene(actor.Value(), root, Vec3d(2.0, 0.0, 0.0));
+    REQUIRE(!root.IsNull() && !first.IsNull() && !second.IsNull());
+    Transform moved;
+    moved.translation = Vec3d(5.0, 6.0, 7.0);
+    {
+        TransactionScope scope(history, "Restore");
+        auto restored = world.With<SceneComponent>(second, [&](SceneComponent& scene) noexcept {
+            return scene.RestoreAttachment(root, "Hand", moved, 0);
+        });
+        REQUIRE(restored);
+        auto detached = world.With<SceneComponent>(first, [&](SceneComponent& scene) noexcept {
+            return scene.RestoreAttachment({}, "", moved, 0);
+        });
+        REQUIRE(detached);
+    }
+
+    CHECK(history.UndoCount() == 0);
+    CHECK(fixture.ChildrenAre(root, {second}) && fixture.SocketIs(second, "Hand"));
+    CHECK(fixture.RelativeOf(second) == Vec3d(5.0, 6.0, 7.0) && fixture.ParentOf(first).IsNull());
+    {
+        TransactionScope scope(history, "Attach Back");
+        auto restored = world.With<SceneComponent>(first, [&](SceneComponent& scene) noexcept {
+            return scene.RestoreAttachment(root, "", moved, 0);
+        });
+        REQUIRE(restored);
+    }
+
+    CHECK(history.UndoCount() == 0 && fixture.ChildrenAre(root, {first, second}));
+    CHECK(fixture.Reorder(root, first, 99) && fixture.ChildrenAre(root, {second, first}));
+    CHECK(!fixture.Reorder(root, actor.Value(), 0));
+    // 직접 setter도 값 기록이 아니다(구독자 통지만 — 기록부의 값 기록은 EditField 경로다).
+    {
+        TransactionScope scope(history, "Move");
+        Transform elsewhere;
+        elsewhere.translation = Vec3d(8.0, 0.0, 0.0);
+        auto set = world.With<SceneComponent>(first, [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(elsewhere);
+        });
+        REQUIRE(set);
+    }
+
+    CHECK(history.UndoCount() == 0);
+}
+
+// Component 삭제의 승격은 승격한 자식을 지운 Component의 자리에 넣고(UE AttachChildren.Insert),
+// undo·redo가 형제 순서까지 되돌린다(17.11절 c3 리뷰 중 2).
+TEST(StructuralEdit_PromotionKeepsSiblingOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle left = fixture.MakeScene(actor.Value(), root, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle doomed = fixture.MakeScene(actor.Value(), root, Vec3d(2.0, 0.0, 0.0));
+    const ObjectHandle right = fixture.MakeScene(actor.Value(), root, Vec3d(3.0, 0.0, 0.0));
+    const ObjectHandle c1 = fixture.MakeScene(actor.Value(), doomed, Vec3d(0.0, 1.0, 0.0));
+    const ObjectHandle c2 = fixture.MakeScene(actor.Value(), doomed, Vec3d(0.0, 2.0, 0.0));
+    const ObjectHandle c3 = fixture.MakeScene(actor.Value(), doomed, Vec3d(0.0, 3.0, 0.0));
+    REQUIRE(!root.IsNull() && !left.IsNull() && !doomed.IsNull() && !right.IsNull() &&
+            !c1.IsNull() && !c2.IsNull() && !c3.IsNull());
+    REQUIRE(fixture.SetRoot(actor.Value(), root));
+    REQUIRE(fixture.ChildrenAre(root, {left, doomed, right}));
+    {
+        TransactionScope scope(history, "Delete Middle");
+        const ObjectHandle components[] = {doomed};
+        REQUIRE(DestroyComponentsRecorded(history, world, components));
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(fixture.ChildrenAre(root, {left, c1, right}));
+        CHECK(fixture.ChildrenAre(c1, {c2, c3}));
+        REQUIRE(history.Undo());
+        CHECK(fixture.ChildrenAre(root, {left, doomed, right}));
+        CHECK(fixture.ChildrenAre(doomed, {c1, c2, c3}));
+        CHECK(fixture.RelativeOf(c2) == Vec3d(0.0, 2.0, 0.0));
+        REQUIRE(history.Redo());
+    }
+}
+
+// Actor 삭제 undo는 바깥 부모 목록의 원래 자리로 되붙이고, 되살린 부분 트리 안 자식 순서(노드
+// 순서와 다른 순서)도 되돌린다(17.11절 c3 리뷰 중 2).
+TEST(StructuralEdit_ActorDeleteKeepsSiblingOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto holder = world.SpawnActor<EditActor>();
+    auto doomed = world.SpawnActor<EditActor>();
+    REQUIRE(holder && doomed);
+    const ObjectHandle anchor = fixture.MakeScene(holder.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle before = fixture.MakeScene(holder.Value(), anchor, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle seat = fixture.MakeScene(doomed.Value(), anchor, Vec3d(2.0, 0.0, 0.0));
+    const ObjectHandle after = fixture.MakeScene(holder.Value(), anchor, Vec3d(3.0, 0.0, 0.0));
+    const ObjectHandle inner1 = fixture.MakeScene(doomed.Value(), seat, Vec3d(0.0, 1.0, 0.0));
+    const ObjectHandle inner2 = fixture.MakeScene(doomed.Value(), seat, Vec3d(0.0, 2.0, 0.0));
+    REQUIRE(!anchor.IsNull() && !before.IsNull() && !seat.IsNull() && !after.IsNull() &&
+            !inner1.IsNull() && !inner2.IsNull());
+    REQUIRE(fixture.SetRoot(holder.Value(), anchor) && fixture.SetRoot(doomed.Value(), seat));
+    // 만든 순서와 다른 자식 순서다(되살리기의 노드 순서 링크로는 돌아오지 않는다).
+    REQUIRE(fixture.Reorder(seat, inner2, 0) && fixture.ChildrenAre(seat, {inner2, inner1}));
+    {
+        TransactionScope scope(history, "Delete Seat");
+        const ObjectHandle roots[] = {doomed.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(fixture.ChildrenAre(anchor, {before, after}));
+        REQUIRE(history.Undo());
+        CHECK(fixture.ChildrenAre(anchor, {before, seat, after}));
+        CHECK(fixture.ChildrenAre(seat, {inner2, inner1}));
+        REQUIRE(history.Redo());
+    }
+}
+
+// 기록 밖에서 없어진 child·부모의 부착 항목은 Warning 뒤 건너뛴다(17.11절 c3 리뷰 중 3): 잃은
+// Actor 루트의 redo·undo와, child를 지운 뒤 AttachRecorded의 undo가 단계 실패 없이 끝난다.
+TEST(StructuralEdit_LostAttachmentIsSkipped) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto holder = world.SpawnActor<EditActor>();
+    auto middle = world.SpawnActor<EditActor>();
+    auto rider = world.SpawnActor<EditActor>();
+    REQUIRE(holder && middle && rider);
+    const ObjectHandle anchor = fixture.MakeScene(holder.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle seat = fixture.MakeScene(middle.Value(), anchor, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle top = fixture.MakeScene(rider.Value(), seat, Vec3d(0.0, 1.0, 0.0));
+    REQUIRE(!anchor.IsNull() && !seat.IsNull() && !top.IsNull());
+    REQUIRE(fixture.SetRoot(holder.Value(), anchor) && fixture.SetRoot(middle.Value(), seat) &&
+            fixture.SetRoot(rider.Value(), top));
+    {
+        TransactionScope scope(history, "Delete Middle");
+        const ObjectHandle roots[] = {middle.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.ParentOf(top) == seat);
+    REQUIRE(world.DestroyActor(middle.Value()));
+    REQUIRE(world.Settle());
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0);
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 0);
+    CHECK(fixture.ParentOf(top).IsNull());
+
+    {
+        TransactionScope scope(history, "Attach Rider");
+        REQUIRE(AttachRecorded(history, world, top, anchor));
+    }
+
+    REQUIRE(world.DestroyActor(rider.Value()));
+    REQUIRE(world.Settle());
+    auto attachUndone = history.Undo();
+    REQUIRE(attachUndone);
+    CHECK(attachUndone.Value().structuralFailed == 0);
+}
+
+// 부모 없는 비루트 Component 삭제는 승격하지 않고 모든 자식을 KeepWorld로 뗀다(UE ensure 실패 경로
+// — 17.11절 c3 리뷰 하 5). undo는 원래 순서로 되붙인다.
+TEST(StructuralEdit_ParentlessComponentDeleteDetaches) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle loose = fixture.MakeScene(actor.Value(), {}, Vec3d(50.0, 0.0, 0.0));
+    const ObjectHandle k1 = fixture.MakeScene(actor.Value(), loose, Vec3d(0.0, 1.0, 0.0));
+    const ObjectHandle k2 = fixture.MakeScene(actor.Value(), loose, Vec3d(0.0, 2.0, 0.0));
+    REQUIRE(!root.IsNull() && !loose.IsNull() && !k1.IsNull() && !k2.IsNull());
+    REQUIRE(fixture.SetRoot(actor.Value(), root));
+    const Vec3d k1At = fixture.WorldOf(k1);
+    const Vec3d k2At = fixture.WorldOf(k2);
+    {
+        TransactionScope scope(history, "Delete Loose");
+        const ObjectHandle components[] = {loose};
+        REQUIRE(DestroyComponentsRecorded(history, world, components));
+    }
+
+    CHECK(fixture.ParentOf(k1).IsNull() && fixture.ParentOf(k2).IsNull());
+    CHECK(Near(fixture.WorldOf(k1), k1At) && Near(fixture.WorldOf(k2), k2At));
+    REQUIRE(history.Undo());
+    CHECK(fixture.ChildrenAre(loose, {k1, k2}));
+    CHECK(fixture.RelativeOf(k2) == Vec3d(0.0, 2.0, 0.0));
 }
 
 } // namespace structural_edit_tests_file

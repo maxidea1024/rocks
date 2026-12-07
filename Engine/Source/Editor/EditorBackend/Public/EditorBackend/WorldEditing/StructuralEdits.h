@@ -87,10 +87,10 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
 
 // Component들을 지우고 기록한다(17.11절 c3 — UE 서브오브젝트 편집기의 삭제). 목록 순서대로
 // SceneComponent면 UE USceneComponent::DestroyComponent(true)의 비루트 경로를 기록하며 한다: 자신을
-// 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그 부모에 붙이고(부모가
-// 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld, socket 없음). 그 뒤 순서는
-// DestroyActorsRecorded와 같다(끊기·스냅샷·파괴·정리·회수). undo는 같은 handle·이름·Components
-// 위치로 되살리고 원래 계층으로 되붙인다.
+// 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그 부모의 자신이 있던 자리에
+// 붙이고, 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld, socket 없음). 부모가 없으면 승격하지
+// 않고 모든 자식을 뗀다(UE와 같다). 그 뒤 순서는 DestroyActorsRecorded와 같다(끊기·스냅샷·파괴·
+// 정리·회수). undo는 같은 handle·이름·Components 위치로 되살리고 원래 계층·자식 순서로 되붙인다.
 //
 // 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기(소유 Actor 포함) InvalidArgument, 루트
 // Component·선언 subobject(ObjectOrigin::ClassSubobject) Unsupported(UE도 Instance Component만
@@ -105,10 +105,12 @@ DestroyComponentsRecorded(TransactionHistory& history, World& world,
                           Span<const ObjectHandle> components) noexcept;
 
 // child를 parent의 socket에 rules로 붙이고 기록한다(UE 편집 부착 — 기본 KeepWorldTransform).
-// undo·redo는 부모·socket·상대 Transform을 기록한 값으로 되쓴다. 이미 그 상태면 기록 없이
-// 성공이다. 오류: 공통 규칙의 오류, child·parent가 이 World의 파괴 대기 아닌 SceneComponent가
-// 아님(GetComponentState의 오류·파괴 대기 InvalidArgument·TypeMismatch), SceneComponent::AttachTo의
-// 오류(바뀌지 않는다), 기록 실패(되돌린다).
+// undo·redo는 부모·socket·상대 Transform·부모 자식 목록 안 자리를 기록한 값으로 되쓴다
+// (SceneComponent::RestoreAttachment — 값 기록을 남기지 않는다). child나 기록한 부모가 그 사이 기록
+// 밖에서 없어졌으면 Warning 뒤 건너뛴다. 이미 그 상태면 기록 없이 성공이다. 오류: 공통 규칙의 오류,
+// child·parent가 이 World의 파괴 대기 아닌 SceneComponent가 아님(GetComponentState의 오류·파괴 대기
+// InvalidArgument·TypeMismatch), SceneComponent::AttachTo의 오류(바뀌지 않는다), 기록
+// 실패(되돌린다).
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Attach");
