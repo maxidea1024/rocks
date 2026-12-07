@@ -5,11 +5,11 @@
 namespace rocks::graph_detail {
 
 // header·NodeTable·Record 경계를 읽는다(Docs/Design/ObjectFoundations.ko.md 5.1절). 순서와 오류:
-// magic InvalidArgument → formatVersion이 2가 아니면 Unsupported(v1은 읽지 않는다) → 정의되지 않은
-// flags·NodeTable 없는 BaseOuter InvalidArgument → nodeCount 0 InvalidArgument·maxObjects 초과
-// CapacityExceeded → externalCount가 maxExternalReferences 초과 CapacityExceeded → 노드 수에 비해
-// 짧은 입력 InvalidArgument(할당 전) → NodeTable 항목(타입 0 InvalidArgument)·Record 길이·남는
-// byte.
+// magic CorruptData → formatVersion이 FormatVersion이 아니면 Unsupported(옛 형식은 읽지 않는다) →
+// 정의되지 않은 flags·NodeTable 없는 BaseOuter CorruptData → nodeCount 0 CorruptData·maxObjects
+// 초과 CapacityExceeded → externalCount가 maxExternalReferences 초과 CapacityExceeded → 노드 수에
+// 비해 짧은 입력 CorruptData(할당 전) → NodeTable 항목(타입 0·모르는 종류·이름 있거나 소유 노드
+// 없는 선언 subobject CorruptData)·Record 길이·남는 byte CorruptData.
 Result<Envelope> ReadEnvelope(Allocator& allocator, Span<const uint8> source,
                               Budget& budget) noexcept {
     auto envelope = ArchiveReader::Create(source, budget.Archive(true));
