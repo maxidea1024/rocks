@@ -10,7 +10,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
-// 저장 안전 지점 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.3절 LP3w): SettleForSave가
+// 저장 안전 지점 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.3절 LP3w): Settle가
 // 미룬 편집 효과·파괴·빈 파괴 대기 Level을 비우고, 파괴 hook이 다시 쌓은 일까지 여러 회차로 비우며,
 // MaxSettlePasses를 넘으면 Busy, hook·Tick 안이면 Busy, 수명 단계 밖이면 그 오류다.
 using namespace rocks;
@@ -114,8 +114,8 @@ public:
 
     void OnDestroy(EndPlayReason) noexcept override {
         probe.nestedRan = true;
-        probe.nestedSettled = GetWorld().IsSaveSettled();
-        auto settled = GetWorld().SettleForSave();
+        probe.nestedSettled = GetWorld().IsSettled();
+        auto settled = GetWorld().Settle();
         probe.nestedSettle = settled ? ErrorCode::None : settled.Error();
     }
 };
@@ -199,8 +199,8 @@ TEST(SaveSettle_FlushesPendingDestroysEffectsAndLevels) {
         REQUIRE(fixture.registered && fixture.world);
         World& world = *fixture.world;
         REQUIRE(world.Initialize());
-        CHECK(world.IsSaveSettled());
-        REQUIRE(world.SettleForSave());
+        CHECK(world.IsSettled());
+        REQUIRE(world.Settle());
 
         auto kept = world.SpawnActor<Actor>();
         auto removed = world.SpawnActor<Actor>();
@@ -213,7 +213,7 @@ TEST(SaveSettle_FlushesPendingDestroysEffectsAndLevels) {
         inLevel.level = level.Value();
         auto streamed = world.SpawnActor<Actor>(inLevel);
         REQUIRE(streamed);
-        CHECK(world.IsSaveSettled());
+        CHECK(world.IsSettled());
 
         // 파괴 대기 Actor·Component·Level과 미룬 편집 효과가 각각 안전 지점을 깬다.
         auto actorType = fixture.types.Acquire(ObjectTypeIdOf<Actor>());
@@ -227,28 +227,28 @@ TEST(SaveSettle_FlushesPendingDestroysEffectsAndLevels) {
         REQUIRE(EditField(world.Objects(), world.Access(), targets, path.View(), disabled,
                           EditChangeKind::Committed, EditOrigin::User));
         CHECK(world.DeferredEditEffectCount() == 1);
-        CHECK(!world.IsSaveSettled());
-        REQUIRE(world.SettleForSave());
-        CHECK(world.IsSaveSettled());
+        CHECK(!world.IsSettled());
+        REQUIRE(world.Settle());
+        CHECK(world.IsSettled());
         CHECK(world.DeferredEditEffectCount() == 0);
 
         REQUIRE(world.DestroyComponent(scene.Value()));
-        CHECK(!world.IsSaveSettled());
-        REQUIRE(world.SettleForSave());
-        CHECK(world.IsSaveSettled());
+        CHECK(!world.IsSettled());
+        REQUIRE(world.Settle());
+        CHECK(world.IsSettled());
         CHECK(!world.Resolve<SceneComponent>(scene.Value()));
 
         REQUIRE(world.DestroyActor(removed.Value()));
-        CHECK(!world.IsSaveSettled());
-        REQUIRE(world.SettleForSave());
-        CHECK(world.IsSaveSettled());
+        CHECK(!world.IsSettled());
+        REQUIRE(world.Settle());
+        CHECK(world.IsSettled());
         CHECK(world.GetActorLevel(removed.Value()).Error() == ErrorCode::StaleHandle);
         CHECK(world.GetActorLevel(kept.Value()));
 
         REQUIRE(world.DestroyLevel(level.Value()));
-        CHECK(!world.IsSaveSettled());
-        REQUIRE(world.SettleForSave());
-        CHECK(world.IsSaveSettled());
+        CHECK(!world.IsSettled());
+        REQUIRE(world.Settle());
+        CHECK(world.IsSettled());
         CHECK(world.GetActorLevel(streamed.Value()).Error() == ErrorCode::StaleHandle);
         REQUIRE(world.Shutdown());
     }
@@ -279,20 +279,20 @@ TEST(SaveSettle_RepeatsPassesForWorkQueuedByHooks) {
         // 회차 k(2 이상)는 앞 회차가 쌓은 전환을 하고(partner hook이 RequeueActor를 Spawn·파괴),
         // 그 파괴 hook이 다음 전환을 쌓는다 — requeues번 쌓으면 requeues + 1회차에 빈다.
         REQUIRE(world.DestroyActor(first.Value()));
-        auto settled = world.SettleForSave();
+        auto settled = world.Settle();
         if (requeues + 1 <= World::MaxSettlePasses) {
             REQUIRE(settled);
-            CHECK(world.IsSaveSettled());
+            CHECK(world.IsSettled());
             CHECK(probe.partnerToggles == requeues);
         } else {
             REQUIRE(!settled);
             CHECK(settled.Error() == ErrorCode::Busy);
-            CHECK(!world.IsSaveSettled());
+            CHECK(!world.IsSettled());
             CHECK(world.DeferredEditEffectCount() == 1);
             CHECK(probe.partnerToggles == World::MaxSettlePasses - 1);
             // 쌓기가 멈췄으므로 다음 호출이 남은 전환을 하고 빈다.
-            REQUIRE(world.SettleForSave());
-            CHECK(world.IsSaveSettled());
+            REQUIRE(world.Settle());
+            CHECK(world.IsSettled());
             CHECK(probe.partnerToggles == requeues);
         }
 
@@ -302,22 +302,22 @@ TEST(SaveSettle_RepeatsPassesForWorkQueuedByHooks) {
     }
 }
 
-// hook 안은 안전 지점이 아니다(IsSaveSettled 거짓, SettleForSave Busy). 수명 단계 밖은 그 오류다.
+// hook 안은 안전 지점이 아니다(IsSettled 거짓, Settle Busy). 수명 단계 밖은 그 오류다.
 TEST(SaveSettle_RejectsHooksAndLifecycleOutsideMutation) {
     ResetProbe();
     SettleFixture fixture(WorldKind::Game);
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
-    CHECK(world.SettleForSave().Error() == ErrorCode::InvalidArgument);
+    CHECK(world.Settle().Error() == ErrorCode::InvalidArgument);
     REQUIRE(world.Initialize());
     auto nested = world.SpawnActor<NestedSettleActor>();
     REQUIRE(nested);
     REQUIRE(world.DestroyActor(nested.Value()));
-    REQUIRE(world.SettleForSave());
+    REQUIRE(world.Settle());
     CHECK(probe.nestedRan);
     CHECK(!probe.nestedSettled);
     CHECK(probe.nestedSettle == ErrorCode::Busy);
-    CHECK(world.IsSaveSettled());
+    CHECK(world.IsSettled());
 
     // Tick 안 정리 hook도 같다.
     ResetProbe();
@@ -330,11 +330,11 @@ TEST(SaveSettle_RejectsHooksAndLifecycleOutsideMutation) {
     CHECK(probe.nestedSettle == ErrorCode::Busy);
 
     REQUIRE(world.Shutdown());
-    CHECK(world.SettleForSave().Error() == ErrorCode::ShuttingDown);
+    CHECK(world.Settle().Error() == ErrorCode::ShuttingDown);
 }
 
 // 파괴 정리 hook이 World API 밖에서 다른 Actor를 파괴해도 같은 호출이 복구까지 마친다(Registry의
-// 파괴 요청 목록은 IsSaveSettled가 보지 않으므로 SettleForSave가 정리 뒤 다시 확인한다).
+// 파괴 요청 목록은 IsSettled가 보지 않으므로 Settle가 정리 뒤 다시 확인한다).
 TEST(SaveSettle_RecoversBypassDestroyFromCleanupHooks) {
     ResetProbe();
     SettleFixture fixture(WorldKind::Editor);
@@ -347,9 +347,9 @@ TEST(SaveSettle_RecoversBypassDestroyFromCleanupHooks) {
     REQUIRE(world.AddComponent<BypassComponent>(owner.Value()));
     probe.bypassVictim = victim.Value();
     REQUIRE(world.DestroyActor(owner.Value()));
-    REQUIRE(world.SettleForSave());
+    REQUIRE(world.Settle());
     CHECK(probe.bypassVictim.IsNull());
-    CHECK(world.IsSaveSettled());
+    CHECK(world.IsSettled());
     CHECK(world.GetActorLevel(owner.Value()).Error() == ErrorCode::StaleHandle);
     CHECK(world.GetActorLevel(victim.Value()).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.Shutdown());

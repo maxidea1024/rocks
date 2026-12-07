@@ -248,7 +248,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
     }
 }
 
-// 저장 안전 지점·저장 검증(LP3 — 06-World 6.3·6.4절): 파괴 대기가 있으면 Busy이고(SettleForSave 뒤
+// 저장 안전 지점·저장 검증(LP3 — 06-World 6.3·6.4절): 파괴 대기가 있으면 Busy이고(Settle 뒤
 // 저장된다), 다른 Level 객체 강한 참조는 CrossLevelReference, EditorOnly root는 EditorOnlyRoot로
 // 거부한다(위반마다 Error 로그, detail = 위반 수). 거부한 저장은 패키지를 dirty로 만들지 않는다.
 TEST(LevelEditing_SaveChecksSettleAndViolations) {
@@ -298,14 +298,14 @@ TEST(LevelEditing_SaveChecksSettleAndViolations) {
 
     // 1. 파괴 대기 — Busy, 정리 뒤 저장.
     REQUIRE(world->DestroyActor(doomed.Value()));
-    CHECK(!world->IsSaveSettled());
+    CHECK(!world->IsSettled());
     AssetDiagnostic busyFailure;
     auto busy =
         SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId), &busyFailure);
     CHECK(!busy && busy.Error() == ErrorCode::Busy);
     CHECK(busyFailure.error == ErrorCode::Busy && busyFailure.asset == FixedId(MainId));
     CHECK(clean());
-    REQUIRE(world->SettleForSave());
+    REQUIRE(world->Settle());
     auto settled = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
     REQUIRE(settled);
     CHECK(settled.Value().actors == 1);
@@ -347,7 +347,7 @@ TEST(LevelEditing_SaveChecksSettleAndViolations) {
     CHECK(rootFailure.code == AssetDiagnosticCode::EditorOnlyRoot && rootFailure.detail == 1);
     CHECK(clean());
     REQUIRE(world->DestroyActor(rooted.Value()));
-    REQUIRE(world->SettleForSave());
+    REQUIRE(world->Settle());
     auto restored = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
     REQUIRE(restored);
     CHECK(restored.Value().actors == 1);

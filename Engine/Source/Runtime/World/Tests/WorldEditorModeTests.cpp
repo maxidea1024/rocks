@@ -201,7 +201,7 @@ TEST(EditorMode_RegistersWithoutGameplayHooks) {
 
         // 파괴: 편집 World는 OnUnregister만 받는다.
         REQUIRE(world.DestroyActor(actor.Value()));
-        REQUIRE(world.SettleForSave());
+        REQUIRE(world.Settle());
         CHECK(counts.componentUnregister == 1);
         CHECK(counts.actorDestroy == (game ? 1u : 0u));
         CHECK(counts.componentDestroy == (game ? 1u : 0u));
@@ -226,7 +226,7 @@ TEST(EditorMode_RejectsInvalidTickSettings) {
         auto badComponent = world.AddComponent<BadTickComponent>(actor.Value());
         REQUIRE(!badComponent);
         CHECK(badComponent.Error() == ErrorCode::InvalidArgument);
-        REQUIRE(world.SettleForSave());
+        REQUIRE(world.Settle());
         ObjectHandle listed[2];
         auto count = world.GetComponents(actor.Value(), listed);
         REQUIRE(count);

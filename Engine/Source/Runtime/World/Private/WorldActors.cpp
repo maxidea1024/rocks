@@ -1,4 +1,5 @@
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Guid.h>
@@ -652,6 +653,64 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
     return DestroyActorFor(actor, EndPlayReason::Destroyed);
+}
+
+Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    if (!hold.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 이미 파괴 대기면 붙잡을 부분 트리와 정리 시점이 앞 요청으로 정해졌다.
+    if (record->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(Access());
+    Array<ObjectHandle> subtree(allocator_);
+    if (auto collected = CollectSubtree(actor, subtree); !collected) {
+        return collected;
+    }
+
+    auto held = objects_.HoldSlots(Access(), subtree.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    // 실패하면 held가 소멸하며 등록을 지운다(아무것도 바뀌지 않는다).
+    if (auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed); !destroyed) {
+        return destroyed;
+    }
+
+    FindActorRecord(actor)->discardOnDestroy = true;
+    hold = Move(held.Value());
+    return Result<void>::Success();
+}
+
+Result<void> World::CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept {
+    const usize before = out.Size();
+    if (auto pushed = out.TryPushBack(root); !pushed) {
+        return pushed;
+    }
+
+    ObjectAccessScope scope(Access());
+    auto alive = objects_.InspectLifecycle(Access(), root);
+    if (!alive || alive.Value() != ObjectLifecycle::Alive) {
+        (void)out.TryResize(before);
+        return Result<void>::Failure(alive ? ErrorCode::Destroyed : alive.Error());
+    }
+
+    if (auto collected = objects_.CollectInners(Access(), root, InnerOrder::DepthFirst, out);
+        !collected) {
+        (void)out.TryResize(before);
+        return collected;
+    }
+
+    return Result<void>::Success();
 }
 
 ObjectHandle World::FindActorByEntityId(Guid entityId) const noexcept {
