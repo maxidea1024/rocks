@@ -119,10 +119,16 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     if (auto read =
             ReadGraphNodeTable(allocator, input.body.View(), MakePrefabGraphLimits(), table);
         !read) {
+        // 읽기 오류 코드는 그대로 둔다(ValidatePrefabNodeInfo와 같은 규칙 — 형식 Unsupported·한도
+        // CapacityExceeded·손상 CorruptData).
+        if (read.Error() != ErrorCode::OutOfMemory) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body node table could not be read: {Error}", asset.value,
+                       ErrorCodeName(read.Error()));
+        }
+
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
-                                  read.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
-                                                                         : ErrorCode::CorruptData,
-                                  asset);
+                                  read.Error(), asset);
     }
 
     if (table.Size() != input.objectCount) {
@@ -137,6 +143,27 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
             ValidatePrefabNodeInfo(allocator, input.body.View(), input.nodeInfo.View(), failure);
         !checked) {
         return ArchetypeForward<Out>(failure, checked.Error(), asset);
+    }
+
+    // 원형이 만든 노드(종류 0)의 타입은 본문 타입 표에 있어야 한다(표 판정과 타입 lease가 그 타입을
+    // 덮는다 — 없으면 spawn마다 해석이 실패한다).
+    for (const GraphNodeTableEntry& node : table) {
+        if (node.kind != GraphNodeKindObject) {
+            continue;
+        }
+
+        bool listed = false;
+        for (const WorldBodyType& row : input.bodyTypes) {
+            listed = listed || row.type == node.type;
+        }
+
+        if (!listed) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body has a node of a type missing from its body types",
+                       asset.value);
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                      ErrorCode::CorruptData, asset);
+        }
     }
 
     // 3. 타입 lease, NodeGuid 색인, root 목록.

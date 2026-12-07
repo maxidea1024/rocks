@@ -220,7 +220,7 @@ struct PrefabScene {
 
         auto key = ComputePrefabResolvedRevision(env.allocator, env.types,
                                                  ClassDefaultsConfiguration::Editor,
-                                                 asset->contentRevision, asset->bodyTypes.View());
+                                                 MakePrefabResolveKeyInput(*asset));
         CHECK(key);
         return key ? key.Value() : ContentHash{};
     }
@@ -868,54 +868,60 @@ TEST(PrefabArchetypeCache_KeepsOneRevisionPerAsset) {
 
 // 실패 기억(11.5절 — 3.11절): 키를 구한 뒤의 해석 실패(여기서는 저장 표의 스키마가 지금보다 높음 —
 // Unsupported·NewerVersion)는 (AssetId, resolvedRevision)으로 기억해 다음 조회가 해석 없이 그
-// 실패를 돌려준다(저장 표를 되돌려도 키가 같으므로 기억한 실패다 — Forget 뒤에야 다시 해석한다).
-// 키 전 실패(미등록 타입 NotFound)는 기억하지 않는다. 할당 실패는 기억하지 않고, 빈 오류와 null
-// 원형은 InvalidArgument다.
+// 실패를 돌려준다. 기억한 진단 코드는 첫 호출이 진단을 넘겼는지와 무관하다(첫 호출은 null). 저장
+// 표는 키에 들어가므로 표를 되돌리면 다른 키라 다시 해석해 성공하고 실패 항목을 바꾼다. 키 전
+// 실패(미등록 타입 NotFound)는 기억하지 않는다. 할당 실패는 기억하지 않고, 빈 오류와 null 원형은
+// InvalidArgument다. Clear는 모든 항목을 버린다.
 TEST(PrefabArchetypeCache_RemembersOnlyKeyedFailures) {
     PrefabScene scene("prefab-archetype-failures");
     REQUIRE(scene.ready);
     REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
     const ObjectHandle actor = scene.Spawn<SaveActor>();
+    const ObjectHandle other = scene.Spawn<SaveActor>();
     REQUIRE(scene.SaveScore(actor, 1));
+    REQUIRE(scene.SaveScore(other, 2, OtherPrefabId));
     const ContentHash key = scene.Key();
     PrefabAsset* asset = scene.MutableAsset(PrefabId);
     REQUIRE(asset != nullptr && !asset->bodyTypes.IsEmpty());
 
     PrefabArchetypeCache cache(scene.env.allocator);
     ++asset->bodyTypes[0].schemaVersion;
-    CHECK(scene.Key() == key);
-    AssetDiagnostic failure;
-    auto refused = scene.Archetype(cache, PrefabId, &failure);
+    const ContentHash newer = scene.Key();
+    CHECK(!(newer == key));
+    auto refused = scene.Archetype(cache);
     REQUIRE(!refused);
     CHECK(refused.Error() == ErrorCode::Unsupported);
-    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
-    CHECK(failure.asset == FixedId(PrefabId));
     CHECK(cache.Size() == 1);
-    CHECK(cache.Find(FixedId(PrefabId), key).Get() == nullptr);
+    CHECK(cache.Find(FixedId(PrefabId), newer).Get() == nullptr);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    CHECK(cache.FindFailure(FixedId(PrefabId), key, &code) == ErrorCode::Unsupported);
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer, &code) == ErrorCode::Unsupported);
     CHECK(code == AssetDiagnosticCode::NewerVersion);
 
-    --asset->bodyTypes[0].schemaVersion;
-    failure = AssetDiagnostic{};
+    AssetDiagnostic failure;
     auto remembered = scene.Archetype(cache, PrefabId, &failure);
     REQUIRE(!remembered);
     CHECK(remembered.Error() == ErrorCode::Unsupported);
+    CHECK(failure.error == ErrorCode::Unsupported);
     CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(PrefabId));
 
-    cache.Forget(FixedId(PrefabId));
-    CHECK(cache.FindFailure(FixedId(PrefabId), key) == ErrorCode::None);
+    --asset->bodyTypes[0].schemaVersion;
+    CHECK(scene.Key() == key);
     auto resolved = scene.Archetype(cache);
     REQUIRE(resolved);
     CHECK(cache.Size() == 1);
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer) == ErrorCode::None);
 
     // 키 전 실패는 기억하지 않는다.
     cache.Forget(FixedId(PrefabId));
     const Guid type = asset->bodyTypes[asset->bodyTypes.Size() - 1].type;
     asset->bodyTypes[asset->bodyTypes.Size() - 1].type = UnknownType;
-    auto unknown = scene.Archetype(cache);
+    failure = AssetDiagnostic{};
+    auto unknown = scene.Archetype(cache, PrefabId, &failure);
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(failure.error == ErrorCode::NotFound && failure.asset == FixedId(PrefabId));
     CHECK(cache.Size() == 0);
     asset->bodyTypes[asset->bodyTypes.Size() - 1].type = type;
 
@@ -925,6 +931,12 @@ TEST(PrefabArchetypeCache_RemembersOnlyKeyedFailures) {
     CHECK(cache.RememberFailure(FixedId(PrefabId), key, ErrorCode::None, AssetDiagnosticCode::None)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(cache.Insert(SharedPtr<const PrefabArchetype>()).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.Size() == 0);
+
+    REQUIRE(scene.Archetype(cache));
+    REQUIRE(scene.Archetype(cache, OtherPrefabId));
+    CHECK(cache.Size() == 2);
+    cache.Clear();
     CHECK(cache.Size() == 0);
 }
 
