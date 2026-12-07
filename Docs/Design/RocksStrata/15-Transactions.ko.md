@@ -13,6 +13,7 @@ Transaction은 코어가 만들어 둔 편집 진입점 위에 기록부만 얹�
 | 편집 진입점 `EditObjects`·`EditField`·`InteractiveEdit` | `ObjectRuntime/Object/EditObjects.h`(CN-D19·CN-D27) | 화면·명령이 값을 바꾸는 유일한 길이다. Transaction은 이것을 부르지 않고 관찰만 한다 |
 | 편집 관찰자 `EditObserver`·`EditObservers` | 같은 파일(CN-D18) | 기록부가 관찰자 하나로 붙는다. `OnBeforeEdit`에서 기록하고 `OnAfterEdit`·`OnEditCancelled`에서 확정·철회한다 |
 | 기록 `CaptureUndoValue` | 같은 파일(CN-D28) | (객체, 최상위 필드)의 메모리 값을 상자로 분리한다 |
+| 참조 기록 `CaptureUndoReferences`·`UndoReferenceValue` | 같은 파일(17.11절 ST4c3a) | 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap)의 handle 내용을 기록한다. `UndoTarget::referenceFields`·`references`로 값 자리와 한 묶음에서 맞바꾼다(객체 원자). 정적 배열·StructRefArray 안 참조는 `Unsupported`다 |
 | 적용 `ApplyUndo` | 같은 파일(CN-D28) | 상자와 객체 값을 맞바꾼다. 같은 기록을 다시 적용하면 redo다 |
 | 적용 중 표시 `ObjectRegistry::IsApplyingUndo` | ObjectRuntime | 적용 동안의 편집을 새 기록으로 잡지 않는다(UE `GIsTransacting`). 코어는 적용 중의 일반 편집을 막지 않으므로 기록부가 이 표시를 반드시 본다 |
 | 편집 출처 `EditOrigin` | `Object/EditChange.h` | `Undo` 출처는 `OnUndoApplied`에만 붙는다 |
