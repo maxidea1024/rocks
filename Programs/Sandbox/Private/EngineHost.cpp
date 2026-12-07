@@ -896,6 +896,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 host.Value()->EnableOverlay();
             }
 
+            // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
+            if (host) {
+                host.Value()->SetCameraPath(options.cameraPath);
+            }
+
             if (host &&
                 host.Value()->Start(*window, render::RenderLaneMode::Thread, bridge.LanePump())) {
                 screenHost = Move(host.Value());
@@ -1663,6 +1668,12 @@ constexpr double WorldScreenMaxMismatchRatio = 0.02;
 // 측정 50% 0.73%, 150% 0.30%, 같은 비율의 두 경로는 0.003%).
 constexpr double WorldScreenMinScaledDifferenceRatio = 0.001;
 constexpr uint32 WorldScreenFrames = 60;
+// cut 잔상 0 대조의 어긋난 픽셀 비율 상한(같은 화면 — cut 프레임 preExposure 차이의 half 오차만
+// 허용, 측정 0%)과 cut 뒤 capture까지의 최소 프레임 수다.
+constexpr double WorldScreenExactMismatchRatio = 0.0001;
+constexpr uint64 WorldScreenFramesAfterCut = 2;
+static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut < WorldScreenFrames,
+              "the camera path cut must happen frames before the world screen capture");
 
 bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
     platform::File file;
@@ -1706,6 +1717,8 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
 // 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA Main(29.9절 RS6d2 —
 // render.temporal_aa.upsampling 0): 100%·50%가 기본 TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
+// (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가 같으며,
+// cut 뒤 화면은 cut-reference와 같다(cut 잔상 0).
 // 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckWorldScreen() noexcept {
     SystemAllocator allocator;
@@ -1741,6 +1754,12 @@ uint32 CheckWorldScreen() noexcept {
         // 이 항목과 적어도 WorldScreenMinScaledDifferenceRatio만큼 달라야 한다(설정이 실제로
         // 적용됐다는 증거 — 없으면 Max).
         usize differFrom = NumericLimits<usize>::Max();
+        // 자식 stderr에 있어야 하는 줄(카메라 경로 cut이 장면 view에 들어갔다 — null이면 없음)이다.
+        const char* requiredLog = nullptr;
+        // 대조 기준으로만 찍는다(compareTo 대조 없음 — 다른 항목이 이것과 대조한다).
+        bool referenceOnly = false;
+        // compareTo 대조를 WorldScreenExactMismatchRatio로 한다(cut 잔상 0 — 같은 화면이어야 한다).
+        bool exact = false;
     };
     constexpr usize NoCompare = NumericLimits<usize>::Max();
     const Backend backends[] = {
@@ -1827,6 +1846,82 @@ uint32 CheckWorldScreen() noexcept {
           "--set=render.path=1"},
          12,
          true,
+         false},
+        // TAA 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지 d3d12와 달라야
+        // 하고(카메라가 움직였다) 두 경로가 같다. cut-reference(늘 정지 카메라, 56번째 view cut)는
+        // 기준이고 두 경로가 같다. cut(56 전 yaw + 60°)은 cut 뒤가 cut-reference와 같은 화면이어야
+        // 한다(cut 잔상 0 — exact). cut 항목은 모두 cut이 장면 view에 들어갔다는 로그를 요구한다.
+        {"d3d12-rotate",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "rotate", nullptr},
+         NoCompare,
+         true,
+         false},
+        {"d3d12-rotate-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "rotate", "--set=render.path=1"},
+         14,
+         true,
+         false},
+        {"d3d12-fast",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "fast", nullptr},
+         NoCompare,
+         true,
+         false},
+        {"d3d12-fast-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "fast", "--set=render.path=1"},
+         16,
+         true,
+         false},
+        {"d3d12-cut-reference",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "cut-reference", nullptr},
+         NoCompare,
+         true,
+         false,
+         NoCompare,
+         screen::ScreenPathCutLog,
+         true,
+         false},
+        {"d3d12-cut-reference-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "cut-reference", "--set=render.path=1"},
+         18,
+         true,
+         false,
+         NoCompare,
+         screen::ScreenPathCutLog,
+         false,
+         false},
+        {"d3d12-cut",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "cut", nullptr},
+         18,
+         true,
+         false,
+         NoCompare,
+         screen::ScreenPathCutLog,
+         false,
+         true},
+        {"d3d12-cut-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--camera-path", "cut", "--set=render.path=1"},
+         20,
+         true,
+         false,
+         NoCompare,
+         screen::ScreenPathCutLog,
+         false,
          false}};
     constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
     char frames[24];
@@ -1907,6 +2002,16 @@ uint32 CheckWorldScreen() noexcept {
         }
 
         (void)captured[index].TryAppend(capture.View());
+        if (backend.requiredLog != nullptr &&
+            !child.stderrText.Contains(StringView(backend.requiredLog),
+                                       StringComparison::CaseSensitive)) {
+            printf("  [FAIL] engine host: world screen %s has no \"%s\" line (the scene was not "
+                   "ready by the camera path cut frame)\n",
+                   backend.name, backend.requiredLog);
+            ++failures;
+            continue;
+        }
+
         if (backend.differFrom != NumericLimits<usize>::Max()) {
             raster::DecodeResult other(allocator);
             if (captured[backend.differFrom].IsEmpty() ||
@@ -1964,6 +2069,12 @@ uint32 CheckWorldScreen() noexcept {
             continue;
         }
 
+        if (backend.referenceOnly) {
+            printf("  [PASS] engine host: world screen %s is captured as a comparison reference\n",
+                   backend.name);
+            continue;
+        }
+
         if (backend.compareTo == NoCompare) {
             if (!sameSize) {
                 printf("  [PASS] engine host: world screen %s is %ux%u\n", backend.name,
@@ -2000,9 +2111,12 @@ uint32 CheckWorldScreen() noexcept {
         }
 
         const double ratio = MismatchRatio(decoded.image, expected.image);
-        const bool same = ratio <= WorldScreenMaxMismatchRatio;
-        printf("  [%s] engine host: world screen %s matches %s (%.4f%% differing pixels)\n",
-               same ? "PASS" : "FAIL", backend.name, against.name, ratio * 100.0);
+        const double limit =
+            backend.exact ? WorldScreenExactMismatchRatio : WorldScreenMaxMismatchRatio;
+        const bool same = ratio <= limit;
+        printf("  [%s] engine host: world screen %s matches %s%s (%.4f%% differing pixels)\n",
+               same ? "PASS" : "FAIL", backend.name, against.name, backend.exact ? " exactly" : "",
+               ratio * 100.0);
         failures += same ? 0u : 1u;
     }
 

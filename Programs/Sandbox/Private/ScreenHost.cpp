@@ -175,6 +175,31 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
     return out;
 }
 
+// 제출 프레임 번호 frame의 경로 카메라로 camera를 바꾸고 그 프레임 view가 cut인지 돌려준다.
+bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) noexcept {
+    const double steps = static_cast<double>(frame);
+    switch (path) {
+    case ScreenCameraPath::Rotate:
+        camera.rotation.yaw += ScreenPathRotateDegrees * steps;
+        return false;
+    case ScreenCameraPath::Fast:
+        camera.location.y += ScreenPathFastStep * steps;
+        return false;
+    case ScreenCameraPath::Cut:
+        if (frame < ScreenPathCutFrame) {
+            camera.rotation.yaw += ScreenPathCutYaw;
+        }
+
+        return frame == ScreenPathCutFrame;
+    case ScreenCameraPath::CutReference:
+        return frame == ScreenPathCutFrame;
+    case ScreenCameraPath::None:
+        return false;
+    }
+
+    return false;
+}
+
 } // namespace
 
 bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
@@ -190,6 +215,26 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             backend = name.backend;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept {
+    struct Name {
+        const char* text;
+        ScreenCameraPath path;
+    };
+
+    static constexpr Name Names[] = {{"rotate", ScreenCameraPath::Rotate},
+                                     {"fast", ScreenCameraPath::Fast},
+                                     {"cut", ScreenCameraPath::Cut},
+                                     {"cut-reference", ScreenCameraPath::CutReference}};
+    for (const Name& name : Names) {
+        if (text == StringView(name.text)) {
+            path = name.path;
             return true;
         }
     }
@@ -601,6 +646,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         sceneCaches_->Update();
         scenes_->Update();
         sceneCamera_ = camera;
+        sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -711,6 +757,12 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     out.frameIndex = static_cast<uint32>(host.submitted_);
     // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
     out.renderPath = render::RenderPathSetting();
+    // 카메라 경로의 cut 프레임이다(--camera-path cut·cut-reference — 29.9절 RS6d3). 장면 view에
+    // 들어간 cut만 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).
+    out.cut = host.sceneCut_;
+    if (out.cut) {
+        Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
+    }
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     return true;
