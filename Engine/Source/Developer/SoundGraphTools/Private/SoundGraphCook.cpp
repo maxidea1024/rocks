@@ -121,8 +121,9 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         const SoundGraph& graph = *borrowed.Value().Get().Value();
         oneShot = graph.oneShot;
         nodegraph::GraphDiagnosticList diagnostics(allocator);
+        // 쿠킹 결과에는 에디터 전용 노드(Debug Log)가 없다(3.57.44절 f7a2).
         auto compiled = soundgraph::CompileSoundGraphAsset(graph, registry, access, *nodes.Value(),
-                                                           allocator, diagnostics, bytes);
+                                                           allocator, diagnostics, bytes, true);
         if (!compiled) {
             uint64 detail = 0;
             for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {

@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 
 // SoundGraph 재생 파라미터의 제어 쪽이다(Docs/Design/AudioSystem 3.57.6·3.57.18절 — AU10f4b).
@@ -14,6 +15,10 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogAudioSoundGraph{"AudioSoundGraph"};
+// Debug Log 노드 출력 카테고리다(3.57.44절 f7a2 — UE LogMetaSound Display).
+inline constexpr LogCategory LogSoundGraphDebug{"SoundGraph"};
+// Debug Log 한 줄의 label·값 byte 상한이다(넘치면 잘린다).
+inline constexpr usize GraphLogMessageBytes = 256;
 // 재생 하나가 쥘 수 있는 Clip·String·배열 파라미터 값 수다(3.57.31절).
 inline constexpr usize MaxGraphValueHolds = 256;
 
@@ -459,6 +464,48 @@ void AudioDeviceContext::RemapGraphWatches(const Record& record,
 
         watch.output = found;
     }
+}
+
+// label이 비면 값만, 아니면 "label 값"이다(UE는 빈 label에도 공백을 남긴다 — 고침).
+void AudioDeviceContext::DrainGraphLogs(ClipEntry& entry) noexcept {
+    soundgraph::SoundGraphServices& services = *entry.graphServices;
+    const uint64 playback = entry.graphPlaybackId;
+    soundgraph::SoundGraphLogRecord record;
+    while (soundgraph::TryPopSoundGraphLog(services, record)) {
+        char storage[GraphLogMessageBytes];
+        FixedStringBuilder message{Span<char>(storage)};
+        if (record.label != nullptr && !record.label->text.IsEmpty()) {
+            message.Append(record.label->text.View()).Append(" ");
+        }
+
+        switch (record.type) {
+        case soundgraph::SoundPinType::Bool:
+            message.Append(record.bits != 0 ? "true" : "false");
+            break;
+        case soundgraph::SoundPinType::Float: {
+            float value = 0.0f;
+            platform::MemoryCopy(&value, &record.bits, sizeof(value));
+            message.AppendFormat("{}", value);
+            break;
+        }
+        case soundgraph::SoundPinType::Int: {
+            int32 value = 0;
+            platform::MemoryCopy(&value, &record.bits, sizeof(value));
+            message.AppendFormat("{}", value);
+            break;
+        }
+        default:
+            message.Append(record.text != nullptr ? record.text->text.View() : StringView());
+            break;
+        }
+
+        Log::Info(LogSoundGraphDebug, "[{Playback}] {Message}", playback, message.View());
+    }
+
+    const uint64 dropped =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&services.logDropped);
+    stats_.graphLogDropped += dropped - entry.graphLogDroppedSeen;
+    entry.graphLogDroppedSeen = dropped;
 }
 
 void AudioDeviceContext::FillGraphWatches(ControlBatch& batch) noexcept {

@@ -153,7 +153,7 @@ Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
                        const ObjectAccessContext& access, const SoundGraphNodeRegistry& nodes,
                        Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& bytes) noexcept {
+                       Array<uint8>& bytes, bool stripEditorOnly) noexcept {
     using Compiled = Result<SharedPtr<const SoundGraphProgram>>;
     bytes.Clear();
     Array<Guid> clipIds(allocator);
@@ -162,7 +162,8 @@ CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
     }
 
     const SoundGraphCompileInput input{asset.document, nodes.Registry(), nodes.Catalog(),
-                                       nodes.Names(),  clipIds.View(),   asset.Id().value};
+                                       nodes.Names(),  clipIds.View(),   asset.Id().value,
+                                       stripEditorOnly};
     auto compiled = CompileSoundGraph(input, allocator, diagnostics);
     if (!compiled) {
         return compiled;

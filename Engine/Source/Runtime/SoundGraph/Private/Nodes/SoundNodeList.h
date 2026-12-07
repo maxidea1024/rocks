@@ -116,5 +116,7 @@ extern const SoundNodeType MidSideDecodeNode;
 extern const SoundNodeType LinearToLogFrequencyNode;
 extern const SoundNodeType MidiNoteQuantizerNode;
 extern const SoundNodeType ScaleToNoteArrayNode;
+// f7a2 Debug Log(3.57.44절).
+extern const SoundNodeType DebugLogNode;
 
 } // namespace rocks::soundgraph::nodes
