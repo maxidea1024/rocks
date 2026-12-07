@@ -6,6 +6,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -98,6 +99,11 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
         return Result<bool>::Failure(ErrorCode::Unsupported);
     }
 
+    // Tick·hook 안이면 정리(Settle)를 할 수 없다 — 쓰기 전에 거부한다(17.11절 c2 리뷰).
+    if (auto settled = world.CheckSettle(); !settled) {
+        return Result<bool>::Failure(settled.Error());
+    }
+
     auto entered = history.CheckStructuralEntry();
     if (entered) {
         return Result<bool>::Success(true);
@@ -138,6 +144,13 @@ Result<void> CheckAttachments(World& world, const DeleteContext& context) noexce
     return Result<void>::Success();
 }
 
+// 확보한 단계를 더한다(ReserveStructural 뒤라 실패하면 계약 위반 — 17.11절 c2 리뷰).
+void RecordReserved(TransactionHistory& history, UniquePtr<StructuralStep>& step) noexcept {
+    if (auto recorded = history.RecordStructural(step); !recorded) {
+        platform::Fatal("A reserved structural step could not be recorded");
+    }
+}
+
 } // namespace
 
 Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
@@ -145,6 +158,12 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    if (entered.Value()) {
+        if (auto reserved = history.ReserveStructural(); !reserved) {
+            return Result<ObjectHandle>::Failure(reserved.Error());
+        }
     }
 
     auto spawned = world.SpawnActor(type, params);
@@ -171,7 +190,7 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
 
     if (recorded) {
         UniquePtr<StructuralStep> step = Move(made.Value());
-        recorded = history.RecordStructural(step);
+        RecordReserved(history, step);
     }
 
     if (!recorded) {
@@ -194,6 +213,12 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
 
     if (actors.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 회수(Collect)를 할 수 없으면(Borrow·생성 중) 지운 노드가 회수 대기로 남는다 — 쓰기 전에
+    // 거부한다.
+    if (auto collectable = world.Objects().CheckCollect(world.Access()); !collectable) {
+        return collectable;
     }
 
     Allocator& allocator = history.GetAllocator();
@@ -263,48 +288,63 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         return attached;
     }
 
-    // 1단계: 들어오는 강한 참조와 루트 사이 참조를 끊어 기록한다(17.3절).
-    if (auto cut = history.CutStrongReferences(nodes.View(), &CutsField, &CutsEdge, &context);
+    // 1단계: 들어오는 강한 참조와 루트 사이 참조를 끊어 기록한다(17.3절). 아무것도 지우지 못하면
+    // 영수증으로 되돌린다(끊기만 담은 Transaction이 남지 않게 — 17.11절 c2 리뷰).
+    CutReceipt receipt(allocator);
+    if (auto cut =
+            history.CutStrongReferences(nodes.View(), &CutsField, &CutsEdge, &context, &receipt);
         !cut) {
         return Result<void>::Failure(cut.Error());
     }
 
-    // 3–5단계: 모두 스냅샷 → 모두 파괴 → 정리 → 기록 → 회수.
+    auto fail = [&history, &receipt](ErrorCode error) noexcept {
+        if (auto reverted = history.RevertCut(receipt); !reverted) {
+            Log::Error(LogEditorBackend,
+                       "References cut for a failed delete could not be restored ({Error}); "
+                       "they stay cut and recorded in the open transaction",
+                       ErrorCodeName(reverted.Error()));
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    // 3–5단계: 기록 자리 확보 → 모두 스냅샷 → 모두 파괴 → 정리 → 기록(회수).
+    if (auto reserved = history.ReserveStructural(); !reserved) {
+        return fail(reserved.Error());
+    }
+
     auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
                                                           detail::SubtreeRecord::Kind::Destroy);
     if (!made) {
-        return Result<void>::Failure(made.Error());
+        return fail(made.Error());
     }
 
     detail::SubtreeRecord& record = *made.Value();
     for (const ObjectHandle actor : actors) {
         if (auto added = record.AddRoot(actor); !added) {
-            return added;
+            return fail(added.Error());
         }
     }
 
-    // 파괴 요청이 일부 실패해도 지운 것은 기록한다(남은 Actor는 그대로다). 회수는 기록 뒤다 —
-    // RecordStructural이 같은 Transaction 끊기 기록의 고정(끊긴 대상)을 놓아야 회수된다.
+    // 파괴 요청이 일부 실패해도 지운 것은 기록한다(남은 Actor는 그대로다). 회수는 기록이
+    // 기록부 전체의 덮인 고정(끊긴 대상)을 놓은 뒤다(RecordStructural이 Finish를 부른다).
     const Result<void> removed = record.Detach();
     const ErrorCode removeError = removed ? ErrorCode::None : removed.Error();
     if (!removed && !record.AnyAbsent()) {
-        return Result<void>::Failure(removeError);
+        return fail(removeError);
+    }
+
+    if (!removed) {
+        // 남은 Actor로 가는 참조만 되돌리면 같은 필드가 지운 Actor도 가리켜 owner 원자 되쓰기가
+        // 실패한다 — 끊긴 채 기록에 남기고(undo가 되돌린다) 알린다.
+        Log::Error(LogEditorBackend,
+                   "Some actors could not be deleted ({Error}); references to them stay cut and "
+                   "recorded in the open transaction (undo restores them)",
+                   ErrorCodeName(removeError));
     }
 
     UniquePtr<StructuralStep> step = Move(made.Value());
-    if (auto recorded = history.RecordStructural(step); !recorded) {
-        // 지운 것을 기록하지 못했다 — 기록으로 되살려 World를 되돌린다.
-        if (auto restored = record.RestoreAll(); !restored) {
-            Log::Error(LogEditorBackend,
-                       "Deleted actors could not be restored after the delete failed to be "
-                       "recorded ({Error}); they stay deleted",
-                       ErrorCodeName(restored.Error()));
-        }
-
-        return Result<void>::Failure(recorded.Error());
-    }
-
-    record.Reclaim();
+    RecordReserved(history, step);
     return removeError == ErrorCode::None ? Result<void>::Success()
                                           : Result<void>::Failure(removeError);
 }

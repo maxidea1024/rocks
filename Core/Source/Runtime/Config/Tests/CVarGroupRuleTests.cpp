@@ -7,7 +7,7 @@
 // 등급·출시 규칙의 개발 전용 변수)은 등록 순서와 무관하게 Error 한 번이고 펼치지 않는다, 묶음
 // 해결은 이력에 기대지 않는다(콘솔 값을 지우면 새 문맥과 같은 결과), 조합 검증 예산 + 묶음의 묶음이
 // 낮춘 등급으로 다시 펼쳐 멈추고 갔다 돌아온 칸의 세대는 그대로, 멈추지 않는 검증 상호작용은
-// MaxGroupPasses 번 뒤 같은 상태에 한 번 GroupNoConverge, `Quality.json` 비정규 등급 키 거부와
+// MaxGroupPasses 번 뒤 같은 상태에 한 번 GroupNoConverge, `Quality.json5` 비정규 등급 키 거부와
 // 잘못된 값만 건너뛰기, 품질 묶음 층 `Set` 거부.
 using namespace rocks;
 namespace c_var_group_rule_tests_file {
@@ -283,7 +283,7 @@ TEST(CVar_GroupNoConvergeIsReportedOncePerState) {
     CHECK(RuleChild.Get() == 1 && RuleLeaf.Get() == 200);
 }
 
-// `Quality.json` 등급 키는 정규 10진 표기만 받는다. 가장 강한 파일의 값이 맞지 않으면 그 값만
+// `Quality.json5` 등급 키는 정규 10진 표기만 받는다. 가장 강한 파일의 값이 맞지 않으면 그 값만
 // 건너뛰고(다음으로 강한 파일), 같은 잘못된 값을 다시 읽어도 진단은 입력마다 한 번이다.
 TEST(CVar_GroupQualityFileKeysAndFallback) {
     ConfigFixture fixture;

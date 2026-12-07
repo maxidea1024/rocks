@@ -13,7 +13,7 @@
 #include <Texture/TextureEnums.h>
 
 // 대상 프로파일이다(Docs/Design/AssetSystem 10.2절 결정 2·10.3절 1항·10.3.1절 A4f1). 엔진
-// `Engine/Config/TargetProfiles/<id>.json` 위에 프로젝트 `Config/TargetProfiles/<id>.json`을
+// `Engine/Config/TargetProfiles/<id>.json5` 위에 프로젝트 `Config/TargetProfiles/<id>.json5`를
 // ReflectionText ImportJson으로 덮는다(struct 재귀 멤버 병합·배열과 Map 통째 교체 — 텍스처 LOD 그룹
 // 표만 키별 병합 `TextMapMergeByKey`). 쿠커(AssetCooker)·셰이더 도구(`shader-compile`)·Development
 // 실행 파일의 셰이더 공급자가 같은 함수로 읽는다(출처는 하나 — AssetCooker·에셋 DB를 링크하지
@@ -219,9 +219,10 @@ struct ConfigJsonOutcome {
     uint32 column = 0;
 };
 
-// path의 JSON을 target에 대입한다(설정 층 하나 — 기본 TextCodecOptions, Map 병합은 필드 플래그만).
+// path의 JSON5(사람이 고치는 설정 파일 — Docs/Design/ConfigSystem.ko.md 4.1절)를 target에
+// 대입한다(설정 층 하나 — 기본 TextCodecOptions, Map 병합은 필드 플래그만).
 // 파일이 없으면 outcome.existed = false로 성공한다. 오류: 크기 상한 CapacityExceeded·읽기
-// 오류(stage File), JSON 문법 InvalidArgument(stage Json·line·column), 대입 진단
+// 오류(stage File), JSON5 문법 InvalidArgument(stage Json·line·column), 대입 진단
 // InvalidArgument(stage Text — diagnostics), 게시·할당 실패(stage None). 실패하면 target은 바뀌지
 // 않는다(대입 묶음은 게시 전에 버려진다).
 ROCKS_TARGETPROFILES_API Result<void>

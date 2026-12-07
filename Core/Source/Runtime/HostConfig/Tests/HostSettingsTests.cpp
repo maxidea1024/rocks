@@ -98,7 +98,7 @@ TEST(HostSettings_BootOrderMergesLayers) {
     EngineTree tree;
     REQUIRE(tree.ready);
     char enginePath[256];
-    REQUIRE(tree.Write("Engine/Config/Engine.json",
+    REQUIRE(tree.Write("Engine/Config/Engine.json5",
                        R"({ "TracePresets": { "default": ["cpu", "frame"] },
                             "Settings": { "log.level": "debug", "log.levels": "Engine=info" } })",
                        enginePath));
@@ -191,7 +191,7 @@ TEST(HostSettings_RejectedEngineFileReportsFailure) {
     REQUIRE(tree.ready);
     char enginePath[256];
     REQUIRE(
-        tree.Write("Engine/Config/Engine.json", R"({ "NoSuchSection": { "x": 1 } })", enginePath));
+        tree.Write("Engine/Config/Engine.json5", R"({ "NoSuchSection": { "x": 1 } })", enginePath));
     SystemAllocator allocator;
     HostSettings settings(allocator);
     HostSettingsOptions options;
@@ -208,7 +208,7 @@ TEST(HostSettings_DeviceProfileAppliedAtStartup) {
     EngineTree tree;
     REQUIRE(tree.ready);
     char profilesPath[256];
-    REQUIRE(tree.Write("Engine/Config/DeviceProfiles.json",
+    REQUIRE(tree.Write("Engine/Config/DeviceProfiles.json5",
                        R"({ "DeviceProfiles": {
                               "platformDefaults": { "TestPlatform": "Bench" },
                               "profiles": {
@@ -359,7 +359,7 @@ TEST(HostSettings_LateModuleSettingsResolveBeforeStartup) {
     EngineTree tree;
     REQUIRE(tree.ready);
     char enginePath[256];
-    REQUIRE(tree.Write("Engine/Config/Engine.json",
+    REQUIRE(tree.Write("Engine/Config/Engine.json5",
                        R"({ "Settings": { "render.late_module.value": 7,
                                           "render.late_module.typo": 3 } })",
                        enginePath));

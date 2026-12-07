@@ -124,7 +124,9 @@ Result<NuggetCacheSettings> ReadNuggetCacheSettings(Allocator& allocator,
     }
 
     JsonDocument document(allocator);
+    // 사람이 고치는 설정 파일이라 JSON5로 읽는다(Docs/Design/ConfigSystem.ko.md 4.1절).
     JsonReadOptions options;
+    options.syntax = JsonSyntax::Json5;
     options.maxNodes = SettingsMaxNodes;
     const JsonError error = document.Parse(
         StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), options);

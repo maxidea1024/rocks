@@ -95,7 +95,8 @@ Result<bool> LoadOne(ConfigContext& context, platform::FileSystem& files, Config
     }
 
     static_cast<void>(tag.TryAppend(branch));
-    static_cast<void>(tag.TryAppend(".json"));
+    static_cast<void>(
+        tag.TryAppend(layer == ConfigLayer::User ? UserConfigFileExtension : ConfigFileExtension));
     StringBuilder<256> path(state.allocator);
     static_cast<void>(path.TryAppend(root));
     static_cast<void>(path.TryAppend("/Config/"));

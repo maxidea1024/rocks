@@ -1,6 +1,6 @@
 # 설정 계층과 콘솔 설정 설계
 
-기준일: 2026-11-19, 개정 16(시험 fixture의 출시 규칙 명시 — CVar Release 구성 확인). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
+기준일: 2026-12-07, 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP8(Config 계층)·CP4(콘솔 설정)이며, [엔진 구현 계획](EngineImplementationPlan.ko.md)의 다음 요구를 구현 스펙으로 옮긴다.
 - 24.1절 표의 "Device Profile / Scalability / CVar" 행
@@ -14,7 +14,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 | 항목 | 결정 | 근거 |
 |---|---|---|
-| 파일 형식 | JSON. config 파일을 읽을 때만 `//` 줄 주석을 허용한다. 쿠킹 결과와 저장 파일은 주석 없는 결정적 JSON이다(2026-11-17 사용자 결정) | 리플렉션 스키마로 엄격히 읽어 모르는 키·타입 불일치를 줄·열 진단으로 거부한다. UE ini는 오타 키를 조용히 받는다. Rocks는 TargetProfile·CookSettings·셰이더 형식 정의가 이미 JSON이고, Core JSON은 결정적 출력과 위치 진단을 가진다(`Core/Source/Runtime/Core/Public/Core/Text/Json.h:10–21, 104–109`) |
+| 파일 형식 | 사람이 고치는 설정 파일은 JSON5(확장자 `.json5`)로 읽는다. 쿠킹 결과와 저장 파일은 주석 없는 결정적 JSON이다(2026-11-17 사용자 결정, 2026-11-18 JSON5로 바꿈 — 4.1절) | 리플렉션 스키마로 엄격히 읽어 모르는 키·타입 불일치를 줄·열 진단으로 거부한다. UE ini는 오타 키를 조용히 받는다. Rocks는 TargetProfile·CookSettings·셰이더 형식 정의가 이미 JSON이고, Core JSON은 결정적 출력과 위치 진단을 가진다(`Core/Source/Runtime/Core/Public/Core/Text/Json.h:10–21, 104–109`) |
 | 우선순위 | config 층과 콘솔 변수 출처를 **하나의 순서**로 합친다. 값마다 출처별 값 스택을 둔다(사용자 결정) | UE는 config 층 순서(`Core/Public/Misc/ConfigHierarchy.h:9–46`)와 콘솔 변수 SetBy 16단계(`Core/Public/HAL/IConsoleManager.h:152–210`)가 따로 있고 겹친다 |
 | 배열 병합 | 기본은 통째 교체이고, 추가·제거·비우기 연산을 둔다(사용자 결정) | UE ini `+ . - ! ^` 연산(`Core/Public/Misc/ConfigCacheIni.h:132–155`) |
 | 기기 프로필 | 설정 값 묶음 전체(콘솔 변수와 설정 struct 필드)를 덮어쓰는 한 층이다. 부모 상속과 메모리 등급별 묶음을 둔다. 쿠킹에 영향을 주는 텍스처 LOD 그룹은 TargetProfile에 둔다(사용자 결정) | UE 기기 프로필은 콘솔 변수 묶음이고 텍스처 LOD 그룹을 가진다(`Engine/Classes/DeviceProfiles/DeviceProfile.h:20–71`) |
@@ -47,10 +47,10 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 | 순위 | 층 | 위치·출처 | 비고 |
 |---|---|---|---|
 | 0 | 코드 기본값 | 설정 struct의 기본값, 콘솔 설정 등록값 | |
-| 1 | 엔진 | `Engine/Config/<Branch>.json` | |
-| 2 | 엔진 플랫폼 | `Engine/Config/<Platform>/<Branch>.json` | 플랫폼 부모 사슬을 따른다(3.3절) |
-| 3 | 프로젝트 | `<Project>/Config/<Branch>.json` | |
-| 4 | 프로젝트 플랫폼 | `<Project>/Config/<Platform>/<Branch>.json` | |
+| 1 | 엔진 | `Engine/Config/<Branch>.json5` | |
+| 2 | 엔진 플랫폼 | `Engine/Config/<Platform>/<Branch>.json5` | 플랫폼 부모 사슬을 따른다(3.3절) |
+| 3 | 프로젝트 | `<Project>/Config/<Branch>.json5` | |
+| 4 | 프로젝트 플랫폼 | `<Project>/Config/<Platform>/<Branch>.json5` | |
 | 5 | 기능 묶음 | 플러그인·게임 기능이 더하는 층(동적) | 묶음마다 우선순위·태그가 있고 해제하면 되돌린다. UE 동적 층(`ConfigCacheIni.h:1103–1118`)에 대응 |
 | 6 | 품질 묶음 | 고른 품질 등급이 펼친 값(`CVarGroup` — 6.1절) | 프로젝트 파일보다 강하고 기기 프로필보다 약하다. UE는 프로젝트 ini가 품질 묶음을 이긴다(`Engine/Private/Scalability.cpp:267–353`). Rocks는 고른 등급이 프로젝트 기본값을 이기게 한다(CVar VD4) |
 | 7 | 기기 프로필 | 선택된 프로필과 부모 사슬 | 6.2절 |
@@ -84,11 +84,18 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 4. 파일 형식과 병합
 
-### 4.1 JSON과 주석
+### 4.1 JSON5와 파일 이름
 
-- Core JSON reader에 config 전용 읽기 옵션 "줄 주석 허용"을 더한다. `//`부터 줄 끝까지를 무시하고, 문자열 안의 `//`는 그대로 둔다. 다른 용도(쿠킹 manifest 등)는 지금처럼 엄격하다.
-- 블록 주석·끝 쉼표·중복 키는 계속 오류다.
-- 쿠킹 결과와 사용자 저장 파일은 주석 없는 결정적 JSON(Core canonical writer)으로 쓴다.
+- 사람이 손으로 고치는 설정 파일은 JSON5 1.0.0 전체로 읽는다(Core `JsonReadOptions::syntax = JsonSyntax::Json5`, C# `Rocks.Tooling.Common.Json5Reader` — 같은 입력 집합·오류 위치, CoreDataFoundations JSON5 읽기 옵션). 줄·블록 주석, 끝 쉼표, 작은따옴표 문자열, 따옴표 없는 키, 16진수 정수를 받는다. 중복 키는 Rocks 정책으로 계속 오류다. 쉼표·주석 실수로 설정 읽기가 깨지지 않게 하려는 것이다(2026-11-18 사용자 결정). JSON5의 `NaN`·`Infinity`·`-Infinity`는 리플렉션 import(`ImportJson`)에서 실수 필드의 텍스트 표기 `nan`·`inf`·`-inf`와 같고, 정수 필드는 거부한다. 값 검증(예: TargetProfile 오디오 배수의 비유한 판정)은 그 뒤에 그대로 적용된다.
+- 그런 파일의 확장자는 `.json5`다. 편집기가 JSON5 문법으로 열고, 엄격 JSON 파일과 이름으로 구분된다.
+  - 엔진·프로젝트·플랫폼 config 층 파일: `Config/<branch>.json5`, `Config/<플랫폼>/<branch>.json5`(`Engine.json5`·`DeviceProfiles.json5`·`Quality.json5` 등 — 3.2절)
+  - `Engine/Config/EngineContent.json5`, `Engine/Config/UiDarkTheme.json5`(UI 테마 값 — 아직 읽는 코드가 없고, 읽을 때 JSON5로 읽는다)
+  - 쿠킹 규칙 `Config/CookSettings.json5`, TargetProfile `Config/TargetProfiles/<플랫폼>.json5`(엔진·프로젝트)
+  - 셰이더 형식 정의 `Engine/Config/ShaderFormats/<형식 id>.json5`
+  - 손으로 쓰는 에셋 설정 `Config/AssetSources.json5`, `Config/AssetNuggets.json5`
+- 도구가 다시 쓰는 파일은 엄격 JSON이고 이름도 `.json`이다(다시 쓰면 사람이 단 주석이 조용히 사라지기 때문이다): 사용자 층 저장 파일(8절 — 읽기는 JSON5로 관대하게 받는다), `Config/AssetAliases.json`, `*.rocksids.json`, `ThirdParty.json`, 쿠킹 결과·manifest, 빌드 기록, `global.json`(.NET SDK가 읽는다).
+- 프로젝트·플러그인 기술자 `.rocksproject`·`.rocksplugin`도 엄격 JSON이다. `associate`(SDK 연결)와 새 프로젝트 만들기가 그 파일을 다시 쓴다. UE `.uproject`·`.uplugin`도 에디터가 다시 쓰는 엄격 JSON이다.
+- 쓰기는 늘 주석 없는 결정적 JSON(Core canonical writer, C# System.Text.Json)이다. JSON5로 쓰지 않는다.
 
 ### 4.2 struct 병합과 배열 연산
 
@@ -196,12 +203,12 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 - 묶음(예: `quality.shadow`·`quality.texture`·`quality.effects`)은 등급(Low·Medium·High·Epic·Cinematic 등, 묶음별 정의)을 가진다. 등급 하나가 값 묶음을 정한다.
 - 묶음과 등급별 항목은 코드의 `CVarGroup`으로 정의한다(CVar 11절). 묶음 자체가 int32 변수이고, 항목 타입 불일치·같은 등급 중복은 컴파일 오류다. 항목인 변수만 품질 묶음 층 쓰기를 받는다(구성원 자동 — CVar VD14).
-- `Engine/Config/Quality.json`(branch `Quality`)의 `"<묶음>": { "<등급>": { 값들 } }`은 코드가 정의한 항목의 **값만** 바꾼다. 항목 추가는 코드에서 한다. UE `Scalability.ini`의 `[<Group>@<Level>]`(`Engine/Private/Scalability.cpp:267–353`)에 대응한다.
+- `Engine/Config/Quality.json5`(branch `Quality`)의 `"<묶음>": { "<등급>": { 값들 } }`은 코드가 정의한 항목의 **값만** 바꾼다. 항목 추가는 코드에서 한다. UE `Scalability.ini`의 `[<Group>@<Level>]`(`Engine/Private/Scalability.cpp:267–353`)에 대응한다.
 - 등급을 바꾸면 그 묶음 태그의 품질 묶음 층 값을 `Unset`하고 새 등급 값을 쓴다.
 - 사용자가 고른 등급은 사용자 층에 저장한다.
 - 품질 조합 검증(계획 24.2절): 등급 조합이 장치 능력(`DeviceCaps`)으로 불가능하면 정해진 순서로 낮추고, 낮춘 결과와 사유를 진단에 남긴다.
 - 구현 메모(CF4, `Config/QualityValidation.h`): 묶음 정의와 Quality 층 펼침은 CVR5(`CVarGroup`)의 일이고, CF4는 그 앞의 **순수 함수** `ResolveQualityLevels`만 둔다. 입력은 "묶음 이름 → 요청 등급(묶음 변수의 값)과 정의된 등급(`QualityRequest::levels` — 묶음 정의에서 온다, 개정 12)"·묶음 규칙(우선순위·등급별 기기 조건 `requirements`와 예산 비용)·예산(한도 = 수 특성 × `fraction`)·기기 특성이고, 출력은 "묶음 이름 → 펼칠 등급 + 사유"다. 층에 아무것도 쓰지 않는다. 낮춤 순서: ① 등급 요구가 거짓이면 정의된 바로 아래 등급으로(가장 낮은 등급도 거짓이면 그대로 두고 unmet) ② 예산을 넘으면 우선순위가 낮은 묶음부터(같으면 이름 byte 순서) 그 예산 비용을 줄이는 한 칸씩(더 낮출 수 없으면 사유를 남기고 멈춘다). 낮춘 등급은 묶음 변수에 쓰지 않고 펼칠 때만 쓴다(CVar 11절). 표기는 `FormatQualityResolution` — `quality.shadow@1 (requested 3, lowered: <사유>)`.
-- CVR5 연결(개정 11 — CVar 20절 "CVR5 구현"): Sync의 묶음 해결이 펼치기 전에 이 함수를 부른다. 등급 요구·비용은 코드(호스트의 `HostSettingsOptions::qualityRules`·`qualityBudgets` → `ConfigContext::SetQualityValidation`, 기기 특성은 `HostSettings::DeviceTraits`)로 정한다. 낮춤은 `GetQualityLevels`·Note `QualityLowered`로 남고 Explain 표시는 CVR6이다. `Quality.json`(branch `Quality`)은 `{"<묶음>": {"<등급>": {"<항목>": 값}}}`이고 파일 층(엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼)만 받는다. 등급 키는 정규 10진 표기만이다. 잘못된 값은 그 값만 건너뛴다(다음으로 강한 파일, 없으면 코드 값). 시험은 `CVarGroupTests.cpp`(등급 변경 `Unset`, 낮춘 등급의 펼침, 장치 변경 뒤 원래 선택 복귀). 규칙의 데이터 파일 형식은 후속이다.
+- CVR5 연결(개정 11 — CVar 20절 "CVR5 구현"): Sync의 묶음 해결이 펼치기 전에 이 함수를 부른다. 등급 요구·비용은 코드(호스트의 `HostSettingsOptions::qualityRules`·`qualityBudgets` → `ConfigContext::SetQualityValidation`, 기기 특성은 `HostSettings::DeviceTraits`)로 정한다. 낮춤은 `GetQualityLevels`·Note `QualityLowered`로 남고 Explain 표시는 CVR6이다. `Quality.json5`(branch `Quality`)은 `{"<묶음>": {"<등급>": {"<항목>": 값}}}`이고 파일 층(엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼)만 받는다. 등급 키는 정규 10진 표기만이다. 잘못된 값은 그 값만 건너뛴다(다음으로 강한 파일, 없으면 코드 값). 시험은 `CVarGroupTests.cpp`(등급 변경 `Unset`, 낮춘 등급의 펼침, 장치 변경 뒤 원래 선택 복귀). 규칙의 데이터 파일 형식은 후속이다.
 
 ### 6.2 기기 프로필
 
@@ -211,7 +218,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - **선택 순서**: 명령줄 지정 → 프로젝트 지정 → 선택 규칙(장치 정보를 인자로 받는 순수 함수) → 플랫폼 기본. UE 선택 순서(`:1631–1655`)에 대응한다. 봉인 모드는 선택 규칙을 쓰지 않고 id를 명시한다.
 - **쿠킹 경계**: 쿠킹에 영향을 주는 것(텍스처 LOD 그룹·압축 형식 등)은 TargetProfile에 두고 기기 프로필에는 두지 않는다.
 - 구현(CF4, `Config/DeviceProfiles.h`·`Config/DeviceProfileSettings.h`·`Config/DeviceTraits.h`):
-  - 정의는 설정 struct `DeviceProfileSettings`(branch `DeviceProfiles`, 섹션 `DeviceProfiles`): `profiles`(이름 → `parent`·`platforms`·`match`(기기 조건)·`matchPriority`·`values`(대상 → 명령행 값 표기)·`memoryValues`(등급 → 값)), 프로젝트 지정 `profile`, `platformDefaults`(플랫폼 → 프로필, 없으면 플랫폼 이름과 같은 프로필), `memoryBuckets`(큰 것부터 `name`·`minimumMiB`). 대상은 콘솔 이름(품질 묶음 변수 `quality.shadow` 포함) 또는 `<Branch>.<Section>.<경로>`다. 엔진 기본은 `Engine/Config/DeviceProfiles.json`(메모리 등급과 Windows·Mac·Android 기본 프로필 — 값은 아직 없다)이다.
+  - 정의는 설정 struct `DeviceProfileSettings`(branch `DeviceProfiles`, 섹션 `DeviceProfiles`): `profiles`(이름 → `parent`·`platforms`·`match`(기기 조건)·`matchPriority`·`values`(대상 → 명령행 값 표기)·`memoryValues`(등급 → 값)), 프로젝트 지정 `profile`, `platformDefaults`(플랫폼 → 프로필, 없으면 플랫폼 이름과 같은 프로필), `memoryBuckets`(큰 것부터 `name`·`minimumMiB`). 대상은 콘솔 이름(품질 묶음 변수 `quality.shadow` 포함) 또는 `<Branch>.<Section>.<경로>`다. 엔진 기본은 `Engine/Config/DeviceProfiles.json5`(메모리 등급과 Windows·Mac·Android 기본 프로필 — 값은 아직 없다)이다.
   - `ApplyDeviceProfile(context, 명령줄 이름, traits, out)`이 선택 순서(명령줄 `--device-profile=` → 프로젝트 지정 → 규칙(이 플랫폼의 후보 중 `matchPriority`가 크고 이름이 앞선 것) → 플랫폼 기본)로 고른다. 정의에 없는 이름은 Error `InvalidDeviceProfile` 뒤 다음 단계이고, 봉인 모드는 규칙을 건너뛴다. 자식부터 부모로 "같은 프로필의 메모리 등급 값 → 일반 값"을 아직 없는 대상만 모아(UE `CVars_<Bucket>` 먼저와 같다) 기기 프로필 층(태그 `DeviceProfile`)을 `Unset` 뒤 다시 쓴다. 모르는 부모·순환은 진단 후 거기서 멈춘다. 거부된 값은 그 값만 건너뛴다.
   - 기기 정보 입력: Config는 Graphics에 의존하지 않는다. `DeviceTraits`(이름 → 수·문자열, 표준 이름 `DeviceTraitNames` — `platform`·`memory.system_mib`·`gpu.memory_mib`·`gpu.texture_size_2d` 등)를 호스트가 채운다. 플랫폼 특성은 `HostConfig`의 `CollectPlatformDeviceTraits`(새 `platform::QueryPhysicalMemory`), GPU 특성은 장치를 만든 호스트가 `DeviceCaps`에서 옮긴다(Sandbox `AppendGraphicsDeviceTraits`). 기기 조건 `DeviceCondition`은 `trait`·`equals`·`contains`(ASCII 대소문자 무시)·`atLeast`·`below`다.
 - 이름 충돌 주의: 입력 계획의 "device profile"(`Docs/Design/CoreObjectInputDetailedPlan.ko.md:994`)은 다른 개념이므로 그쪽 이름을 바꾸는 개정을 10절에 올린다.
@@ -290,7 +297,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 | UnrealCoreFeatureAudit | UE-C21·UE-C29 행 | 이 문서 단계(CF1–CF5) |
 | ReflectionFoundations·ReflectionExtensions | 지정자 표 | `Settings` struct 지정자, 필드 지정자 6종 |
 | CoreObjectInputDetailedPlan | :994 "device profile" | 입력 쪽 이름을 다른 이름으로(이름 충돌) |
-| Core JSON 구현 문서 | 읽기 옵션 | config 전용 줄 주석 허용 |
+| Core JSON 구현 문서 | 읽기 옵션 | config 파일은 `JsonSyntax::Json5`(개정 17 — 줄 주석 옵션 대신) |
 
 ## 11. 결정 사항
 
@@ -299,7 +306,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 | ID | 결정 | 상태 |
 |---|---|---|
-| D1 | 파일 형식 JSON + config 읽기 줄 주석 | 결정됨(2026-11-17) |
+| D1 | 사람이 고치는 설정 파일은 JSON5·`.json5`, 쓰기는 결정적 JSON | 결정됨(2026-11-17 JSON + 줄 주석, 2026-11-18 JSON5로 바꿈 — 개정 17) |
 | D2 | config 층과 콘솔 설정 출처의 단일 순서·출처 스택 | 결정됨(2026-11-17) |
 | D3 | 배열 연산 `$add`·`$append`·`$remove`·`$clear` | 결정됨(2026-11-17, 표기는 이 문서) |
 | D4 | 기기 프로필은 설정 값 묶음 전체, LOD 그룹은 TargetProfile | 결정됨(2026-11-17) |
@@ -313,6 +320,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 12. 개정 이력
 
+- 개정 17(2026-12-07): D1을 JSON5로 바꿨다(2026-11-18 사용자 결정 — 쉼표·주석 실수로 설정 읽기가 깨지지 않게). 4.1절: 사람이 고치는 설정 파일 목록과 `.json5` 이름, 도구가 다시 쓰는 엄격 JSON 파일 목록(`.rocksproject`·`.rocksplugin` 포함 — `associate`가 다시 쓴다). 줄 주석 옵션(`allowLineComments`) 대신 `JsonSyntax::Json5`로 읽는다.
 - 개정 16(2026-11-19): 8절 시험에 출시 규칙 기본값과 fixture의 `releaseRules` 명시 규칙(`DevelopmentRules`)을 적었다(CVar 개정 18 — Release 구성 확인).
 - 개정 15(2026-11-19): CVar CVR7. 5절 머리(CF2 대체 완료), 5.1절 등록(`RegisterDynamic`·enum 닫힌 값 집합)·값 표기(필드 `ConsoleName`은 설정 struct 저장소)·부팅 값 규칙(CF2 플래그 이관 뒤), 5.3절 구독 없앰, 5.4절 등록 내용·프로세스 기본 문맥·종료 순서.
 - 개정 14(2026-11-19): CVar CVR6 리뷰 반영. 5.2절: 다른 스레드 콘솔 입력은 `ConsoleInputPort`(쓰기 통로를 쥔 입구 — 문맥이 없어진 뒤는 `ShuttingDown`), 출력은 참조 계수 `ConsoleSink`, 명령 대상 묶음의 타입 확인·수명(문맥이 묶인 대상보다 오래 산다).

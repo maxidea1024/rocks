@@ -1120,7 +1120,7 @@ bool CheckConfiguredFileLogging() noexcept {
 
     char configPath[192];
     FixedStringBuilder configText{Span<char>(configPath)};
-    (void)configText.TryAppendFormat("{}/Engine.json", directoryText.View());
+    (void)configText.TryAppendFormat("{}/Engine.json5", directoryText.View());
     char json[512];
     FixedStringBuilder jsonText{Span<char>(json)};
     (void)jsonText.TryAppendFormat(

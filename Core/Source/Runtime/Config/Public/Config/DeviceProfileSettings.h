@@ -7,13 +7,14 @@
 #include <Meta/Annotations.h>
 
 // 기기 프로필 설정 struct다(Docs/Design/ConfigSystem.ko.md 6.2절 — 설정 CF4). 정의는 설정 계층의
-// 값이다: branch `DeviceProfiles`(`Engine/Config/DeviceProfiles.json` 등)이고 층마다 병합된다(Map은
-// 키별 병합 — 프로젝트가 프로필 하나의 값 하나만 고칠 수 있다). 값 묶음의 대상은 콘솔 설정 이름
+// 값이다: branch `DeviceProfiles`(`Engine/Config/DeviceProfiles.json5` 등)이고 층마다
+// 병합된다(Map은 키별 병합 — 프로젝트가 프로필 하나의 값 하나만 고칠 수 있다). 값 묶음의 대상은
+// 콘솔 설정 이름
 // (`render.shadow.size`) 또는 `<Branch>.<Section>.<필드 경로>`이고 값은 리플렉션 명령행 표기다(설정
 // 대입과 같다 — 3.2절). 등록: RegisterDeviceProfileSettings(Config/DeviceProfiles.h). 품질 묶음
 // 정의는 여기에 두지 않는다(코드 `CVarGroup` — Docs/Design/CVarSystem.ko.md 11절).
 //
-// 예(DeviceProfiles.json):
+// 예(DeviceProfiles.json5):
 //   { "DeviceProfiles": {
 //       "memoryBuckets": [ { "name": "Large", "minimumMiB": 16384 }, { "name": "Small" } ],
 //       "platformDefaults": { "Windows": "Windows" },

@@ -28,7 +28,7 @@ using asset_fixture::TestImportOptions;
 
 namespace {
 
-constexpr StringView SourcesFile = "Config/AssetSources.json";
+constexpr StringView SourcesFile = "Config/AssetSources.json5";
 
 // 메모리 프로젝트(루트 MemoryRoot — Config·Content)다.
 struct RootsScene {
@@ -260,7 +260,7 @@ TEST(AssetSourceRoots_RejectsUntrustedInput) {
     // 읽기 IO 오류(진단 None — 그 오류).
     REQUIRE(scene.Put("{\"roots\": {}}"));
     scene.files.faults.openRead = MemoryBusy;
-    scene.files.faults.readSuffix = "AssetSources.json";
+    scene.files.faults.readSuffix = "AssetSources.json5";
     AssetDiagnostic failure;
     auto busy = scene.roots.Load(scene.files, &failure);
     scene.files.faults.openRead = {};

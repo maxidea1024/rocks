@@ -5,6 +5,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/FieldCodecHooks.h>
+#include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
 #include <World/Level.generated.h>
@@ -48,6 +49,10 @@ Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
 }
 
 Result<void> SubtreeRecord::DescribePresent() noexcept {
+    if (!AnyPresent()) {
+        return Result<void>::Success();
+    }
+
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (!entry->present) {
             continue;
@@ -119,8 +124,48 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         (void)entry.imports.TryPushBack(external.target);
     }
 
+    PinImports(entry, saved.Value().Externals());
     entry.snapshot = saved.Value().TakeBytes();
     return Result<void>::Success();
+}
+
+void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
+    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
+    // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
+    entry.pins.Clear();
+    usize strong = 0;
+    for (const GraphExternal& external : externals) {
+        strong += external.weakOnly ? 0 : 1;
+    }
+
+    usize failed = 0;
+    ErrorCode firstError = ErrorCode::None;
+    if (auto reserved = entry.pins.TryReserve(strong); !reserved) {
+        failed = strong;
+        firstError = reserved.Error();
+    }
+
+    for (usize index = 0; failed == 0 && index < externals.Size(); ++index) {
+        if (externals[index].weakOnly) {
+            continue;
+        }
+
+        auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
+        if (!pin) {
+            ++failed;
+            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+            continue;
+        }
+
+        (void)entry.pins.TryPushBack(Move(pin.Value()));
+    }
+
+    if (failed != 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                     "alive ({Error}); restoring it may fail",
+                     failed, entry.root.slot, ErrorCodeName(firstError));
+    }
 }
 
 Result<void> SubtreeRecord::RebuildObjects() noexcept {
@@ -129,11 +174,12 @@ Result<void> SubtreeRecord::RebuildObjects() noexcept {
         total += entry->nodes.Size();
     }
 
-    objects_.Clear();
-    covered_.Clear();
-    Result<void> reserved = objects_.TryReserve(total);
+    // 새 배열에 만든 뒤 맞바꾼다 — 할당이 실패하면 옛 덮개가 남아 고정 제외가 사라지지 않는다.
+    Array<ObjectHandle> objects(allocator_);
+    Array<ObjectHandle> covered(allocator_);
+    Result<void> reserved = objects.TryReserve(total);
     if (reserved) {
-        reserved = covered_.TryReserve(total);
+        reserved = covered.TryReserve(total);
     }
 
     if (!reserved) {
@@ -141,21 +187,14 @@ Result<void> SubtreeRecord::RebuildObjects() noexcept {
     }
 
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        (void)objects_.TryAppend(entry->nodes.View());
+        (void)objects.TryAppend(entry->nodes.View());
     }
 
-    (void)covered_.TryAppend(objects_.View());
-    algo::Sort(covered_.View(), &ObjectHandleLess);
+    (void)covered.TryAppend(objects.View());
+    algo::Sort(covered.View(), &ObjectHandleLess);
+    objects_ = Move(objects);
+    covered_ = Move(covered);
     return Result<void>::Success();
-}
-
-Result<void> SubtreeRecord::RemoveAll() noexcept {
-    const Result<void> detached = Detach();
-    if (AnyAbsent()) {
-        Reclaim();
-    }
-
-    return detached.IsOk() ? Result<void>::Success() : Result<void>::Failure(detached.Error());
 }
 
 Result<void> SubtreeRecord::Detach() noexcept {
@@ -180,6 +219,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
             if (entry->present) {
                 entry->snapshot.Empty();
                 entry->imports.Empty();
+                entry->pins.Empty();
             }
         }
 
@@ -198,13 +238,16 @@ Result<void> SubtreeRecord::Detach() noexcept {
             firstError = firstError == ErrorCode::None ? destroyed.Error() : firstError;
             entry->snapshot.Empty();
             entry->imports.Empty();
+            entry->pins.Empty();
             continue;
         }
 
         entry->present = false;
+        entry->changed = true;
+        reclaimDue_ = true;
     }
 
-    // 정리(이름 놓기 — 17.3절 5단계). 회수는 Reclaim이다.
+    // 정리(이름 놓기 — 17.3절 5단계). 회수는 Finish다.
     if (auto settled = world_.Settle(); !settled) {
         Log::Warning(LogEditorBackend, "Deleting actors could not settle the world ({Error})",
                      ErrorCodeName(settled.Error()));
@@ -229,8 +272,13 @@ Result<void> SubtreeRecord::Detach() noexcept {
                                          : Result<void>::Failure(firstError);
 }
 
-void SubtreeRecord::Reclaim() noexcept {
+void SubtreeRecord::Finish() noexcept {
+    if (!reclaimDue_) {
+        return;
+    }
+
     // 동기 회수로 슬롯을 붙잡는다(17.3절 5단계). 회수되지 않은 노드는 회수 대기다.
+    reclaimDue_ = false;
     if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
         Log::Warning(LogEditorBackend,
                      "Deleting actors could not collect the deleted objects ({Error})",
@@ -277,6 +325,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         }
     }
 
+    // 실패한 항목은 없음으로 두고 나머지를 계속 되살린다(첫 오류를 돌려준다 — 같은 방향을 다시
+    // 적용하면 남은 항목만 한다).
+    ErrorCode firstError = ErrorCode::None;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -287,17 +338,21 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         if (!restored) {
             Log::Warning(LogEditorBackend, "Actor #{Slot} could not be restored ({Error})",
                          entry->root.slot, ErrorCodeName(restored.Error()));
-            return Result<void>::Failure(restored.Error());
+            firstError = firstError == ErrorCode::None ? restored.Error() : firstError;
+            continue;
         }
 
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
         entry->snapshot.Empty();
         entry->imports.Empty();
+        entry->pins.Empty();
         entry->hold.Release();
         entry->present = true;
+        entry->changed = true;
     }
 
-    return Result<void>::Success();
+    return firstError == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(firstError);
 }
 
 bool SubtreeRecord::AnyPresent() const noexcept {
@@ -321,13 +376,51 @@ bool SubtreeRecord::AnyAbsent() const noexcept {
 }
 
 Result<void> SubtreeRecord::CheckApply() const noexcept {
-    return world_.CheckSettle();
+    if (auto settled = world_.CheckSettle(); !settled) {
+        return settled;
+    }
+
+    return world_.Objects().CheckCollect(world_.Access());
+}
+
+Result<void> SubtreeRecord::Prepare() noexcept {
+    return DescribePresent();
 }
 
 Result<void> SubtreeRecord::Apply(bool toRedoSide) noexcept {
-    // redo 쪽은 작업 전 상태다: 삭제면 있음, Spawn이면 없음.
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        entry->changed = false;
+    }
+
+    // redo 쪽은 작업 전 상태다: 삭제면 있음, Spawn이면 없음. 이미 그 쪽인 항목은 그대로다.
     const bool wantPresent = toRedoSide == (kind_ == Kind::Destroy);
-    return wantPresent ? RestoreAll() : RemoveAll();
+    return wantPresent ? RestoreAll() : Detach();
+}
+
+usize SubtreeRecord::AppendChanged(Array<ObjectHandle>& revived,
+                                   Array<ObjectHandle>& removed) const noexcept {
+    usize changed = 0;
+    Result<void> listed = Result<void>::Success();
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->changed) {
+            continue;
+        }
+
+        changed += entry->nodes.Size();
+        if (listed) {
+            listed = (entry->present ? revived : removed).TryAppend(entry->nodes.View());
+        }
+    }
+
+    // 자리는 기록부가 확보했다(Prepare 뒤 Objects() 합) — 넘치면 계약이 어긋났다.
+    if (!listed) {
+        Log::Warning(LogEditorBackend,
+                     "Objects changed by a structural undo could not be listed ({Error}); "
+                     "listeners may miss them",
+                     ErrorCodeName(listed.Error()));
+    }
+
+    return changed;
 }
 
 bool SubtreeRecord::Covers(ObjectHandle handle) const noexcept {
@@ -342,8 +435,14 @@ Span<const ObjectHandle> SubtreeRecord::Objects() const noexcept {
     return objects_.View();
 }
 
-bool SubtreeRecord::ObjectsPresent() const noexcept {
-    return !AnyAbsent();
+void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        for (usize index = entry->pins.Size(); index > 0; --index) {
+            if (covering.Covers(entry->pins[index - 1].Handle())) {
+                (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
+            }
+        }
+    }
 }
 
 usize SubtreeRecord::SnapshotBytes() const noexcept {
