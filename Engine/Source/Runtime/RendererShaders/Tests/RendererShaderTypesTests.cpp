@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 26);
+    REQUIRE(types.Size() == 29);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -200,9 +200,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize LightGridTypeCount = 4;
         constexpr usize InstanceCullTypeCount = 4;
         constexpr usize HeightFogTypeCount = 1;
+        constexpr usize DistortionApplyTypeCount = 1;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
         REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount);
+                                           InstanceCullTypeCount + HeightFogTypeCount +
+                                           DistortionApplyTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -210,7 +212,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                 ++hzbCombinations;
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else if (combination.type->stage == shader::ShaderStageCompute ||
-                       combination.type == FindType("HeightFogPixel")) {
+                       combination.type == FindType("HeightFogPixel") ||
+                       combination.type == FindType("DistortionApplyPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
@@ -264,8 +267,11 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* shadowPixel = FindType("ShadowDepthPixel");
     const shader::ShaderTypeDesc* translucentVertex = FindType("TranslucentVertex");
     const shader::ShaderTypeDesc* translucentPixel = FindType("TranslucentPixel");
+    const shader::ShaderTypeDesc* distortionVertex = FindType("DistortionVertex");
+    const shader::ShaderTypeDesc* distortionPixel = FindType("DistortionPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
-            gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel);
+            gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel &&
+            distortionVertex && distortionPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -292,7 +298,7 @@ TEST(RendererShaders_MaterialFilterTable) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {
                     for (const MaterialCapabilityTier tier : tiers) {
-                        for (uint32 flags = 0; flags < 16; ++flags) {
+                        for (uint32 flags = 0; flags < 32; ++flags) {
                             MaterialShaderTraits traits(manager_test::TestAllocator());
                             traits.domain = domain;
                             traits.blendMode = blend;
@@ -302,6 +308,7 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.usesPdo = (flags & 2u) != 0;
                             traits.usesOpacityMask = (flags & 4u) != 0;
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
+                            traits.usesDistortion = (flags & 16u) != 0;
                             const Array<uint8> bytes = TraitsBytes(traits);
 
                             // 스펙 식(21.4절·28.3절 — 투명 블렌드는 투명 pass 타입만)이다.
@@ -346,6 +353,14 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(translucentPixel->materialShouldCompile(bytes.View(), staticMesh,
                                                                           0, facts) ==
                                   (supported && (defaultMaterial || translucent)));
+                            // 굴절 누적은 굴절 투명 머티리얼과 엔진 기본 머티리얼이다(28.4절).
+                            const bool expectDistortion =
+                                supported &&
+                                (defaultMaterial || (translucent && traits.usesDistortion));
+                            CHECK(distortionVertex->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectDistortion);
+                            CHECK(distortionPixel->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectDistortion);
                             // GBuffer 거르기는 ForwardOpaque와 같다(경로 조건은 desc — 25.3절).
                             CHECK(gbufferVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts) == opaque);
@@ -372,7 +387,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 16u);
+    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 32u);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());
@@ -407,12 +422,12 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
-        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 8},
-        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 8},
+        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 10},
+        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 10},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
          4,
-         10}};
+         12}};
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");

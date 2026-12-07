@@ -14,6 +14,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
+#include <Renderer/Distortion.h>
 #include <Renderer/HeightFog.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -88,6 +89,9 @@ enum class TestMaterial : uint8 {
     Additive,
     Modulate,
     AlphaComposite,
+    // 굴절 둘(RS5c 28.4절 — Translucent opacity 0·emissive 0, 장면 E 여섯째 프레임만 쓴다).
+    Refraction2D,
+    RefractionIor,
     Count
 };
 
@@ -99,14 +103,15 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_SharedSampler", "/Game/Materials/M_SharedSamplerClamp",
     "/Game/Materials/M_LitConstant",   "/Game/Materials/M_Translucent",
     "/Game/Materials/M_Additive",      "/Game/Materials/M_Modulate",
-    "/Game/Materials/M_AlphaComposite"};
+    "/Game/Materials/M_AlphaComposite", "/Game/Materials/M_Refraction2D",
+    "/Game/Materials/M_RefractionIor"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f}};
+    {0.2f, 0.4f, 0.6f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -256,6 +261,19 @@ const SceneInstance TranslucentPlanes[] = {
 constexpr uint32 TranslucentPlaneCount = sizeof(TranslucentPlanes) / sizeof(TranslucentPlanes[0]);
 // 투명 plane 머티리얼 원본의 opacity다(M_Modulate는 opacity가 없다 — 쓰지 않는다).
 constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.5, 0.75, 1.0, 0.6};
+
+// 장면 E 여섯째 프레임에 더하는 굴절 plane(28.4절 RS5c)이다: 투명 plane 앞, 화면에서 겹치지 않는
+// 둘 — 카메라를 향한 2D offset plane과 yaw로 기운 IOR plane이다(그림자 없음).
+const SceneInstance DistortionPlanes[] = {
+    {Shape::Plane, TestMaterial::Refraction2D,
+     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(190.0, 35.0, -30.0))},
+    {Shape::Plane, TestMaterial::RefractionIor,
+     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 30.0, 0.0), Vec3d(185.0, -35.0, 30.0))}};
+constexpr uint32 DistortionPlaneCount = sizeof(DistortionPlanes) / sizeof(DistortionPlanes[0]);
+// 굴절 plane 머티리얼 원본의 방식과 Refraction 입력 xy다.
+constexpr material::RefractionMethod DistortionMethods[DistortionPlaneCount] = {
+    material::RefractionMethod::Offset2D, material::RefractionMethod::IndexOfRefraction};
+constexpr double DistortionData[DistortionPlaneCount][2] = {{0.5, -0.3}, {1.33, 0.0}};
 
 // 장면 E 광원이다(world, 카메라는 (CameraX, 0, 0)에서 +X를 본다): directional(태양 각지름 0.5357°),
 // 역제곱 point(source 반경 5 cm), spot(25°), 지수 falloff point, lighting channel 1만인 point(채널
@@ -868,8 +886,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 13, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 15, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -961,7 +981,8 @@ struct SceneRun {
           deferredColor(allocator), deferredLitColor(allocator), litDepth(allocator),
           deferredLitDepth(allocator), gbufferA(allocator), foggedLit(allocator),
           foggedDeferredLit(allocator), translucentLit(allocator),
-          translucentDeferredLit(allocator) {
+          translucentDeferredLit(allocator), distortedLit(allocator),
+          distortedDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -989,6 +1010,10 @@ struct SceneRun {
     Array<uint8> translucentLit;
     Array<uint8> translucentDeferredLit;
     uint32 translucentBatches[2] = {};
+    // 여섯째 프레임(장면 E에 굴절 plane 둘 — 28.4절)의 두 경로 장면 색과 굴절 batch 수다.
+    Array<uint8> distortedLit;
+    Array<uint8> distortedDeferredLit;
+    uint32 distortionBatches[2] = {};
     // 장면 E 그림자(RS3d 26.8절)다.
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
@@ -1244,6 +1269,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsT[index], 1);
     }
 
+    // 굴절 plane(28.4절 RS5c — 여섯째 프레임에 장면 E에 더한다)이다.
+    render::RenderMaterialId sectionsR[DistortionPlaneCount];
+    render::RenderInstanceAdd addsR[DistortionPlaneCount];
+    for (uint32 index = 0; index < DistortionPlaneCount; ++index) {
+        sectionsR[index] = MaterialIdOf(DistortionPlanes[index].material);
+        render::RenderInstanceDesc& instance = addsR[index].desc;
+        addsR[index].id =
+            render::RenderInstanceId{SlotHandle{SceneECount + TranslucentPlaneCount + index, 1}};
+        instance.mesh = meshAdds[1].id;
+        instance.localToWorld = DistortionPlanes[index].localToWorld;
+        instance.actorWorldPosition = DistortionPlanes[index].localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible;
+        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsR[index], 1);
+    }
+
     render::RenderLightAdd lightsE[SceneELightCount];
     for (uint32 index = 0; index < SceneELightCount; ++index) {
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
@@ -1289,7 +1329,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 다섯째 프레임 장면 E(안개 + 투명 — 28.3절)의 두 경로 장면 색이다.
     render::RenderHandle exportedTranslucent[2];
     const uint64 translucentFrame = fogFrame + 1;
-    for (uint64 frame = FirstFrame; frame <= translucentFrame; ++frame) {
+    // 여섯째 프레임 장면 E(굴절 — 28.4절)의 두 경로 장면 색이다.
+    render::RenderHandle exportedDistorted[2];
+    const uint64 distortionFrame = translucentFrame + 1;
+    for (uint64 frame = FirstFrame; frame <= distortionFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1314,6 +1357,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.fog = sceneEFog;
         } else if (frame == translucentFrame) {
             packetE.changes.adds = addsT;
+        } else if (frame == distortionFrame) {
+            packetE.changes.adds = addsR;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1432,6 +1477,18 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     auto blended = graph.ExportTexture(outputs[3 + path].sceneColor);
                     ok = ok && blended.IsOk();
                     exportedTranslucent[path] = blended ? blended.Value() : render::RenderHandle{};
+                }
+            }
+
+            if (ok && frame == distortionFrame) {
+                // 굴절 프레임(28.4절): 다섯째 프레임 색이 굴절 전 색이다.
+                for (uint32 path = 0; path < 2 && renderer.Views().Size() == 2; ++path) {
+                    out.distortionBatches[path] =
+                        static_cast<uint32>(renderer.Views()[path].distortionBatches.Size());
+                    auto distorted = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && distorted.IsOk();
+                    exportedDistorted[path] =
+                        distorted ? distorted.Value() : render::RenderHandle{};
                 }
             }
 
@@ -1567,6 +1624,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedTranslucent[path], removals);
+    }
+
+    // 굴절 프레임 장면 색(28.4절)이다.
+    Array<uint8>* distortedBytes[2] = {&out.distortedLit, &out.distortedDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedDistorted[path]);
+        const bool read =
+            texture && distortedBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, distortedBytes[path]->View()).IsOk();
+        if (!read) {
+            distortedBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedDistorted[path], removals);
     }
 
     close();
@@ -2469,6 +2540,247 @@ void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocat
     }
 }
 
+// 픽셀 좌표를 장면 안으로 묶는다.
+int32 ClampScenePixel(int32 value) noexcept {
+    return value < 0 ? 0 : (value >= SceneSize ? SceneSize - 1 : value);
+}
+
+// 굴절이 눈에 띄게 바꿔야 하는 픽셀 수 하한이다(28.4절).
+constexpr uint32 DistortionMinChangedPixels = 64;
+// 하늘(깊이 0)의 view 깊이다(깊이 가중 1 — 셰이더 DISTORTION_SKY_VIEW_DEPTH와 같은 뜻).
+constexpr double DistortionSkyViewDepth = 3.0e38;
+
+// 픽셀 중심 광선이 맞는 굴절 plane(28.4절)이다: 불투명 깊이보다 앞에서 맞는 가장 가까운 plane(없으면
+// NoHit), 맞은 점(translated world)과 그 면의 world 법선이다.
+struct DistortionRay {
+    uint32 plane = NoHit;
+    Vec3d hit;
+    Vec3d normal;
+};
+
+DistortionRay TraceDistortion(const render::RenderView& view, const float* depths,
+                              const Mat4d (&inverses)[DistortionPlaneCount], double frontSign,
+                              int32 x, int32 y) noexcept {
+    DistortionRay ray;
+    const usize pixel = static_cast<usize>(y) * SceneSize + x;
+    const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+    const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    const Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+    const Vec3d direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+    const double depth = depths[pixel];
+    double opaqueDistance = TranslucentNoHitT;
+    if (depth > 0.0) {
+        const Vec4d homogeneous =
+            view.clipToTranslatedWorld.TransformVector4(Vec4d(ndcX, ndcY, depth, 1.0));
+        opaqueDistance =
+            (Vec3d(homogeneous.x, homogeneous.y, homogeneous.z) / homogeneous.w).Length();
+    }
+
+    double best = TranslucentNoHitT;
+    for (uint32 plane = 0; plane < DistortionPlaneCount; ++plane) {
+        double t = TranslucentNoHitT;
+        double u = 0.0;
+        double v = 0.0;
+        Vec3d localNormal;
+        if (IntersectMesh(Shape::Plane, inverses[plane].TransformPoint(origin),
+                          inverses[plane].TransformVector(direction), false, frontSign, t, u, v,
+                          &localNormal)) {
+            const Vec3d hit = origin + direction * t;
+            if (hit.Length() < opaqueDistance && hit.Length() < best) {
+                best = hit.Length();
+                ray.plane = plane;
+                ray.hit = hit;
+                ray.normal = DistortionPlanes[plane]
+                                 .localToWorld.TransformVector(localNormal)
+                                 .TryNormalize()
+                                 .Value();
+            }
+        }
+    }
+
+    return ray;
+}
+
+// 버퍼 픽셀 중심의 view 깊이다(셰이더 DistortionViewDepth와 같다 — 하늘은 큰 값).
+double DistortionViewDepthAt(const render::RenderView& view, const float* depths, int32 x,
+                             int32 y) noexcept {
+    const double depth = depths[static_cast<usize>(y) * SceneSize + x];
+    if (!(depth > 0.0)) {
+        return DistortionSkyViewDepth;
+    }
+
+    const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+    const Vec4d viewPoint = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, depth, 1.0));
+    return viewPoint.z / viewPoint.w;
+}
+
+// 굴절 프레임 대조(28.4절 RS5c): 두 경로마다 굴절 plane 픽셀은 다섯째 프레임 색을 CPU offset 위치에서
+// bilinear로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
+void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    Check(run.distortionBatches[0] == DistortionPlaneCount &&
+              run.distortionBatches[1] == DistortionPlaneCount,
+          "both scene E views draw one distortion batch per refractive plane");
+    const Array<uint8>* before[2] = {&run.translucentLit, &run.translucentDeferredLit};
+    const Array<uint8>* after[2] = {&run.distortedLit, &run.distortedDeferredLit};
+    const render::RenderView& view = run.litView;
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[DistortionPlaneCount];
+    for (uint32 plane = 0; plane < DistortionPlaneCount; ++plane) {
+        inverses[plane] =
+            (DistortionPlanes[plane].localToWorld * toCameraRelative).TryInverse().Value();
+    }
+
+    Array<uint8> masks(allocator);
+    const bool sized =
+        run.litDepth.Size() == pixels * sizeof(float) && masks.TryResize(pixels);
+    Check(sized, "the distortion check has the scene E depth");
+    if (!sized) {
+        return;
+    }
+
+    const float* depths = reinterpret_cast<const float*>(run.litDepth.Data());
+    for (int32 y = 0; y < SceneSize; ++y) {
+        for (int32 x = 0; x < SceneSize; ++x) {
+            const uint32 plane = TraceDistortion(view, depths, inverses, frontSign, x, y).plane;
+            masks[static_cast<usize>(y) * SceneSize + x] =
+                static_cast<uint8>(plane == NoHit ? 0u : plane + 1u);
+        }
+    }
+
+    render::DistortionView distortionView;
+    distortionView.renderWidth = SceneSize;
+    distortionView.renderHeight = SceneSize;
+    distortionView.bufferWidth = SceneSize;
+    distortionView.bufferHeight = SceneSize;
+    distortionView.viewToClip00 = view.viewToClip.m[0];
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool read = after[path]->Size() == pixels * 4 * sizeof(uint16) &&
+                          before[path]->Size() == after[path]->Size();
+        Check(read, "the distorted scene E colors read back");
+        if (!read) {
+            continue;
+        }
+
+        const uint16* pre = reinterpret_cast<const uint16*>(before[path]->Data());
+        const uint16* post = reinterpret_cast<const uint16*>(after[path]->Data());
+        auto source = [&](int32 x, int32 y, uint32 channel) noexcept {
+            x = ClampScenePixel(x);
+            y = ClampScenePixel(y);
+            return static_cast<double>(
+                Float16{pre[(static_cast<usize>(y) * SceneSize + x) * 4 + channel]}.ToFloat());
+        };
+        uint32 mismatches = 0;
+        uint32 changed = 0;
+        uint32 covered[DistortionPlaneCount] = {};
+        for (int32 y = 1; y + 1 < SceneSize; ++y) {
+            for (int32 x = 1; x + 1 < SceneSize; ++x) {
+                const usize pixel = static_cast<usize>(y) * SceneSize + x;
+                bool edge = false;
+                for (int32 dy = -1; dy <= 1; ++dy) {
+                    for (int32 dx = -1; dx <= 1; ++dx) {
+                        edge = edge || masks[static_cast<usize>(y + dy) * SceneSize + x + dx] !=
+                                           masks[pixel];
+                    }
+                }
+
+                if (edge) {
+                    continue;
+                }
+
+                // 표본 위치(buffer 픽셀, 중심 = +0.5)다. 굴절이 없으면 제자리다.
+                double sampleX = x + 0.5;
+                double sampleY = y + 0.5;
+                const DistortionRay ray = TraceDistortion(view, depths, inverses, frontSign, x, y);
+                if (ray.plane != NoHit) {
+                    ++covered[ray.plane];
+                    render::DistortionSurface surface;
+                    surface.method = DistortionMethods[ray.plane];
+                    surface.viewNormal =
+                        view.translatedWorldToView.TransformVector(ray.normal).TryNormalize().Value();
+                    surface.data =
+                        Vec2d(DistortionData[ray.plane][0], DistortionData[ray.plane][1]);
+                    const render::DistortionOffset offset =
+                        render::ComputeDistortionOffset(surface, distortionView);
+                    if (!offset.clipped) {
+                        const int32 targetX = ClampScenePixel(
+                            static_cast<int32>(math::Floor(sampleX + offset.offset.x * SceneSize)));
+                        const int32 targetY = ClampScenePixel(
+                            static_cast<int32>(math::Floor(sampleY + offset.offset.y * SceneSize)));
+                        const double pixelDepth =
+                            view.translatedWorldToView.TransformPoint(ray.hit).z;
+                        const double weight = render::DistortionDepthWeight(
+                            DistortionViewDepthAt(view, depths, targetX, targetY), pixelDepth,
+                            0.0);
+                        const double movedX = sampleX + offset.offset.x * weight * SceneSize;
+                        const double movedY = sampleY + offset.offset.y * weight * SceneSize;
+                        // view 가장자리 texel 중심 밖이면 제자리(UE BufferBilinearUVMinMax)다.
+                        if (movedX >= 0.5 && movedX <= SceneSize - 0.5 && movedY >= 0.5 &&
+                            movedY <= SceneSize - 0.5) {
+                            sampleX = movedX;
+                            sampleY = movedY;
+                        }
+                    }
+                }
+
+                const double positionX = sampleX - 0.5;
+                const double positionY = sampleY - 0.5;
+                const int32 baseX = static_cast<int32>(math::Floor(positionX));
+                const int32 baseY = static_cast<int32>(math::Floor(positionY));
+                const double weightX = positionX - baseX;
+                const double weightY = positionY - baseY;
+                bool pixelMismatch = false;
+                bool pixelChanged = false;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double top = source(baseX, baseY, channel) * (1.0 - weightX) +
+                                       source(baseX + 1, baseY, channel) * weightX;
+                    const double bottom = source(baseX, baseY + 1, channel) * (1.0 - weightX) +
+                                          source(baseX + 1, baseY + 1, channel) * weightX;
+                    const double expected = top * (1.0 - weightY) + bottom * weightY;
+                    const double actual = Float16{post[pixel * 4 + channel]}.ToFloat();
+                    const double tolerance =
+                        FogTolerance + FogRelativeTolerance * math::Abs(expected);
+                    pixelChanged = pixelChanged ||
+                                   math::Abs(actual - source(x, y, channel)) > FogChangeThreshold;
+                    if (!(math::Abs(actual - expected) <= tolerance)) {
+                        if (mismatches == 0 && !pixelMismatch) {
+                            printf("    %s distortion path %u pixel (%d, %d) plane %d channel %u: "
+                                   "%f, expected %f (source %f)\n",
+                                   label, path, x, y,
+                                   ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane),
+                                   channel, actual, expected, source(x, y, channel));
+                        }
+
+                        pixelMismatch = true;
+                    }
+                }
+
+                mismatches += pixelMismatch ? 1u : 0u;
+                changed += pixelChanged ? 1u : 0u;
+            }
+        }
+
+        Check(mismatches == 0, "the distortion passes match the CPU refraction reference on both paths");
+        bool coveredAll = true;
+        for (uint32 plane = 0; plane < DistortionPlaneCount; ++plane) {
+            coveredAll = coveredAll && covered[plane] >= TranslucentMinCoveredPixels;
+        }
+
+        Check(coveredAll && changed >= DistortionMinChangedPixels,
+              "every refractive plane covers enough checked pixels and visibly moves the scene");
+        if (mismatches != 0 || !coveredAll || changed < DistortionMinChangedPixels) {
+            printf("    %s distortion path %u: %u mismatches, %u changed, covered %u %u\n", label,
+                   path, mismatches, changed, covered[0], covered[1]);
+        }
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -2490,6 +2802,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckLitScene(label, run, allocator);
     CheckFog(label, run);
     CheckTranslucent(label, run, allocator);
+    CheckDistortion(label, run, allocator);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

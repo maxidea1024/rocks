@@ -304,6 +304,41 @@ bool ToWide(StringView text, wchar_t (&buffer)[MaxTitleCharacters]) noexcept {
         text.Data(), text.ByteCount(), buffer, MaxTitleCharacters, windows::TextFit::Truncate));
 }
 
+// 논리 크기를 dpi 물리 크기로 올림해 바꾼다(내용이 잘리지 않게 — Docs/Design/UiToolkit 41.3절).
+LONG ScaleUpForDpi(uint32 logical, UINT dpi) noexcept {
+    return static_cast<LONG>((static_cast<uint64>(logical) * dpi + USER_DEFAULT_SCREEN_DPI - 1) /
+                             USER_DEFAULT_SCREEN_DPI);
+}
+
+// width×height 창을 reference 창 가운데에 놓을 왼쪽 위다(Docs/Design/UiToolkit 41.3절 — 모달 창).
+// reference가 최소화돼 있으면 그 모니터 작업 영역 가운데다. 크기는 작업 영역으로 줄이고 자리는 작업
+// 영역 안으로 밀어 넣는다. 창·모니터 정보를 못 읽으면 거짓이다.
+bool PlaceOverWindow(HWND reference, LONG& width, LONG& height, POINT& placed) noexcept {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(reference, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return false;
+    }
+
+    const RECT& work = monitor.rcWork;
+    RECT rect = work;
+    if (!IsIconic(reference) && !GetWindowRect(reference, &rect)) {
+        return false;
+    }
+
+    const LONG workWidth = work.right - work.left;
+    const LONG workHeight = work.bottom - work.top;
+    width = width < workWidth ? width : workWidth;
+    height = height < workHeight ? height : workHeight;
+    LONG left = rect.left + ((rect.right - rect.left) - width) / 2;
+    LONG top = rect.top + ((rect.bottom - rect.top) - height) / 2;
+    left = left + width > work.right ? work.right - width : left;
+    top = top + height > work.bottom ? work.bottom - height : top;
+    placed.x = left < work.left ? work.left : left;
+    placed.y = top < work.top ? work.top : top;
+    return true;
+}
+
 class Win64Window;
 
 // 이 스레드가 만든 창 목록이다(펌프 수준 대기가 창 대기 큐를 본다 — Docs/Design/UiToolkit 19.2절).
@@ -749,23 +784,60 @@ public:
         // WM_NCCALCSIZE가 없앤다(UE FWindowsWindow도 같다).
         customFrame_ = desc.frame == WindowFrame::Custom;
         resizable_ = desc.resizable;
-        const DWORD style = desc.resizable
-                                ? WS_OVERLAPPEDWINDOW
-                                : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+        DWORD style = desc.resizable ? WS_OVERLAPPEDWINDOW
+                                     : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+        // 모달 창은 최소화·최대화 단추가 없다(owner가 막힌 채 숨으면 돌아올 길이 없다 — 41.3절,
+        // UE SCustomDialog SupportsMinimize(false)).
+        if (!desc.minimizable) {
+            style &= ~static_cast<DWORD>(WS_MINIMIZEBOX);
+        }
+
+        if (!desc.maximizable) {
+            style &= ~static_cast<DWORD>(WS_MAXIMIZEBOX);
+        }
+
         RECT rectangle = {0, 0, static_cast<LONG>(desc.width), static_cast<LONG>(desc.height)};
         if (!customFrame_) {
             AdjustWindowRectEx(&rectangle, style, FALSE, 0);
         }
 
-        const int x = desc.useDesktopPosition ? desc.desktopPosition.x +
-                                                    (desc.positionClientOrigin ? rectangle.left : 0)
-                                              : CW_USEDEFAULT;
-        const int y = desc.useDesktopPosition
-                          ? desc.desktopPosition.y + (desc.positionClientOrigin ? rectangle.top : 0)
-                          : CW_USEDEFAULT;
-        window_ = CreateWindowExW(
-            0, WindowClassName, title, style, x, y, rectangle.right - rectangle.left,
-            rectangle.bottom - rectangle.top, nullptr, nullptr, instance_, this);
+        int x = desc.useDesktopPosition
+                    ? desc.desktopPosition.x + (desc.positionClientOrigin ? rectangle.left : 0)
+                    : CW_USEDEFAULT;
+        int y = desc.useDesktopPosition
+                    ? desc.desktopPosition.y + (desc.positionClientOrigin ? rectangle.top : 0)
+                    : CW_USEDEFAULT;
+        LONG createWidth = rectangle.right - rectangle.left;
+        LONG createHeight = rectangle.bottom - rectangle.top;
+        // owner가 있으면 OS owner 관계다(owner 위에 늘 있음·함께 최소화·작업 표시줄 단추 없음 —
+        // Docs/Design/UiToolkit 41.3절, UE FWindowsWindow ParentWindow).
+        const HWND owner =
+            desc.owner ? static_cast<HWND>(desc.owner->NativeHandle().window) : nullptr;
+        // owner 가운데면 처음부터 owner 모니터의 DPI 크기로 그 자리에 만든다(숨긴 창은 다른
+        // 모니터로 옮겨도 WM_DPICHANGED를 받지 않는다).
+        const bool centerOwner = desc.centerOnOwner && owner && !desc.useDesktopPosition;
+        if (centerOwner) {
+            const UINT ownerDpi =
+                GetDpiForWindow(owner) != 0 ? GetDpiForWindow(owner) : USER_DEFAULT_SCREEN_DPI;
+            RECT scaled = {0, 0, ScaleUpForDpi(desc.width, ownerDpi),
+                           ScaleUpForDpi(desc.height, ownerDpi)};
+            if (!customFrame_ && !AdjustWindowRectExForDpi(&scaled, style, FALSE, 0, ownerDpi)) {
+                return Fail("AdjustWindowRectExForDpi", GetLastError());
+            }
+
+            createWidth = scaled.right - scaled.left;
+            createHeight = scaled.bottom - scaled.top;
+            POINT placed{};
+            if (!PlaceOverWindow(owner, createWidth, createHeight, placed)) {
+                return Fail("GetMonitorInfoW", GetLastError());
+            }
+
+            x = placed.x;
+            y = placed.y;
+        }
+
+        window_ = CreateWindowExW(0, WindowClassName, title, style, x, y, createWidth, createHeight,
+                                  owner, nullptr, instance_, this);
         if (window_ == nullptr) {
             return Fail("CreateWindowExW", GetLastError());
         }
@@ -791,8 +863,14 @@ public:
         const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
         ApplyIcons(desc.icons, dpi);
-        const bool center = desc.centerInWorkArea && !desc.useDesktopPosition;
-        if (center || dpi != USER_DEFAULT_SCREEN_DPI) {
+        const bool center = desc.centerInWorkArea && !desc.useDesktopPosition && !centerOwner;
+        if (centerOwner) {
+            RECT client{};
+            if (GetClientRect(window_, &client)) {
+                width_ = static_cast<uint32>(client.right - client.left);
+                height_ = static_cast<uint32>(client.bottom - client.top);
+            }
+        } else if (center || dpi != USER_DEFAULT_SCREEN_DPI) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
             if (!customFrame_) {
@@ -1427,11 +1505,63 @@ public:
                                               : Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
+    Result<void> SetClientSize(uint32 width, uint32 height) noexcept override {
+        if (width == 0 || height == 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 논리 크기를 창 DPI로 바꾸고 OS 테두리 두께를 더한다(직접 그린 창은 client와 같다).
+        const UINT windowDpi = GetDpiForWindow(window_);
+        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
+        RECT scaled = {0, 0, ScaleUpForDpi(width, dpi), ScaleUpForDpi(height, dpi)};
+        if (!customFrame_) {
+            const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE));
+            if (!AdjustWindowRectExForDpi(&scaled, style, FALSE, 0, dpi)) {
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+        }
+
+        if (!SetWindowPos(window_, nullptr, 0, 0, scaled.right - scaled.left,
+                          scaled.bottom - scaled.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> CenterOn(const Window& other) noexcept override {
+        const HWND target = static_cast<HWND>(other.NativeHandle().window);
+        RECT own{};
+        if (!target) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!GetWindowRect(window_, &own)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // 작업 영역보다 크면 줄인다(내용에 맞춘 모달이 화면을 넘지 않게).
+        LONG width = own.right - own.left;
+        LONG height = own.bottom - own.top;
+        POINT placed{};
+        if (!PlaceOverWindow(target, width, height, placed)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        if (!SetWindowPos(window_, nullptr, placed.x, placed.y, width, height,
+                          SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        return Result<void>::Success();
+    }
+
     void ShowAndActivate() noexcept override {
         // 숨긴 채 만든 창을 보이고 앞으로 가져온다. 같은 프로세스의 창(스플래시)이 전경이면 OS가
         // 허용하고, 사용자가 다른 앱으로 옮겼으면 SetForegroundWindow가 실패해 작업 표시줄 단추만
         // 깜빡인다(강제하지 않는다 — Docs/Design/SplashScreen 9.4절).
-        ShowWindow(window_, SW_SHOW);
+        // 최소화된 창은 되살린다(모달을 앞으로 가져올 때 — 41.3절).
+        ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
         UpdateWindow(window_);
         (void)SetForegroundWindow(window_);
     }

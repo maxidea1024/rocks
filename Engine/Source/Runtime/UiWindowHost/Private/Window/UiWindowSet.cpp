@@ -1,6 +1,8 @@
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <UiWindowHost/WindowHostLog.h>
 
+#include "UiWindowModalService.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
@@ -31,7 +33,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
                          TitleFactory&& makeTitle) noexcept
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
-      closed_(allocator) {
+      closed_(allocator), modals_(allocator), filtered_(allocator) {
 }
 
 UiWindowSet::~UiWindowSet() noexcept {
@@ -149,7 +151,7 @@ Result<void> UiWindowSet::AttachMenuRow(UiWindow& host) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title) noexcept {
+Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title, bool modal) noexcept {
     const bool main = host.primary_;
     if (host.window_->Frame() != platform::WindowFrame::Custom) {
         return main && makeMenu_.IsBound() ? AttachMenuRow(host) : Result<void>::Success();
@@ -183,7 +185,10 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title) noexcep
     auto built = bar.Value()->Construct(
         {.title = Move(label.Value()),
          .leftContent = Move(menu),
-         .canMaximize = window->IsResizable(),
+         // 모달 창은 최소화·최대화 단추를 끈다(41.3절 — UE
+         // SupportsMinimize·SupportsMaximize(false)).
+         .canMinimize = !modal,
+         .canMaximize = !modal && window->IsResizable(),
          .makeLabel =
              TitleFactory::CreateLambda([this](StringView text, const FontStyle& font) noexcept {
                  return MakeTitle(text, font);
@@ -220,6 +225,12 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title) noexcep
 
 Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
                                    const SharedPtr<Element>& content, StringView title) noexcept {
+    return AddWindow(Move(window), content, title, false);
+}
+
+Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
+                                         const SharedPtr<Element>& content, StringView title,
+                                         bool modal) noexcept {
     if (!window || !content) {
         return Result<UiWindow*>::Failure(ErrorCode::InvalidArgument);
     }
@@ -258,7 +269,7 @@ Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(styled.Error());
     }
 
-    if (auto chromed = AttachChrome(host, title); !chromed) {
+    if (auto chromed = AttachChrome(host, title, modal); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
     }
 
@@ -290,6 +301,10 @@ Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
     host.window_->SetLiveResizeHandler(platform::Window::LiveResizeHandler::CreateLambda(
         [this, source = &host]() noexcept { RenderNow(*source); }));
     if (auto attached = AttachOsFileDrag(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (auto attached = AttachModalService(host); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
@@ -330,6 +345,9 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         return;
     }
 
+    // owner인 모달을 먼저 뺀다(OS가 owner와 함께 owned 창을 부순다 — UE RequestDestroyWindow도
+    // 자식이 먼저다).
+    RemoveOwnedModals(slot);
     UiWindow& window = *windows_[slot];
     for (usize index = 0; index < listeners_.Size(); ++index) {
         listeners_[index]->OnWindowRemoved(window);
@@ -339,6 +357,11 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         primary_ = {};
     }
 
+    if (window.modal_) {
+        window.modal_->Detach();
+    }
+
+    OnWindowRemovedForModal(slot);
     (void)windows_.TryRemove(slot);
 }
 
@@ -351,17 +374,35 @@ void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
 Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
     // OS 메시지는 Step 앞 PumpMessages가 창마다 나눴다. 이 창의 몫만 가져온다(19.2절).
     host.window_->TakeEvents(host.queue_);
-    auto sized = host.consumed_.TryResize(host.queue_.Events().Size());
+    // 모달이 열린 동안 다른 창은 사용자 입력을 받지 않는다(41.3절 — UE
+    // ShouldProcessUserInputMessages).
+    Span<const input::InputEvent> events = host.queue_.Events();
+    const bool active = host.window_->IsActive();
+    if (IsInputBlocked(host)) {
+        // 막힌 창이 활성이 되면(Alt+Tab·작업 표시줄) 모달을 앞으로 가져온다(UE
+        // ProcessWindowActivatedEvent). 닫기 요청은 지운다(Rocks — UE는 막힌 창의 WM_CLOSE를
+        // OnWindowClose로 보낸다; 모달 동안 주 창이 닫히지 않게 한다).
+        if ((active && !host.wasActive_) || host.window_->IsCloseRequested()) {
+            host.window_->ClearCloseRequest();
+            BringModalToFront();
+        }
+
+        events = FilterBlockedInput(events);
+    }
+
+    host.wasActive_ = active;
+
+    auto sized = host.consumed_.TryResize(events.Size());
     if (!sized) {
         return Result<bool>::Failure(sized.Error());
     }
 
-    const bool hadInput = !host.queue_.Events().IsEmpty();
+    const bool hadInput = !events.IsEmpty();
     // 프레임 시각을 입력 처리 전에 정한다(Docs/Design/UiToolkit 20.3절).
     host.app_.BeginFrame();
     host.stats_.Begin();
-    auto routed = host.adapter_.RouteBatch(host.queue_.Events(), host.consumed_.View(),
-                                           host.queue_.DroppedCount());
+    auto routed =
+        host.adapter_.RouteBatch(events, host.consumed_.View(), host.queue_.DroppedCount());
     host.queue_.Clear();
     // 커서 모양은 입력 처리 직후 정한다(무거운 프레임 처리 동안 OS가 이전 위치의 모양을 쓰지 않게 —
     // 19.5절). 배치로 커서 아래 Element가 바뀌면 Render가 한 번 더 정한다.
@@ -733,6 +774,15 @@ Result<bool> UiWindowSet::Step() noexcept {
     closed_.Clear();
     // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
     platform::PumpMessages();
+    // 미룬 Remove(모달 닫기·OS 파일 끌기 콜백)를 갱신 전에 먼저 치운다 — 닫힌 모달이 이번 차례의
+    // 다른 창 입력을 막지 않는다.
+    for (usize i = 0; i < windows_.SlotCount(); ++i) {
+        const SlotHandle handle = windows_.HandleAt(i);
+        if (!handle.IsNull() && windows_[handle]->removePending_) {
+            RemoveAt(handle);
+        }
+    }
+
     // 입력 콜백이 새 창을 열 수 있다. 슬롯 배열의 반복자·원소 참조를 콜백 너머로 보관하지 않는다.
     const usize count = windows_.SlotCount();
     for (usize i = 0; i < count; ++i) {
@@ -755,6 +805,29 @@ Result<bool> UiWindowSet::Step() noexcept {
 
         painted |= updated.Value();
         if (handle == primary_) {
+            continue;
+        }
+
+        // 모달 창: 내용에 맞춘 크기를 첫 배치 뒤 정하고(다음 차례에 새 크기로 그린 뒤 보인다), 닫기
+        // 요청은 요청 콜백으로 바꾼다(41.3절).
+        if (const usize modal = FindModalIndex(handle); modal < modals_.Size()) {
+            ModalEntry& entry = modals_[modal];
+            if (entry.closing || window.removePending_) {
+                continue;
+            }
+
+            if (!entry.sized) {
+                FitModal(entry, window);
+            } else if (entry.showPending) {
+                entry.showPending = false;
+                window.window_->ShowAndActivate();
+            }
+
+            if (window.window_->IsCloseRequested()) {
+                window.window_->ClearCloseRequest();
+                HandleModalCloseRequest(modal);
+            }
+
             continue;
         }
 

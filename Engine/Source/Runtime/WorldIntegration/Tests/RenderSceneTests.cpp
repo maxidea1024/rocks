@@ -21,6 +21,9 @@
 #include <World/Lights/RectLightComponent.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/SkyAtmosphereComponent.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.h>
+#include <World/Environment/SkyAtmosphereSettings.generated.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -742,6 +745,92 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.fogChanged);
     CHECK(!frame.packets[0].changes.fog.present);
+    rig.connection->Commit(true);
+}
+
+// sky atmosphere(Renderer 28.5절 RS5d): 가장 최근에 추가된 대기를 UE FAtmosphereSetup 변환 값으로
+// 보내고(계수 = 색 × 배율, 밀도 지수 = −1/분포, 꼭대기 = 바닥 + 높이, 텐트 → 두 직선, 행성 중심),
+// 변환 방식에 따라 위치가 바뀌면 다시 보내며, 빼면 앞의 것으로 돌아가고 모두 빼면 끈다. directional은
+// 대기 태양 번호를 보낸다.
+TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle first = rig.AddLight<SkyAtmosphereComponent>();
+    REQUIRE(!first.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    CHECK(added.skyAtmosphereChanged && added.skyAtmosphere.present);
+    CHECK(added.lightAdds.IsEmpty());
+    const render::RenderSkyAtmosphereDesc& desc = added.skyAtmosphere;
+    CHECK(Near(desc.bottomRadiusKm, 6360.0));
+    CHECK(Near(desc.topRadiusKm, 6420.0));
+    CHECK(Near(desc.rayleighScattering.z, SkyAtmosphereSettings::RayleighRawB, 1.0e-7));
+    CHECK(Near(desc.rayleighScattering.x, SkyAtmosphereSettings::RayleighRawR, 1.0e-7));
+    CHECK(Near(desc.rayleighDensityExpScale, -1.0 / 8.0, 1.0e-7));
+    CHECK(Near(desc.mieExtinction.x, 0.003996 + 0.000444, 1.0e-7));
+    CHECK(Near(desc.mieDensityExpScale, -1.0 / 1.2, 1.0e-6));
+    CHECK(Near(desc.absorptionExtinction.y, SkyAtmosphereSettings::OzoneRawG, 1.0e-7));
+    CHECK(Near(desc.absorptionDensity0LayerWidth, 25.0));
+    CHECK(Near(desc.absorptionDensity0LinearTerm, 1.0 / 15.0, 1.0e-7));
+    CHECK(Near(desc.absorptionDensity1ConstantTerm, 1.0 + 25.0 / 15.0, 1.0e-6));
+    CHECK(Near(desc.planetCenterKm.z, -6360.0));
+    // 지면 albedo는 sRGB 170 → 선형이다(≈ 0.402).
+    CHECK(desc.groundAlbedo.x > 0.39 && desc.groundAlbedo.x < 0.41);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyAtmosphereChanged);
+    rig.connection->Commit(true);
+
+    // 행성 꼭대기를 컴포넌트에 두면 위치가 행성 중심을 옮긴다.
+    REQUIRE(rig.world->With<SkyAtmosphereComponent>(first, [](SkyAtmosphereComponent& value) noexcept {
+        SkyAtmosphereSettings settings = value.Settings();
+        settings.transformMode = SkyAtmosphereTransformMode::PlanetTopAtComponentTransform;
+        return value.SetSettings(settings).IsOk() &&
+               value.SetRelativeLocation(Vec3d(0.0, 0.0, 100000.0)).IsOk();
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyAtmosphereChanged);
+    CHECK(Near(frame.packets[0].changes.skyAtmosphere.planetCenterKm.z, -6359.0, 1.0e-9));
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyAtmosphereChanged);
+    rig.connection->Commit(true);
+
+    // 둘째 대기가 들어오면 그것을 쓰고, 빼면 첫째로 돌아간다.
+    const ObjectHandle second = rig.AddLight<SkyAtmosphereComponent>();
+    REQUIRE(rig.world->With<SkyAtmosphereComponent>(second, [](SkyAtmosphereComponent& value) noexcept {
+        SkyAtmosphereSettings settings = value.Settings();
+        settings.bottomRadius = 1000.0f;
+        return value.SetSettings(settings).IsOk();
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyAtmosphereChanged);
+    CHECK(Near(frame.packets[0].changes.skyAtmosphere.bottomRadiusKm, 1000.0));
+    rig.connection->Commit(true);
+    REQUIRE(rig.world->DestroyComponent(second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(Near(frame.packets[0].changes.skyAtmosphere.bottomRadiusKm, 6360.0));
+    rig.connection->Commit(true);
+    REQUIRE(rig.world->DestroyComponent(first));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyAtmosphereChanged);
+    CHECK(!frame.packets[0].changes.skyAtmosphere.present);
+    rig.connection->Commit(true);
+
+    // directional 대기 태양 번호다(기본 0, 끄면 −1).
+    const ObjectHandle sun = rig.AddLight<DirectionalLightComponent>();
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.atmosphereSunLightIndex == 0);
+    rig.connection->Commit(true);
+    REQUIRE(rig.world->With<DirectionalLightComponent>(sun, [](DirectionalLightComponent& value) noexcept {
+        return value.SetAtmosphereSunLight(false).IsOk();
+    }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.atmosphereSunLightIndex ==
+          render::RenderNoAtmosphereSunLight);
     rig.connection->Commit(true);
 }
 

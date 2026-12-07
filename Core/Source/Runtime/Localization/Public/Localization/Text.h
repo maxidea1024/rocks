@@ -255,7 +255,7 @@ struct TextResolveDiagnostics {
 
 // 해석 결과다. value는 문구 allocator의 String이다.
 struct ResolvedText {
-    ResolvedText() noexcept;
+    ROCKS_LOCALIZATION_API ResolvedText() noexcept;
     ResolvedText(ResolvedText&&) noexcept = default;
     ResolvedText& operator=(ResolvedText&&) noexcept = default;
     ResolvedText(const ResolvedText&) = delete;

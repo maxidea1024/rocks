@@ -1,6 +1,6 @@
 ## 41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)
 
-- 상태: 개정 3(2026-12-05 — a2 구현 완료, 41.6절). 개정 2는 a1 구현·리뷰 반영(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
+- 상태: 개정 4(2026-12-05 — a3a 구현 완료, 41.7절). 개정 3은 a2(41.6절), 개정 2는 a1(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
 - 범위: 15장 빈칸 G4(필터 식·필터 칩·검색 콤보)·G5(알림 toast)·G6(모달·대화상자)와 9장 UW4u(UI 머티리얼 연결)다.
 - 나눔:
   - UW4u-a는 머티리얼이 필요 없는 편집 부품이다(ToolElements). a1 거르기, a2 알림, a3 모달·대화상자.
@@ -89,27 +89,37 @@ UE `FSlateNotificationManager`·`SNotificationList`·`SNotificationItemImpl`·`S
 
 ### 41.3 UW4u-a3 모달·대화상자(G6)
 
-1. **모달 창**(UE `FSlateApplication::AddModalWindow`, `SlateApplication.cpp` `AddModalWindow`)
-   - UiWindowHost `UiWindowSet::AddModalWindow(desc, content, owner) → UiWindow*`.
-   - 모달 창은 owner 위에 뜬다(가운데, OS owner 관계).
-   - 열려 있는 동안 집합의 다른 창은 입력을 받지 않는다. 다른 창을 누르면 모달 창을 앞으로 가져오고, 제목 막대를 반짝이며(39.1 `FlashTitleBar` — UE도 반짝인다) 작업 표시줄 주의를 끈다.
-   - 모달은 쌓인다(맨 위만 입력). 닫히면 아래 것이나 owner가 앞이다.
-   - 이벤트 루프는 하나다. UE는 모달 루프를 따로 돌지만, Rocks는 결과를 콜백으로 받는다(비동기). 차단 대기는 게임 lane을 멈추므로 두지 않는다.
-2. **대화상자 부품**(ToolElements)
-   - `CustomDialog`(UE `SCustomDialog`): 제목, 아이콘, 내용 Element, 단추 줄(글자·기본·취소 표지)이다. 단추를 누르면 결과 번호를 알리고 닫는다.
-     - Enter는 기본 단추, Escape는 취소 단추(없으면 닫기 = 취소 번호)다.
-     - 창 크기는 내용에 맞춘다(최소·최대).
-   - `MessageDialog`(UE `FMessageDialog`·`SMessageDialog`): 메시지 + 표준 단추 묶음(`Ok`·`OkCancel`·`YesNo`·`YesNoCancel`·`YesNoYesAllNoAll` 등 — UE `EAppMsgType`)이고, 결과는 `AppReturnType`이다.
-     - 아이콘은 정보·경고·오류다.
-     - 메시지는 고를 수 있는 글자이고, 복사 단추가 있다(UE "Copy Message").
-   - `CheckBoxList`(UE `SCheckBoxList`): 머리 "모두" 체크(세 상태) + 항목 체크 목록이고, 고른 항목 집합을 낸다.
-3. **갤러리**: Editor Parts 탭 "Dialogs" 묶음.
-   - Message(OK·YesNoCancel·오류)·Custom(내용 + 단추 셋)·CheckBoxList 대화상자 열기 단추와 결과 글자.
-   - 모달 동안 갤러리 창은 입력을 받지 않는다.
-4. **시험**
-   - 모달 입력 차단(다른 창 누름 무시·모달 반짝임 요청), 쌓임, 닫힌 뒤 복원.
-   - 대화상자 결과(단추·Enter·Escape)·CheckBoxList 세 상태.
-   - self-test 1건(가짜 창 — UiWindowHost 시험과 같은 방식).
+a3a(모달 창 기반)와 a3b(대화상자 부품)로 나눈다. 단계마다 리뷰·커밋이다.
+
+#### a3a 모달 창(UE `FSlateApplication::AddModalWindow`·`ShouldProcessUserInputMessages`·`ProcessWindowActivatedEvent`)
+
+1. **플랫폼**(PlatformWindow)
+   - `WindowDesc::owner`(const Window*): OS owner 관계다(Windows `CreateWindowEx` hWndParent — owner 위에 늘 있고, owner와 함께 최소화되며, 작업 표시줄 단추가 없다). `WindowDesc::centerOnOwner`: owner 창 가운데에 놓는다(작업 영역 안으로 밀어 넣는다).
+   - `Window::SetClientSize(width, height)`·`Window::CenterOn(const Window& other)`: 내용에 맞춘 창(UE `ESizingRule::Autosized`)이 첫 배치 뒤 크기를 정하고 owner 가운데로 옮긴다. Win64만, 그 밖은 Unsupported다.
+2. **서비스**(UiCore `ModalWindowService` — UiHostServices 칸, 39.1 `WindowAttentionService`와 같은 방식)
+   - `OpenModal(ModalWindowRequest&&, const SharedPtr<Element>& content) → Result<ModalWindowId>`: 요청한 요소의 창이 owner인 모달 창을 연다. 요청은 제목, 크기(0이면 내용에 맞춤), 최소·최대 크기, 크기 조절 여부, 닫기 요청 콜백(창 X·Alt+F4 — 대화상자는 취소로 본다)이다.
+   - `CloseModal(ModalWindowId)`: 닫는다(없으면 NotFound).
+   - UiFramework `OpenModalWindow(element, request, content)`·`CloseModalWindow(element, id)`가 element 창의 서비스를 찾는다(없으면 NotReady — 헤드리스·창 밖).
+3. **창 집합**(UiWindowHost `UiWindowSet`)
+   - `AddModalWindow(ModalWindowRequest&&, content, UiWindow& owner) → Result<ModalWindowId>`: 창 공장(`SetWindowFactory` — 기본 `platform::Window::Create`, 시험은 가짜 창)으로 owner·가운데 놓기 창을 만들고 직접 그린 테두리(제목 막대)를 단다. 크기 0이면 숨긴 채 만들어 첫 배치에서 내용 원하는 크기(최소·최대로 자름)로 맞추고 owner 가운데로 옮긴 뒤 보인다.
+   - 모달 스택: 맨 위 모달만 입력을 받는다(모달 안에서 연 비모달 창도 막힌다 — 그 창이 필요하면 모달로 연다). 다른 창의 입력(키·글자·마우스·휠·터치)은 버린다(UE `ShouldProcessUserInputMessages`). 막힌 창에서 누름(마우스·터치·제목 막대)이 오면 맨 위 모달을 앞으로 가져오고(`ShowAndActivate`) 제목 막대를 반짝인다(UE `ProcessWindowActivatedEvent` — BringToFront·FlashWindow). 막힌 창의 닫기 요청(X·Alt+F4)은 지운다. UE와 다른 개선이다: UE는 막힌 창을 OS로 끄지 않고(`WindowsApplication.cpp` — "effectively disables a window without actually disabling it natively", `EnableWindow`는 `ExternalModalStart`에서만) 막힌 창의 WM_CLOSE도 `OnWindowClose`로 보낸다. Rocks는 모달 동안 주 창이 닫히지 않게 지운다.
+   - 모달이 닫히면(CloseModal·창 X) 스택에서 빠지고 아래 모달이나 owner가 앞으로 온다.
+   - 창마다 Application에 서비스를 단다(Add·AddModalWindow).
+   - 이벤트 루프는 하나다. UE는 모달 루프를 따로 돌지만 Rocks는 결과를 콜백으로 받는다(비동기 — 차단 대기는 게임 lane을 멈추므로 두지 않는다).
+4. **시험**: 가짜 창 공장(UiWindowHost 시험 방식 — 이벤트를 넣는 가짜 창): 모달 열기(owner·가운데·자동 크기), owner 입력 차단과 누름 시 앞으로·반짝임, 키·글자 차단, 막힌 창 닫기 요청 지움, 쌓임(맨 위만 입력), 닫힌 뒤 아래·owner 복원, 모달 창 X는 닫기 요청 콜백, 서비스 경로(OpenModalWindow·CloseModalWindow·없으면 NotReady).
+
+#### a3b 대화상자 부품(ToolElements `Dialogs/`)
+
+1. `CustomDialog`(UE `SCustomDialog`): 제목, 아이콘(선택), 내용 Element, 단추 줄(글자·기본·취소 표지)이다. 단추를 누르면 결과 번호를 알리고 닫는다.
+   - Enter는 기본 단추, Escape는 취소 단추(없으면 창 닫기 = 취소 결과 `CustomDialogClosed`)다. 창 X도 같다.
+   - 창 크기는 내용에 맞춘다(최소·최대 — UE AutoSized).
+   - `Show(from, onResult)`: from의 창 위 모달로 연다(`OpenModalWindow`).
+2. `MessageDialog`(UE `FMessageDialog`·`SMessageDialog`): 메시지 + 표준 단추 묶음(`AppMessageType` — UE `EAppMsgType`: Ok, YesNo, OkCancel, YesNoCancel, CancelRetryContinue, YesNoYesAllNoAll, YesNoYesAllNoAllCancel, YesNoYesAll)이고 결과는 `AppReturnType`(UE `EAppReturnType`)이다.
+   - 아이콘은 정보·경고·오류·질문(UE `EAppMsgCategory`)이다.
+   - 메시지는 고를 수 있는 글자이고 "Copy Message" 단추가 있다(UE SMessageDialog).
+3. `CheckBoxList`(UE `SCheckBoxList`): 머리 "모두" 체크(세 상태 — 일부만이면 Indeterminate) + 항목 체크 목록이다. 머리를 누르면 모두 켬·끔이고, 고른 항목 집합을 낸다. 대화상자 내용으로도 쓴다.
+4. **갤러리**: Editor Parts 탭 "Dialogs" 묶음 — Message(Ok·YesNoCancel·오류), Custom(내용 + 단추 셋), CheckBoxList 대화상자 열기 단추와 결과 글자. 모달 동안 갤러리 창은 입력을 받지 않는다.
+5. **시험**: 대화상자 결과(단추·Enter·Escape·창 X), 표준 단추 묶음과 결과 값, 복사, CheckBoxList 세 상태. self-test 1건(창 안 가짜 모달 서비스 — 내용을 갤러리 위 층에 둔다).
 
 ### 41.4 UW4u-b UI 머티리얼(9장 UW4u)
 
@@ -147,3 +157,14 @@ UE `FSlateNotificationManager`·`SNotificationList`·`SNotificationItemImpl`·`S
 8. **수명·단추**: `Fadeout`은 fadeOut 0이면 그 호출 안에서 목록에서 빠진다 — 끝날 때까지 자기를 붙잡는다. 단추 delegate(isVisible·isEnabled)는 상태가 바뀔 때와 움직이는 프레임마다 묻고, 멈춘 알림은 `RefreshButtons`로 다시 묻는다. 갤러리 견본의 단추는 알림마다 자기 대상(WeakPtr 홀더)을 잡는다.
 9. **스냅샷**: `--snapshot`이 `Gallery-Notifications.ppm`도 찍는다(Editor Parts 탭 위 Details·Pending·Info — 나타남이 끝난 0.8초 뒤, `CaptureNotifications`).
 10. **시험**: `UiFramework_Notification*`(6건 — 쌓임·자리·창 크기·넘침 숨김, 나타남·지속·사라짐, 시간 0·나중 ExpireAndFadeout·Fadeout 다시 시작, 상태 아이콘·throbber 끔·아이콘 끔, glow 색·Pulse, 단추 visibleIn·isEnabled·RefreshButtons, 하이퍼링크·체크 상자·복사·SetText 뒤 복사·빈 보조 글자, 폭 0·줄바꿈, 목록 소멸 뒤 쥔 알림, 미부착 목록 NotReady, Find, 구성 오류), self-test 291 `NotificationsFailed`(Info 사라짐, Pending Complete·Fail·Retry·Dismiss, Pending 둘의 단추 대상, Details 하이퍼링크·체크 상자, Manual Dismiss).
+
+### 41.7 a3a 구현 중 정한 것(개정 4)
+
+1. **서비스 경로**: UiCore `ModalWindowService`(UiHostServices `ModalWindows` 칸)·`ModalWindowRequest`·`ModalWindowId`, UiFramework `OpenModalWindow`·`CloseModalWindow`(Window/ModalWindow.h), `Application::SetModalWindowService`. UiWindowHost는 창마다 `UiWindowModalService`(그 창이 owner)를 단다.
+2. **창 집합 API**: `SetWindowFactory`, `AddModalWindow(request, content, owner) → ModalWindowId`, `CloseModalWindow(id)`(다음 Step에서 뺀다 — 단추 콜백 안에서 부르므로 `removePending_`), `ActiveModalWindow`, `FindModalWindow`, `IsInputBlocked`. 모달 몫은 `UiWindowSetModal.cpp`다.
+3. **막는 입력**: 키·글자·마우스(이동 포함)·휠·게임패드·터치·제목 막대 누름은 버리고, 포커스 잃음·capture 잃음·IME 기록·마우스 나감은 둔다(상태 정리용). 누름(마우스·터치·제목 막대)이면 맨 위 모달을 `ShowAndActivate`하고 제목 막대를 반짝인다(직접 그린 막대가 없으면 Debug 로그).
+4. **내용에 맞춤**: 크기 0이면 첫 크기(최소 크기, 없으면 400×200)로 숨긴 채 만들고, 첫 Step 배치 뒤 루트(제목 막대 포함 테두리 또는 내용) 원하는 크기를 최소·최대로 잘라 `SetClientSize`·`CenterOn(owner)`·`ShowAndActivate`한다. 크기를 준 모달은 보인 채 만들고 바로 앞으로 온다.
+5. **내용 검사**: 이미 트리에 있는 내용(부모 있음·다른 창의 루트)은 InvalidArgument다.
+6. **닫기**: 모달 창 X·Alt+F4는 `onCloseRequested`(비면 바로 닫기)다. 막힌 창의 닫기 요청은 지우고 모달을 앞으로 가져온다(주 창이 모달 동안 닫히지 않는다). owner가 빠지면 그 모달도 닫는다. 맨 위가 닫히면 아래 모달이나 owner가 앞으로 온다.
+7. **플랫폼**: `WindowDesc::minimizable`·`maximizable`(모달은 끔 — 직접 그린 제목 막대의 최소화·최대화 단추도 끈다, UE `SWindowTitleBar` `IsEnabled(HasMinimizeBox)` — 단추는 남는다), `WindowDesc::owner`·`centerOnOwner`, `Window::SetClientSize`·`CenterOn`은 Win64만 구현했다(그 밖은 Unsupported — 내용에 맞춤은 Warning을 남기고 첫 크기로 보인다). 다른 플랫폼 owner는 무시한다.
+8. **시험**: `UiWindowHost_ModalWindowBlocksOwnerInputAndStacks`(창 공장 설정·내용에 맞춤·owner 입력·키·닫기 차단·누름 시 앞으로·쌓임·X 콜백·닫힌 뒤 앞으로·다시 입력), `UiWindowHost_ModalWindowServiceOpensFromElements`(서비스 경로·이미 트리에 있는 내용·창 밖 NotReady).

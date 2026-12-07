@@ -1,0 +1,63 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderGraph/RenderGraph.h>
+
+// 굴절 적용의 그래프 쪽이다(Docs/Design/Renderer 28.4절 RS5c). 누적 pass(머티리얼 pass —
+// RendererGpu)가 채운 Distortion 텍스처로 SceneColor를 다시 쓴다: SceneColor를 복사(Copy pass)하고
+// 엔진 셰이더 FullscreenTriangleVertex·DistortionApplyPixel이 복사본을 offset 위치에서 bilinear로
+// 표본해 SceneColor 전체에 쓴다(UE DistortApplyScreenPS — rough refraction 없는 경로).
+//
+// 사용 예(엔진 집합을 열 때 한 번, 굴절이 있는 view마다 한 번):
+//   render::DistortionShaders shaders;
+//   render::OpenDistortion(allocator, engineSet, slots, shaders);
+//   render::DistortionApplyInputs inputs{...};    // bindings에 View가 묶여 있다
+//   render::AddDistortionApplyPasses(graph, cache, engineSet, shaders, inputs);
+namespace rocks::render {
+
+// 열린 굴절 적용 셰이더다.
+struct DistortionShaders {
+    uint32 vertexEntry = NoShaderSetEntry;
+    uint32 pixelEntry = NoShaderSetEntry;
+    SharedConstantSlotMap slotMap;
+    UniquePtr<ShaderResourceMap> resourceMap;
+};
+
+// view 하나의 굴절 적용 입력이다(같은 그래프의 자원).
+struct DistortionApplyInputs {
+    GraphTexture sceneColor;
+    // 누적 offset(SceneColor와 같은 크기 RGBA16Float)이다.
+    GraphTexture distortion;
+    // SceneColor 크기(복사본을 같은 크기로 만든다)와 view 사각형(픽셀)이다.
+    IntVec2 bufferSize;
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+    // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    const SharedConstantBindings* bindings = nullptr;
+};
+
+// 엔진 집합에서 굴절 적용 셰이더를 연다. 실패: DistortionApplyPixel·FullscreenTriangleVertex가
+// 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들 수 없음 — 모두 Log Error와
+// 그 오류다.
+ROCKS_RENDERER_API Result<void> OpenDistortion(Allocator& allocator, ShaderSet& shaders,
+                                               const SharedConstantSlotTable& slots,
+                                               DistortionShaders& out) noexcept;
+
+// SceneColor 복사 pass와 적용 pass를 넣는다. 실패: 그래프 arena·자원·파이프라인 오류(그래프
+// 오류로도 남는다).
+ROCKS_RENDERER_API Result<void>
+AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                         const DistortionShaders& opened,
+                         const DistortionApplyInputs& inputs) noexcept;
+
+} // namespace rocks::render
