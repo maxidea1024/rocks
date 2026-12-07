@@ -311,13 +311,15 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
-// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog)다.
+// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog, 28.5절 RS5d3
+// SkyAtmosphere)다.
 constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
