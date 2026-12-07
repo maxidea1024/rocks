@@ -409,7 +409,7 @@ Result<void> ReadEngineContentSettings(const CookConfigContext& context, EngineC
         // 있는 정상 경로가 왜 거부되는지 줄에 드러나지 않으므로 원인을 Log로 남긴다).
         if (IsEngineEditorContent(parsed.Value())) {
             Log::Error(LogCookConfig,
-                       "EngineContent.json requiredAssets[{Index}].path {Path} is under "
+                       "EngineContent.json5 requiredAssets[{Index}].path {Path} is under "
                        "/Engine/Editor; editor content is never cooked",
                        index, entry.path.View());
             return reject(index, EngineRequiredAssetField::Path);

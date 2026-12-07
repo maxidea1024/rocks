@@ -18,6 +18,11 @@ Result<void> FontTextShaper::Shape(TextLabel& label, const Text& text, float fon
                          FontStyle{Typeface::Regular, fontSize});
 }
 
+Result<void> FontTextShaper::ShapeStyled(TextLabel& label, StringView resolved,
+                                         const FontStyle& style) noexcept {
+    return text_.SetText(label, resolved, style);
+}
+
 Result<void> FontTextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plain,
                                        Span<const TextShapeRun> runs,
                                        const ParagraphShapeOptions& options) noexcept {

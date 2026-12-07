@@ -253,7 +253,7 @@ Result<bool> ValidateEntry(ConfigState& state, const ConfigEntry& entry) noexcep
     const bool validating = state.validatingWrite;
     state.validatingWrite = true;
     auto restore = MakeScopeExit([&]() noexcept { state.validatingWrite = validating; });
-    // `Quality.json`은 설정 struct 섹션이 아니라 묶음 → 등급 → 항목 값이다(CVar 11절).
+    // `Quality.json5`은 설정 struct 섹션이 아니라 묶음 → 등급 → 항목 값이다(CVar 11절).
     if (IsQualityDocument(state, entry)) {
         return ValidateQualityDocument(state, entry);
     }
@@ -860,16 +860,16 @@ Result<void> QueueLayerText(ConfigState& owner, ConfigLayer layer, StringView ta
     }
 
     JsonReadOptions read;
-    read.allowLineComments = true;
+    read.syntax = JsonSyntax::Json5;
     const JsonError error = document.Value()->Parse(text, read);
     if (!error.Succeeded()) {
         if (error.code == JsonErrorCode::OutOfMemory) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (auto reported = detail::Report(*state, ConfigDiagnosticCode::JsonSyntax,
-                                           ConfigSeverity::Error, layer, sourceName,
-                                           &error.position, {}, JsonErrorMessage(error.code));
+        if (auto reported = detail::Report(
+                *state, ConfigDiagnosticCode::JsonSyntax, ConfigSeverity::Error, layer, sourceName,
+                &error.position, {}, JsonErrorMessage(error.code, JsonSyntax::Json5));
             !reported) {
             return reported;
         }

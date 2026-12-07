@@ -931,6 +931,11 @@ Result<void> InsertKey(PathCursor& cursor, ErasedMap& map, const ErasedSlotView&
         }
     } else if (shape.value.kind != ValueKind::Struct) {
         return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::InvalidValue);
+    } else if (auto fits =
+                   cursor.CheckDataDepth(ErasedDefaultDataDepth(*shape.valueInner, MaxStructDepth));
+               !fits) {
+        // 런타임 struct 값의 기본 값 깊이(XF-D31)다.
+        return fits;
     } else if (ErasedSlot* existing = known ? map.Map().Find(lookup) : nullptr) {
         // 있는 키는 자리를 지키며 기본 값으로 바꾼다(옛 값은 고정을 푼 뒤 소멸 — 생성과 같다).
         if (auto pinned = cursor.Pin(); !pinned) {

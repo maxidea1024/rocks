@@ -112,7 +112,7 @@ String EngineConfigFromSource(Allocator& allocator) noexcept {
 TEST(TargetProfile_ShaderFieldsReplaceAndLodMerge) {
     ProfileScene scene;
     REQUIRE(scene.Ready());
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"graphicsBackends\": [\"D3D12\", \"Vulkan\"], \"shaderFormats\": "
                         "{\"D3D12\": {\"formats\": [\"D3D12_SM6\"]}, "
                         "\"Vulkan\": {\"formats\": [\"VULKAN_SM5\", \"VULKAN_SM6\"]}}, "
@@ -132,14 +132,14 @@ TEST(TargetProfile_ShaderFieldsReplaceAndLodMerge) {
     CHECK(vulkan != nullptr && vulkan->formats.Size() == 2);
 
     // 프로젝트가 형식 Map을 한 backend만 적는다 → Map 통째 교체 → Vulkan 형식 목록 없음.
-    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
                         "{\"shaderFormats\": {\"D3D12\": {\"formats\": [\"D3D12_SM5\"]}}}"));
     CHECK(!scene.Read("Windows", profile, failure) &&
           failure.field == TargetProfileField::ShaderFormats && failure.index == 1 &&
           failure.code == AssetDiagnosticCode::InvalidSetting);
 
     // backend 목록과 형식 Map을 함께 덮으면 받는다. LOD 그룹은 키별 병합(엔진 그룹 유지).
-    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
                         "{\"graphicsBackends\": [\"D3D12\"], \"shaderFormats\": "
                         "{\"D3D12\": {\"formats\": [\"D3D12_SM5\"]}}, "
                         "\"textureLodGroups\": {\"World\": {\"lodBias\": 1}}}"));
@@ -197,7 +197,7 @@ TEST(TargetProfile_ShaderChecks) {
          TargetProfileField::ShaderFormats, 0},
     };
     for (const Case& item : rejects) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", item.text));
         TargetProfile profile(scene.allocator);
         TargetProfileFailure failure;
         auto read = scene.Read("Windows", profile, failure);
@@ -215,7 +215,7 @@ TEST(TargetProfile_ShaderChecks) {
         "\"OpenGL\": {\"formats\": [\"E_0\"]}}}",
     };
     for (const char* text : accepted) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", text));
         TargetProfile profile(scene.allocator);
         TargetProfileFailure failure;
         CHECK(scene.Read("Windows", profile, failure));
@@ -236,7 +236,7 @@ TEST(TargetProfile_ShaderChecks) {
 TEST(TargetProfile_AudioCookFields) {
     ProfileScene scene;
     REQUIRE(scene.Ready());
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
     {
         TargetProfile profile(scene.allocator);
         TargetProfileFailure failure;
@@ -249,10 +249,10 @@ TEST(TargetProfile_AudioCookFields) {
     }
 
     REQUIRE(
-        scene.Write("Engine/TargetProfiles/Windows.json",
+        scene.Write("Engine/TargetProfiles/Windows.json5",
                     "{\"audioCook\": {\"resampleForDevice\": true, \"highSampleRate\": 22050}}"));
     REQUIRE(scene.Write(
-        "Project/TargetProfiles/Windows.json",
+        "Project/TargetProfiles/Windows.json5",
         "{\"audioCook\": {\"lowSampleRate\": 0, \"compressionQualityModifier\": 0.5}}"));
     {
         TargetProfile profile(scene.allocator);
@@ -264,7 +264,7 @@ TEST(TargetProfile_AudioCookFields) {
               audio.compressionQualityModifier == 0.5f);
     }
 
-    scene.files.Remove("Project/TargetProfiles/Windows.json");
+    scene.files.Remove("Project/TargetProfiles/Windows.json5");
     struct Case {
         const char* text;
         uint32 index;
@@ -276,9 +276,12 @@ TEST(TargetProfile_AudioCookFields) {
         {"{\"audioCook\": {\"lowSampleRate\": 400000}}", 4},
         {"{\"audioCook\": {\"minSampleRate\": 4000}}", 5},
         {"{\"audioCook\": {\"compressionQualityModifier\": -0.25}}", 6},
+        // 프로파일은 JSON5라 NaN·Infinity가 문법을 통과하고 검증의 비유한 판정이 거부한다.
+        {"{\"audioCook\": {\"compressionQualityModifier\": NaN}}", 6},
+        {"{\"audioCook\": {\"compressionQualityModifier\": Infinity}}", 6},
     };
     for (const Case& item : rejects) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", item.text));
         TargetProfile profile(scene.allocator);
         TargetProfileFailure failure;
         auto read = scene.Read("Windows", profile, failure);
@@ -287,21 +290,8 @@ TEST(TargetProfile_AudioCookFields) {
               failure.field == TargetProfileField::AudioCook && failure.index == item.index);
     }
 
-    // NaN·Infinity는 프로파일 JSON(Strict — RFC 8259)의 문법이 막는다(Json 단계). 검증의 비유한
-    // 판정은 다른 출처(코드로 채운 프로파일)를 위한 것이다.
-    for (const char* text : {"{\"audioCook\": {\"compressionQualityModifier\": NaN}}",
-                             "{\"audioCook\": {\"compressionQualityModifier\": Infinity}}"}) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", text));
-        TargetProfile profile(scene.allocator);
-        TargetProfileFailure failure;
-        auto read = scene.Read("Windows", profile, failure);
-        CHECK(!read && read.Error() == ErrorCode::InvalidArgument &&
-              failure.code == AssetDiagnosticCode::InvalidSetting &&
-              failure.field == TargetProfileField::Json);
-    }
-
     // 경계는 받는다: rate 0·8000·192000, 배수 0.
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"audioCook\": {\"maxSampleRate\": 192000, \"minSampleRate\": 8000, "
                         "\"highSampleRate\": 0, \"compressionQualityModifier\": 0}}"));
     TargetProfile profile(scene.allocator);
@@ -351,6 +341,12 @@ TEST(TargetProfile_ConfigJsonLayer) {
     REQUIRE(ApplyConfigJsonFile(scene.allocator, scene.files, "profiles/good.json", target,
                                 diagnostics, outcome));
     CHECK(outcome.existed && profile.bulkAlignment == 8);
+
+    // 사람이 고치는 설정 파일이라 JSON5로 읽는다(주석·따옴표 없는 키·끝 쉼표 — ConfigSystem 4.1절).
+    REQUIRE(scene.Write("json5.json5", "// profile\n{ bulkAlignment: 16, /* tail */ }"));
+    REQUIRE(ApplyConfigJsonFile(scene.allocator, scene.files, "profiles/json5.json5", target,
+                                diagnostics, outcome));
+    CHECK(outcome.existed && profile.bulkAlignment == 16);
 }
 
 // 호스트 프로파일: 재정의 이름을 따르고, 비면 HostPlatformName()이다. 엔진 파일이 없는 플랫폼은
@@ -362,7 +358,7 @@ TEST(TargetProfile_HostProfile) {
     for (const char* name : names) {
         String path(scene.allocator);
         REQUIRE(path.TryAppend("Engine/TargetProfiles/") && path.TryAppend(name) &&
-                path.TryAppend(".json"));
+                path.TryAppend(".json5"));
         REQUIRE(scene.Write(path.View(), "{}"));
     }
 

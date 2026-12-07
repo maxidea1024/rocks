@@ -51,15 +51,23 @@ class PrefabArchetype;
 // 오류(failure 진단): 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입 NotFound, 낮은 스키마
 // Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름 Unsupported·UnsupportedVersion,
 // Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은 Warning과 계속 —
-// ChangedDefaults), NodeTable 읽기 오류·노드 수가 objectCount와 다름 CorruptData·
-// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 할당 실패.
+// ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도 CapacityExceeded·손상
+// CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름 CorruptData·
+// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의 타입이 bodyTypes에
+// 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 해석된 원형이다(불변 — SharedPtr<const PrefabArchetype>로 나눈다). 만든 뒤 바뀌지 않으므로
-// 어느 스레드에서나 읽는다.
+// 어느 스레드에서나 읽는다. 본문 타입 TypeLease를 쥐므로 그 타입 등록 해제 전에 놓는다.
+//
+// 사용 예(PF3 spawn — 본문을 WorldBody로 해석한다):
+//   const PrefabArchetype& archetype = *shared;
+//   auto stage = BeginWorldBody(allocator, registry, types, access, archetype.Body(),
+//                               WorldBodyTables{archetype.BodyTypes(), archetype.BodySubobjects()},
+//                               load);
 class ROCKS_PREFAB_API PrefabArchetype {
 public:
     explicit PrefabArchetype(Allocator& allocator) noexcept;

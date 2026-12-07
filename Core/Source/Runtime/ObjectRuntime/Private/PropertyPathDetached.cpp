@@ -1,6 +1,7 @@
 #include "PropertyPathInternal.h"
 
 #include <Object/ConstructionContext.h>
+#include <Object/ExternalFieldOps.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Fatal.h>
@@ -257,8 +258,20 @@ Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* val
     box.keyEnumeration_ = frame.keyEnumeration;
     box.target_ = frame.target;
     // 원래 자리의 위치 깊이다(시작 위치가 struct 값이면 + 1, 상자면 그 상자의 깊이를 이어 받는다).
-    box.position_ = static_cast<uint32>(current_) + (root_ == PathTarget::Kind::Struct ? 1u : 0u) +
-                    (root_ == PathTarget::Kind::Detached ? rootBox_->position_ : 0u);
+    box.position_ = PositionDepth();
+    return Result<void>::Success();
+}
+
+uint32 PathCursor::PositionDepth() const noexcept {
+    return static_cast<uint32>(current_) + (root_ == PathTarget::Kind::Struct ? 1u : 0u) +
+           (root_ == PathTarget::Kind::Detached ? rootBox_->position_ : 0u);
+}
+
+Result<void> PathCursor::CheckDataDepth(uint32 depth) noexcept {
+    if (depth != 0 && PositionDepth() + depth > MaxStructDepth) {
+        return Fail(ErrorCode::CapacityExceeded, PropertyPathError::TooDeep);
+    }
+
     return Result<void>::Success();
 }
 
@@ -266,6 +279,13 @@ Result<void> PathCursor::AttachValue(const RuntimeValueOps& ops, void* value) no
     const DetachedValue& box = *box_;
     if (box.ops_->nativeType != ops.nativeType || box.ops_->size != ops.size) {
         return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
+    }
+
+    // 런타임 struct 내용의 데이터 깊이 불변식(XF-D31)이다.
+    if (auto fits = CheckDataDepth(detail::ErasedValueDataDepth(box.field_->value.kind, *box.ops_,
+                                                                box.storage_, MaxStructDepth));
+        !fits) {
+        return fits;
     }
 
     if (!ops.swap) {
@@ -298,6 +318,12 @@ Result<void> PathCursor::AttachExternal() noexcept {
     DetachedValue& box = *box_;
     if (box.ops_->nativeType != ops.nativeType || box.ops_->size != ops.size) {
         return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
+    }
+
+    if (auto fits = CheckDataDepth(detail::ErasedValueDataDepth(box.field_->value.kind, *box.ops_,
+                                                                box.storage_, MaxStructDepth));
+        !fits) {
+        return fits;
     }
 
     if (!ops.swap) {

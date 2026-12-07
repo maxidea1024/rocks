@@ -188,4 +188,16 @@ uint64 UiHostServices::StyleRevision() const noexcept {
     return styleChanges_ + (registry_ ? registry_->Revision() : 0);
 }
 
+void UiHostServices::SetTextContext(TextContextSnapshot context) noexcept {
+    textContext_ = Move(context);
+}
+
+const TextContextSnapshot& UiHostServices::TextContext() const noexcept {
+    return textContext_;
+}
+
+uint64 UiHostServices::TextRevision() const noexcept {
+    return textContext_.Revision();
+}
+
 } // namespace rocks::ui

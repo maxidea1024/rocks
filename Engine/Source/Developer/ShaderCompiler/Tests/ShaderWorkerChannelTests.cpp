@@ -86,7 +86,7 @@ void SkipWithoutWorker(const char* name) noexcept {
 
 bool ReadConfig(const char* id, Array<uint8>& bytes) noexcept {
     char path[ChannelPathBytes];
-    snprintf(path, sizeof(path), "%s/%s.json", ShaderFormatDirectory, id);
+    snprintf(path, sizeof(path), "%s/%s.json5", ShaderFormatDirectory, id);
     platform::File file;
     uint64 size = 0;
     if (!file.Open(path, platform::FileOpenMode::ReadExisting) || !file.Size(size) ||

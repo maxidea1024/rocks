@@ -79,6 +79,16 @@ void UiWindowSet::SetAppStyle(StringView name) noexcept {
     appStyle_ = name;
 }
 
+void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept {
+    textProvider_ = provider;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull()) {
+            windows_[handle]->App().SetTextContextProvider(provider);
+        }
+    }
+}
+
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
     if (!windows_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -314,6 +324,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
     }
 
     host.slot_ = slot.Value();
+    host.App().SetTextContextProvider(textProvider_);
     if (host.primary_) {
         primary_ = slot.Value();
     }

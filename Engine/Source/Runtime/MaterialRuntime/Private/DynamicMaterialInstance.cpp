@@ -137,6 +137,14 @@ Result<uint32> DynamicMaterialInstance::FindSlot(Name name) const noexcept {
     }
 
     if (found == parameters_.Size()) {
+        // 다른 pool의 이름은 글자가 같아도 같지 않다 — 없다고 하지 않고 문맥 오류로 알린다.
+        for (const MaterialParameterInfo& parameter : parameters_) {
+            if (name.kind == NameKind::Normal && parameter.name.kind == NameKind::Normal &&
+                parameter.name.domain != name.domain) {
+                return Result<uint32>::Failure(ErrorCode::WrongContext);
+            }
+        }
+
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 

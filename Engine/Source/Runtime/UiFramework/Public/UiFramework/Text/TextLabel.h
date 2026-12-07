@@ -2,14 +2,18 @@
 
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <Localization/TextContext.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/LabelUnderline.h>
 #include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
 
 namespace rocks::ui {
+
+class TextShaper;
 
 // 한 클러스터에 여러 글리프가 있거나 글리프가 없는 경우를 모두 허용한다.
 // position은 클러스터의 시각적 왼쪽과 줄 위쪽을 기준으로 한 글리프 위치다.
@@ -156,7 +160,44 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
+    // text를 이 레이블에 묶는다(Docs/Design/Localization 9.2a절). 레이블이 Text·shaper·글꼴 양식을
+    // 쥐고, 호스트의 해석 문맥이 바뀌면(언어 전환) 다음 측정 전에 스스로 다시 풀어 셰이핑한다. 바로
+    // 한 번 셰이핑한다: 트리에 붙어 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로
+    // 잠정 셰이핑하고 첫 측정(그리기 전)에 호스트 문맥으로 다시 푼다. 묶인 채 문맥 없는 호스트에서
+    // 측정되면 Fatal이다(공급자 없는 호스트는 없다 — Localization 8.3절). 잠정 글자는 그려지면 안
+    // 된다: 트리 밖 레이블은 owner가 그리기 전에 RefreshText를 불러야 하고, 안 부른 채 OnPaint가
+    // 불리면 Fatal이다. SetShapedText(그래서 TextShaper::Shape)가 성공하면 묶음이 풀린다. shaper는
+    // 레이블이 쥔다.
+    // 오류: 빈 text·null shaper·유한하지 않거나 0 이하인 style.size InvalidArgument. 해석
+    // 실패(한도 초과)는 Error 로그와 그 오류이고 레이블은 원문 패턴(Text::SourcePattern —
+    // `{Count}`가 보인다)을 보이며 묶음은 남는다(다음 문맥 바뀜에 다시 푼다). 셰이핑 오류(또는
+    // 보일 패턴이 없는 해석 실패)는 Error 로그와 그 오류이고 레이블은 이전 묶음과 이전 글자를
+    // 그대로 가진다.
+    //
+    // 사용 예:
+    //   auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    //   (void)label.Value()->BindText(Loc("Menu.File", "File"), shaper, style);
+    Result<void> BindText(const Text& text, SharedPtr<TextShaper> shaper,
+                          const FontStyle& style) noexcept;
+    // 묶인 문구를 context로 다시 푼다. 트리 밖에서 owner가 직접 그리거나 붙이지 않고 재는 레이블은
+    // 측정 훅(ApplyTextContext)을 받지 않으므로 owner가 자기 ApplyTextContext에서 부른다. 푼 글자가
+    // 지금 글자와 같으면 셰이핑하지 않는다. 묶이지 않았으면 아무것도 하지 않는다. 부르면 잠정
+    // 표시가 지워진다(그려도 된다). 오류: 무효 context InvalidArgument. 해석 실패는 BindText처럼
+    // 원문 패턴을 보이고, 셰이핑 실패는 Error 로그와 함께 이전 글자를 둔다 — 어느 쪽이든 묶음은
+    // 남는다.
+    Result<void> RefreshText(const TextContextSnapshot& context) noexcept;
+    // BindText로 묶인 문구가 있으면 참이다.
+    bool IsTextBound() const noexcept;
+
+protected:
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+
 private:
+    // 묶인 문구를 context로 풀어 셰이핑한다(force면 같은 글자여도 셰이핑한다). shown은 레이블이
+    // context로 푼 글자(또는 원문 패턴)를 보이게 되면 참이다 — 셰이핑 실패나 보일 패턴이 없는
+    // 해석 실패면 거짓이고 레이블은 이전 글자를 가진다.
+    Result<void> ShapeBound(const TextContextSnapshot& context, bool force, bool& shown) noexcept;
+
     // 말줄임 표지 하나의 자리다(줄 번호와 x).
     struct MarkerPlace {
         usize line = 0;
@@ -229,6 +270,15 @@ private:
     Array<LabelVisibleRun> visibleRuns_;
     Array<MarkerPlace> markers_;
     bool elided_ = false;
+    // BindText로 묶은 문구·shaper·글꼴 양식이다(묶이지 않았으면 boundText_가 비어 있다).
+    Text boundText_;
+    SharedPtr<TextShaper> boundShaper_;
+    FontStyle boundStyle_{};
+    // 묶인 문구를 셰이핑하는 동안 참이다(그동안의 SetShapedText는 묶음을 풀지 않는다).
+    bool shapingBound_ = false;
+    // 원문 문맥으로 잠정 셰이핑한 뒤 아직 호스트(또는 owner) 문맥으로 풀지 않았으면 참이다(그
+    // 동안 OnPaint는 Fatal이다).
+    bool provisional_ = false;
 };
 
 } // namespace rocks::ui

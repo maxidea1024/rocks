@@ -208,7 +208,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 
 ### 7.3 대상 프로필과 쿠킹
 
-- `Engine/Config/TargetProfiles/IOS.json`(Metal → `METAL_IOS`, 텍스처 ASTC)과 `IOSSimulator.json`(Metal → `METAL_IOS_SIM`)을 더한다.
+- `Engine/Config/TargetProfiles/IOS.json5`(Metal → `METAL_IOS`, 텍스처 ASTC)과 `IOSSimulator.json`(Metal → `METAL_IOS_SIM`)을 더한다.
 - iOS에서는 셰이더를 실행 중에 만들 수 없다. 개발 셰이더 공급자는 ShaderCompileWorker 자식 프로세스를 띄우는데, iOS에는 자식 프로세스가 없다(4절). 그래서 엔진 셰이더는 호스트(Mac)에서 쿠킹한 라이브러리를 앱 번들에 넣는다(ND10).
   - `RocksCommandlet asset-cook --engine --profile=IOSSimulator`(Mac 호스트) → `Engine/Saved/Cooked/IOSSimulator` → 패키저가 `IosPackage.EngineContent`이면 `Engine/Config`와 함께 번들 `Engine/Saved/Cooked/<프로필>`로 복사한다. 쿠킹이 없으면 경고와 쿠킹 명령을 알린다. 실행 프로필은 `ResolveRuntimeProfile`이 실행 중 조회(`platform::RunsInSimulator()` — ND3)로 `IOS`·`IOSSimulator`를 고른다.
   - Sandbox는 이미 있는 쿠킹 엔진 셰이더 경로(ShaderSystem SSD48)로 연다.

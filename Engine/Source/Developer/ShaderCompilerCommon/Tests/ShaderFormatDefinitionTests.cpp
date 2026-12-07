@@ -23,11 +23,11 @@ SystemAllocator& TestAllocator() noexcept {
     return allocator;
 }
 
-// 저장소의 <id>.json byte다.
+// 저장소의 <id>.json5 byte다.
 Array<uint8> ReadConfig(const char* id) noexcept {
     Array<uint8> bytes(TestAllocator());
     char path[256];
-    snprintf(path, sizeof(path), "%s/%s.json", ShaderFormatDirectory, id);
+    snprintf(path, sizeof(path), "%s/%s.json5", ShaderFormatDirectory, id);
     platform::File file;
     uint64 size = 0;
     if (file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size) &&
@@ -149,7 +149,7 @@ struct DirectoryScan {
 bool VisitConfig(const platform::DirectoryEntry& entry, void* context) noexcept {
     auto& scan = *static_cast<DirectoryScan*>(context);
     const StringView name(entry.name, entry.nameBytes);
-    constexpr StringView Extension = ".json";
+    const StringView Extension = ShaderFormatFileExtension;
     if (!name.EndsWith(Extension, StringComparison::CaseSensitive)) {
         return true;
     }
@@ -378,6 +378,11 @@ TEST(ShaderFormat_RejectsInconsistentValues) {
     const ShaderFormatStatus broken =
         ParseShaderFormatDefinition(Text("{ \"schema\": 1, "), "", definition);
     CHECK(broken.code == ShaderFormatErrorCode::InvalidJson && broken.line == 1u);
+    // JSON5로 읽는다(주석·따옴표 없는 키·끝 쉼표는 문법 오류가 아니고 값 검사로 넘어간다).
+    const ShaderFormatStatus json5 =
+        ParseShaderFormatDefinition(Text("// c\n{ schema: 1, }"), "", definition);
+    CHECK(json5.code != ShaderFormatErrorCode::None &&
+          json5.code != ShaderFormatErrorCode::InvalidJson);
     const ShaderFormatStatus missing =
         LoadShaderFormatDefinition(ShaderFormatDirectory, "NO_SUCH", definition);
     CHECK(missing.code == ShaderFormatErrorCode::ReadFailed);
