@@ -335,7 +335,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              textures(allocator) {
+              translucent(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -352,6 +352,9 @@ private:
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
+        // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
+        MaterialPassShaders translucent;
+        bool hasTranslucent = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).

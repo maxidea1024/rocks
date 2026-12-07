@@ -22,6 +22,7 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
+constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -78,12 +79,13 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
     }
 
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
-    // 머티리얼 — 21.4절).
+    // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
     return traits.engineDefaultMaterial || PassCondition(traits);
 }
 
-bool Always(const material::MaterialShaderTraitsFixed&) noexcept {
-    return true;
+// 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
+bool OpaquePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return !TranslucentPassNeeded(traits);
 }
 
 // 엔진 타입의 거르기: 정점 입력 StaticMesh만.
@@ -129,18 +131,18 @@ constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     &MaterialPassShouldCompile<&DepthPassPixelNeeded>, 0);
 constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model이 두 경로를 가진다,
 // 14.2절).
-constexpr shader::ShaderTypeDesc GBufferVertexDesc =
-    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc GBufferPixelDesc =
-    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeMaterialPass(
+    GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeMaterialPass(
+    GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -305,6 +307,28 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
+// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog)다.
+constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
+                                                     uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, TranslucentSource, entry, stage,
+                         &MaterialPassShouldCompile<&TranslucentPassNeeded>, 0);
+    desc.parameterLayouts = TranslucentLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
+    MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
+    MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -321,6 +345,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &HeightFogPixelDesc,
+                                                   &TranslucentVertexDesc,
+                                                   &TranslucentPixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -355,7 +381,8 @@ MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
-        (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked)) {
+        (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
+         !TranslucentPassNeeded(traits))) {
         return false;
     }
 
@@ -368,16 +395,23 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
            static_cast<uint8>(traits.minimumTier);
 }
 
+bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.blendMode == BlendMode::Translucent || traits.blendMode == BlendMode::Additive ||
+           traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
+}
+
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
+    return !TranslucentPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesOpacityMask || traits.usesPdo;
+    return !TranslucentPassNeeded(traits) && (traits.usesOpacityMask || traits.usesPdo);
 }
 
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
+    return !TranslucentPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
 MaterialBundleState
@@ -393,9 +427,12 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     };
 
     const bool all = traits.engineDefaultMaterial;
+    const bool translucent = TranslucentPassNeeded(traits);
     const bool complete =
-        present(ForwardOpaqueVertexDesc, true) && present(ForwardOpaquePixelDesc, true) &&
-        present(GBufferVertexDesc, true) && present(GBufferPixelDesc, true) &&
+        present(ForwardOpaqueVertexDesc, !translucent) &&
+        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, !translucent) &&
+        present(GBufferPixelDesc, !translucent) && present(TranslucentVertexDesc, translucent) &&
+        present(TranslucentPixelDesc, translucent) &&
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
         present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&

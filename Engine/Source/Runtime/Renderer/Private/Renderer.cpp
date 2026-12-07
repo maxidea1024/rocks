@@ -490,6 +490,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.velocityBatches.Clear();
         result.materialDepthBatches.Clear();
         result.baseBatches.Clear();
+        result.translucentBatches.Clear();
         // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
         // 정한다).
         struct PassBatches {
@@ -514,6 +515,16 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
             skipped += appended.Value();
         }
+        // 투명(28.3절)은 view마다 뒤 → 앞이다.
+        auto translucent = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), result.view.cameraLocation,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
+            &instanceCandidates_);
+        if (!translucent) {
+            return Result<void>::Failure(translucent.Error());
+        }
+
+        skipped += translucent.Value();
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,

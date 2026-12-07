@@ -83,6 +83,11 @@ enum class TestMaterial : uint8 {
     SharedSamplerClamp,
     // DefaultLit 상수 표면(RS1d 24.5절 — 장면 E만 쓴다).
     LitConstant,
+    // 투명 블렌드 넷(RS5b 28.3절 — Unlit 상수 emissive, 장면 E 다섯째 프레임만 쓴다).
+    Translucent,
+    Additive,
+    Modulate,
+    AlphaComposite,
     Count
 };
 
@@ -92,15 +97,18 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_Masked",        "/Game/Materials/M_TwoSided",
     "/Game/Materials/M_Wpo",           "/Game/Materials/M_Pdo",
     "/Game/Materials/M_SharedSampler", "/Game/Materials/M_SharedSamplerClamp",
-    "/Game/Materials/M_LitConstant"};
+    "/Game/Materials/M_LitConstant",   "/Game/Materials/M_Translucent",
+    "/Game/Materials/M_Additive",      "/Game/Materials/M_Modulate",
+    "/Game/Materials/M_AlphaComposite"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
-    {0.25f, 0.5f, 0.75f}, {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f},
-    {0.2f, 0.8f, 0.2f},   {0.8f, 0.8f, 0.2f}, {0.5f, 0.2f, 0.8f},
-    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}};
-// 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant는 장면 E만).
-constexpr uint32 SceneDMaterialCount = TestMaterialCount - 1;
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f}};
+// 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
+constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
 constexpr double LitBaseColor[3] = {0.8, 0.5, 0.3};
 constexpr double LitMetallic = 0.25;
@@ -233,6 +241,21 @@ const SceneInstance SceneE[] = {
            PancakeWallTarget + SceneESunDirection() * PancakeDistance)}};
 constexpr uint32 SceneECount = sizeof(SceneE) / sizeof(SceneE[0]);
 constexpr uint32 PancakeInstance = SceneECount - 1;
+
+// 장면 E 다섯째 프레임에 더하는 투명 plane(28.3절 RS5b)이다: 카메라를 향한 plane 넷이 벽·cube
+// 앞에서 서로 겹친다(그림자 없음). 뒤부터 Translucent·Additive·Modulate·AlphaComposite다.
+const SceneInstance TranslucentPlanes[] = {
+    {Shape::Plane, TestMaterial::Translucent,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(260.0, 30.0, -20.0))},
+    {Shape::Plane, TestMaterial::Additive,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(240.0, -15.0, -25.0))},
+    {Shape::Plane, TestMaterial::Modulate,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(220.0, 20.0, 25.0))},
+    {Shape::Plane, TestMaterial::AlphaComposite,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(200.0, -30.0, 20.0))}};
+constexpr uint32 TranslucentPlaneCount = sizeof(TranslucentPlanes) / sizeof(TranslucentPlanes[0]);
+// 투명 plane 머티리얼 원본의 opacity다(M_Modulate는 opacity가 없다 — 쓰지 않는다).
+constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.5, 0.75, 1.0, 0.6};
 
 // 장면 E 광원이다(world, 카메라는 (CameraX, 0, 0)에서 +X를 본다): directional(태양 각지름 0.5357°),
 // 역제곱 point(source 반경 5 cm), spot(25°), 지수 falloff point, lighting channel 1만인 point(채널
@@ -841,8 +864,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 9, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 13, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -933,7 +960,8 @@ struct SceneRun {
         : depth(allocator), color(allocator), swappedColor(allocator), litColor(allocator),
           deferredColor(allocator), deferredLitColor(allocator), litDepth(allocator),
           deferredLitDepth(allocator), gbufferA(allocator), foggedLit(allocator),
-          foggedDeferredLit(allocator) {
+          foggedDeferredLit(allocator), translucentLit(allocator),
+          translucentDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -957,6 +985,10 @@ struct SceneRun {
     Array<uint8> foggedDeferredLit;
     render::HeightFogConstants fogConstants[2];
     bool fogViews = false;
+    // 다섯째 프레임(장면 E에 투명 plane 넷 — 28.3절)의 두 경로 장면 색과 투명 batch 수다.
+    Array<uint8> translucentLit;
+    Array<uint8> translucentDeferredLit;
+    uint32 translucentBatches[2] = {};
     // 장면 E 그림자(RS3d 26.8절)다.
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
@@ -1198,6 +1230,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsE[index], 1);
     }
 
+    // 투명 plane(28.3절 RS5b — 다섯째 프레임에 장면 E에 더한다, 그림자를 드리우지 않는다)이다.
+    render::RenderMaterialId sectionsT[TranslucentPlaneCount];
+    render::RenderInstanceAdd addsT[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        sectionsT[index] = MaterialIdOf(TranslucentPlanes[index].material);
+        render::RenderInstanceDesc& instance = addsT[index].desc;
+        addsT[index].id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        instance.mesh = meshAdds[1].id;
+        instance.localToWorld = TranslucentPlanes[index].localToWorld;
+        instance.actorWorldPosition = TranslucentPlanes[index].localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible;
+        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsT[index], 1);
+    }
+
     render::RenderLightAdd lightsE[SceneELightCount];
     for (uint32 index = 0; index < SceneELightCount; ++index) {
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
@@ -1240,7 +1286,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RenderHeightFogDesc sceneEFog = SceneEFog();
     const uint64 swapFrame = FirstFrame + 1;
     const uint64 fogFrame = swapFrame + 2;
-    for (uint64 frame = FirstFrame; frame <= fogFrame; ++frame) {
+    // 다섯째 프레임 장면 E(안개 + 투명 — 28.3절)의 두 경로 장면 색이다.
+    render::RenderHandle exportedTranslucent[2];
+    const uint64 translucentFrame = fogFrame + 1;
+    for (uint64 frame = FirstFrame; frame <= translucentFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1263,6 +1312,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == fogFrame) {
             packetE.changes.fogChanged = true;
             packetE.changes.fog = sceneEFog;
+        } else if (frame == translucentFrame) {
+            packetE.changes.adds = addsT;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1370,6 +1421,17 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     auto fogged = graph.ExportTexture(outputs[3 + path].sceneColor);
                     ok = ok && fogged.IsOk();
                     exportedFogged[path] = fogged ? fogged.Value() : render::RenderHandle{};
+                }
+            }
+
+            if (ok && frame == translucentFrame) {
+                // 투명 프레임(28.3절): 넷째 프레임 색 위에 투명 plane 넷이 섞인다.
+                for (uint32 path = 0; path < 2 && renderer.Views().Size() == 2; ++path) {
+                    out.translucentBatches[path] =
+                        static_cast<uint32>(renderer.Views()[path].translucentBatches.Size());
+                    auto blended = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && blended.IsOk();
+                    exportedTranslucent[path] = blended ? blended.Value() : render::RenderHandle{};
                 }
             }
 
@@ -1491,6 +1553,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedFogged[path], removals);
+    }
+
+    // 투명 프레임 장면 색(28.3절)이다.
+    Array<uint8>* translucentBytes[2] = {&out.translucentLit, &out.translucentDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedTranslucent[path]);
+        const bool read =
+            texture && translucentBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, translucentBytes[path]->View()).IsOk();
+        if (!read) {
+            translucentBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedTranslucent[path], removals);
     }
 
     close();
@@ -2182,6 +2258,217 @@ void CheckFog(const char* label, const SceneRun& run) noexcept {
     }
 }
 
+// 투명 plane 하나마다 대조해야 하는 최소 픽셀 수다(28.3절 — 경계·가림 밖).
+constexpr uint32 TranslucentMinCoveredPixels = 256;
+// 광선 교차의 초기 거리(무한)다.
+constexpr double TranslucentNoHitT = 1e300;
+
+// 픽셀 중심 광선이 맞는 투명 plane(28.3절)이다: 불투명 깊이보다 앞에서 맞는 plane 비트와 맞은
+// 점(translated world)이다.
+struct TranslucentRay {
+    uint32 mask = 0;
+    Vec3d hits[TranslucentPlaneCount];
+};
+
+TranslucentRay TraceTranslucent(const render::RenderView& view, const float* depths,
+                                const Mat4d (&inverses)[TranslucentPlaneCount], double frontSign,
+                                int32 x, int32 y) noexcept {
+    TranslucentRay ray;
+    const usize pixel = static_cast<usize>(y) * SceneSize + x;
+    const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+    const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    const Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+    const Vec3d direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+    // 불투명 표면까지의 거리다(하늘은 무한).
+    const double depth = depths[pixel];
+    double opaqueDistance = TranslucentNoHitT;
+    if (depth > 0.0) {
+        const Vec4d homogeneous =
+            view.clipToTranslatedWorld.TransformVector4(Vec4d(ndcX, ndcY, depth, 1.0));
+        opaqueDistance =
+            (Vec3d(homogeneous.x, homogeneous.y, homogeneous.z) / homogeneous.w).Length();
+    }
+
+    for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
+        double t = TranslucentNoHitT;
+        double u = 0.0;
+        double v = 0.0;
+        if (IntersectMesh(Shape::Plane, inverses[plane].TransformPoint(origin),
+                          inverses[plane].TransformVector(direction), true, frontSign, t, u, v)) {
+            const Vec3d hit = origin + direction * t;
+            if (hit.Length() < opaqueDistance) {
+                ray.mask |= 1u << plane;
+                ray.hits[plane] = hit;
+            }
+        }
+    }
+
+    return ray;
+}
+
+// 투명 프레임 대조(28.3절 RS5b): 두 경로마다 넷째 프레임(안개) 색 위에 맞은 plane을 뒤 → 앞으로
+// UE 블렌드·출력 식(plane 점의 CPU 안개)으로 섞은 색과 같다. plane·가림 경계 1 픽셀은 뺀다.
+void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    Check(run.translucentBatches[0] == TranslucentPlaneCount &&
+              run.translucentBatches[1] == TranslucentPlaneCount,
+          "both scene E views draw one translucent batch per translucent plane");
+    const Array<uint8>* before[2] = {&run.foggedLit, &run.foggedDeferredLit};
+    const Array<uint8>* after[2] = {&run.translucentLit, &run.translucentDeferredLit};
+    const render::RenderView& view = run.litView;
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[TranslucentPlaneCount];
+    // 뒤 → 앞 순서다(bounds 중심까지 거리 — 렌더러와 같은 기준).
+    uint32 order[TranslucentPlaneCount];
+    for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
+        inverses[plane] =
+            (TranslucentPlanes[plane].localToWorld * toCameraRelative).TryInverse().Value();
+        order[plane] = plane;
+    }
+
+    auto distanceOf = [&](uint32 plane) noexcept {
+        return (TranslucentPlanes[plane].localToWorld.GetTranslation() - view.cameraLocation)
+            .LengthSquared();
+    };
+    for (uint32 i = 1; i < TranslucentPlaneCount; ++i) {
+        for (uint32 j = i; j > 0 && distanceOf(order[j]) > distanceOf(order[j - 1]); --j) {
+            const uint32 swap = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = swap;
+        }
+    }
+
+    const bool depthRead = run.litDepth.Size() == pixels * sizeof(float);
+    Array<uint8> masks(allocator);
+    const bool sized = depthRead && masks.TryResize(pixels);
+    Check(sized, "the translucent check has the scene E depth");
+    if (!sized) {
+        return;
+    }
+
+    const float* depths = reinterpret_cast<const float*>(run.litDepth.Data());
+    for (int32 y = 0; y < SceneSize; ++y) {
+        for (int32 x = 0; x < SceneSize; ++x) {
+            masks[static_cast<usize>(y) * SceneSize + x] =
+                static_cast<uint8>(TraceTranslucent(view, depths, inverses, frontSign, x, y).mask);
+        }
+    }
+
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool read = after[path]->Size() == pixels * 4 * sizeof(uint16) &&
+                          before[path]->Size() == after[path]->Size();
+        Check(read, "the translucent scene E colors read back");
+        if (!read) {
+            continue;
+        }
+
+        const uint16* pre = reinterpret_cast<const uint16*>(before[path]->Data());
+        const uint16* post = reinterpret_cast<const uint16*>(after[path]->Data());
+        uint32 mismatches = 0;
+        uint32 covered[TranslucentPlaneCount] = {};
+        for (int32 y = 1; y + 1 < SceneSize; ++y) {
+            for (int32 x = 1; x + 1 < SceneSize; ++x) {
+                const usize pixel = static_cast<usize>(y) * SceneSize + x;
+                bool edge = false;
+                for (int32 dy = -1; dy <= 1; ++dy) {
+                    for (int32 dx = -1; dx <= 1; ++dx) {
+                        edge = edge || masks[static_cast<usize>(y + dy) * SceneSize + x + dx] !=
+                                           masks[pixel];
+                    }
+                }
+
+                if (edge) {
+                    continue;
+                }
+
+                const TranslucentRay ray =
+                    TraceTranslucent(view, depths, inverses, frontSign, x, y);
+                double expected[3];
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    expected[channel] = Float16{pre[pixel * 4 + channel]}.ToFloat();
+                }
+
+                for (uint32 step = 0; step < TranslucentPlaneCount; ++step) {
+                    const uint32 plane = order[step];
+                    if ((ray.mask & (1u << plane)) == 0) {
+                        continue;
+                    }
+
+                    ++covered[plane];
+                    const TestMaterial material = TranslucentPlanes[plane].material;
+                    const render::HeightFogSample fog =
+                        render::EvaluateHeightFog(run.fogConstants[path], ray.hits[plane]);
+                    const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+                    const double fogAlpha = fog.transmittance;
+                    const double opacity = TranslucentOpacity[plane];
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        const double emissive =
+                            ConstantEmissive[static_cast<uint32>(material)][channel];
+                        double& dst = expected[channel];
+                        switch (material) {
+                        case TestMaterial::Translucent:
+                            // (C·F.a + F.rgb, opacity), SrcAlpha·InvSrcAlpha.
+                            dst = (emissive * fogAlpha + fogColor[channel]) * opacity +
+                                  dst * (1.0 - opacity);
+                            break;
+                        case TestMaterial::Additive:
+                            // (C·F.a·opacity, 0), One·One.
+                            dst = dst + emissive * fogAlpha * opacity;
+                            break;
+                        case TestMaterial::Modulate:
+                            // lerp(1, C, F.a²), DestColor·Zero.
+                            dst = dst * (1.0 + (emissive - 1.0) * fogAlpha * fogAlpha);
+                            break;
+                        default:
+                            // AlphaComposite: (C·F.a + F.rgb·opacity, opacity), One·InvSrcAlpha.
+                            dst = emissive * fogAlpha + fogColor[channel] * opacity +
+                                  dst * (1.0 - opacity);
+                            break;
+                        }
+                    }
+                }
+
+                bool pixelMismatch = false;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double actual = Float16{post[pixel * 4 + channel]}.ToFloat();
+                    const double tolerance =
+                        FogTolerance + FogRelativeTolerance * math::Abs(expected[channel]);
+                    if (!(math::Abs(actual - expected[channel]) <= tolerance)) {
+                        if (mismatches == 0 && !pixelMismatch) {
+                            printf("    %s translucent path %u pixel (%d, %d) mask %u channel %u: "
+                                   "%f, expected %f (source %f)\n",
+                                   label, path, x, y, ray.mask, channel, actual, expected[channel],
+                                   Float16{pre[pixel * 4 + channel]}.ToFloat());
+                        }
+
+                        pixelMismatch = true;
+                    }
+                }
+
+                mismatches += pixelMismatch ? 1u : 0u;
+            }
+        }
+
+        Check(mismatches == 0,
+              "the translucent pass matches the CPU blend reference on both paths");
+        bool coveredAll = true;
+        for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
+            coveredAll = coveredAll && covered[plane] >= TranslucentMinCoveredPixels;
+        }
+
+        Check(coveredAll, "every translucent plane covers enough checked pixels");
+        if (mismatches != 0 || !coveredAll) {
+            printf("    %s translucent path %u: %u mismatches, covered %u %u %u %u\n", label, path,
+                   mismatches, covered[0], covered[1], covered[2], covered[3]);
+        }
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -2202,6 +2489,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckColors(swappedLabel.CStr(), run, run.swappedColor.View(), swapped.View());
     CheckLitScene(label, run, allocator);
     CheckFog(label, run);
+    CheckTranslucent(label, run, allocator);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

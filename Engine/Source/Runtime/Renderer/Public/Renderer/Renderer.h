@@ -96,8 +96,8 @@ struct ShadowFrame {
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator),
-          lightGrid(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
+          lights(allocator), lightGrid(allocator) {
     }
 
     RenderView view;
@@ -120,6 +120,8 @@ struct RenderViewResult {
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 투명 묶음(28.3절 — 뒤 → 앞 거리 정렬, 묶음마다 인스턴스 1, 간추리기 없음)이다.
+    Array<InstanceBatch> translucentBatches;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.

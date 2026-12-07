@@ -38,6 +38,7 @@ TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName BasePassName("Renderer.BasePass");
+TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
@@ -189,6 +190,37 @@ shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
 }
 
 // 그림자 depth 상태다(보통 Z — LessEqual, 쓰기, 26.6절).
+// 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
+graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceAlpha = graphics::BlendFactor::Zero;
+    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
+    switch (mode) {
+    case BlendMode::Additive:
+        blend.sourceColor = graphics::BlendFactor::One;
+        blend.destinationColor = graphics::BlendFactor::One;
+        break;
+    case BlendMode::Modulate:
+        blend.sourceColor = graphics::BlendFactor::DestinationColor;
+        blend.destinationColor = graphics::BlendFactor::Zero;
+        blend.destinationAlpha = graphics::BlendFactor::One;
+        blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                          graphics::ColorWriteMask::Blue;
+        break;
+    case BlendMode::AlphaComposite:
+        blend.sourceColor = graphics::BlendFactor::One;
+        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
+        break;
+    default:
+        blend.sourceColor = graphics::BlendFactor::SourceAlpha;
+        blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
+        break;
+    }
+
+    return blend;
+}
+
 graphics::DepthStencilState ShadowDepthState() noexcept {
     graphics::DepthStencilState state = DepthReadWrite();
     state.depthCompare = graphics::CompareFunction::LessEqual;
@@ -1173,14 +1205,25 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
-    if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+    // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
+    const bool translucent = TranslucentPassNeeded(found->traits);
+    if (translucent) {
+        if (const char* reason =
+                openBase(TranslucentVertexType, TranslucentPixelType, entry->translucent)) {
+            return fail(reason);
+        }
+
+        entry->hasTranslucent = true;
+    }
+
+    if (!translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
         if (const char* reason =
                 openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
             return fail(reason);
         }
     }
 
-    if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+    if (!translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
         if (const char* reason = openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
             return fail(reason);
         }
@@ -1592,14 +1635,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MaterialGpu* material = PrepareMaterial(device, batch.material);
             if (mesh == nullptr || material == nullptr ||
                 (pass == MeshPass::MaterialDepth && !material->hasDepth) ||
-                (pass == MeshPass::ShadowMaterial && !material->hasShadow)) {
+                (pass == MeshPass::ShadowMaterial && !material->hasShadow) ||
+                (pass == MeshPass::Translucent && !material->hasTranslucent)) {
                 continue;
             }
 
             const MaterialPassShaders& shaders = pass == MeshPass::ShadowMaterial ? material->shadow
-                                                 : pass != MeshPass::BasePass     ? material->depth
-                                                 : gbuffer ? material->gbuffer
-                                                           : material->base;
+                                                 : pass == MeshPass::Translucent
+                                                     ? material->translucent
+                                                 : pass != MeshPass::BasePass ? material->depth
+                                                 : gbuffer                    ? material->gbuffer
+                                                                              : material->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -1694,6 +1740,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 request.state.depthStencil = depth;
+            } else if (pass == MeshPass::Translucent) {
+                // 투명(28.3절): SceneColor 하나, 깊이 시험만(쓰기 없음), 머티리얼 블렌드 모드의
+                // UE 블렌드다.
+                const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = RendererSceneColorFormat;
+                request.state.blend[0] = TranslucentBlendFor(
+                    table != nullptr ? table->traits.blendMode : BlendMode::Translucent);
+                request.state.depthStencil = DepthRead();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -2810,8 +2865,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
-        if (drawMaterials && view.fog) {
+        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는 0 상수)이다.
+        const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
+        SharedConstantBindings* fogBindings = nullptr;
+        if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
             if (!fogBlock) {
                 return Result<void>::Failure(fogBlock.Error());
@@ -2825,24 +2882,76 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return committed;
             }
 
-            auto fogBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
-            if (!fogBindings) {
-                return Result<void>::Failure(fogBindings.Error());
+            auto fogCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+            if (!fogCopy) {
+                return Result<void>::Failure(fogCopy.Error());
             }
 
-            if (!fogBindings.Value()->Bind("Fog", fogBlock.Value())) {
+            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value())) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
+            fogBindings = fogCopy.Value();
+        }
+
+        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
+        if (drawMaterials && view.fog) {
             HeightFogInputs fogInputs;
             fogInputs.sceneColor = output.sceneColor;
             fogInputs.depth = depth.Value();
             fogInputs.viewRectMin = view.view.viewRectMin;
             fogInputs.renderSize = view.view.renderSize;
-            fogInputs.bindings = fogBindings.Value();
+            fogInputs.bindings = fogBindings;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
+            }
+        }
+
+        // 투명(28.3절 RS5b — 안개 뒤, 두 경로, 뒤 → 앞 직접 draw)이다.
+        if (translucentDraws) {
+            GraphPassAccesses translucentAccesses(graph);
+            auto drawsOf = recordMaterialDraws(MeshPass::Translucent,
+                                               view.translucentBatches.View(), translucentAccesses);
+            MeshPassParameters* translucentParameters =
+                graph.AllocateParameters<MeshPassParameters>();
+            auto translucentFailures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || translucentParameters == nullptr || !translucentFailures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            *translucentParameters = *parameters;
+            translucentParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            translucentParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
+            translucentParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            GraphColorTarget translucentColor;
+            translucentColor.texture = output.sceneColor;
+            translucentColor.load = GraphLoadAction::Load;
+            GraphDepthTarget translucentDepth;
+            translucentDepth.texture = depth.Value();
+            translucentDepth.depthLoad = GraphLoadAction::Load;
+            translucentDepth.readOnly = true;
+            translucentAccesses.ColorTarget(translucentColor)
+                .DepthTarget(translucentDepth)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord translucentRecord = record;
+            translucentRecord.bindings = *fogBindings;
+            translucentRecord.parameters = translucentParameters;
+            translucentRecord.draws = drawsOf.Value();
+            translucentRecord.failures = translucentFailures.Value();
+            translucentRecord.passLabel = "translucent pass";
+            if (auto added = graph.AddPass(TranslucentPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, translucentAccesses,
+                                           [translucentRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, translucentRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
             }
         }
 

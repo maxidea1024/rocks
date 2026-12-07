@@ -46,6 +46,10 @@ ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.
 ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
+// 투명 pass(28.3절 RS5b, 원문 /Engine/Private/BasePass/TranslucentPass.rsf): 투명 블렌드
+// 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
+ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
@@ -159,6 +163,10 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절)인가다. 투명 머티리얼은 투명
+// pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
