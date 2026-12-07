@@ -53,7 +53,8 @@ public:
     Result<uint32> FindSlot(const ParameterKey& key) const noexcept;
     // 전역 scope 파라미터 가운데 이름이 같은 것의 slot이다(UE SetScalarParameterValue(FName)의 편의
     // 판 — 매 프레임 부르지 말고 slot을 한 번 얻어 둔다). 함수 호출·레이어 scope는 키로만 찾는다.
-    // 오류: 없으면 NotFound, 둘 이상이면 InvalidArgument(다른 에셋의 같은 이름 — 키로 찾는다).
+    // 오류: 없으면 NotFound, 둘 이상이면 InvalidArgument(다른 에셋의 같은 이름 — 키로 찾는다), 표의
+    // 이름과 다른 pool의 이름이면 WrongContext(Name은 pool까지 비교한다 — MaterialSystem 9.6절).
     Result<uint32> FindSlot(Name name) const noexcept;
 
     // 값을 바꾼다. 값 검사는 하지 않는다(NaN도 그대로 — UE와 같다). 값이 실제로 바뀌면(비트 비교)

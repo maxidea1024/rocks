@@ -12,6 +12,7 @@
 namespace rocks::ui {
 
 class Application;
+class MaterialBrush;
 class PanelWidget;
 class WidgetSlot;
 
@@ -94,6 +95,9 @@ public:
     const Text& GetAccessibleSummaryText() const noexcept;
     Guid StableId() const noexcept;
     SharedPtr<Element> CachedElement() const noexcept;
+    // 애니메이션 머티리얼 트랙이 값을 넣는 동적 머티리얼이다(Docs/Design/UiToolkit 41.13절 2항 —
+    // 위젯마다 하나, UE는 brush 속성 경로로 고른다). 기본은 null이다(머티리얼이 없는 위젯).
+    virtual SharedPtr<MaterialBrush> AnimatedMaterial() const noexcept;
 
 protected:
     // Notify 필드 통지(NotifyChanged — Docs/Design/UiToolkit 40.1절)가 실패하면 Warning을

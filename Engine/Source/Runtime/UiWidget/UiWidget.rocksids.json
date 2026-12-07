@@ -2641,6 +2641,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::parameter",
+      "id": "51b61555a05141aaa6bf1618b6f6ae48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::target",
       "id": "4c4de03178514541940e9512b5ef9e07",
       "aliases": [],
