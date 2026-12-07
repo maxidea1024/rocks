@@ -118,19 +118,31 @@ bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write
     return classIndex != NoBytecodeIndex;
 }
 
+bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept {
+    uint32 classIndex = NoBytecodeIndex;
+    if (!LocalDraftWriteClass(values, write, classIndex)) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    const VmLinkedModule::LocalField& local =
+        values.components[entry.draft].module->localFields_[entry.ref];
+    return !local.held && local.bank == entry.bank && local.slots == entry.slots;
+}
+
 Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
                                              uint64 handle) noexcept {
     uint32 classIndex = NoBytecodeIndex;
-    if (!LocalDraftWriteClass(values, write, classIndex)) {
+    // 유지 자원 필드는 획득·해제 짝이 있어 기본값으로 두지 않는다(SL 필드 초기값이 낼 수 없다).
+    if (!LocalDraftWriteClass(values, write, classIndex) || !LocalDraftWriteFits(values, write)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const VmComponentWrite& entry = values.componentWrites[write];
     const VmLinkedModule& module = *values.components[entry.draft].module;
     const VmLinkedModule::LocalField& local = module.localFields_[entry.ref];
-    // 유지 자원 필드는 획득·해제 짝이 있어 기본값으로 두지 않는다(SL 필드 초기값이 낼 수 없다).
-    if (local.held || local.bank != entry.bank || local.slots != entry.slots) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (Find(handle) == NoBytecodeIndex) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     uint64* slots = nullptr;
@@ -166,7 +178,7 @@ Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint
 
     // 생성 인자는 소유자의 override다 — component 클래스 reload의 새 기본값이 덮지 않게 쓰기 bit를
     // 세운다(SparksReload K5).
-    MarkWritten(instance, entry.bank, where, entry.slots);
+    SetWrittenBits(instance, entry.bank, where, entry.slots);
     return Result<void>::Success();
 }
 

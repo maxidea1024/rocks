@@ -2569,6 +2569,13 @@ struct ScriptClassOps {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        // 예약 안의 넣기·빼기는 실패하지 않는다(클래스마다 Visiting 한 번 — 깨지면 순서가 빠진다).
+        const auto must = [](bool done) noexcept {
+            if (!done) {
+                platform::Fatal("Sparks class registration order exceeded its reservation");
+            }
+        };
+
         for (uint32 index = 0; index < count; ++index) {
             state[index] = Unvisited;
         }
@@ -2603,14 +2610,14 @@ struct ScriptClassOps {
             }
 
             state[root] = Visiting;
-            static_cast<void>(stack.TryPushBack(Frame{root, 0}));
+            must(static_cast<bool>(stack.TryPushBack(Frame{root, 0})));
             while (!stack.IsEmpty()) {
                 Frame& top = stack[stack.Size() - 1];
                 uint32 next = sparks::NoBytecodeIndex;
                 if (!dependency(top.index, top.next, next)) {
                     state[top.index] = Done;
-                    static_cast<void>(order.TryPushBack(top.index));
-                    static_cast<void>(stack.TryRemoveAt(stack.Size() - 1));
+                    must(static_cast<bool>(order.TryPushBack(top.index)));
+                    must(static_cast<bool>(stack.TryRemoveAt(stack.Size() - 1)));
                     continue;
                 }
 
@@ -2620,8 +2627,8 @@ struct ScriptClassOps {
                 }
 
                 if (state[next] == Visiting) {
-                    reason.AppendFormat("Sparks class '{}': owned components form a cycle through "
-                                        "class '{}'",
+                    reason.AppendFormat("Sparks class '{}': owned components and bases form a "
+                                        "cycle through class '{}'",
                                         bytecode.String(bytecode.classes[top.index].name),
                                         bytecode.String(bytecode.classes[next].name));
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -2629,7 +2636,7 @@ struct ScriptClassOps {
 
                 state[next] = Visiting;
                 // 예약했다(클래스마다 한 번 Visiting — 스택 깊이 count 이하).
-                static_cast<void>(stack.TryPushBack(Frame{next, 0}));
+                must(static_cast<bool>(stack.TryPushBack(Frame{next, 0})));
             }
         }
 
@@ -2731,6 +2738,13 @@ struct ScriptClassOps {
                 if (!found) {
                     return refuse(ErrorCode::TypeMismatch,
                                   "a construction argument is not a field of the component class",
+                                  owner->name);
+                }
+
+                if (!runtime.session_.LocalDraftWriteFits(initial, static_cast<uint32>(at))) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "a construction argument does not fit the Sparks field (a held "
+                                  "resource field or a different layout)",
                                   owner->name);
                 }
 

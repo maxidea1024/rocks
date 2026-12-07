@@ -237,11 +237,20 @@ public:
     bool LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
                               uint32& classIndex) const noexcept;
 
+    // local 초안 쓰기 write를 기본값으로 둘 수 있는 모양인지다(유지 자원 필드가 아니고 bank·slot
+    // 수가 필드 배치와 같다 — 등록 때 거른다, f9-D9). local 쓰기가 아니면 거짓.
+    bool LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept;
+
+    // 붙은 instance의 저장소 위치 at(bank 안)에 spawn 뒤 쓰기 bit(SparksReload K5)가 있는지다(진단·
+    // 시험). 범위 밖은 거짓.
+    bool FieldWritten(uint32 instance, uint32 bank, uint32 at) const noexcept;
+
     // values의 local 초안 쓰기 write를 붙은 instance handle(Sparks component subobject)의 필드에
     // 기본값으로 둔다(f9-D9): Changed·OnFieldWritten 없음, 쓰기 bit(SparksReload K5)는 세운다(생성
     // 인자는 소유자의 override — reload의 새 기본값이 덮지 않는다), Buf는 새 값 Retain 뒤 이전 값
-    // Release. 오류: local 쓰기가 아님·범위 밖·handle에 붙은 instance가 없음·필드 클래스가 instance
-    // 클래스 사슬 밖·유지 자원 필드 InvalidArgument, instance 메모리 예산 초과 CapacityExceeded.
+    // Release. 쓰기 bit는 `$init` 실행 중(initializing)이어도 세운다. 오류: handle에 붙은
+    // instance가 없음 NotFound, local 쓰기가 아님·범위 밖·필드 클래스가 instance 클래스 사슬
+    // 밖·유지 자원 필드· 배치 불일치 InvalidArgument, instance 메모리 예산 초과 CapacityExceeded.
     //
     // 사용 예(subobject 기본값 hook):
     //   if (auto applied = session.ApplyLocalDraftWrite(values, write, subobject); !applied) { ...
@@ -1027,6 +1036,8 @@ private:
     // 필드 쓰기(SETF)가 instance 저장소 at부터 slots를 썼다: 쓰기 bit를 표시한다(`$init` 밖 —
     // SparksReload K5).
     void MarkWritten(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept;
+    // MarkWritten의 bit 설정 본체다(initializing 검사 없음 — 생성 인자 쓰기, f9-D9).
+    void SetWrittenBits(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept;
     bool initializing_ = false; // CreateInstance의 `$init`(쓰기 bit를 표시하지 않는다)
     // link를 직접 참조하는 것이 있는지다(번역 경로 제외).
     bool Uses(const VmLinkedModule* link) const noexcept;
