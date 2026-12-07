@@ -1,0 +1,494 @@
+#include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+
+#include <Base/Compiler.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <EditorBackend/RegistryEditing.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <Object/EditObjects.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
+#include <TestSupport/Test.h>
+
+// Transaction 단계 목록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
+// ST4c3b): 가짜 구조 단계로 봉인(구조 단계 뒤 같은 필드의 새 기록)·적용 순서(undo 뒤에서부터, redo
+// 앞에서부터)·구조 진입 검사(열린 Transaction·열린 편집·Interactive)·실패 계약(첫 단계 전 Failure,
+// 뒤는 단계별 실패와 건너뜀)·Cancel(CheckApply 거부, 구조 실패 시 닫힌 Transaction 유지)을 보고,
+// AssignHolder의 강한 참조 필드(ObjectRef·ObjectRefArray)가 참조 기록으로 되돌려지고 고정·구조
+// 단계의 고정 해제·예산 계수·받지 않는 모양의 기록 불완전을 본다.
+namespace transaction_step_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+using reflection_fixture::AssignHolder;
+using reflection_fixture::AssignTarget;
+
+namespace {
+
+template <class T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+constexpr usize MaxCalls = 16;
+constexpr usize TargetCount = 3;
+
+struct Fixture;
+
+// 가짜 구조 단계다: Apply마다 (id, 방향, 그때 holder.count)를 기록하고, 설정에 따라 실패한다.
+struct StepLog {
+    struct Call {
+        uint32 id = 0;
+        bool toRedoSide = false;
+        int32 countSeen = 0;
+    };
+
+    Call calls[MaxCalls] = {};
+    usize count = 0;
+};
+
+class FakeStep final : public StructuralStep {
+public:
+    FakeStep(Fixture& fixture, StepLog& log, uint32 id) noexcept
+        : fixture_(fixture), log_(log), id_(id) {
+    }
+
+    Result<void> CheckApply() const noexcept override {
+        return ready == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(ready);
+    }
+
+    Result<void> Apply(bool toRedoSide) noexcept override;
+
+    bool Covers(ObjectHandle handle) const noexcept override {
+        return !covered.IsNull() && handle == covered;
+    }
+
+    usize BoxCount() const noexcept override {
+        return boxes;
+    }
+
+    ErrorCode ready = ErrorCode::None;
+    ErrorCode fail = ErrorCode::None;
+    ObjectHandle covered{};
+    usize boxes = 1;
+
+private:
+    Fixture& fixture_;
+    StepLog& log_;
+    uint32 id_ = 0;
+};
+
+struct Fixture {
+    explicit Fixture(SystemAllocator& allocator_, TransactionLimits limits = {}) noexcept
+        : allocator(allocator_), types(allocator_), registration(types, allocator_),
+          registry(allocator_, types, {0x53544550, 1}), access(registry.OwnerAccess()),
+          editing(allocator_, registry, registry.OwnerAccess(), limits) {
+    }
+
+    bool Start() noexcept {
+        if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration)) {
+            return false;
+        }
+
+        auto made = registry.NewObject<AssignHolder>(access, TypeIdOf<AssignHolder>(), {}, {});
+        if (!made) {
+            return false;
+        }
+
+        holderRoot = Move(made.Value());
+        holder = holderRoot.Handle();
+        for (usize index = 0; index < TargetCount; ++index) {
+            auto target =
+                registry.NewObject<AssignTarget>(access, TypeIdOf<AssignTarget>(), {}, {});
+            if (!target) {
+                return false;
+            }
+
+            targetRoots[index] = Move(target.Value());
+            targets[index] = targetRoots[index].Handle();
+        }
+
+        return Parse("count", countPath) && Parse("next", nextPath) &&
+               Parse("group[0]", groupPath) && Parse("slots[0]", slotPath) && editing.Start();
+    }
+
+    bool Parse(const char* text, PropertyPathBuffer& out) noexcept {
+        auto lease = types.Acquire(TypeIdOf<AssignHolder>());
+        return lease && ParsePropertyPath(lease.Value(), StringView(text), out);
+    }
+
+    // holder의 Borrow를 쥔 채 body(object)를 부른다.
+    template <class F>
+    ErrorCode With(F&& body) noexcept {
+        auto borrowed = registry.Resolve<AssignHolder>(access, holder);
+        if (!borrowed) {
+            return borrowed.Error();
+        }
+
+        auto resolved = borrowed.Value().Get();
+        if (!resolved) {
+            return resolved.Error();
+        }
+
+        const Result<void> done = body(*resolved.Value());
+        return done ? ErrorCode::None : done.Error();
+    }
+
+    int32 Count() noexcept {
+        int32 seen = -1;
+        (void)With([&](AssignHolder& object) noexcept {
+            seen = object.count;
+            return Result<void>::Success();
+        });
+        return seen;
+    }
+
+    ObjectHandle Next() noexcept {
+        ObjectHandle seen{};
+        (void)With([&](AssignHolder& object) noexcept {
+            seen = object.next.Handle();
+            return Result<void>::Success();
+        });
+        return seen;
+    }
+
+    usize GroupSize() noexcept {
+        usize seen = 0;
+        (void)With([&](AssignHolder& object) noexcept {
+            seen = object.group.Size();
+            return Result<void>::Success();
+        });
+        return seen;
+    }
+
+    Result<EditOutcome> SetCount(int64 value) noexcept {
+        FieldValue field(allocator);
+        field.kind = ValueKind::Int32;
+        field.signedInteger = value;
+        const ObjectHandle objects[] = {holder};
+        return EditField(registry, access, objects, countPath.View(), field,
+                         EditChangeKind::Committed, EditOrigin::User);
+    }
+
+    Result<EditOutcome> SetNext(ObjectHandle target) noexcept {
+        FieldValue field(allocator);
+        field.kind = ValueKind::ObjectReference;
+        field.reference = target;
+        const ObjectHandle objects[] = {holder};
+        return EditField(registry, access, objects, nextPath.View(), field,
+                         EditChangeKind::Committed, EditOrigin::User);
+    }
+
+    TransactionHistory& History() noexcept {
+        return editing.History();
+    }
+
+    // 가짜 단계를 열린 Transaction에 더한다(covered는 그 단계가 덮는 handle — 성공하면 단계 주소,
+    // 실패하면 nullptr).
+    FakeStep* AddStep(StepLog& log, uint32 id, ObjectHandle covered = {}) noexcept {
+        auto made = UniquePtr<FakeStep>::TryMake(allocator, *this, log, id);
+        if (!made) {
+            return nullptr;
+        }
+
+        FakeStep* step = made.Value().Get();
+        step->covered = covered;
+        UniquePtr<StructuralStep> owned = Move(made.Value());
+        return History().RecordStructural(owned) ? step : nullptr;
+    }
+
+    SystemAllocator& allocator;
+    TypeRegistry types;
+    ModuleRegistration registration;
+    ObjectRegistry registry;
+    ObjectAccessContext access;
+    RootRef<AssignHolder> holderRoot;
+    RootRef<AssignTarget> targetRoots[TargetCount];
+    ObjectHandle holder{};
+    ObjectHandle targets[TargetCount] = {};
+    PropertyPathBuffer countPath;
+    PropertyPathBuffer nextPath;
+    PropertyPathBuffer groupPath;
+    PropertyPathBuffer slotPath;
+    // 기록부는 Registry·객체 root보다 먼저 부서진다(선언 순서 — 상자·고정이 Registry를 쥔다).
+    RegistryEditing editing;
+};
+
+Result<void> FakeStep::Apply(bool toRedoSide) noexcept {
+    if (log_.count < MaxCalls) {
+        log_.calls[log_.count++] = {id_, toRedoSide, fixture_.Count()};
+    }
+
+    return fail == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(fail);
+}
+
+// 쓰기 콜백 안에서 구조 진입 검사를 본다(열린 편집 — Busy).
+struct EntryProbe {
+    Fixture& fixture;
+    ErrorCode seen = ErrorCode::None;
+};
+
+EditWrite ProbeEntry(void* user, ObjectHandle, uint32) noexcept {
+    auto& probe = *static_cast<EntryProbe*>(user);
+    probe.seen = ErrorOf(probe.fixture.History().CheckStructuralEntry());
+    return EditWrite{EditWriteState::NotWritten, false, ErrorCode::None};
+}
+
+// group에 target을 붙이는 쓰기 콜백이다(owner Borrow를 쥐고 Registry 컨테이너 API로).
+struct GroupAdd {
+    Fixture& fixture;
+    ObjectHandle target{};
+};
+
+EditWrite AddToGroup(void* user, ObjectHandle object, uint32) noexcept {
+    auto& add = *static_cast<GroupAdd*>(user);
+    const ErrorCode added = add.fixture.With([&](AssignHolder& holder) noexcept {
+        return add.fixture.registry.AddReference(add.fixture.access, object, holder.group,
+                                                 add.target);
+    });
+    return added == ErrorCode::None ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                                    : EditWrite{EditWriteState::NotWritten, false, added};
+}
+
+// group을 비우는 쓰기 콜백이다.
+EditWrite ClearGroup(void* user, ObjectHandle object, uint32) noexcept {
+    auto& fixture = *static_cast<Fixture*>(user);
+    const ErrorCode cleared = fixture.With([&](AssignHolder& holder) noexcept {
+        return fixture.registry.ClearReferences(fixture.access, object, holder.group);
+    });
+    return cleared == ErrorCode::None ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                                      : EditWrite{EditWriteState::NotWritten, false, cleared};
+}
+
+} // namespace
+
+// 봉인과 순서: count 1 → 구조 A → count 2 → 구조 B는 단계 넷이다(봉인 뒤 같은 필드의 새 기록).
+// undo는 B(count 2를 본다) → count 2→1 → A(count 1) → count 1→0, redo는 거꾸로다. 구조 단계만 있는
+// Transaction도 End가 버리지 않는다.
+TEST(TransactionStep_SealingAndOrder) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    {
+        TransactionScope scope(history, "Mixed");
+        REQUIRE(fixture.SetCount(1));
+        REQUIRE(fixture.AddStep(log, 1));
+        REQUIRE(fixture.SetCount(2));
+        REQUIRE(fixture.AddStep(log, 2));
+    }
+
+    REQUIRE(history.UndoCount() == 1);
+    CHECK(history.BoxCount() == 4);
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 2 && undone.Value().objects.written == 2);
+    CHECK(fixture.Count() == 0);
+    REQUIRE(log.count == 2);
+    CHECK(log.calls[0].id == 2 && log.calls[0].toRedoSide && log.calls[0].countSeen == 2);
+    CHECK(log.calls[1].id == 1 && log.calls[1].toRedoSide && log.calls[1].countSeen == 1);
+
+    REQUIRE(history.Redo());
+    CHECK(fixture.Count() == 2);
+    REQUIRE(log.count == 4);
+    CHECK(log.calls[2].id == 1 && !log.calls[2].toRedoSide && log.calls[2].countSeen == 1);
+    CHECK(log.calls[3].id == 2 && !log.calls[3].toRedoSide && log.calls[3].countSeen == 2);
+
+    {
+        TransactionScope scope(history, "Structural Only");
+        REQUIRE(fixture.AddStep(log, 3));
+    }
+
+    CHECK(history.UndoCount() == 2 && history.NextUndoTitle() == StringView("Structural Only"));
+}
+
+// 구조 진입 검사: 열린 Transaction 없음 NotFound, 편집 쓰기 안(열린 편집)·진행 중 Interactive Busy,
+// 편집이 끝나면(일반·Interactive Cancel) 다시 된다. 빈 단계는 InvalidArgument이고 실패한 단계는
+// 호출자에게 남는다.
+TEST(TransactionStep_StructuralEntryChecks) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    CHECK(ErrorOf(history.CheckStructuralEntry()) == ErrorCode::NotFound);
+    TransactionScope scope(history, "Entry");
+    REQUIRE(history.CheckStructuralEntry());
+
+    const ObjectHandle objects[] = {fixture.holder};
+    const EditItem items[] = {{fixture.countPath.View(), EditChangeKind::Committed}};
+    EntryProbe probe{fixture};
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                        &ProbeEntry, &probe));
+    CHECK(probe.seen == ErrorCode::Busy);
+    REQUIRE(history.CheckStructuralEntry());
+
+    {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {objects, items, EditOrigin::User});
+        REQUIRE(begun);
+        CHECK(ErrorOf(history.CheckStructuralEntry()) == ErrorCode::Busy);
+        REQUIRE(begun.Value().Cancel());
+    }
+
+    REQUIRE(history.CheckStructuralEntry());
+    UniquePtr<StructuralStep> empty;
+    CHECK(ErrorOf(history.RecordStructural(empty)) == ErrorCode::InvalidArgument);
+}
+
+// 실패 계약: 첫 단계(마지막 구조 단계)의 실패는 Failure이고 아무것도 쓰지 않는다. 값 단계를 쓴 뒤
+// 구조 단계가 실패하면 Success와 단계별 실패이고, 남은 값 단계도 적용된다. 실패한 구조 단계는
+// redo에서 건너뛴다.
+TEST(TransactionStep_FailureContract) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    FakeStep* first = nullptr;
+    FakeStep* last = nullptr;
+    {
+        TransactionScope scope(history, "Steps");
+        REQUIRE(fixture.SetCount(1));
+        first = fixture.AddStep(log, 1);
+        REQUIRE(first);
+        REQUIRE(fixture.SetCount(2));
+        last = fixture.AddStep(log, 2);
+        REQUIRE(last);
+    }
+
+    last->fail = ErrorCode::Busy;
+    CHECK(ErrorOf(history.Undo()) == ErrorCode::Busy);
+    CHECK(fixture.Count() == 2 && history.UndoCount() == 1);
+
+    last->fail = ErrorCode::None;
+    first->fail = ErrorCode::StaleHandle;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 1 && undone.Value().structuralFailed == 1);
+    CHECK(undone.Value().structuralError == ErrorCode::StaleHandle);
+    CHECK(fixture.Count() == 0);
+
+    first->fail = ErrorCode::None;
+    const usize before = log.count;
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().skipped == 1 && redone.Value().structuralApplied == 1);
+    CHECK(fixture.Count() == 2);
+    REQUIRE(log.count == before + 1);
+    CHECK(log.calls[before].id == 2);
+}
+
+// Cancel: 구조 단계를 지금 적용할 수 없으면 Busy로 거부하고 Transaction을 연 채 둔다. 값 단계를
+// 되쓴 뒤 구조 단계가 실패하면 버리지 않고 닫힌 Transaction으로 남긴다.
+TEST(TransactionStep_CancelRules) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    auto begun = history.Begin("Cancel");
+    REQUIRE(begun);
+    FakeStep* step = fixture.AddStep(log, 1);
+    REQUIRE(step);
+    REQUIRE(fixture.SetCount(5));
+    step->ready = ErrorCode::Busy;
+    CHECK(ErrorOf(history.Cancel(begun.Value())) == ErrorCode::Busy);
+    CHECK(history.IsOpen() && fixture.Count() == 5 && log.count == 0);
+
+    step->ready = ErrorCode::None;
+    step->fail = ErrorCode::InvalidArgument;
+    auto canceled = history.Cancel(begun.Value());
+    REQUIRE(canceled);
+    CHECK(canceled.Value().structuralFailed == 1 && canceled.Value().objects.written == 1);
+    CHECK(fixture.Count() == 0);
+    CHECK(!history.IsOpen() && history.UndoCount() == 1);
+    // 바깥 범위의 늦은 End는 받아 준다.
+    REQUIRE(history.End(begun.Value()));
+}
+
+// 참조 기록: next(ObjectRef)와 group(ObjectRefArray) 편집이 되돌려지고, 끊긴 대상은 고정되어 GC를
+// 넘긴다. 구조 단계가 덮는 handle은 고정이 풀려 회수된다. 참조 기록은 handle 수만큼 예산에 센다.
+// 받지 않는 모양(정적 배열 안 참조)은 기록 불완전이고 그것만 있으면 End가 버린다.
+TEST(TransactionStep_ReferenceRecordsAndPins) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    {
+        TransactionScope scope(history, "Setup");
+        REQUIRE(fixture.SetNext(targets[0]));
+        const ObjectHandle objects[] = {fixture.holder};
+        const EditItem items[] = {{fixture.groupPath.View(), EditChangeKind::Committed}};
+        for (usize index = 0; index < TargetCount; ++index) {
+            GroupAdd add{fixture, targets[index]};
+            REQUIRE(EditObjects(fixture.registry, fixture.access,
+                                {objects, items, EditOrigin::User}, &AddToGroup, &add));
+        }
+    }
+
+    // 기록은 편집 전 내용(next null, group 빈 배열)이라 handle이 없다 — 각 1로 센다.
+    CHECK(history.BoxCount() == 2);
+    for (RootRef<AssignTarget>& root : fixture.targetRoots) {
+        root = RootRef<AssignTarget>();
+    }
+
+    StepLog log;
+    {
+        TransactionScope scope(history, "Clear");
+        REQUIRE(fixture.SetNext(ObjectHandle{}));
+        const ObjectHandle objects[] = {fixture.holder};
+        const EditItem items[] = {{fixture.groupPath.View(), EditChangeKind::Committed}};
+        REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                            &ClearGroup, &fixture));
+        // 구조 단계가 t2를 덮는다 — group 기록이 쥔 t2의 고정을 놓는다.
+        REQUIRE(fixture.AddStep(log, 1, targets[2]));
+    }
+
+    // Clear의 group 기록은 3 handle(t0, t1, t2)이다: Setup 2 + next 1 + group 3 + 구조 1.
+    CHECK(history.BoxCount() == 7);
+    CHECK(fixture.GroupSize() == 0 && fixture.Next().IsNull());
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    // t0(next·group 기록)·t1(group 기록)은 고정으로 살고, 구조 단계가 덮은 t2는 회수된다.
+    CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[0]));
+    CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[1]));
+    CHECK(!fixture.registry.Resolve<AssignTarget>(fixture.access, targets[2]));
+}
+
+// 받지 않는 모양(정적 배열 안 참조 slots)은 기록 불완전이다: 그것만 바꾼 Transaction은 End가
+// 버리고, 값 필드와 함께면 값 필드만 되돌린다.
+TEST(TransactionStep_UnsupportedShapeIsIncomplete) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    FieldValue slot(allocator);
+    slot.kind = ValueKind::ObjectReference;
+    slot.reference = fixture.targets[0];
+    const ObjectHandle objects[] = {fixture.holder};
+    {
+        TransactionScope scope(history, "Slot Only");
+        REQUIRE(EditField(fixture.registry, fixture.access, objects, fixture.slotPath.View(), slot,
+                          EditChangeKind::Committed, EditOrigin::User));
+    }
+
+    CHECK(history.UndoCount() == 0);
+    {
+        TransactionScope scope(history, "Count And Slot");
+        REQUIRE(fixture.SetCount(3));
+        slot.reference = fixture.targets[1];
+        REQUIRE(EditField(fixture.registry, fixture.access, objects, fixture.slotPath.View(), slot,
+                          EditChangeKind::Committed, EditOrigin::User));
+    }
+
+    REQUIRE(history.UndoCount() == 1);
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().incomplete);
+    CHECK(fixture.Count() == 0);
+}
+
+} // namespace transaction_step_tests_file
