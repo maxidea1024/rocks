@@ -65,7 +65,15 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 - 저장 값은 늘 `Units` 기준이고, 입력 `"0.5km"`은 저장 단위로 바꿔 쓴다(UE `NumericUnitTypeInterface.inl:58-97`). 강제·끌기 범위 값도 저장 단위다.
 - 붙일 수 있는 필드: 숫자 스칼라와 그 컨테이너, 숫자 struct(모든 리플렉션 멤버가 재귀로 정수·실수인 struct — `Vec3d`·`Rotator` 등). UE UHT도 숫자·struct 필드만 받는다(`Specifiers/UhtDefaultSpecifiers.cs:229-245`). UE는 `ForceUnits`를 검사하지 않는다 — Rocks는 같은 규칙으로 본다.
 - 공간 단위는 UE와 같은 cm·kg·초다(`Core/Math/UnitConversion.h` 머리 주석). 위치·거리 필드는 `Units = "Centimeters"`가 기본 표기다.
-- 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnit.h`에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
+- 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnitConversion.h`(`DisplayUnit.h`는 리플렉션 스키마가 include하므로 enum만)에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e2). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
+
+CU1e2 구현 결정(UE `Core/Private/Math/UnitConversion.cpp`·`Public/Math/UnitConversion.inl`·`Slate/Public/Widgets/Input/NumericUnitTypeInterface.inl` 그대로, 다음만 다르다):
+
+- **종류·계수:** UE `EUnitType` 24종과 종류별 통일 계수(길이는 m, 각도는 도, 속도는 km/h …)를 쓴다. 온도는 켈빈을 거치는 아핀 변환이다. 계수 없는 종류(밝기·dB·EV·임펄스 N·s·픽셀 밀도)는 같은 단위끼리만 의미가 있다. UE `cm/s² → m/s²` 계수는 float 리터럴 `0.01f`라 오차가 있지만 Rocks는 정확한 0.01이다(`UnitConversion.h` 정확도 정책).
+- **호환 안 되는 환산은 오류다.** UE `Convert`는 종류가 다르면 값을 그대로 돌려준다(조용한 대체) — Rocks `ConvertDisplayUnit`은 TypeMismatch다. `None`(UE `Unspecified`)은 어느 단위와도 호환이고 값을 그대로 둔다.
+- **표시 단위:** `FixedUnits`면 저장 단위, 아니면 설정(`DisplayUnitSettings` — UE `FUnitSettings` 기본 표시 단위표)의 종류별 표시 단위 목록으로 고른다(UE `CalculateDisplayUnit` — 목록이 비면 `QuantizeUnitsToBestFit` 최적 단위). 설정은 전역 상태가 아니라 인자다(편집기 설정이 가진다).
+- **입력 식:** UE `FUnitExpressionParser`와 같은 문법이다 — 숫자(소수점 `.`, 지수 없음 — `1EV`·`1e`가 단위와 겹치지 않게), 숫자 뒤 공백 허용 단위 약어(가장 긴 대소문자 무시 일치, UE 후보표 + `Fahrenheit` 철자), `+ - * /`, 괄호, 단항 `+ -`, 맨 앞 `+= -= *= /=`(지금 값과 연산). 단위 없는 항은 입력 단위로 보고, 호환 안 되는 단위 더하기·빼기, 단위끼리 곱하기, 단위로 나누기, 0으로 나누기는 오류다. UE는 `+=`의 지금 값을 단위 없는 값(= 입력 단위)으로 다뤄 저장 단위와 입력 단위가 다르면 틀린 값이 된다 — Rocks는 지금 값을 저장 단위 값으로 넘긴다. 맨 앞 연산은 나머지 식 전체에 건다(`*= 1 + 2`는 지금 값 × 3 — UE는 토큰을 끼워 지금 값 × 1 + 2가 된다).
+- **UE와 다른 그 밖의 것(CU1e2 리뷰):** 숫자는 공용 `TryParseDouble`로 읽는다(가장 가까운 값). 단위 후보는 길이가 같으면 대소문자까지 맞는 것(`1ns`는 나노초 — UE는 표 순서라 뉴턴초), 표시 약어 `hr`도 받는다(UE 후보는 `hrs`뿐). 중첩은 64단계까지(UE는 재귀하지 않는다). 밀도 크기 맞춤은 크기 순 사슬이다(UE 표는 값이 틀린 단위로 간다). rpm은 주파수 크기 맞춤 계열에서 뺀다(UE는 0 Hz가 된다). 라디안 계수는 정확한 double π다(UE `UE_PI`는 float). 결과가 유한하지 않으면 Overflow(UE는 Clamp한다). 설정의 다른 종류 표시 단위는 `ValidateDisplayUnitSettings`가 거르고 선택은 건너뛴다.
 
 ### 2.5 문자열·후보
 
