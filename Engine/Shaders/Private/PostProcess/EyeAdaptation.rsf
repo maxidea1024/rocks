@@ -1,0 +1,99 @@
+// 자동·수동 노출이다(엔진 셰이더 타입 EyeAdaptationCompute — Docs/Design/Renderer 29.3절 RS6a, UE
+// PostProcessHistogramReduce.usf·PostProcessHistogramCommon.ush ComputeAverageLuminanceWithoutOutlier·
+// ComputeEyeAdaptation, PostProcessEyeAdaptation.usf EyeAdaptationCommon). 64 thread group 하나: thread i가 bucket
+// i를 histogram 모든 행에서 순서대로 더하고(결정적), thread 0이 외곽값을 뺀 평균 → 적응 한 걸음 → (노출 배율, 목표
+// 배율, 평균, 보정)을 ExposureTarget(RGBA32Float 1×1)에 쓴다. 수동이면 histogram을 읽지 않고 평균 = 최소 평균
+// 휘도다. 이력이 없으면 PreviousExposure를 읽지 않는다(이전 배율 0 — 1로 본다). CPU 참조는 Renderer/PostExposure.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/EyeAdaptationConstants.rsh"
+
+#define EYE_ADAPTATION_BUCKETS 64
+
+// UE kMiddleGrey와 하한(max(0.0001, ·)), 백분율 같음 판정이다.
+static const float EyeAdaptationMiddleGrey = 0.18;
+static const float EyeAdaptationMinValue = 0.0001;
+static const float EyeAdaptationPercentEpsilon = 0.0001;
+
+Texture2D<float> Histogram;
+Texture2D<float4> PreviousExposure;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2D<float4> ExposureTarget;
+
+groupshared float EyeAdaptationBuckets[EYE_ADAPTATION_BUCKETS];
+
+float EyeAdaptationAverageLuminance() {
+    const float scale = EyeAdaptation.histogram.x;
+    const float bias = EyeAdaptation.histogram.y;
+    const float low = EyeAdaptation.histogram.z;
+    const float high = EyeAdaptation.histogram.w;
+    if (abs(low - high) < EyeAdaptationPercentEpsilon) {
+        return 1.0;
+    }
+
+    float sum = 0.0;
+    for (uint bucket = 0; bucket < EYE_ADAPTATION_BUCKETS; ++bucket) {
+        sum += EyeAdaptationBuckets[bucket];
+    }
+
+    float minFraction = sum * low;
+    float maxFraction = sum * high;
+    float weightedLog = 0.0;
+    float weight = 0.0;
+    for (uint index = 0; index < EYE_ADAPTATION_BUCKETS; ++index) {
+        float value = EyeAdaptationBuckets[index];
+        const float sub = min(value, minFraction);
+        value -= sub;
+        minFraction -= sub;
+        maxFraction -= sub;
+        value = min(value, maxFraction);
+        maxFraction -= value;
+        const float logLuminance = (float(index) / float(EYE_ADAPTATION_BUCKETS - 1) - bias) / scale;
+        weightedLog += logLuminance * value;
+        weight += value;
+    }
+
+    if (weight == 0.0) {
+        return EyeAdaptation.luminance.x / EyeAdaptationMiddleGrey;
+    }
+
+    return exp2(weightedLog / weight);
+}
+
+[numthreads(EYE_ADAPTATION_BUCKETS, 1, 1)]
+void EyeAdaptationCompute(uint groupIndex : SV_GroupIndex) {
+    const bool manual = EyeAdaptation.control.z != 0.0;
+    float bucketSum = 0.0;
+    if (!manual) {
+        for (uint row = 0; row < EyeAdaptation.rows.x; ++row) {
+            bucketSum += Histogram.Load(int3(groupIndex, row, 0));
+        }
+    }
+
+    EyeAdaptationBuckets[groupIndex] = bucketSum;
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex != 0) {
+        return;
+    }
+
+    const float minAverage = EyeAdaptation.luminance.x;
+    const float maxAverage = EyeAdaptation.luminance.y;
+    const float compensation = EyeAdaptation.luminance.z;
+    const float average = manual ? minAverage : EyeAdaptationAverageLuminance();
+    const float target = clamp(average, minAverage, maxAverage) / EyeAdaptationMiddleGrey;
+    const float previousScale = EyeAdaptation.control.w != 0.0 ? PreviousExposure.Load(int3(0, 0, 0)).x : 0.0;
+    const float old = compensation / (previousScale != 0.0 ? previousScale : 1.0);
+    const float logTarget = log2(target);
+    const float logOld = log2(old);
+    const float logDiff = logTarget - logOld;
+    const float speed = logDiff > 0.0 ? EyeAdaptation.speed.x : EyeAdaptation.speed.y;
+    const float m = logDiff > 0.0 ? EyeAdaptation.speed.z : EyeAdaptation.speed.w;
+    const float frameTime = EyeAdaptation.luminance.w;
+    const float exponential = logOld + (logTarget - logOld) * (1.0 - exp2(-frameTime * speed)) * m;
+    const float offset = frameTime * speed;
+    const float linearStep = logOld < logTarget ? min(logTarget, logOld + offset) : max(logTarget, logOld - offset);
+    const float adapted = abs(logDiff) > EyeAdaptation.control.x ? linearStep : exponential;
+    const float estimated = EyeAdaptation.control.y != 0.0 ? target : exp2(adapted);
+    const float smoothed =
+        clamp(estimated, minAverage / EyeAdaptationMiddleGrey, maxAverage / EyeAdaptationMiddleGrey);
+    ExposureTarget[uint2(0, 0)] = float4(compensation / max(EyeAdaptationMinValue, smoothed),
+                                         compensation / max(EyeAdaptationMinValue, target), average, compensation);
+}

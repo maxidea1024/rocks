@@ -12,8 +12,8 @@
 // 저장: 편집 World의 Level에서 Editor 본문을 인코딩하고 본문 Soft 쓰임을 의존 표로 나눠
 // (2.4절 — Hard·EditorOnly 대상은 패키지 집합에서 연 객체, Soft 대상은 값) 다른 Level을 가리키는
 // SoftEntityId의 대상 레벨 표(entityLevels — 4.4절)와 함께 LevelAsset에 쓴 뒤 패키지를 저장한다.
-// 인코딩 전에 안전 지점(06-World 6.3절 — World::IsSaveSettled가 거짓이면 Busy, 편집기가
-// SettleForSave 뒤 다시 부른다)과 레벨 저장 검증(6.4절 — ValidateLevelForSave(EditorSave), 위반이면
+// 인코딩 전에 안전 지점(06-World 6.3절 — World::IsSettled가 거짓이면 Busy, 편집기가
+// Settle 뒤 다시 부른다)과 레벨 저장 검증(6.4절 — ValidateLevelForSave(EditorSave), 위반이면
 // 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 저장은 World를 바꾸지 않는다.
 //
 // 열기: 패키지를 열어 본문을 Editor 구성으로 해석하고 모르는 타입은 건너뛰어(2.5절 LP9) 편집

@@ -27,6 +27,7 @@ class ConfigContext;
 namespace rocks {
 
 class ConstructionContext;
+class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
 class BodyMaterialResolver;
@@ -512,6 +513,29 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 되살릴 수 있게 파괴를 요청한다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 —
+    // 에디터 삭제의 undo). 요청 때 CollectSubtree(actor) 목록을 빈 hold에 등록하고, 정리 단계의
+    // 회수 요청 뒤 부분 트리의 이름을 Discard로 놓는다(새 객체가 그 이름을 쓸 수 있고 되살리기가 옛
+    // 이름과 부딪히지 않는다). 회수가 끝나면 슬롯이 붙잡혀 같은 handle로 되살릴 수 있다
+    // (RestoreActor). hold는 Registry보다 먼저 놓아야 한다.
+    //
+    // 오류: hold가 비어 있지 않거나 Actor가 이미 파괴 대기면 InvalidArgument, 이 World의 Actor가
+    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots)는 그 오류. 실패하면 아무것도 바꾸지
+    // 않는다.
+    //
+    // 사용 예(삭제 기록):
+    //   ObjectSlotHold hold;
+    //   if (auto destroyed = world.DestroyActor(actor, hold); !destroyed) {
+    //       return destroyed;
+    //   }
+    //   world.Settle(); // 정리·이름 놓기, 이어서 Collect하면 슬롯이 붙잡힌다
+    Result<void> DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+
+    // root 뒤에 그 Inner를 깊이 우선(같은 Outer 안 이름 순 — ObjectRegistry::CollectInners)으로
+    // out 끝에 붙인다. 구조 기록의 스냅샷 노드 목록과 hold 목록이 이 하나를 쓴다(17.4절 열쇠 없는
+    // 되살리기 순서). root는 살아 있어야 한다(아니면 그 오류). 실패하면 out은 호출 전 길이다.
+    Result<void> CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept;
+
     // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
     // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
     // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
@@ -531,14 +555,14 @@ public:
     // 비지 않으면 Error 로그 뒤 Busy(hook이 끝없이 다시 쌓는다).
     //
     // 사용 예(편집기 저장):
-    //   if (!world.IsSaveSettled()) { auto settled = world.SettleForSave(); ... }
-    Result<void> SettleForSave() noexcept;
+    //   if (!world.IsSettled()) { auto settled = world.Settle(); ... }
+    Result<void> Settle() noexcept;
 
     // Tick·hook 밖이고 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
     // 레벨 저장은 이것이 거짓이면 Busy다(저장은 World를 바꾸지 않는다 — 6.3절).
-    bool IsSaveSettled() const noexcept;
+    bool IsSettled() const noexcept;
 
-    // SettleForSave가 되풀이하는 최대 횟수다.
+    // Settle가 되풀이하는 최대 횟수다.
     static constexpr uint32 MaxSettlePasses = 8;
 
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
@@ -802,6 +826,12 @@ public:
     // InvalidArgument다.
     Result<void> DestroyComponent(ObjectHandle component) noexcept;
 
+    // 되살릴 수 있게 Component 파괴를 요청한다(DestroyActor(actor, hold)와 같은 규칙 —
+    // CollectSubtree(component) 등록, 정리 뒤 이름 놓기). 오류: hold가 비어 있지 않거나 이미 파괴
+    // 대기(소유 Actor의 파괴 포함)면 InvalidArgument, 이 World의 Component가 아니면 StaleHandle,
+    // 장부 밖 객체면 InvalidArgument, 등록 오류는 그 오류.
+    Result<void> DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept;
+
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
     // actor가 가진 Component 중 T(또는 파생)인 첫 번째다. 없으면 null handle이다. null 원소는
@@ -1020,6 +1050,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
+        bool discardOnDestroy = false;
         // Level의 actors_ 배열에서의 위치다(파괴가 끝 원소와 바꿔 O(1)로 뗀다 — Level 배열 순서는
         // 정하지 않는다).
         uint32 levelPosition = 0;
@@ -1036,6 +1068,8 @@ private:
         TickHandle ticks[detail::TickHookCount];
         // 우회 파괴 정리가 파괴 큐에 넣었다(Tick 실행과 복구가 같은 Component를 두 번 넣지 않게).
         bool bypassQueued = false;
+        // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyComponent(component, hold)).
+        bool discardOnDestroy = false;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -1162,6 +1196,8 @@ private:
     // 남는다 — 13.3절). 이미 파괴됐거나 종료 중이면 무시하고, 그 밖의 실패는 불변식 위반으로
     // Fatal이다.
     void RequestDestroyOwned(ObjectHandle object) noexcept;
+    // 회수 요청한 부분 트리의 이름을 놓는다(실패는 Warning — 이름은 회수 때 풀린다).
+    void DiscardOwnedNames(ObjectHandle object) noexcept;
     // 우회 파괴된 Component를 파괴 큐에 한 번만 넣는다(Component 색인에 없거나 이미 넣었으면
     // 거짓).
     bool QueueBypassedComponent(ObjectHandle component) noexcept;

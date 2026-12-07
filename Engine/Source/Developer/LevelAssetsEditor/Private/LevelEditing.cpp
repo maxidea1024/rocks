@@ -200,8 +200,8 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     }
 
     // 1. 안전 지점(06-World 6.3절): 미룬 일이 남았으면 저장하지 않는다(정리 전이면 파괴 대기
-    // Actor가 함께 저장된다). 저장은 World를 바꾸지 않으므로 편집기가 SettleForSave 뒤 다시 부른다.
-    if (!world.IsSaveSettled()) {
+    // Actor가 함께 저장된다). 저장은 World를 바꾸지 않으므로 편집기가 Settle 뒤 다시 부른다.
+    if (!world.IsSettled()) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} cannot be saved while the world has pending edits or "
                      "destroys; settle the world and save again",

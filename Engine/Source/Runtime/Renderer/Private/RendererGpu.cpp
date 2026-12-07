@@ -632,6 +632,16 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestHzb.Clear();
     scene.previousHzb.Clear();
+    for (const ExposureEntry& entry : scene.latestExposure) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Exposure handle {Index} could not be handed back for retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestExposure.Clear();
+    scene.previousExposure.Clear();
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -671,6 +681,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
+    post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
@@ -707,6 +718,18 @@ RendererHzbHandles RendererGpu::PreviousHzb(RenderSceneId scene, ViewId view) co
     }
 
     return RendererHzbHandles{};
+}
+
+RenderHandle RendererGpu::LatestExposure(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const ExposureEntry& entry : buffers->latestExposure) {
+            if (entry.view == view) {
+                return entry.handle;
+            }
+        }
+    }
+
+    return RenderHandle{};
 }
 
 RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) const noexcept {
@@ -1442,7 +1465,8 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                          RenderGraph& graph, PipelineCache& cache,
                                          RenderSceneId scene, Array<RendererSceneOutput>& outputs,
-                                         Array<RenderHandle>& retired) noexcept {
+                                         Array<RenderHandle>& retired,
+                                         RendererDisplayTarget* display) noexcept {
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -1495,6 +1519,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestHzb.Clear();
+    // 직전 노출(29.3절): 이번 프레임에도 있고 이어지며 handle이 Ready인 view만. 담겨 있던 handle은
+    // 모두 retired로 넘긴다(HZB와 같다).
+    buffers.previousExposure.Clear();
+    for (const ExposureEntry& entry : buffers.latestExposure) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                (void)buffers.previousExposure.TryPushBack(entry);
+            }
+        }
+
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            return pushed;
+        }
+    }
+
+    buffers.latestExposure.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -3141,6 +3183,86 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return added;
             }
+        }
+
+        // 후처리 사슬(29장 RS6a): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인에, 없으면 view
+        // 버퍼 크기의 표시 색 텍스처에 쓴다. 노출 텍스처는 다음 프레임 이력으로 export한다.
+        if (!output.sceneColor.IsNull()) {
+            if (!post_.ready) {
+                if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
+                    return opened;
+                }
+            }
+
+            PostChainInputs post;
+            post.sceneColor = output.sceneColor;
+            post.viewRectMin = view.view.viewRectMin;
+            post.renderSize = view.view.renderSize;
+            post.settings = &view.view.post;
+            post.preExposure = view.view.preExposure;
+            post.deltaTime = view.view.deltaTime;
+            post.forceTarget = view.historyReset;
+            post.outputRectMin = view.view.viewRectMin;
+            for (const ExposureEntry& entry : buffers.previousExposure) {
+                if (entry.view == view.view.id) {
+                    auto previous = graph.ImportTexture(entry.handle, "PostExposurePrevious");
+                    if (!previous) {
+                        return Result<void>::Failure(previous.Error());
+                    }
+
+                    post.previousExposure = previous.Value();
+                }
+            }
+
+            if (display != nullptr && !display->swapChain.IsNull()) {
+                if (display->format != RendererDisplayFormat) {
+                    Log::Error(LogRenderer, "Renderer display target format {Format} is not the "
+                                            "post chain output format; the view is not displayed",
+                               graphics::PixelFormatName(display->format));
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                post.swapChain = display->swapChain;
+                post.clearOutput = !display->written;
+                post.clear = display->clear;
+                display->written = true;
+                output.displayed = true;
+            } else {
+                graphics::TextureDesc displayDesc;
+                displayDesc.width = depthDesc.width;
+                displayDesc.height = depthDesc.height;
+                displayDesc.format = RendererDisplayFormat;
+                displayDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto displayColor = graph.CreateTexture(displayDesc, "DisplayColor");
+                if (!displayColor) {
+                    return Result<void>::Failure(displayColor.Error());
+                }
+
+                post.outputTexture = displayColor.Value();
+                output.displayColor = displayColor.Value();
+            }
+
+            auto chain = AddPostChainPasses(graph, cache, post_, post);
+            if (!chain) {
+                return Result<void>::Failure(chain.Error());
+            }
+
+            auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
+            if (!exposureHandle) {
+                return Result<void>::Failure(exposureHandle.Error());
+            }
+
+            if (auto pushed = buffers.latestExposure.TryPushBack(
+                    ExposureEntry{view.view.id, exposureHandle.Value()});
+                !pushed) {
+                (void)retired.TryPushBack(exposureHandle.Value());
+                return pushed;
+            }
+
+            output.postHistogram = chain.Value().histogram;
+            output.postHistogramRows = chain.Value().histogramRows;
+            output.postExposure = chain.Value().exposure;
+            output.postLut = chain.Value().lut;
         }
 
         auto finalHzb = buildHzb("HzbFurthest", "HzbClosest");

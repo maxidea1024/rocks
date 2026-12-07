@@ -78,7 +78,7 @@
 ### 2.4 Component와 그 밖의 객체
 
 - Component는 따로 Guid를 두지 않는다(WE-D6 — UE와 같다). World 안의 식별은 **(Actor Entity ID, Actor 아래 객체 경로)**다. 이름은 생성 뒤 바뀌지 않으므로 경로가 안정하다. 프리팹 3.4절이 Component 노드에도 주는 파생 Entity ID는 프리팹·세이브게임·네트워크가 계산해 쓰는 값이고, World 색인은 Actor만 넣는다(두 문서가 같은 말을 하도록 프리팹 쪽에 이 관계를 적는다).
-- **이름 지정 생성(복원용):** 삭제한 Component를 undo로 다시 만들면 지금 `AddComponent`는 `_1` 같은 다른 이름을 줘서 경로가 깨진다. 구조 기록 복원용으로 이름을 지정해 만드는 API를 둔다 — `World::RestoreComponent(actor, type, name, ...)`(이름이 점유돼 있으면 `AlreadyExists` — 파괴 요청된 Component의 이름은 파괴 요청 때 놓는다). 일반 편집의 Component 추가는 지금처럼 `<타입>_<n>`이다.
+- **이름 지정 생성(복원용):** 삭제한 Component를 undo로 다시 만들면 지금 `AddComponent`는 `_1` 같은 다른 이름을 줘서 경로가 깨진다. 구조 기록 복원용 API를 둔다 — `World::RestoreComponent(actor, snapshot, imports, hold, position)`([Strata 17.7절](RocksStrata/17-StructuralChanges.ko.md)): 스냅샷을 붙잡은 슬롯에 같은 이름·handle로 되살려 기록 위치에 넣는다. 이름이 점유돼 있으면 `AlreadyExists`다. hold 오버로드로 파괴한 Component의 이름은 정리 끝에 놓는다(`DestroyComponent(component, hold)`). 일반 편집의 Component 추가는 지금처럼 `<타입>_<n>`이다.
 - 한계: 삭제한 Component 자리에 사용자가 같은 타입을 새로 더하면 같은 이름을 받을 수 있어 옛 영속 참조가 새 Component로 풀린다(UE도 같다).
 - Level은 Entity가 아니다. Level의 영속 식별은 레벨 패키지의 AssetId다(4장, WE-D12).
 
@@ -176,7 +176,7 @@
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | WE1a | Core `DeriveGuid`(ContentHashing). `entityGuid` 필드·안정 ID 등록, Spawn 발급·`SpawnParams::entityGuid`·발급 실패, World 색인(Entity ID — 레벨 인스턴스 결합 포함)·`FindActorByEntityId`·`GetEntityId`, 편입 유일성 검사·값 없음 거부·`AdoptLevel(levelInstanceGuid)`, 색인 제거(파괴 요청·편입 실패 되감기·World API 밖 정리) | `DeriveGuid` 기준값·경계 시험, World 시험: 발급·이어받기·중복 `AlreadyExists`·파괴 요청 직후 같은 값으로 다시 Spawn·옛 Actor 정리가 새 항목을 지우지 않음·인스턴스 없이 다시 편입하면 거부·인스턴스 둘로 같은 Level 편입·값 없음 `CorruptData`·Level 안 겹침 거부·graph 왕복 값 유지. 기존 편입 시험은 원본이 살아 있는 World에 다시 편입하므로 인스턴스 편입으로 바꿨다 |
-| WE1b | `ReissueEntityGuids`(메모리 그래프 — 복제 기능과 함께), `World::RestoreComponent`(이름 지정 복원 — Strata ST4c 구조 기록과 함께), Spawn 발급 비용 측정 | 쓰는 곳과 함께 시험 |
+| WE1b | `ReissueEntityGuids`(메모리 그래프 — 복제 기능과 함께), `World::RestoreComponent`는 Strata ST4c2c로 옮김(17.7절), Spawn 발급 비용 측정 | 쓰는 곳과 함께 시험 |
 | WE2 | `EntityRef`와 `Resolve`·`MakeEntityRef`(범위 규칙), Level 레코드의 인스턴스 Guid, `SoftEntityId` 리플렉션 값 형식(`ids add --type`, 직렬화·경로·값 같음) — `ReissueEntityGuids`의 참조 고치기는 WE1b와 함께 | 시험: Actor·Component·하위 객체 왕복, 상주하지 않으면 빈 handle, World 밖 객체 거부, 저장 왕복, 같은 레벨을 인스턴스 둘로 편입했을 때 패키지 안 참조가 각 인스턴스 안으로 풀림, 다른 Level에서 인스턴스 안 Actor 참조, 서로 가리키는 두 Actor를 복제한 뒤 새 쌍끼리 풀림 |
 | WE3a | `relativeTransform` setter(`AssignRelativeTransform` — ReadOnly 유지, Notify, `Apply = OnRelativeTransformAssigned`), 실행 중 `SetRelativeTransform`이 검사 뒤 setter를 부르고 전파를 바로 끝냄, `Apply`는 전파 대기만 표시하고 World 대기열에 넣음 → `World::FlushDeferredEditEffects`(편집 기반이 편집·undo 뒤 부르고 Tick 시작에서도 돈다), 무효 값은 `Apply`가 경고(편집 경로는 받는다 — WE-D8), `SceneComponent::BeforeEdit`(Tryout·게임 World에서 시작한 Static·Stationary의 변환 편집 거부) | 시험: 멤버 경로(`relativeTransform.translation.x`) `EditField`가 setter를 지나 전파가 미뤄졌다가 flush 뒤 월드 Transform 반영, 비유한 값은 실행 중 API가 거부·편집 경로는 받고 경고 1건, `ApplyUndo`가 되돌리고 전파를 미룸, 게임 World Static 편집 거부 |
 | WE3b | 3.2절 나머지 공통 필드(절대 플래그·가시성·`enabled`·`tags`·`tickSettings`·Level `name`)의 setter·`Apply`·통지, 실행 중 API가 setter를 부르게, 활성 전환·overlap 같은 사용자 콜백을 사후 대기열로, `tickSettings` 다시 등록 | 시험: 필드마다 편집·undo·실행 중 API가 같은 결과, 사용자 콜백이 묶음 밖에서 돈다, Registry 참조 필드 쓰기 거부 |
@@ -200,6 +200,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 7 | 2026-12-07 | Strata 17장(ST4c2)에 맞춤: `RestoreComponent` 서명을 스냅샷·hold·위치로, 이름 놓기는 hold 오버로드 파괴의 정리 끝(2.4절·WE1b) |
 | 6 | 2026-12-04 | 레벨 패키지 문서 확정에 맞춤(그 문서 5.4절 요청): 4장을 레벨 패키지 문서 요약으로, 레벨 에셋 복제는 복제 hook + `RemapEntities`(WE-D17), 대상 레벨 힌트는 `entityLevels`(LP-D9), `SoftObjectRef` 거부 자리는 MetaCompiler·저장·쿠커(LP-D8), Actor Outer·이름 없음(LP-W1)·`label` EditorOnly(LP-W2) |
 | 5 | 2026-12-02 | WE3b 구현과 리뷰(필수 2·권장 4·참고 4) 반영: 미룬 편집 효과를 객체별 비트(`EditEffect`)로 일반화, 실행 중 API는 비트를 먼저 켜고(대기열 안 씀) 쓰였을 때만 끈다, Tick은 제자리 갱신(`TickScheduler::RegistrationOf`), 파괴 요청 객체 편집 거부, 태그 편집 경로 한계 |
 | 4 | 2026-12-02 | WE3a 구현 중 정정: WE-D8의 Transform `Validate`를 철회(형식 hook은 decode에서도 돌아 무효 convex transform을 경고로 받는 쿠킹 데이터가 로드되지 않았다). `relativeTransform` 편집 경로는 무효 값을 받고 경고(UE 5.8 `SetRelativeLocationAndRotation`과 같다), 실행 중 API는 거부 |

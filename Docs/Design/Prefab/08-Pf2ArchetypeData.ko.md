@@ -141,7 +141,7 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
                                     AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
 ```
 
-- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSaveSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies` → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
+- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies` → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
 - 실패 원자성: 칸 쓰기 전 실패는 패키지 객체를 바꾸지 않는다. 칸 쓰기 뒤 디스크 저장이 실패하면 메모리의 에셋 객체는 새 값이고 dirty로 남는다(레벨 저장과 같다).
 - 편집 World는 PF3 전에는 시험이 만든 World다(편집 열기는 PF3).
 

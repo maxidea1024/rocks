@@ -18,15 +18,17 @@ class SharedConstantSlotTable;
 
 // 렌더 lane 처리기가 장면 packet을 그리는 도우미다(Docs/Design/Renderer 23.7절 RS0b4c). Renderer와
 // RendererGpu를 갖고, 한 lane 프레임의 장면 packet들(게임 lane RenderSceneConnection이 만든 월드
-// 순 packet)을 적용·업로드한 뒤 처리기의 그래프에 장면 pass를 더한다. tone map·UI·present는
-// 처리기 몫이다(장면 색 — outputs).
+// 순 packet)을 적용·업로드한 뒤 처리기의 그래프에 장면 pass와 후처리 사슬을 더한다. 처리기가
+// 표시 대상(스왑체인)을 주면 사슬이 거기에 쓰고(29.2절 RS6a), UI·present는 처리기 몫이다.
 //
 // 사용 예(처리기 — 렌더 lane):
 //   OnLaneStart: scenes.Open(device, handles, *resources.Shaders(), resources.ProjectShaders(),
-//   slots); 프레임 함수: scenes.Record(device, handles, graph, cache, context.FrameNumber(),
-//   packet.scenes,
-//                              packet.removedScenes, outputs, retired);
-//                // outputs[0].sceneColor를 tone map → 그래프 실행 → retired를 lane Retire
+//                            slots);
+//   프레임 함수:
+//     render::RendererDisplayTarget display{swapChain};
+//     scenes.Record(device, handles, graph, cache, context.FrameNumber(), packet.scenes,
+//                   packet.removedScenes, outputs, retired, &display);
+//     // display.written이면 UI(Load) → 그래프 실행 → retired를 lane Retire
 //   OnLaneStop: scenes.Close(device, retired);
 //
 // 스레드: 렌더 lane(장치 소유 스레드) 전용이다.
@@ -48,13 +50,15 @@ public:
     // 사라진 장면을 놓고(Renderer·RendererGpu RemoveScene), packets를 순서대로 적용
     // (Renderer::ApplyFrame — frameNumber는 lane 프레임 번호) → 업로드 → 장면 pass(graph)한다.
     // outputs에 packet 순·view 순 결과를 붙이고, 그래프 실행 뒤 회수할 handle을 retired에 붙인다.
+    // display가 있으면 장면 색 view마다 후처리 사슬이 그 스왑체인에 쓴다(RendererGpu::AddScenePasses).
     // 한 packet이 실패해도 나머지는 계속하고 첫 오류를 돌려준다(그 장면은 Log Error). 오류: Open 전
     // NotReady, 적용·업로드·pass 오류.
     Result<void> Record(graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
                         PipelineCache& cache, uint64 frameNumber,
                         Span<const RendererFramePacket> packets,
                         Span<const RenderSceneId> removedScenes,
-                        Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired) noexcept;
+                        Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
+                        RendererDisplayTarget* display = nullptr) noexcept;
 
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;

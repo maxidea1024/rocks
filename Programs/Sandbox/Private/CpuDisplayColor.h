@@ -21,6 +21,10 @@ struct DisplayPixel {
 // 선형 → sRGB 8 bit(스왑체인·capture sRGB view의 부호화)다.
 int EncodeSrgb8(double linear) noexcept;
 
+// 선형 sRGB 색의 filmic 표시 색(선형, 노출 배율 없음 — 후처리 사슬 CombineLUT 표본의 CPU 기준)이다.
+void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
+                         double (&display)[3]) noexcept;
+
 // 장면 색(선형 HDR)의 tone map 결과다(노출 배율 포함, constants 기본값은 UE FPostProcessSettings).
 DisplayPixel ExpectedTonemapPixel(const float (&scene)[3],
                                   const render::TonemapConstants& constants = {}) noexcept;

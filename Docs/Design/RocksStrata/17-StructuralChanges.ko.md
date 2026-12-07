@@ -149,8 +149,9 @@ StructuralRecord {
 
 | 추가 | 내용 |
 |---|---|
-| 정리 | 새 함수 없이 `World::SettleForSave()`를 쓴다. 이름이 저장 전용처럼 읽히면 `Settle()`로 바꾸고 저장이 그것을 부른다(같은 동작) |
-| 파괴 hold·이름 놓기 | `DestroyActor`·`DestroyComponent`의 선택 인자 `ObjectSlotHold*`. 요청 시점에 부분 트리를 등록하고 `Discard`로 이름을 놓는다 |
+| 정리 | `World::SettleForSave()`·`IsSaveSettled()`를 `Settle()`·`IsSettled()`로 바꾼다(같은 동작 — 저장 전용이 아니다). 저장은 그것을 부른다 |
+| 부분 트리 | `World::CollectSubtree(root, out)`: 루트 뒤에 Inner를 깊이 우선(같은 Outer 안 이름 순 — `CollectInners`)으로 붙인다. 스냅샷 노드 목록과 hold 목록이 이것 하나를 쓴다(17.4절 열쇠 없는 되살리기 순서) |
+| 파괴 hold·이름 놓기 | `DestroyActor(actor, hold&)`·`DestroyComponent(component, hold&)` 오버로드. 요청 시점에 `CollectSubtree` 목록을 빈 hold에 등록하고(비어 있지 않으면 `InvalidArgument`, 이미 파괴 대기면 `InvalidArgument`), 레코드에 이름 놓기 표시를 둔다. 이름은 정리(`DestroyActorNow`·`DestroyComponentNow`)의 회수 요청 뒤 `Discard`로 놓는다 — 요청 때 Discard하면 정리의 등록 해제·시스템 상태 정리가 객체를 읽지 못한다. Discard 실패는 Warning(`DestroyNameReleaseFailed`)이고 이름은 회수 때 풀린다 |
 | `AdoptActors` 추출 | 레벨 패키지 [6.7절](../LevelPackage/06-World.ko.md)의 `AdoptActors`(LP-W12)는 아직 코드가 없다. `AdoptLevel` 내부에서 Actor 묶음 편입을 함수로 뺀다. 차이는 셋이다: 묶음 밖 부모를 foreign으로 끊지 않는다(복원 때는 바깥 부착이 이미 기록으로 떨어져 있다), 클러스터 가입을 생성 Transaction 안 Commit 전에 한다(`record.clustered` — 6.9절), Entity 색인 키를 레벨 인스턴스면 `DeriveGuid(instanceGuid, entityGuid)`로 계산한다 |
 | `World::RestoreActor(level, 스냅샷, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
 | `World::RestoreComponent(actor, 스냅샷, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
@@ -235,7 +236,8 @@ World:
 | ST4c1a | 코어 ObjectRuntime: `Held` 상태·`ObjectSlotHold`·`ReviveFrom` 되살리기·Rollback 규칙·놓기·Registry 소멸 Fatal | — |
 | ST4c1b | 코어 ObjectSerialization: weak 외부 import 저장 선택·weak 전용 import의 `Held` 수락·편의 로드 hold 옵션 | ST4c1a |
 | ST4c2a | 코어: 열쇠 없는 hold 항목(Actor)의 등록 순서 되살리기 | ST4c1b |
-| ST4c2 | World: 파괴 hold·이름 놓기, `AdoptActors` 추출, `RestoreActor`·`RestoreComponent`, `Settle` 이름 정리 | ST4c1b |
+| ST4c2b | World: `CollectSubtree`, 파괴 hold·이름 놓기, `Settle` 이름 정리 | ST4c2a |
+| ST4c2c | World: `AdoptActors` 추출, `RestoreActor`·`RestoreComponent` | ST4c2b |
 | ST4c3 | EditorBackend: 강한 참조 값 기록·봉인·구조 기록·순번 적용·예산·진입점, 비용 측정 | ST4c2 |
 | ST4c4 | 프리팹 구조 override 기록 | 프리팹 PF3 |
 

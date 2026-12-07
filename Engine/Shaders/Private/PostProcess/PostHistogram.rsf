@@ -1,0 +1,80 @@
+// 후처리 휘도 histogram이다(엔진 셰이더 타입 PostHistogramCompute — Docs/Design/Renderer 29.3절 RS6a, UE
+// PostProcessHistogram.usf 비 bilateral 경로). group 8×4 thread가 64×32 texel을 맡고, thread마다 2×2 quad 16개를
+// 자기 histogram(groupshared, 2^19 고정소수 uint — 정수 합이라 결정적)에 더한 뒤 bucket마다 group 합 ÷ view 넓이를
+// HistogramTarget(R32Float, 폭 64, 행 = group x + y × group 수 x)에 쓴다. quad 왼쪽 위가 view 끝 − 1보다 작을
+// 때만 센다(홀수 끝 행·열 제외 — UE와 같다). CPU 참조는 Renderer/PostExposure.h AccumulateHistogram이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostHistogramConstants.rsh"
+
+#define POST_HISTOGRAM_SIZE 64
+#define POST_HISTOGRAM_GROUP_X 8
+#define POST_HISTOGRAM_GROUP_Y 4
+#define POST_HISTOGRAM_THREADS (POST_HISTOGRAM_GROUP_X * POST_HISTOGRAM_GROUP_Y)
+#define POST_HISTOGRAM_LOOP 8
+
+// 고정소수 배율이다(UE PackFloatToUINT32 1 << 19).
+static const float PostHistogramFixedScale = 524288.0;
+
+Texture2D<float4> SceneColor;
+ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HistogramTarget;
+
+// [bucket][thread] 순 thread별 histogram이다(8 KiB).
+groupshared uint PostHistogramShared[POST_HISTOGRAM_SIZE * POST_HISTOGRAM_THREADS];
+
+void PostHistogramAdd(uint bucket, uint thread, float weight) {
+    const uint index = bucket * POST_HISTOGRAM_THREADS + thread;
+    PostHistogramShared[index] = PostHistogramShared[index] + (uint)(weight * PostHistogramFixedScale);
+}
+
+void PostHistogramTexel(int2 texel, uint thread) {
+    const float3 color = SceneColor.Load(int3(texel, 0)).rgb * PostHistogram.histogram.w;
+    const float luminance = max(dot(color, PostHistogram.weights.xyz), PostHistogram.histogram.z);
+    const float position =
+        saturate(log2(luminance) * PostHistogram.histogram.x + PostHistogram.histogram.y) * (POST_HISTOGRAM_SIZE - 1);
+    const uint bucket0 = min((uint)position, (uint)(POST_HISTOGRAM_SIZE - 1));
+    const uint bucket1 = min(bucket0 + 1, (uint)(POST_HISTOGRAM_SIZE - 1));
+    const float weight1 = frac(position);
+    float weight0 = 1.0 - weight1;
+    if (bucket0 == 0) {
+        weight0 *= PostHistogram.weights.w;
+    }
+
+    PostHistogramAdd(bucket0, thread, weight0);
+    PostHistogramAdd(bucket1, thread, weight1);
+}
+
+[numthreads(POST_HISTOGRAM_GROUP_X, POST_HISTOGRAM_GROUP_Y, 1)]
+void PostHistogramCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID,
+                          uint groupIndex : SV_GroupIndex) {
+    for (uint bucket = 0; bucket < POST_HISTOGRAM_SIZE; ++bucket) {
+        PostHistogramShared[bucket * POST_HISTOGRAM_THREADS + groupIndex] = 0;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const int2 tile = int2(POST_HISTOGRAM_GROUP_X * POST_HISTOGRAM_LOOP, POST_HISTOGRAM_GROUP_Y * POST_HISTOGRAM_LOOP);
+    const int2 leftTop = PostHistogram.rect.xy + int2(groupId.xy) * tile;
+    const int2 last = PostHistogram.rect.zw - 1;
+    for (int y = 0; y < tile.y; y += POST_HISTOGRAM_GROUP_Y * 2) {
+        for (int x = 0; x < tile.x; x += POST_HISTOGRAM_GROUP_X * 2) {
+            const int2 texel = leftTop + int2(x, y) + int2(groupThreadId.xy) * 2;
+            if (all(texel < last)) {
+                PostHistogramTexel(texel, groupIndex);
+                PostHistogramTexel(texel + int2(1, 0), groupIndex);
+                PostHistogramTexel(texel + int2(0, 1), groupIndex);
+                PostHistogramTexel(texel + int2(1, 1), groupIndex);
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const uint row = groupId.x + groupId.y * PostHistogram.groups.x;
+    for (uint target = groupIndex; target < POST_HISTOGRAM_SIZE; target += POST_HISTOGRAM_THREADS) {
+        // group 합은 2^30 아래라 uint로 더한다(texel 2048개 × 2^19).
+        uint sum = 0;
+        for (uint thread = 0; thread < POST_HISTOGRAM_THREADS; ++thread) {
+            sum += PostHistogramShared[target * POST_HISTOGRAM_THREADS + thread];
+        }
+
+        HistogramTarget[uint2(target, row)] = float(sum) / PostHistogramFixedScale * PostHistogram.area.x;
+    }
+}
