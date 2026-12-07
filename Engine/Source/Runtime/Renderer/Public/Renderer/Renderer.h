@@ -16,6 +16,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -110,6 +111,12 @@ struct RenderViewResult {
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 0)다.
     bool fog = false;
     HeightFogConstants fogConstants;
+    // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
+    bool skyAtmosphere = false;
+    // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
+    bool skyAtmosphereMainPass = false;
+    SkyAtmosphereViewData skyAtmosphereView;
+    SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).

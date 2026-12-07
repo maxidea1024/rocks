@@ -1,0 +1,149 @@
+// sky atmosphere LUT CS 넷이다(엔진 셰이더 타입 SkyTransmittanceLutCompute·SkyMultiScatteringLutCompute·
+// SkyViewLutCompute·SkyAerialPerspectiveVolumeCompute — Docs/Design/Renderer 28.5절 RS5d2, UE SkyAtmosphere.usf
+// RenderTransmittanceLutCS·RenderMultiScatteredLuminanceLutCS·RenderSkyViewLutCS·
+// RenderCameraAerialPerspectiveVolumeCS의 기본 경로). 모두 RGBA16Float에 쓴다: transmittance는 √ 인코딩(a 0),
+// 다중 산란은 (휘도, 0), sky view·AP는 (휘도, 회색 transmittance)다. CPU 참조는 Renderer/SkyAtmosphere.cpp
+// Build*Lut·BuildSkyAerialPerspectiveVolume이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyAtmosphereLutParameters.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void SkyTransmittanceLutCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= SkyTransmittanceLutSize)) {
+        return;
+    }
+
+    float height = 0.0;
+    float zenithCos = 0.0;
+    SkyTransmittanceLutParams((float2(id.xy) + 0.5) / float2(SkyTransmittanceLutSize), height, zenithCos);
+    SkyIntegration input = SkyDefaultIntegration();
+    input.sampleCount = SkyTransmittanceSampleCount;
+    const float3 direction = float3(0.0, sqrt(1.0 - zenithCos * zenithCos), zenithCos);
+    const SkyIntegrationResult result = SkyIntegrate(float3(0.0, 0.0, height), direction, input);
+    lutTarget[id.xy] = float4(sqrt(exp(-result.opticalDepth)), 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void SkyMultiScatteringLutCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= SkyMultiScatteringLutSize)) {
+        return;
+    }
+
+    const float2 uv = (float2(id.xy) + 0.5) / float2(SkyMultiScatteringLutSize);
+    const float lightZenithCos = uv.x * 2.0 - 1.0;
+    SkyIntegration input = SkyDefaultIntegration();
+    input.sampleCount = SkyMultiScatteringSampleCount;
+    input.ground = true;
+    input.useTransmittance = true;
+    input.lightIlluminance = float3(1.0, 1.0, 1.0);
+    input.lightDirection = float3(0.0, sqrt(saturate(1.0 - lightZenithCos * lightZenithCos)), lightZenithCos);
+    const float height = SkyBottomRadiusKm() + uv.y * (SkyTopRadiusKm() - SkyBottomRadiusKm());
+    const float3 position = float3(0.0, 0.0, height);
+    // UE 두 방향(위·아래) 경로다.
+    const SkyIntegrationResult r0 = SkyIntegrate(position, float3(0.0, 0.0, 1.0), input);
+    const SkyIntegrationResult r1 = SkyIntegrate(position, float3(0.0, 0.0, -1.0), input);
+    const float sphereSolidAngle = 4.0 * Pi;
+    const float3 illuminance = (r0.luminance + r1.luminance) * (sphereSolidAngle / 2.0);
+    const float3 asOne = (r0.multiScatteringAsOne + r1.multiScatteringAsOne) * 0.5;
+    const float3 inScattered = illuminance / sphereSolidAngle;
+    const float3 asOneSquared = asOne * asOne;
+    const float3 series = 1.0 + asOne + asOneSquared + asOne * asOneSquared + asOneSquared * asOneSquared;
+    lutTarget[id.xy] = float4(inScattered * series * atmospherePlanetKm.z, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void SkyViewLutCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= SkyViewLutSize)) {
+        return;
+    }
+
+    const float viewHeight = atmosphereCameraPlanetKm.w;
+    float3 position = float3(0.0, 0.0, viewHeight);
+    const float3 direction =
+        SkyViewLutDirection((float2(id.xy) + 0.5) / float2(SkyViewLutSize), viewHeight);
+    if (!SkyMoveToTopAtmosphere(position, direction)) {
+        lutTarget[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    SkyIntegration input = SkyLightIntegration(SkyToReferential(atmosphereLight0Direction.xyz));
+    input.variableSampling = true;
+    input.minSampleCount = SkyViewSampleCountMin;
+    input.maxSampleCount = atmosphereSampleCounts.y;
+    input.distanceToMaxInv = SkyDistanceToSampleCountMaxInvKm;
+    const SkyIntegrationResult result = SkyIntegrate(position, direction, input);
+    lutTarget[id.xy] = float4(result.luminance, SkyGreyScale(result.transmittance));
+}
+
+[numthreads(4, 4, 4)]
+void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id >= SkyAerialPerspectiveLutSize)) {
+        return;
+    }
+
+    const float bottom = SkyBottomRadiusKm();
+    const float depthResolution = float(SkyAerialPerspectiveLutSize.z);
+    const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
+    const float startDepthKm = atmosphereSampleCounts.w;
+    const float2 uv = (float2(id.xy) + 0.5) / float2(SkyAerialPerspectiveLutSize.xy);
+    float3 direction = SkyScreenDirection(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
+    float3 camera = atmosphereCameraPlanetKm.xyz;
+    float slice = (float(id.z) + 0.5) / depthResolution;
+    slice *= slice;
+    slice *= depthResolution;
+    float3 rayStart = camera + direction * startDepthKm;
+    float tMax = slice * sliceLengthKm;
+    float3 voxel = rayStart + direction * tMax;
+    const bool underGround = length(voxel) < bottom;
+    const float3 cameraToVoxel = voxel - camera;
+    const float cameraToVoxelLength = length(cameraToVoxel);
+    const float3 cameraToVoxelDirection = cameraToVoxel / cameraToVoxelLength;
+    const float planetNear =
+        SkyRaySphereIntersectNearest(camera, cameraToVoxelDirection, float3(0.0, 0.0, 0.0), bottom);
+    const bool belowHorizon = planetNear > 0.0 && cameraToVoxelLength > planetNear;
+    if (belowHorizon || underGround) {
+        // UE: 지평선 아래 voxel은 지면 위로 끌어 올린다(카메라 0.02 km 위).
+        camera += normalize(camera) * SkyAerialPerspectiveCameraLiftKm;
+        const float3 voxelNormal = normalize(voxel);
+        const float3 cameraOnGround = normalize(camera) * bottom;
+        const float3 voxelOnGround = voxelNormal * bottom;
+        const float3 voxelGroundToRayStart = camera - voxelOnGround;
+        if (belowHorizon && dot(normalize(voxelGroundToRayStart), voxelNormal) < SkyAerialPerspectiveGroundDotLimit) {
+            const float3 middle = (cameraOnGround + voxelOnGround) * 0.5;
+            const float3 middleOnGround = normalize(middle) * bottom;
+            voxel = camera + (middleOnGround - camera) * 2.0;
+        } else if (underGround) {
+            voxel = voxelNormal * bottom;
+        }
+
+        direction = normalize(voxel - camera);
+        rayStart = camera + direction * startDepthKm;
+        tMax = length(voxel - rayStart);
+    }
+
+    float tMaxMax = tMax;
+    if (length(rayStart) >= SkyTopRadiusKm()) {
+        const float3 previous = rayStart;
+        if (!SkyMoveToTopAtmosphere(rayStart, direction)) {
+            volumeTarget[id] = float4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+
+        const float toAtmosphere = length(previous - rayStart);
+        if (tMaxMax < toAtmosphere) {
+            volumeTarget[id] = float4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+
+        tMaxMax = max(0.0, tMaxMax - toAtmosphere);
+    }
+
+    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+    input.sampleCount = max(1.0, (float(id.z) + 1.0) * atmosphereSampleCounts.z);
+    input.viewDistanceScale = atmosphereMieExtinction.w;
+    input.maxTraceKm = tMaxMax;
+    const SkyIntegrationResult result = SkyIntegrate(rayStart, direction, input);
+    volumeTarget[id] = float4(result.luminance, SkyGreyScale(result.transmittance));
+}

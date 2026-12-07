@@ -10,6 +10,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -510,6 +511,70 @@ TEST(RenderLightTable_SkyLightValidation) {
     Apply(table, on);
     CHECK(table.SkyLight().present);
     CHECK(table.SkyLight().color.y == 2.0);
+}
+
+// 대기 광원(28.5절 RS5d2): 번호마다 휘도가 가장 큰 directional(같으면 행이 작은 것)이고, 대기가
+// 있으면 그 조명 색은 색 × 지면 transmittance, 없거나 대기 광원이 아니면 색 그대로다. 광원을 빼면
+// 다음 후보로 넘어간다.
+TEST(RenderLightTable_AtmosphereLightTransmittance) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc dim = DirectionalLight(0);
+    dim.direction = Vec3d(0.0, 0.0, 1.0);
+    dim.tangent = Vec3d(1.0, 0.0, 0.0);
+    dim.atmosphereSunLightIndex = 0;
+    RenderLightDesc bright = dim;
+    bright.color = Vec3d(3.0, 3.0, 3.0);
+    bright.direction = Vec3d(0.6, 0.0, 0.8);
+    bright.tangent = Vec3d(0.8, 0.0, -0.6);
+    RenderLightDesc tie = bright;
+    RenderLightDesc second = dim;
+    second.atmosphereSunLightIndex = 1;
+    RenderLightDesc none = dim;
+    none.atmosphereSunLightIndex = render::RenderNoAtmosphereSunLight;
+    const RenderLightAdd adds[] = {
+        {Light(0), dim}, {Light(1), bright}, {Light(2), tie}, {Light(3), second}, {Light(4), none}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    Apply(table, changes);
+    CHECK(table.AtmosphereLight(0) == &table.Desc(1));
+    CHECK(table.AtmosphereLight(1) == &table.Desc(3));
+    CHECK(table.AtmosphereLight(2) == nullptr);
+    // 대기가 없으면 색 그대로다.
+    CHECK(table.LightingColor(1).x == 3.0);
+
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    atmosphere.mieScattering = Vec3d(0.003996, 0.003996, 0.003996);
+    atmosphere.mieExtinction = Vec3d(0.00444, 0.00444, 0.00444);
+    SceneChangeList on;
+    on.skyAtmosphereChanged = true;
+    on.skyAtmosphere = atmosphere;
+    Apply(table, on);
+    const Vec3d expected = render::ComputeSkyTransmittanceAtGround(atmosphere, bright.direction);
+    CHECK(expected.z < expected.x && expected.x < 1.0);
+    const Vec3d lit = table.LightingColor(1);
+    CHECK(lit.x == 3.0 * expected.x && lit.z == 3.0 * expected.z);
+    const Vec3d secondLit = table.LightingColor(3);
+    const Vec3d secondExpected = render::ComputeSkyTransmittanceAtGround(atmosphere, dim.direction);
+    CHECK(secondLit.y == secondExpected.y);
+    // 같은 휘도의 뒤 행·대기 광원이 아닌 행은 그대로다.
+    CHECK(table.LightingColor(2).x == 3.0);
+    CHECK(table.LightingColor(4).x == 1.0);
+
+    // 고른 광원을 빼면 같은 휘도의 다음 행이 대기 광원이다.
+    const RenderLightId removed[] = {Light(1)};
+    SceneChangeList remove;
+    remove.lightRemoves = removed;
+    Apply(table, remove);
+    CHECK(table.AtmosphereLight(0) == &table.Desc(2));
+    CHECK(table.LightingColor(2).x == 3.0 * expected.x);
+
+    SceneChangeList off;
+    off.skyAtmosphereChanged = true;
+    Apply(table, off);
+    CHECK(table.LightingColor(2).x == 3.0);
 }
 
 // 시험 9: 값 교체로 종류가 바뀌면 가시 목록도 따라간다(directional ↔ point). 빈 표는 빈 목록이다.

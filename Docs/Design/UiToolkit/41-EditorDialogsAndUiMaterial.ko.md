@@ -1,10 +1,10 @@
 ## 41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)
 
-- 상태: 개정 6(2026-12-07 — a3b 구현, 41.8절). 개정 5는 a3b 설계 구체화(41.3절 a3b), 개정 4는 a3a 구현(41.7절), 개정 3은 a2(41.6절), 개정 2는 a1(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
+- 상태: 개정 8(2026-12-07 — b 설계 교차 검증 반영, 41.9절). 개정 7은 b 설계(41.4절), 개정 6은 a3b 구현(41.8절), 개정 5는 a3b 설계 구체화(41.3절 a3b), 개정 4는 a3a 구현(41.7절), 개정 3은 a2(41.6절), 개정 2는 a1(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
 - 범위: 15장 빈칸 G4(필터 식·필터 칩·검색 콤보)·G5(알림 toast)·G6(모달·대화상자)와 9장 UW4u(UI 머티리얼 연결)다.
 - 나눔:
   - UW4u-a는 머티리얼이 필요 없는 편집 부품이다(ToolElements). a1 거르기, a2 알림, a3 모달·대화상자.
-  - UW4u-b는 머티리얼 연결이다. 머티리얼 `UserInterface` 영역 번역·쿠킹은 MaterialSystem MS2·MS3에서 끝났다(15장 MS7 행). b는 UI 그리기 쪽이고, 세부 설계는 b 착수 때 41.4에 쓴다.
+  - UW4u-b는 머티리얼 연결이다. 머티리얼 `UserInterface` 영역 번역·쿠킹은 MaterialSystem MS2·MS3에서 끝났다(15장 MS7 행). b는 UI 그리기 쪽이고 설계는 41.4절이다(b1–b7).
 
 ### 41.1 UW4u-a1 거르기(G4)
 
@@ -144,7 +144,265 @@ a3a(모달 창 기반)와 a3b(대화상자 부품)로 나눈다. 단계마다 �
 
 ### 41.4 UW4u-b UI 머티리얼(9장 UW4u)
 
-착수 때 쓴다(머티리얼 실행 API·UI 정점 입력 타입·UiRender 파이프라인 경로 조사 뒤). 범위는 9장 UW4u 문단 (1)–(6)이다.
+범위는 9장 UW4u 문단 (1)–(6)이다. UE 기준은 다음이다.
+
+- Slate 머티리얼 그리기: `SlateRHIRenderingPolicy.cpp`·`SlateMaterialShader.cpp`·`SlateElementPixelShader.usf`·`SlateVertexShader.usf`
+- `FSlateBrush` 머티리얼 resource
+- `UImage::GetDynamicMaterial`
+- `URetainerBox`
+
+교차 검증 결과는 개정 8에서 반영했다(41.9절).
+
+#### UE 방식(확인한 것)
+
+- **셰이더 타입.** Slate 머티리얼 셰이더 `FSlateMaterialShaderVS·PS`는 정점 팩토리가 없는 `FMaterialShader`다. 거르기는 `MaterialDomain == MD_UI` 하나다(`SlateMaterialShader.cpp:28–31, 47–50`).
+- **픽셀 셰이더 순열.** Slate 셰이더 종류마다 있다(`ChooseMaterialShaderTypes` — Default·Border·RoundedBox·글자·선·Custom).
+- **정점 위치.** `WorldPosition = (px, py, 0)`이다(화면 픽셀, `SlateVertexShader.usf:22, 38`).
+- **정점 UV 채널**(`SlateVertexShader.usf:51–56`):
+
+  | 채널 | 내용 |
+  |---|---|
+  | 0 | brush uv |
+  | 1 | tiling |
+  | 2 | 0 |
+  | 3 | 픽셀 크기 |
+  | 4 | `MaterialTexCoords`(로컬 위치 / 로컬 크기) |
+
+- **픽셀 TexCoord**(`SlateElementPixelShader.usf:163–182, 531–546`):
+  - TC0은 `MeshUVs`다. Default·RoundedBox는 uv × tiling, Border는 테두리 uv다.
+  - TC1은 원래 uv, TC2는 tiling이다.
+  - TC3부터는 위 정점 채널 표 번호를 그대로 쓴다(머티리얼 UV가 4개 이상일 때).
+- **색.**
+  - Substrate 경로(`:222–244`): 알파는 블렌드별이다.
+
+    | 블렌드 | 픽셀 출력 |
+    |---|---|
+    | Translucent·AlphaComposite | (휘도, coverage) |
+    | Additive | (휘도, 1) |
+    | Modulate | (투과, 0) |
+    | AlphaHoldout | (0, coverage) |
+
+  - 비-Substrate 경로(`:247–253`)는 (emissive, opacity)이고, Additive면 (emissive × opacity, 0)이다.
+  - 그 결과에 정점 색을 곱하고, Additive면 정점 알파를 한 번 더 곱한다(`:299–322`).
+- **블렌드 표**(`GetMaterialBlendState`, `SlateRHIRenderingPolicy.cpp:550–582`).
+
+  | 블렌드 모드 | 블렌드 상태 |
+  |---|---|
+  | Opaque·Masked | 블렌드 없음 |
+  | Translucent | SrcAlpha·InvSrcAlpha, 알파는 One·InvSrcAlpha |
+  | Additive | One·One |
+  | Modulate | RGB만 Zero·SrcColor |
+  | AlphaComposite | One·InvSrcAlpha |
+  | AlphaHoldout | Zero·InvSrcAlpha |
+
+- **대체.** 셰이더가 없으면 proxy fallback(영역 기본 머티리얼)으로 내려간다. 끝까지 없으면 그리지 않는다(`:1157–1175`). UI 영역 기본 머티리얼은 Surface 기본과 같은 에셋이다(`Material.cpp:581–597`). 그런데 그 에셋은 MD_UI 필터 때문에 Slate 셰이더가 없어 실제로는 그리지 못한다.
+- **동적 머티리얼·retainer.**
+  - `UImage::GetDynamicMaterial`은 brush resource가 머티리얼이면 `UMaterialInstanceDynamic`을 만들어 brush에 다시 넣는다(`Image.cpp:392–412`).
+  - `URetainerBox`는 effect material의 텍스처 파라미터(기본 이름 `Texture`, `RetainerBox.cpp:13`)에 retained 표면을 넣는다.
+
+#### Rocks 결정
+
+1. **정점 입력 축이 없다**(9장 (2) 개정).
+   - UI 머티리얼 pass는 UE처럼 정점 입력 타입이 없는 머티리얼 셰이더 타입이다. 표지는 `ShaderTypeMaterialShader`만 있고 `ShaderTypeVertexInputAxis`는 없다. 쿠킹·라이브러리·`FindMaterialEntry(bundle, type, NoVertexInputType)`가 이미 이 조합을 지원한다(검증 — 41.9절).
+   - UI 정점 형식은 셰이더 원문이 고정한다.
+   - MaterialSystem 5장 표와 16장 MUT1은 이 결정으로 고쳤다.
+2. **기본 머티리얼도 UI pass를 컴파일한다.**
+   - 거르기는 `domain == UserInterface || engineDefaultMaterial`이다.
+   - 엔진 기본 머티리얼이 모든 머티리얼 pass 타입을 컴파일하는 Rocks 규칙(MaterialSystem 11.3절 EC3, Renderer 21.4절)을 따른다. `DefaultMaterialComplete`는 축 없는 타입도 `NoVertexInputType` 하나로 요구한다.
+   - 그래서 UE의 "UI 기본 = Surface 기본"이 실제로 그려진다(Rocks 개선).
+3. **색은 UE Substrate 경로를 따른다.**
+   - Rocks 머티리얼 lowering이 UE `SubstrateCreateUIMaterial`과 같은 Unlit BSDF다. UI Additive emissive에는 lowering이 이미 opacity를 곱했다(`LowerSurface.cpp:778–788`).
+   - 픽셀 출력은 블렌드별로 다음과 같고, 그 뒤 × 정점 색, Additive면 × 정점 알파다(UE와 같다).
+
+     | 블렌드 | (색, 알파) |
+     |---|---|
+     | Opaque·Masked | (emissive, 1) |
+     | Translucent·AlphaComposite | (emissive, saturate(opacity)) |
+     | Additive | (emissive, 1) |
+     | Modulate | (emissive, 0) |
+     | AlphaHoldout | (0, saturate(opacity)) |
+
+   - Masked는 `clip(OpacityMask − MATERIAL_OPACITY_MASK_CLIP)`이다.
+   - Surface 기본 머티리얼도 emissive를 쓴다(UE와 같은 식). 격자가 보이려면 결정 6의 위치가 필요하다.
+4. **머티리얼 셰이더는 쿠킹한 Project 셰이더 집합에서만 온다**(RenderBase `EngineRenderResources::ProjectShaders`).
+   - 런타임 머티리얼 컴파일은 없다.
+   - 라이브러리는 실행 파일 셰이더 타입 집합 해시가 같아야 열린다(`ShaderSet.cpp:279` TypeSetMismatch). 그래서 쿠킹을 여는 프로그램은 Commandlet과 같은 셰이더 타입 모듈을 싣는다.
+5. **TexCoord는 UE 채널 그대로다.**
+
+   | TexCoord | 값 |
+   |---|---|
+   | TC0 | 정점 uv(brush uv — Rocks 정점 uv에는 tiling이 이미 곱해져 있다) |
+   | TC1 | 같은 uv |
+   | TC2 | (1, 1) |
+   | TC3 | 요소 픽셀 크기 |
+   | TC4 | 로컬 uv(로컬 위치 / 로컬 크기) |
+   | TC5 이상 | 0 |
+
+   - 차이: UE TC1은 tiling 전 uv이고 TC2는 tiling 값이다. Rocks 정점은 tiling 전 uv를 따로 싣지 않는다. tiled brush에서 TC1·TC2를 읽는 UE 머티리얼만 다르게 그려진다(41.9절 기록).
+   - 정점 단계 UV 채널(`MaterialVertexInputs`)도 같은 번호다.
+6. **위치와 VIEW 값.**
+   - world·translated world·local 위치는 (px, py, 0)이다(대상 픽셀 좌표, UE와 같다).
+   - 카메라 위치는 0이고 변환은 단위 행렬이다.
+   - 화면 위치는 (SvPosition.xy / 대상 크기, 0, 1)이다. viewSize는 대상 크기다.
+   - 시간 셋(time·realTime·deltaTime)은 `UiMaterialPass` 상수다.
+   - 나머지 VIEW·VERTEX 값은 UE 기본값이다(MaterialContext가 공급하지 않는 값과 같다). 값별 표는 b1에서 `UiMaterialSupply.rsh` 머리에 쓴다.
+   - USER_INTERFACE `FontSignedDistanceData`는 0이다(UI 머티리얼 글자는 제외 목록).
+
+#### 모듈 의존
+
+| 모듈 | 더하는 의존 | 까닭 |
+|---|---|---|
+| MaterialRuntime | ShaderCore | `MaterialCapabilityTierOf`(RendererShaders에서 옮김 — 형식 사실 → 머티리얼 등급) |
+| RendererShaders | MaterialRuntime | 옮긴 등급 함수 사용(하위 호환 없음) |
+| UiRender | MaterialRuntime | 거르기·판정·상수 평가. MaterialSchema·NodeGraph·ObjectRuntime까지 딸려 오지만 순환은 없다(무게만 늘어난다) |
+| UiCore | 없음 | `UiMaterialDesc`는 머티리얼 타입을 전방 선언 Span으로 받는다(RenderData `RenderMaterialDesc`와 같은 방식) |
+| UiFramework | MaterialRuntime | `DynamicMaterialInstance`를 쥐는 `MaterialBrush` |
+| UiDemo | RendererShaders(모든 구성) | 쿠킹 라이브러리의 타입 집합 해시를 맞춘다(결정 4) |
+
+- UiRender가 RendererShaders에 의존하지 않는 까닭: 의존하면 엔진 호스트가 아닌 UI 프로그램(Lens 등)도 렌더러 셰이더 타입을 등록·컴파일하게 된다. 형식 등급 판정만 필요하므로 판정 함수를 옮긴다.
+
+#### 하위 단계
+
+순서는 b1 → b7이고, 단계마다 리뷰어 하나다.
+
+##### b1 셰이더 타입·쿠킹
+
+1. UiRender가 기존 `ShaderTypeModuleRegistration`으로 두 타입을 등록한다.
+   - 타입: `UiMaterialVertex`·`UiMaterialPixel`, 원문 `/Engine/Private/Ui/UiMaterial.rsf`.
+   - 픽셀 순열 차원 `UI_MATERIAL_SHAPE`: Default, RoundedBox(UE `ST_RoundedBox` 머티리얼 순열 — 둥근 상자 덮임률 × 머티리얼 색, 외곽선은 정점 색).
+   - 거르기: 결정 2, 그리고 `MaterialCapabilityTierOf(format) ≥ traits.minimumTier`다.
+   - traits는 `ReadMaterialShaderTraitsFixed`로 읽는다. 실패는 Error와 false다(RendererShaders `ReadTraits`와 같은 계약).
+2. `UiMaterialSupply.rsh`를 둔다. `MATERIAL_SUPPLY_VIEW`·`VERTEX`·`USER_INTERFACE`를 정의하고 결정 5·6의 값을 공급한다. `MaterialPassSupply.rsh`는 GpuScene·렌더 경로를 요구하므로 쓰지 않는다.
+3. 픽셀 식은 결정 3이다.
+4. 쿠커(Commandlet)는 이미 UiRender를 싣는다. 그래서 UI 영역 머티리얼 묶음에 두 타입이 들어가고, 기본 머티리얼 완결 검사도 두 타입을 요구한다.
+5. **쿠킹 무효화.** 셰이더 타입 집합 해시가 바뀐다. 그래서 다음 쿠킹을 전부 다시 해야 한다. 렌더·에셋 세션에 공지한다.
+   - 엔진 쿠킹
+   - 모든 프로젝트 쿠킹(Sandbox TestContent, CI 쿠킹)
+   - UiDemo Release·iOS 번들
+6. 시험:
+   - UiRender: 거르기 진리표 — UI 영역·기본 머티리얼·Surface·tier 미달·traits 손상.
+   - MaterialCook: 열거에 UI 영역 머티리얼 두 타입(순열 둘)이 들어가고 Surface 머티리얼에는 없다. 기본 머티리얼 완결에 두 타입이 필요하다.
+   - 엔진 쿠킹(`asset-cook --engine`): 기본 머티리얼 UI pass가 형식마다 컴파일되는지 본다(셰이더 원문 컴파일 확인).
+
+##### b2 UiCore 자료(그래픽·머티리얼 정의 없음)
+
+1. `UiMaterialId`(SlotHandle)와 `UiMaterialDesc`를 둔다.
+   - 칸은 `RenderMaterialDesc`와 같다: parameters·artifacts·formatArtifacts 빌림(전방 선언), referencedTextureCount, parameterCollectionCount.
+   - 텍스처는 `Span<const UiTextureId>`다. 순서는 referencedTextures 순 + 런타임 텍스처 칸(b4 규칙)이다.
+2. `UiRenderer`에 다음을 더한다.
+   - `CreateMaterial(desc)`
+   - `UpdateMaterial(id, parameters, textures)` — 수는 추가 때와 같아야 한다. 런타임 칸 수는 바꿀 수 있다.
+   - `ReleaseMaterial(id)`
+   - `SetDefaultMaterial(id)`
+
+   수명은 텍스처와 같다. 빌린 칸은 부르는 쪽 lease가 ReleaseMaterial 뒤 그 프레임 GPU 완료까지 살린다.
+3. `Brush`에 `material`(UiMaterialId)을 더한다(UE `FSlateBrush` resource object).
+   - 머티리얼이 있으면 `resource`·`vectorImage` 대신 쓴다.
+   - tint는 정점 색으로 간다.
+   - Image·Box 9분할·Border·RoundedBox·PillBox가 받는다.
+4. `DrawVertex`에 `Vec4 material`(로컬 uv xy, 요소 픽셀 크기 zw — UE `MaterialTexCoords`·`PixelSize`)을 더한다.
+   - 모든 정점이 싣는다(UE와 같다). 32 → 48 byte다.
+   - 기존 파이프라인 attribute 표는 0–2번만 읽어 영향이 없다. stride만 `sizeof(DrawVertex)`를 따라간다.
+5. `DrawCommand`에 `material`을 더하고, 같은 머티리얼끼리만 묶는다. 파라미터는 머티리얼 id의 revision이라 명령 키에 없다.
+6. `NullUiRenderer`는 id만 발급한다.
+7. 시험:
+   - DrawBatch 머티리얼 경계 분할
+   - `material` 칸: Image·Box·Border·RoundedBox
+   - 해제 id
+
+##### b3 UiRender 그리기
+
+1. 게임 lane `LaneUiRenderer`가 머티리얼을 렌더 lane `UiMaterialTable`로 넘긴다. 표는 다음 순서로 판정한다.
+   - `ValidateCookedMaterial`
+   - artifact 고르기: (장치 형식, 품질)로 고른다. 공유 함수 `material::SelectMaterialArtifact`를 MaterialRuntime에 새로 두고 Renderer `RenderMaterialTable`도 쓰게 한다(중복 금지). 품질은 호스트가 `UiRenderer` 판정 문맥으로 준다(엔진 호스트는 렌더러와 같은 값, 독립 UI 프로그램은 None).
+   - `MakeMaterialRenderState`·`EvaluateMaterialConstants`
+   - 텍스처 slot(`MaterialTextureReference` + 런타임 칸)
+   - Project 집합의 `FindMaterialEntry(bundleId, UiMaterialVertex·Pixel, NoVertexInputType)`
+2. 파이프라인.
+   - 키는 (묶음, 순열, 블렌드, 대상 형식)이다. 블렌드는 UE 표 그대로다.
+   - 상수는 기존 화면 변환 + `UiMaterialPass`(시간 셋·대상 크기)와 머티리얼 상수 블록이다.
+   - 텍스처·샘플러 slot은 이름으로 찾는다. Renderer `OpenMaterialPass`와 같은 이름 규칙이고, 이름 상수는 공유 자리로 옮긴다(RenderBase — b3 착수 때 자리 확인).
+   - 오프스크린 대상(retained·캡처)은 AlphaBlend 알파식(One·InvSrcAlpha) 때문에 premultiplied 결과다(`PipelineStatePresets.h:31–39`). 머티리얼 블렌드도 같은 알파식을 쓴다.
+3. 판정과 대체(Renderer 23.6절 `ChooseSectionMaterial`과 같은 뜻, 조용한 대체 금지).
+
+   | 상태 | 그리는 것 | 로그 |
+   |---|---|---|
+   | 자기 머티리얼 Draw | 자기 머티리얼 | 없음 |
+   | 자기 머티리얼 Wait(텍스처 첫 업로드 중) | 그리지 않는다 | 없음(Renderer Wait와 같다) |
+   | 자기 머티리얼 Skip(셰이더 없음·형식 artifact 없음·손상·텍스처 실패) | `SetDefaultMaterial`의 머티리얼 | 머티리얼마다 원인마다 Warning 한 번 |
+   | Project 집합은 있는데 기본 머티리얼을 그릴 수 없음 | tint 단색 | Error 한 번(아래) |
+   | Project 집합이 아예 없음(개발 공급자 실행) | tint 단색 | 첫 머티리얼 명령에서 Warning 한 줄: "UI materials need a cooked project shader library; material brushes draw as their tint" |
+
+   - 기본 머티리얼을 그릴 수 없는 경우는 EC3 계약 위반이다. 그래도 Error로 두는 까닭: UI는 에디터·도구 화면이라 Renderer의 Fatal(`MissingDefault`) 대신 보이는 대체를 그린다.
+   - `SetDefaultMaterial`은 호스트가 부른다. 엔진 호스트는 엔진 기본 머티리얼(/Engine EC4 — Renderer가 쓰는 같은 에셋)을 적재해 넣고, UiDemo는 b7이 넣는다.
+   - UE는 끝까지 없으면 그리지 않는다. Rocks는 보이는 대체에 로그를 남긴다 — 9장 (6).
+4. 시험: UiRender CPU 시험이다.
+   - 판정 표 각 행
+   - 로그 한 번
+   - revision 갱신
+   - 품질 고르기
+
+   장치 시험은 b7 쿠킹 self-test다.
+
+##### b4 동적 파라미터·런타임 텍스처
+
+1. MaterialRuntime에 MaterialSystem 9.6절 `DynamicMaterialInstance`를 구현한다.
+   - 부모 파라미터 표를 복사한다.
+   - `FindSlot(ParameterKey)`, `SetScalar`·`SetVector`·`SetTexture(slot, 참조 번호)`, `Version()`을 둔다.
+   - static 값 변경은 `UnsupportedSetting`이다.
+2. **런타임 텍스처 규칙**(UE MID의 임의 텍스처 — 기본값이 null인 파라미터, 같은 텍스처를 나누는 파라미터도).
+   - 참조 번호 `≥ referencedTextureCount`는 소유자가 붙인 런타임 칸이다(`referencedTextureCount + k`).
+   - `ValidateCookedMaterial`은 쿠킹 데이터만 검사한다. 인스턴스는 `SetTexture` 때 번호 < 소유자가 알린 전체 수를 검사한다(아니면 InvalidArgument).
+   - UI는 런타임 칸에 UiTextureId를 둔다. 월드 렌더러가 MID 런타임 텍스처를 쓸 때도 같은 규칙이다(MaterialSystem 9.6절에 적는다).
+3. UiFramework `MaterialBrush`를 둔다. 얇은 소유자로, 인스턴스·UiMaterialId·런타임 텍스처 표를 쥔다. `UpdateMaterial`은 프레임에 한 번 묶어 보낸다.
+4. `Image::DynamicMaterial()`은 UE `GetDynamicMaterial`과 같다. brush가 머티리얼이면 인스턴스를 만들어 brush에 넣고, 아니면 nullptr이다.
+5. 시험:
+   - 슬롯 찾기·값 바꿈·version
+   - static 거부
+   - 런타임 칸 번호·범위 밖
+   - 프레임당 한 번 갱신
+
+##### b5 Widget 층·애니메이션
+
+1. UiWidget `ImageWidget`에 같은 API를 둔다.
+2. `WidgetAnimationTrack`에 머티리얼 파라미터 채널을 더한다.
+   - 채널: `MaterialScalar`·`MaterialVectorR/G/B/A` + 파라미터 이름.
+   - 대상 위젯의 동적 머티리얼에 값을 넣는다(UE Widget material parameter 트랙 — 5.6절).
+3. 머티리얼·텍스처 에셋을 Widget 속성으로 고르는 asset brush는 아직 없다. 지금 UiWidget brush는 런타임 `SetBrush`로 잇는다. 쿠킹 Texture 에셋(BC·mip)을 UiTexture(RGBA8만 — `UiTexture.h:16`)로 바꾸는 길도 없다. 둘은 이 단계 밖이다: 이 단계 UI 머티리얼은 에셋 텍스처 없이 쓰거나 런타임 칸에 UiTexture를 넣는다.
+4. 시험: 트랙 평가가 파라미터를 바꾸고 version이 오른다.
+
+##### b6 `RetainedPanel` effect material
+
+1. `SetEffectMaterial(MaterialBrush)`·`SetTextureParameter(name = "Texture")`를 둔다(UE `URetainerBox`).
+2. 표면 합성 명령은 머티리얼 명령이 된다. retained 표면 UiTextureId는 그 파라미터의 런타임 칸 값이다(b4 규칙).
+3. 파라미터가 없으면 Warning을 남기고 표면을 그대로 합성한다.
+4. retained 표면은 premultiplied다(`DrawBatchRenderer.cpp:53–55`).
+   - effect material은 AlphaComposite를 쓴다(UE 문서 권장과 같다).
+   - 다른 블렌드면 그대로 그리되 Warning을 한 번 남긴다. 가장자리 알파가 두 번 곱해지기 때문이다(UE도 같다).
+5. 시험: 파라미터 연결, 없는 이름, 블렌드 Warning.
+
+##### b7 갤러리·확인
+
+1. UiDemo 갤러리 콘텐츠 프로젝트 `Programs/UiDemo/GalleryContent`를 둔다.
+   - UI 영역 머티리얼 셋: 시간 그라디언트, 파라미터 진행 막대, retainer 물결(AlphaComposite) — 에셋 텍스처 없음.
+   - `asset-cook --project`로 쿠킹한다.
+2. 쿠킹 루트가 있으면 UiDemo가 Sandbox처럼 다음을 한다.
+   - 쿠킹 셰이더 라이브러리를 붙인다. 엔진 셰이더도 쿠킹본에서 오므로 셰이더를 고치면 다시 쿠킹해야 한다.
+   - 머티리얼과 엔진 기본 머티리얼을 EngineAssets로 읽고 `SetDefaultMaterial`을 부른다.
+
+   UiDemo는 모든 구성에서 RendererShaders를 싣는다(결정 4). 개발 공급자의 첫 실행 비용(렌더러 타입 컴파일)을 재고, 크면 쿠킹이 있을 때만 적재하는 길(ModuleLoader 선택 적재)을 b7에서 정한다.
+3. Effects 탭에 "UI Material" 묶음을 둔다(머티리얼 brush·동적 파라미터 애니메이션·retainer effect). 쿠킹이 없으면 "cook the gallery content" 안내 글자를 보인다.
+4. self-test:
+   - 쿠킹이 있으면 픽셀을 확인한다(머티리얼 색·파라미터 변화·retainer).
+   - 없으면 대체 경로를 확인한다. 코드로 만든 시험 머티리얼 desc(Renderer `TestMaterial`과 같은 방식)가 tint로 그려지고 Warning이 한 번 남는지 본다.
+5. 스냅샷은 `Gallery-UiMaterial.ppm`이고 push 전에 직접 본다.
+
+#### 제외(이 단계 밖)
+
+- UI 머티리얼 글자(UE 글꼴 머티리얼 — SDF 데이터)와 선 순열
+- UE Custom 셰이더 종류(사용자 정점)
+- 에셋 brush·Texture 에셋 → UiTexture(b5 3항)
+- 런타임 머티리얼 컴파일·편집 미리보기(Strata 머티리얼 편집기 몫)
 
 ### 41.5 a1 구현 중 정한 것(개정 2)
 
@@ -209,3 +467,26 @@ a3a(모달 창 기반)와 a3b(대화상자 부품)로 나눈다. 단계마다 �
 17. **스크롤 칸**: 스크롤 상자 경로도 내용 칸이 남은 폭을 채운다(UE `SHorizontalBox` 슬롯 기본이 FillWidth(1) — 스크롤 없는 경로의 명시 FillWidth와 같다).
 9. **갤러리**: Editor Parts 탭 "Dialogs" 행(Message Info·Message Warning·Message Error·Custom·Check List 단추와 "Last result:" 글자). Custom은 경고 아이콘을 단다. Check List는 `Rock_*` 넷(번갈아 켬)이고 결과에 켠 수를 남긴다.
 10. **시험**: `ToolElements_CustomDialog*`(11건 — 단추 번호·제목·다시 열기, Enter·Escape·초점, Cancel 없는 Escape·창 X·같은 프레임 다시 열기·Close(값), autoClose 끔, 꺼진 단추, 처음 초점 규칙, 서비스 없음·초기화 오류, 콜백 안 놓기와 다음 프레임 해제, 닫힌 뒤 누름·키, 반복·수식 키, 호스트가 뺀 창), `UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval`의 `onRemoved`(owner 제거는 부름·CloseModal은 안 부름), `ToolElements_MessageDialog*`(5건 — 형식별 단추·값·Apply to All 보임, Apply to All 결과, Escape·X=Cancel·Enter, 복사 단추·Ctrl+C·클립보드 없음, 초기화 오류), `ToolElements_CheckBoxList*`(4건 — 세 상태·추가·빼기·값, 머리 토글, 행 토글 번호·머리 숨김, 오류·다른 트리 요소·머리 칸 내용). 시험 공용 틀은 `DialogTestBench.h`(가짜 모달 서비스 — 닫힌 내용은 다음 프레임에 뗀다). self-test 292 `DialogsFailed`(Info OK, Warning Escape=Cancel·처음 초점, Error Apply to All=Yes All, Custom Enter=Save, Check List 머리 체크 뒤 OK=4 of 4 — `SelfTestModalService`가 내용을 갤러리 Overlay 층 2에 둔다).
+
+### 41.9 b 설계 교차 검증 반영(개정 8)
+
+리뷰어 한 명이 코드·UE와 대조했다. 맞다고 확인된 것:
+
+- 정점 입력 축 없는 머티리얼 타입이 처음부터 끝까지 지원된다(`ShaderLibraryContents.cpp:37–45`, `ShaderLibraryCook.cpp:800`, `MaterialShaderBundles.cpp:94–102·218`).
+- 기본 머티리얼 거르기가 `DefaultMaterialComplete`와 맞는다.
+- UE 거르기·블렌드 표·대체·`GetDynamicMaterial`·retainer 근거가 맞다.
+- `DrawVertex` 확장은 기존 attribute 표에 영향이 없다.
+- 모듈 의존에 순환이 없다.
+
+반영한 것:
+
+1. **쿠킹을 여는 프로그램의 타입 집합 해시**(`ShaderSet.cpp:279`): 결정 4, UiDemo는 모든 구성에서 RendererShaders.
+2. **쿠킹 무효화 범위**: 엔진·모든 프로젝트 쿠킹·Release 번들(b1 5항). 처음 초안의 "옛 쿠킹으로도 장면은 그대로"는 틀렸다.
+3. **TexCoord**: 처음 초안의 "TC1 = 로컬 uv"를 UE 채널 표(결정 5)로 바꾸고 차이를 적었다.
+4. **색 식**: UE Substrate 경로(결정 3). Additive opacity는 lowering이 이미 곱한다.
+5. **UiCore 의존 없음**(전방 선언 Span)과 모듈 의존 표.
+6. **런타임 텍스처 칸 규칙**(b4 2항). Texture 에셋 → UiTexture 길은 이 단계 밖이라고 명시했다(b5 3항).
+7. **premultiplied 합성**: retained 표면은 AlphaComposite + Warning(b6 4항). 오프스크린 대상은 premultiplied 결과다(b3 2항).
+8. **대체 표**: Wait는 그리지 않고 로그를 남기지 않는다. 기본 머티리얼을 못 그리는 경우는 EC3 위반으로 Error와 tint다. `SetDefaultMaterial`은 호스트가 부른다(b3 3항).
+9. **위치·VIEW 값**(결정 6): 기본 머티리얼 격자가 위치를 읽기 때문이다.
+10. **작은 것**: 품질 출처, AlphaHoldout, RoundedBox 순열(UE `ST_RoundedBox`), MaterialRuntime 무게, 쿠킹 없는 self-test의 시험 머티리얼.

@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
@@ -182,6 +183,49 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 fogDistances;
 };
 
+// sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
+// PerFrame, UE FAtmosphereUniformShaderParameters·FSkyAtmosphereInternalCommonParameters·view 몫을
+// 한 블록으로). Renderer/SkyAtmosphere.h ComputeSkyAtmosphereConstants가 채운다. 대기가 없는 view는
+// 0이다. HLSL 이름은 멤버 이름 그대로다(셰이더 /Engine/Private/Sky/SkyAtmosphereCommon.rsh). 거리는
+// 이름에 Km가 있으면 km, 없으면 cm다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyAtmosphere")
+struct alignas(16) SkyAtmosphereConstants {
+    // (바닥 반경, 꼭대기 반경, 다중 산란 배율, Mie 위상 g)다(km).
+    shader::ShaderFloat4 atmospherePlanetKm;
+    // Rayleigh 산란(xyz, 1/km)과 밀도 지수(w — −1/분포)다.
+    shader::ShaderFloat4 atmosphereRayleigh;
+    // Mie 산란(xyz)과 밀도 지수(w)다.
+    shader::ShaderFloat4 atmosphereMieScattering;
+    // Mie 소광(xyz)과 AP 거리 배율(w)이다.
+    shader::ShaderFloat4 atmosphereMieExtinction;
+    // 흡수(오존) 소광(xyz)과 텐트 층 폭(w, km)이다.
+    shader::ShaderFloat4 atmosphereAbsorption;
+    // 흡수 밀도 두 직선(0번 상수·선형, 1번 상수·선형)이다.
+    shader::ShaderFloat4 atmosphereAbsorptionDensity;
+    // 선형 지면 albedo(xyz)와 0이다.
+    shader::ShaderFloat4 atmosphereGroundAlbedo;
+    // 하늘 휘도 배율(xyz)과 0이다.
+    shader::ShaderFloat4 atmosphereSkyLuminanceFactor;
+    // (하늘 최대 표본, sky view 최대 표본, AP 조각당 표본, AP 시작 깊이 km)다.
+    shader::ShaderFloat4 atmosphereSampleCounts;
+    // 행성 중심 → 하늘 카메라(km, xyz)와 그 길이(w)다.
+    shader::ShaderFloat4 atmosphereCameraPlanetKm;
+    // 하늘 카메라의 translated 위치(cm, xyz)와 0이다.
+    shader::ShaderFloat4 atmosphereSkyCameraTranslated;
+    // sky view LUT 기준 축(Forward·Left·Up 행, w 0)이다.
+    shader::ShaderFloat4 atmosphereReferentialForward;
+    shader::ShaderFloat4 atmosphereReferentialLeft;
+    shader::ShaderFloat4 atmosphereReferentialUp;
+    // 대기 광원 0·1: 광원 쪽 단위 방향(xyz)과 원반 cos 반각(w — 없으면 1), 우주 조도 × 하늘·AP 휘도
+    // 배율(xyz — 없으면 0), 원반 휘도(xyz — 없으면 0)다.
+    shader::ShaderFloat4 atmosphereLight0Direction;
+    shader::ShaderFloat4 atmosphereLight0Illuminance;
+    shader::ShaderFloat4 atmosphereLight0DiskLuminance;
+    shader::ShaderFloat4 atmosphereLight1Direction;
+    shader::ShaderFloat4 atmosphereLight1Illuminance;
+    shader::ShaderFloat4 atmosphereLight1DiskLuminance;
+};
+
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
@@ -293,6 +337,36 @@ ROCKS_SHADER_PARAMETERS(Name = "HeightFog")
 struct alignas(16) HeightFogParameters {
     // 장면 깊이(reversed-Z — 0이면 하늘)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+};
+
+// sky atmosphere LUT CS 넷의 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입
+// SkyTransmittanceLut· SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume Compute). 입력
+// LUT는 Load로 읽고(짝 샘플러는 쓰지 않는다), 타입마다 쓰기 대상 하나(2D는 lutTarget, AP는
+// volumeTarget)만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyAtmosphereLuts")
+struct alignas(16) SkyAtmosphereLutParameters {
+    // transmittance LUT(√ 인코딩)와 다중 산란 LUT다(RGBA16Float).
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    // 2D LUT와 AP 볼륨 쓰기 대상이다(RGBA16Float).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        lutTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        volumeTarget;
+};
+
+// 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
+// 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyAtmospherePass")
+struct alignas(16) SkyAtmospherePassParameters {
+    // 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };
 
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다
