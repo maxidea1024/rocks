@@ -145,21 +145,59 @@ protected:
         return false;
     }
 
-    ROCKS_PROPERTY(ReadOnly, Name = "temperature") float temperature_ = DefaultTemperature;
-    ROCKS_PROPERTY(ReadOnly, Name = "useTemperature") bool useTemperature_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxDrawDistance") float maxDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxDistanceFadeRange") float maxDistanceFadeRange_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "specularScale") float specularScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "diffuseScale") float diffuseScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowResolutionScale") float shadowResolutionScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowBias") float shadowBias_ = DefaultShadowBias;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowSlopeBias") float shadowSlopeBias_ = DefaultShadowBias;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowSharpen") float shadowSharpen_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "contactShadowLength") float contactShadowLength_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "contactShadowLengthInWorldSpace")
+    ROCKS_PROPERTY(ReadOnly, Name = "temperature", Edit, Category = "Light", SliderMin = 1700,
+                   SliderMax = 12000, DisplayAfter = "useTemperature", EnableIf = "useTemperature",
+                   Help = "Color temperature in kelvin. White is 6500.")
+    float temperature_ = DefaultTemperature;
+    ROCKS_PROPERTY(ReadOnly, Name = "useTemperature", Edit, Category = "Light",
+                   Help = "Use the color temperature instead of white for the light color.")
+    bool useTemperature_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxDrawDistance", Edit, Category = "Performance",
+                   Units = "Centimeters",
+                   Help = "Distance beyond which the light is not drawn. Zero means no limit.")
+    float maxDrawDistance_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxDistanceFadeRange", Edit, Category = "Performance",
+                   EnableIf = "maxDrawDistance > 0", Units = "Centimeters",
+                   Help = "Range over which the light fades out before the max draw distance.")
+    float maxDistanceFadeRange_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "specularScale", Edit, Advanced, Category = "Light", Min = 0,
+                   Max = 1, Help = "Scale of the specular contribution.")
+    float specularScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "diffuseScale", Edit, Advanced, Category = "Light", Min = 0,
+                   Max = 1, Help = "Scale of the diffuse contribution.")
+    float diffuseScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowResolutionScale", Edit, Advanced, Category = "Light",
+                   Min = 0, SliderMin = 0.125, SliderMax = 8,
+                   Help = "Scale of the shadow map resolution.")
+    float shadowResolutionScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowBias", Edit, Advanced, Category = "Light", SliderMin = 0,
+                   SliderMax = 1, Help = "Bias against self shadowing artifacts.")
+    float shadowBias_ = DefaultShadowBias;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowSlopeBias", Edit, Advanced, Category = "Light",
+                   SliderMin = 0, SliderMax = 1,
+                   Help = "Bias against self shadowing artifacts on sloped surfaces.")
+    float shadowSlopeBias_ = DefaultShadowBias;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowSharpen", Edit, Advanced, Category = "Light",
+                   SliderMin = 0, SliderMax = 1, DisplayName = "Shadow Filter Sharpen",
+                   Help = "Sharpness of the shadow filter.")
+    float shadowSharpen_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "contactShadowLength", Edit, Advanced, Category = "Light",
+                   EnableIf = "castDynamicShadows", Min = 0, SliderMax = 0.1,
+                   Help = "Length of screen-space contact shadows. Zero disables them.")
+    float contactShadowLength_ = 0.0f;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "contactShadowLengthInWorldSpace", Edit, Advanced, Category = "Light",
+        EnableIf = "castDynamicShadows", DisplayName = "Contact Shadow Length In World Space Units",
+        Help =
+            "Treat the contact shadow length as world units instead of a fraction of the screen.")
     bool contactShadowLengthInWorldSpace_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castTranslucentShadows") bool castTranslucentShadows_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels") rocks::LightingChannels lightingChannels_;
+    ROCKS_PROPERTY(ReadOnly, Name = "castTranslucentShadows", Edit, Advanced, Category = "Light",
+                   Help = "Cast shadows from translucent surfaces.")
+    bool castTranslucentShadows_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels", Edit, Advanced, Category = "Light",
+                   EnableIf = "mobility != ComponentMobility::Static",
+                   Help = "Lighting channels the light affects.")
+    rocks::LightingChannels lightingChannels_;
 };
 
 } // namespace rocks

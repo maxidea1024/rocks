@@ -11,9 +11,15 @@ ROCKS_STRUCT()
 struct HeightFogData {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float fogDensity = 0.02f;
-    ROCKS_PROPERTY() float fogHeightFalloff = 0.2f;
-    ROCKS_PROPERTY() float fogHeightOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0, Max = 10,
+                   SliderMax = 0.05)
+    float fogDensity = 0.02f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0, Max = 2,
+                   SliderMin = 0.001, Help = "How fast the density falls off with height.")
+    float fogHeightFalloff = 0.2f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Units = "Centimeters",
+                   Help = "Height offset of the layer.")
+    float fogHeightOffset = 0.0f;
 
     friend constexpr bool operator==(const HeightFogData&, const HeightFogData&) noexcept = default;
 };
@@ -31,38 +37,94 @@ struct HeightFogSettings {
         return data;
     }
 
-    ROCKS_PROPERTY() float fogDensity = 0.02f;
-    ROCKS_PROPERTY() float fogHeightFalloff = 0.2f;
-    ROCKS_PROPERTY() HeightFogData secondFogData = DefaultSecondFog();
-    ROCKS_PROPERTY() LinearColor fogInscatteringLuminance = LinearColor::Black();
-    ROCKS_PROPERTY() LinearColor skyAtmosphereAmbientContributionColorScale = LinearColor::White();
-    ROCKS_PROPERTY() float skyLightCaptureAffectsHeightFogStrength = 0.0f;
-    ROCKS_PROPERTY() float skyLightCaptureAffectsHeightFogRoughness = 0.15f;
-    ROCKS_PROPERTY() float inscatteringColorCubemapAngle = 0.0f;
-    ROCKS_PROPERTY() LinearColor inscatteringTextureTint = LinearColor::White();
-    ROCKS_PROPERTY() float fullyDirectionalInscatteringColorDistance = 100000.0f;
-    ROCKS_PROPERTY() float nonDirectionalInscatteringColorDistance = 1000.0f;
-    ROCKS_PROPERTY() float directionalInscatteringExponent = 4.0f;
-    ROCKS_PROPERTY() float directionalInscatteringStartDistance = 10000.0f;
-    ROCKS_PROPERTY() LinearColor directionalInscatteringLuminance = LinearColor::Black();
-    ROCKS_PROPERTY() float fogMaxOpacity = 1.0f;
-    ROCKS_PROPERTY() float startDistance = 0.0f;
-    ROCKS_PROPERTY() float endDistance = 0.0f;
-    ROCKS_PROPERTY() float fogCutoffDistance = 0.0f;
-    ROCKS_PROPERTY() bool enableVolumetricFog = false;
-    ROCKS_PROPERTY() float volumetricFogScatteringDistribution = 0.2f;
-    ROCKS_PROPERTY() Color volumetricFogAlbedo = Color::White();
-    ROCKS_PROPERTY() LinearColor volumetricFogEmissive = LinearColor::Black();
-    ROCKS_PROPERTY() float volumetricFogExtinctionScale = 1.0f;
-    ROCKS_PROPERTY() float volumetricFogDistance = 6000.0f;
-    ROCKS_PROPERTY() float volumetricFogStartDistance = 0.0f;
-    ROCKS_PROPERTY() float volumetricFogNearFadeInDistance = 0.0f;
-    ROCKS_PROPERTY() float volumetricFogStaticLightingScatteringIntensity = 1.0f;
-    ROCKS_PROPERTY() bool overrideLightColorsWithFogInscatteringColors = false;
-    ROCKS_PROPERTY() bool holdout = false;
-    ROCKS_PROPERTY() bool renderInMainPass = true;
-    ROCKS_PROPERTY() bool visibleInReflectionCaptures = true;
-    ROCKS_PROPERTY() bool visibleInRealTimeSkyCaptures = true;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0, Max = 10,
+                   SliderMax = 0.05)
+    float fogDensity = 0.02f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0, Max = 2,
+                   SliderMin = 0.001, Help = "How fast the density falls off with height.")
+    float fogHeightFalloff = 0.2f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Help = "Second fog layer.")
+    HeightFogData secondFogData = DefaultSecondFog();
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component",
+                   DisplayName = "Fog Inscattering Color",
+                   Help = "Color of light scattered toward the camera by the fog.")
+    LinearColor fogInscatteringLuminance = LinearColor::Black();
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component")
+    LinearColor skyAtmosphereAmbientContributionColorScale = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture", Min = 0, SliderMax = 1,
+                   DisplayName = "Sky Light Capture In-Scattering Strength")
+    float skyLightCaptureAffectsHeightFogStrength = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture", Min = 0, Max = 1,
+                   EnableIf = "skyLightCaptureAffectsHeightFogStrength > 0",
+                   DisplayName = "Sky Light Capture In-Scattering Roughness")
+    float skyLightCaptureAffectsHeightFogRoughness = 0.15f;
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture", Min = 0, Max = 360, Units = "Degrees")
+    float inscatteringColorCubemapAngle = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture")
+    LinearColor inscatteringTextureTint = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture", Min = 0, Max = 8796093022208,
+                   SliderMin = 1000, SliderMax = 1000000, Units = "Centimeters")
+    float fullyDirectionalInscatteringColorDistance = 100000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Inscattering Texture", Min = 0, Max = 8796093022208,
+                   SliderMin = 1000, SliderMax = 1000000, Units = "Centimeters",
+                   Help = "Must not exceed the fully directional distance.")
+    float nonDirectionalInscatteringColorDistance = 1000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Directional Inscattering", SliderMin = 2, SliderMax = 64,
+                   Help = "Sharpness of the directional inscattering lobe.")
+    float directionalInscatteringExponent = 4.0f;
+    ROCKS_PROPERTY(Edit, Category = "Directional Inscattering", Units = "Centimeters",
+                   Help = "Distance from the camera where directional inscattering starts.")
+    float directionalInscatteringStartDistance = 10000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Directional Inscattering",
+                   DisplayName = "Directional Inscattering Color")
+    LinearColor directionalInscatteringLuminance = LinearColor::Black();
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0, Max = 1,
+                   Help = "Maximum opacity of the fog.")
+    float fogMaxOpacity = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0,
+                   Max = 8796093022208, SliderMax = 5000, Units = "Centimeters",
+                   Help = "Distance from the camera where the fog starts.")
+    float startDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0,
+                   Max = 87960930222080, SliderMax = 500000, Units = "Centimeters",
+                   Help = "Distance from the camera where the fog stops. Zero means no limit.")
+    float endDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Exponential Height Fog Component", Min = 0,
+                   Max = 87960930222080, SliderMin = 100000, SliderMax = 20000000,
+                   Units = "Centimeters",
+                   Help = "Scene depth beyond which fog is not applied. Zero means no cutoff.")
+    float fogCutoffDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", DisplayName = "Volumetric Fog")
+    bool enableVolumetricFog = false;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = -0.9, SliderMax = 0.9,
+                   DisplayName = "Scattering Distribution",
+                   Help = "Forward or backward scattering. Zero is even.")
+    float volumetricFogScatteringDistribution = 0.2f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", DisplayName = "Albedo")
+    Color volumetricFogAlbedo = Color::White();
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", DisplayName = "Emissive")
+    LinearColor volumetricFogEmissive = LinearColor::Black();
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = 0.1, SliderMax = 10,
+                   DisplayName = "Extinction Scale")
+    float volumetricFogExtinctionScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = 1000, SliderMax = 10000,
+                   Units = "Centimeters", DisplayName = "View Distance")
+    float volumetricFogDistance = 6000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = 0, SliderMax = 5000,
+                   Units = "Centimeters", DisplayName = "Start Distance")
+    float volumetricFogStartDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = 0, SliderMax = 1000,
+                   Units = "Centimeters", DisplayName = "Near Fade In Distance")
+    float volumetricFogNearFadeInDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volumetric Fog", SliderMin = 0, SliderMax = 10,
+                   DisplayName = "Static Lighting Scattering Intensity")
+    float volumetricFogStaticLightingScatteringIntensity = 1.0f;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Volumetric Fog")
+    bool overrideLightColorsWithFogInscatteringColors = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool holdout = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool renderInMainPass = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool visibleInReflectionCaptures = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool visibleInRealTimeSkyCaptures = true;
 
     friend bool operator==(const HeightFogSettings&, const HeightFogSettings&) noexcept = default;
 };

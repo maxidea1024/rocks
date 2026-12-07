@@ -272,16 +272,21 @@ private:
     // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절). 편집·경로 쓰기는 setter를 지나
     // Tick을 다시 등록한다(Docs/Design/WorldEditing.ko.md 3.2절). 실행 중 API는
     // World::SetTickPhase 등이다.
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings", Edit,
+                   EditScope = "Archetype", Category = "Component Tick", FlattenStruct)
     TickSettings tickSettings_;
     ROCKS_SETTER(AssignTickSettings, tickSettings_)
     // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
     // SetEnabled — 같은 setter를 부르고 바로 전환한다).
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly,
+                   Edit, Category = "Activation",
+                   Help = "Whether the component is enabled. A disabled component does not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
-    ROCKS_PROPERTY(ReadOnly, Notify, Name = "componentTags") Array<Name> componentTags_;
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "componentTags", Edit, Category = "Tags",
+                   Help = "Tags for grouping and finding components.")
+    Array<Name> componentTags_;
     ROCKS_SETTER(AssignComponentTags, componentTags_)
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;

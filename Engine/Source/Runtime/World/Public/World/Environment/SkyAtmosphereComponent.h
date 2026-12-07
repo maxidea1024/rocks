@@ -35,7 +35,8 @@ public:
     Vec3d PlanetCenterKm() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") SkyAtmosphereSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Planet", FlattenStruct)
+    SkyAtmosphereSettings settings_;
 };
 
 } // namespace rocks

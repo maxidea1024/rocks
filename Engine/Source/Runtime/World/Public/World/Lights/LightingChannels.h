@@ -10,9 +10,9 @@ ROCKS_STRUCT()
 struct LightingChannels {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool channel0 = true;
-    ROCKS_PROPERTY() bool channel1 = false;
-    ROCKS_PROPERTY() bool channel2 = false;
+    ROCKS_PROPERTY(Edit, Category = "Channels") bool channel0 = true;
+    ROCKS_PROPERTY(Edit, Category = "Channels") bool channel1 = false;
+    ROCKS_PROPERTY(Edit, Category = "Channels") bool channel2 = false;
 
     friend constexpr bool operator==(const LightingChannels&,
                                      const LightingChannels&) noexcept = default;

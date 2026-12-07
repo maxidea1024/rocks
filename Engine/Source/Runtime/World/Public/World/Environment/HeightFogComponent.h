@@ -46,7 +46,9 @@ protected:
     void OnTransformUpdated() noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") HeightFogSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Exponential Height Fog Component",
+                   FlattenStruct)
+    HeightFogSettings settings_;
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderFogIndex_ = 0;
     ROCKS_NATIVE() uint32 renderFogGeneration_ = 0;

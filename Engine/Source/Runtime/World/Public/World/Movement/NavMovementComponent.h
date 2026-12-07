@@ -12,15 +12,26 @@ struct NavMovementProperties {
     ROCKS_GENERATED_BODY()
 
     // useFixedBrakingDistanceForPaths일 때 쓰는 제동 거리(cm)다.
-    ROCKS_PROPERTY() float fixedPathBrakingDistance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement", EnableIf = "useFixedBrakingDistanceForPaths",
+                   Units = "Centimeters",
+                   Help = "Braking distance used for paths when the fixed distance is on.")
+    float fixedPathBrakingDistance = 0.0f;
     // 내비 agent 반경·높이를 소유 Actor 충돌 capsule에서 가져온다.
-    ROCKS_PROPERTY() bool updateNavAgentWithOwnersCollision = true;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement",
+                   Help = "Update the navigation agent size from the owner collision.")
+    bool updateNavAgentWithOwnersCollision = true;
     // 경로 추종이 속도 대신 가속(입력)으로 움직인다.
-    ROCKS_PROPERTY() bool useAccelerationForPaths = false;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement",
+                   Help = "Follow paths with acceleration instead of setting velocity.")
+    bool useAccelerationForPaths = false;
     // 가속 경로 추종의 제동에 fixedPathBrakingDistance를 쓴다.
-    ROCKS_PROPERTY() bool useFixedBrakingDistanceForPaths = false;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement", EnableIf = "useAccelerationForPaths",
+                   Help = "Use a fixed braking distance for paths.")
+    bool useFixedBrakingDistanceForPaths = false;
     // StopMovementImmediately가 진행 중 경로 추종도 멈춘다.
-    ROCKS_PROPERTY() bool stopMovementAbortPaths = true;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement",
+                   Help = "Abort the path when movement is stopped.")
+    bool stopMovementAbortPaths = true;
 };
 
 // 경로 추종(AI)이 움직일 수 있는 이동의 기반이다(UE UNavMovementComponent — abstract, Docs/Design/
@@ -87,7 +98,8 @@ public:
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "navMovementProperties")
+    ROCKS_PROPERTY(ReadOnly, Name = "navMovementProperties", Edit, Category = "Nav Movement",
+                   DisplayName = "Nav Movement Properties")
     NavMovementProperties navMovementProperties_;
 };
 

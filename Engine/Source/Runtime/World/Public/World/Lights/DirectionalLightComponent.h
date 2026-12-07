@@ -162,31 +162,83 @@ protected:
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceAngle")
+    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceAngle", Edit, Category = "Light", Min = 0,
+                   SliderMax = 5, Units = "Degrees", DisplayName = "Source Angle",
+                   Help = "Angle subtended by the light source. Softens shadows.")
     float lightSourceAngle_ = DefaultLightSourceAngle;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceSoftAngle") float lightSourceSoftAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowAmount") float shadowAmount_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceMovableLight")
+    ROCKS_PROPERTY(ReadOnly, Name = "lightSourceSoftAngle", Edit, Category = "Light", Min = 0,
+                   SliderMax = 5, Units = "Degrees", DisplayName = "Source Soft Angle",
+                   Help = "Soft angle of the light source.")
+    float lightSourceSoftAngle_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowAmount", Edit, Advanced, Category = "Light", Min = 0,
+                   Max = 1, Help = "Amount of shadowing. Zero removes shadows.")
+    float shadowAmount_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceMovableLight", Edit,
+                   Category = "Cascaded Shadow Maps",
+                   EnableIf = "castShadows && castDynamicShadows", Min = 0, SliderMax = 20000,
+                   Units = "Centimeters", DisplayName = "Dynamic Shadow Distance MovableLight",
+                   Help = "Distance covered by cascaded shadows when the light is movable.")
     float dynamicShadowDistanceMovableLight_ = DefaultDynamicShadowDistanceMovableLight;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceStationaryLight")
+    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowDistanceStationaryLight", Edit,
+                   Category = "Cascaded Shadow Maps",
+                   EnableIf = "castShadows && castDynamicShadows", Min = 0, SliderMax = 20000,
+                   Units = "Centimeters", DisplayName = "Dynamic Shadow Distance StationaryLight",
+                   Help = "Distance covered by cascaded shadows when the light is stationary.")
     float dynamicShadowDistanceStationaryLight_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicShadowCascades")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "dynamicShadowCascades", Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
+        Min = 0, Max = 10, SliderMax = 4, DisplayName = "Num Dynamic Shadow Cascades",
+        Help = "Number of cascades for the shadow distance.")
     int32 dynamicShadowCascades_ = DefaultDynamicShadowCascades;
-    ROCKS_PROPERTY(ReadOnly, Name = "cascadeDistributionExponent")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "cascadeDistributionExponent", Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
+        Min = 0.1, Max = 10, SliderMin = 1, SliderMax = 4, DisplayName = "Distribution Exponent",
+        Help = "How cascades are spread. Higher values put more resolution near the camera.")
     float cascadeDistributionExponent_ = DefaultCascadeDistributionExponent;
-    ROCKS_PROPERTY(ReadOnly, Name = "cascadeTransitionFraction")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "cascadeTransitionFraction", Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
+        Min = 0.0001, Max = 0.3, DisplayName = "Transition Fraction",
+        Help = "Fraction of each cascade used to blend into the next one.")
     float cascadeTransitionFraction_ = DefaultCascadeFraction;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowDistanceFadeoutFraction")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "shadowDistanceFadeoutFraction", Edit, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
+        Min = 0, Max = 1, DisplayName = "Distance Fadeout Fraction",
+        Help = "Fraction of the shadow distance over which shadows fade out.")
     float shadowDistanceFadeoutFraction_ = DefaultCascadeFraction;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowCascadeBiasDistribution")
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowCascadeBiasDistribution", Edit, Advanced,
+                   Category = "Light", Min = 0, Max = 1,
+                   Help = "How depth bias is spread across cascades.")
     float shadowCascadeBiasDistribution_ = DefaultShadowCascadeBiasDistribution;
-    ROCKS_PROPERTY(ReadOnly, Name = "farShadowCascadeCount") int32 farShadowCascadeCount_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "farShadowDistance")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "farShadowCascadeCount", Edit, Advanced, Category = "Cascaded Shadow Maps",
+        EnableIf = "castShadows && castDynamicShadows && mobility != ComponentMobility::Static",
+        Min = 0, Max = 10, SliderMax = 4,
+        Help = "Number of far cascades for primitives that cast far shadows.")
+    int32 farShadowCascadeCount_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "farShadowDistance", Edit, Advanced,
+                   Category = "Cascaded Shadow Maps",
+                   EnableIf = "castShadows && castDynamicShadows && mobility != "
+                              "ComponentMobility::Static && farShadowCascadeCount > 0",
+                   Min = 0, SliderMax = 800000, Units = "Centimeters",
+                   Help = "Distance covered by far shadow cascades.")
     float farShadowDistance_ = DefaultFarShadowDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "forwardShadingPriority") int32 forwardShadingPriority_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLight") bool atmosphereSunLight_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLightIndex") int32 atmosphereSunLightIndex_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunDiskColorScale")
+    ROCKS_PROPERTY(ReadOnly, Name = "forwardShadingPriority", Edit, Advanced, Category = "Light",
+                   Min = 0,
+                   Help = "Priority for being the main directional light in forward shading.")
+    int32 forwardShadingPriority_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLight", Edit, Category = "Atmosphere And Cloud",
+                   Help = "Use the light as a sun for the sky atmosphere and clouds.")
+    bool atmosphereSunLight_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunLightIndex", Edit, Advanced,
+                   Category = "Atmosphere And Cloud", Min = 0, Max = 1,
+                   Help = "Index of the atmosphere sun light.")
+    int32 atmosphereSunLightIndex_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunDiskColorScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud", Help = "Color scale of the sun disk.")
     LinearColor atmosphereSunDiskColorScale_ = LinearColor::White();
 };
 
