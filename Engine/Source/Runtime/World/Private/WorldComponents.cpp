@@ -261,7 +261,9 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
-    if (!hold.IsEmpty()) {
+    // 그 Component를 이미 붙잡은 hold는 다시 등록하지 않고 쓴다(redo — DestroyActor와 같다).
+    const bool reuse = !hold.IsEmpty();
+    if (reuse && !HoldsHandle(hold, component)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -282,14 +284,19 @@ Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hol
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Array<ObjectHandle> subtree(allocator_);
-    if (auto collected = CollectSubtree(component, subtree); !collected) {
-        return collected;
-    }
+    ObjectSlotHold made;
+    if (!reuse) {
+        Array<ObjectHandle> subtree(allocator_);
+        if (auto collected = CollectSubtree(component, subtree); !collected) {
+            return collected;
+        }
 
-    auto held = objects_.HoldSlots(Access(), subtree.View());
-    if (!held) {
-        return Result<void>::Failure(held.Error());
+        auto held = objects_.HoldSlots(Access(), subtree.View());
+        if (!held) {
+            return Result<void>::Failure(held.Error());
+        }
+
+        made = Move(held.Value());
     }
 
     if (auto destroyed = DestroyComponent(component); !destroyed) {
@@ -297,7 +304,10 @@ Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hol
     }
 
     componentRecords_.Find(component.slot)->discardOnDestroy = true;
-    hold = Move(held.Value());
+    if (!reuse) {
+        hold = Move(made);
+    }
+
     return Result<void>::Success();
 }
 
