@@ -496,6 +496,14 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(temporal.Error());
     }
 
+    uint32 temporalMainEntry = 0;
+    auto temporalMain =
+        OpenCompute(shaders, cache, PostTemporalAAMainComputeType, PostTemporalTargetName,
+                    sizeof(PostTemporalAAConstants), temporalMainEntry);
+    if (!temporalMain) {
+        return Result<void>::Failure(temporalMain.Error());
+    }
+
     auto histogramScene = FindSlot(shaders, histogramEntry, PostSceneColorName, "PostHistogram");
     auto eyeHistogram = FindSlot(shaders, eyeEntry, EyeAdaptationHistogramName, "EyeAdaptation");
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
@@ -515,11 +523,19 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         FindSlot(shaders, temporalEntry, PostSceneVelocityName, "PostTemporalAA");
     auto temporalHistory = FindSlot(shaders, temporalEntry, PostHistoryName, "PostTemporalAA");
     auto temporalExposure = FindSlot(shaders, temporalEntry, PostExposureName, "PostTemporalAA");
+    auto mainScene = FindSlot(shaders, temporalMainEntry, PostSceneColorName, "PostTemporalAAMain");
+    auto mainDepth = FindSlot(shaders, temporalMainEntry, PostSceneDepthName, "PostTemporalAAMain");
+    auto mainVelocity =
+        FindSlot(shaders, temporalMainEntry, PostSceneVelocityName, "PostTemporalAAMain");
+    auto mainHistory = FindSlot(shaders, temporalMainEntry, PostHistoryName, "PostTemporalAAMain");
+    auto mainExposure =
+        FindSlot(shaders, temporalMainEntry, PostExposureName, "PostTemporalAAMain");
     const Result<uint32>* slots[] = {
-        &histogramScene,   &eyeHistogram,    &eyePrevious,     &tonemapScene,  &tonemapExposure,
-        &tonemapLut,       &tonemapBloom,    &bloomInput,      &bloomExposure, &bloomFilter,
-        &bloomAdditive,    &fxaaInput,       &upscaleInput,    &temporalScene, &temporalDepth,
-        &temporalVelocity, &temporalHistory, &temporalExposure};
+        &histogramScene,   &eyeHistogram,    &eyePrevious,      &tonemapScene,  &tonemapExposure,
+        &tonemapLut,       &tonemapBloom,    &bloomInput,       &bloomExposure, &bloomFilter,
+        &bloomAdditive,    &fxaaInput,       &upscaleInput,     &temporalScene, &temporalDepth,
+        &temporalVelocity, &temporalHistory, &temporalExposure, &mainScene,     &mainDepth,
+        &mainVelocity,     &mainHistory,     &mainExposure};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -560,6 +576,12 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.temporal.velocitySlot = temporalVelocity.Value();
     out.temporal.historySlot = temporalHistory.Value();
     out.temporal.exposureSlot = temporalExposure.Value();
+    out.temporalMain.pipeline = temporalMain.Value();
+    out.temporalMain.sceneColorSlot = mainScene.Value();
+    out.temporalMain.depthSlot = mainDepth.Value();
+    out.temporalMain.velocitySlot = mainVelocity.Value();
+    out.temporalMain.historySlot = mainHistory.Value();
+    out.temporalMain.exposureSlot = mainExposure.Value();
     out.ready = true;
     return Result<void>::Success();
 }
@@ -606,17 +628,20 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const EyeAdaptationParameters parameters = ComputeEyeAdaptationParameters(settings);
     const float oneOverPreExposure = 1.0f / inputs.preExposure;
     PostChainOutputs outputs;
-    // TAA(29.9절 RS6d1 — UE PostProcessing.cpp:1107–1184 자리): 출력 크기 새 history가 그 뒤 사슬의
-    // 장면 색(원점 사각형)이다. MainUpsampling이라 뒤에 spatial upscale이 없다.
+    // TAA(29.9절 RS6d — UE PostProcessing.cpp:1107–1184 자리): 새 history가 그 뒤 사슬의 장면
+    // 색(원점 사각형)이다. MainUpsampling은 출력 크기라 뒤에 spatial upscale이 없고, Main은 render
+    // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
     if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
-        TemporalUpscaler upscaler(opened.temporal);
+        const bool upsampling = settings.temporalUpsampling;
+        const IntVec2 temporalSize = upsampling ? outputSize : inputs.renderSize;
+        TemporalUpscaler upscaler(upsampling ? opened.temporal : opened.temporalMain, upsampling);
         UpscaleInputs temporal;
         temporal.color = inputs.sceneColor;
         temporal.colorRectMin = inputs.viewRectMin;
         temporal.colorExtent = inputs.sceneColorExtent;
         temporal.renderSize = inputs.renderSize;
-        temporal.outputSize = outputSize;
+        temporal.outputSize = temporalSize;
         temporal.depth = inputs.temporal.depth;
         temporal.motion = inputs.temporal.velocity;
         temporal.exposure = inputs.temporal.exposure;
@@ -634,11 +659,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         outputs.temporalHistory = history.Value();
-        outputs.temporalHistorySize = outputSize;
+        outputs.temporalHistorySize = temporalSize;
         chain.sceneColor = history.Value();
-        chain.sceneColorExtent = outputSize;
+        chain.sceneColorExtent = temporalSize;
         chain.viewRectMin = IntVec2(0, 0);
-        chain.renderSize = outputSize;
+        chain.renderSize = temporalSize;
     }
 
     // histogram(PC6): 수동 노출은 읽지 않으므로 빈 행 하나다.

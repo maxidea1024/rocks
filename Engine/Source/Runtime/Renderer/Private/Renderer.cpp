@@ -417,15 +417,17 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                                   entry->sceneFrame + 1 != sceneFrame ||
                                   entry->previous.renderPath != view.renderPath ||
                                   IsLargeCameraMovement(view, entry->previous);
-        // TAA jitter(29.9절 RS6d1 — MainUpsampling, 표본 번호는 이전 view에서 잇는다)다.
+        // TAA jitter(29.9절 RS6d1·RS6d2 — MainUpsampling은 균일, Main은 Gaussian, 표본 번호는 이전
+        // view에서 잇는다)다.
         if (view.post.antiAliasing == AntiAliasingMethod::TemporalAA) {
+            const bool upsampling = view.post.temporalUpsampling;
             const double fraction =
                 static_cast<double>(view.renderSize.x) / static_cast<double>(view.outputSize.x);
-            const uint32 count = TemporalSampleCount(true, fraction);
+            const uint32 count = TemporalSampleCount(upsampling, fraction);
             const uint32 index = NextTemporalSampleIndex(
                 historyReset ? 0u : entry->previous.temporalSampleIndex, count, historyReset);
-            const Vec2d jitter =
-                TemporalJitterPixels(index, true, view.projection == ViewProjection::Perspective);
+            const Vec2d jitter = TemporalJitterPixels(
+                index, upsampling, view.projection == ViewProjection::Perspective);
             if (auto jittered = ApplyTemporalJitter(view, jitter, index, count); !jittered) {
                 ++viewContractViolations_;
                 Log::Error(LogRenderer, "Render view {Index}:{Generation} ignored: {Reason}",
@@ -435,7 +437,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             }
 
             view.temporalAA = true;
-            view.temporalUpsampling = true;
+            view.temporalUpsampling = upsampling;
         }
 
         auto next = NextViewResult();

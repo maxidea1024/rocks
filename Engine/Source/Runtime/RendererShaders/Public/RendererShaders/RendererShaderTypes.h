@@ -94,6 +94,8 @@ inline constexpr char PostLdrColorName[] = "LdrColor";
 // SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
 // GTemporalAATileSize 8)이다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
+// TAA Main CS(29.9절 RS6d2 — 같은 소스·상수·slot, 출력 = render 크기)다.
+ROCKS_SHADER_TYPE_NAME(PostTemporalAAMainComputeType, "PostTemporalAAMainCompute");
 inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
 inline constexpr char PostSceneDepthName[] = "SceneDepth";
 inline constexpr char PostSceneVelocityName[] = "SceneVelocity";

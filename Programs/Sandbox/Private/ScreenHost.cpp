@@ -711,6 +711,8 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     out.frameIndex = static_cast<uint32>(host.submitted_);
     // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
     out.renderPath = render::RenderPathSetting();
+    // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
+    out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     return true;
 }
 

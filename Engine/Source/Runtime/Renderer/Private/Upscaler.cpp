@@ -16,6 +16,7 @@ namespace {
 
 TraceScopeName SpatialUpscalePassName("Renderer.PostUpscale");
 TraceScopeName TemporalUpscalePassName("Renderer.PostTemporalAA");
+TraceScopeName TemporalMainPassName("Renderer.PostTemporalAAMain");
 // 양자화 프레임 주기(UE StateFrameIndexMod8)와 셰이더 표지
 // bit(PostTemporalAAConstants::history.w)다.
 constexpr uint32 TemporalQuantizationPeriod = 8;
@@ -155,8 +156,8 @@ void SpatialUpscaler::RetireView(ViewId view) noexcept {
     static_cast<void>(view);
 }
 
-TemporalUpscaler::TemporalUpscaler(const TemporalUpscalerShaders& shaders) noexcept
-    : shaders(shaders) {
+TemporalUpscaler::TemporalUpscaler(const TemporalUpscalerShaders& shaders, bool upsampling) noexcept
+    : shaders(shaders), upsampling(upsampling) {
 }
 
 UpscalerCaps TemporalUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noexcept {
@@ -170,12 +171,21 @@ UpscalerCaps TemporalUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const
     out.needsJitter = true;
     out.needsExposure = true;
     out.hdrInput = true;
-    out.minFraction = ViewMinResolutionFraction;
-    out.maxFraction = ViewMaxResolutionFraction;
+    // Main은 크기를 바꾸지 않는다(비율 1 — spatial upscale은 사슬 몫).
+    out.minFraction = upsampling ? ViewMinResolutionFraction : 1.0f;
+    out.maxFraction = upsampling ? ViewMaxResolutionFraction : 1.0f;
     return out;
 }
 
 Result<UpscalePlan> TemporalUpscaler::Configure(const UpscaleConfig& config) const noexcept {
+    if (!upsampling && config.fraction != 1.0f) {
+        Log::Error(LogRenderer,
+                   "Renderer temporal AA Main does not change the size (fraction {Fraction}); "
+                   "use the spatial upscale after tone mapping",
+                   config.fraction);
+        return Result<UpscalePlan>::Failure(ErrorCode::InvalidArgument);
+    }
+
     ScaledViewRect rect;
     if (!ScaleViewRect(IntVec2(0, 0), config.outputSize, config.fraction, rect)) {
         return Result<UpscalePlan>::Failure(ErrorCode::InvalidArgument);
@@ -196,7 +206,7 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
         inputs.colorRectMin.x + inputs.renderSize.x > inputs.colorExtent.x ||
         inputs.colorRectMin.y + inputs.renderSize.y > inputs.colorExtent.y ||
         !IsViewResolutionValid(inputs.renderSize, inputs.outputSize) ||
-        !(inputs.preExposure > 0.0f) ||
+        (!upsampling && inputs.renderSize != inputs.outputSize) || !(inputs.preExposure > 0.0f) ||
         (history && (inputs.historySize.x <= 0 || inputs.historySize.y <= 0 ||
                      !(inputs.historyPreExposure > 0.0f)))) {
         Log::Error(LogRenderer,
@@ -267,8 +277,8 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
 
     accesses.TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
     auto pass = graph.AddPass(
-        TemporalUpscalePassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [dispatch](GraphPassContext& context) noexcept {
+        upsampling ? TemporalUpscalePassName : TemporalMainPassName, GraphPassKind::Compute,
+        GraphPassFlags::None, accesses, [dispatch](GraphPassContext& context) noexcept {
             graphics::CommandContext& commands = context.Commands();
             commands.SetPipeline(dispatch.shaders.pipeline);
             commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.sceneColorSlot,

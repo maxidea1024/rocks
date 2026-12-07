@@ -107,6 +107,23 @@ bool IsLargeCameraMovement(const RenderView& current, const RenderView& previous
     return distance.LengthSquared() > LargeCameraTranslation * LargeCameraTranslation;
 }
 
+void TemporalPlusWeights(Vec2d jitterPixels, double (&out)[TemporalPlusSampleCount]) noexcept {
+    // UE는 9개 합으로 먼저 나누지만 + 다섯의 합으로 다시 나누므로 결과는 같다.
+    constexpr int32 offsets[TemporalPlusSampleCount][2] = {
+        {0, -1}, {-1, 0}, {0, 0}, {1, 0}, {0, 1}};
+    double total = 0.0;
+    for (uint32 index = 0; index < TemporalPlusSampleCount; ++index) {
+        const double dx = static_cast<double>(offsets[index][0]) - jitterPixels.x;
+        const double dy = static_cast<double>(offsets[index][1]) - jitterPixels.y;
+        out[index] = platform::PlatformMath::Exp(-TemporalMainGaussianScale * (dx * dx + dy * dy));
+        total += out[index];
+    }
+
+    for (double& weight : out) {
+        weight /= total;
+    }
+}
+
 double TemporalMaterialMipBias(double fraction) noexcept {
     const double log2 = platform::PlatformMath::Log2(fraction);
     double bias = -(-log2 > 0.0 ? -log2 : 0.0) + ViewTextureMipBiasOffset;

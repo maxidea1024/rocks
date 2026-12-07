@@ -63,7 +63,9 @@ struct PostChainShaders {
     GraphicsPipelineRequest fxaaRequest;
     GraphicsPipelineRequest fxaaLdrRequest;
     GraphicsPipelineRequest upscaleRequest;
+    // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
+    TemporalUpscalerShaders temporalMain;
     uint32 histogramSceneColorSlot = 0;
     uint32 eyeHistogramSlot = 0;
     uint32 eyePreviousSlot = 0;
@@ -144,8 +146,9 @@ struct PostChainOutputs {
     // pass면(표시 대상에 직접 쓰면) null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
-    // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기다. TAA가 아니면
-    // null이다. 호출자가 다음 프레임 history로 export한다.
+    // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
+    // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
+    // export한다.
     GraphTexture temporalHistory;
     IntVec2 temporalHistorySize;
 };

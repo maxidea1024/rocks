@@ -123,6 +123,10 @@ struct PostSettings {
     // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
     // 기본이고 FXAA는 29.8절 공간 방식이다).
     AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;
+    // TAA가 MainUpsampling인가(29.9절 RS6d2 — UE r.TemporalAA.Upsampling 1, 화면 비율과 무관하게
+    // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
+    // 호스트는 CVar render.temporal_aa.upsampling을 준다.
+    bool temporalUpsampling = true;
     // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
     UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.

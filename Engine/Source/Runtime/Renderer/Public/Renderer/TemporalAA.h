@@ -33,6 +33,11 @@ inline constexpr double ViewTextureMipBiasOffset = -0.3;
 inline constexpr double ViewTextureMipBiasMin = -2.0;
 inline constexpr double ViewTextureMipBiasRange = 4.0;
 inline constexpr double ViewTextureMipBiasQuantization = 1024.0;
+// Main + 필터의 Gaussian 계수(UE SetupSampleWeightParameters exp(−2.29 d²), r.TemporalAAFilterSize
+// 1)다. 셰이더(PostTemporalAA.rsf TemporalMainGaussianScale)와 같은 값이다.
+inline constexpr double TemporalMainGaussianScale = 2.29;
+// + 모양 표본 수(UE PlusWeights — 위·왼쪽·가운데·오른쪽·아래)다.
+inline constexpr uint32 TemporalPlusSampleCount = 5;
 
 // jitter 표본 수다. upsampling이면 round(8 × max(1, 1 ÷ fractionX²))(UE r.TemporalAAScaleSamples
 // 1 — fractionX = render 폭 ÷ 출력 폭), 아니면 8이다.
@@ -64,6 +69,13 @@ ROCKS_RENDERER_API Mat4d ComputeClipToPrevClip(const RenderView& current,
 // cos 75° 미만이거나 이동 거리가 10000 cm를 넘음)다.
 ROCKS_RENDERER_API bool IsLargeCameraMovement(const RenderView& current,
                                               const RenderView& previous) noexcept;
+
+// Main + 모양 필터 가중이다(UE SetupSampleWeightParameters — 3×3 Gaussian exp(−2.29 |offset −
+// jitter|²)을 9개 합으로 나눈 뒤 + 다섯(offset (0, −1)·(−1, 0)·(0, 0)·(1, 0)·(0, 1))을 그 합으로
+// 다시 나눈다 — 합은 1). jitter는 render 픽셀이다. 셰이더는 정규화 없이 같은 exp를 쓴다(필터
+// 나눗셈에서 지워진다 — 29.9절 RS6d2).
+ROCKS_RENDERER_API void TemporalPlusWeights(Vec2d jitterPixels,
+                                            double (&out)[TemporalPlusSampleCount]) noexcept;
 
 // 자동 view mip bias다(UE TemporalUpscale일 때): −max(−log₂ fraction, 0) + offset, max(·, min),
 // [−4, 4]로 자르고 8 ÷ 1024 단계로 올림 양자화한다. fraction은 render 폭 ÷ 출력 폭이다.
