@@ -58,7 +58,8 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
                                                    uint64 transaction, const void* nativeType,
                                                    ObjectHandle outer, StringView name,
                                                    ObjectOrigin origin, const void* creationKey,
-                                                   const ObjectSlotHold* revive) noexcept {
+                                                   const ObjectSlotHold* revive,
+                                                   ObjectHandle reviveUnkeyed) noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {
         return Result<ObjectHandle>::Failure(valid.Error());
@@ -230,6 +231,21 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
                     target = nullptr;
                     failRevive = true;
                 }
+            }
+        }
+
+        if (failRevive) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    } else if (!reviveUnkeyed.IsNull()) {
+        // 열쇠 없는 되살리기(Outer도 이름도 없는 객체 — ConstructionContext가 등록 순서로 고른
+        // 항목)다. 붙잡히지 않은 슬롯은 새 슬롯으로 대신하지 않고 거부한다.
+        {
+            platform::LockGuard lock(gate_);
+            target = FindSlot(reviveUnkeyed);
+            if (target == nullptr || target->state != SlotState::Held) {
+                target = nullptr;
+                failRevive = true;
             }
         }
 
