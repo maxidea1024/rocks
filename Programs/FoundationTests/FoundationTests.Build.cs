@@ -234,6 +234,8 @@ public abstract class TestsModule : ModuleRules
         ["TraceControl"] = ["ConfigTestFixtures", "CoreTypeBindings", "TraceAnalysis"],
         // The tool element tests reuse the UiFramework test benches (RichTextTestSupport.h, RegionMapCheck.h, BasicsBench.h — Tests headers).
         ["ToolElements"] = ["UiFramework"],
+        // The material brush tests build UiMaterialDesc parameter tables (Docs/Design/UiToolkit section 41.4 b2).
+        ["UiCore"] = ["MaterialSchema"],
         // The UI material pass filter tests write material shader traits (Docs/Design/UiToolkit section 41.4 b1).
         ["UiRender"] = ["MaterialRuntime"],
         // The widget event binding tests bind widget events to a reflected function of the reflection fixture (Docs/Design/UiToolkit section 21.5a).
