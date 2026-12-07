@@ -39,6 +39,7 @@
 - 개정 80(2026-12-07): 28.3절 RS5b 구현 기록 — 투명 타입 조건, 그리기 항목·정렬, AlphaComposite opacity 핀, Vulkan 깊이 SRV layout.
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
+- 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
 - 개정 78(2026-12-05): RS5a height fog 구현(28.2절) — 장면 안개 데이터 경로, 공유 slot `Fog`, `HeightFogPixel` pass(두 경로), CPU 참조·단위 시험, self-test 장면 E 안개 프레임(장치 6개 PASS).
 - 개정 77(2026-12-05): 28장 RS5 설계 — 나눔(RS5a 안개·RS5b 투명·RS5c distortion·RS5d sky atmosphere·RS5e 대조), RS5a height fog 세부(UE InitFogConstants·GetExponentialHeightFog, 하늘 픽셀도 안개, 블렌드 One·SrcAlpha).
 - 개정 76(2026-12-05): RS4c 구현(27.8절) — occlusion 켬·끔 렌더러 시퀀스 self-test(깊이 bit 동일·V_ref ⊆ 제출·GPU 표지 = CPU 참조·2차 복구·cut·크기 변경), 장면 D 벽 뒤 마스크·WPO, `RendererSceneOutput` culling 시험 출력. RS4 끝.
