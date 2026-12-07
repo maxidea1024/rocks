@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 // 리플렉션 B9l Text 영속 API 시험이다(Docs/Design/ReflectionExtensions.ko.md 13절):
 // TryGetPersistentForm의 세 형태와 Format·숫자 Unsupported, IsIdentical. DeepClone은 문구
@@ -15,7 +16,7 @@ namespace {
 constexpr TextId GreetingId{0x51, 0x52};
 
 void CheckResolves(const Text& text, StringView expected) noexcept {
-    auto resolved = ResolveText(text, {});
+    auto resolved = ResolveText(text, TextContextSnapshot::Source());
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == expected);
 }

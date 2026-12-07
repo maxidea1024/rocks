@@ -1,7 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
-#include <Localization/Catalog.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressParallelFor.h>
@@ -93,7 +92,7 @@ struct Hub {
     }
 
     bool SameSource(const Text& text, StringView expected) noexcept {
-        auto resolved = ResolveText(text, CatalogSnapshot());
+        auto resolved = ResolveText(text, TextContextSnapshot::Source());
         return resolved && resolved.Value().value.View() == expected;
     }
 };

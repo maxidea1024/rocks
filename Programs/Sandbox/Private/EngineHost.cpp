@@ -50,6 +50,7 @@
 #include <Platform/Process.h>
 #include <Progress/ProgressHub.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Core/Optional.h>
 #include <Platform/Atomics.h>
 #include <Platform/Thread.h>
@@ -1353,7 +1354,7 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source = begun.Value().MakeSplashSource(allocator, nullptr)) {
+            if (auto source = begun.Value().MakeSplashSource(allocator, TextContextSnapshot::Source())) {
                 desc.source = source.Value();
             }
 

@@ -1369,7 +1369,8 @@ private:
                                        ObjectHandle outer, StringView name,
                                        ObjectOrigin origin = ObjectOrigin::Default,
                                        const void* creationKey = nullptr,
-                                       const ObjectSlotHold* revive = nullptr) noexcept;
+                                       const ObjectSlotHold* revive = nullptr,
+                                       ObjectHandle reviveUnkeyed = {}) noexcept;
     // ObjectSlotHold::Release의 본문이다(소유 스레드가 아니면 Fatal).
     void ReleaseHold(ObjectSlotHold&) noexcept;
     // 객체가 없는 슬롯을 다음 generation의 빈 슬롯(한도면 Exhausted)으로 돌린다(회수 끝·묶음 놓기 —

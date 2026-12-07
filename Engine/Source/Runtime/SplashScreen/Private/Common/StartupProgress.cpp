@@ -2,8 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Localization/Catalog.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 #include <Progress/ProgressBinding.h>
@@ -38,7 +37,7 @@ uint64 StartupDefaultClock(void* context) noexcept {
     return platform::MonotonicNanoseconds();
 }
 
-// 스플래시 상태 원천의 문맥이다(7.1절). 시작 작업 id·자기 스냅샷·cursor·카탈로그 사본만 갖는다.
+// 스플래시 상태 원천의 문맥이다(7.1절). 시작 작업 id·자기 스냅샷·cursor·문맥 사본만 갖는다.
 struct StartupSourceContext {
     explicit StartupSourceContext(Allocator& memory) noexcept
         : allocator(memory), snapshot(memory), resolved(memory) {
@@ -48,7 +47,7 @@ struct StartupSourceContext {
     ProgressTaskId task = NoProgressTask;
     ProgressSnapshot snapshot;
     uint64 cursor = 0;
-    CatalogSnapshot catalog;
+    TextContextSnapshot context;
     String resolved;
     // 마지막으로 보고한 값이다.
     double fraction = 0.0;
@@ -104,8 +103,7 @@ bool StartupPoll(void* context, SplashStatus& out) noexcept {
         // 않게 지난 값과 큰 쪽을 쓴다.
         fraction = view->selfFraction > fraction ? view->selfFraction : fraction;
         if (const Text* picked = StartupPickMessage(*view)) {
-            const CatalogSnapshot& catalog = source.catalog;
-            if (auto resolved = ResolveText(*picked, catalog)) {
+            if (auto resolved = ResolveText(*picked, source.context)) {
                 source.resolved = Move(resolved.Value().value);
                 message = source.resolved.View();
             }
@@ -399,7 +397,12 @@ Result<ProgressCounter> StartupProgress::MakeStepCounter(uint64 total) noexcept 
 }
 
 Result<SplashStatusSource>
-StartupProgress::MakeSplashSource(Allocator& allocator, const CatalogSnapshot* catalog) noexcept {
+StartupProgress::MakeSplashSource(Allocator& allocator,
+                                  const TextContextSnapshot& textContext) noexcept {
+    if (!textContext.IsValid()) {
+        return Result<SplashStatusSource>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto memory = allocator.Allocate(sizeof(StartupSourceContext), alignof(StartupSourceContext));
     if (!memory) {
         return Result<SplashStatusSource>::Failure(memory.Error());
@@ -407,15 +410,7 @@ StartupProgress::MakeSplashSource(Allocator& allocator, const CatalogSnapshot* c
 
     auto* context = InitializeAt<StartupSourceContext>(memory.Value(), allocator);
     context->task = TaskId();
-    if (catalog != nullptr && catalog->IsValid()) {
-        auto copy = catalog->Clone();
-        if (!copy) {
-            StartupReleaseSource(context);
-            return Result<SplashStatusSource>::Failure(copy.Error());
-        }
-
-        context->catalog = Move(copy.Value());
-    }
+    context->context = textContext;
 
     SplashStatusSource source;
     source.poll = StartupPoll;

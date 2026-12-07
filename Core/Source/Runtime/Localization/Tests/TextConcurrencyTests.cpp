@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace text_concurrency_tests_file {
@@ -38,7 +39,7 @@ void ReadDuringPublication(void* raw) noexcept {
     }
     for (usize iteration = 0; iteration < 200; ++iteration) {
         // 공개 순서와 무관한 고정 golden: 시작 전에 보존한 en snapshot은 절대 변하지 않는다.
-        auto oldText = ResolveText(context.text, context.retained);
+        auto oldText = ResolveText(context.text, test::localization::ContextOf(context.retained));
         REQUIRE(oldText);
         CHECK(oldText.Value().value.View() == StringView("Hello Rocks"));
         CHECK(context.retained.Culture() == StringView("en"));
@@ -49,7 +50,7 @@ void ReadDuringPublication(void* raw) noexcept {
             CHECK(current.Error() == ErrorCode::ShuttingDown);
             continue;
         }
-        auto result = ResolveText(context.text, current.Value());
+        auto result = ResolveText(context.text, test::localization::ContextOf(current.Value()));
         REQUIRE(result);
         // 동시에 게시된 하나의 tuple이어야 한다. 서로 다른 snapshot의 필드 혼합은 허용하지 않는다.
         if (current.Value().Revision() == 101) {

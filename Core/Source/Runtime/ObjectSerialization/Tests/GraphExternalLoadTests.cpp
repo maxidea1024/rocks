@@ -172,9 +172,10 @@ TEST(GraphExternalLoad_SccGraphsReferenceEachOtherInOneTransaction) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 1단계: importTypes 수가 externalCount와 다르거나 0이 있으면 InvalidArgument, 미등록 NotFound,
-// struct ID TypeMismatch, 기대 타입(Item)과 양립하지 않는 선언 타입(Other) TypeMismatch다. 선언
-// 타입이 기대 타입의 native 기반(Mark)이면 통과한다(실제 대상은 2b가 판정). 외부 참조 값은 1 ≤ i ≤
+// 1단계: importTypes 수가 externalCount와 다르면 InvalidArgument, 강한 값이 쓰는 타입 없는
+// import(빈 TypeId — 죽은 weak 대상 전용, Strata 17.4절) StaleHandle, 미등록 NotFound, struct ID
+// TypeMismatch, 기대 타입(Item)과 양립하지 않는 선언 타입(Other) TypeMismatch다. 선언 타입이 기대
+// 타입의 native 기반(Mark)이면 통과한다(실제 대상은 2b가 판정). 외부 참조 값은 1 ≤ i ≤
 // externalCount다(0x80000000·externalCount + 1 InvalidArgument). 모두 생성자 전이다.
 TEST(GraphExternalLoad_ValidateChecksImportTypesAndValueRange) {
     SystemAllocator allocator;
@@ -196,7 +197,7 @@ TEST(GraphExternalLoad_ValidateChecksImportTypesAndValueRange) {
                   ErrorCode::InvalidArgument);
             const TypeId zero[] = {ItemType, TypeId{}};
             CHECK(ValidateOnly(allocator, registry, types, graph.View(), zero) ==
-                  ErrorCode::InvalidArgument);
+                  ErrorCode::StaleHandle);
             const TypeId unknown[] = {ItemType, TypeId{0x4745, 99}};
             CHECK(ValidateOnly(allocator, registry, types, graph.View(), unknown) ==
                   ErrorCode::NotFound);

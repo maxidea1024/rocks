@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 70(2026-12-07): EI2f8e3e 상세 설계(Sparks struct의 컨테이너·Optional 멤버 — e1 Core XF10b, e2 host, e3 자기 참조).
 - 개정 69(2026-12-07): EI2f8e3d 구현(host Sparks struct 등록 — 12절).
 - 개정 68(2026-12-05): EI2f8e3c 구현(Core XF10a — ExternalFieldStorage 23절).
 - 개정 67(2026-12-05): EI2f8e3b 구현(형식 13 struct 기본값 함수 — 12절).

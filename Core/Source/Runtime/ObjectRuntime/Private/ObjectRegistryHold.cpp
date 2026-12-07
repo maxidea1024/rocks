@@ -154,6 +154,7 @@ Result<ObjectSlotHold> ObjectRegistry::HoldSlots(const ObjectAccessContext& acce
             Entry* entry = ::new (hold.entries_ + position) Entry();
             entry->handle = handles[position];
             entry->outer = ColdOf(slot).outer;
+            entry->order = static_cast<uint32>(position);
             if (const NameRecord* record = ColdOf(slot).name) {
                 entry->keyed = true;
                 entry->keyHash = record->keyHash;
@@ -166,15 +167,16 @@ Result<ObjectSlotHold> ObjectRegistry::HoldSlots(const ObjectAccessContext& acce
         }
     }
 
-    // (3) 열쇠 있는 항목을 해시 순으로 앞에 모은다(잠금 밖 — Registry 상태를 읽지 않는다). 같은
-    // (Outer, 열쇠) 둘은 되살릴 슬롯을 정할 수 없어 거부한다.
+    // (3) 열쇠 있는 항목을 해시 순으로 앞에 모으고 열쇠 없는 항목은 등록 순서대로 뒤에 둔다(잠금
+    // 밖 — Registry 상태를 읽지 않는다). 같은 (Outer, 열쇠) 둘은 되살릴 슬롯을 정할 수 없어
+    // 거부한다.
     algo::Sort(Span<Entry>(hold.entries_, count),
                [](const Entry& left, const Entry& right) noexcept {
                    if (left.keyed != right.keyed) {
                        return left.keyed;
                    }
 
-                   return left.keyHash < right.keyHash;
+                   return left.keyed ? left.keyHash < right.keyHash : left.order < right.order;
                });
     for (uint32 position = 0; position < hold.keyedCount_; ++position) {
         const Entry& entry = hold.entries_[position];
