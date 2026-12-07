@@ -1395,6 +1395,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
     view.renderSize = IntVec2(SceneSize, SceneSize);
     view.bufferSize = IntVec2(SceneSize, SceneSize);
+    // 정확 대조라 jitter가 없어야 한다(29.9절 — 기본 AA는 TAA).
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
     // 장면 D·E는 같은 카메라의 Deferred view도 그린다(25.5절 RS2c — 두 경로 대조, 출력은 Forward+
     // 다음).
     render::ViewDesc deferredView = view;

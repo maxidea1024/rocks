@@ -8,6 +8,7 @@
 #include "Gallery/ContentBrowser/BrowserAssetType.h"
 #include "Gallery/ContentBrowser/BrowserView.h"
 #include "Gallery/GalleryCapture.h"
+#include "Gallery/GalleryMaterials.h"
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
@@ -104,6 +105,9 @@ constexpr int WebImagesGalleryTestExitCode = 13;
 constexpr int WebImagesPriorityTestExitCode = 14;
 // 견본 목록 파일(Content/WebImages.json5)을 읽지 못했다(원인은 Error 로그).
 constexpr int WebImageCatalogExitCode = 15;
+// 갤러리 콘텐츠 쿠킹이 있는데 붙이거나 읽지 못했다(self-test — 낡은 쿠킹, Docs/Design/UiToolkit
+// 41.15절 개정 22 4항).
+constexpr int GalleryCookExitCode = 16;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
@@ -138,6 +142,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool frameStats = false;
     bool webImagesPriorityTest = false;
     StringView startTab;
+    StringView galleryContent;
     StringView webImageTestUrl;
     StringView webImagesGalleryTestUrl;
     for (StringView argument : context.Arguments()) {
@@ -147,6 +152,14 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (argument == "--surface-test") {
             surfaceTest = true;
+        }
+
+        // 갤러리 콘텐츠 쿠킹 루트다(없으면 Programs/UiDemo/GalleryContent/Saved/Cooked/<프로파일>).
+        constexpr StringView galleryContentArgument = "--gallery-content=";
+        if (argument.StartsWith(galleryContentArgument)) {
+            galleryContent =
+                argument.SliceBytes(galleryContentArgument.ByteCount(),
+                                    argument.ByteCount() - galleryContentArgument.ByteCount());
         }
 
         constexpr StringView webImageTestArgument = "--web-image-test=";
@@ -254,6 +267,30 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
+    // 갤러리 콘텐츠 쿠킹의 셰이더(엔진·Project 집합)를 붙인다(Docs/Design/UiToolkit 41.15절 b7a).
+    // Release는 엔진 쿠킹만 쓰고 갤러리 머티리얼이 없다. 쿠킹이 있는데 붙이지 못하면 self-test는
+    // 실패하고 창 실행은 머티리얼 없이 간다(원인은 Error).
+    String galleryRoot(allocator);
+    bool galleryCook = !CookedEngineShaders &&
+                       gallery::GalleryMaterials::FindCookedRoot(galleryContent, galleryRoot);
+    if (galleryCook) {
+        if (auto attached = shaderHost.AttachCookedLibraries(allocator, galleryRoot.View());
+            !attached) {
+            Log::Error(LogUiDemo,
+                       "The gallery content cook could not attach its shader libraries ({Error}); "
+                       "re-cook Programs/UiDemo/GalleryContent",
+                       ErrorCodeName(attached.Error()));
+            if (selfTest) {
+                return GalleryCookExitCode;
+            }
+
+            galleryCook = false;
+        }
+    } else if (!galleryContent.IsEmpty()) {
+        Log::Error(LogUiDemo, "--gallery-content has no cooked manifest");
+        return StartArgumentExitCode;
+    }
+
     // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
     // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
     auto created = graphics::CreateMetalDevice(allocator, {});
@@ -287,6 +324,14 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
     LaneUiRenderer renderer(allocator, lane, processor.Ui());
+    // 갤러리 UI 머티리얼이다(렌더러보다 짧고 갤러리 창보다 길다 — 41.15절 개정 22 4항).
+    gallery::GalleryMaterials galleryMaterials(allocator);
+    if (galleryCook) {
+        if (auto loaded = galleryMaterials.Load(context.Modules(), galleryRoot.View(), renderer);
+            !loaded && selfTest) {
+            return GalleryCookExitCode;
+        }
+    }
     if (!webImageTestUrl.IsEmpty()) {
         return VerifyRemoteImagePixels(allocator, renderer, webImageTestUrl);
     }

@@ -6,7 +6,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Platform/Clock.h>
 #include <UiCore/OsFileDragOperation.h>
+#include <UiCore/TimeUnits.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -34,6 +36,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
       closed_(allocator), modals_(allocator), filtered_(allocator) {
+    materialOrigin_ = ReadMaterialClock();
 }
 
 UiWindowSet::~UiWindowSet() noexcept {
@@ -443,10 +446,35 @@ Result<void> UiWindowSet::UploadPaintResources() noexcept {
     return uploaded;
 }
 
+void UiWindowSet::SetMaterialClock(ClockFunction&& clock) noexcept {
+    materialClock_ = Move(clock);
+    materialOrigin_ = ReadMaterialClock();
+    lastMaterialTime_ = -1;
+}
+
+double UiWindowSet::ReadMaterialClock() const noexcept {
+    return materialClock_.IsBound()
+               ? materialClock_.Execute()
+               : static_cast<double>(platform::MonotonicNanoseconds()) * SecondsPerNanosecond;
+}
+
 Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     if (buffer.Targets().IsEmpty()) {
         return Result<void>::Success();
     }
+
+    // 머티리얼 시간은 프레임당 하나다 — 창들이 버퍼 하나를 함께 그린다(41.15절 개정 22 1항).
+    // time은 게임 시간 멈춤·배율이 생기면 realTime과 나뉜다(UE CreateDilated). delta는 UI 프레임
+    // 간격과 같은 상한으로 자른다(그리지 않은 유휴 구간 뒤 한꺼번에 뛰지 않게 — UE FApp DeltaTime).
+    const double now = ReadMaterialClock() - materialOrigin_;
+    double delta = lastMaterialTime_ < 0 ? 0.0 : now - lastMaterialTime_;
+    if (delta > MaxFrameDeltaSeconds) {
+        delta = MaxFrameDeltaSeconds;
+    }
+
+    lastMaterialTime_ = now;
+    buffer.SetMaterialTime({static_cast<float>(now), static_cast<float>(now),
+                            static_cast<float>(delta)});
 
     // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
     auto drawn = UploadPaintResources();

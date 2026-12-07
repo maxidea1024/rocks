@@ -508,6 +508,10 @@ bool VmHost::AppendEnumName(uint64, uint64, StringBuilderBase&) noexcept {
 void VmHost::OnFieldWritten(uint64, const VmLinkedModule&, uint32, uint32) noexcept {
 }
 
+uint64 VmHost::ComponentDraftHandle(uint32) noexcept {
+    return 0;
+}
+
 Result<void> LinkImports(Span<VmLinkedModule* const> modules, StringBuilderBase& reason) noexcept {
     return LinkImports(modules, Span<const VmLinkedModule* const>(), reason);
 }
