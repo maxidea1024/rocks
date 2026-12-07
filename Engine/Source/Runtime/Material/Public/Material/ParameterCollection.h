@@ -27,10 +27,14 @@ public:
           vectorBaseOverrides(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<material::ScalarCollectionParameter> scalars;
-    ROCKS_PROPERTY() Array<material::VectorCollectionParameter> vectors;
+    ROCKS_PROPERTY(Edit, Category = "Material", DisplayName = "Scalar Parameters",
+                   ElementTitle = "name")
+    Array<material::ScalarCollectionParameter> scalars;
+    ROCKS_PROPERTY(Edit, Category = "Material", DisplayName = "Vector Parameters",
+                   ElementTitle = "name")
+    Array<material::VectorCollectionParameter> vectors;
     // 부모 컬렉션(Hard — 실행 때 layout·기본값이 부모에서 온다)이다.
-    ROCKS_PROPERTY() ObjectRef<ParameterCollection> base;
+    ROCKS_PROPERTY(Edit, Category = "Material") ObjectRef<ParameterCollection> base;
     ROCKS_PROPERTY() Array<material::ScalarCollectionBaseOverride> scalarBaseOverrides;
     ROCKS_PROPERTY() Array<material::VectorCollectionBaseOverride> vectorBaseOverrides;
 };

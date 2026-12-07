@@ -45,7 +45,7 @@ public:
     // 들어가므로, 텍스처 등 참조가 쿠킹 패키지에 Hard 간선을 만들지 않게 한다(4.6.1절).
 #if ROCKS_WITH_EDITOR_DATA
     // 부모 함수(함수 또는 함수 인스턴스)다. Build 의존이고 사슬 순환은 V3 오류다.
-    ROCKS_PROPERTY(EditorOnly) ObjectRef<MaterialFunctionBase> parent;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "General") ObjectRef<MaterialFunctionBase> parent;
     ROCKS_PROPERTY(EditorOnly) Array<material::ScalarParameterOverride> scalarOverrides;
     ROCKS_PROPERTY(EditorOnly) Array<material::VectorParameterOverride> vectorOverrides;
     ROCKS_PROPERTY(EditorOnly)

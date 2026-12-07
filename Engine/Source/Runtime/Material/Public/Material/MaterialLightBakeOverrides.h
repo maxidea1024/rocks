@@ -13,10 +13,12 @@ ROCKS_STRUCT()
 struct MaterialLightBakeOverrides {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Optional<bool> castShadowAsMasked;
-    ROCKS_PROPERTY() Optional<float> emissiveBoost;
-    ROCKS_PROPERTY() Optional<float> diffuseBoost;
-    ROCKS_PROPERTY() Optional<float> exportResolutionScale;
+    ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings")
+    Optional<bool> castShadowAsMasked;
+    ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings") Optional<float> emissiveBoost;
+    ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings") Optional<float> diffuseBoost;
+    ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings")
+    Optional<float> exportResolutionScale;
 };
 
 } // namespace rocks
