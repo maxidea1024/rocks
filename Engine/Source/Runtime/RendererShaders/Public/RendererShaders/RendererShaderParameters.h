@@ -425,7 +425,7 @@ struct alignas(16) CombineLutConstants {
     shader::ShaderFloat4 lut;
 };
 
-// 후처리 tone map PS의 그리기별 상수다(64 byte, Renderer 29.4절 RS6a — 셰이더는
+// 후처리 tone map PS의 그리기별 상수다(96 byte, Renderer 29.4절 RS6a·29.8절 RS6c — 셰이더는
 // PostTonemap.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
 struct alignas(16) PostTonemapConstants {
@@ -433,10 +433,36 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderInt4 rect;
     // 1 ÷ 출력 폭·높이, vignette 강도, 1 ÷ preExposure다.
     shader::ShaderFloat4 outputScale;
-    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기(나머지 0)다.
+    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
+    // LDR 중간, 0이면 sRGB 표시 대상에 선형 — 29.8절)이다.
     shader::ShaderFloat4 vignette;
     // bloom 텍스처 폭·높이, bloom 있음(0·1)(나머지 0)이다(29.7절 RS6b).
     shader::ShaderFloat4 bloom;
+    // sharpen ÷ 6, 양자화 dither 폭(0이면 없음 — 1/255), grain UV 오프셋 x·y다(29.8절 RS6c).
+    shader::ShaderFloat4 finish;
+    // 1 ÷ SceneColor 텍스처 폭·높이(grain UV), view 사각형 폭·높이(sharpen 이웃 clamp)다.
+    shader::ShaderFloat4 grain;
+};
+
+// FXAA PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c — 셰이더는 PostFxaa.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostFxaa", RootConstants)
+struct alignas(16) PostFxaaConstants {
+    // 출력 사각형 min x·y(나머지 0)다. 입력은 원점 사각형이다.
+    shader::ShaderInt4 area;
+    // 입력 텍스처 폭·높이(= render 크기, 나머지 0)다.
+    shader::ShaderFloat4 extents;
+    // UE fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin, 선형으로 되돌림(0·1)이다.
+    shader::ShaderFloat4 quality;
+};
+
+// spatial upscale PS의 그리기별 상수다(32 byte, Renderer 29.8절 RS6c — 셰이더는
+// PostUpscale.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)
+struct alignas(16) PostUpscaleConstants {
+    // 출력 사각형 min x·y, 방식(UpscaleMethod 값), 선형으로 되돌림(0·1)이다.
+    shader::ShaderInt4 area;
+    // 입력 폭·높이(= render 크기), 출력 사각형 폭·높이다.
+    shader::ShaderFloat4 sizes;
 };
 
 // bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는

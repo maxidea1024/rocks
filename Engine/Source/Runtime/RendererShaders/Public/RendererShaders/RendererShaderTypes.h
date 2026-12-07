@@ -85,6 +85,11 @@ inline constexpr char BloomInputName[] = "BloomInput";
 inline constexpr char BloomFilterName[] = "BloomFilter";
 inline constexpr char BloomAdditiveName[] = "BloomAdditive";
 inline constexpr char PostBloomName[] = "Bloom";
+// FXAA PS(29.8절 RS6c — PostFxaaConstants, 읽기 LdrColor)·spatial upscale PS(PostUpscaleConstants,
+// 읽기 LdrColor). VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
+ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
+inline constexpr char PostLdrColorName[] = "LdrColor";
 // bloom CS group 한 변이다.
 inline constexpr uint32 BloomGroupSide = 8;
 // histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
