@@ -49,6 +49,7 @@ Result<void> ConstructionContext::ReviveFrom(const ObjectSlotHold& hold) noexcep
     }
 
     revive_ = hold.IsEmpty() ? nullptr : &hold;
+    reviveUnkeyed_ = 0;
     return Result<void>::Success();
 }
 
@@ -224,11 +225,22 @@ Result<ObjectHandle> ConstructionContext::CreateImpl(TypeId type, const void* na
         return Result<ObjectHandle>::Failure(error_);
     }
 
+    // Outer도 이름도 없는 Create는 열쇠 없는 hold 항목을 등록 순서대로 받는다(17.4절).
+    ObjectHandle unkeyed;
+    if (revive_ != nullptr && outer.IsNull() && name.IsEmpty() &&
+        reviveUnkeyed_ < revive_->UnkeyedCount()) {
+        unkeyed = revive_->UnkeyedAt(reviveUnkeyed_);
+    }
+
     auto object = registry_.CreatePending(access_, type, transaction_, nativeType, outer, name,
-                                          origin, worldOnlyCreationKey_, revive_);
+                                          origin, worldOnlyCreationKey_, revive_, unkeyed);
     if (!object) {
         error_ = object.Error();
         return Result<ObjectHandle>::Failure(error_);
+    }
+
+    if (!unkeyed.IsNull()) {
+        ++reviveUnkeyed_;
     }
 
     auto stored = staged_.TryPushBack(object.Value());

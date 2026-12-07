@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct FloatToUIntProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() FloatToIntMode mode = FloatToIntMode::Truncate;
+    ROCKS_PROPERTY(Edit, Category = "Float to Int") FloatToIntMode mode = FloatToIntMode::Truncate;
 };
 
 } // namespace rocks::material

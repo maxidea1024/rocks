@@ -13,8 +13,9 @@ ROCKS_STRUCT()
 struct SceneDepthWithoutWaterProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
-    ROCKS_PROPERTY() float fallbackDepth = 1000000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Scene Depth Without Water")
+    SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
+    ROCKS_PROPERTY(Edit, Category = "Scene Depth Without Water") float fallbackDepth = 1000000.0f;
 };
 
 } // namespace rocks::material

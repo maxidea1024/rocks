@@ -19,8 +19,8 @@ struct SwitchProperties {
         : description(allocator), inputs(allocator) {
     }
 
-    ROCKS_PROPERTY() String description;
-    ROCKS_PROPERTY() Array<SwitchInput> inputs;
+    ROCKS_PROPERTY(Edit, Category = "Switch") String description;
+    ROCKS_PROPERTY(Edit, Category = "Switch") Array<SwitchInput> inputs;
 };
 
 } // namespace rocks::material

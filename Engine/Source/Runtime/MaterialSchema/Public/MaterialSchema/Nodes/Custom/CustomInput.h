@@ -12,7 +12,7 @@ struct CustomInput {
     ROCKS_GENERATED_BODY()
 
     // 입력 핀 이름이다(동적 핀 키·HLSL 인자 이름).
-    ROCKS_PROPERTY() Name inputName;
+    ROCKS_PROPERTY(Edit, Category = "Custom Input") Name inputName;
 };
 
 } // namespace rocks::material

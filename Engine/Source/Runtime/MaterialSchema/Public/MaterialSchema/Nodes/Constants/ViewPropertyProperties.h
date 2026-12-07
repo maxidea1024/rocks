@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct ViewPropertyProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ExposedViewProperty property = ExposedViewProperty::FieldOfView;
+    ROCKS_PROPERTY(Edit, Category = "View Property", DisplayName = "View Property")
+    ExposedViewProperty property = ExposedViewProperty::FieldOfView;
 };
 
 } // namespace rocks::material

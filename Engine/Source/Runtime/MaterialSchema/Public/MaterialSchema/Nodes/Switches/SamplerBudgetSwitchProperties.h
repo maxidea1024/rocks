@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct SamplerBudgetSwitchProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() uint32 requiredSamplers = 16;
+    ROCKS_PROPERTY(Edit, Category = "Required Samplers Switch", SliderMin = 16, SliderMax = 255)
+    uint32 requiredSamplers = 16;
 };
 
 } // namespace rocks::material

@@ -13,9 +13,10 @@ ROCKS_STRUCT()
 struct ConvertOutput {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ConvertValueType type = ConvertValueType::Scalar;
+    ROCKS_PROPERTY(Edit, Category = "Convert") ConvertValueType type = ConvertValueType::Scalar;
     // 대응이 없는 성분의 값이다.
-    ROCKS_PROPERTY() LinearColor defaultValue = LinearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    ROCKS_PROPERTY(Edit, Category = "Convert")
+    LinearColor defaultValue = LinearColor(0.0f, 0.0f, 0.0f, 1.0f);
 };
 
 } // namespace rocks::material

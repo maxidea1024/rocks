@@ -33,7 +33,11 @@ struct VertexInputUsage {
     }
 
     // 선언 순서이고 중복이 없다(AddVertexInput으로만 넣는다).
-    ROCKS_PROPERTY() Array<Name> vertexInputs;
+    ROCKS_PROPERTY(Edit, Category = "Usage",
+                   Help =
+                       "Vertex input types this material is compiled for. The cooker also adds the "
+                       "types of the meshes that use it.")
+    Array<Name> vertexInputs;
 };
 
 // name이 있는가(Name 비교 규칙).

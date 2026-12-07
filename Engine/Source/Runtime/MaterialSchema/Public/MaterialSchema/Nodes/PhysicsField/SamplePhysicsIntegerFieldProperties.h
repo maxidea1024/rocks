@@ -14,8 +14,10 @@ ROCKS_STRUCT()
 struct SamplePhysicsIntegerFieldProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
-    ROCKS_PROPERTY() PhysicsFieldIntegerType fieldTarget = PhysicsFieldIntegerType::DynamicState;
+    ROCKS_PROPERTY(Edit, Category = "Sample Physics Integer Field")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Field Setup", DisplayName = "Target Type")
+    PhysicsFieldIntegerType fieldTarget = PhysicsFieldIntegerType::DynamicState;
 };
 
 } // namespace rocks::material

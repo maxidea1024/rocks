@@ -12,12 +12,13 @@ ROCKS_STRUCT()
 struct VolumetricAdvancedOutputProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool perSamplePhaseEvaluation = false;
-    ROCKS_PROPERTY() uint32 multiScatteringApproximationOctaveCount = 0;
-    ROCKS_PROPERTY() bool groundContribution = false;
-    ROCKS_PROPERTY() bool grayScaleMaterial = false;
-    ROCKS_PROPERTY() bool rayMarchVolumeShadow = true;
-    ROCKS_PROPERTY() bool clampMultiScatteringContribution = true;
+    ROCKS_PROPERTY(Edit, Category = "Phase") bool perSamplePhaseEvaluation = false;
+    ROCKS_PROPERTY(Edit, Category = "Multi-Scattering", Min = 0, Max = 2, SliderMax = 1)
+    uint32 multiScatteringApproximationOctaveCount = 0;
+    ROCKS_PROPERTY(Edit, Category = "Options") bool groundContribution = false;
+    ROCKS_PROPERTY(Edit, Category = "Options") bool grayScaleMaterial = false;
+    ROCKS_PROPERTY(Edit, Category = "Options") bool rayMarchVolumeShadow = true;
+    ROCKS_PROPERTY(Edit, Category = "Options") bool clampMultiScatteringContribution = true;
 };
 
 } // namespace rocks::material

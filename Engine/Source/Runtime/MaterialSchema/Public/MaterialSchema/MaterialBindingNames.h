@@ -1,0 +1,49 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+
+// 머티리얼 생성 원문의 자원 이름이다(Docs/Design/MaterialSystem 7.4절 9항, UiToolkit 41.11절 2항).
+// 원문 작성기(MaterialCompiler)가 이 이름으로 쓰고, 머티리얼 pass를 여는
+// 렌더러(Renderer·UiRender)가 이 이름으로 binding 자리를 찾는다 — 셋이 같은 상수를 쓴다.
+//   상수 블록                 MaterialConstants
+//   텍스처 slot k              MaterialTexture<k>
+//   그 짝 샘플러               MaterialTexture<k>Sampler
+//   공유 샘플러                SharedWrapSampler·SharedClampSampler
+//
+// 사용 예(렌더러가 slot 자리를 찾을 때):
+//   char name[material::MaterialTextureNameBytes];
+//   const auto slot = graphics::FindTextureSlot(layout, material::MaterialTextureName(k, name));
+namespace rocks::material {
+
+inline constexpr StringView MaterialConstantsName("MaterialConstants");
+inline constexpr StringView MaterialTexturePrefix("MaterialTexture");
+inline constexpr StringView MaterialSamplerSuffix("Sampler");
+inline constexpr StringView SharedWrapSamplerName("SharedWrapSampler");
+inline constexpr StringView SharedClampSamplerName("SharedClampSampler");
+// 텍스처 slot 이름 버퍼 byte 수다(접두 + 10진 번호 최대 10자리 + NUL).
+inline constexpr usize MaterialTextureNameBytes = 32;
+
+// "MaterialTexture<slot>"을 out에 쓰고(NUL 종료) 그 이름을 돌려준다.
+inline StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
+    usize length = MaterialTexturePrefix.ByteCount();
+    for (usize index = 0; index < length; ++index) {
+        out[index] = MaterialTexturePrefix.Data()[index];
+    }
+
+    char digits[MaterialTextureNameBytes] = {};
+    usize count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + slot % 10);
+        slot /= 10;
+    } while (slot != 0);
+
+    while (count > 0) {
+        out[length++] = digits[--count];
+    }
+
+    out[length] = '\0';
+    return StringView(out, length);
+}
+
+} // namespace rocks::material

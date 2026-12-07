@@ -18,8 +18,9 @@ struct OperatorProperties {
     explicit OperatorProperties(Allocator& allocator) noexcept : dynamicInputs(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<OperatorInput> dynamicInputs;
-    ROCKS_PROPERTY() OperatorKind operatorKind = OperatorKind::Add;
+    ROCKS_PROPERTY(Edit, Category = "Dynamic Inputs") Array<OperatorInput> dynamicInputs;
+    ROCKS_PROPERTY(Edit, Category = "Operator", DisplayName = "Operator")
+    OperatorKind operatorKind = OperatorKind::Add;
 };
 
 } // namespace rocks::material

@@ -641,6 +641,13 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
             graphics::PipelineHandle current = pipelines.solid;
             for (usize index = 0; index < batch.commands.Size(); ++index) {
                 const DrawCommand& command = batch.commands[index];
+                // 머티리얼 명령은 b3 머티리얼 pass가 그린다(41.4절 b3). 이 렌더러는 아직 머티리얼을
+                // 등록하지 않으므로(CreateMaterial Unsupported) 다른 렌더러의 id다 — 단색으로
+                // 그리지 않고 건너뛴다.
+                if (!command.material.IsNull()) {
+                    continue;
+                }
+
                 // 텍스처 id가 있는 명령은 텍스처로 그린다. 모르는·해제된 id(빈 handle)나 아직
                 // 준비되지 않은 텍스처는 그 명령을 건너뛴다(단색으로 그리지 않는다 — 18.4절).
                 const bool textured = !command.resource.IsNull();

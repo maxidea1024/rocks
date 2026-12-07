@@ -286,6 +286,15 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
                                : brush.outline.cornerRadii;
         box.outlineWidth = brush.outline.width;
         box.outlineColor = brush.outline.color;
+        if (!brush.material.IsNull()) {
+            // 머티리얼 TexCoord 0은 Image처럼 brush uv·mirror다(UE ElementBatcher 사각형 경로).
+            // 모양은 정점 로컬 uv(material.xy)로 정하므로 비머티리얼처럼 0..1에 묶이지 않는다.
+            const Box2<float> uv = brush.uv;
+            box.uvStart = {brush.mirrorX ? uv.max.x : uv.min.x,
+                           brush.mirrorY ? uv.max.y : uv.min.y};
+            box.uvEnd = {brush.mirrorX ? uv.min.x : uv.max.x, brush.mirrorY ? uv.min.y : uv.max.y};
+        }
+
         return addPiece({});
     }
 

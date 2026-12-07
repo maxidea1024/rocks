@@ -11,10 +11,10 @@ ROCKS_STRUCT()
 struct ComponentMaskProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool r {};
-    ROCKS_PROPERTY() bool g {};
-    ROCKS_PROPERTY() bool b {};
-    ROCKS_PROPERTY() bool a {};
+    ROCKS_PROPERTY(Edit, Category = "Component Mask") bool r {};
+    ROCKS_PROPERTY(Edit, Category = "Component Mask") bool g {};
+    ROCKS_PROPERTY(Edit, Category = "Component Mask") bool b {};
+    ROCKS_PROPERTY(Edit, Category = "Component Mask") bool a {};
 };
 
 } // namespace rocks::material

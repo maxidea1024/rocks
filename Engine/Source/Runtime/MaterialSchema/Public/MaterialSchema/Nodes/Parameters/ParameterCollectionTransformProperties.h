@@ -17,11 +17,12 @@ struct ParameterCollectionTransformProperties {
     ROCKS_GENERATED_BODY()
 
     // 기대 클래스는 ParameterCollection다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference collection;
-    ROCKS_PROPERTY() Name parameterName;
+    ROCKS_PROPERTY(Edit, Category = "Collection Transform") MaterialAssetReference collection;
+    ROCKS_PROPERTY(Edit, Category = "Collection Transform") Name parameterName;
     // 컬렉션 파라미터를 찾는 id다(UE ParameterId — 이름은 진단 문구에만 쓴다).
     ROCKS_PROPERTY() Guid parameterId {};
-    ROCKS_PROPERTY() CollectionTransformType transformType = CollectionTransformType::Position;
+    ROCKS_PROPERTY(Edit, Category = "Collection Transform")
+    CollectionTransformType transformType = CollectionTransformType::Position;
 };
 
 } // namespace rocks::material

@@ -11,8 +11,8 @@ ROCKS_STRUCT()
 struct BumpOffsetProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float referencePlane = 0.5f;
-    ROCKS_PROPERTY() uint32 constCoordinate = 0;
+    ROCKS_PROPERTY(Edit, Category = "Bump Offset") float referencePlane = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Bump Offset") uint32 constCoordinate = 0;
 };
 
 } // namespace rocks::material

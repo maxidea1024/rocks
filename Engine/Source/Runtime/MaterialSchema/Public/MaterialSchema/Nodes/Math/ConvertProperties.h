@@ -22,9 +22,9 @@ struct ConvertProperties {
           convertMappings(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<ConvertInput> convertInputs;
-    ROCKS_PROPERTY() Array<ConvertOutput> convertOutputs;
-    ROCKS_PROPERTY() String nodeName;
+    ROCKS_PROPERTY(Edit, Category = "Convert") Array<ConvertInput> convertInputs;
+    ROCKS_PROPERTY(Edit, Category = "Convert") Array<ConvertOutput> convertOutputs;
+    ROCKS_PROPERTY(Edit, Category = "Convert") String nodeName;
     // 입력 성분 → 출력 성분 대응이다(UE ConvertMappings — 그래프 편집이 채운다).
     ROCKS_PROPERTY() Array<ConvertMapping> convertMappings;
 };
