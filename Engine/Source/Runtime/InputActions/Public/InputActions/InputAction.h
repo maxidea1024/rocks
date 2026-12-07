@@ -37,7 +37,7 @@ public:
     // 저장·리바인딩·바인딩 참조 키다. 에셋은 0으로 두면 AssetId를 쓴다(EffectiveId). 실효 id가
     // 0이면 잘못된 액션이다(검증이 거부한다).
     ROCKS_PROPERTY() Guid id;
-    ROCKS_PROPERTY() InputActionSettings settings;
+    ROCKS_PROPERTY(Edit, Category = "Action", FlattenStruct) InputActionSettings settings;
     // settings.modifiers의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).
     ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
 };
