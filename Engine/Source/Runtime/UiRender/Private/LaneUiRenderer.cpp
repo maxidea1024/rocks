@@ -221,6 +221,7 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
 }
 
 LaneUiRenderer::~LaneUiRenderer() noexcept {
+    ClearMaterials();
     // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
     // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
     PostUploadSubmit();

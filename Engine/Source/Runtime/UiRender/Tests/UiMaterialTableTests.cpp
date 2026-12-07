@@ -488,9 +488,64 @@ TEST(UiRender_MaterialChoiceTable) {
     REQUIRE(!stale);
     CHECK(stale.Error() == ErrorCode::StaleHandle);
     REQUIRE(table.SetDefault(NoUiMaterial));
+
+    // Wait 행: 자기 Wait → Wait, 자기 Skip + 대체 Wait → Wait(문맥 없는 표의 행은 Wait다).
+    UiMaterialTable waiting(allocator);
+    REQUIRE(waiting.Create(MaterialA, good.Source(allocator), {}));
+    const UiMaterialRow* wait = waiting.Find(MaterialA);
+    REQUIRE(wait != nullptr && wait->verdict == UiMaterialVerdict::Wait);
+    CHECK(ChooseUiMaterial(wait, fallback, true) == UiMaterialChoice::Wait);
+    CHECK(ChooseUiMaterial(own, wait, true) == UiMaterialChoice::Wait);
+
     // 같은 index를 새 generation으로 다시 넣을 수 있다.
     REQUIRE(table.Create(UiMaterialId{2, 2}, good.Source(allocator), {}));
     CHECK(table.Find(UiMaterialId{2, 2}) != nullptr && table.Find(MaterialB) == nullptr);
+}
+
+TEST(UiRender_MaterialTableCreateIdentity) {
+    SystemAllocator allocator;
+    TestContext context;
+    UiMaterialTable table(allocator);
+    table.SetContext(&context.context);
+    const TestMaterial good(allocator, {});
+    REQUIRE(good.ready);
+    REQUIRE(table.Create(UiMaterialId{1, 3}, good.Source(allocator), {}));
+    // 같은 id는 AlreadyExists, 낮은 generation은 StaleHandle이다.
+    auto same = table.Create(UiMaterialId{1, 3}, good.Source(allocator), {});
+    REQUIRE(!same);
+    CHECK(same.Error() == ErrorCode::AlreadyExists);
+    auto older = table.Create(UiMaterialId{1, 2}, good.Source(allocator), {});
+    REQUIRE(!older);
+    CHECK(older.Error() == ErrorCode::StaleHandle);
+    // 살아 있는 행보다 새 generation이면 해제를 놓친 것이라 옛 행을 대체한다.
+    REQUIRE(table.SetDefault(UiMaterialId{1, 3}));
+    REQUIRE(table.Create(UiMaterialId{1, 4}, good.Source(allocator), {}));
+    CHECK(table.Find(UiMaterialId{1, 3}) == nullptr && table.Find(UiMaterialId{1, 4}) != nullptr);
+    CHECK(table.LiveCount() == 1 && table.Default() == NoUiMaterial);
+    // Clear는 generation 기록도 비운다(새 발급자가 1부터 쓴다).
+    table.Clear();
+    CHECK(table.LiveCount() == 0);
+    REQUIRE(table.Create(UiMaterialId{1, 1}, good.Source(allocator), {}));
+    CHECK(table.Find(UiMaterialId{1, 1}) != nullptr);
+}
+
+TEST(UiRender_MaterialTableHandleChangeRaisesRevision) {
+    SystemAllocator allocator;
+    TestContext context;
+    UiMaterialTable table(allocator);
+    table.SetContext(&context.context);
+    // 판정·상수가 같아도 handle만 바뀌면 revision이 오른다(GPU 상태가 새 텍스처를 묶는다).
+    const UiMaterialTextureInput first[] = {LiveTexture(8, 8)};
+    const UiMaterialRow* row = CreateOne(table, allocator, {.usesTexture = true}, first);
+    REQUIRE(Is(row, UiMaterialVerdict::Draw, UiMaterialReason::None));
+    const uint64 revision = row->revision;
+    UiMaterialTextureInput second = LiveTexture(8, 8);
+    second.handle = render::RenderHandle{SlotHandle{4, 1}};
+    REQUIRE(table.UpdateTextures(MaterialA, Span<const UiMaterialTextureInput>(&second, 1)));
+    CHECK(row->revision == revision + 1);
+    // 같은 칸이면 그대로다.
+    REQUIRE(table.UpdateTextures(MaterialA, Span<const UiMaterialTextureInput>(&second, 1)));
+    CHECK(row->revision == revision + 1);
 }
 
 } // namespace rocks::ui::ui_material_table_tests_file
