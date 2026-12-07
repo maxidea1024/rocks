@@ -502,6 +502,12 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
         CHECK(renderer.LiveMaterials() == 0);
         CHECK(bench.laneRenderer.Materials().Find(id) == nullptr);
         CHECK(bench.laneRenderer.Materials().Default() == NoUiMaterial);
+        // 열지 않은 lane 렌더러는 GPU 캐시가 없다(진단 모두 0 — 41.15절 b7b2 1항).
+        const UiMaterialDiagnostics diagnostics = bench.laneRenderer.MaterialDiagnostics();
+        CHECK(diagnostics.gpuStates == 0 && diagnostics.pipelines == 0 &&
+              diagnostics.failedPipelines == 0 && diagnostics.unknownReports == 0 &&
+              diagnostics.tintReports == 0 && diagnostics.unresolvedReports == 0 &&
+              !diagnostics.noProjectReported && !diagnostics.projectSet);
     }
 
     REQUIRE(bench.lane.Shutdown());

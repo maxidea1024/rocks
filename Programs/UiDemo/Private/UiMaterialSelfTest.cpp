@@ -5,7 +5,13 @@
 #include <UiRender/UiLaneRenderer.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/ScopeExit.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <Platform/Atomics.h>
+#include <Platform/Memory.h>
+#include <UiFramework/Materials/MaterialBrush.h>
 #include <Core/Text/NamePool.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
@@ -65,12 +71,58 @@ constexpr LinearColor RippleRight{0.95f, 0.55f, 0.1f, 1.0f};
 constexpr int RippleIdentityTolerance = 3;
 constexpr int RippleMinimumChange = 60;
 
+// 렌더러 진단 판정(41.15절 b7b2)이다. 로그 범주는 UiRender 표·lane 머티리얼 로그 범주다.
+constexpr StringView UiRenderLogCategory = "UiRender";
+constexpr uint32 LogFlushTimeoutMilliseconds = 10000;
+// tint 단색이다(선형·sRGB 타깃 모두 G는 밝고 R·B는 어둡다).
+constexpr LinearColor FallbackTint{0.0f, 1.0f, 0.0f, 1.0f};
+constexpr uint8 TintMinGreen = 250;
+constexpr uint8 TintMaxRedBlue = 5;
+// 기본 머티리얼 그림 가운데 픽셀이 바탕·그라디언트와 달라야 하는 RGB 차이 합 하한이다.
+constexpr int DefaultMinimumChange = 30;
+// 모양별 파이프라인 판정의 둥근 상자 반경(px)이다.
+constexpr float RoundedShapeRadius = 4.0f;
+// 텍스처 실패 사본에 넣을 해제된 텍스처의 크기다.
+constexpr uint32 ReleasedTextureSize = 4;
+// 코드 desc 상수 값이다(그리지 않는다 — Project 집합이 없으면 tint다).
+constexpr float FallbackConstant = 0.5f;
+// 코드 desc의 셰이더 집합 id 첫 byte다(0이 아니면 된다).
+constexpr uint8 FallbackShaderSetByte = 0x5A;
+
 constexpr StringView ProgressName = "Progress";
 constexpr StringView StrengthName = "Strength";
 
 // lane 머티리얼 선택 수다(읽기는 캡처를 기다린 뒤 — lane이 쉬는 동안이다). 렌더마다 증감을 단언하고
 // 실패 진단에도 남긴다.
 const UiLaneRenderer* LaneStatistics = nullptr;
+
+// 범주 UiRender의 Warning·Error 수를 센다(출력 스레드가 쓴다 — 읽기는 Flush 뒤).
+class UiRenderLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == UiRenderLogCategory) {
+            if (event.level == LogLevel::Warning) {
+                (void)warnings.FetchAdd<platform::MemoryOrder::Relaxed>(1);
+            } else if (event.level == LogLevel::Error) {
+                (void)errors.FetchAdd<platform::MemoryOrder::Relaxed>(1);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    platform::Atomic<uint32> warnings{0};
+    platform::Atomic<uint32> errors{0};
+};
+
+struct LogCounts {
+    uint32 warnings = 0;
+    uint32 errors = 0;
+};
+
+// 진단 판정 동안 붙인 sink다(VerifyUiMaterialPixels·VerifyUiMaterialFallback이 붙이고 뗀다).
+LogSystem* RenderLogSystem = nullptr;
+UiRenderLogCounter* RenderLogs = nullptr;
 
 int Fail(StringView step) noexcept {
     Log::Error(LogUiMaterialSelfTest, "UI material pixel self-test failed: {Step}", step);
@@ -81,9 +133,50 @@ int Fail(StringView step) noexcept {
             "UI lane material commands so far: {Draws} drawn, {Tints} tint, {Waits} waiting, "
             "{Skipped} skipped",
             stats.materialDraws, stats.materialTints, stats.materialWaits, stats.commandsSkipped);
+        const UiMaterialDiagnostics diagnostics = LaneStatistics->MaterialDiagnostics();
+        Log::Error(LogUiMaterialSelfTest,
+                   "UI lane material cache: {States} GPU states, {Pipelines} pipelines ({Failed} "
+                   "failed), reports {Unknown} unknown, {Tint} tint, {Unresolved} unresolved, no "
+                   "project set reported {NoProject}",
+                   diagnostics.gpuStates, diagnostics.pipelines, diagnostics.failedPipelines,
+                   diagnostics.unknownReports, diagnostics.tintReports,
+                   diagnostics.unresolvedReports, diagnostics.noProjectReported);
     }
 
     return UiMaterialPixelsFailed;
+}
+
+// 지금까지의 UiRender 로그 수다(출력이 sink에 닿을 때까지 기다린다). 기다림이 끝나지 않으면
+// 거짓이다.
+bool ReadLogs(LogCounts& counts) noexcept {
+    if (RenderLogSystem == nullptr || RenderLogs == nullptr ||
+        !RenderLogSystem->Flush(LogFlushTimeoutMilliseconds)) {
+        return false;
+    }
+
+    counts = {RenderLogs->warnings.Load<platform::MemoryOrder::Acquire>(),
+              RenderLogs->errors.Load<platform::MemoryOrder::Acquire>()};
+    return true;
+}
+
+// before 뒤로 UiRender Warning·Error가 정확히 warnings·errors개 늘었는지다(아니면 Error 로그).
+bool ExpectLogs(const LogCounts& before, uint32 warnings, uint32 errors, StringView step) noexcept {
+    LogCounts now;
+    if (!ReadLogs(now)) {
+        Log::Error(LogUiMaterialSelfTest, "UI render logs could not be flushed for {Step}", step);
+        return false;
+    }
+
+    if (now.warnings - before.warnings != warnings || now.errors - before.errors != errors) {
+        Log::Error(LogUiMaterialSelfTest,
+                   "{Step}: UiRender logged {Warnings} warnings and {Errors} errors, expected "
+                   "{ExpectedWarnings} and {ExpectedErrors}",
+                   step, now.warnings - before.warnings, now.errors - before.errors, warnings,
+                   errors);
+        return false;
+    }
+
+    return true;
 }
 
 const uint8* Pixel(const Array<uint8>& rgba, uint32 width, uint32 x, uint32 y) noexcept {
@@ -103,13 +196,19 @@ int RgbDistance(const uint8* a, const uint8* b) noexcept {
     return total;
 }
 
-// root를 width×height 오프스크린 타깃에 머티리얼 시간 time으로 그려 RGBA를 읽는다(보관 표면 pass
-// 포함 — GalleryCapture와 같은 길). material이면 이 그리기에서 머티리얼 명령이 자기·대체 머티리얼로
-// 하나 이상 그려지고, 어느 그리기든 tint·기다림·건너뜀이 늘지 않아야 한다(검정·tint가 판정을 거짓
-// 통과하지 않게). 어기면 NotReady다.
-Result<void> RenderElement(Allocator& allocator, UiRenderer& renderer,
+// 그리기 하나의 lane 머티리얼 선택 증가분이다.
+struct LaneDelta {
+    uint64 draws = 0;
+    uint64 tints = 0;
+    uint64 waits = 0;
+    uint64 skipped = 0;
+};
+
+// root를 width×height 오프스크린 타깃에 머티리얼 시간 time으로 그려 RGBA를 읽고, 이 그리기의 lane
+// 선택 증가분을 delta에 둔다(보관 표면 pass 포함 — GalleryCapture와 같은 길).
+Result<void> RenderCapture(Allocator& allocator, UiRenderer& renderer,
                            const SharedPtr<Element>& root, uint32 width, uint32 height, float time,
-                           bool material, Array<uint8>& rgba) noexcept {
+                           Array<uint8>& rgba, LaneDelta& delta) noexcept {
     const UiLaneRenderer::Stats before =
         LaneStatistics != nullptr ? LaneStatistics->Statistics() : UiLaneRenderer::Stats{};
     ManualClock clock;
@@ -159,40 +258,83 @@ Result<void> RenderElement(Allocator& allocator, UiRenderer& renderer,
 
     if (read && LaneStatistics != nullptr) {
         const UiLaneRenderer::Stats& after = LaneStatistics->Statistics();
-        const bool drew = !material || after.materialDraws > before.materialDraws;
-        if (!drew || after.materialTints != before.materialTints ||
-            after.materialWaits != before.materialWaits ||
-            after.commandsSkipped != before.commandsSkipped) {
-            Log::Error(LogUiMaterialSelfTest,
-                       "UI material draw choices changed by {Draws} drawn, {Tints} tint, {Waits} "
-                       "waiting, {Skipped} skipped",
-                       after.materialDraws - before.materialDraws,
-                       after.materialTints - before.materialTints,
-                       after.materialWaits - before.materialWaits,
-                       after.commandsSkipped - before.commandsSkipped);
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
+        delta = {after.materialDraws - before.materialDraws,
+                 after.materialTints - before.materialTints,
+                 after.materialWaits - before.materialWaits,
+                 after.commandsSkipped - before.commandsSkipped};
     }
 
     return read;
 }
 
-// 타깃을 채우는 머티리얼 Image다(Image의 원하는 크기는 brush imageSize다).
+void LogDelta(const LaneDelta& delta) noexcept {
+    Log::Error(LogUiMaterialSelfTest,
+               "UI material draw choices changed by {Draws} drawn, {Tints} tint, {Waits} waiting, "
+               "{Skipped} skipped",
+               delta.draws, delta.tints, delta.waits, delta.skipped);
+}
+
+// RenderCapture에 판정을 더한다: material이면 이 그리기에서 머티리얼 명령이 자기·대체 머티리얼로
+// 하나 이상 그려지고, 어느 그리기든 tint·기다림·건너뜀이 늘지 않아야 한다(검정·tint가 판정을 거짓
+// 통과하지 않게). 어기면 NotReady다.
+Result<void> RenderElement(Allocator& allocator, UiRenderer& renderer,
+                           const SharedPtr<Element>& root, uint32 width, uint32 height, float time,
+                           bool material, Array<uint8>& rgba) noexcept {
+    LaneDelta delta;
+    auto read = RenderCapture(allocator, renderer, root, width, height, time, rgba, delta);
+    if (read && LaneStatistics != nullptr &&
+        ((material && delta.draws == 0) || delta.tints != 0 || delta.waits != 0 ||
+         delta.skipped != 0)) {
+        LogDelta(delta);
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return read;
+}
+
+// 머티리얼 명령 하나를 그려 lane 선택이 정확히 draws·tints개이고 기다림·건너뜀이 없는지 본다.
+bool RenderExpect(Allocator& allocator, UiRenderer& renderer, const SharedPtr<Element>& root,
+                  uint64 draws, uint64 tints, Array<uint8>& rgba) noexcept {
+    LaneDelta delta;
+    if (!RenderCapture(allocator, renderer, root, BarWidth, BarHeight, 0, rgba, delta)) {
+        return false;
+    }
+
+    if (delta.draws != draws || delta.tints != tints || delta.waits != 0 || delta.skipped != 0) {
+        LogDelta(delta);
+        return false;
+    }
+
+    return true;
+}
+
+// 타깃을 채우는 Image다(Image의 원하는 크기는 brush imageSize다 — 여기서 타깃 크기로 둔다). brush가
+// 있으면 그 MaterialBrush로, 없으면 base.material로 그린다.
 Result<SharedPtr<Image>> MakeMaterialImage(Allocator& allocator,
-                                           const SharedPtr<MaterialBrush>& brush) noexcept {
+                                           const SharedPtr<MaterialBrush>& brush,
+                                           Brush base = {}) noexcept {
     auto image = SharedPtr<Image>::TryMake(allocator, allocator);
     if (!image) {
         return image;
     }
 
-    Brush filled;
-    filled.imageSize = {static_cast<float>(BarWidth), static_cast<float>(BarHeight)};
-    if (auto set = image.Value()->SetBrush(filled); !set) {
+    base.imageSize = {static_cast<float>(BarWidth), static_cast<float>(BarHeight)};
+    if (auto set = image.Value()->SetBrush(base); !set) {
         return Result<SharedPtr<Image>>::Failure(set.Error());
     }
 
-    image.Value()->SetMaterialBrush(brush);
+    if (brush) {
+        image.Value()->SetMaterialBrush(brush);
+    }
+
     return image;
+}
+
+// material id 하나로 그리는 Image다(MaterialBrush 없이 Brush.material — 정적 머티리얼).
+Result<SharedPtr<Image>> MakeIdImage(Allocator& allocator, UiMaterialId material) noexcept {
+    Brush base;
+    base.material = material;
+    return MakeMaterialImage(allocator, {}, base);
 }
 
 // 두 색 띠를 담은 OffscreenLayer다(effect가 null이면 tint 없는 일반 합성).
@@ -364,17 +506,380 @@ int VerifyRipple(Allocator& allocator, UiRenderer& renderer, gallery::GalleryMat
     return 0;
 }
 
+// 갤러리 머티리얼 desc 사본이다(형식 표·텍스처 칸을 고칠 수 있게 소유한다).
+struct DescCopy {
+    explicit DescCopy(Allocator& allocator) noexcept : textures(allocator), formats(allocator) {
+    }
+
+    Array<UiTextureId> textures;
+    Array<material::MaterialFormatArtifact> formats;
+    UiMaterialDesc desc;
+};
+
+// material의 desc 사본을 만든다. corrupt면 (형식, 품질) 표가 모두 범위 밖 artifact를 가리킨다(쿠킹
+// 데이터 손상 — 표 판정 Skip(Failed)).
+Result<void> CopyDesc(Allocator& allocator, const Material* material, bool corrupt,
+                      DescCopy& copy) noexcept {
+    if (material == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto made = gallery::MakeGalleryMaterialDesc(*material, copy.textures, copy.desc); !made) {
+        return made;
+    }
+
+    if (!corrupt) {
+        return Result<void>::Success();
+    }
+
+    const uint32 outOfRange = static_cast<uint32>(copy.desc.artifacts.Size());
+    for (const material::MaterialFormatArtifact& entry : copy.desc.formatArtifacts) {
+        if (auto added = copy.formats.TryEmplaceBack(allocator); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        material::MaterialFormatArtifact& broken = copy.formats.Last();
+        if (auto appended = broken.formatId.TryAppend(entry.formatId.View()); !appended) {
+            return appended;
+        }
+
+        broken.quality = entry.quality;
+        broken.artifact = outOfRange;
+    }
+
+    copy.desc.formatArtifacts = copy.formats.View();
+    return Result<void>::Success();
+}
+
+bool SamePixels(const Array<uint8>& a, const Array<uint8>& b, StringView step) noexcept {
+    for (usize i = 0; i < a.Size() && i < b.Size(); ++i) {
+        if (a[i] != b[i]) {
+            Log::Error(LogUiMaterialSelfTest,
+                       "{Step}: byte {Index} is {Value}, the default material drew {Expected}",
+                       step, i, b[i], a[i]);
+            return false;
+        }
+    }
+
+    return a.Size() == b.Size();
+}
+
+bool IsTint(const Array<uint8>& rgba) noexcept {
+    const uint8* pixel = Pixel(rgba, BarWidth, BarMiddleX, BarMiddleY);
+    if (pixel[1] >= TintMinGreen && pixel[0] <= TintMaxRedBlue && pixel[2] <= TintMaxRedBlue) {
+        return true;
+    }
+
+    Log::Error(LogUiMaterialSelfTest, "Tint pixel is ({R}, {G}, {B}), expected brush tint green",
+               pixel[0], pixel[1], pixel[2]);
+    return false;
+}
+
+// 기본 머티리얼 대체·텍스처 실패 대체·tint와 로그 한 번(41.15절 b7b2 4항 앞 셋).
+int VerifyFallbackChoices(Allocator& allocator, LaneUiRenderer& renderer,
+                          gallery::GalleryMaterials& materials) noexcept {
+    const UiMaterialId defaultId = materials.DefaultMaterial();
+    DescCopy broken(allocator);
+    DescCopy missing(allocator);
+    if (defaultId.IsNull() ||
+        !CopyDesc(allocator, materials.Find(gallery::GalleryMaterial::TimeGradient), true,
+                  broken) ||
+        !CopyDesc(allocator, materials.Find(gallery::GalleryMaterial::RetainerRipple), false,
+                  missing) ||
+        missing.textures.IsEmpty()) {
+        return Fail("default material or gallery desc copies");
+    }
+
+    // 텍스처 실패 사본: 첫 칸(Surface 기본값 자리표시)에 해제된 텍스처를 넣는다.
+    auto released = renderer.CreateRenderTarget(ReleasedTextureSize, ReleasedTextureSize,
+                                                UiTextureSampling::Image);
+    if (!released) {
+        return Fail("released texture");
+    }
+
+    renderer.ReleaseTexture(released.Value());
+    missing.textures[0] = released.Value();
+    LogCounts before;
+    if (!ReadLogs(before)) {
+        return Fail("UI render logs could not be flushed");
+    }
+
+    auto brokenBrush = MaterialBrush::TryCreate(renderer, broken.desc, allocator);
+    auto missingBrush = MaterialBrush::TryCreate(renderer, missing.desc, allocator);
+    auto defaultImage = MakeIdImage(allocator, defaultId);
+    if (!brokenBrush || !missingBrush || !defaultImage) {
+        return Fail("fallback brushes");
+    }
+
+    auto brokenImage = MakeMaterialImage(allocator, brokenBrush.Value());
+    auto missingImage = MakeMaterialImage(allocator, missingBrush.Value());
+    if (!brokenImage || !missingImage) {
+        return Fail("fallback images");
+    }
+
+    // 손상·텍스처 실패 머티리얼은 기본 머티리얼로 그린다 — id를 직접 그린 것과 같은 픽셀이다.
+    // 기본 머티리얼 그림은 바탕(그리지 않음)과도, 손상 전 그라디언트(자기 머티리얼)와도 다르다.
+    Array<uint8> reference(allocator);
+    Array<uint8> drawn(allocator);
+    Array<uint8> own(allocator);
+    auto ownBrush = materials.MakeBrush(gallery::GalleryMaterial::TimeGradient);
+    auto ownImage = ownBrush ? MakeMaterialImage(allocator, ownBrush.Value())
+                             : Result<SharedPtr<Image>>::Failure(ownBrush.Error());
+    if (!ownImage || !RenderExpect(allocator, renderer, ownImage.Value(), 1, 0, own) ||
+        !RenderExpect(allocator, renderer, defaultImage.Value(), 1, 0, reference)) {
+        return Fail("default material reference draw");
+    }
+
+    const uint8* middle = Pixel(reference, BarWidth, BarMiddleX, BarMiddleY);
+    const uint8 clear[MaterialRgbaBytes] = {0, 0, 0, 255};
+    if (RgbDistance(middle, clear) < DefaultMinimumChange ||
+        RgbDistance(middle, Pixel(own, BarWidth, BarMiddleX, BarMiddleY)) < DefaultMinimumChange) {
+        Log::Error(LogUiMaterialSelfTest,
+                   "Default material middle pixel ({R}, {G}, {B}) is too close to the clear color "
+                   "or to the gradient",
+                   middle[0], middle[1], middle[2]);
+        return Fail("default material reference is not distinguishable");
+    }
+
+    if (!RenderExpect(allocator, renderer, brokenImage.Value(), 1, 0, drawn) ||
+        !SamePixels(reference, drawn, "corrupt material")) {
+        return Fail("corrupt material does not draw as the default material");
+    }
+
+    if (!RenderExpect(allocator, renderer, missingImage.Value(), 1, 0, drawn) ||
+        !SamePixels(reference, drawn, "released texture material")) {
+        return Fail("material with a released texture does not draw as the default material");
+    }
+
+    // 표 Warning이 머티리얼마다 한 번(손상·텍스처 실패)이고 lane 로그는 없다.
+    if (!ExpectLogs(before, 2, 0, "default material fallback")) {
+        return Fail("default material fallback logs");
+    }
+
+    // 기본 머티리얼이 없으면 손상 머티리얼은 brush tint다 — lane Error는 처음 한 번이다.
+    const usize tintReports = renderer.LaneRenderer().MaterialDiagnostics().tintReports;
+    Brush tinted;
+    tinted.tint = FallbackTint;
+    auto tintImage = MakeMaterialImage(allocator, brokenBrush.Value(), tinted);
+    if (!tintImage || !renderer.SetDefaultMaterial(NoUiMaterial)) {
+        return Fail("tint setup");
+    }
+
+    // 되돌리기 결과는 뒤 판정(VerifyMaterialCache)이 기본 머티리얼로 그려 확인한다.
+    ROCKS_ON_SCOPE_EXIT {
+        (void)renderer.SetDefaultMaterial(defaultId);
+    };
+    if (!ReadLogs(before)) {
+        return Fail("UI render logs could not be flushed");
+    }
+
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!RenderExpect(allocator, renderer, tintImage.Value(), 0, 1, drawn) || !IsTint(drawn)) {
+            return Fail("material without a default draws as its tint");
+        }
+    }
+
+    if (!ExpectLogs(before, 0, 1, "tint") ||
+        renderer.LaneRenderer().MaterialDiagnostics().tintReports != tintReports + 1) {
+        return Fail("tint is reported once per material");
+    }
+
+    return 0;
+}
+
+// 모르는 id의 Warning 한 번·GPU 상태 정리·모양별 파이프라인(41.15절 b7b2 4항 뒤 셋).
+int VerifyMaterialCache(Allocator& allocator, LaneUiRenderer& renderer,
+                        gallery::GalleryMaterials& materials) noexcept {
+    const UiLaneRenderer& lane = renderer.LaneRenderer();
+    auto defaultImage = MakeIdImage(allocator, materials.DefaultMaterial());
+    Array<uint8> drawn(allocator);
+    if (!defaultImage || !RenderExpect(allocator, renderer, defaultImage.Value(), 1, 0, drawn)) {
+        return Fail("cache warm-up draw");
+    }
+
+    // 새 id를 그리면 GPU 상태가 하나 늘고, 해제 뒤 다음 그림이 놓는다.
+    const usize states = lane.MaterialDiagnostics().gpuStates;
+    {
+        auto fresh = materials.MakeBrush(gallery::GalleryMaterial::TimeGradient);
+        auto image = fresh ? MakeMaterialImage(allocator, fresh.Value())
+                           : Result<SharedPtr<Image>>::Failure(fresh.Error());
+        if (!image || !RenderExpect(allocator, renderer, image.Value(), 1, 0, drawn) ||
+            lane.MaterialDiagnostics().gpuStates != states + 1) {
+            return Fail("a new material adds one GPU state");
+        }
+    }
+
+    if (!RenderExpect(allocator, renderer, defaultImage.Value(), 1, 0, drawn) ||
+        lane.MaterialDiagnostics().gpuStates != states) {
+        Log::Error(LogUiMaterialSelfTest, "GPU states {Now} after release, {Before} before",
+                   lane.MaterialDiagnostics().gpuStates, states);
+        return Fail("a released material keeps its GPU state");
+    }
+
+    // 모르는 id(해제한 id)는 기본 머티리얼로 그리고 Warning은 처음 한 번이다.
+    UiMaterialId releasedId = NoUiMaterial;
+    {
+        auto temporary = materials.MakeBrush(gallery::GalleryMaterial::TimeGradient);
+        if (!temporary) {
+            return Fail("temporary material");
+        }
+
+        releasedId = temporary.Value()->Id();
+    }
+
+    auto unknownImage = MakeIdImage(allocator, releasedId);
+    const usize unknownReports = lane.MaterialDiagnostics().unknownReports;
+    LogCounts before;
+    if (!unknownImage || !ReadLogs(before)) {
+        return Fail("unknown material image");
+    }
+
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!RenderExpect(allocator, renderer, unknownImage.Value(), 1, 0, drawn)) {
+            return Fail("unknown material draws as the default material");
+        }
+    }
+
+    if (!ExpectLogs(before, 1, 0, "unknown material") ||
+        lane.MaterialDiagnostics().unknownReports != unknownReports + 1) {
+        return Fail("unknown material is reported once");
+    }
+
+    // 같은 id를 둥근 상자 모양으로 그리면 파이프라인이 하나 늘고, 다시 그리면 늘지 않는다.
+    auto kept = materials.MakeBrush(gallery::GalleryMaterial::TimeGradient);
+    auto plain = kept ? MakeMaterialImage(allocator, kept.Value())
+                      : Result<SharedPtr<Image>>::Failure(kept.Error());
+    auto rounded = kept ? MakeMaterialImage(allocator, kept.Value(),
+                                            Brush::RoundedBox({1, 1, 1, 1}, RoundedShapeRadius))
+                        : Result<SharedPtr<Image>>::Failure(kept.Error());
+    if (!plain || !rounded || !RenderExpect(allocator, renderer, plain.Value(), 1, 0, drawn)) {
+        return Fail("shape pipeline images");
+    }
+
+    const usize pipelines = lane.MaterialDiagnostics().pipelines;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!RenderExpect(allocator, renderer, rounded.Value(), 1, 0, drawn) ||
+            lane.MaterialDiagnostics().pipelines != pipelines + 1) {
+            Log::Error(LogUiMaterialSelfTest,
+                       "Pipelines {Now} after rounded draw {Pass}, {Before} "
+                       "before",
+                       lane.MaterialDiagnostics().pipelines, pass, pipelines);
+            return Fail("rounded box shape adds one pipeline");
+        }
+    }
+
+    if (lane.MaterialDiagnostics().failedPipelines != 0) {
+        return Fail("a material pipeline failed");
+    }
+
+    return 0;
+}
+
+// 코드로 만든 UI 머티리얼 desc다(artifact 하나 — UserInterface·Unlit traits, 상수 float4 하나
+// — 41.15절 b7b2 5항, UiRender 표 시험의 TestMaterial과 같은 모양).
+struct CodeMaterial {
+    explicit CodeMaterial(Allocator& allocator) noexcept
+        : artifacts(allocator), formats(allocator) {
+    }
+
+    Result<void> Build(Allocator& allocator, StringView formatId) noexcept {
+        material::MaterialShaderTraits traits(allocator);
+        traits.domain = MaterialDomain::UserInterface;
+        traits.minimumTier = material::MaterialCapabilityTier::Mobile;
+        traits.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+        if (auto added = artifacts.TryEmplaceBack(allocator); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        material::MaterialArtifact& artifact = artifacts.Last();
+        if (!material::WriteMaterialShaderTraits(traits, artifact.traits)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        artifact.shaderSetId.bytes[0] = FallbackShaderSetByte;
+        artifact.floatVectors = 1;
+        material::MaterialConstantInstruction constant;
+        constant.op = material::MaterialConstantOp::Constant;
+        constant.components = 1;
+        uint32 bits = 0;
+        platform::MemoryCopy(&bits, &FallbackConstant, sizeof(bits));
+        constant.immediates[0] = bits;
+        material::MaterialConstantSlot slot;
+        slot.vector = 0;
+        slot.components = 1;
+        slot.instruction = 0;
+        if (!artifact.program.TryPushBack(constant) || !artifact.constants.TryPushBack(slot)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto added = formats.TryEmplaceBack(allocator); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto appended = formats.Last().formatId.TryAppend(formatId); !appended) {
+            return appended;
+        }
+
+        desc.artifacts = artifacts.View();
+        desc.formatArtifacts = formats.View();
+        return Result<void>::Success();
+    }
+
+    Array<material::MaterialArtifact> artifacts;
+    Array<material::MaterialFormatArtifact> formats;
+    UiMaterialDesc desc;
+};
+
+// 진단 판정 동안 sink를 붙이고 lane 통계를 가리킨다(소멸이 뗀다).
+class DiagnosticScope {
+public:
+    DiagnosticScope(LaneUiRenderer& renderer, LogSystem* logs) noexcept {
+        LaneStatistics = &renderer.LaneRenderer();
+        if (logs != nullptr && logs->AddSink(counter_)) {
+            RenderLogSystem = logs;
+            RenderLogs = &counter_;
+        }
+    }
+
+    ~DiagnosticScope() noexcept {
+        if (RenderLogSystem != nullptr) {
+            (void)RenderLogSystem->Flush(LogFlushTimeoutMilliseconds);
+            if (auto removed = RenderLogSystem->RemoveSink(counter_); !removed) {
+                Log::Error(LogUiMaterialSelfTest,
+                           "The UI render log counter could not be removed "
+                           "({Error})",
+                           ErrorCodeName(removed.Error()));
+            }
+        }
+
+        RenderLogSystem = nullptr;
+        RenderLogs = nullptr;
+        LaneStatistics = nullptr;
+    }
+
+    DiagnosticScope(const DiagnosticScope&) = delete;
+    DiagnosticScope& operator=(const DiagnosticScope&) = delete;
+
+    bool HasLogs() const noexcept {
+        return RenderLogs != nullptr;
+    }
+
+private:
+    UiRenderLogCounter counter_;
+};
+
 } // namespace
 
 int VerifyUiMaterialPixels(Allocator& allocator, LaneUiRenderer& renderer,
-                           gallery::GalleryMaterials& materials) noexcept {
-    LaneStatistics = &renderer.LaneRenderer();
-    ROCKS_ON_SCOPE_EXIT {
-        LaneStatistics = nullptr;
-    };
+                           gallery::GalleryMaterials& materials, LogSystem* logs) noexcept {
+    const DiagnosticScope scope(renderer, logs);
     NamePool* names = materials.Names();
     if (!materials.IsLoaded() || names == nullptr) {
         return Fail("gallery materials are not loaded");
+    }
+
+    if (!scope.HasLogs()) {
+        return Fail("no log system to count UI render logs");
     }
 
     if (const int gradient = VerifyGradient(allocator, renderer, materials); gradient != 0) {
@@ -386,7 +891,74 @@ int VerifyUiMaterialPixels(Allocator& allocator, LaneUiRenderer& renderer,
         return progress;
     }
 
-    return VerifyRipple(allocator, renderer, materials, *names);
+    if (const int ripple = VerifyRipple(allocator, renderer, materials, *names); ripple != 0) {
+        return ripple;
+    }
+
+    if (const int choices = VerifyFallbackChoices(allocator, renderer, materials); choices != 0) {
+        return choices;
+    }
+
+    return VerifyMaterialCache(allocator, renderer, materials);
+}
+
+int VerifyUiMaterialFallback(Allocator& allocator, LaneUiRenderer& renderer,
+                             LogSystem* logs) noexcept {
+    const DiagnosticScope scope(renderer, logs);
+    if (!scope.HasLogs()) {
+        return Fail("no log system to count UI render logs");
+    }
+
+    // 머티리얼 없는 그림 하나로 판정 문맥(장치 형식)을 설치한다 — 첫 AddPasses가 설치한다.
+    auto plain = MakeBands(allocator, {});
+    Array<uint8> drawn(allocator);
+    if (!plain || !RenderElement(allocator, renderer, plain.Value(), RippleWidth, RippleHeight, 0,
+                                 false, drawn)) {
+        return Fail("fallback warm-up draw");
+    }
+
+    const StringView formatId = renderer.LaneRenderer().Materials().Format().FormatId();
+    CodeMaterial code(allocator);
+    if (formatId.IsEmpty() || !code.Build(allocator, formatId)) {
+        return Fail("code material for the device shader format");
+    }
+
+    const UiMaterialDiagnostics start = renderer.LaneRenderer().MaterialDiagnostics();
+    LogCounts before;
+    auto brush = MaterialBrush::TryCreate(renderer, code.desc, allocator);
+    Brush tinted;
+    tinted.tint = FallbackTint;
+    auto image = brush ? MakeMaterialImage(allocator, brush.Value(), tinted)
+                       : Result<SharedPtr<Image>>::Failure(brush.Error());
+    if (!image || !ReadLogs(before)) {
+        return Fail("code material brush");
+    }
+
+    // Project 집합이 없으면 Skip(NoProjectSet) → 기본 머티리얼 없음 → tint다. 엔진 쿠킹이 Project
+    // 라이브러리를 붙였으면 코드 desc 묶음이 그 안에 없어 Skip(Incomplete) → tint다.
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!RenderExpect(allocator, renderer, image.Value(), 0, 1, drawn) || !IsTint(drawn)) {
+            return Fail("code material without its shader bundle draws as its tint");
+        }
+    }
+
+    const UiMaterialDiagnostics end = renderer.LaneRenderer().MaterialDiagnostics();
+    if (start.projectSet) {
+        // 표 Warning(Incomplete) 한 번과 tint Error 한 번이다.
+        if (!ExpectLogs(before, 1, 1, "incomplete code material") ||
+            end.tintReports != start.tintReports + 1) {
+            return Fail("incomplete code material is reported once");
+        }
+
+        return 0;
+    }
+
+    if (!ExpectLogs(before, start.noProjectReported ? 0 : 1, 0, "no project shader set") ||
+        !end.noProjectReported) {
+        return Fail("no project shader set is reported once");
+    }
+
+    return 0;
 }
 
 } // namespace rocks::ui
