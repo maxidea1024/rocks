@@ -434,4 +434,68 @@ TEST(UiRender_LaneRendererRejectsMismatchedAndMissingResources) {
     CHECK(bench.lane.Handles().Count() == 0);
 }
 
+// 머티리얼 lane 작업(41.11절 b3a): 등록·갱신·해제가 렌더 lane 표로 가고, 텍스처 칸이 없음·살아
+// 있음(handle·크기)·해제로 바뀌며, 렌더 타깃 크기 변경·텍스처 해제가 칸 갱신을 다시 낸다. 판정
+// 문맥은 b3b가 정하므로 행은 Wait(NoContext)다.
+TEST(UiRender_LaneRendererForwardsMaterials) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto target = renderer.CreateRenderTarget(32, 16, UiTextureSampling::Image);
+        REQUIRE(target);
+        const UiTextureId textures[] = {NoUiTexture, target.Value()};
+        UiMaterialDesc desc;
+        desc.referencedTextureCount = 1;
+        desc.textures = textures;
+        auto created = renderer.CreateMaterial(desc);
+        REQUIRE(created);
+        const UiMaterialId id = created.Value();
+        CHECK(renderer.LiveMaterials() == 1);
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* row = bench.laneRenderer.Materials().Find(id);
+        REQUIRE(row != nullptr && row->textures.Size() == 2);
+        CHECK(row->verdict == UiMaterialVerdict::Wait &&
+              row->reason == UiMaterialReason::NoContext);
+        CHECK(row->textures[0].kind == UiMaterialTextureKind::None);
+        CHECK(row->textures[1].kind == UiMaterialTextureKind::Live);
+        CHECK(row->textures[1].handle == renderer.HandleOf(target.Value()));
+        CHECK(row->textures[1].extent.x == 32 && row->textures[1].extent.y == 16);
+
+        // 크기 변경은 새 handle·크기로, 해제는 Missing으로 칸을 다시 낸다.
+        REQUIRE(renderer.ResizeRenderTarget(target.Value(), 64, 8));
+        REQUIRE(bench.Settle());
+        CHECK(row->textures[1].extent.x == 64 && row->textures[1].extent.y == 8);
+        CHECK(row->textures[1].handle == renderer.HandleOf(target.Value()));
+        renderer.ReleaseTexture(target.Value());
+        REQUIRE(bench.Settle());
+        CHECK(row->textures[1].kind == UiMaterialTextureKind::Missing);
+
+        // 게임 lane 검사: 수가 틀리면 InvalidArgument, 모르는 id는 NotFound다.
+        const UiTextureId none[] = {NoUiTexture};
+        auto tooFew = renderer.UpdateMaterial(id, {}, Span<const UiTextureId>());
+        REQUIRE(!tooFew);
+        CHECK(tooFew.Error() == ErrorCode::InvalidArgument);
+        REQUIRE(renderer.UpdateMaterial(id, {}, none));
+        auto unknown = renderer.SetDefaultMaterial(UiMaterialId{9, 1});
+        REQUIRE(!unknown);
+        CHECK(unknown.Error() == ErrorCode::NotFound);
+
+        // 대체·품질·해제도 lane 작업이다(해제하면 대체도 지워진다).
+        REQUIRE(renderer.SetDefaultMaterial(id));
+        REQUIRE(renderer.SetMaterialQuality(material::MaterialQualityLevel::High));
+        REQUIRE(bench.Settle());
+        CHECK(bench.laneRenderer.Materials().Default() == id);
+        CHECK(bench.laneRenderer.MaterialQuality() == material::MaterialQualityLevel::High);
+        CHECK(row->textures.Size() == 1);
+        renderer.ReleaseMaterial(id);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.LiveMaterials() == 0);
+        CHECK(bench.laneRenderer.Materials().Find(id) == nullptr);
+        CHECK(bench.laneRenderer.Materials().Default() == NoUiMaterial);
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
 } // namespace rocks::ui

@@ -7,6 +7,7 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <UiRender/UiFramePacket.h>
+#include <UiRender/UiMaterialTable.h>
 
 namespace rocks::ui {
 
@@ -143,6 +144,14 @@ public:
 
     // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
     // 쓴다.
+    // 머티리얼 표다(렌더 lane 전용 — 게임 lane LaneUiRenderer가 작업으로 채운다, 41.11절 b3a).
+    // 판정 문맥은 b3b가 Open에서 정한다(그 전에는 모두 Wait(NoContext)).
+    UiMaterialTable& Materials() noexcept;
+    const UiMaterialTable& Materials() const noexcept;
+    // 머티리얼 artifact 품질을 바꾼다(렌더 lane — LaneUiRenderer::SetMaterialQuality 작업).
+    void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
+    material::MaterialQualityLevel MaterialQuality() const noexcept;
+
     render::ShaderSet* Shaders() const noexcept;
     Allocator& GetAllocator() const noexcept;
 
@@ -198,6 +207,11 @@ private:
     Array<SurfaceResult> results_;
     Array<CaptureResult> captures_;
     Stats stats_;
+    UiMaterialTable materials_;
+    // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — b3b Open이
+    // 정한다). 품질은 문맥이 없어도 여기 둔다.
+    UiMaterialContext materialContext_;
+    bool materialContextSet_ = false;
     // AddPasses마다 올리는 그래프 세대다(배경 텍스처 cache가 같은 그래프의 칸을 지킨다).
     uint64 graphGeneration_ = 0;
 };

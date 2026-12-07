@@ -656,7 +656,9 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
-    if (!hold.IsEmpty()) {
+    // 되살린 뒤에도 등록이 남으므로(17.4절) 그 Actor를 붙잡은 hold는 다시 등록하지 않고 쓴다(redo).
+    const bool reuse = !hold.IsEmpty();
+    if (reuse && !HoldsHandle(hold, actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -671,24 +673,42 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
     }
 
     ObjectAccessScope scope(Access());
-    Array<ObjectHandle> subtree(allocator_);
-    if (auto collected = CollectSubtree(actor, subtree); !collected) {
-        return collected;
+    ObjectSlotHold made;
+    if (!reuse) {
+        Array<ObjectHandle> subtree(allocator_);
+        if (auto collected = CollectSubtree(actor, subtree); !collected) {
+            return collected;
+        }
+
+        auto held = objects_.HoldSlots(Access(), subtree.View());
+        if (!held) {
+            return Result<void>::Failure(held.Error());
+        }
+
+        made = Move(held.Value());
     }
 
-    auto held = objects_.HoldSlots(Access(), subtree.View());
-    if (!held) {
-        return Result<void>::Failure(held.Error());
-    }
-
-    // 실패하면 held가 소멸하며 등록을 지운다(아무것도 바뀌지 않는다).
+    // 실패하면 made가 소멸하며 등록을 지운다(아무것도 바뀌지 않는다).
     if (auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed); !destroyed) {
         return destroyed;
     }
 
     FindActorRecord(actor)->discardOnDestroy = true;
-    hold = Move(held.Value());
+    if (!reuse) {
+        hold = Move(made);
+    }
+
     return Result<void>::Success();
+}
+
+bool World::HoldsHandle(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
+    for (usize position = 0; position < hold.Size(); ++position) {
+        if (hold.HandleAt(position) == handle) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> World::CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept {

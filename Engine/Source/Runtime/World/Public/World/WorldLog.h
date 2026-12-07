@@ -81,6 +81,9 @@ inline constexpr char DiagComponentFieldClearFailed[] = "ComponentFieldClearFail
 //   못했다(Warning — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절). 이름은 회수 때
 //   풀린다.
 inline constexpr char DiagDestroyNameReleaseFailed[] = "DestroyNameReleaseFailed";
+// - RestorePositionOutOfRange: 구조 복원의 기록 위치가 Level 배열·Component 목록 밖이라 끝에
+//   넣었다(Warning — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절).
+inline constexpr char DiagRestorePositionOutOfRange[] = "RestorePositionOutOfRange";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 
