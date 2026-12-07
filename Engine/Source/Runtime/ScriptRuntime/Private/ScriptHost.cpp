@@ -326,7 +326,7 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
-      imageChildren_(allocator), imageStrings_(allocator) {
+      imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
