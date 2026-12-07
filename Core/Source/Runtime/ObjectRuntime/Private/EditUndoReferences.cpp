@@ -1,0 +1,318 @@
+#include "EditUndoReferences.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "PropertyPathInternal.h"
+
+#include <Base/PlacementNew.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Fatal.h>
+
+// undo 참조 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a): 강한 참조
+// 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap)의 handle 내용을 기록하고, ApplyUndo가 대입
+// 묶음(리플렉션 B9i3c)의 참조 게시 경로로 값 자리와 한 묶음에서 맞바꾼다.
+namespace rocks {
+
+namespace detail {
+
+struct UndoReferenceAccess {
+    static UndoReferenceShape& Shape(UndoReferenceValue& value) noexcept {
+        return value.shape_;
+    }
+
+    static Guid& Field(UndoReferenceValue& value) noexcept {
+        return value.field_;
+    }
+
+    static TypeLease& Lease(UndoReferenceValue& value) noexcept {
+        return value.lease_;
+    }
+
+    static ObjectHandle& Single(UndoReferenceValue& value) noexcept {
+        return value.single_;
+    }
+
+    static Array<ObjectHandle>& Elements(UndoReferenceValue& value) noexcept {
+        return value.elements_;
+    }
+
+    static void*& Clone(UndoReferenceValue& value) noexcept {
+        return value.clone_;
+    }
+
+    static const ReferenceStageOps*& Ops(UndoReferenceValue& value) noexcept {
+        return value.ops_;
+    }
+};
+
+} // namespace detail
+
+namespace {
+
+using detail::UndoReferenceAccess;
+
+// 필드 스키마의 강한 참조 모양이다(받지 않는 모양은 None).
+UndoReferenceShape ShapeOf(const FieldSchema& field) noexcept {
+    switch (field.value.kind) {
+    case ValueKind::ObjectReference:
+        return UndoReferenceShape::Single;
+    case ValueKind::Array:
+        return field.element.kind == ValueKind::ObjectReference ? UndoReferenceShape::Array
+                                                                : UndoReferenceShape::None;
+    case ValueKind::Map:
+        return field.element.kind == ValueKind::ObjectReference ? UndoReferenceShape::Map
+                                                                : UndoReferenceShape::None;
+    default:
+        return UndoReferenceShape::None;
+    }
+}
+
+// 최상위 필드 하나의 경로를 묶는다(step의 수명 동안 유효하다).
+PropertyPath FieldPath(const PathStep& step) noexcept {
+    return PropertyPath{Span<const PathStep>(&step, 1), {}};
+}
+
+} // namespace
+
+void UndoReferenceValue::Reset() noexcept {
+    if (clone_ != nullptr) {
+        ops_->destroyClone(clone_);
+        clone_ = nullptr;
+    }
+
+    ops_ = nullptr;
+    elements_.Clear();
+    single_ = {};
+    lease_ = TypeLease{};
+    field_ = {};
+    shape_ = UndoReferenceShape::None;
+}
+
+Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle object, Guid field,
+                                   UndoReferenceValue& out) noexcept {
+    if (!out.IsEmpty() || &out.GetAllocator() != &registry.ObjectAllocator()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const usize position = lease.Value().FieldIndex(field);
+    if (position == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const UndoReferenceShape shape = ShapeOf(lease.Value().Schema().fields[position]);
+    if (shape == UndoReferenceShape::None) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const PathStep step{field, 0, PathSelector::None};
+    if (shape == UndoReferenceShape::Single) {
+        FieldValue value(registry.ObjectAllocator());
+        if (auto read = PathRead(registry, access, object, FieldPath(step), value); !read) {
+            return read;
+        }
+
+        UndoReferenceAccess::Single(out) = value.reference;
+    } else {
+        // 준비 사본을 원소 수 읽기로 묶으면 지금 내용(배열 원소·Map 사본)이 사본에 담긴다.
+        PreparedReferences stage(out.GetAllocator());
+        auto counted =
+            PathCount(registry, access, PathTarget(object).WithReferences(stage), FieldPath(step));
+        if (!counted) {
+            return Result<void>::Failure(counted.Error());
+        }
+
+        if (!stage.IsReady()) {
+            platform::Fatal("A reference container field did not bind its prepared copy");
+        }
+
+        UndoReferenceAccess::Ops(out) = detail::PreparedReferencesAccess::Ops(stage);
+        detail::PreparedReferencesAccess::SwapContent(stage, UndoReferenceAccess::Elements(out),
+                                                      UndoReferenceAccess::Clone(out));
+    }
+
+    UndoReferenceAccess::Lease(out) = Move(lease.Value());
+    UndoReferenceAccess::Field(out) = field;
+    UndoReferenceAccess::Shape(out) = shape;
+    return Result<void>::Success();
+}
+
+namespace detail {
+
+UndoReferencePlan::UndoReferencePlan(Allocator& allocator) noexcept
+    : allocator_(&allocator), targets_(allocator), edges_(allocator), counts_(allocator) {
+}
+
+UndoReferencePlan::~UndoReferencePlan() {
+    Abandon();
+    for (usize index = capacity_; index > 0; --index) {
+        units_[index - 1].~Unit();
+    }
+
+    if (units_ != nullptr) {
+        (void)allocator_->Deallocate(units_);
+    }
+}
+
+Result<void> UndoReferencePlan::Reserve(usize count) noexcept {
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    auto memory = allocator_->Allocate(sizeof(Unit) * count, alignof(Unit));
+    if (!memory) {
+        return Result<void>::Failure(memory.Error());
+    }
+
+    units_ = static_cast<Unit*>(memory.Value());
+    for (; capacity_ < count; ++capacity_) {
+        ::new (units_ + capacity_) Unit(*allocator_);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        ObjectHandle object, Span<const Guid> fields,
+                                        Span<UndoReferenceValue* const> records) noexcept {
+    Abandon();
+    if (fields.Size() > capacity_ || records.Size() != fields.Size()) {
+        platform::Fatal("Undo reference plan was not reserved for this target");
+    }
+
+    for (usize index = 0; index < fields.Size(); ++index) {
+        UndoReferenceValue* record = records[index];
+        if (record == nullptr || record->IsEmpty() || !(record->FieldId() == fields[index])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Unit& unit = units_[count_++];
+        unit.record = record;
+        const PathStep step{fields[index], 0, PathSelector::None};
+        if (record->Shape() == UndoReferenceShape::Single) {
+            // 기록한 대상으로 바꿀 자리를 찾는다(되쓰기 — ReadOnly를 막지 않고, 새 대상의 생존과
+            // 기대 타입은 경로 쓰기와 같이 본다).
+            const ObjectHandle target = UndoReferenceAccess::Single(*record);
+            FieldValue value(registry.ObjectAllocator());
+            value.kind = ValueKind::ObjectReference;
+            value.reference = target;
+            detail::PathCursor cursor = detail::PathRunner::Make(
+                registry, access, object, detail::PathOperation::Write, &value, nullptr, nullptr);
+            detail::PathRunner::BindReference(cursor, unit.single);
+            detail::PathRunner::AcceptRestoreWrites(cursor);
+            if (auto located = detail::PathRunner::Run(cursor, FieldPath(step)); !located) {
+                return located;
+            }
+
+            unit.previous = unit.single.Previous();
+            if (!target.IsNull()) {
+                if (auto pushed =
+                        targets_.TryPushBack(BatchTargetCheck{target, unit.single.TargetType()});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (auto pushed = edges_.TryPushBack(BatchEdgeChange{unit.previous, target}); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        // 살아 있는 컨테이너에 사본을 묶고(지금 내용) 사본 내용을 기록과 맞바꾼다.
+        auto counted = PathCount(registry, access, PathTarget(object).WithReferences(unit.stage),
+                                 FieldPath(step));
+        if (!counted) {
+            return Result<void>::Failure(counted.Error());
+        }
+
+        if (PreparedReferencesAccess::Ops(unit.stage) != UndoReferenceAccess::Ops(*record)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        // 이동은 원소 목록의 allocator를 옮기므로 기록과 사본의 allocator가 같아야 한다.
+        if (&record->GetAllocator() != allocator_) {
+            platform::Fatal("Undo reference record allocator differs from the apply allocator");
+        }
+
+        PreparedReferencesAccess::SwapContent(unit.stage, UndoReferenceAccess::Elements(*record),
+                                              UndoReferenceAccess::Clone(*record));
+        unit.swapped = true;
+        if (auto prepared = unit.stage.PreparePublish(); !prepared) {
+            return prepared;
+        }
+
+        if (auto appended = AppendReferenceChanges(unit.stage, counts_, targets_, edges_);
+            !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void UndoReferencePlan::Publish(ObjectBatchPublish& batch) noexcept {
+    for (usize index = 0; index < count_; ++index) {
+        Unit& unit = units_[index];
+        if (unit.record->Shape() == UndoReferenceShape::Single) {
+            unit.single.Publish(batch, UndoReferenceAccess::Single(*unit.record));
+        } else {
+            unit.stage.Publish(batch);
+        }
+    }
+}
+
+void UndoReferencePlan::Commit() noexcept {
+    for (usize index = 0; index < count_; ++index) {
+        Unit& unit = units_[index];
+        if (unit.record->Shape() == UndoReferenceShape::Single) {
+            UndoReferenceAccess::Single(*unit.record) = unit.previous;
+        }
+
+        // 컨테이너 기록은 맞바꿀 때 이미 지금 내용을 받았다. 사본은 옛 버퍼·옛 Map을 반환한다.
+        unit.swapped = false;
+        unit.stage.Reset();
+        unit.single.~PreparedReference();
+        ::new (&unit.single) PreparedReference();
+        unit.record = nullptr;
+        unit.previous = {};
+    }
+
+    count_ = 0;
+    targets_.Clear();
+    edges_.Clear();
+}
+
+void UndoReferencePlan::Abandon() noexcept {
+    for (usize index = 0; index < count_; ++index) {
+        Unit& unit = units_[index];
+        if (unit.swapped) {
+            PreparedReferencesAccess::SwapContent(unit.stage,
+                                                  UndoReferenceAccess::Elements(*unit.record),
+                                                  UndoReferenceAccess::Clone(*unit.record));
+            unit.swapped = false;
+        }
+
+        unit.stage.Reset();
+        unit.single.~PreparedReference();
+        ::new (&unit.single) PreparedReference();
+        unit.record = nullptr;
+        unit.previous = {};
+    }
+
+    count_ = 0;
+    targets_.Clear();
+    edges_.Clear();
+}
+
+} // namespace detail
+
+} // namespace rocks
+
+#endif

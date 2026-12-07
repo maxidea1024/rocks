@@ -6,6 +6,7 @@
 #include <Object/EditChange.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/PropertyPath.h>
+#include <Object/TypeLease.h>
 
 // 편집 쓰기 진입점과 편집 관찰자다(Docs/Design/ChangeNotification.ko.md CN-D17–CN-D19·CN-D27·CN-D28
 // — CN3a·CN3b). 에디터 데이터 빌드(ROCKS_WITH_EDITOR_DATA — CN-D26)만 있다: Inspector·도구의 편집이
@@ -247,15 +248,110 @@ ROCKS_OBJECTRUNTIME_API bool EditValueDiffers(ObjectRegistry& registry,
                                               ObjectHandle object, PropertyPath path,
                                               const FieldValue& value) noexcept;
 
+namespace detail {
+
+struct ReferenceStageOps;
+struct UndoReferenceAccess;
+
+} // namespace detail
+
+// 강한 참조 최상위 필드의 모양이다(CaptureUndoReferences가 받는 것).
+enum class UndoReferenceShape : uint8 {
+    // 비어 있다.
+    None,
+    // ObjectRef<T> — handle 하나.
+    Single,
+    // ObjectRefArray<T> — 원소 순서의 handle 목록(null 포함).
+    Array,
+    // ObjectRefMap<K, T> — 항목 순서의 키·handle 사본.
+    Map
+};
+
+// 강한 참조 필드 하나의 undo 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
+// ST4c3a — 값 상자 DetachedValue는 강한 참조를 담지 못한다, NotCopyable). handle 내용만 담고
+// 참조를 소유하지 않는다: GC root도 간선도 아니어서 기록 뒤 대상이 죽으면 적용이 그 객체의
+// 실패로 알린다(조용히 null로 바꾸지 않는다). ApplyUndo가 객체 내용과 맞바꾸므로 적용 뒤에는 적용
+// 전 내용을 담는다(같은 기록을 다시 적용하면 redo). 필드 스키마의 lease를 쥐어 Map 사본의 해제
+// 함수가 사는 타입 등록을 지킨다. 복사·이동 금지(UndoTarget이 주소를 쥔다), 소유 스레드 전용이다.
+// Registry보다 먼저 비우거나 부순다(Map 사본은 Registry allocator에 있다).
+//
+// 사용 예:
+//   UndoReferenceValue record(registry.ObjectAllocator());
+//   if (auto captured = CaptureUndoReferences(registry, access, holder, targetsField, record);
+//       !captured) { ... }
+class ROCKS_OBJECTRUNTIME_API UndoReferenceValue {
+public:
+    explicit UndoReferenceValue(Allocator& allocator) noexcept
+        : allocator_(&allocator), elements_(allocator) {
+    }
+
+    ~UndoReferenceValue() {
+        Reset();
+    }
+
+    UndoReferenceValue(const UndoReferenceValue&) = delete;
+    UndoReferenceValue& operator=(const UndoReferenceValue&) = delete;
+    UndoReferenceValue(UndoReferenceValue&&) = delete;
+    UndoReferenceValue& operator=(UndoReferenceValue&&) = delete;
+
+    bool IsEmpty() const noexcept {
+        return shape_ == UndoReferenceShape::None;
+    }
+
+    UndoReferenceShape Shape() const noexcept {
+        return shape_;
+    }
+
+    // 담은 필드의 ID다(빈 기록은 0 Guid).
+    Guid FieldId() const noexcept {
+        return field_;
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
+
+    // 담은 handle이다(Single은 하나, Array는 원소 순서 — Map은 빈 view: 항목은 키 사본과 함께
+    // 담겨 있고 값 목록을 따로 두지 않는다).
+    Span<const ObjectHandle> Handles() const noexcept {
+        if (shape_ == UndoReferenceShape::Single) {
+            return Span<const ObjectHandle>(&single_, 1);
+        }
+
+        return shape_ == UndoReferenceShape::Array ? elements_.View() : Span<const ObjectHandle>();
+    }
+
+    // 내용과 lease를 반환한다(빈 기록은 무동작 — Map 사본의 해제 콜백이 이 안에서 돈다).
+    void Reset() noexcept;
+
+private:
+    friend struct detail::UndoReferenceAccess;
+
+    Allocator* allocator_;
+    UndoReferenceShape shape_ = UndoReferenceShape::None;
+    Guid field_{};
+    TypeLease lease_;
+    ObjectHandle single_{};
+    // Array 원소(이 기록의 allocator)다.
+    Array<ObjectHandle> elements_;
+    // Map 사본(OrderedMap<K, ObjectHandle> — 컨테이너 allocator)과 그 형식의 연산 표다.
+    void* clone_ = nullptr;
+    const detail::ReferenceStageOps* ops_ = nullptr;
+};
+
 // undo 기록 하나다(객체 하나 — Docs/Design/ChangeNotification.ko.md CN-D28). fields는 최상위
 // FieldId 목록(한 대상 안에서 서로 달라야 한다), values는 fields와 같은 순서·길이의 상자
 // 주소(CaptureUndoValue로 분리한 기록 값 — 상자는 이동할 수 없으므로 기록이 필드를 늘려도 주소는
 // 그대로다)다. ApplyUndo가 객체 값과 상자를 맞바꾸므로 적용 뒤 상자는 적용 전 객체 값을 담는다 —
 // 같은 기록을 다시 적용하면 redo다. 빈 상자(기록 실패분)는 그 대상의 실패(준비 오류)다.
+// referenceFields·references는 강한 참조 필드의 기록(CaptureUndoReferences — 같은 규칙, fields와
+// 겹치지 않는다)이다. 두 목록 중 하나는 비어 있지 않아야 한다.
 struct UndoTarget {
     ObjectHandle object{};
     Span<const Guid> fields{};
     Span<DetachedValue* const> values{};
+    Span<const Guid> referenceFields{};
+    Span<UndoReferenceValue* const> references{};
 };
 
 // 객체의 최상위 필드 field의 메모리 값(getter를 거치지 않는다)을 out에 분리한다(undo 기록 —
@@ -280,17 +376,38 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoValue(ObjectRegistry& registry,
                                                       ObjectHandle object, Guid field,
                                                       DetachedValue& out) noexcept;
 
+// 객체의 강한 참조 최상위 필드 field의 지금 내용을 out에 기록한다(undo 참조 기록 —
+// Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a). 받는 모양은
+// ObjectRef·ObjectRefArray·ObjectRefMap 필드다(UndoReferenceShape). 읽기라 진행 중
+// Interactive·편집 hook·관찰자 안에서도 된다. out의 allocator는 registry.ObjectAllocator()여야
+// 한다. 오류: out이 비어 있지 않거나 allocator가 다르면 InvalidArgument, 접근(WrongThread·
+// WrongContext), StaleHandle·Destroyed, 타입에 없는 필드 NotFound, 다른 모양(값 필드·
+// StructRefArray·강한 참조 멤버를 담은 struct·정적 배열) Unsupported, 할당 실패 OutOfMemory.
+// 실패하면 out은 빈 기록이다.
+//
+// 사용 예(값 상자가 강한 참조라 거부되면 참조 기록으로):
+//   auto captured = CaptureUndoValue(registry, access, object, field, box);
+//   if (!captured && captured.Error() == ErrorCode::Unsupported) {
+//       captured = CaptureUndoReferences(registry, access, object, field, record);
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoReferences(ObjectRegistry& registry,
+                                                           const ObjectAccessContext& access,
+                                                           ObjectHandle object, Guid field,
+                                                           UndoReferenceValue& out) noexcept;
+
 // undo·redo를 적용한다(CN-D19 undo·CN-D28 — UE FTransaction::Apply): 한 통지 묶음 안에서 (1) 대상
 // 순서대로 객체마다 원자 교환(모든 필드를 setter 없이 준비 — ReadOnly 허용·검증 hook 없음 — 한 뒤
-// 묶음 게시 하나에서 맞바꾼다, CanEdit·BeforeEdit도 없다), (2) 교환된 대상의 필드마다 Apply, (3)
-// 교환된 대상마다 AfterUndo(UndoEvent — previous는 교환 뒤 상자), (4) 관찰자 OnUndoApplied(origin
-// Undo), (5) 묶음이 닫힐 때 필드 통지(묶음을 열 수 없으면 원인 로그를 남기고 Apply 직후에 나간다).
-// 적용 동안 registry.IsApplyingUndo()가 참이다. 오류(Failure —
-// 아무것도 쓰지 않는다): 빈 targets·빈 fields·길이 다름·한 대상 안의 같은 필드·같은 객체가 두 대상
-// InvalidArgument, 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리·묶음 게시 구간·진행 중
-// Interactive·적용 중인 다른 ApplyUndo Busy, 할당 실패 OutOfMemory. 그 밖은 Success이고 대상별 실패
-// (준비 실패 — Discard된 객체 StaleHandle·Destroyed, reload 뒤 TypeMismatch 등)는 그 대상을 쓰지
-// 않고 (상자는 기록 값 그대로) outcome이 알린다(written·failed·firstError — partial은 없다).
+// 묶음 게시 하나에서 맞바꾼다, CanEdit·BeforeEdit도 없다. 참조 필드는 간선 변경과 새 대상
+// 재확인을 같은 묶음에 선언한다 — 새 대상이 죽었거나 기대 타입이 아니면 그 대상 전체가 준비
+// 실패다), (2) 교환된 대상의 필드마다(값 필드 뒤 참조 필드) Apply, (3) 교환된 대상마다
+// AfterUndo(UndoEvent — previous는 교환 뒤 상자), (4) 관찰자 OnUndoApplied(origin Undo), (5) 묶음이
+// 닫힐 때 필드 통지(묶음을 열 수 없으면 원인 로그를 남기고 Apply 직후에 나간다). 적용 동안
+// registry.IsApplyingUndo()가 참이다. 오류(Failure — 아무것도 쓰지 않는다): 빈 targets·필드가 없는
+// 대상·길이 다름·한 대상 안의 같은 필드(값·참조 목록을 합쳐)·같은 객체가 두 대상 InvalidArgument,
+// 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리·묶음 게시 구간·진행 중 Interactive·적용
+// 중인 다른 ApplyUndo Busy, 할당 실패 OutOfMemory. 그 밖은 Success이고 대상별 실패 (준비 실패 —
+// Discard된 객체 StaleHandle·Destroyed, reload 뒤 TypeMismatch 등)는 그 대상을 쓰지 않고 (상자는
+// 기록 값 그대로) outcome이 알린다(written·failed·firstError — partial은 없다).
 //
 // 사용 예(Transaction의 undo — 같은 기록을 다시 넘기면 redo):
 //   auto applied = ApplyUndo(registry, access, record.Targets());

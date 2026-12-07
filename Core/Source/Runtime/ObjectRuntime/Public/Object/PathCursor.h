@@ -117,8 +117,10 @@ public:
         return root_ == PathTarget::Kind::Object;
     }
 
-    // 쓰기 검증이 ReadOnly를 보지 않는 시작 위치인지다: staged 객체와 staged 객체에서 분리한 상자다
-    // (리플렉션 B9i3c1 — Docs/Design/ReflectionExtensions.ko.md 10.2절).
+    // 쓰기 검증이 ReadOnly를 보지 않는지다: staged 객체와 staged 객체에서 분리한 상자(리플렉션
+    // B9i3c1 — Docs/Design/ReflectionExtensions.ko.md 10.2절), 그리고 기록 값의 되쓰기(undo 참조
+    // 기록 — PathRunner::AcceptRestoreWrites, Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.11절)다.
     bool AcceptsReadOnlyWrites() const noexcept;
 
     // 시작 위치가 분리된 값(struct 값·상자)인지다(강한 참조 쓰기가 없다).
@@ -455,6 +457,8 @@ private:
     bool validateHooks_ = true;
     // PathPrepareReference의 출력 자리다(리플렉션 B9i3c2).
     PreparedReference* reference_ = nullptr;
+    // 기록 값의 되쓰기다(undo 참조 기록 — ReadOnly를 막지 않는다).
+    bool restoreWrites_ = false;
     // 시작 위치에 건 Registry 컨테이너 준비 사본이다(리플렉션 B9i3c3).
     PreparedReferences* stage_;
     // 시작 위치가 원소 추가 준비물의 게시 전 원소 블록이면 그 준비물이다(리플렉션 B9i5).
