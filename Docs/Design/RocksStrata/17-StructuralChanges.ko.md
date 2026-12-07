@@ -77,9 +77,22 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
 | 놓인 hold | `ReviveFrom` 뒤 hold를 놓거나 이동했으면 그 트랜잭션의 Create는 보통 생성으로 넘어가지 않고 `InvalidArgument`다. 임시 hold는 `ReviveFrom`이 받지 않는다(삭제된 오버로드) |
 | 등록 유지 | 되살린 뒤에도 등록은 남는다. 같은 객체를 다시 지우면(redo) 회수가 또 붙잡으므로 기록은 hold 하나를 양방향에 쓴다 |
 | 놓기 | hold 소멸·이동 대입 또는 `Release`(소유 스레드가 아니면 Fatal): `Held` 슬롯을 generation +1로 빈 목록에 돌려준다(그 뒤 풀기는 `StaleHandle`, generation 끝이면 `Exhausted`). 살아 있는 슬롯은 등록만 지운다 |
-| 그래프 저장 weak 외부 | `ObjectGraphSaveOptions`에 weak 외부 참조도 import로 쓰는 선택을 둔다. 지금은 저장 집합 밖 weak가 정책과 무관하게 0으로 쓰인다 |
-| 그래프 로드 | 단계형 복원은 호출자 트랜잭션에 `ReviveFrom`을 걸면 된다(노드 생성이 Create를 거친다). 편의 복원(`LoadObjectGraph`)은 옵션으로 hold를 받아 자기 트랜잭션에 건다. weak 전용 import는 `Held` handle도 받는다(그 객체가 나중에 되살아나면 풀린다). 강한 import는 지금처럼 생존 객체여야 한다 |
+| 그래프 저장 weak 외부 | `ObjectGraphSaveOptions::weakExternals = GraphWeakExternalPolicy::Import`(ST4c1b — 아래 목록) |
+| 그래프 로드 | 단계형 복원은 호출자 트랜잭션에 `ReviveFrom`을 걸면 된다(노드 생성이 Create를 거친다). 편의 복원(`LoadObjectGraph`)은 `ObjectGraphLoadOptions::revive`로 hold를 받아 자기 트랜잭션에 건다. weak 전용 import는 죽은 handle(`Held` 포함)도 받는다(아래 목록) |
 | Registry 소멸 | 살아 있는 hold가 남아 있으면 Fatal이다(계약 위반 — hold가 해제된 Registry를 가리키게 된다). 기록부는 15.2절 순서로 hold를 먼저 놓는다 |
+
+**weak 외부 import(ST4c1b):**
+- **저장 선택:** `GraphWeakExternalPolicy`는 `Default`(지금 동작 — 저장 집합 밖 weak는 외부 정책에 따라 진단 뒤 0)와 `Import`다. `Import`면 저장 집합 밖을 가리키는 null 아닌 weak 값은 모두 import 번호(`ExternalReferenceBit | slot`)로 쓴다. hook에 묻지 않고 진단도 내지 않는다. 강한 import와 같은 slot 표를 쓴다(한 대상은 번호 하나).
+  - 살아 있는 대상은 지금처럼 기대 형식을 검사하고, `GraphExternal::type`은 실제 타입이다.
+  - 죽은 대상(회수·재사용·논리 파괴·`Held` — 지금 0으로 쓰는 경우)도 handle 그대로 import한다. 타입을 알 수 없어 `type`은 빈 `TypeId`(타입 없는 import)다. 집합 안 노드가 죽었으면 지금처럼 0이다(그 노드는 저장을 실패시킨다).
+  - `GraphExternal::weakOnly`는 그 대상의 모든 출현이 weak인지다. 저장 끝의 생존 재확인은 weak 전용 import를 보지 않는다.
+  - slot 번호는 encode 순서(필드 배치 순)의 첫 출현 순이다. 필드 선언 순서와 같다고 기대하지 않는다.
+  - `externals = Include`나 `referencesOnly`와 함께 쓰면 `InvalidArgument`다. Include의 weak 지연 덮어쓰기와 겹치고, 참조만 보는 검사에는 뜻이 없다.
+  - Exclude 정책의 저장 불가 대상은 지금처럼 null과 진단이다.
+- **1단계:** weak 값의 외부 번호를 받는다(지금은 `CorruptData`). 범위 검사·기대 형식 token·쓰임 집계는 강한 참조와 같다. `GraphExternalUse::weakOnly`가 강한 출현이 없는지를 알린다. `importTypes`의 빈 `TypeId`는 타입 없는 import다. 그 번호를 강한 값이 쓰면 `StaleHandle`이다(강한 출현 import는 생존 객체여야 한다는 2b 판정과 같다). weak 값이 쓰면 기대 형식 양립을 보지 않는다.
+- **2b:** import마다 실제 타입을 연다. weak 전용 import가 살아 있지 않으면(`StaleHandle`·`Destroyed` — `Held` 포함) 받고, 타입 판정 없이 그 handle을 쓴다. 강한 출현이 있는 import는 지금처럼 생존 객체여야 한다. 다른 Registry의 handle은 `WrongContext`다. 타입 없는 import가 살아 있으면 판정할 선언 타입이 없으므로 기대 형식 쌍만 본다.
+- **적용:** weak 값의 외부 번호는 `imports[i − 1]` handle을 그대로 쓴다. null import는 null이다. 그 객체가 나중에 되살아나면 weak가 풀린다.
+- **편의 복원:** `options.imports`의 생존 조건도 weak 전용 import에는 위와 같다.
 
 - 붙잡힘 슬롯은 객체가 없으니 GC 대상이 아니고, hold는 root가 아니다.
 - 붙잡힌 handle을 강한 참조 필드에 쓰는 일은 지금 파괴된 handle처럼 거부된다.
@@ -240,6 +253,6 @@ World:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 3 | 2026-12-07 | ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
+| 3 | 2026-12-07 | ST4c1b 설계(17.4절 weak 외부 import 목록 — 저장 `GraphWeakExternalPolicy::Import`, 타입 없는 import, 1단계·2b·적용, 편의 복원 `revive`). ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
 | 2 | 2026-12-07 | 교차 검증 반영. 회수 시점 문제를 17.3절 생명 주기로 풀었다(참조 끊기 → 부착 떼기 → 스냅샷 → 파괴·이름 놓기 → `SettleForSave`·동기 회수, 회수 대기). 스냅샷을 `SaveObjectGraphSet`+`Admit`+weak 외부 import로 바꿨다. 되살리기 실패 Rollback은 `Held`로 돌아간다. 강한 참조 값 기록과 봉인을 넣었고, drag 중 `Busy`로 했다. 같은 Actor 안 자식과 바깥 부모도 기록된 Detach로 한다. `AdoptActors` 추출(foreign 부모·클러스터·인스턴스 Entity ID·위치)을 정했다. `ProcessDestroyRequests`는 빼고 `SettleForSave`를 재사용한다. Preview를 범위에서 뺐다. Registry 소멸 때 hold가 남으면 Fatal이다. 통지 재구독을 명시했다. UE 인용을 정정했다(`TransactionCommon.cpp` 경로·148–163행, `LevelActor.cpp` 928–974행). 시험과 다른 문서 개정 목록을 늘렸다 |
 | 1 | 2026-12-07 | 첫 초안 |
