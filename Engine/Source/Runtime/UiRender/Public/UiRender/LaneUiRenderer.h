@@ -3,6 +3,7 @@
 #include <RenderBase/RenderLane.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiRender/UiFramePacket.h>
+#include <UiRender/UiMaterialTable.h>
 
 namespace rocks::ui {
 
@@ -55,6 +56,21 @@ public:
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
     Result<void> Flush() noexcept override;
+    // 머티리얼(41.11절 b3a): 기술을 부르는 동안 깊게 복사해 렌더 lane
+    // 표(UiLaneRenderer::Materials)로 넘긴다. 텍스처 칸은 id마다 없음·해제·살아 있음(렌더
+    // handle·크기)으로 바꿔 넘긴다.
+    Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept override;
+    Result<void> UpdateMaterial(UiMaterialId material,
+                                Span<const material::MaterialParameterInfo> parameters,
+                                Span<const UiTextureId> textures) noexcept override;
+    void ReleaseMaterial(UiMaterialId material) noexcept override;
+    Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
+
+    // 머티리얼 artifact를 고를 품질이다(기본 None — 엔진 호스트는 렌더러와 같은 값을 넣는다). 렌더
+    // lane 표가 모든 머티리얼을 다시 판정한다. 오류: lane 작업 게시 실패.
+    Result<void> SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
+
+    usize LiveMaterials() const noexcept;
 
     // lane 쪽 짝이다(그 lane 작업 값에 담는다 — 렌더 lane 객체 주소).
     UiLaneRenderer& LaneRenderer() const noexcept {
@@ -84,6 +100,16 @@ private:
         uint32 height = 0;
     };
 
+    // 게임 lane 머티리얼 기록이다(수 검사·텍스처 변경 재게시 — 41.11절 4항).
+    struct MaterialEntry {
+        explicit MaterialEntry(Allocator& allocator) noexcept : textures(allocator) {
+        }
+
+        uint32 parameterCount = 0;
+        uint32 referencedTextureCount = 0;
+        Array<UiTextureId> textures;
+    };
+
     Result<render::RenderHandle>
     CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
                         SharedPtr<detail::UiUploadFence> upload = {}) noexcept;
@@ -91,12 +117,19 @@ private:
     // 마지막 묶음 제출 뒤 게시한 추적 텍스처 생성이 있으면 묶음 제출 작업을 게시한다(게임 lane —
     // 완료 질의가 const라 표지는 mutable이다).
     void PostUploadSubmit() const noexcept;
+    // 텍스처 id들을 렌더 lane 칸 값으로 바꾼다(없음·해제·살아 있음).
+    Result<void> MakeTextureInputs(Span<const UiTextureId> ids,
+                                   Array<UiMaterialTextureInput>& inputs) const noexcept;
+    // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
+    // 텍스처 Retire보다 먼저 부른다).
+    void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
 
     Allocator& allocator_;
     render::RenderLane& lane_;
     UiLaneRenderer& laneRenderer_;
     SlotArray<TextureEntry> textures_;
     SlotArray<WindowEntry> windows_;
+    SlotArray<MaterialEntry> materials_;
     // 요청했고 아직 가져가지 않은 화면 읽기 번호다(모르는 번호 NotFound와 대기 중 NotReady를
     // 가른다).
     Array<uint64> captures_;
