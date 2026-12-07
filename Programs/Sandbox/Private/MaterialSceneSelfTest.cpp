@@ -96,22 +96,28 @@ enum class TestMaterial : uint8 {
 };
 
 constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
-constexpr const char* MaterialPaths[TestMaterialCount] = {
-    "/Game/Materials/M_UnlitConstant", "/Game/Materials/M_UnlitTexture",
-    "/Game/Materials/M_Masked",        "/Game/Materials/M_TwoSided",
-    "/Game/Materials/M_Wpo",           "/Game/Materials/M_Pdo",
-    "/Game/Materials/M_SharedSampler", "/Game/Materials/M_SharedSamplerClamp",
-    "/Game/Materials/M_LitConstant",   "/Game/Materials/M_Translucent",
-    "/Game/Materials/M_Additive",      "/Game/Materials/M_Modulate",
-    "/Game/Materials/M_AlphaComposite", "/Game/Materials/M_Refraction2D",
-    "/Game/Materials/M_RefractionIor"};
+constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_UnlitConstant",
+                                                          "/Game/Materials/M_UnlitTexture",
+                                                          "/Game/Materials/M_Masked",
+                                                          "/Game/Materials/M_TwoSided",
+                                                          "/Game/Materials/M_Wpo",
+                                                          "/Game/Materials/M_Pdo",
+                                                          "/Game/Materials/M_SharedSampler",
+                                                          "/Game/Materials/M_SharedSamplerClamp",
+                                                          "/Game/Materials/M_LitConstant",
+                                                          "/Game/Materials/M_Translucent",
+                                                          "/Game/Materials/M_Additive",
+                                                          "/Game/Materials/M_Modulate",
+                                                          "/Game/Materials/M_AlphaComposite",
+                                                          "/Game/Materials/M_Refraction2D",
+                                                          "/Game/Materials/M_RefractionIor"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -2550,8 +2556,8 @@ constexpr uint32 DistortionMinChangedPixels = 64;
 // 하늘(깊이 0)의 view 깊이다(깊이 가중 1 — 셰이더 DISTORTION_SKY_VIEW_DEPTH와 같은 뜻).
 constexpr double DistortionSkyViewDepth = 3.0e38;
 
-// 픽셀 중심 광선이 맞는 굴절 plane(28.4절)이다: 불투명 깊이보다 앞에서 맞는 가장 가까운 plane(없으면
-// NoHit), 맞은 점(translated world)과 그 면의 world 법선이다.
+// 픽셀 중심 광선이 맞는 굴절 plane(28.4절)이다: 불투명 깊이보다 앞에서 맞는 가장 가까운
+// plane(없으면 NoHit), 맞은 점(translated world)과 그 면의 world 법선이다.
 struct DistortionRay {
     uint32 plane = NoHit;
     Vec3d hit;
@@ -2619,8 +2625,8 @@ double DistortionViewDepthAt(const render::RenderView& view, const float* depths
     return viewPoint.z / viewPoint.w;
 }
 
-// 굴절 프레임 대조(28.4절 RS5c): 두 경로마다 굴절 plane 픽셀은 다섯째 프레임 색을 CPU offset 위치에서
-// bilinear로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
+// 굴절 프레임 대조(28.4절 RS5c): 두 경로마다 굴절 plane 픽셀은 다섯째 프레임 색을 CPU offset
+// 위치에서 bilinear로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
 void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Check(run.distortionBatches[0] == DistortionPlaneCount &&
@@ -2638,8 +2644,7 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     }
 
     Array<uint8> masks(allocator);
-    const bool sized =
-        run.litDepth.Size() == pixels * sizeof(float) && masks.TryResize(pixels);
+    const bool sized = run.litDepth.Size() == pixels * sizeof(float) && masks.TryResize(pixels);
     Check(sized, "the distortion check has the scene E depth");
     if (!sized) {
         return;
@@ -2702,8 +2707,9 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                     ++covered[ray.plane];
                     render::DistortionSurface surface;
                     surface.method = DistortionMethods[ray.plane];
-                    surface.viewNormal =
-                        view.translatedWorldToView.TransformVector(ray.normal).TryNormalize().Value();
+                    surface.viewNormal = view.translatedWorldToView.TransformVector(ray.normal)
+                                             .TryNormalize()
+                                             .Value();
                     surface.data =
                         Vec2d(DistortionData[ray.plane][0], DistortionData[ray.plane][1]);
                     const render::DistortionOffset offset =
@@ -2716,8 +2722,7 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                         const double pixelDepth =
                             view.translatedWorldToView.TransformPoint(ray.hit).z;
                         const double weight = render::DistortionDepthWeight(
-                            DistortionViewDepthAt(view, depths, targetX, targetY), pixelDepth,
-                            0.0);
+                            DistortionViewDepthAt(view, depths, targetX, targetY), pixelDepth, 0.0);
                         const double movedX = sampleX + offset.offset.x * weight * SceneSize;
                         const double movedY = sampleY + offset.offset.y * weight * SceneSize;
                         // view 가장자리 texel 중심 밖이면 제자리(UE BufferBilinearUVMinMax)다.
@@ -2753,8 +2758,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                             printf("    %s distortion path %u pixel (%d, %d) plane %d channel %u: "
                                    "%f, expected %f (source %f)\n",
                                    label, path, x, y,
-                                   ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane),
-                                   channel, actual, expected, source(x, y, channel));
+                                   ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane), channel,
+                                   actual, expected, source(x, y, channel));
                         }
 
                         pixelMismatch = true;
@@ -2766,7 +2771,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
             }
         }
 
-        Check(mismatches == 0, "the distortion passes match the CPU refraction reference on both paths");
+        Check(mismatches == 0,
+              "the distortion passes match the CPU refraction reference on both paths");
         bool coveredAll = true;
         for (uint32 plane = 0; plane < DistortionPlaneCount; ++plane) {
             coveredAll = coveredAll && covered[plane] >= TranslucentMinCoveredPixels;

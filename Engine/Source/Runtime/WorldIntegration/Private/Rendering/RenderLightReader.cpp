@@ -182,11 +182,11 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
         return read;
     }
 
-    if (TryRead<SkyAtmosphereComponent>(
-            world, component, [&](SkyAtmosphereComponent& atmosphere) noexcept {
-                read.role = RenderLightRole::SkyAtmosphere;
-                FillAtmosphere(atmosphere, read.atmosphere);
-            })) {
+    if (TryRead<SkyAtmosphereComponent>(world, component,
+                                        [&](SkyAtmosphereComponent& atmosphere) noexcept {
+                                            read.role = RenderLightRole::SkyAtmosphere;
+                                            FillAtmosphere(atmosphere, read.atmosphere);
+                                        })) {
         return read;
     }
 
@@ -250,7 +250,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.light.cascadeDistributionExponent = sun.CascadeDistributionExponent();
             read.light.cascadeTransitionFraction = sun.CascadeTransitionFraction();
             read.light.shadowCascadeBiasDistribution = sun.ShadowCascadeBiasDistribution();
-            // 대기 태양(Renderer 28.5절 — UE IsUsedAsAtmosphereSunLight·GetAtmosphereSunLightIndex).
+            // 대기 태양(Renderer 28.5절 — UE
+            // IsUsedAsAtmosphereSunLight·GetAtmosphereSunLightIndex).
             read.light.atmosphereSunLightIndex = sun.IsAtmosphereSunLight()
                                                      ? sun.AtmosphereSunLightIndex()
                                                      : render::RenderNoAtmosphereSunLight;

@@ -750,8 +750,8 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
 
 // sky atmosphere(Renderer 28.5절 RS5d): 가장 최근에 추가된 대기를 UE FAtmosphereSetup 변환 값으로
 // 보내고(계수 = 색 × 배율, 밀도 지수 = −1/분포, 꼭대기 = 바닥 + 높이, 텐트 → 두 직선, 행성 중심),
-// 변환 방식에 따라 위치가 바뀌면 다시 보내며, 빼면 앞의 것으로 돌아가고 모두 빼면 끈다. directional은
-// 대기 태양 번호를 보낸다.
+// 변환 방식에 따라 위치가 바뀌면 다시 보내며, 빼면 앞의 것으로 돌아가고 모두 빼면 끈다.
+// directional은 대기 태양 번호를 보낸다.
 TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -783,12 +783,13 @@ TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
     rig.connection->Commit(true);
 
     // 행성 꼭대기를 컴포넌트에 두면 위치가 행성 중심을 옮긴다.
-    REQUIRE(rig.world->With<SkyAtmosphereComponent>(first, [](SkyAtmosphereComponent& value) noexcept {
-        SkyAtmosphereSettings settings = value.Settings();
-        settings.transformMode = SkyAtmosphereTransformMode::PlanetTopAtComponentTransform;
-        return value.SetSettings(settings).IsOk() &&
-               value.SetRelativeLocation(Vec3d(0.0, 0.0, 100000.0)).IsOk();
-    }));
+    REQUIRE(
+        rig.world->With<SkyAtmosphereComponent>(first, [](SkyAtmosphereComponent& value) noexcept {
+            SkyAtmosphereSettings settings = value.Settings();
+            settings.transformMode = SkyAtmosphereTransformMode::PlanetTopAtComponentTransform;
+            return value.SetSettings(settings).IsOk() &&
+                   value.SetRelativeLocation(Vec3d(0.0, 0.0, 100000.0)).IsOk();
+        }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.skyAtmosphereChanged);
     CHECK(Near(frame.packets[0].changes.skyAtmosphere.planetCenterKm.z, -6359.0, 1.0e-9));
@@ -799,11 +800,12 @@ TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
 
     // 둘째 대기가 들어오면 그것을 쓰고, 빼면 첫째로 돌아간다.
     const ObjectHandle second = rig.AddLight<SkyAtmosphereComponent>();
-    REQUIRE(rig.world->With<SkyAtmosphereComponent>(second, [](SkyAtmosphereComponent& value) noexcept {
-        SkyAtmosphereSettings settings = value.Settings();
-        settings.bottomRadius = 1000.0f;
-        return value.SetSettings(settings).IsOk();
-    }));
+    REQUIRE(
+        rig.world->With<SkyAtmosphereComponent>(second, [](SkyAtmosphereComponent& value) noexcept {
+            SkyAtmosphereSettings settings = value.Settings();
+            settings.bottomRadius = 1000.0f;
+            return value.SetSettings(settings).IsOk();
+        }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.skyAtmosphereChanged);
     CHECK(Near(frame.packets[0].changes.skyAtmosphere.bottomRadiusKm, 1000.0));
@@ -824,9 +826,10 @@ TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
     REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
     CHECK(frame.packets[0].changes.lightAdds[0].desc.atmosphereSunLightIndex == 0);
     rig.connection->Commit(true);
-    REQUIRE(rig.world->With<DirectionalLightComponent>(sun, [](DirectionalLightComponent& value) noexcept {
-        return value.SetAtmosphereSunLight(false).IsOk();
-    }));
+    REQUIRE(rig.world->With<DirectionalLightComponent>(
+        sun, [](DirectionalLightComponent& value) noexcept {
+            return value.SetAtmosphereSunLight(false).IsOk();
+        }));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.lightUpdates[0].desc.atmosphereSunLightIndex ==
