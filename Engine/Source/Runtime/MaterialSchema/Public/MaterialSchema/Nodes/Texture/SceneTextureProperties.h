@@ -12,8 +12,9 @@ ROCKS_STRUCT()
 struct SceneTextureProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SceneTextureId sceneTextureId = SceneTextureId::SceneColor;
-    ROCKS_PROPERTY() bool filtered = false;
+    ROCKS_PROPERTY(Edit, Category = "Scene Texture")
+    SceneTextureId sceneTextureId = SceneTextureId::SceneColor;
+    ROCKS_PROPERTY(Edit, Category = "Scene Texture") bool filtered = false;
 };
 
 } // namespace rocks::material

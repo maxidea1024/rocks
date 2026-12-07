@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct PerInstanceCustomDataProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() uint32 dataIndex {};
+    ROCKS_PROPERTY(Edit, Category = "Per Instance Custom Data") uint32 dataIndex {};
 };
 
 } // namespace rocks::material

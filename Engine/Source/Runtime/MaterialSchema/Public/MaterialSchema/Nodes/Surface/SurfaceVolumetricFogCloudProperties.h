@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct SurfaceVolumetricFogCloudProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool emissiveOnly {};
+    ROCKS_PROPERTY(Edit, Category = "Shading", DisplayName = "Unlit (EmissiveOnly)")
+    bool emissiveOnly {};
 };
 
 } // namespace rocks::material

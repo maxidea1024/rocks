@@ -12,11 +12,13 @@ ROCKS_STRUCT()
 struct TextureCoordinateProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 coordinateIndex {};
-    ROCKS_PROPERTY() float uTiling = 1.0f;
-    ROCKS_PROPERTY() float vTiling = 1.0f;
-    ROCKS_PROPERTY() bool unMirrorU {};
-    ROCKS_PROPERTY() bool unMirrorV {};
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate") int32 coordinateIndex {};
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate", DisplayName = "UTiling")
+    float uTiling = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate", DisplayName = "VTiling")
+    float vTiling = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate") bool unMirrorU {};
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate") bool unMirrorV {};
 };
 
 } // namespace rocks::material

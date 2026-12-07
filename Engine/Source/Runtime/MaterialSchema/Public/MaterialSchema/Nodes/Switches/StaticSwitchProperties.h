@@ -12,7 +12,7 @@ struct StaticSwitchProperties {
     ROCKS_GENERATED_BODY()
 
     // Value 입력이 연결되지 않았을 때의 static 값이다.
-    ROCKS_PROPERTY() bool defaultValue {};
+    ROCKS_PROPERTY(Edit, Category = "Static Switch") bool defaultValue {};
 };
 
 } // namespace rocks::material

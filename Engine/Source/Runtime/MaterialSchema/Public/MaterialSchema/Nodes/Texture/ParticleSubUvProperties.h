@@ -19,17 +19,23 @@ struct ParticleSubUvProperties {
     }
 
     // 기대 클래스는 Texture다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference texture;
-    ROCKS_PROPERTY() SamplerType samplerType = SamplerType::Color;
-    ROCKS_PROPERTY() bool isDefaultMeshpaintTexture = false;
-    ROCKS_PROPERTY() TextureMipValueMode mipValueMode = TextureMipValueMode::None;
-    ROCKS_PROPERTY() SamplerSourceMode samplerSource = SamplerSourceMode::FromTextureAsset;
-    ROCKS_PROPERTY() TextureGatherMode gatherMode = TextureGatherMode::None;
-    ROCKS_PROPERTY() bool automaticViewMipBias = true;
-    ROCKS_PROPERTY() ParameterChannelNames channelNames;
-    ROCKS_PROPERTY() uint8 constCoordinate = 0;
-    ROCKS_PROPERTY() int32 constMipValue = -1;
-    ROCKS_PROPERTY() bool blend = true;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") MaterialAssetReference texture;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") SamplerType samplerType = SamplerType::Color;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") bool isDefaultMeshpaintTexture = false;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample", DisplayName = "MipValueMode")
+    TextureMipValueMode mipValueMode = TextureMipValueMode::None;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample")
+    SamplerSourceMode samplerSource = SamplerSourceMode::FromTextureAsset;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample")
+    TextureGatherMode gatherMode = TextureGatherMode::None;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample") bool automaticViewMipBias = true;
+    ROCKS_PROPERTY(Edit, Category = "Parameter Customization") ParameterChannelNames channelNames;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample") uint8 constCoordinate = 0;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample",
+                   EnableIf = "mipValueMode == TextureMipValueMode::MipLevel || mipValueMode == "
+                              "TextureMipValueMode::MipBias")
+    int32 constMipValue = -1;
+    ROCKS_PROPERTY(Edit, Category = "Particle Sub UV") bool blend = true;
 };
 
 } // namespace rocks::material

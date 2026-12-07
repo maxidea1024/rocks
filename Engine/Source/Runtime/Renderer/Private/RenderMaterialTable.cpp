@@ -1,6 +1,7 @@
 #include <Renderer/RenderMaterialTable.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialConstantInputs.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialArtifact.h>
@@ -427,22 +428,9 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         return;
     }
 
-    // (형식, 품질)이 같은 항목, 없으면 품질 None 항목이다.
-    const StringView formatId = context_.format.FormatId();
-    const material::MaterialFormatArtifact* chosen = nullptr;
-    for (const material::MaterialFormatArtifact& entry : material.formatArtifacts) {
-        if (entry.formatId.View() == formatId && entry.quality == context_.quality) {
-            chosen = &entry;
-            break;
-        }
-    }
-
-    for (const material::MaterialFormatArtifact& entry : material.formatArtifacts) {
-        if (chosen == nullptr && entry.formatId.View() == formatId &&
-            entry.quality == material::MaterialQualityLevel::None) {
-            chosen = &entry;
-        }
-    }
+    // (형식, 품질)이 같은 항목, 없으면 품질 None 항목이다(UI 렌더러와 같은 공유 규칙).
+    const material::MaterialFormatArtifact* chosen = material::SelectMaterialArtifact(
+        material.formatArtifacts, context_.format.FormatId(), context_.quality);
 
     if (chosen == nullptr) {
         fail("the material has no artifact for the device shader format");

@@ -19,7 +19,9 @@ struct FormatFactSwitchProperties {
         : ddspiPropertyNames(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<FormatFactInput> ddspiPropertyNames;
+    ROCKS_PROPERTY(Edit, Category = "Data Driven Shader Platform Info Input",
+                   DisplayName = "DDSPIProperty Names")
+    Array<FormatFactInput> ddspiPropertyNames;
 };
 
 } // namespace rocks::material

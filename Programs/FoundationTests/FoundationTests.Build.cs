@@ -172,7 +172,8 @@ public abstract class TestsModule : ModuleRules
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],
         ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
-        // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1).
+        // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1). The WorldBody
+        // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The level editor tests reuse the editor package set scenes of the AssetDatabase tests (Docs/Design/LevelPackage 3.2).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "WorldTestFixtures"],

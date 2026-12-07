@@ -12,10 +12,10 @@ struct MaterialLightBakeSettings {
     ROCKS_GENERATED_BODY()
 
     // 그림자를 Masked처럼 굽는다(UE bCastShadowAsMasked).
-    ROCKS_PROPERTY() bool castShadowAsMasked = false;
+    ROCKS_PROPERTY(Edit, Category = "Material") bool castShadowAsMasked = false;
     ROCKS_PROPERTY() float emissiveBoost = 1.0f;
-    ROCKS_PROPERTY() float diffuseBoost = 1.0f;
-    ROCKS_PROPERTY() float exportResolutionScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Material") float diffuseBoost = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Material") float exportResolutionScale = 1.0f;
 };
 
 } // namespace rocks

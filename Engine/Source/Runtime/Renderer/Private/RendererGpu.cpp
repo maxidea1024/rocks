@@ -7,6 +7,7 @@
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
 #include <MaterialRuntime/MaterialRuntime.h>
+#include <MaterialSchema/MaterialBindingNames.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
@@ -58,17 +59,10 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     return names;
 }
 
-// 머티리얼 생성 원문의 자원 이름이다(MaterialCompiler MaterialSourceWriter.cpp —
-// MaterialSystem 7.4절 9항): 상수 블록, 텍스처 MaterialTexture<k>와 짝 샘플러
-// MaterialTexture<k>Sampler, 공유 샘플러.
-constexpr char MaterialConstantsName[] = "MaterialConstants";
-constexpr char MaterialTexturePrefix[] = "MaterialTexture";
-constexpr char SharedWrapSamplerName[] = "SharedWrapSampler";
-constexpr char SharedClampSamplerName[] = "SharedClampSampler";
+// 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
+// 공유 — MaterialSystem 7.4절 9항).
 // 머티리얼 자원 자리의 "없음" 표지다.
 constexpr uint32 NoMaterialBindingSlot = 0xFFFF'FFFFu;
-// 텍스처 slot 이름 버퍼 byte 수다(접두 + 10진 번호 + NUL).
-constexpr usize MaterialTextureNameBytes = 32;
 // 머티리얼 자원을 묶는 단계 수(정점·픽셀)다.
 constexpr uint32 MaterialStageCount = 2;
 constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {graphics::ShaderStage::Vertex,
@@ -82,11 +76,11 @@ constexpr uint32 MinDefaultStreamVertices = 1024;
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    const StringView prefix(MaterialTexturePrefix);
+    const StringView prefix = material::MaterialTexturePrefix;
     const bool texture = name.ByteCount() >= prefix.ByteCount() &&
                          StringView(name.Data(), prefix.ByteCount()) == prefix;
-    return texture || name == StringView(SharedWrapSamplerName) ||
-           name == StringView(SharedClampSamplerName);
+    return texture || name == material::SharedWrapSamplerName ||
+           name == material::SharedClampSamplerName;
 }
 
 // 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
@@ -98,29 +92,6 @@ graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept 
     desc.addressW = address;
     desc.maxAnisotropy = 1;
     return desc;
-}
-
-// "MaterialTexture<k>"를 out에 쓴다(NUL 종료).
-StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
-    const StringView prefix(MaterialTexturePrefix);
-    usize length = prefix.ByteCount();
-    for (usize index = 0; index < length; ++index) {
-        out[index] = prefix.Data()[index];
-    }
-
-    char digits[16] = {};
-    usize count = 0;
-    do {
-        digits[count++] = static_cast<char>('0' + slot % 10);
-        slot /= 10;
-    } while (slot != 0);
-
-    while (count > 0) {
-        out[length++] = digits[--count];
-    }
-
-    out[length] = '\0';
-    return StringView(out, length);
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
@@ -1089,15 +1060,15 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         const shader::ShaderBindingLayout& layout = *stages[stage];
         out.constantSlots[stage] =
-            SlotOrNone(graphics::FindConstantBufferSlot(layout, MaterialConstantsName));
+            SlotOrNone(graphics::FindConstantBufferSlot(layout, material::MaterialConstantsName));
         out.sharedWrapSlots[stage] =
-            SlotOrNone(graphics::FindSamplerSlot(layout, SharedWrapSamplerName));
+            SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         out.sharedClampSlots[stage] =
-            SlotOrNone(graphics::FindSamplerSlot(layout, SharedClampSamplerName));
+            SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         for (uint32 slot = 0; slot < textureCount; ++slot) {
-            char name[MaterialTextureNameBytes];
-            out.textureSlots[slot * MaterialStageCount + stage] =
-                SlotOrNone(graphics::FindTextureSlot(layout, MaterialTextureName(slot, name)));
+            char name[material::MaterialTextureNameBytes];
+            out.textureSlots[slot * MaterialStageCount + stage] = SlotOrNone(
+                graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
         }
     }
 

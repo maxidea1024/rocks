@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct SceneDepthProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
+    ROCKS_PROPERTY(Edit, Category = "Scene Depth")
+    SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
 };
 
 } // namespace rocks::material

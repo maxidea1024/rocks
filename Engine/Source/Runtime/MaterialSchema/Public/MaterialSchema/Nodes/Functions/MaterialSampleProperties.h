@@ -13,7 +13,7 @@ struct MaterialSampleProperties {
     ROCKS_GENERATED_BODY()
 
     // 기대 클래스는 MaterialBase다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference materialReference;
+    ROCKS_PROPERTY(Edit, Category = "Material Sample") MaterialAssetReference materialReference;
 };
 
 } // namespace rocks::material

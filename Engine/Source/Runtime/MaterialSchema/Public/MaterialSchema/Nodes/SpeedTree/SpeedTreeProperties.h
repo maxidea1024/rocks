@@ -12,11 +12,17 @@ ROCKS_STRUCT()
 struct SpeedTreeProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SpeedTreeGeometryType geometryType = SpeedTreeGeometryType::Branch;
-    ROCKS_PROPERTY() SpeedTreeWindType windType = SpeedTreeWindType::None;
-    ROCKS_PROPERTY() SpeedTreeLodType lodType = SpeedTreeLodType::Pop;
-    ROCKS_PROPERTY() float billboardThreshold = 0.9f;
-    ROCKS_PROPERTY() bool accurateWindVelocities = false;
+    ROCKS_PROPERTY(Edit, Category = "Speed Tree")
+    SpeedTreeGeometryType geometryType = SpeedTreeGeometryType::Branch;
+    ROCKS_PROPERTY(Edit, Category = "Speed Tree")
+    SpeedTreeWindType windType = SpeedTreeWindType::None;
+    ROCKS_PROPERTY(Edit, Category = "Speed Tree", DisplayName = "LOD Type",
+                   EnableIf = "geometryType != SpeedTreeGeometryType::Billboard")
+    SpeedTreeLodType lodType = SpeedTreeLodType::Pop;
+    ROCKS_PROPERTY(Edit, Category = "Speed Tree", Min = 0.0, Max = 1.0,
+                   EnableIf = "geometryType == SpeedTreeGeometryType::Billboard")
+    float billboardThreshold = 0.9f;
+    ROCKS_PROPERTY(Edit, Category = "Speed Tree", Advanced) bool accurateWindVelocities = false;
 };
 
 } // namespace rocks::material

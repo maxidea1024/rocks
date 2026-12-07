@@ -48,22 +48,6 @@ struct LevelSaveFields {
     Span<const LevelEntityLevel> entities;
 };
 
-Result<void> ReplaceLevelReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                    ObjectHandle asset, ObjectRefArray<Object>& array,
-                                    Span<const ObjectHandle> targets) noexcept {
-    if (auto cleared = registry.ClearReferences(access, asset, array); !cleared) {
-        return cleared;
-    }
-
-    for (const ObjectHandle target : targets) {
-        if (auto added = registry.AddReference(access, asset, array, target); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
                                   ObjectHandle asset, void* user) noexcept {
     const LevelSaveFields& fields = *static_cast<const LevelSaveFields*>(user);
@@ -79,8 +63,8 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 
     LevelAsset& level = *pointer.Value();
     // 값 필드는 사본을 먼저 만들고(할당 실패면 아무것도 바꾸지 않는다) 이동으로 넣는다.
-    Array<LevelBodyType> types(level.bodyTypes.GetAllocator());
-    Array<LevelBodySubobject> subobjects(level.bodySubobjects.GetAllocator());
+    Array<WorldBodyType> types(level.bodyTypes.GetAllocator());
+    Array<WorldBodySubobject> subobjects(level.bodySubobjects.GetAllocator());
     Array<SoftObjectRef<>> soft(level.softReferences.GetAllocator());
     Array<LevelEntityLevel> entities(level.entityLevels.GetAllocator());
     if (!types.TryAppend(fields.encoded->description.types.View()) ||
@@ -111,53 +95,24 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     // 참조 배열은 옛 원소를 받아 두고 바꾼다 — 실패하면 옛 원소로 되돌린다(값 필드는 아직 그대로라
     // 객체가 옛 본문과 새 의존 표를 함께 갖지 않게 — EditorPackageSet WriteSaveFields 계약).
     Array<ObjectHandle> oldHard(types.GetAllocator());
-    for (usize index = 0; index < level.assetReferences.Size(); ++index) {
-        if (auto pushed = oldHard.TryPushBack(level.assetReferences[index]); !pushed) {
-            return pushed;
-        }
-    }
-
-    auto restoreHard = [&]() noexcept {
-        if (!ReplaceLevelReferences(registry, access, asset, level.assetReferences,
-                                    oldHard.View())) {
-            Log::Error(LogLevelEditing,
-                       "Level save could not restore the asset references after a failed write; "
-                       "the open level package must be reopened before it is saved");
-        }
-    };
-    if (auto replaced =
-            ReplaceLevelReferences(registry, access, asset, level.assetReferences, fields.hard);
+    if (auto replaced = ReplaceReferenceArray(registry, access, asset, level.assetReferences,
+                                              fields.hard, oldHard);
         !replaced) {
-        restoreHard();
         return replaced;
     }
 
 #if ROCKS_WITH_EDITOR_DATA
     Array<ObjectHandle> oldEditorOnly(types.GetAllocator());
-    for (usize index = 0; index < level.editorAssetReferences.Size(); ++index) {
-        if (auto pushed = oldEditorOnly.TryPushBack(level.editorAssetReferences[index]); !pushed) {
-            restoreHard();
-            return pushed;
-        }
-    }
-
-    if (auto replaced = ReplaceLevelReferences(registry, access, asset, level.editorAssetReferences,
-                                               fields.editorOnly);
+    if (auto replaced = ReplaceReferenceArray(registry, access, asset, level.editorAssetReferences,
+                                              fields.editorOnly, oldEditorOnly);
         !replaced) {
-        if (!ReplaceLevelReferences(registry, access, asset, level.editorAssetReferences,
-                                    oldEditorOnly.View())) {
-            Log::Error(LogLevelEditing,
-                       "Level save could not restore the editor-only asset references after a "
-                       "failed write; the open level package must be reopened before it is saved");
-        }
-
-        restoreHard();
+        (void)RestoreReferenceArray(registry, access, asset, level.assetReferences, oldHard.View());
         return replaced;
     }
 #endif
 
     level.body = fields.body;
-    level.bodyCodec = LevelBodyCodec::None;
+    level.bodyCodec = WorldBodyCodec::None;
     level.bodyRawBytes = 0;
     level.bodyTypes = Move(types);
     level.bodySubobjects = Move(subobjects);
@@ -287,63 +242,17 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }
 
-    // 5. 의존 표(2.4절).
-    Array<LevelReferenceRow> rows(allocator);
-    if (auto classified = ClassifyLevelReferences(allocator, *set.Index(), *set.Hooks(),
-                                                  encoded.softUses.View(), rows, failure);
+    // 5. 의존 표(2.4절 — 공용 분류, 다른 레벨은 Soft).
+    WorldBodyDependencies dependencies(allocator);
+    if (auto classified =
+            ClassifyWorldBodyDependencies(allocator, set, asset, encoded.softUses.View(),
+                                          LevelReferenceRules(), dependencies, failure);
         !classified) {
         return Result<Out>::Failure(classified.Error());
     }
 
     LevelSaveResult result;
-    Array<ObjectHandle> hard(allocator);
-    Array<ObjectHandle> editorOnly(allocator);
-    Array<SoftObjectRef<>> soft(allocator);
-    for (const LevelReferenceRow& row : rows) {
-        if (row.issue == LevelReferenceIssue::Missing) {
-            ++result.missingReferences;
-            Log::Warning(LogLevelEditing,
-                         "Level {Level} references asset {Target} that is not in the asset index; "
-                         "it is left out of the level dependencies",
-                         asset.value, row.value.asset.value);
-            continue;
-        }
-
-        if (row.kind == LevelReferenceKind::Soft) {
-            SoftObjectRef<> value(allocator);
-            if (!value.TryAssign(row.value) || !soft.TryPushBack(Move(value))) {
-                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
-                                          ErrorCode::OutOfMemory, asset);
-            }
-
-            continue;
-        }
-
-        if (row.kind != LevelReferenceKind::Hard && row.kind != LevelReferenceKind::EditorOnly) {
-            continue;
-        }
-
-        // Hard·EditorOnly 대상은 패키지 집합에서 연 객체다(읽혀 있지 않으면 읽는다 — import).
-        auto target = OpenPackage(set, row.value.asset, failure);
-        if (!target) {
-            return Result<Out>::Failure(target.Error());
-        }
-
-        auto object =
-            row.value.objectPath.ByteCount() == 0
-                ? registry.FindChild(access, target.Value(), StringView())
-                : registry.FindObject(access, target.Value(), row.value.objectPath.View());
-        if (!object) {
-            return LevelEditFail<Out>(failure, AssetDiagnosticCode::MissingDependency,
-                                      object.Error(), asset, row.value.asset);
-        }
-
-        Array<ObjectHandle>& list = row.kind == LevelReferenceKind::Hard ? hard : editorOnly;
-        if (!list.TryPushBack(object.Value())) {
-            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
-                                      asset);
-        }
-    }
+    result.missingReferences = dependencies.missing;
 
     // entityLevels(4.4절): 다른 Level 값마다 그 Actor가 속한 Level의 레벨 패키지, 상주하지 않으면
     // 이전 행, 둘 다 없으면 경고.
@@ -431,8 +340,12 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
     }
 
-    LevelSaveFields fields{body.Value(),      &encoded,    hard.View(),
-                           editorOnly.View(), soft.View(), entities.View()};
+    LevelSaveFields fields{body.Value(),
+                           &encoded,
+                           dependencies.hard.View(),
+                           dependencies.editorOnly.View(),
+                           dependencies.soft.View(),
+                           entities.View()};
     if (auto written = set.WriteSaveFields(asset, &WriteLevelSaveFields, &fields); !written) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
@@ -461,10 +374,10 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     BulkDataRef body{};
-    LevelBodyCodec codec = LevelBodyCodec::None;
+    WorldBodyCodec codec = WorldBodyCodec::None;
     uint64 rawBytes = 0;
-    Array<LevelBodyType> types(allocator);
-    Array<LevelBodySubobject> subobjects(allocator);
+    Array<WorldBodyType> types(allocator);
+    Array<WorldBodySubobject> subobjects(allocator);
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, representative.Value());
         if (!borrowed) {
@@ -502,7 +415,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     Array<uint8> scratch(allocator);
-    auto bytes = DecodeLevelBodyBytes(codec, rawBytes, stored.Value(), scratch);
+    auto bytes = DecodeWorldBodyBytes(codec, rawBytes, MaxLevelBodyBytes, stored.Value(), scratch);
     if (!bytes) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
                                   asset);
@@ -511,7 +424,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     // 해석(Editor 구성 — 미해결 이벤트 바인딩 보존, 모르는 타입 건너뛰기 — 2.5절 LP9).
     LevelOpenHooks hooks;
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    LevelBodyLoadOptions options;
+    WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Editor;
     options.keepUnresolvedEventBindings = true;
     options.hooks = &hooks;
@@ -519,12 +432,12 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     options.diagnostic = &code;
     auto stage =
         BeginLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
-                       bytes.Value(), LevelBodyTables{types.View(), subobjects.View()}, options);
+                       bytes.Value(), WorldBodyTables{types.View(), subobjects.View()}, options);
     if (!stage) {
         return LevelEditFail<Out>(failure, code, stage.Error(), asset);
     }
 
-    if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+    if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
         return LevelEditFail<Out>(failure, code, valid.Error(), asset);
     }
 

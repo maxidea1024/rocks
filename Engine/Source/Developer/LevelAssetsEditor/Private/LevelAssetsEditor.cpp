@@ -60,7 +60,7 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         return added;
     }
 
-    for (const LevelBodyType& row : value.Value()->bodyTypes) {
+    for (const WorldBodyType& row : value.Value()->bodyTypes) {
         char storage[GuidTextBytes];
         FixedStringBuilder text{Span<char>(storage)};
         if (auto formatted = text.TryAppendFormat("{}", row.type); !formatted) {
@@ -92,7 +92,7 @@ Result<T> Fail(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCode err
 // 새 레벨 본문 필드 쓰기의 입력이다.
 struct NewLevelFields {
     BulkDataRef body;
-    const LevelBodyDescription* description = nullptr;
+    const WorldBodyDescription* description = nullptr;
     uint32 actorCount = 0;
 };
 
@@ -131,16 +131,16 @@ constexpr LogCategory LogLevelDuplicate{"LevelAssets"};
 
 // 다시 인코딩한 본문의 표가 원본 대표 에셋 필드와 같은지다(복제는 대표 에셋 필드를 원본 그대로
 // 옮기므로 본문과 표가 맞아야 사본이 열린다 — 4.2절).
-bool SameTables(const LevelBodyDescription& description, Span<const LevelBodyType> types,
-                Span<const LevelBodySubobject> subobjects, uint32 objectCount) noexcept {
+bool SameTables(const WorldBodyDescription& description, Span<const WorldBodyType> types,
+                Span<const WorldBodySubobject> subobjects, uint32 objectCount) noexcept {
     if (description.objectCount != objectCount || description.types.Size() != types.Size() ||
         description.subobjects.Size() != subobjects.Size()) {
         return false;
     }
 
     for (usize index = 0; index < types.Size(); ++index) {
-        const LevelBodyType& made = description.types[index];
-        const LevelBodyType& kept = types[index];
+        const WorldBodyType& made = description.types[index];
+        const WorldBodyType& kept = types[index];
         if (made.type != kept.type || made.schemaVersion != kept.schemaVersion ||
             made.classDefaults != kept.classDefaults) {
             return false;
@@ -148,8 +148,8 @@ bool SameTables(const LevelBodyDescription& description, Span<const LevelBodyTyp
     }
 
     for (usize index = 0; index < subobjects.Size(); ++index) {
-        const LevelBodySubobject& made = description.subobjects[index];
-        const LevelBodySubobject& kept = subobjects[index];
+        const WorldBodySubobject& made = description.subobjects[index];
+        const WorldBodySubobject& kept = subobjects[index];
         if (made.owner != kept.owner || made.subobject != kept.subobject ||
             made.defaults != kept.defaults) {
             return false;
@@ -175,8 +175,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     Allocator& allocator = registry.ObjectAllocator();
     BulkDataRef body{};
     AssetId original{};
-    Array<LevelBodyType> types(allocator);
-    Array<LevelBodySubobject> subobjects(allocator);
+    Array<WorldBodyType> types(allocator);
+    Array<WorldBodySubobject> subobjects(allocator);
     Array<Guid> rowEntities(allocator);
     uint32 objectCount = 0;
     {
@@ -191,7 +191,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         }
 
         // 에디터 본문은 패키지 bulk codec이 압축한다(본문 codec None — 2.6절).
-        if (value.Value()->bodyCodec != LevelBodyCodec::None) {
+        if (value.Value()->bodyCodec != WorldBodyCodec::None) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
@@ -222,14 +222,14 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
         const ObjectAccessContext access = temporary.OwnerAccess();
         {
-            LevelBodyLoadOptions load;
+            WorldBodyLoadOptions load;
             load.configuration = ClassDefaultsConfiguration::Editor;
             load.keepUnresolvedEventBindings = true;
             auto stage = BeginLevelBody(allocator, temporary, context.types, access, bytes.Value(),
-                                        LevelBodyTables{types.View(), subobjects.View()}, load);
+                                        WorldBodyTables{types.View(), subobjects.View()}, load);
             if (!stage) {
                 error = stage.Error();
-            } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+            } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
                 error = valid.Error();
             } else {
                 ConstructionContext transaction(temporary, access);
@@ -248,7 +248,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
                 } else if (auto made =
                                EncodeLevelBody(allocator, temporary, context.types, access,
                                                root.Value().Handle(), LevelSaveConfig::Editor,
-                                               encoded, LevelBodySoftRewrite{original, fresh});
+                                               encoded, WorldBodySoftRewrite{original, fresh});
                            !made) {
                     error = made.Error();
                 }
@@ -309,59 +309,11 @@ Result<AssetTypeHookRegistration> RegisterLevelAssetHooks(AssetTypeHookTable& ta
     return table.Register(GeneratedType<LevelAsset>::Id(), hooks);
 }
 
-Result<void> ClassifyLevelReferences(Allocator& allocator, const AssetIndex& index,
-                                     const AssetTypeHookTable& hooks,
-                                     Span<const LevelBodySoftUse> uses,
-                                     Array<LevelReferenceRow>& out,
-                                     AssetDiagnostic* failure) noexcept {
-    out.Clear();
-    if (auto reserved = out.TryReserve(uses.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const LevelBodySoftUse& use : uses) {
-        LevelReferenceRow row(allocator);
-        if (auto copied = row.value.TryAssign(use.value); !copied) {
-            return copied;
-        }
-
-        row.required = use.required;
-        auto entry = index.FindById(use.value.asset);
-        if (!entry) {
-            if (entry.Error() != ErrorCode::NotFound) {
-                return Result<void>::Failure(entry.Error());
-            }
-
-            if (use.required) {
-                return Fail<void>(failure, AssetDiagnosticCode::MissingDependency,
-                                  ErrorCode::NotFound, AssetId{}, use.value.asset);
-            }
-
-            row.issue = LevelReferenceIssue::Missing;
-            (void)out.TryPushBack(Move(row));
-            continue;
-        }
-
-        auto valueGraph = hooks.IsValueGraphRepresentative(entry.Value()->type);
-        if (!valueGraph && valueGraph.Error() != ErrorCode::NotFound) {
-            return Result<void>::Failure(valueGraph.Error());
-        }
-
-        const bool level = valueGraph && valueGraph.Value();
-        if (level) {
-            row.kind = use.plain || use.lazy ? LevelReferenceKind::Soft : LevelReferenceKind::None;
-        } else if (use.plain) {
-            row.kind = LevelReferenceKind::Hard;
-        } else if (use.lazy) {
-            row.kind = LevelReferenceKind::Soft;
-        } else {
-            row.kind = LevelReferenceKind::EditorOnly;
-        }
-
-        (void)out.TryPushBack(Move(row));
-    }
-
-    return Result<void>::Success();
+WorldBodyReferenceRules LevelReferenceRules() noexcept {
+    static const TypeId representatives[] = {GeneratedType<LevelAsset>::Id()};
+    WorldBodyReferenceRules rules;
+    rules.softRepresentatives = representatives;
+    return rules;
 }
 
 Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
