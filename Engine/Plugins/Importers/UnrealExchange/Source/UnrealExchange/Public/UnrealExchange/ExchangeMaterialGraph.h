@@ -12,6 +12,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/TextureEnums.h>
 #include <UnrealExchange/ExchangeBundle.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>
 #include <UnrealExchange/ExchangeSettings.h>
@@ -127,5 +128,38 @@ ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeMaterialGraph(
 ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeDefaultMaterialGraph(
     const ExchangeMaterialGraphInput& input, AssetId material, nodegraph::GraphDocument& document,
     nodegraph::GraphDocumentLayout& layout, ExchangeMaterialFailure& failure) noexcept;
+
+// 결과 2번의 구운 속성 수와 순서다(8.9절 1번 — UE MP_ 이름에서 접두를 뗀 것, baked.properties 순).
+inline constexpr usize ExchangeBakedPropertyCount = 9;
+inline constexpr StringView ExchangeBakedPropertyNames[ExchangeBakedPropertyCount] = {
+    "BaseColor",     "Normal",  "Metallic",    "Roughness",       "Specular",
+    "EmissiveColor", "Opacity", "OpacityMask", "AmbientOcclusion"};
+
+// 구운 속성 하나의 보조 텍스처다(8.9절 10번 UX6b2 2 — Output "Baked_<속성>"의 asset id와 SRGB).
+struct ExchangeBakedTexture {
+    AssetId asset;
+    bool srgb = false;
+};
+
+// 구운 속성 property(ExchangeBakedPropertyNames 번호)의 고정 parameterId다(UX6b2 3 — SHA-256
+// ("UnrealExchange", "baked:", 속성), owner와 상관없다). 인스턴스 임포터가 부모 닫힘에서 이 id로
+// 결과 2번 부모를 안다(UX6b2 7). 범위 밖은 null Guid다.
+ROCKS_UNREALEXCHANGE_API Guid ExchangeBakedParameterId(usize property) noexcept;
+
+// 구운 속성 property의 보조 텍스처 압축 설정이다(UX6b2 2 — Normal Normalmap, EmissiveColor HDR,
+// BaseColor Default, 나머지 Grayscale). 범위 밖은 Default다.
+ROCKS_UNREALEXCHANGE_API TextureCompressionSettings
+ExchangeBakedCompression(usize property) noexcept;
+
+// 결과 2번 그래프다(UX6b2 3): textures(ExchangeBakedPropertyNames 순 9개)를 기본값으로 갖는
+// Material.TextureSampleParameter2D(역할 id "baked:<속성>", 이름 Baked<속성>, 고정 parameterId,
+// V10 samplerType) → Material.SurfaceFromShadingModel(override = input.traits shadingModel —
+// 임포터가 UX6b2 4로 먼저 정한다)·Material.Output을 document·layout에 쓴다. 오류: 입력 null·텍스처
+// 수가 9가 아님·asset null InvalidArgument(failure.code InvalidSource), 이름 없는 shading model
+// InvalidArgument, 문서 검증 위반 InvalidSource / InvalidArgument(detail = 첫 GI 번호), 할당 실패.
+ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeBakedMaterialGraph(
+    const ExchangeMaterialGraphInput& input, Span<const ExchangeBakedTexture> textures,
+    nodegraph::GraphDocument& document, nodegraph::GraphDocumentLayout& layout,
+    ExchangeMaterialFailure& failure) noexcept;
 
 } // namespace rocks

@@ -48,24 +48,9 @@ float4 SkyAtmospherePixel(float4 svPosition : SV_Position) : SV_Target0 {
     if (depth > 0.0) {
         // FASTAERIALPERSPECTIVE — UE GetAerialPerspectiveLuminanceTransmittance.
         const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
-        const float3 translatedPosition = homogeneous.xyz / homogeneous.w;
-        const float3 relativeKm = (translatedPosition - atmosphereSkyCameraTranslated.xyz) * 0.00001;
-        const float depthResolution = float(SkyAerialPerspectiveLutSize.z);
-        const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-        const float tDepth = max(0.0, length(relativeKm) - atmosphereSampleCounts.w);
-        const float linearW = tDepth / sliceLengthKm / depthResolution;
-        const float nonLinearW = sqrt(linearW);
-        const float nonLinearSlice = nonLinearW * depthResolution;
-        float weight = 1.0;
-        if (nonLinearSlice < SkyAerialPerspectiveHalfSliceDepth) {
-            weight = saturate(nonLinearSlice * nonLinearSlice * 2.0);
-        }
-
-        weight *= saturate(tDepth * SkyAerialPerspectiveNearFadeInvKm);
-        const float4 ap = SkySampleLut3D(aerialPerspectiveVolume, SkyAerialPerspectiveLutSize,
-                                         float3(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5, nonLinearW));
-        luminance = ap.rgb * weight;
-        transmittance = 1.0 - weight * (1.0 - ap.a);
+        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, homogeneous.xyz / homogeneous.w, ndc);
+        luminance = ap.rgb;
+        transmittance = ap.a;
     } else {
         const float3 direction = SkyScreenDirection(ndc);
         float3 position = atmosphereCameraPlanetKm.xyz;
