@@ -24,36 +24,12 @@ Result<void> GraphEncodeContext::AdmitExternal(ArchiveWriter& out, ObjectHandle 
 
     switch (admitted.Value()) {
     case ExternalAdmission::Import: {
-        if (externals_.Size() >= budget_.limits.maxExternalReferences) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        auto added = AddExternal(target, Move(lease));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
         }
 
-        // 외부 대상 표 성장(기존 원소 이동)과 해시 표 삽입을 청구한다.
-        const usize moved = externals_.Size() == externals_.Capacity() ? externals_.Size() : 0;
-        if (auto spent = budget_.Spend(2 + static_cast<uint64>(moved)); !spent) {
-            return spent;
-        }
-
-        GraphExternal external;
-        external.target = target;
-        external.type = lease.Id();
-        if (!externals_.TryPushBack(external)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        // 표 셋(대상·lease·handle → slot)은 함께 늘고 하나라도 실패하면 함께 되돌린다.
-        if (!externalLeases_.TryPushBack(Move(lease))) {
-            (void)externals_.TryPopBack();
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        if (auto inserted = slots_.Insert(target, slot); !inserted) {
-            (void)externalLeases_.TryPopBack();
-            (void)externals_.TryPopBack();
-            return Result<void>::Failure(inserted.Error());
-        }
-
-        return WriteImported(out, slot);
+        return WriteImported(out, added.Value());
     }
     case ExternalAdmission::Null: {
         if (auto reported = Report(FieldDiagnosticKind::ExternalReference, 1); !reported) {
@@ -76,9 +52,65 @@ Result<void> GraphEncodeContext::AdmitExternal(ArchiveWriter& out, ObjectHandle 
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<uint32> GraphEncodeContext::AddExternal(ObjectHandle target, TypeLease lease) noexcept {
+    if (externals_.Size() >= budget_.limits.maxExternalReferences) {
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 외부 대상 표 성장(기존 원소 이동)과 해시 표 삽입을 청구한다.
+    const usize moved = externals_.Size() == externals_.Capacity() ? externals_.Size() : 0;
+    if (auto spent = budget_.Spend(2 + static_cast<uint64>(moved)); !spent) {
+        return Result<uint32>::Failure(spent.Error());
+    }
+
+    const uint32 slot = static_cast<uint32>(externals_.Size()) + 1;
+    GraphExternal external;
+    external.target = target;
+    external.type = lease.IsValid() ? lease.Id() : TypeId{};
+    if (!externals_.TryPushBack(external)) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 표 셋(대상·lease·handle → slot)은 함께 늘고 하나라도 실패하면 함께 되돌린다.
+    if (!externalLeases_.TryPushBack(Move(lease))) {
+        (void)externals_.TryPopBack();
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto inserted = slots_.Insert(target, slot); !inserted) {
+        (void)externalLeases_.TryPopBack();
+        (void)externals_.TryPopBack();
+        return Result<uint32>::Failure(inserted.Error());
+    }
+
+    return Result<uint32>::Success(slot);
+}
+
+// weak 외부 import(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절 ST4c1b): hook에 묻지
+// 않고 진단도 내지 않는다. 강한 import와 같은 slot 표를 쓴다.
+Result<void> GraphEncodeContext::ImportWeak(ArchiveWriter& out, ObjectHandle target,
+                                            TypeLease lease) noexcept {
+    if (auto spent = budget_.Spend(1); !spent) {
+        return spent;
+    }
+
+    if (const uint32* imported = slots_.Find(target)) {
+        return WriteImported(out, *imported, true);
+    }
+
+    auto added = AddExternal(target, Move(lease));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return WriteImported(out, added.Value(), true);
+}
+
 // Import된 slot의 참조 하나다: 값 위치를 필드 writer 안 offset으로 위치 표에 기록하고(그 메모리를
-// 그래프 바이트 누계·작업량에 청구한다), 대상의 출현 수·공통 플래그·Required를 모은 뒤 쓴다.
-Result<void> GraphEncodeContext::WriteImported(ArchiveWriter& out, uint32 slot) noexcept {
+// 그래프 바이트 누계·작업량에 청구한다), 대상의 출현 수·공통 플래그·Required·weak 전용 여부를 모은
+// 뒤 쓴다.
+Result<void> GraphEncodeContext::WriteImported(ArchiveWriter& out, uint32 slot,
+                                               bool weak) noexcept {
     // 직렬화기가 준 필드 writer가 아니면 그 위치를 Record 안 위치로 바꿀 수 없다(codec 계약).
     if (fieldWriter_ == nullptr || &out != fieldWriter_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -110,6 +142,7 @@ Result<void> GraphEncodeContext::WriteImported(ArchiveWriter& out, uint32 slot) 
     ++external.occurrences;
     external.commonFlags &= flags;
     external.required = external.required || HasFlag(flags, FieldFlags::Required);
+    external.weakOnly = external.weakOnly && weak;
     return out.WriteU32(ExternalReferenceBit | slot);
 }
 
@@ -330,7 +363,7 @@ Result<void> CheckImportTargets(const StageData& data, Span<const TypeLease> act
     // 실제 타입이 선언 타입의 native 파생이 아니면 호출자 계약 위반이다. 빈 lease는 미해결
     // import(null handle)라 판정하지 않는다(그 참조는 null로 쓴다 — ObjectFoundations 5.4절).
     for (usize index = 0; index < actual.Size(); ++index) {
-        if (actual[index].IsValid() &&
+        if (actual[index].IsValid() && data.importLeases[index].IsValid() &&
             !actual[index].IsNativeA(data.importLeases[index].Ops().nativeType)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -394,9 +427,28 @@ Result<void> CheckImports(Allocator& allocator, ConstructionContext& transaction
             continue;
         }
 
+        // 다른 Registry의 handle은 weak 전용이어도 받지 않는다(죽은 handle과 구별한다).
+        if (!transaction.Registry().OwnsHandle(target)) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
         auto type = transaction.AcquireType(target);
         if (!type) {
-            return Result<void>::Failure(type.Error());
+            // weak 전용 import는 살아 있지 않은 handle(슬롯 hold의 Held 포함)도 받는다 — 판정 없이
+            // 그 handle을 쓰고, 그 객체가 나중에 되살아나면 weak가 풀린다(Docs/Design/RocksStrata/
+            // 17-StructuralChanges.ko.md 17.4절).
+            const usize index = actual.Size();
+            const bool dead =
+                type.Error() == ErrorCode::StaleHandle || type.Error() == ErrorCode::Destroyed;
+            if (!dead || !data.externalUses[index].weakOnly) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (!actual.TryPushBack(TypeLease{})) {
+                platform::Fatal("Object graph import type reservation failed");
+            }
+
+            continue;
         }
 
         if (!actual.TryPushBack(Move(type.Value()))) {

@@ -285,8 +285,8 @@ public:
         return ReadToken(reader, expectation, false);
     }
 
-    // weak 참조는 같은 그래프 안 노드 번호만 받는다(외부 참조 번호는 writer가 쓰지 않는다 —
-    // InvalidArgument, Docs/Design/ReflectionExtensions.ko.md 5.1절). 기대 형식은 강한 참조와 같이
+    // weak 참조는 노드 번호와 외부 참조 번호(GraphWeakExternalPolicy::Import — Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.4절)를 받는다. 기대 형식은 강한 참조와 같이
     // token으로 기록해 모든 노드를 해석한 뒤 판정한다(weak token은 도달 검사가 따라가지 않는다).
     Result<DecodedReference>
     ReadWeakReference(ArchiveReader& reader,
@@ -294,7 +294,7 @@ public:
         return ReadToken(reader, expectation, true);
     }
 
-    // 참조 하나를 읽어 범위를 검사하고 non-null이면 token으로 기록한다(weak는 노드 번호만).
+    // 참조 하나를 읽어 범위를 검사하고 non-null이면 token으로 기록한다.
     Result<DecodedReference>
     ReadToken(ArchiveReader& reader, const ReferenceExpectation& expectation, bool weak) noexcept {
         auto local = reader.ReadU32();
@@ -303,10 +303,10 @@ public:
         }
 
         // 외부 참조(ExternalReferenceBit | i)는 1 ≤ i ≤ externalCount, 노드 번호는 nodeCount
-        // 이하다(그 밖 — 0x80000000 포함 — 은 파일 손상). weak 값에는 외부 참조가 없다.
+        // 이하다(그 밖 — 0x80000000 포함 — 은 파일 손상).
         const bool isExternal = (local.Value() & ExternalReferenceBit) != 0;
         const uint32 external = isExternal ? local.Value() & ~ExternalReferenceBit : 0;
-        const bool inRange = isExternal ? !weak && external != 0 && external <= externalUses_.Size()
+        const bool inRange = isExternal ? external != 0 && external <= externalUses_.Size()
                                         : local.Value() <= objectCount_;
         if (!inRange) {
             return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
@@ -368,6 +368,7 @@ public:
             ++use.occurrences;
             use.commonFlags &= flags;
             use.required = use.required || HasFlag(flags, FieldFlags::Required);
+            use.weakOnly = use.weakOnly && weak;
         }
 
         return Result<DecodedReference>::Success(decoded);
@@ -938,7 +939,8 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
 
     // 노드 출처: 그래프의 NodeTable과 호출자 노드 표 중 정확히 하나다. NodeTable이면 BaseOuter
     // 비트가 hasBase와 같아야 하고, 호출자 노드 표는 nodeCount개다. 외부 참조의 선언
-    // 타입(importTypes)은 externalCount개이고 0이 없다.
+    // 타입(importTypes)은 externalCount개다. 빈 TypeId는 타입 없는 import(죽은 weak 대상 —
+    // GraphWeakExternalPolicy::Import)이고 강한 값이 쓰면 ValidateReferenceTypes가 거부한다.
     const uint32 flags = envelope.Value().flags;
     const bool nodeTable = (flags & NodeTableFlag) != 0;
     const usize count = envelope.Value().nodes.Size();
@@ -952,14 +954,9 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 선언 타입 표 검사 몫이다(빈 TypeId 판정은 ValidateReferenceTypes가 한다).
     if (auto spent = budget.Value().Spend(externalCount); !spent) {
         return Output::Failure(spent.Error());
-    }
-
-    for (TypeId type : input.importTypes) {
-        if (type == TypeId{}) {
-            return Output::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     if (!nodeTable) {

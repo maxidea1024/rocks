@@ -283,8 +283,21 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
     for (ObjectHandle target : options.imports) {
         auto type = registry.AcquireType(access, target);
         if (!type) {
-            return Output::Failure(type.Error() == ErrorCode::Destroyed ? ErrorCode::StaleHandle
-                                                                        : type.Error());
+            // 죽은 대상은 타입 없는 import로 둔다(weak 전용이면 2b가 handle 그대로 받고, 강한 값이
+            // 쓰면 Validate가 StaleHandle로 거부한다 — Docs/Design/RocksStrata/
+            // 17-StructuralChanges.ko.md 17.4절). 다른 Registry의 handle·접근 오류는 그대로다.
+            const bool dead =
+                type.Error() == ErrorCode::StaleHandle || type.Error() == ErrorCode::Destroyed;
+            if (!dead || !registry.OwnsHandle(target)) {
+                return Output::Failure(type.Error() == ErrorCode::Destroyed ? ErrorCode::StaleHandle
+                                                                            : type.Error());
+            }
+
+            if (!importTypes.TryPushBack(TypeId{}) || !importLeases.TryPushBack(TypeLease{})) {
+                platform::Fatal("Object graph import type reservation failed");
+            }
+
+            continue;
         }
 
         if (!importTypes.TryPushBack(type.Value().Id()) ||
@@ -315,6 +328,12 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
     }
 
     ConstructionContext transaction(registry, access, options.worldOnlyCreationKey);
+    if (options.revive != nullptr) {
+        if (auto revive = transaction.ReviveFrom(*options.revive); !revive) {
+            return Output::Failure(revive.Error());
+        }
+    }
+
     if (auto created = stage.CreateObjects(transaction, options.baseOuter); !created) {
         return Output::Failure(created.Error());
     }
