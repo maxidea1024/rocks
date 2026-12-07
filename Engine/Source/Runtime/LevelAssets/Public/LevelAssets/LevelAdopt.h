@@ -4,7 +4,7 @@
 #include <World/World.h>
 
 // 해석한 레벨 본문을 World에 편입한다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.3절 5단계 —
-// LevelLoader·편집기 열기가 쓴다). BeginLevelBody(world.Objects() 대상)·ValidateLevelBody를 마친
+// LevelLoader·편집기 열기가 쓴다). BeginLevelBody(world.Objects() 대상)·ValidateWorldBody를 마친
 // stage를 받아, World 생성 허가(3.5절)가 만든 문맥으로 CommitLevelBody를 하고 World::AdoptLevel로
 // 장부에 넣는다. 허가는 이 호출 안에서만 쥔다. Commit 전에 World::JoinLevelCluster로 Level을 GC
 // 클러스터에 넣고(06-World 6.9절 — 결과는 options.clustered로 간다), 쿠킹 본문이면 편입 전에
@@ -15,7 +15,7 @@
 // 사용 예:
 //   auto stage = BeginLevelBody(allocator, world.Objects(), types, world.Access(), bytes, tables,
 //                               options);
-//   if (auto valid = ValidateLevelBody(*stage.Value()); !valid) { return valid; }   // worker 가능
+//   if (auto valid = ValidateWorldBody(*stage.Value()); !valid) { return valid; }   // worker 가능
 //   LevelAdoptOptions options;
 //   options.levelAsset = levelId;                       // World::GetLevelAsset
 //   options.keepAlive = Move(leaseKeepAlive);           // Level이 있는 동안 산다(6.8절)
@@ -38,7 +38,7 @@ struct LevelBodyAdoptChecks {
 // WrongContext 등), JoinLevelCluster의 오류, 쿠킹 본문 검사 위반 CorruptData, AdoptLevel의
 // 오류(같은 Entity ID AlreadyExists 등 — 그때 만든 객체는 장부 밖에 남아 GC가 회수한다), 할당 실패.
 ROCKS_LEVELASSETS_API Result<LevelAdoption>
-AdoptLevelBody(Allocator& allocator, World& world, LevelBodyStage& stage,
+AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
                LevelAdoptOptions&& options = {}, LevelBodyAdoptChecks checks = {}) noexcept;
 
 } // namespace rocks

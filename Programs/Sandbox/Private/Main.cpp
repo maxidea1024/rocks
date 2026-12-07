@@ -31,6 +31,8 @@
 //                                  같은 종료 요청 표시를 남긴다
 //                                  --inject-key-at-frame N은 시험용으로 N번째 프레임에 입력 큐에
 //                                  W 키 눌림을 넣는다
+//                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
+//                                  크기를 1000×600으로 바꾼다
 //                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
 //                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
 //                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
@@ -215,6 +217,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--inject-key-at-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.injectKeyAtFrame)) {
+            ++index;
+        } else if (Is(argument, "--resize-at-frame") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.resizeAtFrame)) {
             ++index;
         } else if ((argument.StartsWith("--set=", rocks::StringComparison::CaseSensitive) ||
                     argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive)) &&

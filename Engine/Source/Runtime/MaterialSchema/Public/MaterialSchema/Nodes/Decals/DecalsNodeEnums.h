@@ -12,9 +12,9 @@ namespace rocks::material {
 // RE/Public/Materials/MaterialExpressionDBufferTexture.h).
 ROCKS_ENUM()
 enum class DecalBufferTextureId : uint8 {
-    A = 0,
-    B = 1,
-    C = 2
+    A ROCKS_ENUMERATOR(DisplayName = "DBufferA (BaseColor)") = 0,
+    B ROCKS_ENUMERATOR(DisplayName = "DBufferB (WorldNormal)") = 1,
+    C ROCKS_ENUMERATOR(DisplayName = "DBufferC (Roughness)") = 2
 };
 
 } // namespace rocks::material

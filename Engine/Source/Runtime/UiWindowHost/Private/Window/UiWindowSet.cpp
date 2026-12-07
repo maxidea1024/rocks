@@ -463,7 +463,10 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                  UiDrawBuffer& buffer) noexcept {
     uint32 width = 0, height = 0;
+    // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
+    // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
+    repaint = renderer_.HasPendingMaterialUpdates() || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {

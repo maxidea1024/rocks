@@ -64,7 +64,7 @@ public:
     }
 
     // 부모(Hard + Build — 4.4절)다. 인스턴스 사슬 순환은 V3 오류다.
-    ROCKS_PROPERTY() ObjectRef<MaterialBase> parent;
+    ROCKS_PROPERTY(Edit, Category = "General") ObjectRef<MaterialBase> parent;
 
     ROCKS_PROPERTY() Array<material::ScalarParameterOverride> scalarOverrides;
     ROCKS_PROPERTY() Array<material::VectorParameterOverride> vectorOverrides;
@@ -86,8 +86,10 @@ public:
     ROCKS_PROPERTY() Array<material::StaticSwitchOverride> staticSwitchOverrides;
     ROCKS_PROPERTY() Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;
     ROCKS_PROPERTY() Array<material::StaticEnumOverride> staticEnumOverrides;
-    ROCKS_PROPERTY() material::MaterialTraitOverrides traitOverrides;
-    ROCKS_PROPERTY() MaterialLightBakeOverrides lightBakeOverrides;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", FlattenStruct)
+    material::MaterialTraitOverrides traitOverrides;
+    ROCKS_PROPERTY(Edit, Category = "General|Light Bake Settings", FlattenStruct)
+    MaterialLightBakeOverrides lightBakeOverrides;
     // 레이어 스택 override로만 닿는 텍스처·컬렉션이다(12.10절 MS7a 5항 — Hard, 레이어 함수는 Build
     // 의존이라 쿠킹 대상·실행 참조가 되려면 인스턴스가 쥔다). overridesLayerStack인 인스턴스만
     // 채운다: 자기 유효 스택으로 모은 참조 가운데 루트 referencedTextures·parameterCollections와
@@ -110,8 +112,10 @@ public:
     // 물리 재질 override다(UE bOverridePhysMaterial·PhysMaterial — PhysicsModule 7.1.32절 PH7b1a).
     // overridePhysicalMaterial이 참이면 physicalMaterial(null이면 엔진 기본 물리 재질), 거짓이면
     // 부모 값이다. physicalMaterial은 hard 참조라 인스턴스와 함께 로드된다.
-    ROCKS_PROPERTY() bool overridePhysicalMaterial = false;
-    ROCKS_PROPERTY() ObjectRef<PhysicalMaterial> physicalMaterial;
+    ROCKS_PROPERTY(Edit, Category = "General", InlineToggle) bool overridePhysicalMaterial = false;
+    ROCKS_PROPERTY(Edit, Category = "General", EnableIf = "overridePhysicalMaterial",
+                   DisplayName = "Phys Material")
+    ObjectRef<PhysicalMaterial> physicalMaterial;
     // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질) 에셋이 생기면 대상 클래스를
     // 검사한다. mask와 map은 UE MIC처럼 인스턴스 자기 값만 쓰고 부모로 내려가지 않는다(UE
     // UMaterialInstanceConstant::GetPhysicalMaterialMask·UMaterialInstance::GetPhysicalMaterialFromMap
@@ -120,13 +124,20 @@ public:
     ROCKS_PROPERTY()
     material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 대체 머티리얼 override.
-    ROCKS_PROPERTY() Optional<material::MaterialAssetReference> virtualizedGeometryOverride;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<material::MaterialAssetReference> virtualizedGeometryOverride;
     // TODO(MPQ-SubsurfaceProfile): subsurface profile override.
-    ROCKS_PROPERTY() Optional<material::MaterialAssetReference> subsurfaceProfileOverride;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Subsurface Profile")
+    Optional<material::MaterialAssetReference> subsurfaceProfileOverride;
     // TODO(MPQ-SpecularProfile): specular profile override.
-    ROCKS_PROPERTY() Optional<material::MaterialAssetReference> specularProfileOverride;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Specular Profile")
+    Optional<material::MaterialAssetReference> specularProfileOverride;
     // TODO(MPQ-ToonShading): toon profile override.
-    ROCKS_PROPERTY() Optional<material::MaterialAssetReference> toonProfileOverride;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Toon Profile")
+    Optional<material::MaterialAssetReference> toonProfileOverride;
 };
 
 } // namespace rocks

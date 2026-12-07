@@ -80,48 +80,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::LevelBodySubobject::defaults",
-      "id": "258450fa4da8450086fa0da9e3997a8b",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::LevelBodySubobject::owner",
-      "id": "ff5b3663672b42aab3c6dc5bc4002a5a",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::LevelBodySubobject::subobject",
-      "id": "8d13ca15f02745be93fe996e24b88ff2",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::LevelBodyType::classDefaults",
-      "id": "0b8001d118e44e5aa60f22dfac7dafb3",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::LevelBodyType::schemaVersion",
-      "id": "faa41e93c15e47b19661c9c7ee0aef31",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::LevelBodyType::type",
-      "id": "ec1668642b4b46fbbe5eb7321098c819",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::LevelEntityLevel::entity",
       "id": "8c93529fdfe04d33a935c7598ef94773",
       "aliases": [],
@@ -138,27 +96,6 @@
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::LevelBodyCodec",
-      "id": "53e24b6f9f5d4d45983d551527bc74c2",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::LevelBodySubobject",
-      "id": "dbe580888e6d48d7816d0a11103016d7",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::LevelBodyType",
-      "id": "ee4644358e28499ea219d0c39deb2fe2",
       "aliases": [],
       "retired": false
     },

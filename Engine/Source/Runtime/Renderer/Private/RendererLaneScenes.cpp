@@ -33,7 +33,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
                                         uint64 frameNumber, Span<const RendererFramePacket> packets,
                                         Span<const RenderSceneId> removedScenes,
                                         Array<RendererSceneOutput>& outputs,
-                                        Array<RenderHandle>& retired) noexcept {
+                                        Array<RenderHandle>& retired,
+                                        RendererDisplayTarget* display) noexcept {
     if (!open_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -57,7 +58,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
             stage = "upload";
             error = uploaded.Error();
         } else if (auto added = gpu_.AddScenePasses(device, handles, graph, cache, packet.scene,
-                                                    outputs, retired);
+                                                    outputs, retired, display);
                    !added) {
             stage = "scene passes";
             error = added.Error();

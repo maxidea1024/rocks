@@ -546,18 +546,20 @@ TEST(Transaction_ApplyRulesAndRewriteHandler) {
     CHECK(fixture.Level(objects[0]) == 8);
 }
 
-// 기록 실패: 강한 참조 필드(partner)는 기록되지 않고 나머지 필드는 되돌려진다. 실패만 있는
-// Transaction은 버려진다.
-TEST(Transaction_RecordFailureKeepsOtherFields) {
+// 강한 참조 필드(partner)는 참조 기록으로 담긴다(17.11절 ST4c3b): 참조만 바꾼 Transaction도
+// 남고, 편집으로 끊긴 대상은 기록부가 고정해 GC가 회수하지 않으므로 undo가 그 대상을 되쓴다. 받지
+// 않는 모양의 기록 불완전은 TransactionStepTests가 본다.
+TEST(Transaction_ReferenceFieldsAreRecordedAndPinned) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
     REQUIRE(fixture.Start());
     auto a = fixture.Make(1);
     auto other = fixture.Make(0);
     const ObjectHandle objects[] = {a.Handle()};
+    const ObjectHandle target = other.Handle();
     FieldValue partner(allocator);
     partner.kind = ValueKind::ObjectReference;
-    partner.reference = other.Handle();
+    partner.reference = target;
     TransactionHistory& history = fixture.History();
     {
         TransactionScope scope(history, "Partner Only");
@@ -565,7 +567,9 @@ TEST(Transaction_RecordFailureKeepsOtherFields) {
                           partner, EditChangeKind::Committed, EditOrigin::User));
     }
 
-    CHECK(history.UndoCount() == 0);
+    CHECK(history.UndoCount() == 1 && history.BoxCount() == 1);
+    // 대상의 root를 놓아도 partner가 쥔다. 편집으로 끊으면 기록부 고정만 남는다.
+    other = RootRef<EditTarget>();
     partner.reference = ObjectHandle{};
     {
         TransactionScope scope(history, "Level And Partner");
@@ -574,12 +578,22 @@ TEST(Transaction_RecordFailureKeepsOtherFields) {
                           partner, EditChangeKind::Committed, EditOrigin::User));
     }
 
-    REQUIRE(history.UndoCount() == 1);
-    CHECK(history.BoxCount() == 1);
+    REQUIRE(history.UndoCount() == 2);
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.Get(target) != nullptr);
     auto undone = history.Undo();
     REQUIRE(undone);
-    CHECK(undone.Value().incomplete);
+    CHECK(!undone.Value().incomplete && undone.Value().objects.written == 1);
     CHECK(fixture.Level(objects[0]) == 1);
+    CHECK(fixture.Get(objects[0])->partner.Handle() == target);
+    REQUIRE(history.Undo());
+    CHECK(fixture.Get(objects[0])->partner.Handle().IsNull());
+    // 두 기록이 모두 redo 쪽에서 대상을 쥔다 — 다시 회수해도 redo가 된다.
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(history.Redo());
+    CHECK(fixture.Get(objects[0])->partner.Handle() == target);
+    REQUIRE(history.Redo());
+    CHECK(fixture.Get(objects[0])->partner.Handle().IsNull() && fixture.Level(objects[0]) == 4);
 }
 
 // 예산·장벽: Transaction 수 상한에서 가장 오래된 것부터 버리고 장벽 위치를 보정한다. 상자 수 상한도

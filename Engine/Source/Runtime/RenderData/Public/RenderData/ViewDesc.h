@@ -4,6 +4,7 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -43,10 +44,18 @@ struct ViewDesc {
     IntVec2 renderSize;
     IntVec2 bufferSize;
     IntVec2 viewRectMin;
+    // 표시 대상의 출력 사각형(UE UnscaledViewRect — 29.8절 RS6c)이다. outputSize가 (0, 0)이면 출력
+    // 사각형은 render 사각형(viewRectMin·renderSize, native)이다. 아니면 PostChain이 render 크기
+    // 결과를 이 사각형으로 upscale한다(render ÷ 출력 비는 축마다 [0.01, 4] — ViewResolution.h).
+    IntVec2 outputRectMin;
+    IntVec2 outputSize;
     // 게임 시간·실시간·프레임 간격(초)이다.
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    // 호스트가 view마다 늘리는 프레임 번호(UE ViewState 프레임 번호 — 양자화 dither grain, RS6d
+    // jitter)다.
+    uint32 frameIndex = 0;
     // 첫 프레임·카메라 컷이면 참이다(이전 값 = 현재, history를 버린다).
     bool cut = false;
     // 거울 view면 −1(RS0은 +1만 받는다 — 22.4절)이다.
@@ -55,6 +64,8 @@ struct ViewDesc {
     float preExposure = 1.0f;
     // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
+    PostSettings post;
 };
 
 } // namespace rocks::render

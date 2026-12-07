@@ -29,6 +29,14 @@ Result<void> UiRenderer::SetDefaultMaterial(UiMaterialId) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+bool UiRenderer::HasPendingMaterialUpdates() const noexcept {
+    return false;
+}
+
+WeakPtr<UiRendererLifetime> UiRenderer::LifetimeToken() const noexcept {
+    return {};
+}
+
 Result<UiTextureId> UiRenderer::CreateRenderTarget(uint32 width, uint32 height,
                                                    UiTextureSampling sampling) noexcept {
     UiTextureDesc desc;

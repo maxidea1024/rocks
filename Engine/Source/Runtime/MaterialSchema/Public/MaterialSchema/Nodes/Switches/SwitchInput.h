@@ -12,7 +12,7 @@ struct SwitchInput {
     ROCKS_GENERATED_BODY()
 
     // 분기 입력 핀 이름이다.
-    ROCKS_PROPERTY() Name inputName;
+    ROCKS_PROPERTY(Edit, Category = "Custom Input") Name inputName;
 };
 
 } // namespace rocks::material

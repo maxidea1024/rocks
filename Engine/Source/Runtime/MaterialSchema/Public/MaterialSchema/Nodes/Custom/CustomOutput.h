@@ -13,8 +13,9 @@ struct CustomOutput {
     ROCKS_GENERATED_BODY()
 
     // 추가 출력 핀 이름이다(HLSL out 인자 이름).
-    ROCKS_PROPERTY() Name outputName;
-    ROCKS_PROPERTY() CustomOutputType outputType = CustomOutputType::Float1;
+    ROCKS_PROPERTY(Edit, Category = "Custom Output") Name outputName;
+    ROCKS_PROPERTY(Edit, Category = "Custom Output")
+    CustomOutputType outputType = CustomOutputType::Float1;
 };
 
 } // namespace rocks::material

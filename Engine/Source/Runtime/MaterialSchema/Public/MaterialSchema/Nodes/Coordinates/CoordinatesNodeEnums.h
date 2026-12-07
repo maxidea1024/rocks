@@ -13,26 +13,30 @@ namespace rocks::material {
 ROCKS_ENUM()
 enum class LocalPositionOrigin : uint8 {
     Instance = 0,
-    InstancePreSkinning = 1,
-    Primitive = 2
+    InstancePreSkinning ROCKS_ENUMERATOR(DisplayName = "Pre-Skinned Instance") = 1,
+    Primitive ROCKS_ENUMERATOR(DisplayName = "Component") = 2
 };
 
 // PositionIncludedOffsets 값이다(UE EPositionIncludedOffsets —
 // RE/Public/Materials/MaterialExpressionLocalPosition.h).
 ROCKS_ENUM()
 enum class PositionIncludedOffsets : uint8 {
-    IncludeOffsets = 0,
-    ExcludeOffsets = 1
+    IncludeOffsets ROCKS_ENUMERATOR(DisplayName = "Include Material Shader Offsets") = 0,
+    ExcludeOffsets ROCKS_ENUMERATOR(DisplayName = "Exclude Material Shader Offsets") = 1
 };
 
 // WorldPositionIncludedOffsets 값이다(UE EWorldPositionIncludedOffsets —
 // RE/Public/Materials/MaterialExpressionWorldPosition.h).
 ROCKS_ENUM()
 enum class WorldPositionIncludedOffsets : uint8 {
-    Default = 0,
-    ExcludeAllShaderOffsets = 1,
-    CameraRelative = 2,
-    CameraRelativeNoOffsets = 3
+    Default ROCKS_ENUMERATOR(
+        DisplayName = "Absolute World Position (Including Material Shader Offsets)") = 0,
+    ExcludeAllShaderOffsets ROCKS_ENUMERATOR(
+        DisplayName = "Absolute World Position (Excluding Material Shader Offsets)") = 1,
+    CameraRelative ROCKS_ENUMERATOR(
+        DisplayName = "Camera Relative World Position (Including Material Shader Offsets)") = 2,
+    CameraRelativeNoOffsets ROCKS_ENUMERATOR(
+        DisplayName = "Camera Relative World Position (Excluding Material Shader Offsets)") = 3
 };
 
 } // namespace rocks::material

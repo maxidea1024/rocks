@@ -2,8 +2,10 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::editor {
 
@@ -37,6 +39,36 @@ usize RemoveFields(TransactionTarget& target, Pred&& pred) noexcept {
     return removed;
 }
 
+// 빈 대상을 step에서 뺀다.
+void RemoveEmptyTargets(TransactionStep& step) noexcept {
+    for (usize index = step.targets.Size(); index > 0; --index) {
+        if (step.targets[index - 1]->fields.IsEmpty()) {
+            (void)step.targets.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
+// transaction의 구조 단계 중 하나가 handle을 덮는지다.
+bool IsCovered(Span<const UniquePtr<TransactionStep>> steps, ObjectHandle handle) noexcept {
+    for (const UniquePtr<TransactionStep>& step : steps) {
+        if (step->IsStructural() && step->structural->Covers(handle)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void Merge(EditOutcome& total, const EditOutcome& step) noexcept {
+    total.written += step.written;
+    total.partial += step.partial;
+    total.failed += step.failed;
+    total.unchanged += step.unchanged;
+    if (total.firstError == ErrorCode::None) {
+        total.firstError = step.firstError;
+    }
+}
+
 } // namespace
 
 // --- TransactionHistory ---
@@ -47,7 +79,8 @@ TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& reg
     : allocator_(allocator), registry_(registry), access_(access), observers_(observers),
       limits_(limits), recorder_(*this), transactions_(allocator), removedRedo_(allocator),
       removedOld_(allocator), savedBarriers_(allocator), barriers_(allocator),
-      canceledIds_(allocator), appliedResults_(allocator), listeners_(allocator) {
+      canceledIds_(allocator), revived_(allocator), removed_(allocator), appliedResults_(allocator),
+      listeners_(allocator) {
 }
 
 TransactionHistory::~TransactionHistory() noexcept {
@@ -73,15 +106,590 @@ Transaction* TransactionHistory::Open() noexcept {
     return depth_ > 0 ? transactions_[transactions_.Size() - 1].Get() : nullptr;
 }
 
-TransactionTarget* TransactionHistory::FindTarget(Transaction& transaction,
+TransactionStep* TransactionHistory::OpenValueStep(Transaction& transaction) noexcept {
+    if (transaction.steps_.IsEmpty()) {
+        return nullptr;
+    }
+
+    TransactionStep& last = *transaction.steps_[transaction.steps_.Size() - 1];
+    return last.IsStructural() ? nullptr : &last;
+}
+
+TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
                                                   ObjectHandle object) noexcept {
-    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
+    for (const UniquePtr<TransactionTarget>& target : step.targets) {
         if (target->object == object) {
             return target.Get();
         }
     }
 
     return nullptr;
+}
+
+Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
+    if (depth_ == 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 열린 편집 중이면 봉인이 잠정 기록을 가른다(17.11절 ST4c3b).
+    if (applying_ || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return registry_.CheckEditEntry(access_);
+}
+
+Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& step) noexcept {
+    if (step.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto entered = CheckStructuralEntry(); !entered) {
+        return entered;
+    }
+
+    Transaction& transaction = *Open();
+    auto made = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto reserved = transaction.steps_.TryReserve(transaction.steps_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    made.Value()->structural = Move(step);
+    const StructuralStep& added = *made.Value()->structural;
+    (void)transaction.steps_.TryPushBack(Move(made.Value()));
+    ReleaseCoveredPins(transaction, added);
+    return Result<void>::Success();
+}
+
+void TransactionHistory::PinReferences(Transaction& transaction, TransactionField& field) noexcept {
+    field.pins.Clear();
+    if (field.reference.Get() == nullptr) {
+        return;
+    }
+
+    Array<ObjectHandle> handles(allocator_);
+    Result<void> pinned = field.reference->AppendHandles(handles);
+    if (pinned) {
+        algo::Sort(handles.View(), &ObjectHandleLess);
+        pinned = field.pins.TryReserve(handles.Size());
+    }
+
+    usize failed = 0;
+    ErrorCode firstError = pinned ? ErrorCode::None : pinned.Error();
+    for (usize index = 0; pinned && index < handles.Size(); ++index) {
+        const ObjectHandle handle = handles[index];
+        if (handle.IsNull() || (index > 0 && handles[index - 1] == handle) ||
+            IsCovered(transaction.steps_.View(), handle)) {
+            continue;
+        }
+
+        auto pin = registry_.TryPin<Object>(access_, handle);
+        if (!pin) {
+            ++failed;
+            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+            continue;
+        }
+
+        (void)field.pins.TryPushBack(Move(pin.Value()));
+    }
+
+    // 예산 계수는 지금 기록이 담은 서로 다른 handle 수다(적용 뒤 반대쪽으로 바뀌면 다시 센다 —
+    // 할당 실패면 앞 계수를 둔다).
+    if (pinned) {
+        usize distinct = 0;
+        for (usize index = 0; index < handles.Size(); ++index) {
+            if (!handles[index].IsNull() &&
+                (index == 0 || !(handles[index - 1] == handles[index]))) {
+                ++distinct;
+            }
+        }
+
+        field.weight = distinct > 1 ? distinct : 1;
+    }
+
+    if (!pinned || failed != 0) {
+        // 고정하지 못한 대상은 회수될 수 있다 — 그때 적용이 그 객체의 실패로 알린다.
+        Log::Warning(LogEditorBackend,
+                     "Transaction '{Title}' could not keep {Count} referenced object(s) of a "
+                     "reference record alive ({Error}); undoing it may fail for that object",
+                     transaction.Title(), pinned ? failed : handles.Size(),
+                     ErrorCodeName(firstError));
+    }
+}
+
+void TransactionHistory::ReleaseCoveredPins(Transaction& transaction,
+                                            const StructuralStep& step) noexcept {
+    for (const UniquePtr<TransactionStep>& valueStep : transaction.steps_) {
+        for (const UniquePtr<TransactionTarget>& target : valueStep->targets) {
+            for (TransactionField& field : target->fields) {
+                for (usize index = field.pins.Size(); index > 0; --index) {
+                    if (step.Covers(field.pins[index - 1].Handle())) {
+                        (void)field.pins.TryRemoveAtSwap(index - 1, 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+namespace {
+
+// owner 하나의 끊기 판정이다(UndoReferenceValue::NullTargets의 match 문맥).
+struct CutMatch {
+    Span<const ObjectHandle> targets{};
+    ObjectHandle owner{};
+    TransactionHistory::EdgeFilter edge = nullptr;
+    void* user = nullptr;
+};
+
+// 정렬된 대상 집합에 handle이 있고 간선 거르기가 받으면 끊는다.
+bool InCutTargets(void* user, ObjectHandle handle) noexcept {
+    const auto& match = *static_cast<const CutMatch*>(user);
+    return algo::BinarySearch(match.targets, handle, &ObjectHandleLess) != algo::NotFound &&
+           (match.edge == nullptr || match.edge(match.user, match.owner, handle));
+}
+
+} // namespace
+
+Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> targets,
+                                                      ReferrerFilter filter, EdgeFilter edge,
+                                                      void* user) noexcept {
+    if (auto entered = CheckStructuralEntry(); !entered) {
+        return Result<usize>::Failure(entered.Error());
+    }
+
+    Array<StrongReferenceField> found(allocator_);
+    if (auto collected = CollectStrongReferrers(registry_, access_, targets, found); !collected) {
+        return Result<usize>::Failure(collected.Error());
+    }
+
+    // 거른 항목만 앞으로 모은다(owner마다 연속인 순서는 그대로). 끊을 수 없는 모양이 하나라도
+    // 남으면 아무것도 쓰지 않는다(끊지 못한 참조를 남긴 채 지우지 않는다).
+    usize kept = 0;
+    for (usize index = 0; index < found.Size(); ++index) {
+        if (filter != nullptr && !filter(user, found[index])) {
+            continue;
+        }
+
+        if (found[index].shape == UndoReferenceShape::None) {
+            Log::Warning(
+                LogEditorBackend,
+                "Object #{Slot} holds {Count} strong reference(s) to a deleted object in a "
+                "shape that cannot be recorded for undo; the delete is refused",
+                found[index].owner.slot, found[index].edgeCount);
+            return Result<usize>::Failure(ErrorCode::Unsupported);
+        }
+
+        found[kept++] = found[index];
+    }
+
+    (void)found.TryResize(kept);
+    if (kept == 0) {
+        return Result<usize>::Success(0);
+    }
+
+    Array<ObjectHandle> sorted(allocator_);
+    Result<void> ready = sorted.TryAppend(targets);
+    if (ready) {
+        algo::Sort(sorted.View(), &ObjectHandleLess);
+    }
+
+    // owner 구간(found 안 begin부터)과 그 기록 자리(records 안 [recordBegin, recordBegin +
+    // count))다. 새 대상·새 값 단계는 미리 만들어 두고 쓰인 뒤에 넣는다 — 쓰인 끊기를 기록하지
+    // 못하는 일이 없도록 모든 할당을 적용 전에 한다.
+    struct CutOwner {
+        usize begin = 0;
+        usize recordBegin = 0;
+        usize count = 0;
+        TransactionTarget* target = nullptr;
+        UniquePtr<TransactionTarget> created;
+    };
+
+    Transaction& transaction = *Open();
+    TransactionStep* step = OpenValueStep(transaction);
+    UniquePtr<TransactionStep> newStep;
+    Array<CutOwner> owners(allocator_);
+    Array<UniquePtr<UndoReferenceValue>> records(allocator_);
+    Array<Guid> referenceFields(allocator_);
+    Array<UndoReferenceValue*> references(allocator_);
+    Array<uint32> nulled(allocator_);
+    Array<UndoTarget> undoTargets(allocator_);
+    Array<RootRef<Object>> bridge(allocator_);
+    Array<usize> reverted(allocator_);
+    usize ownerCount = 0;
+    for (usize index = 0; index < kept; ++index) {
+        ownerCount += index == 0 || !(found[index - 1].owner == found[index].owner) ? 1 : 0;
+    }
+
+    if (ready) {
+        ready = owners.TryReserve(ownerCount);
+    }
+
+    if (ready) {
+        ready = records.TryReserve(kept);
+    }
+
+    if (ready) {
+        ready = referenceFields.TryReserve(kept);
+    }
+
+    if (ready) {
+        ready = references.TryReserve(kept);
+    }
+
+    if (ready) {
+        ready = nulled.TryReserve(kept);
+    }
+
+    if (ready) {
+        ready = undoTargets.TryReserve(ownerCount);
+    }
+
+    if (ready) {
+        ready = bridge.TryReserve(sorted.Size());
+    }
+
+    if (ready) {
+        ready = reverted.TryReserve(ownerCount);
+    }
+
+    if (ready) {
+        appliedResults_.Clear();
+        ready = appliedResults_.TryReserve(ownerCount);
+    }
+
+    if (ready && step == nullptr) {
+        auto made = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+        ready = made ? transaction.steps_.TryReserve(transaction.steps_.Size() + 1)
+                     : Result<void>::Failure(made.Error());
+        if (ready) {
+            newStep = Move(made.Value());
+        }
+    }
+
+    // 할당이 모두 성공했을 때만 쓴다(그때 둘 중 하나는 null이 아니다).
+    TransactionStep* into = step != nullptr ? step : newStep.Get();
+    usize newTargets = 0;
+    for (usize begin = 0; ready && begin < kept;) {
+        usize end = begin + 1;
+        while (end < kept && found[end].owner == found[begin].owner) {
+            ++end;
+        }
+
+        // 기록을 찍고 끊을 handle만 null로 바꾼다(적용하면 객체는 끊긴 내용, 기록은 끊기 전 내용).
+        // 간선 거르기가 모두 뺀 필드는 기록하지 않는다.
+        CutOwner owner;
+        owner.begin = begin;
+        owner.recordBegin = records.Size();
+        const CutMatch match{sorted.View(), found[begin].owner, edge, user};
+        for (usize index = begin; ready && index < end; ++index) {
+            auto record =
+                UniquePtr<UndoReferenceValue>::TryMake(allocator_, registry_.ObjectAllocator());
+            ready = record ? CaptureUndoReferences(registry_, access_, found[index].owner,
+                                                   found[index].field, *record.Value())
+                           : Result<void>::Failure(record.Error());
+            if (!ready) {
+                break;
+            }
+
+            const usize count =
+                record.Value()->NullTargets(&InCutTargets, const_cast<CutMatch*>(&match));
+            if (count == 0) {
+                continue;
+            }
+
+            // Required 필드를 null로 끊으면 owner의 패키지를 저장할 수 없게 된다 — 지우기 전에
+            // 사용자가 참조를 바꾸게 한다(17.11절 c1 리뷰, 간선 거르기가 남긴 handle만 본다).
+            if (found[index].required) {
+                Log::Warning(LogEditorBackend,
+                             "Object #{Slot} holds {Count} strong reference(s) to a deleted object "
+                             "in a Required field; the delete is refused (change the reference "
+                             "first)",
+                             found[index].owner.slot, count);
+                ready = Result<void>::Failure(ErrorCode::Unsupported);
+                break;
+            }
+
+            (void)referenceFields.TryPushBack(found[index].field);
+            (void)references.TryPushBack(record.Value().Get());
+            (void)nulled.TryPushBack(static_cast<uint32>(count));
+            (void)records.TryPushBack(Move(record.Value()));
+        }
+
+        owner.count = records.Size() - owner.recordBegin;
+        if (!ready || owner.count == 0) {
+            begin = end;
+            continue;
+        }
+
+        owner.target = FindTarget(*into, found[begin].owner);
+        if (owner.target == nullptr) {
+            auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+            ready = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+            if (ready) {
+                owner.created = Move(made.Value());
+                owner.created->object = found[begin].owner;
+                owner.target = owner.created.Get();
+                ++newTargets;
+            }
+        }
+
+        if (ready) {
+            ready = owner.target->fields.TryReserve(owner.target->fields.Size() + owner.count);
+        }
+
+        if (ready) {
+            (void)undoTargets.TryPushBack(UndoTarget{
+                found[begin].owner,
+                {},
+                {},
+                Span<const Guid>(referenceFields.Data() + owner.recordBegin, owner.count),
+                Span<UndoReferenceValue* const>(references.Data() + owner.recordBegin,
+                                                owner.count)});
+            (void)owners.TryPushBack(Move(owner));
+        }
+
+        begin = end;
+    }
+
+    if (ready) {
+        ready = into->targets.TryReserve(into->targets.Size() + newTargets);
+    }
+
+    if (!ready) {
+        return Result<usize>::Failure(ready.Error());
+    }
+
+    // 간선 거르기가 모두 뺐다 — 쓸 것이 없다(새 값 단계는 버린다).
+    if (owners.IsEmpty()) {
+        return Result<usize>::Success(0);
+    }
+
+    // 끊긴 대상은 적용 뒤 기록에만 남는다 — 다시 고정하기 전까지 회수되지 않게 적용 동안 고정한다.
+    for (usize index = 0; index < sorted.Size(); ++index) {
+        if (index > 0 && sorted[index - 1] == sorted[index]) {
+            continue;
+        }
+
+        auto pin = registry_.TryPin<Object>(access_, sorted[index]);
+        if (!pin) {
+            Log::Warning(LogEditorBackend,
+                         "Object #{Slot} could not be kept alive while its references are cut "
+                         "({Error})",
+                         sorted[index].slot, ErrorCodeName(pin.Error()));
+            continue;
+        }
+
+        (void)bridge.TryPushBack(Move(pin.Value()));
+    }
+
+    applying_ = true;
+    appliedReceived_ = false;
+    auto result = ApplyUndo(registry_, access_, undoTargets.View());
+    applying_ = false;
+    if (!result) {
+        return Result<usize>::Failure(result.Error());
+    }
+
+    // 기록기가 대상별 결과를 받지 못하면 어느 owner가 끊겼는지 모른다 — 기록 없는 끊기가 남을 수
+    // 있으므로 계약 위반이다(관찰자 목록은 Apply 진입에서 확인했다).
+    if (!(appliedReceived_ && appliedResults_.Size() == owners.Size())) {
+        platform::Fatal("Transaction history did not receive per-object results for a reference "
+                        "cut (edit observer contract violation)");
+    }
+
+    // 하나라도 끊지 못했으면 쓰인 owner를 기록으로 되돌린다(기록은 지금 끊기 전 내용을 담는다) —
+    // 실패는 "아무것도 쓰지 않음"이다(진입점은 삭제를 멈춘다, 17.11절 c1 리뷰). 되돌리지 못한
+    // owner만 기록으로 남아 Transaction의 undo·Cancel이 되돌린다.
+    ErrorCode firstError = ErrorCode::None;
+    for (usize index = 0; index < owners.Size(); ++index) {
+        if (!IsWritten(appliedResults_[index])) {
+            const ErrorCode error = appliedResults_[index].result;
+            firstError = firstError == ErrorCode::None ? error : firstError;
+            Log::Warning(LogEditorBackend,
+                         "References in object #{Slot} to a deleted object could not be cut "
+                         "({Error})",
+                         found[owners[index].begin].owner.slot, ErrorCodeName(error));
+        } else {
+            (void)reverted.TryPushBack(index);
+        }
+    }
+
+    if (firstError != ErrorCode::None && !reverted.IsEmpty()) {
+        // 쓰인 owner의 대상을 앞으로 모아 한 번에 되돌린다(자리는 확보돼 있다).
+        for (usize at = 0; at < reverted.Size(); ++at) {
+            undoTargets[at] = undoTargets[reverted[at]];
+        }
+
+        applying_ = true;
+        appliedResults_.Clear();
+        appliedReceived_ = false;
+        auto undone = ApplyUndo(registry_, access_,
+                                Span<const UndoTarget>(undoTargets.Data(), reverted.Size()));
+        applying_ = false;
+        if (undone && !(appliedReceived_ && appliedResults_.Size() == reverted.Size())) {
+            platform::Fatal("Transaction history did not receive per-object results for a "
+                            "reference cut rollback (edit observer contract violation)");
+        }
+
+        // 되돌린 owner는 기록하지 않는다. 되돌리지 못한 owner만 남긴다.
+        usize kept = 0;
+        for (usize at = 0; at < reverted.Size(); ++at) {
+            const bool restored = undone && IsWritten(appliedResults_[at]);
+            if (!restored) {
+                Log::Error(LogEditorBackend,
+                           "Cut references in object #{Slot} could not be restored after a "
+                           "failed cut; they stay recorded in transaction '{Title}'",
+                           found[owners[reverted[at]].begin].owner.slot, transaction.Title());
+                reverted[kept++] = reverted[at];
+            }
+        }
+
+        (void)reverted.TryResize(kept);
+    }
+
+    usize cut = 0;
+    for (const usize index : reverted) {
+        CutOwner& owner = owners[index];
+        if (owner.created.Get() != nullptr) {
+            (void)into->targets.TryPushBack(Move(owner.created));
+        }
+
+        for (usize offset = 0; offset < owner.count; ++offset) {
+            const usize at = owner.recordBegin + offset;
+            cut += nulled[at];
+            bool recorded = false;
+            for (const TransactionField& existing : owner.target->fields) {
+                recorded = recorded || existing.field == referenceFields[at];
+            }
+
+            // (객체, 필드)의 옛 기록이 Transaction 전 내용을 담는다 — 새 기록은 버린다.
+            if (recorded) {
+                continue;
+            }
+
+            TransactionField made(allocator_);
+            made.field = referenceFields[at];
+            made.reference = Move(records[at]);
+            made.confirmed = true;
+            (void)owner.target->fields.TryPushBack(Move(made));
+            PinReferences(transaction, owner.target->fields[owner.target->fields.Size() - 1]);
+        }
+
+        if (rewrite_.IsBound()) {
+            rewrite_.Execute(found[owner.begin].owner);
+        }
+    }
+
+    if (newStep.Get() != nullptr && !newStep->targets.IsEmpty()) {
+        (void)transaction.steps_.TryPushBack(Move(newStep));
+    }
+
+    if (firstError != ErrorCode::None) {
+        return Result<usize>::Failure(firstError);
+    }
+
+    return Result<usize>::Success(cut);
+}
+
+Result<void> TransactionHistory::PinCurrentReferences(Transaction& transaction,
+                                                      Span<TransactionTarget* const> chosen,
+                                                      Array<RootRef<Object>>& out) noexcept {
+    Array<ObjectHandle> handles(allocator_);
+    for (const TransactionTarget* target : chosen) {
+        for (const TransactionField& field : target->fields) {
+            if (field.reference.Get() == nullptr) {
+                continue;
+            }
+
+            // 기록 내용도 고정한다: 단계 여럿이 같은 (객체, 필드)를 담으면 앞 단계가 객체에 넣은
+            // 기록 handle을 뒤 단계 교환이 다시 떼어 내므로, 교환은 처음의 객체 내용과 기록 내용
+            // 사이의 순열이다 — 둘을 모두 쥐면 적용 동안 빈틈이 없다(c1 리뷰).
+            if (auto appended = field.reference->AppendHandles(handles); !appended) {
+                return appended;
+            }
+
+            // 읽을 수 없는 대상(죽은 객체 등)은 적용이 그 객체의 실패로 알린다 — 고정할 것이 없다.
+            // 할당 실패는 쓰기 전 실패다.
+            UndoReferenceValue current(registry_.ObjectAllocator());
+            if (auto captured =
+                    CaptureUndoReferences(registry_, access_, target->object, field.field, current);
+                !captured) {
+                if (captured.Error() == ErrorCode::OutOfMemory) {
+                    return captured;
+                }
+
+                continue;
+            }
+
+            if (auto appended = current.AppendHandles(handles); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    algo::Sort(handles.View(), &ObjectHandleLess);
+    if (auto reserved = out.TryReserve(handles.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < handles.Size(); ++index) {
+        const ObjectHandle handle = handles[index];
+        if (handle.IsNull() || (index > 0 && handles[index - 1] == handle) ||
+            IsCovered(transaction.steps_.View(), handle)) {
+            continue;
+        }
+
+        // 객체가 강하게 쥔 handle이라 고정 실패는 계약 위반 쪽이다 — 알리고 나머지를 고정한다.
+        auto pin = registry_.TryPin<Object>(access_, handle);
+        if (!pin) {
+            Log::Warning(LogEditorBackend,
+                         "Transaction '{Title}' could not keep object #{Slot} alive while "
+                         "rewriting references ({Error})",
+                         transaction.Title(), handle.slot, ErrorCodeName(pin.Error()));
+            continue;
+        }
+
+        (void)out.TryPushBack(Move(pin.Value()));
+    }
+
+    return Result<void>::Success();
+}
+
+void TransactionHistory::TrackEdit(uint64 serial) noexcept {
+    for (usize index = 0; index < openEditCount_; ++index) {
+        if (openEdits_[index] == serial) {
+            return;
+        }
+    }
+
+    if (openEditCount_ == MaxNestedEdits) {
+        platform::Fatal("Too many nested edits are open (edit observer recursion runaway)");
+    }
+
+    openEdits_[openEditCount_++] = serial;
+}
+
+void TransactionHistory::UntrackEdit(uint64 serial) noexcept {
+    for (usize index = 0; index < openEditCount_; ++index) {
+        if (openEdits_[index] == serial) {
+            openEdits_[index] = openEdits_[--openEditCount_];
+            return;
+        }
+    }
+}
+
+usize TransactionHistory::SnapshotBytes() const noexcept {
+    usize bytes = 0;
+    for (const UniquePtr<Transaction>& transaction : transactions_) {
+        bytes += transaction->SnapshotBytes();
+    }
+
+    return bytes;
 }
 
 usize TransactionHistory::BoxCount() const noexcept {
@@ -166,11 +774,13 @@ Result<uint64> TransactionHistory::Begin(StringView title, StringView context) n
         undone_ = 0;
     } else {
         usize boxes = BoxCount();
+        usize bytes = SnapshotBytes();
         usize evicted = 0;
         while (evicted < transactions_.Size() &&
                (transactions_.Size() - evicted + 1 > limits_.maxTransactions ||
-                boxes > limits_.maxBoxes)) {
+                boxes > limits_.maxBoxes || bytes > limits_.maxSnapshotBytes)) {
             boxes -= transactions_[evicted]->BoxCount();
+            bytes -= transactions_[evicted]->SnapshotBytes();
             (void)removedOld_.TryPushBack(Move(transactions_[evicted]));
             ++evicted;
         }
@@ -230,13 +840,13 @@ void TransactionHistory::ReleaseRemoved() noexcept {
 
 void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
     usize dropped = 0;
-    for (usize index = transaction.targets_.Size(); index > 0; --index) {
-        TransactionTarget& target = *transaction.targets_[index - 1];
-        dropped += RemoveFields(
-            target, [](const TransactionField& field) noexcept { return !field.confirmed; });
-        if (target.fields.IsEmpty()) {
-            (void)transaction.targets_.TryRemoveAt(index - 1, 1);
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            dropped += RemoveFields(
+                *target, [](const TransactionField& field) noexcept { return !field.confirmed; });
         }
+
+        RemoveEmptyTargets(*step);
     }
 
     if (dropped > 0) {
@@ -302,9 +912,14 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지).
+    // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지). 편집
+    // 관찰자 안(열린 편집)도 구조 진입과 같이 Busy다 — 그 편집의 잠정 기록을 버리지 않는다.
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return Result<TransactionOutcome>::Failure(entered.Error());
+    }
+
+    if (openEditCount_ != 0) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     if (auto reserved = canceledIds_.TryReserve(MaxRememberedCanceledIds); !reserved) {
@@ -335,13 +950,32 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
     }
 
     openId_ = 0;
+    const Array<ObjectHandle> revived = Move(revived_);
+    const Array<ObjectHandle> removed = Move(removed_);
     if (canceledIds_.Size() == MaxRememberedCanceledIds) {
         (void)canceledIds_.TryRemoveAt(0, 1);
     }
 
     (void)canceledIds_.TryPushBack(id);
+    if (applied.structuralFailed != 0) {
+        // 구조 단계를 되돌리지 못했다 — 버리면 "없음" 쪽 hold를 잃어 삭제가 영구가 된다. 닫힌
+        // Transaction으로 남긴다(Begin이 확보한 자리라 실패하지 않는다, 17.11절 ST4c3b).
+        Log::Warning(LogEditorBackend,
+                     "Transaction '{Title}' could not undo {Count} structural change(s) on cancel "
+                     "({Error}); it is kept as a closed transaction",
+                     transaction->Title(), applied.structuralFailed,
+                     ErrorCodeName(applied.structuralError));
+        const uint64 kept = transaction->Id();
+        (void)transactions_.TryPushBack(Move(transaction));
+        ReleaseRemoved();
+        Transaction& closed = *transactions_[transactions_.Size() - 1];
+        Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View());
+        Emit(TransactionEventKind::HistoryChanged, 0, {});
+        return Result<TransactionOutcome>::Success(applied);
+    }
+
     RestoreRemoved();
-    Emit(TransactionEventKind::Canceled, id, transaction->Title());
+    Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied);
 }
@@ -365,113 +999,276 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
 
     TransactionOutcome applied;
     applied.incomplete = transaction.incomplete_;
+    revived_.Clear();
+    removed_.Clear();
+    const usize stepCount = transaction.steps_.Size();
     usize chosenCount = 0;
-    usize boxCount = 0;
-    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
-        if (target->fields.IsEmpty()) {
+    usize structuralCount = 0;
+    usize revivedCount = 0;
+    usize removedCount = 0;
+    usize valueCount = 0;
+    usize referenceCount = 0;
+    usize widest = 0;
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        if (step->IsStructural()) {
+            // 앞 방향에서 적용되지 않은 구조 단계는 건너뛴다(값 대상과 같은 규칙).
+            if (step->redoSide != wantRedoSide) {
+                ++applied.skipped;
+            } else {
+                ++structuralCount;
+                // 적용이 쪽을 뒤집으므로 지금 있는 객체는 없앤 목록, 없는 객체는 되살린 목록에
+                // 간다.
+                const usize objects = step->structural->Objects().Size();
+                (step->structural->ObjectsPresent() ? removedCount : revivedCount) += objects;
+            }
+
             continue;
         }
 
-        if (target->redoSide != wantRedoSide) {
-            // 앞 방향에서 쓰이지 않은 대상이다 — 옛 값이 들어가지 않게 건너뛴다(15.5절).
-            ++applied.skipped;
-            continue;
+        usize stepTargets = 0;
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            if (target->fields.IsEmpty()) {
+                continue;
+            }
+
+            if (target->redoSide != wantRedoSide) {
+                // 앞 방향에서 쓰이지 않은 대상이다 — 옛 값이 들어가지 않게 건너뛴다(15.5절).
+                ++applied.skipped;
+                continue;
+            }
+
+            ++stepTargets;
+            for (const TransactionField& field : target->fields) {
+                ++(field.reference.Get() != nullptr ? referenceCount : valueCount);
+            }
         }
 
-        ++chosenCount;
-        boxCount += target->fields.Size();
+        chosenCount += stepTargets;
+        widest = stepTargets > widest ? stepTargets : widest;
     }
 
-    if (chosenCount == 0) {
+    if (chosenCount == 0 && structuralCount == 0) {
         return Result<TransactionOutcome>::Success(applied);
     }
 
+    // 모든 단계의 작업 배열을 첫 단계를 쓰기 전에 확보한다(17.11절 실패 계약).
     Array<UndoTarget> targets(allocator_);
     Array<TransactionTarget*> chosen(allocator_);
     Array<Guid> fields(allocator_);
     Array<DetachedValue*> boxes(allocator_);
+    Array<Guid> referenceFields(allocator_);
+    Array<UndoReferenceValue*> references(allocator_);
+    Array<usize> ranges(allocator_);
     Result<void> reserved = targets.TryReserve(chosenCount);
     if (reserved) {
         reserved = chosen.TryReserve(chosenCount);
     }
 
     if (reserved) {
-        reserved = fields.TryReserve(boxCount);
+        reserved = fields.TryReserve(valueCount);
     }
 
     if (reserved) {
-        reserved = boxes.TryReserve(boxCount);
+        reserved = boxes.TryReserve(valueCount);
+    }
+
+    if (reserved) {
+        reserved = referenceFields.TryReserve(referenceCount);
+    }
+
+    if (reserved) {
+        reserved = references.TryReserve(referenceCount);
+    }
+
+    if (reserved) {
+        reserved = ranges.TryReserve(stepCount + 1);
     }
 
     if (reserved) {
         appliedResults_.Clear();
-        reserved = appliedResults_.TryReserve(chosenCount);
+        reserved = appliedResults_.TryReserve(widest);
+    }
+
+    if (reserved) {
+        reserved = revived_.TryReserve(revivedCount);
+    }
+
+    if (reserved) {
+        reserved = removed_.TryReserve(removedCount);
     }
 
     if (!reserved) {
         return Result<TransactionOutcome>::Failure(reserved.Error());
     }
 
-    // 확보한 자리에 쌓으므로 view 주소가 바뀌지 않는다.
-    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
-        if (target->fields.IsEmpty() || target->redoSide != wantRedoSide) {
+    // 확보한 자리에 쌓으므로 view 주소가 바뀌지 않는다. ranges[s]..ranges[s + 1]이 단계 s의
+    // 대상이다.
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        (void)ranges.TryPushBack(targets.Size());
+        if (step->IsStructural()) {
             continue;
         }
 
-        const usize start = fields.Size();
-        for (TransactionField& field : target->fields) {
-            (void)fields.TryPushBack(field.field);
-            (void)boxes.TryPushBack(field.box.Get());
-        }
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            if (target->fields.IsEmpty() || target->redoSide != wantRedoSide) {
+                continue;
+            }
 
-        const usize count = fields.Size() - start;
-        (void)targets.TryPushBack(
-            UndoTarget{target->object, Span<const Guid>(fields.Data() + start, count),
-                       Span<DetachedValue* const>(boxes.Data() + start, count)});
-        (void)chosen.TryPushBack(target.Get());
+            const usize valueStart = fields.Size();
+            const usize referenceStart = referenceFields.Size();
+            for (TransactionField& field : target->fields) {
+                if (field.reference.Get() != nullptr) {
+                    (void)referenceFields.TryPushBack(field.field);
+                    (void)references.TryPushBack(field.reference.Get());
+                } else {
+                    (void)fields.TryPushBack(field.field);
+                    (void)boxes.TryPushBack(field.box.Get());
+                }
+            }
+
+            const usize values = fields.Size() - valueStart;
+            const usize refs = referenceFields.Size() - referenceStart;
+            (void)targets.TryPushBack(UndoTarget{
+                target->object, Span<const Guid>(fields.Data() + valueStart, values),
+                Span<DetachedValue* const>(boxes.Data() + valueStart, values),
+                Span<const Guid>(referenceFields.Data() + referenceStart, refs),
+                Span<UndoReferenceValue* const>(references.Data() + referenceStart, refs)});
+            (void)chosen.TryPushBack(target.Get());
+        }
+    }
+
+    (void)ranges.TryPushBack(targets.Size());
+    // 이번 방향의 구조 단계를 지금 적용할 수 없으면(World Tick·hook 안 등 일시 Busy) 쓰기 전에
+    // 거부한다 — 값 단계를 쓴 뒤 구조 단계가 실패해 undo 위치가 옮겨지는 일을 막는다(17.11절).
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        if (step->IsStructural() && step->redoSide == wantRedoSide) {
+            if (auto ready = step->structural->CheckApply(); !ready) {
+                return Result<TransactionOutcome>::Failure(ready.Error());
+            }
+        }
+    }
+
+    // 교환으로 객체에서 떨어져 기록에 들어올 handle(참조 필드의 지금 내용)을 적용 동안 고정한다 —
+    // 교환 뒤 다시 고정하기 전에 관찰자·hook·되쓰기 콜백이 Collect를 불러도 회수되지 않게
+    // (17.11절 A2). 적용이 끝나면 놓는다.
+    Array<RootRef<Object>> bridge(allocator_);
+    if (auto bridged = PinCurrentReferences(transaction, chosen.View(), bridge); !bridged) {
+        return Result<TransactionOutcome>::Failure(bridged.Error());
     }
 
     applying_ = true;
-    appliedReceived_ = false;
-    auto result = ApplyUndo(registry_, access_, targets.View());
-    if (!result) {
-        applying_ = false;
-        return Result<TransactionOutcome>::Failure(result.Error());
-    }
+    // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값
+    // 단계는 쓴 것이 아니다.
+    bool wrote = false;
+    for (usize order = 0; order < stepCount; ++order) {
+        // undo는 뒤에서부터, redo는 앞에서부터다.
+        const usize index = wantRedoSide ? order : stepCount - 1 - order;
+        TransactionStep& step = *transaction.steps_[index];
+        if (step.IsStructural()) {
+            if (step.redoSide != wantRedoSide) {
+                continue;
+            }
 
-    applied.objects = result.Value();
-    const bool known = appliedReceived_ && appliedResults_.Size() == chosen.Size();
-    if (!known && applied.objects.failed != 0) {
-        // 기록기가 결과를 받지 못했다(관찰자 목록 계약 위반) — 어느 대상이 쓰였는지 모르면 방향을
-        // 뒤집지 않는다.
-        Log::Error(LogEditorBackend,
-                   "Transaction '{Title}' could not learn which objects were rewritten; its undo "
-                   "state may be inconsistent",
-                   transaction.Title());
-    }
+            auto structural = step.structural->Apply(!wantRedoSide);
+            if (structural) {
+                step.redoSide = !wantRedoSide;
+                ++applied.structuralApplied;
+                wrote = true;
+                // 통지 목록 — 자리는 확보했다. 적용 중 부분 트리가 커져 넘치면 알린다.
+                const bool present = step.structural->ObjectsPresent();
+                Array<ObjectHandle>& listed = present ? revived_ : removed_;
+                if (auto appended = listed.TryAppend(step.structural->Objects()); !appended) {
+                    Log::Warning(LogEditorBackend,
+                                 "Transaction '{Title}' could not list the objects a structural "
+                                 "change {Verb} ({Error})",
+                                 transaction.Title(), present ? "revived" : "removed",
+                                 ErrorCodeName(appended.Error()));
+                }
 
-    for (usize index = 0; index < chosen.Size(); ++index) {
-        const bool written =
-            known ? IsWritten(appliedResults_[index]) : applied.objects.failed == 0;
-        TransactionTarget& target = *chosen[index];
-        if (!written) {
+                continue;
+            }
+
+            if (!wrote) {
+                applying_ = false;
+                return Result<TransactionOutcome>::Failure(structural.Error());
+            }
+
+            ++applied.structuralFailed;
+            if (applied.structuralError == ErrorCode::None) {
+                applied.structuralError = structural.Error();
+            }
+
             Log::Warning(LogEditorBackend,
-                         "Object #{Slot} in transaction '{Title}' was not rewritten ({Error})",
-                         target.object.slot, transaction.Title(),
-                         ErrorCodeName(known ? appliedResults_[index].result : ErrorCode::None));
+                         "A structural change in transaction '{Title}' was not rewritten ({Error})",
+                         transaction.Title(), ErrorCodeName(structural.Error()));
             continue;
         }
 
-        target.redoSide = !wantRedoSide;
-        // 되쓰기로 바뀐 객체를 알린다(임시 dirty 규칙 — 15.5절).
-        if (rewrite_.IsBound()) {
-            rewrite_.Execute(target.object);
+        const usize begin = ranges[index];
+        const usize count = ranges[index + 1] - begin;
+        if (count == 0) {
+            continue;
+        }
+
+        appliedResults_.Clear();
+        appliedReceived_ = false;
+        auto result =
+            ApplyUndo(registry_, access_, Span<const UndoTarget>(targets.Data() + begin, count));
+        if (!result) {
+            if (!wrote) {
+                applying_ = false;
+                return Result<TransactionOutcome>::Failure(result.Error());
+            }
+
+            applied.objects.failed += static_cast<uint32>(count);
+            if (applied.objects.firstError == ErrorCode::None) {
+                applied.objects.firstError = result.Error();
+            }
+
+            Log::Warning(LogEditorBackend,
+                         "{Count} object(s) in transaction '{Title}' were not rewritten ({Error})",
+                         count, transaction.Title(), ErrorCodeName(result.Error()));
+            continue;
+        }
+
+        wrote = wrote || result.Value().written + result.Value().partial > 0;
+        Merge(applied.objects, result.Value());
+        // 기록기가 대상별 결과를 받지 못하면 어느 대상이 쓰였는지 모른다 — 교환 상태가 어긋나므로
+        // 계약 위반이다(관찰자 목록은 진입에서 확인했다).
+        if (!(appliedReceived_ && appliedResults_.Size() == count)) {
+            platform::Fatal("Transaction history did not receive per-object undo results (edit "
+                            "observer contract violation)");
+        }
+
+        for (usize offset = 0; offset < count; ++offset) {
+            const bool written = IsWritten(appliedResults_[offset]);
+            TransactionTarget& target = *chosen[begin + offset];
+            if (!written) {
+                Log::Warning(LogEditorBackend,
+                             "Object #{Slot} in transaction '{Title}' was not rewritten ({Error})",
+                             target.object.slot, transaction.Title(),
+                             ErrorCodeName(appliedResults_[offset].result));
+                continue;
+            }
+
+            target.redoSide = !wantRedoSide;
+            // 참조 기록은 이제 반대쪽 handle을 담는다 — 다시 고정한다(17.11절 A2).
+            for (TransactionField& field : target.fields) {
+                if (field.reference.Get() != nullptr) {
+                    PinReferences(transaction, field);
+                }
+            }
+
+            // 되쓰기로 바뀐 객체를 알린다(임시 dirty 규칙 — 15.5절).
+            if (rewrite_.IsBound()) {
+                rewrite_.Execute(target.object);
+            }
         }
     }
 
     if (applied.skipped > 0) {
         Log::Warning(LogEditorBackend,
-                     "{Count} object(s) in transaction '{Title}' were skipped: an earlier undo or "
+                     "{Count} record(s) in transaction '{Title}' were skipped: an earlier undo or "
                      "redo did not rewrite them",
                      applied.skipped, transaction.Title());
     }
@@ -537,7 +1334,10 @@ Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
     }
 
     ++undone_;
-    Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title());
+    const Array<ObjectHandle> revived = Move(revived_);
+    const Array<ObjectHandle> removed = Move(removed_);
+    Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title(), revived.View(),
+         removed.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -555,7 +1355,10 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
     }
 
     --undone_;
-    Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title());
+    const Array<ObjectHandle> revived = Move(revived_);
+    const Array<ObjectHandle> removed = Move(removed_);
+    Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title(), revived.View(),
+         removed.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -596,6 +1399,8 @@ Result<void> TransactionHistory::PopUndoBarrier() noexcept {
 }
 
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
+    // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
+    TrackEdit(batch.serial);
     if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
         return;
     }
@@ -613,7 +1418,10 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     for (const ObjectHandle object : batch.objects) {
         for (const EditItem& item : batch.items) {
             const Guid field = item.path.steps[0].fieldId;
-            TransactionTarget* target = FindTarget(*transaction, object);
+            // 첫 기록 찾기는 열린 값 단계만 본다 — 구조 단계 앞(봉인된 단계)의 같은 (객체, 필드)도
+            // 새 단계에서 다시 기록한다(17.6절 반례).
+            TransactionStep* step = OpenValueStep(*transaction);
+            TransactionTarget* target = step != nullptr ? FindTarget(*step, object) : nullptr;
             if (target != nullptr) {
                 bool recorded = false;
                 for (const TransactionField& existing : target->fields) {
@@ -626,23 +1434,51 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
                 }
             }
 
+            TransactionField made(allocator_);
+            made.field = field;
+            made.serial = batch.serial;
             auto box = UniquePtr<DetachedValue>::TryMake(allocator_, registry_.ObjectAllocator());
             Result<void> captured =
                 box ? CaptureUndoValue(registry_, access_, object, field, *box.Value())
                     : Result<void>::Failure(box.Error());
-            if (captured && target == nullptr) {
-                auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
-                captured = made ? transaction->targets_.TryPushBack(Move(made.Value()))
-                                : Result<void>::Failure(made.Error());
+            if (captured) {
+                made.box = Move(box.Value());
+            } else if (captured.Error() == ErrorCode::Unsupported) {
+                // 강한 참조 필드는 참조 기록으로 담는다(17.11절 ST4c3b — 받지 않는 모양만 남는다).
+                auto reference =
+                    UniquePtr<UndoReferenceValue>::TryMake(allocator_, registry_.ObjectAllocator());
+                captured = reference ? CaptureUndoReferences(registry_, access_, object, field,
+                                                             *reference.Value())
+                                     : Result<void>::Failure(reference.Error());
                 if (captured) {
-                    target = transaction->targets_[transaction->targets_.Size() - 1].Get();
+                    made.reference = Move(reference.Value());
+                }
+            }
+
+            if (captured && step == nullptr) {
+                auto opened = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+                captured = opened ? transaction->steps_.TryPushBack(Move(opened.Value()))
+                                  : Result<void>::Failure(opened.Error());
+                if (captured) {
+                    step = transaction->steps_[transaction->steps_.Size() - 1].Get();
+                }
+            }
+
+            if (captured && target == nullptr) {
+                auto added = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+                captured = added ? step->targets.TryPushBack(Move(added.Value()))
+                                 : Result<void>::Failure(added.Error());
+                if (captured) {
+                    target = step->targets[step->targets.Size() - 1].Get();
                     target->object = object;
                 }
             }
 
             if (captured) {
-                captured = target->fields.TryPushBack(
-                    TransactionField{field, Move(box.Value()), batch.serial, false, false});
+                captured = target->fields.TryPushBack(Move(made));
+                if (captured) {
+                    PinReferences(*transaction, target->fields[target->fields.Size() - 1]);
+                }
             }
 
             if (!captured) {
@@ -652,13 +1488,8 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
                              "Object #{Slot} has a field that could not be recorded for undo "
                              "({Error}); transaction '{Title}' will not restore it",
                              object.slot, ErrorCodeName(captured.Error()), transaction->Title());
-                if (target != nullptr && target->fields.IsEmpty()) {
-                    for (usize index = 0; index < transaction->targets_.Size(); ++index) {
-                        if (transaction->targets_[index].Get() == target) {
-                            (void)transaction->targets_.TryRemoveAt(index, 1);
-                            break;
-                        }
-                    }
+                if (step != nullptr) {
+                    RemoveEmptyTargets(*step);
                 }
             }
         }
@@ -666,12 +1497,18 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
 }
 
 void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
+    // Interactive 갱신은 편집이 아직 열려 있다(Commit·Cancel이 닫는다).
+    if (batch.kind != EditChangeKind::Interactive) {
+        UntrackEdit(batch.serial);
+    }
+
     if (applying_ || batch.origin == EditOrigin::Undo) {
         return;
     }
 
     Transaction* transaction = Open();
-    if (transaction == nullptr) {
+    TransactionStep* step = transaction != nullptr ? OpenValueStep(*transaction) : nullptr;
+    if (step == nullptr) {
         return;
     }
 
@@ -681,7 +1518,7 @@ void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
     const usize count =
         batch.objects.Size() < batch.results.Size() ? batch.objects.Size() : batch.results.Size();
     for (usize index = 0; index < count; ++index) {
-        TransactionTarget* target = FindTarget(*transaction, batch.objects[index]);
+        TransactionTarget* target = FindTarget(*step, batch.objects[index]);
         if (target == nullptr) {
             continue;
         }
@@ -718,25 +1555,28 @@ void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
     }
 
     if (!interactive) {
-        for (usize index = transaction->targets_.Size(); index > 0; --index) {
-            if (transaction->targets_[index - 1]->fields.IsEmpty()) {
-                (void)transaction->targets_.TryRemoveAt(index - 1, 1);
-            }
-        }
+        RemoveEmptyTargets(*step);
     }
 }
 
 void TransactionHistory::WithdrawEdit(const EditBatch& batch) noexcept {
+    // 열린 편집은 origin과 관계없이 닫는다(RecordBefore가 모두 센다).
+    UntrackEdit(batch.serial);
+    if (batch.origin == EditOrigin::Undo) {
+        return;
+    }
+
     Transaction* transaction = Open();
-    if (transaction == nullptr || applying_) {
+    TransactionStep* step = transaction != nullptr ? OpenValueStep(*transaction) : nullptr;
+    if (step == nullptr || applying_) {
         return;
     }
 
     // 쓰이지 않은 객체의 이번 편집 기록만 철회한다. drag Cancel에서 되쓰기에 실패한 객체(쓰인 채 —
     // cancelled 아님)는 이어지는 OnAfterEdit(Committed)가 확정한다(15.4절).
     const uint64 serial = batch.serial;
-    for (usize index = transaction->targets_.Size(); index > 0; --index) {
-        TransactionTarget& target = *transaction->targets_[index - 1];
+    for (usize index = step->targets.Size(); index > 0; --index) {
+        TransactionTarget& target = *step->targets[index - 1];
         bool keep = false;
         for (usize object = 0; object < batch.objects.Size() && object < batch.results.Size();
              ++object) {
@@ -754,7 +1594,7 @@ void TransactionHistory::WithdrawEdit(const EditBatch& batch) noexcept {
             return field.serial == serial && !field.confirmed;
         });
         if (target.fields.IsEmpty()) {
-            (void)transaction->targets_.TryRemoveAt(index - 1, 1);
+            (void)step->targets.TryRemoveAt(index - 1, 1);
         }
     }
 }
@@ -799,7 +1639,9 @@ void TransactionHistory::RemoveListener(TransactionListener& listener) noexcept 
     }
 }
 
-void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title) noexcept {
+void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title,
+                              Span<const ObjectHandle> revived,
+                              Span<const ObjectHandle> removed) noexcept {
     // 구독자가 기록부를 바꿔도(Undo·End) 뒤 구독자가 받는 title이 사라지지 않게 복사해 둔다.
     String copy(allocator_);
     if (auto copied = copy.TryAssign(title); !copied) {
@@ -807,7 +1649,7 @@ void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView t
                      ErrorCodeName(copied.Error()));
     }
 
-    const TransactionEvent event{kind, id, copy.View()};
+    const TransactionEvent event{kind, id, copy.View(), revived, removed};
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
     const usize count = listeners_.Size();
     ++emitting_;

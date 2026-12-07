@@ -14,8 +14,10 @@ ROCKS_STRUCT()
 struct EvaluatePhysicsScalarFieldProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
-    ROCKS_PROPERTY() PhysicsFieldScalarType fieldTarget = PhysicsFieldScalarType::DynamicConstraint;
+    ROCKS_PROPERTY(Edit, Category = "Sample Physics Scalar Field")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Field Setup", DisplayName = "Target Type")
+    PhysicsFieldScalarType fieldTarget = PhysicsFieldScalarType::DynamicConstraint;
 };
 
 } // namespace rocks::material

@@ -1,4 +1,5 @@
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -257,6 +258,49 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
         value.state_ = ComponentState::PendingDestroy;
         UnregisterTicks(value.ticks_);
     });
+}
+
+Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    // 빈 hold만 받는다(DestroyActor와 같다).
+    if (!hold.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(
+            state.Error() == ErrorCode::Destroyed ? ErrorCode::Destroyed : ErrorCode::StaleHandle);
+    }
+
+    // 소유 Actor의 파괴로 대기 중이어도 붙잡을 부분 트리는 Actor 쪽이 정한다.
+    if (state.Value() == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ObjectHandle> subtree(allocator_);
+    if (auto collected = CollectSubtree(component, subtree); !collected) {
+        return collected;
+    }
+
+    auto held = objects_.HoldSlots(Access(), subtree.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    if (auto destroyed = DestroyComponent(component); !destroyed) {
+        return destroyed;
+    }
+
+    componentRecords_.Find(component.slot)->discardOnDestroy = true;
+    hold = Move(held.Value());
+
+    return Result<void>::Success();
 }
 
 const char* SystemStateKindName(SystemStateKind kind) noexcept {
@@ -696,7 +740,33 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
     }
 
-    for (uint64 number = 0;; ++number) {
+    // 타입별 다음 번호다(Prefab 10.7절 — 번호가 올라가기만 해서 Component n개의 이름 짓기가 선형).
+    auto counters = componentNameCounters_.FindOrAddWith(actor.slot, [this]() noexcept {
+        return Result<Array<ComponentNameCounter>>::Success(
+            Array<ComponentNameCounter>(allocator_));
+    });
+    if (!counters) {
+        return Result<usize>::Failure(counters.Error());
+    }
+
+    Array<ComponentNameCounter>& list = *counters.Value().value;
+    ComponentNameCounter* counter = nullptr;
+    for (ComponentNameCounter& entry : list) {
+        if (entry.type == type) {
+            counter = &entry;
+            break;
+        }
+    }
+
+    if (counter == nullptr) {
+        if (!list.TryPushBack(ComponentNameCounter{type, 0})) {
+            return Result<usize>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        counter = &list[list.Size() - 1];
+    }
+
+    for (uint64 number = counter->next;; ++number) {
         char digits[MaxComponentNameDigits];
         usize digitCount = 0;
         uint64 rest = number;
@@ -724,6 +794,7 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
 
         if (!taken.Value()) {
+            counter->next = number + 1;
             return Result<usize>::Success(length);
         }
     }

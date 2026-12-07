@@ -13,8 +13,8 @@ struct ScalarCollectionParameter {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY() Guid id;
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() float defaultValue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Parameter", DisplayName = "Parameter Name") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") float defaultValue = 0.0f;
 };
 
 } // namespace rocks::material

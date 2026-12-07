@@ -12,8 +12,8 @@ ROCKS_STRUCT()
 struct ConstantBiasScaleProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float bias = 1.0f;
-    ROCKS_PROPERTY() float scale = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Constant Bias Scale") float bias = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Constant Bias Scale") float scale = 0.5f;
 };
 
 } // namespace rocks::material

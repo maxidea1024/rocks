@@ -9,6 +9,8 @@
 #include <UiRender/UiScenePassContext.h>
 #include <UiRender/UiShaderTypes.h>
 
+#include "UiMaterialGpu.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -117,7 +119,8 @@ struct UiLaneRenderer::Pipelines {
 };
 
 UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator), results_(allocator), captures_(allocator) {
+    : allocator_(allocator), windows_(allocator), results_(allocator), captures_(allocator),
+      materials_(allocator) {
 }
 
 UiLaneRenderer::~UiLaneRenderer() noexcept = default;
@@ -134,7 +137,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto opened = Open(device, *shaders, format);
+    auto opened = Open(device, *shaders, format, resources.ProjectShaders());
     if (opened) {
         resources_ = &resources;
     }
@@ -198,6 +201,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
 
     current.textureSlot = next.textureSlot;
     current.backdropSlot = next.backdropSlot;
+    // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
+    RetireMaterialPipelines(device);
     // 옛 파이프라인을 Retire한 뒤에 옛 집합의 lease를 놓는다(그 뒤 CollectRetired가 파괴한다).
     shaders_->ReleaseLease();
     shaders_ = &shaders;
@@ -205,42 +210,64 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
 }
 
 Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& shaders,
-                                  graphics::PixelFormat format) noexcept {
+                                  graphics::PixelFormat format,
+                                  render::ShaderSet* project) noexcept {
     if (IsOpen()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     // 파이프라인이 집합의 셰이더를 붙잡는 동안 집합이 파괴되지 않게 lease를 잡는다(ShaderSetSlot
-    // 계약 — 교체 뒤에도 다시 만들 때까지 옛 파이프라인을 쓴다).
+    // 계약 — 교체 뒤에도 다시 만들 때까지 옛 파이프라인을 쓴다). 머티리얼 파이프라인은 Project
+    // 집합의 셰이더를 붙잡는다.
     if (!shaders.TryAcquireLease()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
-    if (!made) {
+    // Project 집합을 잡지 못해도 UI는 연다(머티리얼만 tint — 41.11절 6항). 머티리얼 의존이
+    // 창·글자를 막지 않는다.
+    if (project != nullptr && !project->TryAcquireLease()) {
+        Log::Warning(
+            LogUiLane,
+            "The project shader set is not ready or was retired; UI materials draw as tint "
+            "colors until the UI renderer is reopened");
+        project = nullptr;
+    }
+
+    const auto releaseLeases = [&shaders, project]() noexcept {
         shaders.ReleaseLease();
-        return Result<void>::Failure(made.Error());
+        if (project != nullptr) {
+            project->ReleaseLease();
+        }
+    };
+
+    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
+    auto cache = UniquePtr<detail::UiMaterialGpuCache>::TryMake(allocator_, allocator_);
+    if (!made || !cache) {
+        releaseLeases();
+        return Result<void>::Failure(!made ? made.Error() : cache.Error());
     }
 
     auto built = BuildPipelines(device, shaders, format, *made.Value());
     if (!built) {
-        shaders.ReleaseLease();
+        releaseLeases();
         return built;
     }
 
     auto pool = UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device);
     if (!pool) {
         made.Value()->Retire(device);
-        shaders.ReleaseLease();
+        releaseLeases();
         return Result<void>::Failure(pool.Error());
     }
 
     shaders_ = &shaders;
+    project_ = project;
     failedShaders_ = nullptr;
     resources_ = nullptr;
     format_ = format;
     pool_ = Move(pool.Value());
     pipelines_ = Move(made.Value());
+    materialGpu_ = Move(cache.Value());
     return Result<void>::Success();
 }
 
@@ -313,10 +340,17 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
         pipelines_.Reset();
     }
 
+    // 머티리얼 파이프라인이 Project 집합의 셰이더를 붙잡으므로 lease보다 먼저 놓는다.
+    CloseMaterials(device);
     if (shaders_) {
         shaders_->ReleaseLease();
     }
 
+    if (project_) {
+        project_->ReleaseLease();
+    }
+
+    project_ = nullptr;
     shaders_ = nullptr;
     failedShaders_ = nullptr;
     resources_ = nullptr;
@@ -454,6 +488,30 @@ render::ShaderSet* UiLaneRenderer::Shaders() const noexcept {
     return shaders_;
 }
 
+UiMaterialTable& UiLaneRenderer::Materials() noexcept {
+    return materials_;
+}
+
+const UiMaterialTable& UiLaneRenderer::Materials() const noexcept {
+    return materials_;
+}
+
+void UiLaneRenderer::SetMaterialQuality(material::MaterialQualityLevel quality) noexcept {
+    if (materialContext_.quality == quality) {
+        return;
+    }
+
+    materialContext_.quality = quality;
+    // 문맥을 준 뒤면 모든 머티리얼을 다시 판정한다(41.11절 3항).
+    if (materialContextSet_) {
+        materials_.SetContext(&materialContext_);
+    }
+}
+
+material::MaterialQualityLevel UiLaneRenderer::MaterialQuality() const noexcept {
+    return materialContext_.quality;
+}
+
 Allocator& UiLaneRenderer::GetAllocator() const noexcept {
     return allocator_;
 }
@@ -525,13 +583,11 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     return Result<graphics::TextureHandle>::Success(created.Value());
 }
 
-Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
-                                          render::RenderLaneContext& context,
-                                          const UiFrameBatch& batch, uint32 width, uint32 height,
-                                          render::GraphPassAccesses& accesses,
-                                          Span<const render::RenderHandle> producedTargets,
-                                          Span<const render::GraphTexture> producedTextures,
-                                          TraceScopeName& name) noexcept {
+Result<void> UiLaneRenderer::AddBatchPass(
+    render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
+    uint32 width, uint32 height, UiMaterialTargetKind targetKind,
+    render::GraphPassAccesses& accesses, Span<const render::RenderHandle> producedTargets,
+    Span<const render::GraphTexture> producedTextures, TraceScopeName& name) noexcept {
     graphics::Device& device = context.Device();
     const bool draws = !batch.indices.IsEmpty() && !batch.vertices.IsEmpty();
     render::GraphBuffer vertices{};
@@ -563,17 +619,35 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
             .Buffer(indices, graphics::ResourceAccess::VertexOrIndex);
     }
 
+    // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
+    auto resolvedMaterials = ResolveMaterials(graph, device, batch, targetKind);
+    if (!resolvedMaterials) {
+        return Result<void>::Failure(resolvedMaterials.Error());
+    }
+
+    const Span<const detail::UiMaterialBinding*> materials = resolvedMaterials.Value();
+
     // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 그 밖의 텍스처
-    // (정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙).
-    bool backdrop = false;
-    for (usize command = 0; command < batch.commands.Size(); ++command) {
-        backdrop |= IsBackdropOperation(batch.commands[command].operation);
-        const render::RenderHandle handle = command < batch.textures.Size()
-                                                ? batch.textures[command].handle
-                                                : render::RenderHandle{};
+    // (정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙). 머티리얼 텍스처도
+    // 같다.
+    const auto declareRead = [&](render::RenderHandle handle) noexcept {
         for (usize produced = 0; produced < producedTargets.Size(); ++produced) {
             if (!handle.IsNull() && producedTargets[produced] == handle) {
                 accesses.Texture(producedTextures[produced], graphics::ResourceAccess::SrvGraphics);
+            }
+        }
+    };
+
+    bool backdrop = false;
+    for (usize command = 0; command < batch.commands.Size(); ++command) {
+        backdrop |= IsBackdropOperation(batch.commands[command].operation);
+        declareRead(command < batch.textures.Size() ? batch.textures[command].handle
+                                                    : render::RenderHandle{});
+        const detail::UiMaterialBinding* material =
+            command < materials.Size() ? materials[command] : nullptr;
+        if (material != nullptr) {
+            for (uint32 texture = 0; texture < material->textureCount; ++texture) {
+                declareRead(material->textures[texture].handle);
             }
         }
     }
@@ -597,6 +671,8 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
     const Pipelines& pipelines = *pipelines_;
     const ScreenTransform transform{2.0f / static_cast<float>(width),
                                     -2.0f / static_cast<float>(height), -1.0f, 1.0f};
+    const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
+    const UiMaterialTime materialTime = materialTime_;
     const Vec2 size{static_cast<float>(width), static_cast<float>(height)};
     render::RenderHandleTable& handles = context.Handles();
     Span<graphics::TextureHandle> resolved;
@@ -625,7 +701,8 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
     ++stats_.passesRecorded;
     auto added = graph.AddPass(
         name, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects, accesses,
-        [batch, vertices, indices, resolved, backdropTexture, transform, size, draws,
+        [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
+         materialTime, width, height, size, draws,
          &pipelines](render::GraphPassContext& pass) noexcept {
             if (!draws) {
                 return;
@@ -639,11 +716,26 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
             commands.SetVertexBuffers(0, binding);
             commands.SetIndexBuffer(pass.Buffer(indices), graphics::IndexFormat::UInt32);
             graphics::PipelineHandle current = pipelines.solid;
+            // 공유 샘플러 묶기에 실패해 그리지 못한 머티리얼 명령 수다(pass 끝에 한 번 로그).
+            uint32 materialBindFailures = 0;
             for (usize index = 0; index < batch.commands.Size(); ++index) {
                 const DrawCommand& command = batch.commands[index];
+                // 머티리얼 명령은 미리 푼 값으로 그린다(41.11절 b3b). 기다림·풀지 못한 명령은
+                // 그리지 않고, tint는 텍스처 없는 일반 명령으로 그린다(8항 — 정점 색이 brush tint).
+                const detail::UiMaterialBinding* material = nullptr;
+                if (!command.material.IsNull()) {
+                    material = index < materials.Size() ? materials[index] : nullptr;
+                    if (material == nullptr || material->choice == UiMaterialChoice::Wait ||
+                        command.operation != PaintOperation::Draw) {
+                        continue;
+                    }
+                }
+
+                const bool drawsMaterial =
+                    material != nullptr && material->choice != UiMaterialChoice::Tint;
                 // 텍스처 id가 있는 명령은 텍스처로 그린다. 모르는·해제된 id(빈 handle)나 아직
                 // 준비되지 않은 텍스처는 그 명령을 건너뛴다(단색으로 그리지 않는다 — 18.4절).
-                const bool textured = !command.resource.IsNull();
+                const bool textured = command.material.IsNull() && !command.resource.IsNull();
                 const graphics::TextureHandle texture = resolved[index];
                 // 텍스처가 준비되지 않은 명령은 그리지 않는다(빈 텍스처를 묶지 않는다).
                 if (textured && texture.IsNull()) {
@@ -668,6 +760,22 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
                 commands.SetScissor({static_cast<uint32>(left), static_cast<uint32>(top),
                                      static_cast<uint32>(right - left),
                                      static_cast<uint32>(bottom - top)});
+                if (drawsMaterial) {
+                    if (current != material->pipeline) {
+                        commands.SetPipeline(material->pipeline);
+                        current = material->pipeline;
+                    }
+
+                    if (!detail::RecordUiMaterialDraw(
+                            commands, *material,
+                            MakeUiMaterialConstants(screen, width, height, materialTime, command),
+                            command.indexCount, command.firstIndex)) {
+                        ++materialBindFailures;
+                    }
+
+                    continue;
+                }
+
                 if (command.operation == PaintOperation::CopyBackdrop ||
                     IsBackdropOperation(command.operation)) {
                     if ((command.operation == PaintOperation::CopyBackdrop ||
@@ -732,6 +840,13 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
                     commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
                 }
             }
+
+            if (materialBindFailures != 0) {
+                Log::Error(LogUiLane,
+                           "{Count} UI material draws were skipped: their shared samplers could "
+                           "not be bound",
+                           materialBindFailures);
+            }
         });
     if (!added) {
         return Result<void>::Failure(added.Error());
@@ -752,6 +867,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    materialTime_ = target.materialTime;
+    PrepareMaterialFrame(context);
     // 이 대상의 표면 pass가 그린 타깃(같은 그래프에 한 번만 import)이다.
     auto producedTargets = graph.Arena().TryNewArray<render::RenderHandle>(target.passes.Size());
     auto producedTextures = graph.Arena().TryNewArray<render::GraphTexture>(target.passes.Size());
@@ -792,7 +909,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
             render::GraphPassAccesses accesses(graph);
             accesses.RenderTarget(texture, render::GraphLoadAction::Clear, ToClear(pass.clear));
             if (auto added = AddBatchPass(graph, context, pass.content, pass.width, pass.height,
-                                          accesses, earlier, earlierTextures, UiSurfacePassName);
+                                          UiMaterialTargetKind::Offscreen, accesses, earlier,
+                                          earlierTextures, UiSurfacePassName);
                 !added) {
                 return added;
             }
@@ -854,8 +972,11 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         accesses.RenderTarget(made.Value(), render::GraphLoadAction::Clear, ToClear(target.clear));
     }
 
-    return AddBatchPass(graph, context, target.batch, target.width, target.height, accesses,
-                        producedTargets.Value().Slice(0, producedCount),
+    // 창은 UE 블렌드 식, 오프스크린 대상(캡처·끌기 미리보기)은 premultiplied 합성 식이다(10항).
+    const UiMaterialTargetKind targetKind =
+        target.window.IsNull() ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
+    return AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
+                        accesses, producedTargets.Value().Slice(0, producedCount),
                         producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
 }
 
@@ -867,8 +988,9 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
 
     render::GraphPassAccesses accesses(scene.Graph());
     accesses.RenderTarget(scene.Target(), scene.TargetLoad(), ToClear(scene.Clear()));
+    // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
-                              accesses, {}, {}, UiScenePassName);
+                              UiMaterialTargetKind::Window, accesses, {}, {}, UiScenePassName);
     if (added) {
         scene.MarkTargetWritten();
     }

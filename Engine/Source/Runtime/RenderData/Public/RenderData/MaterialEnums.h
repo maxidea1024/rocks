@@ -33,11 +33,12 @@ enum class BlendMode : uint8 {
     Additive = 3,
     Modulate = 4,
     // premultiplied alpha.
-    AlphaComposite = 5,
+    AlphaComposite ROCKS_ENUMERATOR(DisplayName = "AlphaComposite (Premultiplied Alpha)") = 5,
     // TODO(MPQ-AlphaHoldout): holdout pass가 생기면 렌더러가 그린다. 그 전에는 머티리얼 진단이다.
-    AlphaHoldout = 6,
+    AlphaHoldout ROCKS_ENUMERATOR(DisplayName = "AlphaHoldout") = 6,
     // TODO(MPQ-ColoredTransmittance): dual-source blending 반투명 경로가 생기면 렌더러가 그린다.
-    TranslucentColoredTransmittance = 7
+    TranslucentColoredTransmittance
+    ROCKS_ENUMERATOR(DisplayName = "Translucent - Colored Transmittance") = 7
 };
 
 // shading model이다(UE EMaterialShadingModel — RE/Classes/Engine/EngineTypes.h:707–728). GBuffer 4

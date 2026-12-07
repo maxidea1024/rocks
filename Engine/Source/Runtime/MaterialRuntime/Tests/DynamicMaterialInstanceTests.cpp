@@ -1,0 +1,251 @@
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <MaterialRuntime/DynamicMaterialInstance.h>
+#include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialReferenceIndex.h>
+#include <Platform/Memory.h>
+#include <TestSupport/Test.h>
+
+// 동적 머티리얼 인스턴스 시험이다(Docs/Design/UiToolkit 41.12절 b4 3항, MaterialSystem 9.6절).
+using namespace rocks;
+using namespace rocks::material;
+
+namespace dynamic_material_instance_tests_file {
+
+// 시험 표의 slot이다(parameterId 순 — 정렬된 표).
+enum Slot : uint32 {
+    GlowSlot,
+    TintSlot,
+    OffsetSlot,
+    MaskSlot,
+    DetailSlot,
+    SwitchSlot,
+    ToggleSlot,
+    LabelSlot,
+    CallGlowSlot,
+    FirstDupSlot,
+    SecondDupSlot,
+    SlotCount
+};
+
+struct Fixture {
+    Fixture() noexcept : names(allocator), table(allocator) {
+        ready = names.Initialize().IsOk();
+        ready = ready && Add(MaterialParameterType::Scalar, "Glow") &&
+                Add(MaterialParameterType::Vector, "Tint") &&
+                Add(MaterialParameterType::DoubleVector, "Offset") &&
+                Add(MaterialParameterType::Texture, "Mask", 0) &&
+                Add(MaterialParameterType::Texture, "Detail", 0) &&
+                Add(MaterialParameterType::StaticSwitch, "Switch") &&
+                Add(MaterialParameterType::DynamicBool, "Toggle") &&
+                Add(MaterialParameterType::Font, "Label") &&
+                Add(MaterialParameterType::Scalar, "Glow", NoMaterialReference, true) &&
+                Add(MaterialParameterType::Scalar, "Dup") &&
+                Add(MaterialParameterType::Scalar, "Dup");
+        if (ready) {
+            table[GlowSlot].defaults[0] = 0.25;
+        }
+    }
+
+    bool Add(MaterialParameterType type, StringView name, uint32 texture = NoMaterialReference,
+             bool functionScope = false) noexcept {
+        if (!table.TryEmplaceBack(allocator)) {
+            return false;
+        }
+
+        MaterialParameterInfo& parameter = table.Last();
+        parameter.key.parameterId = Guid{0x100 + table.Size(), 1};
+        parameter.type = type;
+        parameter.texture = texture;
+        auto interned = names.TryIntern(name);
+        if (!interned) {
+            return false;
+        }
+
+        parameter.name = interned.Value();
+        if (functionScope) {
+            parameter.key.scope.kind = ParameterScopeKind::FunctionCall;
+            return parameter.key.scope.callPath.TryPushBack(Guid{0x900, 9}).IsOk();
+        }
+
+        return true;
+    }
+
+    Name Find(StringView text) noexcept {
+        auto interned = names.TryIntern(text);
+        return interned ? interned.Value() : Name{};
+    }
+
+    SystemAllocator allocator;
+    NamePool names;
+    Array<MaterialParameterInfo> table;
+    bool ready = false;
+};
+
+float QuietNaN(uint32 payload) noexcept {
+    return platform::BitCast<float>(0x7fc00000u | payload);
+}
+
+// 만들기·찾기: 부모 표를 깊게 복사하고, 키는 이진 탐색, 이름은 전역 scope에서만 찾는다(없음
+// NotFound, 모호 InvalidArgument, 함수 호출 scope는 이름으로 잡히지 않는다).
+TEST(MaterialRuntime_DynamicInstanceFind) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(ValidateMaterialParameterTable(fixture.table.View()));
+    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), 1, fixture.allocator);
+    REQUIRE(created);
+    DynamicMaterialInstance& instance = created.Value();
+    CHECK(instance.ParameterCount() == SlotCount);
+    CHECK(instance.BaseTextureCount() == 1 && instance.TextureCount() == 1);
+    CHECK(instance.Version() == 0);
+
+    for (uint32 slot = 0; slot < SlotCount; ++slot) {
+        auto found = instance.FindSlot(fixture.table[slot].key);
+        REQUIRE(found);
+        CHECK(found.Value() == slot);
+    }
+
+    ParameterKey missing(fixture.allocator);
+    missing.parameterId = Guid{0x50, 1};
+    auto notFound = instance.FindSlot(missing);
+    REQUIRE(!notFound);
+    CHECK(notFound.Error() == ErrorCode::NotFound);
+
+    // "Glow"는 전역 하나와 함수 호출 scope 하나다 — 이름은 전역만 본다.
+    auto glow = instance.FindSlot(fixture.Find("Glow"));
+    REQUIRE(glow);
+    CHECK(glow.Value() == GlowSlot);
+    auto dup = instance.FindSlot(fixture.Find("Dup"));
+    REQUIRE(!dup);
+    CHECK(dup.Error() == ErrorCode::InvalidArgument);
+    auto unknown = instance.FindSlot(fixture.Find("Unknown"));
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+
+    // 사본은 원본과 독립이다.
+    fixture.table[GlowSlot].defaults[0] = 9.0;
+    CHECK(instance.Parameters()[GlowSlot].defaults[0] == 0.25);
+    CHECK(instance.Parameters()[CallGlowSlot].key.scope.callPath.Size() == 1);
+}
+
+// 설정: 종류별 값, 오류(범위·static·미적용·종류 다름), version은 값이 비트로 바뀔 때만 오른다.
+TEST(MaterialRuntime_DynamicInstanceSetValues) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), 1, fixture.allocator);
+    REQUIRE(created);
+    DynamicMaterialInstance& instance = created.Value();
+
+    REQUIRE(instance.SetScalar(GlowSlot, 0.5f));
+    CHECK(instance.Parameters()[GlowSlot].defaults[0] == 0.5);
+    CHECK(instance.Version() == 1);
+    REQUIRE(instance.SetScalar(GlowSlot, 0.5f));
+    CHECK(instance.Version() == 1);
+
+    // NaN도 같은 비트면 같고, 다른 payload면 다르다.
+    REQUIRE(instance.SetScalar(GlowSlot, QuietNaN(1)));
+    CHECK(instance.Version() == 2);
+    REQUIRE(instance.SetScalar(GlowSlot, QuietNaN(1)));
+    CHECK(instance.Version() == 2);
+    REQUIRE(instance.SetScalar(GlowSlot, QuietNaN(2)));
+    CHECK(instance.Version() == 3);
+
+    REQUIRE(instance.SetVector(TintSlot, LinearColor(0.1f, 0.2f, 0.3f, 0.4f)));
+    CHECK(instance.Parameters()[TintSlot].defaults[2] == static_cast<double>(0.3f));
+    const double offset[] = {1.0, 2.0, 3.0, 4.0};
+    REQUIRE(instance.SetDoubleVector(OffsetSlot, offset));
+    CHECK(instance.Parameters()[OffsetSlot].defaults[3] == 4.0);
+    REQUIRE(instance.SetBool(ToggleSlot, true));
+    CHECK(instance.Parameters()[ToggleSlot].defaults[0] == 1.0);
+    REQUIRE(instance.SetBool(ToggleSlot, false));
+    CHECK(instance.Parameters()[ToggleSlot].defaults[0] == 0.0);
+    CHECK(instance.Version() == 7);
+
+    auto mismatch = instance.SetScalar(TintSlot, 1.0f);
+    REQUIRE(!mismatch);
+    CHECK(mismatch.Error() == ErrorCode::TypeMismatch);
+    auto staticValue = instance.SetBool(SwitchSlot, true);
+    REQUIRE(!staticValue);
+    CHECK(staticValue.Error() == ErrorCode::Unsupported);
+    auto font = instance.SetTexture(LabelSlot, 0);
+    REQUIRE(!font);
+    CHECK(font.Error() == ErrorCode::Unsupported);
+    auto range = instance.SetScalar(SlotCount, 1.0f);
+    REQUIRE(!range);
+    CHECK(range.Error() == ErrorCode::InvalidArgument);
+    CHECK(instance.Version() == 7);
+
+    auto type = instance.SlotType(ToggleSlot);
+    REQUIRE(type);
+    CHECK(type.Value() == MaterialParameterType::DynamicBool);
+    auto badType = instance.SlotType(SlotCount);
+    REQUIRE(!badType);
+    CHECK(badType.Error() == ErrorCode::InvalidArgument);
+}
+
+// 텍스처: 번호는 NoMaterialReference이거나 칸 수 미만, SetTextureCount는 처음 칸 수 이상이고 쓰는
+// 번호를 모두 덮어야 하며 version을 올리지 않는다. 부모 값은 되돌리기용으로 남는다.
+TEST(MaterialRuntime_DynamicInstanceTextures) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), 1, fixture.allocator);
+    REQUIRE(created);
+    DynamicMaterialInstance& instance = created.Value();
+
+    REQUIRE(instance.SetTexture(MaskSlot, NoMaterialReference));
+    CHECK(instance.Version() == 1);
+    auto outside = instance.SetTexture(MaskSlot, 1);
+    REQUIRE(!outside);
+    CHECK(outside.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(instance.SetTextureCount(3));
+    CHECK(instance.Version() == 1);
+    REQUIRE(instance.SetTexture(MaskSlot, 2));
+    REQUIRE(instance.SetTexture(DetailSlot, 1));
+    CHECK(instance.Parameters()[MaskSlot].texture == 2);
+    CHECK(instance.Parameters()[DetailSlot].texture == 1);
+    CHECK(instance.Version() == 3);
+
+    auto shrink = instance.SetTextureCount(2);
+    REQUIRE(!shrink);
+    CHECK(shrink.Error() == ErrorCode::InvalidArgument);
+    auto belowBase = instance.SetTextureCount(0);
+    REQUIRE(!belowBase);
+    CHECK(belowBase.Error() == ErrorCode::InvalidArgument);
+    CHECK(instance.TextureCount() == 3);
+
+    auto parent = instance.ParentTexture(MaskSlot);
+    REQUIRE(parent);
+    CHECK(parent.Value() == 0);
+    auto notTexture = instance.ParentTexture(GlowSlot);
+    REQUIRE(!notTexture);
+    CHECK(notTexture.Error() == ErrorCode::TypeMismatch);
+}
+
+// 부모 표 검사(정렬·유일, 텍스처 값 범위)와 이동(원본은 빈 표).
+TEST(MaterialRuntime_DynamicInstanceCreateAndMove) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto outside = DynamicMaterialInstance::TryCreate(fixture.table.View(), 0, fixture.allocator);
+    REQUIRE(!outside);
+    CHECK(outside.Error() == ErrorCode::CorruptData);
+
+    Fixture unsorted;
+    REQUIRE(unsorted.ready);
+    unsorted.table[TintSlot].key.parameterId = Guid{0x1, 1};
+    auto corrupt = DynamicMaterialInstance::TryCreate(unsorted.table.View(), 1, fixture.allocator);
+    REQUIRE(!corrupt);
+    CHECK(corrupt.Error() == ErrorCode::CorruptData);
+
+    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), 1, fixture.allocator);
+    REQUIRE(created);
+    REQUIRE(created.Value().SetScalar(GlowSlot, 2.0f));
+    DynamicMaterialInstance moved(Move(created.Value()));
+    CHECK(moved.ParameterCount() == SlotCount && moved.Version() == 1);
+    CHECK(created.Value().ParameterCount() == 0 && created.Value().Version() == 0);
+    CHECK(created.Value().TextureCount() == 0);
+}
+
+} // namespace dynamic_material_instance_tests_file

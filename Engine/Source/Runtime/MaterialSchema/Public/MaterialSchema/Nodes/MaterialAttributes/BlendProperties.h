@@ -11,8 +11,10 @@ ROCKS_STRUCT()
 struct BlendProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() LayerBlendMode pixelAttributesBlendMode = LayerBlendMode::Blend;
-    ROCKS_PROPERTY() LayerBlendMode vertexAttributesBlendMode = LayerBlendMode::Blend;
+    ROCKS_PROPERTY(Edit, Category = "Blend")
+    LayerBlendMode pixelAttributesBlendMode = LayerBlendMode::Blend;
+    ROCKS_PROPERTY(Edit, Category = "Blend")
+    LayerBlendMode vertexAttributesBlendMode = LayerBlendMode::Blend;
 };
 
 } // namespace rocks::material

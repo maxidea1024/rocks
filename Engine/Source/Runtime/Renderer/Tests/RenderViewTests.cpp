@@ -214,6 +214,48 @@ TEST(RenderView_ValidateRejectsContractViolations) {
     CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
 }
 
+// 시험 3b: 출력 사각형(29.8절 RS6c) — (0, 0)이면 render 사각형과 같고, 지정하면 그대로 옮겨진다.
+// 출력 크기 없이 min만 있음, 음수 min, render 크기가 출력의 1%–400% 밖이면 거부한다.
+TEST(RenderView_OutputRectResolvesAndValidates) {
+    ViewDesc desc = PerspectiveView();
+    desc.frameIndex = 7;
+    const RenderView native = render::MakeRenderView(desc).Value();
+    CHECK(native.outputRectMin == IntVec2(0, 0));
+    CHECK(native.outputSize == IntVec2(1920, 1080));
+    CHECK(native.frameIndex == 7u);
+
+    desc.renderSize = IntVec2(960, 540);
+    desc.outputRectMin = IntVec2(3, 5);
+    desc.outputSize = IntVec2(1920, 1080);
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    const RenderView scaled = render::MakeRenderView(desc).Value();
+    CHECK(scaled.outputRectMin == IntVec2(3, 5));
+    CHECK(scaled.outputSize == IntVec2(1920, 1080));
+    CHECK(scaled.renderSize == IntVec2(960, 540));
+
+    desc = PerspectiveView();
+    desc.outputRectMin = IntVec2(1, 0);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.outputRectMin = IntVec2(-1, 0);
+    desc.outputSize = IntVec2(1920, 1080);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 1920 × 0.01 = 19.2 -> 최소 20, 최대 × 4.
+    desc = PerspectiveView();
+    desc.renderSize = IntVec2(20, 11);
+    desc.outputSize = IntVec2(1920, 1080);
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    desc.renderSize = IntVec2(19, 11);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.renderSize = IntVec2(1920, 1080);
+    desc.outputSize = IntVec2(480, 270);
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    desc.outputSize = IntVec2(479, 270);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.outputSize = IntVec2(0, 270);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+}
+
 // 시험 4: double-float 분할은 high = float(v), low = float(v − high)다(2^24 cm 밖 0.25 cm가 low에
 // 남는다).
 TEST(RenderView_SplitDoubleFloatKeepsLargeWorldPrecision) {
@@ -379,14 +421,15 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(constants.stateFrameIndex == 9 && constants.frameIndexMod8 == 1);
 }
 
-// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog 넷(26.6절·28.2절), 다시 부르면 같은
-// 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
+// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere 다섯(26.6절·28장),
+// 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
+    constexpr usize RendererSlotCount = 5;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
-    CHECK(table.Count() == 4);
+    CHECK(table.Count() == RendererSlotCount);
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
-    CHECK(table.Count() == 4);
+    CHECK(table.Count() == RendererSlotCount);
     table.Freeze();
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
 
