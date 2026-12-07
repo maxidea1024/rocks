@@ -285,8 +285,9 @@ public:
     // 처리: 처리 표시(그동안 Registry 변경 재진입은 Busy)를 세우고 잠금 밖에서 돈다. Trace는
     // Registry를 부르지 않는다(GC와 같은 계약).
     //
-    // 오류: 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리 중 Busy, null target
-    // InvalidArgument, 할당 실패(OutOfMemory 등 — out은 호출 전 길이로 돌아간다).
+    // 오류: 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리 중·생성 트랜잭션 진행 중 Busy
+    // (staged 객체의 참조는 순회에서 빠지므로 Collect처럼 막는다), null target InvalidArgument,
+    // 할당 실패(OutOfMemory 등 — out은 호출 전 길이로 돌아간다).
     //
     // 사용 예:
     //   Array<StrongReferrer> referrers(allocator);

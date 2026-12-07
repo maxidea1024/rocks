@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ConstructionContext.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectAccessContext.h>
@@ -195,6 +196,26 @@ TEST(StrongReferrers_FindCountsEdges) {
     const ObjectHandle withNull[] = {targets[1], ObjectHandle{}};
     CHECK(ErrorOf(fixture.registry.FindStrongReferrers(fixture.access, withNull, found)) ==
           ErrorCode::InvalidArgument);
+    CHECK(found.Size() == 1);
+}
+
+// 생성 트랜잭션이 열려 있으면 Busy다(staged 객체의 참조는 순회에서 빠진다 — c1 리뷰). 닫히면 다시
+// 찾는다.
+TEST(StrongReferrers_BusyDuringConstruction) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Array<StrongReferrer> found(allocator);
+    const ObjectHandle first[] = {fixture.targets[0]};
+    {
+        ConstructionContext open(fixture.registry, fixture.access);
+        CHECK(ErrorOf(fixture.registry.FindStrongReferrers(fixture.access, first, found)) ==
+              ErrorCode::Busy);
+        CHECK(found.IsEmpty());
+    }
+
+    REQUIRE(fixture.registry.FindStrongReferrers(fixture.access, first, found));
     CHECK(found.Size() == 1);
 }
 
