@@ -7,59 +7,6 @@
 // B9i3c2–c4·B9i5 — Docs/Design/ReflectionExtensions.ko.md 10.2절).
 namespace rocks::reflection_text::detail {
 
-namespace {
-
-// 컨테이너 하나의 옛 내용(previous)과 새 내용(current)의 handle 다중집합 차이만 선언한다: 새로
-// 들어오는 대상은 재확인과 {null, 대상}, 빠지는 대상은 {대상, null}이다. 그대로 남는 대상(자리가
-// 바뀐 것 포함)은 이미 게시된 간선이라 선언·재확인하지 않는다 — 구간 안 PublishBatchArray·
-// PublishBatchMap도 옛 내용에 있던 대상은 재확인하지 않으므로(ObjectRegistry::PublishBatchTarget의
-// retained) 다른 원소가 Discard된 대상을 가리켜도 게시가 StaleHandle로 막히지 않는다(리플렉션 B9i5,
-// B9i 리뷰 L1). counts는 호출 사이에 다시 쓰는 작업 표다.
-Result<void> AppendContainerChanges(const PreparedReferences& stage,
-                                    HashMap<ObjectHandle, usize>& counts,
-                                    Array<BatchTargetCheck>& targets,
-                                    Array<BatchEdgeChange>& edges) noexcept {
-    counts.Clear();
-    for (const ObjectHandle previous : stage.Previous()) {
-        if (!previous.IsNull()) {
-            auto found = counts.FindOrAdd(previous, usize{0});
-            if (!found) {
-                return Result<void>::Failure(found.Error());
-            }
-
-            ++*found.Value().value;
-        }
-    }
-
-    for (const ObjectHandle current : stage.Current()) {
-        if (current.IsNull()) {
-            continue;
-        }
-
-        usize* remaining = counts.Find(current);
-        if (remaining != nullptr && *remaining != 0) {
-            --*remaining;
-            continue;
-        }
-
-        (void)targets.TryPushBack(BatchTargetCheck{current, stage.TargetType()});
-        (void)edges.TryPushBack(BatchEdgeChange{ObjectHandle{}, current});
-    }
-
-    // 짝을 찾지 못하고 남은 옛 대상이 빠지는 간선이다.
-    for (const ObjectHandle previous : stage.Previous()) {
-        usize* remaining = previous.IsNull() ? nullptr : counts.Find(previous);
-        if (remaining != nullptr && *remaining != 0) {
-            --*remaining;
-            (void)edges.TryPushBack(BatchEdgeChange{previous, ObjectHandle{}});
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-} // namespace
-
 Result<void> PlanBatchPublish(AssignmentState& state, Array<BatchTargetCheck>& targets,
                               Array<BatchEdgeChange>& edges) noexcept {
     usize targetCount = state.pins.Size() + state.references.Size();
@@ -87,7 +34,7 @@ Result<void> PlanBatchPublish(AssignmentState& state, Array<BatchTargetCheck>& t
     HashMap<ObjectHandle, usize> counts(state.allocator);
     for (usize index = 0; index < state.containers.Size(); ++index) {
         if (auto appended =
-                AppendContainerChanges(state.containers[index]->stage, counts, targets, edges);
+                AppendReferenceChanges(state.containers[index]->stage, counts, targets, edges);
             !appended) {
             return appended;
         }

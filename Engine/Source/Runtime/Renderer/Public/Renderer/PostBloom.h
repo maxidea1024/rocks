@@ -1,0 +1,90 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <RenderData/PostSettings.h>
+
+// bloom(UE BM_SOG Gaussian 6단)의 계획과 커널 CPU 참조다(Docs/Design/Renderer 29.7절 RS6b). 단
+// 크기는 UE GetDownscaledRect·GetDownscaledExtent, 반경은 GetBlurRadius, 커널은
+// Compute1DGaussianFilterKernel과 같은 식이다. GPU 셰이더
+// /Engine/Private/PostProcess/BloomBlur.rsf가 같은 커널을 float로 계산하고 렌더러 PostChainGpu가
+// PlanBloom 결과로 pass를 넣는다.
+//
+// 사용 예(view 하나):
+//   render::BloomPlan plan;
+//   if (render::PlanBloom(viewRectMin, renderSize, view.post, plan)) {
+//       for (uint32 stage = 0; stage < render::PostBloomStageCount; ++stage) { ...
+//       plan.stages[stage] ... }
+//   }
+//   render::BloomKernel kernel;
+//   render::ComputeBloomKernel(plan.stages[0].radius, kernel);
+namespace rocks::render {
+
+// 단 수(UE r.BloomQuality 5 → 6단)다.
+inline constexpr uint32 PostBloomStageCount = PostSettings::BloomStageCount;
+// 커널 표본 상한(UE r.Filter.LoopMode 0 — MAX_FILTER_COMPILE_TIME_SAMPLES 32)이다.
+inline constexpr uint32 PostBloomMaxSamples = 32;
+// 이 반경(픽셀) 이상이면 가로 pass 출력 폭을 반으로 줄인다(UE r.FastBlurThreshold 7).
+inline constexpr double PostBloomFastBlurRadius = 7.0;
+// Gaussian 모양 상수(UE LegacyCompatibilityConstant −16.7)다.
+inline constexpr double PostBloomGaussianExponent = -16.7;
+// 반경 하한(UE DELTA 0.00001)과 단을 건너뛰는 크기(UE SMALL_NUMBER 1e-8)다.
+inline constexpr double PostBloomMinRadius = 0.00001;
+inline constexpr double PostBloomMinStageSize = 1.0e-8;
+// 단 크기(%) → 비율과 지름 → 반경이다(UE PercentToScale·DiameterToRadius).
+inline constexpr double PostBloomPercentToScale = 0.01;
+inline constexpr double PostBloomDiameterToRadius = 0.5;
+// threshold가 이 값 이하면 끈다(UE BloomThreshold > −1).
+inline constexpr float PostBloomThresholdOff = -1.0f;
+// threshold 기울기(UE BloomLuminance × 0.5)다.
+inline constexpr double PostBloomThresholdSlope = 0.5;
+// sRGB 작업 공간 휘도 가중(UE LuminanceFactors — Rec.709 Y)이다.
+inline constexpr double PostBloomLuminanceWeights[3] = {0.2126390059, 0.7151686788, 0.0721923154};
+
+// 한 축 커널이다(위치는 표본 중심 기준 texel, 가중은 합 1).
+struct BloomKernel {
+    uint32 count = 0;
+    double offsets[PostBloomMaxSamples] = {};
+    double weights[PostBloomMaxSamples] = {};
+};
+
+// 단 하나의 계획이다. 단 0이 1/2 해상도(UE Bloom1)다.
+struct BloomStagePlan {
+    // 단 텍스처 크기(원점 사각형)다.
+    IntVec2 size;
+    // 이 단을 blur하는가(UE Size > SMALL_NUMBER)다.
+    bool blurred = false;
+    // UE GetBlurRadius 반경(픽셀)이다. 커널은 이 값으로 만든다.
+    double radius = 0.0;
+    // 반경 ≥ 7이면 가로 pass 출력이 폭 올림 ÷ 2다.
+    bool fast = false;
+    IntVec2 horizontalSize;
+    // 세로 pass 가중 배율(tint × (1/6) × 세기 × Gaussian 몫)이다.
+    float tint[3] = {0.0f, 0.0f, 0.0f};
+};
+
+struct BloomPlan {
+    BloomStagePlan stages[PostBloomStageCount];
+    // threshold 사용 여부와 값이다.
+    bool threshold = false;
+    float thresholdValue = 0.0f;
+};
+
+// UE NormalDistributionUnscaled(CrossCenterWeight 0)다.
+ROCKS_RENDERER_API double BloomGaussianWeight(double x, double radius) noexcept;
+
+// UE GetBlurRadius다.
+ROCKS_RENDERER_API double BloomBlurRadius(int32 width, double sizePercent) noexcept;
+
+// UE Compute1DGaussianFilterKernel(표본 상한 32, 크기 배율 1, cross 0)이다.
+ROCKS_RENDERER_API void ComputeBloomKernel(double radius, BloomKernel& out) noexcept;
+
+// 크기를 divisor로 올림 나눔(최소 1)이다(UE GetDownscaledExtent).
+ROCKS_RENDERER_API IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept;
+
+// view 사각형의 bloom 계획이다. bloomIntensity × bloomGaussianIntensity가 0 이하면 거짓(bloom
+// 없음)이다.
+ROCKS_RENDERER_API bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize,
+                                  const PostSettings& settings, BloomPlan& out) noexcept;
+
+} // namespace rocks::render

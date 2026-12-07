@@ -11,34 +11,39 @@
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a). view 하나의 SceneColor를
 // histogram(PC6) → 노출 → CombineLUT → tone map(PC8)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출
-// 텍스처(이력)를 읽어 적응한다. 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처다. RendererGpu가
-// view의 장면 pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
+// 텍스처(이력)를 읽어 적응한다. 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처다.
+// RendererGpu가 view의 장면 pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 사슬 하나):
 //   render::PostChainShaders post;
 //   render::OpenPostChain(engineSet, cache, post);
 //   render::PostChainInputs inputs;
-//   inputs.sceneColor = sceneColor;  inputs.viewRectMin = ...;  inputs.renderSize = ...;
-//   inputs.settings = &view.post;  inputs.deltaTime = view.deltaTime;
-//   inputs.previousExposure = imported;  // 없으면 null — 바로 목표
+//   inputs.sceneColor = sceneColor;  inputs.sceneColorExtent = bufferSize;  inputs.viewRectMin =
+//   ...;  inputs.renderSize = ...; inputs.settings = &view.post;  inputs.deltaTime =
+//   view.deltaTime; inputs.previousExposure = imported;  // 없으면 null — 바로 목표
 //   inputs.outputTexture = display;      // 또는 inputs.swapChain
 //   auto outputs = render::AddPostChainPasses(graph, cache, post, inputs);
 //   graph.ExportTexture(outputs.Value().exposure);   // 다음 프레임 이력
 namespace rocks::render {
 
 // 표시 색 형식이다(29.2절 — 선형 값을 쓰고 sRGB 부호화는 대상 view가 한다).
-inline constexpr graphics::PixelFormat RendererDisplayFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+inline constexpr graphics::PixelFormat RendererDisplayFormat =
+    graphics::PixelFormat::RGBA8UnormSrgb;
 // 노출 텍스처(1×1 — (노출 배율, 목표 배율, 평균 휘도, 보정)), histogram(폭 bucket 수, 행 group),
 // LUT 형식이다(29.3·29.4절).
 inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
 inline constexpr graphics::PixelFormat PostHistogramFormat = graphics::PixelFormat::R32Float;
 inline constexpr graphics::PixelFormat PostLutFormat = graphics::PixelFormat::RGBA16Float;
+// bloom 단 텍스처 형식이다(29.7절 — UE PF_FloatRGB, GLES image 저장 때문에 RGBA16Float).
+inline constexpr graphics::PixelFormat PostBloomFormat = graphics::PixelFormat::RGBA16Float;
 
 // 열린 사슬 셰이더다(OpenPostChain).
 struct PostChainShaders {
     graphics::PipelineHandle histogram;
     graphics::PipelineHandle eyeAdaptation;
     graphics::PipelineHandle combineLut;
+    graphics::PipelineHandle bloomDownsample;
+    graphics::PipelineHandle bloomBlur;
     GraphicsPipelineRequest tonemapRequest;
     uint32 histogramSceneColorSlot = 0;
     uint32 eyeHistogramSlot = 0;
@@ -46,12 +51,19 @@ struct PostChainShaders {
     uint32 tonemapSceneColorSlot = 0;
     uint32 tonemapExposureSlot = 0;
     uint32 tonemapLutSlot = 0;
+    uint32 tonemapBloomSlot = 0;
+    uint32 bloomInputSlot = 0;
+    uint32 bloomExposureSlot = 0;
+    uint32 bloomFilterSlot = 0;
+    uint32 bloomAdditiveSlot = 0;
     bool ready = false;
 };
 
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
 struct PostChainInputs {
     GraphTexture sceneColor;
+    // SceneColor 텍스처 폭·높이(bloom 축소의 UV)다.
+    IntVec2 sceneColorExtent;
     // SceneColor의 view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
@@ -80,6 +92,9 @@ struct PostChainOutputs {
     uint32 histogramRows = 0;
     GraphTexture exposure;
     GraphTexture lut;
+    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절).
+    GraphTexture bloom;
+    IntVec2 bloomSize;
 };
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더
@@ -87,8 +102,8 @@ struct PostChainOutputs {
 ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
                                               PostChainShaders& out) noexcept;
 
-// view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·출력 없음
-// InvalidArgument(Log Error), 그래프 오류.
+// view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
+// 없음· 출력 없음 InvalidArgument(Log Error), 그래프 오류.
 ROCKS_RENDERER_API Result<PostChainOutputs>
 AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShaders& opened,
                    const PostChainInputs& inputs) noexcept;

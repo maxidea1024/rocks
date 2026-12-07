@@ -153,6 +153,7 @@ struct RendererSceneOutput {
     uint32 postHistogramRows = 0;
     GraphTexture postExposure{};
     GraphTexture postLut{};
+    GraphTexture postBloom{};
 };
 
 // 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이

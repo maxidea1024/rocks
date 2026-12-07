@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <UiCore/Rendering/UiDrawTypes.h>
+#include <UiCore/Rendering/UiMaterial.h>
 #include <UiCore/Rendering/UiScenePacket.h>
 
 namespace rocks::ui {
@@ -45,6 +46,14 @@ public:
     Result<void> AddOffscreen(UiTextureId target, uint32 width, uint32 height, LinearColor clear,
                               const DrawBatch& batch) noexcept;
 
+    // 머티리얼 시간을 넣는다(이 버퍼의 모든 대상이 쓴다). Clear는 지우지 않는다 — 호스트가
+    // 프레임마다 넣는다. 기본은 모두 0이다.
+    //
+    // 사용 예(Application 프레임):
+    //   buffer.SetMaterialTime({gameSeconds, realSeconds, deltaSeconds});
+    void SetMaterialTime(const UiMaterialTime& time) noexcept;
+    const UiMaterialTime& MaterialTime() const noexcept;
+
     // 대상으로 닫지 않은 pass를 버린다(기록 실패 뒤).
     void DiscardPending() noexcept;
 
@@ -65,6 +74,7 @@ private:
     Array<UiSurfacePass> passes_;
     Array<UiScenePacket> packets_;
     usize closedPasses_ = 0;
+    UiMaterialTime materialTime_;
 };
 
 } // namespace rocks::ui

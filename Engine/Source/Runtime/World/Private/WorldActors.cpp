@@ -656,6 +656,7 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    // 빈 hold만 받는다(17.7절 — 기록은 되살린 뒤 hold를 놓으므로 redo도 빈 hold다).
     if (!hold.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -688,7 +689,59 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
 
     FindActorRecord(actor)->discardOnDestroy = true;
     hold = Move(held.Value());
+
     return Result<void>::Success();
+}
+
+bool World::HoldsHandle(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
+    for (usize position = 0; position < hold.Size(); ++position) {
+        if (hold.HandleAt(position) == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void World::DiscardRestored(ObjectHandle root) noexcept {
+    Array<ObjectHandle> nodes(allocator_);
+    if (auto collected = CollectSubtree(root, nodes); !collected) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "A failed restore could not list its loaded objects ({Error}); only the root is "
+                   "released and clustered members may stay until their level is unloaded",
+                   ErrorCodeName(collected.Error()));
+        RequestDestroyOwned(root);
+        return;
+    }
+
+    for (usize index = nodes.Size(); index > 0; --index) {
+        RequestDestroyOwned(nodes[index - 1]);
+    }
+}
+
+bool World::IsLiveSceneComponent(ObjectHandle component) noexcept {
+    const ComponentRecord* record = componentRecords_.Find(component.slot);
+    if (record == nullptr || record->component != component) {
+        return false;
+    }
+
+    auto state = ReadComponentState(component);
+    return state && state.Value() != ComponentState::PendingDestroy &&
+           With<SceneComponent>(component, [](SceneComponent&) noexcept {}).IsOk();
+}
+
+uint32 World::SceneChainLength(ObjectHandle start) noexcept {
+    uint32 length = 0;
+    ObjectHandle current = start;
+    while (!current.IsNull() && length <= SceneComponent::MaxHierarchyDepth) {
+        ++length;
+        auto next = With<SceneComponent>(
+            current, [](SceneComponent& value) noexcept { return value.parent_; });
+        current = next ? next.Value() : ObjectHandle{};
+    }
+
+    return length;
 }
 
 Result<void> World::CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept {

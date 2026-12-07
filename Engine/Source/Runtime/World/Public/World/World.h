@@ -233,6 +233,8 @@ struct WorldDesc {
 
 namespace detail {
 
+struct ActorBatch;
+
 template <class R>
 struct WithResult {
     using Type = Result<R>;
@@ -519,9 +521,12 @@ public:
     // 이름과 부딪히지 않는다). 회수가 끝나면 슬롯이 붙잡혀 같은 handle로 되살릴 수 있다
     // (RestoreActor). hold는 Registry보다 먼저 놓아야 한다.
     //
+    // 되살린 뒤에도 등록이 남으므로(17.4절) 기록은 되살린 뒤 hold를 놓는다(Release — 살아 있는
+    // 슬롯은 등록만 지운다). 그래야 같은 객체의 다음 삭제(redo·새 삭제)가 빈 hold에 다시 등록한다.
+    //
     // 오류: hold가 비어 있지 않거나 Actor가 이미 파괴 대기면 InvalidArgument, 이 World의 Actor가
-    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots)는 그 오류. 실패하면 아무것도 바꾸지
-    // 않는다.
+    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots — 다른 hold가 아직 붙잡은 슬롯
+    // InvalidArgument 등)는 그 오류. 실패하면 아무것도 바꾸지 않는다.
     //
     // 사용 예(삭제 기록):
     //   ObjectSlotHold hold;
@@ -766,6 +771,29 @@ public:
     Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded,
                                      LevelAdoptOptions&& options = {}) noexcept;
 
+    // 삭제한 Actor를 같은 handle로 되살린다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.7절 — 에디터 삭제 undo). snapshot은 CollectSubtree(actor) 목록을 SaveObjectGraphSet으로
+    // 찍은 graph(weak 외부 import 켬)이고, imports는 그 외부 대상 handle(slot 순 — 죽은 weak 대상
+    // 가능)이다. hold(DestroyActor(actor, hold)가 붙잡은 슬롯)에 로드해 Level 배열의 position에
+    // 넣고(범위 밖이면 끝 + Warning) 편입 규칙(레코드·Entity 색인·클러스터·부착
+    // 재구성·FinishSpawning — 편집 World는 등록까지)대로 진행한다. 묶음 밖 부모가 이 World의
+    // SceneComponent면 다시 붙인다.
+    //
+    // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
+    // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
+    // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 되살린 Actor가 hold에 없으면(빈
+    // hold·다른 객체의 hold — 새 handle로 조용히 만들지 않는다) InvalidArgument, 노드 1이 Actor가
+    // 아니면 TypeMismatch, 편입 검증 오류(Entity ID 겹침 AlreadyExists 등). 실패하면 World는
+    // 그대로이고 로드한 노드는 모두 파괴 요청된다 — 회수(Collect) 뒤 슬롯이 다시 붙잡혀 다시 시도할
+    // 수 있다.
+    //
+    // 사용 예(삭제 undo):
+    //   auto restored = world.RestoreActor(level, record.snapshot.View(), record.externals.View(),
+    //                                      record.hold, record.position);
+    Result<ObjectHandle> RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
+                                      Span<const ObjectHandle> imports, const ObjectSlotHold& hold,
+                                      uint32 position) noexcept;
+
     // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
     // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
     // nodes[0]의 Level이 루트, 완전한 필드 배치(completeFieldLayout) Actor가 소속, 소속 Actor 아래
@@ -831,6 +859,22 @@ public:
     // 대기(소유 Actor의 파괴 포함)면 InvalidArgument, 이 World의 Component가 아니면 StaleHandle,
     // 장부 밖 객체면 InvalidArgument, 등록 오류는 그 오류.
     Result<void> DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept;
+
+    // 삭제한 Component를 같은 이름·handle로 되살린다(RestoreActor와 같은 규칙 — 17.7절). snapshot은
+    // CollectSubtree(component) graph이고 노드 1의 Outer가 actor다. Actor Component 목록의
+    // position에 넣고(범위 밖이면 끝 + Warning) AddComponent의 등록 경로(타입 규칙·클러스터·등록·
+    // 시스템 상태)를 탄다. 저장된 부착 부모가 이 World 장부의 파괴 대기 아닌 SceneComponent이고
+    // Mobility 규칙에 맞으면 다시 붙이고, 아니면 Warning(DiagRestoreParentDropped)과 함께 비운다.
+    //
+    // 오류: 편집 World가 아니면 Unsupported, 모르는 Actor StaleHandle, 파괴 대기 Actor Destroyed,
+    // 로드 오류(이름 점유 AlreadyExists 등), 되살린 Component가 hold에 없거나 노드 1이 Component가
+    // 아니거나 Outer가 actor가 아니거나 부모 사슬이 SceneComponent::MaxHierarchyDepth를 넘으면
+    // InvalidArgument, 타입 규칙 오류. 그때 World는 그대로이고 로드한 노드는 파괴 요청된다(회수 뒤
+    // 다시 시도). 등록 뒤 단계(AdvanceComponent — 등록 hook·시스템 상태)의 실패는 AddComponent와
+    // 같이 그 오류를 돌려주고 Component는 World에 남는다(원인은 로그에 있다).
+    Result<ObjectHandle> RestoreComponent(ObjectHandle actor, Span<const uint8> snapshot,
+                                          Span<const ObjectHandle> imports,
+                                          const ObjectSlotHold& hold, uint32 position) noexcept;
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
@@ -1198,6 +1242,16 @@ private:
     void RequestDestroyOwned(ObjectHandle object) noexcept;
     // 회수 요청한 부분 트리의 이름을 놓는다(실패는 Warning — 이름은 회수 때 풀린다).
     void DiscardOwnedNames(ObjectHandle object) noexcept;
+    // hold가 handle을 붙잡았는지다(되살린 루트가 hold의 슬롯인지 — O(hold 크기)).
+    static bool HoldsHandle(const ObjectSlotHold& hold, ObjectHandle handle) noexcept;
+    // 장부에 넣기 전 실패한 구조 복원의 로드 결과를 정리한다: 부분 트리의 노드마다 안쪽부터 파괴
+    // 요청한다(클러스터 소속은 루트가 살아 있으면 함께 살아 남으므로 루트만 놓으면 고아로 남는다).
+    void DiscardRestored(ObjectHandle root) noexcept;
+    // 이 World 장부의 파괴 대기 아닌 SceneComponent인지다(구조 복원의 바깥 부모 — 17.7절).
+    bool IsLiveSceneComponent(ObjectHandle component) noexcept;
+    // start부터 부모 사슬을 따라 센 SceneComponent 수다(start 포함, null이면 0).
+    // MaxHierarchyDepth를 넘으면 MaxHierarchyDepth + 1에서 멈춘다.
+    uint32 SceneChainLength(ObjectHandle start) noexcept;
     // 우회 파괴된 Component를 파괴 큐에 한 번만 넣는다(Component 색인에 없거나 이미 넣었으면
     // 거짓).
     bool QueueBypassedComponent(ObjectHandle component) noexcept;
@@ -1235,6 +1289,22 @@ private:
     // 쓰고 길이를 돌려준다. n은 actor 아래 이름이 비어 있는 가장 작은 0 이상의 수다(Docs/Design/
     // Prefab 10.7절 — UE MakeUniqueObjectName). 타입 조회·IsNameTaken 오류를 그대로 돌려준다.
     Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out) noexcept;
+
+    // --- Actor 묶음 편입(WorldLevelAdoption.cpp — detail::ActorBatch 주석) ---
+
+    // 묶음 Actor(Level 배열 순서, null 없음)와 그 Component를 검증하고(장부 밖·Outer·중복·부착
+    // 순환·Entity ID) 뒤 단계가 할당 실패로 멈추지 않게 용량을 확보한다. 바꾸지 않는다.
+    Result<void> CollectActorBatch(detail::ActorBatch& batch,
+                                   Span<const ObjectHandle> actors) noexcept;
+    // Actor·Component 레코드와 Entity 색인을 만들고 타입 규칙을 본다. 실패하면 ForgetActorBatch로
+    // 되돌린 뒤 그 오류다.
+    Result<void> RecordActorBatch(detail::ActorBatch& batch) noexcept;
+    void ForgetActorBatch(detail::ActorBatch& batch) noexcept;
+    // 손상 정리(null Component·밖 root·끊은 부착) → 부착 재구성 → Actor마다 FinishSpawning이다.
+    // 실패한 Actor 수를 돌려준다.
+    uint32 FinishActorBatch(detail::ActorBatch& batch) noexcept;
+    // 편집 World Level 배열의 at부터 끝까지 Actor 레코드 위치를 다시 적는다.
+    void RenumberLevelPositions(ObjectHandle level, usize at) noexcept;
 
     // --- Tick 의존 선언(WorldTickDependencies.cpp) ---
 

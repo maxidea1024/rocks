@@ -41,6 +41,39 @@ float4 PostSampleLut3D(Texture3D<float4> lut, uint size, float3 uvw) {
     return lerp(front, back, fraction.z);
 }
 
+// 2D bilinear 표본이다(Load 넷 — 엔진 pass에는 샘플러를 묶지 않는다). uv는 텍스처 UV, size는 텍스처
+// 폭·높이다. 텍스처 밖 texel은 가장자리로 clamp한다(호출자가 uv를 안쪽 경계로 자른다).
+float4 PostLoadBilinear(Texture2D<float4> source, float2 size, float2 uv) {
+    const float2 position = uv * size - 0.5;
+    const float2 base = floor(position);
+    const float2 fraction = position - base;
+    const int2 maximum = int2(size) - 1;
+    const int2 p0 = clamp(int2(base), int2(0, 0), maximum);
+    const int2 p1 = clamp(int2(base) + 1, int2(0, 0), maximum);
+    const float4 top = lerp(source.Load(int3(p0.x, p0.y, 0)), source.Load(int3(p1.x, p0.y, 0)), fraction.x);
+    const float4 bottom = lerp(source.Load(int3(p0.x, p1.y, 0)), source.Load(int3(p1.x, p1.y, 0)), fraction.x);
+    return lerp(top, bottom, fraction.y);
+}
+
+// 사각형(texel min·max, max 제외) 안쪽 bilinear 경계로 uv를 자른 표본이다(UE UVViewportBilinearMin·Max).
+float4 PostSampleRect(Texture2D<float4> source, float2 size, float2 rectMin, float2 rectMax, float2 uv) {
+    const float2 clamped = clamp(uv, (rectMin + 0.5) / size, (rectMax - 0.5) / size);
+    return PostLoadBilinear(source, size, clamped);
+}
+
+// 텍스처 전체 안쪽 경계 clamp 표본이다.
+float4 PostSampleClamped(Texture2D<float4> source, float2 size, float2 uv) {
+    return PostSampleRect(source, size, float2(0.0, 0.0), size, uv);
+}
+
+// 경계 밖으로 갈수록 0으로 줄어드는 표본이다(UE FilterPixelShader USE_MANUAL_UV_BORDER — 자른 표본 ×
+// 축마다 saturate(1 − 벗어난 texel 수)).
+float4 PostSampleBorder(Texture2D<float4> source, float2 size, float2 uv) {
+    const float2 clamped = clamp(uv, 0.5 / size, (size - 0.5) / size);
+    const float2 weight = saturate(1.0 - abs(clamped - uv) * size);
+    return PostLoadBilinear(source, size, clamped) * (weight.x * weight.y);
+}
+
 // vignette 가중이다(UE cos⁴ 법칙, 가운데 0, 색 검정 — 가중 그대로가 배율이다). position은 VignetteSpace 위치다.
 float PostVignetteMask(float2 position, float intensity) {
     if (intensity <= 0.0) {

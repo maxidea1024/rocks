@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/PathTarget.h>
@@ -152,6 +153,24 @@ private:
     ConstructionContext* transaction_ = nullptr;
 };
 
+// 준비 사본 하나의 묶음 게시 선언을 붙인다(리플렉션 B9i5·B9i 리뷰 L1 — 대입 묶음과 undo 참조 기록이
+// 함께 쓴다, Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절): 옛 내용(Previous)과 새
+// 내용(Current — PreparePublish 뒤)의 handle 다중집합 차이만 선언한다. 새로 들어오는 대상은 재확인
+// {대상, TargetType()}과 간선 {null, 대상}, 빠지는 대상은 {대상, null}이다. 그대로 남는 대상(자리가
+// 바뀐 것 포함)은 이미 게시된 간선이라 선언·재확인하지 않는다 — 구간 안 게시도 옛 내용에 있던
+// 대상은 재확인하지 않으므로 다른 원소가 Discard된 대상을 가리켜도 게시가 StaleHandle로 막히지
+// 않는다. counts는 호출 사이에 다시 쓰는 작업 표다. 오류: 할당 실패(그때 targets·edges 끝에 일부가
+// 붙어 있을 수 있다 — 호출자가 버린다).
+//
+// 사용 예:
+//   if (auto appended = AppendReferenceChanges(stage, counts, targets, edges); !appended) {
+//       return appended;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> AppendReferenceChanges(const PreparedReferences& stage,
+                                                            HashMap<ObjectHandle, usize>& counts,
+                                                            Array<BatchTargetCheck>& targets,
+                                                            Array<BatchEdgeChange>& edges) noexcept;
+
 namespace detail {
 
 struct PreparedReferencesAccess {
@@ -165,6 +184,29 @@ struct PreparedReferencesAccess {
 
     static PreparedReferenceArray& Buffer(PreparedReferences& stage) noexcept {
         return *stage.buffer_;
+    }
+
+    // 묶은 컨테이너 형식의 연산 표다(묶기 전에는 nullptr).
+    static const ReferenceStageOps* Ops(const PreparedReferences& stage) noexcept {
+        return stage.ops_;
+    }
+
+    // 묶은 컨테이너의 allocator다(Map 사본·새 배열 버퍼 — 묶기 전에는 nullptr).
+    static Allocator* ContainerAllocator(const PreparedReferences& stage) noexcept {
+        return stage.containerAllocator_;
+    }
+
+    // 사본 내용(배열 원소·Map 사본)을 바깥 저장소와 맞바꾼다(undo 참조 기록 — Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.11절). 묶음과 Previous()는 그대로다. 할당하지
+    // 않는다.
+    static void SwapContent(PreparedReferences& stage, Array<ObjectHandle>& elements,
+                            void*& clone) noexcept {
+        Array<ObjectHandle> held = Move(stage.elements_);
+        stage.elements_ = Move(elements);
+        elements = Move(held);
+        void* const map = stage.clone_;
+        stage.clone_ = clone;
+        clone = map;
     }
 };
 

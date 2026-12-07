@@ -101,11 +101,14 @@ struct EditQuery {
 // undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, 관찰자 OnUndoApplied —
 // Docs/Design/ChangeNotification.ko.md CN-D28). fields는 되쓴 최상위 FieldId, previous는 fields와
 // 같은 순서의 상자 주소로 되돌리기 전 값을 담는다(교환 뒤 — UE PreEditUndo에서 기억하던 옛 상태를
-// 비교할 때 쓴다). 모든 view는 hook·관찰자 콜백 동안만 유효하다.
+// 비교할 때 쓴다). referenceFields는 되쓴 강한 참조 최상위 FieldId다(옛 참조 값은 넘기지 않는다 —
+// hook은 지금 값을 읽는다, Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절). 모든 view는
+// hook·관찰자 콜백 동안만 유효하다.
 struct UndoEvent {
     ObjectHandle object{};
     Span<const Guid> fields{};
     Span<const DetachedValue* const> previous{};
+    Span<const Guid> referenceFields{};
 };
 
 } // namespace rocks

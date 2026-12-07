@@ -261,6 +261,7 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    // 빈 hold만 받는다(DestroyActor와 같다).
     if (!hold.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -298,6 +299,7 @@ Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hol
 
     componentRecords_.Find(component.slot)->discardOnDestroy = true;
     hold = Move(held.Value());
+
     return Result<void>::Success();
 }
 
