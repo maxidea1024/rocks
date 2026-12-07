@@ -13,15 +13,16 @@ namespace rocks::editor {
 //
 // 공통 규칙:
 // - history는 world의 Registry(world.Objects())를 기록해야 하고(아니면 InvalidArgument), world는
-//   편집 World여야 한다(아니면 Unsupported — Game·Tryout은 기록하지 않는다).
+//   편집 World여야 한다(아니면 Unsupported — Game·Tryout은 기록하지 않는다). World Tick·hook
+//   안이면 Busy다(World::CheckSettle — 구조 기록은 정리를 부른다).
 // - 열린 Transaction이 없으면 기록 없이 연산하고 Warning을 남긴다(15.4절 — 명령 계층은 늘 연다).
 //   적용 중·열린 편집·진행 중 InteractiveEdit는 Busy다(TransactionHistory::CheckStructuralEntry).
 // - 기록은 world를 가리킨다. 기록부(RegistryEditing)는 world보다 먼저 부순다.
 // - 되살린 객체에는 변경 통지 구독이 없다. TransactionEvent::revived로 다시 구독한다.
 
 // Actor를 Spawn하고 생성을 기록한다(undo는 없애고 redo는 같은 handle로 되살린다). 오류: 공통
-// 규칙의 오류, Spawn 오류(World::SpawnActor), 기록 할당·RecordStructural 실패(그때 Actor는 파괴
-// 요청된다).
+// 규칙의 오류, 기록 자리 확보 실패(Spawn 전 — TransactionHistory::ReserveStructural), Spawn
+// 오류(World::SpawnActor), 기록 할당 실패(그때 Actor는 파괴 요청된다).
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Add Lamp");
@@ -45,11 +46,12 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
 // 노드가 다른 삭제 루트에 붙어 있으면 Unsupported다(기록 없이 떼어져 undo가 되붙이지 못한다).
 // 부분 트리가 바깥 부모에 붙은 것은 받는다(되살리기가 다시 붙인다).
 //
-// 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 이 World의 Actor가 아님
-// (GetActorState의 오류), 부착 Unsupported, 끊기 오류(끊을 수 없는 참조 모양·Required 필드
-// Unsupported 등 — 아무것도 바꾸지 않는다), 스냅샷 오류(아무것도 지우지 않는다 — 끊기 기록은
-// 열린 Transaction에 남으므로 실패한 명령의 Transaction은 호출자가 Cancel한다), 파괴 요청 실패(그
-// Actor만 남고 나머지는 지워져 기록된다), RecordStructural 실패(기록으로 되살린 뒤 그 오류).
+// 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 회수할 수 없는 때(Borrow·
+// 생성 트랜잭션 중 — ObjectRegistry::CheckCollect) Busy, 이 World의 Actor가 아님(GetActorState의
+// 오류), 부착 Unsupported, 끊기 오류(끊을 수 없는 참조 모양·Required 필드 Unsupported 등 —
+// 아무것도 바꾸지 않는다), 기록 자리 확보·스냅샷 오류(아무것도 지우지 않고 끊기를 되돌린다 —
+// TransactionHistory::RevertCut), 파괴 요청 실패(그 Actor만 남고 나머지는 지워져 기록된다 — 남은
+// Actor로 가는 참조는 끊긴 채 기록에 남고 Error 로그, undo가 되돌린다).
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Delete Actors");

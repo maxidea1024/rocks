@@ -60,7 +60,21 @@ public:
         return ready == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(ready);
     }
 
+    Result<void> Prepare() noexcept override {
+        ++prepared;
+        return prepareFail == ErrorCode::None ? Result<void>::Success()
+                                              : Result<void>::Failure(prepareFail);
+    }
+
     Result<void> Apply(bool toRedoSide) noexcept override;
+
+    usize AppendChanged(Array<ObjectHandle>&, Array<ObjectHandle>&) const noexcept override {
+        return changes;
+    }
+
+    void Finish() noexcept override {
+        ++finished;
+    }
 
     bool Covers(ObjectHandle handle) const noexcept override {
         return !covered.IsNull() && handle == covered;
@@ -72,8 +86,13 @@ public:
 
     ErrorCode ready = ErrorCode::None;
     ErrorCode fail = ErrorCode::None;
+    ErrorCode prepareFail = ErrorCode::None;
     ObjectHandle covered{};
     usize boxes = 1;
+    // AppendChanged가 알릴 바꾼 수와 Prepare·Finish 호출 수다.
+    usize changes = 0;
+    usize prepared = 0;
+    usize finished = 0;
 
 private:
     Fixture& fixture_;
@@ -366,10 +385,10 @@ TEST(TransactionStep_StructuralEntryChecks) {
     CHECK(ErrorOf(history.RecordStructural(empty)) == ErrorCode::InvalidArgument);
 }
 
-// 실패 계약: 첫 단계(마지막 구조 단계)의 실패와 이번 방향 구조 단계의 CheckApply 거부는 Failure이고
-// 아무것도 쓰지 않는다. 값 단계를 쓴 뒤
-// 구조 단계가 실패하면 Success와 단계별 실패이고, 남은 값 단계도 적용된다. 실패한 구조 단계는
-// redo에서 건너뛴다.
+// 실패 계약: 첫 단계(마지막 구조 단계)의 바꾼 것 없는 실패와 구조 단계의 CheckApply·Prepare 거부는
+// Failure이고 아무것도 쓰지 않는다. 값 단계를 쓴 뒤 구조 단계가 실패하면 Success와 단계별
+// 실패이고, 남은 값 단계도 적용된다. 구조 단계는 건너뛰지 않는다 — 항목별 교환 상태라 redo도 늘
+// 적용한다(17.11절 c2 리뷰).
 TEST(TransactionStep_FailureContract) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -400,6 +419,12 @@ TEST(TransactionStep_FailureContract) {
     CHECK(fixture.Count() == 2 && history.UndoCount() == 1 && log.count == checked);
     first->ready = ErrorCode::None;
 
+    // Prepare 실패도 쓰기 전 거부다.
+    first->prepareFail = ErrorCode::OutOfMemory;
+    CHECK(ErrorOf(history.Undo()) == ErrorCode::OutOfMemory);
+    CHECK(fixture.Count() == 2 && history.UndoCount() == 1 && log.count == checked);
+    first->prepareFail = ErrorCode::None;
+
     first->fail = ErrorCode::StaleHandle;
     auto undone = history.Undo();
     REQUIRE(undone);
@@ -411,10 +436,49 @@ TEST(TransactionStep_FailureContract) {
     const usize before = log.count;
     auto redone = history.Redo();
     REQUIRE(redone);
-    CHECK(redone.Value().skipped == 1 && redone.Value().structuralApplied == 1);
+    CHECK(redone.Value().skipped == 0 && redone.Value().structuralApplied == 2);
     CHECK(fixture.Count() == 2);
-    REQUIRE(log.count == before + 1);
-    CHECK(log.calls[before].id == 2);
+    REQUIRE(log.count == before + 2);
+    CHECK(log.calls[before].id == 1 && !log.calls[before].toRedoSide);
+    CHECK(log.calls[before + 1].id == 2);
+    // 바꾼 것을 알리지 않은 적용은 마무리를 부르지 않는다(더할 때의 한 번만).
+    CHECK(first->finished == 1 && last->finished == 1);
+}
+
+// 바꾼 것이 있는 실패는 쓴 것이다: 첫 단계여도 Success와 단계별 실패이고 위치가 옮겨진다. 바꾼
+// 단계는 Finish가 불린다(성공·실패 모두). 같은 방향을 다시 적용할 수 있다(redo 뒤 undo).
+TEST(TransactionStep_PartialStructuralFailure) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    FakeStep* step = nullptr;
+    {
+        TransactionScope scope(history, "Partial");
+        step = fixture.AddStep(log, 1);
+        REQUIRE(step);
+    }
+
+    // RecordStructural이 더한 뒤 Finish를 부른다.
+    CHECK(step->finished == 1);
+    step->fail = ErrorCode::Busy;
+    step->changes = 1;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 1 &&
+          undone.Value().structuralError == ErrorCode::Busy);
+    CHECK(history.UndoCount() == 0 && history.RedoCount() == 1);
+    CHECK(step->finished == 2 && step->prepared == 1);
+
+    step->fail = ErrorCode::None;
+    step->changes = 0;
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralApplied == 1 && step->finished == 2);
+    REQUIRE(history.Undo());
+    REQUIRE(log.count == 3);
+    CHECK(log.calls[2].toRedoSide);
 }
 
 // Cancel: 구조 단계를 지금 적용할 수 없으면 Busy로 거부하고 Transaction을 연 채 둔다. 값 단계를
@@ -937,6 +1001,60 @@ TEST(TransactionStep_UnsupportedShapeIsIncomplete) {
     REQUIRE(undone);
     CHECK(undone.Value().incomplete);
     CHECK(fixture.Count() == 0);
+}
+
+// 끊기 영수증(17.11절 c2 리뷰): RevertCut이 끊기 전 내용으로 되쓰고 새 기록을 빼서 끊기만 담은
+// Transaction은 End가 버린다. 같은 필드를 앞서 기록했으면(첫 기록 규칙) 영수증이 쥔 기록으로 되쓰고
+// 옛 기록은 남아 undo가 Transaction 전 값으로 돌린다. 다른 Transaction의 영수증은 InvalidArgument,
+// 쓰인 영수증에 다시 끊기는 InvalidArgument다.
+TEST(TransactionStep_RevertCut) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    {
+        TransactionScope scope(history, "Setup");
+        REQUIRE(fixture.SetNext(targets[0]));
+    }
+
+    const ObjectHandle first[] = {targets[0]};
+    CutReceipt receipt(allocator);
+    {
+        TransactionScope scope(history, "Cut Only");
+        auto cut = history.CutStrongReferences(first, nullptr, nullptr, nullptr, &receipt);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1 && receipt.Count() == 1 && fixture.Next().IsNull());
+        CHECK(ErrorOf(history.CutStrongReferences(first, nullptr, nullptr, nullptr, &receipt)) ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(history.RevertCut(receipt));
+        CHECK(receipt.Count() == 0 && fixture.Next() == targets[0]);
+    }
+
+    CHECK(history.UndoCount() == 1);
+    const ObjectHandle second[] = {targets[1]};
+    {
+        TransactionScope scope(history, "Set Then Cut");
+        REQUIRE(fixture.SetNext(targets[1]));
+        REQUIRE(history.CutStrongReferences(second, nullptr, nullptr, nullptr, &receipt));
+        CHECK(fixture.Next().IsNull());
+        REQUIRE(history.RevertCut(receipt));
+        CHECK(fixture.Next() == targets[1]);
+    }
+
+    REQUIRE(history.UndoCount() == 2);
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0]);
+    REQUIRE(history.Redo());
+    CHECK(fixture.Next() == targets[1]);
+
+    // 영수증은 끊은 Transaction이 열려 있을 때만 되돌린다.
+    {
+        TransactionScope scope(history, "Stale Receipt");
+        REQUIRE(history.CutStrongReferences(second, nullptr, nullptr, nullptr, &receipt));
+    }
+
+    CHECK(ErrorOf(history.RevertCut(receipt)) == ErrorCode::InvalidArgument);
 }
 
 } // namespace transaction_step_tests_file
