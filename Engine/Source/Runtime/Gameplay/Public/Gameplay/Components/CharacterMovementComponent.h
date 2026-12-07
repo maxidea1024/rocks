@@ -489,6 +489,13 @@ public:
     // AddImpulse·AddForce — mass로 나눈다). 모드 None·0 벡터·비유한은 무시한다.
     void AddImpulse(const Vec3d& impulse, bool velocityChange = false) noexcept;
     void AddForce(const Vec3d& force) noexcept;
+    // 갱신 대상 위치가 origin에서 radius 밖이면 무시하고, 아니면 바깥 방향(같은 자리면 0)으로
+    // Linear 감쇠(× (1 − 거리 / radius))를 한 크기를 AddForce·AddImpulse로 넘긴다(UE
+    // CharacterMovementComponent.cpp:11926–11968 — 36.5절).
+    void AddRadialForce(const Vec3d& origin, double radius, double strength,
+                        RadialFalloff falloff) noexcept override;
+    void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                          RadialFalloff falloff, bool velocityChange) noexcept override;
     // 다음 이동에서 속도를 이 값으로 두고 Falling으로 바꾼다(UE Launch).
     void Launch(const Vec3d& launchVelocity) noexcept;
     void ClearAccumulatedForces() noexcept;

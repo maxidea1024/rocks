@@ -843,7 +843,16 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
 
         // 선언 subobject 표의 타입은 먼저 등록된 클래스여야 한다(Prefab 10.6절 — 의존 계수로 잡아
-        // subobject 기본값 레코드가 낡지 않게 한다, struct 필드 타입과 같은 규칙).
+        // subobject 기본값 레코드가 낡지 않게 한다, struct 필드 타입과 같은 규칙). 소유 목록
+        // (ObjectRefArray<T>)이 그 subobject를 담으므로 표 타입은 목록 원소 타입 T의 파생이다(수동
+        // 함수표·Sparks 소유 component — 생성 코드는 C++ 형식이 보장한다).
+        TypeId listElement{};
+        for (const FieldSchema& field : schema.fields) {
+            if (schema.subobjectListField != Guid{} && field.id == schema.subobjectListField) {
+                listElement = field.element.type;
+            }
+        }
+
         for (const SubobjectSchema& entry : schema.subobjects) {
             const Record* target = FindLocked(entry.type);
             if (target == nullptr) {
@@ -855,6 +864,15 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 return Result<TypeRegistrationToken>::Failure(target->kind != TypeKind::Class
                                                                   ? ErrorCode::TypeMismatch
                                                                   : ErrorCode::Overflow);
+            }
+
+            bool listed = listElement == TypeId{};
+            for (const Record* chain = target; chain != nullptr && !listed; chain = chain->base) {
+                listed = chain->schema.id == listElement;
+            }
+
+            if (!listed) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
         }
 

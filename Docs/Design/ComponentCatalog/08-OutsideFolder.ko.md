@@ -99,11 +99,11 @@
 
 | UE | Rocks | 선행 | 묶음 |
 |---|---|---|---|
-| `UPhysicsConstraintComponent` | `PhysicsConstraintComponent` | CR16(constraint) | CM14 |
-| `UPhysicsHandleComponent` | `PhysicsHandleComponent` | CR16 | CM14 |
-| `UPhysicsSpringComponent` | `PhysicsSpringComponent` | CR16(ray·sweep 질의) | CM14 |
-| `UPhysicsThrusterComponent` | `PhysicsThrusterComponent` | CR16(힘) | CM14 |
-| `URadialForceComponent` | `RadialForceComponent` | CR16(overlap 질의·충격량) | CM14 |
+| `UPhysicsConstraintComponent` | `PhysicsConstraintComponent` | CR16(constraint — 물리 PH8) | CM14b |
+| `UPhysicsHandleComponent` | `PhysicsHandleComponent` | CR16(constraint drive — 물리 PH8) | CM14b |
+| `UPhysicsSpringComponent` | `PhysicsSpringComponent` | CR16(ray·sweep 질의) | CM14a 구현(ER 36.3절) |
+| `UPhysicsThrusterComponent` | `PhysicsThrusterComponent` | CR16(힘) | CM14a 구현(ER 36.2절) |
+| `URadialForceComponent` | `RadialForceComponent` | CR16(overlap 질의·충격량) | CM14a 구현(ER 36.4절) |
 | `UPhysicalAnimationComponent` | `PhysicalAnimationComponent` | CR16·CR19, CM7 | CM14 |
 
 **AI·내비게이션**
@@ -193,7 +193,7 @@
 | CM2(추가: `CameraProxyMeshComponent`·`DebugDrawComponent`) | CM1a, CR5, CR23 |
 | CM12 이동 기본(+ `PathMoverComponent`) | CM0, CM3(sweep하는 충돌 형상), CR16, CR17, CR26, CR27 |
 | CM13 캐릭터 이동 | CM12, CM3(capsule), CR19(root motion), CR28(예측 — 없으면 단독 실행만) |
-| CM14 물리 보조 | CM3, CR16. `PhysicalAnimationComponent`만 CM7·CR19도 |
+| CM14 물리 보조 | CM3, CR16. CM14a(Thruster·Spring·RadialForce) 구현, CM14b(Constraint·Handle)는 물리 PH8 constraint API, `PhysicalAnimationComponent`만 CM7·CR19도 |
 | CM15 카메라 효과·시네마틱 | CM0, CR29, RN RS6(DOF 연결점) |
 | CM16 AI·내비 | CM12, CR30, CR31, CR39(AI 컨트롤러), CR23(디버그 표시), CM5(`SplineNavModifierComponent`) |
 | CM17 UI·미디어 | CM1a, CR32, CR33, 미디어 소리는 CM4(`AudioComponent`)·CR34(`SoundGenerator`) |

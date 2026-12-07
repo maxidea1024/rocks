@@ -864,7 +864,29 @@ bool VmSession::FieldSlots(uint64 handle, const VmLinkedModule& module, uint32 c
 }
 
 void VmSession::MarkWritten(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept {
-    if (initializing_ || instance >= instances_.Size() || bank >= BytecodeBankCount) {
+    if (initializing_) {
+        return;
+    }
+
+    SetWrittenBits(instance, bank, at, slots);
+}
+
+bool VmSession::FieldWritten(uint32 instance, uint32 bank, uint32 at) const noexcept {
+    if (instance >= instances_.Size() || bank >= BytecodeBankCount) {
+        return false;
+    }
+
+    const Instance& entry = instances_[instance];
+    const usize base = bank == 0   ? 0
+                       : bank == 1 ? entry.scalars.Size()
+                                   : entry.scalars.Size() + entry.refs.Size();
+    const usize bit = base + at;
+    return bit / VmWrittenWordBits < entry.written.Size() &&
+           (entry.written[bit / VmWrittenWordBits] & (uint64(1) << (bit % VmWrittenWordBits))) != 0;
+}
+
+void VmSession::SetWrittenBits(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept {
+    if (instance >= instances_.Size() || bank >= BytecodeBankCount) {
         return;
     }
 

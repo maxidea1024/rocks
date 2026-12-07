@@ -18,7 +18,6 @@ namespace rocks::ui::gallery {
 
 namespace {
 
-constexpr Vec2 EffectStage{240, 90};
 constexpr Vec2 SliderSize{160, 20};
 constexpr float EffectsStageRadius = 4;
 constexpr Vec4 BlurInset{40, 20, 40, 20};
@@ -36,8 +35,10 @@ constexpr ThemeSlot StripeColors[] = {ThemeSlot::AccentBlue,   ThemeSlot::Accent
                                       ThemeSlot::AccentOrange, ThemeSlot::AccentPurple,
                                       ThemeSlot::AccentPink,   ThemeSlot::AccentYellow};
 
-Result<SharedPtr<Element>> MakeStage(GalleryContext& context,
-                                     const SharedPtr<Element>& content) noexcept {
+} // namespace
+
+Result<SharedPtr<Element>> MakeEffectStage(GalleryContext& context,
+                                           const SharedPtr<Element>& content) noexcept {
     auto frame = SharedPtr<Frame>::TryMake(context.allocator, context.allocator);
     if (!frame) {
         return Result<SharedPtr<Element>>::Failure(frame.Error());
@@ -53,8 +54,10 @@ Result<SharedPtr<Element>> MakeStage(GalleryContext& context,
     }
 
     frame.Value()->SetClipToBounds(true);
-    return Sized(context, frame.Value(), EffectStage);
+    return Sized(context, frame.Value(), EffectStageSize);
 }
+
+namespace {
 
 // 줄무늬 위에 흐림 상자를 겹친다. lowQuality면 흐림 대신 대체 brush를 그린다.
 Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQuality,
@@ -115,7 +118,7 @@ Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQual
         result = overlay.Value()->TryAddSlot(inset.Value(), 2);
     }
 
-    auto made = result ? MakeStage(context, overlay.Value())
+    auto made = result ? MakeEffectStage(context, overlay.Value())
                        : Result<SharedPtr<Element>>::Failure(result.Error());
     if (!made) {
         return Result<SharedPtr<BackgroundBlur>>::Failure(made.Error());
@@ -127,11 +130,12 @@ Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQual
 
 } // namespace
 
-Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
+Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost& host) noexcept {
     Allocator& allocator = context.allocator;
     auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context);
-    if (!grid) {
-        return Result<EffectsPage>::Failure(grid.Error());
+    auto materials = UniquePtr<UiMaterialSample>::TryMake(allocator);
+    if (!grid || !materials) {
+        return Result<EffectsPage>::Failure(!grid ? grid.Error() : materials.Error());
     }
 
     GalleryGrid& rows = *grid.Value();
@@ -172,7 +176,7 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
         if (status.Take(offscreen) && status.Take(block)) {
             auto built = offscreen.Value()->Construct(
                 {.content = block.Value(), .effectTint = OffscreenTint});
-            auto stage = built ? MakeStage(context, offscreen.Value())
+            auto stage = built ? MakeEffectStage(context, offscreen.Value())
                                : Result<SharedPtr<Element>>::Failure(built.Error());
             if (status.Take(stage)) {
                 rows.AddRow("Offscreen Layer", "OffscreenLayer (effect tint)", stage.Value());
@@ -186,7 +190,7 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
         auto block = MakeBlock(context, "Cached subtree", ThemeSlot::AccentPink);
         if (status.Take(cache) && status.Take(block)) {
             auto added = cache.Value()->TryAddChild(block.Value());
-            auto stage = added ? MakeStage(context, cache.Value())
+            auto stage = added ? MakeEffectStage(context, cache.Value())
                                : Result<SharedPtr<Element>>::Failure(added.Error());
             if (status.Take(stage)) {
                 rows.AddRow("Cache Panel", "CachePanel (cached paint list)", stage.Value());
@@ -211,7 +215,7 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
                              ? viewport.Value()->Construct({.content = canvas.Value(),
                                                             .scene = context.textures.Gradient()})
                              : Move(placed);
-            auto stage = built ? MakeStage(context, viewport.Value())
+            auto stage = built ? MakeEffectStage(context, viewport.Value())
                                : Result<SharedPtr<Element>>::Failure(built.Error());
             if (status.Take(stage)) {
                 rows.AddRow("Viewport", "Viewport (scene texture + UI)", stage.Value());
@@ -227,6 +231,9 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // UI 머티리얼(Docs/Design/UiToolkit 41.15절 b7b1)이다.
+    AddUiMaterialRows(context, host, rows, status, *materials.Value());
+
     if (!status.Ok()) {
         return Result<EffectsPage>::Failure(status.Error());
     }
@@ -236,7 +243,8 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
         return Result<EffectsPage>::Failure(root.Error());
     }
 
-    return Result<EffectsPage>::Success({root.Value(), Move(grid.Value())});
+    return Result<EffectsPage>::Success(
+        {root.Value(), Move(grid.Value()), Move(materials.Value())});
 }
 
 } // namespace rocks::ui::gallery

@@ -2,16 +2,20 @@
 
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/PostSettings.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/Upscaler.h>
 
-// 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–c). view 하나의
-// SceneColor를 histogram(PC6) → 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) →
-// spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를 읽어 적응한다.
+// 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
+// SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → histogram(PC6) →
+// 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)으로 표시 색에
+// 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를 읽어 적응한다.
 // 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다. RendererGpu가 view의 장면
 // pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
 //
@@ -59,6 +63,9 @@ struct PostChainShaders {
     GraphicsPipelineRequest fxaaRequest;
     GraphicsPipelineRequest fxaaLdrRequest;
     GraphicsPipelineRequest upscaleRequest;
+    // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
+    TemporalUpscalerShaders temporal;
+    TemporalUpscalerShaders temporalMain;
     uint32 histogramSceneColorSlot = 0;
     uint32 eyeHistogramSlot = 0;
     uint32 eyePreviousSlot = 0;
@@ -73,6 +80,25 @@ struct PostChainShaders {
     uint32 fxaaInputSlot = 0;
     uint32 upscaleInputSlot = 0;
     bool ready = false;
+};
+
+// TAA 입력이다(29.9절 RS6d1 — settings.antiAliasing이 TemporalAA일 때만 읽는다). depth·velocity는
+// sceneColor와 같은 텍스처 크기·view 사각형이다.
+struct PostTemporalInputs {
+    GraphTexture depth{};
+    // null이면 전부 정적(historyReset 프레임 — velocity pass가 없다)이다.
+    GraphTexture velocity{};
+    // 그 view의 마지막 노출 텍스처(cut에도 남는다 — null이면 lookup 1)다.
+    GraphTexture exposure{};
+    // 직전 TAA 출력(원점 사각형)과 그 크기·preExposure다. null이면 reset과 같다.
+    GraphTexture history{};
+    IntVec2 historySize;
+    float historyPreExposure = 1.0f;
+    // 현재 → 이전 jitter 없는 clip 행렬(RenderViewResult::clipToPrevClip)과 jitter(render 픽셀)다.
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    Vec2 jitter;
+    // 이력을 버리는가(RenderViewResult::historyReset)다.
+    bool reset = true;
 };
 
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
@@ -103,6 +129,7 @@ struct PostChainInputs {
     // 출력 대상을 먼저 clear 색으로 지울지(처음 쓰는 view)다. 아니면 Load다.
     bool clearOutput = true;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
+    PostTemporalInputs temporal;
 };
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -119,6 +146,11 @@ struct PostChainOutputs {
     // pass면(표시 대상에 직접 쓰면) null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
+    // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
+    // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
+    // export한다.
+    GraphTexture temporalHistory;
+    IntVec2 temporalHistorySize;
 };
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더
@@ -127,7 +159,8 @@ ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache&
                                               PostChainShaders& out) noexcept;
 
 // view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
-// 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖 InvalidArgument(Log Error), 그래프 오류.
+// 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖·모르는 AA 방식·TAA 입력 오류 InvalidArgument(Log
+// Error), 그래프 오류.
 ROCKS_RENDERER_API Result<PostChainOutputs>
 AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShaders& opened,
                    const PostChainInputs& inputs) noexcept;

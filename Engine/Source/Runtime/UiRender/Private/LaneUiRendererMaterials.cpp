@@ -246,56 +246,77 @@ Result<void> LaneUiRenderer::UpdateMaterial(UiMaterialId material,
 
 void LaneUiRenderer::FlushMaterialUpdates() noexcept {
     for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
-        MaterialEntry* entry = materials_.FindAt(index);
+        FlushMaterialEntry(index);
+    }
+}
+
+void LaneUiRenderer::FlushMaterialUpdatesUsing(UiTextureId texture) noexcept {
+    for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
+        const MaterialEntry* entry = materials_.FindAt(index);
         if (entry == nullptr || !entry->pending) {
             continue;
         }
 
-        const UiMaterialId material = materials_.HandleAt(index);
-        detail::UiMaterialUpdateTask task{&laneRenderer_, material, true,
-                                          Array<material::MaterialParameterValue>(allocator_),
-                                          Array<UiMaterialTextureInput>(allocator_)};
-        ErrorCode error = ErrorCode::None;
-        if (auto copied = task.values.TryAppend(entry->pendingValues.View()); !copied) {
-            error = copied.Error();
-        } else if (auto made = MakeTextureInputs(entry->pendingTextures.View(), task.textures);
-                   !made) {
-            error = made.Error();
-        } else if (auto posted = lane_.PostResource(Move(task), &UpdateMaterialOnLane); !posted) {
-            error = posted.Error();
+        bool uses = false;
+        for (const UiTextureId id : entry->textures) {
+            uses = uses || id == texture;
         }
 
-        if (error != ErrorCode::None) {
-            // 보류로 남겨 다음에 그리는 프레임의 Flush에서 다시 보낸다(렌더 lane은 그동안 옛
-            // 값으로 그린다). 재시도는 다시 그리기를 요청하지 않는다(41.12절 4항 — 실패가
-            // 이어져도 매 프레임 그리지 않는다).
-            if (!entry->flushFailureReported) {
-                entry->flushFailureReported = true;
-                Log::Error(LogUiLaneMaterial,
-                           "UI material {Index}:{Generation} update could not be posted ({Error}); "
-                           "it is retried with the next drawn frame",
-                           material.index, material.generation, ErrorCodeName(error));
-            }
+        if (uses) {
+            FlushMaterialEntry(index);
+        }
+    }
+}
 
-            if (!entry->retrying) {
-                entry->retrying = true;
-                ++retryingMaterials_;
-            }
+void LaneUiRenderer::FlushMaterialEntry(usize index) noexcept {
+    MaterialEntry* entry = materials_.FindAt(index);
+    if (entry == nullptr || !entry->pending) {
+        return;
+    }
 
-            continue;
+    const UiMaterialId material = materials_.HandleAt(index);
+    detail::UiMaterialUpdateTask task{&laneRenderer_, material, true,
+                                      Array<material::MaterialParameterValue>(allocator_),
+                                      Array<UiMaterialTextureInput>(allocator_)};
+    ErrorCode error = ErrorCode::None;
+    if (auto copied = task.values.TryAppend(entry->pendingValues.View()); !copied) {
+        error = copied.Error();
+    } else if (auto made = MakeTextureInputs(entry->pendingTextures.View(), task.textures); !made) {
+        error = made.Error();
+    } else if (auto posted = lane_.PostResource(Move(task), &UpdateMaterialOnLane); !posted) {
+        error = posted.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        // 보류로 남겨 다음에 그리는 프레임의 Flush에서 다시 보낸다(렌더 lane은 그동안 옛
+        // 값으로 그린다). 재시도는 다시 그리기를 요청하지 않는다(41.12절 4항 — 실패가
+        // 이어져도 매 프레임 그리지 않는다).
+        if (!entry->flushFailureReported) {
+            entry->flushFailureReported = true;
+            Log::Error(LogUiLaneMaterial,
+                       "UI material {Index}:{Generation} update could not be posted ({Error}); "
+                       "it is retried with the next drawn frame",
+                       material.index, material.generation, ErrorCodeName(error));
         }
 
-        // 보낸 텍스처 목록이 확정 목록이 된다(재게시가 본다). 옛 목록은 다음 보류에 재사용한다.
-        Array<UiTextureId> sent = Move(entry->pendingTextures);
-        entry->pendingTextures = Move(entry->textures);
-        entry->textures = Move(sent);
-        entry->pending = false;
-        entry->flushFailureReported = false;
-        --pendingMaterials_;
-        if (entry->retrying) {
-            entry->retrying = false;
-            --retryingMaterials_;
+        if (!entry->retrying) {
+            entry->retrying = true;
+            ++retryingMaterials_;
         }
+
+        return;
+    }
+
+    // 보낸 텍스처 목록이 확정 목록이 된다(재게시가 본다). 옛 목록은 다음 보류에 재사용한다.
+    Array<UiTextureId> sent = Move(entry->pendingTextures);
+    entry->pendingTextures = Move(entry->textures);
+    entry->textures = Move(sent);
+    entry->pending = false;
+    entry->flushFailureReported = false;
+    --pendingMaterials_;
+    if (entry->retrying) {
+        entry->retrying = false;
+        --retryingMaterials_;
     }
 }
 

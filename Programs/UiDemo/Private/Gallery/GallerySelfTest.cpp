@@ -169,8 +169,9 @@ enum Failure : int {
     ChartLegendFailed = 245,
     FlameHoverFailed = 246,
     FlameMergeFailed = 247,
-    // 248은 LinePixelsFailed(LineSelfTest.cpp)다. 250–257은 에디터 기본 부품(31.8절 — 255를 넘는
-    // 번호는 종료 코드가 255로 잘리고 로그에 남는다).
+    // 248은 LinePixelsFailed(LineSelfTest.cpp), 249는
+    // UiMaterialPixelsFailed(UiMaterialSelfTest.cpp)다. 250–257은 에디터 기본 부품(31.8절 — 255를
+    // 넘는 번호는 종료 코드가 255로 잘리고 로그에 남는다).
     SegmentedFailed = 250,
     HyperlinkFailed = 251,
     ErrorTextFailed = 252,
@@ -218,7 +219,8 @@ enum Failure : int {
     GameUiMoreFailed = 289,
     FilteringFailed = 290,
     NotificationsFailed = 291,
-    DialogsFailed = 292
+    DialogsFailed = 292,
+    UiMaterialRowsFailed = 293
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -3513,6 +3515,82 @@ bool VerifyGameUiMore(Application& app, DockManager& area, const GameUiPage& pag
     return area.ActivateTab(GalleryWindow::WidgetsTab) && paint();
 }
 
+// UI Material 묶음(Docs/Design/UiToolkit 41.15절 b7b1): Effects 탭을 띄우면 ticker가 걸리고 진행
+// 막대 트랙이 재생되며, 1초 뒤 Progress가 절반이다(트랙 이름이 위젯 호스트 pool에서 찾아졌다). 다른
+// 탭으로 옮기면 ticker·재생이 멈추고(숨은 탭이 창을 다시 그리지 않는다), 다시 띄우면 다시 건다.
+// 쿠킹이 없으면 안내 글자다.
+bool VerifyUiMaterialRows(Application& app, DockManager& area, const EffectsPage& page,
+                          ManualClock& clock, const Geometry& viewport) noexcept {
+    constexpr double TrackStepSeconds = 1.0 / 30.0;
+    constexpr double TrackCheckSeconds = 1.0;
+    constexpr double TrackHalfTolerance = 0.05;
+    const UiMaterialSample* sample = page.materials.Get();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "UI Material rows {Step} check failed", step);
+        return false;
+    };
+    const auto frame = [&app, &clock, &viewport](double seconds) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    if (!sample) {
+        return fail("sample");
+    }
+
+    if (!sample->ticker) {
+        return sample->notice ? true : fail("notice");
+    }
+
+    if (!area.ActivateTab(GalleryWindow::EffectsTab) || !frame(0)) {
+        return fail("tab");
+    }
+
+    if (!sample->ticker->IsTicking() || !sample->progressPlayer) {
+        return fail("ticker attach");
+    }
+
+    for (double done = 0; done < TrackCheckSeconds; done += TrackStepSeconds) {
+        if (!frame(TrackStepSeconds)) {
+            return fail("track frame");
+        }
+    }
+
+    // 트랙이 넣은 Progress(0 -> 1, 2초)를 brush 인스턴스에서 읽는다.
+    double progress = -1;
+    if (sample->host != nullptr && sample->progressBrush) {
+        auto name = sample->host->Names().TryIntern("Progress");
+        auto slot = name ? sample->progressBrush->FindSlot(name.Value())
+                         : Result<uint32>::Failure(name.Error());
+        if (slot) {
+            progress = sample->progressBrush->Instance().Parameters()[slot.Value()].defaults[0];
+        }
+    }
+
+    const double half = TrackCheckSeconds / static_cast<double>(UiMaterialProgressSeconds);
+    if (progress < half - TrackHalfTolerance || progress > half + TrackHalfTolerance) {
+        Log::Error(LogGallerySelfTest, "UI Material progress track value {Value} after 1 s",
+                   progress);
+        return fail("progress track");
+    }
+
+    // 숨은 탭은 멈춘다(다음 프레임 시작의 ticker가 놓는다).
+    if (!area.ActivateTab(GalleryWindow::WidgetsTab) || !frame(0) || !frame(TrackStepSeconds) ||
+        sample->ticker->IsTicking() || sample->progressPlayer) {
+        return fail("hidden tab stop");
+    }
+
+    // 다시 보이면 숨은 동안의 간격 타이머가 다시 건다(배치 캐시로 Arrange가 오지 않아도).
+    if (!area.ActivateTab(GalleryWindow::EffectsTab) ||
+        !frame(MaterialTickerHiddenPollSeconds + TrackStepSeconds) ||
+        !sample->ticker->IsTicking() || !sample->progressPlayer) {
+        return fail("tab reattach");
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && frame(0) && frame(TrackStepSeconds) &&
+           !sample->ticker->IsTicking();
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
 // 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
@@ -4254,6 +4332,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyGameUiMore(app, *area, gallery.GameUi(), clock, viewport)) {
         Log::Error(LogGallerySelfTest, "Game UI hardware, list, binding or animation failed");
         return GameUiMoreFailed;
+    }
+
+    if (!VerifyUiMaterialRows(app, *area, gallery.Effects(), clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "UI Material rows verification failed");
+        return UiMaterialRowsFailed;
     }
 
     // 아래 행 시험이 맨 위 행을 누르므로 표를 다시 올린다.

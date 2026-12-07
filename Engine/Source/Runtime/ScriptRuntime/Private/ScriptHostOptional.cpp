@@ -153,7 +153,7 @@ sparks::VmFaultKind ScriptHost::GetOptionalField(sparks::VmHostCall& call, const
 }
 
 sparks::VmFaultKind ScriptHost::SetOptionalField(sparks::VmHostCall& call, const Binding& binding,
-                                                 ObjectHandle object) noexcept {
+                                                 const PathTarget& target) noexcept {
     const ValueType& element = binding.element;
     // aggregate 내부(수학 미러·엔진 struct)는 상자 하나로 Emplace·Reset과 멤버를 쓴다(12절 EI2f5e).
     if (binding.mirror != nullptr || binding.structLayout != NumericLimits<uint32>::Max()) {
@@ -191,12 +191,12 @@ sparks::VmFaultKind ScriptHost::SetOptionalField(sparks::VmHostCall& call, const
             source.layout = binding.structLayout;
         }
 
-        auto kind = FieldWriteKind(object, binding.member);
+        auto kind = FieldWriteKind(target, binding.member);
         if (!kind) {
             return Fault(call, binding, "write the field", kind.Error());
         }
 
-        return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+        return CommitAggregate(call, binding, target, (kind.Value() & SetterField) != 0, source);
     }
 
     WindowCursor cursor;
@@ -209,13 +209,15 @@ sparks::VmFaultKind ScriptHost::SetOptionalField(sparks::VmHostCall& call, const
 
     const PathStep step{binding.member};
     auto written =
-        PathWrite(*registry_, access_, object, PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        PathWrite(*registry_, access_, target, PropertyPath{Span<const PathStep>(&step, 1)}, value);
     if (written) {
         return sparks::VmFaultKind::None;
     }
 
-    // 값 거부(setter·값 검증의 InvalidArgument)는 B33 경고 뒤 값 유지(단일 값 쓰기와 같다).
-    if (written.Error() == ErrorCode::InvalidArgument) {
+    // 값 거부(setter·값 검증의 InvalidArgument)는 B33 경고 뒤 값 유지(단일 값 쓰기와 같다 — 기본값
+    // 재생은 실패).
+    if (written.Error() == ErrorCode::InvalidArgument &&
+        target.GetKind() != PathTarget::Kind::Staged) {
         Log::Warning(LogScriptHostOptional,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",

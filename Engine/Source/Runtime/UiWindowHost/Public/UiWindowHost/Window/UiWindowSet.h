@@ -9,6 +9,7 @@
 #include <Input/InputEvent.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/WindowIconImage.h>
+#include <UiCore/FrameTime.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/StyleRegistry.h>
@@ -55,6 +56,12 @@ public:
 
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, 19.5절). 창을 더하기 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
+
+    // 머티리얼 시간의 시계다(초, 줄지 않는 값 — Docs/Design/UiToolkit 41.15절 개정 22 1항). 비우면
+    // 단조 시계다. 그리는 프레임마다 한 번 원점(이 집합을 만들거나 시계를 바꾼 때) 기준 초를
+    // 버퍼에 넣는다(UE FPlatformTime::Seconds() - GStartTime — float 정밀도). 시험이 고정 시계를
+    // 넣는다.
+    void SetMaterialClock(ClockFunction&& clock) noexcept;
 
     // 새 창의 OS 아이콘(19.6절)과 스포이드 커서 그림·hotspot(25.2절)이다. 그림은 이 객체보다 오래
     // 살아야 한다. Add가 창마다 커서 그림을 건다(걸지 못하면 원인을 Info로 남기고 Crosshair).
@@ -216,6 +223,8 @@ private:
     Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
     Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
+    // 머티리얼 시계의 지금 값(초)이다.
+    double ReadMaterialClock() const noexcept;
     // 모든 창의 다음 타이머 마감까지 기다릴 시간(ms)이다(상한 있음).
     uint32 IdleWaitMilliseconds() const noexcept;
     // Step 밖에서 그 창만 바로 그린다(크기 조절 modal 루프·OS 파일 드래그 — 지역 버퍼, present까지
@@ -282,6 +291,10 @@ private:
     Array<UiWindowSetListener*> listeners_;
     // 루프 한 번에 다시 그릴 창을 모두 담아 한 번 제출하는 버퍼와 이번 차례에 닫을 창이다.
     UiDrawBuffer frame_;
+    // 머티리얼 시간 시계·원점·앞 프레임 값이다(앞 프레임이 없으면 음수).
+    ClockFunction materialClock_;
+    double materialOrigin_ = 0;
+    double lastMaterialTime_ = -1;
     Array<SlotHandle> closed_;
     bool frameStats_ = false;
     Span<const platform::WindowIconImage> windowIcons_{};

@@ -150,17 +150,6 @@ Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture
     return texture;
 }
 
-shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
-    shader::ShaderFloat4x4 result;
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            result.m[row][column] = static_cast<float>(matrix.At(row, column));
-        }
-    }
-
-    return result;
-}
-
 // 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
 graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
     graphics::ColorTargetBlend blend;
@@ -642,6 +631,18 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestExposure.Clear();
     scene.previousExposure.Clear();
+    scene.temporalExposure.Clear();
+    for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Temporal history handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestTemporal.Clear();
+    scene.previousTemporal.Clear();
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -1522,21 +1523,65 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 직전 노출(29.3절): 이번 프레임에도 있고 이어지며 handle이 Ready인 view만. 담겨 있던 handle은
     // 모두 retired로 넘긴다(HZB와 같다).
     buffers.previousExposure.Clear();
+    buffers.temporalExposure.Clear();
+    // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
+    // 다시 retire되거나 import된다.
+    if (auto reserved = retired.TryReserve(retired.Size() + buffers.latestExposure.Size() +
+                                           buffers.latestTemporal.Size());
+        !reserved) {
+        return reserved;
+    }
+
     for (const ExposureEntry& entry : buffers.latestExposure) {
         auto state = handles.State(entry.handle);
         const bool ready = state && state.Value() == RenderResourceState::Ready;
         for (const RenderViewResult& view : frameViews) {
             if (ready && view.view.id == entry.view && !view.historyReset) {
-                (void)buffers.previousExposure.TryPushBack(entry);
+                if (auto pushed = buffers.previousExposure.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Exposure history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+
+            // TAA 노출 lookup은 cut에도 직전 노출이다(29.9절 — UE 노출 버퍼는 cut에 남는다).
+            if (ready && view.view.id == entry.view && view.view.temporalAA) {
+                if (auto pushed = buffers.temporalExposure.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Temporal exposure lookup of view {Index} dropped (the list could "
+                               "not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
             }
         }
 
-        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
-            return pushed;
-        }
+        (void)retired.TryPushBack(entry.handle);
     }
 
     buffers.latestExposure.Clear();
+    // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
+    // Ready인 view만. 크기가 바뀌어도 이어 쓴다.
+    buffers.previousTemporal.Clear();
+    for (const TemporalHistoryEntry& entry : buffers.latestTemporal) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset && view.view.temporalAA) {
+                if (auto pushed = buffers.previousTemporal.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Temporal history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestTemporal.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -3219,6 +3264,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // TAA 입력(29.9절 RS6d1)이다.
+            if (view.view.temporalAA) {
+                post.temporal.depth = output.depth;
+                post.temporal.velocity = output.velocity;
+                post.temporal.clipToPrevClip = view.clipToPrevClip;
+                post.temporal.jitter = view.view.temporalJitter;
+                post.temporal.reset = view.historyReset;
+                // 노출 이력과 같은 항목이면(이어지는 프레임) 이미 import한 텍스처를 쓴다.
+                post.temporal.exposure = post.previousExposure;
+                for (const ExposureEntry& entry : buffers.temporalExposure) {
+                    if (entry.view == view.view.id && post.temporal.exposure.IsNull()) {
+                        auto exposure = graph.ImportTexture(entry.handle, "PostTemporalExposure");
+                        if (!exposure) {
+                            return Result<void>::Failure(exposure.Error());
+                        }
+
+                        post.temporal.exposure = exposure.Value();
+                    }
+                }
+
+                for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                    if (entry.view == view.view.id) {
+                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        post.temporal.history = history.Value();
+                        post.temporal.historySize = entry.size;
+                        post.temporal.historyPreExposure = entry.preExposure;
+                    }
+                }
+            }
+
             if (display != nullptr && !display->swapChain.IsNull()) {
                 if (display->format != RendererDisplayFormat) {
                     Log::Error(LogRenderer,
@@ -3270,6 +3349,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return pushed;
             }
 
+            if (!chain.Value().temporalHistory.IsNull()) {
+                auto historyHandle = graph.ExportTexture(chain.Value().temporalHistory);
+                if (!historyHandle) {
+                    return Result<void>::Failure(historyHandle.Error());
+                }
+
+                if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
+                        view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
+                        view.view.preExposure});
+                    !pushed) {
+                    (void)retired.TryPushBack(historyHandle.Value());
+                    return pushed;
+                }
+            }
+
+            output.postTemporalHistory = chain.Value().temporalHistory;
             output.postHistogram = chain.Value().histogram;
             output.postHistogramRows = chain.Value().histogramRows;
             output.postExposure = chain.Value().exposure;

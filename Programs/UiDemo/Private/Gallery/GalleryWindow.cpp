@@ -5,6 +5,7 @@
 #include "ColorsPage.h"
 #include "ContentBrowser/BrowserPage.h"
 #include "ContentBrowser/BrowserDetails.h"
+#include "GalleryMaterials.h"
 #include "IconsPage.h"
 #include "Outliner/OutlinerPage.h"
 #include "OutputLog/OutputLogView.h"
@@ -48,9 +49,10 @@ void WarnWebImage(const Result<void>& result, StringView action) noexcept {
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                              const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
                              SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
-                             RemoteImagePresenter* remoteImages) noexcept
+                             RemoteImagePresenter* remoteImages,
+                             GalleryMaterials* materials) noexcept
     : allocator_(allocator), strings_(allocator),
-      context_{allocator, text, strings_, textures, icons, colorThemes, remoteImages},
+      context_{allocator, text, strings_, textures, icons, colorThemes, remoteImages, materials},
       definitions_(allocator), bindings_(allocator), logSink_(Move(logSink)), config_(config) {
 }
 
@@ -234,6 +236,10 @@ const GameUiPage& GalleryWindow::GameUi() const noexcept {
     return gameUi_;
 }
 
+const EffectsPage& GalleryWindow::Effects() const noexcept {
+    return effects_;
+}
+
 EditorPartsPage& GalleryWindow::EditorParts() noexcept {
     return editorParts_;
 }
@@ -340,7 +346,21 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         return Fail("behavior page", behavior);
     }
 
-    auto effects = BuildEffectsPage(context_);
+    // Widget 층 호스트는 Effects 탭(UI Material 트랙 견본)과 Game UI 탭이 함께 쓴다. 머티리얼이
+    // 있으면 그 이름 pool로 만든다(트랙 이름 — 41.15절 b7b1 2항).
+    auto host = UniquePtr<GalleryWidgetHost>::TryMake(allocator_, allocator_);
+    if (!host) {
+        return Fail("game UI widget host", host);
+    }
+
+    widgetHost_ = Move(host.Value());
+    if (auto initialized = widgetHost_->Initialize(
+            context_.text, context_.materials ? context_.materials->Names() : nullptr);
+        !initialized) {
+        return Fail("game UI widget host", initialized);
+    }
+
+    auto effects = BuildEffectsPage(context_, *widgetHost_);
     if (!effects) {
         return Fail("effects page", effects);
     }
@@ -521,22 +541,13 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
     }
 
     if (result) {
-        auto host = UniquePtr<GalleryWidgetHost>::TryMake(allocator_, allocator_);
-        if (!host) {
-            return Fail("game UI widget host", host);
+        auto page = BuildGameUiPage(context_, *widgetHost_);
+        if (!page) {
+            return Fail("game UI page", page);
         }
 
-        widgetHost_ = Move(host.Value());
-        result = widgetHost_->Initialize(context_.text);
-        if (result) {
-            auto page = BuildGameUiPage(context_, *widgetHost_);
-            if (!page) {
-                return Fail("game UI page", page);
-            }
-
-            gameUi_ = Move(page.Value());
-            result = AddTab(dock, GameUiTab, gameUi_.root);
-        }
+        gameUi_ = Move(page.Value());
+        result = AddTab(dock, GameUiTab, gameUi_.root);
     }
 
     // UE SetForegroundTab("Starship Widgets")다.
