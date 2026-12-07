@@ -91,10 +91,22 @@ struct ScriptStructRecord {
     Array<FieldSchema> fields;
 };
 
+// 소유 component 필드 하나다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D1·D4 — 선언 subobject의
+// 소유 필드 = Core 런타임 참조 칸).
+struct ScriptOwnedComponent {
+    Guid id{};       // FieldId = SubobjectGuid
+    TypeId type{};   // component 클래스
+    StringView name; // 필드 이름(모듈 문자열 — 원인 로그)
+    // VM instance Ref 자리(기반 사슬 위치 — hook이 subobject handle을 둔다)와 캡처 초안 번호다.
+    uint32 refLocation = 0;
+    uint32 draft = sparks::NoBytecodeIndex;
+};
+
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
         : name(allocator), toolName(allocator), fields(allocator), fieldOps(allocator),
-          scriptFields(allocator), initial(allocator) {
+          scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
+          initial(allocator) {
     }
 
     ScriptRuntime* runtime = nullptr;
@@ -114,6 +126,11 @@ struct ScriptClassRecord {
     Array<FieldSchema> fields;
     Array<RuntimeFieldOps> fieldOps;
     Array<UniquePtr<ScriptFieldRecord>> scriptFields;
+    // 이 클래스가 선언한 소유 component 필드와 펼친 subobject 표(기반 표 + 자기 항목 — 자기 항목이
+    // 있을 때만 쓴다, f9-D1)다.
+    Array<ScriptOwnedComponent> owned;
+    Array<SubobjectSchema> subobjects;
+    Array<RuntimeSubobjectOps> subobjectOps;
     sparks::VmInitialValues initial;
 };
 

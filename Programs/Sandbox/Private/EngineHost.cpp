@@ -1704,7 +1704,8 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
 // (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로 찍어 두 경로가
 // 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
-// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다.
+// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA Main(29.9절 RS6d2 —
+// render.temporal_aa.upsampling 0): 100%·50%가 기본 TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
 // 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckWorldScreen() noexcept {
     SystemAllocator allocator;
@@ -1733,65 +1734,100 @@ uint32 CheckWorldScreen() noexcept {
         const char* name;
         const char* argument;
         bool optional;
-        const char* settings[2];
+        const char* settings[3];
         usize compareTo;
         bool sameSizeAsFirst;
         bool resize;
+        // 이 항목과 적어도 WorldScreenMinScaledDifferenceRatio만큼 달라야 한다(설정이 실제로
+        // 적용됐다는 증거 — 없으면 Max).
+        usize differFrom = NumericLimits<usize>::Max();
     };
     constexpr usize NoCompare = NumericLimits<usize>::Max();
     const Backend backends[] = {
-        {"d3d12", "--graphics=d3d12", false, {nullptr, nullptr}, 0, true, false},
+        {"d3d12", "--graphics=d3d12", false, {nullptr, nullptr, nullptr}, 0, true, false},
         {"d3d12-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.path=1", nullptr},
+         {"--set=render.path=1", nullptr, nullptr},
          0,
          true,
          false},
-        {"d3d11", "--graphics=d3d11", false, {nullptr, nullptr}, 0, true, false},
-        {"vulkan", "--graphics=vulkan", true, {nullptr, nullptr}, 0, true, false},
+        {"d3d11", "--graphics=d3d11", false, {nullptr, nullptr, nullptr}, 0, true, false},
+        {"vulkan", "--graphics=vulkan", true, {nullptr, nullptr, nullptr}, 0, true, false},
         {"d3d12-sp50",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=50", nullptr},
+         {"--set=render.screen_percentage=50", nullptr, nullptr},
          NoCompare,
          true,
          false},
         {"d3d12-sp50-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=50", "--set=render.path=1"},
+         {"--set=render.screen_percentage=50", "--set=render.path=1", nullptr},
          4,
          true,
          false},
         {"d3d12-sp150",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=150", nullptr},
+         {"--set=render.screen_percentage=150", nullptr, nullptr},
          NoCompare,
          true,
          false},
         {"d3d12-sp150-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=150", "--set=render.path=1"},
+         {"--set=render.screen_percentage=150", "--set=render.path=1", nullptr},
          6,
          true,
          false},
         {"d3d12-resize-sp50",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=50", nullptr},
+         {"--set=render.screen_percentage=50", nullptr, nullptr},
          NoCompare,
          false,
          true},
         {"d3d12-resize-sp50-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.screen_percentage=50", "--set=render.path=1"},
+         {"--set=render.screen_percentage=50", "--set=render.path=1", nullptr},
          8,
          false,
-         true}};
+         true},
+        // TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): 100%는 기본 TAA(d3d12)와, 50%는
+        // 기본 TAA 50%(d3d12-sp50)와 달라야 하고(설정이 view에 닿았다는 증거) 각각 두 경로가 같다.
+        {"d3d12-taa-main",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.temporal_aa.upsampling=0", nullptr, nullptr},
+         NoCompare,
+         true,
+         false},
+        {"d3d12-taa-main-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.temporal_aa.upsampling=0", "--set=render.path=1", nullptr},
+         10,
+         true,
+         false},
+        {"d3d12-taa-main-sp50",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50", nullptr},
+         NoCompare,
+         true,
+         false,
+         4},
+        {"d3d12-taa-main-sp50-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50",
+          "--set=render.path=1"},
+         12,
+         true,
+         false}};
     constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
@@ -1871,6 +1907,24 @@ uint32 CheckWorldScreen() noexcept {
         }
 
         (void)captured[index].TryAppend(capture.View());
+        if (backend.differFrom != NumericLimits<usize>::Max()) {
+            raster::DecodeResult other(allocator);
+            if (captured[backend.differFrom].IsEmpty() ||
+                !LoadPng(allocator, captured[backend.differFrom].CStr(), other)) {
+                printf("  [NOT RUN] engine host: world screen %s difference (%s was not "
+                       "captured)\n",
+                       backend.name, backends[backend.differFrom].name);
+            } else {
+                const double ratio = MismatchRatio(decoded.image, other.image);
+                const bool differs = ratio >= WorldScreenMinScaledDifferenceRatio;
+                printf("  [%s] engine host: world screen %s differs from %s (%.4f%% differing "
+                       "pixels)\n",
+                       differs ? "PASS" : "FAIL", backend.name, backends[backend.differFrom].name,
+                       ratio * 100.0);
+                failures += differs ? 0u : 1u;
+            }
+        }
+
         if (index == 0) {
             first.image.width = decoded.image.width;
             first.image.height = decoded.image.height;

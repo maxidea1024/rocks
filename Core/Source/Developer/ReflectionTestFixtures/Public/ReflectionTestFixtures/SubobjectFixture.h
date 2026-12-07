@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/RuntimeTypeOps.h>
+#include <ReflectionTestFixtures/ValidateFixture.h>
 
 // 선언 subobject 시험 대상이다(Docs/Design/Prefab 10.2절 — UE CreateDefaultSubobject 대응). 소유
 // 클래스 SubobjectOwner(소유 목록 parts·root 필드)와 부착 부모 필드를 가진 부품 SubobjectScenePart,
@@ -29,6 +31,22 @@ class SubobjectScenePart : public SubobjectPart {
 
 public:
     ROCKS_PROPERTY() WeakObjectRef<SubobjectScenePart> parent;
+};
+
+// 문자열·실수·참조·검증 hook struct 필드를 가진 부품이다(부착 지정자 없음 — Sparks 소유 component의
+// 생성 인자 재생 시험, Docs/Design/ScriptRuntime/08-EI2f9.ko.md).
+ROCKS_CLASS()
+class SubobjectLabeledPart : public SubobjectPart {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit SubobjectLabeledPart(Allocator& allocator) noexcept : label(allocator) {
+    }
+
+    ROCKS_PROPERTY() String label;
+    ROCKS_PROPERTY() float weight = 0;
+    ROCKS_PROPERTY() ObjectRef<SubobjectPart> next;
+    ROCKS_PROPERTY() ValidRange range;
 };
 
 ROCKS_CLASS(SubobjectList = "parts", SubobjectRoot = "root")
