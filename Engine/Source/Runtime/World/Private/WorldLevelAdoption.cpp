@@ -487,9 +487,9 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         }
     }
 
-    // 타입 규칙·EditorOnly(23.2절)는 Actor의 Component가 다 들어간 뒤에 본다.
-    for (const BatchComponent& component : batch.components) {
-        if (auto allowed = CheckComponentRules(component.actor, component.handle); !allowed) {
+    // 타입 규칙·EditorOnly(23.2절)는 Actor의 Component가 다 들어간 뒤에 Actor마다 한 번 본다.
+    for (const BatchActor& actor : batch.actors) {
+        if (auto allowed = CheckActorComponentRules(actor.handle); !allowed) {
             return rollback(allowed.Error());
         }
     }

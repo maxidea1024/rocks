@@ -98,6 +98,90 @@ bool VmSession::DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall
     return true;
 }
 
+bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
+                                     uint32& classIndex) const noexcept {
+    if (write >= values.componentWrites.Size()) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    if (!entry.local || entry.draft >= values.components.Size()) {
+        return false;
+    }
+
+    const VmLinkedModule* module = values.components[entry.draft].module;
+    if (module == nullptr || entry.ref >= module->localFields_.Size()) {
+        return false;
+    }
+
+    classIndex = module->localFields_[entry.ref].classIndex;
+    return classIndex != NoBytecodeIndex;
+}
+
+bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept {
+    uint32 classIndex = NoBytecodeIndex;
+    if (!LocalDraftWriteClass(values, write, classIndex)) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    const VmLinkedModule::LocalField& local =
+        values.components[entry.draft].module->localFields_[entry.ref];
+    return !local.held && local.bank == entry.bank && local.slots == entry.slots;
+}
+
+Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
+                                             uint64 handle) noexcept {
+    uint32 classIndex = NoBytecodeIndex;
+    // 유지 자원 필드는 획득·해제 짝이 있어 기본값으로 두지 않는다(SL 필드 초기값이 낼 수 없다).
+    if (!LocalDraftWriteClass(values, write, classIndex) || !LocalDraftWriteFits(values, write)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    const VmLinkedModule& module = *values.components[entry.draft].module;
+    const VmLinkedModule::LocalField& local = module.localFields_[entry.ref];
+    if (Find(handle) == NoBytecodeIndex) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    uint64* slots = nullptr;
+    VmBuffer** buffers = nullptr;
+    uint32 instance = NoBytecodeIndex;
+    uint32 where = 0;
+    if (!FieldSlots(handle, module, classIndex, entry.bank, local.offset, entry.slots, slots,
+                    buffers, instance, where) ||
+        instance == NoBytecodeIndex) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entry.bank == static_cast<uint8>(BytecodeBank::Buf)) {
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            if (!FitsInstanceMemory(instance, where + slot,
+                                    values.componentBuffers[entry.at + slot])) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+        }
+
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            VmBuffer* incoming = values.componentBuffers[entry.at + slot];
+            execution_.Retain(incoming);
+            VmBuffer* previous = buffers[slot];
+            buffers[slot] = incoming;
+            execution_.Release(previous);
+        }
+    } else {
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            slots[slot] = values.componentValues[entry.at + slot];
+        }
+    }
+
+    // 생성 인자는 소유자의 override다 — component 클래스 reload의 새 기본값이 덮지 않게 쓰기 bit를
+    // 세운다(SparksReload K5).
+    SetWrittenBits(instance, entry.bank, where, entry.slots);
+    return Result<void>::Success();
+}
+
 uint32 VmSession::DraftIndex(uint64 handle) const noexcept {
     if (capture_ == nullptr || handle == 0) {
         return NoBytecodeIndex;

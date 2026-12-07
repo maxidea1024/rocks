@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
+#include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
 
 // 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d).
@@ -182,6 +183,8 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
         }
 
+        archetype.holdsSoftEntityIds_ =
+            archetype.holdsSoftEntityIds_ || MayHoldSoftEntityIds(lease.Value());
         (void)archetype.types_.TryPushBack(Move(lease.Value()));
     }
 

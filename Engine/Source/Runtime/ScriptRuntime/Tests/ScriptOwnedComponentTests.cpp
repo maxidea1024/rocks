@@ -38,11 +38,11 @@ constexpr usize SchemaBytes = 4096;
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
-{ "name": "SubobjectOwner", "id": @{SubobjectOwner}, "kind": "object", "scriptExtensible": true },
+{ "name": "SubobjectOwner", "id": @{SubobjectOwner}, "kind": "object", "base": "Component", "scriptExtensible": true },
 { "name": "Component", "id": @{Base}, "kind": "object" },
 { "name": "SubobjectPart", "id": @{SubobjectPart}, "kind": "object", "base": "Component", "fields": [
   { "name": "Count", "id": @{SubobjectPart.count}, "type": "int32", "access": "readWrite" } ] },
-{ "name": "SubobjectScenePart", "id": @{SubobjectScenePart}, "kind": "object", "base": "SubobjectPart" },
+{ "name": "SubobjectScenePart", "id": @{SubobjectScenePart}, "kind": "object", "base": "SubobjectPart", "scriptExtensible": true },
 { "name": "SubobjectLabeledPart", "id": @{SubobjectLabeledPart}, "kind": "object", "base": "SubobjectPart", "fields": [
   { "name": "Label", "id": @{SubobjectLabeledPart.label}, "type": "string", "access": "readWrite" },
   { "name": "Weight", "id": @{SubobjectLabeledPart.weight}, "type": "float32", "access": "readWrite" },
@@ -397,7 +397,157 @@ TEST(ScriptOwnedComponent_RejectedArgumentFailsCreation) {
     REQUIRE(scene.types.Shutdown());
 }
 
-// 소유 component 필드 거부: 목록 없는 기반, 목록 원소 타입 밖, 필드 타입과 다른 생성, `var` 자리의
+// Sparks component 클래스(f9-D8·D9): 뒤에 선언한 component 클래스가 먼저 등록되고, 생성 인자 중
+// Sparks 필드(Scalar·Buf)는 subobject의 VM instance에, 엔진 필드는 엔진 경로로 재생된다.
+// 인스턴스마다 따로다.
+TEST(ScriptOwnedComponent_SparksComponentClass) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Compiled bench(allocator);
+    const sparks::BytecodeModule* module = bench.Build(
+        scene.schema.View(),
+        "open class Bench : SubobjectOwner {\n    let Tool = Gizmo(Power: 9, Title: \"drill\", "
+        "Count: "
+        "4, Grade: 3);\n}\n\nclass Gizmo : GizmoBase {\n    @save var Power: int32 = 1;\n    @save "
+        "var Title = \"gizmo\";\n    @save var Spare: int32 = 7;\n}\n\nopen class GizmoBase : "
+        "SubobjectScenePart {\n    @save var Grade: int32 = 0;\n}\n",
+        "Bench.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Bench.Bench", "id": "00000000000000000000000000000601", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bench.Gizmo", "id": "00000000000000000000000000000602", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Bench.Bench.Tool", "id": "00000000000000000000000000000603", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bench.Gizmo.Power", "id": "00000000000000000000000000000604", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bench.Gizmo.Title", "id": "00000000000000000000000000000605", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bench.GizmoBase", "id": "00000000000000000000000000000606", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bench.GizmoBase.Grade", "id": "00000000000000000000000000000607", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bench.Gizmo.Spare", "id": "00000000000000000000000000000608", "aliases": [], "retired": false }
+] })json");
+    if (module == nullptr) {
+        FailWith("compile", bench.FirstDiagnostic());
+    }
+
+    REQUIRE(module);
+    constexpr TypeId BenchType{0, 0x601};
+    constexpr Guid ToolId{0, 0x603};
+    constexpr Guid PowerId{0, 0x604};
+    constexpr Guid TitleId{0, 0x605};
+    constexpr Guid GradeId{0, 0x607};
+    constexpr Guid SpareId{0, 0x608};
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534f, 4});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+        if (!registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(registered);
+        usize made = 0;
+        RootRef<Object> first = Spawn(registry, BenchType, made);
+        RootRef<Object> second = Spawn(registry, BenchType, made);
+        REQUIRE(!first.Handle().IsNull());
+        REQUIRE(!second.Handle().IsNull());
+        const ObjectHandle tool = Owned(allocator, registry, first.Handle(), ToolId);
+        const ObjectHandle other = Owned(allocator, registry, second.Handle(), ToolId);
+        REQUIRE(!tool.IsNull());
+        REQUIRE(!other.IsNull());
+        CHECK(tool != other);
+        FieldValue value(allocator);
+        REQUIRE(Read(registry, tool, PowerId, value));
+        CHECK(value.signedInteger == 9);
+        REQUIRE(Read(registry, tool, TitleId, value));
+        CHECK(value.string.View() == StringView("drill"));
+        // Sparks 기반(같은 모듈)의 필드 인자 — 사슬 구역 위치.
+        REQUIRE(Read(registry, tool, GradeId, value));
+        CHECK(value.signedInteger == 3);
+        REQUIRE(Read(registry, tool, SpareId, value));
+        CHECK(value.signedInteger == 7);
+
+        // 생성 인자는 쓰기 bit를 세운다(reload의 새 기본값이 덮지 않는다 — SparksReload K5), 인자
+        // 없는 필드는 세우지 않는다.
+        {
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(tool).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const uint32 gizmo = ClassNamed(*module, "Gizmo");
+            REQUIRE(gizmo != sparks::NoBytecodeIndex);
+            const uint32 firstField = module->classes[gizmo].firstField;
+            sparks::VmFieldLocation power;
+            sparks::VmFieldLocation spare;
+            REQUIRE(runtime.Session().FieldLocation(*linked.Value(), gizmo, firstField, power));
+            REQUIRE(runtime.Session().FieldLocation(*linked.Value(), gizmo, firstField + 2, spare));
+            CHECK(runtime.Session().FieldWritten(instance, power.bank, power.at));
+            CHECK(!runtime.Session().FieldWritten(instance, spare.bank, spare.at));
+        }
+        {
+            auto part = registry.Resolve<SubobjectScenePart>(access, tool);
+            auto owner = registry.Resolve<SubobjectOwner>(access, first.Handle());
+            REQUIRE(part);
+            REQUIRE(owner);
+            CHECK(part.Value().Get().Value()->count == 4);
+            CHECK(part.Value().Get().Value()->parent.Handle() ==
+                  owner.Value().Get().Value()->Body());
+        }
+
+        // 인스턴스마다 따로다(한쪽 Sparks 필드 쓰기가 다른 쪽에 보이지 않는다).
+        FieldValue five(allocator);
+        five.kind = ValueKind::Int32;
+        five.signedInteger = 5;
+        REQUIRE(Write(registry, other, PowerId, five));
+        REQUIRE(Read(registry, tool, PowerId, value));
+        CHECK(value.signedInteger == 9);
+        FieldValue renamed(allocator);
+        renamed.kind = ValueKind::Utf8String;
+        REQUIRE(renamed.string.TryAssign("other"));
+        REQUIRE(Write(registry, other, TitleId, renamed));
+        REQUIRE(Read(registry, tool, TitleId, value));
+        CHECK(value.string.View() == StringView("drill"));
+
+        // 저장·로드: hook이 인자(9·drill)를 재생한 뒤 저장한 subobject 필드 decode가 이긴다.
+        {
+            auto bytes = SaveObjectGraph(allocator, registry, access, second.Handle());
+            if (!bytes) {
+                FailWith("save", ErrorCodeName(bytes.Error()));
+            }
+
+            REQUIRE(bytes);
+            auto loaded =
+                LoadObjectGraph(allocator, registry, scene.types, access, bytes.Value().View());
+            if (!loaded) {
+                FailWith("load", ErrorCodeName(loaded.Error()));
+            }
+
+            REQUIRE(loaded);
+            const ObjectHandle copied = Owned(allocator, registry, loaded.Value().Handle(), ToolId);
+            REQUIRE(!copied.IsNull());
+            CHECK(copied != other);
+            REQUIRE(Read(registry, copied, PowerId, value));
+            CHECK(value.signedInteger == 5);
+            REQUIRE(Read(registry, copied, TitleId, value));
+            CHECK(value.string.View() == StringView("other"));
+            REQUIRE(Read(registry, copied, GradeId, value));
+            CHECK(value.signedInteger == 3);
+        }
+
+        first = {};
+        second = {};
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 소유 component 필드 거부: 목록 없는 기반, 목록 원소 타입 밖, NeedsInit Sparks component, 자기
+// subobject가 있는 component, 소유 순환, 필드 타입과 다른 생성, `var` 자리의
 // 생성, 캡처할 수 없는 초기값 — 원인과 함께 등록을 되돌린다.
 TEST(ScriptOwnedComponent_RejectsWithCause) {
     SystemAllocator allocator;
@@ -412,6 +562,7 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
         // 있으면 클래스 `$init`을 이 함수로 바꾼다(캡처할 수 없는 초기값 — 손 bytecode 모사, SL
         // 필드 초기값은 상수식만 허용한다).
         StringView initializer = StringView();
+        StringView initClass = "Noisy";
     };
     const Case cases[] = {
         {"NoList.spark", "class NoList : CallTarget {\n    let Gear = SubobjectScenePart();\n}\n",
@@ -451,6 +602,49 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
 { "kind": "subobject", "name": "Game/Noisy.Noisy.Gear", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
 ] })json",
          ErrorCode::Unsupported, "need captured initial values", "LogInit"},
+        {"Lazy.spark",
+         "class UsesLazy : SubobjectOwner {\n    let Part = Lazy();\n}\n\nclass Lazy : "
+         "SubobjectScenePart {\n    var Level = 1;\n}\n\nfn LogInit(owner: SubobjectScenePart?) "
+         "{\n    if (owner == null || owner != null) {\n        Log.Info(\"init\");\n    }\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lazy.UsesLazy", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Lazy.UsesLazy.Part", "id": "00000000000000000000000000000302", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Lazy.Lazy", "id": "00000000000000000000000000000303", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lazy.Lazy.Level", "id": "00000000000000000000000000000304", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "component class needs captured initial values", "LogInit",
+         "Lazy"},
+        {"Nested.spark", "class Nested : SubobjectOwner {\n    let Inner = SubobjectOwner();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Nested.Nested", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Nested.Nested.Inner", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "must not declare owned components of its own"},
+        {"Cycle.spark",
+         "class CycA : SubobjectOwner {\n    let B = CycB();\n}\n\nclass CycB : SubobjectOwner {\n "
+         "   let A = CycA();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Cycle.CycA", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Cycle.CycA.B", "id": "00000000000000000000000000000302", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Cycle.CycB", "id": "00000000000000000000000000000303", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Cycle.CycB.A", "id": "00000000000000000000000000000304", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::InvalidArgument, "owned components and bases form a cycle"},
+        {"Selfish.spark", "class Selfish : SubobjectOwner {\n    let Me = Selfish();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Selfish.Selfish", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Selfish.Selfish.Me", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::InvalidArgument, "owned components and bases form a cycle"},
+        {"BaseCycle.spark",
+         "open class CycBase : SubobjectOwner {\n    let C = CycDerived();\n}\n\nclass CycDerived "
+         ": CycBase {\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/BaseCycle.CycBase", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/BaseCycle.CycBase.C", "id": "00000000000000000000000000000302", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/BaseCycle.CycDerived", "id": "00000000000000000000000000000303", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::InvalidArgument, "owned components and bases form a cycle"},
     };
     constexpr usize CaseCount = sizeof(cases) / sizeof(cases[0]);
     // 모듈은 runtime보다 오래 산다(AddModule 계약) — 컴파일 결과를 반복 밖에서 쥔다.
@@ -459,7 +653,13 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
     Compiled mismatch(allocator);
     Compiled loose(allocator);
     Compiled noisy(allocator);
-    Compiled* compilers[CaseCount] = {&noList, &unlisted, &mismatch, &loose, &noisy};
+    Compiled lazy(allocator);
+    Compiled nested(allocator);
+    Compiled cycle(allocator);
+    Compiled selfish(allocator);
+    Compiled baseCycle(allocator);
+    Compiled* compilers[CaseCount] = {&noList, &unlisted, &mismatch, &loose,   &noisy,
+                                      &lazy,   &nested,   &cycle,    &selfish, &baseCycle};
     {
         ObjectRegistry registry(allocator, scene.types, {0x534f, 2});
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -476,7 +676,7 @@ TEST(ScriptOwnedComponent_RejectsWithCause) {
             REQUIRE(module);
             if (!entry.initializer.IsEmpty()) {
                 auto& classes = const_cast<sparks::BytecodeModule*>(module)->classes;
-                classes[ClassNamed(*module, "Noisy")].initializer =
+                classes[ClassNamed(*module, entry.initClass)].initializer =
                     FunctionNamed(*module, entry.initializer);
             }
 
