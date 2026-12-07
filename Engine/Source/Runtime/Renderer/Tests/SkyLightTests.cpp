@@ -1,9 +1,8 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/SkyLight.h>
 #include <TestSupport/Test.h>
-
-#include <initializer_list>
 
 // RS7a sky light CPU 몫 시험이다(Docs/Design/Renderer 30.2절 — UE SystemTextures.cpp
 // PreintegratedGF, ReflectionEnvironmentShared.ush mip ↔ roughness·GetSkySHDiffuse,
