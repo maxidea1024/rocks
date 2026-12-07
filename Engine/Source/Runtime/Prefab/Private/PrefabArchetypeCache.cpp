@@ -127,7 +127,7 @@ void PrefabArchetypeCache::DetachDiscardObserver() noexcept {
         Log::Error(LogPrefabArchetypeCache,
                    "Prefab archetype cache could not detach its discard observer: {Error}",
                    ErrorCodeName(removed.Error()));
-        platform::Fatal("PrefabArchetypeCache detached inside an AssetManager callback");
+        platform::Fatal("PrefabArchetypeCache could not detach its discard observer");
     }
 
     manager_ = nullptr;

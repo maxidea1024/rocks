@@ -1018,6 +1018,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::OffscreenLayerWidget::effectTextureParameter_",
+      "id": "9104b2527f6d412f876fc35c57139a81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::OffscreenLayerWidget::effectTint_",
       "id": "984858b5f9c44330b381ea5a8bfdde3f",
       "aliases": [

@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <MaterialRuntime/DynamicMaterialInstance.h>
+#include <RenderData/MaterialEnums.h>
 #include <UiCore/Brush.h>
 #include <UiCore/Rendering/UiRenderer.h>
 
@@ -77,6 +78,13 @@ public:
     // Texture 파라미터에 텍스처를 넣는다(그 파라미터의 런타임 칸). NoUiTexture는 부모 값으로
     // 되돌린다. 오류는 위와 같고, 칸을 붙일 할당 실패가 더해진다.
     Result<void> SetTexture(uint32 slot, UiTextureId texture) noexcept;
+    // Texture 파라미터 런타임 칸의 지금 값이다(런타임 칸이 없으면 NoUiTexture). 오류: 범위
+    // InvalidArgument, Texture가 아니면 TypeMismatch.
+    Result<UiTextureId> GetTexture(uint32 slot) const noexcept;
+    // 머티리얼 블렌드다(만들 때 artifact traits에서 읽었다 — Docs/Design/UiToolkit 41.14절 1항).
+    // 오류: artifact가 없으면 NotFound, traits 손상이거나 artifact끼리 블렌드가 다르면 CorruptData
+    // (렌더 표가 그 머티리얼을 기본 머티리얼로 바꾼다).
+    Result<BlendMode> GetBlendMode() const noexcept;
     // 보내지 못한 값을 다시 보낸다(보낼 것이 없으면 성공).
     Result<void> Resend() noexcept;
 
@@ -115,6 +123,8 @@ private:
     uint64 sentVersion_ = 0;
     // 보낸 뒤 텍스처 칸 id가 바뀌었는지다.
     bool texturesChanged_ = false;
+    BlendMode blendMode_ = BlendMode::Opaque;
+    ErrorCode blendError_ = ErrorCode::NotFound;
 };
 
 } // namespace rocks::ui

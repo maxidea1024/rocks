@@ -54,8 +54,9 @@ public:
     Result<void> AttachDiscardObserver(AssetManager& manager) noexcept;
 
     // 걸린 관찰자를 해제한다(없으면 아무것도 하지 않는다 — AssetManager Shutdown 뒤에도 된다).
-    // AssetManager callback·관찰자 안에서 부르면 해제가 WrongContext라 관찰자가 남으므로 계약
-    // 위반이다(platform::Fatal).
+    // 해제가 실패하면(AssetManager callback·관찰자 안 WrongContext, 다른 스레드 WrongThread 등)
+    // 관찰자가 사라진 캐시를 가리키게 되므로 계약 위반이다(오류 이름을 Error 로그로 남기고
+    // platform::Fatal). 소멸도 같다.
     void DetachDiscardObserver() noexcept;
 
     // (asset, revision)의 원형이다(없거나 실패 항목이면 null).
