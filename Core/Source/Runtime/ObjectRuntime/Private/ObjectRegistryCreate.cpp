@@ -274,7 +274,9 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         return fail(gcType.Error());
     }
 
-    auto memory = allocator_.Allocate(ops.size, ops.alignment, 0x4f424a45u);
+    // 런타임 참조 칸을 포함한 저장소다(XF-D33).
+    auto memory = allocator_.Allocate(detail::ObjectStorageSize(ops),
+                                      detail::ObjectStorageAlignment(ops), 0x4f424a45u);
     if (!memory) {
         return fail(memory.Error());
     }
@@ -463,10 +465,15 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         platform::Fatal("Object base offset differs between objects of one type");
     }
 
+    // 런타임 참조 칸을 null로 채운다(XF-D33 — attach·trace·배선보다 먼저).
+    for (uint32 slot = 0; slot < freeSlot->type.Ops().referenceSlotCount; ++slot) {
+        ::new (freeSlot->type.ReferenceSlot(*object, slot)) ObjectRef<Object>();
+    }
+
     object->registry_ = this;
     object->handle_ = handle;
     // 그 타입의 첫 객체면 참조 위치 표를 정한다(M3 — 처리 표시 아래라 marker와 겹치지 않는다).
-    PrepareReferenceLayout(gcType.Value(), *object, firstForRecord);
+    PrepareReferenceLayout(gcType.Value(), *object, firstForRecord, base - start);
     // 객체 밖 필드의 host 저장소를 붙인다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 — native
     // 생성자 직후, 선언 subobject·기본값·decode보다 먼저, 처리 표시 아래라 콜백은 Registry를 바꾸지
     // 못한다). 실패하면 이 생성을 되돌린다 — 표지가 꺼져 있어 release는 불리지 않는다.
@@ -735,7 +742,7 @@ Result<void> ObjectRegistry::Commit(const ObjectAccessContext& access, uint64 tr
             state.ledgerOwner = slot->index;
         }
 
-        slot->type.Ops().trace(*slot->object, visitor);
+        detail::TraceObject(slot->type, *slot->object, visitor);
         state.observe = false;
         state.leafOwner = false;
         state.ledger = nullptr;

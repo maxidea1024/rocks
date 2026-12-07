@@ -18,6 +18,9 @@
 //   1. BeginWorldBody(소유 스레드): 표 판정(CheckWorldBodyTables), Stage 생성.
 //   2. ValidateWorldBody(어느 스레드): graph Validate와 노드·표 대조.
 //   3. CommitWorldBody(소유 스레드): 생성·적용·Required·prepare·Commit(root 목록)·이벤트 바인딩.
+//      여러 본문을 한 transaction에 올리려면 3을 StageWorldBodyObjects(본문마다)·호출자의
+//      prepare·transaction.Commit·FinishWorldBodyCommit(본문마다)으로 나눠 부른다(프리팹 일괄
+//      spawn — Docs/Design/Prefab 12.3절).
 //
 // 사용 예(레벨 로더는 LevelAssets의 BeginLevelBody·CommitLevelBody가 한도와 root를 채운다):
 //   WorldBodyTables tables{asset.bodyTypes.View(), asset.bodySubobjects.View()};
@@ -203,6 +206,8 @@ struct WorldBodyTableCheck {
     explicit WorldBodyTableCheck(Allocator& allocator) noexcept : changedDefaults(allocator) {
     }
 
+    // 판정한 구성이다(WorldBodyLoadOptions::judged가 해석 구성과 대조한다).
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
     // Editor에서 스키마가 지금보다 새다(allowNewerReadOnly일 때만 참).
     bool readOnly = false;
     // Editor에서 기본값 지문이 저장 때와 다른 타입이다(클래스 기본값은 그 타입, subobject 기본값은
@@ -255,6 +260,16 @@ struct WorldBodyLoadOptions {
     // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
     // NewerVersion — 그 밖의 실패는 None).
     AssetDiagnosticCode* diagnostic = nullptr;
+    // 검증만 하고 적용하지 않는 필드 플래그다(graph decode 정책 skippedFlags — 프리팹 spawn은
+    // DuplicateTransient | NonTryoutDuplicateTransient, Docs/Design/Prefab 11.3절). 그 필드는
+    // 생성자 값을 지킨다. EditorOnly 제외(Cooked)와 겹치면 Begin이 진단 없이 InvalidArgument다.
+    uint32 skippedFlags = 0;
+    // null이 아니면 Begin이 CheckWorldBodyTables를 부르지 않고 이 판정(같은 tables·configuration의
+    // 앞선 결과 — 프리팹 원형의 해석 때 판정)을 쓴다(Docs/Design/Prefab 12.3절). 판정이 tables와
+    // 같은 표의 것인지는 호출자 계약이다(타입 등록이 그 사이 바뀌지 않게 TypeLease를 쥔다).
+    // readOnly인 판정, configuration이 다른 판정, skipUnknownTypes와 함께 주면 InvalidArgument다.
+    // Begin이 끝나면 더 쓰지 않는다.
+    const WorldBodyTableCheck* judged = nullptr;
 };
 
 // CommitWorldBody가 Commit 전에 부르는 콜백이다(LP 6.9절 — 클러스터 가입). null이면 부르지 않는다.
@@ -375,10 +390,14 @@ private:
     AssetDiagnosticCode* diagnostic_ = nullptr;
     bool readOnly_ = false;
     bool validated_ = false;
+    // StageWorldBodyObjects·FinishWorldBodyCommit을 지났는지다(두 번 부르기 거부).
+    bool staged_ = false;
+    bool finished_ = false;
 };
 
-// 1단계(소유 스레드): CheckWorldBodyTables로 표를 판정하고(allowNewerReadOnly = hooks 있음) Stage를
-// 만든다. 오류는 CheckWorldBodyTables와 같다.
+// 1단계(소유 스레드): CheckWorldBodyTables로 표를 판정하고(allowNewerReadOnly = hooks 있음 —
+// options.judged가 있으면 그 판정을 쓴다) Stage를 만든다. 오류는 CheckWorldBodyTables와 같다.
+// readOnly인 judged는 InvalidArgument다.
 ROCKS_WORLDBODY_API Result<UniquePtr<WorldBodyStage>>
 BeginWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                const ObjectAccessContext& access, Span<const uint8> bytes,
@@ -399,5 +418,30 @@ ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
                                                  Span<const uint32> rootNodes,
                                                  Span<RootRef<Object>> out,
                                                  const WorldBodyPrepare& prepare) noexcept;
+
+// 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고 Required를 본다
+// (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의 Nodes()와 같다 — 건너뛴 노드 자리는
+// null)이며 호출자가 prepare와 root 고르기에 쓴다. 한 transaction에 Stage 여럿을 올릴 수 있다.
+// 실패하면 transaction은 그 오류로 고정되고(다른 본문도 공개되지 않는다) 호출자가 Rollback한다.
+// 실패한 Stage는 다시 쓰지 않는다(새 Stage를 만든다).
+//
+// 사용 예(인스턴스 둘을 한 번에 공개):
+//   auto first = StageWorldBodyObjects(*a, transaction);    // a·b는 Validate한 Stage
+//   auto second = StageWorldBodyObjects(*b, transaction);
+//   const ObjectHandle roots[] = {first.Value()[0], second.Value()[0]};
+//   RootRef<Object> held[2];
+//   if (auto committed = transaction.Commit(roots, held); !committed) { ... }
+//   (void)FinishWorldBodyCommit(*a);
+//   (void)FinishWorldBodyCommit(*b);
+//
+// 오류: Validate 전·두 번째 호출 InvalidArgument(transaction 고정), graph 생성·적용·Required의
+// 오류.
+ROCKS_WORLDBODY_API Result<Span<const ObjectHandle>>
+StageWorldBodyObjects(WorldBodyStage& stage, ConstructionContext& transaction) noexcept;
+
+// 3단계 나누기 2(소유 스레드, transaction.Commit 성공 뒤): 이벤트 바인딩을 연결하고 건너뛴 노드
+// Warning을 남긴다. 오류: Stage 전·성공한 뒤 다시 부름 InvalidArgument, 이벤트 바인딩의 오류(Commit
+// 전이면 InvalidArgument — 객체가 공개됐으면 정리는 호출자 몫, World::DiscardUnadopted).
+ROCKS_WORLDBODY_API Result<void> FinishWorldBodyCommit(WorldBodyStage& stage) noexcept;
 
 } // namespace rocks

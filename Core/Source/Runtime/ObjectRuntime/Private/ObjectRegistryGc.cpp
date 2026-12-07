@@ -351,13 +351,14 @@ Result<GcProgress> ObjectRegistry::StepCollection(const ObjectAccessContext& acc
     return Result<GcProgress>::Success(progress);
 }
 
-Result<void> ObjectRegistry::CheckCollect(const ObjectAccessContext& access) const noexcept {
+Result<void>
+ObjectRegistry::CheckCollectSafepoint(const ObjectAccessContext& access) const noexcept {
     if (auto valid = CheckAccess(access); !valid) {
         return valid;
     }
 
     platform::LockGuard lock(gate_);
-    if (processing_ || constructions_ || totalBorrows_ || gcPhase_ != GcPhase::Idle) {
+    if (processing_ || constructions_ || totalBorrows_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

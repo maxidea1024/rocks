@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -9,6 +10,9 @@
 
 namespace rocks {
 
+class ConstructionContext;
+class TypeRegistry;
+
 // 소유 클래스가 선언 subobject에 기본값을 주는 문맥이다(UE 생성자의 CreateDefaultSubobject 뒤
 // 설정에 대응 — Docs/Design/Prefab 10.2절). 소유 클래스의 static InitSubobjectDefaults가 받는다.
 // 두 모드가 같은 함수를 쓴다: instancing(ConstructionContext::CreateDeclaredSubobjects — staged
@@ -17,6 +21,11 @@ namespace rocks {
 // 결정성 계약과 같다, 두 번 실행한 인코딩이 같아야 한다).
 //
 // 수명: 그 hook 호출 동안만 유효하다(보관하지 않는다).
+//
+// 손 함수표 hook(Sparks 클래스 — Docs/Design/ExternalFieldStorage.ko.md XF-D37)은 멤버 포인터가
+// 없으므로 DeclaringType()으로 자기 문맥을 찾고 IndexOf로 항목을 고른 뒤, instancing 모드면
+// PathTarget::Staged(*Transaction(), SubobjectHandle(index))에 경로로 쓴다(기록 모드는
+// Transaction()이 null이다 — 그때는 Unsupported를 돌려준다).
 //
 // 사용 예(파생 클래스가 상속 subobject와 자기 subobject를 덮는다 — protected 필드의 멤버 포인터는
 // 자기 클래스 이름으로 만든다):
@@ -38,8 +47,12 @@ class ROCKS_OBJECTRUNTIME_API SubobjectDefaultsContext {
 public:
     // owner는 소유 객체, ownerType은 그 타입 lease(펼친 subobject 표·연산), subobjects는 표 순서의
     // subobject 객체다(크기 = 표 크기). 셋 다 이 문맥보다 오래 산다.
+    // transaction·handles는 instancing 모드의 트랜잭션과 표 순서의 subobject handle이다(기록 모드는
+    // null·빈 span).
     SubobjectDefaultsContext(Object& owner, const TypeLease& ownerType,
-                             Span<Object* const> subobjects) noexcept;
+                             Span<Object* const> subobjects,
+                             ConstructionContext* transaction = nullptr,
+                             Span<const ObjectHandle> handles = {}) noexcept;
 
     SubobjectDefaultsContext(const SubobjectDefaultsContext&) = delete;
     SubobjectDefaultsContext& operator=(const SubobjectDefaultsContext&) = delete;
@@ -68,23 +81,67 @@ public:
         return fn(static_cast<T&>(*subobject));
     }
 
+    // IndexOf가 찾지 못했다는 표지다.
+    static constexpr usize NoIndex = NumericLimits<usize>::Max();
+
+    // 소유 객체다.
+    Object& Owner() const noexcept {
+        return owner_;
+    }
+
+    // 소유 객체의 타입 lease(가장 파생된 타입 — 펼친 표)다.
+    const TypeLease& OwnerType() const noexcept {
+        return ownerType_;
+    }
+
+    // 지금 부르는 hook을 가진 base 사슬 클래스의 lease다(자기 선언 항목을 고르는 손 함수표 hook이
+    // 자기 문맥 — 예: Ops().externalInstance.context — 을 찾는다).
+    const TypeLease& DeclaringType() const noexcept {
+        return *declaring_;
+    }
+
+    // SubobjectGuid id인 펼친 표 항목 번호다. 없으면 NoIndex.
+    usize IndexOf(Guid id) const noexcept;
+
+    // 펼친 표 index의 subobject 객체다(범위 밖이면 nullptr).
+    Object* Subobject(usize index) const noexcept;
+
+    // instancing 모드의 트랜잭션이다(기록 모드면 nullptr).
+    ConstructionContext* Transaction() const noexcept {
+        return transaction_;
+    }
+
+    // instancing 모드에서 펼친 표 index의 staged subobject handle이다(기록 모드·범위 밖이면 null).
+    ObjectHandle SubobjectHandle(usize index) const noexcept;
+
+    // ApplySubobjectDefaults가 hook마다 사슬 클래스를 정한다(hook은 부르지 않는다).
+    void SetDeclaringType(const TypeLease& declaring) noexcept {
+        declaring_ = &declaring;
+    }
+
 private:
     // field(소유 필드 주소)에 맞는 표 항목의 subobject다. 없으면 nullptr.
     Object* Find(const void* field) const noexcept;
 
     Object& owner_;
     const TypeLease& ownerType_;
+    const TypeLease* declaring_;
     Span<Object* const> subobjects_;
+    ConstructionContext* transaction_;
+    Span<const ObjectHandle> handles_;
 };
 
 class TypeRegistry;
 
 // ownerType 소유 클래스의 base 사슬 InitSubobjectDefaults를 가장 먼 base부터 부른다(Docs/Design/
 // Prefab 10.2절 — instancing·기록 두 모드가 쓴다). subobjects는 펼친 표 순서의 subobject 객체다.
+// transaction·handles는 instancing 모드의 트랜잭션과 표 순서 handle이다(기록 모드는 null·빈 span —
+// SubobjectDefaultsContext::Transaction·SubobjectHandle).
 // 오류: 사슬이 MaxSubobjectOwnerDepth보다 깊음 CapacityExceeded, base 타입 조회 오류, hook이 돌려준
 // 오류.
 ROCKS_OBJECTRUNTIME_API Result<void>
 ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerType, Object& owner,
-                       Span<Object* const> subobjects) noexcept;
+                       Span<Object* const> subobjects, ConstructionContext* transaction = nullptr,
+                       Span<const ObjectHandle> handles = {}) noexcept;
 
 } // namespace rocks

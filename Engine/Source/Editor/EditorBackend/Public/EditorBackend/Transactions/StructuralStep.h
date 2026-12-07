@@ -7,6 +7,8 @@
 
 namespace rocks::editor {
 
+class TransactionHistory;
+
 // Transaction의 구조 단계 하나다(생성·삭제·Attach —
 // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.6절·17.11절 ST4c3b·c2 리뷰). 기록부는
 // World를 모른다: 구조 진입점(ST4c3c StructuralEdits)이 World 기록을 이 인터페이스로 구현해
@@ -71,6 +73,12 @@ public:
     // 이 단계가 쥔 고정(스냅샷 import 등) 중 covering이 덮는 것을 놓는다. 기본은 고정이 없다.
     virtual void ReleaseCoveredPins(const StructuralStep& covering) noexcept {
         (void)covering;
+    }
+
+    // 고정을 history의 지금 덮개(TransactionHistory::IsCovered)로 다시 잡는다(덮던 단계를 버린 뒤 —
+    // 17.11절 c2 재검토). 기본은 고정이 없다.
+    virtual void RefreshPins(const TransactionHistory& history) noexcept {
+        (void)history;
     }
 
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).

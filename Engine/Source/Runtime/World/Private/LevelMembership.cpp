@@ -6,13 +6,15 @@
 
 namespace rocks {
 
-LevelMembershipMap::LevelMembershipMap(Allocator& allocator) noexcept : actors_(allocator) {
+LevelMembershipMap::LevelMembershipMap(Allocator& allocator) noexcept
+    : actors_(allocator), spawned_(allocator) {
 }
 
 Result<void> LevelMembershipMap::Build(ObjectRegistry& registry, const ObjectAccessContext& access,
                                        ObjectHandle level) noexcept {
     level_ = {};
     actors_.Clear();
+    spawned_.Clear();
     ObjectAccessScope scope(access);
     auto borrowed = registry.Resolve<rocks::Level>(access, level);
     if (!borrowed) {
@@ -36,6 +38,25 @@ Result<void> LevelMembershipMap::Build(ObjectRegistry& registry, const ObjectAcc
 
         if (auto added = actors_.Add(actor); !added) {
             actors_.Clear();
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 실행 중 생성 목록(프리팹이 펼친 Actor — Docs/Design/Prefab 12.2.1절)이다.
+    const Span<const ObjectHandle> spawned = owner.Value()->SpawnedActors();
+    if (auto reserved = spawned_.Reserve(spawned.Size()); !reserved) {
+        actors_.Clear();
+        return reserved;
+    }
+
+    for (const ObjectHandle actor : spawned) {
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        if (auto added = spawned_.Add(actor); !added) {
+            actors_.Clear();
+            spawned_.Clear();
             return Result<void>::Failure(added.Error());
         }
     }
@@ -66,6 +87,10 @@ Result<LevelMembership> LevelMembershipMap::Classify(ObjectRegistry& registry,
     const ObjectHandle top = outermost.Value();
     if (top == level_ || actors_.Contains(top)) {
         return Result<LevelMembership>::Success(LevelMembership::Member);
+    }
+
+    if (spawned_.Contains(top)) {
+        return Result<LevelMembership>::Success(LevelMembership::ExpandedPrefab);
     }
 
     // 다른 Level·Actor(어느 Level 목록에도 없는 Actor 포함)면 OtherLevel, 아니면 World 객체가

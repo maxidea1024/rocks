@@ -1,6 +1,6 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 74 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3까지 구현, f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 77 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3·f9a·f9b까지 구현, f9 설계, f9c–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 이 문서는 장별 파일로 나뉜다(절 번호는 그대로다 — 코드 주석의 "ScriptRuntime N절"은 아래 장에서 찾는다).
 
@@ -13,3 +13,4 @@
 - [EI2f 값 확장 — 하위 단계](05-EI2f-Plan.ko.md)
 - [EI2f1–EI2f7](06-EI2f1-EI2f7.ko.md)
 - [EI2f8 스크립트 필드 형식](07-EI2f8.ko.md)
+- [EI2f9 component 필드](08-EI2f9.ko.md)

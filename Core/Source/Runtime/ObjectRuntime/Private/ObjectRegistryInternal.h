@@ -485,6 +485,23 @@ struct ObjectRegistry::GcType {
     bool hasArray = false;
     bool parallelTraceSafe = false;
     bool leaf = false;
+    // 런타임 참조 칸(Docs/Design/ExternalFieldStorage.ko.md XF-D34): 저장소 기준 시작과 수는 키의
+    // 일부이고(같은 trace는 같은 native 배치다), 객체 기준 시작은 첫 객체(PrepareReferenceLayout)가
+    // 기반 위치로 정한다. 표 경로는 표 끝에 칸을 Single로 덧붙이고, trace 경로는 trace 뒤 칸을
+    // 방문한다(TraceWithReferenceSlots).
+    usize referenceSlotStart = 0;
+    usize referenceSlotOffset = 0;
+    uint32 referenceSlotCount = 0;
+
+    // trace 뒤 런타임 참조 칸을 visitor로 방문한다(XF-D34 — 표 없는 GC 경로·클러스터 재계산).
+    void TraceWithReferenceSlots(const Object& object, TraceVisitor& visitor) const noexcept {
+        trace(object, visitor);
+        const auto* base = reinterpret_cast<const unsigned char*>(&object) + referenceSlotOffset;
+        for (uint32 slot = 0; slot < referenceSlotCount; ++slot) {
+            visitor.Visit(*reinterpret_cast<const ObjectHandle*>(
+                base + usize(slot) * detail::ReferenceSlotSize));
+        }
+    }
 };
 
 // 병렬 표식의 큐 블록이다(GC-S4). 참여자의 지역 큐는 블록 더미이고 공유 풀·소유 스레드 큐는 블록을

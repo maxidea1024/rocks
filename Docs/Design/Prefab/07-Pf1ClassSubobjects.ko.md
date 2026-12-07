@@ -103,6 +103,7 @@ Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context
 
 - MetaCompiler가 클래스 본문에서 이 이름의 static 멤버 함수를 찾는다(`CheckValidateHook` RMC2309와 같은 방식 — `ClangAstParser.cs:928-931`, 서명이 다르면 오류, 생성 `Ops()` 본문에 서명 static_assert). 생성 코드는 자기 함수 포인터만 싣고 base를 부르지 않는다. **런타임이 base 체인(가장 먼 base 먼저)을 걸으며 부른다** — 모듈 경계를 넘는 생성 호출을 피한다.
 - `SubobjectDefaultsContext::With(ObjectRef<T> Owner::* field, fn)`: 소유 객체가 `Owner`의 파생인지(`IsNativeA(NativeTypeKey<Owner>())`) 확인한 뒤 `&(owner.*field)`를 펼친 표 `subobjects[k].field(owner)`와 비교해 항목을 고른다. 없는 필드·subobject 아닌 필드·타입 불일치는 `InvalidArgument`다.
+- 손 함수표 타입(Sparks 클래스)의 소유 필드는 런타임 참조 칸이고(`RuntimeSubobjectOps::referenceSlot` — ExternalFieldStorage 27절 XF11), hook은 `SubobjectDefaultsContext`의 `DeclaringType`·`Transaction`·`SubobjectHandle`로 자기 문맥을 찾고 staged 경로 쓰기를 한다(ScriptRuntime 12절 EI2f9).
 - 두 모드가 같은 함수를 쓴다: **기록 모드**(레코드 생성 — Registry 밖 임시 소유 인스턴스와 임시 subobject 인스턴스, 소유 필드는 비어 있어도 주소 비교는 된다)와 **instancing 모드**(staged 소유 객체와 staged subobject).
 - **World 없는 hook**: 두 모드 모두 World 장부 밖에서 돈다(`HasWorld()` 거짓). 값 설정만 하고 World·Registry·다른 객체를 건드리지 않는다 — 생성자 결정성 계약(RCM 59행)과 같다. 두 번 실행해 인코딩을 비교한다. 등록 때 해석이 필요한 값(예: 충돌 profile 이름)은 `OnRegister`가 다시 해석하므로 그대로 쓴다(`PrimitiveComponent.cpp:1238-1257`).
 

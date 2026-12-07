@@ -3,6 +3,9 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 77(2026-12-08): EI2f9b 구현(08장 "구현에서 정한 점" — VM 초안, 리뷰 반영: 초안 누출 방어).
+- 개정 76(2026-12-07): EI2f9a 구현(ExternalFieldStorage 개정 28 — XF11 런타임 참조 칸).
+- 개정 75(2026-12-07): EI2f9 component 필드 설계(08장 — f9a Core 런타임 참조 칸 ExternalFieldStorage XF11, f9b VM 초안, f9c host, f9d Sparks component).
 - 개정 74(2026-12-07): EI2f8e3e3 구현(자기 참조 struct — 12절 구현 기록).
 - 개정 73(2026-12-07): EI2f8e3e3 자기 참조 struct 설계(ExternalFieldStorage 26절 XF10c).
 - 개정 72(2026-12-07): EI2f8e3e2 구현(Sparks struct 상자 멤버 host·등록).
