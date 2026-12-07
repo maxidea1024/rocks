@@ -39,7 +39,7 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 UXR3).
 | `UnrealPathRenamed` | 정보 | 9.1절 |
 | `UnrealPathTooLong` / `UnrealPathCollision` | 오류 | 9.1절 |
 | `MissingUnrealDependency` | 경고 | 9.3절 |
-| `UntranslatedMaterialNode` / `MaterialBakedFallback` | 경고 | 8.5절 |
+| `UntranslatedMaterialNode` / `MaterialBakedFallback` | 경고 | 8.5절, 8.9절 10번 UX6b2 5(`MaterialBakedFallback` detail = 종류 << 32 \| 값) |
 | `ParameterDefaultConflict` / `ParameterResolveMismatch` | 경고 | 8.5절 |
 | `ParameterIdCollision` / `ParameterKindConflict` | 경고 | 8.7절 2·8번(설계) |
 | `InactiveMaterialPin` | 정보 | 8.8절 1·2번 — UE가 읽지 않는 출력 핀의 연결(설계) |
