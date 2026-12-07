@@ -17,7 +17,8 @@ enum class TemperatureMethod : uint8 {
 ROCKS_ENUM()
 enum class TonemappingMethod : uint8 {
     Filmic,
-    StandardAces
+    StandardAces ROCKS_ENUMERATOR(DisplayName = "Standard ACES",
+                                  Help = "Film settings do not apply to this method.")
 };
 
 // bloom 방식이다(UE EBloomMethod — BM_SOG "Standard"·BM_FFT "Convolution").
@@ -30,8 +31,8 @@ enum class BloomMethod : uint8 {
 // 자동 노출 방식이다(UE EAutoExposureMethod).
 ROCKS_ENUM()
 enum class AutoExposureMethod : uint8 {
-    Histogram,
-    Basic,
+    Histogram ROCKS_ENUMERATOR(DisplayName = "Auto Exposure Histogram"),
+    Basic ROCKS_ENUMERATOR(DisplayName = "Auto Exposure Basic"),
     Manual
 };
 

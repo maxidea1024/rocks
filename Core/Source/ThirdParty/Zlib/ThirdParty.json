@@ -37,6 +37,9 @@
     "Z_U8=__UINT64_TYPE__"
   ],
   "platformDefines": {
+    "IOS": [
+      "HAVE_HIDDEN"
+    ],
     "MacOS": [
       "HAVE_HIDDEN"
     ],

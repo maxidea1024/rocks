@@ -13,6 +13,41 @@ PaintGlyph MakeGlyph(Vec2 position) noexcept {
     return {position, {6, 10}, SlotHandle{3, 1}, {{0, 0}, {0.5f, 0.5f}}};
 }
 
+// 배율마다 글리프를 "다시 래스터"하는 가짜 resolver다. 배율 s 래스터는 (6s × 10s) 화소, bearing
+// (1s, −8s)이고 텍스처 id 번호가 배율의 16배다.
+class ScaledGlyphs final : public GlyphResolver {
+public:
+    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale) noexcept override {
+        lastScale = scale;
+        ++calls;
+        if (source.glyphIndex == 0) {
+            return Result<ResolvedGlyph>::Success({});
+        }
+
+        if (failing) {
+            return Result<ResolvedGlyph>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        ResolvedGlyph resolved;
+        resolved.resource = SlotHandle{static_cast<uint32>(scale * 16), 1};
+        resolved.uv = {{0.25f, 0.25f}, {0.75f, 0.75f}};
+        resolved.offset = {math::Round(1 * scale), -math::Round(8 * scale)};
+        resolved.size = {math::Round(6 * scale), math::Round(10 * scale)};
+        return Result<ResolvedGlyph>::Success(resolved);
+    }
+
+    float lastScale = 0;
+    int32 calls = 0;
+    bool failing = false;
+};
+
+// 배율 1 래스터(bearing (1, 8))로 펜 위치 pen에 놓인 글리프다.
+PaintGlyph MakeSourceGlyph(ScaledGlyphs& resolver, Vec2 pen, uint32 index = 7) noexcept {
+    PaintGlyph glyph = MakeGlyph(pen + Vec2{1, -8});
+    glyph.source = {.resolver = &resolver, .glyphIndex = index, .size = 9, .penOffset = {-1, 8}};
+    return glyph;
+}
+
 } // namespace
 
 TEST(UiCore_GlyphRunSnapsToWholePixelsWhenAxisAligned) {
@@ -52,6 +87,65 @@ TEST(UiCore_GlyphRunKeepsSubpixelPositionWhenSheared) {
     const PaintGlyph glyph = MakeGlyph({0.25f, 0});
     REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
     CHECK(math::Abs(list.Boxes()[0].geometry.render.tx - 10.75f) < 1e-4f);
+}
+
+TEST(UiCore_GlyphRunRerastersAtWindowScale) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    // Retina(배율 2) 창 루트다. 펜 (3.3, 12) → 창 (16.6, 25) → 펜 맞춤 (17, 25).
+    const Geometry label = Geometry::Root({100, 20}, {2, 0, 0, 2, 10, 1});
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3.3f, 12});
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    CHECK(resolver.lastScale == 2);
+    REQUIRE(list.Boxes().Size() == 1);
+    const PaintBox& box = list.Boxes()[0];
+    // 배율 2 래스터를 늘리지 않고 그린다: 창 크기 12 × 20 화소, 왼쪽 위 = 펜 + (2, −16).
+    const AffineTransform2D& at = box.geometry.render;
+    CHECK(math::Abs(at.tx - 19.0f) < 1e-4f && math::Abs(at.ty - 9.0f) < 1e-4f);
+    CHECK((box.geometry.size == Vec2{6, 10}));
+    CHECK(math::Abs(at.m00 * box.geometry.size.x - 12.0f) < 1e-4f);
+    CHECK((box.resource == SlotHandle{32, 1}));
+    CHECK((box.uvStart == Vec2{0.25f, 0.25f} && box.uvEnd == Vec2{0.75f, 0.75f}));
+}
+
+TEST(UiCore_GlyphRunKeepsScaleOneRaster) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    // 배율 1이면 다시 래스터하지 않는다(snapshot·self-test 기준이 그대로다).
+    const Geometry label = Geometry::Root({100, 20}, {1, 0, 0, 1, 10.5f, 0});
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3, 12});
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    CHECK(resolver.calls == 0);
+    CHECK((list.Boxes()[0].resource == SlotHandle{3, 1}));
+    CHECK(list.Boxes()[0].geometry.render.tx == 15);
+}
+
+TEST(UiCore_GlyphRunQuantizesScaleAndSkipsBlankRaster) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    // 배율 1.26은 1/16 단위 1.25로 래스터한다. 빈 래스터(공백)는 그리지 않는다.
+    const Geometry label = Geometry::Root({100, 20}, {1.26f, 0, 0, 1.26f, 0, 0});
+    const PaintGlyph glyphs[] = {MakeSourceGlyph(resolver, {2, 12}),
+                                 MakeSourceGlyph(resolver, {8, 12}, 0)};
+    REQUIRE(list.TryAddGlyphRun(label, glyphs, {1, 1, 1, 1}, 0));
+    CHECK(resolver.lastScale == 1.25f);
+    CHECK(list.Boxes().Size() == 1);
+}
+
+TEST(UiCore_GlyphRunStretchesWhenRerasterFails) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    resolver.failing = true;
+    // 다시 래스터하지 못하면 배율 1 글리프를 늘려 그린다(그리기는 실패하지 않는다).
+    const Geometry label = Geometry::Root({100, 20}, {2, 0, 0, 2, 0, 0});
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3, 12});
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    CHECK((list.Boxes()[0].resource == SlotHandle{3, 1}));
+    CHECK((list.Boxes()[0].geometry.size == Vec2{6, 10}));
 }
 
 } // namespace rocks::ui

@@ -50,6 +50,10 @@ const char* GraphicsPlatformName(GraphicsPlatform platform) noexcept {
         return "Mac";
     case GraphicsPlatform::Android:
         return "Android";
+    case GraphicsPlatform::IOS:
+        return "IOS";
+    case GraphicsPlatform::IOSSimulator:
+        return "IOSSimulator";
     }
 
     return "Unknown";

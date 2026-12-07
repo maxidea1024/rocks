@@ -618,6 +618,10 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
         fogDirty_ = true;
     }
 
+    if (light->role == static_cast<uint8>(RenderLightRole::SkyAtmosphere)) {
+        atmosphereDirty_ = true;
+    }
+
     // 광원 id index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 24.2절).
     (void)freeLightIds_.TryPushBack(light->id.slot.index);
     light->live = false;
@@ -639,6 +643,10 @@ void RenderSceneSubsystem::MarkLightValuesDirty(SlotHandle handle) noexcept {
 
         if (light->role == static_cast<uint8>(RenderLightRole::Fog)) {
             fogDirty_ = true;
+        }
+
+        if (light->role == static_cast<uint8>(RenderLightRole::SkyAtmosphere)) {
+            atmosphereDirty_ = true;
         }
     }
 }
@@ -679,6 +687,8 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                 skyDirty_ = true;
             } else if (read.role == RenderLightRole::Fog) {
                 fogDirty_ = true;
+            } else if (read.role == RenderLightRole::SkyAtmosphere) {
+                atmosphereDirty_ = true;
             } else if (read.role == RenderLightRole::Unsupported && !rectReported_) {
                 rectReported_ = true;
                 Log::Info(LogRenderScene,
@@ -835,6 +845,29 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         fogDirty_ = false;
     }
 
+    if (atmosphereDirty_) {
+        // 가장 최근에 추가된 대기다(UE SkyAtmosphereStack.Last() — Renderer 28.5절). 없으면 끈다.
+        const Light* active = nullptr;
+        for (const Light& light : lights_) {
+            if (light.live && light.role == static_cast<uint8>(RenderLightRole::SkyAtmosphere) &&
+                (active == nullptr || light.order > active->order)) {
+                active = &light;
+            }
+        }
+
+        out.skyAtmosphereChanged = true;
+        out.skyAtmosphere = render::RenderSkyAtmosphereDesc{};
+        if (active != nullptr) {
+            const RenderLightRead read = ReadRenderLight(*world_, active->component);
+            if (read.role == RenderLightRole::SkyAtmosphere) {
+                out.skyAtmosphere = read.atmosphere;
+            }
+        }
+
+        atmosphereInFlight_ = true;
+        atmosphereDirty_ = false;
+    }
+
     return Result<void>::Success();
 }
 
@@ -866,11 +899,13 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     } else {
         skyDirty_ = skyDirty_ || skyInFlight_;
         fogDirty_ = fogDirty_ || fogInFlight_;
+        atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
     }
 
     lightRemovesInFlight_ = 0;
     skyInFlight_ = false;
     fogInFlight_ = false;
+    atmosphereInFlight_ = false;
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -890,6 +925,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     skyInFlight_ = false;
     fogDirty_ = false;
     fogInFlight_ = false;
+    atmosphereDirty_ = false;
+    atmosphereInFlight_ = false;
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

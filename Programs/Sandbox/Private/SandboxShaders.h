@@ -257,6 +257,10 @@ void DetachHost(rocks::ModuleLoader& modules) noexcept;
 // self-test의 호스트 범위다: 호스트를 붙이고 엔진 묶음 사용자 하나를 잡아(RenderBase·공급자 모듈
 // 시작 — 등록부는 엔진 묶음 한 번의 수명이다, RenderBase 9.12절 1항) Freeze한다. 파괴하면 엔진
 // 묶음을 놓고 호스트를 뗀다.
+// Sandbox 셰이더 원문(엔진 폴더의 형제 Programs/Sandbox/Shaders)이 있는가. 원문 트리 없이 실행
+// 파일만 배포한 실행(iOS 앱 번들)은 false다.
+bool SourcesAvailable() noexcept;
+
 class SelfTestShaderHost {
 public:
     explicit SelfTestShaderHost(rocks::ModuleLoader& modules) noexcept;

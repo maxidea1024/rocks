@@ -124,6 +124,10 @@ bool PollUntil(DirectoryWatcher& watcher, Recorder& recorder, Predicate&& done) 
     return done();
 }
 
+// 디렉터리 감시 backend가 있는 대상이다. iOS는 Unsupported다(FSEvents는 macOS 전용 —
+// Docs/Design/IosPlatform.ko.md 4절).
+constexpr bool WatchSupported = !IsIOS;
+
 } // namespace
 
 TEST(DirectoryWatch_OpenRejectsMissingFileAndDoubleOpen) {
@@ -133,6 +137,12 @@ TEST(DirectoryWatch_OpenRejectsMissingFileAndDoubleOpen) {
     Recorder recorder;
     CHECK(watcher.Poll(&Recorder::Visit, &recorder).code == FileCode::NotOpen);
     CHECK(!watcher.Wait(0));
+    if constexpr (!WatchSupported) {
+        // iOS에는 감시 backend가 없다: 있는 디렉터리도 Unsupported이고 열린 상태가 되지 않는다.
+        CHECK(watcher.Open(scratch.path, scratch.length).code == FileCode::Unsupported);
+        CHECK(!watcher.IsOpen());
+        return;
+    }
 
     char missing[256];
     CHECK(watcher.Open(scratch.Child("missing", missing, sizeof(missing))).code ==
@@ -150,6 +160,9 @@ TEST(DirectoryWatch_OpenRejectsMissingFileAndDoubleOpen) {
 }
 
 TEST(DirectoryWatch_ReportsCreateModifyRenameAndDelete) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("events"));
     DirectoryWatcher watcher;
@@ -192,6 +205,9 @@ TEST(DirectoryWatch_ReportsCreateModifyRenameAndDelete) {
 }
 
 TEST(DirectoryWatch_ReportsChangesInsideNewSubdirectories) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("subdir"));
     DirectoryWatcher watcher;
@@ -215,6 +231,9 @@ TEST(DirectoryWatch_ReportsChangesInsideNewSubdirectories) {
 }
 
 TEST(DirectoryWatch_VisitorCanDeferAndReentryIsBusy) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("defer"));
     DirectoryWatcher watcher;
@@ -273,6 +292,9 @@ TEST(DirectoryWatch_VisitorCanDeferAndReentryIsBusy) {
 }
 
 TEST(DirectoryWatch_CloseInsideVisitorIsDeferred) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("close"));
     DirectoryWatcher watcher;
@@ -304,6 +326,9 @@ TEST(DirectoryWatch_CloseInsideVisitorIsDeferred) {
 }
 
 TEST(DirectoryWatch_ReportsRootRename) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("rename-root"));
     char root[256];
@@ -329,6 +354,9 @@ TEST(DirectoryWatch_ReportsRootRename) {
 }
 
 TEST(DirectoryWatch_ReportsRootRemoval) {
+    if constexpr (!WatchSupported) {
+        return;
+    }
     Scratch scratch;
     REQUIRE(scratch.Make("root"));
     char root[256];

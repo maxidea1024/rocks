@@ -172,19 +172,42 @@ protected:
     }
 
     // 파생 생성자가 기본값을 바꾼다(UE 파생 생성자처럼).
-    ROCKS_PROPERTY(ReadOnly, Name = "intensity") float intensity_ = DefaultIntensity;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightColor") Color lightColor_ = Color::White();
-    ROCKS_PROPERTY(ReadOnly, Name = "affectsWorld") bool affectsWorld_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadows") bool castShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadows") bool castStaticShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadows") bool castDynamicShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectTranslucentLighting")
+    ROCKS_PROPERTY(ReadOnly, Name = "intensity", Edit, Category = "Light", SliderMin = 0,
+                   SliderMax = 20, Help = "Brightness of the light in its intensity units.")
+    float intensity_ = DefaultIntensity;
+    ROCKS_PROPERTY(ReadOnly, Name = "lightColor", Edit, Category = "Light", NoAlpha,
+                   Help = "Filter color of the light.")
+    Color lightColor_ = Color::White();
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "affectsWorld", Edit, Category = "Light",
+        Help = "Whether the light affects the world. Can change only before the game world starts.")
+    bool affectsWorld_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castShadows", Edit, Category = "Light",
+                   Help = "Whether the light casts shadows.")
+    bool castShadows_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadows", Edit, Advanced, Category = "Light",
+                   Help = "Cast shadows into baked lighting.")
+    bool castStaticShadows_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadows", Edit, Advanced, Category = "Light",
+                   Help = "Cast shadows from movable objects.")
+    bool castDynamicShadows_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "affectTranslucentLighting", Edit, Advanced, Category = "Light",
+                   Help = "Light translucent surfaces.")
     bool affectTranslucentLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "transmission") bool transmission_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricShadow") bool castVolumetricShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "indirectLightingIntensity")
+    ROCKS_PROPERTY(ReadOnly, Name = "transmission", Edit, Advanced, Category = "Light",
+                   EnableIf = "mobility == ComponentMobility::Movable",
+                   Help = "Light passing through thin materials such as subsurface profiles.")
+    bool transmission_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricShadow", Edit, Advanced, Category = "Light",
+                   Help = "Cast shadows into volumetric fog.")
+    bool castVolumetricShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "indirectLightingIntensity", Edit, Category = "Light",
+                   SliderMin = 0, SliderMax = 6,
+                   Help = "Scale of the light contribution to indirect lighting.")
     float indirectLightingIntensity_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "volumetricScatteringIntensity")
+    ROCKS_PROPERTY(ReadOnly, Name = "volumetricScatteringIntensity", Edit, Category = "Light",
+                   EnableIf = "mobility != ComponentMobility::Static", SliderMin = 0.25,
+                   SliderMax = 4, Help = "Scale of the light contribution to volumetric fog.")
     float volumetricScatteringIntensity_ = 1.0f;
 
 private:

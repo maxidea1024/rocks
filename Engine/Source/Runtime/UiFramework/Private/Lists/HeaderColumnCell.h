@@ -20,8 +20,9 @@ class HeaderColumnCell final : public Button {
 public:
     explicit HeaderColumnCell(Allocator& allocator) noexcept;
 
-    // label은 비어 있을 수 있다(머리 글자 없는 열).
-    Result<void> Initialize(const SharedPtr<TextLabel>& label, StackAlignment align) noexcept;
+    // content는 머리 글자나 머리 칸 요소(HeaderColumnArgs::content)이고 비어 있을 수 있다(머리 글자
+    // 없는 열).
+    Result<void> Initialize(const SharedPtr<Element>& content, StackAlignment align) noexcept;
     void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
     void SetSortMode(ColumnSortMode mode) noexcept;
     void SetFixedWidth(Optional<float> width) noexcept;

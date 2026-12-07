@@ -5,6 +5,7 @@
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 
@@ -443,6 +444,23 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun);
         }
 
+        // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
+        const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
+        result.skyAtmosphere = atmosphere.present;
+        result.skyAtmosphereMainPass = atmosphere.present && atmosphere.renderInMainPass;
+        result.skyAtmosphereView = SkyAtmosphereViewData{};
+        result.skyAtmosphereConstants = SkyAtmosphereConstants{};
+        if (atmosphere.present) {
+            const SkyAtmosphereLight atmosphereLights[RenderAtmosphereLightCount] = {
+                MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),
+                MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(1))};
+            result.skyAtmosphereView = ComputeSkyAtmosphereViewData(
+                atmosphere, result.view.cameraLocation,
+                SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
+            result.skyAtmosphereConstants = ComputeSkyAtmosphereConstants(
+                atmosphere, result.skyAtmosphereView, atmosphereLights);
+        }
+
         // Forward+ 광원 View 상수(24.5절 RS1d)다.
         const LightGridLayout& gridLayout = result.lightGrid.layout;
         result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
@@ -490,6 +508,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.velocityBatches.Clear();
         result.materialDepthBatches.Clear();
         result.baseBatches.Clear();
+        result.translucentBatches.Clear();
+        result.distortionBatches.Clear();
         // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
         // 정한다).
         struct PassBatches {
@@ -514,6 +534,26 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
             skipped += appended.Value();
         }
+        // 투명(28.3절)은 view마다 뒤 → 앞이다.
+        auto translucent = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
+            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+            result.translucentBatches, &instanceCandidates_);
+        if (!translucent) {
+            return Result<void>::Failure(translucent.Error());
+        }
+
+        skipped += translucent.Value();
+        // 굴절 누적(28.4절)도 같은 규칙이다.
+        auto distortion = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
+            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+            result.distortionBatches, &instanceCandidates_);
+        if (!distortion) {
+            return Result<void>::Failure(distortion.Error());
+        }
+
+        skipped += distortion.Value();
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,

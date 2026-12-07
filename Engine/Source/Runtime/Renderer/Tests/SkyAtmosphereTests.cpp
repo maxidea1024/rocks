@@ -1,0 +1,282 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/SkyAtmosphere.h>
+#include <TestSupport/Test.h>
+
+// RS5d sky atmosphere CPU 참조 시험이다(Docs/Design/Renderer 28.5절 — UE SkyAtmosphere.usf). 손
+// 계산이 되도록 밀도가 높이에 상관없는 대기(지수 0, Mie·오존 없음)를 주로 쓴다: 그러면 광학 깊이 =
+// 산란 계수 × 경로 길이이고 구간 표본 위치에 상관없이 정확하다.
+using namespace rocks;
+
+namespace sky_atmosphere_tests_file {
+
+namespace {
+
+Allocator& TestAllocator() noexcept {
+    static SystemAllocator allocator;
+    return allocator;
+}
+
+constexpr double Tolerance = 1.0e-6;
+constexpr double LutTolerance = 1.0e-5;
+// 균일 대기의 Rayleigh 산란 계수(1/km)다.
+constexpr double UniformScattering = 0.01;
+
+bool Near(double actual, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(actual - expected) <= tolerance;
+}
+
+// 밀도가 높이에 상관없는 Rayleigh만 있는 대기다.
+render::RenderSkyAtmosphereDesc UniformAtmosphere() noexcept {
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.bottomRadiusKm = 6360.0f;
+    atmosphere.topRadiusKm = 6420.0f;
+    atmosphere.rayleighScattering = Vec3d(UniformScattering, UniformScattering, UniformScattering);
+    atmosphere.rayleighDensityExpScale = 0.0f;
+    atmosphere.mieDensityExpScale = 0.0f;
+    atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -6360.0);
+    return atmosphere;
+}
+
+// UE 기본 대기(SkyAtmosphereSettings 기본을 InternalInit로 바꾼 값)다.
+render::RenderSkyAtmosphereDesc EarthAtmosphere() noexcept {
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    atmosphere.mieScattering = Vec3d(0.003996, 0.003996, 0.003996);
+    atmosphere.mieAbsorption = Vec3d(0.000444, 0.000444, 0.000444);
+    atmosphere.mieExtinction = atmosphere.mieScattering + atmosphere.mieAbsorption;
+    atmosphere.absorptionExtinction = Vec3d(0.00065, 0.001881, 0.000085);
+    atmosphere.absorptionDensity0LayerWidth = 25.0f;
+    atmosphere.absorptionDensity0LinearTerm = 1.0f / 15.0f;
+    atmosphere.absorptionDensity0ConstantTerm = 1.0f - 25.0f / 15.0f;
+    atmosphere.absorptionDensity1LinearTerm = -1.0f / 15.0f;
+    atmosphere.absorptionDensity1ConstantTerm = 1.0f + 25.0f / 15.0f;
+    atmosphere.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -6360.0);
+    return atmosphere;
+}
+
+// 높이 height(km)에서 천정 cos zenithCos로 대기 꼭대기까지 거리다.
+double DistanceToTop(double height, double zenithCos, double top) noexcept {
+    const double discriminant = height * height * (zenithCos * zenithCos - 1.0) + top * top;
+    return -height * zenithCos + math::Sqrt(discriminant);
+}
+
+// UE FromSubUvsToUnit 뒤 FromUnitToSubUvs다.
+double SubThenUnit(double u, double size) noexcept {
+    const double unit = (u - 0.5 / size) * (size / (size - 1.0));
+    return (unit + 0.5 / size) * (size / (size + 1.0));
+}
+
+render::RenderLightDesc Sun(double intensity, int32 index) noexcept {
+    render::RenderLightDesc light;
+    light.kind = render::RenderLightKind::Directional;
+    light.color = Vec3d(intensity, intensity, intensity);
+    light.atmosphereSunLightIndex = index;
+    return light;
+}
+
+} // namespace
+
+TEST(SkyAtmosphere_MediumDensity) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    // 지면: Rayleigh·Mie 밀도 1, 오존 텐트는 0 아래로 잘린다.
+    const render::SkyMediumSample ground =
+        render::SampleSkyAtmosphereMedium(earth, Vec3d(0.0, 0.0, 6360.0));
+    CHECK(Near(ground.scatteringRay.z, 0.0331));
+    CHECK(Near(ground.scatteringMie.x, 0.003996));
+    CHECK(Near(ground.extinction.x, 0.005802 + 0.003996 + 0.000444));
+    // 25 km: 오존 꼭대기(밀도 1), Rayleigh exp(−25/8), Mie exp(−25/1.2).
+    const render::SkyMediumSample tip =
+        render::SampleSkyAtmosphereMedium(earth, Vec3d(0.0, 6385.0, 0.0));
+    const double rayleigh = platform::PlatformMath::Exp(-25.0 / 8.0);
+    const double mie = platform::PlatformMath::Exp(-25.0 / 1.2);
+    CHECK(Near(tip.extinction.y, 0.013558 * rayleigh + 0.0044 * mie + 0.001881, 1.0e-7));
+    // 땅속은 지면 값이다(높이 0으로 자른다).
+    const render::SkyMediumSample below =
+        render::SampleSkyAtmosphereMedium(earth, Vec3d(0.0, 0.0, 6000.0));
+    CHECK(Near(below.scatteringRay.z, 0.0331));
+}
+
+TEST(SkyAtmosphere_TransmittanceLutUniform) {
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    Array<float> lut(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, lut).IsOk());
+    REQUIRE(lut.Size() == static_cast<usize>(render::SkyTransmittanceLutWidth) *
+                              render::SkyTransmittanceLutHeight * render::SkyLutChannels);
+    // UE fromTransmittanceLutUVs로 텍셀 중심의 (높이, cos)를 손으로 풀고 exp(−σL)의 √와 비교한다.
+    const double bottom = atmosphere.bottomRadiusKm;
+    const double top = atmosphere.topRadiusKm;
+    const double h = math::Sqrt(top * top - bottom * bottom);
+    const uint32 texels[][2] = {{0, 0}, {37, 5}, {128, 32}, {255, 63}, {200, 10}};
+    for (const auto& texel : texels) {
+        const double u = (texel[0] + 0.5) / render::SkyTransmittanceLutWidth;
+        const double v = (texel[1] + 0.5) / render::SkyTransmittanceLutHeight;
+        const double rho = h * v;
+        const double height = math::Sqrt(rho * rho + bottom * bottom);
+        const double d = (top - height) + u * ((rho + h) - (top - height));
+        const double zenithCos =
+            math::Clamp((h * h - rho * rho - d * d) / (2.0 * height * d), -1.0, 1.0);
+        // 지면에 닿는 방향은 지면까지만 적분한다.
+        const double ground = height * height * (zenithCos * zenithCos - 1.0) + bottom * bottom;
+        double length = DistanceToTop(height, zenithCos, top);
+        if (ground >= 0.0 && zenithCos < 0.0) {
+            length = -height * zenithCos - math::Sqrt(ground);
+        }
+
+        const double expected =
+            math::Sqrt(platform::PlatformMath::Exp(-UniformScattering * length));
+        const usize index =
+            (static_cast<usize>(texel[1]) * render::SkyTransmittanceLutWidth + texel[0]) *
+            render::SkyLutChannels;
+        CHECK(Near(lut[index], expected, LutTolerance));
+        CHECK(lut[index] == lut[index + 1]);
+    }
+}
+
+TEST(SkyAtmosphere_MultiScatteringLut) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    Array<float> transmittance(TestAllocator());
+    Array<float> multi(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, transmittance).IsOk());
+    REQUIRE(render::BuildSkyMultiScatteringLut(earth, transmittance.View(), multi).IsOk());
+    // 값은 음이 아니고 유한하며, 지면 줄에서 해가 천정(마지막 열)이면 지평선 아래(첫 열)보다 밝다.
+    bool valid = true;
+    for (const float value : multi) {
+        valid = valid && value >= 0.0f && value < 1.0e6f;
+    }
+
+    CHECK(valid);
+    const usize last = (render::SkyMultiScatteringLutSize - 1) * render::SkyLutChannels;
+    CHECK(multi[last + 2] > multi[2]);
+    CHECK(multi[last + 2] > 0.0f);
+    // 배율 0이면 모두 0이다.
+    render::RenderSkyAtmosphereDesc off = earth;
+    off.multiScatteringFactor = 0.0f;
+    REQUIRE(render::BuildSkyMultiScatteringLut(off, transmittance.View(), multi).IsOk());
+    bool zero = true;
+    for (const float value : multi) {
+        zero = zero && value == 0.0f;
+    }
+
+    CHECK(zero);
+}
+
+TEST(SkyAtmosphere_SkyViewParameterization) {
+    // 텍셀 중심 UV → 방향 → UV는 UE 식대로 FromSubUvsToUnit 뒤 FromUnitToSubUvs를 거친 값이다(UE의
+    // 두 변환은 서로 역이 아니다 — (u + 0.5/s)·s/(s + 1)과 (u − 0.5/s)·s/(s − 1)). 지평선 위·아래
+    // 모두.
+    const double height = 6360.5;
+    const double bottom = 6360.0;
+    // 첫 열(음수 경도 — atan2가 한 바퀴 돌린다)과 마지막 행(정확한 천저 — 경도 없음)은 뺀다.
+    const uint32 texels[][2] = {{1, 3}, {50, 20}, {95, 51}, {120, 52}, {190, 80}, {10, 100}};
+    for (const auto& texel : texels) {
+        const double u = (texel[0] + 0.5) / render::SkyViewLutWidth;
+        const double v = (texel[1] + 0.5) / render::SkyViewLutHeight;
+        const Vec3d direction = render::ComputeSkyViewLutDirection(u, v, height, bottom);
+        CHECK(Near(direction.Length(), 1.0, 1.0e-9));
+        const Vec2d uv = render::ComputeSkyViewLutUv(direction, height, bottom);
+        CHECK(Near(uv.x, SubThenUnit(u, render::SkyViewLutWidth), 1.0e-9));
+        CHECK(Near(uv.y, SubThenUnit(v, render::SkyViewLutHeight), 1.0e-9));
+    }
+}
+
+TEST(SkyAtmosphere_GroundTransmittanceUniform) {
+    // 균일 대기에서 지면 + 0.5 km 천정 transmittance = exp(−σ × 59.5)다(왼쪽 끝 표본 합도 정확).
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    const Vec3d zenith = render::ComputeSkyTransmittanceAtGround(atmosphere, Vec3d(0.0, 0.0, 1.0));
+    CHECK(Near(zenith.x, platform::PlatformMath::Exp(-UniformScattering * 59.5), 1.0e-9));
+    // 낮은 해는 더 어둡고, 최소 고도각보다 낮으면 그 고도각으로 잘린다.
+    const Vec3d low = render::ComputeSkyTransmittanceAtGround(atmosphere, Vec3d(1.0, 0.0, 0.1));
+    CHECK(low.x < zenith.x);
+    render::RenderSkyAtmosphereDesc clamped = atmosphere;
+    clamped.transmittanceMinLightElevationAngle = 90.0f;
+    const Vec3d forced = render::ComputeSkyTransmittanceAtGround(clamped, Vec3d(1.0, 0.0, 0.0));
+    CHECK(Near(forced.x, zenith.x, 1.0e-9));
+}
+
+TEST(SkyAtmosphere_LightSelection) {
+    const render::RenderLightDesc dim = Sun(2.0, 0);
+    const render::RenderLightDesc bright = Sun(5.0, 0);
+    const render::RenderLightDesc tie = Sun(5.0, 0);
+    const render::RenderLightDesc second = Sun(1.0, 1);
+    render::RenderLightDesc none = Sun(9.0, render::RenderNoAtmosphereSunLight);
+    render::RenderLightDesc point = Sun(9.0, 0);
+    point.kind = render::RenderLightKind::Point;
+    const render::RenderLightDesc* lights[] = {&none, &dim, &point, &bright, &tie, &second};
+    const render::RenderLightDesc* selected[render::RenderAtmosphereLightCount] = {};
+    render::SelectSkyAtmosphereLights(Span<const render::RenderLightDesc* const>(lights, 6),
+                                      selected);
+    CHECK(selected[0] == &bright);
+    CHECK(selected[1] == &second);
+    // 원반 휘도 = 색 / (2π(1 − cos 반각))다.
+    render::RenderLightDesc disk = Sun(3.0, 0);
+    disk.sourceRadius = 0.5f;
+    const render::SkyAtmosphereLight light = render::MakeSkyAtmosphereLight(&disk);
+    const double cosHalf = math::Sqrt(1.0 - 0.25);
+    CHECK(Near(light.cosHalfApex, cosHalf, 1.0e-7));
+    CHECK(Near(light.diskLuminance.x, 3.0 / (2.0 * math::Pi<double> * (1.0 - cosHalf)), 1.0e-5));
+    CHECK(!render::MakeSkyAtmosphereLight(nullptr).present);
+}
+
+TEST(SkyAtmosphere_PixelDiskAndAerialPerspective) {
+    // 균일 대기, 카메라 원점(지면), 해는 천정 근처. 하늘 픽셀의 해 방향 = 원반 × transmittance +
+    // LUT.
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance).IsOk());
+    REQUIRE(render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
+                                               luts.multiScattering)
+                .IsOk());
+    const render::SkyAtmosphereViewData view =
+        render::ComputeSkyAtmosphereViewData(atmosphere, Vec3d(), Vec3d(1.0, 0.0, 0.0), 10.0);
+    // 지면 카메라는 지면 + 5 m로 올라간다.
+    CHECK(Near(view.viewHeightCm, (6360.0 + render::SkyCameraAboveGroundKm) * 1.0e5, 1.0e-3));
+    CHECK(Near(view.aerialPerspectiveStartDepthKm, 0.1, 1.0e-7));
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.0, 1.0);
+    sunDesc.sourceRadius = 0.01f;
+    render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
+    REQUIRE(render::BuildSkyViewLut(atmosphere, view, lights[0], luts, luts.skyView).IsOk());
+    const render::SkyAtmospherePixel withDisk = render::EvaluateSkyAtmospherePixel(
+        atmosphere, view, lights, luts, Vec3d(0.0, 0.0, 1.0), 0.0, Vec3d(), 0.0, 0.0);
+    render::SkyAtmosphereLight noDisk[render::RenderAtmosphereLightCount] = {
+        lights[0], render::SkyAtmosphereLight{}};
+    noDisk[0].present = false;
+    const render::SkyAtmospherePixel sky = render::EvaluateSkyAtmospherePixel(
+        atmosphere, view, noDisk, luts, Vec3d(0.0, 0.0, 1.0), 0.0, Vec3d(), 0.0, 0.0);
+    CHECK(withDisk.transmittance == 1.0);
+    const double diskExpected =
+        math::Min(lights[0].diskLuminance.x *
+                      platform::PlatformMath::Exp(-UniformScattering * (60.0 - 0.005)),
+                  render::SkyMaxLightDiskLuminance);
+    // LUT 첫 텍셀 중심은 정확한 천정이 아니다(u = 0.5/256 — 경로가 ~1.6 km 길다): 3%까지 허용한다.
+    CHECK(Near(withDisk.luminance.x - sky.luminance.x, diskExpected, diskExpected * 0.03));
+    // AP: 시작 깊이 안쪽은 기여 없음(가중 0).
+    luts.aerialPerspective.Clear();
+    REQUIRE(luts.aerialPerspective.TryResize(
+        static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+        render::SkyAerialPerspectiveLutSize * render::SkyAerialPerspectiveLutDepth *
+        render::SkyLutChannels));
+    for (float& value : luts.aerialPerspective) {
+        value = 0.5f;
+    }
+
+    const render::SkyAtmospherePixel nearPixel =
+        render::EvaluateSkyAtmospherePixel(atmosphere, view, lights, luts, Vec3d(1.0, 0.0, 0.0),
+                                           0.5, Vec3d(5000.0, 0.0, 0.0), 0.0, 0.0);
+    CHECK(nearPixel.luminance.x == 0.0);
+    CHECK(nearPixel.transmittance == 1.0);
+    // 충분히 멀면 가중 1: LUT 값 그대로다.
+    const render::SkyAtmospherePixel farPixel =
+        render::EvaluateSkyAtmospherePixel(atmosphere, view, lights, luts, Vec3d(1.0, 0.0, 0.0),
+                                           0.5, Vec3d(5.0e6, 0.0, 0.0), 0.0, 0.0);
+    CHECK(Near(farPixel.luminance.x, 0.5, 1.0e-6));
+    CHECK(Near(farPixel.transmittance, 0.5, 1.0e-6));
+}
+
+} // namespace sky_atmosphere_tests_file

@@ -65,6 +65,85 @@
     "patches": []
   },
   "hosts": {
+    "macos-arm64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-DirectXShaderCompiler-1.9.2609-r1/DirectXShaderCompiler-1.9.2609-r1-macos-arm64.tar.gz",
+        "sha256": "9e5f0d6c50ec118592254257d6348890727c2d5eead8a22b4cb8642dfebb6b9d",
+        "size": 153469054
+      },
+      "files": [
+        {
+          "path": "LICENSE.TXT",
+          "sha256": "27a49e35d1da96eba18fba54bc882667ff0ff8c0254f16f2b6e165d605ba7df8",
+          "blake3": "3b96288b07e7bf523f840a86ecbaef9134ff69513bdc9502c4aa7727ad6cea5d",
+          "size": 29241,
+          "role": "notice"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "sha256": "19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d",
+          "blake3": "2162078ff35ec1ee9b3376eabacb1d4385e8a6cd915d6781ce5062f6c79571f2",
+          "size": 11256,
+          "role": "notice"
+        },
+        {
+          "path": "bin/dxc.dSYM/Contents/Info.plist",
+          "sha256": "547284352b603e68e7bddd9d4b10e3211dfb57dce5db96cab9275d3941c0f847",
+          "blake3": "7a7b9179ab230ff7b832bbb64b8970e257b760e248168b59b8386969ec22f379",
+          "size": 632,
+          "role": "symbols"
+        },
+        {
+          "path": "bin/dxc.dSYM/Contents/Resources/DWARF/dxc",
+          "sha256": "7a337b09b50911c5ba927ab7185cace915901ec3a8ef922badf3ce4c374e781d",
+          "blake3": "098780eb287bc9d575b5b9aba6c4fe92fbabb3ee2f3ccdb800d25ce039f8e410",
+          "size": 5703322,
+          "role": "symbols"
+        },
+        {
+          "path": "bin/dxc.dSYM/Contents/Resources/Relocations/aarch64/dxc.yml",
+          "sha256": "b01a136339c5b757cc922829ed2999e4b945614c598bdcccf9d5913d00cbd9dd",
+          "blake3": "524dc074ffd01fb139c8da77c06796492cef316df1fde8d906a54bab204c7c38",
+          "size": 159543,
+          "role": "symbols"
+        },
+        {
+          "path": "bin/dxc",
+          "sha256": "6014d1beadbe1333d7961b3e368481c9ea9ace63d8079a260ab33a4137459f5c",
+          "blake3": "4ef705b776515e42f372289b5bed46723e05cee3ede1a3e1e40d09eafe0a423a",
+          "size": 523664,
+          "role": "tool"
+        },
+        {
+          "path": "lib/libdxcompiler.dylib.dSYM/Contents/Info.plist",
+          "sha256": "c0299bae52ddda8cfd13eb6b52df5c230ba2ac0e41c6d1d73e3e050be59b6e3a",
+          "blake3": "52a534b9d1a75991d1a483a0c0d69393a99cbaa2c18f8f462909325a130e524b",
+          "size": 648,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libdxcompiler.dylib.dSYM/Contents/Resources/DWARF/libdxcompiler.dylib",
+          "sha256": "024be51cba5128c579e50be55622ea8e13fce87869e98b84c470faaba11e3ad8",
+          "blake3": "4ddff2fbe6c9a2e90a06e39a27da489c284323f7d54e5d15c63b2d80ef2f5d91",
+          "size": 438664641,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libdxcompiler.dylib.dSYM/Contents/Resources/Relocations/aarch64/libdxcompiler.dylib.yml",
+          "sha256": "946387bc6e6a8028e44b6c904b35ef3878310954db8e2df2c369f7717fbd96fa",
+          "blake3": "c7d780dcfb15450d5e884423903e34d91804d017c118d06345a6070f5f41b1a9",
+          "size": 11649757,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libdxcompiler.dylib",
+          "sha256": "6b552a556a1ca67d6a30346818956576a4d3fdf26d3aa29158741f58f3c0db78",
+          "blake3": "e2c200f5a2996302fbdba8df809675ed8bd0357b96a451d796e1f1e85a98ac4b",
+          "size": 19430160,
+          "role": "runtime"
+        }
+      ]
+    },
     "windows-x64": {
       "archive": {
         "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-DirectXShaderCompiler-1.9.2609-r1/DirectXShaderCompiler-1.9.2609-r1-windows-x64.tar.gz",
@@ -121,6 +200,6 @@
     "DXC pinned tag v1.9.2609 (2026-09-29, the latest stable release per gh release list, meets the 1.8.2505 or later requirement). Submodules (SPIRV-Headers, SPIRV-Tools, DirectX-Headers) are fetched at that tag's commits. The SPIRV-Headers and SPIRV-Tools commits match the Vulkan SDK 1.4.363.0 tag.",
     "Built outside the engine build with the upstream build settings (exceptions and RTTI, cmake/caches/PredefinedParams.cmake) (Build/Build.ps1 and Build.sh, the prebuilt binary section of the warning policy). dxil.dll is not built (since 1.8.2505 the built-in validator signs).",
     "Only the public header dxcapi.h (which includes WinAdapter.h on non-Windows) is committed. On Windows dxcapi.h uses COM types (IUnknown, HRESULT), so the platform implementation that includes Windows headers first (P4 ShaderFormat) confirms zero warnings.",
-    "There is no macos-arm64 output yet (Build.sh unverified)."
+    "macos-arm64 was built with Build.sh on Apple silicon (macOS 27, Apple clang from Command Line Tools)."
   ]
 }

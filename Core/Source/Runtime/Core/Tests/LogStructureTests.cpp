@@ -1425,6 +1425,9 @@ const bool LogStructureEmergencyProbeRegistered =
 // 설치 전 비상 경로(stderr 바로 쓰기)도 펼친 값을 같은 모양으로 낸다. 자식 프로세스의 stderr로
 // 확인한다(기다림에 시간 한도를 두지 않는다).
 TEST(LogStructureEmergencyPathBeforeInstall) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     CHECK(LogStructureEmergencyProbeRegistered);
     char executable[4096];
     usize executableBytes = 0;

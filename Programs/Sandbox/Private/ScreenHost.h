@@ -49,10 +49,11 @@ enum class ScreenBackend : uint8 {
     D3D12,
     D3D11,
     Vulkan,
-    OpenGL
+    OpenGL,
+    Metal
 };
 
-// --graphics= 값(auto·d3d12·d3d11·vulkan·opengl)을 푼다. 모르는 이름이면 false다.
+// --graphics= 값(auto·d3d12·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 
 const char* ScreenBackendName(ScreenBackend backend) noexcept;

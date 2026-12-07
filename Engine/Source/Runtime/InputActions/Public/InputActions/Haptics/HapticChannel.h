@@ -16,11 +16,11 @@ struct HapticChannel {
     explicit HapticChannel(Allocator& allocator) noexcept : curve(allocator) {
     }
 
-    ROCKS_PROPERTY() bool affectsLeftLarge = true;
-    ROCKS_PROPERTY() bool affectsLeftSmall = true;
-    ROCKS_PROPERTY() bool affectsRightLarge = true;
-    ROCKS_PROPERTY() bool affectsRightSmall = true;
-    ROCKS_PROPERTY() TangentCurve curve;
+    ROCKS_PROPERTY(Edit, Category = "Channel Details") bool affectsLeftLarge = true;
+    ROCKS_PROPERTY(Edit, Category = "Channel Details") bool affectsLeftSmall = true;
+    ROCKS_PROPERTY(Edit, Category = "Channel Details") bool affectsRightLarge = true;
+    ROCKS_PROPERTY(Edit, Category = "Channel Details") bool affectsRightSmall = true;
+    ROCKS_PROPERTY(Edit, Category = "Channel Details") TangentCurve curve;
     // 커브 에셋 slot이다(HapticEffectAsset::curveAssets 번호, 없으면 NoCurveAssetSlot — UE
     // FRuntimeFloatCurve::ExternalCurve, 2.9절 IA9). CopyHapticEffect가 에셋 커브를 curve로
     // 복사하고 비운다(재생은 비운 값만 받는다).

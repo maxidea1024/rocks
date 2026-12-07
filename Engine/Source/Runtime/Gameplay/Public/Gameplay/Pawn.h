@@ -198,11 +198,11 @@ private:
     ROCKS_NATIVE() bool inputEnabled_ = true;
     ROCKS_NATIVE() ObjectHandle playerState_;
     ROCKS_NATIVE() bool placedInWorld_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationPitch")
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationPitch", Edit, Category = "Pawn")
     bool useControllerRotationPitch_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationYaw")
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationYaw", Edit, Category = "Pawn")
     bool useControllerRotationYaw_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationRoll")
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationRoll", Edit, Category = "Pawn")
     bool useControllerRotationRoll_ = false;
     // 이동 입력이다(UE ControlInputVector·LastControlInputVector — 영속하지 않음).
     ROCKS_NATIVE() Vec3d controlInputVector_;

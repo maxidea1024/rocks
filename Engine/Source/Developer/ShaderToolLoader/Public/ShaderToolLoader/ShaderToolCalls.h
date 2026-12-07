@@ -127,6 +127,8 @@ struct SpirvCrossRequest {
     // MSL 버전(major.minor)이다.
     uint32 mslMajor = 0;
     uint32 mslMinor = 0;
+    // MSL 대상 플랫폼이다(false = macOS, true = iOS — 기기·시뮬레이터가 같은 MSL이다).
+    bool mslIos = false;
     // ShaderStageBits 한 비트(자원 배정의 실행 모델)다. HLSL 배정·MSL 배정에만 쓴다.
     uint32 stage = 0;
     // HLSL 5.0: register를 종류의 공간(b·t·u·s)마다 0부터 (set, binding) 순으로 정하고 이름이

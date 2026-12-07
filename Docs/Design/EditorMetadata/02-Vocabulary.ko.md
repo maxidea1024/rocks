@@ -23,7 +23,7 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 | `Category = "A\|B"` | `Category`(16596회) | 범주 경로 | 7.3 (d) |
 | `Advanced` | `AdvancedDisplay`(1364회) | — | 범주 안 고급 묶음 |
 | `DisplayAfter = "field"` | `DisplayAfter`(146회) | 같은 타입(기반 포함) 필드의 도구 이름 | 그 필드 바로 뒤에 보인다. 대상 없음·자기 자신·순환·다른 범주는 오류(UE는 경고 없이 끝에 둔다 — PEH:1340-1433) |
-| `FlattenStruct` | `ShowOnlyInnerProperties`(80회) | — | struct 필드의 머리 행 없이 멤버를 한 단계 위로 올린다(중첩 struct에 재귀 — `PE/DetailLayoutHelpers.cpp:69, 91-92`). struct 필드에만 |
+| `FlattenStruct` | `ShowOnlyInnerProperties`(80회) | — | struct 필드의 머리 행 없이 멤버를 한 단계 위로 올린다(중첩 struct에 재귀 — `PE/DetailLayoutHelpers.cpp:69, 91-92`). 올린 멤버는 자기 `Category`에 보이고, 멤버 `Category`가 struct 타입의 표시 이름(7.3 (c))과 같으면 바깥 필드의 범주에 보인다(UE는 struct 이름과 같으면 부모 범주 — `PE/DetailLayoutHelpers.cpp:147-153`). struct 필드에만 |
 | `NoAlpha` | `HideAlphaChannel`(59회) | — | 색 필드의 alpha 편집 없음. `LinearColor`·`Color` 필드에만 |
 | `NoReset` | `NoResetToDefault`(24회) | — | 되돌리기 열 단추 없음 |
 | `RebuildOnChange` | `ForceRebuildProperty`(6회 — `ObjectMacros.h:1445-1446`) | — | 이 필드 값이 바뀌면 Inspector가 행 구조를 다시 짓는다(UiToolkit 35장 `Refresh`). UE는 다시 지을 필드 이름을 값으로 받지만 Rocks는 격자 전체를 다시 짓는다(행 구조가 값에 따라 바뀌는 필드 — 예: 모드 enum에 따라 다른 struct가 보이는 경우) |
@@ -61,11 +61,19 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 | `Units = "Centimeters"` | `Units`(48회) | 저장 값의 단위. 표시는 편집기 설정이 켜져 있으면 크기에 맞춰 고른 단위다(UE `CalculateDisplayUnit` — `NumericUnitTypeInterface.inl:106-113`) |
 | `Units = "…", FixedUnits` | `ForceUnits`(63회) | 저장·표시 모두 이 단위로 고정(설정과 무관 — `SPropertyEditorNumeric.h:283-290`) |
 
-- 이름은 `DisplayUnit` 열거자 이름이고 대소문자를 구분한다(정규형). UE 엔진 소스는 주로 약어를 대소문자 무시로 쓴다(`Units=cm`·`s`·`deg`·`Hz` — `Runtime/Core/Private/Math/UnitConversion.cpp:690-706`). Rocks는 약어를 받지 않고, 이관 기록(4.5절 `05-Migration.ko.md`)에 약어 → `DisplayUnit` 대응을 둔다. 목록은 UE `EUnit`(`UnitConversion.h:19-97`)과 같되 철자 `Farenheit` → `Fahrenheit`로 바로잡고 `Unspecified`는 두지 않는다(값 없음 = 단위 없음). 대응표는 `DisplayUnit` 선언 주석에 둔다.
+- 이름은 `DisplayUnit` 열거자 이름이고 대소문자를 구분한다(정규형). UE 엔진 소스는 주로 약어를 대소문자 무시로 쓴다(`Units=cm`·`s`·`deg`·`Hz` — `Runtime/Core/Private/Math/UnitConversion.cpp:690-706`). Rocks는 약어를 받지 않고, 이관 기록(4.5절 `05-Migration/README.ko.md`)에 약어 → `DisplayUnit` 대응을 둔다. 목록은 UE `EUnit`(`UnitConversion.h:19-97`)과 같되 철자 `Farenheit` → `Fahrenheit`로 바로잡고 `Unspecified`는 두지 않는다(값 없음 = 단위 없음). 대응표는 `DisplayUnit` 선언 주석에 둔다.
 - 저장 값은 늘 `Units` 기준이고, 입력 `"0.5km"`은 저장 단위로 바꿔 쓴다(UE `NumericUnitTypeInterface.inl:58-97`). 강제·끌기 범위 값도 저장 단위다.
 - 붙일 수 있는 필드: 숫자 스칼라와 그 컨테이너, 숫자 struct(모든 리플렉션 멤버가 재귀로 정수·실수인 struct — `Vec3d`·`Rotator` 등). UE UHT도 숫자·struct 필드만 받는다(`Specifiers/UhtDefaultSpecifiers.cs:229-245`). UE는 `ForceUnits`를 검사하지 않는다 — Rocks는 같은 규칙으로 본다.
 - 공간 단위는 UE와 같은 cm·kg·초다(`Core/Math/UnitConversion.h` 머리 주석). 위치·거리 필드는 `Units = "Centimeters"`가 기본 표기다.
-- 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnit.h`에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
+- 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnitConversion.h`(`DisplayUnit.h`는 리플렉션 스키마가 include하므로 enum만)에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e2). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
+
+CU1e2 구현 결정(UE `Core/Private/Math/UnitConversion.cpp`·`Public/Math/UnitConversion.inl`·`Slate/Public/Widgets/Input/NumericUnitTypeInterface.inl` 그대로, 다음만 다르다):
+
+- **종류·계수:** UE `EUnitType` 24종과 종류별 통일 계수(길이는 m, 각도는 도, 속도는 km/h …)를 쓴다. 온도는 켈빈을 거치는 아핀 변환이다. 계수 없는 종류(밝기·dB·EV·임펄스 N·s·픽셀 밀도)는 같은 단위끼리만 의미가 있다. UE `cm/s² → m/s²` 계수는 float 리터럴 `0.01f`라 오차가 있지만 Rocks는 정확한 0.01이다(`UnitConversion.h` 정확도 정책).
+- **호환 안 되는 환산은 오류다.** UE `Convert`는 종류가 다르면 값을 그대로 돌려준다(조용한 대체) — Rocks `ConvertDisplayUnit`은 TypeMismatch다. `None`(UE `Unspecified`)은 어느 단위와도 호환이고 값을 그대로 둔다.
+- **표시 단위:** `FixedUnits`면 저장 단위, 아니면 설정(`DisplayUnitSettings` — UE `FUnitSettings` 기본 표시 단위표)의 종류별 표시 단위 목록으로 고른다(UE `CalculateDisplayUnit` — 목록이 비면 `QuantizeUnitsToBestFit` 최적 단위). 설정은 전역 상태가 아니라 인자다(편집기 설정이 가진다).
+- **입력 식:** UE `FUnitExpressionParser`와 같은 문법이다 — 숫자(소수점 `.`, 지수 없음 — `1EV`·`1e`가 단위와 겹치지 않게), 숫자 뒤 공백 허용 단위 약어(가장 긴 대소문자 무시 일치, UE 후보표 + `Fahrenheit` 철자), `+ - * /`, 괄호, 단항 `+ -`, 맨 앞 `+= -= *= /=`(지금 값과 연산). 단위 없는 항은 입력 단위로 보고, 호환 안 되는 단위 더하기·빼기, 단위끼리 곱하기, 단위로 나누기, 0으로 나누기는 오류다. UE는 `+=`의 지금 값을 단위 없는 값(= 입력 단위)으로 다뤄 저장 단위와 입력 단위가 다르면 틀린 값이 된다 — Rocks는 지금 값을 저장 단위 값으로 넘긴다. 맨 앞 연산은 나머지 식 전체에 건다(`*= 1 + 2`는 지금 값 × 3 — UE는 토큰을 끼워 지금 값 × 1 + 2가 된다).
+- **UE와 다른 그 밖의 것(CU1e2 리뷰):** 숫자는 공용 `TryParseDouble`로 읽는다(가장 가까운 값). 단위 후보는 길이가 같으면 대소문자까지 맞는 것(`1ns`는 나노초 — UE는 표 순서라 뉴턴초), 표시 약어 `hr`도 받는다(UE 후보는 `hrs`뿐). 중첩은 64단계까지(UE는 재귀하지 않는다). 밀도 크기 맞춤은 크기 순 사슬이다(UE 표는 값이 틀린 단위로 간다). rpm은 주파수 크기 맞춤 계열에서 뺀다(UE는 0 Hz가 된다). 라디안 계수는 정확한 double π다(UE `UE_PI`는 float). 결과가 유한하지 않으면 Overflow(UE는 Clamp한다). 설정의 다른 종류 표시 단위는 `ValidateDisplayUnitSettings`가 거르고 선택은 건너뛴다.
 
 ### 2.5 문자열·후보
 

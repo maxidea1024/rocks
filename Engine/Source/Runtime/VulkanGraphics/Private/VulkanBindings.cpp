@@ -567,9 +567,14 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
             write.descriptorType = binding.type;
             if (binding.source == BindingSource::Texture) {
                 const TextureRecord* texture = BoundTexture(binding.stage, binding.binding);
+                // 깊이·스텐실 이미지는 DEPTH_STENCIL_READ_ONLY에서 읽는다(LayoutFor와 같은 기준).
+                const bool depthStencil =
+                    texture != nullptr && (texture->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT |
+                                                              VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
                 images[count] = {VK_NULL_HANDLE,
                                  texture != nullptr ? texture->view : VK_NULL_HANDLE,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                                 depthStencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                              : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
                 write.pImageInfo = &images[count];
             } else if (binding.source == BindingSource::Sampler ||
                        binding.source == BindingSource::SharedSampler) {

@@ -46,6 +46,31 @@ ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.
 ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
+// 투명 pass(28.3절 RS5b, 원문 /Engine/Private/BasePass/TranslucentPass.rsf): 투명 블렌드
+// 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
+ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
+// 굴절 누적 pass(28.4절 RS5c, 원문 /Engine/Private/BasePass/DistortionPass.rsf): 굴절 머티리얼만의
+// 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷이다.
+ROCKS_SHADER_TYPE_NAME(DistortionVertexType, "DistortionVertex");
+ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
+// 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
+// DistortionApply)다.
+ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
+// — 엔진 타입, 퍼뮤테이션 없음): LUT CS 넷(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
+// slot 0은 lutTarget 또는 volumeTarget)과 하늘 pass PS(View·SkyAtmosphere·SkyAtmospherePass, VS는
+// FullscreenTriangleVertex, 출력은 SceneColor One·SrcAlpha 블렌드)다.
+ROCKS_SHADER_TYPE_NAME(SkyTransmittanceLutComputeType, "SkyTransmittanceLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyMultiScatteringLutComputeType, "SkyMultiScatteringLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyViewLutComputeType, "SkyViewLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyAerialPerspectiveVolumeComputeType, "SkyAerialPerspectiveVolumeCompute");
+ROCKS_SHADER_TYPE_NAME(SkyAtmospherePixelType, "SkyAtmospherePixel");
+// sky atmosphere LUT CS의 쓰기 대상 이름과 group 크기(2D 8×8, AP 4×4×4)다.
+inline constexpr char SkyLutTargetName[] = "lutTarget";
+inline constexpr char SkyVolumeTargetName[] = "volumeTarget";
+inline constexpr uint32 SkyLutGroupSide = 8;
+inline constexpr uint32 SkyAerialPerspectiveGroupSide = 4;
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
@@ -159,6 +184,13 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절)인가다. 투명 머티리얼은 투명
+// pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
+ROCKS_RENDERERSHADERS_API bool
+DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

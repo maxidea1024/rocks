@@ -39,7 +39,7 @@ Metal 판정은 UE처럼 GPU family별 정적 표다(4.4절). Rocks Metal backen
 - 플랫폼이 필요한 이유: 같은 backend도 플랫폼마다 받아 주는 장치가 다르다. Vulkan은 데스크톱(BC)과 Android(ASTC·ETC2)가 다르고, OpenGL은 Windows에서는 개발용 미리보기(GLES31_PC)일 뿐 쿠킹 대상이 아니다.
 - 쿠커는 프로필의 플랫폼을 프로필 id로 얻는다(엔진 프로필 파일이 필수라 id가 곧 플랫폼 이름 — `Windows`·`Mac`·`Android`). 프로필에 플랫폼 칸을 따로 둘지는 에셋 세션이 정한다.
 
-**쿠킹 대상 조합.** 표가 칸을 가진 조합은 여섯이다: D3D12·Windows, D3D11·Windows, Vulkan·Windows, Vulkan·Android, OpenGL·Android, Metal·Mac. 그 밖의 조합(OpenGL·Windows 미리보기, Vulkan·Mac 등 9개)은 쿠킹 대상이 아니다. `IsCookSamplingTarget`이 거짓이고 모든 형식의 보장이 `None`이며 장치 생성은 대조하지 않는다.
+**쿠킹 대상 조합.** 표가 칸을 가진 조합은 여덟이다: D3D12·Windows, D3D11·Windows, Vulkan·Windows, Vulkan·Android, OpenGL·Android, Metal·Mac, Metal·IOS, Metal·IOSSimulator. 뒤의 둘은 같은 칸(Metal·iOS)을 쓴다(IosPlatform 7.3절). 그 밖의 조합(OpenGL·Windows 미리보기, Vulkan·Mac 등 9개)은 쿠킹 대상이 아니다. `IsCookSamplingTarget`이 거짓이고 모든 형식의 보장이 `None`이며 장치 생성은 대조하지 않는다.
 
 **backend별 보장과 출처.**
 
@@ -51,38 +51,39 @@ Metal 판정은 UE처럼 GPU family별 정적 표다(4.4절). Rocks Metal backen
 | Vulkan·Android | Vulkan 1.1, graphics queue | 같은 필수 표 | ASTC LDR 전부(`textureCompressionASTC_LDR` 정의 형식)와 ETC2·EAC 전부(`textureCompressionETC2`). UE `VulkanAndroidPlatform.h:138–139`가 둘 다 참이고 Android Vulkan BC는 `r.Vulkan.SupportsBCTextureFormats` 기본 꺼짐이다. Vulkan 사양은 세 압축 묶음 가운데 하나만 요구하므로 엔진 요구로 둔다. ETC2는 지금 쿠킹하지 않지만(12.16.2 Multi 후속) OpenGL ES 열(ES 3.0 core)과 맞춘다 |
 | OpenGL·Android | ES 3.2 context | ES 3.2 Table 8.10 TF 열(texture-filterable), 32F는 TF가 없어 샘플만(`GL_OES_texture_float_linear`는 확장), ETC2·EAC는 ES 3.0 core, ASTC LDR은 ES 3.2 core(`KHR_texture_compression_astc_ldr` 편입) | 없음 |
 | Metal·Mac | Apple7 이상(SH5에서 생성이 거부) | Apple "Metal Feature Set Tables"(2026-10-23판) Apple7 열(각주 1: Metal 3·4 장치는 모두 Apple7 열 이상): 8·16비트 unorm·snorm·float와 묶음 32비트 형식은 Filter, 32비트 float는 샘플만(Note: 모든 형식은 샘플 가능) | BC 전부(`supportsBCTextureCompression` — 각주 9 "All Apple7 and Apple8 macOS devices have support"), 32F 선형 필터(`supports32BitFloatFiltering` — UE Mac 쿠킹도 `bSupportFilteredFloat32Textures = true`, `GenericMacTargetPlatformControls.h:99`). Metal backend(SH5)가 장치 생성 때 대조한다 |
+| Metal·iOS(IOS·IOSSimulator) | 기기 Apple7 이상, 시뮬레이터 Apple2 이상(시뮬레이터 GPU가 알리는 최고 계열 — IosPlatform 7.1절) | 같은 Apple 표의 Apple2 열: Metal·Mac과 같은 비압축 Filter, 32비트 float는 샘플만(iOS는 `supports32BitFloatFiltering`을 보장하지 않는다) | ASTC LDR 전부와 ETC2·EAC 전부(Apple2부터 — iOS 프로필은 ASTC). BC는 보장하지 않는다(`supportsBCTextureCompression`이 iOS에서 거짓) |
 
 부모 결정(2026-11-26)과 다르게 확인한 것: Apple 표의 Apple7 열에는 ASTC LDR Filter가 있다(ASTC pixel formats — Apple2부터). 그래도 Mac ASTC는 보장으로 두지 않는다(결정대로 — Mac 프로필은 BC 표를 쓰므로 영향이 없고, Metal 대응표가 없는 동안 넓게 약속하지 않는다). ETC2·ASTC HDR·16비트 묶음(B5G6R5 등)·R8/RG8 sRGB도 같은 이유로 Mac에서 보장하지 않는다. SH5에서 Metal 대응표를 만들 때 다시 본다(17절).
 
 **형식 표.** F = 샘플 + 선형 필터(API 최소), S = 샘플만(API 최소), E = 샘플 + 선형 필터(엔진 요구), — = 보장 없음. 대체 계열은 아래 "보장 비압축 대체"에 쓴다(L8 = 8비트 선형, S8 = 8비트 sRGB, HP = 고정밀, 없음 = 쿠킹 대상 아님). 정수 형식·`R64Uint`·깊이·스텐실·비디오는 쿠킹 텍스처 형식이 아니어서 모두 보장 없음으로 둔다(사양상 샘플이 되는 것도 약속하지 않는다 — 필요해지면 표를 넓힌다). 코드 표(`CookSampling.cpp`)는 이 표와 행마다 같고, 유효 형식마다 행이 정확히 하나인지 시험이 확인한다.
 
-| 형식 | D3D12·W | D3D11·W | Vulkan·W | Vulkan·A | OpenGL·A | Metal·Mac | 대체 계열 |
-|---|---|---|---|---|---|---|---|
-| `R8Unorm`·`A8Unorm`·`RG8Unorm`·`RGBA8Unorm` | F | F | F | F | F | F | L8 |
-| `RGBA8UnormSrgb` | F | F | F | F | F | F | S8 |
-| `RG8Snorm`·`RGBA8Snorm` | F | F | F | F | F | F | HP |
-| `R8UnormSrgb`·`RG8UnormSrgb` | — | — | — | — | — | — | S8 |
-| `RGB8Unorm` | — | — | — | — | F | — | L8 |
-| `RGB8UnormSrgb` | — | — | — | — | F | — | S8 |
-| `BGRA8Unorm` | F | F | F | F | — | F | L8 |
-| `BGRA8UnormSrgb` | F | F | F | F | — | F | S8 |
-| `R16Unorm`·`RG16Unorm`·`RGBA16Unorm` | F | F | E | — | — | F | HP |
-| `RG16Snorm`·`RGBA16Snorm` | F | F | — | — | — | F | HP |
-| `R16Float`·`RG16Float`·`RGBA16Float` | F | F | F | F | F | F | HP |
-| `R32Float`·`RG32Float`·`RGBA32Float` | F | F | E | S | S | E | HP |
-| `RGB32Float` | — | — | — | — | S | — | HP |
-| `R5G6B5Unorm` | F | F | F | F | F | — | L8 |
-| `B5G5R5A1Unorm` | F | F | F | F | — | — | L8 |
-| `RGB10A2Unorm`·`RG11B10Ufloat`·`RGB9E5Ufloat` | F | F | F | F | F | F | HP |
-| `BC1Unorm`·`BC2Unorm`·`BC3Unorm`·`BC4Unorm`·`BC5Unorm`·`BC7Unorm` | F | F | E | — | — | E | L8 |
-| `BC1UnormSrgb`·`BC2UnormSrgb`·`BC3UnormSrgb`·`BC7UnormSrgb` | F | F | E | — | — | E | S8 |
-| `BC6HUfloat` | F | F | E | — | — | E | HP |
-| `ETC2RGB8Unorm`·`ETC2RGBA8Unorm`·`EACR11Unorm`·`EACRG11Unorm` | — | — | — | E | F | — | L8 |
-| `ETC2RGB8UnormSrgb`·`ETC2RGBA8UnormSrgb` | — | — | — | E | F | — | S8 |
-| ASTC LDR `ASTC{4x4,6x6,8x8,10x10,12x12}Unorm` | — | — | — | E | F | — | L8 |
-| ASTC LDR `ASTC{…}UnormSrgb` | — | — | — | E | F | — | S8 |
-| ASTC HDR `ASTC{…}Hdr` | — | — | — | — | — | — | HP |
-| 정수 16종(`R8Uint`·`R8Sint`·`RG8Uint`·`RGBA8Uint`, 16·32비트 Uint·Sint)·`R64Uint`·깊이 5종·`NV12`·`P010` | — | — | — | — | — | — | 없음 |
+| 형식 | D3D12·W | D3D11·W | Vulkan·W | Vulkan·A | OpenGL·A | Metal·Mac | Metal·iOS | 대체 계열 |
+|---|---|---|---|---|---|---|---|---|
+| `R8Unorm`·`A8Unorm`·`RG8Unorm`·`RGBA8Unorm` | F | F | F | F | F | F | F | L8 |
+| `RGBA8UnormSrgb` | F | F | F | F | F | F | F | S8 |
+| `RG8Snorm`·`RGBA8Snorm` | F | F | F | F | F | F | F | HP |
+| `R8UnormSrgb`·`RG8UnormSrgb` | — | — | — | — | — | — | — | S8 |
+| `RGB8Unorm` | — | — | — | — | F | — | — | L8 |
+| `RGB8UnormSrgb` | — | — | — | — | F | — | — | S8 |
+| `BGRA8Unorm` | F | F | F | F | — | F | F | L8 |
+| `BGRA8UnormSrgb` | F | F | F | F | — | F | F | S8 |
+| `R16Unorm`·`RG16Unorm`·`RGBA16Unorm` | F | F | E | — | — | F | F | HP |
+| `RG16Snorm`·`RGBA16Snorm` | F | F | — | — | — | F | F | HP |
+| `R16Float`·`RG16Float`·`RGBA16Float` | F | F | F | F | F | F | F | HP |
+| `R32Float`·`RG32Float`·`RGBA32Float` | F | F | E | S | S | E | S | HP |
+| `RGB32Float` | — | — | — | — | S | — | — | HP |
+| `R5G6B5Unorm` | F | F | F | F | F | — | — | L8 |
+| `B5G5R5A1Unorm` | F | F | F | F | — | — | — | L8 |
+| `RGB10A2Unorm`·`RG11B10Ufloat`·`RGB9E5Ufloat` | F | F | F | F | F | F | F | HP |
+| `BC1Unorm`·`BC2Unorm`·`BC3Unorm`·`BC4Unorm`·`BC5Unorm`·`BC7Unorm` | F | F | E | — | — | E | — | L8 |
+| `BC1UnormSrgb`·`BC2UnormSrgb`·`BC3UnormSrgb`·`BC7UnormSrgb` | F | F | E | — | — | E | — | S8 |
+| `BC6HUfloat` | F | F | E | — | — | E | — | HP |
+| `ETC2RGB8Unorm`·`ETC2RGBA8Unorm`·`EACR11Unorm`·`EACRG11Unorm` | — | — | — | E | F | — | E | L8 |
+| `ETC2RGB8UnormSrgb`·`ETC2RGBA8UnormSrgb` | — | — | — | E | F | — | E | S8 |
+| ASTC LDR `ASTC{4x4,6x6,8x8,10x10,12x12}Unorm` | — | — | — | E | F | — | E | L8 |
+| ASTC LDR `ASTC{…}UnormSrgb` | — | — | — | E | F | — | E | S8 |
+| ASTC HDR `ASTC{…}Hdr` | — | — | — | — | — | — | — | HP |
+| 정수 16종(`R8Uint`·`R8Sint`·`RG8Uint`·`RGBA8Uint`, 16·32비트 Uint·Sint)·`R64Uint`·깊이 5종·`NV12`·`P010` | — | — | — | — | — | — | — | 없음 |
 
 backend Private 표와 맞춘 근거: Vulkan `R5G6B5Unorm`은 `R5G6B5_UNORM_PACK16`, `B5G5R5A1Unorm`은 `A1R5G5B5_UNORM_PACK16`, `RGB10A2Unorm`은 `A2B10G10R10_UNORM_PACK32`, `A8Unorm`은 R8 + 성분 대응이라(8.5절) 모두 필수 표에 든다. OpenGL `A8Unorm`은 R8 + swizzle(TF)이고, `BGRA8Unorm`·R8/RG8 sRGB·norm16은 확장이라 보장이 아니며 `B5G5R5A1Unorm`·`BGRA8UnormSrgb`는 대응이 없다(8.6절). D3D `RGB8*`·R8/RG8 sRGB는 DXGI 형식이 없다(8.4절).
 

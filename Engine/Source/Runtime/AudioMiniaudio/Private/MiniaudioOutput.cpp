@@ -338,6 +338,10 @@ private:
 
         ma_context_config config = ma_context_config_init();
         config.allocationCallbacks = callbacks_;
+        // iOS 오디오 세션 범주는 다른 앱 소리와 섞이고 무음 스위치를 따르는 Ambient다(재생만 한다 —
+        // Docs/Design/IosPlatform.ko.md 8절 U1). miniaudio 기본값은 PlayAndRecord라 마이크 권한을
+        // 묻는다. 다른 플랫폼은 이 값을 읽지 않는다.
+        config.coreaudio.sessionCategory = ma_ios_session_category_ambient;
         const ma_result initialized = ma_context_init(nullptr, 0, &config, &context_);
         if (initialized != MA_SUCCESS) {
             native_ = initialized;

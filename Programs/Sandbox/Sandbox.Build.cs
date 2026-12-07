@@ -30,7 +30,9 @@ public sealed class SandboxProgram : ModuleRules
     public override NativeModuleInput Configure(BuildContext context)
     {
         bool release = context.Configuration == NativeConfiguration.Release;
-        bool shaderProvider = !release;
+        // iOS cannot start the shader compile worker (no child processes), so the app opens host-cooked engine shaders only
+        // (Docs/Design/IosPlatform.ko.md ND10).
+        bool shaderProvider = !release && context.Platform != NativePlatform.IOS;
         bool openGl = context.Platform != NativePlatform.Windows || !release;
         // The self-test reads the trace file of --trace-file with TraceAnalysis (Developer) outside Release only.
         bool traceAnalysis = !release;
@@ -43,13 +45,15 @@ public sealed class SandboxProgram : ModuleRules
             AndroidPackage = context.Platform == NativePlatform.Android
                 ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"))
                 : null,
+            // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
+            IosPackage = context.Platform == NativePlatform.IOS ? new IosPackage("com.rocks.sandbox", EngineContent: true) : null,
             Sources = context.Sources("Programs/Sandbox/Private"),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "D3D12Graphics",
-                "D3D11Graphics", "VulkanGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
+                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>())]

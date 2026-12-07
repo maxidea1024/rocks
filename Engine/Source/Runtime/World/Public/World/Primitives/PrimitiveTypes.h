@@ -13,22 +13,22 @@ enum class CanBeCharacterBase : uint8 {
     No,
     Yes,
     // 소유 Actor가 정한다(UE AActor::CanBeBaseForCharacter).
-    Owner
+    Owner ROCKS_ENUMERATOR(DisplayName = "(Owner)")
 };
 
 // custom depth stencil 쓰기 mask다(UE ERendererStencilMask — PrimitiveComponent.h:122, 순번 값).
 ROCKS_ENUM()
 enum class RendererStencilMask : uint8 {
     Default,
-    Mask255,
-    Mask1,
-    Mask2,
-    Mask4,
-    Mask8,
-    Mask16,
-    Mask32,
-    Mask64,
-    Mask128
+    Mask255 ROCKS_ENUMERATOR(DisplayName = "All bits (255), ignore depth"),
+    Mask1 ROCKS_ENUMERATOR(DisplayName = "First bit (1), ignore depth"),
+    Mask2 ROCKS_ENUMERATOR(DisplayName = "Second bit (2), ignore depth"),
+    Mask4 ROCKS_ENUMERATOR(DisplayName = "Third bit (4), ignore depth"),
+    Mask8 ROCKS_ENUMERATOR(DisplayName = "Fourth bit (8), ignore depth"),
+    Mask16 ROCKS_ENUMERATOR(DisplayName = "Fifth bit (16), ignore depth"),
+    Mask32 ROCKS_ENUMERATOR(DisplayName = "Sixth bit (32), ignore depth"),
+    Mask64 ROCKS_ENUMERATOR(DisplayName = "Seventh bit (64), ignore depth"),
+    Mask128 ROCKS_ENUMERATOR(DisplayName = "Eighth bit (128), ignore depth")
 };
 
 } // namespace rocks

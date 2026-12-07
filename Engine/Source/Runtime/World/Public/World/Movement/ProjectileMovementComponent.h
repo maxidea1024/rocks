@@ -315,34 +315,75 @@ protected:
 private:
     Vec3d ComputeAcceleration(const Vec3d& velocity) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "initialSpeed") double initialSpeed_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSpeed") double maxSpeed_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotationFollowsVelocity")
+    ROCKS_PROPERTY(ReadOnly, Name = "initialSpeed", Edit, Category = "Projectile", Min = 0,
+                   Units = "CentimetersPerSecond",
+                   Help = "Speed at spawn. Zero uses the velocity length.")
+    double initialSpeed_ = 0.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSpeed", Edit, Category = "Projectile", Min = 0,
+                   Units = "CentimetersPerSecond", Help = "Speed limit. Zero means no limit.")
+    double maxSpeed_ = 0.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "rotationFollowsVelocity", Edit, Category = "Projectile",
+                   Help = "Rotate to face the direction of travel.")
     bool rotationFollowsVelocity_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotationRemainsVertical")
+    ROCKS_PROPERTY(ReadOnly, Name = "rotationRemainsVertical", Edit, Category = "Projectile",
+                   EnableIf = "rotationFollowsVelocity",
+                   Help = "Keep pitch at zero while following the velocity.")
     bool rotationRemainsVertical_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialVelocityInLocalSpace")
+    ROCKS_PROPERTY(ReadOnly, Name = "initialVelocityInLocalSpace", Edit, Category = "Projectile",
+                   Help = "Treat the initial velocity as local to the component.")
     bool initialVelocityInLocalSpace_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping") bool forceSubStepping_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "simulationEnabled") bool simulationEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "projectileGravityScale") double projectileGravityScale_ = 1.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "homing") bool homing_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "homingAccelerationMagnitude")
+    ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping", Edit, Category = "Projectile Simulation",
+                   Help = "Always split the simulation into substeps.")
+    bool forceSubStepping_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "simulationEnabled", Edit, Category = "Projectile Simulation",
+                   Help = "Run the projectile simulation.")
+    bool simulationEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "projectileGravityScale", Edit, Category = "Projectile",
+                   Help = "Scale applied to world gravity.")
+    double projectileGravityScale_ = 1.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "homing", Edit, Category = "Homing",
+                   DisplayName = "Is Homing Projectile",
+                   Help = "Accelerate toward the homing target.")
+    bool homing_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "homingAccelerationMagnitude", Edit, Category = "Homing",
+                   Units = "CentimetersPerSecondSquared",
+                   Help = "Acceleration toward the homing target.")
     double homingAccelerationMagnitude_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep")
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep", Edit,
+                   Category = "Projectile Simulation", Min = 0.0166, Max = 0.5, Units = "Seconds",
+                   Help = "Largest time step of one substep.")
     double maxSimulationTimeStep_ = DefaultMaxSimulationTimeStep;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationIterations")
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationIterations", Edit,
+                   Category = "Projectile Simulation", Min = 1, Max = 25,
+                   Help = "Largest number of substeps per tick.")
     int32 maxSimulationIterations_ = DefaultMaxSimulationIterations;
-    ROCKS_PROPERTY(ReadOnly, Name = "shouldBounce") bool shouldBounce_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "bounciness") double bounciness_ = DefaultBounciness;
-    ROCKS_PROPERTY(ReadOnly, Name = "friction") double friction_ = DefaultFriction;
-    ROCKS_PROPERTY(ReadOnly, Name = "bounceVelocityStopSimulatingThreshold")
+    ROCKS_PROPERTY(ReadOnly, Name = "shouldBounce", Edit, Category = "Projectile Bounces",
+                   Help = "Bounce on blocking hits instead of stopping.")
+    bool shouldBounce_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "bounciness", Edit, Category = "Projectile Bounces", Min = 0,
+                   Help = "Share of velocity kept along the hit normal.")
+    double bounciness_ = DefaultBounciness;
+    ROCKS_PROPERTY(ReadOnly, Name = "friction", Edit, Category = "Projectile Bounces", Min = 0,
+                   Help = "Velocity lost along the surface on bounces.")
+    double friction_ = DefaultFriction;
+    ROCKS_PROPERTY(ReadOnly, Name = "bounceVelocityStopSimulatingThreshold", Edit,
+                   Category = "Projectile Bounces", Units = "CentimetersPerSecond",
+                   Help = "Speed below which bouncing stops the simulation.")
     double bounceVelocityStopSimulatingThreshold_ = DefaultBounceStopThreshold;
-    ROCKS_PROPERTY(ReadOnly, Name = "minFrictionFraction") double minFrictionFraction_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "bounceAngleAffectsFriction")
+    ROCKS_PROPERTY(ReadOnly, Name = "minFrictionFraction", Edit, Advanced,
+                   Category = "Projectile Bounces", Min = 0, Max = 1,
+                   Help = "Smallest friction applied when the bounce angle affects friction.")
+    double minFrictionFraction_ = 0.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "bounceAngleAffectsFriction", Edit,
+                   Category = "Projectile Bounces",
+                   Help = "Scale friction by the angle of the bounce.")
     bool bounceAngleAffectsFriction_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sweepCollision") bool sweepCollision_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "bounceAdditionalIterations")
+    ROCKS_PROPERTY(ReadOnly, Name = "sweepCollision", Edit, Category = "Projectile Simulation",
+                   Help = "Sweep against the world while moving.")
+    bool sweepCollision_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "bounceAdditionalIterations", Edit,
+                   Category = "Projectile Simulation", Min = 0, Max = 4,
+                   Help = "Extra substeps allowed in a tick after bounces.")
     int32 bounceAdditionalIterations_ = DefaultBounceAdditionalIterations;
     ROCKS_NATIVE() ObjectHandle homingTarget_;
     ROCKS_NATIVE() Vec3d pendingForce_;

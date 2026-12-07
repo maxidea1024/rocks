@@ -65,7 +65,10 @@ constexpr NameEntry<ImageFormatExpansion> ImageFormatExpansionNames[] = {
 
 constexpr NameEntry<SpirvTargetEnv> TargetEnvNames[] = {{"vulkan1.1", SpirvTargetEnv::Vulkan1_1}};
 
-constexpr NameEntry<MslPlatform> MslPlatformNames[] = {{"macos", MslPlatform::MacOS}};
+constexpr NameEntry<MslPlatform> MslPlatformNames[] = {
+    {"macos", MslPlatform::MacOS},
+    {"ios", MslPlatform::IOS},
+    {"ios-simulator", MslPlatform::IOSSimulator}};
 
 constexpr NameEntry<ShaderHost> HostNames[] = {{"windows-x64", ShaderHost::WindowsX64},
                                                {"macos-arm64", ShaderHost::MacosArm64}};

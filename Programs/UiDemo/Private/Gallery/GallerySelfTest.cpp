@@ -27,6 +27,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
+#include <Platform/Path.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -34,6 +35,8 @@
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>
 #include <ToolElements/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/CheckBoxList.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
@@ -214,7 +217,8 @@ enum Failure : int {
     GameUiFailed = 288,
     GameUiMoreFailed = 289,
     FilteringFailed = 290,
-    NotificationsFailed = 291
+    NotificationsFailed = 291,
+    DialogsFailed = 292
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -2524,6 +2528,162 @@ bool VerifyNotifications(Application& app, DockManager& area, EditorPartsPage& p
     return true;
 }
 
+// self-test의 모달 창 서비스다(41.3절 — 292). 실제 창 대신 내용을 갤러리 Overlay 위 층에 두고,
+// 닫으면 다음 Flush에서 뗀다(창 호스트처럼 다음 프레임에 빠진다 — 키·누름 처리 중에 떼지 않는다).
+class SelfTestModalService final : public ModalWindowService {
+public:
+    explicit SelfTestModalService(Overlay& host) noexcept : host_(host) {
+    }
+
+    Result<ModalWindowId> OpenModal(ModalWindowRequest&& request,
+                                    const SharedPtr<Element>& content) noexcept override {
+        if (!content || content->Parent() || open_ != 0) {
+            return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Flush();
+        // 실제 창 호스트처럼 다른 창에 붙은 내용은 받지 않는다.
+        if (content->FindUiHostServices()) {
+            return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto added = host_.TryAddSlot(content, ModalLayer); !added) {
+            return Result<ModalWindowId>::Failure(added.Error());
+        }
+
+        onCloseRequested_ = Move(request.onCloseRequested);
+        content_ = content;
+        open_ = ++nextId_;
+        return Result<ModalWindowId>::Success(open_);
+    }
+
+    Result<void> CloseModal(ModalWindowId id) noexcept override {
+        if (id == 0 || id != open_) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        open_ = 0;
+        onCloseRequested_.Unbind();
+        ++closes;
+        return Result<void>::Success();
+    }
+
+    // 닫힌 내용을 Overlay에서 뗀다.
+    void Flush() noexcept {
+        if (open_ == 0 && content_) {
+            (void)host_.RemoveChild(*content_);
+            content_ = nullptr;
+        }
+    }
+
+    bool IsOpen() const noexcept {
+        return open_ != 0;
+    }
+
+    int32 closes = 0;
+
+private:
+    // 알림 목록(1) 위 층이다.
+    static constexpr int32 ModalLayer = 2;
+
+    Overlay& host_;
+    SharedPtr<Element> content_;
+    Delegate<void()> onCloseRequested_{};
+    ModalWindowId open_ = 0;
+    ModalWindowId nextId_ = 0;
+};
+
+// 대화상자(41.3절 a3b — 292): 갤러리 Dialogs 단추가 모달 대화상자를 열고, 단추·Escape·Enter·Apply
+// to All·체크 목록 머리 체크로 닫은 결과가 상태 글자에 남는다.
+bool VerifyDialogs(Application& app, DockManager& area, EditorPartsPage& page, Overlay& host,
+                   const Geometry& viewport) noexcept {
+    Allocator& allocator = page.data->allocator;
+    DialogsSample* sample = page.dialogs.Get();
+    auto service = SharedPtr<SelfTestModalService>::TryMake(allocator, host);
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Dialogs {Step} check failed", step);
+        return false;
+    };
+    if (!sample || !service || !app.SetModalWindowService(service.Value())) {
+        return fail("setup");
+    }
+
+    // 끝나면 서비스를 뗀다(뒤 시험은 모달 없이).
+    auto detach = MakeScopeExit([&]() noexcept {
+        service.Value()->Flush();
+        (void)app.SetModalWindowService({});
+    });
+    const auto paint = [&]() noexcept {
+        service.Value()->Flush();
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto press = [&](Element* element) noexcept {
+        const auto at = element ? Center(element) : Optional<Vec2>{};
+        return at && Click(app, *at) && paint();
+    };
+    const auto key = [&](input::Key pressed) noexcept {
+        return app.RouteKey(0, input::InputEvent::KeyDown(pressed)).IsOk() &&
+               app.RouteKey(0, input::InputEvent::KeyUp(pressed)).IsOk() && paint();
+    };
+    // 단추로 열고 한 번 그린다(대화상자 배치).
+    const auto open = [&](Button* button) noexcept {
+        return button && Reveal(app, *button, viewport) && press(button) &&
+               service.Value()->IsOpen() && sample->LastDialog() &&
+               sample->LastDialog()->IsOpen() && paint();
+    };
+    if (!area.ActivateTab(GalleryWindow::EditorPartsTab) || !paint()) {
+        return fail("tab");
+    }
+
+    // Message Info: OK 단추.
+    if (!open(sample->MessageInfoButton()) || sample->LastDialog()->ButtonCount() != 1 ||
+        !press(sample->LastDialog()->ButtonAt(0)) || service.Value()->IsOpen() ||
+        sample->Status() != "Message: OK") {
+        return fail("message info");
+    }
+
+    // Message Warning: Escape는 Cancel이다(처음 초점은 Yes 단추).
+    if (!open(sample->MessageWarningButton()) || sample->LastDialog()->ButtonCount() != 3 ||
+        app.GetFocus(0).Get() != sample->LastDialog()->ButtonAt(0) || !key(input::Key::Escape) ||
+        service.Value()->IsOpen() || sample->Status() != "Message: Cancel") {
+        return fail("message warning");
+    }
+
+    // Message Error: Apply to All을 켜고 Yes는 Yes All이다.
+    if (!open(sample->MessageErrorButton())) {
+        return fail("message error open");
+    }
+
+    auto* message = ElementCast<MessageDialog>(sample->LastDialog());
+    if (!message || !message->ApplyToAllCheckBox() ||
+        message->ApplyToAllCheckBox()->GetVisibility() != Visibility::Visible ||
+        !press(message->ApplyToAllCheckBox()) ||
+        message->ApplyToAllCheckBox()->GetState() != CheckState::Checked ||
+        !press(message->ButtonAt(0)) || sample->Status() != "Message: Yes All") {
+        return fail("message error");
+    }
+
+    // Custom: Enter는 초점(primary Save) 단추다.
+    if (!open(sample->CustomButton()) || sample->LastDialog()->ButtonCount() != 3 ||
+        !key(input::Key::Enter) || service.Value()->IsOpen() ||
+        sample->Status() != "Custom: Save") {
+        return fail("custom");
+    }
+
+    // Check List: 머리 체크(섞임 → 모두 켬) 뒤 OK.
+    if (!open(sample->CheckListButton()) || !sample->CheckList() ||
+        sample->CheckList()->HeaderState() != CheckState::Indeterminate ||
+        !press(sample->CheckList()->HeaderCheckBox()) ||
+        sample->CheckList()->HeaderState() != CheckState::Checked ||
+        !press(sample->LastDialog()->ButtonAt(0)) ||
+        sample->Status() != "Check List: OK (4 of 4 checked)" || service.Value()->closes != 5) {
+        return fail("check list");
+    }
+
+    return paint();
+}
+
 // 거르기(41.1절 — 290): 검색 상자에 친 식이 견본 자산을 거르고(이름 포함·OR·키 비교·수 비교), 필터
 // 막대 칩은 형식 OR·크기 AND로 더 거르며, 틀린 식은 상자 오류 표시와 빈 목록이고, 검색 콤보는 친
 // 글자로 거른 항목을 Enter로 원본 번호로 고른다.
@@ -3780,6 +3940,19 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
            settingsView->Source().FieldText("Project Name") == editedName.View();
 }
 
+// OS가 끌어다 놓는 파일 경로처럼 쓰는 이 호스트 경로 문법의 표본 경로(표본 폴더 + name)를 out에
+// 둔다(루트·구분자가 플랫폼마다 다르다).
+Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
+    const StringView folder = platform::HostPathStyle() == platform::PathStyle::Windows
+                                  ? StringView("C:\\Samples\\")
+                                  : StringView("/Samples/");
+    if (auto assigned = out.TryAssign(folder); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(name);
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
@@ -3849,10 +4022,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
                              String(allocator)};
-    if (!droppedFiles[0].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[1].TryAssign("C:\\Samples\\SM_Demo.fbx") ||
-        !droppedFiles[2].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[3].TryAssign("C:\\Samples\\Readme")) {
+    if (!AssignDroppedSample(droppedFiles[0], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[1], "SM_Demo.fbx") ||
+        !AssignDroppedSample(droppedFiles[2], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[3], "Readme")) {
         return BrowserOsDropFailed;
     }
 
@@ -3925,9 +4098,9 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                               static_cast<uint32>(BrowserKey(browser, "Curves"))};
     const BrowserViewMode folderModes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
     String folderFiles[] = {String(allocator), String(allocator), String(allocator)};
-    if (!folderFiles[0].TryAssign("C:\\Samples\\TileDrop.png") ||
-        !folderFiles[1].TryAssign("C:\\Samples\\ListDrop.png") ||
-        !folderFiles[2].TryAssign("C:\\Samples\\TreeDrop.png")) {
+    if (!AssignDroppedSample(folderFiles[0], "TileDrop.png") ||
+        !AssignDroppedSample(folderFiles[1], "ListDrop.png") ||
+        !AssignDroppedSample(folderFiles[2], "TreeDrop.png")) {
         return BrowserOsDropFailed;
     }
 
@@ -4113,6 +4286,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyNotifications(app, *area, gallery.EditorParts(), clock, viewport)) {
         Log::Error(LogGallerySelfTest, "Notifications show, buttons, links or expiry failed");
         return NotificationsFailed;
+    }
+
+    if (!VerifyDialogs(app, *area, gallery.EditorParts(), *host.Value(), viewport)) {
+        Log::Error(LogGallerySelfTest, "Dialogs open, buttons, keys or results failed");
+        return DialogsFailed;
     }
 
     if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {

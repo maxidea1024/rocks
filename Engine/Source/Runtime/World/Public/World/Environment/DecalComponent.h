@@ -98,16 +98,33 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sortOrder") int32 sortOrder_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeScreenSize") float fadeScreenSize_ = DefaultFadeScreenSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeStartDelay") float fadeStartDelay_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeDuration") float fadeDuration_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeInStartDelay") float fadeInStartDelay_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeInDuration") float fadeInDuration_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "destroyOwnerAfterFade") bool destroyOwnerAfterFade_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "decalSize")
+    ROCKS_PROPERTY(ReadOnly, Name = "sortOrder", Edit, Category = "Decal",
+                   Help = "Draw order among overlapping decals. Higher values draw on top.")
+    int32 sortOrder_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "fadeScreenSize", Edit, Category = "Decal",
+                   Help = "Screen size below which the decal fades out. Zero never fades.")
+    float fadeScreenSize_ = DefaultFadeScreenSize;
+    ROCKS_PROPERTY(ReadOnly, Name = "fadeStartDelay", Edit, Category = "Decal", Units = "Seconds",
+                   Help = "Time before the decal starts fading out.")
+    float fadeStartDelay_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "fadeDuration", Edit, Category = "Decal", Units = "Seconds",
+                   Help = "Time the decal takes to fade out. Zero never fades out.")
+    float fadeDuration_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "fadeInStartDelay", Edit, Category = "Decal", Units = "Seconds",
+                   Help = "Time before the decal starts fading in.")
+    float fadeInStartDelay_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "fadeInDuration", Edit, Category = "Decal", Units = "Seconds",
+                   Help = "Time the decal takes to fade in.")
+    float fadeInDuration_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "destroyOwnerAfterFade", Edit, Category = "Decal",
+                   Help = "Destroy the owning actor when the fade out finishes.")
+    bool destroyOwnerAfterFade_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "decalSize", Edit, Category = "Decal", Units = "Centimeters",
+                   Help = "Half extent of the decal box.")
     Vec3d decalSize_ = Vec3d(DefaultSizeX, DefaultSizeYZ, DefaultSizeYZ);
-    ROCKS_PROPERTY(ReadOnly, Name = "decalColor") LinearColor decalColor_ = LinearColor::White();
+    ROCKS_PROPERTY(ReadOnly, Name = "decalColor", Edit, Category = "Decal",
+                   Help = "Color multiplied with the decal material.")
+    LinearColor decalColor_ = LinearColor::White();
     ROCKS_NATIVE() double remainingLife_ = 0.0;
 };
 

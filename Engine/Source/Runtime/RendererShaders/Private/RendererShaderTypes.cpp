@@ -22,6 +22,11 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
+constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
+constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
+constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
+constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -78,12 +83,13 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
     }
 
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
-    // 머티리얼 — 21.4절).
+    // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
     return traits.engineDefaultMaterial || PassCondition(traits);
 }
 
-bool Always(const material::MaterialShaderTraitsFixed&) noexcept {
-    return true;
+// 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
+bool OpaquePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return !TranslucentPassNeeded(traits);
 }
 
 // 엔진 타입의 거르기: 정점 입력 StaticMesh만.
@@ -129,18 +135,18 @@ constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     &MaterialPassShouldCompile<&DepthPassPixelNeeded>, 0);
 constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model이 두 경로를 가진다,
 // 14.2절).
-constexpr shader::ShaderTypeDesc GBufferVertexDesc =
-    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc GBufferPixelDesc =
-    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeMaterialPass(
+    GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeMaterialPass(
+    GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
+    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -305,6 +311,104 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
+// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog)다.
+constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
+                                                     uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, TranslucentSource, entry, stage,
+                         &MaterialPassShouldCompile<&TranslucentPassNeeded>, 0);
+    desc.parameterLayouts = TranslucentLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
+    MakeTranslucentPass(TranslucentVertexType, "TranslucentVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
+    MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
+
+// 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷)다.
+constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeDistortionPass(shader::ShaderTypeName name, StringView entry,
+                                                    uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, DistortionSource, entry, stage, &MaterialPassShouldCompile<&DistortionPassNeeded>, 0);
+    desc.parameterLayouts = DistortionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistortionVertexDesc =
+    MakeDistortionPass(DistortionVertexType, "DistortionVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc DistortionPixelDesc =
+    MakeDistortionPass(DistortionPixelType, "DistortionPixel", shader::ShaderStagePixel);
+
+// 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DistortionApplyParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeDistortionApplyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DistortionApplyPixelType, DistortionApplySource, "DistortionApplyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = DistortionApplyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistortionApplyPixelDesc = MakeDistortionApplyPixel();
+
+// sky atmosphere LUT CS 넷과 하늘 pass PS(28.5절 RS5d2 — 정점 입력 축·퍼뮤테이션 없음, 모든
+// 형식)다.
+constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereLutParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyAtmosphereLutCompute(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SkyAtmosphereLutsSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyAtmosphereLutLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyTransmittanceLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyTransmittanceLutComputeType, "SkyTransmittanceLutCompute");
+constexpr shader::ShaderTypeDesc SkyMultiScatteringLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyMultiScatteringLutComputeType, "SkyMultiScatteringLutCompute");
+constexpr shader::ShaderTypeDesc SkyViewLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyViewLutComputeType, "SkyViewLutCompute");
+constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
+                                "SkyAerialPerspectiveVolumeCompute");
+
+constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SkyAtmospherePixelType, SkyAtmospherePassSource, "SkyAtmospherePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyAtmospherePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -321,6 +425,16 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &HeightFogPixelDesc,
+                                                   &TranslucentVertexDesc,
+                                                   &TranslucentPixelDesc,
+                                                   &DistortionVertexDesc,
+                                                   &DistortionPixelDesc,
+                                                   &DistortionApplyPixelDesc,
+                                                   &SkyTransmittanceLutComputeDesc,
+                                                   &SkyMultiScatteringLutComputeDesc,
+                                                   &SkyViewLutComputeDesc,
+                                                   &SkyAerialPerspectiveVolumeComputeDesc,
+                                                   &SkyAtmospherePixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -355,7 +469,8 @@ MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
-        (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked)) {
+        (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
+         !TranslucentPassNeeded(traits))) {
         return false;
     }
 
@@ -368,16 +483,27 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
            static_cast<uint8>(traits.minimumTier);
 }
 
+bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.blendMode == BlendMode::Translucent || traits.blendMode == BlendMode::Additive ||
+           traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
+}
+
+bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) && traits.usesDistortion;
+}
+
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
+    return !TranslucentPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesOpacityMask || traits.usesPdo;
+    return !TranslucentPassNeeded(traits) && (traits.usesOpacityMask || traits.usesPdo);
 }
 
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
+    return !TranslucentPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
 MaterialBundleState
@@ -393,9 +519,14 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     };
 
     const bool all = traits.engineDefaultMaterial;
+    const bool translucent = TranslucentPassNeeded(traits);
     const bool complete =
-        present(ForwardOpaqueVertexDesc, true) && present(ForwardOpaquePixelDesc, true) &&
-        present(GBufferVertexDesc, true) && present(GBufferPixelDesc, true) &&
+        present(ForwardOpaqueVertexDesc, !translucent) &&
+        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, !translucent) &&
+        present(GBufferPixelDesc, !translucent) && present(TranslucentVertexDesc, translucent) &&
+        present(TranslucentPixelDesc, translucent) &&
+        present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
+        present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
         present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
@@ -420,6 +551,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"ShadowDepth", &shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"Fog", &shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"SkyAtmosphere", &shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

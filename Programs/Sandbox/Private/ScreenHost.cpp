@@ -15,6 +15,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <MetalGraphics/MetalDevice.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
@@ -180,11 +181,10 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
         ScreenBackend backend;
     };
 
-    static constexpr Name Names[] = {{"auto", ScreenBackend::Auto},
-                                     {"d3d12", ScreenBackend::D3D12},
-                                     {"d3d11", ScreenBackend::D3D11},
-                                     {"vulkan", ScreenBackend::Vulkan},
-                                     {"opengl", ScreenBackend::OpenGL}};
+    static constexpr Name Names[] = {
+        {"auto", ScreenBackend::Auto},     {"d3d12", ScreenBackend::D3D12},
+        {"d3d11", ScreenBackend::D3D11},   {"vulkan", ScreenBackend::Vulkan},
+        {"opengl", ScreenBackend::OpenGL}, {"metal", ScreenBackend::Metal}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             backend = name.backend;
@@ -207,28 +207,20 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
         return "Vulkan";
     case ScreenBackend::OpenGL:
         return "OpenGL ES";
+    case ScreenBackend::Metal:
+        return "Metal";
     }
 
     return "Unknown";
 }
 
-Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
-                                                       bool validation) noexcept {
-    if (backend == ScreenBackend::Auto) {
-        constexpr ScreenBackend Order[] = {ScreenBackend::D3D12, ScreenBackend::Vulkan,
-                                           ScreenBackend::OpenGL};
-        Result<UniquePtr<graphics::Device>> created =
-            Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
-        for (ScreenBackend candidate : Order) {
-            created = CreateScreenDevice(allocator, candidate, validation);
-            if (created) {
-                break;
-            }
-        }
+// backend 하나로 장치를 만든다. 순서대로 고를 때(quietUnsupported)는 이 플랫폼에 없는 backend의
+// Unsupported를 경고하지 않는다(Windows Auto가 Metal을 먼저 시도해도 경고가 남지 않는다).
+namespace {
 
-        return created;
-    }
-
+Result<UniquePtr<graphics::Device>> CreateOneScreenDevice(Allocator& allocator,
+                                                          ScreenBackend backend, bool validation,
+                                                          bool quietUnsupported) noexcept {
     graphics::DeviceDesc desc;
     desc.enableValidation = validation;
     graphics::DeviceCreateReport report;
@@ -244,6 +236,9 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
     case ScreenBackend::Vulkan:
         created = graphics::CreateVulkanDevice(allocator, desc, &report);
         break;
+    case ScreenBackend::Metal:
+        created = graphics::CreateMetalDevice(allocator, desc, &report);
+        break;
     case ScreenBackend::Auto:
         break;
     case ScreenBackend::OpenGL:
@@ -253,11 +248,34 @@ Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, Scr
         break;
     }
 
-    if (!created) {
+    if (!created && !(quietUnsupported && created.Error() == ErrorCode::Unsupported)) {
         Log::Warning(LogSandboxScreen,
                      "The {Backend} device could not be created at {Stage}: {Error} ({Detail})",
                      ScreenBackendName(backend), StringView(report.stage),
                      ErrorCodeName(created.Error()), StringView(report.detail));
+    }
+
+    return created;
+}
+
+} // namespace
+
+Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
+                                                       bool validation) noexcept {
+    if (backend != ScreenBackend::Auto) {
+        return CreateOneScreenDevice(allocator, backend, validation, false);
+    }
+
+    // macOS는 Metal이 먼저다(다른 플랫폼은 Metal이 Unsupported로 조용히 넘어간다).
+    constexpr ScreenBackend Order[] = {ScreenBackend::Metal, ScreenBackend::D3D12,
+                                       ScreenBackend::Vulkan, ScreenBackend::OpenGL};
+    Result<UniquePtr<graphics::Device>> created =
+        Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
+    for (ScreenBackend candidate : Order) {
+        created = CreateOneScreenDevice(allocator, candidate, validation, true);
+        if (created) {
+            break;
+        }
     }
 
     return created;
@@ -284,6 +302,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocat
             screen = ScreenBackend::OpenGL;
             break;
         case graphics::Backend::Metal:
+            screen = ScreenBackend::Metal;
             break;
         }
 
@@ -291,7 +310,7 @@ Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocat
             continue;
         }
 
-        created = CreateScreenDevice(allocator, screen, validation);
+        created = CreateOneScreenDevice(allocator, screen, validation, true);
         if (created) {
             break;
         }

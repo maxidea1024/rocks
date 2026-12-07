@@ -175,7 +175,7 @@ TEST(ShaderFormat_RepositoryDirectoryParses) {
     DirectoryScan scan;
     REQUIRE(platform::PhysicalFileSystem().EnumerateDirectory(
         ShaderFormatDirectory, strlen(ShaderFormatDirectory), VisitConfig, &scan));
-    CHECK(scan.definitions == 8u);
+    CHECK(scan.definitions == 9u);
     CHECK(scan.failures == 0u);
 }
 

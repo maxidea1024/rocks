@@ -106,101 +106,209 @@ struct CharacterMovementSettings {
     ROCKS_GENERATED_BODY()
 
     // --- 일반 ---
-    ROCKS_PROPERTY() double gravityScale = 1.0;
-    ROCKS_PROPERTY() double maxAcceleration = 2048.0;
-    ROCKS_PROPERTY() double brakingFrictionFactor = 2.0;
-    ROCKS_PROPERTY() double brakingFriction = 0.0;
-    ROCKS_PROPERTY() double brakingSubStepTime = 1.0 / 33.0;
-    ROCKS_PROPERTY() bool useSeparateBrakingFriction = false;
-    ROCKS_PROPERTY() double mass = 100.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)")
+    double gravityScale = 1.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)", Min = 0)
+    double maxAcceleration = 2048.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)", Min = 0)
+    double brakingFrictionFactor = 2.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)", Min = 0,
+                   EnableIf = "useSeparateBrakingFriction")
+    double brakingFriction = 0.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 0.0166,
+                   Max = 0.05, Units = "Seconds")
+    double brakingSubStepTime = 1.0 / 33.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)")
+    bool useSeparateBrakingFriction = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)", Min = 0)
+    double mass = 100.0;
     ROCKS_PROPERTY() bool forceMaxAccel = false;
-    ROCKS_PROPERTY() bool runPhysicsWithNoController = false;
-    ROCKS_PROPERTY() MovementMode defaultLandMovementMode = MovementMode::Walking;
-    ROCKS_PROPERTY() MovementMode defaultWaterMovementMode = MovementMode::Swimming;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)")
+    bool runPhysicsWithNoController = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)")
+    MovementMode defaultLandMovementMode = MovementMode::Walking;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)")
+    MovementMode defaultWaterMovementMode = MovementMode::Swimming;
     // 회전(도/s — 음수는 즉시)과 그 방식이다.
-    ROCKS_PROPERTY() Rotator<double> rotationRate = Rotator<double>(0.0, 360.0, 0.0);
-    ROCKS_PROPERTY() bool useControllerDesiredRotation = false;
-    ROCKS_PROPERTY() bool orientRotationToMovement = false;
-    ROCKS_PROPERTY() bool requestedMoveUseAcceleration = true;
+    ROCKS_PROPERTY(
+        Edit, Category = "Character Movement (Rotation Settings)",
+        Help = "Rotation speed in degrees per second. A negative axis rotates instantly.")
+    Rotator<double> rotationRate = Rotator<double>(0.0, 360.0, 0.0);
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (Rotation Settings)")
+    bool useControllerDesiredRotation = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (Rotation Settings)")
+    bool orientRotationToMovement = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)")
+    bool requestedMoveUseAcceleration = true;
 
     // --- 이동 능력(UE FMovementProperties — NavAgentProps, 35.12절) ---
-    ROCKS_PROPERTY() bool canCrouch = false;
-    ROCKS_PROPERTY() bool canJump = true;
-    ROCKS_PROPERTY() bool canWalk = true;
-    ROCKS_PROPERTY() bool canSwim = true;
-    ROCKS_PROPERTY() bool canFly = false;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canCrouch = false;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canJump = true;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canWalk = true;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canSwim = true;
+    ROCKS_PROPERTY(Edit, Category = "Nav Movement|Movement Capabilities") bool canFly = false;
 
     // --- 움직이는 바닥(35.12절) ---
-    ROCKS_PROPERTY() bool ignoreBaseRotation = false;
-    ROCKS_PROPERTY() bool stayBasedInAir = false;
-    ROCKS_PROPERTY() double stayBasedInAirHeight = 1000.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking") bool ignoreBaseRotation = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling")
+    bool stayBasedInAir = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling",
+                   EnableIf = "stayBasedInAir", Units = "Centimeters")
+    double stayBasedInAirHeight = 1000.0;
 
     // --- 걷기 ---
-    ROCKS_PROPERTY() double maxStepHeight = 45.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0, Units = "Centimeters")
+    double maxStepHeight = 45.0;
     // 걸을 수 있는 바닥 법선 Z 하한이다(UE WalkableFloorZ — 각도는 acos).
-    ROCKS_PROPERTY() double walkableFloorZ = 0.71;
-    ROCKS_PROPERTY() double groundFriction = 8.0;
-    ROCKS_PROPERTY() double maxWalkSpeed = 600.0;
-    ROCKS_PROPERTY() double maxWalkSpeedCrouched = 300.0;
-    ROCKS_PROPERTY() double minAnalogWalkSpeed = 0.0;
-    ROCKS_PROPERTY() double brakingDecelerationWalking = 2048.0;
-    ROCKS_PROPERTY() bool canWalkOffLedges = true;
-    ROCKS_PROPERTY() bool canWalkOffLedgesWhenCrouching = false;
-    ROCKS_PROPERTY() double perchRadiusThreshold = 0.0;
-    ROCKS_PROPERTY() double perchAdditionalHeight = 40.0;
-    ROCKS_PROPERTY() double ledgeCheckThreshold = 4.0;
-    ROCKS_PROPERTY() bool maintainHorizontalGroundVelocity = true;
-    ROCKS_PROPERTY() bool alwaysCheckFloor = true;
-    ROCKS_PROPERTY() bool useFlatBaseForFloorChecks = false;
-    ROCKS_PROPERTY() double crouchedHalfHeight = 40.0;
+    ROCKS_PROPERTY(
+        Edit, Category = "Character Movement: Walking", Min = 0, Max = 1,
+        Help =
+            "Lowest floor normal Z that counts as walkable. The walkable angle is its arc cosine.")
+    double walkableFloorZ = 0.71;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0)
+    double groundFriction = 8.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxWalkSpeed = 600.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxWalkSpeedCrouched = 300.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double minAnalogWalkSpeed = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking", Min = 0)
+    double brakingDecelerationWalking = 2048.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking") bool canWalkOffLedges = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking")
+    bool canWalkOffLedgesWhenCrouching = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Walking", Min = 0,
+                   Units = "Centimeters")
+    double perchRadiusThreshold = 0.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Walking", Min = 0,
+                   Units = "Centimeters")
+    double perchAdditionalHeight = 40.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Walking", Min = 0,
+                   Units = "Centimeters")
+    double ledgeCheckThreshold = 4.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Walking")
+    bool maintainHorizontalGroundVelocity = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Walking")
+    bool alwaysCheckFloor = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Walking")
+    bool useFlatBaseForFloorChecks = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement (General Settings)", Min = 0,
+                   Units = "Centimeters")
+    double crouchedHalfHeight = 40.0;
 
     // --- 점프·낙하 ---
-    ROCKS_PROPERTY() double jumpZVelocity = 420.0;
-    ROCKS_PROPERTY() double jumpOffJumpZFactor = 0.5;
-    ROCKS_PROPERTY() double brakingDecelerationFalling = 0.0;
-    ROCKS_PROPERTY() double airControl = 0.05;
-    ROCKS_PROPERTY() double airControlBoostMultiplier = 2.0;
-    ROCKS_PROPERTY() double airControlBoostVelocityThreshold = 25.0;
-    ROCKS_PROPERTY() double fallingLateralFriction = 0.0;
-    ROCKS_PROPERTY() bool dontFallBelowJumpZVelocityDuringJump = true;
-    ROCKS_PROPERTY() bool applyGravityWhileJumping = true;
-    ROCKS_PROPERTY() bool impartBaseVelocityX = true;
-    ROCKS_PROPERTY() bool impartBaseVelocityY = true;
-    ROCKS_PROPERTY() bool impartBaseVelocityZ = true;
-    ROCKS_PROPERTY() bool impartBaseAngularVelocity = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0,
+                   Units = "CentimetersPerSecond", DisplayName = "Jump Z Velocity")
+    double jumpZVelocity = 420.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double jumpOffJumpZFactor = 0.5;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double brakingDecelerationFalling = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double airControl = 0.05;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double airControlBoostMultiplier = 2.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double airControlBoostVelocityThreshold = 25.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling", Min = 0)
+    double fallingLateralFriction = 0.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Jumping / Falling")
+    bool dontFallBelowJumpZVelocityDuringJump = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Jumping / Falling")
+    bool applyGravityWhileJumping = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling")
+    bool impartBaseVelocityX = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling")
+    bool impartBaseVelocityY = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling")
+    bool impartBaseVelocityZ = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Jumping / Falling")
+    bool impartBaseAngularVelocity = true;
 
     // --- 헤엄·비행·custom ---
-    ROCKS_PROPERTY() double maxSwimSpeed = 300.0;
-    ROCKS_PROPERTY() double brakingDecelerationSwimming = 0.0;
-    ROCKS_PROPERTY() double buoyancy = 1.0;
-    ROCKS_PROPERTY() double maxOutOfWaterStepHeight = 40.0;
-    ROCKS_PROPERTY() double outOfWaterZ = 420.0;
-    ROCKS_PROPERTY() double jumpOutOfWaterPitch = 11.25;
-    ROCKS_PROPERTY() double maxFlySpeed = 600.0;
-    ROCKS_PROPERTY() double brakingDecelerationFlying = 0.0;
-    ROCKS_PROPERTY() double maxCustomMovementSpeed = 600.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Swimming", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxSwimSpeed = 300.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Swimming", Min = 0)
+    double brakingDecelerationSwimming = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Swimming") double buoyancy = 1.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Swimming", Min = 0,
+                   Units = "Centimeters")
+    double maxOutOfWaterStepHeight = 40.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Swimming", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double outOfWaterZ = 420.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement: Swimming", Units = "Degrees")
+    double jumpOutOfWaterPitch = 11.25;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Flying", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxFlySpeed = 600.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Flying", Min = 0)
+    double brakingDecelerationFlying = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Custom Movement", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxCustomMovementSpeed = 600.0;
 
     // --- 시뮬레이션 ---
-    ROCKS_PROPERTY() double maxSimulationTimeStep = 0.05;
-    ROCKS_PROPERTY() int32 maxSimulationIterations = 8;
-    ROCKS_PROPERTY() int32 maxJumpApexAttemptsPerSimulation = 2;
-    ROCKS_PROPERTY() double maxDepenetrationWithGeometry = 500.0;
-    ROCKS_PROPERTY() double maxDepenetrationWithPawn = 100.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 0.0166,
+                   Max = 0.5, Units = "Seconds")
+    double maxSimulationTimeStep = 0.05;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 1,
+                   Max = 25)
+    int32 maxSimulationIterations = 8;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 1,
+                   Max = 4)
+    int32 maxJumpApexAttemptsPerSimulation = 2;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 0,
+                   Units = "Centimeters")
+    double maxDepenetrationWithGeometry = 500.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)", Min = 0,
+                   Units = "Centimeters")
+    double maxDepenetrationWithPawn = 100.0;
 
     // --- 물리 상호작용(CM13b) ---
-    ROCKS_PROPERTY() bool enablePhysicsInteraction = true;
-    ROCKS_PROPERTY() bool touchForceScaledToMass = true;
-    ROCKS_PROPERTY() bool pushForceScaledToMass = false;
-    ROCKS_PROPERTY() bool pushForceUsingZOffset = false;
-    ROCKS_PROPERTY() bool scalePushForceToVelocity = true;
-    ROCKS_PROPERTY() double standingDownwardForceScale = 1.0;
-    ROCKS_PROPERTY() double initialPushForceFactor = 500.0;
-    ROCKS_PROPERTY() double pushForceFactor = 750000.0;
-    ROCKS_PROPERTY() double pushForcePointZOffsetFactor = -0.75;
-    ROCKS_PROPERTY() double touchForceFactor = 1.0;
-    ROCKS_PROPERTY() double minTouchForce = -1.0;
-    ROCKS_PROPERTY() double maxTouchForce = 250.0;
-    ROCKS_PROPERTY() double repulsionForce = 2.5;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction")
+    bool enablePhysicsInteraction = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    bool touchForceScaledToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    bool pushForceScaledToMass = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    bool pushForceUsingZOffset = false;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    bool scalePushForceToVelocity = true;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
+                   EnableIf = "enablePhysicsInteraction")
+    double standingDownwardForceScale = 1.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
+                   EnableIf = "enablePhysicsInteraction")
+    double initialPushForceFactor = 500.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
+                   EnableIf = "enablePhysicsInteraction")
+    double pushForceFactor = 750000.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", SliderMin = -1,
+                   SliderMax = 1, EnableIf = "enablePhysicsInteraction")
+    double pushForcePointZOffsetFactor = -0.75;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
+                   EnableIf = "enablePhysicsInteraction")
+    double touchForceFactor = 1.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    double minTouchForce = -1.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction",
+                   EnableIf = "enablePhysicsInteraction")
+    double maxTouchForce = 250.0;
+    ROCKS_PROPERTY(Edit, Category = "Character Movement: Physics Interaction", Min = 0,
+                   EnableIf = "enablePhysicsInteraction")
+    double repulsionForce = 2.5;
 };
 
 // Character를 걷고·뛰고·떨어지고·날게 하는 이동이다(UE UCharacterMovementComponent —
@@ -617,8 +725,11 @@ protected:
     void RefreshGravityTransforms() noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") CharacterMovementSettings settings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "gravityDirection")
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit,
+                   Category = "Character Movement (General Settings)", FlattenStruct)
+    CharacterMovementSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "gravityDirection", DisplayOnly,
+                   Category = "Character Movement: Gravity")
     Vec3d gravityDirection_ = Vec3d(0.0, 0.0, -1.0);
 
     // 상태(영속하지 않음 — 35.3절).

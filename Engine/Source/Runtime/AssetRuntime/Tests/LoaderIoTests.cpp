@@ -10,6 +10,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -349,6 +350,11 @@ bool AssetLoaderProbeFails(const char* scenario, const char* message) noexcept {
 // 소멸 수명(11.6절 15·18): 초기화한 로더를 소유 스레드가 아닌 곳에서, 또는 자기 PostLoad handler
 // 안에서 파괴하면 자식 프로세스가 Fatal로 끝나고 그 문구를 남긴다.
 TEST(AssetLoader_DestroyOffOwnerThreadIsFatal) {
+    // 자식 프로세스가 없는 플랫폼(Android·iOS)은 Fatal 음성 대조를 돌리지 않는다.
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
     REQUIRE(AssetLoaderProbeRegistered);
     CHECK(AssetLoaderProbeFails("off-thread", "AssetLoader destroyed outside its owner thread"));
     CHECK(AssetLoaderProbeFails("in-callback", "AssetLoader destroyed inside its own callback"));

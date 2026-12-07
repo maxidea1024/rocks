@@ -358,11 +358,11 @@ public:
     //       [](WeakObjectRef<Actor> self, WeakObjectRef<Actor> other) noexcept { ... });
     //
     // Actor·컴포넌트 인자는 WeakObjectRef다(Sparks가 객체 인자로 받는다 — SparksBinding B14).
-    ROCKS_PROPERTY(Params = "selfActor,otherActor,normalImpulse,hit")
+    ROCKS_PROPERTY(Category = "Collision", Params = "selfActor,otherActor,normalImpulse,hit")
     Event<WeakObjectRef<Actor>, WeakObjectRef<Actor>, Vec3d, const HitResult&> actorHit;
-    ROCKS_PROPERTY(Params = "overlappedActor,otherActor")
+    ROCKS_PROPERTY(Category = "Collision", Params = "overlappedActor,otherActor")
     Event<WeakObjectRef<Actor>, WeakObjectRef<Actor>> actorOverlapBegan;
-    ROCKS_PROPERTY(Params = "overlappedActor,otherActor")
+    ROCKS_PROPERTY(Category = "Collision", Params = "overlappedActor,otherActor")
     Event<WeakObjectRef<Actor>, WeakObjectRef<Actor>> actorOverlapEnded;
 
     // 정리 hook이다. 다른 Actor 파괴·Spawn 요청은 허용한다(같은 프레임 정리 단계에서 처리된다).
@@ -443,19 +443,27 @@ private:
     // Tick 설정이다(A5c — 생성자 값은 클래스 기본값 레코드에 들어가고, 차이 저장이 기본값과 같은
     // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절). 편집·경로 쓰기는 setter를 지나
     // Tick을 다시 등록한다(Docs/Design/WorldEditing.ko.md 3.2절).
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings", Edit,
+                   EditScope = "Archetype", Category = "Actor Tick", FlattenStruct)
     TickSettings tickSettings_;
     ROCKS_SETTER(AssignTickSettings, tickSettings_)
     // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
     // SetEnabled).
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly)
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly, Edit,
+        Category = "Activation",
+        Help = "Whether the actor is enabled. A disabled actor and its components do not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
     // 영속 Entity ID의 저장 값이다(WorldEditing 2.1절 — ReadOnly·setter 없음, World가 Spawn 때
     // 쓴다).
-    ROCKS_PROPERTY(ReadOnly, Name = "entityGuid") Guid entityGuid_;
+    ROCKS_PROPERTY(ReadOnly, Name = "entityGuid", DisplayOnly, Category = "Actor",
+                   Help = "Persistent entity ID assigned when the actor was spawned.")
+    Guid entityGuid_;
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
-    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags") Array<Name> tags_;
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags", Edit, Advanced, Category = "Actor",
+                   Help = "Tags for grouping and finding actors.")
+    Array<Name> tags_;
     ROCKS_SETTER(AssignTags, tags_)
 #if ROCKS_WITH_EDITOR_DATA
     // 표시 이름이다(EditorOnly 필드 — 쿠킹 본문에 없다, LevelPackage 6.1절 LP-W2). 부수 효과가 없어

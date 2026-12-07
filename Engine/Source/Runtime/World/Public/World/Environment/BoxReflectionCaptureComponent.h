@@ -32,7 +32,9 @@ public:
     double InfluenceBoundingRadius() const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "boxTransitionDistance")
+    ROCKS_PROPERTY(ReadOnly, Name = "boxTransitionDistance", Edit, Category = "Reflection Capture",
+                   SliderMin = 1, SliderMax = 1000, Units = "Centimeters",
+                   Help = "Distance over which the capture blends out at the box edges.")
     float boxTransitionDistance_ = DefaultBoxTransitionDistance;
 };
 

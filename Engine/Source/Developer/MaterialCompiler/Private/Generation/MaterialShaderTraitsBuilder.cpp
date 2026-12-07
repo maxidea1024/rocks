@@ -53,6 +53,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.usesPdo = !detail::IsZeroIrResult(
         module, detail::FindIrResult(module, IrEntry::PixelDepthOffset, "PixelDepthOffset"));
     out.usesOpacityMask = desc.blendMode == BlendMode::Masked;
+    out.usesDistortion = UsesDistortion(desc);
     // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력,
     // displacement는 아직 lowering하지 않는다).
     bool firstPerson = false;

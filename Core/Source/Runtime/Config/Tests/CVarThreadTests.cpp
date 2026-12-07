@@ -5,6 +5,7 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
+#include <TestSupport/ProcessProbe.h>
 
 // CVar CVR2 여러 스레드 시험이다(Docs/Design/CVarSystem.ko.md 10.1·19절). 순서는 모두 명시적
 // gate(semaphore)로 만들고 sleep·경쟁 운에 기대지 않는다.
@@ -645,6 +646,9 @@ TEST(CVar_UnboundSetOverlapsContextDestruction) {
 
 // 게임 lane의 등록 안 된 핸들 Get, 묶음 없는 스레드의 Get, 묶음이 남은 채 문맥 파괴는 Fatal이다.
 TEST(CVar_MisuseIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     struct Case {
         const char* scenario;
         const char* message;

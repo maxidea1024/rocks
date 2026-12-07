@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <RenderBase/CookedManifestShaderLibraries.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
 
@@ -16,8 +18,9 @@ namespace rocks::ui {
 // DevelopmentShaderProvider 모듈이 공급자를 붙인다. Freeze 뒤 장치마다 셰이더 집합을 연다
 // (StandaloneUiLaneProcessor). 생성자가 붙이기와 묶음 시작을, Freeze가 등록 닫기를 한다 — 둘 사이에
 // 동적으로 적재하는 모듈(에디터 셸 — Docs/Design/RocksStrata 16.5절)이 셰이더 타입을 등록할 수
-// 있다. Release 실행 파일에는 공급자가 없어 집합을 열지 못한다(쿠킹된 셰이더 라이브러리를 읽는
-// 경로는 쿠킹 단계 몫). 엔진 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다.
+// 있다. 공급자가 없는 실행(Release, 자식 프로세스가 없는 iOS)은 엔진 쿠킹(`asset-cook --engine`)의
+// 셰이더 라이브러리를 AttachCookedLibraries로 붙여 연다(Docs/Design/IosPlatform.ko.md 7.3절). 엔진
+// 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다.
 //
 // 사용 예:
 //   StandaloneShaderHost host(context.Modules());   // 프로세스 앞부분에서 한 번, 장치보다 먼저
@@ -47,6 +50,14 @@ public:
         return frozen_;
     }
 
+    // cookedRoot(엔진 쿠킹 루트 — `<Engine>/Saved/Cooked/<프로파일>`)의 CookedManifest.rman이
+    // 가리키는 셰이더 라이브러리를 엔진 셰이더 호스트에 붙인다. 장치 집합을 열기 전에 부르고,
+    // 소멸자가 뗀다. 서명 검증은 EngineAssets 몫이라 여기서는 서명하지 않은 개발 쿠킹만 읽는다:
+    // 서명 봉투 (CookedManifest.rsig)가 있거나 Release 실행이면 Unsupported다(Release는 서명된
+    // 콘텐츠만 쓴다 — ContentSigning CS5). 오류: 시작 전 NotReady, 이미 붙임 Busy, 매니페스트 없음
+    // NotFound, 읽기·해석 오류, 할당 실패.
+    Result<void> AttachCookedLibraries(Allocator& allocator, StringView cookedRoot) noexcept;
+
     // 장치의 엔진 셰이더 집합(UI 셰이더 포함)을 resources로 연다. 렌더 lane 처리기가
     // OnLaneStart에서 부른다(장치 소유 스레드). 실패: 호스트가 Freeze 전이거나 집합을 열지 못하면
     // NotReady(원인은 resources.Problem()).
@@ -55,6 +66,8 @@ public:
 
 private:
     ModuleLoader& modules_;
+    // 붙인 쿠킹 라이브러리 원천이다(없으면 null).
+    UniquePtr<render::CookedManifestShaderLibraries> cooked_;
     bool attached_ = false;
     bool engineGroup_ = false;
     bool frozen_ = false;

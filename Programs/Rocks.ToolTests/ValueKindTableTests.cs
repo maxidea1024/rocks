@@ -197,6 +197,8 @@ internal static class ValueKindTableTests
         }
 
         arguments.AddRange(options.ClangArguments);
+        // 메타 컴파일러를 거치지 않는 직접 컴파일이라 타깃 매크로를 더한다(TargetMacroArguments).
+        arguments.AddRange(TargetMacroArguments.Of());
         return await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
     }
 }

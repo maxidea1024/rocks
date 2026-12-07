@@ -280,15 +280,15 @@ public static partial class PolicyChecks
     /// <summary>
     /// 명시 선택한 native backend만 허용한다. 유사 접두사 디렉터리는 예외가 아니다.
     /// <list type="bullet">
-    /// <item>Core/Source/Runtime/PlatformBase/Private/{Win64,Mac,Posix,Apple,Android}/</item>
-    /// <item>Core/Source/Developer/TestSupport/Private/{Win64,Mac,Posix,Apple,Android}/</item>
+    /// <item>Core/Source/Runtime/PlatformBase/Private/{Win64,Mac,Posix,Apple,Android,IOS}/</item>
+    /// <item>Core/Source/Developer/TestSupport/Private/{Win64,Mac,Posix,Apple,Android,IOS}/</item>
     /// <item>Core/Source/Runtime/PlatformBase/Public/Platform/Win64/*.h(바로 아래 헤더만): Windows 전용 공개 헤더(ComRef·WideString).
     /// 내용 전체를 <c>#if ROCKS_PLATFORM_WINDOWS</c>로 감싸 다른 플랫폼에서는 비고(공개 헤더 단독 컴파일 검사), native backend 소스만
     /// 포함한다. PlatformBoundary가 감쌈·위치·포함 범위를 검사한다.</item>
     /// <item>Programs/Commandlet/Private/Win64/</item>
     /// <item>Programs/AudioBench/Private/{Win64,Mac}/: 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원).</item>
     /// <item>Programs/LaunchTests/Private/{Win64,Posix}/: Launch 내장 모드 시험 호스트(호스트 진입점·처리되지 않은 예외 처리).</item>
-    /// <item>Engine/Source/{Runtime,Developer,Editor}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android}/: 창·그래픽
+    /// <item>Engine/Source/{Runtime,Developer,Editor}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android,IOS}/: 창·그래픽
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
     /// </list>
     /// </summary>
@@ -315,7 +315,7 @@ public static partial class PolicyChecks
         if (parts.Length >= 7 && parts[0] == "Engine" && parts[1] == "Source" &&
             parts[2] is "Runtime" or "Developer" or "Editor" && parts[4] == "Private")
         {
-            return parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android";
+            return parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" or "IOS";
         }
 
         // Windows 전용 공개 헤더(COM 참조·UTF-16 변환)다. 바로 아래 .h만이며 다른 모듈의 Private/Win64 구현만 포함한다.
@@ -329,7 +329,7 @@ public static partial class PolicyChecks
             return false;
         }
 
-        bool platform = parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android";
+        bool platform = parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" or "IOS";
         return (parts[2] == "Runtime" && parts[3] == "PlatformBase" && platform) ||
                (parts[2] == "Developer" && parts[3] == "TestSupport" && platform);
     }

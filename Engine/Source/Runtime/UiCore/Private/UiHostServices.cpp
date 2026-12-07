@@ -148,6 +148,14 @@ const SharedPtr<WindowAttentionService>& UiHostServices::WindowAttention() const
     return attention_;
 }
 
+void UiHostServices::SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept {
+    modalWindows_ = Move(service);
+}
+
+const SharedPtr<ModalWindowService>& UiHostServices::ModalWindows() const noexcept {
+    return modalWindows_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

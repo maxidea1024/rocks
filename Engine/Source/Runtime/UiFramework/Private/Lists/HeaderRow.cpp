@@ -101,8 +101,8 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
         return Result<usize>::Failure(ErrorCode::OutOfMemory);
     }
 
-    SharedPtr<TextLabel> label;
-    if (!args.label.IsEmpty()) {
+    SharedPtr<Element> label = args.content;
+    if (!label && !args.label.IsEmpty()) {
         auto made = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
         Text text = Text::FromValue(args.label);
         if (!made || !text.IsValid()) {

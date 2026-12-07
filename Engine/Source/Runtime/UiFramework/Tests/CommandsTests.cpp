@@ -309,4 +309,44 @@ TEST(UiFramework_BindingManagerJson5ErrorsWarnAndKeepState) {
     logs.Stop();
 }
 
+TEST(UiFramework_CommandsCommandKeyRunsControlShortcutOnMac) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid saveId{7, 1};
+    constexpr Guid findId{7, 2};
+    REQUIRE(set.Add(saveId, "Save", "", {{.key = input::Key::S, .control = true}, {}}));
+    REQUIRE(set.Add(findId, "Find", "", {{.key = input::Key::F, .super = true}, {}}));
+    CommandList list(allocator, set, bindings);
+    int saves = 0;
+    int finds = 0;
+    REQUIRE(
+        list.Map(saveId, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++saves; })}));
+    REQUIRE(
+        list.Map(findId, {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++finds; })}));
+    // Ctrl은 어디서나 그대로 맞는다.
+    CHECK(list.Process({.key = input::Key::S, .control = true}, false));
+    CHECK(saves == 1);
+    // Command(super)는 Mac에서만 Ctrl 단축키를 부른다(주 명령 modifier — MacPlatform 5.2절).
+    CHECK(list.Process({.key = input::Key::S, .super = true}, false) == (ROCKS_PLATFORM_MAC != 0));
+    CHECK(saves == (ROCKS_PLATFORM_MAC != 0 ? 2 : 1));
+    // Command 자체로 묶은 단축키가 먼저다.
+    CHECK(list.Process({.key = input::Key::F, .super = true}, false));
+    CHECK(finds == 1);
+    CHECK(!list.Process({.key = input::Key::S, .alt = true}, false));
+    // Command 단축키 명령이 꺼져 있으면 같은 키의 Ctrl 명령으로 넘어가지 않는다.
+    constexpr Guid closeId{7, 3};
+    constexpr Guid closeTabId{7, 4};
+    REQUIRE(set.Add(closeId, "Close", "", {{.key = input::Key::W, .super = true}, {}}));
+    REQUIRE(set.Add(closeTabId, "Close Tab", "", {{.key = input::Key::W, .control = true}, {}}));
+    int closeTabs = 0;
+    REQUIRE(list.Map(
+        closeId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                  .canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return false; })}));
+    REQUIRE(list.Map(closeTabId,
+                     {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++closeTabs; })}));
+    CHECK(!list.Process({.key = input::Key::W, .super = true}, false));
+    CHECK(closeTabs == 0);
+}
+
 } // namespace rocks::ui

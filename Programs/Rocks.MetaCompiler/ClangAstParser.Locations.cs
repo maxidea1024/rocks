@@ -151,34 +151,51 @@ internal sealed partial class ClangAstParser
     private void UpdateSite(JsonElement node)
     {
         string id = Text(node, "id");
-        if (!locations.TryGetValue(id, out var location) || location.File is null ||
-            !File.Exists(location.File) || location.Offset < 0)
+        if (!locations.TryGetValue(id, out var location) || location.File is null || location.Offset < 0 ||
+            LineIndex(location.File) is not SourceLines lines || location.Offset >= lines.Length)
         {
             currentSite = UnknownSite();
             return;
         }
 
-        if (!sourceBytes.TryGetValue(location.File, out byte[]? bytes))
+        // 위치 앞의 줄바꿈 수 + 1이 줄 번호다. 줄바꿈 offset은 오름차순이라 offset보다 작은 것의 수를 이분 탐색으로 센다.
+        int newlines = Array.BinarySearch(lines.Newlines, location.Offset);
+        currentSite = new(location.File, (newlines >= 0 ? newlines : ~newlines) + 1);
+    }
+
+    // 파일 하나의 길이와 줄바꿈 offset(오름차순)이다. UpdateSite는 AST 마디마다 불리므로(검사 순회 — 수십만 번) 파일마다 한 번 만든다.
+    private sealed record SourceLines(int Length, int[] Newlines);
+
+    // 파일의 줄 색인이다. 파일이 없으면 null이다(없음도 기억한다).
+    private SourceLines? LineIndex(string file)
+    {
+        if (sourceLines.TryGetValue(file, out SourceLines? cached))
         {
-            bytes = File.ReadAllBytes(location.File);
-            sourceBytes.Add(location.File, bytes);
+            return cached;
         }
 
-        if (location.Offset >= bytes.Length)
+        SourceLines? lines = null;
+        if (File.Exists(file))
         {
-            currentSite = UnknownSite();
-            return;
-        }
-
-        int line = 1;
-        for (int index = 0; index < location.Offset; ++index)
-        {
-            if (bytes[index] == (byte)'\n')
+            if (!sourceBytes.TryGetValue(file, out byte[]? bytes))
             {
-                ++line;
+                bytes = File.ReadAllBytes(file);
+                sourceBytes.Add(file, bytes);
             }
+
+            var newlines = new List<int>();
+            for (int index = 0; index < bytes.Length; ++index)
+            {
+                if (bytes[index] == (byte)'\n')
+                {
+                    newlines.Add(index);
+                }
+            }
+
+            lines = new SourceLines(bytes.Length, [.. newlines]);
         }
 
-        currentSite = new(location.File, line);
+        sourceLines.Add(file, lines);
+        return lines;
     }
 }

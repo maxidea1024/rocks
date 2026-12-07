@@ -1,3 +1,105 @@
+diff --git a/external/deflate/lib/arm/cpu_features.c b/external/deflate/lib/arm/cpu_features.c
+--- a/external/deflate/lib/arm/cpu_features.c
++++ b/external/deflate/lib/arm/cpu_features.c
+@@ -81,7 +81,7 @@
+ 				goto out;
+ 			}
+ 			filled += ret;
+-		} while (filled < 2 * sizeof(long));
++		} while (filled < (int)(2 * sizeof(long)));
+ 
+ 		i = 0;
+ 		do {
+@@ -94,7 +94,7 @@
+ 				*hwcap2 = value;
+ 			i += 2;
+ 			filled -= 2 * sizeof(long);
+-		} while (filled >= 2 * sizeof(long));
++		} while (filled >= (int)(2 * sizeof(long)));
+ 
+ 		memmove(auxbuf, &auxbuf[i], filled);
+ 	}
+diff --git a/external/deflate/lib/cpu_features_common.h b/external/deflate/lib/cpu_features_common.h
+--- a/external/deflate/lib/cpu_features_common.h
++++ b/external/deflate/lib/cpu_features_common.h
+@@ -87,6 +87,9 @@
+ 				 const struct cpu_feature *feature_table,
+ 				 size_t feature_table_length)
+ {
++	(void)features;
++	(void)feature_table;
++	(void)feature_table_length;
+ }
+ #endif /* !TEST_SUPPORT__DO_NOT_USE */
+ 
+diff --git a/external/deflate/lib/deflate_compress.c b/external/deflate/lib/deflate_compress.c
+--- a/external/deflate/lib/deflate_compress.c
++++ b/external/deflate/lib/deflate_compress.c
+@@ -1834,7 +1834,7 @@
+ 			}
+ 			/* It was already checked that there is enough space. */
+ 			ASSERT(os->end - out_next >=
+-			       DIV_ROUND_UP(bitcount + 3, 8) + 4 + len);
++			       (ptrdiff_t)(DIV_ROUND_UP(bitcount + 3, 8) + 4 + len));
+ 			/*
+ 			 * Output BFINAL (1 bit) and BTYPE (2 bits), then align
+ 			 * to a byte boundary.
+@@ -2381,7 +2381,7 @@
+ choose_max_block_end(const u8 *in_block_begin, const u8 *in_end,
+ 		     size_t soft_max_len)
+ {
+-	if (in_end - in_block_begin < soft_max_len + MIN_BLOCK_LENGTH)
++	if ((size_t)(in_end - in_block_begin) < soft_max_len + MIN_BLOCK_LENGTH)
+ 		return in_end;
+ 	return in_block_begin + soft_max_len;
+ }
+@@ -2421,7 +2421,7 @@
+ 			bfinal = 1;
+ 			len = in_end - in_next;
+ 		}
+-		if (out_end - out_next < 5 + len)
++		if ((size_t)(out_end - out_next) < 5 + len)
+ 			return 0;
+ 		/*
+ 		 * Output BFINAL and BTYPE.  The stream is already byte-aligned
+@@ -3599,7 +3599,7 @@
+ 	const u8 *in_end = in_next + in_nbytes;
+ 	const u8 *in_cur_base = in_next;
+ 	const u8 *in_next_slide =
+-		in_next + MIN(in_end - in_next, MATCHFINDER_WINDOW_SIZE);
++		in_next + MIN((size_t)(in_end - in_next), MATCHFINDER_WINDOW_SIZE);
+ 	u32 max_len = DEFLATE_MAX_MATCH_LEN;
+ 	u32 nice_len = MIN(c->nice_match_length, max_len);
+ 	struct lz_match *cache_ptr = c->p.n.match_cache;
+@@ -4083,6 +4083,8 @@
+ {
+ 	size_t max_blocks;
+ 
++	(void)c;
++
+ 	/*
+ 	 * Since the compressor never uses a compressed block when an
+ 	 * uncompressed block is cheaper, the worst case can be no worse than
+diff --git a/external/deflate/lib/deflate_decompress.c b/external/deflate/lib/deflate_decompress.c
+--- a/external/deflate/lib/deflate_decompress.c
++++ b/external/deflate/lib/deflate_decompress.c
+@@ -236,7 +236,7 @@
+ #define REFILL_BITS()							\
+ do {									\
+ 	if (UNALIGNED_ACCESS_IS_FAST &&					\
+-	    likely(in_end - in_next >= sizeof(bitbuf_t))) {		\
++	    likely(in_end - in_next >= (ptrdiff_t)sizeof(bitbuf_t))) {	\
+ 		REFILL_BITS_BRANCHLESS();				\
+ 	} else {							\
+ 		while ((u8)bitsleft < CONSUMABLE_NBITS) {		\
+@@ -1028,6 +1028,7 @@
+ build_litlen_decode_table(struct libdeflate_decompressor *d,
+ 			  unsigned num_litlen_syms, unsigned num_offset_syms)
+ {
++	(void)num_offset_syms;
+ 	/* When you change TABLEBITS, you must change ENOUGH, and vice versa! */
+ 	STATIC_ASSERT(LITLEN_TABLEBITS == 11 && LITLEN_ENOUGH == 2342);
+ 
 diff --git a/external/deflate/lib/x86/cpu_features.h b/external/deflate/lib/x86/cpu_features.h
 --- a/external/deflate/lib/x86/cpu_features.h
 +++ b/external/deflate/lib/x86/cpu_features.h
@@ -132,6 +234,23 @@ diff --git a/src/lib/OpenEXRCore/channel_list.c b/src/lib/OpenEXRCore/channel_li
      exr_attr_chlist_entry_t *nlist, *olist;
      int                      newcount, insertpos;
      int32_t                  maxlen;
+diff --git a/src/lib/OpenEXRCore/internal_dwa_simd.h b/src/lib/OpenEXRCore/internal_dwa_simd.h
+--- a/src/lib/OpenEXRCore/internal_dwa_simd.h
++++ b/src/lib/OpenEXRCore/internal_dwa_simd.h
+@@ -2325,6 +2325,7 @@
+     fromHalfZigZag       = fromHalfZigZag_scalar;
+ 
+     check_for_x86_simd (&f16c, &avx, &sse2);
++#endif
+ 
+     //
+     // Setup HALF <-> FLOAT conversion implementations
+@@ -2366,5 +2367,4 @@
+         dctInverse8x8_6 = dctInverse8x8_sse2_6;
+         dctInverse8x8_7 = dctInverse8x8_sse2_7;
+     }
+-#endif
+ }
 diff --git a/src/lib/OpenEXRCore/internal_structs.c b/src/lib/OpenEXRCore/internal_structs.c
 --- a/src/lib/OpenEXRCore/internal_structs.c
 +++ b/src/lib/OpenEXRCore/internal_structs.c

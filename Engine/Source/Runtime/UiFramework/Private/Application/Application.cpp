@@ -101,6 +101,7 @@ Application::~Application() noexcept {
         host_->SetScreenColorService({});
         host_->SetLinkService({});
         host_->SetWindowAttentionService({});
+        host_->SetModalWindowService({});
     }
 }
 
@@ -390,6 +391,16 @@ Application::SetWindowAttentionService(SharedPtr<WindowAttentionService> service
     }
 
     host->SetWindowAttentionService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetModalWindowService(Move(service));
     return Result<void>::Success();
 }
 

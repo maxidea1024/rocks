@@ -33,33 +33,52 @@ public:
     explicit AudioComponent(Allocator& allocator) noexcept;
 
     // 사운드 값에 곱하는 배수다(volume [0, MaxVoiceGain], pitch [MinPitch, MaxPitch]).
-    ROCKS_PROPERTY() float volumeMultiplier = 1.0f;
-    ROCKS_PROPERTY() float pitchMultiplier = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0, Max = 4,
+                   Help = "Volume scale applied to the sound.")
+    float volumeMultiplier = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0.4, Max = 2,
+                   Help = "Pitch scale applied to the sound.")
+    float pitchMultiplier = 1.0f;
     // OnStart에서 사운드가 있으면 재생한다(UE bAutoActivate 기본 true). 편집 World에는 OnStart가
     // 없어 자동 재생하지 않는다.
-    ROCKS_PROPERTY() bool autoActivate = true;
+    ROCKS_PROPERTY(Edit, Category = "Activation",
+                   Help = "Play the sound when the component starts.")
+    bool autoActivate = true;
     // 꺼지면(OnDisable) 재생을 멈춘다.
     ROCKS_PROPERTY() bool stopOnDisable = true;
     // 켜면 사운드 우선순위 대신 priority를 쓴다(UE bOverridePriority·Priority — 3.41.1절).
-    ROCKS_PROPERTY() bool overridePriority = false;
-    ROCKS_PROPERTY() float priority = DefaultSoundPriority;
+    ROCKS_PROPERTY(Edit, Category = "Sound", InlineToggle) bool overridePriority = false;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0, Max = 100, EnableIf = "overridePriority",
+                   DisplayAfter = "highPassFilterFrequency",
+                   Help = "Priority used instead of the sound priority.")
+    float priority = DefaultSoundPriority;
     // 켜면 one-shot도 voice를 잃을 때 끝나지 않고 남아 다시 경쟁한다(UE
     // bShouldRemainActiveIfDropped).
     ROCKS_PROPERTY() bool remainActiveIfDropped = false;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     ROCKS_PROPERTY() bool alwaysPlay = false;
-    ROCKS_PROPERTY() bool isUiSound = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Sound", DisplayName = "Is UISound",
+                   Help = "Keep playing while the game is paused.")
+    bool isUiSound = false;
     // 리버브 send를 켠다(UE bReverb 거짓 — 분류 reverb와 OR, 3.48.3절).
     ROCKS_PROPERTY() bool reverb = false;
     // 재생 LPF·HPF다(UE bEnableLowPassFilter·LowPassFilterFrequency 20000,
     // bEnableHighPassFilter·HighPassFilterFrequency 0 — 3.43.1절, [0, 20000] Hz).
-    ROCKS_PROPERTY() bool enableLowPassFilter = false;
-    ROCKS_PROPERTY() float lowPassFilterFrequency = MaxAttenuationFilterFrequency;
-    ROCKS_PROPERTY() bool enableHighPassFilter = false;
-    ROCKS_PROPERTY() float highPassFilterFrequency = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound", InlineToggle) bool enableLowPassFilter = false;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0, Max = 20000, Units = "Hertz",
+                   EnableIf = "enableLowPassFilter", DisplayAfter = "pitchMultiplier")
+    float lowPassFilterFrequency = MaxAttenuationFilterFrequency;
+    ROCKS_PROPERTY(Edit, Category = "Sound", InlineToggle) bool enableHighPassFilter = false;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0, Max = 20000, Units = "Hertz",
+                   EnableIf = "enableHighPassFilter", DisplayAfter = "lowPassFilterFrequency")
+    float highPassFilterFrequency = 0.0f;
     // 차폐 검사 간격(초 — UE OcclusionCheckInterval 0.1, [−1, 60])이다. 컴포넌트 재생은 늘 이 값을
     // 쓴다.
-    ROCKS_PROPERTY() float occlusionCheckInterval = 0.1f;
+    ROCKS_PROPERTY(
+        Edit, Category = "Occlusion", Min = -1, Max = 60, Units = "Seconds",
+        Help =
+            "Seconds between occlusion checks. A negative value checks once when playback starts.")
+    float occlusionCheckInterval = 0.1f;
 
     // 다음 Play부터 쓸 사운드다. 재생 중인 소리는 바꾸지 않는다(UE SetSound는 멈추고 다시
     // 재생하지만 여기서는 호출자가 Play를 부른다).
