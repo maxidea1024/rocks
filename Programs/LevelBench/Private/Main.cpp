@@ -18,7 +18,7 @@
 // 레벨 본문 규모 측정 도구다(Docs/Design/LevelPackage 2.6절 LevelGraphLimits 확정 — LP2). Actor
 // 수 N인 Level 하나를 만들어 단계마다 시간과 byte를 잰다:
 // - encode editor·cooked: EncodeLevelBody(Editor·Cooked)와 본문 byte
-// - begin·validate·adopt: 다른 World로 BeginLevelBody(Editor)·ValidateLevelBody·AdoptLevelBody
+// - begin·validate·adopt: 다른 World로 BeginLevelBody(Editor)·ValidateWorldBody·AdoptLevelBody
 // - check editorSave·cook: ValidateLevelForSave(EditorSave — 두 구성으로 훑는다·Cook)(저장·쿠킹 전
 // 검증
 //   비용 — LP3e)
@@ -230,12 +230,12 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         cooked.bytes.Clear();
         memory.ResetPeak();
         const uint64 before = memory.Live();
-        LevelBodyLoadOptions options;
+        WorldBodyLoadOptions options;
         options.configuration = ClassDefaultsConfiguration::Editor;
         started = platform::MonotonicNanoseconds();
         auto stage = BeginLevelBody(
             memory, target->Objects(), types, target->Access(), editor.bytes.View(),
-            LevelBodyTables{editor.description.types.View(), editor.description.subobjects.View()},
+            WorldBodyTables{editor.description.types.View(), editor.description.subobjects.View()},
             options);
         if (!stage) {
             return 9;
@@ -243,7 +243,7 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
 
         const uint64 begin = platform::MonotonicNanoseconds() - started;
         started = platform::MonotonicNanoseconds();
-        if (!ValidateLevelBody(*stage.Value())) {
+        if (!ValidateWorldBody(*stage.Value())) {
             return 10;
         }
 

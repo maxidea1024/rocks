@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 4(2026-12-07 — ST4c1b 구현·Actor 열쇠 없는 되살리기, 17.11절).
+상태: 개정 5(2026-12-07 — ST4c2 구현 반영, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -57,9 +57,9 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
 2. **부착을 뗀다.** 삭제 부분 트리 밖의 `SceneComponent`가 안쪽에 붙어 있으면 그것을 `Detach(KeepWorld)` 기록으로 뗀다. 같은 Actor 안 다른 Component도 해당된다. 반대로 부분 트리가 바깥에 붙어 있으면 그것도 `Detach` 기록으로 뗀다. 기록 없는 `DetachForDestroy`(`SceneComponent.cpp`)에 맡기지 않는다. UE `DestroyActor`가 자식과 자기 부모 쪽을 모두 떼고 `Modify`하는 것과 같다.
 3. **스냅샷을 찍는다**(17.5절). 여러 Actor를 지우면 **모두 찍은 뒤 모두 파괴**한다. 하나라도 찍지 못하면 삭제 전체를 거부한다. 기록 없이 진행해 `incomplete`로 두지 않는다.
 4. **파괴한다.**
-   - 이름을 바로 놓는다(`Discard` — [World 편집](../WorldEditing.ko.md) 2.4절). 이름이 회수까지 남으면 되살리기가 자기 옛 이름과 부딪힌다.
-   - 부분 트리의 handle을 hold에 등록한다(17.4절).
-5. **정리와 회수.** `World::SettleForSave()`가 프레임 밖 파괴를 정리한다. 이 함수는 이미 있고, Tick·hook 안이면 `Busy`다. 이어서 동기 `Collect(GcReclaim::Immediately)`를 한다.
+   - 부분 트리의 handle을 hold에 등록한다(17.4절 — `DestroyActor(actor, hold&)`, 17.7절).
+   - 이름은 정리 끝에 놓는다(`Discard` — [World 편집](../WorldEditing.ko.md) 2.4절). 이름이 회수까지 남으면 되살리기가 자기 옛 이름과 부딪힌다. 요청 때 놓지 않는 까닭은 17.7절이다.
+5. **정리와 회수.** `World::Settle()`이 프레임 밖 파괴를 정리한다. 이 함수는 이미 있고, Tick·hook 안이면 `Busy`다. 이어서 동기 `Collect(GcReclaim::Immediately)`를 한다.
    - 부분 트리 슬롯이 모두 붙잡힘이 되면 끝이다.
    - 회수되지 않은 슬롯이 있으면(외부 Borrow 등) 그 기록은 "회수 대기"다. 원인 객체와 보유 계수를 Warning으로 남긴다.
    - 적용 때 다시 수집하고, 그래도 남으면 그 기록을 `incomplete`로 둔다.
@@ -149,11 +149,12 @@ StructuralRecord {
 
 | 추가 | 내용 |
 |---|---|
-| 정리 | 새 함수 없이 `World::SettleForSave()`를 쓴다. 이름이 저장 전용처럼 읽히면 `Settle()`로 바꾸고 저장이 그것을 부른다(같은 동작) |
-| 파괴 hold·이름 놓기 | `DestroyActor`·`DestroyComponent`의 선택 인자 `ObjectSlotHold*`. 요청 시점에 부분 트리를 등록하고 `Discard`로 이름을 놓는다 |
+| 정리 | `World::SettleForSave()`·`IsSaveSettled()`를 `Settle()`·`IsSettled()`로 바꾼다(같은 동작 — 저장 전용이 아니다). 저장은 그것을 부른다 |
+| 부분 트리 | `World::CollectSubtree(root, out)`: 루트 뒤에 Inner를 깊이 우선(같은 Outer 안 이름 순 — `CollectInners`)으로 붙인다. 스냅샷 노드 목록과 hold 목록이 이것 하나를 쓴다(17.4절 열쇠 없는 되살리기 순서) |
+| 파괴 hold·이름 놓기 | `DestroyActor(actor, hold&)`·`DestroyComponent(component, hold&)` 오버로드. 요청 시점에 `CollectSubtree` 목록을 빈 hold에 등록하고(이미 그 루트를 붙잡은 hold는 다시 등록하지 않고 쓴다 — redo, 붙잡지 않은 비어 있지 않은 hold와 이미 파괴 대기는 `InvalidArgument`), 레코드에 이름 놓기 표시를 둔다. 이름은 정리(`DestroyActorNow`·`DestroyComponentNow`)의 회수 요청 뒤 `Discard`로 놓는다 — 요청 때 Discard하면 정리의 등록 해제·시스템 상태 정리가 객체를 읽지 못한다. Discard 실패는 Warning(`DestroyNameReleaseFailed`)이고 이름은 회수 때 풀린다 |
 | `AdoptActors` 추출 | 레벨 패키지 [6.7절](../LevelPackage/06-World.ko.md)의 `AdoptActors`(LP-W12)는 아직 코드가 없다. `AdoptLevel` 내부에서 Actor 묶음 편입을 함수로 뺀다. 차이는 셋이다: 묶음 밖 부모를 foreign으로 끊지 않는다(복원 때는 바깥 부착이 이미 기록으로 떨어져 있다), 클러스터 가입을 생성 Transaction 안 Commit 전에 한다(`record.clustered` — 6.9절), Entity 색인 키를 레벨 인스턴스면 `DeriveGuid(instanceGuid, entityGuid)`로 계산한다 |
-| `World::RestoreActor(level, 스냅샷, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
-| `World::RestoreComponent(actor, 스냅샷, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
+| `World::RestoreActor(level, 스냅샷, imports, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
+| `World::RestoreComponent(actor, 스냅샷, imports, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
 
 - 위치가 범위 밖이면 끝에 넣고 Warning을 남긴다. 순서는 저장 byte에 영향을 주므로 왕복 byte 같음이 완료 조건이다.
 
@@ -235,7 +236,8 @@ World:
 | ST4c1a | 코어 ObjectRuntime: `Held` 상태·`ObjectSlotHold`·`ReviveFrom` 되살리기·Rollback 규칙·놓기·Registry 소멸 Fatal | — |
 | ST4c1b | 코어 ObjectSerialization: weak 외부 import 저장 선택·weak 전용 import의 `Held` 수락·편의 로드 hold 옵션 | ST4c1a |
 | ST4c2a | 코어: 열쇠 없는 hold 항목(Actor)의 등록 순서 되살리기 | ST4c1b |
-| ST4c2 | World: 파괴 hold·이름 놓기, `AdoptActors` 추출, `RestoreActor`·`RestoreComponent`, `Settle` 이름 정리 | ST4c1b |
+| ST4c2b | World: `CollectSubtree`, 파괴 hold·이름 놓기, `Settle` 이름 정리 | ST4c2a |
+| ST4c2c | World: `AdoptActors` 추출, `RestoreActor`·`RestoreComponent` | ST4c2b |
 | ST4c3 | EditorBackend: 강한 참조 값 기록·봉인·구조 기록·순번 적용·예산·진입점, 비용 측정 | ST4c2 |
 | ST4c4 | 프리팹 구조 override 기록 | 프리팹 PF3 |
 
@@ -255,6 +257,7 @@ World:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2026-12-07 | ST4c2 구현 반영: 이름은 요청 때가 아니라 정리 끝에 놓는다(17.3절 4단계 정정 — 17.7절), `SettleForSave`→`Settle`, redo는 같은 hold를 다시 쓴다(이미 그 루트를 붙잡은 hold), `RestoreActor`·`RestoreComponent` 서명에 외부 handle 목록(`imports`)을 더했고 편집 World가 아니면 `Unsupported`다 |
 | 4 | 2026-12-07 | ST4c1b 구현 반영: 타입 없는 import를 강한 값이 쓰면 `StaleHandle`(2b 생존 규칙과 같음), 저장 끝 생존 재확인은 weak 전용 import 제외, slot은 encode 순서. ST4c2 착수 중 정정: Actor는 Outer도 이름도 없어 (Outer, 이름) 열쇠가 없다 — 열쇠 없는 항목은 등록 순서로 되살린다(17.4·17.5절, 코어 보강 ST4c2a) |
 | 3 | 2026-12-07 | ST4c1b 설계(17.4절 weak 외부 import 목록 — 저장 `GraphWeakExternalPolicy::Import`, 타입 없는 import, 1단계·2b·적용, 편의 복원 `revive`). ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
 | 2 | 2026-12-07 | 교차 검증 반영. 회수 시점 문제를 17.3절 생명 주기로 풀었다(참조 끊기 → 부착 떼기 → 스냅샷 → 파괴·이름 놓기 → `SettleForSave`·동기 회수, 회수 대기). 스냅샷을 `SaveObjectGraphSet`+`Admit`+weak 외부 import로 바꿨다. 되살리기 실패 Rollback은 `Held`로 돌아간다. 강한 참조 값 기록과 봉인을 넣었고, drag 중 `Busy`로 했다. 같은 Actor 안 자식과 바깥 부모도 기록된 Detach로 한다. `AdoptActors` 추출(foreign 부모·클러스터·인스턴스 Entity ID·위치)을 정했다. `ProcessDestroyRequests`는 빼고 `SettleForSave`를 재사용한다. Preview를 범위에서 뺐다. Registry 소멸 때 hold가 남으면 Fatal이다. 통지 재구독을 명시했다. UE 인용을 정정했다(`TransactionCommon.cpp` 경로·148–163행, `LevelActor.cpp` 928–974행). 시험과 다른 문서 개정 목록을 늘렸다 |

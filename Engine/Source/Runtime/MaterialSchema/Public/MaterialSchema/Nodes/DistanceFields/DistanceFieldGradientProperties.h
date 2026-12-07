@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct DistanceFieldGradientProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Distance Field Gradient")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
 };
 
 } // namespace rocks::material

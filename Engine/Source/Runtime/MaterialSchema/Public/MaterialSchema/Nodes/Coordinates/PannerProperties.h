@@ -11,8 +11,8 @@ ROCKS_STRUCT()
 struct PannerProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() uint32 constCoordinate = 0;
-    ROCKS_PROPERTY() bool fractionalPart {};
+    ROCKS_PROPERTY(Edit, Category = "Panner") uint32 constCoordinate = 0;
+    ROCKS_PROPERTY(Edit, Category = "Panner") bool fractionalPart {};
 };
 
 } // namespace rocks::material

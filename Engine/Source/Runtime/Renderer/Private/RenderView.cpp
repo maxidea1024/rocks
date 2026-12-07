@@ -135,6 +135,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.post = desc.post;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
     const double width = static_cast<double>(desc.renderSize.x);

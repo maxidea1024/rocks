@@ -52,6 +52,7 @@ struct RenderView {
     float deltaTime = 0.0f;
     float preExposure = 1.0f;
     RenderPath renderPath = RenderPath::ForwardPlus;
+    PostSettings post;
 };
 
 // ViewDesc 계약 검사다(22.4절 개정 24 — 같은 packet 중복 id는 렌더러가 본다). 위반이면 영어 이유,

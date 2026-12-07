@@ -49,13 +49,14 @@ public:
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     // 그래프 배치(노드 위치·주석 상자)다. semantic hash 밖이다(5.5절).
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
-    ROCKS_PROPERTY(EditorOnly) MaterialPreviewSettings preview;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Previewing", FlattenStruct)
+    MaterialPreviewSettings preview;
 #endif
 
     // 기본 속성(19.9절)이다.
-    ROCKS_PROPERTY() material::MaterialTraitsDesc traits;
+    ROCKS_PROPERTY(Edit, Category = "Material", FlattenStruct) material::MaterialTraitsDesc traits;
     // 사용 대상 선언이다(8.4·19.10절).
-    ROCKS_PROPERTY() material::VertexInputUsage usage;
+    ROCKS_PROPERTY(Edit, Category = "Usage", FlattenStruct) material::VertexInputUsage usage;
     // 그래프의 컬렉션 노드가 쓰는 파라미터 컬렉션(Hard — 실행 때 layout·기본값을 함께
     // 로드, 4.4·4.6.1절) 이다. 번역이 그래프에서 채운다.
     ROCKS_PROPERTY() ObjectRefArray<ParameterCollection> parameterCollections;
@@ -68,17 +69,20 @@ public:
     // 재질, PhysicsModule 7.1.32절 PH7b1a). 셰이더 번역·셰이더 job 키에는 들어가지 않는다(번역 키
     // 입력에 머티리얼 객체가 없다). Hard 의존이라 물리 재질을 바꾸면 이 머티리얼(과 그것을 쓰는
     // 인스턴스·메시)의 cookKey가 바뀌어 다시 쿠킹된다 — 셰이더는 캐시에서 다시 쓴다.
-    ROCKS_PROPERTY() ObjectRef<PhysicalMaterial> physicalMaterial;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material")
+    ObjectRef<PhysicalMaterial> physicalMaterial;
     // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질 — UE PhysMaterialMask·
     // RenderTracePhysicalMaterialOutputs) 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() material::MaterialAssetReference physicalMaterialMask;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material Mask")
+    material::MaterialAssetReference physicalMaterialMask;
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> renderTracePhysicalMaterials;
     // UE PhysicalMaterialMap[8](물리 재질 마스크 색 칸마다)이다.
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Physical Material Mask")
     material::MaterialAssetReference physicalMaterialMap[MaterialPhysicalMaterialMapSize];
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
     // NaniteOverrideMaterial).
-    ROCKS_PROPERTY() material::MaterialAssetReference virtualizedGeometryOverride;
+    ROCKS_PROPERTY(Edit, Category = "Virtualized Geometry")
+    material::MaterialAssetReference virtualizedGeometryOverride;
 
     // ---- 쿠킹 데이터(12.4절, 12.8절 MS3d2) — 에디터 패키지에서는 빈다, 쿠킹 처리기가 쓰기 동안만
     // 채운다 ----

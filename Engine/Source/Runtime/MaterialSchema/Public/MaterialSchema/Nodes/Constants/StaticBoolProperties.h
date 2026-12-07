@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct StaticBoolProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool value {};
+    ROCKS_PROPERTY(Edit, Category = "Static Bool") bool value {};
 };
 
 } // namespace rocks::material

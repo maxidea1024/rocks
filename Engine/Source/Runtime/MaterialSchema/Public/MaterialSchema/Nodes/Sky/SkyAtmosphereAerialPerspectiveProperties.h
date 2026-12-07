@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct SkyAtmosphereAerialPerspectiveProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Sky Atmosphere Aerial Perspective")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
 };
 
 } // namespace rocks::material

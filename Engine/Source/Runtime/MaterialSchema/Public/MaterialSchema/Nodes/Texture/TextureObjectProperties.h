@@ -14,9 +14,9 @@ struct TextureObjectProperties {
     ROCKS_GENERATED_BODY()
 
     // 기대 클래스는 Texture다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference texture;
-    ROCKS_PROPERTY() SamplerType samplerType = SamplerType::Color;
-    ROCKS_PROPERTY() bool isDefaultMeshpaintTexture = false;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") MaterialAssetReference texture;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") SamplerType samplerType = SamplerType::Color;
+    ROCKS_PROPERTY(Edit, Category = "Texture Base") bool isDefaultMeshpaintTexture = false;
 };
 
 } // namespace rocks::material

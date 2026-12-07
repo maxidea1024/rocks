@@ -18,7 +18,7 @@ struct SetAttributesProperties {
     explicit SetAttributesProperties(Allocator& allocator) noexcept : attributeSetTypes(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<Guid> attributeSetTypes;
+    ROCKS_PROPERTY(Edit, Category = "Material Attributes") Array<Guid> attributeSetTypes;
 };
 
 } // namespace rocks::material

@@ -383,7 +383,7 @@ TEST(LevelCook_CooksLevelPackage) {
                                      packedFirst.sidecar.Bytes().Size()));
         asset = Pointer<LevelAsset>(registry, representative.Value());
         REQUIRE(asset != nullptr);
-        CHECK(asset->bodyCodec == LevelBodyCodec::None && asset->bodyRawBytes == 0 &&
+        CHECK(asset->bodyCodec == WorldBodyCodec::None && asset->bodyRawBytes == 0 &&
               asset->body == editorBody);
     }
 

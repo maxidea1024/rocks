@@ -16,11 +16,11 @@ struct ParameterCollectionValueProperties {
     ROCKS_GENERATED_BODY()
 
     // 기대 클래스는 ParameterCollection다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference collection;
-    ROCKS_PROPERTY() Name parameterName;
+    ROCKS_PROPERTY(Edit, Category = "Collection Parameter") MaterialAssetReference collection;
+    ROCKS_PROPERTY(Edit, Category = "Collection Parameter") Name parameterName;
     ROCKS_PROPERTY() Guid parameterId {};
-    ROCKS_PROPERTY() Name group;
-    ROCKS_PROPERTY() int32 sortPriority = 32;
+    ROCKS_PROPERTY(Edit, Category = "Collection Parameter") Name group;
+    ROCKS_PROPERTY(Edit, Category = "Collection Parameter") int32 sortPriority = 32;
 };
 
 } // namespace rocks::material

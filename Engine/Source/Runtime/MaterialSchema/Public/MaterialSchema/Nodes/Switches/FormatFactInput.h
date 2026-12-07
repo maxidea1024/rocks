@@ -14,8 +14,9 @@ struct FormatFactInput {
     ROCKS_GENERATED_BODY()
 
     // 형식 성질 이름이다.
-    ROCKS_PROPERTY() Name inputName;
-    ROCKS_PROPERTY() FormatFactCondition propertyCondition = FormatFactCondition::True;
+    ROCKS_PROPERTY(Edit, Category = "Data Driven Shader Platform Info Input") Name inputName;
+    ROCKS_PROPERTY(Edit, Category = "Data Driven Shader Platform Info Input")
+    FormatFactCondition propertyCondition = FormatFactCondition::True;
 };
 
 } // namespace rocks::material

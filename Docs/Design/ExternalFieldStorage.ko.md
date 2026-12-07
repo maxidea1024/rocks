@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 23 · 상태: XF1–XF9·XF10a 구현, XF10b 상세 설계
+기준일: 2026-12-02 · 개정 24 · 상태: XF1–XF9·XF10a·XF10b 구현(XF10c 자기 참조 남음)
 
 ## 개정 이력
 
+- 개정 24(2026-12-07): XF10b 구현(25절).
 - 개정 23(2026-12-07): XF10b 상세 설계(24절 — 컨테이너·Optional 멤버는 기존 상자에 위임, 멤버 함수표 문맥, 단일 값 멤버 분리·붙이기).
 - 개정 22(2026-12-05): XF10a 구현(23절 — 런타임 struct).
 - 개정 21(2026-12-04): XF-D22 생성 문맥 구현(22절 — ScriptRuntime f8e3a).
@@ -386,3 +387,9 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **자기 참조:** 멤버 상자의 원소 struct가 그 struct 자신(`S { Kids: Array<S> }`)이면 Core 등록이 원소 레코드를 찾지 못한다(NotFound — 원소 struct는 먼저 등록). 이 단계는 받지 않는다(host가 사유와 함께 건너뛴다 — ScriptRuntime f8e3e2). 받으려면 등록이 자기 레코드를 원소 대상으로 허락하고(의존 계수에서 자기 제외), 상자 inner가 등록 전 배치의 값 연산을 쓰면 된다 — 후속 XF10c(ScriptRuntime f8e3e3)로 둔다.
 - **시험(Core — 가짜 배치):** 멤버 `Array<int32>`(생성 템플릿 상자)·`Array<enum>`(XF8)·`Map<String, int32>`(XF9)·`Optional<int32>`(생성 템플릿)·`Optional<enum>`(XF5)·`Optional<struct>`(XF7)·`Set<String>`(생성 템플릿)을 담은 런타임 struct: 기본 이미지(형식 채움·기본 원소), 클래스 필드·배열 원소로 쓴 값의 `SaveStructRecord`·`LoadStructRecord` 왕복과 같은 멤버를 가진 생성 struct와 wire byte 대조, 1단계 decode의 잘못된 wire 거부(값 없이), 2단계 decode 실패면 칸 그대로, 경로(Length·원소 읽기·쓰기·Insert·Remove·Map 키 넣기·Optional Set·Reset·원소 struct Descend), 상자 멤버 Detach·Attach(다른 값 사이), 단일 값 멤버(int32·String·enum·weak) Detach·Attach, 다른 형식 칸 붙이기 거부, 복사·교환·validateTree(원소 struct hook), Assign 거부(box·inner 함께).
 - **리뷰 반영(설계):** (1) XF-D26의 형식 대조는 Core Attach 끝 단계의 필드 레코드 대조가 이미 하므로 `constructContext`에 형식을 싣지 않는다(생성 문맥 칸의 의미를 겹치지 않는다) — 진입은 프레임 필드로 형식을 읽는다, 붙이기 범위는 같은 멤버 FieldSchema. (2) 상자 진입 함수의 분리 상자 전용 가정은 끝 단계 Detach·Attach(`RootBoxValueOps` 대조)에만 있어 멤버 thunk가 가로채면 닿지 않는다(생성 템플릿 상자의 진입은 스스로 처리 — 같은 결과). XF5 상자 진입은 상자 kind·type을 기준으로 삼으므로 `shapeBox`는 형식 지움 상자에 필수다. (3) 2단계 decode는 새 상자에 받는다(struct 원소 배열 decode는 덧붙인다). struct 원소 상자의 decode는 지금 프레임의 struct view가 원소 struct이길 요구한다 — 런타임 struct 레코드 codec이 멤버 프레임에 원소 레코드를 싣는지 시험으로 고정한다. 시험 더함: 상자·단일 값 멤버의 같은 멤버 붙이기 성공과 다른 멤버·다른 struct 거부, `Array<S>` 원소 S 안의 상자 멤버 decode 프레임, `Map<enum, S>` 멤버의 `keyNativeType` 등록 대조.
+
+## 25. 구현(XF10b — f8e3e1)
+
+- `RuntimeStructFieldOps::context`(끝 칸), `ErasedStructMember{box, valueNativeType, keyNativeType, shapeBox}`, `ErasedSlotValueOps()`·`PathEnterErasedSlot`(ExternalFieldOps.h). `Private/ErasedExternalStruct.cpp`: 멤버 찾기는 함수표 문맥의 배치(`FindMember` — 값이 있으면 머리 배치 대조), 상자 멤버 encode·1단계 decode(상자 null)·2단계 decode(칸 allocator의 새 상자 + `shapeBox` 뒤 decode, 성공하면 칸 교환)·경로(끝 단계 선택자 없는 Detach·Attach는 상자 값 연산, 그 밖은 `box->enter`), 단일 값 끝 `SlotEnd`(Read·Write·Detach·Attach — 칸 상자 `SlotBoxOps`: 빈 칸 생성·대상 allocator 새 칸 복사 뒤 교환·칸 교환), `PathEnterErasedSlot`(형식은 지금 프레임 필드), `Assign`(box·inner 함께·불완전 상자 함수표 InvalidArgument, 상자 기본 값 + `shapeBox`), `ValidateStruct`는 칸 inner(struct·상자 멤버 함께), `MakeErasedStructOps`가 context·상자 멤버 native 키를 채운다.
+- 시험 `ErasedStruct_BoxedMembers`(ObjectSerialization): 멤버 `Array<int32>`(생성 템플릿)·`Array<enum>`(XF8)·`Optional<int32>`(생성 템플릿)·`Optional<enum>`(XF5 — `shapeBox`가 present false)·`Array<struct>`(XF8 struct 원소)·`Optional<struct>`(XF7) — 기본 값 빈 상자(형식 채움), 원소 넣기·struct 원소 멤버 쓰기·Optional 쓰기·Emplace·내부 멤버 쓰기, Record 왕복(원소 struct 프레임 포함), 상자·단일 값 멤버(int32·String) Detach → 다른 값 같은 멤버 Attach, 분리 칸 상자 위 읽기·쓰기, 다른 멤버 Attach 거부(TypeMismatch), 복사, box·inner 함께 Assign 거부, 누수 없음. Foundation ErasedStruct·External·ConstructContext, EngineTests Script 통과.
+- 리뷰 반영: Assign 실패 뒤 배치는 쓸 수 없다는 주석, 헤더 절 제목, struct 원소 배열·`Optional<struct>` 멤버의 codec 프레임 시험. 남은 시험: `Map<String, int32>`·`Map<enum, struct>`(키 native 대조)·`Set<String>` 멤버, 1단계 잘못된 wire 거부·2단계 실패 뒤 칸 그대로, 상자 멤버 Remove·Clear·Map 키 넣기·지우기, 칸 상자 String·enum·weak(기대 클래스 거부) Detach·Attach, 상자 멤버 swap·다른 allocator swap 뒤 소멸, 상자 원소 struct의 validateTree hook, 같은 멤버 생성 struct와 wire byte 대조.
