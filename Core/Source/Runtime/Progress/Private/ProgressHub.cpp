@@ -1,7 +1,7 @@
 #include "ProgressInternal.h"
 
 #include <Core/Move.h>
-#include <Localization/Catalog.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
@@ -139,7 +139,7 @@ ProgressSelfStep ReadSelfProgress(const ProgressTaskRecord& record) noexcept {
 }
 
 Result<ResolvedText> ProgressSourceText(const Text& text) noexcept {
-    return ResolveText(text, CatalogSnapshot());
+    return ResolveText(text, TextContextSnapshot::Source());
 }
 
 } // namespace detail

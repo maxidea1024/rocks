@@ -1,8 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
-#include <Localization/Catalog.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Memory.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressScope.h>
@@ -113,7 +112,7 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
     auto startup = fixture.Begin();
     REQUIRE(startup);
     StartupProgress& progress = startup.Value();
-    auto made = progress.MakeSplashSource(fixture.allocator, nullptr);
+    auto made = progress.MakeSplashSource(fixture.allocator, TextContextSnapshot::Source());
     REQUIRE(made);
     const SplashStatusSource source = made.Value();
     Poller poller{source, {}};
@@ -189,7 +188,7 @@ TEST(StartupProgress_LongMessagesAreCutAtCodePoints) {
     REQUIRE(fixture.ready);
     auto startup = fixture.Begin();
     REQUIRE(startup);
-    auto made = startup.Value().MakeSplashSource(fixture.allocator, nullptr);
+    auto made = startup.Value().MakeSplashSource(fixture.allocator, TextContextSnapshot::Source());
     REQUIRE(made);
     const SplashStatusSource source = made.Value();
     Poller poller{source, {}};
@@ -236,7 +235,7 @@ TEST(StartupProgress_StepTimesAndMisuse) {
         auto startup = fixture.Begin();
         REQUIRE(startup);
         StartupProgress& progress = startup.Value();
-        auto made = progress.MakeSplashSource(fixture.allocator, nullptr);
+        auto made = progress.MakeSplashSource(fixture.allocator, TextContextSnapshot::Source());
         REQUIRE(made);
         source = made.Value();
         CHECK(!progress.MakeStepCounter(1).Value().IsActive());
@@ -258,7 +257,7 @@ TEST(StartupProgress_StepTimesAndMisuse) {
     source.release(source.context);
 }
 
-// 시험 5: 카탈로그를 주면 문구를 그 문화로 풀고(원천이 사본을 쥔다), hub가 닫히면 끝남이다.
+// 시험 5: 번역 문맥을 주면 문구를 그 언어로 풀고(원천이 사본을 쥔다), hub가 닫히면 끝남이다.
 TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -267,12 +266,18 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     const CatalogEntry entries[] = {{MessageId, MessageRevision, "ìì§"}};
     auto catalog = CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
+    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    REQUIRE(context);
+    catalog.Value().Reset();
     auto startup = fixture.Begin();
     REQUIRE(startup);
-    auto made = startup.Value().MakeSplashSource(fixture.allocator, &catalog.Value());
+    auto made = startup.Value().MakeSplashSource(fixture.allocator, context.Value());
     REQUIRE(made);
-    // 원천은 카탈로그 사본을 쥔다(넘긴 쪽이 먼저 놓아도 된다).
-    catalog.Value().Reset();
+    // 원천은 문맥 사본을 쥔다(넘긴 쪽이 먼저 놓아도 된다).
+    context.Value() = TextContextSnapshot();
+    // 무효 문맥은 거부한다(조용히 원문이 되지 않는다).
+    CHECK(startup.Value().MakeSplashSource(fixture.allocator, TextContextSnapshot()).Error() ==
+          ErrorCode::InvalidArgument);
     const SplashStatusSource source = made.Value();
     Poller poller{source, {}};
     startup.Value().Enter(StartupStep::HostServices);

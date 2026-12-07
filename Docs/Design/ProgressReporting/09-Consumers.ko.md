@@ -13,7 +13,7 @@
 
 ### 9.2 원문과 지역화 id
 
-- 원문: `ResolveText`에 invalid `CatalogSnapshot`을 넘겨 fallback 원문을 얻는다(`Localization/Text.h` — invalid snapshot은 원문으로 fallback). 이 원문은 source culture 원문이다.
+- 원문: `ResolveText`에 원문 언어 문맥 `TextContextSnapshot::Source()`를 넘겨 원문을 얻는다(`Localization/TextContext.h` — 현지화 5.6절). 이 원문은 source culture 원문이다.
 - 지역화 id: `TryGetPersistentForm`이 Invariant·Localized 형태에서 `TextId`(Guid)와 `sourceRevision`을 준다. Format·Integer 이력은 `Unsupported`이므로 id 없이 원문만 보낸다 — 이런 문구는 부모 쪽에서 다시 지역화할 수 없다(한계 15.6).
 
 ### 9.3 기계 판독 줄(`ProgressJsonlWriter`)

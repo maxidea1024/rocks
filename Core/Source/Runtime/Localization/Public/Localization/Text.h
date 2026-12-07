@@ -265,20 +265,6 @@ struct ResolvedText {
     TextResolveDiagnostics diagnostics;
 };
 
-// text를 catalog의 언어로 푼 문자열이다. 명시 snapshot의 culture만 사용한다. invalid snapshot은
-// 번역 없음이며 localized 원문으로 fallback한다. id 누락은 missing, sourceRevision 불일치는 stale를
-// 방문 횟수대로 센다. Localized(코드·에셋 문구)와 그 번역은 서식
-// 문법(Localization/TextPattern.h)으로 읽는다 — 인자가 없어도 그렇다('{' 는 { ).
-// Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자와 복수형은 임시 영어 규칙이다(묶음 ,
-// 3자리, 소수점 ., 실수는 소수 3자리까지 — Docs/Design/Localization 5.5절, LZ4가 언어별 규칙으로
-// 바꾼다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의 문법이 틀리면
-// 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로 두고
-// missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다. 결과 String은 입력/스냅샷과
-// 독립 소유다. maxDepth는 root=1, pattern/인자 방문마다 +1이며 64 초과 설정은 InvalidArgument다.
-// work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보 방문·arg 이름 비교 byte를
-// 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는 CapacityExceeded다. 실패는
-// 부분 결과를 반환하지 않는다.
-ROCKS_LOCALIZATION_API Result<ResolvedText> ResolveText(const Text&, const CatalogSnapshot&,
-                                                        TextResolveLimits = {}) noexcept;
+// 해석(ResolveText)은 Localization/TextContext.h에 있다(문맥 snapshot을 받는다).
 
 } // namespace rocks

@@ -50,6 +50,24 @@ public:
 - `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 `CatalogStore::Publish`다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
 - **부트**: TextService는 엔진 부트의 이른 단계에서 만든다. 시작 화면(SplashScreen)보다 먼저다. 처음 언어의 catalog는 이때 동기로 연다. 이진 catalog는 정렬 배열과 묶음 그대로의 형식이라 파일을 매핑해 쓰므로 크기와 무관하게 여는 비용이 작다(개발 중 JSON5는 읽어서 만든다). 시작 화면·진행 표시는 이 TextService로 문구를 푼다(9.1절). TextService를 만들 수 없는 오류는 시작 실패다.
 - **UI는 TextService를 직접 알지 않는다.** Localization에 문맥 공급 interface `TextContextProvider`(`Acquire() -> TextContextSnapshot`, revision 알림 등록)를 두고, TextService가 이것을 구현한다. `ui::Application`과 창은 이 interface만 받는다. 그래서 UiFramework와 그 시험은 Engine 모듈(TextCatalog)에 의존하지 않는다. Localization은 시험·도구용 원문 언어 공급자 `SourceTextContextProvider`도 준다.
+- **문맥 공급 interface**(LZ1e, `Localization/TextContext.h`):
+
+  ```cpp
+  class TextContextProvider {
+  public:
+      virtual ~TextContextProvider() noexcept;
+      // 해석에 쓸 현재 상태다. 늘 유효한 snapshot이다. 여러 스레드에서 불러도 된다.
+      virtual TextContextSnapshot Acquire() const noexcept = 0;
+      // revision이 바뀌면 게임 스레드에서 새 revision으로 부른다.
+      virtual MulticastDelegate<void(uint64 revision)>& OnTextRevisionChanged() noexcept = 0;
+  };
+
+  // 원문 언어 공급자다(시험·도구). Acquire는 TextContextSnapshot::Source()이고 알림은 오지 않는다.
+  class SourceTextContextProvider final : public TextContextProvider { ... };
+  ```
+
+  - 등록 delegate는 기본 문구 allocator를 쓴다(쓰는 쪽이 allocator를 넘기지 않는다).
+  - 다른 공급자(언어를 바꾸는 시험용 등)는 쓰는 쪽이 interface를 구현한다. TextService(LZ3)가 첫 구현이다.
 - **공급자가 없는 호스트는 없다.** `ui::Application`이 공급자 없이 텍스트를 풀려고 하면 계약 위반(Fatal)이다 — "조용히 원문"이 되지 않는다(LR10).
 - **언어별 에셋 판**(6.5절): 언어가 바뀌면 TextService가 에셋 쪽 경로 해석기에 새 사슬을 넘긴다. 이미 로드한 에셋은 다시 로드하지 않는다.
 - **글꼴**: UI가 revision 변경 때 `CompositeFont::SetCulture`를 부른다(9.3절).

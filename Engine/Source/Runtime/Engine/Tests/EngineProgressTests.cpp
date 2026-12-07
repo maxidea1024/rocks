@@ -2,8 +2,7 @@
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <Engine/ModuleStartProgress.h>
-#include <Localization/Catalog.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
 #include <TestSupport/Test.h>
@@ -41,7 +40,7 @@ Observed Observe(Allocator& allocator, ProgressTaskId task, StringView expectedM
         }
 
         observed.fraction = view.selfFraction;
-        auto resolved = ResolveText(view.DisplayMessage(), CatalogSnapshot());
+        auto resolved = ResolveText(view.DisplayMessage(), TextContextSnapshot::Source());
         observed.messageMatches = resolved && resolved.Value().value.View() == expectedMessage;
     }
 
@@ -119,7 +118,7 @@ TEST(Engine_ModuleStartProgressReportsModules) {
             uint64 cursor = 0;
             REQUIRE(ProgressHub::Get().Snapshot(snapshot, cursor));
             REQUIRE(snapshot.tasks.Size() == 1);
-            auto resolved = ResolveText(snapshot.tasks[0].DisplayMessage(), CatalogSnapshot());
+            auto resolved = ResolveText(snapshot.tasks[0].DisplayMessage(), TextContextSnapshot::Source());
             REQUIRE(resolved);
             const StringView message = resolved.Value().value.View();
             CHECK(message.StartsWith("Starting module "));

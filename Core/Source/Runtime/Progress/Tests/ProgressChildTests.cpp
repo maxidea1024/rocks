@@ -1,8 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
-#include <Localization/Catalog.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Process.h>
 #include <Platform/StandardStream.h>
 #include <Platform/Thread.h>
@@ -222,7 +221,7 @@ TEST(Progress_ChildReaderMirrorsLines) {
         CHECK(!cook.cancellable);
         CHECK(snapshot.tasks[2].parent == cook.id);
         CHECK(snapshot.tasks[2].presentation == ProgressPresentation::Hidden);
-        auto message = ResolveText(cook.taskMessage, CatalogSnapshot());
+        auto message = ResolveText(cook.taskMessage, TextContextSnapshot::Source());
         REQUIRE(message);
         CHECK(message.Value().value.View() == StringView("Maps/Arena"));
     }
@@ -532,7 +531,7 @@ TEST(Progress_JsonlRoundTripKeepsComposition) {
 
     // 미러된 Work는 parent 아래의 "Work" 하위 작업이다.
     for (const ProgressTaskView& view : snapshot.tasks) {
-        auto title = ResolveText(view.title, CatalogSnapshot());
+        auto title = ResolveText(view.title, TextContextSnapshot::Source());
         if (title && title.Value().value.View() == StringView("Work") &&
             view.id != work.Value().Id()) {
             mirrored = view.fraction;

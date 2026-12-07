@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace catalog_tests_file {
@@ -56,8 +57,8 @@ TEST(CatalogOwnsInputsAndRetainedSnapshotOutlivesStoreAndPublishSources) {
         CHECK(oldReader.Revision() == 11);
         CHECK(oldReader.EntryCount() == 1);
         CHECK(newReader.Culture() == StringView("fr-FR"));
-        auto oldOutput = ResolveText(text.Value(), oldReader);
-        auto newOutput = ResolveText(text.Value(), newReader);
+        auto oldOutput = ResolveText(text.Value(), test::localization::ContextOf(oldReader));
+        auto newOutput = ResolveText(text.Value(), test::localization::ContextOf(newReader));
         REQUIRE(oldOutput && newOutput);
         oldReader.Reset();
         newReader.Reset();
@@ -134,8 +135,8 @@ TEST(CatalogPreservesEmptyAndEmbeddedNullTranslations) {
         auto emptyText = Text::Localized({1, 1}, 1, "must not fall back");
         auto nullText = Text::Localized({1, 2}, 1, "fallback");
         REQUIRE(catalog && emptyText && nullText);
-        auto empty = ResolveText(emptyText.Value(), catalog.Value());
-        auto bytes = ResolveText(nullText.Value(), catalog.Value());
+        auto empty = ResolveText(emptyText.Value(), test::localization::ContextOf(catalog.Value()));
+        auto bytes = ResolveText(nullText.Value(), test::localization::ContextOf(catalog.Value()));
         REQUIRE(empty && bytes);
         CHECK(empty.Value().value.IsEmpty());
         CHECK(empty.Value().diagnostics.missingTranslations == 0);

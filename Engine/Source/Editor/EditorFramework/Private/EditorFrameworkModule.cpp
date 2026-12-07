@@ -138,11 +138,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
                  ui::FontText& font) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
-    // 셸 문자열 catalog다. 번역 catalog 파일·culture 설정은 SO10 후속이라 지금은 비어 원문이
-    // 보인다(16.13절).
-    const CatalogSnapshot catalog;
+    // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
+    // 지금은 원문 언어다(16.13절).
+    const TextContextSnapshot textContext = TextContextSnapshot::Source();
     ShellTexts texts(allocator);
-    if (auto resolved = texts.Resolve(catalog); !resolved) {
+    if (auto resolved = texts.Resolve(textContext); !resolved) {
         Log::Error(LogEditorFramework, "The shell texts could not be resolved ({Error})",
                    ErrorCodeName(resolved.Error()));
         return ExitCode(ShellExit::WindowFailed);
@@ -193,7 +193,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
-    PanelRegistry panels(allocator, *content.Value().area, catalog,
+    PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font));
     ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
