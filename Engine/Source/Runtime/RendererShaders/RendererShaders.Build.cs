@@ -13,7 +13,7 @@ public sealed class RendererShaders : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["ShaderCore", "RenderData", "MaterialSchema", "RenderBase", "RenderGraph", "Core"];
+    protected override string[] PublicDependencies => ["ShaderCore", "RenderData", "MaterialSchema", "MaterialRuntime", "RenderBase", "RenderGraph", "Core"];
 
     // The module lifetime object registers the shader types with the host shader type registry (ModuleLoader start context).
     protected override string[] PrivateDependencies => ["ModuleLoader"];

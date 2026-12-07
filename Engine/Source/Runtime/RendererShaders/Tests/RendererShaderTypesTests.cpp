@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -242,7 +243,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
 TEST(RendererShaders_MaterialCapabilityTier) {
     // 실제 형식 정의의 등급이다(셰이더 시스템 12.1절 개정 73 — DXC 셰이더 모델과 따로다).
-    using render::MaterialCapabilityTierOf;
+    using material::MaterialCapabilityTierOf;
     CHECK(MaterialCapabilityTierOf(FormatFacts("D3D12_SM6")) == MaterialCapabilityTier::Sm6);
     CHECK(MaterialCapabilityTierOf(FormatFacts("D3D11_SM5")) == MaterialCapabilityTier::Sm5);
     // VULKAN_SM5·METAL_SM5는 DXC 6_0으로 컴파일하지만 UE처럼 SM5 등급이다.
@@ -293,7 +294,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint64 otherInput = shader::ShaderTypeNameHash("SkinnedMesh");
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
-        const MaterialCapabilityTier formatTier = render::MaterialCapabilityTierOf(facts);
+        const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
         for (const MaterialDomain domain : domains) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {

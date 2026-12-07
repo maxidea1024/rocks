@@ -58,6 +58,7 @@
 #include <NodeGraphTools/GraphText.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <UiRender/UiShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderLibraryCook.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
@@ -4206,6 +4207,24 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
         REQUIRE(sink.inputs.Size() == 1);
         CHECK(sink.inputs[0] == render::StaticMeshVertexInputName.hash);
+    }
+
+    // UI 머티리얼 pass 두 타입(UiMaterialVertex·Pixel)도 머티리얼 셰이더 타입이라 완결 검사가
+    // 요구하고, 엔진 기본 머티리얼은 영역과 상관없이 그 둘을 컴파일하므로 완결이다
+    // (UiToolkit 41.4절 결정 2·b1 4항).
+    {
+        shader::ShaderTypeRegistry registry(allocator);
+        REQUIRE(registry.Register(render::RendererShaderTypes()));
+        REQUIRE(registry.Register(ui::UiShaderTypes()));
+        REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+        REQUIRE(registry.Freeze());
+        MaterialShaderBundles source;
+        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(formats)));
+        KeepBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, registry, sink));
+        source.Unbind();
+        CHECK(sink.reports == 0);
+        CHECK(sink.bundles.Size() == 1);
     }
 
     // 불완전: 늘 거르는 머티리얼 타입이 있으면 묶음 대신 Report다.

@@ -1,6 +1,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -401,23 +402,6 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 } // namespace
 
-material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
-    switch (format.capabilityTier) {
-    case shader::ShaderCapabilityTier::Mobile:
-        return material::MaterialCapabilityTier::Mobile;
-    case shader::ShaderCapabilityTier::Sm5:
-        return material::MaterialCapabilityTier::Sm5;
-    case shader::ShaderCapabilityTier::Sm6:
-        return material::MaterialCapabilityTier::Sm6;
-    }
-
-    // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
-    Log::Error(LogRendererShaders, "Shader format {Format} has an unknown capability tier {Tier}",
-               format.FormatId(), static_cast<uint32>(format.capabilityTier));
-    return material::MaterialCapabilityTier::Mobile;
-}
-
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
@@ -431,7 +415,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(MaterialCapabilityTierOf(format)) >=
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
            static_cast<uint8>(traits.minimumTier);
 }
 

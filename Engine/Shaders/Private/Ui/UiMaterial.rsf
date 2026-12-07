@@ -1,0 +1,220 @@
+// UI 머티리얼 pass다(머티리얼 셰이더 타입 UiMaterialVertex·UiMaterialPixel — Docs/Design/UiToolkit
+// 41.4절 b1, UE SlateVertexShader.usf·SlateElementPixelShader.usf의 USE_MATERIALS 경로). 정점 입력 축이
+// 없다(UE FSlateMaterialShaderVS·PS가 정점 팩토리 없는 FMaterialShader인 것과 같다). UserInterface 영역
+// 머티리얼과 엔진 기본 머티리얼만 컴파일한다(결정 2).
+//
+// 정점은 UI 그리기 정점(DrawVertex — 위치·색·uv·material(로컬 uv xy, 요소 픽셀 크기 zw))이다. 색은 UE
+// Substrate 경로(결정 3)다: 블렌드별 (emissive, 알파) × 정점 색, Additive면 × 정점 알파. UserInterface
+// 영역에는 위치 출력이 없어 정점 위치를 바꾸지 않는다(UE는 Screen Position 출력이 있을 때만 바꾼다).
+//
+// 픽셀 순열 UI_MATERIAL_SHAPE: 0 Default(사각형), 1 RoundedBox(UE ST_RoundedBox — 머티리얼 색을 채움으로
+// 둥근 상자 덮임률을 곱하고 외곽선은 상수 색, UiRoundedBox.rsf와 같은 식).
+
+struct UiMaterialConstants {
+    float4 screen;
+    float4 target;
+    float4 time;
+    // RoundedBox: (0, 외곽선 두께, 상자 로컬 크기 x, y), 모서리 반경, 외곽선 색(linear).
+    float4 params;
+    float4 radii;
+    float4 outline;
+};
+
+ROCKS_ROOT_CONSTANTS(UiMaterialConstants, UiMaterial);
+
+// 공급 표지는 MaterialContext.rsh 앞에 둔다(없으면 0이 된다).
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_USER_INTERFACE 1
+
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/Ui/UiMaterialSupply.rsh"
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+
+#ifndef UI_MATERIAL_SHAPE
+#define UI_MATERIAL_SHAPE 0
+#endif
+
+struct UiMaterialInput {
+    float2 position : ATTRIBUTE0;
+    float4 color : ATTRIBUTE1;
+    float2 uv : ATTRIBUTE2;
+    float4 material : ATTRIBUTE3;
+};
+
+// 단계 사이 값은 TEXCOORDn이다(ShaderSystem 7.2절 7항).
+struct UiMaterialVaryings {
+    float4 position : SV_Position;
+    float4 color : TEXCOORD0;
+    // RoundedBox 덮임률용 원래 uv다(머티리얼 CustomizedUv와 따로).
+    float2 shapeUv : TEXCOORD1;
+    float4 texCoords0 : TEXCOORD2;
+    float4 texCoords1 : TEXCOORD3;
+    float4 texCoords2 : TEXCOORD4;
+    float4 texCoords3 : TEXCOORD5;
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    float4 interpolant0 : TEXCOORD6;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    float4 interpolant1 : TEXCOORD7;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    float4 interpolant2 : TEXCOORD8;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    float4 interpolant3 : TEXCOORD9;
+#endif
+};
+
+UiMaterialVaryings UiMaterialVertex(UiMaterialInput input) {
+    const float4 clip = float4(input.position * UiMaterial.screen.xy + UiMaterial.screen.zw, 0.0, 1.0);
+    const float3 position = float3(input.position, 0.0);
+    UiMaterialFillTexCoords(input.uv, input.material);
+
+    MaterialVertexInputs inputs = (MaterialVertexInputs)0;
+    UI_MATERIAL_FILL_COMMON_FIELDS(inputs, input.color, position);
+    inputs.previousTime = inputs.time;
+    inputs.previousRealTime = inputs.realTime;
+    inputs.previousCameraViewToTranslatedWorld = UiMaterialIdentity;
+    inputs.previousTranslatedWorldToCameraView = UiMaterialIdentity;
+    inputs.previousTranslatedWorldToView = UiMaterialIdentity;
+    inputs.previousViewToTranslatedWorld = UiMaterialIdentity;
+    inputs.previousCameraPosition = inputs.cameraPosition;
+    inputs.previousWorldViewOrigin = inputs.worldViewOrigin;
+    inputs.previousWorldPosition = inputs.worldPosition;
+    inputs.previousTranslatedWorldPosition = position;
+    inputs.previousLocalPosition = position;
+    inputs.previousPrimitivePosition = position;
+    inputs.screenPosition = clip;
+
+    MaterialVertexResult result = (MaterialVertexResult)0;
+    // CustomizedUv 기본값은 정점 TexCoord 그대로다(번역기가 연결 없는 채널을 TexCoord로 채운다).
+    [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        result.customizedUvs[channel] = MaterialPassTexCoords[channel];
+    }
+
+    EvaluateMaterialVertex(inputs, result);
+
+    UiMaterialVaryings output = (UiMaterialVaryings)0;
+    output.position = clip;
+    output.color = input.color;
+    output.shapeUv = input.uv;
+    output.texCoords0 = float4(result.customizedUvs[0], result.customizedUvs[1]);
+    output.texCoords1 = float4(result.customizedUvs[2], result.customizedUvs[3]);
+    output.texCoords2 = float4(result.customizedUvs[4], result.customizedUvs[5]);
+    output.texCoords3 = float4(result.customizedUvs[6], result.customizedUvs[7]);
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    output.interpolant0 = result.interpolants[0];
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    output.interpolant1 = result.interpolants[1];
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    output.interpolant2 = result.interpolants[2];
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    output.interpolant3 = result.interpolants[3];
+#endif
+    return output;
+}
+
+// 픽셀 문맥 구조체다(노멀·반사 벡터까지).
+MaterialInputs UiMaterialPixelInputs(UiMaterialVaryings varyings) {
+    MaterialPassTexCoords[0] = varyings.texCoords0.xy;
+    MaterialPassTexCoords[1] = varyings.texCoords0.zw;
+    MaterialPassTexCoords[2] = varyings.texCoords1.xy;
+    MaterialPassTexCoords[3] = varyings.texCoords1.zw;
+    MaterialPassTexCoords[4] = varyings.texCoords2.xy;
+    MaterialPassTexCoords[5] = varyings.texCoords2.zw;
+    MaterialPassTexCoords[6] = varyings.texCoords3.xy;
+    MaterialPassTexCoords[7] = varyings.texCoords3.zw;
+
+    const float3 position = float3(varyings.position.xy, 0.0);
+    MaterialInputs inputs = (MaterialInputs)0;
+    UI_MATERIAL_FILL_COMMON_FIELDS(inputs, varyings.color, position);
+    inputs.svPosition = varyings.position;
+    inputs.screenPosition = float4(varyings.position.xy * UiMaterial.target.zw, 0.0, 1.0);
+    inputs.cameraVector = float3(0.0, 0.0, 1.0);
+    inputs.twoSidedSign = 1.0;
+    inputs.unMirrored = 1.0;
+    inputs.translatedWorldPositionNoShaderOffsets = position;
+    inputs.localPositionNoShaderOffsets = position;
+    inputs.primitivePositionNoShaderOffsets = position;
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    inputs.interpolants[0] = varyings.interpolant0;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    inputs.interpolants[1] = varyings.interpolant1;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    inputs.interpolants[2] = varyings.interpolant2;
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    inputs.interpolants[3] = varyings.interpolant3;
+#endif
+    inputs.pixelNormal = EvaluateMaterialNormal(inputs);
+    inputs.reflectionVector =
+        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+    return inputs;
+}
+
+// 머티리얼 색이다(결정 3 — UE SlateElementPixelShader.usf:222–244 Substrate 경로). Additive의 opacity는
+// lowering이 emissive에 이미 곱했다.
+float4 UiMaterialColor(MaterialInputs inputs) {
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    const float opacity = saturate(EvaluateMaterialOpacity(inputs));
+#if MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_ALPHA_COMPOSITE
+    return float4(surface.emissive, opacity);
+#elif MATERIAL_BLEND_MODULATE
+    return float4(surface.emissive, 0.0);
+#elif MATERIAL_BLEND_ALPHA_HOLDOUT
+    return float4(0.0, 0.0, 0.0, opacity);
+#else
+    // Opaque·Masked·Additive.
+    return float4(surface.emissive, 1.0);
+#endif
+}
+
+#if UI_MATERIAL_SHAPE == 1
+// 둥근 사각형 거리다(UiRoundedBox.rsf와 같은 식 — UE SlateShaderCommon.ush).
+float UiMaterialRoundedBoxDistance(float2 position, float2 center, float radius, float inset) {
+    float2 p = abs(position - center) - (center - (radius + inset));
+    return (p.x <= 0.0 || p.y <= 0.0) ? max(p.x - radius, p.y - radius) : length(p) - radius;
+}
+
+// 채움(머티리얼 색)과 외곽선을 둥근 상자 덮임률로 섞는다.
+float4 UiMaterialRoundedBox(float4 fill, float2 uv) {
+    const float2 size = UiMaterial.params.zw;
+    const float thickness = UiMaterial.params.y;
+    const float2 position = size * uv;
+    const float2 center = size * 0.5;
+    const float2 quadrant = step(uv, float2(0.5, 0.5));
+    const float top = lerp(UiMaterial.radii.y, UiMaterial.radii.x, quadrant.x);
+    const float bottom = lerp(UiMaterial.radii.z, UiMaterial.radii.w, quadrant.x);
+    const float radius = lerp(bottom, top, quadrant.y);
+    const float outer = UiMaterialRoundedBoxDistance(position, center, radius, 0.0);
+    const float inner = UiMaterialRoundedBoxDistance(position, center, max(radius - thickness, 0.0), thickness);
+    const float borderCoverage = smoothstep(1.0, -1.0, outer);
+    const float fillCoverage = smoothstep(0.5, -0.5, inner);
+    float4 color = thickness > radius ? fill : UiMaterial.outline;
+    color.a = 0.0;
+    color = lerp(color, UiMaterial.outline, borderCoverage);
+    color = lerp(color, fill, fillCoverage);
+    return color;
+}
+#endif
+
+float4 UiMaterialPixel(UiMaterialVaryings varyings) : SV_Target0 {
+    const MaterialInputs inputs = UiMaterialPixelInputs(varyings);
+#if MATERIAL_USES_OPACITY_MASK
+    clip(EvaluateMaterialOpacityMask(inputs) - MATERIAL_OPACITY_MASK_CLIP);
+#endif
+    float4 color = UiMaterialColor(inputs) * varyings.color;
+#if MATERIAL_BLEND_ADDITIVE
+    color *= varyings.color.a;
+#endif
+#if UI_MATERIAL_SHAPE == 1
+    color = UiMaterialRoundedBox(color, varyings.shapeUv);
+#endif
+    return color;
+}
