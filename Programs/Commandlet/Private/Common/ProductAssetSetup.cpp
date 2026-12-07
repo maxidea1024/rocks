@@ -6,7 +6,7 @@
 #include <Material/MaterialAssetHooks.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MeshTools/MeshTypeHooks.h>
-#include <Prefab/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).

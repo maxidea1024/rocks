@@ -22,7 +22,9 @@ inline constexpr char PrefabSubobjectNodeDomain[] = "Rocks.Prefab.SubobjectNode.
 // 세션이 기억한다 — Component에는 entity ID가 없다).
 struct PrefabNodeGuids {
     // 그런 노드마다 부른다. 0이 아닌 Guid를 돌려준다(0이면 저장이 InvalidArgument·
-    // PrefabDuplicateNodeGuid). 실패를 돌려주면 그 오류로 저장을 끝낸다.
+    // PrefabDuplicateNodeGuid). 실패를 돌려주면 그 오류로 저장을 끝낸다. 결정적이어야 한다: 같은
+    // 노드에는 몇 번 물어도 같은 Guid다(저장이 contentRevision을 셀 때 한 번 더 인코딩한다 — 다르면
+    // ComputePrefabNormalizedRevision이 InvalidArgument).
     Result<Guid> (*nodeGuid)(ObjectHandle node, void* user) noexcept = nullptr;
     // 콜백에 그대로 넘긴다. EncodePrefabBody가 돌아올 때까지 살아 있어야 한다(쥐지 않는다).
     void* user = nullptr;
@@ -63,8 +65,9 @@ ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& sub
 //   auto done = EncodePrefabBody(allocator, world.Objects(), types, world.Access(), roots,
 //                                guids, encoded, failure);
 //
-// 오류(처음 걸린 범주, failure 진단): roots가 비었거나 null·stale 원소 InvalidArgument, 다른
-// Registry의 handle WrongContext, 접근 오류(Busy·ShuttingDown 등) 그 코드, roots 수가
+// 오류(처음 걸린 범주, failure 진단 — handle 검사는 null → 다른 Registry → stale·접근 오류 순):
+// roots가 비었거나 null 원소 InvalidArgument, 다른 Registry의 handle WrongContext, stale 원소
+// InvalidArgument, 접근 오류(Busy·ShuttingDown 등) 그 코드, roots 수가
 // MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit, 중복 InvalidArgument(PrefabNodeLimit 말고는
 // 진단 없음), Actor가 아님
 // TypeMismatch·PrefabUnsaveableNode, Outer가 있음 InvalidArgument·PrefabUnsaveableNode, Actor
@@ -74,16 +77,46 @@ ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& sub
 // InvalidArgument· PrefabExternalReference(대상 타입은 로그), 그 밖의 graph 저장 오류(다른 한도
 // CapacityExceeded — 진단 없음, Required InvalidArgument), 집합 밖 entity의 SoftEntityId
 // InvalidArgument· PrefabExternalReference, 콜백 없는데 콜백이 필요한 노드 InvalidArgument, 콜백
-// 실패 그 오류, 본문 NodeTable이 집합과 어긋남(내부 오류) InvalidArgument·CorruptData, NodeGuid
+// 실패 그 오류, 본문 NodeTable이 집합과 어긋남(내부 오류 — 진단 없음: 노드 수가 다름
+// InvalidArgument, 소유 노드 번호가 범위 밖 CorruptData), NodeGuid
 // 0·중복 InvalidArgument·PrefabDuplicateNodeGuid, 할당 실패.
 //
 // rewrite: 본문 Soft 값의 AssetId 바꾸기다(복제 — 원본 자신을 사본 id로, contentRevision — 자기
-// 자신을 PrefabSelfReference로). softUses는 바꾸기 전 값이다.
+// 자신을 PrefabSelfReference로). softUses는 바꾼 뒤 값이다(Core
+// FieldEncodeContext가 치환한 id로 수집한다).
 ROCKS_PREFAB_API Result<void>
 EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                  const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                  const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
                  AssetDiagnostic* failure = nullptr, WorldBodySoftRewrite rewrite = {}) noexcept;
+
+// ComputePrefabNormalizedRevision의 결과다.
+struct PrefabNormalizedRevision {
+    ContentHash contentRevision{};
+    // 본문 Soft 값 가운데 self를 가리키는 것이 있었는지다(없으면 contentRevision은 그대로
+    // 인코딩한 본문의 해시와 같다).
+    bool selfReference = false;
+};
+
+// roots 본문의 contentRevision이다(11.4절 정규화 — 저장과 복제가 함께 쓴다): self를 가리키는
+// Soft 값을 PrefabSelfReference로 바꿔 EncodePrefabBody로 인코딩하고, 그 byte와 nodeInfo를
+// ComputePrefabContentRevision으로 센다. expectedNodeInfo가 비어 있지 않으면 인코딩한 nodeInfo가
+// 그와 같아야 한다(저장 — 처음 인코딩의 노드 정보, 복제 — 원본 노드 정보). 소유 스레드 전용이다.
+// failure는 들어올 때 비운다.
+//
+// 사용 예(복제 — 원본 본문이 지금 코드로 같은 byte가 되는지 확인):
+//   auto normalized = ComputePrefabNormalizedRevision(allocator, registry, types, access, roots,
+//                                                     guids, original, info.View(), &diagnostic);
+//   if (normalized && !(normalized.Value().contentRevision == asset.contentRevision)) { ... }
+//
+// 오류(failure 진단): EncodePrefabBody의 오류, 노드 정보가 expectedNodeInfo와 다름
+// InvalidArgument·PrefabDuplicateNodeGuid(콜백이 결정적이지 않다 — Error 로그), 할당 실패.
+ROCKS_PREFAB_API Result<PrefabNormalizedRevision>
+ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                                const ObjectAccessContext& access, Span<const ObjectHandle> roots,
+                                const PrefabNodeGuids& guids, AssetId self,
+                                Span<const PrefabNodeInfo> expectedNodeInfo,
+                                AssetDiagnostic* failure = nullptr) noexcept;
 
 // nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
 // NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는

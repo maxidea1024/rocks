@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabRevision.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/SoftEntityId.generated.h>
@@ -581,6 +582,58 @@ Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body
 
     return FinishWithDiagnostic(ValidatePrefabNodeInfoImpl(allocator, body, nodeInfo, failure),
                                 failure);
+}
+
+namespace {
+
+bool SameNodeInfo(Span<const PrefabNodeInfo> left, Span<const PrefabNodeInfo> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index].node == right[index].node) || left[index].kind != right[index].kind ||
+            !(left[index].subobject == right[index].subobject)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
+    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+    const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
+    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo, AssetDiagnostic* failure) noexcept {
+    using Out = PrefabNormalizedRevision;
+    PrefabBodyEncodeResult normalized(allocator);
+    if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
+                                     failure, WorldBodySoftRewrite{self, PrefabSelfReference});
+        !made) {
+        return Result<Out>::Failure(made.Error());
+    }
+
+    if (!expectedNodeInfo.IsEmpty() &&
+        !SameNodeInfo(normalized.nodeInfo.View(), expectedNodeInfo)) {
+        Log::Error(LogPrefab,
+                   "Prefab {Prefab} body encoded with different node guids on a second pass; the "
+                   "node guid callback must return the same guid for the same node",
+                   self.value);
+        return PrefabFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                               ErrorCode::InvalidArgument);
+    }
+
+    // softUses는 바꾼 뒤 값이다(Core 수집 규칙 — 치환한 id로 수집한다).
+    Out result;
+    for (const WorldBodySoftUse& use : normalized.softUses) {
+        result.selfReference = result.selfReference || use.value.asset == PrefabSelfReference;
+    }
+
+    result.contentRevision =
+        ComputePrefabContentRevision(normalized.bytes.View(), normalized.nodeInfo.View());
+    return Result<Out>::Success(result);
 }
 
 } // namespace rocks

@@ -780,6 +780,21 @@ TEST(PrefabAsset_ContentRevisionDeterministic) {
     CHECK(!(base == ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View())));
     const Span<const PrefabNodeInfo> fewer{encoded.nodeInfo.Data(), encoded.nodeInfo.Size() - 1};
     CHECK(!(base == ComputePrefabContentRevision(encoded.bytes.View(), fewer)));
+
+    // golden(형식과 해시 알고리즘 고정): 고정 입력의 기대 값이다(시험 밖 BLAKE3 계산).
+    {
+        const uint8 body[] = {1, 2, 3};
+        PrefabNodeInfo nodes[2];
+        nodes[0].node = Guid{0x0102030405060708ull, 0x1112131415161718ull};
+        nodes[1].node = Guid{0xAull, 0xBull};
+        nodes[1].kind = PrefabNodeKind::ClassSubobject;
+        nodes[1].subobject = Guid{0xCull, 0xDull};
+        auto golden = ContentHash::ParseHex(
+            "a0b3a4a9da38a7aa5181c1c4144d91e009f6de8cd21a693e407900365f46131b");
+        REQUIRE(golden);
+        CHECK(ComputePrefabContentRevision(Span<const uint8>(body),
+                                           Span<const PrefabNodeInfo>(nodes)) == golden.Value());
+    }
 }
 
 // 노드 Record는 클래스 기본값 레코드 대비 차이다: 기본값 그대로인 score는 본문에 없고, 바꾸면
