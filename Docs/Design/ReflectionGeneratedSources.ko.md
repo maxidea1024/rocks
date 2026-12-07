@@ -1,6 +1,6 @@
 # 리플렉션 생성 소스 설계
 
-기준일: 2026-11-19, 개정 2. 메타 컴파일러가 내는 리플렉션 코드를 둘로 나눈다.
+기준일: 2026-12-07, 개정 8. 메타 컴파일러가 내는 리플렉션 코드를 둘로 나눈다.
 - **생성 헤더**(`X.generated.h`): 선언, 컴파일 타임 형질, 작은 inline 함수만 둔다.
 - **생성 소스**(`X.generated.cpp`): 스키마 표, 필드 연산 표, 등록 함수 같은 본문을 둔다. 모듈이 한 번만 컴파일한다.
 
@@ -185,7 +185,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)의 Unre
 ### 5.5 모듈 생성 헤더와 소스
 
 - 모듈 생성 헤더는 지금처럼 둘이다. public 쪽(`<M>/<M>.module.generated.h`)은 `RegisterModuleTypes(ModuleRegistration&, const ModuleLease& = {})`, private 쪽(`<M>/<M>.private.module.generated.h`, private 리플렉션 헤더가 있는 모듈만)은 `RegisterPrivateModuleTypes`의 선언만 담는다. include는 `Object/ModuleRegistration.h`뿐이다(이 헤더만 include한 TU는 0.4–0.6초다 — 1.2절).
-- 모듈 생성 소스는 모듈마다 하나다. 이 모듈의 타입별 생성 헤더(public·private)와 의존 모듈의 public 모듈 생성 헤더를 include하고 등록 함수 세 개를 정의한다(`RegisterModuleTypes`·`RegisterPrivateModuleTypes` 가운데 있는 것과, 모듈 로더가 부르는 자기 타입 함수 `RegisterModuleOwnTypes` — [모듈 로더](ModuleLoader/03-Design/03.10-ML2Wiring.ko.md) 3.10절). 등록 순서(의존 모듈 먼저, enum → struct → 클래스, 클래스는 base 먼저), private 함수가 public 함수를 먼저 부르는 것, 실패 시 되돌리기는 지금과 같다.
+- 모듈 생성 소스는 모듈마다 하나다. 이 모듈의 타입별 생성 헤더(public·private)를 include하고, 의존 모듈의 `RegisterModuleTypes`는 include 없이 선언을 직접 낸다. 선언은 모듈 생성 헤더와 같고 기본 인자만 없다(같은 번역 단위에 그 헤더가 먼저 와도 기본 인자를 다시 정의하지 않는다). 모듈 API 매크로는 정의되어 있을 때만(`#ifdef` — 보이는 모듈은 정의 헤더가 정의한다) 붙이고, 이 소스는 매크로를 정의하지 않는다(다른 생성 소스와 한 번역 단위로 묶일 수 있다). 보이지 않는 모듈은 속성 없이 선언해 import 라이브러리 thunk로 링크한다. 의존 모듈은 import 범위, 곧 도달(두 의존 목록)이라 비공개 의존 쪽 모듈이 들어오는데, 그 모듈의 생성 include 루트는 이 모듈의 컴파일 환경(보임)에 없기 때문이다(개정 8 — UiRender의 비공개 MaterialRuntime 의존이 UiWorld 생성 소스의 `MaterialSchema.module.generated.h` include를 깼다). 링크는 도달 전체라 선언만으로 충분하다. 그리고 등록 함수 세 개를 정의한다(`RegisterModuleTypes`·`RegisterPrivateModuleTypes` 가운데 있는 것과, 모듈 로더가 부르는 자기 타입 함수 `RegisterModuleOwnTypes` — [모듈 로더](ModuleLoader/03-Design/03.10-ML2Wiring.ko.md) 3.10절). 등록 순서(의존 모듈 먼저, enum → struct → 클래스, 클래스는 base 먼저), private 함수가 public 함수를 먼저 부르는 것, 실패 시 되돌리기는 지금과 같다.
 - 모듈 키는 등록 함수 정의 안의 정적 객체다. 정의가 하나이므로 주소도 하나다.
 - ML2가 더할 "자기 타입만 등록하는 함수"도 이 헤더에 선언하고 이 소스에 정의한다.
 - BS8은 헤더의 선언에 모듈 API 매크로를 붙인다. 생성기는 헤더 밖 멤버의 선언과 등록 함수 선언을 한 함수로 내도록 만들어, BS8이 그 자리에 접두만 더하면 되게 한다.
@@ -417,3 +417,4 @@ GS0·GS1 측정 조건(2026-11-20): 같은 장비에서 두 commit을 각각 내
 | 5 | 2026-11-21 | 보류하던 GSD5·GSD13을 재검토해 둘 다 하지 않기로 했다(12절). Foundation Debug 검증 빌드의 `--timing` 집계로, 리플렉션 생성 소스 묶음은 컴파일 CPU 시간의 14.3%지만 그 86%가 시험 fixture 모듈이고 엔진 모듈은 1.9%다. codec 헤더 사슬에서 줄일 수 있는 몫은 2.8% 이하다. 다시 볼 조건을 12절에 적었다 |
 | 6 | 2026-11-26 | 6.3절: MetaCompiler 인자를 응답 파일(stage의 `<모듈>.metacompiler.rsp`, `@<경로>`)로 넘긴다. 헤더가 많은 모듈이 Windows 명령줄 상한을 넘었다(MaterialSchema MS1b) |
 | 7 | 2026-11-27 | 6.3절: 모듈 메타 생성 시간 제한을 이름 있는 상수 `MetaCompilerModuleTimeout`(20분, 전에는 숫자 3분)으로, `ids` 명령 제한을 `MetaIdsCommandTimeout`(10분, 전에는 2분)으로 바꿨다. 둘 다 멈춤을 끊는 장치이고, 부하가 큰 기계에서 MaterialSchema(헤더 211개) 메타 생성이 3분을 넘겨 Commandlet 빌드가 실패한 것이 계기다. |
+| 8 | 2026-12-07 | 5.5절: 모듈 생성 소스가 의존 모듈의 모듈 생성 헤더를 include하지 않고 `RegisterModuleTypes` 선언을 직접 낸다. import 범위는 도달이고 include 루트는 보임이라, 비공개 의존 쪽 리플렉션 모듈(UiRender → MaterialRuntime → MaterialSchema)이 소비 모듈(UiWorld) 생성 소스에서 헤더를 찾지 못했다 |
