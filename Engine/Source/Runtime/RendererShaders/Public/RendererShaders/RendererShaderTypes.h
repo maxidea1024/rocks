@@ -57,6 +57,20 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
+// — 엔진 타입, 퍼뮤테이션 없음): LUT CS 넷(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
+// slot 0은 lutTarget 또는 volumeTarget)과 하늘 pass PS(View·SkyAtmosphere·SkyAtmospherePass, VS는
+// FullscreenTriangleVertex, 출력은 SceneColor One·SrcAlpha 블렌드)다.
+ROCKS_SHADER_TYPE_NAME(SkyTransmittanceLutComputeType, "SkyTransmittanceLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyMultiScatteringLutComputeType, "SkyMultiScatteringLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyViewLutComputeType, "SkyViewLutCompute");
+ROCKS_SHADER_TYPE_NAME(SkyAerialPerspectiveVolumeComputeType, "SkyAerialPerspectiveVolumeCompute");
+ROCKS_SHADER_TYPE_NAME(SkyAtmospherePixelType, "SkyAtmospherePixel");
+// sky atmosphere LUT CS의 쓰기 대상 이름과 group 크기(2D 8×8, AP 4×4×4)다.
+inline constexpr char SkyLutTargetName[] = "lutTarget";
+inline constexpr char SkyVolumeTargetName[] = "volumeTarget";
+inline constexpr uint32 SkyLutGroupSide = 8;
+inline constexpr uint32 SkyAerialPerspectiveGroupSide = 4;
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
@@ -153,11 +167,6 @@ ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 inline constexpr uint32 RendererSupportedShadingModels =
     (1u << static_cast<uint32>(ShadingModel::Unlit)) |
     (1u << static_cast<uint32>(ShadingModel::DefaultLit));
-
-// 형식의 머티리얼 능력 등급이다(21.4절): 형식 정의 capabilityTier(셰이더 시스템 12.1절 개정 73 —
-// DXC 셰이더 모델과 따로다. VULKAN_SM5·METAL_SM5는 셰이더 모델 6_0이지만 Sm5다).
-ROCKS_RENDERERSHADERS_API material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept;
 
 // 머티리얼 단위 지원 판정이다(21.4절): Surface, Opaque 또는 Masked, shading model이 0이 아니고
 // RendererSupportedShadingModels의 부분집합, 형식 등급 ≥ minimumTier. 엔진 기본 머티리얼도 이

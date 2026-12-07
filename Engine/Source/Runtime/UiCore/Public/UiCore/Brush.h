@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector4.h>
+#include <UiCore/Rendering/UiMaterial.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
@@ -41,6 +42,9 @@ struct BrushOutline {
 // Docs/Design/UiToolkit 17.2절). 그리기 목록에 기록할 때 그릴 화소 크기로 래스터화한 자리로 바뀐다.
 // resource는 쓰지 않고, uv는 그 자리 안의 부분 범위다. 벡터 9분할(Box·Border)은 아직 없어 Image
 // 모드가 아니면 유효하지 않다.
+// material이 있으면 resource·vectorImage 대신 그 머티리얼로 그린다(UE FSlateBrush resource object가
+// 머티리얼일 때 — Docs/Design/UiToolkit 41.4절 b2). tint는 정점 색으로 가고, Image·Box·Border·
+// RoundedBox(PillBox 포함) 모드가 받는다. uv·9분할은 그대로 머티리얼 TexCoord 0이 된다.
 struct ROCKS_UICORE_API Brush {
     BrushMode mode = BrushMode::Image;
     SlotHandle resource{};
@@ -53,6 +57,7 @@ struct ROCKS_UICORE_API Brush {
     // RoundedBox 모드의 외곽선·반경이다.
     BrushOutline outline{};
     VectorImageKey vectorImage{};
+    UiMaterialId material = NoUiMaterial;
     bool IsValid() const noexcept;
 
     // 고정 반경 둥근 상자다(UE FSlateRoundedBoxBrush(fill, radius, outline, width)).

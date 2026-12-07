@@ -99,4 +99,4 @@
 | ID | 문서·위치 | 요구 |
 |---|---|---|
 | MTS1 | TextureStreaming 4.1절·결정 T4 | sampling scale 공급 형식(12.5절). 5.3절 helper·논리 크기 규칙은 이 문서 7.4절이 따른다 |
-| MUT1 | UiToolkit `RetainedPanel` 행·UI 렌더 | `UserInterface` 영역 머티리얼과 UI 정점 입력 타입 |
+| MUT1 | UiToolkit `RetainedPanel` 행·UI 렌더 | `UserInterface` 영역 머티리얼과 UI 머티리얼 pass 타입(정점 입력 축 없음, 엔진 기본 머티리얼도 컴파일 — UiToolkit 41.4절, 개정 85) |

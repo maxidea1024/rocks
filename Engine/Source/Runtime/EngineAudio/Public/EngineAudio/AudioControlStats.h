@@ -103,6 +103,9 @@ struct AudioControlStats {
     // 수(누계)다.
     uint64 graphReplacements = 0;
     uint64 graphReplaceFailures = 0;
+    // Debug Log 기록 중 재생 로그 링(SoundGraphLogCapacity)이 가득 차 버린 수(누계 — 3.57.44절
+    // f7a2)다.
+    uint64 graphLogDropped = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

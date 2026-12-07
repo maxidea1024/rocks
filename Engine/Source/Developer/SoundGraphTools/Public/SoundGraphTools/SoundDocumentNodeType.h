@@ -102,6 +102,8 @@ struct SoundDocumentNodeType {
     // 영어 메뉴 이름·분류다.
     StringView displayName;
     StringView category;
+    // 에디터 전용 노드다(Debug Log — 쿠킹 컴파일 stripEditorOnly가 지운다, 3.57.44절 f7a2).
+    bool editorOnly = false;
 };
 
 // 이 빌드의 문서 노드 종류 전체다(정적 표).

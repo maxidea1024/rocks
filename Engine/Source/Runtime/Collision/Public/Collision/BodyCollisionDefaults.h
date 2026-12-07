@@ -43,10 +43,17 @@ struct BodyCollisionDefaults {
     }
 
     // 빈 값 = DefaultBodyCollisionProfileName이다.
-    ROCKS_PROPERTY() String profileName;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() CollisionChannel objectType = CollisionChannel::WorldStatic;
-    ROCKS_PROPERTY() Array<ChannelResponse> customResponses;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Presets",
+                   Help = "Collision profile name. Empty uses BlockAll.")
+    String profileName;
+    ROCKS_PROPERTY(Edit, Category = "Collision")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Collision",
+                   Help = "Channel of the body when the collision profile is custom.")
+    CollisionChannel objectType = CollisionChannel::WorldStatic;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Responses",
+                   Help = "Responses to other channels when the collision profile is custom.")
+    Array<ChannelResponse> customResponses;
 };
 
 // 실효 profile 이름이다(빈 값이면 DefaultBodyCollisionProfileName). defaults가 살아 있는 동안

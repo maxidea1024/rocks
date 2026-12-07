@@ -11,10 +11,14 @@ class CacheRoot;
 
 // UI 사각형의 GPU 입력이다. 색상은 선형이며 alpha를 미리 곱하지 않는다. 안티에일리어싱 선
 // 정점의 uv는 (u — 가로 −1..1, v — 캡 방향 −1..1)이다(Docs/Design/UiToolkit 30.2절).
+// UI 정점이다. material은 머티리얼 pass가 읽는 (로컬 uv xy, 요소 픽셀 크기 zw)다(UE
+// FSlateVertex MaterialTexCoords·PixelSize — Docs/Design/UiToolkit 41.4절 b2). 사각형은 모두
+// 싣고, 선·삼각형 기록은 0이다(머티리얼 brush가 아니다). 다른 pass는 0–2번 attribute만 읽는다.
 struct DrawVertex {
     Vec2 position;
     Vec2 uv;
     LinearColor color;
+    Vec4 material{};
 };
 
 struct DrawVertexRange {
@@ -29,6 +33,9 @@ struct DrawCommand {
     bool hasClip = false;
     Box2<float> clip;
     SlotHandle resource{};
+    // 머티리얼 명령이다(41.4절 b2 — 같은 머티리얼끼리만 묶는다. 파라미터는 머티리얼 id의 갱신이라
+    // 키에 없다).
+    SlotHandle material{};
     PaintOperation operation = PaintOperation::Draw;
     Vec4 cornerRadius{};
     // 둥근 상자 명령이다(UW3a — 크기·반경·두께·외곽선 색이 같은 상자만 한 명령에 묶는다).

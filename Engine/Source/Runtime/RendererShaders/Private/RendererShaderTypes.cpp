@@ -1,6 +1,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -25,6 +26,8 @@ constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
+constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -309,13 +312,15 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
-// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog)다.
+// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog, 28.5절 RS5d3
+// SkyAtmosphere)다.
 constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
@@ -366,6 +371,47 @@ constexpr shader::ShaderTypeDesc MakeDistortionApplyPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DistortionApplyPixelDesc = MakeDistortionApplyPixel();
 
+// sky atmosphere LUT CS 넷과 하늘 pass PS(28.5절 RS5d2 — 정점 입력 축·퍼뮤테이션 없음, 모든
+// 형식)다.
+constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereLutParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyAtmosphereLutCompute(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SkyAtmosphereLutsSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyAtmosphereLutLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyTransmittanceLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyTransmittanceLutComputeType, "SkyTransmittanceLutCompute");
+constexpr shader::ShaderTypeDesc SkyMultiScatteringLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyMultiScatteringLutComputeType, "SkyMultiScatteringLutCompute");
+constexpr shader::ShaderTypeDesc SkyViewLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyViewLutComputeType, "SkyViewLutCompute");
+constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
+                                "SkyAerialPerspectiveVolumeCompute");
+
+constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SkyAtmospherePixelType, SkyAtmospherePassSource, "SkyAtmospherePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyAtmospherePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -387,6 +433,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DistortionVertexDesc,
                                                    &DistortionPixelDesc,
                                                    &DistortionApplyPixelDesc,
+                                                   &SkyTransmittanceLutComputeDesc,
+                                                   &SkyMultiScatteringLutComputeDesc,
+                                                   &SkyViewLutComputeDesc,
+                                                   &SkyAerialPerspectiveVolumeComputeDesc,
+                                                   &SkyAtmospherePixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -401,23 +452,6 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 } // namespace
 
-material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
-    switch (format.capabilityTier) {
-    case shader::ShaderCapabilityTier::Mobile:
-        return material::MaterialCapabilityTier::Mobile;
-    case shader::ShaderCapabilityTier::Sm5:
-        return material::MaterialCapabilityTier::Sm5;
-    case shader::ShaderCapabilityTier::Sm6:
-        return material::MaterialCapabilityTier::Sm6;
-    }
-
-    // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
-    Log::Error(LogRendererShaders, "Shader format {Format} has an unknown capability tier {Tier}",
-               format.FormatId(), static_cast<uint32>(format.capabilityTier));
-    return material::MaterialCapabilityTier::Mobile;
-}
-
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
@@ -431,7 +465,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(MaterialCapabilityTierOf(format)) >=
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
            static_cast<uint8>(traits.minimumTier);
 }
 
@@ -503,6 +537,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"ShadowDepth", &shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"Fog", &shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"SkyAtmosphere", &shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

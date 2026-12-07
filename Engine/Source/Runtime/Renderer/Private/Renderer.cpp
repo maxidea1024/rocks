@@ -5,6 +5,7 @@
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 
@@ -441,6 +442,23 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                                              ? nullptr
                                              : &scene.Lights().Desc(result.lights.directional[0]);
             result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun);
+        }
+
+        // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
+        const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
+        result.skyAtmosphere = atmosphere.present;
+        result.skyAtmosphereMainPass = atmosphere.present && atmosphere.renderInMainPass;
+        result.skyAtmosphereView = SkyAtmosphereViewData{};
+        result.skyAtmosphereConstants = SkyAtmosphereConstants{};
+        if (atmosphere.present) {
+            const SkyAtmosphereLight atmosphereLights[RenderAtmosphereLightCount] = {
+                MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),
+                MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(1))};
+            result.skyAtmosphereView = ComputeSkyAtmosphereViewData(
+                atmosphere, result.view.cameraLocation,
+                SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
+            result.skyAtmosphereConstants = ComputeSkyAtmosphereConstants(
+                atmosphere, result.skyAtmosphereView, atmosphereLights);
         }
 
         // Forward+ 광원 View 상수(24.5절 RS1d)다.

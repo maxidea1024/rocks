@@ -113,8 +113,10 @@ struct PhysicalSurfaceName {
     explicit PhysicalSurfaceName(Allocator& allocator) noexcept : name(allocator) {
     }
 
-    ROCKS_PROPERTY() uint8 type = 0;
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Physical Surface", Max = 62,
+                   Help = "Surface type number from 1 to 62. 0 is the fixed Default surface.")
+    uint8 type = 0;
+    ROCKS_PROPERTY(Edit, Category = "Physical Surface") String name;
 };
 
 // 충돌 profile 설정 섹션이다(branch Engine, 섹션 Collision). 등록은 Collision 모듈 진입점의
@@ -137,7 +139,8 @@ struct CollisionSettings {
     // surfaceType의 이름, PhysicsModule 7.1.32절 PH7b3). 재질 에셋·World가 Physics에 기대지 않도록
     // Collision에 둔다. World가 설정을 읽을 때 ValidatePhysicalSurfaces로 검사하고 Warning을
     // 남긴다.
-    ROCKS_PROPERTY() Array<PhysicalSurfaceName> physicalSurfaces;
+    ROCKS_PROPERTY(Edit, Category = "Physical Surface", ElementTitle = "name")
+    Array<PhysicalSurfaceName> physicalSurfaces;
 };
 
 // 표면 종류 0의 이름이다(UE SurfaceType_Default — 번호는 DefaultPhysicalSurface, 상한은

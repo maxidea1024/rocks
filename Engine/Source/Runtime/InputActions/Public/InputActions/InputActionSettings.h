@@ -24,19 +24,25 @@ struct InputActionSettings {
     }
 
     // 편집기 설명이다(UE ActionDescription).
-    ROCKS_PROPERTY() Text description;
-    ROCKS_PROPERTY() InputValueType valueType = InputValueType::Boolean;
+    ROCKS_PROPERTY(Edit, Category = "Description", DisplayName = "Action Description")
+    Text description;
+    ROCKS_PROPERTY(Edit, Category = "Action") InputValueType valueType = InputValueType::Boolean;
     // 일시정지 중에도 이벤트를 낸다.
-    ROCKS_PROPERTY() bool triggerWhenPaused = false;
+    ROCKS_PROPERTY(Edit, Category = "Action") bool triggerWhenPaused = false;
     // 하위 우선순위 컨텍스트의 같은 키 바인딩을 막는다(4.2절 3).
-    ROCKS_PROPERTY() bool consumeInput = true;
+    ROCKS_PROPERTY(Edit, Category = "Input Consumption",
+                   DisplayName = "Consume Lower Priority Enhanced Input Mappings")
+    bool consumeInput = true;
     // 표시만 한다(UE도 강제하지 않는다).
-    ROCKS_PROPERTY() bool reserveAllMappings = false;
-    ROCKS_PROPERTY() ActionAccumulation accumulation = ActionAccumulation::TakeHighestAbsoluteValue;
+    ROCKS_PROPERTY(Edit, Category = "Action") bool reserveAllMappings = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Action", DisplayName = "Accumulation Behavior")
+    ActionAccumulation accumulation = ActionAccumulation::TakeHighestAbsoluteValue;
     // 바인딩 결합 뒤에 이어서 평가한다(4.3절 4).
-    ROCKS_PROPERTY() Array<InputTrigger> triggers;
-    ROCKS_PROPERTY() Array<InputModifier> modifiers;
-    ROCKS_PROPERTY() Optional<PlayerMappingSettings> mappingSettings;
+    ROCKS_PROPERTY(Edit, Category = "Action", ElementTitle = "type") Array<InputTrigger> triggers;
+    ROCKS_PROPERTY(Edit, Category = "Action", ElementTitle = "kind", DisplayAfter = "triggers")
+    Array<InputModifier> modifiers;
+    ROCKS_PROPERTY(Edit, Category = "User Settings", DisplayName = "Player Mappable Key Settings")
+    Optional<PlayerMappingSettings> mappingSettings;
 };
 
 } // namespace rocks::input
