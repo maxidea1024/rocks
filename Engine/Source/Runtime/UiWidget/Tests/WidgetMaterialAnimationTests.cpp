@@ -11,6 +11,7 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Effects/OffscreenLayerWidget.generated.h>
 
 // 위젯 머티리얼 파라미터 애니메이션 시험이다(Docs/Design/UiToolkit 41.13절 b5): 트랙 검사, 재생이
 // 동적 머티리얼 값을 바꾸고 되돌림, Bind 오류, 재생 중 brush 교체, 렌더러 소멸 뒤 되돌리기,
@@ -584,6 +585,84 @@ TEST(UiWidget_MaterialTrackSerializesParameterName) {
     CHECK(tracks[1].channel == static_cast<uint8>(WidgetAnimationChannel::MaterialVectorB));
     CHECK(tracks[1].parameter == tint.Value());
     CHECK(ValidateWidgetAnimationTracks(tracks));
+}
+
+// OffscreenLayerWidget effect 머티리얼(41.14절 6항): 머티리얼 트랙이 AnimatedMaterial로 effect
+// 파라미터를 움직이고, 텍스처 파라미터 이름은 저장되어 대상 Registry pool로 돌아온다.
+TEST(UiWidget_OffscreenLayerEffectMaterial) {
+    Bench bench;
+    REQUIRE(bench.Build());
+    NamePool targetNames(bench.allocator);
+    REQUIRE(targetNames.Initialize());
+    RegistryOptions targetOptions;
+    targetOptions.names = &targetNames;
+    ObjectRegistry target(bench.allocator, bench.types, {0x554957, 4115}, targetOptions);
+    Array<uint8> bytes(bench.allocator);
+    {
+        const auto access = bench.objects->OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto root = bench.objects->NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+        REQUIRE(root);
+        auto owner = bench.objects->ResolveForWrite<UserWidget>(access, root.Value().Handle());
+        REQUIRE(owner);
+        UserWidget* screen = owner.Value().Get().Value();
+        REQUIRE(screen->Initialize(*bench.objects));
+        auto tree = bench.objects->ResolveForWrite<WidgetTree>(access, screen->Tree());
+        REQUIRE(tree);
+        auto id = tree.Value().Get().Value()->ConstructWidget(
+            *bench.objects, GeneratedType<OffscreenLayerWidget>::Id(), "Ripple");
+        REQUIRE(id);
+        REQUIRE(tree.Value().Get().Value()->SetRoot(*bench.objects, id.Value().Handle()));
+        auto widget =
+            bench.objects->ResolveForWrite<OffscreenLayerWidget>(access, id.Value().Handle());
+        REQUIRE(widget);
+        OffscreenLayerWidget* ripple = widget.Value().Get().Value();
+        ripple->SetEffectMaterial(bench.first);
+        ripple->SetTextureParameter(bench.Intern("Glow"));
+        CHECK(ripple->GetEffectMaterial().Get() == bench.first.Get());
+        CHECK(ripple->AnimatedMaterial().Get() == bench.first.Get());
+        auto native = screen->TakeElement(*bench.objects);
+        REQUIRE(native);
+        bench.app.SetRoot(native.Value());
+
+        WidgetAnimation* clip = bench.NewClip();
+        REQUIRE(clip != nullptr);
+        TangentCurve curve(bench.allocator);
+        REQUIRE(bench.Line(curve, 0, 1));
+        REQUIRE(clip->SetMaterialTrack(ripple->StableId(), WidgetAnimationChannel::MaterialScalar,
+                                       bench.Intern("Glow"), curve));
+        auto player = screen->PlayAnimation(*bench.objects, *clip);
+        REQUIRE(player);
+        REQUIRE(player.Value()->Advance(0.5));
+        CHECK(bench.first->Instance().Parameters()[GlowSlot].defaults[0] == Float(0.5f));
+        screen->StopAllAnimations();
+        bench.app.SetRoot({});
+
+        // 저장은 따로 만든 위젯으로 한다(트리 안 위젯은 바깥 객체를 함께 끌고 간다).
+        auto alone =
+            bench.objects->NewObject<OffscreenLayerWidget>(access,
+                                                           GeneratedType<OffscreenLayerWidget>::Id());
+        REQUIRE(alone);
+        auto stored =
+            bench.objects->ResolveForWrite<OffscreenLayerWidget>(access, alone.Value().Handle());
+        REQUIRE(stored);
+        stored.Value().Get().Value()->SetEffectMaterial(bench.first);
+        stored.Value().Get().Value()->SetTextureParameter(bench.Intern("Glow"));
+        auto saved = SaveObjectGraph(bench.allocator, *bench.objects, access, alone.Value().Handle());
+        REQUIRE(saved);
+        bytes = Move(saved.Value());
+    }
+
+    const auto access = target.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto loaded = LoadObjectGraph(bench.allocator, target, bench.types, access, bytes.View());
+    REQUIRE(loaded);
+    auto ripple = target.Resolve<OffscreenLayerWidget>(access, loaded.Value().Handle());
+    REQUIRE(ripple);
+    auto glow = targetNames.TryIntern("Glow");
+    REQUIRE(glow);
+    CHECK(ripple.Value().Get().Value()->GetTextureParameter() == glow.Value());
+    CHECK(!ripple.Value().Get().Value()->GetEffectMaterial());
 }
 
 } // namespace widget_material_animation_tests_file

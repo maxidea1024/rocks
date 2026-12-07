@@ -70,6 +70,10 @@ struct PaintBox {
     SlotHandle material{};
     Vec2 materialOrigin{};
     Vec2 materialSize{};
+    // 정점 색을 (rgb x a, a)로 쓴다(상속 불투명도를 곱한 뒤 — Docs/Design/UiToolkit 41.14절 5항).
+    // premultiplied 보관 표면을 머티리얼로 합성할 때 정점 색도 premultiplied여야 효과 없는 합성과
+    // 같은 값이다. 머티리얼 상자 전용이다(블러 상자의 인코딩 칸에 켜면 그 값도 곱한다).
+    bool premultiplyVertexColor = false;
     bool operator==(const PaintBox&) const noexcept = default;
 };
 

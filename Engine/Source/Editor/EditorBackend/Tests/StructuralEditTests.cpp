@@ -58,6 +58,32 @@ class LooseThing final : public Object {
     ROCKS_NATIVE_TYPE(LooseThing, Object, 0x2f8d61c4a95e07b3ull, 0xc7a3e0b51d4f9628ull)
 };
 
+// 등록 해제 때 열린 Transaction을 End로 닫는 hook이다(진입점 도중 hook이 닫는 경우 — 17.11절 c2
+// 재검토 중 1). 한 번만 닫는다.
+struct HookClose {
+    TransactionHistory* history = nullptr;
+    uint64 id = 0;
+    bool ran = false;
+};
+
+HookClose g_hookClose;
+
+class HookComponent final : public Component {
+    ROCKS_NATIVE_TYPE(HookComponent, Component, 0x7c41e9a2d05b38f6ull, 0x93d0b5e2a1f47c18ull)
+
+public:
+    explicit HookComponent(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    void OnUnregister() noexcept override {
+        if (g_hookClose.history != nullptr) {
+            (void)g_hookClose.history->End(g_hookClose.id);
+            g_hookClose.history = nullptr;
+            g_hookClose.ran = true;
+        }
+    }
+};
+
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
@@ -83,6 +109,13 @@ struct Fixture {
             hasLooseToken = true;
         }
 
+        auto hook = RegisterNativeClass<HookComponent>(types);
+        registered = registered && hook.IsOk();
+        if (hook) {
+            hookToken = hook.Value();
+            hasHookToken = true;
+        }
+
         WorldDesc desc;
         desc.name = "StructuralEdit";
         desc.context = {0x53454454ull, 1u};
@@ -104,6 +137,10 @@ struct Fixture {
     ~Fixture() {
         editing.Reset();
         world.Reset();
+        if (hasHookToken) {
+            CHECK(types.Unregister(hookToken).IsOk());
+        }
+
         if (hasLooseToken) {
             CHECK(types.Unregister(looseToken).IsOk());
         }
@@ -191,8 +228,10 @@ struct Fixture {
     ModuleRegistration modules;
     TypeRegistrationToken actorToken;
     TypeRegistrationToken looseToken;
+    TypeRegistrationToken hookToken;
     bool hasToken = false;
     bool hasLooseToken = false;
+    bool hasHookToken = false;
     bool registered = false;
     UniquePtr<World> world;
     UniquePtr<RegistryEditing> editing;
@@ -649,6 +688,217 @@ TEST(StructuralEdit_RefusesInsideBorrow) {
     }
 
     CHECK(fixture.IsAlive(actor.Value()) && history.UndoCount() == 0);
+}
+
+// 되살리기가 실패한 항목 뒤의 같은 Level 항목은 건너뛴다(위치 색인이 어긋난다 — 17.11절 c2
+// 재검토): 앞 Actor의 Entity ID를 새 Actor가 차지하면 undo는 아무것도 바꾸지 못해 Failure이고 뒤
+// Actor도 없는 채다. 차지한 Actor를 치우면 다음 undo가 둘을 원래 순서로 되살린다.
+TEST(StructuralEdit_FailedRestoreSkipsSameLevel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto first = world.SpawnActor<EditActor>();
+    auto second = world.SpawnActor<EditActor>();
+    REQUIRE(first && second);
+    Guid firstGuid;
+    REQUIRE(world.With<Actor>(first.Value(),
+                              [&](Actor& actor) noexcept { firstGuid = actor.GetEntityGuid(); }));
+    {
+        TransactionScope scope(history, "Delete Both");
+        const ObjectHandle roots[] = {first.Value(), second.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    SpawnParams same;
+    same.entityGuid = firstGuid;
+    auto blocker = world.SpawnActor<EditActor>(same);
+    REQUIRE(blocker);
+    CHECK(ErrorOf(history.Undo()) == ErrorCode::AlreadyExists);
+    CHECK(!fixture.IsAlive(first.Value()) && !fixture.IsAlive(second.Value()));
+    CHECK(history.UndoCount() == 1);
+
+    REQUIRE(world.DestroyActor(blocker.Value()));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 0);
+    CHECK(fixture.IsAlive(first.Value()) && fixture.IsAlive(second.Value()));
+}
+
+// 기록 밖에서 없어진 루트는 건너뛴다(17.11절 c2 재검토): 기록된 Spawn의 Actor를 직접 지우면 undo·
+// redo는 그 항목을 건너뛰고 성공한다(바꾼 것 없음).
+TEST(StructuralEdit_LostRootIsSkipped) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle actor{};
+    {
+        TransactionScope scope(history, "Spawn");
+        auto spawned = SpawnActorRecorded<EditActor>(history, world);
+        REQUIRE(spawned);
+        actor = spawned.Value();
+    }
+
+    REQUIRE(world.DestroyActor(actor));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    EventProbe probe;
+    REQUIRE(history.AddListener(probe));
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 1 && undone.Value().structuralFailed == 0);
+    CHECK(probe.removed == 0 && probe.revived == 0);
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0 && !fixture.IsAlive(actor));
+    history.RemoveListener(probe);
+}
+
+// 진행 중 증분 GC cycle(Marking)은 회수 전에 닫는다(17.11절 c2 재검토): 삭제가 슬롯을 붙잡고
+// cycle은 Idle이다.
+TEST(StructuralEdit_ClosesIncrementalCycle) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    REQUIRE(world.Objects().BeginCollection(world.Access()));
+    REQUIRE(world.Objects().CollectionPhase() == GcPhase::Marking);
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle roots[] = {actor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(world.Objects().CollectionPhase() == GcPhase::Idle);
+    CHECK(world.Objects().Stats().heldSlots == 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.IsAlive(actor.Value()));
+}
+
+// 삭제 도중 hook이 Transaction을 End로 닫으면 기록이 실패한다(17.11절 c2 재검토 중 1): 지운 Actor를
+// 되살리고 끊기를 닫힌 Transaction의 기록으로 되돌린 뒤 끊기만 남은 Transaction을 버린다.
+TEST(StructuralEdit_HookClosesTransactionDuringDelete) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto keeper = world.SpawnActor<EditActor>();
+    auto doomed = world.SpawnActor<EditActor>();
+    REQUIRE(keeper && doomed);
+    auto outside = world.AddComponent<ReferenceProbeComponent>(keeper.Value());
+    auto part = world.AddComponent<ReferenceProbeComponent>(doomed.Value());
+    REQUIRE(outside && part);
+    REQUIRE(world.AddComponent<HookComponent>(doomed.Value()));
+    REQUIRE(fixture.Point(outside.Value(), part.Value()));
+    auto begun = history.Begin("Delete");
+    REQUIRE(begun);
+    g_hookClose = HookClose{&history, begun.Value(), false};
+    const ObjectHandle roots[] = {doomed.Value()};
+    CHECK(ErrorOf(DestroyActorsRecorded(history, world, roots)) == ErrorCode::NotFound);
+    REQUIRE(g_hookClose.ran);
+    g_hookClose = HookClose{};
+    CHECK(fixture.IsAlive(doomed.Value()) && fixture.IsAlive(part.Value()));
+    CHECK(fixture.Pointed(outside.Value()) == part.Value());
+    CHECK(history.UndoCount() == 0 && history.RedoCount() == 0);
+}
+
+// Sweeping·Reclaiming 단계의 증분 cycle은 회수 없이 끝낸 뒤 수집한다(17.11절 c2 재검토 하 4).
+TEST(StructuralEdit_ClosesSweepingCycle) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    ObjectRegistry& objects = world.Objects();
+    REQUIRE(objects.BeginCollection(world.Access()));
+    while (objects.CollectionPhase() == GcPhase::Marking) {
+        REQUIRE(objects.StepCollection(world.Access(), {1, 0}));
+    }
+
+    const GcPhase phase = objects.CollectionPhase();
+    REQUIRE(phase == GcPhase::Sweeping || phase == GcPhase::Reclaiming);
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle roots[] = {actor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(objects.CollectionPhase() == GcPhase::Idle);
+    CHECK(objects.Stats().heldSlots == 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.IsAlive(actor.Value()));
+}
+
+// 덮던 삭제를 버리면 앞 삭제의 스냅샷 import를 다시 고정한다(17.11절 c2 재검토 중 6): A의 probe가
+// B의 Component를 가리키고 A를 지운 뒤 B를 지우면 B의 기록이 그 import를 덮어 A 쪽 고정을 놓는다.
+// B 삭제를 되돌리고 새 Transaction이 redo 쪽을 버리면 A 기록이 그 대상을 다시 쥔다(root 하나).
+TEST(StructuralEdit_DroppedDeleteRepinsImports) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto first = world.SpawnActor<EditActor>();
+    auto second = world.SpawnActor<EditActor>();
+    REQUIRE(first && second);
+    auto probe = world.AddComponent<ReferenceProbeComponent>(first.Value());
+    auto target = world.AddComponent<ReferenceProbeComponent>(second.Value());
+    REQUIRE(probe && target);
+    REQUIRE(fixture.Point(probe.Value(), target.Value()));
+    {
+        TransactionScope scope(history, "Delete First");
+        const ObjectHandle roots[] = {first.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    const uint32 pinnedRoots = world.Objects().Stats().roots;
+    {
+        TransactionScope scope(history, "Delete Second");
+        const ObjectHandle roots[] = {second.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(world.Objects().Stats().roots == pinnedRoots - 1);
+    REQUIRE(history.Undo());
+    CHECK(world.Objects().Stats().roots == pinnedRoots - 1);
+    {
+        TransactionScope scope(history, "Other");
+        REQUIRE(SpawnActorRecorded<EditActor>(history, world));
+    }
+
+    CHECK(world.Objects().Stats().roots == pinnedRoots);
+    REQUIRE(history.Undo());
+    REQUIRE(history.Undo());
+    CHECK(fixture.Pointed(probe.Value()) == target.Value());
+}
+
+// 삭제 기록의 루트가 기록 밖에서 파괴 요청만 된 채(정리 전)여도 lost로 건너뛴다(17.11절 c2 재검토
+// 하 4): undo 뒤 직접 지우고 정리 전에 redo하면 바꾼 것 없이 성공한다.
+TEST(StructuralEdit_LostDeleteRootIsSkipped) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle roots[] = {actor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    REQUIRE(history.Undo());
+    REQUIRE(world.DestroyActor(actor.Value()));
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0);
+    REQUIRE(world.Settle());
+    CHECK(!fixture.IsAlive(actor.Value()));
 }
 
 } // namespace structural_edit_tests_file

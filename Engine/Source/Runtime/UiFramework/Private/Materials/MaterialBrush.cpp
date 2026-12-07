@@ -1,9 +1,36 @@
 #include <UiFramework/Materials/MaterialBrush.h>
 
 #include <Core/Move.h>
+#include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// artifact마다 블렌드를 읽는다(41.14절 1항 — 블렌드는 머티리얼 성질이라 모두 같아야 한다).
+ErrorCode ReadBlend(Span<const material::MaterialArtifact> artifacts, BlendMode& blend) noexcept {
+    if (artifacts.IsEmpty()) {
+        return ErrorCode::NotFound;
+    }
+
+    for (usize index = 0; index < artifacts.Size(); ++index) {
+        material::MaterialRenderState state;
+        if (!material::MakeMaterialRenderState(artifacts[index], state)) {
+            return ErrorCode::CorruptData;
+        }
+
+        if (index == 0) {
+            blend = state.blendMode;
+        } else if (state.blendMode != blend) {
+            return ErrorCode::CorruptData;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+} // namespace
 
 Result<SharedPtr<MaterialBrush>> MaterialBrush::TryCreate(UiRenderer& renderer,
                                                           const UiMaterialDesc& desc,
@@ -43,6 +70,10 @@ Result<SharedPtr<MaterialBrush>> MaterialBrush::TryCreate(UiRenderer& renderer,
         return fail(made.Error());
     }
 
+    BlendMode blend = BlendMode::Opaque;
+    const ErrorCode blendError = ReadBlend(desc.artifacts, blend);
+    made.Value()->blendMode_ = blend;
+    made.Value()->blendError_ = blendError;
     return Created::Success(Move(made.Value()));
 }
 
@@ -152,6 +183,30 @@ Result<void> MaterialBrush::SetTexture(uint32 slot, UiTextureId texture) noexcep
     }
 
     return SendIfChanged();
+}
+
+Result<UiTextureId> MaterialBrush::GetTexture(uint32 slot) const noexcept {
+    auto type = instance_.SlotType(slot);
+    if (!type) {
+        return Result<UiTextureId>::Failure(type.Error());
+    }
+
+    if (type.Value() != material::MaterialParameterType::Texture) {
+        return Result<UiTextureId>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const uint32 reference = FindRuntimeSlot(slot);
+    return Result<UiTextureId>::Success(reference == material::NoMaterialReference
+                                            ? NoUiTexture
+                                            : textures_[reference]);
+}
+
+Result<BlendMode> MaterialBrush::GetBlendMode() const noexcept {
+    if (blendError_ != ErrorCode::None) {
+        return Result<BlendMode>::Failure(blendError_);
+    }
+
+    return Result<BlendMode>::Success(blendMode_);
 }
 
 Result<void> MaterialBrush::Resend() noexcept {

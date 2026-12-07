@@ -171,23 +171,23 @@ TEST(ObjectIncrementalGcSafepointsAndCancelPreserveLastSuccessfulReport) {
         REQUIRE(root);
         REQUIRE(registry.Collect(access));
         const auto previous = registry.LastGcReport();
-        // CheckCollect는 Collect의 진입 거부와 같다(Borrow·생성·증분 수집 중 Busy).
-        REQUIRE(registry.CheckCollect(access));
+        // CheckCollectSafepoint는 Borrow·생성 중 Busy이고 증분 cycle은 보지 않는다.
+        REQUIRE(registry.CheckCollectSafepoint(access));
         {
             auto borrow = registry.Resolve<IncrementalNode>(access, root.Value().Handle());
             REQUIRE(borrow);
             CHECK(registry.BeginCollection(access).Error() == ErrorCode::Busy);
-            CHECK(registry.CheckCollect(access).Error() == ErrorCode::Busy);
+            CHECK(registry.CheckCollectSafepoint(access).Error() == ErrorCode::Busy);
         }
         {
             ConstructionContext construction(registry, access);
             CHECK(registry.BeginCollection(access).Error() == ErrorCode::Busy);
-            CHECK(registry.CheckCollect(access).Error() == ErrorCode::Busy);
+            CHECK(registry.CheckCollectSafepoint(access).Error() == ErrorCode::Busy);
         }
         REQUIRE(registry.BeginCollection(access));
         CHECK(registry.BeginCollection(access).Error() == ErrorCode::Busy);
         CHECK(registry.Collect(access).Error() == ErrorCode::Busy);
-        CHECK(registry.CheckCollect(access).Error() == ErrorCode::Busy);
+        CHECK(registry.CheckCollectSafepoint(access).IsOk());
         CHECK(registry.StepCollection(access, {0, 0}).Error() == ErrorCode::InvalidArgument);
         {
             auto borrow = registry.Resolve<IncrementalNode>(access, root.Value().Handle());
@@ -197,7 +197,7 @@ TEST(ObjectIncrementalGcSafepointsAndCancelPreserveLastSuccessfulReport) {
         REQUIRE(registry.StepCollection(access, {1, 0}));
         REQUIRE(registry.CancelCollection(access));
         CHECK(registry.CollectionPhase() == GcPhase::Idle);
-        CHECK(registry.CheckCollect(access).IsOk());
+        CHECK(registry.CheckCollectSafepoint(access).IsOk());
         CHECK(registry.LastGcReport().durationNanoseconds == previous.durationNanoseconds);
         CHECK(registry.LastGcReport().marked == previous.marked);
         CHECK(registry.StepCollection(access).Error() == ErrorCode::InvalidArgument);

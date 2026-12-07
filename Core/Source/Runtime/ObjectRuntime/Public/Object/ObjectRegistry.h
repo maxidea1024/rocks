@@ -918,13 +918,15 @@ public:
     //   if (registry.HasPendingReclaim()) { registry.DrainRetired(access, frame); }
     Result<GcReport> Collect(const ObjectAccessContext&, WorkerScheduler* scheduler = nullptr,
                              GcReclaim reclaim = GcReclaim::Immediately) noexcept;
-    // 지금 Collect를 부를 수 있는지다(Collect의 진입 거부와 같다 — 접근 규칙 오류, 처리·생성
-    // 트랜잭션·Borrow·증분 수집 진행 중 Busy). 잠금만 잡고 할당하지 않으며 아무것도 바꾸지 않는다.
-    // 같은 스레드에서 Collect까지 다른 상태 변화가 없으면 Collect도 이 이유로는 거부하지 않는다.
+    // 지금이 Collect의 safepoint인지다(접근 규칙 오류, 처리·생성 트랜잭션·Borrow 중 Busy —
+    // Collect의 진입 거부 중 증분 cycle만 빼고 같다). 증분 cycle(BeginCollection 뒤 Idle 전)은 보지
+    // 않는다 — 호출자가 Collect 전에 닫는다(Marking은 CancelCollection, Sweeping·Reclaiming은
+    // FinishCollectionDeferringReclaim — 둘 다 같은 safepoint 조건이다). 잠금만 잡고 할당하지
+    // 않으며 아무것도 바꾸지 않는다.
     //
     // 사용 예(구조 undo가 쓰기 전에 거부 — Docs/Design/RocksStrata 17.11절):
-    //   if (auto ready = registry.CheckCollect(access); !ready) { return ready; }
-    Result<void> CheckCollect(const ObjectAccessContext&) const noexcept;
+    //   if (auto ready = registry.CheckCollectSafepoint(access); !ready) { return ready; }
+    Result<void> CheckCollectSafepoint(const ObjectAccessContext&) const noexcept;
     // Begin/Step은 Borrow=0·활성 생성=0인 소유 스레드 safepoint에서만 진행한다.
     // slice 사이에는 mutator를 재개하며 root/간선/신규 게시가 삽입 장벽을 거친다.
     Result<void> BeginCollection(const ObjectAccessContext&) noexcept;
