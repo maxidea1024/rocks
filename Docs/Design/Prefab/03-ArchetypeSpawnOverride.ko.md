@@ -90,7 +90,7 @@ graph v2에는 "이미 만들어진 객체를 노드로 쓰는" 개념이 없다
 11. **pre-commit Initialize → Commit**: 최상위 Actor들을 root로 다중 root Commit 한 번(OF 1.6절). Commit 전 실패는 staged 그래프 전체를 rollback한다.
 12. **Register → hook**: World가 Actor마다 `ActorRecord`를 만든다. 클러스터 가입은 Commit 전이다(지금 SpawnActor와 같다 — `WorldActors.cpp:73-80`, 3.9절). hook은 spawn 묶음 단위다 — 묶음의 모든 Actor·Component `OnAwake`가 성공하면 노드 순서로 `OnEnable`, `OnStart`는 기존 규칙(ER 7.2절)을 따른다(SL 5.1절). Commit 뒤 `OnAwake` 실패는 묶음 전체를 RequestDestroy 경로로 정리한다(EIP 5.3절 — 공개된 객체를 rollback 경로로 지우지 않는다).
 
-API(이름은 PF3에서 확정 — EIP 20.3절의 `InstantiatePrefab`·`PrefabInstanceDesc`와 맞춘 결과는 7절). **prefab은 World 위의 별도 모듈 `Prefab`**(`Engine/Source/Runtime/Prefab` — World·ObjectSerialization·AssetRuntime 의존)이다. World는 ObjectSerialization·AssetRuntime을 보지 않으므로(3.2절) graph v2 복원과 `AssetLease`를 받는 함수를 World 멤버로 둘 수 없다. World는 `worldOnlyCreationKey`로 보호한 **staged 묶음 등록** API(열린 ConstructionContext의 Actor 묶음을 Level 소유 목록·장부·클러스터에 붙이고 Commit — `AdoptLevel`과 같은 꼴)만 내준다.
+API(확정된 모양은 [12.5절](09-Pf3Spawn.ko.md) — 아래는 처음 초안이다. 이름은 PF3에서 확정 — EIP 20.3절의 `InstantiatePrefab`·`PrefabInstanceDesc`와 맞춘 결과는 7절). **prefab은 World 위의 별도 모듈 `Prefab`**(`Engine/Source/Runtime/Prefab` — World·ObjectSerialization·AssetRuntime 의존)이다. World는 ObjectSerialization·AssetRuntime을 보지 않으므로(3.2절) graph v2 복원과 `AssetLease`를 받는 함수를 World 멤버로 둘 수 없다. World는 `worldOnlyCreationKey`로 보호한 **staged 묶음 등록** API(열린 ConstructionContext의 Actor 묶음을 Level 소유 목록·장부·클러스터에 붙이고 Commit — `AdoptLevel`과 같은 꼴)만 내준다.
 
 ```cpp
 struct SpawnPrefabParams {
@@ -123,7 +123,7 @@ Result<PrefabSpawnResult> SpawnPrefab(World& world, const AssetLease& prefab, co
 - 클래스 subobject 노드의 NodeGuid는 `DeriveGuid(소유 노드 NodeGuid, SubobjectGuid)`로 정한다. 그래서 클래스에 subobject가 추가돼도 원형 노드 표를 고치지 않고 주소가 안정하다.
 - 중첩: 원형 B를 품은 원형 A에서, B 안 노드의 A 기준 주소는 `{[B 인스턴스 노드의 NodeGuid], B 안 NodeGuid}`다. 같은 원형을 두 번 중첩해도 경로가 달라 충돌하지 않는다(EIP 20.5절, UE `FLevelInstanceID`가 조상 GUID를 결합하는 것과 같은 목적 — 2.5절).
 - **파생 Entity ID는 저장하지 않는다.** UE `FActorInstanceGuid`가 컨테이너 ID와 ActorGuid를 결합하듯(2.5절) 인스턴스 Guid와 주소에서 매번 같은 값을 만든다. 인스턴스 Guid가 보존되면 모든 파생 ID가 보존되고, 복제로 재발급되면 함께 바뀐다(EIP 20.5절의 "저장 시 보존, 새 복제 시 재발급"을 노드 단위로 만족). 인스턴스 안에서 추가한 노드는 그 인스턴스가 발급한 NodeGuid를 쓰므로 같은 식이 그대로 적용된다.
-- **`DeriveGuid` 형식**: Core 공용 SHA-256 위에 둔 결합 함수이며 기능 모듈에 따로 만들지 않는다. 입력은 도메인 구분 문자열(`"Rocks.Prefab.NodeId.v1"`, `"Rocks.Prefab.SubobjectNode.v1"`처럼 용도마다 다르다)과 각 입력의 길이 접두(u32) + byte를 이어 붙인 것이다. 주소는 경로 원소 수 + 각 NodeGuid 16 byte로 쓴다. 출력은 앞 16 byte다. 도메인과 길이 접두가 있어 서로 다른 입력 조합이 같은 byte열을 만들 수 없다.
+- **`DeriveGuid` 형식**: Core 공용 콘텐츠 해시(BLAKE3 — `ContentHashing/DeriveGuid.h`) 위에 둔 결합 함수이며 기능 모듈에 따로 만들지 않는다. 입력은 도메인 구분 문자열(`"Rocks.Prefab.NodeId.v1"`, `"Rocks.Prefab.SubobjectNode.v1"`처럼 용도마다 다르다)과 각 입력의 길이 접두(u32) + byte를 이어 붙인 것이다. 주소는 경로 원소 수 + 각 NodeGuid 16 byte로 쓴다. 출력은 앞 16 byte다. 도메인과 길이 접두가 있어 서로 다른 입력 조합이 같은 byte열을 만들 수 없다.
 - 배열 원소에는 안정 ID를 두지 않는다(4절 D4). 원소 단위 override는 key 컨테이너(`OrderedMap`·`OrderedSet`)의 key가 안정 ID 역할을 한다(RX 1.5·7절).
 
 ### 3.5 override 기록

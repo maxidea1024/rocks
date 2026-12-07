@@ -710,6 +710,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::spawnedActors_",
+      "id": "a088800ad6394f528089a362d47d88de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::castTranslucentShadows_",
       "id": "cc9564a4001c4299ab1e7585358bcaad",
       "aliases": [],

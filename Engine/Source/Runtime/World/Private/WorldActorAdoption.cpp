@@ -1,0 +1,490 @@
+#include "WorldInternal.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashSet.h>
+#include <Object/ConstructionContext.h>
+#include <Platform/Fatal.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+// Actor 묶음 편입이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절 — 프리팹 spawn): Commit한 Actor
+// 묶음을 기존 Level의 목록에 붙이고 레벨 편입과 같은 묶음 단계(Collect → Record → Finish)로
+// 진행한다. 레벨 편입과 다른 점: 호출자가 Entity ID를 정하고, 구간마다 구움·바깥 부착·owner·장부
+// 칸을 쓰고, hook을 구간 단위로 원자적으로 진행한다.
+namespace rocks {
+
+Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
+                                         const ActorAdoptOptions& options,
+                                         Span<uint8> groupFailed) noexcept {
+    using Out = Result<ActorAdoption>;
+    // actors는 늘 소비한다: 오류면 장부에 넣지 않은 채 모두 파괴 요청한다(클러스터 소속은 루트가
+    // 살아 있으면 함께 살아 남으므로 부분 트리 노드마다 — DiscardRestored).
+    auto discardAll = [&](ErrorCode error) noexcept {
+        ObjectAccessScope scope(Access());
+        for (RootRef<Object>& root : actors) {
+            const ObjectHandle handle = root.Handle();
+            if (!handle.IsNull()) {
+                DiscardRestored(handle);
+            }
+
+            root.Reset();
+        }
+
+        return Out::Failure(error);
+    };
+
+    if (!CanMutate()) {
+        return discardAll(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                        : ErrorCode::ShuttingDown);
+    }
+
+    const ObjectHandle level = options.level.IsNull() ? persistentLevel_ : options.level;
+    const LevelRecord* levelRecord = FindLevelRecord(level);
+    if (levelRecord == nullptr) {
+        return discardAll(ErrorCode::StaleHandle);
+    }
+
+    if (levelRecord->pendingDestroy) {
+        return discardAll(ErrorCode::Destroyed);
+    }
+
+    // 영속 목록은 레벨 저장 대상이다 — 실행 중 생성은 저장하지 않는다(Prefab 3.3절 9항).
+    const bool spawned = options.list == ActorAdoptList::Spawned;
+    if (!spawned && Kind() != WorldKind::Editor) {
+        return discardAll(ErrorCode::Unsupported);
+    }
+
+    // --- 인자(바꾸지 않는다) ---
+    if (actors.IsEmpty() || options.entityIds.Size() != actors.Size() || options.groups.IsEmpty() ||
+        (!groupFailed.IsEmpty() && groupFailed.Size() != options.groups.Size())) {
+        return discardAll(ErrorCode::InvalidArgument);
+    }
+
+    usize grouped = 0;
+    for (const ActorAdoptGroup& group : options.groups) {
+        if (group.actorCount == 0 || (group.ledgerEntry != 0 && ledgerRelease_ == nullptr) ||
+            (group.hasTransform && !group.transform.IsValid())) {
+            return discardAll(ErrorCode::InvalidArgument);
+        }
+
+        grouped += group.actorCount;
+        // 소유자·원인은 이 World의 살아 있는 Actor다(SpawnActorDeferred와 같다).
+        for (const ObjectHandle target : {group.owner, group.instigator}) {
+            if (target.IsNull()) {
+                continue;
+            }
+
+            const ActorRecord* linked = FindActorRecord(target);
+            if (linked == nullptr) {
+                return discardAll(ErrorCode::StaleHandle);
+            }
+
+            if (linked->state == ActorState::PendingDestroy) {
+                return discardAll(ErrorCode::Destroyed);
+            }
+        }
+
+        if (!group.attachParent.IsNull() && !IsLiveSceneComponent(group.attachParent)) {
+            return discardAll(ErrorCode::StaleHandle);
+        }
+    }
+
+    if (grouped != actors.Size()) {
+        return discardAll(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(Access());
+    Array<ObjectHandle> handles(allocator_);
+    if (auto reserved = handles.TryReserve(actors.Size()); !reserved) {
+        return discardAll(reserved.Error());
+    }
+
+    for (const RootRef<Object>& root : actors) {
+        const ObjectHandle handle = root.Handle();
+        if (handle.IsNull()) {
+            return discardAll(ErrorCode::InvalidArgument);
+        }
+
+        if (!With<Actor>(handle, [](Actor&) noexcept {})) {
+            return discardAll(ErrorCode::TypeMismatch);
+        }
+
+        (void)handles.TryPushBack(handle);
+    }
+
+    usize listSize = 0;
+    (void)With<Level>(level, [&](Level& owner) noexcept {
+        listSize = spawned ? owner.spawnedActors_.Size() : owner.actors_.Size();
+    });
+
+    detail::ActorBatch batch(allocator_);
+    batch.level = level;
+    batch.clustered = levelRecord->clustered;
+    batch.spawned = spawned;
+    batch.inspectMembership = true;
+    batch.entityIds = options.entityIds;
+    batch.groups = options.groups;
+    batch.firstPosition = static_cast<uint32>(listSize);
+    if (auto collected = CollectActorBatch(batch, handles.View()); !collected) {
+        return discardAll(collected.Error());
+    }
+
+    // --- Level 목록 끝에 붙인다(실패하면 붙인 것을 뗀다) ---
+    usize appended = 0;
+    auto detachAppended = [&]() noexcept {
+        auto removed = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+            ObjectRefArray<Actor>& list = spawned ? owner.spawnedActors_ : owner.actors_;
+            for (; appended > 0; --appended) {
+                if (auto erased =
+                        objects_.RemoveReferenceAt(Access(), level, list, list.Size() - 1);
+                    !erased) {
+                    return erased;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+        if (!removed) {
+            platform::Fatal("Actor adoption could not undo its Level list append");
+        }
+    };
+
+    auto added = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+        ObjectRefArray<Actor>& list = spawned ? owner.spawnedActors_ : owner.actors_;
+        for (const ObjectHandle handle : handles) {
+            if (auto pushed = objects_.AddReference(Access(), level, list, handle); !pushed) {
+                return pushed;
+            }
+
+            ++appended;
+        }
+
+        return Result<void>::Success();
+    });
+    if (!added) {
+        detachAppended();
+        return discardAll(added.Error());
+    }
+
+    // --- 장부·타입 규칙(실패하면 되돌린다) ---
+    if (auto recorded = RecordActorBatch(batch); !recorded) {
+        detachAppended();
+        return discardAll(recorded.Error());
+    }
+
+    // --- 구간 값 쓰기(아직 등록 전이라 hook이 없다 — 12.6절) ---
+    usize first = 0;
+    for (const ActorAdoptGroup& group : options.groups) {
+        for (usize index = first; index < first + group.actorCount; ++index) {
+            const ObjectHandle handle = batch.actors[index].handle;
+            if (ActorRecord* record = FindActorRecord(handle)) {
+                record->ledgerEntry = group.ledgerEntry;
+            }
+
+            // 저장 값 entityGuid도 World 안 Entity ID로 둔다(SpawnActorDeferred의 불변식 —
+            // MakeEntityRef·Resolve가 같은 Level에서 저장 값을 쓴다, Prefab 12.4절).
+            const Guid entityId = batch.actors[index].entityId;
+            (void)With<Actor>(handle,
+                              [entityId](Actor& value) noexcept { value.entityGuid_ = entityId; });
+
+            if (!group.owner.IsNull() || !group.instigator.IsNull()) {
+                (void)With<Actor>(handle, [&group](Actor& value) noexcept {
+                    value.owner_ = group.owner;
+                    value.instigator_ = group.instigator;
+                });
+            }
+        }
+
+        first += group.actorCount;
+    }
+
+    for (const detail::BakedRoot& baked : batch.baked) {
+        (void)With<SceneComponent>(
+            batch.components[baked.component].handle,
+            [&baked](SceneComponent& value) noexcept { value.relative_ = baked.relative; });
+    }
+
+    for (const detail::BatchComponent& component : batch.components) {
+        if (component.groupParent) {
+            (void)With<SceneComponent>(
+                component.handle, [&component](SceneComponent& value) noexcept {
+                    value.attachParent_ = WeakObjectRef<SceneComponent>(component.parent);
+                    value.attachSocket_.Clear();
+                });
+        }
+    }
+
+    // Level 간선이 소유를 넘겨받았다.
+    for (RootRef<Object>& root : actors) {
+        root.Reset();
+    }
+
+    ActorAdoption report;
+    report.actors = static_cast<uint32>(batch.actors.Size());
+    report.failedGroups = FinishActorBatch(batch, groupFailed);
+    return Out::Success(report);
+}
+
+Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
+    // 부착 부모는 같은 구간 안이어야 한다(구간이 원자 단위 — 다른 인스턴스의 Component에 붙으면
+    // 한 구간의 실패가 다른 구간의 계층을 깨뜨린다).
+    {
+        usize first = 0;
+        for (const ActorAdoptGroup& group : batch.groups) {
+            for (usize index = first; index < first + group.actorCount; ++index) {
+                const detail::BatchActor& actor = batch.actors[index];
+                for (usize at = 0; at < actor.componentCount; ++at) {
+                    const detail::BatchComponent& component =
+                        batch.components[actor.firstComponent + at];
+                    if (component.parent.IsNull()) {
+                        continue;
+                    }
+
+                    const uint32* parent = batch.componentIndex.Find(component.parent.slot);
+                    if (parent == nullptr) {
+                        continue;
+                    }
+
+                    const uint32* owner =
+                        batch.actorSlots.Find(batch.components[*parent].actor.slot);
+                    if (owner == nullptr || *owner < first || *owner >= first + group.actorCount) {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+                }
+            }
+
+            first += group.actorCount;
+        }
+    }
+
+    usize first = 0;
+    for (const ActorAdoptGroup& group : batch.groups) {
+        for (usize index = first; index < first + group.actorCount; ++index) {
+            const detail::BatchActor& actor = batch.actors[index];
+            if (actor.root.IsNull()) {
+                continue;
+            }
+
+            // root가 components 밖이면(정리가 비운다) 최상위 root가 없다.
+            const uint32* found = batch.componentIndex.Find(actor.root.slot);
+            if (found == nullptr || batch.components[*found].handle != actor.root) {
+                continue;
+            }
+
+            detail::BatchComponent& root = batch.components[*found];
+            if (!root.scene || !root.parent.IsNull()) {
+                continue;
+            }
+
+            if (group.hasTransform) {
+                auto relative = With<SceneComponent>(
+                    root.handle, [](SceneComponent& value) noexcept { return value.relative_; });
+                if (!relative) {
+                    return Result<void>::Failure(relative.Error());
+                }
+
+                // 합성이 표현되지 않으면(shear — Transform.h) 변경 없이 실패한다(Prefab 3.10절).
+                auto baked = Transform::TryMultiply(relative.Value(), group.transform);
+                if (!baked) {
+                    return Result<void>::Failure(ErrorCode::Unsupported);
+                }
+
+                detail::BakedRoot entry;
+                entry.component = *found;
+                entry.relative = baked.Value();
+                if (auto pushed = batch.baked.TryPushBack(entry); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (!group.attachParent.IsNull()) {
+                auto parentStatic =
+                    With<SceneComponent>(group.attachParent, [](SceneComponent& value) noexcept {
+                        return value.mobility_ == ComponentMobility::Static;
+                    });
+                if (!parentStatic) {
+                    return Result<void>::Failure(ErrorCode::StaleHandle);
+                }
+
+                // UE AttachToComponent의 Mobility 규칙이다 — 저장물 손상 처리(끊기)와 달리 호출자
+                // 인자라 거부한다.
+                if (root.staticMobility && !parentStatic.Value()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                root.parent = group.attachParent;
+                root.externalParent = true;
+                root.groupParent = true;
+            }
+        }
+
+        first += group.actorCount;
+    }
+
+    return Result<void>::Success();
+}
+
+bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept {
+    // 깨우기: 노드 순서로. 앞 Actor의 hook이 뒤 Actor를 파괴했거나 진행했으면 건너뛴다.
+    bool failed = false;
+    for (usize index = first; index < first + count; ++index) {
+        const ObjectHandle actor = batch.actors[index].handle;
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr || record->state != ActorState::Constructed || record->finishing) {
+            continue;
+        }
+
+        if (!AwakenActor(actor)) {
+            failed = true;
+            break;
+        }
+    }
+
+    if (failed) {
+        // 구간 전체를 정상 파괴 경로로 정리한다(공개된 객체 — 깨운 Actor는 OnDestroy를 받는다).
+        for (usize index = first; index < first + count; ++index) {
+            const ObjectHandle actor = batch.actors[index].handle;
+            ActorRecord* record = FindActorRecord(actor);
+            if (record == nullptr || record->state == ActorState::PendingDestroy) {
+                continue;
+            }
+
+            record->finishing = false;
+            auto destroyed = DestroyActor(actor);
+            (void)destroyed;
+        }
+
+        return false;
+    }
+
+    // 켜기: 깨운 뒤 켜기를 기다리는 Actor(finishing·Constructed)만 — 노드 순서로.
+    for (usize index = first; index < first + count; ++index) {
+        const ObjectHandle actor = batch.actors[index].handle;
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record != nullptr && record->finishing && record->state == ActorState::Constructed) {
+            ActivateActor(actor);
+        }
+    }
+
+    return true;
+}
+
+Result<void> World::PrepareActorCluster(ConstructionContext& transaction, ObjectHandle level,
+                                        Span<const ObjectHandle> nodes) const noexcept {
+    const ObjectHandle target = level.IsNull() ? persistentLevel_ : level;
+    const LevelRecord* record = FindLevelRecord(target);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!record->clustered) {
+        return Result<void>::Success();
+    }
+
+    // 소속이 된 Actor다(그 아래 객체만 따라 들어간다 — JoinLevelCluster·Spawn과 같다).
+    HashSet<ObjectHandle> members(allocator_);
+    for (const ObjectHandle node : nodes) {
+        // 건너뛴 노드(skipUnknownTypes) 자리는 null이다.
+        if (node.IsNull()) {
+            continue;
+        }
+
+        auto summary = transaction.DescribeOuter(node);
+        if (!summary) {
+            return Result<void>::Failure(summary.Error());
+        }
+
+        if (summary.Value().isOutermost) {
+            auto type = transaction.AcquireType(node);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (!type.Value().IsNativeA(NativeTypeKey<Actor>())) {
+                continue;
+            }
+
+            if (auto joined = transaction.JoinCluster(node, target); !joined) {
+                return joined;
+            }
+
+            if (JoinsCluster(transaction, node)) {
+                if (auto added = members.Add(node); !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+            }
+
+            continue;
+        }
+
+        // 소속 Actor의 Component만 가입한다(SpawnActor·AddComponent와 같다). Component가 아닌
+        // Inner는 실행 중 파괴(DestroyActorNow — Actor·Component만 파괴 요청)가 놓지 않으므로
+        // 소속이 되면 Level이 내려갈 때까지 남는다.
+        if (!members.Contains(summary.Value().outermost)) {
+            continue;
+        }
+
+        auto componentType = transaction.AcquireType(node);
+        if (!componentType) {
+            return Result<void>::Failure(componentType.Error());
+        }
+
+        if (!componentType.Value().IsNativeA(NativeTypeKey<Component>())) {
+            continue;
+        }
+
+        if (auto joined = transaction.JoinCluster(node, target); !joined) {
+            return joined;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// --- 외부 장부 칸(12.2.3절) ---
+
+Result<void> World::BindActorLedger(ActorLedgerRelease release, void* user) noexcept {
+    if (state_ == WorldState::TearingDown || state_ == WorldState::Destroyed) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (hookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (release == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (ledgerRelease_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    ledgerRelease_ = release;
+    ledgerUser_ = user;
+    return Result<void>::Success();
+}
+
+void World::UnbindActorLedger() noexcept {
+    if (ledgerRelease_ == nullptr) {
+        return;
+    }
+
+    for (ActorRecord& record : actors_) {
+        record.ledgerEntry = 0;
+    }
+
+    ledgerRelease_ = nullptr;
+    ledgerUser_ = nullptr;
+}
+
+uint32 World::GetActorLedgerEntry(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr ? record->ledgerEntry : 0;
+}
+
+} // namespace rocks
