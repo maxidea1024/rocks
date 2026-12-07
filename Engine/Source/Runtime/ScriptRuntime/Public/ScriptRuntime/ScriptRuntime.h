@@ -11,6 +11,7 @@ namespace rocks {
 namespace detail {
 struct ScriptClassRecord;
 struct ScriptEnumRecord;
+struct ScriptStructRecord;
 struct ScriptClassOps;
 } // namespace detail
 
@@ -63,18 +64,28 @@ public:
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
 
-    // linked(AddModule 결과)의 클래스를 기반 먼저 런타임 타입으로 등록한다(10절 — TypeSchema·함수표
-    // 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처, 끝에 탐침 객체로 레코드 대조 — SR-D13). 다른
-    // 모듈 Sparks 기반은 이 runtime이 먼저 등록했어야 한다. 모두 성공하거나 이 호출이 등록한 것을
-    // 되돌린다. 실패(reason에 클래스와 사유): TypeId·기반 TypeId 발급 대기 InvalidArgument,
-    // 기반·객체 필드 대상이 없음 NotFound, 기반이 클래스가 아님 TypeMismatch, 지원하지 않는 필드
-    // 형식·component 생성 필드·C++ 추상 기반 Unsupported(EI2f), 등록 거부는 그 오류(AlreadyExists
-    // 등), 레코드 대조 불일치 InvalidArgument(필드 원인 로그), 할당 실패 OutOfMemory.
+    // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
+    // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
+    // 타입으로 등록한다(10절 — TypeSchema·함수표 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처,
+    // 끝에 탐침 객체로 레코드 대조 — SR-D13). 다른 모듈 Sparks 기반·struct·enum은 이 runtime이 먼저
+    // 등록했어야 한다. 발급 대기이거나 아직 엔진 대응이 없는 멤버를 담은 struct는 건너뛴다(그것을
+    // 쓰는 필드가 그 사유로 거부된다 — VM 안에서만 쓰는 struct는 막지 않는다). 모두 성공하거나 이
+    // 호출이 등록한 것을 되돌린다. VM 실행 중(host 콜백 안)이나 호출자가 실행 문맥의 반환 값을 쥔
+    // 동안 부르지 않는다(기본값 함수 호출이 공유 실행 문맥을 쓴다 — 재진입은 InvalidArgument).
+    // 실패(reason에 타입과 사유): TypeId·기반 TypeId 발급 대기 InvalidArgument, 기반·객체 필드
+    // 대상이 없음·미등록 Sparks enum·struct NotFound(건너뛴 struct는 그 사유와 오류), 기반이
+    // 클래스가 아님 TypeMismatch, 지원하지 않는 필드 형식·component 생성 필드·C++ 추상 기반
+    // Unsupported(EI2f), struct 멤버 타입 표기 없음·값 순환·기본값 함수 없음·실행 실패
+    // InvalidArgument, struct TYPE 배치와 멤버 형식 불일치·기본값 모양 불일치 TypeMismatch(멤버
+    // 이름 사유), 등록 거부는 그 오류(AlreadyExists 등), 레코드 대조 불일치 InvalidArgument(필드
+    // 원인 로그), 할당 실패 OutOfMemory.
     Result<void> RegisterClasses(const sparks::VmLinkedModule& linked,
                                  StringBuilderBase& reason) noexcept;
 
-    // 등록한 클래스를 파생 먼저 해제하고 캡처를 놓는다(종료 순서 (2)). 객체가 남은 타입은
-    // TypeRegistry가 Busy를 돌려주고 그 타입과 기반은 그대로 둔다(뒤에 다시 부른다).
+    // 등록한 클래스를 파생 먼저 해제하고 캡처를 놓은 뒤, Sparks struct·enum을 그 순서로 등록 역순
+    // 해제한다(종료 순서 (2)). 객체가 남은 타입·다른 쪽이 lease·의존으로 쥔 struct·enum은
+    // TypeRegistry가 Busy를 돌려주고 그것과 아직 남은 것을 그대로 둔다(원인 로그 — 쥔 쪽을 푼 뒤
+    // 다시 부르면 이어서 해제한다).
     Result<void> UnregisterClasses() noexcept;
 
     // 등록한 클래스 수다.
@@ -119,6 +130,8 @@ private:
     void RollbackClasses(usize first) noexcept;
     // first 뒤에 등록한 Sparks enum을 역순으로 해제한다(12절 EI2f8e2).
     void RollbackEnums(usize first) noexcept;
+    // first 뒤에 등록한 Sparks struct를 역순으로 해제하고 host 배치를 은퇴시킨다(12절 EI2f8e3d).
+    void RollbackStructs(usize first) noexcept;
 
     Allocator* allocator_;
     ScriptHost host_;
@@ -126,6 +139,9 @@ private:
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;
     // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2 — 등록 순, 해제는 클래스 뒤 역순).
     Array<UniquePtr<detail::ScriptEnumRecord>> enums_;
+    // 모듈이 선언한 Sparks struct의 런타임 등록이다(12절 EI2f8e3d — 멤버 struct가 먼저, 해제는
+    // 클래스 뒤·enum 앞 역순).
+    Array<UniquePtr<detail::ScriptStructRecord>> structs_;
     HashMap<uint64, InstanceState> instances_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다).
     Array<uint64> dirty_;

@@ -92,6 +92,12 @@ public:
     // 쓴다(스크립트 struct 필드의 load — target이 AcceptingReadOnlyWrites면 ReadOnly 멤버도 쓴다).
     Result<void> WriteStructValue(const PathTarget& target, usize layout,
                                   const sparks::VmBuffer& value) noexcept;
+    // WriteStructValue의 기본 이미지 판(Sparks struct 등록 — 12절 EI2f8e3d): target은 막 기본
+    // 생성한 값이고, 객체 참조 멤버는 null이어야 하며(SL 상수식은 객체를 만들 수 없다 — 아니면
+    // TypeMismatch) 쓰지 않는다(값은 이미 null — 기대 클래스가 아직 등록되지 않았을 수 있다).
+    // ReadOnly 멤버는 target이 AcceptingReadOnlyWrites일 때 쓴다.
+    Result<void> WriteStructDefaults(const PathTarget& target, usize layout,
+                                     const sparks::VmBuffer& value) noexcept;
 
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
@@ -187,6 +193,39 @@ public:
     // id가 이 runtime이 더한 모듈의 Sparks 클래스 TypeId인지다(등록 전 대상도 받는다 — 10절).
     bool IsScriptClass(Guid id) const noexcept;
 
+    // struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
+    // 엔진 struct는 스키마로 세고, Sparks struct는 TYPE 멤버 배치를 그대로 쓴다(AddStructLayout).
+    struct StructMember {
+        Guid field{};
+        ValueType value{};
+        // Optional 멤버의 내부 형식이다(12절 EI2f5e2).
+        ValueType element{};
+        // ReadOnly 멤버다(VM → 엔진 쓰기에서 건너뛴다 — 12절 EI2f5f).
+        bool readOnly = false;
+        uint8 bank = 0;
+        uint8 slots = 0;
+        uint16 offset = 0;
+    };
+
+    // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를
+    // 돌려준다(StructLayoutIndex가 스키마로 다시 세지 않는다 — VM 버퍼 모양은 TYPE이 정한다).
+    // members는 TYPE 멤버 순서의 FieldId·값 형식·ReadOnly·bank·slot 수·절대 위치, slots는 TYPE의
+    // bank별 slot 수다. 예:
+    //   usize mismatch = 0;
+    //   auto layout = host.AddStructLayout(type, members.View(), entry.slots, mismatch);
+    // 실패: 멤버 값 형식의 host 형태(bank·slot 수)가 TYPE과 다르거나 위치가 그 bank 범위를 넘거나
+    // 다른 멤버와 겹치거나 멤버 slot 합이 slots와 다르면 TypeMismatch(mismatch = 그 멤버 번호 —
+    // 합이 다르면 멤버 수), 이미 배치가 있으면 AlreadyExists, 할당 실패는 OutOfMemory.
+    Result<usize> AddStructLayout(TypeId type, Span<const StructMember> members,
+                                  const uint16 (&slots)[sparks::BytecodeBankCount],
+                                  usize& mismatch) noexcept;
+    // type의 host 배치를 은퇴시킨다(런타임 struct 해제 — 번호는 남기고 StructLayoutIndex가 더는
+    // 찾지 않는다, 같은 TypeId의 재등록은 새 배치를 더한다). 배치가 없으면 아무것도 하지 않는다.
+    // 은퇴한 배치는 회수하지 않는다(묶음·그림이 번호를 쥔다 — 재적재마다 늘어나는 몫은 TR 단계에서
+    // 정한다). 다른 runtime이 같은 TypeRegistry에 등록한 Sparks struct는 이 host가 스키마로 센다
+    // (TYPE은 bank별 선언 순이라 같다 — 여러 runtime의 등록 공유는 EI3 때 정한다).
+    void RetireStructLayout(TypeId type) noexcept;
+
 private:
     // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
     // 타입에서 찾는다(파생·객체 밖 필드). 엔진 함수는 묶을 때 찾은 함수 표를 주인 lease와 함께
@@ -225,19 +264,6 @@ private:
         const RuntimeFunctionOps* setterOps = nullptr;
     };
 
-    // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
-    struct StructMember {
-        Guid field{};
-        ValueType value{};
-        // Optional 멤버의 내부 형식이다(12절 EI2f5e2).
-        ValueType element{};
-        // ReadOnly 멤버다(VM → 엔진 쓰기에서 건너뛴다 — 12절 EI2f5f).
-        bool readOnly = false;
-        uint8 bank = 0;
-        uint8 slots = 0;
-        uint16 offset = 0;
-    };
-
     // 엔진 struct 하나의 host 배치다(멤버는 structMembers_[firstMember, +memberCount)). defaults는
     // schema 기본값 그림(images_ 번호 — 첫 NEWS에 만든다, NoImage면 아직)이다.
     struct StructLayout {
@@ -248,6 +274,8 @@ private:
         uint32 defaults = NoImage;
         // 모든 스키마 필드가 배치 멤버인지다(중첩 struct는 LayoutCoversAllMembers가 따로 본다).
         bool complete = false;
+        // 해제된 런타임 struct의 배치다(RetireStructLayout — 찾지 않는다).
+        bool retired = false;
     };
 
     // struct 값 그림 하나다(12절 EI2f5b — 기본값 캐시와 필드 읽기의 중간 값): Scalar·Ref slot은
@@ -351,9 +379,10 @@ private:
     // — 중첩 struct 자식도 재귀로, 12절 EI2f5 버퍼 모양 대조).
     bool StructShapeMatches(const sparks::VmBuffer* value, usize layout) noexcept;
     // target의 steps[0, depth) 아래 struct(layout)의 멤버를 value에서 모두 쓴다(중첩 struct는
-    // 재귀).
+    // 재귀). defaults면 객체 참조 멤버는 null만 받고 쓰지 않는다(WriteStructDefaults).
     Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
-                                    usize layout, const sparks::VmBuffer& value) noexcept;
+                                    usize layout, const sparks::VmBuffer& value,
+                                    bool defaults = false) noexcept;
     // 컨테이너 필드 읽기·쓰기다(12절 EI2f6a — 원소마다 경로, 쓰기는 상자 안 Clear + 넣기).
     sparks::VmFaultKind GetContainerField(sparks::VmHostCall& call, const Binding& binding,
                                           ObjectHandle object) noexcept;

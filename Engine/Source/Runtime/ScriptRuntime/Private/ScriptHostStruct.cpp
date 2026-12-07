@@ -104,7 +104,7 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
 
 Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
     for (usize index = 0; index < structLayouts_.Size(); ++index) {
-        if (structLayouts_[index].type == type) {
+        if (structLayouts_[index].type == type && !structLayouts_[index].retired) {
             return Result<usize>::Success(index);
         }
     }
@@ -187,6 +187,86 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
     }
 
     return Result<usize>::Success(structLayouts_.Size() - 1);
+}
+
+Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> members,
+                                          const uint16 (&slots)[sparks::BytecodeBankCount],
+                                          usize& mismatch) noexcept {
+    using Out = Result<usize>;
+    for (const StructLayout& existing : structLayouts_) {
+        if (existing.type == type && !existing.retired) {
+            return Out::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    // bank마다 절대 위치의 시작이다(Ref는 Scalar 수부터, Buf는 Scalar 수 + Ref 수부터).
+    const uint32 starts[sparks::BytecodeBankCount] = {0, slots[0], uint32(slots[0]) + slots[1]};
+    uint32 counts[sparks::BytecodeBankCount] = {};
+    for (usize index = 0; index < members.Size(); ++index) {
+        const StructMember& member = members[index];
+        uint8 bank = 0;
+        uint8 count = 0;
+        mismatch = index;
+        FieldSchema shape;
+        shape.value = member.value;
+        shape.element = member.element;
+        if (!FieldShape(shape, bank, count) || bank != member.bank || count != member.slots ||
+            member.offset < starts[bank] ||
+            uint32(member.offset) + member.slots > starts[bank] + slots[bank]) {
+            return Out::Failure(ErrorCode::TypeMismatch);
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            const StructMember& before = members[other];
+            if (before.offset < uint32(member.offset) + member.slots &&
+                member.offset < uint32(before.offset) + before.slots) {
+                return Out::Failure(ErrorCode::TypeMismatch);
+            }
+        }
+
+        counts[bank] += member.slots;
+    }
+
+    mismatch = members.Size();
+    for (uint32 bank = 0; bank < sparks::BytecodeBankCount; ++bank) {
+        if (counts[bank] != slots[bank]) {
+            return Out::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    if (auto reserved = structMembers_.TryReserve(structMembers_.Size() + members.Size());
+        !reserved) {
+        return Out::Failure(reserved.Error());
+    }
+
+    StructLayout layout;
+    layout.type = type;
+    layout.firstMember = static_cast<uint32>(structMembers_.Size());
+    layout.memberCount = static_cast<uint32>(members.Size());
+    for (uint32 bank = 0; bank < sparks::BytecodeBankCount; ++bank) {
+        layout.slots[bank] = slots[bank];
+    }
+
+    // 런타임 struct 멤버는 모두 배치 멤버다(XF10a 범위 밖 멤버는 등록이 거부했다).
+    layout.complete = true;
+    for (const StructMember& member : members) {
+        static_cast<void>(structMembers_.TryPushBack(member)); // 예약했다
+    }
+
+    if (auto pushed = structLayouts_.TryPushBack(layout); !pushed) {
+        static_cast<void>(structMembers_.TryRemoveAt(layout.firstMember, layout.memberCount));
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(structLayouts_.Size() - 1);
+}
+
+void ScriptHost::RetireStructLayout(TypeId type) noexcept {
+    for (StructLayout& layout : structLayouts_) {
+        if (layout.type == type) {
+            layout.retired = true;
+        }
+    }
 }
 
 const ScriptHost::StructMember* ScriptHost::FindStructMember(usize layout,
@@ -670,8 +750,19 @@ Result<void> ScriptHost::WriteStructValue(const PathTarget& target, usize layout
     return WriteStructMembers(target, steps, 0, layout, value);
 }
 
+Result<void> ScriptHost::WriteStructDefaults(const PathTarget& target, usize layout,
+                                             const sparks::VmBuffer& value) noexcept {
+    if (!StructShapeMatches(&value, layout)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    return WriteStructMembers(target, steps, 0, layout, value, true);
+}
+
 Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
-                                            usize layout, const sparks::VmBuffer& value) noexcept {
+                                            usize layout, const sparks::VmBuffer& value,
+                                            bool defaults) noexcept {
     // 모양은 호출자가 대조했다(StructShapeMatches). VM이 만들 수 없는 값(없는 enum case·float 범위
     // 밖 등)은 TypeMismatch로 돌려 계약 위반이 되게 한다(B33 값 거부의 InvalidArgument와 가른다).
     if (depth + 1 + script_math::MaxLeafDepth > MaxPropertyPathSteps) {
@@ -717,7 +808,8 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
                 return Result<void>::Failure(nested.Error());
             }
 
-            if (auto written = WriteStructMembers(target, steps, depth + 1, nested.Value(), *child);
+            if (auto written =
+                    WriteStructMembers(target, steps, depth + 1, nested.Value(), *child, defaults);
                 !written) {
                 return written;
             }
@@ -727,6 +819,15 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
 
         if (member.bank == StructRefBank) {
             const uint64 handle = sparks::VmStructRefs(&value)[member.offset - scalars];
+            // 기본 이미지: 객체는 null뿐이고 막 만든 값도 null이다(쓰지 않는다).
+            if (defaults) {
+                if (handle != 0) {
+                    return Result<void>::Failure(ErrorCode::TypeMismatch);
+                }
+
+                continue;
+            }
+
             FieldValue reference(*allocator_);
             reference.kind = member.value.kind;
             reference.reference = handle != 0 && IsAlive(handle) ? FromVm(handle) : ObjectHandle{};
