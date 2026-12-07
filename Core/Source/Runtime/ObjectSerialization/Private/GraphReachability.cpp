@@ -7,7 +7,8 @@ namespace rocks::graph_detail {
 // 편의 복원의 도달 검사다(Docs/Design/ObjectFoundations.ko.md 5.5절): 노드 1에서 영속 강한
 // 참조(weak 참조 제외), inner → outer(노드 표의 outer), 패키지 정책 Registry면 outer → inner와 기준
 // Outer 아래 보존(기준 Outer가 있으면 outer 0 노드는 기준 Outer가 붙잡는다 — 1.7절)으로 닿지 않는
-// 노드가 있으면 InvalidArgument다. 선언 subobject 노드(종류 1 — Docs/Design/Prefab 10.4절)는 소유
+// 노드가 있으면 CorruptData다(건너뛴 참조 — FieldDecodePolicy::skippedFlags — 는 간선이 아니다).
+// 선언 subobject 노드(종류 1 — Docs/Design/Prefab 10.4절)는 소유
 // 노드에서 닿는다(소유 객체가 instancing으로 소유한다 — 소유 필드·목록 참조가 없어도).(공개 뒤 다음
 // GC가 조용히 지우지 않게 — 생성 전에 판정한다). 패키지 정책이고 기준 Outer가 없으면 노드 1이 아닌
 // outer 0 노드(다른 패키지)도 InvalidArgument다.

@@ -379,7 +379,9 @@ struct ObjectGraphLoadOptions {
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
     // 값(생성자 값)을 유지한다. ReportAndDefault·LoadNewerSkippingUnknown은 hooks가 있어야
-    // 한다(없으면 InvalidArgument — 진단 없이 값을 바꾸지 않는다).
+    // 한다(없으면 InvalidArgument — 진단 없이 값을 바꾸지 않는다). skippedFlags의 필드·멤버는
+    // 검증만 하고 적용하지 않으며(그 참조는 간선이 아니다 — 편의 복원의 도달 검사에서 그 참조로만
+    // 닿는 노드는 도달하지 못한 노드다) excludedFlags·includeFlags와 겹치면 InvalidArgument다.
     FieldDecodePolicy policy;
     // 저장 버전이 현재보다 낮을 때만 한 번 호출한다(높으면 policy.newerVersion). callback은 전달
     // allocator로 소유 결과를 반환해야 한다. 반환 record도 현재 schema/version/TLV/값 폭으로 다시

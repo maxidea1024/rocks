@@ -49,7 +49,9 @@ SaveStructRecord(Allocator& allocator, ObjectRegistry& registry, const ObjectAcc
 // Record를 struct 값 value(type의 살아 있는 값)로 읽는다. 그래프 복원과 같은 두 단계다: 1단계는
 // 값에 닿지 않고 버전·마이그레이션·멤버를 검증하며, 2단계는 객체를 만들지 않는 트랜잭션으로 type의
 // 기본 생성 값에 적용한다. 성공하면 그 새 값을 value와 맞바꾼다(RuntimeStructOps::swap — 없으면
-// Unsupported). Record에 없는 멤버는 기본 생성 값이다. 실패하면 value는 그대로다.
+// Unsupported). Record에 없는 멤버는 기본 생성 값이다. decodePolicy.skippedFlags의 멤버는
+// 검증만 하고 적용하지 않는다(기본 생성 값 — 겹침 InvalidArgument는 그래프와 같다). 실패하면
+// value는 그대로다.
 //
 // 수명: 새 값은 construct(ObjectAllocator)로 만들고, decode가 만드는 버퍼(Text 노드·String 등)도
 // Registry의 ObjectAllocator다(그래프 2단계와 같다). 그래서 value는 그 Registry보다 오래 쓰지
