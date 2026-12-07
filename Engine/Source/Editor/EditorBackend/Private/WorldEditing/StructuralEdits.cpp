@@ -1,5 +1,6 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 
+#include "AttachRecord.h"
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -9,6 +10,9 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -149,29 +153,334 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
     return Result<bool>::Failure(entered.Error());
 }
 
-// 부착 검사(c3 전까지): 삭제 노드의 부착 자식이 삭제 집합 밖이거나 다른 삭제 루트면 Unsupported다.
-Result<void> CheckAttachments(World& world, const DeleteContext& context) noexcept {
-    for (const DoomedNode& node : context.nodes) {
-        auto inspected = world.With<SceneComponent>(
-            node.handle, [&context, &node](SceneComponent& scene) noexcept {
-                for (const ObjectHandle child : scene.Children()) {
-                    if (RootOf(context, child) == node.root) {
-                        continue;
-                    }
+// child가 이 World의 파괴 대기 아닌 SceneComponent인지 본다(부착 진입점 — 아니면 그 오류).
+Result<void> CheckLiveScene(World& world, ObjectHandle component) noexcept {
+    auto state = world.GetComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
 
-                    Log::Warning(LogEditorBackend,
-                                 "Scene component #{Child} is attached to #{Parent}, which is "
-                                 "deleted from a different actor; detach it first (recorded "
-                                 "detach comes with component editing)",
-                                 child.slot, node.handle.slot);
-                    return Result<void>::Failure(ErrorCode::Unsupported);
-                }
+    if (state.Value() == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
 
-                return Result<void>::Success();
-            });
-        if (!inspected && inspected.Error() != ErrorCode::TypeMismatch) {
-            return inspected;
+    return world.With<SceneComponent>(component, [](SceneComponent&) noexcept {});
+}
+
+// SceneComponent node의 부모를 돌려주고 자식 목록을 children에 베낀다(SceneComponent가 아니면
+// TypeMismatch).
+Result<ObjectHandle> ReadHierarchy(World& world, ObjectHandle node,
+                                   Array<ObjectHandle>& children) noexcept {
+    children.Clear();
+    return world.With<SceneComponent>(node, [&children](SceneComponent& scene) noexcept {
+        if (auto copied = children.TryAppend(scene.Children()); !copied) {
+            return Result<ObjectHandle>::Failure(copied.Error());
         }
+
+        return Result<ObjectHandle>::Success(scene.Parent());
+    });
+}
+
+// Actor 삭제의 떼기다(UE UWorld::DestroyActor — KeepWorld, 17.11절 c3): 삭제 노드가 같은 루트 밖
+// 부모(바깥 또는 다른 삭제 루트)에 붙어 있으면 떼고, 삭제 집합 밖 자식을 뗀다.
+Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
+                                  detail::AttachRecord& attachments,
+                                  Allocator& allocator) noexcept {
+    Array<ObjectHandle> children(allocator);
+    for (const DoomedNode& node : context.nodes) {
+        auto parent = ReadHierarchy(world, node.handle, children);
+        if (!parent) {
+            if (parent.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(parent.Error());
+        }
+
+        if (!parent.Value().IsNull() && RootOf(context, parent.Value()) != node.root) {
+            if (auto detached = attachments.Detach(node.handle, AttachmentRule::KeepWorld);
+                !detached) {
+                return Result<void>::Failure(detached.Error());
+            }
+        }
+
+        for (const ObjectHandle child : children) {
+            if (RootOf(context, child) != OutsideDelete) {
+                continue;
+            }
+
+            if (auto detached = attachments.Detach(child, AttachmentRule::KeepWorld); !detached) {
+                return Result<void>::Failure(detached.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// component 타입이 편집 전용인지다(UE IsEditorOnly — 승격에서 뒤로 미룬다).
+bool IsEditorOnlyType(World& world, ObjectHandle component) noexcept {
+    auto flagged = world.With<Object>(component, [](Object& value) noexcept {
+        const TypeLease type = value.GetType();
+        return HasFlag(type.Schema().flags, TypeFlags::EditorOnly);
+    });
+    return flagged && flagged.Value();
+}
+
+// Component 삭제의 승격이다(UE USceneComponent::DestroyComponent(true)의 비루트 경로 — 17.11절 c3):
+// 목록 순서대로 자신을 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그
+// 부모에 붙이고(부모가 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld, socket
+// 없음). 뒤 Component의 자식 목록은 앞 처리 뒤의 것이다.
+Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> components,
+                                       detail::AttachRecord& attachments,
+                                       Allocator& allocator) noexcept {
+    Array<ObjectHandle> children(allocator);
+    for (const ObjectHandle component : components) {
+        auto parent = ReadHierarchy(world, component, children);
+        if (!parent) {
+            if (parent.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(parent.Error());
+        }
+
+        if (!parent.Value().IsNull()) {
+            if (auto detached = attachments.Detach(component, AttachmentRule::KeepWorld);
+                !detached) {
+                return Result<void>::Failure(detached.Error());
+            }
+        }
+
+        if (children.IsEmpty()) {
+            continue;
+        }
+
+        ObjectHandle promoted = children[0];
+        for (const ObjectHandle child : children) {
+            if (!IsEditorOnlyType(world, child)) {
+                promoted = child;
+                break;
+            }
+        }
+
+        const Result<bool> moved =
+            parent.Value().IsNull()
+                ? attachments.Detach(promoted, AttachmentRule::KeepWorld)
+                : attachments.Attach(promoted, parent.Value(),
+                                     AttachmentRules::KeepWorldTransform(), StringView());
+        if (!moved) {
+            return Result<void>::Failure(moved.Error());
+        }
+
+        for (const ObjectHandle child : children) {
+            if (child == promoted) {
+                continue;
+            }
+
+            if (auto attached = attachments.Attach(
+                    child, promoted, AttachmentRules::KeepWorldTransform(), StringView());
+                !attached) {
+                return Result<void>::Failure(attached.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 기록되는 삭제의 공통 경로다(17.3절 1–5단계, 17.11절 c3 삭제 순서): 삭제 집합 → 끊기(영수증) →
+// 확보 → 기록 만들기 → 기록하며 떼기·승격 → 없애기 → 기록(회수). roots는 검증을 마친 루트다.
+Result<void> DeleteRecorded(TransactionHistory& history, World& world,
+                            Span<const ObjectHandle> roots,
+                            detail::SubtreeRecord::Roots kind) noexcept {
+    // 삭제 집합(노드 → 루트 번호)이다.
+    Allocator& allocator = history.GetAllocator();
+    Array<ObjectHandle> nodes(allocator);
+    Array<DoomedNode> doomed(allocator);
+    for (usize root = 0; root < roots.Size(); ++root) {
+        const usize start = nodes.Size();
+        if (auto collected = world.CollectSubtree(roots[root], nodes); !collected) {
+            return collected;
+        }
+
+        if (auto reserved = doomed.TryReserve(nodes.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = start; index < nodes.Size(); ++index) {
+            (void)doomed.TryPushBack(DoomedNode{nodes[index], static_cast<uint32>(root)});
+        }
+    }
+
+    algo::Sort(doomed.View(), [](const DoomedNode& left, const DoomedNode& right) noexcept {
+        return ObjectHandleLess(left.handle, right.handle);
+    });
+    DeleteContext context;
+    context.nodes = doomed.View();
+    context.roots = roots.Size();
+    context.ledger[0] = FieldIdOf<Level>("actors");
+    context.ledger[1] = FieldIdOf<Actor>("components");
+    context.ledger[2] = FieldIdOf<Actor>("rootComponent");
+
+    // 1단계: 들어오는 강한 참조와 루트 사이 참조를 끊어 기록한다(17.3절). 아무것도 지우지 못하면
+    // 부착을 되돌리고 영수증으로 끊기를 되돌린다(끊기만 담은 Transaction이 남지 않게 — 17.11절 c2
+    // 리뷰).
+    CutReceipt receipt(allocator);
+    if (auto cut =
+            history.CutStrongReferences(nodes.View(), &CutsField, &CutsEdge, &context, &receipt);
+        !cut) {
+        return Result<void>::Failure(cut.Error());
+    }
+
+    detail::SubtreeRecord* recordView = nullptr;
+    auto fail = [&history, &receipt, &recordView](ErrorCode error) noexcept {
+        if (recordView != nullptr) {
+            (void)recordView->Attachments().MoveAll(false);
+        }
+
+        if (auto reverted = history.RevertCut(receipt); !reverted) {
+            Log::Error(LogEditorBackend,
+                       "References cut for a failed delete could not be restored ({Error}); "
+                       "they stay cut and recorded in the transaction",
+                       ErrorCodeName(reverted.Error()));
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    // 기록 자리 확보 → 2단계 떼기·승격 → 3–5단계 모두 스냅샷 → 모두 파괴 → 정리 → 기록(회수).
+    ReservedRecord reservation(history);
+    if (auto reserved = reservation.Reserve(); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(
+        allocator, allocator, world, detail::SubtreeRecord::Kind::Destroy, kind);
+    if (!made) {
+        return fail(made.Error());
+    }
+
+    detail::SubtreeRecord& record = *made.Value();
+    recordView = &record;
+    for (const ObjectHandle root : roots) {
+        if (auto added = record.AddRoot(root); !added) {
+            return fail(added.Error());
+        }
+    }
+
+    const Result<void> attached =
+        kind == detail::SubtreeRecord::Roots::Actor
+            ? DetachForActorDelete(world, context, record.Attachments(), allocator)
+            : PromoteForComponentDelete(world, roots, record.Attachments(), allocator);
+    if (!attached) {
+        return fail(attached.Error());
+    }
+
+    // 파괴 요청이 일부 실패해도 지운 것은 기록한다(남은 루트는 그대로다). 회수는 기록이 기록부
+    // 전체의 덮인 고정(끊긴 대상)을 놓은 뒤다(RecordStructural이 Finish를 부른다).
+    const Result<void> removed = record.Detach();
+    const ErrorCode removeError = removed ? ErrorCode::None : removed.Error();
+    if (!removed && !record.AnyAbsent()) {
+        return fail(removeError);
+    }
+
+    if (!removed) {
+        // 남은 루트로 가는 참조만 되돌리면 같은 필드가 지운 루트도 가리켜 owner 원자 되쓰기가
+        // 실패한다 — 끊긴 채 기록에 남기고(undo가 되돌린다) 알린다.
+        Log::Error(LogEditorBackend,
+                   "Some objects could not be deleted ({Error}); references to them stay cut and "
+                   "recorded in the transaction (undo restores them)",
+                   ErrorCodeName(removeError));
+    }
+
+    // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 지운 것을
+    // 되살리고 부착·끊기를 되돌린다(되살리지 못한 루트는 기록 없이 지워진 채다).
+    UniquePtr<StructuralStep> step = Move(made.Value());
+    if (auto recorded = reservation.Record(step); !recorded) {
+        Log::Error(LogEditorBackend,
+                   "Deleting objects could not be recorded ({Error}); the deleted objects are "
+                   "restored",
+                   ErrorCodeName(recorded.Error()));
+        // 기록의 고정(끊기 기록 등)이 지운 노드를 쥐면 회수되지 않아 되살리지 못한다 — 이 단계가
+        // 덮는 고정을 놓고 되살린 뒤 기록부 전체를 다시 고정한다.
+        history.ReleaseCoveredPins(record);
+        if (auto restored = record.RestoreAll(); !restored) {
+            Log::Error(LogEditorBackend,
+                       "Some objects deleted by an unrecorded delete could not be restored "
+                       "({Error}); they stay deleted and cannot be undone",
+                       ErrorCodeName(restored.Error()));
+        }
+
+        auto failed = fail(recorded.Error());
+        history.RefreshAllPins();
+        return failed;
+    }
+
+    return removeError == ErrorCode::None ? Result<void>::Success()
+                                          : Result<void>::Failure(removeError);
+}
+
+// 부착 하나를 바꾼다(AttachRecorded·DetachRecorded 공통). change가 기록에 항목을 더하며 바꾼다.
+template <class Change>
+Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectHandle child,
+                              Change&& change) noexcept {
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<void>::Failure(entered.Error());
+    }
+
+    if (auto live = CheckLiveScene(world, child); !live) {
+        return live;
+    }
+
+    Allocator& allocator = history.GetAllocator();
+    if (!entered.Value()) {
+        detail::AttachRecord scratch(allocator, world);
+        auto changed = change(scratch);
+        if (!changed) {
+            return Result<void>::Failure(changed.Error());
+        }
+
+        if (changed.Value()) {
+            Log::Warning(LogEditorBackend,
+                         "Scene component #{Slot} was re-attached outside a transaction; it "
+                         "cannot be undone",
+                         child.slot);
+        }
+
+        return Result<void>::Success();
+    }
+
+    ReservedRecord reservation(history);
+    if (auto reserved = reservation.Reserve(); !reserved) {
+        return reserved;
+    }
+
+    auto made = UniquePtr<detail::AttachRecord>::TryMake(allocator, allocator, world);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    detail::AttachRecord& record = *made.Value();
+    auto changed = change(record);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
+    }
+
+    // 이미 그 상태면 기록하지 않는다(확보한 칸은 guard가 돌려놓는다).
+    if (!changed.Value()) {
+        return Result<void>::Success();
+    }
+
+    UniquePtr<StructuralStep> step = Move(made.Value());
+    if (auto recorded = reservation.Record(step); !recorded) {
+        Log::Warning(LogEditorBackend,
+                     "Re-attaching scene component #{Slot} could not be recorded ({Error}); it "
+                     "is put back",
+                     child.slot, ErrorCodeName(recorded.Error()));
+        (void)record.MoveAll(false);
+        return recorded;
     }
 
     return Result<void>::Success();
@@ -208,7 +517,8 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
 
     Allocator& allocator = history.GetAllocator();
     auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                          detail::SubtreeRecord::Kind::Spawn);
+                                                          detail::SubtreeRecord::Kind::Spawn,
+                                                          detail::SubtreeRecord::Roots::Actor);
     Result<void> recorded =
         made ? made.Value()->AddRoot(actor) : Result<void>::Failure(made.Error());
     if (recorded) {
@@ -286,118 +596,169 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         return Result<void>::Success();
     }
 
-    // 삭제 집합(노드 → 루트 번호)이다.
-    Array<ObjectHandle> nodes(allocator);
-    Array<DoomedNode> doomed(allocator);
-    for (usize root = 0; root < actors.Size(); ++root) {
-        const usize start = nodes.Size();
-        if (auto collected = world.CollectSubtree(actors[root], nodes); !collected) {
-            return collected;
-        }
+    return DeleteRecorded(history, world, actors, detail::SubtreeRecord::Roots::Actor);
+}
 
-        if (auto reserved = doomed.TryReserve(nodes.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (usize index = start; index < nodes.Size(); ++index) {
-            (void)doomed.TryPushBack(DoomedNode{nodes[index], static_cast<uint32>(root)});
-        }
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor, TypeId type) noexcept {
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<ObjectHandle>::Failure(entered.Error());
     }
 
-    algo::Sort(doomed.View(), [](const DoomedNode& left, const DoomedNode& right) noexcept {
-        return ObjectHandleLess(left.handle, right.handle);
-    });
-    DeleteContext context;
-    context.nodes = doomed.View();
-    context.roots = actors.Size();
-    context.ledger[0] = FieldIdOf<Level>("actors");
-    context.ledger[1] = FieldIdOf<Actor>("components");
-    context.ledger[2] = FieldIdOf<Actor>("rootComponent");
-    if (auto attached = CheckAttachments(world, context); !attached) {
-        return attached;
-    }
-
-    // 1단계: 들어오는 강한 참조와 루트 사이 참조를 끊어 기록한다(17.3절). 아무것도 지우지 못하면
-    // 영수증으로 되돌린다(끊기만 담은 Transaction이 남지 않게 — 17.11절 c2 리뷰).
-    CutReceipt receipt(allocator);
-    if (auto cut =
-            history.CutStrongReferences(nodes.View(), &CutsField, &CutsEdge, &context, &receipt);
-        !cut) {
-        return Result<void>::Failure(cut.Error());
-    }
-
-    auto fail = [&history, &receipt](ErrorCode error) noexcept {
-        if (auto reverted = history.RevertCut(receipt); !reverted) {
-            Log::Error(LogEditorBackend,
-                       "References cut for a failed delete could not be restored ({Error}); "
-                       "they stay cut and recorded in the open transaction",
-                       ErrorCodeName(reverted.Error()));
-        }
-
-        return Result<void>::Failure(error);
-    };
-
-    // 3–5단계: 기록 자리 확보 → 모두 스냅샷 → 모두 파괴 → 정리 → 기록(회수).
     ReservedRecord reservation(history);
-    if (auto reserved = reservation.Reserve(); !reserved) {
-        return fail(reserved.Error());
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return Result<ObjectHandle>::Failure(reserved.Error());
+        }
     }
 
+    auto added = world.AddComponent(actor, type);
+    if (!added) {
+        return added;
+    }
+
+    const ObjectHandle component = added.Value();
+    if (!entered.Value()) {
+        Log::Warning(LogEditorBackend,
+                     "Component #{Slot} was added outside a transaction; it cannot be undone",
+                     component.slot);
+        return added;
+    }
+
+    Allocator& allocator = history.GetAllocator();
     auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                          detail::SubtreeRecord::Kind::Destroy);
-    if (!made) {
-        return fail(made.Error());
+                                                          detail::SubtreeRecord::Kind::Spawn,
+                                                          detail::SubtreeRecord::Roots::Component);
+    Result<void> recorded =
+        made ? made.Value()->AddRoot(component) : Result<void>::Failure(made.Error());
+    if (recorded) {
+        recorded = made.Value()->DescribePresent();
     }
 
-    detail::SubtreeRecord& record = *made.Value();
-    for (const ObjectHandle actor : actors) {
-        if (auto added = record.AddRoot(actor); !added) {
-            return fail(added.Error());
+    if (recorded) {
+        UniquePtr<StructuralStep> step = Move(made.Value());
+        recorded = reservation.Record(step);
+    }
+
+    if (!recorded) {
+        Log::Warning(LogEditorBackend,
+                     "Adding component #{Slot} could not be recorded ({Error}); the component is "
+                     "deleted",
+                     component.slot, ErrorCodeName(recorded.Error()));
+        (void)world.DestroyComponent(component);
+        return Result<ObjectHandle>::Failure(recorded.Error());
+    }
+
+    return added;
+}
+
+Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world,
+                                       Span<const ObjectHandle> components) noexcept {
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<void>::Failure(entered.Error());
+    }
+
+    if (components.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto collectable = world.Objects().CheckCollectSafepoint(world.Access()); !collectable) {
+        return collectable;
+    }
+
+    Allocator& allocator = history.GetAllocator();
+    Array<ObjectHandle> sorted(allocator);
+    if (auto copied = sorted.TryAppend(components); !copied) {
+        return copied;
+    }
+
+    algo::Sort(sorted.View(), &ObjectHandleLess);
+    for (usize index = 0; index < sorted.Size(); ++index) {
+        const ObjectHandle component = sorted[index];
+        if (index > 0 && sorted[index - 1] == component) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 이 World의 Component여야 하고(아니면 그 오류) 파괴 대기(소유 Actor 포함)가 아니어야 한다.
+        auto state = world.GetComponentState(component);
+        if (!state) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        if (state.Value() == ComponentState::PendingDestroy) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 선언 subobject와 루트는 지우지 않는다(UE도 Instance Component만 — 되살리기가
+        // subobject 필드·rootComponent를 되돌리지 않는다, 17.11절 c3).
+        auto origin = world.Objects().GetOrigin(world.Access(), component);
+        if (!origin) {
+            return Result<void>::Failure(origin.Error());
+        }
+
+        auto owner = world.With<Component>(
+            component, [](Component& value) noexcept { return value.GetOwner(); });
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        auto rootComponent = world.With<Actor>(
+            owner.Value(), [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!rootComponent) {
+            return Result<void>::Failure(rootComponent.Error());
+        }
+
+        if (origin.Value() == ObjectOrigin::ClassSubobject || rootComponent.Value() == component) {
+            Log::Warning(LogEditorBackend,
+                         "Component #{Slot} is the root or a class-declared component of its "
+                         "actor; only components added to the instance can be deleted",
+                         component.slot);
+            return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
 
-    // 파괴 요청이 일부 실패해도 지운 것은 기록한다(남은 Actor는 그대로다). 회수는 기록이
-    // 기록부 전체의 덮인 고정(끊긴 대상)을 놓은 뒤다(RecordStructural이 Finish를 부른다).
-    const Result<void> removed = record.Detach();
-    const ErrorCode removeError = removed ? ErrorCode::None : removed.Error();
-    if (!removed && !record.AnyAbsent()) {
-        return fail(removeError);
-    }
-
-    if (!removed) {
-        // 남은 Actor로 가는 참조만 되돌리면 같은 필드가 지운 Actor도 가리켜 owner 원자 되쓰기가
-        // 실패한다 — 끊긴 채 기록에 남기고(undo가 되돌린다) 알린다.
-        Log::Error(LogEditorBackend,
-                   "Some actors could not be deleted ({Error}); references to them stay cut and "
-                   "recorded in the transaction (undo restores them)",
-                   ErrorCodeName(removeError));
-    }
-
-    // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 지운 것을
-    // 되살리고 끊기를 되돌린다(되살리지 못한 Actor는 기록 없이 지워진 채다).
-    UniquePtr<StructuralStep> step = Move(made.Value());
-    if (auto recorded = reservation.Record(step); !recorded) {
-        Log::Error(LogEditorBackend,
-                   "Deleting actors could not be recorded ({Error}); the deleted actors are "
-                   "restored",
-                   ErrorCodeName(recorded.Error()));
-        // 기록의 고정(끊기 기록 등)이 지운 노드를 쥐면 회수되지 않아 되살리지 못한다 — 이 단계가
-        // 덮는 고정을 놓고 되살린 뒤 기록부 전체를 다시 고정한다.
-        history.ReleaseCoveredPins(record);
-        if (auto restored = record.RestoreAll(); !restored) {
-            Log::Error(LogEditorBackend,
-                       "Some actors deleted by an unrecorded delete could not be restored "
-                       "({Error}); they stay deleted and cannot be undone",
-                       ErrorCodeName(restored.Error()));
+    if (!entered.Value()) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} component(s) were deleted outside a transaction; they cannot be "
+                     "undone",
+                     components.Size());
+        detail::AttachRecord scratch(allocator, world);
+        if (auto promoted = PromoteForComponentDelete(world, components, scratch, allocator);
+            !promoted) {
+            return promoted;
         }
 
-        auto failed = fail(recorded.Error());
-        history.RefreshAllPins();
-        return failed;
+        for (const ObjectHandle component : components) {
+            if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+                return destroyed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
-    return removeError == ErrorCode::None ? Result<void>::Success()
-                                          : Result<void>::Failure(removeError);
+    return DeleteRecorded(history, world, components, detail::SubtreeRecord::Roots::Component);
+}
+
+Result<void> AttachRecorded(TransactionHistory& history, World& world, ObjectHandle child,
+                            ObjectHandle parent, const AttachmentRules& rules,
+                            StringView socket) noexcept {
+    if (auto live = CheckLiveScene(world, parent); !live) {
+        return live;
+    }
+
+    return ChangeAttachment(history, world, child, [&](detail::AttachRecord& record) noexcept {
+        return record.Attach(child, parent, rules, socket);
+    });
+}
+
+Result<void> DetachRecorded(TransactionHistory& history, World& world, ObjectHandle child,
+                            AttachmentRule rule) noexcept {
+    return ChangeAttachment(history, world, child, [&](detail::AttachRecord& record) noexcept {
+        return record.Detach(child, rule);
+    });
 }
 
 } // namespace rocks::editor
