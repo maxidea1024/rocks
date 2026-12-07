@@ -46,7 +46,7 @@ struct UiMaterialInput {
 struct UiMaterialVaryings {
     float4 position : SV_Position;
     float4 color : TEXCOORD0;
-    // RoundedBox 덮임률용 원래 uv다(머티리얼 CustomizedUv와 따로).
+    // RoundedBox 덮임률용 로컬 uv(정점 material.xy — brush uv·tiling과 따로, UE MaterialTexCoords)다.
     float2 shapeUv : TEXCOORD1;
     float4 texCoords0 : TEXCOORD2;
     float4 texCoords1 : TEXCOORD3;
@@ -85,7 +85,7 @@ UiMaterialVaryings UiMaterialVertex(UiMaterialInput input) {
     inputs.previousTranslatedWorldPosition = position;
     inputs.previousLocalPosition = position;
     inputs.previousPrimitivePosition = position;
-    inputs.screenPosition = clip;
+    inputs.screenPosition = float4(input.position * UiMaterial.target.zw, 0.0, 1.0);
 
     MaterialVertexResult result = (MaterialVertexResult)0;
     // CustomizedUv 기본값은 정점 TexCoord 그대로다(번역기가 연결 없는 채널을 TexCoord로 채운다).
@@ -98,7 +98,7 @@ UiMaterialVaryings UiMaterialVertex(UiMaterialInput input) {
     UiMaterialVaryings output = (UiMaterialVaryings)0;
     output.position = clip;
     output.color = input.color;
-    output.shapeUv = input.uv;
+    output.shapeUv = input.material.xy;
     output.texCoords0 = float4(result.customizedUvs[0], result.customizedUvs[1]);
     output.texCoords1 = float4(result.customizedUvs[2], result.customizedUvs[3]);
     output.texCoords2 = float4(result.customizedUvs[4], result.customizedUvs[5]);

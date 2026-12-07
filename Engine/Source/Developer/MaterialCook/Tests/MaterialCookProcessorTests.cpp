@@ -4224,7 +4224,25 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         REQUIRE(source.Collect(request, registry, sink));
         source.Unbind();
         CHECK(sink.reports == 0);
-        CHECK(sink.bundles.Size() == 1);
+        REQUIRE(sink.bundles.Size() == 1);
+        // 완결 검사가 센 조합에 UI pass가 있다: 정점 하나·픽셀 순열 둘(정점 입력 축 없음).
+        const shader::MaterialShaderBundle& bundle = sink.bundles[0];
+        Array<shader::ShaderLibraryCombination> plans(allocator);
+        REQUIRE(shader::EnumerateMaterialShaderCombinations(
+            registry.Types(), registry.VertexInputTypes(), facts, bundle.traits,
+            shader::MaterialShaderBundleId(bundle.shaderSetId), false, plans));
+        usize uiVertex = 0;
+        usize uiPixel = 0;
+        for (const shader::ShaderLibraryCombination& plan : plans) {
+            uiVertex += plan.type->nameHash == ui::UiMaterialVertexType.hash ? 1 : 0;
+            uiPixel += plan.type->nameHash == ui::UiMaterialPixelType.hash ? 1 : 0;
+            if (plan.type->nameHash == ui::UiMaterialPixelType.hash) {
+                CHECK(plan.vertexInputType == shader::NoVertexInputType);
+            }
+        }
+
+        CHECK(uiVertex == 1);
+        CHECK(uiPixel == ui::UiMaterialShapeCount);
     }
 
     // 불완전: 늘 거르는 머티리얼 타입이 있으면 묶음 대신 Report다.

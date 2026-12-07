@@ -8,9 +8,10 @@
 //   카메라 위치·world view 원점                    0
 //   view·카메라 변환                               단위 행렬
 //   카메라 벡터                                    (0, 0, 1) (화면 쪽)
-//   화면 위치                                      clip 위치(정점), SvPosition(픽셀)
+//   화면 위치                                      (픽셀 좌표 / 대상 크기, 0, 1) — 정점·픽셀 같은 뜻
 //   viewSize                                       대상 크기(픽셀)
-//   viewport UV·픽셀 위치                          SvPosition / 대상 크기, SvPosition
+//   viewport UV·픽셀 위치                          픽셀 좌표 / 대상 크기, 픽셀 좌표(정점은 위치,
+//                                                  픽셀은 SvPosition에서)
 //   시간 셋                                        UiMaterialPass 상수(time·realTime·deltaTime)
 //   TexCoord                                       0 uv, 1 uv, 2 (1, 1), 3 요소 픽셀 크기, 4 로컬 uv, 5 이상 0
 //   정점 색                                        tint(정점 색)
@@ -46,8 +47,27 @@ void UiMaterialFillTexCoords(float2 uv, float4 material) {
 
 #define MaterialPassIsOrthographic(c) (1.0)
 #define MaterialPassPixelDepth(c) (0.0)
-#define MaterialPassPixelPosition(c) ((c).svPosition.xy)
-#define MaterialPassViewportUv(c) ((c).svPosition.xy * UiMaterial.target.zw)
+
+// 픽셀 위치·viewport UV다. 정점 문맥에는 SvPosition이 없으므로 위치(대상 픽셀 좌표 — translated
+// world xy)에서, 픽셀 문맥은 SvPosition에서 얻는다(base pass MaterialPassSupply.rsh와 같은 두 판).
+float2 UiMaterialPixelPositionOf(MaterialVertexInputs c) {
+    return c.translatedWorldPosition.xy;
+}
+
+float2 UiMaterialPixelPositionOf(MaterialInputs c) {
+    return c.svPosition.xy;
+}
+
+float2 UiMaterialViewportUvOf(MaterialVertexInputs c) {
+    return UiMaterialPixelPositionOf(c) * UiMaterial.target.zw;
+}
+
+float2 UiMaterialViewportUvOf(MaterialInputs c) {
+    return UiMaterialPixelPositionOf(c) * UiMaterial.target.zw;
+}
+
+#define MaterialPassPixelPosition(c) UiMaterialPixelPositionOf((c))
+#define MaterialPassViewportUv(c) UiMaterialViewportUvOf((c))
 #define MaterialPassScalarBlueNoise(c) (0.0)
 #define MaterialPassLightBakePass(c) (false)
 #define MaterialPassVirtualizedGeometryPass(c) (false)
