@@ -129,7 +129,8 @@ inline Result<uint32> EncodeStructRecord(StructView view, const void* value, Arc
 // 멤버(InvalidArgument)는 객체 Record와 같은 규칙이다. Record에 없는 멤버는 그 자리의 값(기준 값 —
 // 소유 객체 생성자나 원소 기본 생성자가 만든 값)을 그대로 둔다(누락 = 기준, Docs/Design/
 // ObjectFoundations.ko.md 4절). 검증한 멤버마다 MarkPresent를 한 번 부른다(1단계만 — override 집합
-// 자리). construction·value는 멤버 thunk의 세 방식(검증·관찰·적용)을 정한다.
+// 자리). construction·value는 멤버 thunk의 세 방식(검증·관찰·적용)을 정한다. 건너뛰는 멤버
+// (policy.skippedFlags)는 1단계가 FieldSkipScope 안에서 검증만 하고 2단계는 넘긴다.
 inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* construction,
                                        ObjectHandle owner, void* value,
                                        FieldDecodeContext& context) noexcept {
@@ -188,12 +189,21 @@ inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* con
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 건너뛰는 멤버(skippedFlags — 바깥에서 전파된 것 포함)는 1단계가 검증만 하고(값 자리 없이)
+        // 2단계는 방문하지 않는다(멤버는 기준 값으로 남는다).
+        const bool skipped = context.SkipsCurrent();
+        if (skipped && !context.IsRecording()) {
+            continue;
+        }
+
         const RuntimeStructFieldOps& ops = view.FieldOps(index);
         if (!ops.decode) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
-        if (auto decoded = ops.decode(ops, construction, owner, value, field.Value(), context);
+        FieldSkipScope skip(context, skipped);
+        if (auto decoded = ops.decode(ops, skipped ? nullptr : construction, owner,
+                                      skipped ? nullptr : value, field.Value(), context);
             !decoded) {
             return decoded;
         }

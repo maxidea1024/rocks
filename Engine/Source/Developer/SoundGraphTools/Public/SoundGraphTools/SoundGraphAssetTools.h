@@ -53,7 +53,7 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
                        const ObjectAccessContext& access, const SoundGraphNodeRegistry& nodes,
                        Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& bytes) noexcept;
+                       Array<uint8>& bytes, bool stripEditorOnly = false) noexcept;
 
 #endif
 

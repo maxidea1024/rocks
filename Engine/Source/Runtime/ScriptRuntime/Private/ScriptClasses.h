@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ExternalFieldOps.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <SparksVm/VmSession.h>
@@ -55,6 +56,27 @@ struct ScriptEnumRecord {
     TypeId id{};
     TypeRegistrationToken token{};
     String toolName;
+};
+
+// 모듈이 선언한 Sparks struct의 런타임 등록이다(12절 EI2f8e3d — 런타임 struct, ExternalFieldStorage
+// 21절 XF10). 함수표의 constructContext·native 키가 배치(layout — 멤버와 기본 이미지)를 가리키므로
+// 기록은 등록 동안 주소가 바뀌지 않는다(runtime이 UniquePtr로 쥔다). 멤버 struct의 값 연산(inners
+// — 멤버 수만큼 미리 잡아 주소가 바뀌지 않는다)은 그 타입 lease(leases)가 살아 있는 동안 유효하다.
+// 배치의 기본 이미지 칸이 소멸 때 inners로 struct 값을 놓으므로 leases·inners를 배치보다 먼저
+// 선언한다(배치가 먼저 소멸한다).
+struct ScriptStructRecord {
+    explicit ScriptStructRecord(Allocator& allocator) noexcept
+        : toolName(allocator), leases(allocator), inners(allocator), layout(allocator),
+          fields(allocator) {
+    }
+
+    TypeId id{};
+    TypeRegistrationToken token{};
+    String toolName;
+    Array<TypeLease> leases;
+    Array<RuntimeValueOps> inners;
+    ErasedStructLayout layout;
+    Array<FieldSchema> fields;
 };
 
 struct ScriptClassRecord {

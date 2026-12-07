@@ -1,0 +1,240 @@
+## 17. 구조 변경 Transaction(ST4c 상세 설계)
+
+15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
+
+상태: 개정 2(2026-12-07 — 교차 검증 반영, 17.11절).
+
+UE 근거는 5.8 소스다.
+- `Editor/UnrealEd/Private/EditorTransaction.cpp`
+  - `FObjectRecord::AddReferencedObjects` 594–610행 — 기록이 객체를 GC에서 지킨다.
+  - `Apply` 870–877행 — `PendingKillChange`에 따라 `ClearGarbage`·`MarkAsGarbage`.
+- `Runtime/CoreUObject/Private/Misc/TransactionCommon.cpp`
+  - `FPersistentObjectRef` 10–145행.
+  - 참조 보존 `AddReferencedObjects` 148–163행.
+- `Runtime/Engine/Private/LevelActor.cpp`
+  - `UWorld::DestroyActor` 928–974행 — 붙은 자식과 자기 부모에서 떼기. 떼기는 `DetachFromComponent`의 `Modify`로 기록된다(`SceneComponent.cpp:2695-2699`).
+- `Editor/UnrealEd/Private/EditorActor.cpp`
+  - `DeleteActors` 1107행 — 약 1487행에서 `EditorDestroyActor`를 부른다.
+
+### 17.1 범위
+
+| 연산 | World API | 기록 |
+|---|---|---|
+| Actor 생성 | `SpawnActor`(편집 World는 등록까지만 — LP-W9) | 생긴 Actor 부분 트리 |
+| Actor 삭제 | `DestroyActor` | 지운 Actor 부분 트리 |
+| Component 추가 | `AddComponent` | 생긴 Component 부분 트리 |
+| Component 삭제 | `DestroyComponent` | 지운 Component 부분 트리 |
+| 부모 바꾸기 | `SceneComponent::AttachTo`·`Detach` | 자식, 옛 부모·socket·상대 Transform, 새 부모·socket·상대 Transform |
+| 강한 참조 필드 값 | 편집 진입점(15.1절) | 참조 handle(소유 아님 — 17.6절) |
+
+- **대상 World:** 편집 World(`WorldKind::Editor`)만이다.
+  - Preview는 게임 hook을 부르고(`RunsGameplayHooks`) Level 배열을 swap-remove로 뗀다. 그래서 순서 왕복이 깨진다.
+  - Game·Tryout·Preview의 구조 기록은 `Unsupported`다.
+- **범위 밖:**
+  - Level 생성·삭제는 문서 수준 연산이다(ST4e).
+  - 프리팹 구조 override는 ST4c4(프리팹 PF3과 함께)다.
+  - 노드 그래프는 ST4f다.
+
+### 17.2 UE 방식과 Rocks의 차이
+
+**UE.** 삭제는 객체를 garbage로 표시만 한다. Transaction 기록이 그 객체를 GC에서 지키고, undo는 `ClearGarbage`로 같은 UObject를 되살린다. 다른 객체의 포인터·선택·Transaction 기록이 모두 그대로 유효하다. 대가로 삭제한 객체 메모리 전체가 undo 목록이 사는 동안 남는다. 07장 7.1 표는 이것을 하지 않는다고 정했다.
+
+**Rocks — STD17.** 삭제 때 객체 메모리를 돌려주되 handle(슬롯 + generation)은 붙잡아 둔다. 기록에는 직렬화한 스냅샷과 붙잡은 슬롯 목록(`ObjectSlotHold`)을 남긴다. undo는 스냅샷을 같은 handle에 다시 만든다. 그러면 다음이 재매핑 없이 다시 풀린다.
+- 다른 객체의 참조
+- 선택
+- 값 Transaction 기록(handle로 대상을 쥔다)
+- Outliner 행
+
+남는 비용은 객체당 슬롯 하나와 스냅샷 byte(예산에 든다 — 17.8절)다.
+
+**버린 대안: 새 handle + 재매핑.** 15장 기록 전체, World 안 모든 객체의 참조 필드(역참조 훑기), 화면 상태를 모두 고쳐야 한다. 하나라도 놓치면 조용히 끊긴 참조가 남는다.
+
+### 17.3 삭제의 생명 주기(STD19)
+
+Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증가는 GC가 회수할 때 일어난다. 회수 조건은 RootRef·Borrow·encode pin·backend hold가 0이고, 자식 고리가 비었고, 도달할 수 없는 것이다. 그래서 "붙잡힘" 상태는 회수 뒤에만 생긴다. 구조 삭제는 다음 순서로 끝까지 간다.
+
+1. **들어오는 강한 참조를 끊는다.** 삭제 집합 밖 살아 있는 객체가 집합 안을 강한 참조로 가리키면, 그 필드를 null로 쓰는 값 편집을 같은 Transaction에 기록한다(17.6절). 찾기는 World Registry를 한 번 훑는다(O(World) — 삭제 명령에서만). UE도 삭제 때 참조를 찾는다(`FReferencerFinder`). 같은 이유로 UE는 사용자에게 묻고 Rocks는 기록된 null 쓰기로 처리한다.
+2. **부착을 뗀다.** 삭제 부분 트리 밖의 `SceneComponent`가 안쪽에 붙어 있으면 그것을 `Detach(KeepWorld)` 기록으로 뗀다. 같은 Actor 안 다른 Component도 해당된다. 반대로 부분 트리가 바깥에 붙어 있으면 그것도 `Detach` 기록으로 뗀다. 기록 없는 `DetachForDestroy`(`SceneComponent.cpp`)에 맡기지 않는다. UE `DestroyActor`가 자식과 자기 부모 쪽을 모두 떼고 `Modify`하는 것과 같다.
+3. **스냅샷을 찍는다**(17.5절). 여러 Actor를 지우면 **모두 찍은 뒤 모두 파괴**한다. 하나라도 찍지 못하면 삭제 전체를 거부한다. 기록 없이 진행해 `incomplete`로 두지 않는다.
+4. **파괴한다.**
+   - 이름을 바로 놓는다(`Discard` — [World 편집](../WorldEditing.ko.md) 2.4절). 이름이 회수까지 남으면 되살리기가 자기 옛 이름과 부딪힌다.
+   - 부분 트리의 handle을 hold에 등록한다(17.4절).
+5. **정리와 회수.** `World::SettleForSave()`가 프레임 밖 파괴를 정리한다. 이 함수는 이미 있고, Tick·hook 안이면 `Busy`다. 이어서 동기 `Collect(GcReclaim::Immediately)`를 한다.
+   - 부분 트리 슬롯이 모두 붙잡힘이 되면 끝이다.
+   - 회수되지 않은 슬롯이 있으면(외부 Borrow 등) 그 기록은 "회수 대기"다. 원인 객체와 보유 계수를 Warning으로 남긴다.
+   - 적용 때 다시 수집하고, 그래도 남으면 그 기록을 `incomplete`로 둔다.
+6. **비용:** 삭제마다 전체 수집이다. ST4c3에서 1M 객체 World의 삭제 지연을 구간별로 잰다(GC 규모 목표 — 엔진이 감당). 의미 있게 크면 Actor 부분 트리만 보는 회수 경로를 코어에 더한다.
+
+### 17.4 코어 추가(ObjectRuntime·ObjectSerialization — ST4c1)
+
+| 추가 | 내용 |
+|---|---|
+| 슬롯 상태 `Held` | 회수가 hold에 등록된 슬롯을 빈 목록에 돌려주지 않고 generation을 그대로 둔 채 `Held`로 둔다. 풀기 결과는 `Destroyed`(weak·Resolve — 파괴 요청 뒤와 같다)다. 슬롯 상태를 나열해 검사하는 모든 곳(`SlotState::Free` 검사 — Registry·Names·Notify·Observer·ReclaimWatch 등)에 넣는다. `Exhausted`(generation 끝) 슬롯은 붙잡지 않고 보통 회수한다. 그 기록은 `incomplete`다 |
+| `ObjectSlotHold` | `ObjectRegistry::HoldSlots(handles)`가 만든다(이동 전용). 아직 살아 있거나 파괴 요청된 슬롯을 등록하고, 회수가 그것을 `Held`로 바꾼다 |
+| 되살리기 | 붙잡힌 슬롯에 같은 generation으로 객체를 만든다. 생성은 지금 빈 목록 첫 슬롯만 쓰므로 ConstructionContext와 Stage `CreateObjects`에 "이 슬롯에" 길을 더한다. 슬롯이 `Held`가 아니면 `InvalidArgument`다(살아 있음·회수 대기·이미 되살림). 이름이 점유돼 있으면 `AlreadyExists`다 |
+| 되살리기 실패 | 로드 Rollback은 지금 회수 경로(generation +1, 빈 목록)를 탄다. 되살린 슬롯은 대신 같은 generation의 `Held`로 돌아간다. 실패해도 기록이 남아 다시 시도할 수 있다 |
+| 놓기 | hold 소멸 또는 `Release`: `Held` 슬롯을 generation +1로 빈 목록에 돌려준다(그 뒤 풀기는 `StaleHandle`). 살아 있는 슬롯은 등록만 지운다 |
+| 그래프 저장 weak 외부 | `ObjectGraphSaveOptions`에 weak 외부 참조도 import로 쓰는 선택을 둔다. 지금은 저장 집합 밖 weak가 정책과 무관하게 0으로 쓰인다 |
+| 그래프 로드 | 노드 → hold 슬롯 표(`revive`)를 받아 노드를 그 슬롯에 만든다. weak 전용 import는 `Held` handle도 받는다(그 객체가 나중에 되살아나면 풀린다). 강한 import는 지금처럼 생존 객체여야 한다 |
+| Registry 소멸 | 살아 있는 hold가 남아 있으면 Fatal이다(계약 위반 — hold가 해제된 Registry를 가리키게 된다). 기록부는 15.2절 순서로 hold를 먼저 놓는다 |
+
+- 붙잡힘 슬롯은 객체가 없으니 GC 대상이 아니고, hold는 root가 아니다.
+- 붙잡힌 handle을 강한 참조 필드에 쓰는 일은 지금 파괴된 handle처럼 거부된다.
+- [객체 기반](../ObjectFoundations.ko.md) 923행 "Discard는 되돌릴 수 없다·새 객체로 다시 만든다"와 11절 N5는 그대로 참이다. 되살리기는 회수된 옛 객체를 되돌리지 않고, 같은 handle 값에 새 객체를 만든다. 그 문단에 hold 예외를 더한다(17.10절).
+- **통지 재구독:** 파괴 요청은 변경 통지 구독과 회수 관찰 표지를 지운다(CN-D11). 되살린 객체에는 구독이 없다. 구조 적용 통지(17.9절)가 되살린 handle 목록을 내므로 Inspector·Outliner·스크립트 host가 다시 구독한다.
+
+### 17.5 스냅샷
+
+- **저장:** `SaveObjectGraphSet` 하나로 찍는다. 편의 `SaveObjectGraph`는 외부 정책을 `Include`로 바꿔 참조된 다른 Actor까지 끌고 오므로 쓰지 않는다.
+  - 노드: 부분 트리 `CollectInners`
+  - 정책: `Admit`
+  - `writeNodeTable`
+  - weak 외부 import 켬
+  - `UnsaveablePolicy::Keep`
+  - 에디터 데이터·`entityGuid` 포함
+- **외부 참조:** handle 목록으로 기록에 둔다. 강한 외부는 17.3 1·2단계 뒤라 늘 살아 있는 객체다. weak 외부는 `Held`일 수 있다.
+- **메모리 전용:** 파일로 쓰지 않으므로 형식 판·안정 ID 이주가 없다(STD20). 같은 프로세스·같은 타입 등록 안에서만 유효하다. 타입 등록이 바뀌면(모듈 재적재 — 지금은 없음) 기록부를 비운다.
+- **위치:** 기록이 owner 배열 위치를 함께 담는다. Actor면 Level `actors` 색인과 `levelPosition`, Component면 `ActorRecord.components` 순서와 Actor `components` 색인이다.
+
+### 17.6 기록 형식
+
+`Transaction`에 구조 기록 목록과 순번을 더한다. 순번은 Transaction 안에서 늘어나기만 하는 번호다.
+
+```
+StructuralRecord {
+    kind            // Subtree(생성·삭제) · Attach
+    sequence
+    presentSide     // 교환 상태: 지금 대상이 있는 쪽인지
+    root            // 부분 트리 루트 handle(Held일 수 있다)
+    owner           // Actor면 Level, Component면 Actor
+    position        // 17.5절 위치
+    snapshot        // Array<uint8> — 대상이 없는 쪽일 때만
+    externals       // 스냅샷 외부 handle
+    hold            // ObjectSlotHold
+    attach          // Attach: child, {parent, socket, relative} × 2(이전·이후)
+}
+```
+
+- **교환 하나(STD18):** 생성 기록은 "있음" 쪽에서, 삭제 기록은 "없음" 쪽에서 시작하고, 적용은 쪽을 뒤집는다.
+  - 있음 → 없음: 17.3절 4·5단계. 1·2단계 몫은 별도 기록으로 이미 있다.
+  - 없음 → 있음: `RestoreActor`·`RestoreComponent` 뒤 스냅샷 byte를 버린다.
+- **Attach 기록:** 현재 쪽의 반대로 `AttachTo`·`Detach`를 부르고, 상대 Transform은 기록 값을 쓴다.
+- **강한 참조 값 기록(15.6 (c) 해소):** 강한 참조 필드도 상자로 기록한다. 상자는 handle 값만 담고 소유하지 않는다. 적용 때 쓸 handle은 살아 있어야 한다. 적용 순서(아래)가 그것을 보장한다. 그래도 죽어 있으면 그 필드만 대상별 실패다.
+- **봉인:** 값 target은 (객체, 필드)의 첫 기록만 남긴다(15.4절). 구조 기록이 하나 들어오면 그 앞의 값 기록은 봉인되고, 이후 같은 (객체, 필드)의 편집은 새 순번의 새 기록을 만든다.
+  - 반례: `A.g=C` → Spawn B → `A.g=B`. 봉인이 없으면 redo가 첫 교환에서 B가 아직 없는데 B를 쓰려 한다.
+- **적용 순서:** undo는 순번 내림차순, redo는 오름차순이다.
+  - 생성 뒤 편집의 undo는 편집 되돌리기 → 삭제 순이다.
+  - 편집 뒤 삭제의 undo는 되살리기 → 편집 되돌리기 순이다.
+  - 들어오는 참조 끊기 → 삭제의 undo는 되살리기 → 참조 되쓰기 순이다.
+- **drag 중 금지:** 진행 중인 `InteractiveEdit`가 있으면 구조 진입점은 `Busy`다. 한 필드(`relative_`)를 drag 기록과 Attach 기록이 함께 가지면 redo가 drag 결과를 잃는다.
+
+### 17.7 World 추가(ST4c2)
+
+| 추가 | 내용 |
+|---|---|
+| 정리 | 새 함수 없이 `World::SettleForSave()`를 쓴다. 이름이 저장 전용처럼 읽히면 `Settle()`로 바꾸고 저장이 그것을 부른다(같은 동작) |
+| 파괴 hold·이름 놓기 | `DestroyActor`·`DestroyComponent`의 선택 인자 `ObjectSlotHold*`. 요청 시점에 부분 트리를 등록하고 `Discard`로 이름을 놓는다 |
+| `AdoptActors` 추출 | 레벨 패키지 [6.7절](../LevelPackage/06-World.ko.md)의 `AdoptActors`(LP-W12)는 아직 코드가 없다. `AdoptLevel` 내부에서 Actor 묶음 편입을 함수로 뺀다. 차이는 셋이다: 묶음 밖 부모를 foreign으로 끊지 않는다(복원 때는 바깥 부착이 이미 기록으로 떨어져 있다), 클러스터 가입을 생성 Transaction 안 Commit 전에 한다(`record.clustered` — 6.9절), Entity 색인 키를 레벨 인스턴스면 `DeriveGuid(instanceGuid, entityGuid)`로 계산한다 |
+| `World::RestoreActor(level, 스냅샷, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
+| `World::RestoreComponent(actor, 스냅샷, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
+
+- 위치가 범위 밖이면 끝에 넣고 Warning을 남긴다. 순서는 저장 byte에 영향을 주므로 왕복 byte 같음이 완료 조건이다.
+
+### 17.8 예산·수명
+
+- **예산:** 15.5절 예산에 구조 기록을 더한다. 스냅샷 byte는 `DefaultMaxTransactionSnapshotBytes`(64 MiB)로 따로 센다. 넘으면 가장 오래된 Transaction부터 버린다.
+- **hold 놓기:** Transaction을 버릴 때(예산·redo 목록 해제·`Reset`) 그 기록의 hold를 놓는다. "없음" 쪽 대상의 handle은 그때부터 `StaleHandle`이다.
+- **해제 순서:** 15.2절 그대로다. hold를 Registry보다 먼저 놓는다(17.4절 — 어기면 Fatal).
+
+### 17.9 진입점(EditorBackend — ST4c3)
+
+`EditorBackend/WorldEditing/StructuralEdits.h`. EditorBackend는 World에 기댄다. 4.3절 headless 정책은 UI·그래픽만 막는다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `SpawnActorRecorded(history, world, params)` | Spawn 뒤 생성 기록 |
+| `DestroyActorsRecorded(history, world, actors)` | 17.3절 1–5단계 |
+| `AddComponentRecorded`·`DestroyComponentRecorded` | 같은 방식 |
+| `AttachRecorded`·`DetachRecorded` | Attach 기록 |
+
+- **열린 Transaction이 없으면** 연산을 하고 기록 없음 진단을 남긴다(15.4절 규칙). 명령 계층(ST4d)은 늘 연다.
+- **적용 중이거나 drag 중이면** `Busy`다(15.7절·17.6절).
+- **통지:** `TransactionEvent`(UndoApplied·RedoApplied)에 되살린 handle·없앤 handle 목록을 싣는다. 화면 통지는 ST4d의 선택·명령 통지와 함께 정한다.
+
+### 17.10 시험·단계·다른 문서 개정
+
+**시험(완료 기준, `EditorTests` + 코어 시험)**
+
+왕복:
+- 각 연산과 조합(Spawn→편집, 편집→삭제, 서로 참조하는 Actor 둘 함께 삭제, 삭제 둘→undo 하나)을 undo·redo 여러 번 왕복한다. 매번 Level 저장 byte가 기록 전과 같아야 한다.
+- 삭제 → 곧바로 undo, 생성 → undo → redo를 즉시 반복한다(17.3절 회수 경로).
+
+handle:
+- 삭제 → undo 뒤 다음이 같은 객체로 풀린다.
+  - 다른 Actor의 weak 참조
+  - 부분 트리 밖을 가리키던 weak 참조
+  - 선택 handle
+  - 이전 값 target
+- 삭제 중 풀기는 `Destroyed`다.
+- hold를 놓은 뒤 풀기는 `StaleHandle`이고, 그 슬롯은 새 객체가 받는다.
+
+참조·부착:
+- 다른 Actor의 강한 참조가 걸린 Actor를 삭제 → undo하면 참조가 되살아난다.
+- 바깥 부모에 붙은 Actor를 삭제 → undo하면 같은 상대 Transform으로 다시 붙는다.
+- Component를 삭제하면 같은 Actor 안 자식이 기록된 Detach로 떨어지고 undo로 돌아온다.
+
+이름·회수:
+- 삭제한 Component 이름을 새 Component가 차지한 뒤 undo하면 `AlreadyExists`이고 그 기록은 `incomplete`다.
+- 외부 Borrow가 회수를 막으면 회수 대기 → 적용 때 재수집 → `incomplete`다.
+- 증분 GC가 Marking·Sweeping 중일 때 되살린다.
+
+World:
+- 레벨 인스턴스 Entity ID로 되살아난다.
+- 클러스터 World에서 되살린 Actor의 소속이 맞다(`InspectClusterMembership`).
+- 되살린 Component의 등록과 render·physics 상태가 돌아온다.
+
+예산:
+- 스냅샷 byte가 넘으면 오래된 Transaction부터 버리고 hold를 놓는다.
+
+음성:
+- 스냅샷을 못 찍으면 삭제를 거부한다.
+- Game·Tryout·Preview는 `Unsupported`다.
+- 적용 중·drag 중은 `Busy`다.
+- `Held`가 아닌 슬롯의 되살리기는 `InvalidArgument`다.
+- hold가 남은 채 Registry가 소멸하면 Fatal이다(death 시험).
+
+코어:
+- hold·되살리기·놓기의 generation 규칙, `Exhausted`
+- 되살리기 로드 실패 뒤 hold·generation 유지
+- weak 외부 import 왕복
+
+비용:
+- 1M 객체 World 삭제 지연을 구간별로 잰다(17.3절 6).
+
+**단계**
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| ST4c1 | 코어: `Held` 상태·`ObjectSlotHold`·지정 슬롯 생성·Rollback 규칙·weak 외부 import·로드 `revive` | — |
+| ST4c2 | World: 파괴 hold·이름 놓기, `AdoptActors` 추출, `RestoreActor`·`RestoreComponent`, `Settle` 이름 정리 | ST4c1 |
+| ST4c3 | EditorBackend: 강한 참조 값 기록·봉인·구조 기록·순번 적용·예산·진입점, 비용 측정 | ST4c2 |
+| ST4c4 | 프리팹 구조 override 기록 | 프리팹 PF3 |
+
+**결정**
+- **STD17:** 삭제 undo는 같은 handle로 되살린다(슬롯 보류 + 스냅샷, 재매핑 없음).
+- **STD18:** 생성·삭제는 교환 기록 하나이고, 값 기록과는 순번·봉인으로 섞는다.
+- **STD19:** 구조 삭제는 참조 끊기 → 부착 떼기 → 스냅샷 → 파괴 → 정리·동기 회수까지 한 번에 끝낸다(17.3절).
+- **STD20:** 스냅샷은 메모리 전용이고 형식 판이 없다.
+
+**다른 문서 개정(각 단계 커밋과 함께)**
+- [객체 기반](../ObjectFoundations.ko.md) 923행·11절 N5: hold 예외(ST4c1).
+- [World 편집](../WorldEditing.ko.md) 2.4절(81행)·WE1b(179행): `RestoreComponent` 서명과 이름 놓기 시점(ST4c2).
+- [레벨 패키지](../LevelPackage/06-World.ko.md) 6.7절 `AdoptActors`와 219행 구조 복원 문장: `SpawnActor(entityGuid)`+`RestoreComponent`를 17장 방식으로(ST4c2).
+- 15장 15.4절 "강한 참조 `Unsupported`", 15.6 (c)·(e): 해소 표기(ST4c3).
+
+### 17.11 개정 기록
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 2 | 2026-12-07 | 교차 검증 반영. 회수 시점 문제를 17.3절 생명 주기로 풀었다(참조 끊기 → 부착 떼기 → 스냅샷 → 파괴·이름 놓기 → `SettleForSave`·동기 회수, 회수 대기). 스냅샷을 `SaveObjectGraphSet`+`Admit`+weak 외부 import로 바꿨다. 되살리기 실패 Rollback은 `Held`로 돌아간다. 강한 참조 값 기록과 봉인을 넣었고, drag 중 `Busy`로 했다. 같은 Actor 안 자식과 바깥 부모도 기록된 Detach로 한다. `AdoptActors` 추출(foreign 부모·클러스터·인스턴스 Entity ID·위치)을 정했다. `ProcessDestroyRequests`는 빼고 `SettleForSave`를 재사용한다. Preview를 범위에서 뺐다. Registry 소멸 때 hold가 남으면 Fatal이다. 통지 재구독을 명시했다. UE 인용을 정정했다(`TransactionCommon.cpp` 경로·148–163행, `LevelActor.cpp` 928–974행). 시험과 다른 문서 개정 목록을 늘렸다 |
+| 1 | 2026-12-07 | 첫 초안 |

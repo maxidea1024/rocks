@@ -109,6 +109,11 @@ inline Result<void> ResolveClassReference(FieldDecodeContext& context, TypeId ba
         }
 
         out.deprecatedClass = HasFlag(found.Value().Schema().flags, TypeFlags::Deprecated);
+        // 건너뛰는 값(skippedFlags)은 2단계가 방문하지 않으므로 판정을 기록하지 않는다.
+        if (context.Skipping()) {
+            return Result<void>::Success();
+        }
+
         return context.CollectClassReference(out.guid, false);
     }
 
@@ -123,8 +128,10 @@ inline Result<void> ResolveClassReference(FieldDecodeContext& context, TypeId ba
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (auto recorded = context.CollectClassReference(out.guid, true); !recorded) {
-        return recorded;
+    if (!context.Skipping()) {
+        if (auto recorded = context.CollectClassReference(out.guid, true); !recorded) {
+            return recorded;
+        }
     }
 
     out.unknownClass = true;
@@ -451,7 +458,8 @@ inline Result<void> ReportParsedValue(FieldDecodeContext& context, const ValueTy
 // 것)을 parsed.name에 둔다. 단일 값 필드·struct 멤버와 배열 원소가 원소마다 같은 순서로 부른다.
 inline Result<void> ResolveParsedName(FieldDecodeContext& context, ParsedValue& parsed) noexcept {
     if (context.IsRecording()) {
-        return context.CollectName(parsed.text);
+        // 건너뛰는 값(skippedFlags)은 2단계가 방문하지 않으므로 기록하지 않는다.
+        return context.Skipping() ? Result<void>::Success() : context.CollectName(parsed.text);
     }
 
     auto token = context.TakeName(parsed.text);

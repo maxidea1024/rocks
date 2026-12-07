@@ -175,7 +175,7 @@ public:
         : FieldDecodeContext(options.decodePolicy, options.hooks, ReferenceWire),
           allocator_(allocator), types_(types), pool_(names), budget_(budget), options_(options),
           records_(records), validate_(validate), scratch_(allocator, budget),
-          observation_(allocator, budget, false) {
+          observation_(allocator, budget, false), skippedMigrations_(allocator) {
         SetObject(type, 0);
         SetRecording(validate);
     }
@@ -310,17 +310,19 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
+        // 건너뛰는 값(skippedFlags)의 결과는 2단계가 소비하지 않으므로 기록이 아니라 이 문맥 동안만
+        // 사는 보관에 둔다(검증 decode가 그 view를 읽는다).
+        Array<StoredStructMigration>& kept = Skipping() ? skippedMigrations_ : records_.migrations;
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
         stored.bytes = Move(migrated.Value());
-        if (!records_.migrations.TryPushBack(Move(stored))) {
+        if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
-        return Result<Span<const uint8>>::Success(
-            records_.migrations[records_.migrations.Size() - 1].bytes.View());
+        return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -409,10 +411,15 @@ public:
         return Result<TypeId>::Success(nulled ? TypeId{} : stored);
     }
 
-    // 1단계 Spend는 2단계 몫까지 두 배를 청구한다(그래프 1단계와 같다). 2단계는 청구하지 않는다.
+    // 1단계 Spend는 2단계 몫까지 두 배를 청구한다(그래프 1단계와 같다 — 건너뛰는 값은 한 배).
+    // 2단계는 청구하지 않는다.
     Result<void> Spend(uint64 work) noexcept override {
         if (!validate_) {
             return Result<void>::Success();
+        }
+
+        if (Skipping()) {
+            return Charge(work);
         }
 
         uint64 doubled = 0;
@@ -424,7 +431,7 @@ public:
     }
 
     Result<void> ReserveApply(uint64 work) noexcept override {
-        return validate_ ? Charge(work) : Result<void>::Success();
+        return validate_ && !Skipping() ? Charge(work) : Result<void>::Success();
     }
 
     Allocator& Scratch() noexcept override {
@@ -526,6 +533,8 @@ private:
     usize name_ = 0;
     usize class_ = 0;
     uint64 charged_ = 0;
+    // 건너뛰는 값의 struct 마이그레이션 결과다(2단계 기록이 아니다).
+    Array<StoredStructMigration> skippedMigrations_;
 };
 
 // 옵션 검사다. 한도는 값 하나라 노드·외부 참조 한도를 보지 않는다. 값을 바꾸거나 모르는 내용을
@@ -538,6 +547,11 @@ Result<void> CheckOptions(const StructRecordOptions& options, bool load) noexcep
     if (load && !options.hooks &&
         (options.decodePolicy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
          options.decodePolicy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 건너뛰기(skippedFlags)와 제외·포함 필터는 겹치지 않아야 한다(그래프 로드와 같다).
+    if (load && DecodeFlagsOverlap(options.decodePolicy)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

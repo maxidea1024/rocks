@@ -626,6 +626,74 @@ Vec2d ComputeSkyViewLutUv(const Vec3d& direction, double viewHeight, double bott
     return Vec2d(UnitToSub(u, SkyViewLutWidth), UnitToSub(v, SkyViewLutHeight));
 }
 
+namespace {
+
+shader::ShaderFloat4 SkyFloat4(const Vec3d& xyz, double w) noexcept {
+    return shader::ShaderFloat4{static_cast<float>(xyz.x), static_cast<float>(xyz.y),
+                                static_cast<float>(xyz.z), static_cast<float>(w)};
+}
+
+shader::ShaderFloat4 SkyFloat4(double x, double y, double z, double w) noexcept {
+    return shader::ShaderFloat4{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
+                                static_cast<float>(w)};
+}
+
+} // namespace
+
+SkyAtmosphereConstants ComputeSkyAtmosphereConstants(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount]) noexcept {
+    SkyAtmosphereConstants out;
+    const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
+    out.atmospherePlanetKm = SkyFloat4(atmosphere.bottomRadiusKm, atmosphere.topRadiusKm,
+                                       atmosphere.multiScatteringFactor, atmosphere.miePhaseG);
+    out.atmosphereRayleigh =
+        SkyFloat4(atmosphere.rayleighScattering, atmosphere.rayleighDensityExpScale);
+    out.atmosphereMieScattering =
+        SkyFloat4(atmosphere.mieScattering, atmosphere.mieDensityExpScale);
+    out.atmosphereMieExtinction =
+        SkyFloat4(atmosphere.mieExtinction, atmosphere.aerialPerspectiveViewDistanceScale);
+    out.atmosphereAbsorption =
+        SkyFloat4(atmosphere.absorptionExtinction, atmosphere.absorptionDensity0LayerWidth);
+    out.atmosphereAbsorptionDensity = SkyFloat4(
+        atmosphere.absorptionDensity0ConstantTerm, atmosphere.absorptionDensity0LinearTerm,
+        atmosphere.absorptionDensity1ConstantTerm, atmosphere.absorptionDensity1LinearTerm);
+    out.atmosphereGroundAlbedo = SkyFloat4(atmosphere.groundAlbedo, 0.0);
+    out.atmosphereSkyLuminanceFactor = SkyFloat4(atmosphere.skyLuminanceFactor, 0.0);
+    out.atmosphereSampleCounts =
+        SkyFloat4(counts.sampleCountMax, counts.viewSampleCountMax,
+                  counts.aerialPerspectiveSamplesPerSlice, view.aerialPerspectiveStartDepthKm);
+    const Vec3d camera = PlanetCameraKm(view);
+    out.atmosphereCameraPlanetKm = SkyFloat4(camera, camera.Length());
+    out.atmosphereSkyCameraTranslated = SkyFloat4(view.skyCameraTranslated, 0.0);
+    out.atmosphereReferentialForward = SkyFloat4(view.referential[0], 0.0);
+    out.atmosphereReferentialLeft = SkyFloat4(view.referential[1], 0.0);
+    out.atmosphereReferentialUp = SkyFloat4(view.referential[2], 0.0);
+    shader::ShaderFloat4* const fields[RenderAtmosphereLightCount][3] = {
+        {&out.atmosphereLight0Direction, &out.atmosphereLight0Illuminance,
+         &out.atmosphereLight0DiskLuminance},
+        {&out.atmosphereLight1Direction, &out.atmosphereLight1Illuminance,
+         &out.atmosphereLight1DiskLuminance}};
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const SkyAtmosphereLight& light = lights[index];
+        *fields[index][0] = light.present ? SkyFloat4(light.direction, light.cosHalfApex)
+                                          : SkyFloat4(0.0, 0.0, 1.0, 1.0);
+        *fields[index][1] =
+            light.present ? SkyFloat4(Multiply(light.illuminance,
+                                               atmosphere.skyAndAerialPerspectiveLuminanceFactor),
+                                      0.0)
+                          : SkyFloat4(0.0, 0.0, 0.0, 0.0);
+        *fields[index][2] =
+            light.present ? SkyFloat4(light.diskLuminance, 0.0) : SkyFloat4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    return out;
+}
+
+Vec3d SkyAtmosphereViewForward(const Mat4d& viewToTranslatedWorld) noexcept {
+    return Normalized(viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0)));
+}
+
 Result<void> BuildSkyTransmittanceLut(const RenderSkyAtmosphereDesc& atmosphere,
                                       Array<float>& out) noexcept {
     if (auto sized =

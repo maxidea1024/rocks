@@ -24,6 +24,7 @@ constexpr StringView CategoryReverbs = "Reverbs";
 constexpr StringView CategoryMusic = "Music";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
+constexpr StringView CategoryDebug = "Debug";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -52,6 +53,16 @@ constexpr SoundDocumentNodeType RuntimeType(StringView type, StringView runtimeI
     result.settings = settings;
     result.displayName = displayName;
     result.category = category;
+    return result;
+}
+
+// 에디터 전용 Debug Log 변형이다(3.57.44절 f7a2 — 런타임 Sound.DebugLog, ints[0] 형식).
+constexpr SoundDocumentNodeType DebugLogType(StringView type, SoundPinType valueType,
+                                             StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, "Sound.DebugLog", DocumentSettings(static_cast<int32>(valueType), 0),
+                    displayName, CategoryDebug);
+    result.editorOnly = true;
     return result;
 }
 
@@ -1022,6 +1033,11 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "MIDI Note Quantizer", CategoryMusic),
     RuntimeType("Sound.ScaleToNoteArray", "Sound.ScaleToNoteArray", NoSettings,
                 "Scale to Note Array", CategoryMusic),
+    // f7a2 Debug Log(3.57.44절 — 에디터 전용)
+    DebugLogType("Sound.DebugLog.Bool", SoundPinType::Bool, "Debug Log (Bool)"),
+    DebugLogType("Sound.DebugLog.Float", SoundPinType::Float, "Debug Log (Float)"),
+    DebugLogType("Sound.DebugLog.Int", SoundPinType::Int, "Debug Log (Int)"),
+    DebugLogType("Sound.DebugLog.String", SoundPinType::String, "Debug Log (String)"),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

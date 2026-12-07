@@ -1,0 +1,81 @@
+// 하늘·aerial perspective pass PS다(엔진 셰이더 타입 SkyAtmospherePixel — Docs/Design/Renderer 28.5절 RS5d2, UE
+// SkyAtmosphere.usf RenderSkyAtmosphereRayMarchingPS의 FASTSKY·FASTAERIALPERSPECTIVE 경로). FullscreenTriangleVertex와
+// 짝이고 렌더 타깃은 SceneColor 하나(블렌드 One·SrcAlpha, RGB만 — dst = L + dst × T)다. 픽셀마다:
+//   1. 깊이가 0(하늘)이면 대기 광원 둘의 원반 + 하늘(카메라가 대기 안이면 sky view LUT, 밖이면 직접 ray march)이고
+//      transmittance는 1(LUT 경로) 또는 적분 값이다.
+//   2. 깊이가 있으면 깊이에서 되돌린 위치의 AP 볼륨 조회다.
+//   3. 휘도에 노출 전 배율을 곱하고 10비트 float 최대 × 0.5에서 자른다(UE PrepareOutput, alpha 전파 끔).
+// CPU 참조는 Renderer/SkyAtmosphere.cpp EvaluateSkyAtmospherePixel이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyAtmospherePassParameters.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+
+// UE GetAtmosphereTransmittance — 행성에 막히면 0.
+float3 SkyAtmosphereTransmittanceTo(float3 position, float3 direction) {
+    const float2 hit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm());
+    if (hit.x > 0.0 || hit.y > 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    const float height = length(position);
+    return SkySampleTransmittance(dot(direction, position / height), height);
+}
+
+// UE GetLightDiskLuminance(노출 1, 64000 상한). cosHalfApex가 1이면(광원 없음) 0이다.
+float3 SkyLightDiskLuminance(float3 planetCamera, float3 direction, float4 lightDirection, float3 diskLuminance) {
+    if (SkyRaySphereIntersectNearest(planetCamera, direction, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm()) >= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    const float cosHalfApex = lightDirection.w;
+    const float viewDotLight = dot(direction, lightDirection.xyz);
+    if (!(viewDotLight > cosHalfApex)) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    const float3 transmittance = SkyAtmosphereTransmittanceTo(planetCamera, direction);
+    const float softEdge = saturate(2.0 * (viewDotLight - cosHalfApex) / (1.0 - cosHalfApex));
+    return min(transmittance * diskLuminance * softEdge, SkyMaxLightDiskLuminance);
+}
+
+float4 SkyAtmospherePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float depth = sceneDepth.Load(int3(int2(svPosition.xy), 0));
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    float3 luminance = float3(0.0, 0.0, 0.0);
+    float transmittance = 1.0;
+    if (depth > 0.0) {
+        // FASTAERIALPERSPECTIVE — UE GetAerialPerspectiveLuminanceTransmittance.
+        const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
+        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, homogeneous.xyz / homogeneous.w, ndc);
+        luminance = ap.rgb;
+        transmittance = ap.a;
+    } else {
+        const float3 direction = SkyScreenDirection(ndc);
+        float3 position = atmosphereCameraPlanetKm.xyz;
+        luminance = SkyLightDiskLuminance(position, direction, atmosphereLight0Direction,
+                                          atmosphereLight0DiskLuminance.xyz) +
+                    SkyLightDiskLuminance(position, direction, atmosphereLight1Direction,
+                                          atmosphereLight1DiskLuminance.xyz);
+        const float viewHeight = length(position);
+        if (viewHeight < SkyTopRadiusKm() * SkyPlanetRadiusRatioSafeEdge) {
+            // FASTSKY: sky view LUT.
+            const float2 uv = SkyViewLutUv(SkyToReferential(direction), viewHeight);
+            const float3 sky = SkySampleLut2D(skyViewLut, SkyViewLutSize, uv).rgb;
+            luminance += sky * atmosphereSkyLuminanceFactor.xyz;
+        } else if (SkyMoveToTopAtmosphere(position, direction)) {
+            // 대기 밖 카메라: 직접 ray march다.
+            SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+            input.variableSampling = true;
+            input.minSampleCount = SkySampleCountMin;
+            input.maxSampleCount = atmosphereSampleCounts.x;
+            input.distanceToMaxInv = SkyDistanceToSampleCountMaxInvKm;
+            const SkyIntegrationResult result = SkyIntegrate(position, direction, input);
+            luminance += result.luminance * atmosphereSkyLuminanceFactor.xyz;
+            transmittance = SkyGreyScale(result.transmittance);
+        }
+    }
+
+    return float4(min(luminance * preExposure, SkyMaxOutputLuminance), transmittance);
+}

@@ -100,7 +100,30 @@ struct FieldDecodePolicy {
     uint32 includeFlags = 0;
     // InstancedStruct 값의 미등록 struct 정책이다(리플렉션 B9j).
     UnknownStructTypePolicy unknownStructType = UnknownStructTypePolicy::Reject;
+    // 건너뛰는 유효 플래그다(0이면 끔 — Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.3절): 이
+    // 비트를 유효 플래그에 가진 필드·struct 멤버(배열·컨테이너면 원소 포함, 이벤트 필드면 바인딩
+    // 기록)가 Record에 있으면 검증은 하고(byte 손상·한도·참조 범위) 적용하지 않는다 — 값은
+    // 기준(생성 직후 값 + 앞 단계 적용)으로 남는다. 건너뛴 참조는 간선이 아니고(도달 검사·기대 형식
+    // 검사·외부 참조 쓰임에 들지 않는다) Soft 수집·struct 관찰·present 판정도 하지 않으며 Required
+    // 실효 값 검사에서도 뺀다. excludedFlags·includeFlags와 비트가 겹치면 복원 진입점이
+    // InvalidArgument다(DecodeFlagsOverlap). 건너뛴 weak·외부 참조는 범위만 확인하고 기대 형식은
+    // 확인하지 않는다. 건너뛰는 값은 2단계 몫 예산을 청구하지 않는다.
+    //
+    // 그래프 복원(LoadObjectGraph·단계형 복원·LoadStructRecord) 전용이다 — 패키지 로드는 자기
+    // 정책을 만들어 이 값을 쓰지 않는다(건너뛴 참조는 외부 참조 쓰임에 들지 않아 import 대조와 맞지
+    // 않는다).
+    //
+    // 사용 예(프리팹 spawn — 복제 제외 필드는 원형 값을 쓰지 않는다):
+    //   options.policy.skippedFlags = static_cast<uint32>(FieldFlags::DuplicateTransient) |
+    //                                 static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
+    uint32 skippedFlags = 0;
 };
+
+// policy의 skippedFlags가 excludedFlags·includeFlags와 비트가 겹치는지다(겹치면 뜻이 다르므로 복원
+// 진입점이 InvalidArgument로 거부한다 — 우선순위를 정하지 않는다).
+constexpr bool DecodeFlagsOverlap(const FieldDecodePolicy& policy) noexcept {
+    return (policy.skippedFlags & (policy.excludedFlags | policy.includeFlags)) != 0;
+}
 
 class RecordScope;
 

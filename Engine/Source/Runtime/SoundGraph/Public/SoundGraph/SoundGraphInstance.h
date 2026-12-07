@@ -70,6 +70,7 @@ public:
     const float* Output(uint32 channel) const noexcept;
 
     // 값 출력 칸(형식은 program ValueOutputs()[index].type — RenderBlock 뒤, 3.57.44절 f7a1)이다.
+    // 환경에 services가 있으면 RenderBlock이 켜진 감시 칸에도 쓴다(f7a1b — SoundGraphServices.h).
     const void* ValueOutput(uint32 index) const noexcept;
 
     // 이번 블록의 OnFinished 첫 frame이다(없으면 NoSoundSlot).
@@ -94,6 +95,7 @@ private:
     void ApplyConstants() noexcept;
     void ApplyParameters() noexcept;
     void InitializeNodes() noexcept;
+    void PublishWatches() noexcept;
 
     Allocator& allocator_;
     SharedPtr<const SoundGraphProgram> program_;

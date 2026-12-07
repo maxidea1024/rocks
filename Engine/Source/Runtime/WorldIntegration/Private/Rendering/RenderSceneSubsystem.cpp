@@ -4,6 +4,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -126,8 +128,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
-    // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 정적 메시
-    // 컴포넌트는 프리미티브 없이 Render 상태를 가졌다 — 다시 만들게 표시한다(다음 PreRender).
+    // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 컴포넌트는
+    // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
+    // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
     if (world_ != nullptr) {
         world_->ForEachActor([this](ObjectHandle actor) noexcept {
             ObjectHandle components[RenderSceneRescanComponents];
@@ -145,14 +148,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             }
 
             for (usize index = 0; index < visible; ++index) {
-                (void)world_->With<StaticMeshComponent>(
-                    components[index], [](StaticMeshComponent& component) noexcept {
-                        (void)component.MarkSystemStateDirty(SystemStateKind::Render);
-                    });
-                (void)world_->With<LightComponentBase>(
-                    components[index], [](LightComponentBase& component) noexcept {
-                        (void)component.MarkSystemStateDirty(SystemStateKind::Render);
-                    });
+                (void)world_->With<Component>(components[index], [](Component& component) noexcept {
+                    (void)component.MarkSystemStateDirty(SystemStateKind::Render);
+                });
             }
         });
     }

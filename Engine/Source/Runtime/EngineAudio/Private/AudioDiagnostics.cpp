@@ -579,10 +579,11 @@ Result<void> AudioEngineSubsystem::DescribeGraphs(StringBuilderBase& out) const 
     const AudioControlStats& stats = lastControlStats_;
     (void)out.TryAppendFormat(
         "graph voices={} instances={} instanceBytes={} blockUs={} blockMaxUs={} budgetStops={} "
-        "parameterUnknown={} parameterDropped={} clipUnsupported={}\n",
+        "parameterUnknown={} parameterDropped={} clipUnsupported={} logDropped={}\n",
         stats.graphVoices, stats.graphInstances, stats.graphInstanceBytes,
         stats.graphBlockMicroseconds, stats.graphBlockMaxMicroseconds, stats.graphBudgetStops,
-        stats.graphParameterUnknown, stats.graphParameterDropped, stats.graphClipUnsupported);
+        stats.graphParameterUnknown, stats.graphParameterDropped, stats.graphClipUnsupported,
+        stats.graphLogDropped);
     uint32 count = 0;
     for (usize slot = 0; slot < playbacks_.Size(); ++slot) {
         const GamePlayback& playback = playbacks_[slot];
