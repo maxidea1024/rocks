@@ -567,6 +567,9 @@ struct RuntimeStructFieldOps {
     // Map 멤버의 키가 Enum일 때 키 enum의 NativeTypeKey다(리플렉션 B9f2 — RuntimeFieldOps::
     // keyNativeType과 같은 규칙, 그 밖은 nullptr). 생성 코드는 detail::StructFieldOps가 채운다.
     const void* keyNativeType = nullptr;
+    // thunk 문맥이다(Docs/Design/ExternalFieldStorage.ko.md XF-D25 — 런타임 struct 멤버는 배치
+    // 주소: 값이 없는 검증 decode가 멤버를 찾는다). 생성 코드는 null이다.
+    const void* context = nullptr;
 };
 
 // struct의 옛 버전 Record를 현재 버전으로 올린다(ObjectGraphMigration과 같은 계약 — 전달
