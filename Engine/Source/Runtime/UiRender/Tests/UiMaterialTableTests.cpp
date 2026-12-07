@@ -1,3 +1,4 @@
+#include <MaterialRuntime/DynamicMaterialInstance.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -34,6 +35,8 @@ struct TestOptions {
     material::MaterialTextureKind textureKind = material::MaterialTextureKind::Texture2D;
     // 품질 High 전용 artifact를 더한다(상수 첫 값 9).
     bool highQualityArtifact = false;
+    // 텍스처 slot이 Texture 파라미터(0번 — 기본 텍스처 0)를 읽는다(동적 인스턴스 런타임 칸).
+    bool textureParameter = false;
 };
 
 // 상수 float4 하나를 value로 채우는 artifact다.
@@ -91,6 +94,10 @@ bool AddArtifact(Array<material::MaterialArtifact>& artifacts, const TestOptions
         material::MaterialTextureSlot textureSlot;
         textureSlot.kind = options.textureKind;
         textureSlot.texture = 0;
+        if (options.textureParameter) {
+            textureSlot.source = material::MaterialTextureSource::Parameter;
+            textureSlot.parameter = 0;
+        }
         artifact.floatVectors = 2;
         if (!artifact.program.TryPushBack(texture) || !artifact.program.TryPushBack(size) ||
             !artifact.constants.TryPushBack(sizeSlot) ||
@@ -125,6 +132,14 @@ struct TestMaterial {
 
         referencedTextureCount = options.usesTexture ? 1u : 0u;
         collectionCount = options.usesCollection ? 1u : 0u;
+        if (options.textureParameter) {
+            ready = ready && parameters.TryEmplaceBack(allocator).IsOk();
+            if (ready) {
+                parameters.Last().key.parameterId = Guid{1, 1};
+                parameters.Last().type = material::MaterialParameterType::Texture;
+                parameters.Last().texture = 0;
+            }
+        }
     }
 
     UiMaterialSource Source(Allocator& allocator) const noexcept {
@@ -387,6 +402,48 @@ TEST(UiRender_MaterialTableTextureInputs) {
     }
 }
 
+// 동적 인스턴스 런타임 칸(41.12절 9항, 41.11절 b3a 리뷰 4항): 인스턴스가 붙인 칸 번호를 텍스처
+// 칸이 덮지 않으면 Failed("a runtime texture slot is missing")이고, 칸을 넘기면 그 텍스처로
+// 그린다.
+TEST(UiRender_MaterialTableRuntimeTextureSlot) {
+    SystemAllocator allocator;
+    TestContext context;
+    const TestMaterial base(allocator, {.usesTexture = true, .textureParameter = true});
+    REQUIRE(base.ready);
+    auto instance =
+        material::DynamicMaterialInstance::TryCreate(base.parameters.View(), 1, allocator);
+    REQUIRE(instance);
+    REQUIRE(instance.Value().SetTextureCount(2));
+    REQUIRE(instance.Value().SetTexture(0, 1));
+    UiMaterialDesc desc;
+    desc.parameters = instance.Value().Parameters();
+    desc.artifacts = base.artifacts.View();
+    desc.formatArtifacts = base.formatArtifacts.View();
+    desc.referencedTextureCount = 1;
+
+    {
+        UiMaterialTable table(allocator);
+        table.SetContext(&context.context);
+        auto source = UiMaterialSource::TryCopy(desc, allocator);
+        REQUIRE(source);
+        const UiMaterialTextureInput referencedOnly[] = {LiveTexture(4, 4)};
+        REQUIRE(table.Create(MaterialA, Move(source.Value()), referencedOnly));
+        CHECK(Is(table.Find(MaterialA), UiMaterialVerdict::Skip, UiMaterialReason::Failed));
+    }
+
+    {
+        UiMaterialTable table(allocator);
+        table.SetContext(&context.context);
+        auto source = UiMaterialSource::TryCopy(desc, allocator);
+        REQUIRE(source);
+        const UiMaterialTextureInput withRuntime[] = {LiveTexture(4, 4), LiveTexture(32, 8)};
+        REQUIRE(table.Create(MaterialA, Move(source.Value()), withRuntime));
+        const UiMaterialRow* row = table.Find(MaterialA);
+        REQUIRE(Is(row, UiMaterialVerdict::Draw, UiMaterialReason::None));
+        CHECK(row->constants[4] == 32.0f && row->constants[5] == 8.0f);
+    }
+}
+
 TEST(UiRender_MaterialTableWarnsOncePerReason) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);
@@ -450,12 +507,11 @@ TEST(UiRender_MaterialTableQualityAndRevision) {
     CHECK(row->constants[0] == 0.5f);
 
     // 파라미터 갱신: 수가 다르면 InvalidArgument, 모르는 id는 StaleHandle이다.
-    Array<material::MaterialParameterInfo> extra(allocator);
-    REQUIRE(extra.TryEmplaceBack(allocator));
-    auto wrong = table.Update(MaterialA, Move(extra), {});
+    const material::MaterialParameterValue extra[3]{};
+    auto wrong = table.Update(MaterialA, Span<const material::MaterialParameterValue>(extra), {});
     REQUIRE(!wrong);
     CHECK(wrong.Error() == ErrorCode::InvalidArgument);
-    auto stale = table.Update(MaterialB, Array<material::MaterialParameterInfo>(allocator), {});
+    auto stale = table.Update(MaterialB, {}, {});
     REQUIRE(!stale);
     CHECK(stale.Error() == ErrorCode::StaleHandle);
 }

@@ -2,6 +2,7 @@
 
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/UiSceneExtract.h>
@@ -483,6 +484,8 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
         REQUIRE(!tooFew);
         CHECK(tooFew.Error() == ErrorCode::InvalidArgument);
         REQUIRE(renderer.UpdateMaterial(id, {}, none));
+        // 갱신은 보류했다가 Flush(RecordWindows 맨 앞)가 보낸다(41.12절 4항).
+        renderer.FlushMaterialUpdates();
         auto unknown = renderer.SetDefaultMaterial(UiMaterialId{9, 1});
         REQUIRE(!unknown);
         CHECK(unknown.Error() == ErrorCode::NotFound);
@@ -502,6 +505,121 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
     }
 
     REQUIRE(bench.lane.Shutdown());
+}
+
+// 갱신 묶기(41.12절 4항): 같은 프레임의 두 갱신은 Flush 한 번에 마지막 값 하나로 가고(렌더 lane
+// revision 한 번), Flush 전에는 렌더 lane이 그대로다. RecordWindows가 Flush한다. 키가 다른 표는
+// 바로 InvalidArgument, 보류 중 해제된 텍스처는 Missing으로 가고, Release는 보류를 버린다. 첫
+// CreateMaterial이 렌더러 생존 표지를 만든다(6항).
+TEST(UiRender_LaneRendererCoalescesMaterialUpdates) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        CHECK(!renderer.LifetimeToken().Lock());
+        Array<material::MaterialParameterInfo> parameters(bench.allocator);
+        REQUIRE(parameters.TryEmplaceBack(bench.allocator));
+        parameters[0].key.parameterId = Guid{1, 1};
+        auto first = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        auto second = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image);
+        auto frame = renderer.CreateRenderTarget(2, 2, UiTextureSampling::Image);
+        REQUIRE(first && second && frame);
+        const UiTextureId none[] = {NoUiTexture};
+        UiMaterialDesc desc;
+        desc.parameters = parameters.View();
+        desc.textures = none;
+        auto created = renderer.CreateMaterial(desc);
+        REQUIRE(created);
+        const UiMaterialId id = created.Value();
+        CHECK(renderer.LifetimeToken().Lock());
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* row = bench.laneRenderer.Materials().Find(id);
+        REQUIRE(row != nullptr);
+        const uint64 revision = row->revision;
+        CHECK(!renderer.HasPendingMaterialUpdates());
+
+        parameters[0].defaults[0] = 1.0;
+        const UiTextureId withFirst[] = {first.Value()};
+        REQUIRE(renderer.UpdateMaterial(id, parameters.View(), withFirst));
+        parameters[0].defaults[0] = 2.0;
+        const UiTextureId withSecond[] = {second.Value()};
+        REQUIRE(renderer.UpdateMaterial(id, parameters.View(), withSecond));
+        CHECK(renderer.HasPendingMaterialUpdates());
+        REQUIRE(bench.Settle());
+        CHECK(row->source.parameters[0].defaults[0] == 0.0);
+        CHECK(row->revision == revision);
+
+        DrawBatch empty(bench.allocator);
+        UiDrawBuffer buffer(bench.allocator);
+        REQUIRE(buffer.AddOffscreen(frame.Value(), 2, 2, {0, 0, 0, 1}, empty));
+        FrameArena arena(bench.allocator);
+        auto packet = renderer.RecordWindows(arena, buffer);
+        REQUIRE(packet);
+        CHECK(!renderer.HasPendingMaterialUpdates());
+        REQUIRE(bench.Settle());
+        CHECK(row->source.parameters[0].defaults[0] == 2.0);
+        CHECK(row->revision == revision + 1);
+        REQUIRE(row->textures.Size() == 1);
+        CHECK(row->textures[0].handle == renderer.HandleOf(second.Value()));
+
+        // 키가 다른 표는 바로 거부한다(보류가 생기지 않는다).
+        Array<material::MaterialParameterInfo> other(bench.allocator);
+        REQUIRE(other.TryEmplaceBack(bench.allocator));
+        other[0].key.parameterId = Guid{2, 1};
+        auto wrongKey = renderer.UpdateMaterial(id, other.View(), none);
+        REQUIRE(!wrongKey);
+        CHECK(wrongKey.Error() == ErrorCode::InvalidArgument);
+        CHECK(!renderer.HasPendingMaterialUpdates());
+
+        // 보류 중 해제된 텍스처는 Flush 때 Missing으로 간다.
+        REQUIRE(renderer.UpdateMaterial(id, parameters.View(), withFirst));
+        renderer.ReleaseTexture(first.Value());
+        renderer.FlushMaterialUpdates();
+        REQUIRE(bench.Settle());
+        CHECK(row->textures[0].kind == UiMaterialTextureKind::Missing);
+
+        // Release는 보류를 버리고, 그 뒤 갱신은 NotFound다.
+        REQUIRE(renderer.UpdateMaterial(id, parameters.View(), withSecond));
+        CHECK(renderer.HasPendingMaterialUpdates());
+        renderer.ReleaseMaterial(id);
+        CHECK(!renderer.HasPendingMaterialUpdates());
+        auto released = renderer.UpdateMaterial(id, parameters.View(), withSecond);
+        REQUIRE(!released);
+        CHECK(released.Error() == ErrorCode::NotFound);
+        renderer.ReleaseTexture(second.Value());
+        renderer.ReleaseTexture(frame.Value());
+        REQUIRE(bench.Settle());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
+// 게시가 실패한 갱신은 보류로 남아 다시 시도하지만 다시 그리기를 요청하지 않는다(41.12절 4항 —
+// 실패가 이어져도 매 프레임 그리지 않는다). 새 갱신은 다시 요청하고, Release는 재시도도 버린다.
+TEST(UiRender_LaneRendererMaterialRetryDoesNotRepaint) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+    auto created = renderer.CreateMaterial(UiMaterialDesc{});
+    REQUIRE(created);
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.lane.Shutdown());
+
+    REQUIRE(renderer.UpdateMaterial(created.Value(), {}, {}));
+    CHECK(renderer.HasPendingMaterialUpdates());
+    renderer.FlushMaterialUpdates();
+    CHECK(!renderer.HasPendingMaterialUpdates());
+    renderer.FlushMaterialUpdates();
+    CHECK(!renderer.HasPendingMaterialUpdates());
+
+    REQUIRE(renderer.UpdateMaterial(created.Value(), {}, {}));
+    CHECK(renderer.HasPendingMaterialUpdates());
+    renderer.FlushMaterialUpdates();
+    CHECK(!renderer.HasPendingMaterialUpdates());
+
+    renderer.ReleaseMaterial(created.Value());
+    CHECK(!renderer.HasPendingMaterialUpdates());
+    REQUIRE(renderer.UpdateMaterial(created.Value(), {}, {}).Error() == ErrorCode::NotFound);
 }
 
 // 머티리얼 발급자 수명(41.11절 b3a 리뷰): 해제 뒤 같은 index 재사용, 해제한 텍스처는 Missing 칸,
