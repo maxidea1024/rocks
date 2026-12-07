@@ -1,0 +1,84 @@
+#pragma once
+
+#include <Object/EditObjects.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/HashMap.h>
+#include <Object/ObjectBatchPublish.h>
+#include <Object/PreparedReferences.h>
+
+// undo 참조 기록의 적용 준비다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a):
+// ApplyUndo의 대상 하나(SwapTarget)가 값 자리와 같은 묶음 게시 구간에서 참조 필드를 바꾼다.
+namespace rocks::detail {
+
+// UndoReferenceValue의 내부 칸에 닿는 통로다(EditUndoReferences.cpp만 쓴다).
+struct UndoReferenceAccess;
+
+// 대상 하나의 참조 필드 교환 준비다. 준비는 객체를 바꾸지 않는다: 단일 참조는 자리를 찾고(되쓰기 —
+// ReadOnly 허용), 컨테이너는 살아 있는 컨테이너에 준비 사본을 묶은 뒤 사본 내용을 기록과 맞바꾼다.
+// 간선 변경(옛·새 내용의 다중집합 차이)과 새 대상 재확인을 Targets()·Edges()로 내고, 구간 안
+// Publish 뒤 Commit이 기록을 적용 전 내용으로 바꾼다. 실패하면 Abandon이 기록을 그대로 돌려 놓는다.
+// 단위는 이동할 수 없어 Reserve가 한 번 확보한 자리를 대상마다 다시 쓴다.
+class UndoReferencePlan {
+public:
+    explicit UndoReferencePlan(Allocator& allocator) noexcept;
+    ~UndoReferencePlan();
+
+    UndoReferencePlan(const UndoReferencePlan&) = delete;
+    UndoReferencePlan& operator=(const UndoReferencePlan&) = delete;
+
+    // 대상 하나의 참조 필드 수 상한만큼 자리를 확보한다(한 번만 부른다 — 할당 실패 OutOfMemory).
+    Result<void> Reserve(usize count) noexcept;
+
+    // object의 참조 필드를 준비한다(앞 준비는 버린다 — Abandon을 먼저 부른다). 오류: 빈 기록·
+    // 필드 ID가 다른 기록·다른 allocator의 컨테이너 기록 InvalidArgument, 다른 형식의 컨테이너
+    // TypeMismatch, 경로 오류(새 단일
+    // 대상의 생존·기대 타입 포함), 할당 실패. 실패해도 이미 맞바꾼 사본은 Abandon이 되돌린다.
+    Result<void> Prepare(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle object, Span<const Guid> fields,
+                         Span<UndoReferenceValue* const> records) noexcept;
+
+    Span<const BatchTargetCheck> Targets() const noexcept {
+        return targets_.View();
+    }
+
+    Span<const BatchEdgeChange> Edges() const noexcept {
+        return edges_.View();
+    }
+
+    // 구간 안에서 준비한 자리를 바꾼다(무할당·무실패).
+    void Publish(ObjectBatchPublish& batch) noexcept;
+
+    // 게시하고 구간을 닫은 뒤: 기록을 적용 전 내용으로 두고 사본(옛 버퍼·옛 Map)을 반환한다.
+    void Commit() noexcept;
+
+    // 게시하지 않았을 때: 맞바꾼 사본 내용을 기록에 돌려 놓고 사본을 반환한다.
+    void Abandon() noexcept;
+
+private:
+    struct Unit {
+        explicit Unit(Allocator& allocator) noexcept : stage(allocator) {
+        }
+
+        PreparedReference single;
+        PreparedReferences stage;
+        UndoReferenceValue* record = nullptr;
+        ObjectHandle previous{};
+        bool swapped = false;
+        // 단일 참조가 지금 값과 같아 바꾸지 않는다(게시·재확인·간선 없음).
+        bool unchanged = false;
+    };
+
+    Allocator* allocator_;
+    Unit* units_ = nullptr;
+    usize capacity_ = 0;
+    usize count_ = 0;
+    Array<BatchTargetCheck> targets_;
+    Array<BatchEdgeChange> edges_;
+    HashMap<ObjectHandle, usize> counts_;
+};
+
+} // namespace rocks::detail
+
+#endif

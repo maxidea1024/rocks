@@ -1,0 +1,48 @@
+// bloom 축소다(엔진 셰이더 타입 BloomDownsampleCompute — Docs/Design/Renderer 29.7절 RS6b, UE PostProcessDownsample.usf
+// DownsampleCommon과 PostProcessBloom.usf BloomSetupCommon). 출력 픽셀 중심을 입력 사각형 UV로 옮겨 bilinear 표본
+// 하나(1단, 저품질) 또는 ± 입력 texel 하나의 넷 평균(2단부터, 고품질 — max(·, 0))을 BloomTarget에 쓴다. 표본은 입력
+// 사각형 안쪽 bilinear 경계로 자른다. threshold가 있으면 양 = saturate((휘도 ÷ preExposure × 노출 − threshold) × 0.5)를
+// 곱한다(노출은 이번 프레임 노출 텍스처 x). 알파는 0이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BloomDownsampleConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> BloomInput;
+Texture2D<float4> Exposure;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> BloomTarget;
+
+// UE BloomLuminance 기울기다.
+static const float BloomThresholdSlope = 0.5;
+
+[numthreads(8, 8, 1)]
+void BloomDownsampleCompute(uint3 id : SV_DispatchThreadID) {
+    const float2 outputSize = BloomDownsample.extents.zw;
+    if (any(float2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const float2 inputSize = BloomDownsample.extents.xy;
+    const float2 rectMin = float2(BloomDownsample.sourceRect.xy);
+    const float2 rectMax = rectMin + float2(BloomDownsample.sourceRect.zw);
+    const float2 uv = (rectMin + (float2(id.xy) + 0.5) / outputSize * float2(BloomDownsample.sourceRect.zw)) / inputSize;
+    float3 color;
+    if (BloomDownsample.control.x > 0.5) {
+        const float2 texel = 1.0 / inputSize;
+        color = (PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv + texel * float2(-1.0, -1.0)).rgb +
+                 PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv + texel * float2(1.0, -1.0)).rgb +
+                 PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv + texel * float2(-1.0, 1.0)).rgb +
+                 PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv + texel * float2(1.0, 1.0)).rgb) *
+                0.25;
+        color = max(color, 0.0);
+    } else {
+        color = PostSampleRect(BloomInput, inputSize, rectMin, rectMax, uv).rgb;
+    }
+
+    if (BloomDownsample.control.y > 0.5) {
+        const float exposure = Exposure.Load(int3(0, 0, 0)).x;
+        const float luminance = dot(color * BloomDownsample.control.w, BloomDownsample.luminance.rgb) * exposure;
+        color *= saturate((luminance - BloomDownsample.control.z) * BloomThresholdSlope);
+    }
+
+    BloomTarget[id.xy] = float4(color, 0.0);
+}

@@ -1,0 +1,116 @@
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/PostBloom.h>
+#include <TestSupport/Test.h>
+
+// RS6b bloom 계획·커널 CPU 참조 시험이다(Docs/Design/Renderer 29.7절 — UE GetBlurRadius·
+// Compute1DGaussianFilterKernel·GetDownscaledRect). 기대값은 UE 기본값에서 손으로 계산한다.
+using namespace rocks;
+
+namespace post_bloom_tests_file {
+
+namespace {
+
+constexpr double Tolerance = 1.0e-12;
+// float 설정값(0.3f 등)을 거친 반경의 허용이다.
+constexpr double RadiusTolerance = 1.0e-6;
+
+bool Near(double actual, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(actual - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
+}
+
+double Gaussian(double x, double radius) noexcept {
+    return platform::PlatformMath::Exp(-16.7 * (x / radius) * (x / radius));
+}
+
+bool SizeIs(IntVec2 size, int32 x, int32 y) noexcept {
+    return size.x == x && size.y == y;
+}
+
+} // namespace
+
+// 반경 1: 표본 i = −1(texel −1·0을 묶음)과 i = 1(마지막 — 짝 없음) 둘이다.
+TEST(Renderer_PostBloomKernelRadiusOne) {
+    render::BloomKernel kernel;
+    render::ComputeBloomKernel(1.0, kernel);
+    REQUIRE(kernel.count == 2);
+    const double edge = Gaussian(1.0, 1.0);
+    const double sum = 1.0 + 2.0 * edge;
+    CHECK(Near(kernel.offsets[0], -1.0 + 1.0 / (1.0 + edge)));
+    CHECK(Near(kernel.weights[0], (1.0 + edge) / sum));
+    CHECK(Near(kernel.offsets[1], 1.0));
+    CHECK(Near(kernel.weights[1], edge / sum));
+    // 반경 0.5도 정수 반경 1(올림)이다 — 끝 가중은 exp(−16.7 × 4).
+    render::ComputeBloomKernel(0.5, kernel);
+    REQUIRE(kernel.count == 2);
+    CHECK(Near(kernel.weights[1], Gaussian(1.0, 0.5) / (1.0 + 2.0 * Gaussian(1.0, 0.5))));
+}
+
+// 반경 2.5: 정수 반경 3 → i = −3, −1, 1, 3. 가중 합 1, 위치는 짝의 무게 중심이다.
+TEST(Renderer_PostBloomKernelPairs) {
+    render::BloomKernel kernel;
+    render::ComputeBloomKernel(2.5, kernel);
+    REQUIRE(kernel.count == 4);
+    double sum = 0.0;
+    for (uint32 sample = 0; sample < kernel.count; ++sample) {
+        sum += kernel.weights[sample];
+    }
+
+    CHECK(Near(sum, 1.0));
+    const double w0 = Gaussian(-1.0, 2.5);
+    const double w1 = Gaussian(0.0, 2.5);
+    CHECK(Near(kernel.offsets[1], -1.0 + w1 / (w0 + w1)));
+    CHECK(Near(kernel.offsets[3], 3.0));
+    // 32표본 상한: 반경은 31로 자르고 i = −31, …, 31이다.
+    render::ComputeBloomKernel(40.0, kernel);
+    CHECK(kernel.count == render::PostBloomMaxSamples);
+    CHECK(Near(kernel.offsets[render::PostBloomMaxSamples - 1], 31.0));
+}
+
+// 1280×720 기본값: 단 크기 반씩, 반경 = 폭 × 크기 × 4 × 0.005, 반경 ≥ 7이면 fast.
+TEST(Renderer_PostBloomPlanDefaults) {
+    render::BloomPlan plan;
+    REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(1280, 720), render::PostSettings{}, plan));
+    CHECK(SizeIs(plan.stages[0].size, 640, 360) && SizeIs(plan.stages[1].size, 320, 180));
+    CHECK(SizeIs(plan.stages[2].size, 160, 90) && SizeIs(plan.stages[3].size, 80, 45));
+    CHECK(SizeIs(plan.stages[4].size, 40, 23) && SizeIs(plan.stages[5].size, 20, 12));
+    CHECK(Near(plan.stages[0].radius, 3.84, RadiusTolerance) && !plan.stages[0].fast);
+    CHECK(Near(plan.stages[1].radius, 6.4, RadiusTolerance) && !plan.stages[1].fast);
+    CHECK(Near(plan.stages[2].radius, 6.4, RadiusTolerance) && !plan.stages[2].fast);
+    CHECK(Near(plan.stages[3].radius, 16.0, RadiusTolerance) && plan.stages[3].fast);
+    CHECK(SizeIs(plan.stages[3].horizontalSize, 40, 45));
+    CHECK(Near(plan.stages[4].radius, 24.0, RadiusTolerance) &&
+          SizeIs(plan.stages[4].horizontalSize, 20, 23));
+    CHECK(Near(plan.stages[5].radius, 25.6, RadiusTolerance) &&
+          SizeIs(plan.stages[5].horizontalSize, 10, 12));
+    // tint = 단 tint × (1/6) × 0.675.
+    CHECK(Near(plan.stages[0].tint[0], 0.3465 * 0.675 / 6.0, 1.0e-6));
+    CHECK(Near(plan.stages[5].tint[2], 0.061 * 0.675 / 6.0, 1.0e-6));
+    CHECK(plan.stages[0].blurred && plan.stages[5].blurred && !plan.threshold);
+}
+
+// 홀수 view 사각형(min 내림·max 올림), 1×1 바닥, 세기 0, threshold, 크기 0인 단.
+TEST(Renderer_PostBloomPlanEdges) {
+    render::BloomPlan plan;
+    render::PostSettings settings;
+    REQUIRE(render::PlanBloom(IntVec2(1, 1), IntVec2(61, 45), settings, plan));
+    CHECK(SizeIs(plan.stages[0].size, 31, 23) && SizeIs(plan.stages[1].size, 16, 12));
+    CHECK(SizeIs(plan.stages[4].size, 2, 2) && SizeIs(plan.stages[5].size, 1, 1));
+    REQUIRE(render::PlanBloom(IntVec2(3, 5), IntVec2(10, 10), settings, plan));
+    CHECK(SizeIs(plan.stages[0].size, 6, 6));
+    settings.bloomSizes[2] = 0.0f;
+    settings.bloomThreshold = 1.5f;
+    REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+    CHECK(!plan.stages[2].blurred && plan.stages[3].blurred);
+    CHECK(plan.threshold && plan.thresholdValue == 1.5f);
+    settings.bloomThreshold = -1.0f;
+    REQUIRE(render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+    CHECK(!plan.threshold);
+    settings.bloomIntensity = 0.0f;
+    CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+    settings = render::PostSettings{};
+    settings.bloomGaussianIntensity = 0.0f;
+    CHECK(!render::PlanBloom(IntVec2(0, 0), IntVec2(64, 64), settings, plan));
+}
+
+} // namespace post_bloom_tests_file

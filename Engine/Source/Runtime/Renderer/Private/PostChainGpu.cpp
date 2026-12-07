@@ -7,12 +7,13 @@
 #include <Platform/PlatformMath.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
+#include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
-// 후처리 사슬 1차(histogram·노출·CombineLUT·tone map)다(Docs/Design/Renderer 29장 RS6a).
+// 후처리 사슬 1차(histogram·노출·bloom·CombineLUT·tone map)다(Docs/Design/Renderer 29장 RS6a·RS6b).
 namespace rocks::render {
 
 namespace {
@@ -22,6 +23,8 @@ TraceScopeName PostEmptyPassName("Renderer.PostEmpty");
 TraceScopeName EyeAdaptationPassName("Renderer.EyeAdaptation");
 TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
+TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
+TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
 
 // compute 하나의 dispatch 기록이다(pass 람다가 값으로 잡는다). 읽기 텍스처는 slot 둘까지다.
 template <class Constants>
@@ -143,6 +146,165 @@ Result<graphics::PipelineHandle> OpenCompute(ShaderSet& shaders, PipelineCache& 
     return pipeline;
 }
 
+// 2D 단 텍스처와 쓰기 view를 만든다.
+Result<GraphTextureView> CreateBloomTexture(RenderGraph& graph, IntVec2 size, const char* name,
+                                            GraphTexture& texture) noexcept {
+    auto created =
+        CreatePostTexture(graph, graphics::TextureDimension::Texture2D, static_cast<uint32>(size.x),
+                          static_cast<uint32>(size.y), 1, PostBloomFormat, name);
+    if (!created) {
+        return Result<GraphTextureView>::Failure(created.Error());
+    }
+
+    texture = created.Value();
+    return WriteView(graph, texture);
+}
+
+template <class Constants>
+Result<void> AddBloomCompute(RenderGraph& graph, TraceScopeName& name,
+                             const PostComputeDispatch<Constants>& dispatch) noexcept {
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
+        .Texture(dispatch.reads[1], graphics::ResourceAccess::SrvCompute)
+        .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(
+        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [dispatch](GraphPassContext& pass) noexcept { ExecutePostCompute(pass, dispatch); });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+// bloom(29.7절): 축소 사슬 6단 → 작은 단부터 가로·세로 blur(세로가 앞 단을 더함). 1단 크기 결과를
+// 돌려준다. 모든 단 크기가 0이면 null이다.
+Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& opened,
+                                    const PostChainInputs& inputs, const BloomPlan& plan,
+                                    GraphTexture exposure, float oneOverPreExposure) noexcept {
+    GraphTexture chain[PostBloomStageCount];
+    for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
+        const BloomStagePlan& stagePlan = plan.stages[stage];
+        auto write = CreateBloomTexture(graph, stagePlan.size, "BloomDownsample", chain[stage]);
+        if (!write) {
+            return Result<GraphTexture>::Failure(write.Error());
+        }
+
+        PostComputeDispatch<BloomDownsampleConstants> dispatch;
+        dispatch.pipeline = opened.bloomDownsample;
+        dispatch.readSlots[0] = opened.bloomInputSlot;
+        dispatch.readSlots[1] = opened.bloomExposureSlot;
+        dispatch.reads[0] = stage == 0 ? inputs.sceneColor : chain[stage - 1];
+        dispatch.reads[1] = exposure;
+        dispatch.readCount = 2;
+        dispatch.target = write.Value();
+        dispatch.groups =
+            GroupCountFor(static_cast<uint32>(stagePlan.size.x),
+                          static_cast<uint32>(stagePlan.size.y), BloomGroupSide, BloomGroupSide);
+        dispatch.what = "bloom downsample";
+        const IntVec2 inputMin = stage == 0 ? inputs.viewRectMin : IntVec2(0, 0);
+        const IntVec2 inputSize = stage == 0 ? inputs.renderSize : plan.stages[stage - 1].size;
+        const IntVec2 inputExtent =
+            stage == 0 ? inputs.sceneColorExtent : plan.stages[stage - 1].size;
+        const bool threshold = stage == 0 && plan.threshold;
+        dispatch.constants.sourceRect = {inputMin.x, inputMin.y, inputSize.x, inputSize.y};
+        dispatch.constants.extents = {
+            static_cast<float>(inputExtent.x), static_cast<float>(inputExtent.y),
+            static_cast<float>(stagePlan.size.x), static_cast<float>(stagePlan.size.y)};
+        dispatch.constants.control = {stage == 0 ? 0.0f : 1.0f, threshold ? 1.0f : 0.0f,
+                                      plan.thresholdValue, oneOverPreExposure};
+        dispatch.constants.luminance = {static_cast<float>(PostBloomLuminanceWeights[0]),
+                                        static_cast<float>(PostBloomLuminanceWeights[1]),
+                                        static_cast<float>(PostBloomLuminanceWeights[2]), 0.0f};
+        if (auto added = AddBloomCompute(graph, BloomDownsamplePassName, dispatch); !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+    }
+
+    // additive가 없을 때 묶는 빈 1×1이다(표지 0 — 셰이더는 읽지 않는다).
+    auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, "BloomAdditiveEmpty");
+    if (!empty) {
+        return Result<GraphTexture>::Failure(empty.Error());
+    }
+
+    GraphTexture result{};
+    IntVec2 resultSize;
+    for (uint32 step = 0; step < PostBloomStageCount; ++step) {
+        const uint32 stage = PostBloomStageCount - 1 - step;
+        const BloomStagePlan& stagePlan = plan.stages[stage];
+        if (!stagePlan.blurred) {
+            continue;
+        }
+
+        const double maximumRadius = static_cast<double>(PostBloomMaxSamples - 1);
+        const double clamped = math::Clamp(stagePlan.radius, PostBloomMinRadius, maximumRadius);
+        const float integerRadius =
+            static_cast<float>(math::Min(math::Ceil(clamped), maximumRadius));
+        const float inverseX = 1.0f / static_cast<float>(stagePlan.size.x);
+        const float inverseY = 1.0f / static_cast<float>(stagePlan.size.y);
+
+        // 가로 pass(fast면 폭 반, additive 없음, 가중 배율 1).
+        GraphTexture horizontal{};
+        auto horizontalWrite =
+            CreateBloomTexture(graph, stagePlan.horizontalSize, "BloomX", horizontal);
+        if (!horizontalWrite) {
+            return Result<GraphTexture>::Failure(horizontalWrite.Error());
+        }
+
+        PostComputeDispatch<BloomBlurConstants> blurX;
+        blurX.pipeline = opened.bloomBlur;
+        blurX.readSlots[0] = opened.bloomFilterSlot;
+        blurX.readSlots[1] = opened.bloomAdditiveSlot;
+        blurX.reads[0] = chain[stage];
+        blurX.reads[1] = empty.Value();
+        blurX.readCount = 2;
+        blurX.target = horizontalWrite.Value();
+        blurX.groups = GroupCountFor(static_cast<uint32>(stagePlan.horizontalSize.x),
+                                     static_cast<uint32>(stagePlan.horizontalSize.y),
+                                     BloomGroupSide, BloomGroupSide);
+        blurX.what = "bloom blur";
+        blurX.constants.sizes = {static_cast<float>(stagePlan.size.x),
+                                 static_cast<float>(stagePlan.size.y),
+                                 static_cast<float>(stagePlan.horizontalSize.x),
+                                 static_cast<float>(stagePlan.horizontalSize.y)};
+        blurX.constants.kernel = {inverseX, 0.0f, static_cast<float>(clamped), integerRadius};
+        blurX.constants.tint = {1.0f, 1.0f, 1.0f, 0.0f};
+        blurX.constants.additive = {1.0f, 1.0f, 0.0f, 0.0f};
+        if (auto added = AddBloomCompute(graph, BloomBlurPassName, blurX); !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+
+        // 세로 pass(원래 크기, tint, 앞 단 additive).
+        GraphTexture vertical{};
+        auto verticalWrite = CreateBloomTexture(graph, stagePlan.size, "BloomY", vertical);
+        if (!verticalWrite) {
+            return Result<GraphTexture>::Failure(verticalWrite.Error());
+        }
+
+        const bool additive = !result.IsNull();
+        PostComputeDispatch<BloomBlurConstants> blurY = blurX;
+        blurY.reads[0] = horizontal;
+        blurY.reads[1] = additive ? result : empty.Value();
+        blurY.target = verticalWrite.Value();
+        blurY.groups =
+            GroupCountFor(static_cast<uint32>(stagePlan.size.x),
+                          static_cast<uint32>(stagePlan.size.y), BloomGroupSide, BloomGroupSide);
+        blurY.constants.sizes = {static_cast<float>(stagePlan.horizontalSize.x),
+                                 static_cast<float>(stagePlan.horizontalSize.y),
+                                 static_cast<float>(stagePlan.size.x),
+                                 static_cast<float>(stagePlan.size.y)};
+        blurY.constants.kernel = {0.0f, inverseY, static_cast<float>(clamped), integerRadius};
+        blurY.constants.tint = {stagePlan.tint[0], stagePlan.tint[1], stagePlan.tint[2],
+                                additive ? 1.0f : 0.0f};
+        blurY.constants.additive = {additive ? static_cast<float>(resultSize.x) : 1.0f,
+                                    additive ? static_cast<float>(resultSize.y) : 1.0f, 0.0f, 0.0f};
+        if (auto added = AddBloomCompute(graph, BloomBlurPassName, blurY); !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+
+        result = vertical;
+        resultSize = stagePlan.size;
+    }
+
+    return Result<GraphTexture>::Success(result);
+}
+
 } // namespace
 
 Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
@@ -169,6 +331,20 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(lut.Error());
     }
 
+    uint32 downsampleEntry = 0;
+    uint32 blurEntry = 0;
+    auto downsample = OpenCompute(shaders, cache, BloomDownsampleComputeType, BloomTargetName,
+                                  sizeof(BloomDownsampleConstants), downsampleEntry);
+    if (!downsample) {
+        return Result<void>::Failure(downsample.Error());
+    }
+
+    auto blur = OpenCompute(shaders, cache, BloomBlurComputeType, BloomTargetName,
+                            sizeof(BloomBlurConstants), blurEntry);
+    if (!blur) {
+        return Result<void>::Failure(blur.Error());
+    }
+
     auto tonemap = shaders.FindEntry(PostTonemapPixelType.hash, shader::NoVertexInputType);
     if (!tonemap) {
         Log::Error(LogRenderer,
@@ -191,8 +367,14 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto tonemapScene = FindSlot(shaders, tonemap.Value(), PostSceneColorName, "PostTonemap");
     auto tonemapExposure = FindSlot(shaders, tonemap.Value(), PostExposureName, "PostTonemap");
     auto tonemapLut = FindSlot(shaders, tonemap.Value(), PostCombinedLutName, "PostTonemap");
-    const Result<uint32>* slots[] = {&histogramScene, &eyeHistogram,    &eyePrevious,
-                                     &tonemapScene,   &tonemapExposure, &tonemapLut};
+    auto tonemapBloom = FindSlot(shaders, tonemap.Value(), PostBloomName, "PostTonemap");
+    auto bloomInput = FindSlot(shaders, downsampleEntry, BloomInputName, "BloomDownsample");
+    auto bloomExposure = FindSlot(shaders, downsampleEntry, PostExposureName, "BloomDownsample");
+    auto bloomFilter = FindSlot(shaders, blurEntry, BloomFilterName, "BloomBlur");
+    auto bloomAdditive = FindSlot(shaders, blurEntry, BloomAdditiveName, "BloomBlur");
+    const Result<uint32>* slots[] = {&histogramScene,  &eyeHistogram, &eyePrevious,  &tonemapScene,
+                                     &tonemapExposure, &tonemapLut,   &tonemapBloom, &bloomInput,
+                                     &bloomExposure,   &bloomFilter,  &bloomAdditive};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -202,6 +384,8 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.histogram = histogram.Value();
     out.eyeAdaptation = eye.Value();
     out.combineLut = lut.Value();
+    out.bloomDownsample = downsample.Value();
+    out.bloomBlur = blur.Value();
     out.tonemapRequest = request.Value();
     out.tonemapRequest.state.drawConstantBytes = sizeof(PostTonemapConstants);
     out.histogramSceneColorSlot = histogramScene.Value();
@@ -210,6 +394,11 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.tonemapSceneColorSlot = tonemapScene.Value();
     out.tonemapExposureSlot = tonemapExposure.Value();
     out.tonemapLutSlot = tonemapLut.Value();
+    out.tonemapBloomSlot = tonemapBloom.Value();
+    out.bloomInputSlot = bloomInput.Value();
+    out.bloomExposureSlot = bloomExposure.Value();
+    out.bloomFilterSlot = bloomFilter.Value();
+    out.bloomAdditiveSlot = bloomAdditive.Value();
     out.ready = true;
     return Result<void>::Success();
 }
@@ -222,7 +411,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     if (inputs.settings == nullptr || inputs.sceneColor.IsNull() || inputs.renderSize.x <= 0 ||
-        inputs.renderSize.y <= 0 || (inputs.swapChain.IsNull() && inputs.outputTexture.IsNull()) ||
+        inputs.renderSize.y <= 0 || inputs.sceneColorExtent.x <= 0 ||
+        inputs.sceneColorExtent.y <= 0 ||
+        (inputs.swapChain.IsNull() && inputs.outputTexture.IsNull()) ||
         !(inputs.preExposure > 0.0f)) {
         Log::Error(LogRenderer, "Renderer post chain inputs are incomplete (settings, scene color, "
                                 "size, output or pre-exposure); the view is not displayed");
@@ -366,6 +557,30 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     outputs.exposure = exposure.Value();
 
+    // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다.
+    BloomPlan bloomPlan;
+    if (PlanBloom(inputs.viewRectMin, inputs.renderSize, settings, bloomPlan)) {
+        auto bloom =
+            AddBloomPasses(graph, opened, inputs, bloomPlan, outputs.exposure, oneOverPreExposure);
+        if (!bloom) {
+            return Result<PostChainOutputs>::Failure(bloom.Error());
+        }
+
+        outputs.bloom = bloom.Value();
+        outputs.bloomSize = bloomPlan.stages[0].size;
+    }
+
+    const bool hasBloom = !outputs.bloom.IsNull();
+    GraphTexture bloomTexture = outputs.bloom;
+    if (!hasBloom) {
+        auto empty = AddEmptyTexture(graph, 1, PostBloomFormat, "BloomEmpty");
+        if (!empty) {
+            return Result<PostChainOutputs>::Failure(empty.Error());
+        }
+
+        bloomTexture = empty.Value();
+    }
+
     // CombineLUT.
     auto lut = CreatePostTexture(graph, graphics::TextureDimension::Texture3D, CombineLutSize,
                                  CombineLutSize, CombineLutSize, PostLutFormat, "PostCombinedLut");
@@ -419,12 +634,16 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     constants.vignette = {static_cast<float>(vignetteScale),
                           static_cast<float>(aspect * vignetteScale),
                           static_cast<float>(CombineLutSize), 0.0f};
+    constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
+                       hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
+                       hasBloom ? 1.0f : 0.0f, 0.0f};
     const GraphLoadAction load =
         inputs.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
     accesses.Texture(inputs.sceneColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
-        .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics);
+        .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
+        .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics);
     if (!inputs.swapChain.IsNull()) {
         accesses.SwapChainTarget(inputs.swapChain, load, inputs.clear);
     } else {
@@ -450,6 +669,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 sceneSlot = opened.tonemapSceneColorSlot;
     const uint32 exposureSlot = opened.tonemapExposureSlot;
     const uint32 lutSlot = opened.tonemapLutSlot;
+    const uint32 bloomSlot = opened.tonemapBloomSlot;
     auto added = graph.AddFullscreenPass(
         PostTonemapPassName, GraphPassFlags::None, accesses, cache, opened.tonemapRequest,
         [=](GraphPassContext& pass) noexcept {
@@ -460,6 +680,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             commands.SetTexture(graphics::ShaderStage::Pixel, exposureSlot,
                                 pass.Texture(exposureTexture));
             commands.SetTexture(graphics::ShaderStage::Pixel, lutSlot, pass.Texture(lutTexture));
+            commands.SetTexture(graphics::ShaderStage::Pixel, bloomSlot,
+                                pass.Texture(bloomTexture));
             if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
                 Log::Error(LogRenderer, "Renderer post tone map constants could not be set");
             }

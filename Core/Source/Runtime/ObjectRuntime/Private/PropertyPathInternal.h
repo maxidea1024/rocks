@@ -68,6 +68,12 @@ struct PathRunner {
         cursor.fillFromGetter_ = false;
     }
 
+    // 기록 값의 되쓰기로 표시한다(undo 참조 기록 — 쓰기 검증이 ReadOnly를 막지 않는다,
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절).
+    static void AcceptRestoreWrites(PathCursor& cursor) noexcept {
+        cursor.restoreWrites_ = true;
+    }
+
     // PathPrepareReference의 출력 자리를 건다(리플렉션 B9i3c2).
     static void BindReference(PathCursor& cursor, PreparedReference& out) noexcept {
         cursor.reference_ = &out;

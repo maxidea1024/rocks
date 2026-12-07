@@ -9,11 +9,11 @@ public sealed class UiRender : EngineModuleRules
     protected override string ModuleName => "UiRender";
 
     // The Render lane side records UI frames as RenderGraph passes (UiToolkit 18.4); UiLaneRenderer exposes graph types publicly.
-    protected override string[] PublicDependencies => ["UiCore", "Graphics", "TextLayout", "RenderBase", "RenderGraph", "ShaderCore"];
+    // UiMaterialTable owns copied cooked material data and exposes its rows (MaterialSchema, MaterialRuntime — UiToolkit 41.11).
+    protected override string[] PublicDependencies => ["UiCore", "Graphics", "TextLayout", "RenderBase", "RenderGraph", "ShaderCore", "MaterialSchema", "MaterialRuntime"];
 
     // The module lifetime object reads the host services (ModuleLoader start context).
     // nanosvg rasterizes SVG vector images and icons (UiToolkit 17.2); no nanosvg type appears in the public headers.
-    // MaterialRuntime reads the material shader traits and the format capability tier for the UI material pass filter (UiToolkit
-    // section 41.4); UiRender does not depend on RendererShaders so UI-only programs do not register the renderer shader types.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "NanoSvg", "MaterialRuntime"];
+    // UiRender does not depend on RendererShaders so UI-only programs do not register the renderer shader types.
+    protected override string[] PrivateDependencies => ["ModuleLoader", "NanoSvg"];
 }

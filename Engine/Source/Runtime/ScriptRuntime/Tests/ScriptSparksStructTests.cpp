@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/DetachedPath.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -24,7 +25,8 @@
 // 멤버 형식(수·`let` ReadOnly·문자열·Sparks enum·수학·Sparks struct·weak 객체), 엔진 기본 생성 =
 // SL 초기값(`$default`), `S`·`S?`·`Array<S>`·`Map<K, S>` 필드의 캡처·엔진 멤버 쓰기 ↔ VM·배열 기본
 // 원소·그래프 왕복·해제를 본다. 거부: 멤버 ID 발급 대기(쓰는 필드가 사유와 함께), TYPE 배치와 host
-// 형태 불일치, 기본값 함수 없음·다른 모양, 컨테이너 멤버(f8e3e).
+// 형태 불일치, 기본값 함수 없음·다른 모양, 컨테이너를 거친 자기 참조(f8e3e3까지 건너뜀).
+// EI2f8e3e2: 상자 멤버(`Array`·`Set`·`Map`·`T?`·`S?` — ScriptSparksStructs_BoxedMembers).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -653,42 +655,9 @@ TEST(ScriptSparksStructs_Refusals) {
     }
 
     {
-        // 컨테이너 멤버는 f8e3e(XF10b)까지 거부한다.
-        ObjectRegistry registry(allocator, types, {0x5346, 23});
-        const ObjectAccessContext access = registry.OwnerAccess();
-        StringBuilder<SchemaBytes> schema(allocator);
-        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
-        Compiled compiled(allocator);
-        const sparks::BytecodeModule* module = compiled.Build(
-            schema.View(),
-            "struct Bag {\n    var Items: Array<int32> = [];\n}\n\nclass Holder : CallTarget {\n"
-            "    @save var Held = Bag();\n}\n",
-            "Bags.spark", R"json({ "schema": 1, "entries": [
-{ "kind": "type", "name": "Game/Bags.Bag", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Bags.Bag.Items", "id": "00000000000000000000000000000e02", "aliases": [], "retired": false },
-{ "kind": "type", "name": "Game/Bags.Holder", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Bags.Holder.Held", "id": "00000000000000000000000000000e04", "aliases": [], "retired": false }
-] })json");
-        if (module == nullptr) {
-            FailWith("compile", compiled.FirstDiagnostic());
-        }
-
-        REQUIRE(module);
-        ScriptRuntime runtime(allocator, registry, access);
-        StringBuilder<256> reason(allocator);
-        auto linked = runtime.AddModule(*module, reason);
-        REQUIRE(linked);
-        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
-        CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
-        CHECK(Contains(reason.View(), "Sparks class 'Holder': the Sparks struct 'Bag' is not "
-                                      "registered (Sparks struct 'Bag' member 'Items': container "
-                                      "and optional struct members arrive in EI2f8e3e"));
-        CHECK(!types.AcquireValueType(TypeId{0, 0xe01}, TypeKind::Struct));
-    }
-
-    {
-        // VM 안에서만 쓰는 struct(Optional 멤버·멤버 없음)는 모듈 등록을 막지 않는다 — 그 struct를
-        // 쓰는 필드(`Array<S>`·`S?`)는 건너뛴 사유로 거부된다.
+        // VM 안에서만 쓰는 struct(컨테이너를 거친 자기 참조·그런 struct를 담은 struct·멤버 없음)는
+        // 모듈 등록을 막지 않는다 — 그 struct를 쓰는 필드(`Array<S>`·`S?`)는 건너뛴 사유로
+        // 거부된다.
         ObjectRegistry registry(allocator, types, {0x5346, 24});
         const ObjectAccessContext access = registry.OwnerAccess();
         StringBuilder<SchemaBytes> schema(allocator);
@@ -699,17 +668,20 @@ TEST(ScriptSparksStructs_Refusals) {
 { "kind": "type", "name": "Game/Only.Void", "id": "00000000000000000000000000000e13", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Only.User", "id": "00000000000000000000000000000e14", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Only.User.Count", "id": "00000000000000000000000000000e15", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Only.User.Many", "id": "00000000000000000000000000000e16", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Only.User.Many", "id": "00000000000000000000000000000e16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Only.Only.Next", "id": "00000000000000000000000000000e17", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Only.Wrap", "id": "00000000000000000000000000000e18", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Only.Wrap.Inner", "id": "00000000000000000000000000000e19", "aliases": [], "retired": false }
 ] })json";
         const auto build = [&](Compiled& compiled, StringView field) noexcept {
             StringBuilder<512> program(allocator);
             program
-                .Append("struct Only {\n    var N: int32?;\n}\n\nstruct Void {\n}\n\nclass User : "
-                        "CallTarget {\n    @save var Count = 1;\n")
+                .Append("struct Only {\n    var N: int32 = 0;\n    var Next: Array<Only> = [];\n}"
+                        "\n\nstruct Wrap {\n    var Inner = Only();\n}\n\nstruct Void {\n}\n\n"
+                        "class User : CallTarget {\n    @save var Count = 1;\n")
                 .Append(field)
                 .Append("\n    fn Make(): Void {\n        return Void();\n    }\n\n    fn Read(): "
-                        "int32 {\n        let o = Only(N: 3);\n        if (let n = o.N) {\n"
-                        "            return n;\n        }\n\n        return 0;\n    }\n}\n");
+                        "int32 {\n        let o = Only(N: 3);\n        return o.N;\n    }\n}\n");
             const sparks::BytecodeModule* module =
                 compiled.Build(schema.View(), program.View(), "Only.spark", OnlyManifest);
             if (module == nullptr) {
@@ -732,6 +704,7 @@ TEST(ScriptSparksStructs_Refusals) {
 
             CHECK(types.Acquire(TypeId{0, 0xe14}));
             CHECK(!types.AcquireValueType(TypeId{0, 0xe11}, TypeKind::Struct));
+            CHECK(!types.AcquireValueType(TypeId{0, 0xe18}, TypeKind::Struct));
             CHECK(!types.AcquireValueType(TypeId{0, 0xe13}, TypeKind::Struct));
             REQUIRE(registry.Shutdown(access));
             REQUIRE(runtime.UnregisterClasses());
@@ -739,12 +712,16 @@ TEST(ScriptSparksStructs_Refusals) {
 
         const struct {
             StringView field;
+            ErrorCode error;
             const char* why;
         } uses[] = {
-            {"    @save var Many: Array<Only> = [];",
-             "Sparks class 'User': the Sparks struct 'Only' is not registered (Sparks struct "
-             "'Only' member 'N': container and optional struct members arrive in EI2f8e3e"},
-            {"    @save var Many: Void?;",
+            {"    @save var Many: Array<Only> = [];", ErrorCode::Unsupported,
+             "Sparks class 'User': the Sparks struct 'Only' is not registered (it holds itself "
+             "through a container"},
+            {"    @save var Many: Wrap?;", ErrorCode::NotFound,
+             "Sparks class 'User': the Sparks struct 'Wrap' is not registered (it holds the "
+             "Sparks struct 'Only', which is not registered"},
+            {"    @save var Many: Void?;", ErrorCode::Unsupported,
              "Sparks class 'User': the Sparks struct 'Void' is not registered (Sparks struct "
              "'Void': has no members"}};
         for (const auto& use : uses) {
@@ -757,10 +734,449 @@ TEST(ScriptSparksStructs_Refusals) {
             auto linked = runtime.AddModule(*module, reason);
             REQUIRE(linked);
             auto registered = runtime.RegisterClasses(*linked.Value(), reason);
-            CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
+            CHECK(!registered && registered.Error() == use.error);
             CHECK(Contains(reason.View(), use.why));
             REQUIRE(scoped.Shutdown(scoped.OwnerAccess()));
         }
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView BoxedProgram = R"(enum Tone {
+    Low,
+    High
+}
+
+struct Bag {
+    var Nums: Array<int32> = [1, 2];
+    var Tones: Array<Tone> = [Tone.High];
+    var Gems: Array<Gem> = [Gem(Shine: 5)];
+    var Tags: Set<string> = [];
+    var Counts: Map<string, int32> = ["x": 1];
+    var ByTone: Map<Tone, Gem> = [Tone.Low: Gem(Shine: 6)];
+    var Maybe: int32?;
+    var Note: string?;
+    var Feel: Tone?;
+    var Extra: Gem?;
+    let Locked: Array<int32> = [9];
+}
+
+struct Gem {
+    var Shine: int32 = 3;
+}
+
+struct Mix {
+    var Flags: Array<bool> = [true];
+    var Reals: Array<float> = [1.5];
+    var Words: Array<string> = ["w"];
+    var Points: Array<vec3> = [vec3(1.0, 2.0, 3.0)];
+    var Bigs: Set<int64> = [];
+    var Spots: Map<string, vec3> = ["p": vec3(4.0, 5.0, 6.0)];
+}
+
+class Holder : CallTarget {
+    @save var Held = Bag();
+    @save var Mixed = Mix();
+
+    fn LockedAt(i: int): int32 {
+        if (let v = Held.Locked[i]) {
+            return v;
+        }
+
+        return -1;
+    }
+
+    fn Fill() {
+        var tags: Set<string> = [];
+        _ = tags.Add("z");
+        Held = Bag(Nums: [5, 6, 7], Tones: [Tone.Low, Tone.High], Gems: [Gem(Shine: 8)],
+                   Tags: tags, Counts: ["y": 2, "w": 3], ByTone: [Tone.High: Gem(Shine: 12)],
+                   Maybe: 13, Note: "hi", Feel: Tone.High, Extra: Gem(Shine: 11),
+                   Locked: [1, 2]);
+    }
+
+    fn NumAt(i: int): int32 {
+        if (let v = Held.Nums[i]) {
+            return v;
+        }
+
+        return -1;
+    }
+
+    fn ExtraShine(): int32 {
+        if (let g = Held.Extra) {
+            return g.Shine;
+        }
+
+        return -1;
+    }
+
+    fn MaybeOr(): int32 {
+        if (let m = Held.Maybe) {
+            return m;
+        }
+
+        return -1;
+    }
+
+    fn CountOf(k: string): int32 {
+        if (let v = Held.Counts[k]) {
+            return v;
+        }
+
+        return -1;
+    }
+
+    fn HasTag(t: string): bool {
+        return Held.Tags.Contains(t);
+    }
+
+    fn GemShine(): int32 {
+        if (let g = Held.Gems[0]) {
+            return g.Shine;
+        }
+
+        return -1;
+    }
+}
+)";
+
+constexpr StringView BoxedManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Bags.Tone", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Bags.Tone.Low", "id": "00000000000000000000000000000f02", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Bags.Tone.High", "id": "00000000000000000000000000000f03", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bags.Bag", "id": "00000000000000000000000000000f05", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bags.Gem", "id": "00000000000000000000000000000f06", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bags.Holder", "id": "00000000000000000000000000000f07", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Nums", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Tones", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Gems", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Tags", "id": "00000000000000000000000000000f14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Counts", "id": "00000000000000000000000000000f15", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.ByTone", "id": "00000000000000000000000000000f16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Maybe", "id": "00000000000000000000000000000f17", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Note", "id": "00000000000000000000000000000f18", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Feel", "id": "00000000000000000000000000000f19", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Extra", "id": "00000000000000000000000000000f1a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Bag.Locked", "id": "00000000000000000000000000000f1b", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Gem.Shine", "id": "00000000000000000000000000000f1c", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Holder.Held", "id": "00000000000000000000000000000f21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Holder.Mixed", "id": "00000000000000000000000000000f22", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Bags.Mix", "id": "00000000000000000000000000000f08", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Flags", "id": "00000000000000000000000000000f31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Reals", "id": "00000000000000000000000000000f32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Words", "id": "00000000000000000000000000000f33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Points", "id": "00000000000000000000000000000f34", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Bigs", "id": "00000000000000000000000000000f35", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Bags.Mix.Spots", "id": "00000000000000000000000000000f36", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId ToneType{0, 0xf01};
+constexpr TypeId BagType{0, 0xf05};
+constexpr TypeId BagGemType{0, 0xf06};
+constexpr TypeId HolderType{0, 0xf07};
+constexpr int64 LowValue = 0xf02;
+constexpr int64 HighValue = 0xf03;
+constexpr Guid NumsId{0, 0xf11};
+constexpr Guid TonesId{0, 0xf12};
+constexpr Guid GemsId{0, 0xf13};
+constexpr Guid TagsId{0, 0xf14};
+constexpr Guid CountsId{0, 0xf15};
+constexpr Guid ByToneId{0, 0xf16};
+constexpr Guid MaybeId{0, 0xf17};
+constexpr Guid TextId{0, 0xf18};
+constexpr Guid FeelId2{0, 0xf19};
+constexpr Guid ExtraId{0, 0xf1a};
+constexpr Guid LockedId{0, 0xf1b};
+constexpr Guid BagShineId{0, 0xf1c};
+constexpr Guid HeldId{0, 0xf21};
+constexpr Guid MixedId{0, 0xf22};
+constexpr TypeId MixType{0, 0xf08};
+constexpr Guid FlagsId{0, 0xf31};
+constexpr Guid RealsId{0, 0xf32};
+constexpr Guid WordsId{0, 0xf33};
+constexpr Guid PointsId{0, 0xf34};
+constexpr Guid BigsId{0, 0xf35};
+constexpr Guid SpotsId{0, 0xf36};
+
+// prefix 뒤 멤버 경로다(index가 있으면 마지막 단계의 원소 — 최대 4단계).
+PropertyPath MemberPath(PathStep (&steps)[4], std::initializer_list<Guid> ids,
+                        uint32 index = NumericLimits<uint32>::Max(),
+                        usize indexAt = NumericLimits<usize>::Max()) noexcept {
+    usize count = 0;
+    for (const Guid& id : ids) {
+        steps[count] = PathStep{id};
+        ++count;
+    }
+
+    if (index != NumericLimits<uint32>::Max()) {
+        const usize at = indexAt == NumericLimits<usize>::Max() ? count - 1 : indexAt;
+        steps[at] = PathStep{steps[at].fieldId, index, PathSelector::Index};
+    }
+
+    return PropertyPath{Span<const PathStep>(steps, count)};
+}
+
+} // namespace
+
+// Sparks struct 상자 멤버(12절 EI2f8e3e2 — ExternalFieldStorage XF10b): 멤버 형식, 엔진 기본 생성 =
+// SL 초기값, 필드 캡처, VM → 엔진(`let` 상자 멤버 포함), 엔진 쓰기 → VM, 그래프 왕복, 해제.
+TEST(ScriptSparksStructs_BoxedMembers) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 31});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), BoxedProgram, "Bags.spark", BoxedManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        PathStep steps[4];
+        FieldValue read(allocator);
+        const auto count = [&](const PathTarget& target, PropertyPath path) noexcept {
+            auto counted = PathCount(registry, access, target, path);
+            return counted ? counted.Value() : NumericLimits<usize>::Max();
+        };
+        {
+            // 멤버 형식: 컨테이너는 원소·키, Optional은 내부, `let`은 ReadOnly.
+            auto bag = types.AcquireValueType(BagType, TypeKind::Struct);
+            REQUIRE(bag);
+            const Span<const FieldSchema> fields = bag.Value().Schema().fields;
+            REQUIRE(fields.Size() == 11);
+            CHECK(fields[0].value.kind == ValueKind::Array &&
+                  fields[0].element.kind == ValueKind::Int32);
+            CHECK(fields[1].value.kind == ValueKind::Array && fields[1].element.type == ToneType);
+            CHECK(fields[2].value.kind == ValueKind::Array && fields[2].element.type == BagGemType);
+            CHECK(fields[3].value.kind == ValueKind::Set &&
+                  fields[3].element.kind == ValueKind::Utf8String);
+            CHECK(fields[4].value.kind == ValueKind::Map &&
+                  fields[4].key.kind == ValueKind::Utf8String &&
+                  fields[4].element.kind == ValueKind::Int32);
+            CHECK(fields[5].value.kind == ValueKind::Map && fields[5].key.type == ToneType &&
+                  fields[5].element.type == BagGemType);
+            CHECK(fields[6].value.kind == ValueKind::Optional &&
+                  fields[6].element.kind == ValueKind::Int32);
+            CHECK(fields[7].value.kind == ValueKind::Optional &&
+                  fields[7].element.kind == ValueKind::Utf8String);
+            CHECK(fields[8].value.kind == ValueKind::Optional &&
+                  fields[8].element.type == ToneType);
+            CHECK(fields[9].value.kind == ValueKind::Optional &&
+                  fields[9].element.type == BagGemType);
+            CHECK(fields[10].id == LockedId &&
+                  (fields[10].flags & static_cast<uint32>(FieldFlags::ReadOnly)) != 0);
+
+            // 엔진 기본 생성은 SL 초기값이다.
+            const RuntimeStructOps& ops = bag.Value().Struct().StructOps();
+            auto storage = allocator.Allocate(ops.size, ops.alignment);
+            REQUIRE(storage);
+            REQUIRE(rocks::detail::ConstructValue(ops, storage.Value(), allocator));
+            const PathTarget target =
+                PathTarget::Value(bag.Value(), bag.Value().Struct(), storage.Value(), allocator);
+            CHECK(count(target, MemberPath(steps, {NumsId})) == 2);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {NumsId}, 1), read));
+            CHECK(read.signedInteger == 2);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {TonesId}, 0), read));
+            CHECK(read.signedInteger == HighValue);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {GemsId, BagShineId}, 0, 0), read));
+            CHECK(read.signedInteger == 5);
+            CHECK(count(target, MemberPath(steps, {TagsId})) == 0);
+            CHECK(count(target, MemberPath(steps, {CountsId})) == 1);
+            CHECK(count(target, MemberPath(steps, {ByToneId})) == 1);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {MaybeId}), read));
+            CHECK(!read.present);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {TextId}), read));
+            CHECK(!read.present);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {FeelId2}), read));
+            CHECK(!read.present);
+            auto extra = PathIsOptionalSet(registry, access, target, MemberPath(steps, {ExtraId}));
+            CHECK(extra && !extra.Value());
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {LockedId}, 0), read));
+            CHECK(read.signedInteger == 9);
+
+            // 상자 멤버 Detach·Attach(편집 되돌리기 모양): 같은 멤버는 붙고, 다른 멤버는 거부.
+            DetachedValue nums(allocator);
+            REQUIRE(PathDetach(registry, access, target, MemberPath(steps, {NumsId}), nums));
+            const FieldValue eight = IntOf(allocator, 8);
+            REQUIRE(PathInsertElement(registry, access, PathTarget::Value(nums),
+                                      MemberPath(steps, {NumsId}, 2), &eight));
+            PreparedAttach same;
+            REQUIRE(PathPrepareAttach(registry, access, target, MemberPath(steps, {NumsId}), nums,
+                                      same));
+            REQUIRE(same.Publish());
+            CHECK(count(target, MemberPath(steps, {NumsId})) == 3);
+            DetachedValue tones(allocator);
+            REQUIRE(PathDetach(registry, access, target, MemberPath(steps, {TonesId}), tones));
+            PreparedAttach wrong;
+            auto refused = PathPrepareAttach(registry, access, target, MemberPath(steps, {NumsId}),
+                                             tones, wrong);
+            CHECK(!refused && refused.Error() == ErrorCode::TypeMismatch);
+            nums.Reset();
+            tones.Reset();
+
+            // 원소 형식 폭(bool·float·string·수학 배열, 정수 Set, 수학 값 Map).
+            auto mix = types.AcquireValueType(MixType, TypeKind::Struct);
+            REQUIRE(mix);
+            CHECK(mix.Value().Schema().fields.Size() == 6);
+            ops.destroy(storage.Value());
+            static_cast<void>(allocator.Deallocate(storage.Value()));
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, HolderType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const PathTarget target = PathTarget(handle);
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Holder.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+
+            // 캡처: VM 초기값의 상자 멤버가 엔진에 보인다.
+            CHECK(count(target, MemberPath(steps, {HeldId, NumsId})) == 2);
+            REQUIRE(
+                PathRead(registry, access, target, MemberPath(steps, {HeldId, TonesId}, 0), read));
+            CHECK(read.signedInteger == HighValue);
+            CHECK(count(target, MemberPath(steps, {HeldId, ByToneId})) == 1);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {HeldId, MaybeId}), read));
+            CHECK(!read.present);
+            REQUIRE(
+                PathRead(registry, access, target, MemberPath(steps, {MixedId, FlagsId}, 0), read));
+            CHECK(read.boolean);
+            CHECK(count(target, MemberPath(steps, {MixedId, RealsId})) == 1);
+            REQUIRE(
+                PathRead(registry, access, target, MemberPath(steps, {MixedId, WordsId}, 0), read));
+            CHECK(read.string.View() == StringView("w"));
+            CHECK(count(target, MemberPath(steps, {MixedId, PointsId})) == 1);
+            CHECK(count(target, MemberPath(steps, {MixedId, BigsId})) == 0);
+            CHECK(count(target, MemberPath(steps, {MixedId, SpotsId})) == 1);
+
+            // VM 쓰기 → 엔진(컨테이너·Optional·`S?`·`let` 상자 멤버).
+            REQUIRE(call("Fill", {}));
+            runtime.FlushFieldWrites();
+            CHECK(count(target, MemberPath(steps, {HeldId, NumsId})) == 3);
+            REQUIRE(
+                PathRead(registry, access, target, MemberPath(steps, {HeldId, NumsId}, 2), read));
+            CHECK(read.signedInteger == 7);
+            REQUIRE(
+                PathRead(registry, access, target, MemberPath(steps, {HeldId, TonesId}, 0), read));
+            CHECK(read.signedInteger == LowValue);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {HeldId, GemsId, BagShineId}, 0, 1), read));
+            CHECK(read.signedInteger == 8);
+            CHECK(count(target, MemberPath(steps, {HeldId, TagsId})) == 1);
+            CHECK(count(target, MemberPath(steps, {HeldId, CountsId})) == 2);
+            CHECK(count(target, MemberPath(steps, {HeldId, ByToneId})) == 1);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {HeldId, MaybeId}), read));
+            CHECK(read.present && read.signedInteger == 13);
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {HeldId, TextId}), read));
+            CHECK(read.present && read.string.View() == StringView("hi"));
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {HeldId, FeelId2}), read));
+            CHECK(read.present && read.signedInteger == HighValue);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {HeldId, ExtraId, BagShineId}), read));
+            CHECK(read.signedInteger == 11);
+            CHECK(count(target, MemberPath(steps, {HeldId, LockedId})) == 2);
+
+            // 엔진 쓰기 → VM(원소·`S?` 내부·Optional·struct 원소 멤버), ReadOnly 상자 멤버는 거부.
+            REQUIRE(PathWrite(registry, access, target, MemberPath(steps, {HeldId, NumsId}, 0),
+                              IntOf(allocator, 40)));
+            const uint64 zero[] = {0};
+            REQUIRE(call("NumAt", zero));
+            CHECK(returned(0) == 40);
+            REQUIRE(PathWrite(registry, access, target,
+                              MemberPath(steps, {HeldId, ExtraId, BagShineId}),
+                              IntOf(allocator, 21)));
+            REQUIRE(call("ExtraShine", {}));
+            CHECK(returned(0) == 21);
+            FieldValue maybe = IntOf(allocator, 50);
+            maybe.present = true;
+            REQUIRE(
+                PathWrite(registry, access, target, MemberPath(steps, {HeldId, MaybeId}), maybe));
+            REQUIRE(call("MaybeOr", {}));
+            CHECK(returned(0) == 50);
+            REQUIRE(PathWrite(registry, access, target,
+                              MemberPath(steps, {HeldId, GemsId, BagShineId}, 0, 1),
+                              IntOf(allocator, 30)));
+            REQUIRE(call("GemShine", {}));
+            CHECK(returned(0) == 30);
+            CHECK(!PathWrite(registry, access, target, MemberPath(steps, {HeldId, LockedId}, 0),
+                             IntOf(allocator, 5)));
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const PathTarget copy = PathTarget(loaded.Value().Handle());
+                REQUIRE(
+                    PathRead(registry, access, copy, MemberPath(steps, {HeldId, NumsId}, 0), read));
+                CHECK(read.signedInteger == 40);
+                CHECK(count(copy, MemberPath(steps, {HeldId, NumsId})) == 3);
+                REQUIRE(PathRead(registry, access, copy,
+                                 MemberPath(steps, {HeldId, ExtraId, BagShineId}), read));
+                CHECK(read.signedInteger == 21);
+                CHECK(count(copy, MemberPath(steps, {HeldId, CountsId})) == 2);
+                CHECK(count(copy, MemberPath(steps, {HeldId, TagsId})) == 1);
+                CHECK(count(copy, MemberPath(steps, {HeldId, LockedId})) == 2);
+                REQUIRE(
+                    PathRead(registry, access, copy, MemberPath(steps, {HeldId, TextId}), read));
+                CHECK(read.present && read.string.View() == StringView("hi"));
+                // 로드한 객체의 VM 값도 상자 멤버를 잇는다.
+                const uint32 copied =
+                    runtime.Session().Find(runtime.Host().ToVm(loaded.Value().Handle()).Value());
+                REQUIRE(copied != sparks::NoBytecodeIndex);
+                auto shine = runtime.Session().Call(
+                    copied, *linked.Value(), FunctionNamed(*module, "Holder.GemShine"), {}, {}, {});
+                REQUIRE(shine && shine.Value().outcome == sparks::VmOutcome::Returned);
+                CHECK(returned(0) == 30);
+                // VM이 생성으로 정한 `let` 상자 멤버 값도 저장·로드를 지나 VM에 이어진다.
+                const uint64 one[] = {1};
+                auto locked =
+                    runtime.Session().Call(copied, *linked.Value(),
+                                           FunctionNamed(*module, "Holder.LockedAt"), one, {}, {});
+                REQUIRE(locked && locked.Value().outcome == sparks::VmOutcome::Returned);
+                CHECK(returned(0) == 2);
+                CHECK(count(copy, MemberPath(steps, {MixedId, SpotsId})) == 1);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+        CHECK(!types.AcquireValueType(BagType, TypeKind::Struct));
     }
 
     REQUIRE(registration.Unregister());

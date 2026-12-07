@@ -28,8 +28,8 @@
 // World 선언 subobject 시험이다(Docs/Design/Prefab 10.7절 — PF1d). SpawnActor가 Actor와 선언
 // subobject를 한 트랜잭션에서 만들고(Outer = Actor, 이름 = 필드 도구 이름) 장부·부착 실행 상태를
 // 만드는지(실패하면 모두 되돌리는지, Static 부착 규칙, Spawn Transform), AddComponent 이름 규칙
-// (`<타입 도구 이름>_<n>`, 가장 작은 빈 번호, 자르기), World가 subobject를 파괴하면(우회 파괴 포함)
-// 소유 필드를 비우는지, Level 저장·편입 왕복을 본다.
+// (`<타입 도구 이름>_<n>`, Actor·타입별 다음 번호, 자르기), World가 subobject를 파괴하면(우회 파괴
+// 포함) 소유 필드를 비우는지, Level 저장·편입 왕복을 본다.
 
 using namespace rocks;
 using world_fixture::SubobjectActor;
@@ -214,9 +214,9 @@ TEST(DefaultSubobject_ComponentOuterIsActor) {
     REQUIRE(world.Shutdown());
 }
 
-// AddComponent 번호는 그 Actor 아래 비어 있는 가장 작은 수다. 파괴 요청한 Component의 이름은
-// 정리·회수 전까지 점유이고, 회수 뒤에는 다시 쓴다. Actor마다 따로 센다.
-TEST(AddComponent_NamesAreSmallestFreeNumber) {
+// AddComponent 번호는 그 Actor·타입의 다음 번호에서 시작한 빈 첫 수다. 파괴 요청한 Component의
+// 이름은 정리·회수 전까지 점유이고, 회수 뒤에도 번호를 되쓰지 않는다(UE처럼). Actor마다 따로 센다.
+TEST(AddComponent_NamesUseTypeCounter) {
     SubobjectWorld fixture(3);
     REQUIRE(fixture.Ready());
     World& world = *fixture.world;
@@ -244,9 +244,19 @@ TEST(AddComponent_NamesAreSmallestFreeNumber) {
 
     REQUIRE(world.Tick(1.0 / 60.0));
     REQUIRE(CollectAll(world));
-    auto reused = world.AddComponent<SceneComponent>(actor.Value());
-    REQUIRE(reused);
-    CHECK(HasName(world, reused.Value(), "SceneComponent_1"));
+    auto next = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(next);
+    CHECK(HasName(world, next.Value(), "SceneComponent_4"));
+
+    // 번호 표는 Actor마다다 — 파괴 뒤 새 Actor는 0부터 센다(파괴가 그 Actor 항목을 뺀다).
+    REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    REQUIRE(CollectAll(world));
+    auto fresh = world.SpawnActorDeferred<Actor>();
+    REQUIRE(fresh);
+    auto again = world.AddComponent<SceneComponent>(fresh.Value());
+    REQUIRE(again);
+    CHECK(HasName(world, again.Value(), "SceneComponent_0"));
     REQUIRE(world.Shutdown());
 }
 
