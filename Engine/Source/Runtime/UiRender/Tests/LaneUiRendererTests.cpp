@@ -502,6 +502,12 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
         CHECK(renderer.LiveMaterials() == 0);
         CHECK(bench.laneRenderer.Materials().Find(id) == nullptr);
         CHECK(bench.laneRenderer.Materials().Default() == NoUiMaterial);
+        // 열지 않은 lane 렌더러는 GPU 캐시가 없다(진단 모두 0 — 41.15절 b7b2 1항).
+        const UiMaterialDiagnostics diagnostics = bench.laneRenderer.MaterialDiagnostics();
+        CHECK(diagnostics.gpuStates == 0 && diagnostics.pipelines == 0 &&
+              diagnostics.failedPipelines == 0 && diagnostics.unknownReports == 0 &&
+              diagnostics.tintReports == 0 && diagnostics.unresolvedReports == 0 &&
+              !diagnostics.noProjectReported && !diagnostics.projectSet);
     }
 
     REQUIRE(bench.lane.Shutdown());
@@ -588,6 +594,50 @@ TEST(UiRender_LaneRendererCoalescesMaterialUpdates) {
         CHECK(released.Error() == ErrorCode::NotFound);
         renderer.ReleaseTexture(second.Value());
         renderer.ReleaseTexture(frame.Value());
+        REQUIRE(bench.Settle());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
+// 텍스처 해제는 그 텍스처를 쓰던 머티리얼의 보류 갱신을 먼저 보낸다(41.15절 b7b1 7항): 해제 직전에
+// 칸을 비운 머티리얼은 Missing이 아니라 None이고, 비우지 않은 머티리얼은 Missing이다. 관계없는
+// 머티리얼의 보류는 남아 다음 프레임 다시 그리기를 요청한다(41.12절 4항).
+TEST(UiRender_LaneRendererReleaseSendsPendingMaterialUpdatesFirst) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto surface = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        REQUIRE(surface);
+        const UiTextureId withSurface[] = {surface.Value()};
+        const UiTextureId none[] = {NoUiTexture};
+        UiMaterialDesc desc;
+        desc.textures = withSurface;
+        auto cleared = renderer.CreateMaterial(desc);
+        auto kept = renderer.CreateMaterial(desc);
+        auto unrelated = renderer.CreateMaterial(UiMaterialDesc{});
+        REQUIRE(cleared && kept && unrelated);
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* clearedRow = bench.laneRenderer.Materials().Find(cleared.Value());
+        const UiMaterialRow* keptRow = bench.laneRenderer.Materials().Find(kept.Value());
+        REQUIRE(clearedRow != nullptr && keptRow != nullptr);
+        REQUIRE(clearedRow->textures.Size() == 1 && keptRow->textures.Size() == 1);
+        CHECK(clearedRow->textures[0].kind == UiMaterialTextureKind::Live);
+
+        // 칸을 비운 갱신은 보류 중이다(Flush 전) — 해제가 그것만 먼저 보낸다.
+        REQUIRE(renderer.UpdateMaterial(cleared.Value(), {}, none));
+        REQUIRE(renderer.UpdateMaterial(unrelated.Value(), {}, {}));
+        renderer.ReleaseTexture(surface.Value());
+        CHECK(renderer.HasPendingMaterialUpdates());
+        REQUIRE(bench.Settle());
+        CHECK(clearedRow->textures[0].kind == UiMaterialTextureKind::None);
+        CHECK(keptRow->textures[0].kind == UiMaterialTextureKind::Missing);
+        renderer.FlushMaterialUpdates();
+        CHECK(!renderer.HasPendingMaterialUpdates());
+        renderer.ReleaseMaterial(cleared.Value());
+        renderer.ReleaseMaterial(kept.Value());
+        renderer.ReleaseMaterial(unrelated.Value());
         REQUIRE(bench.Settle());
     }
 

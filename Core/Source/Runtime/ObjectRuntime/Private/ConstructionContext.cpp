@@ -53,6 +53,19 @@ Result<void> ConstructionContext::ReviveFrom(const ObjectSlotHold& hold) noexcep
     return Result<void>::Success();
 }
 
+Result<void> ConstructionContext::SetCreationOrigin(ObjectOrigin origin) noexcept {
+    if (auto state = CheckOpen(); !state) {
+        return state;
+    }
+
+    if (origin != ObjectOrigin::Default && origin != ObjectOrigin::PrefabNode) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    creationOrigin_ = origin;
+    return Result<void>::Success();
+}
+
 Result<void> ConstructionContext::Commit(Span<const ObjectHandle> roots,
                                          Span<RootRef<Object>> out) noexcept {
     if (auto state = CheckOpen(); !state) {
@@ -230,6 +243,11 @@ Result<ObjectHandle> ConstructionContext::CreateImpl(TypeId type, const void* na
     if (revive_ != nullptr && outer.IsNull() && name.IsEmpty() &&
         reviveUnkeyed_ < revive_->UnkeyedCount()) {
         unkeyed = revive_->UnkeyedAt(reviveUnkeyed_);
+    }
+
+    // 일반 Create는 트랜잭션의 생성 출처를 받는다(선언 subobject는 ClassSubobject를 넘긴다).
+    if (origin == ObjectOrigin::Default) {
+        origin = creationOrigin_;
     }
 
     auto object = registry_.CreatePending(access_, type, transaction_, nativeType, outer, name,

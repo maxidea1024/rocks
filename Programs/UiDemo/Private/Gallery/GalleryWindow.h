@@ -81,11 +81,13 @@ public:
         OutlinerTab, ContentBrowserTab, OutputLogTab, GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
-    // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
+    // 저장소다(없으면 테마 막대 없음). materials는 Effects 탭 UI Material 묶음의
+    // 머티리얼이다(없으면 안내 글자 — 41.15절 b7b1). 모두 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
                   SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
-                  RemoteImagePresenter* remoteImages = nullptr) noexcept;
+                  RemoteImagePresenter* remoteImages = nullptr,
+                  GalleryMaterials* materials = nullptr) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
     // (WebImageCatalog::Samples 또는 시험 견본). 문자열 파일이 없으면 NotFound다.
@@ -135,6 +137,8 @@ public:
     const ListsPage& Lists() const noexcept;
     // Game UI 탭 견본이다(39.3절 — self-test 접근자).
     const GameUiPage& GameUi() const noexcept;
+    // Effects 탭 견본이다(UI Material 묶음 — 41.15절 b7b1, self-test 접근자).
+    const EffectsPage& Effects() const noexcept;
     // 에디터 부품 탭 견본이다(Docs/Design/UiToolkit 32.5절 — self-test 접근자).
     EditorPartsPage& EditorParts() noexcept;
     const TextInputSamples& TextInput() const noexcept;

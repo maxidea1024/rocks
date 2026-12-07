@@ -286,7 +286,49 @@ private:
     uint32 rewritten_ = 0;
 };
 
+// source(TypeLease·StructView) 값 안에 SoftEntityId가 있을 수 있는지다(SoftEntityRewriter와 같은
+// 범위와 깊이 한도).
+template <class Source>
+bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept {
+    if (depth >= MaxPropertyPathSteps) {
+        return false;
+    }
+
+    const TypeSchema& schema = source.Schema();
+    for (usize index = 0; index < schema.fields.Size(); ++index) {
+        const FieldSchema& field = schema.fields[index];
+        const ValueKind kind = field.value.kind;
+        if (kind == ValueKind::InstancedStruct) {
+            return true;
+        }
+
+        const bool structValue = kind == ValueKind::Struct;
+        const bool structElement = field.element.kind == ValueKind::Struct &&
+                                   (kind == ValueKind::Array || kind == ValueKind::StaticArray ||
+                                    kind == ValueKind::Map || kind == ValueKind::Optional);
+        if (!structValue && !structElement) {
+            continue;
+        }
+
+        const TypeId innerType = structValue ? field.value.type : field.element.type;
+        if (innerType == softEntityType) {
+            return true;
+        }
+
+        const StructView inner = source.FieldStruct(index);
+        if (!inner.IsEmpty() && MayHold(inner, softEntityType, depth + 1)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+bool MayHoldSoftEntityIds(const TypeLease& type) noexcept {
+    return MayHold(type, GeneratedType<SoftEntityId>::Id(), 0);
+}
 
 Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
                            const ObjectAccessContext& access, Span<const ObjectHandle> nodes,

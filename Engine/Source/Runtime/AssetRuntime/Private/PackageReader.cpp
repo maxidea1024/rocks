@@ -1305,6 +1305,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabExternalReference";
     case AssetDiagnosticCode::PrefabNodeLimit:
         return "PrefabNodeLimit";
+    case AssetDiagnosticCode::PrefabTransformShear:
+        return "PrefabTransformShear";
     }
 
     return "Unknown";

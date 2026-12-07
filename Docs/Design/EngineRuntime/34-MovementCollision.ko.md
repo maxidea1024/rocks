@@ -151,7 +151,7 @@ UE `ADefaultPawn`·`ASpectatorPawn` Actor(구 충돌 + 이 이동 + 기본 입�
 2. physics volume(`GetPhysicsVolume`·`IsInWater`·`PhysicsVolumeChanged`)은 CM13이다. 중력은 ERD82다.
 3. 발사체 네트워크 보간(`SetInterpolatedComponent`·`MoveInterpolationTarget`·throttle)은 CR28이다. 지연 이동 갱신(`FScopedMovementUpdate`·`bSimulationUseScopedMovement`)은 Rocks에 아직 없어 이동마다 바로 갱신한다.
 4. `bUpdateOnlyIfRendered`(렌더 시간 기반 skip)는 렌더 단계다.
-5. `AddRadialForce`·`AddRadialImpulse`(기반 빈 virtual)는 `RadialForceComponent`와 함께 CM14다.
+5. `AddRadialForce`·`AddRadialImpulse`(기반 빈 virtual)는 CM14a에서 `RadialForceComponent`와 함께 들였다([36.5절](36-PhysicsHelpers.ko.md)).
 6. ERD84의 PathMover 이벤트 time·발행 횟수.
 7. 발사체 속도 허용 오차는 UE 복제 양자화 기본(`RoundWholeNumber` — 1 cm/s) 고정이다(D4 `RotationVelocityTolerance`).
 8. PathMover 대기는 막히지 않은 이동에서 끝난다. UE는 hit.time ≠ 0이면 끝내므로(`IT:140`), 막힌 채 pullback·float 오차로 조금 움직인 프레임마다 대기 끝과 시작이 번갈아 발행된다.

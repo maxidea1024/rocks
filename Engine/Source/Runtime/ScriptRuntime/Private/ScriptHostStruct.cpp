@@ -1163,7 +1163,7 @@ Result<void> ScriptHost::WriteBoxedMember(const PathTarget& target, PropertyPath
 }
 
 sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const Binding& binding,
-                                                 ObjectHandle object) noexcept {
+                                                 const PathTarget& target) noexcept {
     if (call.Buffers().Size() == 0) {
         return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
     }
@@ -1175,10 +1175,10 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
 
     // 강한 참조를 담은 struct는 상자 없이 멤버마다 쓴다(12절 EI2f5f).
     if (LayoutHasStrongReference(binding.structLayout)) {
-        return WriteReferenceStruct(call, binding, object, *value);
+        return WriteReferenceStruct(call, binding, target, *value);
     }
 
-    auto kind = FieldWriteKind(object, binding.member);
+    auto kind = FieldWriteKind(target, binding.member);
     if (!kind) {
         return Fault(call, binding, "write the field", kind.Error());
     }
@@ -1187,7 +1187,7 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
     AggregateSource source;
     source.structure = value;
     source.layout = binding.structLayout;
-    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+    return CommitAggregate(call, binding, target, (kind.Value() & SetterField) != 0, source);
 }
 
 bool ScriptHost::LayoutHasStrongReference(usize layout) noexcept {
@@ -1294,7 +1294,8 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
 }
 
 sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
-                                                     const Binding& binding, ObjectHandle object,
+                                                     const Binding& binding,
+                                                     const PathTarget& target,
                                                      const sparks::VmBuffer& value) noexcept {
     // 강한 참조를 담은 struct는 상자로 분리할 수 없고 setter도 없다(12절 EI2f5f): 미리 검증한 뒤
     // 통지 묶음 하나 안에서 멤버마다 객체 경로로 쓴다. 안쪽 값 struct의 검증 hook은 멤버 쓰기
@@ -1314,15 +1315,23 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
         return Fault(call, binding, "convert a script struct value", checked.Error());
     }
 
-    auto group = registry_->BeginNotifyGroup(access_);
-    if (!group) {
-        return Fault(call, binding, "write the field", group.Error());
-    }
-
     PathStep steps[MaxPropertyPathSteps];
     steps[0] = PathStep{binding.member};
-    auto written = WriteStructMembers(object, steps, 1, binding.structLayout, value);
-    group.Value().End();
+    Result<void> written = Result<void>::Success();
+    const bool staged = target.GetKind() == PathTarget::Kind::Staged;
+    if (staged) {
+        // 공개 전 객체는 통지하지 않는다(EI2f9 재생).
+        written = WriteStructMembers(target, steps, 1, binding.structLayout, value);
+    } else {
+        auto group = registry_->BeginNotifyGroup(access_);
+        if (!group) {
+            return Fault(call, binding, "write the field", group.Error());
+        }
+
+        written = WriteStructMembers(target, steps, 1, binding.structLayout, value);
+        group.Value().End();
+    }
+
     if (written) {
         return sparks::VmFaultKind::None;
     }
@@ -1334,8 +1343,8 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
                "earlier members may already be written",
                binding.name, ErrorCodeName(written.Error()));
 
-    // 값 거부(검증의 InvalidArgument)는 B33 경고 뒤 이어 간다.
-    if (written.Error() == ErrorCode::InvalidArgument) {
+    // 값 거부(검증의 InvalidArgument)는 B33 경고 뒤 이어 간다(기본값 재생은 실패).
+    if (written.Error() == ErrorCode::InvalidArgument && !staged) {
         Log::Warning(LogScriptHostStruct,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",

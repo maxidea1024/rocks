@@ -460,7 +460,12 @@ void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     if (const TextureEntry* entry = textures_.Find(texture)) {
         const render::RenderHandle handle = entry->handle;
         (void)textures_.TryRemove(texture);
-        // 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
+        // 이 텍스처를 쓰던 머티리얼의 보류 갱신을 먼저 보낸다 — 해제 직전에 칸을 비운 갱신
+        // (OffscreenLayer 표면 해제 — SurfaceRecorder가 칸을 비운 뒤 ReleaseTexture를 부른다)이
+        // 해제보다 늦게 가면 그 사이 머티리얼이 해제된 텍스처로 실패 판정된다(Docs/Design/UiToolkit
+        // 41.15절 b7b1 7항).
+        FlushMaterialUpdatesUsing(texture);
+        // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
         PostMaterialTextureUpdates(texture);
         // 대기 중인 추적 업로드를 Retire보다 먼저 제출한다(ResizeRenderTarget과 같은 이유).
         PostUploadSubmit();

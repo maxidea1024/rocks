@@ -226,6 +226,16 @@ enum class ActorAdoptList : uint8 {
     Placed
 };
 
+// World::AdoptActors 실패의 세부 원인이다(같은 ErrorCode를 여러 검사가 돌려줄 때 호출자가
+// 구분한다).
+enum class ActorAdoptFailure : uint8 {
+    // 세부 원인이 없다(ErrorCode로 안다).
+    None,
+    // 구움 합성(최상위 root relative x 구간 transform)을 Transform으로 나타낼 수 없다(shear —
+    // Unsupported).
+    BakeNotRepresentable
+};
+
 // World::AdoptActors 옵션이다.
 struct ActorAdoptOptions {
     // 넣을 Level이다(null이면 영구 Level).
@@ -236,6 +246,8 @@ struct ActorAdoptOptions {
     Span<const Guid> entityIds;
     // 구간들이다(actorCount 합 = Actor 수).
     Span<const ActorAdoptGroup> groups;
+    // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
+    ActorAdoptFailure* failureCause = nullptr;
 };
 
 // World::AdoptActors 결과다.
@@ -861,16 +873,18 @@ public:
     // 잘못된 transform InvalidArgument, owner·instigator·attachParent가 이 World의 살아 있는 대상이
     // 아님 StaleHandle(파괴 대기 owner·instigator는 Destroyed), Actor가 아닌 root TypeMismatch,
     // Collect 규칙 위반(장부 밖이 아님·Outer·중복·부착 순환·깊이 InvalidArgument), Entity ID 0
-    // InvalidArgument·겹침 AlreadyExists, 구움 shear Unsupported, Static root를 Static 아닌
-    // attachParent에 붙임 InvalidArgument, 타입 규칙 위반(그 오류), 할당 실패 OutOfMemory.
+    // InvalidArgument·겹침 AlreadyExists, 구움 shear Unsupported(options.failureCause에
+    // BakeNotRepresentable), Static root를 Static 아닌 attachParent에 붙임 InvalidArgument, 타입
+    // 규칙 위반(그 오류), 할당 실패 OutOfMemory.
     Result<ActorAdoption> AdoptActors(Span<RootRef<Object>> actors,
                                       const ActorAdoptOptions& options,
                                       Span<uint8> groupFailed = {}) noexcept;
 
     // 열린 생성 문맥의 노드를 level 클러스터에 가입시킨다(Commit 전 prepare에서 부른다 — 12.2절).
     // Outer 없는 Actor 노드(완전한 필드 배치 타입만 소속이 된다)와 소속이 된 Actor를 outermost로
-    // 가진 노드가 가입한다. 노드는 Outer가 자손보다 앞서는 순서다(graph 노드 순서). Level이
-    // 클러스터가 아니면 아무것도 하지 않는다.
+    // 가진 Component 노드가 가입한다(Component가 아닌 Inner는 실행 중 파괴가 놓지 않으므로 넣지
+    // 않는다 — SpawnActor·AddComponent 규칙). 노드는 Outer가 자손보다 앞서는 순서다(graph 노드
+    // 순서). Level이 클러스터가 아니면 아무것도 하지 않는다.
     //
     // 사용 예(WorldBodyPrepare 콜백 안):
     //   return world.PrepareActorCluster(transaction, level, nodes);
@@ -879,6 +893,21 @@ public:
     // 오류.
     Result<void> PrepareActorCluster(ConstructionContext& transaction, ObjectHandle level,
                                      Span<const ObjectHandle> nodes) const noexcept;
+
+    // 바깥 생성 허가(BeginExternalCreation)로 만들어 공개했지만 장부에 넣지 않은 root 묶음을
+    // 정리한다(AdoptActors 전에 실패한 spawn — Docs/Design/Prefab 12.5절). root마다 부분 트리의
+    // 노드를 안쪽부터 파괴 요청하고(클러스터 소속은 root가 살아 있으면 함께 살아 남으므로 root만
+    // 놓으면 Level이 내려갈 때까지 남는다) root를 비운다. 빈 root는 건너뛴다. 이미 장부에 든
+    // Actor·Component와 편입된 Level은 파괴하지 않고 Log Error와 함께 비우기만 한다(계약 위반 —
+    // DestroyActor·DestroyComponent·DestroyLevel을 쓴다).
+    // Game 스레드 전용이다. 오류는 없다(부분 트리 목록 실패는 root만 놓고 Log Error).
+    //
+    // 사용 예(이벤트 바인딩 실패 뒤):
+    //   if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
+    //       world.DiscardUnadopted(held);
+    //       return bound;
+    //   }
+    void DiscardUnadopted(Span<RootRef<Object>> roots) noexcept;
 
     // --- 외부 장부 칸(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.3절) ---
 
@@ -1408,6 +1437,9 @@ private:
     void FlushSystemStateUpdates() noexcept;
     // AddComponent의 타입 규칙·EditorOnly 검사다(등록 전).
     Result<void> CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept;
+    // 레코드에 든 actor의 모든 Component에 같은 검사를 한 번에 한다(묶음 편입 — Component마다
+    // 후보를 한 번 읽고 규칙 있는 Component만 나머지와 대조해 O(규칙 Component 수 x n)).
+    Result<void> CheckActorComponentRules(ObjectHandle actor) noexcept;
     // Commit한 component를 World 장부에 넣는다(world_·owner_, Component 색인, Actor 레코드 목록 —
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.

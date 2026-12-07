@@ -206,6 +206,13 @@ public:
     // 않는다. VM을 다시 부르지 않고 할당하지 않는다(표지만 — 통지는 VM 진입이 끝난 뒤 host가 한다).
     virtual void OnFieldWritten(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                                 uint32 field) noexcept;
+
+    // ---- ScriptRuntime 12절 EI2f9(f9-D3) — 기본 구현은 0(component 초안을 받지 않는다). ----
+    // 초기값 캡처 중 `NEWC`(소유 component 필드 초기값)가 만드는 초안 index(캡처 한 번 안에서
+    // 0부터)의 handle이다. Registry handle이 될 수 없는 0 아닌 값이어야 하고(IsAlive가 거짓 — VM은
+    // 초안을 생존 검사에 넘기지 않는다) 같은 index에 같은 값이어야 한다(두 번 캡처 비교). 0이면
+    // NEWC가 ContractViolation이다(캡처는 NeedsInit). VM을 다시 부르지 않고 할당하지 않는다.
+    virtual uint64 ComponentDraftHandle(uint32 index) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

@@ -332,6 +332,8 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
         views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
         views[index].renderSize = IntVec2(192, 108);
         views[index].bufferSize = IntVec2(192, 108);
+        // 정확 대조라 jitter가 없어야 한다(29.9절 — 기본 AA는 TAA).
+        views[index].post.antiAliasing = render::AntiAliasingMethod::None;
     }
 
     views[1].projection = render::ViewProjection::Orthographic;

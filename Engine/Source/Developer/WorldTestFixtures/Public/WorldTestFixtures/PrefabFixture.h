@@ -13,6 +13,9 @@
 // - PrefabCacheActor: 복제 제외(DuplicateTransient) 필드 — 원형 본문에는 남고 spawn이 건너뛴다.
 // - PrefabSoftActor: 쓰임마다 다른 Soft 필드(plain·LazyLoad·EditorOnly·Required) — 저장 의존 분류.
 // - PrefabEventComponent: 이벤트 필드와 바인딩 대상 함수 — 원형 밖 이벤트 바인딩 거부.
+// - PrefabHookActor: 깨우기 hook을 시험이 조종한다(PF3 spawn — 건 함수를 깨울 때마다 먼저 부르고
+//   failAwake면 OnAwake 실패 — hook 안 spawn·인스턴스 하나만 실패,
+//   Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.9절).
 namespace rocks::world_fixture {
 
 ROCKS_CLASS(Transient)
@@ -86,6 +89,27 @@ public:
 
     ROCKS_PROPERTY(Params = "amount") Event<int32> fired;
     ROCKS_PROPERTY() int32 total = 0;
+};
+
+ROCKS_CLASS()
+class PrefabHookActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    // 깨울 때마다 부르는 시험 함수다(user는 건 쪽 상태).
+    using AwakeHook = void (*)(PrefabHookActor& actor, void* user) noexcept;
+
+    // hook을 건다(null이면 푼다). 시험 스레드 전용이다(PrefabFixture.cpp).
+    ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
+
+    // 건 hook을 먼저 부르고(hook이 failAwake를 켤 수 있다) failAwake면 InvalidArgument, 아니면
+    // 성공한다.
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    // 참이면 OnAwake가 실패한다(원형에 저장해 spawn한 Actor가 실패하게 한다).
+    ROCKS_PROPERTY() bool failAwake = false;
 };
 
 } // namespace rocks::world_fixture

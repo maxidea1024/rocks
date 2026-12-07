@@ -33,6 +33,9 @@
 //                                  W 키 눌림을 넣는다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
+//                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
+//                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
+//                                  RS6d3 — TAA 시퀀스)
 //                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
 //                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
 //                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
@@ -73,6 +76,7 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
             "[--no-splash] [--capture <png> [--capture-frame N]] "
+            "[--camera-path rotate|fast|cut|cut-reference] "
             "[--config <file>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... "
             "[--trace-file <path>]\n");
@@ -217,6 +221,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--inject-key-at-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.injectKeyAtFrame)) {
+            ++index;
+        } else if (Is(argument, "--camera-path") && hasValue &&
+                   sandbox::screen::ParseScreenCameraPath(arguments[index + 1],
+                                                          options.cameraPath)) {
             ++index;
         } else if (Is(argument, "--resize-at-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.resizeAtFrame)) {

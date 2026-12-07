@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
+#include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
 
 // 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d).
@@ -43,7 +44,7 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
-      nodeIndex_(allocator), roots_(allocator), types_(allocator) {
+      nodeIndex_(allocator), roots_(allocator), types_(allocator), judged_(allocator) {
 }
 
 Result<uint32> PrefabArchetype::FindNode(const Guid& node) const noexcept {
@@ -95,14 +96,13 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
 
     const AssetId asset = input.asset;
     // 1. 표 판정(11.2절 — 해석된 원형은 spawn용이라 읽기 전용 열기가 없다).
-    bool changedDefaults = false;
+    WorldBodyTableCheck check(allocator);
     {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         WorldBodyTableOptions options;
         options.configuration = configuration;
         options.label = "Prefab body";
         options.diagnostic = &code;
-        WorldBodyTableCheck check(allocator);
         if (auto judged = CheckWorldBodyTables(
                 allocator, types,
                 WorldBodyTables{input.bodyTypes.View(), input.bodySubobjects.View()}, options,
@@ -110,8 +110,6 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
             !judged) {
             return ArchetypeFail<Out>(failure, code, judged.Error(), asset);
         }
-
-        changedDefaults = !check.changedDefaults.IsEmpty();
     }
 
     // 2. NodeTable과 objectCount, 노드 정보.
@@ -185,6 +183,8 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
         }
 
+        archetype.holdsSoftEntityIds_ =
+            archetype.holdsSoftEntityIds_ || MayHoldSoftEntityIds(lease.Value());
         (void)archetype.types_.TryPushBack(Move(lease.Value()));
     }
 
@@ -204,7 +204,7 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     archetype.asset_ = asset;
     archetype.resolvedRevision_ = input.resolvedRevision;
     archetype.configuration_ = configuration;
-    archetype.changedDefaults_ = changedDefaults;
+    archetype.judged_ = Move(check);
     archetype.body_ = Move(input.body);
     archetype.nodeInfo_ = Move(input.nodeInfo);
     archetype.bodyTypes_ = Move(input.bodyTypes);

@@ -32,6 +32,12 @@ constinit CVar<float> ScreenPercentageVar =
               "a positive value renders at that percent of the output size (1 to 400).")
         .Range(0.0f, 400.0f);
 
+constinit CVar<int32> TemporalUpsamplingVar =
+    cvar::Var("render.temporal_aa.upsampling", 1)
+        .Help("Temporal AA of the host scene views: upsample to the output size (1) or filter at "
+              "the render size and spatially upscale after tone mapping (0).")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
         .Help("Forward+ light grid cell size in pixels.")
@@ -67,6 +73,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     return context.Register(renderer_settings_detail::DepthPrepassVar,
                             renderer_settings_detail::RenderPathVar,
                             renderer_settings_detail::ScreenPercentageVar,
+                            renderer_settings_detail::TemporalUpsamplingVar,
                             renderer_settings_detail::LightGridPixelSizeVar,
                             renderer_settings_detail::LightGridSizeZVar,
                             renderer_settings_detail::LightGridMaxLightsPerCellVar,
@@ -90,6 +97,10 @@ bool DepthPrepassSetting() noexcept {
 
 RenderPath RenderPathSetting() noexcept {
     return static_cast<RenderPath>(renderer_settings_detail::RenderPathVar.Get());
+}
+
+bool TemporalUpsamplingSetting() noexcept {
+    return renderer_settings_detail::TemporalUpsamplingVar.Get() != 0;
 }
 
 float ScreenPercentageSetting() noexcept {

@@ -507,7 +507,7 @@ sparks::VmFaultKind ScriptHost::GetContainerField(sparks::VmHostCall& call, cons
 }
 
 sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, const Binding& binding,
-                                                  ObjectHandle object) noexcept {
+                                                  const PathTarget& target) noexcept {
     if (call.Buffers().Size() == 0) {
         return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
     }
@@ -556,6 +556,15 @@ sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, cons
 
     // 원소 수가 필드 상한을 넘으면 상자를 분리하기 전에 거부한다(B33 경고·값 유지 — 엔진의 데이터
     // 상한, 12절 EI2f6).
+    if (binding.maxElements != 0 && count > binding.maxElements &&
+        target.GetKind() == PathTarget::Kind::Staged) {
+        Log::Error(LogScriptHostContainer,
+                   "Script component argument '{Member}' has {Count} elements, over its limit "
+                   "{Limit}",
+                   binding.name, count, binding.maxElements);
+        return Fault(call, binding, "write the field", ErrorCode::CapacityExceeded);
+    }
+
     if (binding.maxElements != 0 && count > binding.maxElements) {
         Log::Warning(LogScriptHostContainer,
                      "Script assignment to engine field '{Member}' has {Count} elements, over its "
@@ -568,10 +577,10 @@ sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, cons
     const ElementKind elementKind = ElementKindOf(binding.element);
     if (elementKind == ElementKind::StrongRef ||
         (elementKind == ElementKind::Struct && LayoutHasStrongReference(binding.structLayout))) {
-        return WriteRegistryContainer(call, binding, object, value);
+        return WriteRegistryContainer(call, binding, target, value);
     }
 
-    auto kind = FieldWriteKind(object, binding.member);
+    auto kind = FieldWriteKind(target, binding.member);
     if (!kind) {
         return Fault(call, binding, "write the field", kind.Error());
     }
@@ -580,7 +589,7 @@ sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, cons
     AggregateSource source;
     source.containerWrite = true;
     source.container = value;
-    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+    return CommitAggregate(call, binding, target, (kind.Value() & SetterField) != 0, source);
 }
 
 Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& binding,
@@ -672,7 +681,8 @@ Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& bin
 }
 
 sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
-                                                       const Binding& binding, ObjectHandle object,
+                                                       const Binding& binding,
+                                                       const PathTarget& target,
                                                        const sparks::VmBuffer* value) noexcept {
     // 모든 원소를 미리 검증한 뒤 통지 묶음 하나 안에서 객체 경로로 Clear 뒤 넣는다(12절 EI2f6b —
     // f5f 참조 struct와 같은 논리). 검증: 참조는 살아 있으면 원소 기대 클래스, 참조 struct 원소는
@@ -714,29 +724,35 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
     }
 
     // setter·객체 밖 Registry 컨테이너 필드는 받지 않는다(CN2b 등록 거부 — 방어).
-    if (auto writeKind = FieldWriteKind(object, binding.member);
+    if (auto writeKind = FieldWriteKind(target, binding.member);
         !writeKind || (writeKind.Value() & SetterField) != 0) {
         return Fault(call, binding, "write the field",
                      writeKind ? ErrorCode::Unsupported : writeKind.Error());
     }
 
     // 비우기는 파괴 요청된 owner에도 되지만 넣기는 Alive가 필요하다 — Clear 전에 본다(넣기 실패로
-    // 필드가 빈 채로 남지 않게).
-    if (auto lifecycle = registry_->InspectLifecycle(access_, object);
-        !lifecycle || lifecycle.Value() != ObjectLifecycle::Alive) {
-        return Fault(call, binding, "write the field", ErrorCode::Destroyed);
+    // 필드가 빈 채로 남지 않게). staged 객체(EI2f9 재생)는 공개 전이라 통지 묶음도 없다.
+    const bool staged = target.GetKind() == PathTarget::Kind::Staged;
+    if (!staged) {
+        auto lifecycle = registry_->InspectLifecycle(access_, target.Object());
+        if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive) {
+            return Fault(call, binding, "write the field", ErrorCode::Destroyed);
+        }
     }
 
     // ObjectRefMap 값은 키 경로 쓰기가 넣기·교체를 함께 한다(PropertyPath의 Map 항목 규칙 —
     // Registry Map도 같다).
-    auto group = registry_->BeginNotifyGroup(access_);
-    if (!group) {
-        return Fault(call, binding, "write the field", group.Error());
+    Result<NotifyGroup> group = Result<NotifyGroup>::Failure(ErrorCode::Unsupported);
+    if (!staged) {
+        group = registry_->BeginNotifyGroup(access_);
+        if (!group) {
+            return Fault(call, binding, "write the field", group.Error());
+        }
     }
 
     const PathStep top{binding.member};
     Result<void> written =
-        PathClear(*registry_, access_, object, PropertyPath{Span<const PathStep>(&top, 1)});
+        PathClear(*registry_, access_, target, PropertyPath{Span<const PathStep>(&top, 1)});
     for (uint32 index = 0; written && index < count; ++index) {
         const uint64* slots = sparks::VmContainerElement(value, index);
         if (map) {
@@ -751,7 +767,7 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
                 const PathKey pathKey{key.kind, wire.View()};
                 const PathStep step{binding.member, 0, PathSelector::Key};
                 written = WriteElement(
-                    object,
+                    target,
                     PropertyPath{Span<const PathStep>(&step, 1), Span<const PathKey>(&pathKey, 1)},
                     binding.element, binding.structLayout, slots + keySlots);
             }
@@ -762,9 +778,9 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
         const PathStep step{binding.member, index, PathSelector::Index};
         const PropertyPath path{Span<const PathStep>(&step, 1)};
         if (kind == ElementKind::Struct) {
-            written = PathInsertElement(*registry_, access_, object, path, nullptr);
+            written = PathInsertElement(*registry_, access_, target, path, nullptr);
             if (written) {
-                written = WriteElement(object, path, binding.element, binding.structLayout, slots);
+                written = WriteElement(target, path, binding.element, binding.structLayout, slots);
             }
 
             continue;
@@ -773,11 +789,13 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
         FieldValue element(*allocator_);
         written = ElementValue(binding.element, slots, element);
         if (written) {
-            written = PathInsertElement(*registry_, access_, object, path, &element);
+            written = PathInsertElement(*registry_, access_, target, path, &element);
         }
     }
 
-    group.Value().End();
+    if (!staged) {
+        group.Value().End();
+    }
     if (written) {
         return sparks::VmFaultKind::None;
     }

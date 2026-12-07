@@ -22,6 +22,7 @@
 // 칸, DestroyLevel, Placed 목록.
 using namespace rocks;
 using world_fixture::SubobjectActor;
+using world_fixture::SubobjectClashActor;
 namespace world_actor_adoption_tests_file {
 
 namespace {
@@ -109,6 +110,8 @@ void OnLedgerRelease(ObjectHandle actor, uint32 entry, void* user) noexcept {
 }
 
 constexpr uint32 MaxBatch = 4;
+// 장부 밖 정리 뒤 전체 수집이 회수를 마칠 때까지 돌리는 프레임 수다(기본 예산으로 몇 개 객체).
+constexpr uint32 DiscardReclaimFrames = 8;
 constexpr uint32 MaxBatchNodes = 64;
 
 struct AdoptWorld {
@@ -420,6 +423,18 @@ TEST(World_AdoptActorsRejectsWithoutChange) {
         CHECK(!world.GetActorState(actor));
     }
 
+    // 타입 규칙(Actor마다 한 번 보는 묶음 검사): 선언 subobject 둘이 unique 규칙에 걸린다.
+    {
+        RootRef<Object> held[1];
+        REQUIRE(env.Build(ObjectTypeIdOf<SubobjectClashActor>(), 1, held));
+        const ObjectHandle actor = held[0].Handle();
+        const Guid ids[] = {Guid{0xD3, 1}};
+        const ActorAdoptGroup groups[] = {Group(1)};
+        auto adopted = world.AdoptActors(held, Options(ids, groups));
+        CHECK(!adopted && adopted.Error() == ErrorCode::AlreadyExists);
+        CHECK(!world.GetActorState(actor));
+    }
+
     auto lists = world.With<Level>(world.PersistentLevel(), [](Level& value) noexcept {
         return value.SpawnedActors().Size();
     });
@@ -689,6 +704,56 @@ TEST(World_LevelMembershipClassifiesExpandedPrefab) {
     CHECK(actor && actor.Value() == LevelMembership::ExpandedPrefab);
     auto inner = membership.Classify(world.Objects(), world.Access(), env.RootOf(expanded));
     CHECK(inner && inner.Value() == LevelMembership::ExpandedPrefab);
+    REQUIRE(world.Shutdown());
+}
+
+// 장부 밖 정리: 바깥 생성 허가로 만들어 Commit했지만 편입하지 않은 묶음은 DiscardUnadopted가
+// 부분 트리 노드(클러스터에 가입한 선언 subobject 포함)마다 파괴 요청하고 root를 비운다. 이미
+// 장부에 든 Actor는 파괴하지 않는다(Log Error).
+TEST(World_DiscardUnadoptedReleasesSubtree) {
+    AdoptWorld env(14);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const ObjectHandle level = world.PersistentLevel();
+    RootRef<Object> held[1];
+    REQUIRE(env.Build(ObjectTypeIdOf<SubobjectActor>(), 1, held, level, true));
+    const ObjectHandle actor = held[0].Handle();
+    const ObjectHandle root = env.RootOf(actor);
+    REQUIRE(!root.IsNull());
+    world.DiscardUnadopted(held);
+    CHECK(held[0].Handle().IsNull());
+    // 클러스터 소속까지 회수된다(root만 놓았다면 소속 subobject가 Level과 함께 남는다).
+    world.RequestFullCollection();
+    for (uint32 frame = 0; frame < DiscardReclaimFrames; ++frame) {
+        REQUIRE(env.Frame());
+    }
+
+    CHECK(world.Objects().InspectLifecycle(world.Access(), actor).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(world.Objects().InspectLifecycle(world.Access(), root).Error() == ErrorCode::StaleHandle);
+
+    RootRef<Object> adopted[1];
+    REQUIRE(env.Build(ObjectTypeIdOf<SubobjectActor>(), 1, adopted));
+    const ObjectHandle kept = adopted[0].Handle();
+    const Guid ids[] = {Guid{0xD1, 1}};
+    const ActorAdoptGroup groups[] = {Group(1)};
+    REQUIRE(world.AdoptActors(adopted, Options(ids, groups)));
+    RootRef<Object> pinned[1];
+    auto pin = world.Objects().TryPin<Object>(world.Access(), kept);
+    REQUIRE(pin);
+    pinned[0] = Move(pin.Value());
+    world.DiscardUnadopted(pinned);
+    CHECK(pinned[0].Handle().IsNull());
+    CHECK(world.GetActorState(kept).Value() == ActorState::Initialized);
+    // 편입한 Actor의 Component도 파괴하지 않는다.
+    const ObjectHandle keptRoot = env.RootOf(kept);
+    auto componentPin = world.Objects().TryPin<Object>(world.Access(), keptRoot);
+    REQUIRE(componentPin);
+    pinned[0] = Move(componentPin.Value());
+    world.DiscardUnadopted(pinned);
+    CHECK(pinned[0].Handle().IsNull());
+    CHECK(env.RootOf(kept) == keptRoot);
+    CHECK(world.Objects().InspectLifecycle(world.Access(), keptRoot).IsOk());
     REQUIRE(world.Shutdown());
 }
 

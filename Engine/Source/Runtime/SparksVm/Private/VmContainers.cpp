@@ -29,6 +29,7 @@ constexpr uint32 VmMarkerSlotLimit = 32;
 
 constexpr uint32 VmBufBank = static_cast<uint32>(BytecodeBank::Buf);
 constexpr uint32 VmScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+constexpr uint32 VmContainerRefBank = static_cast<uint32>(BytecodeBank::Ref);
 
 // 지금 frame의 bank별 레지스터다(VmExecution::Banks와 같은 모양 — 그 타입은 private이다).
 struct VmBankView {
@@ -362,6 +363,17 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
     const uint32 bb = DecodeB(word);
     const uint32 c = DecodeC(word);
     const VmLayout layout = VmDecodeMarker(marker);
+    // 캡처의 component 초안은 원소·key로 담지 않는다(EI2f9 f9-D3 — 초안은 instance 자리 하나).
+    if (op == Opcode::Append || op == Opcode::Put || op == Opcode::SetE) {
+        const uint32 valueAt = op == Opcode::Append ? bb : c;
+        if ((layout.valueBank == VmContainerRefBank &&
+             DraftAmong(banks.r + valueAt, layout.valueSlots)) ||
+            (op != Opcode::Append && layout.keyBank == VmContainerRefBank &&
+             DraftAmong(banks.r + bb, layout.keySlots))) {
+            return VmFaultKind::ContractViolation;
+        }
+    }
+
     // 표지의 묶음이 버퍼의 배치(key 자리면 useKey)와 같은지다. 배치가 아직 없는(빈) 버퍼는 맞는
     // 것으로 본다 — 다른 배치의 명령이 버퍼 밖을 읽거나 쓰지 않게 한다(SparksVm 2.2절).
     auto matches = [](const VmBuffer* buffer, uint32 bank, uint32 slots, bool useKey) noexcept {
