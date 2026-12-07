@@ -13,8 +13,9 @@ ROCKS_STRUCT()
 struct BlendAttributesProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() MaterialAttributeBlend pixelAttributeBlendType = MaterialAttributeBlend::Blend;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Material Attributes")
+    MaterialAttributeBlend pixelAttributeBlendType = MaterialAttributeBlend::Blend;
+    ROCKS_PROPERTY(Edit, Category = "Material Attributes")
     MaterialAttributeBlend vertexAttributeBlendType = MaterialAttributeBlend::Blend;
 };
 

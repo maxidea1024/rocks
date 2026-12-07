@@ -11,13 +11,15 @@ struct MaterialForwardTraits {
     ROCKS_GENERATED_BODY()
 
     // UE bForwardRenderUsePreintegratedGFForSimpleIBL.
-    ROCKS_PROPERTY() bool preintegratedSimpleIbl = false;
+    ROCKS_PROPERTY(Edit, Category = "Forward Shading",
+                   DisplayName = "PreintegratedGF For Simple IBL")
+    bool preintegratedSimpleIbl = false;
     // UE bUseHQForwardReflections.
-    ROCKS_PROPERTY() bool highQualityReflections = false;
+    ROCKS_PROPERTY(Edit, Category = "Forward Shading") bool highQualityReflections = false;
     // UE bForwardBlendsSkyLightCubemaps.
-    ROCKS_PROPERTY() bool blendSkyLightCubemaps = false;
+    ROCKS_PROPERTY(Edit, Category = "Forward Shading") bool blendSkyLightCubemaps = false;
     // UE bUsePlanarForwardReflections.
-    ROCKS_PROPERTY() bool planarReflections = false;
+    ROCKS_PROPERTY(Edit, Category = "Forward Shading") bool planarReflections = false;
 };
 
 } // namespace rocks::material

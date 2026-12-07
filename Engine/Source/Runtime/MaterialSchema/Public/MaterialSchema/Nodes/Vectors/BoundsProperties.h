@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct BoundsProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() BoundsType type = BoundsType::InstanceLocal;
+    ROCKS_PROPERTY(Edit, Category = "Bounds") BoundsType type = BoundsType::InstanceLocal;
 };
 
 } // namespace rocks::material

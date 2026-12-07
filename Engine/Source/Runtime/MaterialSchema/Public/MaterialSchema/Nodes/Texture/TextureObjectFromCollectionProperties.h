@@ -16,8 +16,9 @@ struct TextureObjectFromCollectionProperties {
 
     // TODO(MPQ-TextureCollection): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
     // 기대 클래스는 TextureCollection다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference textureCollectionObject;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture Collection")
+    MaterialAssetReference textureCollectionObject;
+    ROCKS_PROPERTY(Edit, Category = "Texture Collection")
     TextureCollectionMemberType textureType = TextureCollectionMemberType::Texture2D;
 };
 

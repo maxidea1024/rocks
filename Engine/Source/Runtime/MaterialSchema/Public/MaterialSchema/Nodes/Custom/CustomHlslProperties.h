@@ -25,15 +25,17 @@ struct CustomHlslProperties {
 
     // HLSL 본문이다. UE 생성자는 이름 없는 입력 하나를 더하지만 Rocks 새 노드는 입력이 없다(배열
     // 기본값은 정적 data로 주지 않는다).
-    ROCKS_PROPERTY() String code;
-    ROCKS_PROPERTY() CustomOutputType outputType = CustomOutputType::Float3;
-    ROCKS_PROPERTY() String description;
-    ROCKS_PROPERTY() Array<CustomInput> inputs;
-    ROCKS_PROPERTY() Array<CustomOutput> additionalOutputs;
-    ROCKS_PROPERTY() Array<CustomDefine> additionalDefines;
-    ROCKS_PROPERTY() Array<String> includeFilePaths;
-    ROCKS_PROPERTY() CustomClipInstruction containsClipInstruction = CustomClipInstruction::Search;
-    ROCKS_PROPERTY() bool showCode = false;
+    ROCKS_PROPERTY(Edit, Category = "Custom", MultiLine) String code;
+    ROCKS_PROPERTY(Edit, Category = "Custom")
+    CustomOutputType outputType = CustomOutputType::Float3;
+    ROCKS_PROPERTY(Edit, Category = "Custom") String description;
+    ROCKS_PROPERTY(Edit, Category = "Custom") Array<CustomInput> inputs;
+    ROCKS_PROPERTY(Edit, Category = "Custom") Array<CustomOutput> additionalOutputs;
+    ROCKS_PROPERTY(Edit, Category = "Custom") Array<CustomDefine> additionalDefines;
+    ROCKS_PROPERTY(Edit, Category = "Custom") Array<String> includeFilePaths;
+    ROCKS_PROPERTY(Edit, Category = "Custom")
+    CustomClipInstruction containsClipInstruction = CustomClipInstruction::Search;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Custom") bool showCode = false;
 };
 
 } // namespace rocks::material

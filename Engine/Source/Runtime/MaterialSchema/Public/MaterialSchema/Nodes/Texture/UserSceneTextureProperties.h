@@ -12,9 +12,9 @@ ROCKS_STRUCT()
 struct UserSceneTextureProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name userSceneTexture;
-    ROCKS_PROPERTY() bool filtered = false;
-    ROCKS_PROPERTY() bool clamped {};
+    ROCKS_PROPERTY(Edit, Category = "User Scene Texture") Name userSceneTexture;
+    ROCKS_PROPERTY(Edit, Category = "User Scene Texture") bool filtered = false;
+    ROCKS_PROPERTY(Edit, Category = "User Scene Texture") bool clamped {};
 };
 
 } // namespace rocks::material

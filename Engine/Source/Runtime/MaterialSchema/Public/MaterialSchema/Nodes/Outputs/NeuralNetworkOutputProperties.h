@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct NeuralNetworkOutputProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() NeuralIndexType neuralIndexType = NeuralIndexType::TextureIndex;
+    ROCKS_PROPERTY(Edit, Category = "Default", DisplayName = "Index Type")
+    NeuralIndexType neuralIndexType = NeuralIndexType::TextureIndex;
 };
 
 } // namespace rocks::material

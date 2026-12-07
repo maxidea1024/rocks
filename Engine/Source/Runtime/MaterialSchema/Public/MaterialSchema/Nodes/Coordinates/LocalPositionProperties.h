@@ -12,9 +12,10 @@ ROCKS_STRUCT()
 struct LocalPositionProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Local Position", DisplayName = "Shader Offsets")
     PositionIncludedOffsets includedOffsets = PositionIncludedOffsets::IncludeOffsets;
-    ROCKS_PROPERTY() LocalPositionOrigin localOrigin = LocalPositionOrigin::Instance;
+    ROCKS_PROPERTY(Edit, Category = "Local Position")
+    LocalPositionOrigin localOrigin = LocalPositionOrigin::Instance;
 };
 
 } // namespace rocks::material

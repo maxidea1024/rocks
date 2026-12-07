@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct SceneColorProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
+    ROCKS_PROPERTY(Edit, Category = "Scene Color")
+    SceneAttributeInputMode inputMode = SceneAttributeInputMode::Coordinates;
 };
 
 } // namespace rocks::material

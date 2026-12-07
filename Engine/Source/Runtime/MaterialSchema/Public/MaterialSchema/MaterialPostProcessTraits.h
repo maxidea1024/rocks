@@ -13,20 +13,30 @@ ROCKS_STRUCT()
 struct MaterialPostProcessTraits {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() BlendableLocation location = BlendableLocation::SceneColorAfterTonemapping;
-    ROCKS_PROPERTY() int32 priority = 0;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", DisplayName = "Blendable Location")
+    BlendableLocation location = BlendableLocation::SceneColorAfterTonemapping;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", DisplayName = "Blendable Priority")
+    int32 priority = 0;
     // 후처리 volume 혼합 대상인가(UE bIsBlendable).
-    ROCKS_PROPERTY() bool blendable = true;
-    ROCKS_PROPERTY() bool outputAlpha = false;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", DisplayName = "Is Blendable")
+    bool blendable = true;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material") bool outputAlpha = false;
     // 사용자 scene texture 이름과 해상도 나눗수(UE UserSceneTexture·UserTextureDivisor).
-    ROCKS_PROPERTY() Name userSceneTexture;
-    ROCKS_PROPERTY() int32 userTextureDivisorX = 0;
-    ROCKS_PROPERTY() int32 userTextureDivisorY = 0;
-    ROCKS_PROPERTY() Name resolutionRelativeToInput;
-    ROCKS_PROPERTY() bool disablePreExposureScale = false;
-    ROCKS_PROPERTY() bool stencilTest = false;
-    ROCKS_PROPERTY() StencilCompare stencilCompare = StencilCompare::Less;
-    ROCKS_PROPERTY() uint8 stencilRef = 0;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material") Name userSceneTexture;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material") int32 userTextureDivisorX = 0;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material") int32 userTextureDivisorY = 0;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material",
+                   DisplayName = "Resolution Relative To Input")
+    Name resolutionRelativeToInput;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material") bool disablePreExposureScale = false;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", Advanced,
+                   DisplayName = "Enable Stencil Test")
+    bool stencilTest = false;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", Advanced, EnableIf = "stencilTest")
+    StencilCompare stencilCompare = StencilCompare::Less;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material", Advanced, EnableIf = "stencilTest",
+                   DisplayName = "Stencil Ref Value")
+    uint8 stencilRef = 0;
 };
 
 } // namespace rocks::material

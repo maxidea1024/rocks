@@ -20,13 +20,15 @@ struct FunctionInputProperties {
     explicit FunctionInputProperties(Allocator& allocator) noexcept : description(allocator) {
     }
 
-    ROCKS_PROPERTY() Name inputName;
-    ROCKS_PROPERTY() String description;
-    ROCKS_PROPERTY() FunctionInputType inputType = FunctionInputType::Vector3;
-    ROCKS_PROPERTY() Vec4 previewValue {};
-    ROCKS_PROPERTY() bool usePreviewValueAsDefault {};
-    ROCKS_PROPERTY() int32 sortPriority {};
-    ROCKS_PROPERTY() BlendInputRelevance blendInputRelevance = BlendInputRelevance::General;
+    ROCKS_PROPERTY(Edit, Category = "Function Input") Name inputName;
+    ROCKS_PROPERTY(Edit, Category = "Function Input") String description;
+    ROCKS_PROPERTY(Edit, Category = "Function Input")
+    FunctionInputType inputType = FunctionInputType::Vector3;
+    ROCKS_PROPERTY(Edit, Category = "Function Input") Vec4 previewValue {};
+    ROCKS_PROPERTY(Edit, Category = "Function Input") bool usePreviewValueAsDefault {};
+    ROCKS_PROPERTY(Edit, Category = "Material Expression") int32 sortPriority {};
+    ROCKS_PROPERTY(Edit, Category = "Function Input")
+    BlendInputRelevance blendInputRelevance = BlendInputRelevance::General;
     // 입력 id다(함수 호출 노드의 동적 핀 키 P_<id> — NodeGraph GD2).
     ROCKS_PROPERTY() Guid id {};
 };

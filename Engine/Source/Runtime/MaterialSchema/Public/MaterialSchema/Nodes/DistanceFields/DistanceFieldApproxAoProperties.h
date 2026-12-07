@@ -13,9 +13,13 @@ ROCKS_STRUCT()
 struct DistanceFieldApproxAoProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
-    ROCKS_PROPERTY() uint32 numSteps = 1;
-    ROCKS_PROPERTY() float stepScaleDefault = 3.0f;
+    ROCKS_PROPERTY(Edit, Category = "Distance Field Approx AO")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Distance Field Approx AO", SliderMin = 1, SliderMax = 4)
+    uint32 numSteps = 1;
+    ROCKS_PROPERTY(Edit, Category = "Distance Field Approx AO", DisplayName = "Step Scale",
+                   SliderMin = 1.0, SliderMax = 8.0)
+    float stepScaleDefault = 3.0f;
 };
 
 } // namespace rocks::material

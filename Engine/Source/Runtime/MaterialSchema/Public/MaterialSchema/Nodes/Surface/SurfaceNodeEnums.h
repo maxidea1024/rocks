@@ -14,7 +14,7 @@ ROCKS_ENUM()
 enum class SubsurfaceType : uint8 {
     None = 0,
     Wrap = 1,
-    TwoSidedWrap = 2,
+    TwoSidedWrap ROCKS_ENUMERATOR(DisplayName = "Two-Sided Wrap") = 2,
     Diffusion = 3,
     SimpleVolume = 5
 };

@@ -11,10 +11,10 @@ ROCKS_STRUCT()
 struct RotatorProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float centerX = 0.5f;
-    ROCKS_PROPERTY() float centerY = 0.5f;
-    ROCKS_PROPERTY() float speed = 0.25f;
-    ROCKS_PROPERTY() uint32 constCoordinate = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float centerX = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float centerY = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float speed = 0.25f;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") uint32 constCoordinate = 0;
 };
 
 } // namespace rocks::material

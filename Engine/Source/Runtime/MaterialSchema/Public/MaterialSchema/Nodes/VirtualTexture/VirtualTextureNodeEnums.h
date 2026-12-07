@@ -21,11 +21,14 @@ enum class RuntimeVirtualTextureAddressMode : uint8 {
 ROCKS_ENUM()
 enum class RuntimeVirtualTextureMaterialType : uint8 {
     BaseColor = 0,
-    Mask4 = 1,
-    BaseColorNormalRoughness = 2,
-    BaseColorNormalSpecular = 3,
-    BaseColorNormalSpecularYCoCg = 4,
-    BaseColorNormalSpecularMaskYCoCg = 5,
+    Mask4 ROCKS_ENUMERATOR(DisplayName = "Mask4") = 1,
+    BaseColorNormalRoughness ROCKS_ENUMERATOR(DisplayName = "Base Color, Normal, Roughness") = 2,
+    BaseColorNormalSpecular
+    ROCKS_ENUMERATOR(DisplayName = "Base Color, Normal, Roughness, Specular") = 3,
+    BaseColorNormalSpecularYCoCg
+    ROCKS_ENUMERATOR(DisplayName = "YCoCg Base Color, Normal, Roughness, Specular") = 4,
+    BaseColorNormalSpecularMaskYCoCg
+    ROCKS_ENUMERATOR(DisplayName = "YCoCg Base Color, Normal, Roughness, Specular, Mask") = 5,
     WorldHeight = 6,
     Displacement = 7
 };
@@ -34,11 +37,11 @@ enum class RuntimeVirtualTextureMaterialType : uint8 {
 // RE/Public/Materials/MaterialExpressionRuntimeVirtualTextureSample.h).
 ROCKS_ENUM()
 enum class RuntimeVirtualTextureMipValueMode : uint8 {
-    None = 0,
+    None ROCKS_ENUMERATOR(DisplayName = "Default") = 0,
     MipLevel = 1,
     MipBias = 2,
-    DerivativeUV = 4,
-    DerivativeWorld = 5
+    DerivativeUV ROCKS_ENUMERATOR(DisplayName = "Derivatives (UV Space)") = 4,
+    DerivativeWorld ROCKS_ENUMERATOR(DisplayName = "Derivatives (World Space)") = 5
 };
 
 } // namespace rocks::material

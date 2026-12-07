@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct ClampProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ClampMode clampMode = ClampMode::Clamp;
+    ROCKS_PROPERTY(Edit, Category = "Clamp") ClampMode clampMode = ClampMode::Clamp;
 };
 
 } // namespace rocks::material
