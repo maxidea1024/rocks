@@ -4,6 +4,7 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -55,6 +56,8 @@ struct ViewDesc {
     float preExposure = 1.0f;
     // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
     RenderPath renderPath = RenderPath::ForwardPlus;
+    // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
+    PostSettings post;
 };
 
 } // namespace rocks::render

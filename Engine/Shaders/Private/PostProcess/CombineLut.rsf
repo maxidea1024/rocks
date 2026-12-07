@@ -1,0 +1,31 @@
+// tone map LUT 합성이다(엔진 셰이더 타입 CombineLutCompute — Docs/Design/Renderer 29.4절 RS6a, UE
+// PostProcessCombineLUTs.usf MainCS의 기본 경로). 32³ 표본마다 로그 인코딩 값 (x, y, z) ÷ 31을 선형 색으로 풀고
+// (LogToLin(c) − LogToLin(0)), UE Filmic 색 경로(Color/FilmicToneCurve.rsh — 색 보정은 기본값 항등이라 뺀다)로
+// 선형 표시 색을 LutTarget(RGBA16Float 3D)에 쓴다. sRGB 부호화는 표시 대상 view가 한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/CombineLutConstants.rsh"
+#include "/Engine/Private/Color/FilmicToneCurve.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture3D<float4> LutTarget;
+
+[numthreads(8, 8, 1)]
+void CombineLutCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = (uint)CombineLut.lut.x;
+    if (any(id >= size)) {
+        return;
+    }
+
+    const float3 encoded = float3(id) * CombineLut.lut.y;
+    const float3 linearColor = max(PostLogToLin(encoded) - PostLogToLin(float3(0.0, 0.0, 0.0)), 0.0);
+    RocksFilmicParameters film;
+    film.slope = CombineLut.film.x;
+    film.toe = CombineLut.film.y;
+    film.shoulder = CombineLut.film.z;
+    film.blackClip = CombineLut.film.w;
+    film.whiteClip = CombineLut.filmWhite.x;
+    film.blueCorrection = CombineLut.filmWhite.y;
+    film.expandGamut = CombineLut.filmWhite.z;
+    film.toneCurveAmount = CombineLut.filmWhite.w;
+    LutTarget[id] = float4(RocksFilmicDisplayColor(linearColor, film), 1.0);
+}

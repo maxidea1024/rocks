@@ -382,4 +382,58 @@ struct alignas(16) DistortionApplyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
 };
 
+// 후처리 histogram CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 생성 HLSL
+// /Engine/Generated/RendererShaders/PostHistogramConstants.rsh, 셰이더는 PostHistogram.<멤버>로
+// 읽는다). Renderer/PostChainGpu가 Renderer/PostExposure.h 파라미터로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "PostHistogram", RootConstants)
+struct alignas(16) PostHistogramConstants {
+    // view 사각형 min x·y와 끝 x·y(끝은 제외)다.
+    shader::ShaderInt4 rect;
+    // histogram scale·bias, LuminanceMin, 1 ÷ preExposure다.
+    shader::ShaderFloat4 histogram;
+    // 휘도 가중 rgb와 흑 bucket 가중이다.
+    shader::ShaderFloat4 weights;
+    // 1 ÷ view 넓이(나머지 0)다.
+    shader::ShaderFloat4 area;
+    // x 방향 group 수(나머지 0)다.
+    shader::ShaderUint4 groups;
+};
+
+// 노출 CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 셰이더는 EyeAdaptation.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "EyeAdaptation", RootConstants)
+struct alignas(16) EyeAdaptationConstants {
+    // histogram scale·bias, 낮은·높은 백분율(비율)이다.
+    shader::ShaderFloat4 histogram;
+    // 최소·최대 평균 휘도, 회색 보정, 프레임 간격(초)이다.
+    shader::ShaderFloat4 luminance;
+    // 올림·내림 속도와 지수 배율 M 둘이다.
+    shader::ShaderFloat4 speed;
+    // 지수 전환 거리, 강제 목표(0·1), 수동(0·1 — histogram 없이 최소 평균), 이력 있음(0·1)이다.
+    shader::ShaderFloat4 control;
+    // histogram 행 수(나머지 0)다.
+    shader::ShaderUint4 rows;
+};
+
+// CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
+struct alignas(16) CombineLutConstants {
+    // filmic 기울기·toe·shoulder·black clip이다.
+    shader::ShaderFloat4 film;
+    // white clip, blue correction, 색역 확장, 곡선 양이다.
+    shader::ShaderFloat4 filmWhite;
+    // LUT 한 변 크기, 1 ÷ (크기 − 1)(나머지 0)이다.
+    shader::ShaderFloat4 lut;
+};
+
+// 후처리 tone map PS의 그리기별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 PostTonemap.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
+struct alignas(16) PostTonemapConstants {
+    // SceneColor view 사각형 min x·y와 출력 사각형 min x·y다.
+    shader::ShaderInt4 rect;
+    // 1 ÷ 출력 폭·높이, vignette 강도, 1 ÷ preExposure다.
+    shader::ShaderFloat4 outputScale;
+    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기(나머지 0)다.
+    shader::ShaderFloat4 vignette;
+};
+
 } // namespace rocks::render

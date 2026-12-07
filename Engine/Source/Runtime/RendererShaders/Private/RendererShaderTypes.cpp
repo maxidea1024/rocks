@@ -28,6 +28,10 @@ constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
+constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
+constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
+constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
+constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -412,6 +416,39 @@ constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
 
+// 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
+constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
+    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
+    shader::ShaderParameterLayoutOf<CombineLutConstants>()};
+constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostTonemapConstants>()};
+
+constexpr shader::ShaderTypeDesc MakePostChainType(shader::ShaderTypeName name, StringView source,
+                                                   StringView entry, uint32 stage,
+                                                   Span<const shader::ShaderParameterLayout> layouts)
+    noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
+    MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
+                      shader::ShaderStageCompute, PostHistogramLayouts);
+constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
+    MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
+                      shader::ShaderStageCompute, EyeAdaptationLayouts);
+constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
+    MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
+                      shader::ShaderStageCompute, CombineLutLayouts);
+constexpr shader::ShaderTypeDesc PostTonemapPixelDesc =
+    MakePostChainType(PostTonemapPixelType, PostTonemapSource, "PostTonemapPixel",
+                      shader::ShaderStagePixel, PostTonemapLayouts);
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -438,6 +475,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &PostHistogramComputeDesc,
+                                                   &EyeAdaptationComputeDesc,
+                                                   &CombineLutComputeDesc,
+                                                   &PostTonemapPixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
