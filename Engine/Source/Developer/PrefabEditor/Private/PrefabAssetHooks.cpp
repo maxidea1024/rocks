@@ -2,7 +2,7 @@
 #include <Core/Guid.h>
 #include <Object/ConstructionContext.h>
 #include <Prefab/PrefabAsset.generated.h>
-#include <Prefab/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include <Prefab/PrefabBody.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절).
@@ -46,64 +46,64 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     return Result<void>::Success();
 }
 
-// 복제가 다시 인코딩할 때 Component 노드의 NodeGuid를 원본 nodeInfo에서 찾는다(해석한 노드 handle의
+// 복제가 다시 인코딩할 때 Component 노드의 NodeGuid를 원본 nodeInfo에서 찾는다(해석한 노드 handle →
 // 노드 번호 — 본문 노드 순서).
 struct DuplicateGuids {
-    Span<const ObjectHandle> nodes;
+    explicit DuplicateGuids(Allocator& allocator) noexcept : index(allocator) {
+    }
+
+    HashMap<ObjectHandle, uint32> index;
     Span<const PrefabNodeInfo> info;
 
-    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept {
-        const auto* self = static_cast<const DuplicateGuids*>(user);
-        for (usize index = 0; index < self->nodes.Size() && index < self->info.Size(); ++index) {
-            if (self->nodes[index] == node) {
-                return Result<Guid>::Success(self->info[index].node);
+    // nodes(Stage 노드 순서)의 색인을 만든다. 오류: 할당 실패.
+    Result<void> Build(Span<const ObjectHandle> nodes) noexcept {
+        if (!index.Reserve(nodes.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize node = 0; node < nodes.Size(); ++node) {
+            if (auto inserted = index.Insert(nodes[node], static_cast<uint32>(node)); !inserted) {
+                return Result<void>::Failure(inserted.Error());
             }
         }
 
-        return Result<Guid>::Failure(ErrorCode::NotFound);
+        return Result<void>::Success();
+    }
+
+    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept {
+        const auto* self = static_cast<const DuplicateGuids*>(user);
+        const uint32* found = self->index.Find(node);
+        if (found == nullptr || *found >= self->info.Size()) {
+            return Result<Guid>::Failure(ErrorCode::NotFound);
+        }
+
+        return Result<Guid>::Success(self->info[*found].node);
     }
 };
 
-// 다시 인코딩한 표가 원본 표와 같은지다(다르면 클래스 배치·기본값이 저장 뒤 바뀌었다).
-bool SameTables(const WorldBodyDescription& description, Span<const WorldBodyType> types,
-                Span<const WorldBodySubobject> subobjects, uint32 objectCount) noexcept {
-    if (description.objectCount != objectCount || description.types.Size() != types.Size() ||
-        description.subobjects.Size() != subobjects.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < types.Size(); ++index) {
-        const WorldBodyType& made = description.types[index];
-        if (made.type != types[index].type || made.schemaVersion != types[index].schemaVersion ||
-            made.classDefaults != types[index].classDefaults) {
-            return false;
-        }
-    }
-
-    for (usize index = 0; index < subobjects.Size(); ++index) {
-        const WorldBodySubobject& made = description.subobjects[index];
-        if (made.owner != subobjects[index].owner ||
-            made.subobject != subobjects[index].subobject ||
-            made.defaults != subobjects[index].defaults) {
-            return false;
-        }
-    }
-
-    return true;
+// 복제 실패 원인을 남긴다(sink는 오류만 받는다 — 조용히 실패하지 않는다).
+Result<void> DuplicateFailed(AssetId original, const char* step, ErrorCode error) noexcept {
+    Log::Error(LogPrefabDuplicate, "Prefab {Prefab} duplicate failed while {Step}: {Error}",
+               original.value, step, ErrorCodeName(error));
+    return Result<void>::Failure(error);
 }
 
-// PrefabAsset 복제 hook이다: 원본 본문을 정책 없는 임시 Registry로 해석하고(모든 root),
-// 원본 자신을 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다.
+// PrefabAsset 복제 hook이다(11.4절). 원본 본문을 정책 없는 임시 Registry로 해석하고(모든 root):
+//   1. 자기 참조를 표지로 바꿔 다시 인코딩해 원본 contentRevision과 같은지 본다(정규화 —
+//      ComputePrefabNormalizedRevision, 노드 정보도 원본과 같아야 한다). 자기 참조가 없으면 사본
+//      본문은 원본 그대로라 bulk를 바꾸지 않는다.
+//   2. 같으면 원본 자신을 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 본문으로 사본 bulk를
+//      바꾼다. 다르면(저장 뒤 graph writer·클래스 배치·기본값이 바뀌어 같은 값이 다른 byte가 된다 —
+//      사본 contentRevision이 본문과 어긋난다) Unsupported와 "원본을 다시 저장" 로그다.
 // NodeGuid는 바꾸지 않는다(원본 nodeInfo — 주소는 원형마다라 겹쳐도 된다). 의존 표는 그대로다
-// (자기 대상은 의존에 넣지 않으므로 바뀌지 않는다). contentRevision은 자기 참조를 표지 id로 바꾼
-// 본문의 해시라 사본에서도 맞다(11.4절). 모르는 타입은 건너뛰지 않는다(NotFound).
+// (자기 대상은 의존에 넣지 않는다). 모르는 타입은 건너뛰지 않는다(NotFound).
 Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                              AssetDuplicateSink& sink) noexcept {
     ObjectRegistry& registry = context.registry;
     Allocator& allocator = registry.ObjectAllocator();
     BulkDataRef body{};
     AssetId original{};
-    uint32 objectCount = 0;
+    ContentHash revision{};
     Array<PrefabNodeInfo> info(allocator);
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
@@ -120,7 +120,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
 
         body = value.Value()->body;
         original = value.Value()->Id();
-        objectCount = value.Value()->objectCount;
+        revision = value.Value()->contentRevision;
         if (!info.TryAppend(value.Value()->nodeInfo.View()) ||
             !types.TryAppend(value.Value()->bodyTypes.View()) ||
             !subobjects.TryAppend(value.Value()->bodySubobjects.View())) {
@@ -128,15 +128,20 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
         }
     }
 
+    // 저장 전 빈 프리팹은 본문이 없다 — 바꿀 것이 없다.
+    if (info.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     auto bytes = sink.ReadBulk(body);
     if (!bytes) {
-        return Result<void>::Failure(bytes.Error());
+        return DuplicateFailed(original, "reading the body", bytes.Error());
     }
 
     Array<GraphNodeTableEntry> table(allocator);
     if (auto read = ReadGraphNodeTable(allocator, bytes.Value(), MakePrefabGraphLimits(), table);
         !read) {
-        return read;
+        return DuplicateFailed(original, "reading the body node table", read.Error());
     }
 
     Array<uint32> rootNodes(allocator);
@@ -152,7 +157,10 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
     }
 
     PrefabBodyEncodeResult encoded(allocator);
+    bool selfReference = false;
+    bool stale = false;
     ErrorCode error = ErrorCode::None;
+    const char* step = "loading the body";
     {
         RegistryOptions options;
         options.names = registry.Names();
@@ -173,6 +181,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
             } else {
                 ConstructionContext transaction(temporary, access);
                 Array<ObjectHandle> roots(allocator);
+                DuplicateGuids guids(allocator);
+                guids.info = info.View();
                 if (auto committed = CommitWorldBody(*stage.Value(), transaction, rootNodes.View(),
                                                      held.View(), {});
                     !committed) {
@@ -180,18 +190,33 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                     error = committed.Error();
                 } else if (!roots.TryReserve(held.Size())) {
                     error = ErrorCode::OutOfMemory;
+                } else if (auto indexed = guids.Build(stage.Value()->Nodes()); !indexed) {
+                    error = indexed.Error();
                 } else {
                     for (const RootRef<Object>& root : held) {
                         (void)roots.TryPushBack(root.Handle());
                     }
 
-                    DuplicateGuids guids{stage.Value()->Nodes(), info.View()};
-                    if (auto made = EncodePrefabBody(
-                            allocator, temporary, context.types, access, roots.View(),
-                            PrefabNodeGuids{&DuplicateGuids::Lookup, &guids}, encoded, nullptr,
-                            WorldBodySoftRewrite{original, context.asset});
-                        !made) {
-                        error = made.Error();
+                    const PrefabNodeGuids lookup{&DuplicateGuids::Lookup, &guids};
+                    step = "checking the content revision";
+                    auto normalized = ComputePrefabNormalizedRevision(
+                        allocator, temporary, context.types, access, roots.View(), lookup, original,
+                        info.View(), nullptr);
+                    if (!normalized) {
+                        error = normalized.Error();
+                    } else if (normalized.Value().selfReference) {
+                        selfReference = true;
+                        stale = !(normalized.Value().contentRevision == revision);
+                        if (!stale) {
+                            step = "encoding the copy body";
+                            if (auto made =
+                                    EncodePrefabBody(allocator, temporary, context.types, access,
+                                                     roots.View(), lookup, encoded, nullptr,
+                                                     WorldBodySoftRewrite{original, context.asset});
+                                !made) {
+                                error = made.Error();
+                            }
+                        }
                     }
                 }
 
@@ -203,21 +228,25 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
 
         if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
             error = closed.Error();
+            step = "closing the temporary registry";
         }
     }
 
     if (error != ErrorCode::None) {
-        return Result<void>::Failure(error);
+        return DuplicateFailed(original, step, error);
     }
 
-    // 클래스 배치·기본값이 저장 뒤 바뀌었으면 다시 인코딩한 본문과 원본에서 옮기는 표가 어긋나
-    // 사본이 열리지 않는다. 원본을 먼저 다시 저장하게 한다.
-    if (!SameTables(encoded.description, types.View(), subobjects.View(), objectCount)) {
+    if (stale) {
         Log::Error(LogPrefabDuplicate,
-                   "Prefab {Prefab} was saved with class layouts or defaults that changed since; "
-                   "save it again before duplicating it",
+                   "Prefab {Prefab} body no longer encodes to its saved content revision (class "
+                   "layouts, defaults or the body format changed since it was saved); save it "
+                   "again before duplicating it",
                    original.value);
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!selfReference) {
+        return Result<void>::Success();
     }
 
     return sink.ReplaceBulk(body, Move(encoded.bytes));
