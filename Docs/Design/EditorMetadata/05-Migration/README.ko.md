@@ -20,3 +20,4 @@
 - [5.14 Gameplay — Character·Pawn·이동 컴포넌트](5.14-Gameplay.ko.md)
 - [5.15 InputActions — 액션·컨텍스트·트리거·모디파이어·햅틱](5.15-InputActions.ko.md)
 - [5.16 Animation — 클립·스켈레톤](5.16-Animation.ko.md)
+- [5.17 설정 struct — Physics·Collision](5.17-Settings.ko.md)
