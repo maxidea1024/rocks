@@ -962,6 +962,25 @@ TypeId ScriptHost::BoundType(uint64 binding) const noexcept {
     return bindings_[binding].owner;
 }
 
+Result<void> ScriptHost::CheckReplayableField(uint64 binding, TypeId component) const noexcept {
+    if (binding >= bindings_.Size() || bindings_[binding].kind != sparks::BytecodeRefKind::Field) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Binding& field = bindings_[binding];
+    if (field.computed) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto lease = registry_->Types().Acquire(component);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return lease.Value().IsA(field.owner) ? Result<void>::Success()
+                                          : Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
 uint64 ScriptHost::ComponentDraftHandle(uint32 index) noexcept {
     // slot = index + 1, generation 0(null handle의 generation — Registry가 주지 않는다).
     return (uint64(index) + 1) << SlotShift;

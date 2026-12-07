@@ -46,13 +46,18 @@ constexpr StringView SchemaText =
 { "name": "SubobjectLabeledPart", "id": @{SubobjectLabeledPart}, "kind": "object", "base": "SubobjectPart", "fields": [
   { "name": "Label", "id": @{SubobjectLabeledPart.label}, "type": "string", "access": "readWrite" },
   { "name": "Weight", "id": @{SubobjectLabeledPart.weight}, "type": "float32", "access": "readWrite" },
-  { "name": "Next", "id": @{SubobjectLabeledPart.next}, "type": "SubobjectPart?", "access": "readWrite" } ] },
+  { "name": "Next", "id": @{SubobjectLabeledPart.next}, "type": "SubobjectPart?", "access": "readWrite" },
+  { "name": "Range", "id": @{SubobjectLabeledPart.range}, "type": "ValidRange", "access": "readWrite" } ] },
+{ "name": "ValidRange", "id": @{ValidRange}, "kind": "struct", "fields": [
+  { "name": "Low", "id": @{ValidRange.low}, "type": "int32", "access": "readWrite" },
+  { "name": "High", "id": @{ValidRange.high}, "type": "int32", "access": "readWrite" } ] },
 { "name": "Node", "id": @{Node}, "kind": "object", "base": "Component" }
 ] })";
 
 constexpr StringView Program = R"(open class Rig : SubobjectOwner {
     let Gear = SubobjectScenePart(Count: 7);
-    let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null);
+    let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null,
+                                      Range: ValidRange(Low: 1, High: 5));
     @save var Score: int32 = 2;
 
     fn Copy() {
@@ -234,6 +239,9 @@ TEST(ScriptOwnedComponent_CreatesAndReplays) {
             CHECK(tagNode.Value().Get().Value()->label.View() == StringView("tag"));
             CHECK(tagNode.Value().Get().Value()->weight == 1.5f);
             CHECK(tagNode.Value().Get().Value()->next.Handle().IsNull());
+            // 검증 hook struct 인자(상자에 쓴 뒤 검증하며 붙인다).
+            CHECK(tagNode.Value().Get().Value()->range.low == 1);
+            CHECK(tagNode.Value().Get().Value()->range.high == 5);
         }
 
         for (const ObjectHandle part : {gear, tag}) {
@@ -327,6 +335,60 @@ TEST(ScriptOwnedComponent_CreatesAndReplays) {
 
         rig = {};
         child = {};
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 생성 인자 값이 검증 hook에 거부되면(기본값은 계약 — f9-D5) 원인 로그 뒤 생성 전체가 실패하고
+// 트랜잭션이 되돌려진다(소유 객체·subobject·VM instance 모두 남지 않는다).
+TEST(ScriptOwnedComponent_RejectedArgumentFailsCreation) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Compiled strict(allocator);
+    const sparks::BytecodeModule* module =
+        strict.Build(scene.schema.View(),
+                     "class Strict : SubobjectOwner {\n    let Part = SubobjectLabeledPart(Range: "
+                     "ValidRange(Low: 5, High: 1));\n}\n",
+                     "Strict.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Strict.Strict", "id": "00000000000000000000000000000501", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Strict.Strict.Part", "id": "00000000000000000000000000000502", "aliases": [], "retired": false }
+] })json");
+    if (module == nullptr) {
+        FailWith("compile", strict.FirstDiagnostic());
+    }
+
+    REQUIRE(module);
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534f, 3});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+        if (!registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(registered);
+        const usize before = runtime.Session().AttachedCount();
+        {
+            ConstructionContext transaction(registry, access);
+            auto owner = transaction.Create<SubobjectOwner>(TypeId{0, 0x501});
+            REQUIRE(owner);
+            ObjectHandle parts[MaxClassSubobjects];
+            auto created = transaction.CreateDeclaredSubobjects(owner.Value(), parts);
+            CHECK(!created);
+            CHECK(!created && created.Error() == ErrorCode::InvalidArgument);
+        }
+
+        // 트랜잭션 소멸이 되돌렸다: release가 instance를 뗐다.
+        CHECK(runtime.Session().AttachedCount() == before);
         REQUIRE(registry.Shutdown(access));
         REQUIRE(runtime.UnregisterClasses());
     }

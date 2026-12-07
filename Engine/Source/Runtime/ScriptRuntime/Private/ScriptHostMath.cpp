@@ -284,11 +284,32 @@ Result<void> ScriptHost::WriteAggregate(const PathTarget& target, const Binding&
 sparks::VmFaultKind ScriptHost::CommitAggregate(sparks::VmHostCall& call, const Binding& binding,
                                                 const PathTarget& target, bool setter,
                                                 const AggregateSource& source) noexcept {
-    // staged 객체(EI2f9 재생 — 공개 전, 통지·setter 없음)는 제자리에 바로 쓴다. 값 거부도 실패다.
+    // staged 객체(EI2f9 재생 — 공개 전, 통지·setter 없음)도 상자 하나에 쓴 뒤 붙인다: 붙이기가 값
+    // 트리의 struct 검증 hook을 부른다(멤버마다 제자리에 쓰면 struct 단위 불변식을 건너뛴다). 값
+    // 거부도 실패다(기본값은 계약 — f9-D5).
     if (target.GetKind() == PathTarget::Kind::Staged) {
-        auto staged = WriteAggregate(target, binding, source);
-        return staged ? sparks::VmFaultKind::None
-                      : Fault(call, binding, "write the field", staged.Error());
+        const PathStep top{binding.member};
+        const PropertyPath topPath{Span<const PathStep>(&top, 1)};
+        DetachedValue box(registry_->ObjectAllocator());
+        Result<void> staged = PathDetach(*registry_, access_, target, topPath, box);
+        if (staged) {
+            staged = WriteAggregate(PathTarget::Value(box), binding, source);
+        }
+
+        PreparedAttach prepared;
+        if (staged) {
+            staged = PathPrepareAttach(*registry_, access_, target, topPath, box, prepared);
+        }
+
+        if (staged) {
+            staged = prepared.Publish();
+        }
+
+        if (staged) {
+            return sparks::VmFaultKind::None;
+        }
+
+        return Fault(call, binding, "write the field", staged.Error());
     }
 
     // 상자 하나에 모든 멤버를 쓴다(멤버마다 객체에 쓰면 getter 필드는 쓸 때마다 getter 값으로 다시

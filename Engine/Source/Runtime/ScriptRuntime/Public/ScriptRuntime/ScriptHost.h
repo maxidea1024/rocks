@@ -183,6 +183,12 @@ public:
     // 08-EI2f9 f9-D4).
     TypeId BoundType(uint64 binding) const noexcept;
 
+    // 묶음 binding을 component 초안(타입 component)의 생성 인자로 재생할 수 있는지다(08-EI2f9
+    // f9-D4 — 등록 때 정적으로 거른다). 오류: Field 묶음이 아님 InvalidArgument, 계산 속성
+    // (getter·setter 함수 필드 — 공개 전 객체에 함수를 부르지 않는다) Unsupported, 필드의 소유
+    // 타입이 component 타입이나 그 기반이 아님 TypeMismatch, 타입 조회 오류.
+    Result<void> CheckReplayableField(uint64 binding, TypeId component) const noexcept;
+
     // 초기값 캡처의 component 초안 handle이다(08-EI2f9 f9-D3): generation 0이라 Registry handle이
     // 아니다(IsAlive 거짓) — 같은 index에 같은 값.
     uint64 ComponentDraftHandle(uint32 index) noexcept override;

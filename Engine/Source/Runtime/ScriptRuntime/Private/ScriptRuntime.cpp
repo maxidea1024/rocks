@@ -171,13 +171,15 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
     // 클래스 기본값 레코드가 없는 클래스(소유 component — 선언 subobject 기본값 기록 모드는
     // Unsupported, Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5)는 대조할 기준이 없다 — 원인을
     // 남기고 건너뛴다.
-    if (auto lease = registry.Types().Acquire(record.id); lease) {
+    if (auto lease = registry.Types().Acquire(record.id); lease && !record.owned.IsEmpty()) {
         auto status = ClassifyClassDefaults(lease.Value(), *allocator_);
-        if (status && status.Value().availability == ClassDefaultsAvailability::WithoutRecord) {
+        if (status && status.Value().availability == ClassDefaultsAvailability::WithoutRecord &&
+            status.Value().diagnostic.reason == ClassDefaultsReason::ManualFields) {
             Log::Info(LogScriptRuntime,
-                      "Sparks class {Class}: class defaults check skipped, the class has no "
-                      "defaults record (reason {Reason})",
-                      record.name.View(), static_cast<uint32>(status.Value().diagnostic.reason));
+                      "Sparks class {Class}: class defaults check skipped, a class with owned "
+                      "components has no defaults record ({Reason})",
+                      record.name.View(),
+                      ClassDefaultsReasonName(status.Value().diagnostic.reason));
             return Result<void>::Success();
         }
     }

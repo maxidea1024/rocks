@@ -2616,6 +2616,27 @@ struct ScriptClassOps {
                               "component classes (EI2f9d)",
                               StringView());
             }
+
+            // 자기 초안의 인자는 재생할 수 있는 엔진 필드여야 한다(spawn마다 실패하지 않게 등록 때
+            // 거른다).
+            const ScriptOwnedComponent* owner = nullptr;
+            for (const ScriptOwnedComponent& owned : record.owned) {
+                owner = owned.draft == write.draft ? &owned : owner;
+            }
+
+            if (owner == nullptr) {
+                continue;
+            }
+
+            if (auto replayable = runtime.host_.CheckReplayableField(write.binding, owner->type);
+                !replayable) {
+                return refuse(replayable.Error(),
+                              replayable.Error() == ErrorCode::Unsupported
+                                  ? "a construction argument sets a computed engine property "
+                                    "(getter or setter functions run only on published objects)"
+                                  : "a construction argument is not a field of the component type",
+                              owner->name);
+            }
         }
 
         for (const ScriptOwnedComponent& owned : record.owned) {
@@ -2698,6 +2719,16 @@ struct ScriptClassOps {
         }
 
         const uint32 instance = runtime.session_.Find(owner.Value());
+        if (instance == sparks::NoBytecodeIndex) {
+            // attach는 객체 생성 직후 instance를 붙인다(ObjectRegistry Create) — 없으면 계약
+            // 위반이다.
+            Log::Error(LogScriptClass,
+                       "Sparks class '{Class}' owner object has no attached script instance while "
+                       "creating its owned components",
+                       record.name.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
         auto& initial = const_cast<sparks::VmInitialValues&>(record.initial);
         for (const ScriptOwnedComponent& owned : record.owned) {

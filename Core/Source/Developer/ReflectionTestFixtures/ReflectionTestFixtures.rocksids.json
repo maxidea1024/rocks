@@ -4752,6 +4752,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::SubobjectLabeledPart::range",
+      "id": "781e057b263a4509abab65785f080366",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::SubobjectLabeledPart::weight",
       "id": "fa189ae54c4748bfaa7a7ea077b21356",
       "aliases": [],
