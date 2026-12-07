@@ -14,8 +14,10 @@ ROCKS_STRUCT()
 struct SamplePhysicsVectorFieldProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
-    ROCKS_PROPERTY() PhysicsFieldVectorType fieldTarget = PhysicsFieldVectorType::LinearForce;
+    ROCKS_PROPERTY(Edit, Category = "Sample Physics Vector Field")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Field Setup", DisplayName = "Target Type")
+    PhysicsFieldVectorType fieldTarget = PhysicsFieldVectorType::LinearForce;
 };
 
 } // namespace rocks::material

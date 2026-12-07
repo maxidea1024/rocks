@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct ShadingModelProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ShadingModelPreset shadingModel = ShadingModelPreset::DefaultLit;
+    ROCKS_PROPERTY(Edit, Category = "Shading Model")
+    ShadingModelPreset shadingModel = ShadingModelPreset::DefaultLit;
 };
 
 } // namespace rocks::material

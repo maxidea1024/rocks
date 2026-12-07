@@ -6,6 +6,7 @@
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextMemory.h>
+#include "TextContextTestSupport.h"
 
 // 코드 문구 Loc·Invariant와 intern 표(Docs/Design/Localization 4.2–4.4절, LZ1b). 컴파일 때 거부는
 // Rocks.ToolTests Native.LocCompilerContracts가 본다.
@@ -75,9 +76,9 @@ bool IsCodeText(const Text& text, const TextLiteral& literal) noexcept {
            view.sourceRevision == CodeTextSourceRevision(literal.Source());
 }
 
-StringView Resolved(const Text& text, const CatalogSnapshot& catalog,
+StringView Resolved(const Text& text, const TextContextSnapshot& context,
                     ResolvedText& storage) noexcept {
-    auto resolved = ResolveText(text, catalog);
+    auto resolved = ResolveText(text, context);
     if (!resolved) {
         return {};
     }
@@ -171,7 +172,7 @@ TEST(Loc_ConversionIgnoresTheTestAllocatorOverride) {
 
 TEST(Loc_FormatTakesTextLiteralPatternsAndArguments) {
     ResolvedText storage;
-    const CatalogSnapshot none;
+    const TextContextSnapshot none = TextContextSnapshot::Source();
     const Text line = Loc("LocTest.Greeting", "Hello {Name}, {Count}")
                           .Format({{"Name", Invariant("Rocks")}, {"Count", 3}});
     CHECK(Resolved(line, none, storage) == StringView("Hello Rocks, 3"));
@@ -188,14 +189,14 @@ TEST(Loc_ResolvesThroughTheCatalogByKey) {
     auto catalog = CatalogSnapshot::Create("fr", 1, {current, 1});
     REQUIRE(catalog);
     ResolvedText storage;
-    CHECK(Resolved(Loc("LocTest.Hello", "Hello"), catalog.Value(), storage) ==
+    CHECK(Resolved(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(catalog.Value()), storage) ==
           StringView("Bonjour"));
 
     // 원문이 바뀌면(revision이 다르면) 같은 키라도 낡은 번역이라 원문이 보인다.
     const CatalogEntry stale[] = {{id, CodeTextSourceRevision("Hello!"), "Bonjour"}};
     auto old = CatalogSnapshot::Create("fr", 2, {stale, 1});
     REQUIRE(old);
-    auto resolved = ResolveText(Loc("LocTest.Hello", "Hello"), old.Value());
+    auto resolved = ResolveText(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(old.Value()));
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == StringView("Hello"));
     CHECK(resolved.Value().diagnostics.staleTranslations == 1);

@@ -9,7 +9,7 @@ struct TextMemoryStats {
     // 기본 문구 allocator(BinnedAllocator)의 할당 통계다. intern 노드·표와 보통 노드·catalog·해석
     // 결과 String을 모두 포함한다.
     AllocationStats allocator;
-    // 기본 문구 allocator에 살아 있는 보통 객체(intern 아닌 Text 노드·catalog) 수다. 누수 확인의
+    // 기본 문구 allocator에 살아 있는 보통 객체(intern 아닌 Text 노드·catalog·해석 문맥) 수다. 누수 확인의
     // 대상이다(시험 override allocator의 객체는 세지 않는다).
     uint64 liveObjects = 0;
     // intern 노드 수다(서로 다른 코드 문구 리터럴 수 — 프로세스 끝까지 산다).

@@ -17,8 +17,8 @@ constexpr bool PanelClosable = true;
 } // namespace
 
 PanelRegistry::PanelRegistry(Allocator& allocator, ui::DockManager& area,
-                             const CatalogSnapshot& catalog, PanelLabelFactory&& makeLabel) noexcept
-    : allocator_(allocator), area_(area), catalog_(catalog), makeLabel_(Move(makeLabel)),
+                             const TextContextSnapshot& context, PanelLabelFactory&& makeLabel) noexcept
+    : allocator_(allocator), area_(area), context_(context), makeLabel_(Move(makeLabel)),
       entries_(allocator) {
 }
 
@@ -41,7 +41,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     Entry& entry = *made.Value();
     Result<void> copied = entry.id.TryAssign(desc.id);
     if (copied) {
-        auto resolved = ResolveLocalizedText(desc.displayName, catalog_);
+        auto resolved = ResolveLocalizedText(desc.displayName, context_);
         if (!resolved) {
             Log::Error(LogEditorFramework, "Panel '{Panel}' name could not be resolved ({Error})",
                        desc.id, ErrorCodeName(resolved.Error()));

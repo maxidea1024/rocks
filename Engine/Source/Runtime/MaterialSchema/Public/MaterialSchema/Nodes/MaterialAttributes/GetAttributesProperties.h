@@ -18,7 +18,7 @@ struct GetAttributesProperties {
     explicit GetAttributesProperties(Allocator& allocator) noexcept : attributeGetTypes(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<Guid> attributeGetTypes;
+    ROCKS_PROPERTY(Edit, Category = "Material Attributes") Array<Guid> attributeGetTypes;
 };
 
 } // namespace rocks::material

@@ -24,9 +24,11 @@ class ObjectRegistry;
 //   풀기는 StaleHandle, generation 끝이면 Exhausted), 살아 있는 슬롯은 등록만 지운다.
 //
 // 일치 열쇠는 등록 때의 Outer handle과 이름 비교 열쇠(대소문자·NFC 정규화)다. Outer도 이름도 없는
-// 객체는 열쇠가 없어 되살릴 수 없다(붙잡기만 한다). 이동 전용이다. Registry보다 먼저 놓아야 한다
-// (살아 있는 묶음을 둔 채 Registry를 소멸하면 Fatal). 놓기는 Registry 소유 스레드에서 한다(아니면
-// Fatal).
+// 객체(World의 Actor)는 열쇠가 없어 순서로 맞춘다: 그 트랜잭션에서 Outer도 이름도 없는 Create가
+// 나올 때마다 열쇠 없는 항목을 HoldSlots에 준 순서대로 하나씩 받는다(스냅샷 노드 순서와 같은
+// 목록으로 붙잡으면 맞는다). 받을 항목이 남지 않았으면 보통 생성이다. 이동 전용이다. Registry보다
+// 먼저 놓아야 한다 (살아 있는 묶음을 둔 채 Registry를 소멸하면 Fatal). 놓기는 Registry 소유
+// 스레드에서 한다(아니면 Fatal).
 //
 // 사용 예(삭제와 되돌리기):
 //   auto hold = registry.HoldSlots(access, subtree.View()); // Discard 전에
@@ -69,18 +71,29 @@ private:
     friend class ConstructionContext;
 
     // 이름 비교 열쇠의 해시 순으로 정렬해 둔다(되살리기 조회는 이분 탐색). keyed가 거짓인
-    // 항목(Outer도 이름도 없음)은 뒤에 모인다.
+    // 항목(Outer도 이름도 없음)은 뒤에 등록 순서(order)대로 모인다.
     struct Entry {
         ObjectHandle handle{};
         ObjectHandle outer{};
         uint64 keyHash = 0;
         uint32 keyOffset = 0;
         uint32 keyBytes = 0;
+        // HoldSlots에 준 목록 안 위치다(열쇠 없는 항목의 되살리기 순서).
+        uint32 order = 0;
         bool keyed = false;
     };
 
     // (Outer, 열쇠 해시, 열쇠)가 같은 항목의 handle이다. 없으면 null handle이다.
     ObjectHandle Find(ObjectHandle outer, uint64 keyHash, StringView key) const noexcept;
+
+    // 열쇠 없는 항목 수와 그 index 번째(등록 순서) handle이다.
+    uint32 UnkeyedCount() const noexcept {
+        return count_ - keyedCount_;
+    }
+
+    ObjectHandle UnkeyedAt(uint32 index) const noexcept {
+        return entries_[keyedCount_ + index].handle;
+    }
 
     ObjectRegistry* registry_ = nullptr;
     // 항목 배열과 열쇠 byte를 담은 한 블록이다(Registry allocator).

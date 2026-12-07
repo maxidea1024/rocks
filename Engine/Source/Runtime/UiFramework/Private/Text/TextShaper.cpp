@@ -1,6 +1,6 @@
 #include <UiFramework/Text/TextShaper.h>
 
-#include <Localization/Catalog.h>
+#include <Localization/TextContext.h>
 
 namespace rocks::ui {
 
@@ -68,9 +68,9 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
 }
 
 Result<void> TextShaper::Resolve(const Text& text, String& out) noexcept {
-    // 번역 없는 원문이다(빈 스냅샷 — 지역화 Text는 원문으로 풀린다).
-    const CatalogSnapshot catalog;
-    auto resolved = ResolveText(text, catalog);
+    // 원문 언어 문맥이다(지역화 Text는 원문으로 풀린다 — 창의 문맥으로 푸는 일은 LZ2, Docs/Design/
+    // Localization 9.1절).
+    auto resolved = ResolveText(text, TextContextSnapshot::Source());
     if (!resolved) {
         return Result<void>::Failure(resolved.Error());
     }

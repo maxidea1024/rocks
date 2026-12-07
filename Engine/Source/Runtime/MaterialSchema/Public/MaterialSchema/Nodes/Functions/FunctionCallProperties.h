@@ -22,7 +22,8 @@ struct FunctionCallProperties {
     }
 
     // 기대 클래스는 MaterialFunctionBase다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference materialFunction;
+    ROCKS_PROPERTY(Edit, Category = "Material Function Call")
+    MaterialAssetReference materialFunction;
     // 함수 입력 노드의 사본이다(UE FunctionInputs). 함수가 바뀌면 에디터가 다시 채운다.
     ROCKS_PROPERTY() Array<FunctionCallInput> inputs;
     // 함수 출력 노드의 사본이다(UE FunctionOutputs).

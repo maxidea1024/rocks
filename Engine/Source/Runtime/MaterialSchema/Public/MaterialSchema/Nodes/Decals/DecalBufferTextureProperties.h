@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct DecalBufferTextureProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() DecalBufferTextureId dBufferTextureId = DecalBufferTextureId::A;
+    ROCKS_PROPERTY(Edit, Category = "DBuffer Texture", DisplayName = "DBuffer Texture")
+    DecalBufferTextureId dBufferTextureId = DecalBufferTextureId::A;
 };
 
 } // namespace rocks::material

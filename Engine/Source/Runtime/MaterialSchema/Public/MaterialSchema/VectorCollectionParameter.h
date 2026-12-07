@@ -14,8 +14,8 @@ struct VectorCollectionParameter {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY() Guid id;
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() LinearColor defaultValue;
+    ROCKS_PROPERTY(Edit, Category = "Parameter", DisplayName = "Parameter Name") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") LinearColor defaultValue;
 };
 
 } // namespace rocks::material

@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct HairAttributesProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool useTangentSpace = true;
+    ROCKS_PROPERTY(Edit, Category = "Hair Attributes") bool useTangentSpace = true;
 };
 
 } // namespace rocks::material

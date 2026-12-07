@@ -9,9 +9,10 @@
 // 머티리얼일 때). UiCore는 머티리얼 모듈에 의존하지 않으므로 머티리얼 타입은 전방 선언으로만
 // 받는다(RenderData RenderMaterialDesc와 같은 방식) — 정의는 렌더러 구현(UiRender)이 include한다.
 //
-// 수명: parameters·artifacts·formatArtifacts는 쿠킹 Material 데이터(또는 동적 인스턴스의 파라미터
-// 표)를 빌린다. 부르는 쪽 lease가 ReleaseMaterial(또는 다음 UpdateMaterial) 뒤 그 프레임 GPU
-// 완료까지 살린다(텍스처 해제와 같은 규칙 — 렌더러가 그 뒤 놓는다). textures는 렌더러가 복사한다.
+// 수명: 모든 칸은 부르는 동안만 빌린다. 렌더러가 필요한 것(파라미터 값 표·artifact 표·텍스처 id)을
+// 돌아오기 전에 복사한다(텍스처 픽셀과 같은 규칙 — UiRenderer에는 GPU 완료를 알릴 길이 없다).
+// 그래서 동적 인스턴스는 갱신 뒤 자기 표를 바로 고쳐 써도 되고, 에셋 lease는 ReleaseMaterial 뒤
+// 바로 놓아도 된다.
 //
 // 사용 예(머티리얼 에셋을 lease한 쪽):
 //   ui::UiMaterialDesc desc;

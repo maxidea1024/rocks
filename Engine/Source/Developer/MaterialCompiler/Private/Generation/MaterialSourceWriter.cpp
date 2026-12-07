@@ -5,6 +5,7 @@
 #include <DeterministicMath/DeterministicMath.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <Platform/Memory.h>
 
@@ -549,7 +550,7 @@ Result<void> SourceWriter::Operand(IrValueId id) noexcept {
 
     if (value.op == IrOp::Texture) {
         // 텍스처 값은 지역 변수 없이 자원 이름이다(6.10절 MS2c3).
-        if (auto name = Raw("MaterialTexture"); !name) {
+        if (auto name = Raw(MaterialTexturePrefix); !name) {
             return name;
         }
 
@@ -850,7 +851,7 @@ Result<void> SourceWriter::CustomCall(usize id, const IrValue& value) noexcept {
             if (module_.Values()[argument].op == IrOp::Texture) {
                 step(Raw(", "));
                 step(Operand(argument));
-                step(Raw("Sampler"));
+                step(Raw(MaterialSamplerSuffix));
             }
         }
     }
@@ -1196,8 +1197,8 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
         const bool own = table[slot].sampler == IrTextureSampler::Own;
 
         const StringView type = TextureTypeName(table[slot].kind);
-        const StringView parts[] = {slot == 0 ? StringView("\n") : StringView(), type,
-                                    " MaterialTexture"};
+        const StringView parts[] = {slot == 0 ? StringView("\n") : StringView(), type, " ",
+                                    MaterialTexturePrefix};
         for (StringView part : parts) {
             if (auto written = Raw(part); !written) {
                 return written;
@@ -1216,15 +1217,23 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
             continue;
         }
 
-        if (auto head = Raw("SamplerState MaterialTexture"); !head) {
+        if (auto head = Raw("SamplerState "); !head) {
             return head;
+        }
+
+        if (auto name = Raw(MaterialTexturePrefix); !name) {
+            return name;
         }
 
         if (auto number = Uint(slot); !number) {
             return number;
         }
 
-        if (auto end = Raw("Sampler;\n"); !end) {
+        if (auto suffix = Raw(MaterialSamplerSuffix); !suffix) {
+            return suffix;
+        }
+
+        if (auto end = Raw(";\n"); !end) {
             return end;
         }
     }
@@ -1312,12 +1321,13 @@ Result<void> SourceWriter::TextureSample(const IrValue& value) noexcept {
             return operand;
         }
 
-        if (auto suffix = Raw("Sampler"); !suffix) {
+        if (auto suffix = Raw(MaterialSamplerSuffix); !suffix) {
             return suffix;
         }
-    } else if (auto name =
-                   Raw(source == IrSamplerSource::SharedWrap ? StringView(", SharedWrapSampler")
-                                                             : StringView(", SharedClampSampler"));
+    } else if (auto separator = Raw(", "); !separator) {
+        return separator;
+    } else if (auto name = Raw(source == IrSamplerSource::SharedWrap ? SharedWrapSamplerName
+                                                                     : SharedClampSamplerName);
                !name) {
         return name;
     }
@@ -1386,7 +1396,15 @@ Result<void> SourceWriter::ConstantBlocks() noexcept {
     }
 
     if (constants_.floatVectors > 0) {
-        if (auto head = Raw("\ncbuffer MaterialConstants\n{\n    float4 materialFloats["); !head) {
+        if (auto head = Raw("\ncbuffer "); !head) {
+            return head;
+        }
+
+        if (auto name = Raw(MaterialConstantsName); !name) {
+            return name;
+        }
+
+        if (auto head = Raw("\n{\n    float4 materialFloats["); !head) {
             return head;
         }
 

@@ -8,6 +8,7 @@
 #include <Localization/LocalizationLog.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextMemory.h>
+#include "TextContextTestSupport.h"
 
 // 코드 문구 영속 형태 CodeLiteral과 코드 문구 등록부(Docs/Design/Localization 4.9절 — LZ1d). wire·
 // 그래프·JSON 왕복은 Serialization TextWireTests, ObjectSerialization TextGraphTests,
@@ -97,7 +98,7 @@ TEST(CodeLiteral_RegistryGivesTheCurrentSource) {
                                              "Eingetragen"}};
         auto catalog = CatalogSnapshot::Create("de", 1, {translation, 1});
         REQUIRE(catalog);
-        auto resolved = ResolveText(loaded.Value(), catalog.Value());
+        auto resolved = ResolveText(loaded.Value(), test::localization::ContextOf(catalog.Value()));
         REQUIRE(resolved);
         CHECK(resolved.Value().value.View() == StringView("Eingetragen"));
 
@@ -117,7 +118,7 @@ TEST(CodeLiteral_MissingKeyShowsTheStoredSource) {
     auto loaded = Text::CodeLiteral("CodeTest.Removed", "Stored only");
     REQUIRE(loaded);
     CHECK(IsCodeLiteral(loaded.Value(), "CodeTest.Removed", "Stored only"));
-    auto resolved = ResolveText(loaded.Value(), {});
+    auto resolved = ResolveText(loaded.Value(), TextContextSnapshot::Source());
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == StringView("Stored only"));
 }

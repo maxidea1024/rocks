@@ -5,7 +5,7 @@
 #include <SplashScreen/SplashTypes.h>
 
 namespace rocks {
-class CatalogSnapshot;
+class TextContextSnapshot;
 class ProgressBinding;
 class ProgressScope;
 class ProgressTaskHandle;
@@ -26,7 +26,7 @@ class Text;
 //   desc.appTitle = &sandboxTitle;
 //   desc.steps = Span<const StartupStep>(steps);
 //   auto startup = StartupProgress::Begin(allocator, desc);
-//   auto source = startup.Value().MakeSplashSource(allocator, nullptr);
+//   auto source = startup.Value().MakeSplashSource(allocator, TextContextSnapshot::Source());
 //   splashDesc.source = source.Value();
 //   auto splash = SplashScreen::Show(allocator, splashDesc);
 //   startup.Value().Enter(StartupStep::HostServices);
@@ -126,11 +126,12 @@ public:
     Result<ProgressCounter> MakeStepCounter(uint64 total) noexcept;
 
     // 스플래시 상태 원천을 만든다(7.1절). 원천은 시작 작업 id와 자기 allocator·사건 cursor만
-    // 가지므로 이 객체보다 오래 살아도 된다(작업이 끝나면 "끝남"을 보고한다). catalog가 있으면
-    // 문구를 그 문화로 풀고 원천이 사본을 쥔다(없으면 원문). allocator는 원천이 release될 때까지
-    // 살아 있어야 하고 다른 스레드의 할당·해제를 지원해야 한다. 오류: 할당·Clone 실패는 그 오류.
+    // 가지므로 이 객체보다 오래 살아도 된다(작업이 끝나면 "끝남"을 보고한다). 문구는 context의
+    // 언어로 풀고 원천이 사본을 쥔다(원문이면 TextContextSnapshot::Source()). allocator는 원천이
+    // release될 때까지 살아 있어야 하고 다른 스레드의 할당·해제를 지원해야 한다. 오류: 무효 context는
+    // InvalidArgument, 할당 실패는 그 오류.
     Result<SplashStatusSource> MakeSplashSource(Allocator& allocator,
-                                                const CatalogSnapshot* catalog) noexcept;
+                                                const TextContextSnapshot& context) noexcept;
 
     // 시작을 끝낸다: 가장 바깥 구간을 닫고 바인딩을 풀고 시작 작업을 outcome으로 끝낸다.
     // Succeeded면 단계 시간을 Info 로그로 남긴다. 주 창으로 넘기기 전에 시작이 멈췄으면(창

@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct InverseLinearInterpolateProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool clampResult = false;
+    ROCKS_PROPERTY(Edit, Category = "Inverse Linear Interpolate") bool clampResult = false;
 };
 
 } // namespace rocks::material

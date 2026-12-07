@@ -26,6 +26,7 @@
 | josa | 받침 있음/없음/ㄹ(으로/로), 숫자 0–9, 라틴·기호·빈 값(두 형태), 닫는 괄호·따옴표 건너뛰기, 쌍 10개 각각 |
 | 언어 전환 재해석 | 같은 Format Text를 en → ko로 풀면 복수형·조사가 다시 골라짐 |
 | 낡음·없음 진단 | revision 다름 stale, id 없음 missing, (언어, id)당 로그 한 번 |
+| 해석 문맥(LZ1e) | `Source()`는 revision 1·빈 사슬·진단 없음, 기본 생성 문맥은 `ResolveText` InvalidArgument, `Create`마다 새 revision·사슬 사본 보관, 사슬 9단계·무효 catalog 거부, 사슬 조회(앞 단계 우선, 앞의 낡은 번역이 뒤의 맞는 번역을 가리지 않음, stale·missing 하나씩), 작업량, 할당 실패마다 남는 것 없음, 여러 스레드 복사 뒤 해제, 원문 공급자 알림 없음 |
 | pseudo | 변환 golden, 인자 자리·리치 텍스트 태그·Markdown 문법·Invariant 유지, 출시 빌드 `Unsupported` |
 | 컴파일 시간 | `Loc` 1만 개 TU 측정값 기록, 최대 길이 원문이 constexpr step 기본 한도 안 |
 

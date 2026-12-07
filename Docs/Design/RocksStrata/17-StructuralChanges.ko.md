@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 3(2026-12-07 — ST4c1a 구현 반영, 17.11절).
+상태: 개정 4(2026-12-07 — ST4c1b 구현·Actor 열쇠 없는 되살리기, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -71,15 +71,28 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
 |---|---|
 | 슬롯 상태 `Held` | 회수가 hold에 등록된 슬롯(슬롯 hot 레코드의 `held` bit)을 빈 목록에 돌려주지 않고 generation을 그대로 둔 채 `Held`로 둔다. 풀기 결과는 `Destroyed`(weak·Resolve — 파괴 요청 뒤와 같다)이고 `InspectLifecycle`은 `Retired`다. 파괴 요청은 무동작 성공, `Discard`는 `Destroyed`다. 통계 `ObjectStats::heldSlots`가 센다. 슬롯 상태를 나열해 검사하는 곳은 `Free`·`Exhausted`·`Reserved` 목록에 `Held`를 넣지 않아도 "Alive 아님 → `Destroyed`"로 떨어진다. 객체를 요구하는 곳(Borrow 반환 계열 `RequestDestroyLocked`의 Borrow 경로)만 `StaleHandle` 목록에 넣는다. generation 끝 슬롯도 붙잡는다(되살리기는 generation을 올리지 않는다). 놓을 때 `Exhausted`로 격리된다 |
 | `ObjectSlotHold` | `ObjectRegistry::HoldSlots(handles)`가 만든다(이동 전용, `Object/ObjectSlotHold.h`). 살아 있음·파괴 요청·Retired 슬롯을 받는다. 공개 전·이미 등록·같은 호출의 중복 handle·같은 (Outer, 이름 열쇠) 둘은 `InvalidArgument`다. 항목마다 등록 때의 Outer handle과 이름 비교 열쇠(해시·byte)를 복사해 둔다. `Discard`는 이름 기록을 회수까지 남기므로 Discard 전후 어느 때나 등록할 수 있다 |
-| 되살리기 | `ConstructionContext::ReviveFrom(hold)`. 그 트랜잭션의 Create(선언 subobject 생성 포함)는 (Outer, 이름 열쇠)가 hold 항목과 같으면 그 붙잡힌 슬롯에 같은 generation으로 만든다. 지정 슬롯 표를 따로 넘기지 않는다 — 되살린 부모의 handle이 옛 값과 같으므로 자식의 열쇠도 그대로 맞는다. 슬롯이 `Held`가 아니면 `InvalidArgument`다(살아 있음·회수 대기·이미 되살림). 이름이 점유돼 있으면 그보다 먼저 `AlreadyExists`다. hold에 없는 열쇠는 보통 생성이다. Outer도 이름도 없는 객체는 열쇠가 없어 되살릴 수 없다(편집 대상 Actor·Component는 늘 Level·Actor 아래 이름이 있다) |
+| 되살리기 | `ConstructionContext::ReviveFrom(hold)`. 그 트랜잭션의 Create(선언 subobject 생성 포함)는 (Outer, 이름 열쇠)가 hold 항목과 같으면 그 붙잡힌 슬롯에 같은 generation으로 만든다. 지정 슬롯 표를 따로 넘기지 않는다 — 되살린 부모의 handle이 옛 값과 같으므로 자식의 열쇠도 그대로 맞는다. 슬롯이 `Held`가 아니면 `InvalidArgument`다(살아 있음·회수 대기·이미 되살림). 이름이 점유돼 있으면 그보다 먼저 `AlreadyExists`다. hold에 없는 열쇠는 보통 생성이다. **열쇠 없는 항목:** Actor는 Outer도 이름도 없이 만든다(LP-W1 — Level은 Outer가 아니다). 그래서 Outer도 이름도 없는 Create는 열쇠 없는 hold 항목을 `HoldSlots`에 준 순서대로 하나씩 받는다. 받을 슬롯이 `Held`가 아니면 같은 `InvalidArgument`이고, 남은 항목이 없으면 보통 생성이다. 순서가 맞으려면 hold 목록과 스냅샷 노드 목록이 같은 순서여야 한다(17.5절 — 같은 목록으로 둘 다 만든다). Component는 Actor 아래 이름이 있어 열쇠로 맞는다 |
 | 되살리기 실패 | 생성 Rollback은 회수 경로(`ResetReclaimedLocked`)를 탄다. `held` bit가 켜진 슬롯은 거기서 같은 generation의 `Held`로 돌아간다. 실패해도 기록이 남아 다시 시도할 수 있다 |
 | 변경 표지 | 되살리기는 generation을 그대로 두므로 슬롯의 변경 표지(`MutationStamp`)를 올린다. 옛 객체에서 읽은 표지로 준비한 쓰기(`PathCommitThroughSetter`·`BeginBatchPublish`)가 되살린 객체에 통과하지 않는다 |
 | 놓인 hold | `ReviveFrom` 뒤 hold를 놓거나 이동했으면 그 트랜잭션의 Create는 보통 생성으로 넘어가지 않고 `InvalidArgument`다. 임시 hold는 `ReviveFrom`이 받지 않는다(삭제된 오버로드) |
 | 등록 유지 | 되살린 뒤에도 등록은 남는다. 같은 객체를 다시 지우면(redo) 회수가 또 붙잡으므로 기록은 hold 하나를 양방향에 쓴다 |
 | 놓기 | hold 소멸·이동 대입 또는 `Release`(소유 스레드가 아니면 Fatal): `Held` 슬롯을 generation +1로 빈 목록에 돌려준다(그 뒤 풀기는 `StaleHandle`, generation 끝이면 `Exhausted`). 살아 있는 슬롯은 등록만 지운다 |
-| 그래프 저장 weak 외부 | `ObjectGraphSaveOptions`에 weak 외부 참조도 import로 쓰는 선택을 둔다. 지금은 저장 집합 밖 weak가 정책과 무관하게 0으로 쓰인다 |
-| 그래프 로드 | 단계형 복원은 호출자 트랜잭션에 `ReviveFrom`을 걸면 된다(노드 생성이 Create를 거친다). 편의 복원(`LoadObjectGraph`)은 옵션으로 hold를 받아 자기 트랜잭션에 건다. weak 전용 import는 `Held` handle도 받는다(그 객체가 나중에 되살아나면 풀린다). 강한 import는 지금처럼 생존 객체여야 한다 |
+| 그래프 저장 weak 외부 | `ObjectGraphSaveOptions::weakExternals = GraphWeakExternalPolicy::Import`(ST4c1b — 아래 목록) |
+| 그래프 로드 | 단계형 복원은 호출자 트랜잭션에 `ReviveFrom`을 걸면 된다(노드 생성이 Create를 거친다). 편의 복원(`LoadObjectGraph`)은 `ObjectGraphLoadOptions::revive`로 hold를 받아 자기 트랜잭션에 건다. weak 전용 import는 죽은 handle(`Held` 포함)도 받는다(아래 목록) |
 | Registry 소멸 | 살아 있는 hold가 남아 있으면 Fatal이다(계약 위반 — hold가 해제된 Registry를 가리키게 된다). 기록부는 15.2절 순서로 hold를 먼저 놓는다 |
+
+**weak 외부 import(ST4c1b):**
+- **저장 선택:** `GraphWeakExternalPolicy`는 `Default`(지금 동작 — 저장 집합 밖 weak는 외부 정책에 따라 진단 뒤 0)와 `Import`다. `Import`면 저장 집합 밖을 가리키는 null 아닌 weak 값은 모두 import 번호(`ExternalReferenceBit | slot`)로 쓴다. hook에 묻지 않고 진단도 내지 않는다. 강한 import와 같은 slot 표를 쓴다(한 대상은 번호 하나).
+  - 살아 있는 대상은 지금처럼 기대 형식을 검사하고, `GraphExternal::type`은 실제 타입이다.
+  - 죽은 대상(회수·재사용·논리 파괴·`Held` — 지금 0으로 쓰는 경우)도 handle 그대로 import한다. 타입을 알 수 없어 `type`은 빈 `TypeId`(타입 없는 import)다. 집합 안 노드가 죽었으면 지금처럼 0이다(그 노드는 저장을 실패시킨다).
+  - `GraphExternal::weakOnly`는 그 대상의 모든 출현이 weak인지다. 저장 끝의 생존 재확인은 weak 전용 import를 보지 않는다.
+  - slot 번호는 encode 순서(필드 배치 순)의 첫 출현 순이다. 필드 선언 순서와 같다고 기대하지 않는다.
+  - `externals = Include`나 `referencesOnly`와 함께 쓰면 `InvalidArgument`다. Include의 weak 지연 덮어쓰기와 겹치고, 참조만 보는 검사에는 뜻이 없다.
+  - Exclude 정책의 저장 불가 대상은 지금처럼 null과 진단이다.
+- **1단계:** weak 값의 외부 번호를 받는다(지금은 `CorruptData`). 범위 검사·기대 형식 token·쓰임 집계는 강한 참조와 같다. `GraphExternalUse::weakOnly`가 강한 출현이 없는지를 알린다. `importTypes`의 빈 `TypeId`는 타입 없는 import다. 그 번호를 강한 값이 쓰면 `StaleHandle`이다(강한 출현 import는 생존 객체여야 한다는 2b 판정과 같다). weak 값이 쓰면 기대 형식 양립을 보지 않는다.
+- **2b:** import마다 실제 타입을 연다. weak 전용 import가 살아 있지 않으면(`StaleHandle`·`Destroyed` — `Held` 포함) 받고, 타입 판정 없이 그 handle을 쓴다. 강한 출현이 있는 import는 지금처럼 생존 객체여야 한다. 다른 Registry의 handle은 `WrongContext`다. 타입 없는 import가 살아 있으면 판정할 선언 타입이 없으므로 기대 형식 쌍만 본다.
+- **적용:** weak 값의 외부 번호는 `imports[i − 1]` handle을 그대로 쓴다. null import는 null이다. 그 객체가 나중에 되살아나면 weak가 풀린다.
+- **편의 복원:** `options.imports`의 생존 조건도 weak 전용 import에는 위와 같다.
 
 - 붙잡힘 슬롯은 객체가 없으니 GC 대상이 아니고, hold는 root가 아니다.
 - 붙잡힌 handle을 강한 참조 필드에 쓰는 일은 지금 파괴된 handle처럼 거부된다.
@@ -97,6 +110,7 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
   - 에디터 데이터·`entityGuid` 포함
 - **외부 참조:** handle 목록으로 기록에 둔다. 강한 외부는 17.3 1·2단계 뒤라 늘 살아 있는 객체다. weak 외부는 `Held`일 수 있다.
 - **메모리 전용:** 파일로 쓰지 않으므로 형식 판·안정 ID 이주가 없다(STD20). 같은 프로세스·같은 타입 등록 안에서만 유효하다. 타입 등록이 바뀌면(모듈 재적재 — 지금은 없음) 기록부를 비운다.
+- **hold 목록:** 스냅샷 노드 목록을 그대로 `HoldSlots`에 준다(열쇠 없는 Actor의 되살리기 순서 — 17.4절).
 - **위치:** 기록이 owner 배열 위치를 함께 담는다. Actor면 Level `actors` 색인과 `levelPosition`, Component면 `ActorRecord.components` 순서와 Actor `components` 색인이다.
 
 ### 17.6 기록 형식
@@ -220,6 +234,7 @@ World:
 |---|---|---|
 | ST4c1a | 코어 ObjectRuntime: `Held` 상태·`ObjectSlotHold`·`ReviveFrom` 되살리기·Rollback 규칙·놓기·Registry 소멸 Fatal | — |
 | ST4c1b | 코어 ObjectSerialization: weak 외부 import 저장 선택·weak 전용 import의 `Held` 수락·편의 로드 hold 옵션 | ST4c1a |
+| ST4c2a | 코어: 열쇠 없는 hold 항목(Actor)의 등록 순서 되살리기 | ST4c1b |
 | ST4c2 | World: 파괴 hold·이름 놓기, `AdoptActors` 추출, `RestoreActor`·`RestoreComponent`, `Settle` 이름 정리 | ST4c1b |
 | ST4c3 | EditorBackend: 강한 참조 값 기록·봉인·구조 기록·순번 적용·예산·진입점, 비용 측정 | ST4c2 |
 | ST4c4 | 프리팹 구조 override 기록 | 프리팹 PF3 |
@@ -240,6 +255,7 @@ World:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 3 | 2026-12-07 | ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
+| 4 | 2026-12-07 | ST4c1b 구현 반영: 타입 없는 import를 강한 값이 쓰면 `StaleHandle`(2b 생존 규칙과 같음), 저장 끝 생존 재확인은 weak 전용 import 제외, slot은 encode 순서. ST4c2 착수 중 정정: Actor는 Outer도 이름도 없어 (Outer, 이름) 열쇠가 없다 — 열쇠 없는 항목은 등록 순서로 되살린다(17.4·17.5절, 코어 보강 ST4c2a) |
+| 3 | 2026-12-07 | ST4c1b 설계(17.4절 weak 외부 import 목록 — 저장 `GraphWeakExternalPolicy::Import`, 타입 없는 import, 1단계·2b·적용, 편의 복원 `revive`). ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
 | 2 | 2026-12-07 | 교차 검증 반영. 회수 시점 문제를 17.3절 생명 주기로 풀었다(참조 끊기 → 부착 떼기 → 스냅샷 → 파괴·이름 놓기 → `SettleForSave`·동기 회수, 회수 대기). 스냅샷을 `SaveObjectGraphSet`+`Admit`+weak 외부 import로 바꿨다. 되살리기 실패 Rollback은 `Held`로 돌아간다. 강한 참조 값 기록과 봉인을 넣었고, drag 중 `Busy`로 했다. 같은 Actor 안 자식과 바깥 부모도 기록된 Detach로 한다. `AdoptActors` 추출(foreign 부모·클러스터·인스턴스 Entity ID·위치)을 정했다. `ProcessDestroyRequests`는 빼고 `SettleForSave`를 재사용한다. Preview를 범위에서 뺐다. Registry 소멸 때 hold가 남으면 Fatal이다. 통지 재구독을 명시했다. UE 인용을 정정했다(`TransactionCommon.cpp` 경로·148–163행, `LevelActor.cpp` 928–974행). 시험과 다른 문서 개정 목록을 늘렸다 |
 | 1 | 2026-12-07 | 첫 초안 |

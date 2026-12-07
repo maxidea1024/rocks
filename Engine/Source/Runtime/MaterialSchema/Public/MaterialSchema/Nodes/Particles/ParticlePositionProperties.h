@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct ParticlePositionProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin originType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Particle Position WS", DisplayName = "Origin")
+    PositionOrigin originType = PositionOrigin::Absolute;
 };
 
 } // namespace rocks::material

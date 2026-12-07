@@ -39,9 +39,10 @@ public:
     // TODO(MPQ-ToonShading): toon profile 에셋과 Toon shading model이 생기면 쓴다.
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> toonProfiles;
     // TODO(MPQ-NeuralProfile): neural profile 에셋이 생기면 신경망 후처리가 쓴다(UE NeuralProfile).
-    ROCKS_PROPERTY() material::MaterialAssetReference neuralProfile;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Material")
+    material::MaterialAssetReference neuralProfile;
     // 조명 굽기 설정이다(19.12절, UE LightmassSettings).
-    ROCKS_PROPERTY() MaterialLightBakeSettings lightBakeSettings;
+    ROCKS_PROPERTY(Edit, Category = "Light Bake") MaterialLightBakeSettings lightBakeSettings;
     // 텍스처 slot별 sampling scale이다(12.5절, UE TextureStreamingData). 번역이 채운다.
     ROCKS_PROPERTY() Array<material::MaterialTextureSamplingScale> textureSamplingScales;
 };

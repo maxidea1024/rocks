@@ -67,9 +67,10 @@ public:
                        const ObjectGraphSaveOptions& options) noexcept
         : FieldEncodeContext(options.policy, options.hooks, ReferenceWire), allocator_(allocator),
           registry_(registry), access_(access), nodes_(nodes), budget_(budget),
-          externalPolicy_(options.externals), writeNodeTable_(options.writeNodeTable),
-          referencesOnly_(options.referencesOnly), referenceMaskAt_(allocator),
-          referenceMasks_(allocator),
+          externalPolicy_(options.externals),
+          importWeak_(options.weakExternals == GraphWeakExternalPolicy::Import),
+          writeNodeTable_(options.writeNodeTable), referencesOnly_(options.referencesOnly),
+          referenceMaskAt_(allocator), referenceMasks_(allocator),
           excludeUnsaveable_(options.unsaveable == UnsaveablePolicy::Exclude),
           unsaveableMask_(options.unsaveableTypeFlags),
           packagePolicy_(registry.Policy().packageNativeType != nullptr),
@@ -256,8 +257,15 @@ private:
     // Admit: 처음 보는(또는 앞 결정이 Null인) 대상의 허락을 hook에 묻고 결과대로 쓴다.
     Result<void> AdmitExternal(ArchiveWriter& out, ObjectHandle target, TypeLease lease,
                                const ReferenceExpectation& expectation) noexcept;
-    // Import된 slot의 참조 하나를 집계하고 위치를 기록한 뒤 0x80000000 | slot을 쓴다.
-    Result<void> WriteImported(ArchiveWriter& out, uint32 slot) noexcept;
+    // Import된 slot의 참조 하나를 집계하고 위치를 기록한 뒤 0x80000000 | slot을 쓴다. weak는 그
+    // 출현이 weak 값인지다(GraphExternal::weakOnly).
+    Result<void> WriteImported(ArchiveWriter& out, uint32 slot, bool weak = false) noexcept;
+    // 외부 대상 하나를 slot 표에 더한다(대상·lease·handle → slot 표가 함께 늘고 함께 되돌린다).
+    // lease가 비면 타입 없는 import다(죽은 weak 대상). 더한 slot을 돌려준다.
+    Result<uint32> AddExternal(ObjectHandle target, TypeLease lease) noexcept;
+    // GraphWeakExternalPolicy::Import: weak 대상 하나를 import 번호로 쓴다(이미 slot이 있으면 그
+    // slot). lease가 비면 죽은 대상이다.
+    Result<void> ImportWeak(ArchiveWriter& out, ObjectHandle target, TypeLease lease) noexcept;
     // 저장 집합 밖 weak 대상 하나를 정책대로 처리한다(Reject·Admit은 null + 진단, Include는 지연
     // 항목 — GraphExternal.cpp). lease는 대상의 실제 타입이다.
     Result<void> WriteExternalWeak(ArchiveWriter& out, ObjectHandle target, const TypeLease& lease,
@@ -273,6 +281,8 @@ private:
     Array<SaveNode>& nodes_;
     Budget& budget_;
     GraphExternalPolicy externalPolicy_;
+    // GraphWeakExternalPolicy::Import인지다.
+    bool importWeak_;
     bool writeNodeTable_;
     bool referencesOnly_;
     // 참조만 저장의 타입별 방문 표(TypeId → referenceMasks_ 안 시작 위치)다.

@@ -14,9 +14,10 @@ ROCKS_STRUCT()
 struct NamedRerouteDeclarationProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
+    ROCKS_PROPERTY(Edit, Category = "Named Reroute Declaration") Name name;
     // UE는 경로로 정한 결정적 무작위 색을 준다. 새 노드의 색은 에디터가 정한다.
-    ROCKS_PROPERTY() LinearColor nodeColor = LinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    ROCKS_PROPERTY(Edit, Category = "Named Reroute Declaration")
+    LinearColor nodeColor = LinearColor(1.0f, 1.0f, 1.0f, 1.0f);
 };
 
 } // namespace rocks::material
