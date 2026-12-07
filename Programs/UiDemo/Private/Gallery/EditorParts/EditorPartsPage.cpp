@@ -456,6 +456,16 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // UW4u-a3b 행(41.3절): 대화상자.
+    if (build.Ok()) {
+        auto dialogs = UniquePtr<DialogsSample>::TryMake(allocator, context, textShaper, platform);
+        auto made =
+            dialogs ? dialogs.Value()->Build(*page.grid) : Result<void>::Failure(dialogs.Error());
+        if (build.Take(made, "dialogs")) {
+            page.dialogs = Move(dialogs.Value());
+        }
+    }
+
     // UW4d3 행(35.7절): 디테일 패널.
     if (build.Ok()) {
         auto details = BuildDetailsPanel(context, page, textShaper, platform);

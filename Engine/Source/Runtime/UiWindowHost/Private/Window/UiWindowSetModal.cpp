@@ -149,6 +149,7 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
                                        .window = modal.slot_,
                                        .owner = owner.slot_,
                                        .onCloseRequested = Move(request.onCloseRequested),
+                                       .onRemoved = Move(request.onRemoved),
                                        .minSize = request.minSize,
                                        .maxSize = request.maxSize,
                                        .autoSize = autoSize,
@@ -407,6 +408,12 @@ void UiWindowSet::OnWindowRemovedForModal(SlotHandle slot) noexcept {
 
     const SlotHandle owner = modals_[index].owner;
     const bool wasClosing = modals_[index].closing;
+    // 닫는 중이 아니었으면 받는 쪽에 알린다(스택에서 뺀 뒤 — 콜백이 다른 모달을 열 수 있다).
+    Delegate<void()> removedCallback{};
+    if (!wasClosing) {
+        removedCallback = Move(modals_[index].onRemoved);
+    }
+
     if (auto removed = modals_.TryRemoveAt(index); !removed) {
         Log::Error(LogUiWindowHost, "A closed modal window could not leave the modal stack");
         return;
@@ -417,6 +424,8 @@ void UiWindowSet::OnWindowRemovedForModal(SlotHandle slot) noexcept {
     if (wasClosing) {
         return;
     }
+
+    removedCallback.ExecuteIfBound();
 
     if (UiWindow* next = ActiveModalWindow()) {
         next->window_->ShowAndActivate();

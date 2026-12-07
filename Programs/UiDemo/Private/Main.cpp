@@ -260,6 +260,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (!created && created.Error() == ErrorCode::Unsupported) {
         created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
     }
+
     if (!created) {
         return 1;
     }
@@ -508,6 +509,26 @@ int Run(launch::ApplicationContext& context) noexcept {
             Log::Error(LogUiDemo, "The notification snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
             return 7;
+        }
+
+        // 대화상자(41.3절 a3b — 모달 창 내용, 내용에 맞춘 크기)를
+        // 찍는다(Gallery-Dialog-<이름>.ppm).
+        if (gallery::DialogsSample* dialogs = gallery.EditorParts().dialogs.Get()) {
+            usize index = 0;
+            for (gallery::DialogsSnapshot which : gallery::DialogsSnapshots) {
+                const StringView snapshot = gallery::DialogsSnapshotNames[index++];
+                auto dialog = dialogs->MakeSnapshotDialog(which);
+                auto name = dialog ? TryFormat(allocator, "Gallery-Dialog-{}.ppm", snapshot)
+                                   : Result<String>::Failure(dialog.Error());
+                auto captured = name ? gallery::CaptureElement(allocator, renderer, dialog.Value(),
+                                                               icons, font, name.Value().View())
+                                     : Result<void>::Failure(name.Error());
+                if (!captured) {
+                    Log::Error(LogUiDemo, "The {Dialog} dialog snapshot failed: {Error}", snapshot,
+                               ErrorCodeName(captured.Error()));
+                    return 7;
+                }
+            }
         }
 
         // 프로젝트 설정 창(독립 창 — 16.11절)도 찍는다(Gallery-Project Settings.ppm).

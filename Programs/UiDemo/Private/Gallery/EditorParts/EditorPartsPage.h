@@ -2,6 +2,7 @@
 
 #include "../GalleryGrid.h"
 #include "DetailsPanelSample.h"
+#include "DialogsSample.h"
 #include "FilteringSample.h"
 #include "NotificationsSample.h"
 
@@ -23,6 +24,7 @@
 // Panel(35.7절 — 견본 구조체의 이름·값 격자, 위에 여러 대상 흉내 체크 상자와 "Go to error" 단추).
 // UW4u-a1 행(41.1절): Filter Search(필터 식 검색 상자·필터 막대·견본 자산 목록), Searchable Combo.
 // UW4u-a2 행(41.2절): Notifications(창 알림 띄우기 단추 넷과 마지막 사건 글자).
+// UW4u-a3b 행(41.3절): Dialogs(메시지·사용자 정의·체크 목록 대화상자 단추와 마지막 결과 글자).
 // 메뉴 막대 견본은 창 위 주 메뉴 막대다.
 namespace rocks::ui::gallery {
 
@@ -67,6 +69,8 @@ struct EditorPartsPage {
     UniquePtr<FilteringSample> filtering;
     // 알림 견본이다(41.2절 — 띄우기 단추 콜백이 빌린다).
     UniquePtr<NotificationsSample> notifications;
+    // 대화상자 견본이다(41.3절 — 여는 단추·대화상자 콜백이 빌린다).
+    UniquePtr<DialogsSample> dialogs;
     SharedPtr<Element> root;
     UniquePtr<GalleryGrid> grid;
     SharedPtr<ToolBar> toolbar;

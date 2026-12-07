@@ -26,6 +26,10 @@ struct ModalWindowRequest {
     // 사용자가 창을 닫으려 할 때(X·Alt+F4) 부른다. 받는 쪽이 CloseModal로 닫는다(대화상자는 취소로
     // 본다). 비면 바로 닫는다.
     Delegate<void()> onCloseRequested{};
+    // CloseModal 없이 창이 빠졌을 때(owner 창이 빠짐·창 집합 정리) 한 번 부른다(UE 창 닫힘
+    // OnWindowClosed — 사유와 무관하게 결과를 알리게, Docs/Design/UiToolkit 41.8절). CloseModal로
+    // 닫은 창은 부르지 않는다. 창은 이미 빠졌다(CloseModal을 부르지 않는다).
+    Delegate<void()> onRemoved{};
 };
 
 // 창 호스트가 주는 모달 창 서비스다(Docs/Design/UiToolkit 41.3절 — UE FSlateApplication::
