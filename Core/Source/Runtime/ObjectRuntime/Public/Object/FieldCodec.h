@@ -13,8 +13,8 @@
 // (Object/FieldCodecPolicy.h), 공통 기반 FieldCodecContext와 위치 scope
 // (Object/FieldCodecContext.h), 저장 문맥(Object/FieldEncodeContext.h). 이 헤더에는 복원 문맥
 // (FieldDecodeContext), Record 스택 scope(RecordScope), StructRefArray 원소 scope
-// (StructElementScope)와 사슬의 out-of-line inline 정의(OpenRecordBytes·PushRecord·BuildPath·
-// Report·CollectSoftReference)가 있다.
+// (StructElementScope), 건너뛰는 값 scope(FieldSkipScope)와 사슬의 out-of-line inline
+// 정의(OpenRecordBytes·PushRecord·BuildPath·Report·CollectSoftReference)가 있다.
 namespace rocks {
 
 // 복원 문맥이다(그래프 복원이 1단계·2단계로 구현한다).
@@ -37,6 +37,18 @@ public:
         return IsExcluded(EffectiveFlags()) || IsOutsideInclude(policy_.includeFlags);
     }
 
+    // 이 유효 플래그의 필드·멤버를 건너뛰는지다(policy.skippedFlags — 검증만 하고 적용하지 않는다,
+    // Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.3절). 직렬화기·struct codec이 1단계는
+    // FieldSkipScope 안에서 검증만 하고, 2단계는 방문하지 않는다.
+    bool IsSkipped(uint32 effectiveFlags) const noexcept {
+        return (effectiveFlags & policy_.skippedFlags) != 0;
+    }
+
+    // 지금 위치(필드·struct 멤버)의 유효 플래그를 건너뛰는지다(IsSkipped(EffectiveFlags())).
+    bool SkipsCurrent() const noexcept {
+        return IsSkipped(EffectiveFlags());
+    }
+
     // 지금 위치(Current())의 필드·멤버가 저장 데이터에 있음을 알린다. 복원 1단계가 필드·멤버마다 그
     // 값을 검증한 뒤 한 번 부른다(객체 Record는 직렬화기, struct 멤버는 DecodeStructRecord).
     // 기록하지 않는 단계(복원 2단계)나 위치 밖에서는 아무것도 하지 않는다. A5 override 집합("파일에
@@ -44,7 +56,7 @@ public:
     // 자리다(NotePresent — hook이 있으면 FieldCodecHooks::NotePresent). 실패를 돌려주면 그 복원이
     // 실패한다.
     Result<void> MarkPresent() noexcept {
-        if (!Recording() || !Current()) {
+        if (!Recording() || Skipping() || !Current()) {
             return Result<void>::Success();
         }
 
@@ -155,7 +167,7 @@ public:
 
     // 이 struct ID를 1단계에서 관찰하는지다(로드 시작 때 직렬화기가 정한 목록).
     bool IsObservedStruct(TypeId type) const noexcept {
-        if (!Recording()) {
+        if (!Recording() || Skipping()) {
             return false;
         }
 
@@ -181,7 +193,7 @@ public:
     // 지금 위치의 관찰 대상 struct 값을 hook에 넘긴다.
     Result<void> ObserveStruct(TypeId type, const void* nativeKey, const void* value) noexcept {
         FieldCodecHooks* hooks = Hooks();
-        if (!Recording() || !hooks || !Current()) {
+        if (!Recording() || Skipping() || !hooks || !Current()) {
             return Result<void>::Success();
         }
 
@@ -426,6 +438,41 @@ private:
     detail::StructElementLocation location_;
 };
 
+// 복원 1단계가 건너뛰는 값(FieldDecodePolicy::skippedFlags) 하나를 검증하는 동안 문맥을 건너뛰기
+// 상태로 둔다(RAII — Skipping()이 참, 중첩된다). active가 거짓이면 아무것도 하지 않는다. 그 안의
+// 2단계 기록·참조 token·Soft 수집·관찰·present 판정은 남지 않는다(Docs/Design/Prefab/
+// 08-Pf2ArchetypeData.ko.md 11.3절). scope는 문맥보다 먼저 끝나야 한다.
+//
+// 사용 예(직렬화기 1단계):
+//   const bool skipped = context.IsSkipped(field.flags);
+//   FieldSkipScope skip(context, skipped);
+//   // 검증 decode — skipped면 2단계 적용 목록에 넣지 않는다
+class FieldSkipScope {
+public:
+    [[nodiscard]] FieldSkipScope(FieldCodecContext& context, bool active) noexcept
+        : context_(active ? &context : nullptr) {
+        if (context_ != nullptr) {
+            ++context_->skipping_;
+        }
+    }
+
+    ~FieldSkipScope() {
+        if (context_ != nullptr) {
+            if (context_->skipping_ == 0) {
+                platform::Fatal("FieldSkipScope ended out of order");
+            }
+
+            --context_->skipping_;
+        }
+    }
+
+    FieldSkipScope(const FieldSkipScope&) = delete;
+    FieldSkipScope& operator=(const FieldSkipScope&) = delete;
+
+private:
+    FieldCodecContext* context_;
+};
+
 inline Result<RecordScope> FieldDecodeContext::OpenRecordBytes(Span<const uint8> record,
                                                                TypeId expected, uint32 minVersion,
                                                                uint32 maxVersion) noexcept {
@@ -490,7 +537,8 @@ inline Result<void> FieldCodecContext::Report(FieldDiagnosticKind kind, int64 va
 
 inline Result<void> FieldCodecContext::CollectSoftReference(AssetId asset, StringView objectPath,
                                                             TypeId expectedType) noexcept {
-    if (!recording_ || !hooks_ || (asset.IsNull() && objectPath.ByteCount() == 0)) {
+    if (!recording_ || skipping_ != 0 || !hooks_ ||
+        (asset.IsNull() && objectPath.ByteCount() == 0)) {
         return Result<void>::Success();
     }
 

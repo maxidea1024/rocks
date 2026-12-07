@@ -101,6 +101,14 @@ public:
         return recording_;
     }
 
+    // 지금 위치가 건너뛰는 값(FieldDecodePolicy::skippedFlags) 안인지다. 복원 1단계는 그 값을
+    // 검증만 하고 2단계 기록(Name·ClassRef·InstancedStruct 판정·struct 마이그레이션)·참조
+    // token·Soft 수집·관찰·present 판정을 남기지 않는다(2단계는 그 값을 방문하지 않는다). 저장은 늘
+    // 거짓이다.
+    bool Skipping() const noexcept {
+        return skipping_ != 0;
+    }
+
     // Name 필드 값(ValueKind::Name)의 토큰 pool이다(저장 encode가 토큰의 표시 문자열을 읽는다 —
     // 직렬화기가 대상 Registry의 RegistryOptions::names로 정한다, 없으면 nullptr). 복원 문맥은
     // pool에 닿지 않으므로(1단계는 표시 문자열을 기록하고 2a가 intern한다) 정하지 않는다.
@@ -141,12 +149,12 @@ public:
     Result<void> CollectSoftReference(AssetId asset, StringView objectPath,
                                       TypeId expectedType) noexcept;
 
-    // 이 필드 처리의 작업량이다. 복원 1단계는 2단계 몫까지 두 배를 청구하고, 2단계는 청구하지
-    // 않는다.
+    // 이 필드 처리의 작업량이다. 복원 1단계는 2단계 몫까지 두 배를 청구하고(건너뛰는 값은 2단계가
+    // 읽지 않으므로 한 배), 2단계는 청구하지 않는다.
     virtual Result<void> Spend(uint64 work) noexcept = 0;
 
     // 복원 2단계에만 있는 작업량(staged 쓰기·문자열 복사·참조 연결)이다. 1단계가 미리 청구하고
-    // 2단계와 저장은 청구하지 않는다.
+    // (건너뛰는 값은 청구하지 않는다) 2단계와 저장은 청구하지 않는다.
     virtual Result<void> ReserveApply(uint64 work) noexcept = 0;
 
     // ClassRef 값(ValueKind::ClassReference — Docs/Design/ReflectionExtensions.ko.md 5.2절)의
@@ -231,6 +239,7 @@ private:
     friend class FieldScope;
     friend class ElementIndexScope;
     friend class InstancedContentScope;
+    friend class FieldSkipScope;
 
     FieldCodecHooks* hooks_;
     NamePool* names_ = nullptr;
@@ -240,6 +249,8 @@ private:
     TypeId objectType_{};
     uint32 objectIndex_ = 0;
     uint32 referenceWire_;
+    // 열린 FieldSkipScope 수다(복원 1단계의 건너뛰는 값 — Skipping()).
+    uint32 skipping_ = 0;
     bool recording_ = true;
 };
 

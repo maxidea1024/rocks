@@ -44,6 +44,9 @@ struct SoundGraphCompileInput {
     Span<const Guid> clips;
     // 진단의 자산 id다.
     Guid asset;
+    // 에디터 전용 노드(SoundDocumentNodeType.editorOnly — Debug Log)를 지운다(쿠킹 컴파일 —
+    // 3.57.44절 f7a2). 그 노드로만 가던 출처도 빠지고 NodePruned는 지우지 않은 결과로만 낸다.
+    bool stripEditorOnly = false;
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서

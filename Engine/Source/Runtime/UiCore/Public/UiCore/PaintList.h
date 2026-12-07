@@ -64,6 +64,12 @@ struct PaintBox {
     bool lineAntialias = false;
     float dashLength = 0.0f;
     float dashOffset = 0.0f;
+    // 머티리얼이다(41.4절 b2 — 있으면 resource 대신 쓴다). materialOrigin은 이 조각이 brush 전체
+    // 안에서 시작하는 로컬 위치, materialSize는 brush 전체의 로컬 크기다(정점 material 칸의 로컬
+    // uv· 픽셀 크기 — UE MaterialTexCoords·PixelSize). materialSize가 0이면 상자 자신이 전체다.
+    SlotHandle material{};
+    Vec2 materialOrigin{};
+    Vec2 materialSize{};
     bool operator==(const PaintBox&) const noexcept = default;
 };
 

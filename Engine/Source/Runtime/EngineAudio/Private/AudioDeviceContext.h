@@ -636,6 +636,9 @@ private:
         soundgraph::SoundGraphGenerator* graphGenerator = nullptr;
         // 그 인스턴스의 출력 감시 칸이다(3.57.44절 f7a1b — 믹서가 생성기를 돌려준 뒤 함께 놓는다).
         UniquePtr<soundgraph::SoundGraphServices> graphServices;
+        // 로그 링에서 이미 센 버린 기록 수(graphLogDropped 증분)와 로그 줄의 재생 id다(f7a2).
+        uint64 graphLogDroppedSeen = 0;
+        uint64 graphPlaybackId = 0;
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -968,6 +971,8 @@ private:
     void RemapGraphWatches(const Record& record, const soundgraph::SoundGraphProgram& from,
                            const soundgraph::SoundGraphProgram& to) noexcept;
     void FillGraphWatches(ControlBatch& batch) noexcept;
+    // Debug Log 링을 비워 로그로 쓴다(3.57.44절 f7a2 — 묶음마다·clip 칸을 놓기 직전).
+    void DrainGraphLogs(ClipEntry& entry) noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 

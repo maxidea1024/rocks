@@ -213,14 +213,15 @@ void SwapBlueRed(Span<const uint8> source, uint8* out) noexcept {
     }
 }
 
-Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8>> blobBytes,
-                         ExchangeTextureSource& out, ExchangeTextureFailure& failure) noexcept {
+// source는 4.5절 1번 원본 값, type은 slice 규칙을 정하는 텍스처 클래스다.
+Result<void> ConvertInto(const ExchangeAsset& asset, JsonValue source, ExchangeClass type,
+                         Span<const Span<const uint8>> blobBytes, ExchangeTextureSource& out,
+                         ExchangeTextureFailure& failure) noexcept {
     // 텍스처 클래스가 아니면 호출 계약 위반이다.
-    if (!IsExchangeTextureClass(asset.exchangeClass)) {
+    if (!IsExchangeTextureClass(type)) {
         return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
     }
 
-    const JsonValue source = asset.data.IsObject() ? asset.data.Find("source") : JsonValue();
     uint64 layers = 0;
     uint64 blocks = 0;
     const JsonValue longLat = source.IsObject() ? source.Find("longLat") : JsonValue();
@@ -285,7 +286,7 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
         return Corrupt(failure);
     }
 
-    const bool volume = asset.exchangeClass == ExchangeClass::VolumeTexture;
+    const bool volume = type == ExchangeClass::VolumeTexture;
     const JsonValue mips = block.Find("mips");
     if (!mips.IsArray() || mips.Size() != mipCount ||
         mipCount > FullChainLength(sizeX, sizeY, volume ? slices : 1)) {
@@ -307,7 +308,7 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
 
     // 5. 클래스 slice 규칙과 크기 상한(파일 임포트와 같다 — mip 0으로 보고 사슬 전체 byte 수가
     // 넘치면 거부한다).
-    if (!SlicesMatchClass(asset.exchangeClass, slices)) {
+    if (!SlicesMatchClass(type, slices)) {
         return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
     }
 
@@ -388,10 +389,11 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
 
 } // namespace exchange_texture_source
 
-Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
-                                          Span<const Span<const uint8>> blobBytes,
-                                          ExchangeTextureSource& out,
-                                          ExchangeTextureFailure& failure) noexcept {
+Result<void> ConvertExchangeTextureSourceValue(const ExchangeAsset& asset, JsonValue source,
+                                               ExchangeClass type,
+                                               Span<const Span<const uint8>> blobBytes,
+                                               ExchangeTextureSource& out,
+                                               ExchangeTextureFailure& failure) noexcept {
     using namespace exchange_texture_source;
     out.format = TextureSourceFormat::Invalid;
     out.sizeX = 0;
@@ -401,7 +403,7 @@ Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
     out.gamma = ExchangeGammaSpace::Linear;
     out.pixels.Clear();
     failure = ExchangeTextureFailure();
-    auto converted = ConvertInto(asset, blobBytes, out, failure);
+    auto converted = ConvertInto(asset, source, type, blobBytes, out, failure);
     if (!converted) {
         out.format = TextureSourceFormat::Invalid;
         out.sizeX = 0;
@@ -413,6 +415,15 @@ Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
     }
 
     return converted;
+}
+
+Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
+                                          Span<const Span<const uint8>> blobBytes,
+                                          ExchangeTextureSource& out,
+                                          ExchangeTextureFailure& failure) noexcept {
+    const JsonValue source = asset.data.IsObject() ? asset.data.Find("source") : JsonValue();
+    return ConvertExchangeTextureSourceValue(asset, source, asset.exchangeClass, blobBytes, out,
+                                             failure);
 }
 
 } // namespace rocks

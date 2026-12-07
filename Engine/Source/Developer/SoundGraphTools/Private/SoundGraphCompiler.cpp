@@ -260,6 +260,7 @@ private:
     const nodegraph::GraphEdge* FindIncoming(uint32 node, Name pin) const noexcept;
     PinSource Trace(const nodegraph::GraphEdge& edge) const noexcept;
     Result<void> Prune() noexcept;
+    Result<void> MarkKept(bool strip) noexcept;
     Result<void> AddGraphInput(uint32 index) noexcept;
     Result<void> AddRuntimeNode(uint32 index) noexcept;
     Result<void> ConnectRuntimeNode(uint32 index) noexcept;
@@ -947,6 +948,40 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
         }
     }
 
+    if (auto marked = MarkKept(false); !marked) {
+        return marked;
+    }
+
+    for (uint32 position = 0; position < order_.Size(); ++position) {
+        const CompileNode& node = nodes_[order_[position]];
+        if (node.reroute || node.kept) {
+            continue;
+        }
+
+        if (auto reported = ReportAt(SoundGraphDiagnosticCode::NodePruned,
+                                     nodegraph::GraphDiagnosticSeverity::Warning, node.node->id,
+                                     Name(), "The node does not reach a graph input or output");
+            !reported) {
+            return reported;
+        }
+    }
+
+    // 쿠킹 컴파일은 에디터 전용 노드 없이 다시 고른다(진단 없음 — 3.57.44절 f7a2).
+    return input_.stripEditorOnly ? MarkKept(true) : Result<void>::Success();
+}
+
+// 그래프 입력에서 앞으로 닿는 노드, 출력(값 출력 포함)과 남은 노드에서 뒤로 닿는 노드를 kept로
+// 표시한다(links_는 Prune이 채운다). strip이면 에디터 전용 노드를 건너뛴다(앞으로 가지 않고 뒤로
+// 가는 시작점도 아니다).
+Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
+    const auto stripped = [&](uint32 index) noexcept {
+        return strip && nodes_[index].document != nullptr && nodes_[index].document->editorOnly;
+    };
+
+    for (CompileNode& node : nodes_) {
+        node.kept = false;
+    }
+
     Array<uint32> stack(allocator_);
     const auto visit = [&](bool forward) noexcept -> Result<void> {
         while (!stack.IsEmpty()) {
@@ -955,7 +990,7 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
             for (const CompileLink& link : links_) {
                 const uint32 from = forward ? link.from : link.to;
                 const uint32 next = forward ? link.to : link.from;
-                if (from == at && !nodes_[next].kept) {
+                if (from == at && !nodes_[next].kept && !stripped(next)) {
                     nodes_[next].kept = true;
                     if (!stack.TryPushBack(next)) {
                         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -994,25 +1029,7 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
         }
     }
 
-    if (auto backward = visit(false); !backward) {
-        return backward;
-    }
-
-    for (uint32 position = 0; position < order_.Size(); ++position) {
-        const CompileNode& node = nodes_[order_[position]];
-        if (node.reroute || node.kept) {
-            continue;
-        }
-
-        if (auto reported = ReportAt(SoundGraphDiagnosticCode::NodePruned,
-                                     nodegraph::GraphDiagnosticSeverity::Warning, node.node->id,
-                                     Name(), "The node does not reach a graph input or output");
-            !reported) {
-            return reported;
-        }
-    }
-
-    return Result<void>::Success();
+    return visit(false);
 }
 
 Result<bool> SoundGraphCompilation::ReadClip(uint32 index, Name pin, Guid asset,
