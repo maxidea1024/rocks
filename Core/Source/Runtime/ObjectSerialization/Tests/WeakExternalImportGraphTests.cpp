@@ -305,6 +305,12 @@ TEST(WeakExternalImport_StageAcceptsDeadWeakOnlyImports) {
         ordered(foreign.Handle(), strongTarget.Handle(), foreignWeak);
         CHECK(StageLoad(allocator, objects, types, saved.Value().Bytes(), importTypes, foreignWeak,
                         unused) == ErrorCode::WrongContext);
+        // 편의 복원도 같은 코드다(죽은 handle과 구별한다).
+        ObjectGraphLoadOptions convenience;
+        convenience.imports = Span<const ObjectHandle>(foreignWeak, 2);
+        auto foreignLoad = LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                           saved.Value().Bytes(), Move(convenience));
+        CHECK(foreignLoad.Error() == ErrorCode::WrongContext);
         TypeId untypedStrong[2];
         untypedStrong[weakSlot] = externals[weakSlot].type;
         untypedStrong[strongSlot] = TypeId{};

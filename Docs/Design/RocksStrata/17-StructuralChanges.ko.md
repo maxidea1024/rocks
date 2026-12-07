@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 5(2026-12-07 — ST4c2 구현 반영, 17.11절).
+상태: 개정 7(2026-12-07 — ST4c3 상세 설계, 17.12절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -75,7 +75,7 @@ Rocks 파괴의 끝은 `RequestDestroy`다. 메모리 반환과 generation 증�
 | 되살리기 실패 | 생성 Rollback은 회수 경로(`ResetReclaimedLocked`)를 탄다. `held` bit가 켜진 슬롯은 거기서 같은 generation의 `Held`로 돌아간다. 실패해도 기록이 남아 다시 시도할 수 있다 |
 | 변경 표지 | 되살리기는 generation을 그대로 두므로 슬롯의 변경 표지(`MutationStamp`)를 올린다. 옛 객체에서 읽은 표지로 준비한 쓰기(`PathCommitThroughSetter`·`BeginBatchPublish`)가 되살린 객체에 통과하지 않는다 |
 | 놓인 hold | `ReviveFrom` 뒤 hold를 놓거나 이동했으면 그 트랜잭션의 Create는 보통 생성으로 넘어가지 않고 `InvalidArgument`다. 임시 hold는 `ReviveFrom`이 받지 않는다(삭제된 오버로드) |
-| 등록 유지 | 되살린 뒤에도 등록은 남는다. 같은 객체를 다시 지우면(redo) 회수가 또 붙잡으므로 기록은 hold 하나를 양방향에 쓴다 |
+| 등록 유지 | 되살린 뒤에도 등록은 남는다(코어 규칙). 남은 등록은 같은 슬롯의 다른 등록을 막으므로 구조 기록은 되살린 뒤 hold를 놓는다(17.7·17.8절 — 살아 있는 슬롯은 등록만 지운다). redo 삭제는 빈 hold에 다시 등록한다 |
 | 놓기 | hold 소멸·이동 대입 또는 `Release`(소유 스레드가 아니면 Fatal): `Held` 슬롯을 generation +1로 빈 목록에 돌려준다(그 뒤 풀기는 `StaleHandle`, generation 끝이면 `Exhausted`). 살아 있는 슬롯은 등록만 지운다 |
 | 그래프 저장 weak 외부 | `ObjectGraphSaveOptions::weakExternals = GraphWeakExternalPolicy::Import`(ST4c1b — 아래 목록) |
 | 그래프 로드 | 단계형 복원은 호출자 트랜잭션에 `ReviveFrom`을 걸면 된다(노드 생성이 Create를 거친다). 편의 복원(`LoadObjectGraph`)은 `ObjectGraphLoadOptions::revive`로 hold를 받아 자기 트랜잭션에 건다. weak 전용 import는 죽은 handle(`Held` 포함)도 받는다(아래 목록) |
@@ -136,7 +136,7 @@ StructuralRecord {
   - 있음 → 없음: 17.3절 4·5단계. 1·2단계 몫은 별도 기록으로 이미 있다.
   - 없음 → 있음: `RestoreActor`·`RestoreComponent` 뒤 스냅샷 byte를 버린다.
 - **Attach 기록:** 현재 쪽의 반대로 `AttachTo`·`Detach`를 부르고, 상대 Transform은 기록 값을 쓴다.
-- **강한 참조 값 기록(15.6 (c) 해소):** 강한 참조 필드도 상자로 기록한다. 상자는 handle 값만 담고 소유하지 않는다. 적용 때 쓸 handle은 살아 있어야 한다. 적용 순서(아래)가 그것을 보장한다. 그래도 죽어 있으면 그 필드만 대상별 실패다.
+- **강한 참조 값 기록(15.6 (c) 해소):** 강한 참조 필드도 상자로 기록한다. 상자는 handle 값만 담고 소유하지 않는다. 적용 때 쓸 handle은 살아 있어야 한다. 적용 순서(아래)가 그것을 보장한다. 그래도 죽어 있으면 그 객체가 대상별 실패다(객체 원자 — 17.11절 ST4c3a).
 - **봉인:** 값 target은 (객체, 필드)의 첫 기록만 남긴다(15.4절). 구조 기록이 하나 들어오면 그 앞의 값 기록은 봉인되고, 이후 같은 (객체, 필드)의 편집은 새 순번의 새 기록을 만든다.
   - 반례: `A.g=C` → Spawn B → `A.g=B`. 봉인이 없으면 redo가 첫 교환에서 B가 아직 없는데 B를 쓰려 한다.
 - **적용 순서:** undo는 순번 내림차순, redo는 오름차순이다.
@@ -151,8 +151,9 @@ StructuralRecord {
 |---|---|
 | 정리 | `World::SettleForSave()`·`IsSaveSettled()`를 `Settle()`·`IsSettled()`로 바꾼다(같은 동작 — 저장 전용이 아니다). 저장은 그것을 부른다 |
 | 부분 트리 | `World::CollectSubtree(root, out)`: 루트 뒤에 Inner를 깊이 우선(같은 Outer 안 이름 순 — `CollectInners`)으로 붙인다. 스냅샷 노드 목록과 hold 목록이 이것 하나를 쓴다(17.4절 열쇠 없는 되살리기 순서) |
-| 파괴 hold·이름 놓기 | `DestroyActor(actor, hold&)`·`DestroyComponent(component, hold&)` 오버로드. 요청 시점에 `CollectSubtree` 목록을 빈 hold에 등록하고(이미 그 루트를 붙잡은 hold는 다시 등록하지 않고 쓴다 — redo, 붙잡지 않은 비어 있지 않은 hold와 이미 파괴 대기는 `InvalidArgument`), 레코드에 이름 놓기 표시를 둔다. 이름은 정리(`DestroyActorNow`·`DestroyComponentNow`)의 회수 요청 뒤 `Discard`로 놓는다 — 요청 때 Discard하면 정리의 등록 해제·시스템 상태 정리가 객체를 읽지 못한다. Discard 실패는 Warning(`DestroyNameReleaseFailed`)이고 이름은 회수 때 풀린다 |
+| 파괴 hold·이름 놓기 | `DestroyActor(actor, hold&)`·`DestroyComponent(component, hold&)` 오버로드. 요청 시점에 `CollectSubtree` 목록을 빈 hold에 등록하고(비어 있지 않은 hold·이미 파괴 대기·다른 hold가 아직 붙잡은 슬롯은 `InvalidArgument`), 레코드에 이름 놓기 표시를 둔다. 이름은 정리(`DestroyActorNow`·`DestroyComponentNow`)의 회수 요청 뒤 `Discard`로 놓는다 — 요청 때 Discard하면 정리의 등록 해제·시스템 상태 정리가 객체를 읽지 못한다. Discard 실패는 Warning(`DestroyNameReleaseFailed`)이고 이름은 회수 때 풀린다 |
 | `AdoptActors` 추출 | 레벨 패키지 [6.7절](../LevelPackage/06-World.ko.md)의 `AdoptActors`(LP-W12)는 아직 코드가 없다. `AdoptLevel` 내부에서 Actor 묶음 편입을 함수로 뺀다. 차이는 셋이다: 묶음 밖 부모를 foreign으로 끊지 않는다(복원 때는 바깥 부착이 이미 기록으로 떨어져 있다), 클러스터 가입을 생성 Transaction 안 Commit 전에 한다(`record.clustered` — 6.9절), Entity 색인 키를 레벨 인스턴스면 `DeriveGuid(instanceGuid, entityGuid)`로 계산한다 |
+| 복원 실패 | 로드 뒤 장부에 넣기 전 실패(되살린 루트가 hold에 없음 — 빈 hold·다른 hold로 생긴 보통 생성, 편입 검증, 타입 규칙)는 로드한 노드를 모두 파괴 요청한다. 클러스터 소속은 루트만 놓으면 Level이 끝날 때까지 고아로 남기 때문이다. 회수 뒤 슬롯이 다시 붙잡혀 재시도할 수 있다. 바깥 부모는 이 World 장부의 파괴 대기 아닌 SceneComponent일 때만 다시 붙이고, 부모 사슬 깊이는 바깥 사슬까지 세어 `MaxHierarchyDepth`를 넘으면 `InvalidArgument`다. Component 복원에서 부모를 붙이지 못하면 Warning(`RestoreParentDropped`)이다 |
 | `World::RestoreActor(level, 스냅샷, imports, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
 | `World::RestoreComponent(actor, 스냅샷, imports, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
 
@@ -161,7 +162,7 @@ StructuralRecord {
 ### 17.8 예산·수명
 
 - **예산:** 15.5절 예산에 구조 기록을 더한다. 스냅샷 byte는 `DefaultMaxTransactionSnapshotBytes`(64 MiB)로 따로 센다. 넘으면 가장 오래된 Transaction부터 버린다.
-- **hold 놓기:** Transaction을 버릴 때(예산·redo 목록 해제·`Reset`) 그 기록의 hold를 놓는다. "없음" 쪽 대상의 handle은 그때부터 `StaleHandle`이다.
+- **hold 놓기:** 구조 기록은 "있음" 쪽으로 넘어가면(되살리기 성공) 곧바로 hold를 놓는다 — 되살린 뒤 남은 등록이 같은 객체의 다른 삭제(redo 목록을 버릴 새 Transaction의 삭제 포함 — 버리기는 그 Transaction이 닫힐 때다)를 막기 때문이다. "없음" 쪽으로 넘어갈 때(삭제·redo) 빈 hold에 새로 등록한다. Transaction을 버릴 때(예산·redo 목록 해제·`Reset`)는 "없음" 쪽 기록의 hold를 놓는다. 그 대상의 handle은 그때부터 `StaleHandle`이다.
 - **해제 순서:** 15.2절 그대로다. hold를 Registry보다 먼저 놓는다(17.4절 — 어기면 Fatal).
 
 ### 17.9 진입점(EditorBackend — ST4c3)
@@ -238,7 +239,10 @@ World:
 | ST4c2a | 코어: 열쇠 없는 hold 항목(Actor)의 등록 순서 되살리기 | ST4c1b |
 | ST4c2b | World: `CollectSubtree`, 파괴 hold·이름 놓기, `Settle` 이름 정리 | ST4c2a |
 | ST4c2c | World: `AdoptActors` 추출, `RestoreActor`·`RestoreComponent` | ST4c2b |
-| ST4c3 | EditorBackend: 강한 참조 값 기록·봉인·구조 기록·순번 적용·예산·진입점, 비용 측정 | ST4c2 |
+| ST4c3a | 코어 ObjectRuntime: 참조 undo 기록(`CaptureUndoReferences`·`UndoTarget` 참조 필드 — 17.11절) | ST4c2 |
+| ST4c3b | EditorBackend: 참조 기록·단계 목록·순번·봉인 | ST4c3a |
+| ST4c3c | EditorBackend: 구조 기록·진입점·hold 규칙·통지·스냅샷 예산 | ST4c3b |
+| ST4c3d | 1M 객체 삭제 비용 측정 | ST4c3c |
 | ST4c4 | 프리팹 구조 override 기록 | 프리팹 PF3 |
 
 **결정**
@@ -253,10 +257,57 @@ World:
 - [레벨 패키지](../LevelPackage/06-World.ko.md) 6.7절 `AdoptActors`와 219행 구조 복원 문장: `SpawnActor(entityGuid)`+`RestoreComponent`를 17장 방식으로(ST4c2).
 - 15장 15.4절 "강한 참조 `Unsupported`", 15.6 (c)·(e): 해소 표기(ST4c3).
 
-### 17.11 개정 기록
+### 17.11 ST4c3 상세
+
+ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
+
+**ST4c3a — 코어: 참조 undo 기록(ObjectRuntime, 15.6 (c) 해소)**
+
+강한 참조 필드는 값 상자(`DetachedValue`)에 담을 수 없다. 간선은 Registry가 관리하므로 복사·무할당 교환이 없다(`NotCopyable`). 그래서 참조는 handle 내용만 따로 기록하고, 적용은 대입 묶음(리플렉션 B9i3c)의 참조 게시 경로로 한다.
+
+- **대상 모양:** 최상위 필드가 `ObjectRef<T>`, `ObjectRefArray<T>`, `ObjectRefMap<K, T>`인 경우다. 강한 참조 멤버를 담은 struct 값, `StructRefArray`, 정적 배열 원소는 이 묶음에 넣지 않는다(지금처럼 `Unsupported` — 기록 불완전 표지). 필요해지면 `PreparedStructElements`로 같은 방식을 더한다.
+- **기록:** `CaptureUndoReferences(registry, access, object, field, UndoReferenceValue& out)`. 내용은 단일 handle, 배열 handle 목록(null 포함), Map 사본(`OrderedMap<K, ObjectHandle>` — 키 순서 그대로) 중 하나다. 참조를 소유하지 않는다. 상자는 GC root가 아니고 간선도 아니다. 그래서 기록 뒤 대상이 죽으면 적용 때 드러난다. 값 필드에는 `Unsupported`다(값 상자는 `CaptureUndoValue`).
+- **적용:** `UndoTarget`에 `referenceFields`·`references`를 더한다. `ApplyUndo`의 대상 하나는 값 필드와 참조 필드를 함께 원자 교환한다.
+  1. 참조 필드마다 살아 있는 자리를 찾는다. 단일은 `PathPrepareReference`, 컨테이너는 준비 사본을 묶는다. 이때 되쓰기 규칙으로 ReadOnly를 막지 않고 검증 hook도 없다.
+  2. 지금 내용을 새 상자로 떠 둔다.
+  3. 준비 사본 내용을 기록 내용으로 바꾼다.
+  4. 간선 변경(옛·새 내용의 다중집합 차이)과 새 대상 재확인(기대 타입)을 값 자리와 함께 `BeginBatchPublish` 하나에 선언하고 게시한다.
+  5. 성공하면 기록 상자와 떠 둔 상자를 맞바꾼다. 그러면 기록은 적용 전 값을 담는다(redo).
+
+  새 대상이 죽었거나(`StaleHandle`·`Destroyed` — `Held` 포함) 타입이 맞지 않으면, 묶음 게시가 실패하므로 그 객체 전체가 대상별 실패다. 기록은 그대로다. 필드 하나만 건너뛰지 않는다. 값 필드와 같은 객체 원자 규칙이다. 17.6절 "그 필드만 대상별 실패"를 이것으로 바로잡는다.
+- **통지:** `UndoEvent`에 `referenceFields`를 더한다. Apply·필드 통지·`AfterUndo`는 값 필드와 같은 순서로 받는다. 옛 참조 값은 넘기지 않는다(hook은 지금 값을 읽는다).
+
+**ST4c3b — EditorBackend: 참조 기록·순번·봉인**
+
+- **기록기:** `CaptureUndoValue`가 `Unsupported`(`NotCopyable`)이면 `CaptureUndoReferences`를 시도한다. 둘 다 실패해야 기록 불완전이다. 15.4절 "강한 참조 `Unsupported`"는 위 대상 모양 밖만 남는다.
+- **단계 목록:** `Transaction`은 순서 있는 단계 목록이다.
+  - 값 단계: 지금의 대상 목록 — (객체, 필드)마다 첫 기록.
+  - 구조 단계: 17.6절 `StructuralRecord`.
+  - 순번은 단계의 위치다.
+- **봉인:** 구조 단계를 더하면 마지막 값 단계가 닫힌다. 이후 편집은 새 값 단계를 연다. 닫힌 단계의 (객체, 필드)도 새 단계에서 첫 기록을 다시 만든다(17.6절 반례).
+- **적용:** undo는 단계를 뒤에서부터, redo는 앞에서부터 적용한다. 값 단계 하나는 지금의 `Apply`(교환 상태 `redoSide`·건너뜀 규칙 그대로)다. 결과(`TransactionOutcome`)는 단계 결과를 합한다.
+- **잠정 기록:** 잠정 기록(drag 중)은 열린 값 단계에만 있다. 진행 중 `InteractiveEdit`가 있으면 구조 진입점이 `Busy`이므로(17.6절) 봉인이 잠정 기록을 가르지 않는다.
+
+**ST4c3c — EditorBackend: 구조 기록·진입점**
+
+- **모듈 의존:** EditorBackend가 World에 기댄다(17.9절).
+- **진입점:** `EditorBackend/WorldEditing/StructuralEdits.h`의 17.9절 함수들이다. 삭제는 17.3절 1–5단계 그대로다.
+  - 1단계 들어오는 강한 참조 찾기는 World Registry 훑기다. 찾은 참조 필드는 그 객체의 값 단계에 참조 기록으로 넣고 null을 쓴다(EditField). 기록할 수 없는 모양(ST4c3a 밖)이면 삭제 전체가 `Unsupported`다. 끊지 못한 참조를 남긴 채 지우지 않는다.
+  - 2단계 부착 떼기는 Attach 구조 단계다.
+- **hold:** 17.8절 규칙이다. 되살리기 성공 뒤 놓고, 삭제·redo 때 빈 hold에 등록한다.
+- **통지:** `TransactionEvent`에 그 적용에서 되살린 handle 목록과 없앤 handle 목록을 싣는다. 목록은 통지 동안만 유효하다.
+- **예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 64 MiB)를 둔다. Begin의 예산 초과 버리기는 상자 수와 스냅샷 byte를 함께 본다.
+
+**ST4c3d — 비용 측정**
+
+1M 객체 편집 World에서 Actor 하나 삭제의 구간을 잰다. 구간은 참조 훑기, 스냅샷, 파괴, `Settle`, 동기 `Collect`, 되살리기다. 결과는 이 절에 숫자로 남긴다. 의미 있게 크면(사람이 느끼는 지연 — 100 ms 이상) Actor 부분 트리만 보는 회수 경로를 코어에 더하는 후속 단계를 연다(17.3절 6).
+
+### 17.12 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-07 | ST4c3 상세 설계(17.11절): 참조 undo 기록은 코어 `CaptureUndoReferences`·`UndoTarget` 참조 필드(단일·ObjectRefArray·ObjectRefMap, 객체 원자 — 17.6절 "그 필드만" 정정), Transaction 단계 목록·봉인, 진입점·hold·통지·스냅샷 예산, 1M 비용 측정. ST4c3을 a–d로 나눴다 |
+| 6 | 2026-12-07 | ST4c2 리뷰 반영: redo hold 재사용을 없앴다 — 기록은 되살린 뒤 hold를 놓고 삭제마다 빈 hold에 등록한다(남은 등록이 새 삭제를 막는 문제, 17.4·17.7·17.8절). 복원 실패는 로드한 노드를 모두 파괴 요청한다(클러스터 고아). 되살린 루트가 hold에 없으면 `InvalidArgument`(조용한 새 handle 금지). 바깥 부모는 파괴 대기가 아니어야 하고 깊이는 바깥 사슬까지 센다 |
 | 5 | 2026-12-07 | ST4c2 구현 반영: 이름은 요청 때가 아니라 정리 끝에 놓는다(17.3절 4단계 정정 — 17.7절), `SettleForSave`→`Settle`, redo는 같은 hold를 다시 쓴다(이미 그 루트를 붙잡은 hold), `RestoreActor`·`RestoreComponent` 서명에 외부 handle 목록(`imports`)을 더했고 편집 World가 아니면 `Unsupported`다 |
 | 4 | 2026-12-07 | ST4c1b 구현 반영: 타입 없는 import를 강한 값이 쓰면 `StaleHandle`(2b 생존 규칙과 같음), 저장 끝 생존 재확인은 weak 전용 import 제외, slot은 encode 순서. ST4c2 착수 중 정정: Actor는 Outer도 이름도 없어 (Outer, 이름) 열쇠가 없다 — 열쇠 없는 항목은 등록 순서로 되살린다(17.4·17.5절, 코어 보강 ST4c2a) |
 | 3 | 2026-12-07 | ST4c1b 설계(17.4절 weak 외부 import 목록 — 저장 `GraphWeakExternalPolicy::Import`, 타입 없는 import, 1단계·2b·적용, 편의 복원 `revive`). ST4c1a 구현 반영(17.4절). 되살리기는 지정 슬롯 표 대신 `ConstructionContext::ReviveFrom`이 (Outer, 이름 열쇠)로 hold 항목을 찾는다. 등록은 되살린 뒤에도 남아 redo가 같은 hold를 쓴다. generation 끝 슬롯도 붙잡고 놓을 때 `Exhausted`다. `Held`의 `InspectLifecycle`은 `Retired`다. 리뷰 반영: 되살리기는 변경 표지를 올리고, 놓인 hold로 하는 Create는 `InvalidArgument`다. ST4c1을 ObjectRuntime(1a)·ObjectSerialization(1b)으로 나눴다 |
