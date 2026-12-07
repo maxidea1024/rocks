@@ -2065,12 +2065,15 @@ void SetPerchThreshold(World& world, ObjectHandle movement, double threshold) no
 
 } // namespace
 
-// 35.4절 perch: 중심이 가장자리 밖 20 cm에 선 capsule은 perch 문턱 0(UE 기본)이면 걸친 반구로
+// 35.6절 perch: 중심이 가장자리 밖 20 cm에 선 capsule은 perch 문턱 0(UE 기본)이면 걸친 반구로
 // 서 있고, 문턱 20이면 perch 반지름(14)이 가장자리를 덮지 못해 떨어진다. 위에서 떨어져 같은 자리에
-// 닿아도 같다(착지 perch — IsValidLandingSpot).
+// 닿아도 같다(착지 perch — IsValidLandingSpot). 가장자리 밖 30 cm 아래에 낮은 바닥이 있으면 perch
+// 질의(maxFloorDist + perchAdditionalHeight 안)가 그 바닥을 찾아 문턱 20이어도 턱 높이에 선다(UE
+// ComputePerchResult).
 TEST(CharacterMovement_PerchOnLedge) {
     // 200 cm 낙하(약 0.64초)와 가장자리 밖 낙하가 끝날 만큼이다.
     constexpr int SettleFrames = 90;
+    constexpr double LowerFloorDrop = 30.0;
     for (const bool perch : {false, true}) {
         for (const bool dropped : {false, true}) {
             Fixture fixture(true);
@@ -2095,14 +2098,43 @@ TEST(CharacterMovement_PerchOnLedge) {
             }
         }
     }
+
+    // perch 성공: 낮은 바닥(윗면 −30)이 perch capsule 질의 안이라 떨어지지 않고 반구가 가장자리에
+    // 걸친 채 선다 — 중심은 평평한 바닥보다 r − √(r² − d²)(약 6.5 cm) 낮다.
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!LedgePlatform(fixture).IsNull());
+    REQUIRE(!fixture
+                 .Block(Vec3d(LedgeEdgeX + LedgePlatformHalf, 0.0,
+                              -LowerFloorDrop - FloorHalfThickness),
+                        Vec3d(LedgePlatformHalf, LedgePlatformHalf, FloorHalfThickness))
+                 .IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(LedgeEdgeX + PerchOffset, 0.0, StandHeight), character,
+                                   movement));
+    SetPerchThreshold(world, movement, PerchThreshold);
+    fixture.Frames(SettleFrames);
+    CHECK(ModeOf(world, movement) == MovementMode::Walking);
+    CHECK(Near(LocationOf(world, character).x, LedgeEdgeX + PerchOffset, 1.0e-6));
+    const double radius = Character::DefaultCapsuleRadius;
+    const double edgeSag = radius - math::Sqrt(radius * radius - PerchOffset * PerchOffset);
+    CHECK(Near(LocationOf(world, character).z, StandHeight - edgeSag, HeightTolerance));
 }
 
 // 35.7절: 떨어지며 벽에 부딪히면 벽을 따라 미끄러진다 — 벽 법선 쪽 속도는 사라지고 벽을 따르는
-// 속도(y)와 낙하는 그대로다.
+// 속도(y)와 낙하(평균 속도 적분이라 정확히 ½gt²)는 그대로다.
 TEST(CharacterMovement_FallingSlidesAlongWall) {
     constexpr double WallFaceX = 100.0;
     constexpr double SideSpeed = 300.0;
     constexpr int SlideFrames = 30;
+    constexpr double StartZ = 2000.0;
+    // 벽 앞에 멈춘 capsule 중심의 x 허용(cm) — sweep 접촉 여유와 침투 되물림(약 0.9).
+    constexpr double ContactSlack = 1.0;
+    constexpr double KinematicTolerance = 1.0e-3;
+    // 벽에 닿는 프레임의 sweep 되물림이 낙하 방향 성분도 조금 되돌린다(약 0.07 cm).
+    constexpr double PullbackTolerance = 0.1;
     Fixture fixture(true);
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
@@ -2110,7 +2142,7 @@ TEST(CharacterMovement_FallingSlidesAlongWall) {
         !fixture.Block(Vec3d(WallFaceX + 50.0, 0.0, 0.0), Vec3d(50.0, 5000.0, 5000.0)).IsNull());
     ObjectHandle character;
     ObjectHandle movement;
-    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, 2000.0), character, movement));
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StartZ), character, movement));
     CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
         value.SetMovementMode(MovementMode::Falling);
         CHECK(value.SetVelocity(Vec3d(600.0, SideSpeed, 0.0)));
@@ -2119,13 +2151,15 @@ TEST(CharacterMovement_FallingSlidesAlongWall) {
     REQUIRE(ModeOf(world, movement) == MovementMode::Falling);
     const Vec3d at = LocationOf(world, character);
     const double radius = Character::DefaultCapsuleRadius;
-    CHECK(at.x <= WallFaceX - radius + 0.5);
-    CHECK(at.x > WallFaceX - radius - 2.5);
+    CHECK(Near(at.x, WallFaceX - radius, ContactSlack));
     const double seconds = SlideFrames * FrameSeconds;
     // 벽에 닿기 전후 모두 y 속도는 그대로다(공중 제동 0, 입력 없음).
-    CHECK(Near(at.y, SideSpeed * seconds, 1.0));
-    CHECK(math::Abs(VelocityOf(world, movement).x) < 1.0);
-    CHECK(at.z < 2000.0 + 0.5 * GravityZ * seconds * seconds + 1.0);
+    const Vec3d velocity = VelocityOf(world, movement);
+    CHECK(Near(velocity.y, SideSpeed, KinematicTolerance));
+    CHECK(Near(at.y, SideSpeed * seconds, KinematicTolerance));
+    CHECK(math::Abs(velocity.x) < 1.0);
+    CHECK(Near(velocity.z, GravityZ * seconds, KinematicTolerance));
+    CHECK(Near(at.z, StartZ + 0.5 * GravityZ * seconds * seconds, PullbackTolerance));
 }
 
 // 35.7절 slope boosting·도랑: 떨어지며 못 서는 경사(60°)에 부딪혀도 경사를 타고 올라가지 않는다(UE
@@ -2155,15 +2189,18 @@ TEST(CharacterMovement_SlopeBoostingAndDitch) {
         }));
         double previousZ = LocationOf(world, character).z;
         bool rose = false;
+        bool slowed = false;
         for (int frame = 0; frame < WatchFrames; ++frame) {
             fixture.Frames(1);
             const double z = LocationOf(world, character).z;
             rose = rose || z > previousZ + RiseTolerance;
             previousZ = z;
+            // 경사에 닿으면 +x 속도가 줄어든다(닿지 않으면 800 그대로).
+            slowed = slowed || VelocityOf(world, movement).x < 700.0;
         }
 
+        CHECK(slowed);
         CHECK(!rose);
-        CHECK(LocationOf(world, character).x < 300.0);
     }
 
     Fixture fixture(true);
@@ -2182,12 +2219,18 @@ TEST(CharacterMovement_SlopeBoostingAndDitch) {
     ObjectHandle character;
     ObjectHandle movement;
     REQUIRE(fixture.SpawnCharacter(Vec3d(5.0, 0.0, 400.0), character, movement));
+    ModeRecord record;
+    REQUIRE(Watch(world, character, &record));
     fixture.Frames(WatchFrames);
     const Vec3d settled = LocationOf(world, character);
-    // 두 경사 면이 만나는 높이(약 z −146)보다 위에서 양쪽에 걸려 멈춘다.
-    CHECK(settled.z > -146.0);
-    CHECK(settled.z < 400.0);
-    CHECK(math::Abs(settled.x) < 50.0);
+    // 두 면(수직에서 30°)은 z ≈ −146.4에서 만난다. 반지름 34 구가 양쪽에 닿으면 구 중심은 꼭짓점
+    // 위 34 / sin 30 = 68(z ≈ −78.4), capsule 중심은 그 위 반 높이 − 반지름(54) — z ≈ −24.4다.
+    constexpr double DitchCenterZ = -24.4;
+    constexpr double DitchTolerance = 3.0;
+    CHECK(Near(settled.z, DitchCenterZ, DitchTolerance));
+    CHECK(math::Abs(settled.x) < 1.0);
+    // 도랑은 착지로 처리한다(UE PhysFalling bDitch → ProcessLanded).
+    CHECK(record.landed > 0);
     constexpr int StillFrames = 30;
     double previousZ = settled.z;
     bool rose = false;
@@ -2202,7 +2245,7 @@ TEST(CharacterMovement_SlopeBoostingAndDitch) {
     CHECK(NearVector(LocationOf(world, character), settled, 0.5));
 }
 
-// 35.6절: applyGravityWhileJumping이 거짓이면 점프 hold 동안 중력을 빼지 않아 위 속도가 정확히
+// 35.7절: applyGravityWhileJumping이 거짓이면 점프 hold 동안 중력을 빼지 않아 위 속도가 정확히
 // jumpZVelocity다(UE NewFallVelocity — JumpForceTimeRemaining).
 TEST(CharacterMovement_NoGravityWhileJumpHeld) {
     constexpr double HoldSeconds = 0.3;
@@ -2230,16 +2273,26 @@ TEST(CharacterMovement_NoGravityWhileJumpHeld) {
         jumpZ = value.Settings().jumpZVelocity;
     }));
     CHECK(Near(VelocityOf(world, movement).z, jumpZ, 1.0e-6));
-    // hold가 끝나면 중력이 다시 붙는다.
+    // hold가 끝나면(0.3초 = 18 프레임) 중력이 다시 붙는다: 남은 12 프레임만큼 빠진다.
     constexpr int AfterHoldFrames = 20;
     fixture.Frames(AfterHoldFrames);
-    CHECK(VelocityOf(world, movement).z < jumpZ);
+    const double gravitySeconds = (HeldFrames + AfterHoldFrames) * FrameSeconds - HoldSeconds;
+    CHECK(Near(VelocityOf(world, movement).z, jumpZ + GravityZ * gravitySeconds, 1.0e-3));
 }
 
-// 35.9절: stayBasedInAir면 base에서 뛰어도 base를 유지한다(stayBasedInAirHeight 안). 거짓이면 뛰는
-// 순간 base가 풀린다(UE — 위 CharacterMovement_JumpFromPlatformImpartsVelocity).
+// 35.12절: stayBasedInAir면 base에서 뛰어도 stayBasedInAirHeight 안이면 base를 유지하고, 그
+// 높이를 넘으면 푼다(UE — 바닥을 그 높이까지 다시 잰다). 거짓이면 뛰는 순간 base가 풀린다(위
+// CharacterMovement_JumpFromPlatformImpartsVelocity).
 TEST(CharacterMovement_StayBasedInAir) {
-    for (const bool stay : {false, true}) {
+    // 5 프레임 뒤 높이는 약 33 cm라 10 cm 높이 제한을 넘는다.
+    constexpr double LowStayHeight = 10.0;
+    enum class Case {
+        NotStaying,
+        Staying,
+        StayingTooHigh
+    };
+    for (const Case which : {Case::NotStaying, Case::Staying, Case::StayingTooHigh}) {
+        const bool stay = which != Case::NotStaying;
         Fixture fixture(true);
         REQUIRE(fixture.Start());
         World& world = fixture.Current();
@@ -2249,18 +2302,23 @@ TEST(CharacterMovement_StayBasedInAir) {
         ObjectHandle character;
         ObjectHandle movement;
         REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
-        CHECK(WithMovement(world, movement, [stay](CharacterMovementComponent& value) noexcept {
-            CharacterMovementSettings settings = value.Settings();
-            settings.stayBasedInAir = stay;
-            CHECK(value.SetSettings(settings));
-        }));
+        CHECK(WithMovement(world, movement,
+                           [stay, which](CharacterMovementComponent& value) noexcept {
+                               CharacterMovementSettings settings = value.Settings();
+                               settings.stayBasedInAir = stay;
+                               if (which == Case::StayingTooHigh) {
+                                   settings.stayBasedInAirHeight = LowStayHeight;
+                               }
+
+                               CHECK(value.SetSettings(settings));
+                           }));
         fixture.Frames(2);
         REQUIRE(BaseOf(world, movement) == platform);
         CHECK(world.With<Character>(character, [](Character& value) noexcept { value.Jump(); }));
         constexpr int AirFrames = 5;
         fixture.Frames(AirFrames);
         REQUIRE(ModeOf(world, movement) == MovementMode::Falling);
-        CHECK(BaseOf(world, movement) == (stay ? platform : ObjectHandle{}));
+        CHECK(BaseOf(world, movement) == (which == Case::Staying ? platform : ObjectHandle{}));
     }
 }
 
@@ -2296,7 +2354,7 @@ Vec3d BodyVelocityOf(World& world, ObjectHandle component) noexcept {
 
 } // namespace
 
-// 35.6절 제동 substep 손계산: 입력 없는 걷기 한 프레임(1/60)은 substep 문턱(설정 최솟값 0.0166)을
+// 35.5절 제동 substep 손계산: 입력 없는 걷기 한 프레임(1/60)은 substep 문턱(설정 최솟값 0.0166)을
 // 넘어 반씩 두 번 나눠 v += (−마찰 × 배율 × v − 감속 × 방향) × dt를 한다(UE ApplyVelocityBraking).
 TEST(CharacterMovement_BrakingSubsteps) {
     constexpr double StartSpeed = 600.0;
@@ -2337,7 +2395,7 @@ TEST(CharacterMovement_BrakingSubsteps) {
     CHECK(Near(VelocityOf(world, movement).y, 0.0, 1.0e-9));
 }
 
-// 35.8절: useControllerDesiredRotation이면 Controller 방향으로 rotationRate(360°/s)씩 돈다(UE
+// 35.5절: useControllerDesiredRotation이면 Controller 방향으로 rotationRate(기본 360°/s)씩 돈다(UE
 // ComputeOrientToMovementRotation 대신 Controller 회전 — PhysicsRotation).
 TEST(CharacterMovement_ControllerDesiredRotation) {
     constexpr double TargetYaw = 90.0;
@@ -2351,10 +2409,12 @@ TEST(CharacterMovement_ControllerDesiredRotation) {
     CHECK(world.With<Pawn>(character, [](Pawn& value) noexcept {
         value.SetUseControllerRotation(false, false, false);
     }));
-    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+    double yawRate = 0.0;
+    CHECK(WithMovement(world, movement, [&yawRate](CharacterMovementComponent& value) noexcept {
         CharacterMovementSettings settings = value.Settings();
         settings.useControllerDesiredRotation = true;
         CHECK(value.SetSettings(settings));
+        yawRate = settings.rotationRate.yaw;
     }));
     fixture.Frames(1);
     const ObjectHandle controller = ControllerOf(world, character);
@@ -2363,13 +2423,13 @@ TEST(CharacterMovement_ControllerDesiredRotation) {
         value.SetControlRotation(Rotator<double>(0.0, TargetYaw, 0.0));
     }));
     fixture.Frames(1);
-    CHECK(Near(YawOf(world, character), 360.0 * FrameSeconds, 1.0e-6));
+    CHECK(Near(YawOf(world, character), yawRate * FrameSeconds, 1.0e-6));
     constexpr int TurnFrames = 20;
     fixture.Frames(TurnFrames);
     CHECK(Near(YawOf(world, character), TargetYaw, 1.0e-6));
 }
 
-// 35.8절 옆 중력(ERD89): 중력이 +X인 벽 위에서 orientRotationToMovement로 +Y로 걸으면 위(−X)를
+// 35.5절 옆 중력(ERD89): 중력이 +X인 벽 위에서 orientRotationToMovement로 +Y로 걸으면 위(−X)를
 // 유지한 채 앞이 +Y가 된다(중력 공간 yaw).
 TEST(CharacterMovement_SidewaysGravityOrientsToMovement) {
     constexpr double WallFaceX = 300.0;
@@ -2414,11 +2474,13 @@ TEST(CharacterMovement_SidewaysGravityOrientsToMovement) {
     CHECK(LocationOf(world, character).y > 0.0);
 }
 
-// 35.10절 끼임 탈출: 벽에 박힌 채 생긴 capsule은 첫 이동에서 침투를 풀고 벽 밖에 선다(UE
-// ResolvePenetration).
+// 35.7절 끼임 탈출: 벽에 박힌 채 생긴 capsule은 첫 이동에서 침투를 풀고 벽 면에 붙어 선다(UE
+// ResolvePenetration). 벽과 나란히(+Y) 밀어 밖으로 나가는 데 입력이 보태지지 않는다.
 TEST(CharacterMovement_ResolvesSpawnPenetration) {
     constexpr double WallFaceX = 0.0;
     constexpr double Embedded = 24.0;
+    // 벽 면에서 capsule 중심까지의 허용(cm) — 침투 해소의 되물림 여유.
+    constexpr double ResolveSlack = 0.5;
     Fixture fixture(true);
     REQUIRE(fixture.Start());
     World& world = fixture.Current();
@@ -2430,15 +2492,13 @@ TEST(CharacterMovement_ResolvesSpawnPenetration) {
     ObjectHandle movement;
     REQUIRE(fixture.SpawnCharacter(Vec3d(WallFaceX + radius - Embedded, 0.0, StandHeight),
                                    character, movement));
-    const Vec3d forward(1.0, 0.0, 0.0);
-    constexpr int EscapeFrames = 5;
-    for (int frame = 0; frame < EscapeFrames; ++frame) {
-        Push(world, character, forward);
-        fixture.Frames(1);
-    }
-
+    Push(world, character, Vec3d(0.0, 1.0, 0.0));
+    fixture.Frames(1);
     CHECK(ModeOf(world, movement) == MovementMode::Walking);
-    CHECK(LocationOf(world, character).x >= WallFaceX + radius - 0.1);
+    const Vec3d at = LocationOf(world, character);
+    CHECK(at.x >= WallFaceX + radius - 0.1);
+    CHECK(Near(at.x, WallFaceX + radius, ResolveSlack));
+    CHECK(at.y > 0.0);
 }
 
 // 35.4절: 이동 중(StartNewPhysics 안 — 착지 이벤트)에 갱신 대상을 바꾸면 이동이 끝난 뒤에 바뀐다(UE
@@ -2486,10 +2546,14 @@ TEST(CharacterMovement_DeferredUpdatedComponentSwap) {
     CHECK(updated == spare.Value());
 }
 
-// 35.11절: 시뮬레이션하는 바닥(중력 꺼진 상자)에 서면 무게(질량 × 중력 ×
-// standingDownwardForceScale)가 실려 아래로 움직인다. 배율 0이면 그대로다(UE ApplyDownwardForce).
+// 35.12절: 시뮬레이션하는 바닥(중력 꺼진 상자)에 서면 무게(질량 × 중력 ×
+// standingDownwardForceScale)가 실려 아래로 움직인다. 배율 0이면 그대로, 배율 2면 1의 두 배
+// 속도다(같은 시간 같은 질량 — UE ApplyDownwardForce).
 TEST(CharacterMovement_DownwardForceOnSimulatingFloor) {
-    for (const bool weighted : {false, true}) {
+    constexpr double Scales[] = {0.0, 1.0, 2.0};
+    double sinkSpeeds[3] = {};
+    for (int index = 0; index < 3; ++index) {
+        const double scale = Scales[index];
         Fixture fixture(true);
         REQUIRE(fixture.Start());
         World& world = fixture.Current();
@@ -2501,33 +2565,48 @@ TEST(CharacterMovement_DownwardForceOnSimulatingFloor) {
         ObjectHandle character;
         ObjectHandle movement;
         REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
-        CHECK(WithMovement(world, movement, [weighted](CharacterMovementComponent& value) noexcept {
+        CHECK(WithMovement(world, movement, [scale](CharacterMovementComponent& value) noexcept {
             CharacterMovementSettings settings = value.Settings();
-            settings.standingDownwardForceScale = weighted ? 1.0 : 0.0;
+            settings.standingDownwardForceScale = scale;
             CHECK(value.SetSettings(settings));
         }));
         constexpr int StandFrames = 30;
         fixture.Frames(StandFrames);
-        const double sinkSpeed = -BodyVelocityOf(world, raft).z;
-        if (weighted) {
-            CHECK(sinkSpeed > 1.0);
-        } else {
-            CHECK(math::Abs(sinkSpeed) < 1.0e-3);
-        }
+        sinkSpeeds[index] = -BodyVelocityOf(world, raft).z;
     }
+
+    CHECK(math::Abs(sinkSpeeds[0]) < 1.0e-3);
+    CHECK(sinkSpeeds[1] > 1.0);
+    // 힘이 배율에 비례한다(감쇠·접촉 차이 여유 5%).
+    constexpr double ProportionalTolerance = 0.05;
+    CHECK(Near(sinkSpeeds[2] / sinkSpeeds[1], 2.0, 2.0 * ProportionalTolerance));
 }
 
-// 35.11절: 걸어 들어가 겹친 시뮬레이션 body(겹침 응답, 중력 꺼짐)는 닿음 충격량(CapsuleTouched)과
-// 밀어내기(ApplyRepulsionForce)로 밀려난다. enablePhysicsInteraction이 거짓이면 그대로다.
+// 35.12절: 걸어 들어가 겹친 시뮬레이션 body(겹침 응답, 중력 꺼짐)는 닿음 충격량(CapsuleTouched)으로
+// 밀려난다. capsule 안쪽 한쪽에 겹쳐 있는 body는 서 있는 capsule이 바깥으로 민다
+// (ApplyRepulsionForce — 지나쳐 걸으면 양쪽 힘이 상쇄된다). 다른 하나는 0으로 둔다.
+// enablePhysicsInteraction이 거짓이면 그대로다.
 TEST(CharacterMovement_TouchAndRepulsionPushOverlappingBody) {
     constexpr double BodyX = 150.0;
-    for (const bool interact : {false, true}) {
+    // capsule(반지름 34) 안쪽, 중심에서 +x로 20 cm.
+    constexpr double InsideX = 20.0;
+    enum class Case {
+        NoInteraction,
+        TouchOnly,
+        RepulsionOnly
+    };
+    for (const Case which : {Case::NoInteraction, Case::TouchOnly, Case::RepulsionOnly}) {
+        const bool interact = which != Case::NoInteraction;
         Fixture fixture(true);
         REQUIRE(fixture.Start());
         World& world = fixture.Current();
         REQUIRE(!fixture.Floor().IsNull());
-        const ObjectHandle body = fixture.Box<BlockActor>(
-            Vec3d(BodyX, 0.0, 100.0), Vec3d(30.0, 30.0, 30.0), ComponentMobility::Movable, true);
+        const bool walks = which != Case::RepulsionOnly;
+        const ObjectHandle body =
+            walks ? fixture.Box<BlockActor>(Vec3d(BodyX, 0.0, 100.0), Vec3d(30.0, 30.0, 30.0),
+                                            ComponentMobility::Movable, true)
+                  : fixture.Box<BlockActor>(Vec3d(InsideX, 0.0, 100.0), Vec3d(10.0, 10.0, 10.0),
+                                            ComponentMobility::Movable, true);
         REQUIRE(!body.IsNull());
         CHECK(world.With<PrimitiveComponent>(body, [](PrimitiveComponent& value) noexcept {
             value.SetEnableGravity(false);
@@ -2537,25 +2616,139 @@ TEST(CharacterMovement_TouchAndRepulsionPushOverlappingBody) {
         ObjectHandle character;
         ObjectHandle movement;
         REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
-        CHECK(WithMovement(world, movement, [interact](CharacterMovementComponent& value) noexcept {
-            CharacterMovementSettings settings = value.Settings();
-            settings.enablePhysicsInteraction = interact;
-            CHECK(value.SetSettings(settings));
-        }));
+        CHECK(WithMovement(world, movement,
+                           [interact, which](CharacterMovementComponent& value) noexcept {
+                               CharacterMovementSettings settings = value.Settings();
+                               settings.enablePhysicsInteraction = interact;
+                               if (which == Case::TouchOnly) {
+                                   settings.repulsionForce = 0.0;
+                               } else if (which == Case::RepulsionOnly) {
+                                   settings.touchForceFactor = 0.0;
+                               }
+
+                               CHECK(value.SetSettings(settings));
+                           }));
         const Vec3d forward(1.0, 0.0, 0.0);
         constexpr int WalkFrames = 40;
         for (int frame = 0; frame < WalkFrames; ++frame) {
-            Push(world, character, forward);
+            if (walks) {
+                Push(world, character, forward);
+            }
+
             fixture.Frames(1);
         }
 
         const Vec3d pushed = BodyVelocityOf(world, body);
         if (interact) {
-            CHECK(pushed.x > 1.0);
+            // 바깥(+x)으로 민다. 밀어내기는 작은 일정 힘이라 속도가 작다.
+            constexpr double MinTouchPush = 1.0;
+            constexpr double MinRepulsionPush = 0.01;
+            CHECK(pushed.x > (which == Case::TouchOnly ? MinTouchPush : MinRepulsionPush));
+            CHECK(math::Abs(pushed.y) < 1.0e-3);
         } else {
             CHECK(NearVector(pushed, Vec3d(), 1.0e-3));
         }
     }
+}
+
+// --- CM13c 둘째 묶음(35.14절 끝): 헤엄 시험 빈틈 ---
+
+// 35.14절: 물 벽 앞에서 위로 헤엄쳐 수면을 벗어날 때 Controller가 위를 보고 벽 위가 트였으면
+// 물 밖으로 뛴다(CheckWaterJump → 중력 공간 Z 속도 = outOfWaterZ) — 수면 위 30 cm 턱에 올라선다.
+// Controller pitch가 jumpOutOfWaterPitch와 같으면(UE는 엄격한 > — CMC:6810) 뛰지 못한다.
+TEST(CharacterMovement_JumpsOutOfWaterOntoLedge) {
+    constexpr double WaterTop = 0.0;
+    constexpr double LedgeTop = 30.0;
+    constexpr double WallFaceX = 100.0;
+    constexpr int SwimFrames = 300;
+    for (const bool lookUp : {false, true}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        REQUIRE(!fixture.Floor(-600.0).IsNull());
+        REQUIRE(!fixture
+                     .Block(Vec3d(WallFaceX + 200.0, 0.0, (LedgeTop - 600.0) * 0.5),
+                            Vec3d(200.0, 1000.0, (LedgeTop + 600.0) * 0.5))
+                     .IsNull());
+        VolumeDesc pool;
+        pool.center = Vec3d(0.0, 0.0, WaterTop - 300.0);
+        pool.halfExtent = Vec3d(1000.0, 1000.0, 300.0);
+        pool.water = true;
+        pool.fluidFriction = PoolFluidFriction;
+        REQUIRE(!SpawnVolume(world, pool).IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, WaterTop - 200.0), character, movement));
+        REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 10));
+        const ObjectHandle controller = ControllerOf(world, character);
+        REQUIRE(!controller.IsNull());
+        double pitchLimit = 0.0;
+        CHECK(WithMovement(world, movement,
+                           [&pitchLimit](CharacterMovementComponent& value) noexcept {
+                               pitchLimit = value.Settings().jumpOutOfWaterPitch;
+                           }));
+        const double pitch = lookUp ? pitchLimit + 1.0 : pitchLimit;
+        CHECK(world.With<Controller>(controller, [pitch](Controller& value) noexcept {
+            value.SetControlRotation(Rotator<double>(pitch, 0.0, 0.0));
+        }));
+        const Vec3d upAndForward = Vec3d(1.0, 0.0, 1.0) * (1.0 / math::Sqrt(2.0));
+        bool onLedge = false;
+        for (int frame = 0; frame < SwimFrames && !onLedge; ++frame) {
+            Push(world, character, upAndForward);
+            fixture.Frames(1);
+            onLedge = ModeOf(world, movement) == MovementMode::Walking &&
+                      LocationOf(world, character).x > WallFaceX;
+        }
+
+        CHECK(onLedge == lookUp);
+        if (lookUp) {
+            CHECK(Near(LocationOf(world, character).z, LedgeTop + StandHeight, HeightTolerance));
+        } else {
+            CHECK(LocationOf(world, character).x < WallFaceX);
+            CHECK(LocationOf(world, character).z < LedgeTop);
+        }
+    }
+}
+
+// 35.14절 옆 중력(ERD89): 중력이 +X면 capsule 위는 −X다. 물(x ≥ 수면)에 반쯤 든 capsule의
+// 잠긴 비율은 위 끝(중심 − X × 반 높이)에서 아래 끝으로 그은 선분이 물에 들어가는 비율이다.
+TEST(CharacterMovement_SidewaysGravityImmersionDepth) {
+    constexpr double SurfaceX = 0.0;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    VolumeDesc pool;
+    pool.center = Vec3d(SurfaceX + 1000.0, 0.0, 0.0);
+    pool.halfExtent = Vec3d(1000.0, 1000.0, 1000.0);
+    pool.water = true;
+    REQUIRE(!SpawnVolume(world, pool).IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(SurfaceX + 30.0, 0.0, 0.0), character, movement));
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(value.SetGravityDirection(Vec3d(1.0, 0.0, 0.0)));
+    }));
+    CHECK(world.With<Pawn>(character, [](Pawn& value) noexcept {
+        value.SetUseControllerRotation(false, false, false);
+    }));
+    auto root =
+        world.With<Actor>(character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root);
+    CHECK(world.With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(scene.WorldLocation(),
+                                                 Rotator<double>(90.0, 0.0, 0.0).ToQuaternion());
+    }));
+    REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 10));
+    const double halfHeight = Character::DefaultCapsuleHalfHeight;
+    const double top = LocationOf(world, character).x - halfHeight;
+    const double expected = 1.0 - (SurfaceX - top) / (2.0 * halfHeight);
+    double depth = 0.0;
+    CHECK(WithMovement(world, movement, [&depth](CharacterMovementComponent& value) noexcept {
+        depth = value.ImmersionDepth();
+    }));
+    CHECK(expected > 0.0);
+    CHECK(expected < 1.0);
+    CHECK(Near(depth, expected, 1.0e-6));
 }
 
 } // namespace gameplay_character_movement_tests_file

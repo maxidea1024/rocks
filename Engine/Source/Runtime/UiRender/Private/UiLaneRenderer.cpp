@@ -117,7 +117,8 @@ struct UiLaneRenderer::Pipelines {
 };
 
 UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator), results_(allocator), captures_(allocator) {
+    : allocator_(allocator), windows_(allocator), results_(allocator), captures_(allocator),
+      materials_(allocator) {
 }
 
 UiLaneRenderer::~UiLaneRenderer() noexcept = default;
@@ -452,6 +453,30 @@ void UiLaneRenderer::StoreCapture(uint64 capture, Array<uint8>&& rgba, ErrorCode
 
 render::ShaderSet* UiLaneRenderer::Shaders() const noexcept {
     return shaders_;
+}
+
+UiMaterialTable& UiLaneRenderer::Materials() noexcept {
+    return materials_;
+}
+
+const UiMaterialTable& UiLaneRenderer::Materials() const noexcept {
+    return materials_;
+}
+
+void UiLaneRenderer::SetMaterialQuality(material::MaterialQualityLevel quality) noexcept {
+    if (materialContext_.quality == quality) {
+        return;
+    }
+
+    materialContext_.quality = quality;
+    // 문맥을 준 뒤면 모든 머티리얼을 다시 판정한다(41.11절 3항).
+    if (materialContextSet_) {
+        materials_.SetContext(&materialContext_);
+    }
+}
+
+material::MaterialQualityLevel UiLaneRenderer::MaterialQuality() const noexcept {
+    return materialContext_.quality;
 }
 
 Allocator& UiLaneRenderer::GetAllocator() const noexcept {
