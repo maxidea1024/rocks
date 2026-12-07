@@ -102,8 +102,11 @@ struct RenderViewResult {
     }
 
     RenderView view;
-    // 이전 값이 이번 값과 같은가(처음·cut·빠진 프레임 — velocity를 그리지 않는다).
+    // 이전 값이 이번 값과 같은가(처음·cut·빠진 프레임·render path 바뀜·큰 카메라 이동 — velocity를
+    // 그리지 않는다).
     bool historyReset = true;
+    // TAA 재투영 행렬(현재 → 이전 jitter 없는 clip — 29.9절, historyReset이면 항등)이다.
+    Mat4d clipToPrevClip = Mat4d::Identity();
     // CPU가 아는 occlusion 허용 조건(27.5절 — 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;

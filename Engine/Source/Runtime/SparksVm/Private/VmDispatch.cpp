@@ -966,6 +966,12 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             window.s = s + current.registers[0];
             window.r = r + current.registers[1];
             window.b = b + current.registers[2];
+            // 캡처의 component 초안은 언어 함수 인자로 가지 않는다(버퍼에 담길 수 있다 — EI2f9
+            // f9-D3).
+            if (DraftAmong(window.r, uint32(current.frame[1]) - current.registers[1])) {
+                return MakeFault(VmFaultKind::ContractViolation, at, steps);
+            }
+
             ErrorCode error = ErrorCode::None;
             fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
             if (error != ErrorCode::None) {
@@ -1021,6 +1027,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         case Opcode::SetFB:
         case Opcode::GetCtx:
         case Opcode::CallN:
+        case Opcode::NewC:
         case Opcode::NewLit: {
             // host 명령(VmHostCalls.cpp — SparksVm 6.2절).
             const uint32 extra = InfoOf(op).extra ? words[pc++] : 0;

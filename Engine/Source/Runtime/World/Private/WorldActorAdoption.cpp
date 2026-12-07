@@ -3,12 +3,15 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldLog.h>
 #include <World/World.h>
 
 // Actor 묶음 편입이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절 — 프리팹 spawn): Commit한 Actor
@@ -16,6 +19,36 @@
 // 진행한다. 레벨 편입과 다른 점: 호출자가 Entity ID를 정하고, 구간마다 구움·바깥 부착·owner·장부
 // 칸을 쓰고, hook을 구간 단위로 원자적으로 진행한다.
 namespace rocks {
+
+void World::DiscardUnadopted(Span<RootRef<Object>> roots) noexcept {
+    ObjectAccessScope scope(Access());
+    for (RootRef<Object>& root : roots) {
+        const ObjectHandle handle = root.Handle();
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        // 장부에 든 Actor·Component와 편입된 Level은 World API로만 파괴한다.
+        const ComponentRecord* component = componentRecords_.Find(handle.slot);
+        auto adoptedLevel =
+            With<Level>(handle, [](Level& value) noexcept { return value.IsAdopted(); });
+        const bool ledgered = FindActorRecord(handle) != nullptr ||
+                              (component != nullptr && component->component == handle) ||
+                              (adoptedLevel && adoptedLevel.Value());
+        if (ledgered) {
+            LogContextScope context("World", Name());
+            Log::Error(
+                LogWorld,
+                "DiscardUnadopted was given object slot {Slot} that is already in the world; "
+                "it is left alive (use DestroyActor, DestroyComponent or DestroyLevel)",
+                handle.slot);
+        } else {
+            DiscardRestored(handle);
+        }
+
+        root.Reset();
+    }
+}
 
 Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
                                          const ActorAdoptOptions& options,

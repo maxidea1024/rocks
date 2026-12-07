@@ -396,6 +396,10 @@ TEST(PrefabArchetype_TableJudgement) {
     Judged warned = Judge(scene, changed, C::Editor);
     REQUIRE(warned.archetype);
     CHECK(warned.archetype->ChangedDefaults());
+    // 판정 사본(spawn이 WorldBodyLoadOptions::judged로 넘긴다 — 12.3절).
+    CHECK(warned.archetype->Judged().changedDefaults.Size() == 1);
+    CHECK(warned.archetype->Judged().changedDefaults[0] == changed.bodyTypes[0].type);
+    CHECK(!warned.archetype->Judged().readOnly);
     REQUIRE(scene.CopyInput(cooked, changed));
     changed.bodyTypes[0].classDefaults.bytes[0] ^= 1;
     Judged refused = Judge(scene, changed, C::Cooked);

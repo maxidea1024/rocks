@@ -10,6 +10,7 @@
 #include <Object/ClassDefaults.h>
 #include <Object/TypeRegistry.h>
 #include <Prefab/PrefabAsset.h>
+#include <WorldBody/WorldBody.h>
 
 // 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d). spawn(PF3)이
 // 쓰는 불변 공유 값으로, 에셋 lease를 쥐지 않는다(3.9절 — 패키지가 Discard돼도 쥔 쪽은 그대로
@@ -112,7 +113,14 @@ public:
 
     // 표 판정에서 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속).
     bool ChangedDefaults() const noexcept {
-        return changedDefaults_;
+        return !judged_.changedDefaults.IsEmpty();
+    }
+
+    // 해석 때의 표 판정 결과다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다). spawn이
+    // WorldBodyLoadOptions::judged로 넘겨 spawn마다 기본값 지문을 다시 세지 않는다(Docs/Design/
+    // Prefab 12.3절). Configuration() 구성의 판정이다.
+    const WorldBodyTableCheck& Judged() const noexcept {
+        return judged_;
     }
 
     // node(NodeGuid)의 노드 번호다. 오류: 없는 NodeGuid NotFound.
@@ -135,7 +143,7 @@ private:
     Array<uint32> roots_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
-    bool changedDefaults_ = false;
+    WorldBodyTableCheck judged_;
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·
