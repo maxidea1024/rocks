@@ -801,6 +801,47 @@ void CharacterMovementComponent::AddImpulse(const Vec3d& impulse, bool velocityC
     pendingImpulseToApply_ = pendingImpulseToApply_ + finalImpulse;
 }
 
+namespace {
+
+// 방사 힘·충격량의 방향 × 크기다(UE AddRadialForce·AddRadialImpulse 공통 몫). 반경 밖이면 거짓이다.
+bool CharacterRadialPush(const Vec3d& location, const Vec3d& origin, double radius, double strength,
+                         RadialFalloff falloff, Vec3d& push) noexcept {
+    const Vec3d delta = location - origin;
+    const double distance = delta.Length();
+    if (!(distance <= radius)) {
+        return false;
+    }
+
+    double magnitude = strength;
+    if (falloff == RadialFalloff::Linear && radius > 0.0) {
+        magnitude *= 1.0 - distance / radius;
+    }
+
+    push = component_checks::SafeNormal(delta) * magnitude;
+    return true;
+}
+
+} // namespace
+
+void CharacterMovementComponent::AddRadialForce(const Vec3d& origin, double radius, double strength,
+                                                RadialFalloff falloff) noexcept {
+    Vec3d push;
+    if (HasValidData() &&
+        CharacterRadialPush(UpdatedLocation(), origin, radius, strength, falloff, push)) {
+        AddForce(push);
+    }
+}
+
+void CharacterMovementComponent::AddRadialImpulse(const Vec3d& origin, double radius,
+                                                  double strength, RadialFalloff falloff,
+                                                  bool velocityChange) noexcept {
+    Vec3d push;
+    if (HasValidData() &&
+        CharacterRadialPush(UpdatedLocation(), origin, radius, strength, falloff, push)) {
+        AddImpulse(push, velocityChange);
+    }
+}
+
 void CharacterMovementComponent::AddForce(const Vec3d& force) noexcept {
     if (!FiniteVec(force) || force.LengthSquared() == 0.0 || movementMode_ == MovementMode::None ||
         !IsEnabled() || !HasValidData()) {

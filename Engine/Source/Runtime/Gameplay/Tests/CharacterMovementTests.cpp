@@ -27,6 +27,8 @@
 #include <World/Movement/RotatingMovementComponent.h>
 #include <World/Physics/PhysicsVolume.generated.h>
 #include <World/Physics/PhysicsVolume.h>
+#include <World/Physics/RadialForceComponent.generated.h>
+#include <World/Physics/RadialForceComponent.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -2749,6 +2751,141 @@ TEST(CharacterMovement_SidewaysGravityImmersionDepth) {
     CHECK(expected > 0.0);
     CHECK(expected < 1.0);
     CHECK(Near(depth, expected, 1.0e-6));
+}
+
+// 36.5절: AddRadialImpulse·AddRadialForce는 반경 밖이면 무시하고, 바깥 방향으로 Linear 감쇠 크기를
+// AddImpulse·AddForce로 넘긴다. 원점이 갱신 대상 위치와 같으면 방향이 0이다.
+TEST(CharacterMovement_RadialImpulseAndForce) {
+    constexpr double Radius = 200.0;
+    constexpr double Distance = 100.0;
+    constexpr double Speed = 300.0;  // cm/s(속도 변화)
+    constexpr double Force = 6000.0; // kg·cm/s²(질량 100 kg → 60 cm/s²)
+    Fixture fixture(false);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    ObjectHandle character;
+    ObjectHandle movement;
+    const Vec3d at(0.0, 0.0, 5000.0);
+    REQUIRE(fixture.SpawnCharacter(at, character, movement));
+    // Custom 모드는 PhysCustom이 비어 속도가 그대로라 쌓인 힘만 보인다.
+    CHECK(WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+        value.SetMovementMode(MovementMode::Custom);
+        CHECK(value.SetVelocity(Vec3d()));
+        const Vec3d location = at;
+        value.AddRadialImpulse(location - Vec3d(Distance, 0.0, 0.0), Radius, Speed,
+                               RadialFalloff::Linear, true);
+        value.AddRadialImpulse(location - Vec3d(0.0, 3.0 * Radius, 0.0), Radius, Speed,
+                               RadialFalloff::Constant, true);
+        value.AddRadialImpulse(location, Radius, Speed, RadialFalloff::Constant, true);
+        value.AddRadialForce(location - Vec3d(0.0, 0.0, Distance), Radius, Force,
+                             RadialFalloff::Constant);
+        // velocityChange 거짓이면 질량으로 나눈다(−Y 방향).
+        value.AddRadialImpulse(location + Vec3d(0.0, Distance, 0.0), Radius, Speed,
+                               RadialFalloff::Constant, false);
+    }));
+    fixture.Frames(1);
+    const double mass = CharacterMovementSettings{}.mass;
+    CHECK(NearVector(
+        VelocityOf(world, movement),
+        Vec3d(Speed * (1.0 - Distance / Radius), -Speed / mass, Force / mass * FrameSeconds),
+        1.0e-6));
+}
+
+// 36.4절: RadialForceComponent의 FireImpulse는 Character capsule을 갱신 대상으로 둔 이동 컴포넌트를
+// 민다. capsule이 ignoreRadialImpulse면 밀지 않는다.
+TEST(CharacterMovement_RadialForceComponentPushesCharacter) {
+    constexpr double Speed = 300.0; // cm/s(속도 변화)
+    constexpr double Distance = 100.0;
+    for (const bool ignore : {false, true}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        ObjectHandle character;
+        ObjectHandle movement;
+        const Vec3d at(0.0, 0.0, 500.0);
+        REQUIRE(fixture.SpawnCharacter(at, character, movement));
+        auto capsule = world.With<Character>(
+            character, [](Character& value) noexcept { return value.CapsuleComponentHandle(); });
+        REQUIRE(capsule);
+        // 시험 World에는 Pawn profile 표가 없을 수 있어 object type을 직접 둔다.
+        CHECK(world.With<PrimitiveComponent>(
+            capsule.Value(), [&](PrimitiveComponent& value) noexcept {
+                CHECK(value.SetCollisionObjectType(CollisionChannel::Pawn));
+                value.SetIgnoreRadialImpulse(ignore);
+            }));
+        CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+            value.SetMovementMode(MovementMode::Custom);
+            CHECK(value.SetVelocity(Vec3d()));
+        }));
+        auto actor = world.SpawnActorDeferred<BlockActor>();
+        REQUIRE(actor);
+        auto radial = world.AddComponent<RadialForceComponent>(actor.Value());
+        REQUIRE(radial);
+        CHECK(world.With<RadialForceComponent>(
+            radial.Value(), [&](RadialForceComponent& value) noexcept {
+                (void)value.SetRelativeLocation(at - Vec3d(Distance, 0.0, 0.0));
+                value.SetFalloff(RadialFalloff::Linear);
+                (void)value.SetImpulseStrength(static_cast<float>(Speed));
+                value.SetImpulseVelocityChange(true);
+                (void)value.SetEnabled(false);
+            }));
+        REQUIRE(world.FinishSpawning(actor.Value()));
+        CHECK(world.With<RadialForceComponent>(
+            radial.Value(), [](RadialForceComponent& value) noexcept { value.FireImpulse(); }));
+        fixture.Frames(1);
+        CHECK(NearVector(
+            VelocityOf(world, movement),
+            Vec3d(ignore ? 0.0 : Speed * (1.0 - Distance / RadialForceComponent::DefaultRadius),
+                  0.0, 0.0),
+            1.0e-6));
+    }
+}
+
+// 36.4절·36.8절 3항: 켜진 RadialForceComponent는 Tick마다 지속 힘을 Character 이동 컴포넌트에도
+// 넘긴다(Constant 크기 / 질량 × dt). capsule이 ignoreRadialForce면 넘기지 않는다(UE는 넘긴다).
+TEST(CharacterMovement_RadialForceComponentSteadyForce) {
+    constexpr double Force = 6000.0; // kg·cm/s²(질량 100 kg → 60 cm/s²)
+    constexpr double Distance = 100.0;
+    for (const bool ignore : {false, true}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        ObjectHandle character;
+        ObjectHandle movement;
+        const Vec3d at(0.0, 0.0, 500.0);
+        REQUIRE(fixture.SpawnCharacter(at, character, movement));
+        auto capsule = world.With<Character>(
+            character, [](Character& value) noexcept { return value.CapsuleComponentHandle(); });
+        REQUIRE(capsule);
+        CHECK(world.With<PrimitiveComponent>(
+            capsule.Value(), [&](PrimitiveComponent& value) noexcept {
+                CHECK(value.SetCollisionObjectType(CollisionChannel::Pawn));
+                value.SetIgnoreRadialForce(ignore);
+            }));
+        CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+            value.SetMovementMode(MovementMode::Custom);
+            CHECK(value.SetVelocity(Vec3d()));
+        }));
+        auto actor = world.SpawnActorDeferred<BlockActor>();
+        REQUIRE(actor);
+        auto radial = world.AddComponent<RadialForceComponent>(actor.Value());
+        REQUIRE(radial);
+        CHECK(world.With<RadialForceComponent>(
+            radial.Value(), [&](RadialForceComponent& value) noexcept {
+                (void)value.SetRelativeLocation(at - Vec3d(Distance, 0.0, 0.0));
+                CHECK(value.SetForceStrength(static_cast<float>(Force)));
+            }));
+        REQUIRE(world.FinishSpawning(actor.Value()));
+        // 방사 컴포넌트와 이동 컴포넌트의 Tick 순서는 정하지 않았으므로 첫 프레임 힘이 그 프레임
+        // 이동에 들어갈지 다음 프레임일지 모른다. 이미 힘이 도는 두 프레임 사이의 증가분을 잰다.
+        fixture.Frames(2);
+        const Vec3d before = VelocityOf(world, movement);
+        fixture.Frames(1);
+        const double expected = Force / CharacterMovementSettings{}.mass * FrameSeconds;
+        CHECK(NearVector(VelocityOf(world, movement) - before,
+                         Vec3d(ignore ? 0.0 : expected, 0.0, 0.0), 1.0e-6));
+        CHECK(ignore ? before.Length() == 0.0 : before.x > 0.0);
+    }
 }
 
 } // namespace gameplay_character_movement_tests_file

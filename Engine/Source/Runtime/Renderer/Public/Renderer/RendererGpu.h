@@ -154,6 +154,8 @@ struct RendererSceneOutput {
     GraphTexture postExposure{};
     GraphTexture postLut{};
     GraphTexture postBloom{};
+    // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
+    GraphTexture postTemporalHistory{};
 };
 
 // 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이
@@ -297,11 +299,21 @@ private:
         RenderHandle handle;
     };
 
+    // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
+    // historyReset이 덮는다).
+    struct TemporalHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 size;
+        float preExposure = 1.0f;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator) {
+              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
+              latestTemporal(allocator), previousTemporal(allocator) {
         }
 
         RenderSceneId scene;
@@ -325,6 +337,11 @@ private:
         // 마지막 AddScenePasses가 export한 노출과 그 호출 전에 담겨 있던 직전 노출이다.
         Array<ExposureEntry> latestExposure;
         Array<ExposureEntry> previousExposure;
+        // TAA 노출 lookup(29.9절 — historyReset이어도 직전 노출, 이번 프레임에 있는 view만)이다.
+        Array<ExposureEntry> temporalExposure;
+        // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
+        Array<TemporalHistoryEntry> latestTemporal;
+        Array<TemporalHistoryEntry> previousTemporal;
     };
 
     // HZB 생성 파이프라인이다(첫 AddScenePasses가 장치 형식 능력으로 형식을 고른다 — 22.9.1절).

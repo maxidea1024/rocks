@@ -13,7 +13,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
     public static readonly string[] RunOutputDirectories =
     [
         "Saved", "Intermediate", "Engine/Saved", "Engine/Intermediate", "Programs/Sandbox/TestContent/Saved",
-        "Programs/Sandbox/TestContent/Intermediate"
+        "Programs/Sandbox/TestContent/Intermediate", "Programs/UiDemo/GalleryContent/Saved", "Programs/UiDemo/GalleryContent/Intermediate"
     ];
 
     public static SourceSnapshot Capture(string root)

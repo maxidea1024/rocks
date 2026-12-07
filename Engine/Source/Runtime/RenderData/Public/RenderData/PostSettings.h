@@ -24,13 +24,16 @@ enum class AutoExposureMethod : uint8 {
     Manual = 1
 };
 
-// 공간 anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c, temporal은
-// RS6d).
+// anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c FXAA, 29.9절
+// RS6d TAA).
 enum class AntiAliasingMethod : uint8 {
     // 없음(UE AAM_None)이다.
     None = 0,
     // tone map 뒤 FXAA(UE AAM_FXAA — r.FXAA.Quality 4, preset 29)다.
-    Fxaa = 1
+    Fxaa = 1,
+    // tone map 앞 HDR TAA(UE AAM_TemporalAA — Gen 4, r.TemporalAA.Quality 2, 기본
+    // MainUpsampling)다. view projection에 jitter가 들어간다.
+    TemporalAA = 2
 };
 
 // render 크기 ≠ 출력 크기일 때 내장 spatial upscale 필터다(UE EUpscaleMethod·r.Upscale.Quality).
@@ -117,8 +120,13 @@ struct PostSettings {
     float toneCurveAmount = DefaultToneCurveAmount;
     // 화면 가장자리 어둡게(UE VignetteIntensity — cos⁴ 법칙, 0이면 끔)다.
     float vignetteIntensity = DefaultVignetteIntensity;
-    // 공간 anti-aliasing(29.8절 — UE 기본 TSR을 못 쓸 때 내려가는 FXAA, temporal 기본은 RS6d)이다.
-    AntiAliasingMethod antiAliasing = AntiAliasingMethod::Fxaa;
+    // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
+    // 기본이고 FXAA는 29.8절 공간 방식이다).
+    AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;
+    // TAA가 MainUpsampling인가(29.9절 RS6d2 — UE r.TemporalAA.Upsampling 1, 화면 비율과 무관하게
+    // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
+    // 호스트는 CVar render.temporal_aa.upsampling을 준다.
+    bool temporalUpsampling = true;
     // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
     UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.
