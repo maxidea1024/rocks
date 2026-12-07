@@ -38,6 +38,25 @@
 
 - **구현(개정 80).** 타입: `TranslucentPassNeeded`(블렌드 넷)인 머티리얼은 `TranslucentVertex`·`TranslucentPixel`만 갖고(파라미터 메시 pass 넷 + Fog) depth·base·그림자 타입은 없다(엔진 기본 머티리얼은 쿠킹 완전성 검사 때문에 모두 컴파일). 그리기 항목: `RebuildDrawItems`가 투명 section을 `MeshPass::Translucent` 하나로만 넣고, `AppendTranslucentBatches`가 view 가시 행에서 item마다 batch 하나(인스턴스 1)를 bounds 중심 거리² 내림차순(동률은 행·item 순)으로 만든다(`RenderViewResult::translucentBatches`). GPU: 안개 pass 뒤 투명 pass(색 대상 1, 깊이 읽기 전용 Load), Fog 묶음은 안개 pass와 함께 쓴다. AlphaComposite의 opacity는 Output 노드 `Opacity` 핀이다(UE Substrate `SUBSTRATE_USE_PREMULTALPHA_OVERRIDE` — 표면 opacity는 1), 나머지 셋은 표면 opacity다. Vulkan: 깊이·스텐실 이미지의 SRV 읽기 layout은 `DEPTH_STENCIL_READ_ONLY_OPTIMAL`(descriptor도 같음 — UE와 같이 DepthRead와 합친 읽기 구간이 layout 하나, 투명 pass의 깊이 읽기와 HZB SRV 읽기가 한 구간이 되며 드러남).
 
-### 28.4 RS5c–RS5e
+### 28.4 RS5c distortion
 
-RS5b가 끝난 뒤 이 장에 구현 세부를 더한다(distortion 버퍼, sky atmosphere LUT 크기·형식은 UE 기본 — transmittance 256×64, 다중 산란 32×32, sky view 192×104, aerial perspective 32×32×16).
+굴절(UE distortion — `DistortionRendering.cpp`, `DistortAccumulatePS.usf`, `DistortionCommon.ush`, `DistortApplyScreenPS.usf`)이다. UE의 Substrate 아닌(legacy) 경로를 따른다. Substrate rough refraction(lobe 분산·mip 흐림)과 coverage 고려 합성은 layered surface 전체 때(RS-T12)다.
+
+- **머티리얼 특성.** `MaterialShaderTraits` 버전 3이 플래그 `usesDistortion`을 더한다(UE `IsDistorted`): 블렌드가 Translucent·Additive·AlphaComposite이고(Modulate·AlphaHoldout 제외) 원본 `usesDistortion`이 참이며 `refractionMethod`가 None이 아닐 때다. 셰이더 집합 id가 바뀌므로 엔진·TestContent를 다시 쿠킹한다.
+- **머티리얼 소스.** `usesDistortion`일 때만 쓴다(다른 머티리얼 golden은 그대로). `MATERIAL_REFRACTION_INDEX_OF_REFRACTION`·`_PIXEL_NORMAL_OFFSET`·`_2D_OFFSET`·`_INDEX_OF_REFRACTION_FROM_F0` 가운데 하나를 1로, `MATERIAL_REFRACTION_DEPTH_BIAS`(원본 `refractionDepthBias`), `float3 EvaluateMaterialRefractionInput(c)`(Output `Refraction` 핀, 없으면 UE 기본 (1, 0, 0)) — UE `GetMaterialRefraction`처럼 xy가 데이터, depth bias는 define이다.
+- **셰이더 타입.** `DistortionVertex`·`DistortionPixel`(원문 `/Engine/Private/BasePass/DistortionPass.rsf`, 조건 `DistortionPassNeeded` = 투명 pass 조건 ∧ `usesDistortion`, 두 경로). 파라미터는 메시 pass 넷이고, `MeshPassParameters`에 `sceneDepth`(distortion pass만 묶는다)를 더한다. 투명 타입도 그대로 갖는다(색은 투명 pass가 그린다). 엔진 타입 `DistortionApplyPixel`(원문 `/Engine/Private/Distortion/DistortionApply.rsf`, 파라미터 View·`DistortionApply`(누적 텍스처·SceneColor 복사본·bilinear clamp 샘플러)).
+- **그리기 항목.** `usesDistortion` section은 `MeshPass::Translucent` 항목과 `MeshPass::Distortion` 항목을 둘 다 갖는다. view마다 `AppendTranslucentBatches`(pass 인자)가 같은 규칙으로 `distortionBatches`를 만든다(가산이라 순서는 결과에 상관없지만 결정적이다).
+- **누적 pass.** 투명 pass 뒤, distortion batch가 있는 view만이다. 대상은 SceneColor 크기 `RGBA16Float` Distortion(clear 0), 블렌드 One·One(색·alpha)이며 깊이 대상은 없다. 셰이더가 `sceneDepth`를 Load해 가려진 픽셀(픽셀 device z < 장면 device z, reversed-Z)을 버린다(UE 모바일 `ClipOccludedPixel` — 깊이 SRV와 읽기 전용 깊이 대상을 한 pass에 같이 쓰지 않아 D3D11·GL ES에서도 같다). 출력은 UE legacy 식이다:
+  - view 법선 N = normalize(translatedWorldToView · 머티리얼 world 법선). 방식별 viewport offset o: IOR — N.xy·(data.x − 1). PixelNormalOffset — (Nᵥ.xy − N.xy)·(data.x − 1), 여기서 Nᵥ는 정점 법선의 view 값이다. 2D offset — data.xy. FromF0 — N.xy·(IOR(F0) − 1), F0 = lerp(0.08·specular, baseColor, metallic), IOR = 2/(1 − √min(max(F0.r, F0.g, F0.b), 0.99)) − 1이다(UE `DielectricF0RGBToIor`).
+  - buffer offset b = o·viewSize/bufferSize. |b|가 두 축 모두 1/bufferSize보다 작으면 픽셀을 버린다. b ×= (viewW, viewH)·(0.00023, −0.00023)·(c, (viewW/viewH)·c)이고, c = viewToClip[0][0]이다.
+  - 깊이 가중: Z = 장면 view 깊이(ScreenUV + b 픽셀), Z₀ = 픽셀 view 깊이, bias = −depthBias, range = clamp(|bias/2|, 0, 50), b ×= saturate((Z − Z₀)/max(1, range) + bias). 하늘이면 Z = ∞다.
+  - b ×= 4, 출력 (max(b, 0), |min(b, 0)|)이다.
+- **적용 pass.** SceneColor를 복사(Copy pass)하고, 전체 화면 pass가 SceneColor 전체에 쓴다. b = (rg − ba)/4, uv' = uv + b이고 view 범위 밖이면 uv다. 출력은 복사본을 uv'에서 bilinear로 표본한 값이다(UE rough refraction 없는 경로). distortion이 없는 픽셀은 b = 0이라 그대로다.
+- **CPU 참조.** `Renderer/Distortion.h`의 `ComputeDistortionOffset`(방식·법선·data·view 값 → buffer offset, 깊이 가중 포함)과 단위 시험(방식 넷, 1 픽셀 미만 버림, 깊이 가중, 부호)이다.
+- **시험.** TestContent `M_Refraction2D`(Translucent, opacity 0, 2D offset (0.5, −0.3))와 `M_RefractionIor`(Translucent, opacity 0, IOR 1.33)를 쓴다. 둘 다 Unlit emissive 0이라 투명 pass 기여가 0이다. self-test 4부 장면 E 여섯째 프레임에서 카메라를 향한 plane(2D)과 기운 plane(IOR)을 더한다. 기대 영상은 다섯째 프레임 색을 CPU offset 위치에서 bilinear로 표본한 값이고, 두 경로를 대조한다(plane 경계 1 픽셀 제외, 허용 오차는 안개와 같다).
+
+- **구현(개정 82).** 누적 텍스처는 SceneColor와 같은 크기(view 사각형은 `viewRectMin`·`renderSize`로 가린다)이고, 셰이더의 옮긴 자리 깊이 Load는 정수 버림 좌표다(CPU 참조도 floor). 깊이 가중의 픽셀 깊이는 `svPosition.z`를 `clipToView`로 되돌린 값, 하늘은 `DISTORTION_SKY_VIEW_DEPTH`(3e38)다. 적용 pass는 Copy pass("SceneColorDistortionSource") 뒤 전체 화면 pass이며 bilinear는 Load 넷을 섞는다(샘플러 없음 — UE `BufferBilinearUVMinMax` 범위 밖이면 제자리). self-test는 두 plane이 각각 256 픽셀 이상 덮고 64 픽셀 이상 바뀌어야 하며, 장치 여섯(D3D12·WARP·D3D11·WARP·Vulkan·lavapipe)에서 두 경로가 맞는다. 같은 커밋 묶음에서 모듈 시험 연결 오류(iOS·Mac 입력 대응 표, `ResolvedText` 생성자 export)를 고쳤다.
+
+### 28.5 RS5d–RS5e
+
+RS5c가 끝난 뒤 이 장에 구현 세부를 더한다(distortion 버퍼, sky atmosphere LUT 크기·형식은 UE 기본 — transmittance 256×64, 다중 산란 32×32, sky view 192×104, aerial perspective 32×32×16).

@@ -1,0 +1,40 @@
+// 굴절 적용 pass PS다(엔진 셰이더 타입 DistortionApplyPixel — Docs/Design/Renderer 28.4절 RS5c, UE
+// DistortApplyScreenPS.usf의 rough refraction 없는 경로). FullscreenTriangleVertex와 짝이고 렌더 타깃은
+// SceneColor(블렌드 없음)다. 누적 offset b = (rg − ba)/4로 SceneColor 복사본을 uv + b에서 bilinear로 표본한다
+// (view 가장자리 texel 중심 밖이면 원래 uv — UE BufferBilinearUVMinMax). bilinear는 Load 넷으로 직접 해서
+// backend마다 같은 값이다.
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DistortionApplyParameters.rsh"
+
+// 누적 배율(UE DistortionScaleBias)이다.
+#define DISTORTION_SCALE_BIAS 4.0
+
+float4 DistortionApplyLoad(int2 texel, int2 minimum, int2 maximum) {
+    return sceneColorCopy.Load(int3(clamp(texel, minimum, maximum), 0));
+}
+
+float4 DistortionApplyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    const float4 accumulated = distortion.Load(int3(pixel, 0));
+    const float2 offset = (accumulated.rg - accumulated.ba) / DISTORTION_SCALE_BIAS;
+    const float2 uv = svPosition.xy * invBufferSize;
+    const float2 uvMin = (viewRectMin + 0.5) * invBufferSize;
+    const float2 uvMax = (viewRectMin + renderSize - 0.5) * invBufferSize;
+    float2 sampleUv = uv + offset;
+    if (any(sampleUv < uvMin) || any(sampleUv > uvMax)) {
+        sampleUv = uv;
+    }
+
+    const float2 position = sampleUv / invBufferSize - 0.5;
+    const float2 base = floor(position);
+    const float2 weight = position - base;
+    const int2 minimum = int2(viewRectMin);
+    const int2 maximum = int2(viewRectMin + renderSize) - 1;
+    const int2 corner = int2(base);
+    const float4 top = lerp(DistortionApplyLoad(corner, minimum, maximum),
+                            DistortionApplyLoad(corner + int2(1, 0), minimum, maximum), weight.x);
+    const float4 bottom = lerp(DistortionApplyLoad(corner + int2(0, 1), minimum, maximum),
+                               DistortionApplyLoad(corner + int2(1, 1), minimum, maximum), weight.x);
+    return lerp(top, bottom, weight.y);
+}

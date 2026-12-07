@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -72,6 +73,9 @@ inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
 // 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
+    graphics::PixelFormat::RGBA16Float;
+// 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
+inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
 // GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
 // 0으로 지운다(A = 0·B.a = Unlit — 조명 pass가 건너뛴다).
@@ -335,7 +339,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), textures(allocator) {
+              translucent(allocator), distortion(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -355,6 +359,9 @@ private:
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
+        // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
+        MaterialPassShaders distortion;
+        bool hasDistortion = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -428,6 +435,8 @@ private:
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
     HeightFogShaders heightFog_;
+    // 굴절 적용 pass(28.4절 RS5c)다.
+    DistortionShaders distortion_;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

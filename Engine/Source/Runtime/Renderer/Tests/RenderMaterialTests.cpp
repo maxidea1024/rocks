@@ -414,9 +414,9 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
     Array<uint32> indices(bench.allocator);
     Array<uint32> candidates(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
-    auto appended =
-        render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(), Vec3d(), 1024,
-                                         bench.allocator, indices, batches, &candidates);
+    auto appended = render::AppendTranslucentBatches(
+        bench.scene, bench.gpu, rows.View(), render::MeshPass::Translucent, Vec3d(), 1024,
+        bench.allocator, indices, batches, &candidates);
     REQUIRE(appended && appended.Value() == 0u);
     REQUIRE(batches.Size() == 5 && indices.Size() == 5 && candidates.Size() == 5);
     const uint32 expectedRows[] = {1, 1, 2, 2, 0};
@@ -432,7 +432,8 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
     // 상한이면 넘친 묶음을 센다.
     Array<uint32> limited(bench.allocator);
     Array<render::InstanceBatch> limitedBatches(bench.allocator);
-    auto capped = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(), Vec3d(), 2,
+    auto capped = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(),
+                                                   render::MeshPass::Translucent, Vec3d(), 2,
                                                    bench.allocator, limited, limitedBatches);
     REQUIRE(capped && capped.Value() == 3u && limitedBatches.Size() == 2);
 }

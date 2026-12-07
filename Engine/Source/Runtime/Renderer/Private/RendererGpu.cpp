@@ -39,6 +39,7 @@ TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
+TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
@@ -189,7 +190,6 @@ shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
     return result;
 }
 
-// 그림자 depth 상태다(보통 Z — LessEqual, 쓰기, 26.6절).
 // 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
 graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
     graphics::ColorTargetBlend blend;
@@ -221,6 +221,7 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
     return blend;
 }
 
+// 그림자 depth 상태다(보통 Z — LessEqual, 쓰기, 26.6절).
 graphics::DepthStencilState ShadowDepthState() noexcept {
     graphics::DepthStencilState state = DepthReadWrite();
     state.depthCompare = graphics::CompareFunction::LessEqual;
@@ -546,9 +547,16 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 굴절 적용 pass(28.4절 RS5c)다.
+    DistortionShaders distortion;
+    if (auto opened = OpenDistortion(*allocator_, shaders, slots, distortion); !opened) {
+        return opened;
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
     heightFog_ = Move(fog);
+    distortion_ = Move(distortion);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
     renderPathMissingReported_[0] = false;
@@ -1214,6 +1222,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->hasTranslucent = true;
+        // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
+        if (DistortionPassNeeded(found->traits)) {
+            if (const char* reason =
+                    openBase(DistortionVertexType, DistortionPixelType, entry->distortion)) {
+                return fail(reason);
+            }
+
+            entry->hasDistortion = true;
+        }
     }
 
     if (!translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
@@ -1636,16 +1653,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (mesh == nullptr || material == nullptr ||
                 (pass == MeshPass::MaterialDepth && !material->hasDepth) ||
                 (pass == MeshPass::ShadowMaterial && !material->hasShadow) ||
-                (pass == MeshPass::Translucent && !material->hasTranslucent)) {
+                (pass == MeshPass::Translucent && !material->hasTranslucent) ||
+                (pass == MeshPass::Distortion && !material->hasDistortion)) {
                 continue;
             }
 
-            const MaterialPassShaders& shaders = pass == MeshPass::ShadowMaterial ? material->shadow
-                                                 : pass == MeshPass::Translucent
-                                                     ? material->translucent
-                                                 : pass != MeshPass::BasePass ? material->depth
-                                                 : gbuffer                    ? material->gbuffer
-                                                                              : material->base;
+            const MaterialPassShaders& shaders =
+                pass == MeshPass::ShadowMaterial ? material->shadow
+                : pass == MeshPass::Translucent  ? material->translucent
+                : pass == MeshPass::Distortion   ? material->distortion
+                : pass != MeshPass::BasePass     ? material->depth
+                : gbuffer                        ? material->gbuffer
+                                                 : material->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -1749,6 +1768,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.blend[0] = TranslucentBlendFor(
                     table != nullptr ? table->traits.blendMode : BlendMode::Translucent);
                 request.state.depthStencil = DepthRead();
+            } else if (pass == MeshPass::Distortion) {
+                // 굴절 누적(28.4절): offset 가산(One·One, 색·alpha), 깊이 대상 없음(셰이더가 장면
+                // 깊이와 비교해 버린다).
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = RendererDistortionFormat;
+                graphics::ColorTargetBlend additive;
+                additive.enable = true;
+                additive.sourceColor = graphics::BlendFactor::One;
+                additive.destinationColor = graphics::BlendFactor::One;
+                additive.sourceAlpha = graphics::BlendFactor::One;
+                additive.destinationAlpha = graphics::BlendFactor::One;
+                request.state.blend[0] = additive;
+                request.state.depthStencil = graphics::DepthStencilState{};
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -1758,7 +1790,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             request.state.depthFormat = pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
-                                                                         : RendererSceneDepthFormat;
+                                        : pass == MeshPass::Distortion
+                                            ? graphics::PixelFormat::Unknown
+                                            : RendererSceneDepthFormat;
             request.state.raster = RasterFor(batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
@@ -2952,6 +2986,67 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+        }
+
+        // 굴절(28.4절 RS5c — 투명 뒤, 두 경로): 누적 pass가 offset을 모으고 적용 pass가
+        // SceneColor를 다시 쓴다.
+        if (drawMaterials && !view.distortionBatches.IsEmpty()) {
+            graphics::TextureDesc distortionDesc;
+            distortionDesc.width = depthDesc.width;
+            distortionDesc.height = depthDesc.height;
+            distortionDesc.format = RendererDistortionFormat;
+            distortionDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto distortionTexture = graph.CreateTexture(distortionDesc, "Distortion");
+            if (!distortionTexture) {
+                return Result<void>::Failure(distortionTexture.Error());
+            }
+
+            GraphPassAccesses distortionAccesses(graph);
+            auto drawsOf = recordMaterialDraws(MeshPass::Distortion, view.distortionBatches.View(),
+                                               distortionAccesses);
+            MeshPassParameters* distortionParameters =
+                graph.AllocateParameters<MeshPassParameters>();
+            auto distortionFailures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || distortionParameters == nullptr || !distortionFailures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            *distortionParameters = *parameters;
+            distortionParameters->sceneDepth.texture = depth.Value();
+            GraphColorTarget distortionColor;
+            distortionColor.texture = distortionTexture.Value();
+            distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            distortionAccesses.ColorTarget(distortionColor)
+                .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord distortionRecord = record;
+            distortionRecord.parameters = distortionParameters;
+            distortionRecord.draws = drawsOf.Value();
+            distortionRecord.failures = distortionFailures.Value();
+            distortionRecord.passLabel = "distortion pass";
+            if (auto added = graph.AddPass(DistortionPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, distortionAccesses,
+                                           [distortionRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, distortionRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            DistortionApplyInputs apply;
+            apply.sceneColor = output.sceneColor;
+            apply.distortion = distortionTexture.Value();
+            apply.bufferSize =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
+            apply.viewRectMin = view.view.viewRectMin;
+            apply.renderSize = view.view.renderSize;
+            apply.bindings = &record.bindings;
+            if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
+                !added) {
+                return added;
             }
         }
 
