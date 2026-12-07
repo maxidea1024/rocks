@@ -1021,6 +1021,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         case Opcode::SetFB:
         case Opcode::GetCtx:
         case Opcode::CallN:
+        case Opcode::NewC:
         case Opcode::NewLit: {
             // host 명령(VmHostCalls.cpp — SparksVm 6.2절).
             const uint32 extra = InfoOf(op).extra ? words[pc++] : 0;

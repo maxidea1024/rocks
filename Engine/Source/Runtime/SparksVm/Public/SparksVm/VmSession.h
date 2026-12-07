@@ -42,12 +42,39 @@ struct VmSessionBudgets {
 // instance 쓰기 bit 단어 하나의 bit 수다(SparksReload K5 — slot별 "spawn 뒤 쓰기 있음").
 inline constexpr usize VmWrittenWordBits = 64;
 
+// 초기값 캡처의 component 초안 하나다(ScriptRuntime 12절 EI2f9 f9-D3 — 소유 component 필드
+// 초기값의 `NEWC`). host는 등록 때 이것으로 subobject 필드를 대조하고, subobject 기본값 hook에서
+// 쓰기(VmComponentWrite)를 재생한다.
+struct VmComponentDraft {
+    const VmLinkedModule* module = nullptr; // NEWC를 실행한 모듈
+    uint32 typeRef = 0;                     // 그 모듈의 Type 참조 번호(NEWC Bx)
+    uint64 typeBinding = 0;                 // 그 참조의 host 묶음 번호
+    uint64 handle = 0;                      // host가 준 초안 handle(VmHost::ComponentDraftHandle)
+    // 초안이 놓였던 instance Ref 자리(VmInitialValues::refs 위치 — 캡처가 0으로 비웠다).
+    uint32 refSlot = NoBytecodeIndex;
+};
+
+// 초안 필드 쓰기 하나다(초안 handle에 대한 `SETFS/R/B` — 캡처 순서).
+struct VmComponentWrite {
+    uint32 draft = 0;   // VmInitialValues::components 번호
+    uint32 ref = 0;     // 초안 모듈의 Field 참조 번호(SETF EXTRA)
+    uint64 binding = 0; // 그 참조의 host 묶음 번호(local이면 0)
+    // 같은 모듈 Sparks 클래스 필드다(Sparks component 클래스 — f9d, host 묶음 없음).
+    bool local = false;
+    uint8 bank = 0;  // Scalar·Ref·Buf
+    uint8 slots = 0; // slot 수
+    // Scalar·Ref면 componentValues, Buf면 componentBuffers 안 첫 위치다.
+    uint32 at = 0;
+};
+
 // 한 클래스의 초기값 캡처다(ScriptRuntime SR-D10·9절 — CaptureInitialValues). 저장소 배치는 그
 // 클래스 instance와 같다(기반 사슬 전체, 기반 구역 먼저). Buf는 참조를 쥐므로 만든 session의
-// ReleaseInitialValues로 놓는다(session보다 먼저). 복사하지 않는다.
+// ReleaseInitialValues로 놓는다(session보다 먼저). 복사하지 않는다. 소유 component 필드의 초안은
+// components·componentWrites다(초안 handle이 놓였던 refs 자리는 0 — EI2f9 f9-D3).
 struct VmInitialValues {
     explicit VmInitialValues(Allocator& allocator) noexcept
-        : scalars(allocator), refs(allocator), buffers(allocator) {
+        : scalars(allocator), refs(allocator), buffers(allocator), components(allocator),
+          componentWrites(allocator), componentValues(allocator), componentBuffers(allocator) {
     }
 
     VmInitialValues(const VmInitialValues&) = delete;
@@ -58,6 +85,10 @@ struct VmInitialValues {
     Array<uint64> scalars;
     Array<uint64> refs;
     Array<VmBuffer*> buffers;
+    Array<VmComponentDraft> components;
+    Array<VmComponentWrite> componentWrites;
+    Array<uint64> componentValues;     // 초안 쓰기의 Scalar·Ref 값
+    Array<VmBuffer*> componentBuffers; // 초안 쓰기의 Buf 값(참조를 쥔다)
 };
 
 // 초기값 캡처 결과다.
@@ -189,6 +220,16 @@ public:
 
     // values의 Buf를 놓고 비운다(이 session이 만든 캡처 — 실패하지 않는다).
     void ReleaseInitialValues(VmInitialValues& values) noexcept;
+
+    // values의 초안 쓰기 write를 host의 SetField에 넘길 호출 창으로 만든다(ScriptRuntime 12절
+    // EI2f9 f9-D5 — subobject 기본값 hook의 재생). 창은 그 쓰기의 bank 값(Buf는 values가 참조를
+    // 쥔다 — host가 보관하면 Retain)이고 묶음 번호는 write.binding, 실행 문맥은 이 session의
+    // 것이다. values가 바뀌거나 놓일 때까지 유효하다. 범위 밖 write는 거짓(call은 그대로).
+    //
+    // 사용 예:
+    //   VmHostCall call;
+    //   if (session.DraftWriteCall(values, write, call)) { host.SetField(call, subobject); }
+    bool DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall& call) noexcept;
 
     // handle에 classIndex 클래스 instance를 `$init` 없이 붙인다. initial이 있으면 그 값으로 채우고
     // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 엔진
@@ -935,6 +976,21 @@ private:
     bool IsStaging(const VmLinkedModule& module, uint32 classIndex) const noexcept;
     // 초기값 캡처 중인지다(host 호출·캡처 불가 언어 함수가 막힌다 — ScriptRuntime 9절).
     bool capturing_ = false;
+    // 캡처 중인 값(초안 표 — EI2f9 f9-D3)이다. 캡처 밖이면 null.
+    VmInitialValues* capture_ = nullptr;
+    // 캡처 중 handle이 초안이면 그 번호, 아니면 NoBytecodeIndex다.
+    uint32 DraftIndex(uint64 handle) const noexcept;
+    // 초안 draft에 SETF 쓰기를 기록한다(link는 SETF를 실행한 모듈, ref는 Field 참조 번호, values·
+    // buffers는 bank의 값 slots개). 반환: fault 종류(초안 모듈이 아니거나 Ref 값이 초안이면
+    // ContractViolation), 할당 실패는 error.
+    VmFaultKind RecordDraftWrite(uint32 draft, const VmLinkedModule& link, uint32 ref, bool local,
+                                 uint32 bank, const uint64* values, VmBuffer* const* buffers,
+                                 uint32 slots, ErrorCode& error) noexcept;
+    // 캡처 끝: 초안마다 handle이 놓인 refs 자리가 정확히 하나인지 보고 그 자리를 0으로 비운다
+    // (아니면 거짓 — NeedsInit).
+    bool SealDrafts(VmInitialValues& values) noexcept;
+    // 두 캡처의 초안이 같은지다(비결정 검사).
+    static bool SameDrafts(const VmInitialValues& left, const VmInitialValues& right) noexcept;
 
     // module·classIndex 클래스 사슬(파생 → 기반)을 모은다(Chain과 같다 — instance 없이).
     uint32 ChainOf(const VmLinkedModule& module, uint32 classIndex,

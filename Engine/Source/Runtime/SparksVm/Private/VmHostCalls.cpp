@@ -24,9 +24,45 @@ bool VmExecution::HostCallsBlocked() const noexcept {
 }
 
 bool VmExecution::Alive(uint64 handle) noexcept {
-    // 0이 아니고 host가 살아 있다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null).
+    // 0이 아니고 host가 살아 있다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null). 캡처의
+    // component 초안은 객체가 아니다(host에 넘기지 않는다 — ScriptRuntime 12절 EI2f9 f9-D3).
     VmHost* host = link_->host_;
+    if (session_ != nullptr && session_->DraftIndex(handle) != NoBytecodeIndex) {
+        return false;
+    }
+
     return handle != 0 && host != nullptr && host->IsAlive(handle);
+}
+
+VmFaultKind VmExecution::NewComponentDraft(uint32 word, const Banks& banks,
+                                           ErrorCode& error) noexcept {
+    // 실행 중 component 생성은 full이고 reload의 재생성은 L2다(SL 4.5절) — 캡처 밖 NEWC는 계약
+    // 위반이다.
+    VmHost* host = link_->host_;
+    VmInitialValues* capture = session_ == nullptr ? nullptr : session_->capture_;
+    if (host == nullptr || capture == nullptr) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    const uint32 ref = DecodeBx(word);
+    const uint64 handle =
+        host->ComponentDraftHandle(static_cast<uint32>(capture->components.Size()));
+    if (handle == 0 || session_->DraftIndex(handle) != NoBytecodeIndex) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmComponentDraft draft;
+    draft.module = link_;
+    draft.typeRef = ref;
+    draft.typeBinding = link_->hosts_[ref].id;
+    draft.handle = handle;
+    if (auto pushed = capture->components.TryPushBack(draft); !pushed) {
+        error = pushed.Error();
+        return VmFaultKind::None;
+    }
+
+    banks.r[DecodeA(word)] = handle;
+    return VmFaultKind::None;
 }
 
 VmFaultKind VmExecution::ResolveVirtualCall(uint32 ref, const Banks& banks, VmVirtualTarget& target,
@@ -110,6 +146,10 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         return VmFaultKind::ContractViolation; // 링크가 막는다 — 안전장치
     }
 
+    if (op == Opcode::NewC) {
+        return NewComponentDraft(word, banks, error);
+    }
+
     // 초기값 캡처 중에는 host 호출을 막는다(필드 명령은 아래에서 임시 저장소 필드만 받는다). 검증
     // 리터럴(`NEWLIT` — Tag·Asset 등, 필드 초기값의 상수식)은 값 생성이라 허용한다(MakeLiteral은
     // 부작용 없는 결정적 생성 — ScriptRuntime 9절).
@@ -157,6 +197,20 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         // 유지 자원 필드 쓰기가 저장 전에 실패하면 새 자원(우변 — 고정되지 않은 임시 레지스터)을
         // 멈춘다(누수 방지 — LC6d1 리뷰 B4). keep은 필드에 이미 같은 값이 있는 경우다.
         const VmLinkedModule::LocalField& local = link_->localFields_[DecodeAx(extra)];
+        // 캡처의 component 초안(ScriptRuntime 12절 EI2f9 f9-D3): 쓰기는 host를 부르지 않고 초안에
+        // 기록한다. 초안 읽기는 계약 위반이다.
+        if (session_ != nullptr && session_->capture_ != nullptr) {
+            const uint32 draft = session_->DraftIndex(object);
+            if (draft != NoBytecodeIndex) {
+                if (get) {
+                    return VmFaultKind::ContractViolation;
+                }
+
+                return session_->RecordDraftWrite(
+                    draft, *link_, DecodeAx(extra), local.classIndex != NoBytecodeIndex, bank,
+                    bank == 0 ? banks.s + bb : banks.r + bb, banks.b + bb, c, error);
+            }
+        }
         auto dropNew = [&](uint64 keep) noexcept {
             if (!get && local.held && bank == static_cast<uint32>(BytecodeBank::Ref) &&
                 banks.r[bb] != 0 && banks.r[bb] != keep) {
@@ -227,6 +281,16 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 values[0] != 0 && values[0] != banks.r[bb]) {
                 host->ReleaseHeld(values[0]);
                 values[0] = 0;
+            }
+
+            // 임시 저장소의 초안 handle은 다시 읽지 않는다(초안은 NEWC 결과 레지스터로만 흐른다 —
+            // 초안 쓰기와 자리 하나의 계약, EI2f9 f9-D3).
+            if (get && staging && bank == static_cast<uint32>(BytecodeBank::Ref)) {
+                for (uint32 slot = 0; slot < c; ++slot) {
+                    if (session_->DraftIndex(values[slot]) != NoBytecodeIndex) {
+                        return VmFaultKind::ContractViolation;
+                    }
+                }
             }
 
             const uint32 at = get ? a : bb;
