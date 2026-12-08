@@ -283,6 +283,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClipEvent::filterLod",
+      "id": "404d3b5d7b784d9a969896b9978b0da5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::filterType",
+      "id": "ca1519098b7542a1ada65a5ea499ef6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipEvent::name",
       "id": "f3158ced6fc448c79bd8f198255d720a",
       "aliases": [],
@@ -320,6 +334,13 @@
       "kind": "field",
       "name": "rocks::ClipEvent::triggerOnFollower",
       "id": "7b6e8dd8d3504af687b82abf9f1b801a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::triggerWeightThreshold",
+      "id": "0e0c95d02bcd4924b5a38b81d4a02d94",
       "aliases": [],
       "retired": false
     },
@@ -719,6 +740,13 @@
       "kind": "type",
       "name": "rocks::ClipEvent",
       "id": "efe0dd4799104c18b0549f2bf4bc3a82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClipEventFilterType",
+      "id": "964e9be67f54421496138c768e365c3c",
       "aliases": [],
       "retired": false
     },

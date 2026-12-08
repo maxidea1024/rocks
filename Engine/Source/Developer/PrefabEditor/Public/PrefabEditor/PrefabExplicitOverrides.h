@@ -63,7 +63,8 @@ public:
     // path(lease 스키마로 해석한 경로)를 override 단위로 정규화해(AddOverrideUnits — 원소·key
     // 단계는 그 필드에서 자른다) node의 명시 단위로 더한다. 단위를 모두 검사한 뒤에 더하므로
     // 실패하면 집합은 그대로다. 최상위 root의 relativeTransform·attachParent는 인스턴스마다
-    // 다르므로 막지 않는다 — 수집이 쓰지 못한 명시 단위로 진단한다. 오류:
+    // 다르므로 막지 않는다 — 수집이 앵커 있는 root의 relativeTransform은 쓰고, 나머지는 쓰지 못한
+    // 명시 단위로 진단한다. 오류:
     //   InvalidArgument — node 0, 단위가 최상위 key 단위 필드(key는 AddKey로만), 최상위 필드가 소유
     //                     목록·Actor entityGuid·복제 제외(PrefabSpawnSkippedFlags)·Transient·Event
     //   NotFound·TypeMismatch — 정규화 오류(AddOverrideUnits)

@@ -17,6 +17,8 @@ constexpr double WaveTableLnTen = 2.302585092994046;
 constexpr double WaveTableHalf = 0.5;
 // 원본 표본 수 상한(uint32 색인)이다.
 constexpr usize MaxWaveTableSourceSamples = NumericLimits<uint32>::Max();
+// uint32 범위 끝(2^32)이다(float 색인을 정수로 바꾸기 전 범위 검사).
+constexpr float WaveTableUint32Range = 4294967296.0f;
 
 // NaN은 그대로 둔다(BuildWaveTableCurve가 오류로 거른다).
 float ClampCurveValue(float value, float low, float high) noexcept {
@@ -142,10 +144,16 @@ uint32 WaveTableRatioToIndex(float ratio, uint32 count) noexcept {
         return 0;
     }
 
-    // UE처럼 float 곱 뒤 버린다(0.7f × 10 = 7 — double 곱이면 6이 된다).
+    // UE처럼 float 곱 뒤 버린다(0.7f × 10 = 7 — double 곱이면 6이 된다). 상한 비교는 정수로
+    // 한다(count > 2^24면 float(count − 1)이 올림돼 count 이상이 될 수 있다).
     const float scaled = PlatformMath::Floor(ratio * static_cast<float>(count));
-    const float last = static_cast<float>(count - 1);
-    return static_cast<uint32>(scaled < last ? scaled : last);
+    const uint32 last = count - 1;
+    if (!(scaled < WaveTableUint32Range)) {
+        return last;
+    }
+
+    const uint32 index = static_cast<uint32>(scaled);
+    return index < last ? index : last;
 }
 
 WaveTableSourceRange WaveTableFileSourceRange(uint32 sourceSamples, float top,
@@ -157,6 +165,7 @@ WaveTableSourceRange WaveTableFileSourceRange(uint32 sourceSamples, float top,
 
     uint32 remaining = sourceSamples;
     if (top > 0.0f) {
+        // RatioToIndex는 sourceSamples − 1 이하라 구간은 한 표본 이상 남는다.
         range.offset = WaveTableRatioToIndex(top, sourceSamples);
         remaining -= range.offset;
     }

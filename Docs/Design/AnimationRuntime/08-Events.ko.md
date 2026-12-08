@@ -38,6 +38,8 @@ UE `UAnimSequenceBase::GetAnimNotifies`(`E/Private/Animation/AnimSequenceBase.cp
 
 - 검증(`ValidateAnimationClip`): `triggerWeightThreshold` 유한, `filterLod` ≥ 0(위반 issue `EventFilter`).
 - UE `bCanBeFilteredViaRequest`(이벤트 거르기 범위 요청 — `IAnimEventsFilterContext`)는 그래프 단계에서 그 구조와 함께 더한다.
+- 구현에서 정한 점: 기본값은 상수 `ClipEventDefaultTriggerWeightThreshold`, 검증 issue는 `ClipIssue::EventFilter`(MeshAnimationAssets 개정 31). 임포트 명세 `ClipImportEvent`도 세 필드를 갖고(위치 초기화를 깨지 않게 `droppedProperties` 뒤) `AnimationClipImport`가 옮긴다. 교환(UE 내보내기 덤프·JSON 읽기)도 싣는다(UnrealExchange 7.2절 3 — 세 필드 이전 묶음은 기본값 + 경고 로그).
+- 파일: `ClipEventFilterContext.h`·`QueuedClipEvent.h`·`ClipEventQueue.h`·`Private/ClipEventQueue.cpp`, 시험 `ClipEventQueueTests.cpp`(조건 하나씩, 확률 — 0·1·0.5 고정 seed 10000번 ±500, 구간 이벤트는 확률 무시, 난수를 뽑지 않는 경우, 구간 이벤트 중복·다른 source·덧붙이기·할당 실패).
 
 ### 8.2.2 거르기
 
@@ -64,12 +66,14 @@ UE `FAnimNotifyQueue::AddAnimNotifiesToDest`(`E/Private/Animation/AnimNotifyQueu
 
 ```cpp
 struct DispatchedClipEvent { QueuedClipEvent event; uint64 instanceId = 0; };            // 구간 이벤트는 instanceId로 시작·진행·끝을 짝짓는다
-struct ClipEventDispatch { Array<DispatchedClipEvent> triggered, began, ended, ticked; }; // 한 프레임 결과
+struct ClipEventDispatch { explicit ClipEventDispatch(Allocator&); void Clear();
+                           Array<DispatchedClipEvent> triggered, began, ended, ticked; }; // 한 프레임 결과
 class ClipEventStateTracker {                                                         // 인스턴스마다 하나(UE ActiveAnimNotifyState)
+    explicit ClipEventStateTracker(Allocator& allocator) noexcept;
     Result<void> Update(Span<const QueuedClipEvent> queue, ClipEventDispatch& out) noexcept;
     Result<void> EndAll(ClipEventDispatch& out) noexcept;
     void Reset() noexcept;
-    Span<const QueuedClipEvent> Active() const noexcept;
+    Span<const DispatchedClipEvent> Active() const noexcept;
 };
 ```
 
@@ -82,9 +86,11 @@ UE `UAnimInstance::TriggerAnimNotifies`(`E/Private/Animation/AnimInstance.cpp`)�
 
 - 처리 순서는 UE와 같다: 일반 이벤트(queue 순, 2단계에서 바로 — UE `TriggerSingleAnimNotify`), 끝(3), 시작(2단계에서 모은 순), 진행(4). 부르는 쪽이 이 순서로 처리기를 부른다.
 - UE `NoMergeOnConcurrentPlay`(같은 이벤트를 여러 플레이어가 동시에 재생할 때 플레이어별로 따로)·montage/그래프만 처리 방식·출처 갱신 정책은 그래프·montage 단계다. 지금은 같은 source·eventIndex를 하나로 합친다(UE 기본).
+- UE와 다른 점: UE `GetNextNotifyInstanceID`는 프로세스 전역 static 수(int32 끝에서 0으로)라 모든 인스턴스에서 유일하다. Rocks는 tracker마다 1부터 센다(결정 — 전역 상태·스레드 경쟁 없이 결정적, uint64라 돌지 않는다). 여러 인스턴스에 걸친 상태(처리기·전역 서비스)의 키는 (인스턴스, instanceId)다.
 - `Reset()`: 활성 목록을 비운다(끝을 내지 않는다 — 부르는 쪽이 필요하면 `EndAll`로 받는다).
-- `EndAll(out)`: 활성 목록 전부를 `ended`로 내고 비운다(UE `EndNotifyStates` — 인스턴스 정리).
-- 할당 실패면 그 오류이고 상태는 그대로다(새 목록을 다 만든 뒤 바꾼다).
+- `EndAll(out)`: 활성 목록 전부를 `ended`로 내고 비운다(UE `EndNotifyStates` — 인스턴스 정리). out의 다른 목록은 비운다.
+- 할당 실패면 그 오류이고 활성 목록·instanceId는 그대로다(남은 목록 사본·새 목록을 다 만든 뒤 바꾼다 — 세 buffer를 돌려 써 프레임마다 새로 할당하지 않는다). out 내용은 정하지 않는다.
+- 파일: `DispatchedClipEvent.h`·`ClipEventDispatch.h`·`ClipEventStateTracker.h`·`Private/ClipEventStateTracker.cpp`, 시험 `ClipEventStateTrackerTests.cpp`(수명 — 시작·진행·끝·재시작·다른 source, swap 끝 순서·queue 순 ticked, `EndAll`·`Reset`, queue에 같은 구간 이벤트 둘(UE처럼 시작 둘), `Update`·`EndAll`의 모든 할당 실패 위치).
 
 ## 8.4 AR5d — 동기 마커(예정)
 
