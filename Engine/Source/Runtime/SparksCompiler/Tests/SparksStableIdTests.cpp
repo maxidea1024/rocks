@@ -1226,6 +1226,14 @@ TEST(SparksStableIds_ClassEventsAreFields) {
         REQUIRE(module->classes.Size() == 1);
         REQUIRE(module->classes[0].eventCount == 2);
         CHECK(module->events[module->classes[0].firstEvent].id.IsZero());
+        CHECK(module->events[module->classes[0].firstEvent + 1].id.IsZero());
+
+        // 발급 대기(0) ID 둘은 서로 겹친다고 보지 않는다.
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule copy(allocator);
+        BytecodeRejection rejection;
+        CHECK(ReadBytecodeFile(bytes.View(), copy, rejection));
     }
     {
         Fixture fixture(allocator);
@@ -1288,6 +1296,59 @@ TEST(SparksStableIds_ClassEventsAreFields) {
         CHECK(rejects(
             [&](BytecodeModule& m) noexcept { m.events[first + 1].id = m.events[first].id; }));
         CHECK(!rejects([&](BytecodeModule& m) noexcept { m.events[first].id.low = 9; }));
+        // 같은 클래스 안에서 앞선 쪽이 필드여도(필드에 이벤트 ID) 거부한다.
+        CHECK(rejects([&](BytecodeModule& m) noexcept {
+            m.classFields[m.classes[0].firstField].id = m.events[first + 1].id;
+        }));
+    }
+    {
+        // 클래스 둘: 뒤 클래스 이벤트의 ID가 앞 클래스의 클래스·필드·이벤트 ID와 겹치면 거부한다.
+        constexpr StringView Two = R"(class Door : ScriptableComponent {
+    var Open = false;
+    event Rang(count: int);
+}
+
+class Gate : ScriptableComponent {
+    event Swung();
+}
+)";
+        constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Door", "id": "00000000000000000000000000000001", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Open", "id": "00000000000000000000000000000002", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Rang", "id": "00000000000000000000000000000003", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Doors/Door.Gate", "id": "00000000000000000000000000000004", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gate.Swung", "id": "00000000000000000000000000000005", "aliases": [], "retired": false }
+] })json";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Two, Manifest));
+        CHECK(fixture.diagnostics.Count() == 0);
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 2);
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        auto rejects = [&](BytecodeStableId id) noexcept {
+            BytecodeModule changed(allocator);
+            BytecodeRejection ignored;
+            if (!ReadBytecodeFile(bytes.View(), changed, ignored)) {
+                return false;
+            }
+
+            changed.events[changed.classes[1].firstEvent].id = id;
+            Array<uint8> written(allocator);
+            if (!WriteBytecodeFile(changed, written)) {
+                return false;
+            }
+
+            BytecodeModule read(allocator);
+            return ReadBytecodeFile(written.View(), read, ignored).Error() ==
+                   ErrorCode::CorruptData;
+        };
+        const BytecodeClass& door = module->classes[0];
+        CHECK(rejects(door.id));
+        CHECK(rejects(module->classFields[door.firstField].id));
+        CHECK(rejects(module->events[door.firstEvent].id));
+        CHECK(!rejects(BytecodeStableId{0, 6}));
     }
     {
         // 이벤트를 지우면 manifest 항목이 사라진다(S1005).
