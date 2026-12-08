@@ -1396,14 +1396,20 @@ private:
     // World Tick hook 번호(detail::TickHook*)의 통로 hook과 그 비트다.
     static ExternalLifecycleHook ExternalTickHookOf(uint8 hook) noexcept;
     static uint16 ExternalTickBit(uint8 hook) noexcept;
+    // hook 하나의 통로 호출 인자다(지금 프레임 번호·pause, 단계는 PrePhysics — Tick 계열은 Tick
+    // 문맥으로 덮는다).
+    ExternalLifecycleCall ExternalCall(ExternalLifecycleHook hook) const noexcept;
     // World 정리 이유의 통로 정리 이유다(switch — 값 동기에 기대지 않는다).
     static ExternalEndReason ToExternalEndReason(EndPlayReason reason) noexcept;
     // 통로를 부른다(Borrow 밖): 기반 오류는 Warning·계수, 계약 위반(허용하지 않는
     // Pending·Faulted)은 Error 로그 뒤 Done이다. 결과는 Done·Pending(Start)·Faulted(Awake·spawning
     // Enable)다.
+    // failed는 통로가 Result 오류를 돌려줬을 때 참이다(그 hook이 전달되지 않았다 — Enable이면
+    // externalEnabled를 세우지 않는다).
     ExternalLifecycleOutcome RunExternalLifecycle(ObjectHandle object,
                                                   const RuntimeExternalInstanceOps& ops,
-                                                  const ExternalLifecycleCall& call) noexcept;
+                                                  const ExternalLifecycleCall& call,
+                                                  bool* failed = nullptr) noexcept;
     // 선언한 Tick 계열 비트(hooks — Awake 직전 객체에 담은 값)를 더한 실효 Tick 설정이다.
     // externalOnly는 통로만 원한 hook 비트(1 << TickHook — 그 등록은 tickWhenPaused 거짓)다.
     static TickSettings EffectiveTickSettings(uint16 hooks, const TickSettings& settings,

@@ -170,8 +170,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
             ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Destroy);
         });
         if (read && ops != nullptr) {
-            ExternalLifecycleCall call;
-            call.hook = ExternalLifecycleHook::Destroy;
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Destroy);
             call.endReason = ToExternalEndReason(reason);
             (void)RunExternalLifecycle(actor, *ops, call);
         }

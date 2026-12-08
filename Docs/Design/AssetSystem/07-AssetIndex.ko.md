@@ -431,9 +431,9 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       3. `FindByPackage(ObjectHandle package)` — Package handle → 열린 패키지 정보(handle 표). — ST4e1
       4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(한 호출 안에서 연 패키지의 되돌리기 닫기 — 열기 실패·`FixDuplicateId` — 는 묻지 않는다). — ST4e2a 완료
       5. `CheckFile(id) → {Same, Modified, Missing, NotSaved}`, `MarkMissing(id)`(`EditorPackageInfo::missing` 표지 — unsaved로 두지 않는다, 늘 dirty, 다음 저장이 같은 파일 이름으로 쓴다). — ST4e3 완료
-      6. `WriteCopy(id, absolutePath, fields, warnings, failure)` — 같은 id 사본(세대·dirty·saves·정보·색인 불변). — ST4e4
-      7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 원래 파일, dirty. — ST4e4
+      6. `WriteCopy(id, absolutePath, EditorCopyFields* fields, warnings, failure)` — 같은 id 사본(저장과 같은 쓰기·재검증, 세대·dirty·saves·정보·색인 불변, Content 아래 경로 거부, 읽지 않은 bulk의 `LostBulk`). — ST4e4a 완료
+      7. `OpenFromCopy(id, copyPath, logicalPath, original, warnings, failure)` — 원래 파일 상태 대조(`StaleAutosave`), 내용은 사본·bulk는 사본에서 뗌, 파일 이름·지문은 원래 파일(없으면 unsaved), dirty. — ST4e4a 완료
       8. `EditorSaveOptions::overwriteExternal` — 외부 변경 판정(바뀜·사라짐)만 건너뛴다(IO 실패는 그대로). — ST4e3 완료
       9. `Referencers(id, Array<AssetId>& out)` — id로 강한 참조를 가진 다른 열린 패키지(직접, id 순 — 저장하지 않은 편집 포함). 열리지 않은 id는 빈 목록, 오류는 `SyncReferences`·할당 실패. — ST4e2b1 완료
     - 시험: EngineTests `EditorPackageSet_*`(요청마다 양성·음성, 할당 실패).
-    - **상태(2026-12-08)**: 1–3 구현(ST4e1), 4 구현(ST4e2a), 9 구현(ST4e2b1), 5·8 구현(ST4e3 — 시험 EngineTests `EditorPackageSet_CheckFile`·`_MarkMissing`·`EditorPackageSave_OverwriteExternal`).
+    - **상태(2026-12-08)**: 1–3 구현(ST4e1), 4 구현(ST4e2a), 9 구현(ST4e2b1), 5·8 구현(ST4e3 — 시험 EngineTests `EditorPackageSet_CheckFile`·`_MarkMissing`·`EditorPackageSave_OverwriteExternal`, 리뷰 반영 `EditorPackageSave_LostBulk`·`EditorPackageSet_MissingPathOccupied`), 6·7 구현(ST4e4a — 시험 `EditorPackageSet_WriteCopy`·`_WriteCopyRejects`·`_OpenFromCopy`·`_OpenFromCopyStale`·`_OpenFromCopyNewPackage`). 새 진단 `LostBulk`·`StaleAutosave`(4.6절).

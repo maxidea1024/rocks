@@ -278,9 +278,7 @@ public:
             }
 
             if (node == nullptr) {
-                if (!Add(StringView(path + content_.View().ByteCount() + 1,
-                                    pathBytes - content_.View().ByteCount() - 1),
-                         platform::FileType::File, false, {}, MemoryFault::None)) {
+                if (!AddNode(target, platform::FileType::File, false, {}, MemoryFault::None)) {
                     return MemoryError;
                 }
 
@@ -411,7 +409,9 @@ public:
             return MemoryMissing;
         }
 
-        return AddDirectory(RelativeOf(target)) ? platform::FileStatus{} : MemoryError;
+        return AddNode(target, platform::FileType::Directory, false, {}, MemoryFault::None)
+                   ? platform::FileStatus{}
+                   : MemoryError;
     }
 
     // 디렉터리 동기화다(메모리라 매체가 없다 — 성공). faults.sync가 실패 상태면 그것을(NotDurable
@@ -634,21 +634,32 @@ public:
 private:
     bool Add(StringView relative, platform::FileType type, bool link, Span<const uint8> bytes,
              MemoryFault fault) noexcept {
-        Node node(*allocator_);
+        Array<char> path(*allocator_);
         const StringView pieces[] = {content_.View(), relative.IsEmpty() ? "" : "/", relative};
         for (StringView piece : pieces) {
-            if (!node.path.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()))) {
+            if (!path.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()))) {
                 return false;
             }
         }
 
-        usize slash = relative.ByteCount();
-        while (slash > 0 && relative.Data()[slash - 1] != '/') {
+        return AddNode(StringView(path.Data(), path.Size()), type, link, bytes, fault);
+    }
+
+    // 절대 경로 path의 노드를 더한다(Content 밖 — 에디터 Saved 사본 등 — 도 같다). 이름은 마지막
+    // 구성 요소다.
+    bool AddNode(StringView path, platform::FileType type, bool link, Span<const uint8> bytes,
+                 MemoryFault fault) noexcept {
+        Node node(*allocator_);
+        if (!node.path.TryAppend(Span<const char>(path.Data(), path.ByteCount()))) {
+            return false;
+        }
+
+        usize slash = path.ByteCount();
+        while (slash > 0 && path.Data()[slash - 1] != '/') {
             --slash;
         }
 
-        if (!node.name.TryAppend(
-                Span<const char>(relative.Data() + slash, relative.ByteCount() - slash)) ||
+        if (!node.name.TryAppend(Span<const char>(path.Data() + slash, path.ByteCount() - slash)) ||
             !node.name.TryPushBack('\0')) {
             return false;
         }
@@ -672,11 +683,21 @@ private:
         return RelativeOf(StringView(node.path.Data(), node.path.Size()));
     }
 
-    // 절대 경로의 Content 상대 부분이다(Content 자신은 빈 문자열).
+    // 절대 경로의 Content 상대 부분이다(Content 자신과 그보다 짧은 경로는 빈 문자열, Content 밖의
+    // 더 긴 경로는 전체 경로 — 상대 이름은 절대 경로 모양이 아니라 겹치지 않는다).
     StringView RelativeOf(StringView path) const noexcept {
-        const usize contentBytes = content_.View().ByteCount();
-        const usize skip = path.ByteCount() <= contentBytes ? path.ByteCount() : contentBytes + 1;
-        return StringView(path.Data() + skip, path.ByteCount() - skip);
+        const StringView content = content_.View();
+        const usize contentBytes = content.ByteCount();
+        if (path.ByteCount() <= contentBytes) {
+            return StringView(path.Data() + path.ByteCount(), 0);
+        }
+
+        if (!path.StartsWith(content, StringComparison::CaseSensitive) ||
+            path.Data()[contentBytes] != '/') {
+            return path;
+        }
+
+        return StringView(path.Data() + contentBytes + 1, path.ByteCount() - contentBytes - 1);
     }
 
     // Content의 조상(또는 Content 자신의 앞부분 디렉터리)인지다.

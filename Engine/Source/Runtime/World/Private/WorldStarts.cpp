@@ -60,8 +60,7 @@ void World::StartComponent(ObjectHandle component) noexcept {
         }
     });
     if (started && startOps != nullptr) {
-        ExternalLifecycleCall call;
-        call.hook = ExternalLifecycleHook::Start;
+        ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
         if (RunExternalLifecycle(component, *startOps, call) == ExternalLifecycleOutcome::Pending) {
             auto held = With<Component>(
                 component, [](Component& value) noexcept { value.externalStartHeld_ = true; });
@@ -172,8 +171,7 @@ void World::ProcessStarts() noexcept {
         // 보류 — Tick은 CompleteExternalStart까지 켜지 않는다.
         if (started && startOps != nullptr && updated != nullptr && updated->externalAwake &&
             updated->enabledApplied && updated->state == ActorState::Initialized) {
-            ExternalLifecycleCall call;
-            call.hook = ExternalLifecycleHook::Start;
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
             const ExternalLifecycleOutcome outcome = RunExternalLifecycle(actor, *startOps, call);
             updated = FindActorRecord(actor);
             if (updated != nullptr && outcome == ExternalLifecycleOutcome::Pending) {

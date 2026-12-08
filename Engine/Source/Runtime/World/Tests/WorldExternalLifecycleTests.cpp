@@ -89,6 +89,7 @@ struct Control {
     char faultAwake = '\0';
     char errorAwake = '\0';
     char faultEnable = '\0';
+    char errorEnable = '\0';
     char pendStart = '\0';
     char errorTick = '\0';
     char pendTick = '\0';
@@ -105,6 +106,9 @@ struct Control {
     bool lastEnableSpawning = false;
     ExternalEndReason lastEndReason = ExternalEndReason::Quit;
     double lastTickDelta = 0.0;
+    // 마지막 Start·Tick 호출의 프레임 인자다.
+    ExternalLifecycleCall lastStart;
+    ExternalLifecycleCall lastTick;
 };
 
 Control control;
@@ -246,15 +250,21 @@ Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps&, Ob
     case ExternalLifecycleHook::Enable:
         Record(tag, 'E');
         control.lastEnableSpawning = call.spawning;
+        if (control.errorEnable == tag) {
+            return Result<Outcome>::Failure(ErrorCode::WrongContext);
+        }
+
         return Result<Outcome>::Success(control.faultEnable == tag ? Outcome::Faulted
                                                                    : Outcome::Done);
     case ExternalLifecycleHook::Start:
         Record(tag, 'S');
+        control.lastStart = call;
         return Result<Outcome>::Success(control.pendStart == tag ? Outcome::Pending
                                                                  : Outcome::Done);
     case ExternalLifecycleHook::Tick:
         Record(tag, 'U');
         control.lastTickDelta = call.deltaSeconds;
+        control.lastTick = call;
         if (control.errorTick == tag) {
             return Result<Outcome>::Failure(ErrorCode::InvalidArgument);
         }
@@ -777,6 +787,59 @@ TEST(ExternalLifecycle_PrerequisiteUsesEffectiveSettings) {
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(LogIs("blaL"));
+    REQUIRE(world.Shutdown());
+}
+
+// 통로 Enable이 오류면 Enable이 전달되지 않았다: 뒤의 비활성화는 통로 Disable을 부르지 않는다
+// (ScriptRuntime 11장 14절 EI3b1b — 짝).
+TEST(ExternalLifecycle_EnableErrorIsNotDelivered) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto actor = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(actor);
+    auto component = fixture.AddComponent(actor.Value(), Kind::ComponentSetup, 'c');
+    REQUIRE(component);
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    control.errorEnable = 'a';
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), true));
+    CHECK(LogIs("aeaEcecE"));
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    CHECK(LogIs("cXcxax"));
+    control.errorEnable = '\0';
+    REQUIRE(world.Shutdown());
+}
+
+// 호출 인자의 프레임 번호·단계·pause: Tick은 Tick 문맥, Start는 시작 처리의 프레임(디버그 단일 스텝
+// 프레임은 pause가 아니다).
+TEST(ExternalLifecycle_CallCarriesFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'a', [](TickSettings& settings) noexcept {
+        settings.tick = true;
+        settings.phase = TickPhase::PostPhysics;
+    }));
+    REQUIRE(fixture.Tick());
+    CHECK(control.lastStart.frameIndex == world.LastStep().frameIndex);
+    CHECK(!control.lastStart.paused);
+    CHECK(control.lastTick.frameIndex == world.LastStep().frameIndex);
+    CHECK(control.lastTick.phase == static_cast<uint8>(TickPhase::PostPhysics));
+    CHECK(!control.lastTick.paused);
+
+    world.SetPaused(true);
+    REQUIRE(fixture.Spawn(Kind::ActorTick, 'b'));
+    REQUIRE(fixture.Tick());
+    CHECK(control.lastStart.paused);
+    REQUIRE(world.Clock().RequestSingleStep());
+    REQUIRE(fixture.Spawn(Kind::ActorTick, 'c'));
+    REQUIRE(fixture.Tick());
+    CHECK(!control.lastStart.paused);
+    CHECK(control.lastStart.frameIndex == world.LastStep().frameIndex);
     REQUIRE(world.Shutdown());
 }
 

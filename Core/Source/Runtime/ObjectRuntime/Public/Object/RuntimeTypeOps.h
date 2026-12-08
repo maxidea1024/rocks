@@ -930,6 +930,14 @@ struct ExternalLifecycleCall {
     // Awake·Enable: 그 객체를 처음 활성화하는 생성·편입 묶음 안이다(재활성화면 거짓). 이때의
     // Faulted는 그 생성의 실패다.
     bool spawning = false;
+    // 이 진입의 엔진 프레임이 pause인지다(디버그 단일 스텝 프레임은 pause가 아니다). 통로가 pause
+    // 중 실행하지 않을 hook(스크립트 Start 등)을 판단한다.
+    bool paused = false;
+    // 엔진 계층의 단계 번호다(World는 TickPhase 값 — Core는 해석하지 않는다). frameIndex와 함께
+    // 통로가 같은 단계의 진입을 묶는다.
+    uint8 phase = 0;
+    // 엔진 프레임 번호다.
+    uint64 frameIndex = 0;
 };
 
 // 수명 통로의 결과다.
