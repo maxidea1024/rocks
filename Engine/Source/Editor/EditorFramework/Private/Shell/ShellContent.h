@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Text/ShellTexts.h"
+#include "ShellLayout.h"
 
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <PlatformWindow/Window.h>
@@ -46,9 +47,11 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                                  const ShellResources& resources) noexcept;
 
 // 주 메뉴(File·Edit·Window·Help — Edit은 Transaction 연결 전이라 비활성)다. Window 메뉴는 panels의
-// 등록 목록으로 패널을 연다. panels·window는 메뉴보다 오래 산다.
+// 등록 목록(열린 패널은 체크 표시 — 누르면 열고 앞으로)과 배치 Save Layout·Reset Layout이다
+// (Docs/Design/RocksStrata 20.4절 4). panels·layout·window는 메뉴보다 오래 산다.
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
                                               platform::Window& window, PanelRegistry& panels,
+                                              ShellLayout& layout,
                                               const PanelLabelFactory& makeLabel,
                                               const ShellTexts& texts) noexcept;
 

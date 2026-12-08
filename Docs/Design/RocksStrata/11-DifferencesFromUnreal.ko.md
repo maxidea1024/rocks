@@ -12,5 +12,6 @@
 | Program의 에디터 모듈 | `EditorAndProgram` type은 모든 Program에 들어간다 | `CompileWithEditor`를 켠 Program에만([빌드 타깃](../BuildTargets/03-Design/03.03-ModuleTypes.ko.md) 3.3절) | 기존 결정 |
 | 런타임 모듈의 에디터 참조 | `Runtime/Engine`이 `bBuildEditor`일 때 `UnrealEd`·`ToolMenus` include 경로를 참조한다(`Engine.Build.cs:404-411`) | Runtime·Developer 모듈이 Editor 모듈을 참조하면 규칙 로드 오류다 | 층 방향을 예외 없이 지킨다 |
 | 갤러리 | `SStarshipGallery`가 `AppFramework`(런타임) 안에 있고 에디터 Debug 메뉴에서 연다 | 별도 프로그램 UiDemo + Strata 안 부품 갤러리 패널 | 게임 조합과 에디터 조합을 각각 확인한다 |
+| 배치 저장 | 프로젝트 `Saved/Config/<플랫폼>Editor/EditorLayout.ini`(또는 JSON), 판은 배치 이름에(`LevelEditor_Layout_v1.8`), 바뀔 때마다 저장 요청 | 사용자 폴더 `<UserData>/RocksStrata/Config/Layouts/<이름>.json`(프로젝트 무관), 판은 파일 안, 종료·메뉴 저장, 거부한 원본은 `.rejected.json`으로 남김 | 배치가 사람을 따라가고 옛 판 파일이 쌓이지 않는다(20장 STD32–STD35) |
 
 같은 점: `Runtime`·`Developer`·`Editor` 그룹과 폴더가 곧 규칙이라는 점, 타깃 규칙 위치(`Engine/Source/<이름>.Target.cs`), Editor 타깃의 Modular 링크와 공유 빌드 환경, 플러그인·게임의 `<이름>Editor` 모듈, 에디터 전용 콘텐츠·설정 폴더, 에디터 전용 엔진 루프를 두지 않는 점.
