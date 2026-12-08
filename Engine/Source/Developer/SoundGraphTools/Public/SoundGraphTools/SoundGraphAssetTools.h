@@ -10,6 +10,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <SoundGraph/SoundGraph.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
+#include <SoundGraphTools/SoundGraphPatchTools.h>
 
 // SoundGraph 에셋 편집·쿠킹 도우미다(Docs/Design/AudioSystem 3.57.18절).
 //
@@ -32,10 +33,13 @@ namespace rocks::soundgraph {
 // Clip 값은 입력 기본값(SoundPinValue.clipAsset)과 Clip 입력 노드 기본값
 // (SoundGraphInputProperties.clipAsset), Clip 변수 처음 값(SoundVariableProperties.clipAsset), Clip
 // 상수(SoundConstantProperties), 각 Record의 Clip 배열 원소(arrayValue)다. 다른 schema의 Record는
-// 보지 않는다. 오류: Record 손상(그 Record의 오류), 할당 실패.
+// 보지 않는다. patches가 있으면 문서가 부르는 Patch 문서(중첩 포함, 찾지 못한 Patch는 건너뜀 —
+// 컴파일이 MissingPatch로 진단한다)의 값도 모은다(3.57.46절 — Patch의 clip은 바깥 그래프 표에
+// 든다). 모듈레이션·신호 버스 모으기도 같다. 오류: Record 손상(그 Record의 오류), 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphClipIds(const nodegraph::GraphDocument& document, Allocator& allocator,
-                         Array<Guid>& out) noexcept;
+                         Array<Guid>& out,
+                         const SoundGraphPatchProvider* patches = nullptr) noexcept;
 
 // asset.clips가 가리키는 SoundClip의 에셋 id를 그 순서로 out에 채운다(out은 먼저 비운다). 오류:
 // clip 객체를 찾지 못함·대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
@@ -50,7 +54,8 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void> SoundGraphClipTableIds(const SoundGraph& 
 // 오류: Record 손상, 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphModulationIds(const nodegraph::GraphDocument& document, Allocator& allocator,
-                               Array<Guid>& modulators, Array<Guid>& parameters) noexcept;
+                               Array<Guid>& modulators, Array<Guid>& parameters,
+                               const SoundGraphPatchProvider* patches = nullptr) noexcept;
 
 // asset.modulators·modulationParameters가 가리키는 에셋 id를 그 순서로 채운다(둘 다 먼저 비운다).
 // 오류: 객체를 찾지 못함·대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
@@ -63,7 +68,8 @@ SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistry& registry,
 // 채운다(먼저 비운다 — 3.57.44절 f7d). 오류: Record 손상, 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphSignalBusIds(const nodegraph::GraphDocument& document, Allocator& allocator,
-                              Array<Guid>& out) noexcept;
+                              Array<Guid>& out,
+                              const SoundGraphPatchProvider* patches = nullptr) noexcept;
 
 // asset.signalBuses가 가리키는 에셋 id를 그 순서로 채운다(먼저 비운다). 오류: 객체를 찾지 못함·대표
 // 에셋이 아님(id 0) InvalidArgument, 할당 실패.
@@ -74,13 +80,15 @@ SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry& registry,
 #if ROCKS_WITH_EDITOR_DATA
 
 // asset 문서를 clips 표로 컴파일해 프로그램 byte를 bytes에 쓴다(bytes는 먼저 비운다). 진단은
-// diagnostics 끝에 더한다. 오류: clip 표 오류(SoundGraphClipTableIds), 컴파일
-// 오류(CompileSoundGraph — 문서 오류 InvalidArgument), 할당 실패.
+// diagnostics 끝에 더한다. patches는 Patch 노드가 부르는 문서 공급자다(3.57.46절 — null이면 Patch
+// 노드는 MissingPatch). 오류: clip 표 오류(SoundGraphClipTableIds), 컴파일 오류(CompileSoundGraph —
+// 문서 오류 InvalidArgument), 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
                        const ObjectAccessContext& access, const SoundGraphNodeRegistry& nodes,
                        Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& bytes, bool stripEditorOnly = false) noexcept;
+                       Array<uint8>& bytes, bool stripEditorOnly = false,
+                       const SoundGraphPatchProvider* patches = nullptr) noexcept;
 
 #endif
 

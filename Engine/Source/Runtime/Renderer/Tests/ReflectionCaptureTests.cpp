@@ -5,11 +5,15 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/ReflectionCaptureTable.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/SkyLight.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -459,6 +463,44 @@ TEST(Renderer_ReflectionCapturePlan) {
     REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
     CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3 &&
           plan.captures[0].slot == table.Slot(3) && plan.shadingRows.Size() == 3);
+}
+
+// RS7b5c: 지정 cube capture는 cube가 있으면 찍기·셰이딩에 들고(job에 원본·mip 수·각도를 싣고 face
+// view는 없다), null cube면 빠진다. 장면 capture는 face view 6개다.
+TEST(Renderer_ReflectionCaptureSpecifiedJobs) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.reflectionCapturesPerFrame = 0;
+    render::Renderer renderer(allocator, desc);
+    RenderReflectionCaptureDesc specified = Sphere(300.0);
+    specified.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
+    specified.cubemap = render::RenderTextureRef{SlotHandle{7, 1}};
+    specified.cubemapMips = 3;
+    specified.sourceCubemapAngle = 45.0;
+    RenderReflectionCaptureDesc empty = specified;
+    empty.cubemap = render::RenderTextureRef{};
+    empty.cubemapMips = 0;
+    const RenderReflectionCaptureAdd adds[] = {
+        {Capture(0), specified}, {Capture(1), empty}, {Capture(2), Sphere(100.0)}};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{12, 1, 0};
+    packet.changes.reflectionCaptureAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ReflectionCaptureFrame& frame = renderer.ReflectionCaptures();
+    REQUIRE(frame.jobs.Size() == 2);
+    CHECK(frame.jobs[0].row == 0 && frame.jobs[0].specified);
+    CHECK(frame.jobs[0].cubemap.slot == (SlotHandle{7, 1}) && frame.jobs[0].cubemapMips == 3);
+    CHECK(frame.jobs[0].sourceCubemapAngle == 45.0);
+    CHECK(frame.jobs[1].row == 2 && !frame.jobs[1].specified);
+    CHECK(frame.shadingDescs.Size() == 2 && frame.slotCount == 2);
+    uint32 captureViews = 0;
+    for (const render::RenderViewResult& view : renderer.Views()) {
+        captureViews += view.reflectionCapture ? 1u : 0u;
+        CHECK(!view.reflectionCapture || view.captureJob == 1);
+    }
+
+    CHECK(captureViews == render::ReflectionCaptureFaceCount);
 }
 
 } // namespace reflection_capture_tests_file

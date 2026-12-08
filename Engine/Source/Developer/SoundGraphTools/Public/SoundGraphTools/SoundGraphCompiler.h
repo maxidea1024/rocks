@@ -12,11 +12,13 @@
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraphTools/SoundGraphCatalog.h>
 #include <SoundGraphTools/SoundGraphDiagnosticCode.h>
+#include <SoundGraphTools/SoundGraphPatchTools.h>
 
 // SoundGraph 문서 컴파일러다(Docs/Design/AudioSystem 3.57.4·3.57.17절). GraphDocument(도메인
 // `Sound`)를 불변 SoundGraphProgram으로 옮긴다.
 //
-// 순서: 도메인 확인 → 문서 불변식 검사 → 하위 그래프 평탄화 → 종류 해석 → 가지치기(UE
+// 순서: 도메인 확인 → 문서 불변식 검사 → 하위 그래프 평탄화 → Patch 펼치기(3.57.46절 —
+// `Sound.Patch` 노드 자리에 Patch 문서 사본, 경계는 출처 해석이 잇는다) → 종류 해석 → 가지치기(UE
 // PruneNodesWithoutExternalDependency — 그래프 입력에서 닿거나 출력으로 닿는 노드와 그 출처만
 // 남긴다) → 노드 id 순으로 빌더에 넣기(Reroute를 지나 출처를 찾고, 타입이 다르면 자동 변환 노드) →
 // Build(위상 정렬·칸 배정).
@@ -55,6 +57,10 @@ struct SoundGraphCompileInput {
     // 프로그램 신호 버스 표다(에셋 `signalBuses`의 에셋 id, 그 순서 — 3.57.44절 f7d). 없는 id는
     // UnresolvedSignalBus, 한도를 넘으면 TooManySignalBuses다.
     Span<const Guid> signalBuses;
+    // `Sound.Patch` 노드가 부르는 Patch 문서 공급자다(3.57.46절 — null이면 Patch 노드는
+    // MissingPatch). Patch 안 clip·모듈레이터·신호 버스는 위 표에 있어야
+    // 한다(CollectSoundGraph*Ids에 같은 공급자를 넘겨 모은다).
+    const SoundGraphPatchProvider* patches = nullptr;
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서
@@ -64,5 +70,16 @@ struct SoundGraphCompileInput {
 ROCKS_SOUNDGRAPHTOOLS_API Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraph(const SoundGraphCompileInput& input, Allocator& allocator,
                   nodegraph::GraphDiagnosticList& diagnostics) noexcept;
+
+// input.document를 Patch로 검사한다(3.57.46절 — 편집기가 Patch를 저장·컴파일할 때). 같은 컴파일
+// 경로를 Patch 모드로 돈다: 출력 노드는 선택(MissingOutput 없음), 입력은 각자 기본값, 출력 노드·값
+// 출력은 빌더에 넣지 않는 결과(그 출처는 남김), 원본 전용 노드(OnPlay·StartTime·On Finished 연결)는
+// SourceOnlyNode, interface 문제(이름 겹침 등)도 진단한다. 빌더는 순환·첫 오류만 확인하고
+// 프로그램은 만들지 않는다(SoundGraphBuilder::Check). Patch 안 NodePruned는 여기서만 낸다. 표
+// (clips 등)는 Patch 문서에서 모은 id를 넘긴다(CollectSoundGraph*Ids). 오류: CompileSoundGraph와
+// 같다.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+CheckSoundGraphPatch(const SoundGraphCompileInput& input, Allocator& allocator,
+                     nodegraph::GraphDiagnosticList& diagnostics) noexcept;
 
 } // namespace rocks::soundgraph

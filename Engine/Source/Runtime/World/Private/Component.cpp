@@ -8,6 +8,8 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldLog.h>
+#include <Core/Diagnostics/Log.h>
 
 namespace rocks {
 
@@ -87,6 +89,18 @@ Result<void> Component::Destroy() noexcept {
     }
 
     return world_->DestroyComponent(Handle());
+}
+
+void Component::RequestDestroy() noexcept {
+    // 이미 파괴 대기(자기 또는 소유 Actor)면 World가 성공을 돌려준다. 사라진 대상도 할 일이 없다.
+    const Result<void> requested = Destroy();
+    if (requested || requested.Error() == ErrorCode::StaleHandle ||
+        requested.Error() == ErrorCode::Destroyed) {
+        return;
+    }
+
+    Log::Warning(LogWorld, "Component #{Slot} could not be destroyed on request ({Error}, {Code})",
+                 Handle().slot, ErrorCodeName(requested.Error()), DiagRequestDestroyFailed);
 }
 
 Result<void> Component::SetTickEnabled(bool enabled) noexcept {

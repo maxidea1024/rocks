@@ -59,6 +59,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundGraphPatch::document",
+      "id": "205ba35539c54abb8d2ae1bbc7d3ae52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphPatch::layout",
+      "id": "938d2c0cd2dc4a94b2fb4190a939fd28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundArrayElementValue::boolValue",
       "id": "51e090bc77174390ba2d9e7c7c020fc0",
       "aliases": [],
@@ -269,6 +283,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::name",
+      "id": "fcc4f705994f4ffba301c3342ddfcc35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::type",
+      "id": "926117de5cc641ea8aea4c67b501a461",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::inputs",
+      "id": "4dc8705df0b44b9b8dac1abb2d60bac8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::outputs",
+      "id": "77656dbfd1da4749a457636718fa88be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::patch",
+      "id": "eeb5649c7a2e44a388afafc3d70945a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundPinValue::arrayValue",
       "id": "0f5c011b2d5346d082dd964255ecb282",
       "aliases": [],
@@ -416,6 +465,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundGraphPatch",
+      "id": "711ad9659783489db716340a4c84fb4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::soundgraph::SoundArrayElementValue",
       "id": "2aeb84bd6703419eaef4a02fc5f1854c",
       "aliases": [],
@@ -481,6 +537,20 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundModulatorProperties",
       "id": "9110eda5d6bd4ed09c278a41dc988778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPatchPin",
+      "id": "068c600bb8d94838adab3407851ac56c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPatchProperties",
+      "id": "9cfc7c36e4d34a38a38d5bda66ded035",
       "aliases": [],
       "retired": false
     },

@@ -170,12 +170,26 @@ public:
         return enabled_;
     }
 
+    // 활성을 바꾼다. 스크립트에도 노출한다(Sparks `SetEnabled(false)` — `Result<void>`). 스크립트
+    // 진입 안이면 원하는 값(IsEnabled)만 바로 바뀌고 hook·Tick 전환은 스크립트 단계 끝에 World가
+    // 적용한다(ScriptRuntime 12장 15절 b2-D1·D3). 같은 단계 안의 왕복(끔 → 켬)은 hook이 없다.
+    // 오류: setter 통지 실패(Busy — 값이 쓰였으면 전환은 한다), 스크립트에서 파괴 대기 대상은
+    // host가 부르지 않고 실패를 돌려준다(SparksBinding B12).
+    ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred)
     Result<void> SetEnabled(bool enabled) noexcept;
 
     // 이 Actor를 파괴 대기 상태로 만든다(World::DestroyActor와 같다). Object::Destroy를 가린다:
     // 저장소 파괴를 직접 요청하면 World가 OnDestroy·Component 정리를 할 수 없기 때문이다. World
     // 장부 밖 객체는 InvalidArgument다.
     Result<void> Destroy() noexcept;
+
+    // 스크립트의 파괴 요청이다(SL 02장 `obj.RequestDestroy()` — C++ 코드는 Destroy를 쓴다).
+    // 스크립트 진입 안이면 World가 스크립트 단계 끝에 적용하고 그때까지 객체는 살아 있고 Tick도
+    // 돈다 (ScriptRuntime 12장 15절 b2-D3). 이미 파괴 대기이거나 사라진 대상은 할 일이 없다(반복
+    // 호출 안전). 그 밖의 실패(World 장부 밖 객체 등)는 반환 값이 없으므로 Warning으로 남긴다.
+    //
+    // 사용 예(Sparks): `if (Health <= 0) { RequestDestroy(); }`
+    ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred) void RequestDestroy() noexcept;
 
     // 소유 Actor다(UE AActor::Owner — 게임 논리 참조이며 수명 소유가 아니다. 17.3절 ERD15). 없거나
     // 파괴됐으면 null·stale handle이다.

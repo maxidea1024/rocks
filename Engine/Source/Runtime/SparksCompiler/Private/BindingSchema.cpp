@@ -30,7 +30,7 @@ constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
 constexpr StringView FunctionKeys[] = {
     "name",       "id",      "static",  "async", "overridable", "typeParameters",
-    "parameters", "returns", "effects", "pure",  "oneShot"};
+    "parameters", "returns", "effects", "pure",  "oneShot",     "deferred"};
 constexpr StringView FunctionParameterKeys[] = {"name", "type", "perSecond"};
 constexpr StringView EventParameterKeys[] = {"name", "type"};
 constexpr StringView TypeParameterKeys[] = {"name", "constraint"};
@@ -807,6 +807,11 @@ private:
         function.oneShot = ReadBool(object, "oneShot", false);
         if (function.pure && function.oneShot) {
             ReportAt(object.Find("oneShot"), "A pure function has no one-shot effect.");
+        }
+
+        function.deferred = ReadBool(object, "deferred", false);
+        if (function.pure && function.deferred) {
+            ReportAt(object.Find("deferred"), "A pure function makes no stage-deferred request.");
         }
         const JsonValue effects = ArrayOf(object, "effects");
         for (usize index = 0; index < effects.Size() && error_ == ErrorCode::None; ++index) {
