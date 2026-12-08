@@ -499,6 +499,16 @@ Result<uint32> SoundGraphBuilder::AddModulationParameterSlot() noexcept {
     return Result<uint32>::Success(modulationParameterSlots_++);
 }
 
+Result<uint32> SoundGraphBuilder::AddSignalBusSlot() noexcept {
+    if (signalBusSlots_ >= MaxSoundGraphSignalBuses) {
+        (void)Fail(SoundGraphBuildCode::TooManySignalBuses, ErrorCode::CapacityExceeded,
+                   NoSoundSlot, signalBusSlots_);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(signalBusSlots_++);
+}
+
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
                                                    uint32 fromPin) noexcept {
     if (output >= valueOutputs_.Size()) {
@@ -894,6 +904,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
 
     program.modulatorSlots_ = modulatorSlots_;
     program.modulationParameterSlots_ = modulationParameterSlots_;
+    program.signalBusSlots_ = signalBusSlots_;
     if (!program.addresses_.TryReserve(addresses_.Size())) {
         return Built::Failure(ErrorCode::OutOfMemory);
     }

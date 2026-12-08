@@ -125,6 +125,9 @@ private:
     Array<SoundGraphTransmitChannel*> channels_;
     // 모듈레이터 칸이다(3.57.44절 f7c — 생성 때 서비스에서 쥔다, 없으면 null).
     SharedPtr<SoundGraphModulation> modulation_;
+    // 신호 버스 patch 공급자다(3.57.44절 f7d — Read·Write 노드 자원이 소멸 때 링을 놓으므로
+    // 자원보다 오래 산다, 없으면 null).
+    SharedPtr<SoundGraphSignalPatcher> patcher_;
 };
 
 // 그래프 인스턴스 생성기다(3.57.8절).
