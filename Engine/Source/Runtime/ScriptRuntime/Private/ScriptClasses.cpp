@@ -4946,6 +4946,13 @@ struct ScriptClassOps {
             static_cast<void>(record.scriptFields.TryPushBack(Move(fieldMade.Value())));
         }
 
+        // 이 클래스의 이벤트(13장 17.4절 — 노출 이벤트는 값 필드 뒤의 이벤트 필드, 연산표는 기반
+        // 이벤트 뒤).
+        if (auto events = BuildScriptEvents(record, bytecode, entry, baseOps.events, reason);
+            !events) {
+            return events;
+        }
+
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported).
         auto captured = runtime.session_.CaptureInitialValues(linked, classIndex, record.initial);
         if (!captured) {
@@ -5009,7 +5016,7 @@ struct ScriptClassOps {
         ops.ancestorFieldLayout = baseOps.ancestorFieldLayout;
         ops.generatedFieldCodecs = baseOps.generatedFieldCodecs;
         ops.referenceLayout = baseOps.referenceLayout;
-        ops.events = baseOps.events;
+        ops.events = record.events.IsEmpty() ? baseOps.events : record.eventOps.View();
         ops.subobjects = record.owned.IsEmpty() ? baseOps.subobjects : record.subobjectOps.View();
         // 기반 hook은 Core가 사슬로 부른다 — 물려 싣지 않는다(f9-D5). 자기 소유 component가 있으면
         // 생성 인자 재생 hook이다.

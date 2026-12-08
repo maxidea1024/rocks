@@ -16,7 +16,7 @@
 //
 // - clip 표: 에셋 clips(SoundClip 하드 참조)가 프로그램 clip 표다. 편집 도구는 문서가 쓰는 clip id
 //   집합(CollectSoundGraphClipIds)으로 clips를 맞추고, 컴파일은 clips의 id
-//   순서(SoundGraphClipTableIds)를 쓴다.
+//   순서(SoundGraphClipTableIds)를 쓴다. 모듈레이션·신호 버스·WaveTable bank 표도 같다.
 // - 컴파일: CompileSoundGraphAsset이 문서를 clips 표로 컴파일하고 프로그램 byte를 쓴다(편집 도구는
 //   SetProgramBytes·program bulk로, 쿠킹 처리기는 쿠킹 bulk로 싣는다).
 //
@@ -40,6 +40,21 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphClipIds(const nodegraph::GraphDocument& document, Allocator& allocator,
                          Array<Guid>& out,
                          const SoundGraphPatchProvider* patches = nullptr) noexcept;
+
+// 문서가 쓰는 WaveTableBank 에셋 id 집합(id 순, 중복 없음, 0 제외)을 out에 채운다(먼저 비운다 —
+// 3.57.47절 f10d2). 편집 도구는 이 집합으로 waveTableBanks를 맞춘다. 값은 Clip과 같은 Record의
+// waveTableBankAsset(값 칸과 arrayValue 원소)이고 patches 규칙도 Clip과 같다. 오류: Record 손상,
+// 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+CollectSoundGraphWaveTableBankIds(const nodegraph::GraphDocument& document, Allocator& allocator,
+                                  Array<Guid>& out,
+                                  const SoundGraphPatchProvider* patches = nullptr) noexcept;
+
+// asset.waveTableBanks가 가리키는 에셋 id를 그 순서로 채운다(먼저 비운다). 오류: 객체를 찾지 못함·
+// 대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+SoundGraphWaveTableBankTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                                const ObjectAccessContext& access, Array<Guid>& out) noexcept;
 
 // asset.clips가 가리키는 SoundClip의 에셋 id를 그 순서로 out에 채운다(out은 먼저 비운다). 오류:
 // clip 객체를 찾지 못함·대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
@@ -79,9 +94,10 @@ SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry& registry,
 
 #if ROCKS_WITH_EDITOR_DATA
 
-// asset 문서를 clips 표로 컴파일해 프로그램 byte를 bytes에 쓴다(bytes는 먼저 비운다). 진단은
+// asset 문서를 에셋 표(clips·modulators·modulationParameters·signalBuses·waveTableBanks)로
+// 컴파일해 프로그램 byte를 bytes에 쓴다(bytes는 먼저 비운다). 진단은
 // diagnostics 끝에 더한다. patches는 Patch 노드가 부르는 문서 공급자다(3.57.46절 — null이면 Patch
-// 노드는 MissingPatch). 오류: clip 표 오류(SoundGraphClipTableIds), 컴파일 오류(CompileSoundGraph —
+// 노드는 MissingPatch). 오류: 표 오류(SoundGraph*TableIds), 컴파일 오류(CompileSoundGraph —
 // 문서 오류 InvalidArgument), 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,

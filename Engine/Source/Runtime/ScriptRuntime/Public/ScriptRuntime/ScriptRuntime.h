@@ -13,6 +13,8 @@ struct ScriptClassRecord;
 struct ScriptEnumRecord;
 struct ScriptStructRecord;
 struct ScriptClassOps;
+struct ScriptEventOps;
+struct ScriptEventBlock;
 class ScriptEventLinks;
 } // namespace detail
 
@@ -236,6 +238,7 @@ public:
 
 private:
     friend struct detail::ScriptClassOps;
+    friend struct detail::ScriptEventOps;
     friend struct ScriptLifecycleEntry;
 
     // 붙은 instance의 host 상태다(VM Ref 값으로 찾는다): 클래스 기록, 바뀐 필드(attach 때 그 클래스
@@ -262,6 +265,9 @@ private:
         bool startHeld = false;
         bool enabled = false;
         uint32 startSlot = NoStartSlot;
+        // 노출 이벤트 상태 블록(13장 17.4절 — 첫 구독·바인딩에 만들고 ForgetInstance가 Clear·
+        // 해제한다, 없으면 null). 이동해도 블록 주소는 그대로다.
+        detail::ScriptEventBlock* events = nullptr;
     };
 
     static constexpr uint32 NoStartSlot = ~uint32{0};
@@ -278,6 +284,9 @@ private:
     // instance의 host 상태(대기열·작업 목록·관찰자 대기열)를 지우고 VM instance를
     // 뗀다(Destroy·spawn 실패·release).
     void ForgetInstance(uint64 vm) noexcept;
+    // instance의 이벤트 블록을 Clear하고 해제한다(논리 파괴 — ED8, 그 블록이 발행 중이면 해제는 그
+    // 발행 끝으로 미룬다 — 13장 17.4절).
+    void ForgetInstanceEvents(InstanceState& state) noexcept;
     // 바깥 진입 끝: 필드 통지(FlushFieldWrites) 뒤 관찰자 대기열을 비운다.
     void EndLifecycleEntry() noexcept;
     // VM 상태 변화 기록을 꺼내 Tick 중지 관찰자에 알린다(넘쳤으면 instance 표를 훑는다).
@@ -313,6 +322,9 @@ private:
     // 클래스 뒤·enum 앞 역순).
     Array<UniquePtr<detail::ScriptStructRecord>> structs_;
     HashMap<uint64, InstanceState> instances_;
+    // Sparks 클래스 이벤트의 VM 정규 key 이름(`선언클래스.이벤트` — 같은 글자는 하나)이다(13장
+    // 17.6절 d2d — PostNative 항목이 전달까지 빌리므로 runtime 수명).
+    Array<UniquePtr<String>> eventKeys_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다), Flush가 꺼낸 묶음, 통지 중인
     // 한 instance의 필드 목록(Flush가 instance 목록과 바꿔 쓴다), Flush 중인지.
     Array<uint64> dirty_;

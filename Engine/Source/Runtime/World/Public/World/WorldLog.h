@@ -115,6 +115,14 @@ inline constexpr char DiagRestorePositionOutOfRange[] = "RestorePositionOutOfRan
 // - RestoreParentDropped: 되살린 Component의 저장된 부착 부모가 이 World 장부의 살아 있는
 //   SceneComponent가 아니거나 Mobility 규칙에 어긋나 부착을 비웠다(Warning — 17.7절).
 inline constexpr char DiagRestoreParentDropped[] = "RestoreParentDropped";
+// - LevelPlacementHookMissing: Level 배치 기록에 묶인 hook이 없는 원소 타입(또는 빈 원소)이 있어
+//   펼치지 않았다(Warning — 실패로 센다, Docs/Design/Prefab 14.7절).
+inline constexpr char DiagLevelPlacementHookMissing[] = "LevelPlacementHookMissing";
+// - LevelPlacementEmptyDropped: 배치 기록 동기화가 빈 원소를 버렸다(Warning — 14.7절).
+inline constexpr char DiagLevelPlacementEmptyDropped[] = "LevelPlacementEmptyDropped";
+// - ExpandedActorHoldRejected: 펼친 prefab 인스턴스의 Actor(spawnedActors·장부 칸)를 되살릴 삭제로
+//   지우려 했다(Error — 인스턴스 단위로 지운다, 14.7절).
+inline constexpr char DiagExpandedActorHoldRejected[] = "ExpandedActorHoldRejected";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 

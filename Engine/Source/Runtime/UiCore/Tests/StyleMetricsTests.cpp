@@ -160,7 +160,34 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<ComboBoxStyle>("ComboBox") == DefaultComboBoxStyle());
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
           DefaultDarkNumericEntrySpinBoxStyle());
-    CHECK(*core.Find<ColorPickerStyle>("ColorPicker") == DefaultColorPickerStyle());
+    CHECK(*core.Find<ColorPickerStyle>(ColorPickerStyleName) == DefaultColorPickerStyle());
+    // 선택기 배치 여백은 UE 값 그대로다(42.7절 UWS4a).
+    CHECK(DefaultColorPickerStyle().padding == 16.0f && DefaultColorPickerStyle().rowGap == 16.0f);
+    CHECK(DefaultColorPickerStyle().columnGap == 20.0f &&
+          DefaultColorPickerStyle().toolButtonGap == 10.0f);
+    CHECK(DefaultColorPickerStyle().previewGap == 2.0f &&
+          DefaultColorPickerStyle().itemGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().sliderGap == 8.0f &&
+          DefaultColorPickerStyle().inlineGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().themePadding == 8.0f &&
+          DefaultColorPickerStyle().sliderLabelGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().previewRadius == 4.0f &&
+          DefaultColorPickerStyle().sliderBarRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().palettePadding == 8.0f &&
+          DefaultColorPickerStyle().paletteSwatchGap == 4.0f);
+    CHECK(DefaultColorPickerStyle().paletteHeaderGap == 4.0f &&
+          DefaultColorPickerStyle().paletteSectionGap == 6.0f);
+    CHECK(DefaultColorPickerStyle().paletteComboGap == 6.0f &&
+          DefaultColorPickerStyle().paletteSwatchRadius == 2.0f);
+    CHECK(DefaultColorPickerStyle().themeSwatchGap == 2.0f &&
+          DefaultColorPickerStyle().themeSwatchRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().themeAddButtonPadding == 4.0f &&
+          DefaultColorPickerStyle().themeComboPadding == Vec4(6, 4, 4, 4));
+    CHECK(DefaultColorPickerStyle().themeToolTipPadding == 2.0f &&
+          DefaultColorPickerStyle().themeToolTipLinePadding == 3.0f);
+    CHECK(DefaultColorPickerStyle().pickerButtonPadding == 2.0f &&
+          DefaultColorPickerStyle().pickerButtonRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().eyeDropperPadding == Vec4(2, 2.5f, 2, 2.5f));
     CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
     CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
     CHECK(*core.Find<SegmentedControlStyle>(SegmentedControlStyleName) ==
@@ -171,6 +198,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
     CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
+    CHECK(*core.Find<ChartStyle>(ChartStyleName) == DefaultChartStyle());
     CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
     CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
     CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
@@ -182,6 +210,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultNoticeBoxStyle() == NoticeBoxStyle{});
     CHECK(DefaultDropTargetStyle() == DropTargetStyle{});
     CHECK(DefaultOutputLogStyle() == OutputLogStyle{});
+    CHECK(DefaultChartStyle() == ChartStyle{});
     CHECK(DefaultMarkdownStyle() == MarkdownStyle{});
     CHECK(DefaultCheckBoxStyle().padding == CheckBoxStyle{}.padding);
     CHECK(DefaultTransparentCheckBoxStyle().padding == CheckBoxStyle{}.padding);
@@ -294,6 +323,12 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     REQUIRE(log);
     CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f && log->textInset == 5.0f &&
           log->filterLabelGap == 3.0f);
+    const ChartStyle* chart = core.Find<ChartStyle>(ChartStyleName);
+    REQUIRE(chart);
+    CHECK(chart->plotMargin == ChartPlotMargin && chart->legendSpacing == ChartLegendSpacing);
+    CHECK(chart->axisLabelGap == 5.0f && chart->legendSwatchGap == 5.0f);
+    CHECK(chart->readoutPadding == Vec4(ChartReadoutPaddingX, 5, ChartReadoutPaddingX, 5));
+    CHECK(chart->readoutGap == 10.0f && chart->flameTextIndent == 3.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 
@@ -351,6 +386,27 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const ActionButtonStyle* simpleAction = editor.Find<ActionButtonStyle>(SimpleButtonStyleName);
     REQUIRE(simpleAction && simpleAction->textlessButton);
     CHECK(*simpleAction->textlessButton == *core.Find<ButtonStyle>(SimpleButtonStyleName));
+
+    // 선택기 배치 여백(42.7절 UWS4a): 단계 칸은 따르고 단계 밖 20·10은 그대로다.
+    const ColorPickerStyle* picker = core.Find<ColorPickerStyle>(ColorPickerStyleName);
+    REQUIRE(picker);
+    CHECK(picker->padding == 20.0f && picker->rowGap == 20.0f && picker->previewGap == 3.0f);
+    CHECK(picker->itemGap == 10.0f && picker->sliderGap == 10.0f && picker->inlineGap == 10.0f);
+    CHECK(picker->themePadding == 10.0f && picker->sliderLabelGap == 10.0f);
+    CHECK(picker->columnGap == ColorPickerColumnGap &&
+          picker->toolButtonGap == ColorPickerToolButtonGap);
+    CHECK(picker->previewRadius == 6.0f && picker->sliderBarRadius == 6.0f);
+    CHECK(picker->palettePadding == 10.0f && picker->paletteSwatchGap == 5.0f);
+    CHECK(picker->paletteHeaderGap == 5.0f && picker->paletteSwatchRadius == 2.5f);
+    CHECK(picker->paletteSectionGap == ColorPaletteSectionGap &&
+          picker->paletteComboGap == ColorPaletteComboGap);
+    CHECK(picker->themeSwatchGap == 3.0f && picker->themeSwatchRadius == 6.0f);
+    CHECK(picker->themeAddButtonPadding == 5.0f &&
+          picker->themeComboPadding == Vec4(ColorThemeComboLeadingPadding, 5, 5, 5));
+    CHECK(picker->themeToolTipPadding == 3.0f && picker->themeToolTipLinePadding == 4.5f);
+    CHECK(picker->pickerButtonPadding == 3.0f && picker->pickerButtonRadius == 6.0f);
+    CHECK(picker->eyeDropperPadding ==
+          Vec4(3, EyeDropperVerticalPadding, 3, EyeDropperVerticalPadding));
 
     CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
     CHECK(*core.Find<float>("Radius.Control") == 6.0f);
@@ -418,4 +474,61 @@ TEST(UiCore_HostResolvesMetricsPerStyleRevision) {
     REQUIRE(host.SetStyles(registry.Value(), "Broken"));
     CHECK(host.Metric(SpacingSmallMetric) == 50.0f);
     CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 2, 10, 2));
+}
+
+// 밀도 프리셋과 표준 집합 다시 만들기다(Docs/Design/UiToolkit 42.6절·42.7절 UWS5): 세 프리셋은
+// 표 값이고 유효하며, 다시 만들면 CoreStyle·EditorStyle이 새 단계 값이고 GameWidgetStyle은 같은
+// 집합이며 revision이 오른다. 잘못된 단계는 아무것도 바꾸지 않는다.
+TEST(UiCore_DensityPresetsRebuildStandardStyles) {
+    const StyleMetrics compact = DensityStyleMetrics(StyleDensity::Compact);
+    const StyleMetrics comfortable = DensityStyleMetrics(StyleDensity::Comfortable);
+    CHECK(DensityStyleMetrics(StyleDensity::Default) == DefaultStyleMetrics());
+    CHECK(compact.IsValid() && comfortable.IsValid());
+    CHECK(compact.spacing.xxSmall == 2.0f && compact.spacing.xSmall == 2.0f &&
+          compact.spacing.small == 3.0f && compact.spacing.medium == 6.0f &&
+          compact.spacing.large == 8.0f && compact.spacing.xLarge == 12.0f);
+    CHECK(comfortable.spacing.xSmall == 4.0f && comfortable.spacing.small == 6.0f &&
+          comfortable.spacing.medium == 10.0f && comfortable.spacing.large == 16.0f &&
+          comfortable.spacing.xLarge == 20.0f);
+    CHECK(compact.radius == DefaultStyleMetrics().radius &&
+          comfortable.radius == DefaultStyleMetrics().radius);
+
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleRegistry& styles = *registry.Value();
+    const SharedPtr<StyleSet> game = styles.FindSet(GameWidgetStyleName);
+    const SharedPtr<StyleSet> oldCore = styles.FindSet(CoreStyleName);
+    REQUIRE(game && oldCore);
+    const uint64 before = styles.Revision();
+    REQUIRE(RebuildStandardStyles(allocator, styles, comfortable));
+    CHECK(styles.Revision() > before);
+    CHECK(styles.FindSet(GameWidgetStyleName).Get() == game.Get());
+    CHECK(styles.FindSet(CoreStyleName).Get() != oldCore.Get());
+    const ButtonStyle* button = styles.FindSet(CoreStyleName)->Find<ButtonStyle>(ButtonStyleName);
+    REQUIRE(button);
+    // 기본 버튼 가로 여백은 large 단계다(UE ButtonPadding 12).
+    CHECK(button->normalPadding.x == comfortable.spacing.large);
+    const StyleSet* editor = styles.FindSetRaw(EditorStyleName);
+    REQUIRE(editor);
+    CHECK(editor->ParentName() == CoreStyleName);
+
+    // 표준 등록부가 아니면(두 이름 중 하나라도 없음) NotFound이고 아무것도 바꾸지 않는다.
+    StyleRegistry partial(allocator);
+    auto onlyCore = SharedPtr<StyleSet>::TryMake(allocator, allocator);
+    REQUIRE(onlyCore);
+    REQUIRE(partial.Register(CoreStyleName, onlyCore.Value()));
+    const uint64 partialRevision = partial.Revision();
+    CHECK(RebuildStandardStyles(allocator, partial, comfortable).Error() == ErrorCode::NotFound);
+    CHECK(partial.FindSet(CoreStyleName).Get() == onlyCore.Value().Get());
+    CHECK(!partial.FindSetRaw(EditorStyleName));
+    CHECK(partial.Revision() == partialRevision);
+
+    // 잘못된 단계(줄어듦)는 InvalidArgument이고 집합을 바꾸지 않는다.
+    StyleMetrics broken = comfortable;
+    broken.spacing.small = 50.0f;
+    const StyleSet* kept = styles.FindSetRaw(CoreStyleName);
+    const uint64 revision = styles.Revision();
+    CHECK(RebuildStandardStyles(allocator, styles, broken).Error() == ErrorCode::InvalidArgument);
+    CHECK(styles.FindSetRaw(CoreStyleName) == kept && styles.Revision() == revision);
 }

@@ -70,7 +70,7 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
 
 1. 내부 드래그에서 여러 후보, 후보 밖, 수락·거부·중첩 버블링, 드롭·Esc·캡처 상실을 검증한다.
 2. 표시 중 대상 제거·숨김·비활성, 탭 전환·도킹·창 분리·닫기 및 다중 세션을 검증한다.
-3. 실제 Windows 탐색기에서 파일 한 개·여러 개·유니코드 경로를 드롭하고, 후보 밖·후보 안·취소 시 표시와 OS 커서를 확인한다. Content Browser의 타일과 리스트 및 UiDemo 외부 파일 예제에서 각각 기존 드롭 결과를 확인한다.
+3. 실제 Windows 탐색기에서 파일 한 개·여러 개·유니코드 경로를 드롭하고, 후보 밖·후보 안·취소 시 표시와 OS 커서를 확인한다. UiDemo 외부 파일 예제(끌기 견본 파일 칸)와 Rocks Strata Asset Browser 임포트(ST8c — 타일·목록·폴더 행)에서 각각 드롭 결과를 확인한다(UiDemo Content Browser 견본은 Rocks Strata ST8a6에서 지웠다).
 4. 대량의 비대상 위젯과 등록 대상, 가상화된 목록에서 후보 재평가·할당·paint 무효화와 지연을 측정한다. 포인터 이동으로 전체 트리 평가가 반복되지 않아야 한다.
 5. UiDemo 빌드와 관련 자동 테스트를 통과하고, 사용자에게 실제 실행 파일 위치와 검증 범위 및 미검증 사항을 명확히 보고한다.
 6. 콘텐츠 브라우저의 타일·리스트·트리에서 여백→폴더→다른 폴더→여백 전환을 검증한다. 각 단계에서 활성 강조는 실제 대상 하나만 나타나고, 선택 상태와 드롭 대상 상태를 혼동하지 않으며, 실제 생성 위치와 이동 결과가 일치해야 한다. 가려짐·클리핑·필터·가상 루트·취소와 폴더 간 직접 이동도 검증한다.
@@ -156,7 +156,7 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
   - OS 효과는 받아들임이다(복사만 — 36.9).
 - UiDemo
   - `GalleryWindow::UpdateOsFileDrag`·`HandleOsFileDrop`과 `OsFileDragHandler`를 지운다.
-  - Content Browser 자산 영역·폴더 행·트리 폴더 행과 파일 드롭 칸이 `OsFileDragOperation`에 대해 `OnDragOver`(받음·거부)·`OnDrop`(경로 처리)을 직접 구현한다.
+  - (구현 당시) Content Browser 견본 자산 영역·폴더 행·트리 폴더 행(Rocks Strata ST8a6에서 견본과 함께 지움)과 파일 드롭 칸이 `OsFileDragOperation`에 대해 `OnDragOver`(받음·거부)·`OnDrop`(경로 처리)을 직접 구현한다.
   - 표시는 `OnDropHintChanged`다. 자산 판은 `PaintDropHint`로 그리고, 파일 칸(DropZone)은 끌기 견본의 판정 테두리를 직접 그린다(후보 여부만 표시 상태에서 받는다).
   - 폴더 강조는 행이 Over에서 받은 폴더를 기억해 Leave에서 지운다. 자산 판의 Over·Leave·Drop도 남은 폴더 강조를 지운다(세션 끝·행 재사용에서 남지 않게).
   - 폴더 행 위에서는 폴더 행이 받는다. bubble이 거기서 멈춰 자산 영역 전체 강조가 꺼진다(36.2.2).
@@ -165,5 +165,5 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
   - DT2: 숨김·비활성·뗌·다시 보임의 자동 갱신과 경로 재판정, 세션 없을 때 비용 없음.
   - DT3: 외부 Enter·Over·Leave·Drop 순서와 bubble, 경로 전달, `ResetInput` 뒤 Leave, 내부 끌기와 동시.
   - 창 호스트 OS 시험은 새 경로로 다시 쓴다.
-  - UiDemo self-test의 Content Browser·파일 칸 OS 드롭은 외부 끌기 API로 다시 쓴다.
+  - UiDemo self-test의 Content Browser·파일 칸 OS 드롭은 외부 끌기 API로 다시 쓴다(Content Browser 쪽은 Rocks Strata ST8a6에서 지움 — 파일 칸만 남는다).
 

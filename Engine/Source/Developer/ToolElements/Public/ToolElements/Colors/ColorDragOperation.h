@@ -4,12 +4,15 @@
 #include <Core/Math/Color.h>
 #include <Core/Text/String.h>
 #include <UiCore/DragOperation.h>
+#include <UiCore/Styles/StyleBrush.h>
 
 namespace rocks::ui {
 
-// 색 끌기 장식 값이다(UE FColorDragDrop::GetDefaultDecorator — 견본 22×22, 모서리 4,
-// MultipleValuesBackground 테두리 1). 지울 곳 위에서는 흐리게(UE MarkForDelete — 불투명도 0.4)
-// 그린다.
+struct ColorPickerStyle;
+
+// 색 끌기 장식 값이다(UE FColorDragDrop::GetDefaultDecorator — 견본 22×22, MultipleValuesBackground
+// 테두리 1). 견본 반경과 바탕은 색 부품 스타일(themeSwatchRadius — 기본 4)이다. 지울 곳 위에서는
+// 흐리게(UE MarkForDelete — 불투명도 0.4) 그린다.
 inline constexpr float ColorDragSwatchSize = 22.0f;
 inline constexpr float ColorDragSwatchBorder = 1.0f;
 inline constexpr float ColorDragMarkedOpacity = 0.4f;
@@ -35,6 +38,11 @@ public:
         bool useAlpha = true;
         // sRGB 미리보기다(견본 표시만).
         bool srgbPreview = false;
+        // 장식 바탕(multipleValuesBackground)·견본 반경(themeSwatchRadius)을 읽을 색 부품
+        // 스타일이다 (Docs/Design/UiToolkit 42.7절 UWS4b2 — 장식은 앱 밖 창에 그려 활성 항목을 찾을
+        // 수 없으므로 원천이 넘긴다). null이면 DefaultColorPickerStyle()이다. Initialize가 두 값만
+        // 복사한다.
+        const ColorPickerStyle* style = nullptr;
     };
 
     explicit ColorDragOperation(Allocator& allocator) noexcept;
@@ -61,6 +69,8 @@ private:
     bool useAlpha_ = true;
     bool srgbPreview_ = false;
     bool marked_ = false;
+    StyleBrush background_{};
+    float swatchRadius_ = 0;
     WeakPtr<Element> decorator_;
     Delegate<void(DragEndReason)> dropped_;
 };

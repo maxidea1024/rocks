@@ -134,4 +134,93 @@ TEST(UiFramework_ClippingRowRestoresItemsAndCleansUpFocusNextFrame) {
     CHECK(row.ItemCount() == 2);
 }
 
+// 같은 자리 바꿈이다(Docs/Design/UiToolkit 42.7절 UWS3c3b — 툴바가 테마를 따를 때): 새 항목이 그
+// 자리에 들고 옛 항목은 떨어지며, 항목 수·잘림 경계·넘침 버튼은 그대로다. 범위 밖·null·이미 붙은
+// 항목은 InvalidArgument이고 아무것도 바꾸지 않는다.
+TEST(UiFramework_ClippingRowReplacesItemInPlace) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(!row.IsClipped(1) && row.IsClipped(2));
+    auto replacement = MakeBlock(fixture.bench.allocator, {30, 10});
+    auto spare = MakeBlock(fixture.bench.allocator, {30, 10});
+    REQUIRE(replacement && spare);
+    REQUIRE(row.ReplaceItem(1, replacement));
+    CHECK(row.ItemCount() == 4 && row.ItemAt(1) == replacement.Get());
+    CHECK(fixture.items[1]->Parent() == nullptr);
+    CHECK(row.ItemAt(0) == fixture.items[0].Get() && row.ItemAt(2) == fixture.items[2].Get());
+    CHECK(row.OverflowButton() == fixture.overflow.Get());
+    CHECK(IsActive(row, *replacement) && !row.IsClipped(1) && row.IsClipped(2));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(IsActive(row, *replacement) && row.IsClipped(2));
+
+    auto outside = row.ReplaceItem(4, spare);
+    CHECK(!outside && outside.Error() == ErrorCode::InvalidArgument);
+    auto empty = row.ReplaceItem(0, {});
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+    auto attached = row.ReplaceItem(0, fixture.items[2]);
+    CHECK(!attached && attached.Error() == ErrorCode::InvalidArgument);
+    CHECK(row.ItemAt(0) == fixture.items[0].Get() && row.ItemAt(2) == fixture.items[2].Get());
+    CHECK(row.ItemCount() == 4 && spare->Parent() == nullptr);
+}
+
+// 잘린 칸을 바꾸면 새 항목은 활성 자식에 들지 않고 잘린 채로 재어진다. 넘침 버튼을 바꾸면 새
+// 버튼이 마지막 자식이고 옛 버튼은 떨어진다(42.7절 UWS3c3b 리뷰 반영).
+TEST(UiFramework_ClippingRowReplacesClippedItemAndOverflowButton) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsClipped(3));
+    auto clipped = MakeBlock(fixture.bench.allocator, {30, 10});
+    auto overflow = MakeBlock(fixture.bench.allocator, {20, 10});
+    REQUIRE(clipped && overflow);
+    REQUIRE(row.ReplaceItem(3, clipped));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(row.ItemAt(3) == clipped.Get() && row.IsClipped(3));
+    CHECK(!IsActive(row, *clipped));
+    CHECK(clipped->GetDesiredSize().x == 30.0f);
+
+    REQUIRE(row.SetOverflowButton(overflow, {}));
+    CHECK(row.OverflowButton() == overflow.Get());
+    CHECK(row.ChildAt(row.ChildCount() - 1) == overflow.Get());
+    CHECK(fixture.overflow->Parent() == nullptr && row.ItemCount() == 4);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(IsActive(row, *overflow) && row.IsClipped(3));
+}
+
+// 넘침 버튼 넣기가 실패하면(이미 다른 곳에 붙은 버튼) 옛 버튼·초점 대상·여백이 그대로다(42.7절
+// UWS4a 리뷰 반영).
+TEST(UiFramework_ClippingRowKeepsOverflowButtonWhenInsertFails) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    const Vec2 before = fixture.overflow->GetGeometry().render.Apply({});
+    auto failed = row.SetOverflowButton(fixture.items[0], {5, 0, 5, 0});
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(row.OverflowButton() == fixture.overflow.Get());
+    CHECK(fixture.overflow->Parent() == &row && row.ItemCount() == 4);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(fixture.overflow->GetGeometry().render.Apply({}) == before);
+}
+
+// 같은 앱에 다시 붙으면(호스트 알림) 버린 정리 예약을 다음 배치가 다시 건다(Docs/Design/UiToolkit
+// 42.7절 UWS4b2 — 바뀜 판정은 처음 잘릴 때 한 번뿐이라 예약을 잃으면 정리 콜백이 오지 않았다).
+TEST(UiFramework_ClippingRowKeepsCleanupAcrossReattach) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    // 첫 배치가 건 정리 예약이 돌기 전에 떼었다가 같은 앱에 다시 붙인다.
+    REQUIRE(fixture.bench.host->RemoveChild(row));
+    REQUIRE(fixture.bench.host->TryAddChild(fixture.row));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.cleaned.Size() == 2);
+    CHECK(fixture.cleaned[0] == 2 && fixture.cleaned[1] == 3);
+}
+
 } // namespace rocks::ui

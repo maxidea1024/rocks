@@ -271,8 +271,9 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
         // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다).
-        // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절).
-        {ObjectTypeIdOf<Level>(), TypeId{}, 3},
+        // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
+        // 기록 placements(Prefab 14.7절).
+        {ObjectTypeIdOf<Level>(), TypeId{}, 4},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 9 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
@@ -306,6 +307,15 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         CHECK(name->value.kind == ValueKind::Utf8String && name->flags == (readOnly | notify));
         // 도구 이름이 있으면 C++ 이름은 실효 이름이 아니다.
         CHECK(FindField(level.Value().Schema(), "actors_") == nullptr);
+        // 배치 기록: 원소 타입을 정하지 않은 InstancedStruct 배열(ReadOnly, 한도
+        // MaxLevelPlacements).
+        const FieldSchema* placements = FindField(level.Value().Schema(), "placements");
+        REQUIRE(placements != nullptr);
+        CHECK(placements->value.kind == ValueKind::Array);
+        CHECK(placements->element.kind == ValueKind::InstancedStruct);
+        CHECK(placements->element.type == TypeId{});
+        CHECK(placements->flags == readOnly);
+        CHECK(placements->maxElements == MaxLevelPlacements);
     }
 
     Guid componentsId{};

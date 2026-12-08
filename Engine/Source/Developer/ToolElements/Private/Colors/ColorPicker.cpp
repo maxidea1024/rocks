@@ -36,7 +36,6 @@ constexpr double PickerSpinMaximum = 3.402823466e38;
 constexpr double PickerChannelDelta = 0.001;
 constexpr double PickerHueDelta = 1.0;
 constexpr Vec2 PickerIconSize{20.0f, 20.0f};
-constexpr Vec4 PreviewRadius{4, 4, 4, 4};
 // HDR 강도 글자 자릿수(소수 2자리)다.
 constexpr double HdrDigitsScale = 100.0;
 // 오류 문구다(영어 — 실행 메시지).
@@ -80,6 +79,11 @@ LinearColor ClampNegative(LinearColor color) noexcept {
 LinearColor ClampUnit(LinearColor color) noexcept {
     return {math::Clamp(color.r, 0.0f, 1.0f), math::Clamp(color.g, 0.0f, 1.0f),
             math::Clamp(color.b, 0.0f, 1.0f), math::Clamp(color.a, 0.0f, 1.0f)};
+}
+
+// 네 모서리가 같은 반경이다.
+Vec4 UniformRadii(float radius) noexcept {
+    return {radius, radius, radius, radius};
 }
 
 } // namespace
@@ -385,7 +389,7 @@ Result<void> ColorPicker::BuildTools() noexcept {
                                            : ColorBlockAlphaMode::Ignore);
         auto ready = block->SetSize(ColorPickerPreviewSize);
         if (ready) {
-            ready = block->SetCornerRadius(PreviewRadius);
+            ready = block->SetCornerRadius(UniformRadii(style_.previewRadius));
         }
 
         if (!ready) {
@@ -785,10 +789,10 @@ Box2<float> ColorPicker::ThemePanelBounds() const noexcept {
 
     // 2행(막대 넷) 아래 + 16, 폭은 내용 폭(여백 안), 높이는 막대 + 위아래 여백 8.
     const Box2<float> area = AreaBounds();
-    const float sliders = ColorSliderHorizontalSize.y * 4 + ColorPickerSliderGap * 3;
-    const float top = area.max.y + ColorPickerRowGap + sliders + ColorPickerRowGap;
-    const float width = ColorPickerAreaSize.x + ColorPickerColumnGap + ColorPickerPreviewSize.x;
-    const float height = themeBar_->GetDesiredSize().y + ColorPickerThemePadding * 2;
+    const float sliders = ColorSliderHorizontalSize.y * 4 + style_.sliderGap * 3;
+    const float top = area.max.y + style_.rowGap + sliders + style_.rowGap;
+    const float width = ColorPickerAreaSize.x + style_.columnGap + ColorPickerPreviewSize.x;
+    const float height = themeBar_->GetDesiredSize().y + style_.themePadding * 2;
     return {{area.min.x, top}, {area.min.x + width, top + height}};
 }
 
@@ -1345,10 +1349,26 @@ void ColorPicker::RefreshHexModeLabel() noexcept {
 }
 
 void ColorPicker::ApplyStyles(const UiHostServices& host) noexcept {
-    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>("ColorPicker");
+    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& next = style ? *style : DefaultColorPickerStyle();
     if (!(next == style_)) {
         style_ = next;
+        // 견본 반경과 배치 여백도 이 항목이다(42.7절 UWS4a).
+        ColorBlock* const blocks[] = {newBlock_.Get(), oldBlock_.Get()};
+        for (ColorBlock* block : blocks) {
+            if (!block) {
+                continue;
+            }
+
+            if (auto rounded = block->SetCornerRadius(UniformRadii(style_.previewRadius));
+                !rounded) {
+                Log::Warning(LogColorPicker,
+                             "The color preview radius could not be applied: {Error}",
+                             ErrorCodeName(rounded.Error()));
+            }
+        }
+
+        InvalidateLayout();
         InvalidatePaint();
     }
 
@@ -1362,27 +1382,27 @@ void ColorPicker::ApplyStyles(const UiHostServices& host) noexcept {
 
 Box2<float> ColorPicker::AreaBounds() const noexcept {
     const Vec4 frame = FrameInsets();
-    const float padding = args_.inlineForm ? 0.0f : ColorPickerPadding;
+    const float padding = args_.inlineForm ? 0.0f : style_.padding;
     const Vec2 origin{frame.x + padding, frame.y + padding};
     return {origin, origin + ColorPickerAreaSize};
 }
 
 Vec2 ColorPicker::ComputeDesiredSize(float) const noexcept {
     if (args_.inlineForm) {
-        return {ColorPickerAreaSize.x + ColorPickerInlineGap + ColorSliderVerticalSize.x,
+        return {ColorPickerAreaSize.x + style_.inlineGap + ColorSliderVerticalSize.x,
                 ColorPickerAreaSize.y};
     }
 
     const Vec4 frame = FrameInsets();
-    const float width = ColorPickerPadding * 2 + ColorPickerAreaSize.x + ColorPickerColumnGap +
-                        ColorPickerPreviewSize.x;
-    const float sliders = ColorSliderHorizontalSize.y * 4 + ColorPickerSliderGap * 3;
-    float height = ColorPickerPadding * 2 + ColorPickerAreaSize.y + ColorPickerRowGap + sliders +
-                   ColorPickerRowGap + ColorPickerDialogButtonSize.y;
+    const float width =
+        style_.padding * 2 + ColorPickerAreaSize.x + style_.columnGap + ColorPickerPreviewSize.x;
+    const float sliders = ColorSliderHorizontalSize.y * 4 + style_.sliderGap * 3;
+    float height = style_.padding * 2 + ColorPickerAreaSize.y + style_.rowGap + sliders +
+                   style_.rowGap + ColorPickerDialogButtonSize.y;
     // 3행 테마 막대(보일 때)다.
     const Box2<float> themes = ThemePanelBounds();
     if (ThemesVisible()) {
-        height += themes.max.y - themes.min.y + ColorPickerRowGap;
+        height += themes.max.y - themes.min.y + style_.rowGap;
     }
 
     return {width + frame.x + frame.z, height + frame.y + frame.w};
@@ -1405,7 +1425,7 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     // 304×200.
     const Box2<float> area = AreaBounds();
     const Vec2 at = area.min;
-    const float barGap = args_.inlineForm ? ColorPickerInlineGap : ColorPickerColumnGap;
+    const float barGap = args_.inlineForm ? style_.inlineGap : style_.columnGap;
     Result<void> arranged = place(wheel_, at, ColorWheelSize);
     const float afterWheel = at.x + ColorWheelSize.x + barGap;
     if (arranged) {
@@ -1428,8 +1448,8 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
 
     if (arranged) {
         // 알파 세로 막대: 인라인은 영역 끝 + 8, 사각형 모드는 사각형 + 20.
-        const float alphaX = args_.inlineForm ? area.max.x + ColorPickerInlineGap
-                                              : at.x + squareSize.x + ColorPickerColumnGap;
+        const float alphaX = args_.inlineForm ? area.max.x + style_.inlineGap
+                                              : at.x + squareSize.x + style_.columnGap;
         arranged = place(verticalAlpha_, {alphaX, at.y}, ColorSliderVerticalSize);
     }
 
@@ -1438,10 +1458,10 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     }
 
     // 오른쪽 열: 새·이전 견본, HDR, sRGB 체크, 모드 버튼.
-    const float right = area.max.x + ColorPickerColumnGap;
+    const float right = area.max.x + style_.columnGap;
     float y = area.min.y;
     arranged = place(newBlock_, {right, y}, ColorPickerPreviewSize);
-    y += ColorPickerPreviewSize.y + ColorPickerPreviewGap;
+    y += ColorPickerPreviewSize.y + style_.previewGap;
     if (arranged) {
         arranged = place(oldBlock_, {right, y}, ColorPickerPreviewSize);
     }
@@ -1452,20 +1472,20 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
             place(hdrLabel_, {right, y}, {ColorPickerPreviewSize.x, ColorPickerHdrLabelHeight});
     }
 
-    y += ColorPickerHdrLabelHeight + ColorPickerItemGap;
+    y += ColorPickerHdrLabelHeight + style_.itemGap;
     if (arranged) {
         arranged =
             place(srgbCheck_, {right, y}, {ColorPickerCheckBoxSize, ColorPickerCheckBoxSize});
     }
 
     if (arranged) {
-        const float labelX = right + ColorPickerCheckBoxSize + ColorPickerItemGap;
+        const float labelX = right + ColorPickerCheckBoxSize + style_.itemGap;
         arranged = place(srgbLabel_, {labelX, y},
-                         {ColorPickerPreviewSize.x - ColorPickerCheckBoxSize - ColorPickerItemGap,
+                         {ColorPickerPreviewSize.x - ColorPickerCheckBoxSize - style_.itemGap,
                           ColorPickerCheckBoxSize});
     }
 
-    y += ColorPickerCheckBoxSize + ColorPickerItemGap;
+    y += ColorPickerCheckBoxSize + style_.itemGap;
     if (arranged) {
         arranged = place(modeButton_, {right, y}, ColorPickerToolButtonSize);
     }
@@ -1473,12 +1493,12 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     // 스포이드는 모드 버튼 오른쪽 + 10이다(UE 같은 줄).
     if (arranged) {
         arranged =
-            place(eyeDropper_, {right + ColorPickerToolButtonSize.x + ColorPickerToolButtonGap, y},
+            place(eyeDropper_, {right + ColorPickerToolButtonSize.x + style_.toolButtonGap, y},
                   ColorPickerToolButtonSize);
     }
 
     // 테마 표시 버튼(모드 버튼 아래 + 8)과 견본 위 "+" 덮개 버튼이다.
-    y += ColorPickerToolButtonSize.y + ColorPickerItemGap;
+    y += ColorPickerToolButtonSize.y + style_.itemGap;
     if (arranged) {
         arranged = place(themesButton_, {right, y}, ColorPickerToolButtonSize);
     }
@@ -1488,38 +1508,42 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (arranged) {
-        arranged = place(addOldButton_,
-                         {right, area.min.y + ColorPickerPreviewSize.y + ColorPickerPreviewGap},
-                         ColorPickerPreviewSize);
+        arranged =
+            place(addOldButton_, {right, area.min.y + ColorPickerPreviewSize.y + style_.previewGap},
+                  ColorPickerPreviewSize);
     }
 
     // 3행 테마 막대(Recessed 바탕 여백 8 안)다.
     if (arranged && ThemesVisible()) {
         const Box2<float> panel = ThemePanelBounds();
-        arranged =
-            place(themeBar_, panel.min + Vec2{ColorPickerThemePadding, ColorPickerThemePadding},
-                  {panel.max.x - panel.min.x - ColorPickerThemePadding * 2,
-                   panel.max.y - panel.min.y - ColorPickerThemePadding * 2});
+        arranged = place(themeBar_, panel.min + Vec2{style_.themePadding, style_.themePadding},
+                         {panel.max.x - panel.min.x - style_.themePadding * 2,
+                          panel.max.y - panel.min.y - style_.themePadding * 2});
     }
 
     // 2행: 왼쪽 R·G·B·A, 오른쪽 H·S·V·16진.
-    const float rowTop = area.max.y + ColorPickerRowGap;
+    // 두 열은 내용 폭(색 영역 + 열 간격 + 견본 열)에서 열 사이(rowGap)를 뺀 폭을 반씩 나눈다(UE
+    // SColorPicker.cpp 326·359–360행 SHorizontalBox Fill 칸 — 오른쪽 끝이 견본 열·취소 버튼과
+    // 같다).
+    const float rowTop = area.max.y + style_.rowGap;
     const float leftX = area.min.x;
-    const float rightX = leftX + ColorSliderHorizontalSize.x + ColorPickerRowGap;
-    const float pitch = ColorSliderHorizontalSize.y + ColorPickerSliderGap;
+    const float contentWidth = ColorPickerAreaSize.x + style_.columnGap + ColorPickerPreviewSize.x;
+    const float columnWidth = math::Max(0.0f, (contentWidth - style_.rowGap) * 0.5f);
+    const Vec2 sliderSize{columnWidth, ColorSliderHorizontalSize.y};
+    const float rightX = leftX + columnWidth + style_.rowGap;
+    const float pitch = ColorSliderHorizontalSize.y + style_.sliderGap;
     const ColorPickerChannel left[] = {ColorPickerChannel::Red, ColorPickerChannel::Green,
                                        ColorPickerChannel::Blue, ColorPickerChannel::Alpha};
     const ColorPickerChannel rightColumn[] = {
         ColorPickerChannel::Hue, ColorPickerChannel::Saturation, ColorPickerChannel::Value};
     for (usize i = 0; arranged && i < 4; ++i) {
         arranged = place(sliders_[Index(left[i])], {leftX, rowTop + pitch * static_cast<float>(i)},
-                         ColorSliderHorizontalSize);
+                         sliderSize);
     }
 
     for (usize i = 0; arranged && i < 3; ++i) {
-        arranged =
-            place(sliders_[Index(rightColumn[i])], {rightX, rowTop + pitch * static_cast<float>(i)},
-                  ColorSliderHorizontalSize);
+        arranged = place(sliders_[Index(rightColumn[i])],
+                         {rightX, rowTop + pitch * static_cast<float>(i)}, sliderSize);
     }
 
     const float hexY = rowTop + pitch * 3;
@@ -1528,24 +1552,25 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
                          {ColorPickerHexModeWidth, ColorSliderHorizontalSize.y});
     }
 
+    // 16진 상자는 열 오른쪽 끝에 붙는다(UE 392–420행 — 모드 콤보는 왼쪽, 상자는 HAlign_Right).
     if (arranged) {
-        arranged = place(hexBox_, {rightX + ColorPickerHexModeWidth + ColorPickerItemGap, hexY},
+        arranged = place(hexBox_, {rightX + columnWidth - ColorPickerHexBoxWidth, hexY},
                          {ColorPickerHexBoxWidth, ColorSliderHorizontalSize.y});
     }
 
     // 4행: 확인 | 취소(오른쪽 정렬).
     const Vec2 size = geometry.size;
     const Vec4 frame = FrameInsets();
-    const float buttonsY = size.y - frame.w - ColorPickerPadding - ColorPickerDialogButtonSize.y;
-    const float cancelX = size.x - frame.z - ColorPickerPadding - ColorPickerDialogButtonSize.x;
+    const float buttonsY = size.y - frame.w - style_.padding - ColorPickerDialogButtonSize.y;
+    const float cancelX = size.x - frame.z - style_.padding - ColorPickerDialogButtonSize.x;
     if (arranged) {
         arranged = place(cancelButton_, {cancelX, buttonsY}, ColorPickerDialogButtonSize);
     }
 
     if (arranged) {
-        arranged = place(okButton_,
-                         {cancelX - ColorPickerItemGap - ColorPickerDialogButtonSize.x, buttonsY},
-                         ColorPickerDialogButtonSize);
+        arranged =
+            place(okButton_, {cancelX - style_.itemGap - ColorPickerDialogButtonSize.x, buttonsY},
+                  ColorPickerDialogButtonSize);
     }
 
     // 틀 제목 막대: 왼쪽 제목(세로 가운데), 오른쪽 닫기 버튼(창 버튼 크기).

@@ -47,11 +47,20 @@ Result<void> ClippingRow::TryAddChild(const SharedPtr<Element>& child) noexcept 
 
 Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding,
                                             const SharedPtr<Element>& focusTarget) noexcept {
-    overflowFocus_ = focusTarget ? focusTarget : button;
     if (overflow_ == button) {
+        overflowFocus_ = focusTarget ? focusTarget : button;
         overflowPadding_ = padding;
         InvalidateLayout();
         return Result<void>::Success();
+    }
+
+    // 새 버튼을 먼저 넣는다 — 넣기가 실패하면 옛 버튼·초점 대상·여백이 그대로다. 넣은 뒤 옛 버튼을
+    // 떼면 새 버튼이 마지막 자식이 된다.
+    if (button) {
+        auto inserted = TryInsertChild(ChildCount(), button);
+        if (!inserted) {
+            return inserted;
+        }
     }
 
     if (overflow_) {
@@ -59,15 +68,8 @@ Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button, Ve
         (void)Element::RemoveChild(*old);
     }
 
-    if (button) {
-        auto inserted = TryInsertChild(ChildCount(), button);
-        if (!inserted) {
-            return inserted;
-        }
-
-        overflow_ = button;
-    }
-
+    overflow_ = button;
+    overflowFocus_ = button ? (focusTarget ? focusTarget : button) : SharedPtr<Element>{};
     overflowPadding_ = padding;
     auto rebuilt = RebuildActive();
     InvalidateLayout();
@@ -103,6 +105,24 @@ bool ClippingRow::RemoveChild(Element& child) noexcept {
     (void)RebuildActive();
     InvalidateLayout();
     return true;
+}
+
+Result<void> ClippingRow::ReplaceItem(usize index, const SharedPtr<Element>& item) noexcept {
+    if (index >= ItemCount() || !item) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 항목을 앞에 넣으면 옛 항목은 한 칸 뒤로 밀린다(넘침 버튼은 늘 마지막 자식이다). 넣기가
+    // 실패하면 옛 항목이 그대로 남는다.
+    auto inserted = TryInsertChild(index, item);
+    if (!inserted) {
+        return inserted;
+    }
+
+    (void)Element::RemoveChild(*ChildAt(index + 1));
+    auto rebuilt = RebuildActive();
+    InvalidateLayout();
+    return rebuilt;
 }
 
 usize ClippingRow::ItemCount() const noexcept {
@@ -264,7 +284,7 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
 
     // 새로 잘린 항목이 있거나 잘린 항목이 초점을 들었거나 넘침 버튼이 사라졌으면 다음 프레임에
     // 정리한다(배치 중에는 초점·메뉴를 바꾸지 않는다).
-    bool needsCleanup = first < previous;
+    bool needsCleanup = first < previous || cleanupLost_;
     if (!overflowing && wasOverflowing) {
         overflowHidden_ = true;
         needsCleanup = true;
@@ -320,6 +340,18 @@ Result<void> ClippingRow::RebuildActive() noexcept {
     return Result<void>::Success();
 }
 
+void ClippingRow::OnUiHostServicesChanged() noexcept {
+    // 같은 앱에 다시 붙어도 알림이 온다. 버린 예약은 표지로 남겨 다음 배치가 다시 건다(Arrange의
+    // 바뀜 판정은 한 번만 보므로).
+    if (cleanup_) {
+        cleanup_.Reset();
+        cleanupLost_ = true;
+        InvalidateLayout();
+    }
+
+    Element::OnUiHostServicesChanged();
+}
+
 void ClippingRow::ScheduleCleanup() noexcept {
     if (cleanup_) {
         return;
@@ -340,6 +372,9 @@ void ClippingRow::ScheduleCleanup() noexcept {
     auto timer = app->StartFrameTimer(
         self, Delegate<void(double)>::CreateLambda([this](double) noexcept { Cleanup(); }));
     cleanup_ = timer ? Move(timer.Value()) : SharedPtr<UiTimer>{};
+    if (cleanup_) {
+        cleanupLost_ = false;
+    }
 }
 
 void ClippingRow::Cleanup() noexcept {

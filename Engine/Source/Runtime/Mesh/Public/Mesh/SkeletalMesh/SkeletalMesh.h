@@ -19,7 +19,7 @@
 // 스킨 메시 에셋이다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 3, UE USkeletalMesh).
 namespace rocks {
 
-// 스킨 메시 원본 LOD 수 상한이다(UE MAX_SKELETAL_MESH_LODS — 정적 메시 StaticMeshMaxLods와 같은 8).
+// 스킨 메시 원본 LOD 수 상한이다(Rocks 결정 — StaticMeshMaxLods와 같은 8, UE에는 상수가 없다).
 inline constexpr uint32 SkeletalMeshMaxLods = 8;
 
 // 머티리얼 슬롯 수 상한이다(섹션 materialIndex가 16비트 — UE FSkelMeshRenderSection::MaterialIndex

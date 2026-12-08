@@ -2,6 +2,7 @@
 #include <AudioAssets/Modulation/ControlParameter.generated.h>
 #include <AudioAssets/SignalBus/SignalBus.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
+#include <AudioAssets/WaveTableBank.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
@@ -19,6 +20,7 @@ inline constexpr LogCategory LogSoundGraphAssets{"SoundGraphAssets"};
 static_assert(soundgraph::MaxSoundGraphModulators == MaxGeneratorModulators);
 static_assert(soundgraph::MaxSoundGraphModulationParameters == MaxGeneratorModulationParameters);
 static_assert(soundgraph::MaxSoundGraphSignalBuses == MaxGeneratorSignalBuses);
+static_assert(soundgraph::MaxSoundGraphWaveTableBanks == MaxGeneratorWaveTableBanks);
 
 } // namespace
 
@@ -166,8 +168,59 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         return filled;
     }
 
+    // WaveTable bank 표(3.57.47절 f10d3)다.
+    if (auto filled = FillWaveTableBanks(playable, allocator, registry, access); !filled) {
+        return filled;
+    }
+
     SharedPtr<soundgraph::SoundGraphGeneratorFactory> shared = factory_;
     playable.generator = SharedPtr<SoundGeneratorFactory>(Move(shared));
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraph::FillWaveTableBanks(SoundPlayable& playable, Allocator& allocator,
+                                            ObjectRegistry& registry,
+                                            const ObjectAccessContext& access) const noexcept {
+    const soundgraph::SoundGraphProgram& program = *factory_->Program();
+    if (waveTableBanks.Size() != program.WaveTableBankSlots()) {
+        Log::Warning(LogSoundGraphAssets,
+                     "Sound graph wave table bank table ({Banks}) differs from its program "
+                     "({ProgramBanks}); recompile the graph",
+                     waveTableBanks.Size(), program.WaveTableBankSlots());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (waveTableBanks.IsEmpty()) {
+        playable.generatorWaveTableBanks = SharedPtr<const SoundGeneratorWaveTableBanks>{};
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<SoundGeneratorWaveTableBanks>::TryMake(allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    for (usize index = 0; index < waveTableBanks.Size(); ++index) {
+        auto resolved = registry.Resolve<WaveTableBank>(access, waveTableBanks[index]);
+        if (!resolved || !resolved.Value().Get()) {
+            Log::Warning(LogSoundGraphAssets, "Sound graph wave table bank {Index} cannot be found",
+                         index);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto bank = resolved.Value().Get().Value()->MakeRef();
+        if (!bank) {
+            Log::Warning(LogSoundGraphAssets,
+                         "Sound graph wave table bank {Index} has no tables yet ({Error})", index,
+                         ErrorCodeName(bank.Error()));
+            return Result<void>::Failure(bank.Error());
+        }
+
+        made.Value()->banks[made.Value()->count++] = Move(bank.Value());
+    }
+
+    playable.generatorWaveTableBanks =
+        SharedPtr<const SoundGeneratorWaveTableBanks>(Move(made.Value()));
     return Result<void>::Success();
 }
 

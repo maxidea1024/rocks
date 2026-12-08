@@ -45,6 +45,19 @@ inline constexpr char PrefabNodeIdDomain[] = "Rocks.Prefab.NodeId.v1";
 //   const Guid entity = DerivePrefabEntityId(spawned.instanceGuid, archetype.NodeInfo()[0].node);
 ROCKS_PREFAB_API Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept;
 
+// 추적 인스턴스의 World 안 열쇠다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — 같은 레벨
+// 패키지를 레벨 인스턴스 여럿으로 편입해도 겹치지 않게): levelInstanceGuid(World::
+// GetLevelInstanceGuid)가 비면 instanceGuid 그대로, 아니면 DeriveGuid(World::
+// LevelInstanceEntityDomain, levelInstanceGuid, instanceGuid)다. PrefabWorld 추적 색인과
+// FindInstanceByGuid가 이 값을 쓴다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   auto owner = world.GetLevelInstanceGuid(level);
+//   const PrefabInstanceId id =
+//       prefabs.FindInstanceByGuid(PrefabInstanceKey(owner.Value(), placement.instanceGuid));
+ROCKS_PREFAB_API Guid PrefabInstanceKey(const Guid& levelInstanceGuid,
+                                        const Guid& instanceGuid) noexcept;
+
 // PrefabWorld를 만드는 인자다.
 struct PrefabWorldDesc {
     // 대상 World다(Initialize 뒤 — PrefabWorld보다 오래 산다).
@@ -124,11 +137,21 @@ public:
     // 있다)까지 유효하다.
     const PrefabInstanceRecord* FindInstance(PrefabInstanceId id) const noexcept;
 
-    // instanceGuid의 추적 인스턴스 id다(없으면 무효).
-    PrefabInstanceId FindInstanceByGuid(const Guid& instanceGuid) const noexcept;
+    // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
+    // 추적 인스턴스 id다(없으면 무효).
+    PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;
 
     // actor가 속한 추적 인스턴스 id다(추적 spawn의 Actor가 아니거나 World 레코드가 없으면 무효).
     PrefabInstanceId InstanceOf(ObjectHandle actor) const noexcept;
+
+    // level에 들어간 살아 있는 추적 인스턴스 id를 out에 담는다(out은 비운 뒤 채운다). 순서는 항목의
+    // 지역 instanceGuid의 GuidLess 순이다(배치 기록 저장 byte 결정성 — Docs/Design/Prefab 14.7절).
+    // 오류: 할당 실패 OutOfMemory(out은 빈다).
+    //
+    // 사용 예:
+    //   Array<PrefabInstanceId> ids(allocator);
+    //   if (auto listed = prefabs.CollectInstances(level, ids); !listed) { return listed; }
+    Result<void> CollectInstances(ObjectHandle level, Array<PrefabInstanceId>& out) const noexcept;
 
 private:
     friend struct PrefabSpawnAccess;
@@ -152,11 +175,11 @@ private:
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
     void Release(uint32 slot, uint32 count) noexcept;
-    // record를 빈 자리에 넣고 자리 번호를 돌려준다(Guid 색인 포함 — 같은 Guid면 AlreadyExists).
+    // record를 빈 자리에 넣고 자리 번호를 돌려준다(열쇠 색인 포함 — 같은 열쇠면 AlreadyExists).
     Result<uint32> InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept;
     // 추적 자리의 살아 있는 Actor 수를 하나 내리고 0이면 항목을 지운다.
     void ReleaseInstanceActor(uint32 slot) noexcept;
-    // 추적 자리의 항목을 지운다(generation 올림, Guid 색인에서 뺌).
+    // 추적 자리의 항목을 지운다(generation 올림, 열쇠 색인에서 뺌).
     void DropInstance(uint32 slot) noexcept;
 
     Allocator& allocator_;

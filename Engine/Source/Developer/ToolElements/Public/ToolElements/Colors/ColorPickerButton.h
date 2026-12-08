@@ -12,12 +12,10 @@ class ColorPicker;
 class ColorThemeStore;
 class TextShaper;
 
-// 선택기 버튼 견본 크기(원하는 크기 — 폭은 받은 만큼 채운다), 테두리 안 여백·반경이다(UE
-// ColorStructCustomization 175·190행, ColorPicker.RoundedSolidBackground = InputFocusRadius).
-// 여백은 테두리 1 + 입력 바탕 띠 1이다(Rocks — UE는 1이라 견본이 테두리에 붙어 답답하다, 35.11).
+// 선택기 버튼 견본 크기(원하는 크기 — 폭은 받은 만큼 채운다)와 테두리 두께다(UE
+// ColorStructCustomization 175·190행). 테두리 안 여백·반경은 활성 "ColorPicker" 항목의
+// pickerButtonPadding·pickerButtonRadius다(42.7절 UWS4b2 — 기본 2·4, 견본은 동심 반경).
 inline constexpr Vec2 ColorPickerButtonSwatchSize{70.0f, 20.0f};
-inline constexpr Vec4 ColorPickerButtonPadding{2, 2, 2, 2};
-inline constexpr float ColorPickerButtonBorderRadius = 4.0f;
 inline constexpr float ColorPickerButtonOutlineWidth = 1.0f;
 
 // 색 견본을 보이고 누르면 고급 선택기를 팝업으로 여는 버튼이다(Docs/Design/UiToolkit 25.6절 — UE
@@ -25,7 +23,8 @@ inline constexpr float ColorPickerButtonOutlineWidth = 1.0f;
 // 바탕의 둥근 칸에 테두리 1(평소 InputOutline·올림 Hover)을 두르고, 그 안 1 px 띠를 남긴 채 견본이
 // 폭을 채운다(알파를 쓰면 Separate). 선택기는 실시간으로 반영하고 견본도
 // 따라 바뀐다. 다른 선택기 버튼을 누르면 메뉴 바깥 누름이라 앞 선택기가 닫기 규칙으로 닫힌다(한
-// 번에 하나 — UE DestroyColorPicker). Initialize를 먼저 부른다.
+// 번에 하나 — UE DestroyColorPicker). Initialize를 먼저 부른다. 버튼 모양(테두리·여백)은 이 부품이
+// 정한다 — 물려받은 SetStyle·SetThemeStyle로 준 값은 다음 스타일 변경 때 덮인다(42.7절 UWS4b2).
 //
 // 사용 예:
 //   auto button = SharedPtr<ColorPickerButton>::TryMake(allocator, allocator, shaper, platform);
@@ -65,6 +64,7 @@ public:
     ColorPicker* Picker() const noexcept;
 
 private:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     Result<SharedPtr<Element>> MakePicker() noexcept;
     void ShowColor(LinearColor color) noexcept;
 

@@ -3,6 +3,7 @@
 #include "GalleryStrings.h"
 #include "GalleryTextures.h"
 
+#include <UiCore/Styles/StyleMetrics.h>
 #include <UiCore/Style.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -39,10 +40,12 @@ struct GalleryContext {
     // 갤러리 콘텐츠 쿠킹에서 읽은 UI 머티리얼이다(Effects 탭 UI Material 묶음 — 읽지 못했으면
     // null, Docs/Design/UiToolkit 41.15절 b7b1 1항). 갤러리보다 오래 산다.
     GalleryMaterials* materials = nullptr;
+    // 지금 밀도다(View > Density 라디오 — Docs/Design/UiToolkit 42.7절 UWS5).
+    StyleDensity density = StyleDensity::Default;
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.
-// 견본 표 줄무늬·올림 바탕 불투명도다(Outliner·Content Browser 행 — 테마 Header·Hover 색에 곱한다,
+// 견본 표 줄무늬·올림 바탕 불투명도다(Outliner 행 — 테마 Header·Hover 색에 곱한다,
 // UE STableRow 줄무늬와 비슷한 값).
 inline constexpr float GalleryAlternateRowOpacity = 0.65f;
 inline constexpr float GalleryHoveredRowOpacity = 0.45f;
@@ -74,9 +77,12 @@ Result<SharedPtr<Frame>> MakeBlock(GalleryContext& context, StringView label, Th
 Result<SharedPtr<Element>> MakeCheckBox(GalleryContext& context, CheckState state,
                                         StringView label) noexcept;
 
-// 레이블 하나를 담은 버튼이다(UE 갤러리 LeftRightLabel의 텍스트만 있는 경우).
+// 레이블 하나를 담은 버튼이다(UE 갤러리 LeftRightLabel의 텍스트만 있는 경우). 활성 앱 스타일의
+// styleName 항목을 따른다(없으면 fallback() — 밀도·테마를 바꾸면 다시 찾는다, Docs/Design/UiToolkit
+// 42.7절 UWS5).
 Result<SharedPtr<Button>> MakeTextButton(GalleryContext& context, StringView label,
-                                         const ButtonStyle& style) noexcept;
+                                         StringView styleName = ButtonStyleName,
+                                         ButtonStyleSource fallback = DefaultButtonStyle) noexcept;
 
 // content를 그리지 않는 틀에 넣고 padding(왼쪽, 위, 오른쪽, 아래)만큼 띄운다(UE SBorder Padding·
 // 빈 brush).

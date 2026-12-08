@@ -30,16 +30,6 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogColorThemeBar{"UiFramework.ColorThemes"};
-constexpr StringView ThemeBarPickerStyleKey = "ColorPicker";
-// 견본 모서리 반경이다(UE SThemeColorBlock CornerRadius 4).
-constexpr Vec4 ThemeSwatchRadius{4, 4, 4, 4};
-// "+" 버튼 안 여백이다(UE ContentPadding 4 — 4 + 16 + 4 = 칸 24).
-constexpr Vec4 ThemeAddButtonPadding{4, 4, 4, 4};
-// 콤보 안 여백이다(아이콘 16 + 화살표 16을 칸 50×24 가운데쯤에 — UE ComboButton 여백).
-constexpr Vec4 ThemeComboPadding{6, 4, 4, 4};
-// 툴팁 칸 여백이다(UE 툴팁 Padding 2, 수치 줄 Padding 3).
-constexpr float ThemeToolTipSlotPadding = 2.0f;
-constexpr float ThemeToolTipLinePadding = 3.0f;
 // 툴팁 세로 줄 수 상한(견본·레이블·수치·A)이다.
 constexpr usize ThemeToolTipRows = 4;
 
@@ -60,6 +50,11 @@ constexpr StringView ThemeNamePrompt = "Theme Name";
 constexpr StringView ColorLabelPrompt = "Color Label";
 constexpr StringView EmptyNameError = "A theme name cannot be empty";
 constexpr StringView LongNameError = "A theme name can be at most 128 characters";
+
+// 네 변(모서리)이 같은 값이다.
+Vec4 Uniform(float value) noexcept {
+    return {value, value, value, value};
+}
 
 Delegate<bool()> ThemeMenuEnabled(bool enabled) noexcept {
     return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
@@ -250,7 +245,7 @@ Result<void> ColorThemeBar::BuildCombo() noexcept {
 
     comboIcon_ = icon.Value();
     combo_ = combo.Value();
-    auto padded = combo_->SetContentPadding(ThemeComboPadding);
+    auto padded = combo_->SetContentPadding(style_.themeComboPadding);
     if (!padded) {
         return padded;
     }
@@ -266,7 +261,7 @@ Result<void> ColorThemeBar::BuildAddButton() noexcept {
     }
 
     auto built = button.Value()->Construct({.content = icon.Value(),
-                                            .contentPadding = ThemeAddButtonPadding,
+                                            .contentPadding = Uniform(style_.themeAddButtonPadding),
                                             .horizontalAlignment = StackAlignment::Center,
                                             .verticalAlignment = StackAlignment::Center});
     if (built) {
@@ -306,13 +301,48 @@ void ColorThemeBar::ApplyButtonStyles() noexcept {
 }
 
 void ColorThemeBar::ApplyStyles(const UiHostServices& host) noexcept {
-    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ThemeBarPickerStyleKey);
+    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& next = style ? *style : DefaultColorPickerStyle();
     if (!(next == style_)) {
         style_ = next;
         ApplyButtonStyles();
+        ApplyThemeMetrics();
+        InvalidateLayout();
         InvalidatePaint();
     }
+}
+
+void ColorThemeBar::ApplyThemeMetrics() noexcept {
+    // 칸 사이는 Pitch()가 읽는다. 툴팁 여백은 열 때 읽는다.
+    for (usize i = 0; i < swatches_.Size(); ++i) {
+        if (auto rounded = swatches_[i]->SetCornerRadius(Uniform(style_.themeSwatchRadius));
+            !rounded) {
+            Log::Warning(LogColorThemeBar,
+                         "Theme swatch {Index} could not take the theme radius: {Error}", i,
+                         ErrorCodeName(rounded.Error()));
+        }
+    }
+
+    if (combo_) {
+        if (auto padded = combo_->SetContentPadding(style_.themeComboPadding); !padded) {
+            Log::Warning(LogColorThemeBar,
+                         "The theme combo could not take the theme padding: {Error}",
+                         ErrorCodeName(padded.Error()));
+        }
+    }
+
+    if (addButton_) {
+        if (auto padded = addButton_->SetContentPadding(Uniform(style_.themeAddButtonPadding));
+            !padded) {
+            Log::Warning(LogColorThemeBar,
+                         "The add button could not take the theme padding: {Error}",
+                         ErrorCodeName(padded.Error()));
+        }
+    }
+}
+
+float ColorThemeBar::Pitch() const noexcept {
+    return ThemeBarCellSize + style_.themeSwatchGap;
 }
 
 void ColorThemeBar::SetSrgbPreview(bool preview) noexcept {
@@ -370,7 +400,7 @@ Result<void> ColorThemeBar::Refresh() noexcept {
         auto ready = swatch.SetSize({ThemeBarCellSize - ThemeBarSwatchInset * 2,
                                      ThemeBarCellSize - ThemeBarSwatchInset * 2});
         if (ready) {
-            ready = swatch.SetCornerRadius(ThemeSwatchRadius);
+            ready = swatch.SetCornerRadius(Uniform(style_.themeSwatchRadius));
         }
 
         if (ready) {
@@ -449,8 +479,8 @@ usize ColorThemeBar::FirstSwatchCell() const noexcept {
 }
 
 Vec2 ColorThemeBar::CellOrigin(usize cell) const noexcept {
-    return {ThemeBarPitch * static_cast<float>(cell % ThemeBarColumns),
-            ThemeBarPitch * static_cast<float>(cell / ThemeBarColumns)};
+    return {Pitch() * static_cast<float>(cell % ThemeBarColumns),
+            Pitch() * static_cast<float>(cell / ThemeBarColumns)};
 }
 
 usize ColorThemeBar::SwatchCell(usize index) const noexcept {
@@ -486,12 +516,12 @@ Optional<usize> ColorThemeBar::SwatchAt(Vec2 position) const noexcept {
         return {};
     }
 
-    const auto column = static_cast<usize>(local.x / ThemeBarPitch);
-    const auto row = static_cast<usize>(local.y / ThemeBarPitch);
-    // 칸 사이 간격(2)은 어느 견본도 아니다.
+    const auto column = static_cast<usize>(local.x / Pitch());
+    const auto row = static_cast<usize>(local.y / Pitch());
+    // 칸 사이 간격은 어느 견본도 아니다.
     if (column >= ThemeBarColumns ||
-        local.x - static_cast<float>(column) * ThemeBarPitch > ThemeBarCellSize ||
-        local.y - static_cast<float>(row) * ThemeBarPitch > ThemeBarCellSize) {
+        local.x - static_cast<float>(column) * Pitch() > ThemeBarCellSize ||
+        local.y - static_cast<float>(row) * Pitch() > ThemeBarCellSize) {
         return {};
     }
 
@@ -523,9 +553,9 @@ Vec2 ColorThemeBar::ComputeDesiredSize(float) const noexcept {
     const usize shown = swatches_.Size() + (placeholder_ ? 1 : 0);
     const usize cells = FirstSwatchCell() + (shown == 0 ? 1 : shown);
     const usize rows = (cells + ThemeBarColumns - 1) / ThemeBarColumns;
-    const float gap = ThemeBarPitch - ThemeBarCellSize;
-    return {ThemeBarPitch * static_cast<float>(ThemeBarColumns) - gap,
-            ThemeBarPitch * static_cast<float>(rows) - gap};
+    const float gap = style_.themeSwatchGap;
+    return {Pitch() * static_cast<float>(ThemeBarColumns) - gap,
+            Pitch() * static_cast<float>(rows) - gap};
 }
 
 Result<void> ColorThemeBar::Arrange(const Geometry& geometry) noexcept {
@@ -550,7 +580,7 @@ Result<void> ColorThemeBar::Arrange(const Geometry& geometry) noexcept {
 
         return child.ArrangeIfNeeded(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
     };
-    const float gap = ThemeBarPitch - ThemeBarCellSize;
+    const float gap = style_.themeSwatchGap;
     // 콤보는 앞 두 칸(50×24)이다.
     Result<void> arranged = place(*combo_, CellOrigin(0),
                                   {ThemeBarCellSize * ThemeBarComboCells + gap, ThemeBarCellSize});
@@ -676,7 +706,8 @@ PointerReply ColorThemeBar::OnDragDetected(const PointerEvent&) noexcept {
     auto ready = made ? made.Value()->Initialize({.hsv = ShownColor(index),
                                                   .label = ShownLabel(index),
                                                   .useAlpha = useAlpha_,
-                                                  .srgbPreview = srgbPreview_})
+                                                  .srgbPreview = srgbPreview_,
+                                                  .style = &style_})
                       : Result<void>::Failure(made.Error());
     if (!ready) {
         Report("start dragging a color", ready.Error());
@@ -772,8 +803,8 @@ DragOverReply ColorThemeBar::OnDragOver(const DragEvent& event) noexcept {
     // 그 밖은 그 칸(견본 수까지로 자름).
     placeholderUser_ = event.pointer.userId;
     const Vec2 local = inverse.Apply(event.pointer.position);
-    const auto column = static_cast<usize>(math::Max(0.0f, local.x) / ThemeBarPitch);
-    const auto row = static_cast<usize>(math::Max(0.0f, local.y) / ThemeBarPitch);
+    const auto column = static_cast<usize>(math::Max(0.0f, local.x) / Pitch());
+    const auto row = static_cast<usize>(math::Max(0.0f, local.y) / Pitch());
     const usize first = FirstSwatchCell();
     if (row == 0 && column == ThemeBarComboCells) {
         color->SetMarkedForDelete(true);
@@ -865,13 +896,13 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
     }
 
     const StackPanel::SlotArgs leftSlots[] = {
-        {.padding = ThemeToolTipLinePadding, .content = red.Value()},
-        {.padding = ThemeToolTipLinePadding, .content = green.Value()},
-        {.padding = ThemeToolTipLinePadding, .content = blue.Value()}};
+        {.padding = style_.themeToolTipLinePadding, .content = red.Value()},
+        {.padding = style_.themeToolTipLinePadding, .content = green.Value()},
+        {.padding = style_.themeToolTipLinePadding, .content = blue.Value()}};
     const StackPanel::SlotArgs rightSlots[] = {
-        {.padding = ThemeToolTipLinePadding, .content = hue.Value()},
-        {.padding = ThemeToolTipLinePadding, .content = saturation.Value()},
-        {.padding = ThemeToolTipLinePadding, .content = value.Value()}};
+        {.padding = style_.themeToolTipLinePadding, .content = hue.Value()},
+        {.padding = style_.themeToolTipLinePadding, .content = saturation.Value()},
+        {.padding = style_.themeToolTipLinePadding, .content = value.Value()}};
     const StackPanel::SlotArgs valueSlots[] = {{.size = Fill(1), .content = left.Value()},
                                                {.size = Fill(1), .content = right.Value()}};
     ready = left.Value()->Construct({.slots = leftSlots});
@@ -897,15 +928,16 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
 
     StackPanel::SlotArgs columnSlots[ThemeToolTipRows] = {};
     usize slotCount = 0;
-    columnSlots[slotCount++] = {.padding = ThemeToolTipSlotPadding, .content = block.Value()};
+    columnSlots[slotCount++] = {.padding = style_.themeToolTipPadding, .content = block.Value()};
     if (label) {
-        columnSlots[slotCount++] = {
-            .padding = ThemeToolTipSlotPadding, .align = StackAlignment::Center, .content = label};
+        columnSlots[slotCount++] = {.padding = style_.themeToolTipPadding,
+                                    .align = StackAlignment::Center,
+                                    .content = label};
     }
 
-    columnSlots[slotCount++] = {.padding = ThemeToolTipSlotPadding, .content = values.Value()};
+    columnSlots[slotCount++] = {.padding = style_.themeToolTipPadding, .content = values.Value()};
     if (useAlpha_) {
-        columnSlots[slotCount++] = {.padding = ThemeToolTipSlotPadding,
+        columnSlots[slotCount++] = {.padding = style_.themeToolTipPadding,
                                     .align = StackAlignment::Center,
                                     .content = alpha.Value()};
     }

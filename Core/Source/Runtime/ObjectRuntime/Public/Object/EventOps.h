@@ -66,7 +66,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
             return callable(object.Value()->*Member);
         }
 
-        static Result<DelegateHandle> Bind(ObjectRegistry& registry,
+        static Result<DelegateHandle> Bind(const RuntimeEventOps&, ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            ObjectHandle publisher, ObjectHandle target,
                                            Guid functionId) noexcept {
@@ -76,8 +76,9 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> Unbind(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle publisher, DelegateHandle handle) noexcept {
+        static Result<void> Unbind(const RuntimeEventOps&, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle publisher,
+                                   DelegateHandle handle) noexcept {
             return WithEvent<Result<void>, true>(
                 registry, access, publisher, [&](Event<Args...>& event) noexcept {
                     return event.Unbind(handle) ? Result<void>::Success()
@@ -85,7 +86,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> UnbindFunction(ObjectRegistry& registry,
+        static Result<void> UnbindFunction(const RuntimeEventOps&, ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            ObjectHandle publisher, ObjectHandle target,
                                            Guid functionId) noexcept {
@@ -97,15 +98,17 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<usize> UnbindAll(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       ObjectHandle publisher, ObjectHandle target) noexcept {
+        static Result<usize> UnbindAll(const RuntimeEventOps&, ObjectRegistry& registry,
+                                       const ObjectAccessContext& access, ObjectHandle publisher,
+                                       ObjectHandle target) noexcept {
             return WithEvent<Result<usize>, true>(
                 registry, access, publisher, [&](Event<Args...>& event) noexcept {
                     return Result<usize>::Success(event.UnbindAll(target));
                 });
         }
 
-        static Result<void> Clear(ObjectRegistry& registry, const ObjectAccessContext& access,
+        static Result<void> Clear(const RuntimeEventOps&, ObjectRegistry& registry,
+                                  const ObjectAccessContext& access,
                                   ObjectHandle publisher) noexcept {
             return WithEvent<Result<void>, true>(registry, access, publisher,
                                                  [&](Event<Args...>& event) noexcept {
@@ -114,7 +117,8 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                                                  });
         }
 
-        static Result<usize> Compact(ObjectRegistry& registry, const ObjectAccessContext& access,
+        static Result<usize> Compact(const RuntimeEventOps&, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
                                      ObjectHandle publisher) noexcept {
             return WithEvent<Result<usize>, true>(
                 registry, access, publisher, [&](Event<Args...>& event) noexcept {
@@ -165,7 +169,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
             ObjectRegistry* registry;
         };
 
-        static Result<DelegateHandle> Subscribe(ObjectRegistry& registry,
+        static Result<DelegateHandle> Subscribe(const RuntimeEventOps&, ObjectRegistry& registry,
                                                 const ObjectAccessContext& access,
                                                 ObjectHandle publisher,
                                                 EventSubscriber subscriber) noexcept {
@@ -183,8 +187,9 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> Unsubscribe(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                        ObjectHandle publisher, DelegateHandle handle) noexcept {
+        static Result<void> Unsubscribe(const RuntimeEventOps&, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access, ObjectHandle publisher,
+                                        DelegateHandle handle) noexcept {
             return WithEvent<Result<void>, true>(
                 registry, access, publisher, [&](Event<Args...>& event) noexcept {
                     return event.Remove(handle) ? Result<void>::Success()
@@ -192,9 +197,9 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> Bindings(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                     ObjectHandle publisher, EventBindingVisitor visitor,
-                                     void* user) noexcept {
+        static Result<void> Bindings(const RuntimeEventOps&, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access, ObjectHandle publisher,
+                                     EventBindingVisitor visitor, void* user) noexcept {
             if (visitor == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
@@ -208,7 +213,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> KeepUnresolved(ObjectRegistry& registry,
+        static Result<void> KeepUnresolved(const RuntimeEventOps&, ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            ObjectHandle publisher, ObjectHandle target,
                                            Guid functionId) noexcept {
@@ -218,7 +223,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
-        static Result<void> BroadcastFromFrame(ObjectRegistry& registry,
+        static Result<void> BroadcastFromFrame(const RuntimeEventOps&, ObjectRegistry& registry,
                                                const ObjectAccessContext& access,
                                                ObjectHandle publisher, void* frame) noexcept {
             if (frame == nullptr) {
@@ -244,7 +249,8 @@ struct EventMemberTraits<Event<Args...> Class::*> {
             return *platform::Launder(reinterpret_cast<BindingSlotType<Arg>*>(frame + offset));
         }
 
-        static Result<void> Construct(void* frame, Allocator& allocator) noexcept {
+        static Result<void> Construct(const RuntimeEventOps&, void* frame,
+                                      Allocator& allocator) noexcept {
             auto* bytes = static_cast<unsigned char*>(frame);
             uint32 index = 0;
             ((ValueOpsOf<BindingSlotType<Args>>().construct(bytes + Shape::Value.offsets[index],
@@ -255,7 +261,7 @@ struct EventMemberTraits<Event<Args...> Class::*> {
             return Result<void>::Success();
         }
 
-        static void Destroy(void* frame) noexcept {
+        static void Destroy(const RuntimeEventOps&, void* frame) noexcept {
             auto* bytes = static_cast<unsigned char*>(frame);
             uint32 index = 0;
             ((ValueOpsOf<BindingSlotType<Args>>().destroy(bytes + Shape::Value.offsets[index]),

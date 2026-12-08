@@ -199,6 +199,13 @@ void ListView::SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcep
     itemDoubleClicked_ = Move(callback);
 }
 
+void ListView::SetOnRowDragDetected(RowDragHandler&& handler) noexcept {
+    rowDrag_ = Move(handler);
+    if (!rowDrag_) {
+        dragPress_.Reset();
+    }
+}
+
 void ListView::SetOnSelectionChanged(Delegate<void()>&& callback) noexcept {
     if (!callback) {
         selectionChanged_.Unbind();
@@ -1180,6 +1187,17 @@ void ListView::OnPointerReleaseInPath(const PointerEvent& event) noexcept {
         return;
     }
 
+    // 끌기 없이 놓았다: 미룬 선택 바꾸기를 한다(Cancel이면 버린다).
+    if (dragPress_ && dragPress_->user == event.userId && dragPress_->pointer == event.pointerId) {
+        const DragPress press = *dragPress_;
+        dragPress_.Reset();
+        if (press.deferred && event.type == PointerEventType::Up) {
+            if (auto index = FindIndex(press.key)) {
+                SelectFromPointer(index.Value(), press.key, event.userId);
+            }
+        }
+    }
+
     for (usize i = 0; i < presses_.Size(); ++i) {
         auto press = presses_[i];
         if (press.user != event.userId || press.pointer != event.pointerId ||
@@ -1362,6 +1380,18 @@ void ListView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 po
     if (source == PointerSource::Touch && panning_ && user == panUser_ && pointer == panPointer_) {
         panning_ = false;
     }
+
+    // 놓지 못한 누름은 버린다(미룬 선택·클릭 알림이 다음 누름에 섞이지 않게 — ST8a5c 리뷰 권장 1).
+    if (dragPress_ && dragPress_->user == user && dragPress_->pointer == pointer) {
+        dragPress_.Reset();
+    }
+
+    for (usize i = presses_.Size(); i > 0; --i) {
+        if (presses_[i - 1].user == user && presses_[i - 1].pointer == pointer &&
+            presses_[i - 1].source == source) {
+            (void)presses_.TryRemoveAt(i - 1);
+        }
+    }
 }
 
 bool ListView::PressRow(const PointerEvent& event) noexcept {
@@ -1390,8 +1420,19 @@ bool ListView::PressRow(const PointerEvent& event) noexcept {
             (void)presses_.TryPushBack({event.userId, event.pointerId, event.source, key});
         }
 
+        // 끌 수 있는 목록의 마우스 누름은 감지를 기억한다. 여럿 고른 중 고른 항목을 수식 키 없이
+        // 누르면 선택 바꾸기를 놓을 때로 미룬다(끌면 고른 것을 그대로 끈다 — UE STableRow).
+        dragPress_.Reset();
+        bool deferred = false;
+        if (rowDrag_ && event.source == PointerSource::Mouse) {
+            deferred = selectionMode_ == ListSelectionMode::Multi && selected_.Size() > 1 &&
+                       IsSelected(key) && !IsShiftDown(event.userId) &&
+                       !IsControlDown(event.userId);
+            dragPress_ = DragPress{event.userId, event.pointerId, key, deferred};
+        }
+
         // 터치는 놓을 때(팬이 아니었으면) 고른다.
-        if (event.source != PointerSource::Touch) {
+        if (event.source != PointerSource::Touch && !deferred) {
             SelectFromPointer(index, key, event.userId);
         }
 
@@ -1460,6 +1501,12 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
     // 고르는 것과 같다, Docs/Design/UiToolkit 26.10절).
     const bool pressedRow = event.type == PointerEventType::Down &&
                             event.button == input::MouseButton::Left && PressRow(event);
+    // 끌 수 있는 행 누름은 감지를 원한다(문턱을 넘으면 OnDragDetected).
+    if (pressedRow && dragPress_ && dragPress_->user == event.userId &&
+        dragPress_->pointer == event.pointerId) {
+        return {.handled = true, .capture = true, .detectDrag = true};
+    }
+
     if (pressedRow && (itemClicked_ || event.source == PointerSource::Touch)) {
         for (const auto& press : presses_) {
             if (press.source == event.source && press.user == event.userId &&
@@ -1493,6 +1540,29 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
 
     (void)SetScrollOffset(next);
     return {.handled = true};
+}
+
+PointerReply ListView::OnDragDetected(const PointerEvent& event) noexcept {
+    if (!rowDrag_ || !dragPress_ || dragPress_->user != event.userId ||
+        dragPress_->pointer != event.pointerId) {
+        return Element::OnDragDetected(event);
+    }
+
+    const uint64 key = dragPress_->key;
+    PointerReply reply = rowDrag_.Execute(key, event);
+    if (reply.beginDrag) {
+        // 끌기가 시작됐다: 미룬 선택 바꾸기와 클릭 알림을 버린다(고른 것을 그대로 끈다).
+        dragPress_.Reset();
+        for (usize i = 0; i < presses_.Size(); ++i) {
+            if (presses_[i].user == event.userId && presses_[i].pointer == event.pointerId &&
+                presses_[i].source == event.source) {
+                (void)presses_.TryRemoveAt(i);
+                break;
+            }
+        }
+    }
+
+    return reply;
 }
 
 AccessibleRole ListView::GetAccessibleRole() const noexcept {

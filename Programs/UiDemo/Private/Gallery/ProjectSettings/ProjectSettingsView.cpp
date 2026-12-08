@@ -62,9 +62,10 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
     auto description = MakeText(context_, "", SmallFont, ColorRef::FromTheme(ThemeSlot::White25));
     auto notice =
         MakeText(context_, ShowcaseNotice, SmallFont, ColorRef::FromTheme(ThemeSlot::White25));
-    auto import = MakeTextButton(context_, "Import...", SimpleButtonStyle());
-    auto exportButton = MakeTextButton(context_, "Export...", SimpleButtonStyle());
-    auto all = MakeTextButton(context_, AllSettingsTitle, SimpleButtonStyle());
+    auto import = MakeTextButton(context_, "Import...", SimpleButtonStyleName, SimpleButtonStyle);
+    auto exportButton =
+        MakeTextButton(context_, "Export...", SimpleButtonStyleName, SimpleButtonStyle);
+    auto all = MakeTextButton(context_, AllSettingsTitle, SimpleButtonStyleName, SimpleButtonStyle);
     auto allFrame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     if (const ErrorCode failed =
             FirstError(source, grid, root, left, right, navScroll, nav, search, heading, title,
@@ -162,8 +163,8 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                                             {.before = 12, .after = 4, .crossBefore = 8});
         }
 
-        auto button =
-            MakeTextButton(context_, ProjectSettingsSource::SectionName(s), SimpleButtonStyle());
+        auto button = MakeTextButton(context_, ProjectSettingsSource::SectionName(s),
+                                     SimpleButtonStyleName, SimpleButtonStyle);
         auto frame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         if (const ErrorCode failed = FirstError(button, frame); failed != ErrorCode::None) {
             return Result<void>::Failure(failed);

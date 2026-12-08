@@ -25,9 +25,11 @@ struct alignas(16) HarnessSlot {
 class NodeHarness {
 public:
     // withResource면 노드 자원(있으면)을 인스턴스처럼 만든다. 기본은 자원 없이(자원을 null로 받는
-    // 노드의 자원 없는 경로 — limiter 없이 DSP만 볼 때).
+    // 노드의 자원 없는 경로 — limiter 없이 DSP만 볼 때). waveTableBanks는 인스턴스 bank 표다(자원
+    // 크기 — 3.57.47절 f10e1).
     NodeHarness(StringView id, const SoundNodeSettings& settings, uint64 seed = 0, uint32 node = 0,
-                bool withResource = false) noexcept
+                bool withResource = false,
+                const SoundGeneratorWaveTableBanks* waveTableBanks = nullptr) noexcept
         : allocator_(), slots_(allocator_), state_(allocator_), resource_(allocator_),
           settings_(settings) {
         type_ = FindSoundNodeType(id);
@@ -37,6 +39,7 @@ public:
 
         environment_.seed = seed;
         environment_.node = node;
+        environment_.waveTableBanks = waveTableBanks;
         if (!slots_.TryResize(layout_.inputCount + layout_.outputCount) ||
             !state_.TryResize(type_->stateBytes(settings_, environment_) / sizeof(HarnessSlot) +
                               1)) {
@@ -131,6 +134,24 @@ public:
         *reinterpret_cast<const SoundGraphString**>(slots_[pin].bytes) = text;
     }
 
+    // WaveTable 칸이다(표는 호출자 소유 — Run 동안 살아 있어야 한다).
+    void SetWaveTable(uint32 pin, const SoundWaveTableView& view) noexcept {
+        *reinterpret_cast<SoundWaveTableView*>(slots_[pin].bytes) = view;
+    }
+
+    void SetWaveTableBank(uint32 pin, const SoundGraphWaveTableBank* bank) noexcept {
+        *reinterpret_cast<const SoundGraphWaveTableBank**>(slots_[pin].bytes) = bank;
+    }
+
+    SoundWaveTableView WaveTableOut(uint32 pin) noexcept {
+        return *reinterpret_cast<const SoundWaveTableView*>(slots_[layout_.inputCount + pin].bytes);
+    }
+
+    // 노드 실행 서비스 칸이다(Run 전에 — 계수·로그를 보는 시험).
+    void SetServices(SoundGraphServices* services) noexcept {
+        environment_.services = services;
+    }
+
     SoundArrayView ArrayOut(uint32 pin) noexcept {
         return *reinterpret_cast<const SoundArrayView*>(slots_[layout_.inputCount + pin].bytes);
     }
@@ -146,6 +167,11 @@ public:
                 TriggerIn(pin).Clear();
             }
         }
+    }
+
+    // 노드를 다시 초기화한다(인스턴스 Reset처럼 — 같은 자원으로 init만 다시 부른다).
+    void Reinit() noexcept {
+        type_->init(state_.Data()->bytes, settings_, environment_);
     }
 
     // 한 블록을 실행한다(뒤에 입력 trigger를 비운다).

@@ -77,6 +77,7 @@ struct AttributePlace {
     static constexpr uint32 StructFunction = 1u << 8;
     static constexpr uint32 TopFunction = 1u << 9;
     static constexpr uint32 TickHook = 1u << 10;
+    static constexpr uint32 ClassEvent = 1u << 11; // class 멤버 이벤트(FieldId를 받는다 — EI3d2)
     static constexpr uint32 AnyFunction = ClassFunction | StructFunction | TopFunction;
 };
 
@@ -108,7 +109,7 @@ constexpr AttributeRule AttributeRules[] = {
     {"authorityOnly", AttributePlace::Event, AttributeArguments::None, false, false, false},
     {"formerly",
      AttributePlace::ClassField | AttributePlace::StructField | AttributePlace::EnumCase |
-         AttributePlace::TypeDeclaration,
+         AttributePlace::TypeDeclaration | AttributePlace::ClassEvent,
      AttributeArguments::OneString, false, false, false},
     {"tableRow", AttributePlace::Struct, AttributeArguments::AssetLiteral, false, false, false},
     {"skipWhileBusy", AttributePlace::Handler | AttributePlace::AnyFunction,
@@ -765,7 +766,10 @@ void TypeChecker::CheckAttributes(uint32 module) noexcept {
                                                : AttributePlace::StructFunction,
                                        false, !hasParameters(member), false);
                 } else if (memberEntry.kind == SyntaxKind::Event) {
-                    CheckAttributeList(context, member, AttributePlace::Event, false, false, false);
+                    CheckAttributeList(context, member,
+                                       AttributePlace::Event |
+                                           (isClass ? AttributePlace::ClassEvent : 0u),
+                                       false, false, false);
                 } else if (memberEntry.kind == SyntaxKind::Handler) {
                     const uint32 path = tree.Child(member, 2);
                     const bool tickHook = path != NoNode && tree.Node(path).childCount == 1 &&

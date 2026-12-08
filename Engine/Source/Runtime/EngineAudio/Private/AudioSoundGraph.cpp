@@ -345,7 +345,9 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             ReleaseGraphModulators(freshEntries, freshCount);
         };
 
-        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this);
+        // 교체 재생 스냅숏의 WaveTable bank 표로 만든다(3.57.47절 f10d3).
+        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this,
+                                          command.sound.Get()->generatorWaveTableBanks);
         if (!made) {
             restoreModulation();
             ++stats_.graphReplaceFailures;
@@ -626,6 +628,21 @@ void AudioDeviceContext::DrainGraphLogs(ClipEntry& entry) noexcept {
         platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&services.logDropped);
     stats_.graphLogDropped += dropped - entry.graphLogDroppedSeen;
     entry.graphLogDroppedSeen = dropped;
+    const uint64 unblended =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&services.waveTableUnblended);
+    if (unblended != entry.graphWaveTableUnblendedSeen) {
+        const uint64 added = unblended - entry.graphWaveTableUnblendedSeen;
+        stats_.graphWaveTableUnblended += added;
+        entry.graphWaveTableUnblendedSeen = unblended;
+        if (!entry.graphWaveTableWarned) {
+            entry.graphWaveTableWarned = true;
+            Log::Warning(LogAudioSoundGraph,
+                         "[{Playback}] Get WaveTable From Bank used the floor entry: the bank is "
+                         "larger than the node buffer (add the bank to the graph's bank table, "
+                         "later cases are counted in graphWaveTableUnblended)",
+                         playback);
+        }
+    }
 }
 
 void AudioDeviceContext::FillGraphWatches(ControlBatch& batch) noexcept {

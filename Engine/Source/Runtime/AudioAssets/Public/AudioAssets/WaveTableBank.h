@@ -16,6 +16,9 @@
 // - 쿠킹 결과(tables): 쿠킹 처리기(AudioTools WaveTableBankCookProcessor)가 구운 표 bulk다. 에디터
 //   패키지에서는 비어 있다.
 // 실행 데이터는 에디터에서 RebuildTables, 쿠킹 실행에서 LoadTables로 올리고 MakeRef로 쥔다.
+// 쿠킹 실행의 LoadTables는 호스트가 bank 패키지를 연 뒤 부른다(SoundGraph 프로그램 LoadProgram·
+// IR LoadSamples와 같다 — 엔진 도우미 없음). 그래프 재생 스냅숏(SoundGraph 에셋 waveTableBanks)은
+// 표가 올라와 있어야 만든다(없으면 NotReady).
 //
 // 사용 예(에디터 — 편집 뒤 표를 다시 만든다):
 //   (void)bank.RebuildTables(allocator, registry, access, &ReadPackageBulk, package);

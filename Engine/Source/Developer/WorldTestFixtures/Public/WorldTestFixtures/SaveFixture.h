@@ -43,6 +43,28 @@ public:
     ROCKS_NATIVE(WorldOnly) LeaseSlot lease;
 };
 
+// 레벨 배치 기록 원소 fixture다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e1 —
+// Level::placements의 InstancedStruct 원소). Soft 값은 레벨의 Hard 의존으로 잡혀야 하고 value는
+// 왕복 확인용이다.
+ROCKS_STRUCT()
+struct SavePlacement {
+    ROCKS_GENERATED_BODY()
+
+    explicit SavePlacement(Allocator& allocator) noexcept : asset(allocator) {
+    }
+
+    ROCKS_PROPERTY() SoftObjectRef<> asset;
+    ROCKS_PROPERTY() int32 value = 0;
+};
+
+// weak 참조를 담은 배치 원소 fixture다(World::SetLevelPlacements가 거부한다 — 14.7절).
+ROCKS_STRUCT()
+struct SaveWeakPlacement {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() WeakObjectRef<Object> target;
+};
+
 // 영속 상태를 더한 SceneComponent 파생이다. 같은 Actor의 형제 Component를 가리키는 강한 참조(새
 // 생존 경로를 만들지 않는다)와 값 배열을 더한다.
 ROCKS_CLASS()

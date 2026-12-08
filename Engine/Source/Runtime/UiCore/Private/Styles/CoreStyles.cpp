@@ -514,7 +514,55 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept {
     spin.hoveredFill = StyleBrush::None();
     spin.inactiveFill = StyleBrush::None();
     picker.sliderSpinBox = spin;
+    // 배치 여백(42.7절 UWS4a): 16 xLarge, 8 medium, 2 xxSmall, 반경 4 control. 20·10은 단계 밖 UE
+    // 값이다.
+    picker.padding = metrics.spacing.xLarge;
+    picker.rowGap = metrics.spacing.xLarge;
+    picker.columnGap = ColorPickerColumnGap;
+    picker.previewGap = metrics.spacing.xxSmall;
+    picker.itemGap = metrics.spacing.medium;
+    picker.toolButtonGap = ColorPickerToolButtonGap;
+    picker.sliderGap = metrics.spacing.medium;
+    picker.inlineGap = metrics.spacing.medium;
+    picker.themePadding = metrics.spacing.medium;
+    picker.sliderLabelGap = metrics.spacing.medium;
+    picker.previewRadius = radius;
+    picker.sliderBarRadius = radius;
+    // 정해진 색 격자·콤보(42.7절 UWS4b1): 8 medium, 4 small, 반경 2 radius.small. 6은 단계 밖
+    // 값이다.
+    picker.palettePadding = metrics.spacing.medium;
+    picker.paletteSwatchGap = metrics.spacing.small;
+    picker.paletteHeaderGap = metrics.spacing.small;
+    picker.paletteSectionGap = ColorPaletteSectionGap;
+    picker.paletteComboGap = ColorPaletteComboGap;
+    picker.paletteSwatchRadius = metrics.radius.small;
+    // 테마 막대·작은 단추(42.7절 UWS4b2): 2 xxSmall, 3 xSmall, 4 small, 반경 4 control. 6·2.5는
+    // 단계 밖 값이다.
+    const float small = metrics.spacing.small;
+    const float xxSmall = metrics.spacing.xxSmall;
+    picker.themeSwatchGap = xxSmall;
+    picker.themeSwatchRadius = radius;
+    picker.themeAddButtonPadding = small;
+    picker.themeComboPadding = {ColorThemeComboLeadingPadding, small, small, small};
+    picker.themeToolTipPadding = xxSmall;
+    picker.themeToolTipLinePadding = metrics.spacing.xSmall;
+    picker.pickerButtonPadding = xxSmall;
+    picker.pickerButtonRadius = radius;
+    picker.eyeDropperPadding = {xxSmall, EyeDropperVerticalPadding, xxSmall,
+                                EyeDropperVerticalPadding};
     return picker;
+}
+
+ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept {
+    // 4 small, 8 medium, 2 xxSmall. 바깥 칸·범례 사이 10·판독 가로 6은 단계 밖 값이다.
+    ChartStyle chart;
+    chart.axisLabelGap = metrics.spacing.small;
+    chart.legendSwatchGap = metrics.spacing.small;
+    chart.readoutPadding = {ChartReadoutPaddingX, metrics.spacing.small, ChartReadoutPaddingX,
+                            metrics.spacing.small};
+    chart.readoutGap = metrics.spacing.medium;
+    chart.flameTextIndent = metrics.spacing.xxSmall;
+    return chart;
 }
 
 SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexcept {
@@ -603,6 +651,11 @@ const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
 
 const ColorPickerStyle& DefaultColorPickerStyle() noexcept {
     static const ColorPickerStyle style = detail::MakeColorPickerStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const ChartStyle& DefaultChartStyle() noexcept {
+    static const ChartStyle style = detail::MakeChartStyle(DefaultStyleMetrics());
     return style;
 }
 

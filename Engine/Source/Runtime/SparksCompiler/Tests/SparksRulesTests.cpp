@@ -162,6 +162,66 @@ constexpr usize RulesProgramDiagnostics = 6;
 
 } // namespace
 
+namespace {
+
+// 엔진 Event 인자가 struct·수학 값·Optional인 handler(ScriptRuntime 13장 d1b2): 매개변수 타입이
+// 인자와 정확히 같으면 진단이 없고, 다르면 S0810이 schema 타입을 알려 준다.
+constexpr StringView WideEventSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Pair", "id": "5a7e0000000000000000000000000020", "kind": "struct", "fields": [ { "name": "Open", "id": "5a7e0000000000000000000000000021", "type": "int32", "access": "readWrite" } ] },
+{ "name": "Beacon", "id": "5a7e0000000000000000000000000030", "kind": "object", "events": [ { "name": "Paired", "id": "5a7e0000000000000000000000000031", "parameters": [ { "name": "pair", "type": "Pair" } ] }, { "name": "Moved", "id": "5a7e0000000000000000000000000032", "parameters": [ { "name": "where", "type": "vec3" } ] }, { "name": "Limited", "id": "5a7e0000000000000000000000000033", "parameters": [ { "name": "limit", "type": "int32?" } ] }, { "name": "Noted", "id": "5a7e0000000000000000000000000034", "parameters": [ { "name": "note", "type": "string?" } ] } ] }
+] })";
+
+constexpr StringView WideEventProgram = "class Ear : Actor {\n"                 // 1
+                                        "    var Source: Beacon?;\n"            // 2
+                                        "    on Source.Paired(_: Pair) {}\n"    // 3
+                                        "    on Source.Moved(_: vec3) {}\n"     // 4
+                                        "    on Source.Limited(_: int32?) {}\n" // 5
+                                        "    on Source.Noted(_: string?) {}\n"  // 6
+                                        "}\n"                                   // 7
+                                        "\n"                                    // 8
+                                        "class Bad : Actor {\n"                 // 9
+                                        "    var Source: Beacon?;\n"            // 10
+                                        "    on Source.Paired(_: int32) {}\n"   // 11 S0810
+                                        "    on Source.Moved(_: vec2) {}\n"     // 12 S0810
+                                        "    on Source.Limited(_: int32) {}\n"  // 13 S0810
+                                        "    on Source.Noted(_: string) {}\n"   // 14 S0810
+                                        "}\n";                                  // 15
+
+constexpr usize WideEventDiagnostics = 4;
+
+} // namespace
+
+TEST(SparksRules_WideEventHandlerTypes) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(WideEventSchema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", WideEventProgram);
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != WideEventDiagnostics) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == WideEventDiagnostics);
+        const StringView why = "Handler parameter types match the arguments exactly.";
+        CHECK(fixture.Says(0, C::HandlerSignature, 11, 25,
+                           "Parameter 1 of 'Paired' has the type 'Pair'.", "Write 'Pair'.", why));
+        CHECK(fixture.Says(1, C::HandlerSignature, 12, 24,
+                           "Parameter 1 of 'Moved' has the type 'vec3'.", "Write 'vec3'.", why));
+        CHECK(fixture.Says(2, C::HandlerSignature, 13, 26,
+                           "Parameter 1 of 'Limited' has the type 'int32?'.", "Write 'int32?'.",
+                           why));
+        CHECK(fixture.Says(3, C::HandlerSignature, 14, 24,
+                           "Parameter 1 of 'Noted' has the type 'string?'.", "Write 'string?'.",
+                           why));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 진단 문장·수정 예·위치다.
 TEST(SparksRules_Messages) {
     SystemAllocator allocator;

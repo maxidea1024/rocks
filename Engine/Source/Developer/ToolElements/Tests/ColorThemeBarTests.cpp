@@ -7,13 +7,20 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
+#include <ToolElements/Colors/ColorDragOperation.h>
+#include <ToolElements/Colors/ColorPickerButton.h>
 #include <ToolElements/Colors/ColorThemeBar.h>
 #include <ToolElements/Colors/ColorThemeStore.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <ToolElements/Colors/EyeDropperButton.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/DragDecorator.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -166,7 +173,7 @@ TEST(ToolElements_ColorThemeBarLaysOutComboAddButtonAndSwatches) {
     REQUIRE(bench.Layout());
     REQUIRE(bench.bar->SwatchCount() == 3);
     // 견본은 넷째 칸부터(콤보 두 칸 + "+")이고 칸 24 안에 22(테두리 1)다.
-    CHECK(bench.bar->SwatchBounds(0).min == Vec2(3 * ThemeBarPitch, 0));
+    CHECK(bench.bar->SwatchBounds(0).min == Vec2(3 * bench.bar->Pitch(), 0));
     CHECK(bench.bar->Swatch(0)->GetGeometry().size == Vec2(22, 22));
     CHECK(bench.bar->Swatch(0)->GetColor().r == 60);
     // 3 + 14 = 17칸이면 두 줄(26 + 24)이다.
@@ -177,14 +184,14 @@ TEST(ToolElements_ColorThemeBarLaysOutComboAddButtonAndSwatches) {
     REQUIRE(bench.Layout());
     CHECK(bench.bar->SwatchCount() == 14);
     CHECK(bench.bar->ComputeDesiredSize(1).y == 50);
-    CHECK(bench.bar->SwatchBounds(13).min == Vec2(0, ThemeBarPitch));
+    CHECK(bench.bar->SwatchBounds(13).min == Vec2(0, bench.bar->Pitch()));
     // 최근 색: "+" 없음, 견본은 셋째 칸부터다.
     REQUIRE(bench.store.AddRecent({10, 1, 1, 1}));
     REQUIRE(bench.store.SelectTheme({}));
     REQUIRE(bench.Layout());
     CHECK(bench.bar->AddButton()->GetVisibility() == Visibility::Collapsed);
     REQUIRE(bench.bar->SwatchCount() == 1);
-    CHECK(bench.bar->SwatchBounds(0).min == Vec2(2 * ThemeBarPitch, 0));
+    CHECK(bench.bar->SwatchBounds(0).min == Vec2(2 * bench.bar->Pitch(), 0));
     bench.app.Shutdown();
 }
 
@@ -317,7 +324,7 @@ TEST(ToolElements_ColorThemeBarDragMovesSwatches) {
     CHECK(bench.bar->DropPlaceholder().Value() == 2);
     REQUIRE(bench.Layout());
     // 자리 표시 앞 견본은 그대로, 자리는 비어 있다.
-    CHECK(bench.bar->SwatchBounds(1).min == Vec2(4 * ThemeBarPitch, 0));
+    CHECK(bench.bar->SwatchBounds(1).min == Vec2(4 * bench.bar->Pitch(), 0));
     bench.Pointer(PointerEventType::Up, last);
     CHECK(!bench.app.IsDragging(0) && !bench.bar->DropPlaceholder());
     const auto& moved = bench.store.Theme(0).colors;
@@ -387,7 +394,8 @@ TEST(ToolElements_ColorThemeBarDragDeleteAndThemeLoss) {
 
     REQUIRE(bench.Layout());
     const Vec2 addCell = bench.bar->GetGeometry().render.Apply(
-        {ThemeBarPitch * ThemeBarComboCells + ThemeBarCellSize * 0.5f, ThemeBarCellSize * 0.5f});
+        {bench.bar->Pitch() * ThemeBarComboCells + ThemeBarCellSize * 0.5f,
+         ThemeBarCellSize * 0.5f});
     REQUIRE(bench.StartDrag(0));
     bench.Pointer(PointerEventType::Move, addCell);
     CHECK(!bench.bar->DropPlaceholder());
@@ -449,6 +457,154 @@ TEST(ToolElements_ColorThemeBarDestroyedDuringDrag) {
     bench.bar.Reset();
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
     CHECK(!bench.app.IsDragging(0) && bench.store.Theme(0).colors.Size() == 1);
+}
+
+// 테마 막대·색 선택기 버튼·스포이드·색 끌기 장식은 활성 "ColorPicker" 항목을 따른다
+// (Docs/Design/UiToolkit 42.7절 UWS4b2): 칸 사이·견본 반경·"+"·콤보 여백, 선택기 버튼
+// 여백·반경(견본은 동심 반경), 스포이드 여백, 넘긴 스타일의 끌기 장식 견본 반경.
+TEST(ToolElements_ColorThemeBarAndButtonsFollowTheme) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(registry && shaper);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ColorPickerStyle>(ColorPickerStyleName));
+    ThemeBarBench bench(allocator);
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(CoreStyleName));
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.store.AddColor({30, 1, 1, 1}));
+    REQUIRE(bench.Build(allocator));
+    auto picker =
+        SharedPtr<ColorPickerButton>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    auto dropper = SharedPtr<EyeDropperButton>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(picker && dropper);
+    REQUIRE(picker.Value()->Initialize(ThemeBarFontSize));
+    REQUIRE(dropper.Value()->Initialize());
+    REQUIRE(
+        bench.surface->TryAddSlot(picker.Value(), {.offset = {0, 100, 80, 24}, .alignment = {}}));
+    REQUIRE(bench.surface->TryAddSlot(dropper.Value(),
+                                      {.offset = {100, 100, 24, 25}, .alignment = {}}));
+    REQUIRE(bench.Layout());
+    ColorThemeBar& bar = *bench.bar;
+    const ColorPickerStyle& look = DefaultColorPickerStyle();
+    const auto findSwatch = [](Element& root) noexcept -> ColorBlock* {
+        for (usize i = 0; i < root.ChildCount(); ++i) {
+            Element* child = root.ChildAt(i);
+            if (auto* block = ElementCast<ColorBlock>(child)) {
+                return block;
+            }
+
+            for (usize j = 0; child && j < child->ChildCount(); ++j) {
+                if (auto* block = ElementCast<ColorBlock>(child->ChildAt(j))) {
+                    return block;
+                }
+            }
+        }
+
+        return nullptr;
+    };
+    // 툴팁은 칸이 깊다 — 끝까지 찾는다.
+    const auto findDeep = [](Element& root) noexcept -> ColorBlock* {
+        Element* stack[16] = {&root};
+        usize count = 1;
+        while (count > 0) {
+            Element* element = stack[--count];
+            if (auto* block = ElementCast<ColorBlock>(element)) {
+                return block;
+            }
+
+            for (usize i = 0; i < element->ChildCount() && count < 16; ++i) {
+                stack[count++] = element->ChildAt(i);
+            }
+        }
+
+        return nullptr;
+    };
+    ColorBlock* pickerSwatch = findSwatch(*picker.Value());
+    REQUIRE(pickerSwatch);
+    CHECK(bar.Pitch() == ThemeBarCellSize + look.themeSwatchGap);
+    const float widthBefore = bar.ComputeDesiredSize(1).x;
+    CHECK(bar.Swatch(0)->GetCornerRadius() == Vec4(4, 4, 4, 4));
+    CHECK(bar.AddButton()->GetContentPadding() == Vec4(4, 4, 4, 4));
+    CHECK(bar.ThemeCombo()->GetContentPadding() == look.themeComboPadding);
+    CHECK(picker.Value()->GetStyle().normalPadding == Vec4(2, 2, 2, 2));
+    CHECK(pickerSwatch->GetCornerRadius() == Vec4(2, 2, 2, 2));
+    CHECK(dropper.Value()->GetContentPadding() == look.eyeDropperPadding);
+
+    ColorPickerStyle wide = *core->Find<ColorPickerStyle>(ColorPickerStyleName);
+    wide.themeSwatchGap += 2;
+    wide.themeSwatchRadius += 1;
+    wide.themeAddButtonPadding += 1;
+    wide.themeComboPadding = {8, 5, 5, 5};
+    wide.pickerButtonPadding += 1;
+    wide.pickerButtonRadius += 3;
+    wide.eyeDropperPadding = {4, 4, 4, 4};
+    REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
+    REQUIRE(bench.Layout());
+    // 사이 15곳이 2씩 넓어지고, 첫 견본(넷째 칸)은 칸 간격 셋만큼 간다.
+    CHECK(bar.Pitch() == ThemeBarCellSize + wide.themeSwatchGap);
+    CHECK(bar.ComputeDesiredSize(1).x == widthBefore + 2 * 15);
+    CHECK(bar.SwatchBounds(0).min == Vec2(3 * bar.Pitch(), 0));
+    CHECK(bar.Swatch(0)->GetCornerRadius() == Vec4(5, 5, 5, 5));
+    CHECK(bar.AddButton()->GetContentPadding() == Vec4(5, 5, 5, 5));
+    CHECK(bar.ThemeCombo()->GetContentPadding() == Vec4(8, 5, 5, 5));
+    // 선택기 버튼: 여백 3·바깥 반경 7, 견본은 동심 반경 4다.
+    const ButtonStyle& button = picker.Value()->GetStyle();
+    CHECK(button.normalPadding == Vec4(3, 3, 3, 3) && button.pressedPadding == Vec4(3, 3, 3, 3));
+    CHECK(button.normal == StyleBrush::RoundedBox(ThemeSlot::Input, 7, ThemeSlot::InputOutline,
+                                                  ColorPickerButtonOutlineWidth));
+    CHECK(pickerSwatch->GetCornerRadius() == Vec4(4, 4, 4, 4));
+    CHECK(dropper.Value()->GetContentPadding() == Vec4(4, 4, 4, 4));
+
+    // 테마 견본 툴팁: 칸 여백(themeToolTipPadding)과 수치 줄 여백(themeToolTipLinePadding)이다.
+    wide.themeToolTipPadding = 5;
+    wide.themeToolTipLinePadding = 6;
+    REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
+    REQUIRE(bench.Layout());
+    auto tip = bar.Swatch(0)->MakeToolTip();
+    REQUIRE(tip);
+    ColorBlock* tipSwatch = findDeep(*tip.Value());
+    REQUIRE(tipSwatch && tipSwatch->Parent());
+    auto* column = ElementCast<StackPanel>(tipSwatch->Parent());
+    REQUIRE(column && column->ChildCount() >= 2);
+    REQUIRE(column->FindSlotLayout(*tipSwatch));
+    CHECK(column->FindSlotLayout(*tipSwatch)->before == 5.0f);
+    Element* values = column->ChildAt(1);
+    REQUIRE(values && values->ChildCount() > 0);
+    auto* left = ElementCast<StackPanel>(values->ChildAt(0));
+    REQUIRE(left && left->ChildCount() > 0);
+    REQUIRE(left->FindSlotLayout(*left->ChildAt(0)));
+    CHECK(left->FindSlotLayout(*left->ChildAt(0))->before == 6.0f);
+
+    // 막대에서 시작한 끌기의 장식은 막대의 테마 값(견본 반경 5)을 쓴다.
+    REQUIRE(bench.StartDrag(0));
+    auto* active = DragOperationCast<ColorDragOperation>(bench.app.ActiveDrag(0));
+    REQUIRE(active);
+    auto barDecorator = active->MakeDecorator(allocator);
+    REQUIRE(barDecorator);
+    ColorBlock* barDragSwatch = findSwatch(*barDecorator.Value());
+    REQUIRE(barDragSwatch);
+    CHECK(barDragSwatch->GetCornerRadius() == Vec4(5, 5, 5, 5));
+
+    // 끌기 장식은 넘긴 스타일의 견본 반경을 쓴다(null이면 기본 4).
+    auto drag = SharedPtr<ColorDragOperation>::TryMake(allocator, allocator);
+    REQUIRE(drag);
+    REQUIRE(drag.Value()->Initialize({.hsv = {30, 1, 1, 1}, .style = &wide}));
+    auto decorator = drag.Value()->MakeDecorator(allocator);
+    REQUIRE(decorator);
+    ColorBlock* dragSwatch = findSwatch(*decorator.Value());
+    REQUIRE(dragSwatch);
+    CHECK(dragSwatch->GetCornerRadius() == Vec4(5, 5, 5, 5));
+    auto plain = SharedPtr<ColorDragOperation>::TryMake(allocator, allocator);
+    REQUIRE(plain);
+    REQUIRE(plain.Value()->Initialize({.hsv = {30, 1, 1, 1}}));
+    auto plainDecorator = plain.Value()->MakeDecorator(allocator);
+    REQUIRE(plainDecorator);
+    ColorBlock* plainSwatch = findSwatch(*plainDecorator.Value());
+    REQUIRE(plainSwatch);
+    CHECK(plainSwatch->GetCornerRadius() == Vec4(4, 4, 4, 4));
+    bench.app.Shutdown();
 }
 
 } // namespace rocks::ui

@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ExternalFieldOps.h>
+#include <Object/FunctionBinding.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
@@ -94,6 +95,35 @@ struct ScriptStructRecord {
     Array<FieldSchema> fields;
 };
 
+// 엔진 이벤트 필드로 노출한 Sparks 클래스 이벤트 하나다(Docs/Design/ScriptRuntime/
+// 13-EI3c-EI3d.ko.md 17.4절 — d2-D5). 연산표의 context·frameLayout·parameters가 이 기록을
+// 가리키므로 주소가 바뀌지 않는다(클래스 기록이 UniquePtr로 쥔다 — 클래스 등록 해제까지 산다).
+struct ScriptEventRecord {
+    explicit ScriptEventRecord(Allocator& allocator) noexcept
+        : parameters(allocator), parameterOps(allocator) {
+    }
+
+    ScriptClassRecord* owner = nullptr;
+    // Sparks 기반 사슬의 노출 이벤트 중 위치다(기반 먼저 — instance 이벤트 블록의 번호).
+    uint32 chainIndex = 0;
+    // 모듈 이벤트 번호(BytecodeModule::events — d2d가 EMIT을 잇는다)다.
+    uint32 moduleEvent = sparks::NoBytecodeIndex;
+    Guid id{};
+    // 이벤트 이름과 매개변수 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)이다.
+    StringView name;
+    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열), 이름은 `선언클래스.이벤트`
+    // (runtime 수명 저장소 — PostNative 항목이 클래스 등록 해제 뒤에도 빌린다).
+    StringView keyPath;
+    StringView keyName;
+    Array<ParameterSchema> parameters;
+    Array<RuntimeParameterOps> parameterOps;
+    FrameLayout layout{};
+};
+
+// instance 하나의 이벤트 상태 블록이다(17.4절 — 머리 뒤에 사슬 노출 이벤트 수만큼의 FrameEvent, 첫
+// 구독·바인딩에 만든다). 정의는 ScriptClassEvents.cpp다.
+struct ScriptEventBlock;
+
 // 소유 component 필드 하나다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D1·D4 — 선언 subobject의
 // 소유 필드 = Core 런타임 참조 칸).
 struct ScriptOwnedComponent {
@@ -109,7 +139,7 @@ struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
         : name(allocator), toolName(allocator), fields(allocator), fieldOps(allocator),
           scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
-          initial(allocator) {
+          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator) {
     }
 
     ScriptRuntime* runtime = nullptr;
@@ -142,11 +172,33 @@ struct ScriptClassRecord {
     Array<ScriptOwnedComponent> owned;
     Array<SubobjectSchema> subobjects;
     Array<RuntimeSubobjectOps> subobjectOps;
+    // 노출한 이벤트(17.4절): 자기 기록, 기반 Sparks 사슬 + 자기 기록(instance 블록 순서), 기반
+    // 연산표 + 자기 연산표(자기 기록이 있을 때만 쓴다).
+    Array<UniquePtr<ScriptEventRecord>> events;
+    Array<const ScriptEventRecord*> chainEvents;
+    Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
 struct ScriptClassOps;
+
+// 클래스 이벤트 등록·host 이벤트 연산표·instance 이벤트 블록의 구현이다(ScriptRuntime의 friend —
+// ScriptClassEvents.cpp, 17.4절).
+struct ScriptEventOps;
+
+// 클래스 entry의 이벤트를 엔진 이벤트 필드로 싣는다(17.4절): 노출 이벤트마다 record.events·
+// chainEvents·eventOps를 채우고 schema 필드를 record.fields 끝에 붙인다(base는 Sparks 기반 기록 —
+// 엔진 기반이면 null, baseEvents는 기반 연산표). 노출하지 않는 이벤트는 원인을 Info 로그로 남긴다.
+// 실패: 발급 대기(id 0) 이벤트는 reason과 InvalidArgument, 할당 실패.
+// Sparks 이벤트 `EMIT` 통지(ScriptHost sink — context는 ScriptRuntime)다(17.6절 d2d).
+sparks::VmFaultKind EmitScriptEvent(void* context, sparks::VmHostCall& call, uint64 publisher,
+                                    const sparks::VmEventKey& key) noexcept;
+
+Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
+                               const sparks::BytecodeClass& entry,
+                               Span<const RuntimeEventOps> baseEvents,
+                               StringBuilderBase& reason) noexcept;
 
 // VM이 바꾼 스크립트 필드(record 사슬의 FieldId field)의 값을 엔진 필드가 담을 수 없으면(Color의
 // float 범위 밖 성분 — 12절 EI2f8a) 필드 이름과 함께 원인 경고를 남긴다. 엔진 load(저장·경로

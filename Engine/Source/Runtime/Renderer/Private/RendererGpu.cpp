@@ -570,8 +570,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     }
 
     if (aoRandom_.IsEmpty()) {
-        if (auto sized = aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
-                                             AmbientOcclusionRandomSize * 2);
+        if (auto sized =
+                aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
+                                    AmbientOcclusionRandomSize * AmbientOcclusionRandomTexelBytes);
             !sized || !FillAmbientOcclusionRandomTexture(aoRandom_.View())) {
             Log::Error(LogRenderer,
                        "Renderer could not build the ambient occlusion random texture");
@@ -623,6 +624,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
+    ambientOcclusionGtaoReported_ = false;
+    platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
+    ambientOcclusionDisabledReported_ = false;
+    ambientOcclusionForwardPrepassReported_ = false;
     renderPathMissingReported_[0] = false;
     renderPathMissingReported_[1] = false;
     deferredBlendMissingReported_ = false;
@@ -3599,6 +3604,118 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         output.lightData = lightGridOutput.lightData;
         output.lightGrid = lightGridOutput.grid;
+        // 최종 HZB와 화면 AO 입력이다(아래 addFinalHzb·addScreenAo — 30.4절 RS7c1·RS7c2).
+        const bool captureFaceView = view.skyLightCapture || view.reflectionCapture;
+        HzbPyramid finalHzb{};
+        if (drawMaterials && aoWhite.IsNull()) {
+            auto white = CreateAmbientOcclusionWhiteTexture(graph);
+            if (!white) {
+                return Result<void>::Failure(white.Error());
+            }
+
+            aoWhite = white.Value();
+        }
+
+        // Forward+ base pass가 읽는 화면 AO다(AO가 없으면 흰 1×1 — UE SystemTextures.White).
+        GraphTexture forwardIndirectOcclusion = aoWhite;
+        // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
+        // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
+        // 재구성 법선)이다.
+        const auto addScreenAo = [&](GraphTexture gbufferA,
+                                     GraphTexture& screen) noexcept -> Result<void> {
+            AmbientOcclusionPlan aoPlan;
+            if (captureFaceView ||
+                !PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
+                                      view.view.renderSize, view.view.renderPath, aoPlan)) {
+                return Result<void>::Success();
+            }
+
+            if (!deferred && !prepass) {
+                // UE forward는 base pass 앞 HZB가 없으면 화면 AO가 없다(CL:539·649).
+                if (!ambientOcclusionForwardPrepassReported_) {
+                    Log::Info(LogRenderer,
+                              "A Forward+ view enables ambient occlusion, but the depth prepass is "
+                              "off; Forward+ screen AO needs the prepass HZB, so the view is drawn "
+                              "without it");
+                    ambientOcclusionForwardPrepassReported_ = true;
+                }
+
+                return Result<void>::Success();
+            }
+
+            if (!ambientOcclusionOpen_) {
+                if (!ambientOcclusionMissingReported_) {
+                    Log::Error(LogRenderer,
+                               "A view enables ambient occlusion, but the engine shader set has no "
+                               "ambient occlusion shaders (recook the engine shaders); the view is "
+                               "drawn without screen AO");
+                    ambientOcclusionMissingReported_ = true;
+                }
+
+                return Result<void>::Success();
+            }
+
+            if (platform::AtomicLoad(&ambientOcclusionBindFailures_) != 0) {
+                // 앞 프레임 pass가 묶지 못했다(Error는 그때) — 같은 셰이더로는 다시 실패하므로 흰
+                // AO다.
+                if (!ambientOcclusionDisabledReported_) {
+                    Log::Warning(LogRenderer,
+                                 "Renderer ambient occlusion is off after a pass failed to bind; "
+                                 "views are drawn without screen AO");
+                    ambientOcclusionDisabledReported_ = true;
+                }
+
+                return Result<void>::Success();
+            }
+
+            if (deferred && view.view.post.ambientOcclusionMethod == AmbientOcclusionMethod::Gtao &&
+                !ambientOcclusionGtaoReported_) {
+                // GTAO는 RS7c3이다 — 그 전에는 SSAO로 그린다(30.4절 개정 121). Forward+는 UE처럼
+                // GTAO가 없어 알리지 않는다(CL:530).
+                Log::Warning(LogRenderer,
+                             "A Deferred view asks for GTAO ambient occlusion, which is not "
+                             "implemented yet; it is drawn with SSAO");
+                ambientOcclusionGtaoReported_ = true;
+            }
+
+            if (aoRandom.IsNull()) {
+                auto random = CreateAmbientOcclusionRandomTexture(graph, aoRandom_.View());
+                if (!random) {
+                    return Result<void>::Failure(random.Error());
+                }
+
+                aoRandom = random.Value();
+            }
+
+            AmbientOcclusionInputs ao;
+            ao.depth = depth.Value();
+            ao.gbufferA = gbufferA;
+            ao.hzbFurthest = finalHzb.furthest;
+            ao.randomNormals = aoRandom;
+            ao.white = aoWhite;
+            ao.plan = aoPlan;
+            ao.view.viewRectMin = view.view.viewRectMin;
+            ao.view.renderSize = view.view.renderSize;
+            ao.view.unscaledSize = view.view.outputSize;
+            ao.view.invTanHalfFov = view.view.invTanHalfFov[0];
+            ao.view.temporalSampleIndex = view.view.temporalAA ? view.view.temporalSampleIndex : 0u;
+            ao.view.viewToClip = view.view.viewToClip;
+            ao.view.hzbSize = finalHzb.size;
+            ao.post = &view.view.post;
+            ao.bindings = &bindings;
+            ao.bindFailures = &ambientOcclusionBindFailures_;
+            auto passes = AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
+            if (!passes) {
+                return Result<void>::Failure(passes.Error());
+            }
+
+            screen = passes.Value().screen;
+            output.ambientOcclusionSetup[0] = passes.Value().setup[0];
+            output.ambientOcclusionSetup[1] = passes.Value().setup[1];
+            output.ambientOcclusionStep[0] = passes.Value().step[0];
+            output.ambientOcclusionStep[1] = passes.Value().step[1];
+            return Result<void>::Success();
+        };
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
@@ -3683,9 +3800,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
             baseParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
+            baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
-                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics);
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics);
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -3794,92 +3913,60 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.velocity = velocity.Value();
         }
 
-        // prepass 켬: base pass는 velocity 뒤다(23.5절 순서 — prepass → velocity → base → HZB).
-        if (drawMaterials && prepass) {
-            if (auto added = addBasePass(); !added) {
-                return added;
+        // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 자리에서 만든다:
+        // prepass 켬이면 velocity 뒤·base pass 앞(base pass는 깊이를 쓰지 않는다 — Forward+ 화면
+        // AO가 base pass 앞에서 읽는다, 30.4절 RS7c2 UE ProcessBeforeBasePass), 끔이면 base pass
+        // 뒤다. Deferred 화면 AO(RS7c1 — 조명 앞)도 이 HZB를 읽는다. capture face view(sky·반사)는
+        // HZB를 쓰지 않는다(아래에서 먼저 끝난다).
+        const auto addFinalHzb = [&]() noexcept -> Result<void> {
+            if (captureFaceView) {
+                return Result<void>::Success();
             }
-        }
 
-        // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 이 자리에서
-        // 만든다(뒤 pass는 깊이를 쓰지 않는다): Deferred 화면 AO가 읽는다(30.4절 RS7c1 — UE도 AO
-        // 앞에 HZB). capture face view(sky·반사)는 HZB를 쓰지 않는다(아래에서 먼저 끝난다).
-        const bool captureFaceView = view.skyLightCapture || view.reflectionCapture;
-        HzbPyramid finalHzb{};
-        if (!captureFaceView) {
             auto built = buildHzb("HzbFurthest", "HzbClosest");
             if (!built) {
                 return Result<void>::Failure(built.Error());
             }
 
             finalHzb = built.Value();
+            return Result<void>::Success();
+        };
+        if (prepass) {
+            if (auto added = addFinalHzb(); !added) {
+                return added;
+            }
+        }
+
+        // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
+        if (drawMaterials && !deferred) {
+            if (auto added = addScreenAo(GraphTexture{}, forwardIndirectOcclusion); !added) {
+                return added;
+            }
+
+            output.screenAmbientOcclusion = forwardIndirectOcclusion;
+        }
+
+        // prepass 켬: base pass는 velocity·HZB·Forward+ 화면 AO 뒤다(23.5절 순서 — prepass →
+        // velocity → HZB → base).
+        if (drawMaterials && prepass) {
+            if (auto added = addBasePass(); !added) {
+                return added;
+            }
+        }
+
+        if (!prepass) {
+            if (auto added = addFinalHzb(); !added) {
+                return added;
+            }
         }
 
         // Deferred 화면 AO(30.4절 RS7c1 — UE ProcessAfterBasePass: base pass·HZB 뒤, 조명 앞)다.
         // 꺼졌거나 AO 셰이더가 없으면 1×1 흰 텍스처다(UE GetScreenSpaceAOFallback).
         GraphTexture screenAo{};
         if (drawMaterials && deferred) {
-            if (aoWhite.IsNull()) {
-                auto white = CreateAmbientOcclusionWhiteTexture(graph);
-                if (!white) {
-                    return Result<void>::Failure(white.Error());
-                }
-
-                aoWhite = white.Value();
-            }
-
             screenAo = aoWhite;
-            AmbientOcclusionPlan aoPlan;
-            if (!captureFaceView &&
-                PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
-                                     view.view.renderSize, aoPlan)) {
-                if (!ambientOcclusionOpen_) {
-                    if (!ambientOcclusionMissingReported_) {
-                        Log::Error(LogRenderer,
-                                   "A Deferred view enables ambient occlusion, but the engine "
-                                   "shader set has no ambient occlusion shaders (recook the "
-                                   "engine shaders); the view is drawn without screen AO");
-                        ambientOcclusionMissingReported_ = true;
-                    }
-                } else {
-                    if (aoRandom.IsNull()) {
-                        auto random = CreateAmbientOcclusionRandomTexture(graph, aoRandom_.View());
-                        if (!random) {
-                            return Result<void>::Failure(random.Error());
-                        }
-
-                        aoRandom = random.Value();
-                    }
-
-                    AmbientOcclusionInputs ao;
-                    ao.depth = depth.Value();
-                    ao.gbufferA = output.gbufferA;
-                    ao.hzbFurthest = finalHzb.furthest;
-                    ao.randomNormals = aoRandom;
-                    ao.white = aoWhite;
-                    ao.plan = aoPlan;
-                    ao.view.viewRectMin = view.view.viewRectMin;
-                    ao.view.renderSize = view.view.renderSize;
-                    ao.view.unscaledSize = view.view.outputSize;
-                    ao.view.invTanHalfFov = view.view.invTanHalfFov[0];
-                    ao.view.temporalSampleIndex =
-                        view.view.temporalAA ? view.view.temporalSampleIndex : 0u;
-                    ao.view.viewToClip = view.view.viewToClip;
-                    ao.view.hzbSize = finalHzb.size;
-                    ao.post = &view.view.post;
-                    ao.bindings = &bindings;
-                    auto passes =
-                        AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
-                    if (!passes) {
-                        return Result<void>::Failure(passes.Error());
-                    }
-
-                    screenAo = passes.Value().screen;
-                    output.ambientOcclusionSetup[0] = passes.Value().setup[0];
-                    output.ambientOcclusionSetup[1] = passes.Value().setup[1];
-                    output.ambientOcclusionStep[0] = passes.Value().step[0];
-                    output.ambientOcclusionStep[1] = passes.Value().step[1];
-                }
+            if (auto added = addScreenAo(output.gbufferA, screenAo); !added) {
+                return added;
             }
 
             output.screenAmbientOcclusion = screenAo;
@@ -4060,6 +4147,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
             translucentParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
+            // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
+            translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
@@ -4079,7 +4168,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
-                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics);
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

@@ -7,8 +7,9 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionParameters.rsh"
 
-// setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)과 0 나눗셈 방지 초기값(UE 0.0001)이다.
+// setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)·역수와 0 나눗셈 방지 초기값(UE 0.0001)이다.
 static const float AoDepthScale = 131072.0;
+static const float AoInverseDepthScale = 1.0 / 131072.0;
 static const float AoWeightEpsilon = 0.0001;
 // group 한 변(8×8 — quad 2×2를 groupshared로 맞춘다)이다.
 #define AO_GROUP_SIDE 8
@@ -42,6 +43,38 @@ int2 AoColorSize(Texture2D<float4> colors) {
 float3 AoGBufferNormal(float2 uv) {
     const int2 size = AoColorSize(gbufferA);
     return gbufferA.Load(int3(AoPointTexel(uv, size), 0)).xyz * 2.0 - 1.0;
+}
+
+// UE TakeSmallerAbsDelta다.
+float AoTakeSmallerAbsDelta(float left, float mid, float right) {
+    const float a = mid - left;
+    const float b = right - mid;
+    return abs(a) < abs(b) ? a : b;
+}
+
+// UE SvPositionToTranslatedWorld다(View 상수 — ndc = ((sv − viewRectMin) × invRenderSize) × (2, −2) + (−1, 1)).
+float3 AoSvPositionToTranslatedWorld(float2 sv, float deviceZ) {
+    const float2 ndc = ((sv - viewRectMin) * invRenderSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 h = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    return h.xyz / h.w;
+}
+
+// 깊이 재구성 법선(translated world, 정규화 안 함)이다(UE ReconstructNormalFromDepthBuffer — 30.4절 RS7c2). 이웃 깊이는
+// 장면 extent로 자른 정수 Load다(UE LookupDeviceZ point).
+float3 AoReconstructNormalFromDepth(int2 pixel) {
+    const int2 maximum = AoDepthSize() - int2(1, 1);
+    const float deviceZ = sceneDepth.Load(int3(clamp(pixel, int2(0, 0), maximum), 0));
+    const float left = sceneDepth.Load(int3(clamp(pixel + int2(-1, 0), int2(0, 0), maximum), 0));
+    const float top = sceneDepth.Load(int3(clamp(pixel + int2(0, -1), int2(0, 0), maximum), 0));
+    const float right = sceneDepth.Load(int3(clamp(pixel + int2(1, 0), int2(0, 0), maximum), 0));
+    const float bottom = sceneDepth.Load(int3(clamp(pixel + int2(0, 1), int2(0, 0), maximum), 0));
+    const float ddx = AoTakeSmallerAbsDelta(left, deviceZ, right);
+    const float ddy = AoTakeSmallerAbsDelta(top, deviceZ, bottom);
+    const float2 sv = float2(pixel) + 0.5;
+    const float3 mid = AoSvPositionToTranslatedWorld(sv, deviceZ);
+    const float3 rightVector = AoSvPositionToTranslatedWorld(sv + float2(1.0, 0.0), deviceZ + ddx) - mid;
+    const float3 downVector = AoSvPositionToTranslatedWorld(sv + float2(0.0, 1.0), deviceZ + ddy) - mid;
+    return cross(rightVector, downVector);
 }
 
 // 장면 깊이(view, cm)다.

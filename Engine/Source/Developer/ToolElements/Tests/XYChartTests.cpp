@@ -2,6 +2,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CacheRoot.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Charts/Sparkline.h>
 #include <ToolElements/Charts/XYChart.h>
@@ -344,6 +347,65 @@ TEST(ToolElements_XYChartSplitsLongPolylines) {
     }
 
     CHECK(records >= 2);
+}
+
+// 차트 여백은 활성 "Chart" 항목을 따른다(Docs/Design/UiToolkit 42.7절 UWS4c): 바깥 칸을 바꾸면 그림
+// 영역이 따르고, 범례 견본·글자 사이와 항목 사이, 판독 판 안 여백·커서와 사이가 테마 값이다.
+TEST(ToolElements_ChartLayoutFollowsTheme) {
+    ChartBench bench;
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ChartStyle>(ChartStyleName));
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(CoreStyleName));
+    REQUIRE(bench.Make());
+    XYChart& chart = *bench.chart;
+    auto second = chart.AddSeries("Second", ChartSeriesKind::Line);
+    REQUIRE(second);
+    REQUIRE(chart.SetSeriesPoints(second.Value(), bench.points.View(), 1));
+    REQUIRE(bench.Paint());
+    const ChartStyle& look = DefaultChartStyle();
+    CHECK(chart.PlotBounds().min == Vec2(look.plotMargin.x, look.plotMargin.y));
+    const float legendBefore = chart.LegendItem(0)->GetDesiredSize().x;
+
+    ChartStyle wide = *core->Find<ChartStyle>(ChartStyleName);
+    wide.plotMargin = {60, 24, 8, 30};
+    wide.legendSpacing += 5;
+    wide.legendSwatchGap += 3;
+    wide.readoutPadding = {9, 6, 9, 6};
+    wide.readoutGap += 4;
+    REQUIRE(core->Set<ChartStyle>(ChartStyleName, wide));
+    REQUIRE(bench.Paint());
+    const Box2<float> plot = chart.PlotBounds();
+    CHECK(plot.min == Vec2(60, 24));
+    CHECK(plot.max == Vec2(ChartViewport.x - 8, ChartViewport.y - 30));
+    // 다시 계산(Rebuild) 산물: x 축 크기가 새 그림 영역 폭이다. y 축 글자 오른쪽 끝은 그림 영역
+    // 왼쪽에서 axisLabelGap만큼 떨어진다.
+    CHECK(chart.XAxis().Size() == plot.max.x - plot.min.x);
+    const TextLabel* yLabel = chart.YTickLabel(0);
+    REQUIRE(yLabel);
+    const float yLabelRight = yLabel->GetGeometry().render.Apply({}).x -
+                              chart.GetGeometry().render.Apply({}).x + yLabel->GetGeometry().size.x;
+    CHECK(math::Abs(yLabelRight - (plot.min.x - wide.axisLabelGap)) < 1e-3f);
+    // 범례: 견본·글자 사이 +3, 둘째 항목은 오른쪽 끝, 첫째는 그 왼쪽에 항목 사이만큼 떨어진다.
+    Element& first = *chart.LegendItem(0);
+    Element& last = *chart.LegendItem(1);
+    CHECK(first.GetDesiredSize().x == legendBefore + 3);
+    const Vec2 origin = chart.GetGeometry().render.Apply({});
+    const float lastLeft = last.GetGeometry().render.Apply({}).x - origin.x;
+    CHECK(lastLeft + last.GetGeometry().size.x == plot.max.x);
+    CHECK(first.GetGeometry().render.Apply({}).x - origin.x + first.GetGeometry().size.x ==
+          lastLeft - wide.legendSpacing);
+    // 판독 판: 그림 영역 위에서 readoutGap, 글자는 판 안 여백만큼 안쪽이다.
+    chart.SetReadoutX(10.0);
+    REQUIRE(bench.Paint());
+    auto* overlay = ElementCast<ChartOverlay>(chart.ChildAt(chart.ChildCount() - 1));
+    REQUIRE(overlay && overlay->Label());
+    const Box2<float> panel = overlay->PanelBounds();
+    CHECK(panel.min.y == plot.min.y + wide.readoutGap);
+    const Vec2 text = overlay->Label()->GetGeometry().render.Apply({}) - origin;
+    CHECK(text == panel.min + Vec2(9, 6));
 }
 
 } // namespace rocks::ui

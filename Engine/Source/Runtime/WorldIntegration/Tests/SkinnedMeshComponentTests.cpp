@@ -1,0 +1,1594 @@
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <Config/ConfigContext.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkinnedAsset.generated.h>
+#include <Meta/TypeSchema.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <Animation/AnimationClip.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
+#include <math.h>
+#include <string.h>
+
+// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.10절 1·2): 기본값, setter
+// 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼.
+namespace rocks::test {
+namespace skinned_mesh_component_tests_file {
+
+namespace {
+
+constexpr rocks::AssetId HeroAsset{rocks::Guid{0x4845524f00000000ull, 1}};
+constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
+
+template <typename T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+template <class T>
+T* Get(rocks::Borrow<T>& borrow) noexcept {
+    auto pointer = borrow.Get();
+    return pointer ? pointer.Value() : nullptr;
+}
+
+class EmptyActor final : public rocks::Actor {
+    ROCKS_NATIVE_TYPE(EmptyActor, rocks::Actor, 0x6b1d27e94c3a5f80ull, 0x2f9e4b7c1a6d3e58ull)
+
+public:
+    explicit EmptyActor(rocks::Allocator& allocator) noexcept : rocks::Actor(allocator) {
+    }
+};
+
+struct Fixture {
+    explicit Fixture(rocks::WorldKind kind = rocks::WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
+        registered = rocks::RegisterWorldIntegrationTypes(modules).IsOk();
+        if (registered) {
+            auto token = rocks::RegisterNativeClass<EmptyActor>(types);
+            registered = token.IsOk();
+            if (token) {
+                emptyToken = token.Value();
+            }
+        }
+
+        rocks::WorldDesc desc;
+        desc.name = "Skinned";
+        desc.context = {0x534b494eull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
+        auto created = rocks::UniquePtr<rocks::World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = rocks::Move(created.Value());
+        }
+    }
+
+    ~Fixture() {
+        world.Reset();
+        if (registered) {
+            CHECK(types.Unregister(emptyToken).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // 새 Actor에 SkeletalMeshComponent를 더한다(level이 있으면 그 level에).
+    ObjectHandle AddMesh(ObjectHandle level = {}) noexcept {
+        rocks::SpawnParams params;
+        params.level = level;
+        auto spawned = world->SpawnActor<EmptyActor>(params);
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world->AddComponent<SkeletalMeshComponent>(spawned.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
+    rocks::SystemAllocator allocator;
+    rocks::TypeRegistry types;
+    rocks::ModuleRegistration modules;
+    rocks::TypeRegistrationToken emptyToken{};
+    bool registered = false;
+    rocks::UniquePtr<rocks::World> world;
+};
+
+constexpr double Tolerance = 1.0e-6;
+// 시험 메시 상자 (10, 20, 50) 반 크기의 대각선 길이다.
+const double HalfDiagonal = sqrt(3000.0);
+constexpr rocks::AssetId OtherAsset{rocks::Guid{0x4f54484552000000ull, 2}};
+constexpr rocks::AssetId RedAsset{rocks::Guid{0x5245440000000000ull, 3}};
+
+bool Near(double value, double expected) noexcept {
+    return fabs(value - expected) <= Tolerance;
+}
+
+bool NearPoint(const rocks::Vec3d& value, double x, double y, double z) noexcept {
+    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+}
+
+// 이름 pool을 쓰는 에셋 Registry 선택이다(본·소켓 원문 질의 — 38.6절).
+rocks::RegistryOptions NamedRegistry(rocks::NamePool& pool) noexcept {
+    rocks::RegistryOptions options;
+    options.names = &pool;
+    return options;
+}
+
+// 에셋 Registry의 SkeletalMesh(슬롯 둘)와 독립 Skeleton이다(38.5절 원본). 본은 root·arm, 소켓
+// grip(arm), 스켈레톤 커브는 morph 커브 Smile 하나와 머티리얼 커브 Tint 하나다. 메시 bounds는
+// 상자 (−10, −20, 0)–(10, 20, 100)이다(확장 없음 — 반지름은 UE CalculateExtendedBounds처럼 반
+// 대각선 √3000).
+struct SkinnedAssets {
+    explicit SkinnedAssets(Fixture& fixture) noexcept
+        : names(fixture.allocator),
+          registry(fixture.allocator, fixture.types, {0x534b4153ull, 1}, NamedRegistry(names)),
+          skeleton(fixture.allocator) {
+        ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
+        auto made = registry.NewObject<rocks::SkeletalMesh>(registry.OwnerAccess(),
+                                                            rocks::TypeIdOf<rocks::SkeletalMesh>());
+        ready = ready && made.IsOk();
+        if (made) {
+            handle = made.Value().Handle();
+            root = rocks::Move(made.Value());
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        ready = ready && mesh != nullptr && AddBone(*mesh, "root", -1, rocks::Vec3d::Zero()) &&
+                AddBone(*mesh, "arm", 0, rocks::Vec3d(10.0, 0.0, 0.0));
+        if (!ready) {
+            return;
+        }
+
+        rocks::BoneSocket grip;
+        grip.name = Intern("grip");
+        grip.boneName = Intern("arm");
+        grip.relativeLocation = rocks::Vec3d(1.0, 0.0, 0.0);
+        mesh->renderData.box =
+            rocks::Box<double>{rocks::Vec3d(-10.0, -20.0, 0.0), rocks::Vec3d(10.0, 20.0, 100.0)};
+        mesh->minLod.defaultValue = 1;
+        ready = mesh->sockets.TryPushBack(grip).IsOk() && AddCurve("Smile", true) &&
+                AddCurve("Tint", false);
+        for (int slot = 0; ready && slot < 2; ++slot) {
+            ready = registry.AddElement(registry.OwnerAccess(), handle, mesh->materialSlots).IsOk();
+        }
+    }
+
+    ~SkinnedAssets() noexcept {
+        root.Reset();
+        CHECK(registry.Shutdown(registry.OwnerAccess()));
+    }
+
+    rocks::Result<rocks::Borrow<rocks::SkeletalMesh>> Write() noexcept {
+        return registry.ResolveForWrite<rocks::SkeletalMesh>(registry.OwnerAccess(), handle);
+    }
+
+    rocks::Name Intern(rocks::StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        return name ? name.Value() : rocks::Name{};
+    }
+
+    bool AddBone(rocks::SkeletalMesh& mesh, rocks::StringView text, int32 parent,
+                 const rocks::Vec3d& offset) noexcept {
+        rocks::BoneHierarchy* hierarchies[] = {&mesh.bones, &skeleton.bones};
+        for (rocks::BoneHierarchy* hierarchy : hierarchies) {
+            rocks::BoneInfo bone(skeleton.curves.GetAllocator());
+            bone.name = Intern(text);
+            bone.parentIndex = parent;
+            if (!hierarchy->bones.TryPushBack(rocks::Move(bone)) ||
+                !hierarchy->referencePose.TryPushBack(
+                    rocks::Transform(rocks::Quatd::Identity(), offset, rocks::Vec3d::One()))) {
+                return false;
+            }
+        }
+
+        return skeleton.retargetModes.TryPushBack(rocks::BoneTranslationRetarget::Animation).IsOk();
+    }
+
+    bool AddCurve(rocks::StringView text, bool morph) noexcept {
+        rocks::SkeletonCurveInfo curve(skeleton.curves.GetAllocator());
+        curve.name = Intern(text);
+        curve.isMorphTarget = morph;
+        curve.isMaterial = !morph;
+        return skeleton.curves.TryPushBack(rocks::Move(curve)).IsOk();
+    }
+
+    // 공유 사본을 읽는다(package는 null — 렌더 몫 bulk 없음).
+    rocks::SharedPtr<const rocks::SkinnedMeshShared> Read(rocks::Allocator& allocator) noexcept {
+        auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (!made) {
+            return {};
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr ||
+            !rocks::ReadSkinnedMeshShared(*mesh, skeleton, nullptr, &registry, *made.Value())) {
+            return {};
+        }
+
+        return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
+    // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
+    // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
+    // 없음, inverse bind는 항등이다.
+    rocks::SharedPtr<const rocks::SkinnedMeshShared>
+    ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0) noexcept {
+        auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (!made) {
+            return {};
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr ||
+            !rocks::ReadSkinnedMeshShared(*mesh, skeleton, nullptr, &registry, *made.Value())) {
+            return {};
+        }
+
+        rocks::SkinnedMeshShared& shared = *made.Value();
+        for (uint32 lod = 0; lod < lodCount; ++lod) {
+            rocks::SkinnedMeshLodInfo info(allocator);
+            const uint16 bones[] = {0, 1};
+            if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.requiredBones.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
+                return {};
+            }
+
+            const char* const targetNames[] = {"m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"};
+            for (uint32 target = 0; target <= lod && target < 8; ++target) {
+                info.morphTargets[target].name = Intern(targetNames[target]);
+            }
+
+            info.hasData = ((noDataMask >> lod) & 1u) == 0;
+            if (!shared.lods.TryPushBack(rocks::Move(info))) {
+                return {};
+            }
+        }
+
+        const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (!shared.inverseBindMatrices.TryResize(2 * sizeof(identity))) {
+            return {};
+        }
+
+        memcpy(shared.inverseBindMatrices.Data(), identity, sizeof(identity));
+        memcpy(shared.inverseBindMatrices.Data() + sizeof(identity), identity, sizeof(identity));
+        return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
+    rocks::NamePool names;
+    rocks::ObjectRegistry registry;
+    rocks::Skeleton skeleton;
+    ObjectHandle handle{};
+    rocks::RootRef<rocks::SkeletalMesh> root;
+    bool ready = false;
+};
+
+// 설정 문맥(CVar 읽기 — 이 스레드에 묶인다)과 WorldIntegration CVar 등록이다.
+struct SettingsFixture {
+    explicit SettingsFixture(Fixture& fixture) noexcept
+        : names(fixture.allocator),
+          objects(fixture.allocator, fixture.types, {0x534b4346ull, 1}, NamedRegistry(names)) {
+        ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
+        rocks::config::ConfigContextOptions options;
+        options.releaseRules = false;
+        auto made = rocks::UniquePtr<rocks::config::ConfigContext>::TryMake(
+            fixture.allocator, fixture.allocator, objects, options);
+        ready = ready && made.IsOk();
+        if (made) {
+            context = rocks::Move(made.Value());
+            ready = context->Initialize().IsOk() &&
+                    rocks::RegisterWorldIntegrationSettings(*context).IsOk() &&
+                    context->Sync().IsOk();
+        }
+    }
+
+    ~SettingsFixture() noexcept {
+        context.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    bool Assign(rocks::StringView target, rocks::StringView value) noexcept {
+        return context->AddAssignment(rocks::config::ConfigLayer::Session, "test", target, value)
+                   .IsOk() &&
+               context->Sync().IsOk();
+    }
+
+    rocks::NamePool names;
+    rocks::ObjectRegistry objects;
+    rocks::UniquePtr<rocks::config::ConfigContext> context;
+    bool ready = false;
+};
+
+bool SameMatrix(const rocks::SkinningMatrix& left, const rocks::SkinningMatrix& right) noexcept {
+    return memcmp(&left, &right, sizeof(left)) == 0;
+}
+
+} // namespace
+
+// 38.3절 표: UE 생성자(SkinnedMeshComponent.cpp:463–537)·헤더 기본값.
+TEST(SkinnedMesh_DefaultsMatchUe) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.CollisionProfileName() == rocks::StringView("NoCollision"));
+        CHECK(component.CanCharacterStepUpOn() == rocks::CanBeCharacterBase::Owner);
+        CHECK(component.CastsShadow() && component.UsesAsOccluder());
+        CHECK(!component.GeneratesOverlapEvents());
+        CHECK(component.GetSkinnedAsset().IsNull() && component.NumSkinCacheUsages() == 0);
+        CHECK(component.SkinCacheUsageAt(0) == SkinCacheUsage::Auto);
+        CHECK(component.ForcedLodModel() == 0 && component.MinLodModel() == 0 &&
+              !component.OverridesMinLod());
+        CHECK(component.SyncsAttachParentLod() && !component.IgnoresLeaderPoseComponentLod());
+        CHECK(component.StreamingDistanceMultiplier() == 1.0f);
+        CHECK(component.NanitePixelProgrammableDistance() == 0.0f &&
+              component.WorldPositionOffsetDisableDistance() == 0);
+        CHECK(component.EvaluatesWorldPositionOffset() && !component.DisallowsNanite() &&
+              !component.ForcesDisableNanite());
+        CHECK(component.VisibilityBasedPoseTick() ==
+              VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
+        CHECK(!component.SkinWeightProfileOnRenderThread() &&
+              !component.UsesBoundsFromLeaderPoseComponent() &&
+              !component.IncludesComponentLocationIntoBounds());
+        CHECK(!component.ForcesWireframe() && !component.DisablesMorphTarget() &&
+              !component.HidesSkin() && component.PerBoneMotionBlur());
+        CHECK(!component.ComponentUsesFixedSkeletonBounds() &&
+              !component.ConsidersAllBodiesForBounds());
+        CHECK(!component.CastsCapsuleDirectShadow() && !component.CastsCapsuleIndirectShadow() &&
+              component.CapsuleIndirectShadowMinVisibility() == 0.1f);
+        CHECK(!component.UsesScreenRenderStateForUpdate() &&
+              !component.EnablesUpdateRateOptimizations() &&
+              !component.DisplaysDebugUpdateRateOptimizations() && !component.RendersStatic());
+        CHECK(!component.SortsTriangles());
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(!component.DisplaysBones());
+#endif
+        CHECK(component.Mobility() == rocks::ComponentMobility::Movable);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.3절 setter: 음수·비유한·[0, 1], skin cache lod 범위와 Auto 채움, 같은 값 무동작, 잘못된 soft
+// 참조 값 유지. Mobility를 보지 않는다(Static에서도 된다).
+TEST(SkinnedMesh_SettersValidate) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        const float nan = NAN;
+        const float infinity = INFINITY;
+        CHECK(ErrorOf(component.SetForcedLodModel(-1)) == ErrorCode::InvalidArgument);
+        CHECK(component.SetForcedLodModel(3) && component.ForcedLodModel() == 3);
+        CHECK(ErrorOf(component.SetMinLodModel(-1)) == ErrorCode::InvalidArgument);
+        // 메시 LOD 수로 자르지 않는다(ERD105).
+        CHECK(component.SetMinLodModel(40) && component.MinLodModel() == 40);
+        CHECK(ErrorOf(component.SetStreamingDistanceMultiplier(-0.5f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(component.SetStreamingDistanceMultiplier(nan)) == ErrorCode::InvalidArgument);
+        CHECK(component.SetStreamingDistanceMultiplier(0.0f) &&
+              component.StreamingDistanceMultiplier() == 0.0f);
+        CHECK(ErrorOf(component.SetNanitePixelProgrammableDistance(infinity)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(component.SetNanitePixelProgrammableDistance(250.0f) &&
+              component.NanitePixelProgrammableDistance() == 250.0f);
+        CHECK(ErrorOf(component.SetWorldPositionOffsetDisableDistance(-1)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(component.SetWorldPositionOffsetDisableDistance(5000) &&
+              component.WorldPositionOffsetDisableDistance() == 5000);
+        CHECK(ErrorOf(component.SetCapsuleIndirectShadowMinVisibility(1.5f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(component.SetCapsuleIndirectShadowMinVisibility(-0.1f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(component.SetCapsuleIndirectShadowMinVisibility(nan)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(component.CapsuleIndirectShadowMinVisibility() == 0.1f);
+        CHECK(component.SetCapsuleIndirectShadowMinVisibility(1.0f) &&
+              component.CapsuleIndirectShadowMinVisibility() == 1.0f);
+
+        // skin cache: 범위 밖 거부, 늘리면 사이를 Auto로 채운다, 있는 원소는 바꾼다.
+        CHECK(ErrorOf(component.SetSkinCacheUsage(-1, SkinCacheUsage::Enabled)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(component.SetSkinCacheUsage(TooManyLods, SkinCacheUsage::Enabled)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(component.NumSkinCacheUsages() == 0);
+        CHECK(component.SetSkinCacheUsage(2, SkinCacheUsage::Disabled));
+        CHECK(component.NumSkinCacheUsages() == 3 &&
+              component.SkinCacheUsageAt(0) == SkinCacheUsage::Auto &&
+              component.SkinCacheUsageAt(1) == SkinCacheUsage::Auto &&
+              component.SkinCacheUsageAt(2) == SkinCacheUsage::Disabled);
+        CHECK(component.SetSkinCacheUsage(0, SkinCacheUsage::Enabled));
+        CHECK(component.NumSkinCacheUsages() == 3 &&
+              component.SkinCacheUsageAt(0) == SkinCacheUsage::Enabled);
+        CHECK(component.SetSkinCacheUsage(TooManyLods - 1, SkinCacheUsage::Enabled));
+        CHECK(component.NumSkinCacheUsages() == rocks::SkeletalMeshMaxLods);
+        CHECK(component.SkinCacheUsageAt(-1) == SkinCacheUsage::Auto &&
+              component.SkinCacheUsageAt(TooManyLods) == SkinCacheUsage::Auto);
+
+        // 메시: 같은 값 무동작, 잘못된 soft 참조 값 유지(null asset + 경로).
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        CHECK(component.SetSkinnedAsset(hero) && component.GetSkinnedAsset().asset == HeroAsset);
+        CHECK(component.SetSkinnedAsset(hero));
+        SoftObjectRef<SkinnedAsset> broken(allocator);
+        REQUIRE(broken.objectPath.TryAssign("Body"));
+        CHECK(ErrorOf(component.SetSkinnedAsset(broken)) == ErrorCode::InvalidArgument);
+        CHECK(component.GetSkinnedAsset().asset == HeroAsset);
+        CHECK(component.SetSkinnedAsset(SoftObjectRef<SkinnedAsset>(allocator)) &&
+              component.GetSkinnedAsset().IsNull());
+
+        // Mobility를 보지 않는다(UE SetSkinnedAsset).
+        component.SetMobility(rocks::ComponentMobility::Static);
+        CHECK(component.SetSkinnedAsset(hero) && component.GetSkinnedAsset().asset == HeroAsset);
+
+        // bool·열거형 setter.
+        component.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::OnlyTickPoseWhenRendered);
+        component.SetOverrideMinLod(true);
+        component.SetRenderStatic(true);
+        component.SetPerBoneMotionBlur(false);
+        CHECK(component.VisibilityBasedPoseTick() ==
+                  VisibilityBasedPoseTick::OnlyTickPoseWhenRendered &&
+              component.OverridesMinLod() && component.RendersStatic() &&
+              !component.PerBoneMotionBlur());
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복(soft 참조, skin cache 배열, 열거형, bool).
+TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
+    Fixture fixture(rocks::WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    struct Expected {
+        rocks::TypeId id;
+        rocks::TypeId base;
+        usize fields;
+        bool abstract;
+    };
+
+    // 필드 수는 상속분을 포함한다(MeshComponent 70). SkinnedMeshComponent가 31(에디터 데이터
+    // 빌드는 displayBones 하나 더), SkeletalMeshComponent가 27(38.9절)을 더한다.
+    constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    constexpr usize SkinnedFields = 70 + 31 + SkinnedEditorFields;
+    constexpr usize SkeletalFields = SkinnedFields + 27;
+    const Expected expected[] = {
+        {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
+         rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},
+        {rocks::ObjectTypeIdOf<SkeletalMeshComponent>(),
+         rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(), SkeletalFields, false},
+    };
+    for (const Expected& entry : expected) {
+        auto lease = fixture.types.Acquire(entry.id);
+        REQUIRE(lease);
+        const rocks::TypeSchema& schema = lease.Value().Schema();
+        CHECK(rocks::HasFlag(schema.flags, rocks::TypeFlags::WorldOnly));
+        CHECK(rocks::HasFlag(schema.flags, rocks::TypeFlags::Abstract) == entry.abstract);
+        CHECK(schema.baseType == entry.base);
+        CHECK(schema.fields.Size() == entry.fields);
+    }
+
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Crowd");
+    REQUIRE(level);
+    const ObjectHandle mesh = fixture.AddMesh(level.Value());
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    REQUIRE(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+            return assigned;
+        }
+
+        if (auto set = component.SetSkinnedAsset(hero); !set) {
+            return set;
+        }
+
+        if (auto set = component.SetSkinCacheUsage(1, SkinCacheUsage::Disabled); !set) {
+            return set;
+        }
+
+        component.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::AlwaysTickPose);
+        component.SetSyncAttachParentLod(false);
+        component.SetDisableMorphTarget(true);
+        // CM7d 필드(38.9절): soft 애니메이션 참조·열거형 둘·bool·float.
+        SoftObjectRef<rocks::AnimationAsset> walk(allocator);
+        if (auto assigned = walk.TryAssign(OtherAsset, {}); !assigned) {
+            return assigned;
+        }
+
+        if (auto set = component.SetAnimationToPlay(walk); !set) {
+            return set;
+        }
+
+        component.SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
+        component.SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics::SkipAllBones);
+        component.SetEnableAnimation(false);
+        if (auto set = component.SetPlayRate(-2.0f); !set) {
+            return set;
+        }
+
+        if (auto set = component.SetCapsuleIndirectShadowMinVisibility(0.75f); !set) {
+            return set;
+        }
+
+        return component.SetForcedLodModel(2);
+    }));
+
+    rocks::Array<uint8> saved(allocator);
+    {
+        auto bytes =
+            rocks::SaveObjectGraph(allocator, world.Objects(), world.Access(), level.Value());
+        REQUIRE(bytes);
+        saved = rocks::Move(bytes.Value());
+    }
+
+    {
+        rocks::ObjectRegistry restored(allocator, fixture.types, {0x534b4e44ull, 2});
+        const auto access = restored.OwnerAccess();
+        auto root =
+            rocks::LoadObjectGraph(allocator, restored, fixture.types, access, saved.View());
+        REQUIRE(root);
+        ObjectHandle meshHandle;
+        {
+            auto borrowed = restored.Resolve<rocks::Level>(access, root.Value().Handle());
+            REQUIRE(borrowed);
+            rocks::Level* pointer = Get(borrowed.Value());
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 1);
+            auto actor = restored.Resolve<rocks::Actor>(access, pointer->Actors()[0]);
+            REQUIRE(actor);
+            rocks::Actor* actorPointer = Get(actor.Value());
+            REQUIRE(actorPointer != nullptr && actorPointer->Components().Size() == 1);
+            meshHandle = actorPointer->Components()[0];
+        }
+
+        auto borrowed = restored.Resolve<SkeletalMeshComponent>(access, meshHandle);
+        REQUIRE(borrowed);
+        SkeletalMeshComponent* component = Get(borrowed.Value());
+        REQUIRE(component != nullptr);
+        CHECK(component->GetSkinnedAsset().asset == HeroAsset &&
+              component->GetSkinnedAsset().objectPath.ByteCount() == 0);
+        CHECK(component->NumSkinCacheUsages() == 2 &&
+              component->SkinCacheUsageAt(0) == SkinCacheUsage::Auto &&
+              component->SkinCacheUsageAt(1) == SkinCacheUsage::Disabled);
+        CHECK(component->VisibilityBasedPoseTick() == VisibilityBasedPoseTick::AlwaysTickPose);
+        CHECK(!component->SyncsAttachParentLod() && component->DisablesMorphTarget());
+        CHECK(component->CapsuleIndirectShadowMinVisibility() == 0.75f &&
+              component->ForcedLodModel() == 2);
+        CHECK(component->CollisionProfileName() == rocks::StringView("NoCollision"));
+        CHECK(component->AnimationToPlay().asset == OtherAsset &&
+              component->AnimationMode() == rocks::AnimationMode::AnimationSingleNode &&
+              component->KinematicBonesUpdateType() ==
+                  rocks::KinematicBonesUpdateToPhysics::SkipAllBones &&
+              !component->EnablesAnimation() && component->PlayRate() == -2.0f);
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
+// CM7a 리뷰: bool setter 짝 전부(이름 바뀐 것 포함)와 displayBones.
+TEST(SkinnedMesh_BoolSetters) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& c) noexcept {
+        c.SetSyncAttachParentLod(false);
+        c.SetIgnoreLeaderPoseComponentLod(true);
+        c.SetSkinWeightProfileOnRenderThread(true);
+        c.SetUseBoundsFromLeaderPoseComponent(true);
+        c.SetIncludeComponentLocationIntoBounds(true);
+        c.SetDisableMorphTarget(true);
+        c.SetHideSkin(true);
+        c.SetComponentUseFixedSkeletonBounds(true);
+        c.SetConsiderAllBodiesForBounds(true);
+        c.SetUseScreenRenderStateForUpdate(true);
+        c.SetEnableUpdateRateOptimizations(true);
+        c.SetDisplayDebugUpdateRateOptimizations(true);
+        c.SetEvaluateWorldPositionOffset(false);
+        c.SetDisallowNanite(true);
+        c.SetForceDisableNanite(true);
+        c.SetForceWireframe(true);
+        c.SetCastCapsuleDirectShadow(true);
+        c.SetCastCapsuleIndirectShadow(true);
+        c.SetSortTriangles(true);
+        CHECK(!c.SyncsAttachParentLod() && c.IgnoresLeaderPoseComponentLod() &&
+              c.SkinWeightProfileOnRenderThread() && c.UsesBoundsFromLeaderPoseComponent() &&
+              c.IncludesComponentLocationIntoBounds() && c.DisablesMorphTarget() && c.HidesSkin());
+        CHECK(c.ComponentUsesFixedSkeletonBounds() && c.ConsidersAllBodiesForBounds() &&
+              c.UsesScreenRenderStateForUpdate() && c.EnablesUpdateRateOptimizations() &&
+              c.DisplaysDebugUpdateRateOptimizations());
+        CHECK(!c.EvaluatesWorldPositionOffset() && c.DisallowsNanite() && c.ForcesDisableNanite() &&
+              c.ForcesWireframe() && c.CastsCapsuleDirectShadow() &&
+              c.CastsCapsuleIndirectShadow() && c.SortsTriangles());
+#if ROCKS_WITH_EDITOR_DATA
+        c.SetDisplayBones(true);
+        CHECK(c.DisplaysBones());
+#endif
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.5절 공유 사본: pose 몫(본·소켓·bounds·최소 LOD·슬롯·morph 커브), 렌더 몫 없음(편집기
+// 패키지처럼 LOD 0개), 세대 번호는 만들 때마다 늘어난다.
+TEST(SkinnedMesh_SharedLoadCopy) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto first = assets.Read(fixture.allocator);
+    auto second = assets.Read(fixture.allocator);
+    REQUIRE(first && second);
+    const rocks::SkinnedMeshShared& shared = *first;
+    CHECK(shared.bones.RawBoneCount() == 2 && shared.bones.Sockets().Size() == 1);
+    CHECK(shared.bones.Sockets()[0].bone == 1);
+    CHECK(Near(shared.bounds.origin.z, 50.0) && Near(shared.bounds.boxExtent.x, 10.0) &&
+          Near(shared.bounds.boxExtent.y, 20.0) && Near(shared.bounds.boxExtent.z, 50.0) &&
+          Near(shared.bounds.sphereRadius, HalfDiagonal));
+    CHECK(shared.meshMinLod == 1 && shared.materialSlotCount == 2);
+    CHECK(shared.renderSlotMaterials.Size() == 2 && shared.renderSlotMaterials[0].IsNull());
+    REQUIRE(shared.morphCurves.Size() == 1);
+    CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
+    CHECK(!shared.HasRenderData() && shared.inverseBindMatrices.IsEmpty());
+    CHECK(shared.generation != 0 && second->generation > shared.generation);
+}
+
+// 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은
+// 남는다.
+TEST(SkinnedMesh_RenderDataUnreadableKeepsPose) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        rocks::SkinnedRenderLod lod(fixture.allocator);
+        REQUIRE(lod.boneMap.TryPushBack(uint16{0}));
+        REQUIRE(mesh->renderData.lods.TryPushBack(rocks::Move(lod)));
+    }
+
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    CHECK(!shared->HasRenderData() && shared->inverseBindMatrices.IsEmpty());
+    CHECK(shared->bones.RawBoneCount() == 2 && shared->materialSlotCount == 2);
+}
+
+// 38.5절 로드 검증: 렌더 몫 손상(bone map 번호 ≥ 본 수)은 렌더 몫만 버리고(Warning) pose 몫은
+// 남는다. 본 계층 손상(부모가 자기 자신)은 공유 값을 만들지 않는다.
+TEST(SkinnedMesh_LoadValidation) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        rocks::SkinnedRenderLod lod(fixture.allocator);
+        REQUIRE(lod.boneMap.TryPushBack(uint16{5}));
+        REQUIRE(mesh->renderData.lods.TryPushBack(rocks::Move(lod)));
+    }
+
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    CHECK(!shared->HasRenderData() && shared->bones.RawBoneCount() == 2);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        mesh->bones.bones[1].parentIndex = 1;
+    }
+
+    CHECK(!assets.Read(fixture.allocator));
+}
+
+// 38.5절 넣기: 요청 참조 대조, null 사본 거부, 두 컴포넌트가 사본 하나를 나눈다, 슬롯 수·overlay
+// 상한·렌더 머티리얼 해석, 메시를 바꾸면 사본을 지운다, loader 없는 World는 대기하지 않는다.
+TEST(SkinnedMesh_ApplyLoadedMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle first = fixture.AddMesh();
+    const ObjectHandle second = fixture.AddMesh();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    const ObjectHandle meshes[] = {first, second};
+    for (const ObjectHandle mesh : meshes) {
+        CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            SoftObjectRef<SkinnedAsset> hero(allocator);
+            REQUIRE(hero.TryAssign(HeroAsset, {}));
+            REQUIRE(c.SetSkinnedAsset(hero));
+            CHECK(!c.IsMeshLoadPending() && c.IsReadyToStart());
+            CHECK(ErrorOf(c.ApplyLoadedSkinnedMesh(OtherAsset, shared)) ==
+                  ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(c.ApplyLoadedSkinnedMesh(rocks::AssetId{}, shared)) ==
+                  ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(c.ApplyLoadedSkinnedMesh(
+                      HeroAsset, rocks::SharedPtr<const rocks::SkinnedMeshShared>())) ==
+                  ErrorCode::InvalidArgument);
+            CHECK(c.LoadedSkinnedMesh() == nullptr && c.NumMaterials() == 0);
+            CHECK(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+            CHECK(c.LoadedSkinnedMesh() == shared.Get() && c.NumMaterials() == 2);
+        }));
+    }
+
+    CHECK(world.With<SkeletalMeshComponent>(first, [&](SkeletalMeshComponent& c) noexcept {
+        // 슬롯 overlay는 사본의 슬롯 수까지만 늘린다(30.2절).
+        SoftObjectRef<rocks::MaterialBase> red(allocator);
+        REQUIRE(red.TryAssign(RedAsset, {}));
+        CHECK(ErrorOf(c.SetSlotOverlayMaterial(2, red)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetSlotOverlayMaterial(1, red));
+        // 렌더 머티리얼: override → 메시 슬롯(여기서는 null) → null.
+        CHECK(c.SetMaterial(1, red));
+        CHECK(c.RenderMaterialAsset(1) == RedAsset && c.RenderMaterialAsset(0).IsNull() &&
+              c.RenderMaterialAsset(5).IsNull());
+        // 메시를 바꾸면 사본을 지운다.
+        SoftObjectRef<SkinnedAsset> other(allocator);
+        REQUIRE(other.TryAssign(OtherAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(other));
+        CHECK(c.LoadedSkinnedMesh() == nullptr && c.NumMaterials() == 0);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(second, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LoadedSkinnedMesh() == shared.Get());
+        c.ClearLoadedSkinnedMesh();
+        CHECK(c.LoadedSkinnedMesh() == nullptr);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.6절 질의: 본 이름·번호, component·월드 변환(scale 2, 위치 x 100), 소켓 grip(arm (10, 0, 0) 위
+// local (1, 0, 0))과 같은 이름 본 대체·없는 이름, 공간 넷(없는 이름 ParentBone = World, 루트 본
+// ParentBone = component 값), Actor 공간(root 자신·root 아닌 컴포넌트), 원문 hook, 사본 없음.
+TEST(SkinnedMesh_PoseQueries) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    CHECK(shared->names == &assets.names);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    const rocks::Name root = assets.Intern("root");
+    const rocks::Name arm = assets.Intern("arm");
+    const rocks::Name grip = assets.Intern("grip");
+    const rocks::Name nope = assets.Intern("nope");
+    ObjectHandle owner{};
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        owner = c.GetOwner();
+        CHECK(c.NumBones() == 0 && c.BoneIndex(arm) == -1 &&
+              c.ComponentSpaceTransforms().IsEmpty());
+        CHECK(!c.DoesSocketExist(grip) && !c.HasSocket("grip"));
+        CHECK(ErrorOf(c.BoneComponentTransform(0)) == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(100.0, 0.0, 0.0)));
+        CHECK(NearPoint(c.SocketTransform(grip, rocks::SocketSpace::World).translation, 100.0, 0.0,
+                        0.0));
+    }));
+    CHECK(world.With<EmptyActor>(
+        owner, [&](EmptyActor& actor) noexcept { return actor.SetRootComponent(mesh); }));
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d(2.0, 2.0, 2.0)));
+        CHECK(c.NumBones() == 2 && c.ComponentSpaceTransforms().Size() == 2);
+        CHECK(c.BoneIndex(arm) == 1 && c.BoneIndex(root) == 0 && c.BoneIndex(nope) == -1 &&
+              c.BoneIndex(rocks::Name{}) == -1);
+        CHECK(c.BoneName(1) == arm && c.BoneName(2).IsNone());
+        auto armComponent = c.BoneComponentTransform(1);
+        REQUIRE(armComponent);
+        CHECK(NearPoint(armComponent.Value().translation, 10.0, 0.0, 0.0));
+        auto armWorld = c.BoneWorldTransform(1);
+        REQUIRE(armWorld);
+        CHECK(NearPoint(armWorld.Value().translation, 120.0, 0.0, 0.0) &&
+              Near(armWorld.Value().scale.x, 2.0));
+        CHECK(ErrorOf(c.BoneWorldTransform(2)) == ErrorCode::InvalidArgument);
+        // 소켓: component (11, 0, 0), 월드 100 + 2 × 11, 붙은 본 기준 local.
+        CHECK(c.DoesSocketExist(grip) && c.DoesSocketExist(arm) && !c.DoesSocketExist(nope));
+        using rocks::SocketSpace;
+        CHECK(
+            NearPoint(c.SocketTransform(grip, SocketSpace::Component).translation, 11.0, 0.0, 0.0));
+        CHECK(NearPoint(c.SocketTransform(grip, SocketSpace::World).translation, 122.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(grip, SocketSpace::ParentBone).translation, 1.0, 0.0, 0.0));
+        // root 자신이 Actor root라 Actor 공간은 component 값이다.
+        CHECK(NearPoint(c.SocketTransform(grip, SocketSpace::Actor).translation, 11.0, 0.0, 0.0));
+        // 같은 이름 본 대체: arm의 부모 기준은 (10, 0, 0), 루트 본은 component 값이다.
+        CHECK(NearPoint(c.SocketTransform(arm, SocketSpace::World).translation, 120.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(arm, SocketSpace::ParentBone).translation, 10.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(root, SocketSpace::ParentBone).translation, 0.0, 0.0, 0.0));
+        // 없는 이름: 컴포넌트 자신, ParentBone은 World와 같다(UE).
+        CHECK(
+            NearPoint(c.SocketTransform(nope, SocketSpace::Component).translation, 0.0, 0.0, 0.0));
+        CHECK(NearPoint(c.SocketTransform(nope, SocketSpace::ParentBone).translation, 100.0, 0.0,
+                        0.0));
+        // 원문 hook(이름 pool TryFind — pool에 없는 원문은 없음).
+        CHECK(c.HasSocket("grip") && c.HasSocket("arm") && !c.HasSocket("nope") &&
+              !c.HasSocket("missing") && !c.HasSocket(""));
+        auto hooked = c.GetSocketTransform("grip", rocks::TransformSpace::Component);
+        REQUIRE(hooked);
+        CHECK(NearPoint(hooked.Value().translation, 11.0, 0.0, 0.0));
+        auto hookedWorld = c.GetSocketTransform("missing", rocks::TransformSpace::World);
+        REQUIRE(hookedWorld);
+        CHECK(NearPoint(hookedWorld.Value().translation, 100.0, 0.0, 0.0));
+    }));
+
+    // root 아닌 컴포넌트의 Actor 공간: 월드 값을 root(위치 x 100, scale 2) 기준으로 본다.
+    auto second = world.AddComponent<SkeletalMeshComponent>(owner);
+    REQUIRE(second);
+    rocks::Vec3d secondWorld{};
+    CHECK(world.With<SkeletalMeshComponent>(second.Value(), [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(40.0, 0.0, 0.0)));
+        secondWorld = c.WorldLocation();
+        const rocks::Transform actorSpace = c.SocketTransform(nope, rocks::SocketSpace::Actor);
+        CHECK(NearPoint(actorSpace.translation, (secondWorld.x - 100.0) / 2.0, 0.0, 0.0));
+        CHECK(Near(actorSpace.scale.x, c.WorldScale3D().x / 2.0));
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.6절 숨기기: 숨은 부모 아래 자손은 HiddenByParent, 숨은 부모 아래 풀기는 HiddenByParent로
+// 남는다, 명시 숨은 자손은 부모를 풀어도 남는다, 범위 밖(가상 본 자리) 거부, 메시 교체가 다시
+// 잡는다.
+TEST(SkinnedMesh_HideBones) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    using rocks::BoneVisibility;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.HideBone(0)) == ErrorCode::InvalidArgument && !c.IsBoneHidden(0));
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        REQUIRE(c.BoneVisibilityStates().Size() == 2);
+        CHECK(c.BoneVisibilityStates()[1] == BoneVisibility::Visible);
+        REQUIRE(c.HideBone(0));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::ExplicitlyHidden &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        CHECK(c.IsBoneHidden(1) && c.IsBoneHiddenByName(assets.Intern("arm")));
+        REQUIRE(c.UnHideBone(1));
+        CHECK(c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        REQUIRE(c.HideBone(1));
+        REQUIRE(c.UnHideBone(0));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::Visible &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::ExplicitlyHidden);
+        REQUIRE(c.UnHideBone(1));
+        CHECK(!c.IsBoneHidden(1) && !c.IsBoneHidden(7) &&
+              !c.IsBoneHiddenByName(assets.Intern("nope")));
+        CHECK(ErrorOf(c.HideBone(2)) == ErrorCode::InvalidArgument);
+        // 사본을 놓아도 숨김은 남고 본 수가 같은 사본을 다시 넣으면 그대로다(UE
+        // AllocateTransformData). 사본이 없으면 숨기기를 거부하고 질의는 비어 있다.
+        REQUIRE(c.HideBone(0));
+        c.ClearLoadedSkinnedMesh();
+        CHECK(c.BoneVisibilityStates().IsEmpty() && c.ComponentSpaceTransforms().IsEmpty());
+        CHECK(ErrorOf(c.HideBone(0)) == ErrorCode::InvalidArgument && !c.IsBoneHidden(0));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::ExplicitlyHidden &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        CHECK(c.ComponentSpaceTransforms().Size() == 2);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.7절 LOD: 최소 LOD(메시 최소 1, override는 낮아지지 않음, 데이터 없는 LOD 건너뜀), 강제 LOD,
+// 렌더 값 + bias(CVar), 렌더 값 없음은 옛 값, 부착 부모 동기화, LodSync 자리, 렌더 몫 없음은 0.
+TEST(SkinnedMesh_LodSelection) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto three = assets.ReadWithLods(fixture.allocator, 3);
+    auto gap = assets.ReadWithLods(fixture.allocator, 3, 0b010);
+    auto poseOnly = assets.Read(fixture.allocator);
+    REQUIRE(three && gap && poseOnly);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    const ObjectHandle child = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull() && !child.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    auto apply = [&](SkeletalMeshComponent& c,
+                     const rocks::SharedPtr<const rocks::SkinnedMeshShared>& shared) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.NumLods() == 0 && c.PredictedLod() == 0 && c.DesiredSyncLod() == -1);
+        apply(c, poseOnly);
+        CHECK(c.NumLods() == 0 && c.ComputeMinLod() == 0 && !c.UpdateLodStatus());
+        apply(c, three);
+        // 메시 최소 1: 옛 값 0은 1로 올라간다.
+        CHECK(c.NumLods() == 3 && c.ComputeMinLod() == 1 && c.PredictedLod() == 1);
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(c.SetForcedLodModel(1));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1);
+        REQUIRE(c.SetForcedLodModel(9));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(c.SetForcedLodModel(0));
+        // 렌더 값 0 → 최소 1, 2 → 2, bias −1 → 1.
+        c.SetDesiredLodFromRender(0);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 0);
+        c.SetDesiredLodFromRender(2);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "-1"));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 1);
+        REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "0"));
+        // override는 메시 최소보다 낮아지지 않는다, 높으면 그 값이다.
+        c.SetOverrideMinLod(true);
+        REQUIRE(c.SetMinLodModel(0));
+        CHECK(c.ComputeMinLod() == 1);
+        REQUIRE(c.SetMinLodModel(2));
+        CHECK(c.ComputeMinLod() == 2);
+        REQUIRE(c.SetMinLodModel(7));
+        CHECK(c.ComputeMinLod() == 2);
+        c.SetOverrideMinLod(false);
+        // 렌더 값이 없으면 옛 값(1)을 [최소, 최대]로 자른다.
+        c.SetDesiredLodFromRender(-1);
+        CHECK(!c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == -1);
+        // LodSync: forcedLodModel = clamp(lod + 1, 0, 3).
+        c.SetSyncLod(5);
+        CHECK(c.ForcedLodModel() == 3 && c.ForceRenderedSyncLod() == 2 && c.NumSyncLods() == 3);
+        c.SetSyncLod(-4);
+        CHECK(c.ForcedLodModel() == 0);
+        // 데이터 없는 LOD 1은 건너뛴다(최소 2).
+        apply(c, gap);
+        CHECK(c.ComputeMinLod() == 2 && c.PredictedLod() == 2);
+        apply(c, three);
+        c.SetDesiredLodFromRender(0);
+        CHECK(!c.UpdateLodStatus() && c.PredictedLod() == 1);
+    }));
+
+    // 부착 부모 동기화: 부모 예측 LOD 그대로(최대로 자름), 끄면 자기 렌더 값.
+    CHECK(world.With<SkeletalMeshComponent>(child, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.AttachTo(mesh));
+        apply(c, three);
+        c.SetDesiredLodFromRender(2);
+        CHECK(c.SyncsAttachParentLod() && c.PredictedLod() == 1);
+        c.SetSyncAttachParentLod(false);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
+// 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
+// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
+// 없는 메시로 바꾸면 이력이 빈다.
+TEST(SkinnedMesh_Skinning) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto two = assets.ReadWithLods(fixture.allocator, 3);
+    auto poseOnly = assets.Read(fixture.allocator);
+    REQUIRE(two && poseOnly);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.GetTickSettings().tick &&
+              c.GetTickSettings().phase == rocks::TickPhase::PrePhysics);
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, poseOnly));
+        REQUIRE(c.RefreshSkinning(1));
+        CHECK(c.SkinningHistory().Current().IsEmpty() && c.MorphWeights().IsEmpty());
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, two));
+        CHECK(c.PredictedLod() == 1 && c.MorphWeights().Size() == 2 &&
+              c.MorphWeights()[1] == 0.0f && c.IsSkinningRefreshPending());
+        // Tick: 대기 두 번(바뀐 frame + 이전 맞춤).
+        rocks::TickContext tick;
+        tick.frameIndex = 10;
+        c.OnTick(tick);
+        const auto& history = c.SkinningHistory();
+        REQUIRE(history.Current().Size() == 2 && history.Previous().Size() == 2);
+        CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
+        const rocks::SkinningMatrix reference = history.Current()[1];
+        // 첫 frame 두 번째 갱신: 숨긴 arm은 접히고 이전(현재 복사)도 다시 쓴 현재다.
+        REQUIRE(c.HideBone(1));
+        REQUIRE(c.RefreshSkinning(10));
+        const rocks::SkinningMatrix hidden = history.Current()[1];
+        CHECK(!SameMatrix(hidden, reference) && SameMatrix(history.Previous()[1], hidden));
+        tick.frameIndex = 11;
+        c.OnTick(tick);
+        CHECK(SameMatrix(history.Previous()[1], hidden) &&
+              SameMatrix(history.Current()[1], hidden));
+        // 이어진 frame 두 번째 갱신: 이전(지난 frame 값)은 그대로다.
+        REQUIRE(c.UnHideBone(1));
+        REQUIRE(c.RefreshSkinning(11));
+        CHECK(SameMatrix(history.Current()[1], reference) &&
+              SameMatrix(history.Previous()[1], hidden));
+        tick.frameIndex = 12;
+        c.OnTick(tick);
+        tick.frameIndex = 13;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending());
+        // renderStatic: 참조 pose(숨김 무시).
+        REQUIRE(c.HideBone(1));
+        c.SetRenderStatic(true);
+        CHECK(c.IsSkinningRefreshPending());
+        tick.frameIndex = 14;
+        c.OnTick(tick);
+        CHECK(SameMatrix(history.Current()[1], reference) &&
+              SameMatrix(history.Previous()[1], reference));
+        // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
+        REQUIRE(c.SetForcedLodModel(3));
+        tick.frameIndex = 15;
+        c.OnTick(tick);
+        CHECK(c.PredictedLod() == 2 && c.MorphWeights().Size() == 3);
+        CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
+        CHECK(c.MaxMorphBlendWeight() == 5.0f);
+        // 렌더 몫 없는 메시로 바꾸면 옛 행렬이 남지 않는다.
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, poseOnly));
+        CHECK(history.Current().IsEmpty() && history.Previous().IsEmpty() &&
+              c.MorphWeights().IsEmpty());
+    }));
+    REQUIRE(settings.Assign("render.morph_target.max_blend_weight", "2.5"));
+    CHECK(SkeletalMeshComponent::MaxMorphBlendWeight() == 2.5f);
+    REQUIRE(world.Shutdown());
+}
+
+// 38.8절 leader pose: 자기 자신·skinned 메시 아님·고리 거부, 이름 본 표(표 밖 본은 참조 local ×
+// leader 결과), follower 숨김 무동작·leader 숨김 따르기, 가장 위 leader 연결·follower 옮기기, 같은
+// 공유 값은 항등 표, LOD 따르기·무시, follower Tick skinning, bounds 갈래(leader CalcBounds·비균일
+// scale·leader 고정 bounds), 끊기 = 자기 참조 pose·숨김, leader 파괴 = follower 끊김.
+TEST(SkinnedMesh_LeaderPose) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto leaderPose = assets.Read(allocator);
+    auto lods = assets.ReadWithLods(allocator, 3);
+    REQUIRE(leaderPose && lods);
+    // follower 메시: arm 참조 (20, 0, 0), arm 아래 cape (0, 0, 5)(leader에 없음), 작은 상자.
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        mesh->bones.referencePose[1] = rocks::Transform(
+            rocks::Quatd::Identity(), rocks::Vec3d(20.0, 0.0, 0.0), rocks::Vec3d::One());
+        REQUIRE(assets.AddBone(*mesh, "cape", 1, rocks::Vec3d(0.0, 0.0, 5.0)));
+        mesh->renderData.box =
+            rocks::Box<double>{rocks::Vec3d(-1.0, -1.0, 0.0), rocks::Vec3d(1.0, 1.0, 10.0)};
+    }
+
+    auto followerPose = assets.Read(allocator);
+    REQUIRE(followerPose);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle leader = fixture.AddMesh();
+    const ObjectHandle follower = fixture.AddMesh();
+    const ObjectHandle middle = fixture.AddMesh();
+    const ObjectHandle rider = fixture.AddMesh();
+    const ObjectHandle lodLeader = fixture.AddMesh();
+    const ObjectHandle lodFollower = fixture.AddMesh();
+    REQUIRE(!leader.IsNull() && !follower.IsNull() && !middle.IsNull() && !rider.IsNull() &&
+            !lodLeader.IsNull() && !lodFollower.IsNull());
+    auto apply = [&](ObjectHandle handle,
+                     const rocks::SharedPtr<const rocks::SkinnedMeshShared>& shared) noexcept {
+        return world
+            .With<SkeletalMeshComponent>(
+                handle,
+                [&](SkeletalMeshComponent& c) noexcept -> rocks::Result<void> {
+                    SoftObjectRef<SkinnedAsset> hero(allocator);
+                    if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                        return assigned;
+                    }
+
+                    if (auto set = c.SetSkinnedAsset(hero); !set) {
+                        return set;
+                    }
+
+                    return c.ApplyLoadedSkinnedMesh(HeroAsset, shared);
+                })
+            .IsOk();
+    };
+    REQUIRE(apply(leader, leaderPose) && apply(follower, followerPose) &&
+            apply(middle, leaderPose) && apply(rider, leaderPose) && apply(lodLeader, lods) &&
+            apply(lodFollower, lods));
+    rocks::SpawnParams params;
+    auto actor = world.SpawnActor<EmptyActor>(params);
+    REQUIRE(actor);
+    // 연결: 거부 셋 뒤 이름 표, 표 밖 cape는 자기 참조 local × leader arm.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(follower)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(actor.Value())) == ErrorCode::InvalidArgument);
+        CHECK(c.LeaderPoseComponent().IsNull());
+        REQUIRE(c.SetLeaderPoseComponent(leader, false, true));
+        CHECK(c.LeaderPoseComponent() == leader && c.FollowerShouldTickPose());
+        const rocks::Span<const int32> map = c.LeaderBoneMap();
+        REQUIRE(map.Size() == 3);
+        CHECK(map[0] == 0 && map[1] == 1 && map[2] == -1);
+        auto arm = c.BoneComponentTransform(1);
+        auto cape = c.BoneComponentTransform(2);
+        REQUIRE(arm && cape);
+        CHECK(NearPoint(arm.Value().translation, 10.0, 0.0, 0.0) &&
+              NearPoint(cape.Value().translation, 10.0, 0.0, 5.0));
+        // follower 숨김은 무동작이다(성공).
+        CHECK(c.HideBone(0).IsOk() && !c.IsBoneHidden(0));
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.FollowerPoseComponents().Size() == 1);
+        CHECK(c.FollowerPoseComponents()[0] == follower);
+        // 고리: 자기 follower를 따르면 거부, 상태 그대로.
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(follower)) == ErrorCode::InvalidArgument);
+        CHECK(c.LeaderPoseComponent().IsNull());
+        REQUIRE(c.HideBone(1));
+    }));
+    // leader 숨김: 질의는 표로 묻고, Tick이 옮긴 보이기 상태는 표 밖 cape를 부모 따라 접는다.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.IsBoneHidden(1) && !c.IsBoneHidden(2));
+        rocks::TickContext tick;
+        tick.frameIndex = 1;
+        c.OnTick(tick);
+        const rocks::Span<const rocks::BoneVisibility> states = c.BoneVisibilityStates();
+        REQUIRE(states.Size() == 3);
+        CHECK(states[0] == rocks::BoneVisibility::Visible &&
+              states[1] == rocks::BoneVisibility::ExplicitlyHidden &&
+              states[2] == rocks::BoneVisibility::HiddenByParent);
+    }));
+    // follower 메시 교체: 본 수가 바뀌면 본 표·보이기 상태도 새 메시 길이다(같은 공유 값은 항등).
+    REQUIRE(apply(follower, leaderPose));
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && c.LeaderBoneMap().Size() == 2 &&
+              c.LeaderBoneMap()[1] == 1 && c.BoneVisibilityStates().Size() == 2);
+    }));
+    REQUIRE(apply(follower, followerPose));
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderBoneMap().Size() == 3 && c.LeaderBoneMap()[2] == -1 &&
+              c.BoneVisibilityStates().Size() == 3);
+        auto cape = c.BoneComponentTransform(2);
+        REQUIRE(cape);
+        CHECK(NearPoint(cape.Value().translation, 10.0, 0.0, 5.0));
+    }));
+    // 가장 위 leader: rider → middle, 그 뒤 middle → follower(leader를 따름)면 둘 다 leader로 간다.
+    REQUIRE(world.With<SkeletalMeshComponent>(rider, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(middle);
+    }));
+    REQUIRE(world.With<SkeletalMeshComponent>(middle, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(follower);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(middle, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && c.FollowerPoseComponents().IsEmpty());
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(rider, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && !c.FollowerShouldTickPose());
+        const rocks::Span<const int32> map = c.LeaderBoneMap();
+        REQUIRE(map.Size() == 2);
+        CHECK(map[0] == 0 && map[1] == 1);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.FollowerPoseComponents().Size() == 3);
+    }));
+    // bounds 갈래: 기본은 자기 메시, useBoundsFromLeaderPoseComponent면 leader CalcBounds(자기
+    // 변환), 비균일 scale이면 자기 메시, leader 고정 bounds면 leader 메시.
+    const rocks::Transform placed(rocks::Quatd::Identity(), rocks::Vec3d(100.0, 0.0, 0.0),
+                                  rocks::Vec3d::One());
+    const rocks::Transform stretched(rocks::Quatd::Identity(), rocks::Vec3d(100.0, 0.0, 0.0),
+                                     rocks::Vec3d(1.0, 2.0, 1.0));
+    auto boundsOf = [&](ObjectHandle handle, const rocks::Transform& transform) noexcept {
+        auto bounds = world.With<SkeletalMeshComponent>(
+            handle, [&](SkeletalMeshComponent& c) noexcept { return c.CalcBounds(transform); });
+        return bounds ? bounds.Value() : rocks::ComponentBounds{};
+    };
+    CHECK(NearPoint(boundsOf(follower, placed).boxExtent, 1.0, 1.0, 5.0));
+    REQUIRE(world.With<SkeletalMeshComponent>(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.SetUseBoundsFromLeaderPoseComponent(true);
+    }));
+    const rocks::ComponentBounds fromLeader = boundsOf(follower, placed);
+    CHECK(NearPoint(fromLeader.origin, 100.0, 0.0, 50.0) &&
+          NearPoint(fromLeader.boxExtent, 10.0, 20.0, 50.0) &&
+          Near(fromLeader.sphereRadius, boundsOf(leader, placed).sphereRadius));
+    CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 1.0, 2.0, 5.0));
+    REQUIRE(world.With<SkeletalMeshComponent>(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.SetUseBoundsFromLeaderPoseComponent(false);
+    }));
+    REQUIRE(world.With<SkeletalMeshComponent>(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetComponentUseFixedSkeletonBounds(true);
+    }));
+    CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 10.0, 40.0, 50.0));
+    // LOD: 같은 공유 값은 항등 표, leader가 고른 값을 follower가 따르고 따로 고르지 않는다,
+    // ignoreLeaderPoseComponentLod면 자기 값, follower Tick은 매번 skinning을 쓴다.
+    REQUIRE(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(lodLeader);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(lodLeader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.PredictedLod() == 2 && !c.UpdateLodStatus());
+        c.SetIgnoreLeaderPoseComponentLod(true);
+        c.SetDesiredLodFromRender(1);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1);
+        rocks::TickContext tick;
+        tick.frameIndex = 5;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(
+        lodLeader, [&](SkeletalMeshComponent& c) noexcept { (void)c.UpdateLodStatus(); }));
+    CHECK(world.With<SkeletalMeshComponent>(
+        lodFollower, [&](SkeletalMeshComponent& c) noexcept { CHECK(c.PredictedLod() == 1); }));
+    // 끊기: 자기 참조 pose와 자기 숨김(follower 때 HideBone은 무동작이었다)으로 돌아간다.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetLeaderPoseComponent(ObjectHandle{}));
+        auto arm = c.BoneComponentTransform(1);
+        REQUIRE(arm);
+        CHECK(NearPoint(arm.Value().translation, 20.0, 0.0, 0.0) && c.LeaderBoneMap().IsEmpty());
+        for (const rocks::BoneVisibility state : c.BoneVisibilityStates()) {
+            CHECK(state == rocks::BoneVisibility::Visible);
+        }
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.FollowerPoseComponents().Size() == 2);
+    }));
+    // leader 파괴: 해제가 follower 연결을 끊는다.
+    REQUIRE(world.DestroyComponent(leader));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    const ObjectHandle detached[] = {middle, rider};
+    for (const ObjectHandle handle : detached) {
+        CHECK(world.With<SkeletalMeshComponent>(handle, [](SkeletalMeshComponent& c) noexcept {
+            CHECK(c.LeaderPoseComponent().IsNull() && c.LeaderBoneMap().IsEmpty());
+        }));
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 CM7d: UE 생성자·헤더·FSingleAnimationPlayData 기본값, setter 검증(비유한·음수 배율), bool·
+// 열거형 setter 짝.
+TEST(SkeletalMesh_DefaultsAndSetters) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationBlueprint &&
+              c.AnimationToPlay().IsNull() && c.Looping() && c.Playing());
+        CHECK(c.InitialPosition() == 0.0f && c.PlayRate() == 1.0f &&
+              c.GlobalAnimRateScale() == 1.0f);
+        CHECK(!c.PausesAnims() && c.EnablesAnimation() && !c.UsesRefPoseOnInitAnim() &&
+              c.AllowsAnimCurveEvaluation() && !c.PropagatesCurvesToFollowers() &&
+              !c.SuppressesNotifyEventDispatch() && !c.SkipsSkeletonUpdate() && !c.ForcesRefPose());
+        CHECK(c.KinematicBonesUpdateType() ==
+                  rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones &&
+              c.PhysicsTransformUpdateMode() ==
+                  rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform);
+        CHECK(c.UpdatesOverlapsOnAnimationFinalize() && c.EnablesPhysicsOnDedicatedServer() &&
+              !c.UpdatesMeshWhenKinematic() && !c.UpdatesJointsFromAnimation() &&
+              !c.DisablesRigidBodyAnimNode() && !c.DisablesAnimDynamicsAnimNode() &&
+              !c.DefersKinematicBoneUpdate() && !c.EnablesPerPolyCollision() &&
+              !c.SkipsKinematicUpdateWhenInterpolating() &&
+              !c.SkipsBoundsUpdateWhenInterpolating());
+        CHECK(c.NumMorphTargetOverrides() == 0 && !c.GeneratesOverlapEvents());
+
+        const float nan = NAN;
+        const float infinity = INFINITY;
+        CHECK(ErrorOf(c.SetInitialPosition(nan)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetInitialPosition(-1.5f) && c.InitialPosition() == -1.5f);
+        CHECK(ErrorOf(c.SetPlayRate(infinity)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetPlayRate(-1.0f) && c.PlayRate() == -1.0f);
+        CHECK(ErrorOf(c.SetGlobalAnimRateScale(-0.5f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetGlobalAnimRateScale(nan)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetGlobalAnimRateScale(0.0f) && c.GlobalAnimRateScale() == 0.0f);
+        SoftObjectRef<rocks::AnimationAsset> broken(allocator);
+        REQUIRE(broken.objectPath.TryAssign("Walk"));
+        CHECK(ErrorOf(c.SetAnimationToPlay(broken)) == ErrorCode::InvalidArgument);
+        SoftObjectRef<rocks::AnimationAsset> walk(allocator);
+        REQUIRE(walk.TryAssign(OtherAsset, {}));
+        CHECK(c.SetAnimationToPlay(walk) && c.AnimationToPlay().asset == OtherAsset);
+        CHECK(c.SetAnimationToPlay(walk));
+
+        c.SetAnimationMode(rocks::AnimationMode::AnimationCustomMode);
+        c.SetLooping(false);
+        c.SetPlaying(false);
+        c.SetPauseAnims(true);
+        c.SetEnableAnimation(false);
+        c.SetUseRefPoseOnInitAnim(true);
+        c.SetAllowAnimCurveEvaluation(false);
+        c.SetPropagateCurvesToFollowers(true);
+        c.SetSuppressNotifyEventDispatch(true);
+        c.SetNoSkeletonUpdate(true);
+        c.SetForceRefPose(true);
+        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationCustomMode && !c.Looping() &&
+              !c.Playing() && c.PausesAnims() && !c.EnablesAnimation() &&
+              c.UsesRefPoseOnInitAnim() && !c.AllowsAnimCurveEvaluation() &&
+              c.PropagatesCurvesToFollowers() && c.SuppressesNotifyEventDispatch() &&
+              c.SkipsSkeletonUpdate() && c.ForcesRefPose());
+        c.SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics::SkipAllBones);
+        c.SetPhysicsTransformUpdateMode(
+            rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic);
+        c.SetUpdateOverlapsOnAnimationFinalize(false);
+        c.SetEnablePhysicsOnDedicatedServer(false);
+        c.SetUpdateMeshWhenKinematic(true);
+        c.SetUpdateJointsFromAnimation(true);
+        c.SetDisableRigidBodyAnimNode(true);
+        c.SetDisableAnimDynamicsAnimNode(true);
+        c.SetDeferKinematicBoneUpdate(true);
+        c.SetEnablePerPolyCollision(true);
+        c.SetSkipKinematicUpdateWhenInterpolating(true);
+        c.SetSkipBoundsUpdateWhenInterpolating(true);
+        CHECK(c.KinematicBonesUpdateType() == rocks::KinematicBonesUpdateToPhysics::SkipAllBones &&
+              c.PhysicsTransformUpdateMode() ==
+                  rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic);
+        CHECK(!c.UpdatesOverlapsOnAnimationFinalize() && !c.EnablesPhysicsOnDedicatedServer() &&
+              c.UpdatesMeshWhenKinematic() && c.UpdatesJointsFromAnimation() &&
+              c.DisablesRigidBodyAnimNode() && c.DisablesAnimDynamicsAnimNode() &&
+              c.DefersKinematicBoneUpdate() && c.EnablesPerPolyCollision() &&
+              c.SkipsKinematicUpdateWhenInterpolating() && c.SkipsBoundsUpdateWhenInterpolating());
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 morph override: 넣기·바꾸기·0 빼기·removeZeroWeight 거짓이면 0 유지·None·비유한 거부,
+// 적용(예측 LOD target 이름·없는 이름 무시·상한 clamp·하한 0·disableMorphTarget), LOD 바뀜 이름
+// 옮기기(38.7절), Tick 적용, follower는 leader override 뒤 자기 override, Clear.
+TEST(SkeletalMesh_MorphOverrides) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto lods = assets.ReadWithLods(allocator, 3);
+    REQUIRE(lods);
+    const rocks::Name m0 = assets.Intern("m0");
+    const rocks::Name m1 = assets.Intern("m1");
+    const rocks::Name m2 = assets.Intern("m2");
+    const rocks::Name missing = assets.Intern("Frown");
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle leader = fixture.AddMesh();
+    const ObjectHandle follower = fixture.AddMesh();
+    REQUIRE(!leader.IsNull() && !follower.IsNull());
+    auto apply = [&](ObjectHandle handle) noexcept {
+        return world
+            .With<SkeletalMeshComponent>(
+                handle,
+                [&](SkeletalMeshComponent& c) noexcept -> rocks::Result<void> {
+                    SoftObjectRef<SkinnedAsset> hero(allocator);
+                    if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                        return assigned;
+                    }
+
+                    if (auto set = c.SetSkinnedAsset(hero); !set) {
+                        return set;
+                    }
+
+                    return c.ApplyLoadedSkinnedMesh(HeroAsset, lods);
+                })
+            .IsOk();
+    };
+    REQUIRE(apply(leader) && apply(follower));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.SetMorphTarget(rocks::Name{}, 1.0f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetMorphTarget(m0, NAN)) == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetMorphTarget(m0, 7.0f) && c.SetMorphTarget(m1, 0.25f) &&
+                c.SetMorphTarget(missing, 1.0f));
+        REQUIRE(c.SetMorphTarget(m1, 0.5f));
+        CHECK(c.NumMorphTargetOverrides() == 3 && c.MorphTarget(m1) == 0.5f &&
+              c.MorphTarget(m2) == 0.0f);
+        // 0에 가까우면 뺀다, removeZeroWeight 거짓이면 0으로 남긴다.
+        REQUIRE(c.SetMorphTarget(m1, 0.000001f));
+        CHECK(c.NumMorphTargetOverrides() == 2);
+        REQUIRE(c.SetMorphTarget(m1, 0.0f, false));
+        CHECK(c.NumMorphTargetOverrides() == 3 && c.MorphTarget(m1) == 0.0f);
+        REQUIRE(c.SetMorphTarget(m1, 0.5f));
+        // 적용: 예측 LOD 1(메시 최소)은 m0·m1, 상한 5로 자른다, Frown은 target이 없다.
+        CHECK(c.PredictedLod() == 1 && c.MorphWeights().Size() == 2);
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[0] == 5.0f && c.MorphWeights()[1] == 0.5f);
+        // LOD 바뀜: 같은 이름 값을 옮기고 새 target m2는 0이다.
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.MorphWeights().Size() == 3);
+        CHECK(c.MorphWeights()[0] == 5.0f && c.MorphWeights()[1] == 0.5f &&
+              c.MorphWeights()[2] == 0.0f);
+        // 하한 이하는 0이다(removeZeroWeight 거짓으로 남긴 아주 작은 값).
+        REQUIRE(c.SetMorphTarget(m2, 1.0e-9f, false));
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[2] == 0.0f);
+    }));
+    // 상한 CVar와 Tick 적용.
+    REQUIRE(settings.Assign("render.morph_target.max_blend_weight", "2.5"));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetMorphTarget(m2, 1.0f));
+        rocks::TickContext tick;
+        tick.frameIndex = 3;
+        c.OnTick(tick);
+        CHECK(c.MorphWeights()[0] == 2.5f && c.MorphWeights()[2] == 1.0f);
+        c.SetDisableMorphTarget(true);
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[0] == 0.0f && c.MorphWeights()[1] == 0.0f);
+        c.SetDisableMorphTarget(false);
+    }));
+    // follower: leader override(m0 2.5·m1 0.5·m2 1) 뒤 자기 override(m2 0.25).
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetLeaderPoseComponent(leader));
+        REQUIRE(c.SetMorphTarget(m2, 0.25f));
+        CHECK(c.PredictedLod() == 2);
+        c.RefreshMorphTargets();
+        REQUIRE(c.MorphWeights().Size() == 3);
+        CHECK(c.MorphWeights()[0] == 2.5f && c.MorphWeights()[1] == 0.5f &&
+              c.MorphWeights()[2] == 0.25f);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        c.ClearMorphTargets();
+        c.RefreshMorphTargets();
+        CHECK(c.NumMorphTargetOverrides() == 0 && c.MorphWeights()[0] == 0.0f);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 SkeletalMeshActor: 선언 root·profile "PhysicsActor"·pose Tick AlwaysTickPose·
+// shouldDoAnimNotifies 기본 참.
+TEST(SkeletalMesh_Actor) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto placed = world.SpawnActor<rocks::SkeletalMeshActor>();
+    REQUIRE(placed);
+    auto root = world.With<rocks::SkeletalMeshActor>(placed.Value(),
+                                                     [](rocks::SkeletalMeshActor& actor) noexcept {
+                                                         CHECK(actor.ShouldDoAnimNotifies());
+                                                         actor.SetShouldDoAnimNotifies(false);
+                                                         CHECK(!actor.ShouldDoAnimNotifies());
+                                                         return actor.SkeletalMeshComponentHandle();
+                                                     });
+    REQUIRE(root && !root.Value().IsNull());
+    auto actorRoot = world.With<rocks::Actor>(
+        placed.Value(), [](rocks::Actor& actor) noexcept { return actor.RootComponent(); });
+    CHECK(actorRoot && actorRoot.Value() == root.Value());
+    CHECK(world.With<SkeletalMeshComponent>(root.Value(), [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.CollisionProfileName() == rocks::StringView("PhysicsActor"));
+        CHECK(c.VisibilityBasedPoseTick() == VisibilityBasedPoseTick::AlwaysTickPose);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.5절 bounds(UE CalcMeshBound·CalcBounds 손계산): 사본 없음 = 위치의 점, 사본 = 메시 bounds를
+// 옮기고 boundsScale을 곱한다, includeComponentLocationIntoBounds = 위치 상자(extent 1)와 합친다
+// (위치가 상자 안이면 그대로).
+TEST(SkinnedMesh_Bounds) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(100.0, 0.0, 0.0)));
+        const rocks::ComponentBounds point = c.Bounds();
+        CHECK(Near(point.origin.x, 100.0) && point.boxExtent.x == 0.0 && point.sphereRadius == 0.0);
+        // 사본 없음 + 위치 포함: 점과 위치 상자(extent 1, 반지름 1)의 합치기다.
+        c.SetIncludeComponentLocationIntoBounds(true);
+        const rocks::ComponentBounds pointBox = c.Bounds();
+        CHECK(Near(pointBox.origin.x, 100.0) && Near(pointBox.boxExtent.x, 1.0) &&
+              Near(pointBox.boxExtent.z, 1.0) && Near(pointBox.sphereRadius, 1.0));
+        c.SetIncludeComponentLocationIntoBounds(false);
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        REQUIRE(c.SetBoundsScale(2.0f));
+        const rocks::ComponentBounds loaded = c.Bounds();
+        CHECK(Near(loaded.origin.x, 100.0) && Near(loaded.origin.z, 50.0));
+        CHECK(Near(loaded.boxExtent.x, 20.0) && Near(loaded.boxExtent.y, 40.0) &&
+              Near(loaded.boxExtent.z, 100.0) && Near(loaded.sphereRadius, 2.0 * HalfDiagonal));
+        c.SetIncludeComponentLocationIntoBounds(true);
+        const rocks::ComponentBounds withLocation = c.Bounds();
+        CHECK(Near(withLocation.origin.x, 100.0) && Near(withLocation.origin.z, 50.0));
+        CHECK(Near(withLocation.boxExtent.z, 100.0) &&
+              Near(withLocation.sphereRadius, 2.0 * HalfDiagonal));
+        // 위치 상자가 메시 상자 밖으로 나가면(scale 1 — 바닥 z 0, 위치 상자 z −1) 넓힌다: z −1–100,
+        // 반지름 min(|extent| = √3050.25, max(0.5 + √3000, 49.5 + 1)) = √3050.25.
+        REQUIRE(c.SetBoundsScale(1.0f));
+        const rocks::ComponentBounds widened = c.Bounds();
+        CHECK(Near(widened.origin.x, 100.0) && Near(widened.origin.z, 49.5) &&
+              Near(widened.boxExtent.x, 10.0) && Near(widened.boxExtent.z, 50.5) &&
+              Near(widened.sphereRadius, sqrt(3050.25)));
+        // 회전(yaw 90)·비균일 scale (1, 1, 2): 상자는 (20, 10, 100), 원점 z 100, 반지름은 최대
+        // 축 scale 2배를 새 상자 크기로 자른다(UE TransformBy — min(2√3000, √10500)).
+        c.SetIncludeComponentLocationIntoBounds(false);
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d(1.0, 1.0, 2.0)));
+        REQUIRE(c.SetRelativeRotation(rocks::Rotator<double>(0.0, 90.0, 0.0).ToQuaternion()));
+        const rocks::ComponentBounds turned = c.Bounds();
+        CHECK(Near(turned.origin.x, 100.0) && Near(turned.origin.z, 100.0));
+        CHECK(Near(turned.boxExtent.x, 20.0) && Near(turned.boxExtent.y, 10.0) &&
+              Near(turned.boxExtent.z, 100.0) && Near(turned.sphereRadius, sqrt(10500.0)));
+        c.ClearLoadedSkinnedMesh();
+        CHECK(c.Bounds().boxExtent.x == 0.0);
+    }));
+
+    // 합치기 식(UE operator+): 떨어진 두 상자 → 감싸는 상자, 반지름 min(|extent| = √38, max(5 + 1,
+    // 5 + 1) = 6).
+    rocks::ComponentBounds left;
+    left.boxExtent = rocks::Vec3d::One();
+    left.sphereRadius = 1.0;
+    rocks::ComponentBounds right = left;
+    right.origin = rocks::Vec3d(10.0, 0.0, 0.0);
+    const rocks::ComponentBounds both = rocks::UnionBoxSphereBounds(left, right);
+    CHECK(Near(both.origin.x, 5.0) && Near(both.boxExtent.x, 6.0) && Near(both.boxExtent.y, 1.0) &&
+          Near(both.sphereRadius, 6.0));
+    REQUIRE(world.Shutdown());
+}
+
+} // namespace skinned_mesh_component_tests_file
+} // namespace rocks::test

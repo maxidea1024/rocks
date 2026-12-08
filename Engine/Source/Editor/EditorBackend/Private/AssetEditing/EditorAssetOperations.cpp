@@ -145,7 +145,7 @@ Result<void> EditorAssetSession::Move(StringView source, StringView target,
                                       AssetOperationReport& report) noexcept {
     auto moved = MoveCore(source, target, report);
     if (moved) {
-        Record(AssetOperationKind::Move, source, report);
+        Record(AssetOperationKind::Move, source, false, report);
     }
 
     return moved;
@@ -156,7 +156,7 @@ Result<void> EditorAssetSession::Delete(StringView path, AssetDeleteMode mode,
                                         Span<const AssetId> peers) noexcept {
     auto deleted = DeleteCore(path, mode, report, peers);
     if (deleted) {
-        Record(AssetOperationKind::Delete, path, report);
+        Record(AssetOperationKind::Delete, path, ForcesDelete(mode), report);
     }
 
     return deleted;
@@ -166,7 +166,7 @@ Result<void> EditorAssetSession::Duplicate(StringView source,
                                            AssetOperationReport& report) noexcept {
     auto duplicated = DuplicateCore(source, report);
     if (duplicated) {
-        Record(AssetOperationKind::Duplicate, source, report);
+        Record(AssetOperationKind::Duplicate, source, false, report);
     }
 
     return duplicated;
@@ -255,23 +255,8 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
 
     // 닫기 전에 휴지통 자리를 본다 — 서비스가 AlreadyExists로 거부할 삭제 때문에 닫지 않는다.
     if (indexed) {
-        auto trash = TryFormat(*allocator_, "{}/{}.rasset", TrashDirectory(path.GetMount()), id);
-        if (!trash) {
-            return Result<void>::Failure(trash.Error());
-        }
-
-        bool taken = false;
-        if (auto checked = files_->FileExists(trash.Value().View().Data(),
-                                              trash.Value().View().ByteCount(), taken);
-            !checked) {
-            return Result<void>::Failure(FileErrorCode(checked));
-        }
-
-        if (taken) {
-            report.id = id;
-            report.diagnostic.code = AssetDiagnosticCode::None;
-            report.diagnostic.asset = id;
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        if (auto free = CheckTrashSlot(path.GetMount(), id, report); !free) {
+            return free;
         }
     }
 
@@ -360,6 +345,124 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
     report.closedPackage = true;
     report.discardedEdits = dirty;
     closedAll = fileless;
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CheckTrashSlot(AssetMount mount, AssetId id,
+                                                AssetOperationReport& report) noexcept {
+    auto trash = TryFormat(*allocator_, "{}/{}.rasset", TrashDirectory(mount), id);
+    if (!trash) {
+        return Result<void>::Failure(trash.Error());
+    }
+
+    bool taken = false;
+    if (auto checked = files_->FileExists(trash.Value().View().Data(),
+                                          trash.Value().View().ByteCount(), taken);
+        !checked) {
+        return Result<void>::Failure(FileErrorCode(checked));
+    }
+
+    if (taken) {
+        report.id = id;
+        report.diagnostic.code = AssetDiagnosticCode::None;
+        report.diagnostic.asset = id;
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CheckImportUndo(const AssetOperationRecord& record,
+                                                 AssetDeleteMode mode, Span<const AssetId> peers,
+                                                 AssetOperationReport& report) noexcept {
+    auto isPeer = [peers](AssetId id) noexcept {
+        for (const AssetId& peer : peers) {
+            if (peer == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    for (usize index = 0; index < record.applied; ++index) {
+        const AssetOperationStep& step = record.steps[index];
+        if (step.kind != AssetOperationKind::Import || step.id.IsNull()) {
+            continue;
+        }
+
+        // 색인에 없으면(밖에서 지워짐) 그 단계가 영구 실패로 다룬다.
+        auto entry = service_->Index().FindById(step.id);
+        if (!entry) {
+            continue;
+        }
+
+        const AssetIndexEntry& created = *entry.Value();
+        auto refuse = [&](ErrorCode error) noexcept {
+            (void)report.path.TryAssign(step.after.View());
+            return Result<void>::Failure(error);
+        };
+
+        if (!HasTrash(created.mount)) {
+            return refuse(ErrorCode::NotReady);
+        }
+
+        if (auto free = CheckTrashSlot(created.mount, created.id, report); !free) {
+            return refuse(free.Error());
+        }
+
+        // peers 밖 디스크 참조자는 Force가 아니면 거부한다(DeleteCore가 거부할 삭제다).
+        if (!ForcesDelete(mode)) {
+            Array<const AssetIndexEntry*> referencers(*allocator_);
+            if (auto listed =
+                    service_->Index().Referencers(created.id, AllDependencyKinds, referencers);
+                !listed) {
+                return listed;
+            }
+
+            AssetId first;
+            for (const AssetIndexEntry* referencer : referencers) {
+                if (isPeer(referencer->id)) {
+                    continue;
+                }
+
+                first = first.IsNull() ? referencer->id : first;
+                String text(*allocator_);
+                if (auto assigned = text.TryAssign(referencer->path.View()); !assigned) {
+                    return assigned;
+                }
+
+                if (auto pushed = report.referencerPaths.TryPushBack(rocks::Move(text)); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (!first.IsNull()) {
+                report.id = created.id;
+                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+                report.diagnostic.asset = created.id;
+                report.diagnostic.related = first;
+                return refuse(ErrorCode::InvalidArgument);
+            }
+        }
+
+        // peers 밖 열린 패키지의 메모리 참조는 force여도 거부된다(끊긴 참조가 저장되지 않게).
+        Array<AssetId> open(*allocator_);
+        if (auto listed = Packages().Referencers(created.id, open); !listed) {
+            return listed;
+        }
+
+        for (const AssetId& referencer : open) {
+            if (!isPeer(referencer)) {
+                report.id = created.id;
+                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+                report.diagnostic.asset = created.id;
+                report.diagnostic.related = referencer;
+                return refuse(ErrorCode::Busy);
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -617,7 +720,7 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
     return Result<void>::Success();
 }
 
-void EditorAssetSession::Record(AssetOperationKind kind, StringView before,
+void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,
                                 AssetOperationReport& report) noexcept {
     // 되살릴 파일이 없는 삭제(저장하지 않은 새 패키지 등)는 되돌릴 수 없다(22.6절 계약).
     if (kind == AssetOperationKind::Delete && report.trashFile.IsEmpty()) {
@@ -627,6 +730,7 @@ void EditorAssetSession::Record(AssetOperationKind kind, StringView before,
     AssetOperationStep step(*allocator_);
     step.kind = kind;
     step.id = report.id;
+    step.force = force;
     bool filled = false;
     if (auto source = ParseLogicalPath(*allocator_, before); source) {
         filled = static_cast<bool>(step.before.TryAssign(source.Value().Text()));
@@ -794,7 +898,8 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
         }
 
         return MoveCore(step.after.View(), step.before.View(), report);
-    case AssetOperationKind::Duplicate: {
+    case AssetOperationKind::Duplicate:
+    case AssetOperationKind::Import: {
         if (auto checked = CheckStepId(step.after.View(), step.id, report); !checked) {
             return checked;
         }
@@ -829,7 +934,8 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
         }
 
         return MoveCore(step.before.View(), step.after.View(), report);
-    case AssetOperationKind::Duplicate: {
+    case AssetOperationKind::Duplicate:
+    case AssetOperationKind::Import: {
         auto restored = RestoreStep(step.trashFile.View(), step.after.View(), report);
         if (restored) {
             step.trashFile.Clear();
@@ -842,7 +948,12 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        auto deleted = DeleteCore(step.before.View(), mode, report, peers);
+        // Force로 지운 단계는 다시 할 때도 Force다(사용자가 이미 한 결정 — 리뷰 필수 2).
+        const AssetDeleteMode redoMode = !step.force || ForcesDelete(mode) ? mode
+                                         : DiscardsChanges(mode)
+                                             ? AssetDeleteMode::ForceDiscardChanges
+                                             : AssetDeleteMode::Force;
+        auto deleted = DeleteCore(step.before.View(), redoMode, report, peers);
         if (deleted) {
             step.trashFile = rocks::Move(report.trashFile);
         }
@@ -856,11 +967,14 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
 
 namespace {
 
-// record에서 kind 단계의 id를 모은다(되돌리기·다시 하기의 휴지통 삭제 peers).
-Result<void> CollectPeers(const AssetOperationRecord& record, AssetOperationKind kind,
+// record에서 휴지통 삭제할 단계의 id를 모은다(되돌리기·다시 하기의 peers): created면 패키지를
+// 만든 단계(복제·임포트 — 되돌리기), 아니면 삭제 단계(다시 하기).
+Result<void> CollectPeers(const AssetOperationRecord& record, bool created,
                           Array<AssetId>& out) noexcept {
     for (const AssetOperationStep& step : record.steps) {
-        if (step.kind == kind && !step.id.IsNull()) {
+        const bool deletes =
+            created ? CreatesPackage(step.kind) : step.kind == AssetOperationKind::Delete;
+        if (deletes && !step.id.IsNull()) {
             if (auto pushed = out.TryPushBack(step.id); !pushed) {
                 return pushed;
             }
@@ -870,14 +984,14 @@ Result<void> CollectPeers(const AssetOperationRecord& record, AssetOperationKind
     return Result<void>::Success();
 }
 
-// 되돌리기·다시 하기 단계가 손대는 경로다(undo는 이동·복제 after·삭제 before, redo는 복제 after·
-// 이동·삭제 before — 실패 보고).
+// 되돌리기·다시 하기 단계가 손대는 경로다(undo는 이동·복제·임포트 after·삭제 before, redo는 복제·
+// 임포트 after·이동·삭제 before — 실패 보고. 임포트 before는 OS 경로라 손대지 않는다).
 StringView TouchedPath(const AssetOperationStep& step, bool undo) noexcept {
     if (undo) {
         return step.kind == AssetOperationKind::Delete ? step.before.View() : step.after.View();
     }
 
-    return step.kind == AssetOperationKind::Duplicate ? step.after.View() : step.before.View();
+    return CreatesPackage(step.kind) ? step.after.View() : step.before.View();
 }
 
 } // namespace
@@ -942,7 +1056,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
     }
 
     Array<AssetId> peers(*allocator_);
-    if (auto collected = CollectPeers(*record, AssetOperationKind::Duplicate, peers); !collected) {
+    if (auto collected = CollectPeers(*record, true, peers); !collected) {
         return collected;
     }
 
@@ -951,6 +1065,34 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
     if (!scope) {
         return Result<void>::Failure(scope.Error());
     }
+
+    // 아직 되돌리지 않은 임포트 출력 중 열린 것을 먼저 모두 닫는다(23장 STD51 — 열린 주 출력이
+    // 추가 출력을 메모리로 참조하면 서비스 삭제가 force여도 거부한다). 거부면 아무 단계도 하지
+    // 않았다. 복제 사본은 서로 참조하지 않으므로 단계마다 닫는다(22.5절).
+    Array<AssetId> imported(*allocator_);
+    for (usize index = 0; index < record->applied; ++index) {
+        const AssetOperationStep& step = record->steps[index];
+        if (step.kind == AssetOperationKind::Import && !step.id.IsNull()) {
+            if (auto pushed = imported.TryPushBack(step.id); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    // 닫기 전에 삭제가 거부될 조건을 본다 — 거부될 undo 때문에 편집을 버리지 않는다(개정 5).
+    if (!imported.IsEmpty()) {
+        if (auto checked = CheckImportUndo(*record, mode, peers.View(), report); !checked) {
+            return checked;
+        }
+    }
+
+    if (auto closed = ClosePackages(imported.View(), DiscardsChanges(mode), report); !closed) {
+        return closed;
+    }
+
+    // 단계의 삭제가 보고를 비우므로 먼저 닫은 결과를 끝에 다시 합친다.
+    const bool closedFirst = report.closedPackage;
+    const bool discardedFirst = report.discardedEdits;
 
     while (record->applied != 0) {
         const usize index = record->applied - 1;
@@ -961,16 +1103,20 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         }
 
         record->applied = index;
-        // 사본 파일이 휴지통에 들어가지 않았으면(이미 디스크에 없던 사본) 다시 할 수 없다.
-        if (step.kind == AssetOperationKind::Duplicate && step.trashFile.IsEmpty()) {
+        // 만든 패키지 파일이 휴지통에 들어가지 않았으면(이미 디스크에 없던 사본·임포트 출력) 다시
+        // 할 수 없다.
+        if (CreatesPackage(step.kind) && step.trashFile.IsEmpty()) {
             Log::Warning(LogEditorBackend,
-                         "The duplicate '{Path}' was undone without a trash file; it cannot be "
-                         "redone",
+                         "The {Kind} '{Path}' was undone without a trash file; it cannot be redone",
+                         step.kind == AssetOperationKind::Import ? StringView("import")
+                                                                 : StringView("duplicate"),
                          report.path.View());
             history_.RemoveStep(*record, index);
         }
     }
 
+    report.closedPackage = report.closedPackage || closedFirst;
+    report.discardedEdits = report.discardedEdits || discardedFirst;
     if (record->steps.IsEmpty()) {
         history_.Drop(*record);
         report.droppedRecord = true;
@@ -1004,7 +1150,7 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
     }
 
     Array<AssetId> peers(*allocator_);
-    if (auto collected = CollectPeers(*record, AssetOperationKind::Delete, peers); !collected) {
+    if (auto collected = CollectPeers(*record, false, peers); !collected) {
         return collected;
     }
 

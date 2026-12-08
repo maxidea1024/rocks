@@ -5,13 +5,12 @@
 #include "DemoProjectSettingsWindow.h"
 #include "DemoRasterImages.h"
 #include "DemoSettingsFile.h"
-#include "Gallery/ContentBrowser/BrowserAssetType.h"
-#include "Gallery/ContentBrowser/BrowserView.h"
 #include "Gallery/GalleryCapture.h"
 #include "Gallery/GalleryMaterials.h"
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include "Gallery/MainMenu.h"
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
 #include "LineSelfTest.h"
@@ -26,6 +25,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/FileRead.h>
+#include <Core/Optional.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/String.h>
@@ -40,6 +40,8 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/Styles/StyleMetrics.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -93,15 +95,12 @@ constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올리고 옛 배치는 버린다 — 하위 호환
 // 없음. 3: Editor Parts 탭, 4: Web Images·Output Log 탭, Details를 Content Browser 안 독으로,
-// 5: Lists·Game UI 탭 — 39장).
-constexpr uint32 LayoutVersion = 5;
+// 5: Lists·Game UI 탭 — 39장, 6: Content Browser 탭 뺌 — 견본을 Strata Asset Browser로 옮김).
+constexpr uint32 LayoutVersion = 6;
 // 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다. 파일 규칙은 DemoSettingsFile이다
 // (손상 원본 보존, 읽지 못한 파일은 덮어쓰지 않음).
 constexpr StringView LayoutFile = "GalleryLayout.json";
 constexpr StringView CorruptLayoutFile = "GalleryLayout.corrupt.json";
-constexpr StringView BrowserLayoutFile = "ContentBrowserLayout.json";
-constexpr StringView CorruptBrowserLayoutFile = "ContentBrowserLayout.corrupt.json";
-constexpr uint32 BrowserLayoutVersion = 1;
 // 웹 이미지 견본의 디스크 캐시 위치·디코드 결과 최대 변 길이다(견본 칸은 이보다 작다 —
 // Docs/Design/UiToolkit RemoteImage 문서).
 constexpr StringView WebImageCacheDirectory = "Saved/UiDemo/Cache/WebImages";
@@ -120,12 +119,13 @@ constexpr int GalleryCookExitCode = 16;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
-constexpr StringView SnapshotAssetArgument = "--snapshot-asset=";
 // 렌더 lane 작업을 게임 스레드에서 돌린다(RenderLaneMode::Inline — Thread 모드 결과와 비교용).
 constexpr StringView InlineLaneArgument = "--lane=inline";
 // 창마다 단계별 프레임 시간을 로그로 남긴다(Docs/Design/UiToolkit 19.5절 — 진단용).
 constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
+// 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
+constexpr StringView DensityArgument = "--density=";
 
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
@@ -178,7 +178,6 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
     uint32 snapshotHeight = GalleryHeight;
-    StringView snapshotAsset = "SM_Column";
     bool selfTest = false;
     bool surfaceTest = false;
     bool inlineLane = false;
@@ -188,7 +187,23 @@ int Run(launch::ApplicationContext& context) noexcept {
     StringView galleryContent;
     StringView webImageTestUrl;
     StringView webImagesGalleryTestUrl;
+    Optional<StyleDensity> density;
     for (StringView argument : context.Arguments()) {
+        if (argument.StartsWith(DensityArgument)) {
+            const StringView value = argument.SliceBytes(
+                DensityArgument.ByteCount(), argument.ByteCount() - DensityArgument.ByteCount());
+            if (value == "compact") {
+                density = StyleDensity::Compact;
+            } else if (value == "default") {
+                density = StyleDensity::Default;
+            } else if (value == "comfortable") {
+                density = StyleDensity::Comfortable;
+            } else {
+                Log::Error(LogUiDemo, "Invalid density: {Argument}", argument);
+                return StartArgumentExitCode;
+            }
+        }
+
         if (argument == "--web-images-priority-test") {
             webImagesPriorityTest = true;
         }
@@ -239,12 +254,6 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (argument == "--snapshot") {
             snapshot = true;
-        }
-
-        if (argument.StartsWith(SnapshotAssetArgument)) {
-            snapshotAsset =
-                argument.SliceBytes(SnapshotAssetArgument.ByteCount(),
-                                    argument.ByteCount() - SnapshotAssetArgument.ByteCount());
         }
 
         if (argument == InlineLaneArgument) {
@@ -463,16 +472,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (selfTest) {
-        for (const auto* type : gallery::browser_types::Filterable) {
-            if (!icons.Resolve(type->icon, 16, 16) || !icons.Resolve(type->icon, 64, 64)) {
-                Log::Error(LogUiDemo, "The demo icon for {Type} could not be rendered", type->name);
-                return 11;
-            }
-        }
-
-        if (!icons.Resolve(gallery::browser_types::Folder.icon, 16, 16) ||
-            !icons.Resolve(VectorImageKey::FromPath("UiDemo/Browser/FolderOpen"), 16, 16)) {
-            Log::Error(LogUiDemo, "The demo folder icons could not be rendered");
+        if (!icons.Resolve(VectorImageKey::FromPath("UiDemo/Level"), 64, 64)) {
+            Log::Error(LogUiDemo, "The demo map icon could not be rendered");
             return 11;
         }
 
@@ -563,30 +564,31 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (selfTest) {
+        if (density) {
+            Log::Warning(LogUiDemo, "--density= is ignored by the self-test (it checks every "
+                                    "density itself)");
+        }
+
         return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
 
     if (snapshot) {
-        if (auto* browser = gallery.ContentBrowser()) {
-            uint32 folder = gallery::BrowserNoItem;
-            uint32 mesh = gallery::BrowserNoItem;
-            for (const auto& item : browser->Model().Items()) {
-                if (item.name.View() == "Showcase" && item.folder) {
-                    folder = item.id;
-                } else if (item.name.View() == snapshotAsset) {
-                    mesh = item.id;
-                }
+        SharedPtr<StyleRegistry> densityStyles;
+        if (density) {
+            auto made = CreateStandardStyleRegistry(allocator, DensityStyleMetrics(*density));
+            if (!made) {
+                Log::Error(LogUiDemo, "The density style registry could not be made: {Error}",
+                           ErrorCodeName(made.Error()));
+                return 7;
             }
 
-            if (folder != gallery::BrowserNoItem && mesh != gallery::BrowserNoItem) {
-                browser->Navigate(folder, false);
-                (void)browser->AssetView()->SetItemSelection(mesh, true);
-            }
+            densityStyles = made.Value();
+            gallery.Context().density = *density;
         }
 
         if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
                                                     gallery::GalleryWindow::TopLevelTabs,
-                                                    GalleryWidth, snapshotHeight);
+                                                    GalleryWidth, snapshotHeight, densityStyles);
             !captured) {
             Log::Error(LogUiDemo, "The gallery snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
@@ -718,10 +720,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                      ErrorCodeName(saving.Error()));
     }
 
-    // 갤러리 탭 배치와 Content Browser 안 배치다. 판이 다르거나 손상이면 기본 배치로 시작하고
-    // (26.13 D2 — 하위 호환 없음) 손상 원본은 첫 저장 전에 남긴다.
+    // 갤러리 탭 배치다. 판이 다르거나 손상이면 기본 배치로 시작하고(26.13 D2 — 하위 호환 없음)
+    // 손상 원본은 첫 저장 전에 남긴다.
     DemoSettingsFile layoutFile(allocator, LayoutFile, CorruptLayoutFile);
-    DemoSettingsFile browserLayoutFile(allocator, BrowserLayoutFile, CorruptBrowserLayoutFile);
     bool exists = false;
     if (layoutFile.Read(exists) && exists) {
         if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutFile.Bytes());
@@ -731,18 +732,6 @@ int Run(launch::ApplicationContext& context) noexcept {
                          "layout",
                          ErrorCodeName(restored.Error()));
             layoutFile.MarkCorrupt();
-        }
-    }
-
-    if (browserLayoutFile.Read(exists) && exists) {
-        if (auto restored = gallery.BrowserDocking()->RestoreLayout(BrowserLayoutVersion,
-                                                                    browserLayoutFile.Bytes());
-            !restored) {
-            Log::Warning(LogUiDemo,
-                         "The content browser layout was not restored ({Error}); using the "
-                         "default layout",
-                         ErrorCodeName(restored.Error()));
-            browserLayoutFile.MarkCorrupt();
         }
     }
 
@@ -792,7 +781,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                  ErrorCodeName(opened.Error()));
                 }
             }));
-        // OS 파일 끌기는 창 Application의 외부 끌기로 가고 받는 요소(Content Browser·파일 칸)가
+        // OS 파일 끌기는 창 Application의 외부 끌기로 가고 받는 요소(끌기 견본 파일 칸)가
         // 판정한다(36.10절 DT3 — 프로젝트 설정 창에는 받는 요소가 없어 거부다).
         windows.SetOsFileDragEnabled(true);
         auto mainArea = area.Value();
@@ -831,6 +820,15 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
 
         primary.Value()->App().SetNotificationList(notifications.Value());
+        if (density) {
+            if (auto applied = gallery::ApplyGalleryDensity(gallery.Context(),
+                                                            primary.Value()->App(), *density);
+                !applied) {
+                Log::Error(LogUiDemo, "The gallery density could not be applied: {Error}",
+                           ErrorCodeName(applied.Error()));
+                return 9;
+            }
+        }
 
         // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(Docs/Design/UiToolkit 33.6절). 집합보다 먼저
         // 부서진다(선언 순서).
@@ -848,20 +846,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    // 두 배치를 각각 저장하고 실패를 모아 알린다(하나가 실패해도 다른 하나는 저장한다). 쓰기 실패
-    // 원인은 DemoSettingsFile이 남긴다.
+    // 탭 배치를 저장한다. 쓰기 실패 원인은 DemoSettingsFile이 남긴다.
     bool saved = true;
     Array<uint8> layoutBytes(allocator);
-    if (auto serialized = gallery.BrowserDocking()->SaveLayout(BrowserLayoutVersion, layoutBytes);
-        !serialized) {
-        Log::Error(LogUiDemo, "The content browser layout could not be serialized: {Error}",
-                   ErrorCodeName(serialized.Error()));
-        saved = false;
-    } else if (!browserLayoutFile.Write(layoutBytes.View())) {
-        saved = false;
-    }
-
-    layoutBytes.Clear();
     if (auto serialized = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !serialized) {
         Log::Error(LogUiDemo, "The tab layout could not be serialized: {Error}",
                    ErrorCodeName(serialized.Error()));

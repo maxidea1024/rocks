@@ -32,7 +32,8 @@ constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
-constexpr usize EventBytes = 4 + 4;
+// 형식 15: FieldId, 16: 매개변수 이름.
+constexpr usize EventBytes = 4 + 4 + 16 + 4;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
@@ -283,6 +284,9 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
         for (const BytecodeEvent& event : module.events) {
             writer.WriteU32LE(event.name);
             writer.WriteU32LE(event.arguments);
+            writer.WriteU64LE(event.id.high);
+            writer.WriteU64LE(event.id.low);
+            writer.WriteU32LE(event.parameters);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -705,6 +709,9 @@ private:
         for (BytecodeEvent& event : out_.events) {
             event.name = reader.ReadU32LE();
             event.arguments = reader.ReadU32LE();
+            event.id.high = reader.ReadU64LE();
+            event.id.low = reader.ReadU64LE();
+            event.parameters = reader.ReadU32LE();
         }
 
         return Result<void>::Success();
@@ -1064,8 +1071,8 @@ public:
                 }
             }
 
-            // 0이 아닌 안정 ID는 모듈 안에서 하나다(클래스·필드 사이 포함 — 형식 8, 모듈 사이는
-            // host 등록이 본다).
+            // 0이 아닌 안정 ID는 모듈 안에서 하나다(클래스·필드·이벤트 사이 포함 — 형식 8·15,
+            // 모듈 사이는 host 등록이 본다).
             if (!UniqueStableIds(index)) {
                 return Reject(BytecodeLoadError::BadTable);
             }
@@ -1194,8 +1201,11 @@ public:
 
             for (uint32 at = entry.firstEvent; at < entry.firstEvent + entry.eventCount; ++at) {
                 const BytecodeEvent& event = module_.events[at];
+                // 인자와 이름은 함께 있거나 함께 없다(형식 16).
                 if (event.name >= strings ||
-                    (event.arguments != NoBytecodeIndex && event.arguments >= strings)) {
+                    (event.arguments != NoBytecodeIndex && event.arguments >= strings) ||
+                    (event.parameters != NoBytecodeIndex && event.parameters >= strings) ||
+                    (event.arguments == NoBytecodeIndex) != (event.parameters == NoBytecodeIndex)) {
                     return Reject(BytecodeLoadError::BadTable);
                 }
             }
@@ -1209,38 +1219,54 @@ private:
         return !left.IsZero() && left.high == right.high && left.low == right.low;
     }
 
-    // index 클래스와 그 필드의 0이 아닌 ID가 앞선 클래스·필드와 겹치지 않는지다(형식 8).
-    bool UniqueStableIds(uint32 index) const noexcept {
-        const BytecodeClass& entry = module_.classes[index];
-        for (uint32 before = 0; before <= index; ++before) {
-            const BytecodeClass& other = module_.classes[before];
-            if (before < index && SameId(entry.id, other.id)) {
-                return false;
-            }
+    // 클래스 하나의 안정 ID를 차례로(클래스, 필드, 이벤트) visit에 넘긴다. visit가 false면 멈추고
+    // false를 돌려준다.
+    template <typename Visit>
+    bool EachStableId(const BytecodeClass& owner, Visit&& visit) const noexcept {
+        if (!visit(owner.id)) {
+            return false;
+        }
 
-            for (uint32 at = other.firstField; at < other.firstField + other.fieldCount; ++at) {
-                if (SameId(entry.id, module_.classFields[at].id)) {
-                    return false;
-                }
+        for (uint32 at = owner.firstField; at < owner.firstField + owner.fieldCount; ++at) {
+            if (!visit(module_.classFields[at].id)) {
+                return false;
             }
         }
 
-        for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
-            const BytecodeStableId& id = module_.classFields[at].id;
-            for (uint32 before = 0; before < index; ++before) {
-                if (SameId(id, module_.classes[before].id)) {
-                    return false;
-                }
-            }
-
-            for (uint32 prior = 0; prior < at; ++prior) {
-                if (SameId(id, module_.classFields[prior].id)) {
-                    return false;
-                }
+        for (uint32 at = owner.firstEvent; at < owner.firstEvent + owner.eventCount; ++at) {
+            if (!visit(module_.events[at].id)) {
+                return false;
             }
         }
 
         return true;
+    }
+
+    // index 클래스의 0이 아닌 ID(클래스·필드·이벤트 — 형식 8·15)가 앞선 클래스의 ID와도, 같은
+    // 클래스의 앞선 ID와도 겹치지 않는지다.
+    bool UniqueStableIds(uint32 index) const noexcept {
+        const BytecodeClass& entry = module_.classes[index];
+        usize position = 0;
+        return EachStableId(entry, [&](const BytecodeStableId& id) noexcept {
+            const usize mine = position++;
+            if (id.IsZero()) {
+                return true;
+            }
+
+            auto differs = [&](const BytecodeStableId& other) noexcept {
+                return !SameId(id, other);
+            };
+            for (uint32 before = 0; before < index; ++before) {
+                if (!EachStableId(module_.classes[before], differs)) {
+                    return false;
+                }
+            }
+
+            usize seen = 0;
+            return EachStableId(entry, [&](const BytecodeStableId& other) noexcept {
+                return seen++ >= mine || !SameId(id, other);
+            });
+        });
     }
 
     BytecodeRejection Reject(BytecodeLoadError error, uint32 address = NoBytecodeIndex) noexcept {

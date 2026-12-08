@@ -2,10 +2,11 @@
 // PostProcessAmbientOcclusion.usf MainPSandCS의 PS 식을 compute로). pass 입력과 출력 viewport는 같다(step은 setup
 // 사각형, final은 장면 사각형). 픽셀 pix의 UV는 (pix + 0.5) ÷ extent, 화면 위치는 사각형 안 [−1, 1](위가 +y)이다.
 //
-// Rocks 차이: UE 퍼뮤테이션(SHADER_QUALITY 5 × USE_AO_SETUP_AS_INPUT × USE_UPSAMPLE)은 상수 flags로 고른다(같은 식 —
-// 셰이더 컴파일 시간). quad blur(UE ddx_fine·ddy_fine — GLES에 없음)는 8×8 group이 절대 짝수 좌표에 맞춘 2×2 quad의
+// Rocks 차이: UE 퍼뮤테이션(SHADER_QUALITY 5 × USE_AO_SETUP_AS_INPUT × USE_UPSAMPLE)은 상수 flags.x bit로 고른다(같은
+// 식 — 셰이더 컴파일 시간). 1 / extent는 CPU가 넘긴다(flags.yz — GPU 나눗셈 근사를 피한다). quad blur(UE ddx_fine·ddy_fine — GLES에 없음)는 8×8 group이 절대 짝수 좌표에 맞춘 2×2 quad의
 // 가로·세로 짝 값을 groupshared로 읽어 같은 식(짝 = 가운데 − 차이 × 부호)으로 한다. 사각형 밖 짝도 계산만 한다(UE helper
 // lane). level 1 final의 UE 깊이 경계 시험(PAO:1005–1059)은 device Z가 하한보다 작은(먼) 픽셀에 1을 쓰는 것으로 한다.
+// Forward+ final(flags.x bit 6)은 법선을 깊이에서 재구성한다(UE FORWARD_SHADING — upsample 없음, 30.4절 RS7c2).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionPassConstants.rsh"
 #include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
@@ -19,12 +20,24 @@ static const float AoUpsampleDepthTweak = 0.003;
 static const float AoNormalScale = 0.08;
 static const float AoWorldSpaceNormalDepth = 1000.0;
 static const float AoQuadNormalPower = 4.0;
-// 셰이더 품질 4(UE very high)와 그 표본 수다.
+// 셰이더 품질 4(UE very high)다.
 static const uint AoTopQuality = 4u;
+// 표본 집합 크기(3점·6점)와 upsample 표본 수(final 4점·step 9점, step 격자 한 변 3)다.
+static const uint AoSmallSampleCount = 3u;
+static const uint AoLargeSampleCount = 6u;
+static const uint AoFinalUpsampleTaps = 4u;
+static const uint AoStepUpsampleTaps = 9u;
+static const uint AoStepUpsampleSide = 3u;
+// pass 상수 flags.x bit(Renderer/AmbientOcclusionGpu.cpp와 같다)다.
+static const uint AoFlagQualityMask = 7u;
+static const uint AoFlagSetupAsInput = 1u << 3;
+static const uint AoFlagUpsample = 1u << 4;
+static const uint AoFlagDepthBounds = 1u << 5;
+static const uint AoFlagNormalFromDepth = 1u << 6;
 
 // 3점·6점 표본 집합(UE PAOS:118–143)이다.
-static const float2 AoSmallSamples[3] = {float2(0.0, -1.0) * 0.43, float2(0.58, 0.814) * 0.7, float2(-0.58, 0.814)};
-static const float2 AoLargeSamples[6] = {float2(0.000, 0.200),  float2(0.325, 0.101), float2(0.272, -0.396),
+static const float2 AoSmallSamples[AoSmallSampleCount] = {float2(0.0, -1.0) * 0.43, float2(0.58, 0.814) * 0.7, float2(-0.58, 0.814)};
+static const float2 AoLargeSamples[AoLargeSampleCount] = {float2(0.000, 0.200),  float2(0.325, 0.101), float2(0.272, -0.396),
                                          float2(-0.385, -0.488), float2(-0.711, 0.274), float2(0.060, 0.900)};
 // 품질마다 단계 수(UE SAMPLE_STEPS)다.
 static const uint AoQualitySteps[5] = {1u, 1u, 2u, 3u, 3u};
@@ -67,10 +80,10 @@ float AoUpsample(float sceneDepth, float2 uv, float3 centerNormal, bool setupAsI
     const float2 uvMax = (float2(rect.zw) - 0.5) * inverse;
     float weightSum = AoWeightEpsilon;
     float accumulated = AoWeightEpsilon;
-    const uint count = setupAsInput ? 9u : 4u;
+    const uint count = setupAsInput ? AoStepUpsampleTaps : AoFinalUpsampleTaps;
     for (uint i = 0u; i < count; ++i) {
         // final 4점(UE AO_UPSAMPLE_QUALITY 0)·step 9점(1)이다.
-        const float2 offset = setupAsInput ? float2(float(i % 3u) - 1.0, float(i / 3u) - 1.0)
+        const float2 offset = setupAsInput ? float2(float(i % AoStepUpsampleSide) - 1.0, float(i / AoStepUpsampleSide) - 1.0)
                                            : float2((i & 1u) != 0u ? 0.5 : -0.5, i < 2u ? 0.5 : -0.5);
         const float2 sampleUv = clamp(uv + offset * inverse, uvMin, uvMax);
         const float ao = downsampledAo.Load(int3(AoPointTexel(sampleUv, size), 0)).r;
@@ -91,12 +104,13 @@ float4 AoCenterPixel(int2 pixel) {
     const float4 params2 = AmbientOcclusionPass.params2;
     const float4 params3 = AmbientOcclusionPass.params3;
     const int4 rect = AmbientOcclusionPass.rect;
-    const uint quality = AmbientOcclusionPass.flags.x;
-    const bool setupAsInput = AmbientOcclusionPass.flags.y != 0u;
-    const bool upsample = AmbientOcclusionPass.flags.z != 0u;
+    const uint flags = AmbientOcclusionPass.flags.x;
+    const uint quality = flags & AoFlagQualityMask;
+    const bool setupAsInput = (flags & AoFlagSetupAsInput) != 0u;
+    const bool upsample = (flags & AoFlagUpsample) != 0u;
 
-    const int2 extent = setupAsInput ? AoColorSize(setupInput) : AoDepthSize();
-    const float2 uv = (float2(pixel) + 0.5) * (1.0 / float2(extent));
+    const float2 extentInverse = asfloat(AmbientOcclusionPass.flags.yz);
+    const float2 uv = (float2(pixel) + 0.5) * extentInverse;
     const float2 viewUv = (float2(pixel - rect.xy) + 0.5) / float2(rect.zw);
     const float2 screenPos = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     const float invTanHalfFov = params3.w;
@@ -111,7 +125,12 @@ float4 AoCenterPixel(int2 pixel) {
         worldNormal = setupInput.Load(int3(AoPointTexel(frac(uv), size), 0)).xyz * 2.0 - 1.0;
     } else {
         sceneDepth = AoSceneDepth(uv);
-        worldNormal = AoGBufferNormal(uv);
+        // Forward+는 GBuffer가 없어 깊이에서 법선을 재구성한다(UE FORWARD_SHADING — 30.4절 RS7c2).
+        if ((flags & AoFlagNormalFromDepth) != 0u) {
+            worldNormal = AoReconstructNormalFromDepth(pixel);
+        } else {
+            worldNormal = AoGBufferNormal(uv);
+        }
     }
 
     const float3 viewNormal = normalize(mul(worldNormal, (float3x3)translatedWorldToView));
@@ -128,10 +147,11 @@ float4 AoCenterPixel(int2 pixel) {
     const float2 screenSpacePos = viewPosition.xy / viewPosition.z;
     const float3 scaledNormal = viewNormal * (AoNormalScale * lerp(sceneDepth, AoWorldSpaceNormalDepth, params2.z));
 
-    const uint sampleCount = (setupAsInput || quality == AoTopQuality) ? 6u : 3u;
+    const uint sampleCount = (setupAsInput || quality == AoTopQuality) ? AoLargeSampleCount : AoSmallSampleCount;
     const uint steps = AoQualitySteps[min(quality, AoTopQuality)];
     for (uint i = 0u; i < sampleCount; ++i) {
-        const float2 unrotated = sampleCount == 6u ? AoLargeSamples[i] : AoSmallSamples[min(i, 2u)];
+        const float2 unrotated =
+            sampleCount == AoLargeSampleCount ? AoLargeSamples[i] : AoSmallSamples[min(i, AoSmallSampleCount - 1u)];
         const float2 localRandom = unrotated.x * randomBase.xy + unrotated.y * randomBase.zw;
         float3 accumulator = 0.0;
         for (uint step = 0u; step < steps; ++step) {
@@ -177,7 +197,7 @@ void AmbientOcclusionCompute(uint3 groupId : SV_GroupID, uint3 groupThread : SV_
     const uint2 thread = groupThread.xy;
     AoQuadValues[thread.y * AO_GROUP_SIDE + thread.x] = center;
     GroupMemoryBarrierWithGroupSync();
-    const uint quality = AmbientOcclusionPass.flags.x;
+    const uint quality = AmbientOcclusionPass.flags.x & AoFlagQualityMask;
     if (quality == 1u || quality == 2u) {
         const float4 dX = AoQuadValues[thread.y * AO_GROUP_SIDE + (thread.x | 1u)] -
                           AoQuadValues[thread.y * AO_GROUP_SIDE + (thread.x & ~1u)];
@@ -201,7 +221,8 @@ void AmbientOcclusionCompute(uint3 groupId : SV_GroupID, uint3 groupThread : SV_
         return;
     }
 
-    if (AmbientOcclusionPass.flags.w != 0u && sceneDepth.Load(int3(pixel, 0)) < AmbientOcclusionPass.params2.y) {
+    if ((AmbientOcclusionPass.flags.x & AoFlagDepthBounds) != 0u &&
+        sceneDepth.Load(int3(pixel, 0)) < AmbientOcclusionPass.params2.y) {
         value = 1.0;
     }
 

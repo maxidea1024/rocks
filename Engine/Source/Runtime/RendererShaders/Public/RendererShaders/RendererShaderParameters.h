@@ -163,6 +163,10 @@ struct alignas(16) ForwardLightResources {
     // 반사 capture cube array(trilinear clamp — 30.3절 RS7b3, 층 = slot × 6 + face)다. capture가
     // 없는 장면·capture face view는 1층 검은 배열이다.
     GraphTextureParameter<shader::ShaderTextureCubeArray<>> reflectionCubeArray;
+    // Forward+ 화면 AO(R — UE OpaqueBasePass.IndirectOcclusionTexture, 30.4절 RS7c2)다.
+    // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
+    // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은
@@ -469,7 +473,7 @@ struct alignas(16) AmbientOcclusionSetupConstants {
     shader::ShaderInt4 outputRect;
     // (1 / 입력 extent x·y, ThresholdInverse, 0)이다.
     shader::ShaderFloat4 extents;
-    // (BufferBilinearUVMinMax.zw — 장면 사각형 끝 UV, 0, 0)이다.
+    // (BufferBilinearUVMinMax.zw — 장면 사각형 끝 UV, 입력 크기 ÷ 출력 크기 x·y)다.
     shader::ShaderFloat4 bufferUv;
 };
 
@@ -491,7 +495,8 @@ struct alignas(16) AmbientOcclusionPassConstants {
     // pass 사각형(min x·y, 크기 x·y)과 upsample 원본 사각형(min x·y, max x·y)이다.
     shader::ShaderInt4 rect;
     shader::ShaderInt4 downsampledRect;
-    // (셰이더 품질 0–4, setup 입력 1·0, upsample 1·0, 깊이 경계 시험 1·0)이다.
+    // (bit 묶음 — 0–2 셰이더 품질, 3 setup 입력, 4 upsample, 5 깊이 경계 시험, asuint(1 / extent
+    // x·y), 0)이다(30.4절 개정 121).
     shader::ShaderUint4 flags;
 };
 

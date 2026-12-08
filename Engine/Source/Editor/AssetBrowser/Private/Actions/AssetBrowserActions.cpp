@@ -52,6 +52,7 @@ constexpr TextLiteral RenameOperationText = Loc("AssetBrowser.Operation.Rename",
 constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Move");
 constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
+constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -60,6 +61,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return DuplicateOperationText;
     case AssetOperationKind::Delete:
         return DeleteOperationText;
+    case AssetOperationKind::Import:
+        return ImportOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -166,8 +169,11 @@ Text AssetBrowserActions::HistoryLabel(Allocator& allocator, const AssetOperatio
             {{"Operation", OperationText(allocator, first)}, {"Count", record->steps.Size()}});
     }
 
-    auto before = ParseLogicalPath(allocator, first.before.View());
-    const StringView name = before ? before.Value().Name() : first.before.View();
+    // 이름은 원래 경로의 마지막 마디다(임포트는 before가 OS 경로라 만든 패키지 after — 23.3절 5).
+    const StringView named =
+        first.kind == AssetOperationKind::Import ? first.after.View() : first.before.View();
+    auto before = ParseLogicalPath(allocator, named);
+    const StringView name = before ? before.Value().Name() : named;
     return Text::Format(
         undo ? UndoOneText : RedoOneText,
         {{"Operation", OperationText(allocator, first)}, {"Name", Text::FromValue(name)}});
@@ -191,6 +197,7 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     busy_ = true;
     action_ = action;
     mode_ = AssetDeleteMode::Normal;
+    engine_ = false;
     next_ = 0;
     onDone_ = rocks::Move(onDone);
     result_.select.Clear();
@@ -303,6 +310,96 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     return Result<void>::Success();
 }
 
+bool AssetBrowserActions::CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
+                                    uint32 targetFolder) noexcept {
+    const AssetBrowserFolder* target = model.Folder(targetFolder);
+    if (target == nullptr || paths.IsEmpty()) {
+        return false;
+    }
+
+    const StringView targetKey = target->key.View();
+    for (const StringView path : paths) {
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+        if (!entry.IsValid()) {
+            return false;
+        }
+
+        StringView key;
+        uint32 parent = AssetBrowserNoFolder;
+        if (entry.folder) {
+            const AssetBrowserFolder& folder = *model.Folder(entry.index);
+            key = folder.key.View();
+            parent = folder.parent;
+            // 마운트 뿌리는 옮기지 않는다.
+            if (parent == AssetBrowserNoFolder) {
+                return false;
+            }
+        } else {
+            const AssetBrowserItem& item = model.ItemAt(entry.index);
+            key = item.key.View();
+            parent = item.folder;
+        }
+
+        // 다른 마운트·제자리·자기 자신은 거부한다.
+        if (model.Folder(parent)->mount != target->mount || parent == targetFolder ||
+            key == targetKey) {
+            return false;
+        }
+
+        // 폴더를 자기 아래로 옮기지 않는다.
+        const usize length = key.ByteCount();
+        if (entry.folder && targetKey.ByteCount() > length &&
+            targetKey.SliceBytes(0, length) == key && targetKey.Data()[length] == '/') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringView targetFolder,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Move, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    auto group = session_.BeginGroup();
+    if (!group) {
+        Fail(group.Error(), paths.IsEmpty() ? StringView() : paths[0]);
+        return Result<void>::Success();
+    }
+
+    group_ = rocks::Move(group.Value());
+    String target(allocator_);
+    for (const StringView path : paths) {
+        // 같은 이름으로 대상 폴더 안에 둔다(경로 마지막 구성 요소).
+        usize slash = path.ByteCount();
+        while (slash > 0 && path.Data()[slash - 1] != '/') {
+            --slash;
+        }
+
+        const StringView name = path.SliceBytes(slash, path.ByteCount() - slash);
+        if (!target.TryAssign(targetFolder) || !target.TryAppend("/") || !target.TryAppend(name)) {
+            Fail(ErrorCode::OutOfMemory, path);
+            return Result<void>::Success();
+        }
+
+        if (auto moved = session_.Move(path, target.View(), report_); !moved) {
+            Fail(moved.Error(), path);
+            return Result<void>::Success();
+        }
+
+        result_.changed = true;
+        if (!AddSelect(report_.path.View())) {
+            Log::Warning(LogAssetBrowser, "The moved asset '{Path}' could not be selected",
+                         report_.path.View());
+        }
+    }
+
+    Finish();
+    return Result<void>::Success();
+}
+
 Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
     const usize count = paths_.Size();
     if (auto reserved = ids_.TryReserve(count); !reserved) {
@@ -313,6 +410,7 @@ Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
     for (const String& path : paths_) {
         AssetId id{};
         if (auto parsed = ParseLogicalPath(allocator_, path.View()); parsed) {
+            engine_ = engine_ || parsed.Value().GetMount() == AssetMount::Engine;
             if (auto entry = session_.Service().Index().FindByPath(parsed.Value()); entry) {
                 id = entry.Value()->id;
             } else if (auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
@@ -470,7 +568,8 @@ void AssetBrowserActions::AskDelete() noexcept {
     const AssetBrowserDeletePrompt prompt{.count = paths_.Size(),
                                           .referencers =
                                               Span<const String>(referencers_.Data(), shown),
-                                          .hiddenReferencers = referencers_.Size() - shown};
+                                          .hiddenReferencers = referencers_.Size() - shown,
+                                          .engine = engine_};
     prompter_.ConfirmDelete(prompt, AssetBrowserPrompter::DeleteCallback::CreateWeakLambda(
                                         token_, [this](AssetBrowserDeleteChoice choice) noexcept {
                                             if (choice == AssetBrowserDeleteChoice::Cancel) {
@@ -548,7 +647,8 @@ Result<void> AssetBrowserActions::CollectReplaySelect(bool undo) noexcept {
 
     for (const AssetOperationStep& step : record->steps) {
         StringView path;
-        if (undo && step.kind != AssetOperationKind::Duplicate) {
+        // 되돌린 복제·임포트는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
+        if (undo && !CreatesPackage(step.kind)) {
             path = step.before.View();
         } else if (!undo && step.kind != AssetOperationKind::Delete) {
             path = step.after.View();

@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/ChartStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/HeaderRowStyle.h>
@@ -125,6 +126,8 @@ public:
     Result<void> SetValue(StringView name, const SpinBoxStyle& value) noexcept;
     Result<void> SetValue(StringView name, const ColorPickerStyle& value) noexcept;
     const ColorPickerStyle* FindValue(StringView name, const ColorPickerStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const ChartStyle& value) noexcept;
+    const ChartStyle* FindValue(StringView name, const ChartStyle*) const noexcept;
     const SpinBoxStyle* FindValue(StringView name, const SpinBoxStyle*) const noexcept;
     Result<void> SetValue(StringView name, const HeaderRowStyle& value) noexcept;
     const HeaderRowStyle* FindValue(StringView name, const HeaderRowStyle*) const noexcept;
@@ -187,6 +190,7 @@ private:
     Array<Entry<SliderStyle>> sliders_;
     Array<Entry<SpinBoxStyle>> spinBoxes_;
     Array<Entry<ColorPickerStyle>> colorPickers_;
+    Array<Entry<ChartStyle>> charts_;
     Array<Entry<HeaderRowStyle>> headerRows_;
     Array<Entry<SplitterStyle>> splitters_;
     Array<Entry<TableRowStyle>> tableRows_;

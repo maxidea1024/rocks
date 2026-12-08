@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/DragOperation.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -77,6 +78,11 @@ public:
     uint32 created = 0;
     uint32 bound = 0;
     bool cycle = false;
+};
+
+// 행 끌기 시험 연산이다.
+class ListRowDragOperation final : public DragOperation {
+    ROCKS_UI_DRAG_OPERATION(ListRowDragOperation, DragOperation)
 };
 
 // 원하는 높이를 가진 행이다(Measured 시험 — 항목마다 높이가 다르다).
@@ -394,6 +400,137 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     REQUIRE(tree.Value()->SetExpanded(1, false));
     REQUIRE(app.UpdatePaintCache(bounds, 1));
     CHECK(tree.Value()->RowCount() == 2);
+    app.SetRoot({});
+}
+
+// 행 끌기(Docs/Design/RocksStrata 22.5절 ST8a5c 1 — UE STableRow): 누름이 감지를 원하고 문턱을
+// 넘으면 누른 키로 부른다. 여럿 고른 중 고른 항목 누름은 놓을 때 고르고(끌기 없이 놓으면 그것만),
+// 끌기가 시작되면 고른 것을 그대로 둔다. 하나만 고른 누름·수식 키 누름은 바로 고른다.
+TEST(UiFramework_ListRowDragKeepsMultiSelection) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 10;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    auto operation = SharedPtr<ListRowDragOperation>::TryMake(allocator);
+    REQUIRE(list && operation);
+    ListView& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(view.SetRowHeight(10));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({80, 60}, {}), 1));
+    uint64 dragged = 0;
+    SharedPtr<DragOperation> started = operation.Value();
+    view.SetOnRowDragDetected(ListView::RowDragHandler::CreateLambda(
+        [&dragged, &started](uint64 key, const PointerEvent&) noexcept {
+            dragged = key;
+            return PointerReply{.handled = true, .beginDrag = started};
+        }));
+    const auto click = [&app](Vec2 at) noexcept {
+        return app.RoutePointer({PointerEventType::Down, at, 0}).IsOk() &&
+               app.RoutePointer({PointerEventType::Up, at, 0}).IsOk();
+    };
+    const auto controlClick = [&app, &click](Vec2 at) noexcept {
+        return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)).IsOk() &&
+               click(at) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)).IsOk();
+    };
+
+    // 하나만 고른 누름은 바로 고른다(Down에서).
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(1));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    REQUIRE(controlClick({2, 22}));
+    CHECK(view.SelectedKeys().Size() == 2 && view.IsSelected(1) && view.IsSelected(3));
+
+    // 고른 항목 누름은 놓을 때까지 고른 것을 두고, 끌기 없이 놓으면 그것만 고른다.
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 2);
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(1) && dragged == 0);
+
+    // 끌기가 시작되면 누른 키로 부르고 고른 것을 그대로 둔다(놓은 뒤에도).
+    REQUIRE(controlClick({2, 22}));
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 22}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {12, 22}, 0}));
+    CHECK(dragged == 3 && app.IsDragging(0) && view.SelectedKeys().Size() == 2);
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {12, 40}, 0}));
+    CHECK(!app.IsDragging(0) && view.SelectedKeys().Size() == 2 && view.IsSelected(1) &&
+          view.IsSelected(3));
+
+    // 끌기를 끄면 고른 항목 누름도 바로 고른다.
+    view.SetOnRowDragDetected({});
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(1));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    app.SetRoot({});
+}
+
+// 행 끌기 미룬 누름의 끝(ST8a5c 리뷰 권장 1·2): Cancel은 선택을 바꾸지 않고, capture만 잃은
+// 누름은 다음 빈 자리 누름에 섞이지 않으며, handler가 끌기를 거절하면 놓을 때 누른 것만 고른다.
+// Single 모드는 묶여 있어도 Down에서 바로 고른다.
+TEST(UiFramework_ListRowDragDeferredPressEnds) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 3;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(view.SetRowHeight(10));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({80, 60}, {}), 1));
+    uint32 detected = 0;
+    view.SetOnRowDragDetected(
+        ListView::RowDragHandler::CreateLambda([&detected](uint64, const PointerEvent&) noexcept {
+            ++detected;
+            return PointerReply{.handled = true};
+        }));
+    const auto click = [&app](Vec2 at) noexcept {
+        return app.RoutePointer({PointerEventType::Down, at, 0}).IsOk() &&
+               app.RoutePointer({PointerEventType::Up, at, 0}).IsOk();
+    };
+    const auto selectBoth = [&app, &click, &view]() noexcept {
+        view.ClearSelection();
+        return click({2, 2}) &&
+               app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)).IsOk() &&
+               click({2, 22}) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)).IsOk() &&
+               view.SelectedKeys().Size() == 2;
+    };
+
+    // 빈 자리 누름의 기준 결과다(미룬 누름 없이).
+    REQUIRE(selectBoth());
+    REQUIRE(click({2, 50}));
+    const usize emptyClick = view.SelectedKeys().Size();
+
+    // Cancel로 끝난 미룬 누름은 선택을 바꾸지 않는다.
+    REQUIRE(selectBoth());
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Cancel, {2, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 2);
+
+    // capture만 잃은 미룬 누름은 버린다 — 다음 빈 자리 누름은 기준과 같다.
+    REQUIRE(selectBoth());
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    app.CancelAllPointers();
+    REQUIRE(click({2, 50}));
+    CHECK(view.SelectedKeys().Size() == emptyClick);
+
+    // handler가 끌기를 거절하면(beginDrag 없음) 놓을 때 누른 것만 고른다.
+    REQUIRE(selectBoth());
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {12, 2}, 0}));
+    CHECK(detected == 1 && !app.IsDragging(0) && view.SelectedKeys().Size() == 2);
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {12, 2}, 0}));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(1));
+
+    // Single은 Down에서 바로 고른다.
+    view.SetSelectionMode(ListSelectionMode::Single);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 22}, 0}));
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(3));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 22}, 0}));
     app.SetRoot({});
 }
 

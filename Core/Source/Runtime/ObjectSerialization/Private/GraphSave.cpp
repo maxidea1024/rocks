@@ -1004,9 +1004,16 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
         return Output::Failure(resolved.Error());
     }
 
-    if (auto classified = ClassifyDeclaredSubobjects(nodes, context, registry, access,
-                                                     options.writeNodeTable, budget.Value());
-        !classified) {
+    // 선언 subobject 가리기는 출력 NodeTable의 노드 종류만 정한다. 참조만 저장(LP3f)은 출력이 없고
+    // 이름 버퍼도 모으지 않으므로 가리지 않는다(레벨 저장 검증이 선언 subobject를 가진 Actor를
+    // 거부하지 않는다 — LevelPackage 02장 2.6절). 한도 청구는 가리기와 같은 양(노드 수)이다.
+    if (options.referencesOnly) {
+        if (auto spent = budget.Value().Spend(nodes.Size()); !spent) {
+            return Output::Failure(spent.Error());
+        }
+    } else if (auto classified = ClassifyDeclaredSubobjects(nodes, context, registry, access,
+                                                            options.writeNodeTable, budget.Value());
+               !classified) {
         return Output::Failure(classified.Error());
     }
 

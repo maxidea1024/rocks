@@ -143,8 +143,8 @@ Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& ro
     }
 
     auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
-    auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
-    auto clear = MakeTextButton(context, "Clear Cache", DefaultButtonStyle());
+    auto load = MakeTextButton(context, "Load");
+    auto clear = MakeTextButton(context, "Clear Cache");
     auto image = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
     auto custom = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
     auto status = MakeText(context, "");
@@ -190,15 +190,17 @@ StringView CommitPrefix(TextCommitReason reason) noexcept {
                                              : StringView("Committed (focus lost)");
 }
 
-// 레이블이 붙은 체크 상자를 style로 만든다.
-Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const CheckBoxStyle& style,
-                                               CheckState state, StringView label) noexcept {
+// 레이블이 붙은 체크 상자를 활성 앱 스타일의 styleName 항목(없으면 fallback())으로 만든다(밀도·
+// 테마를 바꾸면 다시 찾는다 — Docs/Design/UiToolkit 42.7절 UWS5).
+Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, StringView styleName,
+                                               CheckBoxStyleSource fallback, CheckState state,
+                                               StringView label) noexcept {
     auto check = SharedPtr<CheckBox>::TryMake(context.allocator, context.allocator);
     if (!check) {
         return check;
     }
 
-    auto result = check.Value()->SetCheckBoxStyle(style);
+    auto result = check.Value()->SetThemeCheckBoxStyle(styleName, fallback);
     if (result) {
         result = check.Value()->SetState(state);
     }
@@ -221,16 +223,19 @@ Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const Ch
 // UE처럼 호출자가 묶는다).
 void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                       CheckSamples& samples) noexcept {
-    auto toggle =
-        MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(), CheckState::Checked, "On");
-    auto toggleOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(),
-                                        CheckState::Unchecked, "Off");
-    auto alt = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
-                                  CheckState::Checked, "On");
-    auto altOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
-                                     CheckState::Unchecked, "Off");
-    auto transparent = MakeStyledCheckBox(context, DefaultTransparentCheckBoxStyle(),
-                                          CheckState::Checked, "Transparent");
+    auto toggle = MakeStyledCheckBox(context, ToggleButtonCheckBoxStyleName,
+                                     DefaultToggleButtonCheckBoxStyle, CheckState::Checked, "On");
+    auto toggleOff =
+        MakeStyledCheckBox(context, ToggleButtonCheckBoxStyleName, DefaultToggleButtonCheckBoxStyle,
+                           CheckState::Unchecked, "Off");
+    auto alt = MakeStyledCheckBox(context, ToggleButtonCheckBoxAltStyleName,
+                                  DefaultToggleButtonCheckBoxAltStyle, CheckState::Checked, "On");
+    auto altOff =
+        MakeStyledCheckBox(context, ToggleButtonCheckBoxAltStyleName,
+                           DefaultToggleButtonCheckBoxAltStyle, CheckState::Unchecked, "Off");
+    auto transparent =
+        MakeStyledCheckBox(context, TransparentCheckBoxStyleName, DefaultTransparentCheckBoxStyle,
+                           CheckState::Checked, "Transparent");
     if (!status.Take(toggle, "Toggle Button") || !status.Take(toggleOff) || !status.Take(alt) ||
         !status.Take(altOff) || !status.Take(transparent)) {
         return;
@@ -246,7 +251,7 @@ void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     constexpr const char* RadioLabels[RadioSampleCount] = {"One", "Two", "Three"};
     SharedPtr<Element> radios[RadioSampleCount];
     for (usize i = 0; i < RadioSampleCount; ++i) {
-        auto radio = MakeStyledCheckBox(context, DefaultRadioButtonStyle(),
+        auto radio = MakeStyledCheckBox(context, RadioButtonStyleName, DefaultRadioButtonStyle,
                                         i == 0 ? CheckState::Checked : CheckState::Unchecked,
                                         RadioLabels[i]);
         if (!status.Take(radio, "Radio Button")) {
@@ -537,11 +542,11 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 버튼(UE 824–948행).
     one("Primary Button", "Button + PrimaryButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", PrimaryButtonStyle())));
+        AsElement(MakeTextButton(context, "Label", PrimaryButtonStyleName, PrimaryButtonStyle)));
     one("Default/Secondary Button", "Button + DefaultButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", DefaultButtonStyle())));
+        AsElement(MakeTextButton(context, "Label")));
     one("Simple Button", "Button + SimpleButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", SimpleButtonStyle())));
+        AsElement(MakeTextButton(context, "Label", SimpleButtonStyleName, SimpleButtonStyle)));
 
     // 체크 상자(UE 1030–1062행): 레이블 없는 상자 넷(해제·해제·체크·미정), 그리고 레이블 붙은 변형.
     {
@@ -603,7 +608,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
                          return AsElement(MakeText(*target, ComboItems[index]));
                      })});
             if (built) {
-                built = combo.Value()->SetComboStyle(DefaultSimpleComboBoxStyle());
+                built = combo.Value()->SetThemeComboStyle(SimpleComboBoxStyleName,
+                                                          DefaultSimpleComboBoxStyle);
             }
 
             if (status.Take(built)) {
@@ -653,8 +659,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 간격(UE 1290행): 두 버튼 사이 고정 간격.
     {
-        auto left = MakeTextButton(context, "Left", DefaultButtonStyle());
-        auto right = MakeTextButton(context, "Right", DefaultButtonStyle());
+        auto left = MakeTextButton(context, "Left");
+        auto right = MakeTextButton(context, "Right");
         auto spacer = Sized(context, {}, SpacerSize);
         if (status.Take(left) && status.Take(right) && status.Take(spacer)) {
             const SharedPtr<Element> parts[] = {left.Value(), spacer.Value(), right.Value()};
@@ -752,8 +758,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 툴팁: 글자 툴팁과 제목·단축키·설명 툴팁(같은 테마색 둥근 바탕 — 9.1절 UW4t 정정).
     {
-        auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
-        auto rich = MakeTextButton(context, "Rich tip", DefaultButtonStyle());
+        auto plain = MakeTextButton(context, "Hover me");
+        auto rich = MakeTextButton(context, "Rich tip");
         auto tipShaper =
             SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
         if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
@@ -780,8 +786,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     // 작업 표시줄 주의(다른 창을 앞에 둔 사이 깜박이는지 사람이 본다).
     WindowFlashSamples windowFlash;
     {
-        auto flash = MakeTextButton(context, "Window Flash", DefaultButtonStyle());
-        auto attention = MakeTextButton(context, "Request Attention", DefaultButtonStyle());
+        auto flash = MakeTextButton(context, "Window Flash");
+        auto attention = MakeTextButton(context, "Request Attention");
         if (status.Take(flash) && status.Take(attention)) {
             Button* flashButton = flash.Value().Get();
             flashButton->SetOnClicked(Delegate<void()>::CreateLambda([flashButton]() noexcept {

@@ -30,6 +30,7 @@ ComboBoxStyle MakeSimpleComboBoxStyle(const StyleMetrics& metrics) noexcept;
 SpinBoxStyle MakeSpinBoxStyle(const StyleMetrics& metrics) noexcept;
 SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexcept;
 ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept;
+ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
 SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;

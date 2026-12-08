@@ -1,3 +1,4 @@
+#include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Actions/AssetBrowserActions.h"
 #include "../Private/Model/AssetBrowserModel.h"
@@ -15,7 +16,8 @@
 // 바꾸기· 점유 실패 알림, 여러 개 복제(고를 경로·기록 하나·하나면 이름 편집), 삭제 확인
 // 취소·Delete·참조되면 Force만·고른 것끼리 참조는 Delete로 지워짐(참조자 먼저 순서), 편집 버리기 한
 // 번 묻기·아니오면 취소, 중간 실패에서 멈춤, undo·redo 고를 경로와 편집 버리기, 실패 갈래, 수명
-// 표지가 죽은 뒤 답한 콜백 무시를 본다.
+// 표지가 죽은 뒤 답한 콜백 무시를 본다. 임포트 단계(23장 23.3절 5): 되돌리기 문구는 만든 패키지
+// 이름("Undo Import 'Rock'"·여러 출력이면 개수), undo는 고를 것 없음, redo는 만든 패키지를 고른다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -50,9 +52,13 @@ public:
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
                        DeleteCallback&& onAnswer) noexcept override {
         ++deleteAsked;
+        Delegate<void()> before = Move(beforeDeleteAnswer);
+        (void)before.ExecuteIfBound();
         lastCount = prompt.count;
         lastReferenced = prompt.IsReferenced();
         lastHidden = prompt.hiddenReferencers;
+        lastEngine = prompt.engine;
+        lastForce = prompt.RequiresForce();
         referencers.Clear();
         for (const String& path : prompt.referencers) {
             String copy(referencers.GetAllocator());
@@ -71,6 +77,8 @@ public:
     void ConfirmDiscard(usize dirtyCount, ConfirmCallback&& onAnswer) noexcept override {
         ++discardAsked;
         lastDirty = dirtyCount;
+        Delegate<void()> before = Move(beforeDiscardAnswer);
+        (void)before.ExecuteIfBound();
         if (defer) {
             pendingDiscard = Move(onAnswer);
             return;
@@ -95,12 +103,21 @@ public:
     usize lastDirty = 0;
     usize lastHidden = 0;
     bool lastReferenced = false;
+    bool lastEngine = false;
+    bool lastForce = false;
+    // 편집 버리기 물음에 답하기 직전에 부른다(확인 뒤 dirty가 되는 경로 — 한 번 쓰고 지운다).
+    Delegate<void()> beforeDiscardAnswer;
+    // 삭제 확인에 답하기 직전에 부른다(한 번 쓰고 지운다).
+    Delegate<void()> beforeDeleteAnswer;
     Array<String> referencers;
     Array<AssetBrowserFailureKind> failures;
     Array<String> failurePaths;
     DeleteCallback pendingDelete;
     ConfirmCallback pendingDiscard;
 };
+
+// /Engine 삭제 시험 패키지 id다.
+constexpr uint64 ActionsEngineProbeId = 2981;
 
 // 문구를 원문 문맥으로 해석해 기대 문자열과 비교한다.
 bool ShowsAs(const Text& text, StringView expected) noexcept {
@@ -251,12 +268,32 @@ TEST(AssetBrowserActions_DeleteFlow) {
     CHECK(fixture.done.select.Size() == 2 && scene.Entry("/Game/Hero") != nullptr &&
           scene.Entry("/Game/Villain") != nullptr);
 
-    // 참조되면 Force Delete로만 지운다.
+    // 참조되면 Force Delete로만 지운다. undo 뒤 redo도 Force로 다시 지운다(단계가 Force를 기억 —
+    // ST8a5b 리뷰 필수 2).
     prompter.deleteChoice = AssetBrowserDeleteChoice::ForceDelete;
     REQUIRE(fixture.actions.Delete(hero, fixture.done.Callback()));
-    CHECK(prompter.lastReferenced && scene.Entry("/Game/Hero") == nullptr);
+    CHECK(prompter.lastReferenced && prompter.lastForce && !prompter.lastEngine &&
+          scene.Entry("/Game/Hero") == nullptr);
+    REQUIRE(history.PeekUndo() != nullptr && history.PeekUndo()->steps[0].force);
     REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
     REQUIRE(scene.Entry("/Game/Hero") != nullptr);
+    const usize failuresBefore = prompter.failures.Size();
+    REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
+    CHECK(fixture.done.changed && scene.Entry("/Game/Hero") == nullptr &&
+          prompter.failures.Size() == failuresBefore && !history.CanRedo());
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    REQUIRE(scene.Entry("/Game/Hero") != nullptr);
+
+    // /Engine 에셋은 참조자가 보이지 않아도 Force Delete만 있다(ST8a5b 리뷰 필수 1) — redo도 같다.
+    REQUIRE(scene.CreateSaved("/Engine/Probe", ActionsEngineProbeId));
+    const StringView probe[] = {"/Engine/Probe"};
+    REQUIRE(fixture.actions.Delete(probe, fixture.done.Callback()));
+    CHECK(prompter.lastEngine && prompter.lastForce && !prompter.lastReferenced &&
+          scene.Entry("/Engine/Probe") == nullptr && prompter.failures.Size() == failuresBefore);
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    REQUIRE(scene.Entry("/Engine/Probe") != nullptr);
+    REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
+    CHECK(scene.Entry("/Engine/Probe") == nullptr && prompter.failures.Size() == failuresBefore);
 
     // 열린 dirty는 한 번 묻는다 — 아니오면 취소, 예면 버리고 지운다.
     const AssetId leaf = FixedId(LeafId);
@@ -272,6 +309,34 @@ TEST(AssetBrowserActions_DeleteFlow) {
     REQUIRE(fixture.actions.Delete(leafPath, fixture.done.Callback()));
     CHECK(prompter.discardAsked == 2 && scene.Entry("/Game/Leaf") == nullptr &&
           scene.session.Packages().Find(leaf) == nullptr);
+
+    // undo·redo 중 열린 dirty는 편집 버리기를 묻고 다시 한다 — redo(다시 지우기)가 dirty를 만나는
+    // 경로다(22.5절 ST8a5b 10). 아니오면 기록은 redo 쪽에 남는다.
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    REQUIRE(scene.Entry("/Game/Leaf") != nullptr);
+    REQUIRE(scene.session.Packages().Open(leaf) && scene.session.Packages().MarkDirty(leaf));
+    const usize discardBefore = prompter.discardAsked;
+    prompter.discardAnswer = false;
+    REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discardBefore + 1 && scene.Entry("/Game/Leaf") != nullptr &&
+          history.CanRedo());
+    prompter.discardAnswer = true;
+    REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discardBefore + 2 && scene.Entry("/Game/Leaf") == nullptr &&
+          !history.CanRedo());
+
+    // 확인한 뒤 dirty가 된 항목은 그 항목에 한 번 더 묻는다(RunDelete 재질문 — 참조자 없는
+    // Villain).
+    const AssetId villain = FixedId(VillainId);
+    REQUIRE(scene.session.Packages().Open(villain));
+    prompter.beforeDeleteAnswer = Delegate<void()>::CreateLambda(
+        [&scene, villain]() noexcept { (void)scene.session.Packages().MarkDirty(villain); });
+    const StringView villainPath[] = {"/Game/Villain"};
+    REQUIRE(fixture.actions.Delete(villainPath, fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discardBefore + 3 && prompter.lastDirty == 1 &&
+          scene.Entry("/Game/Villain") == nullptr);
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    REQUIRE(scene.Entry("/Game/Villain") != nullptr);
 
     // 중간 실패에서 멈춘다(앞의 것은 남고 기록은 하나).
     REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
@@ -322,6 +387,119 @@ TEST(AssetBrowserActions_FailuresAndLifetime) {
 
     (void)prompter.pendingDelete.ExecuteIfBound(AssetBrowserDeleteChoice::Delete);
     CHECK(done.calls == 0 && scene.Entry("/Game/Leaf") != nullptr);
+}
+
+// 끌어 옮기기 흐름이다(22.5절 ST8a5c 2·3·4).
+TEST(AssetBrowserActions_MoveTo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-move", "actions-move-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    const editor::AssetOperationHistory& history = scene.session.History();
+
+    // 하위 폴더 /Game/Props/Deep을 만든다(Leaf를 그 안으로 옮긴다).
+    AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.Move("/Game/Leaf", "/Game/Props/Deep/Leaf", report));
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    const uint32 deep = model.FindFolderByPath("/Game/Props/Deep");
+    const uint32 engine = model.FindFolderByPath("/Engine");
+    REQUIRE(game != editor::AssetBrowserNoFolder && props != editor::AssetBrowserNoFolder &&
+            deep != editor::AssetBrowserNoFolder);
+
+    // 놓을 곳 판정: All·제자리·자기 자신·자기 아래·마운트 뿌리·다른 마운트는 거부한다.
+    const StringView base[] = {"/Game/Base"};
+    const StringView propsFolder[] = {"/Game/Props"};
+    const StringView leaf[] = {"/Game/Props/Deep/Leaf"};
+    const StringView root[] = {"/Game"};
+    const StringView missing[] = {"/Game/Missing"};
+    CHECK(AssetBrowserActions::CanMoveTo(model, base, props));
+    CHECK(AssetBrowserActions::CanMoveTo(model, leaf, game));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, base, editor::AssetBrowserNoFolder));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, base, game));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, leaf, deep));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, props));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, deep));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, root, props));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, missing, props));
+    CHECK(engine == editor::AssetBrowserNoFolder ||
+          !AssetBrowserActions::CanMoveTo(model, base, engine));
+
+    // 여러 개 이동은 기록 하나이고 옮긴 경로를 고른다.
+    const usize before = history.UndoCount();
+    const StringView pair[] = {"/Game/Base", "/Game/Hero"};
+    REQUIRE(fixture.actions.MoveTo(pair, "/Game/Props", fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.done.select.Size() == 2 &&
+          fixture.done.Selected(0, "/Game/Props/Base") &&
+          fixture.done.Selected(1, "/Game/Props/Hero"));
+    CHECK(scene.Entry("/Game/Props/Base") != nullptr && scene.Entry("/Game/Base") == nullptr);
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Move 2 Items"));
+
+    // 중간 실패에서 멈춘다(앞의 것은 남고 기록은 하나), undo는 그것을 되돌린다.
+    const StringView partial[] = {"/Game/Villain", "/Game/Missing"};
+    REQUIRE(fixture.actions.MoveTo(partial, "/Game/Props", fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/Props/Villain") != nullptr && history.UndoCount() == before + 2 &&
+          history.PeekUndo()->steps.Size() == 1);
+    REQUIRE(!fixture.prompter.failures.IsEmpty());
+    CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Missing");
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/Villain") != nullptr && fixture.done.Selected(0, "/Game/Villain"));
+
+    // 대상 폴더에 같은 이름이 있으면 서비스가 거부한다 — 점유 알림(ST8a5c 리뷰 권장 2).
+    // 옮긴 자리(/Game/Base)에는 별칭이 남으므로 새 이름(Base1)으로 겹침을 만든다.
+    report.Clear();
+    REQUIRE(scene.session.Duplicate("/Game/Props/Base", report));
+    REQUIRE(report.path.View() == "/Game/Props/Base1");
+    REQUIRE(scene.session.Duplicate("/Game/Villain", report));
+    String copy(env.allocator);
+    REQUIRE(copy.TryAssign(report.path.View()));
+    REQUIRE(scene.session.Move(copy.View(), "/Game/Base1", report));
+    const usize failures = fixture.prompter.failures.Size();
+    const StringView occupied[] = {"/Game/Base1"};
+    REQUIRE(fixture.actions.MoveTo(occupied, "/Game/Props", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && scene.Entry("/Game/Base1") != nullptr);
+    REQUIRE(fixture.prompter.failures.Size() == failures + 1);
+    CHECK(fixture.prompter.failures.Last() == AssetBrowserFailureKind::Occupied &&
+          fixture.prompter.failurePaths.Last().View() == "/Game/Base1");
+}
+
+TEST(AssetBrowserActions_ImportHistory) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    editor_import_test::ImportSessionScene fixture(env, "actions-import", "actions-import-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    FakePrompter prompter(env.allocator);
+    AssetBrowserActions actions(env.allocator, scene.session, prompter);
+    DoneProbe done(env.allocator);
+    const editor::AssetOperationHistory& history = scene.session.History();
+    AssetOperationReport report(env.allocator);
+
+    REQUIRE(fixture.PutSource("Rock.trock", "value=1\n"));
+    const String rock = fixture.SourcePath("Rock.trock");
+    REQUIRE(scene.session.Import(rock.View(), "/Game/Rock", report));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Import 'Rock'"));
+
+    // undo는 만든 패키지를 지운다(고를 것 없음), redo는 그것을 고른다.
+    REQUIRE(actions.Undo(done.Callback()));
+    CHECK(done.changed && done.select.IsEmpty() && scene.Entry("/Game/Rock") == nullptr);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekRedo(), false),
+                  "Redo Import 'Rock'"));
+    REQUIRE(actions.Redo(done.Callback()));
+    CHECK(done.Selected(0, "/Game/Rock") && scene.Entry("/Game/Rock") != nullptr);
+
+    // 추가 출력이 있으면 만든 패키지 수다.
+    REQUIRE(fixture.PutSource("Cliff.trock", "value=1\noutputs=extra\n"));
+    const String cliff = fixture.SourcePath("Cliff.trock");
+    REQUIRE(scene.session.Import(cliff.View(), "/Game/Cliff", report));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Import 2 Items"));
 }
 
 } // namespace asset_browser_actions_tests_file

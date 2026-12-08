@@ -16,15 +16,11 @@ class ColorThemeStore;
 class TextLabel;
 class TextShaper;
 
-// 펼침 격자 배치 값이다(Docs/Design/UiToolkit 25.9·25.11절 — 8열, 견본 20, 칸 24, 여백 8, 머리글
-// 아래 4, 묶음 사이 6, 견본 반경 2). 글자 찾기는 1초 쉬면 새로 시작한다.
+// 펼침 격자 모양 값이다(Docs/Design/UiToolkit 25.9·25.11절 — 8열, 견본 20). 여백·간격·견본 반경은
+// 테마 칸이다(`ColorPickerStyle::palette*` — 42.7절 UWS4b1, 기본 칸 24·여백 8·머리글 아래 4·묶음
+// 사이 6·반경 2). 글자 찾기는 1초 쉬면 새로 시작한다.
 inline constexpr usize PaletteColumns = 8;
 inline constexpr float PaletteSwatchSize = 20.0f;
-inline constexpr float PalettePitch = 24.0f;
-inline constexpr float PalettePadding = 8.0f;
-inline constexpr float PaletteHeaderGap = 4.0f;
-inline constexpr float PaletteSectionGap = 6.0f;
-inline constexpr Vec4 PaletteSwatchRadius{2.0f, 2.0f, 2.0f, 2.0f};
 inline constexpr double PaletteSearchResetSeconds = 1.0;
 
 // 정해진 색 콤보의 펼침 내용이다(Docs/Design/UiToolkit 25.9절 — Rocks 추가). 묶음별 격자(머리글 +
@@ -61,13 +57,14 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
 
     // 시험: 칸 수("More..." 포함 — 마지막 칸), 칸 이름·고름 결과·자리(로컬), 키보드 강조 칸, 묶음
-    // 수.
+    // 수, 묶음의 첫 칸 번호(범위 밖이면 CellCount()).
     usize CellCount() const noexcept;
     StringView CellName(usize index) const noexcept;
     ColorPaletteChoice CellChoice(usize index) const noexcept;
     Box2<float> CellBounds(usize index) const noexcept;
     usize Highlighted() const noexcept;
     usize SectionCount() const noexcept;
+    usize SectionFirst(usize section) const noexcept;
 
     bool SupportsKeyboardFocus() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -105,6 +102,9 @@ private:
                           const ThemeColors& theme) noexcept;
     Result<SharedPtr<Element>> MakeCellToolTip(usize index) noexcept;
     void LayoutCells() noexcept;
+    // 칸 간격(견본 + 견본 사이)과 견본 반경이다(테마 칸).
+    float Pitch() const noexcept;
+    Vec4 SwatchRadii() const noexcept;
     Optional<usize> CellAt(Vec2 position) const noexcept;
     void SetHighlight(usize index) noexcept;
     void MoveHighlight(int32 columns, int32 rows) noexcept;

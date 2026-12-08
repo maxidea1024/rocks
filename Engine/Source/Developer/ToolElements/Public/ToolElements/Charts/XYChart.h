@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/ChartStyle.h>
 #include <ToolElements/Charts/ChartAxis.h>
 #include <ToolElements/Charts/ChartBar.h>
 #include <ToolElements/Charts/ChartPolyline.h>
@@ -16,12 +17,9 @@ class TextLabel;
 class TextShaper;
 class UiTimer;
 
-// 차트 배치 값이다(Docs/Design/UiToolkit 30.4절).
+// 차트 배치 값이다(Docs/Design/UiToolkit 30.4절). 그림 영역 바깥 칸·축 글자 간격·범례 사이는
+// 활성 "Chart" 항목이다(42.7절 UWS4c — ChartStyle).
 inline constexpr Vec2 XYChartDefaultSize{400, 240};
-// 왼쪽 y 축 글자 칸·아래 x 축 글자 칸·위 범례 줄 높이(px)다.
-inline constexpr float XYChartLeftMargin = 52;
-inline constexpr float XYChartBottomMargin = 22;
-inline constexpr float XYChartTopMargin = 20;
 // 자동 y 범위 위아래 여백(범위 비율)이다.
 inline constexpr double XYChartAutoPadding = 0.05;
 // Ctrl+휠·키보드 가로 이동(UE 48 px 몫, 보이는 기간 5%)이다.
@@ -86,8 +84,9 @@ public:
     Optional<double> ReadoutX() const noexcept;
     // 판독 커서를 값 x에 둔다(키보드·시험). 비우면 숨긴다.
     void SetReadoutX(Optional<double> x) noexcept;
-    // 시험·진단: 그림 영역(로컬), 범례 항목, 시리즈의 줄인 점 수.
+    // 시험·진단: 그림 영역(로컬), y 축 눈금 글자(범위 밖은 null), 범례 항목, 시리즈의 줄인 점 수.
     Box2<float> PlotBounds() const noexcept;
+    const TextLabel* YTickLabel(usize index) const noexcept;
     Element* LegendItem(usize index) const noexcept;
     usize ReducedPointCount(usize index) const noexcept;
 
@@ -105,6 +104,7 @@ public:
 private:
     struct SeriesState;
 
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     Result<SharedPtr<TextLabel>> MakeLabel(StringView text) noexcept;
     Result<void> ShapeLabel(TextLabel& label, StringView text) noexcept;
     // 축 크기를 그림 영역에 맞추고 자동 y 범위·눈금·글자·줄이기를 다시 한다.
@@ -134,6 +134,7 @@ private:
     bool fitted_ = false;
     bool fitPending_ = false;
     bool viewDirty_ = true;
+    ChartStyle style_{};
     Array<UniquePtr<SeriesState>> series_;
     Array<ChartTick> xTicks_;
     Array<ChartTick> yTicks_;

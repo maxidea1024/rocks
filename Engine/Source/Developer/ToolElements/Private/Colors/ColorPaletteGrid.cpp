@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/PaintList.h>
@@ -17,8 +18,9 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogColorPaletteGrid{"ToolElements.ColorPaletteGrid"};
+
 constexpr StringView PaletteComboStyleKey = "ComboBox";
-constexpr StringView PalettePickerStyleKey = "ColorPicker";
 // 글자(영어 — 실행 메시지)다.
 constexpr StringView PaletteMoreText = "More...";
 constexpr StringView PaletteRecentHeading = "Recent";
@@ -108,7 +110,7 @@ Result<void> ColorPaletteGrid::AddCell(StringView name, const ColorPaletteChoice
     }
 
     if (ready) {
-        ready = swatch.SetCornerRadius(PaletteSwatchRadius);
+        ready = swatch.SetCornerRadius(SwatchRadii());
     }
 
     if (ready) {
@@ -269,31 +271,40 @@ Result<void> ColorPaletteGrid::Initialize(Args&& args) noexcept {
     return Result<void>::Success();
 }
 
+float ColorPaletteGrid::Pitch() const noexcept {
+    return PaletteSwatchSize + style_.paletteSwatchGap;
+}
+
+Vec4 ColorPaletteGrid::SwatchRadii() const noexcept {
+    const float radius = style_.paletteSwatchRadius;
+    return {radius, radius, radius, radius};
+}
+
 void ColorPaletteGrid::LayoutCells() noexcept {
-    // 묶음: 머리글 → 4 → 8열 줄들 → 6. 마지막 줄 "More..."(전체 폭).
-    const float gap = PalettePitch - PaletteSwatchSize;
-    const float width = PalettePitch * static_cast<float>(PaletteColumns) - gap;
+    // 묶음: 머리글 → 머리글 아래 간격 → 8열 줄들 → 묶음 사이. 마지막 줄 "More..."(전체 폭).
+    const float gap = style_.paletteSwatchGap;
+    const float width = Pitch() * static_cast<float>(PaletteColumns) - gap;
     const usize moreIndex = cells_.Size() - 1;
-    float y = PalettePadding;
+    float y = style_.palettePadding;
     for (usize s = 0; s < sections_.Size(); ++s) {
         Section& section = sections_[s];
-        section.origin = {PalettePadding, y};
-        y += section.label->ComputeDesiredSize(1).y + PaletteHeaderGap;
+        section.origin = {style_.palettePadding, y};
+        y += section.label->ComputeDesiredSize(1).y + style_.paletteHeaderGap;
         const usize end = s + 1 < sections_.Size() ? sections_[s + 1].first : moreIndex;
         const usize count = end - section.first;
         for (usize i = 0; i < count; ++i) {
             cells_[section.first + i].origin = {
-                PalettePadding + PalettePitch * static_cast<float>(i % PaletteColumns),
-                y + PalettePitch * static_cast<float>(i / PaletteColumns)};
+                style_.palettePadding + Pitch() * static_cast<float>(i % PaletteColumns),
+                y + Pitch() * static_cast<float>(i / PaletteColumns)};
         }
 
         const usize rows = (count + PaletteColumns - 1) / PaletteColumns;
-        y += PalettePitch * static_cast<float>(rows) - gap + PaletteSectionGap;
+        y += Pitch() * static_cast<float>(rows) - gap + style_.paletteSectionGap;
     }
 
-    cells_[moreIndex].origin = {PalettePadding, y};
-    y += PalettePitch;
-    size_ = {width + PalettePadding * 2, y + PalettePadding};
+    cells_[moreIndex].origin = {style_.palettePadding, y};
+    y += Pitch();
+    size_ = {width + style_.palettePadding * 2, y + style_.palettePadding};
 }
 
 Box2<float> ColorPaletteGrid::CellBounds(usize index) const noexcept {
@@ -302,10 +313,10 @@ Box2<float> ColorPaletteGrid::CellBounds(usize index) const noexcept {
     }
 
     const Cell& cell = cells_[index];
-    const float gap = PalettePitch - PaletteSwatchSize;
-    const Vec2 extent =
-        cell.more ? Vec2{PalettePitch * static_cast<float>(PaletteColumns) - gap, PalettePitch}
-                  : Vec2{PaletteSwatchSize, PaletteSwatchSize};
+    const float gap = style_.paletteSwatchGap;
+    const Vec2 extent = cell.more
+                            ? Vec2{Pitch() * static_cast<float>(PaletteColumns) - gap, Pitch()}
+                            : Vec2{PaletteSwatchSize, PaletteSwatchSize};
     return {cell.origin, cell.origin + extent};
 }
 
@@ -317,7 +328,7 @@ Optional<usize> ColorPaletteGrid::CellAt(Vec2 position) const noexcept {
 
     // 견본은 칸 간격의 절반까지 받는다(칸 사이 빈틈이 없게).
     const Vec2 local = inverse.Apply(position);
-    const float half = (PalettePitch - PaletteSwatchSize) * 0.5f;
+    const float half = style_.paletteSwatchGap * 0.5f;
     for (usize i = 0; i < cells_.Size(); ++i) {
         const Box2<float> bounds = CellBounds(i);
         const float grow = cells_[i].more ? 0.0f : half;
@@ -337,11 +348,25 @@ bool ColorPaletteGrid::SupportsKeyboardFocus() const noexcept {
 void ColorPaletteGrid::ApplyStyles(const UiHostServices& host) noexcept {
     const ComboBoxStyle* combo = host.FindStyle<ComboBoxStyle>(PaletteComboStyleKey);
     const ComboBoxStyle& nextCombo = combo ? *combo : DefaultComboBoxStyle();
-    const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(PalettePickerStyleKey);
+    const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& nextPicker = picker ? *picker : DefaultColorPickerStyle();
     if (!(nextCombo == comboStyle_) || !(nextPicker == style_)) {
         comboStyle_ = nextCombo;
         style_ = nextPicker;
+        // 격자 여백·간격·견본 반경도 이 항목이다(42.7절 UWS4b1).
+        for (usize i = 0; i < blocks_.Size(); ++i) {
+            if (auto rounded = blocks_[i]->SetCornerRadius(SwatchRadii()); !rounded) {
+                Log::Warning(LogColorPaletteGrid,
+                             "Palette swatch {Index} could not take the theme radius: {Error}", i,
+                             ErrorCodeName(rounded.Error()));
+            }
+        }
+
+        if (initialized_) {
+            LayoutCells();
+        }
+
+        InvalidateLayout();
         InvalidatePaint();
     }
 }
@@ -375,7 +400,7 @@ Result<void> ColorPaletteGrid::Arrange(const Geometry& geometry) noexcept {
         const Vec2 label = moreLabel_->GetDesiredSize();
         arranged = place(
             *moreLabel_,
-            {row.min.x + PaletteHeaderGap, row.min.y + (PalettePitch - label.y) * 0.5f}, label);
+            {row.min.x + style_.paletteHeaderGap, row.min.y + (Pitch() - label.y) * 0.5f}, label);
     }
 
     return arranged;
@@ -401,7 +426,7 @@ Result<void> ColorPaletteGrid::OnPaintOverlay(PaintList& list, int32 layer) cons
 
         Box2<float> bounds = CellBounds(index);
         if (!cells_[index].more) {
-            const float half = (PalettePitch - PaletteSwatchSize) * 0.5f;
+            const float half = style_.paletteSwatchGap * 0.5f;
             bounds = {bounds.min - Vec2{half, half}, bounds.max + Vec2{half, half}};
         }
 
@@ -673,6 +698,10 @@ usize ColorPaletteGrid::Highlighted() const noexcept {
 
 usize ColorPaletteGrid::SectionCount() const noexcept {
     return sections_.Size();
+}
+
+usize ColorPaletteGrid::SectionFirst(usize section) const noexcept {
+    return section < sections_.Size() ? sections_[section].first : cells_.Size();
 }
 
 } // namespace rocks::ui

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AssetBrowserDropHint.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -21,7 +23,7 @@ inline constexpr float AssetBrowserFolderRowHeight = 22.0f;
 
 // 폴더 트리 행이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserFolderRow, UE SPathView
 // 폴더 행): 들여쓰기 + 펼침 화살표(단추 — 누름이 선택으로 가지 않는다) + 폴더 아이콘 + 이름.
-// 가상 뿌리 All은 "All"이다.
+// 가상 뿌리 All은 "All"이다. 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — All은 거부).
 class AssetBrowserFolderRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserFolderRow, ui::Element)
 
@@ -41,9 +43,19 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
+    // 놓을 곳이다(22.5절 ST8a5c 2 — 판정은 본체, 표시는 hint_).
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+
+protected:
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+
 private:
     Allocator& allocator_;
     AssetBrowserView& view_;
+    AssetBrowserDropHint hint_;
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::TextLabel> name_;

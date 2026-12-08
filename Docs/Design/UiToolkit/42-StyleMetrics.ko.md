@@ -1,6 +1,6 @@
 ## 42. 여백·크기 테마화(UWS — 9장 UWS)
 
-- 상태: 개정 17(2026-12-08 — UWS3c3을 UWS3c3a(ActionButtonStyle·ToolBarStyle 등록, ActionButton 추종)·UWS3c3b(ToolBar 추종)로 나누고 UWS3c3a 설계·구현 기록 42.7). 개정 16(2026-12-08 — UWS3c2 리뷰 반영: 탭 머리는 탭 스타일을 값으로 들고 스스로 활성 "Docking.Tab"을 따름(옮겨진 머리가 해제된 관리자를 가리키던 결함 고침), 같은 테마 이름이면 복사하지 않음, 시험 보강). 개정 15(2026-12-08 — UWS3c1 리뷰 반영(`SetThemeStyle` 대체 스타일은 함수 `ButtonStyleSource`·이름은 복사, 실패하면 아무것도 바꾸지 않음, 파생 `ApplyStyles` 규칙 주석, 등록 이름 리터럴을 상수로 모음, 실패·대체·호출처 표본 시험)과 UWS3c2 구현 기록 42.7: `ButtonThemePadding`, `CheckBox::SetThemeCheckBoxStyle`, 바꾼 스타일·Dock 탭·창·체크 상자·색 부품 단추·툴팁 글자 크기·UiWidget 툴팁 정리, UWS3c3 단계 추가). 개정 14(2026-12-08 — UWS3b2 리뷰 반영(여백 묶음은 기억하기 전에 전체 검사 `IsValidPropertyGridSpacing`, 이름 뒤 확장 단언, 검색 줄·`barGap` 출처 표기, 다시 묶기 한계 기록)과 UWS3c를 UWS3c1·UWS3c2로 나눔, UWS3c1 구현 기록 42.7: `Button::SetThemeStyle`, 단추·메뉴 판·툴팁 글자 크기·차트 판 바탕의 명시 기본 스타일 전달 정리). 개정 13(2026-12-08 — UWS3b1 리뷰 반영(FilterBar 칩 사이·OutputLog 여백 UE 출처 정정과 Rocks 값 표기, OutputLog 스타일은 여백을 먼저 넣고 실패하면 통째로 되돌림·바깥 여백 검사, 시험 보강)과 UWS3b2 구현 기록 42.7: PropertyGrid 키 12개·`PropertyGridSpacing`). 개정 12(2026-12-08 — UWS3a3 리뷰 반영(단축키 팝업 두 곳의 간격을 자식 사이에만 — 반으로 나뉘던 것 고침, `StackPanel::GetSpacing`·`SetSlotBefore`, 소유 참조로 같은 칸 확인, TransformInputBox 칸 못 찾음 Warning, `BreadcrumbButtonPaddingY`, 구분 화살표 안 여백 기록)과 UWS3b를 UWS3b1·UWS3b2로 나눔, UWS3b1 구현 기록 42.7: FilterBar 키 3개·`OutputLogStyle` 여백 칸 4개). 개정 11(2026-12-08 — UWS3a2 리뷰 반영(혼자 쓰는 ChordEditBox 재적용 시험·팝업·위 줄·머리·묶음 단언, 위 줄 간격만 바뀌면 행을 다시 짓지 않음, 적용 뒤에 기억, `ChordPopupPanelPaddingY`)과 UWS3a3 구현 기록 42.7: Breadcrumb·TransformInputBox·Timeline 키 5개, TransformInputBox 행 간격 고르지 않던 것 고침). 개정 10(2026-12-08 — UWS3a1 리뷰 반영(시험은 EditorStyle 활성 집합, 아이콘 간격·단추 줄·내용 여백·격자 단추 간격·준 여백 고정 단언, 실패 경로 핸들 정리, SegmentedControl 가운데 칸 가려냄)과 UWS3a2 구현 기록 42.7: ChordEditBox·CommandBindingTable 키 12개, 공개 상수 `ChordClearPadding`·`BindingChordGap` 지움). 개정 9(2026-12-08 — UWS2c2 리뷰 반영(SegmentedControl 글자 스타일은 만들 때 값, Initialize가 `ApplyStyleValue` 한 곳 사용, 세 칸 시험)과 UWS3을 UWS3a1·a2·a3·b·c로 나눔, UWS3a1 구현 기록 42.7: CustomDialog·MessageDialog 키 10개, `CustomDialog::Args` 여백 `Optional`·`CustomDialogPaddingKeys`). 개정 8(2026-12-08 — UWS2c1 리뷰 반영(막대 여백 UE 출처 정정, `ScrollBoxWidget` 기본 2, `ToolTip::SetStyle(Optional)`, RichText 전체 글자 툴팁 테마 추종, ListView·짠 툴팁 시험)과 UWS2c2 구현 기록 42.7: `SegmentedControlStyle` 등록("SegmentedControl"·빌더)·"SegmentedControl.IconTextSpacing" 키·SegmentedControl 테마 추종). 개정 7(2026-12-08 — UWS2b 리뷰 반영(툴팁 상자는 `args.style`이 없으면 활성 "ToolTip"을 따름, 끌기 장식 아이콘 간격은 UE처럼 오른쪽만, 알림 칸 실패 기록, 빠진 단언)과 UWS2c를 UWS2c1·UWS2c2로 나눔, UWS2c1 구현 기록 42.7: 막대 여백·펼침 들여쓰기·툴팁 자리 키 5개, `ScrollView`·`ListView::SetScrollbarPadding`·`ExpanderArrow::SetIndentAmount`는 `Optional`). 개정 6(2026-12-08 — UWS2a 리뷰 반영(검색 상자 아이콘 칸 여백은 새 `SearchBoxStyle.imagePadding` — UE FSearchBoxStyle, `Element::InvalidateStyles`, SpinBox 스타일 이름 복사, Initialize는 `FindMetric`)과 UWS2b 구현 기록 42.7: 알림·목록·머리글·글자 입력 팝업·끌기 장식 키 13개, `ToolTipTextSize`, 스타일 이름 상수, `StackPanel::FindSlotLayout`, `Frame::GetPadding`). 개정 5(2026-12-08 — UWS2를 UWS2a 입력 부품·UWS2b 팝업·알림·UWS2c 공개 API 기본값으로 나눔, UWS2a 구현 기록 42.7: 입력 부품 키 14개·`Element::FindMetric`·`DefaultMetricValue`·`SpinBoxStyle.contentPadding`·`SpinBox::SetSpinBoxStyleName`·`StackPanel::SetSlotPadding`). 개정 4(2026-12-08 — UWS1 리뷰 반영: 체크 상자 글자 간격·열 머리 여백 단계화, 명시 `Default*Style()` 전달을 UWS2–4 범위에 더함, 단계 키 해석 규칙 명시, 시험 단계 겹침 없앰). 개정 3은 UWS1 구현 기록 42.7·기존 struct 기본값 표기 정정. 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
+- 상태: 개정 24(2026-12-08 — UWS5 리뷰 반영 42.7: 갤러리 체크 상자·메뉴·Outliner 단추·Simple 콤보도 이름 스타일(`ComboBox::SetThemeComboStyle`·`ComboBoxStyleSource`, 스타일 이름 상수 5개), `RebuildStandardStyles`는 표준 등록부만(없으면 NotFound), self-test는 세 행을 재고 앞 등록부를 되돌림, `--density=`는 창에도 적용·self-test는 경고, 불꽃 자른 글자 수 단언). 개정 23(2026-12-08 — UWS4c 리뷰 반영(XYChart는 바깥 칸이 바뀔 때만 다시 계산, 다시 계산 산물·축 글자 간격·불꽃 상자 글자 자리 단언, 주석 자리)과 UWS5 설계·구현 기록 42.7: `StyleDensity`·`DensityStyleMetrics`·`RebuildStandardStyles`·`Application::GetStyleRegistry`, 갤러리 View > Density, `--density=`). 개정 22(2026-12-08 — UWS4b2 리뷰 반영(ColorPickerButton 모양은 부품이 정함을 헤더에 기록, 갤러리 테마 막대 상자 한계 기록, 툴팁 여백·막대에서 시작한 끌기 장식 단언)과 UWS4c 설계·구현 기록 42.7: 새 `ChartStyle`("Chart" — 그림 영역 바깥 칸·축 글자 간격·범례·판독 판·불꽃 글자 들여쓰기 7칸)). 개정 21(2026-12-08 — UWS4b1 리뷰 반영(ClippingRow는 같은 앱에 다시 붙어도 버린 정리 예약을 다음 배치에 다시 겸, 콤보 줄 간격 실패 경고, 2행 16진 줄 하한 기록, 묶음 사이 단언)과 UWS4b2 설계·구현 기록 42.7: `ColorPickerStyle` 테마 막대·색 단추·스포이드 칸 9개, `ColorThemeBar::Pitch`, `ColorDragOperation::Args::style`). 개정 20(2026-12-08 — UWS4b를 UWS4b1(정해진 색 격자·콤보)·UWS4b2(테마 막대·색 단추·스포이드·끌기 장식)로 나누고 UWS4b1 설계·구현 기록 42.7: `ColorPickerStyle` 팔레트 칸 6개). 개정 19(2026-12-08 — UWS4를 UWS4a(선택기·막대·사각형 배치 여백)·UWS4b(팔레트·테마 막대·작은 단추·끌기 장식)·UWS4c(차트 여백)로 나누고 UWS4a 설계·구현 기록 42.7: `ColorPickerStyle` 배치 칸 12개, `ColorPickerStyleName`). 개정 18(2026-12-08 — UWS3c3a 리뷰 반영(ActionButton은 원본 Text로 다시 묶음, 쓰지 않는 내용 여백 상수 지움, 아이콘 칸 고정 기록, Simple·콤보·글자 크기 시험)과 UWS3c3b 설계·구현 기록 42.7: ToolBar가 활성 "ToolBar"·"SlimToolBar"를 따름, `ClippingRow::ReplaceItem`). 개정 17(2026-12-08 — UWS3c3을 UWS3c3a(ActionButtonStyle·ToolBarStyle 등록, ActionButton 추종)·UWS3c3b(ToolBar 추종)로 나누고 UWS3c3a 설계·구현 기록 42.7). 개정 16(2026-12-08 — UWS3c2 리뷰 반영: 탭 머리는 탭 스타일을 값으로 들고 스스로 활성 "Docking.Tab"을 따름(옮겨진 머리가 해제된 관리자를 가리키던 결함 고침), 같은 테마 이름이면 복사하지 않음, 시험 보강). 개정 15(2026-12-08 — UWS3c1 리뷰 반영(`SetThemeStyle` 대체 스타일은 함수 `ButtonStyleSource`·이름은 복사, 실패하면 아무것도 바꾸지 않음, 파생 `ApplyStyles` 규칙 주석, 등록 이름 리터럴을 상수로 모음, 실패·대체·호출처 표본 시험)과 UWS3c2 구현 기록 42.7: `ButtonThemePadding`, `CheckBox::SetThemeCheckBoxStyle`, 바꾼 스타일·Dock 탭·창·체크 상자·색 부품 단추·툴팁 글자 크기·UiWidget 툴팁 정리, UWS3c3 단계 추가). 개정 14(2026-12-08 — UWS3b2 리뷰 반영(여백 묶음은 기억하기 전에 전체 검사 `IsValidPropertyGridSpacing`, 이름 뒤 확장 단언, 검색 줄·`barGap` 출처 표기, 다시 묶기 한계 기록)과 UWS3c를 UWS3c1·UWS3c2로 나눔, UWS3c1 구현 기록 42.7: `Button::SetThemeStyle`, 단추·메뉴 판·툴팁 글자 크기·차트 판 바탕의 명시 기본 스타일 전달 정리). 개정 13(2026-12-08 — UWS3b1 리뷰 반영(FilterBar 칩 사이·OutputLog 여백 UE 출처 정정과 Rocks 값 표기, OutputLog 스타일은 여백을 먼저 넣고 실패하면 통째로 되돌림·바깥 여백 검사, 시험 보강)과 UWS3b2 구현 기록 42.7: PropertyGrid 키 12개·`PropertyGridSpacing`). 개정 12(2026-12-08 — UWS3a3 리뷰 반영(단축키 팝업 두 곳의 간격을 자식 사이에만 — 반으로 나뉘던 것 고침, `StackPanel::GetSpacing`·`SetSlotBefore`, 소유 참조로 같은 칸 확인, TransformInputBox 칸 못 찾음 Warning, `BreadcrumbButtonPaddingY`, 구분 화살표 안 여백 기록)과 UWS3b를 UWS3b1·UWS3b2로 나눔, UWS3b1 구현 기록 42.7: FilterBar 키 3개·`OutputLogStyle` 여백 칸 4개). 개정 11(2026-12-08 — UWS3a2 리뷰 반영(혼자 쓰는 ChordEditBox 재적용 시험·팝업·위 줄·머리·묶음 단언, 위 줄 간격만 바뀌면 행을 다시 짓지 않음, 적용 뒤에 기억, `ChordPopupPanelPaddingY`)과 UWS3a3 구현 기록 42.7: Breadcrumb·TransformInputBox·Timeline 키 5개, TransformInputBox 행 간격 고르지 않던 것 고침). 개정 10(2026-12-08 — UWS3a1 리뷰 반영(시험은 EditorStyle 활성 집합, 아이콘 간격·단추 줄·내용 여백·격자 단추 간격·준 여백 고정 단언, 실패 경로 핸들 정리, SegmentedControl 가운데 칸 가려냄)과 UWS3a2 구현 기록 42.7: ChordEditBox·CommandBindingTable 키 12개, 공개 상수 `ChordClearPadding`·`BindingChordGap` 지움). 개정 9(2026-12-08 — UWS2c2 리뷰 반영(SegmentedControl 글자 스타일은 만들 때 값, Initialize가 `ApplyStyleValue` 한 곳 사용, 세 칸 시험)과 UWS3을 UWS3a1·a2·a3·b·c로 나눔, UWS3a1 구현 기록 42.7: CustomDialog·MessageDialog 키 10개, `CustomDialog::Args` 여백 `Optional`·`CustomDialogPaddingKeys`). 개정 8(2026-12-08 — UWS2c1 리뷰 반영(막대 여백 UE 출처 정정, `ScrollBoxWidget` 기본 2, `ToolTip::SetStyle(Optional)`, RichText 전체 글자 툴팁 테마 추종, ListView·짠 툴팁 시험)과 UWS2c2 구현 기록 42.7: `SegmentedControlStyle` 등록("SegmentedControl"·빌더)·"SegmentedControl.IconTextSpacing" 키·SegmentedControl 테마 추종). 개정 7(2026-12-08 — UWS2b 리뷰 반영(툴팁 상자는 `args.style`이 없으면 활성 "ToolTip"을 따름, 끌기 장식 아이콘 간격은 UE처럼 오른쪽만, 알림 칸 실패 기록, 빠진 단언)과 UWS2c를 UWS2c1·UWS2c2로 나눔, UWS2c1 구현 기록 42.7: 막대 여백·펼침 들여쓰기·툴팁 자리 키 5개, `ScrollView`·`ListView::SetScrollbarPadding`·`ExpanderArrow::SetIndentAmount`는 `Optional`). 개정 6(2026-12-08 — UWS2a 리뷰 반영(검색 상자 아이콘 칸 여백은 새 `SearchBoxStyle.imagePadding` — UE FSearchBoxStyle, `Element::InvalidateStyles`, SpinBox 스타일 이름 복사, Initialize는 `FindMetric`)과 UWS2b 구현 기록 42.7: 알림·목록·머리글·글자 입력 팝업·끌기 장식 키 13개, `ToolTipTextSize`, 스타일 이름 상수, `StackPanel::FindSlotLayout`, `Frame::GetPadding`). 개정 5(2026-12-08 — UWS2를 UWS2a 입력 부품·UWS2b 팝업·알림·UWS2c 공개 API 기본값으로 나눔, UWS2a 구현 기록 42.7: 입력 부품 키 14개·`Element::FindMetric`·`DefaultMetricValue`·`SpinBoxStyle.contentPadding`·`SpinBox::SetSpinBoxStyleName`·`StackPanel::SetSlotPadding`). 개정 4(2026-12-08 — UWS1 리뷰 반영: 체크 상자 글자 간격·열 머리 여백 단계화, 명시 `Default*Style()` 전달을 UWS2–4 범위에 더함, 단계 키 해석 규칙 명시, 시험 단계 겹침 없앰). 개정 3은 UWS1 구현 기록 42.7·기존 struct 기본값 표기 정정. 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
 - 요청: 사용자 2026-12-08 — "전체적인 통일성이 중요함. 마진이나 이런것도 가급적 하드코딩하지말고, theme으로 빼주는게 좋음". 같은 날 "미룬 작업들도 진행해"로 착수.
 - 순서: UWS1 기반 → UWS2 UiFramework 부품 → UWS3 ToolElements 부품 → UWS4 색·차트 부품 → UWS5 갤러리 밀도 전환과 확인. 단계마다 리뷰어 하나.
 
@@ -75,8 +75,11 @@
 | UWS3c2 | 바꾼 스타일(ActionButton·ResetToDefaultButton·FilterBar 칩), Dock 탭·창·체크 상자 기본 스타일, 색 부품 단추·툴팁 글자 크기, UiWidget 툴팁 | 같음. ToolElements·UiWidget Private에 명시 기본 스타일 전달 0(남기면 이유 기록) |
 | UWS3c3a | `ActionButtonStyle`(UE 일곱 항목 — EditorStyle)·`ToolBarStyle`("ToolBar"·"SlimToolBar" — CoreStyle)을 metrics 빌더로 등록, ActionButton이 종류 항목 하나를 따름 | 같음. ToolBar 항목은 등록 값 단언만(추종은 UWS3c3b) |
 | UWS3c3b | ToolBar가 활성 "ToolBar"·"SlimToolBar"를 따름(명시 스타일이 없을 때 — 바뀌면 블록 요소를 다시 짓고 위젯 칸 위젯은 재사용) | 같음 |
-| UWS4 | 색 부품(ColorPicker·ColorSlider·ColorSquare·ColorPaletteGrid·ColorPaletteCombo·ColorPickerButton·ColorThemeBar·EyeDropperButton·ColorDragOperation — 단추·툴팁 글자 크기 전달은 UWS3c2에서 정리, 끌기 장식 여러 값 바탕은 여기)과 차트 여백(XYChart 여백·범례·읽기 표시 — 눈금 알고리즘은 남김) | 같음 |
-| UWS5 | 갤러리 밀도 전환(Compact·Default·Comfortable — `StyleMetrics` 프리셋, Colors 탭 테마 막대 옆), 전환 뒤 모든 탭이 다시 배치됨 확인(self-test — 키 하나씩 표본), 스냅샷(기본 밀도 byte 동일) | self-test·스냅샷, 사람 확인 |
+| UWS4a | 선택기 배치(ColorPicker 바탕 여백·행·열·항목·막대 간격·테마 막대 여백, ColorSlider 레이블 간격·막대 반경, ColorSquare 막대 간격, 견본 반경) → `ColorPickerStyle` 칸 | 같음 |
+| UWS4b1 | ColorPaletteGrid(여백·견본 사이·머리글 아래·묶음 사이·견본 반경)·ColorPaletteCombo(칸 사이·견본 반경) → `ColorPickerStyle` 칸 | 같음 |
+| UWS4b2 | ColorThemeBar(여백·견본 반경·툴팁 칸)·ColorPickerButton·EyeDropperButton 여백과 ColorDragOperation 끌기 장식 여러 값 바탕(단추·툴팁 글자 크기 전달은 UWS3c2에서 정리) | 같음 |
+| UWS4c | 차트 여백(XYChart 그림 영역 바깥 칸·축 글자 간격·범례·판독 판, FlameChart 글자 들여쓰기 — 새 `ChartStyle` "Chart", 눈금 알고리즘·행 높이는 남김) | 같음 |
+| UWS5 | 갤러리 밀도 전환(Compact·Default·Comfortable — `StyleMetrics` 프리셋, 주 메뉴 View > Density 라디오 — Colors 탭에는 테마 막대가 없어 메뉴로 정함), 전환 뒤 모든 탭이 다시 배치됨 확인(self-test — 표본), 스냅샷(기본 밀도 byte 동일, `--density=`로 다른 밀도 캡처) | self-test·스냅샷, 사람 확인 |
 
 ### 42.5 시험 원칙
 
@@ -321,14 +324,132 @@
 #### UWS3c3a(2026-12-08)
 
 - **등록 자리와 이름**(UE 출처):
-  - ActionButtonStyle 일곱 항목은 EditorStyle 집합에 둔다 — UE는 앱 스타일이 아닌 별도 집합 "ToolWidgets"(부모 AppStyle — ToolWidgetsStyle.cpp 38–40행)에 두므로, Rocks에서 ToolElements 몫인 EditorStyle이 맞는 자리다. 이름: "ActionButton"(68행)·"PositiveActionButton"(78행)·"NegativeActionButton.Warning"(89행)·"NegativeActionButton.Error"(97행)·"SimpleComboButton"(113행)·"SimpleButton"(128행)·"PrimaryButton"(145행). `ActionButtonStyleName(kind, combo)`가 고른다(Simple 콤보만 "SimpleComboButton").
+  - ActionButtonStyle 일곱 항목은 EditorStyle 집합에 둔다 — UE는 앱 스타일이 아닌 별도 집합 "ToolWidgets"(부모 AppStyle — ToolWidgetsStyle.cpp 38–40행)에 두므로, Rocks에서 ToolElements 몫인 EditorStyle이 맞는 자리다. 이름: "ActionButton"(68행)·"PositiveActionButton"(78행)·"NegativeActionButton.Warning"(89행)·"NegativeActionButton.Error"(97행)·"SimpleComboButton"(113행)·"SimpleButton"(128행)·"PrimaryButton"(145행). `ActionButtonStyleKey(kind, combo)`가 고른다(Simple 콤보만 "SimpleComboButton").
   - ToolBarStyle "ToolBar"·"SlimToolBar"는 CoreStyle이다(StarshipCoreStyle.cpp 2362·2460행). 이름 상수 `ToolBarStyleName`·`SlimToolBarStyleName`.
   - StyleSet은 형식별로 찾으므로 "SimpleButton"·"PrimaryButton"·"SimpleComboButton"이 ButtonStyle·ComboButtonStyle 항목과 이름이 같아도 서로 다른 항목이다(시험으로 고정).
 - **안에 든 단추 스타일은 복사본이다**(UE식 — ToolWidgetsStyle.cpp 56–66·100–110행이 집합을 지을 때 다른 항목을 값으로 복사): 실행 중에 "SimpleButton"(ButtonStyle) 항목만 바꿔도 "SimpleButton"(ActionButtonStyle) 안의 단추는 바뀌지 않는다. 밀도 전환은 metrics로 집합 전체를 다시 지으므로 일관된다.
 - **`ActionButtonStyle` 칸 추가**: `comboButton`(UE ComboButtonStyle — 내림 화살표, Simple 콤보의 단추), `comboContentPadding`(UE ComboButtonContentPadding — ModifyContentPadding(콤보 단추)), `textlessButton`(Rocks — 글자가 없을 때의 단추, 비우면 글자 있을 때와 같다. "SimpleButton" 항목만 아이콘 전용 SimpleButton — UE SSimpleButton 34행). 글자가 없고 `textlessButton`이 있으면 내용 여백 세로는 그 단추의 보통 위 여백이다(ModifyContentPadding과 같은 규칙).
 - **빌더**: `detail::MakeActionButtonStyle(metrics, kind, combo)`·`MakeToolBarStyle(metrics)`·`MakeSlimToolBarStyle(metrics)`, `Default*`는 기본 단계로 지은 값이다. 단계로 적는 값: ActionButton 가로 내용 여백 2(xxSmall), 툴바 여백 1·2·4·8(hairline·xxSmall·small·medium)과 선택 강조 반경 4(radius.control), 눌림 여백은 보통 여백 위 +1·아래 −1(`ButtonPressOffset`). 단계 밖 UE 값은 이름 있는 상수다(들여 쓴 칸 왼쪽 18, Slim 바탕 세로 6, Slim 구분선 세로 −5, Slim 넘침 칸 (0, −6, −4, −6), Slim 넘침 단추 가로 6). 아이콘 크기·아이콘 높이·아이콘 글자 간격은 모양 값이라 그대로다.
-- **ActionButton**: 종류 항목 하나(`FindStyle<ActionButtonStyle>(ActionButtonStyleName(kind, combo), DefaultActionButtonStyle(kind, combo))`)만 읽는다 — 단추(글자 없음 → `textlessButton`, 아이콘 → `iconButton`, 아니면 `button`)는 `SetStyle`로 넣고, 내용 여백(콤보면 `comboContentPadding`)·가로 맞춤·내림 화살표(`comboButton.downArrow`)·아이콘 tint(아이콘을 인자로 주지 않았으면 항목 아이콘)·글자 크기(인자로 주지 않았을 때)를 `ApplyStyles`에서 다시 고른다. UWS3c2의 "SimpleButton" 테마 이름 경로·"SimpleComboButton" 콤보 경로는 이 항목 하나로 합친다(중복 찾기·이름 복사가 없어진다).
-- **ToolBar**: 이번 단계는 등록만 한다 — ToolBarBuilder·ToolBar가 활성 항목을 따르는 것은 UWS3c3b다.
+- **ActionButton**: 종류 항목 하나(`FindStyle<ActionButtonStyle>(ActionButtonStyleKey(kind, combo), DefaultActionButtonStyle(kind, combo))`)만 읽는다 — 단추(글자 없음 → `textlessButton`, 아이콘 → `iconButton`, 아니면 `button`)는 `SetStyle`로 넣고, 내용 여백(콤보면 `comboContentPadding`)·가로 맞춤·내림 화살표(`comboButton.downArrow`)·아이콘 tint(아이콘을 인자로 주지 않았으면 항목 아이콘)·글자 크기(인자로 주지 않았을 때)를 `ApplyStyles`에서 다시 고른다. UWS3c2의 "SimpleButton" 테마 이름 경로·"SimpleComboButton" 콤보 경로는 이 항목 하나로 합친다(중복 찾기·이름 복사가 없어진다).
+- **ToolBar**: 이번 단계는 등록만 한다 — ToolBar가 활성 항목을 따르는 것은 UWS3c3b다(아래).
 - **지운 상수**: `ToolBarSelectionCornerRadius`(선택 강조 반경은 radius.control 단계다).
-- **남긴 것**: 아이콘 높이·아이콘 글자 간격(`ActionButtonIconHeight`·`ActionButtonIconLabelSpacing`)은 내용 모양 값이라 단계로 두지 않는다. `ActionButtonHorizontalPadding`·`ActionButtonVerticalPadding`은 기본 단계에서의 값(UE 값) 표기로 남는다.
+- **남긴 것**: 아이콘 높이·아이콘 글자 간격(`ActionButtonIconHeight`·`ActionButtonIconLabelSpacing`)은 내용 모양 값이라 단계로 두지 않는다.
 - **확인**: UiCore `UiCore_DefaultMetricsRegisterTheDefaultStyles`(툴바 둘·동작 버튼 일곱 항목이 기본값과 같고 동작 버튼은 EditorStyle에만, 같은 이름의 형식 분리, UE 여백 값), `UiCore_OtherMetricsFollowInRegisteredStyles`(넓은 단계에서 툴바 여백·눌림 여백·선택 반경·Slim 단계 밖 값·동작 버튼 내용 여백·글자 없는 단추가 따름), ToolElements `ToolElements_ActionButtonFollowsRegisteredKindStyle`(Positive 항목을 바꾸면 단추·내용 여백이 따름). UiCore 76·UiFramework 510·ToolElements 206·UiWidget 71 통과, 갤러리 스냅샷 21장 byte 동일, self-test 통과(병합으로 엔진 셰이더 형식 집합이 바뀌어 GalleryContent를 다시 쿠킹한 뒤 확인).
+- **리뷰 반영(UWS3c3b 커밋에 합침)**:
+  - 글자 크기를 다시 맞출 때 라벨의 표시 결과(`GetText()`)를 값 Text로 다시 묶으면 원본 묶음(Loc·대소문자 변환 원문)을 잃는다 — ActionButton이 묶은 원본 Text(`text_`)를 들고 그것으로 다시 묶는다.
+  - 쓰지 않게 된 `ActionButtonHorizontalPadding`·`ActionButtonVerticalPadding`을 지웠다(가로는 xxSmall 단계, 세로는 단추 보통 위 여백 — 넓은 단계에서 공개 상수와 실제 값이 달라 오용될 수 있었다).
+  - 아이콘 칸 유무는 `Initialize` 때 정해진다(항목에 아이콘이 나중에 생기거나 사라져도 칸은 그대로 — 아이콘 tint·모양은 처음에 아이콘이 있던 단추에서만 따른다. 내장 일곱 항목은 아이콘 유무가 고정이다).
+  - 시험 `ToolElements_ActionButtonSimpleKindsAndTextSizeFollowTheme`: 글자 없는 Simple(`textlessButton`·세로 여백), Simple 콤보(`comboContentPadding`·내림 화살표 brush), 글자 크기 재셰이핑(원본 묶음 유지). 가로 맞춤은 Frame에 읽기 접근자가 없어 단언하지 않는다(값은 같은 항목에서 함께 고른다).
+
+#### UWS3c3b(2026-12-08)
+
+- **따르는 대상**(UE FToolBarBuilder·FSlimHorizontalToolBarBuilder — 기본 스타일 집합 FCoreStyle, 이름 "ToolBar"·"SlimToolBar"): `ToolBar::InitArgs::style`·`ToolBarBuilder`의 style은 `Optional`이다. 주면 그 값으로 고정하고(지금 동작), 비우면 종류 항목 `FindStyle<ToolBarStyle>(ToolBarStyleName 또는 SlimToolBarStyleName, Default*)`을 `ApplyStyles`에서 읽는다. 처음 짓는 값은 종류 기본(`DefaultToolBarStyle`·`DefaultSlimToolBarStyle`)이고 첫 측정에서 활성 항목과 다를 때만 다시 짓는다 — 기본 단계에서는 같아 다시 짓지 않는다.
+- **다시 짓기**: 블록 요소는 지을 때 스타일 값을 복사해 쓰므로(단추 스타일·내용·칸 여백) 항목이 바뀌면 다시 지어야 한다.
+  - 버튼·토글·콤보·구분선 블록: 새 요소를 짓고 `ClippingRow::ReplaceItem(index, item)`으로 같은 자리에서 바꾼다(항목 수·잘림 경계·넘침 버튼은 그대로, 다음 배치가 다시 판정). 바꾸기 전에 그 콤보의 열린 메뉴를 닫는다.
+  - 위젯 칸: factory를 다시 부르지 않는다(검색 글자·선택 같은 위젯 상태를 지킨다 — UE도 툴바를 다시 짓지 않는 한 위젯은 그대로다). 칸 여백(`blockPadding`·`indentedBlockPadding` — 지을 때의 noIndent 표지를 툴바가 블록마다 기억), 라벨 여백(`widgetLabelPadding`)·라벨 색·글자 크기를 그 자리에서 고친다.
+  - 넘침 버튼(과 앞 구분선 묶음)은 새로 지어 `SetOverflowButton`으로 바꾼다. 열린 넘침 메뉴는 먼저 닫는다. 새 버튼을 짓지 못하면 옛 버튼을 둔다(멤버는 성공한 뒤에만 바꾼다).
+  - 블록 하나를 다시 짓지 못하면(메모리 부족) 그 블록은 옛 요소로 남고 나머지는 계속한다 — 첫 오류를 `ApplyStyles`가 경고 로그로 남긴다(조용히 넘기지 않는다).
+- **한계**: 다시 지은 블록이 들고 있던 키보드 초점은 떼기 규칙대로 사라진다(테마·밀도 전환은 드물고 사용자가 고르는 동작이다). 같은 값이면 다시 짓지 않는다(`ToolBarStyle` 비교).
+- **`ClippingRow::ReplaceItem`**(UiFramework 32.3절 기반에 더함): 범위 밖·null·이미 붙은 항목이면 InvalidArgument이고 아무것도 바꾸지 않는다. 새 항목을 먼저 넣고 옛 항목을 떼므로 넣기가 실패하면 옛 항목이 남는다.
+- **확인**: UiFramework `UiFramework_ClippingRowReplacesItemInPlace`(자리·잘림 경계·넘침 버튼 유지, 옛 항목 뗌, 실패 셋은 아무것도 안 바꿈), ToolElements `ToolElements_ToolBarFollowsRegisteredStyle`("ToolBar" 항목을 바꾸면 버튼 칸 좌우·콤보 칸 여백이 새 값, 위젯 칸은 같은 요소·factory 한 번·칸 여백·라벨 여백·글자 크기가 따름, 명시 스타일 툴바와 Slim 툴바는 그대로).
+- **리뷰 반영(UWS4a 커밋에 합침)**:
+  - 다시 짓기를 `ApplyStyles`(배치 중)에서 하면 메뉴 닫기·블록 떼기가 지금 자식을 순회 중인 조상 Overlay(팝업 층)의 자식 배열을 바꿔 해제된 층을 순회하는 결함이 있었다(ClippingRow의 "배치 중에는 초점·메뉴를 바꾸지 않는다" 규칙 위반). 이제 `ApplyStyles`는 새 값을 `pendingStyle_`에 적고 `StartFrameTimer`로 예약만 한다 — 다음 프레임 시작(타이머는 Prepass 전에 돈다)에 열린 콤보·넘침 메뉴를 닫고 블록을 다시 짓는다. 그 사이 한 프레임은 옛 모양 그대로다(섞이지 않는다). 예약하지 못하면(트리 밖·메모리 부족) 경고 로그.
+  - 초점: 메뉴를 닫은 뒤 초점을 읽어, 다시 지은 블록(또는 넘침 칸) 안에 있었으면 같은 자리의 새 요소로 같은 원인과 함께 옮긴다.
+  - 넘침 버튼 바꾸기(`ClippingRow::SetOverflowButton`)는 새 버튼을 먼저 넣고 성공한 뒤 옛 버튼을 떼며 초점 대상·여백을 바꾼다 — 넣기가 실패하면 아무것도 바뀌지 않는다(전에는 옛 버튼을 먼저 떼어 넘침 버튼 없이 남을 수 있었다).
+  - 부분 실패: 실패한 블록마다 번호와 원인을 경고 로그로 남기고 옛 요소를 둔다. 다시 시도는 하지 않는다(실패 원인은 메모리 부족뿐이고, 다음 스타일 바뀜에 다시 짓는다).
+  - 시험 보강: 기본 단계에서 다시 짓지 않음(같은 요소), 열린 콤보 메뉴가 배치 프레임에는 그대로이고 다음 프레임에 닫히며 초점이 새 콤보로 감, 구분선 두께·넘침 펼침 아이콘 크기 반영, `ToolElements_ToolBarRestyleClosesOverflowMenuNextFrame`(넘침 메뉴를 연 채 "SlimToolBar"를 바꿈), `UiFramework_ClippingRowReplacesClippedItemAndOverflowButton`(잘린 칸 바꾸기는 활성 밖·재어짐, 넘침 버튼 바꾸기 순서).
+  - ActionButton 원본 Text 유지 시험은 지금 값 Text만 받아 옛 코드와 가려내지 못한다 — Loc 원본을 받는 시점(현지화 LZ2c)에 원본 유지 단언을 더한다.
+
+#### UWS4a(2026-12-08)
+
+- **자리 — 부품 struct 우선**: 색 부품(ColorPicker·ColorArea 파생(휠·스펙트럼·사각형)·ColorSlider·팔레트·테마 막대)은 이미 활성 "ColorPicker"(`ColorPickerStyle` — CoreStyle)를 `ApplyStyles`에서 받는다. 배치 여백도 같은 struct 칸으로 둔다(새 키 없음). 이름 상수 `ColorPickerStyleName`을 두고 부품마다 있던 "ColorPicker" 리터럴·키 상수를 지웠다.
+- **칸**(UE SColorPicker.cpp — 괄호는 기본 단계 값): `padding`(1489행 16 — xLarge), `rowGap`(321·428·449행 행 사이, 360행 2행 두 열 사이 16 — xLarge), `columnGap`(177·185·214행 20 — 단계 밖), `previewGap`(862행 2 — xxSmall), `itemGap`(오른쪽 열 세로 간격 227·244·295행 8 — medium. 확인과 취소 사이(UE `StandardDialog.SlotPadding` (8, 0, 0, 0) — StarshipCoreStyle.cpp 842행)와 sRGB 체크와 글자 사이(UE는 체크 상자 내용 여백 2 — Rocks는 8로 둔다)도 이 칸이다), `toolButtonGap`(280행 10 — 단계 밖), `sliderGap`(338–388행 8 — medium), `inlineGap`(539–555행 8 — medium), `themePadding`(432행 8 — medium), `sliderLabelGap`(SColorSlider 레이블·막대·숫자 칸 사이 8 — medium), `previewRadius`·`sliderBarRadius`(4 — radius.control). 단계 밖 값은 UiCore 상수 `ColorPickerColumnGap`·`ColorPickerToolButtonGap`이다(ToolElements에서 옮김).
+- **사각형 모드 막대 간격**은 `columnGap`이다(Rocks 추가 부품 — 휠 모드 세로 막대 간격과 같은 뜻). `ColorSquareBarGap`을 지웠다.
+- **다시 적용**: ColorPicker·ColorArea·ColorSlider는 항목이 바뀌면 배치까지 무효화한다(전에는 그리기만). ColorPicker는 새·이전 견본 반경을 다시 넣는다(실패하면 경고 로그).
+- **지운 공개 상수**: `ColorPickerPadding`·`RowGap`·`PreviewGap`·`ItemGap`·`SliderGap`·`InlineGap`·`ThemePadding`, `ColorSliderGap`·`ColorSliderBarRadius`, `ColorSquareBarGap`(하위호환 없음 — 시험은 `DefaultColorPickerStyle()` 값을 읽는다).
+- **한계**: 색 영역 304×200은 고정이고 간격만 테마 값이다 — 휠·사각형 모드 내용 폭은 256 + 열 간격 둘이라 열 간격이 24를 넘으면 영역 밖으로 나간다(UE는 영역 칸이 AutoWidth). 지금 열 간격은 단계 밖 고정 20이라 문제가 없다.
+- **남긴 것과 이유**: 크기 값(색 영역 304×200·견본 106×32·도구 버튼 48×28·체크 상자 16·HDR 글자 높이 14·16진 모드 폭 82·상자 폭 109·확인 버튼 80×24·막대 207×20·28×200·레이블 폭 8·숫자 칸 60·선택자 두께 3·사각형 200·막대 폭 28 — 모양 값), 색 영역 키 조작 배율(알고리즘 값).
+- **확인**: UiCore 기본·넓은 단계 단언(`UiCore_DefaultMetricsRegisterTheDefaultStyles`·`UiCore_OtherMetricsFollowInRegisteredStyles`), ToolElements `ToolElements_ColorPickerLayoutFollowsTheme`(바탕 여백·행·열 간격을 늘리면 원하는 크기·색 영역 자리가 따르고, 막대 레이블 간격·사각형 막대 간격도 따름).
+- **UWS4a 리뷰 반영(UWS4b1 커밋에 합침)**:
+  - 2행 두 열은 막대 폭 207 고정 + `rowGap`으로 세어 내용 폭(304 + `columnGap` + 106)과 단계에 따라 어긋났다(기본 단계에서만 둘 다 430). 이제 열 폭 = (내용 폭 − `rowGap`) / 2이고(UE SColorPicker.cpp 326·359–360행 Fill 칸) 오른쪽 열 끝이 견본 열·취소 버튼 끝과 같다. 막대는 폭에 따라 줄고 는다.
+  - 16진 상자는 열 오른쪽 끝에 붙는다(UE 392–420행 — 모드 콤보는 왼쪽, 상자는 `HAlign_Right`, 둘 사이 고정 간격 없음). 전에는 모드 82 + 8 + 상자 109 = 199로 열 끝보다 8 짧았다 — 기본 단계 화면에서 16진 상자가 오른쪽으로 8 옮겨 간다(갤러리 스냅샷 21장에는 고급 선택기 2행이 없어 byte 동일하다 — 선택기 팝업을 열 때만 보인다).
+  - 툴바·ClippingRow는 다른 앱으로 옮겨지면(`OnUiHostServicesChanged`) 옛 앱에 건 예약을 버린다 — 옛 앱 타이머는 다시 돌지 않아 예약이 고착되던 결함. 툴바는 예약하지 못한 바뀜을 배치 뒤에 다시 예약한다.
+  - 시험: 2행 막대 사이·오른쪽 열 끝·열 폭·16진 상자 끝 단언, `UiFramework_ClippingRowKeepsOverflowButtonWhenInsertFails`.
+
+#### UWS4b1(2026-12-08)
+
+- **자리**: 격자·콤보도 색 부품 struct `ColorPickerStyle`의 칸이다(격자는 이미 이 항목을 받는다. 콤보는 `ApplyStyles`에서 콤보 스타일과 함께 읽는다 — 새 키 없음).
+- **칸**(Rocks 추가 부품 — 25.9·25.11절, 괄호는 기본 단계 값): `palettePadding`(격자 바깥 8 — medium), `paletteSwatchGap`(견본 사이 4 — small, 칸 간격 = 견본 20 + 사이, 올림·강조 테두리는 사이의 반만큼 견본 밖으로), `paletteHeaderGap`(머리글 아래·"More..." 줄 왼쪽 4 — small), `paletteSectionGap`(묶음 사이 6 — 단계 밖), `paletteComboGap`(콤보 버튼 안 견본·이름·화살표 사이 6 — 단계 밖), `paletteSwatchRadius`(격자·콤보 견본 반경 2 — radius.small). 단계 밖 값은 UiCore 상수 `ColorPaletteSectionGap`·`ColorPaletteComboGap`이다.
+- **다시 적용**: 격자는 항목이 바뀌면 견본 반경을 다시 넣고(실패하면 경고) 칸 배치(`LayoutCells`)를 다시 한다. 콤보는 줄 간격이 다를 때만 다시 넣고 견본 반경을 넣는다(실패하면 경고).
+- **지운 공개 상수**: `PalettePitch`·`PalettePadding`·`PaletteHeaderGap`·`PaletteSectionGap`·`PaletteSwatchRadius`, `ColorPaletteComboSwatchRadius`·`ColorPaletteComboGap`(ToolElements — 같은 이름의 단계 밖 값은 UiCore로).
+- **남긴 것과 이유**: 열 수 8·견본 20·콤보 견본 16×16·화살표 16(모양 값), 글자 찾기 1초(시간 값).
+- **확인**: UiCore 기본·넓은 단계 단언, ToolElements `ToolElements_ColorPaletteLayoutFollowsTheme`(격자 여백·견본 사이·머리글 아래를 늘리면 칸 자리·폭이 따르고, 콤보 칸 사이를 늘리면 버튼 폭이 사이 둘만큼 넓어짐), 기존 격자 배치 시험은 `DefaultColorPickerStyle()` 값을 읽는다.
+- **확인(UWS4b1과 UWS4a 리뷰 반영 함께)**: UiCore 76·UiFramework 515·ToolElements 211·UiWidget 71 통과, 갤러리 스냅샷 21장 byte 동일, self-test 통과.
+- **리뷰 반영(UWS4b2 커밋에 합침)**:
+  - ClippingRow는 같은 앱 안에서 다시 붙거나 루트가 팝업 층으로 감싸여도 호스트 알림을 받는다. 그때 버린 정리 예약은 표지(`cleanupLost_`)로 남기고 배치를 무효화해, 다음 배치가 바뀜 판정과 상관없이 다시 예약한다(새로 잘린 항목의 정리 콜백이 사라지던 결함).
+  - 콤보 줄 간격은 비교 없이 `SetSpacing`에 맡기고(같으면 아무것도 하지 않는다) 실패하면 경고한다.
+  - 한계: 2행 16진 줄은 열 폭이 모드 버튼 82 + 16진 상자 109 = 191보다 좁으면 겹친다(기본·넓은 단계에서는 생기지 않는다 — columnGap을 크게 줄이거나 rowGap을 크게 늘린 테마만).
+  - 시험: 둘째 묶음 첫 칸이 여백·머리글 아래·첫 묶음 줄 사이·묶음 사이가 늘어난 만큼 내려가는지 단언(`ColorPaletteGrid::SectionFirst`), 같은 앱에 다시 붙은 줄이 다음 프레임에 정리 콜백을 받는지(`UiFramework_ClippingRowKeepsCleanupAcrossReattach`).
+
+#### UWS4b2(2026-12-08)
+
+- **자리**: 테마 막대·색 선택기 버튼·스포이드·색 끌기 장식도 색 부품 struct `ColorPickerStyle`의 칸이다(새 키 없음 — 막대는 이미 이 항목을 받는다).
+- **칸**(괄호는 기본 단계 값과 출처):
+  - 테마 막대(UE SThemeColorBlocksBar·SThemeColorBlock — 25.7절): `themeSwatchGap`(칸 사이 2 — xxSmall, 칸 간격 = 칸 24 + 사이), `themeSwatchRadius`(견본 반경 4 — radius.control, 끌기 장식 견본도), `themeAddButtonPadding`("+" 안 여백 4 — small), `themeComboPadding`(콤보 안 여백 (6, 4, 4, 4) — 왼쪽 6은 단계 밖 `ColorThemeComboLeadingPadding`, 나머지 small), `themeToolTipPadding`(툴팁 칸 2 — xxSmall), `themeToolTipLinePadding`(툴팁 수치 줄 3 — xSmall).
+  - 색 선택기 버튼(UE ColorStructCustomization — 25.6절): `pickerButtonPadding`(테두리 안 여백 2 — xxSmall), `pickerButtonRadius`(바깥 반경 4 — radius.control). 견본 반경은 동심으로 `max(0, 반경 − 여백)`이다(기본 2).
+  - 스포이드(UE SEyeDropperButton — 25.8절): `eyeDropperPadding`(가로 2 — xxSmall, 세로 2.5 — 단계 밖 `EyeDropperVerticalPadding`).
+- **다시 적용**:
+  - 테마 막대는 항목이 바뀌면 견본 반경(실패하면 경고)·콤보와 "+" 여백을 다시 넣고 배치를 무효화한다. 칸 간격은 `Pitch()`(공개 — 시험·갤러리)로 읽는다. 툴팁은 열 때 지금 값을 쓴다.
+  - 색 선택기 버튼은 `ApplyStyles`에서 테두리 단추 스타일과 견본 반경을 다시 짓는다(실패하면 경고). 스포이드는 내용 여백을 다시 넣는다(실패하면 경고).
+  - 색 끌기 연산은 앱 밖 장식 창에 그려 활성 집합을 찾을 수 없으므로 원천이 `Args::style`로 넘긴다(null이면 `DefaultColorPickerStyle()` — 문서화한 기본값). 막대는 자기 `style_`을 넘긴다. 연산은 바탕 brush와 반경만 복사한다.
+- **지운 공개 상수**: `ThemeBarPitch`, `ColorPickerButtonPadding`·`ColorPickerButtonBorderRadius`, `EyeDropperPadding`(ToolElements). 갤러리 끌기 쪽은 막대 칸·사이로 폭을 계산하고, self-test는 버튼의 지금 스타일 여백을 읽는다.
+- **남긴 것과 이유**: 테마 칸 24·견본 테두리 1·열 16·콤보 두 칸·아이콘 16·툴팁 견본 110(모양 값), 선택기 버튼 견본 70×20·테두리 1, 스포이드 아이콘 20·켜짐 색, 끌기 견본 22·테두리 1·흐림 0.4(모양 값).
+- **확인**: UiCore 기본·넓은 단계 단언, ToolElements `ToolElements_ColorThemeBarAndButtonsFollowTheme`(칸 사이·견본 반경·"+"·콤보 여백을 늘리면 견본 자리·원하는 폭·여백이 따르고, 선택기 버튼 여백·반경과 동심 견본 반경, 스포이드 여백, 넘긴 스타일의 끌기 장식 반경이 따름), 기존 막대 배치 시험은 `Pitch()`를 읽는다.
+- **리뷰 반영(UWS4c 커밋에 합침)**:
+  - ColorPickerButton의 버튼 모양(테두리·여백)은 이 부품이 정한다. 물려받은 `SetStyle`·`SetThemeStyle`로 준 값은 다음 스타일 변경 때 덮인다(헤더에 기록 — 밖에서 부르는 곳 없음).
+  - 한계: 갤러리 끌기 쪽 테마 막대 상자는 기본 테마 칸 사이로 잰 고정 크기(16칸 한 줄 폭 × 칸 두 개 높이)다. 넓은 단계에서는 막대 원하는 폭(429)이 상자(414)보다 넓어 눌린다(견본 페이지 값 — 부품은 맞다).
+  - 시험: 테마 견본 툴팁 칸·수치 줄 여백이 테마 값인지, 막대에서 시작한 끌기의 장식 견본 반경이 테마 값인지(`OnDragDetected`가 `&style_`을 넘기는 경로) 단언.
+  - 정리: `Uniform` 도우미를 글자 상수 묶음 뒤로 옮김.
+
+#### UWS4c(2026-12-08)
+
+- **자리**: 새 부품 struct `ChartStyle`(UiCore `Styles/ChartStyle.h`, 등록 이름 `ChartStyleName` "Chart" — Rocks 이름, UE Insights 차트는 각 위젯 안 상수)이다. 차트 셋(XYChart·판독 오버레이·범례 항목)과 FlameChart가 `ApplyStyles`에서 읽는다.
+- **칸**(괄호는 기본 단계 값과 출처 — 30.4·30.5절):
+  - `plotMargin`(그림 영역 바깥 칸 왼쪽 52·위 20·오른쪽 0·아래 22 — 왼쪽 y 축 글자 칸·위 범례 줄·아래 x 축 글자 칸, 글자 칸 크기라 단계 밖 `ChartPlotMargin`).
+  - `axisLabelGap`(축 글자와 그림 영역 사이 4 — small, x 축은 그 반).
+  - `legendSpacing`(범례 항목 사이 10 — 단계 밖 `ChartLegendSpacing`), `legendSwatchGap`(범례 선 견본과 글자 사이 4 — small).
+  - `readoutPadding`(판독 판 안 여백 가로 6·세로 4 — 가로는 단계 밖 `ChartReadoutPaddingX`, 세로 small), `readoutGap`(판독 판과 커서·그림 영역 위 사이 8 — medium).
+  - `flameTextIndent`(불꽃 상자·제목·트랙 이름 글자 왼쪽 들여쓰기 2 — xxSmall).
+- **다시 적용**: XYChart·FlameChart는 항목이 바뀌면 보기를 다시 계산(`viewDirty_` — 축 크기·눈금·자른 글자)하고 배치·그리기를 무효화한다. 판독 오버레이·범례 항목은 값을 들고 배치를 무효화한다.
+- **지운 공개 상수**: `XYChartLeftMargin`·`XYChartBottomMargin`·`XYChartTopMargin`(ToolElements). 비공개 `AxisLabelGap`·`LegendSpacing`·`LegendGap`·`ReadoutPadding`·`ReadoutGap`·`TextIndent`도 지운다.
+- **남긴 것과 이유**: 눈금 간격·자릿수(눈금 알고리즘), 차트 기본 크기, 범례 견본 12×3·점선 조각, 커서 두께 1, 불꽃 행 높이·사이·눈금자 높이·트랙 머리 높이(모양 값), 자동 범위 여유·확대 배율·당김(비율 값).
+- **확인**: UiCore 기본·넓은 단계 단언과 등록 확인, ToolElements `ToolElements_ChartLayoutFollowsTheme`·`ToolElements_FlameChartTextIndentFollowsTheme`(바깥 칸을 늘리면 그림 영역이 따르고, 범례 항목 사이·견본 사이, 판독 판 여백·거리, 불꽃 제목 들여쓰기가 테마 값을 따름 — `ToolElements_FlameChartTextIndentFollowsTheme`).
+- **확인(UWS4c와 UWS4b2 리뷰 반영 함께)**: UiCore 76·UiFramework 517·ToolElements 214·UiWidget 71 통과, 갤러리 스냅샷 20장(Strata ST8a6가 Content Browser 견본을 지운 뒤 다시 잡은 기준) byte 동일, self-test 통과.
+- **리뷰 반영(UWS5 커밋에 합침)**:
+  - XYChart는 바깥 칸(`plotMargin`)이 바뀔 때만 보기를 다시 계산하고(축 크기·눈금·글자), 다른 칸만 바뀌면 배치·그리기만 무효화한다(축 글자 간격·범례는 Arrange에서 읽는다).
+  - 시험이 다시 계산을 가려낸다: XYChart x 축 크기가 새 그림 영역 폭과 같은지, y 축 글자 오른쪽 끝이 그림 영역 왼쪽 − `axisLabelGap`인지(`XYChart::YTickLabel` — 시험·진단), 불꽃 첫 상자 글자 x가 상자 왼쪽 + 새 들여쓰기인지(`FlameChart::DrawnTextX` — 진단).
+  - UE 근거 주석(EventX1 + 2·EventW − 2)을 `ChartStyle::flameTextIndent`로 옮김.
+
+#### UWS5(2026-12-08)
+
+- **프리셋**: UiCore `StyleDensity`(Compact·Default·Comfortable)와 `DensityStyleMetrics(density)`(constexpr — 42.6 표 값). 세 프리셋 모두 `IsValid`다.
+- **전환**: UiCore `RebuildStandardStyles(allocator, registry, metrics)`가 표준 등록부의 CoreStyle·EditorStyle을 metrics 단계로 새로 만들어 같은 이름으로 바꾼다(GameWidgetStyle은 그대로 — 게임 데이터). 두 집합을 다 만든 뒤에 바꾸므로 만들기 실패는 아무것도 바꾸지 않는다. 등록부 revision이 올라 붙은 모든 Application이 다음 Prepass에 다시 적용한다(부품 `ApplyStyles` — UWS1–UWS4). 앱이 집합에 직접 더한 항목은 새 집합에 없다(다시 더해야 한다 — 문서화).
+  - 오류: metrics가 `IsValid`가 아니면 InvalidArgument, 할당 실패는 그 오류.
+- **등록부 얻기**: `Application::GetStyleRegistry()`(UiFramework — 없으면 null).
+- **갤러리**:
+  - 주 메뉴 View > Density 절에 Compact·Default·Comfortable 라디오. 고르면 `ApplyGalleryDensity(context, app, density)`가 창 앱의 등록부를 다시 만들고 `GalleryContext::density`에 남긴다(라디오 표시). 등록부가 없으면 NotReady를 경고로 남긴다.
+  - 갤러리 글자 단추(`MakeTextButton(context, label, styleName, fallback)` — 기본 "Button"·`DefaultButtonStyle`)는 값 스타일 대신 `Button::SetThemeStyle`로 이름을 따른다. 값으로 넘기면 명시 스타일이라 밀도·테마를 바꿔도 다시 찾지 않았다(구현 중 self-test가 찾음). 호출처 59곳을 이름(Primary·Simple은 `PrimaryButtonStyleName`·`SimpleButtonStyleName`)으로 바꿈.
+  - View 메뉴 채우기 lambda는 붙잡는 값이 Delegate 내부 한도를 넘어 `MenuFill::TryCreateLambda`(갤러리 allocator)로 만든다.
+  - `--density=compact|default|comfortable`(UiDemo): `--snapshot` 탭 캡처를 그 밀도 등록부로 찍는다(같은 파일 이름 — 기본 밀도와 번갈아 찍지 않는다). 알림·대화상자 캡처는 기본이다. 알 수 없는 값은 시작 인자 오류.
+- **self-test**(296 `DensityFailed`): 표준 등록부를 붙이고(기본) Widgets 표 첫 행 내용의 원하는 크기를 잰 뒤, Comfortable → 모든 최상위 탭을 열어 그리기 성공·첫 행이 넓어짐, Compact → 좁아짐, Default → 처음과 같음을 본다. 끝에 등록부를 떼어 뒤 단계가 이전과 같은 조건에서 돈다.
+- **확인**: UiCore 프리셋·다시 만들기 시험(값·revision·GameWidgetStyle 유지·잘못된 단계는 아무것도 바꾸지 않음), 갤러리 self-test, 스냅샷(기본 밀도 byte 동일), `--density=comfortable`·`compact` 캡처를 직접 봄. 사람 확인(세 밀도의 느낌)은 마지막에 모아 묻는다.
+  - 결과(2026-12-08): UiCore 77·UiFramework 518·ToolElements 214·UiWidget 71 통과, self-test 0, 스냅샷 20장 byte 동일, Compact·Comfortable Widgets·Editor Parts 캡처에서 탭·단추 여백이 단계대로 좁아지고 넓어짐(깨짐 없음), 알 수 없는 `--density=` 값은 종료 코드 2.
+- **리뷰 반영(UWS5 리뷰, 다음 커밋에 합침)**:
+  - 값 스타일로 남은 갤러리 부품도 이름을 따른다: 메뉴 단추(`GalleryMenu`)·Outliner 설정 단추는 `SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle)`, 체크 상자 형식 행(토글·Alt·투명·라디오)은 `MakeStyledCheckBox(context, styleName, fallback, ...)` → `SetThemeCheckBoxStyle`, Simple 콤보는 새 `ComboBox::SetThemeComboStyle(SimpleComboBoxStyleName, DefaultSimpleComboBoxStyle)`.
+  - `ComboBox::SetThemeComboStyle(name, ComboBoxStyleSource)`(UiFramework): Button·CheckBox와 같은 규칙(이름 복사·실패하면 아무것도 바꾸지 않음·테마가 바뀌면 다시 찾음·그릴 수 없는 항목이면 Warning과 옛 스타일·`SetComboStyle`이 이름을 지움).
+  - 스타일 이름 상수(UiCore `CoreStyles.h`): `ToggleButtonCheckBoxStyleName`·`ToggleButtonCheckBoxAltStyleName`·`RadioButtonStyleName`·`ComboBoxStyleName`·`SimpleComboBoxStyleName` — 등록·ComboBox 키 리터럴을 바꿈.
+  - `RebuildStandardStyles`는 등록부에 CoreStyle·EditorStyle 이름이 다 있어야 한다(없으면 NotFound, 아무것도 바꾸지 않음) — 새 이름을 더하는 `Register`가 둘째에서 실패해 반만 바뀌는 일을 막는다.
+  - self-test 296은 Widgets 표 세 행(Primary Button·Toggle Button·Combo Box — Simple 콤보는 단추 여백이 xxSmall이라 세 프리셋에서 폭이 같아 재지 않는다)을 재고, 끝에 앞 등록부·밀도를 되돌린다(null로 고정하지 않음).
+  - `--density=`는 대화형 창에도 적용(`ApplyGalleryDensity` — 실패는 종료 코드 9), 스냅샷은 `GalleryContext::density`도 그 값, self-test는 무시하고 Warning.
+  - 불꽃 시험은 자른 글자 수도 단언한다(`FlameChart::DrawnTextClusterCount` — 진단): 기본 들여쓰기 2면 "Si", 4면 "S".
+  - 남긴 것: 앱이 표준 집합에 직접 더한 항목은 다시 만들 때 사라진다(지금 저장소에 그런 비시험 코드 없음 — 생기면 "다시 만든 뒤 알림"을 더한다).

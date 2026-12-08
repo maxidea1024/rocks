@@ -6,6 +6,7 @@
 #include <AudioAssets/SignalBus/SignalBus.h>
 #include <AudioAssets/SoundClip.h>
 #include <AudioAssets/SoundSource.h>
+#include <AudioAssets/WaveTableBank.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -43,8 +44,8 @@ public:
           document(allocator), layout(allocator),
 #endif
           clips(allocator), modulators(allocator), modulationParameters(allocator),
-          signalBuses(allocator), allocator_(&allocator), programBytes_(allocator),
-          clipSnapshots_(allocator) {
+          signalBuses(allocator), waveTableBanks(allocator), allocator_(&allocator),
+          programBytes_(allocator), clipSnapshots_(allocator) {
     }
 
     // --- 사용자 설정 ---
@@ -75,6 +76,9 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<ControlParameter> modulationParameters;
     // 프로그램 신호 버스 표다(하드 참조 — 3.57.44절 f7d).
     ROCKS_PROPERTY() ObjectRefArray<SignalBus> signalBuses;
+    // 프로그램 WaveTable bank 표다(하드 참조 — 3.57.47절 f10d). 재생 스냅숏이 이 순서로 bank를
+    // 싣는다.
+    ROCKS_PROPERTY() ObjectRefArray<WaveTableBank> waveTableBanks;
 
     // 프로그램 byte를 바꾼다(메모리 생성·편집 도구 — 시험·Tryout). 이미 만든 재생은 앞 프로그램으로
     // 돈다. 오류: 할당 실패(앞 byte를 둔다).
@@ -94,15 +98,22 @@ protected:
     Result<void> FillPlayable(SoundPlayable& playable) const noexcept override;
 
     // clips를 찾아 PCM 스냅숏을 모으고 byte를 그 PCM으로 읽어 재생 팩토리를 채운다(같은 byte·같은
-    // PCM이면 앞 팩토리). 모듈레이터·매개변수 표는 재생마다 새 스냅숏(generatorModulation)이다.
-    // 오류: clip·모듈레이터·매개변수 객체를 찾지 못함·표 수가 프로그램과 다름 InvalidArgument
-    // (Warning), clip PCM이 아직 없음 NotReady (Warning — 원인 clip), 프로그램 byte
-    // 오류(ReadSoundGraphProgram — Warning), 모듈레이터 스냅숏 오류(MakeRef), 할당 실패.
+    // PCM이면 앞 팩토리). 모듈레이터·매개변수 표는 재생마다 새 스냅숏(generatorModulation)이고
+    // 신호 버스·WaveTable bank 표도 재생마다 스냅숏이다(bank는 WaveTableBank::MakeRef — 표가
+    // 올라와 있어야 한다).
+    // 오류: clip·모듈레이터·매개변수·신호 버스·bank 객체를 찾지 못함·표 수가 프로그램과 다름
+    // InvalidArgument (Warning), clip PCM·bank 표가 아직 없음 NotReady (Warning — 원인 칸),
+    // 프로그램 byte 오류(ReadSoundGraphProgram — Warning), 모듈레이터 스냅숏 오류(MakeRef), 할당
+    // 실패.
     Result<void> FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
                                         ObjectRegistry& registry,
                                         const ObjectAccessContext& access) const noexcept override;
 
 private:
+    // WaveTable bank 표 스냅숏을 playable에 싣는다(factory_가 있어야 한다 — 3.57.47절 f10d3).
+    Result<void> FillWaveTableBanks(SoundPlayable& playable, Allocator& allocator,
+                                    ObjectRegistry& registry,
+                                    const ObjectAccessContext& access) const noexcept;
     // 신호 버스 표를 playable에 싣는다(factory_가 있어야 한다).
     Result<void> FillSignalBuses(SoundPlayable& playable, Allocator& allocator,
                                  ObjectRegistry& registry,

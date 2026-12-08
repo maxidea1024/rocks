@@ -90,7 +90,8 @@ Result<uint32> EncodeEventBindings(const RuntimeEventOps& ops, ObjectRegistry& r
                                    Allocator& scratch, bool& written) noexcept {
     written = false;
     Array<EventBindingEntry> bindings(scratch);
-    if (auto listed = ops.bindings(registry, access, publisher, &CollectEventBinding, &bindings);
+    if (auto listed =
+            ops.bindings(ops, registry, access, publisher, &CollectEventBinding, &bindings);
         !listed) {
         return Result<uint32>::Failure(listed.Error());
     }
@@ -315,8 +316,8 @@ usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& acc
             continue;
         }
 
-        auto made =
-            binding.ops->bind(registry, access, publisher, binding.target, binding.functionId);
+        auto made = binding.ops->bind(*binding.ops, registry, access, publisher, binding.target,
+                                      binding.functionId);
         if (made) {
             ++bound;
             continue;
@@ -333,8 +334,8 @@ usize BindPendingEvents(ObjectRegistry& registry, const ObjectAccessContext& acc
         int64 reason = DropReason(made.Error());
         if (keepUnresolved &&
             (made.Error() == ErrorCode::NotFound || made.Error() == ErrorCode::TypeMismatch)) {
-            auto kept = binding.ops->keepUnresolved(registry, access, publisher, binding.target,
-                                                    binding.functionId);
+            auto kept = binding.ops->keepUnresolved(*binding.ops, registry, access, publisher,
+                                                    binding.target, binding.functionId);
             if (kept || kept.Error() == ErrorCode::AlreadyExists) {
                 kind = FieldDiagnosticKind::EventBindingUnresolved;
             } else {

@@ -81,9 +81,9 @@ Result<void> WebImagesPage::Initialize(const WeakPtr<WebImagesPage>& self,
         return sized;
     }
 
-    auto load = MakeTextButton(context_, "Load All", PrimaryButtonStyle());
-    auto stop = MakeTextButton(context_, "Stop", DefaultButtonStyle());
-    auto clear = MakeTextButton(context_, "Clear Cache", DefaultButtonStyle());
+    auto load = MakeTextButton(context_, "Load All", PrimaryButtonStyleName, PrimaryButtonStyle);
+    auto stop = MakeTextButton(context_, "Stop");
+    auto clear = MakeTextButton(context_, "Clear Cache");
     auto progress = MakeText(context_, "");
     auto cache = MakeText(context_, "");
     auto toolbar = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);

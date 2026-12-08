@@ -177,7 +177,8 @@ public:
     // 타입, FieldId)는 하나를 같이 쓰고 이 host와 수명이 같다(주소가 바뀌지 않는다 — name이 VM
     // 정규 key 글자다).
     struct EventBinding {
-        explicit EventBinding(Allocator& allocator) noexcept : name(allocator) {
+        explicit EventBinding(Allocator& allocator) noexcept
+            : name(allocator), structTypes(allocator), structLayouts(allocator) {
         }
 
         TypeLease owner; // 이벤트 필드를 가진 타입(연산표·schema 수명)
@@ -186,6 +187,10 @@ public:
         const FieldSchema* schema = nullptr;
         const RuntimeEventOps* ops = nullptr;
         String name; // 정규 key 이름(처음 묶은 참조 이름)
+        // 인자마다(eventParameters 순): 엔진 struct면 값 형식 lease와 host 배치 번호(묶을 때 한 번
+        // — 발행마다 다시 찾지 않는다, 13장 d1b2 리뷰), 아니면 빈 lease.
+        Array<TypeLease> structTypes;
+        Array<usize> structLayouts;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
@@ -197,13 +202,39 @@ public:
     }
 
     // 발행 frame(binding.ops->frameLayout 배치)의 인자를 VM 값으로 바꿔 bank별로 덧붙인다(13장
-    // d1-D5 — 수·enum은 Scalar, 객체는 Ref, 문자열은 execution의 새 버퍼 — 호출자가 놓는다). 실패:
-    // 대응하는 case가 없는 enum 값 등(InvalidArgument — 원인 로그), 읽기 오류, 할당 실패(그때까지
+    // d1-D5·d1b2 — 수·enum·Soft·수학 값·Optional 수는 Scalar, 객체는 Ref, 문자열·엔진 struct·
+    // Optional 문자열은 execution의 새 버퍼(없음은 null) — 호출자가 놓는다). 실패: 대응하는 case가
+    // 없는 enum 값·유한하지 않은 수 등(InvalidArgument — 원인 로그), 읽기 오류, 할당 실패(그때까지
     // 만든 버퍼는 buffers에 남는다 — 호출자가 놓는다).
     Result<void> EventArgumentsToVm(const EventBinding& binding, const void* frame,
                                     sparks::VmExecution& execution, Array<uint64>& scalars,
                                     Array<uint64>& refs,
-                                    Array<sparks::VmBuffer*>& buffers) noexcept;
+                                    Array<sparks::VmBuffer*>& buffers) noexcept {
+        return FrameArgumentsToVm(binding.schema->eventParameters, binding.ops->parameters,
+                                  binding.structTypes.View(), binding.structLayouts.View(), frame,
+                                  execution, scalars, refs, buffers);
+    }
+
+    // EventArgumentsToVm의 매개변수 목록판이다(Sparks 클래스 이벤트의 엔진 쪽 발행도 쓴다 — 13장
+    // 17.6절 d2d). parameters·ops는 frame 배치의 인자 서술·값 연산이고, structTypes·
+    // structLayouts는 엔진 struct 인자의 값 형식 lease·host 배치 번호다(인자 순 — 엔진 struct
+    // 인자가 없으면 비어도 된다, 모자라면 Unsupported). 결과·실패는 EventArgumentsToVm과 같다.
+    Result<void>
+    FrameArgumentsToVm(Span<const ParameterSchema> parameters, Span<const RuntimeParameterOps> ops,
+                       Span<const TypeLease> structTypes, Span<const usize> structLayouts,
+                       const void* frame, sparks::VmExecution& execution, Array<uint64>& scalars,
+                       Array<uint64>& refs, Array<sparks::VmBuffer*>& buffers) noexcept;
+
+    // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
+    // 17.6절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
+    // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
+    // 결과: 담을 수 없는 값(float 범위 밖 성분 등)·창 모양 불일치는 원인 로그 뒤 ContractViolation,
+    // 할당 실패는 call.Fail(OutOfMemory) 뒤 None이다. 실패해도 frame은 construct된 상태라 호출자가
+    // destroy한다.
+    sparks::VmFaultKind EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                             Span<const ParameterSchema> parameters,
+                                             Span<const RuntimeParameterOps> ops,
+                                             void* frame) noexcept;
 
     // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
     // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).
@@ -218,9 +249,22 @@ public:
         eventSink_ = sink;
     }
 
+    // Sparks 이벤트 `EMIT` 통지(OnScriptEventEmitted — 13장 17.6절 d2d)를 받을 곳이다
+    // (ScriptRuntime의 instance 이벤트 블록). 결과는 OnScriptEventEmitted와 같다. null이면
+    // 아무것도 하지 않는다(None).
+    using EventEmitSink = sparks::VmFaultKind (*)(void* context, sparks::VmHostCall& call,
+                                                  uint64 publisher,
+                                                  const sparks::VmEventKey& key) noexcept;
+    void SetEventEmitSink(EventEmitSink sink, void* context) noexcept {
+        emitSink_ = sink;
+        emitContext_ = context;
+    }
+
     Result<void> OnEventConnected(uint64 publisher, uint64 binding,
                                   const sparks::VmEventKey& key) noexcept override;
     void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
+    sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
+                                             const sparks::VmEventKey& key) noexcept override;
 
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -599,6 +643,11 @@ private:
                                                 ObjectHandle object) noexcept;
     // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
     bool LayoutHasStrongReference(usize layout) noexcept;
+    // 엔진 매개변수 하나의 서술자 글자를 expected에 붙인다(first면 앞 쉼표 없이). 함수 매개변수와
+    // 엔진 Event 인자가 같은 형식 표를 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조 struct·
+    // 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.
+    bool AppendParameterLetter(const ParameterSchema& parameter, bool first,
+                               StringBuilderBase& expected, const char*& why) noexcept;
     // value의 모든 멤버를 쓰기 전에 검증한다: 참조는 살아 있으면 멤버 기대 클래스인지, 그 밖은 엔진
     // 형식으로 바꿀 수 있는지(아니면 원인 로그 뒤 TypeMismatch — 12절 EI2f5f).
     Result<void> CheckStructReferences(usize layout, const sparks::VmBuffer& value) noexcept;
@@ -682,6 +731,8 @@ private:
     // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
     Array<UniquePtr<EventBinding>> eventBindings_;
     EventLinkSink eventSink_{};
+    EventEmitSink emitSink_ = nullptr;
+    void* emitContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;

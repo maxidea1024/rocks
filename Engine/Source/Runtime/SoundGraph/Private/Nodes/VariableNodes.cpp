@@ -7,13 +7,15 @@
 // 복사·TVariableDeferredAccessorNode). 컴파일러가 Get Delayed가 있는 변수마다 하나씩 만든다.
 // VariableStore는 이 블록 값을 자기 출력 칸에 옮기고, VariableDelayed는 그 칸을 지연 연결로 받아
 // store보다 먼저 돈다 — 칸에 남은 직전 블록 값을 낸다(첫 블록·Reset 뒤는 Initial). 설정 ints[0]은
-// 값 타입(Audio·Trigger·Float·Int·Bool·Time·Clip)이다.
+// 값 타입(WaveTable을 뺀 모든 핀 타입)이다.
 namespace rocks::soundgraph::nodes {
 
 namespace {
 
+// WaveTable은 변수가 없다(3.57.47절 f10d1 — view가 원천 버퍼를 가리켜 지연 복사가 깊은 복사가
+// 아니다).
 bool IsVariableNodeType(SoundPinType type) noexcept {
-    return static_cast<uint32>(type) < SoundPinTypeCount;
+    return static_cast<uint32>(type) < SoundPinTypeCount && type != SoundPinType::WaveTable;
 }
 
 // 배열 변수의 원소 버퍼다(원천 노드 버퍼는 블록 안에서 바뀌어 깊은 복사가 필요하다).

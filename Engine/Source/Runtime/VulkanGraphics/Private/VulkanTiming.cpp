@@ -165,6 +165,15 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDevice::OnValidationMessage(
         platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&state->errors, uint64{1});
     }
 
+    // 로더·드라이버의 GENERAL 메시지는 ID 표에 넣지 않고 늘 남긴다(드물다). 그 ID(보통 0)가 같은
+    // 번호의 validation 오류 로그를 가리지 않게 한다.
+    if ((types & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) == 0) {
+        Log::Warning(LogGraphicsVulkanValidation, "{MessageId}: {Message}",
+                     data->pMessageIdName != nullptr ? data->pMessageIdName : "",
+                     data->pMessage != nullptr ? data->pMessage : "");
+        return VK_FALSE;
+    }
+
     const int32 id = data->messageIdNumber;
     const uint32 logged = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&state->loggedCount);
     for (uint32 index = 0; index < logged && index < MaxLoggedValidationIds; ++index) {

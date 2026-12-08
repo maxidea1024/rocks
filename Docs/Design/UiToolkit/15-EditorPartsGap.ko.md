@@ -145,10 +145,10 @@ UI 몫은 `PropertyGrid`(35장 — UW4d3·PGM)가 채웠다. 남은 것은 리�
 |---|---|---|
 | `FDragDropOperation`·`DetectDrag`·drag 이벤트 | drag·drop 기반 | **있음** UW4g(29장): `DragOperation`·`detectDrag`·`beginDrag`, Element drag 가상 함수, Application 라우팅 |
 | `FDecoratedDragDropOp` | 커서 옆 장식 | **있음** `DragDecorator` |
-| `FAssetDragDropOp`·Actor·Class drag op | 자산·액터 끌기 | **부분** Content Browser·Outliner 견본의 형식 있는 payload. 엔진 자산 op는 Strata 자산 단계 |
+| `FAssetDragDropOp`·Actor·Class drag op | 자산·액터 끌기 | **부분** Outliner 견본의 형식 있는 payload, Strata Asset Browser `AssetBrowserDragOperation`(ST8a5c — 끌어 옮기기). 다른 패널로 넘기는 엔진 자산 op는 Strata ST8d |
 | `SDropTarget`·`SAssetDropTarget` | drop 받는 칸 | **부분**. drop 칸 상태가 bool 하나다 — Candidate·Active·Rejected·세션별 상태는 DT1–DT3(36장) |
 | `FDelayedDrag` | 문턱 넘어야 drag | **있음** `detectDrag` 문턱(`PointerDragThreshold`) |
-| OS 파일 drop | 탐색기에서 끌어 임포트 | **있음** `OsFileDragOperation`(Content Browser 견본) |
+| OS 파일 drop | 탐색기에서 끌어 임포트 | **있음** `OsFileDragOperation`(갤러리 끌기 견본 파일 칸 — Asset Browser 임포트는 Strata ST8c) |
 
 ### 1.11 기타
 
@@ -198,7 +198,7 @@ UE 갤러리(`Runtime/AppFramework/Private/Framework/Testing/SStarshipGallery.cp
 | Icons | Icons | **있음** |
 | Starship Widgets | Widgets·Editor Parts | **부분**. UE `ConstructWidgetGallery`에서 살아 있는 칸(Primary·Default/Secondary·Simple·Toggle 버튼, SegmentedControl(+Alt), Check Box, Radio, SimpleComboBox·ComboBox, SSlider, SSpinBox, SNumericEntryBox(+No Spin), SEditableText·Box, 여러 줄 둘, SInlineEditableText, SSearchBox, SProgressBar(+marquee), Window Flash Button, Menu Bar, Toolbar) 의 대응 견본이 모두 있다(Window Flash Button은 39.1절 GL1a — Widgets 탭 "Window Flash" 행). UE가 주석으로 막은 칸(SHeader·SHyperlink·SBreadcrumbTrail·SCircularThrobber·SColorBlock·SRotatorInputBox·SSeparator·SSpacer·SSpinningImage — 1120–1310행)도 Rocks는 견본을 둔다 |
 | List Widgets | Lists | **있음**(39.2절 GL1b — 목록·타일·트리, Add·Remove, 설정 칸, 열 머리 목록) |
-| (없음) | Web Images·Layout·Behavior·Effects·Drag & Drop·Charts·Editor Parts·Outliner·Content Browser(안에 Details·Assets 탭)·Output Log, 따로 띄우는 Project Settings 창 | Rocks 추가. 에디터 패널 견본(Outliner·Content Browser·Details·Project Settings)은 UE 에디터 패널 모양 대조(16.11–16.14절)를 따른다 |
+| (없음) | Web Images·Layout·Behavior·Effects·Drag & Drop·Charts·Editor Parts·Outliner·Output Log(Content Browser 견본은 Strata ST8a6에서 지움), 따로 띄우는 Project Settings 창 | Rocks 추가. 에디터 패널 견본(Outliner·Details·Project Settings)은 UE 에디터 패널 모양 대조(16.11–16.14절)를 따른다 |
 
 Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1d다.
 

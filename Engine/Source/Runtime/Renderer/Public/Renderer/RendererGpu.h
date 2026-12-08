@@ -132,9 +132,9 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
-    // Deferred view의 화면 AO(30.4절 RS7c1 — 조명 pass가 읽는 것: 켜졌으면 RGBA8Unorm R 장면
-    // extent, 꺼졌으면 1×1 흰 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은
-    // null)다.
+    // view의 화면 AO(30.4절 RS7c1·RS7c2 — Deferred는 조명 pass, Forward+는 base pass가 읽는 것:
+    // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
+    // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
     GraphTexture screenAmbientOcclusion{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
@@ -604,6 +604,13 @@ private:
     AmbientOcclusionShaders ambientOcclusion_;
     bool ambientOcclusionOpen_ = false;
     bool ambientOcclusionMissingReported_ = false;
+    // 30.4절 개정 121: GTAO 요청을 SSAO로 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프 실행이
+    // 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
+    bool ambientOcclusionGtaoReported_ = false;
+    uint32 ambientOcclusionBindFailures_ = 0;
+    bool ambientOcclusionDisabledReported_ = false;
+    // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
+    bool ambientOcclusionForwardPrepassReported_ = false;
     Array<uint8> aoRandom_;
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.

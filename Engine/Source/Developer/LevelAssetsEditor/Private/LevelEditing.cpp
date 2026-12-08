@@ -355,13 +355,21 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     }
 
     // 1. 안전 지점(06-World 6.3절): 미룬 일이 남았으면 저장하지 않는다(정리 전이면 파괴 대기
-    // Actor가 함께 저장된다). 저장은 World를 바꾸지 않으므로 편집기가 Settle 뒤 다시 부른다.
+    // Actor가 함께 저장된다). 편집기가 Settle 뒤 다시 부른다.
     if (!world.IsSettled()) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} cannot be saved while the world has pending edits or "
                      "destroys; settle the world and save again",
                      asset.value);
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, asset);
+    }
+
+    // 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 —
+    // 저장이 World에서 바꾸는 유일한 값이다. 실패하면 저장 실패).
+    if (auto synced = world.SyncLevelPlacements(level); !synced) {
+        Log::Error(LogLevelEditing, "Level {Level} placements could not be synchronized: {Error}",
+                   asset.value, ErrorCodeName(synced.Error()));
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, synced.Error(), asset);
     }
 
     // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다).
@@ -643,6 +651,8 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
         return LevelEditFail<Out>(failure, code, valid.Error(), asset);
     }
 
+    // 편입 뒤에는 앞서 얻은 info(EditorPackageInfo — 다음 Open까지 유효)를 쓰지 않는다: 배치 spawn
+    // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
     adopt.levelAsset = asset;
     auto adopted = AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt));
@@ -656,15 +666,19 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.skippedObjects = stage.Value()->SkippedNodes();
     result.droppedEntries = adopted.Value().droppedEntries;
     result.failedActors = adopted.Value().failedActors;
-    // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
+    result.failedPlacements = adopted.Value().failedPlacements;
+    // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게.
+    // 펼치지 못한 배치는 저장 직전 동기화가 지운다 — Prefab 14.7절).
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
-                      result.droppedEntries != 0 || result.failedActors != 0;
+                      result.droppedEntries != 0 || result.failedActors != 0 ||
+                      result.failedPlacements != 0;
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
-                     "dropped, {Failed} actors failed); saving would lose data",
-                     asset.value, result.skippedObjects, result.droppedEntries,
-                     result.failedActors);
+                     "dropped, {Failed} actors failed, {FailedPlacements} placements failed); "
+                     "saving would lose data",
+                     asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
+                     result.failedPlacements);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
         }

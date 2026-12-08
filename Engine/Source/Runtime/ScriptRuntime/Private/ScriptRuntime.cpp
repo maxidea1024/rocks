@@ -29,11 +29,12 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
       classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      dirty_(allocator), flushing_(allocator), notifying_(allocator), starts_(allocator),
-      startsDone_(allocator), session_(allocator, &host_) {
+      eventKeys_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
+      starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
     host_.SetEventLinkSink(ScriptHost::EventLinkSink{&ScriptRuntime::EventLinkConnected,
                                                      &ScriptRuntime::EventLinkDisconnected, this});
+    host_.SetEventEmitSink(&detail::EmitScriptEvent, this);
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
@@ -42,6 +43,17 @@ ScriptRuntime::~ScriptRuntime() noexcept {
     // 문맥을 가리킨다.
     if (session_.AttachedCount() != 0) {
         platform::Fatal("ScriptRuntime destroyed while script instances are attached");
+    }
+
+    // VM에 붙은 instance가 없는데 host 표가 남았으면 host·VM이 어긋난 버그다 — 알리고 이벤트 블록을
+    // 놓는다(13장 17.5절).
+    if (instances_.Count() != 0) {
+        Log::Error(LogScriptRuntime,
+                   "ScriptRuntime destroyed with {Count} host instance records left (no VM "
+                   "instance is attached)",
+                   instances_.Count());
+        instances_.ForEach(
+            [this](const uint64&, InstanceState& state) noexcept { ForgetInstanceEvents(state); });
     }
 
     if (!classes_.IsEmpty()) {

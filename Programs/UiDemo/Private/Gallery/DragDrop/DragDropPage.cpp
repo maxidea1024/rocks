@@ -19,9 +19,11 @@ constexpr LinearColor SampleThemeColors[] = {{0, 0.8f, 0.9f, 1},
                                              {120, 0.7f, 0.8f, 1},
                                              {200, 0.7f, 0.9f, 1},
                                              {280, 0.6f, 0.9f, 1}};
-// 테마 막대 폭(16칸)이다.
-constexpr Vec2 ThemeBarSampleSize{
-    ThemeBarPitch * ThemeBarColumns - (ThemeBarPitch - ThemeBarCellSize), ThemeBarCellSize * 2};
+// 테마 막대 크기(16칸 한 줄 폭 × 두 칸 높이 — 칸 사이는 기본 테마 값)다.
+Vec2 ThemeBarSampleSize() noexcept {
+    const float gap = DefaultColorPickerStyle().themeSwatchGap;
+    return {ThemeBarCellSize * ThemeBarColumns + gap * (ThemeBarColumns - 1), ThemeBarCellSize * 2};
+}
 
 Result<void> FillSampleThemes(ColorThemeStore& themes) noexcept {
     auto created = themes.CreateTheme();
@@ -80,7 +82,7 @@ Result<DragDropPage> BuildDragDropPage(GalleryContext& context) noexcept {
             }
         }
 
-        auto reset = MakeTextButton(context, "Reset", DefaultButtonStyle());
+        auto reset = MakeTextButton(context, "Reset");
         if (build.Take(reset, "reset button")) {
             reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
                 [sample = page.sample]() noexcept { sample->Reset(); }));
@@ -137,7 +139,7 @@ Result<DragDropPage> BuildDragDropPage(GalleryContext& context) noexcept {
                                              [status = parts.status](LinearColor) noexcept {
                                                  status->Report("Picked a theme color");
                                              })});
-            auto sized = ready ? Sized(context, bar.Value(), ThemeBarSampleSize)
+            auto sized = ready ? Sized(context, bar.Value(), ThemeBarSampleSize())
                                : Result<SharedPtr<Element>>::Failure(ready.Error());
             if (build.Take(sized, "theme bar")) {
                 page.themeBar = bar.Value();

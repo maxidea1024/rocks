@@ -1,0 +1,116 @@
+#pragma once
+
+#include <Core/Containers/HashMap.h>
+#include <Prefab/PrefabLevelPlacements.h>
+#include <PrefabEditor/PrefabOverrideCollect.h>
+
+// 편집기 레벨 배치 동기화다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2). 저장 직전
+// (LevelEditing PrepareLevelSave — World::SyncLevelPlacements) Level의 추적 프리팹 인스턴스마다
+// override를 수집해 PrefabPlacement 원소로 배치 기록을 다시 만든다. 펼친 Actor는 저장하지 않는다.
+//
+// 사용 예(편집기 — 배치 hook 뒤에):
+//   auto sync = PrefabPlacementSync::Create(allocator, *placements);
+//   auto saved = SaveLevel(allocator, set, lock, world, level, levelId);   // sync가 불린다
+//
+// 스레드: 편집기 게임 스레드(World 소유 스레드) 전용이다.
+namespace rocks {
+
+// 인스턴스 하나를 기록할 때 편집 세션이 주는 수집 입력이다(nodes·added·instanceGuid는 추적 항목에서
+// 온다 — PrefabCollectInput의 같은 이름 칸과 뜻이 같다).
+struct PrefabPlacementCaptureInput {
+    // 편집 중 이 인스턴스에 더한 최상위 Actor다.
+    Span<const ObjectHandle> addedRoots{};
+    // 새 추가 노드의 NodeGuid 콜백이다(비면 새 추가 노드가 있을 때 수집 오류 —
+    // PrefabPlacementSync는 자기 기본 대응표를 넣는다).
+    PrefabNodeGuids guids;
+    // 명시 override다(null 가능).
+    const PrefabExplicitOverrides* explicitOverrides = nullptr;
+};
+
+// 추적 인스턴스 instance를 배치 기록 out으로 만든다(sync의 한 인스턴스 몫, 편집 undo의 삭제 전
+// 기록). out에 {지역 instanceGuid, 원형 에셋(경로 빈 Soft 값 — 대표 객체), resolvedRevision,
+// transform}과 CollectPrefabOverrides 집합을 채운다(out의 앞 값은 버린다 — 실패하면 out은 정해지지
+// 않는다). issues·failure는 CollectPrefabOverrides와 같다.
+//
+// 사용 예(편집 undo — 배치 인스턴스 삭제):
+//   PrefabPlacement captured(allocator);
+//   if (auto made = CapturePrefabPlacement(prefabs, id, {}, captured); !made) { return made; }
+//   ... 인스턴스 Actor 파괴 ...   // undo: SpawnPrefabPlacement(placements, level, captured)
+//
+// 오류: 추적하지 않은 spawn의 id Unsupported, 낡은 id StaleHandle, 부착 부모가 있는 인스턴스
+// InvalidArgument(Error 로그 — 1차 배치 기록은 부착을 저장하지 않는다), Soft 값 대입 오류,
+// CollectPrefabOverrides의 오류.
+ROCKS_PREFABEDITOR_API Result<void>
+CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
+                       const PrefabPlacementCaptureInput& input, PrefabPlacement& out,
+                       Array<PrefabOverrideIssue>* issues = nullptr,
+                       AssetDiagnostic* failure = nullptr) noexcept;
+
+// 편집 세션 입력 콜백이다. sync가 인스턴스마다 부른다(input은 guids가 기본 대응표인 채로 들어온다).
+// 오류를 돌려주면 그 오류로 sync(저장)가 실패한다.
+struct PrefabPlacementInputs {
+    Result<void> (*fill)(PrefabInstanceId instance, const PrefabInstanceRecord& record,
+                         PrefabPlacementCaptureInput& input, void* user) noexcept = nullptr;
+    // fill에 그대로 넘긴다. PrefabPlacementSync보다 오래 산다.
+    void* user = nullptr;
+};
+
+// PrefabLevelPlacements에 편집기 sync 몫을 둔다(SetSync — 소멸이 ClearSync). sync는
+// PrefabWorld::CollectInstances(level) 순(지역 instanceGuid 순 — 같은 상태면 같은 저장 byte)으로
+// 인스턴스마다 CapturePrefabPlacement하고, 모두 성공하면 PrefabPlacement 원소를 낸다(추적 항목은
+// 바꾸지 않는다). 한 인스턴스라도 실패하면 그 오류로 sync가 실패한다(저장 실패 — 집합을 조용히
+// 비우지 않는다, out은 그대로). 안전 지점(settled) 전제다 — 저장은 IsSettled 뒤에 부른다.
+//
+// 새 추가 노드(편집 중 더한 Component 등)의 NodeGuid는 처음 물을 때 무작위로 발급해 기억한다(같은
+// 노드에 같은 값 — PrefabEditSession과 같은 규칙). NodeGuid 출처는 하나여야 한다: 명시 override는
+// 추가 노드를 NodeGuid로 찾으므로 세션은 추가 노드 NodeGuid를 NodeGuid()에서 받거나 fill에서
+// guids를 자기 표로 바꾼다(편집 undo의 CapturePrefabPlacement도 같은 guids). 한계: 표는 handle
+// 열쇠로 자란다(레벨 닫기 정리는 ST).
+//
+// 수명: PrefabLevelPlacements보다 먼저 없앤다. sync 몫 실행 중에 없애지 않는다(ClearSync Fatal).
+class ROCKS_PREFABEDITOR_API PrefabPlacementSync {
+public:
+    // placements에 sync 몫을 둔다. 오류: sync 몫 실행 중 Busy, 이미 다른 몫이 있음 AlreadyExists
+    // (PrefabLevelPlacements::SetSync), 할당 실패. 실패하면 placements의 몫은 그대로다.
+    static Result<UniquePtr<PrefabPlacementSync>>
+    Create(Allocator& allocator, PrefabLevelPlacements& placements,
+           const PrefabPlacementInputs& inputs = {}) noexcept;
+
+    // UniquePtr::TryMake가 쓴다(Create로 만든다).
+    PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacements& placements,
+                        const PrefabPlacementInputs& inputs) noexcept;
+    ~PrefabPlacementSync();
+    PrefabPlacementSync(const PrefabPlacementSync&) = delete;
+    PrefabPlacementSync& operator=(const PrefabPlacementSync&) = delete;
+
+    // node의 기본 NodeGuid다(없으면 발급해 기억한다). 오류: null node InvalidArgument, 발급·할당
+    // 실패.
+    Result<Guid> NodeGuid(ObjectHandle node) noexcept;
+
+    // 기본 대응표 콜백이다(이 객체를 가리킨다).
+    PrefabNodeGuids Guids() noexcept;
+
+    // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
+    // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소를 out 끝에
+    // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. 오류: CollectInstances·fill·
+    // CapturePrefabPlacement의 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   Array<InstancedStruct<>> preview(allocator);
+    //   if (auto made = sync->Collect(level, preview); !made) { return made; }
+    Result<void> Collect(ObjectHandle level, Array<InstancedStruct<>>& out) noexcept;
+
+private:
+    static Result<void> OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
+                               Array<InstancedStruct<>>& out, void* user) noexcept;
+    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
+
+    Allocator& allocator_;
+    PrefabLevelPlacements* placements_ = nullptr;
+    PrefabPlacementInputs inputs_;
+    HashMap<ObjectHandle, Guid> guids_;
+    // SetSync가 성공했는지다(소멸은 자기 몫만 지운다).
+    bool set_ = false;
+};
+
+} // namespace rocks
