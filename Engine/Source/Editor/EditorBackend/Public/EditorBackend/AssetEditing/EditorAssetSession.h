@@ -89,8 +89,8 @@ public:
     EditorAssetSession(const EditorAssetSession&) = delete;
     EditorAssetSession& operator=(const EditorAssetSession&) = delete;
 
-    // 배치 → 서비스(색인 캐시 사용, 임포터 없음 — ST8c) → Initialize → 실행별 휴지통(옛 실행
-    // 폴더 정리 — 잠금 파일이 있고 그 잠금을 잡을 수 있는 것만) → 색인 캐시 쓰기(쓰기 잠금을
+    // 배치 → 서비스(색인 캐시 사용, 설정의 임포터 표 — 23장 STD51) → Initialize → 실행별 휴지통(옛
+    // 실행 폴더 정리 — 잠금 파일이 있고 그 잠금을 잡을 수 있는 것만) → 색인 캐시 쓰기(쓰기 잠금을
     // 기다리지 않고 잡을 수 있을 때만 — 감시 시작이 바뀌지 않은 파일을 다시 읽지 않게) → 마운트마다
     // 감시 Start 순서로 연다. 감시 시작 실패는 Warning이고 그 마운트는 자동 갱신 없이
     // 남는다(IsWatching이 거짓). `/Engine` 휴지통 준비 실패도 Warning이고 그 마운트 삭제는
@@ -190,9 +190,10 @@ public:
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
 
-    // 임포트를 할 수 있는지다(열렸고 임포터 표가 있다 — 23장 STD51).
+    // 임포트를 할 수 있는지다(열렸고, `/Game`이 있고(엔진 전용 아님), 임포터 표가 있다 — 23장
+    // STD51·STD52).
     bool CanImport() const noexcept {
-        return open_ && importers_ != nullptr;
+        return open_ && importers_ != nullptr && !IsEngineOnly();
     }
 
     // 임포터 표다(없으면 null — 파일 열기 대화상자의 형식 필터).
@@ -323,6 +324,18 @@ private:
     // 성공한다.
     Result<void> ChooseImporter(StringView sourceFile, AssetImportTranslation& translation,
                                 StringView& importer) noexcept;
+    // Reimport가 닫기 전에 색인 요약·원본으로 서비스가 거부할 재임포트를 먼저 본다(23장 STD51
+    // 개정 5 — 거부될 재임포트 때문에 편집을 버리지 않는다). 거부면 서비스와 같은 진단이다.
+    Result<void> CheckReimportable(const AssetIndexEntry& main, StringView newSource,
+                                   AssetOperationReport& report) noexcept;
+    // 임포트 undo가 미리 닫기 전에 적용된 Import 단계마다 삭제가 거부될 조건(휴지통 준비·자리,
+    // peers 밖 디스크·열린 참조자)을 먼저 본다(23장 STD51 개정 5). 거부면 그 단계 경로와 진단이다.
+    Result<void> CheckImportUndo(const AssetOperationRecord& record, AssetDeleteMode mode,
+                                 Span<const AssetId> peers, AssetOperationReport& report) noexcept;
+    // mount 휴지통의 id 자리가 비었는지 본다(차 있으면 AlreadyExists — 서비스가 거부할 삭제
+    // 때문에 닫지 않게, 22.5절).
+    Result<void> CheckTrashSlot(AssetMount mount, AssetId id,
+                                AssetOperationReport& report) noexcept;
     // Reimport 전에 path(주 출력 id)와 같은 owner의 열린 출력을 닫는다(ClosePackages).
     Result<void> CloseForReimport(AssetId owner, bool discardChanges,
                                   AssetOperationReport& report) noexcept;

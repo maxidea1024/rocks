@@ -51,6 +51,8 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, AssetDiagnostic*
                        "Asset {Asset} placed as a prefab is not a prefab; the placement cannot be "
                        "expanded",
                        asset.value);
+            return FailAsset<SharedPtr<const PrefabArchetype>>(
+                failure, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, asset);
         }
 
         return Out::Failure(borrowed.Error());

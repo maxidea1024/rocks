@@ -3,6 +3,7 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Error.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FunctionBinding.h>
@@ -10,6 +11,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <TestSupport/NFailAllocator.h>
@@ -21,7 +23,9 @@
 // 이름·형식·offset)로 등록되고, 노출하지 않는 형식·`_`는 Info 로그와 함께 빠지며, 발급 대기
 // 이벤트는 클래스 등록을 거부한다. host
 // 연산표(subscribe·bind·bindings·unbind·clear·compact·broadcastFromFrame)가 지연 블록으로 동작하고,
-// 상속 이벤트·다른 발행자·논리 파괴 뒤·발행 중 파괴·그래프 저장 왕복을 본다.
+// 상속 이벤트·다른 발행자·논리 파괴 뒤·발행 중 파괴·그래프 저장 왕복을 본다. EI3d2d(17.6절):
+// Sparks `emit`의 C++ 구독자 동기 전달(handler보다 먼저, 형식별 인자, 구독 없으면 frame 없음,
+// 담을 수 없는 값의 fault)과 엔진 쪽 발행의 Sparks handler 전달(실행 밖·실행 중)을 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -35,6 +39,14 @@ constexpr usize FrameBytes = 512;
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true }
+] })";
+
+// EMIT 시험 schema다: CallTarget을 Actor 이름으로 묶어 Sparks 수명 클래스(handler)를 만들고 Add를
+// 노출한다.
+constexpr StringView EmitSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "Add", "id": @{CallTarget:Add}, "parameters": [ { "name": "amount", "type": "int32" } ] } ] }
 ] })";
 
 constexpr StringView Program = R"(open class Bell : CallTarget {
@@ -246,10 +258,13 @@ struct Scene {
     Compiled compiled;
     const sparks::BytecodeModule* module = nullptr;
     StringView program = Program;
+    StringView schemaText = SchemaText;
+    // 비어 있지 않으면 Program용 manifest 대신 쓴다(EMIT 시험).
+    StringView fixedManifest;
 
     bool Prepare(bool pendingPinged = false) noexcept {
         if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration) ||
-            !ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema)) {
+            !ExpandSchema(types, Span<const NamedTypeId>(), schemaText, schema)) {
             return false;
         }
 
@@ -257,12 +272,17 @@ struct Scene {
     }
 
     bool Build(bool pendingPinged) noexcept {
-        manifest.Append(ManifestHead);
-        if (!pendingPinged) {
-            manifest.Append(ManifestPinged);
+        if (!fixedManifest.IsEmpty()) {
+            manifest.Append(fixedManifest);
+        } else {
+            manifest.Append(ManifestHead);
+            if (!pendingPinged) {
+                manifest.Append(ManifestPinged);
+            }
+
+            manifest.Append(ManifestTail);
         }
 
-        manifest.Append(ManifestTail);
         module = compiled.Build(schema.View(), program, "Main.spark", manifest.View());
         return module != nullptr || FailWith("compile", compiled.FirstDiagnostic());
     }
@@ -428,7 +448,11 @@ TEST(ScriptClassEvent_HostOps) {
             const ObjectHandle chimeHandle = chime.Value().Handle();
             const ObjectHandle listenerHandle = listener.Value().Handle();
 
-            // 구독 없는 instance: 읽기·지우기·발행은 블록을 만들지 않는다(ED13).
+            // 구독 없는 instance: 읽기·지우기·발행은 블록을 만들지 않는다(ED13). 엔진 쪽 발행은
+            // Sparks handler 쪽 inbox에도 넣으므로(17.6절) 한 번 발행·전달해 inbox 저장소를 먼저
+            // 만든다.
+            REQUIRE(BroadcastInt(rang, registry, bellHandle, 1));
+            REQUIRE(runtime.OpenStage());
             const usize before = allocator.Stats().liveAllocations;
             CHECK(BindingCount(rang, registry, bellHandle) == 0);
             REQUIRE(BroadcastInt(rang, registry, bellHandle, 3));
@@ -794,6 +818,431 @@ TEST(ScriptClassEvent_CloseSessionReleases) {
 
         REQUIRE(registry.Shutdown(access));
         REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+namespace {
+
+// EMIT 시험의 클래스다(17.6절). 클래스는 자기 이벤트를 받지 않으므로(`this`는 엔진 이벤트만)
+// handler는 Hearer에 있다: Source(Ringer — 파생 Pealer도)의 Rang 인자를 자기 total에 더한다
+// (CallTarget Add).
+constexpr StringView EmitProgram = R"(open class Ringer : Actor {
+    event Rang(count: int32);
+    event Named(text: string);
+    event Moved(at: vec3, who: Actor?);
+    event Tinted(tint: Color);
+
+    fn Ring(n: int32) { emit Rang(n); }
+    fn Name() { emit Named("a text long enough to need its own allocation"); }
+    fn Move(at: vec3, who: Actor?) { emit Moved(at, who); }
+    fn Tint(r: float) { emit Tinted(Color(R: r, A: 1.0)); }
+}
+
+class Pealer : Ringer {
+}
+
+class Hearer : Actor {
+    var Source: Ringer? = null;
+
+    fn Watch(target: Ringer?) { Source = target; }
+
+    on Source.Rang(count: int32) { Add(count); }
+}
+)";
+
+constexpr TypeId RingerType{0, 0x321};
+constexpr TypeId PealerType{0, 0x322};
+constexpr TypeId HearerType{0, 0x323};
+constexpr Guid RingerRangId{0, 0x421};
+constexpr Guid RingerNamedId{0, 0x422};
+constexpr Guid RingerMovedId{0, 0x423};
+constexpr Guid RingerTintedId{0, 0x424};
+constexpr usize LongTextBytes = 45;      // "a text long enough to need its own allocation"
+constexpr double HugeComponent = 3.5e38; // float 범위 밖
+
+constexpr StringView EmitManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Ringer", "id": "00000000000000000000000000000321", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Pealer", "id": "00000000000000000000000000000322", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Hearer", "id": "00000000000000000000000000000323", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Ringer.Rang", "id": "00000000000000000000000000000421", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Ringer.Named", "id": "00000000000000000000000000000422", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Ringer.Moved", "id": "00000000000000000000000000000423", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Ringer.Tinted", "id": "00000000000000000000000000000424", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Hearer.Source", "id": "00000000000000000000000000000425", "aliases": [], "retired": false }
+] })json";
+
+uint64 FloatBits(double value) noexcept {
+    return platform::BitCast<uint64>(value);
+}
+
+// 형식 지움 구독자다: 이벤트 모양(kind)대로 frame 인자를 기록하고, 전달 때 watched의 total(Sparks
+// handler가 더한다)을 본다. relay가 있으면 첫 전달에서 같은 발행자의 그 이벤트(int32)를
+// relayValue로 엔진 쪽 발행한다.
+struct Capture {
+    enum class Kind : uint8 {
+        Int,
+        Text,
+        Moved,
+        Tint
+    };
+
+    Kind kind = Kind::Int;
+    const FrameLayout* layout = nullptr;
+    ObjectRegistry* registry = nullptr;
+    ObjectHandle publisher;
+    ObjectHandle watched;
+    uint32 delivered = 0;
+    uint32 released = 0;
+    int32 number = 0;
+    usize textBytes = 0;
+    Vec3d at{};
+    ObjectHandle who;
+    float red = 0.0f;
+    int32 totalSeen = -2;
+    const RuntimeEventOps* relay = nullptr;
+    int32 relayValue = 0;
+
+    static bool Alive(const void*, uint64) noexcept {
+        return true;
+    }
+
+    static void Deliver(void* state, uint64, const void* frame, ErrorCode error) noexcept {
+        Capture& capture = *static_cast<Capture*>(state);
+        ++capture.delivered;
+        if (frame == nullptr || error != ErrorCode::None) {
+            return;
+        }
+
+        const auto* bytes = static_cast<const unsigned char*>(frame);
+        const unsigned char* first = bytes + capture.layout->slots[0].offset;
+        switch (capture.kind) {
+        case Kind::Int:
+            capture.number = *reinterpret_cast<const int32*>(first);
+            break;
+        case Kind::Text:
+            capture.textBytes = reinterpret_cast<const String*>(first)->View().ByteCount();
+            break;
+        case Kind::Moved:
+            capture.at = *reinterpret_cast<const Vec3d*>(first);
+            capture.who = reinterpret_cast<const WeakObjectRef<Object>*>(
+                              bytes + capture.layout->slots[1].offset)
+                              ->Handle();
+            break;
+        case Kind::Tint:
+            capture.red = reinterpret_cast<const LinearColor*>(first)->r;
+            break;
+        }
+
+        if (!capture.watched.IsNull()) {
+            capture.totalSeen = TotalOf(*capture.registry, capture.watched);
+        }
+
+        if (capture.relay != nullptr) {
+            const RuntimeEventOps& relay = *capture.relay;
+            capture.relay = nullptr;
+            static_cast<void>(
+                BroadcastInt(relay, *capture.registry, capture.publisher, capture.relayValue));
+        }
+    }
+
+    static void Release(void* state, uint64) noexcept {
+        ++static_cast<Capture*>(state)->released;
+    }
+
+    EventSubscriber Subscriber() noexcept {
+        static constexpr EventSubscriberOps Ops{&Alive, &Deliver, &Release};
+        return EventSubscriber{&Ops, this, 0};
+    }
+};
+
+// 생성 묶음의 Awake·Enable을 부른다(handler 연결 — 수명 통로).
+bool Spawn(const TypeLease& lease, ObjectHandle object) noexcept {
+    const RuntimeExternalInstanceOps& ops = lease.Ops().externalInstance;
+    const ExternalLifecycleHook hooks[] = {ExternalLifecycleHook::Awake,
+                                           ExternalLifecycleHook::Enable};
+    for (ExternalLifecycleHook hook : hooks) {
+        ExternalLifecycleCall call;
+        call.hook = hook;
+        call.frameIndex = 1;
+        call.spawning = true;
+        call.fresh = hook == ExternalLifecycleHook::Awake;
+        auto ran = ops.lifecycle(ops, object, call);
+        if (!ran) {
+            return FailWith("lifecycle", ErrorCodeName(ran.Error()));
+        }
+
+        if (ran.Value() != ExternalLifecycleOutcome::Done) {
+            return FailWith("lifecycle", "not done");
+        }
+    }
+
+    return true;
+}
+
+// EMIT 시험 묶음이다: Ringer·Pealer·Hearer 등록, 수명 통로로 띄운 instance, Sparks 함수 호출.
+struct EmitBench {
+    EmitBench(Allocator& allocator, Scene& scene, uint64 seed) noexcept
+        : scene(scene), registry(allocator, scene.types, {seed, 1}), access(registry.OwnerAccess()),
+          runtime(allocator, registry, access), reason(allocator) {
+    }
+
+    bool Start() noexcept {
+        auto added = runtime.AddModule(*scene.module, reason);
+        if (!added) {
+            return FailWith("link", reason.View());
+        }
+
+        linked = added.Value();
+        return runtime.RegisterClasses(*linked, reason) || FailWith("register", reason.View());
+    }
+
+    ObjectHandle Make(TypeId type) noexcept {
+        auto lease = scene.types.Acquire(type);
+        if (!lease) {
+            return ObjectHandle{};
+        }
+
+        auto made = registry.NewObject<CallTarget>(access, type, {}, {});
+        if (!made || !Spawn(lease.Value(), made.Value().Handle())) {
+            return ObjectHandle{};
+        }
+
+        return made.Value().Handle();
+    }
+
+    uint64 Vm(ObjectHandle object) noexcept {
+        return runtime.Host().ToVm(object).Value();
+    }
+
+    // object instance에서 function을 부르고 결과를 돌려준다.
+    sparks::VmOutcome Call(ObjectHandle object, StringView function, Span<const uint64> scalars,
+                           Span<const uint64> refs = Span<const uint64>()) noexcept {
+        const uint32 instance = runtime.Session().Find(Vm(object));
+        auto called =
+            runtime.Session().Call(instance, *linked, FunctionNamed(*scene.module, function),
+                                   scalars, refs, Span<sparks::VmBuffer* const>());
+        if (!called) {
+            FailWith("call", ErrorCodeName(called.Error()));
+            return sparks::VmOutcome::Faulted;
+        }
+
+        return called.Value().outcome;
+    }
+
+    // hearer가 source의 Rang을 듣게 한다.
+    bool Watch(ObjectHandle hearer, ObjectHandle source) noexcept {
+        const uint64 refs[] = {Vm(source)};
+        return Call(hearer, "Hearer.Watch", Span<const uint64>(), refs) ==
+               sparks::VmOutcome::Returned;
+    }
+
+    bool Finish() noexcept {
+        return registry.Shutdown(access) && runtime.UnregisterClasses();
+    }
+
+    Scene& scene;
+    ObjectRegistry registry;
+    ObjectAccessContext access;
+    ScriptRuntime runtime;
+    StringBuilder<256> reason;
+    const sparks::VmLinkedModule* linked = nullptr;
+};
+
+} // namespace
+
+// Sparks `emit`: C++ native 구독자·리플렉션 바인딩이 동기로 불리고 Sparks handler보다
+// 먼저다(구독자가 본 total은 handler 전). 형식별 인자(int32·문자열·수학 값·약한 객체 참조·Color),
+// 상속 이벤트의 파생 발행(Pealer), 구독 없는 이벤트는 frame을 만들지 않음, 담을 수 없는 값은
+// fault와 원인 로그.
+TEST(ScriptClassEvent_EmitReachesNativeFirst) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.program = EmitProgram;
+    scene.schemaText = EmitSchemaText;
+    scene.fixedManifest = EmitManifest;
+    REQUIRE(scene.Prepare());
+    {
+        EmitBench bench(allocator, scene, 0x534c);
+        REQUIRE(bench.Start());
+        {
+            auto ringerLease = scene.types.Acquire(RingerType);
+            REQUIRE(ringerLease);
+            const RuntimeEventOps& rang = *EventOf(ringerLease.Value(), RingerRangId);
+            const RuntimeEventOps& named = *EventOf(ringerLease.Value(), RingerNamedId);
+            const RuntimeEventOps& moved = *EventOf(ringerLease.Value(), RingerMovedId);
+            const RuntimeEventOps& tinted = *EventOf(ringerLease.Value(), RingerTintedId);
+            // ringer는 파생(Pealer) — 상속 이벤트의 파생 발행이다. plain은 듣는 이가 없는 Ringer다.
+            const ObjectHandle ringer = bench.Make(PealerType);
+            const ObjectHandle plain = bench.Make(RingerType);
+            const ObjectHandle hearer = bench.Make(HearerType);
+            auto listener =
+                bench.registry.NewObject<CallTarget>(bench.access, TypeIdOf<CallTarget>(), {}, {});
+            REQUIRE(!ringer.IsNull());
+            REQUIRE(!plain.IsNull());
+            REQUIRE(!hearer.IsNull());
+            REQUIRE(listener);
+            REQUIRE(bench.Watch(hearer, ringer));
+            const ObjectHandle listenerHandle = listener.Value().Handle();
+            ObjectRegistry& registry = bench.registry;
+
+            // C++ 구독 없음: handler만 돈다.
+            const uint64 five[] = {5};
+            CHECK(bench.Call(ringer, "Ringer.Ring", five) == sparks::VmOutcome::Returned);
+            CHECK(TotalOf(registry, hearer) == 5);
+
+            // native 구독 + 리플렉션 바인딩: handler보다 먼저 불린다.
+            Capture rung;
+            rung.layout = rang.frameLayout;
+            rung.registry = &registry;
+            rung.publisher = ringer;
+            rung.watched = hearer;
+            REQUIRE(rang.subscribe(rang, registry, bench.access, ringer, rung.Subscriber()));
+            REQUIRE(rang.bind(rang, registry, bench.access, ringer, listenerHandle,
+                              FunctionIdOf(scene.types, "Add")));
+            const uint64 seven[] = {7};
+            CHECK(bench.Call(ringer, "Ringer.Ring", seven) == sparks::VmOutcome::Returned);
+            CHECK(rung.delivered == 1 && rung.number == 7);
+            CHECK(rung.totalSeen == 5);
+            CHECK(TotalOf(registry, hearer) == 12);
+            CHECK(TotalOf(registry, listenerHandle) == 7);
+
+            // 구독 없는 이벤트(Named — 블록은 있다)는 frame을 만들지 않는다: 구독한 뒤의 같은
+            // 발행은 frame 문자열(창 값 읽기·칸 쓰기)만큼 할당이 더 많다.
+            CHECK(bench.Call(ringer, "Ringer.Name", {}) == sparks::VmOutcome::Returned);
+            uint64 before = allocator.Stats().totalAllocations;
+            CHECK(bench.Call(ringer, "Ringer.Name", {}) == sparks::VmOutcome::Returned);
+            const uint64 unsubscribed = allocator.Stats().totalAllocations - before;
+            Capture text;
+            text.kind = Capture::Kind::Text;
+            text.layout = named.frameLayout;
+            text.registry = &registry;
+            text.publisher = ringer;
+            REQUIRE(named.subscribe(named, registry, bench.access, ringer, text.Subscriber()));
+            before = allocator.Stats().totalAllocations;
+            CHECK(bench.Call(ringer, "Ringer.Name", {}) == sparks::VmOutcome::Returned);
+            CHECK(allocator.Stats().totalAllocations - before > unsubscribed);
+            CHECK(text.delivered == 1 && text.textBytes == LongTextBytes);
+
+            // 수학 값·약한 객체 참조(null과 객체).
+            Capture move;
+            move.kind = Capture::Kind::Moved;
+            move.layout = moved.frameLayout;
+            move.registry = &registry;
+            move.publisher = ringer;
+            REQUIRE(moved.subscribe(moved, registry, bench.access, ringer, move.Subscriber()));
+            const uint64 spot[] = {FloatBits(1.5), FloatBits(-2.0), FloatBits(3.25)};
+            const uint64 who[] = {bench.Vm(listenerHandle)};
+            CHECK(bench.Call(ringer, "Ringer.Move", spot, who) == sparks::VmOutcome::Returned);
+            CHECK(move.delivered == 1);
+            CHECK(move.at.x == 1.5 && move.at.y == -2.0 && move.at.z == 3.25);
+            CHECK(move.who == listenerHandle);
+            const uint64 nobody[] = {0};
+            CHECK(bench.Call(ringer, "Ringer.Move", spot, nobody) == sparks::VmOutcome::Returned);
+            CHECK(move.delivered == 2 && move.who.IsNull());
+
+            // Color(float 성분): 범위 안은 전달, 범위 밖은 fault와 원인 로그(구독자는 불리지
+            // 않는다).
+            Capture tint;
+            tint.kind = Capture::Kind::Tint;
+            tint.layout = tinted.frameLayout;
+            tint.registry = &registry;
+            tint.publisher = ringer;
+            REQUIRE(tinted.subscribe(tinted, registry, bench.access, ringer, tint.Subscriber()));
+            const uint64 half[] = {FloatBits(0.5)};
+            CHECK(bench.Call(ringer, "Ringer.Tint", half) == sparks::VmOutcome::Returned);
+            CHECK(tint.delivered == 1 && tint.red == 0.5f);
+            const uint64 huge[] = {FloatBits(HugeComponent)};
+            CHECK(bench.Call(ringer, "Ringer.Tint", huge) == sparks::VmOutcome::Faulted);
+            CHECK(tint.delivered == 1);
+
+            // 듣는 이가 없는 기반 클래스 instance: 그 C++ 구독자만 불리고, 다른 발행자의 구독·
+            // handler는 불리지 않는다.
+            Capture plainRung;
+            plainRung.layout = rang.frameLayout;
+            plainRung.registry = &registry;
+            plainRung.publisher = plain;
+            REQUIRE(rang.subscribe(rang, registry, bench.access, plain, plainRung.Subscriber()));
+            const uint64 three[] = {3};
+            CHECK(bench.Call(plain, "Ringer.Ring", three) == sparks::VmOutcome::Returned);
+            CHECK(plainRung.delivered == 1 && plainRung.number == 3);
+            CHECK(rung.delivered == 1);
+            CHECK(TotalOf(registry, hearer) == 12);
+        }
+
+        logs.Pump();
+        CHECK(CapturedScriptLogs.Contains("'Tinted' failed to convert a script value"));
+        REQUIRE(bench.Finish());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 엔진 쪽 발행(broadcastFromFrame): C++ 구독자 뒤 Sparks handler에 전달한다 — 실행 밖이면 다음
+// 단계(OpenStage), Sparks `emit`의 C++ 구독자가 다시 발행하면(실행 중) 같은 진입이 전달한다.
+TEST(ScriptClassEvent_EngineBroadcastReachesHandlers) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.program = EmitProgram;
+    scene.schemaText = EmitSchemaText;
+    scene.fixedManifest = EmitManifest;
+    REQUIRE(scene.Prepare());
+    {
+        EmitBench bench(allocator, scene, 0x534d);
+        REQUIRE(bench.Start());
+        {
+            auto ringerLease = scene.types.Acquire(RingerType);
+            REQUIRE(ringerLease);
+            const RuntimeEventOps& rang = *EventOf(ringerLease.Value(), RingerRangId);
+            const RuntimeEventOps& named = *EventOf(ringerLease.Value(), RingerNamedId);
+            const ObjectHandle ringer = bench.Make(PealerType);
+            const ObjectHandle hearer = bench.Make(HearerType);
+            REQUIRE(!ringer.IsNull());
+            REQUIRE(!hearer.IsNull());
+            REQUIRE(bench.Watch(hearer, ringer));
+            ObjectRegistry& registry = bench.registry;
+
+            // C++ 구독 없음(블록 없음)도 Sparks handler에는 간다.
+            REQUIRE(BroadcastInt(rang, registry, ringer, 4));
+            CHECK(TotalOf(registry, hearer) == 0);
+            REQUIRE(bench.runtime.OpenStage());
+            CHECK(TotalOf(registry, hearer) == 4);
+
+            // C++ 구독자가 먼저(발행 때), handler는 다음 단계다.
+            Capture rung;
+            rung.layout = rang.frameLayout;
+            rung.registry = &registry;
+            rung.publisher = ringer;
+            rung.watched = hearer;
+            REQUIRE(rang.subscribe(rang, registry, bench.access, ringer, rung.Subscriber()));
+            REQUIRE(BroadcastInt(rang, registry, ringer, 6));
+            CHECK(rung.delivered == 1 && rung.number == 6 && rung.totalSeen == 4);
+            CHECK(TotalOf(registry, hearer) == 4);
+            REQUIRE(bench.runtime.OpenStage());
+            CHECK(TotalOf(registry, hearer) == 10);
+
+            // 실행 중 길: Named의 C++ 구독자가 Rang을 엔진 쪽 발행한다 — Ringer.Name 진입이 끝나기
+            // 전에 handler가 돈다.
+            Capture relay;
+            relay.kind = Capture::Kind::Text;
+            relay.layout = named.frameLayout;
+            relay.registry = &registry;
+            relay.publisher = ringer;
+            relay.relay = &rang;
+            relay.relayValue = 20;
+            REQUIRE(named.subscribe(named, registry, bench.access, ringer, relay.Subscriber()));
+            CHECK(bench.Call(ringer, "Ringer.Name", {}) == sparks::VmOutcome::Returned);
+            CHECK(relay.delivered == 1);
+            CHECK(rung.delivered == 2 && rung.number == 20);
+            CHECK(TotalOf(registry, hearer) == 30);
+        }
+
+        REQUIRE(bench.Finish());
     }
 
     REQUIRE(scene.registration.Unregister());

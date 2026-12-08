@@ -122,8 +122,14 @@ Result<Guid> PrefabPlacementSync::Lookup(ObjectHandle node, void* user) noexcept
 
 Result<void> PrefabPlacementSync::OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
                                          Array<InstancedStruct<>>& out, void* user) noexcept {
-    PrefabPlacementSync& self = *static_cast<PrefabPlacementSync*>(user);
-    PrefabWorld& prefabs = placements.Prefabs();
+    (void)placements;
+    return static_cast<PrefabPlacementSync*>(user)->Collect(level, out);
+}
+
+Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
+                                          Array<InstancedStruct<>>& out) noexcept {
+    PrefabPlacementSync& self = *this;
+    PrefabWorld& prefabs = placements_->Prefabs();
     Array<PrefabInstanceId> ids(self.allocator_);
     if (auto listed = prefabs.CollectInstances(level, ids); !listed) {
         return listed;

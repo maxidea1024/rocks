@@ -255,23 +255,8 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
 
     // 닫기 전에 휴지통 자리를 본다 — 서비스가 AlreadyExists로 거부할 삭제 때문에 닫지 않는다.
     if (indexed) {
-        auto trash = TryFormat(*allocator_, "{}/{}.rasset", TrashDirectory(path.GetMount()), id);
-        if (!trash) {
-            return Result<void>::Failure(trash.Error());
-        }
-
-        bool taken = false;
-        if (auto checked = files_->FileExists(trash.Value().View().Data(),
-                                              trash.Value().View().ByteCount(), taken);
-            !checked) {
-            return Result<void>::Failure(FileErrorCode(checked));
-        }
-
-        if (taken) {
-            report.id = id;
-            report.diagnostic.code = AssetDiagnosticCode::None;
-            report.diagnostic.asset = id;
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        if (auto free = CheckTrashSlot(path.GetMount(), id, report); !free) {
+            return free;
         }
     }
 
@@ -360,6 +345,124 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
     report.closedPackage = true;
     report.discardedEdits = dirty;
     closedAll = fileless;
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CheckTrashSlot(AssetMount mount, AssetId id,
+                                                AssetOperationReport& report) noexcept {
+    auto trash = TryFormat(*allocator_, "{}/{}.rasset", TrashDirectory(mount), id);
+    if (!trash) {
+        return Result<void>::Failure(trash.Error());
+    }
+
+    bool taken = false;
+    if (auto checked = files_->FileExists(trash.Value().View().Data(),
+                                          trash.Value().View().ByteCount(), taken);
+        !checked) {
+        return Result<void>::Failure(FileErrorCode(checked));
+    }
+
+    if (taken) {
+        report.id = id;
+        report.diagnostic.code = AssetDiagnosticCode::None;
+        report.diagnostic.asset = id;
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CheckImportUndo(const AssetOperationRecord& record,
+                                                 AssetDeleteMode mode, Span<const AssetId> peers,
+                                                 AssetOperationReport& report) noexcept {
+    auto isPeer = [peers](AssetId id) noexcept {
+        for (const AssetId& peer : peers) {
+            if (peer == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    for (usize index = 0; index < record.applied; ++index) {
+        const AssetOperationStep& step = record.steps[index];
+        if (step.kind != AssetOperationKind::Import || step.id.IsNull()) {
+            continue;
+        }
+
+        // 색인에 없으면(밖에서 지워짐) 그 단계가 영구 실패로 다룬다.
+        auto entry = service_->Index().FindById(step.id);
+        if (!entry) {
+            continue;
+        }
+
+        const AssetIndexEntry& created = *entry.Value();
+        auto refuse = [&](ErrorCode error) noexcept {
+            (void)report.path.TryAssign(step.after.View());
+            return Result<void>::Failure(error);
+        };
+
+        if (!HasTrash(created.mount)) {
+            return refuse(ErrorCode::NotReady);
+        }
+
+        if (auto free = CheckTrashSlot(created.mount, created.id, report); !free) {
+            return refuse(free.Error());
+        }
+
+        // peers 밖 디스크 참조자는 Force가 아니면 거부한다(DeleteCore가 거부할 삭제다).
+        if (!ForcesDelete(mode)) {
+            Array<const AssetIndexEntry*> referencers(*allocator_);
+            if (auto listed =
+                    service_->Index().Referencers(created.id, AllDependencyKinds, referencers);
+                !listed) {
+                return listed;
+            }
+
+            AssetId first;
+            for (const AssetIndexEntry* referencer : referencers) {
+                if (isPeer(referencer->id)) {
+                    continue;
+                }
+
+                first = first.IsNull() ? referencer->id : first;
+                String text(*allocator_);
+                if (auto assigned = text.TryAssign(referencer->path.View()); !assigned) {
+                    return assigned;
+                }
+
+                if (auto pushed = report.referencerPaths.TryPushBack(rocks::Move(text)); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (!first.IsNull()) {
+                report.id = created.id;
+                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+                report.diagnostic.asset = created.id;
+                report.diagnostic.related = first;
+                return refuse(ErrorCode::InvalidArgument);
+            }
+        }
+
+        // peers 밖 열린 패키지의 메모리 참조는 force여도 거부된다(끊긴 참조가 저장되지 않게).
+        Array<AssetId> open(*allocator_);
+        if (auto listed = Packages().Referencers(created.id, open); !listed) {
+            return listed;
+        }
+
+        for (const AssetId& referencer : open) {
+            if (!isPeer(referencer)) {
+                report.id = created.id;
+                report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
+                report.diagnostic.asset = created.id;
+                report.diagnostic.related = referencer;
+                return refuse(ErrorCode::Busy);
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -973,6 +1076,13 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
             if (auto pushed = imported.TryPushBack(step.id); !pushed) {
                 return pushed;
             }
+        }
+    }
+
+    // 닫기 전에 삭제가 거부될 조건을 본다 — 거부될 undo 때문에 편집을 버리지 않는다(개정 5).
+    if (!imported.IsEmpty()) {
+        if (auto checked = CheckImportUndo(*record, mode, peers.View(), report); !checked) {
+            return checked;
         }
     }
 

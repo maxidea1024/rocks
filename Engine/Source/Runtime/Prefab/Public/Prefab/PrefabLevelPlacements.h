@@ -130,7 +130,8 @@ private:
 // ID·값이다). 원형을 placements.Archetypes()로 공급받아 SpawnPrefabArchetype(tracked, instanceGuid,
 // transform, level, 비지 않은 overrides)한다. 원형 revision이 baseRevision과 다르면 Warning
 // (PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이 성공한
-// 배치만 센다). issues는 SpawnPrefabArchetype과 같고 failure는 resolve·spawn의 진단을 받는다.
+// 배치만 센다). issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의
+// 진단을 받는다(진단 없는 실패도 error·asset을 채운다).
 // 성공·실패는 Stats에 센다.
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
