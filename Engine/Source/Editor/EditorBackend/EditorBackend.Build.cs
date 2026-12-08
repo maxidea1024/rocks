@@ -14,7 +14,8 @@ public sealed class EditorBackend : EngineModuleRules
     // World: structural edit entry points record actor spawn and delete (Docs/Design/RocksStrata section 17.9). ObjectSerialization takes the
     // in-memory snapshots that bring deleted actors back (section 17.5).
     // AssetDatabase: asset editing opens documents over the editor package set, tracks package dirty state and saves (section 19.4).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase"];
+    // LevelAssetsEditor: the World document saves its level packages and returns the level save result (section 19.5).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor"];
 
     // LevelAssets: asset documents refuse level packages, which only the World document edits (section 19.4).
     protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets"];

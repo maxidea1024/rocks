@@ -1,8 +1,10 @@
 #include <UiCore/StyleSet.h>
 
+#include "Styles/CoreStyleBuilders.h"
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 
 namespace rocks::ui {
 
@@ -310,19 +312,55 @@ const Vec4* StyleSet::FindValue(StringView name, const Vec4*) const noexcept {
     return Lookup(margins_, name);
 }
 
-Result<void> AddCoreStyles(StyleSet& styles) noexcept {
+namespace {
+
+// owner 집합 몫의 형식 T metric 키를 metrics 기본값으로 넣는다(42.2절).
+template <typename T>
+Result<void> AddMetricKeys(StyleSet& styles, MetricOwner owner,
+                           const StyleMetrics& metrics) noexcept {
+    for (usize i = 0; i < MetricKeys<T>::Count; ++i) {
+        const MetricKey<T>& key = *MetricKeys<T>::Begin()[i];
+        if (key.owner != owner) {
+            continue;
+        }
+
+        if (auto added = styles.Set<T>(key.name, key.defaultValue(metrics)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddOwnedMetricKeys(StyleSet& styles, MetricOwner owner,
+                                const StyleMetrics& metrics) noexcept {
+    Result<void> added = AddMetricKeys<float>(styles, owner, metrics);
+    if (added) {
+        added = AddMetricKeys<Vec4>(styles, owner, metrics);
+    }
+
+    return added;
+}
+
+} // namespace
+
+Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexcept {
+    if (!metrics.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 글꼴은 StarshipCoreStyle.cpp 34–40행(Small Regular 8, NormalBold Bold 10, Large Regular 14),
     // 색은 모두 NormalText처럼 상속 전경색이다(1252–1258행).
     const TextStyle small{{Typeface::Regular, SmallFontSize}, {ColorSource::Foreground}};
     const TextStyle primaryButton{{Typeface::Bold, NormalFontSize}, {ColorSource::Foreground}};
     const TextStyle large{{Typeface::Regular, LargeFontSize}, {ColorSource::Foreground}};
-    Result<void> added = styles.Set<ButtonStyle>("Button", DefaultButtonStyle());
+    Result<void> added = styles.Set<ButtonStyle>("Button", detail::MakeButtonStyle(metrics));
     if (added) {
-        added = styles.Set<ButtonStyle>("PrimaryButton", PrimaryButtonStyle());
+        added = styles.Set<ButtonStyle>("PrimaryButton", detail::MakePrimaryButtonStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ButtonStyle>("SimpleButton", SimpleButtonStyle());
+        added = styles.Set<ButtonStyle>("SimpleButton", detail::MakeSimpleButtonStyle(metrics));
     }
 
     if (added) {
@@ -349,29 +387,30 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
     // Window, Rocks 이름: ToolTip·Menu·MenuBar — UE에는 ToolTip.Font·ToolTip.Background 같은 낱개
     // 키만 있다).
     if (added) {
-        added = styles.Set<CheckBoxStyle>("Checkbox", DefaultCheckBoxStyle());
+        added = styles.Set<CheckBoxStyle>("Checkbox", detail::MakeCheckBoxStyle(metrics));
     }
 
     if (added) {
-        added =
-            styles.Set<CheckBoxStyle>("ToggleButtonCheckbox", DefaultToggleButtonCheckBoxStyle());
+        added = styles.Set<CheckBoxStyle>("ToggleButtonCheckbox",
+                                          detail::MakeToggleButtonCheckBoxStyle(metrics));
     }
 
     if (added) {
         added = styles.Set<CheckBoxStyle>("ToggleButtonCheckboxAlt",
-                                          DefaultToggleButtonCheckBoxAltStyle());
+                                          detail::MakeToggleButtonCheckBoxAltStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("TransparentCheckBox", DefaultTransparentCheckBoxStyle());
+        added = styles.Set<CheckBoxStyle>("TransparentCheckBox",
+                                          detail::MakeTransparentCheckBoxStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("RadioButton", DefaultRadioButtonStyle());
+        added = styles.Set<CheckBoxStyle>("RadioButton", detail::MakeRadioButtonStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<DockTabStyle>("Docking.Tab", DefaultDockTabStyle());
+        added = styles.Set<DockTabStyle>("Docking.Tab", detail::MakeDockTabStyle(metrics));
     }
 
     if (added) {
@@ -383,7 +422,7 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
     }
 
     if (added) {
-        added = styles.Set<ScrollBarStyle>("Scrollbar", DefaultScrollBarStyle());
+        added = styles.Set<ScrollBarStyle>("Scrollbar", detail::MakeScrollBarStyle(metrics));
     }
 
     // 링크·펼침 영역은 UE 키, 알림 상자는 Rocks 이름이다(31.10절).
@@ -392,21 +431,22 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
     }
 
     if (added) {
-        added = styles.Set<ExpandableAreaStyle>("ExpandableArea", DefaultExpandableAreaStyle());
+        added = styles.Set<ExpandableAreaStyle>("ExpandableArea",
+                                                detail::MakeExpandableAreaStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<NoticeBoxStyle>("NoticeBox", DefaultNoticeBoxStyle());
+        added = styles.Set<NoticeBoxStyle>("NoticeBox", detail::MakeNoticeBoxStyle(metrics));
     }
 
     // 드롭 대상 표시는 Rocks 이름이다(36.10절 — UE는 SDropTarget 인자).
     if (added) {
-        added = styles.Set<DropTargetStyle>("DropTarget", DefaultDropTargetStyle());
+        added = styles.Set<DropTargetStyle>("DropTarget", detail::MakeDropTargetStyle(metrics));
     }
 
     // Output Log는 Rocks 이름이다(37.3절 — UE "Log.Normal" 등 여러 키를 한 형식으로).
     if (added) {
-        added = styles.Set<OutputLogStyle>("OutputLog", DefaultOutputLogStyle());
+        added = styles.Set<OutputLogStyle>("OutputLog", detail::MakeOutputLogStyle(metrics));
     }
 
     if (added) {
@@ -415,57 +455,60 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
 
     if (added) {
         added = styles.Set<EditableTextBoxStyle>("NormalEditableTextBox",
-                                                 DefaultEditableTextBoxStyle());
+                                                 detail::MakeEditableTextBoxStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ComboButtonStyle>("ComboButton", DefaultComboButtonStyle());
+        added = styles.Set<ComboButtonStyle>("ComboButton", detail::MakeComboButtonStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ComboButtonStyle>("SimpleComboButton", DefaultSimpleComboButtonStyle());
+        added = styles.Set<ComboButtonStyle>("SimpleComboButton",
+                                             detail::MakeSimpleComboButtonStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ComboBoxStyle>("ComboBox", DefaultComboBoxStyle());
+        added = styles.Set<ComboBoxStyle>("ComboBox", detail::MakeComboBoxStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ComboBoxStyle>("SimpleComboBox", DefaultSimpleComboBoxStyle());
+        added =
+            styles.Set<ComboBoxStyle>("SimpleComboBox", detail::MakeSimpleComboBoxStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<SpinBoxStyle>("SpinBox", DefaultSpinBoxStyle());
+        added = styles.Set<SpinBoxStyle>("SpinBox", detail::MakeSpinBoxStyle(metrics));
     }
 
     // UE는 숫자 입력 칸도 같은 값이다(StarshipCoreStyle 630행 — "NumericEntrySpinBox" =
     // DefaultSpinBox).
     if (added) {
-        added = styles.Set<SpinBoxStyle>("NumericEntrySpinBox", DefaultSpinBoxStyle());
+        added = styles.Set<SpinBoxStyle>("NumericEntrySpinBox", detail::MakeSpinBoxStyle(metrics));
     }
 
     if (added) {
         added = styles.Set<SpinBoxStyle>("NumericEntrySpinBox_Dark",
-                                         DefaultDarkNumericEntrySpinBoxStyle());
+                                         detail::MakeDarkNumericEntrySpinBoxStyle(metrics));
     }
 
     // 색 선택 부품 묶음이다(UE "ColorPicker.*" 키들 — 25.2절).
     if (added) {
-        added = styles.Set<ColorPickerStyle>("ColorPicker", DefaultColorPickerStyle());
+        added = styles.Set<ColorPickerStyle>("ColorPicker", detail::MakeColorPickerStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<TableRowStyle>("ComboBox.Row", DefaultComboBoxRowStyle());
+        added = styles.Set<TableRowStyle>("ComboBox.Row", detail::MakeComboBoxRowStyle(metrics));
     }
 
     // 경로 표시 조각 버튼(UE "BreadcrumbButton" — 26.7절).
     if (added) {
-        added = styles.Set<ButtonStyle>("BreadcrumbButton", DefaultBreadcrumbButtonStyle());
+        added =
+            styles.Set<ButtonStyle>("BreadcrumbButton", detail::MakeBreadcrumbButtonStyle(metrics));
     }
 
     // 검색 상자(UE "SearchBox" — 26.6절).
     if (added) {
-        added = styles.Set<EditableTextBoxStyle>("SearchBox", DefaultSearchBoxStyle());
+        added = styles.Set<EditableTextBoxStyle>("SearchBox", detail::MakeSearchBoxStyle(metrics));
     }
 
     // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
@@ -479,44 +522,48 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
 
     // 열 머리(UE "TableView.Header" — 26.5절).
     if (added) {
-        added = styles.Set<HeaderRowStyle>("TableView.Header", DefaultHeaderRowStyle());
+        added = styles.Set<HeaderRowStyle>("TableView.Header", detail::MakeHeaderRowStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<ToolTipStyle>("ToolTip", DefaultToolTipStyle());
+        added = styles.Set<ToolTipStyle>("ToolTip", detail::MakeToolTipStyle(metrics));
     }
 
     // 마크다운 뷰(Docs/Design/UiToolkit 28.3절 — UE에 없음, GitHub 기본 모양).
     if (added) {
-        added = styles.Set<MarkdownStyle>("Markdown", DefaultMarkdownStyle());
+        added = styles.Set<MarkdownStyle>("Markdown", detail::MakeMarkdownStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<WindowStyle>("Window", DefaultWindowStyle());
+        added = styles.Set<WindowStyle>("Window", detail::MakeWindowStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<MenuStyle>("Menu", DefaultMenuStyle());
+        added = styles.Set<MenuStyle>("Menu", detail::MakeMenuStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<MenuBarStyle>("MenuBar", DefaultMenuBarStyle());
+        added = styles.Set<MenuBarStyle>("MenuBar", detail::MakeMenuBarStyle(metrics));
+    }
+
+    // 단계 항목과 CoreStyle 몫 metric 키다(42.2절).
+    if (added) {
+        added = AddOwnedMetricKeys(styles, MetricOwner::CoreStyle, metrics);
     }
 
     return added;
 }
 
-Result<void> AddEditorStyles(StyleSet& styles) noexcept {
-    // StarshipStyle.cpp 205행 SetParentStyleName("CoreStyle"), 3394–3395행 메뉴 레이블 여백.
-    constexpr Vec4 MenuLabelPadding{0.0f, 0.0f, 0.0f, 0.0f};
-    constexpr Vec4 MenuLabelContentPadding{10.0f, 2.0f, 10.0f, 2.0f};
-    Result<void> added = styles.SetParentName(CoreStyleName);
-    if (added) {
-        added = styles.Set<Vec4>("Menu.Label.Padding", MenuLabelPadding);
+Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noexcept {
+    if (!metrics.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // StarshipStyle.cpp 205행 SetParentStyleName("CoreStyle"). 메뉴 레이블 여백(3394–3395행)과
+    // ToolElements 부품 키는 EditorStyle 몫 metric 키다.
+    Result<void> added = styles.SetParentName(CoreStyleName);
     if (added) {
-        added = styles.Set<Vec4>("Menu.Label.ContentPadding", MenuLabelContentPadding);
+        added = AddOwnedMetricKeys(styles, MetricOwner::EditorStyle, metrics);
     }
 
     return added;

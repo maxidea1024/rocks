@@ -1,5 +1,7 @@
 #include <RenderBase/Tests/RecordingDevice.h>
 
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -27,6 +29,9 @@
 #include <World/Environment/ReflectionSourceType.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.h>
+#include <World/Environment/ReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
@@ -55,6 +60,11 @@ namespace render_scene_tests_file {
 
 constexpr AssetId MeshAsset{Guid{0x52534d4553480000ull, 1}};
 constexpr AssetId MaterialAsset{Guid{0x52534d4154000000ull, 2}};
+// 지정 cube 시험 텍스처다(Renderer 30.3절 RS7b5a — cube와 cube가 아닌 2D).
+constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
+constexpr AssetId FlatAsset{Guid{0x52534d4150000000ull, 4}};
+// GPU mip이 없는 cube(쿠킹 mip 수 ≤ 건너뛴 선택 mip 수 — RS7b5b)다.
+constexpr AssetId NoMipCubeAsset{Guid{0x52534e4d43000000ull, 5}};
 
 class SceneActor final : public Actor {
     ROCKS_NATIVE_TYPE(SceneActor, Actor, 0x7a1e5c03b94d2f18ull, 0x93c4e8a17b2d6f50ull)
@@ -71,6 +81,11 @@ struct FakeResources final : public RenderSceneResources {
         int32 users = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
+        TextureRenderState textureState = TextureRenderState::Loading;
+        graphics::TextureDimension dimension = graphics::TextureDimension::TextureCube;
+        // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
+        uint32 textureMips = 3;
+        uint32 textureBaseMip = 1;
     };
 
     Result<void> AcquireMesh(AssetId mesh) noexcept override {
@@ -110,6 +125,35 @@ struct FakeResources final : public RenderSceneResources {
         out.state = entry->state;
         out.desc = entry->state == MaterialRenderState::Ready ? &materialDesc : nullptr;
         return true;
+    }
+
+    Result<void> AcquireTexture(AssetId texture) noexcept override {
+        return Acquire(texture);
+    }
+
+    void ReleaseTexture(AssetId texture) noexcept override {
+        Release(texture);
+    }
+
+    bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept override {
+        const Entry* entry = Find(texture);
+        if (entry == nullptr) {
+            return false;
+        }
+
+        out.state = entry->textureState;
+        out.dimension = entry->dimension;
+        out.mips = entry->textureMips;
+        out.baseMip = entry->textureBaseMip;
+        out.handle.slot = TextureSlot(texture);
+        return true;
+    }
+
+    // 텍스처 항목의 가짜 lane handle이다(항목 index + 1).
+    SlotHandle TextureSlot(AssetId texture) const noexcept {
+        const Entry* entry = Find(texture);
+        return entry == nullptr ? SlotHandle{}
+                                : SlotHandle{static_cast<uint32>(entry - entries) + 1u, 1u};
     }
 
     // 항목을 찾거나 만든다(요청 전에 상태를 정할 때도 쓴다).
@@ -162,6 +206,21 @@ struct FakeResources final : public RenderSceneResources {
 bool IsTrue(const Result<bool>& result) noexcept {
     return result && result.Value();
 }
+
+// 렌더 장면 Warning 수를 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다).
+class RenderSceneWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            event.category == StringView("WorldIntegration.RenderScene")) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
 
 struct SceneRig {
     SceneRig() noexcept : types(allocator), modules(types, allocator) {
@@ -321,13 +380,15 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     // 메시는 준비돼 있어 첫 packet에 추가된다(인스턴스는 머티리얼을 기다린다).
     REQUIRE(first.meshAdds.Size() == 1);
     const render::RenderMeshId meshId = first.meshAdds[0].id;
+    // 기다리는 인스턴스 수를 렌더러에 알린다(30.3절 RS7b4 — 반사 capture 미루기).
+    CHECK(first.pendingLoads == 1);
     rig.connection->Commit(true);
     CHECK(rig.scene->PendingPrimitives() == 1 && rig.scene->LivePrimitives() == 0);
 
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& second = frame.packets[0].changes;
-    CHECK(second.engineDefaultMaterial.IsNull());
+    CHECK(second.engineDefaultMaterial.IsNull() && second.pendingLoads == 0);
     REQUIRE(second.adds.Size() == 1 && second.meshAdds.IsEmpty() &&
             second.materialAdds.Size() == 1);
     CHECK(second.adds[0].desc.mesh == meshId);
@@ -1081,6 +1142,225 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.reflectionCaptureRemoves.IsEmpty());
     rig.connection->Commit(true);
+}
+
+// 반사 capture 액터(UE ASphereReflectionCapture — 컴포넌트 기본 Static)를 spawn하면 capture 하나가
+// 간다 (Renderer 30.3절 RS7b4 — 기본 맵 경로).
+TEST(WorldIntegration_RenderSceneReflectionCaptureActor) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    Transform at = Transform::Identity();
+    at.translation = Vec3d(200.0, 0.0, 40.0);
+    auto spawned = rig.world->SpawnActor<SphereReflectionCapture>(SpawnParams::At(at));
+    REQUIRE(spawned.IsOk());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureAdds.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureAdds[0].desc.position.x, 200.0));
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureAdds[0].desc.influenceRadius,
+               SphereReflectionCaptureComponent::DefaultInfluenceRadius));
+    rig.connection->Commit(true);
+}
+
+// 지정 cube sky light(Renderer 30.3절 RS7b5a): cube가 없으면 Warning 한 번 뒤 null cube로 보내고,
+// 텍스처가 올라오는 동안은 보내지 않으며(적재 중으로 센다), Ready인 TextureCube면 handle·각도를
+// 보낸다. cube가 아닌 텍스처로 바꾸면 Warning 뒤 null cube로 보내고, 렌더러가 쥔 옛 cube는 그
+// packet이 받아들여진 뒤 lane 표지가 도달해야 놓는다.
+TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle sky = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!sky.IsNull());
+    REQUIRE(IsTrue(rig.world->With<SkyLightComponent>(sky, [](SkyLightComponent& value) noexcept {
+        return value.SetSourceType(SkyLightSourceType::SpecifiedCubemap).IsOk() &&
+               value.SetSourceCubemapAngle(90.0f).IsOk();
+    })));
+    const auto setCubemap = [&rig, sky](AssetId asset) noexcept {
+        return IsTrue(rig.world->With<SkyLightComponent>(
+            sky, [&rig, asset](SkyLightComponent& value) noexcept {
+                SoftObjectRef<Object> cubemap(rig.allocator);
+                return cubemap.TryAssign(asset, {}).IsOk() && value.SetCubemap(cubemap).IsOk();
+            }));
+    };
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    const render::SceneChangeList& empty = frame.packets[0].changes;
+    CHECK(empty.skyLightChanged && empty.skyLight.present);
+    CHECK(empty.skyLight.source == render::RenderSkyLightSource::SpecifiedCubemap);
+    CHECK(empty.skyLight.cubemap.IsNull() && warnings.count == 1);
+    rig.connection->Commit(true);
+
+    // 올라오는 중: 보내지 않고 적재 중으로 센다.
+    REQUIRE(setCubemap(CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyLightChanged && frame.packets[0].changes.pendingLoads == 1);
+    CHECK(rig.resources.Find(CubeAsset) != nullptr && rig.resources.Find(CubeAsset)->users == 1);
+    rig.connection->Commit(true);
+
+    // Uploading handle은 렌더 lane에서 아직 만들어지는 중이라 보내지 않는다.
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Uploading;
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyLightChanged && frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& ready = frame.packets[0].changes;
+    CHECK(ready.skyLightChanged && ready.pendingLoads == 0);
+    CHECK(ready.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    CHECK(Near(ready.skyLight.sourceCubemapAngle, 90.0) && ready.skyLight.cubemapMips == 2);
+    // 거부되면 다시 보낸다(아직 렌더러가 쥔 cube가 아니다).
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged &&
+          frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+    // 자원 요청은 연결 항목 하나다(컴포넌트 값·렌더러가 쥔 것은 연결의 사용자 수).
+    CHECK(rig.resources.Find(CubeAsset)->users == 1 && rig.connection->LiveTextures() == 1);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+
+    // cube가 아닌 텍스처: Warning 뒤 null cube로 보낸다. 옛 cube는 그 packet 뒤 표지에서 놓인다.
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.textureState = TextureRenderState::Ready;
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    REQUIRE(setCubemap(FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    CHECK(frame.packets[0].changes.skyLightChanged &&
+          frame.packets[0].changes.skyLight.cubemap.IsNull());
+    // 컴포넌트는 Flat으로 바뀌었어도 렌더러가 쥔 Cube는 아직 놓지 않는다.
+    CHECK(warnings.count == 2 && rig.connection->PendingReleases() == 0);
+    CHECK(rig.connection->LiveTextures() == 2);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(CubeAsset)->users == 1);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 0 &&
+          rig.resources.Find(CubeAsset)->releases == 1);
+    rig.connection->Commit(true);
+
+    // GPU mip이 없는 Ready cube도 쓸 수 없다(렌더러 import 선언이 0이 된다 — Warning 뒤 null).
+    FakeResources::Entry& noMip = rig.resources.Ensure(NoMipCubeAsset);
+    noMip.textureState = TextureRenderState::Ready;
+    noMip.textureMips = 1;
+    noMip.textureBaseMip = 1;
+    REQUIRE(setCubemap(NoMipCubeAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    CHECK(warnings.count == 3);
+    CHECK(!frame.packets[0].changes.skyLightChanged ||
+          frame.packets[0].changes.skyLight.cubemap.IsNull());
+    rig.connection->Commit(true);
+    REQUIRE(setCubemap(FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(rig.resources.Find(NoMipCubeAsset)->users == 0);
+
+    // 빼면 sky를 끄고 남은 텍스처 사용자도 놓는다.
+    REQUIRE(rig.world->DestroyComponent(sky));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged && !frame.packets[0].changes.skyLight.present);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(FlatAsset)->users == 0 && rig.connection->LiveTextures() == 0);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    // 빈 cube·Flat·mip 없는 cube·Flat으로 되돌림이 하나씩이다.
+    CHECK(warnings.count == 4);
+}
+
+// 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로
+// 센다), Ready면 원천·handle·각도를 실어 추가하며, 빼면 제거가 받아들여진 뒤 텍스처를 놓는다.
+TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle capture = rig.AddLight<SphereReflectionCaptureComponent>();
+    REQUIRE(!capture.IsNull());
+    REQUIRE(IsTrue(rig.world->With<SphereReflectionCaptureComponent>(
+        capture, [&rig](SphereReflectionCaptureComponent& value) noexcept {
+            SoftObjectRef<Object> cubemap(rig.allocator);
+            return cubemap.TryAssign(CubeAsset, {}).IsOk() &&
+                   value.SetSourceType(ReflectionSourceType::SpecifiedCubemap).IsOk() &&
+                   value.SetSourceCubemapAngle(45.0f).IsOk() && value.SetCubemap(cubemap).IsOk();
+        })));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds.IsEmpty());
+    CHECK(frame.packets[0].changes.pendingLoads == 1);
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureAdds.Size() == 1);
+    const render::RenderReflectionCaptureDesc& desc =
+        frame.packets[0].changes.reflectionCaptureAdds[0].desc;
+    CHECK(desc.source == render::RenderReflectionCaptureSource::SpecifiedCubemap);
+    CHECK(desc.cubemap.slot == rig.resources.TextureSlot(CubeAsset) && desc.cubemapMips == 2);
+    CHECK(Near(desc.sourceCubemapAngle, 45.0) && frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+    CHECK(rig.resources.Find(CubeAsset)->users == 1 && rig.connection->LiveTextures() == 1);
+
+    REQUIRE(rig.world->DestroyComponent(capture));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureRemoves.Size() == 1);
+    // 제거가 받아들여지기 전에도, 받아들여진 직후(표지 도달 전)에도 놓지 않는다.
+    CHECK(rig.resources.Find(CubeAsset)->releases == 0);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(CubeAsset)->users == 1);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 0 &&
+          rig.resources.Find(CubeAsset)->releases == 1);
+    rig.connection->Commit(true);
+}
+
+// 지정 cube를 쥔 sky light가 있는 채로 연결을 떼면 모든 텍스처 사용자를 놓고(연결 소멸자가 가리지
+// 않게 떼기 직후 확인), 장면 제거를 실은 packet 뒤 표지에서 Release한다(Renderer 30.3절 RS7b5a).
+TEST(WorldIntegration_RenderSceneCubemapDetach) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle sky = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!sky.IsNull());
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(
+        IsTrue(rig.world->With<SkyLightComponent>(sky, [&rig](SkyLightComponent& value) noexcept {
+            SoftObjectRef<Object> cubemap(rig.allocator);
+            return cubemap.TryAssign(CubeAsset, {}).IsOk() &&
+                   value.SetSourceType(SkyLightSourceType::SpecifiedCubemap).IsOk() &&
+                   value.SetCubemap(cubemap).IsOk();
+        })));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+    CHECK(rig.connection->LiveTextures() == 1);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(rig.connection->LiveTextures() == 0 && rig.connection->PendingReleases() == 1);
+    CHECK(rig.resources.Find(CubeAsset)->releases == 0);
+    REQUIRE(rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    rig.connection->Update();
+    CHECK(rig.resources.Find(CubeAsset)->users == 0 &&
+          rig.resources.Find(CubeAsset)->releases == 1);
 }
 
 } // namespace render_scene_tests_file

@@ -505,6 +505,20 @@ TEST(EditorPackageSave_StageBulkAndSaveFields) {
     const Array<uint8> expected = Copy(env.allocator, raw.View());
     CHECK(set.StageBulk(FixedId(VillainId), Array<uint8>(env.allocator)).Error() ==
           ErrorCode::NotFound);
+    // UnstageBulk(19-EditDocuments 19.9절 8): 둔 bulk를 떼고(다시 떼기 NotFound), 열리지 않은 id·
+    // 파일 entry는 NotFound다. dirty는 켜지 않는다.
+    {
+        auto extra = set.StageBulk(FixedId(HeroId), Copy(env.allocator, raw.View()));
+        REQUIRE(extra);
+        CHECK(set.UnstageBulk(FixedId(VillainId), extra.Value()).Error() == ErrorCode::NotFound);
+        REQUIRE(set.UnstageBulk(FixedId(HeroId), extra.Value()));
+        CHECK(set.UnstageBulk(FixedId(HeroId), extra.Value()).Error() == ErrorCode::NotFound);
+        TestAsset* opened = AssetOf(set, hero.Value());
+        REQUIRE(opened != nullptr);
+        CHECK(set.UnstageBulk(FixedId(HeroId), opened->pixels).Error() == ErrorCode::NotFound);
+        CHECK(!set.Find(FixedId(HeroId))->dirty);
+    }
+
     auto staged = set.StageBulk(FixedId(HeroId), Move(raw));
     REQUIRE(staged);
     const EditorPackageInfo* info = set.Find(FixedId(HeroId));

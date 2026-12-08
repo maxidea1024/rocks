@@ -47,11 +47,14 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "barTint") LinearColor barTint_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "handleTint") LinearColor handleTint_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "requiresControllerLock") bool requiresControllerLock_ = true;
-    ROCKS_PROPERTY(Transient, Name = "controllerCaptureBegin") Event<> controllerBegin_;
-    ROCKS_PROPERTY(Transient, Name = "controllerCaptureEnd") Event<> controllerEnd_;
-    ROCKS_PROPERTY(Transient, Name = "captureBegin") Event<> captureBegin_;
-    ROCKS_PROPERTY(Transient, Name = "captureEnd") Event<> captureEnd_;
-    ROCKS_PROPERTY(Transient, Name = "valueChanged", Params = "value") Event<float> changed_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "controllerCaptureBegin")
+    Event<> controllerBegin_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "controllerCaptureEnd")
+    Event<> controllerEnd_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "mouseCaptureBegin") Event<> captureBegin_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "mouseCaptureEnd") Event<> captureEnd_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "valueChanged", Params = "value")
+    Event<float> changed_;
 };
 
 } // namespace rocks::ui

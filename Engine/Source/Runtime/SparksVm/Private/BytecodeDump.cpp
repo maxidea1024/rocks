@@ -172,8 +172,22 @@ public:
 
             for (uint32 at = entry.firstHook; at < entry.firstHook + entry.hookCount; ++at) {
                 const BytecodeHook& hook = module_.hooks[at];
-                out_.AppendFormat("  hook {} {}\n", BytecodeHookKindName(hook.kind),
+                out_.AppendFormat("  hook {} {}", BytecodeHookKindName(hook.kind),
                                   module_.String(module_.functions[hook.function].name));
+                // `@tick`(형식 14) — 쓴 인자만.
+                if ((hook.tickFlags & BytecodeTickPhaseSet) != 0) {
+                    out_.AppendFormat(" phase={}", BytecodeTickPhaseName(hook.tickPhase));
+                }
+
+                if ((hook.tickFlags & BytecodeTickIntervalSet) != 0) {
+                    out_.AppendFormat(" interval={}", hook.tickInterval);
+                }
+
+                if ((hook.tickFlags & BytecodeTickPrioritySet) != 0) {
+                    out_.AppendFormat(" priority={}", hook.tickPriority);
+                }
+
+                out_.Append("\n");
             }
 
             for (uint32 at = entry.firstHandler; at < entry.firstHandler + entry.handlerCount;

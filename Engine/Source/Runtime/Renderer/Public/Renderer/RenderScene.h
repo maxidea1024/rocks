@@ -166,6 +166,21 @@ public:
         return missingDefault_;
     }
 
+    // 게임 lane이 마지막 packet에서 알린 적재 중 항목 수다(SceneChangeList::pendingLoads — 반사
+    // capture는 0일 때만 찍는다, 30.3절 RS7b4).
+    uint32 PendingLoads() const noexcept {
+        return pendingLoads_;
+    }
+
+    void SetPendingLoads(uint32 count) noexcept {
+        pendingLoads_ = count;
+    }
+
+    // 지금 머티리얼을 기다리는 section 수다(Wait — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
+    uint64 WaitingSections() const noexcept {
+        return waiting_;
+    }
+
     // 이번 적용에서 바뀐 살아 있는 행(오름차순)과 지운 행(오름차순)이다. 다음 적용 전까지 유효하다.
     Span<const uint32> DirtyRows() const noexcept {
         return dirtyRows_.View();
@@ -234,6 +249,8 @@ private:
         uint32 velocityExcluded = 0;
         // 지금 MissingDefault인 section 수다.
         uint32 missingDefault = 0;
+        // 지금 Wait인 section 수다.
+        uint32 waiting = 0;
         // Draw section에 WPO 머티리얼이 있는가(occlusion 제외 — 27.3절)다.
         bool occlusionExempt = false;
     };
@@ -269,6 +286,8 @@ private:
     uint64 drawItemRebuilds_ = 0;
     uint64 velocityExcluded_ = 0;
     uint64 missingDefault_ = 0;
+    uint64 waiting_ = 0;
+    uint32 pendingLoads_ = 0;
 };
 
 } // namespace rocks::render

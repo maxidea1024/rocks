@@ -184,6 +184,7 @@
 ### 19.6 창 아이콘(사용자 요청 2026-11-29 — "UiDemo 창 아이콘은 모두 Rocks 로고로, 지금은 의미 없는 와이어 박스")
 
 - **지금**: 직접 그린 제목 막대의 앱 아이콘(`WindowStyle::appIcon` = `Common/RocksLogo`)은 임시 선 그림이고, OS 창 아이콘(작업 표시줄·Alt+Tab·OS 제목 막대)은 정하지 않아 Windows 기본 아이콘이다.
+- **제목 막대 아이콘 칸(2026-12-08 사람 확인 — 아이콘 둘레에 여백이 없어 답답했다)**: `WindowStyle::appIconSize` 20×20, `appIconPadding` (8, 4, 8, 4)다. UE "AppIcon.Small"은 24×24·(4, 4, 0, 0)이지만(StarshipCoreStyle.cpp 289–290행) `unreal-small` SVG가 그림 안에 여백을 둔다. Rocks 로고는 viewBox를 꽉 채운 원이라 같은 값이면 메뉴 막대 `File`·대화상자 제목 줄과 붙는다. SVG를 고치지 않고 스타일 값으로 둔다(테마가 바꾼다 — UWS). 칸 높이는 28(UE와 같음)이라 제목 막대 높이는 바뀌지 않는다. UiDemo `--snapshot`은 대화상자를 직접 그린 창 테두리째로도 찍는다(`Gallery-Window-Message.ppm` — 제목 막대 확인용, 갤러리·대화상자 스냅샷은 내용만이다).
 - **앱 아이콘 SVG**: `Engine/Content/Ui/Icons/Common/RocksLogo.svg`를 브랜드 심볼(`Assets/Branding/Logos/rocks-symbol-white.svg` — 흰 세 조각)로 바꾼다.
 - **OS 창 아이콘**(UE `FWindowsApplication`은 실행 파일 리소스 아이콘을 창 클래스에 건다 — Rocks 빌드는 아직 `.rc` 리소스가 없어 실행 중에 건다):
   - `WindowDesc::icons`: 크기가 다른 straight alpha RGBA 그림 목록(`WindowIconImage` — 너비·높이·화소, 창 생성 동안만 빌린다). 화소 수가 너비 × 높이 × 4가 아니거나 크기 0이면 `InvalidArgument`다.

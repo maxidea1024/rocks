@@ -157,6 +157,24 @@ public:
         startObserverUser_ = user;
     }
 
+    // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
+    // 가장 바깥 진입(수명 통로·OpenStage·Advance·FixedStep·RunWantedStarts·SettleStarts)이 시작할
+    // 때 begin, 그 진입이 끝난 뒤(필드 통지·Start 관찰자까지 끝나고 진입 표지를 내린 뒤) end를
+    // 부른다. begin을 부른 진입에만 end를 부른다(진입 중에 바꿔도 짝이 맞는다). 둘은 함께 두거나
+    // 함께 비운다(null — 알리지 않는다). 콜백은 VM을 다시 부르지 않아야 한다(end는 World가 지연
+    // 변경을 적용하는 자리라 엔진 hook이 돌 수 있다 — 그 hook의 새 진입은 새 바깥 진입이다).
+    //
+    // 사용 예(ScriptWorld):
+    //   runtime.SetEntryBoundary(
+    //       [](void* world) noexcept { static_cast<World*>(world)->BeginScriptEntry(); },
+    //       [](void* world) noexcept { static_cast<World*>(world)->EndScriptEntry(); }, &world);
+    using EntryBoundary = void (*)(void* context) noexcept;
+    void SetEntryBoundary(EntryBoundary begin, EntryBoundary end, void* context) noexcept {
+        entryBegin_ = begin;
+        entryEnd_ = end;
+        entryContext_ = context;
+    }
+
     // 수명 진입 안인지다: VM 실행 중이거나 바깥 진입(자리 콜백·통로 진입과 그 끝의 통지·관찰자)이
     // 아직 끝나지 않았다. 그 안에서는 모듈 더하기·클래스 등록을 하지 않는다(ScriptWorld가 거부한다
     // — 등록이 공유 실행 문맥을 쓴다).
@@ -254,6 +272,13 @@ private:
     Array<ObjectHandle> startsDone_;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
+    // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
+    // 함께 저장한다).
+    EntryBoundary entryBegin_ = nullptr;
+    EntryBoundary entryEnd_ = nullptr;
+    void* entryContext_ = nullptr;
+    EntryBoundary openEntryEnd_ = nullptr;
+    void* openEntryContext_ = nullptr;
     uint32 lifecycleDepth_ = 0;
     struct StageKey {
         uint64 frameIndex = 0;

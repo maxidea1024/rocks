@@ -87,6 +87,9 @@ struct MenuBench {
     uint32 recent = 0;
     bool enabled = false;
     bool checked = true;
+    // 참이면 File 메뉴 끝에 위젯 칸(Find — 초점 받는 단추)을 더한다.
+    bool withWidget = false;
+    SharedPtr<Button> menuWidget;
 
     bool Build() noexcept {
         auto madeRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
@@ -151,6 +154,17 @@ struct MenuBench {
                               {.isChecked = Delegate<bool()>::CreateLambda(
                                    [this]() noexcept { return checked; }),
                                .check = MenuCheckKind::Check});
+                if (withWidget) {
+                    auto made = SharedPtr<Button>::TryMake(allocator, allocator);
+                    if (!made) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    menuWidget = Move(made.Value());
+                    menuWidget->SetDesiredSize({60, 16});
+                    menu.AddWidget(Text::FromValue("Find"), menuWidget);
+                }
+
                 return Result<void>::Success();
             }));
         if (added) {
@@ -489,6 +503,48 @@ TEST(ToolElements_MenuSubMenuOpensOnHoverAndClobbersAfterDelay) {
     auto* subPanel = StaticElementCast<MenuPanel>(subLayer->ChildAt(0));
     REQUIRE(bench.Click(*RowAt(*subPanel, 0)));
     CHECK(bench.recent == 1 && bench.bar->OpenIndex() == IndexNone);
+}
+
+// 위젯 칸(검색 입력 등)에 포인터가 들어오면 열린 하위 메뉴가 항목 hover와 같은 지연 뒤 닫히고,
+// 칸을 누르면 바로 닫힌다(UE SWidgetBlock::OnMouseEnter — 사람 확인 2026-12-08).
+TEST(ToolElements_MenuWidgetEntryClosesOpenSubMenu) {
+    MenuBench bench;
+    bench.withWidget = true;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Click(*bench.bar->Button(0)));
+    REQUIRE(bench.Frame());
+    MenuPanel* panel = bench.FilePanel();
+    REQUIRE(panel && bench.menuWidget);
+    MenuRow& recent = *RowAt(*panel, 3);
+    REQUIRE(bench.Hover(recent));
+    REQUIRE(bench.Frame());
+    REQUIRE(recent.IsOpen());
+    // 칸에 올라가면 지연 동안은 남고, 지나면 닫힌다.
+    REQUIRE(bench.Hover(*bench.menuWidget));
+    REQUIRE(bench.Frame());
+    CHECK(recent.IsOpen());
+    CHECK(!recent.IsHighlighted());
+    menuClock += SubMenuClobberDelay + 0.1;
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(!recent.IsOpen() && panel->OpenSubMenu() == nullptr);
+    CHECK(bench.bar->Button(0)->IsOpen());
+    // 지연 안에 칸을 떠나 열린 항목으로 돌아오면 그대로다.
+    REQUIRE(bench.Hover(recent));
+    REQUIRE(bench.Frame());
+    REQUIRE(recent.IsOpen());
+    REQUIRE(bench.Hover(*bench.menuWidget));
+    REQUIRE(bench.Hover(recent));
+    menuClock += SubMenuClobberDelay + 0.1;
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(recent.IsOpen());
+    // 칸을 누르면 지연 없이 닫히고 누름은 위젯이 받는다(메뉴는 열린 채).
+    REQUIRE(bench.Press(*bench.menuWidget));
+    CHECK(!recent.IsOpen());
+    CHECK(bench.menuWidget->IsPressed());
+    REQUIRE(bench.Release(*bench.menuWidget));
+    CHECK(bench.bar->Button(0)->IsOpen());
 }
 
 TEST(ToolElements_MenuKeyboardNavigation) {

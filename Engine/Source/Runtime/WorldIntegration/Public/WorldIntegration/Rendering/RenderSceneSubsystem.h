@@ -41,6 +41,12 @@ struct RenderPrimitiveId {
 // RS9까지 보내지 않음), 추가·값 교체·변환·제거를 프리미티브와 같은 받아들임 규칙으로 쌓는다. sky
 // light는 UE처럼 가장 최근에 추가된 것을 장면 sky로 보낸다.
 //
+// 지정 cube(Renderer 30.3절 RS7b5a — SpecifiedCubemap sky light·반사 capture)는 Prepare에서 연결의
+// 텍스처 사용자로 잡고, 텍스처가 Ready가 될 때까지 그 sky·capture를 보내지 않는다(적재 중으로
+// 센다 — pendingLoads). TextureCube가 아니거나 비었거나 실패하면 Warning 한 번 뒤 null cubemap으로
+// 보낸다(렌더러는 기여 없음으로 본다). 렌더러가 쥔 옛 handle은 그 desc를 바꾼 packet이 받아들여진
+// 뒤 놓는다.
+//
 // 사용 예(컴포넌트 Render 상태):
 //   auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
 //   auto added = scene->AddPrimitive(Handle());          // CreateSystemState(Render)
@@ -157,6 +163,29 @@ private:
         bool valuesInFlight = false;
         // 컴포넌트를 읽지 못함을 알렸다(한 번).
         bool readReported = false;
+        // 지정 cube(30.3절 RS7b5a): Prepare가 정한 에셋(cubemapUsed면 연결 사용자를 잡았다)과 그
+        // 에셋을 다시 읽었는지·문제를 알렸는지다.
+        AssetId cubemap{};
+        bool cubemapUsed = false;
+        bool cubemapPrepared = false;
+        bool cubemapReported = false;
+        // 반사 capture가 렌더러에 보낸 cubemap(사용자 하나를 따로 잡는다)과 이번 packet에 실은
+        // 것이다(sky는 장면 몫 — skyCubemapSent_).
+        AssetId sentCubemap{};
+        AssetId inFlightCubemap{};
+        bool cubemapInFlight = false;
+    };
+
+    // 지정 cube 해석 결과다(30.3절 RS7b5a).
+    enum class CubemapState : uint8 {
+        // 지정 cube를 쓰지 않는다.
+        NotUsed,
+        // Ready인 TextureCube다(handle을 채웠다).
+        Ready,
+        // 텍스처가 아직 올라오지 않았다(보내지 않는다).
+        Loading,
+        // 비었거나 쓸 수 없다(null handle로 보낸다 — Warning 한 번).
+        Missing
     };
 
     Primitive* Find(RenderPrimitiveId primitive) noexcept;
@@ -166,6 +195,11 @@ private:
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
+    void PrepareCubemaps() noexcept;
+    CubemapState ResolveCubemap(Light& light, const RenderLightRead& read,
+                                render::RenderTextureRef& out, uint32& outMips) noexcept;
+    void ReleaseCubemaps(Light& light) noexcept;
+    void ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept;
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
@@ -197,6 +231,11 @@ private:
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;
     bool skyInFlight_ = false;
+    // 렌더러에 보낸 장면 sky의 지정 cube(사용자 하나)와 이번 packet에 실은 것이다(30.3절 RS7b5a).
+    AssetId skyCubemapSent_{};
+    AssetId skyCubemapInFlight_{};
+    // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
+    uint32 pendingCubemaps_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
     bool fogDirty_ = false;
     bool fogInFlight_ = false;

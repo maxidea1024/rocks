@@ -89,7 +89,7 @@ Mobility: UE setter는 보지 않는다.
 
 ### 27.6 반사 캡처
 
-UE `C/ReflectionCaptureComponent.cpp:768–1401`. 기반 필드: `sourceType`(UE `ReflectionSourceType` — 형식 이름과 겹쳐 줄였다, `ReflectionSourceType { CapturedScene, SpecifiedCubemap }`), `sourceCubemapAngle` 0, `brightness` 1, `captureOffset` 0(cm, 월드), `runtimeSkylightScale` (0.1, 0.1, 0.1), `runtimeCapture` 거짓, `maxViewDistance` 0, `finiteFarPlane` 거짓. 필드마다 setter가 있다(UE BlueprintReadWrite인 `runtimeSkylightScale`·`finiteFarPlane` 포함). 범위는 UE에 `UIMin`뿐이라 유한이기만 하면 받는다(아래 표의 반경·거리도 같다). 생성자 Mobility Static(UE "실행 중 바꾸면 안 된다").
+UE `C/ReflectionCaptureComponent.cpp:768–1401`. 기반 필드: `sourceType`(UE `ReflectionSourceType` — 형식 이름과 겹쳐 줄였다, `ReflectionSourceType { CapturedScene, SpecifiedCubemap }`), `sourceCubemapAngle` 0, `brightness` 1, `captureOffset` 0(cm, 월드), `runtimeSkylightScale` (0.1, 0.1, 0.1), `runtimeCapture` 거짓, `maxViewDistance` 0, `finiteFarPlane` 거짓, `cubemap` 빈 참조(UE `Cubemap`, `SoftObjectRef<Object>` — `SpecifiedCubemap`일 때만, TextureCube 검사는 WorldIntegration — Renderer 30.3절 RS7b5a). 필드마다 setter가 있다(UE BlueprintReadWrite인 `runtimeSkylightScale`·`finiteFarPlane` 포함). 범위는 UE에 `UIMin`뿐이라 유한이기만 하면 받는다(아래 표의 반경·거리도 같다). 생성자 Mobility Static(UE "실행 중 바꾸면 안 된다").
 
 | 클래스 | 필드 | `InfluenceBoundingRadius()` |
 |---|---|---|
@@ -105,7 +105,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | UE | 사유 |
 |---|---|
-| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `Cubemap`·`PostProcessMaterial`, 후처리 `ColorGradingLUT`·`BloomDirtMask`·`BloomConvolutionTexture`·`AutoExposureMeterMask`·`VignetteTexture`·커브·`WeightedBlendables` | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
+| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `ColorGradingLUT`·`BloomDirtMask`·`BloomConvolutionTexture`·`AutoExposureMeterMask`·`VignetteTexture`·커브·`WeightedBlendables` | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
 | 후처리의 나머지 묶음(색 보정 Shadows·Midtones·Highlights, Local exposure, Lumen·레이 트레이싱, Path tracing, Bloom convolution 세부, 렌즈·DOF 세부, Mobile 전용 등 — UE `bOverride_*` 206개 중 위 목록 밖) | 각 렌더 기능(RS6 후처리)과 함께. 들인 묶음은 Forward+·Deferred 1차 후처리 범위다 |
 | `r.DefaultFeature.*` cvar로 정하는 기준값(LensFlare 기본 0 등) | CVar 체계에 렌더 기본 기능 cvar가 생길 때(RS6) |
 | `APostProcessVolume`(brush 볼륨) | 볼륨 Actor(brush) 체계 |

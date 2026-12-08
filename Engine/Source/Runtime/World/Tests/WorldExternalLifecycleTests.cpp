@@ -109,6 +109,8 @@ struct Control {
     // 마지막 Start·Tick 호출의 프레임 인자다.
     ExternalLifecycleCall lastStart;
     ExternalLifecycleCall lastTick;
+    // 참이면 C++ 생성자가 무효한 interval을 둔다(클래스 Tick 기본값의 무효 결과 시험).
+    bool invalidCtorInterval = false;
 };
 
 Control control;
@@ -118,6 +120,9 @@ class LifeActor final : public Actor {
 
 public:
     explicit LifeActor(Allocator& allocator) noexcept : Actor(allocator), tag(nextTag) {
+        if (control.invalidCtorInterval) {
+            PrimaryTick().intervalSeconds = -1.0;
+        }
     }
 
     Result<void> OnAwake() noexcept override {
@@ -302,12 +307,15 @@ constexpr uint32 SetupHooks =
 
 // 시험 파생 타입(통로 비트 조합마다 하나)의 ID다.
 enum class Kind : uint8 {
-    ActorSetup,     // 생성·정리 hook
-    ActorTick,      // + Tick
-    ActorLate,      // + LateTick
-    ActorAll,       // 모든 hook
-    ComponentSetup, // 생성·정리 hook
-    ComponentTick,  // + Tick
+    ActorSetup,        // 생성·정리 hook
+    ActorTick,         // + Tick
+    ActorLate,         // + LateTick
+    ActorAll,          // 모든 hook
+    ComponentSetup,    // 생성·정리 hook
+    ComponentTick,     // + Tick
+    ActorDefaults,     // + Tick, 클래스 Tick 기본값(PostPhysics·0.5초·7)
+    ActorPriority,     // + Tick, 클래스 Tick 기본값(Priority 4만)
+    ComponentDefaults, // + Tick, 클래스 Tick 기본값(PreRender·-2)
     Count
 };
 
@@ -324,6 +332,9 @@ public:
         if (event.level == LogLevel::Warning &&
             Contains(event.message, DiagExternalLifecycleFailed)) {
             ++failures;
+        } else if (event.level == LogLevel::Warning &&
+                   Contains(event.message, DiagExternalTickDefaultsInvalid)) {
+            ++tickDefaults;
         } else if (event.level == LogLevel::Error &&
                    Contains(event.message, DiagExternalLifecycleContract)) {
             ++contracts;
@@ -345,7 +356,16 @@ public:
 
     uint32 failures = 0;
     uint32 contracts = 0;
+    uint32 tickDefaults = 0;
 };
+
+// 클래스 Tick 기본값(EI3b1d)이다.
+constexpr ExternalTickDefaults ActorTickDefaults{ExternalTickAllSet, ExternalTickPhase::PostPhysics,
+                                                 0.5, 7};
+constexpr ExternalTickDefaults PriorityTickDefaults{ExternalTickPrioritySet,
+                                                    ExternalTickPhase::PrePhysics, 0.0, 4};
+constexpr ExternalTickDefaults ComponentTickDefaults{ExternalTickPhaseSet | ExternalTickPrioritySet,
+                                                     ExternalTickPhase::PreRender, 0.0, -2};
 
 struct Fixture {
     explicit Fixture(WorldKind kind = WorldKind::Game) noexcept
@@ -364,7 +384,13 @@ struct Fixture {
             Derive(Kind::ActorAll, ObjectTypeIdOf<LifeActor>(), ExternalLifecycleAllHooks) &&
             Derive(Kind::ComponentSetup, ObjectTypeIdOf<LifeComponent>(), SetupHooks) &&
             Derive(Kind::ComponentTick, ObjectTypeIdOf<LifeComponent>(),
-                   SetupHooks | Bit(ExternalLifecycleHook::Tick));
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick)) &&
+            Derive(Kind::ActorDefaults, ObjectTypeIdOf<LifeActor>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick), ActorTickDefaults) &&
+            Derive(Kind::ActorPriority, ObjectTypeIdOf<LifeActor>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick), PriorityTickDefaults) &&
+            Derive(Kind::ComponentDefaults, ObjectTypeIdOf<LifeComponent>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick), ComponentTickDefaults);
         WorldDesc desc;
         desc.name = "ExternalLifecycle";
         desc.context = {0x4558544cull, 1};
@@ -404,7 +430,8 @@ struct Fixture {
 
     // native 기반 위에 수명 칸을 채운 파생 타입을 등록한다(ScriptRuntime의 Sparks 클래스 등록과
     // 같은 모양 — 같은 C++ 객체, 기반 필드·subobject 표, 바뀐 instance hook).
-    bool Derive(Kind kind, TypeId base, uint32 hooks) noexcept {
+    bool Derive(Kind kind, TypeId base, uint32 hooks,
+                const ExternalTickDefaults& tickDefaults = {}) noexcept {
         auto lease = types.Acquire(base);
         if (!lease) {
             return false;
@@ -448,6 +475,7 @@ struct Fixture {
         ops.externalInstance.release = &Release;
         ops.externalInstance.lifecycleHooks = hooks;
         ops.externalInstance.lifecycle = &Lifecycle;
+        ops.externalInstance.tickDefaults = tickDefaults;
         auto token = types.Register(schema, Move(ops));
         return token && Keep(token.Value());
     }
@@ -1117,6 +1145,148 @@ TEST(ExternalLifecycle_ContractAndFailures) {
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(Logged('a', 'U') && Logged('b', 'U'));
+    REQUIRE(world.Shutdown());
+}
+
+// 저장된 Tick 설정 값이다(Borrow 안에서 복사).
+TickSettings StoredTicks(World& world, ObjectHandle object) noexcept {
+    TickSettings out;
+    auto actor =
+        world.With<LifeActor>(object, [&](LifeActor& value) noexcept { out = value.Ticks(); });
+    if (!actor) {
+        auto component = world.With<LifeComponent>(
+            object, [&](LifeComponent& value) noexcept { out = value.Ticks(); });
+        CHECK(component.IsOk());
+    }
+
+    return out;
+}
+
+// 클래스 Tick 기본값(EI3b1d): Spawn은 공개 직후(호출자 configure 앞) 쓰고, 덮은 단계가 등록·실효
+// 단계다. AddComponent도 같다. 실행 중 SetTick*과 다시 등록은 값을 바꾸지 않는다.
+TEST(ExternalLifecycle_TickDefaultsApplied) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    TickSettings seen;
+    auto actor = fixture.SpawnWith(Kind::ActorDefaults, 'a', [&](TickSettings& settings) noexcept {
+        seen = settings;
+        settings.tick = true;
+    });
+    REQUIRE(actor);
+    CHECK(seen.phase == TickPhase::PostPhysics);
+    CHECK(seen.intervalSeconds == 0.5);
+    CHECK(seen.priority == 7);
+    REQUIRE(fixture.Tick()); // Tick 등록은 Start 뒤다
+    auto phase = world.GetTickEffectivePhase(TickPoint{actor.Value(), TickHook::Update});
+    REQUIRE(phase);
+    CHECK(phase.Value() == TickPhase::PostPhysics);
+
+    auto component = fixture.AddComponent(actor.Value(), Kind::ComponentDefaults, 'b');
+    REQUIRE(component);
+    const TickSettings parts = StoredTicks(world, component.Value());
+    CHECK(parts.phase == TickPhase::PreRender);
+    CHECK(parts.intervalSeconds == 0.0);
+    CHECK(parts.priority == -2);
+
+    // 실행 중 변경이 이기고 Tick 다시 등록에도 남는다.
+    REQUIRE(world.SetTickPriority(actor.Value(), 9));
+    REQUIRE(fixture.Tick());
+    CHECK(StoredTicks(world, actor.Value()).priority == 9);
+    CHECK(StoredTicks(world, actor.Value()).phase == TickPhase::PostPhysics);
+
+    // 기본값이 없는 타입은 C++ 값 그대로다.
+    auto plain = fixture.SpawnWith(Kind::ActorTick, 'c', WantTick);
+    REQUIRE(plain);
+    CHECK(StoredTicks(world, plain.Value()).phase == TickPhase::PrePhysics);
+    CHECK(StoredTicks(world, plain.Value()).priority == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 지연 Spawn 중 호출자 변경이 기본값을 이긴다(기본값은 호출자 앞에 쓴다).
+TEST(ExternalLifecycle_TickDefaultsCallerWins) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto actor = fixture.SpawnWith(Kind::ActorDefaults, 'a', [](TickSettings& settings) noexcept {
+        settings.tick = true;
+        settings.priority = 1;
+        settings.phase = TickPhase::PreRender;
+    });
+    REQUIRE(actor);
+    const TickSettings stored = StoredTicks(world, actor.Value());
+    CHECK(stored.priority == 1);
+    CHECK(stored.phase == TickPhase::PreRender);
+    CHECK(stored.intervalSeconds == 0.5);
+    REQUIRE(world.Shutdown());
+}
+
+// 무효 결과(C++ 값의 무효 interval을 기본값이 덮지 않음)는 쓰지 않고 Warning이다. decode로 만든
+// 객체(편입)는 기본값을 쓰지 않는다 — 저장 값이 이긴다.
+TEST(ExternalLifecycle_TickDefaultsInvalidAndAdopt) {
+    LifecycleLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.invalidCtorInterval = true;
+    int32 priority = -1;
+    auto actor = fixture.SpawnWith(Kind::ActorPriority, 'a', [&](TickSettings& settings) noexcept {
+        priority = settings.priority;
+        settings.intervalSeconds = 0.0;
+    });
+    control.invalidCtorInterval = false;
+    REQUIRE(actor);
+    // 같은 타입의 두 번째 생성은 다시 알리지 않는다(타입마다 한 번).
+    control.invalidCtorInterval = true;
+    auto second = fixture.SpawnWith(Kind::ActorPriority, 'c', [](TickSettings& settings) noexcept {
+        settings.intervalSeconds = 0.0;
+    });
+    control.invalidCtorInterval = false;
+    REQUIRE(second);
+    (void)logs.Pump();
+    CHECK(priority == 0);
+    CHECK(counter.tickDefaults == 1);
+
+    // 편입 묶음(외부 생성 허가·문맥은 Commit 뒤 놓는다 — AdoptActors 시험과 같다).
+    RootRef<Object> held[1];
+    {
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        auto context = permit.Value().CreateContext(fixture.allocator);
+        REQUIRE(context);
+        nextTag = 'b';
+        auto made = context.Value()->Create<Actor>(KindId(Kind::ActorDefaults));
+        REQUIRE(made);
+        const ObjectHandle roots[] = {made.Value()};
+        REQUIRE(context.Value()->Commit(Span<const ObjectHandle>(roots, 1),
+                                        Span<RootRef<Object>>(held, 1)));
+    }
+
+    const ObjectHandle adoptedHandle = held[0].Handle();
+    const Guid ids[] = {Guid{0xE2, 1}};
+    ActorAdoptGroup group;
+    group.actorCount = 1;
+    const ActorAdoptGroup groups[] = {group};
+    ActorAdoptOptions options;
+    options.entityIds = ids;
+    options.groups = groups;
+    auto adopted = world.AdoptActors(held, options);
+    REQUIRE(adopted);
+    CHECK(adopted.Value().failedGroups == 0);
+    const TickSettings stored = StoredTicks(world, adoptedHandle);
+    CHECK(stored.phase == TickPhase::PrePhysics);
+    CHECK(stored.priority == 0);
+    CHECK(stored.intervalSeconds == 0.0);
     REQUIRE(world.Shutdown());
 }
 

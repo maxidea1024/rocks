@@ -433,6 +433,8 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     sections.velocityExcluded = 0;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
+    waiting_ -= sections.waiting;
+    sections.waiting = 0;
     sections.occlusionExempt = false;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -485,6 +487,10 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             ++sections.missingDefault;
         }
 
+        if (state.choice == SectionMaterialChoice::Wait) {
+            ++sections.waiting;
+        }
+
         if (state.choice != SectionMaterialChoice::Own && !substituted) {
             continue;
         }
@@ -529,6 +535,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 
     velocityExcluded_ += sections.velocityExcluded;
     missingDefault_ += sections.missingDefault;
+    waiting_ += sections.waiting;
     ++drawItemRebuilds_;
 }
 
@@ -547,6 +554,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     sections.velocityExcluded = 0;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
+    waiting_ -= sections.waiting;
+    sections.waiting = 0;
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();

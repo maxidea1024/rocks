@@ -59,6 +59,15 @@ public:
     // 패널을 연다(이미 열렸으면 앞으로). 모르는 id는 NotFound다.
     Result<void> Open(StringView id) noexcept;
 
+    // 패널을 relativeTo 패널 옆(side)에 열어 붙인다(기본 배치 만들기 — share는 새 패널의 비율).
+    // 모르는 id는 NotFound, 그 밖은 독 영역 Dock의 오류다(relativeTo가 열려 있지 않으면 그 오류).
+    Result<void> Dock(StringView id, StringView relativeTo, ui::DockSide side,
+                      float share = 0.5f) noexcept;
+
+    // 등록한 패널이 주 독 영역에 열려 있는지다(Window 메뉴 체크 표시 — Docs/Design/RocksStrata
+    // 20.4절). 모르는 id와 창 밖으로 띄운 패널은 거짓이다(띄우면 등록이 그 창 영역으로 옮겨 간다).
+    bool IsOpen(StringView id) const noexcept;
+
     // owner 모듈이 등록한 열린 패널을 모두 닫는다.
     void CloseOwner(StringView owner) noexcept;
 

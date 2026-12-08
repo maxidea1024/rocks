@@ -1,4 +1,5 @@
 #include "AudioTone.h"
+#include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
 #include "GraphicsSelfTest.h"
@@ -55,6 +56,10 @@
 //                                  기본 출력 장치로 440 Hz 시험음을 N초(기본 3, 최대 60) 재생하고
 //                                  협상값·underrun을 남긴다(Docs/Design/AudioSystem 3.34.5절, 종료
 //                                  코드 0 = 통과, 2 = 장치 없음)
+//   Sandbox --microphone [--seconds N]
+//                                  권한을 요청한 뒤 기본 마이크를 기본 출력으로 N초(기본 10, 최대
+//                                  60) 재생하고 계수를 남긴다(헤드폰으로 — Docs/Design/AudioSystem
+//                                  3.57.45.7절, 종료 코드 0 = PCM 받음, 1 = 실패, 2 = 마이크 없음)
 //
 // 진입점은 Launch 공통 실행 계층이다(Docs/Design/CrashHandlingAndLaunch.ko.md 16절). Launch가
 // 명령줄을 UTF-8로 캡처하고 크래시 수집(덤프 도우미 포함)을 설치한다. 로그(Docs/Design/
@@ -74,6 +79,7 @@ int Usage() noexcept {
             "--renderer-self-test | "
             "--splash-self-test | "
             "--audio-tone [--seconds N] | "
+            "--microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
             "[--no-splash] [--capture <png> [--capture-frame N]] "
@@ -162,6 +168,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool rendererPasses = false;
     bool framesGiven = false;
     bool audioTone = false;
+    bool microphone = false;
+    bool secondsGiven = false;
     bool splashSelfTest = false;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
@@ -177,9 +185,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             splashSelfTest = true;
         } else if (Is(argument, "--audio-tone")) {
             audioTone = true;
+        } else if (Is(argument, "--microphone")) {
+            microphone = true;
         } else if (Is(argument, "--seconds") && hasValue &&
                    ParseFrames(arguments[index + 1], toneSeconds) &&
                    toneSeconds <= sandbox::MaxAudioToneSeconds) {
+            secondsGiven = true;
             ++index;
         } else if (Is(argument, "--engine-shader-self-test")) {
             engineShaders = true;
@@ -251,6 +262,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     options.arguments = Span<const StringView>(settingArguments, settingCount);
     if (splashSelfTest) {
         return sandbox::RunSplashSelfTest(context.DefaultAllocator());
+    }
+
+    if (microphone) {
+        // 0초는 PCM을 받을 틈이 없으므로 1초로 올린다.
+        const rocks::uint64 seconds = !secondsGiven      ? sandbox::DefaultMicrophoneSeconds
+                                      : toneSeconds == 0 ? 1
+                                                         : toneSeconds;
+        return sandbox::RunMicrophoneLoopback(context.DefaultAllocator(), context.Modules(),
+                                              static_cast<rocks::uint32>(seconds));
     }
 
     if (audioTone) {

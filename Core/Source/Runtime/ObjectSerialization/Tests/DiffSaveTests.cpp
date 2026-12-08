@@ -239,6 +239,14 @@ TEST(OverrideSet_UnitNormalization) {
           set.Contains(Span<const Guid>(pairUnit)) && set.Contains(Span<const Guid>(pointX)) &&
           set.Contains(Span<const Guid>(pointY)) && set.Contains(Span<const Guid>(nestX)) &&
           !set.Contains(Span<const Guid>(nestDepth)));
+    // Find는 정렬 순 위치를 준다(없으면 index를 건드리지 않는다).
+    usize found = 0;
+    REQUIRE(set.Find(Span<const Guid>(pointY), found));
+    const Span<const Guid> foundUnit = set.At(found);
+    CHECK(foundUnit.Size() == 2 && foundUnit[0] == pointY[0] && foundUnit[1] == pointY[1]);
+    usize untouched = set.Count();
+    CHECK(!set.Find(Span<const Guid>(nestDepth), untouched));
+    CHECK(untouched == set.Count());
     // EditorOnly 멤버 note는 에디터 데이터가 있는 빌드에만 있다(없는 빌드는 point가 잎 둘로
     // 펼쳐진다).
 #if ROCKS_WITH_EDITOR_DATA

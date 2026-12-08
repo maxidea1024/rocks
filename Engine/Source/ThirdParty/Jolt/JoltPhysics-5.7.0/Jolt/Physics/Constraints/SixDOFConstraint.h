@@ -165,6 +165,14 @@ public:
 	void						SetRadialTranslationLimit(uint inAxisMask);
 	uint						GetRadialTranslationLimit() const							{ return mRadialAxes; }
 
+	/// Rocks modification: restitution of the hard limits (translation per axis and radial, swing, twist — fixed axes and soft limits don't bounce) and the velocity thresholds (m/s, rad/s).
+	/// When an active hard limit sees the bodies move beyond it faster than the threshold at the start of the velocity step (after gravity and forces), its target velocity is -restitution * that velocity (UE joint limit restitution).
+	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return it).
+	void						SetLimitsRestitution(float inTranslationRestitution, float inSwingRestitution, float inTwistRestitution, float inLinearVelocityThreshold, float inAngularVelocityThreshold);
+	float						GetTranslationLimitsRestitution() const						{ return mTranslationRestitution; }
+	float						GetSwingLimitsRestitution() const							{ return mSwingTwistConstraintPart.GetSwingRestitution(); }
+	float						GetTwistLimitsRestitution() const							{ return mSwingTwistConstraintPart.GetTwistRestitution(); }
+
 	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
 	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
 	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
@@ -245,6 +253,9 @@ private:
 	// Rocks modification: if a translation limit spring is solved soft this step (stiffness or damping and omega * dt < pi, omega^2 = stiffness / effective mass for StiffnessAndDamping)
 	bool						IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const;
 
+	// Rocks modification: give the active hard limit parts their restitution bias (called at the end of SetupVelocityConstraint, the velocities then include gravity and forces but no warm start impulse)
+	void						ApplyLimitsRestitution();
+
 	// Rocks modification: displacement u projected on the radial axes (world space)
 	Vec3						GetRadialDisplacement(Vec3Arg inU, QuatArg inConstraintBody1ToWorld) const;
 
@@ -273,6 +284,8 @@ private:
 	uint8						mRotationPositionMotorActive = 0;							// Bitmask of axis that have position motor active (bit 0 = RotationX)
 	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness or damping (Rocks modification: damping)
 	uint8						mRadialAxes = 0;											// Rocks modification: bitmask of translation axis that form the radial limit (see SetRadialTranslationLimit)
+	float						mTranslationRestitution = 0.0f;								// Rocks modification: restitution of the hard translation limits (see SetLimitsRestitution)
+	float						mLinearRestitutionThreshold = 0.0f;							// Rocks modification: approach velocity (m/s) above which the translation limits bounce
 	float						mLimitMin[EAxis::Num];
 	float						mLimitMax[EAxis::Num];
 	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];

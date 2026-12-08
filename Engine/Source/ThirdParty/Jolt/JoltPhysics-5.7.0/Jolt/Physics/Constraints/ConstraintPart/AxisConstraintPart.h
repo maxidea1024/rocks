@@ -252,6 +252,30 @@ public:
 		return mEffectiveMass != 0.0f;
 	}
 
+	/// Rocks modification: relative velocity J v along the axis (positive when body 2 moves along the axis relative to body 1), uses the arms of the last CalculateConstraintProperties call
+	inline float				GetRelativeVelocity(const Body &inBody1, const Body &inBody2, Vec3Arg inWorldSpaceAxis) const
+	{
+		float jv = 0.0f;
+		if (!inBody1.IsStatic())
+		{
+			const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
+			jv -= inWorldSpaceAxis.Dot(mp1->GetLinearVelocity()) + Vec3::sLoadFloat3Unsafe(mR1PlusUxAxis).Dot(mp1->GetAngularVelocity());
+		}
+		if (!inBody2.IsStatic())
+		{
+			const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
+			jv += inWorldSpaceAxis.Dot(mp2->GetLinearVelocity()) + Vec3::sLoadFloat3Unsafe(mR2xAxis).Dot(mp2->GetAngularVelocity());
+		}
+		return jv;
+	}
+
+	/// Rocks modification: replace the velocity bias b (lambda = -K^-1 (J v + b), target J v = -b) of an active part without spring, e.g. -restitution * approach velocity for a limit
+	inline void					SetVelocityBias(float inBias)
+	{
+		JPH_ASSERT(IsActive() && !mSpringPart.IsActive());
+		mSpringPart.CalculateSpringPropertiesWithBias(inBias);
+	}
+
 	/// Must be called from the WarmStartVelocityConstraint call to apply the previous frame's impulses
 	/// @param ioBody1 The first body that this constraint is attached to
 	/// @param ioBody2 The second body that this constraint is attached to

@@ -130,6 +130,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
+    scene.SetPendingLoads(packet.changes.pendingLoads);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체)다.
     scene.ReflectionCaptures().Apply(packet.changes);
     RemoveMeshes(packet.changes);
@@ -407,18 +408,20 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
         return;
     }
 
-    if (sky.source == RenderSkyLightSource::SpecifiedCubemap) {
-        if (!skyLightSpecifiedReported_) {
-            skyLightSpecifiedReported_ = true;
-            Log::Info(LogRenderer, "A specified-cubemap sky light is not supported yet (RS7b); the "
-                                   "sky light does not light the scene");
-        }
-
+    const bool specified = sky.source == RenderSkyLightSource::SpecifiedCubemap;
+    if (specified && sky.cubemap.IsNull()) {
+        // 쓸 수 있는 cube가 없으면 sky light 없음이다(게임 lane이 원인을 Warning으로 남겼다 —
+        // 30.3절 RS7b5a).
         return;
     }
 
     skyLight_.present = true;
     skyLight_.desc = sky;
+    // 지정 cube는 실시간 갱신이 없다(UE도 — desc가 바뀔 때만 다시 처리한다, 30.3절 RS7b5b).
+    if (specified) {
+        skyLight_.desc.realTimeCapture = false;
+    }
+
     bool clamped = false;
     skyLight_.resolution = ResolveSkyLightCubemapResolution(sky.cubemapResolution, clamped);
     if (clamped && skyLightClampedResolution_ != sky.cubemapResolution) {
@@ -430,9 +433,15 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
 
     skyLightClampedResolution_ = clamped ? sky.cubemapResolution : 0u;
     // real-time capture는 고정 노출 2⁻⁴로 찍고 셰이딩 색을 2⁴배 한다(UE CachedLightingPreExposure).
-    skyLight_.exposure =
-        sky.realTimeCapture ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2) : 1.0f;
+    skyLight_.exposure = skyLight_.desc.realTimeCapture
+                             ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2)
+                             : 1.0f;
     skyLight_.colorScale = 1.0f / skyLight_.exposure;
+    if (specified) {
+        // 원본이 cube라 capture 위치의 대기·안개 상수를 쓰지 않는다.
+        return;
+    }
+
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     if (atmosphere.present) {
         const SkyAtmosphereLight lights[RenderAtmosphereLightCount] = {
@@ -743,12 +752,38 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     return Result<void>::Success();
 }
 
+void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row) noexcept {
+    for (UniquePtr<RenderScene>& entry : scenes_) {
+        if (entry->Id() == scene) {
+            entry->ReflectionCaptures().MarkNotCaptured(row);
+            Log::Info(LogRenderer,
+                      "Reflection capture {Row} is captured again: its view skipped meshes that "
+                      "were not uploaded yet",
+                      row);
+            return;
+        }
+    }
+}
+
 Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     ReflectionCaptureTable& table = scene.ReflectionCaptures();
+    // 머티리얼을 기다리는 section이 있으면 찍기를 미룬다(UE는 적재가 끝난 장면을 찍는다 — 30.3절
+    // RS7b4).
+    // 게임 lane이 아직 보내지 않은 인스턴스·지정 cube가 있어도(장면 적재 중) 미룬다.
+    const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+    if (!sceneReady && !capturesDeferredReported_ && table.LiveCount() > 0) {
+        capturesDeferredReported_ = true;
+        Log::Info(LogRenderer,
+                  "Reflection captures wait for the scene to load: {Sections} sections wait for "
+                  "materials and {Loads} instances or cubemaps are still loading",
+                  scene.WaitingSections(), scene.PendingLoads());
+    }
+
+    capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
     if (auto planned =
             table.PlanCaptures(sky.present, sky.skyDistanceThreshold, maxReflectionCaptures_,
-                               reflectionCapturesPerFrame_, capturePlan_);
+                               reflectionCapturesPerFrame_, sceneReady, capturePlan_);
         !planned) {
         return planned;
     }
@@ -779,6 +814,15 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
         frameJob.slot = job.slot;
         frameJob.capturePosition = desc.position + desc.captureOffset;
         (void)out.jobs.TryPushBack(frameJob);
+    }
+
+    // 찍는 프레임은 드물다(장면에 들어오거나 바뀔 때) — 진단용 Info다.
+    if (!out.jobs.IsEmpty()) {
+        Log::Info(LogRenderer,
+                  "Render scene captures {Count} reflection captures this frame ({Shaded} shaded, "
+                  "cube {Resolution})",
+                  static_cast<uint32>(out.jobs.Size()),
+                  static_cast<uint32>(out.shadingDescs.Size()), out.resolution);
     }
 
     if (capturePlan_.dropped != lastCapturesDropped_) {

@@ -1063,7 +1063,12 @@ internal static partial class SelfTests
             temporary.Write("Core/Source/Runtime/Core/Tests/Probe.cpp", "#pragma once\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Private/Win64/Probe.cpp", "#include <Windows.h>\n");
             temporary.Write("Core/Source/Developer/TestSupport/Private/Mac/Probe.mm", "#include <pthread.h>\n");
+            temporary.Write("Core/Source/Runtime/Launch/Private/Android/Probe.cpp", "#include <unistd.h>\n");
             NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
+            // Launch는 Android 액티비티 층만 native다(다른 Launch 플랫폼 폴더는 그대로 경계 안).
+            temporary.Write("Core/Source/Runtime/Launch/Private/Win64/Probe.cpp", "#include <Windows.h>\n");
+            Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "Launch native allowance too wide");
+            temporary.Write("Core/Source/Runtime/Launch/Private/Win64/Probe.cpp", "#pragma once\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Private/Win64Wrong/Probe.cpp", "#include <Windows.h>\n");
             Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "prefix lookalike must not be allowlisted");
             // Windows 전용 공개 헤더 디렉터리는 허용하고, 다른 공개 디렉터리·유사 이름은 여전히 거부한다.

@@ -204,6 +204,16 @@ struct RenderSkyLightDesc {
     // 이보다 먼 장면은 하늘로 본다(cm, ≥ 0 — UE SkyDistanceThreshold). 반사 capture가 이 거리
     // 근처에서 알파를 0으로 줄여 sky light가 채우게 한다(30.3절 RS7b).
     double skyDistanceThreshold = DefaultSkyLightDistanceThreshold;
+    // 지정 cube다(source가 SpecifiedCubemap일 때 — 30.3절 RS7b5a). 게임 lane은 Ready인
+    // TextureCube만 보내고, 없거나 쓸 수 없으면 null이다(렌더러는 SpecifiedCubemap + null을 sky
+    // light 없음으로 본다). 값은 렌더 lane 텍스처 handle이고 게임 lane이 이 desc를 바꾼 packet이
+    // 끝날 때까지 텍스처를 잡는다.
+    RenderTextureRef cubemap;
+    // 지정 cube GPU 텍스처의 mip 수다(렌더 그래프 import 선언 — 쿠킹 mip 수 − 건너뛴 선택 mip 수,
+    // 30.3절 RS7b5b). cubemap이 null이면 0이다.
+    uint32 cubemapMips = 0;
+    // 지정 cube의 Z축 회전(도 — UE SourceCubemapAngle, 범위를 자르지 않는다)이다.
+    double sourceCubemapAngle = 0.0;
 };
 
 } // namespace rocks::render

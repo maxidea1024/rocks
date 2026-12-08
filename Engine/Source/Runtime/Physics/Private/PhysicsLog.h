@@ -23,10 +23,6 @@ inline constexpr char DiagBodyShapeRebuildFailed[] = "BodyShapeRebuildFailed";
 // - InvalidBodyMaterial: 물리 재질 값이 범위 밖이다(비유한·음수 마찰·밀도, [0, 1] 밖 반발, [0.1, 1]
 //   밖 질량 거듭제곱, 62 초과 표면 — body를 만들지 않거나 옛 재질을 둔다, Warning — 7.1.31절).
 inline constexpr char DiagInvalidBodyMaterial[] = "InvalidBodyMaterial";
-// - ConstraintLimitApproximated: constraint 한계를 Jolt가 아직 UE 모양으로 풀지 못해 가까운
-//   모양으로 두었다(한계 restitution → 0 — 프로세스에서 한 번 Warning, PhysicsModule 8.4절 PH8e3
-//   전).
-inline constexpr char DiagConstraintLimitApproximated[] = "ConstraintLimitApproximated";
 // - ConstraintsLeftAtShutdown: 장면을 지울 때 소유자가 지우지 않은 constraint가 남았다(Warning —
 //   8.3절).
 inline constexpr char DiagConstraintsLeftAtShutdown[] = "ConstraintsLeftAtShutdown";

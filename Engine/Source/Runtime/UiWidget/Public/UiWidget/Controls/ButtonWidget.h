@@ -53,11 +53,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor") LinearColor backgroundColor_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
     ROCKS_NATIVE() ButtonStyle style_ = GameButtonStyle();
-    ROCKS_PROPERTY(Transient, Name = "clicked") Event<> clicked_;
-    ROCKS_PROPERTY(Transient, Name = "pressed") Event<> pressed_;
-    ROCKS_PROPERTY(Transient, Name = "released") Event<> released_;
-    ROCKS_PROPERTY(Transient, Name = "hovered") Event<> hovered_;
-    ROCKS_PROPERTY(Transient, Name = "unhovered") Event<> unhovered_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "clicked") Event<> clicked_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "pressed") Event<> pressed_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "released") Event<> released_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "hovered") Event<> hovered_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "unhovered") Event<> unhovered_;
 };
 
 } // namespace rocks::ui

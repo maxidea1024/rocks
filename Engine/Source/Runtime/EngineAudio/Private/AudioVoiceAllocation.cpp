@@ -193,6 +193,12 @@ float AudioDeviceContext::UnscaledEstimate(const Record& record, uint64 now) con
 }
 
 float AudioDeviceContext::EffectivePitch(const Record& record, uint64 frame) const noexcept {
+    // 고정 rate 생성기(마이크 입력 — 3.57.45.4절)는 늘 1배속이다.
+    const SoundPlayable& playable = *record.sound.Get();
+    if (playable.generator && playable.generator->FixedRate()) {
+        return 1.0f;
+    }
+
     return ClampVoicePitch(record.pitch.At(frame) * record.sound.Get()->pitch *
                            record.categoryValues.pitch * record.modulation.pitch);
 }

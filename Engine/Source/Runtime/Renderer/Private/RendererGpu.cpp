@@ -64,18 +64,22 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
 // 찍는다)다.
 bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
     // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지
+    // 않게). 지정 cube는 위치를 쓰지 않으므로 위치를 비교하지 않는다(UE도 sky light transform
+    // 변경은 capture를 dirty로 만들지 않는다 — 30.3절 RS7b5b, 움직이는 sky가 매 프레임 다시 찍지
     // 않게).
+    const bool positioned = left.source != RenderSkyLightSource::SpecifiedCubemap;
     return left.present == right.present &&
            left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
            left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
            left.lowerHemisphereColor.y == right.lowerHemisphereColor.y &&
            left.lowerHemisphereColor.z == right.lowerHemisphereColor.z &&
            left.lowerHemisphereCoverage == right.lowerHemisphereCoverage &&
-           left.capturePosition.x == right.capturePosition.x &&
-           left.capturePosition.y == right.capturePosition.y &&
-           left.capturePosition.z == right.capturePosition.z &&
+           (!positioned || (left.capturePosition.x == right.capturePosition.x &&
+                            left.capturePosition.y == right.capturePosition.y &&
+                            left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
-           left.cubemapResolution == right.cubemapResolution && left.source == right.source;
+           left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
+           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle;
 }
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
@@ -742,6 +746,15 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
         auto state = handles.State(buffers.reflectionArray);
         usable = state && state.Value() == RenderResourceState::Ready &&
                  buffers.reflectionArraySize == size;
+        if (!usable) {
+            Log::Warning(
+                LogRenderer,
+                "Reflection capture array handle {Index} is not usable (state {State}, size "
+                "{Size} for {Wanted}); a new array is made",
+                buffers.reflectionArray.slot.index,
+                state ? static_cast<uint32>(state.Value()) : 0xFFu, buffers.reflectionArraySize,
+                size);
+        }
     }
 
     if (usable) {
@@ -1735,16 +1748,49 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     out.constants = buffers.skyLightConstants.Get();
     const SkyLightFrame& frame = renderer_->SkyLight();
     SkyLightConstants constants;
-    if (frame.present) {
-        const auto ready = [&](RenderHandle handle) noexcept {
-            auto state = handles.State(handle);
-            return state && state.Value() == RenderResourceState::Ready;
-        };
-        const bool recapture = frame.desc.realTimeCapture || buffers.skyCube.IsNull() ||
-                               buffers.skyIrradiance.IsNull() || !ready(buffers.skyCube) ||
-                               !ready(buffers.skyIrradiance) ||
-                               buffers.skyCubeSize != frame.resolution ||
-                               !SameSkyCapture(buffers.skyCaptured, frame.desc);
+    const auto ready = [&](RenderHandle handle) noexcept {
+        auto state = handles.State(handle);
+        return state && state.Value() == RenderResourceState::Ready;
+    };
+    const bool recapture =
+        frame.present &&
+        (frame.desc.realTimeCapture || buffers.skyCube.IsNull() || buffers.skyIrradiance.IsNull() ||
+         !ready(buffers.skyCube) || !ready(buffers.skyIrradiance) ||
+         buffers.skyCubeSize != frame.resolution ||
+         !SameSkyCapture(buffers.skyCaptured, frame.desc));
+    // 지정 cube(30.3절 RS7b5b)는 게임 lane이 Ready만 보낸다 — 아니면 계약 밖이라 그 handle에
+    // Warning 한 번 뒤 sky light 없음으로 둔다. 다시 찍을 때만 import한다.
+    const bool specified =
+        frame.present && frame.desc.source == RenderSkyLightSource::SpecifiedCubemap;
+    bool present = frame.present;
+    GraphTexture specifiedCube{};
+    if (specified && recapture) {
+        if (frame.desc.cubemap == skyCubemapRejected_) {
+            // import가 거부한 cube다(Error는 그때 남겼다) — 다른 cube가 올 때까지 다시 하지 않는다.
+            present = false;
+        } else if (!ready(RenderHandle{frame.desc.cubemap.slot})) {
+            if (!(skyCubemapReported_ == frame.desc.cubemap)) {
+                skyCubemapReported_ = frame.desc.cubemap;
+                Log::Warning(LogRenderer, "The specified sky light cubemap is not a ready "
+                                          "texture; the sky light does not light the scene");
+            }
+
+            present = false;
+        } else if (auto imported = ImportSkyLightSpecifiedCubemap(graph, frame.desc.cubemap,
+                                                                  frame.desc.cubemapMips);
+                   !imported) {
+            // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
+            // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
+            // 않음).
+            skyCubemapRejected_ = frame.desc.cubemap;
+            present = false;
+        } else {
+            skyCubemapReported_ = RenderTextureRef{};
+            specifiedCube = imported.Value();
+        }
+    }
+
+    if (present) {
         if (recapture) {
             if (!ensureBlock(buffers.skyCaptureView,
                              shader::ShaderParameterLayoutOf<ViewConstants>()) ||
@@ -1802,6 +1848,11 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                            static_cast<float>(frame.desc.lowerHemisphereColor.z),
                            static_cast<float>(frame.desc.lowerHemisphereCoverage))
                     : Vec4(0.0f, 0.0f, 0.0f, -1.0f);
+            if (specified) {
+                inputs.specifiedCubemap = specifiedCube;
+                inputs.sourceCubemapAngle = static_cast<float>(frame.desc.sourceCubemapAngle);
+            }
+
             if (frame.atmosphere) {
                 // 장면 대기 LUT를 여기서 만들고 view 쪽은 다시 쓴다(LUT는 카메라와 무관하다).
                 if (!lutsReady) {
@@ -2120,6 +2171,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 위치 전용 pass(depth·velocity)의 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다)
     // 파이프라인을 고른다. 메시 값은 그래프 arena에 복사한다.
+    // 반사 capture face view를 기록하는 중인가와 그 job이 아직 올라오지 않은(Pending) 메시를
+    // 건너뛰었는가다 (30.3절 RS7b4 — 건너뛰었으면 그 capture를 다시 찍게 렌더러에 되돌린다).
+    bool recordingCaptureView = false;
+    bool captureDrawsPending = false;
+    const auto notePending = [&](RenderResourceState state) noexcept {
+        if (recordingCaptureView && state == RenderResourceState::Pending) {
+            captureDrawsPending = true;
+        }
+    };
     const auto recordDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches,
             GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
@@ -2149,6 +2209,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                     : indexState.Value();
             ReportMeshState(batch.mesh, state);
             if (state != RenderResourceState::Ready) {
+                notePending(state);
                 continue;
             }
 
@@ -2283,6 +2344,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             ReportMeshState(batch.mesh, state);
             if (!streamsReady || state != RenderResourceState::Ready) {
+                notePending(state);
                 continue;
             }
 
@@ -2690,6 +2752,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        recordingCaptureView = view.reflectionCapture;
+        if (view.reflectionCapture && view.captureFace == 0) {
+            captureDrawsPending = false;
+        }
+
         // 셰이딩이 읽는 반사 capture 배열(30.3절 RS7b3)이다: capture face view·capture 없는 장면은
         // 1층 검은 배열(셰이더는 capture 수 0이면 읽지 않는다 — 이번 프레임에 쓰는 배열과 묶이지
         // 않게).
@@ -3771,6 +3838,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                              output.depth, captureArray, captureScratch);
                 !captured) {
                 return captured;
+            }
+
+            // 마지막 face까지 준비 안 된 메시를 건너뛰었으면 다음 프레임에 다시 찍는다.
+            if (view.captureFace + 1 == ReflectionCaptureFaceCount && captureDrawsPending) {
+                renderer_->RetryReflectionCapture(
+                    scene, renderer_->ReflectionCaptures().jobs[view.captureJob].row);
             }
 
             continue;

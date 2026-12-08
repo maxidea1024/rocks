@@ -14,7 +14,7 @@ inline constexpr double DefaultConstraintAngularLimitDegrees = 45.0;
 
 // soft limit 값이다(UE FConstraintBaseParams — Docs/Design/PhysicsModule 8.1절). soft가 거짓이면
 // hard 한계다. stiffness·damping은 UE 값(장면이 Chaos 배율을 곱한다 — 8.4절)이고 0 이상이다.
-// restitution은 0–1이다(PH8e3 전에는 쓰지 않고 Warning — 8.4절).
+// restitution은 0–1이다(hard 한계만 되튄다 — soft 한계는 쓰지 않는다, 8.4절).
 ROCKS_STRUCT()
 struct ConstraintSoftLimit {
     ROCKS_GENERATED_BODY()

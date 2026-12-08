@@ -8,6 +8,7 @@
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <TestSupport/NFailAllocator.h>
@@ -20,7 +21,9 @@
 // 레코드와 byte가 같음, NaN payload· -0.0 비트 그대로, struct 통째(비Atomic·Atomic·두 단계)와 멤버,
 // Optional 단일 값·Optional<struct> (기준 set·unset), struct 안 bitfield, non-null ClassRef 기본값,
 // ReadOnly 거부(아무것도 쓰지 않음), 1차 범위 밖(컨테이너·그것을 품은 struct)·원소 경로·Atomic
-// 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패.
+// 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체
+// Record를 기준으로 하는 PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도
+// 여기서 본다.
 using namespace rocks;
 namespace class_defaults_revert_tests_file {
 
@@ -115,6 +118,69 @@ Result<void> Revert(Allocator& allocator, RevertFixture& fixture, ObjectRegistry
     const PropertyPathBuffer path = fixture.Path(type, text);
     return RevertToDefault(objects, objects.OwnerAccess(), handle, path, allocator);
 }
+
+// 기준 Record에서 path(필드 ID 사슬)의 값을 찾아 PlanRevertTo + ApplyRevert로 되돌린다(key가 있으면
+// 마지막 단계를 그 key 단계로).
+Result<void> RevertTo(Allocator& allocator, ObjectRegistry& objects, ObjectHandle handle,
+                      Span<const uint8> record, Span<const Guid> fields,
+                      RevertReferenceResolver resolve = nullptr, void* user = nullptr,
+                      const PathKey* key = nullptr) noexcept {
+    RecordUnit unit;
+    bool found = false;
+    if (auto read = FindRecordUnit(allocator, record, fields, unit, found); !read) {
+        return read;
+    }
+
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    for (usize index = 0; index < fields.Size(); ++index) {
+        steps[index] = PathStep{fields[index]};
+    }
+
+    if (key != nullptr) {
+        steps[fields.Size() - 1].selector = PathSelector::Key;
+    }
+
+    const PropertyPath path{Span<const PathStep>(steps, fields.Size()),
+                            key != nullptr ? Span<const PathKey>(key, 1) : Span<const PathKey>()};
+    RevertPlan plan(allocator);
+    const RevertBaseline baseline{unit.wireType, unit.payload, resolve, user};
+    if (auto planned =
+            PlanRevertTo(objects, objects.OwnerAccess(), handle, path, baseline, allocator, plan);
+        !planned) {
+        return planned;
+    }
+
+    return ApplyRevert(objects, objects.OwnerAccess(), plan);
+}
+
+// 참조 번호 1을 user가 가리키는 handle로 푸는 resolver다(그 밖의 번호는 CorruptData).
+Result<ObjectHandle> ResolveFirst(void* user, uint32 local) noexcept {
+    if (local != 1) {
+        return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<ObjectHandle>::Success(*static_cast<const ObjectHandle*>(user));
+}
+
+// int32 key의 PathKey 정규형 byte(I64 little-endian)다.
+struct Int32Key {
+    explicit Int32Key(int32 value) noexcept {
+        const uint64 bits = static_cast<uint64>(static_cast<int64>(value));
+        for (usize index = 0; index < sizeof(bytes); ++index) {
+            bytes[index] = static_cast<uint8>(bits >> (index * 8));
+        }
+    }
+
+    PathKey Key() const noexcept {
+        return PathKey{ValueKind::Int32, Span<const uint8>(bytes, sizeof(bytes))};
+    }
+
+    uint8 bytes[sizeof(int64)]{};
+};
 
 } // namespace
 
@@ -254,6 +320,154 @@ TEST(ClassDefaultsRevert_BitsOptionalsAndBitfields) {
             CHECK(value.bits.off == 0 && value.bits.level == 60);
         });
         created.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// 다른 객체 Record를 기준으로 되돌린다(PlanRevertTo — 13.8.2절): 단일 값·struct·Optional·배열·
+// Set·Map 통째(삽입 순서), Map key 있음(쓰기)·없음(지우기)·Set key 넣기, 참조는 resolver가 푼다
+// (resolver 없으면 InvalidArgument). 정적 배열은 Unsupported. 실패한 계획은 아무것도 쓰지 않는다.
+TEST(ClassDefaults_PlanRevertToBaselineRecord) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 9});
+        const TypeId type = TypeIdOf<DefaultsHolder>();
+        auto source = objects.NewObject<DefaultsHolder>(objects.OwnerAccess(), type);
+        REQUIRE(source);
+        auto target = objects.NewObject<DefaultsHolder>(objects.OwnerAccess(), type);
+        REQUIRE(target);
+        auto pointee = objects.NewObject<DefaultsHolder>(objects.OwnerAccess(), type);
+        REQUIRE(pointee);
+        const ObjectHandle sourceHandle = source.Value().Handle();
+        const ObjectHandle targetHandle = target.Value().Handle();
+        ObjectHandle pointeeHandle = pointee.Value().Handle();
+        EditNative<DefaultsHolder>(objects, sourceHandle, [&](DefaultsHolder& value) noexcept {
+            value.count = 77;
+            value.point.x = 31;
+            value.maybe = Optional<int32>(12);
+            const int32 elements[] = {5, 6, 7};
+            for (const int32 element : elements) {
+                CHECK(value.values.TryPushBack(element));
+            }
+
+            CHECK(value.table.Insert(2, 20).IsOk());
+            CHECK(value.table.Insert(1, 10).IsOk());
+            CHECK(value.tags.Add(4).IsOk());
+            CHECK(value.tags.Add(3).IsOk());
+            value.fixed[0] = 9;
+            CHECK(objects.SetReference(objects.OwnerAccess(), sourceHandle, value.link,
+                                       sourceHandle));
+        });
+        EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
+            CHECK(value.values.TryPushBack(1));
+            CHECK(value.table.Insert(9, 9).IsOk());
+            CHECK(value.table.Insert(1, 5).IsOk());
+            CHECK(value.tags.Add(8).IsOk());
+            value.maybe.Reset();
+        });
+        const Array<uint8> graph = SaveAll(allocator, objects, sourceHandle);
+        const Span<const uint8> record = NodeRecord(graph.View());
+        const TypeLease lease = fixture.Lease(type);
+        auto field = [&](StringView text) noexcept {
+            const PropertyPathBuffer path = fixture.Path(type, text);
+            return path.steps[0].fieldId;
+        };
+
+        // 단일 값·struct 통째·멤버·Optional.
+        const Guid count[] = {field("count")};
+        const Guid point[] = {field("point")};
+        const Guid maybe[] = {field("maybe")};
+        CHECK(RevertTo(allocator, objects, targetHandle, record, count));
+        CHECK(RevertTo(allocator, objects, targetHandle, record, point));
+        CHECK(RevertTo(allocator, objects, targetHandle, record, maybe));
+        // key 단계: table[9]는 기준에 없어 지우고, table[2]는 넣고, tags[3]은 넣는다.
+        const Guid table[] = {field("table")};
+        const Guid tags[] = {field("tags")};
+        const Int32Key nine(9);
+        const Int32Key two(2);
+        const Int32Key three(3);
+        const PathKey nineKey = nine.Key();
+        const PathKey twoKey = two.Key();
+        const PathKey threeKey = three.Key();
+        CHECK(
+            RevertTo(allocator, objects, targetHandle, record, table, nullptr, nullptr, &nineKey));
+        CHECK(
+            RevertTo(allocator, objects, targetHandle, record, table, nullptr, nullptr, &nineKey));
+        CHECK(RevertTo(allocator, objects, targetHandle, record, table, nullptr, nullptr, &twoKey));
+        CHECK(
+            RevertTo(allocator, objects, targetHandle, record, tags, nullptr, nullptr, &threeKey));
+        EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
+            CHECK(value.count == 77);
+            CHECK(value.point.x == 31);
+            CHECK(value.maybe.HasValue() && value.maybe.Value() == 12);
+            CHECK(!value.table.Contains(9));
+            CHECK(value.table.Count() == 2);
+            const int32* second = value.table.Find(2);
+            CHECK(second != nullptr && *second == 20);
+            const int32* first = value.table.Find(1);
+            CHECK(first != nullptr && *first == 5);
+            CHECK(value.tags.Contains(3) && value.tags.Contains(8));
+        });
+        // 컨테이너 통째: 배열·Set·Map은 기준과 같은 원소·삽입 순서다.
+        const Guid values[] = {field("values")};
+        CHECK(RevertTo(allocator, objects, targetHandle, record, values));
+        CHECK(RevertTo(allocator, objects, targetHandle, record, table));
+        CHECK(RevertTo(allocator, objects, targetHandle, record, tags));
+        EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
+            REQUIRE(value.values.Size() == 3);
+            CHECK(value.values[0] == 5 && value.values[1] == 6 && value.values[2] == 7);
+            int32 keys[2] = {};
+            int32 mapped[2] = {};
+            usize index = 0;
+            value.table.ForEach([&](const int32& key, const int32& entry) noexcept {
+                if (index < 2) {
+                    keys[index] = key;
+                    mapped[index] = entry;
+                }
+
+                ++index;
+            });
+            CHECK(index == 2 && keys[0] == 2 && mapped[0] == 20 && keys[1] == 1 && mapped[1] == 10);
+            int32 elements[2] = {};
+            usize count = 0;
+            value.tags.ForEach([&](const int32& element) noexcept {
+                if (count < 2) {
+                    elements[count] = element;
+                }
+
+                ++count;
+            });
+            CHECK(count == 2 && elements[0] == 4 && elements[1] == 3);
+        });
+        // 참조: resolver 없으면 0 아닌 번호를 받지 않는다(아무것도 쓰지 않는다), 있으면 그 handle.
+        const Guid link[] = {field("link")};
+        auto unresolved = RevertTo(allocator, objects, targetHandle, record, link);
+        REQUIRE(!unresolved);
+        CHECK(unresolved.Error() == ErrorCode::InvalidArgument);
+        CHECK(RevertTo(allocator, objects, targetHandle, record, link, &ResolveFirst,
+                       &pointeeHandle));
+        EditNative<DefaultsHolder>(objects, targetHandle, [&](DefaultsHolder& value) noexcept {
+            CHECK(value.link.Handle() == pointeeHandle);
+        });
+        // 정적 배열은 재생하지 않는다.
+        const Guid fixed[] = {field("fixed")};
+        auto staticArray = RevertTo(allocator, objects, targetHandle, record, fixed);
+        REQUIRE(!staticArray);
+        CHECK(staticArray.Error() == ErrorCode::Unsupported);
+        EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
+            CHECK(value.fixed[0] == 1);
+        });
+        // 클래스 기본값 되돌리기는 컨테이너를 지금처럼 Unsupported로 둔다.
+        const PropertyPathBuffer valuesPath = fixture.Path(type, "values");
+        auto classDefault =
+            RevertToDefault(objects, objects.OwnerAccess(), targetHandle, valuesPath, allocator);
+        REQUIRE(!classDefault);
+        CHECK(classDefault.Error() == ErrorCode::Unsupported);
+        (void)lease;
+        source.Value().Reset();
+        target.Value().Reset();
+        pointee.Value().Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
     }
 }

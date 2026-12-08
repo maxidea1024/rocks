@@ -53,7 +53,8 @@ public:
                               Array<FieldValue>* conflictValues = nullptr) noexcept;
 
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
-    // 오류)다.
+    // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
+    // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").
     CommandResult Undo(const CommandHeader& header) noexcept;
     CommandResult Redo(const CommandHeader& header) noexcept;
 

@@ -37,7 +37,7 @@
   - `UiHostServices`가 그 프레임의 `FrameTime`을 든다. Element는 그리기 밖(속성 갱신·Arrange·`Show`·`SetMarquee`)에서도 `FindUiHostServices()->Time()`으로 같은 값을 읽는다.
   - `PaintList`도 같은 값을 든다(UE `FPaintArgs`). cache root·표면 기록(`SurfaceRecorder`)의 목록도 같은 값을 받는다. `ViewportSource::Advance`는 프레임 번호와 함께 이 값을 받는다. 애니메이션 부품(`ActivityIndicator`·`ProgressBar` marquee·`Carousel`)은 이 값으로 위상을 계산하고 자기 시계 멤버를 지운다.
   - 툴팁 지연·타이머 등록·마감은 프레임 시각을 쓴다(UE `RegisterActiveTimer`가 `GetCurrentTime()` — SWidget.cpp 1898행). `SetToolTipClock`·`SetTimerClock`은 `SetClock` 하나로 합친다.
-  - 호스트 대기 시간(`SecondsUntilNextTimer`)은 시계를 다시 읽어 마감까지 남은 시간을 계산한다(대기 계산만 — 상태는 바꾸지 않는다). 바깥 시각으로 연 프레임 뒤에는 시계 대신 그 프레임 시각을 기준으로 한다(마감이 바깥 시각 기준이다).
+  - 호스트 대기 시간(`SecondsUntilNextTimer`)은 시계를 다시 읽어 마감까지 남은 시간을 계산한다(대기 계산만 — 상태는 바꾸지 않는다). 진행해도 실행되지 않을 타이머 — owner가 사라졌거나 루트 트리 밖(닫힌 탭 내용을 페이지가 쥐고 있을 때), 루트가 없음 — 는 앱을 깨우지 않는다(2026-12-08, 41.15절 4항 후속). 트리에 다시 붙으면 다음 계산부터 다시 본다. 바깥 시각으로 연 프레임 뒤에는 시계 대신 그 프레임 시각을 기준으로 한다(마감이 바깥 시각 기준이다).
   - **시계 교체.** 프레임을 연 뒤 `SetClock`으로 시계를 바꾸면 UI 시각이 끊기지 않게 이어 붙인다(새 시계 값 + 차이). 걸린 타이머 마감·부품 원점이 옛 기준 그대로 맞는다. 첫 프레임 전에 바꾸면 새 시계 값 그대로다.
   - 바깥 시각(`BeginFrame(FrameTime)`)은 유한하지 않으면 무시하고, 간격은 0과 `MaxFrameDeltaSeconds` 사이로 자른다.
 - **결정성.** UiDemo `--snapshot`·`--self-test`의 갤러리 확인은 `ManualClock`을 0초에서 시작해 프레임마다 1/60초 올린다. 그러면 Widgets 탭도 실행마다 byte가 같다.

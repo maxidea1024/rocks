@@ -8,7 +8,7 @@ namespace rocks::ui {
 // 숫자 입력을 확정한 까닭이다. Widget 이벤트·속성용 리플렉션 enum이다(Docs/Design/UiToolkit 21.5a절
 // — UE UMG ESlateVisibility처럼 Element 층 형식에 대응하는 Widget 층 형식). Element 층
 // SpinCommitReason와 값 번호가 같다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class WidgetSpinCommitReason : uint8 {
     Enter = 0,
     FocusLost = 1,

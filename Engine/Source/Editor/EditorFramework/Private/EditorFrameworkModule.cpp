@@ -2,6 +2,7 @@
 
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellLayout.h"
 #include "Shell/ShellSelfTest.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -27,6 +28,7 @@
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -193,8 +195,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
+    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셰이퍼는 뒤에서). 패널 내용 함수가 날
+    // 포인터로 쥐므로 등록부·창 집합보다 먼저 만들어 나중에 부순다.
+    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
     PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font));
+    // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
+    // 파일을 쓰지 않는다(STD36).
+    const bool headless = args.selfTest || args.snapshot;
+    ShellLayout layout(allocator, *content.Value().area);
+    if (!headless) {
+        if (auto enabled = layout.EnableUserFile(); !enabled) {
+            Log::Error(LogEditorFramework, "The panel layout file could not be set up ({Error})",
+                       ErrorCodeName(enabled.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+    }
+
     ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
@@ -210,10 +227,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
     SharedPtr<ui::MenuBar> menu;
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
-        [&allocator, &panels, &makeLabel, &texts,
+        [&allocator, &panels, &layout, &makeLabel, &texts,
          &menu](ui::Application& app,
                 platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto built = BuildShellMenu(allocator, app, owner, panels, makeLabel, texts);
+            auto built = BuildShellMenu(allocator, app, owner, panels, layout, makeLabel, texts);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
@@ -230,7 +247,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     desc.height = ShellHeight;
     desc.centerInWorkArea = true;
     // 사람 없는 실행과 시작 화면이 있는 실행은 숨긴 채 만든다(시작 화면은 첫 프레임 뒤 넘긴다).
-    const bool headless = args.selfTest || args.snapshot;
     const bool splash = args.splash != nullptr;
     desc.visible = !headless && !splash;
     desc.icons = windowIcons.Images();
@@ -264,12 +280,40 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel, resources); !registered) {
+    // Output Log 패널 셰이퍼(셸 글꼴)를 채운다(재료는 등록부 앞에 만들었다 — 21.3절).
+    if (outputLog.sink) {
+        auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
+        if (!shaper) {
+            Log::Error(LogEditorFramework, "The Output Log text shaper could not be made ({Error})",
+                       ErrorCodeName(shaper.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+
+        outputLog.shaper = shaper.Value();
+    }
+
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
+        !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 기본 배치를 떠 두고(Reset Layout) 저장 배치를 적용한다. 없거나 거부면 기본 배치가
+    // 남는다(원인은 LayoutFile이 남긴다).
+    if (auto captured = layout.CaptureDefault(); !captured) {
+        Log::Error(LogEditorFramework, "The default panel layout could not be captured ({Error})",
+                   ErrorCodeName(captured.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (auto restored = layout.RestoreSaved(); !restored) {
+        Log::Error(LogEditorFramework, "The saved panel layout could not be restored ({Error})",
+                   ErrorCodeName(restored.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
     if (args.selfTest) {
-        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), menu.Get());
+        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
+                                layout, outputLog, args.logs, menu.Get());
     }
 
     if (args.snapshot) {
@@ -286,6 +330,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         Log::Error(LogEditorFramework, "The shell loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));
         return ExitCode(ShellExit::LoopFailed);
+    }
+
+    // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
+    // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
+    // 의도다 — 원인은 복원 때 Error로 남았다).
+    if (layout.CanSave()) {
+        if (auto saved = layout.Save(); !saved) {
+            return ExitCode(ShellExit::LayoutSaveFailed);
+        }
     }
 
     return ExitCode(ShellExit::Success);
@@ -308,6 +361,14 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Error(LogEditorFramework,
                    "The shell was started with an incomplete splash handoff (splash, canHide and "
                    "hide must be given together)");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    // 로그 칸은 함께 있거나 함께 없다(21.3절 1).
+    if ((args.logs != nullptr) != static_cast<bool>(args.logSink)) {
+        Log::Error(LogEditorFramework,
+                   "The shell was started with an incomplete log handoff (logs and logSink must be "
+                   "given together)");
         return ExitCode(ShellExit::InvalidArguments);
     }
 

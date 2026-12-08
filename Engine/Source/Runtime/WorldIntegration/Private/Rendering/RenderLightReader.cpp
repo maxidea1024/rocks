@@ -162,7 +162,14 @@ bool TryRead(World& world, ObjectHandle component, Function&& function) noexcept
 // Sphere·Box 공통 capture 값이다(UE FReflectionCaptureProxy 생성자·SetTransform —
 // ReflectionCaptureComponent.cpp:1403–1470).
 void FillReflectionCapture(const ReflectionCaptureComponent& capture,
-                           render::RenderReflectionCaptureDesc& desc) noexcept {
+                           RenderLightRead& read) noexcept {
+    render::RenderReflectionCaptureDesc& desc = read.capture;
+    // 원천(30.3절 RS7b5a — UE ReflectionSourceType·Cubemap·SourceCubemapAngle)이다.
+    read.specifiedCubemap = capture.SourceType() == ReflectionSourceType::SpecifiedCubemap;
+    read.cubemap = read.specifiedCubemap ? capture.Cubemap().asset : AssetId{};
+    desc.source = read.specifiedCubemap ? render::RenderReflectionCaptureSource::SpecifiedCubemap
+                                        : render::RenderReflectionCaptureSource::CapturedScene;
+    desc.sourceCubemapAngle = static_cast<double>(capture.SourceCubemapAngle());
     const Mat4d localToWorld = capture.WorldMatrix();
     desc.position = capture.WorldLocation();
     desc.captureOffset = capture.CaptureOffset();
@@ -235,9 +242,12 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.sky.cubemapResolution =
                 sky.CubemapResolution() > 0 ? static_cast<uint32>(sky.CubemapResolution()) : 0u;
             read.sky.skyDistanceThreshold = static_cast<double>(sky.SkyDistanceThreshold());
-            read.sky.source = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap
-                                  ? render::RenderSkyLightSource::SpecifiedCubemap
-                                  : render::RenderSkyLightSource::CapturedScene;
+            read.specifiedCubemap = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap;
+            read.sky.source = read.specifiedCubemap ? render::RenderSkyLightSource::SpecifiedCubemap
+                                                    : render::RenderSkyLightSource::CapturedScene;
+            // 지정 cube(30.3절 RS7b5a — handle은 장면 연결이 채운다)다.
+            read.cubemap = read.specifiedCubemap ? sky.Cubemap().asset : AssetId{};
+            read.sky.sourceCubemapAngle = static_cast<double>(sky.SourceCubemapAngle());
         })) {
         return read;
     }
@@ -261,7 +271,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     if (TryRead<BoxReflectionCaptureComponent>(
             world, component, [&](BoxReflectionCaptureComponent& capture) noexcept {
                 read.role = RenderLightRole::ReflectionCapture;
-                FillReflectionCapture(capture, read.capture);
+                FillReflectionCapture(capture, read);
                 read.capture.shape = render::RenderReflectionCaptureShape::Box;
                 read.capture.boxTransitionDistance =
                     static_cast<double>(capture.BoxTransitionDistance());
@@ -272,7 +282,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     if (TryRead<SphereReflectionCaptureComponent>(
             world, component, [&](SphereReflectionCaptureComponent& capture) noexcept {
                 read.role = RenderLightRole::ReflectionCapture;
-                FillReflectionCapture(capture, read.capture);
+                FillReflectionCapture(capture, read);
                 read.capture.shape = render::RenderReflectionCaptureShape::Sphere;
             })) {
         return read;

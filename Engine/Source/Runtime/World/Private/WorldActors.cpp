@@ -71,7 +71,7 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     // 정리·시작 단계에서 할당 실패로 큐에 넣지 못하는 일이 없도록 여유를 먼저 확보한다. Actor
     // 하나는 각 큐에 많아야 한 번 들어간다. Entity 색인도 넣기가 실패하지 않게 미리 늘린다.
     if (!pendingStart_.TryEnsureCapacity(actors_.Size() + 1) ||
-        !destroyActors_.TryEnsureCapacity(actors_.Size() + 1) ||
+        !destroyActors_.TryEnsureCapacity(actors_.Size() + 1) || !ReserveDeferredChanges(1) ||
         !entityIndex_.Reserve(entityIndex_.Count() + 1)) {
         return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
@@ -135,13 +135,26 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return Result<ObjectHandle>::Failure(error);
     };
 
-    auto attached = With<Actor>(handle, [this, level, entityGuid](Actor& actor) noexcept {
+    // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다 — 지연 Spawn 중 호출자 변경과
+    // OnAwake가 이긴다.
+    auto attached = With<Actor>(handle, [this, level, entityGuid, handle](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
         actor.entityGuid_ = entityGuid;
+        ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
     });
     if (!attached) {
         return rollback(attached.Error());
+    }
+
+    for (usize index = 0; index < subobjectCount; ++index) {
+        const ObjectHandle part = subobjects[index];
+        auto defaulted = With<Component>(part, [this, part](Component& component) noexcept {
+            ApplyExternalTickDefaults(component, part, component.tickSettings_);
+        });
+        if (!defaulted) {
+            return rollback(defaulted.Error());
+        }
     }
 
     auto slot = actors_.TryEmplace(allocator_);
@@ -422,7 +435,7 @@ void World::ExpireLifeSpans() noexcept {
         if (record != nullptr && record->lifeSpanSequence == top.sequence &&
             record->state != ActorState::PendingDestroy) {
             record->lifeSpanSequence = 0;
-            auto destroyed = DestroyActor(top.actor);
+            auto destroyed = DestroyActorFor(top.actor, EndPlayReason::Destroyed);
             (void)destroyed;
         }
     }
@@ -511,7 +524,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!RegisterComponentNow(component)) {
-            auto destroyed = DestroyComponent(component);
+            auto destroyed = MarkComponentDestroy(component);
             (void)destroyed;
         }
     }
@@ -533,7 +546,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!placed) {
-            auto destroyed = DestroyActor(actor);
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
             (void)destroyed;
             return finish(Result<bool>::Failure(placed.Error()));
         }
@@ -549,7 +562,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         auto editorSettings =
             With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
         if (!editorSettings || !IsValidTickSettings(editorSettings.Value())) {
-            auto destroyed = DestroyActor(actor);
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
             (void)destroyed;
             return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
         }
@@ -598,7 +611,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     if (!awoke) {
         // OnDestroy 없이 정리한다(awake = false). 등록된 Component는 OnUnregister를 받는다.
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return finish(Result<bool>::Failure(awoke.Error()));
     }
@@ -635,7 +648,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (outcome == ExternalLifecycleOutcome::Faulted) {
-            auto destroyed = DestroyActor(actor);
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
             (void)destroyed;
             return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
         }
@@ -648,7 +661,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     auto settings = With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
     if (!settings || !IsValidTickSettings(settings.Value())) {
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
     }
@@ -666,7 +679,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     }
 
     if (!placed) {
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return finish(Result<bool>::Failure(placed.Error()));
     }
@@ -678,7 +691,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     record = FindActorRecord(actor);
     if (record != nullptr && componentFault && InSpawnBundle(*record)) {
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
     }
@@ -697,7 +710,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     }
 
     if (!posted) {
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return finish(Result<bool>::Failure(posted.Error()));
     }
@@ -732,7 +745,7 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
     if (record != nullptr && record->spawnFaulted) {
         record->spawnFaulted = false;
         record->finishing = false;
-        auto destroyed = DestroyActor(actor);
+        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
         (void)destroyed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
@@ -749,10 +762,37 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
+    // 스크립트 진입 안(또는 적용 중)이면 검사만 하고 스크립트 단계 끝에 적용한다(7.4절 ERD104 —
+    // 그때까지 상태를 바꾸지 않는다).
+    if (DefersChanges()) {
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (record->state == ActorState::PendingDestroy) {
+            return Result<void>::Success();
+        }
+
+        // 아직 생성 중인 대상(FinishSpawning 전·중)은 어느 스크립트도 본 적이 없다 — 생성
+        // 되돌리기는 즉시다("Spawn은 즉시"의 짝).
+        if (record->state == ActorState::Constructed || record->finishing) {
+            return DestroyActorFor(actor, EndPlayReason::Destroyed);
+        }
+
+        return DeferChange(actor, DeferredChangeKind::Destroy, true);
+    }
+
     return DestroyActorFor(actor, EndPlayReason::Destroyed);
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    // 편집 전용 즉시 경로다 — 스크립트 진입 안에서는 지연 규칙과 섞이지 않게 받지 않는다(7.4절
+    // ERD104).
+    if (scriptEntryDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     // 빈 hold만 받는다(17.7절 — 기록은 되살린 뒤 hold를 놓으므로 redo도 빈 hold다).
     if (!hold.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1109,6 +1149,9 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 }
 
 void World::DestroyAllActors(EndPlayReason reason) noexcept {
+    // 종료·초기화 실패 경로다 — 호출 뒤 World는 끝난다. 그래서 Shutdown과 같이 정리 hook의 지연
+    // 변경(hook이 Spawn한 Actor에 낸 것 포함)을 끝에 버린다(7.4절 ERD104).
+    ChangeTermination termination(*this);
     // 파괴 대기 표시는 hook을 부르지 않으므로 한 번의 순회로 충분하다(O(n)).
     for (const ActorRecord& record : actors_) {
         if (record.state != ActorState::PendingDestroy) {

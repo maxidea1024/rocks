@@ -95,7 +95,7 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
       busModifiers_(allocator), manualSignalBuses_(allocator), reverbZones_(allocator),
       busMeters_(allocator), capturePath_(allocator), activeReverbs_(allocator),
       deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
-      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+      pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -119,6 +119,12 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
         if (const auto* registry = modules->Services().Find<audio::AudioDecoderRegistry>()) {
             registry->Fill(decoders_);
         }
+    }
+
+    // 마이크 입력 registry(3.57.45.6절): 시험 호스트 옵션이 먼저다.
+    captureRegistry_ = options_.captureRegistry;
+    if (captureRegistry_ == nullptr && engine.Modules() != nullptr) {
+        captureRegistry_ = engine.Modules()->Services().Find<audio::AudioCaptureBackendRegistry>();
     }
 
     traits_ = options_.traits.HasValue() ? options_.traits.Value() : CurrentAudioRunTraits();
@@ -522,6 +528,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
 void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     delivering_.Clear();
     UpdateDeviceSwap(engine);
+    UpdateCaptures();
     ResetGraphWatchTriggers();
     if (control_ != nullptr && !drained_) {
         ControlBatch* batch = nullptr;
@@ -700,6 +707,9 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
         boundSettings_ = nullptr;
     }
 
+    // 게임이 쥔 stream이 backend 모듈보다 오래 살아도 backend를 부르지 않게 먼저 닫는다.
+    ShutdownCaptures();
+    captureRegistry_ = nullptr;
     Drain();
     context_.Reset();
     device_.Reset();
@@ -2052,6 +2062,13 @@ AudioEngineStats AudioEngineSubsystem::Stats() const noexcept {
     stats.livePlaybacks = static_cast<uint32>(MaxPlaybacks - freeSlots_.Size());
     if (playbacks_.IsEmpty()) {
         stats.livePlaybacks = 0;
+    }
+
+    for (const WeakPtr<audio::AudioCaptureStream>& weak : captures_) {
+        SharedPtr<audio::AudioCaptureStream> stream = weak.Lock();
+        if (stream && stream->State() != audio::AudioCaptureState::Closed) {
+            ++stats.captureStreams;
+        }
     }
 
     return stats;
