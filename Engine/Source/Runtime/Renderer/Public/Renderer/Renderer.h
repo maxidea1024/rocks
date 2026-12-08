@@ -65,6 +65,27 @@ struct SkyLightFrame {
     uint32 resolution = 0;
     float exposure = 1.0f;
     float colorScale = 1.0f;
+    // 실시간이 아닌 CapturedScene이라 capture view가 장면을 찍는가(30.3절 RS7b5c2 — capture CS를
+    // 돌리지 않는다)와, 이번 프레임에 그 face view 6개가 Views()의 firstCaptureView부터 있는가다.
+    bool sceneCapture = false;
+    bool captureViews = false;
+    uint32 firstCaptureView = 0;
+    // 그 view의 near(cm — 문턱 거리, capture 근평면보다 작으면 근평면)다.
+    double captureNearPlane = 0.0;
+};
+
+// 두 sky light 값이 같은 capture를 내는가다(30.2절 — 실시간이 아닌 sky는 desc가 바뀔 때만 다시
+// 찍는다). 색·세기는 셰이딩 상수라 비교하지 않고, 지정 cube는 위치를 비교하지 않는다(UE도 sky
+// light transform 변경은 capture를 dirty로 만들지 않는다 — 30.3절 RS7b5b). skyDistanceThreshold는
+// 장면 capture view의 near다(30.3절 RS7b5c2).
+ROCKS_RENDERER_API bool SameSkyLightCapture(const RenderSkyLightDesc& left,
+                                            const RenderSkyLightDesc& right) noexcept;
+
+// 장면 capture sky light를 다시 찍는 이유다(SkippedMeshes만 Info를 남긴다 — CubeMissing은 GPU가
+// 찍은 cube를 갖고 있지 않을 때다, 30.3절 RS7b5c2).
+enum class SkyLightCaptureRetry : uint8 {
+    SkippedMeshes,
+    CubeMissing,
 };
 
 // 이번 프레임에 찍을 반사 capture 하나다(30.3절 RS7b2 — face view 6개가 Views()의 firstView부터).
@@ -206,6 +227,9 @@ struct RenderViewResult {
     bool reflectionCapture = false;
     uint32 captureJob = 0;
     uint32 captureFace = 0;
+    // 장면 capture sky light의 face view인가다(30.3절 RS7b5c2 — reflectionCapture도 참이고
+    // captureJob은 쓰지 않는다. 장면 색을 sky capture cube로 옮긴다).
+    bool skyLightCapture = false;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
@@ -316,6 +340,11 @@ public:
     void RetryReflectionCapture(RenderSceneId scene, uint32 row,
                                 ReflectionCaptureRetry reason) noexcept;
 
+    // 장면 scene의 장면 capture sky light를 다음 준비된 프레임에 다시 찍게 한다(30.3절 RS7b5c2 —
+    // RendererGpu가 sky face view에서 메시를 건너뛰었거나 찍은 cube가 없을 때). 장면이 없으면
+    // 아무것도 하지 않는다.
+    void RetrySkyLightCapture(RenderSceneId scene, SkyLightCaptureRetry reason) noexcept;
+
     // 마지막 ApplyFrame 장면의 반사 capture 값이다(30.3절 RS7b2 — 다음 ApplyFrame 전까지 유효).
     const ReflectionCaptureFrame& ReflectionCaptures() const noexcept {
         return reflectionCaptures_;
@@ -374,8 +403,12 @@ private:
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
-    // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2).
-    void BuildSkyLightFrame(const RenderScene& scene) noexcept;
+    // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
+    // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
+    void BuildSkyLightFrame(RenderScene& scene) noexcept;
+    // 장면 capture sky를 찍는 프레임이면 face view 6개를 덧붙인다(반사 capture view 앞).
+    Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
+                                         uint64 frame, uint32& skipped) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;

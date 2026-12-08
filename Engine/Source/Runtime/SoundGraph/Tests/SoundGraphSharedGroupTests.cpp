@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 #include <SoundGraph/SoundGraphSharedStates.h>
@@ -24,6 +25,9 @@ constexpr int32 SameNodeBehavior = 0;
 constexpr int32 CompositionBehavior = 1;
 // 손상 시험이 바꾸는 묶음 번호다(정규형이면 1이어야 할 자리에 2, 0이어야 할 자리에 0).
 constexpr uint8 SkippedGroup = 2;
+// 노드 기록에서 종류 문자열 뒤 묶음 번호 칸까지의 byte다(판 u32, ints·floats, firstPin·inputCount·
+// outputCount·sourceNode — SoundGraphProgramFormat.cpp 쓰기 순서).
+constexpr usize GroupAfterType = 4 + 8 * SoundNodeSettingCount + 16;
 // clip 없는 프로그램의 clip 표다.
 const Span<const SharedPtr<const SoundPcm>> NoClips{};
 
@@ -63,6 +67,16 @@ struct GroupGraph {
         return node;
     }
 
+    // Shuffle 하나를 더한다(Next·In Array를 그래프 입력에 잇는다).
+    uint32 AddShuffle() noexcept {
+        SoundNodeSettings settings;
+        settings.ints[0] = static_cast<int32>(SoundPinType::FloatArray);
+        const uint32 node = builder.AddNode("Sound.ArrayShuffle", settings).Value();
+        ok = ok && builder.ConnectInput(next, node, 0).IsOk() &&
+             builder.ConnectInput(values, node, 3).IsOk();
+        return node;
+    }
+
     SoundGraphBuilder builder;
     uint32 values = NoSoundSlot;
     uint32 next = NoSoundSlot;
@@ -72,9 +86,10 @@ struct GroupGraph {
 };
 
 SharedPtr<const SoundGraphProgram> BuildGroups(Allocator& allocator, Guid firstKey, Guid secondKey,
-                                               int32 secondBehavior = SameNodeBehavior) noexcept {
+                                               int32 secondBehavior = SameNodeBehavior,
+                                               bool secondShuffle = false) noexcept {
     GroupGraph graph(allocator);
-    const uint32 second = graph.AddRandom(secondBehavior);
+    const uint32 second = secondShuffle ? graph.AddShuffle() : graph.AddRandom(secondBehavior);
     const bool keyed = graph.builder.SetSharedKey(graph.first, firstKey).IsOk() &&
                        graph.builder.SetSharedKey(second, secondKey).IsOk();
     SoundGraphBuildError error;
@@ -97,6 +112,35 @@ void Groups(const SoundGraphProgram& program, uint32& first, uint32& second) noe
 
         (first == NoSoundSlot ? first : second) = node.sharedGroup;
     }
+}
+
+// bytes에서 종류 type인 노드 기록의 occurrence번째(0부터) 묶음 번호 칸 위치다(없으면 Size).
+usize GroupOffset(const Array<uint8>& bytes, StringView type, uint32 occurrence) noexcept {
+    const usize length = type.ByteCount();
+    uint32 seen = 0;
+    for (usize at = 0; at + 2 + length <= bytes.Size(); ++at) {
+        const bool match = bytes[at] == static_cast<uint8>(length & 0xff) &&
+                           bytes[at + 1] == static_cast<uint8>(length >> 8) &&
+                           platform::MemoryCompare(bytes.Data() + at + 2, type.Data(), length) == 0;
+        if (match && seen++ == occurrence) {
+            const usize offset = at + 2 + length + GroupAfterType;
+            return offset < bytes.Size() ? offset : bytes.Size();
+        }
+    }
+
+    return bytes.Size();
+}
+
+// bytes 사본의 offset byte를 value로 바꿔 읽은 오류다.
+ErrorCode ReadPatched(const Array<uint8>& bytes, usize offset, uint8 value,
+                      Allocator& allocator) noexcept {
+    Array<uint8> copy(allocator);
+    if (!copy.TryAppend(bytes.View()) || offset >= copy.Size()) {
+        platform::Fatal("Sound graph shared group test bytes were not patched");
+    }
+
+    copy[offset] = value;
+    return ReadSoundGraphProgram(copy.View(), NoClips, allocator).Error();
 }
 
 // 공유 노드 둘의 프로그램 노드 번호다.
@@ -181,8 +225,8 @@ TEST(SoundGraph_SharedKeyRejects) {
     CHECK(error.code == SoundGraphBuildCode::SharedKeyMismatch);
 }
 
-// 형식 판 8: 묶음 번호가 왕복한다. 번호가 정규형 차례를 건너뛰거나 같은 번호의 설정이 다르면
-// CorruptData다.
+// 형식 판 8: 묶음 번호가 왕복한다. 번호가 정규형 차례를 건너뜀, 같은 번호의 설정·종류가 다름,
+// 공유 칸 없는 종류에 번호가 있음은 CorruptData다.
 TEST(SoundGraph_SharedGroupFormat) {
     SystemAllocator allocator;
     const SharedPtr<const SoundGraphProgram> same = BuildGroups(allocator, KeyA, KeyA);
@@ -206,24 +250,35 @@ TEST(SoundGraph_SharedGroupFormat) {
     REQUIRE(readApart);
     CHECK(readApart.Value()->SharedGroupCount() == 2);
 
-    // 두 프로그램은 둘째 Random Get의 묶음 번호(0·1)만 다르다 — 그 byte가 번호 칸이다.
-    REQUIRE(sameBytes.Size() == apartBytes.Size() && mixedBytes.Size() == apartBytes.Size());
-    usize at = sameBytes.Size();
-    for (usize index = 0; index < sameBytes.Size() && at == sameBytes.Size(); ++index) {
-        at = sameBytes[index] != apartBytes[index] ? index : at;
+    // 둘째 Random Get의 번호 칸: 같은 키면 0, 키가 없으면 1이다.
+    const usize at = GroupOffset(apartBytes, "Sound.ArrayRandomGet", 1);
+    REQUIRE(at < apartBytes.Size());
+    CHECK(sameBytes[at] == 0 && apartBytes[at] == 1);
+    CHECK(ReadPatched(apartBytes, at, SkippedGroup, allocator) == ErrorCode::CorruptData);
+    const usize mixedAt = GroupOffset(mixedBytes, "Sound.ArrayRandomGet", 1);
+    REQUIRE(mixedAt < mixedBytes.Size() && mixedBytes[mixedAt] == 1);
+    CHECK(ReadPatched(mixedBytes, mixedAt, 0, allocator) == ErrorCode::CorruptData);
+
+    // 종류 다름(Random Get·Shuffle에 같은 번호), 공유 칸 없는 Convert에 번호 0.
+    const SharedPtr<const SoundGraphProgram> shuffled =
+        BuildGroups(allocator, Guid{}, Guid{}, SameNodeBehavior, true);
+    Array<uint8> shuffledBytes(allocator);
+    REQUIRE(WriteSoundGraphProgram(*shuffled, shuffledBytes));
+    REQUIRE(ReadSoundGraphProgram(shuffledBytes.View(), NoClips, allocator));
+    const usize shuffleAt = GroupOffset(shuffledBytes, "Sound.ArrayShuffle", 0);
+    REQUIRE(shuffleAt < shuffledBytes.Size() && shuffledBytes[shuffleAt] == 1);
+    CHECK(ReadPatched(shuffledBytes, shuffleAt, 0, allocator) == ErrorCode::CorruptData);
+    const usize convertAt = GroupOffset(apartBytes, "Sound.Convert", 0);
+    REQUIRE(convertAt + 3 < apartBytes.Size());
+    CHECK(apartBytes[convertAt] == 0xff && apartBytes[convertAt + 3] == 0xff);
+    Array<uint8> convert(allocator);
+    REQUIRE(convert.TryAppend(apartBytes.View()));
+    for (usize index = 0; index < sizeof(uint32); ++index) {
+        convert[convertAt + index] = 0;
     }
 
-    REQUIRE(at < sameBytes.Size());
-    CHECK(sameBytes[at] == 0 && apartBytes[at] == 1);
-    Array<uint8> copy(allocator);
-    REQUIRE(copy.TryAppend(apartBytes.View()));
-    copy[at] = SkippedGroup;
-    CHECK(ReadSoundGraphProgram(copy.View(), NoClips, allocator).Error() == ErrorCode::CorruptData);
-    copy.Clear();
-    REQUIRE(copy.TryAppend(mixedBytes.View()));
-    REQUIRE(copy[at] == 1);
-    copy[at] = 0;
-    CHECK(ReadSoundGraphProgram(copy.View(), NoClips, allocator).Error() == ErrorCode::CorruptData);
+    CHECK(ReadSoundGraphProgram(convert.View(), NoClips, allocator).Error() ==
+          ErrorCode::CorruptData);
 }
 
 } // namespace sound_graph_shared_group_tests_file

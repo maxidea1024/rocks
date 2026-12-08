@@ -143,6 +143,19 @@ AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
                          const SkyLightShaders& opened,
                          const SkyLightCaptureInputs& inputs) noexcept;
 
+// sky capture cube(TextureCube, mip 사슬, Storage)를 만든다. 장면 capture sky(30.3절 RS7b5c2)는
+// capture view의 face 옮기기(AddReflectionCaptureFacePass)가 mip 0을 채운다.
+// 실패: 크기 범위 밖 InvalidArgument(Log Error), 그래프 오류.
+ROCKS_RENDERER_API Result<GraphTexture> CreateSkyLightCaptureCube(RenderGraph& graph,
+                                                                  uint32 size) noexcept;
+
+// mip 0이 채워진 capture cube에 원본 뒤 단계(축소·필터·SH — 30.2절)를
+// 넣는다(AddSkyLightCapturePasses의 뒤 셋). 실패는 각 단계와 같다.
+ROCKS_RENDERER_API Result<SkyLightCaptureOutputs>
+AddSkyLightFilterPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                        GraphTexture capture, uint32 size) noexcept;
+
 // 반사 capture(Docs/Design/Renderer 30.3절 RS7b2)의 GPU 단계다. capture cube(scratch — 크기 size,
 // mip 사슬)에 face view 장면 색을 옮기고(AddReflectionCaptureFacePass, face마다), bilinear
 // 축소(AddSkyCubeDownsamplePasses sourceFilter Bilinear) 뒤 trilinear 필터 결과를 장면 cube array의
@@ -163,6 +176,9 @@ struct ReflectionCaptureFaceInputs {
     float nearPlane = 0.0f;
     bool skyLightPresent = false;
     float skyDistanceThreshold = 0.0f;
+    // 아래 반구 색(rgb)과 덮는 비율(w — 음수면 덮지 않음)이다. 장면 capture sky(30.3절 RS7b5c2 —
+    // UE CopySceneColorToCubeFaceColorPS의 sky light 몫)만 쓰고, 반사 capture는 −1이다.
+    Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
 };
 
 // 1층 검은 cube array(1×1, mip 하나, 0으로 올림 — capture가 없을 때 셰이딩 자리, 30.3절 RS7b3)를

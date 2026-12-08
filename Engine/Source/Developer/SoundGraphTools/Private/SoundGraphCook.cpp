@@ -131,6 +131,12 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         if (auto gathered = patches.Gather(roots.View(), registry, access, context.dependencies,
                                            context.index, context.failure);
             !gathered) {
+            // opener 밖 실패는 에셋 없이 채워진다 — 쿠킹하는 에셋으로 둔다.
+            if (context.failure != nullptr && context.failure->asset == AssetId{} &&
+                context.entry != nullptr) {
+                context.failure->asset = context.entry->id;
+            }
+
             return Result<void>::Failure(gathered.Error());
         }
     }

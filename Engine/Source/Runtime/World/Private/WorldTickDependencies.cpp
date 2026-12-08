@@ -131,6 +131,8 @@ bool World::IsTickTargetDestroying(ObjectHandle object) noexcept {
 
 Result<TickSettings> World::ReadTickSettings(ObjectHandle object) noexcept {
     if (const ActorRecord* record = FindActorRecord(object); record != nullptr) {
+        // 설정 변경·의존 선언의 판정은 선언한 비트로 한다(Tick을 멈춘 객체도 설정은 받는다 — 등록만
+        // 빠진다, EI3b2 D5).
         const uint16 hooks = record->externalHooks;
         return With<Actor>(object, [hooks](Actor& actor) noexcept {
             uint8 externalOnly = 0;
@@ -150,13 +152,29 @@ Result<TickSettings> World::ReadTickSettings(ObjectHandle object) noexcept {
     return Result<TickSettings>::Failure(ErrorCode::StaleHandle);
 }
 
-Result<void> World::WriteTickSettings(ObjectHandle object, const TickSettings& settings) noexcept {
+Result<void> World::WriteTickSetting(ObjectHandle object, TickSettingField field,
+                                     const TickSettings& source) noexcept {
     // 등록은 호출자(실행 중 API)가 이미 고쳤다. 생성 setter로 필드를 쓰고(통지 지점 하나) Tick 다시
     // 등록 비트는 켜지 않는다. 편집이 미뤄 둔 다시 등록은 그대로
     // 둔다(Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    // source는 판정용 실효 설정이다 — EffectiveTickSettings는 hook 비트(tick·fixedTick·lateTick)만
+    // 바꾸고 phase·priority·interval은 저장 값 그대로라 그 필드는 옮겨도 된다.
     auto write = [&](auto& value) noexcept {
+        TickSettings stored = value.tickSettings_;
+        switch (field) {
+        case TickSettingField::Phase:
+            stored.phase = source.phase;
+            break;
+        case TickSettingField::Priority:
+            stored.priority = source.priority;
+            break;
+        case TickSettingField::Interval:
+            stored.intervalSeconds = source.intervalSeconds;
+            break;
+        }
+
         const bool held = value.HoldEditEffect(EditEffect::Ticks);
-        auto assigned = value.AssignTickSettings(settings);
+        auto assigned = value.AssignTickSettings(stored);
         if (!held) {
             value.ReleaseEditEffect(EditEffect::Ticks);
         }
@@ -549,7 +567,7 @@ Result<void> World::SetTickPhase(ObjectHandle object, TickPhase phase) noexcept 
         }
     }
 
-    return WriteTickSettings(object, changed);
+    return WriteTickSetting(object, TickSettingField::Phase, changed);
 }
 
 Result<void> World::SetTickPriority(ObjectHandle object, int32 priority) noexcept {
@@ -572,7 +590,7 @@ Result<void> World::SetTickPriority(ObjectHandle object, int32 priority) noexcep
         }
     }
 
-    return WriteTickSettings(object, changed);
+    return WriteTickSetting(object, TickSettingField::Priority, changed);
 }
 
 Result<void> World::SetTickInterval(ObjectHandle object, double intervalSeconds) noexcept {
@@ -599,7 +617,7 @@ Result<void> World::SetTickInterval(ObjectHandle object, double intervalSeconds)
         }
     }
 
-    return WriteTickSettings(object, changed);
+    return WriteTickSetting(object, TickSettingField::Interval, changed);
 }
 
 Result<TickPhase> World::GetTickEffectivePhase(TickPoint point) const noexcept {
