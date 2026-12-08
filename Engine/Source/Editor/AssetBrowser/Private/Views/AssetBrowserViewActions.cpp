@@ -214,6 +214,25 @@ void AssetBrowserView::CommitRename(uint64 key, StringView name,
         return;
     }
 
+    // 목록 배치 중 행 회수가 편집기 초점을 뺏어 확정하면 배치 끝으로 미룬다(배치 안에서 모델을
+    // 다시 만들면 목록이 미룬 Refresh가 보이기 요청을 지운다 — ST8a5b 리뷰 권장 2).
+    if (arranging_) {
+        if (!commitName_.TryAssign(name)) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not keep the name committed during layout; the "
+                         "rename of row {Key} is dropped",
+                         key);
+            return;
+        }
+
+        commitKey_ = key;
+        return;
+    }
+
+    StartRename(key, name);
+}
+
+void AssetBrowserView::StartRename(uint64 key, StringView name) noexcept {
     if (!actions_) {
         return;
     }

@@ -15,6 +15,9 @@ namespace rocks::editor {
 //
 // trashFile은 그 단계의 파일이 지금 이 실행 휴지통에 있을 때의 경로다: 적용된 삭제 단계와 되돌린
 // 복제 단계(사본을 휴지통에 넣은 것)가 쥔다. 그 밖에는 비어 있다.
+//
+// force는 삭제 단계가 Force(디스크 참조자 무시)로 지워졌는지다: 다시 하기는 사용자가 이미 한 그
+// 결정을 다시 적용한다(받은 mode에 Force를 더한다 — 22.5절 ST8a5b 리뷰 필수 2).
 struct AssetOperationStep {
     explicit AssetOperationStep(Allocator& allocator) noexcept
         : before(allocator), after(allocator), trashFile(allocator) {
@@ -28,6 +31,7 @@ struct AssetOperationStep {
     String after;
     AssetId id{};
     String trashFile;
+    bool force = false;
 };
 
 } // namespace rocks::editor
