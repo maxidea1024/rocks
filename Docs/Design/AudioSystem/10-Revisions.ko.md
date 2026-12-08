@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 166(2026-12-08): 3.57.47절 f10e3 리뷰 반영 — Oscillator Freq NaN 블록은 무음·위상 유지, Player 빈 entry one-shot은 frame 0 끝, Player·Oscillator UE와 다른 점 보완(멈추는 블록 끝 frame, Stop 뒤 Play 끝, Pitch NaN), 시험 목록 보강.
 - 개정 165(2026-12-08): 3.57.47절 f10c WaveTableBankImporter 세부 — 임포터로 두는 까닭(UE CachePCMFromFile 대비), 역할 `entry:<n>`, 파일 채널 순서 channelIndex 감기, 원본 오류(채널·frame 0, 유한하지 않은 표본은 디코더 몫), 모두 푼 뒤 쓰기, 새 entry만 curve File, 쓰는 필드, 시험 목록.
 - 개정 164(2026-12-08): 3.57.47절 f10e2 리뷰 반영(UE와 다른 점 정정 — 멈춘 동안 앞 값 유지가 고침이고 멈춘 채 Stop은 UE와 같음)과 f10e3 Oscillator·Player 세부 — 공통 trigger·sync 버퍼·Phase Modulator 규칙, Oscillator freq·위상 유지, Player 재생·멈추는 블록·Play Reset·Stop frame 0 지움·On Finished frame·Index int64·Pitch Shift NaN, 시험 목록.
 - 개정 163(2026-12-08): 3.57.47절 f10e1 리뷰 반영(Input은 NaN만 0·±inf는 자르기, view 주소로 캐시하지 않음, 버퍼 초과 Warning은 재생마다 한 번)과 f10e2 Envelope 세부 — elapsed·paused·held 상태, trigger 규칙, Duration 하한 블록 시간, 끝 판정 ≥·OnFinished frame = 블록 − ⌈넘친 시간·표본률⌉, 멈춘 채 Stop·Play 뒤 Pause 값 고침, 시험 목록.

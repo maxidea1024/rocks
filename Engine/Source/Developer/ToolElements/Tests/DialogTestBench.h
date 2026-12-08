@@ -14,8 +14,8 @@ inline constexpr Vec2 DialogTestViewport{600, 400};
 
 class FakeModalService final : public ModalWindowService {
 public:
-    explicit FakeModalService(Allocator& allocator, Application& dialogApp) noexcept
-        : title(allocator), dialogApp_(dialogApp) {
+    FakeModalService(Allocator& allocator, Application& ownerApp, Application& dialogApp) noexcept
+        : title(allocator), ownerApp_(ownerApp), dialogApp_(dialogApp) {
     }
 
     Result<ModalWindowId> OpenModal(ModalWindowRequest&& request,
@@ -25,8 +25,14 @@ public:
             return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto copied = title.TryAssign(request.title); !copied) {
-            return Result<ModalWindowId>::Failure(copied.Error());
+        // 실제 창 호스트처럼 제목을 owner 창의 언어로 푼다(해석 실패는 원문 패턴으로 연다 — 메모리
+        // 부족만 실패). 상태를 바꾸기 전에 푼다.
+        title.Clear();
+        if (request.title.IsValid() && ownerApp_.GetRoot()) {
+            auto resolved = ownerApp_.GetRoot()->ResolveDisplayText(request.title, title);
+            if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+                return Result<ModalWindowId>::Failure(resolved.Error());
+            }
         }
 
         size = request.size;
@@ -100,6 +106,7 @@ public:
     int32 closes = 0;
 
 private:
+    Application& ownerApp_;
     Application& dialogApp_;
     SharedPtr<Element> content_;
     ModalWindowId nextId_ = 0;
@@ -116,8 +123,8 @@ struct DialogBench {
     // 않는다.
     bool Make(bool withService = true) noexcept {
         owner.shaper = MakeShaper(owner.allocator);
-        auto made =
-            SharedPtr<FakeModalService>::TryMake(owner.allocator, owner.allocator, dialogApp);
+        auto made = SharedPtr<FakeModalService>::TryMake(owner.allocator, owner.allocator,
+                                                         owner.app, dialogApp);
         auto box = SharedPtr<SizeBox>::TryMake(owner.allocator, owner.allocator);
         if (!owner.shaper || !made || !box) {
             return false;

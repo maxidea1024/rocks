@@ -35,6 +35,9 @@
 #include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <UiCore/StyleRegistry.h>
@@ -86,7 +89,8 @@ bool AttachEngineCook(Allocator& allocator, StandaloneShaderHost& shaderHost) no
 
 // UI 갤러리 창 크기다(Docs/Design/UiToolkit 16장).
 // 갤러리 창 제목이다(직접 그린 제목 막대와 OS 작업 표시줄에 같이 쓴다).
-constexpr StringView GalleryTitle = "Rocks UI Gallery";
+// 제품 이름이라 번역하지 않는다.
+constexpr TextLiteral GalleryTitle = Invariant("Rocks UI Gallery");
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올리고 옛 배치는 버린다 — 하위 호환
@@ -688,7 +692,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     platform::WindowDesc desc;
-    desc.title = GalleryTitle;
+    desc.title = GalleryTitle.Source();
     desc.icons = windowIcons.Images();
     desc.width = GalleryWidth;
     desc.height = GalleryHeight;
@@ -740,19 +744,21 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     {
+        // 창 제목·창 단추 툴팁은 묶인 레이블이다(언어 전환을 따른다 — Docs/Design/Localization
+        // 9.2b절 LZ2b5).
+        auto titleShaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, font);
+        if (!titleShaper) {
+            Log::Error(LogUiDemo, "The window title shaper could not be made: {Error}",
+                       ErrorCodeName(titleShaper.Error()));
+            return 1;
+        }
+
+        const SharedPtr<TextShaper> shaper = titleShaper.Value();
         UiWindowSet windows(
             allocator, renderer, gallery.Commands(), icons,
             UiWindowSet::TitleFactory::CreateLambda(
-                [&allocator, &font](StringView title, const FontStyle& style) noexcept
-                    -> Result<SharedPtr<TextLabel>> {
-                    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-                    if (!label) {
-                        return label;
-                    }
-
-                    auto shaped = font.SetText(*label.Value(), title, style);
-                    return shaped ? Move(label)
-                                  : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
+                [&allocator, shaper](const Text& title, const FontStyle& style) noexcept {
+                    return MakeStyledLabel(allocator, shaper, title, style);
                 }));
         windows.SetFrameStats(frameStats);
         windows.SetFontText(&font);

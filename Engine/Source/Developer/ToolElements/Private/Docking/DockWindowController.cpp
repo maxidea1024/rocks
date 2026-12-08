@@ -148,8 +148,25 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
     // 갤러리에서 곧 표시 이름이다(탭에 글자 이름이 생기면 그것을 쓴다 — UW4c).
     const WindowStyle& frameStyle =
         source.area->FindStyle<WindowStyle>(WindowStyleName, DefaultWindowStyle());
+    // 탭 id를 그대로 제목으로 쓴다(임시 FromValue — 탭 표시 이름 Text는 LZ2d 검토 목록).
+    const Text title = Text::FromValue(id);
+    if (!title.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 제목 높이를 재지 못하면 제목 없는 막대 높이로 연다(메모리 부족만 실패).
     float titleHeight = 0;
-    if (auto label = windows_.MakeTitle(id, frameStyle.title.font); label && label.Value()) {
+    auto label = windows_.MakeTitle(title, frameStyle.title.font);
+    if (!label) {
+        if (label.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        Log::Warning(LogToolElements,
+                     "The floating window title could not be measured: {Error}; the title bar "
+                     "reserves no title height",
+                     ErrorCodeName(label.Error()));
+    } else if (label.Value()) {
         titleHeight = label.Value()->GetDesiredSize().y;
         if (titleHeight <= 0) {
             (void)label.Value()->Prepass(1);
@@ -194,7 +211,7 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
     // 떼어 낸 창의 탭 머리도 같은 셰이퍼로 툴팁을 단다.
     area.Value()->SetTextShaper(source.area->GetTextShaper());
 
-    auto added = windows_.Add(Move(window.Value()), area.Value(), id);
+    auto added = windows_.Add(Move(window.Value()), area.Value(), title);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
