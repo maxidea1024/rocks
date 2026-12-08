@@ -45,7 +45,7 @@ public:
     // 하고 SetDiffers(false)로 알린다. 콜백이 잡은 대상은 이 버튼보다 오래 살아야 한다.
     void SetOnReset(Delegate<void()>&& callback) noexcept;
 
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 protected:
     void OnActivated() noexcept override;

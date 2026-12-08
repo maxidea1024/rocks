@@ -1370,8 +1370,8 @@ AccessibleRole FlameChart::GetAccessibleRole() const noexcept {
     return AccessibleRole::Group;
 }
 
-StringView FlameChart::DefaultAccessibleText() const noexcept {
-    return summary_.View();
+Text FlameChart::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(summary_.View());
 }
 
 } // namespace rocks::ui

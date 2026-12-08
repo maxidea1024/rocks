@@ -32,11 +32,16 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       flags_(allocator), maxDrawDistance_(allocator), worldBounds_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
       teleportFrame_(allocator), rows_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator) {
+      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
+      captures_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     if (auto reserved = lights_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = captures_.Reserve(changes); !reserved) {
         return reserved;
     }
 

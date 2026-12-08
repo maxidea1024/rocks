@@ -192,13 +192,13 @@ AccessibleState ToolBarButton::GetAccessibleState() const noexcept {
     return state;
 }
 
-StringView ToolBarButton::DefaultAccessibleText() const noexcept {
+Text ToolBarButton::DefaultAccessibleText() const noexcept {
     // 아이콘만 보여도 이름은 라벨이다(라벨이 비면 툴팁).
     if (!block_) {
-        return {};
+        return Text();
     }
 
-    return block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View();
+    return Text::FromValue(block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View());
 }
 
 ColorRef ToolBarButton::GetForegroundColor() const noexcept {

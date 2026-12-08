@@ -58,6 +58,17 @@ struct RenderLightId {
     bool operator==(const RenderLightId&) const noexcept = default;
 };
 
+// 장면 반사 capture id다(slot + generation — Docs/Design/Renderer 30.3절 RS7b, 광원과 같은 규칙).
+struct RenderReflectionCaptureId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderReflectionCaptureId&) const noexcept = default;
+};
+
 // 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
 struct RenderMaterialId {
     SlotHandle slot;

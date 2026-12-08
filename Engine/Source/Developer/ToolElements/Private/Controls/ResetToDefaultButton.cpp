@@ -78,8 +78,8 @@ void ResetToDefaultButton::SetOnReset(Delegate<void()>&& callback) noexcept {
     onReset_ = Move(callback);
 }
 
-StringView ResetToDefaultButton::DefaultAccessibleText() const noexcept {
-    return ResetToDefaultToolTip;
+Text ResetToDefaultButton::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(ResetToDefaultToolTip);
 }
 
 void ResetToDefaultButton::OnActivated() noexcept {

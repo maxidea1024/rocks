@@ -80,8 +80,8 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
     }
 
     auto tip = SetTextToolTip(*this, allocator, grid.SharedShaper(),
-                              expanded_ ? PropertyGridHideAdvancedToolTip
-                                        : PropertyGridShowAdvancedToolTip);
+                              Text::FromValue(expanded_ ? PropertyGridHideAdvancedToolTip
+                                                        : PropertyGridShowAdvancedToolTip));
     InvalidateLayout();
     return tip;
 }
@@ -148,8 +148,8 @@ AccessibleState PropertyGridAdvancedRow::GetAccessibleState() const noexcept {
     return {.expanded = expanded_};
 }
 
-StringView PropertyGridAdvancedRow::DefaultAccessibleText() const noexcept {
-    return PropertyGridAdvancedLabel;
+Text PropertyGridAdvancedRow::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(PropertyGridAdvancedLabel);
 }
 
 } // namespace rocks::ui

@@ -74,7 +74,7 @@ public:
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;

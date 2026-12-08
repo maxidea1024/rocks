@@ -86,7 +86,8 @@ public:
     // 않는다 — 공급자는 이 Application보다 오래 산다. PrepareLayout이 프레임마다 Acquire해
     // revision이 바뀌면 루트 호스트의 문맥을 바꾸고, 그 아래 요소가 ApplyTextContext로 다시 푼다.
     // nullptr이면 TextContextProviderScope로 설치한 기본 공급자를 쓰고, 그것도 없으면 문맥이
-    // 없다(묶인 레이블이 있으면 Fatal — 공급자 없는 호스트는 없다, Localization 8.3절). 걸 때와
+    // 없다(묶인 레이블을 재거나 표시 문구를 푸는 질의 — 접근성 글자 등 — 가 있으면 Fatal — 공급자
+    // 없는 호스트는 없다, Localization 8.3절). 걸 때와
     // SetRoot 때도 바로 Acquire해 호스트 문맥을 맞춘다(첫 측정 전 질의도 호스트 언어로 푼다
     // — 9.2b절).
     //

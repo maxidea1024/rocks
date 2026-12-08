@@ -58,7 +58,8 @@ Result<void> Widget::ApplyAccessibility(ObjectRegistry& objects, Element& elemen
         return second;
     }
 
-    return element.SetAccessibility(n.View(), s.View(), behavior, summaryBehavior, allowChildren);
+    return element.SetAccessibility(Text::FromValue(n.View()), Text::FromValue(s.View()), behavior,
+                                    summaryBehavior, allowChildren);
 }
 
 const Text& Widget::GetAccessibleText() const noexcept {

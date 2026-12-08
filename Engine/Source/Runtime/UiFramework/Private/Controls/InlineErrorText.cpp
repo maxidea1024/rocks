@@ -176,8 +176,8 @@ AccessibleRole InlineErrorText::GetAccessibleRole() const noexcept {
     return AccessibleRole::Text;
 }
 
-StringView InlineErrorText::DefaultAccessibleText() const noexcept {
-    return Error();
+Text InlineErrorText::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(Error());
 }
 
 } // namespace rocks::ui
