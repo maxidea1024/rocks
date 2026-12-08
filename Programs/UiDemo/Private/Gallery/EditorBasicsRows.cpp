@@ -268,7 +268,8 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             }
 
             if (ready) {
-                ready = area.Value()->Initialize({.title = "Transform", .body = body.Value()});
+                ready = area.Value()->Initialize(
+                    {.title = Text::FromValue("Transform"), .body = body.Value()});
             }
 
             if (status.Take(ready, "expandable area")) {

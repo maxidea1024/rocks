@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/SelectionCause.h>
 
@@ -12,8 +13,9 @@ class ComboBox;
 class TextShaper;
 
 // 문자열 콤보다(Docs/Design/UiToolkit 31.7절 — UE STextComboBox): ComboBox 위에 문자열 선택지를
-// 복사해 들고 펼침 목록·머리 글자를 만든다. 표시 글자 콜백을 주면 그 글자로 보인다(UE
-// OnGetTextLabelForItem). 선택지를 바꾸면 고른 글자가 남아 있으면 그 자리로, 없으면 고름이 풀린다.
+// 복사해 들고 펼침 목록·머리 글자를 만든다. 표시 문구 콜백을 주면 그 문구(Text — 창의 언어를
+// 따른다)로 보이고, 없으면 선택지 값 그대로다(UE OnGetTextLabelForItem). 선택지를 바꾸면 고른
+// 글자가 남아 있으면 그 자리로, 없으면 고름이 풀린다.
 //
 // 사용 예:
 //   const StringView options[] = {"Low", "Medium", "High"};
@@ -24,8 +26,9 @@ class ROCKS_UIFRAMEWORK_API TextComboBox final : public Element {
 
 public:
     using SelectionHandler = Delegate<void(int32, StringView, SelectionCause)>;
-    // 선택지 index의 표시 글자를 out에 쓴다(실패하면 원문 대신 그 오류 — 로그).
-    using LabelFactory = Delegate<Result<void>(usize, String&)>;
+    // 선택지 index의 표시 문구다. 무효 Text를 돌려주면 그 칸을 만들지 못한다(InvalidArgument —
+    // Warning 로그).
+    using LabelFactory = Delegate<Text(usize)>;
     struct Args {
         Span<const StringView> options{};
         int32 selected = -1;

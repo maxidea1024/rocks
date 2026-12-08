@@ -109,7 +109,7 @@ TEST(UiFramework_NumericEntryPaddingFollowsThemeUnlessExplicit) {
         SharedPtr<NumericEntryBox>::TryMake(allocator, allocator, metric.bench.shaper, Platform{});
     REQUIRE(entry && entry.Value()->Initialize(MetricTestFontSize, true));
     auto label = NumericEntryBox::MakeLabel(
-        allocator, *metric.bench.shaper, "X", MetricTestFontSize,
+        allocator, metric.bench.shaper, Text::FromValue("X"), MetricTestFontSize,
         ColorRef::FromTheme(ThemeSlot::White), ColorRef::FromTheme(ThemeSlot::Primary));
     REQUIRE(label && entry.Value()->SetLabel(label.Value(), NumericLabelLocation::Outside));
     REQUIRE(metric.bench.Make(entry.Value()));

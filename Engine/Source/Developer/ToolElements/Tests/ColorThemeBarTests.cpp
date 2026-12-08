@@ -357,17 +357,18 @@ TEST(ToolElements_DragDecoratorShowsIconAndText) {
     auto made = SharedPtr<DragDecorator>::TryMake(allocator, allocator, shaper.Value());
     REQUIRE(made);
     DragDecorator& decorator = *made.Value();
-    CHECK(decorator.SetText("x").Error() == ErrorCode::NotReady);
-    CHECK(decorator.Initialize({.text = "Move", .fontSize = 0}).Error() ==
+    CHECK(decorator.SetText(Text::FromValue("x")).Error() == ErrorCode::NotReady);
+    CHECK(decorator.Initialize({.text = Text::FromValue("Move"), .fontSize = 0}).Error() ==
           ErrorCode::InvalidArgument);
-    REQUIRE(decorator.Initialize({.text = "Move", .icon = icons::MenuCheck, .fontSize = 10}));
+    REQUIRE(decorator.Initialize(
+        {.text = Text::FromValue("Move"), .icon = icons::MenuCheck, .fontSize = 10}));
     CHECK(decorator.Initialize({.fontSize = 10}).Error() == ErrorCode::AlreadyExists);
     REQUIRE(decorator.Prepass(1));
     const Vec2 withIcon = decorator.GetDesiredSize();
     // 글자 4자(8 px) + 아이콘 16 + 간격 3 + 테두리 여백이다.
     CHECK(withIcon.x >=
           4 * 8 + DragDecoratorIconSize.x + DefaultMetricValue(DragDecoratorIconGapMetric));
-    REQUIRE(decorator.SetText("Copy!"));
+    REQUIRE(decorator.SetText(Text::FromValue("Copy!")));
     REQUIRE(decorator.SetIcon({}));
     CHECK(decorator.GetText() == "Copy!" && !decorator.GetIcon());
     REQUIRE(decorator.Prepass(1));

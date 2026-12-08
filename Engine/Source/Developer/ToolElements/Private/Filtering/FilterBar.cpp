@@ -9,6 +9,7 @@
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/WrapStack.h>
@@ -23,14 +24,10 @@ namespace rocks::ui {
 
 namespace {
 
-// 칩 색 띠 폭, 띠·글자 사이, 칩·줄 사이, 꺼진 칩 불투명도다(UE SFilter 색 상자·흐린 꺼짐). 띠는
-// 칩 바탕 안쪽 1에 붙고 글자는 양옆 4다(UE SBasicFilterBar 525–545행 SBorder Padding 1·
-// GetFilterNamePadding (4,1,4,1) — 칩 버튼 스타일 여백은 0).
+// 칩 색 띠 폭, 꺼진 칩 불투명도다(UE SFilter 색 상자·흐린 꺼짐). 칩·줄 사이, 띠·글자 사이, 칩
+// 안 여백은 테마 키다(MetricStyles.h "FilterBar.*" — 칩 버튼 스타일 여백은 0).
 constexpr float FilterChipStripWidth = 4.0f;
-constexpr float FilterChipLabelGap = 4.0f;
-constexpr Vec2 FilterBarSpacing{4.0f, 4.0f};
 constexpr float FilterChipDisabledOpacity = 0.45f;
-constexpr Vec4 FilterChipPadding{1.0f, 1.0f, 4.0f, 1.0f};
 // 배치 전 첫 측정의 줄 폭 한도다(사실상 한 줄 — 배치 뒤에는 받은 폭).
 constexpr float FilterBarFirstMeasureExtent = 1.0e6f;
 
@@ -58,7 +55,10 @@ constexpr StringView FilterRemoveAllButToolTip =
 } // namespace
 
 FilterBar::FilterBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), entries_(allocator) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), entries_(allocator),
+      spacing_(DefaultMetricValue(FilterBarSpacingMetric)),
+      chipLabelGap_(DefaultMetricValue(FilterBarChipLabelGapMetric)),
+      chipPadding_(DefaultMetricValue(FilterBarChipPaddingMetric)) {
 }
 
 Result<void> FilterBar::Construct(Args&& args) noexcept {
@@ -75,6 +75,9 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
     }
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
+    spacing_ = FindMetric(FilterBarSpacingMetric);
+    chipLabelGap_ = FindMetric(FilterBarChipLabelGapMetric);
+    chipPadding_ = FindMetric(FilterBarChipPaddingMetric);
     changed_ = Move(args.onChanged);
     for (const FilterBarItem& item : args.filters) {
         Entry entry(allocator_);
@@ -116,7 +119,7 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
     if (built) {
         chipMenu_->SetMenuFactory(
             MenuAnchor::MenuFactory::CreateRaw(this, &FilterBar::MakeChipMenu));
-        built = row_->SetSpacing(FilterBarSpacing);
+        built = row_->SetSpacing({spacing_, spacing_});
         // 칩 줄은 받은 폭에서 줄바꿈한다(UE SBasicFilterBar의 SWrapBox UseAllottedSize). 배치 전 첫
         // 측정은 한 줄이다(한도 0이면 칩마다 줄을 바꿔 첫 프레임이 높다).
         row_->SetUseAllottedSize(true);
@@ -139,6 +142,40 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
     }
 
     return built;
+}
+
+void FilterBar::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const float spacing = host.Metric(FilterBarSpacingMetric);
+    const float labelGap = host.Metric(FilterBarChipLabelGapMetric);
+    const Vec4 chipPadding = host.Metric(FilterBarChipPaddingMetric);
+    if (spacing == spacing_ && labelGap == chipLabelGap_ && chipPadding == chipPadding_) {
+        return;
+    }
+
+    auto applied = row_ ? row_->SetSpacing({spacing, spacing}) : Result<void>::Success();
+    for (Entry& entry : entries_) {
+        if (!applied || !entry.chip) {
+            continue;
+        }
+
+        auto* content = entry.label ? static_cast<StackPanel*>(entry.label->Parent()) : nullptr;
+        applied = content ? content->SetSlotBefore(*entry.label, labelGap)
+                          : Result<void>::Failure(ErrorCode::NotFound);
+        if (applied) {
+            applied = entry.chip->SetContentPadding(chipPadding);
+        }
+    }
+
+    if (!applied) {
+        Log::Warning(LogToolElements, "The filter bar theme spacing could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+        return;
+    }
+
+    spacing_ = spacing;
+    chipLabelGap_ = labelGap;
+    chipPadding_ = chipPadding;
 }
 
 usize FilterBar::FilterCount() const noexcept {
@@ -169,7 +206,7 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
 
     if (built) {
         built = content.Value()->TryAddSlot(
-            label.Value(), {.before = FilterChipLabelGap, .alignment = StackAlignment::Center});
+            label.Value(), {.before = chipLabelGap_, .alignment = StackAlignment::Center});
     }
 
     if (built) {
@@ -178,7 +215,7 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
         style.normalPadding = {};
         style.pressedPadding = {};
         built = chip.Value()->Construct(
-            {.content = content.Value(), .style = style, .contentPadding = FilterChipPadding});
+            {.content = content.Value(), .style = style, .contentPadding = chipPadding_});
     }
 
     if (!built) {
@@ -186,6 +223,7 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
     }
 
     FilterBar* self = this;
+    entry.label = label.Value();
     chip.Value()->SetOnRequest(FilterChip::RequestHandler::CreateLambda(
         [self, index](FilterChip::Request request) noexcept {
             Result<void> done = Result<void>::Success();
@@ -263,6 +301,7 @@ bool FilterBar::DetachChip(Entry& entry) noexcept {
     }
 
     entry.chip.Reset();
+    entry.label.Reset();
     entry.enabled = false;
     return true;
 }

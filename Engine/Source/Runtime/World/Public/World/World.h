@@ -545,6 +545,10 @@ public:
     // 할당 (OutOfMemory)이다. Static subobject가 Static 아닌 부모에 붙도록 선언됐으면 부착을 끊고
     // 경고한다.
     //
+    // 생성 출처: Actor는 게임 실행 중(CreatesRuntimeObjects)이면 Runtime, 아니면 Default다(선언
+    // subobject는 ClassSubobject — Docs/Design/Prefab 14.4절). Runtime Actor는 Level의 실행 중 생성
+    // 목록(Level::SpawnedActors — Transient)에 들어가 레벨 저장에서 부분 트리째 빠진다.
+    //
     // 사용 예:
     //   auto lamp = world.SpawnActorDeferred<Lamp>();   // Lamp의 선언 root·전구가 함께 생긴다
     //   if (!lamp) { return Result<void>::Failure(lamp.Error()); }
@@ -1068,7 +1072,9 @@ public:
     // n은 그 Actor·타입의 다음 번호에서 시작해 비어 있는 첫 수이고 번호는 올라가기만 한다(UE처럼
     // 회수된 같은 타입 Component의 번호를 되쓰지 않고, 실패한 AddComponent도 번호 하나를 쓴다).
     // 파괴 요청한 Component의 이름은 회수 전까지 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를
-    // 넘지 않게 타입 이름을 자른다). 생성 출처는 Default다(선언 subobject와 구분).
+    // 넘지 않게 타입 이름을 자른다). 생성 출처는 Default이고(선언 subobject와 구분), 게임 hook을
+    // 부르는 World에서 hook·Tick 안이거나 Playing·EndingPlay면 Runtime이다(레벨·원형 저장에서
+    // 빠진다 — Docs/Design/Prefab 14.4절, SpawnActorDeferred의 Actor도 같다).
     //
     // 사용 예:
     //   auto light = world.AddComponent<PointLightComponent>(actor);   // "PointLightComponent_0"
@@ -1852,6 +1858,14 @@ private:
     // D18 (가) — UE 편집기 World도 액터 초기화·BeginPlay를 하지 않는다).
     bool RunsGameplayHooks() const noexcept {
         return kind_ != WorldKind::Editor;
+    }
+    // SpawnActor·AddComponent가 만드는 객체가 Runtime 출처인지다(Docs/Design/Prefab 14.4절 — 게임
+    // hook을 부르는 World에서 hook·Tick 안이거나 Playing·EndingPlay). Runtime 객체는 레벨·원형
+    // 저장에서 빠진다.
+    bool CreatesRuntimeObjects() const noexcept {
+        return RunsGameplayHooks() &&
+               (hookDepth_ != 0 || inTick_ || state_ == WorldState::Playing ||
+                state_ == WorldState::EndingPlay);
     }
     // World registry의 WorldOnly 생성 키다(World 내부 생성과 허가가 쓴다).
     const void* CreationKey() const noexcept {

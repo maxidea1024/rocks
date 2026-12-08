@@ -829,9 +829,10 @@ TEST(World_LevelsOwnActorsAndDestroyingLevelDestroysItsActors) {
     REQUIRE(orc && goblin && hero);
     CHECK(world.GetActorLevel(orc.Value()).Value() == dungeon.Value());
     CHECK(world.GetActorLevel(hero.Value()).Value() == persistent);
+    // BeginPlay 뒤 spawn은 Runtime이라 실행 중 생성 목록에 든다(Docs/Design/Prefab 14.4절).
     auto names = world.With<Level>(dungeon.Value(), [](Level& level) noexcept {
-        return level.Name() == StringView("Dungeon") && level.Actors().Size() == 2 &&
-               !level.IsPersistent();
+        return level.Name() == StringView("Dungeon") && level.Actors().IsEmpty() &&
+               level.SpawnedActors().Size() == 2 && !level.IsPersistent();
     });
     CHECK(names && names.Value());
     CHECK(world.Stats().levels == 2);
@@ -1130,18 +1131,22 @@ TEST(World_BypassedActorComponentsLeaveLevelCluster) {
 namespace {
 
 // Level의 Actor 목록이 기대한 살아 있는 Actor만 정확히 담는지 본다(순서는 정하지 않는다).
+// Level 소유 목록 둘(영속 actors·실행 중 생성 spawnedActors — 게임 실행 중 spawn은 뒤에 든다,
+// Docs/Design/Prefab 14.4절)을 합쳐 expected와 같은 집합인지 본다.
 bool LevelHoldsExactly(World& world, ObjectHandle level,
                        Span<const ObjectHandle> expected) noexcept {
     auto held = world.With<Level>(level, [&](Level& value) noexcept {
-        const Span<const ObjectHandle> actors = value.Actors();
-        if (actors.Size() != expected.Size()) {
+        const Span<const ObjectHandle> lists[] = {value.Actors(), value.SpawnedActors()};
+        if (lists[0].Size() + lists[1].Size() != expected.Size()) {
             return false;
         }
 
         for (const ObjectHandle& wanted : expected) {
             uint32 found = 0;
-            for (const ObjectHandle& actor : actors) {
-                found += actor == wanted ? 1u : 0u;
+            for (const Span<const ObjectHandle> actors : lists) {
+                for (const ObjectHandle& actor : actors) {
+                    found += actor == wanted ? 1u : 0u;
+                }
             }
 
             if (found != 1) {

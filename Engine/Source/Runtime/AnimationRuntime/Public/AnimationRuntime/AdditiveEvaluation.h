@@ -4,10 +4,12 @@
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <Core/Result.h>
 
 namespace rocks {
 
 class ClipBinding;
+class CurveSet;
 class PoseSkeleton;
 class RequiredBones;
 struct ClipPlayback;
@@ -46,5 +48,18 @@ ROCKS_ANIMATIONRUNTIME_API bool EvaluateAdditiveClipPose(
     const PoseSkeleton& bones, const ClipBinding& binding, const ClipPlayback& playback,
     const RequiredBones& required, const ClipPoseContext& context, const AdditiveClipInput& input,
     Span<Transform3f> local, Span<Transform3f> component, Span<Transform3f> baseLocal) noexcept;
+
+// additive 클립의 시간 seconds 커브를 차이값으로 out에 쓴다(7.7.4절, UE GetBonePose_Additive의
+// OutCurve.ConvertToAdditive(BaseCurve) — bake 결과). 기준 커브는 Scaled·Frame이면 기준 클립,
+// LocalFrame이면 이 클립의 기준 시간 커브이고, RefPose면 비어 있다(대상 값 그대로).
+//
+// 결과: 유효하지 않으면(IsValidAdditive 거짓) out을 비우고 성공이다. 할당 실패면 그 오류이고 out
+// 내용은 정하지 않는다. baseScratch는 작업 묶음이다(기준 커브가 남는다).
+// 계약: input.type은 None이 아니고 out과 baseScratch는 다른 객체다(ROCKS_ASSERT).
+ROCKS_ANIMATIONRUNTIME_API Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback,
+                                                                   double seconds,
+                                                                   const AdditiveClipInput& input,
+                                                                   CurveSet& out,
+                                                                   CurveSet& baseScratch) noexcept;
 
 } // namespace rocks
