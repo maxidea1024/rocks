@@ -561,15 +561,18 @@ struct PrefabSpawnAccess {
                 continue;
             }
 
-            const usize applyIndex = applyOf[instance];
-            const Span<const ObjectHandle> nodes = applyIndex != 0
-                                                       ? applies[applyIndex - 1]->EffectiveNodes()
+            const usize recordApply = applyOf[instance];
+            const Span<const ObjectHandle> nodes = recordApply != 0
+                                                       ? applies[recordApply - 1]->EffectiveNodes()
                                                        : stages[instance]->Nodes();
-            const Span<const ObjectHandle> added = applyIndex != 0
-                                                       ? applies[applyIndex - 1]->AddedNodes()
+            const Span<const ObjectHandle> added = recordApply != 0
+                                                       ? applies[recordApply - 1]->AddedNodes()
                                                        : Span<const ObjectHandle>{};
+            // 항목 Level은 실제로 들어간 Level이다(null이면 편입이 PersistentLevel에 넣는다).
+            const ObjectHandle level =
+                params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level;
             auto record = MakeInstanceRecord(
-                allocator, shared, params[instance], results[instance].instanceGuid,
+                allocator, shared, params[instance], level, results[instance].instanceGuid,
                 nodes.Slice(0, nodeInfo.Size()), added,
                 roots.View().Slice(rootStart[instance], rootCountOf(instance)));
             if (!record) {
@@ -597,7 +600,7 @@ struct PrefabSpawnAccess {
             const usize instanceRoots = rootCountOf(instance);
             ActorAdoptGroup group;
             group.actorCount = static_cast<uint32>(instanceRoots);
-            group.hasTransform = !placed;
+            group.transformMode = placed ? ActorAdoptTransform::None : ActorAdoptTransform::Bake;
             group.transform = param.transform;
             group.attachParent = param.attachParent;
             group.owner = param.owner;
@@ -675,7 +678,7 @@ struct PrefabSpawnAccess {
     // nodes는 원형 노드 순서, added는 set.added 순서의 추가 노드 handle, actors는 실효 루트다.
     static Result<UniquePtr<PrefabInstanceRecord>>
     MakeInstanceRecord(Allocator& allocator, const SharedPtr<const PrefabArchetype>& shared,
-                       const SpawnPrefabParams& param, const Guid& instanceGuid,
+                       const SpawnPrefabParams& param, ObjectHandle level, const Guid& instanceGuid,
                        Span<const ObjectHandle> nodes, Span<const ObjectHandle> added,
                        Span<const ObjectHandle> actors) noexcept {
         using Out = Result<UniquePtr<PrefabInstanceRecord>>;
@@ -689,7 +692,7 @@ struct PrefabSpawnAccess {
         record.asset = shared->Asset();
         record.resolvedRevision = shared->ResolvedRevision();
         record.archetype = shared;
-        record.level = param.level;
+        record.level = level;
         record.transform = param.transform;
         record.attachParent = param.attachParent;
         if (param.overrides != nullptr) {
@@ -910,10 +913,11 @@ PrefabWorld::~PrefabWorld() {
         world_->UnbindActorLedger();
     }
 
-    // 남은 lease를 반납하고 추적 항목을 버린다(장부가 풀려 더 통지가 없다).
-    usages_.Clear();
+    // 추적 항목을 버리고 남은 lease를 반납한다(OnRelease와 같은 순서 — 장부가 풀려 더 통지가
+    // 없다).
     instanceIndex_.Clear();
     instances_.Clear();
+    usages_.Clear();
 }
 
 Result<UniquePtr<PrefabWorld>> PrefabWorld::Create(Allocator& allocator,

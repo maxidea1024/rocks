@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -90,12 +90,13 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
   - **노드 대응표는 spawn 때 담는다**(3.9절의 지연 생성과 다르다): spawn은 이미 실효 노드 목록을 갖고 있고, 지연 재구성은 소유 목록을 따라 노드를 맞추는 규칙을 graph와 따로 두어야 한다. 추적 인스턴스는 편집기·배치뿐이라 노드당 8 byte가 감당된다. 추적하지 않는 spawn은 여전히 아무것도 남기지 않는다.
   - **명시 집합은 담지 않는다**(14.1절 표와 다르다): 명시 집합은 PrefabEditor 타입이고 편집 세션이 인스턴스마다 쥔다(13.8.1절) — 편집 세션이 `PrefabInstanceId`를 열쇠로 쥔다. 런타임 모듈은 편집기 타입을 모른다.
 - **spawn**: `tracked`면 묶음의 그 인스턴스에 항목을 만든다. 항목 자리·사본·대응표 용량은 편입 전에 확보하고(편입 뒤 실패할 곳이 없다 — 12.5절 규칙) 편입하며 Actor 칸에 slot을 쓴다. `PrefabSpawnResult::instance`가 id다(추적하지 않으면 무효). 같은 instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists(파생 Entity ID 충돌과 같은 규칙 — 미리 본다). 편집 열기(placed)는 추적하지 않는다(PF5e가 배치 로드와 함께 정한다). 원점: PF5c의 추적 spawn은 추적하지 않는 spawn과 같이 최상위 root에 Transform을 굽는다 — 앵커로 바꾸는 것은 PF5d다.
-- **수명**: Actor 레코드 제거 통지마다 그 인스턴스 `liveActors`를 내리고 0이면 항목을 지운다(generation 올림, Guid 색인에서 뺌 — 사본·대응표 해제). 일괄 spawn에서 hook 구간이 실패한 인스턴스는 Actor가 정리되며 같은 길로 항목이 사라진다. `PrefabWorld`를 없애면 남은 항목을 모두 버린다.
+- **수명**: Actor 레코드 제거 통지마다 그 인스턴스 `liveActors`를 내리고 0이면 항목을 지운다(generation 올림, Guid 색인에서 뺌 — 사본·대응표 해제). 일괄 spawn에서 hook 구간이 실패한 인스턴스는 Actor가 정리되며 같은 길로 항목이 사라진다 — 레코드 제거는 파괴 정리(`FlushDestroys` — 프레임 끝 등) 때라 그때까지 항목이 남는다(그 사이 `FindInstanceByGuid`·`InstanceCount`가 본다, 결과 id는 무효). `PrefabWorld`를 없애면 남은 항목을 모두 버린다.
+  - **한계(편집 undo)**: 편집 World에서 인스턴스 Actor를 지웠다 되살리면(`RestoreActor`) 레코드의 장부 두 칸이 0이라 추적·원형별 계수가 되살아나지 않는다(PF3부터의 원형별 장부와 같다) — 배치 인스턴스의 undo는 PF5e가 배치 기록과 함께 정한다.
 - **조회**(Game 스레드 — `PrefabWorld::InstanceCount`는 살아 있는 항목 수):
   - `PrefabWorld::FindInstance(PrefabInstanceId) const → const PrefabInstanceRecord*`(낡거나 무효면 null — 포인터는 다음 spawn·Actor 정리까지 유효).
   - `PrefabWorld::FindInstanceByGuid(const Guid&) const → PrefabInstanceId`(없으면 무효).
   - `PrefabWorld::InstanceOf(ObjectHandle actor) const → PrefabInstanceId`(추적 인스턴스의 Actor가 아니면 무효 — Actor 칸과 표 자리의 지금 generation).
-  - `FindPrefabNode(const PrefabWorld&, PrefabInstanceId, const Guid& node) → Result<ObjectHandle>`: 원형 노드는 `archetype->FindNode`, 추가 노드는 `added`의 NodeGuid로 찾는다. 오류: 추적하지 않은 spawn의 id(무효) Unsupported·`PrefabNodeLookupUntracked`(로그 — 3.11절 표), 낡은 id StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됐거나 파괴 요청(World 상태) StaleHandle·Destroyed.
+  - `FindPrefabNode(const PrefabWorld&, PrefabInstanceId, const Guid& node) → Result<ObjectHandle>`: 원형 노드는 `archetype->FindNode`, 추가 노드는 `added`의 NodeGuid로 찾는다. 오류: 추적하지 않은 spawn의 id(무효) Unsupported·`PrefabNodeLookupUntracked`(로그 — 3.11절 표), 낡은 id StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됐거나 파괴됨 StaleHandle·Destroyed, 파괴 대기 Actor·Component Destroyed(World 상태 — Inner 객체의 파괴 요청은 보지 않는다, 수집 `IsLive`와 같다). 항목 `level`은 실제로 들어간 Level이다(인자가 null이면 PersistentLevel).
 - `CopyPrefabOverrideSet(const PrefabOverrideSet&, PrefabOverrideSet& out) → Result<void>`(Prefab `PrefabOverride.h` — 깊은 사본, out은 비우고 채운다, 할당 실패 OutOfMemory이며 out은 빈다).
 
 **시험**:
@@ -103,3 +104,36 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - World(`WorldActorAdoptionTests`): 편입 구간의 `ledgerInstance`가 Actor 칸에 쓰이고 레코드 제거 통지가 (entry, instance)를 넘긴다, `UnbindActorLedger` 뒤 둘 다 0.
 - Prefab(`PrefabInstanceTests` 새 파일): `PrefabInstance_TrackedRecordAndFindNode` — 추적 spawn(추가 노드·삭제 노드 override)의 id, 항목 필드(Guid·asset·revision·원점·override 사본이 원본과 같은 내용·대응표), `FindPrefabNode`(원형 노드·추가 노드·지운 노드 NotFound·모르는 Guid NotFound), `InstanceOf(Actor)`, 추적하지 않는 spawn은 항목 없음·`InstanceOf` 무효, 같은 instanceGuid 추적 spawn AlreadyExists. `PrefabInstance_RecordRemovedWithLastActor` — 마지막 Actor 정리 뒤 `FindInstance` null·`FindPrefabNode` StaleHandle, 새 추적 spawn이 자리를 다시 써도 옛 id는 낡음, 노드 하나만 파괴 요청하면 Destroyed. `PrefabInstance_HookFailureDropsRecord` — hook 구간이 실패한 추적 spawn은 항목이 사라진다. `PrefabInstance_CopyOverrideSetIsDeep` — 깊은 사본(원본을 바꿔도 사본 그대로).
 - PrefabEditor(`PrefabSpawnLeaseTests` — 일괄 spawn은 lease 길): `PrefabInstance_BatchTrackedAndHookFailure` — 일괄 spawn의 추적·비추적 섞임, hook 구간이 실패한 추적 인스턴스는 결과 id 무효·항목이 사라진다.
+
+### 14.6 PF5d 앵커
+
+**문제**: 추적 spawn도 지금은 최상위 root `relativeTransform`에 인스턴스 Transform을 굽는다(14.5절). 구우면 byte 비교 override 판정이 늘 "다름"이 되고 shear 제약이 남는다(3.10절). 그래서 최상위 root 배치는 override 단위가 아니다(P4-D10 — spawn이 정하는 단위).
+
+**결정**:
+
+- **앵커는 부모 frame 앞의 TRS 하나다**: SceneComponent의 월드 행렬 = 상대 TRS 행렬 × **앵커 TRS 행렬** × 부모 frame 행렬(부모 없으면 단위). 3.10절의 앵커 행렬(인스턴스 TRS × 부모 월드)을 곱 순서 그대로 나눠 둔 것이다 — 부모가 움직이면 지금의 dirty 사슬이 그대로 전한다(앵커를 다시 계산할 일이 없다). 행렬 곱이라 비균일 scale 인스턴스 아래 회전한 최상위 root도 shear 그대로 정확하다.
+  - `WorldQuaternion`(UE TRS 합성)은 부모 frame 회전 × 앵커 회전 × 상대 회전, `WorldScale3D`는 상대 scale × 앵커 scale × 부모 frame scale이다.
+  - 절대 성분(`absoluteLocation`·`absoluteRotation`·`absoluteScale`)은 앵커도 무시한다(앵커는 부모 frame 몫 — 3.10절, UE와 같다). 절대 성분 분기의 "부모 있음" 조건은 "부모 또는 앵커 있음"이 된다.
+  - `SetWorldLocationAndRotation`은 앵커를 포함한 부모 frame의 역으로 상대 값을 구한다.
+  - 앵커는 그때의 부모 frame 앞 값이라 부착을 바꾸는 `AttachTo`·부모 있는 `Detach`가 지운다(KeepWorld 상대 값은 앵커를 포함한 지금 월드 값에서 앵커 없는 새 frame으로 구한다 — 월드 값이 지켜진다). `RestoreAttachment`(undo 원상 복구)는 건드리지 않는다 — 편집 트랜잭션이 앵커를 따로 되돌린다.
+- **저장 위치**: World `componentAnchors_`(Component 슬롯 → Transform)와 SceneComponent `anchored_`(NATIVE bool — 월드 행렬 계산이 표를 볼지)다. 앵커를 가진 Component만 표 항목이 있다(모든 Component 고정비는 bool 하나). 저장하지 않는다(NATIVE — 저장은 배치 기록 `transform`, PF5e). Component 레코드가 지워질 때(정리·편입 되돌리기·회수) 항목도 지운다.
+- **World API**(Game 스레드):
+  - `SetComponentAnchor(ObjectHandle component, const Transform& anchor) → Result<void>`: 이 World 레코드의 SceneComponent에 앵커를 두거나 바꾼다. 월드 행렬 dirty·Transform 통지(상대 Transform 변경과 같은 효과). 오류: 무효 Transform·레코드 없음·SceneComponent 아님 InvalidArgument, 파괴 대기 Destroyed, Mobility 위반(이동과 같은 검사 — 시작한 게임 World의 Static) InvalidArgument, 할당 실패 OutOfMemory(바뀌지 않음).
+  - `ClearComponentAnchor(ObjectHandle) → Result<void>`(없으면 그대로 성공), `GetComponentAnchor(ObjectHandle) const → Result<Transform>`(없으면 NotFound).
+- **편입**: `ActorAdoptGroup::hasTransform`을 `ActorAdoptTransform transformMode{None, Bake, Anchor}`로 바꾼다(하위호환 없음). Anchor면 최상위 root(구간 밖 부모 없음 — Bake와 같은 판정)에 굽지 않고 앵커 = `transform`을 둔다(표 항목은 목록에 붙이기 전에 확보 — 편입 뒤 실패할 곳이 없다). shear 실패가 없다. `attachParent`가 있으면 root를 붙이고 앵커는 그 부모 frame 앞이다(3.10절 "앵커 = 인스턴스 TRS × 부모 월드"와 같다). 구간 실패의 Actor 정리가 표 항목을 지운다.
+- **Prefab**: 추적 spawn은 Anchor, 추적하지 않는 spawn은 Bake(D10 그대로), 편집 열기는 None이다. 항목 `transform`은 앵커 값이다.
+  - `SetPrefabInstanceTransform(PrefabWorld&, PrefabInstanceId, const Transform&) → Result<void>`(배치 이동): 살아 있는 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고 항목 `transform`을 갱신한다. 먼저 모두 검사하고(Mobility·상태) 바꾼다 — 검사 뒤 실패는 할당뿐인데 앵커 갱신은 이미 있는 표 항목을 덮어써 할당하지 않는다. 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported, 낡은 id StaleHandle, root의 Mobility 위반 InvalidArgument(아무것도 바뀌지 않음).
+- **P4-D10 해제(PF5d3)**: 최상위 root(원형 root·추가 루트 Actor의 root)의 `relativeTransform`을 override 단위로 받는다 — spawn 적용은 굽기·앵커 전 prefab 공간 값, 수집은 앵커 있는 root만 원형 값과 byte로 비교(구운 root는 값이 인스턴스 Transform을 품어 비교할 수 없다 — 세부는 착수 때 이 절에 쓴다), 되돌리기는 앵커 있는 root만. 최상위 root의 `attachParent`는 여전히 spawn이 정한다.
+
+**나누기**:
+
+| 단계 | 내용 |
+|---|---|
+| PF5d1 | World 앵커: `componentAnchors_`·`anchored_`, 월드 행렬·회전·scale·SetWorldLocationAndRotation, `Set/Clear/GetComponentAnchor`, 레코드 제거 때 정리, 편입 `transformMode` |
+| PF5d2 | Prefab: 추적 spawn Anchor, `SetPrefabInstanceTransform`, 3.10절 시험 둘 |
+| PF5d3 | P4-D10 해제(spawn·수집·되돌리기·명시 집합) |
+
+**시험**:
+
+- PF5d1 World(`WorldComponentAnchorTests` 새 파일): 앵커만 있는 root·부모와 앵커가 함께인 root의 월드 행렬(상대 × 앵커 × 부모 frame), 자식이 따라옴(dirty 전파), `WorldQuaternion`·`WorldScale3D`, 절대 성분은 앵커 무시, `SetWorldLocationAndRotation` 왕복, Clear 뒤 원래 행렬, Static Mobility 거부, Component 파괴 뒤 표 항목 없음, 편입 Anchor(구움 없음·shear 없음·구간 실패 정리)·Bake 그대로.
+- PF5d2 Prefab: `PrefabAnchor_RootRelativeStaysByteEqual`(추적 spawn 뒤 최상위 root `relativeTransform`이 원형 byte 그대로, 월드 위치는 인스턴스 Transform 반영, 이동 뒤 자손 월드 위치 갱신), `PrefabAnchor_NonUniformScaleWithRotatedRoots`(추적은 성공·월드 행렬 = 상대 × TRS 행렬, 추적하지 않으면 PrefabTransformShear), `SetPrefabInstanceTransform` 오류.
