@@ -38,11 +38,7 @@ constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
 
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
-    if (index == SkyIrradianceIndex) {
-        names.writableBuffers[0] = SkyLightTargets[index];
-    } else {
-        names.writableTextures[0] = SkyLightTargets[index];
-    }
+    names.writableTextures[0] = SkyLightTargets[index];
 
     return names;
 }
@@ -218,6 +214,34 @@ uint32 ResolveSkyLightCubemapResolution(uint32 requested, bool& clamped) noexcep
     }
 
     return power;
+}
+
+graphics::SamplerDesc SkyLightCubeSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Trilinear;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+graphics::TextureDesc SkyLightConvolvedCubeDesc(uint32 size) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = size;
+    desc.height = size;
+    desc.mipLevels = SkyLightCubeMipCount(size);
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    return desc;
+}
+
+GraphImportOptions SkyLightCubeImportOptions(uint32 size) noexcept {
+    const graphics::TextureDesc desc = SkyLightConvolvedCubeDesc(size);
+    GraphImportOptions options;
+    options.mipLevels = desc.mipLevels;
+    options.slices = graphics::TextureSliceCount(desc);
+    return options;
 }
 
 uint32 SkyLightCubeMipCount(uint32 size) noexcept {
@@ -412,14 +436,8 @@ Result<GraphTexture> AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& c
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    const uint32 mipCount = SkyLightCubeMipCount(size);
-    graphics::TextureDesc desc;
-    desc.dimension = graphics::TextureDimension::TextureCube;
-    desc.width = size;
-    desc.height = size;
-    desc.mipLevels = mipCount;
-    desc.format = SkyLightCubeFormat;
-    desc.usage = graphics::TextureUsage::Storage;
+    const graphics::TextureDesc desc = SkyLightConvolvedCubeDesc(size);
+    const uint32 mipCount = desc.mipLevels;
     auto convolved = graph.CreateTexture(desc, "SkyLightConvolvedCube");
     auto source = graph.CreateTextureView(capture, graphics::TextureViewDesc{});
     if (!convolved || !source) {
@@ -457,37 +475,38 @@ Result<GraphTexture> AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& c
     return convolved;
 }
 
-Result<GraphBuffer> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache,
-                                         ShaderSet& shaders, const SkyLightShaders& opened,
-                                         const SharedConstantBindings& bindings,
-                                         GraphTexture convolved, uint32 size) noexcept {
+Result<GraphTexture> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache,
+                                          ShaderSet& shaders, const SkyLightShaders& opened,
+                                          const SharedConstantBindings& bindings,
+                                          GraphTexture convolved, uint32 size) noexcept {
     if (!ValidSkyCubeSize(size, "irradiance")) {
-        return Result<GraphBuffer>::Failure(ErrorCode::InvalidArgument);
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyIrradianceIndex, "irradiance");
     if (!pipeline) {
-        return Result<GraphBuffer>::Failure(pipeline.Error());
+        return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    graphics::BufferDesc desc;
-    desc.size = SkyIrradianceElementCount * sizeof(float) * 4;
-    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
-    auto irradiance = graph.CreateBuffer(desc, "SkyLightIrradiance");
+    graphics::TextureDesc desc;
+    desc.width = SkyIrradianceElementCount;
+    desc.height = 1;
+    desc.format = SkyIrradianceFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto irradiance = graph.CreateTexture(desc, "SkyLightIrradiance");
     if (!irradiance) {
-        return SkyGraphFailure<GraphBuffer>("irradiance", irradiance.Error());
+        return SkyGraphFailure<GraphTexture>("irradiance", irradiance.Error());
     }
 
-    graphics::BufferViewDesc writeDesc;
-    writeDesc.format = SkyIrradianceFormat;
+    graphics::TextureViewDesc writeDesc;
     writeDesc.access = graphics::ViewAccess::ReadWrite;
-    auto write = graph.CreateBufferView(irradiance.Value(), writeDesc);
+    auto write = graph.CreateTextureView(irradiance.Value(), writeDesc);
     auto source = graph.CreateTextureView(convolved, graphics::TextureViewDesc{});
     SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
     if (!write || !source || parameters == nullptr) {
-        return SkyGraphFailure<GraphBuffer>("irradiance", !write    ? write.Error()
-                                                          : !source ? source.Error()
-                                                                    : ErrorCode::OutOfMemory);
+        return SkyGraphFailure<GraphTexture>("irradiance", !write    ? write.Error()
+                                                           : !source ? source.Error()
+                                                                     : ErrorCode::OutOfMemory);
     }
 
     parameters->cubeSource.view = source.Value();
@@ -495,7 +514,7 @@ Result<GraphBuffer> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cach
     parameters->irradianceTarget.view = write.Value();
     GraphPassAccesses accesses(graph);
     accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
-        .BufferView(write.Value(), graphics::ResourceAccess::UavCompute);
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
     SkyLightRecord record(bindings);
     record.what = "irradiance";
     // UE: 16×16 face mip(log₂N − 4)을 읽는다(RTC:1170).
@@ -505,7 +524,7 @@ Result<GraphBuffer> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cach
     if (auto added = AddSkyLightPass(graph, opened, SkyIrradianceIndex, pipeline.Value(), accesses,
                                      parameters, record, SkyIrradiancePassName);
         !added) {
-        return Result<GraphBuffer>::Failure(added.Error());
+        return Result<GraphTexture>::Failure(added.Error());
     }
 
     return irradiance;

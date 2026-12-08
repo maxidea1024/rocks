@@ -44,6 +44,10 @@
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
+#include <World/Lights/SkyLight.generated.h>
+#include <World/Lights/SkyLight.h>
+#include <World/Lights/SkyLightComponent.generated.h>
+#include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLight.generated.h>
 #include <World/Lights/SpotLight.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -487,8 +491,8 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
 // 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°). 원점에
-// height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)를
-// 둔다.
+// height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
+// real-time capture sky light(30.2절 RS7a2)를 둔다.
 Result<void> PopulateMain(World& world, void*) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
@@ -501,6 +505,35 @@ Result<void> PopulateMain(World& world, void*) noexcept {
 
     if (auto sky = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity())); !sky) {
         return Result<void>::Failure(sky.Error());
+    }
+
+    // sky light(Renderer 30.2절 RS7a2 — UE 기본 구성: real-time capture, 컴포넌트 기본
+    // Stationary)다.
+    auto skyLight = world.SpawnActorDeferred<SkyLight>(SpawnParams::At(Transform::Identity()));
+    if (!skyLight) {
+        return Result<void>::Failure(skyLight.Error());
+    }
+
+    ObjectHandle skyRoot;
+    if (auto found = world.With<Actor>(
+            skyLight.Value(),
+            [&skyRoot](Actor& actor) noexcept { skyRoot = actor.RootComponent(); });
+        !found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Result<void> realTime = Result<void>::Success();
+    if (auto set =
+            world.With<SkyLightComponent>(skyRoot,
+                                          [&realTime](SkyLightComponent& component) noexcept {
+                                              realTime = component.SetRealTimeCapture(true);
+                                          });
+        !set || !realTime) {
+        return Result<void>::Failure(!set ? set.Error() : realTime.Error());
+    }
+
+    if (auto finished = world.FinishSpawning(skyLight.Value()); !finished) {
+        return finished;
     }
 
     constexpr double MeshDistance = 400.0;

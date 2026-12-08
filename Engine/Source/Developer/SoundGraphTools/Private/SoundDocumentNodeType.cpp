@@ -29,6 +29,7 @@ constexpr StringView CategoryTransmission = "Transmission";
 constexpr StringView CategoryModulation = "Modulation";
 // 모듈레이션 노드 칸 번호의 "없음"이다(3.57.44절 f7c).
 constexpr int32 NoModulationSlot = -1;
+constexpr StringView CategoryExternalIo = "External IO";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -57,6 +58,17 @@ constexpr SoundDocumentNodeType RuntimeType(StringView type, StringView runtimeI
     result.settings = settings;
     result.displayName = displayName;
     result.category = category;
+    return result;
+}
+
+// 신호 버스 Read·Write 변형이다(3.57.44절 f7d — ints[0] 채널, ints[1] 버스 칸, Write는 sink).
+constexpr SoundDocumentNodeType SignalBusType(StringView type, StringView runtimeId, int32 channels,
+                                              StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, runtimeId, DocumentSettings(channels, NoModulationSlot), displayName,
+                    CategoryExternalIo);
+    result.properties = SoundDocumentProperties::SignalBus;
+    result.sink = runtimeId == "Sound.SignalBusWrite";
     return result;
 }
 
@@ -1077,6 +1089,17 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                     DocumentSettings3(NoModulationSlot, NoModulationSlot, NoModulationSlot),
                     "Mix Modulators", CategoryModulation),
         SoundDocumentProperties::MixModulators),
+    // f7d 신호 버스(3.57.44절)
+    SignalBusType("Sound.SignalBusRead.1", "Sound.SignalBusRead", 1, "Signal Bus Read (1 ch)"),
+    SignalBusType("Sound.SignalBusRead.2", "Sound.SignalBusRead", 2, "Signal Bus Read (2 ch)"),
+    SignalBusType("Sound.SignalBusRead.4", "Sound.SignalBusRead", 4, "Signal Bus Read (4 ch)"),
+    SignalBusType("Sound.SignalBusRead.6", "Sound.SignalBusRead", 6, "Signal Bus Read (6 ch)"),
+    SignalBusType("Sound.SignalBusRead.8", "Sound.SignalBusRead", 8, "Signal Bus Read (8 ch)"),
+    SignalBusType("Sound.SignalBusWrite.1", "Sound.SignalBusWrite", 1, "Signal Bus Write (1 ch)"),
+    SignalBusType("Sound.SignalBusWrite.2", "Sound.SignalBusWrite", 2, "Signal Bus Write (2 ch)"),
+    SignalBusType("Sound.SignalBusWrite.4", "Sound.SignalBusWrite", 4, "Signal Bus Write (4 ch)"),
+    SignalBusType("Sound.SignalBusWrite.6", "Sound.SignalBusWrite", 6, "Signal Bus Write (6 ch)"),
+    SignalBusType("Sound.SignalBusWrite.8", "Sound.SignalBusWrite", 8, "Signal Bus Write (8 ch)"),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

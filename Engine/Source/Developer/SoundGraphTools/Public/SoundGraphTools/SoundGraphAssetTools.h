@@ -59,6 +59,18 @@ SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistry& registry,
                              const ObjectAccessContext& access, Array<Guid>& modulators,
                              Array<Guid>& parameters) noexcept;
 
+// 문서가 쓰는 SignalBus 에셋 id 집합(id 순, 중복 없음, 0 제외 — SoundSignalBusProperties)을 out에
+// 채운다(먼저 비운다 — 3.57.44절 f7d). 오류: Record 손상, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+CollectSoundGraphSignalBusIds(const nodegraph::GraphDocument& document, Allocator& allocator,
+                              Array<Guid>& out) noexcept;
+
+// asset.signalBuses가 가리키는 에셋 id를 그 순서로 채운다(먼저 비운다). 오류: 객체를 찾지 못함·대표
+// 에셋이 아님(id 0) InvalidArgument, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                            const ObjectAccessContext& access, Array<Guid>& out) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 
 // asset 문서를 clips 표로 컴파일해 프로그램 byte를 bytes에 쓴다(bytes는 먼저 비운다). 진단은

@@ -22,12 +22,51 @@
 - **GetAttributes**(ME:6384–6640): `MaterialAttributesOut`은 그대로 지나가고 나머지 출력은 칸 값·기본값이다. **SetAttributes**(ME:6646–7047): 입력 기록(연결 없으면 빈 기록)을 복사해 연결된 속성 입력으로 덮는다. 두 노드 검사(노드 위치 InvalidProperty): 같은 Guid가 둘이면 "Duplicate attribute types.", 표에 없는 Guid면 "Property type doesn't exist, needs re-mapping?"(UE 문구).
 - **BlendAttributes**(ME:7075–7126): A·B 어느 쪽에든 있는 칸마다 속성 빈도로 방식을 고른다(정점 빈도 — WPO·CustomizedUV·FirstPersonInterpolationAlpha — 는 vertexAttributeBlendType, 나머지는 pixelAttributeBlendType). UseA·UseB는 그쪽 칸(없으면 칸 없음), Blend는 양쪽 값(없는 쪽은 기본값)이고 같은 IR 값이면 A(UE `AllowSkipAlphaComputationForMaterialBlend` 기본 참), ShadingModel은 Alpha ≥ 0.5면 B(UE `CompileShadingModelBlendFunction`), FrontMaterial은 섞지 않는다(UE `CompileSubstrateBlendFunction`은 INDEX_NONE — 칸 없음), 그 밖은 lerp(A, B, Alpha). Alpha가 연결되지 않으면 Blend 칸은 없음이다(UE `Lerp`가 INDEX_NONE — 쓰는 곳 기본값).
 - **Blend**(다형, UE MIR:3857–3989): A·B 둘 다 없으면 "No input value provided.", 한쪽만 없으면 다른 쪽 타입의 0 상수, Alpha 기본 0. 공통 타입으로 맞춘 뒤 Float·Double은 lerp, 정수·Bool은 Alpha < 0.5면 A 아니면 B, 속성 집합은 칸마다(정점 방식은 WPO만 — MIR `BlendAggregate`:3830–3834, 고전 BlendAttributes와 다르다) 같은 규칙이다(속성 pixelAttributesBlendMode·vertexAttributesBlendMode). 표면은 "Cannot blend values of type 'Surface'."(V1 — MIR은 기본 slab으로 바꾼다, Rocks는 막는다, 편차), 그 밖 "Cannot blend values of type '<형>'.".
-- **Aggregate**(MaterialAttributes 종류, UE MIR:3919–3955): PrototypeInput이 속성 집합이면 그 기록에서, 연결이 없으면 빈 기록에서 시작한다(수 값이면 V1). 이름 입력 중 연결된 것이 칸을 덮는다. `Result`는 기록, `<이름>Out`은 칸 값·기본값이다. 이름이 표(내장 → 등록 순)에 없으면 노드 위치 InvalidProperty "Unknown material attribute '<이름>'"다. UserDefined 종류는 PrerequisiteMissing(MPQ-MaterialAggregate)이다.
+- **Aggregate**(MaterialAttributes 종류, UE MIR:3919–3955): PrototypeInput이 속성 집합이면 그 기록에서, 연결이 없으면 빈 기록에서 시작한다(수 값이면 V1). 이름 입력 중 연결된 것이 칸을 덮는다. `Result`는 기록, `<이름>Out`은 칸 값·기본값이다. 이름이 표(내장 → 등록 순)에 없으면 노드 위치 InvalidProperty "Unknown material attribute '<이름>'"다. UserDefined 종류는 아래 "사용자 aggregate"다(개정 88).
 - **BlendAttributes 같은 값.** A·B 칸 값이 같은 IR 값이면 Alpha를 보기 전에 그 값이다(UE ME:7108–7112 — Alpha가 없어도 칸이 남는다).
 - **진단 형 이름.** 속성 집합은 "MaterialAttributes", 표면은 "Substrate"다(UE DescribeType — HT:3132·3143).
 - **실행 중 선택.** Select·Branch가 속성 집합 둘을 고르면 칸마다 고른 새 기록이다(UE 고전은 속성마다 compile하므로 `If`·실행 중 스위치가 속성마다 동작한다 — 한쪽에만 있는 칸은 다른 쪽이 기본값). 번역 때 고르는 스위치·재경유는 값을 그대로 넘긴다(6.9절).
 - **출력 노드 `useMaterialAttributes`**(UE `UMaterial::CompilePropertyEx` — Material.cpp:7212–7266): `Attributes` 핀이 활성이고 개별 핀(Surface·Opacity·OpacityMask·AO·WPO·PDO·Refraction·SurfaceThickness·CustomizedUv0–7·Displacement)은 비활성이다(연결은 V5 경고 — UE는 개별 핀을 읽지 않는다). 진입점은 칸에서 읽는다: WPO·CustomizedUV i(정점·이전 정점 문맥, CustomizedUV는 6.9절 MS2b4a 규칙 — 칸이 없으면 TexCoord(i)), Opacity·OpacityMask·PDO·AO·Refraction·SurfaceThickness(픽셀, 6.10절 활성 규칙 그대로, 칸이 없으면 기본값), Displacement는 칸이 있으면 개별 핀과 같은 NotYetLowered "Displacement attribute is not translated in this stage yet"(Attributes 핀 위치 — 개별 Displacement 핀 연결은 다른 개별 핀처럼 V5다). 표면은 FrontMaterial 칸이 있으면 그 표면, 없으면 `SurfaceFromAttributes`와 같은 변환(shadingModelOverride DefaultLit, 물 계수 기본 — UE 숨은 변환 `SubstrateConvertMaterialAttributes::CompileCommon`, HT:1545–1560)이다. custom 속성 칸은 custom 출력이 된다(UE `CompileMaterialAttributesCustomOutputs` — 같은 종류의 노드가 있으면 노드가 이긴다, 6.11절 MS2d3 규칙).
 - **SurfaceFromAttributes**(UE `SubstrateConvertMaterialAttributes` — MaterialExpressionSubstrate.cpp:3957–4156)는 `SurfaceFromShadingModel`과 같은 기록을 만든다. 입력 읽기는 "값 원천"(핀 연결 또는 속성 칸)으로 나눈다: 고전 입력 칸(BaseColor·Metallic·Specular·Roughness·Anisotropy·EmissiveColor·SubsurfaceColor·CustomData0·CustomData1·Opacity·Normal)은 속성 칸, ShadingModel은 칸이 있으면 그 값 아니면 `shadingModelOverride`, Tangent는 Anisotropy 칸이 있을 때만 칸(UE :3993–4003), ClearCoatBottomNormal·CustomEyeTangent·TransmittanceColor·ThinTranslucentSurfaceCoverage는 custom 속성 칸, 물 계수는 노드 핀이다. 속성 입력이 연결되지 않으면 모든 칸이 없음이다(UE `CompileDefaultSlab`).
+
+**사용자 aggregate(MPQ-MaterialAggregate 해소, 개정 88).** UE 5.8 `UMaterialAggregate`(`RE/Public/Materials/MaterialAggregate.h:80–103`, `RE/Private/Materials/MaterialAggregate.cpp`)와 새 번역기 동작(`MaterialIREmitter.cpp:498–527, 739–757, 1580–1693, 3098–3160, 3185–3200`, MIR:3793–3957)을 따른다. UE에서도 새 번역기 전용이다.
+- **에셋.** `MaterialAggregate`(Material 모듈, `Asset` 파생 — UE `UDataAsset`). 필드 `attributes : Array<MaterialAggregateAttribute>`는 EditorOnly다(번역만 읽고 쿠킹 데이터가 없다 — 함수처럼 Build 의존으로만 다룬다, 4.2절). `MaterialAggregateAttribute`(Material 모듈 struct): `name : Name`, `type : MaterialAggregateAttributeType`(기본 Float4), `aggregate : ObjectRef<MaterialAggregate>`(type이 Aggregate일 때만 보인다 — ShowIf, UE `EditConditionHides`), `defaultValue : Vec4`. 열거 `MaterialAggregateAttributeType`(MaterialSchema)은 UE `EMaterialAggregateAttributeType`과 같은 순서·이름이다: Bool1–Bool4·UInt1–UInt4·Float1–Float4·Normal·ShadingModel·MaterialAttributes·SubstrateData·Aggregate.
+- **Build 의존.** Aggregate 노드의 `userAggregate`는 참조 선언(역할 `Aggregate` — 19.4.3절, 기대 클래스 `MaterialAggregate`)이라 그래프 Build 의존 hook이 더한다(종류가 MaterialAttributes인데 남은 값도 의존이다 — 번역은 읽지 않는다). `MaterialAggregate`의 Build 의존 hook은 칸의 중첩 `aggregate`를 더한다. 자기 참조는 건너뛴다(번역이 순환으로 진단한다).
+- **원본 공급.** `MaterialSourceProvider::FindAggregate(AssetId) → const MaterialAggregateSnapshot*`(기본 nullptr — 19.4.2절). snapshot은 표시 이름과 칸 목록(이름·종류·중첩 AssetId·기본값 float 4개)이다. 쿠킹 모으기는 역할 Aggregate 참조를 열어 클래스를 검사하고 칸을 복사하며, 중첩 참조를 같은 역할로 전이로 연다(12.8절 MS3c). 번역 키 의존 값은 표시 이름과 칸 정규 바이트(이름·종류 번호·중첩 AssetId·기본값 4개)다(12.2절).
+- **배치 해석.** 번역이 aggregate를 처음 쓸 때 snapshot에서 칸 배치(칸마다 IR 형, 중첩 배치 번호)를 만든다. 중첩은 재귀이고 번역 하나에서 aggregate마다 한 번이다. 읽은 aggregate(중첩 포함)는 번역 결과 `dependencies`(역할 Aggregate)에 든다. 오류는 노드 위치다(Rocks 문구 — UE는 아래 경우를 진단하지 않는다).
+  - snapshot 없음: MissingInput "Material aggregate asset is not available"(함수와 같은 규칙).
+  - 빈 이름: InvalidProperty "Material aggregate '<a>' has an attribute without a name".
+  - 같은 이름 둘: InvalidProperty "Material aggregate '<a>' has duplicate attribute '<n>'". UE는 첫 칸을 찾지만 Rocks는 이름으로 칸을 정하므로 막는다. 이름 비교는 Name과 같이 ASCII 대소문자를 무시한다(UE FName — 노드 동적 핀 키도 Name이다). 노드 이름 입력과 칸의 대응도 같은 비교다.
+  - Aggregate 칸에 참조 없음: InvalidProperty "Attribute '<n>' of material aggregate '<a>' has no aggregate". UE는 null 형이 되어 깨진다.
+  - 순환: FunctionCycle "Material aggregate '<a>' references itself". UE는 PostLoad·편집 때 그 참조를 지운다(`ClearCyclicDependencies`). Rocks는 조용히 바꾸지 않고 진단한다(편차).
+  - 기본값이 유한하지 않거나, UInt 칸 기본값이 음수 또는 uint32 밖: InvalidProperty "Default value of attribute '<n>' in material aggregate '<a>' is out of range". 쓰는 성분만 본다.
+  - 중첩 깊이가 64(`MaxMaterialAggregateNesting`)를 넘음: V9 BudgetExceeded "Material aggregate nesting is too deep"(순환이 아닌 긴 사슬 — 번역 재귀가 C++ 스택을 쓴다).
+- **값.** IR `AggregateRef`(번호 97, 타입 `IrScalar::Aggregate`(8) 성분 1 — 속성 집합과 같은 불투명 규칙)의 즉시값 [0]은 번역기 aggregate 기록 번호다. 기록은 배치 번호와 칸마다의 IR 값이다. 모든 칸이 찬다(UE `Aggregate`가 composite를 칸마다 채우는 것과 같다 — 쓰지 않는 칸은 DCE가 지운다). 칸 IR 형:
+
+  | 칸 종류 | IR 형 | 기본값(UE `EmitAttributeDefaultValue`) |
+  |---|---|---|
+  | Bool1–4 | bool n | `defaultValue` 앞 n 성분, 0이 아니면 참 |
+  | UInt1–4 | uint n(UE MIR은 Integer — Rocks 정수 종류는 UInt) | 앞 n 성분을 0쪽으로 자름 |
+  | Float1–4 | float n | 앞 n 성분 |
+  | Normal | float3 | 속성 Normal 기본값(`tangentSpaceNormal`이면 (0, 0, 1), 아니면 정점 노멀) |
+  | ShadingModel | uint(Rocks 속성 ShadingModel과 같다 — UE int) | 머티리얼 `traits.shadingModel` 번호(UE `GetShadingModels().GetFirstShadingModel()` — MaterialIREmitter.cpp:1616). FromMaterialExpression이면 DefaultLit(개정 58 숨은 변환과 같다), 지원하지 않는 preset은 InvalidProperty "Shading model is not supported: <이름>"(SurfaceFromShadingModel과 같다) |
+  | MaterialAttributes | 속성 집합 | 빈 기록 |
+  | SubstrateData | 표면 | 기본 표면(`SurfaceFromAttributes`에 입력이 없을 때와 같다 — UE `SubstrateDefaultSlab`). 번역마다 한 값을 만들어 같이 쓴다(UE 기본 slab이 값 하나로 합쳐지는 것과 같다 — 둘 다 기본값인 표면 칸이 선택에서 접힌다) |
+  | Aggregate | 그 aggregate | 그 aggregate의 기본값 기록 |
+
+  생성 원문에는 aggregate 형이 나오지 않고 칸 값만 나온다. UE는 HLSL struct를 선언하지만 결과 값은 같다.
+- **칸 값 맞춤**(UE MIR `Cast` — 고전 5.3절과 다르다). 수 칸은 수 값만 받는다: 스칼라는 복제, 넓히면 0으로 채움, 좁히면 앞 성분, 수 종류(Bool 포함)는 변환한다. 다른 칸은 같은 형만 받는다(속성 집합·표면·같은 aggregate). 아니면 TypeMismatch "Cannot construct a '<칸 형>' from a '<값 형>'."다(UE 문구). 진단의 aggregate 형 이름은 그 aggregate 표시 이름이다.
+- **Aggregate 노드 UserDefined**(UE MIR:3919–3957).
+  - `userAggregate`가 비면 MissingInput "Unspecified material aggregate."(UE 문구).
+  - PrototypeInput은 같은 aggregate 값이어야 한다. aggregate가 아니면 TypeMismatch "Expected an aggregate value, got a '<형>' instead.", 다른 aggregate면 "Expected a value of aggregate type '<a>', got a value of aggregate type '<b>' instead."(UE `CheckIsAggregate` 문구). 연결이 없으면 기본값 기록에서 시작한다.
+  - 이름 입력 중 연결된 것이 칸을 덮는다. 이름이 aggregate에 없으면 InvalidProperty "Unknown material aggregate attribute '<n>'"다. UE는 그 배정을 버리고 출력 색인이 깨진다. Rocks는 MaterialAttributes 종류와 같이 진단한다.
+  - `Result`는 기록, `<이름>Out`은 칸 값이다. 덮을 칸이 없고 Prototype이 있으면 Prototype 값 그대로다(UE no-op).
+- **선택·분기.** Select·Branch에 같은 aggregate 둘이 오면 칸마다 고른 새 기록이다. 같은 IR 값인 칸은 그대로 둔다(UE 분기의 칸 접기). 다른 aggregate이거나 한쪽만 aggregate면 TypeMismatch(위 `CheckIsAggregate` 문구)다. 표면 칸의 값이 서로 다르면 TypeMismatch "Cannot select values of type 'Substrate'"다(Rocks 표면은 선택에 들어가지 못한다).
+- **Blend**(UE `BlendAggregate`). 같은 aggregate 둘은 칸마다 pixelAttributesBlendMode로 섞는다(UseA·UseB·Blend). 칸 형별 규칙은 위 Blend와 같다: 중첩 속성 집합은 속성 집합 규칙, 중첩 aggregate는 재귀, 표면은 "Cannot blend values of type 'Surface'."(위 Blend 문구). 한쪽이 비면 다른 쪽 aggregate의 기본값 기록이다(UE `ConstantDefault`). 다른 aggregate 둘이거나 한쪽만 aggregate면 TypeMismatch "Cannot blend values of type '<a>' and '<b>'."다(Rocks 문구 — UE는 공통 형 실패).
+- **그 밖 자리.** 함수 입력(FunctionInput 형에 aggregate가 없다 — UE와 같다)·custom HLSL·보간기·출력 노드 핀처럼 수나 정해진 형을 받는 자리에는 들어가지 못한다(불투명 V1 "Material aggregate value cannot be used here" — 암묵 변환 자리와 불투명 값 거부 자리가 같은 문구다). 재경유·번역 때 스위치·함수 출력은 값을 그대로 넘긴다.
+- **스키마 핀.** UserDefined 동적 핀은 Any다. 스키마는 에셋을 열지 않고, 번역이 칸 형으로 맞춘다. UE는 칸 형과 Prototype 이름(aggregate 이름)을 핀에 보인다(편차 — 노드 표시는 Strata 편집기가 snapshot으로 채울 수 있다, MS5).
+- **lowering 버전.** `Material.Aggregate`의 loweringVersion은 2다.
+- **선행 번호.** 19.4.1절에서 `MPQ-MaterialAggregate`를 지운다. `MaterialPrerequisite` 값이 하나씩 당겨진다(하위 호환 없음 — Pending 즉시값만 바뀐다).
 
 **MS2e2 원본 공급·함수.**
 - **원본 공급.** 번역 입력 `sources`(`MaterialSourceProvider` — 19.4.2절)가 `FindFunction(AssetId)`·`FindMaterial(AssetId)`로 `MaterialGraphSnapshot`(에셋 id, 표시 이름, 그래프 문서, 함수 용도)을 준다. 문서의 Name은 번역 입력 `names`와 같은 pool이어야 한다. 함수 인스턴스는 provider가 기반 함수 snapshot으로 푼다(override 적용은 MS6 — 15장 "함수·인스턴스"). 컬렉션은 MS2c의 값 목록을 그대로 쓴다(19.4.2절 `FindCollection`을 값 목록으로 바꾼다 — 개정).

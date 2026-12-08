@@ -659,6 +659,7 @@ struct WorldBodyAccess {
         graph.hooks = options.hooks;
         graph.policy.skippedFlags = options.skippedFlags;
         graph.policy.excludedFlags = excluded;
+        graph.skipNodes = options.skipNodes;
 
         if (judged.readOnly) {
             graph.policy.newerVersion = NewerVersionPolicy::LoadNewerSkippingUnknown;
@@ -683,6 +684,10 @@ struct WorldBodyAccess {
         made.changedDefaults_ = Move(judged.changedDefaults);
         made.readOnly_ = judged.readOnly;
         made.diagnostic_ = options.diagnostic;
+        made.afterApply_ = options.afterApply;
+        made.afterApplyUser_ = options.afterApplyUser;
+        made.skipNodes_ = options.skipNodes;
+        made.limits_ = options.limits;
         return Out::Success(Move(stage.Value()));
     }
 
@@ -695,6 +700,25 @@ struct WorldBodyAccess {
             SetDiagnostic(stage.diagnostic_, AssetDiagnosticCode::CorruptPackage);
             return Result<void>::Failure(ErrorCode::CorruptData);
         };
+        // 삭제 표지는 호출자 인자라 graph Validate(InvalidArgument를 본문 손상으로 바꾼다) 전에
+        // NodeTable로 길이와 선언 subobject 직접 표지를 본다. NodeTable을 못 읽으면 graph
+        // Validate가 그 손상을 알린다.
+        if (stage.skipNodes_.Size() != 0) {
+            Array<GraphNodeTableEntry> entries(stage.allocator_);
+            if (ReadGraphNodeTable(stage.allocator_, stage.bytes_, stage.limits_, entries)) {
+                if (entries.Size() != stage.skipNodes_.Size()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                for (usize node = 0; node < entries.Size(); ++node) {
+                    if (stage.skipNodes_[node] != 0 &&
+                        entries[node].kind == GraphNodeKindDeclaredSubobject) {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+                }
+            }
+        }
+
         ObjectGraphInput input;
         input.bytes = stage.bytes_;
         if (auto valid = stage.graph_.Validate(input); !valid) {
@@ -716,6 +740,7 @@ struct WorldBodyAccess {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        usize removed = 0;
         for (usize node = 0; node < count; ++node) {
             auto summary = stage.graph_.NodeSummary(node);
             if (!summary) {
@@ -723,6 +748,9 @@ struct WorldBodyAccess {
             }
 
             const GraphNodeSummary& value = summary.Value();
+            // 타입이 빈 채 남는 것은 삭제된 선언 subobject 노드뿐이다(소유 노드 schema로 풀지
+            // 않는다).
+            removed += value.removed && value.declaredSubobject ? 1 : 0;
             // 표는 TypeId 정렬이라 이진 탐색한다(노드는 1M까지).
             usize low = 0;
             usize high = stage.types_.Size();
@@ -779,9 +807,10 @@ struct WorldBodyAccess {
         }
 
         // 건너뛴 노드가 있으면 그 타입만 쓰던 행(타입 없는 건너뛴 선언 subobject)이 쓰이지 않을 수
-        // 있다 — 그때는 쓰이지 않는 행을 손상으로 보지 않는다.
+        // 있다 — 그때는 쓰이지 않는 행을 손상으로 보지 않는다(삭제 표지 skipNodes는 선언 subobject
+        // 노드가 삭제됐을 때만 — 삭제된 객체 노드는 NodeTable 타입으로 행을 쓴다).
         for (const bool used : typeUsed) {
-            if (!used && stage.skipHooks_.skipped == 0) {
+            if (!used && stage.skipHooks_.skipped == 0 && removed == 0) {
                 return corrupt();
             }
         }
@@ -896,6 +925,15 @@ struct WorldBodyAccess {
 
         if (auto applied = stage.graph_.ApplyFields(transaction); !applied) {
             return fail(applied.Error());
+        }
+
+        // 필드 적용 뒤·Required 검사 전 콜백(프리팹 override — Docs/Design/Prefab 13.5절).
+        if (stage.afterApply_ != nullptr) {
+            if (auto after =
+                    stage.afterApply_(transaction, stage.graph_.Nodes(), stage.afterApplyUser_);
+                !after) {
+                return fail(after.Error());
+            }
         }
 
         if (auto checked = stage.graph_.CheckRequired(transaction); !checked) {

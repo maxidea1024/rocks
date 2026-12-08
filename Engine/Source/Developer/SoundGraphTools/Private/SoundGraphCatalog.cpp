@@ -127,6 +127,10 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
         return GeneratedType<SoundMixModulatorsProperties>::Id();
     }
 
+    if (type.properties == SoundDocumentProperties::SignalBus) {
+        return GeneratedType<SoundSignalBusProperties>::Id();
+    }
+
     switch (type.role) {
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();

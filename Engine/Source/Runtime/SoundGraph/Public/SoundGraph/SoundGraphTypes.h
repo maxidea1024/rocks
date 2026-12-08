@@ -44,6 +44,8 @@ inline constexpr uint32 MaxSoundGraphAddresses = 64;
 // 프로그램 하나의 모듈레이터 칸·모듈레이션 매개변수 칸 수 상한이다(3.57.44절 f7c — 에셋 표).
 inline constexpr uint32 MaxSoundGraphModulators = 16;
 inline constexpr uint32 MaxSoundGraphModulationParameters = 16;
+// 프로그램 하나의 신호 버스 칸 수 상한이다(3.57.44절 f7d — 에셋 표).
+inline constexpr uint32 MaxSoundGraphSignalBuses = 16;
 inline constexpr uint32 MaxSoundGraphArray = 256;
 // Clip 값의 "clip 없음" 번호다(SoundValue::intValue — 빌더 clip 표 번호, 3.57.17절). 연결도
 // 기본값도 없는 Clip 입력은 clip 없음이다.

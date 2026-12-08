@@ -1,7 +1,7 @@
 #include <Core/Text/String.h>
-#include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/MaterialAttributesNodeEnums.h>
 
+#include "DiagnosticText.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 
@@ -602,6 +602,139 @@ StringView AttributeTypeName(IrType type) noexcept {
     return LoweringTypeName(type);
 }
 
+// 값 둘의 혼합이다(UE MIR Blend·BlendAggregate — MIR:3816–3901). 속성 집합은 칸마다(정점 방식은
+// WPO만), 사용자 aggregate는 칸마다 pixel 방식으로 재귀하고(6.12절 개정 88), 수는 lerp·선택이다.
+// 형이 맞지 않으면 진단하고 NoIrValue다.
+Result<IrValueId> BlendValues(LoweringContext& context, LayerBlendMode pixel, LayerBlendMode vertex,
+                              IrValueId first, IrValueId second, IrValueId alpha) noexcept {
+    if (first == NoIrValue && second == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    // 한쪽만 없으면(표면처럼 기본값이 없는 형) 아래 불투명 오류다.
+    const IrType a = first != NoIrValue ? context.TypeOf(first) : IrFloat(1);
+    const IrType b = second != NoIrValue ? context.TypeOf(second) : IrFloat(1);
+    SystemAllocator scratch;
+    if (a.IsAttributes() && b.IsAttributes()) {
+        Array<AttributeEntry> left(scratch);
+        Array<AttributeEntry> right(scratch);
+        auto copiedA = context.CopyAttributes(first, left);
+        auto copiedB = context.CopyAttributes(second, right);
+        if (!copiedA || !copiedB) {
+            return Result<IrValueId>::Failure(!copiedA ? copiedA.Error() : copiedB.Error());
+        }
+
+        return BlendRecords(context, static_cast<MaterialAttributeBlend>(pixel),
+                            static_cast<MaterialAttributeBlend>(vertex), left.View(), right.View(),
+                            alpha, true);
+    }
+
+    if (a.IsAggregate() || b.IsAggregate()) {
+        Array<IrValueId> left(scratch);
+        Array<IrValueId> right(scratch);
+        uint32 leftLayout = NoAggregateLayout;
+        uint32 rightLayout = NoAggregateLayout;
+        auto copiedA = context.CopyAggregate(first, leftLayout, left);
+        auto copiedB = context.CopyAggregate(second, rightLayout, right);
+        if (!copiedA || !copiedB) {
+            return Result<IrValueId>::Failure(!copiedA ? copiedA.Error() : copiedB.Error());
+        }
+
+        if (!copiedA.Value() || !copiedB.Value() || leftLayout != rightLayout) {
+            String message(scratch);
+            const DiagnosticTextPart parts[] = {
+                DiagnosticWord("Cannot blend values of type '"),
+                DiagnosticWord(context.ValueTypeName(first)), DiagnosticWord("' and '"),
+                DiagnosticWord(context.ValueTypeName(second)), DiagnosticWord("'.")};
+            if (auto appended = AppendDiagnosticText(message, parts); !appended) {
+                return Result<IrValueId>::Failure(appended.Error());
+            }
+
+            if (auto reported = context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
+                                              message.View());
+                !reported) {
+                return Result<IrValueId>::Failure(reported.Error());
+            }
+
+            return Result<IrValueId>::Success(NoIrValue);
+        }
+
+        // 사용자 aggregate 칸은 늘 pixel 방식이다(UE BlendAggregate — 정점 방식은
+        // MaterialAttributes의 WPO만).
+        Array<IrValueId> blended(scratch);
+        for (usize index = 0; index < left.Size(); ++index) {
+            IrValueId value = left[index];
+            if (pixel == LayerBlendMode::UseB) {
+                value = right[index];
+            } else if (pixel == LayerBlendMode::Blend) {
+                auto mixed = BlendValues(context, pixel, vertex, left[index], right[index], alpha);
+                if (!mixed || mixed.Value() == NoIrValue) {
+                    return mixed;
+                }
+
+                value = mixed.Value();
+            }
+
+            if (auto added = blended.TryPushBack(value); !added) {
+                return Result<IrValueId>::Failure(added.Error());
+            }
+        }
+
+        return context.MakeAggregate(leftLayout, blended.View());
+    }
+
+    if (a.IsOpaque() || b.IsOpaque() || first == NoIrValue || second == NoIrValue) {
+        String message(scratch);
+        const StringView parts[] = {"Cannot blend values of type '",
+                                    AttributeTypeName(a.IsOpaque() ? a : b), "'."};
+        for (StringView part : parts) {
+            if (auto appended = message.TryAppend(part); !appended) {
+                return Result<IrValueId>::Failure(appended.Error());
+            }
+        }
+
+        if (auto reported =
+                context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(), message.View());
+            !reported) {
+            return Result<IrValueId>::Failure(reported.Error());
+        }
+
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const IrValueId pair[] = {first, second};
+    auto common = context.CommonType(Span<const IrValueId>(pair, 2), NumberRule::Equality);
+    if (!common || !common.Value()) {
+        return common ? Result<IrValueId>::Success(NoIrValue)
+                      : Result<IrValueId>::Failure(common.Error());
+    }
+
+    const IrType type = common.Value().Value();
+    auto x = context.Cast(first, type);
+    auto y = context.Cast(second, type);
+    if (!x || !y) {
+        return !x ? Move(x) : Move(y);
+    }
+
+    if (type.scalar == IrScalar::Float || type.scalar == IrScalar::Double) {
+        return context.Ternary(IrOp::Lerp, x.Value(), y.Value(), alpha, NumberRule::Arithmetic);
+    }
+
+    // 정수·Bool은 Alpha < 0.5면 A다.
+    auto threshold = context.FloatScalar(AttributeIntegerThreshold);
+    if (!threshold) {
+        return threshold;
+    }
+
+    auto condition =
+        context.Binary(IrOp::LessThan, alpha, threshold.Value(), NumberRule::FloatOnly);
+    if (!condition) {
+        return condition;
+    }
+
+    return context.Select(condition.Value(), x.Value(), y.Value());
+}
+
 // UE Blend(MIR:3857–3989 — NewMaterialTranslator 전용, MD10).
 Result<void> LowerBlend(LoweringContext& context) noexcept {
     int64 pixel = static_cast<int64>(LayerBlendMode::Blend);
@@ -650,9 +783,28 @@ Result<void> LowerBlend(LoweringContext& context) noexcept {
         }
 
         const IrType other = context.TypeOf(sides[1 - index]);
-        auto fallback = other.IsAttributes() ? context.MakeAttributes({})
-                        : other.IsOpaque()   ? Result<IrValueId>::Success(NoIrValue)
-                                             : context.Zero(other);
+        Result<IrValueId> fallback = Result<IrValueId>::Success(NoIrValue);
+        if (other.IsAttributes()) {
+            fallback = context.MakeAttributes({});
+        } else if (other.IsAggregate()) {
+            // 사용자 aggregate는 그 기본값 기록이다(UE ConstantDefault — 6.12절 개정 88).
+            SystemAllocator scratch;
+            Array<IrValueId> slots(scratch);
+            uint32 layout = NoAggregateLayout;
+            auto copied = context.CopyAggregate(sides[1 - index], layout, slots);
+            if (!copied) {
+                return Result<void>::Failure(copied.Error());
+            }
+
+            fallback = copied.Value() ? context.AggregateDefault(layout)
+                                      : Result<IrValueId>::Success(NoIrValue);
+            if (fallback && fallback.Value() == NoIrValue) {
+                // 기본값 만들기가 이미 진단했다.
+                return Result<void>::Success();
+            }
+        } else if (!other.IsOpaque()) {
+            fallback = context.Zero(other);
+        }
         if (!fallback) {
             return Result<void>::Failure(fallback.Error());
         }
@@ -682,83 +834,179 @@ Result<void> LowerBlend(LoweringContext& context) noexcept {
         alpha = coerced.Value();
     }
 
-    const IrType a = sides[0] != NoIrValue ? context.TypeOf(sides[0]) : IrFloat(1);
-    const IrType b = sides[1] != NoIrValue ? context.TypeOf(sides[1]) : IrFloat(1);
-    if (a.IsAttributes() && b.IsAttributes()) {
-        SystemAllocator scratch;
-        Array<AttributeEntry> first(scratch);
-        Array<AttributeEntry> second(scratch);
-        auto copiedA = context.CopyAttributes(sides[0], first);
-        auto copiedB = context.CopyAttributes(sides[1], second);
-        if (!copiedA || !copiedB) {
-            return Result<void>::Failure(!copiedA ? copiedA.Error() : copiedB.Error());
-        }
-
-        auto blended = BlendRecords(context, static_cast<MaterialAttributeBlend>(pixel),
-                                    static_cast<MaterialAttributeBlend>(vertex), first.View(),
-                                    second.View(), alpha, true);
-        if (!blended) {
-            return Result<void>::Failure(blended.Error());
-        }
-
-        return context.Output("Result", blended.Value());
+    auto blended = BlendValues(context, static_cast<LayerBlendMode>(pixel),
+                               static_cast<LayerBlendMode>(vertex), sides[0], sides[1], alpha);
+    if (!blended || blended.Value() == NoIrValue) {
+        return blended ? Result<void>::Success() : Result<void>::Failure(blended.Error());
     }
 
-    if (a.IsOpaque() || b.IsOpaque() || sides[0] == NoIrValue || sides[1] == NoIrValue) {
-        SystemAllocator scratch;
-        String message(scratch);
-        const StringView parts[] = {"Cannot blend values of type '",
-                                    AttributeTypeName(a.IsOpaque() ? a : b), "'."};
-        for (StringView part : parts) {
-            if (auto appended = message.TryAppend(part); !appended) {
+    return context.Output("Result", blended.Value());
+}
+
+// UE Aggregate의 UserDefined 종류다(MIR:3919–3957, 6.12절 개정 88).
+Result<void> LowerUserAggregate(LoweringContext& context) noexcept {
+    Guid asset;
+    auto read = context.ReadAssetReference("userAggregate", asset);
+    if (!read || !read.Value()) {
+        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    }
+
+    if (asset == Guid{}) {
+        return context.Error(MaterialDiagnosticCode::MissingInput, StringView(),
+                             "Unspecified material aggregate.");
+    }
+
+    auto resolved = context.ResolveAggregate(asset);
+    if (!resolved || resolved.Value() == NoAggregateLayout) {
+        return resolved ? Result<void>::Success() : Result<void>::Failure(resolved.Error());
+    }
+
+    const uint32 layout = resolved.Value();
+    SystemAllocator scratch;
+    Array<IrValueId> values(scratch);
+    auto connected = context.IsConnected("PrototypeInput");
+    if (!connected) {
+        return Result<void>::Failure(connected.Error());
+    }
+
+    IrValueId prototype = NoIrValue;
+    if (connected.Value()) {
+        auto value = context.Input("PrototypeInput");
+        if (!value || value.Value() == NoIrValue) {
+            return value ? Result<void>::Success() : Result<void>::Failure(value.Error());
+        }
+
+        uint32 prototypeLayout = NoAggregateLayout;
+        auto copied = context.CopyAggregate(value.Value(), prototypeLayout, values);
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        if (!copied.Value() || prototypeLayout != layout) {
+            // UE CheckIsAggregate 문구다.
+            String message(scratch);
+            const DiagnosticTextPart mismatch[] = {
+                DiagnosticWord("Expected a value of aggregate type '"),
+                DiagnosticWord(context.AggregateLayoutAt(layout).name),
+                DiagnosticWord("', got a value of aggregate type '"),
+                DiagnosticWord(context.ValueTypeName(value.Value())), DiagnosticWord("' instead.")};
+            const DiagnosticTextPart notAggregate[] = {
+                DiagnosticWord("Expected an aggregate value, got a '"),
+                DiagnosticWord(context.ValueTypeName(value.Value())), DiagnosticWord("' instead.")};
+            auto appended = copied.Value() ? AppendDiagnosticText(message, mismatch)
+                                           : AppendDiagnosticText(message, notAggregate);
+            if (!appended) {
                 return appended;
+            }
+
+            return context.Error(MaterialDiagnosticCode::TypeMismatch, "PrototypeInput",
+                                 message.View());
+        }
+
+        prototype = value.Value();
+    } else {
+        const uint32 count = context.AggregateLayoutAt(layout).slotCount;
+        for (uint32 index = 0; index < count; ++index) {
+            auto value = context.AggregateSlotDefault(context.AggregateSlotAt(layout, index));
+            if (!value || value.Value() == NoIrValue) {
+                return value ? Result<void>::Success() : Result<void>::Failure(value.Error());
+            }
+
+            if (auto added = values.TryPushBack(value.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    auto pins = context.DynamicPins();
+    if (!pins) {
+        return Result<void>::Failure(pins.Error());
+    }
+
+    // 동적 입력은 칸 이름이다(19.13절 — 키 = 이름). 출력은 같은 순서의 입력 칸이다.
+    Array<uint32> pinSlots(scratch);
+    bool assigned = false;
+    const uint32 count = context.AggregateLayoutAt(layout).slotCount;
+    for (const nodegraph::PinDescriptor& pin : pins.Value()) {
+        if (pin.direction != nodegraph::PinDirection::Input) {
+            continue;
+        }
+
+        auto name = context.Names().Acquire(pin.key);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        uint32 slot = count;
+        for (uint32 index = 0; index < count; ++index) {
+            if (SameAggregateSlotName(context.AggregateSlotAt(layout, index).name,
+                                      name.Value().View())) {
+                slot = index;
+                break;
             }
         }
 
-        return context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(), message.View());
-    }
+        if (slot == count) {
+            String message(scratch);
+            const DiagnosticTextPart parts[] = {
+                DiagnosticWord("Unknown material aggregate attribute '"),
+                DiagnosticWord(name.Value().View()), DiagnosticWord("'")};
+            if (auto appended = AppendDiagnosticText(message, parts); !appended) {
+                return appended;
+            }
 
-    const IrValueId pair[] = {sides[0], sides[1]};
-    auto common = context.CommonType(Span<const IrValueId>(pair, 2), NumberRule::Equality);
-    if (!common || !common.Value()) {
-        return common ? Result<void>::Success() : Result<void>::Failure(common.Error());
-    }
-
-    const IrType type = common.Value().Value();
-    auto x = context.Cast(sides[0], type);
-    auto y = context.Cast(sides[1], type);
-    if (!x || !y) {
-        return Result<void>::Failure(!x ? x.Error() : y.Error());
-    }
-
-    if (type.scalar == IrScalar::Float || type.scalar == IrScalar::Double) {
-        auto lerped =
-            context.Ternary(IrOp::Lerp, x.Value(), y.Value(), alpha, NumberRule::Arithmetic);
-        if (!lerped) {
-            return Result<void>::Failure(lerped.Error());
+            return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                 message.View());
         }
 
-        return context.Output("Result", lerped.Value());
+        auto value = context.DynamicInput(pin.key, Optional<float>(), false);
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (value.Value() != NoIrValue) {
+            auto fitted = context.FitAggregateSlot(
+                value.Value(), context.AggregateSlotAt(layout, slot), StringView());
+            if (!fitted || fitted.Value() == NoIrValue) {
+                return fitted ? Result<void>::Success() : Result<void>::Failure(fitted.Error());
+            }
+
+            values[slot] = fitted.Value();
+            assigned = true;
+        }
+
+        if (auto added = pinSlots.TryPushBack(slot); !added) {
+            return added;
+        }
     }
 
-    // 정수·Bool은 Alpha < 0.5면 A다.
-    auto threshold = context.FloatScalar(AttributeIntegerThreshold);
-    if (!threshold) {
-        return Result<void>::Failure(threshold.Error());
+    // 덮을 칸이 없으면 Prototype 그대로다(UE Aggregate no-op).
+    IrValueId result = prototype;
+    if (prototype == NoIrValue || assigned) {
+        auto made = context.MakeAggregate(layout, values.View());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        result = made.Value();
     }
 
-    auto condition =
-        context.Binary(IrOp::LessThan, alpha, threshold.Value(), NumberRule::FloatOnly);
-    if (!condition) {
-        return Result<void>::Failure(condition.Error());
+    if (auto written = context.Output("Result", result); !written) {
+        return written;
     }
 
-    auto selected = context.Select(condition.Value(), x.Value(), y.Value());
-    if (!selected) {
-        return Result<void>::Failure(selected.Error());
+    usize output = 0;
+    for (const nodegraph::PinDescriptor& pin : pins.Value()) {
+        if (pin.direction != nodegraph::PinDirection::Output || output >= pinSlots.Size()) {
+            continue;
+        }
+
+        if (auto written = context.OutputByName(pin.key, values[pinSlots[output++]]); !written) {
+            return written;
+        }
     }
 
-    return context.Output("Result", selected.Value());
+    return Result<void>::Success();
 }
 
 // UE Aggregate(MaterialAttributes 종류 — MIR:3919–3955).
@@ -770,15 +1018,7 @@ Result<void> LowerAggregate(LoweringContext& context) noexcept {
     }
 
     if (kind != static_cast<int64>(AggregateKind::MaterialAttributes)) {
-        // TODO(MPQ-MaterialAggregate): 사용자 aggregate 에셋이 생기면 그 칸 정의로 번역한다.
-        auto pending = context.Builder().Pending(
-            IrAttributesType(), IrPendingKind::PrerequisiteMissing,
-            static_cast<uint8>(MaterialPrerequisite::MaterialAggregate), context.Node().id);
-        if (!pending) {
-            return Result<void>::Failure(pending.Error());
-        }
-
-        return context.Output("Result", pending.Value());
+        return LowerUserAggregate(context);
     }
 
     SystemAllocator scratch;

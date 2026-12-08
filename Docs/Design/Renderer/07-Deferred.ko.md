@@ -83,13 +83,14 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 | grid `R32Uint` | 1 | 1 |
 | shadow atlas | 1 | 1 |
 | 반사 capture cube array | 1 | 1 |
-| BRDF LUT | 1 | 1 |
+| BRDF LUT · sky light cube(30.2절 — Deferred는 둘 다, Forward+·투명은 UE `EnvBRDFApprox`라 cube만) | 2 | 1 |
+| sky irradiance SH 8×1 텍스처(30.2절 RS7a2) | 1 | 1 |
 | 정적 조명(라이트맵 또는 프로브) | 0(base pass에서 처리) | 0–2 |
 | 동적 GI cache | 0–1 | 0–1 |
 | 광원 함수·IES atlas(RS9) | 0–1 | 0–1 |
 | DBuffer(Forward+ decal, 퍼뮤테이션) | 0 | 0–3 |
 | height fog·aerial perspective LUT | 0 | 0–1(Translucent) |
-| **렌더러 합계** | 10–14 | 6–15 |
+| **렌더러 합계** | 12–16 | 7–16 |
 | 머티리얼 텍스처에 남는 수 | — | 형식 상한 − 렌더러 합계 |
 
 - `GBuffer` pass의 렌더러 합계는 정적 조명(라이트맵 또는 프로브) 0–2뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.

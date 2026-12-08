@@ -421,10 +421,10 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(constants.stateFrameIndex == 9 && constants.frameIndexMod8 == 1);
 }
 
-// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere 다섯(26.6절·28장),
+// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight 여섯(26.6절·28장·30.2절),
 // 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 5;
+    constexpr usize RendererSlotCount = 6;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);

@@ -182,6 +182,8 @@ SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) noexcept 
         return SoundGraphDiagnosticCode::TooManyAddresses;
     case SoundGraphBuildCode::TooManyModulators:
         return SoundGraphDiagnosticCode::TooManyModulators;
+    case SoundGraphBuildCode::TooManySignalBuses:
+        return SoundGraphDiagnosticCode::TooManySignalBuses;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -213,6 +215,8 @@ StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph has too many send/receive addresses";
     case SoundGraphBuildCode::TooManyModulators:
         return "The sound graph uses too many modulators or modulation parameters";
+    case SoundGraphBuildCode::TooManySignalBuses:
+        return "The sound graph uses too many signal buses";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -276,6 +280,7 @@ private:
     Result<void> ConnectValueOutput(uint32 index) noexcept;
     Result<void> ReadTransmitAddress(uint32 index) noexcept;
     Result<void> ReadModulation(uint32 index) noexcept;
+    Result<void> ReadSignalBus(uint32 index) noexcept;
     Result<void> ConnectPin(uint32 index, const nodegraph::GraphEdge& edge, uint32 toNode,
                             uint32 toPin, SoundPinType toType) noexcept;
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
@@ -1161,6 +1166,13 @@ Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
         }
     }
 
+    // 신호 버스 노드의 에셋 id를 칸 번호로 바꾼다(3.57.44절 f7d).
+    if (node.document->properties == SoundDocumentProperties::SignalBus) {
+        if (auto read = ReadSignalBus(index); !read) {
+            return read;
+        }
+    }
+
     auto added = AddBuilderNode(node.document->runtimeId, node.settings, index);
     if (!added) {
         return Result<void>::Failure(added.Error());
@@ -1891,6 +1903,47 @@ Result<void> SoundGraphCompilation::ReadModulation(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// 신호 버스 노드 속성의 에셋 id를 프로그램 칸 번호로 바꿔 settings.ints[1]에 둔다(3.57.44절 f7d —
+// id 0은 −1 = 없음). 표에 없는 id는 UnresolvedSignalBus다.
+Result<void> SoundGraphCompilation::ReadSignalBus(uint32 index) noexcept {
+    constexpr uint32 BusSetting = 1;
+    CompileNode& node = nodes_[index];
+    node.settings.ints[BusSetting] = -1;
+    const Span<const uint8> bytes = node.node->properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, bytes, GeneratedType<SoundSignalBusProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The signal bus properties cannot be read");
+    }
+
+    auto asset = reader.Value().ReadGuid("busAsset", Guid{});
+    if (!asset) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The signal bus properties cannot be read");
+    }
+
+    if (asset.Value() == Guid{}) {
+        return Result<void>::Success();
+    }
+
+    for (usize slot = 0; slot < input_.signalBuses.Size(); ++slot) {
+        if (input_.signalBuses[slot] == asset.Value()) {
+            node.settings.ints[BusSetting] = static_cast<int32>(slot);
+            return Result<void>::Success();
+        }
+    }
+
+    return Report(SoundGraphDiagnosticCode::UnresolvedSignalBus, index, Name(),
+                  "The signal bus asset is not in the sound graph signal bus table");
+}
+
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
     const SoundGraphBuildError& error = builder_.FirstError();
     const uint32 origin =
@@ -1936,6 +1989,22 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
 
     for (usize slot = 0; slot < input_.modulationParameters.Size(); ++slot) {
         (void)builder_.AddModulationParameterSlot();
+    }
+
+    // 신호 버스 칸도 입력 표 순서다(3.57.44절 f7d).
+    if (input_.signalBuses.Size() > MaxSoundGraphSignalBuses) {
+        if (auto reported =
+                Report(SoundGraphDiagnosticCode::TooManySignalBuses, NoSoundSlot, Name(),
+                       BuildDiagnosticMessage(SoundGraphBuildCode::TooManySignalBuses));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize slot = 0; slot < input_.signalBuses.Size(); ++slot) {
+        (void)builder_.AddSignalBusSlot();
     }
 
     auto prepared = Prepare();

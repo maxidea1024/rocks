@@ -30,23 +30,22 @@ enum class MaterialPrerequisite : uint8 {
     VirtualTexture = 3,
     ExternalTexture = 4,
     Font = 5,
-    MaterialAggregate = 6,
-    SubsurfaceProfile = 7,
-    SpecularProfile = 8,
-    ToonShading = 9,
-    NeuralProfile = 10,
-    PhysicalMaterial = 11,
-    VirtualizedGeometry = 12,
-    ColoredTransmittance = 13,
-    AlphaHoldout = 14,
-    LightBake = 15,
+    SubsurfaceProfile = 6,
+    SpecularProfile = 7,
+    ToonShading = 8,
+    NeuralProfile = 9,
+    PhysicalMaterial = 10,
+    VirtualizedGeometry = 11,
+    ColoredTransmittance = 12,
+    AlphaHoldout = 13,
+    LightBake = 14,
     // 렌더러 noise 시스템 텍스처(UE View PerlinNoiseGradientTexture·PerlinNoise3DTexture — 6.13절
     // MS2f3).
-    NoiseTexture = 16,
+    NoiseTexture = 15,
 };
 
 // 선행 수다(None 포함, 마지막 값 + 1).
-inline constexpr uint32 MaterialPrerequisiteCount = 17;
+inline constexpr uint32 MaterialPrerequisiteCount = 16;
 
 // "MPQ-<이름>" 문자열이다(19.4.1절 ID). None·범위 밖이면 빈 문자열이다.
 ROCKS_MATERIALSCHEMA_API StringView

@@ -108,7 +108,9 @@ const SoundNodeType* const RegisteredSoundNodes[] = {&nodes::AddAudioNode,
                                                      &nodes::SendNode,
                                                      &nodes::ReceiveNode,
                                                      &nodes::ModulatorValueNode,
-                                                     &nodes::MixModulatorsNode};
+                                                     &nodes::MixModulatorsNode,
+                                                     &nodes::SignalBusReadNode,
+                                                     &nodes::SignalBusWriteNode};
 
 // 값 칸 byte 수(64비트 값 하나)다.
 constexpr usize SoundValueSlotBytes = 8;
