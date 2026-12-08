@@ -9,6 +9,15 @@ namespace rocks::editor {
 
 class TransactionHistory;
 
+// 구조 단계의 패키지 기준 객체를 받는다(StructuralStep::VisitPackageAnchors — 19장 19.3절).
+class PackageAnchorVisitor {
+public:
+    virtual void Visit(ObjectHandle anchor) noexcept = 0;
+
+protected:
+    ~PackageAnchorVisitor() = default;
+};
+
 // Transaction의 구조 단계 하나다(생성·삭제·Attach —
 // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.6절·17.11절 ST4c3b·c2 리뷰). 기록부는
 // World를 모른다: 구조 진입점(ST4c3c StructuralEdits)이 World 기록을 이 인터페이스로 구현해
@@ -79,6 +88,15 @@ public:
     // 17.11절 c2 재검토). 기본은 고정이 없다.
     virtual void RefreshPins(const TransactionHistory& history) noexcept {
         (void)history;
+    }
+
+    // 이 단계가 바꾸는 패키지의 기준 객체를 visitor에 하나씩 준다(Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.3절 — 기록부가 PackageDirtyTracker::PackageOf로 패키지를 찾아
+    // 패키지 기록과 dirty를 둔다). 할당하지 않는다. 지운 객체 대신 늘 살아 있는 기준(지운 Actor의
+    // Level, 지운 Component의 소유 Actor)을 준다. 같은 객체를 여러 번 줘도 된다. 기본은
+    // 없음이다(내용 아닌 단계).
+    virtual void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
+        (void)visitor;
     }
 
     // 문서 내용을 바꾸는 단계인지다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절).

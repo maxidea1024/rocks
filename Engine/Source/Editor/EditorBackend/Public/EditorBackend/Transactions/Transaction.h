@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
+#include <Object/AssetId.h>
 #include <Object/DetachedPath.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
@@ -63,6 +64,15 @@ struct TransactionStep {
     UniquePtr<StructuralStep> structural;
 };
 
+// Transaction이 건드린 패키지 하나의 기록이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절
+// — UE FTransaction::FPackageRecord). 그 Transaction에서 그 패키지를 처음 표시하기 전의 dirty와
+// 저장 수다. 적용 때 지금 값과 맞바꾼다(반대 방향용).
+struct TransactionPackage {
+    AssetId package{};
+    bool wasDirty = false;
+    uint64 saves = 0;
+};
+
 // undo·redo 단위 하나다(UE FTransaction — 15.2절). TransactionHistory가 만들고 소유한다. 기록은
 // 순서 있는 단계 목록이고 적용은 단계마다 상자·참조 기록과 객체 값의 교환(CN-D28) 또는 구조
 // 단계의 쪽 뒤집기다.
@@ -109,6 +119,11 @@ public:
         return incomplete_;
     }
 
+    // 건드린 패키지 기록이다(19.3절 — 추적기가 있을 때만, 첫 표시 순).
+    Span<const TransactionPackage> Packages() const noexcept {
+        return packages_.View();
+    }
+
 private:
     friend class TransactionHistory;
 
@@ -117,7 +132,11 @@ private:
     String title_;
     String context_;
     Array<UniquePtr<TransactionStep>> steps_;
+    Array<TransactionPackage> packages_;
     bool incomplete_ = false;
+    // 열린 동안 기록 없이 바뀐 패키지가 있었다(TransactionHistory::MarkPackages — 19.3절). 버릴 때
+    // 되돌리지 않고 적용 fence는 dirty로 둔다.
+    bool outsideChange_ = false;
 };
 
 } // namespace rocks::editor
