@@ -20,7 +20,7 @@ class World;
 
 // 카메라 결과다(UE FMinimalViewInfo의 일부, Docs/Design/EngineRuntime 20.6절·37.2절). 위치는 cm,
 // 회전은 도, fov는 수평 도(UE DefaultFOV 90).
-struct CameraView {
+struct ROCKS_GAMEPLAY_API CameraView {
     static constexpr double DefaultFov = 90.0;
 
     Vec3d location;
@@ -57,7 +57,7 @@ enum class ViewTargetBlendFunction : uint8 {
 };
 
 // view target 전환 인자다(UE FViewTargetTransitionParams — 37.3절).
-struct ViewTargetBlend {
+struct ROCKS_GAMEPLAY_API ViewTargetBlend {
     static constexpr double DefaultBlendExp = 2.0;
 
     // 초. 0 이하(비유한 포함)면 바로 바꾼다.
