@@ -16,8 +16,8 @@ public:
     }
 
     // 단위 범위(둘 다 ≥ 0 — UE UnitMin·UnitMax)다.
-    ROCKS_PROPERTY() float unitMin = 0.0f;
-    ROCKS_PROPERTY() float unitMax = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", Min = 0) float unitMin = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", Min = 0) float unitMax = 1.0f;
 
     audio::ControlParameterValues Values() const noexcept override;
 };

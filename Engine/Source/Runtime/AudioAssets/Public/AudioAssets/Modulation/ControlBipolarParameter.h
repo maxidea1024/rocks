@@ -16,7 +16,7 @@ public:
     }
 
     // 단위 폭 R(≥ 1e−8 — UE UnitRange, u = R·n − R/2)이다.
-    ROCKS_PROPERTY() float unitRange = 2.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", Min = 0.00000001) float unitRange = 2.0f;
 
     audio::ControlParameterValues Values() const noexcept override;
 };

@@ -29,3 +29,6 @@
 - [5.23 AudioAssets — SoundSource·SoundClip·임포트 옵션·ImpulseResponse](5.23-AudioSources.ko.md)
 - [5.24 AudioAssets — SoundCategory·MixSnapshot·동시 발음](5.24-AudioCategoryMix.ko.md)
 - [5.25 AudioAssets — MixBus·send·신호 버스·EQ·Delay](5.25-AudioBuses.ko.md)
+- [5.26 AudioAssets — 다이나믹스·리버브·컨볼루션 프리셋](5.26-AudioEffectPresets.ko.md)
+- [5.27 AudioAssets — 모듈레이션](5.27-AudioModulation.ko.md)
+- [5.28 SoundGraph — 에셋·노드 속성](5.28-SoundGraph.ko.md)

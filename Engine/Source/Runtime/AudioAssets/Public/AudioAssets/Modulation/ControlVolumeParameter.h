@@ -14,8 +14,10 @@ public:
     }
 
     // dB 바닥(≤ 0 — UE MinVolume)과 clamp를 끈 때의 상한(≥ 바닥 — UE VolumeLimit)이다.
-    ROCKS_PROPERTY() float minVolumeDb = -100.0f;
-    ROCKS_PROPERTY() float volumeLimitDb = 20.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", DisplayName = "Min Volume (dB)", Max = 0)
+    float minVolumeDb = -100.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", DisplayName = "Volume Limit (dB)")
+    float volumeLimitDb = 20.0f;
 
     audio::ControlParameterValues Values() const noexcept override;
 };

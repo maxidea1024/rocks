@@ -198,22 +198,59 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     out[6] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, 1.0f};
 }
 
+void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,
+                               const Vec3d& cameraLocation, shader::ShaderFloat4* out) noexcept {
+    const Vec3d position = desc.position - cameraLocation;
+    out[0] = Float4(position.x, position.y, position.z, desc.influenceRadius);
+    out[1] = Float4(desc.brightness, static_cast<double>(slot),
+                    static_cast<double>(static_cast<uint32>(desc.shape)), 1.0);
+    for (int row = 0; row < 3; ++row) {
+        const Vector4<double> values = desc.worldToBox.Row(row);
+        out[2 + row] = Float4(values.x, values.y, values.z, 0.0);
+    }
+
+    out[5] =
+        Float4(desc.boxScales.x, desc.boxScales.y, desc.boxScales.z, desc.boxTransitionDistance);
+    out[6] = Float4(desc.captureOffset.x, desc.captureOffset.y, desc.captureOffset.z, 0.0);
+}
+
 Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
                                 const RenderLightTable& table, const LightGridSettings& settings,
+                                uint32 texelBufferElements, ViewLightGrid& out) noexcept {
+    return BuildViewLightGrid(view, lights, table, Span<const RenderReflectionCaptureDesc>(),
+                              Span<const uint32>(), settings, texelBufferElements, out);
+}
+
+Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
+                                const RenderLightTable& table,
+                                Span<const RenderReflectionCaptureDesc> captures,
+                                Span<const uint32> captureSlots, const LightGridSettings& settings,
                                 uint32 texelBufferElements, ViewLightGrid& out) noexcept {
     out.forwardLightData.Clear();
     out.localCulling.Clear();
     out.localLights.Clear();
+    out.captureLights.Clear();
     out.directionalCount = static_cast<uint32>(lights.directional.Size());
+    // capture 한도: 데이터(×7)·판정(×2)이 장치 typed buffer의 절반 안이다(나머지는 광원 몫).
+    const usize captureTotal =
+        captures.Size() < captureSlots.Size() ? captures.Size() : captureSlots.Size();
+    const uint64 captureLimit =
+        texelBufferElements / 2 / (ReflectionCaptureDataFloat4Count + LightCullingFloat4Count);
+    const usize captureKept =
+        captureTotal > captureLimit ? static_cast<usize>(captureLimit) : captureTotal;
+    out.droppedCaptures = static_cast<uint32>(captureTotal - captureKept);
+    out.captureCount = static_cast<uint32>(captureKept);
+    const uint64 captureData = uint64{captureKept} * ReflectionCaptureDataFloat4Count;
+    const uint64 captureCulling = uint64{captureKept} * LightCullingFloat4Count;
     // local 상한: 광원 데이터(×6)·판정 데이터(×2)가 장치 typed buffer 안이고, 셀 × local 합이 2³²
     // 미만이다(셀 수는 pixel size 올림 전 최대 — 보수적). 넘으면 뒤를 자른다(24.4절).
     const uint64 maxCells =
         static_cast<uint64>(
             DivideRoundUp(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
         DivideRoundUp(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
-    const uint64 dataLimit = texelBufferElements / ForwardLightFloat4Count;
+    const uint64 dataLimit = (texelBufferElements - captureData) / ForwardLightFloat4Count;
     const uint64 byData = dataLimit > out.directionalCount ? dataLimit - out.directionalCount : 0;
-    const uint64 byCulling = texelBufferElements / LightCullingFloat4Count;
+    const uint64 byCulling = (texelBufferElements - captureCulling) / LightCullingFloat4Count;
     const uint64 byList = maxCells > 0 ? (uint64{1} << 32) / maxCells - 1 : byCulling;
     uint64 maxLocal = byData < byCulling ? byData : byCulling;
     maxLocal = byList < maxLocal ? byList : maxLocal;
@@ -222,15 +259,22 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.droppedLocal = static_cast<uint32>(localTotal - kept);
     out.localCount = static_cast<uint32>(kept);
     const usize total = lights.directional.Size() + kept;
-    if (auto resized = out.forwardLightData.TryResize(total * ForwardLightFloat4Count); !resized) {
+    if (auto resized = out.forwardLightData.TryResize(
+            total * ForwardLightFloat4Count + captureKept * ReflectionCaptureDataFloat4Count);
+        !resized) {
         return resized;
     }
 
-    if (auto resized = out.localCulling.TryResize(kept * LightCullingFloat4Count); !resized) {
+    if (auto resized = out.localCulling.TryResize((kept + captureKept) * LightCullingFloat4Count);
+        !resized) {
         return resized;
     }
 
     if (auto resized = out.localLights.TryResize(kept); !resized) {
+        return resized;
+    }
+
+    if (auto resized = out.captureLights.TryResize(captureKept); !resized) {
         return resized;
     }
 
@@ -273,8 +317,33 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     }
 
     out.furthestLight = furthest;
-    // UE: FarPlane = min(max(FurthestLight, 반사 capture — RS7), LightCullingMaxDistance) + 10.
-    double farPlane = math::Min(furthest, settings.maxCullingDistance) + LightGridFarPadding;
+    // 반사 capture(30.3절 RS7b3): 셰이딩 데이터는 local 광원 데이터 뒤, 판정 구는 local 판정 뒤다.
+    // 가장 먼 capture는 카메라 거리 + 반경이다(UE FurthestReflectionCaptureDistance).
+    out.captureDataStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    double furthestCapture = 0.0;
+    for (usize index = 0; index < captureKept; ++index) {
+        const RenderReflectionCaptureDesc& desc = captures[index];
+        PackReflectionCaptureData(
+            desc, captureSlots[index], view.cameraLocation,
+            &out.forwardLightData[out.captureDataStart + index * ReflectionCaptureDataFloat4Count]);
+        LightGridLight& capture = out.captureLights[index];
+        capture.viewPosition =
+            view.translatedWorldToView.TransformPoint(desc.position - view.cameraLocation);
+        capture.radius = desc.influenceRadius;
+        capture.viewAxis = Vec3d(0.0, 0.0, 1.0);
+        capture.tanConeAngle = 0.0;
+        out.localCulling[(kept + index) * LightCullingFloat4Count] = Float4(
+            capture.viewPosition.x, capture.viewPosition.y, capture.viewPosition.z, capture.radius);
+        out.localCulling[(kept + index) * LightCullingFloat4Count + 1] = Float4(0.0, 0.0, 1.0, 0.0);
+        furthestCapture = math::Max(
+            furthestCapture, (desc.position - view.cameraLocation).Length() + desc.influenceRadius);
+    }
+
+    // UE: FarPlane = min(max(FurthestLight, FurthestReflectionCaptureDistance),
+    // LightCullingMaxDistance)
+    // + 10(LightGridInjection.cpp:1729).
+    double farPlane = math::Min(math::Max(furthest, furthestCapture), settings.maxCullingDistance) +
+                      LightGridFarPadding;
     // near가 커서 F ≤ N + 1이면 Z 분포가 퇴화한다 — F를 N 너머로 둔다(24.4절).
     const double nearOffset = view.nearPlane + LightGridNearOffset;
     if (farPlane <= nearOffset + 1.0) {
@@ -287,11 +356,13 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     const uint32 height = static_cast<uint32>(view.renderSize.y);
     uint32 pixelSize = settings.pixelSize;
     out.pixelSizeRaised = false;
+    // capture가 있으면 머리가 두 벌이다(30.3절 RS7b3 — 없으면 지금과 같다).
+    const uint32 headerSets = captureKept > 0 ? 2u : 1u;
     uint64 cells = 0;
     for (;;) {
         cells = static_cast<uint64>(DivideRoundUp(width, pixelSize)) *
                 DivideRoundUp(height, pixelSize) * settings.sizeZ;
-        if (cells * (LightGridHeaderUints + 1) <= texelBufferElements ||
+        if (cells * (LightGridHeaderUints * headerSets + headerSets) <= texelBufferElements ||
             (pixelSize >= width && pixelSize >= height)) {
             break;
         }
@@ -306,9 +377,11 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     layout.sizeZ = settings.sizeZ;
     layout.nearPlane = view.nearPlane;
     layout.zParams = CalculateLightGridZParams(view.nearPlane, farPlane, settings.sizeZ);
-    const uint64 headers = cells * LightGridHeaderUints;
+    layout.headerSets = headerSets;
+    const uint64 headers = cells * LightGridHeaderUints * headerSets;
     const uint64 room = texelBufferElements > headers ? texelBufferElements - headers : 0;
-    const uint64 wanted = cells * settings.maxLightsPerCell;
+    const uint64 wanted = cells * (settings.maxLightsPerCell +
+                                   (headerSets > 1 ? settings.maxReflectionCapturesPerCell : 0u));
     layout.listCapacity = static_cast<uint32>(wanted < room ? wanted : room);
     return Result<void>::Success();
 }
@@ -318,11 +391,11 @@ Result<void> BuildLightGridReference(const RenderView& view, const ViewLightGrid
     const LightGridLayout& layout = grid.layout;
     const uint32 cells = layout.CellCount();
     out.indices.Clear();
-    if (auto resized = out.counts.TryResize(cells); !resized) {
+    if (auto resized = out.counts.TryResize(layout.VirtualCellCount()); !resized) {
         return resized;
     }
 
-    if (auto resized = out.starts.TryResize(cells); !resized) {
+    if (auto resized = out.starts.TryResize(layout.VirtualCellCount()); !resized) {
         return resized;
     }
 
@@ -347,6 +420,35 @@ Result<void> BuildLightGridReference(const RenderView& view, const ViewLightGrid
                 }
 
                 out.counts[cell] = count;
+            }
+        }
+    }
+
+    // 반사 capture 머리(30.3절 RS7b3 — 가상 셀 셀 수 + c, 목록은 광원 목록 뒤)다.
+    if (layout.headerSets > 1) {
+        for (uint32 z = 0; z < layout.sizeZ; ++z) {
+            for (uint32 y = 0; y < layout.sizeY; ++y) {
+                for (uint32 x = 0; x < layout.sizeX; ++x) {
+                    const uint32 cell = cells + layout.CellIndex(x, y, z);
+                    const LightGridCellBounds bounds =
+                        ComputeLightGridCellBounds(view, layout, x, y, z);
+                    out.starts[cell] = static_cast<uint32>(out.indices.Size());
+                    uint32 count = 0;
+                    for (uint32 capture = 0; capture < grid.captureCount; ++capture) {
+                        if (!LightGridOverlapsLight(bounds, grid.captureLights[capture],
+                                                    relativeMargin)) {
+                            continue;
+                        }
+
+                        if (auto pushed = out.indices.TryPushBack(capture); !pushed) {
+                            return pushed;
+                        }
+
+                        ++count;
+                    }
+
+                    out.counts[cell] = count;
+                }
             }
         }
     }

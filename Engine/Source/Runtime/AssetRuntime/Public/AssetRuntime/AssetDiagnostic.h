@@ -288,7 +288,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 에디터 저장(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절, 오류): 대상 파일이
     // 사라졌거나 바뀌어 아직 읽지 않은 bulk를 저장할 수 없다(StaleHandle — section Bulk, detail =
     // 읽지 않은 수).
-    LostBulk
+    LostBulk,
+    // 자동 저장 복구(19.9절 7, 오류): 원래 파일 상태가 자동 저장 때와 다르다(그 뒤 다른 경로로
+    // 저장됨·지워짐·새 패키지가 저장됨 — StaleHandle). 항목을 남긴다(새 파일을 낡은 사본으로 덮지
+    // 않는다).
+    StaleAutosave
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -16,8 +16,10 @@ public:
     }
 
     // 로그 주파수 범위(Hz, 0 < unitMin < unitMax — UE UnitMin·UnitMax)다.
-    ROCKS_PROPERTY() float unitMin = audio::ControlMinFilterFrequency;
-    ROCKS_PROPERTY() float unitMax = audio::ControlMaxFilterFrequency;
+    ROCKS_PROPERTY(Edit, Category = "General", Min = 0, ExclusiveMin, Units = "Hertz")
+    float unitMin = audio::ControlMinFilterFrequency;
+    ROCKS_PROPERTY(Edit, Category = "General", Min = 0, ExclusiveMin, Units = "Hertz")
+    float unitMax = audio::ControlMaxFilterFrequency;
 
     audio::ControlParameterValues Values() const noexcept override;
 };

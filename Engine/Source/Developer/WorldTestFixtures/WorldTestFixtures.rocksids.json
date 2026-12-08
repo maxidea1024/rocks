@@ -325,6 +325,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorAtom::a",
+      "id": "0da6c3595c7d4f848f6cad011de0da2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorAtom::note",
+      "id": "1ed9c31810e24020be931352240ff70f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorComponent::atom",
+      "id": "b44cd9fc56f8434f824811db0a74945a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorComponent::editorMarkers",
+      "id": "24d9015c2379405f8d09068be809f54d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorComponent::editorValue",
+      "id": "19cb48d93f414edc9b25fb08d947894a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideEditorComponent::value",
+      "id": "3cb458b212a743768b2aa3e67d4f597f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideNote::note",
+      "id": "14962850793843b59e60aae9d646e750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverridePoint::x",
       "id": "164548ed89d443f88fbd98567ecdab1a",
       "aliases": [],
@@ -644,6 +693,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideAtom",
       "id": "594b1b734c0d45f69a8e948241880ce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideEditorAtom",
+      "id": "aac9b6e4322d4a9bbfdabb059004682c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideEditorComponent",
+      "id": "a71a3e1f4c2743f2a500d5e5b15729e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideNote",
+      "id": "3144d1b638d4410190aa36aa70a3fc0a",
       "aliases": [],
       "retired": false
     },

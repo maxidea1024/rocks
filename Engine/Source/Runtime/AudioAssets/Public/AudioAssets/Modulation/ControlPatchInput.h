@@ -35,12 +35,16 @@ struct ControlPatchInput {
     }
 
     // 입력 버스다(null이면 MakeRef가 Warning과 함께 건너뛴다 — UE도 null 입력을 뺀다).
-    ROCKS_PROPERTY() ObjectRef<ControlBus> bus;
-    ROCKS_PROPERTY() ControlCurveType curve = ControlCurveType::Linear;
+    ROCKS_PROPERTY(Edit, Category = "Input") ObjectRef<ControlBus> bus;
+    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Curve Type")
+    ControlCurveType curve = ControlCurveType::Linear;
     // 곡선 계수 b다([0.1, 10] — UE Scalar).
-    ROCKS_PROPERTY() float scalar = 2.5f;
+    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Exponential Scalar", Min = 0.1,
+                   Max = 10)
+    float scalar = 2.5f;
     // Custom 곡선이다(X·Y 정규화 영역 — UE Curve·CurveShared).
-    ROCKS_PROPERTY() FloatCurveSource custom;
+    ROCKS_PROPERTY(Edit, Category = "Input", ShowIf = "curve == ControlCurveType::Custom")
+    FloatCurveSource custom;
 };
 
 } // namespace rocks
