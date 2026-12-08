@@ -23,7 +23,7 @@ constexpr StringView CloseTabText = "Close Tab";
 
 void SetCloseAccessibility(Button& button, bool foreground) noexcept {
     // 앞에 보이는 탭의 닫기만 접근 트리에 둔다(뒤 탭 버튼은 보이지 않아 초점·읽기에서 뺀다).
-    if (auto set = button.SetAccessibility(CloseTabText, {},
+    if (auto set = button.SetAccessibility(Text::FromValue(CloseTabText), {},
                                            foreground ? AccessibleBehavior::Custom
                                                       : AccessibleBehavior::Excluded,
                                            AccessibleBehavior::Excluded, false);
@@ -104,7 +104,7 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
 
     // 툴팁 "Close Tab"이다(글자 셰이퍼가 있는 도킹 영역만 — DockManager::SetTextShaper).
     if (result && shaper) {
-        result = SetTextToolTip(*button.Value(), allocator_, shaper, CloseTabText);
+        result = SetTextToolTip(*button.Value(), allocator_, shaper, Text::FromValue(CloseTabText));
     }
 
     if (result) {

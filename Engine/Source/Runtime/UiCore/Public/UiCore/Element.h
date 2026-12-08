@@ -212,16 +212,30 @@ public:
     Result<void> SetNavigationHandler(NavigationHandler&& handler) noexcept;
     Guid ResolveCustomNavigation(uint32 user, FocusDirection direction) noexcept;
 
-    // 화면 판독기에 제공할 이름·요약의 원문을 복사한다. 기본 텍스트는 요소가 직접 제공할 수 있다.
-    Result<void> SetAccessibility(StringView name, StringView summary, AccessibleBehavior behavior,
-                                  AccessibleBehavior summaryBehavior, bool allowChildren) noexcept;
+    // 화면 판독기에 제공할 이름·요약 문구를 쥔다(Docs/Design/Localization 9.2b절 — Text를 쥐고
+    // 질의 때 그 창의 언어로 푼다). 기본 텍스트는 요소가 직접 제공할 수
+    // 있다(DefaultAccessibleText). 빈 Text는 "없음"이다. behavior가 범위 밖이면 InvalidArgument다.
+    //
+    // 사용 예:
+    //   (void)button.SetAccessibility(Loc("Hud.Pause", "Pause"), {}, AccessibleBehavior::Custom,
+    //                                 AccessibleBehavior::Auto, false);
+    Result<void> SetAccessibility(const Text& name, const Text& summary,
+                                  AccessibleBehavior behavior, AccessibleBehavior summaryBehavior,
+                                  bool allowChildren) noexcept;
+    // 화면 판독기 글자를 output에 쓴다. 쥔 문구와 기본 텍스트는 ResolveDisplayText로 그 창의 언어로
+    // 푼다. 해석 실패(한도 초과)는 Error 로그와 원문 패턴이고 질의는 성공이다(요소 하나가 접근성
+    // 트리 전체를 끊지 않게). 할당 실패는 OutOfMemory다. 공급자 없는 호스트에 붙은 요소가 문구를
+    // 풀면 Fatal이다(ResolveDisplayText).
     Result<void> GetAccessibleText(String& output, bool summary = false) const noexcept;
     bool IsAccessible() const noexcept;
     bool AllowsAccessibleChildren() const noexcept;
     virtual AccessibleRole GetAccessibleRole() const noexcept;
     // 펼침·체크 상태다(기본은 둘 다 없음). 상태가 바뀌면 요소가 다시 그리기를 요청한다.
     virtual AccessibleState GetAccessibleState() const noexcept;
-    virtual StringView DefaultAccessibleText() const noexcept;
+    // 요소가 스스로 주는 화면 판독기 글자다(behavior가 Auto일 때). 보이는 글자를 주는 요소는 이미
+    // 푼 글자를 Text::FromValue로 감싸 주고, 고정 문구는 Loc을 준다. 빈 Text·빈 글자면 자식 글자를
+    // 잇는다.
+    virtual Text DefaultAccessibleText() const noexcept;
 
     // 창 호스트 서비스 묶음이다(Docs/Design/UiToolkit 20.2절 — 팝업 허용 영역·텍스트 입력·프레임
     // 시각). Application이 루트에 단다(빈 포인터면 뗀다). Element는 아래 Find 함수로 루트까지
@@ -266,8 +280,11 @@ public:
         return found ? *found : fallback;
     }
 
+    // 툴팁을 만드는 factory와 접근성 설명 문구를 단다(설명은 AccessibleBehavior::ToolTip일 때 화면
+    // 판독기 글자 — 질의 때 그 창의 언어로 푼다, Localization 9.2b절). 빈 factory·빈 설명이면
+    // 툴팁을 뗀다. 할당 실패는 OutOfMemory다.
     using ToolTipFactory = Delegate<Result<SharedPtr<Element>>()>;
-    Result<void> SetToolTipFactory(ToolTipFactory&& factory, StringView description = {},
+    Result<void> SetToolTipFactory(ToolTipFactory&& factory, const Text& description = Text(),
                                    bool interactive = false) noexcept;
     bool HasToolTip() const noexcept;
     bool IsToolTipInteractive() const noexcept;
@@ -592,6 +609,8 @@ protected:
 
 private:
     Result<void> EnsureSemantics() noexcept;
+    // 접근성 질의용으로 text를 푼다(해석 실패는 성공으로 두고 할당 실패만 돌려준다).
+    Result<void> ResolveAccessibleText(const Text& text, String& output) const noexcept;
     // 묶음 없이 보이기를 바꾼다(SetVisibility·보이기 묶음 평가가 쓴다).
     void ApplyVisibility(Visibility visibility) noexcept;
     void UnbindVisibility() noexcept;

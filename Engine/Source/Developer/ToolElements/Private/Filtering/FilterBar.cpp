@@ -108,7 +108,7 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
          .makeMenu = MenuAnchor::MenuFactory::CreateRaw(this, &FilterBar::MakeAddMenu),
          .fontSize = fontSize_});
     if (built) {
-        built = SetTextToolTip(*addButton_, allocator_, shaper_, FilterAddToolTip);
+        built = SetTextToolTip(*addButton_, allocator_, shaper_, Text::FromValue(FilterAddToolTip));
     }
 
     if (built) {

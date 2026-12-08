@@ -225,7 +225,7 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(clipped > 0);
     ToolBarComboButton* overflow = toolbar.OverflowButton();
     REQUIRE(overflow);
-    CHECK(overflow->DefaultAccessibleText() == "More");
+    CHECK(overflow->DefaultAccessibleText().SourcePattern() == "More");
     CHECK(overflow->SupportsKeyboardFocus());
     REQUIRE(fixture.Click(*overflow));
     REQUIRE(fixture.bench.Frame());
@@ -265,7 +265,7 @@ TEST(ToolElements_ToolBarArrowKeysMoveBetweenBlocks) {
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)));
     CHECK(app.GetFocus(0).Get() == save);
     // 아이콘만 보여도 접근 이름은 명령 이름이다.
-    CHECK(save->DefaultAccessibleText() == "Save");
+    CHECK(save->DefaultAccessibleText().SourcePattern() == "Save");
 }
 
 TEST(ToolElements_ToolBarLabelVisibilityAndIconPadding) {

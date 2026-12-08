@@ -853,8 +853,8 @@ Optional<Box2<float>> RichText::ObjectBounds(usize index) const noexcept {
     return {};
 }
 
-StringView RichText::DefaultAccessibleText() const noexcept {
-    return accessible_.View();
+Text RichText::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(accessible_.View());
 }
 
 Result<void> RichText::TryAddChild(const SharedPtr<Element>&) noexcept {

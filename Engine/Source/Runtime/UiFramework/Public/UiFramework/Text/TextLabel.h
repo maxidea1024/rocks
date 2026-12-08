@@ -140,7 +140,7 @@ public:
     void SetColor(ColorRef color) noexcept;
     ColorRef GetColor() const noexcept;
     StringView GetText() const noexcept;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     // 편집 컨트롤은 셰이퍼가 확정한 클러스터 경계와 실제 줄 위치를 함께 사용한다.
     const text::TextLayoutModel& Layout() const noexcept;
     // 셰이핑한 논리 순서의 원본이다. 리치 텍스트는 이 경계를 유지하면서 클러스터별 스타일을

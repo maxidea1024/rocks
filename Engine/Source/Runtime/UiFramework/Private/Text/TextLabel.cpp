@@ -541,8 +541,9 @@ ColorRef TextLabel::GetColor() const noexcept {
     return color_;
 }
 
-StringView TextLabel::DefaultAccessibleText() const noexcept {
-    return GetText();
+Text TextLabel::DefaultAccessibleText() const noexcept {
+    // 묶였으면 묶인 문구를 준다(질의 때 그 창의 언어로 풀린다 — 첫 측정 전의 잠정 글자가 아니다).
+    return boundText_.IsValid() ? boundText_.Clone() : Text::FromValue(GetText());
 }
 
 StringView TextLabel::GetText() const noexcept {

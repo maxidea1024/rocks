@@ -9,9 +9,11 @@
 #include <Platform/PlatformMath.h>
 #include <Platform/Process.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -21,7 +23,8 @@
 // 다음 측정 전에 다시 풀기, 같은 글자면 셰이핑 생략, 잠정 원문 셰이핑의 교체, 글꼴 양식 유지,
 // SetShapedText가 묶음을 풂, 트리 밖 레이블의 RefreshText, Application 공급자와 기본 공급자,
 // 부모 아래·다른 앱으로 옮긴 레이블, Application 소멸, 문맥 없는 호스트에서 묶인 레이블을 재거나
-// 잠정 글자를 그리면 Fatal. 같은 글자 다시 묶기·평문 레이블·ResolveDisplayText(9.2b절 — LZ2b1).
+// 잠정 글자를 그리면 Fatal. 같은 글자 다시 묶기·평문 레이블·ResolveDisplayText(9.2b절 — LZ2b1),
+// 접근성·툴팁 문구를 질의 때 그 창의 언어로 풂(LZ2b2).
 
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
@@ -161,6 +164,16 @@ private:
     TextContextSnapshot current_;
 };
 
+// 기본 접근성 글자로 인사 문구를 주는 요소다.
+class GreetingElement final : public Element {
+    ROCKS_UI_ELEMENT(GreetingElement, Element)
+
+public:
+    using Element::Element;
+
+    Text DefaultAccessibleText() const noexcept override;
+};
+
 Text Greeting() noexcept {
     auto text = Text::Localized(GreetingId, GreetingRevision, GreetingSource);
     if (!text) {
@@ -168,6 +181,10 @@ Text Greeting() noexcept {
     }
 
     return Move(text.Value());
+}
+
+Text GreetingElement::DefaultAccessibleText() const noexcept {
+    return Greeting();
 }
 
 // 독일어 번역 하나를 가진 사슬 하나짜리 문맥이다. 부를 때마다 새 revision이다.
@@ -245,6 +262,17 @@ int ContextProbe(int argc, const char* const* argv) noexcept {
         (void)app.PrepareLayout(Viewport(), 1);
         String out(allocator);
         (void)label.Value()->ResolveDisplayText(Greeting(), out);
+    } else if (scenario == "accessible-text-without-context") {
+        // 묶이지 않은 레이블도 접근성 글자를 풀면 문맥이 필요하다(공급자 없는 호스트는 없다).
+        if (!shaper.Value()->Shape(*label.Value(), Text::FromValue("Plain"), 10.0f)) {
+            return 0;
+        }
+
+        Application app(allocator);
+        app.SetRoot(label.Value());
+        (void)app.PrepareLayout(Viewport(), 1);
+        String out(allocator);
+        (void)label.Value()->GetAccessibleText(out);
     } else if (scenario == "provider-returns-invalid") {
         // 늘 무효 문맥을 주는 공급자는 계약 위반이다(8.3절 — Acquire는 늘 유효).
         SwitchingProvider provider(allocator);
@@ -756,6 +784,112 @@ TEST(UiFramework_ProvisionalLabelReboundUnderTheHostIsPaintable) {
     REQUIRE(label.Value()->OnPaint(list, 0));
 }
 
+TEST(UiFramework_AccessibleTextIsResolvedInTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider german(allocator);
+    german.Set(GermanContext());
+    SwitchingProvider source(allocator);
+    auto named = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto tipped = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto greeting = SharedPtr<GreetingElement>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(named && tipped && greeting && root);
+    REQUIRE(named.Value()->SetAccessibility(Greeting(), Greeting(), AccessibleBehavior::Custom,
+                                            AccessibleBehavior::Custom, true));
+    REQUIRE(tipped.Value()->SetToolTipFactory({}, Greeting()));
+    REQUIRE(tipped.Value()->SetAccessibility({}, {}, AccessibleBehavior::ToolTip,
+                                             AccessibleBehavior::ToolTip, true));
+    REQUIRE(root.Value()->TryAddSlot(named.Value(), OverlayZOrder));
+    REQUIRE(root.Value()->TryAddSlot(tipped.Value(), OverlayZOrder));
+    REQUIRE(root.Value()->TryAddSlot(greeting.Value(), OverlayZOrder));
+    String out(allocator);
+
+    // 트리 밖은 원문이다.
+    REQUIRE(named.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingSource));
+
+    // 붙으면 그 창의 언어로 푼다(이름·요약·툴팁 설명·기본 텍스트).
+    Application app(allocator);
+    app.SetTextContextProvider(&german);
+    app.SetRoot(root.Value());
+    REQUIRE(named.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(named.Value()->GetAccessibleText(out, true));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(tipped.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(greeting.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+
+    // 언어가 바뀌면 다음 질의가 바뀐 언어다(쥔 것은 Text다).
+    app.SetTextContextProvider(&source);
+    REQUIRE(named.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingSource));
+    REQUIRE(greeting.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingSource));
+
+    // 해석 실패는 그 요소만 원문 패턴이고 질의(그래서 부모의 자식 잇기)는 끊기지 않는다.
+    Text nested = Text::FromValue("x");
+    for (uint32 level = 0; level < ResolveFailureNesting; ++level) {
+        nested = Text::Format(Text::FromValue("<{Inner}>"), {{"Inner", nested}});
+    }
+
+    REQUIRE(named.Value()->SetAccessibility(nested, nested, AccessibleBehavior::Custom,
+                                            AccessibleBehavior::Custom, true));
+    REQUIRE(named.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView("<{Inner}>"));
+    REQUIRE(root.Value()->GetAccessibleText(out));
+    CHECK(out.View().Contains("<{Inner}>", StringComparison::CaseSensitive));
+    CHECK(out.View().Contains(GreetingSource, StringComparison::CaseSensitive));
+}
+
+TEST(UiFramework_BoundLabelAccessibleTextUsesTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    provider.Set(GermanContext());
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    // 트리 밖에서 묶어 잠정(원문) 글자를 가진다.
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+
+    // 첫 측정 전이어도 접근성 글자는 묶인 문구를 그 창의 언어로 푼다.
+    String out(allocator);
+    REQUIRE(label.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    CHECK(label.Value()->GetText() == StringView(GreetingSource));
+}
+
+TEST(UiFramework_TextToolTipHoldsItsText) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto target = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && target);
+    const SharedPtr<TextShaper> tipShaper = shaper.Value();
+    REQUIRE(SetTextToolTip(*target.Value(), allocator, tipShaper, Greeting()));
+    CHECK(target.Value()->HasToolTip());
+
+    // 툴팁 레이블은 문구에 묶인다(언어가 바뀌면 다시 푼다).
+    auto tip = target.Value()->MakeToolTip();
+    REQUIRE(tip);
+    CHECK(shaper.Value()->styledShapes == 1);
+    CHECK(shaper.Value()->lastStyle.size == DefaultToolTipStyle().text.font.size);
+
+    // 원문 형태가 없는 문구(숫자 이력)는 단다.
+    REQUIRE(SetTextToolTip(*target.Value(), allocator, tipShaper, Text::Integer(42)));
+    CHECK(target.Value()->HasToolTip());
+
+    // 빈 Text·빈 원문은 툴팁을 뗀다.
+    REQUIRE(SetTextToolTip(*target.Value(), allocator, tipShaper, Text::FromValue("")));
+    CHECK(!target.Value()->HasToolTip());
+    REQUIRE(SetTextToolTip(*target.Value(), allocator, tipShaper, Greeting()));
+    REQUIRE(SetTextToolTip(*target.Value(), allocator, tipShaper, Text()));
+    CHECK(!target.Value()->HasToolTip());
+}
+
 TEST(UiFramework_ResolveFailureShowsTheSourcePattern) {
     SystemAllocator allocator;
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
@@ -791,7 +925,8 @@ TEST(UiFramework_HostWithoutProviderKeepsUnboundLabels) {
     REQUIRE(shaper && label);
     REQUIRE(shaper.Value()->Shape(*label.Value(), Text::FromValue("Plain"), 10.0f));
 
-    // 묶인 문구가 없으면 문맥 없는 호스트도 문제가 없다(Fatal은 묶인 레이블만).
+    // 묶인 문구가 없으면 문맥 없는 호스트에서 재도 문제가 없다(Fatal은 묶인 레이블을 재거나 표시
+    // 문구를 푸는 질의 — 접근성 글자 등).
     Application app(allocator);
     app.SetRoot(label.Value());
     REQUIRE(app.PrepareLayout(Viewport(), 1));
@@ -805,6 +940,8 @@ TEST(UiFramework_TextContextContractViolationsAreFatal) {
                "A bound text label was laid out under a UI host without a text context provider");
     CheckFatal("provider-returns-invalid", "A text context provider returned an invalid context");
     CheckFatal("display-text-without-context",
+               "A display text was resolved under a UI host without a text context provider");
+    CheckFatal("accessible-text-without-context",
                "A display text was resolved under a UI host without a text context provider");
     CheckFatal("provisional-label-painted",
                "A bound text label was painted before it was resolved against its text context");

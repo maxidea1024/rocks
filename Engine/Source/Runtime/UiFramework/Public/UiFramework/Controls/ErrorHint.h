@@ -42,7 +42,7 @@ public:
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 private:
     Result<void> ApplyError(StringView message) noexcept;

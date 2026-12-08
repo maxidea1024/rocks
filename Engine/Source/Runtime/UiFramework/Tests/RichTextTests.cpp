@@ -96,7 +96,7 @@ TEST(UiFramework_RichTextPlacesIconsOnTheTextMiddle) {
         bench.Set("a<icon src=\"Common/Settings\" size=\"8\" color=\"Primary\" alt=\"gear\"/>b"));
     CHECK(bench.rich->GetPlainText() == "a\xEF\xBF\xBC"
                                         "b");
-    CHECK(bench.rich->DefaultAccessibleText() == "agearb");
+    CHECK(bench.rich->DefaultAccessibleText().SourcePattern() == "agearb");
     REQUIRE(bench.rich->ObjectCount() == 1);
     CHECK(bench.rich->ObjectKind(0) == RichTextObjectKind::Icon);
     REQUIRE(bench.Layout({200, 40}));
@@ -127,7 +127,7 @@ TEST(UiFramework_RichTextInlineElementsFollowTheirDesiredSize) {
     REQUIRE(bench.Set("ab<widget/>c"));
     REQUIRE(decorator.Value()->button);
     CHECK(bench.rich->ChildCount() == 2);
-    CHECK(bench.rich->DefaultAccessibleText() == "ab[button]c");
+    CHECK(bench.rich->DefaultAccessibleText().SourcePattern() == "ab[button]c");
     REQUIRE(bench.Layout({200, 40}));
     REQUIRE(bench.Layout({200, 40}));
     const Geometry& placed = decorator.Value()->button->GetGeometry();

@@ -126,7 +126,7 @@ public:
     bool IsContextMenuOpen() const noexcept;
 
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     // 그 폭으로 줄을 나눈 크기다(레이블 규칙 — 28.3절).

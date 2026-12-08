@@ -153,8 +153,8 @@ AccessibleRole Hyperlink::GetAccessibleRole() const noexcept {
     return AccessibleRole::Link;
 }
 
-StringView Hyperlink::DefaultAccessibleText() const noexcept {
-    return GetText();
+Text Hyperlink::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(GetText());
 }
 
 Result<void> Hyperlink::OnPaint(PaintList& list, int32 layer) const noexcept {
