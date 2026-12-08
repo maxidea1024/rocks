@@ -396,8 +396,15 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
                 }));
         widgets_.webImage.clear->SetOnClicked(
             Delegate<void()>::CreateLambda([this]() noexcept { ClearWebImageCache(); }));
+        auto loader =
+            UniquePtr<PresenterWebImageLoader>::TryMake(allocator_, *context_.remoteImages);
+        if (!loader) {
+            return Fail("web images loader", loader);
+        }
+
+        webImageLoader_ = Move(loader.Value());
         auto page = WebImagesPage::Create(
-            context_, catalog,
+            context_, catalog, webImageLoader_.Get(),
             Delegate<void()>::CreateLambda([this]() noexcept { ClearWebImageCache(); }));
         if (!page) {
             return Fail("web images page", page);

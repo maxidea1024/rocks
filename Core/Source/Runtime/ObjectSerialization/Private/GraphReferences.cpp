@@ -50,7 +50,7 @@ Result<const TypeLease*> ExpectedLease(TypeRegistry& types, HashMap<TypeId, Type
         return Result<const TypeLease*>::Failure(spent.Error());
     }
 
-    auto acquired = types.Acquire(type);
+    auto acquired = types.AcquireReferenceTarget(type);
     if (!acquired) {
         return Result<const TypeLease*>::Failure(acquired.Error());
     }
@@ -96,8 +96,13 @@ Result<void> CheckExternalToken(TypeRegistry& types, StageData& data, uint32 ext
                 return Result<void>::Failure(expected.Error());
             }
 
-            accepted = declared.IsNativeA(expected.Value()->Ops().nativeType) ||
-                       expected.Value()->IsNativeA(declared.Ops().nativeType);
+            // interface 기대는 선언 타입이 구현해야 한다(f10-D1 — weak 전용 import의 죽은·hold
+            // 대상은 2b 판정이 없어 이 검사가 유일하다, 선언 타입은 저장 때 실제 클래스다).
+            const TypeLease& wanted = *expected.Value();
+            accepted = wanted.Kind() == TypeKind::Interface
+                           ? declared.SatisfiesReference(wanted)
+                           : declared.IsNativeA(wanted.Ops().nativeType) ||
+                                 wanted.IsNativeA(declared.Ops().nativeType);
             if (auto spent = budget.Spend(1); !spent) {
                 return spent;
             }
@@ -243,7 +248,7 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
                     return Result<void>::Failure(expected.Error());
                 }
 
-                accepted = target.lease.IsNativeA(expected.Value()->Ops().nativeType);
+                accepted = target.lease.SatisfiesReference(*expected.Value());
                 spent = budget.Spend(1);
                 if (!spent) {
                     return spent;

@@ -99,7 +99,7 @@
 
 | UE | Rocks | 선행 | 묶음 |
 |---|---|---|---|
-| `UPhysicsConstraintComponent` | `PhysicsConstraintComponent` | CR16(constraint — 물리 PH8) | CM14b |
+| `UPhysicsConstraintComponent` | `PhysicsConstraintComponent` | CR16(constraint — 물리 PH8) | CM14b1 구현(ER 36.7절 — drive CM14b2·끊김 CM14b3) |
 | `UPhysicsHandleComponent` | `PhysicsHandleComponent` | CR16(constraint drive — 물리 PH8) | CM14b |
 | `UPhysicsSpringComponent` | `PhysicsSpringComponent` | CR16(ray·sweep 질의) | CM14a 구현(ER 36.3절) |
 | `UPhysicsThrusterComponent` | `PhysicsThrusterComponent` | CR16(힘) | CM14a 구현(ER 36.2절) |

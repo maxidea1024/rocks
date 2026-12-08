@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-07 · 개정 7 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-08 · 개정 8 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -51,4 +51,5 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 5 | 2026-12-05 | CU1d 결정(2.9절 — UHT 병합 규칙, 병합은 MetaCompiler, descriptor 19, 실행 병합 함수 위치 ObjectRuntime), CU1c 리뷰 반영(3.2 함수 이름 규칙·3.4.1 Weak null·로그 키·3.5 기반 토글 범위·3.6 열거자 이름 토큰) |
 | 6 | 2026-12-05 | CU1e를 CU1e1·CU1e2로 나눔, CU1e2 결정(2.4절 — 환산 헤더 위치, 호환 안 되는 환산은 오류, 정확한 계수, 표시 단위 설정은 인자, 입력 식 문법·`+=`의 지금 값은 저장 단위), CU1e1 리뷰 기록 |
 | 7 | 2026-12-07 | CU1e2 끝, CU1f 이관 기록 5장(표기 규칙 — 값 필드는 setter 유무와 관계없이 UE 노출을 옮김·장부·구조 명령 필드는 DisplayOnly, UE 상세 커스터마이즈의 범주 표시 이름·struct 펼치기, Help는 Rocks 문구 · 단위 약어 대응 · World 핵심·프리미티브·광원·환경·카메라·스플라인·이동·후처리·WorldIntegration·Collision body·EngineAudio·Gameplay·InputActions·Animation·설정 struct·Material(에셋·traits·인스턴스·노드 속성 — UE 제품 이름 범주는 Rocks 용어, `MaterialAssetReference` 멤버 노출) — 5장은 절별 폴더), 2.2절 `FlattenStruct` 멤버 범주 규칙(struct 표시 이름과 같은 범주는 바깥 필드 범주) |
+| 8 | 2026-12-08 | CU1f NodeGraph 이관(5.21절): 주석 상자 `color`·`fontSize`만 노출(UE `UEdGraphNode_Comment`), 기본값을 UE와 같이 흰색·18로, 나머지 문서·배치 struct는 UE처럼 노출 안 함 |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |

@@ -155,21 +155,28 @@ struct FieldWriteBinding {
 // 필드 쓰기의 실제 대상이다. actual은 대상 객체 스키마의 그 필드, effectiveFlags는 전파된 유효
 // 플래그(최상위 필드면 필드 플래그 — B6 경로 쓰기는 바깥 ReadOnly를 전파한다), actualEnum은 그
 // 필드의 등록된 enum 스키마(원소 모드면 원소 enum — TypeLease::FieldEnum이 돌려주는 값),
-// sourceExpectedNative·targetExpectedNative는 원본·대상 스키마의 참조 기대 타입 native 키(0이면
-// Object), referenced는 non-null 참조 값의 대상 타입 lease, element는 원소 모드다: 배열 필드의 원소
-// 하나나 Map 필드의 값 하나(Map은 리플렉션 B9f3)를 쓰며, actual은 Array·Map이어야 하고 binding을
-// actual->element와 대조한다. null 참조는 단일 참조·ObjectRefArray 원소 모두 받는다(B5 — 원소 null
-// 허용). null 판정은 ObjectHandle::IsNull이다(registry 0 또는 generation 0인 비정규 null도 null —
-// 쓰는 쪽이 ObjectHandle{}로 정규화한다, 7.1절). lease는 호출자가 얻어 쓰기 완료까지 쥔다.
+// sourceExpected·targetExpected는 원본·대상 스키마의 참조 기대 타입 lease(null이면 Object — 클래스
+// 또는 interface, ScriptRuntime 09-EI2f10 f10-D2), referenced는 non-null 참조 값의 대상 타입 lease,
+// element는 원소 모드다: 배열 필드의 원소 하나나 Map 필드의 값 하나(Map은 리플렉션 B9f3)를 쓰며,
+// actual은 Array·Map이어야 하고 binding을 actual->element와 대조한다. null 참조는 단일
+// 참조·ObjectRefArray 원소 모두 받는다(B5 — 원소 null 허용). null 판정은
+// ObjectHandle::IsNull이다(registry 0 또는 generation 0인 비정규 null도 null — 쓰는 쪽이
+// ObjectHandle{}로 정규화한다, 7.1절). lease는 호출자가 얻어 쓰기 완료까지 쥔다.
 struct FieldWriteTarget {
     const FieldSchema* actual = nullptr;
     uint32 effectiveFlags = 0;
     const EnumSchema* actualEnum = nullptr;
-    const void* sourceExpectedNative = nullptr;
-    const void* targetExpectedNative = nullptr;
+    const TypeLease* sourceExpected = nullptr;
+    const TypeLease* targetExpected = nullptr;
     const TypeLease* referenced = nullptr;
     bool element = false;
 };
+
+// 원본·대상 스키마의 참조 기대 타입 lease가 값과 무관하게 어긋나는지다(사전 거부 — ScriptRuntime
+// 09-EI2f10 f10-D2): 둘 다 클래스면 native 키가 다를 때, 둘 다 interface면 Id가 다를 때 참이다.
+// 한쪽이 null(Object)이거나 종류가 섞이면 거짓(값마다 SatisfiesReference로 본다).
+ROCKS_OBJECTRUNTIME_API bool ExpectedReferencesDiffer(const TypeLease* source,
+                                                      const TypeLease* target) noexcept;
 
 // 필드 쓰기 검증의 한 곳이다(Docs/Design/ReflectionFoundations.ko.md 3.6·5.6·6.4절).
 // FieldWriteOperation과 경로 쓰기(B6)가 같이 쓴다. lease를 얻지 않는 순수 검사이며 오류 순서는 값

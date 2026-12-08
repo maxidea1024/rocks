@@ -22,9 +22,9 @@ World / 에셋 / 노드 그래프                    편집 대상
 | Transaction | 안정 ID·FieldId·이전 값·새 값·revision 기록, undo/redo, 묶음(drag·다중 편집을 하나로), 메모리 예산 | `ObjectRuntime`의 `EditChange`·`EditObjects`(편집 통지 CU5), 속성 경로(CU4) | ST4a |
 | 구조 변경 | 생성·삭제·부모 바꾸기·프리팹 구조 override를 patch로 기록. 삭제 객체를 undo용 root로 무한정 잡지 않는다 | [프리팹](../Prefab/README.ko.md) PF0·PF1, World의 Spawn·Destroy·AddComponent·AttachTo. 객체 영속 안정 ID는 없다(SP-WD1) | ST4c |
 | 노드 그래프 | 그래프 편집 patch(`GraphPatch`)를 같은 Transaction에 넣는다 | [노드 그래프](../NodeGraph/08-ChangesUndo.ko.md) 8절, NG0–NG3 | NG4와 함께 |
-| 선택 | 문서별 선택 집합(객체·컴포넌트·에셋·그래프 노드), 선택 변경 통지, 선택도 undo 대상인지의 규칙 | 없음 | ST4d |
+| 선택 | 문서별 선택 집합(객체·컴포넌트·에셋·그래프 노드), 선택 변경 통지, 선택도 undo 대상인지의 규칙 | 없음 | ST4d([18장](18-SelectionAndCommands.ko.md) — 에셋·그래프 노드 선택은 화면 상태로 ST8a·ST4f) |
 | 편집 문서 | 열린 World·에셋의 ID, revision, 수정 여부, 저장(임시 파일 → 원자 교체), 외부 변경 감지, 자동 저장과 journal 복구(전체 계획 22.2절) | 에셋은 `AssetDatabase`의 `EditorPackageSet`(만들기·저장)이 있다([에셋 시스템](../AssetSystem/README.ko.md)). World는 레벨 패키지가 없다(SP-AS2) | ST4a·ST4e |
-| 명령과 검증기 | `SetProperty` 같은 typed 명령, 스레드·형식·범위·대상 세대·revision 검증, 충돌 응답 | 리플렉션 스키마 | ST4d |
+| 명령과 검증기 | `SetProperty` 같은 typed 명령, 스레드·형식·범위·대상 세대·revision 검증, 충돌 응답 | 리플렉션 스키마 | ST4d([18장](18-SelectionAndCommands.ko.md)) |
 | Tryout 제어 | 편집 World 복제, session 수명, Play·Pause·Step·Stop, 변경 반영 | 복제 표지(`NonTryoutDuplicateTransient`) | ST10 |
 
 ### 7.3 `EditorFramework`에 두는 것

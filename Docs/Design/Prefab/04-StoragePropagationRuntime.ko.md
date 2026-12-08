@@ -103,7 +103,7 @@
 | 장부 | 언제 | 내용 | 1M 규모 비용 |
 |---|---|---|---|
 | 원형별 항목 `PrefabUsage` | 모든 spawn | `{AssetLease, 살아 있는 Actor 수, 추적 인스턴스 목록 머리}` — 원형 하나에 하나 | 원형 수에 비례(인스턴스 수와 무관) |
-| Actor별 칸 | 모든 spawn | `ActorRecord`에 u32 `PrefabUsage` 번호(+ 추적이면 인스턴스 번호 u32) | Actor당 4–8 B |
+| Actor별 칸 | 모든 spawn | `ActorRecord`에 u32 `PrefabUsage` 번호(+ 추적이면 인스턴스 번호 u32) | 칸은 모든 Actor 레코드에 있어 prefab 추가분 0(PF3e) — 추적 인스턴스 번호는 PF5 |
 | 추적 인스턴스 항목 `PrefabInstanceRecord` | `tracked`(편집기·레벨 배치·요청 시) | `{인스턴스 Guid, resolvedRevision, 앵커 행렬(3.10절), override 집합 사본, 노드 대응표(지연 생성)}` | 추적 인스턴스 수에 비례 |
 
   - lease 반납: `PrefabUsage`의 살아 있는 Actor 수가 0이 되면(마지막 Actor의 레코드 제거 — ER 7.2절) lease를 반납하고 항목을 지운다. Component는 소유 Actor와 함께 죽으므로 따로 세지 않는다.
@@ -115,7 +115,7 @@
   - 펼친 객체는 일반 World 객체다. Rocks World 클러스터는 **Level 하나**이고 World API 생성의 Commit에서 가입한다(GCS 13.3절, 개정 2). prefab spawn도 같은 경로로 대상 Level 클러스터에 가입한다. **UE와 다르다**: UE Level 클러스터는 로드 때 한 번 만들어지고 실행 중 spawn한 Actor는 들어가지 않는다(2.9절). Rocks는 간선 쓰기마다 장부를 고치므로 spawn한 객체도 가입한다. prefab 단위 클러스터는 두지 않는다(UE에도 없다).
   - 클러스터 소속 조건은 `completeFieldLayout` 타입이다(GCS 13.3절). native 파생 Actor·Component는 원형 본문에 저장할 수 없으므로(ER 4.6절 "native 파생이 든 그래프는 저장할 수 없다") prefab 노드는 모두 리플렉션 타입이고 클러스터 조건을 만족한다.
   - spawn은 열린 ConstructionContext 동안 GC를 막는다(OF 6절). 큰 묶음은 `MaxPrefabInstanceNodes` 단위로 나눠 GC 정지 구간을 묶는다.
-- **비용 목표**(PF3 벤치에서 확정): 노드 16개 원형 1만 회 spawn, 노드 4096개 원형 1회 spawn, 1M 객체 누적 spawn 후 증분 GC 한 cycle의 표식 시간이 같은 수의 직접 `SpawnActor`·`AddComponent`와 같은 차수일 것. 추적하지 않는 spawn의 장부 비용은 Actor당 고정 byte(위 표)로 측정한다.
+- **비용 목표**(PF3 벤치에서 확정): 노드 16개 원형 1만 회 spawn, 노드 4096개 원형 1회 spawn, 1M 객체 누적 spawn 후 증분 GC 한 cycle의 표식 시간이 같은 수의 직접 `SpawnActor`·`AddComponent`와 같은 차수일 것. 추적하지 않는 spawn의 장부 비용은 Actor당 고정 byte(위 표)로 측정한다. PF3e 측정 결과와 판정은 [09 12.9.1절](09-Pf3Spawn.ko.md)이다(노드 16개 원형 단건 spawn이 직접 생성의 약 1.5배, 넓은 원형은 direct `AddComponent`가 O(n^2)라 prefab이 더 빠름, GC 표식은 Level 클러스터 단위라 같음, 장부 Actor 칸은 모든 Actor의 고정비라 prefab 추가분 0 — 충족).
 
 ### 3.10 Transform 규약
 

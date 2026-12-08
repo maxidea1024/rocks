@@ -1431,6 +1431,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::angularRotationOffset_",
+      "id": "e2da39ec22b34217a17ea78873338372",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::componentName1_",
+      "id": "e44fb76758c6403d81f36934b69164f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::componentName2_",
+      "id": "a6814d67e7b64889a90d40a7d604cbde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintActor1_",
+      "id": "4e8be4385884443d8090e290a25e0aed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintActor2_",
+      "id": "056a88b48d5c41d9bbebef8c16dea2e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintLimits_",
+      "id": "0eda818cc19a4b74aaff344f9cf76350",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::disableCollision_",
+      "id": "66edae2ea17e48699f8fb340147bc331",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::scaleLinearLimits_",
+      "id": "8fb51e206d4a4c7cabd76a8c273bb43f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsSpringComponent::ignoreSelf_",
       "id": "40aaf3dc95a14fb287be3278733257c5",
       "aliases": [],
@@ -3932,6 +3988,13 @@
       "kind": "type",
       "name": "rocks::PathMoverComponent",
       "id": "4e410d65cabb4ea48da8854b7760bc34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsConstraintComponent",
+      "id": "1c7a70b017c44655851514657ec58888",
       "aliases": [],
       "retired": false
     },
