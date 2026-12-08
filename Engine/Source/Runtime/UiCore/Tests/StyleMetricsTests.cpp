@@ -1,0 +1,335 @@
+#include <Base/NumericLimits.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
+#include <UiCore/Styles/StyleMetrics.h>
+#include <UiCore/UiHostServices.h>
+
+using namespace rocks;
+using namespace rocks::ui;
+
+// 여백·반경 단계 시험이다(Docs/Design/UiToolkit 42장 UWS1): 단계 불변식, 기본 단계 등록 값이 기존
+// 기본 스타일과 같음, 다른 단계로 만든 집합이 따름, metric 키 표, host 해석 배열.
+
+namespace {
+
+// 기본의 어느 단계 값(간격·반경 모두)과도 겹치지 않는 시험 단계다 — 칸을 단계 대신 상수로
+// 적거나 간격·반경 단계를 바꿔 쓰면 단언이 잡는다(간격 1.5·3·4.5·5·10·14·20, 반경
+// 2.5·3.5·6·9).
+StyleMetrics WideMetrics() noexcept {
+    StyleMetrics metrics;
+    metrics.spacing = {1.5f, 3.0f, 4.5f, 5.0f, 10.0f, 14.0f, 20.0f};
+    metrics.radius = {2.5f, 3.5f, 6.0f, 9.0f};
+    return metrics;
+}
+
+Vec4 Radii(float radius) noexcept {
+    return {radius, radius, radius, radius};
+}
+
+} // namespace
+
+TEST(UiCore_StyleMetricsDefaultsAndInvariant) {
+    // 42.2절 기본 단계와 불변식(유한·0 이상·묶음 안에서 줄지 않음, 같은 값 허용).
+    const StyleMetrics metrics = DefaultStyleMetrics();
+    CHECK(metrics.IsValid());
+    CHECK((metrics.spacing == StyleSpacing{1, 2, 3, 4, 8, 12, 16}));
+    CHECK((metrics.radius == StyleRadius{2, 3, 4, 8}));
+    for (usize step = 0; step < StyleMetricStepCount; ++step) {
+        CHECK(StyleMetricStep(metrics, step) == FloatMetricKeyTable[step]->defaultValue(metrics));
+    }
+
+    CHECK(StyleMetricStep(metrics, StyleMetricStepCount) == 0.0f);
+
+    // 42.6절 프리셋(Compact는 xxSmall = xSmall = 2로 겹친다)도 불변식을 지킨다.
+    StyleMetrics compact = metrics;
+    compact.spacing = {1, 2, 2, 3, 6, 8, 12};
+    StyleMetrics comfortable = metrics;
+    comfortable.spacing = {1, 2, 4, 6, 10, 16, 20};
+    CHECK(compact.IsValid());
+    CHECK(comfortable.IsValid());
+
+    // 반경 묶음의 첫 단계는 간격 마지막 단계와 비교하지 않는다(2 < 16이어도 유효).
+    StyleMetrics decreasing = metrics;
+    decreasing.spacing.medium = 3.5f;
+    StyleMetrics negative = metrics;
+    negative.radius.small = -1.0f;
+    StyleMetrics notFinite = metrics;
+    notFinite.spacing.xLarge = NumericLimits<float>::Max() * 2.0f;
+    StyleMetrics radiusDecreasing = metrics;
+    radiusDecreasing.radius.large = 3.0f;
+    CHECK(!decreasing.IsValid());
+    CHECK(!negative.IsValid());
+    CHECK(!notFinite.IsValid());
+    CHECK(!radiusDecreasing.IsValid());
+
+    StyleMetrics written = metrics;
+    SetStyleMetricStep(written, 4, 9.0f);
+    SetStyleMetricStep(written, StyleMetricStepCount, 99.0f);
+    CHECK(written.spacing.medium == 9.0f);
+    CHECK(written.radius == metrics.radius);
+}
+
+TEST(UiCore_MetricKeyTableIsConsistent) {
+    // 표: index = 위치(헤더 static_assert와 같은 판정), 이름 중복 없음(대소문자 무시), 단계
+    // 항목이 앞자리에 단계 순서로 있다.
+    CHECK(MetricKeyTableConsistent<float>());
+    CHECK(MetricKeyTableConsistent<Vec4>());
+    const StringView stepNames[StyleMetricStepCount] = {
+        "Spacing.Hairline", "Spacing.XXSmall", "Spacing.XSmall", "Spacing.Small",
+        "Spacing.Medium",   "Spacing.Large",   "Spacing.XLarge", "Radius.Small",
+        "Radius.Medium",    "Radius.Control",  "Radius.Large"};
+    for (usize step = 0; step < StyleMetricStepCount; ++step) {
+        CHECK(FloatMetricKeyTable[step]->name == stepNames[step]);
+        CHECK(FloatMetricKeyTable[step]->owner == MetricOwner::CoreStyle);
+    }
+
+    for (usize i = 0; i < FloatMetricKeyCount; ++i) {
+        for (usize j = i + 1; j < FloatMetricKeyCount; ++j) {
+            CHECK(!SameStyleName(FloatMetricKeyTable[i]->name, FloatMetricKeyTable[j]->name));
+        }
+
+        for (usize j = 0; j < MarginMetricKeyCount; ++j) {
+            CHECK(!SameStyleName(FloatMetricKeyTable[i]->name, MarginMetricKeyTable[j]->name));
+        }
+    }
+
+    for (usize i = 0; i < MarginMetricKeyCount; ++i) {
+        for (usize j = i + 1; j < MarginMetricKeyCount; ++j) {
+            CHECK(!SameStyleName(MarginMetricKeyTable[i]->name, MarginMetricKeyTable[j]->name));
+        }
+    }
+}
+
+TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
+    // 기본 단계 집합의 struct는 Default*Style()과 같고, 단계 항목·CoreStyle 몫 키가 들어간다.
+    // EditorStyle 몫 키는 EditorStyle에만, 단계 항목은 CoreStyle에만 있다(합집합 = 표, 겹침 없음).
+    SystemAllocator allocator;
+    StyleSet core(allocator);
+    StyleSet editor(allocator);
+    REQUIRE(AddCoreStyles(core));
+    REQUIRE(AddEditorStyles(editor));
+    CHECK(*core.Find<ButtonStyle>("Button") == DefaultButtonStyle());
+    CHECK(*core.Find<ButtonStyle>("SimpleButton") == SimpleButtonStyle());
+    CHECK(*core.Find<CheckBoxStyle>("ToggleButtonCheckbox") == DefaultToggleButtonCheckBoxStyle());
+    CHECK(*core.Find<CheckBoxStyle>("TransparentCheckBox") == DefaultTransparentCheckBoxStyle());
+    CHECK(*core.Find<HeaderRowStyle>("TableView.Header") == DefaultHeaderRowStyle());
+    CHECK(*core.Find<DockTabStyle>("Docking.Tab") == DefaultDockTabStyle());
+    CHECK(*core.Find<ComboBoxStyle>("ComboBox") == DefaultComboBoxStyle());
+    CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
+          DefaultDarkNumericEntrySpinBoxStyle());
+    CHECK(*core.Find<ColorPickerStyle>("ColorPicker") == DefaultColorPickerStyle());
+    CHECK(*core.Find<EditableTextBoxStyle>("SearchBox") == DefaultSearchBoxStyle());
+    CHECK(*core.Find<ExpandableAreaStyle>("ExpandableArea") == DefaultExpandableAreaStyle());
+    CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
+    CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
+    CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
+    CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
+    CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
+    CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
+    CHECK(*core.Find<MenuBarStyle>("MenuBar") == DefaultMenuBarStyle());
+    CHECK(*core.Find<WindowStyle>("Window") == DefaultWindowStyle());
+
+    // 기본 단계로 만든 값은 단계 도입 전 값(멤버 기본값·CoreStyles.h 상수)과 같다.
+    CHECK(DefaultExpandableAreaStyle() == ExpandableAreaStyle{});
+    CHECK(DefaultNoticeBoxStyle() == NoticeBoxStyle{});
+    CHECK(DefaultDropTargetStyle() == DropTargetStyle{});
+    CHECK(DefaultOutputLogStyle() == OutputLogStyle{});
+    CHECK(DefaultMarkdownStyle() == MarkdownStyle{});
+    CHECK(DefaultCheckBoxStyle().padding == CheckBoxStyle{}.padding);
+    CHECK(DefaultTransparentCheckBoxStyle().padding == CheckBoxStyle{}.padding);
+    CHECK(DefaultHeaderRowStyle().contentPadding == HeaderRowStyle{}.contentPadding);
+    CHECK(DefaultHeaderRowStyle().sortIconGap == HeaderRowStyle{}.sortIconGap);
+    CHECK(DefaultButtonStyle().pressedPadding == PressedButtonPadding);
+    CHECK(SimpleButtonStyle().pressedPadding == PressedSimpleButtonPadding);
+    CHECK(SimpleLabelButtonStyle().pressedPadding == PressedSimpleLabelButtonPadding);
+    CHECK(PrimaryIconButtonStyle().pressedPadding == PressedPrimaryIconButtonPadding);
+    CHECK(DefaultMenuStyle().row.pressedPadding == MenuButtonPressedPadding);
+    CHECK(DefaultMenuStyle().rowPadding == MenuRowPadding);
+    CHECK(DefaultMenuStyle().keybindingPadding == MenuKeybindingPadding);
+    CHECK(DefaultMenuStyle().panelPadding == MenuPanelPadding);
+    CHECK(DefaultMenuBarStyle().button.normalPadding == MenuBarButtonPadding);
+    CHECK(DefaultWindowStyle().contentPadding == WindowContentPadding);
+    CHECK(DefaultWindowStyle().borderPadding == WindowBorderPadding);
+    CHECK(DefaultWindowStyle().appIconPadding == WindowAppIconPadding);
+    CHECK(DefaultWindowStyle().titlePadding == WindowTitlePadding);
+    CHECK(DefaultEditableTextBoxStyle().padding == EditableTextBoxPadding);
+    CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
+    CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));
+
+    const StyleMetrics defaults = DefaultStyleMetrics();
+    for (usize i = 0; i < FloatMetricKeyCount; ++i) {
+        const MetricKey<float>& key = *FloatMetricKeyTable[i];
+        StyleSet& owner = key.owner == MetricOwner::CoreStyle ? core : editor;
+        StyleSet& other = key.owner == MetricOwner::CoreStyle ? editor : core;
+        REQUIRE(owner.Find<float>(key.name));
+        CHECK(*owner.Find<float>(key.name) == key.defaultValue(defaults));
+        CHECK(!other.Find<float>(key.name));
+    }
+
+    for (usize i = 0; i < MarginMetricKeyCount; ++i) {
+        const MetricKey<Vec4>& key = *MarginMetricKeyTable[i];
+        StyleSet& owner = key.owner == MetricOwner::CoreStyle ? core : editor;
+        StyleSet& other = key.owner == MetricOwner::CoreStyle ? editor : core;
+        REQUIRE(owner.Find<Vec4>(key.name));
+        CHECK(*owner.Find<Vec4>(key.name) == key.defaultValue(defaults));
+        CHECK(!other.Find<Vec4>(key.name));
+    }
+}
+
+TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
+    // 다른 단계로 만든 집합: 단계 칸은 따르고 단계 밖 UE 값(버튼 세로 1.5, 메뉴 오른쪽 5, 탭 오른쪽
+    // 10)·모양 값(두께·도형 크기)은 그대로다.
+    SystemAllocator allocator;
+    const StyleMetrics wide = WideMetrics();
+    StyleSet core(allocator);
+    StyleSet editor(allocator);
+    REQUIRE(AddCoreStyles(core, wide));
+    REQUIRE(AddEditorStyles(editor, wide));
+
+    const ButtonStyle* button = core.Find<ButtonStyle>("Button");
+    REQUIRE(button);
+    CHECK(button->normalPadding == Vec4(14, 1.5f, 14, 1.5f));
+    CHECK(button->pressedPadding == Vec4(14, 2.5f, 14, 0.5f));
+    CHECK(button->normal.cornerRadii == Radii(6));
+    CHECK(button->normal.outlineWidth == ControlOutlineThickness);
+    CHECK(core.Find<ButtonStyle>("SimpleButton")->normalPadding == Vec4(3, 1.5f, 3, 1.5f));
+    CHECK(core.Find<ButtonStyle>("SimpleButton")->pressedPadding == Vec4(3, 2.5f, 3, 0.5f));
+    CHECK(core.Find<CheckBoxStyle>("Checkbox")->background.cornerRadii == Radii(3.5f));
+    CHECK(core.Find<CheckBoxStyle>("Checkbox")->padding == Vec4(3, 0, 0, 0));
+    CHECK(core.Find<CheckBoxStyle>("TransparentCheckBox")->padding == Vec4(3, 0, 0, 0));
+    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->contentPadding == 5.0f);
+    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->sortIconGap == 5.0f);
+    CHECK(core.Find<CheckBoxStyle>("ToggleButtonCheckbox")->padding == Vec4(20, 3, 20, 3));
+    CHECK(core.Find<CheckBoxStyle>("RadioButton")->padding == Radii(5));
+    CHECK(core.Find<CheckBoxStyle>("RadioButton")->boxSize == RadioButtonBoxSize);
+
+    const DockTabStyle* tab = core.Find<DockTabStyle>("Docking.Tab");
+    REQUIRE(tab);
+    CHECK(tab->tabPadding == Vec4(5, 4.5f, 10, 5));
+    CHECK(tab->tabGap == 3.0f);
+    CHECK(tab->foreground.cornerRadii == Vec4(6, 6, 0, 0));
+
+    const ComboBoxStyle* combo = core.Find<ComboBoxStyle>("ComboBox");
+    REQUIRE(combo);
+    CHECK(combo->menuRowPadding == Vec4(10, 4.5f, 10, 4.5f));
+    CHECK(combo->comboButton.button.normalPadding == Vec4(10, 1.5f, 10, 1.5f));
+    CHECK(combo->comboButton.button.pressedPadding == Vec4(10, 2.5f, 10, 0.5f));
+    CHECK(core.Find<ComboBoxStyle>("SimpleComboBox")->menuRowPadding == Vec4(10, 3, 10, 3));
+
+    const SpinBoxStyle* spin = core.Find<SpinBoxStyle>("SpinBox");
+    REQUIRE(spin);
+    CHECK(spin->background.cornerRadii == Radii(6));
+    CHECK(spin->textPadding == SpinBoxTextPadding);
+    CHECK(spin->insetPadding == SpinBoxInsetPadding);
+    CHECK(core.Find<ColorPickerStyle>("ColorPicker")->recessedBackground.cornerRadii == Radii(9));
+    CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding ==
+          Vec4(10, 4.5f, 10, 5));
+    CHECK(core.Find<EditableTextBoxStyle>("SearchBox")->normal.cornerRadii == Radii(6));
+    CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->headerPadding == Vec4(5, 3, 5, 3));
+    CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->arrowGap == 4.5f);
+    CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->bodyPadding ==
+          ExpandableAreaBodyPadding);
+    CHECK(core.Find<NoticeBoxStyle>("NoticeBox")->padding == 20.0f);
+    CHECK(core.Find<DropTargetStyle>("DropTarget")->active.cornerRadii == Radii(6));
+    CHECK(core.Find<OutputLogStyle>("OutputLog")->background.cornerRadii == Radii(6));
+    CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
+    CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
+
+    const ToolTipStyle* tip = core.Find<ToolTipStyle>("ToolTip");
+    REQUIRE(tip);
+    CHECK(tip->padding == Radii(10));
+    CHECK(tip->shortcutPadding == Vec4(5, 3, 5, 3));
+    CHECK(tip->shortcutGap == ToolTipShortcutGap);
+
+    const MenuStyle* menu = core.Find<MenuStyle>("Menu");
+    REQUIRE(menu);
+    CHECK(menu->panelPadding == Radii(5));
+    CHECK(menu->rowPadding == Vec4(14, 1.5f, MenuRowPadding.z, 1.5f));
+    CHECK(menu->row.normalPadding == Vec4(0, 3, 0, 3));
+    CHECK(menu->row.pressedPadding == Vec4(0, 4, 0, 2));
+    CHECK(menu->keybindingPadding == Vec4(20, 0, 5, 0));
+    CHECK(menu->keybindingGap == MenuKeybindingGap);
+    CHECK(menu->row.hovered.cornerRadii == Radii(3.5f));
+    CHECK(core.Find<MenuBarStyle>("MenuBar")->button.normalPadding == Vec4(14, 5, 14, 5));
+
+    const WindowStyle* window = core.Find<WindowStyle>("Window");
+    REQUIRE(window);
+    CHECK(window->contentPadding == Vec4(5, 3, 5, 5));
+    CHECK(window->appIconPadding == Vec4(10, 5, 10, 5));
+    CHECK(window->borderPadding == Radii(4.5f));
+    CHECK(window->border.cornerRadii == Radii(2.5f));
+    CHECK(window->outline.cornerRadii == Radii(2.5f));
+    CHECK(window->titlePadding == Vec4(5, 3, 5, 3));
+    CHECK(window->outlineInset == WindowOutlineInset);
+
+    CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
+    CHECK(*core.Find<float>("Radius.Control") == 6.0f);
+    CHECK(*editor.Find<Vec4>("Menu.Label.ContentPadding") == Vec4(10, 3, 10, 3));
+
+    // 게임 위젯 스타일은 밀도를 따르지 않는다(42.2절 범위 밖).
+    auto registry = CreateStandardStyleRegistry(allocator, wide);
+    REQUIRE(registry);
+    const StyleSet* game = registry.Value()->FindSetRaw(GameWidgetStyleName);
+    const StyleSet* registeredCore = registry.Value()->FindSetRaw(CoreStyleName);
+    REQUIRE(game && registeredCore);
+    CHECK(*registeredCore->Find<ButtonStyle>("Button") == *button);
+    CHECK(!game->Find<float>("Spacing.Medium"));
+}
+
+TEST(UiCore_InvalidMetricsAreRejected) {
+    SystemAllocator allocator;
+    StyleMetrics bad = DefaultStyleMetrics();
+    bad.spacing.large = 2.0f;
+    StyleSet core(allocator);
+    StyleSet editor(allocator);
+    CHECK(AddCoreStyles(core, bad).Error() == ErrorCode::InvalidArgument);
+    CHECK(AddEditorStyles(editor, bad).Error() == ErrorCode::InvalidArgument);
+    CHECK(!core.Find<ButtonStyle>("Button"));
+    CHECK(editor.ParentName().IsEmpty());
+    CHECK(CreateStandardStyleRegistry(allocator, bad).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(UiCore_HostResolvesMetricsPerStyleRevision) {
+    SystemAllocator allocator;
+    UiHostServices host(allocator);
+    // 등록부가 없으면 기본 단계로 푼 기본값이다.
+    CHECK(host.Metric(SpacingMediumMetric) == 8.0f);
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 2, 10, 2));
+
+    auto registry = CreateStandardStyleRegistry(allocator, WideMetrics());
+    REQUIRE(registry);
+    REQUIRE(host.SetStyles(registry.Value(), EditorStyleName));
+    // EditorStyle 활성: EditorStyle 키는 그 집합 값, 단계 항목은 부모 CoreStyle 값이다.
+    CHECK(host.Metric(SpacingMediumMetric) == 10.0f);
+    CHECK(host.Metric(RadiusControlMetric) == 6.0f);
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 3, 10, 3));
+
+    // CoreStyle 활성: EditorStyle 키가 없어도 그 집합의 단계로 푼다(기본 밀도로 떨어지지 않는다).
+    REQUIRE(host.SetStyles(registry.Value(), CoreStyleName));
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 3, 10, 3));
+
+    // 집합 값이 바뀌면(revision) 다시 푼다: 단계 항목을 바꾸면 기본값 식이 따르고, 키를 직접
+    // 등록하면 그 값이 이긴다.
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    REQUIRE(core->Set<float>("Spacing.XXSmall", 3.5f));
+    CHECK(host.Metric(SpacingXXSmallMetric) == 3.5f);
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 3.5f, 10, 3.5f));
+    REQUIRE(core->Set<Vec4>("Menu.Label.ContentPadding", Vec4(1, 1, 1, 1)));
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(1, 1, 1, 1));
+
+    // 단계 항목이 불변식을 어기면 오류 로그를 남기고 기본값 식은 기본 단계로 푼다(항목 값 자체는
+    // 명시 값이라 그대로 읽힌다).
+    REQUIRE(core->Set<Vec4>("Menu.Label.ContentPadding", Vec4(10, 3.5f, 10, 3.5f)));
+    auto broken = SharedPtr<StyleSet>::TryMake(allocator, allocator);
+    REQUIRE(broken);
+    REQUIRE(broken.Value()->Set<float>("Spacing.Small", 50.0f));
+    REQUIRE(registry.Value()->Register("Broken", broken.Value()));
+    REQUIRE(host.SetStyles(registry.Value(), "Broken"));
+    CHECK(host.Metric(SpacingSmallMetric) == 50.0f);
+    CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 2, 10, 2));
+}

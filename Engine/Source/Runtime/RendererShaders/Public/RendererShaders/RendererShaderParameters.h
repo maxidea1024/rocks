@@ -401,6 +401,9 @@ struct alignas(16) SkyLightPassConstants {
     // 반사 capture face 옮기기(30.3절 RS7b2): (face, capture view near(cm), sky light 있음 1·0, sky
     // 문턱 거리(cm))다.
     shader::ShaderFloat4 reflection;
+    // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
+    // SinCosSourceCubemapRotation).
+    shader::ShaderFloat4 sourceRotation;
 };
 
 // sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만

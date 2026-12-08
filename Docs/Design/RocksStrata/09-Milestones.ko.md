@@ -16,7 +16,7 @@
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장) | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작, ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6), ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 대기 | — | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
@@ -145,3 +145,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST4e5c | 완료 — 18장이 미룬 시험: `WorldCommand_SelectInsideStructuralHookIsBusy`(Component `OnRegister` 안 Select `Busy`), `_SpawnSelectUndoFailsAfterSelection`(실패 allocator로 쓴 뒤 실패 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Failed로 알리게 고침), `_BatchDestroyThenComponentFailure`(19장 개정 15) — ST4e 끝 | 19장 |
 | ST5a | 완료 — 설계 20장(STD32–STD37), EditorFramework 공개 `LayoutFile`(이름 + 판, `<UserData>/RocksStrata/Config/Layouts`, 거부 원본 `.rejected.json`, 읽지 못한 파일 덮어쓰지 않음), 셸 `ShellLayout`(기본 배치 사본·종료 저장 `LayoutSaveFailed`), Window 메뉴 패널 체크·Save Layout·Reset Layout, `PanelRegistry::IsOpen`. EditorTests `LayoutFile_*` 9, self-test 배치 왕복. 리뷰 반영(권장 2·참고 2 — 20장 개정 2): 그 밖의 복원 실패도 `Rejected`, 읽지 못한 파일은 종료 저장 건너뜀·Save Layout 끔 | 20장 |
 | ST5b | 완료 — 설계 21장(STD38–STD40), 호스트가 `Run` 맨 앞에 Core `RingLogSink`(10000건)를 도구 로그에 달아 `EditorShellArgs` `logs`·`logSink`로 넘김(부트 로그 포함), 셸 Output Log 패널 = ToolElements `OutputLog`(검색·Filters, 콘솔 입력 없음), 고리가 없으면 안내 패널, 기본 배치 Output Log 아래(판 2), `PanelRegistry::Dock`. self-test 표지 로그 검사(Flush·Refresh). 리뷰 반영(권장 1·참고 1 — 21장 개정 2) | 21장 |
+| ST8a1 | 완료 — AssetDatabase `AssetIndex::Revision`(게시 세대 공개, Rebuild 비우기도 오름)·`AssetService::DeleteToTrash`·`Restore`(경로·id 점유 — 색인·별칭·집합·디스크), `AssetTypeSession`·`AssetTypeModules`를 AssetCommandlets에서 AssetDatabase로, 제품 hook 묶음 `RegisterProductTypeHooks`를 새 Developer 모듈 `ProductAssetHooks`로(에셋 시스템 7.1절 24 A2i). 시험 EngineTests `AssetIndex_Revision`·`AssetDelete_ToTrashAndRestore`, 명령 시험 그대로 통과 | 22장 |

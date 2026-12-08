@@ -18,8 +18,10 @@ inline constexpr float SpinShiftMultiplier = 10.0f;
 inline constexpr float SpinCtrlMultiplier = 0.1f;
 inline constexpr float SpinShiftAltMultiplier = 100.0f;
 inline constexpr float SpinCtrlAltMultiplier = 0.01f;
-// 내용 여백 기본값이다(UE SSpinBox ContentPadding (2, 1)).
-inline constexpr Vec4 SpinBoxContentPadding{2.0f, 1.0f, 2.0f, 1.0f};
+// 스핀 상자 스타일 기본 이름이다(UE "SpinBox").
+inline constexpr StringView SpinBoxStyleName = "SpinBox";
+// 숫자 칸 스핀 스타일 이름이다(UE SNumericEntryBox "NumericEntrySpinBox").
+inline constexpr StringView NumericEntrySpinBoxStyleName = "NumericEntrySpinBox";
 
 // 숫자 입력(스핀 상자)이다(UE SSpinBox — Docs/Design/UiToolkit 24.5절). 칸 안을 좌우로 끌면 값이
 // 바뀌고(끄는 동안 커서를 숨기고 놓으면 되돌린다 — 23.5절), 끌지 않고 놓으면 글자 모드로 들어가
@@ -96,8 +98,13 @@ public:
     void SetRevertTextOnEscape(bool enabled) noexcept;
     void SetDisplayTextOverride(TextOverride&& callback) noexcept;
     void SetEditTextOverride(TextOverride&& callback) noexcept;
-    // 스타일이다. 부르지 않으면 활성 앱 스타일 "SpinBox"(없으면 DefaultSpinBoxStyle)를 따른다.
+    // 스타일이다. 부르지 않으면 활성 앱 스타일의 스타일 이름(기본 "SpinBox", 없으면
+    // DefaultSpinBoxStyle)을 따른다.
     void SetSpinBoxStyle(const SpinBoxStyle& style) noexcept;
+    // 따를 앱 스타일 이름이다(UE SNumericEntryBox의 "NumericEntrySpinBox"처럼 — 명시 스타일이
+    // 아니라 테마를 따른다). name은 정적 수명이어야 한다(이름 상수). 빈 이름은
+    // SpinBoxStyleName이다.
+    void SetSpinBoxStyleName(StringView name) noexcept;
     const SpinBoxStyle& GetSpinBoxStyle() const noexcept;
 
     void SetOnChanged(Delegate<void(double)>&& callback) noexcept;
@@ -190,6 +197,7 @@ private:
     SharedPtr<EditableText> editor_;
     SpinBoxStyle style_ = DefaultSpinBoxStyle();
     bool styleExplicit_ = false;
+    StringView styleName_ = SpinBoxStyleName;
 
     NumericKind kind_ = NumericKind::Double;
     double value_ = 0;

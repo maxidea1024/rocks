@@ -51,7 +51,8 @@ namespace rocks::render {
 // 장면 sky light 프레임 값이다(Docs/Design/Renderer 30.2절 RS7a2 — 마지막 ApplyFrame 장면).
 // RendererGpu가 capture(다시 찍을지는 RendererGpu의 장면 상태가 정한다)와 셰이딩 상수에 쓴다.
 struct SkyLightFrame {
-    // sky light가 있고 CapturedScene인가(SpecifiedCubemap은 RS7b — 없음과 같다)다.
+    // sky light가 있는가다(SpecifiedCubemap은 쓸 수 있는 cube가 있을 때만 — 30.3절 RS7b5b, desc의
+    // realTimeCapture는 지정 cube면 거짓으로 둔다).
     bool present = false;
     RenderSkyLightDesc desc;
     // capture 위치의 대기·안개 상수(있을 때만 — 30.2절 capture 위치 상수)다.
@@ -427,9 +428,8 @@ private:
     uint32 lastCapturesDropped_ = 0;
     // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.
     bool capturesDeferredReported_ = false;
-    // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름, SpecifiedCubemap 미지원).
+    // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름).
     uint32 skyLightClampedResolution_ = 0;
-    bool skyLightSpecifiedReported_ = false;
     // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).
     uint32 lastShadowDemoted_ = 0;
     uint32 lastShadowDropped_ = 0;

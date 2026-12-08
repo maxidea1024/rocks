@@ -1,4 +1,5 @@
 #include "RichTextTestSupport.h"
+#include "TextContextTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
@@ -17,7 +18,8 @@
 // 알림 시험이다(Docs/Design/UiToolkit 41.2절 — UE SNotificationList·FSlateNotificationManager):
 // 쌓임 순서·자리(창 크기 바뀜 포함), 나타남·지속·사라짐 시간과 불투명도·크기 배율, 상태 아이콘·
 // throbber·glow, 단추 보임·사용 가능·콜백, 하이퍼링크·체크 상자·복사, Fadeout·Pulse, 사라진 뒤
-// 목록에서 빠짐·onFadedOut, 움직일 것이 없으면 타이머 없음, Find, 잘못된 정보.
+// 목록에서 빠짐·onFadedOut, 움직일 것이 없으면 타이머 없음, Find, 잘못된 정보, 글자·링크·복사가
+// 창의 언어를 따름(Docs/Design/Localization 9.2b절 LZ2b4a).
 namespace rocks::ui {
 
 namespace {
@@ -27,6 +29,31 @@ constexpr float NotificationTestTolerance = 0.06f;
 
 // 복사 단추가 쓴 글자다(Platform 함수 포인터 — 시험 전용).
 String* notificationTestClipboard = nullptr;
+
+// 언어 전환 시험의 문구다(원문·독일어).
+constexpr uint64 NotificationTextRevision = 1;
+constexpr TextId NotificationTitleId{0x4C5A3242344E5431ULL, 1};
+constexpr TextId NotificationSubId{0x4C5A3242344E5431ULL, 2};
+constexpr TextId NotificationLinkId{0x4C5A3242344E5431ULL, 3};
+constexpr char NotificationTitleSource[] = "Import finished";
+constexpr char NotificationTitleGerman[] = "Import fertig";
+constexpr char NotificationSubSource[] = "12 assets";
+constexpr char NotificationSubGerman[] = "12 Assets";
+constexpr char NotificationLinkSource[] = "Open";
+constexpr char NotificationLinkGerman[] = "Oeffnen";
+
+Text NotificationText(TextId id, const char* source) noexcept {
+    return MakeTestLocalizedText(id, NotificationTextRevision, source);
+}
+
+// 독일어 번역 셋을 가진 문맥이다.
+TextContextSnapshot NotificationGermanContext() noexcept {
+    const CatalogEntry entries[] = {
+        {NotificationTitleId, NotificationTextRevision, NotificationTitleGerman},
+        {NotificationSubId, NotificationTextRevision, NotificationSubGerman},
+        {NotificationLinkId, NotificationTextRevision, NotificationLinkGerman}};
+    return MakeTestTextContext("de", Span<const CatalogEntry>(entries));
+}
 
 Result<void> WriteNotificationTestClipboard(StringView text) noexcept {
     return notificationTestClipboard ? notificationTestClipboard->TryAssign(text)
@@ -376,6 +403,44 @@ TEST(UiFramework_NotificationEdgeTimingIconsAndButtons) {
     b.SetCompletionState(NotificationCompletionState::Success);
     CHECK(b.ButtonAt(0)->GetVisibility() == Visibility::Collapsed &&
           b.ButtonAt(1)->GetVisibility() == Visibility::Visible);
+}
+
+TEST(UiFramework_NotificationTextsFollowTheHostLanguage) {
+    // 공급자는 bench의 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    NotificationBench bench;
+    REQUIRE(bench.Build());
+    bench.app.SetTextContextProvider(&provider);
+    NotificationInfo info(bench.allocator);
+    info.text = NotificationText(NotificationTitleId, NotificationTitleSource);
+    info.subText = NotificationText(NotificationSubId, NotificationSubSource);
+    info.hyperlinkText = NotificationText(NotificationLinkId, NotificationLinkSource);
+    info.onHyperlink = Delegate<void()>::CreateLambda([]() noexcept {});
+    info.useCopyToClipboard = true;
+    info.fireAndForget = false;
+    auto added = bench.list->AddNotification(Move(info));
+    REQUIRE(added);
+    NotificationItem& note = *added.Value();
+    REQUIRE(bench.Run(1.2));
+    CHECK(note.TextElement()->GetText() == StringView(NotificationTitleSource));
+
+    // 언어가 바뀌면 다시 짓지 않아도 글자·보조 글자·링크가 새 언어로 풀리고, 복사는 복사할 때 그
+    // 창의 언어로 푼다.
+    provider.Set(NotificationGermanContext());
+    REQUIRE(bench.Frame(NotificationTestFrame));
+    CHECK(note.TextElement()->GetText() == StringView(NotificationTitleGerman));
+    CHECK(note.SubTextLabel()->GetText() == StringView(NotificationSubGerman));
+    CHECK(note.HyperlinkElement()->GetText() == StringView(NotificationLinkGerman));
+    REQUIRE(bench.Click(*note.CopyButton()));
+    CHECK(bench.clipboard.View() == "Import fertig\n12 Assets");
+
+    // 빈 보조 글자는 접히고 복사에서 빠진다.
+    REQUIRE(note.SetSubText(Text()));
+    REQUIRE(bench.Frame(NotificationTestFrame));
+    CHECK(note.SubTextLabel()->GetVisibility() == Visibility::Collapsed);
+    REQUIRE(bench.Click(*note.CopyButton()));
+    CHECK(bench.clipboard.View() == StringView(NotificationTitleGerman));
 }
 
 TEST(UiFramework_NotificationWidthWrapCopyAndLifetime) {

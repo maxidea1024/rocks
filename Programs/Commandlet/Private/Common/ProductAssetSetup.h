@@ -20,9 +20,10 @@
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <TextureTools/TextureCook.h>
 
-// 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
-// AssetCommandContext의 등록 칸은 함수 하나 + state라 제품이 가진 처리기·hook을 이 묶음 하나로
-// 건다.
+// 제품 명령 실행 파일의 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
+// AssetCommandContext의 등록 칸은 함수 하나 + state라 제품이 가진 처리기를 이 묶음 하나로 건다.
+// 타입 hook 묶음은 에디터 셸과 함께 쓰는 ProductAssetHooks 모듈에 있다(Docs/Design/RocksStrata 22장
+// STD42).
 //
 // 사용 예(CommandletHost):
 //   ProductCookProcessors cook(allocator);
@@ -71,13 +72,5 @@ struct ProductCookProcessors {
 // 오류(settings null InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument —
 // Error 로그), 형식 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
-
-// 텍스처 hook(설정 정규화·원본 재구성), 애니메이션 hook(Build 의존), 메시 hook(정점 입력
-// 태그·complex 충돌 Build 의존 — MeshAnimationAssets 5.6절), 색 커브 atlas hook(굽기·Build
-// 의존·정규화 — CurveAssets 4.3절), 레벨 hook(값 본문 대표 에셋 표지·본문 태그 — LevelPackage
-// 2.4·4.1절), 프리팹 hook(대표 표지·본문 태그·복제 — Prefab 11.4절)을 table에 등록한다(state는 쓰지
-// 않는다). 오류: 처음 실패한 등록의 오류.
-Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
-                                      Array<AssetTypeHookRegistration>& tokens) noexcept;
 
 } // namespace rocks

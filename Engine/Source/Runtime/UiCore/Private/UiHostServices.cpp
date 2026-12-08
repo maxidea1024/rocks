@@ -1,6 +1,23 @@
 #include <UiCore/UiHostServices.h>
 
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogUiStyleMetrics{"UiCore.StyleMetrics"};
+
+// 표 밖 키를 알린다(계약 위반 — Metric 주석).
+void ReportUnknownMetricKey(StringView name, usize index, usize count) noexcept {
+    ROCKS_ASSERT(index < count);
+    Log::Error(LogUiStyleMetrics,
+               "The metric key {Name} has index {Index} outside the key table of {Count} keys",
+               name, index, count);
+}
+
+} // namespace
 
 UiHostServices::UiHostServices(Allocator& allocator) noexcept
     : appStyle_(allocator), teardown_(allocator), frameActions_(allocator) {
@@ -186,6 +203,69 @@ uint64 UiHostServices::InputPathRevision() const noexcept {
 
 uint64 UiHostServices::StyleRevision() const noexcept {
     return styleChanges_ + (registry_ ? registry_->Revision() : 0);
+}
+
+template <typename T>
+T UiHostServices::ResolveMetric(const MetricKey<T>& key, const StyleMetrics& steps) const noexcept {
+    if (const T* found = FindStyle<T>(key.name)) {
+        return *found;
+    }
+
+    return key.defaultValue(steps);
+}
+
+void UiHostServices::ResolveMetrics() const noexcept {
+    // 단계: 활성 집합의 단계 항목, 없으면 기본 단계 값이다.
+    StyleMetrics steps = DefaultStyleMetrics();
+    for (usize step = 0; step < StyleMetricStepCount; ++step) {
+        if (const float* found = FindStyle<float>(FloatMetricKeyTable[step]->name)) {
+            SetStyleMetricStep(steps, step, *found);
+        }
+    }
+
+    if (!steps.IsValid()) {
+        Log::Error(LogUiStyleMetrics,
+                   "The style set {Set} has spacing or radius steps that are negative, not "
+                   "finite or decreasing; metric defaults use the default steps",
+                   appStyle_.View());
+        steps = DefaultStyleMetrics();
+    }
+
+    for (usize i = 0; i < FloatMetricKeyCount; ++i) {
+        floatMetrics_[i] = ResolveMetric(*FloatMetricKeyTable[i], steps);
+    }
+
+    for (usize i = 0; i < MarginMetricKeyCount; ++i) {
+        marginMetrics_[i] = ResolveMetric(*MarginMetricKeyTable[i], steps);
+    }
+
+    metricRevision_ = StyleRevision();
+}
+
+float UiHostServices::Metric(const MetricKey<float>& key) const noexcept {
+    if (key.index >= FloatMetricKeyCount) {
+        ReportUnknownMetricKey(key.name, key.index, FloatMetricKeyCount);
+        return key.defaultValue ? key.defaultValue(DefaultStyleMetrics()) : 0.0f;
+    }
+
+    if (metricRevision_ != StyleRevision()) {
+        ResolveMetrics();
+    }
+
+    return floatMetrics_[key.index];
+}
+
+Vec4 UiHostServices::Metric(const MetricKey<Vec4>& key) const noexcept {
+    if (key.index >= MarginMetricKeyCount) {
+        ReportUnknownMetricKey(key.name, key.index, MarginMetricKeyCount);
+        return key.defaultValue ? key.defaultValue(DefaultStyleMetrics()) : Vec4{};
+    }
+
+    if (metricRevision_ != StyleRevision()) {
+        ResolveMetrics();
+    }
+
+    return marginMetrics_[key.index];
 }
 
 void UiHostServices::SetTextContext(TextContextSnapshot context) noexcept {

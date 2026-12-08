@@ -3665,10 +3665,11 @@ int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& p
     // 252: 오류를 지웠다 다시 정하면 0.15초 펼친다. 오류 아이콘은 지워도 자리를 둔다(Hidden).
     InlineErrorText& error = *basics.errorText;
     ErrorHint& hint = *basics.errorHint;
-    if (!error.SetErrorText({}) || error.GetVisibility() != Visibility::Collapsed ||
-        !error.SetErrorText("Name is required") || !error.Rollout()->IsAnimating() || !frame(0) ||
-        !settle(ErrorRolloutSeconds) || error.Rollout()->Scale() != 1 || !hint.SetErrorText({}) ||
-        hint.GetVisibility() != Visibility::Hidden || !hint.SetErrorText("Invalid character") ||
+    if (!error.SetError(Text()) || error.GetVisibility() != Visibility::Collapsed ||
+        !error.SetError(Text::FromValue("Name is required")) || !error.Rollout()->IsAnimating() ||
+        !frame(0) || !settle(ErrorRolloutSeconds) || error.Rollout()->Scale() != 1 ||
+        !hint.SetError(Text()) || hint.GetVisibility() != Visibility::Hidden ||
+        !hint.SetError(Text::FromValue("Invalid character")) ||
         hint.GetVisibility() != Visibility::Visible) {
         return ErrorTextFailed;
     }

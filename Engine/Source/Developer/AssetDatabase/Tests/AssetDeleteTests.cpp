@@ -1052,4 +1052,174 @@ TEST(AssetDelete_RealDisk) {
     CHECK(!exists && service.Packages().Find(FixedId(HeroId)) == nullptr);
 }
 
+// 휴지통 삭제와 되살리기(Docs/Design/RocksStrata 22.6절): 파일을 휴지통 `<id>.rasset`으로 옮기고
+// 색인에서 빼며 별칭은 지운다, 저장하지 않은 새 패키지는 휴지통이 없다, 휴지통 자리가 차 있으면
+// 바꾸지 않고 거부, 되살리기는 경로·id 점유(디스크·별칭·새 패키지·열린 패키지)·없는 휴지통 파일·
+// 잠금·마운트를 거부하고 모두 디스크·색인 그대로, 성공하면 다른 경로로도 되살리고 색인이 새 검색과
+// 같다(별칭은 돌아오지 않는다).
+TEST(AssetDelete_ToTrashAndRestore) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DeleteScene scene(env, sources, "delete-trash");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(WriteAliases(scene, service));
+    String trash(env.allocator);
+    REQUIRE(trash.TryAssign(scene.layout.Root()));
+    REQUIRE(trash.TryAppend("/Saved/AssetTrash/run"));
+    auto relativeOf = [&](uint64 id, Span<char> storage) noexcept {
+        FixedStringBuilder text{storage};
+        CHECK(text.TryAppendFormat("Saved/AssetTrash/run/{}.rasset", FixedId(id)));
+        return StringView(storage.Data(), text.View().ByteCount());
+    };
+    char leafStorage[96] = {};
+    const StringView leafTrash = relativeOf(LeafId, Span<char>(leafStorage));
+    AssetDeleteResult result(env.allocator);
+    AssetRestoreResult restored(env.allocator);
+    Array<EditorWarning> warnings(env.allocator);
+    AssetDiagnostic failure;
+
+    // 빈 휴지통 자리는 Delete와 다르다(거부).
+    CHECK(service.DeleteToTrash(scene.lock, "/Game/Leaf", false, StringView(), result).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.files.Has("Content/Leaf.rasset"));
+
+    // 옮긴다.
+    REQUIRE(
+        service.DeleteToTrash(scene.lock, "/Game/Leaf", false, trash.View(), result, &warnings));
+    CHECK(result.id == FixedId(LeafId) && result.aliases == 1);
+    CHECK(result.trashFile.View().EndsWith(leafTrash, StringComparison::CaseSensitive));
+    CHECK(!scene.files.Has("Content/Leaf.rasset") && scene.files.Has(leafTrash));
+    CHECK(warnings.Size() == 1 && warnings[0].kind == EditorWarningKind::AliasRemoved);
+    CHECK(Matches(env, scene, service.Index()));
+    String trashFile(env.allocator);
+    REQUIRE(trashFile.TryAssign(result.trashFile.View()));
+
+    // 저장하지 않은 새 패키지는 닫기만 한다(휴지통 파일 없음).
+    constexpr uint64 FreshId = 2990;
+    REQUIRE(CreateUnsaved(env, service.Packages(), "/Game/New/One", FreshId));
+    REQUIRE(service.DeleteToTrash(scene.lock, "/Game/New/One", false, trash.View(), result));
+    CHECK(result.trashFile.View().IsEmpty() &&
+          service.Packages().Find(FixedId(FreshId)) == nullptr);
+
+    // 휴지통 자리가 차 있으면 아무것도 바꾸지 않는다.
+    char soloStorage[96] = {};
+    const StringView soloTrash = relativeOf(CycleBId, Span<char>(soloStorage));
+    REQUIRE(scene.files.AddFile(soloTrash, sources.leaf.View()));
+    CHECK(
+        service
+            .DeleteToTrash(scene.lock, "/Game/Solo", false, trash.View(), result, nullptr, &failure)
+            .Error() == ErrorCode::AlreadyExists);
+    CHECK(scene.files.Has("Content/Solo.rasset") && Matches(env, scene, service.Index()));
+    scene.files.Remove(soloTrash);
+
+    // 휴지통으로 옮기기가 실패하면 디스크·색인·별칭은 그대로이고, 열려 있던 대상은 이미 닫혔다.
+    {
+        REQUIRE(service.Packages().Open(FixedId(BaseId)));
+        const uint64 revision = service.Index().Revision();
+        char baseStorage[96] = {};
+        const StringView baseTrash = relativeOf(BaseId, Span<char>(baseStorage));
+        scene.files.faults.move = MemoryBusy;
+        failure = AssetDiagnostic{};
+        auto moved = service.DeleteToTrash(scene.lock, "/Game/Base", true, trash.View(), result,
+                                           nullptr, &failure);
+        scene.files.faults.move = {};
+        CHECK(!moved && moved.Error() == ErrorCode::Busy &&
+              failure.code == AssetDiagnosticCode::None);
+        CHECK(scene.files.Has("Content/Base.rasset") && !scene.files.Has(baseTrash));
+        CHECK(service.Index().Revision() == revision && Matches(env, scene, service.Index()));
+        auto aliases = service.Aliases(AssetMount::Game);
+        REQUIRE(aliases);
+        CHECK(aliases.Value()->Count() == 1 && aliases.Value()->At(0).asset == FixedId(BaseId));
+        CHECK(service.Packages().Find(FixedId(BaseId)) == nullptr);
+    }
+
+    // 파일이 이미 밖에서 지워진 대상(낡은 색인)은 옮길 것이 없는 성공이다(trashFile이 빈다).
+    {
+        char soloGone[96] = {};
+        const StringView soloGoneTrash = relativeOf(CycleBId, Span<char>(soloGone));
+        scene.files.Remove("Content/Solo.rasset");
+        REQUIRE(service.DeleteToTrash(scene.lock, "/Game/Solo", false, trash.View(), result));
+        CHECK(result.id == FixedId(CycleBId) && result.trashFile.View().IsEmpty() &&
+              !scene.files.Has(soloGoneTrash) && Matches(env, scene, service.Index()));
+    }
+
+    // 되살리기 거부 — 모두 디스크·색인 그대로(색인은 거부 전과 같은 세대 — 색인 밖 디스크 파일
+    // 장면은 일부러 낡은 색인이라 새 검색과 비교하지 않는다).
+    auto refuse = [&](StringView file, StringView target, AssetDiagnosticCode code,
+                      ErrorCode error) noexcept {
+        failure = AssetDiagnostic{};
+        const uint64 revision = service.Index().Revision();
+        CHECK(service.Restore(scene.lock, file, target, restored, &failure).Error() == error);
+        CHECK(failure.code == code);
+        CHECK(scene.files.Has(leafTrash) && service.Index().Revision() == revision);
+    };
+
+    // 디스크에만 있는 파일(색인 밖).
+    REQUIRE(scene.files.AddFile("Content/Leaf.rasset", sources.villain.View()));
+    refuse(trashFile.View(), "/Game/Leaf", AssetDiagnosticCode::DuplicatePath,
+           ErrorCode::AlreadyExists);
+    scene.files.Remove("Content/Leaf.rasset");
+    CHECK(Matches(env, scene, service.Index()));
+    // 다른 에셋의 별칭.
+    refuse(trashFile.View(), "/Game/Old/Base", AssetDiagnosticCode::DuplicatePath,
+           ErrorCode::AlreadyExists);
+    CHECK(failure.related == FixedId(BaseId));
+    // 색인 항목 경로.
+    refuse(trashFile.View(), "/Game/Base", AssetDiagnosticCode::DuplicatePath,
+           ErrorCode::AlreadyExists);
+    // 저장하지 않은 새 패키지가 같은 id를 쥠, 그 경로.
+    REQUIRE(CreateUnsaved(env, service.Packages(), "/Game/Fresh", LeafId));
+    refuse(trashFile.View(), "/Game/Fresh", AssetDiagnosticCode::DuplicatePath,
+           ErrorCode::AlreadyExists);
+    refuse(trashFile.View(), "/Game/Leaf", AssetDiagnosticCode::DuplicateAssetId,
+           ErrorCode::AlreadyExists);
+    REQUIRE(service.Packages().Close(FixedId(LeafId)));
+    // 색인에 같은 id.
+    // missing 패키지(파일이 사라진 채 열림)의 파일 이름 경로 — 색인·디스크에는 없다.
+    REQUIRE(service.Packages().Open(FixedId(VillainId)));
+    scene.files.Remove("Content/Villain.rasset");
+    REQUIRE(service.Packages().MarkMissing(FixedId(VillainId)));
+    REQUIRE(
+        service.Index().Refresh(scene.files, AssetMount::Game, "Villain.rasset", ReadOptions()));
+    refuse(trashFile.View(), "/Game/Villain", AssetDiagnosticCode::DuplicatePath,
+           ErrorCode::AlreadyExists);
+    CHECK(failure.related == FixedId(VillainId) && !scene.files.Has("Content/Villain.rasset"));
+    REQUIRE(service.Packages().Close(FixedId(VillainId)));
+    REQUIRE(scene.files.AddFile("Content/Twin.rasset", sources.leaf.View()));
+    REQUIRE(service.Index().Refresh(scene.files, AssetMount::Game, "Twin.rasset", ReadOptions()));
+    refuse(trashFile.View(), "/Game/Leaf", AssetDiagnosticCode::DuplicateAssetId,
+           ErrorCode::AlreadyExists);
+    scene.files.Remove("Content/Twin.rasset");
+    REQUIRE(service.Index().Refresh(scene.files, AssetMount::Game, "Twin.rasset", ReadOptions()));
+    // 없는 휴지통 파일·경로 규칙·없는 마운트·잠금 아님.
+    String missing(env.allocator);
+    REQUIRE(missing.TryAssign(trash.View()));
+    REQUIRE(missing.TryAppend("/Missing.rasset"));
+    refuse(missing.View(), "/Game/Leaf", AssetDiagnosticCode::None, ErrorCode::NotFound);
+    refuse(trashFile.View(), "/Game/bad//path", AssetDiagnosticCode::InvalidPath,
+           ErrorCode::InvalidArgument);
+    refuse(trashFile.View(), "/Engine/Leaf", AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    AssetDatabaseLock other;
+    CHECK(service.Restore(other, trashFile.View(), "/Game/Leaf", restored).Error() ==
+          ErrorCode::InvalidArgument);
+    // 옮기기 실패: 휴지통 파일 그대로, 대상 파일 없음(만든 부모 디렉터리는 남는다).
+    scene.files.faults.move = MemoryBusy;
+    refuse(trashFile.View(), "/Game/Moved/Leaf", AssetDiagnosticCode::None, ErrorCode::Busy);
+    scene.files.faults.move = {};
+    CHECK(!scene.files.Has("Content/Moved/Leaf.rasset") && Matches(env, scene, service.Index()));
+
+    // 다른 경로로 되살린다(부모 디렉터리를 만든다). 별칭은 돌아오지 않는다.
+    REQUIRE(service.Restore(scene.lock, trashFile.View(), "/Game/Back/Leaf", restored));
+    CHECK(restored.id == FixedId(LeafId) && restored.path.View() == "/Game/Back/Leaf");
+    CHECK(scene.files.Has("Content/Back/Leaf.rasset") && !scene.files.Has(leafTrash));
+    CHECK(Matches(env, scene, service.Index()));
+    auto aliases = service.Aliases(AssetMount::Game);
+    REQUIRE(aliases);
+    CHECK(aliases.Value()->Count() == 1 && aliases.Value()->At(0).asset == FixedId(BaseId));
+}
+
 } // namespace asset_delete_tests_file

@@ -12,7 +12,12 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ErrorHint.h>
+#include <UiFramework/Controls/Hyperlink.h>
+#include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -20,6 +25,8 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+
+#include "TextContextTestSupport.h"
 #include <string.h>
 
 // 레이블의 문구 묶음과 호스트 해석 문맥이다(Docs/Design/Localization 9.2a절 — LZ2a): 문맥이 바뀌면
@@ -28,7 +35,7 @@
 // 부모 아래·다른 앱으로 옮긴 레이블, Application 소멸, 문맥 없는 호스트에서 묶인 레이블을 재거나
 // 잠정 글자를 그리면 Fatal. 같은 글자 다시 묶기·평문 레이블·ResolveDisplayText(9.2b절 — LZ2b1),
 // 접근성·툴팁 문구를 질의 때 그 창의 언어로 풂(LZ2b2), 메뉴 글자가 창의 언어를 따름·변환
-// 정책(LZ2b3).
+// 정책(LZ2b3), 열 머리·오류 글자·하이퍼링크가 창의 언어를 따름(LZ2b4a).
 
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
@@ -147,34 +154,6 @@ public:
 
 private:
     Allocator& allocator_;
-};
-
-// 시험이 문맥을 바꿔 끼우는 공급자다(언어 전환 흉내 — 알림은 보내지 않는다. Application은
-// 프레임마다 Acquire해 revision을 본다).
-class SwitchingProvider final : public TextContextProvider {
-public:
-    explicit SwitchingProvider(Allocator& allocator) noexcept
-        : changed_(allocator), current_(TextContextSnapshot::Source()) {
-    }
-
-    void Set(const TextContextSnapshot& context) noexcept {
-        current_ = context;
-    }
-
-    TextContextSnapshot Acquire() const noexcept override {
-        ++acquires;
-        return current_;
-    }
-
-    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override {
-        return changed_;
-    }
-
-    mutable uint32 acquires = 0;
-
-private:
-    MulticastDelegate<void(uint64)> changed_;
-    TextContextSnapshot current_;
 };
 
 // 기본 접근성 글자로 인사 문구를 주는 요소다.
@@ -303,7 +282,7 @@ int ContextProbe(int argc, const char* const* argv) noexcept {
         (void)label.Value()->GetAccessibleText(out);
     } else if (scenario == "provider-returns-invalid") {
         // 늘 무효 문맥을 주는 공급자는 계약 위반이다(8.3절 — Acquire는 늘 유효).
-        SwitchingProvider provider(allocator);
+        SwitchingTextContextProvider provider(allocator);
         provider.Set(TextContextSnapshot());
         Application app(allocator);
         app.SetTextContextProvider(&provider);
@@ -375,7 +354,7 @@ void CheckFatal(const char* scenario, const char* message) {
 
 TEST(UiFramework_BoundLabelIsResolvedAgainWhenTheHostContextChanges) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -412,7 +391,7 @@ TEST(UiFramework_BoundLabelIsResolvedAgainWhenTheHostContextChanges) {
 
 TEST(UiFramework_SameResolvedTextSkipsShaping) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -440,7 +419,7 @@ TEST(UiFramework_SameResolvedTextSkipsShaping) {
 
 TEST(UiFramework_BoundLabelKeepsTheFontStyle) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -515,7 +494,7 @@ TEST(UiFramework_BindTextRejectsEmptyArguments) {
 
 TEST(UiFramework_DirectShapingUnbindsTheLabel) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -567,7 +546,7 @@ TEST(UiFramework_RefreshTextResolvesOffTreeLabels) {
 
 TEST(UiFramework_ApplicationUsesTheInstalledDefaultProvider) {
     SystemAllocator allocator;
-    SwitchingProvider fallback(allocator);
+    SwitchingTextContextProvider fallback(allocator);
     fallback.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -584,7 +563,7 @@ TEST(UiFramework_ApplicationUsesTheInstalledDefaultProvider) {
         CHECK(label.Value()->GetText() == StringView(GreetingGerman));
 
         // 건 공급자가 기본 공급자보다 앞선다.
-        SwitchingProvider own(allocator);
+        SwitchingTextContextProvider own(allocator);
         app.SetTextContextProvider(&own);
         REQUIRE(app.PrepareLayout(Viewport(), 1));
         CHECK(HostOf(*label.Value()).TextRevision() == SourceTextContextRevision);
@@ -597,7 +576,7 @@ TEST(UiFramework_ApplicationUsesTheInstalledDefaultProvider) {
 
 TEST(UiFramework_BoundLabelUnderAMeasuredParentIsResolvedAgain) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -621,9 +600,9 @@ TEST(UiFramework_BoundLabelUnderAMeasuredParentIsResolvedAgain) {
 
 TEST(UiFramework_BoundLabelMovedToAnotherHostIsResolvedAgain) {
     SystemAllocator allocator;
-    SwitchingProvider german(allocator);
+    SwitchingTextContextProvider german(allocator);
     german.Set(GermanContext());
-    SwitchingProvider source(allocator);
+    SwitchingTextContextProvider source(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -646,7 +625,7 @@ TEST(UiFramework_BoundLabelMovedToAnotherHostIsResolvedAgain) {
 
 TEST(UiFramework_DestroyedApplicationClearsTheHostContext) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -700,7 +679,7 @@ TEST(UiFramework_RebindingTheSameTextSkipsShaping) {
 
 TEST(UiFramework_PlainLabelsAreBoundToTheirText) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
@@ -729,7 +708,7 @@ TEST(UiFramework_PlainLabelsAreBoundToTheirText) {
 
 TEST(UiFramework_ResolveDisplayTextUsesTheHostContext) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(label);
@@ -765,10 +744,10 @@ TEST(UiFramework_ResolveDisplayTextUsesTheHostContext) {
 
 TEST(UiFramework_HostContextIsReadyBeforeTheFirstLayout) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     // 나중에 바꿔 걸 공급자다(Application보다 오래 산다 — 먼저 선언).
-    SwitchingProvider source(allocator);
+    SwitchingTextContextProvider source(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -795,7 +774,7 @@ TEST(UiFramework_HostContextIsReadyBeforeTheFirstLayout) {
 
 TEST(UiFramework_ProvisionalLabelReboundUnderTheHostIsPaintable) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -814,9 +793,9 @@ TEST(UiFramework_ProvisionalLabelReboundUnderTheHostIsPaintable) {
 
 TEST(UiFramework_AccessibleTextIsResolvedInTheHostLanguage) {
     SystemAllocator allocator;
-    SwitchingProvider german(allocator);
+    SwitchingTextContextProvider german(allocator);
     german.Set(GermanContext());
-    SwitchingProvider source(allocator);
+    SwitchingTextContextProvider source(allocator);
     auto named = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto tipped = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto greeting = SharedPtr<GreetingElement>::TryMake(allocator, allocator);
@@ -873,7 +852,7 @@ TEST(UiFramework_AccessibleTextIsResolvedInTheHostLanguage) {
 
 TEST(UiFramework_BoundLabelAccessibleTextUsesTheHostLanguage) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     provider.Set(GermanContext());
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -947,7 +926,7 @@ TEST(UiFramework_ResolveFailureShowsTheSourcePattern) {
 
 TEST(UiFramework_TransformPolicyAppliesToEveryResolution) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(shaper && label);
@@ -996,7 +975,7 @@ TEST(UiFramework_TransformPolicyAppliesToEveryResolution) {
 
 TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
     SystemAllocator allocator;
-    SwitchingProvider provider(allocator);
+    SwitchingTextContextProvider provider(allocator);
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
     auto widget = SharedPtr<Overlay>::TryMake(allocator, allocator);
     REQUIRE(shaper && widget);
@@ -1045,6 +1024,82 @@ TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
     CHECK(tipLabel->IsTextBound());
     REQUIRE(tipLabel->RefreshText(GermanContext()));
     CHECK(tipLabel->GetText() == StringView(GreetingGerman));
+}
+
+TEST(UiFramework_ControlTextsFollowTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    REQUIRE(shaper && column);
+    const SharedPtr<TextShaper> controlShaper = shaper.Value();
+    auto header = SharedPtr<HeaderRow>::TryMake(allocator, allocator, controlShaper);
+    auto error = SharedPtr<InlineErrorText>::TryMake(allocator, allocator, controlShaper);
+    auto hint = SharedPtr<ErrorHint>::TryMake(allocator, allocator, controlShaper);
+    auto link = SharedPtr<Hyperlink>::TryMake(allocator, allocator, controlShaper);
+    REQUIRE(header && error && hint && link);
+    REQUIRE(header.Value()->Initialize(PlainFontSize));
+    REQUIRE(header.Value()->AddColumn({.id = "Name", .label = Greeting(), .toolTip = Greeting()}));
+    REQUIRE(error.Value()->Initialize(PlainFontSize));
+    REQUIRE(error.Value()->SetError(Greeting()));
+    REQUIRE(hint.Value()->Initialize());
+    REQUIRE(hint.Value()->SetError(Greeting()));
+    REQUIRE(link.Value()->Initialize({.text = Greeting(), .fontSize = PlainFontSize}));
+    REQUIRE(column.Value()->TryAddSlot(header.Value(), {}));
+    REQUIRE(column.Value()->TryAddSlot(error.Value(), {}));
+    REQUIRE(column.Value()->TryAddSlot(hint.Value(), {}));
+    REQUIRE(column.Value()->TryAddSlot(link.Value(), {}));
+    TextLabel* headerLabel = FindLabel(*header.Value());
+    TextLabel* errorLabel = FindLabel(*error.Value());
+    REQUIRE(headerLabel && errorLabel);
+    CHECK(headerLabel->IsTextBound() && errorLabel->IsTextBound());
+    // 오류 문구는 Text 그대로다(풀린 글자가 아니다).
+    CHECK(error.Value()->Error().SourcePattern() == StringView(GreetingSource));
+    CHECK(hint.Value()->Error().SourcePattern() == StringView(GreetingSource));
+
+    // 언어가 바뀌면 다시 짓지 않아도 다음 측정이 새 언어로 푼다.
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(column.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(headerLabel->GetText() == StringView(GreetingSource));
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(headerLabel->GetText() == StringView(GreetingGerman));
+    CHECK(errorLabel->GetText() == StringView(GreetingGerman));
+    CHECK(link.Value()->GetText() == StringView(GreetingGerman));
+    // 오류 표지의 접근성 글자도 질의 때 그 창의 언어로 풀린다.
+    String out(allocator);
+    REQUIRE(hint.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(link.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    // 머리 툴팁은 열 때 그 창의 언어로 묶는다(툴팁은 머리 칸 — 레이블의 조상 — 에 달린다).
+    Element* headCell = headerLabel->Parent();
+    while (headCell != nullptr && !headCell->HasToolTip()) {
+        headCell = headCell->Parent();
+    }
+
+    REQUIRE(headCell);
+    auto headTip = headCell->MakeToolTip();
+    REQUIRE(headTip);
+    TextLabel* headTipLabel = FindLabel(*headTip.Value());
+    REQUIRE(headTipLabel && headTipLabel->IsTextBound());
+    REQUIRE(headTipLabel->RefreshText(GermanContext()));
+    CHECK(headTipLabel->GetText() == StringView(GreetingGerman));
+
+    // 빈 문구는 오류를 지운다(무효 Text와 빈 원문 Invariant 모두).
+    REQUIRE(error.Value()->SetError(Text::FromValue("")));
+    CHECK(!error.Value()->HasError() && error.Value()->Error().IsEmpty());
+    REQUIRE(error.Value()->SetError(Greeting()));
+    REQUIRE(error.Value()->SetError(Text()));
+    CHECK(!error.Value()->HasError());
+    REQUIRE(hint.Value()->SetError(Text::FromValue("")));
+    CHECK(!hint.Value()->HasError());
+    // 하이퍼링크의 빈 문구는 InvalidArgument다(앞 문구를 둔다).
+    CHECK(link.Value()->SetText(Text()).Error() == ErrorCode::InvalidArgument);
+    CHECK(link.Value()->SetText(Text::FromValue("")).Error() == ErrorCode::InvalidArgument);
+    CHECK(link.Value()->GetText() == StringView(GreetingGerman));
 }
 
 TEST(UiFramework_HostWithoutProviderKeepsUnboundLabels) {

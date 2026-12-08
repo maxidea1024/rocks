@@ -62,8 +62,9 @@ const StyleSet* StyleRegistry::FindSetRaw(StringView name) const noexcept {
 
 namespace {
 
+template <typename Fill>
 Result<void> RegisterSet(Allocator& allocator, StyleRegistry& registry, StringView name,
-                         Result<void> (*fill)(StyleSet&) noexcept) noexcept {
+                         Fill&& fill) noexcept {
     auto set = SharedPtr<StyleSet>::TryMake(allocator, allocator);
     if (!set) {
         return Result<void>::Failure(set.Error());
@@ -78,20 +79,29 @@ Result<void> RegisterSet(Allocator& allocator, StyleRegistry& registry, StringVi
 
 } // namespace
 
-Result<SharedPtr<StyleRegistry>> CreateStandardStyleRegistry(Allocator& allocator) noexcept {
+Result<SharedPtr<StyleRegistry>> CreateStandardStyleRegistry(Allocator& allocator,
+                                                             const StyleMetrics& metrics) noexcept {
+    if (!metrics.IsValid()) {
+        return Result<SharedPtr<StyleRegistry>>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto registry = SharedPtr<StyleRegistry>::TryMake(allocator, allocator);
     if (!registry) {
         return registry;
     }
 
-    auto registered = RegisterSet(allocator, *registry.Value(), CoreStyleName, &AddCoreStyles);
+    auto registered =
+        RegisterSet(allocator, *registry.Value(), CoreStyleName,
+                    [&metrics](StyleSet& set) noexcept { return AddCoreStyles(set, metrics); });
     if (registered) {
-        registered = RegisterSet(allocator, *registry.Value(), EditorStyleName, &AddEditorStyles);
+        registered = RegisterSet(
+            allocator, *registry.Value(), EditorStyleName,
+            [&metrics](StyleSet& set) noexcept { return AddEditorStyles(set, metrics); });
     }
 
     if (registered) {
-        registered =
-            RegisterSet(allocator, *registry.Value(), GameWidgetStyleName, &AddGameWidgetStyles);
+        registered = RegisterSet(allocator, *registry.Value(), GameWidgetStyleName,
+                                 [](StyleSet& set) noexcept { return AddGameWidgetStyles(set); });
     }
 
     if (!registered) {

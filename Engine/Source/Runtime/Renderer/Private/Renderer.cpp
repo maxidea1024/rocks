@@ -408,18 +408,20 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
         return;
     }
 
-    if (sky.source == RenderSkyLightSource::SpecifiedCubemap) {
-        if (!skyLightSpecifiedReported_) {
-            skyLightSpecifiedReported_ = true;
-            Log::Info(LogRenderer, "A specified-cubemap sky light is not supported yet (RS7b); the "
-                                   "sky light does not light the scene");
-        }
-
+    const bool specified = sky.source == RenderSkyLightSource::SpecifiedCubemap;
+    if (specified && sky.cubemap.IsNull()) {
+        // 쓸 수 있는 cube가 없으면 sky light 없음이다(게임 lane이 원인을 Warning으로 남겼다 —
+        // 30.3절 RS7b5a).
         return;
     }
 
     skyLight_.present = true;
     skyLight_.desc = sky;
+    // 지정 cube는 실시간 갱신이 없다(UE도 — desc가 바뀔 때만 다시 처리한다, 30.3절 RS7b5b).
+    if (specified) {
+        skyLight_.desc.realTimeCapture = false;
+    }
+
     bool clamped = false;
     skyLight_.resolution = ResolveSkyLightCubemapResolution(sky.cubemapResolution, clamped);
     if (clamped && skyLightClampedResolution_ != sky.cubemapResolution) {
@@ -431,9 +433,15 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
 
     skyLightClampedResolution_ = clamped ? sky.cubemapResolution : 0u;
     // real-time capture는 고정 노출 2⁻⁴로 찍고 셰이딩 색을 2⁴배 한다(UE CachedLightingPreExposure).
-    skyLight_.exposure =
-        sky.realTimeCapture ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2) : 1.0f;
+    skyLight_.exposure = skyLight_.desc.realTimeCapture
+                             ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2)
+                             : 1.0f;
     skyLight_.colorScale = 1.0f / skyLight_.exposure;
+    if (specified) {
+        // 원본이 cube라 capture 위치의 대기·안개 상수를 쓰지 않는다.
+        return;
+    }
+
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     if (atmosphere.present) {
         const SkyAtmosphereLight lights[RenderAtmosphereLightCount] = {

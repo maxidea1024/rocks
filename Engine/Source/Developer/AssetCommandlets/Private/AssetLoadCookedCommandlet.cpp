@@ -142,7 +142,7 @@ Result<int32> WriteLoadFailure(CommandletOutput& output, Allocator& allocator, S
 }
 
 // 대상 하나를 로드하고 성공 줄을 line에 붙인다(13.1절 5). 실패는 그 줄을 쓰고 종료 코드를 돌려준다.
-Result<int32> LoadCookedTarget(const AssetCommandContext& command, AssetCommandTypes& types,
+Result<int32> LoadCookedTarget(const AssetCommandContext& command, AssetTypeSession& types,
                                const CookedManifest& manifest, StringView root,
                                const LoadCookedArgs& parsed, CommandletOutput& output,
                                StringBuilderBase& line) noexcept {
@@ -403,7 +403,7 @@ Result<int32> RunAssetLoadCookedCommand(void* context, Span<const StringView> ar
     }
 
     // 타입은 로드에만 쓴다(sidecar 검증은 타입 축을 보지 않는다).
-    AssetCommandTypes types(allocator, *command.modules, command.typeModule);
+    AssetTypeSession types(allocator, *command.modules, command.typeModule);
     if (auto started = parsed.target.IsEmpty() ? Result<void>::Success() : types.Start();
         !started) {
         return started.Error() == ErrorCode::OutOfMemory

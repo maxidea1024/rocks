@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/StackLayout.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
@@ -10,13 +11,14 @@
 namespace rocks::ui {
 
 // 열 하나의 설정이다(UE SHeaderRow::FColumn::FArguments — 26.5절). id는 행이 칸을 고를 때 쓰는
-// 이름(열 안에서 고유), label은 머리 글자(빈 글자면 머리 없음 — 보이기 눈 열처럼), width는 규칙에
+// 이름(열 안에서 고유), label은 머리 글자(빈 문구면 머리 없음 — 보이기 눈 열처럼, 언어가 바뀌면
+// 다시 푼다 — Docs/Design/Localization 9.2b절 LZ2b4a), toolTip은 머리 툴팁 문구, width는 규칙에
 // 따라 무게(Fill, 기본 1)나 폭(Fixed·Manual)이다. sortable이면 머리를 눌러 정렬을 요청한다(정렬
 // 콜백이 묶였을 때). hideable이면 열 메뉴에서 숨길 수 있다.
 struct HeaderColumnArgs {
     StringView id{};
-    StringView label{};
-    StringView toolTip{};
+    Text label{};
+    Text toolTip{};
     HeaderColumnSizing sizing = HeaderColumnSizing::Fill;
     float width = 1.0f;
     float minWidth = 0.0f;

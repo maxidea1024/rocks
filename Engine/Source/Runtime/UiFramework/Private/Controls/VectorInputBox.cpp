@@ -145,7 +145,22 @@ Result<void> VectorInputBox::RefreshLabel(uint32 component) noexcept {
         return Result<void>::Failure(bar.Error());
     }
 
-    return entry->SetLabel(bar.Value(), NumericLabelLocation::Inside, VectorLabelPadding);
+    return entry->SetLabel(bar.Value(), NumericLabelLocation::Inside,
+                           FindMetric(VectorInputLabelPaddingMetric));
+}
+
+void VectorInputBox::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!options_.colorAxisLabels) {
+        return;
+    }
+
+    const Vec4 padding = host.Metric(VectorInputLabelPaddingMetric);
+    for (const auto& entry : entries_) {
+        if (entry) {
+            (void)entry->SetLabelPadding(padding);
+        }
+    }
 }
 
 Result<void> VectorInputBox::SetAllowSpin(bool allow) noexcept {

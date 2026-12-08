@@ -197,7 +197,8 @@ struct AssetMoveResult {
 // asset-delete 결과다(7.1절 17 A2e3).
 struct AssetDeleteResult {
     explicit AssetDeleteResult(Allocator& allocator) noexcept
-        : path(allocator), referencerPaths(allocator), referencerIds(allocator) {
+        : path(allocator), referencerPaths(allocator), referencerIds(allocator),
+          trashFile(allocator) {
     }
 
     // 지운(거부면 고른) 패키지 id와 논리 경로, 지운 별칭 수다.
@@ -208,6 +209,18 @@ struct AssetDeleteResult {
     // 바뀌어도 유효).
     Array<String> referencerPaths;
     Array<AssetId> referencerIds;
+    // DeleteToTrash가 파일을 옮긴 휴지통 파일의 절대 경로다(Delete·저장하지 않은 새 패키지·이미
+    // 디스크에 없던 파일이면 빈 값 — 되살릴 것이 없다).
+    String trashFile;
+};
+
+// Restore 결과다(Docs/Design/RocksStrata 22.6절): 되살린 패키지 id와 정규화한 논리 경로.
+struct AssetRestoreResult {
+    explicit AssetRestoreResult(Allocator& allocator) noexcept : path(allocator) {
+    }
+
+    AssetId id{};
+    String path;
 };
 
 // asset-fix-duplicate-id 결과다(7.1절 17 A2e4b): 고친 경로·옛 id·새 id, 옛 id를 쓰는 남은 항목의
@@ -341,9 +354,10 @@ public:
     // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 경로 규칙 InvalidPath /
     // InvalidArgument, 원본이 없음 NotFound(진단 None), 원본 경로 키 둘 DuplicatePath /
     // AlreadyExists, 대상이 원본 아래 InvalidArgument, 대상이 차 있음(색인·파일·디렉터리·새 패키지·
-    // 다른 에셋의 별칭) DuplicatePath / AlreadyExists, 새 경로 규칙 위반(길이) InvalidPath, 별칭
-    // 표의 오류(Aliases·Write), Detach·디렉터리 만들기·OS 이동의 IO(진단 None과 그 오류), 할당 실패
-    // — 모두 패키지 파일·색인·집합 그대로(Detach는 되돌리지 않는다 — 메모리 bulk는 동작이 같다).
+    // missing 패키지·다른 에셋의 별칭) DuplicatePath / AlreadyExists, 새 경로 규칙 위반(길이)
+    // InvalidPath, 별칭 표의 오류(Aliases·Write), Detach·디렉터리 만들기·OS 이동의 IO(진단 None과
+    // 그 오류), 할당 실패 — 모두 패키지 파일·색인·집합 그대로(Detach는 되돌리지 않는다 — 메모리
+    // bulk는 동작이 같다).
     Result<void> Move(const AssetDatabaseLock& lock, StringView source, StringView target,
                       AssetMoveResult& result, Array<EditorWarning>* warnings = nullptr,
                       AssetDiagnostic* failure = nullptr) noexcept;
@@ -366,6 +380,37 @@ public:
     Result<void> Delete(const AssetDatabaseLock& lock, StringView target, bool force,
                         AssetDeleteResult& result, Array<EditorWarning>* warnings = nullptr,
                         AssetDiagnostic* failure = nullptr) noexcept;
+
+    // Delete와 같되 파일을 지우지 않고 trashDirectory(절대 경로 — 대상 마운트와 같은 볼륨, 없으면
+    // 만든다)의 `<id>.rasset`으로 옮긴다(Docs/Design/RocksStrata 22.6절 — 에디터 되돌리기의
+    // 휴지통). 옮긴 경로는 result.trashFile이다. 저장하지 않은 새 패키지는 닫기만 하고, 디스크에
+    // 이미 없던 파일은 옮길 것이 없다(둘 다 trashFile이 빈 성공 — 되살릴 것이 없다). 휴지통
+    // 디렉터리 만들기·대상 점유 검사는 바꾸기 전에 한다. 휴지통 이름이 id라 같은 id를 다시 지우려면
+    // 앞의 휴지통 파일이 비어 있어야 한다(되살리기가 옮겨 가거나 호출자가 지운다).
+    //
+    // 오류: Delete의 오류(빈 trashDirectory InvalidArgument), 휴지통 디렉터리를 만들지 못함(진단
+    // None과 그 파일 오류), 휴지통 파일이 이미 있음 AlreadyExists(진단 None), 옮기기의 파일
+    // 오류(다른 볼륨 Unsupported — 진단 None). 옮기기가 실패하면 디스크·색인·별칭은 그대로이지만
+    // 열려 있던 대상 패키지는 이미 닫혔다(Delete와 같다 — 저장하지 않은 편집은 버려졌다).
+    Result<void> DeleteToTrash(const AssetDatabaseLock& lock, StringView target, bool force,
+                               StringView trashDirectory, AssetDeleteResult& result,
+                               Array<EditorWarning>* warnings = nullptr,
+                               AssetDiagnostic* failure = nullptr) noexcept;
+
+    // DeleteToTrash가 옮긴 휴지통 파일 trashFile(절대 경로)을 논리 경로 target의 Content 파일로
+    // 되돌리고 색인을 갱신한다(Docs/Design/RocksStrata 22.6절). 별칭은 되살리지 않는다. 경로·id가
+    // 색인·별칭 표·집합(열린 패키지·저장하지 않은 새 패키지·missing 패키지 파일 이름)·디스크
+    // 어디에도 없어야 한다. `/Engine`은 엔진 쓰기 잠금 아래에서 한다. result는 성공 때만 쓴다
+    // (실패하면 내용이 정해지지 않는다).
+    //
+    // 오류(failure 진단): Initialize 전·잠금 아님·마운트 없음 InvalidArgument, 경로 규칙
+    // InvalidPath / InvalidArgument, 휴지통 파일 없음 NotFound(진단 None), 휴지통 파일 판정
+    // 실패(그 진단과 오류 — 에디터 패키지가 아님 등), 경로 점유(색인·별칭·새 패키지·missing
+    // 패키지·디스크) DuplicatePath / AlreadyExists, id 점유(색인·집합) DuplicateAssetId /
+    // AlreadyExists, 별칭 표의 오류, 엔진 잠금 Busy, 부모 디렉터리·옮기기의 파일 오류(진단 None),
+    // 할당 실패 — 모두 색인·휴지통 파일 그대로다(옮기기가 실패하면 만든 부모 디렉터리는 남는다).
+    Result<void> Restore(const AssetDatabaseLock& lock, StringView trashFile, StringView target,
+                         AssetRestoreResult& result, AssetDiagnostic* failure = nullptr) noexcept;
 
     // asset-orphans-delete <path>: 고아 출력(7.1절 17 A2e4 — AssetIndex::OrphanReason)만 지운다.
     // 경로는 지금 이름이다(별칭으로 풀지 않는다). 고아면 Delete(lock, path, force = false)와 같다
@@ -565,6 +610,11 @@ private:
     private:
         AssetService* service_;
     };
+
+    // Delete·DeleteToTrash 본문이다(trashDirectory가 비면 파일을 지운다).
+    Result<void> DeletePackage(const AssetDatabaseLock& lock, StringView target, bool force,
+                               StringView trashDirectory, AssetDeleteResult& result,
+                               Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
 
     // `<path|AssetId>`의 패키지를 열고(열린 패키지면 그대로) 대표 에셋을 준다. id에 패키지 id를
     // 둔다.

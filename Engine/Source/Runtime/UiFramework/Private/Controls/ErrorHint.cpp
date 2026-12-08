@@ -13,7 +13,7 @@
 namespace rocks::ui {
 
 ErrorHint::ErrorHint(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), error_(allocator) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)) {
     SetVisibility(Visibility::Hidden);
 }
 
@@ -64,35 +64,9 @@ Result<void> ErrorHint::SetError(const Text& message) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!message.IsValid()) {
-        return ApplyError({});
-    }
-
-    String resolved(allocator_);
-    auto done = shaper_->Resolve(message, resolved);
-    if (!done) {
-        return done;
-    }
-
-    return ApplyError(resolved.View());
-}
-
-Result<void> ErrorHint::SetErrorText(StringView message) noexcept {
-    if (!rollout_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    return ApplyError(message);
-}
-
-Result<void> ErrorHint::ApplyError(StringView message) noexcept {
     const bool had = HasError();
-    auto copied = error_.TryAssign(message);
-    if (!copied) {
-        return copied;
-    }
-
-    if (message.IsEmpty()) {
+    error_ = message.IsEmpty() ? Text() : message.Clone();
+    if (error_.IsEmpty()) {
         SetVisibility(Visibility::Hidden);
         return Result<void>::Success();
     }
@@ -110,8 +84,8 @@ bool ErrorHint::HasError() const noexcept {
     return !error_.IsEmpty();
 }
 
-StringView ErrorHint::Error() const noexcept {
-    return error_.View();
+const Text& ErrorHint::Error() const noexcept {
+    return error_;
 }
 
 RolloutBox* ErrorHint::Rollout() const noexcept {
@@ -123,8 +97,7 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(error_.View()),
-                                DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, error_, DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -140,8 +113,16 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
 
 Vec2 ErrorHint::ComputeDesiredSize(float) const noexcept {
     const Vec2 icon = rollout_ ? rollout_->SlotDesiredSize() : Vec2{};
-    return {icon.x + ErrorHintPadding.x + ErrorHintPadding.z,
-            icon.y + ErrorHintPadding.y + ErrorHintPadding.w};
+    return {icon.x + padding_.x + padding_.z, icon.y + padding_.y + padding_.w};
+}
+
+void ErrorHint::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const Vec4 padding = host.Metric(ErrorTextPaddingMetric);
+    if (padding != padding_) {
+        padding_ = padding;
+        InvalidateLayout();
+    }
 }
 
 Result<void> ErrorHint::Arrange(const Geometry& geometry) noexcept {
@@ -162,7 +143,7 @@ AccessibleRole ErrorHint::GetAccessibleRole() const noexcept {
 }
 
 Text ErrorHint::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(error_.View());
+    return error_.Clone();
 }
 
 } // namespace rocks::ui

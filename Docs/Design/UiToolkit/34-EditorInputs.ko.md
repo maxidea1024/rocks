@@ -27,7 +27,7 @@
   | 1 | Pitch | `pitch` | Y 초록 |
   | 2 | Yaw | `yaw` | Z 파랑 |
 
-- 이름은 툴팁 접두로만 쓴다("Roll: 값" — UE 171–178·204행). 칸 안 레이블은 `colorAxisLabels`일 때 좁은 축 색 막대, 아닐 때 없음(UE 193–196행). `colorAxisLabels` 기본 false(UE 38행). 레이블은 칸 안, 여백 `VectorLabelPadding`(3 — UE 191–192행), 섞인 값 글자 `VectorMultipleValuesText`("Multiple Values" — UE 203행) — VectorInputBox 상수를 다시 쓴다.
+- 이름은 툴팁 접두로만 쓴다("Roll: 값" — UE 171–178·204행). 칸 안 레이블은 `colorAxisLabels`일 때 좁은 축 색 막대, 아닐 때 없음(UE 193–196행). `colorAxisLabels` 기본 false(UE 38행). 레이블은 칸 안, 여백은 테마 키 "VectorInputBox.LabelPadding"(기본 3 — UE 191–192행, 42장 UWS2a), 섞인 값 글자 `VectorMultipleValuesText`("Multiple Values" — UE 203행) — VectorInputBox 값을 다시 쓴다.
 - 스핀: 기본 허용(`RotatorAllowSpinDefault` true — VectorInputOptions 기본 false라 명시해 넘긴다), 스핀 델타 `RotatorSpinDelta` 1, 선형 감도 1. 성분 토글(UE DisplayToggle·Toggle*Checked, 여백 `RotatorTogglePadding` (1, 0, 1, 0)).
 - Swizzle: 표시 순서 (0, 1, 2)만 받고 범위 밖은 InvalidArgument(UE는 ensure — 넷째 값 무시, 72–75·312행). UE 축 표시 모드 LeftUpForward(`AxisDisplayInfo::GetTransformAxisSwizzle`)는 지원하지 않는다 — Rocks 좌표 표시는 UE 기본(Forward=X) 하나다([[ue-coordinates-units]]).
 - 단위: 기본 Degrees(°) 표시, `SetDisplayUnits(false)`로 끈다(UE 디테일 패널 539–547행 — SRotatorInputBox 자체는 TypeInterface를 받는다).

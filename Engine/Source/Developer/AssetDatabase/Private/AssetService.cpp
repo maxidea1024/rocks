@@ -7,6 +7,8 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AssetRuntime/PackageRangeReader.h>
+#include <AssetRuntime/PackageReader.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -453,19 +455,14 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
             return occupied(existing ? existing.Value()->id : AssetId{});
         }
 
-        for (usize index = 0; index < set_.Count(); ++index) {
-            if (!set_.At(index).unsaved) {
-                continue;
-            }
+        // 저장하지 않은 새 패키지·missing 패키지(다음 저장이 그 파일을 만든다).
+        auto owner = set_.FindPathOwner(to.Value(), AssetId{}, true);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
 
-            auto path = ParseLogicalPath(*allocator_, set_.At(index).logicalPath.View());
-            if (!path) {
-                return Result<void>::Failure(path.Error());
-            }
-
-            if (IsSameOrUnder(path.Value().Key(), to.Value().Key())) {
-                return occupied(set_.At(index).id);
-            }
+        if (!owner.Value().IsNull()) {
+            return occupied(owner.Value());
         }
 
         String full(*allocator_);
@@ -694,11 +691,36 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
 Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView target, bool force,
                                   AssetDeleteResult& result, Array<EditorWarning>* warnings,
                                   AssetDiagnostic* failure) noexcept {
+    return DeletePackage(lock, target, force, StringView(), result, warnings, failure);
+}
+
+Result<void> AssetService::DeleteToTrash(const AssetDatabaseLock& lock, StringView target,
+                                         bool force, StringView trashDirectory,
+                                         AssetDeleteResult& result, Array<EditorWarning>* warnings,
+                                         AssetDiagnostic* failure) noexcept {
+    if (trashDirectory.IsEmpty()) {
+        result.id = AssetId{};
+        result.path.Clear();
+        result.aliases = 0;
+        result.referencerPaths.Clear();
+        result.referencerIds.Clear();
+        result.trashFile.Clear();
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    return DeletePackage(lock, target, force, trashDirectory, result, warnings, failure);
+}
+
+Result<void> AssetService::DeletePackage(const AssetDatabaseLock& lock, StringView target,
+                                         bool force, StringView trashDirectory,
+                                         AssetDeleteResult& result, Array<EditorWarning>* warnings,
+                                         AssetDiagnostic* failure) noexcept {
     result.id = AssetId{};
     result.path.Clear();
     result.aliases = 0;
     result.referencerPaths.Clear();
     result.referencerIds.Clear();
+    result.trashFile.Clear();
     if (!initialized_ || !lock.IsHeldFor(*layout_)) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
@@ -897,6 +919,34 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
         }
     }
 
+    // 휴지통(22.6절): 디렉터리와 빈 자리를 바꾸기 전에 확인한다(뒤의 실패는 옮기기뿐이다).
+    String trash(*allocator_);
+    if (entry != nullptr && !trashDirectory.IsEmpty()) {
+        auto formatted = TryFormat(*allocator_, "{}/{}.rasset", trashDirectory, id);
+        if (!formatted) {
+            return Result<void>::Failure(formatted.Error());
+        }
+
+        trash = rocks::Move(formatted.Value());
+
+        if (auto made = platform::MakeDirectoryTree(*files_, trashDirectory.Data(),
+                                                    trashDirectory.ByteCount());
+            !made) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(made), id);
+        }
+
+        bool taken = false;
+        if (auto checked = files_->FileExists(trash.View().Data(), trash.View().ByteCount(), taken);
+            !checked) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(checked), id);
+        }
+
+        if (taken) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::AlreadyExists,
+                                   id);
+        }
+    }
+
     // 경고 자리(지운 별칭마다 하나 + NotDurable 또는 AliasNotRestored 하나 — 바꾼 뒤에는 할당
     // 실패가 없다).
     if (warnings != nullptr) {
@@ -943,11 +993,20 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
     }
 
     if (entry != nullptr) {
-        // 파일이 이미 없으면(낡은 색인 — 밖에서 지웠다) 바라는 상태라 성공이다(색인을 확정한다).
-        if (auto deleted = files_->Delete(full.View().Data(), full.View().ByteCount());
-            !deleted && deleted.code != platform::FileCode::NotFound) {
+        // 파일이 이미 없으면(낡은 색인 — 밖에서 지웠다) 바라는 상태라 성공이다(색인을 확정한다 —
+        // 휴지통에 옮길 것도 없다).
+        const platform::FileStatus removed =
+            trash.View().IsEmpty()
+                ? files_->Delete(full.View().Data(), full.View().ByteCount())
+                : files_->Move(full.View().Data(), full.View().ByteCount(), trash.View().Data(),
+                               trash.View().ByteCount(), false);
+        if (!removed && removed.code != platform::FileCode::NotFound) {
             restoreAliases();
-            return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(deleted), id);
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(removed), id);
+        }
+
+        if (removed && !trash.View().IsEmpty()) {
+            result.trashFile = rocks::Move(trash);
         }
 
         index_.CommitRefresh(plan);
@@ -975,6 +1034,142 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
     }
 
     result.aliases = aliasKeys.Size();
+    return Result<void>::Success();
+}
+
+Result<void> AssetService::Restore(const AssetDatabaseLock& lock, StringView trashFile,
+                                   StringView target, AssetRestoreResult& result,
+                                   AssetDiagnostic* failure) noexcept {
+    result.id = AssetId{};
+    result.path.Clear();
+    if (!initialized_ || !lock.IsHeldFor(*layout_) || trashFile.IsEmpty()) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    auto path = ParseLogicalPath(*allocator_, target);
+    if (!path) {
+        return FailAsset<void>(failure,
+                               path.Error() == ErrorCode::InvalidArgument
+                                   ? AssetDiagnosticCode::InvalidPath
+                                   : AssetDiagnosticCode::None,
+                               path.Error());
+    }
+
+    const AssetMount mount = path.Value().GetMount();
+    if (!layout_->HasMount(mount)) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    EditorEngineWrite engineWrite(set_);
+    if (auto begun = engineWrite.Begin(mount); !begun) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
+    }
+
+    // 휴지통 파일의 패키지 id(색인과 같은 판정 — 에디터 패키지여야 한다).
+    AssetId id;
+    {
+        FilePackageRangeReader reader;
+        if (auto opened = reader.Open(*files_, trashFile); !opened) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, opened.Error());
+        }
+
+        PackageReadOptions editor = read_;
+        editor.expectedKind = PackageKind::Editor;
+        editor.types = nullptr;
+        auto view = ReadPackageIndex(*allocator_, reader, editor, failure);
+        if (!view) {
+            return Result<void>::Failure(view.Error());
+        }
+
+        id = view.Value().contents.header.assetId;
+    }
+
+    // 경로 점유: 색인·별칭(어느 에셋이든)·저장하지 않은 새 패키지·디스크.
+    auto byPath = index_.FindByPath(path.Value());
+    if (byPath || byPath.Error() == ErrorCode::AlreadyExists) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                               ErrorCode::AlreadyExists, id, 0, 0,
+                               byPath ? byPath.Value()->id : AssetId{});
+    }
+
+    auto aliases = Aliases(mount, failure);
+    if (!aliases) {
+        return Result<void>::Failure(aliases.Error());
+    }
+
+    if (const usize alias = aliases.Value()->Find(path.Value().Key()); alias != AssetAliasNone) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                               ErrorCode::AlreadyExists, id, 0, 0,
+                               aliases.Value()->At(alias).asset);
+    }
+
+    // 저장하지 않은 새 패키지·missing 패키지(다음 저장이 그 파일을 만든다).
+    auto owner = set_.FindPathOwner(path.Value(), AssetId{});
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    if (!owner.Value().IsNull()) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                               ErrorCode::AlreadyExists, id, 0, 0, owner.Value());
+    }
+
+    if (auto free = DiskPathFree(path.Value(), 0, failure); !free) {
+        if (failure != nullptr) {
+            failure->asset = id;
+        }
+
+        return free;
+    }
+
+    // id 점유: 색인(같은 id 둘이어도)·집합(열린 패키지·새 패키지).
+    auto byId = index_.FindById(id);
+    if (byId || byId.Error() == ErrorCode::AlreadyExists || set_.Find(id) != nullptr) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::DuplicateAssetId,
+                               ErrorCode::AlreadyExists, id);
+    }
+
+    String full(*allocator_);
+    if (auto made = layout_->TryMakeFilePath(path.Value(), full); !made) {
+        return FailAsset<void>(failure,
+                               made.Error() == ErrorCode::OutOfMemory
+                                   ? AssetDiagnosticCode::None
+                                   : AssetDiagnosticCode::InvalidPath,
+                               made.Error(), id);
+    }
+
+    if (auto assigned = result.path.TryAssign(path.Value().Text()); !assigned) {
+        return assigned;
+    }
+
+    // 색인 갱신을 휴지통 파일 내용으로 미리 준비한다(저장의 임시 파일 색인과 같다 — 옮긴 뒤에는
+    // 할당 실패가 없다). full은 언제나 Content 뒤 '/'를 품는다.
+    const StringView content = layout_->ContentDirectory(mount);
+    const StringView relative = full.View().SliceBytes(
+        content.ByteCount() + 1, full.View().ByteCount() - content.ByteCount() - 1);
+    AssetIndexRefresh plan(*allocator_);
+    if (auto prepared = index_.PrepareRefresh(*files_, mount, relative, trashFile, read_, plan);
+        !prepared) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, prepared.Error(), id);
+    }
+
+    usize parent = full.View().ByteCount() - 1;
+    while (full.View().Data()[parent] != '/') {
+        --parent;
+    }
+
+    if (auto made = platform::MakeDirectoryTree(*files_, full.View().Data(), parent); !made) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(made), id);
+    }
+
+    if (auto moved = files_->Move(trashFile.Data(), trashFile.ByteCount(), full.View().Data(),
+                                  full.View().ByteCount(), false);
+        !moved) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, FileErrorCode(moved), id);
+    }
+
+    index_.CommitRefresh(plan);
+    result.id = id;
     return Result<void>::Success();
 }
 

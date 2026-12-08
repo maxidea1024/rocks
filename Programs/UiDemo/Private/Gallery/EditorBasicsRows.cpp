@@ -90,7 +90,7 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         auto link = SharedPtr<Hyperlink>::TryMake(allocator, allocator, text);
         if (status.Take(link)) {
             const SharedPtr<uint32> counter = samples.navigations;
-            auto ready = link.Value()->Initialize({.text = "Documentation",
+            auto ready = link.Value()->Initialize({.text = Text::FromValue("Documentation"),
                                                    .onNavigate = Delegate<void()>::CreateLambda(
                                                        [counter]() noexcept { ++*counter; })});
             if (status.Take(ready, "hyperlink")) {
@@ -230,7 +230,7 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         if (status.Take(error) && status.Take(hint) && status.Take(notice)) {
             auto ready = error.Value()->Initialize();
             if (ready) {
-                ready = error.Value()->SetErrorText("Name is required");
+                ready = error.Value()->SetError(Text::FromValue("Name is required"));
             }
 
             if (ready) {
@@ -238,7 +238,7 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             }
 
             if (ready) {
-                ready = hint.Value()->SetErrorText("Invalid character");
+                ready = hint.Value()->SetError(Text::FromValue("Invalid character"));
             }
 
             if (ready) {

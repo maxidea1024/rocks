@@ -5,8 +5,11 @@
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
+#include <UiFramework/Text/TextLabel.h>
 
-// 메시지 대화상자 시험이다(Docs/Design/UiToolkit 41.3절 a3b — UE SChoiceDialog).
+// 메시지 대화상자 시험이다(Docs/Design/UiToolkit 41.3절 a3b — UE SChoiceDialog). 본문·창 제목·
+// 복사가 창의 언어를 따름(Docs/Design/Localization 9.2b절 LZ2b4a).
 
 namespace rocks::ui {
 
@@ -22,6 +25,32 @@ struct MessageClipboard {
         return text ? text->TryAssign(value) : Result<void>::Failure(ErrorCode::Unsupported);
     }
 };
+
+// 언어 전환 시험의 문구다(원문·독일어).
+constexpr uint64 DialogTextRevision = 1;
+constexpr TextId DialogMessageId{0x4C5A324234444C47ULL, 1};
+constexpr TextId DialogTitleId{0x4C5A324234444C47ULL, 2};
+constexpr char DialogMessageSource[] = "Delete it?";
+constexpr char DialogMessageGerman[] = "Loeschen?";
+constexpr char DialogTitleSource[] = "Confirm";
+constexpr char DialogTitleGerman[] = "Bestaetigen";
+
+// element 아래(자신 포함)에 글자가 text인 레이블이 있으면 참이다.
+bool DialogHasLabelText(const Element& element, StringView text) noexcept {
+    if (const TextLabel* label = ElementCast<TextLabel>(&element)) {
+        if (label->GetText() == text) {
+            return true;
+        }
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (DialogHasLabelText(*element.ChildAt(i), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 struct MessageDialogFixture {
     DialogBench bench;
@@ -157,7 +186,7 @@ TEST(ToolElements_MessageDialogCopiesMessage) {
     String clipboard(fixture.bench.owner.allocator);
     MessageClipboard::text = &clipboard;
     MessageClipboard::writes = 0;
-    CHECK(fixture.dialog->MessageText() == "Delete it?");
+    CHECK(fixture.dialog->MessageText().SourcePattern() == "Delete it?");
     REQUIRE(fixture.Show());
     REQUIRE(fixture.bench.DialogFrame());
     REQUIRE(fixture.bench.Click(*fixture.dialog->CopyButton()));
@@ -179,6 +208,49 @@ TEST(ToolElements_MessageDialogCopiesMessage) {
 
 // 잘못된 인자는 InvalidArgument, Initialize 전 Show는 NotReady, 두 번째 Initialize는
 // AlreadyExists다.
+// 본문은 묶인 레이블이라 언어가 바뀌면 다시 풀리고, 창 제목은 연 창의 언어로, 복사는 복사할 때
+// 그 창의 언어로 푼다.
+TEST(ToolElements_MessageDialogTextsFollowTheHostLanguage) {
+    // 공급자는 두 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    MessageDialogFixture fixture;
+    REQUIRE(fixture.bench.Make());
+    // 독일어를 먼저 정하고 붙인다(SetTextContextProvider가 그 자리에서 문맥을 맞춘다).
+    const CatalogEntry entries[] = {{DialogMessageId, DialogTextRevision, DialogMessageGerman},
+                                    {DialogTitleId, DialogTextRevision, DialogTitleGerman}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    fixture.bench.owner.app.SetTextContextProvider(&provider);
+    fixture.bench.dialogApp.SetTextContextProvider(&provider);
+    fixture.platform.writeClipboardText = &MessageClipboard::Write;
+    Allocator& allocator = fixture.bench.owner.allocator;
+    auto made = SharedPtr<MessageDialog>::TryMake(allocator, allocator, fixture.bench.owner.shaper,
+                                                  fixture.platform);
+    REQUIRE(made);
+    fixture.dialog = made.Value();
+    REQUIRE(fixture.dialog->Initialize(
+        {.category = AppMessageCategory::Info,
+         .type = AppMessageType::Ok,
+         .message = MakeTestLocalizedText(DialogMessageId, DialogTextRevision, DialogMessageSource),
+         .title = MakeTestLocalizedText(DialogTitleId, DialogTextRevision, DialogTitleSource)}));
+    String clipboard(allocator);
+    MessageClipboard::text = &clipboard;
+    REQUIRE(fixture.Show());
+    CHECK(fixture.bench.service->title.View() == StringView(DialogTitleGerman));
+    REQUIRE(fixture.bench.DialogFrame());
+    CHECK(DialogHasLabelText(*fixture.dialog, DialogMessageGerman));
+    REQUIRE(fixture.bench.Click(*fixture.dialog->CopyButton()));
+    CHECK(clipboard.View() == StringView(DialogMessageGerman));
+
+    // 원문으로 돌리면 다시 짓지 않아도 다음 프레임이 원문으로 푼다(복사도 따라간다).
+    provider.Set(TextContextSnapshot::Source());
+    REQUIRE(fixture.bench.DialogFrame());
+    CHECK(DialogHasLabelText(*fixture.dialog, DialogMessageSource));
+    REQUIRE(fixture.bench.Click(*fixture.dialog->CopyButton()));
+    CHECK(clipboard.View() == StringView(DialogMessageSource));
+    MessageClipboard::text = nullptr;
+}
+
 TEST(ToolElements_MessageDialogInitializeFailures) {
     MessageDialogFixture fixture;
     REQUIRE(fixture.Make(AppMessageType::Ok, AppMessageCategory::Success));

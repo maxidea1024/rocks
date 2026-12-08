@@ -209,6 +209,9 @@ struct RenderSkyLightDesc {
     // light 없음으로 본다). 값은 렌더 lane 텍스처 handle이고 게임 lane이 이 desc를 바꾼 packet이
     // 끝날 때까지 텍스처를 잡는다.
     RenderTextureRef cubemap;
+    // 지정 cube GPU 텍스처의 mip 수다(렌더 그래프 import 선언 — 쿠킹 mip 수 − 건너뛴 선택 mip 수,
+    // 30.3절 RS7b5b). cubemap이 null이면 0이다.
+    uint32 cubemapMips = 0;
     // 지정 cube의 Z축 회전(도 — UE SourceCubemapAngle, 범위를 자르지 않는다)이다.
     double sourceCubemapAngle = 0.0;
 };

@@ -28,6 +28,14 @@ ROCKS_UIFRAMEWORK_API Result<void> BindPlainLabel(TextLabel& label,
 ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
 MakePlainLabel(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const Text& text,
                float fontSize) noexcept;
+// 빈 문구(Text::IsEmpty — 무효 Text와 빈 원문 Invariant)를 빈 글자 레이블로 보이게 하는 묶음
+// 문구다: 비었으면 Text::FromValue(""), 아니면 text의 Clone이다. 빈 글자도 보여야 하는 레이블(지운
+// 오류·빈 본문·빈 단추 글자)이 BindText에 넘긴다(무효 Text는 InvalidArgument라서). 할당에 실패하면
+// 무효 Text라 묶을 때 InvalidArgument다.
+//
+// 사용 예:
+//   auto label = MakePlainLabel(allocator, shaper, BlankIfEmpty(message), fontSize);
+ROCKS_UIFRAMEWORK_API Text BlankIfEmpty(const Text& text) noexcept;
 // 새 레이블을 만들어 style(글꼴·크기·자간)로 묶는다(메뉴 레이블 factory 등 양식을 받는 곳 —
 // Localization 9.2b절 LZ2b3). MakePlainLabel은 보통 양식의 크기만 쓰는 꼴이다. 오류는 BindText와
 // 같다. allocator는 레이블보다 오래 살아야 한다.

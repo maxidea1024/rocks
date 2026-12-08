@@ -96,13 +96,12 @@ public:
 
 private:
     struct Column {
-        explicit Column(Allocator& allocator) noexcept
-            : id(allocator), label(allocator), toolTip(allocator) {
+        explicit Column(Allocator& allocator) noexcept : id(allocator) {
         }
 
         String id;
-        String label;
-        String toolTip;
+        Text label;
+        Text toolTip;
         HeaderColumnSizing sizing = HeaderColumnSizing::Fill;
         float width = 1.0f;
         bool sortable = true;
@@ -116,7 +115,6 @@ private:
     void ApplyHeaderStyle() noexcept;
     void HandleResized(usize column, float value) noexcept;
     Optional<Vec2> MeasureColumn(usize column) noexcept;
-    Result<SharedPtr<Element>> MakeColumnToolTip(usize column) noexcept;
     Result<SharedPtr<Element>> MakeColumnMenu() noexcept;
     bool AreAllColumnsVisible() const noexcept;
     bool HasHideableColumn() const noexcept;
