@@ -83,6 +83,21 @@ Result<void> StackPanel::SetSlotPadding(const Element& child, float padding) noe
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> StackPanel::SetSlotBefore(const Element& child, float before) noexcept {
+    if (!math::IsFinite(before) || before < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StackSlot* found = FindSlotLayout(child);
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    StackSlot slot = *found;
+    slot.before = before;
+    return SetSlotLayout(child, slot);
+}
+
 const StackSlot* StackPanel::FindSlotLayout(const Element& child) const noexcept {
     for (usize index = 0; index < slots_.Size(); ++index) {
         if (ChildAt(index) == &child) {
@@ -126,6 +141,10 @@ bool StackPanel::RemoveSlot(Element& child) noexcept {
     }
 
     return false;
+}
+
+float StackPanel::GetSpacing() const noexcept {
+    return spacing_;
 }
 
 Result<void> StackPanel::SetSpacing(float spacing) noexcept {

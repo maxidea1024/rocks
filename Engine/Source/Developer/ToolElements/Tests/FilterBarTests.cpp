@@ -3,6 +3,11 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Filtering/FilterBar.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -123,6 +128,63 @@ struct FilterBarBench {
 };
 
 } // namespace
+
+// 칩·줄 사이, 띠·글자 사이, 칩 안 여백은 EditorStyle 키를 따른다(Docs/Design/UiToolkit 42.7절
+// UWS3b1 — 있는 칩도, 뒤에 더한 칩도).
+TEST(ToolElements_FilterBarSpacingFollowsTheme) {
+    FilterBarBench bench;
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(bench.Build());
+    FilterBar& bar = *bench.bar;
+    REQUIRE(bar.AddFilter(0));
+    REQUIRE(bar.AddFilter(1));
+    bench.app.BeginFrame();
+    REQUIRE(bench.Frame());
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const auto gap = [&bar, &left]() noexcept {
+        const Button& first = *bar.Chip(0);
+        return left(*bar.Chip(1)) - (left(first) + first.GetGeometry().size.x);
+    };
+    const Vec4 padding = DefaultMetricValue(FilterBarChipPaddingMetric);
+    CHECK(bar.Chip(0)->GetContentPadding() == padding);
+    CHECK(gap() == DefaultMetricValue(FilterBarSpacingMetric));
+    const float width = bar.Chip(0)->GetDesiredSize().x;
+    // 띠·글자 사이 +3, 칩 안 가로 여백 +1·+2는 칩 폭 +6이다.
+    REQUIRE(editor->Set<float>(FilterBarSpacingMetric.name, 9.0f));
+    REQUIRE(editor->Set<float>(FilterBarChipLabelGapMetric.name,
+                               DefaultMetricValue(FilterBarChipLabelGapMetric) + 3));
+    const Vec4 wider{padding.x + 1, padding.y, padding.z + 2, padding.w};
+    REQUIRE(editor->Set<Vec4>(FilterBarChipPaddingMetric.name, wider));
+    bench.app.BeginFrame();
+    REQUIRE(bench.Frame());
+    CHECK(bar.Chip(0)->GetContentPadding() == wider);
+    CHECK(bar.Chip(0)->GetDesiredSize().x == width + 6);
+    CHECK(gap() == 9.0f);
+    REQUIRE(bar.AddFilter(2));
+    bench.app.BeginFrame();
+    REQUIRE(bench.Frame());
+    CHECK(bar.Chip(2)->GetContentPadding() == wider);
+    // 칩 안 가로 줄(띠·글자)의 글자 칸 앞 간격이다.
+    const auto labelGap = [&bar](usize index) noexcept {
+        const Element* row = bar.Chip(index);
+        while (row && row->ChildCount() == 1) {
+            row = row->ChildAt(0);
+        }
+
+        const auto* stack = static_cast<const StackPanel*>(row);
+        return stack && stack->ChildCount() == 2 ? stack->FindSlotLayout(*stack->ChildAt(1))->before
+                                                 : -1.0f;
+    };
+    CHECK(labelGap(0) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
+    CHECK(labelGap(2) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
+}
 
 TEST(ToolElements_FilterBarAddMenuAddsRemovesAndResets) {
     FilterBarBench bench;
