@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 #include <World/Physics/ConstraintMotion.h>
 
 namespace rocks {
@@ -14,10 +15,19 @@ inline constexpr double DefaultConstraintAngularLimitDegrees = 45.0;
 // soft limit 값이다(UE FConstraintBaseParams — Docs/Design/PhysicsModule 8.1절). soft가 거짓이면
 // hard 한계다. stiffness·damping은 UE 값(장면이 Chaos 배율을 곱한다 — 8.4절)이고 0 이상이다.
 // restitution은 0–1이다(PH8e 전에는 쓰지 않고 Warning — 8.4절).
+ROCKS_STRUCT()
 struct ConstraintSoftLimit {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, Category = "Constraint",
+                   Help = "Use a soft (spring) limit instead of a hard limit.")
     bool soft = false;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Help = "Stiffness of the soft limit.")
     double stiffness = DefaultConstraintSoftStiffness;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Help = "Damping of the soft limit.")
     double damping = DefaultConstraintSoftDamping;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Max = 1,
+                   Help = "Bounciness when the limit is hit.")
     double restitution = 0.0;
 };
 
@@ -35,21 +45,41 @@ struct ConstraintSoftLimit {
 //   limits.twist = ConstraintMotion::Limited;
 //   limits.twistLimitDegrees = 30.0;
 //   scene.SetConstraintLimits(handle, limits);
+ROCKS_STRUCT()
 struct ConstraintLimits {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Motion along the constraint X axis.")
     ConstraintMotion linearX = ConstraintMotion::Locked;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Motion along the constraint Y axis.")
     ConstraintMotion linearY = ConstraintMotion::Locked;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Motion along the constraint Z axis.")
     ConstraintMotion linearZ = ConstraintMotion::Locked;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Units = "Centimeters",
+                   Help = "Distance allowed for limited linear axes.")
     double linearLimit = 0.0;
     // UE FLinearConstraint는 stiffness·damping 기본이 0이다(ConstraintTypes.cpp:43–52).
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Soft limit of the linear axes.")
     ConstraintSoftLimit linearSoft{false, 0.0, 0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Rotation about the constraint Z axis.")
     ConstraintMotion swing1 = ConstraintMotion::Free;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Rotation about the constraint Y axis.")
     ConstraintMotion swing2 = ConstraintMotion::Free;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Rotation about the constraint X axis.")
     ConstraintMotion twist = ConstraintMotion::Free;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Max = 180, Units = "Degrees",
+                   Help = "Symmetric limit angle of swing 1.")
     double swing1LimitDegrees = DefaultConstraintAngularLimitDegrees;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Max = 180, Units = "Degrees",
+                   Help = "Symmetric limit angle of swing 2.")
     double swing2LimitDegrees = DefaultConstraintAngularLimitDegrees;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Min = 0, Max = 180, Units = "Degrees",
+                   Help = "Symmetric limit angle of twist.")
     double twistLimitDegrees = DefaultConstraintAngularLimitDegrees;
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Soft limit of the swing axes.")
     ConstraintSoftLimit swingSoft{true, DefaultConstraintSoftStiffness,
                                   DefaultConstraintSoftDamping, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Constraint", Help = "Soft limit of the twist axis.")
     ConstraintSoftLimit twistSoft{true, DefaultConstraintSoftStiffness,
                                   DefaultConstraintSoftDamping, 0.0};
 };
