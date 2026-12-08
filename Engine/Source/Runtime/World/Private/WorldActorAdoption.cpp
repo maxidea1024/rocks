@@ -105,7 +105,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     for (const ActorAdoptGroup& group : options.groups) {
         if (group.actorCount == 0 || (group.ledgerEntry != 0 && ledgerRelease_ == nullptr) ||
             (group.ledgerEntry == 0 && group.ledgerInstance != 0) ||
-            (group.hasTransform && !group.transform.IsValid())) {
+            (group.transformMode != ActorAdoptTransform::None && !group.transform.IsValid())) {
             return discardAll(ErrorCode::InvalidArgument);
         }
 
@@ -173,6 +173,15 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         }
 
         return discardAll(collected.Error());
+    }
+
+    // 앵커 표 용량은 목록에 붙이기 전에 확보한다(편입 뒤에는 실패할 곳이 없다).
+    if (!batch.anchored.IsEmpty()) {
+        if (auto reserved =
+                componentAnchors_.Reserve(componentAnchors_.Count() + batch.anchored.Size());
+            !reserved) {
+            return discardAll(reserved.Error());
+        }
     }
 
     // --- Level 목록 끝에 붙인다(실패하면 붙인 것을 뗀다) ---
@@ -251,6 +260,16 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
             [&baked](SceneComponent& value) noexcept { value.relative_ = baked.relative; });
     }
 
+    // 앵커(용량은 목록에 붙이기 전에 확보했다 — 새 키라 할당하지 않는다).
+    for (const detail::BakedRoot& anchored : batch.anchored) {
+        const ObjectHandle component = batch.components[anchored.component].handle;
+        (void)componentAnchors_.InsertOrAssign(component.slot, anchored.relative);
+        (void)With<SceneComponent>(component, [](SceneComponent& value) noexcept {
+            value.anchored_ = true;
+            value.worldDirty_ = true;
+        });
+    }
+
     for (const detail::BatchComponent& component : batch.components) {
         if (component.groupParent) {
             (void)With<SceneComponent>(
@@ -323,7 +342,16 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 continue;
             }
 
-            if (group.hasTransform) {
+            if (group.transformMode == ActorAdoptTransform::Anchor) {
+                detail::BakedRoot entry;
+                entry.component = *found;
+                entry.relative = group.transform;
+                if (auto pushed = batch.anchored.TryPushBack(entry); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (group.transformMode == ActorAdoptTransform::Bake) {
                 auto relative = With<SceneComponent>(
                     root.handle, [](SceneComponent& value) noexcept { return value.relative_; });
                 if (!relative) {

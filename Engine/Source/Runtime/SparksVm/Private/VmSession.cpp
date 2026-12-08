@@ -25,7 +25,9 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
       freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
       resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
-      faults_(allocator), retired_(allocator) {
+      inbox_(allocator), inboxValues_(allocator), inboxBuffers_(allocator),
+      deferredRemovals_(allocator), reloadAdds_(allocator), faults_(allocator),
+      retired_(allocator) {
     execution_.session_ = this;
 }
 
@@ -35,6 +37,7 @@ VmSession::~VmSession() noexcept {
         ReleaseItem(queue_[at]);
     }
 
+    ClearInbox();
     for (VmBuffer* buffer : writeBuffers_) {
         execution_.Release(buffer);
     }
@@ -1191,8 +1194,10 @@ Result<void> VmSession::CloseSession() noexcept {
 
     queue_.Clear();
     queueHead_ = 0;
+    nativeQueued_ = 0;
     itemValues_.Clear();
     itemBuffers_.Clear();
+    ClearInbox(); // native 항목의 버퍼(host 표를 지우기 전 — d1-D5)
     for (VmBuffer* buffer : writeBuffers_) {
         execution_.Release(buffer);
     }
@@ -1200,6 +1205,11 @@ Result<void> VmSession::CloseSession() noexcept {
     writes_.Clear();
     writeValues_.Clear();
     writeBuffers_.Clear();
+    // DetachAll이 모든 연결을 지웠다 — 남은 것(안전장치)도 통지 짝을 맞춘다.
+    for (const Connection& connection : connections_) {
+        NoteConnectionRemoved(connection);
+    }
+
     connections_.Clear();
     waits_.Clear();
     freeWaits_.Clear();
@@ -1283,7 +1293,7 @@ void VmSession::Isolate(uint32 instance) noexcept {
     NoteStateChange(instance);
     CancelExecutions(instance, true);
     ReleaseHeldFields(instance);
-    Disconnect(instance);
+    Disconnect(instance, true);
     DropWrites(instance);
     EndEventWaits(entry.handle);
 }

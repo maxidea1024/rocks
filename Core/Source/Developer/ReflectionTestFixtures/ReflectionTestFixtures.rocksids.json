@@ -1917,6 +1917,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EventBeacon::paired",
+      "id": "ce74132acd86491fa121b6c3ef90d064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EventBeacon::pinged",
       "id": "4f6530d02a8f49f18377781b91b16640",
       "aliases": [],

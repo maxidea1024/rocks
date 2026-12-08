@@ -20,6 +20,7 @@ class ObjectRegistry;
 class PathTarget;
 struct FieldValue;
 struct PathStep;
+struct RuntimeEventOps;
 struct RuntimeFunctionOps;
 
 namespace script_math {
@@ -172,6 +173,55 @@ public:
     }
 
     // ---- VmHost ----
+    // host가 묶은 엔진 Event 하나다(Docs/Design/ScriptRuntime/13-EI3c-EI3d.ko.md d1-D2). 같은 (주인
+    // 타입, FieldId)는 하나를 같이 쓰고 이 host와 수명이 같다(주소가 바뀌지 않는다 — name이 VM
+    // 정규 key 글자다).
+    struct EventBinding {
+        explicit EventBinding(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        TypeLease owner; // 이벤트 필드를 가진 타입(연산표·schema 수명)
+        TypeId ownerId{};
+        Guid field{};
+        const FieldSchema* schema = nullptr;
+        const RuntimeEventOps* ops = nullptr;
+        String name; // 정규 key 이름(처음 묶은 참조 이름)
+    };
+
+    // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
+    const EventBinding* EventBindingOf(uint64 id) const noexcept;
+
+    // 엔진 Event의 VM 정규 key다(빈 경로, 묶음 이름 — 글자는 binding 수명).
+    static sparks::VmEventKey EventKeyOf(const EventBinding& binding) noexcept {
+        return sparks::VmEventKey{StringView(), binding.name.View()};
+    }
+
+    // 발행 frame(binding.ops->frameLayout 배치)의 인자를 VM 값으로 바꿔 bank별로 덧붙인다(13장
+    // d1-D5 — 수·enum은 Scalar, 객체는 Ref, 문자열은 execution의 새 버퍼 — 호출자가 놓는다). 실패:
+    // 대응하는 case가 없는 enum 값 등(InvalidArgument — 원인 로그), 읽기 오류, 할당 실패(그때까지
+    // 만든 버퍼는 buffers에 남는다 — 호출자가 놓는다).
+    Result<void> EventArgumentsToVm(const EventBinding& binding, const void* frame,
+                                    sparks::VmExecution& execution, Array<uint64>& scalars,
+                                    Array<uint64>& refs,
+                                    Array<sparks::VmBuffer*>& buffers) noexcept;
+
+    // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
+    // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).
+    struct EventLinkSink {
+        Result<void> (*connected)(void* context, uint64 publisher,
+                                  uint64 binding) noexcept = nullptr;
+        void (*disconnected)(void* context, uint64 publisher, uint64 binding) noexcept = nullptr;
+        void* context = nullptr;
+    };
+
+    void SetEventLinkSink(const EventLinkSink& sink) noexcept {
+        eventSink_ = sink;
+    }
+
+    Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+                                  const sparks::VmEventKey& key) noexcept override;
+    void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
+
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
     bool IsAlive(uint64 handle) noexcept override;
@@ -629,6 +679,9 @@ private:
     Array<ImageChild> imageChildren_;
     Array<String> imageStrings_;
     Array<ImageBox> imageBoxes_;
+    // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
+    Array<UniquePtr<EventBinding>> eventBindings_;
+    EventLinkSink eventSink_{};
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;

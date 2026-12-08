@@ -1052,6 +1052,30 @@ struct RuntimeInterfaceOps {
 using EventBindingVisitor = Result<void> (*)(void* user, ObjectHandle target, Guid functionId,
                                              bool resolved) noexcept;
 
+// C++ 형식을 모르는 이벤트 구독자의 연산이다(Docs/Design/ScriptRuntime/13-EI3c-EI3d.ko.md d1-D1 —
+// Sparks host). 모두 할당하지 않고 사용자 코드를 부르지 않는다(alive·release는 Event 정리·소멸
+// 경로에서 재진입해 불린다 — 같은 Event를 바꾸지 않는다).
+// - alive: 이 구독이 아직 유효한지다(Core C1 생존 판정 — 거짓이면 불리지 않고 다음 정리에서
+//   해제된다).
+// - deliver: 발행 하나다. frame은 발행 frame(RuntimeEventOps::frameLayout 배치 — 인자를 한 번
+// 복사한
+//   값, 이 호출 동안만 유효)이고, 복사에 실패했으면 nullptr와 그 오류다. 발행 안에서 불린다.
+// - release: 항목이 없어졌다(subscribe에 넘긴 구독자마다 정확히 한 번 —
+// RuntimeEventOps::subscribe).
+struct EventSubscriberOps {
+    bool (*alive)(const void* state, uint64 key) noexcept = nullptr;
+    void (*deliver)(void* state, uint64 key, const void* frame, ErrorCode error) noexcept = nullptr;
+    void (*release)(void* state, uint64 key) noexcept = nullptr;
+};
+
+// 형식 지움 구독자 하나다(ops·state·key — key는 구독자가 정하는 칸·세대 값). state와 ops 코드는
+// 그 구독자의 항목이 남아 있는 동안(마지막 release까지 — 발행자 지연 회수 포함) 살아 있어야 한다.
+struct EventSubscriber {
+    const EventSubscriberOps* ops = nullptr;
+    void* state = nullptr;
+    uint64 key = 0;
+};
+
 // 리플렉션 이벤트 필드 하나의 연산이다(Docs/Design/EventReflection.ko.md ED16 — 필드 형식
 // Event<Args...>). 모든 thunk는 publisher(이벤트 필드를 가진 객체 — Alive여야 한다)를 해석하고
 // 그 Registry 오류(WrongThread·WrongContext·StaleHandle·Destroyed·TypeMismatch·Busy·
@@ -1074,6 +1098,12 @@ using EventBindingVisitor = Result<void> (*)(void* user, ObjectHandle target, Gu
 //   (Event::UnbindAll(target)).
 // - clear: native 구독·미해결 레코드까지 모두 지운다(Event::Clear — 발행자 논리 파괴).
 // - compact: 죽은 대상의 바인딩·미해결 레코드를 지우고 그 수를 돌려준다(Event::Compact).
+// - subscribe: 형식 지움 구독자를 native 구독으로 더한다(ScriptRuntime 13장 d1-D1 — 저장하지
+//   않는다). 항목은 발행마다 인자를 발행 frame에 한 번 복사해 deliver를 부른다. release 계약:
+//   넘긴 구독자마다 정확히 한 번 — 성공이면 항목이 없어질 때(Remove·정리·Clear·발행자 회수), 실패면
+//   돌아오기 전이다. 실패: ops나 그 함수가 null이면 InvalidArgument(이때만 release가 없다), 발행자
+//   해석 오류(Registry 그대로), alive가 이미 거짓이면 InvalidArgument, 할당 실패.
+// - unsubscribe: subscribe가 준 handle의 항목을 지운다(Event::Remove — 없으면 NotFound).
 // - keepUnresolved: 풀리지 않은 바인딩을 미해결 레코드로 보존한다(Event::TryKeepUnresolved — ED24,
 //   에디터 로드의 바인딩 단계. null 대상·0 FunctionId는 InvalidArgument, 같은 쌍은 AlreadyExists).
 // - bindings: 살아 있는 리플렉션 바인딩(resolved 참)과 미해결 레코드(resolved 거짓 — ED24)를 등록
@@ -1104,6 +1134,11 @@ struct RuntimeEventOps {
                           ObjectHandle publisher) noexcept = nullptr;
     Result<usize> (*compact)(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ObjectHandle publisher) noexcept = nullptr;
+    Result<DelegateHandle> (*subscribe)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        ObjectHandle publisher,
+                                        EventSubscriber subscriber) noexcept = nullptr;
+    Result<void> (*unsubscribe)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle publisher, DelegateHandle handle) noexcept = nullptr;
     Result<void> (*bindings)(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ObjectHandle publisher, EventBindingVisitor visitor,
                              void* user) noexcept = nullptr;

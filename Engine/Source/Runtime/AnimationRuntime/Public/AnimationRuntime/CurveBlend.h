@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationRuntime/CurveBlendOption.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -67,5 +68,27 @@ ROCKS_ANIMATIONRUNTIME_API Result<void> CombinePreservedCurves(CurveSet& target,
 // 도중일 수 있다). 계약: sources와 weights 길이가 같고 out은 sources에 없다(ROCKS_ASSERT).
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 BlendCurves(Span<const CurveSet* const> sources, Span<const float> weights, CurveSet& out) noexcept;
+
+// 방식 option으로 묶음들을 합친다(7.9.5절, UE BlendCurves(…, ECurveBlendOption)). BlendByWeight는
+// BlendCurves, NormalizeByWeight는 가중 합이 의미 있으면(> 1e-5) 가중 / 합으로 BlendCurves(아니면
+// 그대로)다. 나머지는 out = Override(sources[0], weights[0]) 뒤 sources[1…]마다 UseMaxValue →
+// MaxCurves, UseMinValue → MinCurves, DoNotOverride → CombinePreservedCurves, Override →
+// CombineCurves, UseBasePose → 없음이다(뒤 묶음의 가중은 쓰지 않는다 — UE와 같다).
+// 결과·계약은 BlendCurves와 같다(비면 out 그대로, 실패면 out은 정하지 않는다).
+ROCKS_ANIMATIONRUNTIME_API Result<void> BlendCurvesWithOption(Span<const CurveSet* const> sources,
+                                                              Span<const float> weights,
+                                                              CurveBlendOption option,
+                                                              CurveSet& out) noexcept;
+
+// 본별 pose 섞기의 커브다(7.9.5절, UE BlendPosesPerBoneFilter의 커브 부분): sources = [base,
+// blendCurves…], weights = [1, maxPoseWeights…]로 BlendCurvesWithOption이다. maxPoseWeights는
+// BlendPosesPerBoneFilter가 채운 pose별 최대 본 가중이다.
+//
+// 결과: blendCurves가 비면 out을 바꾸지 않는다(UE 조기 반환). 그 밖은 BlendCurvesWithOption과 같다.
+// 계약: blendCurves와 maxPoseWeights 길이가 같고 out은 입력 묶음이 아니다(ROCKS_ASSERT).
+ROCKS_ANIMATIONRUNTIME_API Result<void>
+BlendCurvesPerBoneFilter(const CurveSet& base, Span<const CurveSet* const> blendCurves,
+                         Span<const float> maxPoseWeights, CurveBlendOption option,
+                         CurveSet& out) noexcept;
 
 } // namespace rocks

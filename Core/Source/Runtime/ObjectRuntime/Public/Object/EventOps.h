@@ -122,6 +122,76 @@ struct EventMemberTraits<Event<Args...> Class::*> {
                 });
         }
 
+        // 형식 지움 구독자의 항목이다(Core C1 대상 — ScriptRuntime 13장 d1-D1). 이동은 원본을
+        // 비우고(Delegate 저장·relocate가 여러 번 옮긴다) 소멸은 남은 쪽만 release를 한 번 부른다.
+        struct SubscriberTarget {
+            SubscriberTarget(const EventSubscriber& value, ObjectRegistry& owner) noexcept
+                : subscriber(value), registry(&owner) {
+            }
+
+            SubscriberTarget(SubscriberTarget&& source) noexcept
+                : subscriber(source.subscriber), registry(source.registry) {
+                source.subscriber.ops = nullptr;
+            }
+
+            SubscriberTarget(const SubscriberTarget&) = delete;
+            SubscriberTarget& operator=(const SubscriberTarget&) = delete;
+            SubscriberTarget& operator=(SubscriberTarget&&) = delete;
+
+            ~SubscriberTarget() noexcept {
+                if (subscriber.ops != nullptr) {
+                    subscriber.ops->release(subscriber.state, subscriber.key);
+                }
+            }
+
+            bool IsAlive() const noexcept {
+                return subscriber.ops != nullptr &&
+                       subscriber.ops->alive(subscriber.state, subscriber.key);
+            }
+
+            void operator()(Args... args) noexcept {
+                BindingFrame<Args...> frame(registry->ObjectAllocator());
+                if (auto assigned = frame.Assign(args...); !assigned) {
+                    subscriber.ops->deliver(subscriber.state, subscriber.key, nullptr,
+                                            assigned.Error());
+                    return;
+                }
+
+                subscriber.ops->deliver(subscriber.state, subscriber.key, frame.Data(),
+                                        ErrorCode::None);
+            }
+
+            EventSubscriber subscriber;
+            ObjectRegistry* registry;
+        };
+
+        static Result<DelegateHandle> Subscribe(ObjectRegistry& registry,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle publisher,
+                                                EventSubscriber subscriber) noexcept {
+            if (subscriber.ops == nullptr || subscriber.ops->alive == nullptr ||
+                subscriber.ops->deliver == nullptr || subscriber.ops->release == nullptr) {
+                return Result<DelegateHandle>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 여기부터 target이 release를 맡는다: 해석 실패면 target의 소멸, TryAdd 실패면 남은
+            // delegate의 소멸이 한 번 부른다.
+            SubscriberTarget target(subscriber, registry);
+            return WithEvent<Result<DelegateHandle>, true>(
+                registry, access, publisher, [&](Event<Args...>& event) noexcept {
+                    return event.TryAdd(Delegate<void(Args...)>::CreateLambda(Move(target)));
+                });
+        }
+
+        static Result<void> Unsubscribe(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        ObjectHandle publisher, DelegateHandle handle) noexcept {
+            return WithEvent<Result<void>, true>(
+                registry, access, publisher, [&](Event<Args...>& event) noexcept {
+                    return event.Remove(handle) ? Result<void>::Success()
+                                                : Result<void>::Failure(ErrorCode::NotFound);
+                });
+        }
+
         static Result<void> Bindings(ObjectRegistry& registry, const ObjectAccessContext& access,
                                      ObjectHandle publisher, EventBindingVisitor visitor,
                                      void* user) noexcept {
@@ -223,6 +293,8 @@ RuntimeEventOps MakeEventOps(Guid fieldId) noexcept {
     ops.unbindAll = &Thunks::UnbindAll;
     ops.clear = &Thunks::Clear;
     ops.compact = &Thunks::Compact;
+    ops.subscribe = &Thunks::Subscribe;
+    ops.unsubscribe = &Thunks::Unsubscribe;
     ops.bindings = &Thunks::Bindings;
     ops.keepUnresolved = &Thunks::KeepUnresolved;
     ops.broadcastFromFrame = &Thunks::BroadcastFromFrame;
