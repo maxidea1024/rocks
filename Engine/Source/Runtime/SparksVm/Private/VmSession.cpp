@@ -1293,7 +1293,7 @@ void VmSession::Isolate(uint32 instance) noexcept {
     NoteStateChange(instance);
     CancelExecutions(instance, true);
     ReleaseHeldFields(instance);
-    Disconnect(instance, true);
+    Disconnect(instance);
     DropWrites(instance);
     EndEventWaits(entry.handle);
 }

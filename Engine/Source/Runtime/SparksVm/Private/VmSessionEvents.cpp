@@ -670,14 +670,15 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
     return Result<void>::Success();
 }
 
-void VmSession::Disconnect(uint32 instance, bool isolating) noexcept {
-    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다(SL 5.5절). 격리면 다른 구독자의
-    // 엔진 Event 연결은 남긴다(C++가 계속 발행한다 — d1-D3).
+void VmSession::Disconnect(uint32 instance) noexcept {
+    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다(SL 5.5절). 다른 구독자의 엔진
+    // Event 연결은 남긴다(격리 — C++가 계속 발행한다, 파괴 — host 수리가 이월 항목 뒤에 지운다,
+    // d1-D3).
     const uint64 handle = instances_[instance].handle;
     usize kept = 0;
     for (usize at = 0; at < connections_.Size(); ++at) {
         const Connection connection = connections_[at];
-        const bool keepPublished = isolating && connection.binding != 0;
+        const bool keepPublished = connection.binding != 0;
         if (connection.subscriber != instance &&
             (connection.publisher != handle || keepPublished)) {
             connections_[kept++] = connection;
@@ -1013,9 +1014,32 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
     return Result<void>::Success();
 }
 
+bool VmSession::HasNativeItems(uint64 publisher) const noexcept {
+    for (const Item& entry : inbox_) {
+        if (entry.publisher == publisher) {
+            return true;
+        }
+    }
+
+    for (usize at = queueHead_; nativeQueued_ != 0 && at < queue_.Size(); ++at) {
+        if (queue_[at].native && queue_[at].publisher == publisher) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> VmSession::MoveInbox() noexcept {
     Result<void> status = Result<void>::Success();
     for (Item& entry : inbox_) {
+        // 큐의 native 항목도 같은 상한이다(전달 상한보다 많이 발행이 이어져도 쌓이지 않게 — 리뷰
+        // M2): 넘치면 버리고 센다.
+        if (status && nativeQueued_ >= MaxNativeInboxItems) {
+            ++droppedNativeEvents_;
+            continue;
+        }
+
         if (status) {
             ErrorCode error = ErrorCode::None;
             const VmFaultKind fault = Enqueue(
