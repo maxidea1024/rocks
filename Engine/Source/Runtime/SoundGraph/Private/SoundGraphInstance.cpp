@@ -211,6 +211,7 @@ Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
         }
 
         instance.waveTableBanks_ = Move(waveTableBanks);
+        instance.environment_.waveTableBanks = instance.waveTableBanks_.Get();
     }
 
     const Span<const SoundGraphArray> programArrays = graph.Arrays();
@@ -343,6 +344,7 @@ Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
             if (type.createResource != nullptr) {
                 SoundNodeEnvironment nodeEnvironment = environment;
                 nodeEnvironment.node = nodes[index].sourceNode;
+                nodeEnvironment.waveTableBanks = instance.environment_.waveTableBanks;
                 if (auto created = type.createResource(resource, nodes[index].settings,
                                                        nodeEnvironment, allocator);
                     !created) {
