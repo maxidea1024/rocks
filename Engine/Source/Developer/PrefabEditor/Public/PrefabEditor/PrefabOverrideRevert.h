@@ -1,0 +1,52 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Meta/PropertyPathSchema.h>
+#include <PrefabEditor/PrefabOverrideCollect.h>
+
+// Prefab 인스턴스 값을 원형 값으로 되돌린다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 PF4f).
+// 편집기 "원형으로 되돌리기"가 쓴다 — 되돌린 단위는 다음 수집에서 기록되지 않는다(명시 표지도
+// 지운다).
+namespace rocks {
+
+class PrefabExplicitOverrides;
+
+// input(수집과 같은 입력 — instanceGuid·nodes만 쓴다)의 원형 노드 node(input.nodes 안의 handle)에서
+// path를 원형 값(본문 노드 Record → 노드 기준 Record)으로 되돌린다. path는 노드 스키마 경로다:
+// 필드 단계(비Atomic struct면 그 아래 단위 전부 — AddOverrideUnits 정규화), 또는 key 단위 필드
+// (Prefab IsPrefabKeyField) 한 단계 + key 단계(그 key 하나 — 원형에 있으면 원형 값으로 넣기·쓰기,
+// 없으면 지우기). 참조는 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null),
+// SoftEntityId는 원형 NodeGuid를 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는 빈 값). setter
+// 필드는 setter로 쓴다. 단위를 모두 계획한 뒤 쓴다 — 검사 실패면 아무것도 쓰지 않고, 쓰기 중 실패는
+// 연산마다 원자이고 전체는 원자가 아니다. explicitOverrides가 있으면 성공한 뒤 되돌린 단위·key의
+// 명시 표지를 지운다(key 단위 필드 통째면 그 필드의 명시 key도). 추가 노드 되돌리기·지운 노드
+// 되살리기는 PF5다. 소유 스레드에서 부른다.
+//
+// 사용 예(편집기 — 인스턴스의 point를 원형으로):
+//   PropertyPathBuffer path;   // ParsePropertyPath(lease, "point", path)
+//   AssetDiagnostic failure;
+//   if (auto reverted = RevertPrefabOverride(prefabs, *archetype, input, node, path.View(),
+//                                            &explicitOverrides, &failure);
+//       !reverted) {
+//       return reverted;
+//   }
+//
+// 오류(failure 진단):
+//   InvalidArgument — 원형이 Editor 구성이 아님·nodes 길이 다름·node가 nodes에 없음·노드 타입이
+//                     원형과 다름, 원소 단계·key 단위 필드가 아닌 key 단계·keys 수 불일치, 최상위
+//                     필드가 소유 목록·Actor entityGuid·복제 제외(PrefabSpawnSkippedFlags)·
+//                     Transient·Event
+//   WrongContext    — node가 다른 Registry
+//   StaleHandle     — 죽었거나 파괴 요청한 node
+//   Unsupported     — 구조 필드(setter 없는 ReadOnly)·최상위 root의 relativeTransform·
+//                     attachParent·재생하지 못하는 값(정적 배열·struct 원소·참조 원소 컨테이너·비지
+//                     않은 InstancedStruct), failure.code PrefabOverridePathInvalid
+//   CorruptData     — 원형 본문에 단위가 없음·참조 번호 범위 밖
+//   그 밖           — 정규화(NotFound·TypeMismatch)·PlanRevertTo·경로 API 오류, 할당 실패
+ROCKS_PREFABEDITOR_API Result<void>
+RevertPrefabOverride(PrefabWorld& prefabs, const PrefabArchetype& archetype,
+                     const PrefabCollectInput& input, ObjectHandle node, PropertyPath path,
+                     PrefabExplicitOverrides* explicitOverrides = nullptr,
+                     AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

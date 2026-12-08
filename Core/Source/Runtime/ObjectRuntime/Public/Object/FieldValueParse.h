@@ -475,10 +475,12 @@ inline Result<void> ResolveParsedName(FieldDecodeContext& context, ParsedValue& 
 // reader의 남은 byte 전부로 해석·검증한다(ParseFieldValue의 본문). 검증(정수 폭 Overflow, enum
 // 정책, digest 길이·SoftObjectRef 규칙·trailing byte InvalidArgument)이 끝난 뒤 진단·수집을
 // 보고하고 2단계 몫(ReserveApply)을 청구한다. apply가 있으면 게시할 값을 채운다(kind = type.kind,
-// present = true — 문자열 복사는 apply의 allocator).
+// present = true — 문자열 복사는 apply의 allocator). wholePayload가 거짓이면 값 하나만 읽고 남은
+// byte를 보지 않는다(이어 붙인 배열 원소 — 원소 경계는 ValueArrayReader::Finish가 본다,
+// Docs/Design/Prefab 13.8.2절).
 inline Result<void> ParseValuePayload(ArchiveReader& reader, FieldDecodeContext& context,
                                       const ValueType& type, const void* staticNative,
-                                      FieldValue* apply) noexcept {
+                                      FieldValue* apply, bool wholePayload = true) noexcept {
     const ValueKind kind = type.kind;
     ParsedValue parsed;
     if (auto read = ReadValueWire(reader, context, type, context.FieldEnum(), nullptr, staticNative,
@@ -501,7 +503,7 @@ inline Result<void> ParseValuePayload(ArchiveReader& reader, FieldDecodeContext&
         }
     }
 
-    if (!reader.AtEnd()) {
+    if (wholePayload && !reader.AtEnd()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
