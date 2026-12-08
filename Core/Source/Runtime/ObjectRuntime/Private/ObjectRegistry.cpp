@@ -761,6 +761,21 @@ Result<TypeLease> ObjectRegistry::AcquireRegisteredType(const ObjectAccessContex
     return types_.Acquire(type);
 }
 
+Result<TypeLease> ObjectRegistry::AcquireReferenceTargetType(const ObjectAccessContext& access,
+                                                             TypeId type) noexcept {
+    auto valid = CheckAccess(access);
+    if (!valid) {
+        return Result<TypeLease>::Failure(valid.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    if (closed_ || processing_) {
+        return Result<TypeLease>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
+    }
+
+    return types_.AcquireReferenceTarget(type);
+}
+
 Result<void> ObjectRegistry::Shutdown(const ObjectAccessContext& access) noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {

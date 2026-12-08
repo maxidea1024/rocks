@@ -104,7 +104,8 @@ Result<void> WriteSlotStaged(const RuntimeFieldOps& self, ConstructionContext& c
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 정적 대상 타입이 없으므로(ObjectRef<Object>) 스키마 기대 타입의 파생인지 TypeId로 본다.
+    // 정적 대상 타입이 없으므로(ObjectRef<Object>) 스키마 기대 타입의 파생인지 TypeId로 본다
+    // (interface 기대는 구현 표 — ScriptRuntime 09-EI2f10 f10-D3).
     // present가 거짓인 값(Record의 null 참조 — 파괴된 선언 subobject를 저장한 것, Prefab 10.4절)과
     // 비정규 null은 null이다(생성 ObjectRef 필드와 같은 규칙).
     const ObjectHandle target =
@@ -116,7 +117,7 @@ Result<void> WriteSlotStaged(const RuntimeFieldOps& self, ConstructionContext& c
             return Result<void>::Failure(targetType.Error());
         }
 
-        if (!targetType.Value().IsA(expected)) {
+        if (!targetType.Value().IsA(expected) && !targetType.Value().Implements(expected)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }

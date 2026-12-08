@@ -1,6 +1,6 @@
 ## 15. Transaction(ST4a 상세 설계)
 
-`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
+`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
 
 UE 근거는 5.8.4(`release`, commit `f45729c0b6f0`)의 `Editor/UnrealEd/Classes/Editor/TransBuffer.h`(`UTransBuffer` — 66–135행 `BeginInternal`), `Editor/UnrealEd/Private/EditorTransaction.cpp`(`FTransaction::IsTransient` 515–527행, `SaveObject` 701–783행, `Apply` 814–957행, `UTransBuffer::End` 1299–1371행, `Reset` 1373–1409행, `Cancel` 1411–1463행, `CanUndo` 1465–1500행, `CanRedo` 1502행, `Undo` 1615행, `Redo` 1682행), `Editor/UnrealEd/Private/ScopedTransaction.cpp`(`FScopedTransaction`)다.
 
@@ -79,7 +79,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 
 **기록 실패.** 받지 않는 참조 모양(정적 배열·StructRefArray·struct 멤버 안 참조 — `Unsupported`), 할당 실패 등으로 상자를 만들지 못하면 그 필드는 대상에 넣지 않는다(빈 상자를 넣으면 `ApplyUndo`가 그 객체 전체를 준비 실패로 처리한다). Transaction에 "기록 불완전" 표지를 붙이고 원인을 로그로 남긴다. 표지가 있는 Transaction도 확정된 기록은 정상으로 undo하고, undo할 때 "일부 변경은 되돌리지 못한다"를 결과와 로그로 알린다. 실패만 있고 확정된 기록이 없는 Transaction은 End에서 빈 Transaction처럼 버리되 표지의 로그는 남는다. 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap)는 `CaptureUndoValue`가 `Unsupported`일 때 `CaptureUndoReferences`로 기록하고, 기록부가 반대쪽 handle을 고정한다(17.11절 ST4c3b — CN-D28 (c) 해소).
 
-**대상 순서.** 적용 때 하위 객체·component가 owner보다 먼저 `AfterUndo`를 받아야 한다(UE `ChangedObjects.KeyStableSort`). ObjectRuntime은 owner 관계를 모르므로 기록부가 대상 순서를 정한다. ST4b(값 변경)는 기록 순서 그대로, World 객체가 들어오는 ST4c부터 owner 깊이가 깊은 대상을 앞에 둔다.
+**대상 순서.** 적용 때 하위 객체·component가 owner보다 먼저 `AfterUndo`를 받아야 한다(UE `ChangedObjects.KeyStableSort`). ObjectRuntime은 owner 관계를 모르므로 기록부가 대상 순서를 정한다. 값 단계 하나의 대상을 Outer 사슬이 깊은 것부터 둔다(같은 깊이는 기록 순 — 17.11절 개정 19에서 구현). 순서는 단계 안에서만 보장된다(단계마다 `ApplyUndo`를 따로 부른다).
 
 ### 15.5 undo·redo와 예산
 
@@ -99,7 +99,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | (b) setter·`Apply`·hook·쓰기 콜백이 바꾼 다른 필드의 기록(UE `Modify`) | ST4b는 편집 항목의 최상위 필드만 기록한다. 부수 변경 기록 요청(`RecordModify(object, field)`)은 첫 사용처(asset-set의 원본 재구성·설정 정규화)와 함께 ST4e에서 더한다 |
 | (c) 강한 참조 필드는 상자로 기록할 수 없다 | 해소(ST4c3b): 최상위 참조 필드는 참조 기록, 받지 않는 모양만 15.4절 "기록 실패" |
 | (d) undo의 패키지 dirty 상태 | 15.5절 임시 규칙(되쓰기로 바뀐 패키지를 dirty로), 정식 규칙은 ST4e |
-| (e) 삭제 취소로 다시 만든 객체의 handle 재매핑 | ST4c. 교환 상태(15.5절)가 재매핑 뒤의 방향을 지킨다 |
+| (e) 삭제 취소로 다시 만든 객체의 handle 재매핑 | 해소(ST4c): 재매핑하지 않는다. 삭제 undo는 붙잡은 슬롯(`ObjectSlotHold`)에 같은 handle로 되살린다(17.3·17.4절 STD17). 값·참조 기록의 handle은 그대로 맞다 |
 | (f) reload(type revision 교체) 뒤 기록은 적용이 `TypeMismatch` | 그 대상을 결과로 알린다. Strata가 reload 때 전체 기록을 비울지는 ST4e(UE는 맵 열기·hot reload에서 `Reset`) |
 
 ### 15.7 그 밖의 연산과 재진입
@@ -138,6 +138,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 1 | 초안 |
 | 2 | 교차 검증(리뷰어 1명, 필수 6·권장 6·참고 3) 반영: 잠정 기록과 확정·철회(쓰기 없이 끝난 편집이 기록으로 남아 redo를 지우던 문제), 편집 일련번호 코어 보강 SP-RF7, Transaction id와 취소된 id의 End 무동작(안쪽 Cancel 뒤 바깥 범위 소멸), Cancel의 drag 중 `Busy`·Failure 때 Transaction 유지·기록 0개면 적용 안 함·목록에서 뗀 뒤 적용, 대상별 교환 상태(일시 실패 뒤 방향 어긋남), 기록부 자체 적용 중 표시와 재진입 `Busy`(Reset이 적용 중 상자를 해제하던 문제), 예산 단위를 상자 수·Transaction 수로(바이트 크기 API 없음 — SP-RF8), 기록 실패 필드는 대상에서 뺌, 관찰자 목록 소유와 해제 순서, 개수 갱신은 적용 성공 때만, dirty 임시 규칙, 장벽 보정과 Reset, `TransactionToken`과 "drag는 열린 Transaction 안에서" 규칙, 시험 보강, 표현 정정 |
 | 3 | ST4b 구현과 구현 리뷰(필수 1·권장 7·참고 6) 반영 — 15.12절 |
+| 4 | ST4c 해소 표기: 15.4절 대상 순서(Outer 깊이 안정 정렬 구현 — 17장 개정 19), 15.6 (e)(같은 handle로 되살려 재매핑 없음) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -161,5 +162,5 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 리뷰에서 남긴 항목(후속):
   - 일시 실패(할당)로 기록하지 못한 필드가 같은 Transaction의 다음 편집에서 중간 값으로 기록될 수 있다. `incomplete` 표지는 철회된 편집의 실패도 남긴다.
   - `FindTarget`이 선형이다. 큰 다중 선택에서는 색인을 둔다.
-  - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. Busy로 막을지는 ST4d(명령)에서 정한다.
+  - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. 명령 계층은 끌기 중 그 문서의 다른 명령(End 포함)을 `Busy`로 막는다([18장](18-SelectionAndCommands.ko.md) 18.6절 2단계). 기록부 직접 호출은 지금 규칙 그대로다.
   - drag Cancel의 되쓰기 실패와 `ApplyUndo` Failure 때 Cancel이 Transaction을 유지하는 경로는 코어로 재현하기 어려워 시험이 없다.

@@ -357,6 +357,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
 
     if (auto described = DescribePresent(); !described) {
         (void)attach_.MoveAll(false);
+        attach_.ResetMoved();
         return described;
     }
 
@@ -377,6 +378,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
         }
 
         (void)attach_.MoveAll(false);
+        attach_.ResetMoved();
         return prepared;
     }
 

@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -106,6 +106,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 | 2 | rocks-51 리뷰 10건: self-test 번호는 16.8절 표 전체, 편집 구간 둘로 나눔과 `Gallery/*` 치환 뒤 편집 허용, 스타일 집합 소유(UiWindowSet)와 Application별 등록부 참조, 테마·앱 배율 전파 지점, 공유되는 것은 `BindingManager`이고 `CommandList`는 창·패널마다, 시계 주입과 `Step` 순서 고정, 창을 넘는 일반 drag는 후속(WH4), TSF COM STA 초기화 책임, CJK 대체 글꼴을 받는 입력 형식(`CompositeFontSpec`), 접근성 브리지는 범위 밖 |
 | 3 | WH2 구현 기록(33.12절): listener 확장 지점, `Standalone*` 이름, 공개 의존·LoadingPhase, WH3로 넘긴 항목 |
 | 4 | http-web-image 병합(33.13절): 백그라운드 갱신 hook, 창마다 OS 파일 드래그 처리기, 독 없는 독립 창(프로젝트 설정) |
+| 5 | CJK 대체 글꼴(33.14절): DroidSansFallback 시험 글꼴, 대체 typeface 교체, 박스 그리기·블록·전각 보조 typeface, ToolFontSet 시험, 갤러리 행 |
 
 ### 33.12 구현 기록(WH2)
 
@@ -126,3 +127,17 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 - **OS 파일 드래그** `UiWindowSet::SetOsFileDragEnabled(bool)`(36.10절 DT3 — 앞의 앱 처리기 `SetOsFileDragHandler`를 대신한다): 켜면 `Add`가 창마다 OS drop·drag 처리기를 건다(지원하지 않는 플랫폼의 Unsupported는 그대로 둔다 — 기능이 꺼진다, 다른 오류는 Add 실패). 단계는 그 창 Application의 외부 끌기로 간다 — Enter `BeginExternalDrag`, Over `UpdateExternalDrag`, Leave `LeaveExternalDrag`, Drop은 경로를 연산(`OsFileDragOperation::SetPaths`)에 넣고 `DropExternalDrag`(드롭만 오는 `WM_DROPFILES` 경로는 그때 세션을 연다). 받는 요소가 `OnDragOver`·`OnDrop`으로 판정하고, 받아들임이 OS 효과다(복사만). 끝 신호는 세션마다 한 번이다(PlatformWindow `OsFileDragSession` — 36.9절). OS 드래그는 모달 루프라 `Step`이 돌지 않으므로, 루트의 하위 그리기 revision이 바뀌었거나 세션이 시작·끝났거나 받아들임이 바뀌었을 때만 live resize와 같은 도우미로 그 창만 바로 그린다(이 도우미는 백그라운드 갱신도 부른다). 요소 콜백 안에서 그 창을 `Remove`하면 다음 `Step`으로 미룬다. 켬을 Add 뒤에 바꾸면 이미 있는 창에는 걸리지 않는다(창을 더하기 전에 부른다).
 - **독립 창**: 독 연결(`DockWindowController::Attach`) 없이 `Add`한 창은 탭 띄우기·창 사이 탭 끌기 대상이 아니다(옛 `standalone` 표지 대신). UiDemo 프로젝트 설정 창이 이것이다 — 열려 있으면 다시 열기가 그 창을 앞으로 가져오고, 닫히면 `OnWindowRemoved`로 잊는다. OS 파일 드래그는 UiDemo 처리기가 독립 창을 받지 않는다(옛 동작).
 - 확인: UiDemo `--self-test`, 스냅샷, 창 모드에서 파일 끌기 후보 표시는 사람 확인 항목이다.
+
+### 33.14 CJK 대체 글꼴(UW 마지막 — 개정 5)
+
+33.4절의 "UI 작업 끝의 CJK 대체 글꼴"이다. 지금 도구 글꼴의 대체 typeface는 NanumGothic이라 간체자 등 대부분의 중국어와 가나가 .notdef로 그려진다.
+
+1. **UE 대응**: UE 기본 합성 글꼴의 대체 typeface는 DroidSansFallback이다(`LegacySlateFontInfoCache.cpp` 125–127행). "Roboto에 없는 글리프의 명시 대체" 보조 typeface가 박스 그리기·블록 요소·반각/전각 형태 구간에 같은 파일을 쓰고(129–136행), 에디터 전용 간체 중국어(`zh-Hans`) 보조도 같은 파일이다(189–216행). 4.2절 글꼴 항목과 같다.
+2. **데이터**: `Engine/Source/ThirdParty/TestFontDroidSansFallback`(kind = data, 제품에 싣지 않음)이다. AOSP platform/frameworks/base 태그 android-4.4_r1의 `data/fonts/DroidSansFallback.ttf`와 `NOTICE`(Apache-2.0)를 gitiles `?format=TEXT`(base64)로 받아 풀었다 — `TestFontDroidSansMono`와 같은 출처·방법이다. 3,939,852 byte, SHA-256 `05d71b179ef97b82cf1bb91cef290c600a510f77f39b4964359e3ef88378c79d`. 덮는 범위(fontTools 4.63.0으로 cmap 측정): CJK 통합 한자 20902/20992, 히라가나 90/96, 가타카나 91/96, 한글 음절 11172/11184, 박스 그리기 113/128, 반각/전각 164/240.
+3. **구성**(`ToolFontSet`):
+   - 대체 typeface: NanumGothic → DroidSansFallback(UE와 같다).
+   - 보조 typeface: 한글 NanumGothic(그대로 — culture 없이 늘 쓴다. UE는 에디터 `ko`에서만 쓰지만 도구는 문화권과 관계없이 나눔고딕으로 그린다. 게임 runtime 한국어 보조는 4.2절대로 엔진 기본 글꼴 에셋 때 정한다), 아랍어 Noto Naskh(그대로), 새로 박스 그리기 U+2500–257F·블록 요소 U+2580–259F·반각/전각 U+FF00–FFEF에 DroidSansFallback(UE 129–136행).
+   - CJK 한자·가나·CJK 기호는 대체 typeface가 받는다. UE `zh-Hans` 보조도 같은 파일이라 결과가 같으므로 따로 보조로 두지 않는다. 일본어 GenEiGothicPro(UE 에디터 `ja`)는 들이지 않는다 — 에디터 전용이고 원본이 크다. 엔진 기본 글꼴 에셋(글꼴 설계 FT3)에서 다시 정한다.
+4. **시험**: UiDemo `--self-test`가 글꼴 준비 직후 `ToolFontSet::Spec()`을 새 backend로 풀어 고른 face의 family와 glyph를 본다(`ToolFontSelfTest.cpp`, 실패 294 — 16.8절). `ToolFontSet` 단위 시험으로 두지 않는 까닭: 텍스트 라이브러리 초기화(ICU 데이터)는 프로세스에 한 번이고 시험 실행기의 다른 글꼴 시험이 자기 버퍼로 먼저 초기화한다 — 이 객체의 버퍼로 초기화하면 수명이 맞지 않는다. '中'·'汉'·'あ'·'ア'은 DroidSansFallback(glyph ≠ 0), '─'·'Ａ'는 보조 DroidSansFallback(Roboto에 있어도 구간이 이긴다), '한'은 NanumGothic, 'A'는 Roboto다.
+5. **갤러리**: Text 탭 Script 묶음에 "Chinese (DroidSansFallback)"·"Japanese kana (DroidSansFallback)"·"Box drawing, fullwidth (DroidSansFallback)" 행을 더한다. push 전에 `--snapshot` 화면을 직접 본다.
+6. **영향**: Rocks Strata(`EditorFramework`)도 `ToolFontSet`을 쓰므로 대체 글꼴이 그쪽에도 바뀐다 — push 뒤 공지한다.
