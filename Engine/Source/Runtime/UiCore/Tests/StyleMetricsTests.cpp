@@ -513,6 +513,17 @@ TEST(UiCore_DensityPresetsRebuildStandardStyles) {
     REQUIRE(editor);
     CHECK(editor->ParentName() == CoreStyleName);
 
+    // 표준 등록부가 아니면(두 이름 중 하나라도 없음) NotFound이고 아무것도 바꾸지 않는다.
+    StyleRegistry partial(allocator);
+    auto onlyCore = SharedPtr<StyleSet>::TryMake(allocator, allocator);
+    REQUIRE(onlyCore);
+    REQUIRE(partial.Register(CoreStyleName, onlyCore.Value()));
+    const uint64 partialRevision = partial.Revision();
+    CHECK(RebuildStandardStyles(allocator, partial, comfortable).Error() == ErrorCode::NotFound);
+    CHECK(partial.FindSet(CoreStyleName).Get() == onlyCore.Value().Get());
+    CHECK(!partial.FindSetRaw(EditorStyleName));
+    CHECK(partial.Revision() == partialRevision);
+
     // 잘못된 단계(줄어듦)는 InvalidArgument이고 집합을 바꾸지 않는다.
     StyleMetrics broken = comfortable;
     broken.spacing.small = 50.0f;

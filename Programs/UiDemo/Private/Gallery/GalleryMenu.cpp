@@ -19,7 +19,7 @@ Result<SharedRef<MenuAnchor>> GalleryMenu(GalleryContext& context, ElementChild 
         return anchor;
     }
 
-    auto ready = anchor.Value()->SetStyle(SimpleButtonStyle());
+    auto ready = anchor.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     if (ready) {
         ready = anchor.Value()->SetAccessibility(Text::FromValue(accessibleName), {},
                                                  AccessibleBehavior::Custom,
