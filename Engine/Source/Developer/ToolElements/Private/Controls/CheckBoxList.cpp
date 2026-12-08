@@ -125,15 +125,9 @@ Result<usize> CheckBoxList::AddItem(const Text& text, bool checked) noexcept {
         return Result<usize>::Failure(ErrorCode::NotReady);
     }
 
-    String resolved(allocator_);
-    if (text.IsValid()) {
-        if (auto made = shaper_->Resolve(text, resolved); !made) {
-            return Result<usize>::Failure(made.Error());
-        }
-    }
-
-    // 글자 항목이다(UE STextBlock).
-    auto label = MakePlainLabel(allocator_, *shaper_, resolved.View(), NormalFontSize);
+    // 글자 항목이다(UE STextBlock). 레이블이 Text를 묶어 언어가 바뀌면 스스로 다시 푼다.
+    const Text empty = text.IsValid() ? Text() : Text::FromValue(StringView());
+    auto label = MakePlainLabel(allocator_, shaper_, text.IsValid() ? text : empty, NormalFontSize);
     if (!label) {
         return Result<usize>::Failure(label.Error());
     }

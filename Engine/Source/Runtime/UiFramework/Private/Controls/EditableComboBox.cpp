@@ -57,7 +57,7 @@ Result<SharedPtr<Button>> EditableComboBox::MakeIconButton(VectorImageKey icon, 
         const String* tip = &toolTip;
         built = button.Value()->SetToolTipFactory(
             ToolTipFactory::CreateLambda([this, tip]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(allocator_, *shaper_, tip->View(),
+                auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(tip->View()),
                                             DefaultToolTipStyle().text.font.size);
                 auto made = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
                 if (!label || !made) {

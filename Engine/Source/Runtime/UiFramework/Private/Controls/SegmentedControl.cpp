@@ -134,7 +134,8 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
     auto tip = entry.toolTip.TryAssign(option.toolTip);
     auto button = SharedPtr<SegmentButton>::TryMake(allocator_, allocator_, !multi_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, *shaper_, option.text, style_.text.font.size);
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(option.text), style_.text.font.size);
     if (!tip || !button || !row || !label) {
         return Result<void>::Failure(!tip     ? tip.Error()
                                      : !label ? label.Error()
@@ -406,8 +407,9 @@ Result<SharedPtr<Element>> SegmentedControl::MakeSegmentToolTip(usize index) noe
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto label = MakePlainLabel(allocator_, *shaper_, entries_[index].toolTip.View(),
-                                DefaultToolTipStyle().text.font.size);
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(entries_[index].toolTip.View()),
+                       DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

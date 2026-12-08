@@ -139,7 +139,8 @@ Result<void> MessageDialog::Initialize(Args&& args) noexcept {
         }
     }
 
-    auto label = MakePlainLabel(allocator_, *shaper_, message_.View(), NormalFontSize);
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(message_.View()), NormalFontSize);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -240,7 +241,8 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     }
 
     if (built) {
-        auto label = MakePlainLabel(allocator_, *shaper_, text.View(), NormalFontSize);
+        auto label =
+            MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), NormalFontSize);
         if (!label) {
             return Result<SharedPtr<Element>>::Failure(label.Error());
         }

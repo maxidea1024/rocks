@@ -4,6 +4,7 @@
 #include "GraphicsSelfTest.h"
 
 #include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
 #include <PlatformWindow/Window.h>
 #include <Platform/Memory.h>
 #include <stdio.h>
@@ -138,6 +139,10 @@ void Configure(Span<const StringView> arguments,
 }
 
 int Run(rocks::launch::ApplicationContext& context) noexcept {
+    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
+    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
+    rocks::SourceTextContextProvider textSource;
+    const rocks::TextContextProviderScope textInstalled(&textSource);
     const Span<const StringView> arguments = context.Arguments();
     bool engine = false;
     sandbox::EngineHostOptions options;

@@ -58,8 +58,8 @@ void RecordExecution(EditorPartsData& data, StringView command) noexcept {
 
     auto text =
         TryFormat(data.allocator, "Executed: {} ({} commands run)", command, data.executions);
-    auto written = text ? ShapePlainLabel(data.allocator, *data.shaper, *data.status,
-                                          text.Value().View(), SmallFontSize)
+    auto written = text ? BindPlainLabel(*data.status, data.shaper,
+                                         Text::FromValue(text.Value().View()), SmallFontSize)
                         : Result<void>::Failure(text.Error());
 
     if (!written) {
@@ -140,9 +140,10 @@ Result<void> DefineCommands(EditorPartsData& data, Allocator& allocator) noexcep
     return mapped;
 }
 
-Result<SharedPtr<Element>> MakeSearchSlot(Allocator& allocator, TextShaper& shaper) noexcept {
+Result<SharedPtr<Element>> MakeSearchSlot(Allocator& allocator,
+                                          const SharedPtr<TextShaper>& shaper) noexcept {
     auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
-    auto label = MakePlainLabel(allocator, shaper, "Search", NormalFontSize);
+    auto label = MakePlainLabel(allocator, shaper, Text::FromValue("Search"), NormalFontSize);
     if (!frame || !label) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
@@ -195,7 +196,7 @@ Result<SharedPtr<ToolBar>> MakeSampleToolBar(EditorPartsData& data, Allocator& a
     builder.AddSeparator();
     builder.AddWidget(
         "Search", ToolBarWidgetFactory::CreateLambda([shaper](Allocator& widgetAllocator) noexcept {
-            return MakeSearchSlot(widgetAllocator, *shaper);
+            return MakeSearchSlot(widgetAllocator, shaper);
         }),
         true);
     return builder.MakeToolBar();
@@ -397,7 +398,8 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
     if (build.Ok()) {
         auto table =
             SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, textShaper, platform);
-        auto status = MakePlainLabel(allocator, *textShaper, "Executed: (none)", SmallFontSize);
+        auto status = MakePlainLabel(allocator, textShaper, Text::FromValue("Executed: (none)"),
+                                     SmallFontSize);
         auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
         auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
         const CommandSet* sets[] = {&page.data->definitions};

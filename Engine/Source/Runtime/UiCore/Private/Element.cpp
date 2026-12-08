@@ -3,8 +3,16 @@
 #include <UiCore/CacheRoot.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogElementText{"UiCore.ElementText"};
+
+} // namespace
 
 Element::Element(Allocator& allocator) noexcept : children_(allocator) {
 }
@@ -372,6 +380,34 @@ void Element::ApplyStyles(const UiHostServices&) noexcept {
 }
 
 void Element::ApplyTextContext(const UiHostServices&) noexcept {
+}
+
+Result<void> Element::ResolveDisplayText(const Text& text, String& out) const noexcept {
+    if (!text.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const UiHostServices* host = FindUiHostServices();
+    if (host != nullptr && !host->TextContext().IsValid()) {
+        platform::Fatal("A display text was resolved under a UI host without a text context "
+                        "provider");
+    }
+
+    auto resolved =
+        ResolveText(text, host != nullptr ? host->TextContext() : TextContextSnapshot::Source());
+    if (resolved) {
+        return out.TryAssign(resolved.Value().value.View());
+    }
+
+    // 실패를 숨기지 않는다: Error를 남기고 원문 패턴을 담는다(9.2절 — `{Count}`가 보이는 상태).
+    Log::Error(LogElementText, "A display text could not be resolved: {Error}",
+               ErrorCodeName(resolved.Error()));
+    auto stored = out.TryAssign(text.SourcePattern());
+    if (!stored) {
+        return stored;
+    }
+
+    return Result<void>::Failure(resolved.Error());
 }
 
 void Element::OnUiHostServicesChanged() noexcept {

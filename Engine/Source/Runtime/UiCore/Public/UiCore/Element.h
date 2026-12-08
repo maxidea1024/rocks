@@ -43,8 +43,8 @@ struct PopupRequest {
 // 요소가 커서를 정하지 않았다는 표지다(cursorOverride_ — 부모나 기본 커서를 쓴다).
 inline constexpr uint8 NoCursorOverride = 255;
 
-// 요소가 아직 해석 문맥을 받지 않았다는 표지다(textRevision_ — 문맥 revision은 0 또는 1부터 늘어나는
-// 값이라 겹치지 않는다).
+// 요소가 아직 해석 문맥을 받지 않았다는 표지다(textRevision_ — 문맥 revision은 0 또는 1부터
+// 늘어나는 값이라 겹치지 않는다).
 inline constexpr uint64 NotAppliedTextRevision = NumericLimits<uint64>::Max();
 
 // 중립 접근성 역할이다. 플랫폼 어댑터는 제어 이름과 역할을 별개로 전달한다.
@@ -245,6 +245,19 @@ public:
     SharedPtr<TextInputService> FindTextInputService() const noexcept;
     // 그 프레임의 UI 시각이다(20.3절). 묶음이 없으면 0이다.
     FrameTime FindFrameTime() const noexcept;
+    // 표시 문구를 이 요소가 속한 창의 언어로 푼다(Docs/Design/Localization 9.2b절 — TextLabel이
+    // 아닌 곳에 푼 글자가 필요할 때: 접근성 질의·툴팁 설명·StringView를 받는 하위 부품). 붙은
+    // 호스트에 문맥이 있으면 그 문맥으로, 트리 밖이면 원문 문맥으로 푼다(트리 밖 요소는 언어가
+    // 정해지지 않았다 — 질의 시점 값이다). 푼 글자로 하위 부품을 만든 요소는 ApplyTextContext를
+    // 재정의해 다시 푼다. 호스트가 있는데 문맥이 없으면 Fatal이다(공급자 없는 호스트는 없다
+    // — 8.3절). 오류: 빈 text InvalidArgument. 해석 실패(한도 초과)는 Error 로그와 그 오류이고
+    // out에는 원문 패턴(Text::SourcePattern — 숫자 이력처럼 패턴이 없으면 빈 글자)이
+    // 담긴다. out 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예:
+    //   String shown(allocator_);
+    //   (void)ResolveDisplayText(hintText_, shown);
+    Result<void> ResolveDisplayText(const Text& text, String& out) const noexcept;
     // 활성 앱 스타일에서 name을 찾는다(20.11절 — 측정·배치·그리기 어디서나). 없으면 fallback이다.
     template <typename T>
     const T& FindStyle(StringView name, const T& fallback) const noexcept {

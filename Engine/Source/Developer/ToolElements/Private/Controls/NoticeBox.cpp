@@ -50,7 +50,7 @@ Result<void> NoticeBox::Initialize(Args&& args) noexcept {
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, *shaper_, args.message, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.message), fontSize_);
     if (!icon || !label) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
@@ -91,7 +91,7 @@ Result<void> NoticeBox::SetMessage(StringView message) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return ShapePlainLabel(allocator_, *shaper_, *label_, message, fontSize_);
+    return BindPlainLabel(*label_, shaper_, Text::FromValue(message), fontSize_);
 }
 
 StringView NoticeBox::Message() const noexcept {
