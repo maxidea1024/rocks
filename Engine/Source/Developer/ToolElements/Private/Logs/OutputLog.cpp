@@ -58,11 +58,10 @@ constexpr StringView OutputLogClearLabel = "Clear Log";
 constexpr StringView OutputLogProbeText = "Wg[]";
 
 constexpr StringView VerbosityLabels[OutputLogVerbosityCount] = {"Messages", "Warnings", "Errors"};
-// UE 세그먼트 순서(None·Filtered·All)와 값이다.
-const SegmentOption FilterOptions[] = {
-    {.value = static_cast<uint64>(OutputLogLevelFilter::None), .text = "None"},
-    {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered), .text = "Filtered"},
-    {.value = static_cast<uint64>(OutputLogLevelFilter::All), .text = "All"}};
+// UE 세그먼트 순서(None·Filtered·All)의 글자다.
+constexpr StringView FilterNoneLabel = "None";
+constexpr StringView FilterFilteredLabel = "Filtered";
+constexpr StringView FilterAllLabel = "All";
 
 OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     switch (level) {
@@ -934,6 +933,14 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
     MenuBuilder menu(context.Value(), filters_.Get());
     // Verbosity: 묶음마다 None·Filtered·All 세그먼트 줄이다(UE SOutputLog.cpp 1944–2040행).
     menu.BeginSection(Text::FromValue(OutputLogVerbosityHeading));
+    // 세그먼트 줄마다 복제해 쓴다(Initialize가 복제한다).
+    const SegmentOption filterOptions[] = {
+        {.value = static_cast<uint64>(OutputLogLevelFilter::None),
+         .text = Text::FromValue(FilterNoneLabel)},
+        {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered),
+         .text = Text::FromValue(FilterFilteredLabel)},
+        {.value = static_cast<uint64>(OutputLogLevelFilter::All),
+         .text = Text::FromValue(FilterAllLabel)}};
     for (usize v = 0; v < OutputLogVerbosityCount; ++v) {
         const auto verbosity = static_cast<OutputLogVerbosity>(v);
         auto segments = SharedPtr<SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
@@ -943,7 +950,7 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
 
         const uint64 current = static_cast<uint64>(LevelFilter(verbosity));
         if (auto ready = segments.Value()->Initialize(
-                {.options = FilterOptions, .initial = Span<const uint64>(&current, 1)});
+                {.options = filterOptions, .initial = Span<const uint64>(&current, 1)});
             !ready) {
             return Result<SharedPtr<Element>>::Failure(ready.Error());
         }

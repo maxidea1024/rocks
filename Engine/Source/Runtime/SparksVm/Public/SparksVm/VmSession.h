@@ -452,6 +452,11 @@ public:
         return nativeQueued_;
     }
 
+    // 전달 전 native 항목이 있는 발행자 수다(HasNativeItems 표 — 진단·시험: 다 전달하면 0).
+    usize NativePendingPublishers() const noexcept {
+        return nativePending_.Count();
+    }
+
     // ---- async(SparksRuntime 2.4절 — LC6c) ----
 
     // 호스트 프레임의 경계를 연다(프레임 +1 — 호스트 프레임의 첫 스크립트 단계, ScriptWorld의
@@ -802,7 +807,7 @@ private:
     // 대기가 완료되지 않은 채 끝났다(발행자 파괴·하위 실행 취소 — SD13): Race는 남은 인자를,
     // All·단독은 실행을 취소한다.
     void FailWait(uint32 wait) noexcept;
-    // 발행자의 이벤트 대기를 끝낸다(Detach·엔진 객체 소멸).
+    // 발행자의 Sparks 이벤트 대기를 끝낸다(Detach·격리 — 엔진 Event 대기는 host 수리가 끝낸다).
     void EndEventWaits(uint64 publisher) noexcept;
     // 대기 done 전파(All·Race)와 Race의 나머지 취소(반복 — 깊이 제한 없음).
     void CompleteWait(uint32 wait) noexcept;

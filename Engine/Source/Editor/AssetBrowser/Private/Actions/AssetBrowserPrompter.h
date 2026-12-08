@@ -1,0 +1,33 @@
+#pragma once
+
+#include "AssetBrowserDeleteChoice.h"
+#include "AssetBrowserDeletePrompt.h"
+#include "AssetBrowserFailure.h"
+
+#include <Core/Delegate.h>
+
+namespace rocks::editor {
+
+// Asset Browser 동작이 사용자에게 묻는 곳이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1). 화면은
+// ToolElements 대화상자로(AssetBrowserDialogPrompter), 시험은 바로 답하는 가짜로 구현한다. 물음은
+// 콜백으로 답한다(모달이지만 비동기 — 콜백은 한 번 부른다, 창이 닫혀도 Cancel·아니오로).
+//
+// 수명: 동작(AssetBrowserActions)보다 오래 산다. 콜백은 동작이 수명 표지로 감싼다(동작이 사라진
+// 뒤 답해도 아무것도 하지 않는다).
+class AssetBrowserPrompter {
+public:
+    using DeleteCallback = Delegate<void(AssetBrowserDeleteChoice)>;
+    using ConfirmCallback = Delegate<void(bool)>;
+
+    virtual ~AssetBrowserPrompter() noexcept = default;
+
+    // 삭제를 확인한다(참조자가 있으면 Force Delete·Cancel, 없으면 Delete·Cancel).
+    virtual void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
+                               DeleteCallback&& onAnswer) noexcept = 0;
+    // 저장하지 않은 편집 dirtyCount개를 버리고 계속할지 묻는다(예면 참).
+    virtual void ConfirmDiscard(usize dirtyCount, ConfirmCallback&& onAnswer) noexcept = 0;
+    // 실패를 알린다(답 없음 — 로그 Warning은 동작이 남긴다).
+    virtual void ShowFailure(const AssetBrowserFailure& failure) noexcept = 0;
+};
+
+} // namespace rocks::editor
