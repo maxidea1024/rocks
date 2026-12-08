@@ -155,7 +155,14 @@ AudioCaptureStream::TryOpen(const AudioCaptureRequest& request,
 
     // 런타임 권한 창이 있는 플랫폼은 열기 전에 판정한다. 권한 없이 열면 무음을 주는 플랫폼이 있어
     // 조용한 무음 대신 이유를 돌려준다. 묵시 요청은 하지 않는다(창은 게임이 고른 때에 뜬다).
-    if (permission.runtimePrompt && permission.IsValid()) {
+    if (permission.runtimePrompt && !permission.IsValid()) {
+        // 계약 위반이다(런타임 권한 창이 있다면서 판정 함수가 없다). 판정 없이 열지 않는다.
+        Log::Warning(LogAudio, "Audio capture was not opened: the permission API claims a runtime "
+                               "prompt but has no query or request function");
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    if (permission.runtimePrompt) {
         const AudioCapturePermission state = permission.Query();
         if (state == AudioCapturePermission::NotDetermined ||
             state == AudioCapturePermission::Pending) {
@@ -200,6 +207,17 @@ AudioCaptureStream::TryOpen(const AudioCaptureRequest& request,
     }
 
     const AudioCaptureFormat format = opened.Value();
+    // 협상 주기는 1초 이하여야 한다(링 용량 불변식 — 3.57.45.3절). 더 크면 링을 과하게 잡지 않고
+    // 거부한다.
+    if (format.callbackFrames > format.sampleRate) {
+        Log::Warning(LogAudio,
+                     "Audio capture was not opened: {Backend} negotiated a callback period of "
+                     "{Frames} frames at {Rate} Hz (more than one second)",
+                     stream.backendName_, format.callbackFrames, format.sampleRate);
+        backend->Close();
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
     if (format.channels != request.channels || format.sampleRate < MinClipSampleRate ||
         format.sampleRate > MaxClipSampleRate) {
         Log::Warning(LogAudio,
@@ -280,8 +298,16 @@ Result<void> AudioCaptureStream::Stop() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // backend 계약상 Stop은 실패해도 돌아오면 콜백이 없다(OS 스트림이 돌아도 gate가 막는다). 그래서
+    // 상태는 Stopped로 두고 실패만 알린다.
     auto stopped = backend_->Stop();
     SetState(AudioCaptureState::Stopped);
+    if (!stopped) {
+        Log::Warning(LogAudio,
+                     "Audio capture did not stop cleanly ({Backend}: {Error}, native {Native})",
+                     backendName_, ErrorCodeName(stopped.Error()), backend_->LastNativeError());
+    }
+
     return stopped;
 }
 
