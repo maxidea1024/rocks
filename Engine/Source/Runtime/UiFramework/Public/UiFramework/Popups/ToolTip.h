@@ -41,9 +41,9 @@ public:
     explicit ToolTip(Allocator& allocator) noexcept;
     Result<void> Construct(Args&& args) noexcept;
 
-    // 바탕·여백·글자 색·줄바꿈 폭·줄 간격을 바꾼다. 정한 값은 테마가 덮지 않는다. 여백이나 폭이
-    // 유한한 0 이상이 아니면 InvalidArgument다(앞 값을 둔다).
-    Result<void> SetStyle(const ToolTipStyle& style) noexcept;
+    // 바탕·여백·글자 색·줄바꿈 폭·줄 간격을 바꾼다. 정한 값은 테마가 덮지 않고, 비우면 다시 활성
+    // "ToolTip"을 따른다. 여백이나 폭이 유한한 0 이상이 아니면 InvalidArgument다(앞 값을 둔다).
+    Result<void> SetStyle(Optional<ToolTipStyle> style) noexcept;
     const ToolTipStyle& GetStyle() const noexcept;
 
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;

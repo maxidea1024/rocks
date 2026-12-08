@@ -14,6 +14,11 @@ namespace {
 // 사본 노드 id의 DeriveGuid 도메인이다(호출 노드 id, 원래 노드 id — 호출 노드가 사본이면 그 id가
 // 이미 경로를 담는다).
 constexpr StringView PatchCopyIdDomain = "Rocks.SoundGraph.PatchNode.v1";
+// 공유 묶음 키의 DeriveGuid 도메인이다(3.57.46절 f9b1): SameNode(원래 노드 id, 가장 안쪽 Patch
+// 에셋), SameNodeInComposition(원래 노드 id, Patch 사슬), 사슬 접기(사슬, 에셋 — 바깥에서 안으로).
+constexpr StringView SharedNodeKeyDomain = "Rocks.SoundGraph.SharedNode.v1";
+constexpr StringView SharedCompositionKeyDomain = "Rocks.SoundGraph.SharedComposition.v1";
+constexpr StringView PatchChainDomain = "Rocks.SoundGraph.PatchChain.v1";
 // 진단 문구의 노드 종류 접두에서 떼는 도메인 접두다.
 constexpr StringView SoundTypePrefix = "Sound.";
 constexpr usize DiagnosticTextBytes = 256;
@@ -129,7 +134,12 @@ Result<void> SoundGraphCompilation::ExpandPatches() noexcept {
         return GuidLess(graph_->nodes[left].id, graph_->nodes[right].id);
     });
 
+    // Patch 검사는 자기 에셋을 경로에 미리 넣는다(A → B → A를 B 안 호출 노드에서 바로 잡는다).
     Array<Guid> path(allocator_);
+    if (patchMode_ && input_.asset != Guid{} && !path.TryPushBack(input_.asset)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     for (const uint32 index : order) {
         const nodegraph::GraphNode& node = graph_->nodes[index];
         const SoundDocumentNodeType* type = input_.catalog.Find(node.type);
@@ -182,6 +192,7 @@ Result<void> SoundGraphCompilation::ExpandCall(uint32 index, uint32 parent,
                       "The patch asset is missing or is not a sound graph patch");
     }
 
+    calls_[self].asset = patch.Value();
     for (const Guid& outer : path) {
         if (outer == patch.Value()) {
             return report(SoundGraphDiagnosticCode::RecursivePatch,
@@ -210,6 +221,7 @@ Result<void> SoundGraphCompilation::ExpandCall(uint32 index, uint32 parent,
     const uint32 first = static_cast<uint32>(mainCount + copies_.nodes.Size());
     if (!copies_.nodes.TryReserve(copies_.nodes.Size() + graph.nodes.Size()) ||
         !copyScopes_.TryReserve(copyScopes_.Size() + graph.nodes.Size()) ||
+        !copyOrigins_.TryReserve(copyOrigins_.Size() + graph.nodes.Size()) ||
         !copies_.edges.TryReserve(copies_.edges.Size() + graph.edges.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -223,6 +235,7 @@ Result<void> SoundGraphCompilation::ExpandCall(uint32 index, uint32 parent,
         copy.id = DeriveGuid(PatchCopyIdDomain, call.id, node.id);
         (void)copies_.nodes.TryPushBack(Move(copy));
         (void)copyScopes_.TryPushBack(self);
+        (void)copyOrigins_.TryPushBack(node.id);
     }
 
     for (const nodegraph::GraphEdge& edge : graph.edges) {
@@ -330,11 +343,21 @@ SoundGraphCompilation::LoadPatch(uint32 index, uint32 parent,
             if (problem.kind != nodegraph::FlattenProblemKind::None) {
                 valid = false;
                 ++errors_;
-                if (auto added = diagnostics_.Add(
-                        nodegraph::GraphDiagnosticSeverity::Error,
-                        static_cast<uint32>(SoundGraphDiagnosticCode::CollapsedMultipleEdges),
-                        source.asset, entry.main->id, problem.node, Name(),
-                        "The collapsed node cannot be flattened");
+                const SoundGraphDiagnosticCode code =
+                    problem.kind == nodegraph::FlattenProblemKind::Disabled
+                        ? SoundGraphDiagnosticCode::CollapsedDisabled
+                    : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
+                        ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
+                        : SoundGraphDiagnosticCode::CollapsedTooDeep;
+                Guid graph = entry.main->id;
+                for (const nodegraph::FlattenedNodeOwner& owner : owners) {
+                    graph = owner.node == problem.node ? owner.graph : graph;
+                }
+
+                if (auto added = diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
+                                                  static_cast<uint32>(code), source.asset, graph,
+                                                  problem.node, Name(),
+                                                  "The collapsed node cannot be flattened");
                     !added) {
                     return Loaded::Failure(added.Error());
                 }
@@ -651,6 +674,16 @@ Result<bool> SoundGraphCompilation::ResolveCallOutput(uint32 index, Name pin,
 // 호출 노드의 키가 실제 interface에 없다: 노드의 고아 핀이면 RetainedPinConnected, 아니면
 // PatchPinMissing이다(한 키에 진단 하나). 늘 false다.
 Result<bool> SoundGraphCompilation::ReportCallPin(uint32 index, Name key, bool output) noexcept {
+    for (const ReportedCallPin& reported : reportedPins_) {
+        if (reported.node == index && reported.key == key && reported.output == output) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    if (!reportedPins_.TryPushBack(ReportedCallPin{index, key, output})) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
     const nodegraph::PinDirection direction =
         output ? nodegraph::PinDirection::Output : nodegraph::PinDirection::Input;
     bool retained = false;
@@ -705,7 +738,9 @@ Result<void> SoundGraphCompilation::CheckCallPins(uint32 index) noexcept {
 }
 
 // 출처가 호출 노드 출력이면 그 키의 사본 출력 노드 입력 출처로 건너뛴다(가지치기 연결 — 중첩도
-// 따라간다). 이을 출처가 없으면 연결 없음이다.
+// 따라간다). 출력 노드 입력에 간선이 없으면(핀 기본값) 그 사본 출력 노드 자신이고, 키가 실제
+// interface에 없거나 Patch가 없으면 호출 노드 자신이다(둘 다 호출 노드를 남겨 거짓 NodePruned가
+// 없고 호출 노드 검사가 돈다).
 PinSource SoundGraphCompilation::LinkSource(PinSource source) const noexcept {
     for (usize step = 0; step < nodes_.Size() && source.node != NoCompileNode; ++step) {
         const CompileNode& node = nodes_[source.node];
@@ -717,14 +752,55 @@ PinSource SoundGraphCompilation::LinkSource(PinSource source) const noexcept {
                               ? FindCallBoundary(node.call, source.pin, true)
                               : NoCompileNode;
         if (at == NoCompileNode) {
-            return PinSource{};
+            return source;
         }
 
         const nodegraph::GraphEdge* edge = FindIncoming(boundaries_[at].node, boundaries_[at].pin);
-        source = edge != nullptr ? Trace(*edge) : PinSource{};
+        const PinSource traced = edge != nullptr ? Trace(*edge) : PinSource{};
+        source = traced.node != NoCompileNode
+                     ? traced
+                     : PinSource{boundaries_[at].node, boundaries_[at].pin};
     }
 
     return source;
+}
+
+// 공유 칸 노드의 묶음 키다(3.57.46절 f9b1 — 0이면 노드마다 칸). 주 그래프 노드는 원래 노드가
+// 저마다 달라 키가 없다. 사본의 Random Get은 속성 범위로 — SameNode = (원래 노드, 가장 안쪽 Patch
+// 에셋), SameNodeInComposition = (원래 노드, 바깥→안 Patch 사슬), SameData는 키 없음 — 이고
+// Shuffle은 SameNodeInComposition 키다.
+Guid SoundGraphCompilation::SharedKeyOf(uint32 index) const noexcept {
+    const CompileNode& node = nodes_[index];
+    const usize mainCount = graph_->nodes.Size();
+    if (node.scope == NoCompileNode || node.runtime == nullptr ||
+        node.runtime->sharedBytes == nullptr || index < mainCount) {
+        return Guid{};
+    }
+
+    const Guid origin = copyOrigins_[index - mainCount];
+    const bool randomGet = node.document->properties == SoundDocumentProperties::ArrayRandom;
+    if (randomGet && node.settings.ints[1] == static_cast<int32>(ArrayRandomLastBehavior)) {
+        return Guid{};
+    }
+
+    if (randomGet && node.settings.ints[1] == ArrayRandomSameNode) {
+        return DeriveGuid(SharedNodeKeyDomain, origin, calls_[node.scope].asset);
+    }
+
+    // 사슬은 바깥에서 안으로 접는다(깊이는 MaxSoundPatchDepth 이하 — 펼치기가 막았다).
+    Guid assets[MaxSoundPatchDepth + 1] = {};
+    uint32 count = 0;
+    for (uint32 call = node.scope; call != NoCompileNode && count < MaxSoundPatchDepth + 1;
+         call = calls_[call].parent) {
+        assets[count++] = calls_[call].asset;
+    }
+
+    Guid chain{};
+    while (count > 0) {
+        chain = DeriveGuid(PatchChainDomain, chain, assets[--count]);
+    }
+
+    return DeriveGuid(SharedCompositionKeyDomain, origin, chain);
 }
 
 // 호출 노드 입력 키 k의 바깥 출처 → 키 k의 사본 입력 노드다(호출 노드는 연결 목록에 넣지 않는다).

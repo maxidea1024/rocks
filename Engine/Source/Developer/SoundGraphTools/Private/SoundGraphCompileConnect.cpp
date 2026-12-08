@@ -115,6 +115,17 @@ Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
     }
 
     node.builderNode = added.Value();
+    // 같은 원래 노드의 사본끼리 공유 칸을 묶는다(3.57.46절 f9b1 — 같은 종류·설정이라 실패하지
+    // 않는다, 실패하면 빌더 오류로 진단한다).
+    const Guid key = node.builderNode != NoSoundSlot ? SharedKeyOf(index) : Guid{};
+    if (key != Guid{}) {
+        if (auto keyed = builder_.SetSharedKey(node.builderNode, key); !keyed) {
+            return keyed.Error() == ErrorCode::OutOfMemory
+                       ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                       : ReportBuilderError(index);
+        }
+    }
+
     return Result<void>::Success();
 }
 

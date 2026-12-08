@@ -80,7 +80,7 @@ public:
     ScrollBarPlacement GetScrollBarPlacement() const noexcept;
     // 막대 두께(논리 픽셀)와 막대 둘레 여백(왼·위·오른·아래)이다(ScrollView와 같은 이름). 두께를
     // 정하지 않으면 앱 스타일 "Scrollbar" 두께, 여백은 비우면 테마 키 "ScrollBar.Padding"(사방 —
-    // UE ScrollBarPadding 기본 2)이다.
+    // UE 목록 막대 SScrollBar::DefaultUniformPadding 2, STableViewBase.cpp 189행)이다.
     // Reserve 칸은 두께 + 왼·오른 여백이다(예: PropertyGrid는 여백으로 UE 16 칸을 낸다). 음수·유한
     // 하지 않은 값은 InvalidArgument다.
     Result<void> SetScrollbarThickness(float logicalPixels) noexcept;

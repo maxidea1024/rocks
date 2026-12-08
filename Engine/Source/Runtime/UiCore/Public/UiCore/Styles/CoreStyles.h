@@ -33,6 +33,7 @@ inline constexpr StringView ToolTipStyleName = "ToolTip";
 inline constexpr StringView ComboButtonStyleName = "ComboButton";
 inline constexpr StringView SimpleButtonStyleName = "SimpleButton";
 inline constexpr StringView SearchBoxStyleName = "SearchBox";
+inline constexpr StringView SegmentedControlStyleName = "SegmentedControl";
 
 // UE 5.8 에디터 핵심 스타일(14장)의 상수와 기본 스타일이다. 위젯은 스타일을 따로 받지 않으면 이
 // 값을 쓴다. 여백·반경 상수는 기본 단계(DefaultStyleMetrics — 42장)에서의 값(UE 값)이다. 등록된

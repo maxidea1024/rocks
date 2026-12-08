@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -11,17 +12,12 @@ namespace {
 
 constexpr LogCategory LogToolTip{"UiFramework.ToolTip"};
 
-bool IsValidMargin(Vec4 padding) noexcept {
-    return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
-           padding.w >= 0;
-}
-
 bool IsValidLength(float value) noexcept {
     return math::IsFinite(value) && value >= 0;
 }
 
 bool IsValidStyle(const ToolTipStyle& style) noexcept {
-    return IsValidMargin(style.padding) && IsValidMargin(style.shortcutPadding) &&
+    return IsValidMetricPadding(style.padding) && IsValidMetricPadding(style.shortcutPadding) &&
            IsValidLength(style.wrapWidth) && IsValidLength(style.shortcutGap) &&
            IsValidLength(style.lineGap);
 }
@@ -143,10 +139,11 @@ Result<SharedPtr<Element>> ToolTip::BuildParts(const Args& args,
     return Result<SharedPtr<Element>>::Success(column.Value());
 }
 
-Result<void> ToolTip::SetStyle(const ToolTipStyle& style) noexcept {
-    auto applied = ApplyStyleValue(style);
+Result<void> ToolTip::SetStyle(Optional<ToolTipStyle> style) noexcept {
+    auto applied = ApplyStyleValue(
+        style ? *style : FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()));
     if (applied) {
-        styleExplicit_ = true;
+        styleExplicit_ = style.HasValue();
     }
 
     return applied;
@@ -175,14 +172,19 @@ Result<void> ToolTip::ApplyStyleValue(const ToolTipStyle& style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto applied = SetPadding(style.padding);
-    // 짠 툴팁의 설명 앞 줄 간격과 단축키 표지 앞 간격도 스타일 값이다.
-    if (applied && column_ && description_ && (title_ || shortcut_)) {
+    // 짠 툴팁의 설명 앞 줄 간격과 단축키 표지 앞 간격도 스타일 값이다. 실패할 수 있는 칸을 먼저
+    // 넣는다(여백은 위에서 검사해 실패하지 않는다).
+    Result<void> applied = Result<void>::Success();
+    if (column_ && description_ && (title_ || shortcut_)) {
         applied = SetSlotBefore(*column_, *description_.Get(), style.lineGap);
     }
 
     if (applied && header_ && title_ && shortcut_) {
         applied = SetSlotBefore(*header_, *shortcut_.Get(), style.shortcutGap);
+    }
+
+    if (applied) {
+        applied = SetPadding(style.padding);
     }
 
     if (!applied) {

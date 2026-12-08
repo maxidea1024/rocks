@@ -6,6 +6,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/SectionHeader.h>
@@ -22,7 +23,7 @@
 // 팝업·표시 부품 테마 시험이다(Docs/Design/UiToolkit 42.7절 UWS2b): 머리글 내용 여백, 글자 입력
 // 팝업 판 여백·레이블 뒤 간격, 끌기 장식 아이콘 칸·바탕("ComboButton" 메뉴 테두리), 툴팁 글자
 // 크기(활성 "ToolTip"), 툴팁 상자 스타일·스크롤 막대 둘레 여백·펼침 화살표 들여쓰기(UWS2c1 —
-// 명시 값이 이긴다).
+// 명시 값이 이긴다), 세그먼트 컨트롤 스타일·아이콘 글자 간격(UWS2c2).
 // 활성 집합에 값을 넣으면 다음 프레임에 따르고 없으면 기본 값이다.
 
 namespace rocks::ui {
@@ -165,6 +166,37 @@ TEST(UiFramework_ToolTipStyleFollowsThemeUnlessExplicit) {
     CHECK(tip.Value()->GetStyle() == wide);
     CHECK(tip.Value()->GetPadding() == Vec4(12, 6, 12, 6));
     CHECK(fixed.Value()->GetStyle() == mine);
+    // 비우면 다시 테마 값이다.
+    REQUIRE(fixed.Value()->SetStyle({}));
+    CHECK(fixed.Value()->GetStyle() == wide);
+}
+
+TEST(UiFramework_ToolTipPartsGapsFollowTheme) {
+    ThemeBench theme;
+    REQUIRE(theme.Attach());
+    Allocator& allocator = theme.bench.allocator;
+    auto title = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto keys = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto description = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
+    REQUIRE(title && keys && description && tip);
+    Text titleText = Text::FromValue("Save");
+    Text keysText = Text::FromValue("Ctrl+S");
+    Text descriptionText = Text::FromValue("D");
+    REQUIRE(theme.bench.shaper->Shape(*title.Value(), titleText, ThemeTestFontSize));
+    REQUIRE(theme.bench.shaper->Shape(*keys.Value(), keysText, ThemeTestFontSize));
+    REQUIRE(theme.bench.shaper->Shape(*description.Value(), descriptionText, ThemeTestFontSize));
+    REQUIRE(tip.Value()->Construct(
+        {.title = title.Value(), .shortcut = keys.Value(), .description = description.Value()}));
+    REQUIRE(theme.bench.Make(tip.Value()));
+    const Vec2 before = tip.Value()->GetDesiredSize();
+    // 단축키 앞 간격 +2는 제목 줄 폭 +2, 설명 앞 줄 간격 +3은 높이 +3이다.
+    ToolTipStyle spaced = DefaultToolTipStyle();
+    spaced.shortcutGap += 2;
+    spaced.lineGap += 3;
+    REQUIRE(theme.core->Set<ToolTipStyle>(ToolTipStyleName, spaced));
+    REQUIRE(theme.bench.Frame());
+    CHECK(tip.Value()->GetDesiredSize() == Vec2(before.x + 2, before.y + 3));
 }
 
 TEST(UiFramework_ScrollBarPaddingFollowsThemeUnlessExplicit) {
@@ -216,6 +248,44 @@ TEST(UiFramework_ExpanderIndentFollowsThemeUnlessExplicit) {
     REQUIRE(arrow.Value()->SetIndentAmount({}));
     CHECK(arrow.Value()->IndentAmount() == 16.0f);
     CHECK(arrow.Value()->SetIndentAmount(-1.0f).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
+    ThemeBench theme;
+    REQUIRE(theme.Attach());
+    Allocator& allocator = theme.bench.allocator;
+    const SegmentOption options[] = {{.value = 0, .text = "A", .icon = icons::MenuCheck},
+                                     {.value = 1, .text = "B"}};
+    auto themed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
+    auto fixed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
+    REQUIRE(themed && fixed);
+    REQUIRE(themed.Value()->Initialize({.options = options, .fontSize = ThemeTestFontSize}));
+    SegmentedControlStyle mine = DefaultSegmentedControlStyle();
+    mine.uniformPadding = {2, 2, 2, 2};
+    REQUIRE(fixed.Value()->Initialize(
+        {.options = options, .fontSize = ThemeTestFontSize, .style = mine}));
+    REQUIRE(theme.bench.Make(themed.Value()));
+    REQUIRE(theme.bench.host->TryAddChild(fixed.Value()));
+    REQUIRE(theme.bench.Frame());
+    const Vec2 themedSize = themed.Value()->GetDesiredSize();
+    const Vec2 fixedSize = fixed.Value()->GetDesiredSize();
+    CHECK(themed.Value()->Segment(0)->GetCheckBoxStyle() == DefaultSegmentedControlStyle().first);
+    // 칸 여백 가로 +2는 두 칸이라 폭 +4, 칸 둘레 여백 +1은 폭 +3(왼쪽 둘·오른쪽 바탕 하나)·높이 +2,
+    // 아이콘·글자 간격 +3은 첫 칸 폭 +3 — 균일 격자라 두 칸 모두 +3, 폭 +6이다.
+    SegmentedControlStyle wide = DefaultSegmentedControlStyle();
+    const Vec4 cell = wide.control.padding;
+    wide.control.padding = wide.first.padding = wide.last.padding =
+        Vec4(cell.x + 1, cell.y, cell.z + 1, cell.w);
+    wide.uniformPadding = {2, 2, 2, 2};
+    REQUIRE(theme.core->Set<SegmentedControlStyle>(SegmentedControlStyleName, wide));
+    REQUIRE(theme.core->Set<float>(SegmentedControlIconTextSpacingMetric.name,
+                                   DefaultMetricValue(SegmentedControlIconTextSpacingMetric) + 3));
+    REQUIRE(theme.bench.Frame());
+    CHECK(themed.Value()->Segment(1)->GetCheckBoxStyle() == wide.last);
+    CHECK(themed.Value()->GetDesiredSize() == Vec2(themedSize.x + 4 + 3 + 6, themedSize.y + 2));
+    // 정한 스타일은 그대로이고 간격 키만 따른다.
+    CHECK(fixed.Value()->Segment(0)->GetCheckBoxStyle() == mine.first);
+    CHECK(fixed.Value()->GetDesiredSize() == Vec2(fixedSize.x + 6, fixedSize.y));
 }
 
 } // namespace rocks::ui
