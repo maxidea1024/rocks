@@ -7,7 +7,7 @@
 namespace rocks::editor {
 
 EditDocument::EditDocument(Allocator& allocator, RegistryEditing& editing) noexcept
-    : editing_(editing), listeners_(allocator) {
+    : editing_(editing), selection_(allocator, *this), listeners_(allocator) {
 }
 
 EditDocument::~EditDocument() {
@@ -113,6 +113,11 @@ void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
     if (event.contentChanged) {
         Bump();
     }
+
+    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체).
+    if (!event.removed.IsEmpty()) {
+        (void)selection_.Prune();
+    }
 }
 
 void EditDocument::Bump() noexcept {
@@ -134,52 +139,6 @@ void EditDocument::Bump() noexcept {
             }
         }
     }
-}
-
-EditDocuments::EditDocuments(Allocator& allocator) noexcept : documents_(allocator) {
-}
-
-EditDocuments::~EditDocuments() {
-    for (EditDocument* document : documents_) {
-        document->id_ = {};
-    }
-}
-
-Result<DocumentId> EditDocuments::Register(EditDocument& document) noexcept {
-    if (document.id_.IsValid()) {
-        return Result<DocumentId>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto pushed = documents_.TryPushBack(&document); !pushed) {
-        return Result<DocumentId>::Failure(pushed.Error());
-    }
-
-    document.id_ = DocumentId{nextId_++};
-    return Result<DocumentId>::Success(document.id_);
-}
-
-void EditDocuments::Unregister(EditDocument& document) noexcept {
-    for (usize index = 0; index < documents_.Size(); ++index) {
-        if (documents_[index] == &document) {
-            (void)documents_.TryRemoveAt(index, 1);
-            document.id_ = {};
-            return;
-        }
-    }
-}
-
-EditDocument* EditDocuments::Find(DocumentId id) const noexcept {
-    if (!id.IsValid()) {
-        return nullptr;
-    }
-
-    for (EditDocument* document : documents_) {
-        if (document->id_ == id) {
-            return document;
-        }
-    }
-
-    return nullptr;
 }
 
 } // namespace rocks::editor

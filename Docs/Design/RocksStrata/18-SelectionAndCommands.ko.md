@@ -131,7 +131,7 @@ UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 2. **기록할 수 없으면 바꾸지 않는다.** 그 경우 결과는 `Busy`다.
    - 해당하는 경우: 확보 검사(`CheckStructuralEntry`)가 막을 때. 적용 중, 관찰자 Before와 After 사이, 진행 중인 `InteractiveEdit`, 그 밖에 코어가 편집 진입을 거부하는 경우다.
    - 기록 없이 선택만 바꾸는 길은 두지 않는다.
-3. **구조 진입 도중에는 바꾸지 않는다.** 기록부의 확보 풀이 비어 있지 않은 동안 선택 변경은 `Busy`다.
+3. **구조 진입 도중에는 바꾸지 않는다.** 문서의 `CheckSelectionEntry()`가 거부하면 선택 변경은 `Busy`다. World 문서는 World Tick·hook 안(`World::CheckSettle` 거부)을 거부한다. 기록부 확보 풀로 판정하지 않는다 — 진입이 남긴 칸이 Transaction 끝까지 남아 그 뒤의 정상 선택(`SpawnActor(select)`)까지 막기 때문이다.
    - 이유: 진입 hook(예: BeginPlay)이 선택을 바꾸면 선택 단계가 생성 단계보다 앞에 기록된다. 그러면 redo가 아직 없는 객체를 선택하려다 건너뛴다.
    - 이 규칙 때문에 선택 단계는 늘 그 Transaction의 앞선 구조 단계보다 뒤에 놓인다.
 4. 열린 Transaction의 마지막 단계가 `SelectionStep`이면 새 단계를 더하지 않고 그 단계의 "뒤" 목록을 고친다. UE도 Transaction 하나에 선택 객체를 한 번만 기록한다.
@@ -151,7 +151,7 @@ UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 
 **통지**
 - `SelectionListener::OnSelectionChanged(const SelectionSet&, const SelectionEvent&)`.
-- `SelectionEvent`는 `{serial, cause}`다. cause는 `Command`·`Undo`·`Redo`·`Cancel`·`Prune` 중 하나다.
+- `SelectionEvent`는 `{serial, cause}`다. cause는 `Command`·`Undo`·`Redo`·`Prune` 중 하나다. Transaction Cancel은 undo 방향 적용이라 `Undo`로 알린다(구조 단계는 적용 방향만 안다).
 - 통지 횟수:
   - `Apply` 하나에 한 번, `SelectionStep` 적용 하나에 한 번.
   - `SelectionBatch` 범위 안의 변경은 범위 끝에 한 번(UE `NotifyPendingChanges`). 범위가 겹치면 가장 바깥 범위 끝에서 한 번.
@@ -363,7 +363,7 @@ struct CommandResult {
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
 | ST4d1 | 18.7절 기록부 추가(`ChangesContent`·`TouchesObjects`·통지 종류·`NoteUnrecorded`·`LastOpenStep`), `EditDocument`·`EditDocuments`·`DocumentListener`·revision, `WorldDocument` | revision 시험 — 완료: `WorldDocument_RevisionTracksContent`·`_NonContentStepKeepsRevision`·`_RegistryAndContains`. 구조 진입의 기록 없는 경로는 범위 객체 `UnrecordedChange`가 쓰기 직전에 켜 두고 범위를 벗어날 때 알린다 |
-| ST4d2 | `SelectionSet`·`SelectionStep`·`SelectionBatch`·`SelectionListener`·Prune | 선택 시험 |
+| ST4d2 | `SelectionSet`·`SelectionStep`·`SelectionBatch`·`SelectionListener`·Prune | 선택 시험 — 완료: `Selection_ModesAndOrder`·`_RecordsInOpenTransaction`·`_BatchAndPrune`·`_BusyStates`·`_DeleteUndoRestoresSelection`. 문서 머리는 클래스마다 파일로 나눴다(`DocumentId.h`·`DocumentListener.h`·`EditDocuments.h`). 구조 진입 hook 안 선택 거부 시험은 ST4d5(SpawnActor 명령)와 함께 |
 | ST4d3 | 코어 `CanEditTargets`, `EditCommands`(머리·결과·검증, Transaction 명령, `SetProperty`, undo·redo, `Select`) | 검증·`Conflict`·묶음 시험 |
 | ST4d4 | 끌기 명령 | 끌기 시험 |
 | ST4d5 | `WorldCommands`: Spawn·Destroy·AddComponent·Attach·Detach와 선택 | 삭제와 선택 시험 |

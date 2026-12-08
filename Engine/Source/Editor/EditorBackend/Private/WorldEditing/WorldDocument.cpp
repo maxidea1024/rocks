@@ -46,6 +46,10 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
     return true;
 }
 
+Result<void> WorldDocument::CheckSelectionEntry() const noexcept {
+    return world_.CheckSettle();
+}
+
 EditScope WorldDocument::TargetScope(ObjectHandle object) const noexcept {
     (void)object;
     return EditScope::Instance;

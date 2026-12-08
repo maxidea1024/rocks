@@ -30,6 +30,10 @@ public:
 
     EditScope TargetScope(ObjectHandle object) const noexcept override;
 
+    // World Tick·hook 안이면(구조 진입 도중 — World::CheckSettle) 선택을 바꾸지 않는다(18.4절 기록
+    // 3항 — 생성 단계보다 앞에 선택 단계가 기록되지 않게).
+    Result<void> CheckSelectionEntry() const noexcept override;
+
 private:
     World& world_;
     RegistryEditing editing_;

@@ -1,7 +1,10 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Selection/SelectionBatch.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
@@ -21,9 +24,10 @@
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 편집 문서 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3·18.7절 ST4d1):
-// 문서 revision이 내용 변경(값 편집·끌기 취소·undo·redo·구조 단계 기록·기록 없는 구조 진입)에서만
-// 오르고 내용이 아닌 구조 단계(선택)에서는 오르지 않는다, 문서 표 번호, World 문서의 대상 판정.
+// 편집 문서·선택 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3·18.4·18.7절
+// ST4d1·ST4d2): 문서 revision이 내용 변경(값 편집·끌기 취소·undo·redo·구조 단계 기록·기록 없는 구조
+// 진입)에서만 오르고 내용이 아닌 구조 단계(선택)에서는 오르지 않는다, 문서 표 번호, World 문서의
+// 대상 판정, 선택 방식·순서·기록·합치기·통지·묶음·정리·Busy, 삭제 undo와 선택.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -31,11 +35,18 @@ using namespace rocks;
 namespace world_document_tests_file {
 
 using editor::AnyRevision;
+using editor::DestroyActorsRecorded;
 using editor::DocumentId;
 using editor::DocumentListener;
 using editor::EditDocument;
 using editor::EditDocuments;
 using editor::FirstRevision;
+using editor::SelectionBatch;
+using editor::SelectionCause;
+using editor::SelectionEvent;
+using editor::SelectionListener;
+using editor::SelectionMode;
+using editor::SelectionSet;
 using editor::SpawnActorRecorded;
 using editor::StructuralStep;
 using editor::TransactionEvent;
@@ -205,6 +216,70 @@ public:
     bool changed = false;
 };
 
+// 선택 통지를 센다. 받는 동안 다시 바꿔 보면(reenter) 그 결과를 남긴다.
+class SelectionProbe final : public SelectionListener {
+public:
+    void OnSelectionChanged(const SelectionSet& selection,
+                            const SelectionEvent& event) noexcept override {
+        ++count;
+        last = event;
+        if (reenter != nullptr) {
+            const ObjectHandle none[] = {ObjectHandle{}};
+            auto nested = reenter->Apply({SelectionMode::Add, none});
+            reentered = nested ? ErrorCode::None : nested.Error();
+            reenter = nullptr;
+        }
+
+        (void)selection;
+    }
+
+    usize count = 0;
+    SelectionEvent last{};
+    SelectionSet* reenter = nullptr;
+    ErrorCode reentered = ErrorCode::None;
+};
+
+// 편집 Before 안에서 선택을 바꿔 본다(열린 편집 — Busy).
+class BeforeEditSelector final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        if (selection != nullptr) {
+            auto changed = selection->Apply({SelectionMode::Clear, {}});
+            result = changed ? ErrorCode::None : changed.Error();
+            selection = nullptr;
+        }
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    SelectionSet* selection = nullptr;
+    ErrorCode result = ErrorCode::None;
+};
+
+bool SelectionIs(const SelectionSet& selection,
+                 std::initializer_list<ObjectHandle> expected) noexcept {
+    const Span<const ObjectHandle> elements = selection.Elements();
+    if (elements.Size() != expected.size()) {
+        return false;
+    }
+
+    usize index = 0;
+    for (const ObjectHandle handle : expected) {
+        if (!(elements[index++] == handle) || !selection.Contains(handle)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 // revision은 내용 변경마다 오른다: 기록 없는 구조 진입, 열린 Transaction 안 구조 기록(End 전에),
@@ -371,6 +446,242 @@ TEST(WorldDocument_RegistryAndContains) {
     CHECK(AnyRevision == 0);
     documents.Unregister(*first.document);
     documents.Unregister(*second.document);
+}
+
+// 선택 방식 다섯과 순서: Replace(중복 제거·순서)·Add(있는 것은 자리 유지)·Remove·Toggle(빼고 끝에
+// 붙임)·Clear. 살아 있지 않은 handle은 넣지 않고 센다. 같은 결과면 통지가 없다. Transaction 밖이면
+// 기록하지 않는다. 선택은 revision을 올리지 않는다.
+TEST(Selection_ModesAndOrder) {
+    Fixture fixture;
+    Fixture other("OtherSelection", 2);
+    REQUIRE(fixture.Start());
+    REQUIRE(other.Start());
+    World& world = *fixture.world;
+    SelectionSet& selection = fixture.document->Selection();
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    auto c = world.SpawnActor<DocActor>();
+    auto foreign = other.world->SpawnActor<DocActor>();
+    REQUIRE(a && b && c && foreign);
+    const uint64 revision = fixture.document->Revision();
+
+    const ObjectHandle replace[] = {a.Value(), a.Value(), b.Value()};
+    auto replaced = selection.Apply({SelectionMode::Replace, replace});
+    REQUIRE(replaced);
+    CHECK(replaced.Value().added == 2 && replaced.Value().removed == 0);
+    CHECK(SelectionIs(selection, {a.Value(), b.Value()}));
+    CHECK(probe.count == 1 && probe.last.cause == SelectionCause::Command);
+    CHECK(probe.last.serial == selection.Serial());
+
+    const ObjectHandle add[] = {c.Value(), a.Value(), ObjectHandle{}, foreign.Value()};
+    auto added = selection.Apply({SelectionMode::Add, add});
+    REQUIRE(added);
+    CHECK(added.Value().added == 1 && added.Value().skipped == 2);
+    CHECK(SelectionIs(selection, {a.Value(), b.Value(), c.Value()}));
+
+    const ObjectHandle remove[] = {b.Value()};
+    auto removed = selection.Apply({SelectionMode::Remove, remove});
+    REQUIRE(removed);
+    CHECK(removed.Value().removed == 1);
+    CHECK(SelectionIs(selection, {a.Value(), c.Value()}));
+
+    const ObjectHandle toggle[] = {a.Value(), b.Value()};
+    auto toggled = selection.Apply({SelectionMode::Toggle, toggle});
+    REQUIRE(toggled);
+    CHECK(toggled.Value().added == 1 && toggled.Value().removed == 1);
+    CHECK(SelectionIs(selection, {c.Value(), b.Value()}));
+
+    // 같은 순서의 Replace는 바뀐 것이 없다 — 통지 없음. 순서만 바뀌면 바뀐 것이다.
+    const usize notified = probe.count;
+    const uint64 serial = selection.Serial();
+    const ObjectHandle same[] = {c.Value(), b.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, same}));
+    CHECK(probe.count == notified && selection.Serial() == serial);
+    const ObjectHandle swapped[] = {b.Value(), c.Value()};
+    auto reordered = selection.Apply({SelectionMode::Replace, swapped});
+    REQUIRE(reordered);
+    CHECK(reordered.Value().added == 0 && reordered.Value().removed == 0);
+    CHECK(SelectionIs(selection, {b.Value(), c.Value()}));
+    CHECK(probe.count == notified + 1);
+
+    auto cleared = selection.Apply({SelectionMode::Clear, {}});
+    REQUIRE(cleared);
+    CHECK(cleared.Value().removed == 2 && selection.Count() == 0);
+    CHECK(fixture.History().UndoCount() == 0);
+    CHECK(fixture.document->Revision() == revision);
+    selection.RemoveListener(probe);
+}
+
+// 열린 Transaction 안의 변경은 선택 단계 하나로 합쳐지고, undo·redo가 앞·뒤 목록을 순서까지
+// 되돌린다(통지 cause Undo·Redo). 값 단계가 끼면 새 선택 단계다. 선택만 담은 Transaction은
+// revision을 올리지 않는다.
+TEST(Selection_RecordsInOpenTransaction) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    REQUIRE(a && b);
+    const ObjectHandle first[] = {b.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, first}));
+    const uint64 revision = fixture.document->Revision();
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+    {
+        TransactionScope scope(history, "Select");
+        const ObjectHandle pick[] = {a.Value()};
+        REQUIRE(selection.Apply({SelectionMode::Replace, pick}));
+        const ObjectHandle more[] = {b.Value()};
+        REQUIRE(selection.Apply({SelectionMode::Add, more}));
+    }
+
+    CHECK(history.UndoCount() == 1);
+    CHECK(SelectionIs(selection, {a.Value(), b.Value()}));
+    CHECK(fixture.document->Revision() == revision);
+    REQUIRE(history.Undo());
+    CHECK(SelectionIs(selection, {b.Value()}));
+    CHECK(probe.last.cause == SelectionCause::Undo);
+    REQUIRE(history.Redo());
+    CHECK(SelectionIs(selection, {a.Value(), b.Value()}));
+    CHECK(probe.last.cause == SelectionCause::Redo);
+    CHECK(probe.count == 4);
+    CHECK(fixture.document->Revision() == revision);
+
+    // 값 단계가 끼면 선택 단계가 둘이다 — undo가 둘 다 되돌린다.
+    auto added = world.AddComponent<ReferenceProbeComponent>(a.Value());
+    REQUIRE(added);
+    {
+        TransactionScope scope(history, "Mixed");
+        const ObjectHandle only[] = {a.Value()};
+        REQUIRE(selection.Apply({SelectionMode::Replace, only}));
+        REQUIRE(fixture.EditPoint(added.Value(), b.Value()));
+        REQUIRE(selection.Apply({SelectionMode::Clear, {}}));
+    }
+
+    CHECK(selection.Count() == 0);
+    REQUIRE(history.Undo());
+    CHECK(SelectionIs(selection, {a.Value(), b.Value()}));
+    selection.RemoveListener(probe);
+}
+
+// 묶음은 범위 끝에 한 번 알린다(겹치면 바깥 끝). Prune은 기록 없이 사라진 객체를 빼고 cause
+// Prune으로 알린다. Apply도 먼저 정리한다.
+TEST(Selection_BatchAndPrune) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    auto c = world.SpawnActor<DocActor>();
+    REQUIRE(a && b && c);
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+    {
+        SelectionBatch outer(selection);
+        {
+            SelectionBatch inner(selection);
+            const ObjectHandle pick[] = {a.Value(), b.Value()};
+            REQUIRE(selection.Apply({SelectionMode::Replace, pick}));
+        }
+
+        const ObjectHandle more[] = {c.Value()};
+        REQUIRE(selection.Apply({SelectionMode::Add, more}));
+        CHECK(probe.count == 0);
+    }
+
+    CHECK(probe.count == 1 && probe.last.serial == selection.Serial());
+    CHECK(SelectionIs(selection, {a.Value(), b.Value(), c.Value()}));
+
+    REQUIRE(world.DestroyActor(b.Value()));
+    CHECK(selection.Prune() == 1);
+    CHECK(probe.last.cause == SelectionCause::Prune);
+    CHECK(SelectionIs(selection, {a.Value(), c.Value()}));
+    CHECK(selection.Prune() == 0);
+
+    REQUIRE(world.DestroyActor(a.Value()));
+    const ObjectHandle again[] = {c.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Add, again}));
+    CHECK(SelectionIs(selection, {c.Value()}));
+    CHECK(probe.last.cause == SelectionCause::Prune);
+    selection.RemoveListener(probe);
+}
+
+// 기록할 수 없는 상태에서는 바꾸지 않고 Busy다: 열린 편집(관찰자 Before 안), 기록부 적용 중(undo
+// 통지 안). 선택은 그대로다.
+TEST(Selection_BusyStates) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    REQUIRE(a);
+    auto added = world.AddComponent<ReferenceProbeComponent>(a.Value());
+    REQUIRE(added);
+    const ObjectHandle pick[] = {a.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pick}));
+
+    BeforeEditSelector selector;
+    selector.selection = &selection;
+    REQUIRE(fixture.document->Editing().Observers().Add(selector));
+    {
+        TransactionScope scope(history, "Point");
+        REQUIRE(fixture.EditPoint(added.Value(), a.Value()));
+    }
+
+    fixture.document->Editing().Observers().Remove(selector);
+    CHECK(selector.result == ErrorCode::Busy);
+    CHECK(SelectionIs(selection, {a.Value()}));
+
+    {
+        TransactionScope scope(history, "Clear");
+        REQUIRE(selection.Apply({SelectionMode::Clear, {}}));
+    }
+
+    SelectionProbe probe;
+    probe.reenter = &selection;
+    REQUIRE(selection.AddListener(probe));
+    REQUIRE(history.Undo());
+    CHECK(probe.reentered == ErrorCode::Busy);
+    CHECK(SelectionIs(selection, {a.Value()}));
+    selection.RemoveListener(probe);
+}
+
+// 선택을 빼고 지운 Transaction을 undo하면 같은 handle로 되살아나 선택도 같은 순서로 돌아온다(구조
+// 단계를 먼저 되돌린 뒤 선택 단계). redo는 다시 빼고 지운다.
+TEST(Selection_DeleteUndoRestoresSelection) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    auto c = world.SpawnActor<DocActor>();
+    REQUIRE(a && b && c);
+    const ObjectHandle pick[] = {a.Value(), b.Value(), c.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pick}));
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {a.Value(), b.Value()};
+        REQUIRE(selection.Apply({SelectionMode::Remove, doomed}));
+        REQUIRE(DestroyActorsRecorded(history, world, doomed));
+    }
+
+    CHECK(SelectionIs(selection, {c.Value()}));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(fixture.document->Contains(a.Value()) && fixture.document->Contains(b.Value()));
+        CHECK(SelectionIs(selection, {a.Value(), b.Value(), c.Value()}));
+        REQUIRE(history.Redo());
+        CHECK(!fixture.document->Contains(a.Value()));
+        CHECK(SelectionIs(selection, {c.Value()}));
+    }
 }
 
 } // namespace world_document_tests_file

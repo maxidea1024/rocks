@@ -1,41 +1,15 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <EditorBackend/Documents/DocumentId.h>
+#include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/RegistryEditing.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditObjects.h>
 
 namespace rocks::editor {
-
-// 열린 편집 문서의 프로세스 안 번호다(EditDocuments가 등록 때 준다 — 저장하지 않는다). 0은
-// 없음이다.
-struct DocumentId {
-    uint64 value = 0;
-
-    bool IsValid() const noexcept {
-        return value != 0;
-    }
-
-    bool operator==(const DocumentId&) const noexcept = default;
-};
-
-// 명령 머리의 "revision을 검사하지 않음"이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md
-// 18.3절). 문서 revision은 FirstRevision부터 오른다.
-inline constexpr uint64 AnyRevision = 0;
-inline constexpr uint64 FirstRevision = 1;
-
-class EditDocument;
-
-// 문서 revision 구독자다(Inspector·Outliner 갱신). 소유 스레드에서 revision이 오를 때마다 불린다.
-// 발행 중 추가는 다음 발행부터, 제거는 즉시다(EditObservers와 같은 규칙).
-class DocumentListener {
-public:
-    virtual void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept = 0;
-
-protected:
-    ~DocumentListener() = default;
-};
 
 // 편집 문서의 골격이다(18.3절): 번호, 내용 revision, 읽기 전용, 대상 소속 판정. 문서 하나는
 // RegistryEditing 하나 위에 있다(World 문서는 World Registry를 혼자 쓴다). 열기·저장·수정 표시는
@@ -109,6 +83,21 @@ public:
     // object가 원형인지 배치 인스턴스인지다(EditorMetadata 7.3 (a) 강제 위치).
     virtual EditScope TargetScope(ObjectHandle object) const noexcept = 0;
 
+    // 이 문서의 선택이다(18.4절).
+    SelectionSet& Selection() noexcept {
+        return selection_;
+    }
+
+    const SelectionSet& Selection() const noexcept {
+        return selection_;
+    }
+
+    // 지금 선택을 바꿔도 되는지다(18.4절 기록 3항 — 구조 진입 도중이면 Busy). World 문서는 World
+    // Tick·hook 안이면 Busy다. 기본은 통과다.
+    virtual Result<void> CheckSelectionEntry() const noexcept {
+        return Result<void>::Success();
+    }
+
     // revision 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지
     // 살아야 한다.
     Result<void> AddListener(DocumentListener& listener) noexcept;
@@ -127,6 +116,7 @@ private:
     void Bump() noexcept;
 
     RegistryEditing& editing_;
+    SelectionSet selection_;
     Array<DocumentListener*> listeners_;
     DocumentId id_{};
     uint64 revision_ = FirstRevision;
@@ -135,35 +125,6 @@ private:
     bool started_ = false;
     bool readOnly_ = false;
     bool acceptsRemote_ = false;
-};
-
-// 열린 문서 표다(18.3절). 등록이 DocumentId를 주고 명령이 번호로 문서를 찾는다. 등록한 문서는
-// 해제 전에 Unregister해야 한다. 소유 스레드 전용이다.
-class ROCKS_EDITORBACKEND_API EditDocuments {
-public:
-    explicit EditDocuments(Allocator& allocator) noexcept;
-    ~EditDocuments();
-
-    EditDocuments(const EditDocuments&) = delete;
-    EditDocuments& operator=(const EditDocuments&) = delete;
-
-    // 등록하고 번호를 준다(1부터 오르고 다시 쓰지 않는다). 오류: 이미 등록된 문서 InvalidArgument,
-    // 할당 실패 OutOfMemory.
-    Result<DocumentId> Register(EditDocument& document) noexcept;
-
-    // 표에서 떼고 번호를 지운다(등록되지 않았으면 아무것도 하지 않는다).
-    void Unregister(EditDocument& document) noexcept;
-
-    // 번호의 문서다(없으면 null).
-    EditDocument* Find(DocumentId id) const noexcept;
-
-    usize Count() const noexcept {
-        return documents_.Size();
-    }
-
-private:
-    Array<EditDocument*> documents_;
-    uint64 nextId_ = 1;
 };
 
 } // namespace rocks::editor
