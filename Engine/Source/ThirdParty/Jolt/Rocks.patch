@@ -412,7 +412,7 @@ index 25072a363..31659096a 100644
  
  JPH_NAMESPACE_END
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.cpp b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
-index 89b2490..91adba5 100644
+index 89b2490..53d73e8 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 @@ -16,6 +16,36 @@
@@ -452,17 +452,171 @@ index 89b2490..91adba5 100644
  JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(SixDOFConstraintSettings)
  {
  	JPH_ADD_BASE_CLASS(SixDOFConstraintSettings, TwoBodyConstraintSettings)
-@@ -447,6 +477,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -142,6 +172,7 @@ void SixDOFConstraint::UpdateFixedFreeAxis()
+ 		for (AxisConstraintPart &c : mTranslationConstraintPart)
+ 			c.Deactivate();
+ 		mPointConstraintPart.Deactivate();
++		mRadialConstraintPart.Deactivate(); // Rocks modification: radial translation limit
+ 		mSwingTwistConstraintPart.Deactivate();
+ 		mRotationConstraintPart.Deactivate();
+ 		for (AxisConstraintPart &c : mMotorTranslationConstraintPart)
+@@ -302,9 +333,74 @@ void SixDOFConstraint::CacheRotationPositionMotorActive()
+ 
+ void SixDOFConstraint::CacheHasSpringLimits()
+ {
+-	mHasSpringLimits = mLimitsSpringSettings[EAxis::TranslationX].mFrequency > 0.0f
+-		|| mLimitsSpringSettings[EAxis::TranslationY].mFrequency > 0.0f
+-		|| mLimitsSpringSettings[EAxis::TranslationZ].mFrequency > 0.0f;
++	// Rocks modification: a spring with damping only is soft too (damper)
++	mHasSpringLimits = mLimitsSpringSettings[EAxis::TranslationX].HasStiffnessOrDamping()
++		|| mLimitsSpringSettings[EAxis::TranslationY].HasStiffnessOrDamping()
++		|| mLimitsSpringSettings[EAxis::TranslationZ].HasStiffnessOrDamping();
++}
++
++// Rocks modification: radial translation limit
++void SixDOFConstraint::SetRadialTranslationLimit(uint inAxisMask)
++{
++	JPH_ASSERT(inAxisMask == 0 || (inAxisMask <= 0b111 && CountBits(inAxisMask) >= 2));
++#ifdef JPH_ENABLE_ASSERTS
++	for (int i = 0; i < 3; ++i)
++		if ((inAxisMask & (1 << i)) != 0)
++		{
++			EAxis axis = EAxis(EAxis::TranslationX + i);
++			JPH_ASSERT(!IsFixedAxis(axis) && !IsFreeAxis(axis));
++			JPH_ASSERT(mLimitMin[i] == -mLimitMax[i] && mLimitMax[i] == mLimitMax[CountTrailingZeros(inAxisMask)]);
++		}
++#endif // JPH_ENABLE_ASSERTS
++
++	if (mRadialAxes != inAxisMask)
++	{
++		mRadialAxes = uint8(inAxisMask);
++
++		// Reset warm starting, the parts change meaning
++		for (AxisConstraintPart &c : mTranslationConstraintPart)
++			c.Deactivate();
++		mRadialConstraintPart.Deactivate();
++	}
++}
++
++// Rocks modification: same rule as SwingTwistConstraintPart::IsSoftLimit, the effective mass is only needed for StiffnessAndDamping
++bool SixDOFConstraint::IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const
++{
++	if (inDeltaTime <= 0.0f || !inSpringSettings.HasStiffnessOrDamping())
++		return false;
++
++	float omega_squared = 0.0f;
++	switch (inSpringSettings.mMode)
++	{
++	case ESpringMode::FrequencyAndDamping:
++		omega_squared = Square(2.0f * JPH_PI * inSpringSettings.mFrequency);
++		break;
++	case ESpringMode::MassNormalizedStiffnessAndDamping:
++		omega_squared = inSpringSettings.mStiffness;
++		break;
++	case ESpringMode::StiffnessAndDamping:
++		{
++			float effective_mass = sTranslationMotorEffectiveMass(*mBody1, inR1PlusU, *mBody2, inR2, inWorldSpaceAxis);
++			omega_squared = effective_mass > 0.0f? inSpringSettings.mStiffness / effective_mass : 0.0f;
++			break;
++		}
++	}
++	return omega_squared * Square(inDeltaTime) < Square(JPH_PI);
++}
++
++// Rocks modification: radial translation limit
++Vec3 SixDOFConstraint::GetRadialDisplacement(Vec3Arg inU, QuatArg inConstraintBody1ToWorld) const
++{
++	Mat44 axis = Mat44::sRotation(inConstraintBody1ToWorld);
++	Vec3 displacement = Vec3::sZero();
++	for (int i = 0; i < 3; ++i)
++		if ((mRadialAxes & (1 << i)) != 0)
++		{
++			Vec3 a = axis.GetColumn3(i);
++			displacement += inU.Dot(a) * a;
++		}
++	return displacement;
+ }
+ 
+ void SixDOFConstraint::SetMotorState(EAxis inAxis, EMotorState inState)
+@@ -373,6 +469,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 		Vec3 r1_plus_u, r2, u;
+ 		GetPositionConstraintProperties(r1_plus_u, r2, u);
+ 
++		// Rocks modification: soft limits are decided once per step (the velocity and position steps use the same decision)
++		mSoftTranslationLimits = 0;
++
+ 		// Setup axis constraint parts
+ 		for (int i = 0; i < 3; ++i)
+ 		{
+@@ -393,7 +492,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 				constraint_value = d - mLimitMin[i];
+ 				constraint_active = true;
+ 			}
+-			else if (!IsFreeAxis(axis))
++			else if (!IsFreeAxis(axis) && (mRadialAxes & (1 << i)) == 0) // Rocks modification: radial axes use mRadialConstraintPart
+ 			{
+ 				// When constraint is limited, it is only active when outside of the allowed range
+ 				if (d <= mLimitMin[i])
+@@ -408,10 +507,15 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 				}
+ 			}
+ 
+-			if (constraint_active)
+-				mTranslationConstraintPart[i].CalculateConstraintPropertiesWithSettingsForLimit(inDeltaTime, *mBody1, r1_plus_u, *mBody2, r2, translation_axis, 0.0f, constraint_value, mLimitsSpringSettings[i]);
+-			else
++			// Rocks modification: a soft limit uses the motor setup (damping only = damper, the limit setup turns zero stiffness into a hard limit), springs too stiff for the step and fixed axes are hard
++			if (!IsFreeAxis(axis) && !IsFixedAxis(axis) && (mRadialAxes & (1 << i)) == 0 && IsSoftTranslationLimit(mLimitsSpringSettings[i], inDeltaTime, r1_plus_u, r2, translation_axis))
++				mSoftTranslationLimits |= uint8(1 << i);
++			if (!constraint_active)
+ 				mTranslationConstraintPart[i].Deactivate();
++			else if ((mSoftTranslationLimits & (1 << i)) != 0)
++				mTranslationConstraintPart[i].CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, *mBody1, r1_plus_u, *mBody2, r2, translation_axis, 0.0f, constraint_value, mLimitsSpringSettings[i]);
++			else
++				mTranslationConstraintPart[i].CalculateConstraintProperties(*mBody1, r1_plus_u, *mBody2, r2, translation_axis);
+ 
+ 			// Setup motor constraint
+ 			switch (mMotorState[i])
+@@ -447,6 +551,39 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  					break;
  				}
  			}
 +
 +			// Rocks modification: acceleration limits get the effective mass of the axis
 +			mMotorLimitScale[i] = mMotorSettings[i].mMassNormalizedLimits && mMotorState[i] != EMotorState::Off? sTranslationMotorEffectiveMass(*mBody1, r1_plus_u, *mBody2, r2, translation_axis) : 1.0f;
++		}
++
++		// Rocks modification: radial translation limit, active when the displacement projected on the radial axes reaches the radius
++		mSoftRadialLimit = false;
++		if (mRadialAxes != 0)
++		{
++			int spring_axis = CountTrailingZeros(mRadialAxes);
++			float radius = mLimitMax[spring_axis];
++#ifdef JPH_ENABLE_ASSERTS
++			// The limits may have changed after SetRadialTranslationLimit
++			for (int i = 0; i < 3; ++i)
++				if ((mRadialAxes & (1 << i)) != 0)
++					JPH_ASSERT(!IsFixedAxis(EAxis(i)) && !IsFreeAxis(EAxis(i)) && mLimitMin[i] == -radius && mLimitMax[i] == radius);
++#endif // JPH_ENABLE_ASSERTS
++			Vec3 displacement = GetRadialDisplacement(u, constraint_body1_to_world);
++			float length = displacement.Length();
++			if (length >= radius)
++			{
++				mRadialAxis = displacement / length;
++				mSoftRadialLimit = IsSoftTranslationLimit(mLimitsSpringSettings[spring_axis], inDeltaTime, r1_plus_u, r2, mRadialAxis);
++				if (mSoftRadialLimit)
++					mRadialConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, *mBody1, r1_plus_u, *mBody2, r2, mRadialAxis, 0.0f, length - radius, mLimitsSpringSettings[spring_axis]);
++				else
++					mRadialConstraintPart.CalculateConstraintProperties(*mBody1, r1_plus_u, *mBody2, r2, mRadialAxis);
++			}
++			else
++			{
++				mRadialConstraintPart.Deactivate();
++				mSoftRadialLimit = IsSoftTranslationLimit(mLimitsSpringSettings[spring_axis], inDeltaTime, r1_plus_u, r2, displacement.NormalizedOr(mTranslationAxis[spring_axis]));
++			}
  		}
  	}
  
-@@ -464,7 +497,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -464,7 +601,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  
  		// Use swing twist constraint part
  		if (IsRotationConstrained())
@@ -471,7 +625,7 @@ index 89b2490..91adba5 100644
  		else
  			mSwingTwistConstraintPart.Deactivate();
  
-@@ -588,6 +621,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -588,6 +725,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  						break;
  					}
  				}
@@ -481,7 +635,25 @@ index 89b2490..91adba5 100644
  			}
  		}
  	}
-@@ -657,7 +693,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -604,6 +744,7 @@ void SixDOFConstraint::ResetWarmStart()
+ 	mPointConstraintPart.Deactivate();
+ 	for (AxisConstraintPart &c : mTranslationConstraintPart)
+ 		c.Deactivate();
++	mRadialConstraintPart.Deactivate(); // Rocks modification: radial translation limit
+ }
+ 
+ void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio)
+@@ -633,6 +774,9 @@ void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio
+ 		for (int i = 0; i < 3; ++i)
+ 			if (mTranslationConstraintPart[i].IsActive())
+ 				mTranslationConstraintPart[i].WarmStart(*mBody1, *mBody2, mTranslationAxis[i], inWarmStartImpulseRatio);
++	// Rocks modification: radial translation limit
++	if (mRadialConstraintPart.IsActive())
++		mRadialConstraintPart.WarmStart(*mBody1, *mBody2, mRadialAxis, inWarmStartImpulseRatio);
+ }
+ 
+ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -657,7 +801,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				case EMotorState::Position:
  				case EMotorState::PositionAndVelocity:
  					// Drive motor
@@ -490,7 +662,7 @@ index 89b2490..91adba5 100644
  					break;
  				}
  
-@@ -681,7 +717,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -681,7 +825,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				case EMotorState::Position:
  				case EMotorState::PositionAndVelocity:
  					// Drive motor
@@ -499,7 +671,57 @@ index 89b2490..91adba5 100644
  					break;
  				}
  		}
-@@ -801,6 +837,35 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+@@ -702,7 +846,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 				// If the axis is not fixed it must be limited (or else the constraint would not be active)
+ 				// Calculate the min and max constraint force based on on which side we're limited
+ 				float limit_min = -FLT_MAX, limit_max = FLT_MAX;
+-				if (!IsFixedAxis(EAxis(EAxis::TranslationX + i)))
++				if (!IsFixedAxis(EAxis(EAxis::TranslationX + i)) && (mSoftTranslationLimits & (1 << i)) == 0) // Rocks modification: a soft limit acts in both directions (UE)
+ 				{
+ 					JPH_ASSERT(!IsFreeAxis(EAxis(EAxis::TranslationX + i)));
+ 					if (mDisplacement[i] <= mLimitMin[i])
+@@ -714,6 +858,10 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 				impulse |= mTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], limit_min, limit_max);
+ 			}
+ 
++	// Rocks modification: radial translation limit, a hard limit only pulls body 2 back (the axis points outward), a soft limit acts in both directions
++	if (mRadialConstraintPart.IsActive())
++		impulse |= mRadialConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2, mRadialAxis, -FLT_MAX, mSoftRadialLimit? FLT_MAX : 0.0f);
++
+ 	return impulse;
+ }
+ 
+@@ -757,7 +905,7 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+ 	{
+ 		// Translation partially locked: Solve per axis
+ 		for (int i = 0; i < 3; ++i)
+-			if (mLimitsSpringSettings[i].mFrequency <= 0.0f) // If not soft limit
++			if ((mSoftTranslationLimits & (1 << i)) == 0 && (mRadialAxes & (1 << i)) == 0) // If not soft limit (Rocks modification: decided in SetupVelocityConstraint, radial axes below)
+ 			{
+ 				// Update world space positions (the bodies may have moved)
+ 				Vec3 r1_plus_u, r2, u;
+@@ -796,11 +944,58 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+ 					impulse |= mTranslationConstraintPart[i].SolvePositionConstraint(*mBody1, *mBody2, translation_axis, error, inBaumgarte);
+ 				}
+ 			}
++
++		// Rocks modification: radial translation limit, a hard limit corrects the length beyond the radius along the current radial axis
++		if (mRadialAxes != 0 && !mSoftRadialLimit)
++		{
++			Vec3 r1_plus_u, r2, u;
++			GetPositionConstraintProperties(r1_plus_u, r2, u);
++			Vec3 displacement = GetRadialDisplacement(u, mBody1->GetRotation() * mConstraintToBody1);
++			float length = displacement.Length();
++			float radius = mLimitMax[CountTrailingZeros(mRadialAxes)];
++			if (length > radius)
++			{
++				Vec3 radial_axis = displacement / length;
++				mRadialConstraintPart.CalculateConstraintProperties(*mBody1, r1_plus_u, *mBody2, r2, radial_axis);
++				impulse |= mRadialConstraintPart.SolvePositionConstraint(*mBody1, *mBody2, radial_axis, length - radius, inBaumgarte);
++			}
++		}
+ 	}
+ 
  	return impulse;
  }
  
@@ -517,6 +739,8 @@ index 89b2490..91adba5 100644
 +		for (int i = 0; i < 3; ++i)
 +			if (mTranslationConstraintPart[i].IsActive())
 +				linear += mTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
++	if (mRadialConstraintPart.IsActive())
++		linear += mRadialConstraintPart.GetTotalLambda() * mRadialAxis;
 +
 +	Vec3 angular = Vec3::sZero();
 +	if (mRotationMotorActive)
@@ -535,14 +759,50 @@ index 89b2490..91adba5 100644
  #ifdef JPH_DEBUG_RENDERER
  void SixDOFConstraint::DrawConstraint(DebugRenderer *inRenderer) const
  {
+@@ -860,6 +1055,7 @@ void SixDOFConstraint::SaveState(StateRecorder &inStream) const
+ 	for (const AxisConstraintPart &c : mTranslationConstraintPart)
+ 		c.SaveState(inStream);
+ 	mPointConstraintPart.SaveState(inStream);
++	mRadialConstraintPart.SaveState(inStream); // Rocks modification: radial translation limit
+ 	mSwingTwistConstraintPart.SaveState(inStream);
+ 	mRotationConstraintPart.SaveState(inStream);
+ 	for (const AxisConstraintPart &c : mMotorTranslationConstraintPart)
+@@ -881,6 +1077,7 @@ void SixDOFConstraint::RestoreState(StateRecorder &inStream)
+ 	for (AxisConstraintPart &c : mTranslationConstraintPart)
+ 		c.RestoreState(inStream);
+ 	mPointConstraintPart.RestoreState(inStream);
++	mRadialConstraintPart.RestoreState(inStream); // Rocks modification: radial translation limit
+ 	mSwingTwistConstraintPart.RestoreState(inStream);
+ 	mRotationConstraintPart.RestoreState(inStream);
+ 	for (AxisConstraintPart &c : mMotorTranslationConstraintPart)
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.h b/Jolt/Physics/Constraints/SixDOFConstraint.h
-index 2ebb985..3909c6f 100644
+index 2ebb985..61989a8 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.h
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.h
-@@ -155,6 +155,12 @@ public:
+@@ -80,6 +80,7 @@ public:
+ 
+ 	/// When enabled, this makes the limits soft. When the constraint exceeds the limits, a spring force will pull it back.
+ 	/// Only soft translation limits are supported, soft rotation limits are not currently supported.
++	/// Rocks modification: see SixDOFConstraint::SetLimitsSpringSettings for when a spring is soft, soft rotation limits are set with SixDOFConstraint::SetRotationLimitsSpringSettings.
+ 	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
+ 
+ 	/// Make axis free (unconstrained)
+@@ -152,9 +153,24 @@ public:
+ 	inline bool					IsFreeAxis(EAxis inAxis) const								{ return (mFreeAxis & (1 << inAxis)) != 0; }
+ 
+ 	/// Update the limits spring settings
++	/// Rocks modification: translation limit springs with stiffness or damping are soft (damping only = damper, the impulse acts in both directions while the limit is exceeded),
++	/// springs too stiff for the time step (omega * dt >= pi) and springs on fixed axes are solved as hard limits (see IsSoftTranslationLimit).
  	const SpringSettings &		GetLimitsSpringSettings(EAxis inAxis) const					{ JPH_ASSERT(inAxis < EAxis::NumTranslation); return mLimitsSpringSettings[inAxis]; }
  	void						SetLimitsSpringSettings(EAxis inAxis, const SpringSettings& inLimitsSpringSettings) { JPH_ASSERT(inAxis < EAxis::NumTranslation); mLimitsSpringSettings[inAxis] = inLimitsSpringSettings; CacheHasSpringLimits(); }
  
++	/// Rocks modification: translation axes (bit 0 = TranslationX) whose limits form one radial limit, 0 turns it off.
++	/// The length of the displacement projected on these axes is limited to their max limit: two axes limit the distance from the remaining axis (cylinder), three axes the distance from the origin (sphere).
++	/// The axes need symmetric limits with the same max (set the limits first), the limit spring of the lowest axis is used, motors and friction stay per axis.
++	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return it).
++	void						SetRadialTranslationLimit(uint inAxisMask);
++	uint						GetRadialTranslationLimit() const							{ return mRadialAxes; }
++
 +	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
 +	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
 +	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
@@ -552,7 +812,7 @@ index 2ebb985..3909c6f 100644
  	/// Set the max friction for each axis
  	void						SetMaxFriction(EAxis inAxis, float inFriction);
  	float						GetMaxFriction(EAxis inAxis) const							{ return mMaxFriction[inAxis]; }
-@@ -198,6 +204,9 @@ public:
+@@ -198,6 +214,9 @@ public:
  	inline Vec3					GetTotalLambdaMotorTranslation() const						{ return Vec3(mMotorTranslationConstraintPart[0].GetTotalLambda(), mMotorTranslationConstraintPart[1].GetTotalLambda(), mMotorTranslationConstraintPart[2].GetTotalLambda()); }
  	inline Vec3					GetTotalLambdaMotorRotation() const							{ return Vec3(mMotorRotationConstraintPart[0].GetTotalLambda(), mMotorRotationConstraintPart[1].GetTotalLambda(), mMotorRotationConstraintPart[2].GetTotalLambda()); }
  
@@ -562,7 +822,30 @@ index 2ebb985..3909c6f 100644
  private:
  	// Calculate properties needed for the position constraint
  	inline void					GetPositionConstraintProperties(Vec3 &outR1PlusU, Vec3 &outR2, Vec3 &outU) const;
-@@ -257,6 +266,9 @@ private:
+@@ -223,6 +242,12 @@ private:
+ 	/// Cache the state of mHasSpringLimits
+ 	void						CacheHasSpringLimits();
+ 
++	// Rocks modification: if a translation limit spring is solved soft this step (stiffness or damping and omega * dt < pi, omega^2 = stiffness / effective mass for StiffnessAndDamping)
++	bool						IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const;
++
++	// Rocks modification: displacement u projected on the radial axes (world space)
++	Vec3						GetRadialDisplacement(Vec3Arg inU, QuatArg inConstraintBody1ToWorld) const;
++
+ 	// Constraint settings helper functions
+ 	inline bool					IsTranslationConstrained() const							{ return (mFreeAxis & 0b111) != 0b111; }
+ 	inline bool					IsTranslationFullyConstrained() const						{ return (mFixedAxis & 0b111) == 0b111 && !mHasSpringLimits; }
+@@ -246,7 +271,8 @@ private:
+ 	bool						mTranslationMotorActive = false;							// If any of the translational frictions / motors are active
+ 	bool						mRotationMotorActive = false;								// If any of the rotational frictions / motors are active
+ 	uint8						mRotationPositionMotorActive = 0;							// Bitmask of axis that have position motor active (bit 0 = RotationX)
+-	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness
++	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness or damping (Rocks modification: damping)
++	uint8						mRadialAxes = 0;											// Rocks modification: bitmask of translation axis that form the radial limit (see SetRadialTranslationLimit)
+ 	float						mLimitMin[EAxis::Num];
+ 	float						mLimitMax[EAxis::Num];
+ 	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
+@@ -257,6 +283,9 @@ private:
  	// Friction settings for each axis
  	float						mMaxFriction[EAxis::Num];
  
@@ -572,6 +855,22 @@ index 2ebb985..3909c6f 100644
  	// Motor controls
  	EMotorState					mMotorState[EAxis::Num] = { EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off };
  	Vec3						mTargetVelocity = Vec3::sZero();
+@@ -273,9 +302,15 @@ private:
+ 	// Translation displacement (valid when translation axis has a range limit)
+ 	float						mDisplacement[3];
+ 
++	// Rocks modification: bitmask of translation limits solved soft this step (bit 0 = TranslationX, calculated in SetupVelocityConstraint), if the radial limit is soft and its world space axis
++	uint8						mSoftTranslationLimits = 0;
++	bool						mSoftRadialLimit = false;
++	Vec3						mRadialAxis = Vec3::sZero();
++
+ 	// Individual constraint parts for translation, or a combined point constraint part if all axis are fixed
+ 	AxisConstraintPart			mTranslationConstraintPart[3];
+ 	PointConstraintPart			mPointConstraintPart;
++	AxisConstraintPart			mRadialConstraintPart;										// Rocks modification: radial translation limit
+ 
+ 	// Individual constraint parts for rotation or a combined constraint part if rotation is fixed
+ 	SwingTwistConstraintPart	mSwingTwistConstraintPart;
 diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
 index b244a516..b805e035 100644
 --- a/Jolt/Physics/PhysicsSystem.h

@@ -6,6 +6,8 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
+#include <initializer_list>
+#include <Platform/File.h>
 
 // 열린 패키지의 같은 id 사본 쓰기(WriteCopy)와 사본으로 열기(OpenFromCopy) 시험이다
 // (Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.9절 6·7 — ST4e4a).
@@ -63,6 +65,22 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     }
 
     return true;
+}
+
+// Content 상대 이름 relative 파일을 제자리에서 bytes로 다시 쓴다(CreateAlways — 이미 연 핸들도 새
+// 내용을 본다, 바깥 도구가 같은 파일을 덮어쓰는 경우).
+bool RewriteInPlace(Allocator& allocator, SaveScene& scene, StringView relative,
+                    Span<const uint8> bytes) noexcept {
+    String path(allocator);
+    if (!path.TryAssign(scene.project.layout.ContentDirectory(AssetMount::Game)) ||
+        !path.TryAppend("/") || !path.TryAppend(relative)) {
+        return false;
+    }
+
+    platform::File file;
+    return file.Open(scene.project.files, path.View().Data(), path.View().ByteCount(),
+                     platform::FileOpenMode::CreateAlways) &&
+           file.WriteAll(bytes.Data(), bytes.Size()).status && file.Close();
 }
 
 // 대표 에셋 value를 사본에만 넣는 저장 필드다(이전 값을 쥐었다가 되돌린다).
@@ -353,6 +371,169 @@ TEST(EditorPackageSet_OpenFromCopyNewPackage) {
     CHECK(!occupied && occupied.Error() == ErrorCode::AlreadyExists &&
           failure.code == AssetDiagnosticCode::DuplicatePath);
     CHECK(set.Find(FixedId(OtherId)) == nullptr);
+}
+
+// 제자리에서 다시 쓴 원래 파일: bulk를 모두 읽은 패키지의 캐시된 핸들이 새 내용을 보아 저장 byte
+// 재사용의 CRC가 틀려도 사본 쓰기·덮어쓰기 저장은 메모리 raw로 다시 부호화해 성공한다(캐시 상태에
+// 기대지 않는다 — 19.7절 한계와 전제, AssetSystem 5.5절 3). 먼저 저장해 파일 entry를 편집 codec
+// (Zstd)으로 만들고, 캐시된 핸들이 열린 채로 그 entry의 저장 byte만 뒤집는다(지문 그대로).
+TEST(EditorPackageSet_CopyAfterInPlaceRewrite) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr && info->store != nullptr);
+    TestAsset* hero = AssetOf(set, info->package);
+    REQUIRE(hero != nullptr);
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    auto pixels = info->store->ReadBulk(hero->pixels);
+    REQUIRE(pixels);
+    Array<uint8> expected(env.allocator);
+    REQUIRE(expected.TryAppend(pixels.Value()));
+    CHECK(info->store->UnloadedCount() == 0);
+    const PackageFingerprint fingerprint = info->fingerprint;
+
+    // 저장 byte 읽기가 핸들을 캐시에 둔다. 파일에서 그 byte 자리를 찾아 뒤집은 내용을 만든다.
+    auto stored = info->store->ReadStoredBulk(hero->pixels);
+    REQUIRE(stored && stored.Value().codec == BulkCodec::Zstd);
+    Array<uint8> storedBytes(env.allocator);
+    REQUIRE(storedBytes.TryAppend(stored.Value().stored));
+    Array<uint8> saved(env.allocator);
+    REQUIRE(saved.TryAppend(files.Bytes(HeroFile)));
+    REQUIRE(!storedBytes.IsEmpty() && storedBytes.Size() <= saved.Size());
+    usize found = saved.Size();
+    for (usize at = 0; at + storedBytes.Size() <= saved.Size() && found == saved.Size(); ++at) {
+        if (SameBytes(Span<const uint8>(saved.Data() + at, storedBytes.Size()),
+                      storedBytes.View())) {
+            found = at;
+        }
+    }
+
+    REQUIRE(found != saved.Size());
+    Array<uint8> damaged(env.allocator);
+    REQUIRE(damaged.TryAppend(saved.View()));
+    for (usize at = 0; at < storedBytes.Size(); ++at) {
+        damaged[found + at] = static_cast<uint8>(damaged[found + at] ^ 0x5a);
+    }
+
+    REQUIRE(RewriteInPlace(env.allocator, scene, HeroFile, damaged.View()));
+    hero->value = EditedValue;
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    const String copy = CopyPath(env, scene, "Hero");
+    REQUIRE(set.WriteCopy(FixedId(HeroId), copy.View()));
+
+    // 저장한 내용으로 되돌리고 다른 집합에서 사본을 열어 bulk를 대조한다.
+    REQUIRE(RewriteInPlace(env.allocator, scene, HeroFile, saved.View()));
+    {
+        EditorPackageSet other(env.allocator, scene.Config(env));
+        REQUIRE(other.Initialize());
+        auto heroPath = ParseLogicalPath(env.allocator, "/Game/Hero");
+        REQUIRE(heroPath);
+        REQUIRE(other.OpenFromCopy(FixedId(HeroId), copy.View(), heroPath.Value(), &fingerprint));
+        const EditorPackageInfo* opened = other.Find(FixedId(HeroId));
+        TestAsset* openedHero = AssetOfId(other, HeroId);
+        REQUIRE(opened != nullptr && openedHero != nullptr);
+        CHECK(openedHero->value == EditedValue);
+        auto copied = opened->store->ReadBulk(openedHero->pixels);
+        REQUIRE(copied);
+        CHECK(SameBytes(copied.Value(), expected.View()));
+    }
+
+    // 덮어쓰기 저장도 같다(핸들을 다시 캐시에 두고 뒤집는다).
+    REQUIRE(info->store->ReadStoredBulk(hero->pixels));
+    REQUIRE(RewriteInPlace(env.allocator, scene, HeroFile, damaged.View()));
+    EditorSaveOptions options;
+    options.overwriteExternal = true;
+    REQUIRE(set.Save(FixedId(HeroId), scene.lock, options));
+    CHECK(!info->dirty && !HasTemporary(files));
+    auto resaved = info->store->ReadBulk(hero->pixels);
+    REQUIRE(resaved);
+    CHECK(SameBytes(resaved.Value(), expected.View()));
+}
+
+// 복제 원본에 읽지 않은 bulk가 있고 원본 파일이 사라졌거나 바뀌었으면 LostBulk다(WriteCopy·저장과
+// 같은 결정적 규칙 — 19.7절 한계와 전제).
+TEST(EditorPackageSet_DuplicateLostBulk) {
+    for (bool removed : {true, false}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        Sources sources(env.allocator);
+        REQUIRE(MakeSources(env, sources));
+        SaveScene scene(env, sources);
+        REQUIRE(scene.ready);
+        MemoryFileSystem& files = scene.project.files;
+        EditorPackageSet& set = scene.set;
+        REQUIRE(set.Open(FixedId(HeroId)));
+        const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        REQUIRE(info->store->UnloadedCount() == 1);
+        files.Remove(HeroFile);
+        if (removed) {
+            REQUIRE(set.MarkMissing(FixedId(HeroId)));
+        } else {
+            REQUIRE(files.AddFile(HeroFile, sources.villain.View()));
+        }
+
+        auto target = ParseLogicalPath(env.allocator, "/Game/Copied");
+        REQUIRE(target);
+        AssetDiagnostic failure;
+        auto duplicated = set.Duplicate(FixedId(HeroId), target.Value(), FixedId(OtherId),
+                                        scene.lock, nullptr, &failure);
+        CHECK(!duplicated && duplicated.Error() == ErrorCode::StaleHandle);
+        CHECK(failure.code == AssetDiagnosticCode::LostBulk && failure.detail == 1 &&
+              failure.section == static_cast<uint32>(PackageSectionKind::Bulk));
+        CHECK(set.Find(FixedId(OtherId)) == nullptr && !files.Has("Copied.rasset") &&
+              !HasTemporary(files));
+    }
+}
+
+// 새 패키지 사본: 첫 저장이 만들 파일 경로가 OS 상한을 넘으면 InvalidPath / CapacityExceeded다
+// (Create와 같다 — 루트가 긴 메모리 프로젝트).
+TEST(EditorPackageSet_OpenFromCopyPathLimit) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    String root(env.allocator);
+    REQUIRE(root.TryAppend(MemoryRoot) && root.TryAppend("/"));
+    // "/Content/" + "Big" + 확장자 + 임시 접미사가 상한을 막 넘는 루트 길이다.
+    constexpr usize ContentPrefixBytes = 9;
+    constexpr usize NameBytes = 3;
+    const usize fixed = ContentPrefixBytes + NameBytes + EditorPackageExtension.ByteCount() +
+                        TemporaryFileSuffixBytes;
+    while (root.View().ByteCount() + fixed <= MaxNativePathBytes()) {
+        REQUIRE(root.TryAppend("r"));
+    }
+
+    ProjectLayout longLayout(env.allocator);
+    REQUIRE(longLayout.Initialize(root.View(), StringView()));
+    MemoryFileSystem longFiles(env.allocator, longLayout.ContentDirectory(AssetMount::Game));
+    REQUIRE(longFiles.Ready());
+    AssetIndex longIndex(env.allocator, longLayout);
+    REQUIRE(longIndex.Rebuild(longFiles, PackageReadOptions{}));
+    EditorPackageSetConfig config = scene.Config(env);
+    config.files = &longFiles;
+    config.layout = &longLayout;
+    config.index = &longIndex;
+    EditorPackageSet longSet(env.allocator, config);
+    REQUIRE(longSet.Initialize());
+    auto big = ParseLogicalPath(env.allocator, "/Game/Big");
+    REQUIRE(big);
+    AssetDiagnostic failure;
+    auto opened = longSet.OpenFromCopy(FixedId(FreshId), "C:/Saved/Big.rasset", big.Value(),
+                                       nullptr, nullptr, &failure);
+    CHECK(!opened && opened.Error() == ErrorCode::CapacityExceeded &&
+          failure.code == AssetDiagnosticCode::InvalidPath);
+    CHECK(longSet.Count() == 0);
 }
 
 } // namespace editor_package_copy_tests_file

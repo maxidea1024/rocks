@@ -146,6 +146,11 @@ struct ReflectionCaptureFaceInputs {
     float skyDistanceThreshold = 0.0f;
 };
 
+// 1층 검은 cube array(1×1, mip 하나, 0으로 올림 — capture가 없을 때 셰이딩 자리, 30.3절 RS7b3)를
+// 만든다.
+ROCKS_RENDERER_API Result<GraphTexture>
+CreateReflectionCaptureBlackArray(RenderGraph& graph) noexcept;
+
 // capture cube(TextureCube RGBA16Float, mip 사슬, Storage)를 만든다.
 ROCKS_RENDERER_API Result<GraphTexture> CreateReflectionCaptureScratch(RenderGraph& graph,
                                                                        uint32 size) noexcept;
