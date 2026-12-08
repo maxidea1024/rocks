@@ -1055,6 +1055,28 @@ PrefabInstanceId PrefabWorld::InstanceOf(ObjectHandle actor) const noexcept {
     return PrefabInstanceId{value, instances_[value - 1].generation};
 }
 
+Result<void> PrefabWorld::CollectInstances(ObjectHandle level,
+                                           Array<PrefabInstanceId>& out) const noexcept {
+    out.Clear();
+    for (usize index = 0; index < instances_.Size(); ++index) {
+        const InstanceSlot& entry = instances_[index];
+        if (entry.record.Get() == nullptr || entry.record->level != level) {
+            continue;
+        }
+
+        if (!out.TryPushBack(PrefabInstanceId{static_cast<uint32>(index + 1), entry.generation})) {
+            out.Clear();
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    out.Sort([this](const PrefabInstanceId& left, const PrefabInstanceId& right) noexcept {
+        return GuidLess(instances_[left.slot - 1].record->instanceGuid,
+                        instances_[right.slot - 1].record->instanceGuid);
+    });
+    return Result<void>::Success();
+}
+
 Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept {
     const Guid guid = record->key;
     if (instanceIndex_.Find(guid) != nullptr) {

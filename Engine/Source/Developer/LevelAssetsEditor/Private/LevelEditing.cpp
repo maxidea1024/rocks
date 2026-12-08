@@ -651,6 +651,8 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
         return LevelEditFail<Out>(failure, code, valid.Error(), asset);
     }
 
+    // 편입 뒤에는 앞서 얻은 info(EditorPackageInfo — 다음 Open까지 유효)를 쓰지 않는다: 배치 spawn
+    // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
     adopt.levelAsset = asset;
     auto adopted = AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt));

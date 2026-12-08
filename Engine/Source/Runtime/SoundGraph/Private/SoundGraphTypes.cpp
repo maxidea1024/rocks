@@ -116,7 +116,8 @@ const SoundNodeType* const RegisteredSoundNodes[] = {&nodes::AddAudioNode,
 
                                                      &nodes::WaveTableEvaluateNode,
                                                      &nodes::WaveTableBankEvaluateNode,
-                                                     &nodes::WaveTableGetNode};
+                                                     &nodes::WaveTableGetNode,
+                                                     &nodes::WaveTableEnvelopeNode};
 
 // 값 칸 byte 수(64비트 값 하나)다.
 constexpr usize SoundValueSlotBytes = 8;

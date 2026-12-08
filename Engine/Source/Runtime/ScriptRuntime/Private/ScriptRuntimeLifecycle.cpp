@@ -359,6 +359,8 @@ void ScriptRuntime::ForgetInstance(uint64 vm) noexcept {
         for (ObjectHandle& done : startsDone_) {
             done = done == state->object ? ObjectHandle{} : done;
         }
+
+        ForgetInstanceEvents(*state);
     }
 
     static_cast<void>(instances_.Erase(vm));
@@ -445,7 +447,11 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
                    eventLinks_->LiveSlots());
     }
 
-    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게).
+    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게). 이벤트
+    // 블록은 먼저 해제한다(13장 17.4절).
+    instances_.ForEach(
+        [this](const uint64&, InstanceState& state) noexcept { ForgetInstanceEvents(state); });
+
     instances_.Clear();
     dirty_.Clear();
     flushing_.Clear();

@@ -188,8 +188,9 @@ public abstract class TestsModule : ModuleRules
         // The prefab body tests encode archetypes of the world fixture actors and read the bodies back with the graph loader.
         ["Prefab"] = ["ContentHashing", "WorldTestFixtures"],
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
-        // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5).
-        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "WorldTestFixtures"],
+        // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
+        // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).
+        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor", "WorldTestFixtures"],
         // The level editor tests reuse the editor package set scenes of the AssetDatabase tests (Docs/Design/LevelPackage 3.2).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],

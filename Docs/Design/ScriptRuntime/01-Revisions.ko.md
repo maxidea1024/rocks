@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 106(2026-12-08): EI3d2c2 설계·구현(13장 17.4절 — 노출 형식 표, 클래스 레코드의 이벤트 항목·연산표, instance 지연 이벤트 블록·논리 파괴 Clear·발행 중 해제 지연, host thunk 해석 규칙).
 - 개정 105(2026-12-08): EI3d2b 리뷰 반영(수명 문구·등록 배치 검증·정렬 상한·시험), d2c 세분과 d2c1 구현(13장 17.3절 — bytecode 형식 16 이벤트 매개변수 이름, d2c2 노출 형식 규칙).
 - 개정 104(2026-12-08): EI3d2b 구현(13장 17.2절) — `RuntimeEventOps` self·context, `ComputeFrameLayout`·`FramePlacer`, `FrameEvent`, EventTests 두 구현.
 - 개정 103(2026-12-08): EI3d2a 구현(13장 17.1절) — class 이벤트 FieldId(컴파일러 맞춤·`@formerly`), bytecode 형식 15 CLAS 이벤트 `id`, verifier 유일성에 이벤트 포함.

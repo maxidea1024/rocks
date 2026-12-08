@@ -11,7 +11,7 @@
 // 배열 원소의 bank 에셋 id가 bank 표 칸 번호가 된다, 프로그램은 표 순서의 칸을 갖고 형식 왕복에도
 // 남는다, 문서·Patch가 쓰는 bank id 모음, 표에 없는 id는 UnresolvedWaveTableBank, 칸 한도 초과는
 // TooManyWaveTableBanks, WaveTable 리터럴은 유한한 Float 표본 256개까지, WaveTable 입력 핀은 값
-// 편집이 숨겨진다. f10e1: WaveTable 노드 문서 → 컴파일 → 출력, Patch WaveTable 출력 펼치기.
+// 편집이 숨겨진다. f10e1·e2: WaveTable 노드 문서 → 컴파일 → 출력, Patch WaveTable 출력 펼치기.
 namespace sound_graph_wave_table_compile_tests_file {
 
 using namespace sound_graph_tools_test_env;
@@ -558,13 +558,13 @@ TEST(SoundGraphTools_WaveTableNodes) {
     uint32 waveTableTypes = 0;
     for (const SoundDocumentNodeType& type : SoundDocumentNodeTypes()) {
         if (type.type == "Sound.WaveTableGet" || type.type == "Sound.WaveTableEvaluate" ||
-            type.type == "Sound.WaveTableBankEvaluate") {
+            type.type == "Sound.WaveTableBankEvaluate" || type.type == "Sound.WaveTableEnvelope") {
             CHECK(type.category == "WaveTables");
             ++waveTableTypes;
         }
     }
 
-    CHECK(waveTableTypes == 3);
+    CHECK(waveTableTypes == 4);
 
     const Guid table[] = {FirstBank};
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
@@ -620,6 +620,31 @@ TEST(SoundGraphTools_WaveTablePatchOutput) {
     REQUIRE(instance);
     instance.Value()->RenderBlock();
     CHECK(instance.Value()->Output(0)[0] == 1.0f);
+}
+
+// WaveTable Envelope 문서(3.57.47절 f10e2): OnPlay → Envelope(그래프 입력 Table [0.5, 0.5])의 Out →
+// 출력이다(첫 블록은 시작 값 0.5).
+TEST(SoundGraphTools_WaveTableEnvelope) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    const float samples[] = {0.5f, 0.5f};
+    const Guid table =
+        document.Add("Sound.Input.WaveTable", TableInput(env, "Table", Span<const float>(samples)));
+    const Guid onPlay = document.Add("Sound.OnPlay");
+    const Guid envelope = document.Add("Sound.WaveTableEnvelope");
+    document.Connect(table, "Value", envelope, "WaveTable");
+    document.Connect(onPlay, "On Play", envelope, "Play");
+    ValueOutput(document, envelope, "Out");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, {}, diagnostics);
+    REQUIRE(compiled);
+    auto instance =
+        SoundGraphInstance::TryCreate(compiled.Value(), SoundNodeEnvironment{}, env.allocator);
+    REQUIRE(instance);
+    instance.Value()->RenderBlock();
+    CHECK(instance.Value()->Output(0)[0] == 0.5f);
 }
 
 } // namespace sound_graph_wave_table_compile_tests_file

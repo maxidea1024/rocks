@@ -219,9 +219,14 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     } else {
         sceneDepth = ConvertFromDeviceZ(SamplePoint(inputs.sceneDepth, uv, 0, uncertain),
                                         inputs.invDeviceZToWorldZ);
-        const IntVec2 texel = PointTexel(uv, inputs.gbufferA.size, uncertain);
-        for (uint32 axis = 0; axis < 3; ++axis) {
-            worldNormal[axis] = FetchImage(inputs.gbufferA, texel.x, texel.y, axis) * 2.0f - 1.0f;
+        if (parameters.normalFromDepth) {
+            ReconstructAmbientOcclusionNormal(inputs, pixel, worldNormal);
+        } else {
+            const IntVec2 texel = PointTexel(uv, inputs.gbufferA.size, uncertain);
+            for (uint32 axis = 0; axis < 3; ++axis) {
+                worldNormal[axis] =
+                    FetchImage(inputs.gbufferA, texel.x, texel.y, axis) * 2.0f - 1.0f;
+            }
         }
     }
 
@@ -323,6 +328,30 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     return result;
 }
 
+// UE TakeSmallerAbsDelta다.
+float TakeSmallerAbsDelta(float left, float mid, float right) noexcept {
+    const float a = mid - left;
+    const float b = right - mid;
+    return math::Abs(a) < math::Abs(b) ? a : b;
+}
+
+// UE SvPositionToTranslatedWorld다(View 상수로 — 30.4절 RS7c2).
+void SvPositionToTranslatedWorld(const AmbientOcclusionReferenceInputs& inputs, float svX,
+                                 float svY, float deviceZ, float (&out)[3]) noexcept {
+    const float ndcX = ((svX - inputs.viewRectMin.x) * inputs.invRenderSize.x) * 2.0f - 1.0f;
+    const float ndcY = ((svY - inputs.viewRectMin.y) * inputs.invRenderSize.y) * -2.0f + 1.0f;
+    const float (&m)[4][4] = inputs.clipToTranslatedWorld;
+    float h[4] = {};
+    for (int32 column = 0; column < 4; ++column) {
+        h[column] =
+            ndcX * m[0][column] + ndcY * m[1][column] + deviceZ * m[2][column] + m[3][column];
+    }
+
+    for (int32 axis = 0; axis < 3; ++axis) {
+        out[axis] = h[axis] / h[3];
+    }
+}
+
 // UE ReconstructNormal(xy)이다.
 void ReconstructNormal(float x, float y, float (&out)[3]) noexcept {
     out[0] = x;
@@ -397,8 +426,36 @@ AmbientOcclusionViewport DownscaleAmbientOcclusionViewport(const AmbientOcclusio
     return result;
 }
 
+void ReconstructAmbientOcclusionNormal(const AmbientOcclusionReferenceInputs& inputs, IntVec2 pixel,
+                                       float (&out)[3]) noexcept {
+    const IntVec2 size = inputs.sceneDepth.size;
+    const auto depthAt = [&](int32 dx, int32 dy) noexcept {
+        return FetchImage(inputs.sceneDepth, ClampTexel(pixel.x + dx, size.x),
+                          ClampTexel(pixel.y + dy, size.y), 0);
+    };
+    const float deviceZ = depthAt(0, 0);
+    const float ddx = TakeSmallerAbsDelta(depthAt(-1, 0), deviceZ, depthAt(1, 0));
+    const float ddy = TakeSmallerAbsDelta(depthAt(0, -1), deviceZ, depthAt(0, 1));
+    const float svX = static_cast<float>(pixel.x) + 0.5f;
+    const float svY = static_cast<float>(pixel.y) + 0.5f;
+    float mid[3] = {};
+    float right[3] = {};
+    float down[3] = {};
+    SvPositionToTranslatedWorld(inputs, svX, svY, deviceZ, mid);
+    SvPositionToTranslatedWorld(inputs, svX + 1.0f, svY, deviceZ + ddx, right);
+    SvPositionToTranslatedWorld(inputs, svX, svY + 1.0f, deviceZ + ddy, down);
+    for (int32 axis = 0; axis < 3; ++axis) {
+        right[axis] -= mid[axis];
+        down[axis] -= mid[axis];
+    }
+
+    out[0] = right[1] * down[2] - right[2] * down[1];
+    out[1] = right[2] * down[0] - right[0] * down[2];
+    out[2] = right[0] * down[1] - right[1] * down[0];
+}
+
 bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 bufferSize, IntVec2 viewRectMin,
-                          IntVec2 renderSize, AmbientOcclusionPlan& out) noexcept {
+                          IntVec2 renderSize, RenderPath path, AmbientOcclusionPlan& out) noexcept {
     out = AmbientOcclusionPlan{};
     if (!IsAmbientOcclusionEnabled(post) || bufferSize.x <= 0 || bufferSize.y <= 0 ||
         renderSize.x <= 0 || renderSize.y <= 0) {
@@ -406,6 +463,16 @@ bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 bufferSize, IntVec2 
     }
 
     out.config = ComputeAmbientOcclusionConfig(post);
+    if (path == RenderPath::ForwardPlus) {
+        // UE forward는 1 level만이다(PAO:251–258 — CVar < 0이면 1).
+        const int32 levels = post.ambientOcclusionLevels < 0
+                                 ? AmbientOcclusionForwardAutomaticLevels
+                                 : post.ambientOcclusionLevels;
+        out.config.levels =
+            levels < AmbientOcclusionForwardMaxLevels ? levels : AmbientOcclusionForwardMaxLevels;
+        out.normalFromDepth = true;
+    }
+
     if (out.config.levels <= 0) {
         return false;
     }
@@ -454,7 +521,8 @@ AmbientOcclusionSetupParameters ComputeAmbientOcclusionSetupParameters(
 AmbientOcclusionPassParameters ComputeAmbientOcclusionPassParameters(
     const PostSettings& post, const AmbientOcclusionViewInputs& view, uint32 shaderQuality,
     const AmbientOcclusionViewport& viewport, const AmbientOcclusionViewport& scene,
-    const AmbientOcclusionViewport* downsampled, bool setupAsInput, bool depthBounds) noexcept {
+    const AmbientOcclusionViewport* downsampled, bool setupAsInput, bool depthBounds,
+    bool normalFromDepth) noexcept {
     AmbientOcclusionPassParameters parameters;
     // 입력과 출력이 같아 RandomizationSize = 64 × 입력 ÷ 출력 = 64다.
     const IntVec2 randomizationSize(
@@ -528,6 +596,7 @@ AmbientOcclusionPassParameters ComputeAmbientOcclusionPassParameters(
     parameters.setupAsInput = setupAsInput;
     parameters.upsample = downsampled != nullptr;
     parameters.depthBounds = depthBounds;
+    parameters.normalFromDepth = normalFromDepth;
     return parameters;
 }
 

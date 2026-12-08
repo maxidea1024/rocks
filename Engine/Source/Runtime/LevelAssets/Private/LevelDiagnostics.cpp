@@ -39,6 +39,8 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::EditorOnlyRoot;
     case LevelDiagnosticCode::EditorOnlyStrongReference:
         return AssetDiagnosticCode::EditorOnlyStrongReference;
+    case LevelDiagnosticCode::ExpandedPrefabReference:
+        return AssetDiagnosticCode::ExpandedPrefabReference;
     }
 
     return AssetDiagnosticCode::None;
