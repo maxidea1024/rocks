@@ -10,11 +10,13 @@
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 
 #include "RichTextTestSupport.h"
+#include "TextContextTestSupport.h"
 
 // MarkdownView 시험이다(Docs/Design/UiToolkit 28.3–28.6·28.9절 UW4m2): 블록
 // 간격·들여쓰기(인용·목록), 표 열 폭(최대·최소), 코드 바탕·구분선 그리기, 목록 표지 자리,
 // MeasureForWidth·배치 폭 원하는 크기,
-// "#조각" 링크 스크롤·콜백 우선, 선택 켜도 문단이 Tab 정지가 아님, 실패 때 앞 화면 유지.
+// "#조각" 링크 스크롤·콜백 우선, 선택 켜도 문단이 Tab 정지가 아님, 실패 때 앞 화면 유지, 창의
+// 언어로 블록을 다시 만듦(Docs/Design/Localization 9.2b절 LZ2b4b1).
 //
 // 셰이퍼는 RichText 시험 셰이퍼다(글자 한 byte = 폭 크기/2, 줄 높이 크기 × 1.25).
 
@@ -23,6 +25,12 @@ namespace rocks::ui {
 namespace {
 
 constexpr float MarkdownTestFontSize = 10.0f;
+// 언어 전환 시험의 문구다.
+constexpr TextId MarkdownLanguageId{0x4C5A32344231444DULL, 1};
+constexpr uint64 MarkdownLanguageRevision = 1;
+constexpr char MarkdownLanguageSource[] = "# Hello\n\nSome text";
+constexpr char MarkdownLanguageGerman[] = "# Hallo\n\nEtwas Text";
+constexpr Vec2 MarkdownLanguageViewport{400, 300};
 // 할당 실패 지점을 옮겨 보는 최대 횟수다(뷰 한 번 다시 만들기의 할당 수보다 넉넉히).
 constexpr uint64 MarkdownViewMaxFailAttempts = 4000;
 
@@ -356,6 +364,60 @@ TEST(UiFramework_MarkdownViewKeepsPreviousOnFailure) {
     CHECK(bench.view->HeadingSlug(0) == "kept");
     CHECK(bench.view->TryAddChild(SharedPtr<Element>{}).Error() == ErrorCode::Unsupported);
     CHECK(bench.view->DefaultAccessibleText().SourcePattern() == "Kept\ntext");
+}
+
+// 붙은 창의 언어로 풀어 블록을 만들고, 언어가 바뀌면 다시 만든다(푼 글자가 같으면 하지 않는다).
+TEST(UiFramework_MarkdownViewFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.view->SetMarkdown(MakeTestLocalizedText(
+        MarkdownLanguageId, MarkdownLanguageRevision, MarkdownLanguageSource)));
+    // 제목은 첫 블록이라 첫 RichText 자식이다.
+    const auto heading = [&bench]() noexcept -> StringView {
+        for (usize i = 0; i < bench.view->ChildCount(); ++i) {
+            if (const auto* text = ElementCast<RichText>(bench.view->ChildAt(i))) {
+                return text->GetPlainText();
+            }
+        }
+
+        return {};
+    };
+    CHECK(heading() == "Hello");
+    Application app(bench.allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(bench.view);
+    const Geometry viewport = Geometry::Root(MarkdownLanguageViewport, {});
+    REQUIRE(app.PrepareLayout(viewport, 1));
+
+    // 번역이 없는 언어로 바뀌면 블록을 다시 만들지 않는다.
+    const uint32 shaped = bench.shaper->shapeCalls;
+    provider.Set(MakeTestTextContext("fr", {}));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(bench.shaper->shapeCalls == shaped);
+    CHECK(heading() == "Hello");
+
+    // 다시 만들기가 실패하면 앞 블록을 그대로 둔다.
+    const CatalogEntry entries[] = {
+        {MarkdownLanguageId, MarkdownLanguageRevision, MarkdownLanguageGerman}};
+    bench.shaper->failAfterShaping = 1;
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(bench.shaper->failAfterShaping == 0);
+    CHECK(heading() == "Hello");
+
+    // 다음 전환에 다시 시도한다.
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(heading() == "Hallo");
+    CHECK(bench.view->GetMarkdown().SourcePattern() == StringView(MarkdownLanguageSource));
+
+    // 원문 문맥으로 돌아오면 다시 원문이다.
+    provider.Set(TextContextSnapshot::Source());
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(heading() == "Hello");
 }
 
 } // namespace rocks::ui
