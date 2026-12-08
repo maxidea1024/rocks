@@ -25,6 +25,8 @@ constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLigh
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
+constexpr char GroundTruthOcclusionSource[] =
+    "/Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
@@ -338,6 +340,21 @@ constexpr shader::ShaderTypeDesc AmbientOcclusionComputeDesc =
     MakeAmbientOcclusionCompute(AmbientOcclusionComputeType, AmbientOcclusionSource,
                                 "AmbientOcclusionCompute", AmbientOcclusionPassLayouts);
 
+// Deferred GTAO CS 셋이다(30.4절 RS7c3 — 같은 원문·상수·자원).
+constexpr shader::ShaderParameterLayout GroundTruthOcclusionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<GroundTruthOcclusionConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+constexpr shader::ShaderTypeDesc GtaoCombinedComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoCombinedComputeType, GroundTruthOcclusionSource,
+                                "GtaoCombinedCompute", GroundTruthOcclusionLayouts);
+constexpr shader::ShaderTypeDesc GtaoSpatialFilterComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoSpatialFilterComputeType, GroundTruthOcclusionSource,
+                                "GtaoSpatialFilterCompute", GroundTruthOcclusionLayouts);
+constexpr shader::ShaderTypeDesc GtaoUpsampleComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoUpsampleComputeType, GroundTruthOcclusionSource,
+                                "GtaoUpsampleCompute", GroundTruthOcclusionLayouts);
+
 // height fog PS다(28.2절 RS5a — 정점 입력 축 없음, 두 렌더 경로).
 constexpr shader::ShaderParameterLayout HeightFogLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -564,6 +581,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
+                                                   &GtaoCombinedComputeDesc,
+                                                   &GtaoSpatialFilterComputeDesc,
+                                                   &GtaoUpsampleComputeDesc,
                                                    &HeightFogPixelDesc,
                                                    &TranslucentVertexDesc,
                                                    &TranslucentPixelDesc,

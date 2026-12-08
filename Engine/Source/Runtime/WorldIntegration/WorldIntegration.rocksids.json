@@ -129,7 +129,7 @@
     },
     {
       "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::looping_",
+      "name": "rocks::SkeletalMeshComponent::initialLooping_",
       "id": "43db74509bd34b348f88491a3dfef957",
       "aliases": [],
       "retired": false
@@ -157,14 +157,14 @@
     },
     {
       "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::playRate_",
+      "name": "rocks::SkeletalMeshComponent::initialPlayRate_",
       "id": "1ebb7655f34c4d0190b7f15af7331908",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::playing_",
+      "name": "rocks::SkeletalMeshComponent::initialPlaying_",
       "id": "d127ec16dc7d403bb78203c560bd7fa1",
       "aliases": [],
       "retired": false

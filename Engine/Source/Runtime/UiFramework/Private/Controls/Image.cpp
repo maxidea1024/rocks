@@ -1,7 +1,9 @@
 #include <UiFramework/Controls/Image.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Core/Move.h>
+#include <UiCore/UiHostServices.h>
 
 namespace rocks::ui {
 
@@ -23,6 +25,7 @@ Result<void> Image::SetBrush(const Brush& brush) noexcept {
 
     if (materialBrush_ && brush.material != materialBrush_->Id()) {
         materialBrush_.Reset();
+        assetMaterial_ = false;
     }
 
     if (brush_ == brush) {
@@ -50,6 +53,7 @@ void Image::SetMaterialBrush(SharedPtr<MaterialBrush> brush) noexcept {
     const bool held = static_cast<bool>(materialBrush_);
     const UiMaterialId material = brush ? brush->Id() : (held ? NoUiMaterial : brush_.material);
     materialBrush_ = Move(brush);
+    assetMaterial_ = false;
     deadBrushReported_ = false;
     if (brush_.material != material) {
         brush_.material = material;
@@ -57,15 +61,216 @@ void Image::SetMaterialBrush(SharedPtr<MaterialBrush> brush) noexcept {
     }
 }
 
+void Image::SetAssetBrush(UiAssetKey key) noexcept {
+    if (key == assetKey_) {
+        return;
+    }
+
+    assetKey_ = key;
+    assetProblemReported_ = false;
+    if (key.IsNull()) {
+        loadingLease_.Release();
+        shownLease_.Release();
+        DropAssetMaterial();
+        InvalidateLayout();
+        return;
+    }
+
+    // 앞 그림의 키로 되돌아오면 읽던 lease만 놓는다.
+    loadingLease_.Release();
+    if (!(shownLease_.IsHeld() && shownLease_.Key() == key)) {
+        SyncAssetLease(FindUiHostServices());
+        PromoteLoadingLease();
+    }
+
+    InvalidateLayout();
+}
+
+UiAssetState Image::GetAssetState() const noexcept {
+    return shownLease_.Find();
+}
+
+Result<SharedPtr<MaterialBrush>> Image::GetDynamicMaterial() noexcept {
+    using ResultType = Result<SharedPtr<MaterialBrush>>;
+    if (materialBrush_) {
+        return ResultType::Success(materialBrush_);
+    }
+
+    if (assetKey_.IsNull()) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 바꾼 키가 아직 읽는 중이면 앞 에셋으로 만들지 않는다(옮길 때 놓인다).
+    if (loadingLease_.IsHeld()) {
+        return ResultType::Failure(ErrorCode::NotReady);
+    }
+
+    if (!shownLease_.IsHeld()) {
+        return ResultType::Failure(ErrorCode::NotFound);
+    }
+
+    if (!shownLease_.IsResolverAlive()) {
+        return ResultType::Failure(ErrorCode::Destroyed);
+    }
+
+    auto made = shownLease_.Resolver()->CreateDynamicMaterial(shownLease_.Key());
+    if (!made) {
+        return made;
+    }
+
+    SetMaterialBrush(made.Value());
+    assetMaterial_ = true;
+    return made;
+}
+
+void Image::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    // 해석기를 늦게 달았거나 바꿨으면 여기서 다시 얻고, 해석기 revision이 바뀌어 다시 측정할 때
+    // 바꾼 키를 옮긴다(41.16절 3·8항).
+    SyncAssetLease(&host);
+    PromoteLoadingLease();
+}
+
+void Image::OnUiHostServicesChanged() noexcept {
+    Element::OnUiHostServicesChanged();
+    SyncAssetLease(FindUiHostServices());
+    PromoteLoadingLease();
+}
+
+void Image::SyncAssetLease(const UiHostServices* host) noexcept {
+    if (assetKey_.IsNull() || !host) {
+        return;
+    }
+
+    UiAssetResolver* resolver = host->AssetResolver();
+    if (!resolver) {
+        // 쥔 lease가 있으면 그대로 그린다(호스트가 해석기를 떼는 종료 과정 — 4항).
+        if (!shownLease_.IsHeld() && !assetProblemReported_) {
+            assetProblemReported_ = true;
+            Log::Warning(LogImage,
+                         "Image asset brush {Key} has no asset resolver on its host; drawing "
+                         "nothing until one is attached",
+                         assetKey_.id);
+        }
+
+        return;
+    }
+
+    // 지금 키의 lease다(바꾼 키를 읽는 중이면 그것, 아니면 같은 키를 그리는 lease).
+    UiAssetLease* current = nullptr;
+    if (loadingLease_.IsHeld()) {
+        current = &loadingLease_;
+    } else if (shownLease_.IsHeld() && shownLease_.Key() == assetKey_) {
+        current = &shownLease_;
+    }
+
+    // 같은 해석기의 살아 있는 lease면 그대로 둔다(멱등 — 다시 붙거나 팝업으로 감싸져도).
+    if (current && current->Resolver() == resolver && current->IsResolverAlive()) {
+        return;
+    }
+
+    auto acquired = resolver->Acquire(assetKey_);
+    if (!acquired) {
+        if (!assetProblemReported_) {
+            assetProblemReported_ = true;
+            Log::Warning(LogImage, "Image asset brush {Key} could not acquire a lease: {Error}",
+                         assetKey_.id, acquired.Error());
+        }
+
+        return;
+    }
+
+    assetProblemReported_ = false;
+    if (current) {
+        // 다른(또는 죽은) 해석기의 lease는 새것을 얻은 뒤 놓는다.
+        *current = Move(acquired.Value());
+    } else if (shownLease_.IsHeld() && shownLease_.IsResolverAlive()) {
+        // 앞 키 그림을 유지하며 읽는다.
+        loadingLease_ = Move(acquired.Value());
+    } else {
+        shownLease_ = Move(acquired.Value());
+    }
+}
+
+void Image::PromoteLoadingLease() noexcept {
+    if (!loadingLease_.IsHeld()) {
+        return;
+    }
+
+    // 앞 그림이 살아 있고 새 키가 아직 읽는 중이면 앞 것을 유지한다.
+    if (shownLease_.IsResolverAlive() && loadingLease_.Find().status == UiAssetStatus::Loading) {
+        return;
+    }
+
+    shownLease_ = Move(loadingLease_);
+    // 앞 에셋에서 만든 동적 머티리얼은 해제된 텍스처 칸을 쥐므로 놓는다(41.16절 8항).
+    DropAssetMaterial();
+    InvalidateLayout();
+}
+
+void Image::DropAssetMaterial() noexcept {
+    if (assetMaterial_) {
+        SetMaterialBrush({});
+    }
+}
+
+bool Image::ResolveBrush(Brush& out) const noexcept {
+    out = brush_;
+    if (assetKey_.IsNull()) {
+        return true;
+    }
+
+    const UiAssetState state = shownLease_.Find();
+    if (state.status != UiAssetStatus::Ready) {
+        return false;
+    }
+
+    // 에셋 brush의 None은 Image로 그린다(크기·그리기가 0이 되지 않게).
+    if (out.mode == BrushMode::None) {
+        out.mode = BrushMode::Image;
+    }
+
+    switch (state.kind) {
+    case UiAssetKind::Texture:
+        out.resource = state.texture;
+        if (out.imageSize == Vec2{}) {
+            out.imageSize = state.size;
+        }
+
+        return true;
+    case UiAssetKind::Material:
+        // SetMaterialBrush·GetDynamicMaterial의 동적 머티리얼이 먼저다.
+        if (out.material == NoUiMaterial) {
+            out.material = state.material;
+        }
+
+        return true;
+    case UiAssetKind::Unknown:
+        break;
+    }
+
+    return false;
+}
+
 Result<void> Image::TryAddChild(const SharedPtr<Element>&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Vec2 Image::ComputeDesiredSize(float) const noexcept {
-    return brush_.mode == BrushMode::None ? Vec2{} : brush_.imageSize;
+    Brush resolved;
+    if (!ResolveBrush(resolved)) {
+        return {};
+    }
+
+    return resolved.mode == BrushMode::None ? Vec2{} : resolved.imageSize;
 }
 
 Result<void> Image::OnPaint(PaintList& list, int32 layer) const noexcept {
+    Brush resolved;
+    if (!ResolveBrush(resolved)) {
+        return Result<void>::Success();
+    }
+
     // 렌더러가 죽은 brush의 id는 새 렌더러에서 다른 머티리얼일 수 있다 — material 없이 그린다
     // (41.12절 6항).
     if (materialBrush_ && !materialBrush_->IsRendererAlive()) {
@@ -77,12 +282,10 @@ Result<void> Image::OnPaint(PaintList& list, int32 layer) const noexcept {
                          materialBrush_->Id().index, materialBrush_->Id().generation);
         }
 
-        Brush detached = brush_;
-        detached.material = NoUiMaterial;
-        return list.TryAddBrush(GetGeometry(), detached, LinearColor(1, 1, 1, 1), layer);
+        resolved.material = NoUiMaterial;
     }
 
-    return list.TryAddBrush(GetGeometry(), brush_, LinearColor(1, 1, 1, 1), layer);
+    return list.TryAddBrush(GetGeometry(), resolved, LinearColor(1, 1, 1, 1), layer);
 }
 
 AccessibleRole Image::GetAccessibleRole() const noexcept {

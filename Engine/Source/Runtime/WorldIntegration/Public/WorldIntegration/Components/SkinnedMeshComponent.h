@@ -559,6 +559,11 @@ protected:
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
+    // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
+    // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
+    virtual void OnSkinnedMeshChanged() noexcept {
+    }
+
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).

@@ -109,6 +109,12 @@ public:
     // 보다 오래 산다). nullptr이면 기본 공급자(TextContextProviderScope)를 쓴다.
     void SetTextContextProvider(TextContextProvider* provider) noexcept;
 
+    // 모든 창(이미 있는 창과 이후의 창 — 모달·떼어 낸 창 포함)의 Application에 UI 에셋 해석기를
+    // 단다(Docs/Design/UiToolkit 41.16절 4항 — Application::SetAssetResolver). 소유하지 않는다.
+    // 해석기를 부수기 전에 nullptr로 뗀다. 오류: 어느 창의 호스트 묶음 할당 실패(첫 오류 — 나머지
+    // 창에는 단다).
+    Result<void> SetAssetResolver(UiAssetResolver* resolver) noexcept;
+
     // listener를 등록·해제한다(같은 listener를 두 번 등록하지 않는다). 할당 실패는 OutOfMemory다.
     // listener는 집합보다 먼저 뗀다(남아 있으면 소멸자가 Error로 알린다). hook 안에서 등록·해제해도
     // 되지만 해제된 다음 listener는 그 차례의 hook을 건너뛸 수 있다.
@@ -323,6 +329,8 @@ private:
     // 모든 창이 함께 쓰는 스타일 등록부다(첫 창을 만들 때).
     SharedPtr<StyleRegistry> styles_;
     TextContextProvider* textProvider_ = nullptr;
+    // 모든 창이 함께 쓰는 UI 에셋 해석기다(소유하지 않는다).
+    UiAssetResolver* assetResolver_ = nullptr;
     SlotHandle primary_{};
 };
 

@@ -18,8 +18,9 @@
 // 화면 AO pass의 그래프 쪽이다(Docs/Design/Renderer 30.4절 RS7c1). 엔진 셰이더
 // AmbientOcclusionSetupCompute·AmbientOcclusionCompute로 UE
 // AddPostProcessingAmbientOcclusion(CL:410–479)의 pass 사슬(Setup1 → [Setup2 → Step2] → Step1 →
-// Final)을 넣는다. RendererGpu가 Deferred view마다 HZB 뒤, Deferred 조명 앞에 부르고 결과를 조명
-// pass에 넘긴다.
+// Final)을 넣는다. 계획이 gtao면 GtaoCombinedCompute·GtaoSpatialFilterCompute·GtaoUpsampleCompute로
+// UE AddPostProcessingGTAOAllPasses(CL:222–307 — 시간 필터는 RS7c3b)를 넣는다(30.4절 RS7c3).
+// RendererGpu가 view마다 HZB 뒤, Deferred 조명(Forward+는 base pass) 앞에 부르고 결과를 넘긴다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다):
 //   render::AmbientOcclusionShaders shaders;
@@ -29,10 +30,11 @@
 //   auto outputs = render::AddAmbientOcclusionPasses(graph, cache, engineSet, shaders, inputs);
 namespace rocks::render {
 
-// 열린 AO CS 둘(0 setup, 1 step·final)이다.
+// 열린 AO CS다(0 setup, 1 step·final, 2 GTAO Combined, 3 GTAO 공간 필터, 4 GTAO upsample).
 struct AmbientOcclusionShaders {
-    static constexpr uint32 Count = 2;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    static constexpr uint32 Count = 5;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                             NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
 };
@@ -52,6 +54,8 @@ struct AmbientOcclusionInputs {
     AmbientOcclusionPlan plan;
     AmbientOcclusionViewInputs view;
     const PostSettings* post = nullptr;
+    // GTAO 프레임 회전·offset 번호(ViewDesc::frameIndex — UE ViewState 프레임 번호)다.
+    uint32 frameIndex = 0;
     // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
     // 렌더러의 묶기 실패 수(원자로 더함 — 그래프 실행 동안 살아 있어야 한다)다. 0이 아니면 호출자는
@@ -66,11 +70,14 @@ struct AmbientOcclusionOutputs {
     // setup(RGBA16Float)과 step(RGBA8Unorm R) — [0] ½, [1] ¼이다.
     GraphTexture setup[2];
     GraphTexture step[2];
+    // GTAO Combined·공간 필터 출력(RGBA8Unorm R, 장면 extent — gtao 계획만)이다.
+    GraphTexture gtaoCombined;
+    GraphTexture gtaoFiltered;
 };
 
 // 엔진 집합에서 AO CS를 연다. 실패: 집합에 AmbientOcclusionSetupCompute가 없음(Deferred를 쿠킹하지
-// 않음) NotFound — 로그 없음, step·final만 없거나 공유 상수·자원 지도를 만들 수 없음은 Log Error와
-// 그 오류다.
+// 않음) NotFound — 로그 없음, 나머지 CS(step·final·GTAO)만 없거나 공유 상수·자원 지도를 만들 수
+// 없음은 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
                                                      AmbientOcclusionShaders& out) noexcept;
@@ -86,8 +93,9 @@ ROCKS_RENDERER_API Result<GraphTexture>
 CreateAmbientOcclusionWhiteTexture(RenderGraph& graph) noexcept;
 
 // view 하나의 AO pass 사슬을 넣는다. 실패: 입력 위반(bindings·post·bindFailures·깊이·HZB 없음,
-// 계획 level 0, GBuffer A 없는 Deferred 계획, 1 level이 아닌 normalFromDepth 계획) InvalidArgument
-// (Log Error), 그래프 arena·파이프라인 오류.
+// 계획 level 0, GBuffer A 없는 SSAO Deferred 계획, 1 level이 아닌 normalFromDepth 계획)
+// InvalidArgument(Log Error), 그래프 arena·파이프라인 오류. gtao 계획은 GBuffer A를 읽지
+// 않는다(깊이 법선).
 ROCKS_RENDERER_API Result<AmbientOcclusionOutputs>
 AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                           const AmbientOcclusionShaders& opened,
