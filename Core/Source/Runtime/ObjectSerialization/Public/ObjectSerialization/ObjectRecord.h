@@ -1,0 +1,138 @@
+#pragma once
+
+#include <ObjectSerialization/ObjectGraph.h>
+
+// 게시된 객체 하나의 전부 저장 Record와 Record 단위 조회다(Docs/Design/Prefab/10-Pf4Override.ko.md
+// 13.4절). 프리팹 override 수집이 인스턴스 노드의 값을 원형 본문 Record와 단위마다 byte로 비교하고,
+// 추가 노드를 Record로 기록할 때 쓴다. 필드 루프는 그래프 저장과 같다(같은 thunk·같은 순서·같은
+// wire) — 그래서 같은 값이면 그래프 본문 노드 Record의 그 필드와 같은 byte다(참조 번호를 같게
+// 매기면).
+namespace rocks {
+
+// 참조 값 하나를 번호(U32 wire)로 바꾸는 콜백이다. target은 살아 있고 기대 형식 검사를 지난
+// 대상이다(null은 콜백 없이 0, 죽은 weak 대상도 콜백 없이 0). weak이면 약한 참조 출현이다. 돌려준
+// 번호를 그대로 쓴다(0 = null). 실패를 돌려주면 encode가 그 오류로 끝난다.
+struct ObjectRecordReferences {
+    Result<uint32> (*number)(ObjectHandle target, bool weak, void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
+// EncodeObjectRecord 옵션이다.
+struct ObjectRecordOptions {
+    // 값 한도·작업량이다(그래프와 같은 뜻 — maxBytes는 Record 전체 byte).
+    ObjectGraphLimits limits;
+    // excludedFlags의 필드는 쓰지 않는다(Cooked 비교면 EditorOnly). rejectMissingRequired는
+    // 보지 않는다(수집은 Required 검사가 아니다 — 거짓으로 둔다).
+    FieldEncodePolicy policy;
+    // 진단·Soft 참조 바꾸기를 받는다. 비교 대상 본문이 저장 hook으로 Soft 값을 바꿔
+    // 썼으면(WorldBody 공통 Soft 바꾸기 — 리디렉트·이름 변경) 같은 hook을 넘겨야 가짜 차이가 생기지
+    // 않는다.
+    FieldCodecHooks* hooks = nullptr;
+    // 쓰지 않을 최상위 필드 ID다(소유 목록·spawn이 정하는 값 — Docs/Design/Prefab 13.2절 P4-D9·
+    // P4-D10). 스키마에 없는 ID는 무시한다.
+    Span<const Guid> skipFields{};
+    // 참이면 이벤트 필드의 바인딩 기록을 쓴다(그래프 저장과 같은 RecordList — 대상 참조는 같은
+    // 콜백). 거짓이면 이벤트 필드를 쓰지 않는다.
+    bool events = false;
+};
+
+// object의 모든 비Transient 필드(옵션이 건너뛰는 필드 말고)를 스키마 순서로 쓴 Record 하나(schema =
+// 객체 타입, 버전 = 지금 스키마 버전)를 돌려준다. 기준 없이 모든 값을 쓴다(차이 쓰기 없음). 참조는
+// references.number가 정한 번호로 쓴다. Registry 소유 스레드에서 부른다(encode 동안 객체를
+// 고정한다 — 그래프 저장과 같은 PinForEncode).
+//
+// 사용 예(참조를 원형 노드 번호로 — 표 밖 대상은 거부):
+//   ObjectRecordReferences references;
+//   references.number = [](ObjectHandle target, bool, void* user) noexcept -> Result<uint32> {
+//       const uint32* found = static_cast<NodeNumbers*>(user)->Find(target);
+//       return found ? Result<uint32>::Success(*found)
+//                    : Result<uint32>::Failure(ErrorCode::InvalidArgument);
+//   };
+//   references.user = &numbers;
+//   auto record = EncodeObjectRecord(allocator, registry, access, node, references, {});
+//
+// 오류: number 콜백 null InvalidArgument, 죽은 object·다른 Registry의 handle·접근 오류(그대로),
+// 강한 참조 대상이 죽음 StaleHandle·Destroyed, 다른 Registry의 대상 WrongContext, 기대 형식 다름
+// TypeMismatch, 콜백 오류(그대로), 필드 encode·한도 오류(CapacityExceeded 등), 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<Array<uint8>>
+EncodeObjectRecord(Allocator& allocator, ObjectRegistry& registry,
+                   const ObjectAccessContext& access, ObjectHandle object,
+                   const ObjectRecordReferences& references,
+                   const ObjectRecordOptions& options = {}) noexcept;
+
+// Record 안 단위 값 하나다(FindRecordUnit).
+struct RecordUnit {
+    uint32 wireType = 0;
+    // 값 payload다(입력 Record 안 — 입력이 사는 동안 유효).
+    Span<const uint8> payload{};
+};
+
+// record에서 path(필드 ID 사슬 — 최상위 필드, 그 뒤는 중첩 struct Record의 멤버)를 따라 내려가 끝
+// 필드의 wire와 payload를 찾는다. 중간 단계는 wire Record여야 한다. 사슬 중 어느 단계라도 없으면
+// found 거짓이다(차이 저장 본문에서는 "기준과 같음"이다). scratch는 Record 색인에 쓴다.
+//
+// 사용 예:
+//   RecordUnit unit;
+//   bool found = false;
+//   if (auto read = FindRecordUnit(allocator, nodeRecord, unitPath, unit, found); !read) {...}
+//   if (!found) { /* 기준 Record에서 찾는다 */ }
+//
+// 오류: 빈 path·MaxPropertyPathSteps 초과 InvalidArgument, Record 손상(머리·TLV 경계) CorruptData,
+// 중간 단계 wire가 Record가 아님 TypeMismatch, 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<void> FindRecordUnit(Allocator& scratch,
+                                                          Span<const uint8> record,
+                                                          Span<const Guid> path, RecordUnit& unit,
+                                                          bool& found) noexcept;
+
+// Set 원소·Map 항목 하나다(ReadKeyedEntries). key는 그 key의 wire payload(PathKey 정규형과 같은
+// byte), value는 Map 값의 payload(Set은 비어 있다)다. 둘 다 입력 payload 안이다.
+struct KeyedEntry {
+    Span<const uint8> key{};
+    Span<const uint8> value{};
+};
+
+// Set·Map payload의 원소·항목 wire와 항목들이다(ReadKeyedEntries).
+struct KeyedEntries {
+    explicit KeyedEntries(Allocator& allocator) noexcept : entries(allocator) {
+    }
+
+    uint32 keyWire = 0;
+    // Map 값 wire다(Set은 0).
+    uint32 valueWire = 0;
+    Array<KeyedEntry> entries;
+};
+
+// wireType(Set·Map)의 payload를 원소·항목으로 자른다(삽입 순서 그대로). key 자리 wire는
+// Bool·U32·U64·I64·Guid·String·Bytes·SoftObjectReference, Map 값은 단일 값 wire(그 key wire와
+// F32·F64·Text)만 받는다. wire만 보므로 참조 원소도 받는다(Set 원소·Map 키·값의 ObjectRef·
+// WeakObjectRef는 U32다) — key 단위로 다룰지는 호출자가 FieldSchema(키·값 ValueKind, Registry
+// 컨테이너 여부)로 정한다(Docs/Design/Prefab 13.2절 P4-D8). out은 들어올 때 비운다.
+//
+// 사용 예:
+//   KeyedEntries entries(allocator);
+//   if (auto read = ReadKeyedEntries(unit.wireType, unit.payload, entries); !read) { ... }
+//
+// 오류: wireType이 Set·Map이 아님 InvalidArgument, 받지 않는 key·값 wire(Record·InstancedStruct
+// 값 포함) Unsupported, payload 잘림·남는 byte·Bool 값이 0·1이 아님 CorruptData, 할당 실패(out은
+// 빈다).
+ROCKS_OBJECTSERIALIZATION_API Result<void>
+ReadKeyedEntries(uint32 wireType, Span<const uint8> payload, KeyedEntries& out) noexcept;
+
+// record(쓰기 가능한 Record byte) 안의 모든 struct Record 중 schema가 structType인 것에서 field
+// 멤버(wire Guid)의 값을 map(옛 값) 결과로 제자리에서 바꾼다. 내려가는 곳: 필드·멤버 Record, Record
+// 목록 항목, Optional 안 Record, Map 값 Record, InstancedStruct(필드 값·배열 원소·Map 값). 길이가
+// 바뀌지 않는 덮어쓰기라 Record 배치는 그대로다. 프리팹 override 수집이 인스턴스 Record 안의
+// SoftEntityId 값(World 타입 — Core가 모르는 struct)을 파생 ID → NodeGuid로 되돌릴 때 쓴다(Docs/
+// Design/Prefab 13.7절). map이 옛 값을 그대로 돌려주면 바꾸지 않는다. 바꾼 수를 돌려준다.
+//
+// 사용 예:
+//   auto changed = RewriteRecordGuids(allocator, record.View(), softEntityType, entityField,
+//                                     normalize, &table);
+//
+// 오류: map null·structType 0·field 0 InvalidArgument, Record 손상 CorruptData, 중첩 깊이가
+// MaxStructDepth를 넘음 CapacityExceeded, map의 오류(그때까지 바꾼 값은 남는다), 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<usize>
+RewriteRecordGuids(Allocator& scratch, Span<uint8> record, TypeId structType, Guid field,
+                   Result<Guid> (*map)(Guid value, void* user) noexcept, void* user) noexcept;
+
+} // namespace rocks
