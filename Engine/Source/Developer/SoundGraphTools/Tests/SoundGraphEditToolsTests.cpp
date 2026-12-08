@@ -33,10 +33,11 @@ constexpr PinSpec OutChannels[] = {{"Out 0", SoundPinType::Audio}, {"Out 1", Sou
                                    {"Out 4", SoundPinType::Audio}, {"Out 5", SoundPinType::Audio},
                                    {"Out 6", SoundPinType::Audio}, {"Out 7", SoundPinType::Audio}};
 
-// 입력 채널 inputs개·출력 채널 outputs개인 Patch 호출 노드 속성이다.
-Array<uint8> CallRecord(SoundToolsEnv& env, uint32 inputs, uint32 outputs) noexcept {
+// patch를 부르는 Patch 호출 노드 속성이다(사본 inputs·outputs).
+Array<uint8> CallRecordOf(SoundToolsEnv& env, Guid patch, const PinSpec* inputSpecs, uint32 inputs,
+                          const PinSpec* outputSpecs, uint32 outputs) noexcept {
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = EditPatchId;
+    properties.patch = patch;
     bool ok = true;
     const auto append = [&](const PinSpec* specs, uint32 count,
                             Array<SoundPatchPin>& out) noexcept {
@@ -48,14 +49,44 @@ Array<uint8> CallRecord(SoundToolsEnv& env, uint32 inputs, uint32 outputs) noexc
         }
     };
 
-    append(InChannels, inputs, properties.inputs);
-    append(OutChannels, outputs, properties.outputs);
+    append(inputSpecs, inputs, properties.inputs);
+    append(outputSpecs, outputs, properties.outputs);
     if (!ok) {
         platform::Fatal("Sound graph edit test call record was not built");
     }
 
     return env.Save(properties);
 }
+
+// 입력 채널 inputs개·출력 채널 outputs개인 Patch 호출 노드 속성이다.
+Array<uint8> CallRecord(SoundToolsEnv& env, uint32 inputs, uint32 outputs) noexcept {
+    return CallRecordOf(env, EditPatchId, InChannels, inputs, OutChannels, outputs);
+}
+
+Array<uint8> OutputRecord(SoundToolsEnv& env, StringView name) noexcept {
+    SoundGraphOutputProperties properties(env.objects.ObjectAllocator());
+    if (!properties.name.TryAssign(name)) {
+        platform::Fatal("Sound graph edit test output name was not assigned");
+    }
+
+    return env.Save(properties);
+}
+
+// 정규 순서로 맞춘 Patch 문서를 공급자에 더한다.
+void AddPatch(SoundGraphPatchSources& sources, Guid asset, SoundDocument& patch) noexcept {
+    if (!patch.ready ||
+        !nodegraph::CanonicalizeGraphDocument(patch.document, nullptr, patch.env.names,
+                                              patch.env.allocator) ||
+        !sources.Add(asset, "Patch", patch.document)) {
+        platform::Fatal("Sound graph edit test patch was not added");
+    }
+}
+
+constexpr PinSpec FreshInputs[] = {{"X", SoundPinType::Float}};
+constexpr PinSpec FreshOutputs[] = {{"Y", SoundPinType::Float}};
+constexpr PinSpec StaleInputs[] = {{"Old", SoundPinType::Float}};
+constexpr Guid OtherPatchId{0x534e445041544348ull, 91};
+constexpr Guid BrokenPatchId{0x534e445041544348ull, 92};
 
 // 정규 문서 위 mutator다(배치는 노드마다 원점).
 struct EditScene {
@@ -211,6 +242,79 @@ TEST(SoundGraphEdit_ConnectFormatsRejects) {
     CHECK(connect(SoundMainGraphId, format, Guid{1, 1}) == ErrorCode::NotFound);
     CHECK(connect(Guid{1, 1}, format, output) == ErrorCode::NotFound);
     CHECK(list.Size() == 0);
+}
+
+// Refresh(f9b3): 낡은 사본(입력 Old)을 실제 interface(X → Y)로 바꾼다 — Old의 간선은 고아 핀으로
+// 남는다. 다시 부르면 그대로다. 없는 Patch는 missing, interface 문제(입력 형식 둘)가 있는 Patch는
+// skipped로 그대로 둔다.
+TEST(SoundGraphEdit_RefreshPatchNodes) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    const Guid x = patch.AddInput("Sound.Input.Float", "X", 1.0f);
+    const Guid y = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+    patch.Connect(x, "Value", y, "Value");
+    AddPatch(patches, EditPatchId, patch);
+    SoundDocument broken(env);
+    (void)broken.Add("Sound.InputFormat.Mono");
+    (void)broken.Add("Sound.InputFormat.Stereo");
+    AddPatch(patches, BrokenPatchId, broken);
+
+    SoundDocument document(env);
+    const Guid call = document.Add("Sound.Patch",
+                                   CallRecordOf(env, EditPatchId, StaleInputs, 1, FreshOutputs, 1));
+    const Guid source = document.AddInput("Sound.Input.Float", "F", 2.0f);
+    document.Connect(source, "Value", call, "Old");
+    const Guid missing = document.Add(
+        "Sound.Patch", CallRecordOf(env, OtherPatchId, StaleInputs, 1, FreshOutputs, 1));
+    const Guid skipped = document.Add(
+        "Sound.Patch", CallRecordOf(env, BrokenPatchId, StaleInputs, 1, FreshOutputs, 1));
+    EditScene scene(document);
+    REQUIRE(scene.ready);
+    const Array<uint8> missingBefore = [&]() noexcept {
+        Array<uint8> bytes(env.allocator);
+        (void)bytes.TryAppend(document.Find(missing)->properties.bytes.View());
+        return bytes;
+    }();
+
+    nodegraph::GraphCommandList list(env.allocator);
+    SoundPatchRefreshResult result;
+    REQUIRE(RefreshSoundGraphPatchNodes(scene.mutator.View(), patches, env.catalog, env.names,
+                                        env.objects, env.objects.OwnerAccess(), env.allocator, list,
+                                        result));
+    CHECK(result.updated == 1 && result.unchanged == 0);
+    CHECK(result.missing == 1 && result.skipped == 1);
+    REQUIRE(list.Size() == 1);
+    REQUIRE(scene.mutator.Execute(EditSource, scene.mutator.Revision(), list));
+
+    const Array<uint8> fresh = CallRecordOf(env, EditPatchId, FreshInputs, 1, FreshOutputs, 1);
+    const nodegraph::GraphNode* refreshed = document.Find(call);
+    REQUIRE(refreshed != nullptr);
+    const Span<const uint8> bytes = refreshed->properties.bytes.View();
+    bool same = bytes.Size() == fresh.Size();
+    for (usize index = 0; same && index < bytes.Size(); ++index) {
+        same = bytes[index] == fresh[index];
+    }
+
+    CHECK(same);
+    bool retained = false;
+    for (const nodegraph::RetainedPin& pin : refreshed->retainedPins) {
+        retained = retained || pin.key == env.Intern("Old");
+    }
+
+    CHECK(retained);
+    CHECK(scene.EdgesInto(call) == 1);
+    const Span<const uint8> untouched = document.Find(missing)->properties.bytes.View();
+    CHECK(untouched.Size() == missingBefore.Size());
+
+    nodegraph::GraphCommandList again(env.allocator);
+    REQUIRE(RefreshSoundGraphPatchNodes(scene.mutator.View(), patches, env.catalog, env.names,
+                                        env.objects, env.objects.OwnerAccess(), env.allocator,
+                                        again, result));
+    CHECK(result.updated == 0 && result.unchanged == 1);
+    CHECK(again.Size() == 0);
+    (void)skipped;
 }
 
 } // namespace sound_graph_edit_tools_tests_file

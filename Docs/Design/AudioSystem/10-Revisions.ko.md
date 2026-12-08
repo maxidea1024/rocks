@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 153(2026-12-08): 3.57.46절 f9b3 `RefreshSoundGraphPatchNodes` 구현(명령 목록, 결과 넷, interface 문제는 적용 안 함, ObjectSerialization 의존).
 - 개정 152(2026-12-08): 3.57.46절 f9b1 리뷰 반영 — 쿠킹 처리기 버전 3(컴파일 규칙·형식 판이 바뀌면 올림), Gather 실패 진단의 에셋 채움, Refresh는 interface 문제가 있는 Patch를 적용하지 않음, 07장 SameData·사본 묶음; f9b2 `ConnectSoundGraphFormats` 구현(명령 목록에 더하는 API, 스피커 위치 결합 = UE 표, 받는 핀 바꾸기).
 - 개정 151(2026-12-08): 3.57.46절 AU10f9a 리뷰 반영 — interface는 평탄화한 주 그래프(종류별 `Collapsed*` 문제·주 그래프 없음 InvalidArgument), Patch 안 평탄화 문제는 종류별 코드·접힌 노드의 그래프 위치(개정 149의 `CollapsedMultipleEdges` 하나를 바로잡음), `PatchPinMissing`은 (호출 노드, 키, 방향)마다 하나, 호출 노드 출력 연결의 출처 규칙(기본값뿐이면 사본 출력 노드·키 없음은 호출 노드), Patch 검사의 경로는 자기 에셋에서 시작, Gather는 실패마다 `failure`를 채움. f9b1 공유 묶음 완료.
 - 개정 150(2026-12-08): 3.57.46절 f9b 나눔(f9b1–f9b4)과 f9b1 공유 묶음 세부 — `sharedGroup`·`SetSharedKey`·`SharedKeyMismatch`, 형식 판 8(묶음 번호 정규형), 묶음마다 공유 칸, Random Get 키(SameNode·SameNodeInComposition의 DeriveGuid 도메인·Patch 사슬), Shuffle은 SameNodeInComposition 키.
