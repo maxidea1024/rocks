@@ -54,6 +54,8 @@ public:
     // 지금 고른 버튼 스타일 종류에 맞는 여백이다(시험).
     Vec4 ContentPadding() const noexcept;
     TextLabel* Label() const noexcept;
+    // 콤보 내림 화살표 요소다(없으면 nullptr — 시험).
+    Frame* DownArrow() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
 
@@ -80,6 +82,9 @@ private:
     Optional<VectorImageKey> argIcon_{};
     // 글자 크기를 인자로 주었는지다(아니면 종류 항목 글자 크기를 따른다).
     bool fontSizeFromArgs_ = false;
+    // 라벨에 묶은 원본 글자다(글자 크기가 바뀌면 이것으로 다시 묶는다 — 표시 결과를 다시 묶으면
+    // 원본 묶음을 잃는다).
+    Text text_;
     Vec4 padding_{};
     Delegate<void()> onClicked_;
     ActionButtonKind kind_ = ActionButtonKind::Default;

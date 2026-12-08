@@ -782,10 +782,13 @@ void VmSession::FailWait(uint32 node) noexcept {
 }
 
 void VmSession::EndEventWaits(uint64 publisher) noexcept {
+    // 엔진 Event 대기(binding)는 남긴다: 그 C++ Event는 엔진 객체의 것이라 격리 중에도 발행되고,
+    // 파괴면 발행자 정리(Clear)의 release가 host 수리 → DisconnectPublisher로 이월 항목 뒤에
+    // 끝낸다(연결과 같다 — 13장 d1-D3, d1b1 리뷰).
     for (uint32 index = 0; index < waits_.Size(); ++index) {
         const Wait& wait = waits_[index];
         if (wait.used && wait.kind == WaitKind::Event && wait.publisher == publisher &&
-            !wait.done && !wait.cancelled) {
+            wait.binding == 0 && !wait.done && !wait.cancelled) {
             FailWait(index);
         }
     }

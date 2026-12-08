@@ -1,6 +1,7 @@
 #include <SoundGraph/SoundGraphParameterValue.h>
 
 #include <Core/Move.h>
+#include <Platform/PlatformMath.h>
 
 // SoundGraph Clip·String·배열 파라미터 값 소유자다(Docs/Design/AudioSystem 3.57.31절).
 namespace rocks::soundgraph {
@@ -30,7 +31,8 @@ const SoundPcm* ParameterClipPcm(const SoundGraphClip* clip) noexcept {
 } // namespace
 
 SoundGraphParameterValue::SoundGraphParameterValue(Allocator& allocator) noexcept
-    : text_(allocator), array_(allocator), clips_(allocator), strings_(allocator) {
+    : text_(allocator), array_(allocator), clips_(allocator), strings_(allocator),
+      banks_(allocator) {
 }
 
 Made SoundGraphParameterValue::MakeClip(Allocator& allocator, SoundGraphClip clip) noexcept {
@@ -69,7 +71,7 @@ Made SoundGraphParameterValue::MakeScalarArray(Allocator& allocator, SoundPinTyp
                                                Span<const SoundValue> elements) noexcept {
     const SoundPinType element = SoundArrayElementType(arrayType);
     if (!IsSoundArrayType(arrayType) || element == SoundPinType::Clip ||
-        element == SoundPinType::String) {
+        element == SoundPinType::String || element == SoundPinType::WaveTableBank) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -165,10 +167,97 @@ Made SoundGraphParameterValue::MakeClipArray(Allocator& allocator,
     return Made::Success(SharedPtr<const SoundGraphParameterValue>(Move(made.Value())));
 }
 
+Made SoundGraphParameterValue::MakeWaveTable(Allocator& allocator,
+                                             Span<const float> samples) noexcept {
+    if (samples.Size() > MaxSoundGraphArray) {
+        return Made::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Array<SoundValue> elements(allocator);
+    if (!elements.TryReserve(samples.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const float sample : samples) {
+        if (!platform::PlatformMath::IsFinite(sample)) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        (void)elements.TryPushBack(SoundValue::Float(sample));
+    }
+
+    auto made = MakeParameterHolder(allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    SoundGraphParameterValue& holder = *made.Value().Get();
+    holder.array_.type = SoundPinType::FloatArray;
+    if (auto filled = FillSoundGraphArray(holder.array_, elements.View()); !filled) {
+        return Made::Failure(filled.Error());
+    }
+
+    holder.value_ = SoundValue::Of(SoundPinType::WaveTable);
+    holder.value_.arrayValue = &holder.array_;
+    return Made::Success(SharedPtr<const SoundGraphParameterValue>(Move(made.Value())));
+}
+
+Made SoundGraphParameterValue::MakeWaveTableBank(Allocator& allocator,
+                                                 WaveTableBankRef bank) noexcept {
+    auto made = MakeParameterHolder(allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    SoundGraphParameterValue& holder = *made.Value().Get();
+    holder.bank_ = Move(bank);
+    holder.value_ = SoundValue::Of(SoundPinType::WaveTableBank);
+    holder.value_.waveTableBankValue = holder.bank_.Get();
+    return Made::Success(SharedPtr<const SoundGraphParameterValue>(Move(made.Value())));
+}
+
+Made SoundGraphParameterValue::MakeWaveTableBankArray(Allocator& allocator,
+                                                      Span<const WaveTableBankRef> banks) noexcept {
+    if (banks.Size() > MaxSoundGraphArray) {
+        return Made::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto made = MakeParameterHolder(allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    SoundGraphParameterValue& holder = *made.Value().Get();
+    Array<SoundValue> elements(allocator);
+    if (!holder.banks_.TryReserve(banks.Size()) || !elements.TryReserve(banks.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const WaveTableBankRef& bank : banks) {
+        (void)holder.banks_.TryPushBack(bank);
+        SoundValue value = SoundValue::Of(SoundPinType::WaveTableBank);
+        value.waveTableBankValue = bank.Get();
+        (void)elements.TryPushBack(value);
+    }
+
+    holder.array_.type = SoundPinType::WaveTableBankArray;
+    if (auto filled = FillSoundGraphArray(holder.array_, elements.View()); !filled) {
+        return Made::Failure(filled.Error());
+    }
+
+    holder.value_ = SoundValue::Of(SoundPinType::WaveTableBankArray);
+    holder.value_.arrayValue = &holder.array_;
+    return Made::Success(SharedPtr<const SoundGraphParameterValue>(Move(made.Value())));
+}
+
 bool SoundGraphParameterValue::SameContent(const SoundGraphParameterValue& other) const noexcept {
     const SoundPinType type = value_.type;
     if (type != other.value_.type) {
         return false;
+    }
+
+    if (type == SoundPinType::WaveTableBank) {
+        return value_.waveTableBankValue == other.value_.waveTableBankValue;
     }
 
     if (type == SoundPinType::Clip) {
@@ -179,13 +268,16 @@ bool SoundGraphParameterValue::SameContent(const SoundGraphParameterValue& other
         return SameParameterText(value_.stringValue, other.value_.stringValue);
     }
 
-    if (!IsSoundArrayType(type) || array_.count != other.array_.count) {
+    // WaveTable은 Float 배열로 비교한다.
+    const SoundPinType arrayType =
+        type == SoundPinType::WaveTable ? SoundPinType::FloatArray : type;
+    if (!IsSoundArrayType(arrayType) || array_.count != other.array_.count) {
         return false;
     }
 
     for (uint32 index = 0; index < array_.count; ++index) {
-        const SoundValue left = SoundArrayElement(type, array_.View(), index);
-        const SoundValue right = SoundArrayElement(type, other.array_.View(), index);
+        const SoundValue left = SoundArrayElement(arrayType, array_.View(), index);
+        const SoundValue right = SoundArrayElement(arrayType, other.array_.View(), index);
         bool same = false;
         switch (left.type) {
         case SoundPinType::Float:
@@ -202,6 +294,9 @@ bool SoundGraphParameterValue::SameContent(const SoundGraphParameterValue& other
             break;
         case SoundPinType::Clip:
             same = ParameterClipPcm(left.clipValue) == ParameterClipPcm(right.clipValue);
+            break;
+        case SoundPinType::WaveTableBank:
+            same = left.waveTableBankValue == right.waveTableBankValue;
             break;
         default:
             same = SameParameterText(ParameterElementString(left), ParameterElementString(right));

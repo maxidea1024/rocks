@@ -105,6 +105,24 @@ bool ClippingRow::RemoveChild(Element& child) noexcept {
     return true;
 }
 
+Result<void> ClippingRow::ReplaceItem(usize index, const SharedPtr<Element>& item) noexcept {
+    if (index >= ItemCount() || !item) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 항목을 앞에 넣으면 옛 항목은 한 칸 뒤로 밀린다(넘침 버튼은 늘 마지막 자식이다). 넣기가
+    // 실패하면 옛 항목이 그대로 남는다.
+    auto inserted = TryInsertChild(index, item);
+    if (!inserted) {
+        return inserted;
+    }
+
+    (void)Element::RemoveChild(*ChildAt(index + 1));
+    auto rebuilt = RebuildActive();
+    InvalidateLayout();
+    return rebuilt;
+}
+
 usize ClippingRow::ItemCount() const noexcept {
     return ChildCount() - (overflow_ ? 1 : 0);
 }

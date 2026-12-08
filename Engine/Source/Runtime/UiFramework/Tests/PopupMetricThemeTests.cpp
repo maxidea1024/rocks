@@ -255,9 +255,10 @@ TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
     ThemeBench theme;
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
-    const SegmentOption options[] = {{.value = 0, .text = "A", .icon = icons::MenuCheck},
-                                     {.value = 1, .text = "B"},
-                                     {.value = 2, .text = "C"}};
+    const SegmentOption options[] = {
+        {.value = 0, .text = Text::FromValue("A"), .icon = icons::MenuCheck},
+        {.value = 1, .text = Text::FromValue("B")},
+        {.value = 2, .text = Text::FromValue("C")}};
     auto themed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
     auto fixed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
     REQUIRE(themed && fixed);

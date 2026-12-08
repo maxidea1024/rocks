@@ -365,9 +365,10 @@ TEST(UiFramework_SegmentedControlSingleSelection) {
     auto control =
         SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     REQUIRE(bench.shaper && control);
-    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
-                                     {.value = SegmentB, .text = "B", .toolTip = "Bee"},
-                                     {.value = SegmentC, .text = "C"}};
+    const SegmentOption options[] = {
+        {.value = SegmentA, .text = Text::FromValue("A")},
+        {.value = SegmentB, .text = Text::FromValue("B"), .toolTip = Text::FromValue("Bee")},
+        {.value = SegmentC, .text = Text::FromValue("C")}};
     REQUIRE(control.Value()->Initialize({.options = options, .fontSize = TestFontSize}));
     CHECK(*control.Value()->Value() == SegmentA);
     CHECK(control.Value()->GetAccessibleRole() == AccessibleRole::RadioGroup);
@@ -403,9 +404,9 @@ TEST(UiFramework_SegmentedControlCellsFitWidestLabel) {
     auto control =
         SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     REQUIRE(bench.shaper && control);
-    const SegmentOption options[] = {{.value = SegmentA, .text = "L"},
-                                     {.value = SegmentB, .text = "Center"},
-                                     {.value = SegmentC, .text = "R"}};
+    const SegmentOption options[] = {{.value = SegmentA, .text = Text::FromValue("L")},
+                                     {.value = SegmentB, .text = Text::FromValue("Center")},
+                                     {.value = SegmentC, .text = Text::FromValue("R")}};
     REQUIRE(control.Value()->Initialize({.options = options, .fontSize = TestFontSize}));
     REQUIRE(bench.Make(control.Value()));
     const Vec4 padding = DefaultSegmentedControlStyle().control.padding;
@@ -431,9 +432,10 @@ TEST(UiFramework_SegmentedControlMultiSelection) {
     auto control =
         SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     REQUIRE(bench.shaper && control);
-    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
-                                     {.value = SegmentB, .icon = icons::Search},
-                                     {.value = SegmentC, .text = "C", .visible = false}};
+    const SegmentOption options[] = {
+        {.value = SegmentA, .text = Text::FromValue("A")},
+        {.value = SegmentB, .icon = icons::Search},
+        {.value = SegmentC, .text = Text::FromValue("C"), .visible = false}};
     const uint64 initial[] = {SegmentA};
     REQUIRE(control.Value()->Initialize(
         {.options = options, .multiSelect = true, .initial = initial, .fontSize = TestFontSize}));
@@ -944,9 +946,9 @@ TEST(UiFramework_SegmentedControlFocusFollowsValuesAndSurvivesReentry) {
     auto shaper = MakeShaper(allocator);
     auto control = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, shaper);
     REQUIRE(shaper && control);
-    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
-                                     {.value = SegmentB, .text = "B"},
-                                     {.value = SegmentC, .text = "C"}};
+    const SegmentOption options[] = {{.value = SegmentA, .text = Text::FromValue("A")},
+                                     {.value = SegmentB, .text = Text::FromValue("B")},
+                                     {.value = SegmentC, .text = Text::FromValue("C")}};
     const uint64 last[] = {SegmentC};
     REQUIRE(control.Value()->Initialize({.options = options, .initial = last}));
     CHECK(control.Value()->FocusedSegment() == 2);

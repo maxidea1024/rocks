@@ -39,15 +39,19 @@ public:
 
     // environment(장치 mix rate·seed·재생 id)의 인스턴스를 쥔 생성기다. scope는 공유 상태 범위(장치
     // — 같은 scope의 인스턴스가 Random Get·Shuffle 공유 칸을 나눈다, null이면 공유
-    // 없음, 3.57.32절)다. 오류: 인스턴스 생성 오류(SoundGraphInstance::TryCreate), 할당 실패.
-    Result<UniquePtr<SoundGraphGenerator>> CreateGraph(Allocator& allocator,
-                                                       const SoundNodeEnvironment& environment,
-                                                       const void* scope = nullptr) noexcept;
+    // 없음, 3.57.32절)다. waveTableBanks는 재생 스냅숏의 bank 표다(SoundPlayable
+    // generatorWaveTableBanks — 3.57.47절 f10d1, 인스턴스가 쥔다). 오류: 인스턴스 생성
+    // 오류(SoundGraphInstance::TryCreate — bank 칸이 있는데 표가 없거나 수가 다름 InvalidArgument),
+    // 할당 실패.
+    Result<UniquePtr<SoundGraphGenerator>>
+    CreateGraph(Allocator& allocator, const SoundNodeEnvironment& environment,
+                const void* scope = nullptr,
+                SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks = {}) noexcept;
 
-    // 인스턴스만 만든다(재생 교체 — 3.57.10절). scope·오류는 CreateGraph와 같다.
-    Result<UniquePtr<SoundGraphInstance>> CreateInstance(Allocator& allocator,
-                                                         const SoundNodeEnvironment& environment,
-                                                         const void* scope) noexcept;
+    // 인스턴스만 만든다(재생 교체 — 3.57.10절). scope·bank 표·오류는 CreateGraph와 같다.
+    Result<UniquePtr<SoundGraphInstance>>
+    CreateInstance(Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope,
+                   SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks = {}) noexcept;
 
     const SharedPtr<const SoundGraphProgram>& Program() const noexcept {
         return program_;

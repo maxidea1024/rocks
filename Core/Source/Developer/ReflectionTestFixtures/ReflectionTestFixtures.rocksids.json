@@ -1910,8 +1910,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EventBeacon::limited",
+      "id": "6e152614e2984f33aee8eeb9148e5f55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EventBeacon::linked",
       "id": "bfcaf4eef8bb41669c0cdc6b56b86af9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EventBeacon::moved",
+      "id": "fb8ccb65a59744959816f68ffb7fba14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EventBeacon::noted",
+      "id": "a19aab2af69c4973a07b20961a3c4586",
       "aliases": [],
       "retired": false
     },
