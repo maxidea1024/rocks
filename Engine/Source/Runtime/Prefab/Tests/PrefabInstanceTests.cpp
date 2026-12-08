@@ -562,8 +562,8 @@ TEST(PrefabAnchor_NonUniformScaleWithRotatedRoots) {
 }
 
 // SetPrefabInstanceTransform 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported,
-// root 하나의 Mobility 위반 InvalidArgument(앞 root도 되돌아가 아무것도 바뀌지 않음), 항목이 사라진
-// id StaleHandle.
+// root 하나의 Mobility 위반 InvalidArgument(먼저 검사해 아무것도 바뀌지 않음), 파괴 대기 root
+// component는 건너뜀, 항목이 사라진 id StaleHandle.
 TEST(PrefabAnchor_SetTransformErrorsAndRollback) {
     InstanceScene scene(7);
     REQUIRE(scene.Ready());
@@ -586,7 +586,7 @@ TEST(PrefabAnchor_SetTransformErrorsAndRollback) {
         SetPrefabInstanceTransform(*scene.prefabs, PrefabInstanceId{}, params.transform).Error() ==
         ErrorCode::Unsupported);
 
-    // 둘째 root가 Static이면(시작한 게임 World) 옮기지 못하고 첫 root도 되돌아간다.
+    // 둘째 root가 Static이면(시작한 게임 World) 옮기지 못하고 첫 root도 바뀌지 않는다(먼저 검사).
     REQUIRE(scene.target->With<SceneComponent>(second, [](SceneComponent& value) noexcept {
         value.SetMobility(ComponentMobility::Static);
     }));
@@ -600,6 +600,14 @@ TEST(PrefabAnchor_SetTransformErrorsAndRollback) {
     const PrefabInstanceRecord* record = scene.prefabs->FindInstance(id);
     REQUIRE(record != nullptr);
     CHECK(SameTransform(record->transform, params.transform));
+
+    // 파괴 대기 root component(Actor는 살아 있음)는 건너뛰고 나머지 root를 옮긴다.
+    REQUIRE(scene.target->DestroyComponent(second));
+    REQUIRE(SetPrefabInstanceTransform(*scene.prefabs, id, moved));
+    auto movedAnchor = scene.target->GetComponentAnchor(first);
+    REQUIRE(movedAnchor);
+    CHECK(SameTransform(movedAnchor.Value(), moved));
+    CHECK(SameTransform(record->transform, moved));
 
     REQUIRE(scene.target->DestroyActor(spawned.Value().actors[0]));
     REQUIRE(scene.target->DestroyActor(spawned.Value().actors[1]));

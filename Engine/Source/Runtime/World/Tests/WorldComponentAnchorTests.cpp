@@ -279,8 +279,8 @@ TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
 }
 
 // 오류: 무효 Transform·SceneComponent 아님·레코드 없음 InvalidArgument, 파괴 대기 Destroyed,
-// 시작한 게임 World의 Static InvalidArgument(편집 World는 된다). Component 파괴 정리 뒤 앵커가
-// 없다.
+// 시작한 게임 World의 Static InvalidArgument(편집 World는 된다 — 일괄도 하나라도 거부면 아무것도
+// 바뀌지 않는다). Component 파괴 정리 뒤 앵커가 없다.
 TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
     for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
         Fixture fixture(kind);
@@ -308,6 +308,22 @@ TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
         auto anchoredStatic = world.SetComponentAnchor(staticScene.Value(), At(1.0, 0.0, 0.0));
         CHECK(kind == WorldKind::Game ? anchoredStatic.Error() == ErrorCode::InvalidArgument
                                       : anchoredStatic.IsOk());
+
+        // 일괄(SetComponentAnchors)은 모두 검사한 뒤 바꾼다: 하나라도 거부되면 앞 component도
+        // 바뀌지 않는다.
+        const ObjectHandle pair[] = {scene, staticScene.Value()};
+        auto batch = world.SetComponentAnchors(pair, At(3.0, 0.0, 0.0));
+        if (kind == WorldKind::Game) {
+            CHECK(batch.Error() == ErrorCode::InvalidArgument);
+            CHECK(world.GetComponentAnchor(scene).Error() == ErrorCode::NotFound);
+        } else {
+            REQUIRE(batch);
+            auto first = world.GetComponentAnchor(scene);
+            auto second = world.GetComponentAnchor(staticScene.Value());
+            REQUIRE(first && second);
+            CHECK(NearVector(first.Value().translation, 3.0, 0.0, 0.0));
+            CHECK(NearVector(second.Value().translation, 3.0, 0.0, 0.0));
+        }
 
         REQUIRE(world.SetComponentAnchor(scene, At(1.0, 0.0, 0.0)));
         REQUIRE(world.DestroyComponent(scene));

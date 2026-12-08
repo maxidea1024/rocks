@@ -95,11 +95,12 @@ struct PrefabInstanceRecord {
 //   if (node) { use(node.Value()); }
 // 추적 인스턴스 instance를 transform으로 옮긴다(배치 이동 — Docs/Design/Prefab 14.6절). 살아 있는
 // 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고(자손은 dirty 전파로 따라온다) 항목
-// transform을 갱신한다. 부착을 바꿔 앵커가 지워진 root는 옮기지 않는다. Game 스레드에서 부른다.
+// transform을 갱신한다. 부착을 바꿔 앵커가 지워진 root·파괴 대기 root는 옮기지 않는다. 모든 root를
+// 먼저 검사하고 바꾼다(World::SetComponentAnchors). Game 스레드에서 부른다.
 //
 // 오류: 무효 Transform InvalidArgument, 추적하지 않은 spawn의 id Unsupported, 낡은 id StaleHandle,
-// root의 Mobility 위반(시작한 게임 World의 Static) InvalidArgument — 실패하면 아무 root도 바뀌지
-// 않는다, 할당 실패 OutOfMemory.
+// root의 Mobility 위반(시작한 게임 World의 Static·Stationary) InvalidArgument, 할당 실패
+// OutOfMemory — 실패하면 아무 root도 바뀌지 않고 통지도 없다.
 //
 // 사용 예:
 //   Transform at = record->transform;
