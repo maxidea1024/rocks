@@ -395,7 +395,16 @@ public:
 
     // ---- async(SparksRuntime 2.4절 — LC6c) ----
 
-    // 시계를 진행하고(프레임 +1) 가변 재개 단계(새 스크립트 단계 — 이월 항목 전달 포함)를 돈다:
+    // 호스트 프레임의 경계를 연다(프레임 +1 — 호스트 프레임의 첫 스크립트 단계, ScriptWorld의
+    // ScriptInput). 그 뒤 같은 프레임의 Advance는 프레임을 다시 올리지 않으므로, 재개 단계 앞에서
+    // 등록한 NextTick·Delay(0 이하) 대기는 그 프레임이 아니라 다음 프레임의 재개 단계에서 풀린다(SL
+    // 6.1절). 부르지 않으면 Advance가 프레임을 올린다(단독 VM). Advance 없이 두 번 부르면 프레임이
+    // 두 번 오른다(부를 때마다 경계 하나 — 빠진 재개 단계는 대기를 늦출 뿐이다). 실패: 닫혔거나
+    // 실행 중이면 InvalidArgument.
+    Result<void> BeginFrame() noexcept;
+
+    // 시계를 진행하고(프레임 +1 — BeginFrame이 연 프레임이면 올리지 않는다) 가변 재개 단계(새
+    // 스크립트 단계 — 이월 항목 전달 포함)를 돈다:
     // 단계 시작 때 기한이 된 Delay·NextTick 대기의 실행을 (등록 프레임, instance 생성 번호, 등록
     // 순번) 순으로 재개한다. 재개된 실행은 Deliveries에 resumed로 남는다. 실패: 실행 중이거나
     // delta가 유한한 0 이상이 아니면 InvalidArgument, 할당 실패는 OutOfMemory.
@@ -428,6 +437,12 @@ public:
     // 남은(다음 단계로 넘긴) 요청 수다.
     uint32 PendingRequests() const noexcept {
         return static_cast<uint32>(requests_.Size());
+    }
+
+    // 지금 VM 프레임 번호다(호스트 프레임마다 하나 — BeginFrame, 그것이 없으면 Advance가 올린다;
+    // 재개 순서 키·대기 판정의 시계). 진단·시험용이다.
+    uint64 Frame() const noexcept {
+        return frame_;
     }
 
     // 적용 루프가 64회 안에 끝나지 않아 요청을 다음 단계로 넘긴 횟수다(보고).
@@ -901,6 +916,8 @@ private:
     double gameTime_ = 0.0;
     double uiTime_ = 0.0;
     uint64 frame_ = 0;
+    // BeginFrame이 이번 프레임을 열었는지다(그 프레임의 Advance는 frame_을 올리지 않는다).
+    bool frameBegun_ = false;
     uint64 fixedStep_ = 0;
     uint64 nextWaitOrder_ = 1;
     uint32 currentInstance_ = NoBytecodeIndex; // 실행 중인 조각의 instance(정지 실행의 주인)

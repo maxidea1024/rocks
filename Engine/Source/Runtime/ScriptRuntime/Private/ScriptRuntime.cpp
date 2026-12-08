@@ -187,6 +187,18 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
 
     auto probe = registry.NewObject<Object>(access, record.id);
     if (!probe) {
+        // World registry는 WorldOnly 클래스(Sparks Actor·component)를 그 World의 생성으로만 만든다
+        // (RegistryPolicy::worldOnlyCreationKey) — 설계상 탐침이 없는 경우라 Info로 남긴다.
+        auto lease = registry.Types().Acquire(record.id);
+        if (probe.Error() == ErrorCode::Unsupported && lease &&
+            HasFlag(lease.Value().Schema().flags, TypeFlags::WorldOnly)) {
+            Log::Info(LogScriptRuntime,
+                      "Sparks class {Class}: class defaults check skipped, this registry creates "
+                      "WorldOnly objects only through its World",
+                      record.name.View());
+            return Result<void>::Success();
+        }
+
         Log::Warning(LogScriptRuntime,
                      "Sparks class {Class}: class defaults check skipped, a probe object could not "
                      "be created ({Error})",

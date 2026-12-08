@@ -1203,6 +1203,16 @@ Result<void> VmSession::ResumeDone(bool fixedPhase) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> VmSession::BeginFrame() noexcept {
+    if (closed_ || execution_.running_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ++frame_;
+    frameBegun_ = true;
+    return Result<void>::Success();
+}
+
 Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) noexcept {
     if (closed_ || execution_.running_ || !math::IsFinite(gameDelta) || !math::IsFinite(uiDelta) ||
         gameDelta < 0.0 || uiDelta < 0.0) {
@@ -1235,7 +1245,13 @@ Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) n
         }
     }
 
-    ++frame_;
+    // BeginFrame이 연 프레임이면 이미 올렸다(재개 단계 앞에서 등록한 대기는 다음 프레임 — SL
+    // 6.1절).
+    if (!frameBegun_) {
+        ++frame_;
+    }
+
+    frameBegun_ = false;
     gameTime_ += gameDelta;
     uiTime_ += uiDelta;
     for (uint32 index = 0; index < waits_.Size(); ++index) {
