@@ -89,6 +89,10 @@ Result<void> ColorBlock::SetCornerRadius(Vec4 radius) noexcept {
     return Result<void>::Success();
 }
 
+Vec4 ColorBlock::GetCornerRadius() const noexcept {
+    return cornerRadius_;
+}
+
 Result<void> ColorBlock::SetSize(Vec2 size) noexcept {
     if (!size.IsFinite() || size.x < 0 || size.y < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

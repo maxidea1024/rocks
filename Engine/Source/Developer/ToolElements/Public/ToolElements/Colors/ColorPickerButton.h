@@ -12,12 +12,10 @@ class ColorPicker;
 class ColorThemeStore;
 class TextShaper;
 
-// 선택기 버튼 견본 크기(원하는 크기 — 폭은 받은 만큼 채운다), 테두리 안 여백·반경이다(UE
-// ColorStructCustomization 175·190행, ColorPicker.RoundedSolidBackground = InputFocusRadius).
-// 여백은 테두리 1 + 입력 바탕 띠 1이다(Rocks — UE는 1이라 견본이 테두리에 붙어 답답하다, 35.11).
+// 선택기 버튼 견본 크기(원하는 크기 — 폭은 받은 만큼 채운다)와 테두리 두께다(UE
+// ColorStructCustomization 175·190행). 테두리 안 여백·반경은 활성 "ColorPicker" 항목의
+// pickerButtonPadding·pickerButtonRadius다(42.7절 UWS4b2 — 기본 2·4, 견본은 동심 반경).
 inline constexpr Vec2 ColorPickerButtonSwatchSize{70.0f, 20.0f};
-inline constexpr Vec4 ColorPickerButtonPadding{2, 2, 2, 2};
-inline constexpr float ColorPickerButtonBorderRadius = 4.0f;
 inline constexpr float ColorPickerButtonOutlineWidth = 1.0f;
 
 // 색 견본을 보이고 누르면 고급 선택기를 팝업으로 여는 버튼이다(Docs/Design/UiToolkit 25.6절 — UE
@@ -65,6 +63,7 @@ public:
     ColorPicker* Picker() const noexcept;
 
 private:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     Result<SharedPtr<Element>> MakePicker() noexcept;
     void ShowColor(LinearColor color) noexcept;
 

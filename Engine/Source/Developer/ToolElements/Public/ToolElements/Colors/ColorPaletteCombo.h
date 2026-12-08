@@ -15,13 +15,13 @@ class ColorBlock;
 class ColorPaletteGrid;
 class ColorPicker;
 class ColorThemeStore;
+class HorizontalStack;
 class TextLabel;
 class TextShaper;
 
-// 콤보 견본 크기·반경이다(Docs/Design/UiToolkit 25.9절 — 16×16, 반경 2).
+// 콤보 견본 크기다(Docs/Design/UiToolkit 25.9절 — 16×16). 견본 반경·칸 사이는 테마 칸이다
+// (`ColorPickerStyle::paletteSwatchRadius`·`paletteComboGap` — 42.7절 UWS4b1).
 inline constexpr Vec2 ColorPaletteComboSwatchSize{16.0f, 16.0f};
-inline constexpr Vec4 ColorPaletteComboSwatchRadius{2.0f, 2.0f, 2.0f, 2.0f};
-inline constexpr float ColorPaletteComboGap = 6.0f;
 
 // 정해진 색 중에서 고르는 콤보다(Docs/Design/UiToolkit 25.9절 — Rocks 추가). 버튼 = 색 견본 + 이름
 // + 펼침 화살표(ComboBox 스타일). 펼침 = ColorPaletteGrid(테마 slot 묶음·앱 팔레트·최근 색·
@@ -88,6 +88,8 @@ private:
     String displayName_;
     SharedPtr<ColorBlock> swatch_;
     SharedPtr<TextLabel> nameLabel_;
+    // 견본 | 이름 | 화살표 줄이다(칸 사이를 테마로 다시 넣는다).
+    SharedPtr<HorizontalStack> row_;
     // 다음 펼침이 고급 선택기인지다("More..." 뒤 한 번).
     bool pickerMode_ = false;
     // 선택기를 열기 전 값이다(취소가 되돌린다 — 테마 slot이면 slot 그대로).

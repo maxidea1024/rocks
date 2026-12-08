@@ -1,0 +1,84 @@
+#pragma once
+
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <Object/AssetId.h>
+#include <Core/Containers/Array.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+
+class ObjectRegistry;
+class Package;
+class SkeletalMesh;
+class Skeleton;
+
+// 쿠킹 LOD 하나의 렌더 몫이다(Docs/Design/EngineRuntime 38.5절 — SkinnedRenderLod에서 복사).
+struct SkinnedMeshLodInfo {
+    explicit SkinnedMeshLodInfo(Allocator& allocator) noexcept
+        : requiredBones(allocator), boneMap(allocator), morphTargets(allocator),
+          morphDriven(allocator) {
+    }
+
+    // 평가할 메시 본 번호(오름차순)다.
+    Array<uint16> requiredBones;
+    // skinning 행렬 순서의 메시 본 번호다(LOD 통합 bone map).
+    Array<uint16> boneMap;
+    // morph target(이름·항목 수 — 렌더가 쓰는 stream 자리 그대로)과 morph 커브로 움직이는지다.
+    Array<SkinnedMorphTarget> morphTargets;
+    Array<bool> morphDriven;
+};
+
+// 같은 skinned 메시 객체를 읽은 컴포넌트들이 나누는 로드 사본이다(38.5절, ERD106 — 33.5절 공유
+// 값). 만든 뒤 바꾸지 않는다. 두 몫이다:
+//   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves.
+//   렌더 몫(쿠킹 데이터가 있을 때): lods·inverseBindMatrices. 편집기 패키지는 비어 있다.
+//
+// 사용 예(로드 통지 안 — 33.4절):
+//   auto shared = ready.loader->FindShared<SkinnedMeshShared>(ready);
+//   // 없으면: ReadSkinnedMeshShared(mesh, skeleton, &package, &registry, *made) 뒤 AddShared
+//
+// 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
+struct SkinnedMeshShared final : ComponentAssetShared {
+    explicit SkinnedMeshShared(Allocator& allocator) noexcept
+        : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
+          inverseBindMatrices(allocator) {
+    }
+
+    // 렌더 몫이 있는지다(LOD가 하나 이상).
+    bool HasRenderData() const noexcept {
+        return !lods.IsEmpty();
+    }
+
+    // 메시 본·가상 본·소켓·참조 pose다(AR1).
+    PoseSkeleton bones;
+    // 메시 지역 공간의 확장 bounds다(UE USkinnedAsset::GetBounds, cm).
+    ComponentBounds bounds;
+    // 메시 최소 LOD(플랫폼 기본값 — UE GetMinLodIdx)다.
+    int32 meshMinLod = 0;
+    // 메시 머티리얼 슬롯 수와 슬롯 머티리얼 에셋 id다(대표 에셋이 아니면 null).
+    usize materialSlotCount = 0;
+    Array<AssetId> renderSlotMaterials;
+    // morph 표시가 있는 커브 이름이다(스켈레톤 커브 정보 isMorphTarget — AnimationRuntime 9.3절).
+    Array<Name> morphCurves;
+    // 쿠킹 LOD 순 렌더 몫이다.
+    Array<SkinnedMeshLodInfo> lods;
+    // 메시 본 수 × SkinnedInverseBindMatrixBytes byte다(렌더 몫이 있을 때만).
+    Array<uint8> inverseBindMatrices;
+    // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
+    uint64 generation = 0;
+};
+
+// 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost
+// Package이고, registry는 슬롯 머티리얼 id를 읽을 에셋 Registry다(null이면 슬롯 머티리얼은
+// null). 둘 다 그 Registry 소유 스레드에서 부른다.
+//
+// 오류: PoseSkeleton 만들기 실패(그 오류 — failure·report는 Warning으로 남긴다), 할당 실패. 렌더
+// 몫 bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치) Warning을 남기고 렌더 몫만 비운다(pose
+// 몫은 남는다 — 조용히 넘기지 않는다).
+ROCKS_WORLDINTEGRATION_API Result<void>
+ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton, const Package* package,
+                      ObjectRegistry* registry, SkinnedMeshShared& out) noexcept;
+
+} // namespace rocks

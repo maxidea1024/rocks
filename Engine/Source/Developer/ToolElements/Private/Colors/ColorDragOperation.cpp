@@ -6,13 +6,6 @@
 
 namespace rocks::ui {
 
-namespace {
-
-// 견본 모서리 반경이다(UE CornerRadius 4).
-constexpr Vec4 ColorDragSwatchRadius{4, 4, 4, 4};
-
-} // namespace
-
 ColorDragOperation::ColorDragOperation(Allocator& allocator) noexcept : label_(allocator) {
 }
 
@@ -26,6 +19,9 @@ Result<void> ColorDragOperation::Initialize(const Args& args) noexcept {
         return copied;
     }
 
+    const ColorPickerStyle& look = args.style ? *args.style : DefaultColorPickerStyle();
+    background_ = look.multipleValuesBackground;
+    swatchRadius_ = look.themeSwatchRadius;
     hsv_ = args.hsv;
     useAlpha_ = args.useAlpha;
     srgbPreview_ = args.srgbPreview;
@@ -86,11 +82,11 @@ Result<SharedPtr<Element>> ColorDragOperation::MakeDecorator(Allocator& allocato
     }
 
     if (built) {
-        built = block.SetCornerRadius(ColorDragSwatchRadius);
+        built = block.SetCornerRadius({swatchRadius_, swatchRadius_, swatchRadius_, swatchRadius_});
     }
 
     if (built) {
-        built = frame.Value()->SetStyleBrush(DefaultColorPickerStyle().multipleValuesBackground);
+        built = frame.Value()->SetStyleBrush(background_);
     }
 
     if (built) {

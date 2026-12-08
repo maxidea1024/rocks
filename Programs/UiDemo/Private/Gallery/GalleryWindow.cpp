@@ -3,8 +3,6 @@
 #include "MainMenu.h"
 
 #include "ColorsPage.h"
-#include "ContentBrowser/BrowserPage.h"
-#include "ContentBrowser/BrowserDetails.h"
 #include "GalleryMaterials.h"
 #include "IconsPage.h"
 #include "Outliner/OutlinerPage.h"
@@ -65,7 +63,7 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
 
     // 끌기 후보는 요소가 창에 붙을 때 스스로 등록한다(DragCandidateLink — 36.3절).
     return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area,
-                                  browserDock_, layout_.docking, &openProjectSettings_);
+                                  layout_.docking, &openProjectSettings_);
 }
 
 void GalleryWindow::SetProjectSettingsOpen(Delegate<void()>&& callback) noexcept {
@@ -242,14 +240,6 @@ const EffectsPage& GalleryWindow::Effects() const noexcept {
 
 EditorPartsPage& GalleryWindow::EditorParts() noexcept {
     return editorParts_;
-}
-
-BrowserView* GalleryWindow::ContentBrowser() const noexcept {
-    return contentBrowser_.Get();
-}
-
-const SharedPtr<DockManager>& GalleryWindow::BrowserDocking() const noexcept {
-    return browserDock_;
 }
 
 OutputLogView* GalleryWindow::OutputLog() const noexcept {
@@ -478,55 +468,6 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         outliner_ = outliner.Value();
         result = AddTab(dock, OutlinerTab, outliner_);
-    }
-
-    if (result) {
-        auto browser = BuildContentBrowserPage(context_);
-        if (!browser) {
-            return Fail("content browser page", browser);
-        }
-
-        contentBrowser_ = browser.Value();
-        auto browserDock = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
-        auto assetsHeader = MakeText(context_, BrowserAssetsTab);
-        auto detailsHeader = MakeText(context_, DetailsTab);
-        if (!browserDock) {
-            return Fail("content browser dock", browserDock);
-        }
-
-        if (auto shared = ShareDockShaper(*browserDock.Value()); !shared) {
-            return Fail("content browser dock shaper", shared);
-        }
-
-        if (!assetsHeader) {
-            return Fail("content browser assets tab label", assetsHeader);
-        }
-
-        if (!detailsHeader) {
-            return Fail("content browser details tab label", detailsHeader);
-        }
-
-        browserDock_ = browserDock.Value();
-        contentBrowser_->SetDetailsDock(browserDock_.Get());
-        result = browserDock_->RegisterTab(
-            {BrowserAssetsTab, assetsHeader.Value(), contentBrowser_, DockRole::Panel, true});
-        if (result) {
-            result = browserDock_->RegisterTab({DetailsTab, detailsHeader.Value(),
-                                                contentBrowser_->Details(), DockRole::Panel, true});
-        }
-
-        if (result) {
-            result = browserDock_->OpenTab(BrowserAssetsTab);
-        }
-
-        if (result) {
-            result = browserDock_->Dock(DetailsTab, BrowserAssetsTab, DockSide::Right,
-                                        BrowserDetailsFraction);
-        }
-
-        if (result) {
-            result = AddTab(dock, ContentBrowserTab, browserDock_);
-        }
     }
 
     if (result) {

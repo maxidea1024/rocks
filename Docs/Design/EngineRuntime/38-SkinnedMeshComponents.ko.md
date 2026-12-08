@@ -94,9 +94,11 @@ setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바
 33장 계약 그대로다. slot은 `ComponentMeshAssetSlot`(0), 기대 타입은 `SkinnedAsset`.
 
 **공유 값** `SkinnedMeshShared` : `ComponentAssetShared`(33.5절 — 같은 메시 객체를 읽은 컴포넌트들이 하나를 나눈다, 만든 뒤 바꾸지 않는다). 두 몫으로 나눈다:
-- **pose 몫**(늘 있다): `bones`(`PoseSkeleton` — AR1 `BuildPoseSkeleton(mesh, *mesh.skeleton)`. 실패면 Warning, 공유 값 없음. 보고 경고는 Warning 로그 — AnimationRuntime 3장), 확장 bounds(`renderData.box`·`sphereRadius` + `positiveBoundsExtension`·`negativeBoundsExtension`), 메시 최소 LOD(`minLod` 기본 플랫폼 값), 머티리얼 슬롯 수와 슬롯 머티리얼 AssetId(30.3절 `StaticMeshLoadInfo`와 같은 형식 — 공용 도우미로 뽑는다), morph 커브 이름(스켈레톤 커브 정보 `isMorphTarget`과 메시 커브 정보의 합집합 — AnimationRuntime 9.3절).
+- **pose 몫**(늘 있다): `bones`(`PoseSkeleton` — AR1 `BuildPoseSkeleton(mesh, *mesh.skeleton)`. 실패면 Warning, 공유 값 없음. 보고 경고는 Warning 로그 — AnimationRuntime 3장), 확장 bounds(`renderData.box`·`sphereRadius` + `positiveBoundsExtension`·`negativeBoundsExtension`), 메시 최소 LOD(`minLod` 기본 플랫폼 값), 머티리얼 슬롯 수와 슬롯 머티리얼 AssetId(30.3절 `StaticMeshLoadInfo`와 같은 형식 — 공용 도우미로 뽑는다), morph 커브 이름(스켈레톤 커브 정보 `isMorphTarget` — AnimationRuntime 9.3절. UE는 메시 커브 정보(`UAnimCurveMetaData`)도 합치지만 Rocks `SkeletalMesh`에는 커브 정보가 없다 — 메시 에셋이 들이면 여기서 합친다).
 - **렌더 몫**(쿠킹 데이터가 있을 때): LOD별(`SkinnedRenderLod` 순) `requiredBones`·`boneMap` 복사, morph target 이름·driven 표(`MarkMorphDrivenTargets`), 데이터가 있는 LOD 표지(UE `GetFirstValidLODIdx`), `inverseBindMatrices` byte 복사. 쿠킹은 inverse bind와 LOD bulk를 패키지 안 bulk로 싣는다(`SkeletalMeshCook.cpp:762·777` — 기본 배치) — 33.5절 패키지 bulk 복사다. 편집기 패키지(쿠킹 전)는 LOD가 없고 inverse bind가 빈 참조다(MeshAnimationAssets 6.7.1절 7): 렌더 몫만 비우고 pose 몫은 둔다(편집기·Tryout에서도 본·소켓 질의가 된다). LOD 수가 0이면 skinning 출력이 없다.
 - `generation`: 만들 때마다 늘어나는 프로세스 단위 번호(skinning 이력 키 — 38.7절, 주소 재사용에 안전하다).
+- 확장 bounds는 Mesh `SkeletalMeshExtendedBounds`다(UE `CalculateExtendedBounds` — 확장이 0이어도 상자로 다시 만들어 반지름이 반 대각선이다, 정적 메시와 다르다). bounds 합치기는 Core `UnionBoxSphereBounds`(UE `FBoxSphereBounds::operator+`)다.
+- 읽기 함수는 `ReadSkinnedMeshShared(mesh, skeleton, package, registry, out)`(공개 — 시험·도구도 쓴다)다. 통지 안에서는 메시의 `skeleton` hard 참조와 outermost Package를 Registry에서 푼다.
 
 컴포넌트는 `SharedPtr<const SkinnedMeshShared>`를 쥔다(ERD106 — 메시 하나에 컴포넌트 수백(군중)이어도 PoseSkeleton·LOD 표는 하나다). 넣기·지우기(`ApplyLoadedSkinnedMesh`·`ClearLoadedSkinnedMesh`)는 30.3절 `ApplyLoadedMeshInfo`와 같은 순서다: 요청 참조 대조(ERD64), 그리고 메시 교체 초기화(UE `SetSkinnedAssetAndUpdate` — `SkinnedMeshComponent.cpp:2759–2818`):
 1. 예측 LOD를 0으로, component 공간 변환을 다시 잡고(참조 pose — CM7c1), 본 숨김 상태를 새 본 수의 Visible로(CM7c1), skinning 이력 무효(CM7c2), morph 가중치 비움(CM7c2).
@@ -169,5 +171,5 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 
 시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
 1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
-2. CM7b: 로드 사본(에셋 Registry SkeletalMesh·Skeleton), 같은 메시 두 컴포넌트가 공유 값 하나, 렌더 몫 없는 메시(pose 몫만), 요청 참조 불일치 거부, 다른 SkinnedAsset 파생 Warning, 교체 초기화, bounds(확장·scale·위치 포함), 슬롯 수·렌더 머티리얼 해석, 시작 준비 대기·해제.
+2. CM7b(구현): 공유 사본(본·소켓·bounds·최소 LOD·슬롯·morph 커브·세대 번호), 렌더 몫 없는 메시(pose 몫만), 패키지 없는 렌더 몫(Warning·pose 몫 유지), 요청 참조 불일치·null 거부, 같은 사본을 두 컴포넌트가 나눔, 슬롯 수·overlay 상한·렌더 머티리얼 해석, 메시 교체가 사본을 지움, loader 없는 World는 대기 없음, bounds(사본 없음·scale·위치 포함)와 합치기 식. 남은 시험: 쿠킹 패키지 bulk를 읽는 렌더 몫과 loader 통지 경로(대기·교체·늦은 통지 — StaticMesh `MeshLoad_` 시험 장치를 skeletal 쿠킹 패키지로 넓히는 일, CM7c2 렌더 출력과 함께)·다른 SkinnedAsset 파생(지금 파생이 없다).
 3. CM7c: 이름 질의·소켓 대체·공간 넷, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent), LOD 우선순위 다섯 갈래·최소 자르기·override가 메시 최소보다 낮음·bias, skinning 이력 이어짐·LOD·메시 바뀜, morph disable·CVar 상한, leader 가장 위 연결·고리 거부·표 밖 본·숨김·LOD 따르기·leader 소멸.

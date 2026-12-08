@@ -1,3 +1,6 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
@@ -9,25 +12,30 @@ namespace rocks::ui {
 
 namespace {
 
-// 견본 모서리다(바깥 반경 4에서 여백 2를 뺀 동심 반경 — UE 견본은 4).
-constexpr Vec4 SwatchRadius{2, 2, 2, 2};
+constexpr LogCategory LogColorPickerButton{"ToolElements.ColorPickerButton"};
+
+// 견본 모서리다(바깥 반경에서 여백을 뺀 동심 반경 — 기본 4 − 2 = 2, UE 견본은 4).
+Vec4 SwatchRadii(const ColorPickerStyle& look) noexcept {
+    const float radius = math::Max(0.0f, look.pickerButtonRadius - look.pickerButtonPadding);
+    return {radius, radius, radius, radius};
+}
 
 // 견본 테두리 버튼이다(UE ColorStructCustomization 170–191행의 테두리 색 — 평소 InputOutline·올림
-// Hover, 541–546행): 입력 바탕 둥근 칸에 테두리 1을 두르고 여백 2 안에 견본을 둔다(테두리와 견본
-// 사이 1 px 입력 바탕 띠 — Rocks).
-ButtonStyle SwatchButtonStyle() noexcept {
+// Hover, 541–546행): 입력 바탕 둥근 칸에 테두리 1을 두르고 여백(기본 2) 안에 견본을 둔다(테두리와
+// 견본 사이 1 px 입력 바탕 띠 — Rocks, UE는 1이라 견본이 테두리에 붙어 답답하다, 35.11).
+ButtonStyle SwatchButtonStyle(const ColorPickerStyle& look) noexcept {
     const StyleBrush outline =
-        StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerButtonBorderRadius,
-                               ThemeSlot::InputOutline, ColorPickerButtonOutlineWidth);
-    const StyleBrush hover =
-        StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerButtonBorderRadius, ThemeSlot::Hover,
+        StyleBrush::RoundedBox(ThemeSlot::Input, look.pickerButtonRadius, ThemeSlot::InputOutline,
                                ColorPickerButtonOutlineWidth);
+    const StyleBrush hover = StyleBrush::RoundedBox(
+        ThemeSlot::Input, look.pickerButtonRadius, ThemeSlot::Hover, ColorPickerButtonOutlineWidth);
+    const float padding = look.pickerButtonPadding;
     return {.normal = outline,
             .hovered = hover,
             .pressed = hover,
             .disabled = outline,
-            .normalPadding = ColorPickerButtonPadding,
-            .pressedPadding = ColorPickerButtonPadding};
+            .normalPadding = {padding, padding, padding, padding},
+            .pressedPadding = {padding, padding, padding, padding}};
 }
 
 ColorBlockAlphaMode SwatchAlphaMode(bool useAlpha) noexcept {
@@ -61,7 +69,7 @@ Result<void> ColorPickerButton::Initialize(float fontSize) noexcept {
     }
 
     if (ready) {
-        ready = block.SetCornerRadius(SwatchRadius);
+        ready = block.SetCornerRadius(SwatchRadii(DefaultColorPickerStyle()));
     }
 
     if (!ready) {
@@ -77,7 +85,7 @@ Result<void> ColorPickerButton::Initialize(float fontSize) noexcept {
          .makeMenu = MenuFactory::CreateLambda([this]() noexcept { return MakePicker(); }),
          .placement = MenuPlacement::Below});
     if (built) {
-        built = SetStyle(SwatchButtonStyle());
+        built = SetStyle(SwatchButtonStyle(DefaultColorPickerStyle()));
     }
 
     if (!built) {
@@ -98,6 +106,27 @@ Result<void> ColorPickerButton::Initialize(float fontSize) noexcept {
     }));
     initialized_ = true;
     return Result<void>::Success();
+}
+
+void ColorPickerButton::ApplyStyles(const UiHostServices& host) noexcept {
+    MenuAnchor::ApplyStyles(host);
+    if (!swatch_) {
+        return;
+    }
+
+    // 테두리 여백·반경과 동심 견본 반경은 활성 "ColorPicker" 항목이다(42.7절 UWS4b2).
+    const ColorPickerStyle* found = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
+    const ColorPickerStyle& look = found ? *found : DefaultColorPickerStyle();
+    auto applied = SetStyle(SwatchButtonStyle(look));
+    if (applied) {
+        applied = swatch_->SetCornerRadius(SwatchRadii(look));
+    }
+
+    if (!applied) {
+        Log::Warning(LogColorPickerButton,
+                     "The color picker button could not take the theme style: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 Result<SharedPtr<Element>> ColorPickerButton::MakePicker() noexcept {

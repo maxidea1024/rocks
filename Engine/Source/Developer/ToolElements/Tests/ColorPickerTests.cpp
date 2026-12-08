@@ -440,16 +440,37 @@ TEST(ToolElements_ColorPickerLayoutFollowsTheme) {
     wide.rowGap += 6;
     wide.columnGap += 10;
     wide.sliderLabelGap = 12;
+    wide.sliderGap += 2;
     REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
     REQUIRE(bench.Relayout());
     REQUIRE(bench.Relayout());
     // 폭: 바탕 여백 둘 + 열 간격, 높이: 바탕 여백 둘 + 행 간격 둘(테마 막대 없음).
     const Vec2 after = bench.picker->ComputeDesiredSize(1);
     CHECK(after.x == before.x + 4 * 2 + 10);
-    CHECK(after.y == before.y + 4 * 2 + 6 * 2);
+    CHECK(after.y == before.y + 4 * 2 + 6 * 2 + 2 * 3);
     CHECK(bench.picker->ActiveArea()->GetGeometry().render.Apply({}).y == top + wide.padding);
     CHECK(bench.picker->Slider(ColorPickerChannel::Red)->BarBounds().min.x ==
           ColorSliderLabelWidth + 12);
+    // 2행 막대 사이, 오른쪽 열 끝 = 견본 열 끝(내용 폭), 16진 상자는 열 오른쪽 끝이다.
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const auto topOf = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).y;
+    };
+    const ColorSlider& red = *bench.picker->Slider(ColorPickerChannel::Red);
+    const ColorSlider& green = *bench.picker->Slider(ColorPickerChannel::Green);
+    const ColorSlider& hue = *bench.picker->Slider(ColorPickerChannel::Hue);
+    CHECK(topOf(green) - topOf(red) == ColorSliderHorizontalSize.y + wide.sliderGap);
+    const float areaLeft = left(*bench.picker->ActiveArea());
+    const float contentRight =
+        areaLeft + ColorPickerAreaSize.x + wide.columnGap + ColorPickerPreviewSize.x;
+    CHECK(left(hue) + hue.GetGeometry().size.x == contentRight);
+    CHECK(red.GetGeometry().size.x == hue.GetGeometry().size.x);
+    CHECK(left(hue) - (left(red) + red.GetGeometry().size.x) == wide.rowGap);
+    REQUIRE(bench.picker->HexBox());
+    CHECK(left(*bench.picker->HexBox()) + bench.picker->HexBox()->GetGeometry().size.x ==
+          contentRight);
     bench.app.Shutdown();
 
     // 사각형 모드의 막대 간격은 열 간격이다.

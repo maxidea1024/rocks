@@ -190,4 +190,37 @@ TEST(UiFramework_ClippingRowReplacesClippedItemAndOverflowButton) {
     CHECK(IsActive(row, *overflow) && row.IsClipped(3));
 }
 
+// 넘침 버튼 넣기가 실패하면(이미 다른 곳에 붙은 버튼) 옛 버튼·초점 대상·여백이 그대로다(42.7절
+// UWS4a 리뷰 반영).
+TEST(UiFramework_ClippingRowKeepsOverflowButtonWhenInsertFails) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    const Vec2 before = fixture.overflow->GetGeometry().render.Apply({});
+    auto failed = row.SetOverflowButton(fixture.items[0], {5, 0, 5, 0});
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(row.OverflowButton() == fixture.overflow.Get());
+    CHECK(fixture.overflow->Parent() == &row && row.ItemCount() == 4);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(fixture.overflow->GetGeometry().render.Apply({}) == before);
+}
+
+// 같은 앱에 다시 붙으면(호스트 알림) 버린 정리 예약을 다음 배치가 다시 건다(Docs/Design/UiToolkit
+// 42.7절 UWS4b2 — 바뀜 판정은 처음 잘릴 때 한 번뿐이라 예약을 잃으면 정리 콜백이 오지 않았다).
+TEST(UiFramework_ClippingRowKeepsCleanupAcrossReattach) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    // 첫 배치가 건 정리 예약이 돌기 전에 떼었다가 같은 앱에 다시 붙인다.
+    REQUIRE(fixture.bench.host->RemoveChild(row));
+    REQUIRE(fixture.bench.host->TryAddChild(fixture.row));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.cleaned.Size() == 2);
+    CHECK(fixture.cleaned[0] == 2 && fixture.cleaned[1] == 3);
+}
+
 } // namespace rocks::ui

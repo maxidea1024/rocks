@@ -65,6 +65,11 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Span<const SharedPtr<Element>> ActiveChildren() const noexcept override;
 
+protected:
+    // 호스트 알림(다른 앱으로 옮김·같은 앱에 다시 붙음·루트가 팝업 층으로 감싸짐)이 오면 걸어 둔
+    // 정리 예약을 버리고, 다음 배치가 바뀜 판정과 상관없이 다시 예약한다.
+    void OnUiHostServicesChanged() noexcept override;
+
 private:
     // 잘림 경계(firstClipped_)로 활성 자식 목록을 다시 만든다.
     Result<void> RebuildActive() noexcept;
@@ -85,6 +90,8 @@ private:
     bool overflowHidden_ = false;
     Delegate<void(usize)> onClippedCleanup_;
     SharedPtr<UiTimer> cleanup_;
+    // 호스트 알림으로 버린 예약이 있다(다음 배치가 다시 건다).
+    bool cleanupLost_ = false;
 };
 
 } // namespace rocks::ui
