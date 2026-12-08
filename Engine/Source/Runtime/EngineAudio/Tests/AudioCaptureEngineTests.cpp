@@ -326,6 +326,10 @@ TEST(EngineAudio_CaptureLostAndShutdown) {
         REQUIRE(fixture.Frame());
         CHECK(lost.Value()->State() == audio::AudioCaptureState::Lost);
         CHECK(warnings.Count("Audio capture device was lost") == 1);
+        // backend 열기 실패는 오류 이름·native 값과 함께 알린다.
+        rig.host.FailNextOpen(ErrorCode::Busy);
+        CHECK(fixture.audio->OpenCapture(MonoRequest(), SmallJitter()).Error() == ErrorCode::Busy);
+        CHECK(warnings.Count("could not open the device") == 1);
 
         auto opened = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
         REQUIRE(opened);

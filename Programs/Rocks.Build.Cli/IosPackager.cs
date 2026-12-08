@@ -133,6 +133,12 @@ internal static class IosPackager
         Value(plist, simulator ? "iPhoneSimulator" : "iPhoneOS");
         plist.Append("</array>\n");
         String(plist, "MinimumOSVersion", NativeToolchains.IosDeploymentTarget);
+        // 마이크 권한 창 문구다(Docs/Design/AudioSystem 3.57.45.7절). 비면 넣지 않는다.
+        if (!string.IsNullOrWhiteSpace(package.MicrophoneUsageDescription))
+        {
+            String(plist, "NSMicrophoneUsageDescription", package.MicrophoneUsageDescription);
+        }
+
         Key(plist, "UIDeviceFamily");
         plist.Append("<array>\n<integer>1</integer>\n<integer>2</integer>\n</array>\n");
         Key(plist, "UIRequiredDeviceCapabilities");

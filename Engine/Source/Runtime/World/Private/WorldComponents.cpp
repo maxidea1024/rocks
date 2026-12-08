@@ -430,6 +430,11 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
         return queued;
     }
 
+    if (ComponentRecord* entry = componentRecords_.Find(component.slot);
+        entry != nullptr && entry->component == component) {
+        entry->pendingDestroy = true;
+    }
+
     return With<Component>(component, [this](Component& value) noexcept {
         value.endReason_ = EndPlayReason::Destroyed;
         value.state_ = ComponentState::PendingDestroy;

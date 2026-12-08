@@ -628,6 +628,24 @@ Result<ActorState> World::GetActorState(ObjectHandle actor) const noexcept {
     return Result<ActorState>::Success(record->state);
 }
 
+bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
+    if (const ActorRecord* record = FindActorRecord(object)) {
+        return record->state == ActorState::PendingDestroy;
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(object.slot);
+    if (entry == nullptr || entry->component != object) {
+        return false;
+    }
+
+    if (entry->pendingDestroy) {
+        return true;
+    }
+
+    const ActorRecord* owner = FindActorRecord(entry->actor);
+    return owner != nullptr && owner->state == ActorState::PendingDestroy;
+}
+
 Result<uint64> World::GetSpawnOrder(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {

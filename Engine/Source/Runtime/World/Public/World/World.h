@@ -725,6 +725,13 @@ public:
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
 
+    // object가 이 World의 파괴 대기 Actor·Component인지다(스크립트 host의 PendingDestroy 조회 —
+    // ScriptRuntime 12장 15절 EI3b2 D4, SparksBinding B12). Actor는 상태가 PendingDestroy,
+    // Component는 자기 파괴 요청이 적용됐거나 소유 Actor가 파괴 대기다. 스크립트 진입 안에서 미뤄진
+    // 요청은 적용 전이라 거짓이다(EngineRuntime 7.4절 ERD104). 정리가 끝난 객체·이 World 밖 객체는
+    // 거짓이다 (Registry가 죽음으로 알린다). 할당하지 않고 객체를 빌리지 않는다(레코드만 본다).
+    bool IsPendingDestroy(ObjectHandle object) const noexcept;
+
     // Actor의 Spawn 순번이다(이 World에서 Spawn할 때마다 1씩 커지는 번호 — 먼저 Spawn한 것이 작다).
     // Level의 Actor 배열은 순서를 정하지 않으므로(7.2절) 만든 순서가 필요한 곳(PlayerStart 선택 —
     // Docs/Design/EngineRuntime 19.2절)은 이 번호를 쓴다. 레코드가 없으면 StaleHandle이다.
@@ -1344,6 +1351,9 @@ private:
         bool discardOnDestroy = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ActorRecord와 같다).
         uint8 changeQueued = 0;
+        // 자기 파괴 요청이 적용됐다(MarkComponentDestroy — IsPendingDestroy가 객체를 빌리지 않고
+        // 본다. 소유 Actor의 파괴는 Actor 레코드로 본다).
+        bool pendingDestroy = false;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.

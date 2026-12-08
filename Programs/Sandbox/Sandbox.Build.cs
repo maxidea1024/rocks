@@ -19,6 +19,7 @@ using Rocks.Build.Rules;
 // ES preview out of shipping Windows builds as well); Android always links it (GLES31_ANDROID).
 // --audio-tone plays a test tone through Audio's output device; it links AudioMiniaudio, whose module lifetime object registers the
 // miniaudio backend factory in the AudioOutputBackendRegistry host service (Docs/Design/AudioSystem section 3.34.5 — the host code never calls it).
+// --microphone plays the default microphone back through the output device the same way (AudioCaptureBackendRegistry, section 3.57.45.7).
 // --engine runs AudioEngineSubsystem and AudioWorldSubsystem from EngineAudio (keys 1-3 audio check, Docs/Design/AudioSystem section 3.35.11);
 // AudioOpus registers its decoder factory in the AudioDecoderRegistry host service for the engine decoder table (section 3.37.1).
 // UiCore, UiFramework and UiRender: the --engine window draws a UI status panel over the scene on the same swap chain, and the window swap
@@ -43,10 +44,14 @@ public sealed class SandboxProgram : ModuleRules
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
             AndroidPackage = context.Platform == NativePlatform.Android
-                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"))
+                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true)
                 : null,
             // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
-            IosPackage = context.Platform == NativePlatform.IOS ? new IosPackage("com.rocks.sandbox", EngineContent: true) : null,
+            // --microphone asks for the microphone, so both packages opt in (Docs/Design/AudioSystem section 3.57.45.7).
+            IosPackage = context.Platform == NativePlatform.IOS
+                ? new IosPackage("com.rocks.sandbox", EngineContent: true,
+                    MicrophoneUsageDescription: "Sandbox plays the microphone back through the output device to check audio capture.")
+                : null,
             Sources = context.Sources("Programs/Sandbox/Private"),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],

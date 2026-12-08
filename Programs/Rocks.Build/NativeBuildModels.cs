@@ -273,7 +273,10 @@ public sealed record SourceGroup(string Directory, string Target, IReadOnlyList<
 /// 시작하는 영문자·숫자·밑줄이다.</param>
 /// <param name="AssetsDirectory">APK <c>assets/</c>에 넣을 폴더(절대 경로, 선택)다. 아래 파일을 같은 상대 경로로 비압축 저장한다(실행 중
 /// <c>platform::ApkFileSystem</c>으로 읽는다).</param>
-public sealed record AndroidPackage(string PackageName, string? AssetsDirectory = null)
+/// <param name="Microphone">true면 manifest에 마이크 권한(<c>RECORD_AUDIO</c>)과 선택 기능 <c>android.hardware.microphone</c>
+/// (<c>required="false"</c> — 마이크 없는 기기가 스토어에서 걸러지지 않게)을 넣는다. 마이크 입력을 쓰는 프로그램만 켠다
+/// (Docs/Design/AudioSystem 3.57.45.7절). 꺼져 있으면 런타임 권한 요청이 창 없이 거부된다.</param>
+public sealed record AndroidPackage(string PackageName, string? AssetsDirectory = null, bool Microphone = false)
 {
     /// <summary>APK 실행 파일 모듈이 받는 define이다.</summary>
     public const string ApkDefine = "ROCKS_ANDROID_APK=1";
@@ -297,8 +300,11 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
 /// <param name="RepositoryDirectories">저장소 루트 기준 상대 폴더(예: <c>Engine/Source/ThirdParty/IcuData</c>)다. 번들은 저장소 루트를 흉내 내므로
 /// (번들의 <c>Engine/</c>가 엔진 폴더) 같은 상대 경로로 복사한다. 실행 중 엔진 폴더 기준으로 읽는 개발 자료(글꼴·ICU 자료·예제 자료)를 넣는다.
 /// 상대 경로이고 <c>..</c> 조각이 없어야 한다.</param>
+/// <param name="MicrophoneUsageDescription">Info.plist <c>NSMicrophoneUsageDescription</c> 값(마이크 권한 창에 보이는 이유 문구)이다. 비거나
+/// null이면 키를 넣지 않는다. 마이크 입력을 쓰는 프로그램만 넣는다 — 키 없이 마이크 권한을 요청하면 시스템이 앱을 끝내므로 Rocks는 요청하지
+/// 않고 거부로 다룬다(Docs/Design/AudioSystem 3.57.45.7절).</param>
 public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false,
-    IReadOnlyList<string>? RepositoryDirectories = null)
+    IReadOnlyList<string>? RepositoryDirectories = null, string? MicrophoneUsageDescription = null)
 {
     /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
     public static string BundleDirectoryName(string module) => module + ".app";
