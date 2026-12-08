@@ -256,6 +256,8 @@ public:
     // 이름 target의 override 값을 넣거나 바꾼다. removeZeroWeight이고 |value| ≤
     // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(RefreshMorphTargets)이다. 오류: None 이름·
     // 비유한 값(InvalidArgument), 할당 실패(값 유지).
+    // target은 메시를 읽은 Registry 이름 pool의 Name이어야 한다(본·소켓 Name API와 같은 계약 —
+    // Name 비교는 pool을 구별하므로 다른 pool의 같은 원문은 어떤 target과도 맞지 않는다).
     //
     // 사용 예:
     //   (void)mesh.SetMorphTarget(blinkName, 1.0f);

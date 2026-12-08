@@ -225,7 +225,7 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 | `*_DEPRECATED`·`bCollideWithAttachedChildren` | 폐기 |
 
 **morph override**(UE `SetMorphTarget`·`GetMorphTarget`·`ClearMorphTargets` — `:4011–4049`): native 목록(이름·값 — 저장하지 않는다, UE transient `MorphTargetCurves`).
-- `SetMorphTarget(name, value, removeZeroWeight = true)`: `removeZeroWeight`이고 |값| ≤ `MorphOverrideZeroWeight`(1e-5 — UE `ZERO_ANIMWEIGHT_THRESH`)면 빼고, 아니면 넣거나 바꾼다. 오류: None 이름·비유한 값(`InvalidArgument` — Rocks 결정), 할당 실패. `MorphTarget(name)`은 없으면 0. `ClearMorphTargets()`.
+- `SetMorphTarget(name, value, removeZeroWeight = true)`: `removeZeroWeight`이고 |값| ≤ `MorphOverrideZeroWeight`(1e-5 — UE `ZERO_ANIMWEIGHT_THRESH`)면 빼고, 아니면 넣거나 바꾼다. 오류: None 이름·비유한 값(`InvalidArgument` — Rocks 결정), 할당 실패. `MorphTarget(name)`은 없으면 0. `ClearMorphTargets()`. 이름은 메시를 읽은 Registry 이름 pool(38.5절 `names`)의 Name이다 — 본·소켓 Name API와 같은 계약(UE는 전역 FName이라 없는 조건). `Name` 비교는 pool을 구별하므로 다른 pool의 같은 원문은 맞지 않는다.
 - 적용(UE `RefreshMorphTargets`·`ResetMorphTargetCurves` 뒤 `AppendActiveMorphTargets`): `RefreshMorphTargets()`가 가중치를 0으로 하고(커브 갈래는 CM7e가 그 사이에 넣는다) override마다 예측 LOD의 같은 이름 target에 |값| > `MorphTargetMinBlendWeight`면 clamp(값, ±`MaxMorphBlendWeight()`), 아니면 0을 쓴다. follower면 leader(`SkeletalMeshComponent`일 때) override를 먼저, 자기 override를 다음에 덮는다(UE `UpdateFollowerComponent` `:2486–2515`). `disableMorphTarget`면 모두 0. override가 없으면 상한 CVar를 읽지 않는다.
 - 시점: `SkeletalMeshComponent` Tick이 기반 Tick(LOD·follower pose·skinning) 뒤에 부른다(UE `RefreshBoneTransforms` 순서). setter는 바로 적용하지 않는다(UE와 같다 — 다음 Tick).
 
