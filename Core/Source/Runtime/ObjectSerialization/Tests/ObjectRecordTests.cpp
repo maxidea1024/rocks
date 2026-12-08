@@ -460,6 +460,38 @@ TEST(ObjectRecord_WeakReferenceNumbers) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 바인딩 기록 읽기: RecordList가 아닌 wire는 InvalidArgument, 빈 목록은 항목 0개, 잘린 목록·바인딩
+// 기록 schema가 아닌 항목은 CorruptData다(항목을 읽는 경우는 PrefabEditor 수집 Event 시험이 본다).
+TEST(ObjectRecord_ReadEventBindingsRejectsMalformed) {
+    SystemAllocator allocator;
+    {
+        Array<RecordEventBinding> bindings(allocator);
+        const uint8 empty[] = {0, 0, 0, 0};
+        auto wrongWire = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::U32),
+                                                 Span<const uint8>(empty), bindings);
+        REQUIRE(!wrongWire);
+        CHECK(wrongWire.Error() == ErrorCode::InvalidArgument);
+        REQUIRE(ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                        Span<const uint8>(empty), bindings));
+        CHECK(bindings.IsEmpty());
+        // 항목 하나라면서 내용이 없다.
+        const uint8 truncated[] = {1, 0, 0, 0};
+        auto cut = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                           Span<const uint8>(truncated), bindings);
+        REQUIRE(!cut);
+        CHECK(cut.Error() == ErrorCode::CorruptData);
+        // 남는 byte가 있는 빈 목록이다.
+        const uint8 trailing[] = {0, 0, 0, 0, 7};
+        auto extra = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                             Span<const uint8>(trailing), bindings);
+        REQUIRE(!extra);
+        CHECK(extra.Error() == ErrorCode::CorruptData);
+        CHECK(bindings.IsEmpty());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 단위 조회: 최상위·struct 멤버(중첩 Record)를 찾고, 없는 단계는 found 거짓, 중간이 Record가 아니면
 // TypeMismatch, 빈 경로 InvalidArgument. Set·Map payload는 삽입 순서 항목으로 잘리고(key byte =
 // PathKey 정규형), struct 값 Map은 Unsupported, Set·Map이 아닌 wire는 InvalidArgument, 잘린
