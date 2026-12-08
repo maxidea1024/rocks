@@ -9,6 +9,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -129,6 +130,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+    parameters->forwardLight.skyLightCube.texture = inputs.skyLightCube;
+    parameters->forwardLight.skyLightCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    parameters->forwardLight.skyIrradiance.texture = inputs.skyIrradiance;
+    parameters->forwardLight.preintegratedGf.texture = inputs.preintegratedGf;
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -141,7 +146,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.skyLightCube, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{
         *inputs.bindings,

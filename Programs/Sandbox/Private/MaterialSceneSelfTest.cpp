@@ -17,6 +17,8 @@
 #include <Renderer/Distortion.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/SkyLight.h>
+#include <Renderer/SkyLightGpu.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/MatrixFactory.h>
@@ -1010,6 +1012,22 @@ render::RenderSkyAtmosphereDesc SceneEAtmosphere() noexcept {
     return atmosphere;
 }
 
+// 열째 프레임의 sky light다(30.2절 RS7a2): 대기·안개 없이(위 반구 검정) 아래 반구 단색만
+// capture하는 알려진 환경이다(real-time 아님 — 노출 1, 작은 cube).
+constexpr uint32 SceneESkyLightResolution = 32;
+render::RenderSkyLightDesc SceneESkyLight() noexcept {
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = Vec3d(1.5, 1.2, 1.0);
+    sky.lowerHemisphereIsBlack = true;
+    sky.lowerHemisphereColor = Vec3d(0.6, 0.45, 0.3);
+    sky.lowerHemisphereCoverage = 1.0;
+    sky.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+    sky.realTimeCapture = false;
+    sky.cubemapResolution = SceneESkyLightResolution;
+    return sky;
+}
+
 // 일곱째 프레임의 대기 광원(번호 0)이다: 아무것도 비추지 않는 directional(lighting channel 없음 —
 // 장면 색은 둘째 프레임과 같다)이고 낮은 해가 벽 뒤 왼쪽에 있다(원반은 벽에 가린다). 우선순위가
 // 낮아 CSM·안개 방향성 광원은 그대로 광원 0이다.
@@ -1041,8 +1059,10 @@ struct SceneRun {
           translucentDeferredLit(allocator), distortedLit(allocator),
           distortedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
-          skyAerialPerspective(allocator), skyFoggedLit(allocator), skyFoggedDeferredLit(allocator),
-          skyTranslucentLit(allocator), skyTranslucentDeferredLit(allocator) {
+          skyAerialPerspective(allocator), skyLightLit(allocator), skyLightDeferredLit(allocator),
+          skyLightCube(allocator), skyLightIrradiance(allocator), skyFoggedLit(allocator),
+          skyFoggedDeferredLit(allocator), skyTranslucentLit(allocator),
+          skyTranslucentDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -1086,6 +1106,14 @@ struct SceneRun {
     bool skyFrameViews = false;
     // 여덟째 프레임(일곱째 + 안개 — 28.5절 RS5d3)과 아홉째 프레임(여덟째 + 투명 plane 넷)의 두 경로
     // 장면 색, 여덟째 프레임 view 안개 상수, 아홉째 프레임 투명 batch 수다.
+    // 열째 프레임(둘째 프레임 장면 + sky light — 30.2절 RS7a2)의 두 경로 장면 색, 장면 sky light
+    // capture(convolved cube mip마다 RGBA16Float, SH 8×1 RGBA32Float)와 view preExposure다.
+    Array<uint8> skyLightLit;
+    Array<uint8> skyLightDeferredLit;
+    Array<uint8> skyLightCube;
+    Array<uint8> skyLightIrradiance;
+    uint32 skyLightCubeSize = 0;
+    bool skyLightViews = false;
     Array<uint8> skyFoggedLit;
     Array<uint8> skyFoggedDeferredLit;
     Array<uint8> skyTranslucentLit;
@@ -1444,7 +1472,30 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedSkyTranslucent[2];
     const uint64 skyFogFrame = skyFrame + 1;
     const uint64 skyTranslucentFrame = skyFogFrame + 1;
-    for (uint64 frame = FirstFrame; frame <= skyTranslucentFrame; ++frame) {
+    // 열째 프레임 장면 E(sky light — 30.2절 RS7a2, 둘째 프레임 장면으로 되돌림)의 두 경로 장면
+    // 색이다.
+    render::RenderHandle exportedSkyLight[2];
+    const uint64 skyLightFrame = skyTranslucentFrame + 1;
+    // 열한째 프레임은 sky light 장면에 투명 판을 되돌린다(투명 pass가 sky 자원을 선언해 흰 텍스처
+    // 대체가 없는지 — 아래 NullTextureBindings 단언).
+    const uint64 skyLightTranslucentFrame = skyLightFrame + 1;
+    bool skyLightTranslucentBatches = false;
+    // 열째 프레임이 지운 판을 다음 세대로 되돌린다(같은 세대 재추가는 계약 위반 — RenderScene).
+    render::RenderInstanceAdd readdsSkyLight[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        readdsSkyLight[index] = addsSkyT[index];
+        readdsSkyLight[index].id = render::RenderInstanceId{
+            SlotHandle{SceneECount + index, SceneERemovedGeneration + 2}};
+    }
+    const render::RenderSkyLightDesc sceneESkyLight = SceneESkyLight();
+    render::RenderInstanceId removesSkyLight[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        removesSkyLight[index] = addsSkyT[index].id;
+    }
+
+    // RenderBase 경로는 흰 텍스처 대체가 없어야 한다(Device.h — 선언하지 않은 자원 읽기).
+    const uint64 nullBindingsBefore = device.NullTextureBindings();
+    for (uint64 frame = FirstFrame; frame <= skyLightTranslucentFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1483,6 +1534,18 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.fog = sceneEFog;
         } else if (frame == skyTranslucentFrame) {
             packetE.changes.adds = addsSkyT;
+        } else if (frame == skyLightFrame) {
+            // 둘째 프레임 장면(투명·안개·대기 없음 — 대기 광원은 lighting channel이 없어 색을
+            // 바꾸지 않는다)에 sky light를 더한다.
+            packetE.changes.removes = removesSkyLight;
+            packetE.changes.fogChanged = true;
+            packetE.changes.fog = render::RenderHeightFogDesc{};
+            packetE.changes.skyAtmosphereChanged = true;
+            packetE.changes.skyAtmosphere = render::RenderSkyAtmosphereDesc{};
+            packetE.changes.skyLightChanged = true;
+            packetE.changes.skyLight = sceneESkyLight;
+        } else if (frame == skyLightTranslucentFrame) {
+            packetE.changes.adds = readdsSkyLight;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1663,6 +1726,22 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 }
             }
 
+            if (ok && frame == skyLightTranslucentFrame) {
+                skyLightTranslucentBatches = renderer.Views().Size() == 2 &&
+                                             !renderer.Views()[0].translucentBatches.IsEmpty() &&
+                                             !renderer.Views()[1].translucentBatches.IsEmpty();
+            }
+
+            if (ok && frame == skyLightFrame) {
+                // sky light 프레임(30.2절 RS7a2): 둘째 프레임 색이 sky 전 색이다.
+                out.skyLightViews = renderer.Views().Size() == 2 && renderer.SkyLight().present;
+                for (uint32 path = 0; path < 2 && out.skyLightViews; ++path) {
+                    auto lit = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && lit.IsOk();
+                    exportedSkyLight[path] = lit ? lit.Value() : render::RenderHandle{};
+                }
+            }
+
             if (ok && frame == swapFrame) {
                 auto depth = graph.ExportTexture(outputs[0].depth);
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
@@ -1712,6 +1791,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
     }
 
+    Check(skyLightTranslucentBatches, "the sky light scene draws its translucent planes on both paths");
+    Check(device.NullTextureBindings() == nullBindingsBefore,
+          "the material scene binds no fallback texture (every pass declares what it reads)");
     // 둘째 프레임 장면 D의 깊이(D32Float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을 읽는다.
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     auto depthTexture = handles.Texture(exportedDepth);
@@ -1861,6 +1943,52 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedSkyLuts[index], removals);
+    }
+
+    // sky light 프레임 장면 색과 장면 capture(30.2절 RS7a2 — RendererGpu가 export한 handle)다.
+    Array<uint8>* skyLightBytes[2] = {&out.skyLightLit, &out.skyLightDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedSkyLight[path]);
+        const bool read =
+            texture && skyLightBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, skyLightBytes[path]->View()).IsOk();
+        if (!read) {
+            skyLightBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedSkyLight[path], removals);
+    }
+
+    const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
+    out.skyLightCubeSize = skyHandles.size;
+    auto skyCube = handles.Texture(skyHandles.cube);
+    auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+    bool skyRead = skyCube && skyIrradiance && skyHandles.size != 0;
+    usize skyCubeBytes = 0;
+    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
+        skyCubeBytes += usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                        (skyHandles.size >> mip) * 4 * sizeof(uint16);
+    }
+
+    skyRead =
+        skyRead && out.skyLightCube.TryResize(skyCubeBytes) &&
+        out.skyLightIrradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+    usize skyOffset = 0;
+    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
+        const usize bytes = usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                            (skyHandles.size >> mip) * 4 * sizeof(uint16);
+        skyRead = device
+                      .ReadTexture(skyCube.Value(), mip, 0,
+                                   Span<uint8>(out.skyLightCube.Data() + skyOffset, bytes))
+                      .IsOk();
+        skyOffset += bytes;
+    }
+
+    skyRead = skyRead &&
+              device.ReadTexture(skyIrradiance.Value(), 0, 0, out.skyLightIrradiance.View()).IsOk();
+    if (!skyRead) {
+        out.skyLightCube.Clear();
+        out.skyLightIrradiance.Clear();
     }
 
     close();
@@ -3283,6 +3411,398 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
     CheckSkyOver(label, run, luts, allocator);
 }
 
+// sky light 대조 허용(상대·절대 — half 장면 색, 하드웨어 trilinear subtexel, Deferred GBuffer
+// 양자화)과 cube 면 경계·면 선택 동점에서 뺄 texel 폭이다.
+constexpr double SkyLightRelativeTolerance = 4.0e-3;
+constexpr double SkyLightAbsoluteTolerance = 2.0e-3;
+constexpr double SkyLightFaceEdgeTexels = 1.5;
+constexpr double SkyLightFaceTieWidth = 1.0e-3;
+// sky 기여가 눈에 띄어야 하는 픽셀 비율과 그 기준(공허한 통과 방지 — sky 항 > 장면 색 1%), specular
+// 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지 않게)이다.
+constexpr double SkyLightMinimumChangedRatio = 0.5;
+constexpr double SkyLightVisibleFraction = 0.01;
+constexpr double SkyLightMinimumSpecularRatio = 0.1;
+// UE 유전체 F0 배율(0.08 × specular)과 EnvBRDF F90 배율(saturate(50 F0.g))이다.
+constexpr double SkyLightDielectricF0Scale = 0.08;
+constexpr double SkyLightF90Scale = 50.0;
+
+// cube readback(mip마다 6면 × size² × RGBA16Float)의 trilinear 표본이다(면 안쪽만 — 면 경계·면 선택
+// 동점 가까이면 valid가 거짓).
+Vec3d SampleSkyCube(Span<const uint8> bytes, uint32 size, const Vec3d& direction, double lod,
+                    bool& valid) noexcept {
+    const uint32 mipCount = render::SkyLightCubeMipCount(size);
+    const double clamped = lod < 0.0 ? 0.0 : (lod > mipCount - 1 ? mipCount - 1 : lod);
+    const uint32 low = static_cast<uint32>(platform::PlatformMath::Floor(clamped));
+    const uint32 high = low + 1 < mipCount ? low + 1 : low;
+    const double fraction = clamped - low;
+    const double ax = math::Abs(direction.x);
+    const double ay = math::Abs(direction.y);
+    const double az = math::Abs(direction.z);
+    uint32 face = 0;
+    double u = 0.0;
+    double v = 0.0;
+    double major = 0.0;
+    double second = 0.0;
+    if (ax >= ay && ax >= az) {
+        face = direction.x >= 0.0 ? 0u : 1u;
+        u = (face == 0 ? -direction.z : direction.z) / ax;
+        v = -direction.y / ax;
+        major = ax;
+        second = ay > az ? ay : az;
+    } else if (ay >= az) {
+        face = direction.y >= 0.0 ? 2u : 3u;
+        u = direction.x / ay;
+        v = (face == 2 ? direction.z : -direction.z) / ay;
+        major = ay;
+        second = ax > az ? ax : az;
+    } else {
+        face = direction.z >= 0.0 ? 4u : 5u;
+        u = (face == 4 ? direction.x : -direction.x) / az;
+        v = -direction.y / az;
+        major = az;
+        second = ax > ay ? ax : ay;
+    }
+
+    if (major - second < SkyLightFaceTieWidth * major) {
+        valid = false;
+        return Vec3d();
+    }
+
+    const uint32 mips[2] = {low, high};
+    Vec3d values[2];
+    usize offset = 0;
+    usize offsets[16] = {};
+    for (uint32 mip = 0; mip < mipCount; ++mip) {
+        offsets[mip] = offset;
+        offset += usize{render::CubeFaceCount} * (size >> mip) * (size >> mip) * 4 * sizeof(uint16);
+    }
+
+    for (uint32 index = 0; index < 2; ++index) {
+        const uint32 s = size >> mips[index];
+        const double px = (u * 0.5 + 0.5) * s - 0.5;
+        const double py = (v * 0.5 + 0.5) * s - 0.5;
+        if (s > 1 && (px < SkyLightFaceEdgeTexels - 1.0 || py < SkyLightFaceEdgeTexels - 1.0 ||
+                      px > s - SkyLightFaceEdgeTexels || py > s - SkyLightFaceEdgeTexels)) {
+            valid = false;
+            return Vec3d();
+        }
+
+        const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
+        const int32 y0 = static_cast<int32>(platform::PlatformMath::Floor(py));
+        const double fx = px - x0;
+        const double fy = py - y0;
+        const auto texel = [&](int32 x, int32 y) noexcept {
+            const int32 cx =
+                x < 0 ? 0 : (x >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : x);
+            const int32 cy =
+                y < 0 ? 0 : (y >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : y);
+            const usize base =
+                offsets[mips[index]] + ((usize{face} * s + cy) * s + cx) * 4 * sizeof(uint16);
+            uint16 halves[3];
+            platform::MemoryCopy(halves, bytes.Data() + base, sizeof(halves));
+            return Vec3d(platform::PlatformMath::HalfToFloat(halves[0]),
+                         platform::PlatformMath::HalfToFloat(halves[1]),
+                         platform::PlatformMath::HalfToFloat(halves[2]));
+        };
+        const Vec3d top = texel(x0, y0) * (1.0 - fx) + texel(x0 + 1, y0) * fx;
+        const Vec3d bottom = texel(x0, y0 + 1) * (1.0 - fx) + texel(x0 + 1, y0 + 1) * fx;
+        values[index] = top * (1.0 - fy) + bottom * fy;
+    }
+
+    return values[0] * (1.0 - fraction) + values[1] * fraction;
+}
+
+// 성분별 곱이다.
+Vec3d Multiply(const Vec3d& left, const Vec3d& right) noexcept {
+    return Vec3d(left.x * right.x, left.y * right.y, left.z * right.z);
+}
+
+// UE EnvBRDFApprox(Lazarov)·AOMultiBounce·GetOffSpecularPeakReflectionDir의 CPU 짝이다.
+Vec3d SkyEnvBrdfApprox(const Vec3d& f0, double roughness, double noV) noexcept {
+    const double r[4] = {roughness * -1.0 + 1.0, roughness * -0.0275 + 0.0425,
+                         roughness * -0.572 + 1.04, roughness * 0.022 - 0.04};
+    const double exponent = platform::PlatformMath::Pow(2.0, -9.28 * noV);
+    const double a004 = (r[0] * r[0] < exponent ? r[0] * r[0] : exponent) * r[0] + r[1];
+    const double a = -1.04 * a004 + r[2];
+    const double b = 1.04 * a004 + r[3];
+    const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
+    return f0 * a + Vec3d(f90, f90, f90) * b;
+}
+
+Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
+    const auto channel = [ao](double c) noexcept {
+        const double a = 2.0404 * c - 0.3324;
+        const double b = -4.7951 * c + 0.6417;
+        const double d = 2.7552 * c + 0.6903;
+        const double value = ((ao * a + b) * ao + d) * ao;
+        return value > ao ? value : ao;
+    };
+    return Vec3d(channel(color.x), channel(color.y), channel(color.z));
+}
+
+// PreintegratedGF(unorm16 표 — 셰이더와 같은 Load bilinear clamp)의 EnvBRDF다.
+Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, double noV) noexcept {
+    const double px = noV * render::PreintegratedGfWidth - 0.5;
+    const double py = roughness * render::PreintegratedGfHeight - 0.5;
+    const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
+    const int32 y0 = static_cast<int32>(platform::PlatformMath::Floor(py));
+    const double fx = px - x0;
+    const double fy = py - y0;
+    const auto at = [&](int32 x, int32 y, uint32 channel) noexcept {
+        const int32 cx = x < 0 ? 0
+                               : (x >= static_cast<int32>(render::PreintegratedGfWidth)
+                                      ? static_cast<int32>(render::PreintegratedGfWidth) - 1
+                                      : x);
+        const int32 cy = y < 0 ? 0
+                               : (y >= static_cast<int32>(render::PreintegratedGfHeight)
+                                      ? static_cast<int32>(render::PreintegratedGfHeight) - 1
+                                      : y);
+        return table[(usize{static_cast<uint32>(cy)} * render::PreintegratedGfWidth + cx) * 2 +
+                     channel] /
+               65535.0;
+    };
+    double ab[2];
+    for (uint32 channel = 0; channel < 2; ++channel) {
+        const double top = at(x0, y0, channel) * (1.0 - fx) + at(x0 + 1, y0, channel) * fx;
+        const double bottom =
+            at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
+        ab[channel] = top * (1.0 - fy) + bottom * fy;
+    }
+
+    const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
+    return f0 * ab[0] + Vec3d(f90, f90, f90) * ab[1];
+}
+
+// sky light 프레임 대조(30.2절 RS7a2): 두 경로마다 lit 픽셀 = 둘째 프레임 색 + preExposure × CPU
+// sky 항(Forward: SH·AOMultiBounce + EnvBRDFApprox 반사, Deferred: GBuffer 양자화 표면의 SH +
+// off-specular 반사 × GetSpecularOcclusion × PreintegratedGF EnvBRDF — UE 두 경로 식). SH·cube는
+// RendererGpu가 찍은 capture readback이다(한 단계 대조). 인스턴스 경계·cube 면 경계 픽셀은 뺀다.
+void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(SceneSize) * SceneSize;
+    const bool ready = run.skyLightViews && run.skyLightLit.Size() == pixelCount * 8 &&
+                       run.skyLightDeferredLit.Size() == pixelCount * 8 &&
+                       run.litColor.Size() == pixelCount * 8 &&
+                       run.deferredLitColor.Size() == pixelCount * 8 &&
+                       !run.skyLightCube.IsEmpty() && !run.skyLightIrradiance.IsEmpty();
+    Check(ready, "the sky light frame and its capture read back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyLightIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint16> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight * 2) ||
+        !render::BuildPreintegratedGf(gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    const render::RenderSkyLightDesc sky = SceneESkyLight();
+    const Vec3d skyColor = sky.color;
+    const double cubeMaxMip =
+        static_cast<double>(render::SkyLightCubeMipCount(run.skyLightCubeSize) - 1);
+    const render::RenderView& view = run.litView;
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const double frontSign = FrontSign();
+    const double preExposure = view.preExposure;
+    const Vec3d baseColor(LitBaseColor[0], LitBaseColor[1], LitBaseColor[2]);
+    uint32 compared[2] = {};
+    uint32 changed[2] = {};
+    uint32 mismatches[2] = {};
+    uint32 specularVisible[2] = {};
+    Array<uint32> ids(allocator);
+    Array<Vec3d> normals(allocator);
+    Array<Vec3d> views(allocator);
+    if (!ids.TryResize(pixelCount) || !normals.TryResize(pixelCount) ||
+        !views.TryResize(pixelCount)) {
+        Check(false, "the sky light CPU reference allocates");
+        return;
+    }
+
+    for (int32 y = 0; y < SceneSize; ++y) {
+        for (int32 x = 0; x < SceneSize; ++x) {
+            const usize pixel = static_cast<usize>(y) * SceneSize + x;
+            ids[pixel] = NoHit;
+            const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
+            const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
+            const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+            const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+            const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
+                                 nearClip.z / nearClip.w);
+            const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
+                                midClip.z / midClip.w);
+            const Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+            const Vec3d direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+            double bestT = 1e300;
+            for (uint32 index = 0; index < SceneECount; ++index) {
+                const Mat4d world = SceneE[index].localToWorld * toCameraRelative;
+                const Mat4d inverse = world.TryInverse().Value();
+                double u = 0.0;
+                double v = 0.0;
+                Vec3d localNormal;
+                if (IntersectMesh(SceneE[index].shape, inverse.TransformPoint(origin),
+                                  inverse.TransformVector(direction), false, frontSign, bestT, u, v,
+                                  &localNormal)) {
+                    ids[pixel] = index;
+                    normals[pixel] = SceneE[index]
+                                         .localToWorld.TransformVector(localNormal)
+                                         .TryNormalize()
+                                         .Value();
+                }
+            }
+
+            views[pixel] = (direction * -1.0).TryNormalize().Value();
+        }
+    }
+
+    for (int32 y = 1; y + 1 < SceneSize; ++y) {
+        for (int32 x = 1; x + 1 < SceneSize; ++x) {
+            const usize pixel = static_cast<usize>(y) * SceneSize + x;
+            if (ids[pixel] == NoHit) {
+                continue;
+            }
+
+            bool interior = true;
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && ids[pixel + dy * SceneSize + dx] == ids[pixel];
+                }
+            }
+
+            if (!interior) {
+                continue;
+            }
+
+            for (uint32 path = 0; path < 2; ++path) {
+                Vec3d normal = normals[pixel];
+                double metallic = LitMetallic;
+                double specular = LitSpecular;
+                double roughness = LitRoughness;
+                Vec3d base = baseColor;
+                double ao = 1.0;
+                if (path == 1) {
+                    render::GBufferSurface encoded;
+                    encoded.normal =
+                        Vec3(static_cast<float>(normal.x), static_cast<float>(normal.y),
+                             static_cast<float>(normal.z));
+                    encoded.baseColor = Vec3(static_cast<float>(base.x), static_cast<float>(base.y),
+                                             static_cast<float>(base.z));
+                    encoded.metallic = static_cast<float>(metallic);
+                    encoded.specular = static_cast<float>(specular);
+                    encoded.roughness = static_cast<float>(roughness);
+                    const render::GBufferSurface stored =
+                        render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+                    normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                    base = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                    metallic = stored.metallic;
+                    specular = stored.specular;
+                    roughness = stored.roughness;
+                    ao = stored.ambientOcclusion;
+                }
+
+                const Vec3d diffuseColor = base * (1.0 - metallic);
+                const double dielectric = SkyLightDielectricF0Scale * specular;
+                const Vec3d f0 =
+                    Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic) + base * metallic;
+                const Vec3d v = views[pixel];
+                const double noV = math::Clamp(Dot(normal, v), 0.0, 1.0);
+                Vec3d reflection = normal * (2.0 * Dot(v, normal)) - v;
+                const Vec3d sh = render::SkyShDiffuse(packed, normal);
+                Vec3d term;
+                Vec3d specularTerm;
+                bool valid = true;
+                if (path == 0) {
+                    const Vec3d cube = SampleSkyCube(
+                        run.skyLightCube.View(), run.skyLightCubeSize, reflection,
+                        render::ReflectionCaptureMipFromRoughness(roughness, cubeMaxMip), valid);
+                    specularTerm = Multiply(Multiply(Multiply(cube, skyColor),
+                                                     SkyEnvBrdfApprox(f0, roughness, noV)),
+                                            SkyAoMultiBounce(f0, ao));
+                    term = Multiply(Multiply(Multiply(sh, skyColor), diffuseColor),
+                                    SkyAoMultiBounce(base, ao)) +
+                           specularTerm;
+                } else {
+                    const double a = roughness * roughness;
+                    reflection =
+                        normal + (reflection - normal) * ((1.0 - a) * (math::Sqrt(1.0 - a) + a));
+                    const Vec3d cube = SampleSkyCube(
+                        run.skyLightCube.View(), run.skyLightCubeSize, reflection,
+                        render::ReflectionCaptureMipFromRoughness(roughness, cubeMaxMip), valid);
+                    const double occlusion = math::Clamp(
+                        platform::PlatformMath::Pow(noV + ao, roughness * roughness) - 1.0 + ao,
+                        0.0, 1.0);
+                    specularTerm = Multiply(Multiply(cube, skyColor),
+                                    SkyEnvBrdf(gf.View(), f0, roughness, noV)) *
+                               occlusion;
+                    term = Multiply(Multiply(sh, skyColor), diffuseColor) * ao + specularTerm;
+                }
+
+                if (!valid) {
+                    continue;
+                }
+
+                const Array<uint8>& before = path == 0 ? run.litColor : run.deferredLitColor;
+                const Array<uint8>& after = path == 0 ? run.skyLightLit : run.skyLightDeferredLit;
+                bool same = true;
+                bool visible = false;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    uint16 halves[2];
+                    platform::MemoryCopy(&halves[0], before.Data() + (pixel * 4 + channel) * 2, 2);
+                    platform::MemoryCopy(&halves[1], after.Data() + (pixel * 4 + channel) * 2, 2);
+                    const double baseline = platform::PlatformMath::HalfToFloat(halves[0]);
+                    const double actual = platform::PlatformMath::HalfToFloat(halves[1]);
+                    const double skyValue =
+                        channel == 0 ? term.x : (channel == 1 ? term.y : term.z);
+                    const double expected = baseline + preExposure * skyValue;
+                    same = same && math::Abs(actual - expected) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(expected);
+                    visible = visible || preExposure * skyValue > SkyLightVisibleFraction * baseline;
+                }
+
+                ++compared[path];
+                changed[path] += visible ? 1u : 0u;
+                const double specularLargest =
+                    preExposure * (specularTerm.x > specularTerm.y
+                                       ? (specularTerm.x > specularTerm.z ? specularTerm.x : specularTerm.z)
+                                       : (specularTerm.y > specularTerm.z ? specularTerm.y : specularTerm.z));
+                specularVisible[path] += specularLargest > 2.0 * SkyLightAbsoluteTolerance ? 1u : 0u;
+                if (!same) {
+                    if (mismatches[path] == 0) {
+                        printf("    %s sky light path %u pixel (%d, %d) differs from the CPU sky "
+                               "term\n",
+                               label, path, x, y);
+                    }
+
+                    ++mismatches[path];
+                }
+            }
+        }
+    }
+
+    for (uint32 path = 0; path < 2; ++path) {
+        if (mismatches[path] != 0) {
+            printf("    %s sky light path %u: %u of %u pixels differ\n", label, path,
+                   mismatches[path], compared[path]);
+        }
+
+        Check(compared[path] > 0 && mismatches[path] == 0,
+              path == 0 ? "Forward+ adds the sky light like the CPU (SH, EnvBRDFApprox)"
+                        : "Deferred adds the sky light like the CPU (SH, off-specular, EnvBRDF)");
+        Check(changed[path] >= compared[path] * SkyLightMinimumChangedRatio,
+              "the sky light visibly lights the scene");
+        Check(specularVisible[path] >= compared[path] * SkyLightMinimumSpecularRatio,
+              "the sky light specular term is large enough to be checked");
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -3306,6 +3826,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckTranslucent(label, run, allocator);
     CheckDistortion(label, run, allocator);
     CheckSkyAtmosphere(label, run, allocator);
+    CheckSkyLight(label, run, allocator);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

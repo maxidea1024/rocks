@@ -19,7 +19,7 @@
 - 순서는 a → b → c → d다. RS7e는 bake 스펙(계획 14.10절 — 아직 없음)이 선행이라 그 스펙이 나올 때까지 막힌 항목으로 둔다.
 - RS7b–RS7d의 구현 세부는 각 단계 착수 때 이 장에 절로 더한다(개정마다).
 
-### 30.2 RS7a — sky light(개정 100–102)
+### 30.2 RS7a — sky light(개정 100–105)
 
 UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::AllocateAndCaptureFrameSkyEnvMap` — 이하 RTC)와 sky light 셰이딩을 옮긴다. 나눔: **RS7a1** 데이터·capture 파이프라인(capture·안개·아래 반구·축소·필터·SH)·PreintegratedGF·CPU 참조·self-test, **RS7a2** 두 경로·투명 셰이딩·자원 묶음·월드 화면.
 
@@ -52,3 +52,24 @@ UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::A
   - 시험 대기·안개는 실제 범위 값이다(행성 중심 = 원점 아래 바닥 반경, 안개 falloff 0.0005 — falloff를 크게 주면 원점 접기가 float denormal이 되어 GPU가 0으로 내린다).
   - 리뷰 반영: 태양 원반 검사는 태양을 texel 중심 방향에 두고 원반(sin 반각 0.05)이 그 texel을 덮게 했다(전에는 texel 좌표가 뒤바뀌어 실패할 수 없었다), 안개는 대기 위에서 dst × a 항까지, 아래 반구 비율은 대칭이 아닌 0.25, 필터 복사 경로는 1024 cube(mip 0 = capture bit 같음), view preExposure·카메라 불변(bit 같음), 동점 폭은 D3D subtexel·LOD 정밀도(1/256)보다 넓은 4e-3, 유한 검사는 half 최댓값까지, 단계별 API의 크기 검사·그래프 실패 Log Error.
   - RenderSkyLightDesc에 capture 위치·real-time·cube 크기·출처·아래 반구 덮는 비율을 더했고 WorldIntegration 송신과 광원 표 검사(유한·비율 NaN·크기 0 거부)를 고쳤다. RendererGpu의 장면별 capture 연결·셰이딩·PreintegratedGF 업로드는 RS7a2다.
+- **RS7a2 구현 세부(개정 103).**
+  - **SH 묶음 정정.** SH를 상수로 GPU 복사하려면 Graphics `BufferUsage::Constant`에 복사 대상 용도를 더해야 한다(지금은 다른 용도와 묶지 않는다 — backend 다섯 확장). 대신 SH는 **8×1 RGBA32Float 텍스처**로 읽는다(개정 104 — base pass의 버퍼 view slot은 장치 한도 `MaxDrawBufferViews` 4를 이미 다 쓴다: 장면 자원 둘·광원 데이터·grid). SRV 예산: Forward+·투명은 UE 기본이 `EnvBRDFApprox`라 7.4절 표의 BRDF LUT 자리를 쓰지 않는다 — 그 자리가 sky cube이고 SH 버퍼가 하나 늘어 최대 16(GLES·D3D11 보장 안, 7.4절 표 개정). Deferred는 전용 pass(`SkyLightingPixel`)라 GBuffer·깊이·cube·SH·LUT를 따로 센다.
+  - **상수.** 공유 slot `SkyLight`(장면마다 블록 하나 — `SkyLightConstants`: skyColor(rgb = desc 색 × capture 보정, w = 셰이딩 있음 1·0), parameters(x = cube 최대 mip log₂N — UE `SkyLightParameters.x`))다. sky light가 없거나 capture가 아직 없으면 w = 0이고 셰이더는 sky 항을 0으로 둔다(검은 cube·0 텍스처를 묶는다).
+  - **자원.** `ForwardLightResources`(base pass·투명)에 `skyLightCube`(TextureCube, trilinear clamp)·`skyIrradiance`(8×1 RGBA32Float 텍스처)를 더한다. `SkyLightingPixel`은 `SkyLightingParameters`(GBuffer A·B·C, 깊이, cube, SH, PreintegratedGF)다.
+  - **장면별 capture(RendererGpu).** Renderer가 프레임마다 장면 sky light 값(`SkyLightFrame` — desc, capture 위치의 SkyAtmosphere·Fog 상수, 대기·안개 있음, 해상도, 노출)을 만든다. RendererGpu는 장면 상태(convolved cube·SH handle, 크기, 찍은 desc)를 두고 real-time이거나 handle이 없거나 desc가 바뀌었거나 크기가 바뀌었으면 view 그리기 전에 다시 찍는다(대기가 있으면 장면 LUT 둘을 그 앞에서 만들고 view 쪽은 그것을 다시 쓴다). 결과는 export해 다음 프레임에 import한다(노출 이력과 같은 수명).
+  - **PreintegratedGF.** RendererGpu 시작 때 CPU로 만들어(`BuildPreintegratedGf`) `RG16Unorm` 128×32 Sampled 텍스처로 한 번 올린다(handle 수명 = RendererGpu).
+- **구현 기록(RS7a2, 개정 104).** 장치 결과: D3D12·D3D12 WARP·D3D11·D3D11 WARP·Vulkan·Vulkan software 모두 머티리얼 장면 열째 프레임(sky light) 통과, GLES는 머티리얼 장면이 원래 NOT RUN(시험 쿠킹에 GLES 형식 없음), capture 파이프라인 self-test는 여덟 장치 통과. 구현 세부:
+  - Deferred sky는 UE의 별도 가산 pass(`ReflectionEnvironmentSkyLighting`) 대신 `DeferredLightingPixel`(이미 전체 화면 가산 PS, 파라미터에 `ForwardLightResources`가 있다) 안에서 더한다 — 같은 가산 결과이고 타입·pass가 늘지 않는다(Rocks 차이).
+  - SH는 8×1 RGBA32Float 텍스처(위 정정)이고 capture SH CS가 그 텍스처에 쓴다. sky light가 없으면 그래프의 1×1 검은 cube·0 텍스처를 묶는다. PreintegratedGF는 RendererGpu가 Open 때 CPU로 만든 표를 프레임마다 그래프 텍스처(16 KB, pool 재사용)로 올린다(장치 수명 handle을 따로 두지 않는다).
+  - `SkyLightFrame`(Renderer)이 장면 sky light·capture 위치 대기/안개 상수·크기·노출을 만들고, RendererGpu `PrepareSkyLight`가 view 그리기 전에 다시 찍을지 정해(real-time·handle 없음·Ready 아님·크기·desc 바뀜) capture하거나 직전 결과를 import한다. 대기 LUT는 capture 앞에서 만들어 view 쪽이 다시 쓴다. `RendererGpu::LatestSkyLight`가 시험 readback용 handle을 준다.
+  - FXC가 `pow(NoV + AO, ·)`의 음수 밑 경고를 오류로 내 `max(·, 0)`로 감쌌다(두 값 모두 음수가 아니라 값은 같다).
+  - 시험: 머티리얼 장면 E 열째 프레임(둘째 프레임 장면 + 대기 없는 sky light — 아래 반구 단색 환경, real-time 아님, cube 32)에서 두 경로마다 lit 픽셀 = 둘째 프레임 색 + preExposure × CPU sky 항(Forward SH·AOMultiBounce·EnvBRDFApprox, Deferred GBuffer 양자화 표면·off-specular·GetSpecularOcclusion·PreintegratedGF EnvBRDF)이다. SH·cube는 RendererGpu capture readback(한 단계 대조), cube 표본은 CPU trilinear(면 경계·면 선택 동점 픽셀은 뺀다), 허용 상대 4e-3·절대 2e-3이고 sky 항이 장면 색 1%를 넘는 픽셀이 절반 이상이어야 한다(공허한 통과 방지).
+  - 월드 화면: 기본 맵에 real-time capture SkyLight(UE 기본 구성)를 두고 기준 영상을 다시 찍었다(그림자에 하늘 채움광 — 이전 기준과 28.8% 다름, 사람 확인 대기). 두 경로·backend·카메라 경로 항목은 모두 0%대로 같다.
+- **리뷰 반영(RS7a2, 개정 105).**
+  - 투명 pass가 sky cube·SH 텍스처를 접근 목록에 선언한다(빠지면 그래프가 자원을 넘기지 않아 D3D 계열은 흰 텍스처로 대신 묶는다). 시험: 머티리얼 장면 열한째 프레임이 sky light 장면에 투명 판을 다음 세대로 되돌리고 두 경로 모두 투명 batch가 있어야 하며, 머티리얼 장면 실행 전체에서 `Device::NullTextureBindings`가 늘지 않아야 한다.
+  - 이 프레임이 재캡처 없는 프레임의 cube import 결함을 드러냈다 — import가 mip 1·slice 1로 선언해 장치 대조가 실패했다. `SkyLightConvolvedCubeDesc`·`SkyLightCubeImportOptions`(mip 사슬·6면)를 만들 때와 import가 같이 쓴다.
+  - `ReleaseScene`이 sky light 상수 블록 넷(셰이딩·capture view·대기·안개)을 놓는다.
+  - GBuffer AO는 UE `GBufferAO = AOMultiBounce(Luminance(SpecularColor), AO).g`(BasePassPixelShader.usf — Luminance 가중 0.3·0.59·0.11)로 저장한다(`Shading/AmbientOcclusion.rsh` — sky 셰이딩과 공유하는 AOMultiBounce). AO 1이면 값이 1이라 지금 장면 색은 그대로다. AO < 1 대조는 화면 AO가 생기는 RS7c 시험에서 한다.
+  - Forward EnvBRDFApprox는 공용 `Shading/EnvironmentBrdf.rsh`(`EnvironmentBrdfApproxSpecular`, F90 = saturate(50 F0.g))를 쓴다. cube 샘플러는 `SkyLightCubeSampler`(SkyLightGpu) 하나를 Forward·Deferred가 같이 쓴다.
+  - capture 재사용 비교에서 색(색 × 세기)을 뺀다 — 셰이딩 상수에만 들어가므로 세기 애니메이션이 다시 찍지 않는다.
+  - 시험 보강: specular 항만으로 허용의 두 배를 넘는 픽셀이 10% 이상이어야 한다(cube·off-specular·EnvBRDF 오류가 diffuse에 묻히지 않게), 시험 수치(유전체 F0 0.08, F90 50, 가시 1%)는 이름 있는 상수다.
