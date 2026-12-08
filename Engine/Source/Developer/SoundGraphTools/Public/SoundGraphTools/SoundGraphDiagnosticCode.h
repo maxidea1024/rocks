@@ -64,7 +64,11 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // 그래프 값 출력 수 한도(MaxSoundGraphValueOutputs)를 넘는다.
     TooManyOutputs = 1027,
     // 그래프 값 출력에 출처가 없다.
-    UnconnectedValueOutput = 1028
+    UnconnectedValueOutput = 1028,
+    // Send·Receive 주소 이름이 비었다(3.57.44절 f7b).
+    EmptyAddress = 1029,
+    // Send·Receive 주소 수 한도(MaxSoundGraphAddresses)를 넘는다.
+    TooManyAddresses = 1030
 };
 
 } // namespace rocks::soundgraph

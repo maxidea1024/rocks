@@ -17,7 +17,7 @@ namespace rocks::reflection_fixture {
 // 부른다(FunctionCallGeneratedTests): 인스턴스·const(Pure)·static 함수, Result<void>·Result<T>
 // 반환과 함수 자신의 실패, StringView·enum·struct·Array·ObjectHandle·WeakObjectRef 매개변수, 도구
 // 이름(Name), private 함수(GENERATED_BODY friend), EditorOnly 함수, 클래스 밖 정의.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class CallMode : uint8 {
     Plain,
     Doubled
@@ -31,7 +31,7 @@ struct CallPoint {
     ROCKS_PROPERTY() int32 y = 0;
 };
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class CallTarget : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -39,27 +39,27 @@ public:
     explicit CallTarget(Allocator& allocator) noexcept : label(allocator) {
     }
 
-    ROCKS_PROPERTY() int32 total = 0;
-    ROCKS_PROPERTY() String label;
+    ROCKS_PROPERTY(ScriptWritable, ScriptName = "TotalValue") int32 total = 0;
+    ROCKS_PROPERTY(ScriptWritable) String label;
 
     // total에 amount를 더한다.
-    ROCKS_FUNCTION() void Add(int32 amount) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) void Add(int32 amount) noexcept {
         total += amount;
     }
 
-    ROCKS_FUNCTION(Pure) int32 Total() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptCallable) int32 Total() const noexcept {
         return total;
     }
 
     // 빈 글자면 InvalidArgument(함수 자신의 실패)다. 도구 이름은 Rename이다.
-    ROCKS_FUNCTION(Name = "Rename") Result<void> SetLabel(StringView text) noexcept;
+    ROCKS_FUNCTION(Name = "Rename", ScriptCallable) Result<void> SetLabel(StringView text) noexcept;
 
     // values 합에 point.x·point.y를 더하고 mode가 Doubled면 두 배로 한다. 합이 음수면 Overflow다.
     ROCKS_FUNCTION()
     Result<int32> Sum(const Array<int32>& values, CallMode mode,
                       const CallPoint& point) const noexcept;
 
-    ROCKS_FUNCTION() static int32 Twice(int32 value) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) static int32 Twice(int32 value) noexcept {
         return value * 2;
     }
 
@@ -70,19 +70,19 @@ public:
 
     // 바인딩 시험용 반환 없는 함수다(EventReflection EV1a — 약한 참조·const String&·struct 인자).
     // other가 비지 않았으면 total에 1000을 더한다.
-    ROCKS_FUNCTION() void Remember(WeakObjectRef<CallTarget> other) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) void Remember(WeakObjectRef<CallTarget> other) noexcept {
         if (!other.Handle().IsNull()) {
             total += 1000;
         }
     }
 
     // text의 byte 수를 total에 더한다.
-    ROCKS_FUNCTION() void Note(const String& text) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) void Note(const String& text) noexcept {
         total += static_cast<int32>(text.View().ByteCount());
     }
 
     // mode가 Doubled면 total을 두 배로 한다(enum 인자).
-    ROCKS_FUNCTION() void Choose(CallMode mode) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) void Choose(CallMode mode) noexcept {
         if (mode == CallMode::Doubled) {
             total *= 2;
         }

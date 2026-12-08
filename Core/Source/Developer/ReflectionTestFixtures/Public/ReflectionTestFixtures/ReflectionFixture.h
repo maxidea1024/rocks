@@ -18,7 +18,7 @@ struct ROCKS_REFLECTIONTESTFIXTURES_API Base : Object {
     ROCKS_PROPERTY() int32 count = 0;
 };
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 struct Node final : Base {
     ROCKS_GENERATED_BODY()
 
@@ -37,15 +37,15 @@ struct Node final : Base {
     }
 
     ROCKS_PROPERTY() String label;
-    ROCKS_PROPERTY() ObjectRef<Node> next;
-    ROCKS_PROPERTY() bool enabled = false;
-    ROCKS_PROPERTY() uint8 small = 0;
-    ROCKS_PROPERTY() uint16 medium = 0;
-    ROCKS_PROPERTY() uint32 flags = 0;
-    ROCKS_PROPERTY() uint64 wide = 0;
-    ROCKS_PROPERTY() int64 signedWide = 0;
-    ROCKS_PROPERTY() float weight = 0;
-    ROCKS_PROPERTY() double precision = 0;
+    ROCKS_PROPERTY(ScriptWritable) ObjectRef<Node> next;
+    ROCKS_PROPERTY(ScriptWritable) bool enabled = false;
+    ROCKS_PROPERTY(ScriptWritable) uint8 small = 0;
+    ROCKS_PROPERTY(ScriptWritable) uint16 medium = 0;
+    ROCKS_PROPERTY(ScriptWritable) uint32 flags = 0;
+    ROCKS_PROPERTY(ScriptWritable) uint64 wide = 0;
+    ROCKS_PROPERTY(ScriptWritable) int64 signedWide = 0;
+    ROCKS_PROPERTY(ScriptWritable) float weight = 0;
+    ROCKS_PROPERTY(ScriptWritable) double precision = 0;
 };
 
 // CLASS/PROPERTY fixture는 private 상속 필드와 저장 정책을 실제 generated 접근기로 검증한다.
@@ -184,7 +184,7 @@ enum class TextureGroup : uint8 {
     Reserved13 ROCKS_ENUMERATOR(Hidden) = 13,
 };
 
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class Bias : int32 {
     Low = -2,
     Zero = 0,
@@ -207,6 +207,25 @@ struct EnumFields final : Object {
     ROCKS_PROPERTY() TextureGroup group = TextureGroup::World;
     ROCKS_PROPERTY() Bias bias = Bias::Zero;
     ROCKS_PROPERTY() Channels channels = Channels::None;
+};
+
+// Sparks에 노출하는 enum이다(ScriptRuntime 10장 — TextureGroup은 도구 이름 '8BitData'가 Sparks
+// 이름이 아니라 노출할 수 없다): 값 틈과 숨김 열거자로 Hidden을 뺀 case 번호 대응(SparksBinding
+// B4)을 본다.
+ROCKS_ENUM(ScriptType)
+enum class ScriptGrade : uint8 {
+    World = 0,
+    EightBitData = 7,
+    Reserved13 ROCKS_ENUMERATOR(Hidden) = 13,
+};
+
+// Sparks 노출 enum 필드를 가진 클래스다(ScriptGrade·Bias — ScriptRuntime 시험).
+ROCKS_CLASS(ScriptType)
+struct ScriptEnumTarget final : Object {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(ScriptWritable) ScriptGrade group = ScriptGrade::World;
+    ROCKS_PROPERTY(ScriptWritable) Bias bias = Bias::Zero;
 };
 
 } // namespace rocks::reflection_fixture

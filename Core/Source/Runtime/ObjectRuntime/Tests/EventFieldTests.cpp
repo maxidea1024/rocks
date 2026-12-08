@@ -209,6 +209,17 @@ TEST(EventField_RejectsBadSchemas) {
                  t.fields[1].flags = static_cast<uint32>(FieldFlags::TextExportTransient);
              },
              ErrorCode::InvalidArgument},
+            {"script read-only flag",
+             [](CarrierTables& t, RuntimeTypeOps&) noexcept {
+                 t.fields[1].flags = static_cast<uint32>(FieldFlags::ScriptReadOnly);
+             },
+             ErrorCode::InvalidArgument},
+            {"two script exposure flags",
+             [](CarrierTables& t, RuntimeTypeOps&) noexcept {
+                 t.fields[1].flags = static_cast<uint32>(FieldFlags::ScriptAssignable) |
+                                     static_cast<uint32>(FieldFlags::ScriptWritable);
+             },
+             ErrorCode::InvalidArgument},
             {"name is not an identifier",
              [](CarrierTables& t, RuntimeTypeOps&) noexcept {
                  t.fields[0].name = Text("on pinged");

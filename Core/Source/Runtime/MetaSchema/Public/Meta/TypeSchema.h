@@ -96,7 +96,16 @@ enum class FieldFlags : uint32 {
     // 읽는다(ROCKS_PROPERTY(LazyLoad) — Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절, UE
     // TSoftObjectPtr의 지연 의미). 기본은 레벨과 함께 읽는 Hard 의미다. 소프트 참조를 담는
     // 필드만(struct 필드면 안쪽으로 전파된다). 에셋 객체의 Soft 필드는 원래 Soft라 뜻이 없다.
-    LazyLoad = 1024
+    LazyLoad = 1024,
+    // Sparks 노출 표지다(ROCKS_PROPERTY(ScriptReadOnly)·ScriptWritable·ScriptAssignable —
+    // Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1, UE CPF_BlueprintVisible·BlueprintReadOnly·
+    // BlueprintAssignable). 셋 중 하나까지다. ScriptReadOnly는 스크립트가 읽고, ScriptWritable은
+    // 읽고 쓰며, ScriptAssignable은 이벤트 필드(FieldKind::Event)의 `on` 노출이다. host가 링크 때
+    // 보고 표지가 없는 선언을 묶지 않는다. 안쪽으로 전파하지 않는다(struct 멤버는 자기 표지를
+    // 갖는다).
+    ScriptReadOnly = 2048,
+    ScriptWritable = 4096,
+    ScriptAssignable = 8192
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
@@ -726,10 +735,17 @@ enum class FunctionFlags : uint32 {
     // CN-D1, UE FieldNotify 함수). 매개변수가 없고 값을 돌려주는 Pure·Const 함수(Static·EditorOnly
     // 아님)만이고, 값이 바뀌었을 수 있음을 코드가 알린다.
     Notify = 1u << 5,
+    // Sparks 노출 표지다(ROCKS_FUNCTION(ScriptCallable)·ScriptGetter·ScriptSetter —
+    // Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1, UE FUNC_BlueprintCallable). 셋 중 하나까지다.
+    // ScriptCallable은 스크립트가 부르는 함수, ScriptGetter·ScriptSetter는 계산 속성의 접근자(속성
+    // 이름은 binding schema만 갖는다)다. host가 링크 때 보고 표지가 없는 함수를 묶지 않는다.
+    ScriptCallable = 1u << 6,
+    ScriptGetter = 1u << 7,
+    ScriptSetter = 1u << 8,
 };
 
 // FunctionFlags의 알려진 비트 전부다(등록 검사).
-inline constexpr uint32 KnownFunctionFlags = (1u << 6) - 1;
+inline constexpr uint32 KnownFunctionFlags = (1u << 9) - 1;
 
 // 타입 체인 하나의 변경 통지 대상(Notify 필드·함수) 수
 // 상한이다(Docs/Design/ChangeNotification.ko.md CN-D2 — 넘으면 등록 InvalidArgument). 통지 번호는

@@ -1,8 +1,11 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "CommandValidation.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionToken.h>
 #include <Object/EditCondition.h>
 #include <Object/EditRanges.h>
 
@@ -14,31 +17,30 @@ namespace {
 constexpr StringView SetPropertyTitle = "Set Property";
 constexpr StringView SelectTitle = "Select";
 
-CommandResult StartResult(const CommandHeader& header) noexcept {
-    CommandResult result;
-    result.requestId = header.requestId;
-    return result;
+// Undo·Redo 가능 판정(TransactionAvailability) 거부의 이유다: 없음 NoHistory, 장벽 UndoBarrier,
+// 그 밖(열린 Transaction·진행 중인 끌기·적용 중)은 Busy다.
+CommandIssue AvailabilityIssue(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::NotFound:
+        return CommandIssue::NoHistory;
+    case ErrorCode::Unsupported:
+        return CommandIssue::UndoBarrier;
+    default:
+        return CommandIssue::Busy;
+    }
 }
 
-void Reject(CommandResult& result, CommandIssue issue, uint32 target = NoTargetIndex,
-            ErrorCode error = ErrorCode::None) noexcept {
-    result.status = CommandStatus::Rejected;
-    result.issue = issue;
-    result.targetIndex = target;
-    result.error = error;
-}
-
-void Fail(CommandResult& result, ErrorCode error) noexcept {
-    result.status = CommandStatus::Failed;
-    result.error = error;
-}
-
-// 코어 편집 진입 거부(CheckEditEntry)의 이유다: 스레드·문맥은 WrongThread, 그 밖(묶음 게시 구간·
-// 진행 중인 끌기·종료)은 Busy다.
-CommandIssue EntryIssue(ErrorCode error) noexcept {
-    return error == ErrorCode::WrongThread || error == ErrorCode::WrongContext
-               ? CommandIssue::WrongThread
-               : CommandIssue::Busy;
+// 대상 판정 오류(CanEditTargets가 대상을 풀지 못함)의 이유다.
+CommandIssue TargetErrorIssue(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::Busy:
+        return CommandIssue::Busy;
+    case ErrorCode::StaleHandle:
+    case ErrorCode::Destroyed:
+        return CommandIssue::StaleTarget;
+    default:
+        return CommandIssue::NotEditable;
+    }
 }
 
 bool IsNumberKind(ValueKind kind) noexcept {
@@ -73,17 +75,23 @@ void CopyNumber(const FieldValue& from, FieldValue& to) noexcept {
     to.float64 = from.float64;
 }
 
-// 경로 쓰기 검사(PathCheckWrite) 거부의 이유다(18.6절 6단계 형식 — ReadOnly·경로 thunk 없음은
-// 편집할 수 없음, 값 종류·enum·참조 타입은 형식, 그 밖의 값 거부는 값).
+// 경로 쓰기 검사(PathCheckWrite) 거부의 이유다(18.6절 6단계 형식 — ReadOnly·경로 thunk 없음·
+// struct 통째 쓰기·검증 hook struct 안은 편집할 수 없음, 값 종류·enum·참조 타입은 형식, 그 밖의 값
+// 거부는 값).
 CommandIssue WriteCheckIssue(ErrorCode error, const PropertyPathFailure& failure) noexcept {
     switch (error) {
     case ErrorCode::TypeMismatch:
         return CommandIssue::TypeMismatch;
     case ErrorCode::Unsupported:
-        return failure.reason == PropertyPathError::ReadOnly ||
-                       failure.reason == PropertyPathError::NoPathAccess
-                   ? CommandIssue::NotEditable
-                   : CommandIssue::InvalidValue;
+        switch (failure.reason) {
+        case PropertyPathError::ReadOnly:
+        case PropertyPathError::NoPathAccess:
+        case PropertyPathError::AggregateValue:
+        case PropertyPathError::InsideValidatedStruct:
+            return CommandIssue::NotEditable;
+        default:
+            return CommandIssue::InvalidValue;
+        }
     case ErrorCode::StaleHandle:
     case ErrorCode::Destroyed:
         return CommandIssue::StaleTarget;
@@ -94,62 +102,11 @@ CommandIssue WriteCheckIssue(ErrorCode error, const PropertyPathFailure& failure
     }
 }
 
-// 명령이 연 범위를 닫는다(18.6절 범위 규칙): 쓴 것 없이 실패했고 깊이 0에서 연 범위면 Cancel,
-// 아니면 End(쓴 것은 기록에 남는다).
-void CloseScope(TransactionHistory& history, uint64 id, bool topLevel, bool discard) noexcept {
-    if (discard && topLevel) {
-        if (auto canceled = history.Cancel(id); !canceled) {
-            Log::Warning(LogEditorBackend, "A command could not cancel its transaction ({Error})",
-                         ErrorCodeName(canceled.Error()));
-        }
-
-        return;
-    }
-
-    if (auto ended = history.End(id); !ended) {
-        Log::Warning(LogEditorBackend, "A command could not end its transaction ({Error})",
-                     ErrorCodeName(ended.Error()));
-    }
-}
-
-// 18.6절 5단계다.
-bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
-                  const ObjectAccessContext& access, Span<const ObjectHandle> targets,
-                  CommandResult& result) noexcept {
-    if (targets.IsEmpty()) {
-        Reject(result, CommandIssue::NoTargets);
-        return false;
-    }
-
-    for (uint32 index = 0; index < targets.Size(); ++index) {
-        const ObjectHandle target = targets[index];
-        if (target.IsNull() || !registry.OwnsHandle(target)) {
-            Reject(result, CommandIssue::NotInDocument, index);
-            return false;
-        }
-
-        auto state = registry.InspectLifecycle(access, target);
-        if (!state || state.Value() != ObjectLifecycle::Alive) {
-            Reject(result, CommandIssue::StaleTarget, index,
-                   state ? ErrorCode::Destroyed : state.Error());
-            return false;
-        }
-
-        if (!document.Contains(target)) {
-            Reject(result, CommandIssue::NotInDocument, index);
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 18.6절 6단계다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf, 잎의 형식·범위).
-// 사용자 출처 값을 잘랐으면 clamped에 두고 writeValue가 그것을 가리킨다.
+// 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
+// 않는다(끌기 시작은 값 없이 본다 — CheckValue).
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
-                Span<const ObjectHandle> targets, PropertyPath path, const FieldValue& value,
-                CommandOrigin origin, FieldValue& clamped, const FieldValue*& writeValue,
+                Span<const ObjectHandle> targets, PropertyPath path,
                 CommandResult& result) noexcept {
     // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
     PathFieldChain first;
@@ -178,7 +135,7 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
 
     auto refused = CanEditTargets(registry, access, targets, path);
     if (!refused) {
-        Reject(result, CommandIssue::NotEditable, NoTargetIndex, refused.Error());
+        Reject(result, TargetErrorIssue(refused.Error()), NoTargetIndex, refused.Error());
         return false;
     }
 
@@ -232,6 +189,16 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
         }
     }
 
+    return true;
+}
+
+// 18.6절 6단계의 값 몫이다(대상마다 경로 쓰기 검사 — 형식·참조 대상, 그 뒤 잎 필드 범위). 사용자
+// 출처 값을 잘랐으면 clamped에 두고 writeValue가 그것을 가리킨다.
+bool CheckValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                Span<const ObjectHandle> targets, PropertyPath path, const FieldValue& value,
+                CommandOrigin origin, FieldValue& clamped, const FieldValue*& writeValue,
+                CommandResult& result) noexcept {
+    writeValue = &value;
     for (uint32 index = 0; index < targets.Size(); ++index) {
         PropertyPathFailure failure;
         if (auto valid = PathCheckWrite(registry, access, targets[index], path, value, &failure);
@@ -242,92 +209,153 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     }
 
     // 범위: 사용자 출처는 자르고 알린다(EM-D4), 스크립트·원격은 그대로 쓴다(규칙 6).
-    const FieldEditorMeta& leaf = *first.fields[first.count - 1]->editor;
-    if (origin == CommandOrigin::User && IsNumberKind(value.kind) && value.present &&
-        HasEditRange(leaf)) {
-        CopyNumber(value, clamped);
-        auto cut = ClampToEditRange(leaf, clamped);
-        if (!cut) {
-            Reject(result,
-                   cut.Error() == ErrorCode::TypeMismatch ? CommandIssue::TypeMismatch
-                                                          : CommandIssue::InvalidValue,
-                   NoTargetIndex, cut.Error());
-            return false;
-        }
+    if (origin != CommandOrigin::User || !IsNumberKind(value.kind) || !value.present) {
+        return true;
+    }
 
-        if (cut.Value()) {
-            result.clamped = true;
-            writeValue = &clamped;
-        }
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(registry, access, targets[0], path, chain); !resolved) {
+        Reject(result, CommandIssue::UnknownField, 0, resolved.Error());
+        return false;
+    }
+
+    const FieldEditorMeta* leaf = chain.fields[chain.count - 1]->editor;
+    if (leaf == nullptr || !HasEditRange(*leaf)) {
+        return true;
+    }
+
+    CopyNumber(value, clamped);
+    auto cut = ClampToEditRange(*leaf, clamped);
+    if (!cut) {
+        Reject(result,
+               cut.Error() == ErrorCode::TypeMismatch ? CommandIssue::TypeMismatch
+                                                      : CommandIssue::InvalidValue,
+               NoTargetIndex, cut.Error());
+        return false;
+    }
+
+    if (cut.Value()) {
+        result.clamped = true;
+        writeValue = &clamped;
     }
 
     return true;
 }
 
-// 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계 — 대상별 지금 값).
-bool CheckRevision(const CommandHeader& header, const EditDocument& document,
-                   CommandResult& result) noexcept {
-    if (header.expectedRevision == AnyRevision || header.expectedRevision == document.Revision()) {
-        return false;
+// 끌기 갱신 하나의 쓰기 문맥이다(대상마다 PathWrite — setter 경유).
+struct DragWrite {
+    ObjectRegistry& registry;
+    const ObjectAccessContext& access;
+    PropertyPath path;
+    const FieldValue& value;
+};
+
+EditWrite WriteDragValue(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    auto& write = *static_cast<DragWrite*>(user);
+    if (auto written = PathWrite(write.registry, write.access, object, write.path, write.value);
+        !written) {
+        return EditWrite{EditWriteState::NotWritten, false, written.Error()};
     }
 
-    result.status = CommandStatus::Conflict;
-    result.revision = document.Revision();
-    return true;
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
 }
 
 } // namespace
 
+// 진행 중인 끌기다. 대상·경로는 복사해 두고(InteractiveEdit가 끝까지 view를 쥔다) 이동하지
+// 않는다(UniquePtr). edit가 token보다 먼저 소멸한다(끝나지 않은 끌기는 되돌린 뒤 범위가 닫힌다).
+struct EditCommands::Drag {
+    explicit Drag(Allocator& allocator) noexcept
+        : targets(allocator), steps(allocator), keys(allocator), keyBytes(allocator) {
+    }
+
+    ~Drag() {
+        if (counted) {
+            document->AdjustOpenDrags(-1);
+        }
+    }
+
+    Drag(const Drag&) = delete;
+    Drag& operator=(const Drag&) = delete;
+
+    // path를 복사한다(key wire는 keyBytes 안을 가리키게 다시 잇는다).
+    Result<void> CopyPath(PropertyPath path) noexcept {
+        usize bytes = 0;
+        for (const PathKey& key : path.keys) {
+            bytes += key.wire.Size();
+        }
+
+        if (auto reserved = steps.TryReserve(path.steps.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = keys.TryReserve(path.keys.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = keyBytes.TryReserve(bytes); !reserved) {
+            return reserved;
+        }
+
+        (void)steps.TryAppend(path.steps);
+        for (const PathKey& key : path.keys) {
+            const usize offset = keyBytes.Size();
+            (void)keyBytes.TryAppend(key.wire);
+            (void)keys.TryPushBack(PathKey{key.kind, {}});
+            keys[keys.Size() - 1].wire =
+                Span<const uint8>(keyBytes.Data() + offset, key.wire.Size());
+        }
+
+        return Result<void>::Success();
+    }
+
+    PropertyPath Path() const noexcept {
+        return PropertyPath{steps.View(), keys.View()};
+    }
+
+    EditDocument* document = nullptr;
+    // document의 끝나지 않은 끌기 수에 들었다(소멸 때 뺀다).
+    bool counted = false;
+    // 갱신·취소가 hook·관찰자를 부르는 중이다(같은 끌기의 재진입 Busy — 콜백 안에서 끌기를 지우지
+    // 않게).
+    bool stepping = false;
+    DocumentId documentId{};
+    CommandOrigin origin = CommandOrigin::User;
+    Array<ObjectHandle> targets;
+    Array<PathStep> steps;
+    Array<PathKey> keys;
+    Array<uint8> keyBytes;
+    EditItem item{};
+    TransactionToken token;
+    InteractiveEdit edit;
+};
+
 EditCommands::EditCommands(Allocator& allocator, EditDocuments& documents) noexcept
-    : allocator_(allocator), documents_(documents) {
+    : allocator_(allocator), documents_(documents), drags_(allocator) {
 }
 
-bool EditCommands::CheckDocument(const CommandHeader& header, bool mutates, EditDocument*& document,
-                                 CommandResult& result) const noexcept {
-    document = documents_.Find(header.document);
-    if (document == nullptr) {
-        Reject(result, CommandIssue::UnknownDocument);
-        return false;
-    }
+EditCommands::~EditCommands() {
+    for (UniquePtr<Drag>& drag : drags_) {
+        Log::Warning(LogEditorBackend,
+                     "An interactive edit was not finished before the edit commands were "
+                     "destroyed; it is cancelled");
+        if (auto canceled = drag->edit.Cancel(); !canceled) {
+            Log::Warning(LogEditorBackend,
+                         "The unfinished interactive edit could not be "
+                         "cancelled ({Error})",
+                         ErrorCodeName(canceled.Error()));
+        }
 
-    TransactionHistory& history = document->History();
-    ObjectRegistry& registry = history.Registry();
-    if (auto entered = registry.CheckEditEntry(history.Access()); !entered) {
-        Reject(result, EntryIssue(entered.Error()), NoTargetIndex, entered.Error());
-        return false;
+        (void)drag->token.End();
     }
-
-    if (history.IsApplying() || registry.IsApplyingUndo()) {
-        Reject(result, CommandIssue::Busy);
-        return false;
-    }
-
-    if (mutates && document->IsReadOnly()) {
-        Reject(result, CommandIssue::ReadOnly);
-        return false;
-    }
-
-    if (header.origin == CommandOrigin::Remote && !document->AcceptsRemote()) {
-        Reject(result, CommandIssue::NotPermitted);
-        return false;
-    }
-
-    // 원격 명령이 남의 묶음에 조용히 섞이지 않게 한다(18.6절 4단계).
-    const uint64 open = history.OpenId();
-    if ((header.transactionId != 0 && header.transactionId != open) ||
-        (header.origin == CommandOrigin::Remote && header.transactionId == 0 && open != 0)) {
-        Reject(result, CommandIssue::TransactionMismatch);
-        return false;
-    }
-
-    return true;
 }
 
 CommandResult EditCommands::BeginTransaction(const CommandHeader& header,
                                              StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, false, document, result) ||
+    if (!CheckDocument(documents_, header, false, document, result) ||
         CheckRevision(header, *document, result)) {
         return result;
     }
@@ -346,7 +374,7 @@ CommandResult EditCommands::BeginTransaction(const CommandHeader& header,
 CommandResult EditCommands::EndTransaction(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, false, document, result)) {
+    if (!CheckDocument(documents_, header, false, document, result)) {
         return result;
     }
 
@@ -366,7 +394,7 @@ CommandResult EditCommands::EndTransaction(const CommandHeader& header) noexcept
 CommandResult EditCommands::CancelTransaction(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, false, document, result)) {
+    if (!CheckDocument(documents_, header, false, document, result)) {
         return result;
     }
 
@@ -391,7 +419,7 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
                                         Array<FieldValue>* conflictValues) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, true, document, result)) {
+    if (!CheckDocument(documents_, header, true, document, result)) {
         return result;
     }
 
@@ -409,8 +437,9 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
 
     FieldValue clamped(allocator_);
     const FieldValue* writeValue = &value;
-    if (!CheckField(*document, registry, access, allocator_, targets, path, value, header.origin,
-                    clamped, writeValue, result)) {
+    if (!CheckField(*document, registry, access, allocator_, targets, path, result) ||
+        !CheckValue(registry, access, targets, path, value, header.origin, clamped, writeValue,
+                    result)) {
         return result;
     }
 
@@ -440,7 +469,6 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         return result;
     }
 
-    const bool topLevel = history.Depth() == 0;
     auto begun = history.Begin(SetPropertyTitle);
     if (!begun) {
         Fail(result, begun.Error());
@@ -450,18 +478,16 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
 
     auto edited = EditField(registry, access, targets, path, *writeValue, EditChangeKind::Committed,
                             ToEditOrigin(header.origin));
-    bool wrote = false;
     if (!edited) {
         Fail(result, edited.Error());
     } else {
         result.outcome = edited.Value();
-        wrote = result.outcome.written + result.outcome.partial > 0;
         if (result.outcome.failed + result.outcome.partial > 0) {
             Fail(result, result.outcome.firstError);
         }
     }
 
-    CloseScope(history, begun.Value(), topLevel, result.status == CommandStatus::Failed && !wrote);
+    CloseScope(history, begun.Value());
     result.revision = document->Revision();
     return result;
 }
@@ -469,8 +495,14 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
 CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, true, document, result) ||
+    if (!CheckDocument(documents_, header, true, document, result) ||
         CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    if (const TransactionAvailability available = document->History().CanUndo();
+        !available.allowed) {
+        Reject(result, AvailabilityIssue(available.error), NoTargetIndex, available.error);
         return result;
     }
 
@@ -486,8 +518,14 @@ CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
 CommandResult EditCommands::Redo(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, true, document, result) ||
+    if (!CheckDocument(documents_, header, true, document, result) ||
         CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    if (const TransactionAvailability available = document->History().CanRedo();
+        !available.allowed) {
+        Reject(result, AvailabilityIssue(available.error), NoTargetIndex, available.error);
         return result;
     }
 
@@ -504,12 +542,17 @@ CommandResult EditCommands::Select(const CommandHeader& header,
                                    const SelectionEdit& edit) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(header, false, document, result)) {
+    if (!CheckDocument(documents_, header, false, document, result)) {
+        return result;
+    }
+
+    // 문서의 선택 진입 거부는 범위를 열기 전에 거른다(거부가 Transaction 통지를 내지 않게).
+    if (auto entry = document->CheckSelectionEntry(); !entry) {
+        Reject(result, EntryIssue(entry.Error()), NoTargetIndex, entry.Error());
         return result;
     }
 
     TransactionHistory& history = document->History();
-    const bool topLevel = history.Depth() == 0;
     auto begun = history.Begin(SelectTitle);
     if (!begun) {
         Fail(result, begun.Error());
@@ -527,7 +570,221 @@ CommandResult EditCommands::Select(const CommandHeader& header,
     }
 
     // 거부면 선택이 그대로라 기록할 것이 없다(빈 범위는 End가 버린다).
-    CloseScope(history, begun.Value(), topLevel, !applied);
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+
+EditCommands::Drag* EditCommands::FindDrag(const CommandHeader& header,
+                                           CommandResult& result) const noexcept {
+    for (const UniquePtr<Drag>& drag : drags_) {
+        if (drag->documentId == header.document && drag->token.Id() == header.transactionId) {
+            return drag.Get();
+        }
+    }
+
+    Reject(result, CommandIssue::TransactionMismatch);
+    return nullptr;
+}
+
+void EditCommands::RemoveDrag(const Drag* drag) noexcept {
+    for (usize index = 0; index < drags_.Size(); ++index) {
+        if (drags_[index].Get() == drag) {
+            (void)drags_.TryRemoveAt(index, 1);
+            return;
+        }
+    }
+}
+
+CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
+                                             Span<const ObjectHandle> targets,
+                                             PropertyPath path) noexcept {
+    CommandResult result = StartResult(header);
+    EditDocument* document = nullptr;
+    if (!CheckDocument(documents_, header, true, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    ObjectRegistry& registry = history.Registry();
+    const ObjectAccessContext& access = history.Access();
+    if (!CheckTargets(*document, registry, access, targets, result)) {
+        return result;
+    }
+
+    if (path.steps.IsEmpty()) {
+        Reject(result, CommandIssue::UnknownField, NoTargetIndex, ErrorCode::InvalidArgument);
+        return result;
+    }
+
+    if (!CheckField(*document, registry, access, allocator_, targets, path, result) ||
+        CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    auto made = UniquePtr<Drag>::TryMake(allocator_, allocator_);
+    if (!made) {
+        Fail(result, made.Error());
+        return result;
+    }
+
+    Drag& drag = *made.Value();
+    drag.document = document;
+    drag.documentId = header.document;
+    drag.origin = header.origin;
+    Result<void> prepared = drag.targets.TryAppend(targets);
+    if (prepared) {
+        prepared = drag.CopyPath(path);
+    }
+
+    if (prepared) {
+        prepared = drags_.TryReserve(drags_.Size() + 1);
+    }
+
+    if (!prepared) {
+        Fail(result, prepared.Error());
+        return result;
+    }
+
+    drag.item = EditItem{drag.Path(), EditChangeKind::Interactive};
+    auto token = history.BeginToken(SetPropertyTitle);
+    if (!token) {
+        Fail(result, token.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
+    drag.token = Move(token.Value());
+    const EditRequest request{drag.targets.View(), Span<const EditItem>(&drag.item, 1),
+                              ToEditOrigin(header.origin)};
+    auto begun = InteractiveEdit::Begin(registry, access, request);
+    if (!begun) {
+        Fail(result, begun.Error());
+        // 아무것도 쓰지 않았다 — End가 빈 범위를 버린다(18.6절 범위 규칙).
+        if (auto ended = drag.token.End(); !ended) {
+            Log::Warning(LogEditorBackend,
+                         "An interactive edit could not end its transaction ({Error})",
+                         ErrorCodeName(ended.Error()));
+        }
+
+        result.revision = document->Revision();
+        return result;
+    }
+
+    drag.edit = Move(begun.Value());
+    document->AdjustOpenDrags(1);
+    drag.counted = true;
+    result.transactionId = drag.token.Id();
+    (void)drags_.TryPushBack(Move(made.Value()));
+    result.revision = document->Revision();
+    return result;
+}
+
+CommandResult EditCommands::StepInteractive(const CommandHeader& header, const FieldValue& value,
+                                            bool commit) noexcept {
+    CommandResult result = StartResult(header);
+    EditDocument* document = nullptr;
+    if (!CheckDocument(documents_, header, true, document, result, true)) {
+        return result;
+    }
+
+    Drag* drag = FindDrag(header, result);
+    if (drag == nullptr) {
+        return result;
+    }
+
+    if (drag->stepping) {
+        Reject(result, CommandIssue::Busy);
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    ObjectRegistry& registry = history.Registry();
+    const ObjectAccessContext& access = history.Access();
+    FieldValue clamped(allocator_);
+    const FieldValue* writeValue = &value;
+    if (!CheckValue(registry, access, drag->targets.View(), drag->Path(), value, drag->origin,
+                    clamped, writeValue, result)) {
+        return result;
+    }
+
+    if (auto allowed = document->CheckEdit(drag->targets.View(), drag->Path(), *writeValue);
+        !allowed) {
+        Reject(result, CommandIssue::DocumentRule, NoTargetIndex, allowed.Error());
+        return result;
+    }
+
+    DragWrite write{registry, access, drag->Path(), *writeValue};
+    drag->stepping = true;
+    auto stepped = commit ? drag->edit.Commit(&WriteDragValue, &write)
+                          : drag->edit.Update(&WriteDragValue, &write);
+    drag->stepping = false;
+    if (!stepped) {
+        Fail(result, stepped.Error());
+    } else {
+        result.outcome = stepped.Value();
+        if (result.outcome.failed + result.outcome.partial > 0) {
+            Fail(result, result.outcome.firstError);
+        }
+    }
+
+    // Commit이 끝냈으면(실패해도 끝난 편집이면) 범위를 닫는다 — 쓴 것은 기록에 남는다.
+    if (commit && !drag->edit.IsActive()) {
+        if (auto ended = drag->token.End(); !ended) {
+            Log::Warning(LogEditorBackend,
+                         "An interactive edit could not end its transaction ({Error})",
+                         ErrorCodeName(ended.Error()));
+        }
+
+        RemoveDrag(drag);
+    }
+
+    result.revision = document->Revision();
+    return result;
+}
+
+CommandResult EditCommands::UpdateInteractive(const CommandHeader& header,
+                                              const FieldValue& value) noexcept {
+    return StepInteractive(header, value, false);
+}
+
+CommandResult EditCommands::CommitInteractive(const CommandHeader& header,
+                                              const FieldValue& value) noexcept {
+    return StepInteractive(header, value, true);
+}
+
+CommandResult EditCommands::CancelInteractive(const CommandHeader& header) noexcept {
+    CommandResult result = StartResult(header);
+    EditDocument* document = nullptr;
+    if (!CheckDocument(documents_, header, true, document, result, true)) {
+        return result;
+    }
+
+    Drag* drag = FindDrag(header, result);
+    if (drag == nullptr) {
+        return result;
+    }
+
+    if (drag->stepping) {
+        Reject(result, CommandIssue::Busy);
+        return result;
+    }
+
+    // 시작 값으로 되돌리고(기록 없음) 범위는 End로 닫는다(Cancel은 바깥 묶음 전체를 되돌린다).
+    drag->stepping = true;
+    auto canceled = drag->edit.Cancel();
+    drag->stepping = false;
+    if (!canceled) {
+        Fail(result, canceled.Error());
+    }
+
+    if (auto ended = drag->token.End(); !ended) {
+        Log::Warning(LogEditorBackend,
+                     "A cancelled interactive edit could not end its transaction ({Error})",
+                     ErrorCodeName(ended.Error()));
+    }
+
+    RemoveDrag(drag);
     result.revision = document->Revision();
     return result;
 }

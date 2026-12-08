@@ -35,11 +35,19 @@ enum class CommandIssue : uint8 {
     ReadOnly,
     NotPermitted,
     TransactionMismatch,
+    // Registry가 종료 중이다(코어 편집 진입 ShuttingDown).
+    ShuttingDown,
+    // Undo·Redo: 그 방향으로 적용할 Transaction이 없다.
+    NoHistory,
+    // Undo·Redo: undo 장벽에 막혔다(TransactionHistory::CanUndo의 Unsupported).
+    UndoBarrier,
     // 대상.
     NoTargets,
     StaleTarget,
     NotInDocument,
     InvalidTarget,
+    // 문서 종류: 그 명령을 받지 않는 문서다(구조 명령은 World 문서만).
+    UnsupportedDocument,
     // 필드와 값.
     UnknownField,
     NotEditable,
@@ -81,6 +89,8 @@ struct CommandResult {
     EditOutcome outcome{};
     // Select의 결과다.
     SelectionOutcome selection{};
+    // SpawnActor·AddComponent가 만든 객체다.
+    ObjectHandle created{};
     // User 출처 값을 편집 범위 안으로 잘랐다.
     bool clamped = false;
 

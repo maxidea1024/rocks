@@ -22,12 +22,12 @@ using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::Bias;
 using reflection_fixture::CallTarget;
-using reflection_fixture::EnumFields;
 using reflection_fixture::IFixtureRanked;
 using reflection_fixture::IntegerWidthFields;
 using reflection_fixture::Node;
 using reflection_fixture::ScoreKeeper;
-using reflection_fixture::TextureGroup;
+using reflection_fixture::ScriptEnumTarget;
+using reflection_fixture::ScriptGrade;
 namespace script_host_value_tests_file {
 
 namespace {
@@ -51,9 +51,9 @@ constexpr StringView SchemaText =
 { "name": "IntegerWidthFields", "id": @{IntegerWidthFields}, "kind": "object", "scriptExtensible": true, "fields": [
   { "name": "Tiny", "id": @{IntegerWidthFields.tiny}, "type": "int8", "access": "readWrite" },
   { "name": "Narrow", "id": @{IntegerWidthFields.narrow}, "type": "int16", "access": "readWrite" } ] },
-{ "name": "EnumFields", "id": @{EnumFields}, "kind": "object", "scriptExtensible": true, "fields": [
-  { "name": "Group", "id": @{EnumFields.group}, "type": "TextureGroup", "access": "readWrite" },
-  { "name": "Offset", "id": @{EnumFields.bias}, "type": "Bias", "access": "readWrite" } ] },
+{ "name": "ScriptEnumTarget", "id": @{ScriptEnumTarget}, "kind": "object", "scriptExtensible": true, "fields": [
+  { "name": "Group", "id": @{ScriptEnumTarget.group}, "type": "TextureGroup", "access": "readWrite" },
+  { "name": "Offset", "id": @{ScriptEnumTarget.bias}, "type": "Bias", "access": "readWrite" } ] },
 { "name": "IFixtureRanked", "id": @{IFixtureRanked}, "kind": "interface", "functions": [
   { "name": "Rank", "id": @{IFixtureRanked:Rank}, "returns": "int32", "pure": true } ] },
 { "name": "ScoreKeeper", "id": @{ScoreKeeper}, "kind": "object", "interfaces": [ "IFixtureRanked" ] },
@@ -86,7 +86,7 @@ class WidthProbe : IntegerWidthFields {
     }
 }
 
-class EnumProbe : EnumFields {
+class EnumProbe : ScriptEnumTarget {
     fn Store(g: TextureGroup, b: Bias) {
         Group = g;
         Offset = b;
@@ -123,11 +123,11 @@ fn ReadNarrow(w: IntegerWidthFields): int16 {
     return w.Narrow;
 }
 
-fn ReadGroup(e: EnumFields): TextureGroup {
+fn ReadGroup(e: ScriptEnumTarget): TextureGroup {
     return e.Group;
 }
 
-fn Names(e: EnumFields): string {
+fn Names(e: ScriptEnumTarget): string {
     return "${e.Group}/${e.Offset}";
 }
 
@@ -177,7 +177,7 @@ struct Scene {
 
     bool Build(TypeRegistry& types) noexcept {
         const NamedTypeId named[] = {
-            {"TextureGroup", GeneratedType<TextureGroup>::Id()},
+            {"TextureGroup", GeneratedType<ScriptGrade>::Id()},
             {"Bias", GeneratedType<Bias>::Id()},
             {"IFixtureRanked", GeneratedType<IFixtureRanked>::Id()},
         };
@@ -263,7 +263,8 @@ TEST(ScriptHost_ConvertsValuesAtBoundaries) {
             auto node = registry.NewObject<Node>(access, TypeIdOf<Node>(), {}, {});
             auto widths = registry.NewObject<IntegerWidthFields>(
                 access, TypeIdOf<IntegerWidthFields>(), {}, {});
-            auto enums = registry.NewObject<EnumFields>(access, TypeIdOf<EnumFields>(), {}, {});
+            auto enums =
+                registry.NewObject<ScriptEnumTarget>(access, TypeIdOf<ScriptEnumTarget>(), {}, {});
             auto keeper = registry.NewObject<ScoreKeeper>(access, TypeIdOf<ScoreKeeper>(), {}, {});
             REQUIRE(node);
             REQUIRE(widths);
@@ -322,9 +323,10 @@ TEST(ScriptHost_ConvertsValuesAtBoundaries) {
                 // 이름.
                 const uint64 cases[] = {1, 0};
                 REQUIRE(scene.Run("EnumProbe", enums.Value().Handle(), "Store", cases, {}));
-                const EnumFields* chosen = Read<EnumFields>(registry, enums.Value().Handle());
+                const ScriptEnumTarget* chosen =
+                    Read<ScriptEnumTarget>(registry, enums.Value().Handle());
                 REQUIRE(chosen);
-                CHECK(chosen->group == TextureGroup::EightBitData);
+                CHECK(chosen->group == ScriptGrade::EightBitData);
                 CHECK(chosen->bias == Bias::Low);
                 REQUIRE(Returned(scene.Read("ReadGroup", enums.Value().Handle())));
                 CHECK(scene.Returned() == 1);
@@ -332,12 +334,12 @@ TEST(ScriptHost_ConvertsValuesAtBoundaries) {
                 Span<sparks::VmBuffer* const> text =
                     scene.runtime.Session().Execution().ReturnedBuffers();
                 REQUIRE(text.Size() == 1);
-                CHECK(sparks::VmStringOf(text[0]) == StringView("8BitData/Low"));
+                CHECK(sparks::VmStringOf(text[0]) == StringView("EightBitData/Low"));
                 scene.runtime.Session().Execution().ReleaseReturned();
 
                 // Hidden 열거자 값은 Sparks case가 없다 — 읽으면 계약 위반이다.
                 {
-                    auto lease = types.Acquire(TypeIdOf<EnumFields>());
+                    auto lease = types.Acquire(TypeIdOf<ScriptEnumTarget>());
                     REQUIRE(lease);
                     PathStep step{};
                     for (const FieldSchema& field : lease.Value().Schema().fields) {
@@ -350,8 +352,8 @@ TEST(ScriptHost_ConvertsValuesAtBoundaries) {
                     REQUIRE(step.fieldId != Guid{});
                     FieldValue hidden(allocator);
                     hidden.kind = ValueKind::Enum;
-                    hidden.type = GeneratedType<TextureGroup>::Id();
-                    hidden.signedInteger = static_cast<int64>(TextureGroup::Reserved13);
+                    hidden.type = GeneratedType<ScriptGrade>::Id();
+                    hidden.signedInteger = static_cast<int64>(ScriptGrade::Reserved13);
                     REQUIRE(PathWrite(registry, access, enums.Value().Handle(),
                                       PropertyPath{Span<const PathStep>(&step, 1)}, hidden));
                 }
@@ -426,7 +428,7 @@ TEST(ScriptHost_DeadReferencesReadAsNull) {
                 const usize before = scene.runtime.Host().BindingCount();
                 StringBuilder<SchemaBytes> wrong(allocator);
                 const NamedTypeId named[] = {
-                    {"TextureGroup", GeneratedType<TextureGroup>::Id()},
+                    {"TextureGroup", GeneratedType<ScriptGrade>::Id()},
                     {"Bias", GeneratedType<Bias>::Id()},
                     {"IFixtureRanked", GeneratedType<IFixtureRanked>::Id()},
                 };

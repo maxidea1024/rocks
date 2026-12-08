@@ -1,5 +1,6 @@
-#include <ReflectionTestFixtures/SoftFixture.generated.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <AssetRuntime/Package.h>
+#include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.generated.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -13,12 +14,12 @@
 #include "ScriptRuntimeTestSupport.h"
 
 // ScriptRuntime EI2f3(Docs/Design/ScriptRuntime/README.ko.md 12절 — Soft)의 시험이다: 엔진
-// SoftObjectReference 필드·함수 인자·반환(SoftTarget — SoftFixture.h)을 Sparks `Soft<T>?`(Scalar
-// [있음, AssetLo, AssetHi])로 읽고 쓰고, 객체 경로가 있는 값의 읽기 거부, VM이 만들 수 없는 값의
-// 쓰기 거부, 파괴 지연 대상의 0 값(null) 반환을 본다.
+// SoftObjectReference 필드·함수 인자·반환(ScriptSoftTarget — ScriptSoftAssets.h)을 Sparks
+// `Soft<T>?`(Scalar [있음, AssetLo, AssetHi])로 읽고 쓰고, 객체 경로가 있는 값의 읽기 거부, VM이
+// 만들 수 없는 값의 쓰기 거부, 파괴 지연 대상의 0 값(null) 반환을 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
-using reflection_fixture::SoftTarget;
+using asset_fixture::ScriptSoftTarget;
 namespace script_soft_tests_file {
 
 namespace {
@@ -28,14 +29,14 @@ constexpr usize SchemaBytes = 2048;
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Pack", "id": "5a7e0000000000000000000000000f01", "kind": "asset" },
-{ "name": "SoftTarget", "id": @{SoftTarget}, "kind": "object", "scriptExtensible": true, "fields": [
-  { "name": "Asset", "id": @{SoftTarget.asset}, "type": "Soft<Pack>?", "access": "readWrite" } ], "functions": [
-  { "name": "Same", "id": @{SoftTarget:Same}, "returns": "Soft<Pack>?" },
-  { "name": "Exact", "id": @{SoftTarget:Exact}, "returns": "Soft<Pack>?" },
-  { "name": "Holds", "id": @{SoftTarget:Holds}, "parameters": [ { "name": "value", "type": "Soft<Pack>?" } ], "returns": "bool" } ] }
+{ "name": "ScriptSoftTarget", "id": @{ScriptSoftTarget}, "kind": "object", "scriptExtensible": true, "fields": [
+  { "name": "Asset", "id": @{ScriptSoftTarget.asset}, "type": "Soft<Pack>?", "access": "readWrite" } ], "functions": [
+  { "name": "Same", "id": @{ScriptSoftTarget:Same}, "returns": "Soft<Pack>?" },
+  { "name": "Exact", "id": @{ScriptSoftTarget:Exact}, "returns": "Soft<Pack>?" },
+  { "name": "Holds", "id": @{ScriptSoftTarget:Holds}, "parameters": [ { "name": "value", "type": "Soft<Pack>?" } ], "returns": "bool" } ] }
 ] })";
 
-constexpr StringView Program = R"(fn AssetOf(t: SoftTarget?): Soft<Pack>? {
+constexpr StringView Program = R"(fn AssetOf(t: ScriptSoftTarget?): Soft<Pack>? {
     if (let x = t) {
         return x.Asset;
     }
@@ -43,12 +44,12 @@ constexpr StringView Program = R"(fn AssetOf(t: SoftTarget?): Soft<Pack>? {
     return null;
 }
 
-class Probe : SoftTarget {
+class Probe : ScriptSoftTarget {
     fn Store(v: Soft<Pack>?) {
         Asset = v;
     }
 
-    fn CopyFrom(other: SoftTarget?) {
+    fn CopyFrom(other: ScriptSoftTarget?) {
         if (let o = other) {
             Asset = o.Asset;
         }
@@ -95,7 +96,7 @@ constexpr Guid PackId{0x1111222233334444ull, 0x5555666677778888ull};
 
 // SoftTarget의 C++ 필드 이름 name의 FieldId다(없으면 0).
 Guid MemberId(ObjectRegistry& registry, StringView name) noexcept {
-    auto lease = registry.Types().Acquire(TypeIdOf<SoftTarget>());
+    auto lease = registry.Types().Acquire(TypeIdOf<ScriptSoftTarget>());
     if (!lease) {
         return Guid{};
     }
@@ -109,9 +110,9 @@ Guid MemberId(ObjectRegistry& registry, StringView name) noexcept {
     return Guid{};
 }
 
-// SoftTarget::Lookup의 FunctionId다(없으면 0).
+// ScriptSoftTarget::Lookup의 FunctionId다(없으면 0).
 Guid LookupId(ObjectRegistry& registry) noexcept {
-    auto function = registry.Types().FindFunctionByName(TypeIdOf<SoftTarget>(), "Lookup");
+    auto function = registry.Types().FindFunctionByName(TypeIdOf<ScriptSoftTarget>(), "Lookup");
     return function ? function.Value().Schema().id : Guid{};
 }
 
@@ -135,8 +136,8 @@ bool WriteAsset(Allocator& allocator, ObjectRegistry& registry, ObjectHandle obj
                                        PropertyPath{Span<const PathStep>(&step, 1)}, value));
 }
 
-const SoftTarget* Read(ObjectRegistry& registry, ObjectHandle handle) noexcept {
-    auto borrow = registry.Resolve<SoftTarget>(registry.OwnerAccess(), handle);
+const ScriptSoftTarget* Read(ObjectRegistry& registry, ObjectHandle handle) noexcept {
+    auto borrow = registry.Resolve<ScriptSoftTarget>(registry.OwnerAccess(), handle);
     if (!borrow) {
         return nullptr;
     }
@@ -154,7 +155,8 @@ TEST(ScriptSoft_MapsAssetReferences) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
-    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    REQUIRE(RegisterAssetRuntimeTypes(registration));
+    REQUIRE(generated::AssetTestFixtures::RegisterModuleTypes(registration));
     {
         ObjectRegistry registry(allocator, types, {0x5353, 3});
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -178,8 +180,9 @@ TEST(ScriptSoft_MapsAssetReferences) {
         REQUIRE(linked);
         REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
         {
-            auto probe = registry.NewObject<SoftTarget>(access, ProbeType, {}, {});
-            auto other = registry.NewObject<SoftTarget>(access, TypeIdOf<SoftTarget>(), {}, {});
+            auto probe = registry.NewObject<ScriptSoftTarget>(access, ProbeType, {}, {});
+            auto other =
+                registry.NewObject<ScriptSoftTarget>(access, TypeIdOf<ScriptSoftTarget>(), {}, {});
             REQUIRE(probe);
             REQUIRE(other);
             const ObjectHandle probeHandle = probe.Value().Handle();
@@ -229,7 +232,7 @@ TEST(ScriptSoft_MapsAssetReferences) {
             const uint64 otherRefs[] = {otherVm};
             REQUIRE(call("Probe.CopyFrom", {}, otherRefs));
             {
-                const SoftTarget* fields = Read(registry, probeHandle);
+                const ScriptSoftTarget* fields = Read(registry, probeHandle);
                 REQUIRE(fields);
                 CHECK(fields->asset.asset.value == PackId);
                 CHECK(fields->asset.objectPath.ByteCount() == 0);
@@ -255,14 +258,14 @@ TEST(ScriptSoft_MapsAssetReferences) {
             const uint64 written[] = {1, stored.low, stored.high};
             REQUIRE(call("Probe.Store", written, {}));
             {
-                const SoftTarget* fields = Read(registry, probeHandle);
+                const ScriptSoftTarget* fields = Read(registry, probeHandle);
                 REQUIRE(fields);
                 CHECK(fields->asset.asset.value == stored);
             }
 
             REQUIRE(call("Probe.Clear", {}, {}));
             {
-                const SoftTarget* fields = Read(registry, probeHandle);
+                const ScriptSoftTarget* fields = Read(registry, probeHandle);
                 REQUIRE(fields);
                 CHECK(fields->asset.IsNull());
             }
@@ -275,7 +278,7 @@ TEST(ScriptSoft_MapsAssetReferences) {
             const uint64 dirty[] = {0, 7, 9};
             const Span<const uint64> invalid[] = {empty, strange, dirty};
             const auto freshProbe = [&](ObjectHandle& handle) noexcept {
-                auto made = registry.NewObject<SoftTarget>(access, ProbeType, {}, {});
+                auto made = registry.NewObject<ScriptSoftTarget>(access, ProbeType, {}, {});
                 if (!made) {
                     return sparks::NoBytecodeIndex;
                 }
@@ -290,7 +293,7 @@ TEST(ScriptSoft_MapsAssetReferences) {
                 REQUIRE(callOn(target, "Probe.Store", written, {}));
                 CHECK(callOn(target, "Probe.Store", value, {}, sparks::VmOutcome::Faulted));
                 CHECK(callOn(target, "Probe.HoldsGiven", value, {}, sparks::VmOutcome::Faulted));
-                const SoftTarget* fields = Read(registry, handle);
+                const ScriptSoftTarget* fields = Read(registry, handle);
                 REQUIRE(fields);
                 CHECK(fields->asset.asset.value == stored);
             }
@@ -301,9 +304,9 @@ TEST(ScriptSoft_MapsAssetReferences) {
             CHECK(CapturedScriptLogs.Contains("Script Soft value [2, "));
             CHECK(CapturedScriptLogs.Contains("Script Soft value [0, 7, 9]"));
             CHECK(CapturedScriptLogs.Contains(
-                "member 'SoftTarget.Asset' failed to convert a script"));
+                "member 'ScriptSoftTarget.Asset' failed to convert a script"));
             CHECK(CapturedScriptLogs.Contains(
-                "member 'SoftTarget.Holds' failed to convert a script"));
+                "member 'ScriptSoftTarget.Holds' failed to convert a script"));
 
             // 객체 경로가 있는 값은 Sparks Soft로 나타낼 수 없어 읽기가 계약 위반이다. 스크립트가
             // 쓰면 에셋만 남는다(경로는 비워진다).
@@ -319,11 +322,11 @@ TEST(ScriptSoft_MapsAssetReferences) {
                 logs.Pump();
                 CHECK(CapturedScriptLogs.Contains("object path ('Body.Socket')"));
                 CHECK(CapturedScriptLogs.Contains(
-                    "member 'SoftTarget.Asset' failed to convert the field"));
+                    "member 'ScriptSoftTarget.Asset' failed to convert the field"));
                 CHECK(CapturedScriptLogs.Contains(
-                    "member 'SoftTarget.Exact' failed to convert the result"));
+                    "member 'ScriptSoftTarget.Exact' failed to convert the result"));
                 REQUIRE(callOn(target, "Probe.Store", written, {}));
-                const SoftTarget* fields = Read(registry, handle);
+                const ScriptSoftTarget* fields = Read(registry, handle);
                 REQUIRE(fields);
                 CHECK(fields->asset.asset.value == stored);
                 CHECK(fields->asset.objectPath.ByteCount() == 0);
@@ -340,7 +343,7 @@ TEST(ScriptSoft_MapsAssetReferences) {
             // 파괴 지연 대상의 Soft 반환 함수는 부르지 않고 0 값(null — 세 slot 모두 0)을 돌려준다.
             int32 calls = 0;
             {
-                const SoftTarget* fields = Read(registry, probeHandle);
+                const ScriptSoftTarget* fields = Read(registry, probeHandle);
                 REQUIRE(fields);
                 calls = fields->calls;
             }
@@ -355,7 +358,7 @@ TEST(ScriptSoft_MapsAssetReferences) {
             CHECK(returned(0) == 0);
             runtime.Host().SetPendingDestroyQuery(nullptr, nullptr);
             {
-                const SoftTarget* fields = Read(registry, probeHandle);
+                const ScriptSoftTarget* fields = Read(registry, probeHandle);
                 REQUIRE(fields);
                 CHECK(fields->calls == calls);
             }
@@ -365,16 +368,16 @@ TEST(ScriptSoft_MapsAssetReferences) {
             StringBuilder<256> why(allocator);
             sparks::VmBindRequest request;
             request.kind = sparks::BytecodeRefKind::Field;
-            request.name = "SoftTarget.Asset";
+            request.name = "ScriptSoftTarget.Asset";
             request.descriptor = ">?<zs3>";
-            request.owner = StableIdOf(TypeIdOf<SoftTarget>());
+            request.owner = StableIdOf(TypeIdOf<ScriptSoftTarget>());
             request.id = StableIdOf(MemberId(registry, "asset"));
             CHECK(host.Bind(request, why).Error() == ErrorCode::InvalidArgument);
             CHECK(why.View().Find("'>?<zs2>'", StringComparison::CaseSensitive) !=
                   StringView::NotFound);
             why.Clear();
             request.kind = sparks::BytecodeRefKind::NativeFunction;
-            request.name = "SoftTarget.Lookup";
+            request.name = "ScriptSoftTarget.Lookup";
             request.descriptor = "x>R<?<zs2>>";
             request.id = StableIdOf(LookupId(registry));
             CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);

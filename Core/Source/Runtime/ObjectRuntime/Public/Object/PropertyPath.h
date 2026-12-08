@@ -334,7 +334,8 @@ ParsePropertyPath(ObjectRegistry& registry, const ObjectAccessContext& access,
                   PropertyPathFailure* failure = nullptr, PathKeyTextHook* hook = nullptr) noexcept;
 
 // 경로 마디별 필드다(ResolvePathFields — 편집 검증이 마디마다 노출·편집 위치·EnableIf를 본다).
-// fields[i]는 i번째 마디의 필드 스키마, owners[i]는 그 필드를 선언한 타입(클래스·struct)의 ID,
+// fields[i]는 i번째 마디의 필드 스키마, owners[i]는 그 마디를 담은 구체 타입(대상 객체의 클래스 —
+// 상속 필드도 대상 클래스, struct 마디는 그 struct·InstancedStruct면 담긴 형)의 ID,
 // effectiveFlags[i]는 앞 마디에서 전파한 유효 플래그(PropagateFieldFlags — 경로 연산과 같다)다.
 // topSetter는 게시된 객체의 최상위 필드에 setter가 있는지다(있으면 경로 쓰기가 ReadOnly를 막지
 // 않는다 — CN-D14). 스키마 수명은 type·content(InstancedStruct 뒤 마디의 담긴 struct lease)가
@@ -506,7 +507,9 @@ PathWrite(ObjectRegistry& registry, const ObjectAccessContext& access, const Pat
 // 멈춘다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절 — 명령 계층의 쓰기 전 검증).
 // 아무것도 바꾸지 않고 알리지 않는다. 오류 코드와 failure 사유는 PathWrite와 같다(ReadOnly는
 // Unsupported·ReadOnly, 값 종류·enum·참조 타입 TypeMismatch 등). struct 검증 hook(CurveData
-// 9.1절)·setter 자신의 거부·Borrow Busy·정수 폭 Overflow는 쓸 때만 안다.
+// 9.1절)·setter 자신의 거부·Borrow Busy·정수 폭 Overflow, 원소 존재(색인 범위 IndexOutOfRange·없는
+// Map 키 KeyNotFound·값 없는 Optional 안쪽 OptionalUnset·빈 InstancedStruct)는 쓸 때만 안다.
+// staged 대상(PathTarget::Staged)도 쓰지 않는다(객체 밖 최상위 필드의 dispatcher 쓰기 포함).
 //
 // 사용 예:
 //   if (auto valid = PathCheckWrite(registry, access, actor, path.View(), value); !valid) {

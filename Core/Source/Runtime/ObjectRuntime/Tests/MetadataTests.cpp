@@ -1,3 +1,4 @@
+#include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -218,4 +219,73 @@ TEST(ObjectMetadataRetainsCodeUntilLastReaderAndUnregisterCompletes) {
 
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+// Sparks 노출 표지(ScriptRuntime 10장 g-D1): 값 필드는 ScriptReadOnly·ScriptWritable 중 하나만
+// 받고, ScriptAssignable(이벤트 필드 전용)과 둘 겹침은 InvalidArgument다.
+TEST(ObjectMetadataAcceptsOneScriptExposureFlag) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        char typeName[] = "Probe";
+        char fieldName[] = "Exposed";
+        const auto attempt = [&](uint32 flags) noexcept {
+            FieldSchema fields[] = {{Guid{102, 1},
+                                     FieldKind::Value,
+                                     flags,
+                                     Span<const char>(fieldName, sizeof(fieldName) - 1),
+                                     {}}};
+            TypeSchema schema{MetadataType, 1, Span<const FieldSchema>(fields, 1),
+                              Span<const char>(typeName, sizeof(typeName) - 1)};
+            auto registered = types.Register(schema, MakeRuntimeTypeOps<MetadataProbe>());
+            if (registered) {
+                CHECK(types.Unregister(registered.Value()).IsOk());
+                return ErrorCode::None;
+            }
+
+            return registered.Error();
+        };
+        constexpr uint32 ScriptReadOnly = static_cast<uint32>(FieldFlags::ScriptReadOnly);
+        constexpr uint32 ScriptWritable = static_cast<uint32>(FieldFlags::ScriptWritable);
+        constexpr uint32 ScriptAssignable = static_cast<uint32>(FieldFlags::ScriptAssignable);
+        constexpr uint32 ReadOnly = static_cast<uint32>(FieldFlags::ReadOnly);
+        CHECK(attempt(ScriptReadOnly) == ErrorCode::None);
+        CHECK(attempt(ScriptWritable) == ErrorCode::None);
+        CHECK(attempt(ReadOnly | ScriptWritable) == ErrorCode::None);
+        CHECK(attempt(ScriptReadOnly | ScriptWritable) == ErrorCode::InvalidArgument);
+        CHECK(attempt(ScriptAssignable) == ErrorCode::InvalidArgument);
+        CHECK(attempt(ScriptWritable | ScriptAssignable) == ErrorCode::InvalidArgument);
+
+        // struct 멤버도 같은 규칙이다(ValidateFieldList의 struct 경로).
+        const auto member = [&](uint32 flags) noexcept {
+            TypeRegistry structs(allocator);
+            const TypeSchema& point = GeneratedType<reflection_fixture::CallPoint>::Schema();
+            constexpr usize MaxMembers = 8;
+            FieldSchema members[MaxMembers];
+            const usize memberCount =
+                point.fields.Size() < MaxMembers ? point.fields.Size() : MaxMembers;
+            CHECK(point.fields.Size() <= MaxMembers);
+            for (usize index = 0; index < memberCount; ++index) {
+                members[index] = point.fields[index];
+            }
+
+            members[0].flags |= flags;
+            TypeSchema edited = point;
+            edited.fields = Span<const FieldSchema>(members, memberCount);
+            auto registered =
+                structs.RegisterStruct(edited, GeneratedType<reflection_fixture::CallPoint>::Ops());
+            const ErrorCode error = registered ? ErrorCode::None : registered.Error();
+            if (registered) {
+                CHECK(structs.Unregister(registered.Value()).IsOk());
+            }
+
+            CHECK(structs.Shutdown().IsOk());
+            return error;
+        };
+        CHECK(member(ScriptReadOnly) == ErrorCode::None);
+        CHECK(member(ScriptWritable) == ErrorCode::None);
+        CHECK(member(ScriptReadOnly | ScriptWritable) == ErrorCode::InvalidArgument);
+        CHECK(member(ScriptAssignable) == ErrorCode::InvalidArgument);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace metadata_tests_file

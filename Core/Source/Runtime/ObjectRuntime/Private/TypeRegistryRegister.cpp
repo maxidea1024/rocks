@@ -45,7 +45,14 @@ constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::SaveGame) |
     static_cast<uint32>(FieldFlags::TextExportTransient) |
     static_cast<uint32>(FieldFlags::LazyLoad) | static_cast<uint32>(FieldFlags::TextMapMergeByKey) |
-    static_cast<uint32>(FieldFlags::Notify);
+    static_cast<uint32>(FieldFlags::Notify) | static_cast<uint32>(FieldFlags::ScriptReadOnly) |
+    static_cast<uint32>(FieldFlags::ScriptWritable) |
+    static_cast<uint32>(FieldFlags::ScriptAssignable);
+
+// Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
+constexpr uint32 ScriptFieldExposureFlags = static_cast<uint32>(FieldFlags::ScriptReadOnly) |
+                                            static_cast<uint32>(FieldFlags::ScriptWritable) |
+                                            static_cast<uint32>(FieldFlags::ScriptAssignable);
 
 // 복제 제외 플래그다. Required와 함께 쓰면 InvalidArgument다(리플렉션 B9h1 — 복제본이 늘 null을
 // 가져 패키지 저장의 rejectMissingRequired가 실패한다).
@@ -55,12 +62,13 @@ constexpr uint32 DuplicateExcludedFlags =
 
 // 이벤트 필드가 받는 플래그다(Docs/Design/EventReflection.ko.md ED15 — EditorOnly는 에디터 데이터
 // 빌드에만 있다, Transient·SaveGame·복제 제외 둘은 바인딩 저장·복제(EV3a)가 쓴다 — 지금은 효과
-// 없음).
+// 없음, ScriptAssignable은 Sparks `on` 노출 — ScriptRuntime 10장 g-D1).
 constexpr uint32 EventFieldFlags = static_cast<uint32>(FieldFlags::Transient) |
                                    static_cast<uint32>(FieldFlags::EditorOnly) |
                                    static_cast<uint32>(FieldFlags::SaveGame) |
                                    static_cast<uint32>(FieldFlags::DuplicateTransient) |
-                                   static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
+                                   static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient) |
+                                   static_cast<uint32>(FieldFlags::ScriptAssignable);
 
 bool SameBytes(Span<const char> left, Span<const char> right) noexcept {
     if (left.Size() != right.Size()) {
@@ -228,6 +236,15 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
         // 최상위 필드로 통지한다 — Docs/Design/ChangeNotification.ko.md CN-D1).
         if (HasFlag(field.flags, FieldFlags::Notify) &&
             (structMembers || HasFlag(field.flags, FieldFlags::EditorOnly))) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // Sparks 노출 표지는 하나까지이고, ScriptAssignable은 이벤트 필드만·이벤트 필드는
+        // ScriptAssignable만이다(g-D1).
+        const uint32 exposure = field.flags & ScriptFieldExposureFlags;
+        if ((exposure & (exposure - 1)) != 0 ||
+            (exposure != 0 &&
+             (exposure == static_cast<uint32>(FieldFlags::ScriptAssignable)) != event)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
