@@ -1,3 +1,4 @@
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
@@ -27,21 +28,8 @@ Result<SharedPtr<MenuContext>> MenuContext::ForElement(Allocator& allocator, con
     auto context = SharedPtr<MenuContext>::TryMake(
         allocator, allocator, *app,
         MenuLabelFactory::CreateLambda(
-            [labels = &allocator, shaper](
-                StringView value, const FontStyle& font) noexcept -> Result<SharedPtr<TextLabel>> {
-                auto label = SharedPtr<TextLabel>::TryMake(*labels, *labels);
-                if (!label) {
-                    return Result<SharedPtr<TextLabel>>::Failure(label.Error());
-                }
-
-                Text text = Text::FromValue(value);
-
-                auto shaped = shaper->Shape(*label.Value(), text, font.size);
-                if (!shaped) {
-                    return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
-                }
-
-                return label;
+            [labels = &allocator, shaper](const Text& text, const FontStyle& font) noexcept {
+                return MakeStyledLabel(*labels, shaper, text, font);
             }),
         style ? *style : DefaultMenuStyle());
     if (context) {
@@ -68,7 +56,7 @@ const MenuStyle& MenuContext::Style() const noexcept {
     return style_;
 }
 
-Result<SharedPtr<TextLabel>> MenuContext::MakeLabel(StringView text,
+Result<SharedPtr<TextLabel>> MenuContext::MakeLabel(const Text& text,
                                                     const FontStyle& font) const noexcept {
     if (!makeLabel_.IsBound()) {
         return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::NotReady);

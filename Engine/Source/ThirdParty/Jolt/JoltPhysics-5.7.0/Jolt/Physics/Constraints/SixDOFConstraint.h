@@ -80,6 +80,7 @@ public:
 
 	/// When enabled, this makes the limits soft. When the constraint exceeds the limits, a spring force will pull it back.
 	/// Only soft translation limits are supported, soft rotation limits are not currently supported.
+	/// Rocks modification: see SixDOFConstraint::SetLimitsSpringSettings for when a spring is soft, soft rotation limits are set with SixDOFConstraint::SetRotationLimitsSpringSettings.
 	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
 
 	/// Make axis free (unconstrained)
@@ -152,8 +153,17 @@ public:
 	inline bool					IsFreeAxis(EAxis inAxis) const								{ return (mFreeAxis & (1 << inAxis)) != 0; }
 
 	/// Update the limits spring settings
+	/// Rocks modification: translation limit springs with stiffness or damping are soft (damping only = damper, the impulse acts in both directions while the limit is exceeded),
+	/// springs too stiff for the time step (omega * dt >= pi) and springs on fixed axes are solved as hard limits (see IsSoftTranslationLimit).
 	const SpringSettings &		GetLimitsSpringSettings(EAxis inAxis) const					{ JPH_ASSERT(inAxis < EAxis::NumTranslation); return mLimitsSpringSettings[inAxis]; }
 	void						SetLimitsSpringSettings(EAxis inAxis, const SpringSettings& inLimitsSpringSettings) { JPH_ASSERT(inAxis < EAxis::NumTranslation); mLimitsSpringSettings[inAxis] = inLimitsSpringSettings; CacheHasSpringLimits(); }
+
+	/// Rocks modification: translation axes (bit 0 = TranslationX) whose limits form one radial limit, 0 turns it off.
+	/// The length of the displacement projected on these axes is limited to their max limit: two axes limit the distance from the remaining axis (cylinder), three axes the distance from the origin (sphere).
+	/// The axes need symmetric limits with the same max (set the limits first), the limit spring of the lowest axis is used, motors and friction stay per axis.
+	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return it).
+	void						SetRadialTranslationLimit(uint inAxisMask);
+	uint						GetRadialTranslationLimit() const							{ return mRadialAxes; }
 
 	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
 	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
@@ -232,6 +242,12 @@ private:
 	/// Cache the state of mHasSpringLimits
 	void						CacheHasSpringLimits();
 
+	// Rocks modification: if a translation limit spring is solved soft this step (stiffness or damping and omega * dt < pi, omega^2 = stiffness / effective mass for StiffnessAndDamping)
+	bool						IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const;
+
+	// Rocks modification: displacement u projected on the radial axes (world space)
+	Vec3						GetRadialDisplacement(Vec3Arg inU, QuatArg inConstraintBody1ToWorld) const;
+
 	// Constraint settings helper functions
 	inline bool					IsTranslationConstrained() const							{ return (mFreeAxis & 0b111) != 0b111; }
 	inline bool					IsTranslationFullyConstrained() const						{ return (mFixedAxis & 0b111) == 0b111 && !mHasSpringLimits; }
@@ -255,7 +271,8 @@ private:
 	bool						mTranslationMotorActive = false;							// If any of the translational frictions / motors are active
 	bool						mRotationMotorActive = false;								// If any of the rotational frictions / motors are active
 	uint8						mRotationPositionMotorActive = 0;							// Bitmask of axis that have position motor active (bit 0 = RotationX)
-	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness
+	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness or damping (Rocks modification: damping)
+	uint8						mRadialAxes = 0;											// Rocks modification: bitmask of translation axis that form the radial limit (see SetRadialTranslationLimit)
 	float						mLimitMin[EAxis::Num];
 	float						mLimitMax[EAxis::Num];
 	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
@@ -285,9 +302,15 @@ private:
 	// Translation displacement (valid when translation axis has a range limit)
 	float						mDisplacement[3];
 
+	// Rocks modification: bitmask of translation limits solved soft this step (bit 0 = TranslationX, calculated in SetupVelocityConstraint), if the radial limit is soft and its world space axis
+	uint8						mSoftTranslationLimits = 0;
+	bool						mSoftRadialLimit = false;
+	Vec3						mRadialAxis = Vec3::sZero();
+
 	// Individual constraint parts for translation, or a combined point constraint part if all axis are fixed
 	AxisConstraintPart			mTranslationConstraintPart[3];
 	PointConstraintPart			mPointConstraintPart;
+	AxisConstraintPart			mRadialConstraintPart;										// Rocks modification: radial translation limit
 
 	// Individual constraint parts for rotation or a combined constraint part if rotation is fixed
 	SwingTwistConstraintPart	mSwingTwistConstraintPart;

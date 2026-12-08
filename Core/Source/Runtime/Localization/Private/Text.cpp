@@ -473,6 +473,12 @@ StringView Text::SourcePattern() const noexcept {
     return StringView();
 }
 
+bool Text::IsEmpty() const noexcept {
+    // 게시된 노드는 불변이므로 잠그지 않고 읽는다.
+    return node_ == nullptr ||
+           (node_->kind == detail::TextKind::Invariant && node_->source.View().IsEmpty());
+}
+
 namespace {
 
 // IsIdentical의 예산이다(노드 방문 + 비교 byte — ResolveText의 work와 같은 단위).

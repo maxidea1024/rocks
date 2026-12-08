@@ -33,6 +33,9 @@ struct AddedNodePlan {
     // Cooked에서 걷어 낸 노드다(EditorOnly 타입이거나 부모를 걷어 냄 — 13.6.4절). 만들지 않고
     // 진단도 없으며 루트가 아니다.
     bool stripped = false;
+    // 검토 노드다(Record 버전이 지금 타입 버전과 다름, 또는 그 선언 subobject 노드가 그렇다 —
+    // P4-D4, 13.6.3절). 만들지 않는다.
+    bool reviewed = false;
 };
 
 // 집합 하나의 원형 대응이다(묶음 안 같은 집합 포인터는 대응 하나를 나눈다). 실효 노드 번호는

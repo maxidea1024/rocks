@@ -599,7 +599,8 @@ private:
 // 저장 byte 재사용(Docs/Design/AssetSystem 12.12절): 파일 entry는 ReadStoredBulk가 저장 byte·codec·
 // crc를 준다(저장하지 않은 bulk·없는 id는 NotFound). 같은 codec(Zstd)으로 다시 쓰면 raw를 읽지 않고
 // 저장 byte·crc를 그대로 옮기고(새 파일 entry의 stored byte = 옛 것), 다른 codec(None)이면 raw를
-// 읽어 부호화한다. 저장 byte의 CRC가 틀리면 CorruptPackage다(원래 CRC를 옮기므로 세탁되지 않는다).
+// 읽어 부호화한다. 저장 byte의 CRC가 틀리면 재사용하지 않고 raw(hash 검증)를 읽어 다시 부호화한다
+// (Warning 로그 — 틀린 byte를 옮기지 않으므로 세탁되지 않고, 결과가 캐시 상태에 기대지 않는다).
 // 기본 구현(MemoryBulkSource 등)은 NotFound다.
 TEST(FilePackageBulkStore_StoredReuse) {
     AssetEnv env;
@@ -661,12 +662,18 @@ TEST(FilePackageBulkStore_StoredReuse) {
     CHECK(recoded.Size() == scene.raw.Size());
 
     counting.corrupt = true;
+    counting.rawReads = 0;
     options.bulkCodec = BulkCodec::Zstd;
-    AssetDiagnostic failure;
-    const Array<uint8> refused =
-        Write(env.allocator, registry, scene.package.Handle(), options, &failure);
-    CHECK(refused.IsEmpty() && failure.code == AssetDiagnosticCode::CorruptPackage &&
-          failure.section == static_cast<uint32>(PackageSectionKind::Bulk));
+    const Array<uint8> rewritten = Write(env.allocator, registry, scene.package.Handle(), options);
+    REQUIRE(!rewritten.IsEmpty());
+    CHECK(counting.rawReads == attached.bulk.entries.Size());
+    FileBulk rewrittenBulk(env.allocator);
+    REQUIRE(ReadFileBulk(env.allocator, rewritten.View(), rewrittenBulk));
+    REQUIRE(rewrittenBulk.entries.Size() == attached.bulk.entries.Size());
+    for (usize index = 0; index < rewrittenBulk.entries.Size(); ++index) {
+        CHECK(rewrittenBulk.entries[index].codec == BulkCodec::Zstd &&
+              rewrittenBulk.entries[index].hash == attached.bulk.entries[index].hash);
+    }
 }
 
 // Detach(7.1절 6·15): 아직 읽지 않은 entry를 모두 읽어 두고 파일과의 연결을 끊는다 — 뒤에 파일을

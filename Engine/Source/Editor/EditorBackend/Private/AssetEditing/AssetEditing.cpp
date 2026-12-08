@@ -400,6 +400,24 @@ void AssetEditing::SetDirty(AssetId package, bool dirty) noexcept {
     (void)set_.SetDirty(package, dirty);
 }
 
+bool AssetEditing::AutosaveBlocked() noexcept {
+    if (!started_) {
+        return false;
+    }
+
+    if (notifying_ != 0 || !History().CheckIdle()) {
+        return true;
+    }
+
+    for (const UniquePtr<AssetDocument>& document : documents_) {
+        if (document->OpenDrags() != 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> AssetEditing::CheckClose(Span<const AssetId> ids) noexcept {
     if (notifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);

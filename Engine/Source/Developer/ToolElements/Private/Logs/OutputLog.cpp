@@ -880,7 +880,7 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
     OutputLog* self = this;
     MenuBuilder menu(context.Value(), filters_.Get());
     // Verbosity: 묶음마다 None·Filtered·All 세그먼트 줄이다(UE SOutputLog.cpp 1944–2040행).
-    menu.BeginSection(OutputLogVerbosityHeading);
+    menu.BeginSection(Text::FromValue(OutputLogVerbosityHeading));
     for (usize v = 0; v < OutputLogVerbosityCount; ++v) {
         const auto verbosity = static_cast<OutputLogVerbosity>(v);
         auto segments = SharedPtr<SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
@@ -899,14 +899,15 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
             SegmentedControl::ValueHandler::CreateLambda([self, verbosity](uint64 value) noexcept {
                 self->SetLevelFilter(verbosity, static_cast<OutputLogLevelFilter>(value));
             }));
-        menu.AddWidget(VerbosityLabels[v], segments.Value());
+        menu.AddWidget(Text::FromValue(VerbosityLabels[v]), segments.Value());
     }
 
     // Categories: "Category Filters" 하위 메뉴 — Show All 토글과 이름순 분류 체크(2051–2150행).
-    menu.BeginSection(OutputLogCategoriesHeading);
+    menu.BeginSection(Text::FromValue(OutputLogCategoriesHeading));
     menu.AddSubMenu(
-        OutputLogCategoryFiltersLabel, MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
-            sub.AddEntry(OutputLogShowAllLabel,
+        Text::FromValue(OutputLogCategoryFiltersLabel),
+        MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
+            sub.AddEntry(Text::FromValue(OutputLogShowAllLabel),
                          {.execute = Delegate<void()>::CreateLambda(
                               [self]() noexcept { self->ToggleShowAllCategories(); }),
                           .isChecked = Delegate<bool()>::CreateLambda(
@@ -932,7 +933,7 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
                 }
 
                 const SharedPtr<String> key = shared.Value();
-                sub.AddEntry(name,
+                sub.AddEntry(Text::FromValue(name),
                              {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                                   self->SetCategoryEnabled(key->View(),
                                                            !self->IsCategoryEnabled(key->View()));
@@ -960,15 +961,17 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
     MenuBuilder menu(context.Value(), rowMenu_.Get());
     menu.BeginSection();
     menu.AddEntry(
-        OutputLogCopyLabel,
+        Text::FromValue(OutputLogCopyLabel),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelection(); }),
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return !self->list_->SelectedKeys().IsEmpty(); })});
-    menu.AddEntry(OutputLogSelectAllLabel, {.execute = Delegate<void()>::CreateLambda(
-                                                [self]() noexcept { self->SelectAllLines(); })});
+    menu.AddEntry(
+        Text::FromValue(OutputLogSelectAllLabel),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->SelectAllLines(); })});
     menu.BeginSection();
-    menu.AddEntry(OutputLogClearLabel, {.execute = Delegate<void()>::CreateLambda(
-                                            [self]() noexcept { self->ClearLog(); })});
+    menu.AddEntry(
+        Text::FromValue(OutputLogClearLabel),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->ClearLog(); })});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

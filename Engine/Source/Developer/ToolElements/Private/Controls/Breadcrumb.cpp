@@ -313,8 +313,9 @@ Result<SharedPtr<Element>> Breadcrumb::MakeOverflowMenu() noexcept {
 
     MenuBuilder menu(context.Value(), overflow_.Get());
     for (usize i = 0; i < collapsed_; ++i) {
-        menu.AddEntry(crumbs_[i].text.View(), {.execute = Delegate<void()>::CreateLambda(
-                                                   [this, i]() noexcept { ClickCrumb(i); })});
+        menu.AddEntry(
+            Text::FromValue(crumbs_[i].text.View()),
+            {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept { ClickCrumb(i); })});
     }
 
     auto panel = menu.MakePanel();

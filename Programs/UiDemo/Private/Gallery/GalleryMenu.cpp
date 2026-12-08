@@ -1,6 +1,8 @@
 #include "GalleryMenu.h"
 
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
@@ -28,9 +30,17 @@ Result<SharedRef<MenuAnchor>> GalleryMenu(GalleryContext& context, ElementChild 
         return Result<SharedRef<MenuAnchor>>::Failure(ready.Error());
     }
 
+    // 메뉴 레이블 셰이퍼는 anchor마다 하나다(열 때마다 만들지 않는다).
+    auto made =
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+    if (!made) {
+        return Result<SharedRef<MenuAnchor>>::Failure(made.Error());
+    }
+
+    const SharedPtr<TextShaper> menuShaper = made.Value();
     auto factory = MenuAnchor::MenuFactory::TryCreateLambda(
         context.allocator,
-        [&context, owner = &anchor.Value().Get(),
+        [&context, owner = &anchor.Value().Get(), shaper = menuShaper,
          fill = Move(fill)]() mutable noexcept -> Result<SharedPtr<Element>> {
             auto* app = Application::Find(*owner);
             if (!app) {
@@ -40,8 +50,8 @@ Result<SharedRef<MenuAnchor>> GalleryMenu(GalleryContext& context, ElementChild 
             auto menuContext = SharedPtr<MenuContext>::TryMake(
                 context.allocator, context.allocator, *app,
                 MenuLabelFactory::CreateLambda(
-                    [&context](StringView label, const FontStyle& font) noexcept {
-                        return MakeText(context, label, font);
+                    [&context, shaper](const Text& label, const FontStyle& font) noexcept {
+                        return MakeStyledLabel(context.allocator, shaper, label, font);
                     }));
             if (!menuContext) {
                 return Result<SharedPtr<Element>>::Failure(menuContext.Error());

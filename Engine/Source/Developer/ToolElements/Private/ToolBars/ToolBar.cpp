@@ -344,7 +344,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
             menu.AddSeparator();
             break;
         case ToolBarBlockKind::ComboButton:
-            menu.AddSubMenu(block->label.View(),
+            menu.AddSubMenu(Text::FromValue(block->label.View()),
                             MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
                                 return fill && fill->IsBound() ? fill->Execute(sub)
                                                                : Result<void>::Success();
@@ -359,7 +359,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
             }
 
             // 메뉴에서는 라벨 없이 넣는다(UE SWidgetBlock — 빈 라벨, 들여쓰기 없음).
-            menu.AddWidget({}, widget.Value());
+            menu.AddWidget(Text(), widget.Value());
             break;
         }
         case ToolBarBlockKind::Button:
@@ -389,8 +389,8 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 .check =
                     block->kind == ToolBarBlockKind::Toggle ? MenuCheckKind::Check : block->check,
                 .icon = block->icon,
-                .toolTip = block->toolTip.View()};
-            menu.AddEntry(block->label.View(), Move(action));
+                .toolTip = Text::FromValue(block->toolTip.View())};
+            menu.AddEntry(Text::FromValue(block->label.View()), Move(action));
             break;
         }
         }

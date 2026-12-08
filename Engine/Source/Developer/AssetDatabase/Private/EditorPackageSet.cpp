@@ -1705,6 +1705,14 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
                     info.unresolved[0].target);
     }
 
+    // 원본의 읽지 않은 bulk는 원본 파일에서 읽는다(사라졌거나 바뀌었으면 LostBulk — 19.6절).
+    {
+        AssetDiagnostic lost;
+        if (auto checked = CheckUnloadedBulk(info, lost); !checked) {
+            return editor_package_detail::EditorFail<void>(failure, lost);
+        }
+    }
+
     // 대상: 저장하지 않은 새 패키지 경로·missing 패키지 파일(같은 키)도 점유다(첫 저장·다음 저장이
     // 같은 파일을 만든다).
     {
