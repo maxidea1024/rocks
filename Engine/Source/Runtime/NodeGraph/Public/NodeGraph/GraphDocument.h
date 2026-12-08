@@ -63,6 +63,12 @@ inline constexpr uint32 MaxGraphNodes = 65536;
 // 65,536).
 inline constexpr uint32 MaxGraphEdges = 262144;
 
+// 주석 상자 글자 크기의 기본값·범위다(UE UEdGraphNode_Comment::FontSize 기본 18, ClampMin 1·
+// ClampMax 1000). CommentBox::fontSize의 Min·Max 지정자와 맞춘다.
+inline constexpr uint32 DefaultCommentFontSize = 18;
+inline constexpr uint32 MinCommentFontSize = 1;
+inline constexpr uint32 MaxCommentFontSize = 1000;
+
 // 그래프의 역할이다(6.1절).
 ROCKS_ENUM()
 enum class GraphRole : uint8 {
@@ -262,8 +268,11 @@ struct CommentBox {
     ROCKS_PROPERTY() Vec2 position;
     ROCKS_PROPERTY() Vec2 size;
     ROCKS_PROPERTY() String text;
-    ROCKS_PROPERTY() LinearColor color;
-    ROCKS_PROPERTY() uint32 fontSize = 0;
+    ROCKS_PROPERTY(Edit, Category = "Comment")
+    LinearColor color = LinearColor::White();
+    // 제목 글자 크기다([MinCommentFontSize, MaxCommentFontSize]).
+    ROCKS_PROPERTY(Edit, Category = "Comment", Min = 1, Max = 1000)
+    uint32 fontSize = DefaultCommentFontSize;
 };
 
 // 번호 북마크다(UE QuickJump: 번호 → 보기 중심·zoom).

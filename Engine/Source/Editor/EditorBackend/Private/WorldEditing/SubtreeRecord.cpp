@@ -15,6 +15,8 @@
 #include <World/Component.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 
 namespace rocks::editor::detail {
@@ -174,6 +176,68 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
     return Result<void>::Success();
 }
 
+void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
+    entry.snapshot.Empty();
+    entry.imports.Empty();
+    entry.strongImports.Empty();
+    entry.pins.Empty();
+    entry.orders.Empty();
+    entry.orderedChildren.Empty();
+}
+
+Result<void> SubtreeRecord::CaptureOrders(SubtreeEntry& entry) noexcept {
+    entry.orders.Clear();
+    entry.orderedChildren.Clear();
+    for (const ObjectHandle node : entry.nodes) {
+        // SceneComponent가 아닌 노드(Actor·일반 Component)는 TypeMismatch로 건너뛴다.
+        auto captured = world_.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
+            const Span<const ObjectHandle> children = scene.Children();
+            if (children.Size() < 2) {
+                return Result<void>::Success();
+            }
+
+            if (auto room = entry.orders.TryReserve(entry.orders.Size() + 1); !room) {
+                return room;
+            }
+
+            ChildOrder order;
+            order.parent = node;
+            order.start = static_cast<uint32>(entry.orderedChildren.Size());
+            order.count = static_cast<uint32>(children.Size());
+            if (auto appended = entry.orderedChildren.TryAppend(children); !appended) {
+                return appended;
+            }
+
+            (void)entry.orders.TryPushBack(order);
+            return Result<void>::Success();
+        });
+        if (!captured && captured.Error() != ErrorCode::TypeMismatch) {
+            return captured;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void SubtreeRecord::RestoreOrders(const SubtreeEntry& entry) noexcept {
+    for (const ChildOrder& order : entry.orders) {
+        for (uint32 index = 0; index < order.count; ++index) {
+            const ObjectHandle child = entry.orderedChildren[order.start + index];
+            auto placed = world_.With<SceneComponent>(
+                order.parent, [child, index](SceneComponent& scene) noexcept {
+                    return scene.ReorderChild(child, index);
+                });
+            if (!placed) {
+                Log::Warning(LogEditorBackend,
+                             "The order of the children of scene component #{Slot} could not be "
+                             "restored ({Error})",
+                             order.parent.slot, ErrorCodeName(placed.Error()));
+                break;
+            }
+        }
+    }
+}
+
 Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     ImportAllExternals hooks;
     ObjectGraphSaveOptions options;
@@ -195,6 +259,10 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
 
     for (const GraphExternal& external : saved.Value().Externals()) {
         (void)entry.imports.TryPushBack(external.target);
+    }
+
+    if (auto captured = CaptureOrders(entry); !captured) {
+        return captured;
     }
 
     PinImports(entry, saved.Value().Externals());
@@ -288,10 +356,13 @@ Result<void> SubtreeRecord::Detach() noexcept {
     }
 
     if (auto described = DescribePresent(); !described) {
+        (void)attach_.MoveAll(false);
+        attach_.ResetMoved();
         return described;
     }
 
-    // 모두 찍은 뒤 모두 파괴한다(17.3절 3단계) — 하나라도 못 찍으면 아무것도 바꾸지 않는다.
+    // 모두 찍은 뒤 모두 파괴한다(17.3절 3단계) — 하나라도 못 찍으면 부착을 되돌리고 아무것도
+    // 바꾸지 않는다(17.11절 c3 리뷰 하 4).
     Result<void> prepared = Result<void>::Success();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present && !entry->lost && prepared) {
@@ -302,13 +373,12 @@ Result<void> SubtreeRecord::Detach() noexcept {
     if (!prepared) {
         for (UniquePtr<SubtreeEntry>& entry : entries_) {
             if (entry->present) {
-                entry->snapshot.Empty();
-                entry->imports.Empty();
-                entry->strongImports.Empty();
-                entry->pins.Empty();
+                DropSnapshot(*entry);
             }
         }
 
+        (void)attach_.MoveAll(false);
+        attach_.ResetMoved();
         return prepared;
     }
 
@@ -325,10 +395,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
             Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be deleted ({Error})",
                          RootNoun(), entry->root.slot, ErrorCodeName(destroyed.Error()));
             firstError = firstError == ErrorCode::None ? destroyed.Error() : firstError;
-            entry->snapshot.Empty();
-            entry->imports.Empty();
-            entry->strongImports.Empty();
-            entry->pins.Empty();
+            DropSnapshot(*entry);
             continue;
         }
 
@@ -442,11 +509,11 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             continue;
         }
 
+        // 노드 순서로 다시 링크한 자식 목록을 원래 순서로 맞춘다(부착 기록보다 먼저 — 17.11절 c3
+        // 리뷰).
+        RestoreOrders(*entry);
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
-        entry->snapshot.Empty();
-        entry->imports.Empty();
-        entry->strongImports.Empty();
-        entry->pins.Empty();
+        DropSnapshot(*entry);
         entry->hold.Release();
         entry->present = true;
         entry->changed = true;

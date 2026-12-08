@@ -80,6 +80,7 @@ PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어�
 
 ## 7.6 개정 이력
 
+- 개정 43(2026-12-08): PH8b 완료 — constraint 생성·파괴·frame·한계·충돌 끔(GroupFilter)·상대 각도 읽기, body 삭제 떨어짐·질량 중심 이동 통지. 리뷰어 1명 반영(생성 깨움을 UE 그대로 — 월드·Static·Kinematic 상대면 깨움, frame scale 1·float 범위 검증, 시험 보강 — 칸 재사용 group·swing 읽기·실행 중 선형 한계·부모 쪽과 질량 덮어쓰기 질량 중심). setter 깨움은 PMU7(PH8c).
 - 개정 42(2026-12-08): PH8 constraint 설계(8장 — 컴포넌트 세션 CM14b 요청, UE `FConstraintInstance`·Chaos joint 대응, Jolt `SixDOFConstraint` 사상, 끊김 통지 함수 포인터, PhysicsHandle anchor body, PMD23–PMD27, PMU7·PMU8). 리뷰어 1명 반영(치명 1 — 목표는 constraint 공간이라 축 재배치 없음 / 중요 8 — 위치만 drive는 damping 0, Locked 축 motor·spring 끔, 충돌 끔은 Jolt `GroupFilter`(접촉 cache 앞), 목표 공간 확정, PhysicsHandle Chaos 값 그대로(`solverValues`), 끊김·힘은 Jolt 월드 충격량 합 확장, 질량 중심 이동은 `NotifyShapeChanged`·weld 자식은 재생성 길 / 경미 10).
 - 개정 41(2026-12-04): PH6e3c 쿠킹 물리 설정 전달(7.1.30절 — `asset-cook`이 프로젝트 `Config/Engine.json`을 프로세스 설정 문맥 Project 층으로 넣고, 정적 메시 처리기가 그 `PhysicsSettings`로 굽고 margin을 cookKey에 넣는다 — UE `GetGeometryDDCKey`).
 - 개정 40(2026-12-04): PH7 끝 — PH7b1a·PH7b1b·PH7b2a·PH7b2b·PH7b3. PH7b2를 런타임(PH7b2a)·쿠킹(PH7b2b)으로 나눴다. hit 재질은 에셋 id(World는 에셋 객체를 쥐지 않는다), 접촉 hit 재질은 UE처럼 상대 쪽이다.

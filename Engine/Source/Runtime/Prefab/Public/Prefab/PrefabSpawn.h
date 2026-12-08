@@ -206,4 +206,28 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
                      const SpawnPrefabParams& params, Span<ObjectHandle> nodes = {},
                      AssetDiagnostic* failure = nullptr) noexcept;
 
+// 편집 World로 열기 길이다(12.7절 — PrefabEditor OpenPrefabForEditing이 쓴다). archetype을 level에
+// SpawnPrefabArchetype과 같이 펼치되 Placed 목록(영속 actors — 저장되는 편집 대상)에 넣고,
+// Transform·부착·owner 없이, Entity ID = 저장 값 entityGuid(= Actor NodeGuid)로 편입한다. 원형 안
+// SoftEntityId는 다시 매기지 않고(이미 맞다) 복제 제외 필드도 저장 값으로 되살린다(열기는 로드다).
+// 결과 instanceGuid는 비었다. 편집 World는 게임 hook을 부르지 않는다. nodes를 주면(길이 = 원형 노드
+// 수) 노드 번호마다 만든 handle을 쓴다(편입 성공 뒤에만).
+//
+// 사용 예:
+//   ObjectHandle nodes[MaxPrefabNodes];
+//   auto placed = PlacePrefabArchetype(prefabs, archetype, level,
+//                                      Span<ObjectHandle>(nodes, archetype->NodeInfo().Size()));
+//
+// 함수를 못 찾은 이벤트 바인딩은 버리지 않고 남긴다(다시 저장해도 잃지 않는다). 편집 World 하나에
+// 프리팹 하나를 연다는 전제다(Entity ID가 원형 NodeGuid라 같은 원형·NodeGuid를 복사한 원형을 함께
+// 열 수 없다).
+//
+// 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 편집 World가 아니거나 PrefabWorld 구성이
+// Editor가 아님 Unsupported(해석 전), 원형 구성이 PrefabWorld와 다름 InvalidArgument, 같은 Entity
+// ID(Actor NodeGuid)가 이미 World에 있음 AlreadyExists, 그 밖은 SpawnPrefabArchetype과 같다.
+ROCKS_PREFAB_API Result<PrefabSpawnResult>
+PlacePrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
+                     ObjectHandle level, Span<ObjectHandle> nodes = {},
+                     AssetDiagnostic* failure = nullptr) noexcept;
+
 } // namespace rocks

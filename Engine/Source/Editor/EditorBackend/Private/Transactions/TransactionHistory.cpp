@@ -11,6 +11,33 @@ namespace rocks::editor {
 
 namespace {
 
+// Outer 사슬 길이를 셀 때의 상한이다(깨진 사슬 방어 — 넘으면 이 값으로 센다).
+constexpr uint32 MaxOuterDepth = 1024;
+
+// 값 단계 대상의 적용 순서 열쇠다(15.4절 대상 순서).
+struct TargetOrder {
+    uint32 depth = 0;
+    uint32 index = 0;
+};
+
+// object의 Outer 사슬 길이다(Outer 없음이면 0, 읽지 못하면 그때까지).
+uint32 OuterDepth(const ObjectRegistry& registry, const ObjectAccessContext& access,
+                  ObjectHandle object) noexcept {
+    uint32 depth = 0;
+    ObjectHandle current = object;
+    while (depth < MaxOuterDepth) {
+        auto outer = registry.GetOuter(access, current);
+        if (!outer || outer.Value().IsNull()) {
+            break;
+        }
+
+        current = outer.Value();
+        ++depth;
+    }
+
+    return depth;
+}
+
 bool HasId(const Array<uint64>& ids, uint64 id) noexcept {
     for (const uint64 value : ids) {
         if (value == id) {
@@ -1440,6 +1467,10 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
     Array<Guid> referenceFields(allocator_);
     Array<UndoReferenceValue*> references(allocator_);
     Array<usize> ranges(allocator_);
+    // 단계 안 대상 정렬의 작업 배열이다(가장 큰 단계 크기).
+    Array<TargetOrder> orders(allocator_);
+    Array<UndoTarget> sortedTargets(allocator_);
+    Array<TransactionTarget*> sortedChosen(allocator_);
     Result<void> reserved = targets.TryReserve(chosenCount);
     if (reserved) {
         reserved = chosen.TryReserve(chosenCount);
@@ -1463,6 +1494,18 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
 
     if (reserved) {
         reserved = ranges.TryReserve(stepCount + 1);
+    }
+
+    if (reserved) {
+        reserved = orders.TryReserve(widest);
+    }
+
+    if (reserved) {
+        reserved = sortedTargets.TryReserve(widest);
+    }
+
+    if (reserved) {
+        reserved = sortedChosen.TryReserve(widest);
     }
 
     if (reserved) {
@@ -1511,6 +1554,39 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
     }
 
     (void)ranges.TryPushBack(targets.Size());
+    // 단계 안에서 Outer가 깊은 대상(Component 등 하위 객체)을 owner보다 앞에 둔다(15.4절 대상 순서
+    // — UE ChangedObjects.KeyStableSort가 Component를 먼저 두는 것과 같다). 같은 깊이는 기록
+    // 순이다.
+    for (usize step = 0; step < stepCount; ++step) {
+        const usize begin = ranges[step];
+        const usize count = ranges[step + 1] - begin;
+        if (count < 2) {
+            continue;
+        }
+
+        orders.Clear();
+        for (usize offset = 0; offset < count; ++offset) {
+            (void)orders.TryPushBack(
+                TargetOrder{OuterDepth(registry_, access_, targets[begin + offset].object),
+                            static_cast<uint32>(offset)});
+        }
+
+        algo::Sort(orders.View(), [](const TargetOrder& left, const TargetOrder& right) noexcept {
+            return left.depth != right.depth ? left.depth > right.depth : left.index < right.index;
+        });
+        sortedTargets.Clear();
+        sortedChosen.Clear();
+        for (const TargetOrder& order : orders) {
+            (void)sortedTargets.TryPushBack(targets[begin + order.index]);
+            (void)sortedChosen.TryPushBack(chosen[begin + order.index]);
+        }
+
+        for (usize offset = 0; offset < count; ++offset) {
+            targets[begin + offset] = sortedTargets[offset];
+            chosen[begin + offset] = sortedChosen[offset];
+        }
+    }
+
     // 이번 방향의 구조 단계를 지금 적용할 수 없으면(World Tick·hook 안 등 일시 Busy) 쓰기 전에
     // 거부한다 — 값 단계를 쓴 뒤 구조 단계가 실패해 undo 위치가 옮겨지는 일을 막는다(17.11절).
     for (const UniquePtr<TransactionStep>& step : transaction.steps_) {

@@ -11,11 +11,15 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/BodyWeldDesc.h>
+#include <World/Physics/ConstraintLimits.h>
+#include <World/Physics/ConstraintState.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MtdResult.h>
 #include <World/Physics/OverlapMode.h>
 #include <World/Physics/OverlapResult.h>
 #include <World/Physics/PhysicsBodyHandle.h>
+#include <World/Physics/PhysicsConstraintDesc.h>
+#include <World/Physics/PhysicsConstraintHandle.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/TeleportMode.h>
@@ -236,6 +240,38 @@ public:
     // weld한 자식 부분을 빼고 형상을 다시 만든다(UE FBodyInstance::UnWeld). 없는 부분·handle은
     // 무시한다. 형상을 다시 만들지 못하면(할당 실패) 부분을 두고 Warning이다.
     virtual void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept = 0;
+
+    // 두 body(한쪽은 월드 가능) 사이 constraint를 만든다(UE FConstraintInstance::InitConstraint —
+    // PhysicsModule 8장). 둘 다 잠든 Dynamic body면 그대로 두고 아니면 둘 다 깨운다(UE 생성 깨움).
+    // 오류: 없는 handle·옛 세대(StaleHandle), 둘 다 null·같은 body·둘 다 Static(또는 Static과
+    // 월드)·비유한 frame·음수 한계·stiffness·damping·범위 밖 restitution(InvalidArgument), 할당
+    // 실패.
+    virtual Result<PhysicsConstraintHandle>
+    CreateConstraint(const PhysicsConstraintDesc& desc) noexcept = 0;
+
+    // constraint를 지운다(UE TermConstraint — 충돌 끔 쌍도 뗀다). 없는 handle은 무시한다.
+    virtual void DestroyConstraint(PhysicsConstraintHandle constraint) noexcept = 0;
+
+    // 한계를 바꾼다(UE SetLinear*Limit·SetAngular*Limit·SetSoft*LimitParams — 묶음 값). 쓰던 body가
+    // 지워진 constraint(8.3절)도 값을 저장하고 성공한다. 오류: StaleHandle, 잘못된
+    // 값(InvalidArgument).
+    virtual Result<void> SetConstraintLimits(PhysicsConstraintHandle constraint,
+                                             const ConstraintLimits& limits) noexcept = 0;
+
+    // constraint frame을 바꾼다(UE SetRefFrame — desc와 같은 공간, 자식 null로 바꿔 만든
+    // constraint는 바뀐 순서 그대로 child가 있는 body 쪽이다). 오류: StaleHandle, 비유한
+    // 값(InvalidArgument).
+    virtual Result<void> SetConstraintFrames(PhysicsConstraintHandle constraint,
+                                             const Transform& childFrame,
+                                             const Transform& parentFrame) noexcept = 0;
+
+    // 두 body 사이 충돌 끔을 바꾼다(UE SetDisableCollision). 오류: StaleHandle, 할당 실패.
+    virtual Result<void> SetConstraintDisableCollision(PhysicsConstraintHandle constraint,
+                                                       bool disable) noexcept = 0;
+
+    // constraint 상태를 읽는다(UE GetCurrentTwist·Swing1·Swing2). 오류: StaleHandle.
+    virtual Result<ConstraintState>
+    ReadConstraint(PhysicsConstraintHandle constraint) const noexcept = 0;
 
 protected:
     PhysicsScene() noexcept = default;
