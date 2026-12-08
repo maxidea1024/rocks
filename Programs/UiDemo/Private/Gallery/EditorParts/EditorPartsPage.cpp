@@ -9,6 +9,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -27,9 +28,8 @@ constexpr VectorImageKey RedoIcon = VectorImageKey::FromPath("Common/Redo");
 constexpr VectorImageKey GridIcon = VectorImageKey::FromPath("Common/Filter");
 constexpr VectorImageKey PlayIcon = VectorImageKey::FromPath("Common/Play");
 constexpr VectorImageKey OptionsIcon = VectorImageKey::FromPath("Common/Settings");
-// 검색 위젯 칸 크기다(견본 — 입력 상자 모양 틀).
-constexpr Vec2 SearchSlotSize{96.0f, 22.0f};
-constexpr float SearchCornerRadius = 4.0f;
+// 툴바 검색 칸 폭이다(실제 SearchBox — 32.2절).
+constexpr float SearchSlotWidth = 160.0f;
 
 // 명령 표 범주·묶음이다(34.7절 — 범주 머리·묶음 머리 행 견본).
 constexpr StringView CommandCategory = "Level Editor";
@@ -140,32 +140,30 @@ Result<void> DefineCommands(EditorPartsData& data, Allocator& allocator) noexcep
     return mapped;
 }
 
+// 툴바 위젯 칸의 검색 상자다(실제 입력 — 돋보기·X·힌트 "Search...", 고정 폭).
 Result<SharedPtr<Element>> MakeSearchSlot(Allocator& allocator,
                                           const SharedPtr<TextShaper>& shaper) noexcept {
-    auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
-    auto label = MakePlainLabel(allocator, shaper, Text::FromValue("Search"), NormalFontSize);
-    if (!frame || !label) {
+    auto search =
+        SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, EditorPartsPlatform());
+    auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
+    if (!search || !box) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto set = frame.Value()->SetStyleBrush(StyleBrush::RoundedBox(
-        ThemeSlot::Input, SearchCornerRadius, ThemeSlot::InputOutline, 1.0f));
+    auto set = search.Value()->Initialize({.fontSize = NormalFontSize});
     if (set) {
-        set = frame.Value()->SetPadding({6.0f, 2.0f, 6.0f, 2.0f});
+        set = box.Value()->SetWidthOverride(SearchSlotWidth);
     }
 
     if (set) {
-        set = frame.Value()->TryAddChild(label.Value());
+        set = box.Value()->TryAddChild(search.Value());
     }
 
     if (!set) {
         return Result<SharedPtr<Element>>::Failure(set.Error());
     }
 
-    label.Value()->SetColor(LabelColor);
-    frame.Value()->SetDesiredSize(SearchSlotSize);
-    frame.Value()->SetContentAlignment(StackAlignment::Start, StackAlignment::Center);
-    return Result<SharedPtr<Element>>::Success(frame.Value());
+    return Result<SharedPtr<Element>>::Success(box.Value());
 }
 
 // 같은 블록 구성의 툴바를 짓는다(종류·스타일만 다르다).

@@ -139,6 +139,17 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     search.SetSearchResult(SearchResultInfo{2, 5});
     frame(0);
     REQUIRE(search.ResultButton(true)->GetVisibility() == Visibility::Visible);
+    // 결과 칸은 왼쪽 앞이다: 결과 글자 → 위 → 아래(단추 칸 4 + 5 + 14 + 5) → X → 글자(UE 왼쪽
+    // 정렬).
+    const float previousX = search.ResultButton(false)->GetGeometry().render.Apply({}).x;
+    const float nextX = search.ResultButton(true)->GetGeometry().render.Apply({}).x;
+    const float clearX = search.ClearButton()->GetGeometry().render.Apply({}).x;
+    CHECK(previousX - boxLeft > 0.0f);
+    CHECK(nextX - previousX == SearchBoxIconPadding + 2 * 5.0f + SearchBoxIconSize);
+    CHECK(clearX - nextX == SearchBoxIconSize + 5.0f + SearchBoxIconPadding);
+    CHECK(search.Box()->GetStyle().padding.x ==
+          clearX - boxLeft + SearchBoxIconSize + DefaultSearchBoxStyle().padding.x);
+    CHECK(search.Box()->GetStyle().padding.z == DefaultSearchBoxStyle().padding.z);
     const Geometry& next = search.ResultButton(true)->GetGeometry();
     const Vec2 nextAt = next.render.Apply(next.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = nextAt});
