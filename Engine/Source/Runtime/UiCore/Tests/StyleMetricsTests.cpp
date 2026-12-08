@@ -16,12 +16,13 @@ using namespace rocks::ui;
 
 namespace {
 
-// 기본과 모든 단계가 다른 시험 단계다(간격 xxSmall 3·small 5·medium 10·large 14·xLarge 20, 반경
-// control 6·large 9).
+// 기본의 어느 단계 값(간격·반경 모두)과도 겹치지 않는 시험 단계다 — 칸을 단계 대신 상수로
+// 적거나 간격·반경 단계를 바꿔 쓰면 단언이 잡는다(간격 1.5·3·4.5·5·10·14·20, 반경
+// 2.5·3.5·6·9).
 StyleMetrics WideMetrics() noexcept {
     StyleMetrics metrics;
-    metrics.spacing = {1.0f, 3.0f, 4.0f, 5.0f, 10.0f, 14.0f, 20.0f};
-    metrics.radius = {2.0f, 3.0f, 6.0f, 9.0f};
+    metrics.spacing = {1.5f, 3.0f, 4.5f, 5.0f, 10.0f, 14.0f, 20.0f};
+    metrics.radius = {2.5f, 3.5f, 6.0f, 9.0f};
     return metrics;
 }
 
@@ -114,6 +115,8 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<ButtonStyle>("Button") == DefaultButtonStyle());
     CHECK(*core.Find<ButtonStyle>("SimpleButton") == SimpleButtonStyle());
     CHECK(*core.Find<CheckBoxStyle>("ToggleButtonCheckbox") == DefaultToggleButtonCheckBoxStyle());
+    CHECK(*core.Find<CheckBoxStyle>("TransparentCheckBox") == DefaultTransparentCheckBoxStyle());
+    CHECK(*core.Find<HeaderRowStyle>("TableView.Header") == DefaultHeaderRowStyle());
     CHECK(*core.Find<DockTabStyle>("Docking.Tab") == DefaultDockTabStyle());
     CHECK(*core.Find<ComboBoxStyle>("ComboBox") == DefaultComboBoxStyle());
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
@@ -136,6 +139,10 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultDropTargetStyle() == DropTargetStyle{});
     CHECK(DefaultOutputLogStyle() == OutputLogStyle{});
     CHECK(DefaultMarkdownStyle() == MarkdownStyle{});
+    CHECK(DefaultCheckBoxStyle().padding == CheckBoxStyle{}.padding);
+    CHECK(DefaultTransparentCheckBoxStyle().padding == CheckBoxStyle{}.padding);
+    CHECK(DefaultHeaderRowStyle().contentPadding == HeaderRowStyle{}.contentPadding);
+    CHECK(DefaultHeaderRowStyle().sortIconGap == HeaderRowStyle{}.sortIconGap);
     CHECK(DefaultButtonStyle().pressedPadding == PressedButtonPadding);
     CHECK(SimpleButtonStyle().pressedPadding == PressedSimpleButtonPadding);
     CHECK(SimpleLabelButtonStyle().pressedPadding == PressedSimpleLabelButtonPadding);
@@ -189,23 +196,28 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(button->pressedPadding == Vec4(14, 2.5f, 14, 0.5f));
     CHECK(button->normal.cornerRadii == Radii(6));
     CHECK(button->normal.outlineWidth == ControlOutlineThickness);
-    CHECK(core.Find<ButtonStyle>("SimpleButton")->normalPadding == Vec4(3, 1, 3, 1));
-    CHECK(core.Find<CheckBoxStyle>("Checkbox")->background.cornerRadii == Radii(3));
+    CHECK(core.Find<ButtonStyle>("SimpleButton")->normalPadding == Vec4(3, 1.5f, 3, 1.5f));
+    CHECK(core.Find<ButtonStyle>("SimpleButton")->pressedPadding == Vec4(3, 2.5f, 3, 0.5f));
+    CHECK(core.Find<CheckBoxStyle>("Checkbox")->background.cornerRadii == Radii(3.5f));
+    CHECK(core.Find<CheckBoxStyle>("Checkbox")->padding == Vec4(3, 0, 0, 0));
+    CHECK(core.Find<CheckBoxStyle>("TransparentCheckBox")->padding == Vec4(3, 0, 0, 0));
+    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->contentPadding == 5.0f);
+    CHECK(core.Find<HeaderRowStyle>("TableView.Header")->sortIconGap == 5.0f);
     CHECK(core.Find<CheckBoxStyle>("ToggleButtonCheckbox")->padding == Vec4(20, 3, 20, 3));
     CHECK(core.Find<CheckBoxStyle>("RadioButton")->padding == Radii(5));
     CHECK(core.Find<CheckBoxStyle>("RadioButton")->boxSize == RadioButtonBoxSize);
 
     const DockTabStyle* tab = core.Find<DockTabStyle>("Docking.Tab");
     REQUIRE(tab);
-    CHECK(tab->tabPadding == Vec4(5, 4, 10, 5));
+    CHECK(tab->tabPadding == Vec4(5, 4.5f, 10, 5));
     CHECK(tab->tabGap == 3.0f);
     CHECK(tab->foreground.cornerRadii == Vec4(6, 6, 0, 0));
 
     const ComboBoxStyle* combo = core.Find<ComboBoxStyle>("ComboBox");
     REQUIRE(combo);
-    CHECK(combo->menuRowPadding == Vec4(10, 4, 10, 4));
-    CHECK(combo->comboButton.button.normalPadding == Vec4(10, 1, 10, 1));
-    CHECK(combo->comboButton.button.pressedPadding == Vec4(10, 2, 10, 0));
+    CHECK(combo->menuRowPadding == Vec4(10, 4.5f, 10, 4.5f));
+    CHECK(combo->comboButton.button.normalPadding == Vec4(10, 1.5f, 10, 1.5f));
+    CHECK(combo->comboButton.button.pressedPadding == Vec4(10, 2.5f, 10, 0.5f));
     CHECK(core.Find<ComboBoxStyle>("SimpleComboBox")->menuRowPadding == Vec4(10, 3, 10, 3));
 
     const SpinBoxStyle* spin = core.Find<SpinBoxStyle>("SpinBox");
@@ -214,10 +226,11 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(spin->textPadding == SpinBoxTextPadding);
     CHECK(spin->insetPadding == SpinBoxInsetPadding);
     CHECK(core.Find<ColorPickerStyle>("ColorPicker")->recessedBackground.cornerRadii == Radii(9));
-    CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding == Vec4(10, 4, 10, 5));
+    CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding ==
+          Vec4(10, 4.5f, 10, 5));
     CHECK(core.Find<EditableTextBoxStyle>("SearchBox")->normal.cornerRadii == Radii(6));
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->headerPadding == Vec4(5, 3, 5, 3));
-    CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->arrowGap == 4.0f);
+    CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->arrowGap == 4.5f);
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->bodyPadding ==
           ExpandableAreaBodyPadding);
     CHECK(core.Find<NoticeBoxStyle>("NoticeBox")->padding == 20.0f);
@@ -235,19 +248,21 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const MenuStyle* menu = core.Find<MenuStyle>("Menu");
     REQUIRE(menu);
     CHECK(menu->panelPadding == Radii(5));
-    CHECK(menu->rowPadding == Vec4(14, 1, MenuRowPadding.z, 1));
+    CHECK(menu->rowPadding == Vec4(14, 1.5f, MenuRowPadding.z, 1.5f));
     CHECK(menu->row.normalPadding == Vec4(0, 3, 0, 3));
     CHECK(menu->row.pressedPadding == Vec4(0, 4, 0, 2));
     CHECK(menu->keybindingPadding == Vec4(20, 0, 5, 0));
     CHECK(menu->keybindingGap == MenuKeybindingGap);
-    CHECK(menu->row.hovered.cornerRadii == Radii(3));
+    CHECK(menu->row.hovered.cornerRadii == Radii(3.5f));
     CHECK(core.Find<MenuBarStyle>("MenuBar")->button.normalPadding == Vec4(14, 5, 14, 5));
 
     const WindowStyle* window = core.Find<WindowStyle>("Window");
     REQUIRE(window);
     CHECK(window->contentPadding == Vec4(5, 3, 5, 5));
     CHECK(window->appIconPadding == Vec4(10, 5, 10, 5));
-    CHECK(window->borderPadding == Radii(4));
+    CHECK(window->borderPadding == Radii(4.5f));
+    CHECK(window->border.cornerRadii == Radii(2.5f));
+    CHECK(window->outline.cornerRadii == Radii(2.5f));
     CHECK(window->titlePadding == Vec4(5, 3, 5, 3));
     CHECK(window->outlineInset == WindowOutlineInset);
 

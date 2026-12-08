@@ -81,7 +81,8 @@ public:
     // - 없으면 키의 기본값 식을 활성 집합의 단계 항목("Spacing.*"·"Radius.*")으로 만든
     //   StyleMetrics로 푼다(EditorStyle 키가 없는 CoreStyle 앱도 밀도를 따른다). 단계 항목이 없는
     //   단계는 DefaultStyleMetrics 값이다. 단계 항목으로 만든 단계가 IsValid가 아니면 오류 로그를
-    //   남기고 기본 단계로 푼다.
+    //   남기고 다른 키의 기본값 식을 기본 단계로 푼다. 단계 키 자신("Spacing.Small" 등)은 첫
+    //   규칙대로 등록 값 그대로다(앱이 정한 명시 값 — 덮지 않는다).
     // - 등록부가 없으면 DefaultStyleMetrics로 푼 기본값이다.
     // 표 밖 키(index가 표 크기 이상)는 계약 위반이다(단언, 릴리스는 오류 로그 + 기본 단계 값).
     //
