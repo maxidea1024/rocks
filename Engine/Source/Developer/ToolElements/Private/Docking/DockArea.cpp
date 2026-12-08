@@ -198,13 +198,14 @@ float DockManager::TabHeight() const noexcept {
 }
 
 void DockManager::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
     const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
     const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
     if (tabStyle_ == next) {
         return;
     }
 
-    // 탭 머리들이 이 값을 가리킨다 — 다시 재고 그린다.
+    // 탭 줄 높이·간격이 이 값을 쓴다 — 다시 재고 그린다.
     tabStyle_ = next;
     InvalidateLayout();
     InvalidatePaint();

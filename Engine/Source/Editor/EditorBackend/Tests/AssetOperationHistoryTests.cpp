@@ -475,6 +475,27 @@ TEST(AssetOperationHistory_PartialAndPermanent) {
             StepOf(top).after.View() == "/Game/Base1");
     REQUIRE(session.Undo(report));
     CHECK(scene.Entry("/Game/Base1") == nullptr);
+
+    // 첫 단계에서 영구 실패해도 나머지가 모두 되돌려졌으면 기록은 바로 redo 목록으로 간다(다음
+    // Ctrl+Z가 할 일 없이 옮기기만 하지 않는다).
+    REQUIRE(session.Duplicate("/Game/Leaf", report) && report.path.View() == "/Game/Leaf1");
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report));
+        REQUIRE(session.Delete("/Game/Leaf1", AssetDeleteMode::Normal, report));
+    }
+
+    String firstTrash(env.allocator);
+    REQUIRE(firstTrash.TryAssign(StepOf(history.PeekUndo(), 0).trashFile.View()));
+    REQUIRE(platform::PhysicalFileSystem().Delete(firstTrash.View().Data(),
+                                                  firstTrash.View().ByteCount()));
+    const usize before = history.UndoCount();
+    CHECK(ErrorOf(session.Undo(report)) == ErrorCode::NotFound && report.droppedStep &&
+          !report.droppedRecord);
+    CHECK(scene.Entry("/Game/Leaf1") != nullptr && history.UndoCount() == before - 1 &&
+          history.RedoCount() == 1 && history.PeekRedo()->steps.Size() == 1 &&
+          history.PeekRedo()->applied == 0);
 }
 
 } // namespace asset_operation_history_tests_file

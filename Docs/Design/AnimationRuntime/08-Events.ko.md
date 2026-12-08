@@ -38,6 +38,8 @@ UE `UAnimSequenceBase::GetAnimNotifies`(`E/Private/Animation/AnimSequenceBase.cp
 
 - 검증(`ValidateAnimationClip`): `triggerWeightThreshold` 유한, `filterLod` ≥ 0(위반 issue `EventFilter`).
 - UE `bCanBeFilteredViaRequest`(이벤트 거르기 범위 요청 — `IAnimEventsFilterContext`)는 그래프 단계에서 그 구조와 함께 더한다.
+- 구현에서 정한 점: 기본값은 상수 `ClipEventDefaultTriggerWeightThreshold`, 검증 issue는 `ClipIssue::EventFilter`(MeshAnimationAssets 개정 31). 임포트 명세 `ClipImportEvent`도 세 필드를 갖고(위치 초기화를 깨지 않게 `droppedProperties` 뒤) `AnimationClipImport`가 옮긴다. 교환(UE 내보내기 덤프·JSON 읽기)도 싣는다(UnrealExchange 7.2절 3 — 세 필드 이전 묶음은 기본값 + 경고 로그).
+- 파일: `ClipEventFilterContext.h`·`QueuedClipEvent.h`·`ClipEventQueue.h`·`Private/ClipEventQueue.cpp`, 시험 `ClipEventQueueTests.cpp`(조건 하나씩, 확률 — 0·1·0.5 고정 seed 10000번 ±500, 구간 이벤트는 확률 무시, 난수를 뽑지 않는 경우, 구간 이벤트 중복·다른 source·덧붙이기·할당 실패).
 
 ### 8.2.2 거르기
 

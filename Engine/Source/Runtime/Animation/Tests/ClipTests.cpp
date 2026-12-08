@@ -255,6 +255,11 @@ TEST(Clip_ValidateClipRules) {
     expect([](AnimationClip& c,
               bool on) noexcept { c.events[1].triggerChance = on ? ClipNaN() : 0.5f; },
            ClipIssue::EventChance, 1);
+    expect([](AnimationClip& c,
+              bool on) noexcept { c.events[1].triggerWeightThreshold = on ? ClipNaN() : 0.5f; },
+           ClipIssue::EventFilter, 1);
+    expect([](AnimationClip& c, bool on) noexcept { c.events[0].filterLod = on ? -1 : 2; },
+           ClipIssue::EventFilter, 0);
     expect([](AnimationClip& c, bool on) noexcept { c.events[0].track = on ? 3 : 1; },
            ClipIssue::EventTrack, 0);
     expect([](AnimationClip& c, bool on) noexcept { c.events[0].track = on ? -1 : 1; },

@@ -1102,7 +1102,8 @@ struct EventSubscriber {
 //   않는다). 항목은 발행마다 인자를 발행 frame에 한 번 복사해 deliver를 부른다. release 계약:
 //   넘긴 구독자마다 정확히 한 번 — 성공이면 항목이 없어질 때(Remove·정리·Clear·발행자 회수), 실패면
 //   돌아오기 전이다. 실패: ops나 그 함수가 null이면 InvalidArgument(이때만 release가 없다), 발행자
-//   해석 오류(Registry 그대로), alive가 이미 거짓이면 InvalidArgument, 할당 실패.
+//   해석 오류(Registry 그대로), alive가 이미 거짓이면 InvalidArgument, 할당 실패. 구독자 계약:
+//   subscribe 호출 동안 alive는 참이어야 한다(TryAdd가 넣기 전에 생존을 본다).
 // - unsubscribe: subscribe가 준 handle의 항목을 지운다(Event::Remove — 없으면 NotFound).
 // - keepUnresolved: 풀리지 않은 바인딩을 미해결 레코드로 보존한다(Event::TryKeepUnresolved — ED24,
 //   에디터 로드의 바인딩 단계. null 대상·0 FunctionId는 InvalidArgument, 같은 쌍은 AlreadyExists).

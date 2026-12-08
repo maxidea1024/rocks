@@ -1,5 +1,6 @@
 #include <UnrealExchange/ExchangeAnimSequenceSettings.h>
 #include <UnrealExchange/ExchangeAnimationClip.h>
+#include <Core/Diagnostics/Log.h>
 #include <string.h>
 
 #include "ExchangeMeshCommon.h"
@@ -9,6 +10,8 @@
 namespace rocks {
 
 namespace exchange_animation_clip {
+
+inline constexpr LogCategory LogUnrealExchangeClip{"UnrealExchangeClip"};
 
 using namespace exchange_detail;
 using SettingRow = ExchangeAnimSequenceSettingRow;
@@ -297,6 +300,28 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    // UE ENotifyFilterType 이름 → ClipEventFilterType이다(없으면 기본값, 모르는 이름이면 false).
+    static bool ReadEventFilterType(JsonValue value, ClipEventFilterType& out) noexcept {
+        if (!value.IsValid()) {
+            return true;
+        }
+
+        StringView name;
+        if (!exchange_animation_clip::ReadString(value, name)) {
+            return false;
+        }
+
+        if (name == "NoFiltering") {
+            out = ClipEventFilterType::NoFiltering;
+        } else if (name == "LOD") {
+            out = ClipEventFilterType::Lod;
+        } else {
+            return false;
+        }
+
+        return true;
+    }
+
     Result<void> ReadEvents() noexcept {
         using namespace exchange_animation_clip;
         const JsonValue data = input.asset->data;
@@ -307,6 +332,7 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
             return Corrupt(0);
         }
 
+        usize missingEventFilters = 0;
         for (usize index = 0; index < events.Size(); ++index) {
             const JsonValue item = events.At(index);
             const JsonValue type = Member(item, "type");
@@ -321,16 +347,32 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
                 !ReadBool(Member(item, "triggerOnDedicatedServer"),
                           event.triggerOnDedicatedServer) ||
                 !ReadBool(Member(item, "triggerOnFollower"), event.triggerOnFollower) ||
+                !OptFloat(Member(item, "triggerWeightThreshold"), event.triggerWeightThreshold) ||
+                !ReadEventFilterType(Member(item, "filterType"), event.filterType) ||
+                !OptInt32(Member(item, "filterLod"), event.filterLod) ||
                 (properties.IsValid() && !properties.IsNull() && !properties.IsObject())) {
                 return Corrupt(index);
             }
 
             event.name = WithoutNone(event.name);
+            // 이 세 필드 이전 RocksExport 묶음이면 기본값을 쓰고 원인을 남긴다(UnrealExchange 7.2절
+            // 3).
+            if (!Member(item, "triggerWeightThreshold").IsValid()) {
+                missingEventFilters += 1;
+            }
             event.droppedProperties =
                 static_cast<uint32>(properties.IsObject() ? properties.Size() : 0);
             if (auto pushed = clip.events_.TryPushBack(event); !pushed) {
                 return pushed;
             }
+        }
+
+        if (missingEventFilters != 0) {
+            Log::Warning(
+                LogUnrealExchangeClip,
+                "Unreal clip {Path} has {Count} notify events without filter fields "
+                "(older RocksExport bundle); default thresholds and no LOD filtering are used",
+                input.asset->objectPath, missingEventFilters);
         }
 
         for (usize index = 0; index < tracks.Size(); ++index) {

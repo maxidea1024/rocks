@@ -197,6 +197,7 @@ TEST(UnrealExchange_AnimationClipEdits) {
             R"([{"time": 0.5, "duration": 0.25, "track": 0, "name": "Step",)"
             R"( "type": "/Script/Engine.AnimNotify_PlaySound", "triggerChance": 0.5,)"
             R"( "triggerOnDedicatedServer": false, "triggerOnFollower": true,)"
+            R"( "triggerWeightThreshold": 0.25, "filterType": "LOD", "filterLod": 2,)"
             R"( "properties": {"Sound": null, "VolumeMultiplier": 1}},)"
             R"( {"time": 0.1, "duration": 0, "track": 0, "name": "Mark", "type": null,)"
             R"( "triggerChance": 1, "triggerOnDedicatedServer": true, "triggerOnFollower": false,)"
@@ -244,8 +245,15 @@ TEST(UnrealExchange_AnimationClipEdits) {
               Near(spec.events[0].duration, 0.25) && Near(spec.events[0].triggerChance, 0.5) &&
               !spec.events[0].triggerOnDedicatedServer && spec.events[0].triggerOnFollower &&
               spec.events[0].droppedProperties == 2 &&
+              Near(spec.events[0].triggerWeightThreshold, 0.25) &&
+              spec.events[0].filterType == ClipEventFilterType::Lod &&
+              spec.events[0].filterLod == 2 &&
               spec.events[0].type == "/Script/Engine.AnimNotify_PlaySound");
-        CHECK(spec.events[1].type.IsEmpty() && spec.events[1].droppedProperties == 0);
+        // 거르기 필드가 없는 옛 묶음은 기본값이다(원인은 로그).
+        CHECK(spec.events[1].type.IsEmpty() && spec.events[1].droppedProperties == 0 &&
+              spec.events[1].triggerWeightThreshold == ClipEventDefaultTriggerWeightThreshold &&
+              spec.events[1].filterType == ClipEventFilterType::NoFiltering &&
+              spec.events[1].filterLod == 0);
         CHECK(spec.syncMarkers[0].name == "Left" && Near(spec.syncMarkers[0].time, 0.2));
         CHECK(spec.additive.type == AdditiveType::MeshSpaceRotation &&
               spec.additive.basePose == AdditiveBasePose::Frame &&

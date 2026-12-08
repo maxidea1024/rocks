@@ -277,9 +277,10 @@ private:
     Result<void> RestoreStep(StringView trashFile, StringView path,
                              AssetOperationReport& report) noexcept;
     // 실패한 되돌리기·다시 하기 단계(record.steps[index])를 마무리한다: 보고 경로를 채우고, 영구
-    // 실패면 그 단계만 기록에서 뺀다(비면 기록을 버린다).
+    // 실패면 그 단계만 기록에서 뺀다(비면 기록을 버리고, 끝까지 됐으면 반대 목록으로 옮긴다 —
+    // inOpposite는 기록이 반대 목록의 중간 실패 기록인지다).
     void FinishFailedReplay(AssetOperationRecord& record, usize index, const Result<void>& failed,
-                            bool undo, AssetOperationReport& report) noexcept;
+                            bool undo, bool inOpposite, AssetOperationReport& report) noexcept;
     // path의 에셋 id(색인 또는 집합 경로 표)가 expected와 같은지 본다(expected가 null이면 보지
     // 않는다). 다르면 report를 비우고 path·staleRecord를 담아 StaleHandle이다.
     Result<void> CheckStepId(StringView path, AssetId expected,
