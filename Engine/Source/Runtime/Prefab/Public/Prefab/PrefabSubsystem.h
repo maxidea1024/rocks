@@ -21,7 +21,9 @@
 //   if (auto bound = world.GetSubsystem<PrefabSubsystem>()->BindManager(manager); !bound) { ... }
 //
 // 스레드: World 소유 스레드(Game) 전용이다. 수명: AssetManager는 World보다 오래 산다(PrefabWorld가
-// lease를 쥔다 — LevelLoader와 같은 전제).
+// lease를 쥔다 — LevelLoader와 같은 전제). World 초기화·종료(그리고 BindManager)는 AssetManager
+// callback 밖에서 한다: callback 안에서는 Discard 통지 등록·해제가 WrongContext라 붙기는 실패하고
+// 내리기(Deinitialize)는 관찰자를 풀지 못해 Fatal이다.
 namespace rocks {
 
 class AssetManager;
