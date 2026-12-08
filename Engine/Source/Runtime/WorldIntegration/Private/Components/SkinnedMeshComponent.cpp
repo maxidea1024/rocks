@@ -338,6 +338,7 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         RequestMeshLoad();
     }
 
+    OnSkinnedAssetReferenceChanged();
     return Result<void>::Success();
 }
 
@@ -668,6 +669,8 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    // pose 평가(파생 — 단일 클립)는 LOD 뒤·skinning 전이다(UE TickPose → RefreshBoneTransforms).
+    OnPoseTick(context);
     if (skinningRefreshes_ == 0) {
         return;
     }
