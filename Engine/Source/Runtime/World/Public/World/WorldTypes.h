@@ -292,6 +292,9 @@ struct WorldStats {
     // Tick 안 파괴 정리가 프레임 예산(World::MaxFrameDestroyRounds round)을 다 써서 남은 항목을
     // 다음 프레임으로 넘긴 누적 프레임 수다(Docs/Design/EngineRuntime 7.4절 ERD102).
     uint32 deferredDestroyFrames = 0;
+    // 스크립트 진입 안 지연 변경의 적용 한 번이 round 상한(World::MaxChangeApplyRounds)을 다 써
+    // 남은 요청을 뒤로 넘긴 누적 횟수다(Docs/Design/EngineRuntime 7.4절 ERD104).
+    uint32 deferredChangeApplies = 0;
     // 지금 살아 있는 Borrow 수다. Tick 밖에서 0이 아니면 외부 코드가 Borrow를 쥐고 있어 GC가
     // 미뤄진다.
     uint32 externalBorrows = 0;

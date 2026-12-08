@@ -661,6 +661,8 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
         return Result<void>::Success();
     }
 
+    // 엔진 단계 콜백 하나가 스크립트 단계다(7.4절 ERD104 — 끝에 지연 변경을 적용한다).
+    ChangeWindow window(*this);
     TickContext context;
     context.phase = phase;
     context.deltaSeconds = frame.deltaSeconds;

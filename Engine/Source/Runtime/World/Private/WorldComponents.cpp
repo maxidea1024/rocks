@@ -117,7 +117,8 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     // Component 하나는 각 큐에 많아야 한 번 들어간다. Actor 레코드의 Component 목록도 먼저 늘린다.
     if (!destroyComponents_.TryEnsureCapacity(componentCount_ + 1) ||
         !pendingComponentStart_.TryEnsureCapacity(componentCount_ + 1) ||
-        !record->components.TryEnsureCapacity(record->components.Size() + 1)) {
+        !record->components.TryEnsureCapacity(record->components.Size() + 1) ||
+        !ReserveDeferredChanges(1)) {
         return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -214,7 +215,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
 
     if (needsRegister.Value()) {
         if (auto registered = RegisterComponentNow(component); !registered) {
-            auto destroyed = DestroyComponent(component);
+            auto destroyed = MarkComponentDestroy(component);
             (void)destroyed;
             return registered;
         }
@@ -233,7 +234,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (!valid.Value()) {
-            auto destroyed = DestroyComponent(component);
+            auto destroyed = MarkComponentDestroy(component);
             (void)destroyed;
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -255,7 +256,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return value.OnAwake();
     });
     if (!awoke) {
-        auto destroyed = DestroyComponent(component);
+        auto destroyed = MarkComponentDestroy(component);
         (void)destroyed;
         return awoke;
     }
@@ -274,7 +275,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return Result<bool>::Success(value.enabled_);
     });
     if (!initialized) {
-        auto destroyed = DestroyComponent(component);
+        auto destroyed = MarkComponentDestroy(component);
         (void)destroyed;
         return Result<void>::Failure(initialized.Error());
     }
@@ -299,7 +300,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (outcome == ExternalLifecycleOutcome::Faulted) {
-            auto destroyed = DestroyComponent(component);
+            auto destroyed = MarkComponentDestroy(component);
             (void)destroyed;
             if (externalFault != nullptr) {
                 *externalFault = true;
@@ -366,10 +367,37 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
+    if (!DefersChanges()) {
+        return MarkComponentDestroy(component);
+    }
+
+    // 스크립트 진입 안(또는 적용 중)이면 검사만 하고 스크립트 단계 끝에 적용한다(7.4절 ERD104).
+    auto checked = CheckComponentDestroy(component);
+    if (!checked) {
+        return Result<void>::Failure(checked.Error());
+    }
+
+    if (!checked.Value()) {
+        return Result<void>::Success();
+    }
+
+    // 아직 생성 중인 Component(Awake 전)는 즉시다(Actor와 같다).
+    {
+        ObjectAccessScope scope(Access());
+        auto state = ReadComponentState(component);
+        if (state && state.Value() == ComponentState::Constructed) {
+            return MarkComponentDestroy(component);
+        }
+    }
+
+    return DeferChange(component, DeferredChangeKind::Destroy, false);
+}
+
+Result<bool> World::CheckComponentDestroy(ObjectHandle component) noexcept {
     ObjectAccessScope scope(Access());
     auto state = ReadComponentState(component);
     if (!state) {
-        return Result<void>::Failure(
+        return Result<bool>::Failure(
             state.Error() == ErrorCode::Destroyed ? ErrorCode::Destroyed : ErrorCode::StaleHandle);
     }
 
@@ -378,14 +406,24 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
     auto ledger = With<Component>(
         component, [this](Component& value) noexcept { return value.world_ == this; });
     if (!ledger || !ledger.Value()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (state.Value() == ComponentState::PendingDestroy) {
-        // 소유 Actor의 파괴로 이미 대기 중이면 Actor 정리에서 함께 처리한다.
+    // 소유 Actor의 파괴로 이미 대기 중이면 Actor 정리에서 함께 처리한다.
+    return Result<bool>::Success(state.Value() != ComponentState::PendingDestroy);
+}
+
+Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
+    auto checked = CheckComponentDestroy(component);
+    if (!checked) {
+        return Result<void>::Failure(checked.Error());
+    }
+
+    if (!checked.Value()) {
         return Result<void>::Success();
     }
 
+    ObjectAccessScope scope(Access());
     // 용량은 AddComponent에서 확보했다.
     auto queued = destroyComponents_.TryPushBack(component);
     if (!queued) {
@@ -400,6 +438,11 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
 }
 
 Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    // DestroyActor(actor, hold)와 같다(스크립트 진입 안 WrongContext).
+    if (scriptEntryDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     // 빈 hold만 받는다(DestroyActor와 같다).
     if (!hold.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -432,7 +475,7 @@ Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hol
         return Result<void>::Failure(held.Error());
     }
 
-    if (auto destroyed = DestroyComponent(component); !destroyed) {
+    if (auto destroyed = MarkComponentDestroy(component); !destroyed) {
         return destroyed;
     }
 
@@ -725,7 +768,8 @@ Result<void> World::RecordDeclaredSubobjects(ObjectHandle actor,
     // Component 하나는 각 큐에 많아야 한 번 들어간다(AddComponent와 같다).
     if (!destroyComponents_.TryEnsureCapacity(componentCount_ + count) ||
         !pendingComponentStart_.TryEnsureCapacity(componentCount_ + count) ||
-        !record->components.TryEnsureCapacity(record->components.Size() + count)) {
+        !record->components.TryEnsureCapacity(record->components.Size() + count) ||
+        !ReserveDeferredChanges(count)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
