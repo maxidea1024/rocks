@@ -762,13 +762,6 @@ Result<void> World::AssignComponentAnchor(ObjectHandle component,
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    // 새 항목의 용량은 객체를 바꾸기 전에 확보한다(실패하면 바뀌지 않는다).
-    if (anchor != nullptr && componentAnchors_.Find(component.slot) == nullptr) {
-        if (auto reserved = componentAnchors_.Reserve(componentAnchors_.Count() + 1); !reserved) {
-            return reserved;
-        }
-    }
-
     auto assigned =
         With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
             if (anchor == nullptr && !scene.anchored_) {
@@ -780,8 +773,14 @@ Result<void> World::AssignComponentAnchor(ObjectHandle component,
                 return movable;
             }
 
+            // 표를 먼저 바꾼다 — 새 키 삽입은 할당할 수 있어(삭제 칸 정리 포함) 실패하면 객체를
+            // 바꾸지 않는다. 지우기는 할당하지 않는다.
             if (anchor != nullptr) {
-                (void)componentAnchors_.InsertOrAssign(component.slot, *anchor);
+                if (auto inserted = componentAnchors_.InsertOrAssign(component.slot, *anchor);
+                    !inserted) {
+                    return Result<void>::Failure(inserted.Error());
+                }
+
                 scene.anchored_ = true;
             } else {
                 (void)componentAnchors_.Erase(component.slot);

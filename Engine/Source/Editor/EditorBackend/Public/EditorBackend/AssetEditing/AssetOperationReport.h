@@ -57,6 +57,7 @@ struct AssetOperationReport {
         unsavedEdits = false;
         recorded = false;
         staleRecord = false;
+        droppedStep = false;
         droppedRecord = false;
     }
 
@@ -86,11 +87,12 @@ struct AssetOperationReport {
     // 할당 실패면 거짓, 되돌리기·다시 하기 자체는 늘 거짓. 묶음 안이면 대기 기록에 붙었다는
     // 뜻이다).
     bool recorded = false;
-    // 되돌리기·다시 하기가 단계 전 id 검사에서 손댈 경로의 에셋이 기록과 다름을 봤다(StaleHandle —
-    // 그 사이 다른 에셋이 그 자리를 차지했거나 비었다).
+    // 되돌리기·다시 하기 단계가 영구히 실패했다: 손댈 경로의 에셋이 기록과 다름(StaleHandle — 그
+    // 사이 다른 에셋이 그 자리를 차지했거나 비었다) 또는 되살릴 휴지통 파일이 없음(NotFound).
     bool staleRecord = false;
-    // 되돌리기·다시 하기가 기록을 버렸다(영구 실패 — id 불일치·휴지통 파일·원본 없음, 또는 다시 할
-    // 수 있는 단계가 남지 않음. 22.5절 ST8a5a 4).
+    // 영구 실패한 단계를 기록에서 뺐다(다른 단계는 남는다 — 22.5절 ST8a5a 4).
+    bool droppedStep = false;
+    // 되돌리기·다시 하기가 기록을 버렸다(다시 할 수 있는 단계가 남지 않음).
     bool droppedRecord = false;
 };
 

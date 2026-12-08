@@ -211,8 +211,8 @@ ROCKS_PREFAB_API void LogPrefabOverrideIssues(AssetId asset,
 struct SpawnPrefabParams {
     // 들어갈 Level이다(이 World의 살아 있는 Level).
     ObjectHandle level;
-    // 인스턴스 원점이다(attachParent가 있으면 그 기준 — 원형 최상위 root relative에
-    // 곱한다, 12.6절).
+    // 인스턴스 원점이다(attachParent가 있으면 그 기준 — 추적이면 최상위 root 앵커, 아니면 원형
+    // 최상위 root relative에 곱한다, 12.6절·14.6절).
     Transform transform;
     // 원형 최상위 root를 붙일 이 World의 SceneComponent다(없으면 붙이지 않는다).
     ObjectHandle attachParent;
@@ -222,8 +222,9 @@ struct SpawnPrefabParams {
     // 인스턴스 Guid다(비면 새로 발급 — 파생 Entity ID의 입력).
     Guid instanceGuid;
     // 추적하는 spawn이다(14.5절 — 인스턴스 항목을 남긴다, PrefabSpawnResult::instance). 같은
-    // instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists다. 원점은 추적하지 않는 spawn과 같이
-    // 최상위 root에 굽는다(앵커는 PF5d).
+    // instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists다. 원점은 최상위 root의 앵커다
+    // (World::SetComponentAnchor — root relative는 원형 값 그대로, shear 실패 없음, 14.6절).
+    // 추적하지 않으면 최상위 root relative에 굽는다(shear면 PrefabTransformShear).
     bool tracked = false;
     // override 집합이다(13.6절 — null이면 원형 그대로). 인스턴스마다 다를 수 있고 같은 집합
     // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.

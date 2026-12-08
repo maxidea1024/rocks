@@ -214,8 +214,9 @@ TEST(ComponentAnchor_WorldMatrixAndChildren) {
 }
 
 // 부모와 앵커가 함께인 root: 앵커는 부모 frame 앞이다. 절대 위치는 앵커도 무시한다.
-// SetWorldLocationAndRotation은 앵커를 포함한 frame의 역으로 상대 값을 쓴다. AttachTo·부모 있는
-// Detach(KeepWorld)는 월드 값을 지키며 앵커를 지운다.
+// SetWorldLocationAndRotation은 앵커를 포함한 frame의 역으로 상대 값을 쓴다. 같은 부모로 다시
+// 붙이면 앵커를 지키고, 다른 부모 AttachTo·부모 있는 Detach(KeepWorld)는 월드 값을 지키며 앵커를
+// 지운다.
 TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -248,6 +249,16 @@ TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
     const Vec3d forward = fixture.QuaternionOf(root).RotateVector(Vec3d(1.0, 0.0, 0.0));
     CHECK(NearVector(forward, yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).x,
                      yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).y, 0.0));
+
+    // 같은 부모·socket으로 다시 붙이면(KeepWorld) 부착이 그대로라 앵커를 지키고 월드 위치도 같다.
+    REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+        return value.AttachTo(parent, AttachmentRules::KeepWorldTransform());
+    }));
+    auto kept = world.GetComponentAnchor(root);
+    REQUIRE(kept);
+    CHECK(NearVector(kept.Value().translation, UniformAnchor().translation.x,
+                     UniformAnchor().translation.y, UniformAnchor().translation.z));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 70.0));
 
     // 다른 부모로 KeepWorld: 월드 위치 그대로, 앵커는 없다.
     REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {

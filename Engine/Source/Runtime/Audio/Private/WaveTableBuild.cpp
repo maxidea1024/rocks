@@ -3,6 +3,7 @@
 #include <Audio/ControlModulationMath.h>
 #include <Audio/WaveTableSampler.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::audio {
@@ -11,15 +12,15 @@ namespace {
 
 using platform::PlatformMath;
 
-constexpr double WaveTablePi = 3.141592653589793;
+constexpr double WaveTablePi = math::Pi<double>;
 constexpr double WaveTableLnTen = 2.302585092994046;
 constexpr double WaveTableHalf = 0.5;
 // 원본 표본 수 상한(uint32 색인)이다.
 constexpr usize MaxWaveTableSourceSamples = NumericLimits<uint32>::Max();
 
+// NaN은 그대로 둔다(BuildWaveTableCurve가 오류로 거른다).
 float ClampCurveValue(float value, float low, float high) noexcept {
-    // NaN은 하한이다(곡선 식이 유한하지 않은 값을 내도 표가 유한하게 남는다).
-    if (!(value >= low)) {
+    if (value < low) {
         return low;
     }
 
@@ -118,12 +119,21 @@ Result<void> BuildWaveTableCurve(WaveTableCurve curve, float scalar, bool bipola
     }
 
     const double count = static_cast<double>(out.Size());
-    for (usize i = 0; i < out.Size(); ++i) {
-        const float x = static_cast<float>(static_cast<double>(i) / count);
-        out[i] = CurveValue(curve, scalar, bipolar, evaluator, x);
+    for (usize i = 0; i <= out.Size(); ++i) {
+        const float x = i == out.Size() ? 1.0f : static_cast<float>(static_cast<double>(i) / count);
+        const float value = CurveValue(curve, scalar, bipolar, evaluator, x);
+        // 평가 함수의 NaN은 곡선 데이터 손상이다(Log x = 0의 −∞는 자르기로 하한이 된다).
+        if (!(value == value)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (i == out.Size()) {
+            finalValue = value;
+        } else {
+            out[i] = value;
+        }
     }
 
-    finalValue = CurveValue(curve, scalar, bipolar, evaluator, 1.0f);
     return Result<void>::Success();
 }
 
@@ -132,8 +142,9 @@ uint32 WaveTableRatioToIndex(float ratio, uint32 count) noexcept {
         return 0;
     }
 
-    const double scaled = PlatformMath::Floor(static_cast<double>(ratio) * count);
-    const double last = static_cast<double>(count - 1);
+    // UE처럼 float 곱 뒤 버린다(0.7f × 10 = 7 — double 곱이면 6이 된다).
+    const float scaled = PlatformMath::Floor(ratio * static_cast<float>(count));
+    const float last = static_cast<float>(count - 1);
     return static_cast<uint32>(scaled < last ? scaled : last);
 }
 
@@ -259,9 +270,10 @@ Result<uint32> WaveTableEntrySamples(const WaveTableSampleCountInput& input) noe
                 return Result<uint32>::Failure(ErrorCode::InvalidArgument);
             }
 
-            const double scaled = PlatformMath::Floor(static_cast<double>(input.sampleRate) *
-                                                      static_cast<double>(input.duration));
-            samples = scaled > static_cast<double>(MaxWaveTableEntrySamples)
+            // UE (int32)(SampleRate * Duration)처럼 float 곱 뒤 버린다.
+            const float scaled =
+                PlatformMath::Floor(static_cast<float>(input.sampleRate) * input.duration);
+            samples = scaled > static_cast<float>(MaxWaveTableEntrySamples)
                           ? static_cast<uint64>(MaxWaveTableEntrySamples) + 1
                           : static_cast<uint64>(scaled);
         }
