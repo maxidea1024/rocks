@@ -62,20 +62,23 @@ SoundGraphGeneratorFactory::SharedStatesFor(Allocator& allocator, const void* sc
 }
 
 Result<UniquePtr<SoundGraphInstance>> SoundGraphGeneratorFactory::CreateInstance(
-    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope) noexcept {
+    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope,
+    SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks) noexcept {
     using Made = Result<UniquePtr<SoundGraphInstance>>;
     auto shared = SharedStatesFor(allocator, scope);
     if (!shared) {
         return Made::Failure(shared.Error());
     }
 
-    return SoundGraphInstance::TryCreate(program_, environment, allocator, Move(shared.Value()));
+    return SoundGraphInstance::TryCreate(program_, environment, allocator, Move(shared.Value()),
+                                         Move(waveTableBanks));
 }
 
 Result<UniquePtr<SoundGraphGenerator>> SoundGraphGeneratorFactory::CreateGraph(
-    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope) noexcept {
+    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope,
+    SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks) noexcept {
     using Made = Result<UniquePtr<SoundGraphGenerator>>;
-    auto instance = CreateInstance(allocator, environment, scope);
+    auto instance = CreateInstance(allocator, environment, scope, Move(waveTableBanks));
     if (!instance) {
         return Made::Failure(instance.Error());
     }

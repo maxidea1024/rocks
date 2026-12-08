@@ -1,5 +1,7 @@
 #include <SoundGraph/SoundGraphProgram.h>
 
+#include "SoundGraphBankSlots.h"
+
 #include <Core/Move.h>
 
 // SoundGraph 프로그램과 빌더다(Docs/Design/AudioSystem 3.57.4절).
@@ -291,6 +293,17 @@ bool SoundGraphBuilder::ValidTableValue(const SoundValue& value) const noexcept 
         return inTable(strings_.Size());
     }
 
+    // WaveTable 리터럴은 Float 배열 상수다(3.57.47절 f10d1).
+    if (value.type == SoundPinType::WaveTable) {
+        return value.intValue == NoSoundArray ||
+               (inTable(arrays_.Size()) &&
+                arrays_[static_cast<usize>(value.intValue)].type == SoundPinType::FloatArray);
+    }
+
+    if (value.type == SoundPinType::WaveTableBank) {
+        return inTable(waveTableBankSlots_);
+    }
+
     if (IsSoundArrayType(value.type)) {
         return inTable(arrays_.Size()) &&
                (value.intValue == NoSoundArray ||
@@ -507,6 +520,16 @@ Result<uint32> SoundGraphBuilder::AddSignalBusSlot() noexcept {
     }
 
     return Result<uint32>::Success(signalBusSlots_++);
+}
+
+Result<uint32> SoundGraphBuilder::AddWaveTableBankSlot() noexcept {
+    if (waveTableBankSlots_ >= MaxSoundGraphWaveTableBanks) {
+        (void)Fail(SoundGraphBuildCode::TooManyWaveTableBanks, ErrorCode::CapacityExceeded,
+                   NoSoundSlot, waveTableBankSlots_);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(waveTableBankSlots_++);
 }
 
 Result<uint32> SoundGraphBuilder::AddBeatClock(StringView name) noexcept {
@@ -880,6 +903,11 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             return Built::Failure(filled.Error());
         }
 
+        // bank 배열은 주소 대신 칸 번호를 담는다(인스턴스가 푼다).
+        if (array.type == SoundPinType::WaveTableBankArray) {
+            StoreProgramBankSlots(array, resolved.View());
+        }
+
         if (!program.arrays_.TryPushBack(Move(array))) {
             return Built::Failure(ErrorCode::OutOfMemory);
         }
@@ -890,10 +918,11 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             value.clipValue = tableEntry(value.intValue, program.clips_);
         } else if (value.type == SoundPinType::String) {
             value.stringValue = tableEntry(value.intValue, program.strings_);
-        } else if (IsSoundArrayType(value.type)) {
+        } else if (IsSoundArrayType(value.type) || value.type == SoundPinType::WaveTable) {
             value.arrayValue = tableEntry(value.intValue, program.arrays_);
         }
 
+        // WaveTableBank는 intValue(칸 번호)를 그대로 둔다(인스턴스가 bank 표로 푼다).
         return value;
     };
 
@@ -1030,6 +1059,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     program.modulatorSlots_ = modulatorSlots_;
     program.modulationParameterSlots_ = modulationParameterSlots_;
     program.signalBusSlots_ = signalBusSlots_;
+    program.waveTableBankSlots_ = waveTableBankSlots_;
     if (!program.beatClocks_.TryReserve(beatClocks_.Size())) {
         return Built::Failure(ErrorCode::OutOfMemory);
     }

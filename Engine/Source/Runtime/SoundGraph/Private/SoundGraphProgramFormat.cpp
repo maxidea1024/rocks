@@ -1,5 +1,7 @@
 #include <SoundGraph/SoundGraphProgramFormat.h>
 
+#include "SoundGraphBankSlots.h"
+
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Move.h>
@@ -69,6 +71,11 @@ struct SoundGraphProgramAccess {
         program.signalBusSlots_ = signalBuses;
     }
 
+    // bank 칸 수다(값·배열을 읽기 전에 정한다 — 번호 검사).
+    static void SetWaveTableBankSlots(SoundGraphProgram& program, uint32 slots) noexcept {
+        program.waveTableBankSlots_ = slots;
+    }
+
     static void SetShape(SoundGraphProgram& program, audio::ChannelLayout format,
                          const uint32 (&outputs)[audio::MaxOutputChannels], uint32 finished,
                          usize arenaBytes) noexcept {
@@ -94,6 +101,26 @@ constexpr uint8 LastProgramLayout = static_cast<uint8>(audio::ChannelLayout::Sur
 
 // String 원문 길이 상한이다(u32 길이 — 형식 손상 판정).
 constexpr uint32 MaxProgramStringBytes = 1u << 20;
+
+// bank 칸 번호를 형식 값으로(없음 −1은 NoProgramClip).
+uint32 ProgramBankSlotIndex(int32 slot) noexcept {
+    return slot < 0 ? NoProgramClip : static_cast<uint32>(slot);
+}
+
+// 형식 bank 칸 번호를 읽는다(NoProgramClip은 없음). 칸 수 밖이면 false.
+bool ReadProgramBankSlot(uint32 index, uint32 slots, int32& out) noexcept {
+    if (index == NoProgramClip) {
+        out = NoSoundClip;
+        return true;
+    }
+
+    if (index >= slots) {
+        return false;
+    }
+
+    out = static_cast<int32>(index);
+    return true;
+}
 
 bool IsProgramValueType(SoundPinType type) noexcept {
     return type != SoundPinType::Audio && type != SoundPinType::Trigger &&
@@ -150,6 +177,12 @@ void WriteProgramValue(ByteWriter& writer, const SoundGraphProgram& program,
     case SoundPinType::String:
         writer.WriteU32LE(ProgramTableIndex(program.Strings(), value.stringValue));
         break;
+    case SoundPinType::WaveTable:
+        writer.WriteU32LE(ProgramTableIndex(program.Arrays(), value.arrayValue));
+        break;
+    case SoundPinType::WaveTableBank:
+        writer.WriteU32LE(ProgramBankSlotIndex(value.intValue));
+        break;
     default:
         if (IsSoundArrayType(value.type)) {
             writer.WriteU32LE(ProgramTableIndex(program.Arrays(), value.arrayValue));
@@ -181,6 +214,9 @@ void WriteProgramArray(ByteWriter& writer, const SoundGraphProgram& program,
             break;
         case SoundPinType::Clip:
             writer.WriteU32LE(ProgramClipIndex(program, element.clipValue));
+            break;
+        case SoundPinType::WaveTableBank:
+            writer.WriteU32LE(ProgramBankSlotIndex(ProgramBankSlot(array, index)));
             break;
         default:
             writer.WriteU32LE(ProgramTableIndex(program.Strings(), element.stringValue));
@@ -232,6 +268,25 @@ bool ReadProgramValue(ByteReader& reader, SoundGraphProgram& program, SoundValue
     case SoundPinType::String:
         if (!ProgramTableEntry(SoundGraphProgramAccess::Strings(program), reader.ReadU32LE(),
                                value.stringValue)) {
+            return false;
+        }
+
+        break;
+    case SoundPinType::WaveTable: {
+        // 리터럴은 Float 배열 상수다.
+        const SoundGraphArray* array = nullptr;
+        if (!ProgramTableEntry(SoundGraphProgramAccess::Arrays(program), reader.ReadU32LE(),
+                               array) ||
+            (array != nullptr && array->type != SoundPinType::FloatArray)) {
+            return false;
+        }
+
+        value.arrayValue = array;
+        break;
+    }
+    case SoundPinType::WaveTableBank:
+        if (!ReadProgramBankSlot(reader.ReadU32LE(), program.WaveTableBankSlots(),
+                                 value.intValue)) {
             return false;
         }
 
@@ -293,6 +348,13 @@ bool ReadProgramArray(ByteReader& reader, SoundGraphProgram& program, Array<Soun
             }
 
             break;
+        case SoundPinType::WaveTableBank:
+            if (!ReadProgramBankSlot(reader.ReadU32LE(), program.WaveTableBankSlots(),
+                                     value.intValue)) {
+                return false;
+            }
+
+            break;
         default:
             if (!ProgramTableEntry(SoundGraphProgramAccess::Strings(program), reader.ReadU32LE(),
                                    value.stringValue)) {
@@ -303,7 +365,15 @@ bool ReadProgramArray(ByteReader& reader, SoundGraphProgram& program, Array<Soun
         }
     }
 
-    return !reader.Failed() && FillSoundGraphArray(array, scratch.View());
+    if (reader.Failed() || !FillSoundGraphArray(array, scratch.View())) {
+        return false;
+    }
+
+    if (array.type == SoundPinType::WaveTableBankArray) {
+        StoreProgramBankSlots(array, scratch.View());
+    }
+
+    return true;
 }
 
 bool ReadProgramText(ByteReader& reader, StringView& text) noexcept {
@@ -342,6 +412,7 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(program.ModulationParameterSlots());
     writer.WriteU32LE(program.SignalBusSlots());
     writer.WriteU32LE(static_cast<uint32>(program.BeatClocks().Size()));
+    writer.WriteU32LE(program.WaveTableBankSlots());
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
@@ -488,7 +559,9 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     const uint32 parameterSlots = reader.ReadU32LE();
     const uint32 signalBusSlots = reader.ReadU32LE();
     const uint32 beatClockCount = reader.ReadU32LE();
+    const uint32 waveTableBankSlots = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
+        waveTableBankSlots > MaxSoundGraphWaveTableBanks ||
         beatClockCount > MaxSoundGraphBeatClocks || valueOutputCount > MaxSoundGraphValueOutputs ||
         addressCount > MaxSoundGraphAddresses || modulatorSlots > MaxSoundGraphModulators ||
         parameterSlots > MaxSoundGraphModulationParameters ||
@@ -520,6 +593,7 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     }
 
     SoundGraphProgram& program = *made.Value().Get();
+    SoundGraphProgramAccess::SetWaveTableBankSlots(program, waveTableBankSlots);
     Array<SoundGraphClip>& programClips = SoundGraphProgramAccess::Clips(program);
     Array<SoundGraphSlot>& slots = SoundGraphProgramAccess::Slots(program);
     Array<uint32>& pinSlots = SoundGraphProgramAccess::PinSlots(program);

@@ -217,6 +217,9 @@ Result<void> FillSoundGraphArray(SoundGraphArray& out, Span<const SoundValue> el
         case SoundPinType::Clip:
             platform::MemoryCopy(at, &value.clipValue, stride);
             break;
+        case SoundPinType::WaveTableBank:
+            platform::MemoryCopy(at, &value.waveTableBankValue, stride);
+            break;
         default:
             platform::MemoryCopy(at, &value.stringValue, stride);
             break;
@@ -256,6 +259,9 @@ SoundValue SoundArrayElement(SoundPinType arrayType, const SoundArrayView& view,
     case SoundPinType::String:
         platform::MemoryCopy(&value.stringValue, at, sizeof(value.stringValue));
         break;
+    case SoundPinType::WaveTableBank:
+        platform::MemoryCopy(&value.waveTableBankValue, at, sizeof(value.waveTableBankValue));
+        break;
     default:
         break;
     }
@@ -275,7 +281,10 @@ usize SoundSlotBytes(SoundPinType type) noexcept {
     case SoundPinType::ClipArray:
     case SoundPinType::StringArray:
     case SoundPinType::TimeArray:
+    case SoundPinType::WaveTableBankArray:
         return sizeof(SoundArrayView);
+    case SoundPinType::WaveTable:
+        return sizeof(SoundWaveTableView);
     default:
         return SoundValueSlotBytes;
     }

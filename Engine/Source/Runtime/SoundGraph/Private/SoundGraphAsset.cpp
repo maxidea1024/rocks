@@ -19,6 +19,7 @@ inline constexpr LogCategory LogSoundGraphAssets{"SoundGraphAssets"};
 static_assert(soundgraph::MaxSoundGraphModulators == MaxGeneratorModulators);
 static_assert(soundgraph::MaxSoundGraphModulationParameters == MaxGeneratorModulationParameters);
 static_assert(soundgraph::MaxSoundGraphSignalBuses == MaxGeneratorSignalBuses);
+static_assert(soundgraph::MaxSoundGraphWaveTableBanks == MaxGeneratorWaveTableBanks);
 
 } // namespace
 
