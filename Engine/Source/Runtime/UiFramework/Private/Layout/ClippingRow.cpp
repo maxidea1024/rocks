@@ -284,7 +284,7 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
 
     // 새로 잘린 항목이 있거나 잘린 항목이 초점을 들었거나 넘침 버튼이 사라졌으면 다음 프레임에
     // 정리한다(배치 중에는 초점·메뉴를 바꾸지 않는다).
-    bool needsCleanup = first < previous;
+    bool needsCleanup = first < previous || cleanupLost_;
     if (!overflowing && wasOverflowing) {
         overflowHidden_ = true;
         needsCleanup = true;
@@ -341,7 +341,14 @@ Result<void> ClippingRow::RebuildActive() noexcept {
 }
 
 void ClippingRow::OnUiHostServicesChanged() noexcept {
-    cleanup_.Reset();
+    // 같은 앱에 다시 붙어도 알림이 온다. 버린 예약은 표지로 남겨 다음 배치가 다시 건다(Arrange의
+    // 바뀜 판정은 한 번만 보므로).
+    if (cleanup_) {
+        cleanup_.Reset();
+        cleanupLost_ = true;
+        InvalidateLayout();
+    }
+
     Element::OnUiHostServicesChanged();
 }
 
@@ -365,6 +372,9 @@ void ClippingRow::ScheduleCleanup() noexcept {
     auto timer = app->StartFrameTimer(
         self, Delegate<void(double)>::CreateLambda([this](double) noexcept { Cleanup(); }));
     cleanup_ = timer ? Move(timer.Value()) : SharedPtr<UiTimer>{};
+    if (cleanup_) {
+        cleanupLost_ = false;
+    }
 }
 
 void ClippingRow::Cleanup() noexcept {

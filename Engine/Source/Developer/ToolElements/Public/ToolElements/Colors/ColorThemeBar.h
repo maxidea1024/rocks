@@ -20,10 +20,10 @@ class TextEntryPopup;
 class TextLabel;
 class TextShaper;
 
-// 테마 막대 배치 값이다(Docs/Design/UiToolkit 25.7·25.11절 — UE SThemeColorBlocksBar: 16열, 칸 24 +
-// 간격 2, 견본 22(MultipleValuesBackground 테두리 1), 콤보 50×24(앞 두 칸), 아이콘 16).
+// 테마 막대 모양 값이다(Docs/Design/UiToolkit 25.7·25.11절 — UE SThemeColorBlocksBar: 16열, 칸 24,
+// 견본 22(MultipleValuesBackground 테두리 1), 콤보 앞 두 칸, 아이콘 16). 칸 사이·견본 반경·여백은
+// 활성 "ColorPicker" 항목이다(42.7절 UWS4b2 — 기본 칸 사이 2).
 inline constexpr usize ThemeBarColumns = 16;
-inline constexpr float ThemeBarPitch = 26.0f;
 inline constexpr float ThemeBarCellSize = 24.0f;
 inline constexpr float ThemeBarSwatchInset = 1.0f;
 inline constexpr usize ThemeBarComboCells = 2;
@@ -84,6 +84,8 @@ public:
     Button* AddButton() const noexcept;
     MenuAnchor* ThemeCombo() const noexcept;
     Box2<float> SwatchBounds(usize index) const noexcept;
+    // 칸 간격(칸 24 + 테마 칸 사이)이다(시험·갤러리).
+    float Pitch() const noexcept;
     TextEntryPopup* EntryPopup() const noexcept;
     bool IsSwatchMenuOpen() const noexcept;
     // 견본 오른쪽 클릭 메뉴·이름 바꾸기·레이블 입력을 연다(시험·메뉴 항목). 최근 색이거나 범위
@@ -139,6 +141,8 @@ private:
     // 이 막대에서 시작한 끌기가 끝났다(취소면 원래 자리로 되돌린다).
     void FinishDrag(DragEndReason reason) noexcept;
     void ApplyButtonStyles() noexcept;
+    // 테마 칸 값(견본 반경·콤보와 "+" 여백)을 다시 넣는다(실패하면 경고).
+    void ApplyThemeMetrics() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;

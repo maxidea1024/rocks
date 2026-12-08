@@ -207,4 +207,20 @@ TEST(UiFramework_ClippingRowKeepsOverflowButtonWhenInsertFails) {
     CHECK(fixture.overflow->GetGeometry().render.Apply({}) == before);
 }
 
+// 같은 앱에 다시 붙으면(호스트 알림) 버린 정리 예약을 다음 배치가 다시 건다(Docs/Design/UiToolkit
+// 42.7절 UWS4b2 — 바뀜 판정은 처음 잘릴 때 한 번뿐이라 예약을 잃으면 정리 콜백이 오지 않았다).
+TEST(UiFramework_ClippingRowKeepsCleanupAcrossReattach) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    // 첫 배치가 건 정리 예약이 돌기 전에 떼었다가 같은 앱에 다시 붙인다.
+    REQUIRE(fixture.bench.host->RemoveChild(row));
+    REQUIRE(fixture.bench.host->TryAddChild(fixture.row));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.cleaned.Size() == 2);
+    CHECK(fixture.cleaned[0] == 2 && fixture.cleaned[1] == 3);
+}
+
 } // namespace rocks::ui

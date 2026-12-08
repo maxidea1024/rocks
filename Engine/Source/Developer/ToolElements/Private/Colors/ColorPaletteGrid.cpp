@@ -700,4 +700,8 @@ usize ColorPaletteGrid::SectionCount() const noexcept {
     return sections_.Size();
 }
 
+usize ColorPaletteGrid::SectionFirst(usize section) const noexcept {
+    return section < sections_.Size() ? sections_[section].first : cells_.Size();
+}
+
 } // namespace rocks::ui

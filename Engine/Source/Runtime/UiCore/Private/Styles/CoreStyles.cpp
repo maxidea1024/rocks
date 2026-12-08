@@ -536,6 +536,20 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept {
     picker.paletteSectionGap = ColorPaletteSectionGap;
     picker.paletteComboGap = ColorPaletteComboGap;
     picker.paletteSwatchRadius = metrics.radius.small;
+    // 테마 막대·작은 단추(42.7절 UWS4b2): 2 xxSmall, 3 xSmall, 4 small, 반경 4 control. 6·2.5는
+    // 단계 밖 값이다.
+    const float small = metrics.spacing.small;
+    const float xxSmall = metrics.spacing.xxSmall;
+    picker.themeSwatchGap = xxSmall;
+    picker.themeSwatchRadius = radius;
+    picker.themeAddButtonPadding = small;
+    picker.themeComboPadding = {ColorThemeComboLeadingPadding, small, small, small};
+    picker.themeToolTipPadding = xxSmall;
+    picker.themeToolTipLinePadding = metrics.spacing.xSmall;
+    picker.pickerButtonPadding = xxSmall;
+    picker.pickerButtonRadius = radius;
+    picker.eyeDropperPadding = {xxSmall, EyeDropperVerticalPadding, xxSmall,
+                                EyeDropperVerticalPadding};
     return picker;
 }
 

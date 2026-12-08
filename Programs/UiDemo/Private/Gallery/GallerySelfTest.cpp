@@ -2922,8 +2922,8 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
     if (checkedRows < DetailsAlignedRowsMinimum || !row(DetailsChannelsElementBase) ||
         !tintSwatch ||
         tintSwatch->GetGeometry().size.x != tintButton->GetGeometry().size.x -
-                                                ColorPickerButtonPadding.x -
-                                                ColorPickerButtonPadding.z) {
+                                                tintButton->GetStyle().normalPadding.x -
+                                                tintButton->GetStyle().normalPadding.z) {
         return PropertyGridLayoutFailed;
     }
 
