@@ -56,7 +56,8 @@ public:
     void SignalLost() noexcept;
 
     // interleaved(frames × 협상 채널) PCM을 콜백에 넘긴다. Start 뒤·Stop 전에만 넘기고 넘겼으면
-    // 참이다.
+    // 참이다. 콜백 장벽이 없으므로 Push와 Start·Stop·Close는 같은 스레드에서 부른다(다른 스레드에서
+    // Push하면 "Stop 뒤 콜백 없음"이 보장되지 않는다).
     bool Push(const float* interleaved, uint32 frames) noexcept;
 
     bool IsStarted() const noexcept {
@@ -118,7 +119,8 @@ private:
 };
 
 // registry에 Null backend factory와 권한 흉내를 넣는 시험 호스트다. 만든 backend 가운데 마지막
-// 것을 기억한다(시험이 Push한다 — 그 backend를 가진 stream이 사는 동안 유효).
+// 것을 기억한다(시험이 Push한다). 그 포인터는 backend를 가진 stream이 Shutdown하거나 파괴되기
+// 전까지만 유효하다(stream이 backend를 놓는다).
 class ROCKS_AUDIO_API NullAudioCaptureHost final {
 public:
     explicit NullAudioCaptureHost(NullAudioCapturePermission& permission) noexcept

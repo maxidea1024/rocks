@@ -282,6 +282,23 @@ TEST(Audio_CaptureRejectsNegotiatedMismatch) {
         MonoRequest(), UniquePtr<AudioCaptureBackend>(Move(made.Value())),
         AudioCapturePermissionApi{}, SmallJitter(), allocator);
     CHECK(opened.Error() == ErrorCode::Unsupported);
+
+    // 협상 주기가 1초를 넘으면 링을 과하게 잡지 않고 거부한다.
+    Rig rig;
+    AudioCaptureRequest slow = MonoRequest();
+    slow.callbackFrames = slow.sampleRate + 1;
+    CHECK(rig.Open(slow).Error() == ErrorCode::Unsupported);
+    slow.callbackFrames = slow.sampleRate;
+    CHECK(static_cast<bool>(rig.Open(slow)));
+
+    // 런타임 권한 창이 있다면서 함수가 없는 권한 API는 계약 위반이라 판정 없이 열지 않는다.
+    AudioCapturePermissionApi broken;
+    broken.runtimePrompt = true;
+    auto backend = rig.registry.Factory().Create(rig.allocator);
+    REQUIRE(backend);
+    CHECK(AudioCaptureStream::TryOpen(MonoRequest(), Move(backend.Value()), broken, SmallJitter(),
+                                      rig.allocator)
+              .Error() == ErrorCode::Unsupported);
 }
 
 // 1024 넘는 콜백은 조각으로 나눠 쓰고, 비유한 표본은 0으로 바꿔 센다.
