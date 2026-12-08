@@ -164,6 +164,13 @@ Result<void> ReadAnimationClipShared(const AnimationClip& clip, const Skeleton& 
 }
 
 void SkeletalMeshComponent::SetAnimationMode(rocks::AnimationMode mode) noexcept {
+    if (!enableAnimation_) {
+        Log::Warning(LogSkeletalMeshSingleNode,
+                     "SetAnimationMode: animation is disabled on skinned mesh {Mesh}",
+                     GetSkinnedAsset().asset);
+        return;
+    }
+
     if (animationMode_ == mode) {
         return;
     }
@@ -200,6 +207,8 @@ SkeletalMeshComponent::ApplyLoadedClip(AssetId requested,
     }
 
     loadedClip_ = Move(shared);
+    // 사본 전에 둔 위치를 길이로 자른다(38.10절 CM7e2 — 비동기 로드).
+    ClampClipTime();
     RebuildClipBinding();
     return Result<void>::Success();
 }
@@ -269,21 +278,39 @@ bool SkeletalMeshComponent::WantsSingleNode() const noexcept {
 }
 
 void SkeletalMeshComponent::RefreshSingleNode() noexcept {
-    const bool wanted = IsRegistered() && WantsSingleNode();
-    if (wanted == singleNodeActive_) {
+    // 해제·다른 모드면 끝낸다. enableAnimation을 끄는 것은 끝내지 않는다(상태 유지 — UE
+    // SetEnableAnimation은 표지만 내리고, 다시 켜면 InitAnim(false)가 지금 클립·시간을 옮긴다).
+    if (!IsRegistered() || animationMode_ != rocks::AnimationMode::AnimationSingleNode) {
+        if (singleNodeActive_) {
+            StopSingleNode();
+        }
+
         return;
     }
 
-    if (wanted) {
+    if (WantsSingleNode() && !singleNodeActive_) {
         StartSingleNode();
-    } else {
+    }
+}
+
+void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
+    // UE SetSkeletalMesh(다른 메시): ClearMorphTargets(:3568) 뒤 InitAnim(true)(:3574–3577) —
+    // 새 single node instance가 저장 값(AnimationData.Initialize)으로 다시 시작한다.
+    ClearMorphTargets();
+    if (singleNodeActive_) {
         StopSingleNode();
+        StartSingleNode();
     }
 }
 
 void SkeletalMeshComponent::StartSingleNode() noexcept {
     singleNodeActive_ = true;
-    // UE FSingleAnimationPlayData::Initialize: 지금 클립 = 저장된 AnimToPlay.
+    // UE FSingleAnimationPlayData::Initialize: SetAnimationAsset(AnimToPlay)(위치 0) 뒤
+    // SetPosition(SavedPosition, 이벤트 없음)·SetPlayRate·SetPlaying·SetLooping.
+    clipTime_ = initialPosition_;
+    clipPlayRate_ = initialPlayRate_;
+    clipPlaying_ = initialPlaying_;
+    clipLooping_ = initialLooping_;
     if (auto assigned = currentClip_.TryAssign(animationToPlay_); !assigned) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} could not be selected for single-node playback: {Error}",
@@ -299,8 +326,13 @@ void SkeletalMeshComponent::StopSingleNode() noexcept {
     ReleaseClipLoad();
     loadedClip_.Reset();
     hasClipBinding_ = false;
+    clipCurves_.Clear();
+    clipTime_ = 0.0f;
+    clipPlaying_ = false;
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
+    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절).
+    RestoreReferencePose();
 }
 
 void SkeletalMeshComponent::RequestClipLoad() noexcept {
@@ -350,6 +382,8 @@ void SkeletalMeshComponent::ReleaseClipLoad() noexcept {
 
 void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     hasClipBinding_ = false;
+    clipRequiredLod_ = NoClipRequiredLod;
+    clipCurves_.Clear();
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (mesh == nullptr || !loadedClip_) {
         return;
@@ -387,6 +421,26 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} binding: {Warning} (bone {Bone})", currentClip_.asset,
                      ClipBindingWarningName(warning.kind), warning.index);
+    }
+
+    // 평가 버퍼: local은 기준 local로 시작한다(평가 목록 밖 칸 — 3.5절 칸 계약), 모든 본 목록,
+    // 커브 값 칸과 커브 묶음 용량(프레임마다 할당하지 않게).
+    const PoseSkeleton& bones = mesh->bones;
+    const Span<const Transform3f> reference = bones.ReferenceLocal();
+    clipLocal_.Clear();
+    clipAllBones_.Clear();
+    clipCurveValues_.Clear();
+    if (!clipLocal_.TryAppend(reference) || !clipAllBones_.TryResize(bones.BoneCount()) ||
+        !clipCurveValues_.TryResize(clip.playback.curves.Size()) ||
+        !clipCurves_.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
+        Log::Warning(LogSkeletalMeshSingleNode,
+                     "Animation {Asset} evaluation buffers could not be allocated",
+                     currentClip_.asset);
+        return;
+    }
+
+    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
+        clipAllBones_[bone] = static_cast<uint16>(bone);
     }
 
     hasClipBinding_ = true;
