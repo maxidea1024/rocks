@@ -176,6 +176,7 @@ Result<void> MessageDialog::Initialize(Args&& args) noexcept {
         values_.Clear();
         copy_ = nullptr;
         applyToAll_ = nullptr;
+        beforeRow_ = nullptr;
         return built;
     }
 
