@@ -553,6 +553,45 @@ void TransactionHistory::RestorePackagesOnDiscard(const Transaction& transaction
     }
 }
 
+bool TransactionHistory::HasNoEffect(const Transaction& transaction) noexcept {
+    if (transaction.steps_.IsEmpty()) {
+        return false;
+    }
+
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        if (step->IsStructural() ? step->structural->HasEffect() : !step->targets.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void TransactionHistory::HandOverPackages(usize at) noexcept {
+    const Transaction& removed = *transactions_[at];
+    const usize applied = transactions_.Size() - undone_;
+    const bool unsure = removed.incomplete_ || removed.outsideChange_;
+    for (const TransactionPackage& record : removed.packages_) {
+        for (usize next = at + 1; next < applied; ++next) {
+            Transaction& later = *transactions_[next];
+            TransactionPackage* match = nullptr;
+            for (TransactionPackage& each : later.packages_) {
+                match = each.package == record.package ? &each : match;
+            }
+
+            if (match == nullptr) {
+                continue;
+            }
+
+            match->wasDirty = record.wasDirty;
+            match->saves = record.saves;
+            // 앞 것이 되돌리지 못한 변경을 남겼으면 뒤 것의 undo도 dirty를 지우지 않는다.
+            later.outsideChange_ = later.outsideChange_ || unsure;
+            break;
+        }
+    }
+}
+
 void TransactionHistory::RefreshAllPins() noexcept {
     for (UniquePtr<Transaction>& transaction : transactions_) {
         for (UniquePtr<TransactionStep>& step : transaction->steps_) {
@@ -1551,7 +1590,9 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
     reservedSteps_.Clear();
     Transaction& transaction = *transactions_[transactions_.Size() - 1];
     DropProvisional(transaction);
-    if (transaction.ConfirmedCount() == 0) {
+    // 열린 동안 문서를 닫아 선택 단계만 뗀 채 남은 것도 버린다(19.5절 — Ctrl+Z가 아무것도 하지
+    // 않는 기록이 남지 않게).
+    if (transaction.ConfirmedCount() == 0 || HasNoEffect(transaction)) {
         // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(UE IsTransient — 빈 Transaction이
         // redo를 지우지 않게).
         if (transaction.incomplete_) {
@@ -2174,21 +2215,6 @@ Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) 
             }
         }
     };
-    // 단계가 있고 그 모두가 효과 없는지다(뗀 선택 단계·대상 없는 값 단계 — 단계가 없는 것은
-    // 판정하지 않는다).
-    const auto hasNoEffect = [](const Transaction& transaction) noexcept {
-        if (transaction.steps_.IsEmpty()) {
-            return false;
-        }
-
-        for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
-            if (step->IsStructural() ? step->structural->HasEffect() : !step->targets.IsEmpty()) {
-                return false;
-            }
-        }
-
-        return true;
-    };
     detachIn(transactions_);
     detachIn(removedRedo_);
     detachIn(removedOld_);
@@ -2201,13 +2227,14 @@ Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) 
     usize removed = 0;
     for (usize index = transactions_.Size(); index > 0; --index) {
         const usize at = index - 1;
-        if (!hasNoEffect(*transactions_[at])) {
+        if (!HasNoEffect(*transactions_[at])) {
             continue;
         }
 
         if (at >= transactions_.Size() - undone_) {
             --undone_;
         } else {
+            HandOverPackages(at);
             for (usize& barrier : barriers_) {
                 barrier = barrier > at ? barrier - 1 : barrier;
             }

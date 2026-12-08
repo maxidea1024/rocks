@@ -63,7 +63,9 @@ public:
         return revision_;
     }
 
-    bool IsReadOnly() const noexcept {
+    // 읽기 전용인지다(SetReadOnly 값 — 파생 문서가 원본 상태를 더할 수 있다: 에셋 문서는 패키지의
+    // 읽기 전용을 매번 본다).
+    virtual bool IsReadOnly() const noexcept {
         return readOnly_;
     }
 

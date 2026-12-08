@@ -587,6 +587,43 @@ EditCommands::Drag* EditCommands::FindDrag(const CommandHeader& header,
     return nullptr;
 }
 
+Result<usize> EditCommands::CancelDocumentDrags(DocumentId document) noexcept {
+    for (const UniquePtr<Drag>& drag : drags_) {
+        if (drag->documentId == document && drag->stepping) {
+            return Result<usize>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    usize canceled = 0;
+    for (usize index = drags_.Size(); index > 0; --index) {
+        Drag& drag = *drags_[index - 1];
+        if (drag.documentId != document) {
+            continue;
+        }
+
+        drag.stepping = true;
+        auto reverted = drag.edit.Cancel();
+        drag.stepping = false;
+        if (!reverted) {
+            Log::Warning(LogEditorBackend,
+                         "An interactive edit of a closing document could not be cancelled "
+                         "({Error}); the drag value may remain",
+                         ErrorCodeName(reverted.Error()));
+        }
+
+        if (auto ended = drag.token.End(); !ended) {
+            Log::Warning(LogEditorBackend,
+                         "A cancelled interactive edit could not end its transaction ({Error})",
+                         ErrorCodeName(ended.Error()));
+        }
+
+        (void)drags_.TryRemoveAt(index - 1, 1);
+        ++canceled;
+    }
+
+    return Result<usize>::Success(canceled);
+}
+
 void EditCommands::RemoveDrag(const Drag* drag) noexcept {
     for (usize index = 0; index < drags_.Size(); ++index) {
         if (drags_[index].Get() == drag) {

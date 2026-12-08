@@ -372,6 +372,33 @@ Result<usize> EditorPackageSet::IncomingReferences(AssetId id, AssetId* referenc
     return Result<usize>::Success(total);
 }
 
+Result<void> EditorPackageSet::Referencers(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto synced = SyncReferences(); !synced) {
+        return synced;
+    }
+
+    const EditorPackageInfo* target = Find(id);
+    if (target == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 열린 패키지 표가 id 순이라 목록도 id 순이다.
+    for (const EditorPackageInfo& info : open_) {
+        const int64* count = edges_.Find(EditorEdgeKey{info.package, target->package});
+        if (info.id == id || count == nullptr || *count <= 0) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(info.id); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EditorPackageSet::Close(AssetId id, AssetDiagnostic* failure) noexcept {
     auto fail = [failure](AssetDiagnosticCode code, ErrorCode error,
                           AssetId related = {}) noexcept {
