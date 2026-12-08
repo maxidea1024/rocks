@@ -9,13 +9,14 @@
 //   magic "RSGP", u16 판, u16 0, u32 그래프 블록 frame, u8 출력 형식, u32 노드·핀 칸·칸·상수·입력·
 //   clip 수, u32 OnFinished 칸, u32 출력 칸 × 채널, u64 arena byte,
 //   칸 [u8 타입, u32 offset], 핀 칸 [u32], 노드 [u16 id 길이, id, u32 버전, i32 × 4, f32 × 4, u32
-//   첫 핀·입력 수·출력 수·원래 번호], 상수 [u32 칸, 값], 입력 [u16 이름 길이, 이름, 값, u32 칸]. 값
-//   = u8 타입, Float f32 · Int i32 · Bool u8 · Time f64 · Clip u32(clip 표 번호, 없으면 u32 최대).
+//   첫 핀·입력 수·출력 수·원래 번호·공유 묶음], 상수 [u32 칸, 값], 입력 [u16 이름 길이, 이름, 값,
+//   u32 칸]. 값 = u8 타입, Float f32 · Int i32 · Bool u8 · Time f64 · Clip u32(clip 표 번호, 없으면
+//   u32 최대).
 //
 // clip 상수는 번호로 적고, 읽을 때 호출자가 같은 순서의 clip 표를 준다(에셋 의존 — 3.57.7절).
 namespace rocks::soundgraph {
 
-inline constexpr uint16 SoundGraphProgramFormatVersion = 7;
+inline constexpr uint16 SoundGraphProgramFormatVersion = 8;
 
 // 프로그램을 쓴다. 오류: 할당 실패 OutOfMemory.
 ROCKS_SOUNDGRAPH_API Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program,

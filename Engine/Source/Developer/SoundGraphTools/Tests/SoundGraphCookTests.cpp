@@ -89,6 +89,7 @@ struct GraphCookScene {
     ~GraphCookScene() noexcept {
         package.Reset();
         patchPackage.Reset();
+        innerPackage.Reset();
         editor.Reset();
         cooked.Reset();
         CHECK(registration.Unregister());
@@ -234,28 +235,40 @@ struct GraphCookScene {
 
     // 새 에디터 패키지에 SoundGraphPatch 하나를 만든다(문서는 SetPatch가 채운다).
     bool MakePatch(uint64 id) noexcept {
-        patchPackage.Reset();
-        patchAsset = GraphCookAssetId(id);
-        auto made = NewPackage(*editor, EditorAccess(), patchAsset, PackageKind::Editor);
+        return NewPatch(id, patchPackage, patch, patchAsset);
+    }
+
+    // 중첩 시험의 안쪽 Patch다(문서는 SetPatch(…, inner)가 채운다).
+    bool MakeInner(uint64 id) noexcept {
+        return NewPatch(id, innerPackage, inner, innerAsset);
+    }
+
+    bool NewPatch(uint64 id, RootRef<Package>& owner, ObjectHandle& object,
+                  AssetId& target) noexcept {
+        owner.Reset();
+        target = GraphCookAssetId(id);
+        auto made = NewPackage(*editor, EditorAccess(), target, PackageKind::Editor);
         if (!made) {
             return false;
         }
 
-        patchPackage = Move(made.Value());
+        owner = Move(made.Value());
         auto created = editor->NewObject<SoundGraphPatch>(
-            EditorAccess(), TypeIdOf<SoundGraphPatch>(), patchPackage.Handle(), "");
+            EditorAccess(), TypeIdOf<SoundGraphPatch>(), owner.Handle(), "");
         if (!created) {
             return false;
         }
 
-        patch = created.Value().Handle();
+        object = created.Value().Handle();
         return true;
     }
 
     // Patch 문서: 1 In(Audio 입력) → 2 Gain(Gain = gain) → 3 Out(Audio 출력). calls의 Patch를
     // 부르는 호출 노드(4부터, 핀 없음)도 둔다(Build 의존 hook 시험).
-    bool SetPatch(float gain, Span<const AssetId> calls = {}) noexcept {
-        auto borrowed = editor->ResolveForWrite<SoundGraphPatch>(EditorAccess(), patch);
+    bool SetPatch(float gain, Span<const AssetId> calls = {},
+                  ObjectHandle target = ObjectHandle{}) noexcept {
+        auto borrowed = editor->ResolveForWrite<SoundGraphPatch>(EditorAccess(),
+                                                                 target.IsNull() ? patch : target);
         if (!borrowed || !borrowed.Value().Get()) {
             return false;
         }
@@ -383,9 +396,12 @@ struct GraphCookScene {
     UniquePtr<ObjectRegistry> cooked;
     RootRef<Package> package;
     RootRef<Package> patchPackage;
+    RootRef<Package> innerPackage;
     ObjectHandle graph{};
     ObjectHandle patch{};
     AssetId patchAsset{};
+    ObjectHandle inner{};
+    AssetId innerAsset{};
     AssetId asset{};
     MemoryBulkSource sourceBulk;
     TargetProfile profile;
@@ -394,24 +410,40 @@ struct GraphCookScene {
     bool ready = false;
 };
 
-// 이미 연 Patch 패키지 하나를 돌려주는 의존 열기다(그 밖 id는 NotFound).
+// 이미 연 패키지를 돌려주는 의존 열기다(그 밖 id는 NotFound).
 class PatchOpener final : public CookDependencyOpener {
 public:
-    PatchOpener(AssetId asset, ObjectHandle package) noexcept : asset_(asset), package_(package) {
+    static constexpr uint32 MaxEntries = 3;
+
+    PatchOpener(AssetId asset, ObjectHandle package) noexcept {
+        Add(asset, package);
+    }
+
+    void Add(AssetId asset, ObjectHandle package) noexcept {
+        if (count_ < MaxEntries) {
+            assets_[count_] = asset;
+            packages_[count_++] = package;
+        }
     }
 
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
         (void)failure;
         ++opened;
-        return id == asset_ ? Result<ObjectHandle>::Success(package_)
-                            : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+        for (uint32 index = 0; index < count_; ++index) {
+            if (assets_[index] == id) {
+                return Result<ObjectHandle>::Success(packages_[index]);
+            }
+        }
+
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
 
     uint32 opened = 0;
 
 private:
-    AssetId asset_;
-    ObjectHandle package_;
+    AssetId assets_[MaxEntries] = {};
+    ObjectHandle packages_[MaxEntries] = {};
+    uint32 count_ = 0;
 };
 
 bool HasWarning(const GraphCookOut& out, AssetDiagnosticCode code) noexcept {
@@ -553,6 +585,36 @@ TEST(SoundGraphCook_PatchBuildDependencies) {
                                            patchSink));
     REQUIRE(patchSink.Dependencies().Size() == 1);
     CHECK(patchSink.Dependencies()[0].asset == inner);
+}
+
+// 중첩 Gather(리뷰 반영): 바깥 Patch가 부르는 안쪽 Patch도 연다(에셋마다 한 번 — 바깥이 안쪽을 두
+// 번 불러도 열기 둘). 열리지만 Patch가 아닌 에셋(SoundGraph)은 건너뛰어 컴파일이 MissingPatch로
+// 진단한다(Gather 오류가 아니다).
+TEST(SoundGraphCook_GathersNestedPatches) {
+    GraphCookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.MakeInner(40));
+    REQUIRE(scene.SetPatch(0.5f, {}, scene.inner));
+    REQUIRE(scene.MakePatch(41));
+    const AssetId twice[] = {scene.innerAsset, scene.innerAsset};
+    REQUIRE(scene.SetPatch(0.5f, Span<const AssetId>(twice)));
+    REQUIRE(scene.MakePatched(42));
+    PatchOpener opener(scene.patchAsset, scene.patchPackage.Handle());
+    opener.Add(scene.innerAsset, scene.innerPackage.Handle());
+    GraphCookOut out(scene.allocator);
+    REQUIRE(scene.Cook(out, &opener));
+    CHECK(opener.opened == 2);
+
+    const AssetId graphs[] = {scene.asset};
+    REQUIRE(scene.SetPatch(0.5f, Span<const AssetId>(graphs)));
+    PatchOpener other(scene.patchAsset, scene.patchPackage.Handle());
+    other.Add(scene.asset, scene.package.Handle());
+    GraphCookOut skipped(scene.allocator);
+    auto failed = scene.Cook(skipped, &other);
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(other.opened == 2);
+    CHECK(skipped.failure.code == AssetDiagnosticCode::SoundGraphCompileFailed);
+    CHECK(skipped.failure.detail == static_cast<uint64>(SoundGraphDiagnosticCode::MissingPatch));
 }
 
 } // namespace sound_graph_cook_tests_file
