@@ -730,7 +730,15 @@ public:
     // Component는 자기 파괴 요청이 적용됐거나 소유 Actor가 파괴 대기다. 스크립트 진입 안에서 미뤄진
     // 요청은 적용 전이라 거짓이다(EngineRuntime 7.4절 ERD104). 정리가 끝난 객체·이 World 밖 객체는
     // 거짓이다 (Registry가 죽음으로 알린다). 할당하지 않고 객체를 빌리지 않는다(레코드만 본다).
+    // 스크립트 관찰마다 불리므로 파괴 대기 객체가 없으면(정리 목록이 비면) 레코드를 보지 않는다.
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // object의 소유 Actor다(수명 묶음 — ScriptRuntime 12장 15절 b2-D7): Actor면 자기, Component면
+    // 그 레코드의 소유 Actor, 이 World의 레코드가 없으면 null이다. 할당하지 않고 객체를 빌리지
+    // 않는다.
+    //
+    // 사용 예:
+    //   const bool sameActor = world.GetOwningActor(component) == world.GetOwningActor(actor);
+    ObjectHandle GetOwningActor(ObjectHandle object) const noexcept;
 
     // Actor의 Spawn 순번이다(이 World에서 Spawn할 때마다 1씩 커지는 번호 — 먼저 Spawn한 것이 작다).
     // Level의 Actor 배열은 순서를 정하지 않으므로(7.2절) 만든 순서가 필요한 곳(PlayerStart 선택 —
@@ -1447,6 +1455,8 @@ private:
 
     ActorRecord* FindActorRecord(ObjectHandle actor) noexcept;
     const ActorRecord* FindActorRecord(ObjectHandle actor) const noexcept;
+    // IsPendingDestroy의 레코드 판정이다(빠른 길 없이).
+    bool IsPendingDestroyRecord(ObjectHandle object) const noexcept;
     ComponentSlot ComponentSlotAt(ObjectHandle actor, usize index) noexcept;
     // component가 파괴 대기가 아니고 type(null이면 모두)이며 tag를 가졌는지다(31.5절 찾기).
     bool ComponentMatchesTag(ObjectHandle component, TypeId type, rocks::Name tag) noexcept;

@@ -1013,7 +1013,8 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
 
             FieldValue reference(*allocator_);
             reference.kind = member.value.kind;
-            reference.reference = handle != 0 && IsAlive(handle) ? FromVm(handle) : ObjectHandle{};
+            reference.reference =
+                handle != 0 && Observable(handle) ? FromVm(handle) : ObjectHandle{};
             if (auto written = PathWrite(*registry_, access_, target, memberPath, reference);
                 !written) {
                 return written;
@@ -1261,7 +1262,7 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
 
         if (member.bank == StructRefBank) {
             const uint64 handle = sparks::VmStructRefs(&value)[member.offset - scalars];
-            if (handle == 0 || !IsAlive(handle) || member.value.type == TypeId{}) {
+            if (handle == 0 || !Observable(handle) || member.value.type == TypeId{}) {
                 continue;
             }
 

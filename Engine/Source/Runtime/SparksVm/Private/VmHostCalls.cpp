@@ -24,14 +24,24 @@ bool VmExecution::HostCallsBlocked() const noexcept {
 }
 
 bool VmExecution::Alive(uint64 handle) noexcept {
-    // 0이 아니고 host가 살아 있다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null). 캡처의
+    // 0이 아니고 host가 보인다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null, 4.3절 —
+    // 파괴 적용 뒤 null, 정리 hook의 같은 수명 묶음만 예외 — ScriptRuntime 12장 15절 b2-D7). 캡처의
     // component 초안은 객체가 아니다(host에 넘기지 않는다 — ScriptRuntime 12절 EI2f9 f9-D3).
     VmHost* host = link_->host_;
-    if (session_ != nullptr && session_->DraftIndex(handle) != NoBytecodeIndex) {
+    if (handle == 0 || host == nullptr) {
         return false;
     }
 
-    return handle != 0 && host != nullptr && host->IsAlive(handle);
+    if (session_ == nullptr) {
+        return host->IsVisible(handle, 0);
+    }
+
+    if (session_->DraftIndex(handle) != NoBytecodeIndex) {
+        return false;
+    }
+
+    const uint64 viewer = session_->CurrentViewer();
+    return host->IsVisible(handle, viewer) && !session_->HiddenPending(handle, viewer);
 }
 
 bool VmExecution::DraftAmong(const uint64* refs, uint32 count) const noexcept {
@@ -409,6 +419,19 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
 
     error = call.error_;
     return fault;
+}
+
+uint64 VmHostCall::Viewer() const noexcept {
+    const VmSession* session = execution_ != nullptr ? execution_->session_ : nullptr;
+    return session != nullptr ? session->CurrentViewer() : 0;
+}
+
+bool VmHost::IsPendingDestroy(uint64) noexcept {
+    return false;
+}
+
+bool VmHost::IsVisible(uint64 handle, uint64) noexcept {
+    return IsAlive(handle);
 }
 
 } // namespace rocks::sparks

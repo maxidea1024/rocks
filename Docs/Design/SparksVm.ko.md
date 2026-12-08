@@ -95,8 +95,8 @@
 class VmHost {
   virtual Result<VmHostBinding> Bind(const VmBindRequest& request, StringBuilderBase& reason) = 0;
   virtual bool IsAlive(uint64 handle) = 0;                       // 0은 부르지 않는다
-  virtual bool IsPendingDestroy(uint64 handle) = 0;              // 파괴 적용됨(Registry로는 Alive)
-  virtual bool IsVisible(uint64 handle, uint64 viewer, uint64 publisher) = 0; // 스크립트 관찰(SL §4.3)
+  virtual bool IsPendingDestroy(uint64 handle);                  // 파괴 적용됨(Registry로는 Alive) — 기본 거짓
+  virtual bool IsVisible(uint64 handle, uint64 viewer);          // 스크립트 관찰(SL §4.3) — 기본 IsAlive
   virtual VmFaultKind GetContext(VmHostCall& call) = 0;          // Ref 결과 하나
   virtual VmFaultKind GetField(VmHostCall& call, uint64 object) = 0;
   virtual VmFaultKind SetField(VmHostCall& call, uint64 object) = 0;
@@ -107,7 +107,7 @@ class VmHost {
 
 - **`VmHostCall`:** 묶음 번호, bank별 창(시작 포인터와 크기 — `CALLN`·`NEWLIT`은 frame base + `registers[bank]`부터 frame 끝까지, `GETF`·`SETF`·`GETCTX`는 대상 레지스터 묶음), 실행 문맥(버퍼를 만들고 놓는 도구 — `NewString`·`NewContainer`·`Retain`·`Release`·`Put`), 할당자 오류 자리. 결과는 결과 bank 창 0번부터다(§6a와 같은 규칙 — 값을 바꾸는 수신자는 없다). Buf 결과는 host가 만든 버퍼의 참조를 넘겨 `Put`으로 둔다(이전 값은 놓는다). host는 창 크기 밖을 쓰지 않는다(넘으면 `ContractViolation`을 돌려준다).
 - **반환:** `VmFaultKind::None`이 성공이다. native 계약 위반은 `ContractViolation`(SL §8.4 — Fatal 금지), 할당자 실패는 `call.error = OutOfMemory`(실행은 `Call`의 OutOfMemory로 끝난다). 그 밖의 fault 종류도 돌려줄 수 있다(`IndexOutOfRange` 등 — 위치는 그 명령).
-- **판정 셋(ScriptRuntime 12장 15절 b2-D7):** `IsAlive`는 Registry 생존이고 VM 장부(이벤트 대기 발행자·전달 대상·이월 인자)가 쓴다. `IsPendingDestroy`는 파괴가 적용된 객체(아직 정리 전)이고 VM이 스스로 고르는 진입(재개·전달·대기 일치·reload 재시작)의 admission이 instance 표지와 함께 본다. `IsVisible(handle, viewer, publisher)`는 스크립트 관찰이다: 살아 있고, 파괴 대기가 아니거나 파괴 대기인 viewer(실행 조각의 instance handle, 없으면 0) 또는 파괴 대기인 publisher(handler 조각의 발행자, 없으면 0)와 같은 수명 묶음(host가 정한다)이다. 아래 생존 판정은 모두 `IsVisible`이다. `VmHostCall`은 viewer·publisher를 알린다(host가 VM 밖으로 나가는 참조를 같은 규칙으로 변환한다).
+- **판정 셋(ScriptRuntime 12장 15절 b2-D7):** `IsAlive`는 Registry 생존이고 VM 장부(이벤트 대기 발행자·전달 대상·이월 인자)가 쓴다. `IsPendingDestroy`는 파괴가 적용된 객체(아직 정리 전)이고 VM이 스스로 고르는 진입(재개·전달·대기 일치·reload 재시작)의 admission이 instance 표지와 함께 본다. `IsVisible(handle, viewer)`는 스크립트 관찰이다: 살아 있고, 파괴 대기가 아니거나 파괴 대기인 viewer(실행 조각의 instance handle, 없으면 0)와 같은 수명 묶음(host가 정한다)이다. 아래 생존 판정은 모두 `IsVisible`이다. `VmHostCall::Viewer`가 viewer를 알린다(host가 VM 밖으로 나가는 참조를 같은 규칙으로 변환한다). 새 판정 둘의 기본 구현은 파괴 지연이 없는 host의 것(거짓·`IsAlive`)이다.
 - **handle 생존(SL §4.1 약한 참조):** `ISSOME.R`은 0이 아니고 `IsVisible`인 handle만 있음이다(host 없이 링크한 모듈에서는 모든 handle이 없음으로 읽힌다 — 객체는 host만 만든다). `EQ.R`·`NE.R`은 죽은 handle을 0으로 바꿔 비교한다(파괴된 객체는 null과 같다). 레지스터의 handle 비트는 바꾸지 않는다(읽을 때 판정).
 - **`GETF`·`SETF`:** 대상 객체가 0이거나 죽었으면 `ContractViolation`이다(컴파일러는 꺼낸 참조에만 내고 파괴는 단계 끝까지 미뤄지므로 동기 실행 안에서는 생기지 않는다 — 생기면 host·컴파일러 버그다). `GETF`의 결과 묶음은 레지스터 A부터(Buf는 host가 넘긴 참조, Ref는 handle — 생존은 쓸 때 판정), `SETF`의 값은 레지스터 B부터 읽기 전용으로 보인다. host가 Buf 값을 보관하면 `Retain`으로 참조를 더하고 바꾸거나 객체를 없앨 때 `Release`한다(그 버퍼는 실행 문맥 ledger에 살아 있는 것으로 남는다 — 아래 V12). `Changed` 후보 기록·`@net` 권한 검사는 host 일이다(LC6·EI7).
 - **`GETCTX A Bx`:** host가 문맥 객체 handle을 Ref A에 둔다(`World`·`Time`… — 늘 살아 있는 객체).

@@ -52,7 +52,7 @@
 
 | ID | 요구 | 상태 | 확인 근거 | 정본 |
 |---|---|---|---|---|
-| CR19 | 애니메이션 런타임: pose 평가·blend·본 transform·소켓·root motion·LOD별 본 맵, skinning 데이터 전달 | 에셋만(`Animation` 모듈은 Skeleton·Clip 에셋) | `Engine/Source/Runtime/Animation/Public` | EIP 15절, MA 6·7절 |
+| CR19 | 애니메이션 런타임: pose 평가·blend·본 transform·소켓·root motion·LOD별 본 맵, skinning 데이터 전달 | 설계(2026-12-08 — 새 모듈 `AnimationRuntime`, 단계 AR1–AR6) | `Engine/Source/Runtime/Animation/Public`(에셋) | EIP 15절, MA 6·7절, [애니메이션 런타임](../AnimationRuntime/README.ko.md) |
 | CR20 | 오디오 엔진 연결 AU3(`AudioWorldSubsystem`·emitter 등록) | 설계만 | AU 3.8절 | AU |
 | CR21 | 입력 액션·매핑 컨텍스트·리바인딩, 햅틱 출력(XInput 진동 등) | 구현(InputActions IA1–IA8 — 에셋 감싸기 IA6a·IA6b, 함수 바인딩 IA7, 입력 스택 IA8). 남은 것: 편집기 IA6c(Strata), Mac 진동 | `Engine/Source/Runtime/InputActions` | [InputActions](../InputActions/README.ko.md), EIP 20.4절 |
 | CR22 | World Partition(셀·streaming source·data layer) | 없음 | SE-W7 | EIP 10.2절 |

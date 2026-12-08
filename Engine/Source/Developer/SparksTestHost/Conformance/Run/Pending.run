@@ -1,0 +1,39 @@
+# Null after apply (SL 4.3, ScriptRuntime 12.15 b2-D7): an applied destroy reads as null to every other
+# instance and to instance-less calls, a pending instance's own cleanup hook sees
+# itself while other pending instances stay null, and a pending instance's suspended execution does not
+# resume.
+new #1 Door -> ok (0 steps)
+new #2 Door -> ok (0 steps)
+new #3 Door -> ok (0 steps)
+new #4 Door -> ok (0 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+hook #3 Enable -> ok (0 steps)
+hook #4 Enable -> ok (0 steps)
+Door.Link(#2, #1) -> void (3 steps)
+Door.Link(#1, #3) -> void (3 steps)
+Door.Link(#3, #1) -> void (3 steps)
+Door.Mirror(#1) -> void (3 steps)
+Door.Linger(#1) -> suspended (7 steps)
+Door.Linger(#4) -> suspended (7 steps)
+Door.Check(#2) -> void (11 steps)
+  log info "peer true"
+Probe(#1) -> true (3 steps)
+request #1 destroy -> ok
+request #3 destroy -> ok
+apply -> ok (0 pending)
+Door.Check(#2) -> void (11 steps)
+  log info "peer false"
+Probe(#1) -> false (3 steps)
+Probe(#4) -> true (3 steps)
+advance 0.2 -> ok (1 suspended)
+  resume #4 Door.Linger -> ok (4 steps)
+  log info "lingered"
+endframe -> ok (0 pending)
+  hook #1 Disable -> ok (0 steps)
+  hook #3 Disable -> ok (0 steps)
+  hook #1 Destroy -> ok (18 steps)
+  hook #3 Destroy -> ok (18 steps)
+  log info "destroy me true peer false"
+  log info "destroy me false peer false"
+stats -> waits 0, suspended 0, skipped 0

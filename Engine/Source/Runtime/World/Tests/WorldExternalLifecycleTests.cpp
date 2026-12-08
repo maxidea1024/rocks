@@ -95,6 +95,7 @@ struct Control {
     char pendTick = '\0';
     // C++ hook 동작.
     char disableInEnable = '\0';
+    char destroyInEnable = '\0';
     char destroyInTick = '\0';
     // C++ OnTick이 이 객체의 Start 보류를 푼다(같은 프레임 다음 단계 시험).
     char completeInTick = '\0';
@@ -134,6 +135,10 @@ public:
         Record(tag, 'e');
         if (control.disableInEnable == tag) {
             CHECK(SetEnabled(false).IsOk());
+        }
+
+        if (control.destroyInEnable == tag) {
+            CHECK(GetWorld().DestroyActor(Handle()).IsOk());
         }
     }
 
@@ -191,6 +196,10 @@ public:
         Record(tag, 'e');
         if (control.disableInEnable == tag) {
             CHECK(SetEnabled(false).IsOk());
+        }
+
+        if (control.destroyInEnable == tag) {
+            CHECK(GetWorld().DestroyComponent(Handle()).IsOk());
         }
     }
 
@@ -933,6 +942,41 @@ TEST(ExternalLifecycle_ReenableIsNotSpawning) {
     REQUIRE(fixture.SetEnabled(actor.Value(), false));
     CHECK(LogIs("aXax"));
     CHECK(world.GetActorState(actor.Value()).Value() != ActorState::PendingDestroy);
+    REQUIRE(world.Shutdown());
+}
+
+// 파괴 대기 객체에는 통로 Enable이 없다(ScriptRuntime 12장 15절 b2-D7): 다시 켤 때 C++ OnEnable이
+// 자기 Actor·Component를 즉시 파괴하면(스크립트 진입 밖) 통로 Enable을 부르지 않는다. 정리는 통로
+// Destroy만 받는다(통로 Enable이 없었으므로 Disable도 없다).
+TEST(ExternalLifecycle_NoPathEnableWhenPendingDestroy) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto actor = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(actor);
+    auto owner = fixture.Spawn(Kind::ActorSetup, 'b');
+    REQUIRE(owner);
+    auto component = fixture.AddComponent(owner.Value(), Kind::ComponentSetup, 'c');
+    REQUIRE(component);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    REQUIRE(fixture.SetEnabled(component.Value(), false));
+    control.destroyInEnable = 'a';
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), true));
+    CHECK(LogIs("ae"));
+    CHECK(world.IsPendingDestroy(actor.Value()));
+    control.destroyInEnable = 'c';
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(component.Value(), true));
+    CHECK(LogIs("ce"));
+    CHECK(world.IsPendingDestroy(component.Value()));
+    control.destroyInEnable = '\0';
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('a', 'D') && !Logged('a', 'X') && !Logged('a', 'E'));
+    CHECK(Logged('c', 'D') && !Logged('c', 'X') && !Logged('c', 'E'));
     REQUIRE(world.Shutdown());
 }
 
