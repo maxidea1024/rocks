@@ -38,8 +38,9 @@ public:
     EditDocument& operator=(const EditDocument&) = delete;
 
     // 관찰자·기록부 구독을 건다(Editing()은 시작된 뒤여야 한다). 오류: 이미 시작했으면
-    // InvalidArgument, 관찰자·구독 추가 실패(OutOfMemory). 실패하면 아무것도 걸지 않는다.
-    Result<void> Start() noexcept;
+    // InvalidArgument, 관찰자·구독 추가 실패(OutOfMemory). 실패하면 아무것도 걸지 않는다. 파생
+    // 문서가 RegistryEditing을 소유하면 그것을 먼저 시작하도록 재정의한다.
+    virtual Result<void> Start() noexcept;
 
     // 구독을 뗀다(시작하지 않았으면 아무것도 하지 않는다).
     void Stop() noexcept;
@@ -95,6 +96,17 @@ public:
     // 지금 선택을 바꿔도 되는지다(18.4절 기록 3항 — 구조 진입 도중이면 Busy). World 문서는 World
     // Tick·hook 안이면 Busy다. 기본은 통과다.
     virtual Result<void> CheckSelectionEntry() const noexcept {
+        return Result<void>::Success();
+    }
+
+    // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
+    // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른
+    // 값이다. 기본은 통과다.
+    virtual Result<void> CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
+                                   const FieldValue& value) const noexcept {
+        (void)targets;
+        (void)path;
+        (void)value;
         return Result<void>::Success();
     }
 

@@ -3,6 +3,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::editor {
 
@@ -11,10 +12,10 @@ EditDocument::EditDocument(Allocator& allocator, RegistryEditing& editing) noexc
 }
 
 EditDocument::~EditDocument() {
+    // 표에 해제된 포인터가 남으면 Find가 위험하다 — 계약 위반이다.
     if (id_.IsValid()) {
-        Log::Error(LogEditorBackend,
-                   "Edit document #{Id} is destroyed while still registered; unregister it first",
-                   id_.value);
+        platform::Fatal("An edit document is destroyed while still registered; unregister it "
+                        "first");
     }
 
     Stop();
@@ -114,8 +115,9 @@ void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
         Bump();
     }
 
-    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체).
-    if (!event.removed.IsEmpty()) {
+    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체, 진입점이 바로 지운
+    // 객체(기록 시점·기록 없는 구조 변경)).
+    if (!event.removed.IsEmpty() || event.contentChanged) {
         (void)selection_.Prune();
     }
 }

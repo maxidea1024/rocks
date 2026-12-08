@@ -7,6 +7,8 @@
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefs.h>
+#include <World/Physics/AngularDriveMode.h>
+#include <World/Physics/ConstraintDrives.h>
 #include <World/Physics/ConstraintLimits.h>
 #include <World/Physics/ConstraintMotion.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
@@ -167,6 +169,47 @@ public:
     // 다음 InitComponentConstraint부터 쓴다. 오류: 비유한.
     Result<void> SetAngularRotationOffset(const Rotator<double>& offset) noexcept;
 
+    // --- drive(CM14b2 — 36.7절) ---
+
+    const ConstraintDrives& Drives() const noexcept {
+        return constraintDrives_;
+    }
+
+    // drive 묶음을 바꾼다(UE FConstraintProfileProperties LinearDrive·AngularDrive). 아래 setter도
+    // 모두 이 규칙이다: 값을 검사하고 constraint가 있으면 장면에 넘긴 뒤 저장한다. body를 깨우지
+    // 않는다(UE — 잠든 body에 바로 걸려면 WakeRigidBody). 오류: 음수·비유한 stiffness·damping·
+    // maxForce, 비유한 목표(InvalidArgument), 물리 장면이 거부한 값(그 오류). 실패하면 값은
+    // 그대로다.
+    //
+    // 사용 예(경첩 모터 — twist로 초당 반 바퀴):
+    //   (void)value.SetAngularDriveMode(AngularDriveMode::TwistAndSwing);
+    //   (void)value.SetAngularVelocityDriveTwistAndSwing(true, false);
+    //   (void)value.SetAngularVelocityTarget(Vec3d(0.5, 0.0, 0.0));
+    Result<void> SetConstraintDrives(const ConstraintDrives& drives) noexcept;
+
+    // 축마다 위치·속도 drive 표지다(UE SetLinearPositionDrive·SetLinearVelocityDrive).
+    Result<void> SetLinearPositionDrive(bool x, bool y, bool z) noexcept;
+    Result<void> SetLinearVelocityDrive(bool x, bool y, bool z) noexcept;
+    // 각 위치·속도 drive 표지다(UE SetOrientationDriveTwistAndSwing·SetOrientationDriveSLERP·
+    // SetAngularVelocityDriveTwistAndSwing·SetAngularVelocityDriveSLERP).
+    Result<void> SetOrientationDriveTwistAndSwing(bool twist, bool swing) noexcept;
+    Result<void> SetOrientationDriveSLERP(bool enable) noexcept;
+    Result<void> SetAngularVelocityDriveTwistAndSwing(bool twist, bool swing) noexcept;
+    Result<void> SetAngularVelocityDriveSLERP(bool enable) noexcept;
+    Result<void> SetAngularDriveMode(AngularDriveMode mode) noexcept;
+    Result<void> SetLinearDriveAccelerationMode(bool accelerationMode) noexcept;
+    Result<void> SetAngularDriveAccelerationMode(bool accelerationMode) noexcept;
+    // 목표다: 부모 frame에서 본 자식 frame 위치(cm)·속도(cm/s)·자세, 각속도(rev/s — UE 값).
+    Result<void> SetLinearPositionTarget(const Vec3d& target) noexcept;
+    Result<void> SetLinearVelocityTarget(const Vec3d& target) noexcept;
+    Result<void> SetAngularOrientationTarget(const Rotator<double>& target) noexcept;
+    Result<void> SetAngularVelocityTarget(const Vec3d& revolutionsPerSecond) noexcept;
+    // 선형 X·Y·Z(각은 twist·swing·slerp) 셋에 같은 stiffness·damping·최대 힘을 둔다(UE
+    // SetLinearDriveParams·SetAngularDriveParams).
+    Result<void> SetLinearDriveParams(double stiffness, double damping, double forceLimit) noexcept;
+    Result<void> SetAngularDriveParams(double stiffness, double damping,
+                                       double forceLimit) noexcept;
+
     // --- frame ---
 
     // 계산한 frame(그 body 원점 공간, 월드 쪽은 월드 공간)이다. 아직 계산 전(대상 body 대기·묶기
@@ -211,6 +254,7 @@ private:
     void Unsubscribe() noexcept;
     void OnTargetPhysicsStateChanged(bool created) noexcept;
     Result<void> ApplyLimits(const ConstraintLimits& limits) noexcept;
+    Result<void> ApplyDrives(const ConstraintDrives& drives) noexcept;
     void ApplyFrames() noexcept;
     double CurrentAngle(Angle angle) const noexcept;
 
@@ -231,6 +275,9 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "constraintLimits", Edit, Category = "Constraint",
                    Help = "Linear and angular limits of the constraint.")
     ConstraintLimits constraintLimits_;
+    ROCKS_PROPERTY(ReadOnly, Name = "constraintDrives", Edit, Category = "Constraint",
+                   Help = "Linear and angular drives of the constraint.")
+    ConstraintDrives constraintDrives_;
     ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Constraint",
                    Help = "Disable collision between the two constrained bodies.")
     bool disableCollision_ = false;

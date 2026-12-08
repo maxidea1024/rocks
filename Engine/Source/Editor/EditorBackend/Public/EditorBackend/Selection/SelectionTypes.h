@@ -28,7 +28,8 @@ struct SelectionEdit {
 };
 
 // 선택 변경 결과다. skipped는 문서의 살아 있는 객체가 아니어서 넣지 않은 handle 수다(UE는 조용히
-// 건너뛴다 — Rocks는 센다).
+// 건너뛴다 — Rocks는 센다). 넣는 경우(Replace·Add·Toggle의 새 원소)만 센다 — Remove와 Toggle의 빼는
+// 쪽은 죽은 handle을 세지 않는다.
 struct SelectionOutcome {
     usize added = 0;
     usize removed = 0;

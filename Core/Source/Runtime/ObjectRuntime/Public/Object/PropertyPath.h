@@ -333,6 +333,41 @@ ParsePropertyPath(ObjectRegistry& registry, const ObjectAccessContext& access,
                   const PathTarget& target, StringView text, PropertyPathBuffer& out,
                   PropertyPathFailure* failure = nullptr, PathKeyTextHook* hook = nullptr) noexcept;
 
+// 경로 마디별 필드다(ResolvePathFields — 편집 검증이 마디마다 노출·편집 위치·EnableIf를 본다).
+// fields[i]는 i번째 마디의 필드 스키마, owners[i]는 그 필드를 선언한 타입(클래스·struct)의 ID,
+// effectiveFlags[i]는 앞 마디에서 전파한 유효 플래그(PropagateFieldFlags — 경로 연산과 같다)다.
+// topSetter는 게시된 객체의 최상위 필드에 setter가 있는지다(있으면 경로 쓰기가 ReadOnly를 막지
+// 않는다 — CN-D14). 스키마 수명은 type·content(InstancedStruct 뒤 마디의 담긴 struct lease)가
+// 지킨다 — 체인을 쓰는 동안 살아 있어야 한다. 이동만 된다.
+struct PathFieldChain {
+    TypeLease type;
+    TypeLease content[MaxPropertyPathSteps];
+    const FieldSchema* fields[MaxPropertyPathSteps] = {};
+    Guid owners[MaxPropertyPathSteps] = {};
+    uint32 effectiveFlags[MaxPropertyPathSteps] = {};
+    usize count = 0;
+    bool topSetter = false;
+};
+
+// target(게시된 객체·staged 객체·struct 값)의 스키마로 path의 마디마다 필드를 풀어 out에 둔다
+// (Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절). InstancedStruct 뒤 마디는 그
+// 자리에 지금 담긴 struct로 푼다(PathReadInstancedType). 값을 읽지 않는다(InstancedStruct 형 조회
+// 제외). 실패하면 out은 그대로다. 오류: 단계 0개·17 초과·정규형이 아닌 단계·enum 시작 위치
+// InvalidArgument, 시작 위치 조회 오류(StaleHandle·WrongContext 등 — 상자는 Unsupported), 없는
+// 필드 NotFound, 경로 thunk가 닿을 수 없는 Opaque 필드 Unsupported, 모양 불일치(배열이 아닌
+// 필드의 index·Map·Set이 아닌 필드의 key·struct가 아닌 값 뒤의 단계) TypeMismatch, 비어 있는
+// InstancedStruct 뒤의 단계 NotFound, 형 조회 오류.
+//
+// 사용 예(Inspector 행의 노출 확인):
+//   PathFieldChain chain;
+//   if (auto resolved = ResolvePathFields(registry, access, actor, path.View(), chain); resolved) {
+//       const FieldEditorMeta* meta = chain.fields[chain.count - 1]->editor;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> ResolvePathFields(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       const PathTarget& target, PropertyPath path,
+                                                       PathFieldChain& out) noexcept;
+
 // path를 type(클래스 또는 struct lease)의 스키마로 문자열 경로로 바꿔 out에 쓴다(실효 도구 이름 —
 // ParsePropertyPath와 왕복한다). key는 ParsePropertyPath의 키 텍스트로 쓴다(bool은 true·false,
 // enum은 열거자 실효 도구 이름 — Flags는 선언 순 `A+B`·0은 빈 값, Guid·AssetId는 36자 소문자,
@@ -465,6 +500,22 @@ ROCKS_OBJECTRUNTIME_API Result<void>
 PathWrite(ObjectRegistry& registry, const ObjectAccessContext& access, const PathTarget& target,
           PropertyPath path, const FieldValue& value, FieldValue* previous = nullptr,
           PropertyPathFailure* failure = nullptr) noexcept;
+
+// PathWrite와 같은 해석·검증(입력 형식·문맥·단계 해석·끝 분류·참조 대상 타입·ValidateFieldWrite·
+// Name 토큰·ClassRef — setter 있는 최상위 필드는 ReadOnly를 막지 않는다)을 하고 Borrow·쓰기 앞에서
+// 멈춘다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절 — 명령 계층의 쓰기 전 검증).
+// 아무것도 바꾸지 않고 알리지 않는다. 오류 코드와 failure 사유는 PathWrite와 같다(ReadOnly는
+// Unsupported·ReadOnly, 값 종류·enum·참조 타입 TypeMismatch 등). struct 검증 hook(CurveData
+// 9.1절)·setter 자신의 거부·Borrow Busy·정수 폭 Overflow는 쓸 때만 안다.
+//
+// 사용 예:
+//   if (auto valid = PathCheckWrite(registry, access, actor, path.View(), value); !valid) {
+//       return valid;   // 거부 — 아무것도 쓰지 않았다
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathCheckWrite(ObjectRegistry& registry, const ObjectAccessContext& access,
+               const PathTarget& target, PropertyPath path, const FieldValue& value,
+               PropertyPathFailure* failure = nullptr) noexcept;
 
 // path(마지막 단계는 index·key 없는 Array·Map·Set 필드)의 원소·항목 수를 돌려준다. 마지막 단계에
 // index·key가 있으면 InvalidArgument(IndexNotAllowed), 컨테이너가 아니면 TypeMismatch(NotArray)다.
