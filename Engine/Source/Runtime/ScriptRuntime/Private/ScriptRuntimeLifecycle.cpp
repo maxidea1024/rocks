@@ -386,6 +386,14 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
     lifecycleDepth_ = 0;
 }
 
+Result<void> ScriptRuntime::BeginFrame() noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return session_.BeginFrame();
+}
+
 Result<void> ScriptRuntime::OpenStage() noexcept {
     if (session_.Running()) {
         return Result<void>::Failure(ErrorCode::WrongContext);

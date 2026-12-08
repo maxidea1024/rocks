@@ -120,6 +120,11 @@ public:
     //   (void)runtime.Advance(gameDelta, uiDelta, paused);  // 정지 실행 재개 단계
     //   runtime.SettleStarts();                             // 재개로 끝난 Start를 알린다
 
+    // 호스트 프레임의 경계를 연다(VM BeginFrame — World 프레임의 첫 스크립트 단계 ScriptInput
+    // 첫머리): 그 프레임의 재개 단계 앞에서 등록한 NextTick 대기는 다음 프레임 재개 단계에서
+    // 풀린다(SL 6.1절). 실패: VM 실행 중 WrongContext, 닫힌 session InvalidArgument.
+    Result<void> BeginFrame() noexcept;
+
     // 스크립트 단계를 연다(VM OpenPhase — 단계당 전달 수, 이월 항목 전달). 수명 통로가 연 단계 키를
     // 지운다(뒤의 Tick·LateTick 진입이 단계를 다시 연다). 실패는 VM OpenPhase와 같고, VM 실행
     // 중이면 WrongContext다.
@@ -150,6 +155,13 @@ public:
     void SetStartObserver(StartObserver observer, void* user) noexcept {
         startObserver_ = observer;
         startObserverUser_ = user;
+    }
+
+    // 수명 진입 안인지다: VM 실행 중이거나 바깥 진입(자리 콜백·통로 진입과 그 끝의 통지·관찰자)이
+    // 아직 끝나지 않았다. 그 안에서는 모듈 더하기·클래스 등록을 하지 않는다(ScriptWorld가 거부한다
+    // — 등록이 공유 실행 문맥을 쓴다).
+    bool InEntry() const noexcept {
+        return lifecycleDepth_ != 0 || session_.Running();
     }
 
     // 수명 통로가 연 스크립트 단계 수다(진단 — 같은 프레임·phase·hook 종류의 진입은 한 단계다).

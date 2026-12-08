@@ -249,3 +249,44 @@
     - 진입 끝 통지 재진입(구현 리뷰): 통지 handler 안의 수명 진입이 쓴 스크립트 필드가 같은 바깥 진입에서 통지된다. Start 실행 수: `All`(하위 실행)로 정지한 Start는 1, 재개 뒤 다시 정지해도 1.
     - b1c 몫(World 결합): Sparks Actor와 Sparks Component subobject를 함께 파괴할 때 Component 필드 비우기가 `Destroyed`(instance를 뗀 뒤)를 경고하지 않는다(WorldDestroys `ClearComponentFields`).
     - VM: `RunLifecycleHook` spawning 판정, hook 인자 맞춤, Start 실행 수(정지·재개 뒤 재정지·끝·취소·fault).
+
+- **EI3b1c 설계(개정 89):** 새 런타임 모듈 `ScriptWorld`가 ScriptRuntime을 World에 잇는다. ScriptRuntime은 World를 모르는 채다.
+  - **모듈:** `Engine/Source/Runtime/ScriptWorld`(엔진 계층, 공개 의존 Core·ObjectRuntime·World·ScriptRuntime·SparksVm). EngineTests 시험 모듈에 더하고, 시험만 SparksCompiler에 의존한다(SR-D1과 같다).
+  - **`ScriptableComponent`(SE-W4 component 몫):** `ROCKS_CLASS(WorldOnly, ScriptType, ScriptExtensible)` Component 파생이다. 멤버·가상 함수 재정의가 없는 순수 기반이다(Sparks 전용 C++ 코드 없음 — 수명은 b1a 통로가 Component 기반에서 잇는다). 안정 TypeId를 등록한다.
+  - **`ScriptSession`(소유 계층 — 게임·Tryout session):**
+    - 모듈 목록(빌린 `BytecodeModule` — session보다 오래 산다)과, World에 묶였을 때의 `ScriptRuntime`을 가진다.
+    - `AddModule(module, reason)`: 묶였으면 바로 `ScriptRuntime::AddModule`·`RegisterClasses`, 아니면 목록에만 넣는다(묶을 때 넣은 순서로 등록한다). 실패는 그 오류와 reason이고 목록에 남기지 않는다. 수명 진입 안(VM 실행 중, 자리 콜백·관찰자·통지 안 — `ScriptRuntime::InEntry()`)이면 `WrongContext`다(등록이 공유 실행 문맥을 쓴다).
+    - `BindWorld(world)`: World의 Registry로 runtime을 만들고 목록의 모듈을 등록하며 Start 완료 관찰자를 `World::CompleteExternalStart`에 잇는다. 이미 묶였으면 `InvalidArgument`(원인 로그 — 여러 World는 EI3g). 실패하면 만든 것을 되돌린다.
+    - `EndWorld(world)`: 소유 계층이 그 World의 `Shutdown`이 성공한 뒤(Registry가 닫혀 스크립트 객체가 모두 회수된 뒤), World 소멸 전에 부른다. 클래스 등록을 풀고 runtime을 소멸한다(SR-D2 종료 순서). World Subsystem 정리 안에서는 할 수 없다: `Shutdown`은 정리 hook(통로 Disable·Destroy — runtime이 살아 있어야 한다) → Subsystem 정리 → GC 회수(release가 Detach) → Registry 닫기 순서다. 실패: 묶인 World가 아님 `InvalidArgument`, World 상태가 `Destroyed`가 아님(Shutdown 전이거나 중간 실패 — Registry가 열려 있다) `WrongContext`, 등록 해제 `Busy`는 그 오류(모두 원인 로그 — 상태는 그대로라 다시 부를 수 있다).
+    - 소멸 때 묶인 runtime이 남아 있으면 Fatal이다(종료 순서 위반 — ScriptRuntime 소멸 규칙과 같다).
+    - World를 넘는 session 유지(travel)는 EI3g다. 그때까지 session 하나가 World 하나의 Registry에 묶이고 VM session도 그 World와 같이 끝난다.
+  - **World 서비스 `ScriptWorldSubsystem`(WorldSubsystem):**
+    - 만드는 World: Game·Tryout 종류만(생성 판정). 편집·미리보기 World의 Sparks 타입 runtime은 EI6·Strata 단계다(편집 World와 Tryout World는 runtime을 공유하지 않는다 — SR-D2).
+    - `Initialize`: 바깥 계층 창에서 `SubsystemKeyOf<ScriptSession>()`로 session을 찾는다. 창은 그 키에 `ScriptSession*`을 돌려준다(이 키의 계약 — 게임·Tryout session 계층의 창이 처리한다, 연결은 그 계층이 생길 때). 없으면 `NotFound`(원인 로그 — 서비스를 넣고 session을 주지 않은 설정 오류)로 World 초기화가 실패한다. 찾으면 포인터를 서비스에 두고(창은 정리 단계에서 닫힌다) `BindWorld` 뒤 EI3a 자리 넷에 콜백을 둔다. 자리 등록이 실패하면 둔 자리를 비운다(묶음은 남는다 — 아래 소유 순서).
+    - 자리별 콜백(SL 5.4절 표의 자리):
+
+      | 자리 | 콜백 |
+      |---|---|
+      | `ScriptInput` | `BeginFrame()`(VM 프레임 경계 — 아래) → `OpenStage()`(1 입력 batch — 이월 항목 전달, 입력 이벤트는 EI5) → `RunWantedStarts(context.paused)`(미룬 Start — 시작 처리 앞) |
+      | `ScriptFixedResume` | `FixedStep()` → `SettleStarts()` |
+      | `ScriptResume` | `Advance(context.deltaSeconds, context.unscaledDeltaSeconds, context.paused)` → `SettleStarts()`(물리 이벤트 batch는 EI3f가 Advance 앞에 둔다) |
+      | `ScriptFrameEnd` | b1c는 VM `EndFrame`을 부르지 않는다(VM 자체 정리 경로는 EI3b2가 World 경로로 바꾼다 — b1b 설계). 남은 VM 요청(`PendingRequests`)이 있으면 묶음마다 처음 한 번 Error 로그(개수 — 지금은 요청을 내는 native가 없다, 계약 확인). reload 경계는 EI6 |
+
+    - 콜백 오류는 그 프레임 Tick 실패로 집계된다(EI3a 계약). pause·Initialized·단일 스텝 프레임에도 불리고 판단은 runtime 진입이 한다(pause면 Start 미룸, Advance가 Game 시계 대기를 멈춤). `BeginFrame`·`Advance`는 World 프레임마다 정확히 한 번이라 VM 프레임 수(재개 순서 키, 격리 창)는 World `Tick` 수와 같이 간다(값은 VM 자기 수 — `frameIndex`와 같은 값일 필요는 없다).
+    - **VM 프레임 경계(구현 중 발견 — SL 6.1절):** VM은 프레임을 `Advance` 안에서 올리므로, 재개 단계(`ScriptResume` — PostPhysics 시작) 앞에서 등록한 `NextTick`·`Delay(0 이하)` 대기(Start·PrePhysics Tick 등)가 같은 World 프레임의 재개 단계에서 풀렸다. SL은 "다음 프레임의 재개 스크립트 단계"다. `VmSession::BeginFrame()`이 프레임 경계를 열고(프레임 +1), 그 뒤 같은 프레임의 `Advance`는 프레임을 올리지 않는다. 부르지 않으면 `Advance`가 올린다(단독 VM·기존 시험 그대로). `ScriptRuntime::BeginFrame()`(VM 실행 중 `WrongContext`)이 그것을 부르고 ScriptWorld가 `ScriptInput` 첫머리에 부른다. `NextFixedTick`은 그대로다(같은 프레임의 다음 고정 tick이 "다음 고정 tick"이다). 양수 `Delay`도 VM 판정(`frame_ > wait.frame` — 등록 프레임에는 풀리지 않는다)이 그대로라, 재개 단계 앞에서 등록해도 기한과 무관하게 같은 World 프레임에 풀리지 않는다(SL 6.1절 "등록한 프레임의 시계 값 + seconds" — 등록 프레임 뒤의 첫 재개 단계). `BeginFrame`을 `Advance` 없이 두 번 부르면 프레임이 두 번 오른다(부를 때마다 경계 하나 — 빠진 재개 자리는 대기를 늦출 뿐이다).
+    - **후속(구현 리뷰):** World registry는 WorldOnly 클래스(Sparks Actor·component)의 기본값 탐침을 그 World의 생성으로만 만들어 레코드 대조(SR-D13)가 돌지 않는다(Info). ScriptWorld가 World 생성 경로로 탐침을 만드는 통로는 EI3b2와 함께 정한다. 묶인 session의 `AddModule`이 링크 뒤 등록에서 실패하면 링크한 모듈은 runtime에 남는다(풀기 API 없음 — 원인 로그, 그 runtime이 끝날 때 놓인다).
+    - Start 관찰자: `CompleteExternalStart`의 파괴 대기·회수는 성공이다(World 계약 — Shutdown 정리 hook 중 불려도 성공). 그 밖의 오류(`InvalidArgument` 보류 표지 없음 — bridge 버그, `StaleHandle` 등)는 모두 원인 로그(Error)다.
+    - `Deinitialize`: 자리 넷을 비우고 관찰자를 뗀다(뒤의 GC 회수 중 관찰자가 World를 부르지 않는다). runtime은 놓지 않는다(위 `EndWorld`).
+  - **소유 순서(계약 — 시험 도구가 따른다):** session 생성 → World 생성(`subsystems`에 서비스, `outerSubsystems` 창이 session을 돌려줌) → `Initialize`(묶음) → `AddModule`(언제든, 수명 진입 밖) → … → `World::Shutdown` → `session.EndWorld(world)` → World 소멸 → session 소멸. World `Initialize`가 실패해도(뒤 Subsystem 실패 — World는 Created로 돌아오고 묶음은 남는다) 소유 계층은 `Shutdown` → `EndWorld`를 밟는다: 실패한 초기화가 만든 Sparks 객체도 Registry 닫기에서 회수되기 때문이다(World 소멸자의 자동 Shutdown에 맡기면 `EndWorld` 자리가 없어 session 소멸이 Fatal이다).
+  - **시험(ScriptWorld 모듈 — World + SparksCompiler):** binding schema는 시험이 쓴다(`Actor`·`Component`·`ScriptableComponent` — 등록 ID 펼침). `World::Tick` 호출 수로 결정적으로 단언한다.
+    - Sparks component(`ScriptableComponent` 파생)와 Sparks Actor(`Actor` 파생)의 hook 순서가 Spawn·Tick·파괴에서 돈다(필드 기록).
+    - 정지하는 Start(손 bytecode — b1b 시험과 같다): Tick 보류 → `ScriptResume` 재개·`SettleStarts` → 관찰자 → `CompleteExternalStart` → 다음 해당 단계부터 Tick.
+    - pause 중 Spawn: Start 미룸 → pause를 풀면 다음 프레임 `ScriptInput`에서 돈다. pause 중 단일 스텝 프레임은 그 프레임에 돈다.
+    - 재진입: Start 정지 중 Actor 비활성화 → 재활성화(Start가 바로 끝남) → Enable 진입 끝 관찰자가 World `EnableActor` 안에서 `CompleteExternalStart`를 부르고 Tick이 돈다.
+    - Start 보류 중 `Shutdown`: 오류·경고 없이 끝나고 `EndWorld`가 성공한다.
+    - Sparks Actor와 그 Sparks component subobject(소유 component 필드)를 함께 파괴할 때 Component 필드 비우기의 `Destroyed`가 경고되지 않는다(b1b 넘김 항목).
+    - session 없는 World 초기화 `NotFound`, 묶인 session 다시 묶기 `InvalidArgument`, 뒤 Subsystem 실패로 World 초기화가 실패해도 `Shutdown` → `EndWorld` 뒤 새 World에 다시 묶인다, `Shutdown` 전 `EndWorld` `WrongContext`, `EndWorld` 뒤 붙은 instance 0, 묶기 전 넣은 모듈이 묶을 때 등록된다, 편집 World에는 서비스가 없다.
+    - 수명 진입 안(Notify 통지 handler) `AddModule` → `WrongContext`.
+    - 관찰자의 비-`InvalidArgument` 오류 로그(다른 World handle — `StaleHandle`).
+    - 자리 콜백 수: 보통·pause·Initialized 프레임마다 VM 프레임이 하나씩 오른다. 고정 step 대기의 Start는 그 프레임 `ScriptFixedResume`에서 끝난다.
+    - VM 프레임 경계: Start의 `NextTick`은 같은 프레임 재개 단계에서 풀리지 않고 다음 프레임에 풀린다, 짧은 양수 `Delay`도 같다, pause 중에는 프레임이 올라도 `NextTick`이 풀리지 않고 해제 다음 프레임에 풀린다, 미룬 Start(`ScriptInput`)의 `NextFixedTick`은 같은 프레임 첫 고정 step에서 풀린다(World 시험). `BeginFrame` 뒤 같은 프레임 `Advance`는 대기를 풀지 않고 다음 `BeginFrame`·`Advance`에서 푼다(ScriptRuntime 시험). Sparks hook(Awake·Tick 계열)은 대기할 수 없어 그 자리 등록 경로는 Start 손 bytecode로만 닿는다.
