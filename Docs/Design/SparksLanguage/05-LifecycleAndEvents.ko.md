@@ -131,4 +131,4 @@ Sparks 코드는 엔진의 정해진 지점에서 실행되며 이 실행 묶음
 - **필드·배열 원천:** 필드가 바뀌면(스크립트·로드·복제 모두) 실행 조각이 끝날 때 서로 다른 발행자 집합을 비교해 추가·제거한다. 같은 객체가 배열에 여러 번 있어도 연결은 하나이고 handler는 이벤트마다 1회 호출된다.
 - **reload:** `on` 선언이 추가·삭제·변경되면 살아 있는 instance의 연결을 reload 경계에서 다시 구성한다.
 - **session 범위:** 스크립트는 자기 session이 소유한 발행자에만 연결한다. 입력 action은 session의 InputConsumerScope 안의 action instance에, 엔진 전역 이벤트는 session World 이벤트 proxy에 연결한다. 공유 에셋은 이벤트를 노출하지 않는다.
-- **Core 변경:** 생존 판정을 외부에서 제공하는 회수 가능 대상(C1 — 현재 약한 바인딩은 `SharedPtr`뿐), `TryAdd`의 상한 compact(죽은 항목이 직전 compact 후 살아 있던 수 + 8을 넘지 않음, C2 — 현재 compact 없음), 단일 pass compact(C3 — 현재 `Compact`는 항목을 지울 때마다 처음부터 다시 훑어 최악 O(n²)), `CompactDead`·`Stats`(C4). compact는 할당하지 않는다. C5(`NamePool::TryFind`)는 구현되어 있다.
+- **Core 변경(구현됨):** 생존 판정을 외부에서 제공하는 회수 가능 대상(C1 — lambda 호출 대상의 `IsAlive()`), `TryAdd`의 상한 compact(C2 — 항목 수가 직전 compact 후 남은 수 L의 두 배 + 8에 닿으면 정리한다. 생존을 밖에서 판정하므로 죽은 수는 훑지 않고 알 수 없어 상한은 항목 수에 건다 — 메모리 ≤ 2L + 8, 비용은 분할 상환 O(1)), 순서를 지키는 단일 pass compact(C3), `CompactDead`·`Stats`(C4), `NamePool::TryFind`(C5). compact는 할당하지 않는다.
