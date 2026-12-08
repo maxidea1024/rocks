@@ -16,7 +16,7 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       menuBars_(allocator), menus_(allocator), progressBars_(allocator), scrollBars_(allocator),
       hyperlinks_(allocator), expandableAreas_(allocator), noticeBoxes_(allocator),
       dropTargets_(allocator), outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator),
-      colorPickers_(allocator), headerRows_(allocator), splitters_(allocator),
+      colorPickers_(allocator), charts_(allocator), headerRows_(allocator), splitters_(allocator),
       tableRows_(allocator), texts_(allocator), markdowns_(allocator), toolTips_(allocator),
       windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
       margins_(allocator) {
@@ -149,6 +149,14 @@ Result<void> StyleSet::SetValue(StringView name, const ColorPickerStyle& value) 
 const ColorPickerStyle* StyleSet::FindValue(StringView name,
                                             const ColorPickerStyle*) const noexcept {
     return Lookup(colorPickers_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const ChartStyle& value) noexcept {
+    return Store(charts_, name, value);
+}
+
+const ChartStyle* StyleSet::FindValue(StringView name, const ChartStyle*) const noexcept {
+    return Lookup(charts_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const HeaderRowStyle& value) noexcept {
@@ -534,6 +542,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     if (added) {
         added = styles.Set<ColorPickerStyle>(ColorPickerStyleName,
                                              detail::MakeColorPickerStyle(metrics));
+    }
+
+    // 차트 여백은 Rocks 이름이다(42.7절 UWS4c).
+    if (added) {
+        added = styles.Set<ChartStyle>(ChartStyleName, detail::MakeChartStyle(metrics));
     }
 
     if (added) {

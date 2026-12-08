@@ -919,6 +919,11 @@ TEST(FrameEvent_RuntimeLayoutMatchesTemplate) {
     CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(
               many, MaxFunctionParameters + 1))) == ErrorCode::InvalidArgument);
     FrameSlotLayout odd = detail::BindingSlotLayoutOf<int32>();
+    odd.alignment = MaxFrameSlotAlignment * 2;
+    CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(&odd, 1))) ==
+          ErrorCode::InvalidArgument);
+    odd.alignment = MaxFrameSlotAlignment;
+    CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(&odd, 1))) == ErrorCode::None);
     odd.alignment = 3;
     CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(&odd, 1))) ==
           ErrorCode::InvalidArgument);
@@ -931,6 +936,43 @@ TEST(FrameEvent_RuntimeLayoutMatchesTemplate) {
     huge[1].size = 0x7FFFFFF0u;
     CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(huge, 2))) ==
           ErrorCode::Overflow);
+    // 경계: 크기 + 정렬 여유의 합이 정확히 상한이면 받고, 1 넘으면 Overflow다.
+    FrameSlotLayout edge = detail::BindingSlotLayoutOf<int32>();
+    edge.size = 0x7FFFFFFFu - edge.alignment;
+    CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(&edge, 1))) ==
+          ErrorCode::None);
+    edge.size += 1;
+    CHECK(ResultError(ComputeFrameLayout(Span<const FrameSlotLayout>(&edge, 1))) ==
+          ErrorCode::Overflow);
+}
+
+// 비자명 칸(String)을 담은 런타임 배치 frame 하나를 native 구독과 리플렉션 바인딩이 함께 읽는다
+// (바인딩 호출은 frame을 바꾸지 않는다 — FD4).
+TEST(FrameEvent_StringArgument) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        ObjectRegistry& registry = fixture.registry;
+        const EventContext context{registry, fixture.access, fixture.publisher.Handle()};
+        const ObjectHandle a = fixture.a.Handle();
+        FrameEventAdapter<const String&> event(allocator);
+        usize before = 0;
+        usize after = 0;
+        REQUIRE(event.TryAddLambda(
+            [&](const String& text) noexcept { before += text.View().ByteCount(); }));
+        REQUIRE(event.TryBind(registry, fixture.access, a, IdOf(fixture.types, "Note")));
+        REQUIRE(event.TryAddLambda(
+            [&](const String& text) noexcept { after += text.View().ByteCount(); }));
+
+        String text(allocator);
+        REQUIRE(text.TryAssign("a text long enough to need its own allocation"));
+        const int32 bytes = static_cast<int32>(text.View().ByteCount());
+        REQUIRE(event.TryBroadcast(context, text));
+        CHECK(before == static_cast<usize>(bytes) && after == static_cast<usize>(bytes));
+        CHECK(TotalOf(registry, a) == bytes);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
 }
 
 // FrameEvent 고유 규칙: 구독자 ops가 빠지면 InvalidArgument(release 없음), 이미 죽은 구독자는

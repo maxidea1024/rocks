@@ -137,10 +137,15 @@ uint64 FrameLayoutDigestOf() noexcept {
 
 } // namespace detail
 
+// 런타임 배치 칸 정렬의 상한이다(frame 저장소를 잡는 쪽이 받을 수 있는 정렬 — 엔진 값 형식은
+// 이보다 작다).
+inline constexpr uint32 MaxFrameSlotAlignment = 256;
+
 // 칸 서술 목록(값 형식·flag·크기·정렬 — offset은 무시)으로 frame 배치를 계산한다(형식을 컴파일
 // 때 모르는 host 이벤트 — ScriptRuntime 13장 d2-D2b). 규칙과 digest는 detail::FrameLayoutOf와
 // 같다(같은 형식 목록이면 같은 digest). 실패: 칸이 MaxFunctionParameters보다 많거나 정렬이 2의
-// 거듭제곱이 아니면 InvalidArgument, 크기 합이 uint32를 넘으면 Overflow.
+// 거듭제곱이 아니거나 MaxFrameSlotAlignment보다 크면 InvalidArgument, 크기 합(칸마다 크기 + 정렬
+// 여유)이 0x7FFFFFFF를 넘으면 Overflow.
 //
 // 사용 예:
 //   FrameSlotLayout slots[2] = {detail::BindingSlotLayoutOf<int32>(),

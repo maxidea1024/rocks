@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class NamePool;
 class ObjectRegistry;
 class Package;
 class SkeletalMesh;
@@ -68,15 +69,19 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
     uint64 generation = 0;
+    // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
+    // (38.6절 — 그 pool이 사본보다 오래 산다).
+    NamePool* names = nullptr;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost
 // Package이고, registry는 슬롯 머티리얼 id를 읽을 에셋 Registry다(null이면 슬롯 머티리얼은
 // null). 둘 다 그 Registry 소유 스레드에서 부른다.
 //
-// 오류: PoseSkeleton 만들기 실패(그 오류 — failure·report는 Warning으로 남긴다), 할당 실패. 렌더
-// 몫 bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치) Warning을 남기고 렌더 몫만 비운다(pose
-// 몫은 남는다 — 조용히 넘기지 않는다).
+// 오류: 본 계층 손상(ValidateBoneHierarchy — 메시·스켈레톤), PoseSkeleton 만들기 실패(그 오류 —
+// failure·report는 Warning으로 남긴다), 할당 실패. 렌더 몫이
+// 손상이거나(ValidateSkeletalMeshRenderData) bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치)
+// Warning을 남기고 렌더 몫만 비운다(pose 몫은 남는다 — 조용히 넘기지 않는다).
 ROCKS_WORLDINTEGRATION_API Result<void>
 ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton, const Package* package,
                       ObjectRegistry* registry, SkinnedMeshShared& out) noexcept;

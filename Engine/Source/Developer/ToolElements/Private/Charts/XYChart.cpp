@@ -7,6 +7,7 @@
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <ToolElements/Charts/ChartReducer.h>
@@ -28,8 +29,6 @@ constexpr ThemeSlot SeriesSlots[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentG
                                      ThemeSlot::AccentRed,    ThemeSlot::AccentBrown};
 // 영역 채움 알파·축 글자와 축 사이 간격·범례 항목 간격(px)이다.
 constexpr float AreaFillAlpha = 0.35f;
-constexpr float AxisLabelGap = 4;
-constexpr float LegendSpacing = 10;
 constexpr float GridThickness = 1;
 // 비AA 선 화소 중심(UE GraphTrack +0.5 px)이다.
 constexpr float PixelCenter = 0.5f;
@@ -297,11 +296,28 @@ void XYChart::SetReadoutX(Optional<double> x) noexcept {
     UpdateSummary();
 }
 
+void XYChart::ApplyStyles(const UiHostServices& host) noexcept {
+    // 바깥 칸이 바뀌면 축 크기·눈금·글자를 다시 계산한다. 다른 칸(축 글자 간격·범례)은 Arrange가
+    // 읽는다.
+    const ChartStyle* style = host.FindStyle<ChartStyle>(ChartStyleName);
+    const ChartStyle& next = style ? *style : DefaultChartStyle();
+    if (!(next == style_)) {
+        viewDirty_ = viewDirty_ || next.plotMargin != style_.plotMargin;
+        style_ = next;
+        InvalidateLayout();
+        InvalidatePaint();
+    }
+}
+
 Box2<float> XYChart::PlotBounds() const noexcept {
     const Vec2 size = GetGeometry().size;
-    return {{XYChartLeftMargin, XYChartTopMargin},
-            {math::Max(XYChartLeftMargin, size.x),
-             math::Max(XYChartTopMargin, size.y - XYChartBottomMargin)}};
+    const Vec4& margin = style_.plotMargin;
+    return {{margin.x, margin.y},
+            {math::Max(margin.x, size.x - margin.z), math::Max(margin.y, size.y - margin.w)}};
+}
+
+const TextLabel* XYChart::YTickLabel(usize index) const noexcept {
+    return index < yLabels_.Size() ? yLabels_[index].Get() : nullptr;
 }
 
 Element* XYChart::LegendItem(usize index) const noexcept {
@@ -789,7 +805,7 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
 
         TextLabel& text = *xLabels_[label++];
         const float x = plot.min.x + tick.pixel - text.GetDesiredSize().x * 0.5f;
-        arranged = place(text, {x, plot.max.y + AxisLabelGap * 0.5f});
+        arranged = place(text, {x, plot.max.y + style_.axisLabelGap * 0.5f});
     }
 
     label = 0;
@@ -801,7 +817,7 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
         TextLabel& text = *yLabels_[label++];
         const Vec2 size = text.GetDesiredSize();
         const float y = plot.max.y - tick.pixel - size.y * 0.5f;
-        arranged = place(text, {plot.min.x - AxisLabelGap - size.x, y});
+        arranged = place(text, {plot.min.x - style_.axisLabelGap - size.x, y});
     }
 
     // 범례는 위 오른쪽에서 왼쪽으로 쌓는다.
@@ -810,8 +826,8 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
         ChartLegendItem& item = *series_[i - 1]->legend;
         const Vec2 size = item.GetDesiredSize();
         right -= size.x;
-        arranged = place(item, {right, (XYChartTopMargin - size.y) * 0.5f});
-        right -= LegendSpacing;
+        arranged = place(item, {right, (style_.plotMargin.y - size.y) * 0.5f});
+        right -= style_.legendSpacing;
     }
 
     if (arranged) {

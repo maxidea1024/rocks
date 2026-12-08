@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/ChartStyle.h>
 
 namespace rocks::ui {
 
@@ -35,6 +36,10 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
 
 private:
+    // 견본·글자 사이는 활성 "Chart" 항목이다(42.7절 UWS4c).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
+    float swatchGap_ = ChartStyle{}.legendSwatchGap;
     SharedPtr<TextLabel> label_;
     LinearColor color_{1, 1, 1, 1};
     bool dashed_ = false;

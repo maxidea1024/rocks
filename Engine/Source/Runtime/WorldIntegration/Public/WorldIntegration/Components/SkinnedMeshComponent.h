@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <AnimationRuntime/BoneVisibility.h>
 #include <Core/Containers/Array.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Meta/Annotations.h>
@@ -9,6 +10,7 @@
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinCacheUsage.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/Components/SocketSpace.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.h>
 
 namespace rocks {
@@ -92,8 +94,68 @@ public:
 
     // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
     // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
-    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점이다.
+    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // --- pose(38.6절) ---
+
+    // 본 수(가상 본 포함)다. 사본이 없으면 0이다(UE GetNumBones).
+    uint32 NumBones() const noexcept;
+
+    // 이름의 본 번호(가상 본 포함)다. 없거나 사본이 없으면 −1이다(UE GetBoneIndex).
+    int32 BoneIndex(Name bone) const noexcept;
+
+    // 본 이름이다. 범위 밖이면 None이다(UE GetBoneName).
+    Name BoneName(uint32 bone) const noexcept;
+
+    // component 공간 본 변환이다(본 수 길이 — 사본이 없으면 빈다). pose가 바뀌면 무효다.
+    Span<const Transform3f> ComponentSpaceTransforms() const noexcept {
+        return componentSpace_.View();
+    }
+
+    // 본의 component 공간 변환이다. 오류: 범위 밖(InvalidArgument).
+    Result<Transform> BoneComponentTransform(uint32 bone) const noexcept;
+
+    // 본의 월드 변환이다(UE GetBoneTransform — component 공간 × 컴포넌트 월드 변환, UE
+    // FTransform처럼 성분별 합성). 오류: 범위 밖(InvalidArgument).
+    Result<Transform> BoneWorldTransform(uint32 bone) const noexcept;
+
+    // 같은 이름 소켓이나 본이 있는지다(UE DoesSocketExist).
+    bool DoesSocketExist(Name socket) const noexcept;
+
+    // 소켓의 space 변환이다(UE GetSocketTransform — 38.6절): 같은 이름 소켓, 없으면 같은 이름 본,
+    // 둘 다 없으면 컴포넌트 자신(이때 ParentBone은 World와 같다 — UE). 실패하지 않는다.
+    //
+    // 사용 예:
+    //   const Transform hand = mesh.SocketTransform(gripName, SocketSpace::World);
+    Transform SocketTransform(Name socket, SocketSpace space) const noexcept;
+
+    // 이름 원문의 소켓·본이 있는지다(부착 hook — 원문은 사본의 이름 pool에서 찾는다).
+    bool HasSocket(StringView socket) const noexcept override;
+
+    // 부착 hook이다: SocketTransform(원문 이름, World·Component). 실패하지 않는다.
+    Result<Transform> GetSocketTransform(StringView socket,
+                                         TransformSpace space) const noexcept override;
+
+    // --- 본 숨기기(38.6절 — UE HideBone·UnHideBone) ---
+
+    // 메시 본 bone을 숨긴다(자손은 HiddenByParent). 오류: 사본 없음, 메시 본 범위 밖(가상 본 포함 —
+    // InvalidArgument).
+    Result<void> HideBone(uint32 bone) noexcept;
+
+    // 숨김을 푼다(숨은 부모 아래면 HiddenByParent로 남는다). 오류: HideBone과 같다.
+    Result<void> UnHideBone(uint32 bone) noexcept;
+
+    // 본이 Visible이 아닌지다(범위 밖이면 거짓 — UE IsBoneHidden).
+    bool IsBoneHidden(uint32 bone) const noexcept;
+
+    bool IsBoneHiddenByName(Name bone) const noexcept;
+
+    // 메시 본 수 길이의 보이기 상태다(사본이 없으면 빈다 — skinning이 읽는다). 숨김은 사본을
+    // 놓아도 남고, 다시 넣을 때 메시 본 수가 같으면 그대로 쓴다(UE).
+    Span<const BoneVisibility> BoneVisibilityStates() const noexcept {
+        return loaded_ ? boneVisibility_.View() : Span<const BoneVisibility>{};
+    }
 
     // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
     rocks::SkinCacheUsage SkinCacheUsageAt(int32 lod) const noexcept;
@@ -167,8 +229,13 @@ public:
         return includeComponentLocationIntoBounds_;
     }
 
+    // bounds를 다시 계산하게 한다(위치 상자 합치기가 바뀐다).
     void SetIncludeComponentLocationIntoBounds(bool include) noexcept {
-        Change(includeComponentLocationIntoBounds_, include);
+        if (includeComponentLocationIntoBounds_ != include) {
+            includeComponentLocationIntoBounds_ = include;
+            InvalidateBounds();
+            MarkRenderStateDirtyIfPresent();
+        }
     }
 
     bool DisablesMorphTarget() const noexcept {
@@ -372,8 +439,23 @@ private:
     void RequestMeshLoad() noexcept;
     // 메시 요청을 놓는다(대기 해제·lease 놓기).
     void ReleaseMeshLoad() noexcept;
-    // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — bounds·렌더·물리).
-    void OnLoadedMeshChanged() noexcept;
+    // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — pose·숨김·bounds·렌더·소켓 자식·물리).
+    // 오류: pose 상태 할당 실패(사본을 놓고 계속한다).
+    Result<void> OnLoadedMeshChanged() noexcept;
+    // 사본의 참조 pose와 모두 Visible로 pose 상태를 다시 잡는다(사본이 없으면 비운다). 오류: 할당
+    // 실패(비운 채 둔다).
+    Result<void> ResetPoseState() noexcept;
+    // 숨김 배열을 본 번호(부모 먼저) 순으로 다시 계산한다(UE RebuildVisibilityArray).
+    void RebuildBoneVisibility() noexcept;
+    // 본의 월드 변환이다(component 공간 × componentWorld — UE GetBoneTransform 성분별 합성).
+    // bone은 componentSpace_ 범위 안이다.
+    Transform3d BoneWorld(uint32 bone, const Transform3d& componentWorld) const noexcept;
+    // UE GetComponentTransform이다(월드 회전·위치·scale을 따로 — 행렬 분해 없음).
+    Transform ComponentWorldTransform() const noexcept;
+    // 소유 Actor root의 월드 변환을 out에 쓴다. 소유자·root가 없으면 거짓이다.
+    bool TryOwnerRootTransform(Transform& out) const noexcept;
+    // 이름 원문을 사본의 이름 pool에서 찾는다(없으면 None — intern하지 않는다).
+    Name FindPoseName(StringView text) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
     SoftObjectRef<SkinnedAsset> skinnedAsset_;
@@ -474,6 +556,10 @@ private:
 
     // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
     ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
+    // component 공간 본 변환(사본 본 수 — 38.6절)이다.
+    ROCKS_NATIVE() Array<Transform3f> componentSpace_;
+    // 메시 본 보이기 상태(사본 메시 본 수)다.
+    ROCKS_NATIVE() Array<BoneVisibility> boneVisibility_;
 };
 
 } // namespace rocks

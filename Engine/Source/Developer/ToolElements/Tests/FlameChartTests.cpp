@@ -1,7 +1,11 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <ToolElements/Charts/FlameChart.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <ToolElements/Private/Charts/FlameHighlight.h>
@@ -314,6 +318,34 @@ TEST(ToolElements_FlameChartMergedBoxKind) {
     }
 
     CHECK(merged >= 1);
+}
+
+// 불꽃 글자 들여쓰기는 활성 "Chart" 항목을 따른다(Docs/Design/UiToolkit 42.7절 UWS4c).
+TEST(ToolElements_FlameChartTextIndentFollowsTheme) {
+    FlameBench bench;
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ChartStyle>(ChartStyleName));
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(CoreStyleName));
+    REQUIRE(bench.Make());
+    const auto indent = [&bench]() noexcept {
+        return bench.chart->Title()->GetGeometry().render.Apply({}).x -
+               bench.chart->GetGeometry().render.Apply({}).x;
+    };
+    CHECK(indent() == DefaultChartStyle().flameTextIndent);
+    // 첫 상자 글자(C — 상자 왼쪽 20, 폭 10, 글자 폭 4)는 다시 계산된 들여쓰기를 쓴다. 들여쓰기 4면
+    // 글자 하나가 들어간다.
+    REQUIRE(bench.chart->DrawnTextCount() > 0);
+    CHECK(bench.chart->DrawnTextX(0) == 20 + DefaultChartStyle().flameTextIndent);
+    ChartStyle wide = *core->Find<ChartStyle>(ChartStyleName);
+    wide.flameTextIndent = 4;
+    REQUIRE(core->Set<ChartStyle>(ChartStyleName, wide));
+    REQUIRE(bench.Paint());
+    CHECK(indent() == 4.0f);
+    REQUIRE(bench.chart->DrawnTextCount() > 0);
+    CHECK(bench.chart->DrawnTextX(0) == 24.0f);
 }
 
 } // namespace rocks::ui

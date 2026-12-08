@@ -268,6 +268,17 @@ Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,
             return Result<EventBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 배치는 손으로(런타임 — host 이벤트) 만들 수도 있다: digest가 내용과 같고 error 칸이
+        // 마지막 칸 뒤·frame 안이어야 한다(어긋난 배치가 발행 때 조용히 오배치되지 않고 등록이
+        // 거부한다 — ScriptRuntime 13장 d2b 리뷰).
+        const uint32 slotsEnd =
+            count == 0 ? 0 : expected->slots[count - 1].offset + expected->slots[count - 1].size;
+        if (expected->digest != detail::FrameLayoutDigest(*expected) ||
+            expected->errorOffset < slotsEnd ||
+            uint64{expected->errorOffset} + sizeof(ErrorCode) > expected->size) {
+            return Result<EventBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
         for (usize parameter = 0; parameter < count; ++parameter) {
             const ParameterSchema& slot = field.eventParameters[parameter];
             // 칸 서술(값 형식·대상 TypeId·형식 flag·크기·정렬 — ED5)이 C++ 칸과 같아야

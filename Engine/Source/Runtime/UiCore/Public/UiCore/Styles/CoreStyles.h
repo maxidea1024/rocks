@@ -3,6 +3,7 @@
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
+#include <UiCore/Styles/ChartStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
@@ -223,6 +224,8 @@ inline constexpr LinearColor ColorPreviewOverlay{0.0f, 0.0f, 0.0f, 0.4f};
 // 8×8(검정 외곽선 1 — UE Circle 그림 대신), "ColorSlider.SpinBox" = 기본 숫자 칸에 바탕
 // Input·외곽선 없음).
 ROCKS_UICORE_API const ColorPickerStyle& DefaultColorPickerStyle() noexcept;
+// 차트 여백 기본값이다(42.7절 UWS4c — 앱 스타일 "Chart", 멤버 기본값과 같다).
+ROCKS_UICORE_API const ChartStyle& DefaultChartStyle() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

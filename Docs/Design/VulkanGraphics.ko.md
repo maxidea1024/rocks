@@ -1,6 +1,6 @@
 # Vulkan 그래픽 backend(VulkanGraphics) 설계
 
-기준일: 2026-11-26, 개정 10(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
+기준일: 2026-12-08, 개정 11(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론) 원본이다. 경로는 `Engine/Source/Runtime/VulkanRHI/` 기준이며 `Private/`는 `P/`, `Public/`은 `Pub/`로 줄인다. Vulkan 사양 근거는 Vulkan 1.4 사양(Vulkan-Docs)의 절 이름으로 적는다.
 
@@ -163,8 +163,8 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
   - `BeginOffscreen`은 대상 mip 0을 추적 상태에서 `RenderTarget`으로 바꾸고(attachment 전이), `EndFrame`은 offscreen 대상을 그대로 둔다. swapchain 중간 이미지는 추적 텍스처가 아니며 attachment ↔ blit 원본 layout을 오간다.
   - 생성: 업로드로 채운 텍스처와 RenderTarget 모두 셰이더 읽기 상태(`SrvGraphics`)로 시작한다(D3D12와 같다).
   - 업로드·readback 기록은 프레임 기록보다 먼저 실행되므로 상태 중립이다: `committed`에서 복사 상태로 바꿨다가 되돌린다(이미 그 상태면 barrier가 없다). `CopyPassTarget`은 원본·대상을 `current`에서 바꿨다가 되돌린다.
-  - `SetTexture`가 그래픽 셰이더 읽기 상태가 아닌 텍스처(그래픽 읽기 비트가 없거나 layout이 `SHADER_READ_ONLY_OPTIMAL`이 아님)를 받으면 암묵 전이로 메운다(렌더 그래프를 거치지 않는 그리기). descriptor의 image layout을 `SHADER_READ_ONLY_OPTIMAL`로 썼기 때문이다. D3D12는 `PIXEL_SHADER_RESOURCE` 비트만 본다.
-  - 검증 층을 켠 장치에서 `before`가 추적 상태와 다르면 `ValidationErrorCount`를 올리고 `LastError`에 남긴다(GPU에는 추적 상태를 쓴다).
+  - `SetTexture`가 셰이더 읽기 상태가 아닌 텍스처(묶인 파이프라인 종류의 읽기 비트가 없거나 셰이더 읽기 밖의 비트가 있음)를 받으면 암묵 전이로 메운다(렌더 그래프를 거치지 않는 그리기). descriptor의 image layout을 색은 `SHADER_READ_ONLY_OPTIMAL`, 깊이·스텐실은 `DEPTH_STENCIL_READ_ONLY_OPTIMAL`로 썼기 때문이다. 깊이·스텐실 이미지는 `DepthRead`를 낀 읽기 상태도 같은 layout이므로 읽기 상태로 본다(개정 11). 렌더 그래프는 SRV 읽기 pass와 뒤 pass의 `DepthRead`를 한 상태로 합쳐 앞 pass에서 한 번 바꾸는데, 그 상태를 암묵 전이로 SRV로 바꾸면 추적 상태가 그래프와 어긋나 다음 전이의 before 검증이 실패한다(RS7c2 Forward+ 깊이 경계 시험에서 발견). D3D12는 `PIXEL_SHADER_RESOURCE` 비트만 본다.
+  - 검증 층을 켠 장치에서 `before`가 추적 상태와 다르면 `ValidationErrorCount`를 올리고 `LastError`에 남긴다(GPU에는 추적 상태를 쓴다). 이 엔진 자체 추적 오류(before 불일치·acquire before·split 목록 불일치·끝나지 않은 split)는 원인(텍스처 크기·형식·mip·slice·추적 상태·before·after)을 장치마다 처음 `MaxLoggedTrackedValidationErrors`(16)개까지 `Graphics.Vulkan.Validation` Warning으로 남기고 그 뒤로는 세기만 한다(개정 11 — 전에는 로그 없이 세기만 해서 원인을 알 수 없었다).
 - barrier API는 1.1 core `vkCmdPipelineBarrier`다(sync2는 1.3).
 - 업로드 묶음 명령 버퍼는 시작에 "앞 제출의 읽기 → 전송 쓰기"(WAR) 실행 의존, 끝에 "전송 쓰기 → 정점·index·셰이더 읽기" 메모리 의존을 둔다. 같은 queue의 제출 순서가 뒤 프레임까지 의존을 잇는다(사양 "Execution and Memory Dependencies"의 submission order 범위).
 - 한 묶음 안에서 같은 버퍼 구간을 두 번 쓰거나(초기 데이터 + 갱신, 갱신 두 번) 앞 복사가 쓴 구간을 원본으로 읽으면(초기 데이터 직후의 `ReadBuffer`) 두 복사는 순서가 없다. 그래서 묶음 안 버퍼 쓰기 구간을 기록하고 대상이나 원본이 겹치는 복사 앞에 TRANSFER_WRITE → TRANSFER_READ·WRITE barrier를 둔다(WAW·RAW, synchronization validation으로 RAW 경고가 사라지는 것을 확인했다). 이미지는 복사마다 layout 전이 barrier가 있어 해당 없다.
@@ -215,7 +215,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 주파수: `1e9 / timestampPeriod`를 가장 가까운 정수 Hz로 공개한다(`DeviceInfo::timestampFrequency`는 정수다). period가 정수 ns가 아닌 장치는 반올림만큼 변환 오차가 생긴다. disjoint 감지는 Vulkan에 없으므로 `timestampDisjointDetection` false다.
 - calibration: `VK_KHR_calibrated_timestamps`(없으면 EXT)의 `[DEVICE, 호스트]`. 호스트 domain은 Windows `QUERY_PERFORMANCE_COUNTER`(PlatformBase `MonotonicTicks`와 같은 QPC), Android `CLOCK_MONOTONIC`(같은 원천, ns)이다. 두 domain을 장치가 주지 않으면 `clockCalibration` false다. `uncertaintyNanoseconds`는 드라이버가 준 `maxDeviation`(ns)이다(UE는 버린다. Rocks는 오차를 공개한다).
 - debug marker: label 함수는 instance 확장 명령이라 `vkGetInstanceProcAddr`로 얻는다. `VK_EXT_debug_utils`가 켜져 있으면 `vkCmdBegin/EndDebugUtilsLabelEXT`(UTF-8 그대로, `MaxDebugMarkerNameBytes`로 자름)이고 `debugMarkers` 참이다. 없으면 거짓이고 두 호출은 아무것도 하지 않는다.
-- 검증 messenger: ERROR 심각도의 validation 종류(`VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT`) 메시지만 원자 계수로 센다(`ValidationErrorCount`). 로더·드라이버의 GENERAL 메시지(예: 레지스트리에 남은 implicit layer JSON을 열지 못함)는 API 사용 오류가 아니므로 로그로만 남긴다(2026-11-18, Epic overlay layer 항목이 남은 기계에서 확인). 메시지는 `Graphics.Vulkan.Validation` 범주(`LogGraphicsVulkanValidation`, 장치 생성·손실은 `LogGraphicsVulkan`, 둘 다 `Graphics/GraphicsLog.h`)에 Warning으로 메시지 ID마다 한 번 남긴다(LoggingSystem 13절). 콜백은 드라이버 스레드에서도 불리므로 직렬화를 전제하는 `ValidationMessageFilter` 대신 같은 규칙(표 `MaxLoggedValidationIds`가 차면 새 ID는 남기지 않고 개수만 센다)을 잠금 없이 원자 연산과 고정 크기 ID 표로 지킨다.
+- 검증 messenger: ERROR 심각도의 validation 종류(`VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT`) 메시지만 원자 계수로 센다(`ValidationErrorCount`). 로더·드라이버의 GENERAL 메시지(예: 레지스트리에 남은 implicit layer JSON을 열지 못함)는 API 사용 오류가 아니므로 로그로만 남긴다(2026-11-18, Epic overlay layer 항목이 남은 기계에서 확인). GENERAL 메시지는 ID 표에 넣지 않고 늘 남긴다(드물다. 그 ID — 보통 0 — 가 같은 번호의 validation 오류 로그를 가리지 않게 한다, 개정 11). 메시지는 `Graphics.Vulkan.Validation` 범주(`LogGraphicsVulkanValidation`, 장치 생성·손실은 `LogGraphicsVulkan`, 둘 다 `Graphics/GraphicsLog.h`)에 Warning으로 메시지 ID마다 한 번 남긴다(LoggingSystem 13절). 콜백은 드라이버 스레드에서도 불리므로 직렬화를 전제하는 `ValidationMessageFilter` 대신 같은 규칙(표 `MaxLoggedValidationIds`가 차면 새 ID는 남기지 않고 개수만 센다)을 잠금 없이 원자 연산과 고정 크기 ID 표로 지킨다.
 - 실패 보존: 장치 안 실패는 `LastError`에 "단계: VkResult 이름(값)"을 적는다. 생성 실패는 `DeviceCreateReport`(code·nativeCode = `VkResult`·stage·detail)로 돌려준다.
 
 ## 13. 스레드 모델(GX10·GX11)·셰이더 경로

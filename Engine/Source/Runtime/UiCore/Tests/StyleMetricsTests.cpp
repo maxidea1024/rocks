@@ -198,6 +198,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
     CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
+    CHECK(*core.Find<ChartStyle>(ChartStyleName) == DefaultChartStyle());
     CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
     CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
     CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
@@ -209,6 +210,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultNoticeBoxStyle() == NoticeBoxStyle{});
     CHECK(DefaultDropTargetStyle() == DropTargetStyle{});
     CHECK(DefaultOutputLogStyle() == OutputLogStyle{});
+    CHECK(DefaultChartStyle() == ChartStyle{});
     CHECK(DefaultMarkdownStyle() == MarkdownStyle{});
     CHECK(DefaultCheckBoxStyle().padding == CheckBoxStyle{}.padding);
     CHECK(DefaultTransparentCheckBoxStyle().padding == CheckBoxStyle{}.padding);
@@ -321,6 +323,12 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     REQUIRE(log);
     CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f && log->textInset == 5.0f &&
           log->filterLabelGap == 3.0f);
+    const ChartStyle* chart = core.Find<ChartStyle>(ChartStyleName);
+    REQUIRE(chart);
+    CHECK(chart->plotMargin == ChartPlotMargin && chart->legendSpacing == ChartLegendSpacing);
+    CHECK(chart->axisLabelGap == 5.0f && chart->legendSwatchGap == 5.0f);
+    CHECK(chart->readoutPadding == Vec4(ChartReadoutPaddingX, 5, ChartReadoutPaddingX, 5));
+    CHECK(chart->readoutGap == 10.0f && chart->flameTextIndent == 3.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 
@@ -466,4 +474,50 @@ TEST(UiCore_HostResolvesMetricsPerStyleRevision) {
     REQUIRE(host.SetStyles(registry.Value(), "Broken"));
     CHECK(host.Metric(SpacingSmallMetric) == 50.0f);
     CHECK(host.Metric(MenuLabelContentPaddingMetric) == Vec4(10, 2, 10, 2));
+}
+
+// 밀도 프리셋과 표준 집합 다시 만들기다(Docs/Design/UiToolkit 42.6절·42.7절 UWS5): 세 프리셋은
+// 표 값이고 유효하며, 다시 만들면 CoreStyle·EditorStyle이 새 단계 값이고 GameWidgetStyle은 같은
+// 집합이며 revision이 오른다. 잘못된 단계는 아무것도 바꾸지 않는다.
+TEST(UiCore_DensityPresetsRebuildStandardStyles) {
+    const StyleMetrics compact = DensityStyleMetrics(StyleDensity::Compact);
+    const StyleMetrics comfortable = DensityStyleMetrics(StyleDensity::Comfortable);
+    CHECK(DensityStyleMetrics(StyleDensity::Default) == DefaultStyleMetrics());
+    CHECK(compact.IsValid() && comfortable.IsValid());
+    CHECK(compact.spacing.xxSmall == 2.0f && compact.spacing.xSmall == 2.0f &&
+          compact.spacing.small == 3.0f && compact.spacing.medium == 6.0f &&
+          compact.spacing.large == 8.0f && compact.spacing.xLarge == 12.0f);
+    CHECK(comfortable.spacing.xSmall == 4.0f && comfortable.spacing.small == 6.0f &&
+          comfortable.spacing.medium == 10.0f && comfortable.spacing.large == 16.0f &&
+          comfortable.spacing.xLarge == 20.0f);
+    CHECK(compact.radius == DefaultStyleMetrics().radius &&
+          comfortable.radius == DefaultStyleMetrics().radius);
+
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleRegistry& styles = *registry.Value();
+    const SharedPtr<StyleSet> game = styles.FindSet(GameWidgetStyleName);
+    const SharedPtr<StyleSet> oldCore = styles.FindSet(CoreStyleName);
+    REQUIRE(game && oldCore);
+    const uint64 before = styles.Revision();
+    REQUIRE(RebuildStandardStyles(allocator, styles, comfortable));
+    CHECK(styles.Revision() > before);
+    CHECK(styles.FindSet(GameWidgetStyleName).Get() == game.Get());
+    CHECK(styles.FindSet(CoreStyleName).Get() != oldCore.Get());
+    const ButtonStyle* button = styles.FindSet(CoreStyleName)->Find<ButtonStyle>(ButtonStyleName);
+    REQUIRE(button);
+    // 기본 버튼 가로 여백은 large 단계다(UE ButtonPadding 12).
+    CHECK(button->normalPadding.x == comfortable.spacing.large);
+    const StyleSet* editor = styles.FindSetRaw(EditorStyleName);
+    REQUIRE(editor);
+    CHECK(editor->ParentName() == CoreStyleName);
+
+    // 잘못된 단계(줄어듦)는 InvalidArgument이고 집합을 바꾸지 않는다.
+    StyleMetrics broken = comfortable;
+    broken.spacing.small = 50.0f;
+    const StyleSet* kept = styles.FindSetRaw(CoreStyleName);
+    const uint64 revision = styles.Revision();
+    CHECK(RebuildStandardStyles(allocator, styles, broken).Error() == ErrorCode::InvalidArgument);
+    CHECK(styles.FindSetRaw(CoreStyleName) == kept && styles.Revision() == revision);
 }

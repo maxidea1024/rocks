@@ -628,6 +628,17 @@ void AudioDeviceContext::DrainGraphLogs(ClipEntry& entry) noexcept {
         platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&services.logDropped);
     stats_.graphLogDropped += dropped - entry.graphLogDroppedSeen;
     entry.graphLogDroppedSeen = dropped;
+    const uint64 unblended =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&services.waveTableUnblended);
+    if (unblended != entry.graphWaveTableUnblendedSeen) {
+        const uint64 added = unblended - entry.graphWaveTableUnblendedSeen;
+        stats_.graphWaveTableUnblended += added;
+        entry.graphWaveTableUnblendedSeen = unblended;
+        Log::Warning(LogAudioSoundGraph,
+                     "[{Playback}] Get WaveTable From Bank used the floor entry {Count} times: the "
+                     "bank is larger than the node buffer (add the bank to the graph's bank table)",
+                     playback, added);
+    }
 }
 
 void AudioDeviceContext::FillGraphWatches(ControlBatch& batch) noexcept {

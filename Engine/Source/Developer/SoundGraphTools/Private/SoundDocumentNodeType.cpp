@@ -27,6 +27,7 @@ constexpr StringView CategoryArrays = "Array";
 constexpr StringView CategoryDebug = "Debug";
 constexpr StringView CategoryTransmission = "Transmission";
 constexpr StringView CategoryModulation = "Modulation";
+constexpr StringView CategoryWaveTables = "WaveTables";
 // 모듈레이션 노드 칸 번호의 "없음"이다(3.57.44절 f7c).
 constexpr int32 NoModulationSlot = -1;
 constexpr StringView CategoryExternalIo = "External IO";
@@ -1222,6 +1223,13 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     WaveWriterType("Sound.WaveWriter.6", 6, "Wave Writer (6 ch)"),
     WaveWriterType("Sound.WaveWriter.7", 7, "Wave Writer (7 ch)"),
     WaveWriterType("Sound.WaveWriter.8", 8, "Wave Writer (8 ch)"),
+    // f10e WaveTable(3.57.47절)
+    RuntimeType("Sound.WaveTableEvaluate", "Sound.WaveTableEvaluate", NoSettings,
+                "Evaluate WaveTable", CategoryWaveTables),
+    RuntimeType("Sound.WaveTableBankEvaluate", "Sound.WaveTableBankEvaluate", NoSettings,
+                "Evaluate WaveTableBank", CategoryWaveTables),
+    RuntimeType("Sound.WaveTableGet", "Sound.WaveTableGet", NoSettings, "Get WaveTable From Bank",
+                CategoryWaveTables),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

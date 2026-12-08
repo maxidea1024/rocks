@@ -24,6 +24,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/FileRead.h>
+#include <Core/Optional.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/String.h>
@@ -35,6 +36,8 @@
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/Styles/StyleMetrics.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -116,6 +119,8 @@ constexpr StringView InlineLaneArgument = "--lane=inline";
 // 창마다 단계별 프레임 시간을 로그로 남긴다(Docs/Design/UiToolkit 19.5절 — 진단용).
 constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
+// 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
+constexpr StringView DensityArgument = "--density=";
 
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
@@ -177,7 +182,23 @@ int Run(launch::ApplicationContext& context) noexcept {
     StringView galleryContent;
     StringView webImageTestUrl;
     StringView webImagesGalleryTestUrl;
+    Optional<StyleDensity> density;
     for (StringView argument : context.Arguments()) {
+        if (argument.StartsWith(DensityArgument)) {
+            const StringView value = argument.SliceBytes(
+                DensityArgument.ByteCount(), argument.ByteCount() - DensityArgument.ByteCount());
+            if (value == "compact") {
+                density = StyleDensity::Compact;
+            } else if (value == "default") {
+                density = StyleDensity::Default;
+            } else if (value == "comfortable") {
+                density = StyleDensity::Comfortable;
+            } else {
+                Log::Error(LogUiDemo, "Invalid density: {Argument}", argument);
+                return StartArgumentExitCode;
+            }
+        }
+
         if (argument == "--web-images-priority-test") {
             webImagesPriorityTest = true;
         }
@@ -542,9 +563,21 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (snapshot) {
+        SharedPtr<StyleRegistry> densityStyles;
+        if (density) {
+            auto made = CreateStandardStyleRegistry(allocator, DensityStyleMetrics(*density));
+            if (!made) {
+                Log::Error(LogUiDemo, "The density style registry could not be made: {Error}",
+                           ErrorCodeName(made.Error()));
+                return 7;
+            }
+
+            densityStyles = made.Value();
+        }
+
         if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
                                                     gallery::GalleryWindow::TopLevelTabs,
-                                                    GalleryWidth, snapshotHeight);
+                                                    GalleryWidth, snapshotHeight, densityStyles);
             !captured) {
             Log::Error(LogUiDemo, "The gallery snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));

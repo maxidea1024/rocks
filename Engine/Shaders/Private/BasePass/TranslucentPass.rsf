@@ -22,7 +22,7 @@ float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
     const float3 surfaceColor =
-        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface);
+        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);
     const float3 color = surfaceColor * preExposure;
     // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
     float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);

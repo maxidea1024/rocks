@@ -289,6 +289,10 @@ void Application::SetStyleRegistry(SharedPtr<StyleRegistry> registry) noexcept {
     }
 }
 
+const SharedPtr<StyleRegistry>& Application::GetStyleRegistry() const noexcept {
+    return styles_;
+}
+
 Result<void> Application::SetAppStyle(StringView name) noexcept {
     if (!styles_) {
         return Result<void>::Failure(ErrorCode::NotReady);
