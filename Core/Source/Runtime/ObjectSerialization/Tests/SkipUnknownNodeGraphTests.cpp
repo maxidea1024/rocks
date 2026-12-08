@@ -36,12 +36,14 @@ public:
             }
         }
 
+        missing += diagnostic.kind == FieldDiagnosticKind::RequiredMissing ? 1 : 0;
         return Result<void>::Success();
     }
 
     uint32 byType = 0;
     uint32 byOuter = 0;
     uint32 byRequired = 0;
+    uint32 missing = 0;
     TypeId unknownType{};
     uint32 unknownIndex = 0;
 };
@@ -237,6 +239,32 @@ TEST(GraphSkipUnknown_RootCannotBeSkipped) {
     CHECK(LoadObjectGraph(scene.allocator, scene.target, scene.targetTypes,
                           scene.target.OwnerAccess(), bytes.View(), options)
               .Error() == ErrorCode::NotFound);
+}
+
+// 삭제 표지와 함께(Docs/Design/Prefab 13.5절 PF4b): R이 Required로 가리키는 H2를 삭제하면 LP9가
+// 켜져 있어도 R로 번지지 않는다(번지면 루트라 NotFound) — R의 needed는 null로 RequiredMissing
+// 하나이고, LP9 진단은 그대로 셋이며 삭제한 H2는 진단하지 않는다.
+TEST(GraphSkipUnknown_RemovedTargetDoesNotCascade) {
+    SkipScene scene;
+    REQUIRE(scene.ready);
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(scene.Save(bytes));
+    const uint8 skip[] = {0, 0, 0, 0, 1};
+    SkipDiagnostics diagnostics;
+    ObjectGraphLoadOptions options;
+    options.skipUnknownNodeTypes = true;
+    options.skipNodes = skip;
+    options.hooks = &diagnostics;
+    auto loaded = LoadObjectGraph(scene.allocator, scene.target, scene.targetTypes,
+                                  scene.target.OwnerAccess(), bytes.View(), options);
+    REQUIRE(loaded);
+    CHECK(diagnostics.byType == 1 && diagnostics.byOuter == 1 && diagnostics.byRequired == 1);
+    CHECK(diagnostics.missing == 1);
+    auto root =
+        scene.target.Resolve<ClassFlagHolder>(scene.target.OwnerAccess(), loaded.Value().Handle());
+    REQUIRE(root);
+    CHECK(root.Value().Get().Value()->strong.Handle().IsNull());
+    CHECK(root.Value().Get().Value()->needed.Handle().IsNull());
 }
 
 } // namespace skip_unknown_node_graph_tests_file

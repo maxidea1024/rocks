@@ -145,10 +145,29 @@ public:
     // graph 복원 2b 뒤 owner의 선언 subobject 상태를 맞춘다(Docs/Design/Prefab 10.4절): 소유 필드가
     // null이면 2a가 만든 subobject(Outer = owner, 이름 = 필드 도구 이름)로 되돌리고(선언
     // subobject의 파괴는 저장하지 않는다), 소유 목록을 "선언 subobject(표 순서) + 나머지 원소(지금
-    // 순서, 한 번씩)"로 다시 짠다(저장 뒤 클래스에 새로 생긴 subobject도 든다). 표가 없는 타입은
-    // 무동작이다. 오류(트랜잭션을 고정한다): owner 규칙, 소유 필드가 그 subobject가 아닌 다른
-    // 객체·subobject가 없음(CorruptData), 할당(OutOfMemory), 참조 쓰기.
+    // 순서, 한 번씩)"로 다시 짠다(저장 뒤 클래스에 새로 생긴 subobject도 든다). null 원소는
+    // 뺀다(건너뛴 노드를 가리키던 원소 — Docs/Design/Prefab 13.5절). 표도 소유 목록 지정자
+    // (SubobjectList)도 없는 타입은 무동작이고, 바뀐 것이 없으면 목록을 쓰지 않는다.
+    // 오류(트랜잭션을 고정한다): owner 규칙, 소유 필드가 그 subobject가 아닌 다른 객체·subobject가
+    // 없음 (CorruptData), 할당(OutOfMemory), 참조 쓰기.
     Result<void> RestoreDeclaredSubobjectList(ObjectHandle owner) noexcept;
+
+    // owner(이 트랜잭션의 공개 전 객체)의 소유 목록(ROCKS_CLASS(SubobjectList) 필드) 끝에 item을
+    // 붙인다(Docs/Design/Prefab 13.5절 — 프리팹 인스턴스에 더한 컴포넌트를 소유 Actor 목록에 넣는
+    // 경로). item은 Outer가 owner인 생존 객체이거나 이 트랜잭션의 공개 전 객체다.
+    //
+    // 오류(트랜잭션을 그 오류로 고정한다): 트랜잭션 상태, owner가 이 트랜잭션의 객체가 아님
+    // (StaleHandle 등 AcquireType 규칙), owner 타입에 소유 목록 지정자가 없음·item null·item의
+    // Outer가 owner가 아님·이미 목록에 있음(InvalidArgument), item이 생존·이 트랜잭션 객체가 아님
+    // (StaleHandle), item 타입이 목록 원소 기대 타입을 만족하지 않음(TypeMismatch), 할당
+    // (OutOfMemory), 참조 쓰기 오류.
+    //
+    // 사용 예:
+    //   auto light = transaction.Create<LightComponent>(type, actor, "Light");
+    //   if (auto appended = transaction.AppendToSubobjectList(actor, light.Value()); !appended) {
+    //       return appended;
+    //   }
+    Result<void> AppendToSubobjectList(ObjectHandle owner, ObjectHandle item) noexcept;
 
     // outer를 Outer로 쓸 때의 요약이다(ObjectRegistry::DescribeOuter와 같고 이 트랜잭션의 공개 전
     // 객체도 받는다). 트랜잭션 상태(클래스 주석의 규칙) → outer가 null이면 InvalidArgument →
