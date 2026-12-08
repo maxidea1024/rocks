@@ -1,0 +1,16 @@
+# 애니메이션 런타임
+
+기준일: 2026-12-08, 개정 1(첫 설계 — 범위·단계 AR1–AR6, AR1 명세).
+
+컴포넌트 카탈로그 CR19(애니메이션 런타임)의 설계다. 쿠킹된 스켈레톤·스킨 메시·클립([메시·스켈레톤·애니메이션 에셋](../MeshAnimationAssets/README.ko.md) 6·7절)을 받아 본 pose를 평가하고, 섞고, root motion·이벤트를 뽑고, 소켓·skinning 행렬을 낸다. 쓰는 쪽은 skinned 컴포넌트(카탈로그 CM7)와 렌더러(RS12 — skinned 메시 그리기)다.
+
+- 배경: 사용자 결정(2026-12-08 "진행하자"). CM7·RS12·PhysicalAnimationComponent가 모두 이 런타임을 기다린다. 렌더에 기대지 않으므로 RS12보다 먼저 한다.
+- UE 근거: UE 5.8.4 로컬 클론 `C:\github\UnrealEngine`(읽기 전용). 경로 약어 `E/` = `Engine/Source/Runtime/Engine`, `C/` = `Engine/Source/Runtime/Core`. UE 이름은 대응표와 근거에만 쓴다.
+- 좌표·단위·회전은 UE 5.8과 같다(왼손, +Z 위, cm). 본 pose는 `Transform3f`다(Core `Transform.h`의 대량 경로 계약 — UE `FTransform3f` 본 변환).
+
+## 목차
+
+- [1. 범위와 결정](01-Summary.ko.md)
+- [2. UE 5.8 대응](02-UeMapping.ko.md)
+- [3. AR1 — 뼈대 연결·pose·필요 본](03-PoseSkeleton.ko.md)
+- [4. 단계](04-Stages.ko.md)
