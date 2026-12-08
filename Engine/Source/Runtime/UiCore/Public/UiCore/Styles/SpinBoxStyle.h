@@ -22,6 +22,9 @@ struct SpinBoxStyle {
     // 글자 칸 여백(왼·위·오른·아래)과 채움 막대 안쪽 여백이다(UE TextPadding·InsetPadding).
     Vec4 textPadding{};
     Vec4 insetPadding{};
+    // 칸 전체 내용 여백이다(UE는 SSpinBox ContentPadding 인자 (2, 1) — Rocks는 테마가 바꾸도록
+    // 스타일에 둔다, Docs/Design/UiToolkit 42장).
+    Vec4 contentPadding{};
     bool operator==(const SpinBoxStyle&) const noexcept = default;
 };
 

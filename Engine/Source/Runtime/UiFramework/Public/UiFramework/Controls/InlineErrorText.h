@@ -13,11 +13,10 @@ class TextShaper;
 // 오류 글자 상자 값이다(UE SErrorText — SErrorText.cpp: 바탕 ErrorReporting.Box, 기본 색
 // ErrorReporting.BackgroundColor (0.35, 0, 0)·경고 WarningBackgroundColor (0.828, 0.364, 0.003)
 // (StarshipCoreStyle.cpp 262–266행), 여백 (3, 0), 처음 오류 때 0.15초 세로 펼침). 바탕 모서리는
-// TextBlockHighlightShape 9분할(3/8)을 둥근 상자로 근사한다.
+// TextBlockHighlightShape 9분할(3/8)을 둥근 상자로 근사한다. 여백·반경은 테마 키
+// "ErrorText.Padding"·"ErrorText.CornerRadius"(Docs/Design/UiToolkit 42장)다.
 inline constexpr LinearColor ErrorTextBackground{0.35f, 0.0f, 0.0f, 1.0f};
 inline constexpr LinearColor WarningTextBackground{0.828f, 0.364f, 0.003f, 1.0f};
-inline constexpr Vec4 ErrorTextPadding{3, 0, 3, 0};
-inline constexpr float ErrorTextCornerRadius = 3;
 inline constexpr double ErrorRolloutSeconds = 0.15;
 
 // 오류 글자 상자다(Docs/Design/UiToolkit 31.3절 — UE SErrorText): 둥근 바탕 + 흰 글자. 오류가
@@ -60,7 +59,12 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
+    Result<void> ApplyBackground() noexcept;
+
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<RolloutBox> rollout_;
@@ -69,6 +73,8 @@ private:
     Text error_;
     float fontSize_ = 0;
     Visibility shown_ = Visibility::Visible;
+    LinearColor background_ = ErrorTextBackground;
+    float cornerRadius_ = DefaultMetricValue(ErrorTextCornerRadiusMetric);
 };
 
 } // namespace rocks::ui

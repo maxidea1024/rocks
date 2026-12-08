@@ -10,8 +10,6 @@ inline constexpr StringView VectorMultipleValuesText = "Multiple Values";
 // 성분 칸 끌기 기본값이다(UE SVectorInputBox SpinDelta·LinearDeltaSensitivity 기본 1).
 inline constexpr double VectorDefaultSpinDelta = 1.0;
 inline constexpr int32 VectorDefaultLinearDeltaSensitivity = 1;
-// 성분 칸 레이블 여백이다(UE LabelPadding(FMargin(3))).
-inline constexpr Vec4 VectorLabelPadding{3.0f, 3.0f, 3.0f, 3.0f};
 
 // 벡터 입력이다(UE SNumericVectorInputBox — Docs/Design/UiToolkit 24.7절). 성분 2–4개마다 숫자 입력
 // 칸을 가로로 같은 폭씩 둔다. 성분 값은 따로 비울 수 있고(여러 대상을 골라 값이 다름 — "Multiple
@@ -93,6 +91,10 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+protected:
+    // 색 막대 레이블 여백(테마 키 "VectorInputBox.LabelPadding")을 칸마다 다시 넣는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     Result<void> BuildEntry(uint32 component) noexcept;

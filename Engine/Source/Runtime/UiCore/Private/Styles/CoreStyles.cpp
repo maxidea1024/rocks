@@ -467,6 +467,9 @@ SpinBoxStyle MakeSpinBoxStyle(const StyleMetrics& metrics) noexcept {
     spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     spin.textPadding = SpinBoxTextPadding;
     spin.insetPadding = SpinBoxInsetPadding;
+    // UE SSpinBox ContentPadding (2, 1) — xxSmall·hairline.
+    spin.contentPadding = {metrics.spacing.xxSmall, metrics.spacing.hairline,
+                           metrics.spacing.xxSmall, metrics.spacing.hairline};
     return spin;
 }
 

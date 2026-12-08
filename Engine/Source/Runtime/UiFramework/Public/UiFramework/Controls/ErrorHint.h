@@ -11,8 +11,8 @@ class RolloutBox;
 class TextShaper;
 
 // 오류 아이콘 값이다(UE SErrorHint — SErrorHint.cpp: Icons.Error 16, 여백 (3, 0) 가운데, 빈 오류면
-// Hidden(자리 유지 — 55–60행), 처음 오류 때 0.15초 펼침).
-inline constexpr Vec4 ErrorHintPadding{3, 0, 3, 0};
+// Hidden(자리 유지 — 55–60행), 처음 오류 때 0.15초 펼침). 여백은 테마 키 "ErrorText.Padding"
+// (ErrorTextPaddingMetric — Docs/Design/UiToolkit 42장)이다.
 
 // 오류 아이콘이다(Docs/Design/UiToolkit 31.3절 — UE SErrorHint): 오류 아이콘(Error 색)과 툴팁(오류
 // 글자). 오류가 없으면 Hidden이라 자리를 그대로 차지한다(InlineErrorText의 Collapsed와 다르다). 빈
@@ -46,6 +46,9 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     Result<SharedPtr<Element>> MakeErrorToolTip() noexcept;
 
@@ -54,6 +57,7 @@ private:
     SharedPtr<RolloutBox> rollout_;
     SharedPtr<Frame> icon_;
     Text error_;
+    Vec4 padding_ = DefaultMetricValue(ErrorTextPaddingMetric);
 };
 
 } // namespace rocks::ui

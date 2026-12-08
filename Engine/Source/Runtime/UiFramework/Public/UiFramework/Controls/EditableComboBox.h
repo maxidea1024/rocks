@@ -17,11 +17,10 @@ class HorizontalStack;
 class TextComboBox;
 class TextShaper;
 
-// 편집 콤보 값이다(UE SEditableComboBox.h 105–347행: 버튼은 NoBorder·안 여백 2·칸 여백 1, 아이콘
-// 12(더하기 PlusSymbol·지우기 Cross·이름 바꾸기 ellipsis — StarshipCoreStyle.cpp 1650–1653행), 확인
-// 16, 콤보 여백 (4, 2), 목록 최대 높이 450).
-inline constexpr float EditableComboButtonPadding = 2;
-inline constexpr float EditableComboSlotPadding = 1;
+// 편집 콤보 값이다(UE SEditableComboBox.h 105–347행: 버튼은 NoBorder·안 여백 2·칸 여백 1(테마 키
+// "EditableComboBox.ButtonPadding"·"EditableComboBox.SlotPadding" — Docs/Design/UiToolkit 42장),
+// 아이콘 12(더하기 PlusSymbol·지우기 Cross·이름 바꾸기 ellipsis — StarshipCoreStyle.cpp
+// 1650–1653행), 확인 16, 콤보 여백 (4, 2), 목록 최대 높이 450).
 
 // 편집 콤보다(Docs/Design/UiToolkit 31.7절 — UE SEditableComboBox): 평소에는 문자열 콤보 + 이름
 // 바꾸기 버튼, 이름 바꾸기 중에는 같은 자리에 편집 상자 + 확인 버튼을 보인다. 오른쪽 끝에 더하기·
@@ -75,6 +74,9 @@ public:
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon, Vec2 size,

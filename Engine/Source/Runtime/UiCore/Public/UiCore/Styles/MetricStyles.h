@@ -80,15 +80,98 @@ inline constexpr MetricKey<Vec4> MenuLabelContentPaddingMetric{
                     MenuLabelContentHorizontalPadding, m.spacing.xxSmall};
     }};
 
+// UiFramework 입력 부품 키다(42.7 UWS2a). 단계 밖 UE 값은 이름 있는 상수로 둔다.
+// - 오류 글자 여백 (3, 0, 3, 0)·반경 3: UE SErrorText·SErrorHint·SEditableTextBox 오류 팝업이 같은
+//   값을 쓴다(InlineErrorText·ErrorHint·EditableTextBox 오류 팝업 — 한 키).
+// - 검색 상자: 아이콘 앞 4, 결과 글자 (5, 0, 2, 0)·위/아래 단추 내용 좌우 5(UE SSearchBox 62·85·
+//   109행).
+// - 숫자 칸: 바깥 레이블 여백 (3, 0, 3, 0), 활성 토글 좌우 1, 좁은 색 레이블 글자 (1, 0, 6, 0)·
+//   바탕 반경 3(UE SNumericEntryBox BuildLabel), 벡터 칸 색 막대 여백 3.
+// - 제안 상자: 목록 판 여백 2·행 내용 (4, 1). 편집 콤보: 아이콘 단추 내용 2·칸 여백 1.
+inline constexpr float SearchResultLeadingPadding = 5.0f;
+inline constexpr float SearchResultButtonPadding = 5.0f;
+inline constexpr float NumericLabelTextTrailingPadding = 6.0f;
+inline constexpr MetricKey<float> ErrorTextCornerRadiusMetric{
+    "ErrorText.CornerRadius", 11, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.radius.medium; }};
+inline constexpr MetricKey<float> SearchBoxIconPaddingMetric{
+    "SearchBox.IconPadding", 12, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> SearchBoxResultButtonPaddingMetric{
+    "SearchBox.ResultButtonPadding", 13, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return SearchResultButtonPadding; }};
+inline constexpr MetricKey<float> NumericEntryLabelCornerRadiusMetric{
+    "NumericEntry.LabelCornerRadius", 14, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.radius.medium; }};
+inline constexpr MetricKey<float> SuggestionPopupPaddingMetric{
+    "SuggestionTextBox.PopupPadding", 15, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> EditableComboButtonPaddingMetric{
+    "EditableComboBox.ButtonPadding", 16, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> EditableComboSlotPaddingMetric{
+    "EditableComboBox.SlotPadding", 17, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.hairline; }};
+inline constexpr MetricKey<Vec4> ErrorTextPaddingMetric{
+    "ErrorText.Padding", 2, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return Vec4{m.spacing.xSmall, 0, m.spacing.xSmall, 0}; }};
+inline constexpr MetricKey<Vec4> SearchBoxResultTextPaddingMetric{
+    "SearchBox.ResultTextPadding", 3, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{SearchResultLeadingPadding, 0, m.spacing.xxSmall, 0};
+    }};
+inline constexpr MetricKey<Vec4> NumericEntryLabelPaddingMetric{
+    "NumericEntry.LabelPadding", 4, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return Vec4{m.spacing.xSmall, 0, m.spacing.xSmall, 0}; }};
+inline constexpr MetricKey<Vec4> NumericEntryTogglePaddingMetric{
+    "NumericEntry.TogglePadding", 5, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.hairline, 0, m.spacing.hairline, 0};
+    }};
+inline constexpr MetricKey<Vec4> NumericEntryLabelTextPaddingMetric{
+    "NumericEntry.LabelTextPadding", 6, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.hairline, 0, NumericLabelTextTrailingPadding, 0};
+    }};
+inline constexpr MetricKey<Vec4> VectorInputLabelPaddingMetric{
+    "VectorInputBox.LabelPadding", 7, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xSmall, m.spacing.xSmall, m.spacing.xSmall, m.spacing.xSmall};
+    }};
+inline constexpr MetricKey<Vec4> SuggestionRowPaddingMetric{
+    "SuggestionTextBox.RowPadding", 8, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
+    }};
+
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
-    &SpacingHairlineMetric, &SpacingXXSmallMetric, &SpacingXSmallMetric, &SpacingSmallMetric,
-    &SpacingMediumMetric,   &SpacingLargeMetric,   &SpacingXLargeMetric, &RadiusSmallMetric,
-    &RadiusMediumMetric,    &RadiusControlMetric,  &RadiusLargeMetric,
+    &SpacingHairlineMetric,
+    &SpacingXXSmallMetric,
+    &SpacingXSmallMetric,
+    &SpacingSmallMetric,
+    &SpacingMediumMetric,
+    &SpacingLargeMetric,
+    &SpacingXLargeMetric,
+    &RadiusSmallMetric,
+    &RadiusMediumMetric,
+    &RadiusControlMetric,
+    &RadiusLargeMetric,
+    // UWS2a 입력 부품.
+    &ErrorTextCornerRadiusMetric,
+    &SearchBoxIconPaddingMetric,
+    &SearchBoxResultButtonPaddingMetric,
+    &NumericEntryLabelCornerRadiusMetric,
+    &SuggestionPopupPaddingMetric,
+    &EditableComboButtonPaddingMetric,
+    &EditableComboSlotPaddingMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
     &MenuLabelContentPaddingMetric,
+    // UWS2a 입력 부품.
+    &ErrorTextPaddingMetric,
+    &SearchBoxResultTextPaddingMetric,
+    &NumericEntryLabelPaddingMetric,
+    &NumericEntryTogglePaddingMetric,
+    &NumericEntryLabelTextPaddingMetric,
+    &VectorInputLabelPaddingMetric,
+    &SuggestionRowPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =
@@ -135,5 +218,11 @@ constexpr bool MetricKeyTableConsistent() noexcept {
 }
 
 static_assert(MetricKeyTableConsistent<float>() && MetricKeyTableConsistent<Vec4>());
+
+// 기본 단계에서의 키 값이다(등록부 없는 부품·시험의 기준값).
+template <typename T>
+T DefaultMetricValue(const MetricKey<T>& key) noexcept {
+    return key.defaultValue(DefaultStyleMetrics());
+}
 
 } // namespace rocks::ui
