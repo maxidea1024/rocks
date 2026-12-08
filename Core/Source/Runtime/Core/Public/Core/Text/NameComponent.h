@@ -11,8 +11,9 @@
 // 경로의 구성 요소가 같은 규칙을 쓴다.
 //
 // 언제 쓰나: 사람이 입력한 이름을 Registry·경로에 넣기 전에 검사할 때, 같은 이름 공간 안의 유일성을
-// 대소문자·정규화 형태와 무관하게 비교할 때. 이 함수들은 정규화하지 않는다 — 비 NFC 입력은 거부하고
-// 정규화는 입력 계층(경로 정책·명령행)이 한다.
+// 대소문자·정규화 형태와 무관하게 비교할 때. 검사·키 함수는 정규화하지 않는다 — 비 NFC 입력은
+// 거부하고 정규화는 입력 계층(경로 정책·명령행)이 한다. 아무 이름을 규칙에 맞게 고치는
+// AppendCleanNameComponent만 NFC로 정규화한다(입력 계층 도우미다).
 //
 // 규칙: UTF-8 NFC, 1–64 byte, 허용 문자는 General_Category L*·N*·M*와 '_'·'-'(첫 문자는 L*·N*),
 // Default_Ignorable_Code_Point 거부(L*·M*이어도), Windows 예약 이름(대소문자 무시 CON PRN AUX NUL
@@ -76,5 +77,28 @@ ROCKS_CORE_API Result<void> ValidateNameComponent(StringView component, Allocato
 //   // "Body"·"BODY"·"body"는 같은 키 "body"다.
 ROCKS_CORE_API Result<void> TryMakeNameComponentKey(StringView component,
                                                     StringBuilderBase& out) noexcept;
+
+// 아무 UTF-8 이름(파일 이름 줄기·다른 엔진의 경로 구성 요소)을 이름 구성 요소 규칙의 문자에 맞게
+// 고쳐 out 뒤에 붙인다(UE ObjectTools::SanitizeObjectName에 해당 — Docs/Design/RocksStrata 23.3절,
+// UnrealExchange 9.1절). 순서: NFC 정규화 → 받지 않는 code point(Default_Ignorable 포함)를 '_'로 →
+// 정리한 첫 문자가 L*·N*가 아니면 prefix를 앞에 → Windows 예약 이름이면 prefix를 앞에 → 다시 NFC
+// (prefix 뒤 결합 문자가 합성될 수 있다). 빈 입력은 prefix만이다. 길이는 자르지 않는다 — 64 byte를
+// 넘을 수 있으므로 호출자가 자르거나(code point 경계) 해시 접미를 붙인다.
+//
+// 인자:
+// - original: 고칠 이름(호출 동안만 빌린다). 잘못된 UTF-8은 InvalidArgument다.
+// - prefix: 앞에 붙일 이름이다. 그 자체로 이름 구성 요소 규칙을 지켜야 한다(아니면
+//   InvalidArgument).
+// - out: 결과를 붙일 곳(임시 저장소도 out의 allocator로 할당한다). 실패하면 호출 전 내용 그대로다.
+//
+// 반환: 문자 바꾸기·prefix 붙이기를 했으면 참, 아니면 거짓(NFC 정규화만으로 byte가 달라진 것은
+// 거짓 — 같은 이름의 다른 표기다). 할당 실패는 그 오류다.
+//
+// 사용 예:
+//   StringBuilder<64> name(allocator);
+//   auto cleaned = AppendCleanNameComponent("My Rock.v2", "Asset", name);   // "My_Rock_v2", 참
+//   (void)AppendCleanNameComponent("_Shared", "U", other);                // "U_Shared", 참
+ROCKS_CORE_API Result<bool> AppendCleanNameComponent(StringView original, StringView prefix,
+                                                     StringBuilderBase& out) noexcept;
 
 } // namespace rocks

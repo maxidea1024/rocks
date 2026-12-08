@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetIndexWatch.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -71,6 +72,13 @@ struct EditorAssetSessionConfig {
     WorkerScheduler* scheduler = nullptr;
     // 패키지 읽기의 엔진 버전이다(비면 build::CurrentEngineVersion — 시험은 시험 패키지의 버전).
     EngineVersion engineVersion{};
+    // 임포터 표다(Docs/Design/RocksStrata 23장 STD51 — 제품은 RegisterProductImporters로 채운
+    // 표, 시험은 시험 임포터). null이면 Import·Reimport는 InvalidArgument다. 표는 세션보다 오래
+    // 산다(세션 types에 묶인 표).
+    AssetImporterTable* importers = nullptr;
+    // 원본 하나의 임포터 선택 번역기다(제품은 TranslateTextureImportArguments — DDS 머리의 차원).
+    // 없으면 확장자 기본 임포터만 쓴다.
+    AssetImportTranslator importTranslator{};
 };
 
 class ROCKS_EDITORBACKEND_API EditorAssetSession {
@@ -182,6 +190,46 @@ public:
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
 
+    // 임포트를 할 수 있는지다(열렸고 임포터 표가 있다 — 23장 STD51).
+    bool CanImport() const noexcept {
+        return open_ && importers_ != nullptr;
+    }
+
+    // 임포터 표다(없으면 null — 파일 열기 대화상자의 형식 필터).
+    const AssetImporterTable* Importers() const noexcept {
+        return importers_;
+    }
+
+    // sourceFile(절대 OS 경로)을 새로 임포트할 때 고를 임포터다(23.4절 — 번역기가 고른 이름, 없으면
+    // 확장자 기본). 고를 수 없으면 null이다(표 없음·기본 확장자 없음·번역 실패 — 번역 실패는
+    // Warning). 번역기가 원본 머리를 읽을 수 있다(DDS).
+    const AssetImporter* FindImporter(StringView sourceFile) noexcept;
+
+    // Import: sourceFile(절대 OS 경로 — 원본 하나)을 targetPath(`/Game` 아래 논리 경로 — 새
+    // 패키지)로 임포트한다(23장 STD51·23.3절 4). 쓰기 구간 → 임포터 선택(FindImporter와 같은 규칙,
+    // 번역 원본·옵션 대입 포함) → AssetService::Import. 성공하면 report.path·id = 주 출력,
+    // report.imported = 만든 패키지 경로(주 출력 먼저, 그다음 추가 출력 — 임포터 순서)이고, 만든
+    // 패키지마다 Import 단계를 기록 하나에 남긴다(묶음 안이면 대기 기록에). 서비스 경고는
+    // report.warnings다. 오류: 열리지 않음·임포터 표 없음·대상 마운트가 `/Game`이 아님
+    // InvalidArgument(진단 None), 대상 경로 규칙 InvalidPath, 임포터를 고를 수 없음
+    // UnsupportedSourceFormat / Unsupported, BeginWrite·서비스의 오류(진단은 report.diagnostic).
+    Result<void> Import(StringView sourceFile, StringView targetPath,
+                        AssetOperationReport& report) noexcept;
+    // Reimport: path의 소유 기록대로 다시 임포트한다(id·경로 유지 — 되돌리기 기록을 남기지 않는다,
+    // 23장 STD51). newSource가 비지 않으면 그 파일이 새 원본 전체다(원본 바꾸기 — 역할 없는 원본
+    // 하나, "Reimport with New File"·충돌 Overwrite). 기록 출력(주 출력과 같은 owner의 색인 항목)이
+    // 열려 있으면 먼저 닫는다 — dirty인데 discardChanges가 거짓이면 Busy와 report.unsavedEdits,
+    // 닫기는 closer가 있으면 그것으로. report.path·id는 주 출력, report.imported는 결과의 주
+    // 출력·추가 출력 경로다. 오류: 열리지 않음·표 없음 InvalidArgument, 경로 규칙 InvalidPath,
+    // Busy(dirty·closer 거부), BeginWrite·서비스의 오류(기록 없음·참조 기록 InvalidArgument 등).
+    Result<void> Reimport(StringView path, StringView newSource, bool discardChanges,
+                          AssetOperationReport& report) noexcept;
+    // ImportStatus: path의 임포트 기록 상태다(AssetService::ImportStatus 통과 — 잠금 없음,
+    // 패키지를 열지 않는다). 오류: 열리지 않음 InvalidArgument, 서비스의 오류(진단은
+    // report.diagnostic — 기록 없음은 InvalidArgument·진단 None).
+    Result<void> ImportStatus(StringView path, AssetImportStatus& out,
+                              AssetOperationReport& report) noexcept;
+
     // 되돌리기 기록부다(22.5절 ST8a5a — 조작 넷이 성공하면 단계를 남긴다, report.recorded).
     const AssetOperationHistory& History() const noexcept {
         return history_;
@@ -266,6 +314,23 @@ private:
     // force는 삭제가 Force로 지워졌는지다(단계에 남긴다). 실패는 Warning이다(조작은 성공 그대로).
     void Record(AssetOperationKind kind, StringView before, bool force,
                 AssetOperationReport& report) noexcept;
+    // 임포트가 만든 패키지들(report.imported·importedIds)의 Import 단계를 기록 하나로 남긴다
+    // (source는 원본 OS 경로 — 표시용 before). 실패는 Warning이다.
+    void RecordImport(StringView source, Span<const AssetId> ids,
+                      AssetOperationReport& report) noexcept;
+    // 번역기·확장자로 임포터를 고른다. importer는 고른 이름(strings가 쥘 수 있다),
+    // sources·options는 번역 결과(비면 원본 그대로·옵션 없음)다. 고르지 못하면 importer가 빈 채
+    // 성공한다.
+    Result<void> ChooseImporter(StringView sourceFile, AssetImportTranslation& translation,
+                                StringView& importer) noexcept;
+    // Reimport 전에 path(주 출력 id)와 같은 owner의 열린 출력을 닫는다(ClosePackages).
+    Result<void> CloseForReimport(AssetId owner, bool discardChanges,
+                                  AssetOperationReport& report) noexcept;
+    // ids 중 열린 패키지를 모두 닫는다(재임포트 전·임포트 undo 전 — 23장 STD51). 하나라도
+    // dirty인데 discardChanges가 아니면 아무것도 닫지 않고 Busy와 report.unsavedEdits·id·path다.
+    // closer가 있으면 그것으로 닫는다.
+    Result<void> ClosePackages(Span<const AssetId> ids, bool discardChanges,
+                               AssetOperationReport& report) noexcept;
     // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
     void EndGroup(uint64 generation) noexcept;
     // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에 넘긴다.
@@ -301,6 +366,8 @@ private:
     PackageReadOptions read_;
     AssetDatabaseLock lock_;
     AssetPackageCloser* closer_ = nullptr;
+    AssetImporterTable* importers_ = nullptr;
+    AssetImportTranslator translator_{};
     AssetOperationHistory history_;
     // 열린 묶음의 단계를 모으는 대기 기록이다(가장 바깥 묶음이 끝날 때 기록부에 들어간다).
     AssetOperationRecord pending_;

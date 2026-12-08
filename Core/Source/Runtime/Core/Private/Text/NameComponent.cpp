@@ -218,4 +218,92 @@ Result<void> TryMakeNameComponentKey(StringView component, StringBuilderBase& ou
     return Result<void>::Success();
 }
 
+namespace {
+
+// 정리에서 받지 않는 code point를 바꾸는 문자다.
+constexpr StringView CleanReplacement = "_";
+
+// 이름 구성 요소에 그대로 둘 수 있는 code point인지다(규칙의 허용 문자 — Default_Ignorable 제외).
+bool IsKeptCodePoint(char32_t point) noexcept {
+    if (point == U'_' || point == U'-') {
+        return true;
+    }
+
+    if (IsDefaultIgnorable(point)) {
+        return false;
+    }
+
+    const GeneralCategory category = GetGeneralCategory(point);
+    return IsLetterOrNumber(category) || IsMark(category);
+}
+
+} // namespace
+
+Result<bool> AppendCleanNameComponent(StringView original, StringView prefix,
+                                      StringBuilderBase& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    if (auto valid = ValidateNameComponent(prefix, allocator); !valid) {
+        return Result<bool>::Failure(valid.Error());
+    }
+
+    StringBuilder<MaxNameComponentBytes> normalized(allocator);
+    if (auto made = TryNormalize(NormalizationForm::NFC, original, normalized); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    // 1. 받지 않는 code point를 '_'로 바꾼다. 2. 정리한 첫 문자가 L*·N*가 아니면 prefix를 붙인다
+    // (L*이어도 Default_Ignorable이면 '_'가 된다). NFC 결과는 유효한 UTF-8이므로 순회 준비는
+    // 실패하지 않는다. 빈 입력은 prefix만 남는다.
+    StringBuilder<MaxNameComponentBytes> cleaned(allocator);
+    bool changed = normalized.ByteCount() == 0;
+    bool first = true;
+    if (changed) {
+        cleaned.Append(prefix);
+    }
+
+    const CodePointRange points = normalized.View().TryCodePoints().Value();
+    for (auto at = points.begin(); at != points.end(); ++at) {
+        const char32_t point = *at;
+        const bool kept = IsKeptCodePoint(point);
+        const bool prefixed = first && !(kept && IsLetterOrNumber(GetGeneralCategory(point)));
+        first = false;
+        changed = changed || prefixed || !kept;
+        auto next = at;
+        ++next;
+        const StringView bytes(at.Position(), static_cast<usize>(next.Position() - at.Position()));
+        cleaned.Append(prefixed ? prefix : StringView()).Append(kept ? bytes : CleanReplacement);
+    }
+
+    if (auto status = cleaned.Status(); !status) {
+        return Result<bool>::Failure(status.Error());
+    }
+
+    // 3. Windows 예약 이름이면 prefix를 붙인다(판정은 위 규칙 — 할당 실패만 그 오류다).
+    NameComponentError reason = NameComponentError::None;
+    if (auto valid = ValidateNameComponent(cleaned.View(), allocator, &reason);
+        !valid && reason == NameComponentError::None) {
+        return Result<bool>::Failure(valid.Error());
+    }
+
+    const bool reserved = reason == NameComponentError::ReservedDeviceName;
+    changed = changed || reserved;
+    StringBuilder<MaxNameComponentBytes> named(allocator);
+    named.Append(reserved ? prefix : StringView()).Append(cleaned.View());
+    if (auto status = named.Status(); !status) {
+        return Result<bool>::Failure(status.Error());
+    }
+
+    // 4. prefix 뒤에 결합 문자가 오면 합성될 수 있으므로 다시 NFC로 정규화한다.
+    StringBuilder<MaxNameComponentBytes> composed(allocator);
+    if (auto made = TryNormalize(NormalizationForm::NFC, named.View(), composed); !made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    if (auto appended = out.TryAppend(composed.View()); !appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    return Result<bool>::Success(changed);
+}
+
 } // namespace rocks

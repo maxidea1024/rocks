@@ -4,12 +4,14 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <ProductAssetHooks/ProductAssetHooks.h>
+#include <TextureTools/TextureImport.h>
 
 namespace rocks::editor {
 
 ShellAssets::ShellAssets(Allocator& allocator, ModuleLoader& modules) noexcept
     : types_(allocator, modules), hooks_(allocator, types_.Types()), hookTokens_(allocator),
-      session_(allocator), events_(allocator) {
+      importers_(allocator, types_.Types()), importerTokens_(allocator), session_(allocator),
+      events_(allocator) {
 }
 
 Result<void> ShellAssets::Open(StringView projectDirectory) noexcept {
@@ -26,11 +28,22 @@ Result<void> ShellAssets::Open(StringView projectDirectory) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterProductImporters(&productImporters_, importers_, importerTokens_);
+        !registered) {
+        Log::Error(LogEditorFramework,
+                   "The product asset importers could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
     EditorAssetSessionConfig config;
     config.projectRoot = projectDirectory;
     config.types = &types_.Types();
     config.names = &types_.Names();
     config.hooks = &hooks_;
+    // 임포터 표와 원본 하나의 임포터 선택 번역기다(23장 STD51 — DDS 머리의 차원).
+    config.importers = &importers_;
+    config.importTranslator = {&TranslateTextureImportArguments, nullptr};
     // 원인(배치·색인·휴지통)은 세션이 Error로 남긴다.
     if (auto opened = session_.Open(config); !opened) {
         Log::Error(LogEditorFramework, "The asset session could not be opened ({Error})",
