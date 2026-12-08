@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 11(2026-12-08 — ST8a4 구현). 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 12(2026-12-08 — ST8a5 설계). 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -131,6 +131,34 @@ public:
 11. 미룬 일 없음: ST8a4에는 다음 프레임으로 미루는 일(견본 `ScheduleDeferred` — 이름 편집·확정 뒤 보이기)이 없다. 이동·필터·정렬은 그 자리에서 다시 채운다(폴더 이동은 선택을 비우고 맨 위로, 필터·정렬은 스크롤을 둔다). ST8a5가 미룬 일을 붙일 때 타이머는 첫 Arrange 뒤에만 건다(만들 때는 창에 붙기 전이라 `Application::Find`가 null).
 12. self-test(엔진 전용 콘텐츠로 — 기대값은 색인에서 따로 센다, 교차검증 권장 3): 처음 상태(보기 방식·정렬·검색어·필터·지금 폴더·이력·고른 항목)를 적어 두고 끝에 되돌린다. 검사: Tiles·List 전환 뒤 항목 수(원본 RootCount·바닥 줄 — 만든 행 수가 아니다)가 같다, 형식을 푼 첫 색인 항목의 폴더로 가면 그 항목이 보이고 형식 이름이 "Unknown"이 아니며 아이콘이 일반 아이콘이 아니다, All에서 그 이름으로 검색한 수가 색인을 대소문자 무시 부분 일치로 직접 센 수와 같고 없는 이름은 0개, 그 항목 형식을 형식 필터로 켜면 보이는 항목이 모두 그 형식이고 수가 색인에서 그 타입 id로 센 것과 같다, Name 내림 정렬은 폴더 묶음·에셋 묶음 안에서 각각 오름의 역순이다(2차 키 경로), 뒤로·앞으로가 폴더를 되돌린다, 바닥 줄이 보이는 수와 고른 수를 말한다. 22.4절 8의 트리 검사(폴더마다 트리에서 골라 원본 줄 = 하위 폴더 + 바로 아래 에셋, 색인 수 대조)도 함께 돈다. 미룬 일이 없어 검사 사이에 프레임을 돌리지 않는다(행 묶기를 보는 검사는 배치를 한 번 돌린다).
 
+**ST8a5 조작과 되돌리기** — 셋으로 나눈다: ST8a5a 기록부(EditorBackend), ST8a5b 조작 화면(이름 바꾸기·복제·삭제·되돌리기·문맥 메뉴·대화상자), ST8a5c 끌어 옮기기. 결정은 STD48·STD49, 휴지통은 22.6절이다.
+
+ST8a5a — `AssetOperationHistory`(EditorBackend 공개, 클래스마다 헤더 — `AssetOperationKind.h`·`AssetOperationRecord.h`·`AssetOperationHistory.h`):
+1. 항목 `AssetOperationRecord{kind, before, after, id, trashFile}`이고 종류 `AssetOperationKind{Move, Duplicate, Delete}`다. 이동(이름 바꾸기 포함 — 같은 폴더 안 `Move`)은 before = 원래 경로, after = 보고 `path`(새 경로), id = 패키지 id(디렉터리 이동은 null). 복제는 before = 원본, after = 사본, id = 사본 id. 삭제는 before = 지운 경로, after는 비고, id, trashFile = 보고 `trashFile`. 경로는 정규화한 논리 경로다.
+2. 기록: 세션 조작(`Rename`·`Move`·`Delete`·`Duplicate`)이 성공한 뒤 세션이 기록한다. 보고에 `recorded`(기록했는지)를 더한다. 휴지통 파일이 빈 삭제(저장하지 않은 새 패키지 등)는 기록하지 않는다(`recorded` 거짓 — 화면이 "되돌릴 수 없다"고 알린다). 기록 할당 실패는 Warning이고 조작은 성공 그대로다(`recorded` 거짓 — 휴지통 파일은 세션을 닫을 때 휴지통과 함께 지워진다).
+3. 상태별 휴지통 파일: undo 목록의 삭제 항목과 redo 목록의 복제 항목이 휴지통 파일을 쥔다(그 파일이 지금 휴지통에 있다). 새 기록은 redo 목록을 비우고 그 복제 항목의 휴지통 파일을 지운다. 상한 `AssetOperationHistoryLimit`(100)을 넘으면 가장 오래된 항목을 밀어내고 그 휴지통 파일을 지운다. 파일 지우기 실패는 Warning이다(세션을 닫을 때 휴지통 폴더째 지워진다).
+4. `EditorAssetSession::Undo(report)`·`Redo(report)`: 맨 위 항목의 역연산을 조작과 같은 순서(`BeginWrite` → 열린 패키지 처리 → 서비스 → 구간 닫기)로 하고 새 항목을 기록하지 않는다. undo — 이동: `Move(after, before)`, 복제: 사본을 `Normal` 휴지통 삭제(그 사이 참조됐거나 열린 dirty면 실패 — force 없이), 삭제: `Restore(trashFile, before)`. redo — 이동: `Move(before, after)`, 복제: `Restore(trashFile, after)`, 삭제: before를 `Normal` 휴지통 삭제(새 trashFile). 성공하면 항목을 반대 목록으로 옮기고(휴지통 파일 갱신), 실패하면 제자리에 둔다(원인을 고치고 다시 할 수 있다). 할 것이 없으면 `NotFound`다. 보고 `path`는 그 에셋이 지금 있는 경로다(되살리거나 옮긴 경로 — 삭제로 끝났으면 지운 경로).
+5. 조회: `History()`가 `CanUndo`·`CanRedo`·`UndoCount`·`RedoCount`·`PeekUndo`·`PeekRedo`(맨 위 항목 — 없으면 null)를 준다(화면 메뉴 문구). 세션 `Close`는 기록을 비운다(휴지통 폴더는 원래 지운다).
+6. 시험(EditorTests): 종류마다 조작 → undo → redo의 경로·색인·파일, 이름 바꾸기 undo, 디렉터리 이동 undo, 새 기록이 redo를 비우고 복제 휴지통 파일을 지움, 상한 밀어내기가 삭제 휴지통 파일을 지움, 실패한 undo가 제자리(되돌아갈 경로를 다른 에셋이 차지 → `Move` 실패), 휴지통 없는 삭제는 기록 없음, 할 것 없는 undo `NotFound`, `Close`가 기록을 비움.
+
+ST8a5b — 조작 화면(AssetBrowser 비공개):
+1. 흐름 `AssetBrowserActions`(창 없는 클래스 — EditorTests가 시험한다): 세션 조작을 부르고 물음은 interface `AssetBrowserPrompter`(삭제 확인 → `{Cancel, Delete, ForceDelete}`, 편집 버리기 확인 → 예·아니오, 오류 알림)로 넘긴다. 물음은 콜백으로 답한다(대화상자는 모달이지만 비동기 — 시험 가짜는 바로 답한다). 여러 항목은 하나씩 차례로 하고 실패하면 거기서 멈춘다(앞의 것은 남고 되돌리기 항목도 하나씩 — STD48). 결과는 고를 경로 목록이다. 화면 쪽 `AssetBrowserDialogPrompter`가 ToolElements `CustomDialog`·`MessageDialog`로 묻는다.
+2. 이름 바꾸기(F2·문맥 메뉴): 하나만 골랐을 때, 에셋·폴더 카드(마운트 뿌리·All 제외). 그 행의 `InlineEditableText`를 편집 상태로 둔다(읽기 전용은 편집 중인 행 말고는 그대로). 검사(`onVerifyTextChanged`): 비지 않음, '/' 없음, 부모 경로 + 이름이 `ParseLogicalPath`를 통과, 같은 폴더에 대소문자 무시로 같은 이름 없음(자기 자신 제외) — 실패 문구는 Loc. 확정(Enter·초점 잃음, `Cleared`는 취소)이고 이름이 같으면 아무것도 하지 않는다. 폴더 카드는 논리 디렉터리 `Move`다.
+3. 복제(Ctrl+D·문맥 메뉴): 에셋만(폴더 카드가 섞이면 메뉴 꺼짐). 하나씩 `Duplicate`하고 사본들을 고른다. 하나면 그 사본의 이름 편집을 시작한다(UE와 같다 — 미룬 일, ST8a4 11의 타이머 규칙).
+4. 삭제(Delete·문맥 메뉴): 에셋만(폴더 삭제는 ST8a에 없다 — STD48). 확인 대화상자(`CustomDialog`): "{Count} 개 에셋을 지운다" + 색인 디스크 참조자 목록(`AssetIndex::Referencers` — 고른 것끼리의 참조는 뺀다, 최대 `AssetBrowserReferencerListLimit`(20)줄 뒤 "외 N개") + 경고(대상을 가리키는 별칭이 지워져 되돌린 뒤에도 옛 경로 참조는 끊긴다, 저장하지 않은 편집은 돌아오지 않는다). 단추는 참조자가 없으면 [Delete][Cancel], 있으면 [Force Delete][Cancel]이다. 조작 중 `unsavedEdits`(열린 dirty)면 "저장하지 않은 편집을 버리고 지울까" `MessageDialog`(YesNo — Yes면 `DiscardChanges`·`ForceDiscardChanges`로 다시). 기록되지 않은 삭제(`recorded` 거짓)는 Warning 로그만 남긴다(확인 대화상자가 되돌릴 수 없을 수 있다고 이미 알렸다).
+5. 되돌리기: Asset Browser에 초점이 있을 때 Ctrl+Z(undo), Ctrl+Y·Ctrl+Shift+Z(redo) — 본체 `OnKeyEvent`(편집 중인 글자 상자가 먼저 받는다). 빈 자리 문맥 메뉴에 "Undo {Operation}"·"Redo {Operation}"(맨 위 항목 종류와 이름 — 없으면 꺼짐)이 있다. Edit 메뉴 전역 경로는 ST5d다.
+6. 오류: 실패는 `MessageDialog`(Ok, Error 범주) 하나로 알린다. 문구는 오류 코드별 Loc다: `Busy` 잠금(`BeginWrite` 실패) "다른 프로세스(쿠킹·명령)가 프로젝트를 잠갔다", 참조된 복제 undo "그 사이 참조가 생겨 되돌리지 못했다", 점유 `AlreadyExists` "그 자리에 다른 에셋이 있다", 그 밖은 "{Action} '{Path}' 실패: {Error}"(진단 문구가 있으면 붙인다). 같은 실패를 로그에도 Warning으로 남긴다.
+7. 조작 뒤 갱신: 본체가 바로 모델을 다시 만든다(revision 알림을 기다리지 않는다 — 모델이 만든 revision을 기억해 같은 revision 알림은 건너뛴다). 결과 경로를 모델 `FindEntryByPath`(비교 키 → 항목 키)로 찾아 고르고, 지금 폴더에 없으면(검색 중이 아니면) 그 폴더로 가지 않고 고르기만 건너뛴다. 보이기(`ScrollIndexIntoView`)는 다시 채운 뒤 배치에서 행이 생기므로 미룬 일이다(첫 Arrange 뒤 프레임 타이머 — 견본 `ScheduleDeferred`, 상한 `AssetBrowserRevealMaxFrames` 3).
+8. 문맥 메뉴(오른쪽 단추 — 누른 항목이 선택돼 있지 않으면 그것만 고른다, 견본 `OnPointerEvent`): 항목 위 — Rename(F2)·Duplicate(Ctrl+D)·Delete(Delete)·구분선·Show in Folder(검색·필터 결과에서 그 폴더로 가 고름)·Copy Path(논리 경로를 클립보드로). 마운트 뿌리·All 카드는 Rename·Delete가 꺼진다. 빈 자리 — Undo·Redo.
+9. `/Engine`: 프로젝트가 열려 있어도 엔진 콘텐츠 조작은 허용한다(서비스가 엔진 잠금을 잡는다 — UE도 막지 않는다). 휴지통이 없는 마운트의 삭제는 세션의 `NotReady`를 오류 대화상자로 알린다.
+10. 시험: EditorTests `AssetBrowserActions_*`(시험 프로젝트, 가짜 prompter): 이름 바꾸기·잘못된 이름 검사, 여러 개 복제(고를 경로), 삭제 확인 취소·Delete·참조되면 ForceDelete만·편집 버리기 예·아니오, 여러 개 중간 실패에서 멈춤, undo·redo 경로, 오류 알림 문구 코드. self-test는 엔진 콘텐츠를 바꾸지 않는다(22.4절 8) — 에셋 문맥 메뉴가 만들어지고 항목 켜짐이 맞는지, F2가 그 행을 편집 상태로 두고 Escape가 되돌리는지(배치를 한 번 돌림)만 본다.
+
+ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
+1. 끌기 연산 `AssetBrowserDragOperation`(UiCore `DragOperation` 파생): 끄는 항목 경로(고른 것 — 누른 항목이 선택에 없으면 그것만)와 마운트다. 자산 보기 행의 `OnDragDetected`가 본체에 물어 만든다. 장식은 이름 하나 또는 "{Count} items"다.
+2. 놓을 곳: 폴더 트리 행과 폴더 카드(자기 자신·자기 아래·지금 부모·다른 마운트·All이면 거부 — Unavailable 커서). 받는 행은 놓기 표시(`DropHintPaint`)를 그린다.
+3. 놓으면 하나씩 `Move`(대상 폴더 + 이름)하고 실패하면 멈춘다(ST8a5b 1 흐름 — 되돌리기 항목도 하나씩). UE는 놓을 때 Copy·Move 메뉴를 묻지만 ST8a는 이동만이다(22.8절).
+4. 시험: EditorTests `AssetBrowserActions_MoveTo`(대상 검사 거부 조건, 여러 개 이동, 중간 실패 멈춤, undo). 끌기 화면은 사람 확인이다(self-test는 엔진 콘텐츠를 바꾸지 않는다).
+
 ### 22.6 되돌리기 `AssetOperationHistory`와 휴지통
 
 - 항목: `{kind(Move·Duplicate·Delete), before 경로, after 경로, id, 휴지통 파일}`. 세션이 조작 성공 뒤 기록한다. 새 기록은 redo 목록을 비운다(redo 목록의 삭제 항목 휴지통 파일도 지운다).
@@ -160,7 +188,7 @@ public:
 - 썸네일은 ST8b(SP-RN4), 임포트·재임포트는 ST8c, 에셋 선택기·종류별 동작·참조 찾기는 ST8d.
 - 조작 직전 `Pump`로도 아직 오지 않은 외부 변경(이벤트 지연)은 서비스 자체 검사(디스크 점유 확인)에 맡긴다. 다른 프로세스가 막 만든 참조자는 삭제 확인 목록에 없을 수 있다.
 - 감시 `Start`는 마운트마다 `RebuildMount`라 `Initialize`의 열거·Stat을 한 번 더 한다(바뀌지 않은 파일은 Open이 쓴 캐시로 다시 읽지 않는다). 지금 색인을 지문 원천으로 쓰는 감시 시작(디스크 캐시 없이)은 큰 프로젝트에서 열기 시간을 재고 정한다(ST8a2 리뷰 권장 5).
-- Filters 메뉴는 색인에 있는 형식(과 켜 둔 형식)만 보인다(UE는 등록된 형식 범주 전부 — 종류별 동작 등록 ST8d 때 범주 메뉴로). 이력은 폴더만 되돌린다(UE `FHistoryData`는 선택도 되돌린다 — ST8a5 뒤 후속).
+- Filters 메뉴는 색인에 있는 형식(과 켜 둔 형식)만 보인다(UE는 등록된 형식 범주 전부 — 종류별 동작 등록 ST8d 때 범주 메뉴로). 이력은 폴더만 되돌린다(UE `FHistoryData`는 선택도 되돌린다 — ST8a5 뒤 후속). 끌어 놓기는 이동만이다(UE는 Copy Here·Move Here·Advanced Copy 메뉴를 묻는다 — 다른 폴더로 복제는 후속).
 - 닫은 뒤 서비스가 실패하는 `/Engine` 엔진 잠금 `Busy`는 세션이 미리 볼 수 없다(잠금을 잡아야 안다) — 보고 `closedPackage`로만 알린다.
 - 확장 lease는 `ShellExtensions` 항목이 쥔다. 실행 중 기능 모듈 내리기를 더하면 패널 내용 Element(띄운 창에 남을 수 있다)도 lease 사본을 쥐어야 한다(ST8a3 리뷰 — 지금은 모듈을 셸이 끝난 뒤에만 내린다).
 - 의존 방향: EditorShellApi `EditorShell::Extensions()`가 EditorFramework 형식(`ShellExtensions`)을 앞 선언으로 돌려준다(STD46 — 기능 모듈은 두 모듈에 모두 의존한다). 확장 등록 면을 EditorShellApi 쪽 인터페이스로 옮길지는 두 번째 기능 모듈 때 정한다.
@@ -175,13 +203,17 @@ public:
 | ST8a2 | EditorBackend `EditorAssetSession`(열기·감시 Tick·쓰기 구간·조작 넷·열린 패키지·복제 이름·실행별 휴지통) | EditorTests |
 | ST8a3 | `EditorShellArgs::projectDirectory`·호스트 위치 인자·`ProjectOpenFailed`, 셸 타입 세션·에셋 세션, `ShellExtensions`·`PanelContext`·spawner 중계, 호스트 기능 모듈 적재, AssetBrowser 모듈 뼈대(폴더 트리 + 목록, 읽기만), 기본 배치 판 3 | `RocksStrata --self-test`, snapshot |
 | ST8a4 | 화면 완성(견본 이전 — 타일·목록·열 정렬·검색·형식 필터·이력·경로·바닥 줄·Show Engine Content), revision 갱신 | self-test, snapshot |
-| ST8a5 | `AssetOperationHistory`(되돌리기), 조작 화면(이름 편집·끌어 옮기기·복제·삭제 확인 대화상자·오류 대화상자), Ctrl+Z·Ctrl+Y — 삭제 화면은 되돌리기와 함께 나간다 | EditorTests, snapshot |
+| ST8a5a | `AssetOperationHistory`·세션 `Undo`·`Redo`·보고 `recorded` | EditorTests |
+| ST8a5b | `AssetBrowserActions`·prompter·이름 바꾸기·복제·삭제 확인·편집 버리기·오류 대화상자·Ctrl+Z·Ctrl+Y·문맥 메뉴 — 삭제 화면은 되돌리기와 함께 나간다 | EditorTests, self-test, snapshot |
+| ST8a5c | 끌어 옮기기(`AssetBrowserDragOperation`, 트리 행·폴더 카드 놓기) | EditorTests, snapshot |
 | ST8a6 | UiDemo 견본 Content Browser 삭제(UI 세션과 맞춤), 문서 정리 | UiDemo 빌드·self-test |
 
 ### 22.10 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 12 | 2026-12-08 | ST8a5 설계(22.5절): ST8a5a 기록부(`AssetOperationRecord`·상태별 휴지통 파일·세션 `Undo`·`Redo`·보고 `recorded`), ST8a5b 조작 화면(`AssetBrowserActions`·prompter·이름 검사·복제 뒤 이름 편집·삭제 확인 참조자 목록·편집 버리기·오류 문구·단축키·문맥 메뉴·조작 뒤 즉시 갱신), ST8a5c 끌어 옮기기(이동만 — 22.8절), 22.9절 단계 셋으로 |
+| 11 | 2026-12-08 | ST8a4 구현: `Collect(AssetBrowserQuery)`, 지금 폴더는 `FindFolderByKey`, 뿌리 이름 Loc(`FolderText`·`FolderLabel`), UiFramework `ListView::ItemsPerLine`, 폴더 이동은 맨 위로, self-test 형식 필터는 첫 풀린 항목의 형식, 모델 시험 셋 |
 | 10 | 2026-12-08 | ST8a4 설계 교차검증 반영(22.5절): 상태는 키(지금 폴더·이력 = 폴더 비교 키, 목록·선택 = 항목 키, 형식 필터 = 켜진 형식 이름 집합 OR·사라진 형식 유지), 에셋 키 공간 분리, 스크롤 위치는 맨 위 항목 키로 되돌림, self-test 기대값은 색인에서 셈·처음 상태 되돌림, All 뿌리(UE `bShowAllFolder`), Show Engine Content 끌 때 이동·이력·선택, 글자는 shaper·`Loc`, 형식 칸 캐시, 미룬 일 없음, 한계(Filters 범위·이력 선택) |
 | 9 | 2026-12-08 | ST8a3 리뷰 반영: 폴더 목록 부품 키를 모델 `viewKey`(해시 + 순번, 역조회)로, 마운트 밖 색인 항목은 Error와 뺌, 확장 `published` 표지(빠진 확장 토큰이 같은 id 셸 패널을 빼던 결함), self-test가 선택 통지 경로·목록 줄·확장 자리를 실제로 봄, `ShellProjectOpenFailedExitCode` 공유, 시험(22.7절 — 셸 알림·확장·모델, 세션 장면 공용 헤더), 한계(22.8절 — lease 자리·의존 방향·띄운 창·확장자 대소문자·Mac `-psn_`) |
 | 8 | 2026-12-08 | ST8a4 설계(22.5절): 견본 보기 이전 범위·미루는 것, 모델 목록 규칙·해시 키, `PanelContext::types`와 형식 이름·아이콘 표·Filters는 색인 형식만, 에디터 아이콘 `Engine/Content/Editor/Icons`, 문구 표, Show Engine Content 기본, revision 갱신 규칙, self-test 항목 |
