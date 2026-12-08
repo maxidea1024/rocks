@@ -704,6 +704,11 @@ float ListView::RowAreaWidth() const noexcept {
     return math::Max(0.0f, GetGeometry().size.x - reservedWidth_);
 }
 
+uint32 ListView::ItemsPerLine() const noexcept {
+    const uint32 columns = Columns(RowAreaWidth());
+    return columns != 0 ? columns : 1;
+}
+
 void ListView::ScrollToFraction(float fraction) noexcept {
     // 막대 위치(전체 길이를 1로 둔 비율)를 목록 위치로 바꾼다.
     const double extent = maxOffset_ + GetGeometry().size.y;
