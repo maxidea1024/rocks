@@ -1,0 +1,82 @@
+#include <AssetRuntime/Package.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <PrefabEditor/PrefabEditorArchetypes.h>
+
+// 편집기 배치 원형 공급이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2).
+namespace rocks {
+
+namespace prefab_editor_archetypes {
+
+constexpr LogCategory LogPrefabEditorArchetypes{"Prefab"};
+
+Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, void* user) noexcept {
+    using Out = Result<SharedPtr<const PrefabArchetype>>;
+    const PrefabEditorArchetypes* source = static_cast<const PrefabEditorArchetypes*>(user);
+    if (source == nullptr || source->set == nullptr || source->cache == nullptr ||
+        source->types == nullptr || source->allocator == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    EditorPackageSet& set = *source->set;
+    ObjectHandle package;
+    if (const EditorPackageInfo* info = set.Find(asset)) {
+        package = info->package;
+    } else {
+        auto opened = set.Open(asset, nullptr, nullptr);
+        if (!opened) {
+            return Out::Failure(opened.Error());
+        }
+
+        package = opened.Value();
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto representative = registry.FindChild(access, package, StringView());
+    if (!representative) {
+        return Out::Failure(representative.Error());
+    }
+
+    auto owner = registry.Resolve<Package>(access, package);
+    if (!owner) {
+        return Out::Failure(owner.Error());
+    }
+
+    auto borrowed = registry.Resolve<PrefabAsset>(access, representative.Value());
+    if (!borrowed) {
+        if (borrowed.Error() == ErrorCode::TypeMismatch) {
+            Log::Error(LogPrefabEditorArchetypes,
+                       "Asset {Asset} placed as a prefab is not a prefab; the placement cannot be "
+                       "expanded",
+                       asset.value);
+        }
+
+        return Out::Failure(borrowed.Error());
+    }
+
+    auto ownerPointer = owner.Value().Get();
+    if (!ownerPointer) {
+        return Out::Failure(ownerPointer.Error());
+    }
+
+    auto assetPointer = borrowed.Value().Get();
+    if (!assetPointer) {
+        return Out::Failure(assetPointer.Error());
+    }
+
+    return GetPrefabArchetype(*source->cache, *source->allocator, *source->types,
+                              ClassDefaultsConfiguration::Editor, *ownerPointer.Value(),
+                              *assetPointer.Value(), asset);
+}
+
+} // namespace prefab_editor_archetypes
+
+PrefabPlacementArchetypes MakePrefabPlacementArchetypes(PrefabEditorArchetypes& source) noexcept {
+    PrefabPlacementArchetypes archetypes;
+    archetypes.resolve = &prefab_editor_archetypes::Resolve;
+    archetypes.user = &source;
+    return archetypes;
+}
+
+} // namespace rocks

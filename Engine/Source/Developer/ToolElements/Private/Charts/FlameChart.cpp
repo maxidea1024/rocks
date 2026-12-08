@@ -417,6 +417,10 @@ float FlameChart::DrawnTextX(usize index) const noexcept {
     return index < texts_.Size() ? texts_[index].x : 0.0f;
 }
 
+usize FlameChart::DrawnTextClusterCount(usize index) const noexcept {
+    return index < texts_.Size() ? textPool_[texts_[index].pool]->ShapedClusters().Size() : 0;
+}
+
 Box2<float> FlameChart::PlotBounds() const noexcept {
     const Vec2 size = GetGeometry().size;
     return {{0, FlameRulerHeight}, {size.x, math::Max(FlameRulerHeight, size.y)}};

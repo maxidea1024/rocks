@@ -10,6 +10,7 @@
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include "Gallery/MainMenu.h"
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
 #include "LineSelfTest.h"
@@ -559,6 +560,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (selfTest) {
+        if (density) {
+            Log::Warning(LogUiDemo, "--density= is ignored by the self-test (it checks every "
+                                    "density itself)");
+        }
+
         return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
 
@@ -573,6 +579,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             }
 
             densityStyles = made.Value();
+            gallery.Context().density = *density;
         }
 
         if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
@@ -807,6 +814,15 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
 
         primary.Value()->App().SetNotificationList(notifications.Value());
+        if (density) {
+            if (auto applied = gallery::ApplyGalleryDensity(gallery.Context(),
+                                                            primary.Value()->App(), *density);
+                !applied) {
+                Log::Error(LogUiDemo, "The gallery density could not be applied: {Error}",
+                           ErrorCodeName(applied.Error()));
+                return 9;
+            }
+        }
 
         // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(Docs/Design/UiToolkit 33.6절). 집합보다 먼저
         // 부서진다(선언 순서).

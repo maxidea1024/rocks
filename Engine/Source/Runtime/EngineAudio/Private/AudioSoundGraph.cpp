@@ -634,10 +634,14 @@ void AudioDeviceContext::DrainGraphLogs(ClipEntry& entry) noexcept {
         const uint64 added = unblended - entry.graphWaveTableUnblendedSeen;
         stats_.graphWaveTableUnblended += added;
         entry.graphWaveTableUnblendedSeen = unblended;
-        Log::Warning(LogAudioSoundGraph,
-                     "[{Playback}] Get WaveTable From Bank used the floor entry {Count} times: the "
-                     "bank is larger than the node buffer (add the bank to the graph's bank table)",
-                     playback, added);
+        if (!entry.graphWaveTableWarned) {
+            entry.graphWaveTableWarned = true;
+            Log::Warning(LogAudioSoundGraph,
+                         "[{Playback}] Get WaveTable From Bank used the floor entry: the bank is "
+                         "larger than the node buffer (add the bank to the graph's bank table, "
+                         "later cases are counted in graphWaveTableUnblended)",
+                         playback);
+        }
     }
 }
 

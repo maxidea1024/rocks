@@ -1230,6 +1230,8 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "Evaluate WaveTableBank", CategoryWaveTables),
     RuntimeType("Sound.WaveTableGet", "Sound.WaveTableGet", NoSettings, "Get WaveTable From Bank",
                 CategoryWaveTables),
+    RuntimeType("Sound.WaveTableEnvelope", "Sound.WaveTableEnvelope", NoSettings,
+                "WaveTable Envelope", CategoryWaveTables),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

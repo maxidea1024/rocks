@@ -9,6 +9,7 @@
 #include <Base/PlacementNew.h>
 #include <Object/TypeRegistry.h>
 #include <Core/Algorithms.h>
+#include <Core/Text/AsciiIdentifier.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 
@@ -123,19 +124,7 @@ const void* ClassThunkType(const void* context, Guid fieldId, bool key) noexcept
 namespace detail {
 
 bool IsAsciiIdentifier(Span<const char> text) noexcept {
-    if (text.Size() == 0) {
-        return false;
-    }
-
-    for (usize index = 0; index < text.Size(); ++index) {
-        const char c = text[index];
-        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-        if (!letter && (index == 0 || c < '0' || c > '9')) {
-            return false;
-        }
-    }
-
-    return true;
+    return ::rocks::IsAsciiIdentifier(StringView(text.Data(), text.Size()));
 }
 
 Result<void> ValidateEditorOnlyFieldIds(Span<const FieldSchema> fields,
