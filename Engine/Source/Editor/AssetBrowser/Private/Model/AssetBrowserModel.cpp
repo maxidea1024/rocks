@@ -1,9 +1,13 @@
 #include "AssetBrowserModel.h"
 
+#include "../AssetBrowserLog.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 
 namespace rocks::editor {
@@ -60,11 +64,12 @@ bool KeyLess(StringView left, StringView right) noexcept {
 
 AssetBrowserModel::AssetBrowserModel(Allocator& allocator) noexcept
     : allocator_(allocator), folders_(allocator), roots_(allocator), folderIndex_(allocator),
-      items_(allocator) {
+      viewKeyIndex_(allocator), items_(allocator) {
 }
 
 void AssetBrowserModel::Clear() noexcept {
     folderIndex_.Clear();
+    viewKeyIndex_.Clear();
     roots_.Clear();
     folders_.Clear();
     items_.Clear();
@@ -95,6 +100,11 @@ uint32 AssetBrowserModel::FindFolderByPath(StringView path) const noexcept {
     return found != nullptr ? *found : AssetBrowserNoFolder;
 }
 
+uint32 AssetBrowserModel::FindFolderByViewKey(uint64 viewKey) const noexcept {
+    const uint32* found = viewKeyIndex_.Find(viewKey);
+    return found != nullptr ? *found : AssetBrowserNoFolder;
+}
+
 Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView key,
                                                   uint32 parent) noexcept {
     if (const uint32* found = folderIndex_.Find(key)) {
@@ -118,6 +128,12 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
 
     folder.nameOffset = NameOffset(folder.path.View());
     folder.parent = parent;
+    // 비교 키 해시가 이미 다른 폴더 것이면 다음 값을 쓴다(순번 — 0은 목록 부품이 쓰지 않는다).
+    folder.viewKey = HashStringBytes(key);
+    while (folder.viewKey == 0 || viewKeyIndex_.Contains(folder.viewKey)) {
+        ++folder.viewKey;
+    }
+
     const auto index = static_cast<uint32>(folders_.Size());
     if (auto pushed = folders_.TryPushBack(Move(made.Value())); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
@@ -125,6 +141,12 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
 
     // 항목 문자열이 키 view의 주인이다(옮겨도 UniquePtr 안 문자열 주소는 그대로다).
     if (auto indexed = folderIndex_.Insert(folders_[index]->key.View(), index); !indexed) {
+        (void)folders_.TryPopBack();
+        return Result<uint32>::Failure(indexed.Error());
+    }
+
+    if (auto indexed = viewKeyIndex_.Insert(folders_[index]->viewKey, index); !indexed) {
+        (void)folderIndex_.Erase(folders_[index]->key.View());
         (void)folders_.TryPopBack();
         return Result<uint32>::Failure(indexed.Error());
     }
@@ -203,6 +225,16 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
         StringView keyPart;
         while (NextComponent(pathRest, pathPart) && NextComponent(keyRest, keyPart)) {
             if (pathRest.IsEmpty() || keyRest.IsEmpty()) {
+                break;
+            }
+
+            // 첫 구성 요소는 배치의 마운트 뿌리여야 한다(색인 계약 — 어기면 새 뿌리를 만들지 않고
+            // 그 항목을 빼고 원인을 남긴다).
+            if (parent == AssetBrowserNoFolder && folderIndex_.Find(keyPart) == nullptr) {
+                Log::Error(LogAssetBrowser,
+                           "Indexed asset '{Path}' is not under a mount of the project layout; it "
+                           "is not shown",
+                           fullPath);
                 break;
             }
 
