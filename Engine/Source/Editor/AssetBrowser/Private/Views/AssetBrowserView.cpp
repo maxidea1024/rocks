@@ -1399,6 +1399,17 @@ bool AssetBrowserView::CheckViewFeatures() noexcept {
     WarnFailure(AssetView()->SetItemSelection(resolved->viewKey, true), "select an asset");
     expect(footerCount_ == shown_.Size() && footerSelected_ == 1,
            "the footer counts the shown and selected items");
+
+    // 보기를 바꿔도 고른 것이 남는다(UiDemo 견본 273을 옮김 — ST8a6 리뷰).
+    const AssetBrowserViewMode mode = mode_;
+    SetViewMode(mode == AssetBrowserViewMode::List ? AssetBrowserViewMode::Tiles
+                                                   : AssetBrowserViewMode::List);
+    const bool keptOnce =
+        AssetView()->SelectedKeys().Size() == 1 && AssetView()->IsSelected(resolved->viewKey);
+    SetViewMode(mode);
+    expect(keptOnce && AssetView()->SelectedKeys().Size() == 1 &&
+               AssetView()->IsSelected(resolved->viewKey) && footerSelected_ == 1,
+           "switching between Tiles and List keeps the selection");
     return passed;
 }
 

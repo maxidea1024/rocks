@@ -2,6 +2,7 @@
 
 #include <Core/Optional.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/ChartStyle.h>
 
 namespace rocks::ui {
 
@@ -23,15 +24,20 @@ public:
     // 그림 영역(차트 로컬)과 커서 x(그림 영역 로컬 — 비우면 숨김)다.
     void Show(Box2<float> plot, Optional<float> cursor) noexcept;
     Optional<float> Cursor() const noexcept;
+    // 판독 판 자리(차트 로컬 — 시험)다. 판 안 여백·커서와 사이는 활성 "Chart" 항목이다(42.7절
+    // UWS4c).
+    Box2<float> PanelBounds() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
-    Box2<float> PanelBounds() const noexcept;
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
     SharedPtr<TextLabel> label_;
+    Vec4 readoutPadding_ = ChartStyle{}.readoutPadding;
+    float readoutGap_ = ChartStyle{}.readoutGap;
     Box2<float> plot_{};
     Optional<float> cursor_{};
 };

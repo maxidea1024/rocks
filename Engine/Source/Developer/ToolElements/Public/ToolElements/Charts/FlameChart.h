@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/ChartStyle.h>
 #include <UiFramework/Application/Platform.h>
 #include <ToolElements/Charts/ChartAxis.h>
 #include <ToolElements/Charts/ChartTick.h>
@@ -105,6 +106,8 @@ public:
     float RowHeight() const noexcept;
     // 그린 구간 이름 글자 수(진단)다.
     usize DrawnTextCount() const noexcept;
+    // 제목 레이블(시험 — 글자 들여쓰기는 활성 "Chart" 항목, 42.7절 UWS4c)이다.
+    const TextLabel* Title() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -119,6 +122,7 @@ public:
 
 private:
     struct Track;
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     // 그릴 구간 이름 글자다(풀 레이블 번호와 자리).
     struct DrawText {
         usize pool = 0;
@@ -174,6 +178,7 @@ private:
     bool viewDirty_ = true;
     bool fitted_ = false;
     bool fitPending_ = false;
+    float textIndent_ = ChartStyle{}.flameTextIndent;
     Optional<FlameSelection> selected_{};
     Optional<FlameSelection> hovered_{};
     bool hasRange_ = false;
