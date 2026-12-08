@@ -126,7 +126,7 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
     : allocator_(allocator), program_(Move(program)), environment_(environment),
       clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator),
       nodeResources_(allocator), values_(allocator), triggers_(allocator), triggersSeen_(allocator),
-      channels_(allocator) {
+      channels_(allocator), beatClockRefs_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
@@ -337,6 +337,33 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         instance.environment_.modulation = instance.modulation_.Get();
     }
 
+    // BeatClock 시계 이름을 재생 scene에서 푼다(3.57.44절 f7e — 노드 init 전에). 없는 이름은 무효
+    // ref(출력 0)다.
+    const Span<const String> beatClocks = graph.BeatClocks();
+    if (!beatClocks.IsEmpty() && environment.services != nullptr &&
+        environment.services->beatClocks) {
+        instance.beatClocks_ = environment.services->beatClocks;
+        if (!instance.beatClockRefs_.TryResize(beatClocks.Size())) {
+            return Made::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < beatClocks.Size(); ++index) {
+            instance.beatClockRefs_[index] = instance.beatClocks_->Find(
+                environment.services->beatScene, environment.services->beatSceneEpoch,
+                beatClocks[index].View());
+            if (!instance.beatClockRefs_[index].IsValid()) {
+                Log::Warning(LogSoundGraphInstance,
+                             "Sound graph beat clock '{Clock}' was not found in the playback "
+                             "scene; its BeatClock nodes stay silent",
+                             beatClocks[index].View());
+            }
+        }
+
+        instance.environment_.beatClocks = instance.beatClocks_.Get();
+        instance.environment_.beatClockRefs = instance.beatClockRefs_.Data();
+        instance.environment_.beatClockCount = static_cast<uint32>(instance.beatClockRefs_.Size());
+    }
+
     instance.Reset();
     return Made::Success(Move(made.Value()));
 }
@@ -445,6 +472,7 @@ void SoundGraphInstance::RenderBlock() noexcept {
         context.settings = &node.settings;
         context.environment = &environment_;
         context.frames = SoundGraphBlockFrames;
+        context.mixFrame = blockMixFrame_;
         node.type->execute(nodeStates_[index], context);
     }
 
@@ -555,10 +583,16 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
 
             const bool fading = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(
                                     &replaceState_) == ReplaceFading;
+            // 이 블록 시작의 믹스 frame이다(3.57.44절 f7e — 시작 전 생성 frame·모름은 없음).
+            const uint64 mixFrame = started_ && generated_ >= startSource_
+                                        ? startMix_ + (generated_ - startSource_)
+                                        : NoSoundMixFrame;
             const uint64 begin = platform::MonotonicNanoseconds();
+            instance_->SetBlockMixFrame(mixFrame);
             instance_->RenderBlock();
             if (fading) {
                 // 옛 인스턴스의 끝(OnFinished)은 보지 않는다 — 새 인스턴스가 끝을 정한다.
+                previous_->SetBlockMixFrame(mixFrame);
                 previous_->RenderBlock();
             }
 
@@ -693,6 +727,13 @@ void SoundGraphGenerator::Reset() noexcept {
     generated_ = 0;
     end_ = audio::NoGeneratorEndFrame;
     overBudget_ = 0;
+    started_ = false;
+}
+
+void SoundGraphGenerator::Started(uint64 mixFrame, uint64 sourceFrame) noexcept {
+    started_ = true;
+    startMix_ = mixFrame;
+    startSource_ = sourceFrame;
 }
 
 } // namespace rocks::soundgraph

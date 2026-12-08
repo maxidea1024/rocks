@@ -90,7 +90,9 @@ enum class SoundDocumentProperties : uint8 {
     // SoundMixModulatorsProperties → 모듈레이터 칸 ints[0]·ints[1], 매개변수 칸 ints[2](f7c).
     MixModulators,
     // SoundSignalBusProperties → 신호 버스 칸 ints[1](3.57.44절 f7d).
-    SignalBus
+    SignalBus,
+    // SoundBeatClockProperties → 프로그램 시계 이름 번호 ints[0](3.57.44절 f7e).
+    BeatClock
 };
 
 // 문서 노드 종류 하나다. 문자열은 정적 data다.
