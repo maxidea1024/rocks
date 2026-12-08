@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
@@ -39,6 +40,10 @@ struct RenderLightRead {
     render::RenderReflectionCaptureDesc capture;
     // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
     bool planeReflectionCapture = false;
+    // Sky·ReflectionCapture가 지정 cube를 쓰는가와 그 cubemap 에셋이다(Renderer 30.3절 RS7b5a —
+    // 없으면 null, desc의 cubemap handle은 장면 연결이 텍스처 캐시로 채운다).
+    bool specifiedCubemap = false;
+    AssetId cubemap{};
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source

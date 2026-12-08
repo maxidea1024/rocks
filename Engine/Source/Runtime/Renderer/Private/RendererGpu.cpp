@@ -75,7 +75,8 @@ bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& ri
            left.capturePosition.y == right.capturePosition.y &&
            left.capturePosition.z == right.capturePosition.z &&
            left.realTimeCapture == right.realTimeCapture &&
-           left.cubemapResolution == right.cubemapResolution && left.source == right.source;
+           left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
+           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle;
 }
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와

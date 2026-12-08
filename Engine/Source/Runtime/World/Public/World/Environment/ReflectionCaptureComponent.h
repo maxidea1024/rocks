@@ -3,6 +3,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Environment/ReflectionSourceType.h>
 #include <World/SceneComponent.h>
 
@@ -23,7 +24,8 @@ public:
     // UE 생성자 기본값이다(ReflectionCaptureComponent.cpp:768–780).
     static constexpr float DefaultRuntimeSkylightScale = 0.1f;
 
-    explicit ReflectionCaptureComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    explicit ReflectionCaptureComponent(Allocator& allocator) noexcept
+        : SceneComponent(allocator), cubemap_(allocator) {
         SetMobility(ComponentMobility::Static);
     }
 
@@ -33,6 +35,23 @@ public:
 
     // 오류: 범위 밖 enum.
     Result<void> SetSourceType(ReflectionSourceType type) noexcept;
+
+    // 지정 cubemap 참조다(UE Cubemap — sourceType이 SpecifiedCubemap일 때 쓴다, 없으면 null). 대상
+    // 클래스(TextureCube)는 렌더 연결이 해석 때 검사한다. 하위 객체 경로는 쓰지 않는다.
+    const SoftObjectRef<Object>& Cubemap() const noexcept {
+        return cubemap_;
+    }
+
+    // 지정 cubemap을 바꾼다(같은 값이면 아무것도 하지 않는다 — 렌더 상태를 다시 만든다, 텍스처가
+    // 준비된 뒤 capture가 간다, Docs/Design/Renderer 30.3절 RS7b5a). 오류: 잘못된 soft 참조 값,
+    // 할당 실패(값 유지).
+    //
+    // 사용 예:
+    //   SoftObjectRef<Object> cube(allocator);
+    //   (void)cube.TryAssign(roomCubeAsset, {});
+    //   (void)capture.SetSourceType(ReflectionSourceType::SpecifiedCubemap);
+    //   (void)capture.SetCubemap(cube);
+    Result<void> SetCubemap(const SoftObjectRef<Object>& cubemap) noexcept;
 
     float SourceCubemapAngle() const noexcept {
         return sourceCubemapAngle_;
@@ -102,6 +121,10 @@ private:
                    DisplayName = "Reflection Source Type",
                    Help = "Where the capture gets its reflection.")
     ReflectionSourceType sourceType_ = ReflectionSourceType::CapturedScene;
+    ROCKS_PROPERTY(ReadOnly, Name = "cubemap", Edit, Category = "Reflection Capture",
+                   EnableIf = "sourceType == ReflectionSourceType::SpecifiedCubemap",
+                   Help = "Cube texture used when the source type is a specified cubemap.")
+    SoftObjectRef<Object> cubemap_;
     ROCKS_PROPERTY(ReadOnly, Name = "sourceCubemapAngle", Edit, Category = "Reflection Capture",
                    SliderMin = 0, SliderMax = 360, Units = "Degrees",
                    EnableIf = "sourceType == ReflectionSourceType::SpecifiedCubemap",

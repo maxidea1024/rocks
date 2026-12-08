@@ -8,6 +8,7 @@
 #include <World/Component.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
+#include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -283,6 +284,10 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
+    // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
+    // RS7b5a).
+    ResolveLights();
+    PrepareCubemaps();
     return Result<void>::Success();
 }
 
@@ -498,7 +503,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
-    out.pendingInstances = PendingPrimitives();
+    // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
+    out.pendingLoads = PendingPrimitives();
     return BuildLightChanges(arena, out);
 }
 
@@ -627,6 +633,9 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
         atmosphereDirty_ = true;
     }
 
+    // 지정 cube 사용자를 놓는다(보낸 capture cube는 제거를 실은 packet 뒤 연결이 놓는다).
+    ReleaseCubemaps(*light);
+
     // 광원 id index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 24.2절).
     (void)freeLightIds_.TryPushBack(light->id.slot.index);
     light->live = false;
@@ -723,6 +732,156 @@ void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexce
     }
 }
 
+void RenderSceneSubsystem::PrepareCubemaps() noexcept {
+    for (Light& light : lights_) {
+        const bool sky = light.role == static_cast<uint8>(RenderLightRole::Sky);
+        const bool capture = light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
+        if (!light.live || (!sky && !capture) || (light.cubemapPrepared && !light.valuesDirty)) {
+            continue;
+        }
+
+        // 값이 바뀌었을 때만 다시 읽는다(sky의 valuesDirty는 이 표지로만 쓴다 — 장면 sky는
+        // skyDirty_로 다시 보낸다).
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != static_cast<RenderLightRole>(light.role)) {
+            // 읽지 못했다 — 다음 Prepare에 다시 본다(보내기 쪽이 Warning을 남긴다).
+            continue;
+        }
+
+        light.cubemapPrepared = true;
+        if (sky) {
+            light.valuesDirty = false;
+        }
+
+        const AssetId wanted = read.specifiedCubemap ? read.cubemap : AssetId{};
+        if (wanted == light.cubemap) {
+            continue;
+        }
+
+        if (light.cubemapUsed) {
+            connection_->UnuseTexture(light.cubemap);
+        }
+
+        light.cubemap = wanted;
+        light.cubemapUsed = false;
+        light.cubemapReported = false;
+        if (wanted.IsNull()) {
+            continue;
+        }
+
+        if (auto used = connection_->UseTexture(wanted); !used) {
+            light.cubemapReported = true;
+            Log::Warning(LogRenderScene,
+                         "Cubemap {Asset} could not be requested ({Error}); the {Kind} is sent "
+                         "without a cubemap and does not contribute",
+                         wanted, ErrorCodeName(used.Error()),
+                         sky ? "sky light" : "reflection capture");
+            continue;
+        }
+
+        light.cubemapUsed = true;
+    }
+}
+
+RenderSceneSubsystem::CubemapState
+RenderSceneSubsystem::ResolveCubemap(Light& light, const RenderLightRead& read,
+                                     render::RenderTextureRef& out) noexcept {
+    out = render::RenderTextureRef{};
+    if (!read.specifiedCubemap) {
+        return CubemapState::NotUsed;
+    }
+
+    const char* kind = read.role == RenderLightRole::Sky ? "sky light" : "reflection capture";
+    if (read.cubemap.IsNull()) {
+        if (!light.cubemapReported) {
+            light.cubemapReported = true;
+            Log::Warning(LogRenderScene,
+                         "A {Kind} uses a specified cubemap but has none; it does not contribute",
+                         kind);
+        }
+
+        return CubemapState::Missing;
+    }
+
+    // Prepare가 이번 프레임 값을 잡았다(아니면 다음 프레임에 본다).
+    if (read.cubemap != light.cubemap) {
+        return CubemapState::Loading;
+    }
+
+    TextureRenderInfo info;
+    if (!light.cubemapUsed || !connection_->FindTexture(light.cubemap, info)) {
+        // 요청 실패는 Prepare가 알렸다.
+        return CubemapState::Missing;
+    }
+
+    // Ready만 보낸다(Uploading handle은 렌더 lane에서 아직 만들어지는 중이다).
+    if (info.state == TextureRenderState::Loading || info.state == TextureRenderState::Uploading) {
+        return CubemapState::Loading;
+    }
+
+    if (info.state != TextureRenderState::Ready ||
+        info.dimension != graphics::TextureDimension::TextureCube) {
+        if (!light.cubemapReported) {
+            light.cubemapReported = true;
+            Log::Warning(
+                LogRenderScene,
+                "Cubemap {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
+                "texture dimension {Dimension}; a ready cube texture is required); it "
+                "does not contribute",
+                light.cubemap, kind, TextureRenderStateName(info.state), ErrorCodeName(info.error),
+                static_cast<uint32>(info.dimension));
+        }
+
+        return CubemapState::Missing;
+    }
+
+    out = render::RenderTextureRef{info.handle.slot};
+    return CubemapState::Ready;
+}
+
+void RenderSceneSubsystem::ReleaseCubemaps(Light& light) noexcept {
+    if (connection_ == nullptr) {
+        return;
+    }
+
+    if (light.cubemapUsed) {
+        connection_->UnuseTexture(light.cubemap);
+    }
+
+    if (!light.sentCubemap.IsNull()) {
+        connection_->UnuseTexture(light.sentCubemap);
+    }
+
+    light.cubemap = AssetId{};
+    light.cubemapUsed = false;
+    light.cubemapPrepared = false;
+    light.sentCubemap = AssetId{};
+    light.cubemapInFlight = false;
+}
+
+void RenderSceneSubsystem::ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept {
+    if (sent == next) {
+        return;
+    }
+
+    // next는 Prepare가 잡은 사용자가 있어 사용자 수만 오른다.
+    if (!next.IsNull()) {
+        if (auto used = connection_->UseTexture(next); !used) {
+            Log::Error(LogRenderScene,
+                       "Render scene could not retain sent cubemap {Asset} ({Error}); it may be "
+                       "released while the renderer uses it",
+                       next, ErrorCodeName(used.Error()));
+            next = AssetId{};
+        }
+    }
+
+    if (!sent.IsNull()) {
+        connection_->UnuseTexture(sent);
+    }
+
+    sent = next;
+}
+
 Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
                                                        render::SceneChangeList& out) noexcept {
     constexpr uint8 CaptureRole = static_cast<uint8>(RenderLightRole::ReflectionCapture);
@@ -770,12 +929,22 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
             continue;
         }
 
+        // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 표지를 그대로 둔다).
+        render::RenderReflectionCaptureDesc desc = read.capture;
+        const CubemapState cubemap = ResolveCubemap(light, read, desc.cubemap);
+        if (cubemap == CubemapState::Loading) {
+            ++pendingCubemaps_;
+            continue;
+        }
+
+        light.inFlightCubemap = cubemap == CubemapState::Ready ? light.cubemap : AssetId{};
+        light.cubemapInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
-            adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, read.capture};
+            adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, desc};
             light.addInFlight = true;
         } else {
-            updates.Value()[update++] = render::RenderReflectionCaptureUpdate{id, read.capture};
+            updates.Value()[update++] = render::RenderReflectionCaptureUpdate{id, desc};
             light.valuesInFlight = light.valuesDirty;
             light.transformInFlight = light.transformDirty;
         }
@@ -796,6 +965,7 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                                                      render::SceneChangeList& out) noexcept {
     ResolveLights();
+    pendingCubemaps_ = 0;
     constexpr uint8 LightRole = static_cast<uint8>(RenderLightRole::Light);
     usize addCount = 0;
     usize updateCount = 0;
@@ -891,26 +1061,37 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     out.lightRemoves = removes.Value();
     if (skyDirty_) {
         // 가장 최근에 추가된 sky light다(UE FScene::SetSkyLight 쌓기). 없으면 끈다.
-        const Light* active = nullptr;
-        for (const Light& light : lights_) {
+        Light* active = nullptr;
+        for (Light& light : lights_) {
             if (light.live && light.role == static_cast<uint8>(RenderLightRole::Sky) &&
                 (active == nullptr || light.order > active->order)) {
                 active = &light;
             }
         }
 
-        out.skyLightChanged = true;
-        out.skyLight = render::RenderSkyLightDesc{};
+        render::RenderSkyLightDesc sky;
+        CubemapState cubemap = CubemapState::NotUsed;
         if (active != nullptr) {
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
-                out.skyLight = read.sky;
+                sky = read.sky;
+                cubemap = ResolveCubemap(*active, read, sky.cubemap);
             }
         }
 
-        skyInFlight_ = true;
-        skyDirty_ = false;
+        // 지정 cube가 올라오는 중이면 지금 sky를 두고 다음 프레임에 다시 본다(30.3절 RS7b5a).
+        if (cubemap == CubemapState::Loading) {
+            ++pendingCubemaps_;
+        } else {
+            out.skyLightChanged = true;
+            out.skyLight = sky;
+            skyCubemapInFlight_ = cubemap == CubemapState::Ready ? active->cubemap : AssetId{};
+            skyInFlight_ = true;
+            skyDirty_ = false;
+        }
     }
+
+    out.pendingLoads += pendingCubemaps_;
 
     if (fogDirty_) {
         // 첫 안개다(UE Scene->ExponentialFogs[0] — Renderer 28.2절). 없으면 끈다.
@@ -967,6 +1148,13 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
             light.addSent = true;
         }
 
+        // 렌더러가 쥔 capture cube를 바꾼다(옛 것은 이 packet 뒤 표지에서 놓인다 — 30.3절 RS7b5a).
+        if (accepted && light.live && light.cubemapInFlight) {
+            ReplaceSentCubemap(light.sentCubemap, light.inFlightCubemap);
+        }
+
+        light.cubemapInFlight = false;
+
         // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
         if (!accepted) {
             light.valuesDirty = light.valuesDirty || light.valuesInFlight;
@@ -986,6 +1174,9 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         }
 
         lightRemoves_ = Move(kept);
+        if (skyInFlight_) {
+            ReplaceSentCubemap(skyCubemapSent_, skyCubemapInFlight_);
+        }
     } else {
         skyDirty_ = skyDirty_ || skyInFlight_;
         fogDirty_ = fogDirty_ || fogInFlight_;
@@ -1010,8 +1201,16 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
 
 void RenderSceneSubsystem::ClearLights() noexcept {
     // 연결을 떼면 장면이 사라진다 — 광원은 새 연결에서 다시 만들어진다(generation은 유지).
+    // 지정 cube 사용자는 놓는다(장면 제거를 실은 packet 뒤 연결이 텍스처를 놓는다).
+    if (!skyCubemapSent_.IsNull() && connection_ != nullptr) {
+        connection_->UnuseTexture(skyCubemapSent_);
+    }
+
+    skyCubemapSent_ = AssetId{};
+    skyCubemapInFlight_ = AssetId{};
     for (usize index = 0; index < lights_.Size(); ++index) {
         if (lights_[index].live) {
+            ReleaseCubemaps(lights_[index]);
             lights_[index].live = false;
             (void)freeLights_.TryPushBack(static_cast<uint32>(index));
         }

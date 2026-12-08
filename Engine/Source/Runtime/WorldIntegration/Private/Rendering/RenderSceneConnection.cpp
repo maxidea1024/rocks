@@ -15,8 +15,8 @@ inline constexpr LogCategory LogRenderSceneConnection{"WorldIntegration.RenderSc
 RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneResources& resources,
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
-      meshes_(allocator), materials_(allocator), meshSlots_(allocator), materialSlots_(allocator),
-      releases_(allocator), removedScenes_(allocator) {
+      meshes_(allocator), materials_(allocator), textures_(allocator), meshSlots_(allocator),
+      materialSlots_(allocator), releases_(allocator), removedScenes_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -41,6 +41,8 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
         [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseMesh(asset); });
     materials_.ForEach(
         [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseMaterial(asset); });
+    textures_.ForEach(
+        [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseTexture(asset); });
 }
 
 Result<void> RenderSceneConnection::Start() noexcept {
@@ -204,6 +206,55 @@ void RenderSceneConnection::UnuseMaterial(AssetId material) noexcept {
     }
 }
 
+Result<void> RenderSceneConnection::UseTexture(AssetId texture) noexcept {
+    if (texture.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Shared* existing = textures_.Find(texture)) {
+        ++existing->users;
+        return Result<void>::Success();
+    }
+
+    if (auto acquired = resources_.AcquireTexture(texture); !acquired) {
+        return acquired;
+    }
+
+    Shared shared;
+    shared.users = 1;
+    if (auto inserted = textures_.Insert(texture, shared); !inserted) {
+        resources_.ReleaseTexture(texture);
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneConnection::UnuseTexture(AssetId texture) noexcept {
+    if (buildOpen_) {
+        Log::Fatal(LogRenderSceneConnection,
+                   "A render texture was released between BuildFrame and Commit");
+    }
+
+    Shared* shared = textures_.Find(texture);
+    if (shared == nullptr || --shared->users != 0) {
+        return;
+    }
+
+    (void)textures_.Erase(texture);
+    // 렌더러가 아직 handle을 쓸 수 있다 — 다음 받아들여진 packet 뒤 표지가 도달하면 놓는다.
+    Retiring entry;
+    entry.asset = texture;
+    entry.texture = true;
+    if (!releases_.TryPushBack(entry)) {
+        Log::Fatal(LogRenderSceneConnection, "Render scene could not queue a texture release");
+    }
+}
+
+bool RenderSceneConnection::FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept {
+    return resources_.FindTexture(texture, out);
+}
+
 bool RenderSceneConnection::FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept {
     return resources_.FindMesh(mesh, out);
 }
@@ -213,7 +264,9 @@ bool RenderSceneConnection::FindMaterial(AssetId material, MaterialRenderInfo& o
 }
 
 void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
-    if (entry.mesh) {
+    if (entry.texture) {
+        resources_.ReleaseTexture(entry.asset);
+    } else if (entry.mesh) {
         resources_.ReleaseMesh(entry.asset);
     } else {
         resources_.ReleaseMaterial(entry.asset);
@@ -462,11 +515,19 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         return;
     }
 
-    // 제거가 받아들여졌다 — id index를 다시 쓰고, 자원은 lane 표지가 도달한 뒤 놓는다.
+    // 제거가 받아들여졌다 — id index를 다시 쓰고, 자원은 lane 표지가 도달한 뒤 놓는다. 표지가 없는
+    // 텍스처도 이 packet 뒤 표지를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
+    // BuildFrame(기본 머티리얼 Ready 전) 뒤의 Commit(true)도 여기 오지만, 그때는 아직 장면 packet을
+    // 보낸 적이 없어 렌더러가 쥔 텍스처 handle이 없다(Ready는 되돌아가지 않는다 — Failed는 Fatal).
     bool anyRemoved = false;
     for (Retiring& entry : releases_) {
         if (entry.removeInFlight) {
             Free(entry.mesh ? meshSlots_ : materialSlots_, entry.slot);
+            anyRemoved = true;
+        }
+
+        if (entry.texture && !entry.markerSet) {
+            entry.removeInFlight = true;
             anyRemoved = true;
         }
     }

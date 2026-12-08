@@ -88,6 +88,15 @@ public:
     }
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
 
+    // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
+    // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
+    // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 표지가 도달한 뒤 놓는다 —
+    // 쓰는 쪽은 옛 handle을 실은 desc를 바꾼 packet이 받아들여진 뒤 Unuse한다. 오류: 자원 요청
+    // 오류, 할당 실패.
+    Result<void> UseTexture(AssetId texture) noexcept;
+    void UnuseTexture(AssetId texture) noexcept;
+    bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept;
+
     // --- 프레임 ---
     // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed면 Fatal이다.
     void Update() noexcept;
@@ -111,6 +120,10 @@ public:
 
     uint32 LiveMaterials() const noexcept {
         return static_cast<uint32>(materials_.Count());
+    }
+
+    uint32 LiveTextures() const noexcept {
+        return static_cast<uint32>(textures_.Count());
     }
 
     // Release를 기다리는 자원 수다(표지 대기).
@@ -140,6 +153,8 @@ private:
         AssetId asset{};
         SlotHandle slot;
         bool mesh = false;
+        // 텍스처다(렌더러 제거 없음 — 다음 Commit(true)의 표지 뒤 놓는다).
+        bool texture = false;
         // 렌더러에 제거를 실어야 한다(추가를 보냈던 것).
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
@@ -171,6 +186,8 @@ private:
     Array<RenderSceneSubsystem*> worlds_;
     HashMap<AssetId, Shared, AssetIdHash> meshes_;
     HashMap<AssetId, Shared, AssetIdHash> materials_;
+    // 텍스처 사용자 수다(Shared::users만 쓴다).
+    HashMap<AssetId, Shared, AssetIdHash> textures_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     Array<Retiring> releases_;

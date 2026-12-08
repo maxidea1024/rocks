@@ -16,6 +16,14 @@ enum class RenderReflectionCaptureShape : uint8 {
     Box = 1
 };
 
+// capture 원천이다(UE EReflectionSourceType — 30.3절 RS7b5).
+enum class RenderReflectionCaptureSource : uint8 {
+    // 장면을 찍는다.
+    CapturedScene = 0,
+    // 지정 cube를 쓴다(cubemap).
+    SpecifiedCubemap = 1
+};
+
 struct RenderReflectionCaptureDesc {
     RenderReflectionCaptureShape shape = RenderReflectionCaptureShape::Sphere;
     // 컴포넌트 위치(world cm)다.
@@ -34,6 +42,11 @@ struct RenderReflectionCaptureDesc {
     double boxTransitionDistance = 0.0;
     // 반사 밝기 배율(≥ 0 — UE Brightness)이다.
     double brightness = 1.0;
+    RenderReflectionCaptureSource source = RenderReflectionCaptureSource::CapturedScene;
+    // 지정 cube와 그 Z축 회전(도)이다(RenderSkyLightDesc::cubemap과 같은 규칙 — null이면
+    // SpecifiedCubemap capture는 기여하지 않는다, 30.3절 RS7b5a).
+    RenderTextureRef cubemap;
+    double sourceCubemapAngle = 0.0;
 };
 
 struct RenderReflectionCaptureAdd {
