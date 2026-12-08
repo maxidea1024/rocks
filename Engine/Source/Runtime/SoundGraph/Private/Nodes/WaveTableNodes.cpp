@@ -9,7 +9,7 @@
 
 // WaveTable 노드다(Docs/Design/AudioSystem 3.57.47절 f10e — UE 5.8 MetaSound WaveTable 노드,
 // 결함 고침). f10e1: Evaluate WaveTable·Evaluate WaveTableBank·Get WaveTable From Bank(블록 값·표),
-// f10e2: WaveTable Envelope.
+// f10e2: WaveTable Envelope, f10e3: WaveTable Oscillator·Player(오디오).
 namespace rocks::soundgraph::nodes {
 
 namespace {
@@ -47,6 +47,28 @@ constexpr double DefaultEnvelopeSeconds = 1.0;
 // 서 있는 envelope의 경과 표지, 블록에 trigger가 없는 frame 표지다.
 constexpr double WaveTableEnvelopeIdle = -1.0;
 constexpr int32 NoTriggerFrame = -1;
+// Oscillator 핀·주파수 범위·기본값이다(UE [−20000, 20000] Hz, 440).
+constexpr uint32 OscillatorPlayPin = 0;
+constexpr uint32 OscillatorStopPin = 1;
+constexpr uint32 OscillatorTablePin = 2;
+constexpr uint32 OscillatorSyncPin = 3;
+constexpr uint32 OscillatorFrequencyPin = 4;
+constexpr uint32 OscillatorPhasePin = 5;
+constexpr float MaxWaveTableFrequency = 20000.0f;
+constexpr float DefaultWaveTableFrequency = 440.0f;
+// Player 핀·Pitch Shift 범위(UE MaxAbsPitchShiftInSemitones)·옥타브 반음 수다.
+constexpr uint32 WaveTablePlayerPlayPin = 0;
+constexpr uint32 WaveTablePlayerStopPin = 1;
+constexpr uint32 WaveTablePlayerSyncPin = 2;
+constexpr uint32 WaveTablePlayerBankPin = 3;
+constexpr uint32 WaveTablePlayerIndexPin = 4;
+constexpr uint32 WaveTablePlayerPitchPin = 5;
+constexpr uint32 WaveTablePlayerLoopPin = 6;
+constexpr uint32 WaveTablePlayerPhasePin = 7;
+constexpr uint32 WaveTablePlayerOutPin = 0;
+constexpr uint32 WaveTablePlayerFinishedPin = 1;
+constexpr float MaxWaveTablePitchShift = 72.0f;
+constexpr double WaveTableSemitonesPerOctave = 12.0;
 
 audio::WaveTableInterpolation InterpolationIn(const SoundNodeContext& context,
                                               uint32 pin) noexcept {
@@ -465,6 +487,185 @@ void ExecuteWaveTableEnvelope(void* state, const SoundNodeContext& context) noex
     context.FloatOut(EnvelopeOutPin) = value;
 }
 
+// --- WaveTable Oscillator·Player 공통 ---
+
+// Sync trigger frame을 1로 둔 sync 배열이다(trigger가 없으면 빈 배열 — sampler 계약).
+Span<const float> SyncSpan(const TriggerBuffer& sync, float* buffer, uint32 frames) noexcept {
+    if (!sync.IsTriggered()) {
+        return Span<const float>();
+    }
+
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        buffer[frame] = 0.0f;
+    }
+
+    for (uint32 index = 0; index < sync.count; ++index) {
+        buffer[sync.frames[index]] = 1.0f;
+    }
+
+    return Span<const float>(buffer, frames);
+}
+
+void SilenceFrom(float* out, uint32 from, uint32 frames) noexcept {
+    for (uint32 frame = from; frame < frames; ++frame) {
+        out[frame] = 0.0f;
+    }
+}
+
+// --- WaveTable Oscillator ---
+
+struct WaveTableOscillatorState {
+    audio::WaveTableSampler sampler;
+    bool playing = false;
+    float sync[SoundGraphBlockFrames] = {};
+};
+
+Result<void> DescribeWaveTableOscillator(const SoundNodeSettings&,
+                                         SoundNodeLayout& layout) noexcept {
+    layout.AddInput("Play", SoundPinType::Trigger);
+    layout.AddInput("Stop", SoundPinType::Trigger);
+    layout.AddInput("WaveTable", SoundPinType::WaveTable);
+    layout.AddInput("Sync", SoundPinType::Trigger);
+    layout.AddInput("Freq", SoundPinType::Float, SoundValue::Float(DefaultWaveTableFrequency));
+    layout.AddInput("Phase Modulator", SoundPinType::Audio);
+    layout.AddOutput("Out", SoundPinType::Audio);
+    return Result<void>::Success();
+}
+
+usize WaveTableOscillatorStateBytes(const SoundNodeSettings&,
+                                    const SoundNodeEnvironment&) noexcept {
+    return sizeof(WaveTableOscillatorState);
+}
+
+void InitWaveTableOscillator(void* state, const SoundNodeSettings&,
+                             const SoundNodeEnvironment&) noexcept {
+    (void)ConstructAt<WaveTableOscillatorState>(state);
+}
+
+void ExecuteWaveTableOscillator(void* state, const SoundNodeContext& context) noexcept {
+    WaveTableOscillatorState& oscillator = *static_cast<WaveTableOscillatorState*>(state);
+    float* out = context.AudioOut(0);
+    const int32 play = LastTriggerFrame(context.TriggerIn(OscillatorPlayPin));
+    const int32 stop = LastTriggerFrame(context.TriggerIn(OscillatorStopPin));
+    if (play != NoTriggerFrame || stop != NoTriggerFrame) {
+        oscillator.playing = play > stop;
+    }
+
+    if (!oscillator.playing) {
+        SilenceFrom(out, 0, context.frames);
+        return;
+    }
+
+    // 블록마다 도는 표 주기 수다(UE Freq·BlockPeriod — 거꾸로 읽기 허용, 자르기로 감기 폭주 막음).
+    const float frequency = ClampTo(context.FloatIn(OscillatorFrequencyPin), -MaxWaveTableFrequency,
+                                    MaxWaveTableFrequency);
+    oscillator.sampler.settings.freq =
+        static_cast<float>(static_cast<double>(frequency) * static_cast<double>(context.frames) /
+                           static_cast<double>(context.environment->mixRate));
+    (void)oscillator.sampler.Process(
+        context.WaveTableIn(OscillatorTablePin).View(),
+        Span<const float>(context.AudioIn(OscillatorPhasePin), context.frames),
+        SyncSpan(context.TriggerIn(OscillatorSyncPin), oscillator.sync, context.frames),
+        Span<float>(out, context.frames));
+}
+
+// --- WaveTable Player ---
+
+struct WaveTablePlayerState {
+    audio::WaveTableSampler sampler;
+    bool playing = false;
+    float sync[SoundGraphBlockFrames] = {};
+};
+
+Result<void> DescribeWaveTablePlayer(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
+    layout.AddInput("Play", SoundPinType::Trigger);
+    layout.AddInput("Stop", SoundPinType::Trigger);
+    layout.AddInput("Sync", SoundPinType::Trigger);
+    layout.AddInput("Bank", SoundPinType::WaveTableBank);
+    layout.AddInput("Index", SoundPinType::Int, SoundValue::Int(0));
+    layout.AddInput("Pitch Shift", SoundPinType::Float, SoundValue::Float(0.0f));
+    layout.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(false));
+    layout.AddInput("Phase Modulator", SoundPinType::Audio);
+    layout.AddOutput("Mono Out", SoundPinType::Audio);
+    layout.AddOutput("On Finished", SoundPinType::Trigger);
+    return Result<void>::Success();
+}
+
+usize WaveTablePlayerStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+    return sizeof(WaveTablePlayerState);
+}
+
+void InitWaveTablePlayer(void* state, const SoundNodeSettings&,
+                         const SoundNodeEnvironment&) noexcept {
+    (void)ConstructAt<WaveTablePlayerState>(state);
+}
+
+// bank entry를 한 블록 읽는다(one-shot이 이 블록에서 끝난 frame, 아니면 −1 — 3.57.47절 f10e3).
+int32 RenderPlayerEntry(WaveTablePlayerState& player, const SoundNodeContext& context,
+                        const SoundGraphWaveTableBank& bank, float* out) noexcept {
+    const auto rate = static_cast<double>(context.environment->mixRate);
+    const int64 index = context.IntIn(WaveTablePlayerIndexPin);
+    const auto entry =
+        static_cast<uint32>((index < 0 ? -index : index) % static_cast<int64>(bank.Count()));
+    const audio::WaveTableView table = bank.Table(entry);
+    const float pitch = ClampTo(NanToZero(context.FloatIn(WaveTablePlayerPitchPin)),
+                                -MaxWaveTablePitchShift, MaxWaveTablePitchShift);
+    double ratio =
+        platform::PlatformMath::Pow(2.0, static_cast<double>(pitch) / WaveTableSemitonesPerOctave);
+    if (bank.sampleMode == audio::WaveTableSampleMode::FixedSampleRate) {
+        ratio *= static_cast<double>(bank.sampleRate) / rate;
+    }
+
+    player.sampler.settings.freq = static_cast<float>(ratio * static_cast<double>(context.frames) /
+                                                      static_cast<double>(table.count));
+    player.sampler.settings.oneShot = !context.BoolIn(WaveTablePlayerLoopPin);
+    return player.sampler.Process(
+        table, Span<const float>(context.AudioIn(WaveTablePlayerPhasePin), context.frames),
+        SyncSpan(context.TriggerIn(WaveTablePlayerSyncPin), player.sync, context.frames),
+        Span<float>(out, context.frames));
+}
+
+void ExecuteWaveTablePlayer(void* state, const SoundNodeContext& context) noexcept {
+    WaveTablePlayerState& player = *static_cast<WaveTablePlayerState*>(state);
+    float* out = context.AudioOut(WaveTablePlayerOutPin);
+    TriggerBuffer& finished = context.TriggerOut(WaveTablePlayerFinishedPin);
+    finished.Clear();
+    const int32 play = LastTriggerFrame(context.TriggerIn(WaveTablePlayerPlayPin));
+    const int32 stop = LastTriggerFrame(context.TriggerIn(WaveTablePlayerStopPin));
+    bool stopping = false;
+    if (play > stop) {
+        // Play는 처음부터 다시 읽는다(UE는 Reset하지 않아 끝난 one-shot을 다시 재생하지 못한다).
+        player.playing = true;
+        player.sampler.Reset();
+    } else if (stop != NoTriggerFrame) {
+        stopping = player.playing;
+        player.playing = false;
+    }
+
+    if (!player.playing && !stopping) {
+        SilenceFrom(out, 0, context.frames);
+        return;
+    }
+
+    const SoundGraphWaveTableBank* bank = context.WaveTableBankIn(WaveTablePlayerBankPin);
+    int32 ended = NoTriggerFrame;
+    if (bank != nullptr && bank->Count() != 0) {
+        ended = RenderPlayerEntry(player, context, *bank, out);
+    } else {
+        SilenceFrom(out, 0, context.frames);
+    }
+
+    if (stopping) {
+        // Stop frame부터 지운다(frame 0 포함 — UE는 0이면 지우지 않는다).
+        SilenceFrom(out, static_cast<uint32>(stop), context.frames);
+        finished.Add(ended != NoTriggerFrame && ended < stop ? static_cast<uint32>(ended)
+                                                             : static_cast<uint32>(stop));
+    } else if (ended != NoTriggerFrame) {
+        player.playing = false;
+        finished.Add(static_cast<uint32>(ended));
+    }
+}
+
 } // namespace
 
 const SoundNodeType WaveTableEvaluateNode{"Sound.WaveTableEvaluate",  1,
@@ -493,5 +694,14 @@ const SoundNodeType WaveTableGetNode{"Sound.WaveTableGet",
 const SoundNodeType WaveTableEnvelopeNode{
     "Sound.WaveTableEnvelope", 1, &DescribeWaveTableEnvelope, &EnvelopeStateBytes, &InitEnvelope,
     &ExecuteWaveTableEnvelope};
+
+const SoundNodeType WaveTableOscillatorNode{
+    "Sound.WaveTableOscillator",  1,
+    &DescribeWaveTableOscillator, &WaveTableOscillatorStateBytes,
+    &InitWaveTableOscillator,     &ExecuteWaveTableOscillator};
+
+const SoundNodeType WaveTablePlayerNode{"Sound.WaveTablePlayer",  1,
+                                        &DescribeWaveTablePlayer, &WaveTablePlayerStateBytes,
+                                        &InitWaveTablePlayer,     &ExecuteWaveTablePlayer};
 
 } // namespace rocks::soundgraph::nodes

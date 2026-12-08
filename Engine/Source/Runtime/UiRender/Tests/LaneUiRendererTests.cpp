@@ -721,4 +721,100 @@ TEST(UiRender_LaneRendererMaterialLifetime) {
     }
 }
 
+// 바깥 텍스처(Docs/Design/UiToolkit 41.16절 5항 AB1): 남이 만든 handle을 id로 이어 그리기 명령이 그
+// handle을 읽고, 해제·소멸은 id만 치워 handle을 Retire하지 않는다. 쓸 수 없는 handle과 External
+// 형식의 다른 입구는 거부한다.
+TEST(UiRender_LaneRendererRegistersExternalTextures) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer owner(bench.allocator, bench.lane, bench.laneRenderer);
+        const uint8 pixels[2 * 2 * 4]{};
+        auto made = owner.CreateTexture({.width = 2, .height = 2}, pixels);
+        auto target = owner.CreateRenderTarget(16, 8, UiTextureSampling::Image);
+        REQUIRE(made && target);
+        REQUIRE(bench.Settle());
+        const render::RenderHandle handle = owner.HandleOf(made.Value());
+        REQUIRE(!handle.IsNull());
+
+        // 거부: null handle·크기 0, External 형식으로 만들기.
+        CHECK(owner.RegisterExternalTexture({}, 2, 2).Error() == ErrorCode::InvalidArgument);
+        CHECK(owner.RegisterExternalTexture(handle, 0, 2).Error() == ErrorCode::InvalidArgument);
+        CHECK(owner.RegisterExternalTexture(handle, 2, 0).Error() == ErrorCode::InvalidArgument);
+        CHECK(
+            owner.CreateTexture({.width = 2, .height = 2, .format = UiTextureFormat::External}, {})
+                .Error() == ErrorCode::InvalidArgument);
+
+        {
+            // 다른 렌더러(같은 lane)가 이은 id다. 설명은 External·Static·Image이고 논리 크기를
+            // 쓴다.
+            LaneUiRenderer user(bench.allocator, bench.lane, bench.laneRenderer);
+            auto external = user.RegisterExternalTexture(handle, 64, 32);
+            REQUIRE(external);
+            CHECK(user.HandleOf(external.Value()) == handle);
+            auto described = user.DescribeTexture(external.Value());
+            REQUIRE(described);
+            CHECK(described.Value().format == UiTextureFormat::External);
+            CHECK(described.Value().usage == UiTextureUsage::Static);
+            CHECK(described.Value().sampling == UiTextureSampling::Image);
+            CHECK(described.Value().width == 64 && described.Value().height == 32);
+            CHECK(UiTextureBytesPerPixel(UiTextureFormat::External) == 0);
+
+            // 픽셀 입구는 거부한다.
+            CHECK(user.UpdateTexture(external.Value(), pixels).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.ResizeRenderTarget(external.Value(), 4, 4).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.RequestCapture(external.Value()).Error() == ErrorCode::InvalidArgument);
+
+            // 그리기 명령은 바깥 handle과 Image 샘플을 읽는다.
+            DrawBatch batch(bench.allocator);
+            REQUIRE(BuildBoxes(batch, bench.allocator, external.Value(), 1));
+            auto userTarget = user.CreateRenderTarget(16, 8, UiTextureSampling::Image);
+            REQUIRE(userTarget);
+            UiDrawBuffer buffer(bench.allocator);
+            REQUIRE(buffer.AddOffscreen(userTarget.Value(), 16, 8, {0, 0, 0, 1}, batch));
+            FrameArena arena(bench.allocator);
+            auto packet = user.RecordWindows(arena, buffer);
+            REQUIRE(packet);
+            REQUIRE(packet.Value().Targets().Size() == 1);
+            const UiFrameBatch& copied = packet.Value().Targets()[0].batch;
+            REQUIRE(copied.textures.Size() == 1);
+            CHECK(copied.textures[0].handle == handle);
+            CHECK(copied.textures[0].sampling == UiTextureSampling::Image);
+
+            // 해제는 id만 치운다 — handle은 살아 있다.
+            user.ReleaseTexture(external.Value());
+            CHECK(user.HandleOf(external.Value()).IsNull());
+            REQUIRE(bench.Settle());
+            auto state = bench.lane.Handles().State(handle);
+            REQUIRE(state);
+            CHECK(state.Value() == render::RenderResourceState::Ready);
+
+            // 해제하지 않은 채 렌더러가 부서져도 handle은 살아 있다.
+            REQUIRE(user.RegisterExternalTexture(handle, 2, 2));
+            user.ReleaseTexture(userTarget.Value());
+        }
+
+        REQUIRE(bench.Settle());
+        auto alive = bench.lane.Handles().State(handle);
+        REQUIRE(alive);
+        CHECK(alive.Value() == render::RenderResourceState::Ready);
+
+        // 주인이 Retire한 handle은 잇지 않는다.
+        owner.ReleaseTexture(made.Value());
+        auto retired = owner.RegisterExternalTexture(handle, 2, 2);
+        CHECK(!retired);
+        if (!retired) {
+            CHECK(retired.Error() == ErrorCode::StaleHandle);
+        }
+
+        owner.ReleaseTexture(target.Value());
+        CHECK(owner.LiveTextures() == 0);
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+    CHECK(bench.lane.Handles().Count() == 0);
+}
+
 } // namespace rocks::ui

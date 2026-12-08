@@ -73,6 +73,7 @@ PrefabPlacementSync::Create(Allocator& allocator, PrefabLevelPlacements& placeme
         return Result<Out>::Failure(set.Error());
     }
 
+    made.Value()->set_ = true;
     return made;
 }
 
@@ -82,7 +83,9 @@ PrefabPlacementSync::PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacem
 }
 
 PrefabPlacementSync::~PrefabPlacementSync() {
-    placements_->ClearSync();
+    if (set_) {
+        placements_->ClearSync(this);
+    }
 }
 
 Result<Guid> PrefabPlacementSync::NodeGuid(ObjectHandle node) noexcept {
