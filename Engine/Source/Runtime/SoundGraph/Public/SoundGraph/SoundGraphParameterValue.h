@@ -44,12 +44,24 @@ public:
     // Clip 배열이다(null pcm 원소는 clip 없음). 오류는 MakeScalarArray와 같다.
     static Made MakeClipArray(Allocator& allocator, Span<const SoundGraphClip> clips) noexcept;
 
+    // WaveTable 값이다(3.57.47절 f10d1 — Float 표, finalValue 0). 오류: 유한하지 않은 표본
+    // InvalidArgument, MaxSoundGraphArray 초과 CapacityExceeded, 할당 실패.
+    static Made MakeWaveTable(Allocator& allocator, Span<const float> samples) noexcept;
+
+    // WaveTableBank 값이다(null은 bank 없음 — 소유자가 bank를 쥔다).
+    static Made MakeWaveTableBank(Allocator& allocator, WaveTableBankRef bank) noexcept;
+
+    // WaveTableBank 배열이다(null 원소는 bank 없음). 오류: MaxSoundGraphArray 초과
+    // CapacityExceeded, 할당 실패.
+    static Made MakeWaveTableBankArray(Allocator& allocator,
+                                       Span<const WaveTableBankRef> banks) noexcept;
+
     // 인스턴스 값 칸에 넣을 값이다(이 객체 안의 주소).
     const SoundValue& Value() const noexcept {
         return value_;
     }
 
-    // 내용이 같은가(타입, Clip은 PCM 주소, String은 원문, 배열은 원소).
+    // 내용이 같은가(타입, Clip은 PCM 주소, String은 원문, 배열·WaveTable은 원소, bank는 주소).
     bool SameContent(const SoundGraphParameterValue& other) const noexcept;
 
 private:
@@ -59,6 +71,8 @@ private:
     SoundGraphArray array_;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
+    WaveTableBankRef bank_;
+    Array<WaveTableBankRef> banks_;
 };
 
 } // namespace rocks::soundgraph

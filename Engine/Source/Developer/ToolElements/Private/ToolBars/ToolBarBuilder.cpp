@@ -15,10 +15,7 @@ ToolBarBuilder::ToolBarBuilder(Allocator& allocator, SharedPtr<TextShaper> shape
                                SharedPtr<const CommandList> commands, ToolBarKind kind,
                                Optional<ToolBarStyle> style) noexcept
     : allocator_(allocator), shaper_(Move(shaper)), commands_(Move(commands)), kind_(kind),
-      style_(style ? *style
-                   : (kind == ToolBarKind::Normal ? DefaultToolBarStyle()
-                                                  : DefaultSlimToolBarStyle())),
-      blocks_(allocator), noIndent_(allocator) {
+      style_(Move(style)), blocks_(allocator), noIndent_(allocator) {
     if (!shaper_) {
         status_ = Result<void>::Failure(ErrorCode::InvalidArgument);
     }

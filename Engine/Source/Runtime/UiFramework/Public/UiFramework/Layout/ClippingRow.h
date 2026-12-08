@@ -44,6 +44,10 @@ public:
     Result<void> SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding = {},
                                    const SharedPtr<Element>& focusTarget = {}) noexcept;
     bool RemoveChild(Element& child) noexcept override;
+    // index 항목을 item으로 바꾼다(같은 자리 — 옛 항목은 뗀다). 항목 수·잘림 경계·넘침 버튼은
+    // 그대로이고 다음 배치가 다시 판정한다. 범위 밖·null·이미 붙은 item이면 InvalidArgument이고
+    // 아무것도 바꾸지 않는다. 옛 항목이 초점을 들었으면 초점은 일반 떼기 규칙을 따른다.
+    Result<void> ReplaceItem(usize index, const SharedPtr<Element>& item) noexcept;
 
     usize ItemCount() const noexcept;
     Element* ItemAt(usize index) const noexcept;

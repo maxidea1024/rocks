@@ -40,6 +40,8 @@
 - 접근성: `AccessibleRole`에 Toolbar·MenuItem을 더한다. 툴바는 Toolbar, 아이콘만 보이는 버튼도 이름은 라벨, 토글은 `checked`, 콤보·넘침 버튼은 `expanded`, 넘침 버튼 이름은 "More" (툴팁 "Click to expand toolbar").
 - 넘침 메뉴(32.3 ClippingRow 넘침 버튼): 잘린 블록을 MenuBuilder 항목으로 — 명령 → 명령 항목, 토글 → 체크 항목, 콤보 → 하위 메뉴(UE AddWrapperSubMenu), 구분선 → 구분선, 위젯 → `MenuBuilder::AddWidget`(새 — 위젯 factory의 메뉴용 인스턴스).
 
+- 스타일 출처(42.7절 UWS3c3b): 빌더·툴바에 스타일을 주지 않으면 활성 집합의 "ToolBar"·"SlimToolBar"(종류별)를 따르고, 항목이 바뀌면 버튼·콤보·구분선 블록과 넘침 버튼을 다시 짓는다(`ClippingRow::ReplaceItem` — 같은 자리). 위젯 칸은 factory를 다시 부르지 않고 칸 여백·라벨만 고친다.
+
 ### 32.5 갤러리·self-test
 
 - Editor Parts 탭(16.7 — 이 단계는 툴바 세 행만, 문맥 메뉴·명령 표 행은 UW4d2·d3과 함께. 메뉴 막대 견본은 창 위 주 메뉴 막대가 맡는다 — 탭 안 메뉴 막대는 Application 문맥이 필요해 따로 두지 않는다. 탭 추가로 UiDemo 배치 판 LayoutVersion 3): "Toolbar"(Normal — Save·Undo·Redo 명령, Play 토글, Options 콤보, 검색 위젯 칸), "Slim Toolbar"(같은 명령), "Narrow Toolbar"(폭 `NarrowToolBarWidth` 160 — 넘침 버튼과 메뉴).

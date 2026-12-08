@@ -11,13 +11,11 @@
 
 namespace rocks::ui {
 
-// 동작 버튼 내용 값이다(UE FToolWidgetsStylePrivate::FActionButton — ToolWidgetsStylePrivate.h
-// 21–25행: 버튼 높이 22, 아이콘 높이 16, 아이콘·글자 간격 3, 세로 여백 (22 − 16) / 2 = 3, 가로 여백
-// 2).
+// 동작 버튼 내용 모양 값이다(UE FToolWidgetsStylePrivate::FActionButton — ToolWidgetsStylePrivate.h
+// 21–25행: 버튼 높이 22, 아이콘 높이 16, 아이콘·글자 간격 3). 내용 여백(UE 가로 2·세로 3)은 단계로
+// 짓는 스타일 칸이다(contentPadding — 가로 xxSmall, 세로는 단추 보통 위 여백).
 inline constexpr float ActionButtonIconHeight = 16;
 inline constexpr float ActionButtonIconLabelSpacing = 3;
-inline constexpr float ActionButtonHorizontalPadding = 2;
-inline constexpr float ActionButtonVerticalPadding = 3;
 
 // 동작 버튼 등록 이름이다(UE FToolWidgetsStyle — ToolWidgetsStyle.cpp 68·78·89·97행. Simple 콤보·
 // Simple·Primary는 "SimpleComboButton"·"SimpleButton"·"PrimaryButton" — 113·128·145행, 단추·콤보
