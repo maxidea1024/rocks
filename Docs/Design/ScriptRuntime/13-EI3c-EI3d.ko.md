@@ -143,7 +143,30 @@
 - 런타임 배치: `ComputeFrameLayout(Span<const FrameSlotLayout>)`(Object/FunctionBinding.h). constexpr `BindingFrameShape`와 같은 규칙 `detail::FramePlacer` 하나를 쓴다. `FrameLayout`에 `errorOffset`을 더했다(digest에는 넣지 않는다 — 칸으로 정해진다). 실패: 칸 수 초과·정렬 오류 InvalidArgument, 크기 Overflow.
 - `FunctionBinding::InvokeWithDigest`를 공개했다(형식 지운 frame 호출).
 - `FrameEvent`(Object/FrameEvent.h, ED25): `TrySubscribe`(release 계약은 연산표 subscribe와 같다)·`TryBind`·`TryKeepUnresolved`·`Remove`·`Unbind` 둘·`UnbindAll`·`Clear`·`Compact`·`ForEachBinding(visitor, user)`·`TryBroadcast(context, frame)`.
-- 등록 규칙: Core 등록은 이벤트를 연산표로만 다루므로(이벤트 필드에 `RuntimeFieldOps`가 없다) 객체 밖 이벤트를 위해 바꿀 검사가 없다. instance hook 확인은 host 연산표가 자기 상태를 찾는 방법이라 Core가 보지 않는다. `context`·`frameLayout`은 포인터를 그대로 복사한다(수명은 `RuntimeTypeOps::module` — 객체 밖 필드 `context`와 같다). XF-D5 문구를 고쳤다.
+- 등록 규칙: Core 등록은 이벤트를 연산표로만 다루므로(이벤트 필드에 `RuntimeFieldOps`가 없다) 객체 밖 이벤트를 위해 바꿀 검사가 없다. instance hook 확인은 host 연산표가 자기 상태를 찾는 방법이라 Core가 보지 않는다. `context`·`frameLayout`은 포인터를 그대로 복사한다. XF-D5 문구를 고쳤다.
+- 리뷰 반영:
+  - 수명 문구: `context`·host `frameLayout`은 그 타입 레코드가 retire될 때까지 산다(교체 뒤에도 옛 레코드 lease가 있으면 옛 연산표가 불린다 — ExternalFieldStorage 6절과 같다). d2c는 옛 클래스 레코드의 이벤트 항목·배치를 retire까지 보존한다(`RetireStructLayout`과 같은 방법).
+  - 등록 검증: 배치 digest가 내용과 같고 error 칸이 마지막 칸 뒤·frame 안이어야 한다(아니면 InvalidArgument — 손 배치의 오배치를 등록이 거부한다).
+  - 정렬 상한 `MaxFrameSlotAlignment`(256).
+  - 시험: 정렬 상한·Overflow 경계, `FrameEvent_StringArgument`(비자명 칸 frame 하나를 native와 바인딩이 함께 읽음). host 연산표 등록 왕복(context를 받는 thunk)은 d2c의 ScriptClasses 시험이 끝까지 증명한다.
 - 시험: `EventTests`를 템플릿으로 바꿔 Event와 FrameEvent 어댑터(런타임 배치·형식 지움 구독자) 둘에 돌린다(10개 표). 더해 `FrameEvent_RuntimeLayoutMatchesTemplate`(4칸·0칸 digest 같음, 칸 수·정렬·Overflow 거부), `FrameEvent_SubscriberContract`(ops 누락은 release 없음, 죽은 구독자 release 한 번, null frame, 소멸 때 release).
 - **다음:** d2c(ScriptRuntime 등록·저장).
+
+### 17.3 d2c 세분과 d2c1 구현(개정 105)
+
+- d2c를 둘로 나눈다. bytecode 이벤트 항목에는 인자 서술자만 있고 매개변수 이름이 없어서, 엔진 schema의 `Params`를 채울 수 없기 때문이다.
+  - d2c1: bytecode 형식 16.
+  - d2c2: ScriptClasses 등록·instance 상태.
+- d2c2 규칙(설계 보충):
+  - 발급 대기(id 0) 이벤트: 발급 대기 필드와 같이 클래스 등록을 거부한다(원인 — 필드 규칙).
+  - 엔진에 노출할 수 있는 인자 형식: 숫자·bool·문자열·수학 미러(엔진 double struct)·객체(`T?` — 엔진 `WeakObjectRef<Object>`)다.
+    - 대상 TypeId가 서술자에 없어 객체 칸의 대상은 `Object`다. 그래서 바인딩할 함수의 매개변수도 `WeakObjectRef<Object>`여야 한다.
+    - 그 밖(enum·struct·Optional·Soft·컨테이너)과 버린 매개변수(`_` — 엔진 이름이 없다)의 이벤트는 노출하지 않고 VM 이벤트로 남는다. 등록이 이벤트 이름과 원인을 Info 로그로 남긴다.
+  - 옛 클래스 레코드(교체·reload 뒤)의 이벤트 항목·배치는 retire될 때까지 보존한다(17.2절 리뷰).
+- d2c1 구현:
+  - bytecode 형식 16: CLAS 이벤트 항목에 매개변수 이름(문자열 번호 — `,`로 잇고 버린 매개변수는 `_`, 인자가 없으면 NoIndex)을 더했다.
+  - verifier는 이름 번호 범위를 보고, 인자와 이름이 함께 있거나 함께 없는지 본다. 덤프는 ` params "<이름>"`이다.
+  - golden `Codegen/Objects.bc`를 갱신했다.
+  - 시험: `SparksStableIds_ClassEventsAreFields`(덤프의 이름, 인자 없는 이벤트는 NoIndex, 한쪽만 있으면 거부).
+- **다음:** d2c2.
 
