@@ -1,0 +1,310 @@
+#include <Base/InitializerList.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+#include <math.h>
+#include <stdio.h>
+
+// Component 앵커 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.6절 PF5d1): 월드 행렬 = 상대
+// × 앵커 × 부모 frame, 자식 전파, 회전·scale 합성, 절대 성분, SetWorldLocationAndRotation, 부착이
+// 바뀌면 지움, 오류·Mobility, Component 파괴 뒤 정리. 편입 Anchor는 WorldActorAdoptionTests다.
+using namespace rocks;
+namespace world_component_anchor_tests_file {
+
+namespace {
+
+constexpr double Tolerance = 1.0e-6;
+
+bool Near(double left, double right) noexcept {
+    return fabs(left - right) <= Tolerance;
+}
+
+bool NearVector(const Vec3d& value, double x, double y, double z) noexcept {
+    const bool same = Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+    if (!same) {
+        printf("  vector (%g, %g, %g), expected (%g, %g, %g)\n", value.x, value.y, value.z, x, y,
+               z);
+    }
+
+    return same;
+}
+
+class AnchorActor final : public Actor {
+    ROCKS_NATIVE_TYPE(AnchorActor, Actor, 0x6a1c3e5f7b9d0284ull, 0xb3d5f7091a2c4e68ull)
+
+public:
+    explicit AnchorActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// Transform 통지 횟수를 세는 SceneComponent다.
+class AnchorCountingScene final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(AnchorCountingScene, SceneComponent, 0x2e4a6c8e0f1b3d57ull,
+                      0x9c7e5a3f1d0b8264ull)
+
+public:
+    explicit AnchorCountingScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    uint32 updateCount = 0;
+
+protected:
+    void OnTransformUpdated() noexcept override {
+        ++updateCount;
+    }
+};
+
+struct Fixture {
+    explicit Fixture(WorldKind kind = WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() && Register<AnchorActor>() &&
+                     Register<AnchorCountingScene>();
+        WorldDesc desc;
+        desc.name = "AnchorTest";
+        desc.context = {0x414e4348ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~Fixture() {
+        world.Reset();
+        while (tokenCount != 0) {
+            CHECK(types.Unregister(tokens[--tokenCount]).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    template <class T>
+    bool Register() noexcept {
+        auto token = RegisterNativeClass<T>(types);
+        if (!token || tokenCount == MaxTokens) {
+            return false;
+        }
+
+        tokens[tokenCount++] = token.Value();
+        return true;
+    }
+
+    template <class T = SceneComponent>
+    ObjectHandle AddScene(ObjectHandle actor, const Transform& relative) noexcept {
+        auto scene = world->AddComponent<T>(actor);
+        if (!scene) {
+            return {};
+        }
+
+        auto set = world->With<SceneComponent>(scene.Value(), [&](SceneComponent& value) noexcept {
+            return value.SetRelativeTransform(relative);
+        });
+        return set ? scene.Value() : ObjectHandle{};
+    }
+
+    Transform WorldOf(ObjectHandle scene) noexcept {
+        auto transform = world->With<SceneComponent>(
+            scene, [](SceneComponent& value) noexcept { return value.TryWorldTransform(); });
+        return transform ? transform.Value() : Transform::Identity();
+    }
+
+    Quatd QuaternionOf(ObjectHandle scene) noexcept {
+        auto rotation = world->With<SceneComponent>(
+            scene, [](SceneComponent& value) noexcept { return value.WorldQuaternion(); });
+        return rotation ? rotation.Value() : Quatd::Identity();
+    }
+
+    Vec3d ScaleOf(ObjectHandle scene) noexcept {
+        auto scale = world->With<SceneComponent>(
+            scene, [](SceneComponent& value) noexcept { return value.WorldScale3D(); });
+        return scale ? scale.Value() : Vec3d::One();
+    }
+
+    bool Frame() noexcept {
+        return world->Tick(1.0 / 60.0).IsOk();
+    }
+
+    static constexpr uint32 MaxTokens = 4;
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken tokens[MaxTokens];
+    uint32 tokenCount = 0;
+    bool registered = false;
+    UniquePtr<World> world;
+};
+
+// 앵커: (100, 0, 0), yaw 90, scale (2, 1, 1). yaw 90은 +X → +Y, +Y → −X다(UE 왼손 yaw).
+Transform AnchorTransform() noexcept {
+    return Transform(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(100.0, 0.0, 0.0),
+                     Vec3d(2.0, 1.0, 1.0));
+}
+
+// 균일 scale 앵커다(상대 회전과 합쳐도 TRS로 분해된다 — KeepWorld·SetWorldLocationAndRotation
+// 시험).
+Transform UniformAnchor() noexcept {
+    return Transform(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(100.0, 0.0, 0.0),
+                     Vec3d(2.0, 2.0, 2.0));
+}
+
+Transform At(double x, double y, double z) noexcept {
+    return Transform(Quatd::Identity(), Vec3d(x, y, z), Vec3d::One());
+}
+
+} // namespace
+
+// 앵커만 있는 root와 그 자식: 월드 = 상대 × 앵커(× 부모 frame), 자식이 따라오고 회전·scale도
+// 앵커를 합성한다. 앵커를 두거나 바꾸면 Transform 통지가 간다. 지우면 원래 값이다.
+TEST(ComponentAnchor_WorldMatrixAndChildren) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle root =
+        fixture.AddScene<AnchorCountingScene>(actor.Value(), At(10.0, 0.0, 0.0));
+    const ObjectHandle child = fixture.AddScene(actor.Value(), At(0.0, 5.0, 0.0));
+    REQUIRE(!root.IsNull() && !child.IsNull());
+    REQUIRE(world.With<SceneComponent>(
+        child, [&](SceneComponent& value) noexcept { return value.AttachTo(root); }));
+    CHECK(NearVector(fixture.WorldOf(child).translation, 10.0, 5.0, 0.0));
+    CHECK(world.GetComponentAnchor(root).Error() == ErrorCode::NotFound);
+
+    auto before = world.With<AnchorCountingScene>(
+        root, [](AnchorCountingScene& value) noexcept { return value.updateCount; });
+    REQUIRE(before);
+    REQUIRE(world.SetComponentAnchor(root, AnchorTransform()));
+    auto after = world.With<AnchorCountingScene>(
+        root, [](AnchorCountingScene& value) noexcept { return value.updateCount; });
+    CHECK(after && after.Value() == before.Value() + 1);
+    auto anchor = world.GetComponentAnchor(root);
+    REQUIRE(anchor);
+    CHECK(anchor.Value().translation == AnchorTransform().translation);
+    // root: (10, 0, 0) → scale x2 (20, 0, 0) → yaw 90 (0, 20, 0) → + (100, 0, 0).
+    CHECK(NearVector(fixture.WorldOf(root).translation, 100.0, 20.0, 0.0));
+    // child: (0, 5, 0) → scale (0, 5, 0) → yaw 90 (−5, 0, 0) → + root.
+    CHECK(NearVector(fixture.WorldOf(child).translation, 95.0, 20.0, 0.0));
+    CHECK(
+        NearVector(fixture.QuaternionOf(child).RotateVector(Vec3d(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0));
+    CHECK(NearVector(fixture.ScaleOf(child), 2.0, 1.0, 1.0));
+    // relative는 그대로다.
+    auto relative = world.With<SceneComponent>(
+        root, [](SceneComponent& value) noexcept { return value.RelativeTransform(); });
+    CHECK(relative && relative.Value().translation == Vec3d(10.0, 0.0, 0.0));
+
+    // 앵커를 바꾸면 자손이 다시 계산된다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0)));
+    CHECK(NearVector(fixture.WorldOf(child).translation, 10.0, 5.0, 50.0));
+    REQUIRE(world.ClearComponentAnchor(root));
+    CHECK(world.GetComponentAnchor(root).Error() == ErrorCode::NotFound);
+    CHECK(NearVector(fixture.WorldOf(child).translation, 10.0, 5.0, 0.0));
+    CHECK(NearVector(fixture.ScaleOf(child), 1.0, 1.0, 1.0));
+    // 없는 앵커 지우기는 그대로 성공이다.
+    CHECK(world.ClearComponentAnchor(root));
+    REQUIRE(world.Shutdown());
+}
+
+// 부모와 앵커가 함께인 root: 앵커는 부모 frame 앞이다. 절대 위치는 앵커도 무시한다.
+// SetWorldLocationAndRotation은 앵커를 포함한 frame의 역으로 상대 값을 쓴다. AttachTo·부모 있는
+// Detach(KeepWorld)는 월드 값을 지키며 앵커를 지운다.
+TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle parent = fixture.AddScene(actor.Value(), At(0.0, 0.0, 30.0));
+    const ObjectHandle other = fixture.AddScene(actor.Value(), At(-40.0, 0.0, 0.0));
+    const ObjectHandle root = fixture.AddScene(actor.Value(), Transform::Identity());
+    REQUIRE(!parent.IsNull() && !other.IsNull() && !root.IsNull());
+    REQUIRE(world.With<SceneComponent>(
+        root, [&](SceneComponent& value) noexcept { return value.AttachTo(parent); }));
+    REQUIRE(world.SetComponentAnchor(root, UniformAnchor()));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 100.0, 0.0, 30.0));
+
+    REQUIRE(world.With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        return value.SetAbsolute(true, false, false);
+    }));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 0.0, 0.0, 0.0));
+    REQUIRE(world.With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        return value.SetAbsolute(false, false, false);
+    }));
+
+    const Quatd yaw30 = Rotator<double>(0.0, 30.0, 0.0).ToQuaternion();
+    REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+        return value.SetWorldLocationAndRotation(Vec3d(50.0, 60.0, 70.0), yaw30);
+    }));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 70.0));
+    const Vec3d forward = fixture.QuaternionOf(root).RotateVector(Vec3d(1.0, 0.0, 0.0));
+    CHECK(NearVector(forward, yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).x,
+                     yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).y, 0.0));
+
+    // 다른 부모로 KeepWorld: 월드 위치 그대로, 앵커는 없다.
+    REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+        return value.AttachTo(other, AttachmentRules::KeepWorldTransform());
+    }));
+    CHECK(world.GetComponentAnchor(root).Error() == ErrorCode::NotFound);
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 70.0));
+
+    // 부모 있는 Detach(KeepWorld)도 앵커를 지우고 월드 값을 지킨다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 10.0)));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 80.0));
+    REQUIRE(world.With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        return value.Detach(AttachmentRule::KeepWorld);
+    }));
+    CHECK(world.GetComponentAnchor(root).Error() == ErrorCode::NotFound);
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 80.0));
+    REQUIRE(world.Shutdown());
+}
+
+// 오류: 무효 Transform·SceneComponent 아님·레코드 없음 InvalidArgument, 파괴 대기 Destroyed,
+// 시작한 게임 World의 Static InvalidArgument(편집 World는 된다). Component 파괴 정리 뒤 앵커가
+// 없다.
+TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
+    for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        Fixture fixture(kind);
+        REQUIRE(fixture.registered);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        auto actor = world.SpawnActor<AnchorActor>();
+        REQUIRE(actor);
+        const ObjectHandle scene = fixture.AddScene(actor.Value(), Transform::Identity());
+        REQUIRE(!scene.IsNull());
+        Transform invalid;
+        invalid.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+        CHECK(world.SetComponentAnchor(scene, invalid).Error() == ErrorCode::InvalidArgument);
+        CHECK(world.SetComponentAnchor(actor.Value(), At(1.0, 0.0, 0.0)).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(world.SetComponentAnchor(ObjectHandle{}, At(1.0, 0.0, 0.0)).Error() ==
+              ErrorCode::InvalidArgument);
+
+        // Static: 게임 World는 초기화 뒤(Spawn 뒤) 거부, 편집 World는 된다.
+        auto staticScene = world.AddComponent<SceneComponent>(actor.Value());
+        REQUIRE(staticScene);
+        REQUIRE(world.With<SceneComponent>(staticScene.Value(), [](SceneComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Static);
+        }));
+        auto anchoredStatic = world.SetComponentAnchor(staticScene.Value(), At(1.0, 0.0, 0.0));
+        CHECK(kind == WorldKind::Game ? anchoredStatic.Error() == ErrorCode::InvalidArgument
+                                      : anchoredStatic.IsOk());
+
+        REQUIRE(world.SetComponentAnchor(scene, At(1.0, 0.0, 0.0)));
+        REQUIRE(world.DestroyComponent(scene));
+        CHECK(world.SetComponentAnchor(scene, At(2.0, 0.0, 0.0)).Error() == ErrorCode::Destroyed);
+        REQUIRE(fixture.Frame());
+        CHECK(world.GetComponentAnchor(scene).Error() == ErrorCode::NotFound);
+        REQUIRE(world.Shutdown());
+    }
+}
+
+} // namespace world_component_anchor_tests_file

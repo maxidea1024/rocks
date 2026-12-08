@@ -78,8 +78,8 @@ struct BatchActor {
 // 되돌림) → FinishActorBatch(정리·부착·수명 — 실패하지 않음).
 struct ActorBatch {
     explicit ActorBatch(Allocator& allocator) noexcept
-        : baked(allocator), actors(allocator), components(allocator), actorSlots(allocator),
-          componentIndex(allocator), createdSlots(allocator) {
+        : baked(allocator), anchored(allocator), actors(allocator), components(allocator),
+          actorSlots(allocator), componentIndex(allocator), createdSlots(allocator) {
     }
 
     ObjectHandle level;
@@ -98,6 +98,8 @@ struct ActorBatch {
     Span<const ActorAdoptGroup> groups;
     // 구간의 구운 최상위 root다(CollectActorBatch가 계산하고 편입이 쓴다).
     Array<BakedRoot> baked;
+    // 앵커를 둘 최상위 root다(relative 칸이 앵커 값 — ActorAdoptTransform::Anchor).
+    Array<BakedRoot> anchored;
     // 구움 합성이 Transform으로 나타나지 않아 수집이 실패했다(ActorAdoptFailure 세부 원인).
     bool bakeNotRepresentable = false;
     // 첫 Actor의 Level 배열 위치다(다음 Actor는 하나씩 뒤).
