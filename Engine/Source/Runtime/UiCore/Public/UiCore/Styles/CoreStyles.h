@@ -28,7 +28,9 @@
 namespace rocks::ui {
 
 // UE 5.8 에디터 핵심 스타일(14장)의 상수와 기본 스타일이다. 위젯은 스타일을 따로 받지 않으면 이
-// 값을 쓴다.
+// 값을 쓴다. 여백·반경 상수는 기본 단계(DefaultStyleMetrics — 42장)에서의 값(UE 값)이다. 등록된
+// 스타일은 단계로 만들어지므로(AddCoreStyles(styles, metrics)) 다른 밀도에서는 단계와 같은 칸이
+// 바뀐다 — 어느 칸이 단계인지는 CoreStyles.cpp의 Make*Style이 정한다.
 
 // UE 5.8 에디터 핵심 스타일 상수다(14장 3절). 대응: FocusOutlineRadius = UE InputFocusRadius,
 // ControlOutlineThickness = InputFocusThickness(CoreStyle.cpp 61–62행),
@@ -57,6 +59,9 @@ inline constexpr Vec4 SimpleLabelButtonPadding{4.0f, 1.0f, 4.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleLabelButtonPadding{4.0f, 2.0f, 4.0f, 0.0f};
 inline constexpr Vec4 PrimaryIconButtonPadding{4.0f, 1.5f, 4.0f, 1.5f};
 inline constexpr Vec4 PressedPrimaryIconButtonPadding{4.0f, 2.5f, 4.0f, 0.5f};
+// 눌림 여백은 보통 여백에서 내용을 이만큼 내린 값이다(위 +1·아래 -1 — UE PressedButtonMargins·
+// PressedComboButtonMargin 등, CoreStyle.cpp 54–59행).
+inline constexpr float ButtonPressOffset = 1.0f;
 
 // 글꼴 크기(96 DPI 포인트)다(14장 2절 — StarshipCoreStyle.cpp 34–40행).
 inline constexpr float NormalFontSize = 10.0f;
