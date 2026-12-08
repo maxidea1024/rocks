@@ -267,7 +267,24 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabNodeLimit,
     // 프리팹 spawn(Docs/Design/Prefab 3.11·12.8절, 오류): 인스턴스 Transform과 원형 root relative의
     // 합성이 shear라 Transform으로 나타낼 수 없다(Unsupported).
-    PrefabTransformShear
+    PrefabTransformShear,
+    // 프리팹 인스턴스 override(Docs/Design/Prefab/10-Pf4Override.ko.md 13.9절·3.11절): 고아
+    // 항목(대상 노드·경로가 없다), 값 형식이 다르다, 노드 타입 버전이 달라 검토가 필요하다, 추가
+    // 노드의 부모가 없다, 같은 Actor 안 이름이 겹친다 — 편집기는 진단만, Cooked는
+    // InvalidArgument(이름 겹침은 추가 InvalidArgument·전파 진단). 삭제한 노드를 가리키는 값(경고 —
+    // 값은 null), 선언 subobject·유일 루트 삭제(InvalidArgument), 집합 한도(CapacityExceeded),
+    // 경로·형식 위반(InvalidArgument), 저장물의 편집 위치 위반(편집기 진단·Cooked
+    // InvalidArgument).
+    PrefabOverrideOrphaned,
+    PrefabOverrideTypeMismatch,
+    PrefabOverrideNeedsReview,
+    PrefabAddedNodeParentMissing,
+    PrefabNodeNameConflict,
+    PrefabReferenceToRemovedNode,
+    PrefabRemoveNotAllowed,
+    PrefabOverrideLimit,
+    PrefabOverridePathInvalid,
+    PrefabEditScopeViolation
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

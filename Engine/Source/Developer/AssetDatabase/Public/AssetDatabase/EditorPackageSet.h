@@ -225,10 +225,14 @@ struct EditorPackageInfo {
     // 만든다).
     Array<uint8> importRecord;
     Array<PackageDependencyEntry> importOwner;
-    // 편집 세대(MarkDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
+    // 편집 세대(MarkDirty·SetDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
     uint64 generation = 0;
     bool dirty = false;
     bool unsaved = false;
+    // 저장 수다: Save가 성공할 때마다 1 오른다(사본 쓰기는 올리지 않는다). 편집 기록부의 dirty
+    // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
+    // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
+    uint64 saves = 0;
     // 이 패키지의 파일 bulk 저장소다(Package가 소유 — 저장의 bulk source·Rebind).
     FilePackageBulkStore* store = nullptr;
     // 이 패키지 객체들의 override 집합이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 차이
@@ -345,6 +349,14 @@ public:
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
 
+    // dirty를 직접 둔다(세대를 올린다 — 편집 기록부가 undo·redo 뒤 디스크와 같은지 정할 때,
+    // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절, UE UPackage::SetDirtyFlag). 아직
+    // 파일이 없는 새 패키지(unsaved)는 늘 dirty라 거짓을 무시한다. 오류: 열리지 않음 NotFound.
+    //
+    // 사용 예(undo 뒤 — 기록 때 깨끗했고 그 뒤 저장하지 않았다):
+    //   (void)set.SetDirty(heroId, false);
+    Result<void> SetDirty(AssetId id, bool dirty) noexcept;
+
     // 열린 패키지를 읽기 전용으로 둔다(저장이 거부한다 — 되돌리는 길은 다시 열기). 소비자가 열린
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
     // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
@@ -436,6 +448,14 @@ public:
 
     // 열린 패키지 정보다(없으면 null). 다음 Open까지 유효하다.
     const EditorPackageInfo* Find(AssetId id) const noexcept;
+
+    // Package 객체 handle의 열린 패키지 정보다(없으면 null — 다른 객체·닫힌 패키지). 편집마다
+    // 부르므로 handle 표로 찾는다(19장 19.3절 PackageOf). 다음 Open까지 유효하다.
+    //
+    // 사용 예(객체의 패키지 id):
+    //   auto outermost = set.Registry().GetOutermost(set.Access(), object);
+    //   const EditorPackageInfo* info = outermost ? set.FindByPackage(outermost.Value()) : nullptr;
+    const EditorPackageInfo* FindByPackage(ObjectHandle package) const noexcept;
 
     // object(열린 패키지 안 객체)의 경로 쓰기를 override 집합에 기록한다(RuntimeClassMetadata 'A5b'
     // — asset-set·asset-new·임포트 설정 대입). path는 그 객체 타입 스키마의 경로이고 단위로
@@ -637,6 +657,8 @@ private:
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;
+    // Package handle → id 표다(FindByPackage — open_과 함께 넣고 뺀다).
+    HashMap<ObjectHandle, AssetId> packageIds_;
     // 엔진 쓰기 구간의 잠금과 깊이다(BeginEngineWrite).
     AssetDatabaseLock engineLock_;
     uint32 engineWriteDepth_ = 0;

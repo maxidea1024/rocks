@@ -12,6 +12,8 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 
+#include "PackageTrackerTestSupport.h"
+
 // Transaction 기록부 시험이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.9절 — ST4b 완료
 // 기준). 창·장치 없이 리플렉션 시험 fixture(EditTarget)로 값 편집·drag·잠정 기록
 // 철회·중첩·취소·적용·기록 실패·예산·장벽·관찰자 공존·통지 순서를 본다. undo·redo 왕복은 객체
@@ -551,40 +553,59 @@ TEST(Transaction_CancelRestoresValuesAndRedo) {
 
 namespace {
 
-struct RewriteProbe {
+struct ReentryProbe {
     TransactionHistory* history = nullptr;
+    bool armed = false;
     uint32 calls = 0;
     ErrorCode reset = ErrorCode::None;
     ErrorCode undo = ErrorCode::None;
     ErrorCode begin = ErrorCode::None;
 };
 
+void ReenterHistory(void* user) noexcept {
+    auto& probe = *static_cast<ReentryProbe*>(user);
+    if (!probe.armed) {
+        return;
+    }
+
+    ++probe.calls;
+    probe.reset = ErrorOf(probe.history->Reset());
+    probe.undo = ErrorOf(probe.history->Undo());
+    probe.begin = ErrorOf(probe.history->Begin("Inside"));
+}
+
 } // namespace
 
-// 적용: 새 Transaction이 redo를 지운다, 되쓰기 handler(임시 dirty 규칙) 안의 Reset·Undo·Begin은
-// Busy, Discard된 객체가 있는 undo가 나머지를 되돌리고 그 대상은 다음 방향에서 건너뛴다(교환 상태).
-TEST(Transaction_ApplyRulesAndRewriteHandler) {
+// 적용: 새 Transaction이 redo를 지운다, 적용 중 패키지 추적기 콜백(Docs/Design/RocksStrata/
+// 19-EditDocuments.ko.md 19.3절 적용 1단계 — 패키지마다 SetDirty) 안의 Reset·Undo·Begin은 Busy,
+// Discard된 객체가 있는 undo가 나머지를 되돌리고 그 대상은 다음 방향에서 건너뛴다(교환 상태).
+TEST(Transaction_ApplyRulesAndTrackerReentry) {
     SystemAllocator allocator;
+    package_tracker_test::TestPackageTracker tracker;
     Fixture fixture(allocator);
     REQUIRE(fixture.Start());
     auto a = fixture.Make(1);
     auto b = fixture.Make(2);
     const ObjectHandle objects[] = {a.Handle(), b.Handle()};
     TransactionHistory& history = fixture.History();
-    RewriteProbe probe{&history};
-    history.SetRewriteHandler(
-        TransactionHistory::RewriteHandler::CreateLambda([&probe](ObjectHandle) noexcept {
-            ++probe.calls;
-            probe.reset = ErrorOf(probe.history->Reset());
-            probe.undo = ErrorOf(probe.history->Undo());
-            probe.begin = ErrorOf(probe.history->Begin("Inside"));
-        }));
+    const AssetId packages[] = {package_tracker_test::TestPackageId(1),
+                                package_tracker_test::TestPackageId(2)};
+    REQUIRE(tracker.Open(packages[0]) && tracker.Open(packages[1]));
+    REQUIRE(tracker.Assign(objects[0], packages[0]) && tracker.Assign(objects[1], packages[1]));
+    ReentryProbe probe{&history};
+    tracker.onSetDirty = &ReenterHistory;
+    tracker.user = &probe;
+    history.SetPackageTracker(&tracker);
     {
         TransactionScope scope(history, "Both");
         REQUIRE(fixture.SetLevel(objects, 5));
     }
 
+    CHECK(tracker.Dirty(packages[0]) && tracker.Dirty(packages[1]));
+    probe.armed = true;
     REQUIRE(history.Undo());
+    probe.armed = false;
+    CHECK(!tracker.Dirty(packages[0]) && !tracker.Dirty(packages[1]));
     CHECK(probe.calls == 2);
     CHECK(probe.reset == ErrorCode::Busy && probe.undo == ErrorCode::Busy &&
           probe.begin == ErrorCode::Busy);
@@ -607,6 +628,7 @@ TEST(Transaction_ApplyRulesAndRewriteHandler) {
     CHECK(redone.Value().objects.written == 1 && redone.Value().objects.failed == 0);
     CHECK(redone.Value().skipped == 1);
     CHECK(fixture.Level(objects[0]) == 8);
+    history.SetPackageTracker(nullptr);
 }
 
 // 강한 참조 필드(partner)는 참조 기록으로 담긴다(17.11절 ST4c3b): 참조만 바꾼 Transaction도

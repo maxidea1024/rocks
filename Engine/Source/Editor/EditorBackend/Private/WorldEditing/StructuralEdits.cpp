@@ -239,6 +239,40 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
     return Result<void>::Success();
 }
 
+// 기록 밖 Actor 삭제가 바꿀 부착 이웃(지울 부분 트리 노드의 부모·자식)의 패키지를 dirty로
+// 둔다(19.3절 — 보수적으로 같은 부분 트리 안 이웃도 넣는다). 할당 실패면 Warning으로 알리고 그
+// 이웃을 건너뛴다.
+void MarkAttachmentNeighbors(TransactionHistory& history, World& world,
+                             Span<const ObjectHandle> actors) noexcept {
+    Allocator& allocator = history.GetAllocator();
+    Array<ObjectHandle> nodes(allocator);
+    Array<ObjectHandle> children(allocator);
+    for (const ObjectHandle actor : actors) {
+        nodes.Clear();
+        if (auto collected = world.CollectSubtree(actor, nodes); !collected) {
+            Log::Warning(LogEditorBackend,
+                         "Attachment neighbours of actor #{Slot} could not be listed ({Error}); "
+                         "their packages are not marked dirty",
+                         actor.slot, ErrorCodeName(collected.Error()));
+            continue;
+        }
+
+        for (const ObjectHandle node : nodes) {
+            auto parent = ReadHierarchy(world, node, children);
+            if (!parent) {
+                continue;
+            }
+
+            if (!parent.Value().IsNull()) {
+                const ObjectHandle one[] = {parent.Value()};
+                history.MarkPackages(one);
+            }
+
+            history.MarkPackages(children.View());
+        }
+    }
+}
+
 // component 타입이 편집 전용인지다(UE IsEditorOnly — 승격에서 뒤로 미룬다).
 bool IsEditorOnlyType(World& world, ObjectHandle component) noexcept {
     auto flagged = world.With<Object>(component, [](Object& value) noexcept {
@@ -463,7 +497,9 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
 
         auto failed = fail(recorded.Error());
         history.RefreshAllPins();
-        // 되살리기·되돌리기가 다 되지 않았을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        // 되살리기·되돌리기가 다 되지 않았을 수 있다 — 기록 없이 바뀐 것으로 알리고 패키지를
+        // dirty로 둔다(18.7절, 19.3절).
+        history.MarkStepPackages(record);
         history.NoteUnrecorded();
         return failed;
     }
@@ -497,6 +533,7 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
 
         note.changed = changed.Value();
         if (changed.Value()) {
+            history.MarkStepPackages(scratch);
             Log::Warning(LogEditorBackend,
                          "Scene component #{Slot} was re-attached outside a transaction; it "
                          "cannot be undone",
@@ -540,7 +577,8 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
                        child.slot, ErrorCodeName(restored.Error()));
         }
 
-        // 되돌리기가 실패했을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        // 되돌리기가 실패했을 수 있다 — 기록 없이 바뀐 것으로 알리고 패키지를 dirty로 둔다.
+        history.MarkStepPackages(record);
         history.NoteUnrecorded();
         return recorded;
     }
@@ -574,6 +612,8 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         Log::Warning(LogEditorBackend,
                      "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
                      actor.slot);
+        const ObjectHandle spawnedActor[] = {actor};
+        history.MarkPackages(spawnedActor);
         history.NoteUnrecorded();
         return spawned;
     }
@@ -599,6 +639,9 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         Log::Warning(LogEditorBackend,
                      "Spawning actor #{Slot} could not be recorded ({Error}); the actor is deleted",
                      actor.slot, ErrorCodeName(recorded.Error()));
+        // 지우기 전에 패키지를 찾는다(hook이 바꿨을 수 있다 — dirty로 둔다).
+        const ObjectHandle spawnedActor[] = {actor};
+        history.MarkPackages(spawnedActor);
         if (auto destroyed = world.DestroyActor(actor); !destroyed) {
             Log::Error(LogEditorBackend,
                        "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
@@ -660,6 +703,9 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
                      actors.Size());
         UnrecordedChange note(history);
         note.changed = true;
+        history.MarkPackages(actors);
+        // World::DestroyActor가 떼는 바깥 부모·자식(다른 Actor·Level일 수 있다)의 패키지도 둔다.
+        MarkAttachmentNeighbors(history, world, actors);
         for (const ObjectHandle actor : actors) {
             if (auto destroyed = world.DestroyActor(actor); !destroyed) {
                 return destroyed;
@@ -696,6 +742,8 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         Log::Warning(LogEditorBackend,
                      "Component #{Slot} was added outside a transaction; it cannot be undone",
                      component.slot);
+        const ObjectHandle addedComponent[] = {component};
+        history.MarkPackages(addedComponent);
         history.NoteUnrecorded();
         return added;
     }
@@ -720,6 +768,8 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
                      "Adding component #{Slot} could not be recorded ({Error}); the component is "
                      "deleted",
                      component.slot, ErrorCodeName(recorded.Error()));
+        const ObjectHandle addedComponent[] = {component};
+        history.MarkPackages(addedComponent);
         if (auto destroyed = world.DestroyComponent(component); !destroyed) {
             Log::Error(LogEditorBackend,
                        "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on "
@@ -808,10 +858,14 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
                      components.Size());
         UnrecordedChange note(history);
         note.changed = true;
+        history.MarkPackages(components);
         detail::AttachRecord scratch(allocator, world);
-        if (auto promoted = PromoteForComponentDelete(world, components, scratch, allocator);
-            !promoted) {
-            return promoted;
+        const Result<void> promoted =
+            PromoteForComponentDelete(world, components, scratch, allocator);
+        // 승격한 자식·부모(다른 Actor·Level일 수 있다)의 패키지를 둔다(실패해도 바뀐 것까지).
+        history.MarkStepPackages(scratch);
+        if (!promoted) {
+            return Result<void>::Failure(promoted.Error());
         }
 
         for (const ObjectHandle component : components) {

@@ -91,6 +91,8 @@ public:
     bool Covers(ObjectHandle handle) const noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
+    // 항목마다 child와 전·뒤 부모다(19장 19.3절 — 부모 null은 건너뛴다).
+    void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
 
 private:
     // child의 지금 상태를 out에 읽는다. 오류: SceneComponent가 아님 등 With의 오류, 할당 실패.
