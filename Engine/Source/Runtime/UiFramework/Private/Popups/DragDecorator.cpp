@@ -35,8 +35,10 @@ Result<void> DragDecorator::Initialize(const Args& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 아이콘 칸은 오른쪽만 띄운다(UE FDecoratedDragDropOp 아이콘 칸 Padding(0, 0, 3, 0) —
+    // DecoratedDragDropOp.h 61행).
     const StackPanel::SlotArgs slots[] = {
-        {.padding = FindMetric(DragDecoratorIconGapMetric),
+        {.size = StackSlot{.after = FindMetric(DragDecoratorIconGapMetric)},
          .align = StackAlignment::Center,
          .content = icon.Value()},
         {.align = StackAlignment::Center, .content = label.Value()}};
@@ -86,8 +88,16 @@ void DragDecorator::ApplyStyles(const UiHostServices& host) noexcept {
         applied = SetPadding(style.menuBorderPadding);
     }
 
-    if (applied) {
-        applied = row_->SetSlotPadding(*icon_, host.Metric(DragDecoratorIconGapMetric));
+    const StackSlot* slot = applied ? row_->FindSlotLayout(*icon_) : nullptr;
+    const float gap = host.Metric(DragDecoratorIconGapMetric);
+    if (applied && !slot) {
+        applied = Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (applied && slot->after != gap) {
+        StackSlot next = *slot;
+        next.after = gap;
+        applied = row_->SetSlotLayout(*icon_, next);
     }
 
     if (!applied) {

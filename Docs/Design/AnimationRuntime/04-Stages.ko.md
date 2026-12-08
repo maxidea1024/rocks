@@ -5,7 +5,7 @@ ID는 이 문서가 부여한다(AR). 단계마다 명세를 해당 장에 먼�
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | AR1 | 모듈 `AnimationRuntime`, Core `MultiplyDiscardShear`·`RelativeToDiscardShear`, `PoseSkeleton`(메시 본 + 가상 본, 스켈레톤 ↔ 메시 대응, 기준 pose local·component, 본별 리타깃 방식, 소켓 표), `BuildRequiredBones`(LOD 필요 본 + 가상 본 + 소켓 본 + 부모), `Pose`·`ResetToReferencePose`·`FillComponentSpace`(3장) | MA 완료 |
-| AR2 | 클립 평가: 쿠킹 클립(`ClipPlayback`)을 시간 t의 pose로(트랙 → 메시 본, 트랙 없는 본은 기준 pose, 보간 방식), 본별 리타깃 방식 다섯, 애니메이션된 가상 본(평가된 원본·대상 component로 계산 — 3.4절), root lock, 커브 값 평가(이름 → 값) | AR1 |
+| AR2 | ([5장](05-ClipEvaluation.ko.md)) 클립 평가: 쿠킹 클립(`ClipPlayback`)을 시간 t의 pose로(트랙 → 메시 본, 트랙 없는 본은 기준 pose, 보간 방식), 본별 리타깃 방식 다섯, 애니메이션된 가상 본(평가된 원본·대상 component로 계산 — 3.4절), root lock, 커브 값 평가(이름 → 값) | AR1 |
 | AR3 | root motion: 시간 구간(반복·역재생)의 root 이동 뽑기, root lock 방식 셋·`forceRootLock`·정규화 scale, 여러 조각 누적 | AR2 |
 | AR4 | 섞기: 두 pose·여러 pose 가중 섞기(회전 최단 경로·정규화), 본별 가중(가지 마스크), additive 만들기·적용(local·mesh 공간 회전), 커브 섞기 | AR2 |
 | AR5 | 이벤트: 재생 구간(앞·뒤, 반복 넘김)의 클립 이벤트·구간 이벤트 시작·끝 뽑기, 동기 마커 질의 | AR2 |

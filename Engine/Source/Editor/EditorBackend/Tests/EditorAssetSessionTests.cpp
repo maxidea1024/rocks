@@ -1,0 +1,784 @@
+#include "../../../Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+
+#include <AssetDatabase/AssetAliasTable.h>
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetTestFixtures/EditableAssets.generated.h>
+#include <AssetTestFixtures/EditableAssets.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Core/Text/StringBuilder.h>
+#include <Platform/File.h>
+#include <TestSupport/Test.h>
+
+// 에디터 에셋 세션 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.7절 ST8a2): 디스크
+// 임시 프로젝트(시험 원본 패키지 Base·Derived·Hero·Villain·Leaf — Hero가 Base·Derived를, Villain이
+// Hero를 참조)와 임시 엔진 폴더, 마운트별 가짜 변경 원천으로 연다. 열기(프로젝트·엔진 전용·감시
+// 실패), 감시 이벤트 → Tick → revision, 쓰기 구간(겹침·다른 잠금 객체 Busy·열 때 Pump), 조작
+// 넷(이름 바꾸기·이동·삭제·복제 — 성공·거부), 열린 패키지(dirty 삭제 Busy·버리기·닫는 쪽 거부·
+// 이동 경로·새 패키지), 복제 이름 규칙(별칭·새 패키지·missing 자리 건너뜀), 실행별 휴지통(옛 폴더
+// 정리·잠긴 폴더·잠금 파일 없는 폴더 보존·닫기 정리), 삭제 검사(닫기 전 거부 — 참조자·휴지통
+// 자리·/Engine Force, 닫는 쪽 계약 위반, missing 둘), 휴지통 준비 실패(엔진은 경고·게임은 열기
+// 실패), 닫은 뒤 다시 연 세션의 옛 쓰기 구간.
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace editor_asset_session_tests_file {
+
+using namespace rocks::asset_test;
+using namespace rocks::asset_database_test;
+using namespace rocks::editor_set_test;
+using asset_fixture::EditableAsset;
+using editor::AssetDeleteMode;
+using editor::AssetOperationReport;
+using editor::AssetPackageCloser;
+using editor::EditorAssetSession;
+using editor::EditorAssetSessionConfig;
+using platform::DirectoryChangeKind;
+using platform::DirectoryEntryKind;
+
+namespace {
+
+constexpr int64 SessionStartTicks = 638000000000000000;
+constexpr uint64 RockId = 2960;
+constexpr uint64 RockNineId = 2961;
+constexpr uint64 RockPaddedId = 2962;
+constexpr uint64 NumberId = 2963;
+constexpr uint64 GemId = 2964;
+constexpr uint64 FreshId = 2965;
+constexpr uint64 RockZeroId = 2966;
+constexpr uint64 RockNinetyNineId = 2967;
+constexpr uint64 OreId = 2968;
+constexpr uint64 OreOneId = 2969;
+constexpr uint64 PebbleId = 2970;
+constexpr uint64 PebbleOneId = 2971;
+constexpr uint64 StoneId = 2972;
+constexpr uint64 StoneOneId = 2973;
+constexpr uint64 EngineProbeId = 2974;
+
+template <class T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+// 시험이 이벤트를 넣는 변경 원천이다(열기 실패를 고를 수 있다).
+class SessionChangeSource final : public AssetChangeSource {
+public:
+    explicit SessionChangeSource(Allocator& allocator) noexcept
+        : allocator_(&allocator), events_(allocator) {
+    }
+
+    bool Push(DirectoryChangeKind kind, StringView path) noexcept {
+        Array<char> text(*allocator_);
+        if (!text.TryAppend(Span<const char>(path.Data(), path.ByteCount())) ||
+            !text.TryPushBack('\0')) {
+            return false;
+        }
+
+        Event event{kind, Move(text)};
+        return static_cast<bool>(events_.TryPushBack(Move(event)));
+    }
+
+    Result<void> Open(StringView root) noexcept override {
+        (void)root;
+        if (openError != ErrorCode::None) {
+            return Result<void>::Failure(openError);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Poll(platform::DirectoryChangeVisitor visitor, void* context) noexcept override {
+        usize consumed = 0;
+        for (; consumed < events_.Size(); ++consumed) {
+            platform::DirectoryChange change;
+            change.kind = events_[consumed].kind;
+            change.entry = DirectoryEntryKind::File;
+            change.path = events_[consumed].path.Data();
+            change.pathBytes = events_[consumed].path.Size() - 1;
+            if (!visitor(change, context)) {
+                break;
+            }
+        }
+
+        for (usize at = 0; at < consumed; ++at) {
+            (void)events_.TryRemoveAt(0);
+        }
+
+        return Result<void>::Success();
+    }
+
+    void Close() noexcept override {
+        events_.Clear();
+    }
+
+    ErrorCode openError = ErrorCode::None;
+
+private:
+    struct Event {
+        DirectoryChangeKind kind;
+        Array<char> path;
+    };
+
+    Allocator* allocator_;
+    Array<Event> events_;
+};
+
+// 삭제 전 닫기를 시험이 정하는 닫는 쪽이다.
+class TestCloser final : public AssetPackageCloser {
+public:
+    Result<void> ClosePackage(AssetId id, bool discard) noexcept override {
+        ++calls;
+        lastDiscard = discard;
+        if (refuse != ErrorCode::None) {
+            return Result<void>::Failure(refuse);
+        }
+
+        // 계약 위반: 닫지 않고 성공을 돌려준다.
+        if (pretend) {
+            return Result<void>::Success();
+        }
+
+        return set->Close(id);
+    }
+
+    EditorPackageSet* set = nullptr;
+    ErrorCode refuse = ErrorCode::None;
+    bool pretend = false;
+    uint32 calls = 0;
+    bool lastDiscard = false;
+};
+
+bool DirectoryExists(StringView path) noexcept {
+    bool exists = false;
+    return platform::PhysicalFileSystem().DirectoryExists(path.Data(), path.ByteCount(), exists) &&
+           exists;
+}
+
+bool FileExists(StringView path) noexcept {
+    platform::FileInfo info;
+    return static_cast<bool>(
+        platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
+}
+
+// path에 빈 파일을 만든다(부모 디렉터리도).
+bool TouchFile(StringView path) noexcept {
+    usize slash = path.ByteCount();
+    while (slash > 0 && path.Data()[slash - 1] != '/') {
+        --slash;
+    }
+
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    if (slash > 1 && !platform::MakeDirectoryTree(files, path.Data(), slash - 1)) {
+        return false;
+    }
+
+    platform::File file;
+    if (!file.Open(files, path.Data(), path.ByteCount(), platform::FileOpenMode::CreateAlways)) {
+        return false;
+    }
+
+    return static_cast<bool>(file.Close());
+}
+
+bool RemoveFile(StringView path) noexcept {
+    return static_cast<bool>(platform::PhysicalFileSystem().Delete(path.Data(), path.ByteCount()));
+}
+
+// root + child.
+String JoinText(Allocator& allocator, StringView root, StringView child) noexcept {
+    String text(allocator);
+    (void)(text.TryAssign(root) && text.TryAppend(child));
+    return text;
+}
+
+// 세션 장면이다: 디스크 임시 프로젝트·엔진 폴더(빈 Content), 마운트별 가짜 원천, 수동 시계.
+struct SessionScene {
+    SessionScene(AssetEnv& env, const char* projectTag, const char* engineTag) noexcept
+        : allocator(env.allocator), project(projectTag), engine(engineTag),
+          clock(SessionStartTicks), hooks(env.allocator, env.types), gameSource(env.allocator),
+          engineSource(env.allocator), session(env.allocator) {
+    }
+
+    // 엔진 Content를 만들고, sources가 있으면 프로젝트 Content에 시험 원본 다섯을 쓴다.
+    bool Prepare(AssetEnv& env, const Sources* sources) noexcept {
+        if (!project.made || !engine.made || !MakeDirectory(engine.Root(), "/Content") ||
+            !MakeDirectory(project.Root(), "/Content")) {
+            return false;
+        }
+
+        if (sources == nullptr) {
+            return true;
+        }
+
+        return WriteContentFile(env.allocator, project, "Base.rasset", sources->base.View()) &&
+               WriteContentFile(env.allocator, project, "Derived.rasset",
+                                sources->derived.View()) &&
+               WriteContentFile(env.allocator, project, "Hero.rasset", sources->hero.View()) &&
+               WriteContentFile(env.allocator, project, "Villain.rasset",
+                                sources->villain.View()) &&
+               WriteContentFile(env.allocator, project, "Leaf.rasset", sources->leaf.View());
+    }
+
+    bool MakeDirectory(StringView root, StringView child) noexcept {
+        String path(allocator);
+        return path.TryAssign(root) && path.TryAppend(child) &&
+               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(),
+                                           path.View().ByteCount());
+    }
+
+    EditorAssetSessionConfig Config(AssetEnv& env, bool engineOnly = false) noexcept {
+        EditorAssetSessionConfig config;
+        config.projectRoot = engineOnly ? StringView() : project.Root();
+        config.engineRoot = engine.Root();
+        config.types = &env.types;
+        config.names = &env.names;
+        config.hooks = &hooks;
+        config.sources[static_cast<usize>(AssetMount::Game)] = &gameSource;
+        config.sources[static_cast<usize>(AssetMount::Engine)] = &engineSource;
+        config.clock = &clock;
+        config.engineVersion = TestEngineVersion;
+        return config;
+    }
+
+    bool Open(AssetEnv& env, bool engineOnly = false) noexcept {
+        return static_cast<bool>(session.Open(Config(env, engineOnly)));
+    }
+
+    // 프로젝트 Content 아래 relative의 절대 경로다.
+    String ContentPath(StringView relative) noexcept {
+        String path(allocator);
+        (void)(path.TryAssign(project.Root()) && path.TryAppend("/Content/") &&
+               path.TryAppend(relative));
+        return path;
+    }
+
+    const AssetIndexEntry* Entry(StringView text) noexcept {
+        auto path = ParseLogicalPath(allocator, text);
+        if (!path) {
+            return nullptr;
+        }
+
+        auto entry = session.Service().Index().FindByPath(path.Value());
+        return entry ? entry.Value() : nullptr;
+    }
+
+    // EditableAsset 패키지를 text에 만들어 저장한다(열린 채 남는다).
+    bool CreateSaved(StringView text, uint64 id) noexcept {
+        auto path = ParseLogicalPath(allocator, text);
+        auto scope = session.BeginWrite();
+        return path && scope &&
+               session.Packages().Create(path.Value(), GeneratedType<EditableAsset>::Id(),
+                                         FixedId(id)) &&
+               session.Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
+    }
+
+    Allocator& allocator;
+    TempProject project;
+    TempProject engine;
+    ManualAssetClock clock;
+    AssetTypeHookTable hooks;
+    SessionChangeSource gameSource;
+    SessionChangeSource engineSource;
+    EditorAssetSession session;
+};
+
+} // namespace
+
+// 열기: 프로젝트(두 마운트·감시·휴지통·revision), 다시 열기·필수 인자 거부, 감시 시작 실패는
+// 그 마운트만 자동 갱신 없음, 엔진 전용(게임 마운트·휴지통 없음), 닫기가 실행 휴지통을 지움.
+TEST(EditorAssetSession_Opens) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-open", "session-open-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    scene.engineSource.openError = ErrorCode::Busy;
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    CHECK(session.IsOpen() && !session.IsEngineOnly() && session.Revision() != 0);
+    CHECK(session.IsWatching(AssetMount::Game) && !session.IsWatching(AssetMount::Engine));
+    CHECK(scene.Entry("/Game/Hero") != nullptr && scene.Entry("/Game/Leaf") != nullptr);
+    CHECK(ErrorOf(session.Open(scene.Config(env))) == ErrorCode::InvalidArgument);
+
+    String gameTrash(env.allocator);
+    String engineTrash(env.allocator);
+    REQUIRE(gameTrash.TryAssign(session.TrashDirectory(AssetMount::Game)));
+    REQUIRE(engineTrash.TryAssign(session.TrashDirectory(AssetMount::Engine)));
+    // 임시 루트는 상대 경로라 배치가 절대 경로로 바꾼다 — 게임은 프로젝트 Saved 아래, 엔진은 엔진
+    // 폴더의 Saved 아래다.
+    CHECK(gameTrash.View().StartsWith(session.Layout().SavedDirectory(),
+                                      StringComparison::CaseSensitive) &&
+          gameTrash.View().Contains("/Saved/AssetTrash/", StringComparison::CaseSensitive));
+    CHECK(engineTrash.View().Contains(scene.engine.Root(), StringComparison::CaseSensitive) &&
+          engineTrash.View().Contains("/Saved/AssetTrash/", StringComparison::CaseSensitive));
+    // 필수 hook 표.
+    EditorAssetSession noHooks(env.allocator);
+    EditorAssetSessionConfig hookless = scene.Config(env);
+    hookless.hooks = nullptr;
+    CHECK(ErrorOf(noHooks.Open(hookless)) == ErrorCode::InvalidArgument);
+    CHECK(DirectoryExists(gameTrash.View()) && DirectoryExists(engineTrash.View()));
+    String lockFile(env.allocator);
+    REQUIRE(lockFile.TryAssign(gameTrash.View()) && lockFile.TryAppend("/Session.lock"));
+    CHECK(FileExists(lockFile.View()));
+
+    session.Close();
+    CHECK(!session.IsOpen() && !DirectoryExists(gameTrash.View()) &&
+          !DirectoryExists(engineTrash.View()));
+
+    // 필수 인자.
+    EditorAssetSessionConfig missing = scene.Config(env);
+    missing.types = nullptr;
+    CHECK(ErrorOf(session.Open(missing)) == ErrorCode::InvalidArgument && !session.IsOpen());
+
+    // 엔진 전용.
+    scene.engineSource.openError = ErrorCode::None;
+    REQUIRE(scene.Open(env, true));
+    CHECK(session.IsEngineOnly() && session.IsWatching(AssetMount::Engine) &&
+          !session.IsWatching(AssetMount::Game));
+    CHECK(session.TrashDirectory(AssetMount::Game).IsEmpty() &&
+          !session.TrashDirectory(AssetMount::Engine).IsEmpty());
+    CHECK(scene.Entry("/Game/Hero") == nullptr);
+}
+
+// 감시: 원천 이벤트를 Tick이 반영해 revision이 오르고, 이벤트가 없으면 그대로다. 쓰기 구간을 열
+// 때도 쌓인 이벤트를 반영한다.
+TEST(EditorAssetSession_TickAppliesChanges) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-tick", "session-tick-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    uint64 seen = session.Revision();
+    session.Tick();
+    CHECK(session.Revision() == seen);
+
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "Extra.rasset", sources.cycleA.View()));
+    REQUIRE(scene.gameSource.Push(DirectoryChangeKind::Added, "Extra.rasset"));
+    session.Tick();
+    CHECK(session.Revision() > seen && scene.Entry("/Game/Extra") != nullptr);
+    seen = session.Revision();
+
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "Other.rasset", sources.cycleB.View()));
+    REQUIRE(scene.gameSource.Push(DirectoryChangeKind::Added, "Other.rasset"));
+    {
+        auto scope = session.BeginWrite();
+        REQUIRE(scope);
+        CHECK(session.Revision() > seen && scene.Entry("/Game/Other") != nullptr);
+    }
+}
+
+// 쓰기 구간: 겹친 구간은 잠금 하나(깊이), 쥔 동안 다른 잠금 객체는 Busy, 다 닫으면 놓는다. 다른
+// 잠금 객체가 쥐면 구간·조작이 Busy다(기다리지 않는다).
+TEST(EditorAssetSession_WriteScopes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-write", "session-write-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    AssetDatabaseLock other;
+    {
+        auto outer = session.BeginWrite();
+        auto inner = session.BeginWrite();
+        REQUIRE(outer && inner);
+        CHECK(session.WriteDepth() == 2 && &outer.Value().Lock() == &inner.Value().Lock() &&
+              outer.Value().Lock().IsHeld());
+        CHECK(ErrorOf(other.Acquire(session.Layout(), 0)) == ErrorCode::Busy);
+        inner.Value().End();
+        CHECK(session.WriteDepth() == 1 && !inner.Value().IsActive() &&
+              outer.Value().Lock().IsHeld());
+        // 옮긴 구간이 깊이를 잇는다.
+        auto moved = Move(outer.Value());
+        CHECK(!outer.Value().IsActive() && moved.IsActive() && session.WriteDepth() == 1);
+    }
+
+    CHECK(session.WriteDepth() == 0);
+    REQUIRE(other.Acquire(session.Layout(), 0));
+    CHECK(ErrorOf(session.BeginWrite()) == ErrorCode::Busy && session.WriteDepth() == 0);
+    AssetOperationReport report(env.allocator);
+    CHECK(ErrorOf(session.Duplicate("/Game/Leaf", report)) == ErrorCode::Busy);
+    CHECK(ErrorOf(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report)) ==
+          ErrorCode::Busy);
+    CHECK(ErrorOf(session.Rename("/Game/Leaf", "Stone", report)) == ErrorCode::Busy);
+    String leaf = scene.ContentPath("Leaf.rasset");
+    CHECK(FileExists(leaf.View()) && session.WriteDepth() == 0);
+    other.Release();
+    REQUIRE(session.Rename("/Game/Leaf", "Stone", report));
+
+    // 열린 구간으로 닫으면 잠금을 놓고(Error), 다시 연 세션에서 옛 구간이 끝나도 새 구간의 깊이는
+    // 그대로다.
+    auto stale = session.BeginWrite();
+    REQUIRE(stale);
+    session.Close();
+    CHECK(!session.IsOpen() && session.WriteDepth() == 0);
+    REQUIRE(other.Acquire(session.Layout(), 0));
+    other.Release();
+    REQUIRE(scene.Open(env));
+    auto fresh = session.BeginWrite();
+    REQUIRE(fresh);
+    stale.Value().End();
+    CHECK(session.WriteDepth() == 1 && fresh.Value().Lock().IsHeld());
+    fresh.Value().End();
+    CHECK(session.WriteDepth() == 0);
+}
+
+// 조작: 이름 바꾸기(별칭·id·잘못된 이름), 이동(마운트 넘음·경로 규칙), 삭제(참조됨 거부·Force·
+// 휴지통), 복제 원본이 열려 있지 않았으면 닫음.
+TEST(EditorAssetSession_Operations) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-ops", "session-ops-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    AssetOperationReport report(env.allocator);
+
+    // 이름 바꾸기.
+    REQUIRE(session.Rename("/Game/Leaf", "Stone", report));
+    CHECK(report.path.View() == "/Game/Stone" && report.id == FixedId(LeafId));
+    CHECK(FileExists(scene.ContentPath("Stone.rasset").View()) &&
+          !FileExists(scene.ContentPath("Leaf.rasset").View()));
+    {
+        auto aliases = session.Service().Aliases(AssetMount::Game);
+        auto old = ParseLogicalPath(env.allocator, "/Game/Leaf");
+        REQUIRE(aliases && old);
+        CHECK(aliases.Value()->Find(old.Value().Key()) != AssetAliasNone);
+    }
+
+    const StringView badNames[] = {"", "Sub/Stone", "Bad Name"};
+    for (StringView name : badNames) {
+        CHECK(ErrorOf(session.Rename("/Game/Stone", name, report)) == ErrorCode::InvalidArgument &&
+              report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
+    }
+
+    // 이동.
+    REQUIRE(session.Move("/Game/Stone", "/Game/Dir/Stone", report));
+    CHECK(report.path.View() == "/Game/Dir/Stone" &&
+          FileExists(scene.ContentPath("Dir/Stone.rasset").View()));
+    CHECK(ErrorOf(session.Move("/Game/Dir/Stone", "/Engine/Stone", report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::None);
+    CHECK(ErrorOf(session.Move("Game/Dir/Stone", "/Game/Stone", report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath && report.path.IsEmpty());
+    // 디렉터리 이름 바꾸기는 id가 없다.
+    REQUIRE(session.Rename("/Game/Dir", "Folder", report));
+    CHECK(report.path.View() == "/Game/Folder" && report.id.IsNull() &&
+          FileExists(scene.ContentPath("Folder/Stone.rasset").View()));
+
+    // 참조된 삭제는 거부하고 참조자를 보인다. Force는 휴지통으로 옮긴다.
+    CHECK(ErrorOf(session.Delete("/Game/Hero", AssetDeleteMode::Normal, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy);
+    CHECK(report.referencerPaths.Size() == 1 &&
+          report.referencerPaths[0].View() == "/Game/Villain");
+    CHECK(FileExists(scene.ContentPath("Hero.rasset").View()));
+    REQUIRE(session.Delete("/Game/Hero", AssetDeleteMode::Force, report));
+    CHECK(report.id == FixedId(HeroId) && report.path.View() == "/Game/Hero" &&
+          report.referencerPaths.Size() == 1);
+    CHECK(report.trashFile.View().StartsWith(session.TrashDirectory(AssetMount::Game),
+                                             StringComparison::CaseSensitive) &&
+          FileExists(report.trashFile.View()));
+    CHECK(!FileExists(scene.ContentPath("Hero.rasset").View()) &&
+          scene.Entry("/Game/Hero") == nullptr);
+
+    // 복제: 열려 있지 않던 원본은 끝나면 닫힌다.
+    CHECK(session.Packages().Find(FixedId(BaseId)) == nullptr);
+    REQUIRE(session.Duplicate("/Game/Base", report));
+    CHECK(report.path.View() == "/Game/Base1" && !report.id.IsNull() &&
+          report.id != FixedId(BaseId) && scene.Entry("/Game/Base1") != nullptr);
+    CHECK(session.Packages().Find(FixedId(BaseId)) == nullptr);
+}
+
+// 열린 패키지: dirty 삭제는 Normal이면 Busy(파일·패키지 그대로), DiscardChanges면 닫고 지움, 닫는
+// 쪽이 거부하면 삭제 거부, 닫는 쪽이 닫으면 지움, 이동은 열린 채 새 경로, 저장하지 않은 새 패키지는
+// 닫기만(휴지통 없음), 복제 원본이 열려 있었으면 그대로.
+TEST(EditorAssetSession_OpenPackages) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-open-packages", "session-open-packages-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    AssetOperationReport report(env.allocator);
+
+    // dirty 열린 패키지.
+    REQUIRE(set.Open(FixedId(VillainId)));
+    REQUIRE(set.MarkDirty(FixedId(VillainId)));
+    CHECK(ErrorOf(session.Delete("/Game/Villain", AssetDeleteMode::Normal, report)) ==
+              ErrorCode::Busy &&
+          report.unsavedEdits);
+    CHECK(set.Find(FixedId(VillainId)) != nullptr &&
+          FileExists(scene.ContentPath("Villain.rasset").View()));
+    REQUIRE(session.Delete("/Game/Villain", AssetDeleteMode::DiscardChanges, report));
+    CHECK(report.discardedEdits && !report.unsavedEdits && !report.trashFile.IsEmpty() &&
+          set.Find(FixedId(VillainId)) == nullptr &&
+          !FileExists(scene.ContentPath("Villain.rasset").View()));
+
+    // 닫는 쪽: 거부하면 삭제 거부, 닫으면 지움(깨끗한 패키지 — 버리기 아님).
+    TestCloser closer;
+    closer.set = &set;
+    closer.refuse = ErrorCode::Busy;
+    session.SetPackageCloser(&closer);
+    REQUIRE(set.Open(FixedId(LeafId)));
+    CHECK(ErrorOf(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report)) ==
+              ErrorCode::Busy &&
+          closer.calls == 1 && !closer.lastDiscard && !report.unsavedEdits);
+    CHECK(set.Find(FixedId(LeafId)) != nullptr &&
+          FileExists(scene.ContentPath("Leaf.rasset").View()));
+    closer.refuse = ErrorCode::None;
+    REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report));
+    CHECK(closer.calls == 2 && set.Find(FixedId(LeafId)) == nullptr && !report.discardedEdits &&
+          !FileExists(scene.ContentPath("Leaf.rasset").View()));
+    session.SetPackageCloser(nullptr);
+
+    // 이동: 열린 패키지는 열린 채 새 경로다.
+    REQUIRE(set.Open(FixedId(DerivedId)));
+    REQUIRE(session.Move("/Game/Derived", "/Game/Moved/Derived", report));
+    const EditorPackageInfo* derived = set.Find(FixedId(DerivedId));
+    REQUIRE(derived != nullptr);
+    CHECK(derived->fileName.View() == "Moved/Derived.rasset" && report.id == FixedId(DerivedId));
+
+    // 저장하지 않은 새 패키지: 늘 dirty — Normal은 Busy, DiscardChanges는 닫기만.
+    auto fresh = ParseLogicalPath(env.allocator, "/Game/Fresh");
+    REQUIRE(fresh);
+    REQUIRE(set.Create(fresh.Value(), GeneratedType<EditableAsset>::Id(), FixedId(FreshId)));
+    CHECK(ErrorOf(session.Delete("/Game/Fresh", AssetDeleteMode::Normal, report)) ==
+              ErrorCode::Busy &&
+          report.unsavedEdits);
+    REQUIRE(session.Delete("/Game/Fresh", AssetDeleteMode::DiscardChanges, report));
+    CHECK(report.trashFile.IsEmpty() && report.discardedEdits && report.id == FixedId(FreshId) &&
+          set.Find(FixedId(FreshId)) == nullptr);
+
+    // 복제: 열려 있던 원본은 열린 채 남는다.
+    REQUIRE(session.Duplicate("/Game/Moved/Derived", report));
+    CHECK(report.path.View() == "/Game/Moved/Derived1" && set.Find(FixedId(DerivedId)) != nullptr);
+}
+
+// 복제 이름(UE CreateUniqueAssetName): 원래 이름부터, 끝 숫자를 올림·자릿수 0 채움, 숫자만인 이름은
+// `_2`부터, 쓰인 이름·디스크에만 있는 파일은 건너뜀.
+TEST(EditorAssetSession_DuplicateNames) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-names", "session-names-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    REQUIRE(scene.CreateSaved("/Game/Names/Rock", RockId));
+    REQUIRE(scene.CreateSaved("/Game/Names/Rock9", RockNineId));
+    REQUIRE(scene.CreateSaved("/Game/Names/Rock007", RockPaddedId));
+    REQUIRE(scene.CreateSaved("/Game/Names/123", NumberId));
+    REQUIRE(scene.CreateSaved("/Game/Names/Gem", GemId));
+    REQUIRE(scene.CreateSaved("/Game/Zero/Rock0", RockZeroId));
+    REQUIRE(scene.CreateSaved("/Game/Names/Rock99", RockNinetyNineId));
+    const uint8 junk[] = {1, 2, 3};
+    REQUIRE(WriteContentFile(env.allocator, scene.project, "Names/Gem1.rasset",
+                             Span<const uint8>(junk, 3)));
+    AssetOperationReport report(env.allocator);
+    EditorPackageSet& set = session.Packages();
+    // 별칭 자리(Ore1을 옮겨 남은 옛 경로).
+    REQUIRE(scene.CreateSaved("/Game/Alias/Ore", OreId));
+    REQUIRE(scene.CreateSaved("/Game/Alias/Ore1", OreOneId));
+    REQUIRE(session.Move("/Game/Alias/Ore1", "/Game/Alias/Moved", report));
+    // 저장하지 않은 새 패키지 자리.
+    REQUIRE(scene.CreateSaved("/Game/Unsaved/Pebble", PebbleId));
+    auto pebbleOne = ParseLogicalPath(env.allocator, "/Game/Unsaved/Pebble1");
+    REQUIRE(pebbleOne && set.Create(pebbleOne.Value(), GeneratedType<EditableAsset>::Id(),
+                                    FixedId(PebbleOneId)));
+    // missing 패키지 자리(파일·색인 항목은 사라지고 열린 채 남음).
+    REQUIRE(scene.CreateSaved("/Game/Gone/Stone", StoneId));
+    REQUIRE(scene.CreateSaved("/Game/Gone/Stone1", StoneOneId));
+    REQUIRE(RemoveFile(scene.ContentPath("Gone/Stone1.rasset").View()));
+    REQUIRE(scene.gameSource.Push(DirectoryChangeKind::Removed, "Gone/Stone1.rasset"));
+    session.Tick();
+    REQUIRE(scene.Entry("/Game/Gone/Stone1") == nullptr);
+    REQUIRE(set.MarkMissing(FixedId(StoneOneId)));
+
+    struct Case {
+        StringView source;
+        StringView expected;
+    };
+
+    const Case cases[] = {{"/Game/Names/Rock", "/Game/Names/Rock1"},
+                          {"/Game/Names/Rock", "/Game/Names/Rock2"},
+                          {"/Game/Names/Rock9", "/Game/Names/Rock10"},
+                          {"/Game/Names/Rock007", "/Game/Names/Rock008"},
+                          {"/Game/Names/123", "/Game/Names/123_2"},
+                          {"/Game/Names/Gem", "/Game/Names/Gem2"},
+                          {"/Game/Zero/Rock0", "/Game/Zero/Rock1"},
+                          {"/Game/Names/Rock99", "/Game/Names/Rock100"},
+                          {"/Game/Alias/Ore", "/Game/Alias/Ore2"},
+                          {"/Game/Unsaved/Pebble", "/Game/Unsaved/Pebble2"},
+                          {"/Game/Gone/Stone", "/Game/Gone/Stone2"}};
+    for (const Case& testCase : cases) {
+        REQUIRE(session.Duplicate(testCase.source, report));
+        CHECK(report.path.View() == testCase.expected && scene.Entry(testCase.expected) != nullptr);
+    }
+
+    CHECK(ErrorOf(session.Duplicate("/Game/Names/Missing", report)) == ErrorCode::NotFound);
+    CHECK(ErrorOf(session.Duplicate("Names/Rock", report)) == ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
+}
+
+// 실행별 휴지통: 시작이 잠금을 잡을 수 있는 옛 실행 폴더만 지우고(다른 실행이 쥔 폴더는 둔다),
+// 닫기가 자기 실행 폴더를 지운다.
+TEST(EditorAssetSession_TrashRuns) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-trash", "session-trash-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.MakeDirectory(scene.project.Root(), "/Saved/AssetTrash/old-held"));
+    REQUIRE(scene.MakeDirectory(scene.project.Root(), "/Saved/AssetTrash/old-unlocked"));
+    const String held = JoinText(env.allocator, scene.project.Root(), "/Saved/AssetTrash/old-held");
+    const String free = JoinText(env.allocator, scene.project.Root(), "/Saved/AssetTrash/old-free");
+    // 잠금 파일이 없는 폴더는 막 만들어진 다른 실행의 것일 수 있어 남긴다.
+    const String unlocked =
+        JoinText(env.allocator, scene.project.Root(), "/Saved/AssetTrash/old-unlocked");
+    const String heldLock = JoinText(env.allocator, held.View(), "/Session.lock");
+    REQUIRE(TouchFile(JoinText(env.allocator, free.View(), "/Session.lock").View()));
+    platform::FileLock other;
+    REQUIRE(other.Acquire(heldLock.View().Data(), heldLock.View().ByteCount(), 0));
+
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    CHECK(!DirectoryExists(free.View()) && DirectoryExists(held.View()) &&
+          DirectoryExists(unlocked.View()));
+    AssetOperationReport report(env.allocator);
+    REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report));
+    CHECK(FileExists(report.trashFile.View()));
+    String run(env.allocator);
+    REQUIRE(run.TryAssign(session.TrashDirectory(AssetMount::Game)));
+    session.Close();
+    CHECK(!DirectoryExists(run.View()) && !FileExists(report.trashFile.View()) &&
+          DirectoryExists(held.View()));
+    other.Release();
+}
+
+// 삭제 검사: 참조된 dirty 패키지는 DiscardChanges여도 닫기 전에 거부(열린 채 dirty), 휴지통 자리
+// 점유는 닫기 전에 거부, 닫는 쪽 계약 위반(성공인데 열림)은 Busy, 파일이 돌아온 missing 패키지는
+// 휴지통으로, 파일 없는 missing 패키지는 닫기만.
+TEST(EditorAssetSession_DeleteChecks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-delete-checks", "session-delete-checks-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    AssetOperationReport report(env.allocator);
+    const String hero = scene.ContentPath("Hero.rasset");
+
+    REQUIRE(set.Open(FixedId(HeroId)));
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    CHECK(ErrorOf(session.Delete("/Game/Hero", AssetDeleteMode::DiscardChanges, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy && !report.closedPackage);
+    const EditorPackageInfo* opened = set.Find(FixedId(HeroId));
+    CHECK(opened != nullptr && opened->dirty);
+
+    auto slot = TryFormat(env.allocator, "{}/{}.rasset", session.TrashDirectory(AssetMount::Game),
+                          FixedId(HeroId));
+    REQUIRE(slot && TouchFile(slot.Value().View()));
+    CHECK(ErrorOf(session.Delete("/Game/Hero", AssetDeleteMode::ForceDiscardChanges, report)) ==
+              ErrorCode::AlreadyExists &&
+          !report.closedPackage);
+    CHECK(set.Find(FixedId(HeroId)) != nullptr && FileExists(hero.View()));
+    REQUIRE(RemoveFile(slot.Value().View()));
+
+    TestCloser closer;
+    closer.set = &set;
+    closer.pretend = true;
+    session.SetPackageCloser(&closer);
+    CHECK(ErrorOf(session.Delete("/Game/Hero", AssetDeleteMode::ForceDiscardChanges, report)) ==
+              ErrorCode::Busy &&
+          closer.calls == 1);
+    CHECK(set.Find(FixedId(HeroId)) != nullptr && FileExists(hero.View()));
+    session.SetPackageCloser(nullptr);
+
+    // 파일이 돌아온 missing(색인 항목 있음): 서비스가 휴지통으로 옮긴다.
+    REQUIRE(set.Open(FixedId(VillainId)));
+    REQUIRE(set.MarkMissing(FixedId(VillainId)));
+    REQUIRE(session.Delete("/Game/Villain", AssetDeleteMode::DiscardChanges, report));
+    CHECK(report.closedPackage && FileExists(report.trashFile.View()) &&
+          !FileExists(scene.ContentPath("Villain.rasset").View()) &&
+          scene.Entry("/Game/Villain") == nullptr);
+
+    // 파일 없는 missing(색인 항목 없음): 닫기만.
+    REQUIRE(set.Open(FixedId(LeafId)));
+    REQUIRE(RemoveFile(scene.ContentPath("Leaf.rasset").View()));
+    REQUIRE(scene.gameSource.Push(DirectoryChangeKind::Removed, "Leaf.rasset"));
+    session.Tick();
+    REQUIRE(scene.Entry("/Game/Leaf") == nullptr);
+    REQUIRE(set.MarkMissing(FixedId(LeafId)));
+    REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::DiscardChanges, report));
+    CHECK(report.closedPackage && report.trashFile.IsEmpty() && report.id == FixedId(LeafId) &&
+          set.Find(FixedId(LeafId)) == nullptr);
+}
+
+// 휴지통 준비 실패: 엔진 휴지통 자리가 파일이면 프로젝트는 열리고 /Engine 삭제만 NotReady, 게임
+// 휴지통 자리가 파일이면 열기 실패(다시 열 수 있음). /Engine 삭제는 엔진 휴지통으로 간다.
+TEST(EditorAssetSession_TrashFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-trash-fail", "session-trash-fail-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    EditorAssetSession& session = scene.session;
+    AssetOperationReport report(env.allocator);
+    const String engineTrash = JoinText(env.allocator, scene.engine.Root(), "/Saved/AssetTrash");
+    const String gameTrash = JoinText(env.allocator, scene.project.Root(), "/Saved/AssetTrash");
+
+    REQUIRE(TouchFile(engineTrash.View()));
+    REQUIRE(scene.Open(env));
+    CHECK(session.HasTrash(AssetMount::Game) && !session.HasTrash(AssetMount::Engine));
+    CHECK(ErrorOf(session.Delete("/Engine/Anything", AssetDeleteMode::Normal, report)) ==
+          ErrorCode::NotReady);
+    REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report));
+    session.Close();
+    REQUIRE(RemoveFile(engineTrash.View()));
+
+    // 첫 열기가 만든 게임 휴지통 뿌리를 지우고 그 자리에 파일을 둔다.
+    REQUIRE(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), gameTrash.View().Data(),
+                                          gameTrash.View().ByteCount()));
+    REQUIRE(TouchFile(gameTrash.View()));
+    CHECK(!scene.Open(env) && !session.IsOpen());
+    REQUIRE(RemoveFile(gameTrash.View()));
+    REQUIRE(scene.Open(env));
+    CHECK(session.HasTrash(AssetMount::Game) && session.HasTrash(AssetMount::Engine));
+
+    // /Engine 삭제는 늘 Force다(다른 프로젝트의 참조자를 볼 수 없다) — 열린 패키지를 닫기 전에
+    // 거부한다.
+    REQUIRE(scene.CreateSaved("/Engine/Probe", EngineProbeId));
+    CHECK(ErrorOf(session.Delete("/Engine/Probe", AssetDeleteMode::Normal, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy && !report.closedPackage &&
+          session.Packages().Find(FixedId(EngineProbeId)) != nullptr);
+    REQUIRE(session.Delete("/Engine/Probe", AssetDeleteMode::Force, report));
+    CHECK(report.closedPackage &&
+          report.trashFile.View().StartsWith(session.TrashDirectory(AssetMount::Engine),
+                                             StringComparison::CaseSensitive) &&
+          FileExists(report.trashFile.View()));
+}
+
+} // namespace editor_asset_session_tests_file
+
+#endif

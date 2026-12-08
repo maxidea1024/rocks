@@ -5,8 +5,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Popups/ToolTip.h>
 
 #include "RichTextLinkTarget.h"
 

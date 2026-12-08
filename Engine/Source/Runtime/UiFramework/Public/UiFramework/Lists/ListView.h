@@ -13,10 +13,6 @@ namespace rocks::ui {
 class HeaderRow;
 class ScrollBar;
 
-// 목록 막대 둘레 기본 여백이다(UE SScrollBar::DefaultUniformPadding 2 — 막대 칸은 두께 + 4,
-// STableViewBase.cpp 189행).
-inline constexpr float ListScrollBarDefaultPadding = 2.0f;
-
 enum class ListSelectionMode : uint8 {
     None,
     Single,
@@ -83,11 +79,12 @@ public:
     void SetScrollBarPlacement(ScrollBarPlacement placement) noexcept;
     ScrollBarPlacement GetScrollBarPlacement() const noexcept;
     // 막대 두께(논리 픽셀)와 막대 둘레 여백(왼·위·오른·아래)이다(ScrollView와 같은 이름). 두께를
-    // 정하지 않으면 앱 스타일 "Scrollbar" 두께, 여백 기본은 사방 ListScrollBarDefaultPadding이다.
+    // 정하지 않으면 앱 스타일 "Scrollbar" 두께, 여백은 비우면 테마 키 "ScrollBar.Padding"(사방 —
+    // UE ScrollBarPadding 기본 2)이다.
     // Reserve 칸은 두께 + 왼·오른 여백이다(예: PropertyGrid는 여백으로 UE 16 칸을 낸다). 음수·유한
     // 하지 않은 값은 InvalidArgument다.
     Result<void> SetScrollbarThickness(float logicalPixels) noexcept;
-    Result<void> SetScrollbarPadding(Vec4 padding) noexcept;
+    Result<void> SetScrollbarPadding(Optional<Vec4> padding) noexcept;
     Vec4 GetScrollbarPadding() const noexcept;
     // 바깥 막대를 쓴다(UE ExternalScrollbar — 안쪽 막대를 쓰지 않고 그 막대의 상태를 맞추며, 그
     // 막대의 끌기가 이 목록을 스크롤한다). 비우면 안쪽 막대로 돌아간다.
@@ -162,6 +159,8 @@ public:
     usize RowCount() const noexcept;
 
 protected:
+    // 막대 여백 테마 값을 받는다. 파생 뷰가 재정의하면 먼저 이것을 부른다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     // 키보드 선택 자리다(UE SelectorItem — Docs/Design/UiToolkit 26.10절): 초점이 있는 행, 아니면
     // 마지막 키·누름 자리, 아니면 선택한 항목. 없으면 비어 있다. 다시 채움(Refresh) 뒤에도 선택한
     // 항목으로 이어진다.
@@ -250,8 +249,8 @@ private:
     float reservedWidth_ = 0;
     // 정한 막대 두께다(없으면 막대 스타일 두께).
     Optional<float> barThickness_;
-    Vec4 barPadding_{ListScrollBarDefaultPadding, ListScrollBarDefaultPadding,
-                     ListScrollBarDefaultPadding, ListScrollBarDefaultPadding};
+    Vec4 barPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
+    bool barPaddingExplicit_ = false;
     WeakPtr<HeaderRow> header_;
     // 머리에 알린 마지막 칸이다.
     float headerReserve_ = 0;
