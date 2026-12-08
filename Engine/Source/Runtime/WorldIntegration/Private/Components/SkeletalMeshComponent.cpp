@@ -1,0 +1,191 @@
+#include <Animation/AnimationClip.generated.h>
+#include <AnimationRuntime/MorphTargetWeights.h>
+#include <Core/Math/MathUtility.h>
+#include <World/Component.generated.h>
+#include <World/ComponentValueChecks.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinCacheUsage.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+
+namespace rocks {
+
+SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
+    : SkinnedMeshComponent(allocator), animationToPlay_(allocator), morphOverrideNames_(allocator),
+      morphOverrideValues_(allocator) {
+    // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
+    generateOverlapEvents_ = false;
+}
+
+Result<void>
+SkeletalMeshComponent::SetAnimationToPlay(const SoftObjectRef<AnimationAsset>& animation) noexcept {
+    if (auto valid = animation.Validate(); !valid) {
+        return valid;
+    }
+
+    if (animationToPlay_ == animation) {
+        return Result<void>::Success();
+    }
+
+    return animationToPlay_.TryAssign(animation);
+}
+
+Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
+    if (!math::IsFinite(seconds)) {
+        return component_checks::Invalid();
+    }
+
+    Change(initialPosition_, seconds);
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::SetPlayRate(float rate) noexcept {
+    if (!math::IsFinite(rate)) {
+        return component_checks::Invalid();
+    }
+
+    Change(playRate_, rate);
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::SetGlobalAnimRateScale(float scale) noexcept {
+    if (!component_checks::NonNegative(scale)) {
+        return component_checks::Invalid();
+    }
+
+    Change(globalAnimRateScale_, scale);
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::SetMorphTarget(Name target, float value,
+                                                   bool removeZeroWeight) noexcept {
+    if (target.IsNone() || !math::IsFinite(value)) {
+        return component_checks::Invalid();
+    }
+
+    usize index = 0;
+    while (index < morphOverrideNames_.Size() && morphOverrideNames_[index] != target) {
+        ++index;
+    }
+
+    const bool found = index < morphOverrideNames_.Size();
+    // UE :4011–4034: 0에 가까우면(removeZeroWeight) 목록에서 뺀다.
+    if (removeZeroWeight && math::Abs(value) <= MorphOverrideZeroWeight) {
+        if (found) {
+            (void)morphOverrideNames_.TryRemoveAt(index);
+            (void)morphOverrideValues_.TryRemoveAt(index);
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (found) {
+        morphOverrideValues_[index] = value;
+        return Result<void>::Success();
+    }
+
+    // 두 배열 용량을 먼저 잡아 한쪽만 늘지 않게 한다.
+    if (auto reserved = morphOverrideNames_.TryReserve(morphOverrideNames_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = morphOverrideValues_.TryReserve(morphOverrideValues_.Size() + 1);
+        !reserved) {
+        return reserved;
+    }
+
+    (void)morphOverrideNames_.TryPushBack(target);
+    (void)morphOverrideValues_.TryPushBack(value);
+    return Result<void>::Success();
+}
+
+float SkeletalMeshComponent::MorphTarget(Name target) const noexcept {
+    for (usize index = 0; index < morphOverrideNames_.Size(); ++index) {
+        if (morphOverrideNames_[index] == target) {
+            return morphOverrideValues_[index];
+        }
+    }
+
+    return 0.0f;
+}
+
+void SkeletalMeshComponent::ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
+                                                Span<const SkinnedMorphTarget> targets,
+                                                Span<float> weights, float& maxWeight,
+                                                bool& hasMaxWeight) noexcept {
+    if (names.IsEmpty()) {
+        return;
+    }
+
+    // 상한 CVar는 override가 있을 때만 읽는다.
+    if (!hasMaxWeight) {
+        maxWeight = MaxMorphBlendWeight();
+        hasMaxWeight = true;
+    }
+
+    // UE AppendActiveMorphTargets: 하한 이하는 0, 아니면 ±상한으로 자른다.
+    for (usize index = 0; index < names.Size(); ++index) {
+        for (usize target = 0; target < targets.Size(); ++target) {
+            if (targets[target].name != names[index]) {
+                continue;
+            }
+
+            const float value = values[index];
+            weights[target] = math::Abs(value) > MorphTargetMinBlendWeight
+                                  ? math::Clamp(value, -maxWeight, maxWeight)
+                                  : 0.0f;
+        }
+    }
+}
+
+void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
+    // UE RefreshMorphTargets·ResetMorphTargetCurves: 0으로 하고 커브(CM7e)·override 순서로 덮는다.
+    Span<float> weights = MutableMorphWeights();
+    for (float& weight : weights) {
+        weight = 0.0f;
+    }
+
+    const SkinnedMeshShared* shared = LoadedSkinnedMesh();
+    if (weights.IsEmpty() || shared == nullptr || DisablesMorphTarget() || NumLods() == 0) {
+        return;
+    }
+
+    const int32 lod = PredictedLod() < NumLods() ? PredictedLod() : NumLods() - 1;
+    const Span<const SkinnedMorphTarget> targets =
+        shared->lods[static_cast<usize>(lod < 0 ? 0 : lod)].morphTargets.View();
+    if (targets.Size() != weights.Size()) {
+        return;
+    }
+
+    float maxWeight = 0.0f;
+    bool hasMaxWeight = false;
+    // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
+    // SkeletalMeshComponent가 아니면 그 갈래가 없다(UE Cast 실패와 같다).
+    const ObjectHandle leader = LeaderPoseComponent();
+    if (!leader.IsNull() && HasWorld()) {
+        (void)GetWorld().With<SkeletalMeshComponent>(
+            leader, [&](SkeletalMeshComponent& component) noexcept {
+                ApplyMorphOverrides(component.morphOverrideNames_.View(),
+                                    component.morphOverrideValues_.View(), targets, weights,
+                                    maxWeight, hasMaxWeight);
+            });
+    }
+
+    ApplyMorphOverrides(morphOverrideNames_.View(), morphOverrideValues_.View(), targets, weights,
+                        maxWeight, hasMaxWeight);
+}
+
+void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
+    SkinnedMeshComponent::OnTick(context);
+    RefreshMorphTargets();
+}
+
+} // namespace rocks

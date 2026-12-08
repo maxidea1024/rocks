@@ -17,7 +17,13 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <Animation/AnimationClip.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
@@ -227,8 +233,8 @@ struct SkinnedAssets {
     }
 
     // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
-    // {root, arm}, morph target (LOD 번호 + 1)개, noDataMask 비트 LOD는 데이터 없음, inverse bind는
-    // 항등이다.
+    // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
+    // 없음, inverse bind는 항등이다.
     rocks::SharedPtr<const rocks::SkinnedMeshShared>
     ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
@@ -251,6 +257,11 @@ struct SkinnedAssets {
                 !info.requiredBones.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
                 !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
                 return {};
+            }
+
+            const char* const targetNames[] = {"m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"};
+            for (uint32 target = 0; target <= lod && target < 8; ++target) {
+                info.morphTargets[target].name = Intern(targetNames[target]);
             }
 
             info.hasData = ((noDataMask >> lod) & 1u) == 0;
@@ -466,14 +477,15 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(MeshComponent 70). SkinnedMeshComponent가 31(에디터 데이터
-    // 빌드는 displayBones 하나 더)를 더한다.
+    // 빌드는 displayBones 하나 더), SkeletalMeshComponent가 27(38.9절)을 더한다.
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields = 70 + 31 + SkinnedEditorFields;
+    constexpr usize SkeletalFields = SkinnedFields + 27;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},
         {rocks::ObjectTypeIdOf<SkeletalMeshComponent>(),
-         rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(), SkinnedFields, false},
+         rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(), SkeletalFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);
@@ -509,6 +521,23 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         component.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::AlwaysTickPose);
         component.SetSyncAttachParentLod(false);
         component.SetDisableMorphTarget(true);
+        // CM7d 필드(38.9절): soft 애니메이션 참조·열거형 둘·bool·float.
+        SoftObjectRef<rocks::AnimationAsset> walk(allocator);
+        if (auto assigned = walk.TryAssign(OtherAsset, {}); !assigned) {
+            return assigned;
+        }
+
+        if (auto set = component.SetAnimationToPlay(walk); !set) {
+            return set;
+        }
+
+        component.SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
+        component.SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics::SkipAllBones);
+        component.SetEnableAnimation(false);
+        if (auto set = component.SetPlayRate(-2.0f); !set) {
+            return set;
+        }
+
         if (auto set = component.SetCapsuleIndirectShadowMinVisibility(0.75f); !set) {
             return set;
         }
@@ -557,6 +586,11 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         CHECK(component->CapsuleIndirectShadowMinVisibility() == 0.75f &&
               component->ForcedLodModel() == 2);
         CHECK(component->CollisionProfileName() == rocks::StringView("NoCollision"));
+        CHECK(component->AnimationToPlay().asset == OtherAsset &&
+              component->AnimationMode() == rocks::AnimationMode::AnimationSingleNode &&
+              component->KinematicBonesUpdateType() ==
+                  rocks::KinematicBonesUpdateToPhysics::SkipAllBones &&
+              !component->EnablesAnimation() && component->PlayRate() == -2.0f);
     }
 
     REQUIRE(world.Shutdown());
@@ -1266,6 +1300,221 @@ TEST(SkinnedMesh_LeaderPose) {
         }));
     }
 
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 CM7d: UE 생성자·헤더·FSingleAnimationPlayData 기본값, setter 검증(비유한·음수 배율), bool·
+// 열거형 setter 짝.
+TEST(SkeletalMesh_DefaultsAndSetters) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationBlueprint &&
+              c.AnimationToPlay().IsNull() && c.Looping() && c.Playing());
+        CHECK(c.InitialPosition() == 0.0f && c.PlayRate() == 1.0f &&
+              c.GlobalAnimRateScale() == 1.0f);
+        CHECK(!c.PausesAnims() && c.EnablesAnimation() && !c.UsesRefPoseOnInitAnim() &&
+              c.AllowsAnimCurveEvaluation() && !c.PropagatesCurvesToFollowers() &&
+              !c.SuppressesNotifyEventDispatch() && !c.SkipsSkeletonUpdate() && !c.ForcesRefPose());
+        CHECK(c.KinematicBonesUpdateType() ==
+                  rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones &&
+              c.PhysicsTransformUpdateMode() ==
+                  rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform);
+        CHECK(c.UpdatesOverlapsOnAnimationFinalize() && c.EnablesPhysicsOnDedicatedServer() &&
+              !c.UpdatesMeshWhenKinematic() && !c.UpdatesJointsFromAnimation() &&
+              !c.DisablesRigidBodyAnimNode() && !c.DisablesAnimDynamicsAnimNode() &&
+              !c.DefersKinematicBoneUpdate() && !c.EnablesPerPolyCollision() &&
+              !c.SkipsKinematicUpdateWhenInterpolating() &&
+              !c.SkipsBoundsUpdateWhenInterpolating());
+        CHECK(c.NumMorphTargetOverrides() == 0 && !c.GeneratesOverlapEvents());
+
+        const float nan = NAN;
+        const float infinity = INFINITY;
+        CHECK(ErrorOf(c.SetInitialPosition(nan)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetInitialPosition(-1.5f) && c.InitialPosition() == -1.5f);
+        CHECK(ErrorOf(c.SetPlayRate(infinity)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetPlayRate(-1.0f) && c.PlayRate() == -1.0f);
+        CHECK(ErrorOf(c.SetGlobalAnimRateScale(-0.5f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetGlobalAnimRateScale(nan)) == ErrorCode::InvalidArgument);
+        CHECK(c.SetGlobalAnimRateScale(0.0f) && c.GlobalAnimRateScale() == 0.0f);
+        SoftObjectRef<rocks::AnimationAsset> broken(allocator);
+        REQUIRE(broken.objectPath.TryAssign("Walk"));
+        CHECK(ErrorOf(c.SetAnimationToPlay(broken)) == ErrorCode::InvalidArgument);
+        SoftObjectRef<rocks::AnimationAsset> walk(allocator);
+        REQUIRE(walk.TryAssign(OtherAsset, {}));
+        CHECK(c.SetAnimationToPlay(walk) && c.AnimationToPlay().asset == OtherAsset);
+        CHECK(c.SetAnimationToPlay(walk));
+
+        c.SetAnimationMode(rocks::AnimationMode::AnimationCustomMode);
+        c.SetLooping(false);
+        c.SetPlaying(false);
+        c.SetPauseAnims(true);
+        c.SetEnableAnimation(false);
+        c.SetUseRefPoseOnInitAnim(true);
+        c.SetAllowAnimCurveEvaluation(false);
+        c.SetPropagateCurvesToFollowers(true);
+        c.SetSuppressNotifyEventDispatch(true);
+        c.SetNoSkeletonUpdate(true);
+        c.SetForceRefPose(true);
+        CHECK(c.AnimationMode() == rocks::AnimationMode::AnimationCustomMode && !c.Looping() &&
+              !c.Playing() && c.PausesAnims() && !c.EnablesAnimation() &&
+              c.UsesRefPoseOnInitAnim() && !c.AllowsAnimCurveEvaluation() &&
+              c.PropagatesCurvesToFollowers() && c.SuppressesNotifyEventDispatch() &&
+              c.SkipsSkeletonUpdate() && c.ForcesRefPose());
+        c.SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics::SkipAllBones);
+        c.SetPhysicsTransformUpdateMode(
+            rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic);
+        c.SetUpdateOverlapsOnAnimationFinalize(false);
+        c.SetEnablePhysicsOnDedicatedServer(false);
+        c.SetUpdateMeshWhenKinematic(true);
+        c.SetUpdateJointsFromAnimation(true);
+        c.SetDisableRigidBodyAnimNode(true);
+        c.SetDisableAnimDynamicsAnimNode(true);
+        c.SetDeferKinematicBoneUpdate(true);
+        c.SetEnablePerPolyCollision(true);
+        c.SetSkipKinematicUpdateWhenInterpolating(true);
+        c.SetSkipBoundsUpdateWhenInterpolating(true);
+        CHECK(c.KinematicBonesUpdateType() == rocks::KinematicBonesUpdateToPhysics::SkipAllBones &&
+              c.PhysicsTransformUpdateMode() ==
+                  rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic);
+        CHECK(!c.UpdatesOverlapsOnAnimationFinalize() && !c.EnablesPhysicsOnDedicatedServer() &&
+              c.UpdatesMeshWhenKinematic() && c.UpdatesJointsFromAnimation() &&
+              c.DisablesRigidBodyAnimNode() && c.DisablesAnimDynamicsAnimNode() &&
+              c.DefersKinematicBoneUpdate() && c.EnablesPerPolyCollision() &&
+              c.SkipsKinematicUpdateWhenInterpolating() && c.SkipsBoundsUpdateWhenInterpolating());
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 morph override: 넣기·바꾸기·0 빼기·removeZeroWeight 거짓이면 0 유지·None·비유한 거부,
+// 적용(예측 LOD target 이름·없는 이름 무시·상한 clamp·하한 0·disableMorphTarget), LOD 바뀜 이름
+// 옮기기(38.7절), Tick 적용, follower는 leader override 뒤 자기 override, Clear.
+TEST(SkeletalMesh_MorphOverrides) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto lods = assets.ReadWithLods(allocator, 3);
+    REQUIRE(lods);
+    const rocks::Name m0 = assets.Intern("m0");
+    const rocks::Name m1 = assets.Intern("m1");
+    const rocks::Name m2 = assets.Intern("m2");
+    const rocks::Name missing = assets.Intern("Frown");
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle leader = fixture.AddMesh();
+    const ObjectHandle follower = fixture.AddMesh();
+    REQUIRE(!leader.IsNull() && !follower.IsNull());
+    auto apply = [&](ObjectHandle handle) noexcept {
+        return world
+            .With<SkeletalMeshComponent>(
+                handle,
+                [&](SkeletalMeshComponent& c) noexcept -> rocks::Result<void> {
+                    SoftObjectRef<SkinnedAsset> hero(allocator);
+                    if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                        return assigned;
+                    }
+
+                    if (auto set = c.SetSkinnedAsset(hero); !set) {
+                        return set;
+                    }
+
+                    return c.ApplyLoadedSkinnedMesh(HeroAsset, lods);
+                })
+            .IsOk();
+    };
+    REQUIRE(apply(leader) && apply(follower));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.SetMorphTarget(rocks::Name{}, 1.0f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetMorphTarget(m0, NAN)) == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetMorphTarget(m0, 7.0f) && c.SetMorphTarget(m1, 0.25f) &&
+                c.SetMorphTarget(missing, 1.0f));
+        REQUIRE(c.SetMorphTarget(m1, 0.5f));
+        CHECK(c.NumMorphTargetOverrides() == 3 && c.MorphTarget(m1) == 0.5f &&
+              c.MorphTarget(m2) == 0.0f);
+        // 0에 가까우면 뺀다, removeZeroWeight 거짓이면 0으로 남긴다.
+        REQUIRE(c.SetMorphTarget(m1, 0.000001f));
+        CHECK(c.NumMorphTargetOverrides() == 2);
+        REQUIRE(c.SetMorphTarget(m1, 0.0f, false));
+        CHECK(c.NumMorphTargetOverrides() == 3 && c.MorphTarget(m1) == 0.0f);
+        REQUIRE(c.SetMorphTarget(m1, 0.5f));
+        // 적용: 예측 LOD 1(메시 최소)은 m0·m1, 상한 5로 자른다, Frown은 target이 없다.
+        CHECK(c.PredictedLod() == 1 && c.MorphWeights().Size() == 2);
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[0] == 5.0f && c.MorphWeights()[1] == 0.5f);
+        // LOD 바뀜: 같은 이름 값을 옮기고 새 target m2는 0이다.
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.MorphWeights().Size() == 3);
+        CHECK(c.MorphWeights()[0] == 5.0f && c.MorphWeights()[1] == 0.5f &&
+              c.MorphWeights()[2] == 0.0f);
+        // 하한 이하는 0이다(removeZeroWeight 거짓으로 남긴 아주 작은 값).
+        REQUIRE(c.SetMorphTarget(m2, 1.0e-9f, false));
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[2] == 0.0f);
+    }));
+    // 상한 CVar와 Tick 적용.
+    REQUIRE(settings.Assign("render.morph_target.max_blend_weight", "2.5"));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetMorphTarget(m2, 1.0f));
+        rocks::TickContext tick;
+        tick.frameIndex = 3;
+        c.OnTick(tick);
+        CHECK(c.MorphWeights()[0] == 2.5f && c.MorphWeights()[2] == 1.0f);
+        c.SetDisableMorphTarget(true);
+        c.RefreshMorphTargets();
+        CHECK(c.MorphWeights()[0] == 0.0f && c.MorphWeights()[1] == 0.0f);
+        c.SetDisableMorphTarget(false);
+    }));
+    // follower: leader override(m0 2.5·m1 0.5·m2 1) 뒤 자기 override(m2 0.25).
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetLeaderPoseComponent(leader));
+        REQUIRE(c.SetMorphTarget(m2, 0.25f));
+        CHECK(c.PredictedLod() == 2);
+        c.RefreshMorphTargets();
+        REQUIRE(c.MorphWeights().Size() == 3);
+        CHECK(c.MorphWeights()[0] == 2.5f && c.MorphWeights()[1] == 0.5f &&
+              c.MorphWeights()[2] == 0.25f);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        c.ClearMorphTargets();
+        c.RefreshMorphTargets();
+        CHECK(c.NumMorphTargetOverrides() == 0 && c.MorphWeights()[0] == 0.0f);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.9절 SkeletalMeshActor: 선언 root·profile "PhysicsActor"·pose Tick AlwaysTickPose·
+// shouldDoAnimNotifies 기본 참.
+TEST(SkeletalMesh_Actor) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto placed = world.SpawnActor<rocks::SkeletalMeshActor>();
+    REQUIRE(placed);
+    auto root = world.With<rocks::SkeletalMeshActor>(placed.Value(),
+                                                     [](rocks::SkeletalMeshActor& actor) noexcept {
+                                                         CHECK(actor.ShouldDoAnimNotifies());
+                                                         actor.SetShouldDoAnimNotifies(false);
+                                                         CHECK(!actor.ShouldDoAnimNotifies());
+                                                         return actor.SkeletalMeshComponentHandle();
+                                                     });
+    REQUIRE(root && !root.Value().IsNull());
+    auto actorRoot = world.With<rocks::Actor>(
+        placed.Value(), [](rocks::Actor& actor) noexcept { return actor.RootComponent(); });
+    CHECK(actorRoot && actorRoot.Value() == root.Value());
+    CHECK(world.With<SkeletalMeshComponent>(root.Value(), [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.CollisionProfileName() == rocks::StringView("PhysicsActor"));
+        CHECK(c.VisibilityBasedPoseTick() == VisibilityBasedPoseTick::AlwaysTickPose);
+    }));
     REQUIRE(world.Shutdown());
 }
 
