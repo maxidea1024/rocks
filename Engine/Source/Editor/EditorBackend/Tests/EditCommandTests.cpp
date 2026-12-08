@@ -71,6 +71,40 @@ public:
     }
 };
 
+// 구조 진입 hook 안 선택 시험의 탐침이다(HookSelectComponent::OnRegister가 commands로 Select를
+// 부른다).
+struct HookSelectProbe {
+    EditCommands* commands = nullptr;
+    CommandHeader header{};
+    ObjectHandle target{};
+    CommandResult result{};
+    uint32 calls = 0;
+};
+
+// 시험 하나 동안만 건다(null이면 hook은 아무것도 않는다).
+HookSelectProbe* activeHookProbe = nullptr;
+
+// OnRegister(구조 진입 hook — 편집 World도 부른다)에서 Select를 부르는 Component다(18.9절 선택
+// Busy — 구조 진입 hook 안).
+class HookSelectComponent final : public Component {
+    ROCKS_NATIVE_TYPE(HookSelectComponent, Component, 0x6c2e91b04f7a3d58ull, 0xa41d07e3c95b6f12ull)
+
+public:
+    explicit HookSelectComponent(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    Result<void> OnRegister() noexcept override {
+        if (HookSelectProbe* probe = activeHookProbe) {
+            const ObjectHandle targets[] = {probe->target};
+            probe->result =
+                probe->commands->Select(probe->header, {SelectionMode::Replace, targets});
+            ++probe->calls;
+        }
+
+        return Result<void>::Success();
+    }
+};
+
 // 문서 규칙 시험 문서다(World 하나 — 모든 편집을 InvalidArgument로 거부).
 class RuleDocument final : public EditDocument {
 public:
@@ -131,6 +165,13 @@ struct Fixture {
             hasToken = true;
         }
 
+        auto hookToken = RegisterNativeClass<HookSelectComponent>(types);
+        registered = registered && hookToken.IsOk();
+        if (hookToken) {
+            hookActorToken = hookToken.Value();
+            hasHookToken = true;
+        }
+
         WorldDesc desc;
         desc.name = name;
         desc.context = {0x434d4443ull, context};
@@ -164,6 +205,10 @@ struct Fixture {
         world.Reset();
         if (hasToken) {
             CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        if (hasHookToken) {
+            CHECK(types.Unregister(hookActorToken).IsOk());
         }
 
         CHECK(modules.Unregister().IsOk());
@@ -239,6 +284,8 @@ struct Fixture {
     ModuleRegistration modules;
     TypeRegistrationToken actorToken;
     bool hasToken = false;
+    TypeRegistrationToken hookActorToken;
+    bool hasHookToken = false;
     bool registered = false;
     UniquePtr<World> world;
     UniquePtr<EditDocument> document;
@@ -1594,6 +1641,177 @@ TEST(WorldCommand_DestroyObjectsSelection) {
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
     CHECK(fixture.document->Revision() == revision);
+    CHECK(history.UndoCount() == before);
+}
+
+// 18장이 미룬 시험(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.10절 — ST4e5c).
+
+// 구조 진입 hook 안 선택 거부: Component의 OnRegister(World hook 안 — World::CheckSettle 거부)에서
+// Select를 부르면 Busy이고 선택·기록은 그대로다(생성 단계보다 앞에 선택 단계가 기록되지 않게 —
+// 18.4절 기록 3항). hook 밖에서는 같은 Select가 된다.
+TEST(WorldCommand_SelectInsideStructuralHookIsBusy) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    auto first = fixture.worldCommands.SpawnActor(fixture.Header(), ObjectTypeIdOf<CommandActor>(),
+                                                  {}, true);
+    REQUIRE(first.IsSuccess());
+    auto other = fixture.worldCommands.SpawnActor(fixture.Header(), ObjectTypeIdOf<CommandActor>());
+    REQUIRE(other.IsSuccess());
+    CHECK(SelectionIs(fixture, {first.created}));
+    const usize records = history.UndoCount();
+    const uint64 revision = fixture.document->Revision();
+
+    HookSelectProbe probe;
+    probe.commands = &fixture.commands;
+    probe.header = fixture.Header();
+    probe.target = other.created;
+    activeHookProbe = &probe;
+    auto hooked = fixture.world->AddComponent<HookSelectComponent>(first.created);
+    activeHookProbe = nullptr;
+    REQUIRE(hooked);
+    CHECK(probe.calls == 1);
+    CHECK(probe.result.status == CommandStatus::Rejected &&
+          probe.result.issue == CommandIssue::Busy && probe.result.error == ErrorCode::Busy);
+    CHECK(SelectionIs(fixture, {first.created}));
+    CHECK(history.UndoCount() == records && fixture.document->Revision() == revision);
+
+    const ObjectHandle targets[] = {other.created};
+    CHECK(fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, targets}).IsSuccess());
+    CHECK(SelectionIs(fixture, {other.created}));
+}
+
+// [Spawn, Select] undo 중 Spawn 실패("쓴 뒤 실패" — 18.9절): Spawn(select)의 undo는 뒤
+// 단계(선택)부터 되돌린다. 할당을 하나씩 실패시켜 undo하면, 선택을 되돌린 뒤 Spawn 되돌리기가
+// 실패하는 회차가 있다 — 그때 명령은 Failed(OutOfMemory)이고 선택은 비었고(쓴 것) Actor는 살아
+// 있다. Borrow는 적용 전 검사(SubtreeRecord::CheckApply)가 먼저 거부해 쓰기 전 실패라 이 장면을
+// 만들지 못한다.
+TEST(WorldCommand_SpawnSelectUndoFailsAfterSelection) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    TypeRegistry types(system);
+    ModuleRegistration modules(types, system);
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    auto token = RegisterNativeClass<CommandActor>(types);
+    REQUIRE(token);
+    uint32 afterWrite = 0;
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        WorldDesc desc;
+        desc.name = "UndoAfterWrite";
+        desc.context = {0x55415752ull, attempt};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        desc.kind = WorldKind::Editor;
+        auto created = UniquePtr<World>::TryMake(failing, failing, types, desc);
+        REQUIRE(created && created.Value()->Initialize());
+        World& world = *created.Value();
+        bool done = false;
+        {
+            WorldDocument document(failing, world);
+            EditDocuments documents(failing);
+            EditCommands commands(failing, documents);
+            WorldCommands worldCommands(failing, documents);
+            REQUIRE(document.Start());
+            REQUIRE(documents.Register(document));
+            uint64 requests = 0;
+            auto header = [&]() noexcept {
+                CommandHeader made;
+                made.requestId = ++requests;
+                made.document = document.Id();
+                made.expectedRevision = AnyRevision;
+                return made;
+            };
+            auto spawned =
+                worldCommands.SpawnActor(header(), ObjectTypeIdOf<CommandActor>(), {}, true);
+            REQUIRE(spawned.IsSuccess());
+            const CommandHeader undoHeader = header();
+            failing.FailOnAttempt(attempt);
+            const CommandResult undone = commands.Undo(undoHeader);
+            const bool failed = failing.Attempts() >= attempt;
+            failing.DisableFailure();
+            auto state = world.Objects().InspectLifecycle(world.Access(), spawned.created);
+            const bool alive =
+                state && state.Value() == ObjectLifecycle::Alive &&
+                world.HasActor(spawned.created) &&
+                world.GetActorState(spawned.created).Value() != ActorState::PendingDestroy;
+            if (!failed) {
+                CHECK(undone.IsSuccess() && !alive);
+                done = true;
+            } else {
+                ++failures;
+                // 실패한 회차는 실패로 알린다(쓴 뒤 실패를 Success로 숨기지 않는다 — Actor가
+                // 남았으면 Success일 수 없다).
+                CHECK(!(undone.IsSuccess() && alive));
+                if (!undone.IsSuccess() && alive && document.Selection().Count() == 0) {
+                    CHECK(undone.status == CommandStatus::Failed &&
+                          undone.error == ErrorCode::OutOfMemory);
+                    ++afterWrite;
+                }
+            }
+
+            documents.Unregister(document);
+        }
+
+        created.Value().Reset();
+        if (done) {
+            break;
+        }
+    }
+
+    CHECK(failures > 0);
+    CHECK(afterWrite > 0);
+    CHECK(types.Unregister(token.Value()).IsOk());
+    CHECK(modules.Unregister().IsOk());
+}
+
+// 묶음 안 Actor 삭제 뒤 Component 삭제 실패: 같은 묶음에서 Actor 하나를 지운 뒤 다른 Actor의
+// Component 삭제가 실패하면(Borrow 안) 그 명령의 선택만 되돌리고 앞 삭제와 묶음은 그대로다. End가
+// 기록 하나를 남기고, 그 undo가 앞 삭제와 선택을 되돌린다.
+TEST(WorldCommand_BatchDestroyThenComponentFailure) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    World& world = *fixture.world;
+    const TypeId actorType = ObjectTypeIdOf<CommandActor>();
+    auto a = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
+    auto b = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
+    REQUIRE(a.IsSuccess() && b.IsSuccess());
+    auto part = fixture.worldCommands.AddComponent(fixture.Header(), b.created,
+                                                   ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(part.IsSuccess());
+    const ObjectHandle pick[] = {a.created, part.created};
+    REQUIRE(fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick}).IsSuccess());
+    const usize before = history.UndoCount();
+
+    auto batch = fixture.commands.BeginTransaction(fixture.Header(), "Batch");
+    REQUIRE(batch.IsSuccess());
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = batch.transactionId;
+    const ObjectHandle onlyA[] = {a.created};
+    auto removed = fixture.worldCommands.DestroyObjects(inside, onlyA);
+    REQUIRE(removed.IsSuccess());
+    CHECK(!IsAlive(fixture, a.created));
+    CHECK(SelectionIs(fixture, {part.created}));
+
+    const ObjectHandle onlyPart[] = {part.created};
+    auto failed = world.With<Actor>(b.created, [&](Actor&) noexcept {
+        inside.requestId = ++fixture.requests;
+        return fixture.worldCommands.DestroyObjects(inside, onlyPart);
+    });
+    REQUIRE(failed);
+    CHECK(failed.Value().status == CommandStatus::Failed);
+    CHECK(failed.Value().selection.removed == 0);
+    CHECK(IsAlive(fixture, part.created) && !IsAlive(fixture, a.created));
+    CHECK(SelectionIs(fixture, {part.created}));
+    CHECK(history.IsOpen());
+
+    inside.requestId = ++fixture.requests;
+    REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
+    CHECK(history.UndoCount() == before + 1);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(IsAlive(fixture, a.created) && IsAlive(fixture, part.created));
+    CHECK(SelectionIs(fixture, {a.created, part.created}));
     CHECK(history.UndoCount() == before);
 }
 

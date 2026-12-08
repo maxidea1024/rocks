@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 14(2026-12-08 — ST4e4c 리뷰 반영). 개정 13(ST4e5 구현 세부). 개정 12(ST4e4c 복구 구현 세부). 개정 11(ST4e4a 리뷰 반영, ST4e4b 구현 세부). 개정 10(ST4e4 a·b·c 분할).
+상태: 개정 15(2026-12-08 — ST4e5b 리뷰 반영). 개정 14(ST4e4c 리뷰 반영). 개정 13(ST4e5 구현 세부). 개정 12(ST4e4c 복구 구현 세부). 개정 11(ST4e4a 리뷰 반영, ST4e4b 구현 세부). 개정 10(ST4e4 a·b·c 분할).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -218,7 +218,7 @@ protected:
 - 파일: `EditorBackend/Documents/AutosaveSettings.h`(설정·기본값 상수), `AutosaveParticipant.h`(참여자 인터페이스), `AutosaveService.h`. 시각은 `DateTime`(UTC)이고 셸이 `Tick(now)`·`NoteInteraction(now)`에 넘긴다(시계 주입 — 시험은 시각을 넘긴다).
 - 생성: `AutosaveService(allocator, set, files, layout, settings)`. 사본 디렉터리는 `layout.SavedDirectory()/Autosaves`, 표는 그 안 `PackageRestoreData.json`이다. `Start(now)`가 첫 마감을 `now + intervalSeconds`로 둔다(표는 쓰지 않는다 — 시작 복구는 ST4e4c가 먼저 읽는다).
 - 참여자 `AutosaveParticipant`: `AutosaveBlocked()`(열린 Transaction·끝나지 않은 끌기·기록부 적용·통지 중이면 참), `OwnsLevel(id)`·`WriteLevelCopy(id, path, failure)`(World 문서가 레벨 패키지를 `SaveLevel` 사본 모드로 쓴다 — ST4e5). `AssetEditing`이 참여자다(`AutosaveParticipant& Autosave()` — 기록부 `CheckIdle` 실패 또는 문서 끌기). `AddParticipant`·`RemoveParticipant`(중복 `InvalidArgument`, 없는 것 무시).
-- 대상 고르기(Tick의 쓰기 단계): 집합의 열린 패키지 중 dirty이고 아래 '다시 쓰지 않는 조건'에 들지 않는 것. 읽기 전용·미해결 import 패키지, 이어받은 항목이 있는 패키지(복구 결정 전 — 덮지 않는다), 그것을 쓰는 참여자가 없는 레벨 패키지(대표 에셋이 `LevelAsset` — 저장 필드가 사본 모드에만 있어 `WriteCopy`로 쓰면 불완전하다)는 빼고 패키지마다 처음 한 번만 Info 로그(주기마다 같은 경고 없음). 어느 참여자가 `OwnsLevel`이면 레벨(`levels` 설정, 그 참여자가 쓴다), 아니면 에셋(`assets` 설정, `EditorPackageSet::WriteCopy`). 사본 쓰기가 열린 패키지 수를 바꾸면 계약 위반이라 Fatal이다.
+- 대상 고르기(Tick의 쓰기 단계): 집합의 열린 패키지 중 dirty이고 아래 '다시 쓰지 않는 조건'에 들지 않는 것. 읽기 전용·미해결 import 패키지, 이어받은 항목이 있는 패키지(복구 결정 전 — 덮지 않는다), 그것을 쓰는 참여자가 없는 레벨 패키지(대표 에셋이 `LevelAsset` — 저장 필드가 사본 모드에만 있어 `WriteCopy`로 쓰면 불완전하다)는 빼고 패키지마다 처음 한 번만 Info 로그(주기마다 같은 경고 없음). 어느 참여자가 `OwnsLevel`이면 레벨(`levels` 설정, 그 참여자가 쓴다), 아니면 에셋(`assets` 설정, `EditorPackageSet::WriteCopy`). 쓸 후보(dirty 패키지 id)를 먼저 떠 두고 항목마다 다시 찾는다 — 레벨 사본 쓰기는 의존 분류가 열리지 않은 Hard·EditorOnly 대상 패키지를 열 수 있다(SaveLevel과 같은 부수 효과, 이번 Tick에 연 패키지는 깨끗해 대상이 아니다). 사본 쓰기가 열린 패키지를 닫으면 계약 위반이라 Fatal이다(개정 15 — ST4e5b 리뷰 필수, 처음엔 열기도 Fatal이었다).
 - 사본 경로: `<Saved>/Autosaves<논리 경로>.<id>.rasset`(저장된 패키지는 `layout.TryMakeLogicalPath(mount, fileName)`, 새 패키지는 `logicalPath` — `/Game/Hero` → `Autosaves/Game/Hero.<36자 id>.rasset`). 이름에 id를 넣어 Relocate 뒤 같은 경로에 생긴 다른 패키지의 사본과 겹치지 않는다(개정 12 — ST4e4b 리뷰 필수). 같은 패키지의 경로가 바뀌었으면 새 사본을 쓴 뒤 옛 사본을 지운다.
 - 다시 쓰지 않는 조건: 항목의 패키지 handle·세대·사본 경로가 모두 지금과 같을 때다(Relocate는 세대를 올리지 않으므로 경로도 본다, 닫고 다시 연 패키지는 handle이 다르다).
 - 항목(메모리 표, id 순): id, 사본의 패키지 handle·세대, 논리 경로, 사본 상대 경로(`Autosaves/...`), 원래 파일 지문(새 패키지·파일이 사라진(missing) 패키지는 없음 — `OpenFromCopy`의 original, missing 패키지는 새 패키지로 복구된다), `savedAt`(Tick의 now). 항목이 바뀌는 즉시 표를 다시 써야 한다고 표시한다(뒤에서 할당 실패로 돌아가도 다음 표 쓰기가 반영한다). 이어받은 항목(`carried` — ST4e4c가 지난 세션 표에서 남긴 것)은 열린 패키지와 묶지 않는다.
@@ -316,6 +316,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 15 | 2026-12-08 | ST4e5b 리뷰 반영(19.7절): 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음, 사본 쓰기의 의존 패키지 열기 허용·닫기만 Fatal. ST4e5c: 18장이 미룬 시험 셋 — 구조 진입 hook(편집 World는 Actor 게임 hook을 부르지 않아 Component `OnRegister`) 안 선택 거부, [Spawn, Select] undo의 쓴 뒤 실패(Borrow는 적용 전 검사가 막아 실패 allocator로 만든다 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Success로 돌려주던 빈틈을 Failed로 고침), 묶음 안 Actor 삭제 뒤 Component 삭제 실패 |
 | 14 | 2026-12-08 | ST4e4c 리뷰 반영(19.7절): 다시 열기는 연 항목을 모두 닫고 묶음 안 의존 순서로(사슬·이미 해석한 머리), `ForgetPackage`는 이어받은 항목을 지우지 않음, 표 항목 `pending`(고르지 않은 항목은 정상 종료 뒤에도 남음), 같은 사본 경로·제어 문자 거부, `Discard`가 남은 수를 돌려줌, 고아 사본이 남는 경우 명시, 표 모양 예의 사본 이름 |
 | 13 | 2026-12-08 | ST4e5 구현 세부(19.5절): a 추적(`TrackLevels`·outer를 따른 `PackageOf`)·`WorldDocument::SaveLevel`, b `SaveLevelCopy`·`UnstageBulk`(요청 10)·World 문서 자동 저장 참여자, c 미룬 시험 |
 | 12 | 2026-12-08 | ST4e4b 리뷰 반영(19.7절): 사본 이름에 id, 다시 쓰지 않는 조건에 handle·사본 경로, 참여자 없는 레벨 제외, 이어받은 항목은 결정 전 덮지 않음, `Start`의 표 파일 확인, 항목 변경 즉시 표 표시, 사본 지우기 실패 시 항목 유지, 순회 중 집합 변경 Fatal, missing 패키지는 새 패키지로 복구. ST4e4c 구현 세부(19.7절): `LoadRestoreTable` 검증 규칙·상한·정상 종료 표 정리, `Restore` 순서·다시 열기 단계, 열린 패키지는 셸이 먼저 닫음(`AlreadyExists`), 성공 항목은 지우지 않고 열린 패키지의 자동 저장 항목이 됨, `Discard`, 이어받은 항목과 새 사본의 관계 |
