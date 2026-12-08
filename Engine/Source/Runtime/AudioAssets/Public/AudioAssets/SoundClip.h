@@ -99,36 +99,50 @@ public:
     // --- 사용자 설정 ---
 
     // loop 재생이다(임포터는 켜지 않는다 — UE bLooping과 같다).
-    ROCKS_PROPERTY() bool looping = false;
+    ROCKS_PROPERTY(Edit, Category = "Sound") bool looping = false;
     // 사용자 loop 구간이다(enabled면 파일 loop보다 앞선다).
-    ROCKS_PROPERTY() SoundLoopOverride loopOverride;
+    ROCKS_PROPERTY(Edit, Category = "Sound") SoundLoopOverride loopOverride;
     // 쿠킹 압축 형식이다(PlatformDefault면 길이로 ADPCM·Opus를 고른다 — 3.37.2절).
-    ROCKS_PROPERTY() SoundCompression compression = SoundCompression::PlatformDefault;
+    ROCKS_PROPERTY(Edit, Category = "Info|Format", DisplayName = "Compression Type")
+    SoundCompression compression = SoundCompression::PlatformDefault;
     // 압축 품질 [MinAudioCompressionQuality, MaxAudioCompressionQuality]다(UE CompressionQuality —
     // Opus만 쓴다, 범위 밖이면 쿠킹이 InvalidSetting으로 실패한다).
-    ROCKS_PROPERTY() uint32 compressionQuality = audio::DefaultAudioCompressionQuality;
+    ROCKS_PROPERTY(
+        Edit, Category = "Info|Quality", Min = 1, Max = 100,
+        EnableIf = "compression != SoundCompression::Pcm && compression != SoundCompression::Adpcm")
+    uint32 compressionQuality = audio::DefaultAudioCompressionQuality;
     // 플랫폼 rate 등급이다(UE SampleRateQuality — 대상 프로파일이 resampleForDevice를 켤 때만
     // PCM16· ADPCM 인코딩 rate를 낮춘다, 3.39절).
-    ROCKS_PROPERTY() SoundSampleRateQuality sampleRateQuality = SoundSampleRateQuality::Max;
+    ROCKS_PROPERTY(Edit, Category = "Info|Quality")
+    SoundSampleRateQuality sampleRateQuality = SoundSampleRateQuality::Max;
     // 로딩 동작이다(UE LoadingBehavior — 3.40.3절). 쿠킹된 실행의 LoadCooked가 디코드 방식을 고를
     // 때 쓴다.
-    ROCKS_PROPERTY() SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
+    ROCKS_PROPERTY(Edit, Category = "Memory", DisplayName = "Loading Behavior Override")
+    SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
     // 스트림 재생이 굶을 때의 정책이다(3.46.11절 — Skip은 박자 음악). 쿠킹 데이터와 무관하다.
-    ROCKS_PROPERTY() SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
+    ROCKS_PROPERTY(Edit, Category = "Memory",
+                   Help = "What a streaming voice does when audio data arrives late. Resume pauses "
+                          "the source position and continues; Skip jumps ahead so the source keeps "
+                          "time with the mix (beat-synced music).")
+    SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
     // 4채널 원본이 1차 앰비소닉(ACN·UE 규약)이다(UE bIsAmbisonics — 사용자가 켠다, 3.55.3절).
-    ROCKS_PROPERTY() bool isAmbisonics = false;
+    ROCKS_PROPERTY(Edit, Category = "Info") bool isAmbisonics = false;
 
     // --- 임포트 결과 ---
 
-    ROCKS_PROPERTY() uint32 channelCount = 0;
-    ROCKS_PROPERTY() uint32 sampleRate = 0;
-    ROCKS_PROPERTY() uint32 frameCount = 0;
-    ROCKS_PROPERTY() SoundSourceCodec sourceCodec = SoundSourceCodec::Pcm;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Format", DisplayName = "Num Channels")
+    uint32 channelCount = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Format") uint32 sampleRate = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Format", DisplayName = "Total Samples")
+    uint32 frameCount = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Format")
+    SoundSourceCodec sourceCodec = SoundSourceCodec::Pcm;
     // 파일 loop(첫 `smpl` loop)다. 구간은 [begin, end) frame이다.
-    ROCKS_PROPERTY() bool hasFileLoop = false;
-    ROCKS_PROPERTY() uint32 fileLoopBegin = 0;
-    ROCKS_PROPERTY() uint32 fileLoopEnd = 0;
-    ROCKS_PROPERTY() Array<SoundCuePoint> cues;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Markers") bool hasFileLoop = false;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Markers") uint32 fileLoopBegin = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Markers") uint32 fileLoopEnd = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info|Markers", DisplayName = "Cue Points")
+    Array<SoundCuePoint> cues;
 
     // --- 쿠킹 결과 ---
 

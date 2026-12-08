@@ -403,6 +403,7 @@ struct ForeignCall {
     CommandResult set{};
     CommandResult selected{};
     CommandResult undone{};
+    CommandResult dragged{};
 };
 
 void CallFromWorker(void* raw) noexcept {
@@ -413,6 +414,7 @@ void CallFromWorker(void* raw) noexcept {
                                             Int32Value(fixture.allocator, 9));
     call.selected = fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, targets});
     call.undone = fixture.commands.Undo(fixture.Header());
+    call.dragged = fixture.commands.BeginInteractive(fixture.Header(), targets, call.path);
 }
 
 ObjectHandle ParentOf(Fixture& fixture, ObjectHandle scene) noexcept {
@@ -1356,6 +1358,8 @@ TEST(EditCommand_WrongThread) {
     CHECK(RejectedWith(call.set, CommandIssue::WrongThread));
     CHECK(RejectedWith(call.selected, CommandIssue::WrongThread));
     CHECK(RejectedWith(call.undone, CommandIssue::WrongThread));
+    CHECK(RejectedWith(call.dragged, CommandIssue::WrongThread));
+    CHECK(fixture.document->OpenDrags() == 0);
     CHECK(fixture.Count(probe) == 2 && fixture.document->Selection().Count() == 0);
     CHECK(fixture.History().UndoCount() == 1 && fixture.document->Revision() == revision);
 }
@@ -1377,6 +1381,15 @@ TEST(EditCommand_SelectUnchangedIsSilent) {
     auto added = fixture.commands.Select(fixture.Header(), {SelectionMode::Add, pick});
     auto removed = fixture.commands.Select(fixture.Header(), {SelectionMode::Remove, absent});
     const usize silent = counter.events;
+    // 열린 사용자 Transaction 안의 바뀌지 않는 Select는 선택 단계를 더하지 않는다(빈 묶음은 End가
+    // 버린다).
+    auto batch = fixture.commands.BeginTransaction(fixture.Header(), "Batch");
+    REQUIRE(batch.IsSuccess());
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = batch.transactionId;
+    CHECK(fixture.commands.Select(inside, {SelectionMode::Add, pick}).IsSuccess());
+    CHECK(fixture.commands.EndTransaction(inside).IsSuccess());
+    CHECK(fixture.History().UndoCount() == 1);
     auto toggled = fixture.commands.Select(fixture.Header(), {SelectionMode::Toggle, pick});
     fixture.History().RemoveListener(counter);
     CHECK(same.IsSuccess() && same.selection.added == 0 && same.selection.removed == 0);
@@ -1384,6 +1397,13 @@ TEST(EditCommand_SelectUnchangedIsSilent) {
     CHECK(silent == 0);
     CHECK(toggled.IsSuccess() && toggled.selection.removed == 1 && counter.events > 0);
     CHECK(fixture.document->Selection().Count() == 0 && fixture.History().UndoCount() == 2);
+
+    // 빈 선택의 Clear도 통지가 없다.
+    REQUIRE(fixture.History().AddListener(counter));
+    const usize before = counter.events;
+    CHECK(fixture.commands.Select(fixture.Header(), {SelectionMode::Clear, {}}).IsSuccess());
+    fixture.History().RemoveListener(counter);
+    CHECK(counter.events == before && fixture.History().UndoCount() == 2);
 }
 
 TEST(WorldCommand_SpawnSelectUndo) {

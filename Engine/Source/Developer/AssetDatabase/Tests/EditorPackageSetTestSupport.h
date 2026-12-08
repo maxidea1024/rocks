@@ -1,9 +1,12 @@
 #pragma once
 
 #include "../../../Runtime/AssetRuntime/Tests/AssetFixtureValues.h"
+#include "AssetDatabaseTestSupport.h"
 #include "MemoryFileSystem.h"
 
+#include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <Serialization/Record.h>
@@ -259,6 +262,55 @@ inline ObjectHandle RepresentativeOf(EditorPackageSet& set, uint64 id) noexcept 
 
     auto representative = set.Registry().FindChild(set.Access(), info->package, "");
     return representative ? representative.Value() : ObjectHandle{};
+}
+
+// 저장 집합 설정이다(hook 표를 넘긴다 — 저장에 필수).
+inline EditorPackageSetConfig SaveConfig(AssetEnv& env, Project& project,
+                                         const AssetTypeHookTable& hooks) noexcept {
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    return config;
+}
+
+// 저장 장면이다: 루트는 디스크 임시 디렉터리(잠금 파일 — 이 프로젝트의 잠금), Content는 메모리의
+// Base·Derived·Hero·Villain·Leaf 파일, 색인, 빈 hook 표로 연 집합, 잡은 잠금.
+struct SaveScene {
+    SaveScene(AssetEnv& env, Sources& sources) noexcept
+        : root("save-scene"), project(env.allocator, root.Root()), hooks(env.allocator, env.types),
+          set(env.allocator, SaveConfig(env, project, hooks)) {
+        MemoryFileSystem& files = project.files;
+        ready = project.ready && files.Ready() &&
+                files.AddFile("Base.rasset", sources.base.View()) &&
+                files.AddFile("Derived.rasset", sources.derived.View()) &&
+                files.AddFile("Hero.rasset", sources.hero.View()) &&
+                files.AddFile("Villain.rasset", sources.villain.View()) &&
+                files.AddFile("Leaf.rasset", sources.leaf.View()) && project.Rebuild() &&
+                root.made && static_cast<bool>(lock.Acquire(project.layout, 0)) &&
+                static_cast<bool>(set.Initialize());
+    }
+
+    // 같은 프로젝트·빈 hook 표의 다른 집합 설정이다.
+    EditorPackageSetConfig Config(AssetEnv& env) noexcept {
+        return SaveConfig(env, project, hooks);
+    }
+
+    TempProject root;
+    Project project;
+    AssetTypeHookTable hooks;
+    AssetDatabaseLock lock;
+    EditorPackageSet set;
+    bool ready = false;
+};
+
+// Content에 남은 임시 파일(".tmp")이 있는지다.
+inline bool HasTemporary(const MemoryFileSystem& files) noexcept {
+    for (usize index = 0; index < files.NodeCount(); ++index) {
+        if (files.NodeName(index).EndsWith(".tmp")) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::editor_set_test

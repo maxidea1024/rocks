@@ -129,6 +129,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
 }
 
 Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
+    return MakeRenderView(desc, MakeViewRotation(desc.cameraRotation));
+}
+
+Result<RenderView> MakeRenderView(const ViewDesc& desc,
+                                  const Mat4d& translatedWorldToView) noexcept {
     if (ValidateViewDesc(desc) != nullptr) {
         return Result<RenderView>::Failure(ErrorCode::InvalidArgument);
     }
@@ -139,7 +144,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.renderPath = desc.renderPath;
     view.post = desc.post;
     view.cameraLocation = desc.cameraLocation;
-    view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
+    view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
     const double height = static_cast<double>(desc.renderSize.y);
     if (desc.projection == ViewProjection::Perspective) {

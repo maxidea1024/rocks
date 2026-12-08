@@ -1327,6 +1327,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabOverridePathInvalid";
     case AssetDiagnosticCode::PrefabEditScopeViolation:
         return "PrefabEditScopeViolation";
+    case AssetDiagnosticCode::LostBulk:
+        return "LostBulk";
     }
 
     return "Unknown";
