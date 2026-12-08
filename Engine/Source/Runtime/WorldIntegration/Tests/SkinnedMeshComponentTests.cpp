@@ -1160,6 +1160,20 @@ TEST(SkinnedMesh_LeaderPose) {
               states[1] == rocks::BoneVisibility::ExplicitlyHidden &&
               states[2] == rocks::BoneVisibility::HiddenByParent);
     }));
+    // follower 메시 교체: 본 수가 바뀌면 본 표·보이기 상태도 새 메시 길이다(같은 공유 값은 항등).
+    REQUIRE(apply(follower, leaderPose));
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && c.LeaderBoneMap().Size() == 2 &&
+              c.LeaderBoneMap()[1] == 1 && c.BoneVisibilityStates().Size() == 2);
+    }));
+    REQUIRE(apply(follower, followerPose));
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderBoneMap().Size() == 3 && c.LeaderBoneMap()[2] == -1 &&
+              c.BoneVisibilityStates().Size() == 3);
+        auto cape = c.BoneComponentTransform(2);
+        REQUIRE(cape);
+        CHECK(NearPoint(cape.Value().translation, 10.0, 0.0, 5.0));
+    }));
     // 가장 위 leader: rider → middle, 그 뒤 middle → follower(leader를 따름)면 둘 다 leader로 간다.
     REQUIRE(world.With<SkeletalMeshComponent>(rider, [&](SkeletalMeshComponent& c) noexcept {
         return c.SetLeaderPoseComponent(middle);

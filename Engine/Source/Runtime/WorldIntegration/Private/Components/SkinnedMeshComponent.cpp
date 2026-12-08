@@ -380,10 +380,10 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     morphWeights_.Clear();
     (void)UpdateLodStatus();
     RemapMorphWeights(-1);
-    // leader pose: 자기가 follower면 새 본 표로 leader를 따르고, follower들은 새 본 표를 만든다
-    // (38.8절 — UE UpdateLeaderBoneMap).
+    // leader pose: 자기가 follower면 새 메시로 본 표를 다시 만들어 leader를 따르고, follower들도
+    // 새 본 표를 만든다(38.8절 — UE SetSkinnedAssetAndUpdate :2796 UpdateLeaderBoneMap).
     if (!leader_.IsNull()) {
-        RefreshFollowerPose();
+        SyncWithLeaderHandle();
     }
 
     for (const ObjectHandle follower : followers_) {
@@ -864,7 +864,8 @@ Result<void> SkinnedMeshComponent::UnHideBone(uint32 bone) noexcept {
 
 bool SkinnedMeshComponent::IsBoneHidden(uint32 bone) const noexcept {
     if (!leader_.IsNull()) {
-        // UE :4451–4466: leader 본으로 묻는다(표 밖이면 거짓).
+        // UE :4451–4466은 follower 본 번호를 그대로 넘긴다. Rocks는 본 표로 옮겨 묻는다(skinning이
+        // 읽는 숨김과 같은 대응 — UE SkeletalRender.cpp:477–483, 38.8절). 표 밖이면 거짓이다.
         if (!HasWorld() || bone >= leaderBoneMap_.Size() || leaderBoneMap_[bone] < 0) {
             return false;
         }
