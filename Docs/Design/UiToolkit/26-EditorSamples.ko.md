@@ -122,7 +122,7 @@
 
 ### 26.12 견본 Content Browser(UW4w11 — UE `SContentBrowser`)
 
-> Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 아래는 기록이다. 일반 부품 확인은 EngineTests가 맡는다: 문맥 메뉴 자리 `MenuTests`, 열 머리 끌기 `HeaderRowTests`, 두 번 누르기 맞춤 `SplitterTests`, 스크롤 막대·휠 `ListViewTests`, Details `PropertyGridTests`(+ 갤러리 Editor Parts Details 검사), 안쪽 도킹 탭 끌기·닫기는 갤러리 Layout 탭 검사, 외부 끌기는 `DragDropTests`·갤러리 끌기 견본 파일 칸.
+> Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 아래는 기록이다. 일반 부품 확인은 EngineTests가 맡는다: 문맥 메뉴 자리 `MenuTests`, 열 머리 끌기 `HeaderRowTests`, 두 번 누르기 맞춤 `SplitterTests`(분할 막대)·`HeaderRowTests` `UiFramework_HeaderRowBoundaryDoubleClickFitsColumnToContent`(열 머리 폭 질의 연결 — 화면 밖 행까지 재는 질의, 정렬 유지, 손으로 바꾼 뒤 같은 폭으로 돌아옴, 질의 실패면 폭 유지 — ST8a6 리뷰에서 더함), 스크롤 막대·휠 `ListViewTests`, Details `PropertyGridTests`(+ 갤러리 Editor Parts Details 검사), 안쪽 도킹 탭 끌기·닫기는 갤러리 Layout 탭 검사, 외부 끌기는 `DragDropTests`·갤러리 끌기 견본 파일 칸. 보기 전환 뒤 선택 유지(273)는 Strata Asset Browser self-test(`CheckViewFeatures`)로 옮겼고, 행 교대 바탕(274)은 기계 확인 없이 Strata 사람 확인으로 남긴다(Rocks Strata 22.8절).
 
 - **구조**(UE `SContentBrowser` 위에서 아래로):
   - 도구 막대: "Add"(메뉴 `MenuAnchor` — "New Folder"·그 아래 자산 형식별 "Material"·"Texture"·"Level"·"Prefab"), "Import", "Save All", 뒤로·앞으로(`Common/ChevronLeft`·`ChevronRight` — D20), 경로 표시(`Breadcrumb` 26.7절), 오른쪽 끝 "Settings"(메뉴: 보기 방식 "Tiles"·"List" 라디오).

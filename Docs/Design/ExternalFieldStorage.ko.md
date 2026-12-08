@@ -101,7 +101,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 
 - **XF-D5 허용 형식.** 객체 밖 필드에 다음은 둘 수 없다(InvalidArgument).
   - Registry 참조를 담는 형식: 강한 `ObjectReference`, ObjectRefArray·ObjectRefMap, 강한 참조를 품은 struct. 스크립트 상태는 GC root가 아니고 객체 참조는 약한 handle이다(SL 00 KeyDecisions, 4.1절). 그래서 trace·참조 위치 표·클러스터 장부는 객체 밖 필드를 보지 않는다.
-  - `FieldKind::Event`.
+  - `FieldKind::Event`(값 필드 연산표로 — 이벤트 필드는 `RuntimeFieldOps`가 없다, ED15). 객체 밖 이벤트는 `context`가 있는 `RuntimeEventOps`(host 연산표 — EventReflection ED16 개정 11, ScriptRuntime 13장 d2-D4)로 등록한다. 등록 규칙(연산표 수·순서 — 상속 포함)은 생성 이벤트와 같다.
   - EditorOnly — 에디터 데이터 빌드와 게임 빌드의 host 필드 집합이 갈린다. SL이 편집 전용 스크립트 필드를 정할 때까지 거부한다.
   - bitfield — FieldSchema에 표지가 없는 C++ 멤버 성질이다. 객체 밖 필드는 path 등 객체 안 칸이 비어야 하므로 자연히 막힌다.
 

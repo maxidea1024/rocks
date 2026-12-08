@@ -32,6 +32,9 @@ void MixType(uint64& hash, const ValueType& type) noexcept {
 
 } // namespace
 
+// 런타임 배치의 크기 상한이다(정렬 여유 포함 — 뒤의 ErrorCode 칸과 끝 정렬이 uint32 안에 남게).
+constexpr uint64 MaxFrameLayoutBytes = 0x7FFFFFFFull;
+
 uint64 detail::FrameLayoutDigest(const FrameLayout& layout) noexcept {
     uint64 hash = FnvOffset;
     Mix(hash, layout.count);
@@ -49,6 +52,37 @@ uint64 detail::FrameLayoutDigest(const FrameLayout& layout) noexcept {
     }
 
     return hash;
+}
+
+Result<FrameLayout> ComputeFrameLayout(Span<const FrameSlotLayout> slots) noexcept {
+    if (slots.Size() > MaxFunctionParameters) {
+        return Result<FrameLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    FrameLayout layout;
+    detail::FramePlacer placer;
+    uint64 total = 0;
+    for (usize index = 0; index < slots.Size(); ++index) {
+        const FrameSlotLayout& slot = slots[index];
+        if (slot.alignment == 0 || (slot.alignment & (slot.alignment - 1)) != 0) {
+            return Result<FrameLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 정렬 여유까지 더해 uint32 안에 드는지 먼저 본다(배치 계산이 넘치지 않게).
+        total += uint64{slot.size} + slot.alignment;
+        if (total > MaxFrameLayoutBytes) {
+            return Result<FrameLayout>::Failure(ErrorCode::Overflow);
+        }
+
+        layout.slots[index] = slot;
+        layout.slots[index].offset = placer.Place(slot.size, slot.alignment);
+    }
+
+    layout.count = static_cast<uint32>(slots.Size());
+    placer.Finish(layout.errorOffset, layout.size);
+    layout.alignment = placer.alignment;
+    layout.digest = detail::FrameLayoutDigest(layout);
+    return Result<FrameLayout>::Success(layout);
 }
 
 bool FunctionSignatureMatches(const FunctionSchema& schema, const RuntimeFunctionOps& ops,

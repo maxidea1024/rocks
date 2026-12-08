@@ -60,7 +60,7 @@ void ScriptEventLinks::Close() noexcept {
         ++slots_[index].generation;
         const ScriptHost::EventBinding* event = host.EventBindingOf(slots_[index].binding);
         auto removed =
-            event->ops->unsubscribe(host.Registry(), host.Access(),
+            event->ops->unsubscribe(*event->ops, host.Registry(), host.Access(),
                                     host.FromVm(slots_[index].publisher), slots_[index].handle);
         if (!removed && !AlreadyGone(removed.Error())) {
             Log::Warning(LogScriptEventLinks,
@@ -152,8 +152,8 @@ ErrorCode ScriptEventLinks::Subscribe(uint32 index) noexcept {
                                             &ScriptEventLinks::DeliverThunk,
                                             &ScriptEventLinks::ReleaseThunk};
     const EventSubscriber subscriber{&Ops, this, KeyOf(index, slots_[index].generation)};
-    auto subscribed =
-        event->ops->subscribe(host.Registry(), host.Access(), host.FromVm(publisher), subscriber);
+    auto subscribed = event->ops->subscribe(*event->ops, host.Registry(), host.Access(),
+                                            host.FromVm(publisher), subscriber);
     if (subscribed) {
         slots_[index].handle = subscribed.Value();
         SetState(index, SlotState::Subscribed);
@@ -256,8 +256,8 @@ void ScriptEventLinks::Disconnected(uint64 publisher, uint64 binding) noexcept {
 
     ScriptHost& host = owner_->Host();
     const ScriptHost::EventBinding* event = host.EventBindingOf(binding);
-    auto removed =
-        event->ops->unsubscribe(host.Registry(), host.Access(), host.FromVm(publisher), handle);
+    auto removed = event->ops->unsubscribe(*event->ops, host.Registry(), host.Access(),
+                                           host.FromVm(publisher), handle);
     if (!removed && !AlreadyGone(removed.Error())) {
         Log::Warning(LogScriptEventLinks,
                      "Sparks event subscription to '{Event}' could not be removed ({Error}); the "

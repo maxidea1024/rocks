@@ -136,5 +136,14 @@
 - 리뷰 반영: 시험 보강(클래스 둘 — 뒤 클래스 이벤트 ID가 앞 클래스의 클래스·필드·이벤트 ID와 겹침, 같은 클래스에서 앞선 쪽이 필드, 발급 대기 0 둘은 겹치지 않음).
   - 필드와 이벤트 사이의 `@formerly` 승계는 컴파일러가 막지 않는다. manifest 종류가 둘 다 `field`이기 때문이다(C++ 이벤트 필드도 `field`로 발급한다 — 종류를 나누면 C++·Sparks의 ID 종류 공간이 갈라진다). 이것이 조용히 넘어가지는 않는다: 그래프 로드는 schema의 필드 종류로 기록을 읽는다(이벤트면 바인딩 기록 — EventReflection ED21). 그래서 다른 종류로 저장된 기록은 해독이 실패해 로드가 거부된다. 종류를 바꾸는 rename 대신 은퇴(`rocks ids retire`)와 새 발급을 쓴다(SparksBytecode 6.1절 "ID의 kind는 바뀌지 않는다"와 같은 취지).
   - verifier 유일성 검사는 모듈 안 ID 수에 대해 이차다. 모듈은 원문 파일 하나라 ID 수가 작으므로 그대로 둔다(큰 모듈이 생기면 공용 HashSet으로 바꾼다).
-- **다음:** d2b(Core).
+
+### 17.2 d2b 구현(개정 104)
+
+- `RuntimeEventOps`: 모든 thunk의 첫 인자 `const RuntimeEventOps& self`, 칸 `context`(EventReflection ED16 개정 11). 생성 thunk(`detail::MakeEventOps`)는 무시한다. 호출자(GraphEvents·ScriptEventLinks·시험)는 같은 커밋에서 바꿨다.
+- 런타임 배치: `ComputeFrameLayout(Span<const FrameSlotLayout>)`(Object/FunctionBinding.h). constexpr `BindingFrameShape`와 같은 규칙 `detail::FramePlacer` 하나를 쓴다. `FrameLayout`에 `errorOffset`을 더했다(digest에는 넣지 않는다 — 칸으로 정해진다). 실패: 칸 수 초과·정렬 오류 InvalidArgument, 크기 Overflow.
+- `FunctionBinding::InvokeWithDigest`를 공개했다(형식 지운 frame 호출).
+- `FrameEvent`(Object/FrameEvent.h, ED25): `TrySubscribe`(release 계약은 연산표 subscribe와 같다)·`TryBind`·`TryKeepUnresolved`·`Remove`·`Unbind` 둘·`UnbindAll`·`Clear`·`Compact`·`ForEachBinding(visitor, user)`·`TryBroadcast(context, frame)`.
+- 등록 규칙: Core 등록은 이벤트를 연산표로만 다루므로(이벤트 필드에 `RuntimeFieldOps`가 없다) 객체 밖 이벤트를 위해 바꿀 검사가 없다. instance hook 확인은 host 연산표가 자기 상태를 찾는 방법이라 Core가 보지 않는다. `context`·`frameLayout`은 포인터를 그대로 복사한다(수명은 `RuntimeTypeOps::module` — 객체 밖 필드 `context`와 같다). XF-D5 문구를 고쳤다.
+- 시험: `EventTests`를 템플릿으로 바꿔 Event와 FrameEvent 어댑터(런타임 배치·형식 지움 구독자) 둘에 돌린다(10개 표). 더해 `FrameEvent_RuntimeLayoutMatchesTemplate`(4칸·0칸 digest 같음, 칸 수·정렬·Overflow 거부), `FrameEvent_SubscriberContract`(ops 누락은 release 없음, 죽은 구독자 release 한 번, null frame, 소멸 때 release).
+- **다음:** d2c(ScriptRuntime 등록·저장).
 

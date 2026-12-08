@@ -16,7 +16,7 @@
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장) | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6), ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 대기 | — | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |

@@ -292,7 +292,7 @@ public:
     //   }
     //
     //   if (died) {
-    //       auto bound = died->bind(registry, access, actor, listener, onDiedId);
+    //       auto bound = died->bind(*died, registry, access, actor, listener, onDiedId);
     //   }
     const RuntimeEventOps* EventOps(usize schemaIndex) const& noexcept;
     const RuntimeEventOps* EventOps(usize schemaIndex) const&& = delete;

@@ -177,15 +177,17 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - **PF5g로 넘기는 것**:
   - 복제: `DuplicateLevel`(LP7)은 Actor Entity ID만 다시 매기고 배치 `instanceGuid`는 그대로라 원본과 사본을 한 World에 열면 배치가 부딪친다. hook 표에 원소 복제 칸(`duplicate` — `EntityRemapCallbacks::issue`로 `instanceGuid`를 다시 발급하고 `deriveExpanded`가 펼친 노드 파생 값 대응을 더한다, 본문 SoftEntityId가 새 값을 따른다)을 더한다.
   - Tryout: 배치 기록은 저장 직전 sync 때만 갱신되고 앵커는 NATIVE라 복제되지 않는다. Tryout 복제 전에 `SyncLevelPlacements`를 부르고, Tryout World에 편집 구성 원형을 다시 쓰는 배치 hook을 묶는다.
-- **PF5e1 구현**(World `WorldLevelPlacements.cpp`): hook 표는 묶은 순서의 배열이고 spawn·sync는 표 사본으로 돈다(hook이 묶음을 풀어도 된다). spawn hook이 원소 수보다 큰 실패 수를 내면 Error 로그 뒤 그 타입 원소 전부를 실패로 센다. sync에서 빈 원소는 Warning(`LevelPlacementEmptyDropped`) 뒤 버리고, sync 없는 타입 원소는 `TryClone`으로 옮긴다. 펼친 Actor의 되살릴 삭제 거부는 진단 `ExpandedActorHoldRejected`다. 시험: World `WorldLevelPlacementTests`(필드 왕복·Set 오류·hook 표·타입별 펼치기·다시 만들기·레벨 인스턴스 ID 유도·되살릴 삭제 거부), LevelAssetsEditor `LevelPlacementEditingTests`(저장 sync·sync 실패·배열 원소 Soft Hard 의존·열기 펼치기·hook 오류·hook 없음 읽기 전용), fixture `SavePlacement`(WorldTestFixtures).
+- **PF5e1 구현**(World `WorldLevelPlacements.cpp`): hook 표는 묶은 순서의 배열이고 spawn·sync는 표를 직접 돈다(hook 안 Bind·Unbind는 Busy — 개정 13). spawn hook이 원소 수보다 큰 실패 수를 내면 Error 로그 뒤 그 타입 원소 전부를 실패로 센다. sync에서 빈 원소는 Warning(`LevelPlacementEmptyDropped`) 뒤 버리고, sync 없는 타입 원소는 `TryClone`으로 옮긴다. 펼친 Actor의 되살릴 삭제 거부는 진단 `ExpandedActorHoldRejected`다. 시험: World `WorldLevelPlacementTests`(필드 왕복·Set 오류·hook 표·타입별 펼치기·다시 만들기·레벨 인스턴스 ID 유도·되살릴 삭제 거부), LevelAssetsEditor `LevelPlacementEditingTests`(저장 sync·sync 실패·배열 원소 Soft Hard 의존·열기 펼치기·hook 오류·hook 없음 읽기 전용), fixture `SavePlacement`(WorldTestFixtures).
 - **PF5e1 리뷰 반영**(개정 13):
   - **재진입**: 배치 hook 실행 중(spawn·sync — 깊이 계수)에는 `SetLevelPlacements`·`Bind`·`Unbind`·`SpawnLevelPlacements`·`SyncLevelPlacements`가 Busy다. 표·원소 위치·hook 수명이 호출 사이에 바뀌지 않는다. sync는 hook 구간이 끝난 뒤 내부 대입(깊이 검사 없음)으로 기록을 바꾼다.
   - **Level 파괴**: spawn 중 앞 hook이 Level을 파괴 요청하면 남은 타입은 부르지 않고 Warning 뒤 실패로 센다. sync에서는 Destroyed다.
+  - **hook 안 레벨 편입**: 배치 hook 안에서 동기로 다른 레벨을 편입하면 그 레벨의 `SpawnLevelPlacements`가 Busy라 `AdoptLevelBody`는 Error 로그 뒤 배치 전부를 실패로 센다(편집기 열기면 읽기 전용). 1차 배치 hook은 레벨을 편입하지 않는다. 필요해지면 hook 구간이 끝난 뒤 펼치는 지연 목록을 더한다.
+  - **hook 소유자 수명**: hook을 묶은 쪽(PF5e2 `PrefabLevelPlacements`)의 소멸이 `UnbindLevelPlacementHooks`에서 Busy를 받으면 계약 위반이다(Error 로그 뒤 `platform::Fatal` — 결과를 버리면 해제된 user가 표에 남는다).
   - **소유 allocator**: `SetLevelPlacements`는 원소를 Level 배열의 allocator(Registry 객체 allocator)로 복제해 넣고 넘긴 배열을 비운다. 호출자 allocator는 Level 수명에 끼지 않는다.
   - **참조 원소 거부**: 강한·weak 참조를 담은 원소는 InvalidArgument다. 직접 대입은 Registry 참조 기록을 지나지 않으므로 기록에 둘 수 없는 참조다. Soft 참조는 된다(의존 수집 대상).
   - **되살릴 삭제 거부 범위**: 외부 장부 칸(`ledgerEntry`)이 있는 실행 중 생성 Actor만 Unsupported다. 장부 칸 없는 실행 중 spawn Actor는 막지 않는다.
   - **LevelLoader**: 편입 결과의 배치 실패 수를 `LoadedLevel::FailedPlacements()`와 누적 통계 `LevelLoaderStats::failedPlacements`로 낸다. 배치 실패는 로드 실패가 아니다.
-  - **시험 추가**: `LevelPlacement_HookReentryIsBusy`(Busy·Level 파괴), `LevelPlacement_SetClonesIntoLevelAllocator`(복제·weak 거부 — fixture `SaveWeakPlacement`), 되살릴 삭제 거부의 장부 칸 없는 Actor 허용, `LevelLoader_PlacementsSurviveCookAndCountFailures`(쿠킹·로드 보존, hook 없음 실패 수, hook 있음 펼치기).
+  - **시험 추가**: `LevelPlacement_HookReentryIsBusy`(spawn hook 안 Busy·Level 파괴), `LevelPlacement_SyncHookReentryIsBusy`(sync hook 안 Busy·Level 파괴 Destroyed), `LevelPlacement_SetClonesIntoLevelAllocator`(복제·weak 거부 — fixture `SaveWeakPlacement`), 되살릴 삭제 거부의 장부 칸 없는 Actor 허용, `LevelLoader_PlacementsSurviveCookAndCountFailures`(쿠킹·로드 보존, hook 없음 실패 수, hook 있음 펼치기).
 - **나누기**:
 
 | 단계 | 내용 |
