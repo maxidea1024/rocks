@@ -1,13 +1,14 @@
 # 6. AR3 — root motion
 
-클립 재생 구간의 root 이동을 뽑는다. UE `UAnimSequence::ExtractRootMotion`·`ExtractRootMotionFromRange`(`E/Private/Animation/AnimSequence.cpp:1564–1650`), `FAnimationRuntime::AdvanceTime`(`E/Private/Animation/AnimationRuntime.cpp:1562`), `FRootMotionMovementParams`(`E/Classes/Animation/AnimationAsset.h:680–770`)에 대응한다. root 고정(pose 쪽)은 AR2(5.2절 4)다. additive 클립의 scale 보정(UE `IsValidAdditive` 분기)은 AR4다.
+클립 재생 구간의 root 이동을 뽑는다. UE `UAnimSequence::ExtractRootMotion`·`ExtractRootMotionFromRange`(`E/Private/Animation/AnimSequence.cpp:1564–1650`), `FAnimationRuntime::AdvanceTime`(`E/Private/Animation/AnimationRuntime.cpp:1562`), `FRootMotionMovementParams`(`E/Classes/Animation/AnimationAsset.h:680–770`)에 대응한다. root 고정(pose 쪽)은 AR2(5.2절 4)다. additive 클립의 차이값 root와 scale 보정(UE `IsValidAdditive` 분기)은 AR4b(7.6.4절)다.
 
 ## 6.1 구간 이동 `ExtractRootMotionFromRange`
 
 ```cpp
 Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPlayback& playback,
                                        double startSeconds, double endSeconds,
-                                       const ClipPoseContext& context) noexcept;
+                                       const ClipPoseContext& context,
+                                       const AdditiveClipInput* additive = nullptr) noexcept;
 ```
 
 1. root 값: 시작·끝 시간의 root 트랙 표본(`SampleClipPlayback` — `context.interpolation`, 리타깃 없음 — UE `ExtractRootTrackTransform`을 RequiredBones 없이 부른 것). root 트랙이 없으면 둘 다 스켈레톤 기준 root다(UE: 스켈레톤 ref skeleton의 root — 메시 기준이 아니다).
@@ -17,14 +18,14 @@ Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPla
 
 - 스켈레톤 기준 root(float)와 rootToComponent는 `ClipBinding`이 만들 때 둔다(`RootReference()`).
 - `rootMotion.enable`은 보지 않는다(UE와 같다 — 부르는 쪽이 본다).
-- additive 클립은 아직 다루지 않는다: UE는 `useNormalizedScale`이 꺼진 additive 클립이면 scale에 1을 더한다(`AnimSequence.cpp:1639–1643` — additive scale은 차이값). AR4가 클립 additive 여부와 함께 더할 때까지 additive 클립에 부르지 않는다(헤더 계약).
+- additive 클립은 `additive` 인자로 넘긴다(7.6.4절): root 표본을 기준 root에 대한 차이값으로 바꾸고, `useNormalizedScale`이 꺼져 있으면 scale에 1을 더한다(UE `AnimSequence.cpp:1639–1643`).
 
 ## 6.2 재생 이동 `ExtractRootMotion`
 
 ```cpp
 Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& playback,
                               const ClipPoseContext& context, double deltaSeconds,
-                              bool looping) noexcept;
+                              bool looping, const AdditiveClipInput* additive = nullptr) noexcept;
 ```
 
 `context.seconds`(이번 재생 시작 위치)에서 `deltaSeconds`만큼 움직인 동안의 root 이동이다(UE `ExtractRootMotion` — `DeltaTimeRecord.Delta`·`bLooping`).

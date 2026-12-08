@@ -60,8 +60,9 @@ const char* PoseSkeletonWarningName(PoseSkeletonWarningKind kind) noexcept {
 
 PoseSkeleton::PoseSkeleton(Allocator& allocator) noexcept
     : names_(allocator), parents_(allocator), referenceLocal_(allocator),
-      referenceComponent_(allocator), meshToSkeleton_(allocator), skeletonToMesh_(allocator),
-      retargetModes_(allocator), sockets_(allocator), virtualBones_(allocator) {
+      referenceComponent_(allocator), skeletonReferenceLocal_(allocator),
+      meshToSkeleton_(allocator), skeletonToMesh_(allocator), retargetModes_(allocator),
+      sockets_(allocator), virtualBones_(allocator) {
 }
 
 int32 PoseSkeleton::FindBone(Name name) const noexcept {
@@ -207,6 +208,17 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
                 ? skeleton.retargetModes[skeletonBone]
                 : BoneTranslationRetarget::Animation;
         (void)built.retargetModes_.TryPushBack(mode);
+    }
+
+    if (auto reserved = built.skeletonReferenceLocal_.TryReserve(built.names_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize bone = 0; bone < built.names_.Size(); ++bone) {
+        const int32 skeletonBone = built.meshToSkeleton_[bone];
+        (void)built.skeletonReferenceLocal_.TryPushBack(
+            skeletonBone >= 0 ? skeleton.bones.referencePose[skeletonBone].RoundToTransform3f()
+                              : built.referenceLocal_[bone]);
     }
 
     auto addSocket = [&](const BoneSocket& socket) noexcept -> Result<void> {

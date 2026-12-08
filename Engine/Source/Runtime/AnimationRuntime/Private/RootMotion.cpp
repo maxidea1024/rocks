@@ -1,4 +1,6 @@
+#include "AdditiveBase.h"
 #include <Animation/ClipSource.h>
+#include <AnimationRuntime/AdditiveEvaluation.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/RootMotion.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
@@ -27,13 +29,23 @@ Transform3f RootAt(const ClipBinding& binding, const ClipPlayback& playback, dou
 
 Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPlayback& playback,
                                        double startSeconds, double endSeconds,
-                                       const ClipPoseContext& context) noexcept {
+                                       const ClipPoseContext& context,
+                                       const AdditiveClipInput* additive) noexcept {
     ROCKS_ASSERT(binding.TrackCount() == playback.tracks.Size());
-    Transform3f start = RootAt(binding, playback, startSeconds, context.interpolation);
-    Transform3f end = RootAt(binding, playback, endSeconds, context.interpolation);
+    const bool asAdditive = additive != nullptr && IsValidAdditive(*additive);
+    Transform3f start = asAdditive ? animation_runtime_detail::AdditiveRootSample(
+                                         binding, playback, startSeconds, context, *additive)
+                                   : RootAt(binding, playback, startSeconds, context.interpolation);
+    Transform3f end = asAdditive ? animation_runtime_detail::AdditiveRootSample(
+                                       binding, playback, endSeconds, context, *additive)
+                                 : RootAt(binding, playback, endSeconds, context.interpolation);
     if (context.rootMotion.useNormalizedScale) {
         start.scale = Vec3::One();
         end.scale = Vec3::One();
+    } else if (asAdditive) {
+        // additive scale은 차이값이다(UE AnimSequence.cpp:1641–1645).
+        start.scale = start.scale + Vec3::One();
+        end.scale = end.scale + Vec3::One();
     }
 
     const Transform3f& rootToComponent = binding.RootToComponent();
@@ -43,8 +55,8 @@ Transform3f ExtractRootMotionFromRange(const ClipBinding& binding, const ClipPla
 }
 
 Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& playback,
-                              const ClipPoseContext& context, double deltaSeconds,
-                              bool looping) noexcept {
+                              const ClipPoseContext& context, double deltaSeconds, bool looping,
+                              const AdditiveClipInput* additive) noexcept {
     // 유한하지 않은 delta는 호출자 계약 위반이다(UE는 끝나지 않는다).
     ROCKS_ASSERT(platform::PlatformMath::IsFinite(deltaSeconds));
     const double length = playback.Length();
@@ -74,7 +86,7 @@ Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& pl
         const bool finished = next < 0.0 || next > length;
         current = next < 0.0 ? 0.0 : (next > length ? length : next);
         motion.Accumulate(
-            ExtractRootMotionFromRange(binding, playback, previous, current, context));
+            ExtractRootMotionFromRange(binding, playback, previous, current, context, additive));
         if (!finished || !looping) {
             break;
         }
