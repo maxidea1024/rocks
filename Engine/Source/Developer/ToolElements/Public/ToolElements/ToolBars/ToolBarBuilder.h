@@ -10,7 +10,8 @@ namespace rocks::ui {
 // 않는다 — MakeToolBar가 그 오류를 돌려준다. 명령 목록은 툴바가 공유 소유한다(오래 사는 툴바 —
 // MenuBuilder의 빌림과 다르다). 단 CommandList는 정의(CommandSet)·바인딩(BindingManager)을 빌리므로
 // 그 둘은 툴바보다 오래 살아야 한다(독 트리처럼 툴바를 다른 곳이 쥐면 정의를 그보다 늦게 푼다).
-// shaper는 글자·툴팁을 셰이핑한다.
+// shaper는 글자·툴팁을 셰이핑한다. style을 주면 툴바가 그 스타일로 고정되고, 비우면 활성 집합의
+// "ToolBar"·"SlimToolBar" 항목을 따른다(42.7절 UWS3c3b).
 //
 // 구분선(UE FToolBarBuilder와 같다): AddSeparator는 늘 넣는다(맨 앞·이어진 구분선도). BeginSection
 // (separator = true)의 구분선은 그 묶음의 첫 블록이 들어올 때 앞 블록이 있으면 넣는다 — 빈 묶음은
@@ -67,7 +68,8 @@ private:
     SharedPtr<TextShaper> shaper_;
     SharedPtr<const CommandList> commands_;
     ToolBarKind kind_;
-    ToolBarStyle style_;
+    // 명시 스타일이다(비우면 툴바가 활성 항목을 따른다).
+    Optional<ToolBarStyle> style_;
     Optional<bool> labelVisibility_{};
     Array<SharedPtr<ToolBarBlock>> blocks_;
     Array<bool> noIndent_;
