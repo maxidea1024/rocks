@@ -26,7 +26,8 @@ struct ChartStyle {
     // 판독 판 안 여백(가로 6 — 단계 밖, 세로 4 — small)과 판·커서·그림 영역 위 사이(8 — medium)다.
     Vec4 readoutPadding{ChartReadoutPaddingX, 4.0f, ChartReadoutPaddingX, 4.0f};
     float readoutGap = 8.0f;
-    // 불꽃 상자·제목·트랙 이름 글자 왼쪽 들여쓰기다(2 — xxSmall).
+    // 불꽃 상자·제목·트랙 이름 글자 왼쪽 들여쓰기다(2 — xxSmall, UE EventX1 + 2·자를 폭 EventW −
+    // 2).
     float flameTextIndent = 2.0f;
     bool operator==(const ChartStyle&) const noexcept = default;
 };

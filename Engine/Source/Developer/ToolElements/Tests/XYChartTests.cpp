@@ -380,6 +380,14 @@ TEST(ToolElements_ChartLayoutFollowsTheme) {
     const Box2<float> plot = chart.PlotBounds();
     CHECK(plot.min == Vec2(60, 24));
     CHECK(plot.max == Vec2(ChartViewport.x - 8, ChartViewport.y - 30));
+    // 다시 계산(Rebuild) 산물: x 축 크기가 새 그림 영역 폭이다. y 축 글자 오른쪽 끝은 그림 영역
+    // 왼쪽에서 axisLabelGap만큼 떨어진다.
+    CHECK(chart.XAxis().Size() == plot.max.x - plot.min.x);
+    const TextLabel* yLabel = chart.YTickLabel(0);
+    REQUIRE(yLabel);
+    const float yLabelRight = yLabel->GetGeometry().render.Apply({}).x -
+                              chart.GetGeometry().render.Apply({}).x + yLabel->GetGeometry().size.x;
+    CHECK(math::Abs(yLabelRight - (plot.min.x - wide.axisLabelGap)) < 1e-3f);
     // 범례: 견본·글자 사이 +3, 둘째 항목은 오른쪽 끝, 첫째는 그 왼쪽에 항목 사이만큼 떨어진다.
     Element& first = *chart.LegendItem(0);
     Element& last = *chart.LegendItem(1);

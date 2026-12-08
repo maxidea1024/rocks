@@ -290,10 +290,10 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
     if (status.Take(templated, "Game UI screen template")) {
         auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, GameUiPlayer);
         auto queue = SharedPtr<ScreenQueue>::TryMake(allocator, objects, GameUiPlayer);
-        auto push = MakeTextButton(context, "Push", DefaultButtonStyle());
-        auto back = MakeTextButton(context, "Back", DefaultButtonStyle());
-        auto enqueue = MakeTextButton(context, "Enqueue", DefaultButtonStyle());
-        auto dismiss = MakeTextButton(context, "Dismiss", DefaultButtonStyle());
+        auto push = MakeTextButton(context, "Push");
+        auto back = MakeTextButton(context, "Back");
+        auto enqueue = MakeTextButton(context, "Enqueue");
+        auto dismiss = MakeTextButton(context, "Dismiss");
         auto stackStatus = MakeText(context, {}, SmallFont, ColorRef::Specified(LabelColor));
         auto queueStatus = MakeText(context, {}, SmallFont, ColorRef::Specified(LabelColor));
         if (status.Take(stack, "Game UI stack") && status.Take(queue, "Game UI queue") &&
@@ -402,7 +402,7 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                                     for (StringView name : GameUiTabNames) {
                                         auto known = self->host.Names().TryFind(name);
                                         if (known && known.Value() == id) {
-                                            return MakeTextButton(*ctx, name, DefaultButtonStyle());
+                                            return MakeTextButton(*ctx, name);
                                         }
                                     }
 
@@ -476,8 +476,8 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
             auto pagesPanel = navElement
                                   ? MakeGameUiPanel(context, pagesElement.Value(), GameUiPageSize)
                                   : Result<SharedPtr<Element>>::Failure(navElement.Error());
-            auto previous = MakeTextButton(context, "Previous", DefaultButtonStyle());
-            auto next = MakeTextButton(context, "Next", DefaultButtonStyle());
+            auto previous = MakeTextButton(context, "Previous");
+            auto next = MakeTextButton(context, "Next");
             auto autoCheck = SharedPtr<CheckBox>::TryMake(allocator, allocator);
             auto autoLabel = MakeText(context, "Auto Scroll");
             if (autoCheck && autoLabel) {
@@ -544,8 +544,8 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                                  : Result<SharedPtr<Element>>::Failure(built.Error());
             auto panel = element ? MakeGameUiPanel(context, element.Value(), GameUiEntryBoxSize)
                                  : Result<SharedPtr<Element>>::Failure(element.Error());
-            auto add = MakeTextButton(context, "Add", DefaultButtonStyle());
-            auto clear = MakeTextButton(context, "Clear", DefaultButtonStyle());
+            auto add = MakeTextButton(context, "Add");
+            auto clear = MakeTextButton(context, "Clear");
             // 배치 콤보(세로·가로·줄바꿈·원형)다.
             auto layout = SharedPtr<ComboBox>::TryMake(allocator, allocator);
             Result<void> layoutBuilt =

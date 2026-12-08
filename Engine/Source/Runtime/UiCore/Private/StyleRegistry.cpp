@@ -111,6 +111,34 @@ Result<SharedPtr<StyleRegistry>> CreateStandardStyleRegistry(Allocator& allocato
     return registry;
 }
 
+Result<void> RebuildStandardStyles(Allocator& allocator, StyleRegistry& registry,
+                                   const StyleMetrics& metrics) noexcept {
+    if (!metrics.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto core = SharedPtr<StyleSet>::TryMake(allocator, allocator);
+    auto editor = SharedPtr<StyleSet>::TryMake(allocator, allocator);
+    if (!core || !editor) {
+        return Result<void>::Failure(!core ? core.Error() : editor.Error());
+    }
+
+    auto filled = AddCoreStyles(*core.Value(), metrics);
+    if (filled) {
+        filled = AddEditorStyles(*editor.Value(), metrics);
+    }
+
+    if (filled) {
+        filled = registry.Register(CoreStyleName, core.Value());
+    }
+
+    if (filled) {
+        filled = registry.Register(EditorStyleName, editor.Value());
+    }
+
+    return filled;
+}
+
 uint64 StyleRegistry::Revision() const noexcept {
     uint64 total = revision_;
     for (const auto& entry : sets_) {
