@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Audio/AudioCapture.h>
 #include <Audio/AudioFormat.h>
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
@@ -14,6 +16,7 @@ namespace rocks::audio::miniaudio_support {
 // ma_result 값이다(miniaudio.h와 같다 — MiniaudioSupport.cpp가 static_assert로 맞춘다).
 inline constexpr int32 MaSuccess = 0;
 inline constexpr int32 MaOutOfMemory = -4;
+inline constexpr int32 MaAccessDenied = -6;
 inline constexpr int32 MaDoesNotExist = -7;
 inline constexpr int32 MaBusy = -19;
 inline constexpr int32 MaNoBackend = -203;
@@ -38,6 +41,41 @@ ROCKS_AUDIOMINIAUDIO_API uint8 MaChannelFromAudioChannel(AudioChannel channel) n
 
 // ma_result를 ErrorCode로 바꾼다(3.34.2절 표). MaSuccess는 None이다.
 ROCKS_AUDIOMINIAUDIO_API ErrorCode ErrorCodeFromMaResult(int32 result) noexcept;
+
+// capture 장치의 ma_result를 ErrorCode로 바꾼다(3.57.45.7절): MaAccessDenied는 PermissionDenied(OS
+// 개인정보 설정), MaBusy는 Busy, MaOutOfMemory는 OutOfMemory, MaDoesNotExist·MaNoDevice(열거와 열기
+// 사이에 장치가 사라짐)는 NotFound, 그 밖은 Unsupported다. 장치 없음은 주로 목록으로 판정한다
+// (miniaudio가 Windows·AAudio의 장치 없음을 MA_ERROR로 뭉갠다). 출력은 ErrorCodeFromMaResult를
+// 그대로 쓴다(출력의 exclusive 접근 거부가 권한 오류가 되지 않게).
+ROCKS_AUDIOMINIAUDIO_API ErrorCode ErrorCodeFromMaCaptureResult(int32 result) noexcept;
+
+// Android 마이크 권한 표지다(3.57.45.7절). Granted는 OS가 답하므로 두지 않는다.
+enum class AndroidMicrophoneMark : uint8 {
+    None,
+    Pending,
+    Denied
+};
+
+// 요청 때의 pause 계수가 아직 없다는 값이다(UI 스레드가 창을 띄우기 전 — Pending 유지).
+inline constexpr uint64 AndroidUnarmedPauses = NumericLimits<uint64>::Max();
+
+// Android 마이크 권한 판정이다(3.57.45.7절 — 시험하려고 뺀 순수 함수).
+// granted(checkSelfPermission)면 Granted, 표지가 Pending이면 요청 뒤 pause가 있었고(pauses >
+// pausesAtRequest) 지금 resumed일 때 Denied(권한 창이 닫혔다) 아니면 Pending, Denied면 Denied,
+// None이면 NotDetermined다.
+ROCKS_AUDIOMINIAUDIO_API AudioCapturePermission DecideAndroidMicrophone(bool granted,
+                                                                        AndroidMicrophoneMark mark,
+                                                                        uint64 pausesAtRequest,
+                                                                        uint64 pauses,
+                                                                        bool resumed) noexcept;
+
+// 이 플랫폼의 마이크 권한 API다(MiniaudioCapturePermission이 돌려준다 — 구현은 플랫폼 폴더).
+ROCKS_AUDIOMINIAUDIO_API AudioCapturePermissionApi PlatformCapturePermission() noexcept;
+
+// 장치 capture 열기 결과를 권한 상태에 반영한다. Windows의 낙관 상태만 쓴다(PermissionDenied면
+// Denied, 성공이면 Granted, 그 밖은 그대로). 다른 플랫폼은 무시한다. 시험이 상태 전이를 보려고도
+// 부른다.
+ROCKS_AUDIOMINIAUDIO_API void NoteCaptureOpenResult(ErrorCode result) noexcept;
 
 // 콜백 한 번이 넘기는 frame 수의 상한이다(3.34.2절). 장치 내부 주기 period는 내부 rate 기준이라,
 // 요청 rate가 다르면 miniaudio가 변환하며 한 주기에 ceil(period × clientRate / internalRate)까지

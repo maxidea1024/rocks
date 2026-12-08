@@ -5,6 +5,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/TextContext.h>
+#include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -16,6 +18,8 @@ namespace {
 
 // 셸이 쓰는 모듈 이름(패널 소유자)이다.
 constexpr StringView ShellModuleName = "EditorFramework";
+// 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
+constexpr float ShellLogPanelShare = 0.3f;
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -79,6 +83,31 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hin
         });
 }
 
+// Output Log 패널 내용을 만드는 함수다(21.3절 3): 고리를 읽는 OutputLog(콘솔 입력 없음 — STD39).
+// 만든 부품은 log.view가 약하게 기억한다.
+PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
+    ShellOutputLog* source = &log;
+    return PanelContentFactory::CreateLambda(
+        [source](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
+            const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                         .writeClipboardText = &platform::WriteClipboardText};
+            auto view =
+                SharedPtr<ui::OutputLog>::TryMake(allocator, allocator, source->shaper, clipboard);
+            if (!view) {
+                return Result<SharedPtr<ui::Element>>::Failure(view.Error());
+            }
+
+            if (auto ready = view.Value()->Initialize({.sink = source->sink}); !ready) {
+                Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
+                           ErrorCodeName(ready.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+            }
+
+            source->view = WeakPtr<ui::OutputLog>(view.Value());
+            return Result<SharedPtr<ui::Element>>::Success(view.Value());
+        });
+}
+
 } // namespace
 
 Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
@@ -128,23 +157,31 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
 }
 
 Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
-                                 const ShellResources& resources) noexcept {
+                                 const ShellResources& resources, ShellOutputLog& log) noexcept {
     auto hintPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::PanelHintPadding);
     if (!hintPadding) {
         return Result<void>::Failure(hintPadding.Error());
     }
 
     const ShellTexts& texts = resources.texts;
-    PanelDesc descs[] = {{.id = LogPanelId,
-                          .displayName = ShellTextDesc(ShellText::OutputLogName),
-                          .owner = ShellModuleName,
-                          .makeContent = HintPanel(makeLabel, texts.Get(ShellText::OutputLogHint),
-                                                   hintPadding.Value())},
-                         {.id = PartsPanelId,
-                          .displayName = ShellTextDesc(ShellText::ToolPartsName),
-                          .owner = ShellModuleName,
-                          .makeContent = HintPanel(makeLabel, texts.Get(ShellText::ToolPartsHint),
-                                                   hintPadding.Value())}};
+    // 고리가 없으면 안내 패널이다(STD40 — 조용히 빈 목록을 보이지 않는다).
+    if (!log.sink) {
+        Log::Warning(LogEditorFramework,
+                     "The host gave no log ring; the Output Log panel shows a notice instead");
+    }
+
+    PanelDesc descs[] = {
+        {.id = LogPanelId,
+         .displayName = ShellTextDesc(ShellText::OutputLogName),
+         .owner = ShellModuleName,
+         .makeContent = log.sink ? OutputLogPanel(log)
+                                 : HintPanel(makeLabel, texts.Get(ShellText::OutputLogUnavailable),
+                                             hintPadding.Value())},
+        {.id = PartsPanelId,
+         .displayName = ShellTextDesc(ShellText::ToolPartsName),
+         .owner = ShellModuleName,
+         .makeContent =
+             HintPanel(makeLabel, texts.Get(ShellText::ToolPartsHint), hintPadding.Value())}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {
@@ -153,15 +190,21 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                        ErrorCodeName(registered.Error()));
             return registered;
         }
-
-        if (auto opened = panels.Open(id); !opened) {
-            Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be opened ({Error})",
-                       id, ErrorCodeName(opened.Error()));
-            return opened;
-        }
     }
 
-    return Result<void>::Success();
+    // 기본 배치다(21.3절 — UE처럼 Output Log는 아래 따로): Tool Parts를 열고 그 아래에 Output Log를
+    // 붙인다. 바꾸면 ShellLayoutVersion을 올린다(STD32).
+    Result<void> placed = panels.Open(PartsPanelId);
+    if (placed) {
+        placed = panels.Dock(LogPanelId, PartsPanelId, ui::DockSide::Bottom, ShellLogPanelShare);
+    }
+
+    if (!placed) {
+        Log::Error(LogEditorFramework, "The default shell panel layout could not be made ({Error})",
+                   ErrorCodeName(placed.Error()));
+    }
+
+    return placed;
 }
 
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,

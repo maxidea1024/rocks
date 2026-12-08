@@ -11,8 +11,8 @@
 namespace rocks::audio::miniaudio_support {
 
 static_assert(MaSuccess == MA_SUCCESS && MaOutOfMemory == MA_OUT_OF_MEMORY &&
-                  MaDoesNotExist == MA_DOES_NOT_EXIST && MaBusy == MA_BUSY &&
-                  MaNoBackend == MA_NO_BACKEND && MaNoDevice == MA_NO_DEVICE,
+                  MaAccessDenied == MA_ACCESS_DENIED && MaDoesNotExist == MA_DOES_NOT_EXIST &&
+                  MaBusy == MA_BUSY && MaNoBackend == MA_NO_BACKEND && MaNoDevice == MA_NO_DEVICE,
               "MiniaudioSupport.h ma_result values must match miniaudio.h");
 static_assert(MaChannelMono == MA_CHANNEL_MONO && MaChannelFrontLeft == MA_CHANNEL_FRONT_LEFT &&
                   MaChannelFrontRight == MA_CHANNEL_FRONT_RIGHT &&
@@ -111,6 +111,47 @@ ErrorCode ErrorCodeFromMaResult(int32 result) noexcept {
     default:
         return ErrorCode::Unsupported;
     }
+}
+
+ErrorCode ErrorCodeFromMaCaptureResult(int32 result) noexcept {
+    switch (result) {
+    case MaSuccess:
+        return ErrorCode::None;
+    case MaOutOfMemory:
+        return ErrorCode::OutOfMemory;
+    case MaAccessDenied:
+        return ErrorCode::PermissionDenied;
+    case MaBusy:
+        return ErrorCode::Busy;
+    case MaDoesNotExist:
+    case MaNoDevice:
+        return ErrorCode::NotFound;
+    default:
+        return ErrorCode::Unsupported;
+    }
+}
+
+AudioCapturePermission DecideAndroidMicrophone(bool granted, AndroidMicrophoneMark mark,
+                                               uint64 pausesAtRequest, uint64 pauses,
+                                               bool resumed) noexcept {
+    if (granted) {
+        return AudioCapturePermission::Granted;
+    }
+
+    switch (mark) {
+    case AndroidMicrophoneMark::Pending:
+        if (pausesAtRequest != AndroidUnarmedPauses && pauses > pausesAtRequest && resumed) {
+            return AudioCapturePermission::Denied;
+        }
+
+        return AudioCapturePermission::Pending;
+    case AndroidMicrophoneMark::Denied:
+        return AudioCapturePermission::Denied;
+    case AndroidMicrophoneMark::None:
+        break;
+    }
+
+    return AudioCapturePermission::NotDetermined;
 }
 
 uint32 CallbackFramesUpperBound(uint32 period, uint32 clientRate, uint32 internalRate) noexcept {

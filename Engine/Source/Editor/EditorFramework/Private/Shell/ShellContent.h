@@ -4,12 +4,22 @@
 #include "ShellLayout.h"
 
 #include <EditorFramework/Panels/PanelRegistry.h>
+
+#include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Memory/SharedPtr.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Application/Application.h>
+
+namespace rocks::ui {
+
+class OutputLog;
+class TextShaper;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -42,9 +52,19 @@ struct ShellResources {
 Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
                                        const ShellResources& resources) noexcept;
 
-// 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework).
+// 셸 Output Log 패널의 재료와 만든 부품이다(Docs/Design/RocksStrata 21.3절). sink가 없으면 안내
+// 패널이다(STD40). view는 마지막으로 만든 부품의 약한 참조다(self-test가 읽는다 — 탭을 닫으면
+// 부품이 사라진다).
+struct ShellOutputLog {
+    SharedPtr<RingLogSink> sink;
+    SharedPtr<ui::TextShaper> shaper;
+    WeakPtr<ui::OutputLog> view;
+};
+
+// 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework). Output Log 패널은 log의 고리를 읽는
+// OutputLog다(21장). log는 패널보다 오래 산다.
 Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
-                                 const ShellResources& resources) noexcept;
+                                 const ShellResources& resources, ShellOutputLog& log) noexcept;
 
 // 주 메뉴(File·Edit·Window·Help — Edit은 Transaction 연결 전이라 비활성)다. Window 메뉴는 panels의
 // 등록 목록(열린 패널은 체크 표시 — 누르면 열고 앞으로)과 배치 Save Layout·Reset Layout이다

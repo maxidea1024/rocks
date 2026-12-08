@@ -295,6 +295,7 @@ constexpr ErrorCase ErrorCases[] = {
     {ErrorCode::IoError, sparks::VmScriptError::Failed},
     {ErrorCode::CorruptData, sparks::VmScriptError::Failed},
     {ErrorCode::AuthenticationFailed, sparks::VmScriptError::Failed},
+    {ErrorCode::PermissionDenied, sparks::VmScriptError::Failed},
 };
 
 // 값 형식이 수학 미러면 그 표 항목이다(12절 EI2f4).
@@ -864,7 +865,8 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
     // Registry에서 Alive인 객체만 살아 있다: 파괴 요청·Discard·cutoff(Unreachable)·회수·재사용·다른
     // Registry는 죽었다(Registry 접근도 Destroyed — FunctionReflection FD8). World의 파괴 지연은
     // Registry로는 Alive라 살아 있다(B12 — IsPendingDestroy). lease를 쥐지 않는 조회다(필드 접근·
-    // ISSOME마다 불린다).
+    // ISSOME마다 불린다). 적용 시점 뒤 스크립트 관찰 참조의 null(SL 4.3절)은 EI3b2 b2b2가 대기·전달
+    // 장부와 판정을 나눠 더한다.
     auto lifecycle = registry_->InspectLifecycle(access_, FromVm(handle));
     return lifecycle && lifecycle.Value() == ObjectLifecycle::Alive;
 }

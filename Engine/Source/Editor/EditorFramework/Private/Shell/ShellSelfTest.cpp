@@ -7,6 +7,8 @@
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
 
@@ -24,6 +26,8 @@ constexpr float LayoutTolerance = 0.5f;
 // 스냅샷 자리다(현재 폴더 기준 — UiDemo Saved/UiDemo와 같은 자리).
 constexpr StringView SnapshotDirectory = "Saved/RocksStrata";
 constexpr StringView SnapshotFileName = "Shell.ppm";
+// Output Log 검사가 남기는 표지 로그다(21.4절).
+constexpr StringView OutputLogMarker = "Shell self-test log marker";
 
 // 캡처한 주 창이다.
 struct ShellImage {
@@ -154,11 +158,42 @@ void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content,
     expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout returns to the default layout");
 }
 
+// Output Log 검사다(21.4절): 호스트가 고리를 줬고, Output Log 패널을 앞으로 하면 그 내용이
+// OutputLog이며, 표지 Info 로그를 남기고 Flush·Refresh하면 그 줄이 Info로 보인다(시간 기다림 없음).
+void CheckOutputLog(const ShellContent& content, const ShellOutputLog& outputLog, LogSystem* logs,
+                    const auto& expect) noexcept {
+    expect(outputLog.sink && logs != nullptr, "the host gave the Output Log ring");
+    if (!outputLog.sink || logs == nullptr) {
+        return;
+    }
+
+    expect(content.area->ActivateTab(LogPanelId).IsOk(), "the Output Log panel comes to front");
+    const SharedPtr<ui::OutputLog> view = outputLog.view.Lock();
+    expect(view.Get() != nullptr, "the Output Log panel content is the OutputLog part");
+    if (!view) {
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "{Marker}", OutputLogMarker);
+    expect(logs->Flush(), "the tool log flushed the marker");
+    view->Refresh();
+    bool shown = false;
+    for (usize index = 0; index < view->VisibleLineCount(); ++index) {
+        if (view->VisibleLineText(index).Contains(OutputLogMarker) &&
+            view->VisibleLineLevel(index) == LogLevel::Info) {
+            shown = true;
+        }
+    }
+
+    expect(shown, "the Output Log panel shows the marker line at Info");
+}
+
 } // namespace
 
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
-                       ShellLayout& layout, const ui::MenuBar* menu) noexcept {
+                       ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
+                       const ui::MenuBar* menu) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -183,6 +218,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
+    CheckOutputLog(content, outputLog, logs, expect);
     if (!passed) {
         return ExitCode(ShellExit::SelfTestFailed);
     }

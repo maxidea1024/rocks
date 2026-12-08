@@ -1,3 +1,4 @@
+#include "MiniaudioContext.h"
 #include "MiniaudioDeviceWatcher.h"
 #include "MiniaudioSupport.h"
 
@@ -18,8 +19,6 @@ namespace {
 using namespace miniaudio_support;
 
 constexpr char UnopenedName[] = "miniaudio";
-// ma_context_get_devices가 돌려주는 목록 크기를 넘는 장치는 보지 않는다(장치 선택·열거).
-constexpr usize DeviceIdTextBytes = MaxAudioDeviceIdBytes + 1;
 
 using platform::MemoryOrder;
 
@@ -59,7 +58,8 @@ public:
         ma_device_id selected;
         const ma_device_id* deviceId = nullptr;
         if (!request.device.IsDefault()) {
-            const int32 found = FindDevice(request.device, selected);
+            const int32 found =
+                FindMiniaudioDevice(context_, ma_device_type_playback, request.device, selected);
             if (found != MaSuccess) {
                 CloseContext();
                 native_ = found;
@@ -230,7 +230,8 @@ public:
         uint32 total = 0;
         char text[DeviceIdTextBytes];
         for (ma_uint32 index = 0; index < count; ++index) {
-            if (EncodeId(playback[index].id, Span<char>(text)) == 0) {
+            if (EncodeMiniaudioDeviceId(context_.backend, playback[index].id, Span<char>(text)) ==
+                0) {
                 continue;
             }
 
@@ -326,7 +327,8 @@ private:
     void CloseGate() noexcept {
         accepting_.Store<MemoryOrder::SequentiallyConsistent>(0);
         platform::SpinBackoff backoff;
-        while (inFlight_.Load<MemoryOrder::Acquire>() != 0) {
+        // 콜백의 inFlight 증가·gate 읽기와 짝을 이루는 Dekker 쌍이라 seq_cst로 읽는다.
+        while (inFlight_.Load<MemoryOrder::SequentiallyConsistent>() != 0) {
             backoff.Pause();
         }
     }
@@ -342,7 +344,9 @@ private:
         // Docs/Design/IosPlatform.ko.md 8절 U1). miniaudio 기본값은 PlayAndRecord라 마이크 권한을
         // 묻는다. 다른 플랫폼은 이 값을 읽지 않는다.
         config.coreaudio.sessionCategory = ma_ios_session_category_ambient;
-        const ma_result initialized = ma_context_init(nullptr, 0, &config, &context_);
+        // 장치 backend만 고른다(null backend로 조용히 가지 않는다 — 장치가 없으면 실패를 돌려준다).
+        const ma_result initialized =
+            InitMiniaudioContext(context_, config, MiniaudioBackendChoice::Device);
         if (initialized != MA_SUCCESS) {
             native_ = initialized;
             return Result<void>::Failure(ErrorCodeFromMaResult(initialized));
@@ -357,53 +361,6 @@ private:
             (void)ma_context_uninit(&context_);
             contextOpen_ = false;
         }
-    }
-
-    // 이 context backend의 ma_device_id를 문자열로 옮긴다(3.34.3절 표).
-    usize EncodeId(const ma_device_id& id, Span<char> out) const noexcept {
-        switch (context_.backend) {
-        case ma_backend_wasapi: {
-            // ma_wchar_win32는 Windows에서 wchar_t(UTF-16), 그 밖에서는 ma_uint16이다. 단위별로
-            // 옮긴다.
-            constexpr usize Units = sizeof(id.wasapi) / sizeof(id.wasapi[0]);
-            char16_t units[Units];
-            for (usize index = 0; index < Units; ++index) {
-                units[index] = static_cast<char16_t>(id.wasapi[index]);
-            }
-
-            return EncodeUtf16DeviceId(units, Units, out);
-        }
-        case ma_backend_coreaudio:
-            return EncodeTextDeviceId(id.coreaudio, sizeof(id.coreaudio), out);
-        case ma_backend_aaudio:
-            return EncodeIntegerDeviceId(id.aaudio, out);
-        case ma_backend_opensl:
-            return EncodeIntegerDeviceId(id.opensl, out);
-        default:
-            return EncodeTextDeviceId(nullptr, 0, out);
-        }
-    }
-
-    // 같은 id의 장치를 찾는다. ma_result를 돌려준다(목록 실패는 그 값, 없으면 MaDoesNotExist).
-    int32 FindDevice(const AudioDeviceId& wanted, ma_device_id& found) noexcept {
-        ma_device_info* playback = nullptr;
-        ma_uint32 count = 0;
-        const ma_result listed =
-            ma_context_get_devices(&context_, &playback, &count, nullptr, nullptr);
-        if (listed != MA_SUCCESS) {
-            return listed;
-        }
-
-        char text[DeviceIdTextBytes];
-        for (ma_uint32 index = 0; index < count; ++index) {
-            const usize length = EncodeId(playback[index].id, Span<char>(text));
-            if (length != 0 && platform::MemoryCompare(text, wanted.text, length + 1) == 0) {
-                found = playback[index].id;
-                return MaSuccess;
-            }
-        }
-
-        return MaDoesNotExist;
     }
 
     Allocator& allocator_;
