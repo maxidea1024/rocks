@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditingListener.h>
+#include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
 #include <EditorBackend/RegistryEditing.h>
@@ -18,8 +19,8 @@ namespace rocks::editor {
 // 추적기(19.3절)와 집합의 닫기 guard가 된다. 그래서 편집이 dirty를 두고(저장 뒤 undo도 fence로
 // 정확히), 서비스·명령이 집합을 직접 닫아도 기록부와 문서가 정리된다. 열린 에셋 패키지마다
 // 문서(AssetDocument) 하나를 소유하고 EditDocuments에 등록한다. 쓴 경로의 override를
-// 기록한다(Undo가 아닌 확정 편집 — RuntimeClassMetadata A5b, dirty는 기록부가 둔다). 소유 스레드
-// 전용이다.
+// 기록한다(Undo가 아닌 확정 편집 — RuntimeClassMetadata A5b, dirty는 기록부가 둔다). 자동 저장
+// 참여자다(19.7절 — `Autosave()`를 AutosaveService::AddParticipant에 건다). 소유 스레드 전용이다.
 //
 // 수명: 집합이 Initialize된 뒤 만들고 집합·documents보다 먼저 부순다. 소멸자가 guard·추적기를 떼고
 // 문서를 닫는다(끌기가 남은 문서는 Fatal — 셸이 먼저 끌기를 끝낸다).
@@ -32,7 +33,8 @@ namespace rocks::editor {
 //   (void)editing.Save(heroId, lock);
 class ROCKS_EDITORBACKEND_API AssetEditing final : private PackageDirtyTracker,
                                                    private EditorPackageCloseGuard,
-                                                   private EditObserver {
+                                                   private EditObserver,
+                                                   private AutosaveParticipant {
 public:
     AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
                  TransactionLimits limits = {}) noexcept;
@@ -60,6 +62,16 @@ public:
 
     TransactionHistory& History() noexcept {
         return editing_.History();
+    }
+
+    // 자동 저장 참여자다(19.7절): 시작했고 기록부가 쉬지 않거나(열린 Transaction·적용·통지 중)
+    // 문서 닫기 통지 중이거나 어느 문서에 끝나지 않은 명령 끌기가 있으면 미룬다. 에셋 패키지는
+    // 집합의 WriteCopy가 쓰므로 레벨을 갖지 않는다.
+    //
+    // 사용 예:
+    //   (void)autosave.AddParticipant(editing.Autosave());
+    AutosaveParticipant& Autosave() noexcept {
+        return *this;
     }
 
     // 열린 패키지 id의 문서다(이미 있으면 그것 — UE FindEditorForAsset). 읽기 전용 패키지는 문서도
@@ -130,6 +142,9 @@ private:
     // 뒤 기록부를 Reset하고(늘 — 다른 패키지 기록이 닫힌 객체를 고정할 수 있다) 문서를 닫는다.
     Result<void> CheckClose(Span<const AssetId> ids) noexcept override;
     void OnClosed(Span<const AssetId> ids) noexcept override;
+
+    // AutosaveParticipant(19.7절).
+    bool AutosaveBlocked() noexcept override;
 
     // EditObserver: Undo가 아닌 확정 쓰기의 경로를 override로 기록한다.
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
