@@ -255,12 +255,14 @@ ErrorCode ErrorOf(const Result<void>& result) noexcept {
 }
 
 Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>,
-                            void* user) noexcept {
-    ReentryLog& log = *static_cast<ReentryLog*>(user);
+                            void* user) noexcept;
+
+// hook 안에서 배치 API를 모두 불러 결과를 log에 적는다(destroyLevel이면 Level 파괴 요청만).
+void Reenter(World& world, ObjectHandle level, ReentryLog& log) noexcept {
     ++log.calls;
     if (log.destroyLevel) {
         (void)world.DestroyLevel(level);
-        return Result<uint32>::Success(0);
+        return;
     }
 
     LevelPlacementHooks hooks;
@@ -273,7 +275,25 @@ Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>
     auto nested = world.SpawnLevelPlacements(level);
     log.spawn = nested ? ErrorCode::None : nested.Error();
     log.sync = ErrorOf(world.SyncLevelPlacements(level));
+}
+
+Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>,
+                            void* user) noexcept {
+    Reenter(world, level, *static_cast<ReentryLog*>(user));
     return Result<uint32>::Success(0);
+}
+
+// 원소를 내지 않는 sync hook이다(그 타입 원소는 동기화 뒤 사라진다).
+Result<void> ReenterSync(World& world, ObjectHandle level, Array<InstancedStruct<>>&,
+                         void* user) noexcept {
+    Reenter(world, level, *static_cast<ReentryLog*>(user));
+    return Result<void>::Success();
+}
+
+bool AllBusy(const ReentryLog& log) noexcept {
+    return log.bind == ErrorCode::Busy && log.unbind == ErrorCode::Busy &&
+           log.set == ErrorCode::Busy && log.spawn == ErrorCode::Busy &&
+           log.sync == ErrorCode::Busy;
 }
 
 Result<void> NoSync(World&, ObjectHandle, Array<InstancedStruct<>>&, void*) noexcept {
@@ -593,9 +613,7 @@ TEST(LevelPlacement_HookReentryIsBusy) {
     REQUIRE(spawned);
     CHECK(spawned.Value() == 0);
     CHECK(first.calls == 1 && second.calls == 1);
-    CHECK(first.bind == ErrorCode::Busy && first.unbind == ErrorCode::Busy &&
-          first.set == ErrorCode::Busy && first.spawn == ErrorCode::Busy &&
-          first.sync == ErrorCode::Busy);
+    CHECK(AllBusy(first));
     Array<int32> values(env.allocator);
     REQUIRE(env.Values(level.Value(), values));
     CHECK(Same(values, {1, 1002, 1003}));
@@ -642,6 +660,40 @@ TEST(LevelPlacement_SetClonesIntoLevelAllocator) {
     Array<int32> values(env.allocator);
     REQUIRE(env.Values(level, values));
     CHECK(Same(values, {6}));
+    REQUIRE(world.Shutdown());
+}
+
+// sync hook 안에서도 배치 API가 Busy다. sync hook이 Level을 파괴 요청하면 동기화는 Destroyed다.
+TEST(LevelPlacement_SyncHookReentryIsBusy) {
+    PlacementWorld env(10);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto level = world.CreateLevel("SyncReentry");
+    REQUIRE(level);
+    Array<InstancedStruct<>> placements(env.allocator);
+    REQUIRE(placements.TryPushBack(env.Point(1)));
+    REQUIRE(placements.TryPushBack(env.Tag(2)));
+    REQUIRE(world.SetLevelPlacements(level.Value(), Move(placements)));
+
+    ReentryLog log;
+    log.world = &world;
+    log.env = &env;
+    LevelPlacementHooks hooks;
+    hooks.spawn = &ReenterSpawn;
+    hooks.sync = &ReenterSync;
+    hooks.user = &log;
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabOverridePoint>::Id(), hooks));
+    REQUIRE(world.SyncLevelPlacements(level.Value()));
+    CHECK(log.calls == 1);
+    CHECK(AllBusy(log));
+    // Point는 sync가 아무것도 내지 않아 사라지고 sync 없는 Tag는 그대로다.
+    Array<int32> values(env.allocator);
+    REQUIRE(env.Values(level.Value(), values));
+    CHECK(Same(values, {1002}));
+
+    log.destroyLevel = true;
+    CHECK(world.SyncLevelPlacements(level.Value()).Error() == ErrorCode::Destroyed);
+    CHECK(log.calls == 2);
     REQUIRE(world.Shutdown());
 }
 
