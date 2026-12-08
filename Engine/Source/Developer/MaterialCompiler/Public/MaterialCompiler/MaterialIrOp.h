@@ -157,11 +157,14 @@ enum class IrOp : uint8 {
     // 않는다.
     CustomCall = 95,
     // Custom HLSL 추가 출력이다. 피연산자 [0]은 CustomCall, 즉시값 [0]은 추가 출력 번호다.
-    CustomOutput = 96
+    CustomOutput = 96,
+    // 사용자 aggregate 값이다(6.12절 개정 88). 즉시값 [0]은 번역기 aggregate 기록 번호다. 모듈에는
+    // 남지 않는다(쓰는 곳이 칸을 읽는다).
+    AggregateRef = 97
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 97;
+inline constexpr uint32 IrOpCount = 98;
 
 // Pending 자리 값의 종류다.
 enum class IrPendingKind : uint8 {

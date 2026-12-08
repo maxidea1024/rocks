@@ -623,7 +623,6 @@ TEST(MaterialSchema_PrerequisiteIdsMatchTable) {
         "MPQ-VirtualTexture",
         "MPQ-ExternalTexture",
         "MPQ-Font",
-        "MPQ-MaterialAggregate",
         "MPQ-SubsurfaceProfile",
         "MPQ-SpecularProfile",
         "MPQ-ToonShading",

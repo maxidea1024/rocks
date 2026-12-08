@@ -14,7 +14,9 @@ enum class MaterialDependencyRole : uint8 {
     // ColorRamp의 색 커브다(6.13절 MS2f4).
     ColorCurve = 2,
     // CurveAtlasRowParameter의 색 커브 atlas다(6.10절 MS2c5 — 커브 목록이 행 번호를 정한다).
-    CurveAtlas = 3
+    CurveAtlas = 3,
+    // Aggregate 노드(UserDefined)의 사용자 aggregate와 그 중첩 aggregate다(6.12절 개정 88).
+    Aggregate = 4
 };
 
 struct MaterialTranslationDependency {

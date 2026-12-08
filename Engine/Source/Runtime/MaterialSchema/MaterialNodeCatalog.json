@@ -297,9 +297,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-MaterialAggregate"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionConstant",

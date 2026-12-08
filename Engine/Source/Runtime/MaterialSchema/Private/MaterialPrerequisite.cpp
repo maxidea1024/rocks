@@ -13,7 +13,6 @@ constexpr StringView PrerequisiteIds[MaterialPrerequisiteCount] = {
     "MPQ-VirtualTexture",
     "MPQ-ExternalTexture",
     "MPQ-Font",
-    "MPQ-MaterialAggregate",
     "MPQ-SubsurfaceProfile",
     "MPQ-SpecularProfile",
     "MPQ-ToonShading",
