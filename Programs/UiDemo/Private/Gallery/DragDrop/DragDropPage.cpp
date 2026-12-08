@@ -82,7 +82,7 @@ Result<DragDropPage> BuildDragDropPage(GalleryContext& context) noexcept {
             }
         }
 
-        auto reset = MakeTextButton(context, "Reset", DefaultButtonStyle());
+        auto reset = MakeTextButton(context, "Reset");
         if (build.Take(reset, "reset button")) {
             reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
                 [sample = page.sample]() noexcept { sample->Reset(); }));

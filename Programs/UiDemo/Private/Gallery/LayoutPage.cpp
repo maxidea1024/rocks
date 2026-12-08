@@ -621,7 +621,7 @@ Result<SharedPtr<Element>> MakeSwitchRow(GalleryContext& context, bool carousel)
 
     auto added = row.Value()->TryAddSlot(stage.Value(), {.after = SpacedSlot});
     for (usize i = 0; added && i < PageCount; ++i) {
-        auto button = MakeTextButton(context, Pages[i], DefaultButtonStyle());
+        auto button = MakeTextButton(context, Pages[i]);
         if (!button) {
             return Result<SharedPtr<Element>>::Failure(button.Error());
         }

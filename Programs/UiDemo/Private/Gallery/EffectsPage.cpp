@@ -201,7 +201,7 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
     // Viewport: 장면 텍스처(절차 생성 그라디언트) 위에 UI 자식을 올린다.
     {
         auto viewport = SharedPtr<Viewport>::TryMake(allocator, allocator);
-        auto overlay = MakeTextButton(context, "UI over scene", DefaultButtonStyle());
+        auto overlay = MakeTextButton(context, "UI over scene");
         if (status.Take(viewport) && status.Take(overlay)) {
             // 버튼은 앵커 배치로 가운데 작게 두어 뒤 장면이 보이게 한다.
             auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);

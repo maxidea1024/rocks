@@ -74,9 +74,10 @@ Result<BehaviorPage> BuildBehaviorPage(GalleryContext& context) noexcept {
 
     // 초점 외곽선(9.1절 UW4f1): Tab·방향키로 옮기면 외곽선이 보이고, 눌러서 옮긴 초점에는 없다.
     {
-        auto first = MakeTextButton(context, "First", DefaultButtonStyle());
-        auto second = MakeTextButton(context, "Second", DefaultButtonStyle());
-        auto primary = MakeTextButton(context, "Primary", PrimaryButtonStyle());
+        auto first = MakeTextButton(context, "First");
+        auto second = MakeTextButton(context, "Second");
+        auto primary =
+            MakeTextButton(context, "Primary", PrimaryButtonStyleName, PrimaryButtonStyle);
         auto check = MakeCheckBox(context, CheckState::Checked, "Check");
         auto slider = MakeSlider(context, 0.5f, [](float) noexcept {});
         if (status.Take(first) && status.Take(second) && status.Take(primary) &&
@@ -90,7 +91,7 @@ Result<BehaviorPage> BuildBehaviorPage(GalleryContext& context) noexcept {
     // 렌더 변환: 회전(슬라이더), 배율, 기울기. 변환은 원하는 크기를 바꾸지 않고, hit도 변환을
     // 따른다.
     {
-        auto rotated = MakeTextButton(context, "Rotate me", DefaultButtonStyle());
+        auto rotated = MakeTextButton(context, "Rotate me");
         if (status.Take(rotated)) {
             auto slider = MakeSlider(
                 context, 0.0f, [target = WeakPtr<Button>(rotated.Value())](float value) noexcept {
@@ -173,7 +174,7 @@ Result<BehaviorPage> BuildBehaviorPage(GalleryContext& context) noexcept {
         for (const Mode& mode : Modes) {
             auto line = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
             auto left = MakeBlock(context, "A", ThemeSlot::AccentBlue);
-            auto middle = MakeTextButton(context, mode.name, DefaultButtonStyle());
+            auto middle = MakeTextButton(context, mode.name);
             auto right = MakeBlock(context, "C", ThemeSlot::AccentBlue);
             if (!status.Take(line) || !status.Take(left) || !status.Take(middle) ||
                 !status.Take(right)) {

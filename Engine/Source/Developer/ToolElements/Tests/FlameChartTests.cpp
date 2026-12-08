@@ -335,11 +335,17 @@ TEST(ToolElements_FlameChartTextIndentFollowsTheme) {
                bench.chart->GetGeometry().render.Apply({}).x;
     };
     CHECK(indent() == DefaultChartStyle().flameTextIndent);
+    // 첫 상자 글자(C — 상자 왼쪽 20, 폭 10, 글자 폭 4)는 다시 계산된 들여쓰기를 쓴다. 들여쓰기 4면
+    // 글자 하나가 들어간다.
+    REQUIRE(bench.chart->DrawnTextCount() > 0);
+    CHECK(bench.chart->DrawnTextX(0) == 20 + DefaultChartStyle().flameTextIndent);
     ChartStyle wide = *core->Find<ChartStyle>(ChartStyleName);
-    wide.flameTextIndent = 7;
+    wide.flameTextIndent = 4;
     REQUIRE(core->Set<ChartStyle>(ChartStyleName, wide));
     REQUIRE(bench.Paint());
-    CHECK(indent() == 7.0f);
+    CHECK(indent() == 4.0f);
+    REQUIRE(bench.chart->DrawnTextCount() > 0);
+    CHECK(bench.chart->DrawnTextX(0) == 24.0f);
 }
 
 } // namespace rocks::ui

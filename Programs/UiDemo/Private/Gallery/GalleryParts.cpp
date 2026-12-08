@@ -33,7 +33,8 @@ Result<SharedPtr<TextLabel>> MakeText(GalleryContext& context, StringView value,
 }
 
 Result<SharedPtr<Button>> MakeTextButton(GalleryContext& context, StringView label,
-                                         const ButtonStyle& style) noexcept {
+                                         StringView styleName,
+                                         ButtonStyleSource fallback) noexcept {
     auto text = MakeText(context, label);
     if (!text) {
         return Result<SharedPtr<Button>>::Failure(text.Error());
@@ -44,7 +45,11 @@ Result<SharedPtr<Button>> MakeTextButton(GalleryContext& context, StringView lab
         return button;
     }
 
-    auto result = button.Value()->Construct({.content = text.Value(), .style = style});
+    auto result = button.Value()->Construct({.content = text.Value()});
+    if (result) {
+        result = button.Value()->SetThemeStyle(styleName, fallback);
+    }
+
     if (!result) {
         return Result<SharedPtr<Button>>::Failure(result.Error());
     }

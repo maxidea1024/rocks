@@ -297,12 +297,13 @@ void XYChart::SetReadoutX(Optional<double> x) noexcept {
 }
 
 void XYChart::ApplyStyles(const UiHostServices& host) noexcept {
-    // 바깥 칸이 바뀌면 축 크기·눈금·글자를 다시 계산한다.
+    // 바깥 칸이 바뀌면 축 크기·눈금·글자를 다시 계산한다. 다른 칸(축 글자 간격·범례)은 Arrange가
+    // 읽는다.
     const ChartStyle* style = host.FindStyle<ChartStyle>(ChartStyleName);
     const ChartStyle& next = style ? *style : DefaultChartStyle();
     if (!(next == style_)) {
+        viewDirty_ = viewDirty_ || next.plotMargin != style_.plotMargin;
         style_ = next;
-        viewDirty_ = true;
         InvalidateLayout();
         InvalidatePaint();
     }
@@ -313,6 +314,10 @@ Box2<float> XYChart::PlotBounds() const noexcept {
     const Vec4& margin = style_.plotMargin;
     return {{margin.x, margin.y},
             {math::Max(margin.x, size.x - margin.z), math::Max(margin.y, size.y - margin.w)}};
+}
+
+const TextLabel* XYChart::YTickLabel(usize index) const noexcept {
+    return index < yLabels_.Size() ? yLabels_[index].Get() : nullptr;
 }
 
 Element* XYChart::LegendItem(usize index) const noexcept {

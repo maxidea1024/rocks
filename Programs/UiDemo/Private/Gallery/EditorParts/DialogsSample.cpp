@@ -60,11 +60,11 @@ Result<void> DialogsSample::Build(GalleryGrid& grid) noexcept {
     }
 
     Allocator& allocator = context_.allocator;
-    auto info = MakeTextButton(context_, "Message Info", DefaultButtonStyle());
-    auto warning = MakeTextButton(context_, "Message Warning", DefaultButtonStyle());
-    auto error = MakeTextButton(context_, "Message Error", DefaultButtonStyle());
-    auto custom = MakeTextButton(context_, "Custom", DefaultButtonStyle());
-    auto checkList = MakeTextButton(context_, "Check List", DefaultButtonStyle());
+    auto info = MakeTextButton(context_, "Message Info");
+    auto warning = MakeTextButton(context_, "Message Warning");
+    auto error = MakeTextButton(context_, "Message Error");
+    auto custom = MakeTextButton(context_, "Custom");
+    auto checkList = MakeTextButton(context_, "Check List");
     auto status =
         MakePlainLabel(allocator, shaper_, Text::FromValue("Last result: (none)"), SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);

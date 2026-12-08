@@ -84,8 +84,9 @@ public:
     Optional<double> ReadoutX() const noexcept;
     // 판독 커서를 값 x에 둔다(키보드·시험). 비우면 숨긴다.
     void SetReadoutX(Optional<double> x) noexcept;
-    // 시험·진단: 그림 영역(로컬), 범례 항목, 시리즈의 줄인 점 수.
+    // 시험·진단: 그림 영역(로컬), y 축 눈금 글자(범위 밖은 null), 범례 항목, 시리즈의 줄인 점 수.
     Box2<float> PlotBounds() const noexcept;
+    const TextLabel* YTickLabel(usize index) const noexcept;
     Element* LegendItem(usize index) const noexcept;
     usize ReducedPointCount(usize index) const noexcept;
 
