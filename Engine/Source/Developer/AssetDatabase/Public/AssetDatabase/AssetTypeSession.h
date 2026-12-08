@@ -33,8 +33,8 @@ inline constexpr StringView AssetTypeModules[] = {
 //   config.packages.registryOptions.names = &types.Names();
 class ROCKS_ASSETDATABASE_API AssetTypeSession {
 public:
-    // module은 시작할 에셋 타입 모듈이다(비면 AssetTypeModules 전부). modules는 이 객체보다 오래
-    // 산다.
+    // module은 시작할 에셋 타입 모듈이다(비면 AssetTypeModules 전부 — 복사하지 않으므로 그 문자열도
+    // 이 객체보다 오래 산다). modules는 이 객체보다 오래 산다.
     AssetTypeSession(Allocator& allocator, ModuleLoader& modules, StringView module = {}) noexcept;
     ~AssetTypeSession() noexcept;
     AssetTypeSession(const AssetTypeSession&) = delete;
