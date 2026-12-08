@@ -19,11 +19,12 @@ public:
     }
 
     // 대상에서 건너뛰고 갱신하지 않는다(UE 기본값 그대로 true — 새 patch는 꺼진 채 만들어진다).
-    ROCKS_PROPERTY() bool bypass = true;
+    ROCKS_PROPERTY(Edit, Category = "Inputs") bool bypass = true;
     // 섞기·기본값·clamp를 정한다(null이면 기본 매개변수).
-    ROCKS_PROPERTY() ObjectRef<ControlParameter> outputParameter;
+    ROCKS_PROPERTY(Edit, Category = "Output", DisplayName = "Parameter")
+    ObjectRef<ControlParameter> outputParameter;
     // 최대 MaxControlPatchInputs다.
-    ROCKS_PROPERTY() StructRefArray<ControlPatchInput> inputs;
+    ROCKS_PROPERTY(Edit, Category = "Inputs") StructRefArray<ControlPatchInput> inputs;
 
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,

@@ -30,10 +30,10 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Dynamics", DisplayName = "Threshold (dB)", Min = -60, Max = 0,
                    EnableIf = "!bypass")
     float thresholdDb = -6.0f;
-    ROCKS_PROPERTY(
-        Edit, Category = "Dynamics", Min = 1, Max = 20,
-        EnableIf = "!bypass && (type == BusDynamicsType::Compressor || type == "
-                   "BusDynamicsType::Expander || type == BusDynamicsType::UpwardsCompressor)")
+    ROCKS_PROPERTY(Edit, Category = "Dynamics", Min = 1, Max = 20,
+                   EnableIf =
+                       "!bypass && (type == BusDynamicsType::Compressor || type == "
+                       "BusDynamicsType::Expander || type == BusDynamicsType::UpwardsCompressor)")
     float ratio = 1.5f;
     ROCKS_PROPERTY(Edit, Category = "Dynamics", DisplayName = "Knee (dB)", Min = 0, Max = 20,
                    EnableIf = "!bypass")

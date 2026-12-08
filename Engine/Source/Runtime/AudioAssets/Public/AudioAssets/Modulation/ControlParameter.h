@@ -21,9 +21,10 @@ public:
     }
 
     // 기본 정규화 값이다(UE ValueNormalized — 대상·버스에서 소리를 바꾸지 않는 값으로 둔다).
-    ROCKS_PROPERTY() float defaultNormalized = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "General", DisplayName = "Value Normalized", Min = 0, Max = 1)
+    float defaultNormalized = 1.0f;
     // 버스·patch 값을 [0, 1]로 자를지다(UE bClampToNormalizedRange).
-    ROCKS_PROPERTY() bool clampToNormalizedRange = true;
+    ROCKS_PROPERTY(Edit, Category = "General") bool clampToNormalizedRange = true;
 
     // 스냅숏 값이다(검사는 ValidateControlParameter — 호출자가 한다).
     virtual audio::ControlParameterValues Values() const noexcept;

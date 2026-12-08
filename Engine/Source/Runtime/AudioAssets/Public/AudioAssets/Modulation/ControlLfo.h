@@ -27,21 +27,31 @@ public:
     explicit ControlLfo(Allocator& allocator) noexcept : ControlGenerator(allocator) {
     }
 
-    ROCKS_PROPERTY() LfoShape shape = LfoShape::Sine;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass")
+    LfoShape shape = LfoShape::Sine;
     // Exponential 지수다(≥ 1e−8).
-    ROCKS_PROPERTY() float exponentialFactor = 3.5f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0.000001, SliderMin = 0.25, SliderMax = 10,
+                   ShowIf = "!bypass && shape == LfoShape::Exponential")
+    float exponentialFactor = 3.5f;
     // Square 폭이다([0, 1] — 계산은 [0.02, 0.98]로 자른다).
-    ROCKS_PROPERTY() float width = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Max = 1,
+                   ShowIf = "!bypass && shape == LfoShape::Square")
+    float width = 0.5f;
     // [0, 1]이다.
-    ROCKS_PROPERTY() float amplitude = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Max = 1, EnableIf = "!bypass")
+    float amplitude = 1.0f;
     // [0, 20] Hz다(0이면 첫 값 1을 유지한다).
-    ROCKS_PROPERTY() float frequency = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Max = 20, Units = "Hertz",
+                   EnableIf = "!bypass")
+    float frequency = 1.0f;
     // [0, 1]이다(자르지 않고 더한다).
-    ROCKS_PROPERTY() float offset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Max = 1, EnableIf = "!bypass")
+    float offset = 0.0f;
     // 위상 offset이다(≥ 0, 1로 나눈 나머지를 쓴다).
-    ROCKS_PROPERTY() float phase = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, SliderMax = 1, EnableIf = "!bypass")
+    float phase = 0.0f;
     // 거짓이면 한 주기 뒤 마지막 값을 유지한다.
-    ROCKS_PROPERTY() bool looping = true;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass") bool looping = true;
 
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,

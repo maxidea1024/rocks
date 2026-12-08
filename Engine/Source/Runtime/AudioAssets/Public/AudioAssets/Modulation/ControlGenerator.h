@@ -15,7 +15,7 @@ public:
     }
 
     // 버스·대상에서 건너뛴다(UE bBypass).
-    ROCKS_PROPERTY() bool bypass = false;
+    ROCKS_PROPERTY(Edit, Category = "Modulation") bool bypass = false;
 };
 
 } // namespace rocks
