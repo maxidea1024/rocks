@@ -12,30 +12,25 @@ constexpr float MaxThumbSize = 9.0f;
 constexpr float ThumbSizeRatio = 0.25f;
 constexpr float MaxArcWidth = 4.0f;
 constexpr float ArcWidthRatio = 0.12f;
-// 호를 나누는 선분 길이(px)와 선분 수 범위다.
-constexpr float ArcSegmentLength = 5.0f;
-constexpr float MinArcSegments = 4.0f;
-constexpr float MaxArcSegments = 128.0f;
+// 호를 나누는 마디 길이(px)와 마디 수 범위다. 마디가 짧을수록 마이터 접합 꺾은선이 원에 붙는다.
+constexpr float ArcSegmentLength = 2.0f;
+constexpr float MinArcSegments = 8.0f;
+constexpr float MaxArcSegments = 256.0f;
+// 진행·트랙 꺾은선 하나의 점 상한이다(마디 수 + 시작점 + 손잡이 점).
+constexpr usize MaxArcPoints = static_cast<usize>(MaxArcSegments) + 2;
+// 바늘(손 표시) 굵기 비율이다(호 굵기 대비).
+constexpr float HandWidthRatio = 0.6f;
 
 Vec2 PointOnArc(Vec2 center, float radius, float degrees) noexcept {
     const float angle = math::DegreesToRadians(degrees);
     return center + Vec2(-math::Sin(angle), math::Cos(angle)) * radius;
 }
 
-Result<void> DrawLine(PaintList& list, const Geometry& area, Vec2 from, Vec2 to, float width,
-                      LinearColor color, int32 layer) noexcept {
-    const Vec2 delta = to - from;
-    const float length = delta.Length();
-    if (length == 0) {
-        return Result<void>::Success();
-    }
-
-    const Vec2 dir = delta / length;
-    const Vec2 normal(-dir.y, dir.x);
-    const Vec2 origin = from - normal * (width * 0.5f);
-    auto segment = area.MakeChild({length, width},
-                                  {dir.x, normal.x, dir.y, normal.y, origin.x, origin.y}, {}, {});
-    return list.TryAddBox({segment, color, layer});
+// 안티에일리어싱 꺾은선 하나를 기록한다(UE MakeLines — 30.2절).
+Result<void> DrawPolyline(PaintList& list, const Geometry& area, Span<const Vec2> points,
+                          float width, LinearColor color, int32 layer) noexcept {
+    return list.TryAddLines(area, points, {.color = color, .thickness = width, .antialias = true},
+                            layer);
 }
 
 } // namespace
@@ -195,46 +190,72 @@ Result<void> RadialSlider::OnPaint(PaintList& list, int32 layer) const noexcept 
     const float radius = (size - thumb) * 0.5f;
     const float span = end_ - start_;
     const float active = start_ + span * ((GetValue() - Minimum()) / (Maximum() - Minimum()));
-    // 반지름과 호 길이에 맞춰 선분 수를 고른다. 색이 바뀌는 지점은 손잡이 각도에서 나눈다.
+    // 반지름과 호 길이에 맞춰 마디 수를 고른다. 호는 손잡이 각도에서 진행(시작 → 손잡이)과
+    // 트랙(손잡이 → 끝) 두 꺾은선으로 나눈다 — 이음매는 손잡이가 덮는다.
     const uint32 segments = static_cast<uint32>(
-        math::Clamp(math::Ceil(radius * math::DegreesToRadians(span) / ArcSegmentLength),
+        math::Clamp(math::Ceil(radius * math::DegreesToRadians(math::Abs(span)) / ArcSegmentLength),
                     MinArcSegments, MaxArcSegments));
     const Vec2 handle = PointOnArc(center, radius, active + offset_);
-    Vec2 from = PointOnArc(center, radius, start_ + offset_);
-    float previous = start_;
+    Vec2 fill[MaxArcPoints];
+    Vec2 track[MaxArcPoints];
+    usize fillCount = 0;
+    usize trackCount = 0;
+    fill[fillCount++] = PointOnArc(center, radius, start_ + offset_);
+    const float progress = span == 0 ? 0.0f : (active - start_) / span;
     for (uint32 i = 1; i <= segments; ++i) {
-        const float angle = start_ + span * static_cast<float>(i) / static_cast<float>(segments);
-        const Vec2 to = PointOnArc(center, radius, angle + offset_);
-        if (previous < active && angle > active) {
-            auto filled = DrawLine(list, area, from, handle, width, FillColor(), layer);
-            if (!filled) {
-                return filled;
-            }
-
-            from = handle;
+        const float step = static_cast<float>(i) / static_cast<float>(segments);
+        const Vec2 point = PointOnArc(center, radius, start_ + span * step + offset_);
+        if (step < progress) {
+            fill[fillCount++] = point;
+            continue;
         }
 
-        auto drawn = DrawLine(list, area, from, to, width,
-                              angle <= active ? FillColor() : GetColor(), layer);
-        if (!drawn) {
-            return drawn;
+        if (trackCount == 0) {
+            fill[fillCount++] = handle;
+            track[trackCount++] = handle;
         }
 
-        from = to;
-        previous = angle;
-    }
-
-    if (showHand_) {
-        auto drawn = DrawLine(list, area, center, handle, width * 0.6f, handleColor_, layer);
-        if (!drawn) {
-            return drawn;
+        // 손잡이와 같은 자리의 점은 되풀이하지 않는다.
+        if (step != progress) {
+            track[trackCount++] = point;
         }
     }
 
+    if (trackCount == 0) {
+        fill[fillCount++] = handle;
+    }
+
+    // 길이 없는 쪽(값이 끝에 있음)은 그리지 않는다 — 캡만 남은 점이 보이지 않게.
+    Result<void> drawn = Result<void>::Success();
+    if (trackCount > 1) {
+        drawn = DrawPolyline(list, area, {track, trackCount}, width, GetColor(), layer);
+    }
+
+    if (drawn && progress > 0.0f) {
+        drawn = DrawPolyline(list, area, {fill, fillCount}, width, FillColor(), layer);
+    }
+
+    if (drawn && showHand_) {
+        const Vec2 hand[] = {center, handle};
+        drawn = DrawPolyline(list, area, hand, width * HandWidthRatio, handleColor_, layer);
+    }
+
+    if (!drawn) {
+        return drawn;
+    }
+
+    // 손잡이는 원이다(지름 = 손잡이 크기인 둥근 상자 — 둥근 상자 셰이더가 가장자리를 부드럽게
+    // 한다).
     if (showHandle_) {
-        auto box = area.MakeChild(
-            {thumb, thumb}, {1, 0, 0, 1, handle.x - thumb * 0.5f, handle.y - thumb * 0.5f}, {}, {});
-        return list.TryAddBox({box, handleColor_, layer});
+        PaintBox box{area.MakeChild({thumb, thumb},
+                                    {1, 0, 0, 1, handle.x - thumb * 0.5f, handle.y - thumb * 0.5f},
+                                    {}, {}),
+                     handleColor_, layer};
+        const float round = thumb * 0.5f;
+        box.roundedBox = true;
+        box.roundedSize = {thumb, thumb};
+        box.cornerRadius = {round, round, round, round};
+        return list.TryAddBox(box);
     }
 
     return Result<void>::Success();

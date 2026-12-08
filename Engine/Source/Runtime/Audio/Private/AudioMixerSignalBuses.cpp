@@ -1,6 +1,7 @@
 #include "AudioMixerInternal.h"
 
 #include <Audio/AudioMixer.h>
+#include <Audio/AudioSignalPatchRing.h>
 #include <Core/Assert.h>
 #include <Platform/Atomics.h>
 #include <Platform/PlatformMath.h>
@@ -57,7 +58,9 @@ Result<void> AudioMixer::InitializeSignalBuses(Allocator& allocator, uint32 fram
         !signalBuffers_.TryResize(MaxSignalBuses * 2) ||
         !controlFollowers_.TryResize(MaxSignalBusFollowers) ||
         !sharedFollowers_.TryResize(MaxSignalBusFollowers) ||
-        !rtFollowers_.TryResize(MaxSignalBusFollowers)) {
+        !rtFollowers_.TryResize(MaxSignalBusFollowers) ||
+        !controlPatches_.TryResize(MaxSignalPatches) ||
+        !sharedPatches_.TryResize(MaxSignalPatches)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -237,6 +240,60 @@ Result<void> AudioMixer::ReleaseSignalFollower(AudioSignalFollowerHandle followe
     platform::AtomicStore<platform::MemoryOrder::Release>(
         &sharedFollowers_[follower.index].generation, 0u);
     return Result<void>::Success();
+}
+
+Result<AudioSignalPatchHandle>
+AudioMixer::AcquireSignalPatch(const AudioSignalPatchDesc& desc) noexcept {
+    using Acquired = Result<AudioSignalPatchHandle>;
+    if (desc.ring == nullptr || (desc.direction != AudioSignalPatchDirection::Read &&
+                                 desc.direction != AudioSignalPatchDirection::Write)) {
+        return Acquired::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (desc.bus.index >= controlSignalBuses_.Size() ||
+        !controlSignalBuses_[desc.bus.index].acquired ||
+        controlSignalBuses_[desc.bus.index].generation != desc.bus.generation) {
+        return Acquired::Failure(ErrorCode::StaleHandle);
+    }
+
+    const uint64 completed = CompletedMixFrame();
+    const uint64 reuseFrames = SignalBusReuseBlocks * config_.blockFrames;
+    for (uint32 index = 0; index < controlPatches_.Size(); ++index) {
+        ControlPatch& patch = controlPatches_[index];
+        if (patch.acquired ||
+            (patch.releasedMixFrame != 0 && completed < patch.releasedMixFrame + reuseFrames)) {
+            continue;
+        }
+
+        patch.acquired = true;
+        SharedPatch& shared = sharedPatches_[index];
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busIndex, desc.bus.index);
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busGeneration,
+                                                              desc.bus.generation);
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.direction,
+                                                              static_cast<uint32>(desc.direction));
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.ring, desc.ring);
+        platform::AtomicStore<platform::MemoryOrder::Release>(&shared.generation, patch.generation);
+        return Acquired::Success(AudioSignalPatchHandle{index, patch.generation});
+    }
+
+    return Acquired::Failure(ErrorCode::CapacityExceeded);
+}
+
+Result<uint64> AudioMixer::ReleaseSignalPatch(AudioSignalPatchHandle patch) noexcept {
+    if (patch.index >= controlPatches_.Size() || !controlPatches_[patch.index].acquired ||
+        controlPatches_[patch.index].generation != patch.generation) {
+        return Result<uint64>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ControlPatch& slot = controlPatches_[patch.index];
+    slot.acquired = false;
+    slot.generation = mixer_internal::NextGeneration(slot.generation);
+    slot.releasedMixFrame = CompletedMixFrame() + config_.blockFrames;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&sharedPatches_[patch.index].generation,
+                                                          0u);
+    return Result<uint64>::Success(slot.releasedMixFrame +
+                                   SignalBusReuseBlocks * config_.blockFrames);
 }
 
 float AudioMixer::SignalFollowerValue(AudioSignalFollowerHandle follower) const noexcept {
@@ -600,6 +657,55 @@ void AudioMixer::ProcessSignalFollowers() noexcept {
 
         platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.valueBits,
                                                               mixer_internal::FloatBits(value));
+    }
+}
+
+void AudioMixer::ProcessSignalPatches() noexcept {
+    const uint32 frames = config_.blockFrames;
+    for (SharedPatch& shared : sharedPatches_) {
+        if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&shared.generation) == 0) {
+            continue;
+        }
+
+        AudioSignalPatchRing* ring =
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.ring);
+        const AudioSignalBusHandle bus{
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busIndex),
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busGeneration)};
+        const bool read = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.direction) ==
+                          static_cast<uint32>(AudioSignalPatchDirection::Read);
+        if (!ResolveSignalBus(bus)) {
+            if (read) {
+                (void)ring->WriteSilence(frames);
+            } else {
+                (void)ring->Discard(frames);
+            }
+
+            continue;
+        }
+
+        const RtSignalBus& rt = rtSignalBuses_[bus.index];
+        if (read) {
+            const PlanarView view = signalBuffers_[bus.index * 2 + rt.current].View();
+            (void)ring->Write(view.channels, rt.channels, frames);
+            continue;
+        }
+
+        // 링에서 꺼낸 만큼(min(링, 버스) 채널) 다음 블록 버퍼에 더한다.
+        const uint32 channels = ring->Channels() < rt.channels ? ring->Channels() : rt.channels;
+        float* scratch[MaxSignalBusChannels] = {};
+        for (uint32 channel = 0; channel < channels; ++channel) {
+            scratch[channel] = signalSendScratch_.Channel(channel);
+        }
+
+        const uint32 got = ring->Read(scratch, channels, frames);
+        const PlanarView next = signalBuffers_[bus.index * 2 + (rt.current ^ 1u)].View();
+        for (uint32 channel = 0; channel < channels; ++channel) {
+            float* destination = next.channels[channel];
+            for (uint32 frame = 0; frame < got; ++frame) {
+                destination[frame] += scratch[channel][frame];
+            }
+        }
     }
 }
 

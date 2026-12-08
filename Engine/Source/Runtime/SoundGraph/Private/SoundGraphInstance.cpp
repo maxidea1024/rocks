@@ -239,6 +239,12 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         }
     }
 
+    // 신호 버스 patch 공급자를 자원보다 먼저 쥔다(3.57.44절 f7d — 노드 자원이 생성 때 링을 받고
+    // 소멸 때 놓는다).
+    if (environment.services != nullptr) {
+        instance.patcher_ = environment.services->patcher;
+    }
+
     if (resourceBytes != 0) {
         auto storage = allocator.Allocate(AlignInstanceBytes(resourceBytes, NodeStateAlignment),
                                           InstanceArenaAlignment);
@@ -311,6 +317,24 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
 
         instance.environment_.channels = instance.channels_.Data();
         instance.environment_.channelCount = static_cast<uint32>(instance.channels_.Size());
+    }
+
+    // 모듈레이터 칸을 쥔다(3.57.44절 f7c — 노드 init 전에). 칸 수가 프로그램 표와 다르면 계약
+    // 위반이라 Warning이고 범위 밖 칸은 값 1이다.
+    if (environment.services != nullptr && environment.services->modulation) {
+        instance.modulation_ = environment.services->modulation;
+        const SoundGraphModulation& modulation = *instance.modulation_;
+        if (modulation.modulatorCount != graph.ModulatorSlots() ||
+            modulation.parameterCount != graph.ModulationParameterSlots()) {
+            Log::Warning(LogSoundGraphInstance,
+                         "Sound graph modulation table has {Modulators} modulators and "
+                         "{Parameters} parameters but the program has {ProgramModulators} and "
+                         "{ProgramParameters}; missing slots read 1",
+                         modulation.modulatorCount, modulation.parameterCount,
+                         graph.ModulatorSlots(), graph.ModulationParameterSlots());
+        }
+
+        instance.environment_.modulation = instance.modulation_.Get();
     }
 
     instance.Reset();

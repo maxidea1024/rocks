@@ -166,6 +166,7 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     summary.subobjectId = source.subobjectId;
     summary.version = source.version;
     summary.skipped = source.skipped;
+    summary.removed = source.removed;
     return Result<GraphNodeSummary>::Success(summary);
 }
 
@@ -193,12 +194,14 @@ Result<void> ObjectGraphStage::ApplyFields(ConstructionContext& transaction,
                                   data_->pendingEvents);
     }
 
-    // 선언 subobject를 가진 객체 노드의 소유 목록을 "선언 subobject + 저장된 나머지"로 다시
-    // 짠다(Docs/Design/Prefab 10.4절 — Record가 목록을 통째로 바꾼 뒤).
+    // 소유 목록을 가진 객체 노드의 목록을 "선언 subobject + 저장된 나머지(null 뺌)"로 다시
+    // 짠다(Docs/Design/Prefab 10.4절 — Record가 목록을 통째로 바꾼 뒤, 13.5절 — 건너뛴 노드를
+    // 가리키던 원소는 null로 읽혀 빠진다).
     for (usize index = 0; applied && index < data_->envelope.nodes.Size(); ++index) {
         const LoadNode& node = data_->envelope.nodes[index];
         if (!node.skipped && node.kind == NodeKindObject &&
-            node.lease.Schema().subobjects.Size() != 0) {
+            (node.lease.Schema().subobjects.Size() != 0 ||
+             node.lease.Schema().subobjectListField != Guid{})) {
             applied = transaction.RestoreDeclaredSubobjectList(node.handle);
         }
     }
@@ -249,6 +252,11 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
 
     if (auto checked = CheckLoadOptions(options); !checked) {
         return Output::Failure(checked.Error());
+    }
+
+    // 편의 복원은 노드 1을 root로 Commit하므로 그것을 삭제로 건너뛸 수 없다(단계형 복원은 허용).
+    if (options.skipNodes.Size() != 0 && options.skipNodes[0] != 0) {
+        return Output::Failure(ErrorCode::InvalidArgument);
     }
 
     // 기준 Outer는 생존 객체여야 하고 그 요약이 단계형 입력의 base다(접근·종료·handle 오류는

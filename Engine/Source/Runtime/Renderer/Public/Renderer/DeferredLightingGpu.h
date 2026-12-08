@@ -45,10 +45,15 @@ struct DeferredLightingInputs {
     GraphBufferView lightGrid;
     // 장면 그림자 atlas(26.7절)다.
     GraphTexture shadowAtlas;
+    // sky light cube·SH 텍스처·PreintegratedGF(30.2절 RS7a2 — sky light가 없으면 검은 cube·0
+    // 버퍼)다.
+    GraphTexture skyLightCube;
+    GraphTexture skyIrradiance;
+    GraphTexture preintegratedGf;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
-    // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    // View·SkyLight 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
 };
 

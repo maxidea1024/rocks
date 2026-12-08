@@ -10,7 +10,11 @@ namespace rocks::ui {
 // ITextDecorator). RichText는 앱 데코레이터(등록 순서) → 기본 데코레이터 → 스타일 집합 이름 순으로
 // 고른다.
 //
-// 사용 예(앱 버튼):
+// 같은 데코레이터가 다른 소유자를 위해 다시 불릴 수 있다(말줄임 전체 글자 툴팁 사본 — 27.4·27.9절).
+// Decorate는 부를 때마다 새 Element를 돌려주고(부모가 있는 Element는 붙지 못한다) 소유자 전용
+// 부수효과를 두지 않는다. 사본도 데코레이터를 공유 소유한다.
+//
+// 사용 예(앱 버튼 — 부를 때마다 새로 만든다):
 //   class ButtonDecorator final : public RichTextDecorator {
 //       bool Supports(const RichTextTagView& tag) const noexcept override {
 //           return tag.Name() == "widget" && tag.Attribute("id") == Optional<StringView>("save");

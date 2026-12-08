@@ -1494,6 +1494,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBreak_",
+      "id": "f547be13fd6444239aae617920cbeba1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBroken",
+      "id": "d9139333bd894474a6f5847372e1fe8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::constraintDrives_",
       "id": "f0d9f60d50da49a9ac891df1a949ce16",
       "aliases": [],

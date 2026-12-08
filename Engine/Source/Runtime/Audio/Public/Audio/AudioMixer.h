@@ -244,6 +244,15 @@ public:
     Result<void> ReleaseSignalFollower(AudioSignalFollowerHandle follower) noexcept;
     // RT가 마지막 블록 끝에 게시한 값(채널 최댓값, ≥ 0)이다. 다른 generation·첫 블록 전은 0이다.
     float SignalFollowerValue(AudioSignalFollowerHandle follower) const noexcept;
+    // 신호 버스 patch 칸을 잡는다(3.57.44절 f7d). RT가 블록 끝(follower 뒤)마다 Read는 이번 블록
+    // 버스 버퍼를 링에 쓰고(min(링, 버스) 채널), Write는 블록 frame만큼 꺼내 다음 블록 버퍼에
+    // 더한다. 버스가 놓였으면 Read는 무음을 쓰고 Write는 꺼내 버린다. 잡지 않은 버스는 StaleHandle,
+    // 링 null은 InvalidArgument, 칸이 없으면 CapacityExceeded. 놓은 지 두 블록이 안 된 칸은 쓰지
+    // 않는다.
+    Result<AudioSignalPatchHandle> AcquireSignalPatch(const AudioSignalPatchDesc& desc) noexcept;
+    // patch 칸을 놓는다. 반환값은 링을 놓아도 되는 completed mix frame이다(CompletedMixFrame이 그
+    // 값 이상이면 RT가 더 보지 않는다). 이전 generation은 StaleHandle.
+    Result<uint64> ReleaseSignalPatch(AudioSignalPatchHandle patch) noexcept;
 
     // --- 제어 쪽: 진단(3.49절) ---
 
@@ -462,6 +471,22 @@ private:
         uint32 generation = 1;
         bool acquired = false;
         uint32 bus = 0;
+    };
+
+    // 신호 버스 patch 칸(3.57.44절 f7d): 제어 표와 제어 → RT 칸(필드를 먼저 쓰고 generation을
+    // release로 게시한다 — 놓은 칸은 두 블록 뒤 다시 쓴다).
+    struct ControlPatch {
+        uint32 generation = 1;
+        bool acquired = false;
+        uint64 releasedMixFrame = 0;
+    };
+
+    struct SharedPatch {
+        uint32 generation = 0;
+        uint32 busIndex = 0;
+        uint32 busGeneration = 0;
+        uint32 direction = 0;
+        AudioSignalPatchRing* ring = nullptr;
     };
 
     // follower 설정 word(제어가 generation보다 먼저 쓴다)와 RT가 게시하는 값이다.
@@ -788,6 +813,7 @@ private:
     void AdvanceSignalSends(VoiceSlot& slot, uint32 frames) noexcept;
     bool ResolveSignalBus(AudioSignalBusHandle bus) noexcept;
     void ProcessSignalFollowers() noexcept;
+    void ProcessSignalPatches() noexcept;
     // post·pre는 pan한 출력 레이아웃, foaPost·foaPre는 앰비소닉 버스용 FOA 인코드다(그 지점의
     // 앰비소닉 send가 없으면 null — 3.55.3절).
     void MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre,
@@ -878,6 +904,8 @@ private:
     Array<SharedSignalBus> sharedSignalBuses_;
     Array<ControlFollower> controlFollowers_;
     Array<SharedFollower> sharedFollowers_;
+    Array<ControlPatch> controlPatches_;
+    Array<SharedPatch> sharedPatches_;
     Array<SharedEffect> sharedEffects_;
     // 칸마다 꼬리 word {generation:31, 무음:1}이다(RT → 제어).
     Array<uint32> busTailWords_;

@@ -401,6 +401,25 @@ struct ObjectGraphLoadOptions {
     // 참조가 있는 패키지 로드는 이 옵션을 켜지 않는다). 2a 뒤 Nodes()의 건너뛴 노드 자리는 null
     // handle이다(prepare도 같다).
     bool skipUnknownNodeTypes = false;
+    // 건너뛸 노드 표지다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.5절 — 프리팹 노드 삭제 P4-D5).
+    // local ID − 1 위치의 값이 0이 아니면 그 노드와 Outer 사슬에 그것이 있는 노드(선언 subobject
+    // 노드 포함)를 만들지 않는다. skipUnknownNodeTypes와 달리 Required 참조로 번지지 않는다(그
+    // 노드를 Required로 가리키는 값은 null로 남아 Required 검사가 RequiredMissing으로 진단한다 —
+    // 호출자 hook이 실패로 바꿀 수 있다). 건너뛴 노드를 가리키는 값은 null이고(기대 형식 검사 없음)
+    // 진단은 내지 않는다(호출자가 스스로 센다). 2a 뒤 Nodes()의 그 자리는 null handle이다. 비면
+    // 끈다. 길이가 노드 수와 다르거나, 선언 subobject 노드를 직접 표지하면(소유 객체가 늘 만든다)
+    // InvalidArgument다. 편의 복원(LoadObjectGraph)에서 노드 1 표지는 InvalidArgument이고 단계형
+    // 복원은 허용한다. skipUnknownNodeTypes와 함께면 합집합이다(삭제한 노드는 LP9 Required 번짐의
+    // 원인이 되지 않는다). hooks가 없으면 Required 검사를 하지 않으므로 삭제 노드를 가리키던
+    // Required 값은 진단도 거부도 없이 null로 남는다(거부가 필요하면 hook을 준다). 편의 복원에서
+    // 삭제한 노드를 거쳐야만 닿던 노드는 고아라 도달 검사가 CorruptData로 거부하고, 단계형 복원은
+    // 그 노드를 고아로 만든다(호출자가 함께 표지한다). 로드 동안 유효해야 한다.
+    //
+    // 사용 예(노드 3과 그 Outer 자손을 만들지 않는다):
+    //   uint8 skip[NodeCount] = {};
+    //   skip[2] = 1;
+    //   options.skipNodes = skip;
+    Span<const uint8> skipNodes{};
     // 미선언 enum·높은 버전·모르는 필드의 처리와 이 데이터에 없어야 하는 플래그(excludedFlags —
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
@@ -509,8 +528,10 @@ struct GraphNodeSummary {
     Guid subobjectId{};
     // Record 저장 버전이다(처음부터 건너뛴 노드는 0 — Record를 읽지 않는다).
     uint32 version = 0;
-    // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 객체를 만들지 않는다).
+    // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;
+    // skipNodes로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — skipped도 참이다).
+    bool removed = false;
 };
 
 // 외부 참조 하나의 쓰임이다(1단계가 그래프 안 외부 참조 값으로 모은다 — 저장의 GraphExternal과 같은

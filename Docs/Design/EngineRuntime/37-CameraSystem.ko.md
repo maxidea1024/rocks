@@ -50,9 +50,9 @@ blend(`CameraView::Blend(other, weight)` — UE `FMinimalViewInfo::BlendViewInfo
 
 | 필드 | 기본 | 뜻 |
 |---|---|---|
-| `blendTime` | 0 | 초. 0 이하면 바로 바꾼다 |
+| `blendTime` | 0 | 초. 0 이하·비유한이면 바로 바꾼다(+inf는 비율이 NaN이 된다) |
 | `blendFunction` | `Cubic` | `Linear`·`Cubic`·`EaseIn`·`EaseOut`·`EaseInOut`·`PreBlended` |
-| `blendExp` | 2 | `EaseIn`·`EaseOut`·`EaseInOut`의 지수 |
+| `blendExp` | 2 | `EaseIn`·`EaseOut`·`EaseInOut`의 지수. 양의 유한 값이 아니면 2로 두고 Warning |
 | `lockOutgoing` | 거짓 | 참이면 나가는 대상은 전환 시작 때(직전 프레임) view에 고정한다 |
 
 **대상 확인**(UE `CheckViewTarget` — `PCM:1573–1583`): 대상이 없거나 파괴 대기면 소유 PlayerController가 조종하는 살아 있는 Pawn, 없으면 PlayerController로 바꾼다(칸 기본값을 둔다). 상태만 고치고 hook은 내지 않는다 — hook은 아래 맞추기에서만 난다. `SetViewTarget` 처음과 `UpdateCamera` 시작(두 칸 모두)에서 한다. 관전 중 PlayerState 따라가기는 없다(37.7절 차이 3항).
@@ -68,7 +68,9 @@ blend(`CameraView::Blend(other, weight)` — UE `FMinimalViewInfo::BlendViewInfo
    - 아니면 지금 대상 = 새 대상, 전환을 버린다.
    - 대상 칸이 바뀌면 그 칸 view의 `fov`·`aspectRatio`·`constrainAspectRatio`를 37.2절 기본으로 둔다(UE `AssignViewTarget`).
 4. 대상이 지금 대상과 같으면(그리고 3이 아니면) 진행 중 전환만 버린다.
-5. 새 인자를 저장한다 → view target hook을 맞춘다(아래).
+5. 새 인자를 저장한다 → view target hook을 맞춘다(아래). 2에서 돌아갈 때도 1의 확인이 칸을 바꿨으면 맞춘다.
+
+modifier 안(`UpdateCamera`·`ProcessViewRotation` 중)에서 부르면 상태만 바꾸고 hook은 그 갱신·처리 끝에서 맞춘다. 도착 대상 계산 중에 대상이 바뀌면 그 갱신의 결과는 지금 칸 view이고 완료 판정을 하지 않는다(바뀐 상태는 다음 갱신부터). EndPlay에 들어선 뒤의 호출은 Warning과 함께 무시한다(Become의 짝 End를 낼 수 없다).
 
 **view target hook**(Actor 사용자 hook `OnBecomeViewTarget(controller)`·`OnEndViewTarget(controller)` — UE `BecomeViewTarget`·`EndViewTarget`, ERD101): 대상 집합 = {지금 대상, 도착 대상}이다. `CameraDirector`는 Become을 받고 아직 End를 받지 않은 Actor 목록을 지니고, 상태를 다 정한 **뒤** 그 목록을 대상 집합에 맞춘다 — 빠진 것에 End(지금 → 도착 칸 순), 새로 든 것에 Become(같은 순). 그래서 한 Actor의 Become·End는 늘 짝이다(UE는 짝이 맞지 않는다 — 37.7절 차이 8항). hook 안에서 `SetViewTarget`을 다시 부르면 상태만 바꾸고 돌아오고, 바깥의 맞추기 반복이 바뀐 집합까지 맞춘다(마지막 호출이 이긴다). 파괴된(파괴 대기 포함) Actor는 hook 없이 목록에서 뺀다. `CameraDirector`가 끝날 때(EndPlay) 이유가 `Destroyed`(PlayerController 파괴·Logout)면 목록에 남은 살아 있는 Actor에 End를 내고, World·Level이 끝나는 이유(`LevelTransition`·`RemovedFromWorld`·`Quit`·`TryoutEnded`)면 내지 않는다(그 Actor들도 함께 끝난다 — 짝 보장의 유일한 예외).
 
@@ -78,9 +80,10 @@ blend(`CameraView::Blend(other, weight)` — UE `FMinimalViewInfo::BlendViewInfo
 1. 전환이 없거나 진행 중 전환의 `lockOutgoing`이 거짓이면 지금 대상의 view를 계산한다(기본값 → 20.6절 순서 → modifier 37.4절). `lockOutgoing`이면 나가는 view는 전환 시작 때 둔 값 그대로다.
 2. 전환 중이면 남은 시간에서 `dt`를 빼고 도착 대상의 view를 계산한다(같은 순서).
    - 남은 시간 > 0: `t = (blendTime − 남은 시간) / blendTime`, 비율 `p`는 함수별로 `Linear t`, `Cubic CubicInterp(0, 0, 1, 0, t)`(= 3t² − 2t³), `EaseIn t^exp`, `EaseOut t^(1/exp)`(UE 그대로 — `MU` `InterpEaseOut`과 다르다), `EaseInOut InterpEaseInOut(0, 1, t, exp)`, `PreBlended 1`. 결과 = 나가는 view.Blend(도착 view, p).
-   - 아니면 도착 대상을 지금 대상으로 하고 전환을 끝낸다. 결과 = 도착 view. `blendCompleted` 이벤트 → hook을 맞춘다(나가던 대상이 집합에서 빠져 End). 이 hook이 대상을 바꾸면 이번 결과는 그대로 두고 다음 `UpdateCamera`에 반영된다.
+   - 아니면 도착 대상을 지금 대상으로 하고 전환을 끝낸다. 결과 = 도착 view.
 3. fade를 진행한다(37.5절).
 4. 고정용 view(37.6절)를 이 결과로 둔다 → `cameraCut`을 표지 값으로 덮는다 → `OnUpdateView(result)` → 결과와 직전 프레임 view를 갱신한다.
+5. 전환이 끝났으면 `blendCompleted` 이벤트 → hook을 맞춘다(나가던 대상이 집합에서 빠져 End, modifier 안 `SetViewTarget`이 바꾼 집합도). 이 hook이 대상을 바꾸면 이번 결과는 그대로 두고 다음 `UpdateCamera`에 반영된다.
 
 `OnUpdateView`는 20.6절 사용자 hook이고 blend·modifier 뒤 마지막에 부른다(UE에는 없다 — UE는 `UpdateViewTarget`·`ModifyCamera` 재정의로 한다. 기존 계약 유지). 고정용 view는 `OnUpdateView` 전 값이라 전환 시작 때 hook이 두 번 적용되지 않는다.
 
@@ -116,7 +119,7 @@ blend(`CameraView::Blend(other, weight)` — UE `FMinimalViewInfo::BlendViewInfo
 PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "control rotation 그대로 FaceRotation"을 바꾼다:
 
 1. 입력 전달 뒤 무시 수가 0보다 크면 모은 입력을 0으로 한다(UE `PostProcessInput` — `PC:2783`).
-2. pause가 아니고 LocalPlayer가 있으면(UE `IsLocalController`): view = `ControlRotation()`, delta = 모은 입력. CameraDirector가 있으면 `ProcessViewRotation(dt, view, delta)`: modifier(37.4절) → `view += delta` → 시점 제한. `SetControlRotation(view)` → 조종 Pawn이 있으면 `FaceRotation(view, dt)`. Pawn이 없어도(관전·대기) control rotation은 바뀐다(UE와 같다).
+2. pause가 아니고 `IsLocalController()`면(네트워크 단계 전에는 늘 참 — ERD86): view = `ControlRotation()`, delta = 모은 입력. CameraDirector가 있으면 `ProcessViewRotation(dt, view, delta)`: modifier(37.4절) → `view += delta` → 시점 제한. `SetControlRotation(view)` → 조종 Pawn이 있으면 `FaceRotation(view, dt)`. Pawn이 없어도(관전·대기) control rotation은 바뀐다(UE와 같다).
 3. pause여도 모은 입력을 0으로 한다(UE pause 경로 `PC:5512`·`TickActor` 끝 `PC:5688` — 재개 때 몰아 들어가지 않는다).
 
 시점 제한(UE `LimitViewPitch`·`Yaw`·`Roll` — `PCM:1104–1120`): 축마다 `Rotator::ClampAxis(ClampAngle(angle, min, max))`. 결과는 [0, 360)이다(pitch −30은 330으로 남는다 — UE와 같다. 이 값을 읽는 Rocks 코드는 헤엄 탈출 pitch 비교 하나이고 UE `CheckWaterJump`도 같은 값을 비교한다). 편집 속성 `viewPitchMin`·`viewPitchMax`(−89.9·89.9), `viewYawMin`·`viewYawMax`(0·359.999), `viewRollMin`·`viewRollMax`(−89.9·89.9)와 setter를 둔다(UE 생성자 `PCM:58–63`). `ClampAngle`은 Core `Rotator::ClampAngle`로 더한다(UE `FMath::ClampAngle` — 범위 가운데에서 짧은 쪽으로 잰 편차를 반폭으로 자른다). XR 머리 추적 예외는 XR 단계 때다.
@@ -132,7 +135,7 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 
 ### 37.6 직전 프레임 view·camera cut
 
-- `View()`는 이번 프레임 결과, `LastFrameView()`는 그 앞 결과다(UE `CameraCachePrivate`·`LastFrameCameraCachePrivate`, `FillCameraCache` — `PCM:1047–1063`). 같은 World 시간에 두 번 갱신하면 직전 값은 앞 프레임 것을 지킨다(UE와 같다).
+- `View()`는 이번 프레임 결과, `LastFrameView()`는 그 앞 결과다(UE `CameraCachePrivate`·`LastFrameCameraCachePrivate`, `FillCameraCache` — `PCM:1047–1063`). 같은 프레임(`GameClock::FrameIndex`)에 두 번 갱신하면 직전 값은 앞 프레임 것을 지킨다(UE는 World 시간으로 같은 판정).
 - 전환 시작의 나가는 view는 직전 갱신의 고정용 view(`OnUpdateView` 전 값, 37.3절 4단계)다. `UpdateCamera`를 한 번도 하지 않았으면 기본값(원점)이다(UE와 같다).
 - `SetCameraCutThisFrame()`(UE `SetGameCameraCutThisFrame`): 표지를 세운다. 다음 `UpdateCamera`가 결과 `cameraCut`에 옮기고 표지를 내린다(ERD99). view target 전환 자체는 cut을 세우지 않는다(UE와 같다 — 순간 이동처럼 필요한 쪽이 부른다).
 
@@ -147,6 +150,9 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 7. `OnUpdateView` hook은 Rocks에만 있다(20.6절 기존 계약). 전환 고정 view는 hook 전 값이다.
 8. view target hook은 늘 짝이 맞고 상태를 다 정한 뒤 부른다. UE는 첫 blend의 임시 칸 채우기(`PCM:148–151`) 때문에 전환 취소·전환 중 즉시 전환에서 End만·Become만 받는 Actor가 생기고, hook 안 재호출은 바깥 호출의 인자와 섞인다.
 9. 시점 처리 순회도 사본을 돈다(UE는 실제 목록 index 순회).
+10. 전환 시작의 나가는 view는 가장 최근 갱신의 hook 전 결과다. UE는 `GetLastFrameCameraCacheView`(그 한 프레임 앞 결과)를 써서 한 프레임 늦은 view에서 섞기 시작한다.
+11. 재진입: modifier·hook 안에서 `UpdateCamera`·`ProcessViewRotation`을 다시 부르면 Error 로그와 함께 무시한다(UE는 정하지 않는다).
+12. `blendCompleted`는 이번 결과·직전 프레임 view를 갱신한 뒤에 낸다(받는 쪽이 `View()`로 도착 view를 읽는다). UE는 fade 진행·캐시 갱신 전에 낸다.
 
 ### 37.8 CR29b·CR29c 개요
 
@@ -164,7 +170,7 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 
 ### 37.10 시험(CR29a)
 
-`Gameplay/Tests/CameraDirectorTests.cpp`(전환 시험은 `SetViewTarget` 전에 `UpdateCamera`를 한 번 돌려 직전 view를 채운다):
+`Gameplay/Tests/CameraDirectorTests.cpp`(12개 — 구현 끝, 전환 시험은 `SetViewTarget` 전에 `UpdateCamera`를 한 번 돌려 직전 view를 채운다):
 
 - `CameraView::Blend`: 위치·fov 보간, 회전 짧은 쪽(yaw 170 → −170의 절반 = 정확히 180), constrain OR, projection 유지.
 - 비율 함수: `t = 0.25·0.5` — Linear, Cubic 0.15625·0.5, EaseIn exp 2 0.0625, EaseOut exp 2 0.5·0.7071(√0.5), EaseInOut 0.125·0.5, PreBlended 1. `blendTime` 0 = 바로.
@@ -174,3 +180,4 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 - 시점: yaw 입력 → control rotation, pitch 100 → 89.9, pitch −100 → 270.1, 무시 수(쌓인 입력도 버림), modifier `ProcessViewRotation` 참이 뒤를 막는다·사본 순회(처리 중 제거한 뒤쪽 modifier도 불림), pause 중 갱신 없고 입력도 버려진다, Pawn 없이도 control rotation 갱신, `autoManageActiveCameraTarget` 거짓이면 Possess가 view target을 바꾸지 않는다, `Rotator::ClampAngle`(Core 시험 — 감김 경계).
 - fade: 1초 0 → 1 진행(0.5초에 0.5), 끝나면 꺼지고 amount 1, hold면 켜진 채, manual, stop, audio 이벤트.
 - 직전 프레임 view·camera cut(표지 → 다음 view만 참).
+- 회귀: 전환 중 도착 대상 계산에서 modifier가 바로 전환(완료 없음·hook은 갱신 끝), +inf `blendTime`은 바로, `blendExp` 0은 기본 지수, modifier 안 재진입 무시, `UpdateCamera` 시작 확인의 Pawn Become 안 재호출이 이긴다, 순회 중 제거한 modifier의 파괴 시점(소멸 수).

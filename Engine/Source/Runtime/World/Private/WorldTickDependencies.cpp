@@ -74,6 +74,14 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "TickableSubsystems";
     case EngineStage::CameraUpdate:
         return "CameraUpdate";
+    case EngineStage::ScriptInput:
+        return "ScriptInput";
+    case EngineStage::ScriptFixedResume:
+        return "ScriptFixedResume";
+    case EngineStage::ScriptResume:
+        return "ScriptResume";
+    case EngineStage::ScriptFrameEnd:
+        return "ScriptFrameEnd";
     case EngineStage::Count:
         break;
     }
@@ -653,7 +661,7 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
     context.frameIndex = frame.frameIndex;
     context.paused = frame.paused;
     // 고정 스텝마다의 자리는 그 스텝 번호를 받는다(사용자 Fixed hook과 같다 — 15.4절).
-    if (stage == EngineStage::PhysicsSimulate) {
+    if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume) {
         context.fixedStepIndex = frame.fixedStepIndex;
     }
 
@@ -684,11 +692,27 @@ const char* TickHookName(uint8 hook) noexcept {
     return "?";
 }
 
-// 엔진 단계 자리가 그 Tick 단계의 시작(LateUpdate — Tick 항목 전)인지다(15.4절). 아니면 끝(Physics
-// — Tick 항목 뒤)이다.
+// 엔진 단계 자리가 그 Tick 단계의 시작(Tick 항목 전)인지다(15.4절). 아니면 끝(Tick 항목 뒤)이다.
 bool StageRunsAtStart(EngineStage stage) noexcept {
     return stage == EngineStage::Timers || stage == EngineStage::TickableSubsystems ||
-           stage == EngineStage::CameraUpdate;
+           stage == EngineStage::CameraUpdate || stage == EngineStage::ScriptInput ||
+           stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume;
+}
+
+// 덤프에 쓰는 자리 설명이다(15.4절).
+const char* StagePlace(EngineStage stage, bool atStart) noexcept {
+    switch (stage) {
+    case EngineStage::ScriptInput:
+        return "before starts";
+    case EngineStage::ScriptFixedResume:
+        return "before each fixed step";
+    case EngineStage::PhysicsSimulate:
+        return "after each fixed step";
+    case EngineStage::ScriptFrameEnd:
+        return "after destroy cleanup";
+    default:
+        return atStart ? "at start" : "at end";
+    }
 }
 
 // 그 단계 끝·시작의 엔진 단계 자리다(15.4절).
@@ -702,6 +726,14 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::TickableSubsystems:
     case EngineStage::CameraUpdate:
         return phase == TickPhase::LateUpdate;
+    case EngineStage::ScriptInput:
+        return phase == TickPhase::PrePhysics;
+    case EngineStage::ScriptFixedResume:
+        return phase == TickPhase::Physics;
+    case EngineStage::ScriptResume:
+        return phase == TickPhase::PostPhysics;
+    case EngineStage::ScriptFrameEnd:
+        return phase == TickPhase::PreRender;
     case EngineStage::Count:
         break;
     }
@@ -731,13 +763,10 @@ Result<void> World::DumpTickGraph(String& out) noexcept {
         for (uint32 stage = 0; written && stage < EngineStageCount; ++stage) {
             const auto kind = static_cast<EngineStage>(stage);
             if (StageBelongsTo(kind, phase) && StageRunsAtStart(kind) == atStart) {
-                // PhysicsSimulate는 고정 스텝마다 그 스텝의 Tick 항목 뒤에 돈다.
-                const char* place = atStart                                ? "at start"
-                                    : kind == EngineStage::PhysicsSimulate ? "after each fixed step"
-                                                                           : "at end";
-                written = AppendFormatted(
-                    out, "    [engine stage {} {} {}]\n", EngineStageName(kind), place,
-                    engineStages_[stage].function != nullptr ? "registered" : "empty");
+                written = AppendFormatted(out, "    [engine stage {} {} {}]\n",
+                                          EngineStageName(kind), StagePlace(kind, atStart),
+                                          engineStages_[stage].function != nullptr ? "registered"
+                                                                                   : "empty");
             }
         }
     };

@@ -1111,7 +1111,8 @@ Result<void> AggregateDynamicPins(const DynamicPinsInput& input, PinList& out) n
 
         const MaterialAttributeDefinition* definition =
             builtin ? FindBuiltinAttribute(name) : nullptr;
-        // TODO(MPQ-MaterialAggregate): 사용자 aggregate 에셋이 생기면 그 속성 타입을 쓴다.
+        // 사용자 aggregate 칸은 Any다: 스키마는 에셋을 열지 않고 번역이 칸 형으로 맞춘다(6.12절
+        // 개정 88).
         const MaterialPinType type = definition ? definition->type : MaterialPinType::Any;
         auto key = Intern(input.names, name);
         if (!key) {

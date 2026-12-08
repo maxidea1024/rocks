@@ -29,7 +29,7 @@ public:
         SharedPtr<TextLabel> shortcut{};
         SharedPtr<TextLabel> description{};
         ElementChild content{};
-        // 없으면 text일 때 DefaultToolTipStyle(), content일 때 ContentToolTipStyle()이다.
+        // 없으면 DefaultToolTipStyle()이다(모든 툴팁이 같은 모양 — 9.1절 UW4t 정정).
         const ToolTipStyle* style = nullptr;
         ElementArgs common{};
     };
@@ -42,8 +42,7 @@ public:
     const ToolTipStyle& GetStyle() const noexcept;
 
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
-    // 자식이 물려받는 전경색은 스타일 글자색이다(밝은 바탕의 내용 툴팁도 읽히게 — UE SBorder
-    // ForegroundColor).
+    // 자식이 물려받는 전경색은 스타일 글자색이다(바탕과 대비되는 색 — UE SBorder ForegroundColor).
     ColorRef GetForegroundColor() const noexcept override;
 
 private:

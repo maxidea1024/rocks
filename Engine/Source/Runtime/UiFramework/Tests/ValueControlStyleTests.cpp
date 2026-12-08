@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
 #include <UiFramework/Controls/ProgressBar.h>
+#include <UiFramework/Controls/RadialSlider.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Controls/Slider.h>
 
@@ -189,6 +190,50 @@ TEST(UiFramework_ThrobberDefaultPieceIsCircle) {
     // 조각은 8x8 원(높이 절반 반경)이다(UE "Throbber.CircleChunk" 8x8).
     CHECK(list.Boxes()[0].roundedBox);
     CHECK(list.Boxes()[0].cornerRadius.x == list.Boxes()[0].roundedSize.y * 0.5f);
+}
+
+// 원형 슬라이더 호는 안티에일리어싱 꺾은선 둘(트랙·진행)이고 손잡이는 원이다(9.1절 — UE
+// SRadialSlider MakeLines; 2026-12-08 회전 사각형 조각·사각 손잡이를 고침). 끝 값이면 빈 쪽은
+// 그리지 않는다.
+TEST(UiFramework_RadialSliderPaintsSmoothArcAndRoundThumb) {
+    SystemAllocator allocator;
+    RadialSlider slider(allocator);
+    REQUIRE(slider.Construct({.value = 0.5f}));
+    REQUIRE(slider.Arrange(Geometry::Root({48, 48}, {})));
+    PaintList list(allocator);
+    REQUIRE(slider.Paint(list, 0));
+    usize lines = 0;
+    usize plainBoxes = 0;
+    const PaintBox* thumb = nullptr;
+    for (const PaintBox& box : list.Boxes()) {
+        if (box.kind == PaintBoxKind::Lines) {
+            ++lines;
+            CHECK(box.lineAntialias && box.pointCount > 8);
+        } else if (box.roundedBox) {
+            thumb = &box;
+        } else {
+            ++plainBoxes;
+        }
+    }
+
+    CHECK(lines == 2 && plainBoxes == 0);
+    REQUIRE(thumb);
+    CHECK(thumb->roundedSize.x == thumb->roundedSize.y);
+    CHECK(thumb->cornerRadius == Vec4(thumb->roundedSize.x * 0.5f, thumb->roundedSize.x * 0.5f,
+                                      thumb->roundedSize.x * 0.5f, thumb->roundedSize.x * 0.5f));
+    const float edgeValues[] = {0.0f, 1.0f};
+    for (const float value : edgeValues) {
+        REQUIRE(slider.SetValue(value));
+        REQUIRE(slider.Arrange(Geometry::Root({48, 48}, {})));
+        PaintList edge(allocator);
+        REQUIRE(slider.Paint(edge, 0));
+        usize edgeLines = 0;
+        for (const PaintBox& box : edge.Boxes()) {
+            edgeLines += box.kind == PaintBoxKind::Lines ? 1 : 0;
+        }
+
+        CHECK(edgeLines == 1);
+    }
 }
 
 } // namespace rocks::ui
