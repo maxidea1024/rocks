@@ -6,6 +6,9 @@
 
 namespace rocks::editor {
 
+// 에셋 번호가 없음을 뜻한다(모델 FindItemByKey).
+inline constexpr uint32 AssetBrowserNoItem = ~uint32{0};
+
 // Asset Browser 에셋 하나다(Docs/Design/RocksStrata 22.5절 ST8a4 4 — 색인 항목 하나). 색인 항목
 // 포인터를 프레임 너머로 쥐지 않으려고 표시에 쓰는 값을 복사해 둔다. 번호(모델 ItemAt)는 Rebuild
 // 사이에서만 유효하고, 키(viewKey)는 다시 만들어도 같은 에셋이면 같다.
