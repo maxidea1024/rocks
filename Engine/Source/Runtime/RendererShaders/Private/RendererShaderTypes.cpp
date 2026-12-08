@@ -436,6 +436,10 @@ constexpr shader::ShaderTypeDesc SkyCubeFilterComputeDesc =
     MakeSkyLightCaptureCompute(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
 constexpr shader::ShaderTypeDesc SkyIrradianceComputeDesc =
     MakeSkyLightCaptureCompute(SkyIrradianceComputeType, "SkyIrradianceCompute");
+constexpr shader::ShaderTypeDesc ReflectionCaptureFaceComputeDesc =
+    MakeSkyLightCaptureCompute(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
+constexpr shader::ShaderTypeDesc ReflectionCaptureCopyComputeDesc =
+    MakeSkyLightCaptureCompute(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
 
 constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -541,6 +545,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyCubeDownsampleComputeDesc,
                                                    &SkyCubeFilterComputeDesc,
                                                    &SkyIrradianceComputeDesc,
+                                                   &ReflectionCaptureFaceComputeDesc,
+                                                   &ReflectionCaptureCopyComputeDesc,
                                                    &PostHistogramComputeDesc,
                                                    &EyeAdaptationComputeDesc,
                                                    &CombineLutComputeDesc,

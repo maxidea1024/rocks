@@ -493,6 +493,19 @@ Result<void> FilePackageBulkStore::Detach(AssetDiagnostic* failure) noexcept {
     return Result<void>::Success();
 }
 
+usize FilePackageBulkStore::UnloadedCount() const noexcept {
+    if (!IsAttached()) {
+        return 0;
+    }
+
+    usize count = 0;
+    for (const UniquePtr<Slot>& slot : slots_) {
+        count += !slot->loaded && slot->fileId != 0 ? 1 : 0;
+    }
+
+    return count;
+}
+
 Result<uint32> FilePackageBulkStore::FileBulkId(const BulkDataRef& ref) const noexcept {
     const usize* index = table_.Find(ref.bulkId);
     if (index == nullptr) {

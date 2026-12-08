@@ -9,7 +9,7 @@ namespace rocks::render {
 
 ReflectionCaptureTable::ReflectionCaptureTable(Allocator& allocator) noexcept
     : generations_(allocator), alive_(allocator), descs_(allocator), orders_(allocator),
-      versions_(allocator) {
+      versions_(allocator), capturedVersions_(allocator), slots_(allocator), slotUsed_(allocator) {
 }
 
 const char* ReflectionCaptureTable::ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept {
@@ -76,6 +76,21 @@ Result<void> ReflectionCaptureTable::Reserve(const SceneChangeList& changes) noe
         return reserved;
     }
 
+    if (auto reserved = capturedVersions_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = slots_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    const usize oldRows = slots_.Size();
+    (void)capturedVersions_.TryResize(rows);
+    (void)slots_.TryResize(rows);
+    for (usize row = oldRows; row < rows; ++row) {
+        slots_[row] = ReflectionCaptureNoSlot;
+    }
+
     (void)generations_.TryResize(rows);
     (void)alive_.TryResize(rows);
     (void)descs_.TryResize(rows);
@@ -111,6 +126,8 @@ void ReflectionCaptureTable::Apply(const SceneChangeList& changes) noexcept {
         }
 
         alive_[id.slot.index] = false;
+        capturedVersions_[id.slot.index] = 0;
+        ReleaseSlot(id.slot.index);
         --liveCount_;
     }
 
@@ -159,6 +176,125 @@ void ReflectionCaptureTable::Apply(const SceneChangeList& changes) noexcept {
         descs_[update.id.slot.index] = update.desc;
         versions_[update.id.slot.index] = ++nextVersion_;
     }
+}
+
+void ReflectionCaptureTable::ReleaseSlot(uint32 row) noexcept {
+    const uint32 slot = slots_[row];
+    if (slot != ReflectionCaptureNoSlot) {
+        slotUsed_[slot] = false;
+        slots_[row] = ReflectionCaptureNoSlot;
+    }
+}
+
+Result<uint32> ReflectionCaptureTable::AcquireSlot() noexcept {
+    for (uint32 slot = 0; slot < slotUsed_.Size(); ++slot) {
+        if (!slotUsed_[slot]) {
+            slotUsed_[slot] = true;
+            return Result<uint32>::Success(slot);
+        }
+    }
+
+    if (auto pushed = slotUsed_.TryPushBack(true); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(slotUsed_.Size() - 1));
+}
+
+Result<void> ReflectionCaptureTable::PlanCaptures(bool skyLightPresent, double skyDistanceThreshold,
+                                                  uint32 limit, uint32 capturesPerFrame,
+                                                  ReflectionCapturePlan& out) noexcept {
+    out.captures.Clear();
+    out.shadingRows.Clear();
+    out.slotCount = 0;
+    out.recaptureAll = false;
+    auto sorted = BuildSortedRows(limit, out.shadingRows);
+    if (!sorted) {
+        return Result<void>::Failure(sorted.Error());
+    }
+
+    out.dropped = sorted.Value();
+    // 용량을 먼저 확보한다(아래는 표 상태를 바꾸므로 중간 실패가 없어야 한다).
+    if (auto reserved = out.captures.TryEnsureCapacity(out.shadingRows.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = slotUsed_.TryEnsureCapacity(alive_.Size()); !reserved) {
+        return reserved;
+    }
+
+    const bool skyChanged = !skyKnown_ || skyPresent_ != skyLightPresent ||
+                            (skyLightPresent && skyThreshold_ != skyDistanceThreshold);
+    if (skyChanged && skyKnown_) {
+        // 내용 판을 올려 모두 대기로 넣는다(다시 찍을 때까지 옛 cube로 셰이딩한다).
+        out.recaptureAll = true;
+        for (uint32 row = 0; row < alive_.Size(); ++row) {
+            if (alive_[row]) {
+                versions_[row] = ++nextVersion_;
+            }
+        }
+    }
+
+    skyKnown_ = true;
+    skyPresent_ = skyLightPresent;
+    skyThreshold_ = skyDistanceThreshold;
+    // 한도 밖으로 밀린 행은 slot을 놓는다(다시 들어오면 다시 찍는다).
+    for (uint32 row = 0; row < alive_.Size(); ++row) {
+        if (!alive_[row] || slots_[row] == ReflectionCaptureNoSlot) {
+            continue;
+        }
+
+        bool kept = false;
+        for (const uint32 shading : out.shadingRows) {
+            kept = kept || shading == row;
+        }
+
+        if (!kept) {
+            ReleaseSlot(row);
+            capturedVersions_[row] = 0;
+        }
+    }
+
+    // 대기(찍은 판 ≠ 내용 판)를 내용 판 오름차순으로 고른다.
+    for (const uint32 row : out.shadingRows) {
+        if (capturedVersions_[row] != versions_[row]) {
+            (void)out.captures.TryPushBack(ReflectionCaptureJob{row, ReflectionCaptureNoSlot});
+        }
+    }
+
+    algo::Sort(out.captures.View(), [this](const ReflectionCaptureJob& left,
+                                           const ReflectionCaptureJob& right) noexcept {
+        return versions_[left.row] != versions_[right.row]
+                   ? versions_[left.row] < versions_[right.row]
+                   : left.row < right.row;
+    });
+    if (capturesPerFrame != 0 && out.captures.Size() > capturesPerFrame) {
+        (void)out.captures.TryResize(capturesPerFrame);
+    }
+
+    for (ReflectionCaptureJob& job : out.captures) {
+        if (slots_[job.row] == ReflectionCaptureNoSlot) {
+            // 용량을 확보했으므로 실패하지 않는다.
+            auto slot = AcquireSlot();
+            slots_[job.row] = slot ? slot.Value() : ReflectionCaptureNoSlot;
+        }
+
+        job.slot = slots_[job.row];
+        capturedVersions_[job.row] = versions_[job.row];
+    }
+
+    // 셰이딩은 찍힌 행만이다(정렬 순서 유지).
+    usize kept = 0;
+    for (usize index = 0; index < out.shadingRows.Size(); ++index) {
+        const uint32 row = out.shadingRows[index];
+        if (capturedVersions_[row] != 0 && slots_[row] != ReflectionCaptureNoSlot) {
+            out.shadingRows[kept++] = row;
+            out.slotCount = slots_[row] + 1 > out.slotCount ? slots_[row] + 1 : out.slotCount;
+        }
+    }
+
+    (void)out.shadingRows.TryResize(kept);
+    return Result<void>::Success();
 }
 
 Result<uint32> ReflectionCaptureTable::BuildSortedRows(uint32 limit,

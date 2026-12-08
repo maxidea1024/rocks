@@ -82,6 +82,12 @@ ROCKS_RENDERER_API const char* ValidateViewDesc(const ViewDesc& desc) noexcept;
 // view를 계약 위반으로 뺀다.
 ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept;
 
+// desc의 cameraRotation 대신 translated world → view 회전 행렬(행 벡터, view x 오른쪽·y 위·z 앞)을
+// 쓴다(반사 capture face — UE CalcCubeFaceViewRotationMatrix를 Rotator·roll 없이 그대로, 30.3절
+// RS7b2). 그 밖은 MakeRenderView와 같다.
+ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc,
+                                                     const Mat4d& translatedWorldToView) noexcept;
+
 // View 상수 CPU 값을 채운다(22.4절 — 21.8절 칸). previous는 이전 프레임 view(처음·cut·빠진
 // 프레임이면 current와 같은 값), frame은 렌더러 프레임 번호다.
 ROCKS_RENDERER_API void FillViewConstants(const RenderView& current, const RenderView& previous,

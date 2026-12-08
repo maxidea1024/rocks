@@ -54,10 +54,13 @@ float4 SkyAtmospherePixel(float4 svPosition : SV_Position) : SV_Target0 {
     } else {
         const float3 direction = SkyScreenDirection(ndc);
         float3 position = atmosphereCameraPlanetKm.xyz;
-        luminance = SkyLightDiskLuminance(position, direction, atmosphereLight0Direction,
-                                          atmosphereLight0DiskLuminance.xyz) +
-                    SkyLightDiskLuminance(position, direction, atmosphereLight1Direction,
-                                          atmosphereLight1DiskLuminance.xyz);
+        // 반사 capture face view는 광원 원반을 그리지 않는다(UE capture mask — SkyAtmosphere.usf:361,
+        // 태양 specular 이중 계산 방지, Renderer 30.3절 RS7b2).
+        const float diskScale = reflectionCaptureParameters.x != 0u ? 0.0 : 1.0;
+        luminance = diskScale * (SkyLightDiskLuminance(position, direction, atmosphereLight0Direction,
+                                                       atmosphereLight0DiskLuminance.xyz) +
+                                 SkyLightDiskLuminance(position, direction, atmosphereLight1Direction,
+                                                       atmosphereLight1DiskLuminance.xyz));
         const float viewHeight = length(position);
         if (viewHeight < SkyTopRadiusKm() * SkyPlanetRadiusRatioSafeEdge) {
             // FASTSKY: sky view LUT.

@@ -284,7 +284,11 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabRemoveNotAllowed,
     PrefabOverrideLimit,
     PrefabOverridePathInvalid,
-    PrefabEditScopeViolation
+    PrefabEditScopeViolation,
+    // 에디터 저장(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절, 오류): 대상 파일이
+    // 사라졌거나 바뀌어 아직 읽지 않은 bulk를 저장할 수 없다(StaleHandle — section Bulk, detail =
+    // 읽지 않은 수).
+    LostBulk
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

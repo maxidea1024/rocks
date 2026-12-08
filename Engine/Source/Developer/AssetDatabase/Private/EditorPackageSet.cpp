@@ -702,9 +702,10 @@ void EditorPackageSet::CommitRelocate(EditorRelocation& plan) noexcept {
 Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile,
                                            AssetDiagnostic* failure) noexcept {
     for (EditorPackageInfo& info : open_) {
-        // 저장하지 않은 새 패키지는 파일이 없다.
-        if (info.unsaved || info.store == nullptr || fromFile.IsEmpty() || info.mount != mount ||
-            !IsSameOrUnder(info.fileName.View(), fromFile)) {
+        // 저장하지 않은 새 패키지는 파일이 없다. missing 패키지도 떼어 읽을 파일이 없다(읽지 않은
+        // bulk는 저장 판정이 LostBulk로 거부한다 — 19장 19.6절).
+        if (info.unsaved || info.missing || info.store == nullptr || fromFile.IsEmpty() ||
+            info.mount != mount || !IsSameOrUnder(info.fileName.View(), fromFile)) {
             continue;
         }
 
@@ -1327,23 +1328,21 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, synced.Error());
     }
 
-    // 경로: 색인에 같은 경로 키가 있거나(둘 이상이면 AlreadyExists) 저장하지 않은 새 패키지와
-    // 겹친다.
+    // 경로: 색인에 같은 경로 키가 있거나(둘 이상이면 AlreadyExists) 열린 패키지(저장하지 않은 새
+    // 패키지·missing)가 점유한다.
     auto indexed = config_.index->FindByPath(path);
     if (indexed || indexed.Error() == ErrorCode::AlreadyExists) {
         return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
     }
 
-    for (const EditorPackageInfo& info : open_) {
-        if (info.unsaved) {
-            auto other = ParseLogicalPath(*allocator_, info.logicalPath.View());
-            if (!other) {
-                return fail(AssetDiagnosticCode::None, other.Error());
-            }
+    {
+        auto occupied = FindPathOwner(path, AssetId{});
+        if (!occupied) {
+            return fail(AssetDiagnosticCode::None, occupied.Error());
+        }
 
-            if (other.Value() == path) {
-                return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
-            }
+        if (!occupied.Value().IsNull()) {
+            return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
         }
     }
 
@@ -1727,19 +1726,17 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
                     info.unresolved[0].target);
     }
 
-    // 대상: 저장하지 않은 새 패키지 경로(같은 키)도 점유다(첫 저장이 같은 파일을 만든다).
-    for (const EditorPackageInfo& other : open_) {
-        if (!other.unsaved) {
-            continue;
+    // 대상: 저장하지 않은 새 패키지 경로·missing 패키지 파일(같은 키)도 점유다(첫 저장·다음 저장이
+    // 같은 파일을 만든다).
+    {
+        auto occupied = FindPathOwner(target, AssetId{});
+        if (!occupied) {
+            return fail(AssetDiagnosticCode::None, occupied.Error());
         }
 
-        auto path = ParseLogicalPath(allocator, other.logicalPath.View());
-        if (!path) {
-            return fail(AssetDiagnosticCode::None, path.Error());
-        }
-
-        if (path.Value().Key() == target.Key()) {
-            return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists, other.id);
+        if (!occupied.Value().IsNull()) {
+            return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists,
+                        occupied.Value());
         }
     }
 
@@ -2153,6 +2150,17 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         if (!expected && !options.overwriteExternal) {
             return fail(AssetDiagnosticCode::ExternalModification, ErrorCode::StaleHandle);
         }
+
+        // 대상이 열 때의 파일이 아니면(사라짐·바뀜) 아직 읽지 않은 bulk는 옛 내용을 읽을 길이
+        // 없다. 캐시에 옛 핸들이 남았는지에 기대지 않고 늘 거부한다(19.6절 — 결정성).
+        if (state != EditorFileCheck::Same && info.store != nullptr) {
+            if (const usize unloaded = info.store->UnloadedCount(); unloaded != 0) {
+                diagnostic = EditorDiagnostic(AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle,
+                                              id, static_cast<uint32>(PackageSectionKind::Bulk));
+                diagnostic.detail = unloaded;
+                return Result<void>::Failure(ErrorCode::StaleHandle);
+            }
+        }
     }
 
     // extra 의존 = hook의 Build 의존 + 열 때 읽은 ImportOwner.
@@ -2190,6 +2198,17 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
         return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
     }
 
+    // missing 패키지(색인이 행을 뺐어도)의 파일 이름도 점유다(19.6절 — 다른 id가 같은 파일을 쓰지
+    // 않게).
+    auto occupied = FindPathOwner(path, id);
+    if (!occupied) {
+        return fail(AssetDiagnosticCode::None, occupied.Error());
+    }
+
+    if (!occupied.Value().IsNull()) {
+        return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
+    }
+
     plan.mount = path.GetMount();
     const StringView content = config_.layout->ContentDirectory(plan.mount);
     const StringView target = plan.target.View();
@@ -2200,6 +2219,29 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
     }
 
     return Result<void>::Success();
+}
+
+Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path,
+                                                AssetId self) const noexcept {
+    for (const EditorPackageInfo& info : open_) {
+        if (info.id == self || (!info.unsaved && !info.missing)) {
+            continue;
+        }
+
+        // 새 패키지는 첫 저장의 논리 경로, missing은 파일 이름의 논리 경로다.
+        auto other = info.unsaved
+                         ? ParseLogicalPath(*allocator_, info.logicalPath.View())
+                         : config_.layout->TryMakeLogicalPath(info.mount, info.fileName.View());
+        if (!other) {
+            return Result<AssetId>::Failure(other.Error());
+        }
+
+        if (other.Value().Key() == path.Key()) {
+            return Result<AssetId>::Success(info.id);
+        }
+    }
+
+    return Result<AssetId>::Success(AssetId{});
 }
 
 Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, AssetId asset,
@@ -2739,9 +2781,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return fail(AssetDiagnosticCode::None, step.Error());
     }
 
-    // 새 파일(새 패키지·복제)은 부모 디렉터리를 만든다(ID 수정은 같은 파일이다).
+    // 부모 디렉터리를 만든다(새 패키지·복제, 그리고 폴더째 지워진 missing·덮어쓰기 대상 — 19.6절,
+    // 있으면 그대로). ID 수정은 방금 연 같은 파일이다.
     const StringView target = plan.target.View();
-    if (info.unsaved || (duplicate != nullptr && !duplicate->closeSource)) {
+    if (duplicate == nullptr || !duplicate->closeSource) {
         if (auto made =
                 platform::MakeDirectoryTree(files, target.Data(), EditorParentBytes(target));
             !made) {
