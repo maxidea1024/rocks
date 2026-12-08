@@ -882,6 +882,7 @@ TEST(SpawnPrefab_FillsLeaseOfArchetypeEntry) {
 namespace {
 
 // 공급 계약 위반 공급이다(원형은 프리팹, lease는 다른 에셋 — SpawnPrefabPlacement가 거부한다).
+// other가 null이면 lease 없이 원형만 준다.
 struct MismatchSupply {
     PrefabWorld* prefabs = nullptr;
     const AssetLease* prefab = nullptr;
@@ -892,21 +893,28 @@ Result<PrefabPlacementSource> ResolveMismatch(AssetId, AssetDiagnostic* failure,
                                               void* user) noexcept {
     const MismatchSupply& supply = *static_cast<const MismatchSupply*>(user);
     auto archetype = GetLeasedPrefabArchetype(*supply.prefabs, *supply.prefab, failure);
-    auto lease = supply.prefabs->Assets()->DuplicateLease(*supply.other);
-    if (!archetype || !lease) {
+    if (!archetype) {
         return Result<PrefabPlacementSource>::Failure(ErrorCode::InvalidArgument);
     }
 
     PrefabPlacementSource source;
     source.archetype = Move(archetype.Value());
-    source.lease = Move(lease.Value());
+    if (supply.other != nullptr) {
+        auto lease = supply.prefabs->Assets()->DuplicateLease(*supply.other);
+        if (!lease) {
+            return Result<PrefabPlacementSource>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        source.lease = Move(lease.Value());
+    }
+
     return Result<PrefabPlacementSource>::Success(Move(source));
 }
 
-// 배치 기록 하나다(프리팹 PrefabId).
-bool MakePlacement(Guid instance, PrefabPlacement& out) noexcept {
+// 배치 기록 하나다(기본은 프리팹 PrefabId).
+bool MakePlacement(Guid instance, PrefabPlacement& out, uint64 prefab = PrefabId) noexcept {
     out.instanceGuid = instance;
-    return out.prefab.TryAssign(FixedId(PrefabId), StringView()).IsOk();
+    return out.prefab.TryAssign(FixedId(prefab), StringView()).IsOk();
 }
 
 constexpr Guid LeasedInstance{0x4c534550ull, 1};
@@ -917,7 +925,8 @@ constexpr Guid LateInstance{0x4c534550ull, 2};
 // 게임 형태 배치 원형 공급(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3): 상주 lease로
 // 원형을 공급하면 배치 spawn의 장부가 lease 사본을 쥐어 호출자 lease를 놓아도 단위가 남고, 인스턴스
 // Actor가 모두 사라지면 다음 Pump가 Discard한다. 상주가 아닌 prefab은 NotReady 실패이고, 편집기
-// 형태 PrefabWorld는 Unsupported, 공급 lease가 배치 에셋과 다르면 InvalidArgument다.
+// 형태 PrefabWorld는 Unsupported, 공급 lease나 원형(lease 없음)이 배치 에셋과 다르면
+// InvalidArgument다.
 TEST(PrefabPlacement_GameSupplyHoldsLease) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -969,6 +978,15 @@ TEST(PrefabPlacement_GameSupplyHoldsLease) {
               ErrorCode::InvalidArgument);
         CHECK(scene.prefabs->InstanceCount() == 0);
         CHECK(wrong.Value()->Stats().failed == 1);
+
+        // lease 없이 준 원형이 배치 에셋(PlainId)의 것이 아니어도 InvalidArgument다.
+        mismatch.other = nullptr;
+        PrefabPlacement plain(env.allocator);
+        REQUIRE(MakePlacement(LeasedInstance, plain, PlainId));
+        CHECK(SpawnPrefabPlacement(*wrong.Value(), level, plain).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.prefabs->InstanceCount() == 0);
+        CHECK(wrong.Value()->Stats().failed == 2);
     }
 
     auto placements = PrefabLevelPlacements::Create(env.allocator, *scene.prefabs,

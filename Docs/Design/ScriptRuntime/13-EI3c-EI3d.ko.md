@@ -279,4 +279,4 @@
   - 512 byte 넘는 frame(Transform 일곱)의 heap 길을 본다.
   - EMIT 훅 안의 수명 통로 Destroy는 WrongContext이고, instance·블록이 남아 다음 발행이 전달된다.
   - `ScriptClassEvent_HostOps`의 inbox warm-up은 뺐다.
-- **다음:** EI3e(11장 14절 — 엔진 변경 → VM Changed).
+- **다음:** EI3e(14장 18절 — 엔진 변경 → VM Changed).

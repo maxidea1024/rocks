@@ -114,6 +114,10 @@ uint32 ScriptRuntime::EngineEventRepairs() const noexcept {
     return eventLinks_ == nullptr ? 0 : eventLinks_->RepairSlots();
 }
 
+uint32 ScriptRuntime::EngineWatchSlots() const noexcept {
+    return eventLinks_ == nullptr ? 0 : eventLinks_->WatchSlots();
+}
+
 uint64 ScriptRuntime::DroppedEngineEvents() const noexcept {
     return session_.DroppedNativeEvents() +
            (eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries());

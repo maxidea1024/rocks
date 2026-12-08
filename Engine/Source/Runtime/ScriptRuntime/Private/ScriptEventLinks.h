@@ -3,7 +3,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Delegate.h>
+#include <Object/FieldNotifications.h>
 #include <Object/RuntimeTypeOps.h>
+#include <ScriptRuntime/ScriptHost.h>
 
 namespace rocks {
 
@@ -42,6 +44,8 @@ public:
 
     // 스크립트 단계의 VM 진입 앞이다: 버림 Warning 표지를 내리고 살아 있는 발행자의 수리 대기
     // 칸을 다시 구독한다(죽은 발행자의 정리는 진입 뒤 — 이월된 마지막 항목이 먼저 전달된다).
+    // Changed 칸은 죽은 발행자를 상한만큼 돌아보고(18절 e1-D8) dirty 칸을 값으로 판정해 바뀐 것만
+    // VM에 넣는다(e1-D6).
     void BeginStage() noexcept;
     // 바깥 진입 끝(전달·통지 뒤)이다: 수리 대기 칸을 다시 구독하거나 죽은 발행자의 연결을 지운다.
     void EndEntry() noexcept;
@@ -54,6 +58,11 @@ public:
     // 수리 대기 칸 수다(진단).
     uint32 RepairSlots() const noexcept {
         return repairCount_;
+    }
+
+    // Changed 칸 수다(감시 중인 (발행자, 엔진 필드) — 진단, CN-D21 사본 비용).
+    uint32 WatchSlots() const noexcept {
+        return watchCount_;
     }
 
     // host가 전달하지 못하고 버린 엔진 발행 수다(인자 복사·변환 실패 — 누적, 진단. VM 상한으로
@@ -85,6 +94,25 @@ private:
         uint32 generation = 0;
         uint32 next = 0; // 같은 발행자의 다음 칸, 또는 빈 목록의 다음 칸
         SlotState state = SlotState::Free;
+        // Changed 칸(18절 e1-D4·e1-D5): CN 구독, 통지 뒤 판정 전 표지, 마지막으로 전달한(또는
+        // 구독 때 읽은) 값의 사본(known일 때 — Buf는 이 칸이 참조 하나를 쥔다).
+        bool watch = false;
+        bool dirty = false;
+        bool known = false;
+        FieldNotifyHandle notify;
+        uint64 scalars[ScriptHost::MaxChangedSlots] = {};
+        uint64 ref = 0;
+        sparks::VmBuffer* buffer = nullptr;
+    };
+
+    // CN 통지 대상이다(칸 key만 쥔다 — 통지는 Registry 쓰기 안이라 표지만 세운다, e1-D4).
+    struct WatchTarget {
+        ScriptEventLinks* links = nullptr;
+        uint64 key = 0;
+
+        void operator()(ObjectHandle, Guid) const noexcept {
+            links->MarkDirty(key);
+        }
     };
 
     struct LostLink {
@@ -114,6 +142,16 @@ private:
     // subscribe 오류다.
     ErrorCode Subscribe(uint32 index) noexcept;
     void Repair(bool dropLost) noexcept;
+    // Changed 칸: CN 구독 열기(Subscribe가 부른다), 통지 표지, 값 읽기·비교(changed — 사본과
+    // 다르면 사본을 바꾸고 참), 죽은 발행자 돌아보기, dirty 판정·전달, 칸 비우기 전 정리.
+    ErrorCode SubscribeWatch(uint32 index, const ScriptHost::EventBinding& event) noexcept;
+    void MarkDirty(uint64 key) noexcept;
+    Result<void> CompareWatch(uint32 index, const ScriptHost::EventBinding& event,
+                              bool& changed) noexcept;
+    void SweepWatches() noexcept;
+    void FlushWatches() noexcept;
+    void DropWatch(uint32 index) noexcept;
+    void NoteWatchRead(const ScriptHost::EventBinding& event, ErrorCode error) noexcept;
     void Deliver(uint64 key, const void* frame, ErrorCode error) noexcept;
     // count면 이 표의 버림 수에 더한다(VM이 버린 것은 VM이 센다).
     void NoteDrop(const char* what, ErrorCode error, bool count = true) noexcept;
@@ -125,6 +163,9 @@ private:
     uint32 freeHead_ = NoSlot;
     usize liveSlots_ = 0;
     uint32 repairCount_ = 0;
+    uint32 watchCount_ = 0;
+    uint32 dirtyCount_ = 0;
+    uint32 sweepCursor_ = 0;
     usize outstanding_ = 0; // release를 기다리는 엔진 항목(넘긴 구독자) 수
     bool warnedInStage_ = false;
     uint64 droppedDeliveries_ = 0;
