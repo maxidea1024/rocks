@@ -234,6 +234,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CameraShakeSourceComponent::attenuation_",
+      "id": "91dc658bbbfb45b4a046bec7e7da52fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeSourceComponent::autoStart_",
+      "id": "f06ebdfc117e4d138b29474e85d398f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeSourceComponent::cameraShake_",
+      "id": "e8be37f8b80b44bd96d9ffb604be9eaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeSourceComponent::innerAttenuationRadius_",
+      "id": "dd339ddc3fcc4bde91878a08988e937e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeSourceComponent::outerAttenuationRadius_",
+      "id": "a72e4dcc6e314bd89eb29128ed1f53f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Character::crouchEnded",
       "id": "97b06a93a2d44a52b7869fd0fb821c11",
       "aliases": [],
@@ -983,6 +1018,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CameraShakeAttenuation",
+      "id": "82da0e9e101344e98377110ce18c09c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CameraShakeDefinition",
       "id": "118f971d68f94f17acd80eeb701e99ec",
       "aliases": [],
@@ -1013,6 +1055,13 @@
       "kind": "type",
       "name": "rocks::CameraShakePlaySpace",
       "id": "840982fe43ea442d96f70ead82b6e24e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakeSourceComponent",
+      "id": "03a95eb01ccc44ab99086d65a040feae",
       "aliases": [],
       "retired": false
     },

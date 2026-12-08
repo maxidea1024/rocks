@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 86(2026-12-08): EI3b1을 b1a(World 수명 통로)·b1b(ScriptRuntime 통로 구현)·b1c(ScriptWorld)·b1d(`@tick`)로 나누고 b1a 설계(11장 14절) — Core `RuntimeExternalInstanceOps` 수명 칸, 준비 hook은 C++ 뒤·정리 hook은 C++ 앞, 선언 Tick만 등록, Start Pending의 Tick 보류와 `CompleteExternalStart`.
 - 개정 85(2026-12-08): EI3a 설계(11장 14절) — World 엔진 단계 자리 넷(`ScriptInput`·`ScriptFixedResume`·`ScriptResume`·`ScriptFrameEnd`)의 위치·문맥·pause 규칙, Tick 안 파괴 정리 반복 상한(프레임마다 64 round, 우회 파괴 복구 정리와 공유), EngineRuntime 7.4·15.4절·ERD102 요청.
 - 개정 84(2026-12-08): EI3 계획(11장 14절, 교차 검토 반영) — 새 모듈 ScriptWorld, session은 World 위 `ScriptSession`이 소유, World 수명 dispatch의 일반 외부 instance 수명 통로(엔진 기반 무관), 하위 단계 EI3a 엔진 단계 경계·b1 통로·단계·b2 지연 적용·격리·종료·c Delegate C1–C4·d1 native 이벤트·d2 Sparks 이벤트 엔진 노출·e 엔진 변경 Changed(EI2f11 이동)·f 그 밖의 수명 타입·g 공유 등록·추적.
 - 개정 83(2026-12-08): EI2g 설계(10장 — 런타임 노출 표지 FieldFlags·FunctionFlags, Sparks 등록 타입 표지, host 링크 검사와 쓰기·생성 쓰기 참조 표지 — 교차 검토 반영).

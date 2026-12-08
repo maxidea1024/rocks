@@ -885,6 +885,64 @@ ROCKS_OBJECTRUNTIME_API const void* ErasedValueNativeType() noexcept;
 ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
 } // namespace detail
 
+// 외부 instance의 엔진 수명 hook 종류다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1a —
+// 엔진 수명 dispatch가 C++ 가상 함수와 함께 부른다). 비트 합(1 << 값)이 선언한 hook이다.
+enum class ExternalLifecycleHook : uint8 {
+    Awake,
+    Enable,
+    Start,
+    Tick,
+    FixedTick,
+    LateTick,
+    Disable,
+    Destroy,
+    Count
+};
+
+inline constexpr uint32 ExternalLifecycleHookBit(ExternalLifecycleHook hook) noexcept {
+    return uint32{1} << static_cast<uint32>(hook);
+}
+
+// 모든 hook 비트다(등록 검사 — 범위 밖 비트는 InvalidArgument).
+inline constexpr uint32 ExternalLifecycleAllHooks =
+    (uint32{1} << static_cast<uint32>(ExternalLifecycleHook::Count)) - 1;
+
+// Destroy hook이 받는 정리 이유다(엔진 계층의 정리 이유를 그 계층이 옮긴다 — World
+// EndPlayReason은 switch로 옮긴다, 값 동기에 기대지 않는다).
+enum class ExternalEndReason : uint8 {
+    Destroyed,
+    LevelTransition,
+    RemovedFromWorld,
+    Quit,
+    TryoutEnded
+};
+
+// 수명 통로 한 번의 인자다.
+struct ExternalLifecycleCall {
+    ExternalLifecycleHook hook = ExternalLifecycleHook::Awake;
+    // Tick 계열의 경과 시간(초)이다.
+    double deltaSeconds = 0.0;
+    // Destroy의 정리 이유다.
+    ExternalEndReason endReason = ExternalEndReason::Destroyed;
+    // Awake: 값을 decode하지 않은 새 객체다(통로가 새 객체 초기화를 부를지 정한다 — 로드·편입·
+    // 복원은 거짓).
+    bool fresh = false;
+    // Awake·Enable: 그 객체를 처음 활성화하는 생성·편입 묶음 안이다(재활성화면 거짓). 이때의
+    // Faulted는 그 생성의 실패다.
+    bool spawning = false;
+};
+
+// 수명 통로의 결과다.
+enum class ExternalLifecycleOutcome : uint8 {
+    Done,
+    // Start만: hook이 정지했다(완료는 통로 쪽이 엔진 계층에 따로 알린다 — World
+    // CompleteExternalStart).
+    Pending,
+    // Awake와 spawning Enable만: hook fault·실패로 그 생성이 실패한다(SL 5.1절 SD43). 그 밖의 hook
+    // fault는 통로가 처리하고 Done을 돌려준다.
+    Faulted
+};
+
 // host instance(객체 밖 필드 저장소·VM instance) 수명
 // hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach는 native 생성자 직후(선언
 // subobject·기본값·decode보다 먼저) host 저장소를 만들고 초기값을 채운다 — 실패하면 그 생성이
@@ -893,11 +951,22 @@ ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
 // 멤버 읽기와 host 자료 할당·초기화·반환이고, Registry 호출(생성·쓰기·경로 읽기)은 Busy다(그런
 // 초기화는 host의 시작 단계로 미룬다). context(host 문맥)는 그 Registry보다 오래 산다(종료·소멸의
 // 회수가 release를 부른다).
+//
+// 수명 통로(EI3b1a): lifecycleHooks는 선언한 hook의 비트 합(기반 사슬 누적 — 가장 파생된 레코드의
+// 것을 쓴다)이고 lifecycle은 그 hook을 부르는 함수다. 엔진 수명 dispatch(World)가 소유 스레드에서
+// Borrow 밖, attach가 성공한 객체에만 부른다 — 준비 hook은 C++ 가상 함수 뒤, 정리 hook은 앞이다.
+// 통로 안에서 Registry·엔진 API를 부를 수 있다(엔진 hook과 같은 규칙). 결과 오류는 기반 오류(할당
+// 등)다. 비트가 있으면 lifecycle과 attach·release가 함께여야 하고, 범위 밖 비트·비트 없는
+// lifecycle은 등록이 InvalidArgument로 거부한다.
 struct RuntimeExternalInstanceOps {
     const void* context = nullptr;
     Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
                            Object& object) noexcept = nullptr;
     void (*release)(const RuntimeExternalInstanceOps& self, ObjectHandle handle) noexcept = nullptr;
+    uint32 lifecycleHooks = 0;
+    Result<ExternalLifecycleOutcome> (*lifecycle)(
+        const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+        const ExternalLifecycleCall& call) noexcept = nullptr;
 };
 
 // 리플렉션 함수 하나의 생성 연산이다(UE 생성 exec thunk·Parms 대응 — Docs/Design/

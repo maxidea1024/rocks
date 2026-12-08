@@ -371,23 +371,9 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
 }
 
 bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept {
-    // 깨우기: 노드 순서로. 앞 Actor의 hook이 뒤 Actor를 파괴했거나 진행했으면 건너뛴다.
-    bool failed = false;
-    for (usize index = first; index < first + count; ++index) {
-        const ObjectHandle actor = batch.actors[index].handle;
-        const ActorRecord* record = FindActorRecord(actor);
-        if (record == nullptr || record->state != ActorState::Constructed || record->finishing) {
-            continue;
-        }
-
-        if (!AwakenActor(actor)) {
-            failed = true;
-            break;
-        }
-    }
-
-    if (failed) {
-        // 구간 전체를 정상 파괴 경로로 정리한다(공개된 객체 — 깨운 Actor는 OnDestroy를 받는다).
+    // 실패하면 구간 전체를 정상 파괴 경로로 정리한다(공개된 객체 — 깨운 Actor는 OnDestroy를
+    // 받는다).
+    auto fail = [&]() noexcept {
         for (usize index = first; index < first + count; ++index) {
             const ObjectHandle actor = batch.actors[index].handle;
             ActorRecord* record = FindActorRecord(actor);
@@ -401,14 +387,29 @@ bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count
         }
 
         return false;
-    }
+    };
 
-    // 켜기: 깨운 뒤 켜기를 기다리는 Actor(finishing·Constructed)만 — 노드 순서로.
+    // 깨우기: 노드 순서로. 앞 Actor의 hook이 뒤 Actor를 파괴했거나 진행했으면 건너뛴다.
     for (usize index = first; index < first + count; ++index) {
         const ObjectHandle actor = batch.actors[index].handle;
         const ActorRecord* record = FindActorRecord(actor);
-        if (record != nullptr && record->finishing && record->state == ActorState::Constructed) {
-            ActivateActor(actor);
+        if (record == nullptr || record->state != ActorState::Constructed || record->finishing) {
+            continue;
+        }
+
+        if (!AwakenActor(actor)) {
+            return fail();
+        }
+    }
+
+    // 켜기: 깨운 뒤 켜기를 기다리는 Actor(finishing·Constructed)만 — 노드 순서로. 생성 중 Enable의
+    // 외부 통로 fault(EI3b1a)는 깨우기 실패처럼 묶음 실패다.
+    for (usize index = first; index < first + count; ++index) {
+        const ObjectHandle actor = batch.actors[index].handle;
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record != nullptr && record->finishing && record->state == ActorState::Constructed &&
+            !ActivateActor(actor)) {
+            return fail();
         }
     }
 

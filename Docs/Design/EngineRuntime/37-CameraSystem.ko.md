@@ -17,9 +17,10 @@ UE 기준은 5.8.4다. 경로 약어: `PCM` = `Engine/Source/Runtime/Engine/Priv
 | CR29a | `CameraDirector` 핵심: view target 전환 blend, camera modifier, 시점 입력·시점 제한, 화면 fade, camera cut, 직전 프레임 view | 20.6절 |
 | CR29b | camera shake: shake 패턴(Wave oscillator·Perlin noise·Composite), shake 인스턴스(blend in/out·재생 공간·배율), shake modifier, `StartCameraShake`·`StopCameraShake`·월드 위치 shake(거리 감쇠) | CR29a |
 | CR29c | 시네마틱 렌즈 데이터: 필름백·렌즈·초점 설정, 센서와 초점 거리에서 시야각, view의 DOF 값(그리기는 렌더러 A24) | CR29a |
-| CM15 | `CameraShakeSourceComponent`(CR29b 위)·`CinematicCameraComponent`(CR29c 위) | CR29b·CR29c |
+| CM15a | `CameraShakeSourceComponent`(CR29b 위 — 원천 거리 감쇠·원천별 정지, 37.12절) | CR29b |
+| CM15b | `CinematicCameraComponent`(CR29c 위 — 37.11.4절 계약) | CR29c |
 
-CR29b 상세는 37.8절, CR29c 상세는 37.11절이다.
+CR29b 상세는 37.8절, CR29c 상세는 37.11절, CM15a는 37.12절이다. CM15b 상세는 단계 시작 때 37.13절로 더한다.
 
 ### 37.2 view 결과(`CameraView`)와 기본값
 
@@ -168,6 +169,9 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 25. mm → cm는 0.1 고정이다(Rocks 단위는 cm 고정 — UE는 WorldSettings `WorldToMeters`로 바꿀 수 있다). 프리셋에 표시 이름(UE `FNamedFilmbackPreset::DisplayName`)이 없다 — 편집기 프리셋 고르기(Strata)가 생길 때 `Text`로 더한다. 추적 초점 대상은 같은 World의 `WeakObjectRef<Actor>`다(UE `TSoftObjectPtr`). 초점 디버그 그리기(초점 면·추적 점)는 디버그 그리기 때다.
 26. 전환 blend는 렌즈 값을 섞지 않는다(나가는 쪽 값 — 2항 후처리 blend와 함께 더한다). 렌즈 값의 후처리 가중치(UE Manual·Tracking 분기의 `PostProcessBlendWeight` — `CCC:720`)도 그때 더한다(지금은 늘 1). UE는 렌즈 값이 후처리 설정이라 캐시된 후처리 blend 목록으로 섞인다(`PCM:954`).
 27. 초점 보간 재설정의 처음 값은 참이다(생성·로드 모두 첫 view에서 바로 맞춘다). UE는 실행 중 생성한 카메라만 0에서 보간해 끌려온다.
+28. shake 원천에 single instance 정의를 넣어도 거부하지 않는다(재시작이 원천을 옮긴다 — UE 실행 중과 같다). UE 편집기는 넣는 순간 되돌린다(`PostEditChangeProperty`) — 편집 검사는 Strata 편집 메타 때.
+29. shake 원천의 정의는 Component 안 값이다(종류 = 그 Component 필드 주소 — ERD102). UE는 shake 클래스라 원천 둘이 같은 클래스면 같은 종류다. 에셋 형식이 생기면 에셋 참조로 바꾼다.
+30. 원천을 잃은 shake(원천이 사라졌거나 다른 종류)는 그 프레임에 갱신하지 않고 Stop 없이 정리된다(Teardown만). UE는 원천이 무효인 프레임에 감쇠 없이 한 번 더 갱신한 뒤 삭제 단계에서 지운다(`CMS:96–101·129` — 마지막 한 프레임이 전체 세기다). 원천 Component가 정리될 때는 그 전에 즉시 정지가 간다(UE `EndPlay`).
 
 ### 37.8 camera shake(CR29b)
 
@@ -227,7 +231,7 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 
 #### 37.8.8 뒤 단계
 
-- shake 원천(`CameraShakeSourceComponent` — 거리 감쇠 `GetAttenuationFactor`, 원천별 정지)은 CM15에서 활성 항목에 원천 handle을 더한다(UE `FActiveCameraShakeInfo::ShakeSource`).
+- shake 원천은 CM15a(37.12절)다.
 - shake 결과의 후처리 값(UE `PostProcessSettings`·`PostProcessBlendWeight`)은 view 후처리가 들어올 때(37.7절 2항).
 - 시퀀스 shake(UE `UCameraAnimationCameraShakePattern`·`USequenceCameraShakePattern` — Sequencer)와 옛 Matinee shake(`UMatineeCameraShake`·`ULegacyCameraShake`)는 Sequencer 도입 때. 디버그 그래프(`r.CameraShakeDebug`)는 디버그 그리기 때.
 - shake 정의 에셋 형식은 정의 struct를 에셋으로 감쌀 때 정하고, 그때 종류 비교를 에셋 참조로 바꾼다(ERD102). 그 전에는 정의가 먼저 사라지고 같은 주소에 다른 정의가 생기면 옛 shake가 새 정의의 종류로 비교된다(계약 위반 — 알아챌 수단이 없다).
@@ -340,3 +344,32 @@ enum `CameraFocusMethod`: `DoNotOverride`(덮지 않음 — 장면 후처리 값
 - `UpdateLensView`: 둘 다 DoNotOverride → 덮기 없음, 노출만 → 조리개만, Disable → 초점 거리 0만(+조리개), Manual → 일곱 값, 최소 초점 하한, 보간(`FInterpTo` 값), `resetInterpolation`이면 보간 없음.
 - 설정: `Engine.json5`의 `CinematicCamera` 섹션을 읽어 프리셋 수·기본 이름·값(Universal Zoom 4–1000 mm), 찾기·이름 찾기(없으면 null·빈 뷰).
 - `CameraView`: 새 필드 기본값(오프셋 0·near clip −1·덮기 없음), Blend가 오프셋·near clip을 보간하고 lens는 나가는 쪽. `CameraViewInfo` → `CameraView` 옮김은 CM15 시네마틱 카메라 시험이 본다.
+
+### 37.12 shake 원천(CM15a — `CameraShakeSourceComponent`)
+
+UE `UCameraShakeSourceComponent`(`CSS` = `Engine/Source/Runtime/Engine/Private/Camera/CameraShakeSourceComponent.cpp`)와 `CMS`의 원천 처리다. Gameplay 모듈 `Gameplay/Camera/CameraShakeSourceComponent.h`(SceneComponent 파생 — shake 정의가 Gameplay에 있다).
+
+#### 37.12.1 데이터
+
+enum `CameraShakeAttenuation`: `Linear`(지수 1), `Quadratic`(지수 2). 편집 속성(UE 생성자 값 — `CSS:22–27`): `attenuation`(Quadratic), `innerAttenuationRadius`(100), `outerAttenuationRadius`(1000), `cameraShake`(`CameraShakeDefinition` — Component 안 값, 37.7절 29항), `autoStart`(거짓). 반지름 setter는 비유한을 InvalidArgument로 거부한다(UE는 검사 없음 — 음수는 그대로 받는다).
+
+#### 37.12.2 Component API
+
+- `GetAttenuationFactor(location)`(UE `CSS:185–207`): 거리 = |Component 월드 위치 − location|. inner < outer면 `(1 − clamp((거리 − inner) / (outer − inner), 0, 1))^지수`, 아니면 outer > 0이면 거리² < outer²일 때 1·아니면 0, 아니면 1. (`CalcRadialShakeScale`과 다르다 — 그쪽은 inner 기준 절벽, 이쪽은 outer 기준.)
+- `StartCameraShake(definition, params = {})`(UE `CSS:98–118`): World의 PlayerController마다 Director가 있으면 `params.source = 이 Component`로 `StartCameraShake`. 시작하지 못한 Director는 Warning(37.8.5절 `PlayWorldCameraShake`와 같다). 끝난 Component(정리 중·정리 뒤)면 아무것도 하지 않는다.
+- `Start()`(UE `CSS:76–86`): `cameraShake`에 패턴이 없으면 Error 로그, 아니면 `StartCameraShake(cameraShake)`.
+- `StopAllCameraShakesOfType(definition, immediately = true)`·`StopAllCameraShakes(immediately = true)`(UE `CSS:120–150`): PlayerController마다 Director의 원천별 정지.
+- 수명: `OnStart`에 `autoStart`면 `Start()`(UE `BeginPlay`), `OnDestroy`에 `StopAllCameraShakes(true)`(UE `EndPlay`).
+
+#### 37.12.3 Director·modifier 쪽
+
+- `CameraShakeStartParams.source`(`ObjectHandle`, 기본 null — UE `FAddCameraShakeParams::SourceComponent`). shake 인스턴스가 지닌다(`CameraShake::Source()`). single instance 재시작은 원천을 새 값으로 바꾼다(UE `CMS:245`).
+- `StopAllInstancesOfCameraShakeFromSource(definition, source, immediately = true)`·`StopAllCameraShakesFromSource(source, immediately = true)`(UE `PCM` 같은 이름 — 기본 즉시). 원천이 null이면 아무것도 하지 않는다.
+- 갱신(UE `CMS:96–101`): 원천이 있는 shake는 원천 Component를 Director의 World에서 풀어 `alpha × GetAttenuationFactor(작업 view 위치)`로 갱신한다(앞 shake가 고친 위치 — UE와 같다). 원천이 사라졌거나(StaleHandle·NotFound·Destroyed) 다른 종류(TypeMismatch)면 그 shake는 갱신하지 않고 버림 표지를 세워 끝난 것으로 정리된다(Stop 없이 Teardown — 37.7절 30항). 그 밖의 오류는 원천이 살아 있을 수 있어 Error 로그를 남기고 이번 갱신만 감쇠 없이 한다. 정리 대기 중인 원천도 풀리면 감쇠를 쓴다. 재시작(single instance)은 버림 표지를 내린다 — 정리 전 같은 갱신 안 재시작은 새 원천으로 산다(UE와 같다). `Stop…FromSource`도 다른 shake API처럼 modifier 깊이(Enter·Leave) 안에서 멈추고 호출 끝에 Director 정리를 한다(37.8.4절).
+
+#### 37.12.4 시험(`Gameplay/Tests/CameraDirectorTests.cpp`)
+
+- `GetAttenuationFactor`: inner 100·outer 1000 — 거리 50 → 1, 550 → 0.5²(Quadratic)·0.5(Linear), 2000 → 0, inner ≥ outer면 outer 안 1·밖 0(경계 0), outer 0이면 1.
+- 원천 시작: PlayerController의 Director에 원천이 붙은 shake가 하나, 갱신 결과가 감쇠만큼 줄어든다(Wave 진폭·원천 거리), 원천을 옮기면 다음 갱신에 감쇠가 바뀐다, single instance 재시작이 원천을 옮긴다.
+- 원천별 정지: 같은 정의라도 다른 원천의 shake는 남는다, 원천 없는 shake는 남는다, null 원천은 아무것도 멈추지 않는다.
+- `autoStart`: 시작 프레임에 shake 시작, 패턴 없는 정의면 Error 로그·시작 없음. 원천 Actor 파괴: 즉시 정지·정리. 원천을 잃은 shake(파괴된 Component handle을 원천으로 시작): 다음 갱신에 Stop 없이 Teardown·제거. Component `StopAllCameraShakesOfType`: 정의·원천이 둘 다 맞아야 멈춘다(같은 원천의 다른 정의는 남는다). 원천 A→B로 옮긴 single instance는 A 정지로 멈추지 않는다. 원천 정지 blend out(즉시 아님) 동안 감쇠가 계속 걸린다. PlayerController 둘의 Director별 감쇠는 분할 화면이 생길 때 시험한다.
