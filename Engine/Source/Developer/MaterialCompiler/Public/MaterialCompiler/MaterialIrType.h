@@ -28,7 +28,10 @@ enum class IrScalar : uint8 {
     // 표면 값이다(번역기 표면 기록을 가리킨다 — 6.11절 MS2d1). 산술·변환·선택에 들어가지 못한다.
     Surface = 6,
     // 속성 집합 값이다(번역기 속성 기록을 가리킨다 — 6.12절 MS2e1). 산술·변환에 들어가지 못한다.
-    Attributes = 7
+    Attributes = 7,
+    // 사용자 aggregate 값이다(번역기 aggregate 기록을 가리킨다 — 6.12절 개정 88). 산술·변환에
+    // 들어가지 못한다.
+    Aggregate = 8
 };
 
 // 텍스처 자원 종류다(UE MCT_Texture2D·TextureCube·Texture2DArray·TextureCubeArray·VolumeTexture·
@@ -72,10 +75,14 @@ struct IrType {
         return scalar == IrScalar::Attributes;
     }
 
-    // 수가 아닌 값(텍스처·표면·속성 집합)인가다.
+    constexpr bool IsAggregate() const noexcept {
+        return scalar == IrScalar::Aggregate;
+    }
+
+    // 수가 아닌 값(텍스처·표면·속성 집합·사용자 aggregate)인가다.
     constexpr bool IsOpaque() const noexcept {
         return scalar == IrScalar::Texture || scalar == IrScalar::Surface ||
-               scalar == IrScalar::Attributes;
+               scalar == IrScalar::Attributes || scalar == IrScalar::Aggregate;
     }
 
     friend constexpr bool operator==(const IrType&, const IrType&) noexcept = default;
@@ -95,6 +102,10 @@ constexpr IrType IrSurfaceType() noexcept {
 
 constexpr IrType IrAttributesType() noexcept {
     return IrType{IrScalar::Attributes, 1, 1, IrTextureKind::None};
+}
+
+constexpr IrType IrAggregateType() noexcept {
+    return IrType{IrScalar::Aggregate, 1, 1, IrTextureKind::None};
 }
 
 constexpr IrType IrInt(uint8 components) noexcept {
@@ -125,7 +136,8 @@ constexpr bool IsValidIrType(IrType type) noexcept {
                static_cast<uint8>(type.texture) <= static_cast<uint8>(IrTextureKind::External);
     }
 
-    if (type.scalar == IrScalar::Surface || type.scalar == IrScalar::Attributes) {
+    if (type.scalar == IrScalar::Surface || type.scalar == IrScalar::Attributes ||
+        type.scalar == IrScalar::Aggregate) {
         return type.components == 1 && type.rows == 1 && type.texture == IrTextureKind::None;
     }
 

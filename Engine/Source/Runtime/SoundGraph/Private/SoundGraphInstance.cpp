@@ -1,5 +1,6 @@
 #include <SoundGraph/SoundGraphInstance.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <SoundGraph/SoundGraphServices.h>
 #include <Platform/Atomics.h>
@@ -10,6 +11,8 @@
 namespace rocks::soundgraph {
 
 namespace {
+
+inline constexpr LogCategory LogSoundGraphInstance{"SoundGraph"};
 
 // arena 정렬(byte)과 노드 상태 정렬이다.
 constexpr usize InstanceArenaAlignment = 64;
@@ -122,11 +125,17 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
                                        const SoundNodeEnvironment& environment) noexcept
     : allocator_(allocator), program_(Move(program)), environment_(environment),
       clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator),
-      nodeResources_(allocator), values_(allocator), triggers_(allocator),
-      triggersSeen_(allocator) {
+      nodeResources_(allocator), values_(allocator), triggers_(allocator), triggersSeen_(allocator),
+      channels_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
+    for (SoundGraphTransmitChannel* channel : channels_) {
+        if (channel != nullptr) {
+            transmitter_->Release(channel);
+        }
+    }
+
     const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
     for (usize index = 0; index < nodeResources_.Size(); ++index) {
         if (nodeResources_[index] != nullptr && nodes[index].type->destroyResource != nullptr) {
@@ -272,6 +281,54 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         instance.values_[index] = EncodeSoundValue(inputs[index].defaultValue);
         instance.triggers_[index] = 0;
         instance.triggersSeen_[index] = 0;
+    }
+
+    // Send·Receive 채널을 주소마다 잡는다(3.57.44절 f7b — 노드 init 전에). 못 잡은 주소는 Warning
+    // 뒤 null이다(그 Send는 보내지 않고 Receive는 Default).
+    const Span<const SoundGraphAddress> addresses = graph.Addresses();
+    if (!addresses.IsEmpty() && environment.services != nullptr &&
+        environment.services->transmitter) {
+        instance.transmitter_ = environment.services->transmitter;
+        if (!instance.channels_.TryResize(addresses.Size())) {
+            return Made::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < addresses.Size(); ++index) {
+            auto channel =
+                instance.transmitter_->Acquire(addresses[index].name.View(), addresses[index].type);
+            instance.channels_[index] = channel ? channel.Value() : nullptr;
+            if (!channel) {
+                if (channel.Error() == ErrorCode::OutOfMemory) {
+                    return Made::Failure(ErrorCode::OutOfMemory);
+                }
+
+                Log::Warning(LogSoundGraphInstance,
+                             "Sound graph send/receive address '{Address}' has no channel "
+                             "({Error}); its sends are dropped and its receives keep the default",
+                             addresses[index].name.View(), ErrorCodeName(channel.Error()));
+            }
+        }
+
+        instance.environment_.channels = instance.channels_.Data();
+        instance.environment_.channelCount = static_cast<uint32>(instance.channels_.Size());
+    }
+
+    // 모듈레이터 칸을 쥔다(3.57.44절 f7c — 노드 init 전에). 칸 수가 프로그램 표와 다르면 계약
+    // 위반이라 Warning이고 범위 밖 칸은 값 1이다.
+    if (environment.services != nullptr && environment.services->modulation) {
+        instance.modulation_ = environment.services->modulation;
+        const SoundGraphModulation& modulation = *instance.modulation_;
+        if (modulation.modulatorCount != graph.ModulatorSlots() ||
+            modulation.parameterCount != graph.ModulationParameterSlots()) {
+            Log::Warning(LogSoundGraphInstance,
+                         "Sound graph modulation table has {Modulators} modulators and "
+                         "{Parameters} parameters but the program has {ProgramModulators} and "
+                         "{ProgramParameters}; missing slots read 1",
+                         modulation.modulatorCount, modulation.parameterCount,
+                         graph.ModulatorSlots(), graph.ModulationParameterSlots());
+        }
+
+        instance.environment_.modulation = instance.modulation_.Get();
     }
 
     instance.Reset();

@@ -16,7 +16,8 @@
 // 선언(19.4.3절)에서 시작해 함수·다른 머티리얼·레이어 그래프의 참조를 전이로 따라가며 패키지를
 // 열고, 번역이 읽을 값을 복사해 소유한다(에셋 객체 Borrow는 모으는 동안만 쓴다): 그래프
 // snapshot(함수 인스턴스는 기반 함수 그래프 — override는 MS6), 색 커브 네 채널과 조정, 커브 atlas
-// 행 목록, 텍스처 사실, 파라미터 컬렉션 layout(base 사슬 — UE GetParameterIndex 배치). 그 자체가
+// 행 목록, 텍스처 사실, 파라미터 컬렉션 layout(base 사슬 — UE GetParameterIndex 배치), 사용자
+// aggregate 칸 목록(중첩 aggregate까지 — 6.12절 개정 88). 그 자체가
 // 번역 입력의 원본 공급(MaterialSourceProvider)이다.
 //
 // 사용 예:
@@ -50,6 +51,7 @@ public:
     const material::MaterialGraphSnapshot* FindMaterial(Guid asset) const noexcept override;
     const material::MaterialColorCurveSnapshot* FindColorCurve(Guid asset) const noexcept override;
     const material::MaterialCurveAtlasSnapshot* FindCurveAtlas(Guid asset) const noexcept override;
+    const material::MaterialAggregateSnapshot* FindAggregate(Guid asset) const noexcept override;
 
     // 텍스처 사실이다(텍스처·atlas 참조마다 하나, AssetId 순).
     Span<const material::MaterialTextureFacts> Textures() const noexcept {
@@ -81,6 +83,7 @@ private:
     struct OwnedCurve;
     struct OwnedAtlas;
     struct OwnedCollection;
+    struct OwnedAggregate;
 
     Result<void> Visit(const MaterialCookGatherContext& context, MaterialCookReference& reference,
                        Array<MaterialCookReference>& pending) noexcept;
@@ -95,6 +98,9 @@ private:
                           ObjectHandle object) noexcept;
     Result<void> AddAtlas(const MaterialCookGatherContext& context, Guid asset,
                           ObjectHandle object) noexcept;
+    // 칸 목록을 복사하고 중첩 aggregate를 pending에 넣는다(6.12절 개정 88).
+    Result<void> AddAggregate(const MaterialCookGatherContext& context, Guid asset,
+                              ObjectHandle object, Array<MaterialCookReference>& pending) noexcept;
     Result<void> AddTexture(const MaterialCookGatherContext& context, Guid asset,
                             ObjectHandle object) noexcept;
     Result<void> AddCollection(const MaterialCookGatherContext& context, Guid asset,
@@ -106,6 +112,7 @@ private:
     Array<UniquePtr<OwnedCurve>> curves_;
     Array<UniquePtr<OwnedAtlas>> atlases_;
     Array<UniquePtr<OwnedCollection>> ownedCollections_;
+    Array<UniquePtr<OwnedAggregate>> aggregates_;
     Array<material::MaterialTextureFacts> textures_;
     Array<material::MaterialCollectionLayout> collections_;
     Array<MaterialCookReference> references_;

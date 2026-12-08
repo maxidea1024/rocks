@@ -607,30 +607,10 @@ const MarkdownStyle& DefaultMarkdownStyle() noexcept {
 const ToolTipStyle& DefaultToolTipStyle() noexcept {
     static const ToolTipStyle style = [] {
         ToolTipStyle tip;
-        tip.background.mode = BrushMode::RoundedBox;
-        tip.background.fill = ColorRef::Specified(BrightToolTipFill);
-        tip.background.outlineColor = ColorRef::Specified(BrightToolTipOutline);
-        tip.background.outlineWidth = ControlOutlineThickness;
-        tip.background.cornerRadii = {BrightToolTipRadius, BrightToolTipRadius, BrightToolTipRadius,
-                                      BrightToolTipRadius};
-        tip.padding = {TextToolTipPadding, TextToolTipPadding, TextToolTipPadding,
-                       TextToolTipPadding};
-        tip.text = {{Typeface::Regular, ToolTipFontSize}, ColorRef::Specified(BrightToolTipText)};
-        tip.wrapWidth = ToolTipWrapWidth;
-        AddToolTipParts(tip, ColorRef::Specified(BrightToolTipText),
-                        ColorRef::Specified(BrightToolTipSubdued));
-        return tip;
-    }();
-    return style;
-}
-
-const ToolTipStyle& ContentToolTipStyle() noexcept {
-    static const ToolTipStyle style = [] {
-        ToolTipStyle tip;
-        tip.background = StyleBrush::RoundedBox(
-            ThemeSlot::Dropdown, 0.0f, ThemeSlot::DropdownOutline, ControlOutlineThickness);
-        tip.padding = {ContentToolTipPadding, ContentToolTipPadding, ContentToolTipPadding,
-                       ContentToolTipPadding};
+        tip.background =
+            StyleBrush::RoundedBox(ThemeSlot::Dropdown, ToolTipCornerRadius,
+                                   ThemeSlot::DropdownOutline, ControlOutlineThickness);
+        tip.padding = {ToolTipPadding, ToolTipPadding, ToolTipPadding, ToolTipPadding};
         tip.text = {{Typeface::Regular, ToolTipFontSize}, {ColorSource::Foreground}};
         tip.wrapWidth = ToolTipWrapWidth;
         AddToolTipParts(tip, ColorRef::FromTheme(ThemeSlot::ForegroundHover),
@@ -742,7 +722,7 @@ const WindowStyle& DefaultWindowStyle() noexcept {
 
 const ToolTipStyle& BareToolTipStyle() noexcept {
     static const ToolTipStyle style = [] {
-        ToolTipStyle tip = ContentToolTipStyle();
+        ToolTipStyle tip = DefaultToolTipStyle();
         tip.background = StyleBrush::None();
         tip.padding = {};
         return tip;

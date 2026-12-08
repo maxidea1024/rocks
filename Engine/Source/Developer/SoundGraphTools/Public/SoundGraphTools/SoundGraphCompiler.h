@@ -47,6 +47,11 @@ struct SoundGraphCompileInput {
     // 에디터 전용 노드(SoundDocumentNodeType.editorOnly — Debug Log)를 지운다(쿠킹 컴파일 —
     // 3.57.44절 f7a2). 그 노드로만 가던 출처도 빠지고 NodePruned는 지우지 않은 결과로만 낸다.
     bool stripEditorOnly = false;
+    // 프로그램 모듈레이터 표·모듈레이션 매개변수 표다(에셋 `modulators`·`modulationParameters`의
+    // 에셋 id, 그 순서 — 3.57.44절 f7c). 프로그램은 이 순서의 칸을 갖고 모듈레이션 노드 속성의 id는
+    // 이 안 번호가 된다(없으면 진단 UnresolvedModulator, 한도를 넘으면 TooManyModulators).
+    Span<const Guid> modulators;
+    Span<const Guid> modulationParameters;
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서

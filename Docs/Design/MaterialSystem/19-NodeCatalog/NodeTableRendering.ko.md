@@ -108,7 +108,7 @@
 
 | UE 5.8 | Rocks 노드 | 상태 | 단계 | 공급·선행 | 비고 |
 |---|---|---|---|---|---|
-| `UMaterialExpressionAggregate` | `Material.Aggregate` | 구현 | MS2e | `속성 TODO: MPQ-MaterialAggregate` | Kind=MaterialAttributes는 구현. Kind=UserDefined는 aggregate 에셋(UE UMaterialAggregate)과 IR aggregate 타입이 필요하다 |
+| `UMaterialExpressionAggregate` | `Material.Aggregate` | 구현 | MS2e | `src:` | Kind=MaterialAttributes는 MS2e. Kind=UserDefined는 aggregate 에셋 `MaterialAggregate`와 IR aggregate 값(6.12절 개정 88) |
 | `UMaterialExpressionBlend` | `Material.Blend` | 구현 | MS2e | — | UE IR 번역기 전용(Blend.h:19). MaterialAttributes까지 받는 다형 노드(Blend.h:25–38)라 MS2e |
 | `UMaterialExpressionMakeMaterialAttributes` | `Material.MakeAttributes` | 구현 | MS2e | — |  |
 | `UMaterialExpressionBreakMaterialAttributes` | `Material.BreakAttributes` | 구현 | MS2e | — |  |

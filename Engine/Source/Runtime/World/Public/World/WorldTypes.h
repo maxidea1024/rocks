@@ -180,7 +180,7 @@ enum class TickEdgeSource : uint8 {
     Framework = 1 << 2
 };
 
-// 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD98). 한 프레임의
+// 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의
 // 실행 순서: ScriptInput(시계 진행 뒤, 시작 처리 앞) → 고정 스텝마다 ScriptFixedResume(그 스텝의
 // 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
 // PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
@@ -290,7 +290,7 @@ struct WorldStats {
     // 요청 목록) 정리로 돌린 누적 수다.
     uint32 repairedBypasses = 0;
     // Tick 안 파괴 정리가 프레임 예산(World::MaxFrameDestroyRounds round)을 다 써서 남은 항목을
-    // 다음 프레임으로 넘긴 누적 프레임 수다(Docs/Design/EngineRuntime 7.4절 ERD98).
+    // 다음 프레임으로 넘긴 누적 프레임 수다(Docs/Design/EngineRuntime 7.4절 ERD102).
     uint32 deferredDestroyFrames = 0;
     // 지금 살아 있는 Borrow 수다. Tick 밖에서 0이 아니면 외부 코드가 Borrow를 쥐고 있어 GC가
     // 미뤄진다.

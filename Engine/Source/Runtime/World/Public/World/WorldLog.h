@@ -84,7 +84,7 @@ inline constexpr char DiagDestroyNameReleaseFailed[] = "DestroyNameReleaseFailed
 // - DestroyCleanupDeferred: Tick 안 파괴 정리가 프레임 예산(World::MaxFrameDestroyRounds)을 다 써서
 //   남은 항목을 다음 프레임으로 넘겼다(넘김이 시작된 프레임에 Warning — 정리 hook이 파괴를 길게
 //   잇는 사슬), 또는 넘김이 끝났다(넘긴 프레임 수 요약 — Info, Docs/Design/EngineRuntime 7.4절
-//   ERD98).
+//   ERD102).
 inline constexpr char DiagDestroyCleanupDeferred[] = "DestroyCleanupDeferred";
 // - RestorePositionOutOfRange: 구조 복원의 기록 위치가 Level 배열·Component 목록 밖이라 끝에
 //   넣었다(Warning — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절).

@@ -28,6 +28,8 @@ Result<RichTextDecoration> GalleryButtonDecorator::Decorate(Allocator&, const Ri
     GalleryRichTextSamples* samples = &samples_;
     button.Value()->SetOnClicked(
         Delegate<void()>::CreateLambda([samples]() noexcept { ++samples->clicks; }));
+    // self-test가 보는 버튼은 마지막으로 지은 것이다. 말줄임 전체 글자 툴팁 사본도 이 데코레이터를
+    // 다시 부르므로(27.4절) 버튼 태그는 말줄임 견본에 두지 않는다.
     samples_.button = button.Value();
     RichTextDecoration decoration;
     decoration.object = true;

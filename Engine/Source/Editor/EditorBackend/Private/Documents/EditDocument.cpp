@@ -2,6 +2,7 @@
 
 #include <EditorBackend/EditorBackendLog.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 
@@ -16,6 +17,11 @@ EditDocument::~EditDocument() {
     if (id_.IsValid()) {
         platform::Fatal("An edit document is destroyed while still registered; unregister it "
                         "first");
+    }
+
+    if (openDrags_ != 0) {
+        platform::Fatal("An edit document is destroyed while an interactive edit command on it "
+                        "is unfinished; commit or cancel it first");
     }
 
     Stop();
@@ -37,6 +43,16 @@ Result<void> EditDocument::Start() noexcept {
 
     started_ = true;
     return Result<void>::Success();
+}
+
+void EditDocument::AdjustOpenDrags(int32 delta) noexcept {
+    const int64 next = static_cast<int64>(openDrags_) + delta;
+    if (next < 0 || next > static_cast<int64>(NumericLimits<uint32>::Max())) {
+        platform::Fatal("An edit document's unfinished interactive edit count went out of range; "
+                        "drag begin and end calls are unbalanced");
+    }
+
+    openDrags_ = static_cast<uint32>(next);
 }
 
 void EditDocument::Stop() noexcept {

@@ -269,7 +269,8 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     rows_.Clear();
     const usize typed = original_.View().ByteCount();
     for (usize i = 0; i < suggestions_.Size(); ++i) {
-        auto label = MakePlainLabel(allocator_, *shaper_, suggestions_[i].View(), fontSize_);
+        auto label =
+            MakePlainLabel(allocator_, shaper_, Text::FromValue(suggestions_[i].View()), fontSize_);
         auto row = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
         if (!label || !row || !button) {

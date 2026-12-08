@@ -256,7 +256,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
 void World::FlushDestroyRound() noexcept {
     // 정리 hook이 다른 파괴를 요청할 수 있다. 이 round는 시작 때 있던 항목만 처리하고, 처리 중
-    // 추가된 항목은 다음 round로 넘긴다(Docs/Design/EngineRuntime 7.4절 ERD98 — round 경계).
+    // 추가된 항목은 다음 round로 넘긴다(Docs/Design/EngineRuntime 7.4절 ERD102 — round 경계).
     const usize components = destroyComponents_.Size();
     const usize actors = destroyActors_.Size();
     for (usize index = 0; index < components; ++index) {

@@ -72,7 +72,7 @@ struct PhysicsConstraintDesc {
 };
 struct ConstraintState {
     bool attached = false; bool broken = false;
-    Vec3d linearForce, angularTorque;  // 마지막 step에 구속이 자식에 준 힘·토크, 월드 축(UE GetConstraintForce, PH8d)
+    Vec3d linearForce, angularTorque;  // 마지막으로 푼 step에 구속이 자식에 준 힘(kg·cm/s²)·토크(kg·cm²/s²), 월드 축(UE GetConstraintForce, PH8d)
     double twistRadians = 0, swing1Radians = 0, swing2Radians = 0;   // UE GetCurrentTwist·Swing1·Swing2(constraint 공간)
 };
 ```
@@ -89,7 +89,7 @@ struct ConstraintState {
 | `Result<ConstraintState> ReadConstraint(handle) const` | `IsBroken`·`GetConstraintForce`·`GetCurrent*` | PH8b(힘은 PH8d) |
 | `Result<void> SetConstraintDrives(handle, const ConstraintDrives&)` | drive·목표 setter 전부 | PH8c |
 | `Result<PhysicsBodyHandle> CreateAnchorBody(const Transform&)` | PhysicsHandle kinematic actor | PH8c |
-| `Result<void> SetConstraintBreak(handle, const ConstraintBreakSettings&)` | `SetLinearBreakable`·`SetAngularBreakable` | PH8d |
+| `Result<void> SetConstraintBreak(handle, const ConstraintBreakSettings&)` | `SetLinearBreakable`·`SetAngularBreakable` — body를 깨우지 않는다 | PH8d |
 
 setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 joint 설정 전체를 다시 넣는 것(`CH/Private/Chaos/JointConstraintProxy.cpp:164–180`)과 같은 모양이다.
 
@@ -117,12 +117,12 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 - **값 검증.** stiffness·damping·maxForce는 0 이상 유한(≤ 1e30 — 한계와 같은 상한), 목표는 유한(위치·속도 ≤ 1e30 cm, 각도·각속도도 같은 상한)이다(InvalidArgument).
 - **목표.** 목표는 constraint 공간 값이라 축 재배치 A를 하지 않고(frame이 이미 A로 옮겨졌다) 성분 그대로 단위만 바꾼다: 위치 cm → m, 속도 cm/s → m/s, 자세는 `Rotator::ToQuaternion`(UE와 같은 식)의 사원수 성분 그대로(`SetTargetOrientationCS`), 각속도 rev/s × 2π. twist·swing 각도 읽기도 같다. 월드 공간 출력(힘·토크)만 A로 되돌린다. 공간: Jolt 선형 motor는 body 1(부모) constraint 공간이라 UE 선형 목표(부모 frame)와 같다. Jolt 회전 motor는 body 2(자식) constraint 공간이라(`SixDOFConstraint.h:169–193`) TwistAndSwing 각속도(자식 축)는 그대로, SLERP 각속도(부모 frame)는 고정 스텝마다 kinematic 목표를 넣은 뒤·`Update` 전에 현재 상대 자세(`GetRotationInConstraintSpace` — body 2 constraint 공간의 body 1 기준 회전 q)의 역으로 돌려(ω자식 = q⁻¹ω부모) `SetTargetAngularVelocityCS`로 넣는다. 그런 constraint 수를 세어 0이면 돌지 않는다.
 - **충돌 끔.** 장면이 (낮은 칸, 높은 칸) 쌍의 수를 센다(같은 쌍 constraint 여럿). 판정은 Jolt `GroupFilter`다: ignore 쌍이 있는 body만 `CollisionGroup`(장면 filter 하나, group ID = 칸 번호)을 갖고 filter가 쌍 표를 본다. 쌍이 없어지면 group을 뗀다. `Body::sFindCollidingPairsCanCollide`가 broadphase 쌍마다 접촉 cache 재사용 전에 보므로(`J/Body/Body.inl:74–75`) 쉬고 있는 접촉에도 바로 듣는다 — `ElementSimFilter`(narrow phase, cache 재사용 뒤 — `PhysicsSystem.cpp:1098, 1123`)에 두지 않는다. Rocks는 아직 `CollisionGroup`을 쓰지 않는다(겹침 없음).
-- **끊김·힘 읽기.** Jolt getter는 경우마다 공간이 다르다(점·Euler 부분은 월드 벡터, 아니면 축별 스칼라 — swing·twist 축은 motor 축과 다르고 회전 motor는 body 2 축 — `SixDOFConstraint.h:196–203`). 그래서 PH8d에서 Jolt `SixDOFConstraint`에 마지막 step의 월드 공간 선형·각 충격량 합(Σλᵢ·축ᵢ, 한계·motor 포함)을 돌려주는 함수를 더한다(PMD27 — UE도 월드 벡터 합이다, `CH/Private/Chaos/Joint/PBDJointSolverGaussSeidel.cpp:1255, 1321`). 고정 스텝마다 `Update` 뒤(장면은 스텝당 collision step 1 — substep dt = 스텝 dt) 끊김 표지가 켜진 constraint의 선형 충격량 크기 / dt를 힘(N → kg·cm/s² ×100), 각 충격량 크기 / dt를 토크(N·m → ×1e4)로 문턱과 비교한다. 같은 값이 `ReadConstraint` 힘·토크다(자식이 받는 쪽 — 부호는 PH8d에서 UE `PBDJointContainerSolver.cpp:271–274`로 맞춘다). UE는 위치 반복마다 보고 Jolt는 스텝의 속도 충격량 합이다(순간 최대값 차이 — 8.7절). 넘으면 8.3절 끊김을 하고 통지를 쌓는다.
+- **끊김·힘 읽기.** Jolt getter는 경우마다 공간이 다르다(점·Euler 부분은 월드 벡터, 아니면 축별 스칼라 — swing·twist 축은 motor 축과 다르고 회전 motor는 body 2 축 — `SixDOFConstraint.h:196–203`). 그래서 PH8d에서 Jolt `SixDOFConstraint`에 마지막 step의 월드 공간 선형·각 충격량 합(Σλᵢ·축ᵢ, 한계·motor 포함)을 돌려주는 함수를 더한다(PMD27 — UE도 월드 벡터 합이다, `CH/Private/Chaos/Joint/PBDJointSolverGaussSeidel.cpp:1255, 1321`). 고정 스텝마다 `Update` 뒤(장면은 스텝당 collision step 1 — substep dt = 스텝 dt) 그 step에 푼 모든 constraint의 선형 충격량 / dt를 힘(N → kg·cm/s² ×100), 각 충격량 / dt를 토크(N·m → ×1e4)로 칸에 두고(`ReadConstraint`), 끊김 표지가 켜진 쪽은 그 크기를 문턱과 비교한다. UE처럼 크기가 문턱보다 클 때(`>`) 끊는다(`PBDJointContainerSolver.cpp:63–84` — 문턱은 UE 값 그대로). 같은 값이 `ReadConstraint` 힘·토크다. 방향은 UE 출력과 같다: UE 출력은 solver 순 충격량의 음수 / dt이고 solver가 입자 순서를 뒤집어 solver body 0이 부모라(`PBDJointContainerSolver.cpp:16–22, 271–274`, 순 충격량은 body 0에 준 쪽 — `PBDJointSolverGaussSeidel.cpp:1246–1255`) 자식(UE body 1)이 받는 힘이다. Jolt part는 body 2(자식)에 +λ·축을 주므로(`AxisConstraintPart.h:60–67` 등) 합이 그대로 자식이 받는 쪽이다. 크기는 UE와 다르다(PMD29): UE 순 충격량은 위치 충격량(충격량 × dt — `PBDJointCachedSolverGaussSeidel.h:329`)이라 / dt 출력이 충격량이고 그대로 `GetConstraintForce`로 나온다(`CH/Private/PhysicsProxy/JointConstraintProxy.cpp:55`, `E/Private/PhysicsEngine/ConstraintInstance.cpp:884–888` — 1 kg 매단 무게가 60 Hz에서 약 16.3). Rocks는 이름대로 힘을 돌려준다(끊김 비교는 UE도 / dt²로 힘이라 같다). 각 쪽은 각 구속 부분만 더한다(선형 구속의 팔 토크 r×F는 넣지 않는다 — UE도 각 부분만 더한다). Jolt 수정 `SixDOFConstraint::GetTotalWorldSpaceImpulse`는 `SolveVelocityConstraint`와 같은 조건·축으로 활성 part만 더한다(swing·twist 한계는 `SwingTwistConstraintPart::GetTotalWorldSpaceImpulse` — 어댑터 경계 10.8절). 장면은 `Update` 직전(kinematic 목표 뒤)에 활성(`TwoBodyConstraint::IsActive` — 켜짐·한쪽 body 깨어 있음)인 구속을 표시해 두고 스텝 뒤 그 구속만 다시 읽어 칸에 둔다(Jolt도 step 시작 때 활성 구속만 푼다 — `ConstraintManager.cpp:71–90`; step 중 접촉으로 깨어난 구속은 그 step에 풀리지 않았다): 잠든 구속은 풀지 않으므로 마지막 값을 두고 끊김도 보지 않는다(UE도 잠든 island는 풀지 않는다). 끊긴 구속도 끊긴 step의 값을 그대로 둔다(UE `BreakConstraint`는 충격량을 지우지 않는다 — `PBDJointConstraints.cpp:883–892, 1086–1094`). 구속이 떨어지면(body 삭제) 0이다. UE는 위치 반복마다 보고 Jolt는 스텝의 속도 충격량 합이다(순간 최대값 차이 — 8.7절). 넘으면 8.3절 끊김을 하고 통지를 쌓는다.
 - **anchor body.** `CreateAnchorBody(transform)`는 `CreateBody`와 같은 길로 Kinematic·`NoCollision`·작은 구(`AnchorSphereRadius` 1 cm — Kinematic이라 질량은 쓰이지 않는다)·컴포넌트 없음 body를 만든다. 참여 bit가 없어 QueryOnly broadphase 층이고(6.1절 — 쌍이 하나도 없다) 질의·접촉·결과 반영에 나오지 않는다. transform은 scale 1이어야 한다. `SetBodyTransform(…, TeleportMode::None)`이 kinematic 목표로 옮기고(3.3절) `DestroyBody`로 지운다. 움직이는 anchor는 active라 Jolt가 묶인 잠든 Dynamic body를 깨운다(`J/Constraints/TwoBodyConstraint.cpp`의 `BuildIslands`). 월드 고정은 anchor가 아니라 `sFixedToWorld`다.
 
 ## 8.5 끊김 통지
 
-- 장면이 스텝 순서·칸 번호 순으로 `{handle, owner, onBroken}`을 쌓고, `PhysicsResults`가 결과 반영 뒤 `onBroken(world, owner, handle)`을 부른다(게임 스레드 — UE `OnConstraintBroken` 위임과 같은 자리). 함수 포인터인 것은 World가 컴포넌트 종류를 몰라도 되고 컴포넌트 재배치와 무관하게 하기 위해서다(owner는 handle). 통지 안에서 constraint를 지워도 된다(꺼낸 목록). 부르기 전에 handle 세대를 다시 보아 앞 통지가 지운 constraint는 건너뛴다(owner가 사라졌는지는 받는 쪽이 handle로 본다). 깨움·hit 통지와의 순서는 PH8d에서 UE `OnSyncBodies`로 확인해 정한다(PMU8).
+- 장면이 스텝 순서·칸 번호 순으로 `{handle, owner, onBroken}`을 쌓고, `PhysicsResults`가 자세 반영 전에 `onBroken(world, owner, handle)`을 부른다(게임 스레드 — UE `OnConstraintBroken` 위임과 같은 자리). 함수 포인터인 것은 World가 컴포넌트 종류를 몰라도 되고 컴포넌트 재배치와 무관하게 하기 위해서다(owner는 handle). 통지 안에서 constraint를 지워도 된다(꺼낸 목록). 부르기 전에 handle 세대를 다시 보아 앞 통지가 지운 constraint는 건너뛴다(owner가 사라졌는지는 받는 쪽이 handle로 본다). 순서(PMU8 닫음): 끊김 → 자세 반영 → 깨움·잠듦 → hit다. UE `OnSyncBodies`는 dirty proxy를 당기면서 joint proxy의 끊김 위임을 바로 부르고(`E/Private/PhysicsEngine/Experimental/PhysScene_Chaos.cpp:2516–2527`), 컴포넌트 이동·깨움 이벤트는 그 뒤 `PendingTransforms` 반복에서(`:2693–`), 충돌 hit는 `SyncBodies` 다음 `SyncEvents_GameThread`의 `DispatchEvents`에서(`CH/Private/PBDRigidsSolver.cpp:1565–1568`) 낸다.
 - `onBroken`이 null이면 쌓지 않는다.
 
 ## 8.6 단계
@@ -132,7 +132,7 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 | PH8a | 이 장 | CM14b 요청 | 리뷰어 1명 반영 |
 | PH8b(완료) | handle·desc 형식, 생성·파괴·frame·한계(hard·선형 soft)·월드 고정·충돌 끔·`ReadConstraint`(각도), body 삭제·질량 중심 이동 통지, 깨움 | PH8a | 축마다 Locked·Limited·Free 거동, Swing1·Swing2·Twist 축 대응(UE 축 정의), 한계 강등·승격 순서, Locked 축에 spring 없음, 월드 고정·자식 null frame 교환, 충돌 끔 쌍 수·쉬고 있는 접촉에서 켜고 끄기, body 삭제 뒤 `attached` 거짓, 질량 중심 이동 뒤 같은 월드 frame(월드 고정 포함), 오류 표 |
 | PH8c(완료) | drive(선형·각, 위치·속도, SLERP·TwistAndSwing, 가속도·힘 방식), Jolt 질량 정규화 한도, setter 깨우지 않음(PMU7 닫음), `CreateAnchorBody` | PH8b | 위치 drive 수렴·속도 drive 정상 속도(가속도 방식은 질량 무관), 목표 공간(선형 부모 frame, SLERP·TwistAndSwing 각속도), Locked 축 drive 꺼짐, 최대 힘 한도, `solverValues`, anchor로 끄는 body(PhysicsHandle 기본값) |
-| PH8d | Jolt 월드 충격량 합 함수, 끊김 문턱·통지, `ReadConstraint` 힘·토크 | PH8c | 문턱 넘는 하중에서 끊김·한 번 통지·통지 안 지우기·앞 통지가 지운 것 건너뛰기, 끊긴 뒤 setter WrongContext·충돌 끔 유지, 끊기지 않는 하중, 힘 공간·부호(매단 무게 = 중력) |
+| PH8d(완료) | Jolt 월드 충격량 합 함수, 끊김 문턱·통지, `ReadConstraint` 힘·토크 | PH8c | 문턱 넘는 하중에서 끊김·한 번 통지·통지 안 지우기·앞 통지가 지운 것 건너뛰기, 끊긴 뒤 setter WrongContext·충돌 끔 유지, 끊기지 않는 하중, 힘 공간·부호(매단 무게 = 중력) |
 | PH8e | Jolt 확장: 각 soft limit(twist·swing spring), 반경 선형 한계(원기둥·구), 한계 restitution | PH8d | UE 모양 시험(구·원기둥 반지름, soft 각 진동), Warning 없어짐 |
 
 PH8b가 끝나면 컴포넌트 세션이 CM14b 골격을 시작할 수 있다(단계마다 공지).
@@ -140,7 +140,8 @@ PH8b가 끝나면 컴포넌트 세션이 CM14b 골격을 시작할 수 있다(�
 ## 8.7 UE와 다른 점
 
 - 들이지 않는다(PMD26): projection, shock propagation, mass conditioning, `bParentDominates`, plasticity, `ContactTransferScale`, `LimitViolationResponse`, `ContactDistance`(Chaos soft 접촉 띠 — Jolt 한계는 거리 없이 푼다), violated 통지. 필요해지면 따로 단계를 둔다.
-- 끊김 판정은 스텝 속도 충격량 합이다(UE는 위치 반복마다 — 아주 짧은 순간 최대 하중은 덜 민감하다).
+- 끊김 판정은 스텝 속도 충격량 합이다(UE는 위치 반복마다 — 아주 짧은 순간 최대 하중은 덜 민감하다). Jolt 위치 단계(Baumgarte) 보정은 λ에 들어가지 않으므로 큰 위치 오차(부모·anchor teleport, 크게 벌어진 frame)는 UE처럼 큰 하중으로 세지 않아 끊기지 않는다.
+- `ReadConstraint` 힘·토크는 힘이다(UE `GetConstraintForce`는 힘 × 스텝 길이 — PMD29, 8.4절).
 - TwistAndSwing drive는 Jolt 사원수 오차로 푼다(축마다 값이 다르면 UE twist·swing 분해와 조금 다르다). 속도만인 회전 축이 다른 축의 위치 drive와 섞일 때도 같다(8.4절).
 - 끊긴 constraint의 setter는 WrongContext로 알린다(UE는 조용히 무시).
 - PH8e 전까지 각 soft·반경 선형 한계·restitution 차이(8.4절 — Warning).

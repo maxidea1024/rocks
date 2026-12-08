@@ -120,6 +120,9 @@ void Application::SetRoot(const SharedPtr<Element>& root) noexcept {
     root_ = root;
     // 묶음은 루트를 받을 때 만든다(20.3절 — Element가 프레임 시각을 읽는다). 실패하면 시각 0이다.
     (void)EnsureHostServices();
+    // 첫 측정 전에도 호스트 문맥이 있게 한다(Docs/Design/Localization 9.2b절 — 붙은 뒤 묶거나
+    // 표시 문구를 푸는 요소가 잠정 원문 대신 호스트 언어를 받는다).
+    SyncTextContext();
     cache_.Reset();
     hitGrid_.Reset();
     ApplyHostServices();
@@ -336,6 +339,7 @@ void Application::SyncStyleRevision() noexcept {
 
 void Application::SetTextContextProvider(TextContextProvider* provider) noexcept {
     textProvider_ = provider;
+    SyncTextContext();
 }
 
 void Application::SyncTextContext() noexcept {

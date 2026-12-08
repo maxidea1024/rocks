@@ -21,8 +21,8 @@ struct AggregateProperties {
 
     ROCKS_PROPERTY(Edit, Category = "Material Aggregate")
     AggregateKind kind = AggregateKind::MaterialAttributes;
-    // TODO(MPQ-MaterialAggregate): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
-    // 기대 클래스는 MaterialAggregate다(19.4.3절).
+    // 사용자 aggregate 에셋(MaterialAggregate — 참조 선언 역할 Aggregate, 19.4.3절·6.12절 개정
+    // 88)이다. kind가 UserDefined일 때만 번역이 읽는다.
     ROCKS_PROPERTY(Edit, Category = "Material Aggregate",
                    EnableIf = "kind == AggregateKind::UserDefined")
     MaterialAssetReference userAggregate;

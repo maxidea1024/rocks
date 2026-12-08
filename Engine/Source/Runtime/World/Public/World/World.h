@@ -638,7 +638,7 @@ public:
     // Settle가 되풀이하는 최대 횟수다.
     static constexpr uint32 MaxSettlePasses = 8;
     // Tick 안 파괴 정리(PreRender 끝 정리와 우회 파괴 복구 뒤 정리)가 프레임마다 나눠 쓰는 round
-    // 수다(Docs/Design/EngineRuntime 7.4절 ERD98). round 하나는 그 round 시작 때 큐에 있던
+    // 수다(Docs/Design/EngineRuntime 7.4절 ERD102). round 하나는 그 round 시작 때 큐에 있던
     // 항목만큼이고, 다 쓰면 남은 항목은 다음 프레임 정리로
     // 넘어간다(WorldStats::deferredDestroyFrames). Settle·EndPlay·Shutdown의 정리는 빌 때까지 한다.
     static constexpr uint32 MaxFrameDestroyRounds = 64;

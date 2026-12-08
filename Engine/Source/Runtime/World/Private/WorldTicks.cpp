@@ -340,7 +340,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     frame.frameIndex = lastStep_.frameIndex;
     // 디버그 단일 스텝 프레임은 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
     frame.paused = clock_.IsPaused() && !lastStep_.singleStep;
-    // 스크립트 입력 batch(15.4절 ERD98): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작 처리에서
+    // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작 처리에서
     // 시작한다.
     if (auto input = RunEngineStage(EngineStage::ScriptInput, TickPhase::PrePhysics, frame);
         !input) {
@@ -358,7 +358,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             inFixedSteps_ = true;
             for (uint32 step = 0; step < lastStep_.fixedSteps; ++step) {
                 fixed.fixedStepIndex = lastStep_.firstFixedStepIndex + step;
-                // 그 스텝의 사용자 Fixed hook 앞 스크립트 고정 재개(15.4절 ERD98).
+                // 그 스텝의 사용자 Fixed hook 앞 스크립트 고정 재개(15.4절 ERD102).
                 auto resumed = RunEngineStage(EngineStage::ScriptFixedResume, phase, fixed);
                 if (!resumed && outcome) {
                     outcome = Move(resumed);
@@ -386,7 +386,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 }
             }
         } else {
-            // PostPhysics 시작 엔진 단계: 물리 이벤트 batch → 스크립트 재개(15.4절 ERD98).
+            // PostPhysics 시작 엔진 단계: 물리 이벤트 batch → 스크립트 재개(15.4절 ERD102).
             if (phase == TickPhase::PostPhysics) {
                 auto resumed = RunEngineStage(EngineStage::ScriptResume, phase, frame);
                 if (!resumed && outcome) {
@@ -430,7 +430,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     // PreRender 끝: 다시 만들 시스템 상태(UE SendAllEndOfFrameUpdates 자리) → 파괴 정리 → 우회 파괴
-    // 복구와 그 정리 → 스크립트 프레임 끝 → GC 조각(7.4·15.4절 ERD98). 두 정리는 프레임 예산
+    // 복구와 그 정리 → 스크립트 프레임 끝 → GC 조각(7.4·15.4절 ERD102). 두 정리는 프레임 예산
     // MaxFrameDestroyRounds를 나눠 쓰고, 남은 항목은 다음 프레임으로 넘긴다. 우회 파괴 복구는 매
     // 프레임 한다(cycle 시작 전에만 보면 다른 World 파괴가 없을 때 GC가 돌지 않아 영영 정리하지
     // 않는다). 복구 자체는 예산과 무관하게 대상을 큐에 넣는다.

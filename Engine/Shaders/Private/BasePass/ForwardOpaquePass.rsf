@@ -30,5 +30,7 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #endif
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
-    sceneColor = float4((surface.emissive + direct) * preExposure, 0.0);
+    // sky light(30.2절 RS7a2)다.
+    const float3 sky = ForwardSkyLight(inputs, surface);
+    sceneColor = float4((surface.emissive + direct + sky) * preExposure, 0.0);
 }

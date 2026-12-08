@@ -527,6 +527,19 @@ public:
 		return mTwistLimitConstraintPart.GetTotalLambda();
 	}
 
+	/// Rocks modification: world space angular impulse applied to body 2 during the last physics update (sum of the active swing and twist limit parts, body 1 receives the opposite)
+	inline Vec3					GetTotalWorldSpaceImpulse() const
+	{
+		Vec3 impulse = Vec3::sZero();
+		if (mSwingLimitYConstraintPart.IsActive())
+			impulse += mSwingLimitYConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitYRotationAxis;
+		if (mSwingLimitZConstraintPart.IsActive())
+			impulse += mSwingLimitZConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitZRotationAxis;
+		if (mTwistLimitConstraintPart.IsActive())
+			impulse += mTwistLimitConstraintPart.GetTotalLambda() * mWorldSpaceTwistLimitRotationAxis;
+		return impulse;
+	}
+
 	/// Save state of this constraint part
 	void						SaveState(StateRecorder &inStream) const
 	{

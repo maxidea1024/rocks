@@ -29,8 +29,8 @@ bool IsValueType(SoundPinType type) noexcept {
 
 SoundGraphProgram::SoundGraphProgram(Allocator& allocator) noexcept
     : nodes_(allocator), pinSlots_(allocator), slots_(allocator), constants_(allocator),
-      inputs_(allocator), valueOutputs_(allocator), clips_(allocator), strings_(allocator),
-      arrays_(allocator) {
+      inputs_(allocator), valueOutputs_(allocator), addresses_(allocator), clips_(allocator),
+      strings_(allocator), arrays_(allocator) {
     for (uint32& slot : outputSlots_) {
         slot = NoSoundSlot;
     }
@@ -59,7 +59,8 @@ uint32 SoundGraphProgram::FindValueOutput(StringView name) const noexcept {
 SoundGraphBuilder::SoundGraphBuilder(Allocator& allocator) noexcept
     : allocator_(allocator), nodes_(allocator), sources_(allocator), outputTypes_(allocator),
       inputs_(allocator), valueOutputs_(allocator), valueOutputNodes_(allocator),
-      valueOutputPins_(allocator), clips_(allocator), strings_(allocator), arrays_(allocator) {
+      valueOutputPins_(allocator), addresses_(allocator), clips_(allocator), strings_(allocator),
+      arrays_(allocator) {
     // 기본 입력(OnPlay·StartTime)이다. 이름 할당 실패는 Build가 TooManyInputs가 아니라 메모리로
     // 본다(첫 오류).
     SoundGraphInput onPlay(allocator);
@@ -447,6 +448,55 @@ Result<uint32> SoundGraphBuilder::AddValueOutput(StringView name, SoundPinType t
     }
 
     return Result<uint32>::Success(output);
+}
+
+Result<uint32> SoundGraphBuilder::AddAddress(StringView name, SoundPinType type) noexcept {
+    const auto address = static_cast<uint32>(addresses_.Size());
+    if (name.IsEmpty() || !IsTransmitType(type)) {
+        (void)Fail(SoundGraphBuildCode::TypeMismatch, ErrorCode::InvalidArgument, NoSoundSlot,
+                   address);
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 index = 0; index < addresses_.Size(); ++index) {
+        if (addresses_[index].type == type && addresses_[index].name.View() == name) {
+            return Result<uint32>::Success(index);
+        }
+    }
+
+    if (addresses_.Size() >= MaxSoundGraphAddresses) {
+        (void)Fail(SoundGraphBuildCode::TooManyAddresses, ErrorCode::CapacityExceeded, NoSoundSlot,
+                   address);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    SoundGraphAddress added(allocator_);
+    added.type = type;
+    if (!added.name.TryAssign(name) || !addresses_.TryPushBack(Move(added))) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(address);
+}
+
+Result<uint32> SoundGraphBuilder::AddModulatorSlot() noexcept {
+    if (modulatorSlots_ >= MaxSoundGraphModulators) {
+        (void)Fail(SoundGraphBuildCode::TooManyModulators, ErrorCode::CapacityExceeded, NoSoundSlot,
+                   modulatorSlots_);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(modulatorSlots_++);
+}
+
+Result<uint32> SoundGraphBuilder::AddModulationParameterSlot() noexcept {
+    if (modulationParameterSlots_ >= MaxSoundGraphModulationParameters) {
+        (void)Fail(SoundGraphBuildCode::TooManyModulators, ErrorCode::CapacityExceeded, NoSoundSlot,
+                   modulationParameterSlots_);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(modulationParameterSlots_++);
 }
 
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
@@ -838,6 +888,21 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             outputSlot[nodes_[valueOutputNodes_[index]].firstOutput + valueOutputPins_[index]];
         if (!copy.name.TryAssign(valueOutputs_[index].name.View()) ||
             !program.valueOutputs_.TryPushBack(Move(copy))) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    program.modulatorSlots_ = modulatorSlots_;
+    program.modulationParameterSlots_ = modulationParameterSlots_;
+    if (!program.addresses_.TryReserve(addresses_.Size())) {
+        return Built::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SoundGraphAddress& address : addresses_) {
+        SoundGraphAddress copy(allocator);
+        copy.type = address.type;
+        if (!copy.name.TryAssign(address.name.View()) ||
+            !program.addresses_.TryPushBack(Move(copy))) {
             return Built::Failure(ErrorCode::OutOfMemory);
         }
     }

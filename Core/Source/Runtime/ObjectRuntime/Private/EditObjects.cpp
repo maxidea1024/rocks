@@ -739,6 +739,22 @@ struct InteractiveEdit::State {
                        requests.View(), observers, limit, serial};
     }
 
+    // 갱신·취소가 hook·관찰자를 부르는 동안 켜 둔다(같은 편집의 재진입 Busy).
+    struct Stepping {
+        explicit Stepping(State& owner) noexcept : state(owner) {
+            state.stepping = true;
+        }
+
+        ~Stepping() {
+            state.stepping = false;
+        }
+
+        Stepping(const Stepping&) = delete;
+        Stepping& operator=(const Stepping&) = delete;
+
+        State& state;
+    };
+
     // 진행 중 표시를 내린다(한 번만).
     void Uncount() noexcept {
         if (counted) {
@@ -771,6 +787,8 @@ struct InteractiveEdit::State {
     uint64 serial = 0;
     // Registry의 진행 중 Interactive 수에 들어가 있는지다(Begin 시작부터 Commit·Cancel 끝까지).
     bool counted = false;
+    // 갱신·취소 중이다(Stepping).
+    bool stepping = false;
     bool active = false;
 };
 
@@ -965,10 +983,15 @@ Result<EditOutcome> InteractiveEdit::Step(EditChangeKind kind, EditWriteFunction
     }
 
     State& state = *state_;
+    if (state.stepping) {
+        return Result<EditOutcome>::Failure(ErrorCode::Busy);
+    }
+
     if (auto entered = state.registry.CheckEditEntry(state.access, true); !entered) {
         return Result<EditOutcome>::Failure(entered.Error());
     }
 
+    const State::Stepping stepping(state);
     const bool commit = kind == EditChangeKind::Committed;
     if (commit) {
         state.active = false;
@@ -1003,6 +1026,11 @@ Result<void> InteractiveEdit::Cancel() noexcept {
     }
 
     State& state = *state_;
+    if (state.stepping) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const State::Stepping stepping(state);
     state.active = false;
     const EditRun run = state.Run();
     // 닫힌 짝은 다시 연다(되쓰기는 그 결과와 무관하다 — undo처럼 기록 값을 복원한다).

@@ -7,7 +7,7 @@
 
 namespace rocks::editor {
 
-// 명령 출처다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5절). User는 코어
+// 명령 출처다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5절). User는 코어
 // EditOrigin::User(범위를 자른다), Script·Remote는 EditOrigin::Tool(그대로 쓴다 — EditorMetadata
 // 규칙 6)이 된다. Remote는 문서가 AcceptsRemote일 때만 받는다.
 enum class CommandOrigin : uint8 {
@@ -46,6 +46,8 @@ enum class CommandIssue : uint8 {
     StaleTarget,
     NotInDocument,
     InvalidTarget,
+    // 문서 종류: 그 명령을 받지 않는 문서다(구조 명령은 World 문서만).
+    UnsupportedDocument,
     // 필드와 값.
     UnknownField,
     NotEditable,
@@ -87,6 +89,8 @@ struct CommandResult {
     EditOutcome outcome{};
     // Select의 결과다.
     SelectionOutcome selection{};
+    // SpawnActor·AddComponent가 만든 객체다.
+    ObjectHandle created{};
     // User 출처 값을 편집 범위 안으로 잘랐다.
     bool clamped = false;
 

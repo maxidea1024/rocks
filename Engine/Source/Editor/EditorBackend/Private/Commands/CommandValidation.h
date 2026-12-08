@@ -1,0 +1,43 @@
+#pragma once
+
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+
+// 명령 계층 공용 검사다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.6절 —
+// EditCommands· WorldCommands가 같은 1–5·8단계와 범위 규칙을 쓴다). 모듈 내부 전용이다.
+namespace rocks::editor {
+
+// 요청 번호를 담은 성공 결과다.
+CommandResult StartResult(const CommandHeader& header) noexcept;
+
+// 결과를 Rejected로 채운다(target은 거부한 대상 색인, error는 원인 오류).
+void Reject(CommandResult& result, CommandIssue issue, uint32 target = NoTargetIndex,
+            ErrorCode error = ErrorCode::None) noexcept;
+
+// 결과를 Failed로 채운다(적용을 시작한 뒤의 실패).
+void Fail(CommandResult& result, ErrorCode error) noexcept;
+
+// 명령 진입 거부 오류의 이유다(WrongThread·ShuttingDown·Busy).
+CommandIssue EntryIssue(ErrorCode error) noexcept;
+
+// 18.6절 1–4단계다. 통과하면 document에 문서를 둔다. mutates면 읽기 전용 문서를 거부한다.
+// allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신).
+bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
+                   EditDocument*& document, CommandResult& result,
+                   bool allowInteractive = false) noexcept;
+
+// 18.6절 5단계다(대상 없음·handle·생존·문서 소속).
+bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
+                  const ObjectAccessContext& access, Span<const ObjectHandle> targets,
+                  CommandResult& result) noexcept;
+
+// 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계).
+bool CheckRevision(const CommandHeader& header, const EditDocument& document,
+                   CommandResult& result) noexcept;
+
+// 명령이 연 범위를 닫는다(18.6절 범위 규칙 — 늘 End).
+void CloseScope(TransactionHistory& history, uint64 id) noexcept;
+
+} // namespace rocks::editor

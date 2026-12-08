@@ -3,6 +3,97 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::CameraDirector::audioFadeChanged",
+      "id": "0395a8b0987044028aefb65354bd03d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::blendCompleted",
+      "id": "bcdc231242b64cca81ffd6c5d13e87d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultAspectRatio_",
+      "id": "3bba0c552e394a45b2f0b7c98322da1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultConstrainAspectRatio_",
+      "id": "06e3e2f56a6940a2871ed7709998f66e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultFov_",
+      "id": "c1b7270f356944aba1257d371e73da59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultOrthoWidth_",
+      "id": "fb6b9ba85bca47db8da068a506396be6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::orthographic_",
+      "id": "be0ffdfbaf1a486697c8d94ebd0bd7e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewPitchMax_",
+      "id": "6056d3cf310f4636938c61c28d4507b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewPitchMin_",
+      "id": "66fdc1fd6f1248cba4965cb76a31a885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewRollMax_",
+      "id": "eab77f2a1b90482190ad68918316b709",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewRollMin_",
+      "id": "d45f3333b5c74077aeead6e1017b6808",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewYawMax_",
+      "id": "bde90dfe89ce4f369523b0862f711b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewYawMin_",
+      "id": "c04db2dd23bf4226bf53279b89cc0793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Character::crouchEnded",
       "id": "97b06a93a2d44a52b7869fd0fb821c11",
       "aliases": [],
@@ -698,6 +789,13 @@
       "kind": "field",
       "name": "rocks::Pawn::useControllerRotationYaw_",
       "id": "7c4c53c906fc40b5b610939fe4803442",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::autoManageActiveCameraTarget_",
+      "id": "131d68934ae14f5f9b16a260dd37ed7e",
       "aliases": [],
       "retired": false
     },

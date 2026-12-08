@@ -24,6 +24,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundGraph::modulationParameters",
+      "id": "e5d5a88142574d36b471394ab29a54ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::modulators",
+      "id": "723376a4a3aa46a8a67f686563ab1079",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundGraph::oneShot",
       "id": "f73291d3e1aa47469252767d37f10199",
       "aliases": [],
@@ -213,6 +227,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::firstAsset",
+      "id": "d8c2c27042dd43d6b2f0fa988d2578ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::parameterAsset",
+      "id": "4dbcc611f7e24317a89743772daccf57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::secondAsset",
+      "id": "94ba8fdf56304fd1b835efbdc9fd1590",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundModulatorProperties::modulatorAsset",
+      "id": "e8097edd8e27470b96e077ed90d3c64d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundPinValue::arrayValue",
       "id": "0f5c011b2d5346d082dd964255ecb282",
       "aliases": [],
@@ -278,6 +320,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundSuperOscillatorProperties::waveshape",
       "id": "78c3e2c7349e410198646040736c0da9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundTransmitProperties::address",
+      "id": "0aa8a6b385924b8c96536d4276dbc73a",
       "aliases": [],
       "retired": false
     },
@@ -395,6 +444,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties",
+      "id": "ab02ab02505e4d07b52b05b08a4f6fea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundModulatorProperties",
+      "id": "9110eda5d6bd4ed09c278a41dc988778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::soundgraph::SoundPinValue",
       "id": "f60d259efa4a47ec8bbc8d289801de5e",
       "aliases": [],
@@ -411,6 +474,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundSuperOscillatorProperties",
       "id": "853749605983485eaeb1f5697940838d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundTransmitProperties",
+      "id": "79485334ec074d84b43eb161de4a0cd9",
       "aliases": [],
       "retired": false
     },

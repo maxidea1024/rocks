@@ -14,7 +14,7 @@
 #include <string.h>
 
 // World의 스크립트 엔진 단계 자리 넷과 Tick 안 파괴 정리 반복 상한 시험이다
-// (Docs/Design/EngineRuntime 7.4·15.4절 ERD98, ScriptRuntime 11장 14절 EI3a).
+// (Docs/Design/EngineRuntime 7.4·15.4절 ERD102, ScriptRuntime 11장 14절 EI3a).
 using namespace rocks;
 namespace world_script_stage_tests_file {
 
@@ -373,7 +373,7 @@ constexpr double Frame = 1.0 / 60.0;
 
 } // namespace
 
-// 15.4절 ERD98: 네 자리는 입력(시작 처리 앞) → 고정 재개(스텝마다 Fixed hook 앞) → Physics 끝
+// 15.4절 ERD102: 네 자리는 입력(시작 처리 앞) → 고정 재개(스텝마다 Fixed hook 앞) → Physics 끝
 // 단계 → 재개(PostPhysics 시작) → … → 파괴 정리 → 프레임 끝 순서로 돈다. 문맥 phase, 고정 스텝
 // 문맥, 이름, 덤프 자리를 본다.
 TEST(WorldScriptStage_RunInDocumentedOrder) {
@@ -507,7 +507,7 @@ TEST(WorldScriptStage_SpawnDestroyAndFailure) {
     REQUIRE(world.Shutdown());
 }
 
-// 7.4절 ERD98: 정리 hook이 파괴를 잇는 사슬은 프레임마다 64 round까지 처리하고 남은 항목을 다음
+// 7.4절 ERD102: 정리 hook이 파괴를 잇는 사슬은 프레임마다 64 round까지 처리하고 남은 항목을 다음
 // 프레임으로 넘긴다. 넘긴 프레임 수를 세고, 경고는 넘김이 시작된 프레임과 끝난 프레임에 한
 // 번씩이다. Settle은 64 round를 넘는 사슬도 끝까지 비운다.
 TEST(WorldScriptStage_FrameDestroyRoundsAreCapped) {

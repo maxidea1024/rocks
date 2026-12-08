@@ -65,7 +65,8 @@ Result<void> DialogsSample::Build(GalleryGrid& grid) noexcept {
     auto error = MakeTextButton(context_, "Message Error", DefaultButtonStyle());
     auto custom = MakeTextButton(context_, "Custom", DefaultButtonStyle());
     auto checkList = MakeTextButton(context_, "Check List", DefaultButtonStyle());
-    auto status = MakePlainLabel(allocator, *shaper_, "Last result: (none)", SmallFontSize);
+    auto status =
+        MakePlainLabel(allocator, shaper_, Text::FromValue("Last result: (none)"), SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     if (!info || !warning || !error || !custom || !checkList || !status || !row || !column) {
@@ -126,8 +127,8 @@ void DialogsSample::SetStatus(StringView text) noexcept {
     auto shaped = statusText_.TryAssign(text);
     if (shaped) {
         auto line = TryFormat(context_.allocator, "Last result: {}", text);
-        shaped = line ? ShapePlainLabel(context_.allocator, *shaper_, *status_, line.Value().View(),
-                                        SmallFontSize)
+        shaped = line ? BindPlainLabel(*status_, shaper_, Text::FromValue(line.Value().View()),
+                                       SmallFontSize)
                       : Result<void>::Failure(line.Error());
     }
 
@@ -169,9 +170,10 @@ Result<SharedPtr<MessageDialog>> DialogsSample::MakeMessage(AppMessageType type,
 Result<SharedPtr<CustomDialog>> DialogsSample::MakeCustom() noexcept {
     Allocator& allocator = context_.allocator;
     auto dialog = SharedPtr<CustomDialog>::TryMake(allocator, allocator, shaper_);
-    auto body = MakePlainLabel(allocator, *shaper_,
-                               "Rock_Granite has unsaved changes. Save them before closing?",
-                               NormalFontSize);
+    auto body = MakePlainLabel(
+        allocator, shaper_,
+        Text::FromValue("Rock_Granite has unsaved changes. Save them before closing?"),
+        NormalFontSize);
     if (!dialog || !body) {
         return Result<SharedPtr<CustomDialog>>::Failure(ErrorCode::OutOfMemory);
     }

@@ -64,7 +64,7 @@
 - view target(`ObjectHandle`, 기본은 소유 PlayerController)과 결과 `CameraView{location, rotation, fov}`. `fov` 기본 90도(UE `DefaultFOV`).
 - `UpdateCamera(deltaSeconds)`: LateUpdate 시작 엔진 단계 `CameraUpdate`(15.4절)에서 PlayerController 등록 순서대로 부른다. pause 중에는 부르지 않는다(UE `LevelTick.cpp:1844–1851` — 15.4절). view target의 root SceneComponent 월드 Transform을 결과로 쓴다. view target이 Pawn이면 회전은 Controller `controlRotation`이다(UE 기본 `CalcCamera` — 카메라 컴포넌트가 없을 때 eye 위치·control rotation).
 - 사용자 hook `OnUpdateView(CameraView&)`로 결과를 고칠 수 있다.
-- blend·camera modifier·shake·카메라 컴포넌트 우선(UE `CalcCamera`의 `UCameraComponent`)은 CM0·CR29가 들일 때 넓힌다.
+- 카메라 컴포넌트 우선(UE `CalcCamera`의 `UCameraComponent`)은 CM0c(23.4절), blend·camera modifier·시점 제한·fade·shake는 CR29([37장](37-CameraSystem.ko.md))가 넓힌다.
 
 ### 20.7 AiController(최소)
 
