@@ -317,4 +317,149 @@ TEST(SoundGraphEdit_RefreshPatchNodes) {
     (void)skipped;
 }
 
+namespace {
+
+constexpr Guid ClipA{0x534e44434c495031ull, 11};
+constexpr Guid ClipB{0x534e44434c495031ull, 12};
+constexpr uint32 UnknownChannelCount = 3;
+
+// Randomizer를 적용한다(실패면 그 오류).
+Result<void> Randomize(EditScene& scene, const SoundRandomizerOptions& options,
+                       SoundRandomizerResult& result) noexcept {
+    SoundToolsEnv& env = scene.document.env;
+    nodegraph::GraphCommandList list(env.allocator);
+    if (auto made = ConfigureSoundGraphRandomizer(scene.mutator.View(), SoundMainGraphId, options,
+                                                  env.names, env.objects, env.objects.OwnerAccess(),
+                                                  scene.ids, env.allocator, list, result);
+        !made) {
+        return made;
+    }
+
+    auto applied = scene.mutator.Execute(EditSource, scene.mutator.Revision(), list);
+    return applied ? Result<void>::Success() : Result<void>::Failure(applied.Error());
+}
+
+// 주 그래프에서 type인 노드(없으면 null)와 그 종류의 노드 수다.
+const nodegraph::GraphNode* FindType(SoundDocument& document, StringView type,
+                                     uint32* count = nullptr) noexcept {
+    const nodegraph::GraphNode* found = nullptr;
+    uint32 seen = 0;
+    for (const nodegraph::GraphNode& node : document.Graph(SoundMainGraphId).nodes) {
+        if (node.type == document.env.Intern(type)) {
+            found = node.id != Guid{} ? &node : found;
+            ++seen;
+        }
+    }
+
+    if (count != nullptr) {
+        *count = seen;
+    }
+
+    return found;
+}
+
+// node의 입력 pin 기본값 byte가 value의 Record와 같은가.
+bool DefaultIs(SoundToolsEnv& env, const nodegraph::GraphNode& node, StringView pin,
+               const SoundPinValue& value) noexcept {
+    const Array<uint8> expected = env.Save(value);
+    for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
+        if (entry.pin != env.Intern(pin)) {
+            continue;
+        }
+
+        const Span<const uint8> bytes = entry.value.bytes.View();
+        bool same = bytes.Size() == expected.Size();
+        for (usize index = 0; same && index < bytes.Size(); ++index) {
+            same = bytes[index] == expected[index];
+        }
+
+        return same;
+    }
+
+    return false;
+}
+
+} // namespace
+
+// Randomizer(f9b4): Mono·Stereo clip이면 Stereo Clip Player·출력, 반복(Loop 참), 노드 여섯·간선
+// 일곱, 지금 노드는 빠진다. 만든 문서는 clip 표로 컴파일된다(Stereo 출력).
+TEST(SoundGraphEdit_RandomizerLooping) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    const Guid old = document.Add("Sound.Gain");
+    EditScene scene(document);
+    REQUIRE(scene.ready);
+    const SoundRandomizerClip clips[] = {{ClipA, 1}, {ClipB, 2}};
+    SoundRandomizerOptions options;
+    options.clips = Span<const SoundRandomizerClip>(clips);
+    SoundRandomizerResult result;
+    REQUIRE(Randomize(scene, options, result));
+    CHECK(result.channels == 2 && !result.unknownChannels);
+    CHECK(document.Find(old) == nullptr);
+    CHECK(document.Graph(SoundMainGraphId).nodes.Size() == 6);
+    CHECK(document.Graph(SoundMainGraphId).edges.Size() == 7);
+    const nodegraph::GraphNode* player = FindType(document, "Sound.ClipPlayer.Stereo");
+    const nodegraph::GraphNode* pitch = FindType(document, "Sound.Random.Float");
+    REQUIRE(player != nullptr && pitch != nullptr);
+    CHECK(FindType(document, "Sound.Output.Stereo") != nullptr);
+    SoundPinValue loop(env.objects.ObjectAllocator());
+    loop.boolValue = true;
+    CHECK(DefaultIs(env, *player, "Loop", loop));
+    SoundPinValue low(env.objects.ObjectAllocator());
+    SoundPinValue high(env.objects.ObjectAllocator());
+    low.floatValue = -3.0f;
+    high.floatValue = 3.0f;
+    CHECK(DefaultIs(env, *pitch, "Min", low) && DefaultIs(env, *pitch, "Max", high));
+
+    const Guid table[] = {ClipA, ClipB};
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = document.Compile(diagnostics, Span<const Guid>(table));
+    REQUIRE(compiled);
+    CHECK(compiled.Value()->OutputFormat() == audio::ChannelLayout::Stereo);
+}
+
+// oneShot·모르는 채널 수(3): Mono로 만들고 unknownChannels, Clip Player On Finished → 출력 On
+// Finished. pitch는 한도로 자르고 순서를 바로잡는다. clip이 없으면 OnPlay·Mono 출력만이다.
+TEST(SoundGraphEdit_RandomizerOneShotAndEmpty) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    EditScene scene(document);
+    REQUIRE(scene.ready);
+    const SoundRandomizerClip clips[] = {{ClipA, UnknownChannelCount}};
+    SoundRandomizerOptions options;
+    options.oneShot = true;
+    options.clips = Span<const SoundRandomizerClip>(clips);
+    options.pitchMin = 50.0f;
+    options.pitchMax = -50.0f;
+    SoundRandomizerResult result;
+    REQUIRE(Randomize(scene, options, result));
+    CHECK(result.channels == 1 && result.unknownChannels);
+    const nodegraph::GraphNode* player = FindType(document, "Sound.ClipPlayer.Mono");
+    const nodegraph::GraphNode* output = FindType(document, "Sound.Output.Mono");
+    const nodegraph::GraphNode* pitch = FindType(document, "Sound.Random.Float");
+    REQUIRE(player != nullptr && output != nullptr && pitch != nullptr);
+    CHECK(scene.Edge(player->id, "On Finished", output->id, "On Finished"));
+    CHECK(player->inputDefaults.IsEmpty());
+    SoundPinValue low(env.objects.ObjectAllocator());
+    SoundPinValue high(env.objects.ObjectAllocator());
+    low.floatValue = MinSoundRandomizerPitch;
+    high.floatValue = MaxSoundRandomizerPitch;
+    CHECK(DefaultIs(env, *pitch, "Min", low) && DefaultIs(env, *pitch, "Max", high));
+
+    SoundRandomizerOptions empty;
+    REQUIRE(Randomize(scene, empty, result));
+    CHECK(result.channels == 1 && !result.unknownChannels);
+    CHECK(document.Graph(SoundMainGraphId).nodes.Size() == 2);
+    CHECK(document.Graph(SoundMainGraphId).edges.IsEmpty());
+    CHECK(FindType(document, "Sound.OnPlay") != nullptr);
+    CHECK(FindType(document, "Sound.Output.Mono") != nullptr);
+    nodegraph::GraphCommandList list(env.allocator);
+    CHECK(ConfigureSoundGraphRandomizer(scene.mutator.View(), Guid{1, 1}, empty, env.names,
+                                        env.objects, env.objects.OwnerAccess(), scene.ids,
+                                        env.allocator, list, result)
+              .Error() == ErrorCode::NotFound);
+}
+
 } // namespace sound_graph_edit_tools_tests_file
