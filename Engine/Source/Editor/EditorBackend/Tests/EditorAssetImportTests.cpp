@@ -1,4 +1,5 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportTestSupport.h"
+#include "EditorAssetImportTestSupport.h"
 #include "EditorAssetSessionTestSupport.h"
 
 #include <AssetDatabase/AssetImportArguments.h>
@@ -17,7 +18,9 @@
 // 표 없는 세션·/Engine 대상·잘못된 경로·고를 임포터 없음은 거부, 번역기가 확장자보다 먼저
 // 임포터를 고른다. 재임포트는 기록 원본·새 원본으로 되고(기록하지 않음), 주 출력·추가 출력
 // 중 하나라도 dirty면 아무것도 닫지 않고 Busy, 버리기면 닫고 되며, 임포트 기록 없는 에셋은
-// 실패한다. ImportStatus는 원본 변경을 보인다.
+// 실패한다. ImportStatus는 원본 변경을 보인다. 거부될 재임포트·undo(원본 없음·참조 기록·peers 밖
+// 디스크·열린 참조자)는 버리기여도 아무것도 닫지 않고(개정 5), 묶음 안 삭제 + 임포트(Replace)는
+// 기록 하나로 되돌리고 다시 한다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -29,6 +32,7 @@ using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using namespace rocks::editor_session_test;
 using namespace rocks::import_test;
+using namespace rocks::editor_import_test;
 using editor::AssetOperationHistory;
 using editor::AssetOperationKind;
 using editor::AssetOperationRecord;
@@ -39,8 +43,6 @@ using editor::EditorAssetSessionConfig;
 namespace {
 
 constexpr uint64 PlainId = 3330;
-// 번역기만 아는 확장자다(확장자 표에는 없다).
-constexpr StringView TranslatedExtension = ".tstone";
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
@@ -52,90 +54,6 @@ bool FileExists(StringView path) noexcept {
     return static_cast<bool>(
         platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
 }
-
-// .tstone 원본이면 TestImporter를 고르고, 아니면 고르지 않는 번역기다(원본은 그대로).
-Result<bool> TranslateStone(void* state, Allocator& allocator,
-                            Span<const AssetImportReservedArgument> reserved,
-                            Span<const AssetImportSourceInput> sources, StringView importer,
-                            AssetImportTranslation& out) noexcept {
-    (void)allocator;
-    (void)reserved;
-    (void)importer;
-    ++*static_cast<uint32*>(state);
-    if (sources.Size() == 1 && sources[0].path.EndsWith(TranslatedExtension)) {
-        out.importer = "TestImporter";
-    }
-
-    return Result<bool>::Success(true);
-}
-
-// 시험 임포터 표로 연 세션 장면이다(표·임포터·등록은 세션보다 오래 산다 — 멤버 순서).
-struct ImportSessionScene {
-    ImportSessionScene(AssetEnv& env, const char* projectTag, const char* engineTag,
-                       bool withTable = true, bool withTranslator = false) noexcept
-        : allocator(env.allocator), importers(env.allocator, env.types),
-          importer(TestImporterInfo()), scene(env, projectTag, engineTag) {
-        auto registered = importers.Register(importer);
-        if (registered) {
-            token = rocks::Move(registered.Value());
-        }
-
-        EditorAssetSessionConfig config = scene.Config(env);
-        if (withTable) {
-            config.importers = &importers;
-        }
-
-        if (withTranslator) {
-            config.importTranslator = {&TranslateStone, &translations};
-        }
-
-        ready = registered && scene.Prepare(env, nullptr) &&
-                scene.MakeDirectory(scene.project.Root(), "/SourceArt") &&
-                static_cast<bool>(scene.session.Open(config));
-    }
-
-    // 프로젝트 SourceArt 아래 name의 절대 경로다(세션 계약 — 레이아웃 루트가 절대 경로다).
-    String SourcePath(StringView name) noexcept {
-        String path(allocator);
-        (void)(path.TryAssign(scene.session.Layout().Root()) && path.TryAppend("/SourceArt/") &&
-               path.TryAppend(name));
-        return path;
-    }
-
-    // SourceArt/name에 text를 쓴다(있으면 바꾼다).
-    bool PutSource(StringView name, StringView text) noexcept {
-        const String path = SourcePath(name);
-        platform::File file;
-        if (!file.Open(platform::PhysicalFileSystem(), path.View().Data(), path.View().ByteCount(),
-                       platform::FileOpenMode::CreateAlways)) {
-            return false;
-        }
-
-        const bool written = static_cast<bool>(
-            file.WriteAll(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()).status);
-        return static_cast<bool>(file.Close()) && written;
-    }
-
-    // id 패키지를 열어 대표 TestAsset의 value다(못 열면 -1).
-    int32 ValueOf(AssetId id) noexcept {
-        EditorPackageSet& set = scene.session.Packages();
-        if (!set.Open(id)) {
-            return -1;
-        }
-
-        const EditorPackageInfo* info = set.Find(id);
-        TestAsset* asset = info == nullptr ? nullptr : AssetOf(set, info->package);
-        return asset == nullptr ? -1 : asset->value;
-    }
-
-    Allocator& allocator;
-    AssetImporterTable importers;
-    TestImporter importer;
-    AssetImporterRegistration token;
-    uint32 translations = 0;
-    SessionScene scene;
-    bool ready = false;
-};
 
 } // namespace
 
@@ -356,6 +274,132 @@ TEST(EditorAssetImport_Reimport) {
     CHECK(!session.Reimport("/Game/Plain", StringView(), false, report));
     CHECK(!session.Reimport("/Game/Missing", StringView(), false, report));
     CHECK(session.History().UndoCount() == 1 && fixture.importer.calls == 4);
+}
+
+TEST(EditorAssetImport_RefusalsKeepEdits) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportSessionScene fixture(env, "import-keep", "import-keep-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    const AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+
+    // Cliff를 먼저 임포트한다(나중에 Rock을 참조하게 재임포트한다 — 기록 아래쪽).
+    REQUIRE(fixture.PutSource("Cliff.trock", "value=1\n"));
+    const String cliffSource = fixture.SourcePath("Cliff.trock");
+    REQUIRE(session.Import(cliffSource.View(), "/Game/Cliff", report));
+    const AssetId cliff = report.id;
+    REQUIRE(fixture.PutSource("Rock.trock", "value=3\noutputs=extra\n"));
+    const String rockSource = fixture.SourcePath("Rock.trock");
+    REQUIRE(session.Import(rockSource.View(), "/Game/Rock", report));
+    const AssetId main = report.id;
+    String extraPath(env.allocator);
+    REQUIRE(report.imported.Size() == 2 && extraPath.TryAssign(report.imported[1].View()));
+    const AssetIndexEntry* extraEntry = scene.Entry(extraPath.View());
+    REQUIRE(extraEntry != nullptr);
+    const AssetId extra = extraEntry->id;
+    auto dirty = [&set](AssetId id) noexcept {
+        const EditorPackageInfo* info = set.Find(id);
+        return info != nullptr && info->dirty;
+    };
+
+    // 재임포트가 거부될 조건이면 버리기여도 아무것도 닫지 않는다(편집이 남는다 — 개정 5).
+    REQUIRE(set.Open(main) && set.MarkDirty(main));
+    REQUIRE(static_cast<bool>(platform::PhysicalFileSystem().Delete(
+        rockSource.View().Data(), rockSource.View().ByteCount())));
+    CHECK(ErrorOf(session.Reimport("/Game/Rock", StringView(), true, report)) ==
+              ErrorCode::NotFound &&
+          report.diagnostic.code == AssetDiagnosticCode::MissingSource &&
+          report.diagnostic.detail == 0 && report.id == main && !report.closedPackage);
+    CHECK(dirty(main));
+    const String nowhere = fixture.SourcePath("Nowhere.trock");
+    CHECK(ErrorOf(session.Reimport("/Game/Rock", nowhere.View(), true, report)) ==
+              ErrorCode::NotFound &&
+          report.diagnostic.code == AssetDiagnosticCode::MissingSource && dirty(main));
+    // 참조 기록(추가 출력 경로)은 재임포트 대상이 아니다(owner가 related).
+    REQUIRE(set.Open(extra) && set.MarkDirty(extra));
+    CHECK(ErrorOf(session.Reimport(extraPath.View(), StringView(), true, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.related == main && dirty(extra) && dirty(main));
+    // 원본이 돌아오면 버리기 재임포트가 된다.
+    REQUIRE(fixture.PutSource("Rock.trock", "value=4\noutputs=extra\n"));
+    REQUIRE(session.Reimport("/Game/Rock", StringView(), true, report));
+    CHECK(report.discardedEdits && !dirty(main) && !dirty(extra) && fixture.ValueOf(main) == 4);
+
+    // Cliff가 디스크에서 Rock을 참조하게 재임포트한다(기록하지 않으므로 맨 위는 Rock 임포트다).
+    auto cliffText = TryFormat(env.allocator, "value=1\nopen={}\n", main);
+    REQUIRE(cliffText && fixture.PutSource("Cliff.trock", cliffText.Value().View()));
+    REQUIRE(session.Reimport("/Game/Cliff", StringView(), false, report));
+    REQUIRE(history.UndoCount() == 2);
+    const AssetIndexEntry* cliffEntry = scene.Entry("/Game/Cliff");
+    REQUIRE(cliffEntry != nullptr && cliffEntry->id == cliff);
+
+    // peers 밖 디스크 참조자가 있으면 임포트 undo는 버리기 모드여도 닫지 않고 거부한다.
+    REQUIRE(set.Open(main) && set.MarkDirty(main));
+    CHECK(ErrorOf(session.Undo(report, editor::AssetDeleteMode::DiscardChanges)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy &&
+          report.diagnostic.related == cliff && report.referencerPaths.Size() == 1 &&
+          report.referencerPaths[0].View() == "/Game/Cliff" && report.path.View() == "/Game/Rock");
+    CHECK(dirty(main) && history.UndoCount() == 2 && scene.Entry("/Game/Rock") != nullptr);
+    // Force여도 peers 밖 열린 참조자(메모리 참조)가 있으면 거부한다.
+    REQUIRE(set.Open(cliff));
+    CHECK(ErrorOf(session.Undo(report, editor::AssetDeleteMode::ForceDiscardChanges)) ==
+              ErrorCode::Busy &&
+          report.diagnostic.code == AssetDiagnosticCode::ReferencedBy &&
+          report.diagnostic.related == cliff);
+    CHECK(dirty(main) && history.UndoCount() == 2);
+    // 참조자를 닫으면 Force 버리기 undo가 된다.
+    REQUIRE(set.Close(cliff));
+    REQUIRE(session.Undo(report, editor::AssetDeleteMode::ForceDiscardChanges));
+    CHECK(set.Find(main) == nullptr && scene.Entry("/Game/Rock") == nullptr &&
+          scene.Entry(extraPath.View()) == nullptr && history.RedoCount() == 1);
+}
+
+TEST(EditorAssetImport_GroupReplace) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportSessionScene fixture(env, "import-group", "import-group-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    const AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    REQUIRE(fixture.PutSource("Rock.trock", "value=1\n"));
+    const String source = fixture.SourcePath("Rock.trock");
+    REQUIRE(session.Import(source.View(), "/Game/Rock", report));
+    const AssetId old = report.id;
+
+    // Replace(ST8c3)의 순서: 한 묶음 안에서 지우고 같은 경로에 새로 임포트한다 — 기록 하나.
+    REQUIRE(fixture.PutSource("Rock.trock", "value=2\n"));
+    AssetId fresh;
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Delete("/Game/Rock", editor::AssetDeleteMode::Normal, report));
+        REQUIRE(session.Import(source.View(), "/Game/Rock", report));
+        fresh = report.id;
+    }
+
+    CHECK(!(fresh == old) && history.UndoCount() == 2);
+    const AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 2 && top->applied == 2);
+    CHECK(top->steps[0].kind == AssetOperationKind::Delete && top->steps[0].id == old &&
+          top->steps[0].before.View() == "/Game/Rock");
+    CHECK(top->steps[1].kind == AssetOperationKind::Import && top->steps[1].id == fresh &&
+          top->steps[1].after.View() == "/Game/Rock");
+
+    // undo: 새 것을 휴지통으로 → 옛 것을 되살린다. redo: 옛 것을 지우고 → 새 것을 되살린다.
+    REQUIRE(session.Undo(report));
+    const AssetIndexEntry* restored = scene.Entry("/Game/Rock");
+    CHECK(restored != nullptr && restored->id == old && fixture.ValueOf(old) == 1);
+    REQUIRE(session.Redo(report));
+    restored = scene.Entry("/Game/Rock");
+    CHECK(restored != nullptr && restored->id == fresh && fixture.ValueOf(fresh) == 2);
+    CHECK(history.UndoCount() == 2 && history.RedoCount() == 0);
 }
 
 } // namespace editor_asset_import_tests_file
