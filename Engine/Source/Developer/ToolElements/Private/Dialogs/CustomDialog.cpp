@@ -221,14 +221,8 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
     }
 
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
-    Optional<ButtonStyle> style{};
-    if (source.primary) {
-        style = PrimaryButtonStyle();
-    }
-
     auto built = button.Value()->Construct(
         {.content = label.Value(),
-         .style = style,
          .horizontalAlignment = StackAlignment::Center,
          .verticalAlignment = StackAlignment::Center,
          .onClicked = Delegate<void()>::CreateLambda([this, index]() noexcept {
@@ -244,6 +238,10 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
                  }
              }
          })});
+    if (built && source.primary) {
+        built = button.Value()->SetThemeStyle(PrimaryButtonStyleName, PrimaryButtonStyle());
+    }
+
     if (built && !source.toolTip.IsEmpty()) {
         built = SetTextToolTip(*button.Value(), allocator_, shaper_, source.toolTip);
     }

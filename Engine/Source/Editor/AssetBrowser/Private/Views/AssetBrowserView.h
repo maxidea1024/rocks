@@ -101,6 +101,11 @@ public:
     // FolderText를 지금 문맥으로 푼 글자다(경로 막대·폴더 카드·열 폭 재기 — 글자를 받는 부품).
     StringView FolderLabel(uint32 folder) const noexcept;
 
+    // 형식 이름의 표시 문구다(풀지 못한 형식 UnknownAssetTypeName은 현지화 "Unknown", 그 밖은 형식
+    // 도구 이름 값). TypeLabel은 지금 문맥으로 푼 글자다(열 폭 재기).
+    Text TypeText(StringView typeName) const noexcept;
+    StringView TypeLabel(StringView typeName) const noexcept;
+
     // 지금 폴더 번호다(가상 뿌리 All이면 AssetBrowserNoFolder).
     uint32 CurrentFolder() const noexcept;
     Span<const uint64> Shown() const noexcept {
@@ -171,6 +176,7 @@ private:
     String allLabel_;
     String gameRootLabel_;
     String engineRootLabel_;
+    String unknownTypeLabel_;
     String folderTypeName_;
     AssetBrowserModel model_;
     SharedPtr<AssetBrowserFolderSource> folderSource_;

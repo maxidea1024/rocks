@@ -235,7 +235,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     }
 
     if (built) {
-        built = viewButton_->SetStyle(SimpleButtonStyle());
+        built = viewButton_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
     }
 
     if (built) {
@@ -1419,6 +1419,14 @@ void PropertyGrid::ApplyStyles(const UiHostServices& host) noexcept {
     const PropertyGridSpacing spacing =
         ResolvePropertyGridSpacing([&host](const auto& key) noexcept { return host.Metric(key); });
     if (!initialized_ || spacing == spacing_) {
+        return;
+    }
+
+    // 행 값은 다시 묶을 때만 쓰이므로 기억하기 전에 묶음 전체를 본다(잘못된 값이면 행이 못
+    // 지어진 채 남는다).
+    if (!IsValidPropertyGridSpacing(spacing)) {
+        WarnGridFailure(Result<void>::Failure(ErrorCode::InvalidArgument),
+                        "apply the theme spacing");
         return;
     }
 
