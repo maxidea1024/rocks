@@ -81,6 +81,11 @@ public:
 private:
     // Start 완료 관찰자다(user는 묶인 World).
     static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
+    // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
+    // World).
+    static void OnEntryBegin(void* user) noexcept;
+    static void OnEntryEnd(void* user) noexcept;
+    static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
     // runtime에 module을 링크하고 클래스를 등록한다.
     Result<void> Register(const sparks::BytecodeModule& module, StringBuilderBase& reason) noexcept;
 

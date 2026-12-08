@@ -154,6 +154,13 @@ void ReflectionCaptureTable::Apply(const SceneChangeList& changes) noexcept {
             continue;
         }
 
+        if (add.desc.source == RenderReflectionCaptureSource::SpecifiedCubemap &&
+            !specifiedReported_) {
+            specifiedReported_ = true;
+            Log::Info(LogRenderer, "Specified-cubemap reflection captures are not rendered yet "
+                                   "(RS7b5c); they do not contribute to reflections");
+        }
+
         generations_[row] = add.id.slot.generation;
         alive_[row] = true;
         descs_[row] = add.desc;
@@ -311,8 +318,10 @@ Result<uint32> ReflectionCaptureTable::BuildSortedRows(uint32 limit,
         return Result<uint32>::Failure(reserved.Error());
     }
 
+    // 지정 cube capture는 찍지도 셰이딩하지도 않는다(30.3절 — 복사 경로는 RS7b5c, null cube는
+    // 기여 없음).
     for (uint32 row = 0; row < alive_.Size(); ++row) {
-        if (alive_[row]) {
+        if (alive_[row] && descs_[row].source != RenderReflectionCaptureSource::SpecifiedCubemap) {
             (void)out.TryPushBack(row);
         }
     }

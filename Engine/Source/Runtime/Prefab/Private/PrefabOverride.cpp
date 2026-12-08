@@ -293,7 +293,9 @@ Result<bool> ValidAddedNodes(Allocator& allocator, const PrefabOverrideSet& set)
         const PrefabAddedNode& node = set.added[index];
         const uint32 address = set.archetypeNodes + static_cast<uint32>(index) + 1;
         if (node.kind == PrefabAddedNodeKind::Object) {
-            if (node.type == Guid{} || !(node.subobject == Guid{}) || node.parent >= address) {
+            // 부모 있는 Object는 이름으로 묶인다(빈 이름은 묶을 수 없다 — 13.6.3절).
+            if (node.type == Guid{} || !(node.subobject == Guid{}) || node.parent >= address ||
+                (node.parent != 0 && node.name.IsNone())) {
                 return Result<bool>::Success(false);
             }
 

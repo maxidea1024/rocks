@@ -10,9 +10,13 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 
+#include <android/looper.h>
 #include <android/native_activity.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <string.h>
+#include <unistd.h>
 
 // Android 액티비티 층이다(Docs/Design/AndroidPlatform.ko.md 3절). 플랫폼 NativeActivity가
 // lib<Program>.so를 싣고 ANativeActivity_onCreate를 UI 스레드에서 부른다. android_native_app_glue는
@@ -52,6 +56,14 @@ constexpr char ArgumentsExtra[] = "rocks.args";
 // ApplicationInfo.FLAG_DEBUGGABLE이다.
 constexpr jint FlagDebuggable = 2;
 
+// UI 스레드 실행 요청 하나다. pipe 한 번 쓰기로 넘긴다(PIPE_BUF 이하라 원자적이다).
+struct UiThreadMessage {
+    UiThreadTask task = nullptr;
+    void* context = nullptr;
+};
+
+static_assert(sizeof(UiThreadMessage) <= PIPE_BUF);
+
 // 액티비티 상태다. 프로세스에 하나다.
 struct ActivityState {
     ANativeActivity* activity = nullptr;
@@ -63,6 +75,13 @@ struct ActivityState {
     ANativeWindow* window = nullptr;
     AInputQueue* inputQueue = nullptr;
     bool focused = false;
+    // 수명 표지(PauseCount·ResumeCount·IsResumed)다.
+    platform::Atomic<uint64> pauses;
+    platform::Atomic<uint64> resumes;
+    platform::Atomic<uint32> resumed;
+    // UI 스레드 실행 pipe다(읽기 끝은 UI 스레드 looper에 붙는다). 없으면 -1이다.
+    int uiReadFd = -1;
+    int uiWriteFd = -1;
     // 게임 스레드와 그 결과다.
     Thread gameThread;
     int exitCode = 0;
@@ -288,11 +307,59 @@ void OnStart(ANativeActivity*) noexcept {
 }
 
 void OnResume(ANativeActivity*) noexcept {
+    (void)state->resumes.FetchAdd<platform::MemoryOrder::Release>(1);
+    state->resumed.Store<platform::MemoryOrder::Release>(1);
     Log::Info(LogAndroidActivity, "Activity resumed");
 }
 
 void OnPause(ANativeActivity*) noexcept {
+    // 계수를 먼저 올리고 resumed를 내린다(읽는 쪽이 "계수가 올랐고 resumed"를 보면 다시 resume된
+    // 뒤다).
+    (void)state->pauses.FetchAdd<platform::MemoryOrder::Release>(1);
+    state->resumed.Store<platform::MemoryOrder::Release>(0);
     Log::Info(LogAndroidActivity, "Activity paused");
+}
+
+// UI 스레드 looper 콜백이다. 쌓인 요청을 모두 읽어 실행한다. 1이면 계속 받는다.
+int OnUiThreadMessages(int fd, int, void*) noexcept {
+    UiThreadMessage message;
+    for (;;) {
+        const ssize_t bytes = read(fd, &message, sizeof(message));
+        if (bytes == static_cast<ssize_t>(sizeof(message))) {
+            message.task(message.context);
+            continue;
+        }
+
+        if (bytes < 0 && errno == EINTR) {
+            continue;
+        }
+
+        break;
+    }
+
+    return 1;
+}
+
+// UI 스레드 실행 pipe를 만들고 지금(UI) 스레드 looper에 붙인다. 실패하면 Warning을 남기고
+// PostToUiThread가 false를 돌려준다.
+void AttachUiThreadPipe() noexcept {
+    ALooper* looper = ALooper_forThread();
+    int fds[2] = {-1, -1};
+    if (looper == nullptr || pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+        Log::Warning(LogAndroidActivity, "The UI thread task pipe could not be created");
+        return;
+    }
+
+    if (ALooper_addFd(looper, fds[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
+                      &OnUiThreadMessages, nullptr) != 1) {
+        close(fds[0]);
+        close(fds[1]);
+        Log::Warning(LogAndroidActivity, "The UI thread task pipe could not join the UI looper");
+        return;
+    }
+
+    state->uiReadFd = fds[0];
+    state->uiWriteFd = fds[1];
 }
 
 void OnStop(ANativeActivity*) noexcept {
@@ -334,6 +401,42 @@ ANativeActivity* CurrentActivity() noexcept {
     return state != nullptr ? state->activity : nullptr;
 }
 
+uint64 PauseCount() noexcept {
+    return state != nullptr ? state->pauses.Load<platform::MemoryOrder::Acquire>() : 0;
+}
+
+uint64 ResumeCount() noexcept {
+    return state != nullptr ? state->resumes.Load<platform::MemoryOrder::Acquire>() : 0;
+}
+
+bool IsResumed() noexcept {
+    return state != nullptr && state->resumed.Load<platform::MemoryOrder::Acquire>() != 0;
+}
+
+bool PostToUiThread(UiThreadTask task, void* context) noexcept {
+    if (state == nullptr || state->uiWriteFd < 0 || task == nullptr) {
+        return false;
+    }
+
+    UiThreadMessage message;
+    message.task = task;
+    message.context = context;
+    for (;;) {
+        const ssize_t bytes = write(state->uiWriteFd, &message, sizeof(message));
+        if (bytes == static_cast<ssize_t>(sizeof(message))) {
+            return true;
+        }
+
+        if (bytes < 0 && errno == EINTR) {
+            continue;
+        }
+
+        Log::Warning(LogAndroidActivity, "A UI thread task could not be queued (errno {Errno})",
+                     static_cast<int32>(errno));
+        return false;
+    }
+}
+
 } // namespace rocks::launch::android
 
 // 플랫폼 NativeActivity가 lib<Program>.so를 싣고 UI 스레드에서 부르는 진입이다. 콜백을 걸고, 앱
@@ -369,6 +472,9 @@ extern "C" ROCKS_DLLEXPORT void ANativeActivity_onCreate(ANativeActivity* activi
     callbacks.onInputQueueDestroyed = &OnInputQueueDestroyed;
     callbacks.onConfigurationChanged = &OnConfigurationChanged;
     callbacks.onLowMemory = &OnLowMemory;
+
+    // UI 스레드 실행 pipe(PostToUiThread)를 이 스레드 looper에 붙인다.
+    AttachUiThreadPipe();
 
     // APK 안 파일(assets/)을 읽는 관리자를 등록한다(Platform/ApkFile.h — AndroidPlatform 7절).
     (void)platform::RegisterApkAssetManager(activity->assetManager);

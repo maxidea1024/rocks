@@ -105,6 +105,17 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockSide side,
+                                 float share) noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == id) {
+            return area_.Dock(id, relativeTo, side, share);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 bool PanelRegistry::IsOpen(StringView id) const noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->id.View() == id) {

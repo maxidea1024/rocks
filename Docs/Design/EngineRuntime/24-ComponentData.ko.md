@@ -130,6 +130,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | `realTimeCapture` | 거짓 | 매 프레임 하늘 캡처 |
 | `sourceType` | `CapturedScene` | 장면 캡처·지정 cubemap |
 | `sourceCubemapAngle` | 0° | 지정 cubemap 회전(UE처럼 자르지 않는다 — [0, 360]은 UI 범위) |
+| `cubemap` | 빈 참조 | 지정 cubemap(UE `Cubemap`, `SoftObjectRef<Object>` — World는 Texture를 모르므로 TextureCube 검사는 WorldIntegration이 푼다. `sourceType`이 `SpecifiedCubemap`일 때만 쓴다 — Renderer 30.3절 RS7b5a) |
 | `cubemapResolution` | 128 | 2의 거듭제곱으로 올리고 [8, 16384]로 자른다(24.2.4절) |
 | `skyDistanceThreshold` | 150000 cm | 이보다 먼 기하를 하늘로 본다 |
 | `captureEmissiveOnly` | 거짓 | |
@@ -206,7 +207,6 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | `LightFunctionMaterial`·`LightFunctionScale`·`LightFunctionFadeDistance`·`DisabledBrightness` | 머티리얼 참조 필드가 World에 들어올 때(MS 단계 + 렌더 RS) |
 | `IESTexture`·`bUseIESBrightness`·`IESBrightnessScale` | 텍스처 참조 필드와 IES 임포트가 생길 때 |
 | Rect `SourceTexture`·`SourceTextureScale`·`SourceTextureOffset`·`LightFunctionConeAngle` | 같은 사유 |
-| Sky `Cubemap` | TextureCube 참조가 생길 때(`sourceCubemapAngle`·`sourceType`은 지금 넣는다) |
 | `CastRaytracedShadow`·`bAffectReflection`·`bAffectGlobalIllumination`·`SamplesPerPixel`·`RayStartOffsetDepthScale`·`bOverrideRayEndBias`·`RayEndBias` | 레이 트레이싱 경로가 계획에 들어올 때 |
 | `bAllowMegaLights`·`MegaLightsShadowMethod` | UE MegaLights 대응 렌더 경로가 생길 때 |
 | `bCastDeepShadow`·`DeepShadowLayerDistribution` | deep shadow(머리카락) 렌더 경로 |

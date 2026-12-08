@@ -221,6 +221,34 @@ TEST(LayoutFile_UnknownPanelIsRejected) {
     CHECK(existed && !kept.IsEmpty());
 }
 
+// 저장 배치가 여는 패널을 만들지 못하면(기본 배치에서는 닫혀 있던 패널) 거부하고 기본 배치로
+// 시작한다(시작을 막지 않는다 — 리뷰 권장).
+TEST(LayoutFile_PanelCreationFailureIsRejected) {
+    SystemAllocator allocator;
+    TempLayouts dir("spawn");
+    REQUIRE(dir.made);
+    {
+        ui::DockManager area(allocator);
+        REQUIRE(OpenTabs(allocator, area, {"Log", "Broken"}));
+        LayoutFile file(allocator, dir.Root(), TestLayoutName, TestVersion);
+        REQUIRE(file.Save(area));
+    }
+
+    ui::DockManager area(allocator);
+    REQUIRE(OpenTabs(allocator, area, {"Log"}));
+    REQUIRE(area.RegisterSpawner(
+        "Broken", "Broken", {}, ui::DockRole::Panel, true, true,
+        ui::DockTabSpawner::CreateLambda([](Allocator&) noexcept -> Result<ui::DockTabViews> {
+            return Result<ui::DockTabViews>::Failure(ErrorCode::NotReady);
+        })));
+    LayoutFile file(allocator, dir.Root(), TestLayoutName, TestVersion);
+    auto restored = file.Restore(area);
+    REQUIRE(restored);
+    CHECK(restored.Value() == LayoutRestoreState::Rejected);
+    CHECK(area.IsOpen("Log") && !area.IsOpen("Broken"));
+    CHECK(!file.IsSaveBlocked());
+}
+
 // 있던 파일을 읽지 못하면 그 파일을 덮어쓰지 않는다(STD34). 같은 이름의 디렉터리로 만든다.
 TEST(LayoutFile_UnreadableIsNotOverwritten) {
     SystemAllocator allocator;
@@ -237,6 +265,7 @@ TEST(LayoutFile_UnreadableIsNotOverwritten) {
     auto restored = file.Restore(area);
     REQUIRE(restored);
     CHECK(restored.Value() == LayoutRestoreState::Unreadable);
+    CHECK(file.IsSaveBlocked());
     CHECK(area.IsOpen("Log") && area.IsOpen("Parts"));
     auto saved = file.Save(area);
     CHECK(!saved && saved.Error() == ErrorCode::Unsupported);

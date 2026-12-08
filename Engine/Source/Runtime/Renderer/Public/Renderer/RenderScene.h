@@ -166,14 +166,14 @@ public:
         return missingDefault_;
     }
 
-    // 게임 lane이 마지막 packet에서 알린, 아직 보내지 않은 인스턴스
-    // 수다(SceneChangeList::pendingInstances — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
-    uint32 PendingInstances() const noexcept {
-        return pendingInstances_;
+    // 게임 lane이 마지막 packet에서 알린 적재 중 항목 수다(SceneChangeList::pendingLoads — 반사
+    // capture는 0일 때만 찍는다, 30.3절 RS7b4).
+    uint32 PendingLoads() const noexcept {
+        return pendingLoads_;
     }
 
-    void SetPendingInstances(uint32 count) noexcept {
-        pendingInstances_ = count;
+    void SetPendingLoads(uint32 count) noexcept {
+        pendingLoads_ = count;
     }
 
     // 지금 머티리얼을 기다리는 section 수다(Wait — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
@@ -287,7 +287,7 @@ private:
     uint64 velocityExcluded_ = 0;
     uint64 missingDefault_ = 0;
     uint64 waiting_ = 0;
-    uint32 pendingInstances_ = 0;
+    uint32 pendingLoads_ = 0;
 };
 
 } // namespace rocks::render

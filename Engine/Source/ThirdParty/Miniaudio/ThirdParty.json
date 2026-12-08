@@ -35,7 +35,8 @@
     "MA_ENABLE_WASAPI",
     "MA_ENABLE_COREAUDIO",
     "MA_ENABLE_AAUDIO",
-    "MA_ENABLE_OPENSL"
+    "MA_ENABLE_OPENSL",
+    "MA_ENABLE_NULL"
   ],
   "platformDefines": {
     "IOS": [
@@ -56,7 +57,8 @@
     "MA_ENABLE_WASAPI",
     "MA_ENABLE_COREAUDIO",
     "MA_ENABLE_AAUDIO",
-    "MA_ENABLE_OPENSL"
+    "MA_ENABLE_OPENSL",
+    "MA_ENABLE_NULL"
   ],
   "adapterHeaders": [
     "miniaudio-0.11.26/miniaudio.h"
@@ -414,6 +416,7 @@
   ],
   "notes": [
     "Audio output device IO for the ClientOnly module AudioMiniaudio (Docs/Design/AudioSystem sections 3.7.2 and 3.34). Only the low-level device API is used; the mixer, streaming and DSP are Rocks code.",
+    "The null backend (MA_ENABLE_NULL) is compiled for device-free tests only: AudioMiniaudio opens device contexts with an explicit backend list that leaves it out, so a missing device fails instead of silently falling back to null (Docs/Design/AudioSystem section 3.57.45.12).",
     "Global state: the LCG seed g_maLCG, the Core Audio device tracking globals and the OpenSL ES init spinlock, so AudioMiniaudio is the only Rocks module that may depend on it (Docs/Design/BuildTargets section 3.8 BD29).",
     "Windows keeps miniaudio run-time linking (ole32, avrt and the WASAPI entry points are loaded with LoadLibrary), so no system libraries are linked. macOS defines MA_NO_RUNTIME_LINKING because run-time dlopen of the frameworks fails notarization; AudioMiniaudio links CoreFoundation, CoreAudio and AudioToolbox. Android keeps run-time linking so that AAudio (API 26+) is picked when present and OpenSL ES otherwise. MA_NO_RUNTIME_LINKING only changes how entry points are resolved, not the structure layouts, so it is a library define only.",
     "Allocation goes through ma_allocation_callbacks that AudioMiniaudio routes to a Rocks allocator; miniaudio allocates only while it initializes the context and the device, never in the data callback.",

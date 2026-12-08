@@ -28,6 +28,7 @@
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -194,6 +195,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
+    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셰이퍼는 뒤에서). 패널 내용 함수가 날
+    // 포인터로 쥐므로 등록부·창 집합보다 먼저 만들어 나중에 부순다.
+    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
     PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font));
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
@@ -276,7 +280,20 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel, resources); !registered) {
+    // Output Log 패널 셰이퍼(셸 글꼴)를 채운다(재료는 등록부 앞에 만들었다 — 21.3절).
+    if (outputLog.sink) {
+        auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
+        if (!shaper) {
+            Log::Error(LogEditorFramework, "The Output Log text shaper could not be made ({Error})",
+                       ErrorCodeName(shaper.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+
+        outputLog.shaper = shaper.Value();
+    }
+
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
+        !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
 
@@ -296,7 +313,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
 
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, menu.Get());
+                                layout, outputLog, args.logs, menu.Get());
     }
 
     if (args.snapshot) {
@@ -316,8 +333,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     }
 
     // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
-    // 실패 원인은 LayoutFile이 남긴다.
-    if (layout.IsPersistent()) {
+    // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
+    // 의도다 — 원인은 복원 때 Error로 남았다).
+    if (layout.CanSave()) {
         if (auto saved = layout.Save(); !saved) {
             return ExitCode(ShellExit::LayoutSaveFailed);
         }
@@ -343,6 +361,14 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Error(LogEditorFramework,
                    "The shell was started with an incomplete splash handoff (splash, canHide and "
                    "hide must be given together)");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    // 로그 칸은 함께 있거나 함께 없다(21.3절 1).
+    if ((args.logs != nullptr) != static_cast<bool>(args.logSink)) {
+        Log::Error(LogEditorFramework,
+                   "The shell was started with an incomplete log handoff (logs and logSink must be "
+                   "given together)");
         return ExitCode(ShellExit::InvalidArguments);
     }
 

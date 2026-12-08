@@ -13,10 +13,10 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널 | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장) | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작, ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6), ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 대기 | — | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
@@ -143,4 +143,5 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST4e5b | 완료 — AssetRuntime `FilePackageBulkStore::RemoveUnsaved`, `EditorPackageSet::UnstageBulk`(19.9절 8), LevelAssetsEditor `SaveLevelCopy`(저장 1–5단계 공용 `PrepareLevelSave`, 저장 필드는 `EditorCopyFields`로 사본 쓰기 동안만, 본문 bulk는 뒤에 뗌), `WorldDocument` 자동 저장 참여자(`Autosave()` — 막힘·`OwnsLevel`·`WriteLevelCopy`). 시험 EngineTests `FilePackageBulkStore_RemoveUnsaved`·`EditorPackageSave_StageBulkAndSaveFields`(UnstageBulk)·`LevelEditing_SaveLevelCopy`, EditorTests `WorldDocument_AutosavesLevelCopies`(19장 개정 14) | 19장 |
 | ST4e5b 리뷰 | 완료 — 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음(레벨 사본이 의존 패키지를 열 수 있음 — 닫기만 Fatal), 시험 `WorldDocument_AutosavesLevelCopies`에 열리지 않은 에셋 참조(19장 개정 15) | 19장 |
 | ST4e5c | 완료 — 18장이 미룬 시험: `WorldCommand_SelectInsideStructuralHookIsBusy`(Component `OnRegister` 안 Select `Busy`), `_SpawnSelectUndoFailsAfterSelection`(실패 allocator로 쓴 뒤 실패 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Failed로 알리게 고침), `_BatchDestroyThenComponentFailure`(19장 개정 15) — ST4e 끝 | 19장 |
-| ST5a | 완료 — 설계 20장(STD32–STD37), EditorFramework 공개 `LayoutFile`(이름 + 판, `<UserData>/RocksStrata/Config/Layouts`, 거부 원본 `.rejected.json`, 읽지 못한 파일 덮어쓰지 않음), 셸 `ShellLayout`(기본 배치 사본·종료 저장 `LayoutSaveFailed`), Window 메뉴 패널 체크·Save Layout·Reset Layout, `PanelRegistry::IsOpen`. EditorTests `LayoutFile_*` 8, self-test 배치 왕복 | 20장 |
+| ST5a | 완료 — 설계 20장(STD32–STD37), EditorFramework 공개 `LayoutFile`(이름 + 판, `<UserData>/RocksStrata/Config/Layouts`, 거부 원본 `.rejected.json`, 읽지 못한 파일 덮어쓰지 않음), 셸 `ShellLayout`(기본 배치 사본·종료 저장 `LayoutSaveFailed`), Window 메뉴 패널 체크·Save Layout·Reset Layout, `PanelRegistry::IsOpen`. EditorTests `LayoutFile_*` 9, self-test 배치 왕복. 리뷰 반영(권장 2·참고 2 — 20장 개정 2): 그 밖의 복원 실패도 `Rejected`, 읽지 못한 파일은 종료 저장 건너뜀·Save Layout 끔 | 20장 |
+| ST5b | 완료 — 설계 21장(STD38–STD40), 호스트가 `Run` 맨 앞에 Core `RingLogSink`(10000건)를 도구 로그에 달아 `EditorShellArgs` `logs`·`logSink`로 넘김(부트 로그 포함), 셸 Output Log 패널 = ToolElements `OutputLog`(검색·Filters, 콘솔 입력 없음), 고리가 없으면 안내 패널, 기본 배치 Output Log 아래(판 2), `PanelRegistry::Dock`. self-test 표지 로그 검사(Flush·Refresh). 리뷰 반영(권장 1·참고 1 — 21장 개정 2) | 21장 |

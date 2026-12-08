@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 1(2026-12-08 — 설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 2(2026-12-08 — ST5a 리뷰 반영). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -42,8 +42,8 @@ public:
 };
 ```
 
-- `Restore`: `<directory>/<name>.json`을 읽어(상한 `MaxLayoutFileBytes` 1 MiB) 독 영역에 적용한다. 없으면 `Missing`, 적용하면 `Restored`, 판·형식 차이(`Unsupported`)면 Info와 `VersionChanged`, 손상(`CorruptData`)·모르는 패널(`NotFound`)이면 Warning과 `Rejected`(원본을 쥔다), 읽기 실패면 Error와 `Unreadable`(그 객체의 저장을 막는다). `Missing`·`VersionChanged`·`Rejected`·`Unreadable`은 독 영역을 바꾸지 않는다(기본 배치 유지). 오류: 빈 directory·이름 규칙 위반 `InvalidArgument`(Error — 계약 위반), 독 영역의 `Busy`(탭 생성 중), 할당 실패 `OutOfMemory`. 두 번 부르면 앞의 거부 원본을 버리고 다시 판정한다.
-- `Save`: 독 영역의 `SaveLayout(version)`을 원자적으로 쓴다. 읽지 못한 파일이면 처음 한 번 Error를 남기고 `Unsupported`. 거부 원본이 있으면 먼저 `<name>.rejected.json`으로 남기고(실패하면 그 오류 — 저장하지 않는다) 성공하면 원본을 놓는다. 쓰기 실패는 Error와 그 오류. 디렉터리 동기화를 확인하지 못하면(`notDurable`) Warning이다.
+- `Restore`: `<directory>/<name>.json`을 읽어(상한 `MaxLayoutFileBytes` 1 MiB) 독 영역에 적용한다. 없으면 `Missing`, 적용하면 `Restored`, 판·형식 차이(`Unsupported`)면 Info와 `VersionChanged`, 손상(`CorruptData`)·모르는 패널(`NotFound`)과 저장 배치가 여는 패널을 만들지 못한 실패(기본 배치에서는 닫혀 있어 드러나지 않던 것)면 Warning과 `Rejected`(원본을 쥔다 — 저장 파일이 시작을 막지 않는다), 읽기 실패면 Error와 `Unreadable`(그 객체의 저장을 막는다). `Missing`·`VersionChanged`·`Rejected`·`Unreadable`은 독 영역을 바꾸지 않는다(기본 배치 유지). 오류: 빈 directory·이름 규칙 위반 `InvalidArgument`(Error — 계약 위반), 독 영역의 `Busy`(탭 생성 중), 할당 실패 `OutOfMemory`. `IsSaveBlocked`가 읽기 실패로 막힌 저장을 알린다. 두 번 부르면 앞의 거부 원본을 버리고 다시 판정한다.
+- `Save`: 독 영역의 `SaveLayout(version)`을 원자적으로 쓴다. 읽지 못한 파일이면 처음 한 번 Error를 남기고 `Unsupported`. 거부 원본이 있으면 먼저 `<name>.rejected.json`으로 남기고(하나만 둔다 — 앞서 남긴 거부 원본을 덮는다)(실패하면 그 오류 — 저장하지 않는다) 성공하면 원본을 놓는다. 쓰기 실패는 Error와 그 오류. 디렉터리 동기화를 확인하지 못하면(`notDurable`) Warning이다.
 - 소유 스레드에서만 쓴다(독 영역과 같다).
 
 ### 20.4 셸 연결
@@ -52,13 +52,13 @@ public:
 
 1. 폴더: 사람 있는 실행은 `UserDataDirectory` + `/RocksStrata/Config/Layouts`. 뿌리를 얻지 못하면 Error를 남기고 그 실행은 저장·복원을 끈다(창은 기본 배치로 연다). 사람 없는 실행은 끈다(STD36).
 2. 시작: 기본 패널을 등록·연 뒤(`RegisterShellPanels`) `CaptureDefault`가 기본 배치를 메모리에 떠 두고(Reset Layout이 쓴다), 저장이 켜져 있으면 `RestoreSaved`가 저장 배치를 적용한다.
-3. 종료: `UiWindowSet::Run`이 돌아온 뒤 `Save`. 실패는 `LayoutSaveFailed`(11).
-4. Window 메뉴(STD37): 패널 항목은 `MenuCheckKind::Check`이고 `isChecked`가 `PanelRegistry::IsOpen`(주 독 영역에서 열림)이다. Save Layout은 `ShellLayout::Save`(꺼져 있으면 비활성), Reset Layout은 `ShellLayout::Reset`(기본 배치 사본을 `RestoreLayout`). 실패는 Warning이다(메뉴 동작은 실행을 멈추지 않는다).
+3. 종료: `UiWindowSet::Run`이 돌아온 뒤 `Save`. 실패는 `LayoutSaveFailed`(11). 읽지 못한 파일로 막힌 저장(`CanSave` 거짓)은 건너뛴다 — 덮어쓰지 않는 것이 의도이고 원인은 복원 때 Error로 남았다.
+4. Window 메뉴(STD37): 패널 항목은 `MenuCheckKind::Check`이고 `isChecked`가 `PanelRegistry::IsOpen`(주 독 영역에서 열림)이다. Save Layout은 `ShellLayout::Save`(꺼져 있거나 읽지 못한 파일로 막히면 비활성), Reset Layout은 `ShellLayout::Reset`(기본 배치 사본을 `RestoreLayout`). 실패는 Warning이다(메뉴 동작은 실행을 멈추지 않는다).
 5. 셸 문자열(16.13절 표에 더함): `Menu.Window.SaveLayout`("Save Layout", 툴팁 "Saves the current panel layout"), `Menu.Window.ResetLayout`("Reset Layout", 툴팁 "Restores the default panel layout").
 
 ### 20.5 시험
 
-- EditorTests `LayoutFile_*`(임시 폴더): 저장 → 새 독 영역에 복원(열린 패널·활성 탭 같음), 없는 파일 `Missing`, 판 차이 `VersionChanged`(배치 유지 — 다음 저장이 덮어씀), 손상 `Rejected` → 저장이 `.rejected.json`에 원본을 남김, 모르는 패널 `Rejected`, 읽지 못한 파일(그 이름의 디렉터리) `Unreadable` → 저장 `Unsupported`·파일 그대로, 이름 규칙(빈 이름·`/`·`..`·65자 `InvalidArgument`), 빈 디렉터리 `InvalidArgument`.
+- EditorTests `LayoutFile_*`(임시 폴더): 저장 → 새 독 영역에 복원(열린 패널·활성 탭 같음), 없는 파일 `Missing`, 판 차이 `VersionChanged`(배치 유지 — 다음 저장이 덮어씀), 손상 `Rejected` → 저장이 `.rejected.json`에 원본을 남김, 모르는 패널 `Rejected`, 저장 배치가 여는 패널의 생성 실패 `Rejected`(기본 배치 유지), 읽지 못한 파일(그 이름의 디렉터리) `Unreadable` → 저장 `Unsupported`·파일 그대로, 이름 규칙(빈 이름·`/`·`..`·65자 `InvalidArgument`), 빈 디렉터리 `InvalidArgument`.
 - self-test(16.6절 검사에 더함): 기본 배치 사본이 있다, Tool Parts를 닫은 배치를 `SaveLayout`해 Reset Layout 뒤 둘 다 열리고, 그 사본을 `RestoreLayout`하면 Tool Parts가 닫히며, 다시 Reset하면 둘 다 열린다. Window 메뉴 체크 표시의 원천 `PanelRegistry::IsOpen`이 패널 닫기·열기를 따른다(메뉴 팝업은 열 때 만들어져 self-test가 항목을 직접 보지 않는다). 사용자 파일을 쓰지 않는다(`IsPersistent` 거짓).
 - 읽지 못한 파일 시험은 같은 이름의 디렉터리로 만든다(Windows에서 `DependencyFailed`로 읽기 실패 — 오류 종류와 무관하게 `Unreadable`).
 
@@ -68,6 +68,7 @@ public:
 - 모르는 패널 ID는 배치 전체를 거부한다(UE는 모르는 탭 자리를 보존한다). 게임·플러그인 모듈의 패널이 셸 시작 뒤 등록되는 ST7에서, 독 영역이 모르는 탭 자리를 보존하거나 복원을 모듈 적재 뒤로 옮긴다.
 - 바뀔 때마다 저장(UE `RequestSavePersistentLayout`)은 독 영역 변경 알림이 생기면 더한다. 그 전에는 비정상 종료 때 그 실행의 배치 변경을 잃는다.
 - 실행 중 Save Layout은 떠 있는 창의 패널을 싣지 못한다(등록이 그 창으로 옮겨 감 — 16.3절 5 한계, ST5c).
+- 패널 등록 해제(ST7 모듈 언로드)가 생기면 Window 메뉴 팝업이 열린 동안에는 해제하지 않는다(메뉴 항목이 등록의 ID 문자열을 가리킨다).
 
 ### 20.7 단계
 
@@ -79,4 +80,5 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-08 | ST5a 리뷰 반영(권장 2·참고 2): 패널 생성 실패 등 그 밖의 복원 실패도 `Rejected`(저장 파일이 시작을 막지 않음), 읽지 못한 파일은 종료 저장을 건너뛰고 Save Layout을 끔(`IsSaveBlocked`·`CanSave`), 거부 원본은 하나만, `EnableFile` 두 번째 호출 거부 |
 | 1 | 2026-12-08 | 설계(STD32–STD37)와 ST5a1 |
