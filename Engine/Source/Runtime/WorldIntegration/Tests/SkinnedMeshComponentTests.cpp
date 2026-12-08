@@ -243,7 +243,7 @@ struct SkinnedAssets {
     // 없음, inverse bind는 항등이다. skeletonId는 메시 스켈레톤 id다(단일 클립 대조).
     rocks::SharedPtr<const rocks::SkinnedMeshShared>
     ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
-                 rocks::AssetId skeletonId = {}) noexcept {
+                 rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
         if (!made) {
             return {};
@@ -262,7 +262,8 @@ struct SkinnedAssets {
             rocks::SkinnedMeshLodInfo info(allocator);
             const uint16 bones[] = {0, 1};
             if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
-                !info.requiredBones.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.requiredBones.TryAppend(rocks::Span<const uint16>(
+                    bones, rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2)) ||
                 !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
                 return {};
             }
@@ -1743,11 +1744,16 @@ TEST(SkeletalMesh_SingleNodePlayback) {
         CHECK(c.MorphWeights().Size() == 1 && fabs(c.MorphWeights()[0] - 0.75f) < 1e-6f);
         REQUIRE(c.SetMorphTarget(m0, 0.25f));
     }));
-    // 0.2초 × 2 = 0.4 → 1.1은 길이 1로 잘리고 멈춘다(loop 아님).
+    // 0.2초 × 2 = 0.4 → 1.1은 길이 1로 잘린다(loop 아님). 멈춤은 다음 프레임이다(UE는 진행 전
+    // 시간으로 끝을 본다).
     REQUIRE(tick(0.2));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
-        CHECK(c.Position() == 1.0f && !c.IsPlaying() && Near(armX(c), 40.0));
+        CHECK(c.Position() == 1.0f && c.IsPlaying() && Near(armX(c), 40.0));
         CHECK(fabs(c.MorphWeights()[0] - 0.25f) < 1e-6f);
+    }));
+    REQUIRE(tick(0.1));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.Position() == 1.0f && !c.IsPlaying());
         c.ClearMorphTargets();
         // 위치는 [0, 길이]로 자른다.
         REQUIRE(c.SetPosition(5.0f));
@@ -1774,6 +1780,13 @@ TEST(SkeletalMesh_SingleNodePlayback) {
     REQUIRE(tick(0.1));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(fabs(c.Position() - 0.55f) < 1e-5f);
+        // 일시정지 중에도 지금 시간으로 평가한다(위치를 옮기면 pose가 따른다).
+        REQUIRE(c.SetPosition(0.25f));
+    }));
+    REQUIRE(tick(0.1));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.Position() == 0.25f && Near(armX(c), 17.5));
+        REQUIRE(c.SetPosition(0.55f));
         c.SetPauseAnims(false);
         c.SetNoSkeletonUpdate(true);
     }));
@@ -1837,6 +1850,87 @@ TEST(SkeletalMesh_SingleNodePlayback) {
         REQUIRE(c.OverrideAnimationData(animation, true, true, 0.25f, 3.0f));
         CHECK(c.IsSingleNodeActive() && c.Position() == 0.25f && c.PlayRate() == 3.0f &&
               c.IsLooping() && c.IsPlaying());
+    }));
+}
+
+// 단일 클립 LOD 전환·끈 애니메이션 메시 교체 시험이다(38.10절 CM7e2 — 리뷰 반영): 평가 목록에서
+// 빠진 소켓 본은 기준 local로 돌아가고, 애니메이션이 꺼진 동안 메시 참조가 바뀌면 지금 클립·시간을
+// 유지한다(UE InitAnim은 bEnableAnimation일 때만).
+TEST(SkeletalMesh_SingleNodeLodSwitch) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        // grip(arm)을 늘 애니메이션하지 않는 소켓으로 둔다(component 목록에만 남는다).
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* source = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(source != nullptr && source->sockets.Size() == 1);
+        source->sockets[0].forceAlwaysAnimated = false;
+        source->minLod.defaultValue = 0;
+    }
+
+    rocks::Allocator& allocator = fixture.allocator;
+    // LOD 1은 root만 필요하다.
+    auto mesh = assets.ReadWithLods(allocator, 2, 0, SkeletonAsset, true);
+    auto clip = MakeAnimatedClip(allocator, assets.skeleton, assets.Intern("m0"));
+    REQUIRE(mesh && clip);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle handle = fixture.AddMesh();
+    REQUIRE(!handle.IsNull());
+    uint64 frame = 0;
+    auto tick = [&]() noexcept {
+        return world
+            .With<SkeletalMeshComponent>(handle,
+                                         [&](SkeletalMeshComponent& c) noexcept {
+                                             rocks::TickContext context;
+                                             context.deltaSeconds = 0.1;
+                                             context.frameIndex = ++frame;
+                                             c.OnTick(context);
+                                         })
+            .IsOk();
+    };
+    auto armX = [](const SkeletalMeshComponent& c) noexcept {
+        auto bone = c.BoneComponentTransform(1);
+        return bone ? bone.Value().translation.x : -1.0;
+    };
+    SoftObjectRef<rocks::AnimationAsset> animation(allocator);
+    REQUIRE(animation.TryAssign(ClipAsset, {}));
+    CHECK(world.With<SkeletalMeshComponent>(handle, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetAnimationToPlay(animation) && c.SetInitialPosition(0.7f));
+        c.SetInitialPlaying(false);
+        c.SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero) && c.ApplyLoadedSkinnedMesh(HeroAsset, mesh) &&
+                c.ApplyLoadedClip(ClipAsset, clip));
+    }));
+    REQUIRE(tick());
+    CHECK(world.With<SkeletalMeshComponent>(handle, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.PredictedLod() == 0 && Near(armX(c), 31.0));
+        // LOD 1 강제(UE ForcedLodModel 2 = LOD 1).
+        REQUIRE(c.SetForcedLodModel(2));
+    }));
+    REQUIRE(tick());
+    CHECK(world.With<SkeletalMeshComponent>(handle, [&](SkeletalMeshComponent& c) noexcept {
+        // arm은 평가 목록 밖이라 기준 local(x = 10)이다.
+        CHECK(c.PredictedLod() == 1 && Near(armX(c), 10.0));
+        REQUIRE(c.SetForcedLodModel(0));
+        // 애니메이션을 끈 동안 메시 참조가 바뀌면 지금 클립·시간을 유지한다.
+        c.SetEnableAnimation(false);
+        SoftObjectRef<rocks::AnimationAsset> other(allocator);
+        REQUIRE(other.TryAssign(OtherClipAsset, {}));
+        REQUIRE(c.SetAnimationToPlay(other));
+        SoftObjectRef<SkinnedAsset> villain(allocator);
+        REQUIRE(villain.TryAssign(VillainAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(villain));
+        CHECK(c.IsSingleNodeActive() && c.CurrentClip().asset == ClipAsset &&
+              c.LoadedClip() == clip.Get());
+        c.SetEnableAnimation(true);
+        CHECK(c.Position() == 0.7f && c.CurrentClip().asset == ClipAsset);
     }));
 }
 

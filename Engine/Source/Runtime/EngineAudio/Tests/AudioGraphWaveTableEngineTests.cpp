@@ -4,7 +4,10 @@
 #include <AudioAssets/WaveTableBank.h>
 #include <AudioAssets/WaveTableBankData.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <TestSupport/Test.h>
@@ -12,7 +15,8 @@
 // AU10f10f WaveTable 엔진 통합 시험이다(Docs/Design/AudioSystem 3.57.47절 f10f): 재생 스냅숏의
 // bank 표 → Player·Get + Oscillator 출력, bank 칸이 있는 그래프의 ReplaceGraph(새 인스턴스가 교체
 // 스냅숏 bank를 봄)·칸 수가 다른 교체(graphReplaceFailures·옛 그래프 유지), 파라미터 bank가 Get
-// 버퍼보다 커서 섞지 못한 블록 계수 graphWaveTableUnblended. mono 원본의 Direct 패닝은 양쪽 0.5다.
+// 버퍼보다 커서 섞지 못한 블록 계수 graphWaveTableUnblended·재생당 경고 한 번. mono 원본의 Direct
+// 패닝은 양쪽 0.5다.
 using namespace rocks;
 namespace audio_graph_wave_table_engine_tests_file {
 
@@ -25,6 +29,8 @@ constexpr float WaveTableLevelTolerance = 1.0e-4f;
 constexpr float WaveTableDirectGain = 0.5f;
 constexpr float FirstBankLevel = 0.25f;
 constexpr float SecondBankLevel = 0.5f;
+// 큰 bank의 entry 사이 값 차이다(entry 0.25·0.75 — floor 0.25와 섞은 값 0.5가 갈린다).
+constexpr float OversizeEntryStep = 0.5f;
 // 표 하나의 표본 수다(일정한 값이라 보간·감기와 상관없이 같은 값이 나온다).
 constexpr uint32 BankEntrySamples = 64;
 // Get 기본 버퍼(4096)보다 큰 FixedResolution entry다.
@@ -43,6 +49,26 @@ constexpr uint32 GetBankPin = 0;
 constexpr uint32 GetIndexPin = 1;
 // Get이 두 entry 사이를 읽는 색인이다(섞기가 필요한 fraction).
 constexpr float BlendIndex = 0.5f;
+// 섞지 못함 경고의 메시지 틀이다(AudioSoundGraph.cpp DrainGraphLogs).
+constexpr const char* UnblendedWarningTemplate =
+    "[{Playback}] Get WaveTable From Bank used the floor entry: the bank is "
+    "larger than the node buffer (add the bank to the graph's bank table, "
+    "later cases are counted in graphWaveTableUnblended)";
+
+// AudioSoundGraph 카테고리의 섞지 못함 경고 수를 센다.
+class UnblendedWarningCapture final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == "AudioSoundGraph" &&
+            event.messageTemplate == UnblendedWarningTemplate) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
 
 enum class WaveTableGraph : uint8 {
     // OnPlay → Player(bank 칸 0, Loop) → 출력.
@@ -72,9 +98,9 @@ SoundValue BankSlotValue(uint32 slot) noexcept {
     return value;
 }
 
-// 표본이 모두 level인 entry를 entries개 담은 FixedResolution 양극 bank 데이터다.
-WaveTableBankRef ConstantBankData(Allocator& allocator, float level, uint32 entries,
-                                  uint32 samples) noexcept {
+// entry e의 표본이 모두 level + e·step인 entry를 entries개 담은 FixedResolution 양극 bank 데이터다.
+WaveTableBankRef ConstantBankData(Allocator& allocator, float level, uint32 entries, uint32 samples,
+                                  float step = 0.0f) noexcept {
     auto made = SharedPtr<WaveTableBankData>::TryMake(allocator, allocator);
     if (!made) {
         return {};
@@ -87,13 +113,14 @@ WaveTableBankRef ConstantBankData(Allocator& allocator, float level, uint32 entr
         return {};
     }
 
-    for (float& value : values) {
-        value = level;
-    }
-
     for (uint32 entry = 0; entry < entries; ++entry) {
+        const float entryLevel = level + static_cast<float>(entry) * step;
+        for (float& value : values) {
+            value = entryLevel;
+        }
+
         audio::WaveTableData table(allocator);
-        if (!table.Assign(audio::WaveTableBitDepth::Float, values.View(), level) ||
+        if (!table.Assign(audio::WaveTableBitDepth::Float, values.View(), entryLevel) ||
             !made.Value()->tables.TryPushBack(Move(table))) {
             return {};
         }
@@ -231,22 +258,46 @@ TEST(EngineAudio_GraphWaveTableReplace) {
 }
 
 // 파라미터 bank(스냅숏 밖)의 entry가 Get 버퍼(4096)보다 크면 섞지 못하고 floor entry를 쓰며
-// graphWaveTableUnblended를 센다(재생당 경고 한 번). 출력은 floor entry 값이다.
+// graphWaveTableUnblended를 센다. 출력은 floor entry 값(0.25 — 섞으면 0.5)이다. Get은 같은
+// bank·색인을 캐시하므로 재생 중 다른 큰 bank로 바꿔 한 재생에서 두 번 세게 한다. 경고는 재생당 한
+// 번이고 새 재생에서 다시 한 번이다.
 TEST(EngineAudio_GraphWaveTableUnblended) {
+    // sink는 LogSystem보다 먼저 선언한다(뒤에 파괴된다).
+    UnblendedWarningCapture capture;
+    SystemAllocator logAllocator;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, config);
+    REQUIRE(logs.Start());
+    REQUIRE(logs.AddSink(capture));
+    LogInstallScope installed(logs);
+
     AudioEngine fixture(DeterministicOptions(true));
     REQUIRE(fixture.initialized);
     const SoundSourceRef sound =
         WaveTableGraphSound(fixture.allocator, WaveTableGraph::ParameterGet, 0, {});
     REQUIRE(sound.IsValid());
     WaveTableBank large(fixture.allocator);
-    large.SetData(ConstantBankData(fixture.allocator, FirstBankLevel, 2, OversizeEntrySamples));
-    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
-    REQUIRE(fixture.audio->SetWaveTableBankParameter(handle, "Bank", &large));
-    REQUIRE(fixture.Frames(WaveTableSettleFrames));
-    CHECK(WaveTableNear(WaveTablePeak(fixture), FirstBankLevel * WaveTableDirectGain));
-    CHECK(fixture.audio->ControlStats().graphWaveTableUnblended > 0);
-    REQUIRE(fixture.audio->Stop(handle, 0));
-    REQUIRE(fixture.RunUntilIdle());
+    large.SetData(ConstantBankData(fixture.allocator, FirstBankLevel, 2, OversizeEntrySamples,
+                                   OversizeEntryStep));
+    WaveTableBank other(fixture.allocator);
+    other.SetData(ConstantBankData(fixture.allocator, FirstBankLevel, 2, OversizeEntrySamples,
+                                   OversizeEntryStep));
+    for (uint32 playback = 1; playback <= 2; ++playback) {
+        const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+        REQUIRE(fixture.audio->SetWaveTableBankParameter(handle, "Bank", &large));
+        REQUIRE(fixture.Frames(WaveTableSettleFrames));
+        CHECK(WaveTableNear(WaveTablePeak(fixture), FirstBankLevel * WaveTableDirectGain));
+        REQUIRE(fixture.audio->SetWaveTableBankParameter(handle, "Bank", &other));
+        REQUIRE(fixture.Frames(WaveTableSettleFrames));
+        CHECK(WaveTableNear(WaveTablePeak(fixture), FirstBankLevel * WaveTableDirectGain));
+        CHECK(fixture.audio->ControlStats().graphWaveTableUnblended == 2 * playback);
+        (void)logs.Pump();
+        CHECK(capture.count == playback);
+        REQUIRE(fixture.audio->Stop(handle, 0));
+        REQUIRE(fixture.RunUntilIdle());
+    }
 }
 
 } // namespace audio_graph_wave_table_engine_tests_file

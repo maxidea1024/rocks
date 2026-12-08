@@ -2114,6 +2114,8 @@ private:
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
+    // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
+    // 묶지 않는다(풀기만 한다 — UnbindActorLedger는 hook 안에서도 된다).
     uint32 subsystemInitHookDepth_ = 0;
     bool inTick_ = false;
     bool gcPending_ = false;

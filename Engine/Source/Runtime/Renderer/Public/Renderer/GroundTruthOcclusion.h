@@ -98,7 +98,9 @@ struct GtaoParameters {
     // y(FOVScale)다.
     Vec2 invBufferSize;
     float bufferHeight = 0.0f;
-    // 장면 UV → HZB UV 배율(UE GetHZBParametersForAO GTAO 갈래 — 더함 0)이다.
+    // 장면 UV → HZB UV 배율(UE GetHZBParametersForAO GTAO 갈래)이다. HZB UV = (장면 UV − 사각형 min
+    // × invBufferSize) × hzbScale다(Rocks HZB mip 0은 사각형 min에서 시작 — UE는 더함 0이라 사각형
+    // min이 0이 아닌 view에서 어긋난다, 30.4절 개정 126).
     Vec2 hzbScale;
     // 장면 사각형(min, 크기)이다.
     IntVec2 rectMin;

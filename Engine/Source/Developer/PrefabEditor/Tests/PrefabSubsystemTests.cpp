@@ -202,13 +202,18 @@ bool WriteCookedPrefab(PlacementScene& scene, Array<uint8>& out) noexcept {
 }
 
 // PrefabSubsystem에 의존하는 시험 Subsystem이다: Initialize 안에서 BindManager를 부른다
-// (EngineAssetsSubsystem이 있을 때 PrefabSubsystem::Initialize가 붙는 것과 같은 HookScope 경로).
+// (EngineAssetsSubsystem이 있을 때 PrefabSubsystem::Initialize가 붙는 것과 같은 HookScope 경로 —
+// 실제 EngineAssetsSubsystem 갈래는 이 Subsystem으로 흉내 낸다). bindTarget이 null이면 붙지 않는다.
 AssetManager* bindTarget = nullptr;
 ErrorCode bindResult = ErrorCode::None;
 
 class BinderSubsystem final : public WorldSubsystem {
 public:
     Result<void> Initialize(World& world) noexcept override {
+        if (bindTarget == nullptr) {
+            return Result<void>::Success();
+        }
+
         PrefabSubsystem* prefabs = world.GetSubsystem<PrefabSubsystem>();
         auto bound = prefabs == nullptr ? Result<void>::Failure(ErrorCode::NotFound)
                                         : prefabs->BindManager(*bindTarget);
@@ -218,6 +223,14 @@ public:
 };
 
 const SubsystemKey BinderDependencies[] = {SubsystemKeyOf<PrefabSubsystem>()};
+
+// 붙기 실패를 만드는 묶음이다(World 장부·PrefabPlacement 배치 hook을 먼저 차지한다).
+void NoRelease(ObjectHandle, uint32, uint32, void*) noexcept {
+}
+
+Result<uint32> NoSpawn(World&, ObjectHandle, Span<const uint32> elements, void*) noexcept {
+    return Result<uint32>::Success(static_cast<uint32>(elements.Size()));
+}
 
 // 쿠킹 레벨·프리팹을 올린 AssetManager와 LevelLoader·PrefabSubsystem을 가진 Game World다.
 struct GameScene {
@@ -235,7 +248,9 @@ struct GameScene {
         bindTarget = nullptr;
     }
 
-    bool Start() noexcept {
+    // bindInInitialize가 false면 PrefabSubsystem을 붙이지 않은 채 둔다(BindManager는 시험이
+    // 부른다).
+    bool Start(bool bindInInitialize = true) noexcept {
         if (!CookLevelPackage(scene, level, sidecar) || !WriteCookedPrefab(scene, prefab)) {
             return false;
         }
@@ -260,7 +275,7 @@ struct GameScene {
             return false;
         }
 
-        bindTarget = rig.manager.Get();
+        bindTarget = bindInInitialize ? rig.manager.Get() : nullptr;
         bindResult = ErrorCode::NotFound;
         subsystems[0] = LevelLoader::Type();
         subsystems[1] = PrefabSubsystem::Type();
@@ -311,6 +326,22 @@ struct GameScene {
     // 펼친 Actor가 정리되게 프레임을 넘기고 Pump한다.
     bool Frame() noexcept {
         return world->Tick(1.0 / 60.0).IsOk() && rig.Pump();
+    }
+
+    // done이 참이 될 때까지 Frame을 되풀이한다(횟수 상한 — 넘거나 Frame이 실패하면 false).
+    template <typename Done>
+    bool FrameUntil(Done done) noexcept {
+        for (uint32 round = 0; round < MaxLoadRounds; ++round) {
+            if (!Frame()) {
+                return false;
+            }
+
+            if (done()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // instance로 로드한 Level의 배치 인스턴스 Actor다.
@@ -409,25 +440,65 @@ TEST(PrefabSubsystem_LoadsTwoLevelInstances) {
 
     // 하나를 내려도 다른 인스턴스의 장부 lease가 prefab 단위를 붙잡는다.
     REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.FrameUntil([&]() noexcept { return game.ExpandedOf(NorthInstance).IsNull(); }));
     REQUIRE(game.Frame());
-    REQUIRE(game.Frame());
-    CHECK(game.ExpandedOf(NorthInstance).IsNull());
     CHECK(game.rig.UnitOf(PrefabId).found);
+    CHECK(!game.ExpandedOf(SouthInstance).IsNull());
 
     REQUIRE(game.loader->UnloadLevel(Move(south.level)));
-    REQUIRE(game.Frame());
-    REQUIRE(game.Frame());
+    REQUIRE(game.FrameUntil([&]() noexcept { return !game.rig.UnitOf(PrefabId).found; }));
     CHECK(!game.prefabs->Prefabs()->HoldsLease(FixedId(PrefabId)));
-    CHECK(!game.rig.UnitOf(PrefabId).found);
 }
 
-// 생성 판정: Editor World에는 PrefabSubsystem이 생기지 않는다(편집기가 PrefabEditorArchetypes로
-// 묶는다). Game World라도 manager를 받기 전에는 prefab 상태가 없다.
+// 붙기 실패 되돌리기: World 장부를 이미 다른 쪽이 묶었거나(PrefabWorld::Create) PrefabPlacement
+// 배치 hook이 이미 묶였으면(PrefabLevelPlacements::Create) BindManager는 AlreadyExists이고 만든
+// 것을 거꾸로 없앤다 — prefab 상태가 없고 manager가 비며 장부·캐시 Discard 통지가 풀려 다음
+// BindManager가 붙는다.
+TEST(PrefabSubsystem_BindRollsBack) {
+    PlacementScene scene("prefab-subsystem-rollback");
+    REQUIRE(scene.ready);
+    Guid local;
+    REQUIRE(SaveEditorLevel(scene, local));
+
+    GameScene game(scene);
+    REQUIRE(game.Start(false));
+    World& world = *game.world;
+    PrefabSubsystem& prefabs = *game.prefabs;
+    AssetManager& manager = *game.rig.manager;
+    REQUIRE(prefabs.Prefabs() == nullptr && prefabs.Manager() == nullptr);
+
+    // World 장부가 이미 묶임: PrefabWorld::Create 실패, 캐시 통지를 푼다.
+    REQUIRE(world.BindActorLedger(&NoRelease, nullptr));
+    CHECK(prefabs.BindManager(manager).Error() == ErrorCode::AlreadyExists);
+    CHECK(prefabs.Prefabs() == nullptr && prefabs.Placements() == nullptr);
+    CHECK(prefabs.Manager() == nullptr);
+    world.UnbindActorLedger();
+
+    // 배치 hook이 이미 묶임: PrefabLevelPlacements::Create 실패, PrefabWorld도 없애 장부가 빈다.
+    LevelPlacementHooks hooks;
+    hooks.spawn = &NoSpawn;
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabPlacement>::Id(), hooks));
+    CHECK(prefabs.BindManager(manager).Error() == ErrorCode::AlreadyExists);
+    CHECK(prefabs.Prefabs() == nullptr && prefabs.Placements() == nullptr);
+    CHECK(prefabs.Manager() == nullptr);
+    CHECK(world.BindActorLedger(&NoRelease, nullptr));
+    world.UnbindActorLedger();
+    REQUIRE(world.UnbindLevelPlacementHooks(GeneratedType<PrefabPlacement>::Id()));
+
+    // 두 번 되돌린 뒤에도 캐시 통지가 비어 있어 붙는다.
+    REQUIRE(prefabs.BindManager(manager));
+    CHECK(prefabs.Prefabs() != nullptr && prefabs.Placements() != nullptr);
+    CHECK(prefabs.Manager() == &manager);
+}
+
+// 생성 판정: Editor·Tryout World에는 PrefabSubsystem이 생기지 않는다(편집기가
+// PrefabEditorArchetypes로 묶고 Tryout은 PF5g다). Game World라도 manager를 받기 전에는 prefab
+// 상태가 없다.
 TEST(PrefabSubsystem_GameWorldOnly) {
     PlacementScene scene("prefab-subsystem-kinds");
     REQUIRE(scene.ready);
     const WorldSubsystemType types[] = {PrefabSubsystem::Type()};
-    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Tryout, WorldKind::Game}) {
         WorldDesc desc;
         desc.name = "PrefabKinds";
         desc.kind = kind;
@@ -439,7 +510,7 @@ TEST(PrefabSubsystem_GameWorldOnly) {
         REQUIRE(made);
         REQUIRE(made.Value()->Initialize());
         PrefabSubsystem* prefabs = made.Value()->GetSubsystem<PrefabSubsystem>();
-        if (kind == WorldKind::Editor) {
+        if (kind != WorldKind::Game) {
             CHECK(prefabs == nullptr);
         } else {
             REQUIRE(prefabs != nullptr);

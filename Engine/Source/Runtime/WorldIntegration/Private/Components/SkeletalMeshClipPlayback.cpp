@@ -220,13 +220,18 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
 }
 
 void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
-    // UE ShouldTickPose: 일시정지·뼈대 갱신 건너뜀이면 pose를 진행·평가하지 않는다.
-    if (!singleNodeActive_ || !enableAnimation_ || pauseAnims_ || noSkeletonUpdate_) {
+    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
+    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절).
+    if (!singleNodeActive_ || !enableAnimation_ || noSkeletonUpdate_) {
         return;
     }
 
-    // UE TickAnimation(DeltaTime × GlobalAnimRateScale).
-    AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
+    // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않고 pose는 지금 시간으로 평가한다
+    // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
+    if (!pauseAnims_) {
+        AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
+    }
+
     EvaluateSingleNodePose();
 }
 
@@ -236,13 +241,16 @@ void SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
         return;
     }
 
-    // UE UpdateAssetPlayer: 재생 중이 아니면 rate 0으로 진행(pose는 평가한다), 진행량 = delta ×
-    // rate × RateScale. loop가 아니면 끝(정방향 ≥ 길이, 역방향 ≤ 0)에서 멈춘다.
+    // UE UpdateAssetPlayer(AnimSingleNodeInstanceProxy.cpp:597–613): 재생 중이 아니면 rate 0으로
+    // 진행(pose는 평가한다), 진행량 = delta × rate × RateScale. loop가 아니면 진행 전 시간이 끝
+    // (정방향 ≥ 길이, 역방향 ≤ 0)이면 멈춘다 — 끝에 닿은 다음 프레임이다(UE는 tick record를 넣은
+    // 뒤 진행 전 CurrentTime을 본다).
     const float length = loadedClip_->playLength;
     const float combinedRate = (clipPlaying_ ? clipPlayRate_ : 0.0f) * loadedClip_->rateScale;
+    const bool reachedEnd = !clipLooping_ && ((combinedRate < 0.0f && clipTime_ <= 0.0f) ||
+                                              (combinedRate > 0.0f && clipTime_ >= length));
     clipTime_ = AdvanceClipTime(clipLooping_, deltaSeconds * combinedRate, clipTime_, length);
-    if (!clipLooping_ && ((combinedRate < 0.0f && clipTime_ <= 0.0f) ||
-                          (combinedRate > 0.0f && clipTime_ >= length))) {
+    if (reachedEnd) {
         clipPlaying_ = false;
     }
 }
@@ -263,6 +271,13 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
     if (auto built = BuildRequiredBones(mesh->bones, input, clipRequired_); !built) {
         return built;
+    }
+
+    // 칸 계약(AnimationRuntime 3.5절 — Pose::Reset): 필요 본이 바뀌면 local을 기준 local로 다시
+    // 채운다. 평가 목록에서 빠진 본(component 목록의 소켓 본 등)이 옛 애니메이션 local을 쓰지 않게.
+    const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
+    for (usize bone = 0; bone < clipLocal_.Size() && bone < reference.Size(); ++bone) {
+        clipLocal_[bone] = reference[bone];
     }
 
     clipRequiredLod_ = lod;

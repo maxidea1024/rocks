@@ -197,7 +197,7 @@ TEST(AssetManager_OffThreadCallsAreRejected) {
     AssetScope empty;
     CHECK(ErrorOf(empty.Revoke()) == ErrorCode::InvalidArgument);
 
-    constexpr usize Calls = 15;
+    constexpr usize Calls = 16;
     ErrorCode errors[Calls] = {};
     bool shutdownFailed = false;
     auto body = [&]() noexcept {
@@ -218,6 +218,7 @@ TEST(AssetManager_OffThreadCallsAreRejected) {
             ErrorOf(manager.OnReady(primary.Value(), TaskLane::Game, PrimaryReadyCallback()));
         errors[at++] = ErrorOf(manager.EstimatePrimaryAsset(FixedId(1), {}));
         errors[at++] = ErrorOf(manager.Describe(snapshot));
+        errors[at++] = ErrorOf(manager.AcquireResidentLease(FixedId(1)));
         errors[at++] = ErrorOf(scope.Value().Revoke());
         errors[at++] = ErrorOf(manager.Loader().PublishedHolds(FixedId(1)));
         errors[at++] = ErrorOf(manager.Loader().RetirePublished({}));

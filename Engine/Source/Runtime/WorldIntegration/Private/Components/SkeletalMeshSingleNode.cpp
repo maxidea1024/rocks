@@ -296,8 +296,10 @@ void SkeletalMeshComponent::RefreshSingleNode() noexcept {
 void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     // UE SetSkeletalMesh(다른 메시): ClearMorphTargets(:3568) 뒤 InitAnim(true)(:3574–3577) —
     // 새 single node instance가 저장 값(AnimationData.Initialize)으로 다시 시작한다.
+    // 애니메이션이 꺼져 있으면 instance를 유지한다(UE는 bEnableAnimation일 때만 InitAnim(true) —
+    // :3574–3583). 바뀐 메시 사본이 오면 binding만 다시 만든다.
     ClearMorphTargets();
-    if (singleNodeActive_) {
+    if (singleNodeActive_ && enableAnimation_) {
         StopSingleNode();
         StartSingleNode();
     }

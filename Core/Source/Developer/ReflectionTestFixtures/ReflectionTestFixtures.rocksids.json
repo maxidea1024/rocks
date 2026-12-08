@@ -5739,6 +5739,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::Rank",
+      "id": "66f2c184cca949628790269653af3648",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ComputedTarget::SetInner",
       "id": "6e45e79257324aed88301ab32af2529b",
       "aliases": [],

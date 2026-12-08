@@ -4,6 +4,7 @@
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
+#include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -96,11 +97,17 @@ public:
 
 protected:
     Result<void> OnAcquire(UiAssetKey) noexcept override {
+        ++acquires;
         return Result<void>::Success();
     }
 
     void OnRelease(UiAssetKey) noexcept override {
+        ++releases;
     }
+
+public:
+    uint32 acquires = 0;
+    uint32 releases = 0;
 };
 
 } // namespace
@@ -114,6 +121,10 @@ TEST(UiWindowHost_AssetResolverReachesEveryWindow) {
     UiWindowSet windows(allocator, renderer, {}, icons, {});
     auto first = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto second = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto image = SharedPtr<Image>::TryMake(allocator, allocator);
+    REQUIRE(image);
+    image.Value()->SetAssetBrush(UiAssetKey{Guid{0xA5, 5}});
+    REQUIRE(second && second.Value()->TryAddChild(image.Value()));
     auto firstNative = UniquePtr<FakeAssetWindow>::TryMake(allocator);
     auto secondNative = UniquePtr<FakeAssetWindow>::TryMake(allocator);
     REQUIRE(first && second && firstNative && secondNative);
@@ -132,11 +143,14 @@ TEST(UiWindowHost_AssetResolverReachesEveryWindow) {
     REQUIRE(secondWindow);
     CHECK(secondWindow.Value()->App().GetAssetResolver() == &resolver);
     REQUIRE(windows.Step());
+    // 새 창의 Image가 그 해석기에서 lease를 얻는다(창은 내용을 붙인 뒤 해석기를 단다 — 첫 측정).
+    CHECK(resolver.acquires == 1);
 
     // 떼면 모든 창에서 빠진다(해석기를 부수기 전).
     REQUIRE(windows.SetAssetResolver(nullptr));
     CHECK(firstWindow.Value()->App().GetAssetResolver() == nullptr);
     CHECK(secondWindow.Value()->App().GetAssetResolver() == nullptr);
+    CHECK(resolver.AttachedHostCount() == 0);
 }
 
 } // namespace window_asset_resolver_tests_file

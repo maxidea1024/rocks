@@ -11,6 +11,7 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <Object/ModuleRegistration.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabModule.h>
@@ -26,7 +27,6 @@
 #include <World/World.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 레벨 배치 시험의 공용 장면이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2·PF5e3):
 // Prefab·Level hook을 건 편집기 패키지 집합과 원형 저작 World(PlacementScene), 배치 hook·편집기
@@ -67,6 +67,9 @@ inline ErrorCode ErrorOf(const Result<void>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
+// 시험 fixture 모듈 타입을 등록한다(PrefabPlacementTestScene.cpp — 모듈 생성 헤더는 .cpp에서만).
+Result<void> RegisterPlacementFixtureTypes(ModuleRegistration& modules) noexcept;
+
 // 배치 장면이다: Prefab·Level hook을 건 편집기 패키지 집합, 쓰기 잠금, 원형을 저장하는 저작 World와
 // 빈 레벨 패키지.
 struct PlacementScene {
@@ -77,8 +80,8 @@ struct PlacementScene {
                 RegisterWorldTypes(env.modules).IsOk() &&
                 RegisterLevelAssetsTypes(env.modules).IsOk() &&
                 RegisterPrefabTypes(env.modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
-                MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
+                RegisterPlacementFixtureTypes(env.modules).IsOk() && MakeSources(env, sources) &&
+                root.made && project.ready && project.files.Ready() &&
                 project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
         if (!ready) {
             return;
