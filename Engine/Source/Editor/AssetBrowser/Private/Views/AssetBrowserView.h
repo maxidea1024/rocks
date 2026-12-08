@@ -189,6 +189,8 @@ private:
     void RequestReveal(uint64 key, bool rename, uint32 user) noexcept;
     // 배치 끝 대기 동작이다(22.5절 ST8a5b 7).
     void RunPending() noexcept;
+    // 이름 바꾸기를 시작한다(CommitRename이 거른 뒤).
+    void StartRename(uint64 key, StringView name) noexcept;
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     bool CheckActions() noexcept;
@@ -263,6 +265,11 @@ private:
     uint32 pendingUser_ = 0;
     uint32 pendingArranges_ = 0;
     bool pendingRename_ = false;
+    // 본체 배치 중 들어온 이름 확정이다(행 회수가 편집기 초점을 뺏어 확정한 것 — 배치 끝에서
+    // 한다, 키 0이면 없음). arranging_은 본체 Arrange 안인지다.
+    uint64 commitKey_ = 0;
+    String commitName_;
+    bool arranging_ = false;
     // 지금 폴더 비교 키다(빈 값은 All — 22.5절 ST8a4 3).
     String currentKey_;
     Array<String> history_;

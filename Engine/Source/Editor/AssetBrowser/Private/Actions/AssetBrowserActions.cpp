@@ -191,6 +191,7 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     busy_ = true;
     action_ = action;
     mode_ = AssetDeleteMode::Normal;
+    engine_ = false;
     next_ = 0;
     onDone_ = rocks::Move(onDone);
     result_.select.Clear();
@@ -403,6 +404,7 @@ Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
     for (const String& path : paths_) {
         AssetId id{};
         if (auto parsed = ParseLogicalPath(allocator_, path.View()); parsed) {
+            engine_ = engine_ || parsed.Value().GetMount() == AssetMount::Engine;
             if (auto entry = session_.Service().Index().FindByPath(parsed.Value()); entry) {
                 id = entry.Value()->id;
             } else if (auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
@@ -560,7 +562,8 @@ void AssetBrowserActions::AskDelete() noexcept {
     const AssetBrowserDeletePrompt prompt{.count = paths_.Size(),
                                           .referencers =
                                               Span<const String>(referencers_.Data(), shown),
-                                          .hiddenReferencers = referencers_.Size() - shown};
+                                          .hiddenReferencers = referencers_.Size() - shown,
+                                          .engine = engine_};
     prompter_.ConfirmDelete(prompt, AssetBrowserPrompter::DeleteCallback::CreateWeakLambda(
                                         token_, [this](AssetBrowserDeleteChoice choice) noexcept {
                                             if (choice == AssetBrowserDeleteChoice::Cancel) {

@@ -263,8 +263,9 @@ private:
                                          Span<const AssetId> peers) noexcept;
     // 성공한 조작의 단계를 남긴다(묶음 안이면 대기 기록에, 아니면 단계 하나짜리 기록을 기록부에).
     // before는 원래 경로 텍스트(여기서 정규화한다)이고 after·id·휴지통 파일은 report에서 읽는다.
-    // 실패는 Warning이다(조작은 성공 그대로).
-    void Record(AssetOperationKind kind, StringView before, AssetOperationReport& report) noexcept;
+    // force는 삭제가 Force로 지워졌는지다(단계에 남긴다). 실패는 Warning이다(조작은 성공 그대로).
+    void Record(AssetOperationKind kind, StringView before, bool force,
+                AssetOperationReport& report) noexcept;
     // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
     void EndGroup(uint64 generation) noexcept;
     // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에 넘긴다.

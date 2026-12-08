@@ -118,6 +118,8 @@ private:
     Array<String> referencers_;
     AssetBrowserActionKind action_ = AssetBrowserActionKind::Rename;
     AssetDeleteMode mode_ = AssetDeleteMode::Normal;
+    // 지울 것에 /Engine 에셋이 있는지다(삭제는 Force만 — 22.5절 ST8a5b 4).
+    bool engine_ = false;
     usize next_ = 0;
     bool busy_ = false;
 };
