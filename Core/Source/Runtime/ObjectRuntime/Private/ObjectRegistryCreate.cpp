@@ -388,6 +388,15 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         platform::LockGuard lock(gate_);
         if (target != nullptr) {
             freeSlot = target;
+            // 되살리기는 붙잡힌 슬롯의 옛 생성 출처를 되살린다(Docs/Design/Prefab 14.2절 PF5a —
+            // undo가 prefab 노드 출처를 잃지 않게). 선언 subobject 여부는 클래스 구조가 정하므로
+            // 호출·옛 출처 어느 쪽이든 ClassSubobject면 호출 출처를 쓴다.
+            const ObjectOrigin previous = ColdOf(*freeSlot).origin;
+            if (origin != ObjectOrigin::ClassSubobject &&
+                previous != ObjectOrigin::ClassSubobject) {
+                origin = previous;
+            }
+
             // generation이 그대로이므로 변경 표지를 올려 (handle, 표지) 쌍이 옛 객체와 겹치지 않게
             // 한다(옛 객체에서 읽은 표지로 준비한 쓰기가 되살린 객체에 통과하지 않는다).
             ++freeSlot->mutations;
