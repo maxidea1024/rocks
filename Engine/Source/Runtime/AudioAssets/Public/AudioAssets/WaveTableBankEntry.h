@@ -29,8 +29,8 @@ struct WaveTableBankEntry {
                    ShowIf = "curve == WaveTableEntryCurve::Exp || curve == "
                             "WaveTableEntryCurve::ExpInverse || curve == WaveTableEntryCurve::Log")
     float scalar = 2.5f;
-    // Custom 곡선이다(x·y 정규화 영역 — 키가 없으면 (0, 0)·(1, 1), UE RefreshWaveTables). 곡선 에셋
-    // 참조를 두면 그 곡선을 쓴다(FloatCurveSource 규칙).
+    // Custom 곡선이다(x·y 정규화 영역 — 키 없는 인라인 곡선은 (0, 0)·(1, 1), UE RefreshWaveTables).
+    // 곡선 에셋 참조를 두면 그 곡선을 쓴다(FloatCurveSource 규칙).
     ROCKS_PROPERTY(Edit, Category = "Entry", ShowIf = "curve == WaveTableEntryCurve::Custom")
     FloatCurveSource custom;
     // Shared 곡선 에셋이다(Build 의존 — 쿠킹이 곡선을 굽는다, UE CacheCurve). 없으면 표 만들기가

@@ -371,10 +371,12 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
                 topRootChecked = true;
             }
 
-            if (topRoot) {
+            // 부착 부모는 spawn이 정하고, relativeTransform은 앵커 있는 root만 prefab 공간
+            // 값이다(PF5d3 — Docs/Design/Prefab 14.6절).
+            if (topRoot && (field->id == attachParentField_ || !world_.GetComponentAnchor(node))) {
                 Log::Error(LogPrefabRevert,
-                           "Prefab revert cannot restore the placement of a top-level root "
-                           "component");
+                           "Prefab revert cannot restore the attachment of a top-level root "
+                           "component, or its transform without an instance anchor");
                 code = AssetDiagnosticCode::PrefabOverridePathInvalid;
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }

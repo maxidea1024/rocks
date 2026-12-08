@@ -186,7 +186,6 @@ private:
     Array<uint8> bodyReported_;
     // P4-D10 필드 ID다(생성자에서 리플렉션으로 찾는다).
     Guid entityGuidField_;
-    Guid relativeTransformField_;
     Guid attachParentField_;
 };
 

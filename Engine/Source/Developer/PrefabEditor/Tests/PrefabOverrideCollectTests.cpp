@@ -126,7 +126,8 @@ TEST(PrefabOverride_UnmodifiedInstanceCollectsEmpty) {
 }
 
 // spawn이 정하는 단위는 수집하지 않는다(P4-D10): Actor entityGuid(파생 ID), 복제 제외 필드,
-// SoftEntityId(파생 ID → NodeGuid 되돌림), 최상위 root Transform·원형 밖 부착 부모.
+// SoftEntityId(파생 ID → NodeGuid 되돌림), 앵커 없는(추적하지 않은 spawn) 최상위 root
+// Transform·원형 밖 부착 부모.
 TEST(PrefabOverride_SpawnAssignedUnitsNotCollected) {
     CollectScene scene(2);
     REQUIRE(scene.ready);
@@ -1426,7 +1427,8 @@ TEST(PrefabOverride_CollectSpawnCollectSameBytes) {
     REQUIRE(respawnedEntity);
     CHECK(respawnedEntity.Value() ==
           DerivePrefabEntityId(respawned.Value().instanceGuid, MoverNode));
-    // 추가 루트 builder의 root component Record에는 배치 필드가 없다(spawn이 거부한다 — P4-D10).
+    // 추가 루트 builder의 root component Record에는 배치 필드가 없다(부착은 spawn이 거부한다 —
+    // P4-D10, relativeTransform은 앵커 없는 추적하지 않은 spawn이라 빠진다 — 14.6절).
     const ObjectHandle builderRoot = scene.RootOf(*scene.target, added[2].handle);
     usize rootIndex = added.Size();
     for (usize index = 0; index < added.Size(); ++index) {
