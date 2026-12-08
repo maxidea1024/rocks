@@ -7,9 +7,11 @@
 #include <Core/Text/NamePool.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <ObjectSerialization/PartialRecord.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 
 #include "PrefabOverrideApply.h"
@@ -278,7 +280,7 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(allocator), registry_(registry), access_(access), plan_(plan), info_(nodeInfo),
       skippedFlags_(skippedFlags), requiredHooks_(requiredHooks), sink_(issues), local_(allocator),
       pending_(allocator), added_(allocator), created_(allocator), effective_(allocator),
-      roots_(allocator), bodyReported_(allocator) {
+      suffixes_(allocator), roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -448,10 +450,8 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
     const PrefabAddedNode& node = plan_.set->added[index];
     NamePool* names = registry_.Names();
     if (names == nullptr) {
-        Log::Error(LogPrefabOverride,
-                   "Prefab override added node {Index} has a name but the world has no name pool",
-                   index);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        // 이름 있는 노드를 담는 World는 이름 pool이 있어야 한다(엔진 World는 늘 있다 — 계약 위반).
+        platform::Fatal("Prefab override: added node has a name but the world has no name pool");
     }
 
     auto lease = names->Acquire(node.name);
@@ -494,10 +494,14 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
         return Result<void>::Success();
     }
 
-    // 겹치면 처음 빈 <이름>_<n>(n = 1부터)이다. 형제 수보다 많이 돌 수 없다.
+    // 겹치면 처음 빈 <이름>_<n>(n = 1부터)이다. 같은 부모·이름의 다음 후보를 기억해 앞서 고른
+    // 접미 다음부터 본다(고른 접미까지는 모두 쓰였고 spawn 중 비지 않는다 — 결과는 처음부터 찾은
+    // 것과 같고 같은 이름 k개가 FindChild k² 번이 되지 않는다). 형제 수보다 많이 돌 수 없다.
     const StringView base = lease.Value().View();
     const uint32 address = plan_.set->archetypeNodes + index + 1;
-    for (uint32 suffix = 1; suffix != 0; ++suffix) {
+    const Guid key{(static_cast<uint64>(node.parent) << 32) | node.name.number, node.name.id};
+    const uint32* remembered = suffixes_.Find(key);
+    for (uint32 suffix = remembered != nullptr ? *remembered : 1; suffix != 0; ++suffix) {
         char digits[MaxSuffixDigits];
         usize length = 0;
         for (uint32 rest = suffix; rest != 0; rest /= 10) {
@@ -524,6 +528,10 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
         }
 
         if (!used.Value()) {
+            if (auto kept = suffixes_.InsertOrAssign(key, suffix + 1); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
             return AddIssue(AssetDiagnosticCode::PrefabNodeNameConflict,
                             EntryRef{PrefabOverrideEntryKind::Added, index}, address);
         }
@@ -536,6 +544,7 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
     const PrefabOverrideSet& set = *plan_.set;
     added_.Clear();
     created_.Clear();
+    suffixes_.Clear();
     if (!added_.TryResize(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -559,6 +568,18 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
 
         if (!plan.known) {
             if (auto added = AddIssue(AssetDiagnosticCode::PrefabOverrideOrphaned, entry, address);
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        // 기록 뒤 타입 버전이 바뀌었으면 검토다(P4-D4). 원형 노드와 달리 노드를 만들지 않는다 —
+        // Record 없이 생성자 값만 둔 객체는 Required를 어길 수 있다(자손은 부모 없음).
+        if (!node.record.IsEmpty() && node.schemaVersion != plan.lease.Schema().version) {
+            if (auto added =
+                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
                 !added) {
                 return added;
             }
@@ -603,8 +624,8 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         }
 
         // Actor 아래 추가 Component는 그 Actor 소유 목록 끝에 붙는다(Record는 소유 목록을 담지
-        // 않는다 — P4-D9).
-        if (!parent.IsNull()) {
+        // 않는다 — P4-D9). Component가 아닌 Inner는 Outer만 Actor다.
+        if (!parent.IsNull() && plan.lease.IsNativeA(NativeTypeKey<Component>())) {
             auto owner = transaction.AcquireType(parent);
             if (!owner) {
                 return Result<void>::Failure(owner.Error());
@@ -627,12 +648,10 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
 Result<void> OverrideApply::ApplyRecordResult(Result<void> applied, EntryRef entry, uint32 address,
                                               const char* what) noexcept {
     if (applied) {
-        for (const uint32 wire : pending_) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabReferenceToRemovedNode, entry, wire);
-                !added) {
-                return added;
-            }
+        // 참조 진단은 항목마다 하나이고 node는 참조를 담은 노드다(13.6.1절 — 가리킨 노드가
+        // 아니다).
+        if (!pending_.IsEmpty()) {
+            return AddIssue(AssetDiagnosticCode::PrefabReferenceToRemovedNode, entry, address);
         }
 
         return applied;
@@ -662,34 +681,66 @@ Result<void> OverrideApply::ApplyAddedRecords(ConstructionContext& transaction) 
     PartialRecordOptions options;
     options.limits = MakePrefabGraphLimits();
     options.policy.skippedFlags = skippedFlags_;
+    // 추가 루트 Actor의 root component다(그 Actor Record를 쓴 뒤 모은다).
+    HashSet<ObjectHandle> rootComponents(allocator_);
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         const ObjectHandle object = added_[index];
         const PrefabAddedNode& node = set.added[index];
         const EntryRef entry{PrefabOverrideEntryKind::Added, index};
         const uint32 address = set.archetypeNodes + index + 1;
-        if (object.IsNull() || node.record.IsEmpty()) {
+        if (object.IsNull()) {
             continue;
         }
 
-        // 기록 뒤 타입 버전이 바뀌었으면 검토다(P4-D4 — 노드는 남고 Record는 쓰지 않는다).
-        if (node.schemaVersion != plan_.added[index].lease.Schema().version) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
-                !added) {
-                return added;
+        // 추가 루트 배치는 spawn이 정한다(P4-D10): 추가 루트 root component의 Record에
+        // relativeTransform·부착 부모가 있으면 값 항목과 같이 규칙 위반이다. 추가 루트 Actor는
+        // 그 Component보다 앞 주소라 Record(rootComponent)를 이미 썼다.
+        if (!node.record.IsEmpty() && rootComponents.Contains(object)) {
+            const Guid fields[] = {relativeTransformField_, attachParentField_};
+            for (const Guid& field : fields) {
+                RecordUnit unit;
+                bool found = false;
+                if (auto read = FindRecordUnit(allocator_, node.record.View(),
+                                               Span<const Guid>(&field, 1), unit, found);
+                    !read) {
+                    return read;
+                }
+
+                if (found) {
+                    Log::Error(LogPrefabOverride,
+                               "Prefab override added node {Index} record places the root of an "
+                               "added root actor, which spawn decides",
+                               index);
+                    return Reject(ErrorCode::InvalidArgument,
+                                  AssetDiagnosticCode::PrefabOverridePathInvalid);
+                }
+            }
+        }
+
+        if (!node.record.IsEmpty()) {
+            current_ = entry;
+            pending_.Clear();
+            if (auto result =
+                    ApplyRecordResult(ApplyPartialRecord(allocator_, transaction, object,
+                                                         node.record.View(), references, options),
+                                      entry, address, "added node");
+                !result) {
+                return result;
+            }
+        }
+
+        if (node.parent == 0 && plan_.added[index].actor) {
+            auto actor = transaction.Get<Actor>(object);
+            if (!actor) {
+                return Result<void>::Failure(actor.Error());
             }
 
-            continue;
-        }
-
-        current_ = entry;
-        pending_.Clear();
-        if (auto result =
-                ApplyRecordResult(ApplyPartialRecord(allocator_, transaction, object,
-                                                     node.record.View(), references, options),
-                                  entry, address, "added node");
-            !result) {
-            return result;
+            const ObjectHandle root = actor.Value()->RootComponent();
+            if (!root.IsNull()) {
+                if (auto kept = rootComponents.Add(root); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+            }
         }
     }
 

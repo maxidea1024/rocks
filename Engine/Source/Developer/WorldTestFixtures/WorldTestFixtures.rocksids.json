@@ -325,6 +325,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideNote::note",
+      "id": "14962850793843b59e60aae9d646e750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverridePoint::x",
       "id": "164548ed89d443f88fbd98567ecdab1a",
       "aliases": [],
@@ -644,6 +651,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideAtom",
       "id": "594b1b734c0d45f69a8e948241880ce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideNote",
+      "id": "3144d1b638d4410190aa36aa70a3fc0a",
       "aliases": [],
       "retired": false
     },

@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Text/String.h>
 #include <Object/ConstructionContext.h>
@@ -125,7 +126,8 @@ private:
     // 추가 노드 index의 Outer 아래에서 겹치지 않는 이름을 정한다(겹치면 _<n>과 진단).
     Result<void> ChooseName(ConstructionContext& transaction, ObjectHandle outer, uint32 index,
                             String& name) noexcept;
-    // 만든 추가 노드의 Record를 쓰고 추가 Actor의 entityGuid를 NodeGuid로 둔다.
+    // 만든 추가 노드의 Record를 쓰고 추가 Actor의 entityGuid를 NodeGuid로 둔다. 추가 루트의 root
+    // component Record에 relativeTransform·부착 부모가 있으면 InvalidArgument·PathInvalid(P4-D10).
     Result<void> ApplyAddedRecords(ConstructionContext& transaction) noexcept;
     // 주소의 지금 handle이다(원형 노드면 Stage 노드, 추가 노드면 만든 handle — 없으면 null).
     ObjectHandle HandleOf(uint32 address) const noexcept;
@@ -163,6 +165,9 @@ private:
     Array<ObjectHandle> added_;
     Array<ObjectHandle> created_;
     Array<ObjectHandle> effective_;
+    // 이름 겹침 접미의 다음 후보다(키 = 부모 주소·Name — ChooseName이 같은 이름 k개를 선형으로
+    // 정한다).
+    HashMap<Guid, uint32> suffixes_;
     // 인스턴스 Actor들의 root component다(SpawnOwnedUnit이 처음 필요할 때 만든다).
     HashSet<ObjectHandle> roots_;
     bool rootsReady_ = false;
