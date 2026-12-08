@@ -165,6 +165,15 @@ public:
     void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept;
     // 지금 고른 것에 대한 항목 문맥 메뉴 켜짐이다.
     AssetBrowserMenuState MenuState() const noexcept;
+    // 끌어 옮기기 놓을 곳 판정이다(22.5절 ST8a5c 2 — 폴더 트리 행·폴더 카드가 부른다, key는 그
+    // 행의 목록 부품 키). Asset Browser 끌기가 아니거나 에셋 위면 Unhandled, 옮길 수 없으면
+    // Reject(All·자기 자신·자기 아래·지금 부모·다른 마운트, 동작 진행 중), 아니면 Accept다. 판정을
+    // 끌기 장식에도 보인다.
+    ui::DragOverReply DragOverFolder(uint64 key, const ui::DragEvent& event) noexcept;
+    // 끌기가 놓을 곳 행을 나갔다(장식 판정을 지운다 — 다음 행 OnDragOver가 다시 정한다).
+    void LeaveFolder(const ui::DragEvent& event) noexcept;
+    // key 폴더에 놓는다(판정이 Accept면 MoveTo를 시작하고 참). 처리하지 않으면 거짓이다.
+    bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept;
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
@@ -191,6 +200,13 @@ private:
     void RunPending() noexcept;
     // 이름 바꾸기를 시작한다(CommitRename이 거른 뒤).
     void StartRename(uint64 key, StringView name) noexcept;
+    // 자산 보기 행 끌기 시작이다(목록 SetOnRowDragDetected — 22.5절 ST8a5c 1): 누른 항목이 선택에
+    // 있으면 고른 것 전부(보기 순서), 아니면 그것만 끈다. 마운트 뿌리 카드가 섞였거나 동작 진행
+    // 중이면 끌지 않는다.
+    ui::PointerReply BeginAssetDrag(uint64 key, const ui::PointerEvent& event) noexcept;
+    // 놓을 곳 행 키의 폴더다(All·에셋·모르는 키는 AssetBrowserNoFolder — asset은 에셋 항목
+    // 키인지다).
+    uint32 DropFolderOfKey(uint64 key, bool& asset) const noexcept;
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     bool CheckActions() noexcept;

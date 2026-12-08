@@ -126,6 +126,12 @@ void LogPrefabOverrideIssues(AssetId asset, Span<const PrefabOverrideIssue> issu
     }
 }
 
+Guid PrefabInstanceKey(const Guid& levelInstanceGuid, const Guid& instanceGuid) noexcept {
+    return levelInstanceGuid == Guid{}
+               ? instanceGuid
+               : DeriveGuid(World::LevelInstanceEntityDomain, levelInstanceGuid, instanceGuid);
+}
+
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
     // 주소 = 경로 원소 수(u32 LE — PF3은 0) + NodeGuid(12.4절).
     constexpr usize CountBytes = 4;
@@ -288,9 +294,11 @@ struct PrefabSpawnAccess {
             return rootStart[instance + 1] - rootStart[instance];
         };
 
-        // 1. 파생 Entity ID(root 순서)와 이미 있는 인스턴스(첫 ID) 확인.
+        // 1. 파생 Entity ID(root 순서 — 레벨 지역 값)와 이미 있는 인스턴스(첫 ID의 World 안 값)
+        // 확인. 레벨 인스턴스 Level이면 World 안 ID·추적 열쇠를 한 번 더 유도한다(14.7절).
         Array<Guid> entityIds(allocator);
-        if (!entityIds.TryReserve(totalRoots)) {
+        Array<Guid> keys(allocator);
+        if (!entityIds.TryReserve(totalRoots) || !keys.TryReserve(count)) {
             return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
         }
 
@@ -301,7 +309,20 @@ struct PrefabSpawnAccess {
                     placed ? node : DerivePrefabEntityId(results[instance].instanceGuid, node));
             }
 
-            if (!world.FindActorByEntityId(entityIds[rootStart[instance]]).IsNull()) {
+            auto owner = world.GetLevelInstanceGuid(
+                params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level);
+            if (!owner) {
+                return SpawnFail<void>(failure, owner.Error(), asset);
+            }
+
+            (void)keys.TryPushBack(
+                PrefabInstanceKey(owner.Value(), results[instance].instanceGuid));
+            const Guid first = entityIds[rootStart[instance]];
+            const Guid worldFirst =
+                owner.Value() == Guid{}
+                    ? first
+                    : DeriveGuid(World::LevelInstanceEntityDomain, owner.Value(), first);
+            if (!world.FindActorByEntityId(worldFirst).IsNull()) {
                 if (placed) {
                     Log::Error(LogPrefabSpawn,
                                "Prefab {Prefab} cannot be opened: an actor with the same entity "
@@ -320,7 +341,7 @@ struct PrefabSpawnAccess {
             // 같은 instanceGuid의 추적 인스턴스가 살아 있으면 거부한다(첫 루트가 사라져도 항목은
             // 남은 Actor로 산다 — 14.5절).
             if (params[instance].tracked &&
-                prefabs.instanceIndex_.Find(results[instance].instanceGuid) != nullptr) {
+                prefabs.instanceIndex_.Find(keys[instance]) != nullptr) {
                 Log::Error(LogPrefabSpawn,
                            "Prefab {Prefab} tracked instance guid is already used by a live "
                            "tracked instance",
@@ -574,7 +595,7 @@ struct PrefabSpawnAccess {
                 params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level;
             auto record = MakeInstanceRecord(
                 allocator, shared, params[instance], level, results[instance].instanceGuid,
-                nodes.Slice(0, nodeInfo.Size()), added,
+                keys[instance], nodes.Slice(0, nodeInfo.Size()), added,
                 roots.View().Slice(rootStart[instance], rootCountOf(instance)));
             if (!record) {
                 dropInstances(0);
@@ -684,8 +705,8 @@ struct PrefabSpawnAccess {
     static Result<UniquePtr<PrefabInstanceRecord>>
     MakeInstanceRecord(Allocator& allocator, const SharedPtr<const PrefabArchetype>& shared,
                        const SpawnPrefabParams& param, ObjectHandle level, const Guid& instanceGuid,
-                       Span<const ObjectHandle> nodes, Span<const ObjectHandle> added,
-                       Span<const ObjectHandle> actors) noexcept {
+                       const Guid& key, Span<const ObjectHandle> nodes,
+                       Span<const ObjectHandle> added, Span<const ObjectHandle> actors) noexcept {
         using Out = Result<UniquePtr<PrefabInstanceRecord>>;
         auto made = UniquePtr<PrefabInstanceRecord>::TryMake(allocator, allocator);
         if (!made) {
@@ -694,6 +715,7 @@ struct PrefabSpawnAccess {
 
         PrefabInstanceRecord& record = *made.Value();
         record.instanceGuid = instanceGuid;
+        record.key = key;
         record.asset = shared->Asset();
         record.resolvedRevision = shared->ResolvedRevision();
         record.archetype = shared;
@@ -1016,8 +1038,8 @@ const PrefabInstanceRecord* PrefabWorld::FindInstance(PrefabInstanceId id) const
                                                                               : nullptr;
 }
 
-PrefabInstanceId PrefabWorld::FindInstanceByGuid(const Guid& instanceGuid) const noexcept {
-    const uint32* slot = instanceIndex_.Find(instanceGuid);
+PrefabInstanceId PrefabWorld::FindInstanceByGuid(const Guid& key) const noexcept {
+    const uint32* slot = instanceIndex_.Find(key);
     return slot != nullptr ? PrefabInstanceId{*slot + 1, instances_[*slot].generation}
                            : PrefabInstanceId{};
 }
@@ -1032,7 +1054,7 @@ PrefabInstanceId PrefabWorld::InstanceOf(ObjectHandle actor) const noexcept {
 }
 
 Result<uint32> PrefabWorld::InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept {
-    const Guid guid = record->instanceGuid;
+    const Guid guid = record->key;
     if (instanceIndex_.Find(guid) != nullptr) {
         return Result<uint32>::Failure(ErrorCode::AlreadyExists);
     }
@@ -1093,7 +1115,7 @@ void PrefabWorld::DropInstance(uint32 slot) noexcept {
     }
 
     // 항목을 지운다(사본·대응표 해제 — 통지 안에서도 된다). 비우기의 할당 실패는 없다.
-    (void)instanceIndex_.Erase(entry.record->instanceGuid);
+    (void)instanceIndex_.Erase(entry.record->key);
     UniquePtr<PrefabInstanceRecord> released = Move(entry.record);
     ++entry.generation;
     if (!freeInstances_.TryPushBack(slot)) {

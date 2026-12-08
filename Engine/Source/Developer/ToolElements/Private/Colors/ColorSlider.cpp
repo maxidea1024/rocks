@@ -235,6 +235,8 @@ void ColorSlider::SetColorPickerStyle(const ColorPickerStyle& style) noexcept {
         spin_->SetSpinBoxStyle(style.sliderSpinBox);
     }
 
+    // 막대 자리(레이블 간격)도 이 스타일이다.
+    InvalidateLayout();
     InvalidatePaint();
 }
 
@@ -243,7 +245,7 @@ void ColorSlider::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>("ColorPicker");
+    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& next = style ? *style : DefaultColorPickerStyle();
     if (!(next == style_)) {
         style_ = next;
@@ -251,6 +253,7 @@ void ColorSlider::ApplyStyles(const UiHostServices& host) noexcept {
             spin_->SetSpinBoxStyle(style_.sliderSpinBox);
         }
 
+        InvalidateLayout();
         InvalidatePaint();
     }
 }
@@ -289,8 +292,8 @@ Box2<float> ColorSlider::BarBounds() const noexcept {
         return {{0, 0}, size};
     }
 
-    const float left = ColorSliderLabelWidth + ColorSliderGap;
-    const float right = math::Max(left, size.x - ColorSliderGap - ColorSliderSpinWidth);
+    const float left = ColorSliderLabelWidth + style_.sliderLabelGap;
+    const float right = math::Max(left, size.x - style_.sliderLabelGap - ColorSliderSpinWidth);
     return {{left, 0}, {right, size.y}};
 }
 
@@ -401,8 +404,8 @@ Result<void> ColorSlider::OnPaint(PaintList& list, int32 layer) const noexcept {
 
     const Geometry barGeometry =
         geometry.MakeChild(barSize, {1, 0, 0, 1, bar.min.x, bar.min.y}, {}, {});
-    const Vec4 radius{ColorSliderBarRadius, ColorSliderBarRadius, ColorSliderBarRadius,
-                      ColorSliderBarRadius};
+    const float barRadius = style_.sliderBarRadius;
+    const Vec4 radius{barRadius, barRadius, barRadius, barRadius};
     Result<void> painted = Result<void>::Success();
     if (alphaBackground_) {
         painted = PaintCheckerboard(list, barGeometry, radius, layer);

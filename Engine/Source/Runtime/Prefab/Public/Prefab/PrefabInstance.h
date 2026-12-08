@@ -57,8 +57,11 @@ struct PrefabInstanceRecord {
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
     PrefabInstanceRecord& operator=(const PrefabInstanceRecord&) = delete;
 
-    // 인스턴스 Guid다(파생 Entity ID의 입력 — PrefabWorld 안에서 하나).
+    // 인스턴스 Guid다(레벨 지역 값 — 파생 Entity ID의 입력, 배치 기록이 저장하는 값).
     Guid instanceGuid;
+    // World 안 열쇠다(PrefabInstanceKey(Level의 레벨 인스턴스 Guid, instanceGuid) — PrefabWorld
+    // 안에서 하나, FindInstanceByGuid의 값).
+    Guid key;
     // 원형 에셋과 해석 키다.
     AssetId asset{};
     ContentHash resolvedRevision{};

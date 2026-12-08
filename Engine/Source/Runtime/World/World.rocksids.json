@@ -1242,6 +1242,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::placements_",
+      "id": "2d5a9cb5acb24e3ea331c796547c859a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::spawnedActors_",
       "id": "a088800ad6394f528089a362d47d88de",
       "aliases": [],

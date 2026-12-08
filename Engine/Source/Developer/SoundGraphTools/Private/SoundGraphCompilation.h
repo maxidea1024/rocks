@@ -108,7 +108,7 @@ struct CompileVariable {
 enum class ValueRead : uint8 {
     Read,
     Invalid,
-    // Clip이 clip 표에 없어 진단을 남겼다.
+    // Clip·WaveTableBank가 표에 없어 진단을 남겼다.
     Reported
 };
 
@@ -194,6 +194,7 @@ inline bool SameVariableValue(const SoundValue& left, const SoundValue& right) n
     case SoundPinType::Int:
     case SoundPinType::Clip:
     case SoundPinType::String:
+    case SoundPinType::WaveTableBank:
         return left.intValue == right.intValue;
     case SoundPinType::Bool:
         return left.boolValue == right.boolValue;
@@ -263,6 +264,8 @@ inline SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) no
         return SoundGraphDiagnosticCode::TooManySignalBuses;
     case SoundGraphBuildCode::TooManyBeatClocks:
         return SoundGraphDiagnosticCode::TooManyBeatClocks;
+    case SoundGraphBuildCode::TooManyWaveTableBanks:
+        return SoundGraphDiagnosticCode::TooManyWaveTableBanks;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -298,6 +301,8 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph uses too many signal buses";
     case SoundGraphBuildCode::TooManyBeatClocks:
         return "The sound graph uses too many beat clocks";
+    case SoundGraphBuildCode::TooManyWaveTableBanks:
+        return "The sound graph uses too many wave table banks";
     case SoundGraphBuildCode::SharedKeyMismatch:
         return "Nodes that share state have different types or settings";
     default:
@@ -369,7 +374,8 @@ private:
     Result<ValueRead> ReadValueFields(nodegraph::NodePropertyReader& reader, SoundPinType type,
                                       uint32 index, Name pin, SoundValue& out) noexcept;
     Result<ValueRead> ReadArrayValue(nodegraph::NodePropertyReader& reader, SoundPinType type,
-                                     uint32 index, Name pin, SoundValue& out) noexcept;
+                                     uint32 index, Name pin, SoundValue& out,
+                                     bool finiteOnly) noexcept;
     Result<bool> ReadPinDefault(uint32 index, Name key, SoundPinType type,
                                 SoundValue& out) noexcept;
     Result<bool> SourceOf(const PinSource& source, ValueSource& out) noexcept;
@@ -401,6 +407,7 @@ private:
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
     Result<void> ApplyDefault(uint32 index, uint32 pin, Name key, SoundPinType type) noexcept;
     Result<bool> ReadClip(uint32 index, Name pin, Guid asset, SoundValue& out) noexcept;
+    Result<bool> ReadWaveTableBank(uint32 index, Name pin, Guid asset, SoundValue& out) noexcept;
     Result<uint32> AddBuilderNode(StringView runtimeId, const SoundNodeSettings& settings,
                                   uint32 origin) noexcept;
     Result<bool> FindOutputPin(uint32 index, Name pin, uint32& outPin,

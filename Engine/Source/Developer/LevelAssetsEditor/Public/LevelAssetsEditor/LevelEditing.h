@@ -14,12 +14,15 @@
 // SoftEntityId의 대상 레벨 표(entityLevels — 4.4절)와 함께 LevelAsset에 쓴 뒤 패키지를 저장한다.
 // 인코딩 전에 안전 지점(06-World 6.3절 — World::IsSettled가 거짓이면 Busy, 편집기가
 // Settle 뒤 다시 부른다)과 레벨 저장 검증(6.4절 — ValidateLevelForSave(EditorSave), 위반이면
-// 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 저장은 World를 바꾸지 않는다.
+// 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 안전 지점 뒤·검증 앞에
+// World::SyncLevelPlacements로 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/
+// 11-Pf5Placement.ko.md 14.7절 — 저장이 World에서 바꾸는 유일한 값, 변경 통지·dirty 없음). 그
+// 밖에는 World를 바꾸지 않는다.
 //
 // 열기: 패키지를 열어 본문을 Editor 구성으로 해석하고 모르는 타입은 건너뛰어(2.5절 LP9) 편집
 // World에 편입한다(레벨 패키지 AssetId를 Level 레코드에 둔다 — World::GetLevelAsset). 읽기 전용
-// 스키마, 건너뛴 객체, 편입이 정리한 원소·실패한 Actor가 있으면 패키지를 읽기 전용으로 둔다(저장이
-// 그것을 조용히 지우지 않게 — 6.6절 LP-W9).
+// 스키마, 건너뛴 객체, 편입이 정리한 원소·실패한 Actor·펼치지 못한 배치가 있으면 패키지를 읽기
+// 전용으로 둔다(저장이 그것을 조용히 지우지 않게 — 6.6절 LP-W9).
 //
 // 사용 예(편집기):
 //   auto opened = OpenLevel(allocator, set, world, levelId);
@@ -42,11 +45,11 @@ struct LevelSaveResult {
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은
 // 쥔 에셋 DB 잠금이다. 오류(진단은 failure): set에 색인·hook 표 없음 InvalidArgument, 안전 지점
-// 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, 저장 검증 위반 InvalidArgument(진단 = 첫 위반의
-// CrossLevelReference·EditorOnlyRoot 등, detail = 위반 수), 인코딩
-// 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft 대상 없음
-// MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장 오류(읽기
-// 전용 NewerVersion 등), 할당 실패.
+// 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, 배치 동기화 오류(World::SyncLevelPlacements — 그
+// 오류), 저장 검증 위반 InvalidArgument(진단 = 첫 위반의 CrossLevelReference·EditorOnlyRoot 등,
+// detail = 위반 수), 인코딩 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft
+// 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장
+// 오류(읽기 전용 NewerVersion 등), 할당 실패.
 ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
 SaveLevel(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
           ObjectHandle level, AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
@@ -73,7 +76,9 @@ struct LevelOpenResult {
     uint32 skippedObjects = 0;
     uint32 droppedEntries = 0;
     uint32 failedActors = 0;
-    // 패키지를 읽기 전용으로 두었는지다(새 스키마·위 셋 가운데 하나가 0이 아님).
+    // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절).
+    uint32 failedPlacements = 0;
+    // 패키지를 읽기 전용으로 두었는지다(새 스키마·위 넷 가운데 하나가 0이 아님).
     bool readOnly = false;
 };
 

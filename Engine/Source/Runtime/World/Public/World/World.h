@@ -255,8 +255,10 @@ struct ActorAdoptOptions {
     // 넣을 Level이다(null이면 영구 Level).
     ObjectHandle level;
     ActorAdoptList list = ActorAdoptList::Spawned;
-    // Actor마다(묶음 순서) World 안 Entity ID다. 0이 아니고 묶음과 World에서 유일해야 한다. Actor의
-    // 저장 값 entityGuid는 바꾸지 않는다.
+    // Actor마다(묶음 순서) 레벨 지역 Entity ID다(0이 아니어야 한다). Level이 레벨 인스턴스면
+    // (GetLevelInstanceGuid가 빈 값이 아님) World 안 ID는 DeriveGuid(LevelInstanceEntityDomain, 그
+    // Guid, 이 값)이고(레벨 편입과 같다 — Docs/Design/Prefab 14.7절), 아니면 이 값이다. World 안
+    // ID는 묶음과 World에서 유일해야 한다. Actor의 저장 값 entityGuid는 이 값(레벨 지역 값)이 된다.
     Span<const Guid> entityIds;
     // 구간들이다(actorCount 합 = Actor 수).
     Span<const ActorAdoptGroup> groups;
@@ -276,6 +278,25 @@ struct ActorAdoption {
 // instance는 둘째 칸(ActorAdoptGroup::ledgerInstance — 0이면 없음)이다.
 using ActorLedgerRelease = void (*)(ObjectHandle actor, uint32 entry, uint32 instance,
                                     void* user) noexcept;
+
+// 배치 기록 원소 타입 하나의 hook이다(World::BindLevelPlacementHooks — Docs/Design/Prefab/
+// 11-Pf5Placement.ko.md 14.7절). Level::Placements의 원소 타입은 World가 모르므로 타입을 아는
+// 모듈(Prefab)이 묶는다. Game 스레드에서 hook 밖으로(World 구조를 바꿔도 된다) 부른다.
+struct LevelPlacementHooks {
+    // level의 Placements 중 elements 위치(그 타입 원소 — 오름차순)를 펼치고 펼치지 못한 수(≤
+    // elements 수)를 돌려준다. 오류는 원소 전부의 실패로 센다(SpawnLevelPlacements).
+    Result<uint32> (*spawn)(World& world, ObjectHandle level, Span<const uint32> elements,
+                            void* user) noexcept = nullptr;
+    // 그 타입의 새 원소(그 hook의 순서)를 out 끝에 더한다. null이면 그 타입 원소를 그대로 둔다(게임
+    // World). 그 타입이 아닌 원소·빈 원소를 더하면 SyncLevelPlacements가 InvalidArgument다.
+    Result<void> (*sync)(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
+                         void* user) noexcept = nullptr;
+    // 묶음을 풀 때까지 살아야 한다.
+    void* user = nullptr;
+};
+
+// World 하나에 묶을 수 있는 배치 원소 타입 수 한도다(14.7절).
+inline constexpr usize MaxLevelPlacementHookTypes = 16;
 
 // World 생성 설정이다.
 struct WorldDesc {
@@ -608,8 +629,11 @@ public:
     // 슬롯은 등록만 지운다). 그래야 같은 객체의 다음 삭제(redo·새 삭제)가 빈 hold에 다시 등록한다.
     //
     // 오류: hold가 비어 있지 않거나 Actor가 이미 파괴 대기면 InvalidArgument, 이 World의 Actor가
-    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots — 다른 hold가 아직 붙잡은 슬롯
-    // InvalidArgument 등)는 그 오류. 실패하면 아무것도 바꾸지 않는다.
+    // 아니면 StaleHandle, 실행 중 생성 목록(spawnedActors — 펼친 prefab 인스턴스)의 Actor면
+    // Unsupported(Error 로그 — RestoreActor는 영속 목록에 되살려 저장 본문에 섞이고 장부 칸·앵커를
+    // 잃는다. 인스턴스 단위로 지운다, Docs/Design/Prefab 14.7절), 등록 오류
+    // (ObjectRegistry::HoldSlots — 다른 hold가 아직 붙잡은 슬롯 InvalidArgument 등)는 그 오류.
+    // 실패하면 아무것도 바꾸지 않는다.
     //
     // 사용 예(삭제 기록):
     //   ObjectSlotHold hold;
@@ -1104,6 +1128,59 @@ public:
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
     Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
 
+    // level을 레벨 인스턴스로 편입했으면 그 Guid다(LevelAdoptOptions::levelInstanceGuid — 단독
+    // 편입·CreateLevel은 빈 Guid, WorldEditing 2.3절). 그 Level의 Actor는 World 안 Entity ID가
+    // DeriveGuid(LevelInstanceEntityDomain, 이 Guid, 레벨 지역 값)이다(AdoptActors도 같다). 이
+    // World의 Level이 아니면 StaleHandle이다.
+    Result<Guid> GetLevelInstanceGuid(ObjectHandle level) const noexcept;
+
+    // --- 레벨 배치 기록(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절) ---
+
+    // level의 배치 기록(Level::Placements)을 통째로 placements로 바꾼다. 저장 직전 동기화 전용이다:
+    // 편집 Transaction 밖이고(undo 대상이 아니다) 변경 통지·dirty를 내지 않는다 — 배치 기록은 펼친
+    // 인스턴스 상태의 사본이고 저장 직전마다 다시 만든다. 성공하면 placements를 소비한다(배열과
+    // 원소의 allocator는 이 World registry보다 오래 살아야 한다 — Level이 그 배열을 갖는다).
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 원소 수가 MaxLevelPlacements
+    // 초과 CapacityExceeded, 빈 원소 InvalidArgument. 실패하면 아무것도 바꾸지 않고 placements도
+    // 그대로다.
+    Result<void> SetLevelPlacements(ObjectHandle level,
+                                    Array<InstancedStruct<>>&& placements) noexcept;
+
+    // 배치 원소 타입 elementType(struct TypeId)의 hook을 묶는다. 원소 타입마다 하나다.
+    //
+    // 사용 예(Prefab 배치 서비스):
+    //   LevelPlacementHooks hooks;
+    //   hooks.spawn = &SpawnPlacements;
+    //   hooks.user = this;
+    //   auto bound = world.BindLevelPlacementHooks(GeneratedType<PrefabPlacement>::Id(), hooks);
+    //
+    // 오류: 종료 이후 ShuttingDown, 빈 elementType·null spawn InvalidArgument, 같은 타입 이미 묶임
+    // AlreadyExists, 표가 MaxLevelPlacementHookTypes개로 참 CapacityExceeded, 할당 실패.
+    Result<void> BindLevelPlacementHooks(TypeId elementType,
+                                         const LevelPlacementHooks& hooks) noexcept;
+
+    // elementType의 묶음을 푼다. hook 안·종료 뒤에도 부를 수 있다. 오류: 묶이지 않음 NotFound.
+    Result<void> UnbindLevelPlacementHooks(TypeId elementType) noexcept;
+
+    // level의 배치 기록을 원소 타입별로 나눠 묶인 spawn hook에 넘기고 펼치지 못한 원소 수의 합을
+    // 돌려준다(레벨 편입 뒤 — LevelAssets AdoptLevelBody가 부른다). 묶인 hook이 없는 타입의 원소와
+    // 빈 원소는 Warning(LevelPlacementHookMissing) 뒤 실패로 센다. hook 오류는 Error 로그 뒤 그
+    // 타입 원소 전부를 실패로 센다(배치 하나·타입 하나의 실패는 이 함수의 오류가 아니다).
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
+    Result<uint32> SpawnLevelPlacements(ObjectHandle level) noexcept;
+
+    // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
+    // 부른다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
+    // 앞 원소 그대로 두고 타입 TypeId 순(같은 타입 안은 hook 순서·앞 순서)으로 이어
+    // SetLevelPlacements한다. sync가 묶인 타입이 하나도 없으면 아무것도 하지 않는다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, hook 오류는 그 오류, hook이
+    // 다른 타입·빈 원소를 냄 InvalidArgument(Error 로그 — 계약 위반), 원소 수 한도
+    // CapacityExceeded, 할당 실패. 실패하면 배치 기록은 그대로다.
+    Result<void> SyncLevelPlacements(ObjectHandle level) noexcept;
+
     // 이 World에 레코드가 있는 Level인지다(파괴 대기 포함).
     bool HasLevel(ObjectHandle level) const noexcept;
 
@@ -1520,6 +1597,9 @@ private:
     Result<ObjectHandle> CreateLevelInternal(StringView name, bool persistent) noexcept;
     LevelRecord* FindLevelRecord(ObjectHandle level) noexcept;
     const LevelRecord* FindLevelRecord(ObjectHandle level) const noexcept;
+    // 배치 기록 API의 Level 검사다(모름 StaleHandle, 파괴 대기 Destroyed —
+    // WorldLevelPlacements.cpp).
+    Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;
     // 파괴 대기 Level 중 Actor가 모두 정리된 것을 회수한다.
     void FinishLevelDestroys() noexcept;
     void ReleaseLevel(usize index) noexcept;
@@ -1943,6 +2023,13 @@ private:
     // 외부 장부(BindActorLedger)다.
     ActorLedgerRelease ledgerRelease_ = nullptr;
     void* ledgerUser_ = nullptr;
+    // 배치 원소 타입별 hook이다(BindLevelPlacementHooks — 묶은 순서, 한도
+    // MaxLevelPlacementHookTypes).
+    struct PlacementHookEntry {
+        TypeId type;
+        LevelPlacementHooks hooks;
+    };
+    Array<PlacementHookEntry> placementHooks_{allocator_};
     // WorldDesc::objects가 생성 키를 줬다(World 키로 덮였다 — Initialize가 거부한다).
     bool registryPolicyConflict_ = false;
     // 레코드의 RootRef보다 먼저 생성되고 나중에 파괴되어야 하므로 레코드보다 앞에 선언한다.

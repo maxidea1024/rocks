@@ -12,17 +12,19 @@ namespace rocks::soundgraph {
 
 namespace {
 
-// 값 편집이 없는 입력(Audio·Trigger)이다.
-bool IsSignalPin(SoundPinType type) noexcept {
-    return type == SoundPinType::Audio || type == SoundPinType::Trigger;
+// 값 편집이 없는 입력이다(Audio·Trigger, WaveTable — 표는 연결·그래프 입력으로만 받는다,
+// 3.57.47절).
+bool HasHiddenValue(SoundPinType type) noexcept {
+    return type == SoundPinType::Audio || type == SoundPinType::Trigger ||
+           type == SoundPinType::WaveTable;
 }
 
 nodegraph::PinDescriptor CatalogInputPin(Name key, SoundPinType type,
                                          StringView displayName) noexcept {
     nodegraph::PinDescriptor pin =
         nodegraph::InputPin(key, static_cast<nodegraph::PinTypeId>(type), displayName);
-    pin.valuePolicy =
-        IsSignalPin(type) ? nodegraph::PinValuePolicy::Hidden : nodegraph::PinValuePolicy::Editable;
+    pin.valuePolicy = HasHiddenValue(type) ? nodegraph::PinValuePolicy::Hidden
+                                           : nodegraph::PinValuePolicy::Editable;
     return pin;
 }
 

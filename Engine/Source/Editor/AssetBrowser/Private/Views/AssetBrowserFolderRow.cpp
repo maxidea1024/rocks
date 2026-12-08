@@ -5,6 +5,7 @@
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -82,6 +83,7 @@ Result<void> AssetBrowserFolderRow::Bind(ui::TableItem item) noexcept {
     }
 
     item_ = item;
+    hint_.Reset(*this);
     const bool expanded = item.hasChildren && item.expanded;
     expander_->Bind(item);
     auto bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
@@ -146,6 +148,29 @@ Result<void> AssetBrowserFolderRow::OnPaint(ui::PaintList& list, int32 layer) co
     const ui::StyleBrush brush = ui::StyleBrush::Color(ui::ThemeSlot::Select);
     return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+ui::DragOverReply AssetBrowserFolderRow::OnDragOver(const ui::DragEvent& event) noexcept {
+    return hint_.Set(*this, view_.DragOverFolder(item_.key, event));
+}
+
+void AssetBrowserFolderRow::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    view_.LeaveFolder(event);
+}
+
+bool AssetBrowserFolderRow::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    return view_.DropOnFolder(item_.key, event);
+}
+
+Result<void> AssetBrowserFolderRow::OnPaintOverlay(ui::PaintList& list,
+                                                   int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
+}
+
+void AssetBrowserFolderRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
 }
 
 } // namespace rocks::editor

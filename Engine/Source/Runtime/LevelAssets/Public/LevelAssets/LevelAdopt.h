@@ -8,7 +8,10 @@
 // stage를 받아, World 생성 허가(3.5절)가 만든 문맥으로 CommitLevelBody를 하고 World::AdoptLevel로
 // 장부에 넣는다. 허가는 이 호출 안에서만 쥔다. Commit 전에 World::JoinLevelCluster로 Level을 GC
 // 클러스터에 넣고(06-World 6.9절 — 결과는 options.clustered로 간다), 쿠킹 본문이면 편입 전에
-// ValidateLevelForSave(CookedLoad — 6.4절 LD5)를 돌린다.
+// ValidateLevelForSave(CookedLoad — 6.4절 LD5)를 돌린다. 편입 뒤(허가를 놓은 뒤) 배치 기록을
+// World::SpawnLevelPlacements로 펼치고 펼치지 못한 수를 LevelAdoption::failedPlacements에 둔다
+// (Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — 배치 실패·그 오류는 편입 실패가 아니다: 오류면
+// Error 로그 뒤 배치 전부가 실패 수다).
 //
 // 스레드: World 소유 스레드(Game) 전용이다.
 //

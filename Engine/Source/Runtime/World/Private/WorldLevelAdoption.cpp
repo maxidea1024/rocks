@@ -332,11 +332,17 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         for (usize position = 0; position < batch.actors.Size(); ++position) {
             BatchActor& actor = batch.actors[position];
             if (!batch.entityIds.IsEmpty()) {
-                // Actor 묶음 편입은 호출자가 Entity ID를 정한다(프리팹 파생 ID — 12.4절).
-                actor.entityId = batch.entityIds[position];
-                if (actor.entityId == Guid{}) {
+                // Actor 묶음 편입은 호출자가 레벨 지역 Entity ID를 정한다(프리팹 파생 ID — 12.4절).
+                // 레벨 인스턴스 Level이면 본문 편입과 같이 유도한다(Prefab 14.7절).
+                const Guid local = batch.entityIds[position];
+                if (local == Guid{}) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
+
+                actor.entityId =
+                    batch.instanceGuid == Guid{}
+                        ? local
+                        : DeriveGuid(LevelInstanceEntityDomain, batch.instanceGuid, local);
             } else if (actor.entityGuid == Guid{}) {
                 Log::Error(LogWorld, "Actor adoption rejected: actor {Index} has no entity guid",
                            position);

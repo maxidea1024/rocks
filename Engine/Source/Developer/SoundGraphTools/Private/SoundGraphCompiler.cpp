@@ -613,6 +613,22 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         (void)builder_.AddSignalBusSlot();
     }
 
+    // WaveTable bank 칸도 입력 표 순서다(3.57.47절 f10d2).
+    if (input_.waveTableBanks.Size() > MaxSoundGraphWaveTableBanks) {
+        if (auto reported =
+                Report(SoundGraphDiagnosticCode::TooManyWaveTableBanks, NoSoundSlot, Name(),
+                       BuildDiagnosticMessage(SoundGraphBuildCode::TooManyWaveTableBanks));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize slot = 0; slot < input_.waveTableBanks.Size(); ++slot) {
+        (void)builder_.AddWaveTableBankSlot();
+    }
+
     auto prepared = Prepare();
     if (!prepared) {
         return Compiled::Failure(prepared.Error());

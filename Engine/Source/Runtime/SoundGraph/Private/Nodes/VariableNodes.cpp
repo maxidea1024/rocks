@@ -7,7 +7,7 @@
 // 복사·TVariableDeferredAccessorNode). 컴파일러가 Get Delayed가 있는 변수마다 하나씩 만든다.
 // VariableStore는 이 블록 값을 자기 출력 칸에 옮기고, VariableDelayed는 그 칸을 지연 연결로 받아
 // store보다 먼저 돈다 — 칸에 남은 직전 블록 값을 낸다(첫 블록·Reset 뒤는 Initial). 설정 ints[0]은
-// 값 타입(Audio·Trigger·Float·Int·Bool·Time·Clip)이다.
+// 값 타입(WaveTable을 뺀 모든 핀 타입)이다.
 namespace rocks::soundgraph::nodes {
 
 namespace {

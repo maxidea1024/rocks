@@ -61,6 +61,10 @@ struct SoundGraphCompileInput {
     // MissingPatch). Patch 안 clip·모듈레이터·신호 버스는 위 표에 있어야
     // 한다(CollectSoundGraph*Ids에 같은 공급자를 넘겨 모은다).
     const SoundGraphPatchProvider* patches = nullptr;
+    // 프로그램 WaveTable bank 표다(에셋 `waveTableBanks`의 WaveTableBank 에셋 id, 그 순서 —
+    // 3.57.47절 f10d2). 프로그램은 이 순서의 칸(AddWaveTableBankSlot)을 갖고 문서 WaveTableBank
+    // 값은 이 안 번호가 된다(없으면 UnresolvedWaveTableBank, 한도를 넘으면 TooManyWaveTableBanks).
+    Span<const Guid> waveTableBanks = {};
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서
