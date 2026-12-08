@@ -64,7 +64,8 @@ Result<FrameLayout> ComputeFrameLayout(Span<const FrameSlotLayout> slots) noexce
     uint64 total = 0;
     for (usize index = 0; index < slots.Size(); ++index) {
         const FrameSlotLayout& slot = slots[index];
-        if (slot.alignment == 0 || (slot.alignment & (slot.alignment - 1)) != 0) {
+        if (slot.alignment == 0 || (slot.alignment & (slot.alignment - 1)) != 0 ||
+            slot.alignment > MaxFrameSlotAlignment) {
             return Result<FrameLayout>::Failure(ErrorCode::InvalidArgument);
         }
 

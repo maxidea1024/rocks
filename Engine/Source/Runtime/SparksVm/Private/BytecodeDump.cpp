@@ -222,6 +222,11 @@ public:
                     out_.AppendFormat(" args \"{}\"", module_.String(event.arguments));
                 }
 
+                if (event.parameters != NoBytecodeIndex) {
+                    out_.AppendFormat(" params \"{}\"",
+                                      module_.String(event.parameters)); // 형식 16
+                }
+
                 AppendStableId(event.id); // 형식 15
 
                 out_.Append("\n");
