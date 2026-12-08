@@ -7,6 +7,10 @@
 
 namespace rocks::ui {
 
+float ToolTipTextSize(const Element& context) noexcept {
+    return context.FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()).text.font.size;
+}
+
 Result<void> SetTextToolTip(Element& target, Allocator& allocator,
                             const SharedPtr<TextShaper>& shaper, const Text& text) noexcept {
     // 보일 글자가 없는 Text(빈 Text·원문이 빈 Invariant — Text::IsEmpty)는 툴팁을 뗀다. 번역
@@ -23,9 +27,9 @@ Result<void> SetTextToolTip(Element& target, Allocator& allocator,
     // 풀리고 언어가 바뀌면 다시 푼다.
     return target.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda(
-            [&allocator, shaper, held = text.Clone()]() noexcept -> Result<SharedPtr<Element>> {
-                auto label =
-                    MakePlainLabel(allocator, shaper, held, DefaultToolTipStyle().text.font.size);
+            [&allocator, &target, shaper,
+             held = text.Clone()]() noexcept -> Result<SharedPtr<Element>> {
+                auto label = MakePlainLabel(allocator, shaper, held, ToolTipTextSize(target));
                 auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
                 if (!label || !tip) {
                     return Result<SharedPtr<Element>>::Failure(!label ? label.Error()

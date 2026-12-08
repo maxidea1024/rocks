@@ -404,6 +404,17 @@ private:
     Result<void> PrepareReflectionCaptureArray(RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers,
                                                ReflectionArrayFrame& out) noexcept;
+    // 배열을 키웠으면 옛 층을 새 배열로 한 번 복사한다(30.3절 RS7b2 — 이번 프레임 첫 capture 쓰기
+    // 전에).
+    Result<void> CopyReflectionCaptureArray(RenderGraph& graph, PipelineCache& cache,
+                                            const SharedConstantBindings& bindings,
+                                            ReflectionArrayFrame& array) noexcept;
+    // 이번 프레임의 지정 cube capture job을 face view 없이 slot에 쓴다(30.3절 RS7b5c). Ready가 아닌
+    // cube(계약 밖)는 handle마다 Warning 한 번 뒤 다음 프레임에 다시 찍고, 쓰지 못한 slot은 검고
+    // 투명하게 지운다.
+    Result<void> AddSpecifiedReflectionCaptures(RenderHandleTable& handles, RenderGraph& graph,
+                                                PipelineCache& cache, RenderSceneId scene,
+                                                ReflectionArrayFrame& array) noexcept;
     // capture face view 하나의 장면 색을 capture cube에 옮기고 마지막 face면 축소·필터로 배열
     // slot에 쓴다(30.3절 RS7b2).
     Result<void> AddReflectionCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -581,6 +592,10 @@ private:
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;
     RenderTextureRef skyCubemapRejected_;
+    // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
+    // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
+    RenderTextureRef captureCubemapReported_;
+    RenderTextureRef captureCubemapRejected_;
     Array<uint16> preintegratedGf_;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;

@@ -53,6 +53,13 @@ public:
 
     // 표시 중인 자식의 순서와 입력 상태를 유지하면서 새 배치 값을 적용한다.
     Result<void> SetSlotLayout(const Element& child, const StackSlot& slot) noexcept;
+    // 자식 칸의 네 변 여백(before·after·crossBefore·crossAfter)을 padding으로 바꾼다(테마 값을 다시
+    // 넣는 부품 — Docs/Design/UiToolkit 42.2절 재적용 패턴). 자식이 아니면 NotFound,
+    // 음수·비유한이면 InvalidArgument다.
+    Result<void> SetSlotPadding(const Element& child, float padding) noexcept;
+    // 자식 칸의 지금 배치 값이다(자식이 아니면 nullptr — 한 변만 바꿔 SetSlotLayout으로 다시 넣는
+    // 부품). 다음 칸 변경까지 유효하다.
+    const StackSlot* FindSlotLayout(const Element& child) const noexcept;
 
     bool RemoveSlot(Element& child) noexcept;
 

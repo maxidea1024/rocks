@@ -470,7 +470,9 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
             const bool layers = view->dimension == TextureDimension::Texture2DArray ||
                                 view->dimension == TextureDimension::Texture3D ||
                                 IsCubeDimension(view->dimension);
-            const bool layered = layers && view->viewRange.sliceCount == view->slices;
+            // 확장 texture view로 만든 쓰기 view(층 일부)는 자기 텍스처의 level 0·모든 층이다.
+            const bool ownView = view->ownsTexture;
+            const bool layered = layers && (ownView || view->viewRange.sliceCount == view->slices);
             // imageCube·imageCubeArray(RWTextureCube, ShaderSystem 16.1절 SH2g)는 모든 면을 묶어야
             // 한다. 층 일부만 고른 view는 GLES가 그렇게 묶을 수 없으므로 비워 둔다(면 하나만 고른
             // view는 그 층의 2D 이미지라 RWTexture2D로 쓴다).
@@ -481,7 +483,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
             }
 
             gl_.BindImageTexture(location, view->texture,
-                                 static_cast<GLint>(view->viewRange.firstMip),
+                                 ownView ? 0 : static_cast<GLint>(view->viewRange.firstMip),
                                  layered ? GL_TRUE : GL_FALSE,
                                  layered ? 0 : static_cast<GLint>(view->viewRange.firstSlice),
                                  GL_READ_WRITE, format->internalFormat);

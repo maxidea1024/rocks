@@ -132,6 +132,23 @@ constexpr SoundDocumentNodeType OutputType(StringView type, audio::ChannelLayout
     return result;
 }
 
+// Patch 전용 interface 노드다(3.57.46절).
+constexpr SoundDocumentNodeType PatchOnlyType(StringView type, SoundDocumentRole role,
+                                              SoundPinType valueType, StringView displayName,
+                                              StringView category) noexcept {
+    SoundDocumentNodeType result = RoleType(type, role, valueType, displayName, category);
+    result.patchOnly = true;
+    return result;
+}
+
+constexpr SoundDocumentNodeType InputFormatType(StringView type, audio::ChannelLayout format,
+                                                StringView displayName) noexcept {
+    SoundDocumentNodeType result = PatchOnlyType(type, SoundDocumentRole::InputFormat,
+                                                 SoundPinType::Audio, displayName, CategoryInputs);
+    result.format = format;
+    return result;
+}
+
 constexpr SoundDocumentNodeType ConvertType(StringView type, SoundPinType from, SoundPinType to,
                                             StringView displayName) noexcept {
     return RuntimeType(type, SoundConvertRuntimeId,
@@ -265,6 +282,35 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     OutputType("Sound.Output.Quad", audio::ChannelLayout::Quad, "Quad Output"),
     OutputType("Sound.Output.Surround51", audio::ChannelLayout::Surround51, "5.1 Output"),
     OutputType("Sound.Output.Surround71", audio::ChannelLayout::Surround71, "7.1 Output"),
+    // Patch(하위 그래프 — 3.57.46절)
+    RoleType(SoundPatchNodeTypeName, SoundDocumentRole::Patch, SoundPinType::Audio, "Patch",
+             CategoryGraph),
+    PatchOnlyType("Sound.Input.Audio", SoundDocumentRole::Input, SoundPinType::Audio, "Audio Input",
+                  CategoryInputs),
+    InputFormatType("Sound.InputFormat.Mono", audio::ChannelLayout::Mono, "Mono Input Format"),
+    InputFormatType("Sound.InputFormat.Stereo", audio::ChannelLayout::Stereo,
+                    "Stereo Input Format"),
+    InputFormatType("Sound.InputFormat.Quad", audio::ChannelLayout::Quad, "Quad Input Format"),
+    InputFormatType("Sound.InputFormat.Surround51", audio::ChannelLayout::Surround51,
+                    "5.1 Input Format"),
+    InputFormatType("Sound.InputFormat.Surround71", audio::ChannelLayout::Surround71,
+                    "7.1 Input Format"),
+    PatchOnlyType("Sound.ValueOutput.Audio", SoundDocumentRole::ValueOutput, SoundPinType::Audio,
+                  "Audio Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.Clip", SoundDocumentRole::ValueOutput, SoundPinType::Clip,
+                  "Clip Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.FloatArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::FloatArray, "Float Array Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.IntArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::IntArray, "Int Array Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.BoolArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::BoolArray, "Bool Array Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.TimeArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::TimeArray, "Time Array Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.ClipArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::ClipArray, "Clip Array Output", CategoryOutputs),
+    PatchOnlyType("Sound.ValueOutput.StringArray", SoundDocumentRole::ValueOutput,
+                  SoundPinType::StringArray, "String Array Output", CategoryOutputs),
     // 상수
     ConstantType("Sound.Constant.Float", SoundPinType::Float, "Float"),
     ConstantType("Sound.Constant.Int", SoundPinType::Int, "Int"),

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Error.h>
@@ -15,7 +16,10 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,13 +35,18 @@ namespace script_world_tests_file {
 
 namespace {
 
-constexpr usize SchemaBytes = 1024;
+constexpr usize SchemaBytes = 4096;
 constexpr double Frame = 1.0 / 60.0;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
-{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "fields": [
+  { "name": "Enabled", "id": @{Actor.enabled_}, "type": "bool", "access": "read" } ], "functions": [
+  { "name": "SetEnabled", "id": @{Actor:SetEnabled}, "parameters": [ { "name": "enabled", "type": "bool" } ], "returns": "Result<void>", "deferred": true },
+  { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
+{ "name": "Component", "id": @{Component}, "kind": "object", "functions": [
+  { "name": "SetEnabled", "id": @{Component:SetEnabled}, "parameters": [ { "name": "enabled", "type": "bool" } ], "returns": "Result<void>", "deferred": true },
+  { "name": "RequestDestroy", "id": @{Component:RequestDestroy}, "deferred": true } ] },
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
 ] })";
 
@@ -52,6 +61,11 @@ constexpr StringView Program = R"(open class Mover : Actor {
     var Buddy: Actor?;
     var Seen: int = 0;
     var LateSeen: int = 0;
+    var Piece: Spinner?;
+    var Report: Mover?;
+    var LatePiece: int = 0;
+    var Resumed: int = 0;
+    var Notes: int = 0;
 
     on Awake() {
         Trace = Trace * 10 + 1;
@@ -78,6 +92,9 @@ constexpr StringView Program = R"(open class Mover : Actor {
         if (WaitDelay) {
             await Delay(0.001, Clock.Game);
             Trace = Trace * 10 + 4;
+            if (let r = Report) {
+                r.CountResume();
+            }
         }
     }
 
@@ -92,20 +109,55 @@ constexpr StringView Program = R"(open class Mover : Actor {
         if (Buddy != null) {
             LateSeen = LateSeen + 1;
         }
+        if (Piece != null) {
+            LatePiece = LatePiece + 1;
+        }
+    }
+
+    fn CountResume() {
+        Resumed = Resumed + 1;
     }
 
     on Disable() {
         Trace = Trace * 10 + 5;
     }
 
+    // 범위 밖 변환(uint8(-1))으로 fault를 낸다(정리 hook이 본 것을 fault 위치로 알린다 — 정리 hook은 다른
+    // 객체를 바꿀 수 없고 정리 뒤 객체가 없다).
+    fn TripPieceMissing(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    fn TripBuddySeen(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    fn TripEnd(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    // Report가 있으면 정리 hook이 본 것을 fault 위치로 알린다: 자기 Component Piece가 null이면
+    // TripPieceMissing, 다른 Actor Buddy가 보이면 TripBuddySeen, 기대대로면 TripEnd.
     on Destroy() {
         Trace = Trace * 10 + 6;
+        if (Report != null) {
+            if (Piece == null) {
+                Notes = TripPieceMissing();
+            }
+            if (Buddy != null) {
+                Notes = TripBuddySeen();
+            }
+            Notes = TripEnd();
+        }
     }
 }
 
 class Spinner : ScriptableComponent {
     var Trace: int = 0;
     var Ticks: int = 0;
+    var Boss: Actor?;
+    var Report: Mover?;
+    var Notes: int = 0;
 
     on Awake() {
         Trace = Trace * 10 + 1;
@@ -127,13 +179,132 @@ class Spinner : ScriptableComponent {
         Trace = Trace * 10 + 5;
     }
 
+    fn TripBossMissing(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    fn TripEnd(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    // Report가 있으면 소유 Actor Boss가 null일 때 TripBossMissing, 보이면 TripEnd로 fault를 낸다.
     on Destroy() {
         Trace = Trace * 10 + 6;
+        if (Report != null) {
+            if (Boss == null) {
+                Notes = TripBossMissing();
+            }
+            Notes = TripEnd();
+        }
     }
 }
 
 class Rig : Actor {
     let Part = Spinner();
+}
+
+// 스크립트 native RequestDestroy·SetEnabled(ScriptRuntime 12장 15절 b2-D3): 요청은 스크립트 단계 끝에
+// 적용된다. Trace: Enable 2, Disable 5, Destroy 6.
+class Bomber : Actor {
+    var Trace: int = 0;
+    var SelfBlast = false;
+    var Strike = false;
+    var Dim = false;
+    var Quit = false;
+    var Flicker = false;
+    var DimPart = false;
+    var BlastOnStart = false;
+    var Target: Actor?;
+    var Part: Spinner?;
+    var SeenAfter: int = 0;
+    var LateSeen: int = 0;
+    var DimSeen: int = 0;
+    var Expect: int = 0;
+    var Notes: int = 0;
+
+    on Enable() {
+        Trace = Trace * 10 + 2;
+    }
+
+    on Disable() {
+        Trace = Trace * 10 + 5;
+    }
+
+    on Start() {
+        if (BlastOnStart) {
+            RequestDestroy();
+        }
+    }
+
+    on Tick() {
+        if (SelfBlast) {
+            RequestDestroy();
+            RequestDestroy();
+        }
+        if (Strike) {
+            Strike = false;
+            if (let t = Target) {
+                t.RequestDestroy();
+                t.RequestDestroy();
+            }
+            if (let p = Part) {
+                p.RequestDestroy();
+            }
+            if (Target != null && Part != null) {
+                SeenAfter = SeenAfter + 1;
+            }
+        }
+        if (Dim) {
+            Dim = false;
+            _ = SetEnabled(false);
+            if (!Enabled && Trace == 2) {
+                DimSeen = DimSeen + 1;
+            }
+        }
+        if (Quit) {
+            Quit = false;
+            _ = SetEnabled(false);
+            RequestDestroy();
+            Expect = 256;
+        }
+        if (Flicker) {
+            Flicker = false;
+            _ = SetEnabled(false);
+            _ = SetEnabled(true);
+        }
+        if (DimPart) {
+            DimPart = false;
+            if (let p = Part) {
+                _ = p.SetEnabled(false);
+                _ = p.SetEnabled(true);
+                _ = p.SetEnabled(false);
+                if (p.Trace == 123) {
+                    DimSeen = DimSeen + 10;
+                }
+            }
+        }
+    }
+
+    on LateTick() {
+        if (Target != null) {
+            LateSeen = LateSeen + 1;
+        }
+        if (Part != null) {
+            LateSeen = LateSeen + 10;
+        }
+    }
+
+    fn TripOrder(): int {
+        return int(uint8(Trace - Trace - 1));
+    }
+
+    // 끔과 파괴를 같은 단계에 요청하면 끔(Disable)이 먼저 적용되고 정리의 Destroy가 뒤다. 아니면 fault.
+    on Destroy() {
+        Trace = Trace * 10 + 6;
+        if (Expect != 0 && Trace != Expect) {
+            Notes = TripOrder();
+        }
+    }
 }
 
 class Pacer : ScriptableComponent {
@@ -153,6 +324,8 @@ class PacedRig : Actor {
 }
 )";
 
+// Program의 클래스 수다(Mover·Spinner·Rig·Bomber·Pacer·PacedRig).
+constexpr uint32 ProgramClassCount = 6;
 constexpr TypeId MoverType{0, 0x701};
 constexpr TypeId SpinnerType{0, 0x702};
 constexpr TypeId RigType{0, 0x703};
@@ -164,10 +337,30 @@ constexpr Guid WaitDelayId{0, 0x715};
 constexpr Guid BuddyId{0, 0x716};
 constexpr Guid SeenId{0, 0x717};
 constexpr Guid LateSeenId{0, 0x718};
+constexpr Guid PieceId{0, 0x719};
+constexpr Guid ReportId{0, 0x71a};
+constexpr Guid LatePieceId{0, 0x71d};
+constexpr Guid ResumedId{0, 0x71e};
+constexpr Guid SpinnerBossId{0, 0x723};
+constexpr Guid SpinnerReportId{0, 0x724};
 constexpr Guid SpinnerTraceId{0, 0x721};
 constexpr Guid SpinnerTicksId{0, 0x722};
 constexpr Guid PartId{0, 0x731};
 constexpr TypeId PacedRigType{0, 0x705};
+constexpr TypeId BomberType{0, 0x706};
+constexpr Guid BomberTraceId{0, 0x751};
+constexpr Guid BomberSelfBlastId{0, 0x752};
+constexpr Guid BomberStrikeId{0, 0x753};
+constexpr Guid BomberDimId{0, 0x754};
+constexpr Guid BomberQuitId{0, 0x755};
+constexpr Guid BomberFlickerId{0, 0x756};
+constexpr Guid BomberTargetId{0, 0x757};
+constexpr Guid BomberPartId{0, 0x758};
+constexpr Guid BomberSeenAfterId{0, 0x759};
+constexpr Guid BomberLateSeenId{0, 0x75a};
+constexpr Guid BomberDimSeenId{0, 0x75b};
+constexpr Guid BomberDimPartId{0, 0x75e};
+constexpr Guid BomberBlastOnStartId{0, 0x75f};
 constexpr Guid PacedTicksId{0, 0x741};
 constexpr Guid PacedPartId{0, 0x742};
 
@@ -183,12 +376,36 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Mover.Buddy", "id": "00000000000000000000000000000716", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Mover.Seen", "id": "00000000000000000000000000000717", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Mover.LateSeen", "id": "00000000000000000000000000000718", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Piece", "id": "00000000000000000000000000000719", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Report", "id": "0000000000000000000000000000071a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.LatePiece", "id": "0000000000000000000000000000071d", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Resumed", "id": "0000000000000000000000000000071e", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Notes", "id": "0000000000000000000000000000071b", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Trace", "id": "00000000000000000000000000000721", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Ticks", "id": "00000000000000000000000000000722", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Spinner.Boss", "id": "00000000000000000000000000000723", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Spinner.Report", "id": "00000000000000000000000000000724", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Spinner.Notes", "id": "00000000000000000000000000000725", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Main.Rig.Part", "id": "00000000000000000000000000000731", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Pacer", "id": "00000000000000000000000000000704", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.PacedRig", "id": "00000000000000000000000000000705", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.PacedRig.Ticks", "id": "00000000000000000000000000000741", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Bomber", "id": "00000000000000000000000000000706", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Trace", "id": "00000000000000000000000000000751", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.SelfBlast", "id": "00000000000000000000000000000752", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Strike", "id": "00000000000000000000000000000753", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Dim", "id": "00000000000000000000000000000754", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Quit", "id": "00000000000000000000000000000755", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Flicker", "id": "00000000000000000000000000000756", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Target", "id": "00000000000000000000000000000757", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Part", "id": "00000000000000000000000000000758", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.SeenAfter", "id": "00000000000000000000000000000759", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.LateSeen", "id": "0000000000000000000000000000075a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.DimSeen", "id": "0000000000000000000000000000075b", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Expect", "id": "0000000000000000000000000000075c", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.Notes", "id": "0000000000000000000000000000075d", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.DimPart", "id": "0000000000000000000000000000075e", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bomber.BlastOnStart", "id": "0000000000000000000000000000075f", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Main.PacedRig.Part", "id": "00000000000000000000000000000742", "aliases": [], "retired": false }
 ] })json";
 
@@ -307,9 +524,12 @@ struct Fixture {
     }
 
     bool Prepare() noexcept {
-        if (!RegisterWorldTypes(modules) || !RegisterScriptWorldTypes(modules) ||
-            !ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema)) {
-            return false;
+        if (!RegisterWorldTypes(modules) || !RegisterScriptWorldTypes(modules)) {
+            return FailWith("register", "World types");
+        }
+
+        if (!ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema)) {
+            return FailWith("schema", schema.View());
         }
 
         module = compiled.Build(schema.View(), Program, "Main.spark", Manifest);
@@ -471,7 +691,7 @@ TEST(ScriptWorld_HookOrder) {
     REQUIRE(world.Initialize());
     REQUIRE(fixture.session.Runtime() != nullptr);
     CHECK(fixture.session.BoundWorld() == &world);
-    CHECK(fixture.session.Runtime()->ClassCount() == 5);
+    CHECK(fixture.session.Runtime()->ClassCount() == ProgramClassCount);
     REQUIRE(world.BeginPlay());
     auto actor = world.SpawnActor(MoverType);
     REQUIRE(actor);
@@ -726,7 +946,7 @@ TEST(ScriptWorld_InitializeFailureRebinds) {
     REQUIRE(fixture.world);
     REQUIRE(fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == fixture.world.Get());
-    CHECK(fixture.session.Runtime()->ClassCount() == 5);
+    CHECK(fixture.session.Runtime()->ClassCount() == ProgramClassCount);
 }
 
 // 편집 World에는 서비스가 없다(session을 묶지 않는다).
@@ -826,8 +1046,8 @@ TEST(ScriptWorld_TickAttributeDefaults) {
 
 // 스크립트 진입 안(Sparks Tick 진입 끝의 필드 통지 handler — SL 4.3절 출처 셋째)의 C++ 파괴는 그
 // 단계 끝에 적용된다(EI3b2 b2b — 진입 경계가 World 진입 계수를 연다): handler 안에서는 아직 파괴
-// 대기가 아니고, phase 끝에 파괴 대기가 되어 프레임 끝에 정리된다. 진입 밖 C++ 파괴의
-// PendingDestroy 조회도 본다(Component는 소유 Actor로). 적용 뒤 스크립트의 null 읽기는 b2b2다.
+// 대기가 아니고, 같은 프레임 뒤 단계(LateTick)의 스크립트는 파괴 대기가 된 그 객체를 null로
+// 읽는다(b2b2 — b2-D7). 진입 밖 C++ 파괴의 PendingDestroy 조회도 본다(Component는 소유 Actor로).
 TEST(ScriptWorld_EntryDestroyAppliesAtStageEnd) {
     Logs logs;
     Fixture fixture;
@@ -861,10 +1081,10 @@ TEST(ScriptWorld_EntryDestroyAppliesAtStageEnd) {
     REQUIRE(fixture.Tick());
     CHECK(inEntry);
     CHECK(!pendingInside);
-    // 같은 단계(PrePhysics Tick)에서는 살아 있었다(SD3). LateTick은 아직 B12대로 파괴 대기를 살아
-    // 있다고 본다(적용 뒤 null 읽기는 b2b2가 바꾼다).
+    // 같은 단계(PrePhysics Tick)에서는 살아 있었고(SD3), LateTick(LateUpdate)은 파괴 대기라 null로
+    // 읽었다(살아 있는 viewer에는 예외가 없다).
     CHECK(fixture.IntIs(watcher.Value(), SeenId, 2));
-    CHECK(fixture.IntIs(watcher.Value(), LateSeenId, 2));
+    CHECK(fixture.IntIs(watcher.Value(), LateSeenId, 1));
     CHECK(!world.HasActor(buddy.Value()));
     CHECK(!world.InScriptEntry());
 
@@ -880,6 +1100,235 @@ TEST(ScriptWorld_EntryDestroyAppliesAtStageEnd) {
     REQUIRE(fixture.Tick());
     CHECK(!world.IsPendingDestroy(other.Value()));
     CHECK(logs.Warnings() == 0);
+}
+
+// 적용 뒤 null은 살아 있는 viewer에 예외가 없다(ScriptRuntime 12장 15절 b2-D7 — 리뷰 M1): 단독
+// 파괴된 Component를 살아 있는 소유 Actor의 LateTick이 같은 프레임에 null로 읽는다(정리 전).
+TEST(ScriptWorld_PendingHiddenFromLiveOwner) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto owner = world.SpawnActor(MoverType);
+    REQUIRE(owner);
+    auto piece = world.AddComponent(owner.Value(), SpinnerType);
+    REQUIRE(piece);
+    REQUIRE(fixture.WriteReference(owner.Value(), PieceId, piece.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(owner.Value(), LatePieceId, 1));
+    REQUIRE(world.DestroyComponent(piece.Value()));
+    CHECK(world.IsPendingDestroy(piece.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(owner.Value(), LatePieceId, 1));
+    CHECK(!world.IsPendingDestroy(piece.Value()));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 정리 hook은 같은 Actor의 정리 대상만 본다(b2-D7): Actor Destroy hook은 자기 Component를 보고
+// 같은 정리의 다른 Actor는 null로 읽는다. Component Destroy hook은 파괴 대기인 소유 Actor를 본다.
+TEST(ScriptWorld_CleanupHookSeesOwnBundle) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto report = world.SpawnActor(MoverType);
+    auto doomed = world.SpawnActor(MoverType);
+    auto buddy = world.SpawnActor(MoverType);
+    REQUIRE(report && doomed && buddy);
+    auto piece = world.AddComponent(doomed.Value(), SpinnerType);
+    REQUIRE(piece);
+    REQUIRE(fixture.WriteReference(doomed.Value(), ReportId, report.Value()));
+    REQUIRE(fixture.WriteReference(doomed.Value(), BuddyId, buddy.Value()));
+    REQUIRE(fixture.WriteReference(doomed.Value(), PieceId, piece.Value()));
+    REQUIRE(fixture.WriteReference(piece.Value(), SpinnerBossId, doomed.Value()));
+    REQUIRE(fixture.WriteReference(piece.Value(), SpinnerReportId, report.Value()));
+    REQUIRE(fixture.Tick());
+    // doomed를 먼저 정리해 그 정리 hook이 Buddy를 파괴 대기(Registry로는 Alive)로 본다.
+    REQUIRE(world.DestroyActor(doomed.Value()));
+    REQUIRE(world.DestroyActor(buddy.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(doomed.Value()) && !world.HasActor(buddy.Value()));
+    // 기대대로면 두 정리 hook 모두 끝의 TripEnd에서만 fault가 났다(Piece·소유 Actor는 보이고 다른
+    // Actor Buddy는 null).
+    const Span<const sparks::VmSession::FaultRecord> faults =
+        fixture.session.Runtime()->Session().Faults();
+    const uint32 moverEnd = FunctionNamed(*fixture.module, "Mover.TripEnd");
+    const uint32 spinnerEnd = FunctionNamed(*fixture.module, "Spinner.TripEnd");
+    uint32 ends = 0;
+    for (const sparks::VmSession::FaultRecord& fault : faults) {
+        const bool atEnd = fault.function == moverEnd || fault.function == spinnerEnd;
+        ends += atEnd ? 1 : 0;
+        CHECK(atEnd);
+    }
+
+    CHECK(ends == 2);
+}
+
+// 적용된 instance의 정지 실행은 재개하지 않는다(b2-D7 VM admission — SparksRuntime 2.6절): 같은
+// 프레임 재개 단계에서 기한이 된 Delay도 건너뛰고 정리가 취소한다. 파괴하지 않은 짝은 재개한다.
+TEST(ScriptWorld_AppliedInstanceDoesNotResume) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto report = world.SpawnActor(MoverType);
+    auto doomed = world.SpawnActor(MoverType);
+    auto kept = world.SpawnActor(MoverType);
+    REQUIRE(report && doomed && kept);
+    for (ObjectHandle mover : {doomed.Value(), kept.Value()}) {
+        REQUIRE(fixture.WriteBool(mover, WaitDelayId, true));
+        REQUIRE(fixture.WriteReference(mover, ReportId, report.Value()));
+    }
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(report.Value(), ResumedId, 0));
+    REQUIRE(world.DestroyActor(doomed.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(report.Value(), ResumedId, 1));
+    CHECK(fixture.IntIs(kept.Value(), TraceId, 1234));
+    CHECK(!world.HasActor(doomed.Value()));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 스크립트의 RequestDestroy(b2-D3): 같은 단계 안 반복 요청은 안전하고, 다른 Actor·Component의
+// 파괴는 그 단계 끝에 적용된다(같은 단계는 읽히고 LateTick은 null). 자기 파괴도 단계 끝이다. 경고
+// 없음.
+TEST(ScriptWorld_RequestDestroyAppliesAtStageEnd) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto bomber = world.SpawnActor(BomberType);
+    auto victim = world.SpawnActor(MoverType);
+    auto holder = world.SpawnActor(MoverType);
+    REQUIRE(bomber && victim && holder);
+    auto part = world.AddComponent(holder.Value(), SpinnerType);
+    REQUIRE(part);
+    REQUIRE(fixture.WriteReference(bomber.Value(), BomberTargetId, victim.Value()));
+    REQUIRE(fixture.WriteReference(bomber.Value(), BomberPartId, part.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberLateSeenId, 11));
+
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberStrikeId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberSeenAfterId, 1));
+    CHECK(fixture.IntIs(bomber.Value(), BomberLateSeenId, 11));
+    CHECK(!world.HasActor(victim.Value()));
+    CHECK(world.HasActor(holder.Value()));
+    CHECK(!fixture.ReadInt(part.Value(), SpinnerTraceId).IsOk());
+
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberSelfBlastId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(bomber.Value()));
+    CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 스크립트의 SetEnabled(b2-D3): 단계 안에서는 원하는 값만 바뀌고(Enabled 거짓, Disable hook 아직)
+// 단계 끝에 hook이 돈다. 같은 단계 안 끔 → 켬은 hook이 없다. 끔과 파괴를 함께 요청하면 끔이 먼저다.
+TEST(ScriptWorld_SetEnabledAppliesAtStageEnd) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto bomber = world.SpawnActor(BomberType);
+    auto quitter = world.SpawnActor(BomberType);
+    REQUIRE(bomber && quitter);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberTraceId, 2));
+
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberFlickerId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberTraceId, 2));
+
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberDimId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberDimSeenId, 1));
+    CHECK(fixture.IntIs(bomber.Value(), BomberTraceId, 25));
+
+    REQUIRE(fixture.WriteBool(quitter.Value(), BomberQuitId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(quitter.Value()));
+    CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 다른 Component의 SetEnabled(b2-D3): 단계 안 끔 → 켬 → 끔은 큐에 하나라 단계 끝에 마지막 값으로
+// Disable이 한 번 돈다(단계 안에서는 hook 전 — Trace 123).
+TEST(ScriptWorld_ComponentSetEnabledAppliesAtStageEnd) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto bomber = world.SpawnActor(BomberType);
+    auto holder = world.SpawnActor(MoverType);
+    REQUIRE(bomber && holder);
+    auto part = world.AddComponent(holder.Value(), SpinnerType);
+    REQUIRE(part);
+    REQUIRE(fixture.WriteReference(bomber.Value(), BomberPartId, part.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(part.Value(), SpinnerTraceId, 123));
+
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberDimPartId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(bomber.Value(), BomberDimSeenId, 10));
+    CHECK(fixture.IntIs(part.Value(), SpinnerTraceId, 1235));
+    CHECK(logs.Warnings() == 0);
+}
+
+// Start hook(시작 처리 창)의 RequestDestroy는 시작 처리 끝에 적용된다.
+TEST(ScriptWorld_RequestDestroyFromStart) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto bomber = world.SpawnActorDeferred(BomberType);
+    REQUIRE(bomber);
+    REQUIRE(fixture.WriteBool(bomber.Value(), BomberBlastOnStartId, true));
+    REQUIRE(world.FinishSpawning(bomber.Value()));
+    CHECK(world.HasActor(bomber.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(bomber.Value()));
+    CHECK(fixture.session.Runtime()->Session().Faults().Size() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// World 장부 밖 객체의 RequestDestroy는 반환 값이 없으므로 Warning을 남긴다(b2-D3 — 개정 93).
+// 스크립트 진입 밖 C++ 호출은 Destroy와 같이 즉시 파괴 대기다.
+TEST(ScriptWorld_RequestDestroyOutsideWorldWarns) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto permit = world.BeginExternalCreation();
+    REQUIRE(permit);
+    auto stray = world.Objects().NewObject<SceneComponent>(
+        world.Access(), ObjectTypeIdOf<SceneComponent>(), {}, {}, permit.Value().CreationKey());
+    permit.Value().Release();
+    REQUIRE(stray);
+    REQUIRE(
+        world.With<SceneComponent>(stray.Value().Handle(), [](SceneComponent& component) noexcept {
+            component.RequestDestroy();
+        }));
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Contains("RequestDestroyFailed"));
+
+    auto actor = world.SpawnActor(MoverType);
+    REQUIRE(actor);
+    REQUIRE(
+        world.With<Actor>(actor.Value(), [](Actor& value) noexcept { value.RequestDestroy(); }));
+    CHECK(world.IsPendingDestroy(actor.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(logs.Warnings() == 1);
 }
 
 } // namespace script_world_tests_file

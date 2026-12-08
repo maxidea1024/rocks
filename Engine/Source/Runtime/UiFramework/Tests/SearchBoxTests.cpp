@@ -120,10 +120,11 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     // 돋보기·X는 상자 왼쪽 끝 + 4이고, 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(26.6절 —
     // UE SSearchBox, 글자 시작 4 + 14 + 8).
     const float boxLeft = search.GetGeometry().render.Apply({}).x;
-    CHECK(clear.render.Apply({}).x - boxLeft == SearchBoxIconPadding);
-    CHECK(search.Box()->GetStyle().padding.x ==
-          SearchBoxIconPadding + SearchBoxIconSize + DefaultSearchBoxStyle().padding.x);
-    CHECK(DefaultSearchBoxStyle().padding.x > 0.0f);
+    CHECK(clear.render.Apply({}).x - boxLeft == DefaultSearchBoxStyle().imagePadding.x);
+    CHECK(search.Box()->GetStyle().padding.x == DefaultSearchBoxStyle().imagePadding.x +
+                                                    SearchBoxIconSize +
+                                                    DefaultSearchBoxStyle().textBox.padding.x);
+    CHECK(DefaultSearchBoxStyle().textBox.padding.x > 0.0f);
     const Vec2 at = clear.render.Apply(clear.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = at});
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = at});
@@ -145,11 +146,13 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     const float nextX = search.ResultButton(true)->GetGeometry().render.Apply({}).x;
     const float clearX = search.ClearButton()->GetGeometry().render.Apply({}).x;
     CHECK(previousX - boxLeft > 0.0f);
-    CHECK(nextX - previousX == SearchBoxIconPadding + 2 * 5.0f + SearchBoxIconSize);
-    CHECK(clearX - nextX == SearchBoxIconSize + 5.0f + SearchBoxIconPadding);
+    CHECK(nextX - previousX == DefaultSearchBoxStyle().imagePadding.x +
+                                   2 * SearchResultButtonPadding + SearchBoxIconSize);
+    CHECK(clearX - nextX ==
+          SearchBoxIconSize + SearchResultButtonPadding + DefaultSearchBoxStyle().imagePadding.x);
     CHECK(search.Box()->GetStyle().padding.x ==
-          clearX - boxLeft + SearchBoxIconSize + DefaultSearchBoxStyle().padding.x);
-    CHECK(search.Box()->GetStyle().padding.z == DefaultSearchBoxStyle().padding.z);
+          clearX - boxLeft + SearchBoxIconSize + DefaultSearchBoxStyle().textBox.padding.x);
+    CHECK(search.Box()->GetStyle().padding.z == DefaultSearchBoxStyle().textBox.padding.z);
     const Geometry& next = search.ResultButton(true)->GetGeometry();
     const Vec2 nextAt = next.render.Apply(next.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = nextAt});

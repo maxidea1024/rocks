@@ -9,6 +9,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -97,7 +98,7 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, error_, DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, error_, ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -113,8 +114,16 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
 
 Vec2 ErrorHint::ComputeDesiredSize(float) const noexcept {
     const Vec2 icon = rollout_ ? rollout_->SlotDesiredSize() : Vec2{};
-    return {icon.x + ErrorHintPadding.x + ErrorHintPadding.z,
-            icon.y + ErrorHintPadding.y + ErrorHintPadding.w};
+    return {icon.x + padding_.x + padding_.z, icon.y + padding_.y + padding_.w};
+}
+
+void ErrorHint::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const Vec4 padding = host.Metric(ErrorTextPaddingMetric);
+    if (padding != padding_) {
+        padding_ = padding;
+        InvalidateLayout();
+    }
 }
 
 Result<void> ErrorHint::Arrange(const Geometry& geometry) noexcept {

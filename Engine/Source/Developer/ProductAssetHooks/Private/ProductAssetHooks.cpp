@@ -7,6 +7,7 @@
 #include <Material/MaterialAssetHooks.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
+#include <SoundGraph/SoundGraphAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 에셋 타입 hook 묶음이다(Docs/Design/RocksStrata 22장 STD42 — Programs/Commandlet에서 옮김).
@@ -32,6 +33,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 머티리얼 빌드 의존·static 변형 색인 태그(MaterialSystem 12.11절 MS7c).
     if (auto registered = RegisterMaterialAssetHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // SoundGraph·Patch 빌드 의존(AudioSystem 3.57.46절 — 부르는 Patch).
+    if (auto registered = RegisterSoundGraphAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

@@ -14,6 +14,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -409,7 +410,7 @@ Result<SharedPtr<Element>> SegmentedControl::MakeSegmentToolTip(usize index) noe
 
     auto label =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(entries_[index].toolTip.View()),
-                       DefaultToolTipStyle().text.font.size);
+                       ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

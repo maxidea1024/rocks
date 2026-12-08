@@ -17,4 +17,7 @@ public sealed class SoundGraphTools : EngineModuleRules
     // SoundGraph: runtime node types, the program builder, the record structs and the SoundGraph asset. NodeGraph: documents, schema,
     // registry, flattening and property record reading. AssetCooker: the SoundGraph cook processor (section 3.57.18).
     protected override string[] PublicDependencies => ["SoundGraph", "NodeGraph", "AssetCooker"];
+
+    // ContentHashing: deterministic ids of expanded patch nodes (DeriveGuid, section 3.57.46).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

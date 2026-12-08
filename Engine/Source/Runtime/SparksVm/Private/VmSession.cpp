@@ -233,6 +233,7 @@ Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& modul
 
     instance.serial = nextSerial_++;
     if (number < instances_.Size()) {
+        // 새 Instance가 표지 전체를 덮는다(pendingDestroy 포함 — 수는 Detach가 이미 뺐다).
         instances_[number] = static_cast<Instance&&>(instance);
     } else if (auto pushed = instances_.TryPushBack(static_cast<Instance&&>(instance)); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
@@ -359,9 +360,11 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         target.ticksStopped = false; // fault가 난 모듈이 새로 링크됐다(새 revision)
     }
 
-    // 격리 instance의 Destroy hook은 1회만(SL 8.3절).
+    // 격리 instance의 Destroy hook은 1회만(SL 8.3절). Disable은 끝난 Enable과 짝이다(적용 루프와
+    // 같은 규칙 — host가 Enable을 건너뛰었으면 Disable도 없다, b2-D7).
     if ((target.isolated && (kind != BytecodeHookKind::Destroy || target.destroyRan)) ||
-        (target.ticksStopped && tickKind)) {
+        (target.ticksStopped && tickKind) ||
+        (kind == BytecodeHookKind::Disable && !target.enabled)) {
         BeginEntry(); // 앞 진입의 기록을 남기지 않는다
         VmCallResult skipped;
         skipped.skipped = true;
@@ -442,6 +445,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 continue;
             }
 
+            const uint32 outerInstance = currentInstance_;
             currentInstance_ = instance;
             // Disable·Destroy(Teardown)는 명령 예산이 작다(SL 9.3절).
             const VmLimits limits = FragmentLimits(kind == BytecodeHookKind::Disable ||
@@ -462,7 +466,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
                                 Span<const uint64>(refArguments, refs.Size() + 1), buffers, limits);
             currentStart_ = false;
-            currentInstance_ = NoBytecodeIndex;
+            currentInstance_ = outerInstance;
             SettleWaits(called);
             if (!called) {
                 return called;
@@ -644,9 +648,10 @@ Result<VmCallResult> VmSession::Enter(uint32 instance, const VmLinkedModule& mod
             execution.keepLogs_ = false;
         }
     } keepLogs{execution_};
+    const uint32 outerInstance = currentInstance_;
     currentInstance_ = instance;
     auto called = execution_.Call(module, function, scalars, refs, buffers, FragmentLimits(false));
-    currentInstance_ = NoBytecodeIndex;
+    currentInstance_ = outerInstance;
     SettleWaits(called);
     if (!called) {
         return called;
@@ -743,6 +748,10 @@ Result<void> VmSession::Detach(uint32 instance) noexcept {
     ReleaseFields(entry);
     static_cast<void>(byHandle_.Erase(entry.handle));
     entry.attached = false;
+    if (entry.pendingDestroy) {
+        --pendingInstances_; // 표지는 남긴다(번호 재사용 때 새 instance가 덮는다)
+    }
+
     entry.scalars.Empty();
     entry.refs.Empty();
     entry.buffers.Empty();
@@ -768,6 +777,20 @@ uint32 VmSession::AttachedCount() const noexcept {
 uint32 VmSession::Find(uint64 handle) const noexcept {
     const uint32* found = byHandle_.Find(handle);
     return found == nullptr ? VmNoInstance : *found;
+}
+
+bool VmSession::HiddenPending(uint64 handle, uint64 viewer) const noexcept {
+    if (pendingInstances_ == 0 || handle == viewer) {
+        return false;
+    }
+
+    const uint32 instance = Find(handle);
+    return instance != VmNoInstance && instances_[instance].pendingDestroy;
+}
+
+bool VmSession::InstancePending(uint32 instance) const noexcept {
+    const Instance& entry = instances_[instance];
+    return entry.pendingDestroy || (host_ != nullptr && host_->IsPendingDestroy(entry.handle));
 }
 
 VmSession::FieldView VmSession::Fields(uint32 instance) const noexcept {
@@ -1044,6 +1067,7 @@ Result<void> VmSession::ApplyRequests() noexcept {
                         step = Result<void>::Failure(ErrorCode::OutOfMemory);
                     } else {
                         entry.pendingDestroy = true;
+                        ++pendingInstances_;
                     }
                 } else if (entry.isolated) {
                     // 격리: 다시 활성화할 수 없다(SL 8.3절).

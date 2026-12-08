@@ -264,6 +264,7 @@ public:
 private:
     friend class detail::VmLibrary;
     friend class VmSession;
+    friend class VmHostCall; // 관찰 문맥(Viewer)
 
     struct LogEntry {
         VmLogLevel level = VmLogLevel::Info;

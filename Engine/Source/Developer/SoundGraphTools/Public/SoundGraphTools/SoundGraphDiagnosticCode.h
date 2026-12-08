@@ -78,7 +78,27 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // 신호 버스 표가 칸 한도(MaxSoundGraphSignalBuses)를 넘는다.
     TooManySignalBuses = 1034,
     // BeatClock 시계 이름이 한도(MaxSoundGraphBeatClocks)를 넘는다(3.57.44절 f7e).
-    TooManyBeatClocks = 1035
+    TooManyBeatClocks = 1035,
+    // Patch 노드의 Patch 에셋이 없다(id 0·공급자 없음·찾지 못함 — 3.57.46절).
+    MissingPatch = 1036,
+    // Patch 호출 경로에 같은 Patch가 다시 나온다.
+    RecursivePatch = 1037,
+    // Patch 중첩이 MaxSoundPatchDepth를 넘는다.
+    PatchTooDeep = 1038,
+    // 펼친 노드 수가 MaxExpandedSoundGraphNodes를 넘는다.
+    PatchTooLarge = 1039,
+    // Patch 문서가 잘못됐다(도메인·불변식·하위 그래프 — 원래 진단은 Patch 자산 위치에 따로 낸다).
+    PatchDocumentInvalid = 1040,
+    // Patch 노드의 간선·기본값 키가 Patch의 실제 interface에 없다(노드 사본 갱신 필요).
+    PatchPinMissing = 1041,
+    // Patch interface 이름이 입력·출력 사이에서 겹친다.
+    PatchPinNameClash = 1042,
+    // 원본(Source) 전용 노드가 Patch 안에 있다(OnPlay·StartTime·출력 On Finished 연결).
+    SourceOnlyNode = 1043,
+    // Patch 전용 노드가 Source 문서에 있다(Audio 입력·입력 형식·Audio·Clip·배열 값 출력).
+    PatchOnlyNode = 1044,
+    // Patch 문서에 입력 형식 노드가 둘 이상이다.
+    DuplicateInputFormat = 1045
 };
 
 } // namespace rocks::soundgraph

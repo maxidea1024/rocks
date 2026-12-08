@@ -187,6 +187,12 @@ public:
         return stagesOpened_;
     }
 
+    // 파괴 대기 객체라 VM을 부르지 않은 수명 hook 수다(진단 — Disable·Destroy 밖의 hook, 12장 15절
+    // b2-D7).
+    uint64 PendingDestroyHookSkips() const noexcept {
+        return pendingHookSkips_;
+    }
+
 private:
     friend struct detail::ScriptClassOps;
     friend struct ScriptLifecycleEntry;
@@ -288,6 +294,7 @@ private:
     };
     StageKey stage_;
     uint64 stagesOpened_ = 0;
+    uint64 pendingHookSkips_ = 0;
     // 마지막 멤버라 먼저 소멸한다(모듈·host보다 먼저 — instance가 모듈을 가리킨다).
     sparks::VmSession session_;
 };

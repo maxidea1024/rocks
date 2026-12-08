@@ -629,6 +629,20 @@ Result<ActorState> World::GetActorState(ObjectHandle actor) const noexcept {
 }
 
 bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
+    // 빠른 길: 파괴 대기 객체는 정리가 끝날 때까지 정리 목록에 있다(Actor는 목록에 넣은 뒤 상태를
+    // 바꾸고, Component 단독 파괴는 목록에 넣으며, 소유 Actor로 인한 Component는 그 Actor가 목록에
+    // 있다 — 정리 round는 처리한 항목만 앞에서 자른다).
+    if (destroyActors_.Size() == 0 && destroyComponents_.Size() == 0) {
+#if ROCKS_BUILD_DEBUG
+        ROCKS_ASSERT(!IsPendingDestroyRecord(object));
+#endif
+        return false;
+    }
+
+    return IsPendingDestroyRecord(object);
+}
+
+bool World::IsPendingDestroyRecord(ObjectHandle object) const noexcept {
     if (const ActorRecord* record = FindActorRecord(object)) {
         return record->state == ActorState::PendingDestroy;
     }
@@ -644,6 +658,15 @@ bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
 
     const ActorRecord* owner = FindActorRecord(entry->actor);
     return owner != nullptr && owner->state == ActorState::PendingDestroy;
+}
+
+ObjectHandle World::GetOwningActor(ObjectHandle object) const noexcept {
+    if (FindActorRecord(object) != nullptr) {
+        return object;
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(object.slot);
+    return entry != nullptr && entry->component == object ? entry->actor : ObjectHandle{};
 }
 
 Result<uint64> World::GetSpawnOrder(ObjectHandle actor) const noexcept {

@@ -73,7 +73,21 @@ struct ReflectionCaptureFrameJob {
     uint32 slot = 0;
     // capture 시점(world cm — position + captureOffset)이다.
     Vec3d capturePosition;
+    // 첫 face view 번호다(지정 cube capture는 face view가 없다).
     uint32 firstView = 0;
+    // 지정 cube capture면 원본 cube·그 GPU mip 수·Z축 회전(도)이다(30.3절 RS7b5c — RendererGpu가
+    // face view 대신 원본을 slot에 복사·필터한다).
+    bool specified = false;
+    RenderTextureRef cubemap;
+    uint32 cubemapMips = 0;
+    double sourceCubemapAngle = 0.0;
+};
+
+// 반사 capture를 다시 찍는 이유다(SkippedMeshes만 Info를 남긴다 — 지정 cube가 Ready가 아님은
+// RendererGpu가 handle마다 Warning 한 번으로 알린다, 30.3절 RS7b5c).
+enum class ReflectionCaptureRetry : uint8 {
+    SkippedMeshes,
+    CubemapNotReady,
 };
 
 // 마지막 ApplyFrame 장면의 반사 capture 프레임 값이다(30.3절 RS7b2·RS7b3).
@@ -299,7 +313,8 @@ public:
 
     // 장면 scene의 반사 capture 행을 다시 찍게 한다(30.3절 RS7b4 — RendererGpu가 capture face
     // view에서 준비 안 된 메시를 건너뛰었을 때). 장면·행이 없으면 아무것도 하지 않는다.
-    void RetryReflectionCapture(RenderSceneId scene, uint32 row) noexcept;
+    void RetryReflectionCapture(RenderSceneId scene, uint32 row,
+                                ReflectionCaptureRetry reason) noexcept;
 
     // 마지막 ApplyFrame 장면의 반사 capture 값이다(30.3절 RS7b2 — 다음 ApplyFrame 전까지 유효).
     const ReflectionCaptureFrame& ReflectionCaptures() const noexcept {

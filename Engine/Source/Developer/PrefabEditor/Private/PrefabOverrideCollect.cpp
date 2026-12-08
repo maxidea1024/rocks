@@ -11,6 +11,7 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Serialization/Record.h>
 #include <Platform/Fatal.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabOverrideCollect.h>
@@ -19,6 +20,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
+
+#include "PrefabNodeJudge.h"
 
 // 프리팹 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1 원형
 // 노드, 13.7.2절 PF4e3 추가 노드, 명시 항목은 13.8.1절 PF4e2). 노드마다 인스턴스·본문·기준 Record를
@@ -67,6 +70,16 @@ bool BytesLess(Span<const uint8> left, Span<const uint8> right) noexcept {
     }
 
     return left.Size() < right.Size();
+}
+
+bool AllZero(Span<const uint8> payload) noexcept {
+    for (const uint8 byte : payload) {
+        if (byte != 0) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -135,6 +148,12 @@ private:
     Result<void> CollectAddedRecord(usize index, AssetDiagnosticCode& code) noexcept;
     Result<void> CollectNode(usize node, AssetDiagnosticCode& code) noexcept;
     Result<void> CompareUnit(Span<const Guid> unit) noexcept;
+    // 원형 값이 지운 노드를 가리키고 인스턴스 값이 null·빈 값인지다(PF5 14.3절 — 되돌리기가 쓰는
+    // 값과 같다고 본다). 단일 참조(강한·weak — 번호)와 SoftEntityId(지운 Actor 노드의 NodeGuid)만
+    // 본다(참조 원소 컨테이너는 되돌리기도 다루지 않는다).
+    Result<bool> RemovedTargetCleared(Span<const Guid> unit, const FieldSchema& top,
+                                      const RecordUnit& archetype,
+                                      const RecordUnit& instance) noexcept;
     Result<void> CompareKeys(Span<const Guid> unit, const FieldSchema& field,
                              const RecordUnit& instance, const RecordUnit* archetype) noexcept;
     Result<void> CompareEvents() noexcept;
@@ -293,115 +312,8 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
 }
 
 Result<void> Collector::CheckNodes(AssetDiagnosticCode&) noexcept {
-    if (!alive_.TryResize(table_.Size()) || !expected_.TryResize(table_.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (usize node = 0; node < table_.Size(); ++node) {
-        const GraphNodeTableEntry& entry = table_[node];
-        // 원형 노드 타입: 선언 subobject는 소유 노드 타입(앞 노드 — 이미 정했다)의 표에서 찾는다.
-        TypeId type = entry.type;
-        if (entry.kind == GraphNodeKindDeclaredSubobject) {
-            type = TypeId{};
-            const TypeSchema& owner = expected_[entry.outer - 1].Schema();
-            for (const SubobjectSchema& subobject : owner.subobjects) {
-                if (subobject.id == entry.subobject) {
-                    type = subobject.type;
-                    break;
-                }
-            }
-
-            // 원형은 해석 때 소유 타입 표를 판정했다 — 없으면 계약 위반이다.
-            if (type == TypeId{}) {
-                platform::Fatal("Prefab collect: declared subobject missing from owner type");
-            }
-        }
-
-        auto lease = registry_.AcquireRegisteredType(access_, type);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        expected_[node] = Move(lease.Value());
-        const ObjectHandle handle = input_.nodes[node];
-        if (handle.IsNull()) {
-            continue;
-        }
-
-        if (handle.registry != registry_.HandleDomain()) {
-            Log::Error(LogPrefabCollect, "Prefab collect node {Node} belongs to another registry",
-                       node);
-            return Result<void>::Failure(ErrorCode::WrongContext);
-        }
-
-        // Registry 생존(Alive)은 Resolve가 판정한다(Registry 파괴 요청도 지운 노드다).
-        auto borrowed = registry_.Resolve<Object>(access_, handle);
-        if (!borrowed) {
-            if (borrowed.Error() == ErrorCode::StaleHandle ||
-                borrowed.Error() == ErrorCode::Destroyed) {
-                continue;
-            }
-
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        // Outer 노드를 지웠으면 그 자손도 지운 노드다(정리 전 같은 프레임 — Outer가 앞 노드).
-        const uint32 outer = entry.outer;
-        if (outer != 0 && alive_[outer - 1] == 0) {
-            continue;
-        }
-
-        auto live = registry_.AcquireType(access_, handle);
-        if (!live) {
-            return Result<void>::Failure(live.Error());
-        }
-
-        if (!(live.Value().Schema().id == expected_[node].Schema().id)) {
-            Log::Error(LogPrefabCollect,
-                       "Prefab collect node {Node} type differs from the archetype node", node);
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // World 파괴 요청(프레임 끝 정리 전)도 지운 노드다 — 같은 프레임 수집이 삭제를 잃지 않게.
-        if (live.Value().IsNativeA(NativeTypeKey<Actor>())) {
-            auto state = world_.GetActorState(handle);
-            if (!state) {
-                return Result<void>::Failure(state.Error());
-            }
-
-            if (state.Value() == ActorState::PendingDestroy) {
-                continue;
-            }
-        } else if (live.Value().IsNativeA(NativeTypeKey<Component>())) {
-            auto state = world_.GetComponentState(handle);
-            if (!state) {
-                return Result<void>::Failure(state.Error());
-            }
-
-            if (state.Value() == ComponentState::PendingDestroy) {
-                continue;
-            }
-        }
-
-        // 원형 안 노드는 원형 Outer 아래에 있어야 한다(다른 노드로 옮긴 노드는 PF5 편집 World
-        // 모드 — 제자리 노드로 조용히 기록하지 않는다).
-        if (outer != 0) {
-            auto actual = registry_.GetOuter(access_, handle);
-            if (!actual) {
-                return Result<void>::Failure(actual.Error());
-            }
-
-            if (!(actual.Value() == input_.nodes[outer - 1])) {
-                Log::Error(LogPrefabCollect,
-                           "Prefab collect node {Node} moved away from its archetype outer", node);
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-        }
-
-        alive_[node] = 1;
-    }
-
-    return Result<void>::Success();
+    return prefab_editor_detail::JudgePrefabNodes(world_, access_, table_.View(), input_.nodes,
+                                                  expected_, alive_);
 }
 
 Result<void> Collector::CollectRemoved(AssetDiagnosticCode& code) noexcept {
@@ -1417,11 +1329,87 @@ Result<void> Collector::CompareUnit(Span<const Guid> unit) noexcept {
         return forced ? AddValue(unit, instance) : Result<void>::Success();
     }
 
+    if (known && archetype.wireType == instance.wireType) {
+        auto cleared = RemovedTargetCleared(unit, field, archetype, instance);
+        if (!cleared) {
+            return Result<void>::Failure(cleared.Error());
+        }
+
+        if (cleared.Value()) {
+            return forced ? AddValue(unit, instance) : Result<void>::Success();
+        }
+    }
+
     if (keyed && (!known || archetype.wireType == instance.wireType)) {
         return CompareKeys(unit, field, instance, known ? &archetype : nullptr);
     }
 
     return AddValue(unit, instance);
+}
+
+Result<bool> Collector::RemovedTargetCleared(Span<const Guid> unit, const FieldSchema& top,
+                                             const RecordUnit& archetype,
+                                             const RecordUnit& instance) noexcept {
+    // SoftEntityId 멤버(entity — wire Guid): 원형 값이 지운 Actor 노드의 NodeGuid이고 인스턴스가
+    // 빈 Guid면 같다(spawn·되돌리기가 지운 Actor를 빈 값으로 쓴다).
+    if (unit.Size() > 1 && unit[unit.Size() - 1] == softEntityField_ &&
+        archetype.wireType == static_cast<uint32>(WireType::Guid)) {
+        if (archetype.payload.Size() != sizeof(Guid) || !AllZero(instance.payload) ||
+            instance.payload.Size() != sizeof(Guid)) {
+            return Result<bool>::Success(false);
+        }
+
+        for (usize node = 0; node < table_.Size(); ++node) {
+            const Guid& guid = archetype_.NodeInfo()[node].node;
+            if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
+                SameBytes(Span<const uint8>(reinterpret_cast<const uint8*>(&guid), sizeof(Guid)),
+                          archetype.payload)) {
+                return Result<bool>::Success(true);
+            }
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    if (archetype.wireType != static_cast<uint32>(WireType::U32)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 단위 끝 필드(struct 멤버 단계는 그 struct 타입 표)가 단일 참조인지 본다.
+    const FieldSchema* leaf = &top;
+    TypeLease holder;
+    for (usize step = 1; step < unit.Size(); ++step) {
+        if (leaf->value.kind != ValueKind::Struct) {
+            return Result<bool>::Success(false);
+        }
+
+        auto lease = registry_.AcquireRegisteredType(access_, leaf->value.type);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        holder = Move(lease.Value());
+        leaf = FindField(holder.Schema(), unit[step]);
+        if (leaf == nullptr) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    const bool reference = leaf->kind == FieldKind::ObjectReference ||
+                           leaf->value.kind == ValueKind::ObjectReference ||
+                           leaf->value.kind == ValueKind::WeakObjectReference;
+    if (!reference) {
+        return Result<bool>::Success(false);
+    }
+
+    auto before = prefab_editor_detail::ReadReferenceNumber(archetype.payload);
+    auto now = prefab_editor_detail::ReadReferenceNumber(instance.payload);
+    if (!before || !now || now.Value() != 0 || before.Value() == 0 ||
+        before.Value() > table_.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(alive_[before.Value() - 1] == 0);
 }
 
 Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& field,

@@ -16,8 +16,6 @@ enum class NumericLabelLocation : uint8 {
 };
 
 // 레이블 여백 기본값(UE LabelPadding (3, 0))과 토글 여백(UE TogglePadding (1, 0, 1, 0))이다.
-inline constexpr Vec4 NumericLabelPadding{3.0f, 0.0f, 3.0f, 0.0f};
-inline constexpr Vec4 NumericTogglePadding{1.0f, 0.0f, 1.0f, 0.0f};
 // 미정 값 글자다(UE DefaultUndeterminedString "---").
 inline constexpr StringView NumericUndeterminedText = "---";
 
@@ -46,9 +44,12 @@ public:
     Result<void> SetValue(Optional<double> value) noexcept;
     Optional<double> Value() const noexcept;
     Result<void> SetUndeterminedText(StringView text) noexcept;
-    // 레이블(빈 포인터면 뗀다)이다. 여백이 음수·비유한이면 InvalidArgument다.
+    // 레이블(빈 포인터면 뗀다)이다. 여백을 주지 않으면 테마 키 "NumericEntry.LabelPadding"(UE
+    // (3, 0) — Docs/Design/UiToolkit 42장)을 따른다. 여백이 음수·비유한이면 InvalidArgument다.
     Result<void> SetLabel(const SharedPtr<Element>& label, NumericLabelLocation location,
-                          Vec4 padding = NumericLabelPadding) noexcept;
+                          Optional<Vec4> padding = {}) noexcept;
+    // 레이블 여백만 바꾼다(빈 값이면 테마를 따른다). 음수·비유한이면 InvalidArgument다.
+    Result<void> SetLabelPadding(Optional<Vec4> padding) noexcept;
     // 활성 토글을 보이거나 숨긴다(UE DisplayToggle·ToggleChecked). 끄면 칸이 비활성이다.
     Result<void> SetToggle(bool display, bool checked) noexcept;
     bool IsToggleChecked() const noexcept;
@@ -105,6 +106,9 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     void SyncFieldVisibility() noexcept;
     Result<void> RefreshText() noexcept;
@@ -122,7 +126,10 @@ private:
     SharedPtr<CheckBox> toggle_;
     SharedPtr<Element> label_;
     NumericLabelLocation labelLocation_ = NumericLabelLocation::Outside;
-    Vec4 labelPadding_ = NumericLabelPadding;
+    // 쓰는 레이블 여백(명시 값 또는 테마 값)과 명시 값이다.
+    Vec4 labelPadding_ = DefaultMetricValue(NumericEntryLabelPaddingMetric);
+    Optional<Vec4> labelPaddingExplicit_{};
+    Vec4 togglePadding_ = DefaultMetricValue(NumericEntryTogglePaddingMetric);
     Optional<double> value_{};
     String undetermined_;
     String toolTipPrefix_;

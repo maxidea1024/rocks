@@ -1,6 +1,6 @@
 ## 42. 여백·크기 테마화(UWS — 9장 UWS)
 
-- 상태: 개정 4(2026-12-08 — UWS1 리뷰 반영: 체크 상자 글자 간격·열 머리 여백 단계화, 명시 `Default*Style()` 전달을 UWS2–4 범위에 더함, 단계 키 해석 규칙 명시, 시험 단계 겹침 없앰). 개정 3은 UWS1 구현 기록 42.7·기존 struct 기본값 표기 정정. 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
+- 상태: 개정 6(2026-12-08 — UWS2a 리뷰 반영(검색 상자 아이콘 칸 여백은 새 `SearchBoxStyle.imagePadding` — UE FSearchBoxStyle, `Element::InvalidateStyles`, SpinBox 스타일 이름 복사, Initialize는 `FindMetric`)과 UWS2b 구현 기록 42.7: 알림·목록·머리글·글자 입력 팝업·끌기 장식 키 13개, `ToolTipTextSize`, 스타일 이름 상수, `StackPanel::FindSlotLayout`, `Frame::GetPadding`). 개정 5(2026-12-08 — UWS2를 UWS2a 입력 부품·UWS2b 팝업·알림·UWS2c 공개 API 기본값으로 나눔, UWS2a 구현 기록 42.7: 입력 부품 키 14개·`Element::FindMetric`·`DefaultMetricValue`·`SpinBoxStyle.contentPadding`·`SpinBox::SetSpinBoxStyleName`·`StackPanel::SetSlotPadding`). 개정 4(2026-12-08 — UWS1 리뷰 반영: 체크 상자 글자 간격·열 머리 여백 단계화, 명시 `Default*Style()` 전달을 UWS2–4 범위에 더함, 단계 키 해석 규칙 명시, 시험 단계 겹침 없앰). 개정 3은 UWS1 구현 기록 42.7·기존 struct 기본값 표기 정정. 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
 - 요청: 사용자 2026-12-08 — "전체적인 통일성이 중요함. 마진이나 이런것도 가급적 하드코딩하지말고, theme으로 빼주는게 좋음". 같은 날 "미룬 작업들도 진행해"로 착수.
 - 순서: UWS1 기반 → UWS2 UiFramework 부품 → UWS3 ToolElements 부품 → UWS4 색·차트 부품 → UWS5 갤러리 밀도 전환과 확인. 단계마다 리뷰어 하나.
 
@@ -62,7 +62,9 @@
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
 | UWS1 | `StyleMetrics`(불변식)·`MetricKey<T>`·형식별 키 표, `UiHostServices` 해석 배열·`Metric(키)`, `Make*Style(metrics)`·`AddCoreStyles`/`AddEditorStyles(metrics)`·`CreateStandardStyleRegistry(allocator, metrics)`, 단계 항목 등록, 등록 struct 기본값의 단계 표기 | UiCore 시험: 기본 metrics 등록 값이 지금 값과 같음, 다른 metrics로 만든 집합의 struct·단계 항목이 따름, 표 키 중복 없음·순번 = 위치, 활성 집합에 키가 없을 때 그 집합 단계로 풂, revision마다 다시 풂. 갤러리 스냅샷 byte 동일 |
-| UWS2 | UiFramework 부품(SearchBox·EditableTextBox 오류·NumericEntry·SpinBox·VectorInputBox·SuggestionTextBox·EditableComboBox·ErrorHint·InlineErrorText·SectionHeader·TextEntryPopup·DragDecorator·SegmentedControl·Notification·ToolTip owner 간격·NumericColorBar), UiFramework 안 명시 `Default*Style()` 전달 | 부품마다: 키를 바꾼 집합에서 배치가 바뀜, 기본 집합에서 지금과 같음. UiFramework Private에 명시 기본 스타일 전달 0(남기면 이유 기록) |
+| UWS2a | UiFramework 입력 부품(SearchBox·EditableTextBox 오류 팝업·NumericEntryBox·NumericEntryLabel·SpinBox·VectorInputBox·SuggestionTextBox·EditableComboBox·ErrorHint·InlineErrorText) | 부품마다: 키를 바꾼 집합에서 배치가 바뀜, 기본 집합에서 지금과 같음(스냅샷 byte 동일) |
+| UWS2b | UiFramework 팝업·알림·표시 부품(SectionHeader·TextEntryPopup·DragDecorator·Notification·ToolTip·NumericColorBar)과 명시 `Default*Style()` 전달(NotificationItem `SimpleButtonStyle`·DragDecorator `DefaultComboButtonStyle`·RichText 링크 `DefaultToolTipStyle` 등) | 같음. UiFramework Private에 명시 기본 스타일 전달 0(남기면 이유 기록) |
+| UWS2c | UiFramework 공개 API 기본값(`ScrollBarPaddingDefault`·`ListScrollBarDefaultPadding`·`ExpanderDefaultIndent` 등 → `Optional` + 테마), SegmentedControl 스타일 등록(UE "SegmentedControl"), ToolTip 커서·owner 간격(`ToolTipCursorOffset`·`ToolTipOwnerGap`) | 같음 |
 | UWS3 | ToolElements 부품(Dialogs·FilterBar·OutputLog·PropertyGrid·ChordEditBox·CommandBindingTable·Breadcrumb·TransformInputBox·Timeline·PropertyGrid 요소 메뉴), ToolElements·UiWidget 안 명시 `Default*Style()` 전달 | 같음 |
 | UWS4 | 색 부품(ColorPicker·ColorSlider·ColorSquare·ColorPaletteGrid·ColorPaletteCombo·ColorPickerButton·ColorThemeBar·EyeDropperButton·ColorDragOperation — 명시 `DefaultButtonStyle()` 전달 포함)과 차트 여백(XYChart 여백·범례·읽기 표시 — 눈금 알고리즘은 남김) | 같음 |
 | UWS5 | 갤러리 밀도 전환(Compact·Default·Comfortable — `StyleMetrics` 프리셋, Colors 탭 테마 막대 옆), 전환 뒤 모든 탭이 다시 배치됨 확인(self-test — 키 하나씩 표본), 스냅샷(기본 밀도 byte 동일) | self-test·스냅샷, 사람 확인 |
@@ -111,3 +113,39 @@
 - **API**: `AddCoreStyles`·`AddEditorStyles`·`CreateStandardStyleRegistry`의 metrics 인자는 기본값 `DefaultStyleMetrics()`를 둔다(대부분의 호출자는 기본 밀도다 — 하위호환 장치가 아니라 기본 인자). 어긋난 metrics는 `InvalidArgument`이고 집합에 아무것도 넣지 않는다.
 - **리뷰 반영(개정 4)**: 체크 상자 글자 간격·열 머리 여백을 단계로 옮겼다(`MakeTransparentCheckBoxStyle`·`MakeHeaderRowStyle` 추가 — 빌더 33개). 시험 단계는 기본의 어느 단계 값과도 겹치지 않게 바꾸고 hairline·radius.small·medium 칸 단언을 더했다(단순 버튼·콤보 버튼·메뉴 항목 세로, 창 틀·외곽선 반경, 체크 상자 반경).
 - **확인**: UiCore 시험 6개(`StyleMetricsTests.cpp` — 불변식·프리셋, 표, 기본 단계 등록 = 기본 스타일·상수, 다른 단계에서 따르는 칸과 남는 칸, 어긋난 metrics 거부, host 해석·revision·명시 값·어긋난 단계 항목). 갤러리 스냅샷 21장이 30b659515 기준과 byte 같다(Output Log는 시각 표시라 뺀다). UiFramework·ToolElements 시험 그대로 통과.
+
+#### UWS2a(2026-12-08)
+
+- **키**(모두 CoreStyle 소유, 기본값 식 → 기본 단계 값):
+  - float: "ErrorText.CornerRadius"(radius.medium 3 — InlineErrorText 바탕만, 오류 팝업 바탕은 `EditableTextBoxStyle.errorMarker`), "SearchBox.ResultButtonPadding"(`SearchResultButtonPadding` 5), "NumericEntry.LabelCornerRadius"(radius.medium 3), "SuggestionTextBox.PopupPadding"(xxSmall 2), "EditableComboBox.ButtonPadding"(xxSmall 2), "EditableComboBox.SlotPadding"(hairline 1).
+  - Vec4: "ErrorText.Padding"(xSmall, 0, xSmall, 0), "SearchBox.ResultTextPadding"(`SearchResultLeadingPadding` 5, 0, xxSmall, 0), "NumericEntry.LabelPadding"(xSmall, 0, xSmall, 0), "NumericEntry.TogglePadding"(hairline, 0, hairline, 0), "NumericEntry.LabelTextPadding"(hairline, 0, `NumericLabelTextTrailingPadding` 6, 0), "VectorInputBox.LabelPadding"(xSmall 네 변), "SuggestionTextBox.RowPadding"(small, hairline, small, hairline).
+  - 단계 밖 UE 값(5·5·6)은 `MetricStyles.h`의 이름 있는 상수로 기본값 식에 들어간다(UE SSearchBox 62·85·109행, SNumericEntryBox BuildLabel). 앱은 키로 바꾼다.
+  - 오류 글자 여백 (3, 0, 3, 0)은 ErrorHint·InlineErrorText·EditableTextBox 오류 팝업 세 곳이 같은 키 "ErrorText.Padding"을 읽는다(42.1의 "같은 뜻의 값이 세 곳"을 하나로).
+- **검색 상자 아이콘 칸 여백**(리뷰 반영): UE는 이 값을 `FSearchBoxStyle::ImagePadding`(StarshipCoreStyle 1397행 (4, 0, 0, 0))에 둔다 — 42.2 "부품 struct 우선"대로 새 `SearchBoxStyle`(`textBox`·`imagePadding`, 키 "SearchBox")을 만들고 "SearchBox.IconPadding" 키는 두지 않는다. `imagePadding`은 돋보기·X·결과 단추 칸 둘레다(왼쪽·오른쪽 모두 쓴다). 결과 글자 (5, 0, 2, 0)·단추 내용 (5, 0)은 UE가 위젯 코드(SSearchBox 62·85·109행)에 둔 값이라 키로 남긴다. `DefaultSearchBoxStyle()`은 `SearchBoxStyle`을 돌려준다.
+- **부품이 읽는 법**(42.2 재적용 패턴):
+  - 늘 붙어 있는 자식(ErrorHint·InlineErrorText·NumericEntryLabel·SearchBox 왼쪽 칸·NumericEntryBox 레이블·토글 칸·EditableComboBox 칸·단추)은 `ApplyStyles(host)`에서 `host.Metric(키)`로 받아 값이 바뀔 때만 배치·그리기를 무효화한다(InlineErrorText는 여백 setter가 같은 값이면 무효화하지 않고 반경은 바뀔 때만 바탕을 다시 넣는다). 멤버 초기값은 `DefaultMetricValue(키)`(새 — 기본 단계로 푼 키 기본값)다.
+  - `Initialize`가 자식을 만들 때는 `FindMetric(키)`로 읽는다(리뷰 반영 — 붙은 뒤 Initialize를 불러도 기본값에 머물지 않는다).
+  - 열 때마다 만드는 자식(SuggestionTextBox 목록·EditableTextBox 오류 팝업)은 만들 때 `Element::FindMetric(키)`(새 — 붙어 있으면 host 값, 아니면 기본값)로 읽는다.
+  - SpinBox 내용 여백은 키가 아니라 `SpinBoxStyle.contentPadding`(새 칸 — `MakeSpinBoxStyle`이 (xxSmall, hairline, xxSmall, hairline))이다. SpinBox는 스타일 이름을 `SetSpinBoxStyleName`(새 — 이름을 String으로 복사, 빈 이름·기본 "SpinBox", 할당 실패 OutOfMemory)으로 받아 `ApplyStyles`가 그 이름으로 찾는다. 이름을 바꾸면 `Element::InvalidateStyles()`(새 — 다음 측정에서 같은 host·revision이어도 ApplyStyles를 다시 부른다)로 표지만 세운다 — 떼어 놓은 동안 바꾸고 다시 붙여도 맞는다. 명시 스타일(`SetSpinBoxStyle`)이 있으면 이름은 덮지 않는다. NumericEntryBox는 "NumericEntrySpinBox"를 준다(UE StarshipCoreStyle 630행 — 지금까지 `DefaultSpinBoxStyle()`을 명시 전달하던 곳).
+  - EditableComboBox 칸 여백은 `StackPanel::SetSlotPadding(child, padding)`(새 — 네 변을 한 값으로, 자식 아니면 NotFound·음수·비유한이면 InvalidArgument)으로 다시 넣는다.
+- **명시 값**: `NumericEntryBox::SetLabel(label, location, Optional<Vec4> padding)`·`SetLabelPadding(Optional<Vec4>)` — 값을 주면 테마가 덮지 않고, 비우면 다시 테마 값이다. VectorInputBox는 색 막대 칸마다 `SetLabelPadding(테마 값)`을 다시 넣는다(자기 키 "VectorInputBox.LabelPadding").
+- **지운 상수**: `ErrorHintPadding`, `InlineErrorText`의 `ErrorTextPadding`·`ErrorTextCornerRadius`, EditableTextBox `ErrorPopupPadding`, `SpinBoxContentPadding`, `NumericLabelPadding`·`NumericTogglePadding`, NumericEntryLabel 글자 여백·반경, `VectorLabelPadding`, `SuggestionPopupPadding`·`SuggestionRowPadding`, `EditableComboButtonPadding`·`EditableComboSlotPadding`, `SearchBoxIconPadding`·결과 칸 여백 둘. 키는 리뷰 반영 뒤 13개다(float 6·Vec4 7).
+- **남긴 값**: `SearchBoxIconSize` 14(아이콘 크기 — 모양 값). 손댄 파일에 다른 여백 상수는 없다.
+- **확인**: UiFramework 시험(`InputMetricThemeTests.cpp` — ErrorHint 폭, InlineErrorText 여백·바탕 반경, EditableTextBox 오류 팝업 여백(다시 열 때), SearchBox `imagePadding`·결과 단추 간격·결과 글자 여백, NumericEntryBox 레이블 칸·레이블 글자 여백·토글 칸·"NumericEntrySpinBox" 스타일·명시 여백 우선과 해제·음수 거부, 독립 SpinBox "SpinBox" 스타일·명시 스타일 우선·떼어 둔 동안 이름 바꿈, VectorInputBox 색 막대 여백, SuggestionTextBox 판 여백·행 여백, EditableComboBox 단추·칸 여백). NumericEntryLabel 바탕 반경은 그리기 값이라 단언하지 않는다(키·기본값은 UiCore 표 시험이 본다). 기존 시험은 지운 상수 대신 `DefaultMetricValue(키)`를 대조한다. 갤러리 스냅샷 21장 byte 동일, self-test 통과(엔진 셰이더 형식이 바뀐 병합 뒤라 GalleryContent를 다시 쿠킹했다).
+
+#### UWS2b(2026-12-08)
+
+- **키**(모두 CoreStyle 소유):
+  - float: "Notification.CornerRadius"(5), "Notification.ColumnGap"(10), "Notification.RowGap"(10), "Notification.RowBottomPadding"(xxSmall 2), "Notification.ButtonRowGap"(5), "Notification.ButtonGap"(small 4), "NotificationList.RightOffset"(15), "NotificationList.BottomOffset"(20 — 알림 사이도 같다), "SectionHeader.ContentPadding"(5), "TextEntryPopup.Padding"(10), "TextEntryPopup.LabelGap"(small 4), "DragDecorator.IconGap"(xSmall 3).
+  - Vec4: "Notification.Padding"(xLarge, medium, xLarge, medium = (16, 8, 16, 8)).
+  - 단계 밖 UE 값(5·10·10·5·15·20·5·10)은 `MetricStyles.h`의 이름 있는 상수(`NotificationCornerRadius` 등 — 부품 쪽에서 옮김)로 기본값 식에 들어간다(UE SNotificationItemImpl::ConstructInternals·SNotificationBackground·NotificationManagerConstants, SHeader, STextEntryPopup).
+- **부품이 읽는 법**:
+  - NotificationItem: `Construct`가 칸을 만들고, `ApplyStyles`가 키 7개를 `Spacing` 묶음으로 읽어 바뀌면 칸을 다시 넣는다 — `StackPanel::FindSlotLayout(child)`(새 — 지금 칸 값, 자식 아니면 nullptr)로 한 변만 바꿔 `SetSlotLayout`. 바탕 여백·반경은 측정·그리기가 묶음에서 읽는다. 복사 단추는 활성 "SimpleButton"을 다시 넣는다(지금까지 `SimpleButtonStyle()` 명시 전달).
+  - NotificationList는 쌓기 여백 둘을 받아 배치만 무효화한다. SectionHeader·TextEntryPopup은 받은 값이 바뀌면 배치를 무효화한다.
+  - DragDecorator: 바탕은 활성 "ComboButton"의 `menuBorder`·`menuBorderPadding`(지금까지 `DefaultComboButtonStyle()` 명시), 아이콘 칸은 `SetSlotPadding`으로 다시 넣는다. `Frame::GetPadding()`(새)을 더했다.
+  - 툴팁 글자 크기: `ToolTipTextSize(context)`(새 — context가 붙은 활성 "ToolTip"의 글자 크기, 없으면 `DefaultToolTipStyle`)를 SetTextToolTip·ErrorHint·EditableComboBox·NumericEntryBox·SegmentedControl·RichText 링크 툴팁이 쓴다. RichText 전체 글자 툴팁은 활성 "ToolTip" 스타일 전체를 쓴다. SuggestionTextBox 목록 테두리는 활성 "ComboButton" `menuBorder`다.
+  - 스타일 이름 상수 `ToolTipStyleName`·`ComboButtonStyleName`·`SimpleButtonStyleName`·`SearchBoxStyleName`(UiCore `CoreStyles.h`)을 등록과 부품이 함께 쓴다(MenuRow·WindowTitleBar의 "ToolTip" 글자도 바꿈).
+- **명시 기본 스타일 전달 정리**: UiFramework Private에 남은 것은 (1) 생성자 멤버 초기값(`style_(Default*Style())` — 붙으면 ApplyStyles가 바꾼다), (2) "찾고 없으면 기본" fallback, (3) `NoBorderButtonStyle()` 셋(EditableComboBox·SuggestionTextBox·ExpandableArea — 여백·반경 칸이 없는 투명 단추, 42.7 UWS1과 같다), (4) ComboBox `RowButtonStyle()`(부품 자기 함수 — 활성 콤보 스타일에서 만든다)뿐이다.
+- **남긴 값과 이유**: 알림 줄바꿈 여유 50(`NotificationWrapMargin` — 폭에서 빼는 알고리즘 값), 워터마크 자리 (4, 4)·안쪽 2(크기 비례 장식 — 크기 식과 한 묶음), 아이콘·throbber·복사 아이콘 크기, NumericColorBar 반경 1(막대 폭의 반 — 모양 값), 글자 입력 팝업 상자 최소 폭 200(Rocks 크기 값).
+- **UWS2c로**: ToolTip 커서·owner 간격(`ToolTipCursorOffset`·`ToolTipOwnerGap`), SegmentedControl 아이콘·글자 간격과 스타일 등록, ExpanderArrow 들여쓰기·선 자리, ScrollView·ListView 막대 여백 공개 기본값.
+- **확인**: UiFramework 시험 — `PopupMetricThemeTests.cpp`(머리글 폭, 글자 입력 팝업 폭·높이, 끌기 장식 아이콘 칸·"ComboButton" 바탕 여백, `ToolTipTextSize` 붙음·안 붙음), `NotificationTests.cpp` `UiFramework_NotificationSpacingFollowsTheme`(글자 칸 자리 = 바탕 여백 + 칸 간격, 보조 줄 간격, 단추 간격, 오른쪽 쌓기 여백, 복사 단추 "SimpleButton"). 기존 시험은 옮긴 상수 이름을 그대로 쓴다(값 같음). 갤러리 스냅샷 byte 동일.
