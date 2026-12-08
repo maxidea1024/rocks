@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Controls/Breadcrumb.h>
@@ -32,7 +33,8 @@ Brush BreadcrumbIcon(VectorImageKey icon) noexcept {
 
 Breadcrumb::Breadcrumb(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)),
-      buttonStyle_(DefaultBreadcrumbButtonStyle()), crumbs_(allocator) {
+      buttonStyle_(DefaultBreadcrumbButtonStyle()),
+      buttonPadding_(DefaultMetricValue(BreadcrumbButtonPaddingMetric)), crumbs_(allocator) {
 }
 
 Breadcrumb::~Breadcrumb() noexcept {
@@ -71,6 +73,7 @@ Result<void> Breadcrumb::Initialize(float fontSize) noexcept {
     }
 
     fontSize_ = fontSize;
+    buttonPadding_ = FindMetric(BreadcrumbButtonPaddingMetric);
     // 넘친 앞 조각을 담는 "…" 메뉴다.
     auto icon = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto overflow = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
@@ -164,14 +167,13 @@ Result<void> Breadcrumb::PushCrumb(StringView text, uint64 data) noexcept {
         return Result<void>::Failure(!delimiter ? delimiter.Error() : ErrorCode::OutOfMemory);
     }
 
-    auto ready = button.Value()->Construct(
-        {.content = label.Value(),
-         .style = buttonStyle_,
-         .contentPadding = {BreadcrumbButtonPadding, 0, BreadcrumbButtonPadding, 0},
-         .horizontalAlignment = StackAlignment::Center,
-         .verticalAlignment = StackAlignment::Center,
-         .onClicked =
-             Delegate<void()>::CreateLambda([this, index]() noexcept { ClickCrumb(index); })});
+    auto ready = button.Value()->Construct({.content = label.Value(),
+                                            .style = buttonStyle_,
+                                            .contentPadding = buttonPadding_,
+                                            .horizontalAlignment = StackAlignment::Center,
+                                            .verticalAlignment = StackAlignment::Center,
+                                            .onClicked = Delegate<void()>::CreateLambda(
+                                                [this, index]() noexcept { ClickCrumb(index); })});
     if (ready) {
         ready = crumbs_.TryEnsureCapacity(crumbs_.Size() + 1);
     }
@@ -327,20 +329,41 @@ Result<SharedPtr<Element>> Breadcrumb::MakeOverflowMenu() noexcept {
 }
 
 void Breadcrumb::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
     const ButtonStyle* style = host.FindStyle<ButtonStyle>(BreadcrumbButtonStyleKey);
     const ButtonStyle& next = style ? *style : DefaultBreadcrumbButtonStyle();
-    if (next == buttonStyle_) {
+    const Vec4 padding = host.Metric(BreadcrumbButtonPaddingMetric);
+    if (next == buttonStyle_ && padding == buttonPadding_) {
         return;
     }
 
-    buttonStyle_ = next;
-    if (overflow_) {
-        (void)overflow_->SetStyle(buttonStyle_);
+    Result<void> applied = Result<void>::Success();
+    if (!(next == buttonStyle_)) {
+        buttonStyle_ = next;
+        if (overflow_) {
+            (void)overflow_->SetStyle(buttonStyle_);
+        }
+
+        for (const Crumb& crumb : crumbs_) {
+            (void)crumb.button->SetStyle(buttonStyle_);
+            (void)crumb.delimiter->SetStyle(buttonStyle_);
+        }
     }
 
-    for (const Crumb& crumb : crumbs_) {
-        (void)crumb.button->SetStyle(buttonStyle_);
-        (void)crumb.delimiter->SetStyle(buttonStyle_);
+    if (padding != buttonPadding_) {
+        for (usize i = 0; applied && i < crumbs_.Size(); ++i) {
+            applied = crumbs_[i].button->SetContentPadding(padding);
+        }
+
+        // 다 넣었을 때만 기억한다(실패하면 다음 revision에 다시 시도한다).
+        if (applied) {
+            buttonPadding_ = padding;
+        }
+    }
+
+    if (!applied) {
+        Log::Warning(LogBreadcrumb, "The breadcrumb theme padding could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
     }
 
     InvalidateLayout();

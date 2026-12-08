@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -47,3 +47,31 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - `PrefabOverride_AddedDeepChainRoundTrip`: 추가 Actor 아래 추가 Component·그 아래 Object 노드·그 아래 Object 노드(깊이 4) 사슬의 수집(부모 주소 = 앞 노드 주소) → spawn 왕복(Outer·값 같음, 다시 수집하면 같은 집합).
 - `PrefabOverride_SoftEntityIdToRemovedAddedActor`: 추가 Actor를 가리키는 SoftEntityId 값이 있는데 그 추가 Actor를 지운 뒤 수집 — 값은 원형 노드가 아니므로 표에 없고 기록 규칙(13.7.2절 SoftEntityId 표)대로 나온다 — 지운 추가 Actor의 entityGuid가 그대로 기록되고(원형 밖 Entity 값과 같다) 다시 spawn해도 바뀌지 않는다. 있을 때는 NodeGuid로 기록한다.
 - 지운 원형 노드를 가리키는 원형 값의 수집 판정(PF4f 리뷰 4 — 동작을 바꾼다): 수집은 원형 값의 참조 번호·NodeGuid가 지운 노드를 가리키고 인스턴스 값이 null·빈 값이면 같다고 본다(되돌리기·spawn이 쓰는 값). `Collector::RemovedTargetCleared` — 단위 바이트가 다르고 wire가 같을 때만 본다: 단위 끝 필드(struct 멤버 단계는 그 struct 타입 표)가 단일 참조(강한·weak)이고 원형 번호가 지운 노드·인스턴스 번호 0, 또는 단위 끝이 `SoftEntityId::entity`이고 원형 값이 지운 Actor 노드의 NodeGuid·인스턴스 값이 빈 Guid. 참조 원소 컨테이너는 보지 않는다(되돌리기도 다루지 않는다 — PF4 한계). 명시 단위는 같아도 기록한다. 지운 노드를 아직 가리키는 인스턴스 참조(같은 프레임 파괴 요청)는 인코딩이 0으로 쓰고 `PrefabReferenceToRemovedNode`를 남기며 값은 같다. 시험 `PrefabOverride_RemovedTargetEqualsNull`(null로 바꿈·아직 가리킴·빈 SoftEntityId는 기록 안 함, 다른 살아 있는 노드·임의 Entity는 기록), `PrefabOverride_RevertReferenceToRemovedNodeIsNull`의 뒤 수집 기대 0(삭제만 남음). 참조 번호 읽기는 `PrefabNodeJudge.h` `ReadReferenceNumber`로 되돌리기와 공유한다.
+
+### 14.4 PF5b 생성 출처 InstanceAdded·Runtime
+
+**문제**: 3.3절 10항은 출처 넷(`ClassSubobject`·`PrefabNode`·`InstanceAdded`·`Runtime`)과 "원형 본문·레벨 저장은 Runtime 출처를 넣지 않는다"를 정했지만 지금 출처는 셋이고 저장 제외는 전부 타입 기준이다(GraphSave `WriteUnsaveable`·저장 집합 검사, PackageWriter export 집합, LevelSaveChecks `AddSubtree`, PrefabBody `CheckSaveable`, 수집 `excluded_`). 그래서 게임 hook·실행 중 코드가 `AddComponent`로 더한 component가 저장되고, 수집은 다른 인스턴스의 원형 노드를 추가 노드로 잘못 모을 수 있다.
+
+**결정**:
+
+- **출처 값**: `ObjectOrigin`에 `InstanceAdded`(인스턴스 override의 추가 노드로 만든 객체)와 `Runtime`(게임 실행 중 `SpawnActor`·`AddComponent`로 만든 객체)을 더한다. `ConstructionContext::SetCreationOrigin`은 `ClassSubobject`만 거부한다(선언 subobject는 생성 경로가 정한다). 되살리기 규칙(14.2절)은 그대로다.
+- **Runtime 표지(World)**: `World::SpawnActor`·`AddComponent`의 트랜잭션은 게임 hook을 부르는 World(`RunsGameplayHooks` — 편집 World는 아니다)에서 게임 실행 중일 때 `SetCreationOrigin(Runtime)`을 부른다. 게임 실행 중 = hook 안(`hookDepth_ != 0`)이거나 Tick 안(`inTick_`)이거나 상태가 `Playing`·`EndingPlay`다(`World::CreatesRuntimeObjects`). 그 밖(Initialized 상태의 바깥 코드 — 시험·도구가 레벨을 짜는 경로)은 `Default`다. Runtime Actor는 Level의 영속 목록 `actors`가 아니라 실행 중 생성 목록 `spawnedActors`(Transient — 3.3절 9항·D15, 펼친 prefab Actor와 같은 목록, ActorRecord `spawnedList`)에 넣는다 — `actors`는 Required 목록이라 저장 불가 원소를 null로 쓸 수 없다. 선언 subobject는 `ClassSubobject`, 레벨 로드·prefab spawn(바깥 생성 허가)은 각자 출처(`Default`·`PrefabNode`)다 — 실행 중 prefab spawn의 저장 여부는 배치 기록(PF5e)이 정한다. 편집 World는 hook을 부르지 않으므로 Runtime이 생기지 않는 것이 정상이다(3.13절 — 이 표지는 방어선).
+- **저장 제외(Core 공용 판정)**: `IsUnsaveableObject(registry, access, object, type, mask)`(ObjectSerialization `ObjectGraph.h`) = 클래스가 저장 불가(`IsUnsaveableType`)이거나 출처가 `Runtime`. 부분 트리 규칙은 지금과 같다(Outer 사슬에 저장 불가 객체가 있으면 뺀다). 쓰는 곳:
+  - GraphSave: Exclude 저장 집합 검사(집합에 있으면 InvalidArgument)와 `WriteUnsaveable`(대상·Outer 사슬). 대상이 Runtime 출처로 빠지면 ExternalReference 진단 value 6(Runtime 출처)이다(클래스 이유가 있으면 그 값 3·4·5가 앞선다).
+  - PackageWriter export 집합, LevelSaveChecks `AddSubtree`(소속 노드에서 Runtime 객체와 그 아래를 뺀다), PrefabBody `CheckSaveable`(원형 본문 — Runtime 노드는 `PrefabUnsaveableNode`, 3.11절 표 그대로).
+  - 레벨 저장: Runtime Actor는 `spawnedActors`라 본문에 들지 않고 그 아래 component도 함께 빠진다. 저장되는 객체가 Runtime 객체를 가리키는 참조는 null + 진단 6이다.
+  - **한계(소유 목록)**: 배치 Actor(`actors`)에 게임 실행 중 더한 Runtime component는 Actor의 Required 소유 목록 `components`에 들어 있어 레벨 본문 인코딩이 그 원소를 null로 쓰다 Required 규칙으로 InvalidArgument다 — 저장 불가 클래스(Transient) component와 같은 기존 빈틈이다. 레벨 저장은 편집 World에서만 하고 편집 World에는 Runtime이 생기지 않으므로 실사용 경로는 없다. 고치려면 graph 저장이 소유 목록(`subobjectListField`)의 저장 불가 원소를 null 대신 생략해야 한다(codec이 원소 수를 먼저 쓰므로 세기 단계 필요 — LevelStrip의 쿠킹 EditorOnly 제거와 같은 결과). 이 생략은 Transient 클래스 component와 함께 후속으로 둔다(LevelPackage·ObjectSerialization 개정 요청 대상).
+  - Keep 정책(스냅샷·undo·Tryout 복제)은 Runtime 객체도 보존한다(클래스 기준과 같다).
+- **InstanceAdded 표지(spawn)**: override 적용의 추가 노드 생성(`OverrideApply::CreateAdded`)은 그 동안 트랜잭션 출처를 `InstanceAdded`로 바꾸고 끝나면(성공·실패 모두) 앞 값(`PrefabNode`)으로 되돌린다 — 같은 트랜잭션의 다음 인스턴스 Stage가 `PrefabNode`를 받는다. 추가 노드의 선언 subobject는 `ClassSubobject`다. 편집기에서 인스턴스에 더한 노드(편집 World `AddComponent`·붙여넣기)는 지금 `Default`이고 수집은 `Default`·`InstanceAdded`를 똑같이 추가 노드로 본다 — 인스턴스 Actor 판정이 필요한 `InstanceAdded` 표시는 장부(PF5c — Actor 칸의 인스턴스 번호) 뒤에 편집기 경로에 붙인다.
+- **수집이 출처로 고름**(`CollectPrefabOverrides` 2단계·추가 루트·대응 항목):
+  - `Runtime` 출처 객체와 그 부분 트리는 저장 불가 클래스와 같이 뺀다(`excluded_`).
+  - 이 인스턴스의 노드 표(원형 노드·추가 노드 대응)에 없는 `PrefabNode` 출처 객체가 원형 노드·추가 노드 아래에 있거나 추가 루트로 오면 InvalidArgument(로그 — 다른 인스턴스의 노드를 옮겨 붙인 호출 오류, 기록하면 두 인스턴스가 한 노드를 나눈다).
+  - `Default`·`InstanceAdded`는 지금처럼 추가 노드다.
+- `ObjectOrigin.h`·`ConstructionContext::SetCreationOrigin` 주석, 3.3절 10항의 "1차는 ClassSubobject·Runtime만"(PF1 기록)은 그대로 두고 이 절이 정본이다. `ObjectGraph.h` Exclude 설명에 value 6을 더한다.
+
+**시험**:
+
+- LevelAssets(`Tests/LevelCreationOriginTests.cpp`): `CreationOrigin_RuntimeComponentsNotSaved` — Game World의 hook(`OnAwake`) 안 `AddComponent`·`SpawnActor`와 BeginPlay 뒤 `SpawnActor`·`AddComponent`가 `Runtime`, Initialized 상태 바깥 `SpawnActor`·`AddComponent`는 `Default`, Runtime Actor는 `spawnedActors`, 레벨 본문(`EncodeLevelBody` → 다시 읽기)에 Runtime Actor·component가 없고 그것을 가리키는 참조는 null. `CreationOrigin_EditorWorldNeverRuntime` — 편집 World는 hook을 부르지 않고 `AddComponent`는 `Default`, BeginPlay 거부.
+- Core(ObjectSerialization `ClassFlagGraph_RuntimeOriginExcluded`): Exclude 저장 집합에 Runtime 객체가 있으면 InvalidArgument, Runtime 대상 참조·Runtime Outer 아래 대상 참조는 null + value 6, Keep은 노드로 보존, `SetCreationOrigin(ClassSubobject)` InvalidArgument. `DefaultSubobject_ReviveKeepsOrigins`(ObjectRuntime — `PrefabNode` 소유 객체와 선언 subobject를 붙잡아 되살리면 소유는 `PrefabNode`, subobject는 `ClassSubobject` — 14.2절 빈틈).
+- Prefab: spawn의 추가 노드는 `InstanceAdded`, 추가 노드의 선언 subobject는 `ClassSubobject`, 원형 노드는 `PrefabNode`(`PrefabOverride_AddAndRemoveNodes`), 같은 묶음의 다음 인스턴스 원형 노드도 `PrefabNode`(`PrefabOverride_BatchChunksCountAddedNodes`). `EncodePrefabBody`는 Runtime 노드(Component Inner·Actor root)를 `PrefabUnsaveableNode`로 거부(`PrefabAsset_RejectsRuntimeOriginNodes`).
+- PrefabEditor(`PrefabOverride_CollectChoosesByOrigin`): 수집은 인스턴스 Actor 아래 Runtime component와 Runtime 추가 루트를 기록하지 않고, 다른 인스턴스의 원형 노드를 추가 루트로 주거나 인스턴스 노드 아래에 PrefabNode 출처 객체가 있으면 InvalidArgument.

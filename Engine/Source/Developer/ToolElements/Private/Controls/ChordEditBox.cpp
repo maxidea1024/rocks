@@ -215,6 +215,10 @@ Button* ChordEditBox::ClearButton() const noexcept {
     return clear_.Get();
 }
 
+Frame* ChordEditBox::BoxFrame() const noexcept {
+    return box_;
+}
+
 Button* ChordEditBox::OverrideButton() const noexcept {
     return IsOpen() ? override_.Get() : nullptr;
 }
@@ -534,14 +538,18 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     // 버튼 안 글자·줄은 누름을 가로채지 않는다(누름은 Override 버튼이 받는다).
     overrideText.Value()->SetVisibility(Visibility::HitTestInvisible);
     buttonRow.Value()->SetVisibility(Visibility::HitTestInvisible);
+    // 간격은 자식 사이에만 둔다(칸 네 변 여백이면 간격이 반으로 나뉘고 바깥에도 붙는다).
+    const float conflictGap = FindMetric(ChordEditBoxConflictGapMetric);
     StackPanel::SlotArgs buttonSlots[2] = {
         {.align = StackAlignment::Center, .content = check.Value()},
-        {.padding = FindMetric(ChordEditBoxConflictGapMetric) * 0.5f,
-         .align = StackAlignment::Center,
-         .content = overrideText.Value()}};
+        {.align = StackAlignment::Center, .content = overrideText.Value()}};
     if (built) {
         built = buttonRow.Value()->Construct(
             {.slots = Span<const StackPanel::SlotArgs>(buttonSlots, 2)});
+    }
+
+    if (built) {
+        built = buttonRow.Value()->SetSpacing(conflictGap);
     }
 
     if (built) {
@@ -557,12 +565,14 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
 
     StackPanel::SlotArgs columnSlots[2] = {
         {.align = StackAlignment::Start, .content = warning.Value()},
-        {.padding = FindMetric(ChordEditBoxConflictGapMetric) * 0.5f,
-         .align = StackAlignment::End,
-         .content = overrideButton.Value()}};
+        {.align = StackAlignment::End, .content = overrideButton.Value()}};
     if (built) {
         built =
             column.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(columnSlots, 2)});
+    }
+
+    if (built) {
+        built = column.Value()->SetSpacing(conflictGap);
     }
 
     if (built) {

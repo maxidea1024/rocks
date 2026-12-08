@@ -379,4 +379,66 @@ TEST(ConstructContext_AppendToSubobjectList) {
     CHECK(attempt(Case::Foreign) == ErrorCode::StaleHandle);
 }
 
+// 되살리기와 선언 subobject 출처(Docs/Design/Prefab 14.2·14.4절): PrefabNode로 만든 소유 객체와
+// 그 선언 subobject를 붙잡아 Default 트랜잭션에서 되살리면 소유 객체는 옛 출처(PrefabNode),
+// subobject는 생성 경로가 넘기는 ClassSubobject다(같은 handle).
+TEST(DefaultSubobject_ReviveKeepsOrigins) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        auto origin = [&](ObjectHandle handle) noexcept {
+            auto read = fixture.registry.GetOrigin(fixture.access, handle);
+            CHECK(read);
+            return read ? read.Value() : ObjectOrigin::Default;
+        };
+        ObjectHandle made[MaxClassSubobjects + 1];
+        usize count = 0;
+        {
+            ConstructionContext transaction(fixture.registry, fixture.access);
+            REQUIRE(transaction.SetCreationOrigin(ObjectOrigin::PrefabNode));
+            auto owner = transaction.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>());
+            REQUIRE(owner);
+            auto parts = transaction.CreateDeclaredSubobjects(
+                owner.Value(), Span<ObjectHandle>(made + 1, MaxClassSubobjects));
+            REQUIRE(parts);
+            made[0] = owner.Value();
+            count = parts.Value() + 1;
+            auto committed = transaction.Commit();
+            REQUIRE(committed);
+            CHECK(origin(made[0]) == ObjectOrigin::PrefabNode);
+            CHECK(origin(made[1]) == ObjectOrigin::ClassSubobject);
+            auto hold =
+                fixture.registry.HoldSlots(fixture.access, Span<const ObjectHandle>(made, count));
+            REQUIRE(hold);
+            committed.Value().Reset();
+            for (usize index = 0; index < count; ++index) {
+                REQUIRE(fixture.registry.Discard(fixture.access, made[index]));
+            }
+
+            REQUIRE(fixture.registry.Collect(fixture.access));
+            ConstructionContext revive(fixture.registry, fixture.access);
+            REQUIRE(revive.ReviveFrom(hold.Value()));
+            auto again = revive.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>());
+            REQUIRE(again);
+            CHECK(again.Value() == made[0]);
+            ObjectHandle revived[MaxClassSubobjects];
+            auto revivedParts = revive.CreateDeclaredSubobjects(again.Value(), revived);
+            REQUIRE(revivedParts);
+            REQUIRE(revivedParts.Value() + 1 == count);
+            auto republished = revive.Commit();
+            REQUIRE(republished);
+            CHECK(origin(again.Value()) == ObjectOrigin::PrefabNode);
+            for (usize index = 0; index + 1 < count; ++index) {
+                CHECK(revived[index] == made[index + 1]);
+                CHECK(origin(revived[index]) == ObjectOrigin::ClassSubobject);
+            }
+
+            hold.Value().Release();
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace declared_subobject_tests_file

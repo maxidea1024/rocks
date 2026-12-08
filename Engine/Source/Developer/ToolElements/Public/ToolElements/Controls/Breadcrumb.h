@@ -15,10 +15,9 @@ class MenuAnchor;
 class TextLabel;
 class TextShaper;
 
-// 경로 표시 값이다(UE SBreadcrumbTrail·"BreadcrumbTrail.Delimiter" — Docs/Design/UiToolkit 26.7절):
-// 구분 화살표 16, 조각 버튼 안 여백 4.
+// 구분 화살표 크기다(UE "BreadcrumbTrail.Delimiter" — Docs/Design/UiToolkit 26.7절). 조각 버튼 안
+// 여백은 테마 키 "Breadcrumb.ButtonPadding"이다(42.7절 UWS3a3).
 inline constexpr float BreadcrumbDelimiterSize = 16.0f;
-inline constexpr float BreadcrumbButtonPadding = 4.0f;
 
 // 조각을 차례로 잇는 경로 표시다(Docs/Design/UiToolkit 26.7절 — UE SBreadcrumbTrail). 조각마다
 // 글자와 앱 값(data)을 두고 조각 사이에 구분 화살표를 둔다. 조각을 누르면 콜백(data)이고, 기본은 그
@@ -78,6 +77,7 @@ private:
         SharedPtr<MenuAnchor> delimiter;
     };
 
+    // 조각 버튼 스타일("BreadcrumbButton")과 안 여백("Breadcrumb.ButtonPadding")을 다시 넣는다.
     void ApplyStyles(const UiHostServices& host) noexcept override;
     Result<SharedPtr<MenuAnchor>> MakeDelimiter(usize index) noexcept;
     Result<SharedPtr<Element>> MakeOverflowMenu() noexcept;
@@ -91,6 +91,7 @@ private:
     bool persistent_ = false;
     bool leadingDelimiter_ = false;
     ButtonStyle buttonStyle_;
+    Vec4 buttonPadding_{};
     Array<Crumb> crumbs_;
     SharedPtr<MenuAnchor> overflow_;
     SharedPtr<Image> leading_;

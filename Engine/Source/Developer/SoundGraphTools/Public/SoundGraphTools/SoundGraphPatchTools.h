@@ -77,7 +77,8 @@ struct SoundPatchInterfaceProblem {
 // `Sound.ValueOutput.*`(이름 순). 이름은 names에 intern한다(컴파일 입력과 같은 pool). 문제는
 // problems에 남기고 그 핀은 뺀다: 속성을 읽을 수 없음 InvalidProperties, 빈 입력·출력 이름
 // EmptyInputName·EmptyOutputName, 입력 형식 노드 둘 이상 DuplicateInputFormat(id가 가장 작은 노드만
-// 쓴다), 입력·출력 전체에서 겹친 이름 PatchPinNameClash(뒤 핀), 하위 그래프를 평탄화할 수 없음
+// 쓴다), 입력·출력 전체에서 겹친 이름이나 이름 붙은 핀이 쓴 그 쪽 채널 핀 이름(입력 `In i`·출력
+// `Out i`) PatchPinNameClash(뒤 핀), 하위 그래프를 평탄화할 수 없음
 // Collapsed*(접힌 노드 — 핀 없음). 컴파일과 같은 그래프 — 하위 그래프를 평탄화한 주 그래프를
 // 본다. 오류: 주 그래프 없음 InvalidArgument, Record 손상 밖의 읽기 오류, intern·할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>

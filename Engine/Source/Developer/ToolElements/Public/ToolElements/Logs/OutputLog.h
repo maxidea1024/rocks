@@ -164,6 +164,8 @@ private:
     Result<void> UpdateRowHeight() noexcept;
     // 스타일을 바꾸고(글꼴이 바뀌면 행 높이를 다시 잰다) 행을 다시 셰이핑한다.
     void ApplyOutputStyle(const OutputLogStyle& style) noexcept;
+    // 스타일 여백을 칸 앞 간격에 다시 넣는다(만든 뒤 — 바깥 여백은 배치가 읽는다).
+    Result<void> ApplySpacing(const OutputLogStyle& style) noexcept;
     // sink 항목을 줄로 나누고 새 분류를 더한다(다 만든 뒤에만 바꾼다).
     Result<void> RebuildLines() noexcept;
     // 줄·보이는 줄을 비운다(읽기 실패 — 옛 줄 자리가 새 항목을 가리키지 않게).
@@ -189,6 +191,10 @@ private:
     SharedPtr<VerticalStack> stack_;
     SharedPtr<SearchBox> search_;
     SharedPtr<MenuAnchor> filters_;
+    // 위 줄(검색·Filters)과 Filters 단추 안 줄·글자다(간격을 다시 넣는다).
+    SharedPtr<Element> bar_;
+    SharedPtr<Element> filterContent_;
+    SharedPtr<Element> filterLabel_;
     SharedPtr<ListView> list_;
     SharedPtr<Element> body_;
     SharedPtr<SuggestionTextBox> input_;

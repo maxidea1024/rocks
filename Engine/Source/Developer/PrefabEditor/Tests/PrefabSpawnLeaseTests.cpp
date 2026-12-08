@@ -724,7 +724,8 @@ void WatchChunks(PrefabHookActor&, void* user) noexcept {
 
 // 묶음 나누기는 인스턴스 노드 수(원형 노드 + 추가 노드 — 13.6.3절)로 센다: 넓은 원형(노드 상한)
 // 인스턴스마다 추가 루트 하나를 더하면 한 묶음에 WidePerChunk − 1개만 들어간다(첫 깨우기의 장부
-// 계수 = 첫 묶음의 실효 루트 수).
+// 계수 = 첫 묶음의 실효 루트 수). 생성 출처(14.4절): 추가 루트는 InstanceAdded, 원형 루트는 같은
+// 트랜잭션에서 앞 인스턴스의 추가 노드 뒤에 만들어도 PrefabNode다.
 TEST(PrefabOverride_BatchChunksCountAddedNodes) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -764,8 +765,16 @@ TEST(PrefabOverride_BatchChunksCountAddedNodes) {
     REQUIRE(out.Size() == WidePerChunk);
     CHECK(watch.calls == WidePerChunk * 2);
     CHECK(watch.liveAtFirst == (WidePerChunk - 1) * 2);
+    World& world = scene.prefabs->GetWorld();
+    auto origin = [&](ObjectHandle handle) noexcept {
+        auto read = world.Objects().GetOrigin(world.Access(), handle);
+        CHECK(read);
+        return read ? read.Value() : ObjectOrigin::Default;
+    };
     for (const PrefabSpawnResult& result : out) {
-        CHECK(result.actors.Size() == 2);
+        REQUIRE(result.actors.Size() == 2);
+        CHECK(origin(result.actors[0]) == ObjectOrigin::PrefabNode);
+        CHECK(origin(result.actors[1]) == ObjectOrigin::InstanceAdded);
     }
 }
 

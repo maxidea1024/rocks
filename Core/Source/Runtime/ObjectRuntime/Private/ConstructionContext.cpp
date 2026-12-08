@@ -58,7 +58,9 @@ Result<void> ConstructionContext::SetCreationOrigin(ObjectOrigin origin) noexcep
         return state;
     }
 
-    if (origin != ObjectOrigin::Default && origin != ObjectOrigin::PrefabNode) {
+    // 선언 subobject 출처는 생성 경로(CreateDeclaredSubobjects)만 정한다.
+    if (origin != ObjectOrigin::Default && origin != ObjectOrigin::PrefabNode &&
+        origin != ObjectOrigin::InstanceAdded && origin != ObjectOrigin::Runtime) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
