@@ -8,4 +8,7 @@ namespace rocks {
 // 요청.
 inline constexpr LogCategory LogScriptWorld{"ScriptWorld"};
 
+// EndWorld 때 World가 끝났는데도 script instance가 붙어 있었다(bridge 버그 — hook 없이 뗐다).
+inline constexpr char DiagScriptInstancesLeftAtEndWorld[] = "ScriptInstancesLeftAtEndWorld";
+
 } // namespace rocks

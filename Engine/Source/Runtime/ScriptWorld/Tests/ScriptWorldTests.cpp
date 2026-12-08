@@ -333,7 +333,16 @@ class Faulter : Actor {
     var TickFault = false;
     var LateFault = false;
     var Bounce = false;
+    var BlastOnAwake = false;
+    var Spin = false;
+    var CheckOrder = false;
     var Notes: int = 0;
+
+    on Awake() {
+        if (BlastOnAwake) {
+            RequestDestroy();
+        }
+    }
 
     on Enable() {
         if (Bounce) {
@@ -375,11 +384,33 @@ class Faulter : Actor {
         return int(uint8(Ticks - Ticks - 1));
     }
 
-    // 격리 instance의 Destroy hook이 도는지 fault 위치(TripDestroy)로 알린다.
+    fn TripEnd(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    fn TripOrder(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    // 격리 instance의 Destroy hook이 도는지 fault 위치(TripDestroy)로 알린다. CheckOrder면 Enable →
+    // Disable → Destroy 순서(Trace 256)를 TripEnd, 아니면 TripOrder로 알린다. Spin이면 Teardown 명령
+    // 예산보다 훨씬 길게 돈다(예산이 끊는다).
     on Destroy() {
         Trace = Trace * 10 + 6;
         if (LateFault) {
             Notes = TripDestroy();
+        }
+        if (CheckOrder) {
+            if (Trace == 256) {
+                Notes = TripEnd();
+            } else {
+                Notes = TripOrder();
+            }
+        }
+        if (Spin) {
+            for (i in 0..<100000000) {
+                Ticks = Ticks + i - i + 1;
+            }
         }
     }
 }
@@ -429,6 +460,9 @@ constexpr Guid FaulterBouncesId{0, 0x773};
 constexpr Guid FaulterTickFaultId{0, 0x774};
 constexpr Guid FaulterLateFaultId{0, 0x775};
 constexpr Guid FaulterBounceId{0, 0x776};
+constexpr Guid FaulterBlastOnAwakeId{0, 0x778};
+constexpr Guid FaulterSpinId{0, 0x779};
+constexpr Guid FaulterCheckOrderId{0, 0x77a};
 constexpr Guid PacedTicksId{0, 0x741};
 constexpr Guid PacedPartId{0, 0x742};
 
@@ -482,7 +516,10 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Faulter.TickFault", "id": "00000000000000000000000000000774", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Faulter.LateFault", "id": "00000000000000000000000000000775", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Faulter.Bounce", "id": "00000000000000000000000000000776", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Faulter.Notes", "id": "00000000000000000000000000000777", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Faulter.Notes", "id": "00000000000000000000000000000777", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.BlastOnAwake", "id": "00000000000000000000000000000778", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Spin", "id": "00000000000000000000000000000779", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.CheckOrder", "id": "0000000000000000000000000000077a", "aliases": [], "retired": false }
 ] })json";
 
 // Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
@@ -1575,6 +1612,151 @@ TEST(ScriptWorld_EnableChainCarriesOver) {
     CHECK(world.DeferredChangeCount() == 0);
     CHECK(fixture.IntIs(faulter.Value(), FaulterTraceId, 22));
     CHECK(logs.Warnings() == 1);
+}
+
+// 모든 fault 기록의 횟수 합이다.
+uint64 TotalFaults(Fixture& fixture) noexcept {
+    uint64 count = 0;
+    for (const sparks::VmSession::FaultRecord& record :
+         fixture.session.Runtime()->Session().Faults()) {
+        count += record.count;
+    }
+
+    return count;
+}
+
+// kind 종류 Faulter를 flag를 켜고 만든다(FinishSpawning 결과를 돌려준다).
+Result<ObjectHandle> SpawnFaulterWith(Fixture& fixture, Guid flag,
+                                      const SpawnParams& params = {}) noexcept {
+    auto actor = fixture.world->SpawnActorDeferred(FaulterType, params);
+    if (!actor) {
+        return actor;
+    }
+
+    if (auto written = fixture.WriteBool(actor.Value(), flag, true); !written) {
+        return Result<ObjectHandle>::Failure(written.Error());
+    }
+
+    if (auto finished = fixture.world->FinishSpawning(actor.Value()); !finished) {
+        return Result<ObjectHandle>::Failure(finished.Error());
+    }
+
+    return actor;
+}
+
+// 자기 Awake hook의 RequestDestroy(b2e 결정): 생성 중 대상이라 즉시 파괴 대기가 되고 Spawn은 성공해
+// handle을 돌려준다(스크립트에는 null로 보인다 — UE SpawnActor의 null과 같은 관찰). 켜지지 않으며
+// (Enable hook 없음 — Trace 0) fault·경고는 없고 정리의 Destroy hook은 한 번 돈다(LateFault의
+// TripDestroy 위치로 확인 — Tick은 돌지 않는다).
+TEST(ScriptWorld_SelfDestroyInAwakeKeepsSpawn) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred(FaulterType);
+    REQUIRE(actor);
+    REQUIRE(fixture.WriteBool(actor.Value(), FaulterBlastOnAwakeId, true));
+    REQUIRE(fixture.WriteBool(actor.Value(), FaulterLateFaultId, true));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    CHECK(world.IsPendingDestroy(actor.Value()));
+    CHECK(fixture.IntIs(actor.Value(), FaulterTraceId, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(FaultCount(fixture, "Faulter.TripDestroy") == 1);
+    CHECK(TotalFaults(fixture) == 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// Teardown 명령 예산(SL 9.3절): 끝나지 않는 Destroy hook은 예산이 끊고(fault 기록 하나) 정리가
+// 끝난다. World는 이어서 돈다.
+TEST(ScriptWorld_TeardownBudgetEndsDestroyHook) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto spinner = SpawnFaulterWith(fixture, FaulterSpinId);
+    REQUIRE(spinner);
+    REQUIRE(fixture.Tick());
+    REQUIRE(world.DestroyActor(spinner.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(spinner.Value()));
+    CHECK(TotalFaults(fixture) == 1);
+    auto next = world.SpawnActor(MoverType);
+    REQUIRE(next);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(next.Value(), TicksId, 1));
+}
+
+// // 서브 레벨 unload의 정리는 Disable → Destroy 순서다(SL 9.1절 표 — Destroy hook이 Trace 256을
+// 본다). persistent Level의 객체는 정리 hook을 받지 않는다.
+TEST(ScriptWorld_LevelUnloadRunsDisableThenDestroy) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto level = world.CreateLevel("Streamed");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = SpawnFaulterWith(fixture, FaulterCheckOrderId, params);
+    auto stays = SpawnFaulterWith(fixture, FaulterCheckOrderId);
+    REQUIRE(actor && stays);
+    REQUIRE(fixture.Tick());
+    REQUIRE(world.DestroyLevel(level.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(world.HasActor(stays.Value()));
+    CHECK(fixture.IntIs(stays.Value(), FaulterTraceId, 2));
+    CHECK(FaultCount(fixture, "Faulter.TripEnd") == 1);
+    CHECK(FaultCount(fixture, "Faulter.TripOrder") == 0);
+}
+
+// Tryout Stop: Tryout World 종료(TryoutEnded)는 Disable → Destroy로 정리하고 EndWorld가 묶음을
+// 푼다.
+TEST(ScriptWorld_TryoutStopEndsSession) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.session.AddModule(*fixture.module, fixture.reason));
+    fixture.world = fixture.Make(2, ScriptOnly, WorldKind::Tryout);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto actor = SpawnFaulterWith(fixture, FaulterCheckOrderId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    REQUIRE(world.Shutdown(EndPlayReason::TryoutEnded));
+    CHECK(FaultCount(fixture, "Faulter.TripEnd") == 1);
+    CHECK(FaultCount(fixture, "Faulter.TripOrder") == 0);
+    REQUIRE(fixture.session.EndWorld(world));
+    CHECK(fixture.session.Runtime() == nullptr);
+    CHECK(!logs.Contains("ScriptInstancesLeftAtEndWorld"));
+    fixture.world.Reset();
+}
+
+// EndWorld 때 World가 끝났는데도 붙은 instance가 남으면 Error(수)를 남기고 hook 없이 뗀 뒤 묶음을
+// 푼다(b2-D6 — 시험은 VM에 직접 붙인 instance로 모사한다).
+TEST(ScriptWorld_EndWorldClosesLeftInstances) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    REQUIRE(world.Shutdown());
+    sparks::VmSession& vm = fixture.session.Runtime()->Session();
+    REQUIRE(vm.Modules().Size() == 1);
+    constexpr uint64 StrayHandle = 0x7777000000000001ull;
+    REQUIRE(vm.AttachInstance(StrayHandle, *vm.Modules()[0], ClassNamed(*fixture.module, "Faulter"),
+                              nullptr));
+    CHECK(vm.AttachedCount() == 1);
+    REQUIRE(fixture.session.EndWorld(world));
+    CHECK(fixture.session.Runtime() == nullptr);
+    CHECK(logs.Contains("ScriptInstancesLeftAtEndWorld"));
+    fixture.world.Reset();
 }
 
 } // namespace script_world_tests_file
