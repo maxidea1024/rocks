@@ -117,7 +117,7 @@ void AddDeviceRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& ro
             });
         auto element =
             built ? host.Take(hint.Value()) : Result<SharedPtr<Element>>::Failure(built.Error());
-        auto button = MakeTextButton(context, DeviceNames[device], DefaultButtonStyle());
+        auto button = MakeTextButton(context, DeviceNames[device]);
         if (!status.Take(element, "Game UI device hint element") || !status.Take(button)) {
             return;
         }
@@ -184,8 +184,8 @@ void AddObjectListRow(GalleryContext& context, GameUiSample& sample, GalleryGrid
         built ? host.Take(sample.objectList) : Result<SharedPtr<Element>>::Failure(built.Error());
     auto panel = element ? MakeGameUiPanel(context, element.Value(), ObjectListSize)
                          : Result<SharedPtr<Element>>::Failure(element.Error());
-    auto add = MakeTextButton(context, "Add Item", DefaultButtonStyle());
-    auto remove = MakeTextButton(context, "Remove Last", DefaultButtonStyle());
+    auto add = MakeTextButton(context, "Add Item");
+    auto remove = MakeTextButton(context, "Remove Last");
     auto bar = SharedPtr<CheckBox>::TryMake(context.allocator, context.allocator);
     auto barLabel = MakeText(context, "Show Scroll Bar");
     if (!status.Take(panel, "Game UI object list panel") || !status.Take(add) ||
@@ -394,9 +394,9 @@ void AddAnimationRow(GalleryContext& context, GameUiSample& sample, GalleryGrid&
         kept ? host.Take(sample.animated) : Result<SharedPtr<Element>>::Failure(kept.Error());
     auto panel = element ? MakeGameUiPanel(context, element.Value(), AnimationPanelSize)
                          : Result<SharedPtr<Element>>::Failure(element.Error());
-    auto forward = MakeTextButton(context, "Play", DefaultButtonStyle());
-    auto reverse = MakeTextButton(context, "Reverse", DefaultButtonStyle());
-    auto pingPong = MakeTextButton(context, "Ping Pong", DefaultButtonStyle());
+    auto forward = MakeTextButton(context, "Play");
+    auto reverse = MakeTextButton(context, "Reverse");
+    auto pingPong = MakeTextButton(context, "Ping Pong");
     if (!status.Take(panel, "Game UI animation panel") || !status.Take(forward) ||
         !status.Take(reverse) || !status.Take(pingPong)) {
         return;

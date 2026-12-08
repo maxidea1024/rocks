@@ -168,5 +168,42 @@
   - verifier는 이름 번호 범위를 보고, 인자와 이름이 함께 있거나 함께 없는지 본다. 덤프는 ` params "<이름>"`이다.
   - golden `Codegen/Objects.bc`를 갱신했다.
   - 시험: `SparksStableIds_ClassEventsAreFields`(덤프의 이름, 인자 없는 이벤트는 NoIndex, 한쪽만 있으면 거부).
-- **다음:** d2c2.
+- **다음:** d2c2(17.4절).
+
+### 17.4 d2c2 세부 설계와 구현(개정 106)
+
+- **노출 형식 표:** 인자 서술자 글자 → 엔진 칸 형식이다(칸 서술은 `detail::BindingSlotLayoutOf<T>`, 값 연산은 `ParameterOpsOf<T>` — 생성 이벤트와 같은 표라 C++ 함수 바인딩의 서명과 맞는다).
+
+  | 글자 | 엔진 형식 |
+  |---|---|
+  | `b` | `bool` |
+  | `i8`·`i16`·`i32`·`i64` | `int8`·`int16`·`int32`·`int64` |
+  | `u8`·`u16`·`u32`·`u64` | `uint8`·`uint16`·`uint32`·`uint64` |
+  | `f32`·`f64` | `float`·`double` |
+  | `s` | `String` |
+  | `v2`·`v3`·`v4`·`q`·`r` | `Vec2d`·`Vec3d`·`Vec4d`·`Quatd`·`Rotator<double>` |
+  | `c`·`t` | `LinearColor`·`Transform` |
+  | `?<x>` | `WeakObjectRef<Object>` |
+
+  - 그 밖(`x` — non-optional 객체, `e`·`n`·`st`·`m`·`A<…>`·`S<…>`·`M<…>`·`?<…>`·`z…`)과 `_` 매개변수·ASCII 식별자가 아닌 이벤트 이름·`MaxFunctionParameters`를 넘는 인자는 노출하지 않는다. 등록이 클래스·이벤트 이름과 원인을 Info 로그로 남긴다(17.3절 — 조용히 빠지지 않게).
+  - non-optional 객체(`x`)를 빼는 까닭: 엔진 쪽 발행(d2-D6b)의 null 약한 참조를 Sparks의 non-null 매개변수로 넘길 수 없다.
+- **클래스 레코드:**
+  - `ScriptEventRecord`(노출 이벤트 하나 — 주소 고정 UniquePtr): 주인 클래스 레코드, 사슬 번호(Sparks 기반 사슬의 노출 이벤트 중 위치 — 기반 먼저), 모듈 이벤트 번호(d2d가 `EMIT`을 이 항목에 잇는다), FieldId, 이름(모듈 문자열), `ParameterSchema`·`RuntimeParameterOps` 배열, `FrameLayout`.
+    - 매개변수 이름은 모듈 문자열(`,`로 이은 이름)의 부분을 가리킨다(모듈은 등록보다 오래 산다).
+  - `ScriptClassRecord`에 `events`(자기 항목), `chainEvents`(기반 Sparks 사슬 + 자기 항목의 포인터 — instance 상태 배열 순서), `eventOps`(기반 연산표 + 자기 연산표)를 둔다.
+  - schema 이벤트 필드: `FieldKind::Event`, flag `ScriptAssignable`(저장 — Transient가 아니다: 바인딩은 그래프 저장으로 왕복한다, ED19), `eventParameters`. 필드 표에서 자기 값 필드 뒤에 붙인다(이벤트 필드 순서 = 연산표 순서 — 기반 이벤트 먼저).
+- **retire 보존:** ScriptRuntime은 클래스를 교체(RegisterRevision)하지 않는다. 클래스 레코드는 `UnregisterClasses`까지 살고, Core `Unregister`는 lease·의존이 0일 때만 성공하므로 레코드의 이벤트 항목·배치는 마지막 lease보다 오래 산다(17.3절 규칙이 성립한다). 교체가 생기면(SparksReload의 클래스 모양 변경) 옛 레코드를 retire까지 남기는 규칙을 그 단계에서 더한다.
+- **instance 상태:** `InstanceState::events`(포인터 하나, null로 시작)가 이벤트 블록(머리 + 사슬 노출 이벤트 수만큼의 `FrameEvent` — 할당 한 번)을 가리킨다.
+  - 블록은 첫 subscribe·bind·keepUnresolved에 instance 클래스의 사슬로 만든다. 읽는 연산(bindings·broadcast)과 지우는 연산(unbind·unbindAll·clear·compact)은 블록이 없으면 할당하지 않는다(없음 = 비었음: NotFound·0·성공).
+  - `ForgetInstance`(Destroy hook 뒤 Detach·spawn 실패·release)가 블록을 `Clear`하고 해제한다 — 논리 파괴의 ED8 `Clear`다. 그 instance의 발행 중이면(C++ 구독자가 발행자를 파괴) 해제를 그 발행이 끝날 때로 미룬다(`FrameEvent` 발행 중 파괴는 Fatal). runtime 닫기의 instance 표 비우기도 같은 길이다.
+- **host 연산표 thunk:** context는 `ScriptEventRecord`다.
+  - 발행자 해석: 바꾸는 연산은 `ResolveForWrite<Object>`, 읽는 연산은 `Resolve<Object>` Borrow를 연산 끝까지 쥔다(ED16과 같다). registry가 runtime의 것이 아니면 `WrongContext`다.
+  - instance 상태: host handle로 찾는다. 없으면 발행자 타입이 이벤트 주인 클래스의 파생이면 `Destroyed`(논리 파괴 뒤 — Detach됨), 아니면 `TypeMismatch`. 있으면 instance 클래스의 기반 사슬에 주인 클래스가 있어야 한다(아니면 `TypeMismatch`).
+  - subscribe: ops 검사(null이면 `InvalidArgument` — release 없음) 뒤에는 실패해도 release를 정확히 한 번 부른다(해석 실패·블록 할당 실패 포함 — RuntimeEventOps 계약).
+  - broadcastFromFrame: frame이 null이면 `InvalidArgument`. 블록이 없으면 구독이 없으므로 성공이다. d2c2는 C++ 구독자(native·리플렉션 바인딩)만 부르고, Sparks handler 전달(PostNative — d2-D6b)은 d2d에서 더한다.
+  - construct·destroy: 칸마다 값 연산 construct·destroy, error 칸은 `ErrorCode::None`.
+- **파일:** 이벤트 등록·thunk·블록은 `ScriptClassEvents.cpp`(`detail::ScriptEventOps` — ScriptRuntime의 friend)로 둔다(ScriptClasses.cpp는 5천 줄이 넘는다).
+- **시험(`ScriptClassEvent_*`):** schema(필드 kind·flag·매개변수 이름·형식·offset, 기반 Sparks 사슬의 이벤트 순서), 노출하지 않는 형식과 `_`의 Info 로그, id 0 이벤트의 등록 거부, 연산표 subscribe(구독 없는 instance는 블록 없음)·bind(CallTarget `Add`·`Note`·`Bump`)·broadcastFromFrame(construct·칸 쓰기·destroy)·bindings·unbind·clear·compact, 상속 이벤트의 thunk가 파생 instance에 동작, 다른 클래스 발행자는 `TypeMismatch`, Destroy 뒤 `Destroyed`·release 한 번, 발행 중 발행자 파괴(해제 지연), 그래프 저장 왕복(바인딩이 다시 묶인다).
+- **구현:** `ScriptClassEvents.cpp`(형식 표·`BuildScriptEvents`·host thunk·이벤트 블록), `ScriptClasses.h`(`ScriptEventRecord`·클래스 레코드 칸), `InstanceState::events`·`ForgetInstanceEvents`(ForgetInstance·runtime 닫기). 시험 `ScriptClassEvent_SchemaAndExposure`·`_PendingIdRefusesClass`·`_HostOps`.
+- **다음:** d2d(VM `EMIT` 훅 — C++ 구독자 동기 전달, 엔진 쪽 발행의 Sparks handler 전달).
 

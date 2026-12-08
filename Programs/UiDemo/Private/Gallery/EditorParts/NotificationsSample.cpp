@@ -29,10 +29,10 @@ Result<void> NotificationsSample::Build(GalleryGrid& grid) noexcept {
     }
 
     Allocator& allocator = context_.allocator;
-    auto info = MakeTextButton(context_, "Info", DefaultButtonStyle());
-    auto pending = MakeTextButton(context_, "Pending", DefaultButtonStyle());
-    auto details = MakeTextButton(context_, "Details", DefaultButtonStyle());
-    auto manual = MakeTextButton(context_, "Manual", DefaultButtonStyle());
+    auto info = MakeTextButton(context_, "Info");
+    auto pending = MakeTextButton(context_, "Pending");
+    auto details = MakeTextButton(context_, "Details");
+    auto manual = MakeTextButton(context_, "Manual");
     auto status =
         MakePlainLabel(allocator, shaper_, Text::FromValue("Last event: (none)"), SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);

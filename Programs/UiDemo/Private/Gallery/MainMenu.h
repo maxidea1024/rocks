@@ -23,4 +23,11 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                                          const SharedPtr<DockManager>& layoutDock,
                                          Delegate<void()>* openProjectSettings) noexcept;
 
+// 갤러리 밀도를 바꾼다(Docs/Design/UiToolkit 42.7절 UWS5 — View > Density). app의 스타일 등록부를
+// density 프리셋으로 다시 만들고(RebuildStandardStyles — 등록부를 함께 쓰는 모든 창이 따른다)
+// context.density에 남긴다. 등록부가 없으면 NotReady, 다시 만들기 오류는 그 오류이고 밀도는
+// 그대로다.
+Result<void> ApplyGalleryDensity(GalleryContext& context, Application& app,
+                                 StyleDensity density) noexcept;
+
 } // namespace rocks::ui::gallery

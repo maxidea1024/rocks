@@ -4,10 +4,41 @@
 #include "GalleryWindow.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/StyleRegistry.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
+
+namespace {
+
+// View > Density 라디오 항목이다(42.6절 프리셋).
+struct DensityChoice {
+    StringView label;
+    StyleDensity density;
+};
+
+constexpr DensityChoice DensityChoices[] = {{"Compact", StyleDensity::Compact},
+                                            {"Default", StyleDensity::Default},
+                                            {"Comfortable", StyleDensity::Comfortable}};
+
+} // namespace
+
+Result<void> ApplyGalleryDensity(GalleryContext& context, Application& app,
+                                 StyleDensity density) noexcept {
+    const SharedPtr<StyleRegistry>& registry = app.GetStyleRegistry();
+    if (!registry) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto rebuilt =
+        RebuildStandardStyles(context.allocator, *registry, DensityStyleMetrics(density));
+    if (rebuilt) {
+        context.density = density;
+    }
+
+    return rebuilt;
+}
 
 namespace {
 
@@ -240,10 +271,11 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
         const DockManager* tabs = area.Get();
         DockManager* activate = area.Get();
         DockManager* layout = layoutDock.Get();
-        added = bar.Value()->AddMenu(
-            Text::FromValue("View"),
-            MenuFill::CreateLambda([command, tabs, activate, openProjectSettings,
-                                    layout](MenuBuilder& menu) noexcept -> Result<void> {
+        // 붙잡는 값이 Delegate 내부 저장 한도를 넘으므로 갤러리 allocator에 둔다.
+        auto viewFill = MenuFill::TryCreateLambda(
+            context.allocator,
+            [command, tabs, activate, openProjectSettings, layout, target,
+             app = &app](MenuBuilder& menu) noexcept -> Result<void> {
                 menu.BeginSection(Text::FromValue("Settings"));
                 menu.AddEntry(
                     Text::FromValue("Project Settings..."),
@@ -278,8 +310,33 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
 
                 menu.BeginSection(Text::FromValue("Window"));
                 command(menu, MenuCommand::Fullscreen, {}, MenuCheckKind::Check);
+                // 밀도는 라디오다(42.7절 UWS5 — 모든 창의 여백이 함께 바뀐다).
+                menu.BeginSection(Text::FromValue("Density"));
+                for (const DensityChoice& choice : DensityChoices) {
+                    const StyleDensity density = choice.density;
+                    menu.AddEntry(
+                        Text::FromValue(choice.label),
+                        {.execute = Delegate<void()>::CreateLambda([target, app,
+                                                                    density]() noexcept {
+                             if (auto applied = ApplyGalleryDensity(*target, *app, density);
+                                 !applied) {
+                                 Log::Warning(LogUiDemo,
+                                              "The gallery density could not be changed: {Error}",
+                                              ErrorCodeName(applied.Error()));
+                             }
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [target, density]() noexcept { return target->density == density; }),
+                         .check = MenuCheckKind::Radio});
+                }
+
                 return Result<void>::Success();
-            }));
+            });
+        if (viewFill) {
+            added = bar.Value()->AddMenu(Text::FromValue("View"), Move(viewFill.Value()));
+        } else {
+            added = Result<void>::Failure(viewFill.Error());
+        }
     }
 
     if (added) {

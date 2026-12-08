@@ -18,7 +18,6 @@ constexpr usize UnrealPathKeptBytes = UnrealPathComponentMaxBytes - 1 - UnrealPa
 constexpr char UnrealPathSeparator = '/';
 constexpr char UnrealObjectSeparator = '.';
 constexpr StringView UnrealPathSeparatorText = "/";
-constexpr StringView UnrealPathReplacement = "_";
 constexpr StringView UnrealPathPrefix = "U";
 // 대응 중 결과가 커질 수 있는 최대 byte 수다(상한 + 구분자 + 구성 요소 하나).
 constexpr usize UnrealPathMappedCapacity = UnrealPathMaxBytes + 1 + UnrealPathComponentMaxBytes;
@@ -26,97 +25,20 @@ constexpr char UnrealPathHashSeparator = '-';
 constexpr uint8 AsciiControlLast = 0x1f;
 constexpr uint8 AsciiDelete = 0x7f;
 
-bool IsLetterOrNumber(GeneralCategory category) noexcept {
-    switch (category) {
-    case GeneralCategory::Lu:
-    case GeneralCategory::Ll:
-    case GeneralCategory::Lt:
-    case GeneralCategory::Lm:
-    case GeneralCategory::Lo:
-    case GeneralCategory::Nd:
-    case GeneralCategory::Nl:
-    case GeneralCategory::No:
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool IsMark(GeneralCategory category) noexcept {
-    return category == GeneralCategory::Mn || category == GeneralCategory::Mc ||
-           category == GeneralCategory::Me;
-}
-
-// 논리 경로 구성 요소에 그대로 둘 수 있는 code point인지 본다(AssetSystem 4.2절).
-bool IsKeptCodePoint(char32_t point) noexcept {
-    if (point == U'_' || point == U'-') {
-        return true;
-    }
-
-    if (IsDefaultIgnorable(point)) {
-        return false;
-    }
-
-    const GeneralCategory category = GetGeneralCategory(point);
-    return IsLetterOrNumber(category) || IsMark(category);
-}
-
 // 구성 요소 하나를 정리해 out 뒤에 붙인다. original은 UE 구성 요소, prefix는 원래 경로의 그 구성
 // 요소까지 접두(해시 입력)다. 정리 규칙으로 바뀌었으면 renamed를 참으로 둔다. 붙이는 결과는
 // UnrealPathComponentMaxBytes 이하다.
 Result<void> AppendCleanComponent(StringView original, StringView prefix, StringBuilderBase& out,
                                   bool& renamed) noexcept {
-    Allocator& allocator = out.GetAllocator();
-    StringBuilder<UnrealPathComponentMaxBytes> normalized(allocator);
-    if (auto made = TryNormalize(NormalizationForm::NFC, original, normalized); !made) {
-        return made;
+    // 1–3. 받지 않는 문자 '_', 첫 문자·Windows 예약 이름이면 'U' 접두, NFC(Core 이름 정리 —
+    // Docs/Design/RocksStrata 23.3절에서 공용으로 옮김).
+    StringBuilder<UnrealPathComponentMaxBytes> composed(out.GetAllocator());
+    auto cleaned = AppendCleanNameComponent(original, UnrealPathPrefix, composed);
+    if (!cleaned) {
+        return Result<void>::Failure(cleaned.Error());
     }
 
-    // 1. 받지 않는 code point를 '_'로 바꾼다. 2. 정리한 첫 문자가 L*·N*가 아니면 'U'를 붙인다
-    // (L*이어도 Default_Ignorable이면 '_'가 된다). NFC 결과는 유효한 UTF-8이므로 순회 준비는
-    // 실패하지 않는다.
-    StringBuilder<UnrealPathComponentMaxBytes> cleaned(allocator);
-    bool changed = false;
-    bool first = true;
-    const CodePointRange points = normalized.View().TryCodePoints().Value();
-    for (auto at = points.begin(); at != points.end(); ++at) {
-        const char32_t point = *at;
-        const bool kept = IsKeptCodePoint(point);
-        const bool prefixed = first && !(kept && IsLetterOrNumber(GetGeneralCategory(point)));
-        first = false;
-        changed = changed || prefixed || !kept;
-        auto next = at;
-        ++next;
-        const StringView bytes(at.Position(), static_cast<usize>(next.Position() - at.Position()));
-        cleaned.Append(prefixed ? UnrealPathPrefix : StringView())
-            .Append(kept ? bytes : UnrealPathReplacement);
-    }
-
-    if (auto status = cleaned.Status(); !status) {
-        return status;
-    }
-
-    // 3. Windows 예약 이름이면 'U'를 붙인다(판정은 Core 이름 규칙 — 할당 실패만 그 오류다).
-    NameComponentError reason = NameComponentError::None;
-    if (auto valid = ValidateNameComponent(cleaned.View(), allocator, &reason);
-        !valid && reason == NameComponentError::None) {
-        return valid;
-    }
-
-    const bool reserved = reason == NameComponentError::ReservedDeviceName;
-    changed = changed || reserved;
-    StringBuilder<UnrealPathComponentMaxBytes> named(allocator);
-    named.Append(reserved ? UnrealPathPrefix : StringView()).Append(cleaned.View());
-    if (auto status = named.Status(); !status) {
-        return status;
-    }
-
-    // 'U' 뒤에 결합 문자가 오면 합성될 수 있으므로 다시 NFC로 정규화한다.
-    StringBuilder<UnrealPathComponentMaxBytes> composed(allocator);
-    if (auto made = TryNormalize(NormalizationForm::NFC, named.View(), composed); !made) {
-        return made;
-    }
-
+    const bool changed = cleaned.Value();
     if (!changed && composed.ByteCount() <= UnrealPathComponentMaxBytes) {
         return out.Append(composed.View()).Status();
     }

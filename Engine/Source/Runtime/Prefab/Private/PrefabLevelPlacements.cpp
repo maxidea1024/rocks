@@ -1,0 +1,247 @@
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
+#include <Prefab/PrefabLevelPlacements.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <World/Level.generated.h>
+#include <World/Level.h>
+#include <World/World.h>
+
+// 레벨 배치 기록의 Prefab 몫이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2).
+namespace rocks {
+
+namespace prefab_level_placements {
+
+constexpr LogCategory LogPrefabPlacement{"Prefab"};
+
+TypeId PlacementType() noexcept {
+    return GeneratedType<PrefabPlacement>::Id();
+}
+
+bool IsEmptySet(const PrefabOverrideSet& set) noexcept {
+    return set.addresses.IsEmpty() && set.values.IsEmpty() && set.keys.IsEmpty() &&
+           set.added.IsEmpty() && set.removed.IsEmpty() && set.typeVersions.IsEmpty();
+}
+
+// level의 index 원소(PrefabPlacement)를 out에 옮겨 적는다(Level 읽기 범위 밖에서 spawn한다 —
+// 편입이 Level을 바꾼다).
+Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
+                           PrefabPlacement& out) noexcept {
+    return world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+        Span<const InstancedStruct<>> placements = owner.Placements();
+        if (index >= placements.Size()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const PrefabPlacement* value = placements[index].Get<PrefabPlacement>();
+        if (value == nullptr) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        out.instanceGuid = value->instanceGuid;
+        if (auto assigned = out.prefab.TryAssign(value->prefab); !assigned) {
+            return assigned;
+        }
+
+        out.baseRevision = value->baseRevision;
+        out.transform = value->transform;
+        return CopyPrefabOverrideSet(value->overrides, out.overrides);
+    });
+}
+
+} // namespace prefab_level_placements
+
+struct PrefabLevelPlacementsAccess {
+    static PrefabPlacementStats& Stats(PrefabLevelPlacements& placements) noexcept {
+        return placements.stats_;
+    }
+};
+
+Result<UniquePtr<PrefabLevelPlacements>>
+PrefabLevelPlacements::Create(Allocator& allocator, PrefabWorld& prefabs,
+                              const PrefabPlacementArchetypes& archetypes) noexcept {
+    using Out = UniquePtr<PrefabLevelPlacements>;
+    if (archetypes.resolve == nullptr) {
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made =
+        UniquePtr<PrefabLevelPlacements>::TryMake(allocator, allocator, prefabs, archetypes);
+    if (!made) {
+        return Result<Out>::Failure(made.Error());
+    }
+
+    LevelPlacementHooks hooks;
+    hooks.spawn = &PrefabLevelPlacements::OnSpawn;
+    hooks.sync = &PrefabLevelPlacements::OnSync;
+    hooks.user = made.Value().Get();
+    if (auto bound = prefabs.GetWorld().BindLevelPlacementHooks(
+            prefab_level_placements::PlacementType(), hooks);
+        !bound) {
+        return Result<Out>::Failure(bound.Error());
+    }
+
+    made.Value()->bound_ = true;
+    return made;
+}
+
+PrefabLevelPlacements::PrefabLevelPlacements(Allocator& allocator, PrefabWorld& prefabs,
+                                             const PrefabPlacementArchetypes& archetypes) noexcept
+    : allocator_(allocator), prefabs_(&prefabs), archetypes_(archetypes) {
+}
+
+PrefabLevelPlacements::~PrefabLevelPlacements() {
+    if (!bound_) {
+        return;
+    }
+
+    if (auto unbound = prefabs_->GetWorld().UnbindLevelPlacementHooks(
+            prefab_level_placements::PlacementType());
+        !unbound) {
+        // 묶음이 남으면 hook 표가 해제된 객체를 가리킨다(조용히 넘기지 않는다).
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "PrefabLevelPlacements could not unbind its level placement hooks ({Error}); it "
+                   "must not be destroyed inside a placement hook",
+                   ErrorCodeName(unbound.Error()));
+        platform::Fatal("PrefabLevelPlacements destroyed while its placement hooks stay bound");
+    }
+}
+
+Result<void> PrefabLevelPlacements::SetSync(const PrefabPlacementSyncHook& hook) noexcept {
+    if (hook.sync == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (syncing_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    sync_ = hook;
+    return Result<void>::Success();
+}
+
+void PrefabLevelPlacements::ClearSync() noexcept {
+    if (syncing_ != 0) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "PrefabLevelPlacements sync hook was cleared while it was running");
+        platform::Fatal("PrefabLevelPlacements::ClearSync inside the sync hook");
+    }
+
+    sync_ = PrefabPlacementSyncHook{};
+}
+
+Result<uint32> PrefabLevelPlacements::OnSpawn(World& world, ObjectHandle level,
+                                              Span<const uint32> elements, void* user) noexcept {
+    PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
+    uint32 failed = 0;
+    for (const uint32 index : elements) {
+        PrefabPlacement placement(self.allocator_);
+        ErrorCode error = ErrorCode::None;
+        if (auto copied = prefab_level_placements::CopyPlacement(world, level, index, placement);
+            !copied) {
+            error = copied.Error();
+            ++self.stats_.failed;
+        } else if (auto spawned = SpawnPrefabPlacement(self, level, placement); !spawned) {
+            error = spawned.Error();
+        }
+
+        if (error != ErrorCode::None) {
+            // 한 배치의 실패는 나머지를 막지 않는다(원인 로그 뒤 센다).
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Prefab {Prefab} placement {Instance} in level slot {Level} was not "
+                       "expanded ({Error}, PrefabPlacementSpawnFailed)",
+                       placement.prefab.asset.value, placement.instanceGuid, level.slot,
+                       ErrorCodeName(error));
+            ++failed;
+        }
+    }
+
+    return Result<uint32>::Success(failed);
+}
+
+Result<void> PrefabLevelPlacements::OnSync(World& world, ObjectHandle level,
+                                           Array<InstancedStruct<>>& out, void* user) noexcept {
+    PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
+    if (self.sync_.sync != nullptr) {
+        ++self.syncing_;
+        auto synced = self.sync_.sync(self, level, out, self.sync_.user);
+        --self.syncing_;
+        return synced;
+    }
+
+    // sync 몫이 없으면(게임 World) 배치 기록을 그대로 둔다.
+    return world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+        for (const InstancedStruct<>& element : owner.Placements()) {
+            if (element.Get<PrefabPlacement>() == nullptr) {
+                continue;
+            }
+
+            auto copy = element.TryClone(self.allocator_);
+            if (!copy) {
+                return Result<void>::Failure(copy.Error());
+            }
+
+            if (auto pushed = out.TryPushBack(Move(copy.Value())); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
+                                              const PrefabPlacement& placement,
+                                              Array<PrefabOverrideIssue>* issues,
+                                              AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabInstanceId>;
+    PrefabPlacementStats& stats = PrefabLevelPlacementsAccess::Stats(placements);
+    auto fail = [&](ErrorCode error) noexcept {
+        ++stats.failed;
+        return Out::Failure(error);
+    };
+
+    if (placement.instanceGuid == Guid{} || placement.prefab.IsNull()) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
+    auto archetype = archetypes.resolve(placement.prefab.asset, archetypes.user);
+    if (!archetype) {
+        return fail(archetype.Error());
+    }
+
+    if (archetype.Value().Get() == nullptr) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    if (archetype.Value()->ResolvedRevision() != placement.baseRevision) {
+        ++stats.revisionChanged;
+        Log::Warning(prefab_level_placements::LogPrefabPlacement,
+                     "Prefab {Prefab} placement {Instance} was saved against another revision; "
+                     "expanding the current revision (PrefabPlacementRevisionChanged)",
+                     placement.prefab.asset.value, placement.instanceGuid);
+    }
+
+    SpawnPrefabParams params;
+    params.level = level;
+    params.transform = placement.transform;
+    params.instanceGuid = placement.instanceGuid;
+    params.tracked = true;
+    params.overrides =
+        prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
+    params.issues = issues;
+    auto spawned =
+        SpawnPrefabArchetype(placements.Prefabs(), archetype.Value(), params, {}, nullptr, failure);
+    if (!spawned) {
+        return fail(spawned.Error());
+    }
+
+    if (!spawned.Value().instance.IsValid()) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    ++stats.spawned;
+    return Out::Success(spawned.Value().instance);
+}
+
+} // namespace rocks

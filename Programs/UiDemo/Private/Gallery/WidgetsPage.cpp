@@ -143,8 +143,8 @@ Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& ro
     }
 
     auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
-    auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
-    auto clear = MakeTextButton(context, "Clear Cache", DefaultButtonStyle());
+    auto load = MakeTextButton(context, "Load");
+    auto clear = MakeTextButton(context, "Clear Cache");
     auto image = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
     auto custom = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
     auto status = MakeText(context, "");
@@ -537,11 +537,11 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 버튼(UE 824–948행).
     one("Primary Button", "Button + PrimaryButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", PrimaryButtonStyle())));
+        AsElement(MakeTextButton(context, "Label", PrimaryButtonStyleName, PrimaryButtonStyle)));
     one("Default/Secondary Button", "Button + DefaultButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", DefaultButtonStyle())));
+        AsElement(MakeTextButton(context, "Label")));
     one("Simple Button", "Button + SimpleButtonStyle()",
-        AsElement(MakeTextButton(context, "Label", SimpleButtonStyle())));
+        AsElement(MakeTextButton(context, "Label", SimpleButtonStyleName, SimpleButtonStyle)));
 
     // 체크 상자(UE 1030–1062행): 레이블 없는 상자 넷(해제·해제·체크·미정), 그리고 레이블 붙은 변형.
     {
@@ -653,8 +653,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 간격(UE 1290행): 두 버튼 사이 고정 간격.
     {
-        auto left = MakeTextButton(context, "Left", DefaultButtonStyle());
-        auto right = MakeTextButton(context, "Right", DefaultButtonStyle());
+        auto left = MakeTextButton(context, "Left");
+        auto right = MakeTextButton(context, "Right");
         auto spacer = Sized(context, {}, SpacerSize);
         if (status.Take(left) && status.Take(right) && status.Take(spacer)) {
             const SharedPtr<Element> parts[] = {left.Value(), spacer.Value(), right.Value()};
@@ -752,8 +752,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     // 툴팁: 글자 툴팁과 제목·단축키·설명 툴팁(같은 테마색 둥근 바탕 — 9.1절 UW4t 정정).
     {
-        auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
-        auto rich = MakeTextButton(context, "Rich tip", DefaultButtonStyle());
+        auto plain = MakeTextButton(context, "Hover me");
+        auto rich = MakeTextButton(context, "Rich tip");
         auto tipShaper =
             SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
         if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
@@ -780,8 +780,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     // 작업 표시줄 주의(다른 창을 앞에 둔 사이 깜박이는지 사람이 본다).
     WindowFlashSamples windowFlash;
     {
-        auto flash = MakeTextButton(context, "Window Flash", DefaultButtonStyle());
-        auto attention = MakeTextButton(context, "Request Attention", DefaultButtonStyle());
+        auto flash = MakeTextButton(context, "Window Flash");
+        auto attention = MakeTextButton(context, "Request Attention");
         if (status.Take(flash) && status.Take(attention)) {
             Button* flashButton = flash.Value().Get();
             flashButton->SetOnClicked(Delegate<void()>::CreateLambda([flashButton]() noexcept {

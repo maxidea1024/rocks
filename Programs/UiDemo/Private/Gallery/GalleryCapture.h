@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/StyleRegistry.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
@@ -10,11 +11,12 @@
 namespace rocks::ui::gallery {
 
 // renderer로 오프스크린 렌더 타깃에 그리고 화면 읽기로 받는다(Docs/Design/UiToolkit 18.5절). font는
-// 배율 층(확대 견본)이 다시 래스터한 글리프를 그리기 전에 올린다.
+// 배율 층(확대 견본)이 다시 래스터한 글리프를 그리기 전에 올린다. styles가 있으면 캡처 앱에 붙인다
+// (`--density=` — 42.7절 UWS5, 없으면 부품 내장 기본값).
 Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
                             FontText& font, Span<const StringView> tabs, uint32 width,
-                            uint32 height) noexcept;
+                            uint32 height, const SharedPtr<StyleRegistry>& styles = {}) noexcept;
 
 // 알림 장면을 찍는다(Docs/Design/UiToolkit 41.2절 — Saved/UiDemo/Gallery-Notifications.ppm). tab을
 // 앞에 띄우고 창처럼 notifications를 맨 위에 둔 뒤 show(견본 알림 띄우기)를 부르고, 나타남이 끝날

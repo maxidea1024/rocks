@@ -308,10 +308,10 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
     }
 
     // 왼쪽 단추(UE Add·Remove)다.
-    auto add = MakeTextButton(context, "Add", DefaultButtonStyle());
-    auto remove = MakeTextButton(context, "Remove", DefaultButtonStyle());
-    auto expandAll = MakeTextButton(context, "Expand All", DefaultButtonStyle());
-    auto collapseAll = MakeTextButton(context, "Collapse All", DefaultButtonStyle());
+    auto add = MakeTextButton(context, "Add");
+    auto remove = MakeTextButton(context, "Remove");
+    auto expandAll = MakeTextButton(context, "Expand All");
+    auto collapseAll = MakeTextButton(context, "Collapse All");
     if (status.Take(add) && status.Take(remove) && status.Take(expandAll) &&
         status.Take(collapseAll)) {
         // 트리 모두 펼치기·접기(16.5절 — UE STreeView SetItemExpansion 일괄)다.
@@ -351,9 +351,9 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
     auto alwaysShowBar =
         MakeToggle(context, "Always Show Scroll Bar", false, self, ApplyScrollBarToggle);
     auto overlayBar = MakeToggle(context, "Overlay Scroll Bar", false, self, ApplyScrollBarToggle);
-    auto scrollToLast = MakeTextButton(context, "Scroll To Last", DefaultButtonStyle());
-    auto scrollToStart = MakeTextButton(context, "Scroll To Start", DefaultButtonStyle());
-    auto scrollToEnd = MakeTextButton(context, "Scroll To End", DefaultButtonStyle());
+    auto scrollToLast = MakeTextButton(context, "Scroll To Last");
+    auto scrollToStart = MakeTextButton(context, "Scroll To Start");
+    auto scrollToEnd = MakeTextButton(context, "Scroll To End");
     auto statusLabel = MakeText(context, {}, SmallFont, ColorRef::Specified(LabelColor));
     if (status.Take(selection) && status.Take(alignment) && status.Take(wheel) &&
         status.Take(selectOnNavigation) && status.Take(showBar) && status.Take(alwaysShowBar) &&

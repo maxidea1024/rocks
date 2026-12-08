@@ -671,6 +671,8 @@ private:
         uint64 graphLogDroppedSeen = 0;
         // 이미 센 WaveTable Get 섞지 못한 수(graphWaveTableUnblended 증분 — 3.57.47절 f10e1)다.
         uint64 graphWaveTableUnblendedSeen = 0;
+        // 그 Warning을 이 재생에서 이미 냈는가(처음 한 번만 — 계수는 늘 더한다).
+        bool graphWaveTableWarned = false;
         uint64 graphPlaybackId = 0;
         // 모듈레이터 칸(graphServices->modulation)마다 잡은 ModulationSystem 칸이다(3.57.44절 f7c —
         // clip 칸을 놓을 때 놓는다).

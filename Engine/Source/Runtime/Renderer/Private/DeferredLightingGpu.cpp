@@ -138,6 +138,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->forwardLight.reflectionCubeArray.sampler =
         SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.preintegratedGf.texture = inputs.preintegratedGf;
+    // Forward+ 화면 AO 칸은 읽지 않는다(Deferred는 screenAmbientOcclusion — 이미 읽는 자원을
+    // 묶는다).
+    parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;

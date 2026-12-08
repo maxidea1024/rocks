@@ -106,6 +106,8 @@ public:
     float RowHeight() const noexcept;
     // 그린 구간 이름 글자 수(진단)다.
     usize DrawnTextCount() const noexcept;
+    // 그린 구간 이름 글자의 그림 영역 로컬 x다(진단 — 범위 밖은 0).
+    float DrawnTextX(usize index) const noexcept;
     // 제목 레이블(시험 — 글자 들여쓰기는 활성 "Chart" 항목, 42.7절 UWS4c)이다.
     const TextLabel* Title() const noexcept;
 
