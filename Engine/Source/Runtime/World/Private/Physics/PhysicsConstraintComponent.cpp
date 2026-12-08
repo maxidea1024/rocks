@@ -9,6 +9,7 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Physics/ConstraintBreakSettings.generated.h>
 #include <World/Physics/ConstraintDrive.generated.h>
 #include <World/Physics/ConstraintDrives.generated.h>
 #include <World/Physics/ConstraintLimits.generated.h>
@@ -51,6 +52,11 @@ bool ValidLimits(const ConstraintLimits& limits) noexcept {
            ValidAngle(limits.swing1LimitDegrees) && ValidAngle(limits.swing2LimitDegrees) &&
            ValidAngle(limits.twistLimitDegrees) && ValidSoft(limits.swingSoft) &&
            ValidSoft(limits.twistSoft);
+}
+
+bool ValidBreak(const ConstraintBreakSettings& breaking) noexcept {
+    return component_checks::NonNegative(breaking.linearThreshold) &&
+           component_checks::NonNegative(breaking.angularThreshold);
 }
 
 bool ValidDrive(const ConstraintDrive& drive) noexcept {
@@ -177,6 +183,7 @@ void PhysicsConstraintComponent::InitComponentConstraint() noexcept {
     // UE InitComponentConstraint(PhysicsConstraintComponent.cpp:330–352).
     TermComponentConstraint();
     brokenLocal_ = false;
+    physicsBroken_ = false;
     framesValid_ = false;
     if (!IsRegistered() || GetWorld().GetPhysicsScene() == nullptr) {
         return;
@@ -264,7 +271,7 @@ bool PhysicsConstraintComponent::UpdateConstraintFrames(ObjectHandle child,
 }
 
 void PhysicsConstraintComponent::TryCreate() noexcept {
-    if (!constraint_.IsNull() || brokenLocal_ || !IsRegistered()) {
+    if (!constraint_.IsNull() || IsBroken() || !IsRegistered()) {
         return;
     }
 
@@ -309,7 +316,10 @@ void PhysicsConstraintComponent::TryCreate() noexcept {
     }
 
     desc.drives = constraintDrives_;
+    desc.breaking = constraintBreak_;
     desc.disableCollision = disableCollision_;
+    desc.owner = Handle();
+    desc.onBroken = &PhysicsConstraintComponent::OnPhysicsBroken;
     auto created = scene->CreateConstraint(desc);
     if (!created) {
         Log::Warning(LogWorld,
@@ -319,6 +329,22 @@ void PhysicsConstraintComponent::TryCreate() noexcept {
     }
 
     constraint_ = created.Value();
+}
+
+void PhysicsConstraintComponent::OnPhysicsBroken(World& world, ObjectHandle owner,
+                                                 PhysicsConstraintHandle constraint) noexcept {
+    // UE OnConstraintBrokenWrapper(PhysicsConstraintComponent.cpp:319): 컴포넌트가 사라졌거나
+    // 그 뒤 다른 constraint로 다시 묶었으면 통지하지 않는다.
+    (void)world.With<PhysicsConstraintComponent>(
+        owner, [&](PhysicsConstraintComponent& component) noexcept {
+            if (!(component.constraint_ == constraint)) {
+                return;
+            }
+
+            component.physicsBroken_ = true;
+            component.constraintBroken.Broadcast({world.Objects(), world.Access(), owner},
+                                                 WeakObjectRef<PhysicsConstraintComponent>(owner));
+        });
 }
 
 void PhysicsConstraintComponent::Subscribe(ObjectHandle target, uint32 slot) noexcept {
@@ -394,14 +420,33 @@ void PhysicsConstraintComponent::OnUnregister() noexcept {
 
 // --- 한계·설정 ---
 
+PhysicsScene* PhysicsConstraintComponent::LiveScene() noexcept {
+    // 물리가 끊은 constraint는 값만 저장한다(UE ExecuteOnUnbrokenConstraintReadWrite — 36.7절).
+    // 장면은 고정 스텝 안에서 끊고 통지는 결과 반영 때 오므로, 그 사이(OnFixedTick·앞 통지
+    // 처리기)에도 장면 상태로 끊김을 본다. 이벤트는 통지만 낸다.
+    if (constraint_.IsNull() || physicsBroken_ || !HasWorld()) {
+        return nullptr;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return nullptr;
+    }
+
+    if (auto state = scene->ReadConstraint(constraint_); state && state.Value().broken) {
+        physicsBroken_ = true;
+        return nullptr;
+    }
+
+    return scene;
+}
+
 Result<void> PhysicsConstraintComponent::ApplyLimits(const ConstraintLimits& limits) noexcept {
     if (!ValidLimits(limits)) {
         return component_checks::Invalid();
     }
 
-    PhysicsScene* scene =
-        !constraint_.IsNull() && HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
-    if (scene != nullptr) {
+    if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
         ConstraintLimits scaled = limits;
         if (scaleLinearLimits_) {
             scaled.linearLimit *= constraintScale_;
@@ -473,11 +518,7 @@ Result<void> PhysicsConstraintComponent::SetAngularTwistLimit(ConstraintMotion m
 
 void PhysicsConstraintComponent::SetDisableCollision(bool disable) noexcept {
     disableCollision_ = disable;
-    if (constraint_.IsNull() || !HasWorld()) {
-        return;
-    }
-
-    if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+    if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
         auto applied = scene->SetConstraintDisableCollision(constraint_, disable);
         if (!applied) {
             Log::Warning(LogWorld,
@@ -498,6 +539,41 @@ PhysicsConstraintComponent::SetAngularRotationOffset(const Rotator<double>& offs
     return Result<void>::Success();
 }
 
+// --- 끊김 ---
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintBreak(const ConstraintBreakSettings& breaking) noexcept {
+    if (!ValidBreak(breaking)) {
+        return component_checks::Invalid();
+    }
+
+    if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
+        auto applied = scene->SetConstraintBreak(constraint_, breaking);
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    constraintBreak_ = breaking;
+    return Result<void>::Success();
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearBreakable(bool breakable,
+                                                            double threshold) noexcept {
+    ConstraintBreakSettings breaking = constraintBreak_;
+    breaking.linearBreakable = breakable;
+    breaking.linearThreshold = threshold;
+    return SetConstraintBreak(breaking);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularBreakable(bool breakable,
+                                                             double threshold) noexcept {
+    ConstraintBreakSettings breaking = constraintBreak_;
+    breaking.angularBreakable = breakable;
+    breaking.angularThreshold = threshold;
+    return SetConstraintBreak(breaking);
+}
+
 // --- drive ---
 
 Result<void> PhysicsConstraintComponent::ApplyDrives(const ConstraintDrives& drives) noexcept {
@@ -505,9 +581,7 @@ Result<void> PhysicsConstraintComponent::ApplyDrives(const ConstraintDrives& dri
         return component_checks::Invalid();
     }
 
-    PhysicsScene* scene =
-        !constraint_.IsNull() && HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
-    if (scene != nullptr) {
+    if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
         auto applied = scene->SetConstraintDrives(constraint_, drives);
         if (!applied) {
             return applied;
@@ -652,11 +726,7 @@ PhysicsConstraintComponent::ConstraintReferenceFrame(ConstraintFrame frame) cons
 }
 
 void PhysicsConstraintComponent::ApplyFrames() noexcept {
-    if (constraint_.IsNull() || !HasWorld()) {
-        return;
-    }
-
-    if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+    if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
         auto applied =
             scene->SetConstraintFrames(constraint_, frames_[ChildSlot], frames_[ParentSlot]);
         if (!applied) {
@@ -754,6 +824,48 @@ double PhysicsConstraintComponent::CurrentAngle(Angle angle) const noexcept {
                            : angle == Angle::Swing1 ? state.Value().swing1Radians
                                                     : state.Value().swing2Radians;
     return math::RadiansToDegrees(radians);
+}
+
+bool PhysicsConstraintComponent::IsBroken() const noexcept {
+    // UE IsBroken(PhysicsConstraintComponent.cpp:668): bIsBrokenLocal || 장면 끊김.
+    if (brokenLocal_ || physicsBroken_) {
+        return true;
+    }
+
+    if (constraint_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    const PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return false;
+    }
+
+    auto state = scene->ReadConstraint(constraint_);
+    return state && state.Value().broken;
+}
+
+void PhysicsConstraintComponent::GetConstraintForce(Vec3d& linearForce,
+                                                    Vec3d& angularTorque) const noexcept {
+    // UE GetConstraintForce(PhysicsConstraintComponent.cpp:663): 없으면 0이다.
+    linearForce = Vec3d::Zero();
+    angularTorque = Vec3d::Zero();
+    if (constraint_.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    const PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return;
+    }
+
+    auto state = scene->ReadConstraint(constraint_);
+    if (!state || !state.Value().attached) {
+        return;
+    }
+
+    linearForce = state.Value().linearForce;
+    angularTorque = state.Value().angularTorque;
 }
 
 double PhysicsConstraintComponent::GetCurrentTwist() const noexcept {

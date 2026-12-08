@@ -6,8 +6,10 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <World/Physics/AngularDriveMode.h>
+#include <World/Physics/ConstraintBreakSettings.h>
 #include <World/Physics/ConstraintDrives.h>
 #include <World/Physics/ConstraintLimits.h>
 #include <World/Physics/ConstraintMotion.h>
@@ -17,6 +19,7 @@
 namespace rocks {
 
 class Actor;
+class PhysicsScene;
 
 // constraint frame 쪽이다(UE EConstraintFrame — Child = Frame1·body 1, Parent = Frame2·body 2).
 enum class ConstraintFrame : uint8 {
@@ -57,7 +60,7 @@ class ROCKS_WORLD_API PhysicsConstraintComponent : public SceneComponent {
 
 public:
     explicit PhysicsConstraintComponent(Allocator& allocator) noexcept
-        : SceneComponent(allocator), allocator_(&allocator) {
+        : SceneComponent(allocator), constraintBroken(allocator), allocator_(&allocator) {
     }
 
     // --- 대상 ---
@@ -117,10 +120,11 @@ public:
     // 다시 만들어져도 묶지 않는다.
     void BreakConstraint() noexcept;
 
-    // BreakConstraint로 끊었는지다(UE IsBroken — 물리 끊김은 CM14b3).
-    bool IsBroken() const noexcept {
-        return brokenLocal_;
-    }
+    // BreakConstraint로 끊었거나 물리 장면이 끊김 문턱을 넘어 끊었는지다(UE IsBroken). 물리 끊김은
+    // 통지(constraintBroken) 전에도 장면 상태로 본다. InitComponentConstraint·
+    // SetConstrainedComponents만 지운다 — 대상 body가 다시 만들어져도 다시 묶지 않는다(36.8절
+    // 17항).
+    bool IsBroken() const noexcept;
 
     // 물리 장면의 constraint handle이다(없으면 null).
     PhysicsConstraintHandle ConstraintHandle() const noexcept {
@@ -168,6 +172,23 @@ public:
 
     // 다음 InitComponentConstraint부터 쓴다. 오류: 비유한.
     Result<void> SetAngularRotationOffset(const Rotator<double>& offset) noexcept;
+
+    // --- 끊김(CM14b3 — 36.7절) ---
+
+    const ConstraintBreakSettings& BreakSettings() const noexcept {
+        return constraintBreak_;
+    }
+
+    // 끊김 문턱을 바꾼다(UE SetLinearBreakable·SetAngularBreakable). 값을 검사하고 constraint가
+    // 있으면 장면에 넘긴 뒤 저장한다. 다음 고정 스텝부터 보고 body를 깨우지 않는다. 문턱을 넘으면
+    // 장면이 constraint를 끊고 constraintBroken을 낸다. 오류: 음수·비유한 문턱(InvalidArgument),
+    // 물리 장면이 거부한 값(그 오류). 실패하면 값은 그대로다.
+    //
+    // 사용 예(500 N보다 세게 당기면 떨어지는 문짝):
+    //   (void)value.SetLinearBreakable(true, 50000.0); // kg·cm/s²
+    Result<void> SetConstraintBreak(const ConstraintBreakSettings& breaking) noexcept;
+    Result<void> SetLinearBreakable(bool breakable, double threshold) noexcept;
+    Result<void> SetAngularBreakable(bool breakable, double threshold) noexcept;
 
     // --- drive(CM14b2 — 36.7절) ---
 
@@ -235,6 +256,21 @@ public:
     double GetCurrentSwing1() const noexcept;
     double GetCurrentSwing2() const noexcept;
 
+    // 마지막 고정 스텝에서 구속이 자식 body에 준 힘(kg·cm/s²)·각 구속 토크(kg·cm²/s²)다(UE
+    // GetConstraintForce — 월드 축, 매단 무게면 위쪽 m·g). UE와 달리 충격량이 아니라 힘이다(36.8절
+    // 20항). constraint가 없거나 떨어졌으면 0, 끊겼으면 끊긴 스텝 값이다(끊긴 뒤 대상 body
+    // 재생성·TermComponentConstraint로 handle을 지웠으면 0).
+    void GetConstraintForce(Vec3d& linearForce, Vec3d& angularTorque) const noexcept;
+
+    // 물리 장면이 constraint를 끊었다(UE OnConstraintBroken — 36.7절). BreakConstraint는 내지
+    // 않는다. 결과 반영 중 자세 반영 전에 나며 받는 쪽은 constraint·컴포넌트를 지워도 된다.
+    //
+    // 사용 예:
+    //   (void)value.constraintBroken.TryAddLambda(
+    //       [](WeakObjectRef<PhysicsConstraintComponent> broken) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Physics", Params = "brokenComponent")
+    Event<WeakObjectRef<PhysicsConstraintComponent>> constraintBroken;
+
 protected:
     Result<void> OnAwake() noexcept override;
     void OnUnregister() noexcept override;
@@ -256,6 +292,9 @@ private:
     Result<void> ApplyLimits(const ConstraintLimits& limits) noexcept;
     Result<void> ApplyDrives(const ConstraintDrives& drives) noexcept;
     void ApplyFrames() noexcept;
+    PhysicsScene* LiveScene() noexcept;
+    static void OnPhysicsBroken(World& world, ObjectHandle owner,
+                                PhysicsConstraintHandle constraint) noexcept;
     double CurrentAngle(Angle angle) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "constraintActor1", Edit, Category = "Constraint",
@@ -278,6 +317,9 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "constraintDrives", Edit, Category = "Constraint",
                    Help = "Linear and angular drives of the constraint.")
     ConstraintDrives constraintDrives_;
+    ROCKS_PROPERTY(ReadOnly, Name = "constraintBreak", Edit, Category = "Constraint",
+                   Help = "Linear and angular break thresholds of the constraint.")
+    ConstraintBreakSettings constraintBreak_;
     ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Constraint",
                    Help = "Disable collision between the two constrained bodies.")
     bool disableCollision_ = false;
@@ -302,6 +344,8 @@ private:
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() bool framesValid_ = false;
     ROCKS_NATIVE() bool brokenLocal_ = false;
+    // 물리 장면이 끊었다(UE ConstraintInstance.IsBroken — InitComponentConstraint가 지운다).
+    ROCKS_NATIVE() bool physicsBroken_ = false;
 };
 
 } // namespace rocks
