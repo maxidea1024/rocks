@@ -10,6 +10,12 @@ class TextShaper;
 
 } // namespace rocks::ui
 
+namespace rocks {
+
+class TypeRegistry;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 class EditorAssetSession;
@@ -29,6 +35,9 @@ struct PanelContext {
     EditorAssetSession* assets = nullptr;
     // 에셋 세션 revision이 바뀌면 알리는 곳이다(assets가 있으면 있다 — 패널보다 오래 산다).
     ShellAssetEvents* assetEvents = nullptr;
+    // 셸 타입 세션의 형식 등록부다(에셋 형식 이름 — 22.5절 ST8a4 4, assets가 있으면 있다). 패널보다
+    // 오래 산다.
+    TypeRegistry* types = nullptr;
 };
 
 } // namespace rocks::editor

@@ -252,7 +252,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     filters_ = button.Value();
     OutputLog* self = this;
     auto built = search_->Initialize(
-        {.hint = OutputLogSearchHint,
+        {.hint = Text::FromValue(OutputLogSearchHint),
          .onTextChanged =
              Delegate<void(StringView)>::CreateLambda([self](StringView text) noexcept {
                  if (auto set = self->SetSearchText(text); !set) {

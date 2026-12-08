@@ -1,5 +1,4 @@
 #include <Core/Math/MathUtility.h>
-#include <Core/Text/StringBuilder.h>
 #include <UiFramework/Controls/AxisColors.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 
@@ -7,9 +6,11 @@ namespace rocks::ui {
 
 namespace {
 
-// 성분 이름 기본값과 툴팁 앞말 뒤 구분이다(UE "{0}: ").
-constexpr StringView DefaultComponentNames[MaxVectorComponents] = {"X", "Y", "Z", "W"};
-constexpr StringView ComponentNameSeparator = ": ";
+// 성분 이름 기본값(축 글자는 번역하지 않는다)과 툴팁 앞말이다(UE "{0}: ").
+constexpr TextLiteral DefaultComponentNames[MaxVectorComponents] = {Invariant("X"), Invariant("Y"),
+                                                                    Invariant("Z"), Invariant("W")};
+constexpr TextLiteral ComponentToolTipFormat =
+    Loc("UiFramework.VectorInputBox.ComponentToolTip", "{Name}: ");
 constexpr LinearColor DefaultComponentColors[MaxVectorComponents] = {AxisColorX, AxisColorY,
                                                                      AxisColorZ, AxisColorW};
 
@@ -32,10 +33,9 @@ bool IsPermutation(const VectorInputOptions& options) noexcept {
 
 VectorInputBox::VectorInputBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                Platform platform) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      names_{String(allocator), String(allocator), String(allocator), String(allocator)} {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform) {
     for (uint32 i = 0; i < MaxVectorComponents; ++i) {
-        (void)names_[i].TryAssign(DefaultComponentNames[i]);
+        names_[i] = DefaultComponentNames[i];
         colors_[i] = DefaultComponentColors[i];
     }
 }
@@ -129,13 +129,15 @@ Result<void> VectorInputBox::RefreshLabel(uint32 component) noexcept {
         return Result<void>::Success();
     }
 
-    StringBuilder<> prefix(allocator_);
-    if (!names_[component].IsEmpty() && (!prefix.TryAppend(names_[component].View()) ||
-                                         !prefix.TryAppend(ComponentNameSeparator))) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    Text prefix;
+    if (!names_[component].IsEmpty()) {
+        prefix = ComponentToolTipFormat.Format({{"Name", names_[component]}});
+        if (!prefix.IsValid()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
-    auto set = entry->SetToolTipPrefix(prefix.View());
+    auto set = entry->SetToolTipPrefix(prefix);
     if (!set || !options_.colorAxisLabels) {
         return set;
     }
@@ -242,16 +244,17 @@ bool VectorInputBox::IsDetermined() const noexcept {
     return true;
 }
 
-Result<void> VectorInputBox::SetComponentName(uint32 component, StringView name) noexcept {
+Result<void> VectorInputBox::SetComponentName(uint32 component, const Text& name) noexcept {
     if (component >= MaxVectorComponents) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto assigned = names_[component].TryAssign(name);
-    if (!assigned) {
-        return assigned;
+    Text copy = name.IsEmpty() ? Text() : name.Clone();
+    if (!name.IsEmpty() && !copy.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    names_[component] = Move(copy);
     return RefreshLabel(component);
 }
 

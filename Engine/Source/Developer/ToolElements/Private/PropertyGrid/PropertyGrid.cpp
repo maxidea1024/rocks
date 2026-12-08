@@ -192,8 +192,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     badge_ = badge.Value();
     PropertyGrid* self = this;
     auto built =
-        search_->Initialize({.hint = PropertyGridSearchHint,
-                             .fontSize = PropertyGridFontSize,
+        search_->Initialize({.fontSize = PropertyGridFontSize,
                              .onTextChanged = Delegate<void(StringView)>::CreateLambda(
                                  [self](StringView text) noexcept { self->SearchChanged(text); })});
     icon.Value()->SetDesiredSize(ViewOptionsIconSize);

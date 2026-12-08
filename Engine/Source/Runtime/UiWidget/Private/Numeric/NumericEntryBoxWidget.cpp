@@ -26,7 +26,7 @@ NumericEntryBoxWidget::NumericEntryBoxWidget(Allocator& allocator) noexcept
     : undeterminedText_(allocator), label_(allocator), unit_(allocator), displayUnit_(allocator),
       changed_(allocator), committed_(allocator), beginDrag_(allocator), endDrag_(allocator),
       undeterminedCommitted_(allocator) {
-    (void)undeterminedText_.TryAssign(NumericUndeterminedText);
+    (void)undeterminedText_.TryAssign(NumericUndeterminedText.Source());
 }
 
 Result<void> NumericEntryBoxWidget::SetValue(Optional<float> value) noexcept {
@@ -135,7 +135,9 @@ Result<void> NumericEntryBoxWidget::SetFractionalDigits(int32 minimum, int32 max
 
 Result<void> NumericEntryBoxWidget::SetUndeterminedText(StringView text) noexcept {
     if (auto live = CachedElement()) {
-        auto result = StaticElementCast<NumericEntryBox>(*live).SetUndeterminedText(text);
+        // 위젯 속성은 아직 String이다(Docs/Design/Localization 9.2b절 — LZ2c에서 Text).
+        auto result =
+            StaticElementCast<NumericEntryBox>(*live).SetUndeterminedText(Text::FromValue(text));
         if (!result) {
             return result;
         }
@@ -240,7 +242,7 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
     }
 
     if (initialized) {
-        initialized = entry.SetUndeterminedText(undeterminedText_.View());
+        initialized = entry.SetUndeterminedText(Text::FromValue(undeterminedText_.View()));
     }
 
     if (initialized) {
@@ -251,10 +253,10 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
 
     // 글자 레이블은 셰이퍼가 있어야 만든다(전경 Foreground·바탕 Input — 24.8절).
     if (initialized && !label_.IsEmpty()) {
-        auto label = shaper ? NumericEntryBox::MakeLabel(allocator, *shaper, label_.View(),
-                                                         DefaultWidgetFontSize,
-                                                         ColorRef::FromTheme(ThemeSlot::Foreground),
-                                                         ColorRef::FromTheme(ThemeSlot::Input))
+        auto label = shaper ? NumericEntryBox::MakeLabel(
+                                  allocator, shaper, Text::FromValue(label_.View()),
+                                  DefaultWidgetFontSize, ColorRef::FromTheme(ThemeSlot::Foreground),
+                                  ColorRef::FromTheme(ThemeSlot::Input))
                             : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
         initialized = label ? entry.SetLabel(label.Value(), NumericLabelLocation::Outside)
                             : Result<void>::Failure(label.Error());

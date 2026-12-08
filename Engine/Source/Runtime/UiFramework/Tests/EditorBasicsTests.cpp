@@ -654,7 +654,7 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     REQUIRE(body.Value()->SetWidthOverride(50));
     REQUIRE(body.Value()->SetHeightOverride(RolloutBodyHeight));
     REQUIRE(area.Value()->Initialize(
-        {.title = "Details", .body = body.Value(), .initiallyCollapsed = true}));
+        {.title = Text::FromValue("Details"), .body = body.Value(), .initiallyCollapsed = true}));
     CHECK(area.Value()->Initialize({}).Error() == ErrorCode::AlreadyExists);
     uint32 notified = 0;
     area.Value()->SetOnExpansionChanged(
@@ -700,15 +700,18 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
         SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     auto tall = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(capped && tall && tall.Value()->SetHeightOverride(500));
-    REQUIRE(capped.Value()->Initialize(
-        {.title = "Capped", .body = tall.Value(), .animate = false, .maxHeight = 60}));
+    REQUIRE(capped.Value()->Initialize({.title = Text::FromValue("Capped"),
+                                        .body = tall.Value(),
+                                        .animate = false,
+                                        .maxHeight = 60}));
     REQUIRE(bench.host->TryAddChild(capped.Value()));
     REQUIRE(bench.Frame());
     CHECK(capped.Value()->ComputeDesiredSize(1).y == 60);
     auto bare = SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator,
                                                    SharedPtr<TextShaper>{});
     REQUIRE(bare);
-    CHECK(bare.Value()->Initialize({.title = "No shaper"}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bare.Value()->Initialize({.title = Text::FromValue("No shaper")}).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(capped.Value()->GetAccessibleState().expanded.HasValue());
 }
 

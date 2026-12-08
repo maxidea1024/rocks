@@ -1097,7 +1097,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeEntryPopup() noexcept {
     }
 
     TextEntryPopup::Args args;
-    args.label = rename ? ThemeNamePrompt : ColorLabelPrompt;
+    args.label = Text::FromValue(rename ? ThemeNamePrompt : ColorLabelPrompt);
     args.text = rename ? store_->Theme(entryIndex_).name.View() : ShownLabel(entryIndex_);
     args.fontSize = fontSize_;
     if (rename) {

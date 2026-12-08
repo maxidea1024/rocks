@@ -9,6 +9,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
 
 namespace rocks::editor {
 
@@ -16,6 +18,13 @@ namespace {
 
 // 배치에서 보이는 마운트 순서다(UE Content Browser처럼 프로젝트 콘텐츠가 위).
 constexpr AssetMount BrowserMountOrder[] = {AssetMount::Game, AssetMount::Engine};
+
+// 마운트 뿌리 표시 이름이다(UE와 같다 — 22.5절 ST8a4 7).
+constexpr StringView GameRootLabel = "Content";
+constexpr StringView EngineRootLabel = "Engine";
+
+// 에셋 키 공간을 폴더 키 공간과 나누는 값이다(같은 비교 키의 폴더·에셋 — 22.5절 ST8a4 4).
+constexpr uint64 AssetViewKeySalt = 0x9E3779B97F4A7C15ull;
 
 // 마지막 '/' 뒤 byte 자리다(없으면 0).
 usize NameOffset(StringView path) noexcept {
@@ -48,23 +57,18 @@ bool NextComponent(StringView& text, StringView& component) noexcept {
 
 // 비교 키 byte 순이다.
 bool KeyLess(StringView left, StringView right) noexcept {
-    const usize count = left.ByteCount() < right.ByteCount() ? left.ByteCount() : right.ByteCount();
-    for (usize at = 0; at < count; ++at) {
-        const auto a = static_cast<uint8>(left.Data()[at]);
-        const auto b = static_cast<uint8>(right.Data()[at]);
-        if (a != b) {
-            return a < b;
-        }
-    }
+    return StringView::CompareBytes(left, right) < 0;
+}
 
-    return left.ByteCount() < right.ByteCount();
+StringView ToView(Span<const char> text) noexcept {
+    return StringView(text.Data(), text.Size());
 }
 
 } // namespace
 
 AssetBrowserModel::AssetBrowserModel(Allocator& allocator) noexcept
     : allocator_(allocator), folders_(allocator), roots_(allocator), folderIndex_(allocator),
-      viewKeyIndex_(allocator), items_(allocator) {
+      items_(allocator), viewKeyIndex_(allocator), types_(allocator), typeIndex_(allocator) {
 }
 
 void AssetBrowserModel::Clear() noexcept {
@@ -73,7 +77,9 @@ void AssetBrowserModel::Clear() noexcept {
     roots_.Clear();
     folders_.Clear();
     items_.Clear();
-    selected_ = AssetBrowserNoFolder;
+    for (const UniquePtr<AssetBrowserType>& type : types_) {
+        type->count = 0;
+    }
 }
 
 const AssetBrowserFolder* AssetBrowserModel::Folder(uint32 folder) const noexcept {
@@ -83,30 +89,77 @@ const AssetBrowserFolder* AssetBrowserModel::Folder(uint32 folder) const noexcep
 uint32 AssetBrowserModel::FindFolderByPath(StringView path) const noexcept {
     AssetMount mount = AssetMount::Game;
     auto isMount = TryParseAssetMount(allocator_, path, mount);
-    StringView key;
-    Result<LogicalPath> parsed = Result<LogicalPath>::Failure(ErrorCode::NotFound);
     if (isMount && isMount.Value()) {
-        key = AssetMountKey(mount);
-    } else {
-        parsed = ParseLogicalPath(allocator_, path);
-        if (!parsed) {
-            return AssetBrowserNoFolder;
-        }
-
-        key = parsed.Value().Key();
+        return FindFolderByKey(AssetMountKey(mount));
     }
 
+    auto parsed = ParseLogicalPath(allocator_, path);
+    return parsed ? FindFolderByKey(parsed.Value().Key()) : AssetBrowserNoFolder;
+}
+
+uint32 AssetBrowserModel::FindFolderByKey(StringView key) const noexcept {
     const uint32* found = folderIndex_.Find(key);
     return found != nullptr ? *found : AssetBrowserNoFolder;
 }
 
 uint32 AssetBrowserModel::FindFolderByViewKey(uint64 viewKey) const noexcept {
-    const uint32* found = viewKeyIndex_.Find(viewKey);
-    return found != nullptr ? *found : AssetBrowserNoFolder;
+    const AssetBrowserViewEntry entry = FindEntryByViewKey(viewKey);
+    return entry.folder ? entry.index : AssetBrowserNoFolder;
 }
 
-Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView key,
-                                                  uint32 parent) noexcept {
+AssetBrowserViewEntry AssetBrowserModel::FindEntryByViewKey(uint64 viewKey) const noexcept {
+    const AssetBrowserViewEntry* found = viewKeyIndex_.Find(viewKey);
+    return found != nullptr ? *found : AssetBrowserViewEntry{};
+}
+
+bool AssetBrowserModel::IsBelow(uint32 folder, uint32 ancestor) const noexcept {
+    if (ancestor == AssetBrowserNoFolder) {
+        return folder < folders_.Size();
+    }
+
+    for (uint32 at = folder; at < folders_.Size(); at = folders_[at]->parent) {
+        if (at == ancestor) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AssetBrowserModel::PathTo(uint32 folder, Array<uint32>& out) const noexcept {
+    out.Clear();
+    if (folder >= folders_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 at = folder; at < folders_.Size(); at = folders_[at]->parent) {
+        if (auto pushed = out.TryPushBack(at); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    // 뿌리부터다.
+    for (usize low = 0, high = out.Size() - 1; low < high; ++low, --high) {
+        const uint32 swap = out[low];
+        out[low] = out[high];
+        out[high] = swap;
+    }
+
+    return Result<void>::Success();
+}
+
+uint64 AssetBrowserModel::UniqueViewKey(uint64 seed) const noexcept {
+    uint64 key = seed;
+    while (key == 0 || key == AssetBrowserAllViewKey || viewKeyIndex_.Contains(key)) {
+        ++key;
+    }
+
+    return key;
+}
+
+Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView key, uint32 parent,
+                                                  AssetMount mount) noexcept {
     if (const uint32* found = folderIndex_.Find(key)) {
         return Result<uint32>::Success(*found);
     }
@@ -128,12 +181,13 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
 
     folder.nameOffset = NameOffset(folder.path.View());
     folder.parent = parent;
-    // 비교 키 해시가 이미 다른 폴더 것이면 다음 값을 쓴다(순번 — 0은 목록 부품이 쓰지 않는다).
-    folder.viewKey = HashStringBytes(key);
-    while (folder.viewKey == 0 || viewKeyIndex_.Contains(folder.viewKey)) {
-        ++folder.viewKey;
+    folder.mount = mount;
+    if (parent == AssetBrowserNoFolder) {
+        folder.rootLabel = mount == AssetMount::Engine ? EngineRootLabel : GameRootLabel;
     }
 
+    // 비교 키 해시가 이미 쓰였으면 다음 값이다(넣는 순서 기준 순번 — 22.5절).
+    folder.viewKey = UniqueViewKey(HashStringBytes(key));
     const auto index = static_cast<uint32>(folders_.Size());
     if (auto pushed = folders_.TryPushBack(Move(made.Value())); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
@@ -145,7 +199,9 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
         return Result<uint32>::Failure(indexed.Error());
     }
 
-    if (auto indexed = viewKeyIndex_.Insert(folders_[index]->viewKey, index); !indexed) {
+    if (auto indexed = viewKeyIndex_.Insert(folders_[index]->viewKey,
+                                            AssetBrowserViewEntry{.folder = true, .index = index});
+        !indexed) {
         (void)folderIndex_.Erase(folders_[index]->key.View());
         (void)folders_.TryPopBack();
         return Result<uint32>::Failure(indexed.Error());
@@ -159,6 +215,90 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
     }
 
     return Result<uint32>::Success(index);
+}
+
+Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* types) noexcept {
+    if (const uint32* found = typeIndex_.Find(id)) {
+        return Result<uint32>::Success(*found);
+    }
+
+    auto made = UniquePtr<AssetBrowserType>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<uint32>::Failure(made.Error());
+    }
+
+    AssetBrowserType& type = *made.Value();
+    type.id = id;
+    Result<void> named = Result<void>::Success();
+    auto lease =
+        types != nullptr ? types->Acquire(id) : Result<TypeLease>::Failure(ErrorCode::NotReady);
+    if (lease) {
+        const auto& schema = lease.Value().Schema();
+        const StringView name =
+            schema.toolName.Size() != 0 ? ToView(schema.toolName) : ToView(schema.name);
+        named = type.name.TryAssign(name);
+        type.icon = &FindAssetTypeIcon(name);
+    } else {
+        // 캐시가 id마다 한 번만 남긴다(22.5절 ST8a4 5).
+        Log::Warning(LogAssetBrowser,
+                     "The asset type {Type} could not be resolved ({Error}); it is shown as "
+                     "Unknown",
+                     id, ErrorCodeName(lease.Error()));
+        named = type.name.TryAssign(UnknownAssetTypeName);
+    }
+
+    if (!named) {
+        return Result<uint32>::Failure(named.Error());
+    }
+
+    const auto index = static_cast<uint32>(types_.Size());
+    if (auto pushed = types_.TryPushBack(Move(made.Value())); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    if (auto indexed = typeIndex_.Insert(id, index); !indexed) {
+        (void)types_.TryPopBack();
+        return Result<uint32>::Failure(indexed.Error());
+    }
+
+    return Result<uint32>::Success(index);
+}
+
+Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 folder,
+                                        uint32 type) noexcept {
+    auto made = UniquePtr<AssetBrowserItem>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    AssetBrowserItem& item = *made.Value();
+    Result<void> stored = item.path.TryAssign(path);
+    if (stored) {
+        stored = item.key.TryAssign(key);
+    }
+
+    if (!stored) {
+        return stored;
+    }
+
+    item.nameOffset = NameOffset(item.path.View());
+    item.folder = folder;
+    item.type = type;
+    item.viewKey = UniqueViewKey(HashStringBytes(key) ^ AssetViewKeySalt);
+    const auto index = static_cast<uint32>(items_.Size());
+    if (auto pushed = items_.TryPushBack(Move(made.Value())); !pushed) {
+        return pushed;
+    }
+
+    if (auto indexed = viewKeyIndex_.Insert(items_[index]->viewKey,
+                                            AssetBrowserViewEntry{.folder = false, .index = index});
+        !indexed) {
+        (void)items_.TryPopBack();
+        return Result<void>::Failure(indexed.Error());
+    }
+
+    ++types_[type]->count;
+    return Result<void>::Success();
 }
 
 void AssetBrowserModel::SortChildren() noexcept {
@@ -179,16 +319,7 @@ void AssetBrowserModel::SortChildren() noexcept {
     }
 }
 
-Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
-    // 고른 폴더는 비교 키로 다시 찾는다(사라졌으면 남은 부모).
-    String selectedKey(allocator_);
-    if (const AssetBrowserFolder* selected = Folder(selected_)) {
-        if (auto kept = selectedKey.TryAssign(selected->key.View()); !kept) {
-            Clear();
-            return kept;
-        }
-    }
-
+Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistry* types) noexcept {
     Clear();
     const ProjectLayout& layout = session.Layout();
     for (const AssetMount mount : BrowserMountOrder) {
@@ -196,8 +327,8 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
             continue;
         }
 
-        if (auto added =
-                FindOrAddFolder(AssetMountName(mount), AssetMountKey(mount), AssetBrowserNoFolder);
+        if (auto added = FindOrAddFolder(AssetMountName(mount), AssetMountKey(mount),
+                                         AssetBrowserNoFolder, mount);
             !added) {
             Clear();
             return Result<void>::Failure(added.Error());
@@ -221,6 +352,7 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
         usize pathEnd = 1;
         usize keyEnd = 0;
         uint32 parent = AssetBrowserNoFolder;
+        bool outside = false;
         StringView pathPart;
         StringView keyPart;
         while (NextComponent(pathRest, pathPart) && NextComponent(keyRest, keyPart)) {
@@ -231,17 +363,14 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
             // 첫 구성 요소는 배치의 마운트 뿌리여야 한다(색인 계약 — 어기면 새 뿌리를 만들지 않고
             // 그 항목을 빼고 원인을 남긴다).
             if (parent == AssetBrowserNoFolder && folderIndex_.Find(keyPart) == nullptr) {
-                Log::Error(LogAssetBrowser,
-                           "Indexed asset '{Path}' is not under a mount of the project layout; it "
-                           "is not shown",
-                           fullPath);
+                outside = true;
                 break;
             }
 
             pathEnd += (parent == AssetBrowserNoFolder ? 0 : 1) + pathPart.ByteCount();
             keyEnd += (parent == AssetBrowserNoFolder ? 0 : 1) + keyPart.ByteCount();
             auto folder = FindOrAddFolder(fullPath.SliceBytes(0, pathEnd),
-                                          fullKey.SliceBytes(0, keyEnd), parent);
+                                          fullKey.SliceBytes(0, keyEnd), parent, entry->mount);
             if (!folder) {
                 Clear();
                 return Result<void>::Failure(folder.Error());
@@ -249,62 +378,122 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session) noexcept {
 
             parent = folder.Value();
         }
+
+        if (outside || parent == AssetBrowserNoFolder) {
+            Log::Error(LogAssetBrowser,
+                       "Indexed asset '{Path}' is not under a mount of the project layout; it "
+                       "is not shown",
+                       fullPath);
+            continue;
+        }
+
+        auto type = FindOrAddType(entry->type, types);
+        Result<void> added = type ? AddItem(fullPath, fullKey, parent, type.Value())
+                                  : Result<void>::Failure(type.Error());
+        if (!added) {
+            Clear();
+            return added;
+        }
     }
 
     SortChildren();
-    uint32 select = roots_.IsEmpty() ? AssetBrowserNoFolder : roots_[0];
-    StringView wanted = selectedKey.View();
-    while (!wanted.IsEmpty()) {
-        if (const uint32* found = folderIndex_.Find(wanted)) {
-            select = *found;
-            break;
-        }
-
-        // 남은 가장 가까운 부모로 올라간다.
-        const usize name = NameOffset(wanted);
-        wanted = name == 0 ? StringView() : wanted.SliceBytes(0, name - 1);
-    }
-
-    if (select == AssetBrowserNoFolder) {
-        return Result<void>::Success();
-    }
-
-    return SelectFolder(session, select);
+    return Result<void>::Success();
 }
 
-Result<void> AssetBrowserModel::SelectFolder(EditorAssetSession& session, uint32 folder) noexcept {
-    if (folder >= folders_.Size()) {
+bool AssetBrowserModel::IsShown(uint32 folder, bool showEngine) const noexcept {
+    return showEngine || folders_[folder]->mount != AssetMount::Engine;
+}
+
+bool AssetBrowserModel::Precedes(uint64 left, uint64 right,
+                                 const AssetBrowserQuery& query) const noexcept {
+    const AssetBrowserViewEntry a = FindEntryByViewKey(left);
+    const AssetBrowserViewEntry b = FindEntryByViewKey(right);
+    if (a.folder != b.folder) {
+        return a.folder;
+    }
+
+    const auto nameOf = [this](const AssetBrowserViewEntry& entry) noexcept {
+        return entry.folder ? folders_[entry.index]->Name() : items_[entry.index]->Name();
+    };
+    const auto keyOf = [this](const AssetBrowserViewEntry& entry) noexcept {
+        return entry.folder ? folders_[entry.index]->key.View() : items_[entry.index]->key.View();
+    };
+    int compared = 0;
+    if (query.sort == AssetBrowserSortColumn::Type && !a.folder) {
+        compared = CompareIgnoringAsciiCase(types_[items_[a.index]->type]->name.View(),
+                                            types_[items_[b.index]->type]->name.View());
+    } else if (query.sort == AssetBrowserSortColumn::Path) {
+        compared = StringView::CompareBytes(keyOf(a), keyOf(b));
+    }
+
+    if (compared == 0) {
+        compared = CompareIgnoringAsciiCase(nameOf(a), nameOf(b));
+    }
+
+    if (compared != 0) {
+        return query.ascending ? compared < 0 : compared > 0;
+    }
+
+    // 같은 값은 경로 비교 키 오름이다(방향과 무관 — 22.5절 ST8a4 4).
+    return StringView::CompareBytes(keyOf(a), keyOf(b)) < 0;
+}
+
+Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
+                                        Array<uint64>& out) const noexcept {
+    out.Clear();
+    if (query.folder != AssetBrowserNoFolder && query.folder >= folders_.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    selected_ = folder;
-    return CollectItems(session);
-}
-
-Result<void> AssetBrowserModel::CollectItems(EditorAssetSession& session) noexcept {
-    items_.Clear();
-    Array<const AssetIndexEntry*> entries(allocator_);
-    if (auto listed =
-            session.Service().Index().ListUnder(folders_[selected_]->path.View(), false, entries);
-        !listed) {
-        return listed;
-    }
-
-    for (const AssetIndexEntry* entry : entries) {
-        auto made = UniquePtr<AssetBrowserItem>::TryMake(allocator_, allocator_);
-        Result<void> stored = made ? made.Value()->path.TryAssign(entry->path.View())
-                                   : Result<void>::Failure(made.Error());
-        if (stored) {
-            made.Value()->nameOffset = NameOffset(made.Value()->path.View());
-            stored = items_.TryPushBack(Move(made.Value()));
+    const bool filtering = !query.search.IsEmpty() || query.types.Size() != 0;
+    const auto push = [&out](uint64 key) noexcept { return out.TryPushBack(key); };
+    if (!filtering) {
+        // 하위 폴더(All이면 보이는 뿌리)와 바로 아래 에셋이다.
+        const Array<uint32>& children =
+            query.folder == AssetBrowserNoFolder ? roots_ : folders_[query.folder]->children;
+        for (const uint32 child : children) {
+            if (IsShown(child, query.showEngine)) {
+                if (auto pushed = push(folders_[child]->viewKey); !pushed) {
+                    out.Clear();
+                    return pushed;
+                }
+            }
         }
 
-        if (!stored) {
-            items_.Clear();
-            return stored;
+        if (query.folder != AssetBrowserNoFolder) {
+            for (const UniquePtr<AssetBrowserItem>& item : items_) {
+                if (item->folder == query.folder) {
+                    if (auto pushed = push(item->viewKey); !pushed) {
+                        out.Clear();
+                        return pushed;
+                    }
+                }
+            }
+        }
+    } else {
+        for (const UniquePtr<AssetBrowserItem>& item : items_) {
+            if (!IsShown(item->folder, query.showEngine) || !IsBelow(item->folder, query.folder) ||
+                !item->Name().Contains(query.search, StringComparison::IgnoreAsciiCase)) {
+                continue;
+            }
+
+            bool typeShown = query.types.Size() == 0;
+            for (const StringView name : query.types) {
+                typeShown = typeShown || types_[item->type]->name.View() == name;
+            }
+
+            if (typeShown) {
+                if (auto pushed = push(item->viewKey); !pushed) {
+                    out.Clear();
+                    return pushed;
+                }
+            }
         }
     }
 
+    out.Sort([this, &query](uint64 left, uint64 right) noexcept {
+        return Precedes(left, right, query);
+    });
     return Result<void>::Success();
 }
 

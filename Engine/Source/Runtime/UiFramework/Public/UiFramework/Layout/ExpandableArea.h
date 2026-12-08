@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ExpandableAreaStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
@@ -28,14 +29,16 @@ class TextShaper;
 //
 // 사용 예:
 //   auto area = SharedPtr<ExpandableArea>::TryMake(allocator, allocator, shaper);
-//   (void)area.Value()->Initialize({.title = "Transform", .body = transformRows});
+//   (void)area.Value()->Initialize({.title = Loc("Details.Transform", "Transform"),
+//                                   .body = transformRows});
 class ROCKS_UIFRAMEWORK_API ExpandableArea final : public Element {
     ROCKS_UI_ELEMENT(ExpandableArea, Element)
 
 public:
     struct Args {
-        // 제목이다(머리 내용이 있으면 쓰지 않는다 — 제목에는 셰이퍼가 있어야 한다).
-        StringView title{};
+        // 제목이다(창의 언어를 따른다. 머리 내용이 있으면 쓰지 않는다 — 제목에는 셰이퍼가 있어야
+        // 한다).
+        Text title{};
         SharedPtr<Element> header{};
         SharedPtr<Element> body{};
         bool initiallyCollapsed = false;

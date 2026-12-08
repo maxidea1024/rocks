@@ -83,20 +83,22 @@ Result<SharedPtr<Element>> TextComboBox::MakeOption(usize index) noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    StringView text = options_[index].View();
-    String custom(allocator_);
+    Text text;
     if (labelFor_) {
-        auto made = labelFor_.Execute(index, custom);
-        if (!made) {
-            Log::Warning(LogTextComboBox, "The label for combo option {Index} failed: {Error}",
-                         index, ErrorCodeName(made.Error()));
-            return Result<SharedPtr<Element>>::Failure(made.Error());
+        text = labelFor_.Execute(index);
+        if (!text.IsValid()) {
+            Log::Warning(LogTextComboBox, "The label for combo option {Index} is not a valid text",
+                         index);
+            return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
         }
-
-        text = custom.View();
+    } else {
+        text = Text::FromValue(options_[index].View());
+        if (!text.IsValid()) {
+            return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(text), fontSize_);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
