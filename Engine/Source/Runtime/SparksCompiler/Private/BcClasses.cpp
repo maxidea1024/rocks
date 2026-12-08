@@ -412,6 +412,8 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
 
             // 이벤트: 인자 서술자(선언의 매개변수 노드 — LC6a 리뷰 S6, 전체 심볼을 훑지 않는다).
             StringBuilder<128> arguments(checker_.allocator_);
+            // 형식 16: 매개변수 이름(`,`로 잇는다 — `_`는 그대로, 엔진 schema 이름 — 13장 d2c1).
+            StringBuilder<128> names(checker_.allocator_);
             bool first = true;
             const uint32 parameters = tree.Child(member, 3);
             for (const uint32 parameter :
@@ -421,18 +423,24 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                 }
 
                 arguments.Append(first ? "" : ",");
+                names.Append(first ? "" : ",");
                 first = false;
                 AppendDescriptor(arguments, c_.NodeType(module_, tree.Child(parameter, 1)));
+                const uint32 nameNode = tree.Child(parameter, 0);
+                names.Append(nameNode != NoNode && tree.Node(nameNode).kind == SyntaxKind::Name
+                                 ? checker_.binder_.NodeText(module_, nameNode)
+                                 : StringView("_"));
             }
 
-            if (arguments.HasFailed()) {
-                Fail(arguments.Status().Error());
+            if (arguments.HasFailed() || names.HasFailed()) {
+                Fail(arguments.HasFailed() ? arguments.Status().Error() : names.Status().Error());
                 return NoBytecodeIndex;
             }
 
             BytecodeEvent event;
             event.name = AddString(c_.symbols_[memberSymbol].name);
             event.arguments = first ? NoBytecodeIndex : AddString(arguments.View());
+            event.parameters = first ? NoBytecodeIndex : AddString(names.View());
             // 형식 15(ScriptRuntime 13장 d2-D1): 엔진 이벤트 필드의 FieldId(발급 대기면 0).
             event.id = memberSymbol < c_.symbolIds_.Size() ? c_.symbolIds_[memberSymbol]
                                                            : BytecodeStableId{};

@@ -217,6 +217,9 @@ struct SoundGraphServices {
     uint64 logWrite = 0;
     uint64 logRead = 0;
     uint64 logDropped = 0;
+    // Get WaveTable From Bank가 버퍼보다 큰 bank를 섞지 못하고 floor entry를 그대로 낸 수(누계 —
+    // 3.57.47절 f10e1, AudioRT가 원자로 올린다)다.
+    uint64 waveTableUnblended = 0;
 };
 
 // 로그 기록을 넣는다(AudioRT). 가득 차면 버리고 logDropped를 올린 뒤 거짓이다.

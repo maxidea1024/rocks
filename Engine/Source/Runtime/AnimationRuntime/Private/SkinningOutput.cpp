@@ -119,7 +119,21 @@ Result<void> SkinningMatrixHistory::BeginFrame(uint32 boneCount, uint64 layoutKe
     previousValid_ = continuous && !invalidateRequested_;
     layoutKey_ = layoutKey;
     frame_ = frame;
+    inFrame_ = true;
     return Result<void>::Success();
+}
+
+Span<SkinningMatrix> SkinningMatrixHistory::RewritePrevious() noexcept {
+    ROCKS_ASSERT(inFrame_);
+    if (invalidateRequested_) {
+        return {};
+    }
+
+    // BeginFrame이 이전 용량을 현재 길이만큼 잡았다.
+    const bool resized = previous_.TryResize(current_.Size()).IsOk();
+    ROCKS_ASSERT(resized);
+    previousValid_ = true;
+    return previous_.View();
 }
 
 void SkinningMatrixHistory::EndFrame() noexcept {
@@ -134,6 +148,7 @@ void SkinningMatrixHistory::EndFrame() noexcept {
     previousValid_ = true;
     invalidateRequested_ = false;
     hasFrame_ = true;
+    inFrame_ = false;
 }
 
 void MarkMorphDrivenTargets(Span<const SkinnedMorphTarget> targets, Span<const Name> morphCurves,

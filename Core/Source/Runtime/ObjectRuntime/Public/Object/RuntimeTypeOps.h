@@ -1121,12 +1121,14 @@ struct EventSubscriber {
 //   (ED17). parameters는 칸마다 값 연산이다(FunctionCall 쓰기·읽기와 같은 RuntimeParameterOps).
 // - frameLayout: 발행 frame의 기대 배치(FunctionSignatureMatches에 넘겨 바인딩 후보 함수를 거른다 —
 //   에디터 목록). 생성 코드는 정적 저장소, host는 클래스 레코드다(context와 같은 수명 — 등록은
-//   포인터를 그대로 복사한다).
+//   포인터를 그대로 복사하고 digest·error 칸을 확인한다).
 struct RuntimeEventOps {
     Guid fieldId{};
     // thunk 문맥이다(ScriptRuntime 13장 d2-D2 — 객체 밖 필드 XF-D4와 같은 방법). 생성 thunk는 쓰지
-    // 않는다(null). host 연산표는 이벤트마다 자기 항목을 가리킨다. 가리키는 저장소는 frameLayout과
-    // 같이 RuntimeTypeOps::module이 지키는 수명이다(host는 클래스 레코드).
+    // 않는다(null). host 연산표는 이벤트마다 자기 항목을 가리킨다. 가리키는 저장소(와 host
+    // frameLayout)는 그 타입 레코드가 retire될 때까지 살아야 한다 — 교체(RegisterRevision) 뒤에도
+    // 옛 레코드의 lease가 남아 있으면 옛 연산표가 불린다(ExternalFieldStorage 6절 교체 뒤 문맥과
+    // 같다).
     const void* context = nullptr;
     Result<DelegateHandle> (*bind)(const RuntimeEventOps& self, ObjectRegistry& registry,
                                    const ObjectAccessContext& access, ObjectHandle publisher,

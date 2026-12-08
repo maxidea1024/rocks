@@ -669,6 +669,8 @@ private:
         UniquePtr<soundgraph::SoundGraphServices> graphServices;
         // 로그 링에서 이미 센 버린 기록 수(graphLogDropped 증분)와 로그 줄의 재생 id다(f7a2).
         uint64 graphLogDroppedSeen = 0;
+        // 이미 센 WaveTable Get 섞지 못한 수(graphWaveTableUnblended 증분 — 3.57.47절 f10e1)다.
+        uint64 graphWaveTableUnblendedSeen = 0;
         uint64 graphPlaybackId = 0;
         // 모듈레이터 칸(graphServices->modulation)마다 잡은 ModulationSystem 칸이다(3.57.44절 f7c —
         // clip 칸을 놓을 때 놓는다).

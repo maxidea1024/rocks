@@ -74,12 +74,13 @@ t65 = "Hum"
 t66 = "LoopHandle?"
 t67 = "Opened"
 t68 = "x"
-t69 = "x,f64>void"
-t70 = "Actor.Damaged"
-t71 = "Owner"
-t72 = "Damaged"
-t73 = "sparks 0.4.0"
-t74 = "Main"
+t69 = "by"
+t70 = "x,f64>void"
+t71 = "Actor.Damaged"
+t72 = "Owner"
+t73 = "Damaged"
+t74 = "sparks 0.4.0"
+t75 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Door.Cue args ">x"
@@ -119,7 +120,7 @@ class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init base 5a7e0000000000
   hook Enable Door.on Enable
   hook Disable Door.on Disable
   handler Owner.Damaged Door.on Owner.Damaged await skipWhileBusy ref15 -> ref20
-  event Opened args "x"
+  event Opened args "x" params "by"
 
 function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
   body e213c7b502b75d72b3cc5d2ba1728ede765a2737b94a879a7a4ac31ee9b68a62
