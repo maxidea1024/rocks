@@ -45,7 +45,7 @@ UE는 정수 15개를 목록·타일·트리에 나란히 두고 Add(끝에 더�
   - 상태 글자(세 보기의 고른 수·항목 수 — 어느 보기에서 골라도 맞춘다).
 - 왼쪽 단추에 트리 Expand All·Collapse All(16.5절)을 더한다. 행 끌어 놓기 표시는 Drag & Drop 탭 견본이 보인다.
 - UE 차이(기록): UE 탭은 `TArray`·`TObservableArray`·공유 Observable 원본을 함께 보이고 Observable은 보기가 스스로 갱신된다. Rocks 목록은 원본 바뀜을 `Refresh`로 알린다(관찰 원본 대응은 없다 — 변경 통지 CN5 단계에서 다시 본다). UE 트리는 자식 99에도 99를 붙여 끝없이 펼쳐지지만 갤러리는 한 단계다.
-- 아래: 열 머리 목록(`HeaderRow` + 다열 행 — Name·Value·Kind, 정렬·열 숨기기·막대 칸 맞춤 `SetHeaderRow`). 행 문맥 메뉴는 Outliner·Content Browser 견본이 이미 보인다(여기서는 두지 않는다).
+- 아래: 열 머리 목록(`HeaderRow` + 다열 행 — Name·Value·Kind, 정렬·열 숨기기·막대 칸 맞춤 `SetHeaderRow`). 행 문맥 메뉴는 Outliner 견본이 이미 보인다(여기서는 두지 않는다 — Content Browser 견본은 Rocks Strata ST8a6에서 지웠다).
 - 행 상태 색은 목록 기본(선택 바탕·hover)이다. 비활성 창의 선택색은 창을 옮겨 사람이 본다.
 - self-test(번호는 16.8절 표 다음 번호): Add·Remove 뒤 세 보기 항목 수, 선택 방식 Multi에서 SelectAll, 정렬 머리 누름 뒤 첫 행, 막대 Always 보임.
 
