@@ -53,7 +53,8 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     const Optional<VectorImageKey> icon = args.icon ? args.icon : style.icon;
     fontSizeFromArgs_ = args.fontSize > 0;
     fontSize_ = fontSizeFromArgs_ ? args.fontSize : style.text.font.size;
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.text), fontSize_);
+    Text text = Text::FromValue(args.text);
+    auto label = MakePlainLabel(allocator_, shaper_, text, fontSize_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!label || !row) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
@@ -129,6 +130,7 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     gap_ = gap.Value();
     arrow_ = arrow;
     argIcon_ = args.icon;
+    text_ = Move(text);
     onClicked_ = Move(args.onClicked);
     kind_ = args.kind;
     return ApplyLook();
@@ -186,11 +188,13 @@ Result<void> ActionButton::SetText(StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(text), fontSize_);
+    Text next = Text::FromValue(text);
+    auto shaped = BindPlainLabel(*label_, shaper_, next, fontSize_);
     if (!shaped) {
         return shaped;
     }
 
+    text_ = Move(next);
     return ApplyLook();
 }
 
@@ -210,12 +214,16 @@ Frame* ActionButton::Icon() const noexcept {
     return icon_.Get();
 }
 
+Frame* ActionButton::DownArrow() const noexcept {
+    return arrow_.Get();
+}
+
 TextLabel* ActionButton::Label() const noexcept {
     return label_.Get();
 }
 
 Text ActionButton::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(GetText());
+    return text_.Clone();
 }
 
 void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {
@@ -227,8 +235,7 @@ void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {
     // 글자 크기를 인자로 주지 않았으면 종류 항목 크기를 따른다(바뀔 때만 다시 모양을 잡는다).
     const float size = LookStyle().text.font.size;
     if (!fontSizeFromArgs_ && size != fontSize_) {
-        Text text = Text::FromValue(GetText());
-        if (auto shaped = BindPlainLabel(*label_, shaper_, text, size); shaped) {
+        if (auto shaped = BindPlainLabel(*label_, shaper_, text_, size); shaped) {
             fontSize_ = size;
         } else {
             Log::Warning(LogActionButton, "The action button text could not be reshaped: {Error}",

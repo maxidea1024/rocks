@@ -1,5 +1,7 @@
 #include <SoundGraph/SoundGraphInstance.h>
 
+#include "SoundGraphBankSlots.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <SoundGraph/SoundGraphServices.h>
@@ -46,6 +48,13 @@ uint64 EncodeSoundValue(const SoundValue& value) noexcept {
     case SoundPinType::String:
         platform::MemoryCopy(&bits, &value.stringValue, sizeof(value.stringValue));
         break;
+    case SoundPinType::WaveTable:
+        // Float 배열 주소다(칸에 쓸 때 표 view로 푼다).
+        platform::MemoryCopy(&bits, &value.arrayValue, sizeof(value.arrayValue));
+        break;
+    case SoundPinType::WaveTableBank:
+        platform::MemoryCopy(&bits, &value.waveTableBankValue, sizeof(value.waveTableBankValue));
+        break;
     default:
         // 배열은 SoundGraphArray 주소다(칸에 쓸 때 view로 푼다).
         if (IsSoundArrayType(value.type)) {
@@ -78,6 +87,22 @@ void StoreSoundBits(void* slot, SoundPinType type, uint64 bits) noexcept {
         break;
     case SoundPinType::String:
         platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphString*));
+        break;
+    case SoundPinType::WaveTable: {
+        // Float 배열을 Float 표(finalValue 0)로 본다. FloatArray가 아니면 빈 표다.
+        const SoundGraphArray* array = nullptr;
+        platform::MemoryCopy(&array, &bits, sizeof(array));
+        SoundWaveTableView view;
+        if (array != nullptr && array->type == SoundPinType::FloatArray) {
+            view.data = array->storage.Data();
+            view.countAndDepth = array->count;
+        }
+
+        *static_cast<SoundWaveTableView*>(slot) = view;
+        break;
+    }
+    case SoundPinType::WaveTableBank:
+        platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphWaveTableBank*));
         break;
     default:
         if (IsSoundArrayType(type)) {
@@ -124,9 +149,10 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
                                        SharedPtr<const SoundGraphProgram> program,
                                        const SoundNodeEnvironment& environment) noexcept
     : allocator_(allocator), program_(Move(program)), environment_(environment),
-      clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator),
-      nodeResources_(allocator), values_(allocator), triggers_(allocator), triggersSeen_(allocator),
-      channels_(allocator), beatClockRefs_(allocator) {
+      clipPlayers_(allocator), bankArrays_(allocator), bankArrayIndex_(allocator),
+      pinAddresses_(allocator), nodeStates_(allocator), nodeResources_(allocator),
+      values_(allocator), triggers_(allocator), triggersSeen_(allocator), channels_(allocator),
+      beatClockRefs_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
@@ -152,10 +178,10 @@ SoundGraphInstance::~SoundGraphInstance() noexcept {
     }
 }
 
-Result<UniquePtr<SoundGraphInstance>>
-SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
-                              const SoundNodeEnvironment& environment, Allocator& allocator,
-                              SharedPtr<SoundGraphSharedStates> shared) noexcept {
+Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
+    SharedPtr<const SoundGraphProgram> program, const SoundNodeEnvironment& environment,
+    Allocator& allocator, SharedPtr<SoundGraphSharedStates> shared,
+    SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks) noexcept {
     using Made = Result<UniquePtr<SoundGraphInstance>>;
     if (!program || environment.blockFrames != SoundGraphBlockFrames) {
         return Made::Failure(ErrorCode::InvalidArgument);
@@ -178,6 +204,56 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
     // 미리 듣기는 공유하지 않는다(UE).
     instance.shared_ = environment.preview ? SharedPtr<SoundGraphSharedStates>() : Move(shared);
     const SoundGraphProgram& graph = *instance.program_;
+    // bank 표(3.57.47절 f10d1): 칸 수와 같은 표를 쥐고 bank 배열 상수의 주소 사본을 만든다.
+    if (graph.WaveTableBankSlots() != 0) {
+        if (!waveTableBanks || waveTableBanks->count != graph.WaveTableBankSlots()) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        instance.waveTableBanks_ = Move(waveTableBanks);
+    }
+
+    const Span<const SoundGraphArray> programArrays = graph.Arrays();
+    if (!instance.bankArrayIndex_.TryResize(programArrays.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize bankArrayCount = 0;
+    for (const SoundGraphArray& array : programArrays) {
+        bankArrayCount += array.type == SoundPinType::WaveTableBankArray ? 1 : 0;
+    }
+
+    // 사본 주소가 칸 값이 되므로 먼저 크기를 정한다.
+    Array<SoundValue> bankElements(allocator);
+    if (!instance.bankArrays_.TryReserve(bankArrayCount) ||
+        !bankElements.TryReserve(MaxSoundGraphArray)) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < programArrays.Size(); ++index) {
+        const SoundGraphArray& source = programArrays[index];
+        instance.bankArrayIndex_[index] = NoSoundSlot;
+        if (source.type != SoundPinType::WaveTableBankArray) {
+            continue;
+        }
+
+        bankElements.Clear();
+        for (uint32 element = 0; element < source.count; ++element) {
+            SoundValue value = SoundValue::Of(SoundPinType::WaveTableBank);
+            value.waveTableBankValue = instance.BankAt(ProgramBankSlot(source, element));
+            (void)bankElements.TryPushBack(value);
+        }
+
+        SoundGraphArray resolved(allocator);
+        resolved.type = SoundPinType::WaveTableBankArray;
+        if (auto filled = FillSoundGraphArray(resolved, bankElements.View()); !filled) {
+            return Made::Failure(filled.Error());
+        }
+
+        instance.bankArrayIndex_[index] = static_cast<uint32>(instance.bankArrays_.Size());
+        (void)instance.bankArrays_.TryPushBack(Move(resolved));
+    }
+
     // Clip Player가 있으면 상주 압축 clip 디코더 표를 둔다(3.57.34절).
     for (const SoundGraphNodeRecord& node : graph.Nodes()) {
         if (node.type->id == SoundClipPlayerNodeId &&
@@ -285,7 +361,8 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
 
     const Span<const SoundGraphInput> inputs = graph.Inputs();
     for (usize index = 0; index < inputs.Size(); ++index) {
-        instance.values_[index] = EncodeSoundValue(inputs[index].defaultValue);
+        instance.values_[index] =
+            EncodeSoundValue(instance.ResolveTableValue(inputs[index].defaultValue));
         instance.triggers_[index] = 0;
         instance.triggersSeen_[index] = 0;
     }
@@ -373,10 +450,38 @@ void* SoundGraphInstance::SlotAddress(uint32 slot) const noexcept {
     return arena_ + program_->Slots()[slot].offset;
 }
 
+const SoundGraphWaveTableBank* SoundGraphInstance::BankAt(int32 slot) const noexcept {
+    if (slot < 0 || !waveTableBanks_ || static_cast<uint32>(slot) >= waveTableBanks_->count) {
+        return nullptr;
+    }
+
+    return waveTableBanks_->banks[slot].Get();
+}
+
+SoundValue SoundGraphInstance::ResolveTableValue(SoundValue value) const noexcept {
+    if (value.type == SoundPinType::WaveTableBank) {
+        value.waveTableBankValue = BankAt(value.intValue);
+    } else if (value.type == SoundPinType::WaveTableBankArray && value.arrayValue != nullptr) {
+        const Span<const SoundGraphArray> arrays = program_->Arrays();
+        for (usize index = 0; index < arrays.Size(); ++index) {
+            if (&arrays[index] == value.arrayValue) {
+                value.arrayValue = bankArrayIndex_[index] != NoSoundSlot
+                                       ? &bankArrays_[bankArrayIndex_[index]]
+                                       : nullptr;
+                break;
+            }
+        }
+    }
+
+    return value;
+}
+
 Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value) noexcept {
     const Span<const SoundGraphInput> inputs = program_->Inputs();
     if (input >= inputs.Size() || inputs[input].type != value.type ||
-        !IsSoundValueType(value.type)) {
+        !IsSoundValueType(value.type) ||
+        (value.type == SoundPinType::WaveTable && value.arrayValue != nullptr &&
+         value.arrayValue->type != SoundPinType::FloatArray)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -408,7 +513,7 @@ Result<void> SoundGraphInstance::Trigger(uint32 input) noexcept {
 void SoundGraphInstance::ApplyConstants() noexcept {
     for (const SoundGraphConstant& constant : program_->Constants()) {
         StoreSoundBits(SlotAddress(constant.slot), constant.value.type,
-                       EncodeSoundValue(constant.value));
+                       EncodeSoundValue(ResolveTableValue(constant.value)));
     }
 }
 
