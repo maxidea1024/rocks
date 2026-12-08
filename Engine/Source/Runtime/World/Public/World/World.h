@@ -637,6 +637,11 @@ public:
 
     // Settle가 되풀이하는 최대 횟수다.
     static constexpr uint32 MaxSettlePasses = 8;
+    // Tick 안 파괴 정리(PreRender 끝 정리와 우회 파괴 복구 뒤 정리)가 프레임마다 나눠 쓰는 round
+    // 수다(Docs/Design/EngineRuntime 7.4절 ERD98). round 하나는 그 round 시작 때 큐에 있던
+    // 항목만큼이고, 다 쓰면 남은 항목은 다음 프레임 정리로
+    // 넘어간다(WorldStats::deferredDestroyFrames). Settle·EndPlay·Shutdown의 정리는 빌 때까지 한다.
+    static constexpr uint32 MaxFrameDestroyRounds = 64;
 
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
@@ -1375,7 +1380,16 @@ private:
     // 다음 프레임 시작에 시작하도록 큐에 넣는다(중복 없이).
     void QueueComponentStart(ObjectHandle component) noexcept;
     void ProcessStarts() noexcept;
+    // 파괴 큐가 빌 때까지 정리한다(Tick 밖 정리 — Settle·EndPlay·Shutdown).
     void FlushDestroys() noexcept;
+    // Tick 안 정리다: rounds가 남은 동안 round를 돌고 쓴 만큼 줄인다. 큐가 비었으면 참이다.
+    bool FlushDestroys(uint32& rounds) noexcept;
+    // 그 round 시작 때 두 큐에 있던 항목만 정리한다(Component 큐 → Actor 큐, 각 요청 순서). 처리 중
+    // 더해진 항목은 다음 round 몫이다.
+    void FlushDestroyRound() noexcept;
+    // Tick 안 정리가 큐를 비우지 못했으면(emptied 거짓) 넘긴 프레임을 세고 넘김이 시작된 프레임에
+    // Warning을 남긴다. 넘김 뒤 큐가 비면(Tick 정리든 상한 없는 정리든) Info로 요약하고 되돌린다.
+    void NoteCarriedDestroys(bool emptied) noexcept;
     // owner(actor의 Borrow 안)의 대표와 선언 subobject 소유 필드(Docs/Design/Prefab 10.7절)가
     // component면 Registry 참조 쓰기로 비운다. component가 null이면 아무것도 하지 않는다.
     void ClearComponentFields(ObjectHandle actor, Actor& owner, ObjectHandle component) noexcept;
@@ -1679,6 +1693,9 @@ private:
     uint64 tickNanoseconds_ = 0;
     uint32 skippedTicks_ = 0;
     uint32 repairedBypasses_ = 0;
+    uint32 deferredDestroyFrames_ = 0;
+    // 지금 이어지는 넘김의 프레임 수다(0이면 넘김 없음 — 끝날 때 요약 경고에 쓴다).
+    uint32 destroyCarryFrames_ = 0;
     // (객체 slot × 4 + hook) → 선언이다. 순환 검사 방문 번호와 탐색 스택은 재사용한다.
     HashMap<uint64, TickDeclarations> tickDeclarations_{allocator_};
     uint32 tickDeclarationMark_ = 0;

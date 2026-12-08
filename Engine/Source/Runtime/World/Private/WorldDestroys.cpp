@@ -254,69 +254,122 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 }
 
+void World::FlushDestroyRound() noexcept {
+    // 정리 hook이 다른 파괴를 요청할 수 있다. 이 round는 시작 때 있던 항목만 처리하고, 처리 중
+    // 추가된 항목은 다음 round로 넘긴다(Docs/Design/EngineRuntime 7.4절 ERD98 — round 경계).
+    const usize components = destroyComponents_.Size();
+    const usize actors = destroyActors_.Size();
+    for (usize index = 0; index < components; ++index) {
+        const ObjectHandle component = destroyComponents_[index];
+        auto owner =
+            With<Component>(component, [](Component& value) noexcept { return value.owner_; });
+        if (owner) {
+            // 소유 Actor도 파괴 대기면 Actor 정리에서 함께 처리한다.
+            const ActorRecord* record = FindActorRecord(owner.Value());
+            if (record == nullptr || record->state != ActorState::PendingDestroy) {
+                DestroyComponentNow(owner.Value(), component, false);
+            }
+
+            continue;
+        }
+
+        // World API 밖에서 파괴되어 접근할 수 없으면 Component 색인으로 소유 Actor를 찾아
+        // 간선과 Tick 등록만 정리한다(Actor를 훑지 않는다). 색인에 없으면 이미 정리됐다(중복
+        // 항목).
+        const ComponentRecord* entry = componentRecords_.Find(component.slot);
+        if (entry == nullptr || entry->component != component) {
+            continue;
+        }
+
+        const ObjectHandle actor = entry->actor;
+        const ActorRecord* ownerRecord = FindActorRecord(actor);
+        if (ownerRecord != nullptr && ownerRecord->state == ActorState::PendingDestroy) {
+            // 소유 Actor 정리가 레코드의 목록으로 함께 정리한다.
+            continue;
+        }
+
+        ForgetComponent(component);
+        // 대표였다면 함께 비운다(우회 파괴된 객체를 root가 붙잡아 좀비로 남지 않게).
+        auto detached = With<Actor>(actor, [&](Actor& value) noexcept {
+            ClearComponentFields(actor, value, component);
+            return objects_.RemoveReference(Access(), actor, value.components_, component);
+        });
+        if (detached && componentCount_ != 0) {
+            --componentCount_;
+        }
+
+        if (ActorRecord* owner = FindActorRecord(actor)) {
+            const usize at = owner->components.Find(component);
+            if (at != Array<ObjectHandle>::NotFound) {
+                auto removed = owner->components.TryRemoveAt(at);
+                (void)removed;
+            }
+        }
+    }
+
+    // 앞의 components개를 뗀다(뒤에 더해진 항목은 요청 순서대로 남는다). 줄이기만 하므로 실패하지
+    // 않는다.
+    if (auto removed = destroyComponents_.TryRemoveAt(0, components); !removed) {
+        platform::Fatal("World could not drop processed Component destroy requests");
+    }
+
+    for (usize index = 0; index < actors; ++index) {
+        DestroyActorNow(destroyActors_[index]);
+    }
+
+    if (auto removed = destroyActors_.TryRemoveAt(0, actors); !removed) {
+        platform::Fatal("World could not drop processed Actor destroy requests");
+    }
+}
+
 void World::FlushDestroys() noexcept {
     HookScope hooks(*this);
-    // 정리 hook이 다른 파괴를 요청할 수 있으므로 두 큐가 빌 때까지 반복한다. 크기를 매번 다시 읽어
-    // 처리 중에 추가된 항목도 이번 정리에서 처리한다.
     while (destroyComponents_.Size() != 0 || destroyActors_.Size() != 0) {
-        for (usize index = 0; index < destroyComponents_.Size(); ++index) {
-            const ObjectHandle component = destroyComponents_[index];
-            auto owner =
-                With<Component>(component, [](Component& value) noexcept { return value.owner_; });
-            if (owner) {
-                // 소유 Actor도 파괴 대기면 Actor 정리에서 함께 처리한다.
-                const ActorRecord* record = FindActorRecord(owner.Value());
-                if (record == nullptr || record->state != ActorState::PendingDestroy) {
-                    DestroyComponentNow(owner.Value(), component, false);
-                }
-
-                continue;
-            }
-
-            // World API 밖에서 파괴되어 접근할 수 없으면 Component 색인으로 소유 Actor를 찾아
-            // 간선과 Tick 등록만 정리한다(Actor를 훑지 않는다). 색인에 없으면 이미 정리됐다(중복
-            // 항목).
-            const ComponentRecord* entry = componentRecords_.Find(component.slot);
-            if (entry == nullptr || entry->component != component) {
-                continue;
-            }
-
-            const ObjectHandle actor = entry->actor;
-            const ActorRecord* ownerRecord = FindActorRecord(actor);
-            if (ownerRecord != nullptr && ownerRecord->state == ActorState::PendingDestroy) {
-                // 소유 Actor 정리가 레코드의 목록으로 함께 정리한다.
-                continue;
-            }
-
-            ForgetComponent(component);
-            // 대표였다면 함께 비운다(우회 파괴된 객체를 root가 붙잡아 좀비로 남지 않게).
-            auto detached = With<Actor>(actor, [&](Actor& value) noexcept {
-                ClearComponentFields(actor, value, component);
-                return objects_.RemoveReference(Access(), actor, value.components_, component);
-            });
-            if (detached && componentCount_ != 0) {
-                --componentCount_;
-            }
-
-            if (ActorRecord* owner = FindActorRecord(actor)) {
-                const usize at = owner->components.Find(component);
-                if (at != Array<ObjectHandle>::NotFound) {
-                    auto removed = owner->components.TryRemoveAt(at);
-                    (void)removed;
-                }
-            }
-        }
-
-        destroyComponents_.Clear();
-
-        for (usize index = 0; index < destroyActors_.Size(); ++index) {
-            DestroyActorNow(destroyActors_[index]);
-        }
-
-        destroyActors_.Clear();
+        FlushDestroyRound();
     }
 
     FinishLevelDestroys();
+    // Tick이 넘긴 항목을 여기서 다 비웠으면 넘김이 끝난 것이다(Settle·EndPlay·Shutdown — 요약을
+    // 지금 남긴다).
+    NoteCarriedDestroys(true);
+}
+
+bool World::FlushDestroys(uint32& rounds) noexcept {
+    HookScope hooks(*this);
+    while (rounds != 0 && (destroyComponents_.Size() != 0 || destroyActors_.Size() != 0)) {
+        FlushDestroyRound();
+        --rounds;
+    }
+
+    // 넘기는 항목이 남아도 소속 Actor가 모두 정리된 Level은 회수한다.
+    FinishLevelDestroys();
+    return destroyComponents_.Size() == 0 && destroyActors_.Size() == 0;
+}
+
+void World::NoteCarriedDestroys(bool emptied) noexcept {
+    if (!emptied) {
+        ++deferredDestroyFrames_;
+        if (destroyCarryFrames_++ == 0) {
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Destroy cleanup used its {Rounds} rounds this frame; {Components} "
+                         "Component and {Actors} Actor destroy requests carry over to the next "
+                         "frame ({Code})",
+                         MaxFrameDestroyRounds, destroyComponents_.Size(), destroyActors_.Size(),
+                         DiagDestroyCleanupDeferred);
+        }
+
+        return;
+    }
+
+    if (destroyCarryFrames_ != 0) {
+        LogContextScope context("World", Name());
+        Log::Info(LogWorld,
+                  "Destroy cleanup caught up after carrying requests over for {Frames} frames "
+                  "({Code})",
+                  destroyCarryFrames_, DiagDestroyCleanupDeferred);
+        destroyCarryFrames_ = 0;
+    }
 }
 
 Result<void> World::CheckSettle() const noexcept {

@@ -81,8 +81,8 @@
   - **프레임 끝 정리 반복 상한(SE-W3):**
     - 지금 `FlushDestroys`는 정리 hook이 낸 새 파괴를 큐가 빌 때까지 같은 정리에서 처리한다. 스크립트 Destroy hook이 파괴를 계속 내면 프레임이 끝나지 않는다.
     - Tick 안의 정리는 프레임마다 round 64회까지로 한다(SL 5.4절 적용 루프 64회와 같은 수 — 이름 있는 상수 `MaxFrameDestroyRounds`). Tick 안 정리는 둘이다: PreRender 끝 파괴 정리와 우회 파괴 복구 뒤 정리(위에서 GC 조각 밖으로 옮긴 것). 둘이 한 프레임 예산을 나눠 쓴다(첫 정리가 60 round를 쓰면 둘째는 4 round).
-    - round 하나는 그 round 시작 때 두 큐(Component·Actor)에 있던 항목만큼이다. 처리 중 더해진 항목은 다음 round로 넘긴다(요청 순서는 그대로다). 지금은 Component 큐를 처리하는 중 더해진 항목도 같은 회차에 처리한다 — round 경계만 바뀌고 처리 순서(Component 큐 → Actor 큐, 각 요청 순서)는 같다.
-    - 예산을 다 쓰고 남은 항목은 큐에 둔 채 다음 프레임 정리로 넘긴다. 넘긴 프레임마다 `WorldStats::deferredDestroyFrames`를 하나 센다. Warning은 넘김이 시작된 프레임에 한 번(남은 Component·Actor 수), 넘김 없이 정리가 끝난 첫 프레임에 한 번(넘긴 프레임 수 요약) 남긴다 — 끝없는 사슬이 프레임마다 경고를 쌓지 않는다.
+    - round 하나는 그 round 시작 때 두 큐(Component·Actor)에 있던 항목만큼이다. 처리 중 더해진 항목은 다음 round로 넘긴다(요청 순서는 그대로다). round 안은 Component 큐 → Actor 큐, 각 요청 순서다. 달라지는 hook 순서 하나: 지금은 Component 큐를 처리하는 중 더해진 Component도 같은 회차, 그 회차 Actor 큐 앞에 처리했으나 이제는 다음 round(그 Actor 큐 뒤)다(구현 리뷰 — 시험으로 단언).
+    - 예산을 다 쓰고 남은 항목은 큐에 둔 채 다음 프레임 정리로 넘긴다. 넘긴 프레임마다 `WorldStats::deferredDestroyFrames`를 하나 센다. Warning은 넘김이 시작된 프레임에 한 번(남은 Component·Actor 수)이고, 넘긴 큐가 비면(Tick 정리든 Settle·EndPlay·Shutdown의 상한 없는 정리든) 그 자리에서 Info로 넘긴 프레임 수를 요약한다 — 끝없는 사슬이 프레임마다 경고를 쌓지 않는다.
     - **남은 항목의 안전(리뷰 must 2):** 파괴 요청과 정리 사이 상태는 지금도 한 프레임 안에 있다. 넘김은 그 상태를 프레임 너머로 늘릴 뿐 새 상태를 만들지 않는다.
       - Actor: 레코드가 PendingDestroy다. Tick 등록을 요청 때 뗐고, 시작 처리는 Initialized만 시작한다. 활성 전환(`SetActorEnabled`)은 지금처럼 효과 없이 성공하고 Component 추가는 `Destroyed`로 거부한다.
       - Component(Actor는 살아 있음): 상태가 PendingDestroy(`DestroyComponent`가 바로 바꾼다)이고 Tick 등록을 그때 뗐다. 시작 처리는 Initialized Component만 시작하고(`StartComponent`), `SetComponentEnabled`는 효과 없이 성공한다(지금 규칙). 엔진 이벤트 발행 대상에서 빼는 것은 스크립트 bridge 몫이다(EI3b2 PendingDestroyQuery — 스크립트 hook·handler는 PendingDestroy 대상에 돌지 않는다).

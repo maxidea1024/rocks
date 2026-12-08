@@ -16,15 +16,10 @@ void World::RequestFullCollection() noexcept {
 }
 
 void World::StepGarbageCollection() noexcept {
-    // World API 밖에서 파괴된 Actor·Component·Level을 매 프레임 GC step 전에 정리한다. World 객체의
-    // 회수는 World 루트·Level 배열·Actor의 components 간선에서 끊긴 뒤에만 일어나고 그 간선을 끊는
-    // 것은 World 정리뿐이라, 우회 파괴가 언제 일어나든(Tick·OnDestroy hook 안 포함) 여기 전에
-    // 회수되지 않는다. 매 프레임인 이유는 cycle 시작 전에만 보면 다른 World 파괴가 없을 때 GC가
-    // 돌지 않아 영영 정리하지 않기 때문이다. 그 Component가 Level 클러스터의 고아 소속으로 남지
-    // 않게도 한다(13.3·13.8절). 목록이 비면 잠금 한 번이다(엔진 런타임 7.4절).
-    if (RepairBypassedObjects()) {
-        FlushDestroys();
-    }
+    // World API 밖에서 파괴된 Actor·Component·Level의 복구와 정리는 Tick이 이 조각 앞(엔진 단계
+    // ScriptFrameEnd 앞)에서 한다(엔진 런타임 7.4절 ERD98 — 프레임 끝 자리 뒤에 수명 hook이 돌지
+    // 않게). 정리가 프레임 예산으로 다음 프레임에 넘긴 항목은 World 간선이 붙잡아 여기서 회수되지
+    // 않는다.
 
     // 회수 대기를 예산만큼 먼저 회수한다(GC 설계 17.3절). 전체 수집의 회수가 이 프레임에 다
     // 빠졌으면 쥐고만 있는 메모리를 돌려준다.

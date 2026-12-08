@@ -180,10 +180,12 @@ enum class TickEdgeSource : uint8 {
     Framework = 1 << 2
 };
 
-// 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7). 열거 순서가 실행
-// 순서다: Physics 단계의 고정 스텝마다(그 스텝의 사용자 Fixed hook 뒤) PhysicsSimulate, Physics
-// 단계 끝(고정 스텝 뒤, 프레임에 한 번) PhysicsResults → SkeletalPhysicsFinalize, LateUpdate 단계
-// 시작 Timers → TickableSubsystems → CameraUpdate.
+// 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD98). 한 프레임의
+// 실행 순서: ScriptInput(시계 진행 뒤, 시작 처리 앞) → 고정 스텝마다 ScriptFixedResume(그 스텝의
+// 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
+// PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
+// 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝 파괴 정리 뒤, GC
+// 앞). 열거 값은 등록 번호다(실행 순서와 다르다).
 enum class EngineStage : uint8 {
     // 물리 장면을 고정 스텝 하나만큼 진행한다(UE FStartPhysicsTickFunction). 문맥은 그 고정 스텝의
     // 것이다(deltaSeconds = 고정 스텝 길이, fixedStepIndex = 스텝 번호).
@@ -193,6 +195,19 @@ enum class EngineStage : uint8 {
     Timers,
     TickableSubsystems,
     CameraUpdate,
+    // 스크립트 입력 batch 자리다(ScriptRuntime 11장 14절 EI3a — SL 5.4절 1행). 문맥 phase는
+    // PrePhysics다. 여기서 Spawn한 Actor는 같은 프레임 시작 처리에서 OnStart를 받는다.
+    ScriptInput,
+    // 스크립트 고정 재개 자리다(SL 5.4절 4행). 고정 스텝마다 그 스텝의 사용자 Fixed hook 앞에 돌고
+    // 문맥은 그 고정 스텝의 것이다(PhysicsSimulate와 같다).
+    ScriptFixedResume,
+    // 물리 이벤트 batch → 스크립트 재개 자리다(SL 5.4절 5행). PostPhysics 단계 시작, PostPhysics
+    // Tick 항목 앞이다.
+    ScriptResume,
+    // 스크립트 프레임 끝 자리다(SL 5.4절 7행 — 남은 지연 요청·reload 경계). PreRender 끝의 파괴
+    // 정리와 우회 파괴 복구 정리 뒤, GC 조각 앞이다. 그 뒤 그 프레임에는 수명 hook이 돌지 않고,
+    // 여기서 요청한 파괴는 다음 프레임 정리에서 처리한다. 문맥 phase는 PreRender다.
+    ScriptFrameEnd,
     Count
 };
 
@@ -201,10 +216,12 @@ inline constexpr uint32 EngineStageCount = static_cast<uint32>(EngineStage::Coun
 // "PhysicsResults" 같은 엔진 단계 이름이다. 범위 밖이면 "Unknown"이다.
 ROCKS_WORLD_API const char* EngineStageName(EngineStage stage) noexcept;
 
-// 엔진 단계 콜백이다. context.phase는 그 자리의 단계(Physics·LateUpdate)이고, delta·pause 정보는 그
-// 프레임의 값이다. PhysicsSimulate만 그 고정 스텝의 값(고정 스텝 길이·스텝 번호)이다. pause 정책은
-// 콜백이 context.paused로 정한다(CameraUpdate는 pause 중 부르지 않는다). 실패는 그 프레임 Tick의
-// 실패로 돌아가고 WorldStats::engineStageFailures에 센다.
+// 엔진 단계 콜백이다. context.phase는 그 자리의 단계(PrePhysics·Physics·PostPhysics·LateUpdate·
+// PreRender)이고, delta·pause 정보는 그 프레임의 값이다. PhysicsSimulate·ScriptFixedResume만 그
+// 고정 스텝의 값(고정 스텝 길이·스텝 번호)이다. pause 정책은 콜백이 context.paused로
+// 정한다(CameraUpdate는 pause 중 부르지 않고, 고정 스텝 자리는 고정 스텝이 없으면 돌지 않는다).
+// 실패는 그 프레임 Tick의 실패로 돌아가고 WorldStats::engineStageFailures에 센다. 실패해도 뒤
+// 자리는 그대로 돈다.
 using EngineStageFunction = Result<void> (*)(World& world, const TickContext& context,
                                              void* user) noexcept;
 
@@ -272,6 +289,9 @@ struct WorldStats {
     // Registry를 직접 조작해 우회 파괴된 Actor·Component·Level을 World가 발견해(Tick 실행·파괴
     // 요청 목록) 정리로 돌린 누적 수다.
     uint32 repairedBypasses = 0;
+    // Tick 안 파괴 정리가 프레임 예산(World::MaxFrameDestroyRounds round)을 다 써서 남은 항목을
+    // 다음 프레임으로 넘긴 누적 프레임 수다(Docs/Design/EngineRuntime 7.4절 ERD98).
+    uint32 deferredDestroyFrames = 0;
     // 지금 살아 있는 Borrow 수다. Tick 밖에서 0이 아니면 외부 코드가 Borrow를 쥐고 있어 GC가
     // 미뤄진다.
     uint32 externalBorrows = 0;
