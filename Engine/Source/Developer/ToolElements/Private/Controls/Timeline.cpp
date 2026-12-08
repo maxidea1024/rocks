@@ -1,4 +1,6 @@
 #include <ToolElements/Controls/Timeline.h>
+#include <UiCore/Styles/MetricStyles.h>
+#include <UiCore/UiHostServices.h>
 
 namespace rocks::ui {
 
@@ -9,8 +11,7 @@ constexpr Vec2 TimelineDefaultSize{160, 38};
 constexpr uint32 DefaultMajorDivisions = 4;
 constexpr uint32 DefaultMinorDivisions = 8;
 constexpr uint32 MaxTotalDivisions = 4096;
-// 표지(mark) 막대: 눈금 아래로 3, 폭 4, 높이 6이고 가운데에 맞춘다.
-constexpr float MarkOffsetY = 3;
+// 표지(mark) 막대: 폭 4, 높이 6이고 가운데에 맞춘다(눈금 기준선 아래 간격은 "Timeline.MarkGap").
 constexpr float MarkWidth = 4;
 constexpr float MarkHeight = 6;
 // 재생 위치 손잡이: 폭 8, 높이 5다.
@@ -59,7 +60,7 @@ public:
                 list, geometry,
                 TrackPosition(mark.time, minimum_, maximum_, geometry.size.x, handle_, indent_) -
                     MarkWidth * 0.5f,
-                baseline + MarkOffsetY, MarkWidth, MarkHeight, mark.color, layer);
+                baseline + markGap_, MarkWidth, MarkHeight, mark.color, layer);
         }
 
         return result;
@@ -72,12 +73,17 @@ public:
     LinearColor color_ = DefaultThemeColors().Get(ThemeSlot::Hover2);
     uint32 major_ = DefaultMajorDivisions;
     uint32 minor_ = DefaultMinorDivisions;
+    // 눈금 기준선과 표지 막대 사이다(Timeline이 테마 값을 넘긴다).
+    float markGap_ = DefaultMetricValue(TimelineMarkGapMetric);
     // 값 위치 계산에 쓰는 손잡이 폭·들여쓰기다(Timeline이 배치 때 넘긴다).
     float handle_ = 0;
     bool indent_ = true;
 };
 
-Timeline::Timeline(Allocator& allocator) noexcept : Slider(allocator), allocator_(allocator) {
+Timeline::Timeline(Allocator& allocator) noexcept
+    : Slider(allocator), allocator_(allocator),
+      cornerRadius_(DefaultMetricValue(TimelineCornerRadiusMetric)),
+      markGap_(DefaultMetricValue(TimelineMarkGapMetric)) {
     SetDesiredSize(TimelineDefaultSize);
     SetClipToBounds(true);
     // 재생 헤드는 Primary다(채움 색 — 기본 슬라이더의 채움은 투명이다).
@@ -94,6 +100,7 @@ Result<void> Timeline::EnsureRuler() noexcept {
         return Result<void>::Failure(ruler.Error());
     }
 
+    ruler.Value()->markGap_ = markGap_;
     auto added = Element::TryAddChild(ruler.Value());
     if (added) {
         ruler_ = ruler.Value().Get();
@@ -184,8 +191,7 @@ Result<void> Timeline::Arrange(const Geometry& geometry) noexcept {
 
 Result<void> Timeline::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 바탕은 Recessed 둥근 상자다(UE 시간 막대 바탕처럼 패널보다 어둡다). Frame 색을 tint로 곱한다.
-    constexpr float BackgroundRadius = 2.0f;
-    const StyleBrush background = StyleBrush::RoundedBox(ThemeSlot::Recessed, BackgroundRadius);
+    const StyleBrush background = StyleBrush::RoundedBox(ThemeSlot::Recessed, cornerRadius_);
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             GetColor(), layer);
 }
@@ -201,6 +207,24 @@ Result<void> Timeline::OnPaintOverlay(PaintList& list, int32 layer) const noexce
 
     return Rectangle(list, geometry, x - PlayheadWidth * 0.5f, 0, PlayheadWidth, PlayheadHeight,
                      FillColor(), layer);
+}
+
+void Timeline::ApplyStyles(const UiHostServices& host) noexcept {
+    Slider::ApplyStyles(host);
+    const float radius = host.Metric(TimelineCornerRadiusMetric);
+    if (radius != cornerRadius_) {
+        cornerRadius_ = radius;
+        InvalidatePaint();
+    }
+
+    const float gap = host.Metric(TimelineMarkGapMetric);
+    if (gap != markGap_) {
+        markGap_ = gap;
+        if (ruler_) {
+            ruler_->markGap_ = gap;
+            ruler_->InvalidatePaint();
+        }
+    }
 }
 
 Result<void> Timeline::TryAddChild(const SharedPtr<Element>&) noexcept {

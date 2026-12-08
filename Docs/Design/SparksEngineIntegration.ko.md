@@ -1,6 +1,6 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-12-04 · 개정 10 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
+기준일: 2026-12-08 · 개정 11 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
 
 이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI9). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
@@ -34,10 +34,10 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 
 | ID | 요구 | 상태 | 확인 근거 | 단계 | 정본 |
 |---|---|---|---|---|---|
-| SE-C1 | Delegate C1: 생존 판정을 밖에서 주는 회수 가능 대상(객체 handle의 generation) | 없음 | `Core/Delegate.h`의 약한 바인딩은 `SharedPtr` 대상의 `CreateWeak`·`CreateWeakLambda`뿐 | EI3 | SL 5.5절 |
-| SE-C2 | Delegate C2: `TryAdd`의 상한 compact(죽은 항목 ≤ 직전 compact 때 살아 있던 수 + 8) | 없음 | `MulticastDelegate::TryAdd`는 compact를 부르지 않는다 | EI3 | SL 5.5절 |
-| SE-C3 | Delegate C3: 단일 pass compact | 없음 | `Compact()`가 항목을 지울 때마다 `index = 0`으로 되돌린다(최악 O(n²)) | EI3 | SL 5.5절 |
-| SE-C4 | Delegate C4: `CompactDead`·`Stats` | 없음 | 같은 파일에 없다 | EI3 | SL 5.5절 |
+| SE-C1 | Delegate C1: 생존 판정을 밖에서 주는 회수 가능 대상(객체 handle의 generation) | 있음 | lambda 호출 대상의 `bool IsAlive() const noexcept`가 생존 판정이다(`detail::DelegateCallableHasLiveness` — `IsBound`·`ExecuteIfBound`·정리가 본다, `Core/Delegate.h` — EV1b 26645a118, [이벤트 리플렉션](EventReflection.ko.md) ED7) | EI3 | SL 5.5절 |
+| SE-C2 | Delegate C2: `TryAdd`의 상한 compact(항목 수가 직전 compact 뒤 남은 수 L의 두 배 + 8에 닿으면 정리 — 메모리 ≤ 2L + 8, 분할 상환 O(1)) | 있음 | `MulticastDelegate::TryAdd`·`MulticastCompactSlack`(EV0 ea1fe75b9, 시험 `MulticastDelegate_TryAddBoundsDeadEntries`) | EI3 | SL 5.5절 |
+| SE-C3 | Delegate C3: 단일 pass compact | 있음 | `Compact()` — 순서 보존 안정 분할 뒤 죽은 묶음을 뒤에서 해제, 재진입한 제거가 있을 때만 한 번 더(EV0, 시험 `CompactKeepsOrder`·`CompactAllowsReentrantTargets`) | EI3 | SL 5.5절 |
+| SE-C4 | Delegate C4: `CompactDead`·`Stats` | 있음 | `CompactDead()`(해제 수)·`Stats()`(`MulticastDelegateStats`, EV0) | EI3 | SL 5.5절 |
 | SE-C5 | NamePool 검색 전용 `TryFind` | 있음 | `Core/Text/NamePool.h` | — | SL 9.5절 |
 | SE-O1 | 객체 회수 전 정확히 1회 실행되는 cleanup hook | 있음 | [회수 관찰자](ReclaimObserver.ko.md) RO1 — `Object/ReclaimObserver.h`, `ObjectRegistry::SetReclaimObserver`·`WatchReclaim`·`UnwatchReclaim`(표지한 객체만 회수 직전 1회) | EI2 | SL 5.1절, ReclaimObserver |
 | SE-O2 | 타입 revision: 같은 TypeId 아래 revision 공존, instance별 revision, 경계에서 교체, 마지막 lease 반환 때 retire | 있음 | [타입 revision](TypeRevision.ko.md) TR1·TR2(2026-12-02): `TypeRegistry::RegisterRevision`·`CollectRetired`, `ObjectRegistry::ReplaceRevision`, GC 타입 항목 공유. host 연결(TR3 — reload 경계 적용·undo 정리·교체 알림)은 EI2·EI6 | EI2(등록)·EI6(reload) | RuntimeClassMetadata, SL 12.4절 |
@@ -131,4 +131,5 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
 - 개정 10(2026-12-04): EI2(ScriptRuntime EI2a–EI2d3) 끝을 반영 — SE-O3에 host 등록, SE-R3에 파괴 지연 건너뛰기 host API, SE-R8에 bytecode의 ID(형식 8·9), EI2 행에 남은 것(EI2f·EI2g·공유 등록 — EI3·EI6).
+- 개정 11(2026-12-08): EI3c 확인 — SE-C1–C4를 있음으로(EV0·EV1b가 먼저 구현). SE-C2의 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다 — 생존을 밖에서 판정하면 죽은 수는 훑지 않고 알 수 없으므로 상한은 항목 수에 건다.
 - 개정 9(2026-12-01): 상태 재확인(`9be53d77e`) — EI1b·EI1c·CU5(CN1a–CN4) 끝을 반영해 SE-R3·R4의 함수·이벤트·`changed`를 있음으로, SE-R7·W8을 일부로(native `Changed` 있음, 계산 속성은 EI1d·확장 이벤트 칸은 EI3), SE-A3을 일부로(Prefab PF1 있음, PF2·PF3 없음). 머리말 개정 번호를 기록과 맞췄다.

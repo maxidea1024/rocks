@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <ToolElements/Inputs/TransformInputBox.h>
 #include <ToolElements/Inputs/TransformRowText.h>
+#include <UiCore/Styles/MetricStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -47,29 +49,28 @@ Result<void> TransformInputBox::Initialize(const TransformInputOptions& options)
         return Result<void>::Failure(column.Error());
     }
 
-    StackPanel::SlotArgs slots[TransformRowCount];
-    usize slotCount = 0;
+    // 행 사이 간격은 둘째 행부터 위쪽에만 둔다(행 폭은 모두 같다).
+    const float rowGap = FindMetric(TransformInputBoxRowGapMetric);
+    bool firstRow = true;
     for (uint32 r = 0; r < TransformRowCount; ++r) {
         if (!shown[r]) {
             continue;
         }
 
         auto built = BuildRow(static_cast<TransformRow>(r), options);
+        if (built) {
+            built = column.Value()->TryAddSlot(rows_[r].line, {.before = firstRow ? 0.0f : rowGap,
+                                                               .alignment = StackAlignment::Fill});
+        }
+
         if (!built) {
             return built;
         }
 
-        slots[slotCount++] = {.padding = slotCount > 0 ? TransformRowGap * 0.5f : 0.0f,
-                              .align = StackAlignment::Fill,
-                              .content = rows_[r].line};
+        firstRow = false;
     }
 
-    auto built =
-        column.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, slotCount)});
-    if (built) {
-        built = TryAddChild(column.Value());
-    }
-
+    auto built = TryAddChild(column.Value());
     auto menu = built ? MenuAnchor::MakeContextAnchor(allocator_)
                       : Result<SharedPtr<MenuAnchor>>::Failure(built.Error());
     if (!menu) {
@@ -92,6 +93,46 @@ Result<void> TransformInputBox::Initialize(const TransformInputOptions& options)
 
     RefreshResetButtons();
     return Result<void>::Success();
+}
+
+void TransformInputBox::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!column_) {
+        return;
+    }
+
+    auto& column = static_cast<StackPanel&>(*column_);
+    const float rowGap = host.Metric(TransformInputBoxRowGapMetric);
+    const Vec4 namePadding = host.Metric(TransformInputBoxNamePaddingMetric);
+    Result<void> applied = Result<void>::Success();
+    bool firstRow = true;
+    for (const RowParts& parts : rows_) {
+        if (!applied || !parts.line) {
+            continue;
+        }
+
+        const StackSlot* slot = column.FindSlotLayout(*parts.line);
+        const float before = firstRow ? 0.0f : rowGap;
+        firstRow = false;
+        if (slot && slot->before != before) {
+            StackSlot next = *slot;
+            next.before = before;
+            applied = column.SetSlotLayout(*parts.line, next);
+        }
+
+        const SlotPlacement* placement = parts.nameCell->GetSlotPlacement();
+        if (applied && (!placement || placement->padding != namePadding)) {
+            SlotPlacement next = placement ? *placement : SlotPlacement{};
+            next.padding = namePadding;
+            applied = parts.nameCell->SetSlotPlacement(next);
+        }
+    }
+
+    if (!applied) {
+        Log::Warning(LogTransformInput,
+                     "The transform input theme spacing could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 Result<void> TransformInputBox::SetMultipleTargets(bool multiple) noexcept {
@@ -153,7 +194,8 @@ Result<void> TransformInputBox::BuildRow(TransformRow row,
 
     if (built) {
         built = nameBox.Value()->SetSlotPlacement(
-            {.padding = {0, 0, TransformNamePaddingRight, 0}, .vertical = StackAlignment::Center});
+            {.padding = FindMetric(TransformInputBoxNamePaddingMetric),
+             .vertical = StackAlignment::Center});
     }
 
     StackPanel::SlotArgs slots[3] = {{.align = StackAlignment::Center, .content = nameBox.Value()},

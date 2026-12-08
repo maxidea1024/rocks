@@ -9,11 +9,10 @@ namespace rocks::ui {
 
 class TextLabel;
 
-// 이름 칸 최소 폭·오른쪽 여백이다(UE ComponentTransformDetails 240행).
+// 이름 칸 최소 폭이다(UE ComponentTransformDetails 240행). 이름 칸 여백·행 사이 간격은 테마 키
+// "TransformInputBox.NamePadding"·"TransformInputBox.RowGap"이다(Docs/Design/UiToolkit 42.7절
+// UWS3a3).
 inline constexpr float TransformNameMinWidth = 50.0f;
-inline constexpr float TransformNamePaddingRight = 2.0f;
-// 행 사이 세로 간격이다(디테일 행 1px 선 대신 — 혼자 쓰는 변환 입력).
-inline constexpr float TransformRowGap = 2.0f;
 
 // 변환 입력 설정이다(34.3절).
 struct TransformInputOptions {
@@ -93,6 +92,10 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+protected:
+    // 이름 칸 여백·행 사이 간격을 테마 키("TransformInputBox.*")로 다시 넣는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     struct RowParts {
