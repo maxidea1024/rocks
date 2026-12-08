@@ -161,6 +161,29 @@ struct KeyedEntries {
 ROCKS_OBJECTSERIALIZATION_API Result<void>
 ReadKeyedEntries(uint32 wireType, Span<const uint8> payload, KeyedEntries& out) noexcept;
 
+// 이벤트 필드 바인딩 기록 항목 하나다(ReadRecordEventBindings). target은 참조
+// 번호(EncodeObjectRecord 콜백·그래프 노드 번호 — 0 = null), function은 FunctionId다.
+struct RecordEventBinding {
+    uint32 target = 0;
+    Guid function;
+};
+
+// 이벤트 필드 단위(wire RecordList — 그래프 저장·EncodeObjectRecord(events 참)가 쓰는 바인딩
+// 기록)를 항목으로 자른다(저장 순서 그대로). 프리팹 override 수집이 인스턴스와 원형의 바인딩을
+// 항목으로 비교할 때 쓴다(Docs/Design/Prefab 13.7.1절 — spawn이 버리는 바인딩을 차이로 보지 않게).
+// 참조 wire는 U32(번호)만 받는다. out은 들어올 때 비운다.
+//
+// 사용 예:
+//   Array<RecordEventBinding> bindings(allocator);
+//   if (auto read = ReadRecordEventBindings(allocator, unit.wireType, unit.payload, bindings);
+//       !read) { ... }
+//
+// 오류: wireType이 RecordList가 아님 InvalidArgument, 항목 schema·판·멤버가 바인딩 기록 형식이 아님
+// (모르는·중복·빠진 멤버, 0 FunctionId, 남는 byte) CorruptData, 할당 실패(out은 빈다).
+ROCKS_OBJECTSERIALIZATION_API Result<void>
+ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                        Array<RecordEventBinding>& out) noexcept;
+
 // record(쓰기 가능한 Record byte) 안의 모든 struct Record 중 schema가 structType인 것에서 field
 // 멤버(wire Guid)의 값을 map(옛 값) 결과로 제자리에서 바꾼다. 내려가는 곳: 필드·멤버 Record, Record
 // 목록 항목, Optional 안 Record, Map 값 Record, InstancedStruct(필드 값·배열 원소·Map 값). 길이가

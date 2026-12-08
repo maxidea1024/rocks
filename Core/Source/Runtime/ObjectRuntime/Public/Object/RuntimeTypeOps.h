@@ -907,6 +907,35 @@ inline constexpr uint32 ExternalLifecycleHookBit(ExternalLifecycleHook hook) noe
 inline constexpr uint32 ExternalLifecycleAllHooks =
     (uint32{1} << static_cast<uint32>(ExternalLifecycleHook::Count)) - 1;
 
+// 클래스 Tick 기본값의 단계다(ScriptRuntime 11장 14절 EI3b1d — 엔진 OnTick 단계 중 스크립트가 고를
+// 수 있는 것. World가 자기 TickPhase로 switch해 옮긴다, 값 동기에 기대지 않는다).
+enum class ExternalTickPhase : uint8 {
+    PrePhysics,
+    PostPhysics,
+    PreRender,
+    Count
+};
+
+// ExternalTickDefaults::set 비트다(쓴 값).
+inline constexpr uint8 ExternalTickPhaseSet = 1u << 0;
+inline constexpr uint8 ExternalTickIntervalSet = 1u << 1;
+inline constexpr uint8 ExternalTickPrioritySet = 1u << 2;
+inline constexpr uint8 ExternalTickAllSet =
+    ExternalTickPhaseSet | ExternalTickIntervalSet | ExternalTickPrioritySet;
+
+// 외부 클래스의 Tick 설정 기본값이다(EI3b1d — Sparks `@tick`, UE BP 클래스 기본값의
+// PrimaryActorTick 대응). World가 생성 경로(Spawn·AddComponent)에서 객체를 공개한 직후 set 비트의
+// 값을 객체 Tick 설정에 쓴다(C++ 생성자 값을 덮고, 지연 Spawn 중 호출자·OnAwake·실행 중 변경과 저장
+// 값이 이긴다). set이 0이면 쓰지 않는다. 등록 검사(InvalidArgument): 정의 밖 비트, Phase 비트인데
+// Tick hook 비트가 없음, 비트가 있는데 Tick 계열 hook 비트가 없음, 범위 밖 phase, 유한한 0 이상이
+// 아닌 interval, 비트 없는 값 칸이 0이 아님.
+struct ExternalTickDefaults {
+    uint8 set = 0;
+    ExternalTickPhase phase = ExternalTickPhase::PrePhysics;
+    double intervalSeconds = 0.0;
+    int32 priority = 0;
+};
+
 // Destroy hook이 받는 정리 이유다(엔진 계층의 정리 이유를 그 계층이 옮긴다 — World
 // EndPlayReason은 switch로 옮긴다, 값 동기에 기대지 않는다).
 enum class ExternalEndReason : uint8 {
@@ -975,6 +1004,8 @@ struct RuntimeExternalInstanceOps {
     Result<ExternalLifecycleOutcome> (*lifecycle)(
         const RuntimeExternalInstanceOps& self, ObjectHandle handle,
         const ExternalLifecycleCall& call) noexcept = nullptr;
+    // 클래스 Tick 기본값이다(EI3b1d — 사슬을 모은 이 클래스의 값).
+    ExternalTickDefaults tickDefaults{};
 };
 
 // 리플렉션 함수 하나의 생성 연산이다(UE 생성 exec thunk·Parms 대응 — Docs/Design/

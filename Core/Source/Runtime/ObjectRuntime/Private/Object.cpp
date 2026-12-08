@@ -100,6 +100,8 @@ namespace {
         platform::Fatal("Object::GetType failed: IoError");
     case ErrorCode::CorruptData:
         platform::Fatal("Object::GetType failed: CorruptData");
+    case ErrorCode::PermissionDenied:
+        platform::Fatal("Object::GetType failed: PermissionDenied");
     case ErrorCode::None:
         platform::Fatal("Object::GetType failed: unexpected success code");
     }
@@ -157,6 +159,8 @@ namespace {
         platform::Fatal("Object::IsDestroyRequested failed: IoError");
     case ErrorCode::CorruptData:
         platform::Fatal("Object::IsDestroyRequested failed: CorruptData");
+    case ErrorCode::PermissionDenied:
+        platform::Fatal("Object::IsDestroyRequested failed: PermissionDenied");
     case ErrorCode::None:
         platform::Fatal("Object::IsDestroyRequested failed: unexpected success code");
     }

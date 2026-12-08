@@ -59,7 +59,8 @@ struct AutosaveEntry {
     PackageFingerprint original{};
     bool hasOriginal = false;
     DateTime savedAt{};
-    // 지난 세션 표에서 이어받은 항목이다(열린 패키지와 묶지 않는다 — ST4e4c).
+    // 지난 세션 표에서 이어받은 항목이다(열린 패키지와 묶지 않는다 — ST4e4c). 복구·버리기를 고를
+    // 때까지 남는다(정상 종료 표에도 pending으로 남아 다음 세션이 다시 묻는다).
     bool carried = false;
 };
 
@@ -154,29 +155,33 @@ public:
     // NotReady, 할당 실패 OutOfMemory.
     Result<AutosaveTickResult> Tick(DateTime now) noexcept;
 
-    // id의 항목·사본을 지우고 표를 쓴다(저장·버리고 닫기 뒤 — 없으면 아무것도 않는다). 오류: Start
-    // 전·Shutdown 뒤 NotReady.
+    // id의 항목·사본을 지우고 표를 쓴다(저장·버리고 닫기 뒤 — 없거나 이어받은 항목이면 아무것도
+    // 않는다, 이어받은 항목은 Discard만 지운다). 오류: Start 전·Shutdown 뒤 NotReady.
     Result<void> ForgetPackage(AssetId id) noexcept;
 
     // 지난 세션의 복구 표를 읽는다(19.7절 "ST4e4c 구현 세부"). restoreEnabled 참이면 항목을
     // 이어받은 항목(carried)으로 두고 항목이 있으면 참이다. 표가 없으면 거짓, restoreEnabled
-    // 거짓(정상 종료)이면 나열된 사본을 지우고 빈 표를 쓰고 거짓이다. 오류: Start 뒤·두 번째 호출
+    // 거짓(정상 종료)이면 pending 항목(지난 세션이 고르지 않은 이어받은 항목)만 이어받고 나머지
+    // 사본을 지우고 표를 다시 쓴다(이어받은 항목이 있으면 참). 오류: Start 뒤·두 번째 호출
     // InvalidArgument, 표가 상한을 넘거나 모양·값이 어긋남 CorruptData(Warning 로그 — 항목 없음,
     // 파일은 그대로), 읽기 IO 오류, 할당 실패.
     Result<bool> LoadRestoreTable() noexcept;
 
     // 고른 이어받은 항목을 사본으로 연다(EditorPackageSet::OpenFromCopy). 결과는 ids마다 하나씩
     // outcomes에 둔다(비운 뒤). 원래 파일이 있던 항목 먼저 id 순, 새 패키지 다음 id 순으로 열고,
-    // 미해결 import 대상이 이번에 연 다른 항목이면 다시 연다. 성공한 항목은 열린 패키지의 자동 저장
-    // 항목이 된다(carried 거짓, 세대 = 연 세대 — 사본은 남는다). 실패한 항목은 그대로다. 열려 있는
+    // 미해결 import 대상이 이번에 연 다른 항목이면 연 항목을 모두 닫고 묶음 안 의존 순서(대상
+    // 먼저)로 다시 연다(순환만 미해결로 남는다). 성공한 항목은 열린 패키지의 자동 저장 항목이
+    // 된다(carried 거짓, 세대 = 연 세대 — 사본은 남는다). 실패한 항목은 그대로다. 열려 있는
     // 패키지는 셸이 먼저 닫는다(AlreadyExists). 오류: Shutdown 뒤 NotReady, 할당 실패.
     Result<void> Restore(Span<const AssetId> ids, Array<AutosaveRestoreOutcome>& outcomes) noexcept;
 
-    // 고른 이어받은 항목의 사본을 지우고 항목을 뺀 뒤 표를 쓴다(이어받지 않은 id는 무시). 오류:
-    // Shutdown 뒤 NotReady.
-    Result<void> Discard(Span<const AssetId> ids) noexcept;
+    // 고른 이어받은 항목의 사본을 지우고 항목을 뺀 뒤 표를 쓴다(이어받지 않은 id는 무시). 값은
+    // 사본을 지우지 못해 남은 항목 수다(LastFailure·Warning — 다시 부를 수 있다). 오류: Shutdown 뒤
+    // NotReady.
+    Result<uint32> Discard(Span<const AssetId> ids) noexcept;
 
-    // 표를 마지막으로 쓴다: clean이면 restoreEnabled: false(사본은 남긴다), 아니면 지금 표 그대로.
+    // 표를 마지막으로 쓴다: clean이면 restoreEnabled: false(사본은 남긴다 — 이어받은 항목은
+    // pending: true라 다음 세션이 다시 묻는다), 아니면 지금 표 그대로.
     // 그 뒤 Tick·ForgetPackage는 NotReady다. 표 쓰기 실패는 LastFailure·Warning 로그다. 오류: Start
     // 전·두 번째 호출 NotReady.
     Result<void> Shutdown(bool clean) noexcept;
@@ -201,9 +206,10 @@ public:
 private:
     // 표 파일을 읽는다(없으면 exists 거짓). 오류: 상한 초과 CorruptData, IO, 할당 실패.
     Result<void> ReadTableFile(Array<uint8>& bytes, bool& exists) const noexcept;
-    // 표 byte를 검증해 entries(id 순, carried)와 enabled에 둔다. 오류: CorruptData, 할당 실패.
+    // 표 byte를 검증해 entries(id 순, carried), 항목마다 pending 표지(entries와 같은 순서),
+    // enabled에 둔다. 오류: CorruptData(같은 사본 경로를 가리키는 두 항목 포함), 할당 실패.
     Result<void> ParseTable(Span<const uint8> bytes, Array<AutosaveEntry>& entries,
-                            bool& enabled) const noexcept;
+                            Array<bool>& pending, bool& enabled) const noexcept;
     // 이어받은 항목 entry를 사본으로 연다(실패는 failure — 오류는 그 열기 오류).
     Result<void> OpenCarried(const AutosaveEntry& entry, AssetDiagnostic& failure) noexcept;
     // id 항목의 자리다(없으면 끼울 자리 — found 거짓).

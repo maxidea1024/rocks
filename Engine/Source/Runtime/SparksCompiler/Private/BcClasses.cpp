@@ -470,6 +470,13 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                         BytecodeHook hookEntry;
                         hookEntry.kind = entry.kind;
                         hookEntry.function = static_cast<uint32>(index);
+                        // `@tick` 인자(형식 14 — 검사가 받은 값만, 표지 비트·phase 순번이 같다).
+                        const TypeChecker::TickAttribute tick =
+                            checker_.TickAttributeOf(module_, body);
+                        hookEntry.tickFlags = tick.flags;
+                        hookEntry.tickPhase = static_cast<BytecodeTickPhase>(tick.phase);
+                        hookEntry.tickInterval = tick.interval;
+                        hookEntry.tickPriority = tick.priority;
                         hook = true;
                         if (!out_.hooks.TryPushBack(hookEntry)) {
                             Fail(ErrorCode::OutOfMemory);

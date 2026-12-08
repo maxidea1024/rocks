@@ -93,8 +93,28 @@ fn Pick(side: Side, n: int): string {
 }
 )";
 
-// Program을 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
-bool CompileFile(Allocator& allocator, Array<uint8>& out) noexcept {
+// `@tick` hook 값(형식 14) 시험의 모듈이다.
+constexpr StringView TickProgram = R"(class Door : ScriptableComponent {
+    on Enable() {
+    }
+}
+
+class Spinner : ScriptableComponent {
+    @tick(Phase: PreRender, Interval: 0.25, Priority: -3)
+    on Tick() {
+    }
+
+    @tick(Interval: 0.25)
+    on FixedTick() {
+    }
+
+    on LateTick() {
+    }
+}
+)";
+
+// program(기본 Program)을 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
+bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = Program) noexcept {
     SourceSet sources(allocator);
     DiagnosticList diagnostics(allocator);
     Compilation compilation(allocator, sources);
@@ -106,7 +126,7 @@ bool CompileFile(Allocator& allocator, Array<uint8>& out) noexcept {
     }
 
     auto package = compilation.AddPackage(manifest.Value());
-    auto source = sources.TryAdd("Game/Main.spark", Program, diagnostics);
+    auto source = sources.TryAdd("Game/Main.spark", program, diagnostics);
     if (!package || !source) {
         return false;
     }
@@ -495,6 +515,85 @@ TEST(SparksBytecodeFile_VerifierRejections) {
     constexpr usize ProfileOffset = 4 + 4 + 4 + 4 + 32 + 32;
     copy[ProfileOffset] = 7;
     CHECK(ReadError(allocator, copy.View()) == BytecodeLoadError::BadTable);
+}
+
+// `@tick` hook 값(형식 14 — EI3b1d): 왕복이 값을 보존하고 덤프는 쓴 인자만 보인다. verifier는 Tick
+// 계열 밖 hook의 표지, Tick 밖 Phase, 정의 밖 비트, 음수·비유한 interval, 표지 없는 값 칸을, 읽기는
+// 범위 밖 phase를 거부한다.
+TEST(SparksBytecodeFile_TickHookSettings) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, TickProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    auto hookOf = [&](BytecodeHookKind kind) noexcept {
+        for (usize index = 0; index < loaded.hooks.Size(); ++index) {
+            if (loaded.hooks[index].kind == kind) {
+                return index;
+            }
+        }
+
+        return loaded.hooks.Size();
+    };
+    const usize tick = hookOf(BytecodeHookKind::Tick);
+    const usize fixed = hookOf(BytecodeHookKind::FixedTick);
+    const usize late = hookOf(BytecodeHookKind::LateTick);
+    const usize enable = hookOf(BytecodeHookKind::Enable);
+    REQUIRE(tick < loaded.hooks.Size() && fixed < loaded.hooks.Size());
+    REQUIRE(late < loaded.hooks.Size() && enable < loaded.hooks.Size());
+    CHECK(loaded.hooks[tick].tickFlags == BytecodeTickFlagsMask);
+    CHECK(loaded.hooks[tick].tickPhase == BytecodeTickPhase::PreRender);
+    CHECK(loaded.hooks[tick].tickInterval == 0.25);
+    CHECK(loaded.hooks[tick].tickPriority == -3);
+    CHECK(loaded.hooks[fixed].tickFlags == BytecodeTickIntervalSet);
+    CHECK(loaded.hooks[fixed].tickInterval == 0.25);
+    CHECK(loaded.hooks[late].tickFlags == 0);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains(
+        "  hook Tick Spinner.on Tick phase=PreRender interval=0.25 priority=-3\n"));
+    CHECK(dump.View().Contains("  hook FixedTick Spinner.on FixedTick interval=0.25\n"));
+    CHECK(dump.View().Contains("  hook LateTick Spinner.on LateTick\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[enable].tickFlags = BytecodeTickIntervalSet;
+              m.hooks[enable].tickInterval = 1.0;
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[fixed].tickFlags |= BytecodeTickPhaseSet;
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.hooks[tick].tickFlags |= 1u << 3; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.hooks[tick].tickInterval = -1.0; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[tick].tickInterval = NumericLimits<double>::Max() * 2.0;
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.hooks[late].tickPriority = 5; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.hooks[late].tickInterval = 0.5; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[late].tickPhase = BytecodeTickPhase::PostPhysics;
+          }) == BytecodeLoadError::BadTable);
+
+    // 범위 밖 phase byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    loaded.hooks[tick].tickPhase = static_cast<BytecodeTickPhase>(7);
+    Array<uint8> bad(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, bad));
+    CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);
 }
 
 TEST(SparksBytecodeFile_AllocationFailureEverywhere) {

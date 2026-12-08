@@ -1773,6 +1773,14 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 
+    // 고정 rate 생성기는 pitch를 무시한다(3.57.45.4절). 요청이 있었으면 알린다.
+    if (playable.generator->FixedRate() &&
+        (playable.pitch != 1.0f || record.pitch.target != 1.0f)) {
+        Log::Warning(LogAudioDevice,
+                     "Sound generator plays at a fixed rate; pitch {Pitch} is ignored",
+                     playable.pitch * record.pitch.target);
+    }
+
     // 생성기는 재생마다 만든다(제어 쪽 할당). 팩토리가 알린 채널·rate와 다르면 거부한다.
     auto made = playable.generator->Create(allocator_);
     if (!made) {

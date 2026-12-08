@@ -122,3 +122,30 @@ class Errors : ScriptableComponent {
 @test fn WithResult(): Result<int> {
     return 1;
 }
+
+class TickRules : ScriptableComponent {
+    @tick(Phase: LateUpdate) on Tick() {
+    }
+
+    @tick(Phase: PostPhysics) on FixedTick() {
+    }
+
+    @tick(Priority: 3000000000) on LateTick() {
+    }
+}
+
+class TickAgreement : ScriptableComponent {
+    @tick(Interval: 0.5) on Tick() {
+    }
+
+    @tick(Interval: 1.0, Priority: 2) on FixedTick() {
+    }
+}
+
+class TickPositive : ScriptableComponent {
+    @tick(Interval: Limit, Priority: -2147483648) on Tick() {
+    }
+
+    @tick(Interval: Limit) on FixedTick() {
+    }
+}

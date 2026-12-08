@@ -147,9 +147,10 @@ private:
                                 TypeLease& lease) noexcept;
     Result<void> ApplyValue(ConstructionContext& transaction, uint32 index) noexcept;
     Result<void> ApplyKey(ConstructionContext& transaction, uint32 index) noexcept;
+    // 값 항목 적용 전 staged 상태로 최상위 root 집합(roots_)을 만든다(13.6.1절 — 원형 기준).
+    Result<void> CollectTopRoots(ConstructionContext& transaction) noexcept;
     // P4-D10 단위인지다(Actor entityGuid, 최상위 root의 relativeTransform·attachParent).
-    Result<bool> SpawnOwnedUnit(ConstructionContext& transaction, ObjectHandle node,
-                                Span<const Guid> path) noexcept;
+    bool SpawnOwnedUnit(ObjectHandle node, Span<const Guid> path) const noexcept;
     Result<void> AddIssue(AssetDiagnosticCode code, EntryRef entry, uint32 address) noexcept;
     Result<void> Reject(ErrorCode error, AssetDiagnosticCode code) noexcept;
 
@@ -179,9 +180,8 @@ private:
     // 이름 겹침 접미의 다음 후보다(키 = 부모 주소·Name — ChooseName이 같은 이름 k개를 선형으로
     // 정한다).
     HashMap<Guid, uint32> suffixes_;
-    // 인스턴스 Actor들의 root component다(SpawnOwnedUnit이 처음 필요할 때 만든다).
+    // 최상위 root다(CollectTopRoots가 값 항목 적용 전에 만든다).
     HashSet<ObjectHandle> roots_;
-    bool rootsReady_ = false;
     // 본문 진단을 낸 실효 노드 표지다(실효 노드 수 — AddBodyIssue가 처음 부를 때 만든다).
     Array<uint8> bodyReported_;
     // P4-D10 필드 ID다(생성자에서 리플렉션으로 찾는다).

@@ -45,8 +45,10 @@ enum class ErrorCode : uint32 {
     // 요청이 속한 수명 범위(AssetScope 등)가 닫혔다(Revoke). 그 범위의 새 접근·발급은 거부되고 진행
     // 중이던 callback은 이 값을 한 번 받는다(AssetSystem 11.1절).
     ScopeClosed,
-    // 대상이 아직 준비되지 않았다(로드 중이거나 상주하지 않음). 호출자가 명시 실패 정책을 골랐을 때
-    // 돌려준다 — 보류·우선 로드는 다른 정책이다(AssetSystem 11.7절 9).
+    // 대상이나 그 전제 상태가 아직 준비되지 않았다. 나중에(준비된 뒤) 같은 요청이 성공할 수 있다.
+    // 예: 에셋이 로드 중이거나 상주하지 않음 — 호출자가 명시 실패 정책을 골랐을 때(보류·우선 로드는
+    // 다른 정책이다, AssetSystem 11.7절 9), 마이크 권한을 아직 묻지 않았거나 응답을 기다리는
+    // 중(AudioSystem 3.57.45절).
     NotReady,
     // 입출력이 실패했는데 그 층이 원인 오류를 주지 않았다(예: 너겟 캐시 backend가 실패만 알린
     // 경우 — AssetSystem 12.14절). 원인 오류가 있으면 그것을 그대로 올린다. 파일 API 대응
@@ -56,7 +58,12 @@ enum class ErrorCode : uint32 {
     // 불일치, 비유한 표본 등 — 예: SoundClip 원본 bulk 크기가 형식 필드와 다름,
     // AudioSystem 3.36.4절). 호출자 인자 오용은 InvalidArgument, 인증·무결성 검증(tag·MAC·서명)
     // 실패는 AuthenticationFailed로 구분한다. 데이터를 다시 만들거나 받으면 성공할 수 있다.
-    CorruptData
+    CorruptData,
+    // 사용자나 OS 정책이 보호 자원(마이크 등) 접근을 거부했다(예: 마이크 권한 거부 — AudioSystem
+    // 3.57.45절). 인자는 올바르며 사용자가 설정에서 허용하면 성공할 수 있다. 장치 없음은 NotFound,
+    // 플랫폼에 기능이 없으면 Unsupported·UnsupportedCapability, 권한을 아직 묻지 않았으면
+    // NotReady로 구분한다.
+    PermissionDenied
 };
 
 // 진단 출력용 열거자 이름이다(예: ErrorCode::NotFound → "NotFound"). 모르는 값은 "Unknown"이다.
@@ -116,6 +123,8 @@ constexpr const char* ErrorCodeName(ErrorCode code) noexcept {
         return "IoError";
     case ErrorCode::CorruptData:
         return "CorruptData";
+    case ErrorCode::PermissionDenied:
+        return "PermissionDenied";
     }
     return "Unknown";
 }
