@@ -105,10 +105,8 @@ private:
     bool hostPhaseSaved_ = false;
 };
 
-// Material을 UI 머티리얼 desc로 옮긴다(WorldIntegration MaterialRenderCache의 RenderMaterialDesc와
-// 같은 필드 규칙 — 41.15절 2항). 텍스처 칸은 모두 NoUiTexture다(쿠킹 텍스처는 UI로 오지 않는다 —
-// 41.11절). textures는 desc보다 오래 살아야 한다. asset brush 단계에서 런타임으로 옮긴다(41.4절 b5
-// 3항).
+// Material을 텍스처 칸이 모두 NoUiTexture인 UI 머티리얼 desc로 옮긴다(UiWorld MakeUiMaterialDesc에
+// 칸 배열을 채워 넘긴다 — 41.16절 6항). textures는 desc보다 오래 살아야 한다.
 Result<void> MakeGalleryMaterialDesc(const Material& material, Array<UiTextureId>& textures,
                                      UiMaterialDesc& desc) noexcept;
 

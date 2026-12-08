@@ -68,6 +68,20 @@ Result<void> Application::SetAssetResolver(UiAssetResolver* resolver) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    UiAssetResolver* previous = host->AssetResolver();
+    if (previous == resolver) {
+        return Result<void>::Success();
+    }
+
+    // 붙은 Application 수를 센다 — 수가 남은 채 해석기가 부서지면 Fatal이다(41.16절 4항).
+    if (previous) {
+        --previous->attachedHosts_;
+    }
+
+    if (resolver) {
+        ++resolver->attachedHosts_;
+    }
+
     host->SetAssetResolver(resolver);
     return Result<void>::Success();
 }
@@ -110,6 +124,8 @@ Application::~Application() noexcept {
         // 요소가 묶음을 붙잡아 이 Application보다 오래 살 수 있다 — 소유자를 뗀다.
         host_->SetOwner(nullptr, nullptr);
         (void)host_->DiscardFrameActions();
+        // 해석기를 뗀다(붙은 수를 내린다 — 이 Application이 해석기보다 먼저 사라지는 보통 순서).
+        (void)SetAssetResolver(nullptr);
         // 공급자 delegate가 잡은 호스트 객체보다 Element가 오래 살 수 있다.
         host_->SetPopupWorkArea({});
         host_->SetTextInputService({});
