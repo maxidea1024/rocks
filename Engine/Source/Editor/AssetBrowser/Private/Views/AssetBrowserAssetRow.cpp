@@ -2,6 +2,7 @@
 
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetTypeIcons.h"
+#include "AssetBrowserTexts.h"
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -102,7 +103,6 @@ bool FindRowValues(const AssetBrowserView& view, uint64 key, RowValues& out) noe
 }
 
 // 폴더 카드의 형식 문구다(UE 폴더 타일 "Folder").
-constexpr TextLiteral FolderTypeText = Loc("AssetBrowser.Type.Folder", "Folder");
 
 } // namespace
 
@@ -203,8 +203,8 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
 
     if (bound) {
         const ui::FontStyle& font = tile ? TileTypeFont : NormalFont;
-        bound = values.folder ? type_->BindText(FolderTypeText, shaper, font)
-                              : type_->BindText(Text::FromValue(values.typeName), shaper, font);
+        bound = values.folder ? type_->BindText(AssetBrowserFolderTypeText, shaper, font)
+                              : type_->BindText(view_.TypeText(values.typeName), shaper, font);
     }
 
     if (bound && mode_ == AssetBrowserViewMode::List) {
@@ -293,7 +293,7 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserView& view,
         if (column == AssetBrowserNameColumn) {
             padding += ListIconSize.x + AssetCellGap;
         } else if (column == AssetBrowserTypeColumn) {
-            text = values.folder ? view.FolderTypeName() : values.typeName;
+            text = values.folder ? view.FolderTypeName() : view.TypeLabel(values.typeName);
         } else {
             text = values.path;
         }

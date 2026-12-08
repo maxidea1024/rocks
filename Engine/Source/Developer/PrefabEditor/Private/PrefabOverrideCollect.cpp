@@ -139,8 +139,8 @@ private:
     // handle을 추가 노드로 더한다. node가 0이면 NodeGuid를 정한다(선언 subobject는 파생 식, 그
     // 밖은 guids 콜백).
     Result<void> AddNode(ObjectHandle handle, Guid node, AssetDiagnosticCode& code) noexcept;
-    // 추가 루트 handle이 PrefabNode 출처(이 인스턴스 표에 없는 원형 노드 — 다른 인스턴스)면
-    // InvalidArgument다(14.4절).
+    // 대응 항목·추가 루트 handle이 PrefabNode 출처(이 인스턴스 표에 없는 원형 노드 — 다른
+    // 인스턴스)면 InvalidArgument다(14.4절).
     Result<void> RejectForeignPrefabNode(ObjectHandle handle) noexcept;
     // handle이 살아 있고 World 파괴 요청이 아닌지다.
     Result<bool> IsLive(ObjectHandle handle, const TypeLease& lease) noexcept;
@@ -594,6 +594,12 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // spawn 대응은 InstanceAdded·선언 subobject다 — 원형 노드 출처는 다른 인스턴스의 노드다
+        // (14.4절).
+        if (auto foreign = RejectForeignPrefabNode(entry.handle); !foreign) {
+            return foreign;
+        }
+
         if (auto added = AddNode(entry.handle, entry.node, code); !added) {
             return added;
         }
@@ -828,7 +834,8 @@ Result<void> Collector::RejectForeignPrefabNode(ObjectHandle handle) noexcept {
         return Result<void>::Success();
     }
 
-    Log::Error(LogPrefabCollect, "Prefab collect added root is a prefab node of another instance");
+    Log::Error(LogPrefabCollect,
+               "Prefab collect added node or root is a prefab node of another instance");
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 

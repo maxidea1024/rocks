@@ -4,12 +4,18 @@
 #include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/ManualClock.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/Splitter.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -1301,6 +1307,119 @@ TEST(ToolElements_PropertyGridHiddenFilterAreaAndLateChildren) {
     REQUIRE(grid.Refresh());
     bench.Frame(0);
     CHECK(grid.IsExpanded(LightingKey) && grid.IsItemVisible(ShadowsGroupKey));
+    bench.app.Shutdown();
+}
+
+// 여백은 EditorStyle "PropertyGrid.*" 키를 따른다(Docs/Design/UiToolkit 42.7절 UWS3b2): 검색 줄·표·
+// 빈 결과 칸은 바로, 행(속성·원소·범주·고급)은 다시 묶을 때 새 값을 받는다.
+TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    const PropertyGridSpacing defaults = ResolvePropertyGridSpacing(
+        [](const auto& key) noexcept { return DefaultMetricValue(key); });
+    CHECK(grid.Spacing() == defaults);
+    CHECK(defaults.searchPadding == PropertyGridSearchPaddingValue);
+    CHECK(defaults.emptyMessagePadding.y == PropertyGridEmptyMessageTop);
+
+    REQUIRE(editor->Set<float>(PropertyGridExpanderPaddingMetric.name, 4.0f));
+    REQUIRE(editor->Set<float>(PropertyGridNamePaddingMetric.name, 5.0f));
+    REQUIRE(editor->Set<float>(PropertyGridNameExtensionPaddingMetric.name, 6.0f));
+    REQUIRE(editor->Set<float>(PropertyGridCategoryNamePaddingMetric.name, 7.0f));
+    REQUIRE(editor->Set<float>(PropertyGridCategoryBottomPaddingMetric.name, 3.0f));
+    REQUIRE(editor->Set<float>(PropertyGridSearchPaddingMetric.name, 9.0f));
+    REQUIRE(editor->Set<float>(PropertyGridIndexGapMetric.name, 5.0f));
+    REQUIRE(editor->Set<float>(PropertyGridElementMenuGapMetric.name, 4.0f));
+    REQUIRE(editor->Set<Vec4>(PropertyGridValuePaddingMetric.name, Vec4(14, 0, 3, 0)));
+    REQUIRE(editor->Set<Vec4>(PropertyGridRightPaddingMetric.name, Vec4(3, 0, 3, 0)));
+    REQUIRE(editor->Set<Vec4>(PropertyGridTablePaddingMetric.name, Vec4(0, 0, 0, 3)));
+    REQUIRE(editor->Set<Vec4>(PropertyGridEmptyMessagePaddingMetric.name, Vec4(4, 30, 4, 4)));
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(grid.Spacing().searchPadding == 9.0f && grid.Spacing().valuePadding == Vec4(14, 0, 3, 0));
+    const auto before = [](const Element& child) noexcept {
+        return static_cast<const StackPanel*>(child.Parent())->FindSlotLayout(child)->before;
+    };
+
+    // 격자 칸: 검색 줄 네 변·보기 설정 단추 앞, 트리 칸, 빈 결과 칸.
+    const Element& bar = *grid.Search()->Parent();
+    const StackSlot* barSlot = static_cast<const StackPanel*>(bar.Parent())->FindSlotLayout(bar);
+    REQUIRE(barSlot);
+    CHECK(barSlot->before == 9.0f && barSlot->after == 9.0f && barSlot->crossBefore == 9.0f &&
+          barSlot->crossAfter == 9.0f);
+    CHECK(before(*grid.ViewOptionsButton()) == 9.0f);
+    CHECK(static_cast<const Frame*>(grid.Tree()->Parent())->GetPadding() == Vec4(0, 0, 0, 3));
+    CHECK(static_cast<const Frame*>(grid.EmptyMessage()->Parent())->GetPadding() ==
+          Vec4(4, 30, 4, 4));
+
+    // 속성 행: 값 칸·오른쪽 열 칸·이름 앞·화살표 앞.
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location && location->ValueElement() && location->ResetButton() &&
+            location->NameLabel());
+    const Element* valueCell = location->ValueElement()->Parent()->Parent();
+    CHECK(static_cast<const Frame*>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
+    CHECK(static_cast<const Frame*>(location->ResetButton()->Parent())->GetPadding() ==
+          Vec4(3, 0, 3, 0));
+    CHECK(before(*location->NameLabel()) == 5.0f);
+    const Element& nameCell = *location->NameLabel()->Parent();
+    usize expanderGaps = 0;
+    for (usize i = 0; i < nameCell.ChildCount(); ++i) {
+        const auto* slot =
+            static_cast<const StackPanel&>(nameCell).FindSlotLayout(*nameCell.ChildAt(i));
+        expanderGaps += slot && slot->minSize == PropertyGridExpanderWidth && slot->before == 4.0f;
+    }
+
+    CHECK(expanderGaps == 1);
+
+    // 원소 행: "Index"와 "[n]" 사이, 원소 메뉴 단추 앞.
+    PropertyGridPropertyRow* second = bench.PropertyRow(SecondTagKey);
+    REQUIRE(second && second->NameLabel() && second->ElementMenu());
+    const Element& word = *second->NameLabel();
+    const auto& nameStack = static_cast<const StackPanel&>(*word.Parent());
+    // "Index"·"["·n·"]" 네 칸이다.
+    REQUIRE(nameStack.ChildCount() == 4);
+    CHECK(nameStack.FindSlotLayout(*nameStack.ChildAt(1))->before == 5.0f);
+    CHECK(before(*second->ElementMenu()) == 4.0f);
+
+    // 범주 행: 화살표 앞·이름 앞, 아래 여백(줄 높이 = 행 높이 - 3).
+    Element* category = grid.RowElement(TransformKey);
+    REQUIRE(category && category->ChildCount() == 1);
+    const auto& categoryStack = static_cast<const StackPanel&>(*category->ChildAt(0));
+    REQUIRE(categoryStack.ChildCount() == 2);
+    CHECK(categoryStack.FindSlotLayout(*categoryStack.ChildAt(0))->before == 4.0f);
+    CHECK(categoryStack.FindSlotLayout(*categoryStack.ChildAt(1))->before == 7.0f);
+    CHECK(categoryStack.GetGeometry().size.y == category->GetGeometry().size.y - 3);
+
+    // 고급 행(칸을 다시 쓰는 행): 화살표 앞·글자 앞.
+    Element* advanced = grid.RowElement(TransformKey | PropertyGridAdvancedKeyBit);
+    REQUIRE(advanced && advanced->ChildCount() >= 1);
+    const auto& advancedStack = static_cast<const StackPanel&>(*advanced->ChildAt(0));
+    REQUIRE(advancedStack.ChildCount() == 2);
+    CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(0))->before == 4.0f);
+    CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(1))->before == 7.0f);
+    // 이름 뒤 확장(회전 행)은 이름 뒤 간격이다.
+    REQUIRE(bench.source.nameExtension);
+    CHECK(before(*bench.source.nameExtension) == 6.0f);
+
+    // 음수 키 하나면 묶음 전체를 받지 않는다(Warning — 행은 옛 값 그대로 지어진다).
+    REQUIRE(editor->Set<float>(PropertyGridIndexGapMetric.name, -1.0f));
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(grid.Spacing().indexGap == 5.0f);
+    PropertyGridPropertyRow* kept = bench.PropertyRow(SecondTagKey);
+    REQUIRE(kept && kept->NameLabel());
+    const auto& keptStack = static_cast<const StackPanel&>(*kept->NameLabel()->Parent());
+    REQUIRE(keptStack.ChildCount() == 4);
+    CHECK(keptStack.FindSlotLayout(*keptStack.ChildAt(1))->before == 5.0f);
     bench.app.Shutdown();
 }
 

@@ -7,6 +7,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -124,8 +125,7 @@ Result<SharedPtr<Element>> ToolBarComboButton::MakeMenu() noexcept {
 
 Result<SharedPtr<Element>> ToolBarComboButton::MakeToolTipElement() noexcept {
     const StringView text = block_ ? block_->toolTip.View() : StringView{};
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text),
-                                DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

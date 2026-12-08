@@ -332,7 +332,6 @@ TEST(ToolElements_OutputLogShowsLostEntries) {
     CHECK(bench.log->VisibleLineText(0).EndsWith(OutputLogLostMessage));
 }
 
-// 명시하지 않으면 앱 스타일 "OutputLog"를 받고, 글꼴이 바뀌면 행 높이를 다시 잰다.
 // 바깥 여백·줄 사이·글자 안 여백·Filters 아이콘과 글자 사이는 OutputLogStyle 칸이다(Docs/Design/
 // UiToolkit 42.7절 UWS3b1). 앱 스타일이 바뀌면 만든 칸에 다시 넣는다.
 TEST(ToolElements_OutputLogSpacingFollowsStyle) {
@@ -384,9 +383,18 @@ TEST(ToolElements_OutputLogSpacingFollowsStyle) {
 
     REQUIRE(label && label->ChildCount() == 2);
     CHECK(before(*label->ChildAt(1)) == 3.0f);
+    // 잘못된 바깥 여백이면 스타일 전체가 옛 것으로 남는다(Warning — 칸 간격도 그대로).
+    OutputLogStyle broken = spaced;
+    broken.outerPadding = -1;
+    broken.barGap = 9;
+    REQUIRE(editor->Set<OutputLogStyle>("OutputLog", broken));
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.log->GetStyle() == spaced);
+    CHECK(before(body) == 7.0f && before(input) == 7.0f);
     bench.bench.app.Shutdown();
 }
 
+// 명시하지 않으면 앱 스타일 "OutputLog"를 받고, 글꼴이 바뀌면 행 높이를 다시 잰다.
 TEST(ToolElements_OutputLogUsesAppStyleAndRemeasuresRows) {
     OutputLogBench bench;
     auto registry = SharedPtr<StyleRegistry>::TryMake(bench.bench.allocator, bench.bench.allocator);

@@ -17,4 +17,15 @@ namespace rocks::ui {
 //   if (!registered) { return registered.Error(); }
 ROCKS_UIWINDOWHOST_API Result<usize> RegisterEngineUiImages(VectorImageAtlas& atlas) noexcept;
 
+// 엔진 폴더 아래 relativeDirectory(앞 '/' 없이 — 예: 에디터 그림 "Content/Editor/Icons")의 SVG를
+// atlas에 등록한다(키는 그 폴더 기준 상대 경로 — VectorImageAtlas::RegisterDirectory). 엔진 공용
+// 그림 말고 같은 엔진 폴더에 둔 제품 그림(에디터 등)을 같은 규칙으로 등록할 때 쓴다. 등록한 그림
+// 수를 돌려준다. 오류: 엔진 폴더를 찾지 못하면 NotFound, 경로가 상한을 넘으면 Overflow, 폴더
+// 읽기·그림 오류는 그 오류(원인은 Warning).
+//
+// 사용 예:
+//   (void)RegisterEngineImageDirectory(icons, "Content/Editor/Icons");
+ROCKS_UIWINDOWHOST_API Result<usize>
+RegisterEngineImageDirectory(VectorImageAtlas& atlas, StringView relativeDirectory) noexcept;
+
 } // namespace rocks::ui
