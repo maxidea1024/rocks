@@ -1406,6 +1406,20 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     REQUIRE(advancedStack.ChildCount() == 2);
     CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(0))->before == 4.0f);
     CHECK(advancedStack.FindSlotLayout(*advancedStack.ChildAt(1))->before == 7.0f);
+    // 이름 뒤 확장(회전 행)은 이름 뒤 간격이다.
+    REQUIRE(bench.source.nameExtension);
+    CHECK(before(*bench.source.nameExtension) == 6.0f);
+
+    // 음수 키 하나면 묶음 전체를 받지 않는다(Warning — 행은 옛 값 그대로 지어진다).
+    REQUIRE(editor->Set<float>(PropertyGridIndexGapMetric.name, -1.0f));
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(grid.Spacing().indexGap == 5.0f);
+    PropertyGridPropertyRow* kept = bench.PropertyRow(SecondTagKey);
+    REQUIRE(kept && kept->NameLabel());
+    const auto& keptStack = static_cast<const StackPanel&>(*kept->NameLabel()->Parent());
+    REQUIRE(keptStack.ChildCount() == 4);
+    CHECK(keptStack.FindSlotLayout(*keptStack.ChildAt(1))->before == 5.0f);
     bench.app.Shutdown();
 }
 

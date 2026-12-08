@@ -13,6 +13,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -91,7 +92,8 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
 }
 
 Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
-                                         StringView text, float fontSize, const ButtonStyle& style,
+                                         StringView text, float fontSize, StringView styleName,
+                                         const ButtonStyle& fallback,
                                          Delegate<void()>&& onClicked) noexcept {
     auto label = MakePlainLabel(allocator, shaper, Text::FromValue(text), fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
@@ -101,10 +103,13 @@ Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<T
 
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = button.Value()->Construct({.content = label.Value(),
-                                            .style = style,
                                             .horizontalAlignment = StackAlignment::Center,
                                             .verticalAlignment = StackAlignment::Center,
                                             .onClicked = Move(onClicked)});
+    if (built) {
+        built = button.Value()->SetThemeStyle(styleName, fallback);
+    }
+
     if (!built) {
         return Result<SharedPtr<Button>>::Failure(built.Error());
     }
@@ -205,7 +210,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     }
 
     if (built) {
-        built = resetAll.Value()->SetStyle(DefaultButtonStyle());
+        built = resetAll.Value()->SetThemeStyle(ButtonStyleName, DefaultButtonStyle());
     }
 
     StackPanel::SlotArgs topSlots[2] = {
@@ -554,28 +559,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     if (built) {
-        SharedPtr<TextShaper> shaper = shaper_;
-        Allocator* allocator = &allocator_;
-        // 공유 shaper·글자를 쥐어 inline 저장을 넘으므로 allocator에 만든다.
-        auto factory = Element::ToolTipFactory::TryCreateLambda(
-            allocator_,
-            [shaper, allocator, tip = Move(tip)]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(*allocator, shaper, Text::FromValue(tip.View()),
-                                            DefaultToolTipStyle().text.font.size);
-                auto box = SharedPtr<ToolTip>::TryMake(*allocator, *allocator);
-                if (!label || !box) {
-                    return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                auto constructed = box.Value()->Construct({.text = label.Value()});
-                if (!constructed) {
-                    return Result<SharedPtr<Element>>::Failure(constructed.Error());
-                }
-
-                return Result<SharedPtr<Element>>::Success(box.Value());
-            });
-        built = factory ? name.Value()->SetToolTipFactory(Move(factory.Value()))
-                        : Result<void>::Failure(factory.Error());
+        built = SetTextToolTip(*name.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
     }
 
     if (built) {
@@ -739,14 +723,15 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
     auto question =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllQuestion), fontSize_);
-    auto ok = MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyle(),
-                             Delegate<void()>::CreateLambda([this]() noexcept {
-                                 ResetAll();
-                                 resetAll_->Close();
-                             }));
-    auto cancel =
-        MakeTextButton(allocator_, shaper_, CancelLabel, fontSize_, DefaultButtonStyle(),
-                       Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
+    auto ok =
+        MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyleName,
+                       PrimaryButtonStyle(), Delegate<void()>::CreateLambda([this]() noexcept {
+                           ResetAll();
+                           resetAll_->Close();
+                       }));
+    auto cancel = MakeTextButton(
+        allocator_, shaper_, CancelLabel, fontSize_, ButtonStyleName, DefaultButtonStyle(),
+        Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
     auto buttons = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto panel = SharedPtr<Frame>::TryMake(allocator_, allocator_);
@@ -778,7 +763,8 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     }
 
     if (built) {
-        built = panel.Value()->SetStyleBrush(DefaultMenuStyle().background);
+        built = panel.Value()->SetStyleBrush(
+            FindStyle<MenuStyle>(MenuStyleName, DefaultMenuStyle()).background);
     }
 
     if (built) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <UiCore/Styles/MetricStyles.h>
 
@@ -29,6 +30,34 @@ struct PropertyGridSpacing {
     Vec4 emptyMessagePadding{};
     bool operator==(const PropertyGridSpacing&) const noexcept = default;
 };
+
+// 칸이 모두 유한이고 0 이상인지다(행은 묶을 때 쓰므로 기억하기 전에 본다 — 42.7절 UWS3b2).
+inline bool IsValidPropertyGridSpacing(const PropertyGridSpacing& spacing) noexcept {
+    const float lengths[] = {spacing.expanderPadding,
+                             spacing.namePadding,
+                             spacing.nameExtensionPadding,
+                             spacing.categoryNamePadding,
+                             spacing.categoryBottomPadding,
+                             spacing.searchPadding,
+                             spacing.indexGap,
+                             spacing.elementMenuGap};
+    for (const float length : lengths) {
+        if (!(length >= 0) || !math::IsFinite(length)) {
+            return false;
+        }
+    }
+
+    const Vec4 paddings[] = {spacing.valuePadding, spacing.rightPadding, spacing.tablePadding,
+                             spacing.emptyMessagePadding};
+    for (const Vec4& padding : paddings) {
+        if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 ||
+            padding.w < 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // metric(키)로 키마다 값을 풀어 묶음을 만든다(예: [](const auto& key) { return
 // DefaultMetricValue(key); }, Element::FindMetric, UiHostServices::Metric).

@@ -87,11 +87,14 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
         icon.Value()->SetStyleBrush(StyleBrush::SvgForeground(icons::CloseSmall, CloseIconSize));
     if (result) {
         result = button.Value()->Construct({.content = icon.Value(),
-                                            .style = SimpleButtonStyle(),
                                             .horizontalAlignment = StackAlignment::Center,
                                             .verticalAlignment = StackAlignment::Center,
                                             .onClicked = Move(onClose),
                                             .focusable = foreground_});
+    }
+
+    if (result) {
+        result = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
     }
 
     if (result) {

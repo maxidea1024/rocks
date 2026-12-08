@@ -1,7 +1,15 @@
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/InputMetrics.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogButton{"UiFramework.Button"};
+
+} // namespace
 
 Result<void> Button::Construct(Args&& args) noexcept {
     auto status = Frame::Construct({.content = args.content,
@@ -116,12 +124,39 @@ Result<void> Button::SetStyle(const ButtonStyle& style) noexcept {
     auto applied = ApplyStyle(style);
     if (applied) {
         styleExplicit_ = true;
+        themeName_ = {};
+        themeFallback_ = nullptr;
+    }
+
+    return applied;
+}
+
+Result<void> Button::SetThemeStyle(StringView name, const ButtonStyle& fallback) noexcept {
+    if (name.IsEmpty() || !IsValidStyle(fallback)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto applied = ApplyStyle(FindStyle<ButtonStyle>(name, fallback));
+    if (applied) {
+        styleExplicit_ = false;
+        themeName_ = name;
+        themeFallback_ = &fallback;
     }
 
     return applied;
 }
 
 void Button::ApplyStyles(const UiHostServices& host) noexcept {
+    if (themeFallback_) {
+        const ButtonStyle* style = host.FindStyle<ButtonStyle>(themeName_);
+        if (auto applied = ApplyStyle(style ? *style : *themeFallback_); !applied) {
+            Log::Warning(LogButton, "The '{Name}' button style could not be applied: {Error}",
+                         themeName_, ErrorCodeName(applied.Error()));
+        }
+
+        return;
+    }
+
     if (!styleExplicit_) {
         // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값으로 돌린다.
         const ButtonStyle* style = host.FindStyle<ButtonStyle>("Button");

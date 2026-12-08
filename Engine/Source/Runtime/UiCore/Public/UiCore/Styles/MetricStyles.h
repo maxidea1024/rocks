@@ -374,7 +374,8 @@ inline constexpr MetricKey<float> FilterBarChipLabelGapMetric{
 // - 화살표 왼쪽 2·이름 왼쪽 2·이름 뒤 확장 왼쪽 4(UE ComponentTransformDetails 253행)·범주 이름
 //   왼쪽 4·범주 행 아래 1·원소 이름 "Index"와 "[n]" 사이 3·원소 메뉴 단추 앞 2(UE SimpleComboButton
 //   여백 2).
-// - 검색 줄 네 변 6(UE SDetailsView.cpp 314행 Padding(6) — 단계 밖 값).
+// - 검색 줄 네 변 6(단계 밖 값 — UE SDetailsView.cpp 314행 Padding(6)은 검색 상자 칸 네 변이고
+//   뒤 칸(보기 설정 등)은 0이다. 보기 설정 단추 오른쪽 끝 6은 Rocks 값).
 // - 값 칸 (12, 0, 2, 0)·오른쪽 열 단추 (2, 0, 2, 0)(UE DetailsView.ExtensionToolBar.Button
 //   NormalPadding 2)·표 (0, 0, 0, 1)(UE DetailsViewStyle.h 311행 TablePaddingWithNoScrollbar)·빈
 //   결과 문구 (2, 24, 2, 2)(UE SDetailsView.cpp 490행 — 위 24는 단계 밖 값).
