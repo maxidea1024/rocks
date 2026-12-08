@@ -107,9 +107,12 @@ private:
 // - OnAcquire(key)는 그 키의 사용 수를 하나 올린다(첫 사용이면 읽기를 시작 — 비동기).
 //   OnRelease(key)는 하나 내리고, 0이 되면 자원을 놓는다.
 // - Find는 사용 수가 0인 키에 Failed(NotFound)를 준다.
-// - 상태·id가 바뀌면 Revision을 올린다(줄지 않는다).
-// - 부서지기 전(또는 엔진 종료 hook에서) ShutdownLifetime을 불러 남은 lease를 무동작으로 만든다.
-//   호스트는 해석기를 부수기 전에 모든 Application에서 null로 뗀다.
+// - 상태·id가 바뀌면 Revision을 올린다(줄지 않는다). 호스트 Update 한 번에 많아야 한 번 올린다 —
+//   오를 때마다 붙은 Application이 트리 전체를 다시 스타일·측정한다(41.16절 3항 비용 한계).
+// - Shutdown·소멸자는 자원을 놓기 **전에** ShutdownLifetime을 부른다(그 사이 풀리는 lease가 반쯤
+//   부서진 객체의 OnRelease를 부르지 않게).
+// - 호스트는 해석기를 부수기 전에 모든 Application에서 null로 뗀다. 붙은 Application이 남은 채
+//   부서지면 해제 후 사용 대신 Fatal로 멈춘다(계약 위반).
 // 수명: 이 객체는 lease를 받은 요소보다 먼저 부서져도 된다(생존 표지). 스레드: 게임 lane.
 class ROCKS_UIFRAMEWORK_API UiAssetResolver {
 public:
@@ -140,20 +143,27 @@ public:
         return shutDown_;
     }
 
+    // 이 해석기를 단 Application 수다(Application::SetAssetResolver가 센다 — 시험·진단).
+    uint32 AttachedHostCount() const noexcept {
+        return attachedHosts_;
+    }
+
 protected:
     // 키 사용 수를 하나 올린다(Acquire가 null 키·종료를 거른 뒤 부른다).
     virtual Result<void> OnAcquire(UiAssetKey key) noexcept = 0;
     // 키 사용 수를 하나 내린다(살아 있는 lease가 놓일 때만 온다).
     virtual void OnRelease(UiAssetKey key) noexcept = 0;
     // 생존 표지를 놓는다 — 남은 lease는 무동작이 되고 이후 Acquire는 Destroyed다. 구현의
-    // Shutdown·소멸자가 자원을 놓은 뒤 부른다.
+    // Shutdown·소멸자가 자원을 놓기 전에 부른다.
     void ShutdownLifetime() noexcept;
 
 private:
     friend class UiAssetLease;
+    friend class Application;
 
     Allocator* allocator_ = nullptr;
     SharedPtr<UiAssetResolverLifetime> lifetime_;
+    uint32 attachedHosts_ = 0;
     bool shutDown_ = false;
 };
 

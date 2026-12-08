@@ -61,7 +61,8 @@ public:
     UiAssetState GetAssetState() const noexcept;
 
     // 머티리얼 에셋의 동적 인스턴스를 만들어 SetMaterialBrush로 끼운다(UE
-    // UImage::GetDynamicMaterial). 이미 MaterialBrush를 쥐었으면 그것이다. 오류: 에셋 키 없음
+    // UImage::GetDynamicMaterial). 이미 MaterialBrush를 쥐었으면 그것이다 — 키를 바꾸는 중이면 앞
+    // 에셋의 인스턴스이고, 새 키가 옮겨질 때 놓인다(넣은 값도 함께 사라진다). 오류: 에셋 키 없음
     // InvalidArgument, lease 없음 NotFound, 바꾼 키가 아직 읽는 중이거나 Loading이면 NotReady,
     // 해석기가 죽었으면 Destroyed, 그 밖은 UiAssetResolver::CreateDynamicMaterial 오류(머티리얼이
     // 아니면 InvalidArgument).
@@ -80,8 +81,10 @@ protected:
     void OnUiHostServicesChanged() noexcept override;
 
 private:
-    // host의 해석기로 지금 키의 lease를 맞춘다(같은 해석기면 그대로 — 멱등).
-    void SyncAssetLease(const UiHostServices* host) noexcept;
+    // host의 해석기로 지금 키의 lease를 맞춘다(같은 해석기면 그대로 — 멱등). report면 해석기 없음·
+    // 얻기 실패를 Warning으로 한 번 알린다 — 측정(ApplyStyles)에서만 켠다. 창은 내용을 붙인 뒤에
+    // 해석기를 달므로 붙는 순간에 알리면 거짓 경고다.
+    void SyncAssetLease(const UiHostServices* host, bool report) noexcept;
     // 바꾼 키가 Ready·Failed가 됐으면(또는 앞 그림이 없으면) 그리는 lease로 옮긴다.
     void PromoteLoadingLease() noexcept;
     // 에셋에서 만든 동적 머티리얼을 놓는다.
@@ -90,12 +93,13 @@ private:
     bool ResolveBrush(Brush& out) const noexcept;
 
     Brush brush_;
-    SharedPtr<MaterialBrush> materialBrush_;
     UiAssetKey assetKey_;
     // 그리는 에셋 lease다(키를 바꾼 동안에는 앞 키).
     UiAssetLease shownLease_;
-    // 바꾼 키를 읽는 lease다(Ready·Failed가 되면 shownLease_로 옮긴다).
+    // 바꾼 키(또는 바뀐 해석기)를 읽는 lease다(Ready·Failed가 되면 shownLease_로 옮긴다).
     UiAssetLease loadingLease_;
+    // lease들 뒤에 둔다 — 소멸 때 동적 머티리얼이 lease(텍스처 id)보다 먼저 놓인다.
+    SharedPtr<MaterialBrush> materialBrush_;
     // materialBrush_가 GetDynamicMaterial로 에셋에서 만든 것인지다.
     bool assetMaterial_ = false;
     // 해석기 없음·lease 얻기 실패를 알렸는지다(키를 바꾸거나 lease를 얻으면 지운다).

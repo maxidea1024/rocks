@@ -76,14 +76,13 @@ void Image::SetAssetBrush(UiAssetKey key) noexcept {
         return;
     }
 
-    // 앞 그림의 키로 되돌아오면 읽던 lease만 놓는다.
+    // 읽던 lease는 앞 키 것이다(앞 그림의 키로 되돌아오면 그것만 놓인다). 되돌아온 그림의 lease도
+    // 해석기가 바뀌었거나 죽었을 수 있어 다시 맞춘다(멱등).
     loadingLease_.Release();
-    if (!(shownLease_.IsHeld() && shownLease_.Key() == key)) {
-        SyncAssetLease(FindUiHostServices());
-        PromoteLoadingLease();
-    }
-
-    InvalidateLayout();
+    SyncAssetLease(FindUiHostServices(), false);
+    PromoteLoadingLease();
+    // 다음 측정의 ApplyStyles가 다시 맞추고, 얻지 못했으면 그때 알린다.
+    InvalidateStyles();
 }
 
 UiAssetState Image::GetAssetState() const noexcept {
@@ -127,25 +126,27 @@ void Image::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
     // 해석기를 늦게 달았거나 바꿨으면 여기서 다시 얻고, 해석기 revision이 바뀌어 다시 측정할 때
     // 바꾼 키를 옮긴다(41.16절 3·8항).
-    SyncAssetLease(&host);
+    SyncAssetLease(&host, true);
     PromoteLoadingLease();
 }
 
 void Image::OnUiHostServicesChanged() noexcept {
     Element::OnUiHostServicesChanged();
-    SyncAssetLease(FindUiHostServices());
+    SyncAssetLease(FindUiHostServices(), false);
     PromoteLoadingLease();
 }
 
-void Image::SyncAssetLease(const UiHostServices* host) noexcept {
+void Image::SyncAssetLease(const UiHostServices* host, bool report) noexcept {
     if (assetKey_.IsNull() || !host) {
         return;
     }
 
     UiAssetResolver* resolver = host->AssetResolver();
     if (!resolver) {
-        // 쥔 lease가 있으면 그대로 그린다(호스트가 해석기를 떼는 종료 과정 — 4항).
-        if (!shownLease_.IsHeld() && !assetProblemReported_) {
+        // 지금 키를 그리는 lease가 있으면 그대로 그린다(호스트가 해석기를 떼는 종료 과정 — 4항).
+        // 앞 키 그림만 있으면 새 키를 읽을 수 없다는 것을 알린다.
+        const bool drawingKey = shownLease_.IsHeld() && shownLease_.Key() == assetKey_;
+        if (report && !drawingKey && !assetProblemReported_) {
             assetProblemReported_ = true;
             Log::Warning(LogImage,
                          "Image asset brush {Key} has no asset resolver on its host; drawing "
@@ -171,7 +172,7 @@ void Image::SyncAssetLease(const UiHostServices* host) noexcept {
 
     auto acquired = resolver->Acquire(assetKey_);
     if (!acquired) {
-        if (!assetProblemReported_) {
+        if (report && !assetProblemReported_) {
             assetProblemReported_ = true;
             Log::Warning(LogImage, "Image asset brush {Key} could not acquire a lease: {Error}",
                          assetKey_.id, acquired.Error());
@@ -181,12 +182,13 @@ void Image::SyncAssetLease(const UiHostServices* host) noexcept {
     }
 
     assetProblemReported_ = false;
-    if (current) {
-        // 다른(또는 죽은) 해석기의 lease는 새것을 얻은 뒤 놓는다.
-        *current = Move(acquired.Value());
-    } else if (shownLease_.IsHeld() && shownLease_.IsResolverAlive()) {
-        // 앞 키 그림을 유지하며 읽는다.
+    if (shownLease_.IsHeld() && shownLease_.IsResolverAlive() && current != &loadingLease_) {
+        // 앞 그림(앞 키, 또는 같은 키의 옛 해석기)을 유지하며 읽는다 — 새것이 Ready·Failed가 되면
+        // 옮긴다(키를 바꿀 때와 같은 규칙).
         loadingLease_ = Move(acquired.Value());
+    } else if (current) {
+        // 읽던 lease·죽은 해석기의 그림 lease는 새것을 얻은 뒤 놓는다.
+        *current = Move(acquired.Value());
     } else {
         shownLease_ = Move(acquired.Value());
     }
@@ -202,9 +204,10 @@ void Image::PromoteLoadingLease() noexcept {
         return;
     }
 
-    shownLease_ = Move(loadingLease_);
-    // 앞 에셋에서 만든 동적 머티리얼은 해제된 텍스처 칸을 쥐므로 놓는다(41.16절 8항).
+    // 앞 에셋에서 만든 동적 머티리얼은 해제될 텍스처 칸을 쥐므로 lease보다 먼저 놓는다(41.16절
+    // 8항 — 칸 Missing 갱신이 쓸모없이 나가지 않게).
     DropAssetMaterial();
+    shownLease_ = Move(loadingLease_);
     InvalidateLayout();
 }
 

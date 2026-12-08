@@ -20,8 +20,9 @@ namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
     : SkinnedMeshComponent(allocator), animationToPlay_(allocator), currentClip_(allocator),
-      clipBinding_(allocator), clipBindingReport_(allocator), morphOverrideNames_(allocator),
-      morphOverrideValues_(allocator) {
+      clipBinding_(allocator), clipBindingReport_(allocator), clipLocal_(allocator),
+      clipRequired_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
+      clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }
@@ -168,6 +169,18 @@ void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
 
     float maxWeight = 0.0f;
     bool hasMaxWeight = false;
+    // 커브 갈래(38.10절 CM7e2 — UE RefreshMorphTargets의 anim instance 커브): morph 커브인 target에
+    // 같은 이름 커브 값. 그 위에 override를 덮는다.
+    if (clipCurves_.Size() != 0) {
+        const Span<const bool> driven =
+            shared->lods[static_cast<usize>(lod < 0 ? 0 : lod)].morphDriven.View();
+        if (driven.Size() == targets.Size()) {
+            maxWeight = MaxMorphBlendWeight();
+            hasMaxWeight = true;
+            ComputeMorphTargetWeights(clipCurves_, targets, driven, maxWeight, weights);
+        }
+    }
+
     // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
     // SkeletalMeshComponent가 아니면 그 갈래가 없다(UE Cast 실패와 같다).
     const ObjectHandle leader = LeaderPoseComponent();
