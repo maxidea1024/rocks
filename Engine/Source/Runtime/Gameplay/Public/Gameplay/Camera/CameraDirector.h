@@ -213,6 +213,13 @@ public:
     void StopAllInstancesOfCameraShake(const CameraShakeDefinition& definition,
                                        bool immediately = true) noexcept;
     void StopAllCameraShakes(bool immediately = true) noexcept;
+    // 원천 Component가 source인 shake만 멈춘다(UE StopAllInstancesOfCameraShakeFromSource·
+    // StopAllCameraShakesFromSource — 37.12.3절, 기본 바로). source가 null이면 아무것도 하지
+    // 않는다.
+    void StopAllInstancesOfCameraShakeFromSource(const CameraShakeDefinition& definition,
+                                                 ObjectHandle source,
+                                                 bool immediately = true) noexcept;
+    void StopAllCameraShakesFromSource(ObjectHandle source, bool immediately = true) noexcept;
 
     // 재생 중인지다(blend out 중은 참, 즉시 정지해 정리를 기다리면 거짓).
     bool IsCameraShakeActive(CameraShakeHandle handle) const noexcept;

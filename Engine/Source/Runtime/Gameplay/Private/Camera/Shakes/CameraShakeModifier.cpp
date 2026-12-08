@@ -1,8 +1,14 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
+#include <Gameplay/Camera/CameraDirector.h>
+#include <Gameplay/Camera/CameraShakeSourceComponent.generated.h>
+#include <Gameplay/Camera/CameraShakeSourceComponent.h>
 #include <Gameplay/Camera/Shakes/CameraShakeModifier.h>
+#include <World/World.h>
 #include <Gameplay/Camera/Shakes/CompositeCameraShakePattern.h>
 #include <Gameplay/Camera/Shakes/OscillatorCameraShakePattern.h>
+#include <Gameplay/GameplayTypes.h>
 
 // camera shake modifier다(Docs/Design/EngineRuntime 37.8.4절 — UE CameraModifier_CameraShake.cpp).
 namespace rocks {
@@ -189,6 +195,25 @@ void CameraShakeModifier::StopAll(bool immediately) noexcept {
     Leave();
 }
 
+void CameraShakeModifier::StopAllFromSource(const CameraShakeDefinition* definition,
+                                            ObjectHandle source, bool immediately) noexcept {
+    if (source.IsNull()) {
+        return;
+    }
+
+    Enter();
+    const usize count = shakes_.Size();
+    for (usize i = 0; i < count && i < shakes_.Size(); ++i) {
+        const CameraShake& shake = *shakes_[i];
+        if (shake.Source() == source &&
+            (definition == nullptr || shake.Definition() == definition)) {
+            StopAt(i, immediately);
+        }
+    }
+
+    Leave();
+}
+
 bool CameraShakeModifier::IsActive(CameraShakeHandle handle) const noexcept {
     if (handle.IsNull()) {
         return false;
@@ -253,7 +278,33 @@ bool CameraShakeModifier::OnModifyCamera(double deltaSeconds, CameraView& view) 
     Enter();
     const usize count = shakes_.Size();
     for (usize i = 0; i < count && i < shakes_.Size(); ++i) {
-        shakes_[i]->UpdateAndApply(deltaSeconds, Alpha(), view);
+        CameraShake& shake = *shakes_[i];
+        double alpha = Alpha();
+        const ObjectHandle source = shake.Source();
+        if (!source.IsNull()) {
+            // 원천 거리 감쇠(UE CameraModifier_CameraShake.cpp:96–101 — 앞 shake가 고친 위치).
+            // 원천이 사라졌거나 다른 종류면 잃은 것이다(Stop 없이 정리 — 37.12.3절). 그 밖의
+            // 오류는 원천이 살아 있을 수 있어 버리지 않고 이번 갱신만 감쇠 없이 한다.
+            auto attenuated = Director()->GetWorld().With<CameraShakeSourceComponent>(
+                source, [&](const CameraShakeSourceComponent& component) noexcept {
+                    return component.GetAttenuationFactor(view.location);
+                });
+            if (attenuated) {
+                alpha *= attenuated.Value();
+            } else if (const ErrorCode error = attenuated.Error();
+                       error == ErrorCode::StaleHandle || error == ErrorCode::NotFound ||
+                       error == ErrorCode::Destroyed || error == ErrorCode::TypeMismatch) {
+                shake.Abandon();
+                continue;
+            } else {
+                Log::Error(LogGameplay,
+                           "Camera shake source #{Slot} could not be read for attenuation: "
+                           "{Error}",
+                           source.slot, ErrorCodeName(error));
+            }
+        }
+
+        shake.UpdateAndApply(deltaSeconds, alpha, view);
     }
 
     Leave();

@@ -798,6 +798,21 @@ void CameraDirector::StopAllCameraShakes(bool immediately) noexcept {
     }
 }
 
+void CameraDirector::StopAllInstancesOfCameraShakeFromSource(
+    const CameraShakeDefinition& definition, ObjectHandle source, bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAllFromSource(&definition, source, immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+void CameraDirector::StopAllCameraShakesFromSource(ObjectHandle source, bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAllFromSource(nullptr, source, immediately);
+        FlushAfterShakeCall();
+    }
+}
+
 bool CameraDirector::IsCameraShakeActive(CameraShakeHandle handle) const noexcept {
     return shakeModifier_ != nullptr && shakeModifier_->IsActive(handle);
 }
