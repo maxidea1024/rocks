@@ -261,11 +261,17 @@ UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animati
 
 **CM7e3 — 이벤트·보이기 기반 Tick·숨은 본·follower 커브**
 
-- 이벤트: 진행 구간의 `ExtractClipEvents`(AR5), `SetPosition(…, fireEvents)`도 이전 → 새 위치 구간. 전달은 컴포넌트 이벤트 listener(설계는 CM7e3 때 — UE named notify·`AnimNotify` 객체 자리). `suppressNotifyEventDispatch`·Actor `shouldDoAnimNotifies` 거짓이면 보내지 않는다.
-- 보이기 기반 Tick(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 최근 렌더 여부 입력이 렌더(RS12)에서 와야 한다. 그 전까지 CM7e2는 늘 Tick하는 것으로 둔다(모든 값 = `AlwaysTickPoseAndRefreshBones`처럼).
-- 숨은 본 빼기: 숨은 본(`BoneVisibilityStates`)을 `RequiredBonesInput.excludedBones`로 넘긴다(UE `ComputeRequiredBones`의 숨김 제외).
-- `useRefPoseOnInitAnim`: 시작 직후 첫 평가를 참조 pose로(UE `InitAnim`).
-- follower 커브: `propagateCurvesToFollowers`면 leader 커브를 follower morph에 쓴다(UE `UpdateFollowerComponent`의 커브 갈래).
+- **이벤트**(UE `UAnimInstance::TriggerAnimNotifies` — AnimationRuntime 8장 AR5): 반사 이벤트 속성 `clipEvent`(`Event<WeakObjectRef<SkeletalMeshComponent>, const SkeletalMeshClipEvent&>` — Category "Animation", PrimitiveComponent `componentHit`과 같은 방식). 값 `SkeletalMeshClipEvent`(ROCKS_STRUCT): `phase`(`ClipEventPhase` — `Triggered` 0·`Began` 1·`Ticked` 2·`Ended` 3, UE `Notify`·`NotifyBegin`·`NotifyTick`·`NotifyEnd`), `name`, `type`(클립 이벤트 값 그대로), `time`·`duration`, `instanceId`(구간 이벤트 짝 — 일반은 0), `reachedEnd`. 처리기 연결(UE notify 객체·`AnimNotify_이름` 함수)은 게임플레이 단계가 이 이벤트 위에 둔다.
+  - 차례(pose Tick 안, 진행·평가 뒤): 진행 구간(진행 전 시간, 진행량 = delta × 배율 × rate × RateScale — 멈춤은 0)의 `ExtractClipEvents`(`loop`는 지금 `clipLooping`) + 앞 `SetPosition(…, fireEvents)`가 모아 둔 구간 → `QueueClipEvents`(source = 클립 사본, 거르기 문맥 = leader 참·전용 서버 거짓(네트워크 단계 전 — Rocks)·weight 1·예측 LOD, 컴포넌트 난수열) → `ClipEventStateTracker::Update` → `triggered`·`ended`·`began`·`ticked` 순서로 `clipEvent`를 낸다.
+  - `SetPosition(seconds, fireEvents)`: 이전 → 새 위치(자른 값) 구간을 loop 없이 뽑아 다음 Tick 묶음에 더한다(UE `SetPositionWithPreviousTime`은 NotifyQueue에 넣고 다음 `TriggerAnimNotifies`가 낸다). 클립 사본이 없으면 뽑지 않는다.
+  - `suppressNotifyEventDispatch`면 뽑기·queue·tracker를 모두 건너뛴다(UE `bNeedsQueuedAnimEventsDispatched` 거짓 — 그 프레임 queue는 버려지고 활성 구간은 그대로). 일시정지는 진행량 0이라 구간 이벤트만 진행(ticked)한다(UE와 같다).
+  - 끝: 클립이 바뀌거나(SetAnimation 다른 클립·메시 참조 바뀜 재시작) 단일 노드가 끝나면(모드 바꿈) 활성 구간을 `EndAll`로 `Ended`를 낸다(UE `ClearAnimScriptInstance` → `UninitializeAnimation` → `EndNotifyStates`). 해제(`OnUnregister`)는 내지 않고 비운다(World 해제 중 처리기를 부르지 않는다 — Rocks).
+  - Actor `shouldDoAnimNotifies`: UE 5.8에서 선언만 있고 읽는 곳이 없다(`SkeletalMeshActor.h:30`). Rocks도 데이터만 둔다.
+  - 이벤트 처리기가 같은 컴포넌트 API(Stop·SetAnimation)를 불러도 된다(Tick이 끝난 뒤 반영 — 이번 프레임 pose는 그대로).
+- **보이기 기반 Tick**(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 최근 렌더 여부 입력이 렌더(RS12)에서 와야 한다. 그 전까지 모든 값을 `AlwaysTickPoseAndRefreshBones`처럼 둔다(RS12 때 렌더 세션과 함께).
+- **숨은 본 빼기**(UE `ComputeRequiredBones`의 숨김 제외): 숨은 본(보이기 상태가 Visible이 아님 — 명시·부모 숨김)을 `RequiredBonesInput.excludedBones`로 넘긴다. 필요 본 캐시 키 = (LOD, 보이기 상태 세대 — 기반이 숨김 배열을 다시 계산할 때마다 늘린다).
+- **`useRefPoseOnInitAnim`**(UE `InitAnim` `:1199–1219`): binding이 생기는 시작(단일 노드 시작·메시나 클립 사본이 붙어 binding을 만들 때)에 바로 진행 0으로 평가한다(UE `bTickAnimationOnSkeletalMeshInit` 기본 참). `useRefPoseOnInitAnim`이면 평가하지 않고 참조 pose로 둔다(다음 Tick부터 평가).
+- **follower 커브**(UE `bPropagateCurvesToFollowers` — leader `RefreshBoneTransforms`가 follower에 커브를 넘긴다): follower `RefreshMorphTargets`의 커브 갈래가 자기 커브 대신, leader가 `SkeletalMeshComponent`이고 `propagateCurvesToFollowers`면 leader의 지금 클립 커브를 자기 LOD target·`morphDriven`에 쓴다(override 갈래 앞).
 
 ### 38.11 시스템 연결
 
