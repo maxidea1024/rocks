@@ -842,7 +842,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         const Guid fieldId = GuidOf(request.id);
         for (usize at = 0; at < eventBindings_.Size(); ++at) {
             const EventBinding& known = *eventBindings_[at];
-            if (known.field == fieldId) { // FieldId는 전역 유일 — owner가 파생 타입이어도 하나
+            if (!known.changed && known.field == fieldId) { // FieldId는 전역 유일 — 하나
                 out.id = at + 1;
                 out.eventKey = EventKeyOf(known);
                 return Out::Success(out);
@@ -932,7 +932,67 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     }
 
     out.id = bindings_.Size() - 1;
+    if (request.changed && request.kind == sparks::BytecodeRefKind::Field) {
+        if (auto watched = BindChanged(request, exposure, out, reason); !watched) {
+            return Out::Failure(watched.Error());
+        }
+    }
+
     return Out::Success(out);
+}
+
+Result<void> ScriptHost::BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
+                                     sparks::VmHostBinding& out,
+                                     StringBuilderBase& reason) noexcept {
+    const Binding& field = bindings_[out.id];
+    const bool notify = field.computed ? HasFunctionFlag(field.flags, FunctionFlags::Notify)
+                                       : HasFlag(fieldFlags, FieldFlags::Notify);
+    if (!notify) {
+        reason.AppendFormat("'{}': the engine {} does not send change notifications (Notify), so "
+                            "its 'Changed' cannot be watched",
+                            request.name, field.computed ? "getter" : "field");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (out.bank == ScalarBank && out.slots > MaxChangedSlots) {
+        reason.AppendFormat("'{}': the value is too large to watch for 'Changed' ({} slots)",
+                            request.name, out.slots);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 대상마다 원천 하나다(파생 타입 이름으로 쓴 같은 필드도 같은 key — e1-D2).
+    for (usize at = 0; at < eventBindings_.Size(); ++at) {
+        const EventBinding& known = *eventBindings_[at];
+        if (known.changed && known.target == field.member) {
+            out.changes = at + 1;
+            out.eventKey = EventKeyOf(known);
+            return Result<void>::Success();
+        }
+    }
+
+    auto made = UniquePtr<EventBinding>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    EventBinding& source = *made.Value();
+    source.ownerId = field.owner;
+    source.changed = true;
+    source.target = field.member;
+    source.reader = out.id;
+    source.bank = out.bank;
+    source.slots = out.slots;
+    if (!source.name.TryAssign(request.name)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
+        return pushed;
+    }
+
+    out.changes = eventBindings_.Size();
+    out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
+    return Result<void>::Success();
 }
 
 const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noexcept {
