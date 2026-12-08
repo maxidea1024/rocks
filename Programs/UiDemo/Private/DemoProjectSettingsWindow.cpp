@@ -62,9 +62,14 @@ Result<void> DemoProjectSettingsWindow::Open() noexcept {
         return Result<void>::Failure(native.Error());
     }
 
-    // 독 연결 없이 더한다 — 탭 띄우기·창 사이 탭 끌기 대상이 아니다(33.13절).
-    auto added = windows_.Add(Move(native.Value()), content.Value(),
-                              gallery::GalleryWindow::ProjectSettingsTab);
+    // 독 연결 없이 더한다 — 탭 띄우기·창 사이 탭 끌기 대상이 아니다(33.13절). 제목은 탭 id다(임시
+    // FromValue — LZ2d 검토 목록).
+    const Text title = Text::FromValue(gallery::GalleryWindow::ProjectSettingsTab);
+    if (!title.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto added = windows_.Add(Move(native.Value()), content.Value(), title);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }

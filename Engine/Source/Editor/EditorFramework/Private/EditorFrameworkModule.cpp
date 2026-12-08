@@ -28,6 +28,8 @@
 #include <UiWindowHost/Rendering/EngineUiImages.h>
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -41,7 +43,8 @@ namespace {
 constexpr StringView EditorIconDirectory = "Content/Editor/Icons";
 
 // 주 창 제목과 기본 크기(논리 픽셀)다.
-constexpr StringView ShellTitle = "Rocks Strata";
+// 제품 이름이라 번역하지 않는다.
+constexpr TextLiteral ShellTitle = Invariant("Rocks Strata");
 constexpr uint32 ShellWidth = 1600;
 constexpr uint32 ShellHeight = 900;
 // 시작 화면을 넘기기 전 그리지 않은 Step 뒤에 기다리는 시간(밀리초)이다(16.14절).
@@ -252,7 +255,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
     }
 
-    ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
+    // 창 제목·창 단추 툴팁은 패널 셰이퍼로 묶는다(언어 전환을 따른다 — PanelLabelFactory의 Text
+    // 전환은 LZ2c).
+    const SharedPtr<ui::TextShaper> titleShaper = shaper.Value();
+    ui::UiWindowSet windows(
+        allocator, renderer, {}, icons,
+        ui::UiWindowSet::TitleFactory::CreateLambda(
+            [&allocator, titleShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                return ui::MakeStyledLabel(allocator, titleShaper, text, style);
+            }));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     if (auto styled = windows.SetStyleRegistry(styles.Value().registry); !styled) {
@@ -289,7 +300,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }));
 
     platform::WindowDesc desc;
-    desc.title = ShellTitle;
+    desc.title = ShellTitle.Source();
     desc.width = ShellWidth;
     desc.height = ShellHeight;
     desc.centerInWorkArea = true;

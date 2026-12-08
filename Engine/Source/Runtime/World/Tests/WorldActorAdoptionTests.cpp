@@ -119,7 +119,8 @@ constexpr uint32 MaxBatchNodes = 64;
 constexpr double MatrixTolerance = 1.0e-9;
 
 struct AdoptWorld {
-    explicit AdoptWorld(uint64 context, WorldKind kind = WorldKind::Game) noexcept
+    explicit AdoptWorld(uint64 context, WorldKind kind = WorldKind::Game,
+                        Span<const WorldSubsystemType> subsystems = {}) noexcept
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
@@ -135,6 +136,7 @@ struct AdoptWorld {
         desc.context = {0x41444f50ull, context};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = kind;
+        desc.subsystems = subsystems;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -234,6 +236,42 @@ ActorAdoptOptions Options(Span<const Guid> ids, Span<const ActorAdoptGroup> grou
     options.groups = groups;
     return options;
 }
+
+// Subsystem Initialize 안 장부 묶기 기록이다(그 안에서 spawn한 HookActor의 OnAwake — 더 깊은 hook —
+// 의 결과와 Initialize 자체의 결과).
+struct LedgerInitRecord {
+    ErrorCode nested = ErrorCode::None;
+    ErrorCode direct = ErrorCode::None;
+    LedgerLog log;
+};
+
+LedgerInitRecord ledgerInit;
+
+void BindFromHook(World& world) noexcept {
+    auto bound = world.BindActorLedger(&OnLedgerRelease, &ledgerInit.log);
+    ledgerInit.nested = bound ? ErrorCode::None : bound.Error();
+}
+
+// Initialize에서 장부를 묶는 Subsystem이다(Prefab PrefabSubsystem의 자리 — 12.2.3절).
+class LedgerOwnerSubsystem final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World& world) noexcept override {
+        nestedAdopt = &BindFromHook;
+        auto spawned = world.SpawnActor<HookActor>();
+        nestedAdopt = nullptr;
+        if (!spawned) {
+            return Result<void>::Failure(spawned.Error());
+        }
+
+        auto bound = world.BindActorLedger(&OnLedgerRelease, &ledgerInit.log);
+        ledgerInit.direct = bound ? ErrorCode::None : bound.Error();
+        return Result<void>::Success();
+    }
+
+    void Deinitialize(World& world) noexcept override {
+        world.UnbindActorLedger();
+    }
+};
 
 } // namespace
 
@@ -660,6 +698,30 @@ TEST(World_ActorLedgerReleasedOnRecordRemoval) {
     // Shutdown의 전체 파괴도 통지한다.
     REQUIRE(log.count == 3);
     CHECK(log.actors[2] == kept && log.entries[2] == 5 && log.instances[2] == 9);
+}
+
+// Subsystem Initialize 구간(그 hook 깊이)에서는 장부를 묶을 수 있고, 그 안에서 spawn한 Actor의
+// hook(더 깊은 hook)에서는 Busy다. Initialize 밖의 hook에서도 Busy다(12.2.3절 — PF5e3).
+TEST(World_SubsystemInitializeBindsActorLedger) {
+    ledgerInit = LedgerInitRecord{};
+    const WorldSubsystemType subsystems[] = {
+        MakeSubsystemType<WorldSubsystem, LedgerOwnerSubsystem>("LedgerOwner")};
+    {
+        AdoptWorld env(10, WorldKind::Game, subsystems);
+        REQUIRE(env.Ready());
+        CHECK(ledgerInit.nested == ErrorCode::Busy);
+        CHECK(ledgerInit.direct == ErrorCode::None);
+        World& world = *env.world;
+        CHECK(world.BindActorLedger(&OnLedgerRelease, &ledgerInit.log).Error() ==
+              ErrorCode::AlreadyExists);
+        world.UnbindActorLedger();
+        nestedAdopt = &BindFromHook;
+        ledgerInit.nested = ErrorCode::None;
+        REQUIRE(world.SpawnActor<HookActor>());
+        CHECK(nestedAdopt == nullptr);
+        CHECK(ledgerInit.nested == ErrorCode::Busy);
+        REQUIRE(world.Shutdown());
+    }
 }
 
 // 장부를 풀면 칸이 0이 되어 통지가 없다.

@@ -10,7 +10,7 @@ namespace rocks::ui {
 // 밖은 ModalWindowService::OpenModal과 같다. 결과는 콜백으로 받는다(차단 대기 없음).
 //
 // 사용 예(단추 콜백):
-//   auto opened = OpenModalWindow(*button, {.title = "Confirm"}, content);
+//   auto opened = OpenModalWindow(*button, {.title = Loc("Game.Confirm", "Confirm")}, content);
 //   if (!opened) { Log::Warning(...); }
 ROCKS_UIFRAMEWORK_API Result<ModalWindowId>
 OpenModalWindow(const Element& element, ModalWindowRequest&& request,

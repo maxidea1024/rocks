@@ -963,11 +963,23 @@ sparks::VmFaultKind ScriptHost::OnScriptEventEmitted(sparks::VmHostCall& call, u
     return emitSink_(emitContext_, call, publisher, key);
 }
 
-sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
-                                                     Span<const ParameterSchema> parameters,
-                                                     Span<const RuntimeParameterOps> ops,
-                                                     void* frame) noexcept {
+Result<void> ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                              Span<const ParameterSchema> parameters,
+                                              Span<const RuntimeParameterOps> ops,
+                                              void* frame) noexcept {
     auto* bytes = static_cast<unsigned char*>(frame);
+    // 담을 수 없는 값의 원인 로그다(할당 실패는 OutOfMemory — 로그 없음).
+    const auto unfit = [&](usize index) noexcept {
+        if (call.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}' argument {Index} has no engine value for C++ "
+                   "subscribers",
+                   event, index);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
     WindowCursor cursor;
     for (usize index = 0; index < parameters.Size(); ++index) {
         const ParameterSchema& parameter = parameters[index];
@@ -980,7 +992,7 @@ sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, S
                 call.Scalars().Size() - cursor.scalar < mirror->slots ||
                 !script_math::ValuesFromSlots(*mirror, call.Scalars().Data() + cursor.scalar,
                                               values)) {
-                return StopOf(call, event);
+                return unfit(index);
             }
 
             cursor.scalar += mirror->slots;
@@ -990,31 +1002,37 @@ sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, S
 
         // 노출 형식 표(17.4절)에 Optional·엔진 struct는 없다 — 등록이 막는다(안전장치).
         if (parameter.value.kind == ValueKind::Optional || IsEngineStruct(parameter.value)) {
-            return Reported(sparks::VmFaultKind::ContractViolation, event,
-                            "convert a script value");
+            return unfit(index);
         }
 
         FieldValue argument(*allocator_);
         if (!ReadArgument(call, parameter.value, cursor, argument)) {
-            return StopOf(call, event);
+            return unfit(index);
         }
 
         if (auto written = ops[index].write(*registry_, access_, slot, argument, *allocator_);
             !written) {
             if (written.Error() == ErrorCode::OutOfMemory) {
-                call.Fail(ErrorCode::OutOfMemory);
-                return sparks::VmFaultKind::None;
+                return written;
             }
 
             Log::Error(LogScriptHost,
                        "Sparks event '{Event}' could not store argument {Index} for C++ "
                        "subscribers ({Error})",
                        event, index, ErrorCodeName(written.Error()));
-            return sparks::VmFaultKind::ContractViolation;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return sparks::VmFaultKind::None;
+    // 창을 다 읽어야 한다(링크가 EMIT 창을 이벤트 서술자와 대조했다 — 남으면 손상, 17.7절).
+    if (cursor.scalar != call.Scalars().Size() || cursor.ref != call.Refs().Size() ||
+        cursor.buf != call.Buffers().Size()) {
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}': the emit window does not match its parameters", event);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<void>::Success();
 }
 
 bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool first,

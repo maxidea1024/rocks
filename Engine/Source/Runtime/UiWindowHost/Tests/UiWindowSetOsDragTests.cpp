@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
@@ -156,7 +157,7 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     REQUIRE(root.Value()->TryAddChild(candidate.Value()));
     FakeDragWindow& primaryFake = *primaryNative.Value();
     auto primary = windows.Add(UniquePtr<platform::Window>(Move(primaryNative.Value())),
-                               root.Value(), "Primary");
+                               root.Value(), Invariant("Primary"));
     REQUIRE(primary);
     REQUIRE(primary.Value()->App().RegisterDragCandidate(candidate.Value()));
     REQUIRE(windows.Step());
@@ -207,7 +208,7 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     REQUIRE(secondRoot.Value()->TryAddChild(secondTarget.Value()));
     FakeDragWindow& secondFake = *secondNative.Value();
     auto second = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
-                              secondRoot.Value(), "Second");
+                              secondRoot.Value(), Invariant("Second"));
     REQUIRE(second);
     REQUIRE(windows.Step());
     UiWindow* secondWindow = second.Value();
