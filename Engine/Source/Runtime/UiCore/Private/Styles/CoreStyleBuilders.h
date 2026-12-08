@@ -1,8 +1,10 @@
 #pragma once
 
+#include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/SegmentedControlStyle.h>
 #include <UiCore/Styles/StyleMetrics.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 
 // 단계(StyleMetrics)로 핵심 스타일을 만드는 함수다(Docs/Design/UiToolkit 42.2절). Default*Style()은
 // 기본 단계로 한 번 만든 값이고, AddCoreStyles(styles, metrics)는 받은 단계로 만들어 등록한다.
@@ -44,5 +46,9 @@ ToolTipStyle MakeToolTipStyle(const StyleMetrics& metrics) noexcept;
 MenuStyle MakeMenuStyle(const StyleMetrics& metrics) noexcept;
 MenuBarStyle MakeMenuBarStyle(const StyleMetrics& metrics) noexcept;
 WindowStyle MakeWindowStyle(const StyleMetrics& metrics) noexcept;
+ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButtonKind kind,
+                                        bool combo) noexcept;
+ToolBarStyle MakeToolBarStyle(const StyleMetrics& metrics) noexcept;
+ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept;
 
 } // namespace rocks::ui::detail

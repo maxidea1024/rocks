@@ -25,9 +25,9 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
       freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
       resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
-      inbox_(allocator), inboxValues_(allocator), inboxBuffers_(allocator),
-      deferredRemovals_(allocator), reloadAdds_(allocator), faults_(allocator),
-      retired_(allocator) {
+      inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
+      inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
+      faults_(allocator), retired_(allocator) {
     execution_.session_ = this;
 }
 
@@ -516,8 +516,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                         RecordFault(result.fault, instance);
                         for (usize at = queueHead_; currentRoot_ != 0 && at < queue_.Size(); ++at) {
                             if (queue_[at].root == currentRoot_) {
-                                ReleaseItem(queue_[at]);
-                                queue_[at].publisher = 0;
+                                DiscardQueued(queue_[at]);
                             }
                         }
                     } else if (kind == BytecodeHookKind::Start ||
@@ -1198,6 +1197,7 @@ Result<void> VmSession::CloseSession() noexcept {
     itemValues_.Clear();
     itemBuffers_.Clear();
     ClearInbox(); // native 항목의 버퍼(host 표를 지우기 전 — d1-D5)
+    nativePending_.Clear();
     for (VmBuffer* buffer : writeBuffers_) {
         execution_.Release(buffer);
     }
@@ -1211,6 +1211,11 @@ Result<void> VmSession::CloseSession() noexcept {
     }
 
     connections_.Clear();
+    // 남은 엔진 Event 대기(안전장치 — 정지 실행 취소가 돌려받았다)도 통지 짝을 맞춘다.
+    for (Wait& wait : waits_) {
+        EndWaitNotice(wait);
+    }
+
     waits_.Clear();
     freeWaits_.Clear();
     fragmentWaits_.Clear();

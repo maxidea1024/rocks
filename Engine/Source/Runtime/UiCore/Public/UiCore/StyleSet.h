@@ -15,6 +15,7 @@
 #include <UiCore/Styles/DropTargetStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/ExpandableAreaStyle.h>
+#include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/Styles/HyperlinkStyle.h>
 #include <UiCore/Styles/NoticeBoxStyle.h>
 #include <UiCore/Styles/OutputLogStyle.h>
@@ -25,6 +26,7 @@
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
@@ -95,6 +97,10 @@ public:
     Result<void> SetValue(StringView name, const SegmentedControlStyle& value) noexcept;
     const SegmentedControlStyle* FindValue(StringView name,
                                            const SegmentedControlStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const ActionButtonStyle& value) noexcept;
+    const ActionButtonStyle* FindValue(StringView name, const ActionButtonStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const ToolBarStyle& value) noexcept;
+    const ToolBarStyle* FindValue(StringView name, const ToolBarStyle*) const noexcept;
     Result<void> SetValue(StringView name, const MenuBarStyle& value) noexcept;
     const MenuBarStyle* FindValue(StringView name, const MenuBarStyle*) const noexcept;
     Result<void> SetValue(StringView name, const MenuStyle& value) noexcept;
@@ -167,6 +173,8 @@ private:
     Array<Entry<EditableTextBoxStyle>> editableTextBoxes_;
     Array<Entry<SearchBoxStyle>> searchBoxes_;
     Array<Entry<SegmentedControlStyle>> segmentedControls_;
+    Array<Entry<ActionButtonStyle>> actionButtons_;
+    Array<Entry<ToolBarStyle>> toolBars_;
     Array<Entry<MenuBarStyle>> menuBars_;
     Array<Entry<MenuStyle>> menus_;
     Array<Entry<ProgressBarStyle>> progressBars_;
@@ -208,7 +216,8 @@ AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics = DefaultStyleMetric
 // UE 5.8 에디터 스타일(StarshipStyle.cpp)을 넣는다(20.11절). 부모는 CoreStyle이다(205행). Rocks
 // 형식이 있는 키는 UE도 다시 정하지 않으므로 부모 값을 받고, EditorStyle 몫 metric 키(에디터에만
 // 있는 여백 "Menu.Label.Padding"·"Menu.Label.ContentPadding" — 3394–3395행, ToolElements 부품
-// 키)만 metrics로 만들어 둔다. metrics가 IsValid가 아니면 InvalidArgument다.
+// 키)와 동작 버튼 일곱 항목(UE "ToolWidgets" 집합 — ActionButtonStyle.h 이름)을 metrics로 만들어
+// 둔다. metrics가 IsValid가 아니면 InvalidArgument다.
 ROCKS_UICORE_API Result<void>
 AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics = DefaultStyleMetrics()) noexcept;
 
