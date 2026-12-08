@@ -11,6 +11,7 @@
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
+#include "WebImages/WebImagesStateSelfTest.h"
 
 #include <UiScreens/ScreenTabListWidget.generated.h>
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
@@ -220,7 +221,8 @@ enum Failure : int {
     FilteringFailed = 290,
     NotificationsFailed = 291,
     DialogsFailed = 292,
-    UiMaterialRowsFailed = 293
+    UiMaterialRowsFailed = 293,
+    WebImagesStateFailed = 295
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -4337,6 +4339,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyUiMaterialRows(app, *area, gallery.Effects(), clock, viewport)) {
         Log::Error(LogGallerySelfTest, "UI Material rows verification failed");
         return UiMaterialRowsFailed;
+    }
+
+    if (!VerifyWebImagesState(gallery.Context())) {
+        Log::Error(LogGallerySelfTest, "Web images state verification failed");
+        return WebImagesStateFailed;
     }
 
     // 아래 행 시험이 맨 위 행을 누르므로 표를 다시 올린다.

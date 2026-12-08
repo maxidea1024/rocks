@@ -833,6 +833,21 @@ bool TypeLease::Implements(TypeId interfaceType) const noexcept {
     return FindInterface(interfaceType) != nullptr;
 }
 
+bool TypeLease::SatisfiesReference(const TypeLease& expected) const noexcept {
+    if (!record_ || !expected.record_) {
+        platform::Fatal("TypeLease::SatisfiesReference called on empty lease");
+    }
+
+    switch (static_cast<TypeRegistry::Record*>(expected.record_)->kind) {
+    case TypeKind::Class:
+        return IsNativeA(expected.Ops().nativeType);
+    case TypeKind::Interface:
+        return Implements(expected.Id());
+    default:
+        return false;
+    }
+}
+
 bool TypeLease::IsNativeA(const void* nativeType) const noexcept {
     if (!record_) {
         platform::Fatal("TypeLease::IsNativeA called on empty lease");

@@ -4,7 +4,7 @@
 
 ## 12. PF3 구현 명세
 
-기준일 2026-12-08(개정 5, PF3d 편집 열기 — 12.10절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
+기준일 2026-12-08(개정 6, PF3e 벤치 결과 — 12.9.1절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
 
 ### 12.1 범위
 
@@ -166,7 +166,7 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
   4. 편입: Entity ID(12.4절)를 root 순서로 만들고 장부 계수를 미리 올린 뒤 `world.AdoptActors(held, {level, Spawned, entityIds, group{transform, attachParent, owner, instigator, ledgerEntry}})`. 장부 항목은 2와 3 사이에 확보하고(새 항목이면 lease 사본) 편입 실패면 미리 올린 계수를 내린다.
   5. 결과: 구간 실패면 `InvalidArgument`(SpawnActor의 OnAwake 실패처럼 원인은 hook 로그에 있다). 성공이면 `PrefabSpawnResult`.
 - root는 원형 `Roots()`(Outer 없는 노드 — 모두 Actor다. Actor가 아닌 root가 있으면 편입이 `TypeMismatch` — 원형은 저장이 Actor root만 받으므로 손상이다).
-- **SpawnPrefabBatch**: 인스턴스마다 Stage 하나(같은 원형 byte)를 한 transaction에 올린다(인스턴스마다 Validate한다 — 같은 byte의 재검증 비용은 PF3e에서 재고 크면 묶음당 한 번 검증을 검토한다). 노드 합이 `MaxPrefabInstanceNodes`(65536 — PF3c에서 `PrefabLimits.h`에 정의)를 넘지 않게 묶음을 나눠 묶음마다 Commit 한 번이다(GC 정지 구간 상한 — 3.9절). 편입(`AdoptActors`)은 인스턴스마다 한 번이다(인스턴스 하나가 hook 구간 하나 — 장부 계수는 묶음 전체를 편입 전에 올린다). `out`은 비운 뒤 인스턴스 순서로 채운다. 한 묶음의 Validate·Commit 실패는 그 묶음까지 만든 앞 묶음을 남기고 오류를 돌려준다(앞 묶음은 이미 공개됐다 — `out`에 남는다). 구간 실패는 오류가 아니라 그 인스턴스의 결과가 빈 `actors`다(일괄 생성 하나의 OnAwake 실패가 나머지를 지우지 않게). 인자 검사(1)는 모든 인스턴스를 먼저 본다(params 안 instanceGuid 중복도 `InvalidArgument`). 앞 인스턴스의 hook이 뒤 인스턴스(같은 묶음이든 뒤 묶음이든)의 전제(Level·owner·attachParent)를 파괴할 수 있다 — 그러면 그 인스턴스의 편입이 `StaleHandle`·`Destroyed`로 실패하고, 그 인스턴스와 같은 묶음의 남은 인스턴스는 편입 전 정리(`DiscardUnadopted`)·계수 되돌리기를 거쳐, 앞 인스턴스 결과를 `out`에 둔 채 그 오류를 돌려준다(부분 성공 — 호출자는 `out` 크기로 안다). `params`가 비면 성공·빈 `out`.
+- **SpawnPrefabBatch**: 인스턴스마다 Stage 하나(같은 원형 byte)를 한 transaction에 올린다(인스턴스마다 Validate한다 — PF3e 단건 spawn 측정에서 Validate가 prefab spawn 시간의 약 40%였다. 묶음도 인스턴스마다 Validate하고 묶음이 줄이는 것은 Commit(단건 측정에서 인스턴스당 1.4 µs)뿐이라 비중은 비슷할 것으로 본다 — 묶음은 lease가 있는 게임 형태라 벤치가 재지 않았다. 원형당 한 번 검증은 Core `ObjectGraphStage`에 검증한 노드 상태로 여러 번 만드는 API가 필요해 후속 PF3f로 둔다 — 12.9.1절). 노드 합이 `MaxPrefabInstanceNodes`(65536 — PF3c에서 `PrefabLimits.h`에 정의)를 넘지 않게 묶음을 나눠 묶음마다 Commit 한 번이다(GC 정지 구간 상한 — 3.9절). 편입(`AdoptActors`)은 인스턴스마다 한 번이다(인스턴스 하나가 hook 구간 하나 — 장부 계수는 묶음 전체를 편입 전에 올린다). `out`은 비운 뒤 인스턴스 순서로 채운다. 한 묶음의 Validate·Commit 실패는 그 묶음까지 만든 앞 묶음을 남기고 오류를 돌려준다(앞 묶음은 이미 공개됐다 — `out`에 남는다). 구간 실패는 오류가 아니라 그 인스턴스의 결과가 빈 `actors`다(일괄 생성 하나의 OnAwake 실패가 나머지를 지우지 않게). 인자 검사(1)는 모든 인스턴스를 먼저 본다(params 안 instanceGuid 중복도 `InvalidArgument`). 앞 인스턴스의 hook이 뒤 인스턴스(같은 묶음이든 뒤 묶음이든)의 전제(Level·owner·attachParent)를 파괴할 수 있다 — 그러면 그 인스턴스의 편입이 `StaleHandle`·`Destroyed`로 실패하고, 그 인스턴스와 같은 묶음의 남은 인스턴스는 편입 전 정리(`DiscardUnadopted`)·계수 되돌리기를 거쳐, 앞 인스턴스 결과를 `out`에 둔 채 그 오류를 돌려준다(부분 성공 — 호출자는 `out` 크기로 안다). `params`가 비면 성공·빈 `out`.
 
 ### 12.6 Transform·부착(구움 — 추적하지 않는 spawn)
 
@@ -236,7 +236,8 @@ Result<void> OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArch
 | PF3b | `skippedFlags`·`judged`(원형의 판정 사본 `Judged()`), CommitWorldBody 나누기, `ObjectOrigin::PrefabNode`·`SetCreationOrigin`, `World::DiscardUnadopted` | `WorldBody_StagesSeveralBodiesInOneCommit`, `WorldBody_JudgedSkipsTableCheck`, `WorldBody_SkippedFlagsKeepConstructorValues`, `ConstructionContext_CreationOriginMarksCreatedObjects` |
 | PF3c | `PrefabWorld`·`PrefabUsage`, `SpawnPrefab`·`SpawnPrefabBatch`·`SpawnPrefabArchetype`, `DerivePrefabEntityId`, 진단 둘 | 5.3절 PF3 목록(아래 대응) |
 | PF3d | `OpenPrefabForEditing`·`PrefabEditSession` | `PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids`(열고 Component 하나 더해 저장 — Actor·Component NodeGuid 유지, 새 Component만 새 NodeGuid, 다시 열면 같은 대응), `PrefabEditSession_NoGameHooks`(두 번 열기 `AlreadyExists`·게임 World `Unsupported` 포함), `PrefabEditSession_KeepsDuplicateTransientValues`(열기는 로드 — `PrefabEditor/Tests/PrefabEditingTests.cpp`) |
-| PF3e | 벤치(3.9절 비용 목표) | `PrefabBench`(Programs — 노드 16개 1만 회, 노드 4096개 1회, 같은 수 직접 SpawnActor·AddComponent 대조, 1M 객체 누적 뒤 증분 GC 한 cycle 표식 시간) |
+| PF3e | 벤치(3.9절 비용 목표) | `PrefabBench`(Programs — 노드 16개 1만 회, 노드 4096개 1회, 같은 수 직접 SpawnActor·AddComponent 대조, 1M 객체 누적 뒤 증분 GC 한 cycle 표식 시간, 살아 있는 할당 byte/Actor). 결과는 12.9.1절 |
+| PF3f(후속) | 원형당 Validate 한 번(12.9.1절) | PF3 완료 조건 아님 — 순서는 PF8 뒤 또는 성능 요청 때 |
 
 5.3절 PF3 시험 대응(PF3c — lease 없는 길 `Engine/Source/Runtime/Prefab/Tests/PrefabSpawnTests.cpp`, lease 길 `Engine/Source/Developer/PrefabEditor/Tests/PrefabSpawnLeaseTests.cpp`. 프리팹 쿠킹은 PF8 전까지 `Unsupported`라 lease 길 시험은 PrefabAsset 쿠킹 패키지를 직접 쓴다 — `LoaderNode.cookedPackage`, 편집기 구성):
 
@@ -245,8 +246,27 @@ Result<void> OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArch
 - 시험 대상 `PrefabHookActor`(WorldTestFixtures): 건 hook을 OnAwake마다 먼저 부르고 `failAwake`면 실패한다(hook 안 spawn·인스턴스 하나만 실패).
 - `SpawnPrefab_CrossGraphStrongAndWeakReferences`는 그래프 사이 참조(PF6)라 PF6으로 옮긴다(PF3 원형은 부분 그래프 하나다).
 
+#### 12.9.1 PF3e 측정 결과
+
+`PrefabBench`(Development, Windows x64, 한 스레드, 2026-12-08). 원형은 엔진 `Actor` 하나 + `SceneComponent`(노드 수 − 1)이고 direct는 같은 그래프를 `SpawnActor<Actor>` + `AddComponent<SceneComponent>`로 만든다(원형을 direct 결과에서 인코딩한다). prefab은 단건 `SpawnPrefabArchetype`(lease 없는 편집기 형태 `PrefabWorld`·Editor 구성 — 원형 해석은 측정 밖)이다. 경우마다 3회 돌리며 길 순서를 번갈았고(앞 길이 데운 heap의 이득을 나눈다) 시간은 중앙값이다. 다른 빌드가 돌던 기계라 회마다 한 값이 튀기도 했다(노드 16 × 1만 회 prefab 63.6·64.3·83.4 µs).
+
+| 경우 | direct | prefab | prefab/direct |
+|---|---|---|---|
+| 노드 16 × 1만 회 | 42.2 µs/인스턴스 | 64.3 µs | 1.52 |
+| 노드 16 × 62,500회(1M 객체) | 48.6 µs | 71.8 µs | 1.48 |
+| 노드 4096 × 1회 | 870 ms | 15.9 ms | 0.02 |
+
+- **잰 경로**: 편집기 형태·Editor 구성(EditorOnly 필드도 해석한다)이다. 출시 경로(Cooked 구성의 lease `SpawnPrefab`·`SpawnPrefabBatch`)는 재지 않았다 — Cooked는 EditorOnly 필드를 읽지 않고 묶음은 Commit을 묶으므로 이 값보다 크지 않을 것으로 본다(측정 아님).
+- **GC**(1M 객체 누적 뒤 증분 cycle 하나, 기본 예산 — slice 2): 표식 중앙값 direct 0.8 µs·prefab 1.0 µs, cycle 전체 약 0.11–0.15 ms, examined·marked 1,000,001(두 길 같음). 1M 객체에 이 시간이면 객체마다 trace하지 않은 것이다 — 표식이 Level 클러스터 단위라(3.9절 — spawn한 객체도 대상 Level 클러스터에 가입한다) 객체 수와 거의 무관하다. 그래서 이 측정은 객체별 표식 비용을 가려내지 못하고 두 길이 같을 수밖에 없다(클러스터 가입이 같은 경로이기 때문 — 판정은 "같은 차수"로 충분하다).
+- **메모리**(노드 16, 살아 있는 할당 byte/Actor): direct 21,769, prefab 21,339 — prefab이 430 byte 적다. 원인은 재지 않았다(추정: Stage가 노드 수만큼 용량을 미리 잡아 `AddComponent`의 배열 늘림 여유가 없다). 장부: Actor 칸(`ActorRecord::ledgerEntry` u32)은 모든 Actor 레코드에 있는 고정비라 prefab spawn이 Actor당 더 쓰는 장부 byte는 0이다(벤치로 볼 수 없다). prefab 추가분은 원형마다 `Usage` 항목·색인 항목 하나뿐이다(원형 수에 비례, Actor 수와 무관).
+- **prefab 구간 내역**(노드 16, 인스턴스당 µs — `SpawnChunk`에 단계 경계마다 `MonotonicNanoseconds` 누적을 둔 임시 계측, 커밋하지 않음. 경계: Entity ID 계산 끝, `Acquire` 끝, 생성 허가·context·`SetCreationOrigin` 끝, 인스턴스 고리의 `BeginWorldBody`·`ValidateWorldBody`·`StageWorldBodyObjects`·`PrepareActorCluster` 끝, `Commit` 끝, `FinishWorldBodyCommit` 고리 끝, 편입 고리 끝): Entity ID 0.4, 장부 0.03, 생성 허가·context 0.1, Begin 0.25, **Validate 28.3**, Stage 12.3, 클러스터 2.6, Commit 1.4, Finish 0.07, 편입 20.4(합 65.9 — 같은 실행의 전체 67.1). Validate(graph 1단계 — Record·값 해석과 노드 상태 작성, 노드당 약 1.8 µs)가 prefab에만 있는 비용의 대부분이다. Stage·편입(약 33 µs)은 direct의 객체 생성·편입과 같은 일이다.
+- **판정**: 3.9절 목표(같은 수의 직접 생성과 같은 차수)를 충족한다. 넓은 원형 0.02는 prefab이 빨라서가 아니라 direct `AddComponent`가 O(n^2)라서다(아래 World 후속).
+- **후속 PF3f — 원형당 Validate 한 번**: 원형 해석 때 graph 1단계 결과(노드 상태)를 원형에 두고 spawn은 그 상태로 2a–2d(CreateObjects·ApplyFields·CheckRequired·BindEvents)만 한다. Core `ObjectGraphStage`에 검증한 상태로 여러 번 만드는 길(검증 상태 복제 또는 2단계 반복)이 필요하다(asset·레벨 로드와 같이 쓰는 Core API라 별도 명세로 한다). 기대 효과는 prefab 인스턴스당 최대 약 40% 감소다(상태 복제·재사용 비용이 새로 생기므로 상한).
+- **World 후속**(코드 읽기 추정 — 구간 계측은 하지 않았다): `AddComponent` 하나가 Actor의 기존 Component 전부에 규칙 후보 읽기·대조를 한다(`World::CheckComponentRules` — WorldComponents.cpp). Component 4096개를 하나씩 더하면 평균 2048회 대조 × 약 95 ns ≈ 회당 195 µs로 측정 870 ms와 차수가 맞는다. 묶음 편입은 PF3c에서 Actor마다 한 번으로 줄였다(12.10절 개정 4). 처방: Actor마다 규칙 있는 Component 목록(또는 수)을 두고, 더하는 Component와 기존 Component 양쪽에 다 규칙이 없으면 대조를 건너뛴다(excluded 규칙은 양방향이라 더하는 쪽만 보면 안 된다). World 몫이다.
+
 ### 12.10 개정 기록
 
+- 개정 6(2026-12-08): PF3e 벤치 결과(12.9.1절) — 3.9절 목표 충족, 인스턴스마다 Validate의 비용(약 40%)과 후속 PF3f(원형당 Validate 한 번), 직접 `AddComponent`의 O(n) 규칙 검사(World 후속). GC 측정은 증분 cycle 하나다. 리뷰 반영: 3회 반복·길 순서 교대·중앙값, 잰 경로(편집기 형태·단건)와 묶음 미측정 명시, 장부 추가분 0, 추정과 측정 구분, 계측 경계, PF3f 상한, World 처방(양방향 규칙).
 - 개정 5(2026-12-08): PF3d 구현 단위 — 편집 열기 길 `PlacePrefabArchetype`(Prefab 모듈 — Placed·Entity ID = 저장 값 entityGuid·다시 매기기 없음·`skippedFlags` 0), `PrefabEditSession` API(`Actors`·`NodeGuid`·`Guids`·`Forget`·`NodeCount`·`Clear`), `OpenPrefabForEditing`의 대응표 규칙(Object 종류이고 root가 아닌 노드 — root ⇔ Actor). 리뷰 반영: `keepUnresolvedEventBindings`, 편집 World·Editor 구성 검사를 해석 전에, 용량을 편입 전에 확보, 중립 로그 문구, `Actors()` 고정 한계, 읽기 전용 한계.
 - 개정 4(2026-12-08): PF3c 구현 반영과 코드 리뷰 반영(결과 목록 용량을 편입 전에 확보해 편입 뒤 실패 경로 없앰, lease 없는 spawn이 만든 장부 항목에 뒤 lease spawn이 사본을 채움, shear 진단은 `ActorAdoptOptions::failureCause`로만, 노드 대응표는 편입 성공 뒤, spawn 중 소멸 Fatal, 로그 규칙 12.8절) — 일괄 spawn은 묶음마다 Commit 한 번·인스턴스마다 편입(부분 성공은 같은 묶음 안 뒤 인스턴스에도 적용), 시험 대응표(합친 시험·lease 길 파일·손으로 쓴 쿠킹 패키지), 묶음 편입의 Component 타입 규칙 검사를 Actor마다 한 번으로(World `CheckActorComponentRules` — Component마다 `CheckComponentRules`를 부르던 O(n^2)가 Component 4096개 Actor 편입에 인스턴스당 약 10초였다, 측정 뒤 수 ms).
 - 개정 3(2026-12-07): PF3b 코드 리뷰 반영 — Stage·prepare 실패의 transaction 고정, `skippedFlags` 겹침은 Begin `InvalidArgument`, 판정 구성 대조·건너뛰기와 함께 거부, Finish 표지 순서, `DiscardUnadopted` 방어, 출처 한계와 해소 단계(PF5).

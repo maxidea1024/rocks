@@ -15,6 +15,7 @@
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
 #include "LineSelfTest.h"
+#include "ToolFontSelfTest.h"
 #include "UiMaterialSelfTest.h"
 #include "RemoteImageSelfTest.h"
 #include "SurfaceSelfTest.h"
@@ -397,6 +398,13 @@ int Run(launch::ApplicationContext& context) noexcept {
         Log::Error(LogUiDemo, "The gallery font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return 4;
+    }
+
+    // 도구 글꼴 조합(CJK 대체 — Docs/Design/UiToolkit 33.14절)이다.
+    if (selfTest) {
+        if (const int fallback = VerifyToolFontFallback(allocator, fonts); fallback != 0) {
+            return SelfTestExitCode(fallback);
+        }
     }
 
     // 이미지·9분할·장면 견본용 절차 생성 텍스처다(UiToolkit 16.10절).

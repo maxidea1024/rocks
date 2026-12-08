@@ -37,6 +37,7 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 | 안티앨리어싱 켬, Monochrome | `FT_LOAD_TARGET_MONO \| FT_LOAD_FORCE_AUTOHINT` |
 | 안티앨리어싱 켬, None | `FT_LOAD_NO_AUTOHINT \| FT_LOAD_NO_HINTING` |
 | 안티앨리어싱 끔(`ui.font.antialiasing` = false) | hinting과 무관하게 `FT_LOAD_TARGET_MONO \| FT_LOAD_FORCE_AUTOHINT` |
+| 비트맵 strike face(scalable 아님) | hinting·안티앨리어싱과 무관하게 `FT_LOAD_COLOR \| FT_LOAD_TARGET_NORMAL`(UE와 다름 — LIGHT·NO_HINTING이면 `FT_Get_Advance` 빠른 경로가 hmtx 글꼴 단위에 strike 배율을 곱해 advance가 틀린다, 개정 2) |
 | last resort 글꼴 | `FT_LOAD_FORCE_AUTOHINT` |
 
 ### 6.3 조합 글꼴 탐색
@@ -47,7 +48,7 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 2. **typeface 고르기**: culture 우선 구간 표(현재 culture 또는 그 부모가 `cultures`에 있는 보조 typeface들의 구간) → 일반 구간 표(culture 지정이 없는 보조 typeface들의 구간) 순으로 code point를 포함하는 구간을 찾아 **보조 typeface 하나**를 고른다. 구간이 겹치면 **작은 구간**이 이기고, 크기가 같으면 선언 순서다. 없으면 기본 typeface다.
 3. **typeface 안 face 고르기**: `FontInfo::typeface` 이름이 맞는 entry → 이름이 없으면 속성(굵기·기울임 — face의 style 속성) best match → 첫 entry.
 4. 고른 face의 `cmap`에 글리프가 없으면 기본 typeface → fallback typeface(`scalingFactor` 적용, cmap 검사 없이 받음) 순으로 넘어간다. culture 없는 다른 보조 typeface로는 넘어가지 않는다.
-5. `FontInfo::fallback`이 LastResort 이상이면 마지막 fallback 글꼴(7.5절, 쿠킹되지 않은 실행에서만 있다).
+5. `FontInfo::fallback`이 LastResort 이상이면 마지막 fallback 글꼴(7.5절, 쿠킹되지 않은 실행에서만 있다). fallback typeface를 받았어도 그 face에 글리프가 없으면 여기로 온다(UE `SlateFontRenderer.cpp` 390–403행 — 고른 face에 글리프가 없을 때 마지막 fallback을 본다). 마지막 fallback에도 없으면 fallback typeface 선택(글리프 0)을 그대로 6으로 넘긴다(개정 2).
 6. 그래도 없으면 **U+FFFD로 1–5를 다시** 한다.
 
 - culture는 인자로 받는다(`SetCulture(Name)`). Localization 모듈이 생기면 culture 변경 통지를 받아 탐색 cache를 비운다(UiToolkit 3.12절 지역화 행).
@@ -59,6 +60,7 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 - 입력: UTF-8 문자열 범위, BiDi run(UiToolkit `TextBoundary`가 backend의 ICU로 만든다), `FontInfo`, 방식(`TextShapingMethod`, 기본은 CVar `ui.text.default_shaping_method` = Auto — UE `Slate.DefaultTextShapingMethod`).
 - **Auto**: RTL run은 FullShaping. LTR run도 결합 문자·ZWJ·복합 문자 script(인도계·태국어·라오어·티베트어·크메르어·버마어 등 UE 목록)·서로게이트 쌍(이모지)이 있으면 FullShaping, 아니면 KerningOnly(UE `SlateTextShaper.cpp` 154–273행 판정을 그대로 옮긴다).
 - FullShaping은 HarfBuzz(`hb-ft`로 FreeType face를 공유, script·language는 ICU script 판정과 culture)로, 결과는 글리프 번호·cluster(원문 byte 위치)·advance·offset 목록(`ShapedGlyphSequence`, UE `FShapedGlyphSequence`).
+- 비트맵 strike 글꼴(scalable이 아닌 컬러 이모지 등)은 strike 크기로 잰 advance·kerning에 strike → 요청 크기 배율(`ApplySize`가 `x_scale`에 둔 값)을 곱한다 — FreeType·hb-ft는 strike 픽셀 그대로 돌려준다(UE `FontCacheFreeType.cpp` 817–823행 advance·878–885행 kerning, 개정 2). HarfBuzz offset(GPOS)은 이미 hb 배율이 들어 있어 곱하지 않는다(UE `SlateTextShaper.cpp` 799행). 한계(UE와 같다): GPOS가 advance에 더한 몫과 `FT_KERNING_DEFAULT` kerning(이미 `x_scale`을 곱함)에는 배율이 어긋나게 들어간다 — CBDT 글꼴에는 GPOS·kern 표가 드물다.
 - 고정폭(advance = `monospacedWidth × size × 배율`)·자간(`letterSpacing × size / 1000`)은 shaping 뒤 advance에 적용한다. 자간이 0이 아니면 표준 합자(`liga`)를 끈다. RTL run이거나 여러 code point로 된 grapheme이 있는 run에서는 자간을 무시한다(UE `SlateTextShaper.cpp` 436·444·535–583·700–713·729–735행).
 - 측정 API(`FontMeasure`, UE `FSlateFontMeasure`): 문자열 크기, 문자 위치 → 좌표, 좌표 → 문자 위치(grapheme 단위), 줄 높이·baseline.
 
@@ -114,7 +116,7 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
 
 **FT2b API(조합 글꼴 탐색, 6.3절).**
 - `TextLayout/CompositeFont.h`: 실행용 조합 기술 `CompositeFontSpec`(기본 typeface·fallback typeface와 배율·보조 typeface 목록·마지막 fallback face — 각 typeface는 이름 있는 `FontFaceDesc` entry 목록, 보조는 `CodePointRange` 구간과 culture 목록)을 받아 `ResolvedCompositeFont::TryCreate(allocator, backend, spec)`가 모든 face를 연다. `SetCulture(culture)`는 culture 우선 구간 표를 다시 만든다(culture와 그 부모 — `ko-KR` → `ko`, `-`·`_` 구분). `Select(codePoint, typefaceName, style, fallback)` → `FontSelection`(face·배율·글리프 번호·실제로 고른 code point).
-- 규칙(UE `FontCacheCompositeFont.cpp`와 같다): culture 우선 구간 → 일반 구간에서 보조 typeface 하나(겹치면 작은 구간, 같으면 선언 순서), 없으면 기본 typeface. typeface 안은 이름 → 속성(굵기·기울임 — face style 플래그) 일치 수 최대 → 첫 entry. 고른 face에 글리프가 없으면 기본 → fallback(글리프 검사 없이 받음) → `fallback` ≥ LastResort이면 마지막 fallback face. 그래도 글리프가 0이면 U+FFFD로 다시 고르고, 그것도 없으면 처음 선택(`.notdef`)을 준다.
+- 규칙(UE `FontCacheCompositeFont.cpp`와 같다): culture 우선 구간 → 일반 구간에서 보조 typeface 하나(겹치면 작은 구간, 같으면 선언 순서), 없으면 기본 typeface. typeface 안은 이름 → 속성(굵기·기울임 — face style 플래그) 일치 수 최대 → 첫 entry. 고른 face에 글리프가 없으면 기본 → fallback(글리프 검사 없이 받음) → `fallback` ≥ LastResort이고 앞 선택에 글리프가 없으면 마지막 fallback face(fallback typeface를 받은 뒤에도 — 6.3절 5항). 그래도 글리프가 0이면 U+FFFD로 다시 고르고, 그것도 없으면 처음 선택(`.notdef`)을 준다.
 - cultures가 지정된 보조 typeface는 그 culture(또는 부모)일 때만 쓰고 다른 culture에서는 무시한다(UE `Cultures` 주석과 같다). 공백 처리와 grapheme 단위 선택은 FT2c(shaping)가 한다.
 
 **FT2c API(shaping·측정·경계·BiDi, 6.4절).**
