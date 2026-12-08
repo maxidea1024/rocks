@@ -13,6 +13,9 @@ namespace rocks::desktop_dialogs {
 // 형식 필터 하나다: 보일 이름(부르는 쪽이 Text를 푼 문자열 — 비면 안 된다)과 확장자(점 없이 —
 // "png"). 빈 extensions는 모든 파일(`*.*`)이다. 두 view는 쓰는 동안 살아 있어야 한다.
 //
+// 형식 하나에 확장자 여럿은 한 목록으로 준다("All Import Files"는 모든 임포터 확장자를 합친 목록
+// 하나 — 패턴 문자열을 이어 붙이면 구분자가 없다).
+//
 // 사용 예:
 //   const StringView images[] = {"png", "tga"};
 //   const FileDialogFilter filter{"Texture", images};

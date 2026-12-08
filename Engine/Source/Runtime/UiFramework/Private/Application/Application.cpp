@@ -3,6 +3,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 
 namespace rocks::ui {
 
@@ -61,6 +62,34 @@ void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept
     cache_.SetTheme(&theme_, themeRevision_);
 }
 
+Result<void> Application::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    UiAssetResolver* previous = host->AssetResolver();
+    if (previous == resolver) {
+        return Result<void>::Success();
+    }
+
+    // 붙은 Application 수를 센다 — 수가 남은 채 해석기가 부서지면 Fatal이다(41.16절 4항).
+    if (previous) {
+        --previous->attachedHosts_;
+    }
+
+    if (resolver) {
+        ++resolver->attachedHosts_;
+    }
+
+    host->SetAssetResolver(resolver);
+    return Result<void>::Success();
+}
+
+UiAssetResolver* Application::GetAssetResolver() const noexcept {
+    return host_ ? host_->AssetResolver() : nullptr;
+}
+
 void Application::SyncVectorRevision() noexcept {
     if (!vectorImages_ || vectorImages_->Revision() == vectorRevision_) {
         return;
@@ -95,6 +124,8 @@ Application::~Application() noexcept {
         // 요소가 묶음을 붙잡아 이 Application보다 오래 살 수 있다 — 소유자를 뗀다.
         host_->SetOwner(nullptr, nullptr);
         (void)host_->DiscardFrameActions();
+        // 해석기를 뗀다(붙은 수를 내린다 — 이 Application이 해석기보다 먼저 사라지는 보통 순서).
+        (void)SetAssetResolver(nullptr);
         // 공급자 delegate가 잡은 호스트 객체보다 Element가 오래 살 수 있다.
         host_->SetPopupWorkArea({});
         host_->SetTextInputService({});
@@ -327,6 +358,14 @@ void InvalidateSubtreeLayout(Element& element) noexcept {
 } // namespace
 
 void Application::SyncStyleRevision() noexcept {
+    // 에셋이 Ready·Failed가 되면 크기가 바뀌므로 해석기 revision을 스타일 revision에 더한다
+    // (Docs/Design/UiToolkit 41.16절 3항 — 드문 일이라 전체 다시 측정으로 충분하다).
+    if (host_) {
+        if (const UiAssetResolver* assets = host_->AssetResolver()) {
+            host_->SetAssetRevision(assets->Revision());
+        }
+    }
+
     const uint64 revision = host_ ? host_->StyleRevision() : 0;
     if (revision == styleRevision_) {
         return;
@@ -441,6 +480,16 @@ Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> se
     }
 
     host->SetModalWindowService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetSystemModalService(Move(service));
     return Result<void>::Success();
 }
 

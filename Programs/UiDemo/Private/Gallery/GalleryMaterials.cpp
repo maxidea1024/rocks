@@ -13,6 +13,7 @@
 #include <Material/Material.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <UiWorld/MakeUiMaterialDesc.h>
 
 namespace rocks::ui::gallery {
 
@@ -36,23 +37,14 @@ constexpr char LoadReason[] = "UiDemoGalleryMaterials";
 
 Result<void> MakeGalleryMaterialDesc(const Material& material, Array<UiTextureId>& textures,
                                      UiMaterialDesc& desc) noexcept {
+    // 참조 텍스처 칸은 모두 NoUiTexture다(이 경로는 쿠킹 텍스처를 잇지 않는다 — 에셋 brush는
+    // UiAssetBrushes가 잇는다, 41.16절 6항).
     textures.Clear();
-    if (auto reserved = textures.TryEnsureCapacity(material.referencedTextures.Size()); !reserved) {
-        return reserved;
+    if (auto sized = textures.TryResize(material.referencedTextures.Size()); !sized) {
+        return sized;
     }
 
-    for (usize index = 0; index < material.referencedTextures.Size(); ++index) {
-        (void)textures.TryPushBack(NoUiTexture);
-    }
-
-    desc = {};
-    desc.parameters = material.parameters.View();
-    desc.artifacts = material.artifacts.View();
-    desc.formatArtifacts = material.formatArtifacts.View();
-    desc.referencedTextureCount = static_cast<uint32>(material.referencedTextures.Size());
-    desc.parameterCollectionCount = static_cast<uint32>(material.parameterCollections.Size());
-    desc.textures = textures.View();
-    return Result<void>::Success();
+    return MakeUiMaterialDesc(material, textures.View(), desc);
 }
 
 GalleryMaterials::GalleryMaterials(Allocator& allocator) noexcept

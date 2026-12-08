@@ -1,9 +1,15 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <AnimationRuntime/ClipBinding.h>
+#include <AnimationRuntime/ClipBindingReport.h>
+#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/RequiredBones.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <WorldIntegration/Components/AnimationClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
@@ -13,7 +19,7 @@ namespace rocks {
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
-// (CM7d — 38.9절)를 둔다. 단일 클립 재생은 CM7e, 물리 필드 적용은 CR16이다.
+// (CM7d — 38.9절)를 둔다. 단일 클립 재생은 CM7e(38.10절), 물리 필드 적용은 CR16이다.
 //
 // 사용 예:
 //   auto mesh = world.AddComponent<SkeletalMeshComponent>(actor);
@@ -30,6 +36,8 @@ class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshCompo
 public:
     // 이 크기 이하 override는 removeZeroWeight면 뺀다(UE ZERO_ANIMWEIGHT_THRESH).
     static constexpr float MorphOverrideZeroWeight = 1.0e-5f;
+    // 필요 본을 아직 만들지 않았음을 뜻하는 LOD 표지다.
+    static constexpr int32 NoClipRequiredLod = -1;
 
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept;
 
@@ -39,9 +47,9 @@ public:
         return animationMode_;
     }
 
-    void SetAnimationMode(rocks::AnimationMode mode) noexcept {
-        Change(animationMode_, mode);
-    }
+    // 모드를 바꾼다(UE SetAnimationMode). enableAnimation 거짓이면 Warning 뒤 무동작이다. 같은
+    // 모드면 무동작이고, 등록된 동안 단일 노드 조건이 바뀌면 시작·끝낸다(38.10절).
+    void SetAnimationMode(rocks::AnimationMode mode) noexcept;
 
     // 단일 클립 모드가 재생할 애니메이션이다(UE AnimationData.AnimToPlay).
     const SoftObjectRef<AnimationAsset>& AnimationToPlay() const noexcept {
@@ -51,21 +59,21 @@ public:
     // 오류: 잘못된 soft 참조 값, 할당 실패(값 유지).
     Result<void> SetAnimationToPlay(const SoftObjectRef<AnimationAsset>& animation) noexcept;
 
-    // 시작 값이다(UE bSavedLooping·bSavedPlaying — 지금 재생 상태가 아니다).
-    bool Looping() const noexcept {
-        return looping_;
+    // 시작 값이다(UE bSavedLooping·bSavedPlaying — 지금 재생 상태가 아니다. 38.10절).
+    bool InitialLooping() const noexcept {
+        return initialLooping_;
     }
 
-    void SetLooping(bool looping) noexcept {
-        Change(looping_, looping);
+    void SetInitialLooping(bool looping) noexcept {
+        Change(initialLooping_, looping);
     }
 
-    bool Playing() const noexcept {
-        return playing_;
+    bool InitialPlaying() const noexcept {
+        return initialPlaying_;
     }
 
-    void SetPlaying(bool playing) noexcept {
-        Change(playing_, playing);
+    void SetInitialPlaying(bool playing) noexcept {
+        Change(initialPlaying_, playing);
     }
 
     // 시작 위치(초)다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE ValidatePosition).
@@ -75,12 +83,12 @@ public:
 
     Result<void> SetInitialPosition(float seconds) noexcept;
 
-    // 재생 속도다(음수는 거꾸로). 오류: 비유한.
-    float PlayRate() const noexcept {
-        return playRate_;
+    // 시작 재생 속도다(UE SavedPlayRate — 음수는 거꾸로). 오류: 비유한.
+    float InitialPlayRate() const noexcept {
+        return initialPlayRate_;
     }
 
-    Result<void> SetPlayRate(float rate) noexcept;
+    Result<void> SetInitialPlayRate(float rate) noexcept;
 
     // 모든 애니메이션 속도 배율이다. 오류: 음수·비유한(Rocks 결정 — UE는 검증이 없다).
     float GlobalAnimRateScale() const noexcept {
@@ -101,9 +109,9 @@ public:
         return enableAnimation_;
     }
 
-    void SetEnableAnimation(bool value) noexcept {
-        Change(enableAnimation_, value);
-    }
+    // 켜면 등록된 단일 노드 모드에서 단일 노드를 시작한다(이미 있으면 그대로). 꺼도 단일 노드
+    // 상태는 남고 Tick이 pose를 진행하지 않는다(UE SetEnableAnimation — 38.10절).
+    void SetEnableAnimation(bool value) noexcept;
 
     bool UsesRefPoseOnInitAnim() const noexcept {
         return useRefPoseOnInitAnim_;
@@ -282,7 +290,121 @@ public:
     // 기반 Tick(LOD·follower pose·skinning) 뒤 morph를 다시 쓴다(UE RefreshBoneTransforms 순서).
     void OnTick(const TickContext& context) noexcept override;
 
+    // --- 단일 클립(38.10절 — CM7e1) ---
+
+    // 단일 노드가 활성인지다(UE single node instance가 있음 — 등록된 AnimationSingleNode에서
+    // enableAnimation일 때 시작하고, 해제·모드 바꿈이 끝낸다).
+    bool IsSingleNodeActive() const noexcept {
+        return singleNodeActive_;
+    }
+
+    // 지금 단일 클립이다(UE single node CurrentAsset — 저장하지 않는다). 단일 노드가 시작할 때
+    // animationToPlay로 잡고, 끝나면 null이다.
+    const SoftObjectRef<AnimationAsset>& CurrentClip() const noexcept {
+        return currentClip_;
+    }
+
+    // 로드된 클립 사본이다(없으면 nullptr).
+    const AnimationClipShared* LoadedClip() const noexcept {
+        return loadedClip_.Get();
+    }
+
+    // 메시·클립 사본이 묶였는지다(같은 스켈레톤·가산 아님·binding 성공 — 38.10절 CM7e1 4·5).
+    bool HasClipBinding() const noexcept {
+        return hasClipBinding_;
+    }
+
+    // 클립 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — 33.4절).
+    bool IsClipLoadPending() const noexcept;
+
+    bool IsReadyToStart() const noexcept override {
+        return !IsClipLoadPending() && SkinnedMeshComponent::IsReadyToStart();
+    }
+
+    // --- 단일 클립 재생 API(38.10절 CM7e2 — UE USkeletalMeshComponent 같은 이름) ---
+    // enableAnimation 거짓이거나 단일 노드가 아니면 Warning 뒤 무동작이다(질의는 0·거짓).
+
+    // 지금 클립을 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE SetAnimationAsset(asset, false) 뒤
+    // SetPlaying(false)). 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조, 할당
+    // 실패(지금 클립 그대로).
+    Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip) noexcept;
+
+    // 단일 노드로 바꾸고 clip을 재생한다(UE PlayAnimation = SetAnimationMode·SetAnimation·Play).
+    // 오류: SetAnimation의 오류.
+    //
+    // 사용 예:
+    //   (void)mesh.PlayAnimation(walkClip, true);
+    Result<void> PlayAnimation(const SoftObjectRef<AnimationAsset>& clip, bool looping) noexcept;
+
+    void Play(bool looping) noexcept;
+    void Stop() noexcept;
+    bool IsPlaying() const noexcept;
+    // 지금 loop인지다(Rocks 질의 — UE는 instance에서 읽는다).
+    bool IsLooping() const noexcept;
+
+    // 위치(초)를 [0, 길이]로 잘라 둔다(클립 사본이 아직 없으면 붙을 때 자른다). fireEvents는 이전 →
+    // 새 위치 구간 이벤트를 보낸다(CM7e3). 오류: 비유한(InvalidArgument).
+    Result<void> SetPosition(float seconds, bool fireEvents = true) noexcept;
+    float Position() const noexcept;
+
+    // 재생 속도다(음수는 거꾸로). 오류: 비유한(InvalidArgument).
+    Result<void> SetPlayRate(float rate) noexcept;
+    float PlayRate() const noexcept;
+
+    // 저장 필드 다섯을 쓰고 단일 노드로 바꾼 뒤 진행 0으로 pose를 평가한다(UE
+    // OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한 위치·rate,
+    // 잘못된 soft 참조, 할당 실패(필드 그대로).
+    Result<void> OverrideAnimationData(const SoftObjectRef<AnimationAsset>& clip,
+                                       bool looping = true, bool playing = true,
+                                       float position = 0.0f, float rate = 1.0f) noexcept;
+
+    // 클립 로드 통지가 사본을 넣는다(시험도 부른다). 넣은 뒤 binding을 다시 만든다.
+    // 오류: 단일 노드가 아니거나, requested가 지금 클립 참조(경로 없음)와 다르거나 shared가
+    // null이면 InvalidArgument(상태 그대로).
+    Result<void> ApplyLoadedClip(AssetId requested,
+                                 SharedPtr<const AnimationClipShared> shared) noexcept;
+
+protected:
+    // 등록 때 단일 노드 조건이면 시작한다(클립 요청). 기반 등록이 먼저다.
+    Result<void> OnRegister() noexcept override;
+    // 단일 노드를 끝내고(클립 요청·사본을 놓는다) 기반 해제를 한다.
+    void OnUnregister() noexcept override;
+    // 메시 사본이 바뀌면 binding을 다시 만든다.
+    void OnSkinnedMeshChanged() noexcept override;
+    // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
+    void OnPoseTick(const TickContext& context) noexcept override;
+    // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
+    // 시작한다.
+    void OnSkinnedAssetReferenceChanged() noexcept override;
+
 private:
+    // 클립 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
+    static void OnClipReady(const ComponentAssetReady& ready) noexcept;
+    // 시작 조건(enableAnimation·AnimationSingleNode)이다.
+    bool WantsSingleNode() const noexcept;
+    // 등록된 동안 조건에 맞게 단일 노드를 시작·끝낸다(enableAnimation 끄기는 끝내지 않는다).
+    void RefreshSingleNode() noexcept;
+    // currentClip = animationToPlay로 잡고 클립을 요청한다.
+    void StartSingleNode() noexcept;
+    // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
+    void StopSingleNode() noexcept;
+    void RequestClipLoad() noexcept;
+    void ReleaseClipLoad() noexcept;
+    // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
+    void RebuildClipBinding() noexcept;
+    // 단일 노드 API를 쓸 수 있는지다(아니면 Warning — api는 로그 이름).
+    bool CanUseSingleNodeApi(const char* api) const noexcept;
+    // 위치를 클립 길이로 자른다(사본이 없으면 그대로).
+    void ClampClipTime() noexcept;
+    // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지).
+    void AdvanceClip(float deltaSeconds) noexcept;
+    // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
+    void EvaluateSingleNodePose() noexcept;
+    // 예측 LOD의 필요 본을 맞춘다. 오류: 할당 실패.
+    Result<void> EnsureClipRequiredBones() noexcept;
+    // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
+    void RestoreReferencePose() noexcept;
+
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
@@ -292,15 +414,15 @@ private:
     rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationBlueprint;
     ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
-    ROCKS_PROPERTY(ReadOnly, Name = "looping", Edit, Category = "Animation")
-    bool looping_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "playing", Edit, Category = "Animation")
-    bool playing_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")
+    bool initialLooping_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "initialPlaying", Edit, Category = "Animation")
+    bool initialPlaying_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "initialPosition", Edit, Category = "Animation",
                    Units = "Seconds")
     float initialPosition_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "playRate", Edit, Advanced, Category = "Animation")
-    float playRate_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "initialPlayRate", Edit, Advanced, Category = "Animation")
+    float initialPlayRate_ = 1.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
                    Min = 0, Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
@@ -360,6 +482,30 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "skipBoundsUpdateWhenInterpolating", Edit, Advanced,
                    Category = "Optimization")
     bool skipBoundsUpdateWhenInterpolating_ = false;
+
+    // 단일 노드 실행 상태(38.10절 — 저장하지 않는다)다.
+    ROCKS_NATIVE() SoftObjectRef<AnimationAsset> currentClip_;
+    ROCKS_NATIVE() SharedPtr<const AnimationClipShared> loadedClip_;
+    ROCKS_NATIVE() ClipBinding clipBinding_;
+    ROCKS_NATIVE() ClipBindingReport clipBindingReport_;
+    ROCKS_NATIVE() bool hasClipBinding_ = false;
+    ROCKS_NATIVE() bool singleNodeActive_ = false;
+    // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다.
+    ROCKS_NATIVE() float clipTime_ = 0.0f;
+    ROCKS_NATIVE() float clipPlayRate_ = 1.0f;
+    ROCKS_NATIVE() bool clipPlaying_ = false;
+    ROCKS_NATIVE() bool clipLooping_ = false;
+    // 평가 local pose(메시 본 수 — 평가 목록 밖 칸은 기준 local)다.
+    ROCKS_NATIVE() Array<Transform3f> clipLocal_;
+    ROCKS_NATIVE() RequiredBones clipRequired_;
+    ROCKS_NATIVE() int32 clipRequiredLod_ = NoClipRequiredLod;
+    // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
+    ROCKS_NATIVE() Array<uint16> clipAllBones_;
+    ROCKS_NATIVE() Array<float> clipCurveValues_;
+    // morph 갈래가 읽는 지금 클립 커브다(없으면 비었다).
+    ROCKS_NATIVE() CurveSet clipCurves_;
+    // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
+    ROCKS_NATIVE() bool clipPoseApplied_ = false;
 
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;

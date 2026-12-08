@@ -1360,6 +1360,24 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
     return Out::Success(Move(results[0]));
 }
 
+Result<SharedPtr<const PrefabArchetype>>
+GetLeasedPrefabArchetype(PrefabWorld& prefabs, const AssetLease& lease,
+                         AssetDiagnostic* failure) noexcept {
+    using Out = Result<SharedPtr<const PrefabArchetype>>;
+    ClearFailure(failure);
+    auto archetype = PrefabSpawnAccess::ArchetypeOf(prefabs, lease, failure);
+    if (!archetype) {
+        return archetype;
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, *archetype.Value(), failure);
+        !same) {
+        return Out::Failure(same.Error());
+    }
+
+    return archetype;
+}
+
 Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
                               Span<const SpawnPrefabParams> params, Array<PrefabSpawnResult>& out,
                               AssetDiagnostic* failure) noexcept {

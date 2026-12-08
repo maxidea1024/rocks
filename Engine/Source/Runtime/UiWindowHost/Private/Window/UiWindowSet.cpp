@@ -2,6 +2,7 @@
 #include <UiWindowHost/WindowHostLog.h>
 
 #include "UiWindowModalService.h"
+#include "UiWindowSystemModalService.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -37,7 +38,8 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
                          TitleFactory&& makeTitle) noexcept
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
-      closed_(allocator), modals_(allocator), filtered_(allocator) {
+      closed_(allocator), modals_(allocator), systemModalTasks_(allocator),
+      systemModalDisabled_(allocator), filtered_(allocator) {
     materialOrigin_ = ReadMaterialClock();
 }
 
@@ -92,6 +94,25 @@ void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept
             windows_[handle]->App().SetTextContextProvider(provider);
         }
     }
+}
+
+Result<void> UiWindowSet::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    assetResolver_ = resolver;
+    ErrorCode first = ErrorCode::None;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        // 한 창이 실패해도 나머지 창에는 단다(첫 오류를 돌려준다).
+        if (auto attached = windows_[handle]->App().SetAssetResolver(resolver);
+            !attached && first == ErrorCode::None) {
+            first = attached.Error();
+        }
+    }
+
+    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
 }
 
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
@@ -321,13 +342,26 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     host.surface_ = surface.Value();
     // 창 테두리를 끄는 동안 호스트 루프가 멈추므로 창이 이 콜백으로 그 창만 다시 그리게 한다.
-    host.window_->SetLiveResizeHandler(platform::Window::LiveResizeHandler::CreateLambda(
-        [this, source = &host]() noexcept { RenderNow(*source); }));
+    // 시스템 모달 task 동안은 그리지 않는다(입력을 끌 수 없는 플랫폼의 재진입 — STD59).
+    host.window_->SetLiveResizeHandler(
+        platform::Window::LiveResizeHandler::CreateLambda([this, source = &host]() noexcept {
+            if (!systemModal_) {
+                RenderNow(*source);
+            }
+        }));
     if (auto attached = AttachOsFileDrag(host); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
     if (auto attached = AttachModalService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (auto attached = AttachSystemModalService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (auto attached = host.App().SetAssetResolver(assetResolver_); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
@@ -383,6 +417,10 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
 
     if (window.modal_) {
         window.modal_->Detach();
+    }
+
+    if (window.systemModal_) {
+        window.systemModal_->Detach();
     }
 
     OnWindowRemovedForModal(slot);
@@ -757,6 +795,11 @@ uint64 RootVisualRevision(const Application& app) noexcept {
 
 bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase,
                                    IntVec2 position, Span<const String> paths) noexcept {
+    // 시스템 모달 task 동안은 받지 않는다(STD59 — 대화상자 루프 안 재진입).
+    if (systemModal_) {
+        return false;
+    }
+
     const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
     Application& app = window.app_;
     const bool sessionBefore = app.IsExternalDragging();
@@ -861,6 +904,11 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     // 마감이 없으면 상한까지만 기다린다(창 밖 상태 변화를 늦게나마 본다). 올림해서 마감 전에 깨지
     // 않게 한다.
     const double milliseconds = math::Ceil(wait * MillisecondsPerSecond);
+    // task 안에서 맡긴 시스템 모달 task는 기다리지 않고 다음 Step에 돈다.
+    if (!systemModalTasks_.IsEmpty()) {
+        return 0;
+    }
+
     const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
@@ -973,6 +1021,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         RemoveAt(handle);
     }
 
+    // OS 모달 대화상자는 이번 프레임을 낸 뒤 연다(STD59).
+    RunSystemModalTasks();
     return Result<bool>::Success(painted);
 }
 

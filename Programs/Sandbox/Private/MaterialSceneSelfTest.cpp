@@ -943,10 +943,12 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 // 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
-// 화면 AO 프레임 수다(30.4절 RS7c1·개정 121): 품질 50의 level 3·1, 품질 100(level 3·셰이더 품질 4),
-// 품질 10(level 1·셰이더 품질 1), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 —
-// min·곱 구별).
-constexpr uint32 AmbientOcclusionFrameCount = 5;
+// 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
+// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO(Deferred만 — Forward+ view는 GTAO
+// 요청을 보지 않고 SSAO다), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱
+// 구별).
+constexpr uint32 AmbientOcclusionFrameCount = 6;
+constexpr uint32 AmbientOcclusionGtaoFrame = 4;
 constexpr uint32 AmbientOcclusionOccludedFrame = AmbientOcclusionFrameCount - 1;
 constexpr float AmbientOcclusionHighQuality = 100.0f;
 constexpr float AmbientOcclusionLowQuality = 10.0f;
@@ -1129,12 +1131,12 @@ struct SceneRun {
           ambientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
           ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator),
           forwardAmbientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
           forwardAmbientOcclusionOccludedBaseline(allocator) {
     }
@@ -1240,8 +1242,8 @@ struct SceneRun {
     bool ok = false;
 };
 
-// AO 프레임 export 자리(30.4절 RS7c1)다.
-constexpr uint32 AmbientOcclusionExportCount = 9;
+// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다.
+constexpr uint32 AmbientOcclusionExportCount = 11;
 
 // 장면 E view 출력의 AO 단계를 export한다(없는 level·Forward+의 GBuffer는 null 그대로).
 bool ExportAmbientOcclusion(
@@ -1256,7 +1258,9 @@ bool ExportAmbientOcclusion(
         output.ambientOcclusionSetup[1],
         output.ambientOcclusionStep[0],
         output.ambientOcclusionStep[1],
-        output.gbufferC};
+        output.gbufferC,
+        output.ambientOcclusionGtaoCombined,
+        output.ambientOcclusionGtaoFiltered};
     for (uint32 index = 0; index < AmbientOcclusionExportCount; ++index) {
         if (textures[index].IsNull()) {
             continue;
@@ -1294,8 +1298,9 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         return;
     }
 
-    // Forward+는 GBuffer가 없다(깊이 재구성 법선).
+    // Forward+는 GBuffer가 없다(깊이 재구성 법선). GTAO 단계는 gtao 계획만이다.
     const usize gbufferPixels = out.plan.normalFromDepth ? 0 : pixels;
+    const usize gtaoPixels = out.plan.gtao ? pixels : 0;
     struct Read {
         Array<uint8>* bytes;
         usize size;
@@ -1315,7 +1320,9 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         {&out.setup[1], setupBytes(1) * 4 * sizeof(uint16)},
         {&out.step[0], setupBytes(0) * 4},
         {&out.step[1], setupBytes(1) * 4},
-        {&out.gbufferC, gbufferPixels * 4}};
+        {&out.gbufferC, gbufferPixels * 4},
+        {&out.gtaoCombined, gtaoPixels * 4},
+        {&out.gtaoFiltered, gtaoPixels * 4}};
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
@@ -1703,15 +1710,16 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
-    // 끝의 네 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질 50의
-    // level 3·1, 품질 100, 품질 10. Forward+는 늘 1 level — RS7c2). 장면은 그대로라 앞 프레임(AO
-    // 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을 M_LitOccluded로
-    // 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막 프레임은 기본
-    // 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
+    // 끝의 다섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
+    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO(RS7c3). Forward+는 늘 1 level SSAO —
+    // RS7c2). 장면은 그대로라 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤
+    // 프레임은 장면 E 벽을 M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을
+    // 그리고, 마지막 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
     const uint64 occludedBaselineFrame = reflectionCaptureGrowFrame + AmbientOcclusionFrameCount;
     const uint64 ambientOcclusionFrames[AmbientOcclusionFrameCount] = {
         reflectionCaptureGrowFrame + 1, reflectionCaptureGrowFrame + 2,
-        reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4, occludedBaselineFrame + 1};
+        reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4,
+        reflectionCaptureGrowFrame + 5, occludedBaselineFrame + 1};
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1726,6 +1734,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         post.ambientOcclusionQuality = index == 2   ? AmbientOcclusionHighQuality
                                        : index == 3 ? AmbientOcclusionLowQuality
                                                     : post.ambientOcclusionQuality;
+        post.ambientOcclusionMethod = index == AmbientOcclusionGtaoFrame
+                                          ? render::AmbientOcclusionMethod::Gtao
+                                          : render::AmbientOcclusionMethod::Ssao;
         ambientOcclusionPaths[index][0].post = post;
     }
 

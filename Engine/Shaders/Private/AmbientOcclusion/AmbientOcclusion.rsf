@@ -46,15 +46,8 @@ groupshared float4 AoQuadValues[AO_GROUP_SIDE * AO_GROUP_SIDE];
 
 // HZB point 표본 깊이(UE GetHZBDepth — mip은 가까운 정수)다.
 float AoHzbDepth(float2 screenPos, float mipLevel) {
-    uint width = 0u;
-    uint height = 0u;
-    hzb.GetDimensions(width, height);
-    // HZB mip 수다(HzbMipCountFor — max(floor(log2(max(x, y))), 1)).
-    const int mipCount = max((int)firstbithigh(max(width, height)), 1);
     const float2 uv = screenPos * AmbientOcclusionPass.hzbRemap.xy + AmbientOcclusionPass.hzbRemap.zw;
-    const int level = clamp((int)floor(mipLevel + 0.5), 0, mipCount - 1);
-    const int2 size = max(int2(width, height) >> level, int2(1, 1));
-    return AoConvertFromDeviceZ(hzb.Load(int3(AoPointTexel(uv, size), level)));
+    return AoConvertFromDeviceZ(AoHzbDeviceZ(uv, mipLevel));
 }
 
 // UE WedgeWithNormal(OPTIMIZATION_O1)의 (왼쪽, 오른쪽)이다.

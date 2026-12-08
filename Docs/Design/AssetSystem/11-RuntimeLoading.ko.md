@@ -122,6 +122,11 @@ A1d(`Engine/Source/Runtime/AssetRuntime` — `AssetManager.h`, 상태: 구현)�
    - 오류: `Add` — 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤 ShuttingDown, null 관찰자 InvalidArgument, 상한 `MaxAssetDiscardObservers`(64) CapacityExceeded. `Remove` — 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, 없는(이미 해제한) id NotFound, Shutdown 뒤 성공(무동작).
    - 시험: `AssetManager_DiscardObserverReportsUnitAssets`(구성 AssetId·등록 순서·관찰자 안 Pump와 등록·해제 WrongContext·관찰자 안 요청 성공·상한·없는 id·null·Shutdown 무통지·Shutdown 뒤 해제와 등록).
 
+16. **상주 lease(PF5e3, 2026-12-08 — [Prefab](../Prefab/11-Pf5Placement.ko.md) 14.7절)**: `Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset)`는 이미 상주(Resident·Closing — 매니페스트 항목의 지금 패키지)인 에셋에 scope 없는 lease를 만든다(단위의 lease 계수 + 1). 로드를 시작하지 않는다. 레벨 편입 중 배치 prefab(레벨 lease의 Hard 의존 — 이미 상주)처럼 상주가 보장된 대상을 티켓 없이 쥘 때 쓴다(UE는 Hard 참조가 로드된 객체를 그대로 쥔다 — Rocks는 상주를 lease 계수가 정하므로 같은 자리에 lease가 필요하다).
+   - Closing 단위에서 얻으면 14와 같이 다음 Pump의 Closing 판정이 단위를 되살린다(Discard하지 않는다).
+   - 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트에 없음 NotFound, 상주가 아님 NotReady(Discarding 포함), slot·할당 실패. callback·관찰자 안에서도 된다(14와 같다).
+   - 시험: `AssetManager_AcquireResidentLease`(상주 lease 대표 객체·NotReady 로드 시작 없음·NotFound·Closing 되살림·Shutdown 뒤 ShuttingDown).
+
 ### 11.8 구현에서 정한 점(A1e — EngineAssets)
 
 A1e(`Engine/Source/Runtime/EngineAssets`, 상태: 구현 — 14.1.9·14.1.10절)가 3절의 연결 모듈과 11.4절(런타임 쿠킹 루트)·11.5절 3(프레임 판정 주입)·6.1절(GC·종료)을 다음과 같이 정한다. 애매한 곳은 UE 5.8을 따른다: 비동기 로드 진행은 World Tick 전(`UGameEngine::Tick`의 `StaticTick` → `ProcessAsyncLoading`, GameEngine.cpp:1854), 로드·GC 시간 예산은 console 변수(`s.AsyncLoadingTimeLimit` 기본 5 ms — CoreSettings.cpp:14, GC 증분 5 ms — GarbageCollection.cpp:310). 설계 교차 검증(리뷰어 1명, 필수 4·권장 8)을 반영했다.

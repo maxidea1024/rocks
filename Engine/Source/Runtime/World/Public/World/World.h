@@ -1036,8 +1036,11 @@ public:
     // 사용 예(Prefab 모듈의 원형별 장부):
     //   if (auto bound = world.BindActorLedger(&PrefabWorld::OnRelease, this); !bound) { ... }
     //
-    // 오류: 종료 이후 ShuttingDown, hook 안 Busy, null release InvalidArgument, 이미 묶임
-    // AlreadyExists.
+    // WorldSubsystem Initialize 구간(그 hook 깊이)에서는 묶을 수 있다(Subsystem이 장부 주인을
+    // 쥔다).
+    //
+    // 오류: 종료 이후 ShuttingDown, hook 안 Busy(Subsystem Initialize 구간 자체는 제외 — 그 안의 더
+    // 깊은 hook은 Busy), null release InvalidArgument, 이미 묶임 AlreadyExists.
     Result<void> BindActorLedger(ActorLedgerRelease release, void* user) noexcept;
 
     // 장부를 푼다: 모든 레코드의 두 칸을 0으로 하고(통지 없음) 묶음을 지운다. 묶지 않았으면
@@ -2110,6 +2113,10 @@ private:
     StepPlan lastStep_;
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
+    // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
+    // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
+    // 묶지 않는다(풀기만 한다 — UnbindActorLedger는 hook 안에서도 된다).
+    uint32 subsystemInitHookDepth_ = 0;
     bool inTick_ = false;
     bool gcPending_ = false;
     bool destroyedDuringCycle_ = false;

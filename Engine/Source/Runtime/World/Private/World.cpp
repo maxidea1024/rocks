@@ -378,10 +378,15 @@ Result<void> World::Initialize() noexcept {
     outerOpen_ = true;
     {
         HookScope hooks(*this);
+        // 이 깊이에서는 외부 장부를 묶을 수 있다(Subsystem이 장부 주인을 쥐는 자리 — Prefab
+        // 09-Pf3Spawn 12.2.3절). 더 깊은 hook은 그대로 Busy다. 되돌림 Deinitialize도 이 깊이에서
+        // 돌지만 묶지 않는다(Initialize 전용 예외).
+        subsystemInitHookDepth_ = hookDepth_;
         // 되돌림(이미 초기화한 것의 Deinitialize)에서도 Deinitialize 계약대로 조회 창을 먼저
         // 닫는다.
         initialized = subsystems_.Initialize(subsystemTypes_, *this, &DefaultWorldSubsystemWanted,
                                              &CloseOuterSubsystems);
+        subsystemInitHookDepth_ = 0;
     }
 
     if (!initialized) {

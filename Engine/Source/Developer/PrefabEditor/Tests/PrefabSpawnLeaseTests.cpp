@@ -1,11 +1,11 @@
-#include <chrono>
-#include <cstdio>
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabModule.h>
 #include <Prefab/PrefabOverride.h>
@@ -117,10 +117,6 @@ struct LeaseScene {
 
     // 원형(roots Actor actorCount개)을 인코딩하고 쿠킹 패키지를 쓴다.
     bool Encode(Authored kind, usize actorCount) noexcept {
-        std::fprintf(stderr, "T %s %lld\n", "begin",
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count());
         source = MakeWorld("PrefabLeaseSource", 1);
         if (source.Get() == nullptr) {
             return false;
@@ -158,10 +154,6 @@ struct LeaseScene {
             roots[index] = actor.Value();
         }
 
-        std::fprintf(stderr, "T %s %lld\n", "authored",
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count());
         uint64 nextNode = 0;
         const PrefabNodeGuids guids{&NextNodeGuid, &nextNode};
         if (!EncodePrefabBody(env.allocator, source->Objects(), env.types, source->Access(),
@@ -169,10 +161,6 @@ struct LeaseScene {
             return false;
         }
 
-        std::fprintf(stderr, "T %s %lld\n", "encoded",
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count());
         return WritePackage();
     }
 
@@ -231,10 +219,6 @@ struct LeaseScene {
             return false;
         }
 
-        std::fprintf(stderr, "T %s %lld\n", "written",
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count());
         rig.scene.Add(PrefabId).cookedPackage = package.View();
         rig.scene.Add(PlainId);
         if (!rig.Cook() || !rig.Start()) {
@@ -257,10 +241,6 @@ struct LeaseScene {
             return false;
         }
 
-        std::fprintf(stderr, "T %s %lld\n", "loaded",
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count());
         auto made = UniquePtr<PrefabArchetypeCache>::TryMake(env.allocator, env.allocator);
         if (!made || !made.Value()->AttachDiscardObserver(*rig.manager)) {
             return false;
@@ -824,10 +804,6 @@ TEST(SpawnPrefabBatch_HookInvalidatesLaterChunk) {
     REQUIRE(env.Ready());
     LeaseScene scene(env);
     REQUIRE(scene.Start(Authored::Wide));
-    std::fprintf(stderr, "T %s %lld\n", "started",
-                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::steady_clock::now().time_since_epoch())
-                     .count());
     auto owner = scene.target->SpawnActor<SaveActor>();
     REQUIRE(owner);
     Array<SpawnPrefabParams> params(env.allocator);
@@ -843,10 +819,6 @@ TEST(SpawnPrefabBatch_HookInvalidatesLaterChunk) {
     PrefabHookActor::SetAwakeHook(&WatchChunks, &watch);
     Array<PrefabSpawnResult> out(env.allocator);
     REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params.View(), out));
-    std::fprintf(stderr, "T %s %lld\n", "batch1",
-                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::steady_clock::now().time_since_epoch())
-                     .count());
     CHECK(watch.calls == WideInstances);
     CHECK(watch.liveAtFirst == WidePerChunk);
     CHECK(watch.liveAtSecondChunk == WideInstances);
@@ -857,10 +829,6 @@ TEST(SpawnPrefabBatch_HookInvalidatesLaterChunk) {
     }
 
     REQUIRE(scene.Frame());
-    std::fprintf(stderr, "T %s %lld\n", "destroyed",
-                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::steady_clock::now().time_since_epoch())
-                     .count());
     CHECK(scene.prefabs->UsageCount() == 0);
 
     watch = ChunkWatch{};
@@ -869,10 +837,6 @@ TEST(SpawnPrefabBatch_HookInvalidatesLaterChunk) {
     watch.destroyAt = WidePerChunk;
     AssetDiagnostic failure;
     auto made = SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params.View(), out, &failure);
-    std::fprintf(stderr, "T %s %lld\n", "batch2",
-                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::steady_clock::now().time_since_epoch())
-                     .count());
     PrefabHookActor::SetAwakeHook(nullptr, nullptr);
     CHECK(made.Error() == ErrorCode::Destroyed || made.Error() == ErrorCode::StaleHandle);
     CHECK(failure.error == made.Error());
@@ -913,6 +877,155 @@ TEST(SpawnPrefab_FillsLeaseOfArchetypeEntry) {
     CHECK(scene.prefabs->UsageCount() == 0);
     REQUIRE(scene.rig.Pump());
     CHECK(!scene.rig.UnitOf(PrefabId).found);
+}
+
+namespace {
+
+// 공급 계약 위반 공급이다(원형은 프리팹, lease는 다른 에셋 — SpawnPrefabPlacement가 거부한다).
+// other가 null이면 lease 없이 원형만 준다.
+struct MismatchSupply {
+    PrefabWorld* prefabs = nullptr;
+    const AssetLease* prefab = nullptr;
+    const AssetLease* other = nullptr;
+};
+
+Result<PrefabPlacementSource> ResolveMismatch(AssetId, AssetDiagnostic* failure,
+                                              void* user) noexcept {
+    const MismatchSupply& supply = *static_cast<const MismatchSupply*>(user);
+    auto archetype = GetLeasedPrefabArchetype(*supply.prefabs, *supply.prefab, failure);
+    if (!archetype) {
+        return Result<PrefabPlacementSource>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PrefabPlacementSource source;
+    source.archetype = Move(archetype.Value());
+    if (supply.other != nullptr) {
+        auto lease = supply.prefabs->Assets()->DuplicateLease(*supply.other);
+        if (!lease) {
+            return Result<PrefabPlacementSource>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        source.lease = Move(lease.Value());
+    }
+
+    return Result<PrefabPlacementSource>::Success(Move(source));
+}
+
+// 배치 기록 하나다(기본은 프리팹 PrefabId).
+bool MakePlacement(Guid instance, PrefabPlacement& out, uint64 prefab = PrefabId) noexcept {
+    out.instanceGuid = instance;
+    return out.prefab.TryAssign(FixedId(prefab), StringView()).IsOk();
+}
+
+constexpr Guid LeasedInstance{0x4c534550ull, 1};
+constexpr Guid LateInstance{0x4c534550ull, 2};
+
+} // namespace
+
+// 게임 형태 배치 원형 공급(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3): 상주 lease로
+// 원형을 공급하면 배치 spawn의 장부가 lease 사본을 쥐어 호출자 lease를 놓아도 단위가 남고, 인스턴스
+// Actor가 모두 사라지면 다음 Pump가 Discard한다. 상주가 아닌 prefab은 NotReady 실패이고, 편집기
+// 형태 PrefabWorld는 Unsupported, 공급 lease나 원형(lease 없음)이 배치 에셋과 다르면
+// InvalidArgument다.
+TEST(PrefabPlacement_GameSupplyHoldsLease) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle level = scene.target->PersistentLevel();
+
+    // lease 원형 조회 오류: 프리팹 아닌 lease TypeMismatch, 빈 lease StaleHandle.
+    AssetDiagnostic diagnostic;
+    CHECK(GetLeasedPrefabArchetype(*scene.prefabs, scene.ready.leases[1], &diagnostic).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(GetLeasedPrefabArchetype(*scene.prefabs, AssetLease()).Error() == ErrorCode::StaleHandle);
+    auto leased = GetLeasedPrefabArchetype(*scene.prefabs, scene.PrefabLease());
+    REQUIRE(leased);
+
+    // 편집기 형태 PrefabWorld(AssetManager 없음)는 게임 공급·lease 조회가 Unsupported다.
+    {
+        UniquePtr<World> editor = scene.MakeWorld("PrefabLeaseEditor", 3);
+        REQUIRE(editor.Get() != nullptr);
+        PrefabArchetypeCache editorCache(env.allocator);
+        PrefabWorldDesc desc;
+        desc.world = editor.Get();
+        desc.cache = &editorCache;
+        desc.configuration = ClassDefaultsConfiguration::Editor;
+        auto editorPrefabs = PrefabWorld::Create(env.allocator, desc);
+        REQUIRE(editorPrefabs);
+        const PrefabPlacementArchetypes supply =
+            MakeResidentPrefabArchetypes(*editorPrefabs.Value());
+        CHECK(supply.resolve(FixedId(PrefabId), &diagnostic, supply.user).Error() ==
+              ErrorCode::Unsupported);
+        CHECK(diagnostic.error == ErrorCode::Unsupported && diagnostic.asset == FixedId(PrefabId));
+        CHECK(GetLeasedPrefabArchetype(*editorPrefabs.Value(), scene.PrefabLease()).Error() ==
+              ErrorCode::Unsupported);
+        editorPrefabs.Value().Reset();
+        CHECK(editor->Shutdown());
+    }
+
+    // 공급 lease가 배치 에셋의 것이 아니면 계약 위반 InvalidArgument다(아무것도 남기지 않는다).
+    {
+        MismatchSupply mismatch{scene.prefabs.Get(), &scene.PrefabLease(), &scene.ready.leases[1]};
+        PrefabPlacementArchetypes supply;
+        supply.resolve = &ResolveMismatch;
+        supply.user = &mismatch;
+        auto wrong = PrefabLevelPlacements::Create(env.allocator, *scene.prefabs, supply);
+        REQUIRE(wrong);
+        PrefabPlacement placement(env.allocator);
+        REQUIRE(MakePlacement(LeasedInstance, placement));
+        CHECK(SpawnPrefabPlacement(*wrong.Value(), level, placement).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.prefabs->InstanceCount() == 0);
+        CHECK(wrong.Value()->Stats().failed == 1);
+
+        // lease 없이 준 원형이 배치 에셋(PlainId)의 것이 아니어도 InvalidArgument다.
+        mismatch.other = nullptr;
+        PrefabPlacement plain(env.allocator);
+        REQUIRE(MakePlacement(LeasedInstance, plain, PlainId));
+        CHECK(SpawnPrefabPlacement(*wrong.Value(), level, plain).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.prefabs->InstanceCount() == 0);
+        CHECK(wrong.Value()->Stats().failed == 2);
+    }
+
+    auto placements = PrefabLevelPlacements::Create(env.allocator, *scene.prefabs,
+                                                    MakeResidentPrefabArchetypes(*scene.prefabs));
+    REQUIRE(placements);
+    PrefabPlacement placement(env.allocator);
+    REQUIRE(MakePlacement(LeasedInstance, placement));
+    placement.baseRevision = leased.Value()->ResolvedRevision();
+    auto spawned = SpawnPrefabPlacement(*placements.Value(), level, placement);
+    REQUIRE(spawned);
+    CHECK(placements.Value()->Stats().spawned == 1);
+    CHECK(placements.Value()->Stats().revisionChanged == 0);
+    CHECK(scene.prefabs->HoldsLease(FixedId(PrefabId)));
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(spawned.Value());
+    REQUIRE(record != nullptr);
+    REQUIRE(record->actors.Size() == 1);
+    const ObjectHandle actor = record->actors[0];
+
+    // 호출자 lease(장면 티켓의 것)를 놓아도 장부 lease가 단위를 붙잡는다.
+    scene.ready.leases[0] = AssetLease();
+    REQUIRE(scene.rig.Pump());
+    REQUIRE(scene.rig.UnitOf(PrefabId).found);
+    CHECK(scene.rig.UnitOf(PrefabId).info.leases == 1);
+
+    REQUIRE(scene.target->DestroyActor(actor));
+    REQUIRE(scene.Frame());
+    CHECK(!scene.prefabs->HoldsLease(FixedId(PrefabId)));
+    REQUIRE(scene.rig.Pump());
+    CHECK(!scene.rig.UnitOf(PrefabId).found);
+
+    // 상주가 끝난 prefab의 배치는 NotReady 실패다(로드를 시작하지 않는다).
+    PrefabPlacement late(env.allocator);
+    REQUIRE(MakePlacement(LateInstance, late));
+    CHECK(SpawnPrefabPlacement(*placements.Value(), level, late, nullptr, &diagnostic).Error() ==
+          ErrorCode::NotReady);
+    CHECK(diagnostic.error == ErrorCode::NotReady && diagnostic.asset == FixedId(PrefabId));
+    CHECK(placements.Value()->Stats().failed == 1);
+    CHECK(!scene.rig.IsLoaded(PrefabId));
+    placements.Value().Reset();
 }
 
 } // namespace prefab_spawn_lease_tests_file

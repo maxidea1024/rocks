@@ -1,5 +1,8 @@
 ## 10. 개정 이력
 
+- 개정 169(2026-12-09): 3.57.47절 f10f 리뷰 반영 — 07장 WaveTable 블록 값 노드 행에 Bank Evaluate 캐시 결함 둘(bank 바뀜·음수 Index)·Input NaN, sampler 행에 끝 판정이 출력을 지우지 않는 결함. 초과 계수 시험은 entry 0.25·0.75로 floor 값을 가르고 재생당 경고 한 번을 로그 sink로 센다.
+- 개정 168(2026-12-09): 3.57.47절 f10f 엔진 통합 — 엔진 시험 `AudioGraphWaveTableEngineTests`(스냅숏 Player·Get + Oscillator, ReplaceGraph bank·칸 수 다른 교체, graphWaveTableUnblended), 노드 대응표 WaveTable 행 완료, 07장 WaveTable 행 일곱. AU10f10(WaveTable) 끝.
+- 개정 167(2026-12-09): 3.57.47절 f10c 리뷰 반영 — 필수: 모든 채널 planar 보관·`sourceChannels`, 표 만들기가 channelIndex mod 채널 수를 읽음(편집 즉시 반영). 권장: `sourcePath` 칸 없앰(경로는 임포트 기록), 재임포트 흐름(바꾸기 역할·replaceSources·entry 편집 때 역할 고침은 Strata 몫), UE와 다른 점(1/32768·priming·모든 채널·빈 원본), tables 로더가 표본 0개 표를 CorruptData로 거부, 시험 보강.
 - 개정 166(2026-12-08): 3.57.47절 f10e3 리뷰 반영 — Oscillator Freq NaN 블록은 무음·위상 유지, Player 빈 entry one-shot은 frame 0 끝, Player·Oscillator UE와 다른 점 보완(멈추는 블록 끝 frame, Stop 뒤 Play 끝, Pitch NaN), 시험 목록 보강.
 - 개정 165(2026-12-08): 3.57.47절 f10c WaveTableBankImporter 세부 — 임포터로 두는 까닭(UE CachePCMFromFile 대비), 역할 `entry:<n>`, 파일 채널 순서 channelIndex 감기, 원본 오류(채널·frame 0, 유한하지 않은 표본은 디코더 몫), 모두 푼 뒤 쓰기, 새 entry만 curve File, 쓰는 필드, 시험 목록.
 - 개정 164(2026-12-08): 3.57.47절 f10e2 리뷰 반영(UE와 다른 점 정정 — 멈춘 동안 앞 값 유지가 고침이고 멈춘 채 Stop은 UE와 같음)과 f10e3 Oscillator·Player 세부 — 공통 trigger·sync 버퍼·Phase Modulator 규칙, Oscillator freq·위상 유지, Player 재생·멈추는 블록·Play Reset·Stop frame 0 지움·On Finished frame·Index int64·Pitch Shift NaN, 시험 목록.

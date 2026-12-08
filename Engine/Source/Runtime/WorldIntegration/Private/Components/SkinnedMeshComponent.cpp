@@ -223,6 +223,7 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
 
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
     out.names = registry != nullptr ? registry->Names() : nullptr;
+    out.skeleton = skeleton.Id();
     return Result<void>::Success();
 }
 
@@ -337,6 +338,7 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         RequestMeshLoad();
     }
 
+    OnSkinnedAssetReferenceChanged();
     return Result<void>::Success();
 }
 
@@ -401,6 +403,8 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     MarkRenderStateDirtyIfPresent();
     // 소켓에 붙은 자식이 새 참조 pose를 따른다(38.6절).
     NotifyChildSocketsChanged();
+    // 파생이 메시에 묶은 값(단일 클립 binding — 38.10절)을 다시 만든다.
+    OnSkinnedMeshChanged();
     if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics); !recreated) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Asset} physics state was not recreated: {Error}",
@@ -665,6 +669,8 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    // pose 평가(파생 — 단일 클립)는 LOD 뒤·skinning 전이다(UE TickPose → RefreshBoneTransforms).
+    OnPoseTick(context);
     if (skinningRefreshes_ == 0) {
         return;
     }
