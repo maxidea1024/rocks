@@ -130,6 +130,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
+    scene.SetPendingInstances(packet.changes.pendingInstances);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체)다.
     scene.ReflectionCaptures().Apply(packet.changes);
     RemoveMeshes(packet.changes);
@@ -743,12 +744,38 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     return Result<void>::Success();
 }
 
+void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row) noexcept {
+    for (UniquePtr<RenderScene>& entry : scenes_) {
+        if (entry->Id() == scene) {
+            entry->ReflectionCaptures().MarkNotCaptured(row);
+            Log::Info(LogRenderer,
+                      "Reflection capture {Row} is captured again: its view skipped meshes that "
+                      "were not uploaded yet",
+                      row);
+            return;
+        }
+    }
+}
+
 Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     ReflectionCaptureTable& table = scene.ReflectionCaptures();
+    // 머티리얼을 기다리는 section이 있으면 찍기를 미룬다(UE는 적재가 끝난 장면을 찍는다 — 30.3절
+    // RS7b4).
+    // 게임 lane이 아직 보내지 않은 인스턴스가 있어도(장면 적재 중) 미룬다.
+    const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingInstances() == 0;
+    if (!sceneReady && !capturesDeferredReported_ && table.LiveCount() > 0) {
+        capturesDeferredReported_ = true;
+        Log::Info(LogRenderer,
+                  "Reflection captures wait for the scene to load: {Sections} sections wait for "
+                  "materials and {Instances} instances are not sent yet",
+                  scene.WaitingSections(), scene.PendingInstances());
+    }
+
+    capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
     if (auto planned =
             table.PlanCaptures(sky.present, sky.skyDistanceThreshold, maxReflectionCaptures_,
-                               reflectionCapturesPerFrame_, capturePlan_);
+                               reflectionCapturesPerFrame_, sceneReady, capturePlan_);
         !planned) {
         return planned;
     }
@@ -779,6 +806,15 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
         frameJob.slot = job.slot;
         frameJob.capturePosition = desc.position + desc.captureOffset;
         (void)out.jobs.TryPushBack(frameJob);
+    }
+
+    // 찍는 프레임은 드물다(장면에 들어오거나 바뀔 때) — 진단용 Info다.
+    if (!out.jobs.IsEmpty()) {
+        Log::Info(LogRenderer,
+                  "Render scene captures {Count} reflection captures this frame ({Shaded} shaded, "
+                  "cube {Resolution})",
+                  static_cast<uint32>(out.jobs.Size()),
+                  static_cast<uint32>(out.shadingDescs.Size()), out.resolution);
     }
 
     if (capturePlan_.dropped != lastCapturesDropped_) {

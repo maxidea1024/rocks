@@ -74,6 +74,7 @@ extern cvar::ConsoleCommand AudioBeatClocksCommand;
 extern cvar::ConsoleCommand AudioModulationCommand;
 extern cvar::ConsoleCommand AudioSignalBusesCommand;
 extern cvar::ConsoleCommand AudioGraphsCommand;
+extern cvar::ConsoleCommand AudioInputsCommand;
 extern cvar::ConsoleCommand AudioPlaybacksCommand;
 extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;

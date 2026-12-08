@@ -1173,6 +1173,8 @@ struct SceneRun {
     render::RenderView captureView;
     Array<uint8> captureFaces;
     uint32 captureSize = 0;
+    // 장면 B cube array의 cube 수(둘째 capture 뒤 2 — 확장 복사)다.
+    uint32 captureCubes = 0;
     bool captureJob = false;
     uint32 skyLightCubeSize = 0;
     bool skyLightViews = false;
@@ -1550,6 +1552,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 열두째 프레임은 장면 B에 반사 capture 하나(카메라 위치 — 30.3절 RS7b2)를 더한다. 그 프레임에
     // 찍고 장면 B view 색과 방향으로 대조한다.
     const uint64 reflectionCaptureFrame = skyLightTranslucentFrame + 1;
+    // 다음 프레임은 장면 B에 둘째 capture를 더한다 — cube array가 1 → 2 cube로 커지며 slot 0을
+    // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
+    // 검증한다.
+    const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
+    render::RenderReflectionCaptureAdd secondCaptureAdd;
+    secondCaptureAdd.id = render::RenderReflectionCaptureId{SlotHandle{1, 1}};
+    secondCaptureAdd.desc.position = view.cameraLocation + Vec3d(0.0, 200.0, 0.0);
+    secondCaptureAdd.desc.influenceRadius = ReflectionCaptureTestRadius;
     render::RenderHandle exportedCaptureView;
     render::RenderReflectionCaptureAdd captureAdd;
     captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
@@ -1574,7 +1584,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // RenderBase 경로는 흰 텍스처 대체가 없어야 한다(Device.h — 선언하지 않은 자원 읽기).
     const uint64 nullBindingsBefore = device.NullTextureBindings();
-    for (uint64 frame = FirstFrame; frame <= reflectionCaptureFrame; ++frame) {
+    for (uint64 frame = FirstFrame; frame <= reflectionCaptureGrowFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1597,6 +1607,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == reflectionCaptureFrame) {
             packetB.changes.reflectionCaptureAdds =
                 Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
+        } else if (frame == reflectionCaptureGrowFrame) {
+            packetB.changes.reflectionCaptureAdds =
+                Span<const render::RenderReflectionCaptureAdd>(&secondCaptureAdd, 1);
         } else if (frame == fogFrame) {
             packetE.changes.fogChanged = true;
             packetE.changes.fog = sceneEFog;
@@ -2071,6 +2084,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         auto captureView = handles.Texture(exportedCaptureView);
         auto cubeArray = handles.Texture(captures.cubeArray);
         out.captureSize = captures.size;
+        out.captureCubes = captures.cubes;
         const usize faceBytes = usize{captures.size} * captures.size * 4 * sizeof(uint16);
         bool read =
             captureView && cubeArray && captures.size != 0 && captures.cubes >= 1 &&
@@ -3882,6 +3896,8 @@ void CheckReflectionCapture(const char* label, const SceneRun& run) noexcept {
     }
 
     Check(behind, "the reflection capture -X face (behind the camera) is black with alpha one");
+    Check(run.captureCubes == 2,
+          "the cube array grows for the second capture (slot 0 is copied — compared above)");
 }
 
 void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator) noexcept {

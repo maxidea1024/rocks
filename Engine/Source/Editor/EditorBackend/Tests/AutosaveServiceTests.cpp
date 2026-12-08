@@ -766,12 +766,10 @@ TEST(AutosaveService_LoadRestoreTableRules) {
     CHECK(scene.autosave->LoadRestoreTable().Error() == ErrorCode::InvalidArgument);
 }
 
-// 다시 열기 사슬: 새 패키지 ChainA → ChainB → ChainC(Hard 참조)를 모두 복구하면 처음 열 때 A·B의
-// import가 미해결이지만, 대상이 기다리지 않는 B부터 다시 열어 사슬이 끝까지 풀린다(먼저 A를 다시
-// 열면 A가 B를 참조해 B의 닫기가 막힌다 — 리뷰 필수 1).
-TEST(AutosaveService_RestoreReopensChain) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
+// 사슬 복구 장면: 새 패키지 ChainA·ChainB·ChainC(TestAsset)를 만들어 links(from, to — Hard
+// 참조)로 잇고 자동 저장한 뒤 비정상 종료·버리고 닫기(참조하는 쪽부터)를 거쳐 새 서비스로 셋을 모두
+// 복구한다. 모든 항목이 열리고 미해결 import가 없고 참조가 대상의 새 대표 에셋을 가리켜야 한다.
+void CheckRestoredChain(AssetEnv& env, Span<const uint64> links) noexcept {
     Scene scene(env);
     REQUIRE(scene.Start(env));
     const uint64 chain[] = {ChainAAutosaveId, ChainBAutosaveId, ChainCAutosaveId};
@@ -785,9 +783,9 @@ TEST(AutosaveService_RestoreReopensChain) {
 
     ObjectRegistry& registry = scene.set->Registry();
     const ObjectAccessContext access = scene.set->Access();
-    for (usize index = 0; index + 1 < 3; ++index) {
-        const ObjectHandle from = scene.Representative(chain[index]);
-        const ObjectHandle to = scene.Representative(chain[index + 1]);
+    for (usize index = 0; index + 1 < links.Size(); index += 2) {
+        const ObjectHandle from = scene.Representative(links[index]);
+        const ObjectHandle to = scene.Representative(links[index + 1]);
         REQUIRE(WithBorrow<TestAsset>(registry, from, [&](TestAsset& asset) noexcept {
             return static_cast<bool>(registry.SetReference(access, from, asset.hard, to));
         }));
@@ -795,8 +793,17 @@ TEST(AutosaveService_RestoreReopensChain) {
 
     CHECK(scene.Tick(TestIntervalSeconds).written == 3);
     REQUIRE(scene.autosave->Shutdown(false));
+    // 참조하는 쪽부터 닫는다(참조받는 패키지의 닫기는 막힌다 — 막히면 다음 회차).
+    for (usize round = 0; round < 3; ++round) {
+        for (uint64 id : chain) {
+            if (scene.set->Find(FixedId(id)) != nullptr) {
+                (void)scene.editing->ClosePackage(FixedId(id), true);
+            }
+        }
+    }
+
     for (uint64 id : chain) {
-        REQUIRE(scene.editing->ClosePackage(FixedId(id), true));
+        REQUIRE(scene.set->Find(FixedId(id)) == nullptr);
     }
 
     REQUIRE(scene.MakeService());
@@ -812,17 +819,37 @@ TEST(AutosaveService_RestoreReopensChain) {
         const EditorPackageInfo* info = scene.set->Find(FixedId(chain[index]));
         REQUIRE(info != nullptr);
         CHECK(info->unresolved.IsEmpty());
+        CHECK(!scene.autosave->FindEntry(FixedId(chain[index]))->carried);
     }
 
-    for (usize index = 0; index + 1 < 3; ++index) {
+    for (usize index = 0; index + 1 < links.Size(); index += 2) {
         ObjectHandle target{};
-        (void)WithBorrow<TestAsset>(registry, scene.Representative(chain[index]),
+        (void)WithBorrow<TestAsset>(registry, scene.Representative(links[index]),
                                     [&](TestAsset& asset) noexcept {
                                         target = asset.hard.Handle();
                                         return true;
                                     });
-        CHECK(target == scene.Representative(chain[index + 1]));
+        CHECK(target == scene.Representative(links[index + 1]));
     }
+}
+
+// 다시 열기 사슬(id 순): A → B → C를 모두 복구하면 처음 열 때 A·B의 import가 미해결이고, 다시
+// 열기가 대상 먼저(C, B, A) 연다.
+TEST(AutosaveService_RestoreReopensChain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const uint64 links[] = {ChainAAutosaveId, ChainBAutosaveId, ChainBAutosaveId, ChainCAutosaveId};
+    CheckRestoredChain(env, Span<const uint64>(links, 4));
+}
+
+// 다시 열기 사슬(머리가 중간을 먼저 해석): B → A → C(id A < B < C)면 처음 열 때 B는 이미 연 A를
+// 해석해 참조하고 A만 C를 기다린다 — A의 닫기가 B 때문에 막히므로 B까지 닫고 대상 먼저 다시 연다
+// (리뷰 필수 1의 둘째 장면).
+TEST(AutosaveService_RestoreReopensReferencedChain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const uint64 links[] = {ChainBAutosaveId, ChainAAutosaveId, ChainAAutosaveId, ChainCAutosaveId};
+    CheckRestoredChain(env, Span<const uint64>(links, 4));
 }
 
 // 결정 미룸: 고르지 않은 이어받은 항목은 ForgetPackage가 지우지 않고(Discard만), 정상 종료 표에

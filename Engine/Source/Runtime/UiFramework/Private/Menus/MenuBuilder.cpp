@@ -5,6 +5,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Menus/MenuSeparator.h>
+#include <UiFramework/Menus/MenuWidgetSlot.h>
 
 namespace rocks::ui {
 
@@ -135,7 +136,8 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget)
     const MenuStyle& style = context_->Style();
     Allocator& allocator = context_->GetAllocator();
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    // 칸 틀은 hover·누름을 패널에 알려 열린 하위 메뉴를 닫는다(UE SWidgetBlock — 19.5절).
+    auto holder = SharedPtr<MenuWidgetSlot>::TryMake(allocator, allocator, panel_.Get());
     if (!row || !holder) {
         status_ = Result<void>::Failure(ErrorCode::OutOfMemory);
         return;
@@ -173,10 +175,6 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget)
     const usize first = caption ? 0u : 1u;
     status_ = row.Value()->Construct(
         {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
-    if (status_) {
-        status_ = holder.Value()->SetStyleBrush(StyleBrush::None());
-    }
-
     if (status_) {
         status_ = holder.Value()->SetPadding(style.rowPadding);
     }

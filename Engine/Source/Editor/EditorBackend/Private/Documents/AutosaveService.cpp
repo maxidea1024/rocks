@@ -278,15 +278,37 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
         return Result<Out>::Success(result);
     }
 
-    // 4. 쓰기. 사본 쓰기는 집합을 바꾸지 않는다(WriteCopy·WriteLevelCopy 계약 — 어기면 순회 중
-    // 정보 참조가 무효라 Fatal). 항목이 바뀌면 그 자리에서 tableDirty_를 켠다(뒤에서 할당 실패로
-    // 돌아가도 다음 표 쓰기가 반영한다).
-    const usize openCount = set_.Count();
-    for (usize index = 0; index < openCount; ++index) {
-        const EditorPackageInfo& info = set_.At(index);
-        if (!info.dirty) {
+    // 4. 쓰기. 쓸 후보(dirty 패키지 id)를 먼저 떠 두고 항목마다 다시 찾는다 — 레벨 사본 쓰기는 의존
+    // 패키지를 열 수 있다(SaveLevel과 같은 부수 효과, 이번 Tick에 연 패키지는 깨끗해 대상이
+    // 아니다). 사본 쓰기가 열린 패키지를 닫으면 계약 위반이라 Fatal이다(WriteCopy·WriteLevelCopy
+    // 계약). 항목이 바뀌면 그 자리에서 tableDirty_를 켠다(뒤에서 할당 실패로 돌아가도 다음 표
+    // 쓰기가 반영한다).
+    Array<AssetId> candidates(allocator_);
+    for (usize index = 0; index < set_.Count(); ++index) {
+        if (set_.At(index).dirty) {
+            if (auto pushed = candidates.TryPushBack(set_.At(index).id); !pushed) {
+                return Result<Out>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    const auto checkNoneClosed = [&]() noexcept {
+        for (AssetId id : candidates) {
+            if (set_.Find(id) == nullptr) {
+                Log::Fatal(LogEditorBackend,
+                           "An autosave copy write closed an open package; WriteCopy and "
+                           "WriteLevelCopy must not close packages");
+            }
+        }
+    };
+
+    for (AssetId candidate : candidates) {
+        const EditorPackageInfo* found = set_.Find(candidate);
+        if (found == nullptr || !found->dirty) {
             continue;
         }
+
+        const EditorPackageInfo& info = *found;
 
         const AutosaveEntry* entry = FindEntry(info.id);
         AutosaveParticipant* owner = nullptr;
@@ -355,11 +377,7 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
             return Result<Out>::Failure(written.Error());
         }
 
-        if (set_.Count() != openCount) {
-            Log::Fatal(LogEditorBackend,
-                       "An autosave copy write changed the open package set; WriteCopy and "
-                       "WriteLevelCopy must not open or close packages");
-        }
+        checkNoneClosed();
 
         if (written.Value()) {
             ++result.written;
@@ -863,38 +881,34 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
         (void)opened.TryPushBack(index);
     }
 
-    // 다시 열기: 미해결 import 대상이 이번에 연 다른 항목이면 닫고 다시 연다(그 대상이 이제 열려
-    // 있다). 대상이 아직 기다리지 않는 패키지부터 다시 연다 — 먼저 다시 연 패키지가 대상을 참조하면
-    // 대상의 닫기가 ReferencedBy로 막히므로 사슬은 끝(대상 쪽)부터 푼다. 그런 패키지가 없으면(순환)
-    // 기다리는 패키지를 모두 시도하고, 진척이 없으면 끝낸다(순환만 남는다). 진척마다 기다리는
-    // 패키지가 하나 이상 영구히 줄어 opened 수 + 1번 안에 끝난다.
-    const auto openedNow = [&](AssetId target) noexcept {
-        for (usize index : opened) {
-            if (outcomes[index].error == ErrorCode::None && outcomes[index].asset == target) {
-                return set_.Find(target) != nullptr;
+    // 다시 열기: 연 항목 중 미해결 import 대상이 이번에 연 다른 항목이면, 연 항목을 모두
+    // 닫고(참조하는 쪽부터) 묶음 안 의존 순서(대상 먼저)로 다시 연다 — 대상이 이제 열려 있어
+    // 해석된다. 어떤 항목이 대상을 이미 해석해 참조하면 대상의 닫기가 ReferencedBy로 막히므로
+    // 일부만 닫고 다시 열 수 없다. 순서가 정해지지 않는 나머지(순환)는 처음 연 순서로 열고 Info
+    // 로그를 남긴다.
+    const usize count = opened.Size();
+    const auto indexOf = [&](AssetId target) noexcept {
+        for (usize at = 0; at < count; ++at) {
+            if (outcomes[opened[at]].asset == target) {
+                return at;
             }
         }
 
-        return false;
+        return count;
     };
-    const auto waits = [&](AssetId asset) noexcept {
-        const EditorPackageInfo* info = set_.Find(asset);
+    const auto live = [&](usize at) noexcept {
+        return outcomes[opened[at]].error == ErrorCode::None &&
+               set_.Find(outcomes[opened[at]].asset) != nullptr;
+    };
+    const auto waits = [&](usize at) noexcept {
+        const EditorPackageInfo* info = set_.Find(outcomes[opened[at]].asset);
         if (info == nullptr) {
             return false;
         }
 
         for (const PackageUnresolvedImport& missing : info->unresolved) {
-            if (openedNow(missing.target)) {
-                return true;
-            }
-        }
-
-        return false;
-    };
-    const auto waitsOnWaiting = [&](AssetId asset) noexcept {
-        const EditorPackageInfo* info = set_.Find(asset);
-        for (const PackageUnresolvedImport& missing : info->unresolved) {
-            if (openedNow(missing.target) && waits(missing.target)) {
+            const usize target = indexOf(missing.target);
+            if (target < count && live(target)) {
                 return true;
             }
         }
@@ -902,48 +916,129 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
         return false;
     };
 
-    for (usize pass = 0; pass <= opened.Size(); ++pass) {
-        bool progressed = false;
-        for (int tier = 0; tier < 2 && !progressed; ++tier) {
-            const bool chainEndsOnly = tier == 0;
-            for (usize index : opened) {
-                AutosaveRestoreOutcome& outcome = outcomes[index];
-                if (outcome.error != ErrorCode::None || !waits(outcome.asset) ||
-                    (chainEndsOnly && waitsOnWaiting(outcome.asset))) {
+    bool anyWaiting = false;
+    for (usize at = 0; at < count && !anyWaiting; ++at) {
+        anyWaiting = live(at) && waits(at);
+    }
+
+    if (anyWaiting) {
+        // depends[i * count + j]: 항목 i가 항목 j를 import한다(미해결·해석 모두).
+        Array<bool> depends(allocator_);
+        Array<bool> closed(allocator_);
+        Array<AssetId> referencers(allocator_);
+        if (auto sized = depends.TryResize(count * count); !sized) {
+            return sized;
+        }
+
+        if (auto sized = closed.TryResize(count); !sized) {
+            return sized;
+        }
+
+        for (usize at = 0; at < count; ++at) {
+            closed[at] = false;
+            for (usize other = 0; other < count; ++other) {
+                depends[at * count + other] = false;
+            }
+        }
+
+        for (usize at = 0; at < count; ++at) {
+            if (!live(at)) {
+                continue;
+            }
+
+            const AssetId asset = outcomes[opened[at]].asset;
+            for (const PackageUnresolvedImport& missing : set_.Find(asset)->unresolved) {
+                const usize target = indexOf(missing.target);
+                if (target < count && target != at) {
+                    depends[at * count + target] = true;
+                }
+            }
+
+            auto listed = set_.Referencers(asset, referencers);
+            if (!listed) {
+                if (listed.Error() == ErrorCode::OutOfMemory) {
+                    return listed;
+                }
+
+                continue;
+            }
+
+            for (AssetId referencer : referencers) {
+                const usize source = indexOf(referencer);
+                if (source < count && source != at) {
+                    depends[source * count + at] = true;
+                }
+            }
+        }
+
+        // 닫기: 참조하는 쪽부터 — 막힌 항목은 다음 회차에 다시 시도한다.
+        for (bool progressed = true; progressed;) {
+            progressed = false;
+            for (usize at = 0; at < count; ++at) {
+                if (closed[at] || !live(at)) {
                     continue;
                 }
 
                 AssetDiagnostic closing;
-                if (auto closed = set_.Close(outcome.asset, &closing); !closed) {
-                    continue;
+                if (set_.Close(outcomes[opened[at]].asset, &closing)) {
+                    closed[at] = true;
+                    progressed = true;
                 }
-
-                auto reopened = OpenCarried(*FindEntry(outcome.asset), outcome.failure);
-                if (!reopened) {
-                    if (reopened.Error() == ErrorCode::OutOfMemory) {
-                        return reopened;
-                    }
-
-                    outcome.error = reopened.Error();
-                    continue;
-                }
-
-                progressed = true;
             }
         }
 
-        if (!progressed) {
-            break;
+        // 다시 열기: 닫은 항목 중 아직 열지 않은 대상이 없는 것부터(대상 먼저), 없으면(순환) 첫
+        // 항목.
+        for (;;) {
+            usize next = count;
+            usize fallback = count;
+            for (usize at = 0; at < count && next == count; ++at) {
+                if (!closed[at]) {
+                    continue;
+                }
+
+                if (fallback == count) {
+                    fallback = at;
+                }
+
+                bool ready = true;
+                for (usize target = 0; target < count && ready; ++target) {
+                    ready = !(depends[at * count + target] && closed[target]);
+                }
+
+                if (ready) {
+                    next = at;
+                }
+            }
+
+            if (next == count) {
+                next = fallback;
+            }
+
+            if (next == count) {
+                break;
+            }
+
+            closed[next] = false;
+            AutosaveRestoreOutcome& outcome = outcomes[opened[next]];
+            auto reopened = OpenCarried(*FindEntry(outcome.asset), outcome.failure);
+            if (!reopened) {
+                if (reopened.Error() == ErrorCode::OutOfMemory) {
+                    return reopened;
+                }
+
+                outcome.error = reopened.Error();
+            }
         }
     }
 
-    for (usize index : opened) {
-        const AutosaveRestoreOutcome& outcome = outcomes[index];
-        if (outcome.error == ErrorCode::None && waits(outcome.asset)) {
-            const AutosaveIdText id(outcome.asset);
+    for (usize at = 0; at < count; ++at) {
+        if (live(at) && waits(at)) {
+            const AutosaveIdText id(outcomes[opened[at]].asset);
             Log::Info(LogEditorBackend,
                       "Restored package {Asset} keeps an unresolved import of another restored "
-                      "package (an import cycle among restored packages)",
+                      "package (an import cycle among restored packages, or a package that could "
+                      "not be closed for reopening)",
                       id.View());
         }
     }

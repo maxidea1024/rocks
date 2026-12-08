@@ -169,9 +169,9 @@ public:
 
     // 고른 이어받은 항목을 사본으로 연다(EditorPackageSet::OpenFromCopy). 결과는 ids마다 하나씩
     // outcomes에 둔다(비운 뒤). 원래 파일이 있던 항목 먼저 id 순, 새 패키지 다음 id 순으로 열고,
-    // 미해결 import 대상이 이번에 연 다른 항목이면 다시 연다(대상이 아직 기다리지 않는 것부터 —
-    // 사슬은 끝부터 풀리고 순환만 남는다). 성공한 항목은 열린 패키지의 자동 저장
-    // 항목이 된다(carried 거짓, 세대 = 연 세대 — 사본은 남는다). 실패한 항목은 그대로다. 열려 있는
+    // 미해결 import 대상이 이번에 연 다른 항목이면 연 항목을 모두 닫고 묶음 안 의존 순서(대상
+    // 먼저)로 다시 연다(순환만 미해결로 남는다). 성공한 항목은 열린 패키지의 자동 저장 항목이
+    // 된다(carried 거짓, 세대 = 연 세대 — 사본은 남는다). 실패한 항목은 그대로다. 열려 있는
     // 패키지는 셸이 먼저 닫는다(AlreadyExists). 오류: Shutdown 뒤 NotReady, 할당 실패.
     Result<void> Restore(Span<const AssetId> ids, Array<AutosaveRestoreOutcome>& outcomes) noexcept;
 

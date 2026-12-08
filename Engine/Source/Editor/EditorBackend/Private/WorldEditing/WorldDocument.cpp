@@ -4,13 +4,137 @@ namespace rocks::editor {
 
 // 기반은 아직 만들지 않은 editing_의 참조만 둔다(Start 전에는 쓰지 않는다).
 WorldDocument::WorldDocument(Allocator& allocator, World& world, TransactionLimits limits) noexcept
-    : EditDocument(allocator, editing_), world_(world),
+    : EditDocument(allocator, editing_), allocator_(allocator), world_(world),
       editing_(allocator, world.Objects(), world.Access(), limits) {
 }
 
 WorldDocument::~WorldDocument() {
-    // editing_이 기반 소멸자보다 먼저 사라진다 — 구독을 여기서 뗀다.
+    // editing_이 기반 소멸자보다 먼저 사라진다 — 구독·추적기를 여기서 뗀다.
     Stop();
+    if (levels_ != nullptr) {
+        editing_.History().SetPackageTracker(nullptr);
+    }
+}
+
+Result<void> WorldDocument::TrackLevels(EditorPackageSet& set) noexcept {
+    // 기록이 빈 때 건다(TransactionHistory::SetPackageTracker 계약 — 시작 전).
+    if (editing_.IsStarted() || levels_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    levels_ = &set;
+    editing_.History().SetPackageTracker(this);
+    return Result<void>::Success();
+}
+
+Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, AssetDatabaseLock& lock,
+                                                 AssetDiagnostic* failure) noexcept {
+    using Out = LevelSaveResult;
+    if (levels_ == nullptr) {
+        return Result<Out>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!editing_.History().CheckIdle() || OpenDrags() != 0 || !world_.IsSettled()) {
+        return Result<Out>::Failure(ErrorCode::Busy);
+    }
+
+    ObjectHandle handle;
+    if (!FindLevel(level, handle)) {
+        return Result<Out>::Failure(ErrorCode::NotFound);
+    }
+
+    return rocks::SaveLevel(allocator_, *levels_, lock, world_, handle, level, failure);
+}
+
+bool WorldDocument::AutosaveBlocked() noexcept {
+    if (!editing_.IsStarted()) {
+        return false;
+    }
+
+    return !editing_.History().CheckIdle() || OpenDrags() != 0 || !world_.IsSettled();
+}
+
+bool WorldDocument::OwnsLevel(AssetId id) const noexcept {
+    ObjectHandle level;
+    return levels_ != nullptr && FindLevel(id, level);
+}
+
+Result<void> WorldDocument::WriteLevelCopy(AssetId id, StringView path,
+                                           AssetDiagnostic* failure) noexcept {
+    ObjectHandle level;
+    if (levels_ == nullptr || !FindLevel(id, level)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto copied = SaveLevelCopy(allocator_, *levels_, world_, level, id, path, failure);
+    return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
+}
+
+bool WorldDocument::FindLevel(AssetId id, ObjectHandle& level) const noexcept {
+    if (id.IsNull()) {
+        return false;
+    }
+
+    bool found = false;
+    world_.ForEachLevel([&](ObjectHandle candidate) noexcept {
+        auto asset = world_.GetLevelAsset(candidate);
+        if (!found && asset && asset.Value() == id) {
+            level = candidate;
+            found = true;
+        }
+    });
+    return found;
+}
+
+bool WorldDocument::PackageOf(ObjectHandle object, AssetId& package) const noexcept {
+    ObjectHandle current = object;
+    while (!current.IsNull()) {
+        if (world_.HasLevel(current)) {
+            auto asset = world_.GetLevelAsset(current);
+            if (!asset || asset.Value().IsNull()) {
+                return false;
+            }
+
+            package = asset.Value();
+            return true;
+        }
+
+        if (world_.HasActor(current)) {
+            auto owner = world_.GetActorLevel(current);
+            if (!owner) {
+                return false;
+            }
+
+            current = owner.Value();
+            continue;
+        }
+
+        auto outer = world_.Objects().GetOuter(world_.Access(), current);
+        if (!outer) {
+            return false;
+        }
+
+        current = outer.Value();
+    }
+
+    return false;
+}
+
+bool WorldDocument::State(AssetId package, PackageDirtyState& state) const noexcept {
+    const EditorPackageInfo* info = levels_->Find(package);
+    if (info == nullptr) {
+        return false;
+    }
+
+    state.dirty = info->dirty;
+    state.unsaved = info->unsaved;
+    state.saves = info->saves;
+    return true;
+}
+
+void WorldDocument::SetDirty(AssetId package, bool dirty) noexcept {
+    // 닫힌 패키지는 무시한다(추적기 계약 — 집합이 NotFound를 돌려준다).
+    (void)levels_->SetDirty(package, dirty);
 }
 
 Result<void> WorldDocument::Start() noexcept {

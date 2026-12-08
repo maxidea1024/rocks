@@ -492,6 +492,21 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
     return result;
 }
 
+namespace {
+
+// 적용 결과의 쓴 뒤 실패를 명령 결과로 알린다(18.5절 — 적용이 실패하면 Failed, 18.9절 "쓴 뒤
+// 실패"): 구조 단계 실패는 그 오류, 대상별 실패는 첫 오류다. 객체별 수는 outcome에 싣는다.
+void ReportApplied(const TransactionOutcome& applied, CommandResult& result) noexcept {
+    result.outcome = applied.objects;
+    if (applied.structuralFailed != 0) {
+        Fail(result, applied.structuralError);
+    } else if (applied.objects.failed != 0) {
+        Fail(result, applied.objects.firstError);
+    }
+}
+
+} // namespace
+
 CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
@@ -509,6 +524,8 @@ CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
     auto undone = document->History().Undo();
     if (!undone) {
         Fail(result, undone.Error());
+    } else {
+        ReportApplied(undone.Value(), result);
     }
 
     result.revision = document->Revision();
@@ -532,6 +549,8 @@ CommandResult EditCommands::Redo(const CommandHeader& header) noexcept {
     auto redone = document->History().Redo();
     if (!redone) {
         Fail(result, redone.Error());
+    } else {
+        ReportApplied(redone.Value(), result);
     }
 
     result.revision = document->Revision();

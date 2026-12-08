@@ -1060,6 +1060,16 @@ void AudioDeviceContext::ApplySetParameter(const ControlCommand& command, uint64
     // 지금 값에서 새 목표로 ramp한다(진행 중 ramp는 그 자리에서 이어 받는다). 게시는
     // PublishParams가 묶음마다 한다 — 믹서 gain이 하나뿐이라 시각 명령 ramp는 공간 갱신이 덮기
     // 때문이다(3.35.6절).
+    // 고정 rate 생성기(마이크 입력 — 3.57.45.4절)는 pitch를 무시한다. 재생 뒤 바꾼 값도 알린다.
+    if (command.parameter == PlaybackParameter::Pitch && command.value != 1.0f) {
+        const SoundPlayable& playable = *record->sound.Get();
+        if (playable.generator && playable.generator->FixedRate()) {
+            Log::Warning(LogAudioDevice,
+                         "Sound generator plays at a fixed rate; pitch {Pitch} is ignored",
+                         command.value);
+        }
+    }
+
     ValueRamp& ramp =
         command.parameter == PlaybackParameter::Volume ? record->volume : record->pitch;
     // 일시정지 중이면 멈춘 시각에서 걸고, 풀린 뒤 진행한다(3.44.3절).
@@ -1771,6 +1781,14 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         platform::MemoryCopy(entry.graphModulatorEntries, modulatorEntries,
                              sizeof(modulatorEntries));
         return Acquired::Success(static_cast<uint32>(freeEntry));
+    }
+
+    // 고정 rate 생성기는 pitch를 무시한다(3.57.45.4절). 요청이 있었으면 알린다.
+    if (playable.generator->FixedRate() &&
+        (playable.pitch != 1.0f || record.pitch.target != 1.0f)) {
+        Log::Warning(LogAudioDevice,
+                     "Sound generator plays at a fixed rate; pitch {Pitch} is ignored",
+                     playable.pitch * record.pitch.target);
     }
 
     // 생성기는 재생마다 만든다(제어 쪽 할당). 팩토리가 알린 채널·rate와 다르면 거부한다.
