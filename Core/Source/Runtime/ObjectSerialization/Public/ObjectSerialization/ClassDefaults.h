@@ -266,9 +266,11 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
            ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
 
 // 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 최상위 setter
-// 필드 계획과 setter 없는 필드의 컨테이너 통째 재생(Clear가 든 계획)은 그 필드를 상자 하나에
-// 재생한 뒤 한 번에 넣어 원자적이다(setter 한 번·게시 한 번 — 상자 위 실패면 객체는 그대로). 그
-// 밖은 연산마다 원자적이고 계획 전체는 원자적이지 않다(중간 실패면 앞 연산은 이미 적용됐다). 남는
+// 필드 계획은 그 필드를 상자 하나에 재생한 뒤 setter를 한 번 불러 원자적이다. setter 없는 계획의
+// 컨테이너 묶음(Clear 또는 EraseKey 뒤로 같은 컨테이너 자리 연산이 이어지는 것 — 통째 재생·Name
+// key 대소문자 변형)은 그 컨테이너 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면
+// 그 컨테이너는 그대로 — struct의 다른 멤버는 복사하지 않는다). 그 밖은 연산마다 원자적이고 계획
+// 전체는 원자적이지 않다(중간 실패면 앞 연산은 이미 적용됐다). 남는
 // 실패는 경로 API의 수명·고정·할당 오류와, PlanRevertTo 계획이면 원형 값의 쓰기 검증
 // (CapacityExceeded·InvalidArgument — 계획이 지금 스키마로 검증하지 않는다)이다. failure가 있으면
 // 실패한 연산의 사유를 채운다.

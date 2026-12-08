@@ -19,11 +19,11 @@ class PrefabExplicitOverrides;
 // 참조는 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null — 지운 판정은 수집과 같다),
 // SoftEntityId는 원형 NodeGuid를 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는 빈 값). setter
 // 필드는 setter로 쓴다(같은 최상위 필드의 단위는 계획 하나 — setter 한 번). 단위를 모두 계획한 뒤
-// 쓴다 — 검사 실패면 아무것도 쓰지 않는다. 최상위 필드 하나의 쓰기는 원자다(setter 필드·컨테이너
-// 통째 재생은 상자에 모아 한 번에 넣는다, 그 밖은 연산마다). 단위가 여러 최상위 필드면 전체는
-// 원자가 아니다. explicitOverrides가 있으면 성공한 뒤 되돌린 단위·key의 명시 표지를 지운다(key 단위
-// 필드 통째면 그 필드의 명시 key도). 추가 노드 되돌리기·지운 노드 되살리기는 PF5다. 소유 스레드에서
-// 부른다.
+// 쓴다 — 검사 실패면 아무것도 쓰지 않는다. setter 필드의 쓰기는 원자다(상자에 모아 setter 한
+// 번). setter 없는 필드는 컨테이너 묶음(통째 재생·Name key 대소문자 변형)마다 그 자리 상자로, 그
+// 밖은 연산마다 원자다 — 중간 실패면 앞 쓰기는 남는다. explicitOverrides가 있으면 성공한 뒤 되돌린
+// 단위·key의 명시 표지를 지운다(key 단위 필드 통째면 그 필드의 명시 key도). 추가 노드 되돌리기·지운
+// 노드 되살리기는 PF5다. 소유 스레드에서 부른다.
 //
 // 사용 예(편집기 — 인스턴스의 point를 원형으로):
 //   PropertyPathBuffer path;   // ParsePropertyPath(lease, "point", path)
