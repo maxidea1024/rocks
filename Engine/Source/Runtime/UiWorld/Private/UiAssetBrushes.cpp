@@ -2,10 +2,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Material/Material.generated.h>
-#include <Material/Material.h>
-#include <Material/MaterialInstance.generated.h>
-#include <Material/MaterialInstance.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
 #include <Meta/GeneratedType.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -21,13 +19,19 @@ AssetId AssetOf(UiAssetKey key) noexcept {
     return AssetId{key.id};
 }
 
-// 매니페스트 타입으로 종류를 정한다(일반 로드를 먼저 하지 않는다 — 41.16절 7항).
-UiAssetKind KindOf(TypeId type) noexcept {
-    if (type == GeneratedType<Texture2D>::Id()) {
+// 매니페스트 타입으로 종류를 정한다(일반 로드를 먼저 하지 않는다 — 41.16절 7항). 파생 타입도
+// 받는다(캐시 요청의 expectedType 판정과 같다).
+UiAssetKind KindOf(TypeRegistry& types, TypeId type) noexcept {
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return UiAssetKind::Unknown;
+    }
+
+    if (lease.Value().IsA(GeneratedType<Texture2D>::Id())) {
         return UiAssetKind::Texture;
     }
 
-    if (type == GeneratedType<Material>::Id() || type == GeneratedType<MaterialInstance>::Id()) {
+    if (lease.Value().IsA(GeneratedType<MaterialBase>::Id())) {
         return UiAssetKind::Material;
     }
 
@@ -36,11 +40,11 @@ UiAssetKind KindOf(TypeId type) noexcept {
 
 } // namespace
 
-UiAssetBrushes::UiAssetBrushes(Allocator& allocator, const CookedManifest& manifest,
-                               TextureRenderCache& textures, MaterialRenderCache& materials,
-                               LaneUiRenderer& renderer) noexcept
-    : UiAssetResolver(allocator), allocator_(allocator), manifest_(manifest), textures_(textures),
-      materials_(materials), renderer_(renderer), records_(allocator) {
+UiAssetBrushes::UiAssetBrushes(Allocator& allocator, TypeRegistry& types,
+                               const CookedManifest& manifest, TextureRenderCache& textures,
+                               MaterialRenderCache& materials, LaneUiRenderer& renderer) noexcept
+    : UiAssetResolver(allocator), allocator_(allocator), types_(types), manifest_(manifest),
+      textures_(textures), materials_(materials), renderer_(renderer), records_(allocator) {
 }
 
 UiAssetBrushes::~UiAssetBrushes() noexcept {
@@ -108,7 +112,7 @@ Result<void> UiAssetBrushes::OnAcquire(UiAssetKey key) noexcept {
     }
 
     const CookedManifestEntry* entry = manifest_.Find(asset);
-    const UiAssetKind kind = entry ? KindOf(entry->type) : UiAssetKind::Unknown;
+    const UiAssetKind kind = entry ? KindOf(types_, entry->type) : UiAssetKind::Unknown;
     auto created = CreateRecord(asset, kind);
     if (!created) {
         return Result<void>::Failure(created.Error());
@@ -318,9 +322,19 @@ bool UiAssetBrushes::UpdateMaterial(AssetId asset, Record& record, bool& holdTex
         break;
     }
 
-    if (info.desc == nullptr || info.textureAssets.Size() != info.desc->referencedTextureCount) {
+    if (info.desc == nullptr || info.textureAssets.Size() != info.desc->referencedTextureCount ||
+        info.textureErrors.Size() != info.textureAssets.Size()) {
         Fail(asset, record, ErrorCode::CorruptData, "material cache description is inconsistent");
         return true;
+    }
+
+    // 캐시가 요청하지 못한 칸은 조용히 빈 칸으로 그리지 않는다(41.16절 6항 — 하나라도 실패면
+    // Failed).
+    for (const ErrorCode error : info.textureErrors) {
+        if (error != ErrorCode::None) {
+            Fail(asset, record, error, "has a texture slot that could not be requested");
+            return true;
+        }
     }
 
     // 칸 텍스처 기록은 이 순회 밖에서 잡는다(표에 기록을 더하면 순회가 깨진다).
@@ -385,9 +399,10 @@ bool UiAssetBrushes::Update() noexcept {
     bool loading = false;
     // 텍스처를 먼저 진행한다 — 같은 Update에서 머티리얼이 Ready 텍스처를 본다.
     records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
+        // lease 없는 의존 전용 기록의 변화는 그 머티리얼이 바뀔 때 알린다(아래 — 같은 Update).
         if (record->kind == UiAssetKind::Texture && record->status == UiAssetStatus::Loading &&
-            record->cacheHeld) {
-            changed = UpdateTexture(asset, *record) || changed;
+            record->cacheHeld && UpdateTexture(asset, *record) && record->leases > 0) {
+            changed = true;
         }
     });
 
@@ -422,19 +437,23 @@ bool UiAssetBrushes::Update() noexcept {
         }
 
         record->texturesHeld = true;
+        bool failed = false;
         for (AssetId& texture : record->textureAssets) {
             if (texture.IsNull()) {
                 continue;
             }
 
-            // 잡지 못한 칸은 실패로 둔다(놓을 때 이 칸을 건너뛰게 null로 바꾼다).
-            if (auto held = AcquireDependency(texture); !held) {
-                Record* again = FindRecord(asset);
-                if (again != nullptr) {
-                    Fail(asset, *again, held.Error(), "could not hold", texture);
-                }
-
+            // 첫 실패 뒤 칸은 잡지 않는다(Warning은 키마다 한 번). 잡지 못한 칸은 놓을 때 건너뛰게
+            // null로 바꾼다. 기록은 UniquePtr라 표에 더해도 record는 그대로다.
+            if (failed) {
                 texture = AssetId{};
+                continue;
+            }
+
+            if (auto held = AcquireDependency(texture); !held) {
+                Fail(asset, *record, held.Error(), "could not hold", texture);
+                texture = AssetId{};
+                failed = true;
                 changed = true;
             }
         }
@@ -460,7 +479,6 @@ void UiAssetBrushes::Shutdown() noexcept {
     // 머티리얼 먼저(그 칸 텍스처 의존을 놓는다), 그다음 텍스처다.
     records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
         if (record->kind == UiAssetKind::Material) {
-            record->dependents = 0;
             if (!record->material.IsNull()) {
                 renderer_.ReleaseMaterial(record->material);
                 record->material = NoUiMaterial;

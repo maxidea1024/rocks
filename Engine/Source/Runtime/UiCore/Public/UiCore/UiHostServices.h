@@ -73,7 +73,8 @@ public:
 
     // UI 에셋 해석기다(41.16절 2·4항 — Application::SetAssetResolver가 넣는다). 소유하지 않는다.
     // 대상이 바뀌면 StyleRevision이 오른다(이미 붙은 Image가 다음 측정의 ApplyStyles에서 lease를
-    // 다시 얻는다). 없으면 null이다.
+    // 다시 얻는다). 없으면 null이다. Application만 부른다 — 붙은 수(해석기 소멸 Fatal 검사)는
+    // Application::SetAssetResolver가 센다. 직접 부르면 그 검사가 빠진다.
     void SetAssetResolver(UiAssetResolver* resolver) noexcept;
     UiAssetResolver* AssetResolver() const noexcept;
     // 해석기 revision이다(41.16절 3항 — Application이 PrepareLayout 앞에서 넣는다). StyleRevision에

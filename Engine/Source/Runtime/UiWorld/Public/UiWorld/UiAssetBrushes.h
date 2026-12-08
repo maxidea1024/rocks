@@ -6,6 +6,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/AssetId.h>
+#include <Object/TypeRegistry.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
@@ -16,14 +17,16 @@ namespace rocks::ui {
 // 쿠킹 텍스처·머티리얼 에셋을 UI 렌더러 id로 푸는 해석기다(Docs/Design/UiToolkit 41.16절 7항 —
 // UE Slate RHI 자원 관리자의 GetMaterialResource·MakeDynamicUTextureResource 자리).
 //
-// - 종류는 매니페스트 항목 타입으로 정한다. Texture2D는 텍스처, Material·MaterialInstance는
-//   머티리얼이다. 매니페스트에 없으면 Failed(NotFound), 그 밖 타입은 Failed(InvalidArgument)다.
+// - 종류는 매니페스트 항목 타입으로 정한다(파생 포함 — IsA). Texture2D는 텍스처,
+//   MaterialBase(Material·MaterialInstance)는 머티리얼이다. 매니페스트에 없으면 Failed(NotFound),
+//   그 밖 타입은 Failed(InvalidArgument)다.
 // - 텍스처: TextureRenderCache가 올린 장치 텍스처를 LaneUiRenderer::RegisterExternalTexture로
 //   잇는다(픽셀 복사 없음 — 형식·mip 그대로). 2D가 아니면 InvalidArgument, CPU 자리표시는
 //   Unsupported로 Failed다.
 // - 머티리얼: MaterialRenderCache 기술(인스턴스 사슬·parameter 단위 텍스처 표)을 쓰고, 표 칸의
 //   텍스처는 같은 텍스처 기록(Image 키와 나눔)으로 잇는다. 모든 칸이 Ready일 때만 Ready이고,
-//   하나라도 Failed면 Failed다(원인은 그 텍스처 오류).
+//   하나라도 Failed면 Failed다(원인은 그 텍스처 오류). 캐시가 요청하지 못한 칸도 Failed다. 칸
+//   텍스처도 2D만 받는다(UI 셰이더 — cube·배열·volume 칸은 InvalidArgument).
 // - 실패는 키마다 Warning 한 번이고, 마지막 lease가 풀릴 때까지 다시 읽지 않는다.
 //
 // 사용 예(게임 lane — 호스트 프레임마다 이 순서):
@@ -36,11 +39,12 @@ namespace rocks::ui {
 //   // 종료: windows.SetAssetResolver(nullptr); brushes.Shutdown(); materials.Shutdown();
 //   //       textures.Shutdown();
 //
-// 수명: manifest·textures·materials·renderer는 이 객체보다 오래 산다. 호스트는 이 객체를 부수기
-// 전에 모든 Application에서 뗀다(UiAssetResolver 계약). 스레드: 게임 lane.
+// 수명: types·manifest·textures·materials·renderer는 이 객체보다 오래 산다. 호스트는 이 객체를
+// 부수기 전에 모든 Application에서 뗀다(UiAssetResolver 계약). 스레드: 게임 lane.
 class ROCKS_UIWORLD_API UiAssetBrushes final : public UiAssetResolver {
 public:
-    UiAssetBrushes(Allocator& allocator, const CookedManifest& manifest,
+    // types는 매니페스트 타입의 파생 판정에 쓴다(AssetManager가 쓰는 TypeRegistry).
+    UiAssetBrushes(Allocator& allocator, TypeRegistry& types, const CookedManifest& manifest,
                    TextureRenderCache& textures, MaterialRenderCache& materials,
                    LaneUiRenderer& renderer) noexcept;
     // Shutdown을 부른다.
@@ -121,6 +125,7 @@ private:
               AssetId texture = AssetId{}) noexcept;
 
     Allocator& allocator_;
+    TypeRegistry& types_;
     const CookedManifest& manifest_;
     TextureRenderCache& textures_;
     MaterialRenderCache& materials_;

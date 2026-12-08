@@ -172,6 +172,7 @@ uint32 MaterialRenderCache::Update() noexcept {
             entry.info.state = MaterialRenderState::Ready;
             entry.info.desc = &entry.storage->desc;
             entry.info.textureAssets = entry.storage->textureAssets.View();
+            entry.info.textureErrors = entry.storage->textureErrors.View();
             ++changed;
         }
     });
@@ -247,7 +248,8 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             return;
         }
 
-        if (!storage.textureAssets.TryResize(table.Size())) {
+        if (!storage.textureAssets.TryResize(table.Size()) ||
+            !storage.textureErrors.TryResize(table.Size())) {
             error = ErrorCode::OutOfMemory;
             return;
         }
@@ -260,6 +262,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             }
 
             storage.textureAssets[index] = asset.Value();
+            storage.textureErrors[index] = ErrorCode::None;
         }
 
         desc.parameters = storage.parameters.View();
@@ -272,12 +275,14 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
 
     if (error != ErrorCode::None) {
         storage.textureAssets.Clear();
+        storage.textureErrors.Clear();
         Fail(material, entry, error);
         return;
     }
 
     // 텍스처 사용자를 잡는다(실패한 칸은 null로 둔다 — 그 텍스처 없이 그린다).
-    for (AssetId& texture : storage.textureAssets) {
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        AssetId& texture = storage.textureAssets[index];
         if (texture.IsNull()) {
             continue;
         }
@@ -287,6 +292,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
                          "Material {Asset} texture {Texture} could not be requested: {Error}",
                          material, texture, ErrorCodeName(acquired.Error()));
             texture = AssetId{};
+            storage.textureErrors[index] = acquired.Error();
         }
     }
 
@@ -329,6 +335,7 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.error = error;
     entry.info.desc = nullptr;
     entry.info.textureAssets = {};
+    entry.info.textureErrors = {};
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",
@@ -347,6 +354,7 @@ void MaterialRenderCache::ReleaseTextures(Entry& entry) noexcept {
     }
 
     entry.storage->textureAssets.Clear();
+    entry.storage->textureErrors.Clear();
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
