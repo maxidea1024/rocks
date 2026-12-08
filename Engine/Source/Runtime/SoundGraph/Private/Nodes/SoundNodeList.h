@@ -134,5 +134,7 @@ extern const SoundNodeType WaveTableEvaluateNode;
 extern const SoundNodeType WaveTableBankEvaluateNode;
 extern const SoundNodeType WaveTableGetNode;
 extern const SoundNodeType WaveTableEnvelopeNode;
+extern const SoundNodeType WaveTableOscillatorNode;
+extern const SoundNodeType WaveTablePlayerNode;
 
 } // namespace rocks::soundgraph::nodes
