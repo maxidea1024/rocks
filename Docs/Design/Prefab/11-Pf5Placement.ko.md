@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 7 — 14.6절 PF5d2 리뷰 반영: `SetComponentAnchors` 검사 뒤 바꾸기, 같은 부모 AttachTo는 UE처럼 아무것도 하지 않음, 파괴 대기 root 건너뜀. 개정 6 — 14.6절 PF5d2 배치 이동·PF5d1 리뷰 반영(앵커 표 삽입 순서, 한계). 개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 8 — 14.6절 PF5d3 세부(P4-D10 해제: spawn 적용·수집·되돌리기·명시 집합). 개정 7 — 14.6절 PF5d2 리뷰 반영: `SetComponentAnchors` 검사 뒤 바꾸기, 같은 부모 AttachTo는 UE처럼 아무것도 하지 않음, 파괴 대기 root 건너뜀. 개정 6 — 14.6절 PF5d2 배치 이동·PF5d1 리뷰 반영(앵커 표 삽입 순서, 한계). 개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -125,7 +125,11 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - **편입**: `ActorAdoptGroup::hasTransform`을 `ActorAdoptTransform transformMode{None, Bake, Anchor}`로 바꾼다(하위호환 없음). Anchor면 최상위 root(구간 밖 부모 없음 — Bake와 같은 판정)에 굽지 않고 앵커 = `transform`을 둔다(표 항목은 목록에 붙이기 전 되돌릴 수 있는 단계에서 넣고 뒤 실패면 지운다 — 편입 뒤 실패할 곳이 없다). shear 실패가 없다. `attachParent`가 있으면 root를 붙이고 앵커는 그 부모 frame 앞이다(3.10절 "앵커 = 인스턴스 TRS × 부모 월드"와 같다). 구간 실패의 Actor 정리가 표 항목을 지운다.
 - **Prefab**: 추적 spawn은 Anchor, 추적하지 않는 spawn은 Bake(D10 그대로), 편집 열기는 None이다. 항목 `transform`은 앵커 값이다.
   - `SetPrefabInstanceTransform(PrefabWorld&, PrefabInstanceId, const Transform&) → Result<void>`(배치 이동): 살아 있는 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고 항목 `transform`을 갱신한다. 살아 있고 파괴 대기가 아닌 Actor의 앵커 있는 root(부착을 바꿔 앵커가 지워진 root·파괴 대기 root component는 건너뛴다)를 모아 `SetComponentAnchors` 한 번으로 바꾼다 — 실패하면 아무 root도 바뀌지 않고 통지도 없다(바꿨다 되돌리는 방식은 그 사이 통지·overlap 사건이 밖에 보여 쓰지 않는다). 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported, 낡은 id StaleHandle, root의 Mobility 위반 InvalidArgument(아무것도 바뀌지 않음).
-- **P4-D10 해제(PF5d3)**: 최상위 root(원형 root·추가 루트 Actor의 root)의 `relativeTransform`을 override 단위로 받는다 — spawn 적용은 굽기·앵커 전 prefab 공간 값, 수집은 앵커 있는 root만 원형 값과 byte로 비교(구운 root는 값이 인스턴스 Transform을 품어 비교할 수 없다 — 세부는 착수 때 이 절에 쓴다), 되돌리기는 앵커 있는 root만. 최상위 root의 `attachParent`는 여전히 spawn이 정한다.
+- **P4-D10 해제(PF5d3)**: 최상위 root(원형 root·추가 루트 Actor의 root)의 `relativeTransform`을 override 단위로 받는다. 최상위 root의 `attachParent`는 여전히 spawn이 정한다(10장 13절 P4-D10은 이만큼 좁아진다 — 이 절이 정본).
+  - **spawn 적용(13.6절)**: 값 항목·추가 루트 Actor root component Record의 `relativeTransform`을 받는다(`SpawnOwnedUnit`·추가 루트 Record 검사에서 뺀다). 적용은 편입 전 staged 객체라 prefab 공간 값이고, 그 뒤 편입이 추적이면 앵커를 두고(값 그대로) 추적하지 않으면 구운다(바뀐 값 × 인스턴스 Transform — shear 판정도 바뀐 값 기준). `attachParent` 항목·Record는 그대로 InvalidArgument·`PrefabOverridePathInvalid`. 최상위 root 판정(값 항목 전 staged 기준 — 13.6.1절)은 바뀌지 않는다.
+  - **수집(13.7.1절·13.7.2절)**: 최상위 root(원형 기준 판정 그대로)와 추가 루트 Actor root component는 인스턴스 handle에 앵커가 있을 때(`World::GetComponentAnchor` 성공)만 `relativeTransform`을 원형 값과 단위(멤버)마다 byte로 비교·기록한다(추가 루트는 Record에 넣는다). 앵커가 없으면 지금처럼 건너뛴다 — 추적하지 않은 spawn(구운 값이 인스턴스 Transform을 품는다), 부착을 바꿔 앵커가 지워진 root(값이 다른 부모 기준), 편집 중 새로 더한 추가 루트(앵커 없이 놓인 월드 값 — 편집기가 만들 때 인스턴스 앵커를 두면 기록된다, ST 몫). `attachParent`는 늘 건너뛴다. 명시 단위 `relativeTransform`은 앵커가 있으면 같아도 기록하고, 없으면 지금처럼 쓰지 못한 명시 단위 진단이다.
+  - **되돌리기(13.8.2절)**: 최상위 root `relativeTransform`은 인스턴스 node에 앵커가 있으면 원형 값으로 되돌린다(앵커는 그대로 — 월드 = 원형 relative × 앵커 × 부모 frame). 앵커가 없거나 `attachParent`면 지금처럼 Unsupported·`PrefabOverridePathInvalid`.
+  - **명시 집합(13.8.1절)**: 바뀌지 않는다(최상위 root 단위를 막지 않는다 — 수집이 앵커로 가른다).
 
 **나누기**:
 
@@ -138,4 +142,5 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 **시험**:
 
 - PF5d1 World(`WorldComponentAnchorTests` 새 파일): 앵커만 있는 root·부모와 앵커가 함께인 root의 월드 행렬(상대 × 앵커 × 부모 frame), 자식이 따라옴(dirty 전파), `WorldQuaternion`·`WorldScale3D`, 절대 성분은 앵커 무시, `SetWorldLocationAndRotation` 왕복, Clear 뒤 원래 행렬, Static Mobility 거부, Component 파괴 뒤 표 항목 없음, 편입 Anchor(구움 없음·shear 없음·구간 실패 정리)·Bake 그대로.
+- PF5d3 PrefabEditor(`PrefabAnchorOverrideTests` 새 파일): `PrefabAnchor_TopRootRelativeOverrideRoundTrip`(추적 spawn 뒤 최상위 root relative 이동 → 수집이 `relativeTransform` 멤버 값 항목 → 다른 Transform으로 추적 다시 spawn하면 relative가 같은 값·앵커는 새 Transform, 추적하지 않은 spawn은 바뀐 값을 굽는다), `PrefabAnchor_UnanchoredTopRootSkipped`(추적하지 않은 spawn·부착을 바꿔 앵커가 지워진 root는 수집하지 않고 되돌리기 Unsupported), `PrefabAnchor_TopRootRelativeRevert`(앵커 있는 root는 원형 값으로 되돌아가고 앵커는 그대로, `attachParent`는 Unsupported), `PrefabAnchor_AddedRootRelativeRoundTrip`(추가 루트 Actor root의 relative가 Record로 왕복). Prefab: `PrefabOverride_EntryRulesRejected`에서 최상위 root relativeTransform 사례를 받기로 옮기고 `attachParent`만 거부, `PrefabOverride_AddedRootPlacementInRecordRejected`는 Record의 `attachParent`만 거부.
 - PF5d2 Prefab: `PrefabAnchor_RootRelativeStaysByteEqual`(추적 spawn 뒤 최상위 root `relativeTransform`이 원형 byte 그대로, 월드 위치는 인스턴스 Transform 반영, 이동 뒤 자손 월드 위치 갱신), `PrefabAnchor_NonUniformScaleWithRotatedRoots`(추적은 성공·월드 행렬 = 상대 × TRS 행렬, 추적하지 않으면 PrefabTransformShear), `PrefabAnchor_SetTransformErrorsAndRollback`(`SetPrefabInstanceTransform` 오류 — 둘째 root Static이면 첫 root도 되돌아감, 항목이 사라진 id StaleHandle). World: `ComponentAnchor_ParentAbsoluteAndAttachment`에 같은 부모 다시 붙이기(앵커 유지).

@@ -912,8 +912,8 @@ TEST(PrefabOverride_EntryRulesRejected) {
     single("DuplicateTransient", address, FieldOf<PrefabOverrideActor>("cached"), I64Wire);
     single("SubobjectList", address, FieldOf<Actor>("components"), RecordWire);
     single("EventField", eventAddress, FieldOf<PrefabEventComponent>("fired"), RecordWire);
-    single("TopRootTransform", rootIndex + 1, FieldOf<SceneComponent>("relativeTransform"),
-           RecordWire);
+    // 최상위 root relativeTransform은 PF5d3부터 override 단위다(Docs/Design/Prefab 14.6절 —
+    // PrefabAnchorOverrideTests). 부착 부모는 여전히 spawn이 정한다.
     single("TopRootAttachParent", rootIndex + 1, FieldOf<SceneComponent>("attachParent"), U32Wire);
 
     // typeVersions에 대상 타입 행이 없으면(기록 뒤 노드 타입이 바뀜) 규칙 위반이 아니라 검토다 —
@@ -2053,8 +2053,9 @@ TEST(PrefabOverride_AddedNodeRecordAndReferences) {
     CHECK(noted && noted.Value() == OverrideValue);
 }
 
-// 추가 루트 배치는 spawn이 정한다(P4-D10): 추가 루트 Actor root component의 Record에
-// relativeTransform이 있으면 InvalidArgument·PrefabOverridePathInvalid다.
+// 추가 루트 부착은 spawn이 정한다(P4-D10): 추가 루트 Actor root component의 Record에 부착 부모가
+// 있으면(전부 저장 Record라 늘 있다) InvalidArgument·PrefabOverridePathInvalid다.
+// relativeTransform은 PF5d3부터 받는다(Docs/Design/Prefab 14.6절 — PrefabAnchorOverrideTests).
 TEST(PrefabOverride_AddedRootPlacementInRecordRejected) {
     OverrideScene scene(23);
     REQUIRE(scene.Ready());

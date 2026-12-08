@@ -1015,8 +1015,13 @@ Result<void> Collector::CollectAddedRecord(usize index, AssetDiagnosticCode& cod
         skipped[skippedCount++] = entityGuidField_;
     }
 
+    // 추가 루트 부착은 spawn이 정한다(P4-D10). relativeTransform은 앵커 있는 root만 prefab 공간
+    // 값이라 기록한다(PF5d3 — 앵커 없는 값은 월드·구운 값, Docs/Design/Prefab 14.6절).
     if (addedRootComponents_.Contains(handle)) {
-        skipped[skippedCount++] = relativeTransformField_;
+        if (!world_.GetComponentAnchor(handle)) {
+            skipped[skippedCount++] = relativeTransformField_;
+        }
+
         skipped[skippedCount++] = attachParentField_;
     }
 
@@ -1240,8 +1245,13 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
         skipped_[skippedCount_++] = entityGuidField_;
     }
 
+    // 최상위 root 부착은 spawn이 정한다(P4-D10). relativeTransform은 앵커 있는 root만 원형 값과
+    // 비교한다(PF5d3 — 구운 root는 인스턴스 Transform을 품는다, Docs/Design/Prefab 14.6절).
     if (topRoots_.Contains(handle)) {
-        skipped_[skippedCount_++] = relativeTransformField_;
+        if (!world_.GetComponentAnchor(handle)) {
+            skipped_[skippedCount_++] = relativeTransformField_;
+        }
+
         skipped_[skippedCount_++] = attachParentField_;
     }
 
