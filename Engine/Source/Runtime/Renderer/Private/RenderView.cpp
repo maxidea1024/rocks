@@ -12,6 +12,9 @@ namespace {
 
 // View frameIndexMod8의 법이다(UE FrameIndexMod8).
 constexpr uint64 FrameIndexModulus = 8;
+// device Z 변환의 0 나눗셈 방지값(UE r.SceneDepthFudgeFactor 1e-13, M32 = 0 대체 1e-8)이다.
+constexpr float SceneDepthFudgeFactor = 1.0e-13f;
+constexpr float SceneDepthMinDepthAdd = 1.0e-8f;
 
 // clip 열 j(행 벡터 규약 clip = p·M이라 clip 성분 j = p·열 j)다.
 Vector4<double> ClipColumn(const Mat4d& matrix, int column) noexcept {
@@ -220,6 +223,26 @@ void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
            static_cast<float>(value.z - static_cast<double>(high.z))};
 }
 
+Vec4 ComputeInvDeviceZToWorldZTransform(const Mat4d& viewToClip) noexcept {
+    const float depthMul = static_cast<float>(viewToClip.At(2, 2));
+    float depthAdd = static_cast<float>(viewToClip.At(3, 2));
+    if (depthAdd == 0.0f) {
+        depthAdd = SceneDepthMinDepthAdd;
+    }
+
+    if (viewToClip.At(3, 3) < 1.0) {
+        const float subtract = depthMul / depthAdd - SceneDepthFudgeFactor;
+        return Vec4(0.0f, 0.0f, 1.0f / depthAdd, subtract);
+    }
+
+    return Vec4(static_cast<float>(1.0 / viewToClip.At(2, 2)),
+                static_cast<float>(-viewToClip.At(3, 2) / viewToClip.At(2, 2) + 1.0), 0.0f, 1.0f);
+}
+
+float ConvertFromDeviceZ(float deviceZ, const Vec4& transform) noexcept {
+    return deviceZ * transform.x + transform.y + 1.0f / (deviceZ * transform.z - transform.w);
+}
+
 shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
     shader::ShaderFloat4x4 result;
     for (int row = 0; row < 4; ++row) {
@@ -262,6 +285,8 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.temporalAaParams = {static_cast<float>(current.temporalSampleIndex),
                             static_cast<float>(current.temporalSampleCount),
                             current.temporalJitter.x, current.temporalJitter.y};
+    const Vec4 deviceZ = ComputeInvDeviceZToWorldZTransform(current.viewToClip);
+    out.invDeviceZToWorldZTransform = {deviceZ.x, deviceZ.y, deviceZ.z, deviceZ.w};
 
     SplitDoubleFloat(current.cameraLocation, out.cameraPositionHigh, out.cameraPositionLow);
     SplitDoubleFloat(previous.cameraLocation, out.prevCameraPositionHigh,

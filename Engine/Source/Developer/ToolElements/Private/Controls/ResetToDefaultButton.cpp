@@ -39,14 +39,15 @@ Result<void> ResetToDefaultButton::Initialize() noexcept {
     icon.Value()->SetDesiredSize(ResetIconExtent);
     icon.Value()->SetVisibility(Visibility::HitTestInvisible);
     // UE SResetToDefaultPropertyEditor: SimpleButton, ContentPadding 0, IsFocusable false.
-    ButtonStyle style = SimpleButtonStyle();
-    style.normalPadding = {};
-    style.pressedPadding = {};
+    // 바탕·전경색은 활성 "SimpleButton"을 따르고 여백은 0이다.
     auto built = Construct({.content = icon.Value(),
-                            .style = style,
                             .horizontalAlignment = StackAlignment::Center,
                             .verticalAlignment = StackAlignment::Center,
                             .focusable = false});
+    if (built) {
+        built = SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle, ButtonThemePadding::Zero);
+    }
+
     if (!built) {
         return built;
     }

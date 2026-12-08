@@ -46,6 +46,14 @@ enum class UpscaleMethod : uint8 {
     CatmullRom = 2
 };
 
+// 화면 AO 방식이다(UE r.AmbientOcclusion.Method — Docs/Design/Renderer 30.4절 RS7c).
+enum class AmbientOcclusionMethod : uint8 {
+    // SSAO(UE 0 — 기본)다.
+    Ssao = 0,
+    // GTAO(UE 1 — Deferred만, Forward+는 SSAO)다.
+    Gtao = 1
+};
+
 struct PostSettings {
     // UE r.DefaultFeature.AutoExposure.Bias 기본값이다.
     static constexpr float DefaultExposureBias = 1.0f;
@@ -153,6 +161,51 @@ struct PostSettings {
         {DefaultBloomTints[3], DefaultBloomTints[3], DefaultBloomTints[3]},
         {DefaultBloomTints[4], DefaultBloomTints[4], DefaultBloomTints[4]},
         {DefaultBloomTints[5], DefaultBloomTints[5], DefaultBloomTints[5]}};
+
+    // 화면 AO(Docs/Design/Renderer 30.4절 RS7c) 기본값이다(UE FPostProcessSettings —
+    // Scene.cpp:567–581). 반경은 화면 공간이면 400 단위 기준(UE ÷ 400)이다.
+    static constexpr float DefaultAmbientOcclusionIntensity = 0.5f;
+    static constexpr float DefaultAmbientOcclusionRadius = 200.0f;
+    static constexpr float DefaultAmbientOcclusionPower = 2.0f;
+    static constexpr float DefaultAmbientOcclusionBias = 3.0f;
+    static constexpr float DefaultAmbientOcclusionQuality = 50.0f;
+    static constexpr float DefaultAmbientOcclusionMipBlend = 0.6f;
+    static constexpr float DefaultAmbientOcclusionMipScale = 1.7f;
+    static constexpr float DefaultAmbientOcclusionMipThreshold = 0.01f;
+    static constexpr float DefaultAmbientOcclusionFadeDistance = 8000.0f;
+    static constexpr float DefaultAmbientOcclusionFadeRadius = 5000.0f;
+    static constexpr float DefaultAmbientOcclusionTemporalBlendWeight = 0.1f;
+    // level 수 −1은 품질로 정한다(UE r.AmbientOcclusionLevels 기본)는 뜻이다.
+    static constexpr int32 AutomaticAmbientOcclusionLevels = -1;
+
+    // AO 세기(UE AmbientOcclusionIntensity — 0이면 AO pass가 없다, [0, 1])다.
+    float ambientOcclusionIntensity = DefaultAmbientOcclusionIntensity;
+    // 표본 반경(UE AmbientOcclusionRadius — 0.1 미만이면 AO pass가 없다)과 그 단위(참이면 world
+    // cm, 거짓이면 화면 공간 — UE AmbientOcclusionRadiusInWS)다.
+    float ambientOcclusionRadius = DefaultAmbientOcclusionRadius;
+    bool ambientOcclusionRadiusInWorldSpace = false;
+    // 대비 지수(UE AmbientOcclusionPower)와 자기 가림 bias(UE AmbientOcclusionBias — ÷ 1000으로
+    // 쓴다)다.
+    float ambientOcclusionPower = DefaultAmbientOcclusionPower;
+    float ambientOcclusionBias = DefaultAmbientOcclusionBias;
+    // 품질(UE AmbientOcclusionQuality — [0, 100], level 수와 표본 수를 정한다)이다.
+    float ambientOcclusionQuality = DefaultAmbientOcclusionQuality;
+    // 낮은 해상도 level을 섞는 비율·level마다 반경 배율·깊이 유사 문턱(UE
+    // AmbientOcclusionMipBlend·MipScale·MipThreshold)이다.
+    float ambientOcclusionMipBlend = DefaultAmbientOcclusionMipBlend;
+    float ambientOcclusionMipScale = DefaultAmbientOcclusionMipScale;
+    float ambientOcclusionMipThreshold = DefaultAmbientOcclusionMipThreshold;
+    // 이 깊이(cm)부터 AO가 사라지고 그 앞 FadeRadius(cm)에 걸쳐 옅어진다(UE
+    // AmbientOcclusionFadeDistance·FadeRadius).
+    float ambientOcclusionFadeDistance = DefaultAmbientOcclusionFadeDistance;
+    float ambientOcclusionFadeRadius = DefaultAmbientOcclusionFadeRadius;
+    // GTAO 시간 필터의 새 값 비율(UE AmbientOcclusionTemporalBlendWeight — 30.4절 RS7c3)이다.
+    float ambientOcclusionTemporalBlendWeight = DefaultAmbientOcclusionTemporalBlendWeight;
+    // 방식(UE r.AmbientOcclusion.Method — 호스트는 CVar render.ambient_occlusion.method를 준다)과
+    // level 수(UE r.AmbientOcclusionLevels — −1이면 품질로, 0이면 AO 없음, 1–3, 호스트는 CVar
+    // render.ambient_occlusion.levels를 준다)다.
+    AmbientOcclusionMethod ambientOcclusionMethod = AmbientOcclusionMethod::Ssao;
+    int32 ambientOcclusionLevels = AutomaticAmbientOcclusionLevels;
 };
 
 } // namespace rocks::render

@@ -293,29 +293,139 @@ Result<void> CombinePreservedCurves(CurveSet& target, const CurveSet& other) noe
     });
 }
 
-Result<void> BlendCurves(Span<const CurveSet* const> sources, Span<const float> weights,
-                         CurveSet& out) noexcept {
-    ROCKS_ASSERT(sources.Size() == weights.Size());
-    if (sources.IsEmpty()) {
-        return Result<void>::Success();
-    }
+namespace {
 
+void CheckCurveSources(Span<const CurveSet* const> sources, Span<const float> weights,
+                       const CurveSet& out) noexcept {
+    ROCKS_ASSERT(sources.Size() == weights.Size());
     for (const CurveSet* source : sources) {
         ROCKS_ASSERT(source != nullptr && source != &out);
+        (void)source;
     }
 
-    if (auto overridden = OverrideCurves(out, *sources[0], weights[0]); !overridden) {
+    (void)out;
+}
+
+// out = Σ source(i) · (weight(i) / divisor)(UE BlendCurves — NormalizeByWeight는 나눈 가중 배열을
+// 따로 만들지만 값은 같다). count ≥ 1이다.
+template <typename SourceAt, typename WeightAt>
+Result<void> BlendCurvesDivided(usize count, const SourceAt& sourceAt, const WeightAt& weightAt,
+                                float divisor, CurveSet& out) noexcept {
+    if (auto overridden = OverrideCurves(out, sourceAt(0), weightAt(0) / divisor); !overridden) {
         return overridden;
     }
 
-    for (usize index = 1; index < sources.Size(); ++index) {
-        if (auto accumulated = AccumulateCurves(out, *sources[index], weights[index]);
+    for (usize index = 1; index < count; ++index) {
+        if (auto accumulated = AccumulateCurves(out, sourceAt(index), weightAt(index) / divisor);
             !accumulated) {
             return accumulated;
         }
     }
 
     return Result<void>::Success();
+}
+
+// UE BlendCurves(…, ECurveBlendOption). 묶음·가중을 번호로 읽어 목록을 따로 만들지 않는다(본별
+// 커브가 [base, blend…] 목록을 할당·상한 없이 쓴다). count ≥ 1이다.
+template <typename SourceAt, typename WeightAt>
+Result<void> BlendCurvesWithOptionAt(usize count, const SourceAt& sourceAt,
+                                     const WeightAt& weightAt, CurveBlendOption option,
+                                     CurveSet& out) noexcept {
+    switch (option) {
+    case CurveBlendOption::BlendByWeight:
+        return BlendCurvesDivided(count, sourceAt, weightAt, 1.0f, out);
+    case CurveBlendOption::NormalizeByWeight: {
+        float sum = 0.0f;
+        for (usize index = 0; index < count; ++index) {
+            sum += weightAt(index);
+        }
+
+        return BlendCurvesDivided(count, sourceAt, weightAt,
+                                  animation_runtime_detail::IsRelevantWeight(sum) ? sum : 1.0f,
+                                  out);
+    }
+    case CurveBlendOption::Override:
+    case CurveBlendOption::DoNotOverride:
+    case CurveBlendOption::UseBasePose:
+    case CurveBlendOption::UseMaxValue:
+    case CurveBlendOption::UseMinValue:
+        break;
+    }
+
+    if (auto overridden = OverrideCurves(out, sourceAt(0), weightAt(0)); !overridden) {
+        return overridden;
+    }
+
+    if (option == CurveBlendOption::UseBasePose) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 1; index < count; ++index) {
+        const CurveSet& source = sourceAt(index);
+        Result<void> combined = Result<void>::Success();
+        switch (option) {
+        case CurveBlendOption::UseMaxValue:
+            combined = MaxCurves(out, source);
+            break;
+        case CurveBlendOption::UseMinValue:
+            combined = MinCurves(out, source);
+            break;
+        case CurveBlendOption::DoNotOverride:
+            combined = CombinePreservedCurves(out, source);
+            break;
+        case CurveBlendOption::Override:
+        case CurveBlendOption::NormalizeByWeight:
+        case CurveBlendOption::BlendByWeight:
+        case CurveBlendOption::UseBasePose:
+            combined = CombineCurves(out, source);
+            break;
+        }
+
+        if (!combined) {
+            return combined;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> BlendCurves(Span<const CurveSet* const> sources, Span<const float> weights,
+                         CurveSet& out) noexcept {
+    return BlendCurvesWithOption(sources, weights, CurveBlendOption::BlendByWeight, out);
+}
+
+Result<void> BlendCurvesWithOption(Span<const CurveSet* const> sources, Span<const float> weights,
+                                   CurveBlendOption option, CurveSet& out) noexcept {
+    CheckCurveSources(sources, weights, out);
+    if (sources.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return BlendCurvesWithOptionAt(
+        sources.Size(), [&](usize index) noexcept -> const CurveSet& { return *sources[index]; },
+        [&](usize index) noexcept { return weights[index]; }, option, out);
+}
+
+Result<void> BlendCurvesPerBoneFilter(const CurveSet& base, Span<const CurveSet* const> blendCurves,
+                                      Span<const float> maxPoseWeights, CurveBlendOption option,
+                                      CurveSet& out) noexcept {
+    ROCKS_ASSERT(blendCurves.Size() == maxPoseWeights.Size());
+    ROCKS_ASSERT(&base != &out);
+    CheckCurveSources(blendCurves, maxPoseWeights, out);
+    if (blendCurves.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // [base, blendCurves…]·[1, maxPoseWeights…]다.
+    return BlendCurvesWithOptionAt(
+        blendCurves.Size() + 1,
+        [&](usize index) noexcept -> const CurveSet& {
+            return index == 0 ? base : *blendCurves[index - 1];
+        },
+        [&](usize index) noexcept { return index == 0 ? 1.0f : maxPoseWeights[index - 1]; }, option,
+        out);
 }
 
 } // namespace rocks

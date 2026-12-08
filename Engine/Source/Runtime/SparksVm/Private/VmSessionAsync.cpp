@@ -1227,6 +1227,12 @@ Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) n
     BeginEntry();
     execution_.keepLogs_ = true;
     deliveredInPhase_ = 0;
+    // 실행 밖 native 발행(inbox)은 이 단계의 이월 항목이다(ScriptRuntime 13장 d1-D5).
+    if (auto moved = MoveInbox(); !moved) {
+        execution_.keepLogs_ = false;
+        return moved;
+    }
+
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         queue_[at].carried = true;
     }
@@ -1289,6 +1295,12 @@ Result<void> VmSession::FixedStep() noexcept {
     BeginEntry();
     execution_.keepLogs_ = true;
     deliveredInPhase_ = 0;
+    // 실행 밖 native 발행(inbox)은 이 단계의 이월 항목이다(ScriptRuntime 13장 d1-D5).
+    if (auto moved = MoveInbox(); !moved) {
+        execution_.keepLogs_ = false;
+        return moved;
+    }
+
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         queue_[at].carried = true;
     }

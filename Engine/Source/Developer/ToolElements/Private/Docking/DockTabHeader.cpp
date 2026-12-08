@@ -94,7 +94,7 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
     }
 
     if (result) {
-        result = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        result = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (result) {

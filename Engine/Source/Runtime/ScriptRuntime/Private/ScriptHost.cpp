@@ -134,6 +134,31 @@ bool IsEngineStruct(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr;
 }
 
+// d1a가 받는 엔진 Event 인자 형식이다(13장 d1-D2 — 수·bool·enum·문자열·객체 참조. struct·수학
+// 값·Optional·Soft·컨테이너는 EI3d1b).
+bool IsBasicEventParameter(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::Bool:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Enum:
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+    case ValueKind::Utf8String:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Optional 내부가 Buf(문자열·엔진 struct — null이 없음)인지다(12절 EI2f5e).
 bool IsBufInner(const ValueType& element) noexcept {
     return element.kind == ValueKind::Utf8String || IsEngineStruct(element);
@@ -329,7 +354,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
-      imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator) {
+      imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator),
+      eventBindings_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -821,6 +847,103 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         out.offset = member->offset;
         break;
     }
+    case sparks::BytecodeRefKind::Event: {
+        // 엔진 Event는 주인 TypeId·FieldId로 찾고 ScriptAssignable·서술자·인자 형식을 본다(13장
+        // d1-D2 — EI2g가 미룬 노출 검사). 같은 이벤트는 묶음 하나를 같이 쓴다.
+        if (request.id.IsZero() || request.owner.IsZero()) {
+            return refuse(ErrorCode::InvalidArgument, "the engine event has no stable ID");
+        }
+
+        auto owner = types.Acquire(GuidOf(request.owner));
+        if (!owner) {
+            return refuse(owner.Error(), "no engine class with the owner stable ID");
+        }
+
+        const usize index = owner.Value().FieldIndex(GuidOf(request.id));
+        if (index == TypeLease::NoField) {
+            return refuse(ErrorCode::NotFound, "no engine event with this stable ID");
+        }
+
+        const FieldSchema& field = owner.Value().Schema().fields[index];
+        if (field.kind != FieldKind::Event) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "the stable ID names a field that is not an event");
+        }
+
+        if (!HasFlag(field.flags, FieldFlags::ScriptAssignable)) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "the event is not exposed to scripts (ScriptAssignable)");
+        }
+
+        StringBuilder<DescriptorBytes> expected(*allocator_);
+        expected.Append("x");
+        for (const ParameterSchema& parameter : field.eventParameters) {
+            const char* letter = LetterOf(parameter.value);
+            if (letter == nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "an event parameter type has no script value mapping");
+            }
+
+            if (!IsBasicEventParameter(parameter.value)) {
+                reason.AppendFormat("'{}': event parameter type '{}' is not supported yet "
+                                    "(EI3d1b)",
+                                    request.name, letter);
+                return Out::Failure(ErrorCode::Unsupported);
+            }
+
+            expected.Append(",").Append(letter);
+        }
+
+        expected.Append(">void"); // 이벤트는 결과가 없다(컴파일러 서술자와 같은 모양)
+        if (expected.HasFailed()) {
+            return Out::Failure(expected.Status().Error());
+        }
+
+        if (expected.View() != request.descriptor) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine event '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const TypeId ownerId = GuidOf(request.owner);
+        const Guid fieldId = GuidOf(request.id);
+        for (usize at = 0; at < eventBindings_.Size(); ++at) {
+            const EventBinding& known = *eventBindings_[at];
+            if (known.ownerId == ownerId && known.field == fieldId) {
+                out.id = at + 1;
+                out.eventKey = EventKeyOf(known);
+                return Out::Success(out);
+            }
+        }
+
+        const RuntimeEventOps* ops = owner.Value().EventOps(index);
+        if (ops == nullptr) {
+            return refuse(ErrorCode::NotFound, "the engine event has no runtime operations");
+        }
+
+        auto made = UniquePtr<EventBinding>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        EventBinding& event = *made.Value();
+        event.ownerId = ownerId;
+        event.field = fieldId;
+        event.schema = &field;
+        event.ops = ops;
+        event.owner = Move(owner.Value());
+        if (!event.name.TryAssign(request.name)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        out.id = eventBindings_.Size();
+        out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
+        return Out::Success(out);
+    }
     default:
         return refuse(ErrorCode::Unsupported,
                       "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
@@ -855,6 +978,85 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
     out.id = bindings_.Size() - 1;
     return Out::Success(out);
+}
+
+const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noexcept {
+    return id == 0 || id > eventBindings_.Size() ? nullptr : eventBindings_[id - 1].Get();
+}
+
+Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
+                                          const sparks::VmEventKey&) noexcept {
+    return eventSink_.connected == nullptr
+               ? Result<void>::Success()
+               : eventSink_.connected(eventSink_.context, publisher, binding);
+}
+
+void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept {
+    if (eventSink_.disconnected != nullptr) {
+        eventSink_.disconnected(eventSink_.context, publisher, binding);
+    }
+}
+
+Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const void* frame,
+                                            sparks::VmExecution& execution, Array<uint64>& scalars,
+                                            Array<uint64>& refs,
+                                            Array<sparks::VmBuffer*>& buffers) noexcept {
+    const auto* bytes = static_cast<const unsigned char*>(frame);
+    const Span<const ParameterSchema> parameters = binding.schema->eventParameters;
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        const ParameterSchema& parameter = parameters[index];
+        FieldValue value(*allocator_);
+        if (auto read = binding.ops->parameters[index].read(bytes + parameter.offset, value);
+            !read) {
+            return read;
+        }
+
+        switch (BankOf(parameter.value)) {
+        case ScalarBank: {
+            uint64 slots[MaxValueSlots] = {};
+            if (!ScalarsOf(parameter.value, value, slots)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument); // 원인은 ScalarsOf가
+            }
+
+            for (usize slot = 0; slot < SlotsOf(parameter.value); ++slot) {
+                if (!scalars.TryPushBack(slots[slot])) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+
+            break;
+        }
+        case RefBank: {
+            auto encoded = ToVm(value.reference);
+            if (!encoded) {
+                return Result<void>::Failure(encoded.Error());
+            }
+
+            if (!refs.TryPushBack(encoded.Value())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            break;
+        }
+        case BufBank: {
+            auto buffer = execution.NewString(value.string.View());
+            if (!buffer) {
+                return Result<void>::Failure(buffer.Error());
+            }
+
+            if (!buffers.TryPushBack(buffer.Value())) {
+                execution.Release(buffer.Value());
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            break;
+        }
+        default:
+            return Result<void>::Failure(ErrorCode::Unsupported); // 묶기가 막는다(d1b 형식)
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool ScriptHost::IsAlive(uint64 handle) noexcept {

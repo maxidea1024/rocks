@@ -211,7 +211,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     }
 
     if (built) {
-        built = copy.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        built = copy.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (built) {
