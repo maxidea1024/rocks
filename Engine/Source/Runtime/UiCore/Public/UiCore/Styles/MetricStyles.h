@@ -275,7 +275,7 @@ inline constexpr MetricKey<Vec4> MessageDialogContentAreaPaddingMetric{
 // - CommandBindingTable: 행 (4, 1, 4, 1)·범주 머리 (4, 4, 4, 2)·묶음 들여쓰기 12·위 줄
 //   간격 4(디테일 행 높이에 맞춘 Rocks 견본 값), chord 칸 사이 (1, 0, 9, 0)(UE
 //   InputBindingEditorModule 402–449행), 확인 팝업 판 (8, 6, 8, 6)·줄 간격 6.
-inline constexpr float PopupPanelPaddingY = 6.0f;
+inline constexpr float ChordPopupPanelPaddingY = 6.0f;
 inline constexpr float BindingChordGapRight = 9.0f;
 inline constexpr float BindingConfirmGap = 6.0f;
 inline constexpr MetricKey<float> ChordEditBoxCornerRadiusMetric{
@@ -304,7 +304,8 @@ inline constexpr MetricKey<Vec4> ChordEditBoxClearPaddingMetric{
 inline constexpr MetricKey<Vec4> ChordEditBoxConflictPaddingMetric{
     "ChordEditBox.ConflictPadding", 18, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.medium, PopupPanelPaddingY, m.spacing.medium, PopupPanelPaddingY};
+        return Vec4{m.spacing.medium, ChordPopupPanelPaddingY, m.spacing.medium,
+                    ChordPopupPanelPaddingY};
     }};
 inline constexpr MetricKey<Vec4> CommandBindingTableRowPaddingMetric{
     "CommandBindingTable.RowPadding", 19, MetricOwner::EditorStyle,
@@ -324,8 +325,32 @@ inline constexpr MetricKey<Vec4> CommandBindingTableChordGapMetric{
 inline constexpr MetricKey<Vec4> CommandBindingTableConfirmPaddingMetric{
     "CommandBindingTable.ConfirmPadding", 22, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.medium, PopupPanelPaddingY, m.spacing.medium, PopupPanelPaddingY};
+        return Vec4{m.spacing.medium, ChordPopupPanelPaddingY, m.spacing.medium,
+                    ChordPopupPanelPaddingY};
     }};
+
+// UWS3a3 경로 표시·변환 입력·시간 막대다(Docs/Design/UiToolkit 42.7절 UWS3a3 — EditorStyle 몫).
+// - Breadcrumb: 조각 버튼 안 여백 (4, 0, 4, 0)(UE SBreadcrumbTrail ButtonContentPadding — UE 기본
+//   (4, 2)의 가로 값, 세로는 구분 화살표 16 높이에 맞춘 기존 값 0).
+// - TransformInputBox: 이름 칸 오른쪽 여백 2(UE ComponentTransformDetails 240행), 행 사이 2(디테일
+//   행 1px 선 대신 — 혼자 쓰는 변환 입력).
+// - Timeline: 바탕 반경 2, 눈금 기준선과 표지 막대 사이 3(Rocks 견본 값).
+inline constexpr MetricKey<float> TransformInputBoxRowGapMetric{
+    "TransformInputBox.RowGap", 44, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> TimelineCornerRadiusMetric{
+    "Timeline.CornerRadius", 45, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.radius.small; }};
+inline constexpr MetricKey<float> TimelineMarkGapMetric{
+    "Timeline.MarkGap", 46, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xSmall; }};
+inline constexpr MetricKey<Vec4> BreadcrumbButtonPaddingMetric{
+    "Breadcrumb.ButtonPadding", 23, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, 0.0f, m.spacing.small, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> TransformInputBoxNamePaddingMetric{
+    "TransformInputBox.NamePadding", 24, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return Vec4{0.0f, 0.0f, m.spacing.xxSmall, 0.0f}; }};
 
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
@@ -378,6 +403,10 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &CommandBindingTableBundleIndentMetric,
     &CommandBindingTableTopGapMetric,
     &CommandBindingTableConfirmGapMetric,
+    // UWS3a3 경로 표시·변환 입력·시간 막대.
+    &TransformInputBoxRowGapMetric,
+    &TimelineCornerRadiusMetric,
+    &TimelineMarkGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -407,6 +436,9 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &CommandBindingTableHeaderPaddingMetric,
     &CommandBindingTableChordGapMetric,
     &CommandBindingTableConfirmPaddingMetric,
+    // UWS3a3 경로 표시·변환 입력.
+    &BreadcrumbButtonPaddingMetric,
+    &TransformInputBoxNamePaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =

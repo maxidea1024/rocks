@@ -215,6 +215,10 @@ Button* ChordEditBox::ClearButton() const noexcept {
     return clear_.Get();
 }
 
+Frame* ChordEditBox::BoxFrame() const noexcept {
+    return box_;
+}
+
 Button* ChordEditBox::OverrideButton() const noexcept {
     return IsOpen() ? override_.Get() : nullptr;
 }

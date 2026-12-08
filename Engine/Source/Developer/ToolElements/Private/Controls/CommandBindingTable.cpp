@@ -276,19 +276,35 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    spacing_ = next;
-    auto applied = top_->SetSlotPadding(*resetAll_, next.topGap);
-    if (applied) {
-        auto* column = static_cast<StackPanel*>(column_.Get());
-        applied = column->SetSlotPadding(*scroll_, next.topGap);
+    // 위 줄 간격은 그 두 칸에 바로 넣는다(행은 다시 짓지 않는다 — 편집 중인 칸·열린 팝업을 지킨다).
+    Result<void> applied = Result<void>::Success();
+    if (next.topGap != spacing_.topGap) {
+        applied = top_->SetSlotPadding(*resetAll_, next.topGap);
+        if (applied) {
+            auto* column = static_cast<StackPanel*>(column_.Get());
+            applied = column->SetSlotPadding(*scroll_, next.topGap);
+        }
     }
 
-    // 행은 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에).
-    if (applied) {
+    // 행 값이 바뀌면 행을 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에 —
+    // Application 트리에 없어 미룰 수 없으면 ScheduleRebuild가 바로 짓는다).
+    const bool rowsChanged = next.row != spacing_.row || next.header != spacing_.header ||
+                             next.chordGap != spacing_.chordGap ||
+                             next.bundleIndent != spacing_.bundleIndent;
+    if (applied && rowsChanged) {
+        // 다음 프레임의 재구성이 새 값을 읽는다.
+        const Spacing previous = spacing_;
+        spacing_ = next;
         applied = ScheduleRebuild();
+        if (!applied) {
+            spacing_ = previous;
+        }
     }
 
-    if (!applied) {
+    // 다 넣었을 때만 기억한다(실패하면 다음 revision에 다시 시도한다).
+    if (applied) {
+        spacing_ = next;
+    } else {
         Log::Warning(LogBindingTable,
                      "The shortcut table theme spacing could not be applied: {Error}",
                      ErrorCodeName(applied.Error()));
