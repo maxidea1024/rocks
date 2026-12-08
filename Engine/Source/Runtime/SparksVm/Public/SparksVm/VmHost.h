@@ -268,6 +268,12 @@ public:
     // 부르지 않는다 — 위 거부가 막는다.
     virtual VmFaultKind OnScriptEventEmitted(VmHostCall& call, uint64 publisher,
                                              const VmEventKey& key) noexcept;
+    // 실행 조각 하나가 끝났다(조각의 Changed 판정 앞 — ScriptRuntime 18절 e1b). host는 조각 동안
+    // 바뀌었을 수 있는 엔진 값을 판정해 VmSession::PostNative로 넣는다 — 이 안의 PostNative는 실행
+    // 중 길이다(지금 조각 깊이 + 1, 같은 루트, 같은 진입이 전달한다). suppressed면 Changed 억제
+    // 문맥(초기화·Awake·Enable·Disable·Destroy)의 조각이다. 사용자 Sparks 코드를 부르지 않는다
+    // (값 읽기의 계산 속성 getter만). 기본 구현은 아무것도 하지 않는다.
+    virtual void OnFragmentEnded(bool suppressed) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

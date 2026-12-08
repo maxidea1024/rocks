@@ -683,6 +683,9 @@ VmFaultKind VmHost::OnScriptEventEmitted(VmHostCall&, uint64, const VmEventKey&)
     return VmFaultKind::None;
 }
 
+void VmHost::OnFragmentEnded(bool) noexcept {
+}
+
 uint64 VmHost::ComponentDraftHandle(uint32) noexcept {
     return 0;
 }

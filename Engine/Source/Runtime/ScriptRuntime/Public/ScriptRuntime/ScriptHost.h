@@ -270,6 +270,20 @@ public:
         emitContext_ = context;
     }
 
+    // VM 조각 끝 통지(OnFragmentEnded — 18절 e1b)를 받을 곳이다(ScriptRuntime의 Changed 칸 판정).
+    // null이면 아무것도 하지 않는다.
+    using FragmentEndSink = void (*)(void* context, bool suppressed) noexcept;
+    void SetFragmentEndSink(FragmentEndSink sink, void* context) noexcept {
+        fragmentSink_ = sink;
+        fragmentContext_ = context;
+    }
+
+    void OnFragmentEnded(bool suppressed) noexcept override {
+        if (fragmentSink_ != nullptr) {
+            fragmentSink_(fragmentContext_, suppressed);
+        }
+    }
+
     Result<void> OnEventConnected(uint64 publisher, uint64 binding,
                                   const sparks::VmEventKey& key) noexcept override;
     void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
@@ -748,6 +762,8 @@ private:
     EventLinkSink eventSink_{};
     EventEmitSink emitSink_ = nullptr;
     void* emitContext_ = nullptr;
+    FragmentEndSink fragmentSink_ = nullptr;
+    void* fragmentContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;
