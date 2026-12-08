@@ -868,13 +868,17 @@ void NotificationItem::ApplySpacing() noexcept {
 
         const StackSlot* slot = panel->FindSlotLayout(*child);
         if (!slot) {
+            Log::Error(LogNotification, "A notification part is missing from its row");
             return;
         }
 
         StackSlot next = *slot;
         next.before = before;
         next.after = after;
-        (void)panel->SetSlotLayout(*child, next);
+        if (auto set = panel->SetSlotLayout(*child, next); !set) {
+            Log::Warning(LogNotification, "The notification spacing could not be applied: {Error}",
+                         ErrorCodeName(set.Error()));
+        }
     };
     respace(column_, subText_.Get(), spacing_.rowGap, spacing_.rowBottom);
     respace(column_, hyperlink_.Get(), spacing_.rowGap, spacing_.rowBottom);

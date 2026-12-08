@@ -6,11 +6,10 @@ namespace rocks::ui {
 
 namespace {
 
-// 커서 기준 툴팁 위치다(커서 그림을 피하는 오른쪽 아래 — UE SlateApplication.cpp 619행
-// ToolTipOffsetFromMouse(12, 8)은 5.8에서 쓰이지 않아 이전 Rocks 값을 유지한다).
-constexpr Vec2 ToolTipCursorOffset{12, 16};
-// 키보드·대화형 툴팁과 소유자 사이 간격이다.
-constexpr float ToolTipOwnerGap = 2;
+// 커서 기준 위치(커서 그림을 피하는 오른쪽 아래 (12, 16) — UE SlateApplication.cpp 619행
+// ToolTipOffsetFromMouse(12, 8)은 5.8에서 쓰이지 않아 이전 Rocks 값을 유지한다)와 키보드·대화형
+// 툴팁과 소유자 사이 간격 2는 테마 키("ToolTip.CursorOffsetX/Y"·"ToolTip.OwnerGap" — Docs/Design/
+// UiToolkit 42.7절)다. 층이 배치할 때 읽는다.
 // 대화형 툴팁에서 포인터가 나간 뒤 닫기까지의 유예(초)다.
 constexpr double InteractiveToolTipLeaveDelay = 0.15;
 
@@ -66,7 +65,7 @@ public:
                 return Result<void>::Failure(bounds.Error());
             }
 
-            const float gap = belowOwner_ ? ToolTipOwnerGap : 0.0f;
+            const float gap = belowOwner_ ? FindMetric(ToolTipOwnerGapMetric) : 0.0f;
             local = {bounds.Value().min.x, bounds.Value().max.y + gap};
             if (local.y + size.y > areaMax.y) {
                 local.y = bounds.Value().min.y - gap - size.y;
@@ -75,7 +74,8 @@ public:
             // 커서 오른쪽 아래, 아래가 모자라면 커서 위로 뒤집는다(UE
             // CalculateTooltipWindowPosition처럼 커서를 덮지 않는다).
             const Vec2 cursor = inverse.Apply(point_);
-            local = cursor + ToolTipCursorOffset;
+            local = cursor + Vec2{FindMetric(ToolTipCursorOffsetXMetric),
+                                  FindMetric(ToolTipCursorOffsetYMetric)};
             if (local.y + size.y > areaMax.y) {
                 local.y = cursor.y - size.y;
             }

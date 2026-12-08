@@ -21,7 +21,7 @@ constexpr Vec2 ShortContent{80, 30};
 
 // 막대 칸 = 두께 + 여백 양쪽(UE SScrollBox ScrollBarPadding).
 float ReserveExtent() noexcept {
-    return DefaultScrollBarStyle().thickness + 2 * ScrollBarPaddingDefault;
+    return DefaultScrollBarStyle().thickness + 2 * DefaultMetricValue(ScrollBarPaddingMetric);
 }
 
 // 루트 Overlay → ScrollView(정책) → 크기를 정한 내용이다.
@@ -155,7 +155,7 @@ TEST(UiFramework_HideWhenNotInUseFadesAfterScrollingAndReleasesItsTimer) {
     REQUIRE(bench.Step(2.5));
     CHECK(bench.app.SecondsUntilNextTimer() == NoTimerDeadline);
     // 막대 위에 올리면 불투명도 1이다(UE IsHovered — 막대 전체).
-    const Vec2 bar{PolicyView.x - ScrollBarPaddingDefault - 1, 25};
+    const Vec2 bar{PolicyView.x - DefaultMetricValue(ScrollBarPaddingMetric) - 1, 25};
     REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Move, .position = bar}));
     CHECK(bench.scroll->GetThumbOpacity() == 1.0f);
     // 내용으로 옮기면 나감 시각부터 흐려진다.

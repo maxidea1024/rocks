@@ -11,15 +11,15 @@
 #include <UiFramework/Controls/EditableComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
-#include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/InlineErrorText.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/RolloutBox.h>
-#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 #include "BasicsBench.h"
 
@@ -331,6 +331,10 @@ TEST(UiFramework_SpinBoxStyleNameFollowsThemeUnlessExplicit) {
     REQUIRE(metric.bench.host->TryAddChild(spin.Value()));
     REQUIRE(metric.bench.Frame());
     CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(9, 1, 9, 1));
+    // 붙은 채로 이름만 바꿔도(같은 host·revision) 다음 프레임에 새 이름으로 찾는다.
+    REQUIRE(spin.Value()->SetSpinBoxStyleName(SpinBoxStyleName));
+    REQUIRE(metric.bench.Frame());
+    CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(6, 2, 6, 2));
     // 명시 스타일은 이름이 덮지 않는다.
     SpinBoxStyle fixed = DefaultSpinBoxStyle();
     fixed.contentPadding = {3, 3, 3, 3};

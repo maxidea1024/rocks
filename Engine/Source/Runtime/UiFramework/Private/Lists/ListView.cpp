@@ -645,11 +645,27 @@ bool ListView::IsOverInnerBar(Vec2 position) const noexcept {
            bar_->GetGeometry().Contains(position);
 }
 
-Result<void> ListView::SetScrollbarPadding(Vec4 value) noexcept {
-    if (!value.IsFinite() || value.x < 0 || value.y < 0 || value.z < 0 || value.w < 0) {
+void ListView::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (barPaddingExplicit_) {
+        return;
+    }
+
+    const Vec4 padding = UniformMetricPadding(host.Metric(ScrollBarPaddingMetric));
+    if (padding != barPadding_) {
+        barPadding_ = padding;
+        InvalidateLayout();
+    }
+}
+
+Result<void> ListView::SetScrollbarPadding(Optional<Vec4> padding) noexcept {
+    if (padding && !IsValidMetricPadding(*padding)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    barPaddingExplicit_ = static_cast<bool>(padding);
+    const Vec4 value =
+        padding ? *padding : UniformMetricPadding(FindMetric(ScrollBarPaddingMetric));
     if (barPadding_ != value) {
         barPadding_ = value;
         InvalidateLayout();

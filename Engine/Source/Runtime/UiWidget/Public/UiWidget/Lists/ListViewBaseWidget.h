@@ -81,8 +81,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement")
     uint8 scrollbarPlacement_ = static_cast<uint8>(ScrollBarPlacement::Reserve);
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
-    Vec4 scrollbarPadding_{ListScrollBarDefaultPadding, ListScrollBarDefaultPadding,
-                           ListScrollBarDefaultPadding, ListScrollBarDefaultPadding};
+    Vec4 scrollbarPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "itemClicked", Params = "key")
     Event<uint64> itemClicked_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "selectionChanged")
