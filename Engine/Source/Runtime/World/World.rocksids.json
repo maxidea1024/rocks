@@ -164,6 +164,139 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ConstraintDrive::damping",
+      "id": "cc76c228c49d46eb81979a33f762e4e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::maxForce",
+      "id": "2cedc3971dd3408086b6f286988fe6ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::positionDrive",
+      "id": "13629855f48a4fcb9dc56412df22f6fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::stiffness",
+      "id": "21ed2cb3f8df44f5863036890edb8297",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::velocityDrive",
+      "id": "1babe87eb6454bf5b5f0f804bf2628fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularAccelerationMode",
+      "id": "75c2a0afdac94ec2ac9614a73076ec22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularMode",
+      "id": "9917edd0917941bbb1af623af6150074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularVelocityTarget",
+      "id": "8167bacf327e42e1a11ec28904339a55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearAccelerationMode",
+      "id": "14885a68ef3b49738536e04a6bcb0c43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearX",
+      "id": "efd3e46af3724f75837e042979512722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearY",
+      "id": "e043496c24a043db86c51697716ff2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearZ",
+      "id": "5ebd2cf4e0b645ecb48cd9a2c68c78bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::orientationTarget",
+      "id": "c7c7d61bf80347c2832a35a5502de213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::positionTarget",
+      "id": "71a7fa45df374cca9e30320d38fc98cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::slerp",
+      "id": "8d995f3bf1304850ae4c75de21d1b12a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::solverValues",
+      "id": "522cc1923fed41fea4a57781e6456446",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::swing",
+      "id": "61033538e9ed48e3b88147cc6adb9d19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::twist",
+      "id": "1a9643d5f3e5469da456b0943dbb6c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::velocityTarget",
+      "id": "574e37916c934c7298b15d5f8c96f74d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ConstraintLimits::linearLimit",
       "id": "11432595650c407c9db14d7af3058e8c",
       "aliases": [],
@@ -3524,6 +3657,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AngularDriveMode",
+      "id": "10b7d99ecd84418eb7e80f77cfc6baa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AutoExposureMethod",
       "id": "f576c029bd73421fb64d4f7c81e0ef12",
       "aliases": [],
@@ -3603,6 +3743,20 @@
       "kind": "type",
       "name": "rocks::ComponentPhysicsStateChange",
       "id": "21e446dff9d1418b9416c8e98f1cc0b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintDrive",
+      "id": "3b3e16ff0bd64d99a132d31423b307d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintDrives",
+      "id": "cb303dd8e3d547448d07874b657ae151",
       "aliases": [],
       "retired": false
     },
