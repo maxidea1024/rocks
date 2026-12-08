@@ -99,3 +99,27 @@
   - 리뷰 반영: struct 인자의 값 형식 lease·host 배치 번호는 묶을 때 한 번 받아 `EventBinding`에 둔다(발행마다 찾지 않는다). 덜 본 것: Soft 인자 전달(위), 컨테이너 인자 거부의 음성 시험(fixture에 컨테이너 인자 이벤트가 없다 — EI2f6c 때 함께), 이월된 struct 인자 안의 약한 참조는 null로 바꾸지 않는다(Ref bank만 — 스크립트가 읽을 때 생존 관찰(`IsVisible`)이 죽은 객체를 null로 본다).
   - **다음:** EI3d2.
 
+## 17. 설계(EI3d2 — Sparks 이벤트의 엔진 노출, 개정 102)
+
+목표: Sparks 클래스의 `event`를 엔진 `FieldKind::Event`(`ScriptAssignable`)로 등록한다. C++ 엔진 코드가 연산표(`RuntimeEventOps::subscribe`)로 구독하고 도구·UI가 리플렉션 바인딩(`bind` — 대상 + FunctionId)을 걸 수 있으며, Sparks `emit`이 그 구독자에게도 전달된다. UE의 Blueprint `Event Dispatcher`(BlueprintAssignable 멀티캐스트 delegate 변수)에 대응한다.
+
+- **d2-D1 정체성:** Sparks 이벤트도 FieldId를 받는다. 패키지 manifest의 `field` 종류이고 이름 키는 필드와 같은 `<패키지>/<모듈>.<클래스>.<이벤트>`다(엔진 이벤트 필드가 FieldId 공간이다 — 같은 클래스의 필드·이벤트 이름은 이미 겹칠 수 없다). 컴파일러의 안정 ID 맞춤(`CheckStableIds`)이 클래스 이벤트를 필드와 같은 규칙(S1005–S1008, 발급 대기, `@formerly`)으로 맞추고, bytecode `BytecodeEvent`에 `id`(발급 대기면 0)를 둔다(형식 버전을 올린다). 확장 이벤트(`event Actor.Pushed(...)` — 다른 타입에 붙인 이벤트)는 노출하지 않는다(주인 클래스의 schema가 아니다 — 지금 그대로 VM 이벤트).
+- **d2-D2 연산표 문맥(Core):** `RuntimeEventOps`의 thunk는 필드 문맥이 없어 런타임 타입이 이벤트마다 다른 함수를 만들 수 없다. 객체 밖 필드(ExternalFieldStorage XF-D4)와 같은 방법으로 thunk마다 첫 인자 `const RuntimeEventOps& self`를 더하고 `const void* context`를 둔다. 생성 thunk(`detail::MakeEventOps`)는 무시한다. 하위호환은 두지 않는다(생성 템플릿·호출자를 같은 커밋에서 바꾼다).
+- **d2-D3 형식 지운 이벤트 상태(Core):** `Object/FrameEvent.h`의 `FrameEvent`. `Event<Args...>`와 같은 의미(ED2·ED4·ED6–ED8·ED24)를 발행 frame 위에서 형식 없이 한다.
+  - 항목: native 구독(`EventSubscriber` — d1의 형식 지운 구독자), 리플렉션 바인딩(`FunctionBinding::CreateWithLayout` + frame 호출), 미해결 레코드. 호출 순서는 섞인 등록 순서이고, 같은 (대상, 함수) 쌍은 `AlreadyExists`, 죽은 대상의 바인딩은 죽음 표시, 발행 중 추가·제거는 Core 규칙이다. 상태는 첫 구독에 할당한다(구독 없는 객체 비용 없음 — ED13).
+  - 발행 `TryBroadcast(registry, access, publisher, frame)`: 발행자를 붙잡고(파괴 요청·생성 중이면 발행 안 함), native 구독은 `deliver(frame)`, 리플렉션 바인딩은 frame으로 부른다. frame 배치는 상태를 만들 때 받은 `RuntimeEventOps`(construct·destroy·parameters·frameLayout)다.
+  - `Event<Args...>`를 이 위로 옮기지 않는다(생성 이벤트의 typed delegate 비용을 바꾸지 않는다). 같은 시험 표를 두 구현에 돌린다.
+- **d2-D4 등록 규칙(Core):** XF-D5의 Event 거부를 좁힌다. 객체 밖 Event 필드는 `RuntimeEventOps::context`가 있는(host 연산표) 이벤트다 — 그 타입은 instance hook이 있어야 하고(객체 밖 필드와 같은 조건), 연산표 수·순서 규칙(ED15 — 상속 이벤트 포함)은 그대로다. 등록은 그 이벤트의 `eventParameters`·`parameters`·`frameLayout`을 다른 이벤트처럼 깊게 복사한다.
+- **d2-D5 host 저장(ScriptRuntime):** Sparks 클래스 등록(`ScriptClasses`)이 자기 이벤트마다 schema 이벤트 필드(`ScriptAssignable`, `Params` = Sparks 매개변수 이름)와 `RuntimeEventOps`(context = 클래스 레코드의 이벤트 항목)를 기반 이벤트 뒤에 붙인다.
+  - 발행 frame 배치는 host가 매개변수 형식마다 계산한다. 칸은 엔진 값 형식의 C++ 칸(`FrameSlot<T>`와 같은 크기·정렬)이고, 값 연산은 같은 형식의 생성 함수 매개변수와 같은 `RuntimeParameterOps`다. 형식 표는 d1b2의 `AppendParameterLetter`와 같다(엔진에서 나타낼 수 없는 Sparks 형식 — Sparks struct·enum·컨테이너 — 의 이벤트는 노출하지 않고 VM 이벤트로 남긴다, 원인 로그 없이 문서 규칙).
+  - instance마다 이벤트 상태(`FrameEvent` 배열 — instance 붙이기 때 이벤트 수만큼, 상태는 지연 할당)를 instance 레코드 옆에 둔다. 논리 파괴(Sparks `Destroy` hook 뒤 — Detach 경로)에서 `Clear`하고(ED8), release에서 해제한다.
+- **d2-D6 전달 순서(VM·host):** Sparks `emit` 항목을 전달할 때(Drain — 조각 밖), 그 발행자·이벤트에 엔진 구독자가 있으면 Sparks 연결보다 **먼저** host가 C++ 구독자를 부른다(ED11 "C++ 먼저"와 같은 쪽). VM이 host 훅 `OnScriptEventDelivered(publisher, eventRef 묶음, scalars, refs, buffers)`를 부르고, host는 frame을 만들어(construct → VM 값을 엔진 값으로 — 함수 인자 변환 `ReadArgument`와 같은 길 → 칸 쓰기) `FrameEvent::TryBroadcast` 뒤 destroy한다. 구독자가 없으면 frame을 만들지 않는다(구독 수 확인만). 이월된 항목의 죽은 객체 인자는 Sparks 연결과 같이 null이다.
+  - 재진입: C++ 구독자는 VM 진입 중에 불린다. 그 안의 VM 진입(Sparks 함수 호출·RunHook·Emit)은 VM이 거부하고 host가 원인과 함께 경고한다(한계 — 동기 호출은 뒤로). 엔진 Event 발행은 inbox로 가서 다음 단계에 전달된다(d1-D5).
+  - Sparks 쪽 연결(`on Source.Fired`)은 지금처럼 VM 연결이다(엔진 구독을 거치지 않는다).
+- **d2-D7 저장·도구:** 리플렉션 바인딩 저장(ED19–ED21)·에디터 보존(ED24)은 연산표 `bindings`·`keepUnresolved`로 이미 형식 없이 돈다. `FrameEvent`가 이를 구현하므로 Sparks 이벤트의 바인딩도 같은 길로 저장된다(시험은 한 번 왕복).
+- **단계:**
+  - d2a 정체성: 컴파일러 안정 ID(클래스 이벤트), bytecode `BytecodeEvent.id`(형식 버전), VM 읽기. 시험: 컴파일러 양성·음성(S1005·S1007·S1008)·golden, bytecode 왕복.
+  - d2b Core: `RuntimeEventOps` self·context, `FrameEvent`, 등록 규칙(객체 밖 이벤트). 시험: FrameEvent를 Event 시험 표로(구독·바인딩·중복·죽은 대상·발행 중 변경·Clear·Compact·미해결·release 한 번), 등록 거부(hook 없음·순서).
+  - d2c ScriptRuntime 등록·저장: 이벤트 필드·연산표·frame 배치, instance 상태, 논리 파괴 Clear. 시험: 연산표 subscribe·bind·bindings·저장 왕복, 노출하지 않는 형식.
+  - d2d 전달: VM 훅·변환·순서·재진입 거부. 시험: emit → C++ 구독자 먼저(인자 형식별), 리플렉션 바인딩 호출, 구독 없으면 frame 없음, 재진입 거부, 이월 항목의 죽은 인자.
+
