@@ -96,5 +96,6 @@
   - ScriptHost: `AppendParameterLetter`(함수 묶기·이벤트 묶기가 같이 쓰는 형식 표 — `IsBasicEventParameter` 삭제), `EventArgumentsToVm`이 수학 값(`fromBox` → `SlotsFromValues`), 엔진 struct(`StructBufferOf` + `PathTarget::Value`), Optional(문자열 Buf·null, 수 [있음, 값]), Soft(`ScalarsOf` 3칸)를 바꾼다.
   - fixture: EventBeacon에 `moved`(Vec3d)·`limited`(`Optional<int32>`)·`noted`(`Optional<String>`) — `paired`(struct)는 d1a부터 있었다. Soft 인자 이벤트는 두지 않는다 — fixture 모듈(Core)에 에셋 타입이 없어 메타 컴파일러가 `Soft<T>`를 거부한다(RMC2602). Soft 변환은 필드·함수와 같은 `ScalarsOf` 길이라 그쪽 시험에 기댄다(덜 본 것).
   - 시험: ScriptRuntime `ScriptEventBind_RefusesAndShares`(struct·수학·Optional 묶임, struct를 수로 쓴 서술자 불일치), ScriptWorld `ScriptWorldEvents_WideArguments`(struct 노출 멤버만, vec3 성분, Optional 있음·없음 — 수·문자열), 컴파일러 `SparksRules_WideEventHandlerTypes`(양성 넷, 음성 넷 — S0810이 schema 타입 `Pair`·`vec3`·`int32?`·`string?`을 알려 준다).
+  - 리뷰 반영: struct 인자의 값 형식 lease·host 배치 번호는 묶을 때 한 번 받아 `EventBinding`에 둔다(발행마다 찾지 않는다). 덜 본 것: Soft 인자 전달(위), 컨테이너 인자 거부의 음성 시험(fixture에 컨테이너 인자 이벤트가 없다 — EI2f6c 때 함께), 이월된 struct 인자 안의 약한 참조는 null로 바꾸지 않는다(Ref bank만 — 스크립트가 읽을 때 생존 관찰(`IsVisible`)이 죽은 객체를 null로 본다).
   - **다음:** EI3d2.
 

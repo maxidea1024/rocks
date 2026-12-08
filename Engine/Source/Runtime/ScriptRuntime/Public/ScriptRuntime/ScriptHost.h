@@ -177,7 +177,8 @@ public:
     // 타입, FieldId)는 하나를 같이 쓰고 이 host와 수명이 같다(주소가 바뀌지 않는다 — name이 VM
     // 정규 key 글자다).
     struct EventBinding {
-        explicit EventBinding(Allocator& allocator) noexcept : name(allocator) {
+        explicit EventBinding(Allocator& allocator) noexcept
+            : name(allocator), structTypes(allocator), structLayouts(allocator) {
         }
 
         TypeLease owner; // 이벤트 필드를 가진 타입(연산표·schema 수명)
@@ -186,6 +187,10 @@ public:
         const FieldSchema* schema = nullptr;
         const RuntimeEventOps* ops = nullptr;
         String name; // 정규 key 이름(처음 묶은 참조 이름)
+        // 인자마다(eventParameters 순): 엔진 struct면 값 형식 lease와 host 배치 번호(묶을 때 한 번
+        // — 발행마다 다시 찾지 않는다, 13장 d1b2 리뷰), 아니면 빈 lease.
+        Array<TypeLease> structTypes;
+        Array<usize> structLayouts;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
