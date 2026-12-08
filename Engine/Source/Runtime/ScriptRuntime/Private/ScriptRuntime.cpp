@@ -44,6 +44,17 @@ ScriptRuntime::~ScriptRuntime() noexcept {
         platform::Fatal("ScriptRuntime destroyed while script instances are attached");
     }
 
+    // VM에 붙은 instance가 없는데 host 표가 남았으면 host·VM이 어긋난 버그다 — 알리고 이벤트 블록을
+    // 놓는다(13장 17.5절).
+    if (instances_.Count() != 0) {
+        Log::Error(LogScriptRuntime,
+                   "ScriptRuntime destroyed with {Count} host instance records left (no VM "
+                   "instance is attached)",
+                   instances_.Count());
+        instances_.ForEach(
+            [this](const uint64&, InstanceState& state) noexcept { ForgetInstanceEvents(state); });
+    }
+
     if (!classes_.IsEmpty()) {
         platform::Fatal("ScriptRuntime destroyed while Sparks classes are registered");
     }

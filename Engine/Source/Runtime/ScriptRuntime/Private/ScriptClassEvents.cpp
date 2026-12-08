@@ -11,6 +11,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Move.h>
+#include <Core/Text/AsciiIdentifier.h>
 #include <Object/FrameEvent.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRefs.h>
@@ -75,23 +76,6 @@ bool EventSlotOf(StringView letter, EventSlot& out) noexcept {
     }
 
     return false;
-}
-
-// 엔진 이벤트 필드 이름 규칙(ASCII 식별자 — TypeRegistry 등록 규칙)이다.
-bool IsAsciiIdentifier(StringView text) noexcept {
-    if (text.IsEmpty()) {
-        return false;
-    }
-
-    for (usize at = 0; at < text.ByteCount(); ++at) {
-        const char c = text.Data()[at];
-        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        if (!letter && !(at != 0 && c >= '0' && c <= '9')) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // 최상위 `,`로 나눈 다음 조각이다(`<…>` 안의 `,`는 나누지 않는다). 남은 글자가 없으면 거짓이다.
@@ -217,7 +201,7 @@ struct ScriptEventOps {
         }
 
         for (uint32 at = entry.firstEvent; at < entry.firstEvent + entry.eventCount; ++at) {
-            if (auto added = AddEvent(record, bytecode, at); !added) {
+            if (auto added = AddEvent(record, bytecode, at, reason); !added) {
                 return added;
             }
         }
@@ -235,7 +219,7 @@ struct ScriptEventOps {
     }
 
     static Result<void> AddEvent(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
-                                 uint32 index) noexcept {
+                                 uint32 index, StringBuilderBase& reason) noexcept {
         const sparks::BytecodeEvent& event = bytecode.events[index];
         const StringView name = bytecode.String(event.name);
         if (!IsAsciiIdentifier(name)) {
@@ -264,11 +248,18 @@ struct ScriptEventOps {
             usize nameAt = 0;
             StringView letter;
             StringView parameter;
+            // 이름과 인자 수가 다르면 bytecode 손상이다(verifier는 둘이 함께 있는지만 본다 — 조용히
+            // 노출을 빼지 않고 클래스를 거부한다, 13장 17.5절 d2c2 리뷰).
+            const auto corrupt = [&]() noexcept {
+                reason.AppendFormat("Sparks class '{}': event '{}' has {} parameter names than "
+                                    "arguments (corrupt bytecode)",
+                                    record.name.View(), name,
+                                    nameAt > names.ByteCount() ? "fewer" : "more");
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            };
             while (NextPiece(arguments, argumentAt, letter)) {
                 if (!NextPiece(names, nameAt, parameter)) {
-                    // verifier가 둘을 함께 본다 — 수가 다르면 bytecode 손상이다.
-                    Unexposed(record, name, "the parameter names do not match the arguments");
-                    return Result<void>::Success();
+                    return corrupt();
                 }
 
                 if (count == MaxFunctionParameters) {
@@ -301,6 +292,10 @@ struct ScriptEventOps {
                 }
 
                 slots[count++] = slot.layout;
+            }
+
+            if (nameAt <= names.ByteCount()) {
+                return corrupt();
             }
         }
 
@@ -363,14 +358,14 @@ struct ScriptEventOps {
                          Callable&& callable) noexcept {
         const ScriptEventRecord& event = RecordOf(self);
         ScriptRuntime& runtime = *event.owner->runtime;
+        if (&registry != &runtime.host_.Registry()) {
+            return Out::Failure(ErrorCode::WrongContext);
+        }
+
         auto borrow = Write ? registry.ResolveForWrite<Object>(access, publisher)
                             : registry.Resolve<Object>(access, publisher);
         if (!borrow) {
             return Out::Failure(borrow.Error());
-        }
-
-        if (&registry != &runtime.host_.Registry()) {
-            return Out::Failure(ErrorCode::WrongContext);
         }
 
         auto encoded = runtime.host_.ToVm(publisher);
