@@ -468,4 +468,99 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
     return Result<void>::Success();
 }
 
+namespace {
+
+void ClearOverrideSet(PrefabOverrideSet& set) noexcept {
+    set.addresses.Clear();
+    set.archetypeNodes = 0;
+    set.values.Clear();
+    set.keys.Clear();
+    set.added.Clear();
+    set.removed.Clear();
+    set.typeVersions.Clear();
+}
+
+// 원소마다 allocator를 받는 배열 둘째 단계 복사다(out은 비어 있다).
+Result<void> CopyOverrideEntries(const PrefabOverrideSet& source, PrefabOverrideSet& out) noexcept {
+    Allocator& allocator = out.addresses.GetAllocator();
+    if (!out.addresses.TryReserve(source.addresses.Size()) ||
+        !out.values.TryReserve(source.values.Size()) || !out.keys.TryReserve(source.keys.Size()) ||
+        !out.added.TryReserve(source.added.Size()) ||
+        !out.removed.TryAppend(source.removed.View()) ||
+        !out.typeVersions.TryAppend(source.typeVersions.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    out.archetypeNodes = source.archetypeNodes;
+    for (const PrefabNodeAddress& address : source.addresses) {
+        PrefabNodeAddress copy(allocator);
+        copy.node = address.node;
+        if (!copy.instancePath.TryAppend(address.instancePath.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.addresses.TryPushBack(Move(copy));
+    }
+
+    for (const PrefabValueOverride& value : source.values) {
+        PrefabValueOverride copy(allocator);
+        copy.address = value.address;
+        copy.wireType = value.wireType;
+        if (!copy.path.TryAppend(value.path.View()) ||
+            !copy.payload.TryAppend(value.payload.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.values.TryPushBack(Move(copy));
+    }
+
+    for (const PrefabKeyOverride& key : source.keys) {
+        PrefabKeyOverride copy(allocator);
+        copy.address = key.address;
+        copy.keyKind = key.keyKind;
+        copy.removed = key.removed;
+        copy.valueWireType = key.valueWireType;
+        if (!copy.path.TryAppend(key.path.View()) || !copy.key.TryAppend(key.key.View()) ||
+            !copy.value.TryAppend(key.value.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.keys.TryPushBack(Move(copy));
+    }
+
+    for (const PrefabAddedNode& node : source.added) {
+        PrefabAddedNode copy(allocator);
+        copy.kind = node.kind;
+        copy.parent = node.parent;
+        copy.subobject = node.subobject;
+        copy.type = node.type;
+        copy.name = node.name;
+        copy.schemaVersion = node.schemaVersion;
+        if (!copy.record.TryAppend(node.record.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.added.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& source,
+                                   PrefabOverrideSet& out) noexcept {
+    if (&source == &out) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClearOverrideSet(out);
+    if (auto copied = CopyOverrideEntries(source, out); !copied) {
+        ClearOverrideSet(out);
+        return copied;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

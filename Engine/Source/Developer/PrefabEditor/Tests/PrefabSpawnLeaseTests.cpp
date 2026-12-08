@@ -614,6 +614,43 @@ TEST(SpawnPrefabBatch_HookFailureEmptiesThatInstance) {
     CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == BatchCount - 1);
 }
 
+// 일괄 spawn의 추적·비추적 섞임(Docs/Design/Prefab 14.5절): 추적 인스턴스만 항목을 남기고, hook
+// 구간이 실패한 추적 인스턴스는 결과 id가 무효이며 Actor 정리가 항목을 지운다.
+TEST(PrefabInstance_BatchTrackedAndHookFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Hook));
+    FailOne state;
+    state.failing = FailingInstance;
+    PrefabHookActor::SetAwakeHook(&FailOneAwake, &state);
+    SpawnPrefabParams params[BatchCount] = {scene.Params(), scene.Params(), scene.Params()};
+    for (usize index = 1; index < BatchCount; ++index) {
+        params[index].tracked = true;
+    }
+
+    Array<PrefabSpawnResult> out(env.allocator);
+    REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
+    PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(out.Size() == BatchCount);
+    CHECK(!out[0].instance.IsValid());
+    CHECK(!out[FailingInstance].instance.IsValid());
+    const PrefabInstanceId kept = out[BatchCount - 1].instance;
+    CHECK(kept.IsValid());
+    REQUIRE(scene.Frame());
+    CHECK(scene.prefabs->InstanceCount() == 1);
+    CHECK(!scene.prefabs->FindInstanceByGuid(out[FailingInstance].instanceGuid).IsValid());
+    CHECK(!scene.prefabs->FindInstanceByGuid(out[0].instanceGuid).IsValid());
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(kept);
+    REQUIRE(record != nullptr);
+    CHECK(record->instanceGuid == out[BatchCount - 1].instanceGuid);
+    CHECK(record->liveActors == 1);
+    REQUIRE(record->actors.Size() == 1);
+    CHECK(record->actors[0] == out[BatchCount - 1].actors[0]);
+    CHECK(scene.prefabs->InstanceOf(out[BatchCount - 1].actors[0]) == kept);
+    CHECK(!scene.prefabs->InstanceOf(out[0].actors[0]).IsValid());
+}
+
 namespace {
 
 // archetype의 원형 루트 중 removed(Roots() 위치)를 지우는 삭제만 있는 집합이다.

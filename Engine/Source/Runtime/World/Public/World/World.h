@@ -216,6 +216,9 @@ struct ActorAdoptGroup {
     ObjectHandle instigator;
     // 구간 Actor의 외부 장부 칸이다(World::BindActorLedger — 0이면 없음).
     uint32 ledgerEntry = 0;
+    // 구간 Actor의 외부 장부 둘째 칸이다(Prefab 추적 인스턴스 번호 — Docs/Design/Prefab 14.5절,
+    // 0이면 없음). ledgerEntry가 0이면 0이어야 한다(InvalidArgument).
+    uint32 ledgerInstance = 0;
 };
 
 // 편입한 Actor를 넣을 Level 목록이다.
@@ -259,7 +262,9 @@ struct ActorAdoption {
 };
 
 // Actor 레코드를 지울 때 부르는 외부 장부 통지다(World::BindActorLedger — entry는 0이 아니다).
-using ActorLedgerRelease = void (*)(ObjectHandle actor, uint32 entry, void* user) noexcept;
+// instance는 둘째 칸(ActorAdoptGroup::ledgerInstance — 0이면 없음)이다.
+using ActorLedgerRelease = void (*)(ObjectHandle actor, uint32 entry, uint32 instance,
+                                    void* user) noexcept;
 
 // World 생성 설정이다.
 struct WorldDesc {
@@ -997,13 +1002,16 @@ public:
     // AlreadyExists.
     Result<void> BindActorLedger(ActorLedgerRelease release, void* user) noexcept;
 
-    // 장부를 푼다: 모든 레코드의 칸을 0으로 하고(통지 없음) 묶음을 지운다. 묶지 않았으면 아무것도
-    // 하지 않는다. hook 안·Shutdown 뒤(Subsystem Deinitialize 포함)에도 부를 수 있다. 통지 콜백
-    // 안에서만 부르지 않는다(호출자 계약 — 남은 통지가 사라진다).
+    // 장부를 푼다: 모든 레코드의 두 칸을 0으로 하고(통지 없음) 묶음을 지운다. 묶지 않았으면
+    // 아무것도 하지 않는다. hook 안·Shutdown 뒤(Subsystem Deinitialize 포함)에도 부를 수 있다. 통지
+    // 콜백 안에서만 부르지 않는다(호출자 계약 — 남은 통지가 사라진다).
     void UnbindActorLedger() noexcept;
 
     // actor의 장부 칸이다(없거나 모르는 Actor면 0).
     uint32 GetActorLedgerEntry(ObjectHandle actor) const noexcept;
+
+    // actor의 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 없거나 모르는 Actor면 0).
+    uint32 GetActorLedgerInstance(ObjectHandle actor) const noexcept;
 
     // 삭제한 Actor를 같은 handle로 되살린다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
     // 17.7절 — 에디터 삭제 undo). snapshot은 CollectSubtree(actor) 목록을 SaveObjectGraphSet으로
@@ -1348,6 +1356,8 @@ private:
         bool spawnedList = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
+        // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
+        uint32 ledgerInstance = 0;
         // 외부 instance 수명 통로 표지다(ScriptRuntime 11장 14절 EI3b1a — Component 멤버와 같은
         // 뜻): 통로 Awake Done, 통로 Enable Done, Start Pending의 Tick 보류, 값을 decode한
         // 편입·복원 레코드(Awake의 fresh 거짓), 생성 중 Enable이 Faulted(ActivateActor가 Spawn

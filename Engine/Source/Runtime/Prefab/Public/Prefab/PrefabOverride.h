@@ -203,4 +203,15 @@ ROCKS_PREFAB_API Result<void>
 ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrideSet& set,
                           PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
 
+// source의 깊은 사본을 out에 쓴다(Docs/Design/Prefab 14.5절 — 추적 인스턴스 항목이 쥔다). out은
+// 들어올 때 비우고 out의 allocator로 채운다. 어느 스레드에서나 부른다(source만 읽는다).
+//
+// 오류: source와 out이 같은 객체 InvalidArgument, 할당 실패 OutOfMemory(out은 빈 집합).
+//
+// 사용 예:
+//   PrefabOverrideSet copy(allocator);
+//   if (auto copied = CopyPrefabOverrideSet(set, copy); !copied) { return copied; }
+ROCKS_PREFAB_API Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& source,
+                                                    PrefabOverrideSet& out) noexcept;
+
 } // namespace rocks
