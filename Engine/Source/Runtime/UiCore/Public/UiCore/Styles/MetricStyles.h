@@ -223,6 +223,51 @@ inline constexpr MetricKey<float> SegmentedControlIconTextSpacingMetric{
     "SegmentedControl.IconTextSpacing", 34, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.medium; }};
 
+// UWS3a1 대화상자다(Docs/Design/UiToolkit 42.7절 UWS3a1 — ToolElements 부품이라 EditorStyle 몫).
+// - CustomDialog: UE SCustomDialog 기본 RootPadding 4·ButtonAreaPadding (20, 16, 0, 0)·
+//   ContentAreaPadding 0, 아이콘 뒤 8(CreateContentBox SBox Padding(0, 0, 8, 0)), 단추 앞
+//   8(StandardDialog.SlotPadding (8, 0, 0, 0)).
+// - MessageDialog: UE SChoiceDialog 바탕 16·단추 줄 위 32·글자 앞 16, 복사 단추 내용
+//   2(ContentPadding(2)), Apply to All 앞 16(Padding(16, 0, 0, 0)).
+inline constexpr float CustomDialogButtonAreaLeft = 20.0f;
+inline constexpr float MessageDialogButtonAreaTop = 32.0f;
+inline constexpr MetricKey<float> CustomDialogIconGapMetric{
+    "CustomDialog.IconGap", 35, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.medium; }};
+inline constexpr MetricKey<float> CustomDialogButtonGapMetric{
+    "CustomDialog.ButtonGap", 36, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.medium; }};
+inline constexpr MetricKey<float> MessageDialogCopyButtonPaddingMetric{
+    "MessageDialog.CopyButtonPadding", 37, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> MessageDialogApplyToAllGapMetric{
+    "MessageDialog.ApplyToAllGap", 38, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xLarge; }};
+inline constexpr MetricKey<Vec4> CustomDialogRootPaddingMetric{
+    "CustomDialog.RootPadding", 10, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, m.spacing.small, m.spacing.small, m.spacing.small};
+    }};
+inline constexpr MetricKey<Vec4> CustomDialogButtonAreaPaddingMetric{
+    "CustomDialog.ButtonAreaPadding", 11, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{CustomDialogButtonAreaLeft, m.spacing.xLarge, 0.0f, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> CustomDialogContentAreaPaddingMetric{
+    "CustomDialog.ContentAreaPadding", 12, MetricOwner::EditorStyle,
+    [](const StyleMetrics&) noexcept { return Vec4{}; }};
+inline constexpr MetricKey<Vec4> MessageDialogPaddingMetric{
+    "MessageDialog.Padding", 13, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xLarge, m.spacing.xLarge, m.spacing.xLarge, m.spacing.xLarge};
+    }};
+inline constexpr MetricKey<Vec4> MessageDialogButtonAreaPaddingMetric{
+    "MessageDialog.ButtonAreaPadding", 14, MetricOwner::EditorStyle,
+    [](const StyleMetrics&) noexcept {
+        return Vec4{0.0f, MessageDialogButtonAreaTop, 0.0f, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> MessageDialogContentAreaPaddingMetric{
+    "MessageDialog.ContentAreaPadding", 15, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return Vec4{m.spacing.xLarge, 0.0f, 0.0f, 0.0f}; }};
+
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &SpacingHairlineMetric,
@@ -263,6 +308,11 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &ToolTipCursorOffsetYMetric,
     &ToolTipOwnerGapMetric,
     &SegmentedControlIconTextSpacingMetric,
+    // UWS3a1 대화상자.
+    &CustomDialogIconGapMetric,
+    &CustomDialogButtonGapMetric,
+    &MessageDialogCopyButtonPaddingMetric,
+    &MessageDialogApplyToAllGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -277,6 +327,13 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &SuggestionRowPaddingMetric,
     // UWS2b 팝업·알림·표시 부품.
     &NotificationPaddingMetric,
+    // UWS3a1 대화상자.
+    &CustomDialogRootPaddingMetric,
+    &CustomDialogButtonAreaPaddingMetric,
+    &CustomDialogContentAreaPaddingMetric,
+    &MessageDialogPaddingMetric,
+    &MessageDialogButtonAreaPaddingMetric,
+    &MessageDialogContentAreaPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =
