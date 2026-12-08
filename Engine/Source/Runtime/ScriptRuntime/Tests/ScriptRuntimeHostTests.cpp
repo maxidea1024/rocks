@@ -28,6 +28,108 @@ bool RegisterThing(TypeRegistry& types) noexcept {
 
 } // namespace
 
+// 파괴 대기·묶음 시험의 조회 상태다(query context).
+struct Deferral {
+    ObjectHandle pending[4] = {};
+    ObjectHandle bundles[4][2] = {}; // (객체, 묶음)
+    uint32 bundleQueries = 0;
+
+    static bool IsPending(void* context, ObjectHandle object) noexcept {
+        for (const ObjectHandle candidate : static_cast<Deferral*>(context)->pending) {
+            if (!candidate.IsNull() && candidate == object) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    static ObjectHandle BundleOf(void* context, ObjectHandle object) noexcept {
+        Deferral& self = *static_cast<Deferral*>(context);
+        ++self.bundleQueries;
+        for (const auto& entry : self.bundles) {
+            if (entry[0] == object) {
+                return entry[1];
+            }
+        }
+
+        return ObjectHandle{};
+    }
+};
+
+// 스크립트 관찰 판정(ScriptRuntime 12장 15절 b2-D7): 파괴 대기는 Registry로는 살아 있지만(IsAlive)
+// 관찰은 null이고, 파괴 대기인 viewer와 같은 묶음만 보인다. 살아 있는 viewer에는 예외가
+// 없다(리뷰 M1). 묶음이 null이면 자기 자신만 같다. 묶음 조회는 대상이 파괴 대기일 때만 한다.
+TEST(ScriptHost_VisibilityOfPendingDestroy) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterThing(types));
+    {
+        ObjectRegistry registry(allocator, types, {0x5352, 3});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptHost host(allocator, registry, access);
+        auto actor = registry.NewObject<Thing>(access, ThingType);
+        auto part = registry.NewObject<Thing>(access, ThingType);
+        auto other = registry.NewObject<Thing>(access, ThingType);
+        auto loose = registry.NewObject<Thing>(access, ThingType);
+        REQUIRE(actor && part && other && loose);
+        const ObjectHandle a = actor.Value().Handle();
+        const ObjectHandle c = part.Value().Handle();
+        const ObjectHandle o = other.Value().Handle();
+        const ObjectHandle l = loose.Value().Handle();
+        const uint64 va = host.ToVm(a).Value();
+        const uint64 vc = host.ToVm(c).Value();
+        const uint64 vo = host.ToVm(o).Value();
+        const uint64 vl = host.ToVm(l).Value();
+
+        // 조회가 없으면 파괴 대기가 없다.
+        CHECK(host.IsVisible(vc, 0) && !host.IsPendingDestroy(vc));
+
+        Deferral deferral;
+        deferral.bundles[0][0] = a;
+        deferral.bundles[0][1] = a;
+        deferral.bundles[1][0] = c;
+        deferral.bundles[1][1] = a;
+        deferral.bundles[2][0] = o;
+        deferral.bundles[2][1] = o;
+        host.SetPendingDestroyQuery(&Deferral::IsPending, &deferral);
+        host.SetLifetimeBundleQuery(&Deferral::BundleOf, &deferral);
+
+        // 파괴 대기가 없으면 보이고 묶음을 묻지 않는다.
+        CHECK(host.IsVisible(vc, va));
+        CHECK(deferral.bundleQueries == 0);
+
+        // Component c만 파괴 대기: 살아 있는 소유 Actor viewer에도 null이다.
+        deferral.pending[0] = c;
+        CHECK(host.IsAlive(vc) && host.IsPendingDestroy(vc));
+        CHECK(!host.IsVisible(vc, 0));
+        CHECK(!host.IsVisible(vc, va));
+        CHECK(host.IsVisible(vc, vc)); // 정리 hook의 self
+        CHECK(host.IsVisible(va, vc)); // 살아 있는 소유 Actor는 보통 규칙
+
+        // 소유 Actor도 파괴 대기: 같은 묶음끼리 보이고 다른 묶음은 null이다.
+        deferral.pending[1] = a;
+        deferral.pending[2] = o;
+        CHECK(host.IsVisible(vc, va) && host.IsVisible(va, vc));
+        CHECK(!host.IsVisible(vo, va) && !host.IsVisible(va, vo));
+
+        // 묶음이 null인 객체(World 밖)는 자기 자신만 같은 묶음이다(null끼리 같지 않다).
+        deferral.pending[3] = l;
+        CHECK(host.IsVisible(vl, vl));
+        CHECK(!host.IsVisible(vl, va));
+        CHECK(!host.IsVisible(va, vl));
+
+        // 묶음 조회가 없으면 자기 자신만 같다.
+        host.SetLifetimeBundleQuery(nullptr, nullptr);
+        CHECK(!host.IsVisible(vc, va) && host.IsVisible(vc, vc));
+
+        // Registry 파괴는 viewer와 무관하게 죽음이다.
+        REQUIRE(registry.RequestDestroy(access, c));
+        CHECK(!host.IsAlive(vc) && !host.IsVisible(vc, vc));
+        host.SetPendingDestroyQuery(nullptr, nullptr);
+    }
+}
+
 // VM Ref 값 ↔ handle 왕복과 생존 판정, 다른 Registry의 handle 거부, 문맥 handle.
 TEST(ScriptHost_HandleRoundTripAndLiveness) {
     SystemAllocator allocator;

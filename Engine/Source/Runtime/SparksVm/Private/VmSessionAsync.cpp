@@ -825,8 +825,9 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
         return Result<void>::Success(); // 앞서 재개한 조각이 취소했거나(@restart) 다시 정지했다
     }
 
-    // 파괴 적용된 instance의 실행은 재개하지 않는다(프레임 끝 정리가 취소한다 — LC6d2 리뷰 B4).
-    if (entry.instance < instances_.Size() && instances_[entry.instance].pendingDestroy) {
+    // 파괴 적용된 instance의 실행은 재개하지 않는다(프레임 끝 정리가 취소한다 — LC6d2 리뷰 B4,
+    // host 경로는 host 판정 — ScriptRuntime 12장 15절 b2-D7).
+    if (entry.instance < instances_.Size() && InstancePending(entry.instance)) {
         return Result<void>::Success();
     }
 
@@ -935,6 +936,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     }
 
     execution_.random_ = entry.random;
+    const uint32 outerInstance = currentInstance_;
+    const uint64 outerPublisher = currentPublisher_;
     currentPublisher_ = entry.publisher;
     currentHandlerModule_ = entry.handlerModule;
     currentHandler_ = entry.handler;
@@ -963,8 +966,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     auto continued = execution_.Continue(FragmentLimits(false));
     currentStart_ = false;
     execution_.depthBase_ = 0;
-    currentInstance_ = NoBytecodeIndex;
-    currentPublisher_ = 0;
+    currentInstance_ = outerInstance;
+    currentPublisher_ = outerPublisher;
     currentHandlerModule_ = nullptr;
     currentHandler_ = NoBytecodeIndex;
     currentChildWait_ = 0;

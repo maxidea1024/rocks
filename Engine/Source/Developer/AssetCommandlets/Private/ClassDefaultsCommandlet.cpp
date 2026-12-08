@@ -66,7 +66,7 @@ Result<int32> RunClassDefaultsDumpCommand(void* context, Span<const StringView> 
         return Write(output, CommandletStream::Error, DumpUsage, 2);
     }
 
-    AssetCommandTypes types(allocator, *command.modules, command.typeModule);
+    AssetTypeSession types(allocator, *command.modules, command.typeModule);
     if (auto started = types.Start(); !started) {
         // 할당 실패는 줄로 바꾸지 않는다(다른 명령과 같다 — 호스트가 쓴다).
         if (started.Error() == ErrorCode::OutOfMemory) {

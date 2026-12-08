@@ -20,7 +20,6 @@ constexpr StringView ErrorMarkerGlyph = "!";
 // Initialize 전 오류 표지를 셰이핑할 글꼴 크기다(편집기 기본과 같다).
 constexpr float DefaultMarkerFontSize = 16.0f;
 // 오류 팝업 안쪽 여백이다(UE SErrorText의 FMargin(3, 0) — SErrorText.cpp).
-constexpr Vec4 ErrorPopupPadding{3, 0, 3, 0};
 
 bool IsValidPadding(Vec4 padding) noexcept {
     return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
@@ -225,8 +224,8 @@ Result<SharedPtr<Element>> EditableTextBox::MakeErrorPopup() noexcept {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
-    auto popup = SharedPtr<EditableTextErrorPopup>::TryMake(allocator_, allocator_,
-                                                            style_.errorMarker, ErrorPopupPadding);
+    auto popup = SharedPtr<EditableTextErrorPopup>::TryMake(
+        allocator_, allocator_, style_.errorMarker, FindMetric(ErrorTextPaddingMetric));
     if (!popup) {
         return Result<SharedPtr<Element>>::Failure(popup.Error());
     }
@@ -240,14 +239,8 @@ Result<SharedPtr<Element>> EditableTextBox::MakeErrorPopup() noexcept {
 }
 
 Result<void> EditableTextBox::SetError(const Text& message) noexcept {
-    Text copy = message.Clone();
-
-    // 빈 원문의 불변 글자는 지우기와 같다.
-    TextPersistentView view;
-    if (copy.TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
-        view.source.IsEmpty()) {
-        copy = {};
-    }
+    // 빈 문구(Text::IsEmpty — 빈 원문 Invariant 포함)는 지우기와 같다.
+    Text copy = message.IsEmpty() ? Text() : message.Clone();
 
     const bool hasError = copy.IsValid();
     // 외부 reporter가 있으면 그것에 알리고 내장 표지·팝업은 쓰지 않는다.

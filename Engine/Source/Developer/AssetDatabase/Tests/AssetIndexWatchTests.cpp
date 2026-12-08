@@ -259,6 +259,78 @@ TEST(AssetIndexRefreshPaths_FilesMatchRebuild) {
     CHECK(MatchesRebuild(env, scene, index));
 }
 
+// 게시 세대(Docs/Design/RocksStrata 22장 STD45): 처음 0, 확정마다(Rebuild·RefreshPaths·Refresh·
+// RebuildMount·MarkRootLost) 오르고, 실패한 준비는 그대로, 실패한 Rebuild는 비운 만큼 오른다.
+TEST(AssetIndex_Revision) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    WatchScene scene(env, sources, "revision");
+    REQUIRE(scene.ready);
+    AssetIndex index(env.allocator, scene.layout);
+    CHECK(index.Revision() == 0);
+
+    REQUIRE(index.Rebuild(scene.files, ReadOptions()));
+    uint64 seen = index.Revision();
+    CHECK(seen != 0);
+
+    const StringView hero[] = {"Hero.rasset"};
+    AssetIndexRefreshPaths paths;
+    paths.files = hero;
+    REQUIRE(index.RefreshPaths(scene.files, paths, ReadOptions()));
+    CHECK(index.Revision() > seen);
+    seen = index.Revision();
+
+    REQUIRE(index.Refresh(scene.files, AssetMount::Game, "Hero.rasset", ReadOptions()));
+    CHECK(index.Revision() > seen);
+    seen = index.Revision();
+
+    // 준비 실패(패키지 파일 이름이 아님)는 색인도 세대도 그대로다.
+    CHECK(index.Refresh(scene.files, AssetMount::Game, "Hero.txt", ReadOptions()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(index.Revision() == seen);
+
+    REQUIRE(index.RebuildMount(scene.files, ReadOptions(), AssetMount::Game));
+    CHECK(index.Revision() > seen);
+    seen = index.Revision();
+
+    REQUIRE(index.MarkRootLost(AssetMount::Game));
+    CHECK(index.Revision() > seen && index.Count() == 0);
+    seen = index.Revision();
+
+    REQUIRE(index.Rebuild(scene.files, ReadOptions()));
+    CHECK(index.Revision() > seen && index.Count() == 3);
+    seen = index.Revision();
+
+    // 감시: 시작(RebuildMount)과 이벤트 적용은 올리고, 이벤트 없는 Pump는 그대로다(화면이 가장 많이
+    // 받는 길).
+    {
+        FakeChangeSource source(env.allocator);
+        ManualAssetClock clock(StartTicks);
+        AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                              source, clock);
+        REQUIRE(watch.Start());
+        CHECK(index.Revision() > seen);
+        seen = index.Revision();
+        REQUIRE(watch.Pump());
+        CHECK(index.Revision() == seen);
+        REQUIRE(scene.Put("Content/Event.rasset", sources.villain.View()));
+        REQUIRE(source.Push(DirectoryChangeKind::Added, DirectoryEntryKind::File, "Event.rasset"));
+        REQUIRE(watch.Pump());
+        CHECK(index.Revision() > seen && index.Count() == 4);
+        seen = index.Revision();
+        watch.Stop();
+        scene.files.Remove("Content/Event.rasset");
+    }
+
+    // Content 열거가 실패한 Rebuild는 빈 색인을 남기고 세대를 올린다(화면이 다시 모은다).
+    scene.files.Remove("Content");
+    REQUIRE(scene.files.AddDirectory("Content", false, MemoryFault::Enumerate));
+    CHECK(!index.Rebuild(scene.files, ReadOptions()));
+    CHECK(index.Revision() > seen && index.Count() == 0);
+}
+
 // 하위 트리: 새 디렉터리(중첩)·없어진 디렉터리·디렉터리가 파일이 됨·이름이 패키지 파일·그 밖의
 // 파일·링크·없는 이름·열거 실패·Stat 실패·Content 전체(빈 이름)·Content 열거 실패(오류, 색인
 // 그대로)·트리 안 트리와 트리 안 파일(한 번)·그 아래 진단이 빠짐(유효한 이름과 잘못된 UTF-8 이름

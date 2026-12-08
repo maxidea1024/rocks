@@ -209,7 +209,7 @@ TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
     REQUIRE(link);
     uint32 navigated = 0;
     REQUIRE(link.Value()->Initialize(
-        {.text = "Docs",
+        {.text = Text::FromValue("Docs"),
          .fontSize = TestFontSize,
          .onNavigate = Delegate<void()>::CreateLambda([&navigated]() noexcept { ++navigated; })}));
     REQUIRE(bench.Make(link.Value()));
@@ -252,11 +252,11 @@ TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
     auto error =
         SharedPtr<InlineErrorText>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     REQUIRE(error);
-    CHECK(error.Value()->SetErrorText("x").Error() == ErrorCode::NotReady);
+    CHECK(error.Value()->SetError(Text::FromValue("x")).Error() == ErrorCode::NotReady);
     REQUIRE(error.Value()->Initialize(TestFontSize));
     REQUIRE(bench.Make(error.Value()));
     CHECK(error.Value()->GetVisibility() == Visibility::Collapsed && !error.Value()->HasError());
-    REQUIRE(error.Value()->SetErrorText("Name is required"));
+    REQUIRE(error.Value()->SetError(Text::FromValue("Name is required")));
     CHECK(error.Value()->GetVisibility() == Visibility::Visible);
     REQUIRE(error.Value()->Rollout()->IsAnimating());
     CHECK(error.Value()->Rollout()->Scale() == 0);
@@ -266,8 +266,9 @@ TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
     REQUIRE(bench.Frame(ErrorRolloutSeconds * 0.5));
     CHECK(error.Value()->Rollout()->Scale() == 1);
     // 글자만 바뀌면 다시 펼치지 않는다.
-    REQUIRE(error.Value()->SetErrorText("Still required"));
-    CHECK(!error.Value()->Rollout()->IsAnimating() && error.Value()->Error() == "Still required");
+    REQUIRE(error.Value()->SetError(Text::FromValue("Still required")));
+    CHECK(!error.Value()->Rollout()->IsAnimating() &&
+          error.Value()->Error().SourcePattern() == "Still required");
     REQUIRE(error.Value()->SetError({}));
     CHECK(error.Value()->GetVisibility() == Visibility::Collapsed);
 
@@ -277,7 +278,8 @@ TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
     REQUIRE(box.Value()->SetErrorReporter(error.Value()));
     Text message = Text::FromValue("Too long");
     REQUIRE(message.IsValid() && box.Value()->SetError(message));
-    CHECK(error.Value()->Error() == "Too long" && box.Value()->ErrorMarker() == nullptr);
+    CHECK(error.Value()->Error().SourcePattern() == "Too long" &&
+          box.Value()->ErrorMarker() == nullptr);
 }
 
 // 오류 아이콘: 빈 오류면 Hidden(자리 유지), 오류가 있으면 보이고 툴팁이 오류 글자다.
@@ -290,12 +292,13 @@ TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
     REQUIRE(bench.Make(hint.Value()));
     CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
     const Vec2 empty = hint.Value()->ComputeDesiredSize(1);
-    CHECK(empty.x == icons::Icon16.x + ErrorHintPadding.x + ErrorHintPadding.z);
+    CHECK(empty.x == icons::Icon16.x + DefaultMetricValue(ErrorTextPaddingMetric).x +
+                         DefaultMetricValue(ErrorTextPaddingMetric).z);
     CHECK(!hint.Value()->MakeToolTip());
-    REQUIRE(hint.Value()->SetErrorText("Invalid"));
+    REQUIRE(hint.Value()->SetError(Text::FromValue("Invalid")));
     CHECK(hint.Value()->GetVisibility() == Visibility::Visible && hint.Value()->HasError());
     CHECK(static_cast<bool>(hint.Value()->MakeToolTip()));
-    REQUIRE(hint.Value()->SetErrorText({}));
+    REQUIRE(hint.Value()->SetError(Text()));
     CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
 }
 

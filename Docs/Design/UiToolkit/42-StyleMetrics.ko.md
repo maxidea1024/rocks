@@ -1,6 +1,6 @@
 ## 42. 여백·크기 테마화(UWS — 9장 UWS)
 
-- 상태: 개정 3(2026-12-08 — UWS1 구현 기록 42.7, 기존 struct 기본값 표기 정정). 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
+- 상태: 개정 5(2026-12-08 — UWS2를 UWS2a 입력 부품·UWS2b 팝업·알림·UWS2c 공개 API 기본값으로 나눔, UWS2a 구현 기록 42.7: 입력 부품 키 14개·`Element::FindMetric`·`DefaultMetricValue`·`SpinBoxStyle.contentPadding`·`SpinBox::SetSpinBoxStyleName`·`StackPanel::SetSlotPadding`). 개정 4(2026-12-08 — UWS1 리뷰 반영: 체크 상자 글자 간격·열 머리 여백 단계화, 명시 `Default*Style()` 전달을 UWS2–4 범위에 더함, 단계 키 해석 규칙 명시, 시험 단계 겹침 없앰). 개정 3은 UWS1 구현 기록 42.7·기존 struct 기본값 표기 정정. 개정 2는 설계 교차 검증 반영(부품 struct 우선·타입 있는 키·host 해석 배열·재적용 패턴·빠진 범주·프리셋 표), 개정 1은 설계. 이 장이 UWS의 기준이다.
 - 요청: 사용자 2026-12-08 — "전체적인 통일성이 중요함. 마진이나 이런것도 가급적 하드코딩하지말고, theme으로 빼주는게 좋음". 같은 날 "미룬 작업들도 진행해"로 착수.
 - 순서: UWS1 기반 → UWS2 UiFramework 부품 → UWS3 ToolElements 부품 → UWS4 색·차트 부품 → UWS5 갤러리 밀도 전환과 확인. 단계마다 리뷰어 하나.
 
@@ -24,12 +24,13 @@
   - struct가 없는 조합 부품(대화상자·FilterBar·ChordEditBox·CommandBindingTable·TransformInputBox·알림 등)만 이름 있는 metric 항목을 쓴다. 새 struct는 만들지 않는다(StyleSet 형식이 늘어나는 비용 — 버린 대안).
 - **타입 있는 metric 키**(UiCore `Styles/MetricStyles.h`):
   - `MetricKey<T>`(T는 float 또는 Vec4)는 이름(`"MessageDialog.TextGap"` — `부품.부분.뜻`), 표 안 순번, 기본값 식(`StyleMetrics`를 받는 함수)을 든 상수다. 키는 이 헤더의 `inline constexpr` 상수로만 정의하고 부품은 상수를 쓴다 — 오타는 컴파일 오류다. 기본값이 키에 붙어 "표에 없는 키" 상태가 생기지 않는다.
-  - 표(`MetricStyleTable()`)는 모든 키의 목록이다. 시험이 이름 중복 없음과 순번 = 표 위치를 본다.
+  - 표는 형식별(`FloatMetricKeyTable`·`MarginMetricKeyTable`, 순회는 `MetricKeys<T>`)로 모든 키의 목록이다. 정합(index = 위치)은 헤더 `static_assert`가, 이름 중복 없음은 시험이 본다.
   - 항목이 들어갈 집합: UiFramework 부품 키는 CoreStyle, ToolElements 부품 키는 EditorStyle(부품이 쓰는 앱 집합 — UE StarshipStyle이 에디터 부품 키를 에디터 집합에 두는 것과 같다). `AddCoreStyles(styles, metrics)`·`AddEditorStyles(styles, metrics)`가 자기 몫 키를 등록한다.
 - **host 해석 배열**: `UiHostServices`가 스타일 revision마다(그리고 활성 집합이 바뀌면) 표의 모든 키를 한 번 풀어 순번 배열에 둔다. 부품은 `host.Metric(키)`로 배열을 읽는다(문자열 비교·부모 사슬 탐색이 부품마다 일어나지 않는다 — PropertyGrid 행 수천 개가 revision마다 키를 찾는 비용을 없앤다). 해석 규칙:
   - 활성 집합(부모 사슬 포함)에 그 키가 있으면 그 값.
-  - 없으면 기본값 식을 활성 집합의 단계 항목(`"Spacing.*"`·`"Radius.*"` — CoreStyle이 등록, 부모 사슬로 찾음)으로 만든 `StyleMetrics`로 푼다. 그래서 활성 집합이 CoreStyle이고 ToolElements 부품을 쓰는 앱도 밀도를 따른다(EditorStyle 키가 없다고 기본 밀도로 떨어지지 않는다). 단계 항목도 없으면(등록부 없음) `DefaultStyleMetrics()`다 — 계약된 기본값이다(지금 `Default*Style()`과 같은 규칙).
-- **기존 스타일 struct**: `Default*Style()`은 `Make*Style(const StyleMetrics&)`의 기본 metrics 결과(한 번 만들어 둔 값)다. 단계와 같은 값의 필드는 단계로 적는다(예: 버튼 반경 4 → `radius.control`). `AddCoreStyles(styles, metrics)`는 struct도 그 metrics로 만들어 등록한다. 단계 표기는 `Make*Style`(CoreStyles.cpp `detail` — 비공개, 바꾸는 공개 길은 `AddCoreStyles(styles, metrics)`)에만 있다. `CoreStyles.h` 상수는 기본 단계에서의 값(UE 값)으로 남는다 — 부품 시험·게임 위젯 스타일이 읽고, 기본 단계는 단계 값이 모두 달라 "기본 단계 결과 = 상수" 시험이 어느 단계를 골랐는지까지 잡는다.
+  - 없으면 기본값 식을 활성 집합의 단계 항목(`"Spacing.*"`·`"Radius.*"` — CoreStyle이 등록, 부모 사슬로 찾음)으로 만든 `StyleMetrics`로 푼다. 단계 항목으로 만든 단계가 불변식을 어기면 오류 로그를 남기고 기본값 식을 기본 단계로 푼다. 단계 키 자신은 위 첫 규칙대로 등록 값 그대로다(앱이 정한 명시 값이다). 그래서 활성 집합이 CoreStyle이고 ToolElements 부품을 쓰는 앱도 밀도를 따른다(EditorStyle 키가 없다고 기본 밀도로 떨어지지 않는다). 단계 항목도 없으면(등록부 없음) `DefaultStyleMetrics()`다 — 계약된 기본값이다(지금 `Default*Style()`과 같은 규칙).
+- **기존 스타일 struct**: `Default*Style()`은 `Make*Style(const StyleMetrics&)`의 기본 metrics 결과(한 번 만들어 둔 값)다. 단계와 같은 값의 필드는 단계로 적는다(예: 버튼 반경 4 → `radius.control`). `AddCoreStyles(styles, metrics)`는 struct도 그 metrics로 만들어 등록한다. 단계 표기는 `Make*Style`(CoreStyles.cpp `detail` — 비공개, 바꾸는 공개 길은 `AddCoreStyles(styles, metrics)`)에만 있다. `CoreStyles.h` 상수는 기본 단계에서의 값(UE 값)으로 남는다 — 부품 시험·게임 위젯 스타일이 읽고, 기본 단계는 묶음 안에서는 값이 모두 다르지만 간격과 반경 사이에는 겹친다(2·3·4·8). 그래서 "기본 단계 결과 = 상수" 시험은 단계를 상수로 적은 실수를 못 잡고, 간격·반경 혼동도 못 잡는다. 이 둘은 기본의 어느 단계와도 겹치지 않는 시험 단계(`WideMetrics`)로 만든 집합 단언이 잡는다.
+- **명시 전달된 기본 스타일**: 부품 안에서 `Default*Style()`·`SimpleButtonStyle()` 등을 자식에 명시 스타일로 넘기는 곳(약 80곳 — 예: ColorPicker.cpp 128·157행 `.style = DefaultButtonStyle()`, ColorPaletteCombo·ColorPaletteGrid·FilterBar 칩)은 "명시 값이 이긴다" 규칙 때문에 밀도를 따르지 않는다. UWS2–4가 부품마다 이를 "정하지 않음(앱 스타일 이름으로 찾기)" 또는 부모가 `ApplyStyles`에서 `FindStyle`로 찾아 넘기는 경로로 바꾼다. 단계 완료 판정에 "그 부품 안 명시 `Default*Style()` 전달 0"을 넣는다.
 - **단계 자체도 항목이다**: `"Spacing.Small"`·`"Radius.Control"` 등을 CoreStyle에 float으로 등록한다(위 해석과 앱 코드 — 갤러리 견본 — 가 읽는다). 부품은 단계를 직접 읽지 않고 자기 struct 필드·키를 읽는다(앱이 부품 하나만 바꿀 수 있게).
 - **부품 재적용 패턴**(조합 부품 대부분은 지금 `ApplyStyles`가 없다 — 생성 때 자식 Frame·slot 여백을 넣고 끝난다):
   - 생성 때는 기본 metrics 값으로 만들고, 여백을 넣은 자식 핸들(Frame·StackPanel slot 순번)을 멤버로 든다.
@@ -61,9 +62,11 @@
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
 | UWS1 | `StyleMetrics`(불변식)·`MetricKey<T>`·형식별 키 표, `UiHostServices` 해석 배열·`Metric(키)`, `Make*Style(metrics)`·`AddCoreStyles`/`AddEditorStyles(metrics)`·`CreateStandardStyleRegistry(allocator, metrics)`, 단계 항목 등록, 등록 struct 기본값의 단계 표기 | UiCore 시험: 기본 metrics 등록 값이 지금 값과 같음, 다른 metrics로 만든 집합의 struct·단계 항목이 따름, 표 키 중복 없음·순번 = 위치, 활성 집합에 키가 없을 때 그 집합 단계로 풂, revision마다 다시 풂. 갤러리 스냅샷 byte 동일 |
-| UWS2 | UiFramework 부품(SearchBox·EditableTextBox 오류·NumericEntry·SpinBox·VectorInputBox·SuggestionTextBox·EditableComboBox·ErrorHint·InlineErrorText·SectionHeader·TextEntryPopup·DragDecorator·SegmentedControl·Notification·ToolTip owner 간격·NumericColorBar) | 부품마다: 키를 바꾼 집합에서 배치가 바뀜, 기본 집합에서 지금과 같음 |
-| UWS3 | ToolElements 부품(Dialogs·FilterBar·OutputLog·PropertyGrid·ChordEditBox·CommandBindingTable·Breadcrumb·TransformInputBox·Timeline·PropertyGrid 요소 메뉴) | 같음 |
-| UWS4 | 색 부품(ColorPicker·ColorSlider·ColorSquare·ColorPaletteGrid·ColorPaletteCombo·ColorPickerButton·ColorThemeBar·EyeDropperButton·ColorDragOperation)과 차트 여백(XYChart 여백·범례·읽기 표시 — 눈금 알고리즘은 남김) | 같음 |
+| UWS2a | UiFramework 입력 부품(SearchBox·EditableTextBox 오류 팝업·NumericEntryBox·NumericEntryLabel·SpinBox·VectorInputBox·SuggestionTextBox·EditableComboBox·ErrorHint·InlineErrorText) | 부품마다: 키를 바꾼 집합에서 배치가 바뀜, 기본 집합에서 지금과 같음(스냅샷 byte 동일) |
+| UWS2b | UiFramework 팝업·알림·표시 부품(SectionHeader·TextEntryPopup·DragDecorator·Notification·ToolTip·NumericColorBar)과 명시 `Default*Style()` 전달(NotificationItem `SimpleButtonStyle`·DragDecorator `DefaultComboButtonStyle`·RichText 링크 `DefaultToolTipStyle` 등) | 같음. UiFramework Private에 명시 기본 스타일 전달 0(남기면 이유 기록) |
+| UWS2c | UiFramework 공개 API 기본값(`ScrollBarPaddingDefault`·`ListScrollBarDefaultPadding`·`ExpanderDefaultIndent` 등 → `Optional` + 테마), SegmentedControl 스타일 등록(UE "SegmentedControl"), ToolTip 커서·owner 간격(`ToolTipCursorOffset`·`ToolTipOwnerGap`) | 같음 |
+| UWS3 | ToolElements 부품(Dialogs·FilterBar·OutputLog·PropertyGrid·ChordEditBox·CommandBindingTable·Breadcrumb·TransformInputBox·Timeline·PropertyGrid 요소 메뉴), ToolElements·UiWidget 안 명시 `Default*Style()` 전달 | 같음 |
+| UWS4 | 색 부품(ColorPicker·ColorSlider·ColorSquare·ColorPaletteGrid·ColorPaletteCombo·ColorPickerButton·ColorThemeBar·EyeDropperButton·ColorDragOperation — 명시 `DefaultButtonStyle()` 전달 포함)과 차트 여백(XYChart 여백·범례·읽기 표시 — 눈금 알고리즘은 남김) | 같음 |
 | UWS5 | 갤러리 밀도 전환(Compact·Default·Comfortable — `StyleMetrics` 프리셋, Colors 탭 테마 막대 옆), 전환 뒤 모든 탭이 다시 배치됨 확인(self-test — 키 하나씩 표본), 스냅샷(기본 밀도 byte 동일) | self-test·스냅샷, 사람 확인 |
 
 ### 42.5 시험 원칙
@@ -97,15 +100,33 @@
 - **키 표**: 정합(빈 키 없음·index = 위치·이름·기본값 식 있음)은 헤더 `static_assert(MetricKeyTableConsistent<…>())`로 컴파일 때 본다. 이름 중복은 시험이 본다(대소문자 무시 — `SameStyleName`).
   - float 표: 단계 항목 11개("Spacing.Hairline"…"Radius.Large", CoreStyle)가 앞자리에 단계 순번대로 있다. host가 순번으로 단계를 맞춘다.
   - Vec4 표: "Menu.Label.Padding"(0)·"Menu.Label.ContentPadding"(10, xxSmall)(EditorStyle). 지금까지 `AddEditorStyles`가 상수로 넣던 두 항목을 키로 옮겼다(읽는 부품은 아직 없다 — UWS3 ToolElements 메뉴가 쓴다).
-- **host**: `Metric(키)`는 `StyleRevision`이 바뀐 뒤 첫 호출에 표 전체를 풀어 `floatMetrics_`·`marginMetrics_` 배열에 둔다(`const` 함수 — 캐시는 `mutable`, 게임 lane 전용이라 경합 없음). 단계 항목으로 만든 단계가 불변식을 어기면 오류 로그(`UiCore.StyleMetrics`)를 남기고 기본 단계로 푼다(조용한 대체 아님). 표 밖 index는 단언 + 오류 로그.
+- **host**: `Metric(키)`는 `StyleRevision`이 바뀐 뒤 첫 호출에 표 전체를 풀어 `floatMetrics_`·`marginMetrics_` 배열에 둔다(`const` 함수 — 캐시는 `mutable`, 게임 lane 전용이라 경합 없음). 단계 항목으로 만든 단계가 불변식을 어기면 오류 로그(`UiCore.StyleMetrics`)를 남기고 다른 키의 기본값 식을 기본 단계로 푼다(조용한 대체 아님). 단계 키 자신은 등록 값 그대로 읽힌다(명시 값). 표 밖 index는 단언 + 오류 로그.
   - 키 비교는 index로 한다. `inline constexpr` 키 상수는 DLL마다 주소가 달라 주소 비교를 쓰지 않는다.
 - **단계로 적은 칸**(기본 단계 값 → 단계):
   - 반경 4 → `control`: 버튼 4종·브레드크럼·토글·콤보·숫자 칸·색 선택·편집·검색 상자·콤보 행·스크롤 막대 손잡이·툴팁·단축키 표지·메뉴 판·메뉴 막대 버튼·도킹 탭 위 모서리·펼침 영역 테두리·알림 상자·드롭 대상·Output Log 바탕. 반경 3 → `medium`: 체크 상자·메뉴 항목. 반경 8 → `large`: 색 선택 Recessed 바탕. 반경 2 → `small`: 창 틀·외곽선.
-  - 여백: 버튼 가로 12(large), 단순 버튼 (2, 1)(xxSmall·hairline), 글자+아이콘 단순 버튼·아이콘 주 버튼 가로 4(small), 토글 (16, 2)(xLarge·xxSmall), 라디오 4(small), 도킹 탭 (4, 3, ·, 4)·간격 2, 콤보 버튼 (8, 1), 콤보 행 (8, 3)·(8, 2), 편집 상자 (8, 3, 8, 4), 펼침 머리 (4, 2)·화살표 뒤 3, 알림 상자 여백·아이콘 뒤 16(xLarge), 마크다운 블록 8·제목 위 12·항목 4·제목 선 4·코드 8·인용 12·셀 세로 4, 툴팁 8·단축키 (4, 2), 메뉴 판 4·항목 버튼 세로 2·항목 칸 (12, 1, ·, 1)·아이콘·라벨 왼쪽 2·단축키 (16, ·, 4)·구분선·묶음 제목 가로 12, 메뉴 막대 버튼 (12, 4), 창 틀 3·내용 (4, 2, 4, 4)·아이콘 (8, 4)·제목 세로 2.
+  - 여백: 체크 상자·투명 토글 글자 간격 2(xxSmall — UE FCheckBoxStyle 기본 (2, 0, 0, 0)), 열 머리 칸 가로 4·정렬 화살표 앞 4(small), 버튼 가로 12(large), 단순 버튼 (2, 1)(xxSmall·hairline), 글자+아이콘 단순 버튼·아이콘 주 버튼 가로 4(small), 토글 (16, 2)(xLarge·xxSmall), 라디오 4(small), 도킹 탭 (4, 3, ·, 4)·간격 2, 콤보 버튼 (8, 1), 콤보 행 (8, 3)·(8, 2), 편집 상자 (8, 3, 8, 4), 펼침 머리 (4, 2)·화살표 뒤 3, 알림 상자 여백·아이콘 뒤 16(xLarge), 마크다운 블록 8·제목 위 12·항목 4·제목 선 4·코드 8·인용 12·셀 세로 4, 툴팁 8·단축키 (4, 2), 메뉴 판 4·항목 버튼 세로 2·항목 칸 (12, 1, ·, 1)·아이콘·라벨 왼쪽 2·단축키 (16, ·, 4)·구분선·묶음 제목 가로 12, 메뉴 막대 버튼 (12, 4), 창 틀 3·내용 (4, 2, 4, 4)·아이콘 (8, 4)·제목 세로 2.
   - 눌림 여백은 보통 여백에서 `ButtonPressOffset` 1만큼 내린 값으로 만든다(UE PressedButtonMargins 등의 규칙 — 새 상수). 상수 `Pressed*Padding`은 기본 단계 값으로 남고 시험이 대조한다.
 - **남긴 값과 이유**:
   - 단계 밖 UE 값: 버튼·아이콘 주 버튼 세로 1.5, 숫자 칸 글자 (7, 2.5), 도킹 탭 오른쪽 10, 메뉴 항목 칸 오른쪽 5·아이콘·라벨 오른쪽 6·구분선·묶음 제목 세로 6·단축키 앞 25·하위 메뉴 앞 7, 툴팁 단축키 간격 9·설명 줄 5, 창 제목 가로 5, 메뉴 레이블 내용 가로 10, 마크다운 표지 간격 6·셀 가로 6.
-  - 모양 값(밀도와 무관): 외곽선·틀 두께, 아이콘·체크·라디오·창 버튼 크기, 숫자 칸 안쪽 1(투명 외곽선 띠와 맞춤), 펼침 본문 1(테두리와 맞춤), 창 외곽선 안쪽 2(틀 두께와 맞춤), 슬라이더 막대 반경 2·메뉴 스크롤 막대 반경 2(막대 폭의 반), 색 선택자 반경(지름의 반), 콤보 목록 테두리 반경 0.
-  - 등록하지 않는 brush·struct: `FocusOutlineStyle`(부품이 직접 읽는 brush — 반경은 세 프리셋이 같다), Splitter·HeaderRow·ProgressBar·Slider·EditableText·Hyperlink(여백·반경 단계 칸이 없다). UiCore의 ActionButton·ToolBar·SegmentedControl 스타일은 집합에 등록되지 않은 부품 쪽 값이라 UWS2·UWS3에서 부품과 함께 옮긴다.
+  - 모양 값(밀도와 무관): 외곽선·틀 두께, 아이콘·체크·라디오·창 버튼 크기, 열 머리 행 높이 24·구분선 두께 2·정렬 화살표 12, 숫자 칸 안쪽 1(투명 외곽선 띠와 맞춤), 펼침 본문 1(테두리와 맞춤), 창 외곽선 안쪽 2(틀 두께와 맞춤), 슬라이더 막대 반경 2·메뉴 스크롤 막대 반경 2(막대 폭의 반), 색 선택자 반경(지름의 반), 콤보 목록 테두리 반경 0.
+  - 등록하지 않는 brush·struct: `FocusOutlineStyle`(부품이 직접 읽는 brush — 반경은 세 프리셋이 같다), Splitter·ProgressBar·EditableText·Hyperlink(여백·반경 칸이 없다), Slider(막대 반경 2는 위 모양 값뿐이다). UiCore의 ActionButton·ToolBar·SegmentedControl 스타일은 집합에 등록되지 않은 부품 쪽 값이라 UWS2·UWS3에서 부품과 함께 옮긴다.
 - **API**: `AddCoreStyles`·`AddEditorStyles`·`CreateStandardStyleRegistry`의 metrics 인자는 기본값 `DefaultStyleMetrics()`를 둔다(대부분의 호출자는 기본 밀도다 — 하위호환 장치가 아니라 기본 인자). 어긋난 metrics는 `InvalidArgument`이고 집합에 아무것도 넣지 않는다.
+- **리뷰 반영(개정 4)**: 체크 상자 글자 간격·열 머리 여백을 단계로 옮겼다(`MakeTransparentCheckBoxStyle`·`MakeHeaderRowStyle` 추가 — 빌더 33개). 시험 단계는 기본의 어느 단계 값과도 겹치지 않게 바꾸고 hairline·radius.small·medium 칸 단언을 더했다(단순 버튼·콤보 버튼·메뉴 항목 세로, 창 틀·외곽선 반경, 체크 상자 반경).
 - **확인**: UiCore 시험 6개(`StyleMetricsTests.cpp` — 불변식·프리셋, 표, 기본 단계 등록 = 기본 스타일·상수, 다른 단계에서 따르는 칸과 남는 칸, 어긋난 metrics 거부, host 해석·revision·명시 값·어긋난 단계 항목). 갤러리 스냅샷 21장이 30b659515 기준과 byte 같다(Output Log는 시각 표시라 뺀다). UiFramework·ToolElements 시험 그대로 통과.
+
+#### UWS2a(2026-12-08)
+
+- **키**(모두 CoreStyle 소유, 기본값 식 → 기본 단계 값):
+  - float: "ErrorText.CornerRadius"(radius.medium 3), "SearchBox.IconPadding"(small 4), "SearchBox.ResultButtonPadding"(`SearchResultButtonPadding` 5), "NumericEntry.LabelCornerRadius"(radius.medium 3), "SuggestionTextBox.PopupPadding"(xxSmall 2), "EditableComboBox.ButtonPadding"(xxSmall 2), "EditableComboBox.SlotPadding"(hairline 1).
+  - Vec4: "ErrorText.Padding"(xSmall, 0, xSmall, 0), "SearchBox.ResultTextPadding"(`SearchResultLeadingPadding` 5, 0, xxSmall, 0), "NumericEntry.LabelPadding"(xSmall, 0, xSmall, 0), "NumericEntry.TogglePadding"(hairline, 0, hairline, 0), "NumericEntry.LabelTextPadding"(hairline, 0, `NumericLabelTextTrailingPadding` 6, 0), "VectorInputBox.LabelPadding"(xSmall 네 변), "SuggestionTextBox.RowPadding"(small, hairline, small, hairline).
+  - 단계 밖 UE 값(5·5·6)은 `MetricStyles.h`의 이름 있는 상수로 기본값 식에 들어간다(UE SSearchBox 62·85·109행, SNumericEntryBox BuildLabel). 앱은 키로 바꾼다.
+  - 오류 글자 여백 (3, 0, 3, 0)은 ErrorHint·InlineErrorText·EditableTextBox 오류 팝업 세 곳이 같은 키 "ErrorText.Padding"을 읽는다(42.1의 "같은 뜻의 값이 세 곳"을 하나로).
+- **부품이 읽는 법**(42.2 재적용 패턴):
+  - 늘 붙어 있는 자식(ErrorHint·InlineErrorText·NumericEntryLabel·SearchBox 왼쪽 칸·NumericEntryBox 레이블·토글 칸·EditableComboBox 칸·단추)은 `ApplyStyles(host)`에서 `host.Metric(키)`로 받아 값이 바뀔 때만 배치·그리기를 무효화한다. 붙기 전 값은 `DefaultMetricValue(키)`(새 — 기본 단계로 푼 키 기본값)다.
+  - 열 때마다 만드는 자식(SuggestionTextBox 목록·EditableTextBox 오류 팝업)은 만들 때 `Element::FindMetric(키)`(새 — 붙어 있으면 host 값, 아니면 기본값)로 읽는다.
+  - SpinBox 내용 여백은 키가 아니라 `SpinBoxStyle.contentPadding`(새 칸 — `MakeSpinBoxStyle`이 (xxSmall, hairline, xxSmall, hairline))이다. SpinBox는 스타일 이름을 `SetSpinBoxStyleName`(새 — 정적 수명 이름, 기본 "SpinBox")으로 받아 `ApplyStyles`가 그 이름으로 찾는다. NumericEntryBox는 "NumericEntrySpinBox"를 준다(UE StarshipCoreStyle 630행 — 지금까지 `DefaultSpinBoxStyle()`을 명시 전달하던 곳).
+  - EditableComboBox 칸 여백은 `StackPanel::SetSlotPadding(child, padding)`(새 — 네 변을 한 값으로, 자식 아니면 NotFound·음수·비유한이면 InvalidArgument)으로 다시 넣는다.
+- **명시 값**: `NumericEntryBox::SetLabel(label, location, Optional<Vec4> padding)`·`SetLabelPadding(Optional<Vec4>)` — 값을 주면 테마가 덮지 않고, 비우면 다시 테마 값이다. VectorInputBox는 색 막대 칸마다 `SetLabelPadding(테마 값)`을 다시 넣는다(자기 키 "VectorInputBox.LabelPadding").
+- **지운 상수**: `ErrorHintPadding`, `InlineErrorText`의 `ErrorTextPadding`·`ErrorTextCornerRadius`, EditableTextBox `ErrorPopupPadding`, `SpinBoxContentPadding`, `NumericLabelPadding`·`NumericTogglePadding`, NumericEntryLabel 글자 여백·반경, `VectorLabelPadding`, `SuggestionPopupPadding`·`SuggestionRowPadding`, `EditableComboButtonPadding`·`EditableComboSlotPadding`, `SearchBoxIconPadding`·결과 칸 여백 둘.
+- **남긴 값**: `SearchBoxIconSize` 14(아이콘 크기 — 모양 값). 손댄 파일에 다른 여백 상수는 없다.
+- **확인**: UiFramework 시험 5개(`InputMetricThemeTests.cpp` — ErrorHint 폭, SearchBox 결과 단추 간격·결과 글자 여백, NumericEntryBox 레이블 칸·레이블 글자 여백·"NumericEntrySpinBox" 스타일·명시 여백 우선과 해제·음수 거부, VectorInputBox 색 막대 여백, EditableComboBox 단추·칸 여백). 기존 시험은 지운 상수 대신 `DefaultMetricValue(키)`를 대조한다. 갤러리 스냅샷 21장 byte 동일, self-test 통과(엔진 셰이더 형식이 바뀐 병합 뒤라 GalleryContent를 다시 쿠킹했다).

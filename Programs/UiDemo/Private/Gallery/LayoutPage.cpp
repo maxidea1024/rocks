@@ -338,15 +338,15 @@ Result<SharedPtr<Element>> MakeHeaderRow(GalleryContext& context) noexcept {
 
     if (ready) {
         auto added = row.AddColumn({.id = "Name",
-                                    .label = "Name",
-                                    .toolTip = "Item name",
+                                    .label = Text::FromValue("Name"),
+                                    .toolTip = Text::FromValue("Item name"),
                                     .sortMode = ColumnSortMode::Ascending});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
     if (ready) {
         auto added = row.AddColumn({.id = "Type",
-                                    .label = "Type",
+                                    .label = Text::FromValue("Type"),
                                     .sizing = HeaderColumnSizing::Manual,
                                     .width = HeaderTypeWidth});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());

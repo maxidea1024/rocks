@@ -27,6 +27,13 @@ public:
         return ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
     }
 
+    // 묶인 레이블(굵은 알림 글자 포함)은 양식 한 run이다.
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        const TextShapeRun run[] = {{.byteEnd = resolved.ByteCount(), .font = style}};
+        return ShapeRuns(allocator_, label, resolved, run, {.defaultFont = style});
+    }
+
     Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
                            Span<const TextShapeRun> shapeRuns,
                            const ParagraphShapeOptions& options) noexcept override {

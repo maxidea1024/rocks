@@ -36,12 +36,12 @@ Result<void> Hyperlink::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0) {
+    if (!shaper_ || args.text.IsEmpty() || !math::IsFinite(args.fontSize) || args.fontSize < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.text), fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, args.text, fontSize_);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -62,12 +62,16 @@ Result<void> Hyperlink::Initialize(Args&& args) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Hyperlink::SetText(StringView text) noexcept {
+Result<void> Hyperlink::SetText(const Text& text) noexcept {
     if (!label_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return BindPlainLabel(*label_, shaper_, Text::FromValue(text), fontSize_);
+    if (text.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return BindPlainLabel(*label_, shaper_, text, fontSize_);
 }
 
 StringView Hyperlink::GetText() const noexcept {
@@ -154,7 +158,8 @@ AccessibleRole Hyperlink::GetAccessibleRole() const noexcept {
 }
 
 Text Hyperlink::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(GetText());
+    // 묶인 문구다(질의 때 그 창의 언어로 풀린다).
+    return label_ ? label_->DefaultAccessibleText() : Text();
 }
 
 Result<void> Hyperlink::OnPaint(PaintList& list, int32 layer) const noexcept {

@@ -606,6 +606,7 @@ public:
 
 private:
     friend class VmExecution;
+    friend class VmHostCall; // 관찰 문맥(Viewer)
     friend class detail::VmLibrary;
 
     // 이벤트 대기 handle을 만든다(WAITEV — 실패는 0과 error).
@@ -921,6 +922,7 @@ private:
     uint64 fixedStep_ = 0;
     uint64 nextWaitOrder_ = 1;
     uint32 currentInstance_ = NoBytecodeIndex; // 실행 중인 조각의 instance(정지 실행의 주인)
+    uint32 pendingInstances_ = 0; // VM 표지로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
     // 실행 중인 handler 조각의 발행자·handler(정지 실행에 남긴다).
     uint64 currentPublisher_ = 0;
     const VmLinkedModule* currentHandlerModule_ = nullptr;
@@ -1064,6 +1066,18 @@ private:
     VmInitialValues* capture_ = nullptr;
     // 캡처 중 handle이 초안이면 그 번호, 아니면 NoBytecodeIndex다.
     uint32 DraftIndex(uint64 handle) const noexcept;
+    // 관찰 문맥(b2-D7): 실행 조각의 instance handle이다. 실행 조각 밖(host가 직접 부른 조회 등)과
+    // instance 없는 호출은 0이다 — 파괴 대기 객체는 보이지 않는다.
+    uint64 CurrentViewer() const noexcept {
+        return currentInstance_ < instances_.Size() ? instances_[currentInstance_].handle : 0;
+    }
+
+    // VM 표지로 파괴 대기인 instance의 handle을 viewer 밖에서 숨기는지다(단독 VM — 묶음은 자기).
+    // 파괴 대기 instance가 없으면 찾지 않는다.
+    bool HiddenPending(uint64 handle, uint64 viewer) const noexcept;
+    // instance가 파괴 대기인지다(VM 표지 또는 host IsPendingDestroy — VM이 고르는 진입의
+    // admission).
+    bool InstancePending(uint32 instance) const noexcept;
     // 초안 draft에 SETF 쓰기를 기록한다(link는 SETF를 실행한 모듈, ref는 Field 참조 번호, values·
     // buffers는 bank의 값 slots개). 반환: fault 종류(초안 모듈이 아니거나 Ref 값이 초안이면
     // ContractViolation), 할당 실패는 error.

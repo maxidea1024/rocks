@@ -116,7 +116,7 @@ Optional<CategoryIcon> IconFor(AppMessageCategory category) noexcept {
 MessageDialog::MessageDialog(Allocator& allocator, SharedPtr<TextShaper> shaper,
                              Platform platform) noexcept
     : CustomDialog(allocator, shaper), allocator_(allocator), shaper_(Move(shaper)),
-      platform_(platform), message_(allocator), values_(allocator) {
+      platform_(platform), values_(allocator) {
 }
 
 MessageDialog::~MessageDialog() noexcept = default;
@@ -133,14 +133,9 @@ Result<void> MessageDialog::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (args.message.IsValid()) {
-        if (auto resolved = shaper_->Resolve(args.message, message_); !resolved) {
-            return resolved;
-        }
-    }
-
-    auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(message_.View()), NormalFontSize);
+    // 본문은 묶인 레이블이다(언어가 바뀌면 다시 푼다 — Docs/Design/Localization 9.2b절 LZ2b4a).
+    message_ = args.message.IsEmpty() ? Text() : args.message.Clone();
+    auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(message_), NormalFontSize);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -220,15 +215,10 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
              })});
     }
 
-    String text(allocator_);
     if (built) {
-        built = shaper_->Resolve(Loc("ToolElements.Dialog.CopyMessageTooltip",
-                                     "Copy the text in this message to the clipboard (CTRL+C)"),
-                                 text);
-    }
-
-    if (built) {
-        built = SetTextToolTip(*copy.Value(), allocator_, shaper_, Text::FromValue(text.View()));
+        built = SetTextToolTip(*copy.Value(), allocator_, shaper_,
+                               Loc("ToolElements.Dialog.CopyMessageTooltip",
+                                   "Copy the text in this message to the clipboard (CTRL+C)"));
     }
 
     if (built) {
@@ -237,12 +227,9 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
 
     // Apply to All이다(UE — 다른 형식은 자리만 차지하고 숨는다).
     if (built) {
-        built = shaper_->Resolve(Loc("ToolElements.Dialog.ApplyToAll", "Apply to All"), text);
-    }
-
-    if (built) {
         auto label =
-            MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), NormalFontSize);
+            MakePlainLabel(allocator_, shaper_,
+                           Loc("ToolElements.Dialog.ApplyToAll", "Apply to All"), NormalFontSize);
         if (!label) {
             return Result<SharedPtr<Element>>::Failure(label.Error());
         }
@@ -252,15 +239,11 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     }
 
     if (built) {
-        built = shaper_->Resolve(
+        built = SetTextToolTip(
+            *check.Value(), allocator_, shaper_,
             Loc("ToolElements.Dialog.ApplyToAllTooltip",
                 "Make your choice of Yes or No apply to all remaining items in the current "
-                "operation"),
-            text);
-    }
-
-    if (built) {
-        built = SetTextToolTip(*check.Value(), allocator_, shaper_, Text::FromValue(text.View()));
+                "operation"));
     }
 
     if (built) {
@@ -333,7 +316,17 @@ Result<void> MessageDialog::CopyMessage() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return platform_.writeClipboardText(message_.View());
+    // 해석 실패는 ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담는다 — 화면 레이블과 같은
+    // 글자로 복사한다(메모리 부족만 돌려준다 — 접근성 글자와 같은 규칙).
+    String copied(allocator_);
+    if (!message_.IsEmpty()) {
+        auto resolved = ResolveDisplayText(message_, copied);
+        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+            return resolved;
+        }
+    }
+
+    return platform_.writeClipboardText(copied.View());
 }
 
 CheckBox* MessageDialog::ApplyToAllCheckBox() const noexcept {
@@ -344,8 +337,8 @@ Button* MessageDialog::CopyButton() const noexcept {
     return copy_.Get();
 }
 
-StringView MessageDialog::MessageText() const noexcept {
-    return message_.View();
+const Text& MessageDialog::MessageText() const noexcept {
+    return message_;
 }
 
 KeyReply MessageDialog::OnKeyEvent(const KeyEvent& key) noexcept {

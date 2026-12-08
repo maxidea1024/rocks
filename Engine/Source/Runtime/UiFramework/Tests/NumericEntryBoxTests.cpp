@@ -249,9 +249,11 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     REQUIRE(label && bench.entry->SetLabel(label.Value(), NumericLabelLocation::Outside));
     REQUIRE(bench.Layout());
     const float labelWidth = label.Value()->GetDesiredSize().x;
-    CHECK(label.Value()->GetGeometry().render.Apply({}).x == NumericLabelPadding.x);
+    CHECK(label.Value()->GetGeometry().render.Apply({}).x ==
+          DefaultMetricValue(NumericEntryLabelPaddingMetric).x);
     CHECK(bench.entry->Spin()->GetGeometry().render.Apply({}).x ==
-          labelWidth + NumericLabelPadding.x + NumericLabelPadding.z);
+          labelWidth + DefaultMetricValue(NumericEntryLabelPaddingMetric).x +
+              DefaultMetricValue(NumericEntryLabelPaddingMetric).z);
     CHECK(label.Value()->GetVisibility() == Visibility::HitTestInvisible);
     // 안쪽 색 막대는 칸 위에 겹친다(폭 2, 칸 높이).
     auto bar = NumericEntryBox::MakeNarrowColorLabel(allocator, {1, 0, 0, 1});
@@ -259,7 +261,8 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     REQUIRE(bench.Layout());
     CHECK(bench.entry->Spin()->GetGeometry().render.Apply({}).x == 0);
     CHECK(bar.Value()->GetGeometry().size == Vec2(2, EntryView.y));
-    CHECK(bar.Value()->GetGeometry().render.Apply({}).x == NumericLabelPadding.x);
+    CHECK(bar.Value()->GetGeometry().render.Apply({}).x ==
+          DefaultMetricValue(NumericEntryLabelPaddingMetric).x);
     // 토글을 끄면 칸이 비활성이다.
     bool toggled = true;
     bench.entry->SetOnToggleChanged(

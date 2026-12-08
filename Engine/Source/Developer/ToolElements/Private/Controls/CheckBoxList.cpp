@@ -41,13 +41,6 @@ Result<void> CheckBoxList::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    String label(allocator_);
-    if (args.itemHeaderLabel.IsValid()) {
-        if (auto resolved = shaper_->Resolve(args.itemHeaderLabel, label); !resolved) {
-            return resolved;
-        }
-    }
-
     auto header = SharedPtr<HeaderRow>::TryMake(allocator_, allocator_, shaper_);
     auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
     auto list =
@@ -78,8 +71,10 @@ Result<void> CheckBoxList::Initialize(Args&& args) noexcept {
     }
 
     if (built) {
-        auto added = header.Value()->AddColumn(
-            {.id = ItemColumnId, .label = label.View(), .sortable = false, .hideable = false});
+        auto added = header.Value()->AddColumn({.id = ItemColumnId,
+                                                .label = args.itemHeaderLabel.Clone(),
+                                                .sortable = false,
+                                                .hideable = false});
         built = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
@@ -126,8 +121,7 @@ Result<usize> CheckBoxList::AddItem(const Text& text, bool checked) noexcept {
     }
 
     // 글자 항목이다(UE STextBlock). 레이블이 Text를 묶어 언어가 바뀌면 스스로 다시 푼다.
-    const Text empty = text.IsValid() ? Text() : Text::FromValue(StringView());
-    auto label = MakePlainLabel(allocator_, shaper_, text.IsValid() ? text : empty, NormalFontSize);
+    auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(text), NormalFontSize);
     if (!label) {
         return Result<usize>::Failure(label.Error());
     }

@@ -79,9 +79,11 @@ TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
                               .width = 24,
                               .sortable = false,
                               .hideable = false}));
-    REQUIRE(header.AddColumn({.id = "Label", .label = "Item Label"}));
-    REQUIRE(header.AddColumn(
-        {.id = "Type", .label = "Type", .sizing = HeaderColumnSizing::Manual, .width = 120}));
+    REQUIRE(header.AddColumn({.id = "Label", .label = Text::FromValue("Item Label")}));
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .sizing = HeaderColumnSizing::Manual,
+                              .width = 120}));
     CHECK(header.AddColumn({.id = "Type"}).Error() == ErrorCode::InvalidArgument);
     CHECK(header.FindColumn("Label").Value() == 1 && header.ColumnId(2) == "Type");
     int changes = 0;
@@ -149,8 +151,8 @@ TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
                               .width = 24,
                               .sortable = false,
                               .hideable = false}));
-    REQUIRE(header.AddColumn({.id = "Label", .label = "Item Label"}));
-    REQUIRE(header.AddColumn({.id = "Type", .label = "Type"}));
+    REQUIRE(header.AddColumn({.id = "Label", .label = Text::FromValue("Item Label")}));
+    REQUIRE(header.AddColumn({.id = "Type", .label = Text::FromValue("Type")}));
     REQUIRE(root.Value()->TryAddChild(made.Value()));
     Application app(allocator);
     app.SetRoot(root.Value());
@@ -200,10 +202,12 @@ TEST(UiFramework_HeaderRowBoundaryResizesOnlyTheColumnBeforeIt) {
     REQUIRE(made);
     HeaderRow& header = *made.Value();
     REQUIRE(header.Initialize(HeaderTestFontSize));
-    REQUIRE(header.AddColumn({.id = "Name", .label = "Name", .width = 1.0f}));
-    REQUIRE(header.AddColumn(
-        {.id = "Type", .label = "Type", .sizing = HeaderColumnSizing::Fixed, .width = 80}));
-    REQUIRE(header.AddColumn({.id = "Path", .label = "Path", .width = 1.0f}));
+    REQUIRE(header.AddColumn({.id = "Name", .label = Text::FromValue("Name"), .width = 1.0f}));
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = 80}));
+    REQUIRE(header.AddColumn({.id = "Path", .label = Text::FromValue("Path"), .width = 1.0f}));
     Application app(allocator);
     app.SetRoot(made.Value());
     const auto layout = [&]() noexcept {

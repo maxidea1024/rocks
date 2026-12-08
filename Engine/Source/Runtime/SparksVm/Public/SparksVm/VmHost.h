@@ -128,6 +128,11 @@ public:
         return error_;
     }
 
+    // 이 호출을 낸 실행 조각의 관찰 문맥이다(VmHost::IsVisible의 viewer — ScriptRuntime 12장 15절
+    // b2-D7). host가 VM 밖으로 나가는 참조(native 인자, 엔진 필드·struct·컨테이너 쓰기)를 스크립트
+    // 관찰과 같은 규칙으로 변환할 때 쓴다. 없으면 0이다.
+    uint64 Viewer() const noexcept;
+
 private:
     friend class VmExecution;
     friend class VmSession;
@@ -151,8 +156,18 @@ public:
     // 다르면 거부한다(schema와 모듈이 어긋남).
     virtual Result<VmHostBinding> Bind(const VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept = 0;
-    // handle(0이 아님)이 살아 있는 객체인지다(generation 대조 — 죽은 handle은 null로 읽힌다).
+    // handle(0이 아님)이 Registry로 살아 있는 객체인지다(generation 대조). VM 장부(이벤트 대기
+    // 발행자·전달 대상·이월 인자)가 쓴다. 스크립트 관찰은 IsVisible이다.
     virtual bool IsAlive(uint64 handle) noexcept = 0;
+    // handle(0이 아님)의 파괴가 적용됐고 아직 정리 전인지다(Registry로는 Alive — SL 4.3절 적용
+    // 시점). VM이 스스로 고르는 진입(재개·전달·대기 일치·reload 재시작)의 admission이 instance
+    // 표지와 함께 본다. 기본 구현은 거짓이다(파괴 지연이 없는 host).
+    virtual bool IsPendingDestroy(uint64 handle) noexcept;
+    // 스크립트가 handle(0이 아님)을 있음으로 읽는지다(ScriptRuntime 12장 15절 b2-D7): 살아 있고,
+    // 파괴 대기가 아니거나 파괴 대기인 viewer(실행 조각의 instance handle — 없으면 0)와 같은 수명
+    // 묶음(host가 정한다)이다. 기본 구현은 IsAlive다(파괴 지연이 없는 host). lease를 쥐지 않는
+    // 조회여야 한다(관찰마다 불린다).
+    virtual bool IsVisible(uint64 handle, uint64 viewer) noexcept;
     // 유지 자원(binding schema `held` 타입 — SL 7.1절)을 멈춘다(SparksRuntime 2.6절). 사용자 코드를
     // 부르지 않고 할당하지 않으며 실패하지 않는다(SL 9.1절). 이미 멈춘·죽은 handle도 받는다.
     virtual void ReleaseHeld(uint64 handle) noexcept = 0;

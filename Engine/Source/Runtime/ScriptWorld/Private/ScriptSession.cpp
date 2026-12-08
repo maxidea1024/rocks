@@ -106,6 +106,7 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, &world);
     runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, &world);
+    runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, &world);
     world_ = &world;
     return Result<void>::Success();
 }
@@ -137,6 +138,7 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
     // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
     runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
     runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
+    runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
     runtime_->SetStartObserver(nullptr, nullptr);
     runtime_.Reset();
     world_ = nullptr;
@@ -164,6 +166,10 @@ void ScriptSession::OnEntryEnd(void* user) noexcept {
 
 bool ScriptSession::QueryPendingDestroy(void* user, ObjectHandle object) noexcept {
     return static_cast<const World*>(user)->IsPendingDestroy(object);
+}
+
+ObjectHandle ScriptSession::QueryOwningActor(void* user, ObjectHandle object) noexcept {
+    return static_cast<const World*>(user)->GetOwningActor(object);
 }
 
 } // namespace rocks

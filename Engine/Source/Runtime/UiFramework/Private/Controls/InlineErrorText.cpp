@@ -16,10 +16,6 @@ namespace {
 constexpr LogCategory LogInlineErrorText{"UiFramework.ErrorText"};
 constexpr LinearColor ErrorTextForeground{1, 1, 1, 1};
 
-Result<void> ApplyBackground(Frame& frame, LinearColor color) noexcept {
-    return frame.SetStyleBrush(StyleBrush::RoundedBox(color, ErrorTextCornerRadius, color, 0));
-}
-
 } // namespace
 
 InlineErrorText::InlineErrorText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
@@ -48,11 +44,12 @@ Result<void> InlineErrorText::Initialize(float fontSize) noexcept {
 
     label.Value()->SetColor(ErrorTextForeground);
     auto built = frame.Value()->Construct({.content = label.Value(),
-                                           .padding = ErrorTextPadding,
+                                           .padding = DefaultMetricValue(ErrorTextPaddingMetric),
                                            .horizontalAlignment = StackAlignment::Center,
                                            .verticalAlignment = StackAlignment::Center});
     if (built) {
-        built = ApplyBackground(*frame.Value(), ErrorTextBackground);
+        built = frame.Value()->SetStyleBrush(
+            StyleBrush::RoundedBox(background_, cornerRadius_, background_, 0));
     }
 
     if (built) {
@@ -78,35 +75,15 @@ Result<void> InlineErrorText::SetError(const Text& message) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!message.IsValid()) {
-        return ApplyError({});
-    }
-
-    String resolved(allocator_);
-    auto done = shaper_->Resolve(message, resolved);
-    if (!done) {
-        return done;
-    }
-
-    return ApplyError(resolved.View());
-}
-
-Result<void> InlineErrorText::SetErrorText(StringView message) noexcept {
-    if (!label_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    return ApplyError(message);
-}
-
-Result<void> InlineErrorText::ApplyError(StringView message) noexcept {
     const bool had = HasError();
-    auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(message), fontSize_);
+    const bool empty = message.IsEmpty();
+    auto shaped = BindPlainLabel(*label_, shaper_, BlankIfEmpty(message), fontSize_);
     if (!shaped) {
         return shaped;
     }
 
-    if (message.IsEmpty()) {
+    error_ = empty ? Text() : message.Clone();
+    if (empty) {
         SetVisibility(Visibility::Collapsed);
         return Result<void>::Success();
     }
@@ -122,11 +99,11 @@ Result<void> InlineErrorText::ApplyError(StringView message) noexcept {
 }
 
 bool InlineErrorText::HasError() const noexcept {
-    return label_ && !label_->GetText().IsEmpty();
+    return !error_.IsEmpty();
 }
 
-StringView InlineErrorText::Error() const noexcept {
-    return label_ ? label_->GetText() : StringView{};
+const Text& InlineErrorText::Error() const noexcept {
+    return error_;
 }
 
 void InlineErrorText::SetShownVisibility(Visibility visibility) noexcept {
@@ -137,12 +114,37 @@ void InlineErrorText::SetShownVisibility(Visibility visibility) noexcept {
 }
 
 void InlineErrorText::SetBackgroundColor(LinearColor color) noexcept {
+    background_ = color;
+    if (auto applied = ApplyBackground(); !applied) {
+        Log::Warning(LogInlineErrorText, "The error text background could not be changed: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> InlineErrorText::ApplyBackground() noexcept {
+    if (!frame_) {
+        return Result<void>::Success();
+    }
+
+    return frame_->SetStyleBrush(
+        StyleBrush::RoundedBox(background_, cornerRadius_, background_, 0));
+}
+
+void InlineErrorText::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
     if (!frame_) {
         return;
     }
 
-    if (auto applied = ApplyBackground(*frame_, color); !applied) {
-        Log::Warning(LogInlineErrorText, "The error text background could not be changed: {Error}",
+    cornerRadius_ = host.Metric(ErrorTextCornerRadiusMetric);
+    auto applied = frame_->SetPadding(host.Metric(ErrorTextPaddingMetric));
+    if (applied) {
+        applied = ApplyBackground();
+    }
+
+    if (!applied) {
+        Log::Warning(LogInlineErrorText,
+                     "The error text theme values could not be applied: {Error}",
                      ErrorCodeName(applied.Error()));
     }
 }
@@ -177,7 +179,7 @@ AccessibleRole InlineErrorText::GetAccessibleRole() const noexcept {
 }
 
 Text InlineErrorText::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(Error());
+    return error_.Clone();
 }
 
 } // namespace rocks::ui

@@ -125,6 +125,8 @@ CheckBoxStyle MakeCheckBoxStyle(const StyleMetrics& metrics) noexcept {
     check.checkedHoveredForeground = hover;
     check.checkedPressedForeground = hover;
     check.undeterminedForeground = hover;
+    // 상자와 글자 사이 간격(UE FCheckBoxStyle 기본 (2, 0, 0, 0))은 xxSmall이다.
+    check.padding = {metrics.spacing.xxSmall, 0.0f, 0.0f, 0.0f};
     return check;
 }
 
@@ -412,15 +414,23 @@ const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept {
     return style;
 }
 
+namespace detail {
+
+CheckBoxStyle MakeTransparentCheckBoxStyle(const StyleMetrics& metrics) noexcept {
+    CheckBoxStyle toggle;
+    toggle.type = CheckBoxType::ToggleButton;
+    SetForegrounds(toggle, ColorRef::FromTheme(ThemeSlot::Foreground),
+                   ColorRef::FromTheme(ThemeSlot::ForegroundHover));
+    toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
+    // UE "TransparentCheckBox"는 여백을 정하지 않아 FCheckBoxStyle 기본 (2, 0, 0, 0)이다.
+    toggle.padding = {metrics.spacing.xxSmall, 0.0f, 0.0f, 0.0f};
+    return toggle;
+}
+
+} // namespace detail
+
 const CheckBoxStyle& DefaultTransparentCheckBoxStyle() noexcept {
-    static const CheckBoxStyle style = [] {
-        CheckBoxStyle toggle;
-        toggle.type = CheckBoxType::ToggleButton;
-        SetForegrounds(toggle, ColorRef::FromTheme(ThemeSlot::Foreground),
-                       ColorRef::FromTheme(ThemeSlot::ForegroundHover));
-        toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
-        return toggle;
-    }();
+    static const CheckBoxStyle style = detail::MakeTransparentCheckBoxStyle(DefaultStyleMetrics());
     return style;
 }
 
@@ -457,6 +467,9 @@ SpinBoxStyle MakeSpinBoxStyle(const StyleMetrics& metrics) noexcept {
     spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     spin.textPadding = SpinBoxTextPadding;
     spin.insetPadding = SpinBoxInsetPadding;
+    // UE SSpinBox ContentPadding (2, 1) — xxSmall·hairline.
+    spin.contentPadding = {metrics.spacing.xxSmall, metrics.spacing.hairline,
+                           metrics.spacing.xxSmall, metrics.spacing.hairline};
     return spin;
 }
 
@@ -624,21 +637,30 @@ const SplitterStyle& DefaultSplitterStyle() noexcept {
     return style;
 }
 
+namespace detail {
+
+HeaderRowStyle MakeHeaderRowStyle(const StyleMetrics& metrics) noexcept {
+    // 칸 가로 여백 4·정렬 화살표 앞 4는 small이다. 행 높이·구분선 두께·화살표 크기는 모양 값이다.
+    HeaderRowStyle header;
+    header.background = StyleBrush::Color(ThemeSlot::Recessed);
+    header.column = StyleBrush::Color(ThemeSlot::Header);
+    header.columnHovered = StyleBrush::Color(ThemeSlot::Dropdown);
+    header.sortAscending = icons::SortUp;
+    header.sortDescending = icons::SortDown;
+    header.sortIconGap = metrics.spacing.small;
+    header.splitter = {StyleBrush::Color(ThemeSlot::Recessed),
+                       StyleBrush::Color(ThemeSlot::Recessed), HeaderColumnBoundarySize,
+                       HeaderColumnHitSize};
+    header.separator = StyleBrush::Color(ThemeSlot::Recessed);
+    header.contentPadding = metrics.spacing.small;
+    header.foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
+    return header;
+}
+
+} // namespace detail
+
 const HeaderRowStyle& DefaultHeaderRowStyle() noexcept {
-    static const HeaderRowStyle style = [] {
-        HeaderRowStyle header;
-        header.background = StyleBrush::Color(ThemeSlot::Recessed);
-        header.column = StyleBrush::Color(ThemeSlot::Header);
-        header.columnHovered = StyleBrush::Color(ThemeSlot::Dropdown);
-        header.sortAscending = icons::SortUp;
-        header.sortDescending = icons::SortDown;
-        header.splitter = {StyleBrush::Color(ThemeSlot::Recessed),
-                           StyleBrush::Color(ThemeSlot::Recessed), HeaderColumnBoundarySize,
-                           HeaderColumnHitSize};
-        header.separator = StyleBrush::Color(ThemeSlot::Recessed);
-        header.foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
-        return header;
-    }();
+    static const HeaderRowStyle style = detail::MakeHeaderRowStyle(DefaultStyleMetrics());
     return style;
 }
 

@@ -36,10 +36,12 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
             ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Enable);
         });
         (void)called;
-        // 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났을 때만이다(EI3b1a 짝).
+        // 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났고 파괴 대기가 아닐 때만이다
+        // (EI3b1a 짝 — C++ OnEnable이 자기 Actor를 즉시 파괴했으면 부르지 않는다, ScriptRuntime
+        // 12장 15절 b2-D7).
         record = FindActorRecord(actor);
         if (record != nullptr && record->externalAwake && record->enabledApplied &&
-            !record->externalEnabled) {
+            !record->externalEnabled && record->state != ActorState::PendingDestroy) {
             ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
             bool failed = false;
             if (ops != nullptr) {
@@ -166,8 +168,9 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
     });
     (void)called;
 
-    // 켤 때 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났을 때만이다.
-    if (enabled) {
+    // 켤 때 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났고 파괴 대기(자기·소유
+    // Actor)가 아닐 때만이다(b2-D7).
+    if (enabled && !IsPendingDestroy(component)) {
         const RuntimeExternalInstanceOps* enableOps = nullptr;
         auto eligible = With<Component>(component, [&](Component& value) noexcept {
             if (!value.externalAwake_ || !value.enabledApplied_ || value.externalEnabled_ ||

@@ -1,4 +1,5 @@
 #include <UiCore/SlotPlacement.h>
+#include <Core/Math/MathUtility.h>
 #include <UiFramework/Layout/StackPanel.h>
 
 namespace rocks::ui {
@@ -59,6 +60,27 @@ Result<void> StackPanel::TryAddSlot(const SharedPtr<Element>& child,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> StackPanel::SetSlotPadding(const Element& child, float padding) noexcept {
+    if (!math::IsFinite(padding) || padding < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < slots_.Size(); ++index) {
+        if (ChildAt(index) != &child) {
+            continue;
+        }
+
+        StackSlot slot = slots_[index];
+        slot.before = padding;
+        slot.after = padding;
+        slot.crossBefore = padding;
+        slot.crossAfter = padding;
+        return SetSlotLayout(child, slot);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> StackPanel::SetSlotLayout(const Element& child, const StackSlot& slot) noexcept {

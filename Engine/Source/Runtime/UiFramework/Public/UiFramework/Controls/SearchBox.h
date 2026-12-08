@@ -19,9 +19,9 @@ class TextShaper;
 class UiTimer;
 
 // 검색 상자 값이다(UE SSearchBox·"SearchBox" 스타일 — Docs/Design/UiToolkit 26.6절): 아이콘 14,
-// 아이콘 왼쪽 여백 4, 늦춘 바뀜 알림 0.25초.
+// 늦춘 바뀜 알림 0.25초. 아이콘 왼쪽 여백 4·결과 칸 여백은 테마 키("SearchBox.IconPadding"·
+// "SearchBox.ResultTextPadding"·"SearchBox.ResultButtonPadding" — 42장)다.
 inline constexpr float SearchBoxIconSize = 14.0f;
-inline constexpr float SearchBoxIconPadding = 4.0f;
 inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
 inline constexpr StringView SearchBoxDefaultHint = "Search";
 
@@ -96,6 +96,10 @@ private:
     bool delayChanges_ = true;
     double delaySeconds_ = SearchBoxChangeDelaySeconds;
     EditableTextBoxStyle style_;
+    // 왼쪽 칸 테마 값(아이콘 앞·결과 글자·결과 단추 내용 여백)이다.
+    float iconPadding_ = DefaultMetricValue(SearchBoxIconPaddingMetric);
+    Vec4 resultTextPadding_ = DefaultMetricValue(SearchBoxResultTextPaddingMetric);
+    float resultButtonPadding_ = DefaultMetricValue(SearchBoxResultButtonPaddingMetric);
     SharedPtr<EditableTextBox> box_;
     SharedPtr<Image> glass_;
     SharedPtr<Button> clear_;

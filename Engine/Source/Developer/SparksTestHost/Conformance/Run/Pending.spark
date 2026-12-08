@@ -1,0 +1,32 @@
+class Door : ScriptableComponent {
+    var Peer: Door?;
+    var Me: Door?;
+
+    fn Link(other: Door) {
+        Peer = other;
+    }
+
+    fn Mirror() {
+        Me = this;
+    }
+
+    fn Check() {
+        let seen = Peer != null;
+        Log.Info("peer ${seen}");
+    }
+
+    async fn Linger() {
+        await Delay(0.1, Clock.Game);
+        Log.Info("lingered");
+    }
+
+    on Destroy() {
+        let mine = Me != null;
+        let other = Peer != null;
+        Log.Info("destroy me ${mine} peer ${other}");
+    }
+}
+
+fn Probe(target: Door?): bool {
+    return target != null;
+}
