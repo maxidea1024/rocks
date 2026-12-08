@@ -211,11 +211,11 @@ void AddEntryRows(NumericRowBuilder& builder) noexcept {
             ready = entry.Value()->SetValue(EntrySample);
         }
 
-        auto label =
-            ready ? NumericEntryBox::MakeLabel(allocator, *builder.shaper, "Speed", NormalFontSize,
-                                               ColorRef::FromTheme(ThemeSlot::Foreground),
-                                               ColorRef::FromTheme(ThemeSlot::Input))
-                  : Result<SharedPtr<Element>>::Failure(ready.Error());
+        auto label = ready ? NumericEntryBox::MakeLabel(allocator, builder.shaper,
+                                                        Text::FromValue("Speed"), NormalFontSize,
+                                                        ColorRef::FromTheme(ThemeSlot::Foreground),
+                                                        ColorRef::FromTheme(ThemeSlot::Input))
+                           : Result<SharedPtr<Element>>::Failure(ready.Error());
         if (label) {
             ready = entry.Value()->SetLabel(label.Value(), NumericLabelLocation::Outside);
         }

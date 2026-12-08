@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 156(2026-12-08): 3.57.47절 AU10f10 WaveTable 설계(새 문서 3.57.D) — UE 대응, f10a Audio 핵심(표 데이터·sampler·곡선·File 처리·표본 수), f10b `WaveTableBank` 에셋·쿠킹, f10c File 임포트, f10d 핀 타입 셋·bank 표·형식 9, f10e 노드 여섯과 UE 결함 고침, f10f 엔진 통합.
 - 개정 155(2026-12-08): 3.57.46절 f9b2–f9b4 리뷰 반영 — Refresh는 뜻으로 같음 판정·방향·타입이 바뀐 핀의 간선·기본값·고아 핀 정리, 이름 붙은 핀의 채널 핀 이름은 `PatchPinNameClash`, Randomizer는 주 그래프만·다른 그래프 제거·최대 채널 0이면 빈 문서, 07장 형식 잇기 확장.
 - 개정 154(2026-12-08): 3.57.46절 f9b4 `ConfigureSoundGraphRandomizer` 구현(노드 모두 빼고 template 문서, 선택·결과 struct, pitch 한도 상수, 출력 노드 자리 (1000, 0)) — f9b 끝.
 - 개정 153(2026-12-08): 3.57.46절 f9b3 `RefreshSoundGraphPatchNodes` 구현(명령 목록, 결과 넷, interface 문제는 적용 안 함, ObjectSerialization 의존).

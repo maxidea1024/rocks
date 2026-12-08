@@ -145,7 +145,7 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
 
     OutlinerView* self = this;
     auto ready = search.Value()->Initialize(
-        {.hint = OutlinerSearchHint,
+        {.hint = Text::FromValue(OutlinerSearchHint),
          .fontSize = NormalFontSize,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
              [self](StringView text) noexcept { self->ApplyFilter(text); })});

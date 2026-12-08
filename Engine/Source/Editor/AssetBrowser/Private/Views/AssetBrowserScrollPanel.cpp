@@ -1,0 +1,87 @@
+#include "AssetBrowserScrollPanel.h"
+
+#include <Core/Math/MathUtility.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
+
+namespace rocks::editor {
+
+AssetBrowserScrollPanel::AssetBrowserScrollPanel(Allocator& allocator) noexcept
+    : Element(allocator), allocator_(allocator) {
+}
+
+Result<void> AssetBrowserScrollPanel::Initialize(const SharedPtr<ui::Element>& content,
+                                                 ui::ListView& list) noexcept {
+    if (!content || content_ || content->Parent()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 목록을 감싼 가로 스크롤 뷰면 목록 안쪽 막대가 가로로 밀려나므로 바깥 막대를 단다(UE
+    // ExternalScrollbar — 38.3절). 목록 그대로면 목록 막대다.
+    SharedPtr<ui::ScrollBar> bar;
+    if (content.Get() != &list) {
+        auto made = SharedPtr<ui::ScrollBar>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        bar = made.Value();
+    }
+
+    auto added = TryAddChild(content);
+    if (added && bar) {
+        added = TryAddChild(bar);
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    content_ = content;
+    bar_ = bar;
+    list_ = &list;
+    if (bar_) {
+        list.SetExternalScrollBar(bar_);
+    }
+
+    return Result<void>::Success();
+}
+
+ui::ScrollBar* AssetBrowserScrollPanel::Bar() const noexcept {
+    return list_ ? list_->GetScrollBar() : nullptr;
+}
+
+Vec2 AssetBrowserScrollPanel::ComputeDesiredSize(float) const noexcept {
+    return content_ ? content_->GetDesiredSize() : Vec2{};
+}
+
+Result<void> AssetBrowserScrollPanel::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!content_ || !list_) {
+        return Result<void>::Success();
+    }
+
+    // 바깥 막대 칸은 늘 둔다(목록 막대 Reserve와 달리 가로 스크롤 뷰 밖 칸이다).
+    const float width = bar_ ? math::Min(geometry.size.x, bar_->GetDesiredSize().x) : 0.0f;
+    const Vec2 contentSize{math::Max(0.0f, geometry.size.x - width), geometry.size.y};
+    auto arranged =
+        content_->ArrangeIfNeeded(geometry.MakeChild(contentSize, {1, 0, 0, 1, 0, 0}, {}, {}));
+    if (!arranged || !bar_) {
+        return arranged;
+    }
+
+    // 손잡이는 목록이 배치 때 맞춘다. 보임은 목록 넘침을 따른다.
+    bar_->SetVisibility(list_->IsScrollbarVisible() ? ui::Visibility::Visible
+                                                    : ui::Visibility::Hidden);
+    ui::AffineTransform2D inverse;
+    if (!geometry.render.TryInverse(inverse)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ui::Geometry& listGeometry = list_->GetGeometry();
+    const float top = inverse.Apply(listGeometry.render.Apply({0, 0})).y;
+    return bar_->ArrangeIfNeeded(
+        geometry.MakeChild({width, listGeometry.size.y}, {1, 0, 0, 1, contentSize.x, top}, {}, {}));
+}
+
+} // namespace rocks::editor

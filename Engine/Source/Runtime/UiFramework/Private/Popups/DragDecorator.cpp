@@ -4,6 +4,7 @@
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/DragDecorator.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -107,23 +108,13 @@ void DragDecorator::ApplyStyles(const UiHostServices& host) noexcept {
     }
 }
 
-Result<void> DragDecorator::SetText(StringView text) noexcept {
+Result<void> DragDecorator::SetText(const Text& text) noexcept {
     if (!label_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (label_->GetText() == text && !text.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    Text value = Text::FromValue(text);
-
-    auto shaped = shaper_->Shape(*label_, value, fontSize_);
-    if (shaped) {
-        InvalidateLayout();
-    }
-
-    return shaped;
+    // 같은 문구면 레이블이 다시 셰이핑하지 않고, 바뀌면 레이블이 배치를 무효화한다.
+    return BindPlainLabel(*label_, shaper_, BlankIfEmpty(text), fontSize_);
 }
 
 StringView DragDecorator::GetText() const noexcept {

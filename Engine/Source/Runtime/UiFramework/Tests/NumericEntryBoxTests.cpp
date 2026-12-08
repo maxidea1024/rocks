@@ -132,7 +132,7 @@ TEST(UiFramework_NumericEntryBoxShowsUndeterminedValuesInTheTextBox) {
     CHECK(!bench.entry->Value());
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Collapsed);
     CHECK(bench.entry->TextBox()->GetVisibility() == Visibility::Visible);
-    CHECK(bench.BoxText() == NumericUndeterminedText);
+    CHECK(bench.BoxText() == NumericUndeterminedText.Source());
     // 값이 있으면 스핀이 보인다. 스핀 칸의 슬라이더 범위 기본은 0–100이다(UE).
     REQUIRE(bench.entry->SetValue(25.0));
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Visible);
@@ -143,7 +143,8 @@ TEST(UiFramework_NumericEntryBoxShowsUndeterminedValuesInTheTextBox) {
     // 다시 미정.
     REQUIRE(bench.entry->SetValue({}));
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Collapsed);
-    REQUIRE(bench.entry->SetUndeterminedText("Multiple Values"));
+    REQUIRE(bench.entry->SetUndeterminedText(Text::FromValue("Multiple Values")));
+    CHECK(bench.entry->SetUndeterminedText(Text()).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.BoxText() == "Multiple Values");
     bench.app.Shutdown();
 }
@@ -243,8 +244,8 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     REQUIRE(bench.Build(allocator, true));
     REQUIRE(bench.entry->SetValue(1.0));
     // 바깥 글자 레이블은 칸 왼쪽 별도 칸이다(여백 3).
-    auto label = NumericEntryBox::MakeLabel(allocator, *bench.shaper, "X", EntryFontSize,
-                                            ColorRef::FromTheme(ThemeSlot::White),
+    auto label = NumericEntryBox::MakeLabel(allocator, bench.shaper, Text::FromValue("X"),
+                                            EntryFontSize, ColorRef::FromTheme(ThemeSlot::White),
                                             ColorRef::FromTheme(ThemeSlot::Primary));
     REQUIRE(label && bench.entry->SetLabel(label.Value(), NumericLabelLocation::Outside));
     REQUIRE(bench.Layout());
@@ -288,7 +289,7 @@ TEST(UiFramework_NumericEntryBoxToolTipShowsPrefixValueAndRange) {
     REQUIRE(bench.Build(allocator, true));
     REQUIRE(bench.entry->SetValueRange(0.0, 10.0));
     REQUIRE(bench.entry->SetValue(2.5));
-    REQUIRE(bench.entry->SetToolTipPrefix("X: "));
+    REQUIRE(bench.entry->SetToolTipPrefix(Text::FromValue("X: ")));
     REQUIRE(bench.entry->HasToolTip());
     auto tip = bench.entry->MakeToolTip();
     REQUIRE(tip);

@@ -12,15 +12,25 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/InlineErrorText.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Controls/VectorInputBox.h>
+#include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/DragDecorator.h>
+#include <UiFramework/Popups/TextEntryPopup.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -207,6 +217,22 @@ const UiHostServices& HostOf(const Element& element) noexcept {
     }
 
     return *host;
+}
+
+// element 아래(자신 포함, 접힌 자식 포함)에 글자가 text인 TextLabel이 있는지다.
+bool ContainsLabelText(Element& element, StringView text) noexcept {
+    if (const TextLabel* label = ElementCast<TextLabel>(&element);
+        label && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (ContainsLabelText(*element.ChildAt(i), text)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // element 아래(자신 포함) 첫 TextLabel이다(없으면 null).
@@ -1100,6 +1126,113 @@ TEST(UiFramework_ControlTextsFollowTheHostLanguage) {
     CHECK(link.Value()->SetText(Text()).Error() == ErrorCode::InvalidArgument);
     CHECK(link.Value()->SetText(Text::FromValue("")).Error() == ErrorCode::InvalidArgument);
     CHECK(link.Value()->GetText() == StringView(GreetingGerman));
+}
+
+// 입력 부품 문구(Docs/Design/Localization 9.2b절 LZ2b4b2a): 콤보 표시 문구·검색 힌트·입력 팝업
+// 라벨과 힌트·펼침 영역 제목·끌기 장식 글자는 Text로 쥐고 언어 전환을 따르고, 숫자 칸 미정 문구는
+// 그 창의 언어로 다시 채우며, 벡터 성분 이름은 툴팁 앞말 Text가 된다.
+TEST(UiFramework_InputTextsFollowTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    REQUIRE(shaper && column);
+    const SharedPtr<TextShaper> inputShaper = shaper.Value();
+    auto combo = SharedPtr<TextComboBox>::TryMake(allocator, allocator, inputShaper);
+    auto search = SharedPtr<SearchBox>::TryMake(allocator, allocator, inputShaper, Platform{});
+    auto popup = SharedPtr<TextEntryPopup>::TryMake(allocator, allocator, inputShaper, Platform{});
+    auto area = SharedPtr<ExpandableArea>::TryMake(allocator, allocator, inputShaper);
+    auto decorator = SharedPtr<DragDecorator>::TryMake(allocator, allocator, inputShaper);
+    auto entry = SharedPtr<NumericEntryBox>::TryMake(allocator, allocator, inputShaper, Platform{});
+    auto vector = SharedPtr<VectorInputBox>::TryMake(allocator, allocator, inputShaper, Platform{});
+    REQUIRE(combo && search && popup && area && decorator && entry && vector);
+    const StringView options[] = {"first", "second"};
+    REQUIRE(combo.Value()->Initialize({.options = options,
+                                       .selected = 0,
+                                       .fontSize = PlainFontSize,
+                                       .labelFor = TextComboBox::LabelFactory::CreateLambda(
+                                           [](usize) noexcept { return Greeting(); })}));
+    REQUIRE(search.Value()->Initialize({.hint = Greeting(), .fontSize = PlainFontSize}));
+    REQUIRE(popup.Value()->Initialize(
+        {.label = Greeting(), .hint = Greeting(), .fontSize = PlainFontSize}));
+    REQUIRE(area.Value()->Initialize({.title = Greeting(), .fontSize = PlainFontSize}));
+    REQUIRE(decorator.Value()->Initialize({.text = Greeting(), .fontSize = PlainFontSize}));
+    REQUIRE(entry.Value()->Initialize(PlainFontSize, false));
+    REQUIRE(entry.Value()->SetUndeterminedText(Greeting()));
+    auto entryLabel = NumericEntryBox::MakeLabel(allocator, inputShaper, Greeting(), PlainFontSize,
+                                                 ColorRef::FromTheme(ThemeSlot::White),
+                                                 ColorRef::FromTheme(ThemeSlot::Primary));
+    REQUIRE(entryLabel);
+    REQUIRE(entry.Value()->SetLabel(entryLabel.Value(), NumericLabelLocation::Outside));
+    CHECK(NumericEntryBox::MakeLabel(allocator, inputShaper, Text(), PlainFontSize,
+                                     ColorRef::FromTheme(ThemeSlot::White),
+                                     ColorRef::FromTheme(ThemeSlot::Primary))
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(vector.Value()->Initialize(PlainFontSize, {}));
+    REQUIRE(vector.Value()->SetComponentName(0, Greeting()));
+    const SharedPtr<Element> parts[] = {combo.Value(), search.Value(),    popup.Value(),
+                                        area.Value(),  decorator.Value(), entry.Value(),
+                                        vector.Value()};
+    for (const SharedPtr<Element>& part : parts) {
+        REQUIRE(column.Value()->TryAddSlot(part, {}));
+    }
+
+    TextLabel* comboLabel = FindLabel(*combo.Value());
+    TextLabel* popupLabel = FindLabel(*popup.Value());
+    TextLabel* areaLabel = FindLabel(*area.Value());
+    REQUIRE(comboLabel && popupLabel && areaLabel);
+    CHECK(comboLabel->IsTextBound() && popupLabel->IsTextBound() && areaLabel->IsTextBound());
+    // 힌트는 Text 그대로 쥔다.
+    CHECK(search.Value()->Box()->Editor().HintText().SourcePattern() == StringView(GreetingSource));
+    CHECK(popup.Value()->Box()->Editor().HintText().SourcePattern() == StringView(GreetingSource));
+    CHECK(entry.Value()->TextBox()->Editor().GetText() == StringView(GreetingSource));
+
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(column.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(comboLabel->GetText() == StringView(GreetingSource));
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(comboLabel->GetText() == StringView(GreetingGerman));
+    CHECK(popupLabel->GetText() == StringView(GreetingGerman));
+    CHECK(areaLabel->GetText() == StringView(GreetingGerman));
+    CHECK(decorator.Value()->GetText() == StringView(GreetingGerman));
+    CHECK(entry.Value()->TextBox()->Editor().GetText() == StringView(GreetingGerman));
+    TextLabel* entryGlyphs = FindLabel(*entryLabel.Value());
+    REQUIRE(entryGlyphs);
+    CHECK(entryGlyphs->GetText() == StringView(GreetingGerman));
+    // 편집 상자 힌트 레이블도 다시 푼다.
+    CHECK(ContainsLabelText(*search.Value()->Box(), GreetingGerman));
+    CHECK(ContainsLabelText(*popup.Value()->Box(), GreetingGerman));
+    // 성분 이름은 툴팁 앞말 문구가 된다("{Name}: " — 툴팁을 만들 때 그 창의 언어로 푼다).
+    NumericEntryBox* first = vector.Value()->Entry(0);
+    REQUIRE(first);
+    auto tip = first->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = FindLabel(*tip.Value());
+    REQUIRE(tipLabel);
+    CHECK(tipLabel->GetText().Contains("Hallo: "));
+    // 빈 이름은 앞말이 없다.
+    REQUIRE(vector.Value()->SetComponentName(0, Text()));
+    CHECK(first->ToolTipPrefix().IsEmpty());
+    // 값이 생기면 미정 문구 대신 값이다(언어 전환이 값을 덮지 않는다).
+    REQUIRE(entry.Value()->SetValue(2.0));
+    String valueText(allocator);
+    REQUIRE(valueText.TryAssign(entry.Value()->TextBox()->Editor().GetText()));
+    CHECK(valueText.View() != StringView(GreetingGerman));
+    provider.Set(TextContextSnapshot::Source());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(entry.Value()->TextBox()->Editor().GetText() == valueText.View());
+    // 콤보 표시 문구가 무효면 그 칸을 만들지 못한다.
+    auto broken = SharedPtr<TextComboBox>::TryMake(allocator, allocator, inputShaper);
+    REQUIRE(broken);
+    CHECK(broken.Value()
+              ->Initialize({.options = options,
+                            .selected = 0,
+                            .labelFor = TextComboBox::LabelFactory::CreateLambda(
+                                [](usize) noexcept { return Text(); })})
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(UiFramework_HostWithoutProviderKeepsUnboundLabels) {

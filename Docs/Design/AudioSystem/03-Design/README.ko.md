@@ -61,4 +61,5 @@
 - [3.57 AU10f — SoundGraph(개정 98)](03.57-Au10fSoundGraph.ko.md)
 - [3.57.A AU10f 노드 대응표(개정 98)](03.57a-Au10fNodeCatalog.ko.md)
 - [3.57.B AU10f 노드 단계 f5·f6](03.57b-Au10fNodeStages.ko.md)
-- [3.57.C AU10f 마이크 입력·Patch·WaveTable f8–f10](03.57c-Au10fCapture.ko.md)
+- [3.57.C AU10f 마이크 입력·Patch f8·f9](03.57c-Au10fCapture.ko.md)
+- [3.57.D AU10f WaveTable f10(개정 156)](03.57d-Au10fWaveTable.ko.md)
