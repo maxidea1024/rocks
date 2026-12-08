@@ -115,6 +115,13 @@ protected:
     // 목표 alpha다(UE GetTargetAlpha — 꺼짐 대기면 0, 아니면 1).
     virtual double TargetAlpha() const noexcept;
 
+    // 이 modifier의 함수가 지금 실행 중(호출 스택에 있음)인지다. 참이면 Director가 제거해도 파괴를
+    // 그것이 끝난 뒤로 미룬다(다음 정리 때 — 37.8.4절). 기본은 거짓이다(Director 순회 중 제거는
+    // 따로 미룬다). 사용자 코드를 부르는 공개 함수를 가진 modifier(예: shake modifier)가 고친다.
+    virtual bool IsInUse() const noexcept {
+        return false;
+    }
+
     // alpha를 목표로 옮긴다(UE UpdateAlpha).
     void UpdateAlpha(double deltaSeconds) noexcept;
 
