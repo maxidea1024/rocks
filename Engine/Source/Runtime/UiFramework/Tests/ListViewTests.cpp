@@ -1,6 +1,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
@@ -673,6 +677,46 @@ TEST(UiFramework_ListScrollBarFollowsWheelAndExpansion) {
     // 행은 막대를 건드리지 않는다 — 행은 보이는 만큼이고 막대는 그 뒤 마지막 자식이다.
     CHECK(tree.Value()->RowCount() + 1 == tree.Value()->ChildCount());
     CHECK(tree.Value()->ChildAt(tree.Value()->ChildCount() - 1) == tree.Value()->GetScrollBar());
+    app.SetRoot({});
+}
+
+// 막대 여백은 테마 키 "ScrollBar.Padding"을 따르고 명시 값이 이기며, 비우면 테마로 돌아간다
+// (Docs/Design/UiToolkit 42.7절 UWS2c1).
+TEST(UiFramework_ListScrollBarPaddingFollowsTheme) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    app.SetStyleRegistry(registry.Value());
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    REQUIRE(view.SetScrollbarThickness(6));
+    app.SetRoot(list.Value());
+    const auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root({100, 50}, {}), 1));
+    };
+    REQUIRE(frame());
+    const float padding = DefaultMetricValue(ScrollBarPaddingMetric);
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 2 * padding);
+    REQUIRE(core->Set<float>(ScrollBarPaddingMetric.name, 5.0f));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(5, 5, 5, 5));
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 10);
+    REQUIRE(view.SetScrollbarPadding(Vec4(1, 1, 1, 1)));
+    REQUIRE(core->Set<float>(ScrollBarPaddingMetric.name, 6.0f));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(1, 1, 1, 1));
+    REQUIRE(view.SetScrollbarPadding({}));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(6, 6, 6, 6));
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 12);
     app.SetRoot({});
 }
 

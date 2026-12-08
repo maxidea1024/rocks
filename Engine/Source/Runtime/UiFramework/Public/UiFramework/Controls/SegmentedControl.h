@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/Styles/SegmentedControlStyle.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SegmentOption.h>
@@ -11,11 +12,9 @@
 namespace rocks::ui {
 
 class Frame;
+class StackPanel;
 class TextShaper;
 class UniformGrid;
-
-// 세그먼트 아이콘·글자 사이 간격이다(UE SSegmentedControl RebuildChildren — 둘 다 있으면 8).
-inline constexpr float SegmentIconTextSpacing = 8;
 
 // 세그먼트 컨트롤이다(Docs/Design/UiToolkit 31.5절 — UE SSegmentedControl<T>): 값 칸들의 균일 격자
 // (줄당 칸 수 선택). 하나 고름(기본)은 누른 칸 하나, 여럿 고름은 Shift·Ctrl+누름이 더하기·빼기이고
@@ -23,6 +22,8 @@ inline constexpr float SegmentIconTextSpacing = 8;
 // 있다(UE CommitValue 499–535행). 알림은 실제로 바뀐 값만 정확한 상태로 보낸다(UE는 여럿 고름에서
 // 고른 칸을 그냥 누르면 선택이 남는데도 Unchecked를 보낸다 — 개선). 컨트롤 하나가 초점을 받고 ←·→가
 // 하나 고름을 옮긴다(여럿 고름이면 초점 칸만 옮기고 Space가 토글 — UE는 칸마다 초점, 개선).
+// 스타일을 정하지 않으면 활성 앱 스타일 "SegmentedControl"을 따르고, 아이콘·글자 사이 간격은 테마
+// 키 "SegmentedControl.IconTextSpacing"이다(Docs/Design/UiToolkit 42.7절 UWS2c2).
 //
 // 사용 예:
 //   const SegmentOption options[] = {{.value = 0, .text = "Left"}, {.value = 1, .text = "Right"}};
@@ -40,9 +41,10 @@ public:
         uint32 maxSegmentsPerLine = 0;
         // 처음 고른 값들이다(비우고 allowEmpty가 아니면 첫 칸). 하나 고름이면 첫 값만 쓴다.
         Span<const uint64> initial{};
-        // 0이면 스타일 글자 크기다.
+        // 0이면 스타일 글자 크기다(글자는 만들 때 이 크기로 잰다).
         float fontSize = 0;
-        // 비우면 DefaultSegmentedControlStyle이다.
+        // 비우면 활성 앱 스타일 "SegmentedControl"을 따른다(붙기 전·없으면
+        // DefaultSegmentedControlStyle). 주면 그 값에 고정한다.
         Optional<SegmentedControlStyle> style{};
     };
     using ValueHandler = Delegate<void(uint64)>;
@@ -79,8 +81,13 @@ public:
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
 
+protected:
+    // 스타일을 정하지 않았으면 활성 "SegmentedControl"을, 간격 키를 다시 넣는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
-    // 칸 하나다(값·툴팁 복사·체크 상자 — SegmentButton).
+    // 칸 하나다(값·툴팁 복사·체크 상자 — SegmentButton). row·label은 아이콘과 글자가 다 있을 때만
+    // 있다(간격 키를 다시 넣는 칸 — 자식이 쥔다).
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : toolTip(allocator) {
         }
@@ -88,8 +95,14 @@ private:
         uint64 value = 0;
         String toolTip;
         SharedPtr<CheckBox> button;
+        StackPanel* row = nullptr;
+        Element* label = nullptr;
         bool visible = true;
     };
+
+    // 바탕·칸 여백·칸 체크 스타일을 다시 넣는다(글자 크기는 만들 때 값을 둔다).
+    Result<void> ApplyStyleValue(const SegmentedControlStyle& style) noexcept;
+    Result<void> ApplyIconTextSpacing(float spacing) noexcept;
 
     Result<void> MakeSegment(const SegmentOption& option, usize index, usize count) noexcept;
     usize IndexOf(uint64 value) const noexcept;
@@ -102,6 +115,9 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SegmentedControlStyle style_;
+    bool styleExplicit_ = false;
+    float fontSize_ = 0;
+    float iconTextSpacing_ = DefaultMetricValue(SegmentedControlIconTextSpacingMetric);
     SharedPtr<Frame> frame_;
     SharedPtr<UniformGrid> grid_;
     Array<Entry> entries_;
