@@ -237,8 +237,18 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
                                               AssetDiagnostic* failure) noexcept {
     using Out = Result<PrefabInstanceId>;
     PrefabPlacementStats& stats = PrefabLevelPlacementsAccess::Stats(placements);
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    // 진단 없는 실패도 failure.error·asset에 담는다(앞 단계가 채운 진단은 그대로 둔다).
     auto fail = [&](ErrorCode error) noexcept {
         ++stats.failed;
+        if (failure != nullptr && failure->error == ErrorCode::None) {
+            failure->error = error;
+            failure->asset = placement.prefab.asset;
+        }
+
         return Out::Failure(error);
     };
 
