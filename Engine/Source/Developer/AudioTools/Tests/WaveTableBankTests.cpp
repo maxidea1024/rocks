@@ -119,8 +119,8 @@ struct BankScene {
         return true;
     }
 
-    // 다른 패키지에 키 하나(value)인 곡선 에셋을 만든다.
-    bool MakeCurve(uint64 id, float value) noexcept {
+    // 다른 패키지에 키 하나(value)인 곡선 에셋을 만든다(addKey가 거짓이면 키 없는 곡선).
+    bool MakeCurve(uint64 id, float value, bool addKey = true) noexcept {
         curvePackage.Reset();
         curveAsset = BankAssetId(id);
         auto made = NewPackage(*editor, Access(), curveAsset, PackageKind::Editor);
@@ -138,7 +138,7 @@ struct BankScene {
         curve = created.Value().Handle();
         auto borrowed = editor->ResolveForWrite<FloatCurveAsset>(Access(), curve);
         return borrowed && borrowed.Value().Get() &&
-               borrowed.Value().Get().Value()->curve.TryAddKey(0.0f, value).IsOk();
+               (!addKey || borrowed.Value().Get().Value()->curve.TryAddKey(0.0f, value).IsOk());
     }
 
     // bank를 쓰기로 빌려 fill(bank)을 부른다.
@@ -349,6 +349,33 @@ TEST(WaveTableBank_CurveAssets) {
     CHECK(scene.Data().Get() == data.Get());
 }
 
+// 키 없는 곡선 에셋을 참조한 Custom은 y = x가 아니라 Shared와 같이 평가한다(빈 곡선 0). 키 없는
+// 인라인 Custom만 y = x다(UE 기본 키는 인라인 곡선에만).
+TEST(WaveTableBank_EmptyCurveAsset) {
+    BankScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.MakeCurve(51, 0.0f, false));
+    REQUIRE(scene.Edit([&](WaveTableBank& bank) {
+        bank.resolution = WaveTableBankResolution::R8;
+        return scene.AddEntry(bank, WaveTableEntryCurve::Custom) == 0 &&
+               scene.editor
+                   ->SetElementReference(scene.Access(), scene.bank, bank.entries, 0,
+                                         bank.entries[0].custom.asset, scene.curve)
+                   .IsOk() &&
+               scene.AddEntry(bank, WaveTableEntryCurve::Shared) == 1 &&
+               scene.editor
+                   ->SetElementReference(scene.Access(), scene.bank, bank.entries, 1,
+                                         bank.entries[1].shared, scene.curve)
+                   .IsOk();
+    }));
+    REQUIRE(scene.Rebuild());
+    const WaveTableBankRef data = scene.Data();
+    REQUIRE(data && data->Count() == 2);
+    for (uint32 table = 0; table < 2; ++table) {
+        CHECK(data->Table(table).Sample(3) == 0.0f && data->Table(table).finalValue == 0.0f);
+    }
+}
+
 // File entry: 원본 bulk를 처리 설정으로 읽는다(FixedSampleRate 같은 표본률 → 원본 구간 그대로),
 // Maximum 해상도는 max(4096, 원본 구간), reader 없음·원본 없음 NotReady, 손상 CorruptData.
 TEST(WaveTableBank_FileEntry) {
@@ -377,6 +404,19 @@ TEST(WaveTableBank_FileEntry) {
     }
 
     CHECK(table.finalValue == 0.0f);
+
+    // 원본 표본률이 다르면 ⌊구간 · sampleRate / sourceSampleRate⌋ = 8 · 48000 / 96000 = 4 표본이다.
+    REQUIRE(scene.Edit([](WaveTableBank& bank) {
+        bank.entries[0].file.sourceSampleRate = 96000;
+        return true;
+    }));
+    REQUIRE(scene.Rebuild());
+    CHECK(scene.Data()->Table(0).count == 4 && scene.Data()->Table(0).Sample(1) == source[2]);
+    REQUIRE(scene.Edit([](WaveTableBank& bank) {
+        bank.entries[0].file.sourceSampleRate = DefaultWaveTableBankSampleRate;
+        return true;
+    }));
+
     REQUIRE(scene.Edit([](WaveTableBank& bank) {
         bank.sampleMode = WaveTableBankSampleMode::FixedResolution;
         bank.resolution = WaveTableBankResolution::Maximum;
@@ -412,6 +452,12 @@ TEST(WaveTableBank_FileEntry) {
     CHECK(scene.Rebuild().Error() == ErrorCode::CorruptData);
     REQUIRE(scene.Edit([](WaveTableBank& bank) {
         bank.entries[0].file.source = BulkDataRef{};
+        return true;
+    }));
+    CHECK(scene.Rebuild().Error() == ErrorCode::NotReady);
+    // FixedSampleRate도 원본 없음은 설정 오류가 아니라 NotReady다.
+    REQUIRE(scene.Edit([](WaveTableBank& bank) {
+        bank.sampleMode = WaveTableBankSampleMode::FixedSampleRate;
         return true;
     }));
     CHECK(scene.Rebuild().Error() == ErrorCode::NotReady);
@@ -510,7 +556,16 @@ TEST(WaveTableBank_TablesBulk) {
     corrupt(47, 0x7F, 46, 0xC0);
     // finalValue NaN.
     corrupt(43, 0x7F, 42, 0xC0);
+    // 첫 표(Pcm16 표본 3개 = 6 byte)의 정렬 padding(30·31)은 0이다.
+    corrupt(30, 1);
     CHECK(DecodeWaveTableBankTables(allocator, bytes.View().Left(bytes.Size() - 4),
+                                    audio::WaveTableSampleMode::FixedResolution, 0, true)
+              .Error() == ErrorCode::CorruptData);
+    // 남는 byte.
+    Array<uint8> longer(allocator);
+    REQUIRE(longer.TryAppend(bytes.View()));
+    REQUIRE(longer.TryPushBack(uint8{0}));
+    CHECK(DecodeWaveTableBankTables(allocator, longer.View(),
                                     audio::WaveTableSampleMode::FixedResolution, 0, true)
               .Error() == ErrorCode::CorruptData);
 
@@ -531,10 +586,21 @@ TEST(WaveTableBank_TablesBulk) {
             return false;
         }
 
-        const WaveTableBankData* first = bank.Data().Get();
+        const WaveTableBankRef first = bank.Data();
+        if (!bank.LoadTables(scene.allocator, &ReadMemoryBulk, &scene.sourceBulk).IsOk() ||
+            bank.Data().Get() != first.Get() || first->Count() != 2 || !first->bipolar ||
+            first->sampleRate != 0) {
+            return false;
+        }
+
+        // 재생 설정이 바뀌면 다시 읽는다.
+        bank.bipolar = false;
+        bank.sampleMode = WaveTableBankSampleMode::FixedSampleRate;
+        bank.sampleRate = 100;
         return bank.LoadTables(scene.allocator, &ReadMemoryBulk, &scene.sourceBulk).IsOk() &&
-               bank.Data().Get() == first && first->Count() == 2 && first->bipolar &&
-               first->sampleRate == 0;
+               bank.Data().Get() != first.Get() && !bank.Data()->bipolar &&
+               bank.Data()->sampleRate == 100 &&
+               bank.Data()->sampleMode == audio::WaveTableSampleMode::FixedSampleRate;
     }));
 }
 
@@ -543,12 +609,22 @@ TEST(WaveTableBank_TablesBulk) {
 TEST(WaveTableBank_Cook) {
     BankScene scene;
     REQUIRE(scene.ready);
+    // File entry는 쿠킹 bulk 원천(PackageBulkSource)에서 원본을 읽는다.
+    const float source[] = {0.0f, 0.5f, 1.0f, 0.5f, 0.0f, -0.5f, -1.0f, -0.5f};
+    auto sourceRef = scene.sourceBulk.Add(FloatBytes(scene.allocator, Span<const float>(source)));
+    REQUIRE(sourceRef);
     REQUIRE(scene.Edit([&](WaveTableBank& bank) {
         bank.resolution = WaveTableBankResolution::R32;
         bank.bipolar = false;
-        return scene.AddEntry(bank, WaveTableEntryCurve::SinFull, WaveTableEntryBitDepth::Pcm16) ==
-                   0 &&
-               scene.AddEntry(bank, WaveTableEntryCurve::Log) == 1;
+        if (scene.AddEntry(bank, WaveTableEntryCurve::SinFull, WaveTableEntryBitDepth::Pcm16) !=
+                0 ||
+            scene.AddEntry(bank, WaveTableEntryCurve::Log) != 1 ||
+            scene.AddEntry(bank, WaveTableEntryCurve::File) != 2) {
+            return false;
+        }
+
+        bank.entries[2].file.source = sourceRef.Value();
+        return true;
     }));
     REQUIRE(scene.Rebuild());
     const WaveTableBankRef editorData = scene.Data();
@@ -558,9 +634,9 @@ TEST(WaveTableBank_Cook) {
     CHECK(scene.Edit([](WaveTableBank& bank) { return bank.tables.IsEmpty(); }));
 
     const WaveTableBankRef cookedData = scene.LoadCooked(sink.Bytes());
-    REQUIRE(cookedData && cookedData->Count() == 2);
+    REQUIRE(cookedData && cookedData->Count() == 3);
     CHECK(!cookedData->bipolar);
-    for (uint32 table = 0; table < 2; ++table) {
+    for (uint32 table = 0; table < 3; ++table) {
         const audio::WaveTableView expected = editorData->Table(table);
         const audio::WaveTableView actual = cookedData->Table(table);
         REQUIRE(actual.count == 32 && actual.bitDepth == expected.bitDepth);

@@ -46,8 +46,9 @@ uint32 PlaybackRate(WaveTableBankSampleMode mode, uint32 rate) noexcept {
 
 #if ROCKS_WITH_EDITOR_DATA
 
+// 표는 쿠킹 byte라 결정적 평가를 쓴다(TangentCurve D22 — 에디터 표와 쿠킹 표가 비트로 같다).
 float EvaluateTangentCurve(const void* context, float x) noexcept {
-    return static_cast<const TangentCurve*>(context)->Evaluate(x);
+    return static_cast<const TangentCurve*>(context)->EvaluateDeterministic(x);
 }
 
 float EvaluateIdentity(const void*, float x) noexcept {
@@ -95,6 +96,11 @@ Result<void> ReadFileSource(const WaveTableFileSource& file, SoundBulkReader rea
 
 // File 원본 bulk 길이에서 Top·Tail을 덜어낸 구간 표본 수다(읽지 않는다).
 Result<uint32> FileRangeSamples(const WaveTableFileSource& file) noexcept {
+    // 임포트 전(원본 없음)은 설정 오류가 아니라 준비되지 않음이다.
+    if (file.source.IsEmpty()) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
     const uint64 bytes = file.source.rawBytes;
     if (bytes % WaveTableSourceSampleBytes != 0) {
         return Result<uint32>::Failure(ErrorCode::CorruptData);
@@ -209,8 +215,11 @@ Result<void> BuildEntryTable(const WaveTableBank& bank, const WaveTableBankEntry
                 return copied;
             }
 
-            evaluator.evaluate =
-                flattened.KeyCount() == 0 ? &EvaluateIdentity : &EvaluateTangentCurve;
+            // 키 없는 인라인 곡선만 UE 기본 키 (0, 0)·(1, 1) = y = x다(빈 곡선 에셋은 Shared처럼
+            // 평가한다 — 0).
+            const bool inlineEmpty =
+                flattened.KeyCount() == 0 && entry.custom.asset.Handle().IsNull();
+            evaluator.evaluate = inlineEmpty ? &EvaluateIdentity : &EvaluateTangentCurve;
             evaluator.context = &flattened;
         }
 

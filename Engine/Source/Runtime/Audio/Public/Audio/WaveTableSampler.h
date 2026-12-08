@@ -61,7 +61,7 @@ public:
     // 표본(그 표본부터 0), 끝나지 않았거나 이미 끝나 있었으면 −1이다. 빈 표는 0을 쓰고 −1이다.
     // oneShot이 거짓이면 끝 표지를 지우고 낸다. freq·phase·누적 색인이 유한하지 않으면 무음이고
     // 누적 색인은 0, one-shot은 첫 표본에서 끝난다. phaseMod 표본이 유한하지 않으면 그 표본은
-    // 0이다.
+    // 표 값 0으로 읽는다(출력은 0·amplitude + offset = offset).
     int32 Process(const WaveTableView& table, Span<const float> phaseMod, Span<const float> sync,
                   Span<float> out) noexcept;
 
