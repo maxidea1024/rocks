@@ -162,6 +162,34 @@ public:
 		mTwistLimitsSpringSettings = inTwistSpringSettings;
 	}
 
+	/// Rocks modification: restitution of the hard (not locked, not soft) swing and twist limits and the angular velocity threshold (rad/s), see ApplyLimitsRestitution
+	void						SetLimitsRestitution(float inSwingRestitution, float inTwistRestitution, float inVelocityThreshold)
+	{
+		JPH_ASSERT(inSwingRestitution >= 0.0f && inTwistRestitution >= 0.0f && inVelocityThreshold >= 0.0f);
+		mSwingRestitution = inSwingRestitution;
+		mTwistRestitution = inTwistRestitution;
+		mRestitutionVelocityThreshold = inVelocityThreshold;
+	}
+
+	float						GetSwingRestitution() const									{ return mSwingRestitution; }
+	float						GetTwistRestitution() const									{ return mTwistRestitution; }
+
+	/// Rocks modification: give the active hard limit parts the target velocity -restitution * approach velocity when the bodies move beyond the limit faster than the threshold (UE joint limit restitution).
+	/// Call it after CalculateConstraintProperties and before WarmStart, the velocities must include this step's gravity and forces.
+	inline void					ApplyLimitsRestitution(const Body &inBody1, const Body &inBody2)
+	{
+		if (mSwingRestitution <= 0.0f && mTwistRestitution <= 0.0f)
+			return;
+
+		Vec3 relative_velocity = inBody2.GetAngularVelocity() - inBody1.GetAngularVelocity();
+		if (mHardSwingY)
+			sApplyRestitution(mSwingLimitYConstraintPart, mWorldSpaceSwingLimitYRotationAxis.Dot(relative_velocity), mSwingRestitution, mRestitutionVelocityThreshold);
+		if (mHardSwingZ)
+			sApplyRestitution(mSwingLimitZConstraintPart, mWorldSpaceSwingLimitZRotationAxis.Dot(relative_velocity), mSwingRestitution, mRestitutionVelocityThreshold);
+		if (mHardTwist)
+			sApplyRestitution(mTwistLimitConstraintPart, mWorldSpaceTwistLimitRotationAxis.Dot(relative_velocity), mTwistRestitution, mRestitutionVelocityThreshold);
+	}
+
 	/// Rocks modification: get the swing and twist limit spring settings
 	const SpringSettings &		GetSwingLimitsSpringSettings() const
 	{
@@ -382,6 +410,9 @@ public:
 		mSoftSwingY = false;
 		mSoftSwingZ = false;
 		mSoftTwist = false;
+		mHardSwingY = false;
+		mHardSwingZ = false;
+		mHardTwist = false;
 
 		// Decompose into swing and twist
 		Quat q_swing, q_twist;
@@ -417,7 +448,10 @@ public:
 					if (soft_swing) // Rocks modification: soft limit
 						mSwingLimitZConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetZ(), mSwingZHalfMinAngle, mSwingZHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
 					else
+					{
 						mSwingLimitZConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis);
+						mHardSwingZ = mSwingLimitZConstraintPart.IsActive(); // Rocks modification: restitution
+					}
 				}
 				else
 					mSwingLimitZConstraintPart.Deactivate();
@@ -439,7 +473,10 @@ public:
 				if (soft_swing) // Rocks modification: soft limit
 					mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetY(), mSwingYHalfMinAngle, mSwingYHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
 				else
+				{
 					mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
+					mHardSwingY = mSwingLimitYConstraintPart.IsActive(); // Rocks modification: restitution
+				}
 			}
 			else
 				mSwingLimitYConstraintPart.Deactivate();
@@ -462,7 +499,10 @@ public:
 					if (soft_swing) // Rocks modification: soft limit, C is the angle between the clamped and the current twist axis
 						mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, ATan2(len, desired.Dot(current)), mSwingLimitsSpringSettings);
 					else
+					{
 						mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
+						mHardSwingY = mSwingLimitYConstraintPart.IsActive(); // Rocks modification: restitution
+					}
 				}
 				else
 					mSwingLimitYConstraintPart.Deactivate();
@@ -502,7 +542,10 @@ public:
 					mTwistLimitConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis, 0.0f, beyond, mTwistLimitsSpringSettings);
 				}
 				else
+				{
 					mTwistLimitConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis);
+					mHardTwist = mTwistLimitConstraintPart.IsActive(); // Rocks modification: restitution
+				}
 			}
 			else
 				mTwistLimitConstraintPart.Deactivate();
@@ -585,6 +628,13 @@ public:
 		}
 
 		return false;
+	}
+
+	/// Rocks modification: target velocity -restitution * approach velocity for a hard limit part (the axis points beyond the limit, so a positive J v moves further beyond)
+	static inline void			sApplyRestitution(AngleConstraintPart &ioPart, float inApproachVelocity, float inRestitution, float inVelocityThreshold)
+	{
+		if (inRestitution > 0.0f && inApproachVelocity > inVelocityThreshold)
+			ioPart.SetVelocityBias(inRestitution * inApproachVelocity);
 	}
 
 	/// Rocks modification: angle (radians) by which a single axis swing is beyond its limit on the clamped side (inHalfAngleComponent is the y or z component of inSwing)
@@ -727,6 +777,11 @@ private:
 	SpringSettings				mSwingLimitsSpringSettings;
 	SpringSettings				mTwistLimitsSpringSettings;
 
+	// Rocks modification: restitution of the hard limits and the angular velocity threshold (rad/s)
+	float						mSwingRestitution = 0.0f;
+	float						mTwistRestitution = 0.0f;
+	float						mRestitutionVelocityThreshold = 0.0f;
+
 	// RUN TIME PROPERTIES FOLLOW
 
 	/// Rocks modification: time step of the last CalculateConstraintProperties call (0 = hard limits) and which limit parts are soft this step
@@ -734,6 +789,11 @@ private:
 	bool						mSoftSwingY = false;
 	bool						mSoftSwingZ = false;
 	bool						mSoftTwist = false;
+
+	/// Rocks modification: which limit parts are active hard limits (not locked, not soft) this step, they can bounce
+	bool						mHardSwingY = false;
+	bool						mHardSwingZ = false;
+	bool						mHardTwist = false;
 
 	/// Rotation axis for the angle constraint parts
 	Vec3						mWorldSpaceSwingLimitYRotationAxis;
