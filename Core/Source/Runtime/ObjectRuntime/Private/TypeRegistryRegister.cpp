@@ -595,6 +595,28 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // Tick 기본값(EI3b1d): 비트는 Tick 계열 hook과 함께이고 Phase는 Tick hook과 함께다. 값은 범위
+    // 안이고 비트 없는 칸은 0이다.
+    const ExternalTickDefaults& tick = instance.tickDefaults;
+    const uint32 tickHooks = ExternalLifecycleHookBit(ExternalLifecycleHook::Tick) |
+                             ExternalLifecycleHookBit(ExternalLifecycleHook::FixedTick) |
+                             ExternalLifecycleHookBit(ExternalLifecycleHook::LateTick);
+    const bool phaseSet = (tick.set & ExternalTickPhaseSet) != 0;
+    const bool intervalSet = (tick.set & ExternalTickIntervalSet) != 0;
+    const bool prioritySet = (tick.set & ExternalTickPrioritySet) != 0;
+    const bool intervalValid =
+        tick.intervalSeconds >= 0.0 && tick.intervalSeconds <= NumericLimits<double>::Max();
+    if ((tick.set & ~ExternalTickAllSet) != 0 ||
+        (tick.set != 0 && (instance.lifecycleHooks & tickHooks) == 0) ||
+        (phaseSet &&
+         (instance.lifecycleHooks & ExternalLifecycleHookBit(ExternalLifecycleHook::Tick)) == 0) ||
+        static_cast<uint8>(tick.phase) >= static_cast<uint8>(ExternalTickPhase::Count) ||
+        (!phaseSet && tick.phase != ExternalTickPhase::PrePhysics) ||
+        (intervalSet ? !intervalValid : tick.intervalSeconds != 0.0) ||
+        (!prioritySet && tick.priority != 0)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // descriptor와 함수표 자체도 한 블록에 복사한다. 입력 배열/scratch 수명을 빌리지 않는다.
     constexpr usize fieldOffset =
         (sizeof(Record) + alignof(FieldSchema) - 1) & ~(alignof(FieldSchema) - 1);

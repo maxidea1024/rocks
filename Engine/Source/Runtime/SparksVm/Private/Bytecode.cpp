@@ -4,6 +4,21 @@
 
 namespace rocks::sparks {
 
+const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {
+    switch (phase) {
+    case BytecodeTickPhase::PrePhysics:
+        return "PrePhysics";
+    case BytecodeTickPhase::PostPhysics:
+        return "PostPhysics";
+    case BytecodeTickPhase::PreRender:
+        return "PreRender";
+    case BytecodeTickPhase::Count:
+        break;
+    }
+
+    return "?";
+}
+
 const char* BytecodeHookKindName(BytecodeHookKind kind) noexcept {
     switch (kind) {
     case BytecodeHookKind::Awake:

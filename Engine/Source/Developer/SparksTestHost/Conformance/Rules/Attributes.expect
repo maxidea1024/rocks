@@ -19,7 +19,7 @@ error S0621 87:5
 error S0621 90:11
 error S0621 93:5
 error S0623 97:5
-error S0623 100:18
+error S0623 100:11
 error S0623 103:21
 error S0621 106:5
 error S0621 109:5
@@ -28,3 +28,7 @@ error S0621 111:5
 error S0623 114:1
 error S0621 118:1
 error S0621 122:1
+error S0623 127:18
+error S0623 130:11
+error S0623 133:21
+error S0623 141:11

@@ -1393,6 +1393,12 @@ private:
     ExternalLifecycleOf(const Object& value, ExternalLifecycleHook hook) noexcept;
     // 타입이 선언한 통로 hook 비트다(통로가 없으면 0).
     static uint16 ExternalHooksOf(const Object& value) noexcept;
+    // 외부 클래스 Tick 기본값(EI3b1d — Sparks `@tick`)을 value(Borrow 안 Actor·Component)의 저장된
+    // Tick 설정 settings에 쓴다. 생성 경로(SpawnActorDeferred·AddComponent)가 공개 직후, 호출자와
+    // hook 앞에 부른다(decode 경로는 부르지 않는다 — 저장 값이 이긴다). 쓴 결과가 유효하지 않으면
+    // 쓰지 않고 Warning이다.
+    void ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
+                                   TickSettings& settings) noexcept;
     // World Tick hook 번호(detail::TickHook*)의 통로 hook과 그 비트다.
     static ExternalLifecycleHook ExternalTickHookOf(uint8 hook) noexcept;
     static uint16 ExternalTickBit(uint8 hook) noexcept;
@@ -1765,6 +1771,8 @@ private:
     uint32 skippedTicks_ = 0;
     uint32 repairedBypasses_ = 0;
     uint32 externalLifecycleFailures_ = 0;
+    // 클래스 Tick 기본값이 무효 결과를 낸 타입이다(경고를 타입마다 한 번 — EI3b1d).
+    Array<TypeId> invalidTickDefaultTypes_{allocator_};
     uint32 deferredDestroyFrames_ = 0;
     // 지금 이어지는 넘김의 프레임 수다(0이면 넘김 없음 — 끝날 때 요약 경고에 쓴다).
     uint32 destroyCarryFrames_ = 0;

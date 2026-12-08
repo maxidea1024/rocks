@@ -1,4 +1,6 @@
 #include <Core/Algorithms.h>
+#include <Core/Math/MathUtility.h>
+#include <SparksCompiler/Literal.h>
 #include <SparksCompiler/LanguageCatalog.h>
 
 #include "CompilationChecker.h"
@@ -124,7 +126,29 @@ constexpr AttributeRule AttributeRules[] = {
     {"cvar", AttributePlace::ClassField, AttributeArguments::OneString, true, false, true},
 };
 
-constexpr StringView TickPhaseNames[] = {"PrePhysics", "PostPhysics", "LateUpdate"};
+// `@tick` Phase 값 — 순번이 bytecode BytecodeTickPhase다(엔진 OnTick 단계, EI3b1d).
+constexpr StringView TickPhaseNames[] = {"PrePhysics", "PostPhysics", "PreRender"};
+constexpr uint8 TickPhaseFlag = 1u << 0;
+constexpr uint8 TickIntervalFlag = 1u << 1;
+constexpr uint8 TickPriorityFlag = 1u << 2;
+constexpr uint64 Int32MaxMagnitude = 0x7FFFFFFFull;
+constexpr uint64 Int32MinMagnitude = 0x80000000ull;
+
+// Priority가 int32 범위인 정수 값인지다.
+bool FitsInt32(const ConstantValue& value) noexcept {
+    return value.kind == ConstantValue::Kind::Integer &&
+           value.magnitude <= (value.negative ? Int32MinMagnitude : Int32MaxMagnitude);
+}
+
+// Interval 값(초)이다 — 유한하지 않으면 음수(규칙 밖)로 돌려준다.
+double SecondsOf(const ConstantValue& value) noexcept {
+    if (value.kind == ConstantValue::Kind::Integer) {
+        const double magnitude = static_cast<double>(value.magnitude);
+        return value.negative ? -magnitude : magnitude;
+    }
+
+    return math::IsFinite(value.real) ? value.real : -1.0;
+}
 constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
 constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
 
@@ -132,30 +156,59 @@ constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
 
 // ---- attribute ----
 
-bool TypeChecker::IsAttributeNumber(uint32 module, uint32 expression, bool integer,
-                                    bool nonNegative) noexcept {
+ConstantValue TypeChecker::AttributeNumber(uint32 module, uint32 expression, bool integer,
+                                           bool nonNegative) noexcept {
     const Compilation& c = compilation_;
     const SyntaxTree& tree = c.trees_[module];
+    const ConstantValue none;
     if (expression == NoNode) {
-        return false;
+        return none;
     }
 
+    bool minus = false;
     SyntaxKind kind = tree.Node(expression).kind;
     if (kind == SyntaxKind::Unary && TokenText(module, expression) == "-") {
         if (nonNegative) {
-            return false;
+            return none;
         }
 
+        minus = true;
         expression = tree.Child(expression, 0);
         kind = expression == NoNode ? SyntaxKind::Error : tree.Node(expression).kind;
     }
 
     if (kind == SyntaxKind::IntegerLiteral) {
-        return true;
+        auto decoded = TryDecodeIntegerLiteral(TokenText(module, expression));
+        if (!decoded) {
+            return none;
+        }
+
+        ConstantValue value;
+        value.kind = ConstantValue::Kind::Integer;
+        value.magnitude = decoded.Value();
+        value.negative = minus && value.magnitude != 0;
+        return value;
     }
 
     if (kind == SyntaxKind::FloatLiteral) {
-        return !integer;
+        if (integer) {
+            return none;
+        }
+
+        auto decoded = TryDecodeFloatLiteral(allocator_, TokenText(module, expression));
+        if (!decoded) {
+            return none;
+        }
+
+        ConstantValue value;
+        value.kind = ConstantValue::Kind::Float;
+        value.real = minus ? -decoded.Value() : decoded.Value();
+        return value;
+    }
+
+    // `-const`는 리터럴만 받는다(지금 규칙과 같다 — 이름 앞의 `-`는 숫자가 아니다).
+    if (minus) {
+        return none;
     }
 
     // const 이름(attribute 인자는 결합하지 않으므로 모듈의 최상위·import 이름과 별칭 멤버로
@@ -181,20 +234,137 @@ bool TypeChecker::IsAttributeNumber(uint32 module, uint32 expression, bool integ
     }
 
     if (symbol == NoSymbol || c.symbols_[symbol].kind != SymbolKind::Const) {
-        return false;
+        return none;
     }
 
     binder_.NoteUse(module, symbol);
     const NumericInfo numeric = Numeric(c.symbols_[symbol].type);
     if (numeric.kind == NumericKind::None || (integer && numeric.kind == NumericKind::Float)) {
-        return false;
+        return none;
     }
 
     const ConstantValue value = ConstOf(symbol);
+    if (value.kind != ConstantValue::Kind::Integer && value.kind != ConstantValue::Kind::Float) {
+        return none;
+    }
+
     const bool negative =
         (value.kind == ConstantValue::Kind::Integer && value.negative && value.magnitude != 0) ||
         (value.kind == ConstantValue::Kind::Float && value.real < 0.0);
-    return !nonNegative || !negative;
+    return nonNegative && negative ? none : value;
+}
+
+StringView TypeChecker::HookNameOf(uint32 module, uint32 handler) const noexcept {
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 path = tree.Child(handler, 2);
+    if (path == NoNode || tree.Node(path).childCount != 1 ||
+        tree.Node(tree.Child(path, 0)).kind != SyntaxKind::Name) {
+        return StringView();
+    }
+
+    return TokenText(module, tree.Child(path, 0));
+}
+
+TypeChecker::TickAttribute TypeChecker::TickAttributeOf(uint32 module, uint32 handler) noexcept {
+    const SyntaxTree& tree = compilation_.trees_[module];
+    TickAttribute result;
+    const uint32 attributes = tree.Child(handler, 1);
+    if (attributes == NoNode || tree.Node(attributes).kind != SyntaxKind::List) {
+        return result;
+    }
+
+    const bool tickHandler = HookNameOf(module, handler) == "Tick";
+    for (const uint32 attribute : tree.Children(attributes)) {
+        if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
+            TokenText(module, attribute) != "tick") {
+            continue;
+        }
+
+        const uint32 list = tree.Child(attribute, 0);
+        if (list == NoNode || tree.Node(list).kind != SyntaxKind::List) {
+            return result;
+        }
+
+        for (const uint32 argument : tree.Children(list)) {
+            const uint32 nameNode = tree.Child(argument, 0);
+            const uint32 value = tree.Child(argument, 1);
+            const StringView key = nameNode == NoNode ? StringView() : TokenText(module, nameNode);
+            if (value == NoNode) {
+                continue;
+            }
+
+            if (key == "Phase" && tickHandler && (result.flags & TickPhaseFlag) == 0 &&
+                tree.Node(value).kind == SyntaxKind::Identifier) {
+                const StringView text = TokenText(module, value);
+                for (usize index = 0; index < sizeof(TickPhaseNames) / sizeof(TickPhaseNames[0]);
+                     ++index) {
+                    if (TickPhaseNames[index] == text) {
+                        result.flags |= TickPhaseFlag;
+                        result.phase = static_cast<uint8>(index);
+                    }
+                }
+            } else if (key == "Interval" && (result.flags & TickIntervalFlag) == 0) {
+                const ConstantValue number = AttributeNumber(module, value, false, true);
+                const double seconds =
+                    number.kind == ConstantValue::Kind::None ? -1.0 : SecondsOf(number);
+                if (seconds >= 0.0) {
+                    result.flags |= TickIntervalFlag;
+                    result.interval = seconds;
+                    result.intervalNode = argument;
+                }
+            } else if (key == "Priority" && (result.flags & TickPriorityFlag) == 0) {
+                const ConstantValue number = AttributeNumber(module, value, true, false);
+                if (FitsInt32(number)) {
+                    result.flags |= TickPriorityFlag;
+                    result.priority =
+                        number.negative ? static_cast<int32>(-static_cast<int64>(number.magnitude))
+                                        : static_cast<int32>(number.magnitude);
+                    result.priorityNode = argument;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    return result;
+}
+
+void TypeChecker::CheckTickAttributeAgreement(const CheckContext& context,
+                                              Span<const uint32> handlers) noexcept {
+    bool intervalSeen = false;
+    bool prioritySeen = false;
+    double interval = 0.0;
+    int32 priority = 0;
+    for (const uint32 handler : handlers) {
+        const TickAttribute tick = TickAttributeOf(context.module, handler);
+        const bool intervalDiffers =
+            (tick.flags & TickIntervalFlag) != 0 && intervalSeen && tick.interval != interval;
+        const bool priorityDiffers =
+            (tick.flags & TickPriorityFlag) != 0 && prioritySeen && tick.priority != priority;
+        if (intervalDiffers || priorityDiffers) {
+            Report(context, DiagnosticCode::AttributeArgument,
+                   intervalDiffers ? tick.intervalNode : tick.priorityNode,
+                   intervalDiffers ? StringView("'Interval' differs from another tick hook of this "
+                                                "class.")
+                                   : StringView("'Priority' differs from another tick hook of this "
+                                                "class."),
+                   "An object has one tick setting, shared by 'on Tick', 'on FixedTick' and 'on "
+                   "LateTick'.",
+                   "Give every tick hook of the class the same value, or write it once.");
+            return;
+        }
+
+        if ((tick.flags & TickIntervalFlag) != 0 && !intervalSeen) {
+            intervalSeen = true;
+            interval = tick.interval;
+        }
+
+        if ((tick.flags & TickPriorityFlag) != 0 && !prioritySeen) {
+            prioritySeen = true;
+            priority = tick.priority;
+        }
+    }
 }
 
 void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 declaration,
@@ -284,7 +454,8 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
                 return;
             }
 
-            if (!IsAttributeNumber(context.module, tree.Child(argument, 1), false, false)) {
+            if (AttributeNumber(context.module, tree.Child(argument, 1), false, false).kind ==
+                ConstantValue::Kind::None) {
                 bad(tree.Child(argument, 1), "A range bound is a number or a number constant.",
                     "Write a number, as in 'Min: 0'.");
                 return;
@@ -378,10 +549,18 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
             }
 
             seen[slot] = true;
+            // Phase는 `on Tick`만이다 — FixedTick은 물리 step, LateTick은 그 뒤 단계가 정해져 있다.
+            if (slot == 0 && HookNameOf(context.module, declaration) != "Tick") {
+                bad(argument, "'Phase' is only for 'on Tick'.",
+                    "Remove 'Phase:'; 'on FixedTick' runs in the physics step and 'on LateTick' "
+                    "after the frame's ticks.");
+                return;
+            }
+
             bool valid = false;
             if (slot == 0) {
                 valid = value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier;
-                for (usize index = 0; valid && index < 1; ++index) {
+                if (valid) {
                     const StringView text = TokenText(context.module, value);
                     valid = false;
                     for (const StringView phase : TickPhaseNames) {
@@ -389,17 +568,18 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
                     }
                 }
             } else if (slot == 1) {
-                valid = IsAttributeNumber(context.module, value, false, true);
+                const ConstantValue number = AttributeNumber(context.module, value, false, true);
+                valid = number.kind != ConstantValue::Kind::None && SecondsOf(number) >= 0.0;
             } else {
-                valid = IsAttributeNumber(context.module, value, true, false);
+                valid = FitsInt32(AttributeNumber(context.module, value, true, false));
             }
 
             if (!valid) {
                 bad(value == NoNode ? argument : value,
                     slot == 0   ? StringView("'Phase' is 'PrePhysics', 'PostPhysics' or "
-                                               "'LateUpdate'.")
+                                               "'PreRender'.")
                     : slot == 1 ? StringView("'Interval' is a number of seconds, 0 or more.")
-                                : StringView("'Priority' is an integer."),
+                                : StringView("'Priority' is an integer in the int32 range."),
                     "Write '@tick(Phase: PostPhysics, Interval: 0.5, Priority: 1)'.");
                 return;
             }
@@ -565,6 +745,7 @@ void TypeChecker::CheckAttributes(uint32 module) noexcept {
                 break;
             }
 
+            Array<uint32> tickHandlers(allocator_);
             for (const uint32 member : tree.Children(members)) {
                 const SyntaxNode& memberEntry = tree.Node(member);
                 if (memberEntry.kind == SyntaxKind::Field) {
@@ -596,9 +777,16 @@ void TypeChecker::CheckAttributes(uint32 module) noexcept {
                                        AttributePlace::Handler |
                                            (tickHook ? AttributePlace::TickHook : 0u),
                                        false, false, false);
+                    if (tickHook && isClass) {
+                        if (auto pushed = tickHandlers.TryPushBack(member); !pushed) {
+                            binder_.error_ = pushed.Error();
+                            return;
+                        }
+                    }
                 }
             }
 
+            CheckTickAttributeAgreement(context, tickHandlers.View());
             break;
         }
         default:

@@ -2,6 +2,7 @@
 
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Math/MathUtility.h>
 
 // `.sparkc` 쓰기·읽기와 verifier다(Docs/Design/SparksBytecode.ko.md 5절, LC4c).
 
@@ -27,7 +28,8 @@ constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
-constexpr usize HookBytes = 1 + 4;
+// 형식 14: `@tick` 표지·phase·interval·priority.
+constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
 constexpr usize EventBytes = 4 + 4;
@@ -254,6 +256,10 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
         for (const BytecodeHook& hook : module.hooks) {
             writer.WriteU8(static_cast<uint8>(hook.kind));
             writer.WriteU32LE(hook.function);
+            writer.WriteU8(hook.tickFlags);
+            writer.WriteU8(static_cast<uint8>(hook.tickPhase));
+            writer.WriteF64LE(hook.tickInterval);
+            writer.WriteU32LE(static_cast<uint32>(hook.tickPriority));
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.handlers.Size()));
@@ -653,6 +659,15 @@ private:
 
             hook.kind = static_cast<BytecodeHookKind>(kind);
             hook.function = reader.ReadU32LE();
+            hook.tickFlags = reader.ReadU8();
+            const uint8 phase = reader.ReadU8();
+            if (phase >= static_cast<uint8>(BytecodeTickPhase::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            hook.tickPhase = static_cast<BytecodeTickPhase>(phase);
+            hook.tickInterval = reader.ReadF64LE();
+            hook.tickPriority = static_cast<int32>(reader.ReadU32LE());
         }
 
         if (!Count(reader, HandlerBytes, count) || !Resize(out_.handlers, count)) {
@@ -1090,6 +1105,25 @@ public:
                 const BytecodeHook& hook = module_.hooks[at];
                 const uint32 bit = 1u << static_cast<uint32>(hook.kind);
                 if (hook.function >= module_.functions.Size() || (seen & bit) != 0) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
+
+                // `@tick`(형식 14): Tick 계열만, Phase는 Tick만, 표지 없는 칸은 0, interval은
+                // 유한한 0 이상이다.
+                const bool tickHook = hook.kind == BytecodeHookKind::Tick ||
+                                      hook.kind == BytecodeHookKind::FixedTick ||
+                                      hook.kind == BytecodeHookKind::LateTick;
+                const uint8 flags = hook.tickFlags;
+                const bool phaseSet = (flags & BytecodeTickPhaseSet) != 0;
+                const bool intervalSet = (flags & BytecodeTickIntervalSet) != 0;
+                const bool prioritySet = (flags & BytecodeTickPrioritySet) != 0;
+                if ((flags & ~BytecodeTickFlagsMask) != 0 || (flags != 0 && !tickHook) ||
+                    (phaseSet && hook.kind != BytecodeHookKind::Tick) ||
+                    (!phaseSet && hook.tickPhase != BytecodeTickPhase::PrePhysics) ||
+                    (!intervalSet && hook.tickInterval != 0.0) ||
+                    (intervalSet &&
+                     !(math::IsFinite(hook.tickInterval) && hook.tickInterval >= 0.0)) ||
+                    (!prioritySet && hook.tickPriority != 0)) {
                     return Reject(BytecodeLoadError::BadTable);
                 }
 
