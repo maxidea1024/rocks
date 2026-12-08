@@ -47,7 +47,9 @@ enum class SoundGraphBuildCode : uint8 {
     TooManyOutputs,
     MissingValueOutput,
     // Send·Receive 주소(3.57.44절 f7b): 상한이다.
-    TooManyAddresses
+    TooManyAddresses,
+    // 모듈레이터·매개변수 칸(3.57.44절 f7c): 상한이다.
+    TooManyModulators
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -153,6 +155,15 @@ public:
         return Span<const SoundGraphAddress>(addresses_.Data(), addresses_.Size());
     }
 
+    // 모듈레이터 칸 수·모듈레이션 매개변수 칸 수다(에셋 표 순서 — 3.57.44절 f7c).
+    uint32 ModulatorSlots() const noexcept {
+        return modulatorSlots_;
+    }
+
+    uint32 ModulationParameterSlots() const noexcept {
+        return modulationParameterSlots_;
+    }
+
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
     }
@@ -200,6 +211,8 @@ private:
     Array<SoundGraphInput> inputs_;
     Array<SoundGraphValueOutput> valueOutputs_;
     Array<SoundGraphAddress> addresses_;
+    uint32 modulatorSlots_ = 0;
+    uint32 modulationParameterSlots_ = 0;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
     Array<SoundGraphArray> arrays_;
@@ -273,6 +286,12 @@ public:
     // 넘으면 TooManyAddresses(CapacityExceeded)다.
     Result<uint32> AddAddress(StringView name, SoundPinType type) noexcept;
 
+    // 모듈레이터 칸·모듈레이션 매개변수 칸을 더한다(번호 — 3.57.44절 f7c, 에셋 표 순서).
+    // MaxSoundGraphModulators·MaxSoundGraphModulationParameters를 넘으면
+    // TooManyModulators(CapacityExceeded)다.
+    Result<uint32> AddModulatorSlot() noexcept;
+    Result<uint32> AddModulationParameterSlot() noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -331,6 +350,8 @@ private:
     Array<uint32> valueOutputNodes_;
     Array<uint32> valueOutputPins_;
     Array<SoundGraphAddress> addresses_;
+    uint32 modulatorSlots_ = 0;
+    uint32 modulationParameterSlots_ = 0;
     Array<SoundGraphClip> clips_;
     Array<String> strings_;
     Array<PendingArray> arrays_;

@@ -123,8 +123,8 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto label =
-        MakePlainLabel(allocator_, *shaper_, error_.View(), DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(error_.View()),
+                                DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

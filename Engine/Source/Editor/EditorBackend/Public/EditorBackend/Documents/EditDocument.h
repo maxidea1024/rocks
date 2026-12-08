@@ -108,9 +108,7 @@ public:
 
     // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands만 부른다). 끌기가 남은 채
     // 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저 Commit·Cancel한다).
-    void AdjustOpenDrags(int32 delta) noexcept {
-        openDrags_ = static_cast<uint32>(static_cast<int32>(openDrags_) + delta);
-    }
+    void AdjustOpenDrags(int32 delta) noexcept;
 
     // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
     // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른

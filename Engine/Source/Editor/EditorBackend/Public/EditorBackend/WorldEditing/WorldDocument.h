@@ -5,7 +5,7 @@
 
 namespace rocks::editor {
 
-// 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3절). World는
+// 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). World는
 // 빌리고(문서보다 오래 산다) 그 Registry의 RegistryEditing을 소유한다. 대상은 World Registry의 살아
 // 있는 객체다(Actor·Component는 파괴 대기가 아니어야 한다). 모든 대상은 배치 인스턴스다.
 //

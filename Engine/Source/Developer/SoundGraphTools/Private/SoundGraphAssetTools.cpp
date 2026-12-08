@@ -1,3 +1,5 @@
+#include <AudioAssets/Modulation/ControlModulator.generated.h>
+#include <AudioAssets/Modulation/ControlParameter.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
@@ -68,7 +70,129 @@ Result<void> AppendRecordClip(Span<const uint8> record, const TypeSchema& schema
     return Result<void>::Success();
 }
 
+// id 순으로 정렬하고 중복을 뺀다.
+void SortUniqueIds(Array<Guid>& out) noexcept {
+    algo::Sort(out.View(),
+               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept == 0 || !(out[kept - 1] == out[index])) {
+            out[kept++] = out[index];
+        }
+    }
+
+    while (out.Size() > kept) {
+        (void)out.TryPopBack();
+    }
+}
+
+// record가 schema의 Record면 field 이름의 0 아닌 id를 out에 더한다(다른 schema·빈 Record는 넘긴다).
+Result<void> AppendRecordIds(Span<const uint8> record, const TypeSchema& schema,
+                             Span<const StringView> fields, Allocator& allocator,
+                             Array<Guid>& out) noexcept {
+    if (record.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(allocator, record, schema);
+    if (!reader) {
+        return reader.Error() == ErrorCode::TypeMismatch ? Result<void>::Success()
+                                                         : Result<void>::Failure(reader.Error());
+    }
+
+    for (const StringView field : fields) {
+        auto id = reader.Value().ReadGuid(field, Guid{});
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        if (id.Value() != Guid{}) {
+            if (auto added = out.TryPushBack(id.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 객체 참조 표의 대표 에셋 id를 그 순서로 out에 채운다.
+template <typename T>
+Result<void> TableIds(const ObjectRefArray<T>& table, ObjectRegistry& registry,
+                      const ObjectAccessContext& access, Array<Guid>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(table.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < table.Size(); ++index) {
+        auto resolved = registry.Resolve<T>(access, table[index]);
+        if (!resolved || !resolved.Value().Get()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Guid id = resolved.Value().Get().Value()->Id().value;
+        if (id == Guid{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        (void)out.TryPushBack(id);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> CollectSoundGraphModulationIds(const nodegraph::GraphDocument& document,
+                                            Allocator& allocator, Array<Guid>& modulators,
+                                            Array<Guid>& parameters) noexcept {
+    constexpr StringView ModulatorFields[] = {"modulatorAsset"};
+    constexpr StringView MixFields[] = {"firstAsset", "secondAsset"};
+    constexpr StringView ParameterFields[] = {"parameterAsset"};
+    modulators.Clear();
+    parameters.Clear();
+    const TypeSchema& single = GeneratedType<SoundModulatorProperties>::Schema();
+    const TypeSchema& mix = GeneratedType<SoundMixModulatorsProperties>::Schema();
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            const Span<const uint8> bytes = node.properties.bytes.View();
+            if (auto added =
+                    AppendRecordIds(bytes, single, Span<const StringView>(ModulatorFields, 1),
+                                    allocator, modulators);
+                !added) {
+                return added;
+            }
+
+            if (auto added = AppendRecordIds(bytes, mix, Span<const StringView>(MixFields, 2),
+                                             allocator, modulators);
+                !added) {
+                return added;
+            }
+
+            if (auto added = AppendRecordIds(bytes, mix, Span<const StringView>(ParameterFields, 1),
+                                             allocator, parameters);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    SortUniqueIds(modulators);
+    SortUniqueIds(parameters);
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                                          const ObjectAccessContext& access,
+                                          Array<Guid>& modulators,
+                                          Array<Guid>& parameters) noexcept {
+    if (auto filled = TableIds(asset.modulators, registry, access, modulators); !filled) {
+        return filled;
+    }
+
+    return TableIds(asset.modulationParameters, registry, access, parameters);
+}
 
 Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
                                       Allocator& allocator, Array<Guid>& out) noexcept {
@@ -107,44 +231,13 @@ Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
         }
     }
 
-    algo::Sort(out.View(),
-               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
-    usize kept = 0;
-    for (usize index = 0; index < out.Size(); ++index) {
-        if (kept == 0 || !(out[kept - 1] == out[index])) {
-            out[kept++] = out[index];
-        }
-    }
-
-    while (out.Size() > kept) {
-        (void)out.TryPopBack();
-    }
-
+    SortUniqueIds(out);
     return Result<void>::Success();
 }
 
 Result<void> SoundGraphClipTableIds(const SoundGraph& asset, ObjectRegistry& registry,
                                     const ObjectAccessContext& access, Array<Guid>& out) noexcept {
-    out.Clear();
-    if (auto reserved = out.TryReserve(asset.clips.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < asset.clips.Size(); ++index) {
-        auto resolved = registry.Resolve<SoundClip>(access, asset.clips[index]);
-        if (!resolved || !resolved.Value().Get()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        const Guid id = resolved.Value().Get().Value()->Id().value;
-        if (id == Guid{}) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        (void)out.TryPushBack(id);
-    }
-
-    return Result<void>::Success();
+    return TableIds(asset.clips, registry, access, out);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -161,9 +254,17 @@ CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
         return Compiled::Failure(table.Error());
     }
 
-    const SoundGraphCompileInput input{asset.document, nodes.Registry(), nodes.Catalog(),
-                                       nodes.Names(),  clipIds.View(),   asset.Id().value,
-                                       stripEditorOnly};
+    Array<Guid> modulatorIds(allocator);
+    Array<Guid> parameterIds(allocator);
+    if (auto table =
+            SoundGraphModulationTableIds(asset, registry, access, modulatorIds, parameterIds);
+        !table) {
+        return Compiled::Failure(table.Error());
+    }
+
+    const SoundGraphCompileInput input{asset.document,  nodes.Registry(),    nodes.Catalog(),
+                                       nodes.Names(),   clipIds.View(),      asset.Id().value,
+                                       stripEditorOnly, modulatorIds.View(), parameterIds.View()};
     auto compiled = CompileSoundGraph(input, allocator, diagnostics);
     if (!compiled) {
         return compiled;

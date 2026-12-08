@@ -121,5 +121,8 @@ extern const SoundNodeType DebugLogNode;
 // f7b Send·Receive(3.57.44절).
 extern const SoundNodeType SendNode;
 extern const SoundNodeType ReceiveNode;
+// f7c 모듈레이션(3.57.44절).
+extern const SoundNodeType ModulatorValueNode;
+extern const SoundNodeType MixModulatorsNode;
 
 } // namespace rocks::soundgraph::nodes
