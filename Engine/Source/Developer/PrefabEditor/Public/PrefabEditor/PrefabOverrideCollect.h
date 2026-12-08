@@ -61,8 +61,9 @@ struct PrefabCollectInput {
 //
 // 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
 // 노드 대상·사라진 함수 — 는 차이가 아니다), 원형 최상위 root를 인스턴스 노드에 붙인 변경, 원형
-// Actor의 root를 다른 객체로 바꾼 변경은 {PrefabOverridePathInvalid, Value,
-// PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5), 빼낸 객체(지운 노드·모으지 않는 객체·
+// Actor의 root를 다른 객체로 바꾼 변경, 원형에서 붙어 있던 root를 떼었는데 앵커가 없는 변경(그
+// relative는 prefab 공간 값이 아니다 — Docs/Design/Prefab 14.6절)은 {PrefabOverridePathInvalid,
+// Value, PrefabOverrideBodyEntry, 노드}(기록하지 않는다), 빼낸 객체(지운 노드·모으지 않는 객체·
 // 파괴 요청 객체)를 가리키는 참조는 null로 쓰고 {PrefabReferenceToRemovedNode, Value|Added,
 // PrefabOverrideBodyEntry|추가 노드 위치, 노드}, 추가 루트를 인스턴스 노드에 붙인 배치는
 // {PrefabOverridePathInvalid, Added, 추가 노드 위치, 노드}(기록하지 않는다 — PF5),

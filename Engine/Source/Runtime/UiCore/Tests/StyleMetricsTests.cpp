@@ -114,6 +114,45 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     REQUIRE(AddEditorStyles(editor));
     CHECK(*core.Find<ButtonStyle>("Button") == DefaultButtonStyle());
     CHECK(*core.Find<ButtonStyle>("SimpleButton") == SimpleButtonStyle());
+    // 툴바는 CoreStyle, 동작 버튼 일곱 항목은 EditorStyle이다(42.7절 UWS3c3a — UE 값 그대로).
+    CHECK(*core.Find<ToolBarStyle>(ToolBarStyleName) == DefaultToolBarStyle());
+    CHECK(*core.Find<ToolBarStyle>(SlimToolBarStyleName) == DefaultSlimToolBarStyle());
+    CHECK(DefaultToolBarStyle().buttonPadding == Vec4(2, 0, 2, 0));
+    CHECK(DefaultToolBarStyle().indentedBlockPadding == Vec4(18, 2, 4, 4));
+    CHECK(DefaultToolBarStyle().button.pressedPadding == Vec4(2, 3, 2, 1));
+    CHECK(DefaultSlimToolBarStyle().backgroundPadding == Vec4(4, 6, 4, 6));
+    CHECK(DefaultSlimToolBarStyle().separatorPadding == Vec4(4, -5, 4, -5));
+    CHECK(DefaultSlimToolBarStyle().button.pressedPadding == Vec4(8, 5, 8, 3));
+    CHECK(DefaultSlimToolBarStyle().comboButton.downArrowPadding == Vec4(1, 0, 2, 0));
+    struct ActionEntry {
+        ActionButtonKind kind;
+        bool combo;
+    };
+    constexpr ActionEntry actions[] = {
+        {ActionButtonKind::Default, false},       {ActionButtonKind::Primary, false},
+        {ActionButtonKind::Positive, false},      {ActionButtonKind::NegativeWarning, false},
+        {ActionButtonKind::NegativeError, false}, {ActionButtonKind::Simple, false},
+        {ActionButtonKind::Simple, true}};
+    for (const ActionEntry& action : actions) {
+        const StringView key = ActionButtonStyleKey(action.kind, action.combo);
+        REQUIRE(editor.Find<ActionButtonStyle>(key));
+        CHECK(*editor.Find<ActionButtonStyle>(key) ==
+              DefaultActionButtonStyle(action.kind, action.combo));
+        CHECK(!core.Find<ActionButtonStyle>(key));
+    }
+
+    CHECK(ActionButtonStyleKey(ActionButtonKind::Simple, true) == "SimpleComboButton");
+    CHECK(ActionButtonStyleKey(ActionButtonKind::NegativeError) == "NegativeActionButton.Error");
+    CHECK(DefaultActionButtonStyle(ActionButtonKind::Simple, true).button ==
+          DefaultSimpleComboButtonStyle().button);
+    CHECK(*DefaultActionButtonStyle(ActionButtonKind::Simple).textlessButton ==
+          SimpleButtonStyle());
+    CHECK(!DefaultActionButtonStyle(ActionButtonKind::Primary).textlessButton);
+    // 이름이 같아도 형식이 다르면 다른 항목이다.
+    CHECK(!editor.Find<ButtonStyle>(SimpleButtonStyleName));
+    CHECK(!core.Find<ActionButtonStyle>(SimpleButtonStyleName));
+    CHECK(*core.Find<ComboButtonStyle>(SimpleComboButtonStyleName) ==
+          DefaultSimpleComboButtonStyle());
     CHECK(*core.Find<CheckBoxStyle>("ToggleButtonCheckbox") == DefaultToggleButtonCheckBoxStyle());
     CHECK(*core.Find<CheckBoxStyle>("TransparentCheckBox") == DefaultTransparentCheckBoxStyle());
     CHECK(*core.Find<HeaderRowStyle>("TableView.Header") == DefaultHeaderRowStyle());
@@ -284,6 +323,34 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(window->outline.cornerRadii == Radii(2.5f));
     CHECK(window->titlePadding == Vec4(5, 3, 5, 3));
     CHECK(window->outlineInset == WindowOutlineInset);
+
+    // 툴바·동작 버튼(42.7절 UWS3c3a): 단계 칸은 따르고 단계 밖 UE 값(들여 쓴 칸 18, Slim 바탕
+    // 세로 6·구분선 세로 -5·넘침 칸)은 그대로다.
+    const ToolBarStyle* bar = core.Find<ToolBarStyle>(ToolBarStyleName);
+    REQUIRE(bar);
+    CHECK(bar->buttonPadding == Vec4(3, 0, 3, 0));
+    CHECK(bar->blockPadding == Vec4(3, 3, 5, 5));
+    CHECK(bar->indentedBlockPadding == Vec4(ToolBarIndentedBlockLeft, 3, 5, 5));
+    CHECK(bar->separatorPadding == Vec4(1.5f, 0, 1.5f, 0));
+    CHECK(bar->button.normalPadding == Vec4(3, 3, 3, 3));
+    CHECK(bar->button.pressedPadding == Vec4(3, 4, 3, 2));
+    CHECK(bar->toggleButton.uncheckedHoveredImage.cornerRadii == Radii(6));
+    const ToolBarStyle* slim = core.Find<ToolBarStyle>(SlimToolBarStyleName);
+    REQUIRE(slim);
+    CHECK(slim->backgroundPadding == Vec4(5, SlimToolBarBackgroundPaddingY, 5, 6));
+    CHECK(slim->checkBoxPadding == Vec4(10, 0, 10, 0));
+    CHECK(slim->separatorPadding == Vec4(5, SlimToolBarSeparatorPaddingY, 5, -5));
+    CHECK(slim->button.normalPadding == Vec4(10, 5, 10, 5));
+    CHECK(slim->button.pressedPadding == Vec4(10, 6, 10, 4));
+    CHECK(slim->comboButton.downArrowPadding == Vec4(1.5f, 0, 3, 0));
+    CHECK(slim->wrapButton.padding == SlimToolBarWrapPadding);
+    const ActionButtonStyle* action = editor.Find<ActionButtonStyle>(ActionButtonStyleName);
+    REQUIRE(action);
+    CHECK(action->contentPadding == Vec4(3, 1.5f, 3, 1.5f));
+    CHECK(action->button == *button);
+    const ActionButtonStyle* simpleAction = editor.Find<ActionButtonStyle>(SimpleButtonStyleName);
+    REQUIRE(simpleAction && simpleAction->textlessButton);
+    CHECK(*simpleAction->textlessButton == *core.Find<ButtonStyle>(SimpleButtonStyleName));
 
     CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
     CHECK(*core.Find<float>("Radius.Control") == 6.0f);
