@@ -41,17 +41,37 @@ SoundGraphSharedStates::TryCreate(const SoundGraphProgram& program, Allocator& a
         return Made::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 공유 묶음마다 칸 하나다(3.57.46절 f9b1 — 묶음 첫 노드의 설정으로 크기를 정하고 같은 묶음
+    // 노드는 같은 offset을 쓴다).
+    Array<uint32> groupOffsets(allocator);
+    Array<uint8> groupFirst(allocator);
+    if (!groupOffsets.TryResize(program.SharedGroupCount()) ||
+        !groupFirst.TryResize(nodes.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& offset : groupOffsets) {
+        offset = NoSoundSlot;
+    }
+
     usize bytes = 0;
     for (usize index = 0; index < nodes.Size(); ++index) {
         const SoundNodeType& type = *nodes[index].type;
+        const uint32 group = nodes[index].sharedGroup;
         states.offsets_[index] = NoSoundSlot;
-        if (type.sharedBytes == nullptr) {
+        groupFirst[index] = 0;
+        if (type.sharedBytes == nullptr || group >= groupOffsets.Size()) {
             continue;
         }
 
-        bytes = AlignSharedBytes(bytes);
-        states.offsets_[index] = static_cast<uint32>(bytes);
-        bytes += type.sharedBytes(nodes[index].settings);
+        if (groupOffsets[group] == NoSoundSlot) {
+            bytes = AlignSharedBytes(bytes);
+            groupOffsets[group] = static_cast<uint32>(bytes);
+            groupFirst[index] = 1;
+            bytes += type.sharedBytes(nodes[index].settings);
+        }
+
+        states.offsets_[index] = groupOffsets[group];
     }
 
     if (bytes == 0) {
@@ -67,7 +87,7 @@ SoundGraphSharedStates::TryCreate(const SoundGraphProgram& program, Allocator& a
     states.bytes_ = AlignSharedBytes(bytes);
     platform::MemoryZero(states.storage_, states.bytes_);
     for (usize index = 0; index < nodes.Size(); ++index) {
-        if (states.offsets_[index] != NoSoundSlot && nodes[index].type->sharedInit != nullptr) {
+        if (groupFirst[index] != 0 && nodes[index].type->sharedInit != nullptr) {
             nodes[index].type->sharedInit(states.storage_ + states.offsets_[index],
                                           nodes[index].settings);
         }

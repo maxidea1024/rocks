@@ -39,7 +39,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 잘못된 마크업은 글자 그대로 둔다(UE와 같다): `>` 없는 `<`, 문법이 틀린 태그(`<b x>`, `<b x='1'>`, `<b x="1"y="2">`), 짝 없는 닫는 태그, 끝까지 닫히지 않은 여는 태그. 마지막 경우를 위해 파서는 두 번 처리한다: 1차로 태그 짝을 맞추고(닫히지 않은 여는 태그를 글자로 표시), 2차로 원문·run을 만든다(이미 입힌 스타일을 되돌리지 않는다). 파서(`RichTextMarkup` — 공개)는 문법만 본다: 결과는 태그를 벗긴 원문과 태그 목록(원문 byte 구간·부모·이름·속성 — 연 순서)이다. 데코레이터·스타일 판정과 객체 자리(U+FFFC) 넣기는 `RichText`가 한다. UiWidget의 지금 파서는 지운다(공용 하나).
 - 범위는 줄을 넘어도 된다(UE는 줄마다 따로 분석해 줄을 넘지 못한다).
 - 결과(`RichTextMarkup`): 태그를 벗긴 원문 UTF-8(`plain` — 인라인 객체 자리는 U+FFFC 하나), 원문 byte 구간별 스타일 run, 링크 구간, 인라인 객체 목록(원문 byte 위치 — 원문에 원래 있던 U+FFFC는 객체가 아니라 그냥 글자다). 원문 byte 위치가 셰이핑·선택·복사의 좌표다.
-- 입력은 `Text`(지역화)다. 마크업은 번역 뒤 원문에서 분석한다(번역자가 태그를 옮긴다 — UE와 같다). 해석은 `TextShaper::Resolve`(27.6).
+- 입력은 `Text`(지역화)다. 마크업은 번역 뒤 원문에서 분석한다(번역자가 태그를 옮긴다 — UE와 같다). 해석은 `Element::ResolveDisplayText`(그 창의 언어 — 언어가 바뀌면 `ApplyTextContext`에서 다시 풀어 글자가 바뀌었을 때만 다시 분석한다, Localization 9.2b절).
 
 ### 27.3 스타일
 
@@ -86,7 +86,6 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 성능(개정 3): 클러스터의 run·방향은 앞으로만 가는 커서로 찾고(방향 run은 시작 위치로 정렬), 글리프는 클러스터별 계수 정렬(안정 O(n))로 둔다.
 - `ui::TextShaper`:
   - `ShapeRuns(TextLabel&, StringView plain, Span<const TextShapeRun>, const ParagraphShapeOptions&)` — run: 끝 byte, 종류(글자·객체), 글꼴(`FontStyle` — typeface·size·letterSpacing), 객체면 폭·ascent·descent. `ParagraphShapeOptions`: culture(빈 것은 셰이퍼 기본), 기본 방향(Auto·LTR·RTL), 기본 글꼴(`FontStyle` — 문단 기준선·빈 줄 값).
-  - `Resolve(const Text&, String& out)` — 지역화 해석(기본 구현: 번역 없는 원문 — 지금 위젯이 한 번 셰이핑해 번역문을 얻던 우회를 없앤다). culture는 `ShapeRuns`가 받는다.
   - 기본 구현의 `ShapeRuns`: run이 하나이고 글꼴이 셰이퍼 기본(Regular·자간 0)이고 객체가 없으면 `Shape`로 처리한다. 아니면 `Unsupported`(조용히 한 글꼴로 바꾸지 않는다 — `RichText`가 경고 로그). UiDemo `DemoTextShaper`·시험 셰이퍼가 공용 함수로 구현한다.
 
 ### 27.7 링크

@@ -9,7 +9,7 @@
 | [Rocks Strata](../RocksStrata/16-Shell.ko.md) | 16.13절 셸 문자열(ST3c), [13-OutOfScope](../RocksStrata/13-OutOfScope.ko.md) SO10 | `LocalizedTextDesc` 표 규칙 → `Loc`. SO10의 catalog·culture·전환·수집은 이 설계로 넘어감 | LZ2 |
 | [UiToolkit](../UiToolkit/03-ElementLayer.ko.md) | 3장 표시 문자열·지역화 행 | 표시 API는 `const Text&`, `TextLabel`의 revision 캐시(9.2절), 창 단위 언어(9.3절) | LZ2 |
 | [UiToolkit](../UiToolkit/07-CorePrerequisites.ko.md) | 7장 52행(메타데이터 지역화), 168행(`LOCTEXT`와 수집 도구) | 168행은 `Loc`과 text-sync로 닫힘, 52행 키 규칙은 6.2절 | LZ2·LZ5 |
-| [UiToolkit](../UiToolkit/27-RichText.ko.md) | 27장 `TextShaper::Resolve` | 기본 구현이 창의 `TextContextSnapshot`으로 해석, 원문은 패턴(`'{'` 인용) | LZ2 |
+| [UiToolkit](../UiToolkit/27-RichText.ko.md) | 27장 해석 경로 | `TextShaper::Resolve`를 지우고 `RichText`가 `Element::ResolveDisplayText`로 창의 문맥에서 푼다(언어 전환에 다시 풂), 원문은 패턴(`'{'` 인용) | LZ2 |
 | [시작 화면](../SplashScreen/README.ko.md), [진행 보고](../ProgressReporting/README.ko.md) | 시작 화면 글자 해석, 진행 제목 | 부트 TextService로 해석, 진행 제목은 Text 보관(9.1절) | LZ2·LZ3 |
 | [Sparks 언어](../SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) | 3.5절 `Loc` 행, 3.10절 S0424 | `Loc("키", "원문", 인자: 값)`, 예약 라벨, 인자 대조 | LZ6 |
 | [Sparks 엔진 통합](../SparksEngineIntegration.ko.md) | SE-G3 | 컴파일러용 catalog 사전 내보내기 불필요 | LZ6 |

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -53,7 +54,9 @@ enum class SoundGraphBuildCode : uint8 {
     // 신호 버스 칸(3.57.44절 f7d): 상한이다.
     TooManySignalBuses,
     // BeatClock 시계 이름(3.57.44절 f7e): 상한이다.
-    TooManyBeatClocks
+    TooManyBeatClocks,
+    // 공유 묶음 키(3.57.46절 f9b1): 공유 칸 없는 종류에 키, 같은 키의 종류·설정이 다름이다.
+    SharedKeyMismatch
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -81,6 +84,9 @@ struct SoundGraphNodeRecord {
     uint32 stateBytes = 0;
     // 빌더에 넣은 노드 번호다(진단 — 문서 노드로 되돌릴 때).
     uint32 sourceNode = 0;
+    // 공유 묶음 번호다(3.57.46절 f9b1 — 같은 번호의 노드는 공유 칸 하나를 나눈다, 공유 칸 없는
+    // 종류는 NoSoundSlot).
+    uint32 sharedGroup = NoSoundSlot;
 };
 
 // 칸 초기값이다(연결 안 된 입력의 기본값·그래프 입력 기본값).
@@ -178,6 +184,11 @@ public:
         return Span<const String>(beatClocks_.Data(), beatClocks_.Size());
     }
 
+    // 공유 묶음 수다(3.57.46절 f9b1 — 노드 sharedGroup은 이 안 번호).
+    uint32 SharedGroupCount() const noexcept {
+        return sharedGroupCount_;
+    }
+
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
     }
@@ -229,6 +240,7 @@ private:
     uint32 modulationParameterSlots_ = 0;
     uint32 signalBusSlots_ = 0;
     Array<String> beatClocks_;
+    uint32 sharedGroupCount_ = 0;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
     Array<SoundGraphArray> arrays_;
@@ -316,6 +328,12 @@ public:
     // InvalidArgument, MaxSoundGraphBeatClocks를 넘으면 TooManyBeatClocks(CapacityExceeded)다.
     Result<uint32> AddBeatClock(StringView name) noexcept;
 
+    // 공유 칸을 쓰는 노드의 공유 묶음 키다(3.57.46절 f9b1 — 같은 키의 노드는 프로그램에서 공유 칸
+    // 하나를 나눈다, 0이면 키 없음 — 노드마다 칸). 예: 같은 Patch 두 호출의 Random Get 사본에 같은
+    // 키. 오류: 범위 밖 노드 PinOutOfRange, 공유 칸 없는 종류에 키 SharedKeyMismatch(둘 다
+    // InvalidArgument). 같은 키 노드의 종류·설정이 다르면 Build가 SharedKeyMismatch로 실패한다.
+    Result<void> SetSharedKey(uint32 node, const Guid& key) noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -340,7 +358,13 @@ private:
         uint32 inputCount = 0;
         uint32 firstOutput = 0;
         uint32 outputCount = 0;
+        Guid sharedKey{};
     };
+
+    // 실행 순서 order로 노드마다 공유 묶음 번호를 매긴다(groups[노드], 묶음 수). 오류: 같은 키의
+    // 종류·설정 다름 SharedKeyMismatch(error에 위치), 할당 실패.
+    Result<uint32> AssignSharedGroups(Span<const uint32> order, Array<uint32>& groups,
+                                      SoundGraphBuildError& error) const noexcept;
 
     Result<void> SortNodes(Array<uint32>& order, Array<uint32>& position,
                            SoundGraphBuildError& error) const noexcept;

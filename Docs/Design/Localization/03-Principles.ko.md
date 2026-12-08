@@ -16,7 +16,7 @@
 
 ### 3.2 푸는 곳은 한 곳
 
-- `Text`를 문자열로 바꾸는 일은 그리기 직전, `TextLabel`이 레이아웃할 때 `TextShaper::Resolve`(9.2절)에서만 한다. 창 제목·접근성 이름처럼 OS에 넘기는 문구는 넘기는 그 자리(UiWindowHost, 접근성 질의)에서 푼다.
+- `Text`를 문자열로 바꾸는 일은 그리기 직전, 표시 글자를 쥔 요소가 그 창의 문맥으로 푸는 자리(`TextLabel::BindText`, 레이블이 아닌 요소는 `Element::ResolveDisplayText` — 9.2b절)에서만 한다. 창 제목·접근성 이름처럼 OS에 넘기는 문구는 넘기는 그 자리(UiWindowHost, 접근성 질의)에서 푼다.
 - 중간 계층이 미리 풀어 `String`을 넘기지 않는다. 미리 푼 문자열은 언어를 바꿔도 바뀌지 않는다(LR6 위반). 지금 셸의 `ResolveLocalizedText` → `String` 방식(RocksStrata 16.13절), `PanelRegistry`가 등록 때 푸는 방식, `ProgressHub`가 빈 snapshot으로 미리 푸는 방식은 없앤다(LZ2·LZ3).
 - 문구가 아닌 목적(검색 색인, 정렬 키, 클립보드 복사)에 풀어 쓰는 일은 허용한다. 그 결과는 다시 표시 자리로 넘기지 않는다.
 

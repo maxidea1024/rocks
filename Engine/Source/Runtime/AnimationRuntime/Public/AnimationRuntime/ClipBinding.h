@@ -4,6 +4,7 @@
 #include <AnimationRuntime/ClipTrackBinding.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 
@@ -74,12 +75,25 @@ public:
         return boneCount_;
     }
 
+    // 스켈레톤 기준 root 변환(local)이다. root motion이 root 트랙 없는 클립에 쓰고, 역을 component
+    // 공간 변환에 쓴다(Docs/Design/AnimationRuntime 6.1절).
+    const Transform3f& RootReference() const noexcept {
+        return rootReference_;
+    }
+
+    // RootReference()의 역이다(UE FTransform::Inverse — scale 성분이 모두 거의 0이면 항등).
+    const Transform3f& RootToComponent() const noexcept {
+        return rootToComponent_;
+    }
+
 private:
     friend Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
                                          const ClipPlayback& playback, Name retargetSource,
                                          ClipBinding& out, ClipBindingReport& report) noexcept;
 
     Array<ClipTrackBinding> tracks_;
+    Transform3f rootReference_;
+    Transform3f rootToComponent_;
     int32 rootTrack_ = -1;
     uint32 boneCount_ = 0;
 };

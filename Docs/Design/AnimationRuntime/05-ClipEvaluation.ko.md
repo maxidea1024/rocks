@@ -27,7 +27,7 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleto
   - 리타깃 없음은 `retarget = false`로 표시한다(그 본은 방식 계산을 건너뛴다).
 - **root 트랙.** `trackToBone[k] == 0`인 트랙 번호(없으면 −1)다. UE는 트랙 0이 root라고 본다(`AnimationDecompression.cpp:76` — UE 압축 데이터는 스켈레톤 번호 순). Rocks 쿠킹 트랙은 본 이름 순이라 찾아 둔다. 메시 본 0은 스켈레톤 본 0이다(`MergeBoneHierarchy`가 root 일치를 요구한다).
 - **넣지 않는 UE 기능.** UE `GetRetargetTransforms`는 이름이 None이고 클립 자체 리타깃 원본 pose(`RetargetSourceAssetReferencePose` — 원본 메시 기준 pose 사본)가 있으면 그것을 쓴다(`AnimSequence.cpp:2375–2379`). Rocks 클립에는 그 필드가 없다(EditorMetadata 5.16절·UnrealExchange 7장). 리타깃 끄기(`bDisableRetargeting` — 모든 본을 Animation 방식으로, 원본 pose로 시작)와 호환 스켈레톤 원본 방식(`GetUseRetargetModesFromCompatibleSkeleton`)도 넣지 않는다(재매핑이 범위 밖 — 1.1절).
-- 질의: `TrackCount()`, `Track(k)`(`const ClipTrackBinding&`), `RootTrack()`, `BoneCount()`(연결 본 수 — 평가가 버퍼 길이를 대조한다).
+- 질의: `TrackCount()`, `Track(k)`(`const ClipTrackBinding&`), `RootTrack()`, `BoneCount()`(연결 본 수 — 평가가 버퍼 길이를 대조한다), `RootReference()`·`RootToComponent()`(스켈레톤 기준 root와 그 역 — root motion, 6.1절).
 
 ## 5.2 pose 평가 `EvaluateClipPose`
 

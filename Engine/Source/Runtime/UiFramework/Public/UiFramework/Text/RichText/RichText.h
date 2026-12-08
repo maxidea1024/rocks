@@ -148,6 +148,9 @@ public:
 protected:
     // 링크 초점 자식은 누름을 받지 않는다(자식 끝에 둔다 — 레이블·인라인 Element만 hit 대상).
     Span<const SharedPtr<Element>> HitTestChildren() const noexcept override;
+    // 언어가 바뀌었거나 처음 잰다: 그 창의 언어로 다시 풀어 글자가 바뀌었을 때만 다시 분석한다
+    // (Docs/Design/Localization 9.2b절 LZ2b4b1). 다시 분석이 실패하면 Error 로그와 앞 화면이다.
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
 
 private:
     friend class RichTextLinkTarget;
@@ -201,6 +204,15 @@ private:
     };
 
     Result<void> Rebuild() noexcept;
+    // 푼 마크업 source로 다시 분석한다. 실패하면 앞 화면 그대로다 — 레이블을 이미 바꾼 뒤의
+    // 실패(셰이핑 뒤 할당 실패 등)는 마지막으로 보인 글자(shownSource_)로 다시 만들어 되돌린다.
+    Result<void> RebuildFrom(StringView source) noexcept;
+    // RebuildFrom의 본체다. labelTouched는 레이블을 바꾸기 시작했으면 참이 된다.
+    Result<void> BuildFrom(StringView source, bool& labelTouched) noexcept;
+    // 문구를 이 요소의 창 언어로 푼다(트리 밖이면 원문, 빈 문구는 빈 글자). 해석 실패는
+    // ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담으므로 성공으로 본다 — 메모리 부족만
+    // 오류다.
+    Result<void> ResolveSource(String& out) const noexcept;
     ResolvedStyle Resolve(const RichTextRunStyle& style) const noexcept;
     // 객체의 기준선 위·아래다(baselineOffset이 비면 문단 글자 상자 가운데).
     void ObjectExtent(const ObjectRecord& object, Vec2 size, float& ascent,
@@ -262,6 +274,8 @@ private:
     SharedPtr<RichTextIconDecorator> iconDecorator_;
     SharedPtr<RichTextLinkDecorator> linkDecorator_;
     SharedPtr<TextLabel> label_;
+    // 마지막으로 분석한 푼 마크업이다(언어 전환에 글자가 같으면 다시 분석하지 않는다).
+    String shownSource_;
     String plain_;
     String accessible_;
     String altText_;
