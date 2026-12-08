@@ -23,7 +23,7 @@
 
 ## 8.2 API
 
-`World/Physics/`에 둔다. 장면 API는 UE `FConstraintInstance` 필드 값을 그대로 받고(단위 cm·kg·초·도), Chaos 배율·단위 변환은 장면이 한다(PMD25). 컴포넌트는 값을 복사만 한다.
+`World/Physics/`에 둔다. 장면 API는 UE `FConstraintInstance` 필드 값을 그대로 받고(단위 cm·kg·초·도), Chaos 배율·단위 변환은 장면이 한다(PMD25). 컴포넌트는 값을 복사만 한다. 컴포넌트가 영속·편집하는 값 형식(`ConstraintMotion`·`ConstraintSoftLimit`·`ConstraintLimits`, PH8c의 `AngularDriveMode`·`ConstraintDrive`·`ConstraintDrives`, PH8d의 끊김 값)은 `ROCKS_ENUM`·`ROCKS_STRUCT`이고 필드는 `ROCKS_PROPERTY(Edit, Category = "Constraint")`다(CM14b — 형식마다 파일 하나, 안정 ID는 `World.rocksids.json`).
 
 ```cpp
 // PhysicsConstraintHandle.h — body handle과 같은 칸 번호·세대(세대 0 = 없음, 저장하지 않음).
@@ -44,13 +44,14 @@ struct ConstraintLimits {
     ConstraintSoftLimit swingSoft{true, 50, 5, 0}, twistSoft{true, 50, 5, 0};
 };
 struct ConstraintDrive {              // UE FConstraintDrive
-    double stiffness = 50; double damping = 1; double maxForce = 0;       // 0 = 무제한
+    double stiffness = 50; double damping = 1; double maxForce = 0;       // 0 = 무제한. 가속도 방식이면
+                                          // cm/s²·rad/s²(유효 질량을 곱한다), 힘 방식이면 kg·cm/s²·kg·cm²/s²
     bool positionDrive = false; bool velocityDrive = false;
 };
 struct ConstraintDrives {
     Vec3d positionTarget, velocityTarget;                                 // cm, cm/s(부모 frame)
     ConstraintDrive linearX, linearY, linearZ; bool linearAccelerationMode = true;
-    Quatd orientationTarget = Identity; Vec3d angularVelocityTarget;      // rev/s(UE 값 — 장면이 ×2π)
+    Rotator<double> orientationTarget; Vec3d angularVelocityTarget;       // 도(UE FRotator), rev/s(UE 값 — 장면이 ×2π)
     AngularDriveMode angularMode = Slerp;
     ConstraintDrive twist, swing, slerp; bool angularAccelerationMode = true;
     bool solverValues = false;        // 참이면 Chaos 값 그대로(각 ×1.5 없음 — UE PhysicsHandle 경로)
@@ -96,8 +97,9 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 
 ## 8.3 수명
 
+- **setter 깨움(PMU7 닫음).** setter(한계·frame·drive·충돌 끔·끊김)는 body를 깨우지 않는다(UE — 게임 스레드 setter(`CI`)와 Chaos `SetJointConstraintSettings`(`CH/Private/Chaos/PBDRigidsEvolutionGBF.cpp:1513–1543`) 모두 깨움이 없다). 잠든 body에 새 목표를 바로 걸려면 호출자가 `SetBodyAwake`를 부른다. 움직이는 kinematic anchor는 Jolt가 묶인 Dynamic body를 깨운다(8.4절).
 - **생성.** 둘 다 잠든 Dynamic body면 그대로 두고, 아니면 Static이 아닌 쪽을 깨운다(UE는 생성이 두 body를 깨우고 둘 다 잠들어 있었을 때만 다시 재운다 — `AreAllSleeping`은 월드·Static·Kinematic에 거짓이라 그 상대와 묶인 body는 깨어난다, `CI:631–663`). 충돌 끔이면 ignore 쌍을 더한다. frame은 scale 1이어야 한다(호출자가 곱하지 않은 scale을 조용히 버리지 않는다 — InvalidArgument).
-- **body가 사라질 때.** `DestroyBody`는 그 body를 쓰는 Jolt constraint를 먼저 떼고 칸은 남긴다(`attached` 거짓 — 통지 없음). 다시 붙이지 않는다: body 재생성(2.3.1절)은 handle이 바뀌므로 소유자가 물리 상태 변경 통지(`ComponentPhysicsStateChange`)에서 지우고 다시 만든다(UE `OnConstrainedComponentTerm`·`InitComponentConstraint`). weld된 자식은 자기 body가 없으므로(weld 때 body를 지운다) 같은 길로 떨어지고, 소유자가 weld 루트 body와 합성한 frame으로 다시 만든다(UE `WeldParent` 기준 frame). setter는 떨어진 constraint에서도 값을 저장하고 성공한다.
+- **body가 사라질 때.** `DestroyBody`는 그 body를 쓰는 Jolt constraint를 먼저 떼고 칸은 남긴다(`attached` 거짓 — 통지 없음). 다시 붙이지 않는다: body 재생성(2.3.1절)은 handle이 바뀌므로 소유자가 물리 상태 변경 통지(`ComponentPhysicsStateChange`)에서 지우고 다시 만든다(UE `OnConstrainedComponentTerm`·`InitComponentConstraint`). weld된 자식은 자기 body가 없으므로(weld 때 body를 지운다) 같은 길로 떨어진다. weld·unweld는 물리 상태 변경 통지를 내지 않으므로(UE `FBodyInstance::Weld`도 자식 actor를 `ReleaseActor`할 뿐이다 — `E/Private/PhysicsEngine/BodyInstance.cpp:2018–2019`) 소유자는 자동으로 다시 만들지 않고, 다시 묶으려면 소유자가 weld 루트 body로 다시 만든다(UE `InitComponentConstraint` — CM14b1 컴포넌트 규칙). `DestroyConstraint`도 body를 깨우지 않는다(UE Chaos 제거는 island 잠듦을 다시 볼 뿐이다). setter는 떨어진 constraint에서도 값을 저장하고 성공한다.
 - **질량 중심이 옮겨질 때.** Jolt frame은 질량 중심 기준이라 `SetBodyGeometry`·weld·unweld(루트)·질량 중심 이동 덮어쓰기 뒤에 Jolt `Constraint::NotifyShapeChanged(body, Δ질량 중심)`을 부른다(`J/Constraints/Constraint.h:162–166`, `SixDOFConstraint.cpp:206–212` — warm start·motor·끊김 상태가 그대로다). 장면은 body 원점 frame을 저장해 두고 이 통지로 Jolt frame만 옮긴다. teleport는 할 일이 없다(frame은 body 공간).
 - **운동 종류.** Static·Kinematic body와도 그대로 둔다(Jolt가 무한 질량으로 푼다).
 - **끊김.** Jolt constraint를 끄고(`SetEnabled(false)`) 칸·ignore 쌍은 남긴다(UE). `DestroyConstraint`가 ignore 쌍까지 지운다.
@@ -111,11 +113,12 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 - **선형 soft.** Limited 축에만 `mLimitsSpringSettings[축] = MassNormalizedStiffnessAndDamping(k × 1.5, c × 1.2)`를 넣는다. Locked·Free 축은 spring 0이다(Jolt는 고정 축에도 spring을 걸고, spring이 하나라도 있으면 점 구속을 쓰지 않는다 — `SixDOFConstraint.cpp:389–412`, `.h:233`). Jolt는 stiffness 0이면 spring을 쓰지 않는다(`J/Constraints/SixDOFConstraint.cpp:303–308`) — damping만 있는 soft는 hard가 된다(Free 강등 조건이 아니면).
 - **각 soft·반경 선형 한계·한계 restitution.** Jolt에 없다(`SixDOFConstraint.h:81–83` 회전 spring 미지원, 선형 한계는 축마다 상자). PH8e에서 Jolt를 넓힌다(PMD27). 그 전에는 각 soft를 hard로, Limited 축 둘 이상을 상자로, restitution을 0으로 두고 프로세스마다 한 번 Warning을 남긴다(조용한 대체 금지). UE 기본 각 soft 값(50 × 100000 가속도 — 약 356 Hz)은 60 Hz step에서 hard와 거의 같다.
 - **drive.** 축마다 위치·속도 표지로 motor 상태를 고른다(UE는 stiffness를 위치 drive에서만, damping을 속도 drive에서만 쓴다): 위치만 → `Position`에 damping 0(F = k(xt − x)), 속도만 → `PositionAndVelocity`에 stiffness 0(F = c(vt − v) — Jolt `Velocity`는 hard라 쓰지 않는다), 둘 다 → `PositionAndVelocity`(F = k(xt − x) + c(vt − v)), 없음 → `Off`. Locked 축의 motor는 `Off`이고, SLERP는 회전 축 하나라도 Locked면 세 회전 motor를 모두 `Off`로 둔다(UE — Jolt는 고정 축에도 motor를 걸어 잠금과 싸우고 끊김 충격량을 부풀린다, `SixDOFConstraint.cpp:388–445`). 속도만인 회전 축도 Jolt 위치 motor 표지를 켜므로(`:295–301`) 다른 축의 위치 drive와 섞이면 오차 투영이 사원수 전체로 바뀐다(`:503–543` — twist만 위치일 때 조금 다르다, 8.7절). spring은 가속도 방식이면 `MassNormalizedStiffnessAndDamping`, 힘 방식이면 `StiffnessAndDamping`(선형 kg/s²·kg/s는 SI와 같은 값, 각은 ×1e-4). 각 drive는 ×1.5(`solverValues`면 그대로). SLERP는 세 회전 motor에 slerp 값, TwistAndSwing은 `RotationX`에 twist·`RotationY/Z`에 swing 값이다. 세 회전 motor가 모두 위치면 Jolt는 사원수 오차 전체로 푼다(`SixDOFConstraint.cpp:499–549` — SLERP와 같은 뜻, TwistAndSwing은 축마다 값이 다를 때 UE 분해와 조금 다르다).
-- **최대 힘.** 0 → 무제한(±`FLT_MAX`). 힘 방식은 kg·cm/s² → N(×0.01)·토크 ×1e-4. 가속도 방식은 UE처럼 유효 질량을 곱해야 하는데 Jolt 한도는 정규화가 없다 — PH8c에서 Jolt `MotorSettings`에 질량 정규화 한도 표지를 더한다(PMD27, 어댑터 경계 10절 수정 항목).
-- **목표.** 목표는 constraint 공간 값이라 축 재배치 A를 하지 않고(frame이 이미 A로 옮겨졌다) 성분 그대로 단위만 바꾼다: 위치 cm → m, 속도 cm/s → m/s, 자세 사원수 성분 그대로(`SetTargetOrientationCS`), 각속도 rev/s × 2π. twist·swing 각도 읽기도 같다. 월드 공간 출력(힘·토크)만 A로 되돌린다. 공간: Jolt 선형 motor는 body 1(부모) constraint 공간이라 UE 선형 목표(부모 frame)와 같다. Jolt 회전 motor는 body 2(자식) constraint 공간이라(`SixDOFConstraint.h:169–193`) TwistAndSwing 각속도(자식 축)는 그대로, SLERP 각속도(부모 frame)는 고정 스텝마다 `Update` 전에 현재 상대 자세의 역으로 돌려 넣는다.
+- **최대 힘.** 0 → 무제한(±`FLT_MAX`). 힘 방식은 kg·cm/s² → N(×0.01)·토크 kg·cm²/s² → N·m(×1e-4). 가속도 방식은 UE처럼 그 축의 hard 유효 질량(1/(J M⁻¹ Jᵀ), spring softness 없음 — UE `ConstraintHardIM`, `JS:2995–3019`)을 곱한다: Jolt `MotorSettings::mMassNormalizedLimits`(Rocks 수정 — PMD27·PMD28, 어댑터 경계 10.7절)가 참이면 `SixDOFConstraint`가 drive 상태(`Velocity`·`Position`·`PositionAndVelocity`) motor 한도에 그 질량을 곱한다. 단위는 선형 cm/s² → m/s²(×0.01), 각 rad/s² 그대로다.
+- **값 검증.** stiffness·damping·maxForce는 0 이상 유한(≤ 1e30 — 한계와 같은 상한), 목표는 유한(위치·속도 ≤ 1e30 cm, 각도·각속도도 같은 상한)이다(InvalidArgument).
+- **목표.** 목표는 constraint 공간 값이라 축 재배치 A를 하지 않고(frame이 이미 A로 옮겨졌다) 성분 그대로 단위만 바꾼다: 위치 cm → m, 속도 cm/s → m/s, 자세는 `Rotator::ToQuaternion`(UE와 같은 식)의 사원수 성분 그대로(`SetTargetOrientationCS`), 각속도 rev/s × 2π. twist·swing 각도 읽기도 같다. 월드 공간 출력(힘·토크)만 A로 되돌린다. 공간: Jolt 선형 motor는 body 1(부모) constraint 공간이라 UE 선형 목표(부모 frame)와 같다. Jolt 회전 motor는 body 2(자식) constraint 공간이라(`SixDOFConstraint.h:169–193`) TwistAndSwing 각속도(자식 축)는 그대로, SLERP 각속도(부모 frame)는 고정 스텝마다 kinematic 목표를 넣은 뒤·`Update` 전에 현재 상대 자세(`GetRotationInConstraintSpace` — body 2 constraint 공간의 body 1 기준 회전 q)의 역으로 돌려(ω자식 = q⁻¹ω부모) `SetTargetAngularVelocityCS`로 넣는다. 그런 constraint 수를 세어 0이면 돌지 않는다.
 - **충돌 끔.** 장면이 (낮은 칸, 높은 칸) 쌍의 수를 센다(같은 쌍 constraint 여럿). 판정은 Jolt `GroupFilter`다: ignore 쌍이 있는 body만 `CollisionGroup`(장면 filter 하나, group ID = 칸 번호)을 갖고 filter가 쌍 표를 본다. 쌍이 없어지면 group을 뗀다. `Body::sFindCollidingPairsCanCollide`가 broadphase 쌍마다 접촉 cache 재사용 전에 보므로(`J/Body/Body.inl:74–75`) 쉬고 있는 접촉에도 바로 듣는다 — `ElementSimFilter`(narrow phase, cache 재사용 뒤 — `PhysicsSystem.cpp:1098, 1123`)에 두지 않는다. Rocks는 아직 `CollisionGroup`을 쓰지 않는다(겹침 없음).
 - **끊김·힘 읽기.** Jolt getter는 경우마다 공간이 다르다(점·Euler 부분은 월드 벡터, 아니면 축별 스칼라 — swing·twist 축은 motor 축과 다르고 회전 motor는 body 2 축 — `SixDOFConstraint.h:196–203`). 그래서 PH8d에서 Jolt `SixDOFConstraint`에 마지막 step의 월드 공간 선형·각 충격량 합(Σλᵢ·축ᵢ, 한계·motor 포함)을 돌려주는 함수를 더한다(PMD27 — UE도 월드 벡터 합이다, `CH/Private/Chaos/Joint/PBDJointSolverGaussSeidel.cpp:1255, 1321`). 고정 스텝마다 `Update` 뒤(장면은 스텝당 collision step 1 — substep dt = 스텝 dt) 끊김 표지가 켜진 constraint의 선형 충격량 크기 / dt를 힘(N → kg·cm/s² ×100), 각 충격량 크기 / dt를 토크(N·m → ×1e4)로 문턱과 비교한다. 같은 값이 `ReadConstraint` 힘·토크다(자식이 받는 쪽 — 부호는 PH8d에서 UE `PBDJointContainerSolver.cpp:271–274`로 맞춘다). UE는 위치 반복마다 보고 Jolt는 스텝의 속도 충격량 합이다(순간 최대값 차이 — 8.7절). 넘으면 8.3절 끊김을 하고 통지를 쌓는다.
-- **anchor body.** `CreateAnchorBody`는 Kinematic body(작은 구, 질의·시뮬레이션 참여 bit 없음, 움직이는 broadphase 층, 컴포넌트 없음 — 질의·접촉·결과 반영에 나오지 않는다)다. 6장 층 구성에서 쌍이 하나도 없는 층을 쓰고, kinematic 목표 경로(3.3절)가 그 층에서도 도는지 PH8c 시험으로 확인한다. `SetBodyTransform(…, TeleportMode::None)`이 kinematic 목표로 옮기고(3.3절) `DestroyBody`로 지운다. 월드 고정은 anchor가 아니라 `sFixedToWorld`다.
+- **anchor body.** `CreateAnchorBody(transform)`는 `CreateBody`와 같은 길로 Kinematic·`NoCollision`·작은 구(`AnchorSphereRadius` 1 cm — Kinematic이라 질량은 쓰이지 않는다)·컴포넌트 없음 body를 만든다. 참여 bit가 없어 QueryOnly broadphase 층이고(6.1절 — 쌍이 하나도 없다) 질의·접촉·결과 반영에 나오지 않는다. transform은 scale 1이어야 한다. `SetBodyTransform(…, TeleportMode::None)`이 kinematic 목표로 옮기고(3.3절) `DestroyBody`로 지운다. 움직이는 anchor는 active라 Jolt가 묶인 잠든 Dynamic body를 깨운다(`J/Constraints/TwoBodyConstraint.cpp`의 `BuildIslands`). 월드 고정은 anchor가 아니라 `sFixedToWorld`다.
 
 ## 8.5 끊김 통지
 
@@ -128,7 +131,7 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 |---|---|---|---|
 | PH8a | 이 장 | CM14b 요청 | 리뷰어 1명 반영 |
 | PH8b(완료) | handle·desc 형식, 생성·파괴·frame·한계(hard·선형 soft)·월드 고정·충돌 끔·`ReadConstraint`(각도), body 삭제·질량 중심 이동 통지, 깨움 | PH8a | 축마다 Locked·Limited·Free 거동, Swing1·Swing2·Twist 축 대응(UE 축 정의), 한계 강등·승격 순서, Locked 축에 spring 없음, 월드 고정·자식 null frame 교환, 충돌 끔 쌍 수·쉬고 있는 접촉에서 켜고 끄기, body 삭제 뒤 `attached` 거짓, 질량 중심 이동 뒤 같은 월드 frame(월드 고정 포함), 오류 표 |
-| PH8c | drive(선형·각, 위치·속도, SLERP·TwistAndSwing, 가속도·힘 방식), Jolt 질량 정규화 한도, 목표 변경 깨움, `CreateAnchorBody` | PH8b | 위치 drive 수렴·속도 drive 정상 속도(가속도 방식은 질량 무관), 목표 공간(선형 부모 frame, SLERP·TwistAndSwing 각속도), Locked 축 drive 꺼짐, 최대 힘 한도, `solverValues`, anchor로 끄는 body(PhysicsHandle 기본값) |
+| PH8c(완료) | drive(선형·각, 위치·속도, SLERP·TwistAndSwing, 가속도·힘 방식), Jolt 질량 정규화 한도, setter 깨우지 않음(PMU7 닫음), `CreateAnchorBody` | PH8b | 위치 drive 수렴·속도 drive 정상 속도(가속도 방식은 질량 무관), 목표 공간(선형 부모 frame, SLERP·TwistAndSwing 각속도), Locked 축 drive 꺼짐, 최대 힘 한도, `solverValues`, anchor로 끄는 body(PhysicsHandle 기본값) |
 | PH8d | Jolt 월드 충격량 합 함수, 끊김 문턱·통지, `ReadConstraint` 힘·토크 | PH8c | 문턱 넘는 하중에서 끊김·한 번 통지·통지 안 지우기·앞 통지가 지운 것 건너뛰기, 끊긴 뒤 setter WrongContext·충돌 끔 유지, 끊기지 않는 하중, 힘 공간·부호(매단 무게 = 중력) |
 | PH8e | Jolt 확장: 각 soft limit(twist·swing spring), 반경 선형 한계(원기둥·구), 한계 restitution | PH8d | UE 모양 시험(구·원기둥 반지름, soft 각 진동), Warning 없어짐 |
 

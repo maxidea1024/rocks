@@ -20,6 +20,7 @@ JPH_IMPLEMENT_SERIALIZABLE_NON_VIRTUAL(MotorSettings)
 	JPH_ADD_ATTRIBUTE(MotorSettings, mMaxForceLimit)
 	JPH_ADD_ATTRIBUTE(MotorSettings, mMinTorqueLimit)
 	JPH_ADD_ATTRIBUTE(MotorSettings, mMaxTorqueLimit)
+	JPH_ADD_ATTRIBUTE(MotorSettings, mMassNormalizedLimits) // Rocks modification
 }
 
 void MotorSettings::SaveBinaryState(StreamOut &inStream) const
@@ -29,6 +30,7 @@ void MotorSettings::SaveBinaryState(StreamOut &inStream) const
 	inStream.Write(mMaxForceLimit);
 	inStream.Write(mMinTorqueLimit);
 	inStream.Write(mMaxTorqueLimit);
+	inStream.Write(mMassNormalizedLimits); // Rocks modification
 }
 
 void MotorSettings::RestoreBinaryState(StreamIn &inStream)
@@ -38,6 +40,7 @@ void MotorSettings::RestoreBinaryState(StreamIn &inStream)
 	inStream.Read(mMaxForceLimit);
 	inStream.Read(mMinTorqueLimit);
 	inStream.Read(mMaxTorqueLimit);
+	inStream.Read(mMassNormalizedLimits); // Rocks modification
 }
 
 JPH_NAMESPACE_END
