@@ -81,7 +81,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 50);
+    REQUIRE(types.Size() == 51);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -207,8 +207,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 후처리 사슬 CS 일곱(histogram·노출·CombineLUT·bloom 둘·TAA 둘)과 PS 셋(tone map·FXAA·
         // spatial upscale)이다(29장 RS6a–d).
         constexpr usize PostChainTypeCount = 10;
-        // sky light capture CS 넷(30.2절 RS7a1)이다.
-        constexpr usize SkyLightCaptureTypeCount = 6;
+        // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
+        // cube 복사 CS 하나(RS7b5b)다.
+        constexpr usize SkyLightCaptureTypeCount = 7;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
         REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
                                            InstanceCullTypeCount + HeightFogTypeCount +

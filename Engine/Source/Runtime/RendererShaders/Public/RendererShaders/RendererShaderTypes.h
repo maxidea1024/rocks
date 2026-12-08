@@ -148,6 +148,9 @@ ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
 // 복사한다 (cubeTarget).
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
+// 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
+// 쓴다(captureTarget).
+ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
 inline constexpr char SkyCaptureTargetName[] = "captureTarget";
 inline constexpr char SkyCubeTargetName[] = "cubeTarget";
 inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";

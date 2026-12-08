@@ -63,6 +63,8 @@ constexpr AssetId MaterialAsset{Guid{0x52534d4154000000ull, 2}};
 // 지정 cube 시험 텍스처다(Renderer 30.3절 RS7b5a — cube와 cube가 아닌 2D).
 constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
 constexpr AssetId FlatAsset{Guid{0x52534d4150000000ull, 4}};
+// GPU mip이 없는 cube(쿠킹 mip 수 ≤ 건너뛴 선택 mip 수 — RS7b5b)다.
+constexpr AssetId NoMipCubeAsset{Guid{0x52534e4d43000000ull, 5}};
 
 class SceneActor final : public Actor {
     ROCKS_NATIVE_TYPE(SceneActor, Actor, 0x7a1e5c03b94d2f18ull, 0x93c4e8a17b2d6f50ull)
@@ -81,6 +83,9 @@ struct FakeResources final : public RenderSceneResources {
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
         graphics::TextureDimension dimension = graphics::TextureDimension::TextureCube;
+        // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
+        uint32 textureMips = 3;
+        uint32 textureBaseMip = 1;
     };
 
     Result<void> AcquireMesh(AssetId mesh) noexcept override {
@@ -138,6 +143,8 @@ struct FakeResources final : public RenderSceneResources {
 
         out.state = entry->textureState;
         out.dimension = entry->dimension;
+        out.mips = entry->textureMips;
+        out.baseMip = entry->textureBaseMip;
         out.handle.slot = TextureSlot(texture);
         return true;
     }
@@ -1212,7 +1219,7 @@ TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
     const render::SceneChangeList& ready = frame.packets[0].changes;
     CHECK(ready.skyLightChanged && ready.pendingLoads == 0);
     CHECK(ready.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
-    CHECK(Near(ready.skyLight.sourceCubemapAngle, 90.0));
+    CHECK(Near(ready.skyLight.sourceCubemapAngle, 90.0) && ready.skyLight.cubemapMips == 2);
     // 거부되면 다시 보낸다(아직 렌더러가 쥔 cube가 아니다).
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
@@ -1245,6 +1252,26 @@ TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
           rig.resources.Find(CubeAsset)->releases == 1);
     rig.connection->Commit(true);
 
+    // GPU mip이 없는 Ready cube도 쓸 수 없다(렌더러 import 선언이 0이 된다 — Warning 뒤 null).
+    FakeResources::Entry& noMip = rig.resources.Ensure(NoMipCubeAsset);
+    noMip.textureState = TextureRenderState::Ready;
+    noMip.textureMips = 1;
+    noMip.textureBaseMip = 1;
+    REQUIRE(setCubemap(NoMipCubeAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    CHECK(warnings.count == 3);
+    CHECK(!frame.packets[0].changes.skyLightChanged ||
+          frame.packets[0].changes.skyLight.cubemap.IsNull());
+    rig.connection->Commit(true);
+    REQUIRE(setCubemap(FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(rig.resources.Find(NoMipCubeAsset)->users == 0);
+
     // 빼면 sky를 끄고 남은 텍스처 사용자도 놓는다.
     REQUIRE(rig.world->DestroyComponent(sky));
     REQUIRE(rig.Frame(frame));
@@ -1255,7 +1282,8 @@ TEST(WorldIntegration_RenderSceneSkyLightCubemap) {
     CHECK(rig.resources.Find(FlatAsset)->users == 0 && rig.connection->LiveTextures() == 0);
     rig.connection->Commit(true);
     (void)logs.Pump();
-    CHECK(warnings.count == 2);
+    // 빈 cube·Flat·mip 없는 cube·Flat으로 되돌림이 하나씩이다.
+    CHECK(warnings.count == 4);
 }
 
 // 지정 cube 반사 capture(Renderer 30.3절 RS7b5a): 텍스처가 올라오는 동안 추가를 미루고(적재 중으로
@@ -1284,7 +1312,7 @@ TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {
     const render::RenderReflectionCaptureDesc& desc =
         frame.packets[0].changes.reflectionCaptureAdds[0].desc;
     CHECK(desc.source == render::RenderReflectionCaptureSource::SpecifiedCubemap);
-    CHECK(desc.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    CHECK(desc.cubemap.slot == rig.resources.TextureSlot(CubeAsset) && desc.cubemapMips == 2);
     CHECK(Near(desc.sourceCubemapAngle, 45.0) && frame.packets[0].changes.pendingLoads == 0);
     rig.connection->Commit(true);
     CHECK(rig.resources.Find(CubeAsset)->users == 1 && rig.connection->LiveTextures() == 1);

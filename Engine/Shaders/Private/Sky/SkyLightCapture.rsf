@@ -15,6 +15,9 @@
 //   CopySceneColorToCubeFaceColorPS + PremultiplyCubeMipAlpha — half 범위로 자르고, sky light가 있으면 α = 1 −
 //   smoothstep(0.8 D, D, 거리), rgb × α).
 // - ReflectionCaptureCopyCompute: cube array를 키울 때 옛 배열 mip 하나의 층을 새 배열로 복사한다.
+// 지정 cube(30.3절 RS7b5b)는 capture CS 대신 아래 CS가 capture cube mip 0을 채우고 이후 단계는 같다.
+// - SkyCubemapCopyCompute: UE CopyCubemapToCubeFaceColorPS — 방향을 Z축으로 돌려 원본 cube mip 0을 bilinear로 표본하고,
+//   아래 반구를 덮고(sky light — 비율이 음수가 아닐 때 lerp), α 1, [0, half 최대]로 자른다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SkyLightPassConstants.rsh"
@@ -348,4 +351,28 @@ void ReflectionCaptureCopyCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     cubeTarget[id] = copySource.Load(int4(id, 0));
+}
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void SkyCubemapCopyCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = uint(SkyLightPass.capture.x);
+    if (id.x >= size || id.y >= size) {
+        return;
+    }
+
+    const float2 scaledUv = (float2(id.xy) + 0.5) / float(size) * 2.0 - 1.0;
+    float3 direction = SkyCubemapVector(scaledUv, id.z);
+    // Z축 회전(UE: xy = (dot(xy, (cos, −sin)), dot(xy, (sin, cos))))이다.
+    const float2 sinCos = SkyLightPass.sourceRotation.xy;
+    direction.xy = float2(dot(direction.xy, float2(sinCos.y, -sinCos.x)), dot(direction.xy, sinCos));
+    float3 color = cubeSource.SampleLevel(cubeSourceSampler, direction, float(SkyLightPass.mip.w)).rgb;
+    const float coverage = SkyLightPass.lowerHemisphere.w;
+    if (coverage >= 0.0 && direction.z < 0.0) {
+        color = lerp(color, SkyLightPass.lowerHemisphere.rgb, saturate(coverage));
+    }
+
+    const float3 positive = SkyLightPositive(float4(color, 1.0)).rgb;
+    captureTarget[id] = float4(min(positive, float3(ReflectionCaptureHalfMax, ReflectionCaptureHalfMax,
+                                                    ReflectionCaptureHalfMax)),
+                               1.0);
 }
