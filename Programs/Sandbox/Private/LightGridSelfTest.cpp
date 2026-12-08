@@ -60,11 +60,12 @@ render::RenderLightDesc SpotLight(const Vec3d& offset, const Vec3d& facing, doub
     return desc;
 }
 
-// 셀 목록(GPU)에 local 광원 light가 있는가다.
-bool ListHas(Span<const uint32> grid, uint32 cells, uint32 start, uint32 count,
+// 셀 목록(GPU)에 항목 light(local 광원 또는 반사 capture 번호)가 있는가다. headerCells는 머리
+// 수(가상 셀 — capture가 있으면 셀 × 2)다.
+bool ListHas(Span<const uint32> grid, uint32 headerCells, uint32 start, uint32 count,
              uint32 light) noexcept {
     for (uint32 entry = 0; entry < count; ++entry) {
-        if (grid[cells * render::LightGridHeaderUints + start + entry] == light) {
+        if (grid[headerCells * render::LightGridHeaderUints + start + entry] == light) {
             return true;
         }
     }
@@ -85,7 +86,8 @@ GridTally CompareGrid(const render::RenderView& view, const render::ViewLightGri
                       Span<const uint32> grid, Allocator& allocator) noexcept {
     GridTally tally;
     const render::LightGridLayout& layout = lightGrid.layout;
-    const uint32 cells = layout.CellCount();
+    // 머리 수다(반사 capture가 있으면 셀 × 2 — 뒤 벌은 capture 목록, Renderer 30.3절 RS7b3).
+    const uint32 cells = layout.VirtualCellCount();
     render::LightGridReference strict(allocator);
     render::LightGridReference wide(allocator);
     if (!render::BuildLightGridReference(view, lightGrid, render::LightGridReferenceMargin,
@@ -136,6 +138,8 @@ GridTally CompareGrid(const render::RenderView& view, const render::ViewLightGri
 struct Scenario {
     const char* label = "";
     Span<const render::RenderLightAdd> lights;
+    // 반사 capture(30.3절 RS7b3 — 머리 두 벌·capture 목록 대조)다.
+    Span<const render::RenderReflectionCaptureAdd> captures;
     Span<const render::ViewDesc> views;
     // 셀당 용량(넘침 시나리오는 작다).
     uint32 maxLightsPerCell = render::LightGridDefaultMaxLightsPerCell;
@@ -158,6 +162,8 @@ void RunScenario(graphics::Device& device, Allocator& allocator, render::ShaderS
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 16;
     desc.lightGrid.maxLightsPerCell = scenario.maxLightsPerCell;
+    // 반사 capture는 한 프레임에 모두 찍는다(셰이딩 목록에 모두 들어간다 — 30.3절).
+    desc.reflectionCapturesPerFrame = 0;
     desc.lightGrid.pixelSize = scenario.pixelSize;
     desc.maxLightGridEntries =
         scenario.maxEntries != 0 ? scenario.maxEntries : device.Caps().limits.texelBufferElements;
@@ -170,6 +176,7 @@ void RunScenario(graphics::Device& device, Allocator& allocator, render::ShaderS
     packet.scene = scene;
     packet.views = scenario.views;
     packet.changes.lightAdds = scenario.lights;
+    packet.changes.reflectionCaptureAdds = scenario.captures;
     constexpr usize MaxViews = 4;
     render::RenderHandle dataHandles[MaxViews] = {};
     render::RenderHandle gridHandles[MaxViews] = {};
@@ -235,9 +242,13 @@ void RunScenario(graphics::Device& device, Allocator& allocator, render::ShaderS
                   "the uploaded light data equals the CPU packing");
         }
 
-        // grid 버퍼다(local 광원 0개면 (0, 0) 머리 하나).
-        const usize gridCount = lightGrid.localCount == 0 ? render::LightGridHeaderUints
-                                                          : lightGrid.layout.GridElements();
+        Check(lightGrid.captureCount == scenario.captures.Size() &&
+                  lightGrid.layout.headerSets == (scenario.captures.IsEmpty() ? 1u : 2u),
+              "every reflection capture is assigned and the capture headers follow");
+        // grid 버퍼다(local 광원·capture 0개면 (0, 0) 머리 하나).
+        const bool emptyGrid = lightGrid.localCount == 0 && lightGrid.captureCount == 0;
+        const usize gridCount =
+            emptyGrid ? render::LightGridHeaderUints : lightGrid.layout.GridElements();
         Array<uint32> grid(allocator);
         auto gridBuffer = handles.Buffer(gridHandles[index]);
         const bool gridRead = gridBuffer && grid.TryResize(gridCount) &&
@@ -251,7 +262,7 @@ void RunScenario(graphics::Device& device, Allocator& allocator, render::ShaderS
             continue;
         }
 
-        if (lightGrid.localCount == 0) {
+        if (emptyGrid) {
             Check(grid[0] == 0 && grid[1] == 0, "a view without local lights has an empty grid");
             continue;
         }
@@ -397,6 +408,33 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
     directional.lights = sunOnly;
     directional.views = Span<const render::ViewDesc>(views, 1);
     RunScenario(device, allocator, *set, directional);
+
+    // 반사 capture(30.3절 RS7b3): 겹친 sphere 둘·box 하나·먼 sphere 하나 — 광원과 함께,
+    // directional만인 장면과 함께(local 0 — capture 머리만으로 grid를 만든다).
+    render::RenderReflectionCaptureAdd captures[4];
+    const Vec3d captureOffsets[4] = {Vec3d(900.0, 100.0, 0.0), Vec3d(1100.0, -200.0, 50.0),
+                                     Vec3d(2500.0, 400.0, -100.0), Vec3d(9000.0, 0.0, 0.0)};
+    const double captureRadii[4] = {500.0, 1500.0, 0.0, 800.0};
+    for (uint32 index = 0; index < 4; ++index) {
+        captures[index].id = render::RenderReflectionCaptureId{SlotHandle{index, 1}};
+        captures[index].desc.position = Vec3d(CameraX, 0.0, 0.0) + captureOffsets[index];
+        captures[index].desc.influenceRadius = captureRadii[index];
+    }
+
+    // box는 scale (600, 300, 200)이다(영향 반경 |scale| — UE).
+    captures[2].desc.shape = render::RenderReflectionCaptureShape::Box;
+    captures[2].desc.boxScales = Vec3d(600.0, 300.0, 200.0);
+    captures[2].desc.influenceRadius = captures[2].desc.boxScales.Length();
+    captures[2].desc.worldToBox = Mat4d::Scale(Vec3d(1.0 / 600.0, 1.0 / 300.0, 1.0 / 200.0));
+    Scenario withCaptures = normal;
+    withCaptures.label = "reflection captures";
+    withCaptures.captures = captures;
+    RunScenario(device, allocator, *set, withCaptures);
+
+    Scenario capturesOnly = directional;
+    capturesOnly.label = "reflection captures without local lights";
+    capturesOnly.captures = captures;
+    RunScenario(device, allocator, *set, capturesOnly);
 
     Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
     return failures;

@@ -270,9 +270,11 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
             // C++ hook이 자기를 파괴·비활성화했으면 통로를 부르지 않는다.
             const ActorRecord* after = FindActorRecord(target.object);
             if (after != nullptr && after->state == ActorState::Playing && after->enabledApplied) {
-                ExternalLifecycleCall call;
-                call.hook = ExternalTickHookOf(target.hook);
+                ExternalLifecycleCall call = ExternalCall(ExternalTickHookOf(target.hook));
                 call.deltaSeconds = context.deltaSeconds;
+                call.paused = context.paused;
+                call.phase = static_cast<uint8>(context.phase);
+                call.frameIndex = context.frameIndex;
                 (void)RunExternalLifecycle(target.object, *ops, call);
             }
         }
@@ -332,9 +334,11 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
                    owner != nullptr && owner->state == ActorState::Playing && owner->enabledApplied;
         });
         if (live && live.Value()) {
-            ExternalLifecycleCall call;
-            call.hook = ExternalTickHookOf(target.hook);
+            ExternalLifecycleCall call = ExternalCall(ExternalTickHookOf(target.hook));
             call.deltaSeconds = context.deltaSeconds;
+            call.paused = context.paused;
+            call.phase = static_cast<uint8>(context.phase);
+            call.frameIndex = context.frameIndex;
             (void)RunExternalLifecycle(target.object, *ops, call);
         }
     }

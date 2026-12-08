@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 9(2026-12-08 — ST4e3 리뷰: `LostBulk`, `missing` 경로 점유·부모 디렉터리). 개정 8(ST4e3 설계).
+상태: 개정 10(2026-12-08 — ST4e4 a·b·c 분할, `WriteCopy`·`OpenFromCopy` 상세). 개정 9(ST4e3 리뷰).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -205,9 +205,8 @@ protected:
 **복구**(`AutosaveService::LoadRestoreTable` → `Restore(items)`)
 - 시작할 때 표가 있고 `restoreEnabled`가 참이면 항목을 셸에 알린다(고르기는 화면 몫 — ST8).
 - 고른 항목마다:
-  1. 원래 파일 지문을 `originalFingerprint`와 대조한다. 다르면(그 뒤 다른 경로로 저장됨) 진단 `StaleAutosave`로 거부하고 항목을 남긴다(새 파일을 낡은 사본으로 덮지 않는다).
-  2. 그 패키지가 열려 있으면 닫는다(패키지 닫기 규칙 — dirty면 화면이 확인한 `discard`).
-  3. `EditorPackageSet::OpenFromCopy(id, autosaveFile)`(19.9절)로 연다: 내용은 사본, 파일 이름·지문은 원래 파일(없으면 새 패키지 — 논리 경로로 unsaved), dirty다. 원래 파일은 바꾸지 않는다. 저장하면 원래 파일에 쓰고, 버리면 원래 파일이 그대로다.
+  1. 그 패키지가 열려 있으면 닫는다(패키지 닫기 규칙 — dirty면 화면이 확인한 `discard`).
+  2. `EditorPackageSet::OpenFromCopy(id, autosaveFile, logicalPath, originalFingerprint)`(19.9절 7)로 연다. 원래 파일 상태가 자동 저장 때와 다르면(그 뒤 다른 경로로 저장됨·지워짐·새 패키지가 저장됨) 진단 `StaleAutosave`로 거부하고 항목을 남긴다(새 파일을 낡은 사본으로 덮지 않는다). 내용은 사본, 파일 이름·지문은 원래 파일(없으면 새 패키지 — 논리 경로로 unsaved), dirty다. 원래 파일은 바꾸지 않는다. 저장하면 원래 파일에 쓰고, 버리면 원래 파일이 그대로다.
 - 성공한 항목은 표와 사본에서 지운다. 실패한 항목은 진단과 함께 돌려주고 표·사본에 남긴다. 사용자가 "버리기"를 고른 항목만 지운다.
 
 ### 19.8 결정
@@ -229,8 +228,16 @@ protected:
 3. `FindByPackage(ObjectHandle package) → const EditorPackageInfo*` — handle 표(HashMap).
 4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(19.5절 — 한 호출 안의 되돌리기 닫기는 묻지 않는다).
 5. `CheckFile(id) → Result<EditorFileCheck{Same, Modified, Missing, NotSaved}>`, `MarkMissing(id)`, `EditorPackageInfo::missing`(19.6절 — unsaved가 아니라 표지, `SetDirty` 거짓 무시).
-6. `WriteCopy(id, absolutePath, const SaveFieldWriter* fields, warnings, failure)` — 같은 id 사본(임시 → 교체, 재검증). `fields`가 있으면 저장 필드를 사본 직렬화에만 쓰고 집합의 객체는 바꾸지 않는다(구현: 쓰고 직렬화한 뒤 이전 값으로 되돌리며 기록·통지·dirty 없음). 세대·dirty·saves·정보·색인 불변.
-7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 색인의 원래 파일(없으면 unsaved), dirty.
+6. `WriteCopy(id, absolutePath, EditorCopyFields* fields, warnings, failure)` — 같은 id 사본을 absolutePath에 쓴다(ST4e4a).
+   - 쓰기는 저장과 같은 길이다: 임시 파일 `<사본>.<guid>.tmp` → `WritePackage`(같은 옵션 — bulk source는 패키지 저장소, override 집합, Tags·Build 의존 hook, ImportRecord) → 재검증(`VerifyPackageFile`·`ReadPackageForEdit`) → 교체. 부모 디렉터리는 만든다. 같은 디렉터리의 고아 임시 파일을 지운다(저장과 같은 경고).
+   - 세대·dirty·saves·정보(지문·파일 이름)·저장소 연결·색인·캐시는 그대로다(교체 뒤 할 일이 없다 — 실패하지 않는다). 잠금을 받지 않는다(Content 밖이고 색인을 바꾸지 않는다).
+   - `fields`(`EditorCopyFields` — `AssetDatabase/EditorCopyFields.h`)가 있으면 hook·직렬화 전에 `Write(registry, access, asset)`로 대표 에셋에 저장 필드를 쓰고, 직렬화 뒤(성공·실패, `Write` 실패 포함) `Restore`로 되돌린다. `Write`는 기록·통지·dirty를 만들지 않고(ResolveForWrite·Registry 참조 API — `WriteSaveFields`와 같은 규칙) `Restore`가 실패하지 않도록 이전 값을 쥐어 둔다. hook(Tags·Build 의존)은 쓴 필드를 본다.
+   - 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음·빈 경로·Content(어느 마운트든) 아래 경로 `InvalidPath` / `InvalidArgument`(색인·열기에 섞이지 않게 — byte 비교), Create 초기화 안 `Busy`, 열리지 않음 `NotFound`, 읽기 전용 `NewerVersion` / `Unsupported`, 미해결 import `MissingDependency` / `InvalidArgument`, 원래 파일이 열 때와 다른데(사라짐·바뀜·`missing`) 읽지 않은 bulk가 있음 `LostBulk` / `StaleHandle`(19.6절과 같은 결정적 규칙 — 읽지 않은 bulk가 있을 때만 대조한다), `fields`·hook·`WritePackage`·IO·재검증의 오류(저장과 같다 — 임시 파일을 지운다), 할당 실패.
+7. `OpenFromCopy(id, copyPath, logicalPath, const PackageFingerprint* original, warnings, failure) → Result<ObjectHandle>` — 사본 파일 내용으로 id 패키지를 연다(ST4e4a).
+   - 원래 파일 상태 대조(복구 1단계 — `StaleAutosave`): original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일 지문이 *original과 같으면 그 파일에 이어 연다. original이 null이고 색인에 id가 없으면 새 패키지로 연다. 그 밖(지문 다름·원래 파일 없음·헤더 손상·새 패키지가 그 뒤 저장됨)은 `StaleAutosave` / `StaleHandle`다.
+   - 열기는 `Open`과 같은 길이다(의존 닫힘·한 트랜잭션·경고·원본 재구성 hook). 루트만 색인 파일 대신 copyPath를 읽고, 공개 전에 루트 저장소의 bulk를 모두 메모리로 읽어 사본 파일에서 뗀다(`Detach` — 복구 뒤 사본을 지워도 된다). 사본 헤더 id가 id와 다르면 `ExternalModification` / `StaleHandle`(열기 규칙과 같다).
+   - 정보: 파일 이름·마운트·지문은 원래 파일(새 패키지는 unsaved — logicalPath, 마운트는 그 경로의 것), 읽기 전용·미해결 import·ImportRecord는 사본에서, dirty(세대 1 오름)다. 원래 파일은 바꾸지 않는다.
+   - 오류(failure 진단): Initialize 전 `InvalidArgument`, Create 초기화 안 `Busy`, 이미 열림 `AlreadyExists`(진단 None — 복구는 먼저 닫는다), 색인 같은 id 둘 `DuplicateAssetId` / `AlreadyExists`, 위 `StaleAutosave`, 새 패키지 경로를 색인·열린 패키지가 점유 `DuplicatePath` / `AlreadyExists`, 원래 파일 열기·지문 읽기의 IO 실패(진단 None — 판정하지 않는다), 사본 열기 실패(없음 `MissingFile` / `NotFound`), 열기·Prepare·인스턴스·hook의 오류(`Open`과 같다), `Detach`의 오류, 할당 실패. 실패하면 아무것도 열리지 않는다.
 8. `EditorSaveOptions::overwriteExternal`.
 9. `Referencers(id, Array<AssetId>& out)` — id 패키지로 강한 참조를 가진 다른 열린 패키지(직접 — id 순, 중복 없음, 저장하지 않은 편집 포함 — `SyncReferences` 뒤). 열리지 않은 id는 빈 목록이다. 오류: `SyncReferences`의 오류, 할당 실패(out은 비운다). Reload의 닫을 집합(19.5절).
 
@@ -249,7 +256,9 @@ protected:
 | ST4e2b1 | Reload(참조자 함께), `CancelDocumentDrags`, `Referencers`(요청 9), ST4e2a 리뷰 반영 | 참조받는 패키지 Reload(참조자 함께 닫고 다시 엶 — 새 handle, 참조 다시 이음), dirty면 discard 필요(related = 첫 dirty), 새 패키지 Reload 거부, 끌기 취소 뒤 닫기, hook 안 끌기 취소 Busy, `Referencers` 양성·음성, 18장 미룬 시험 중 공유 Registry Busy·문서 닫기와 끌기 |
 | ST4e2b2 | 18장이 미룬 나머지 ST4e2 시험, `SelectionSet::WouldChange`(18.4절) | 부분 실패 `Failed`(대상 하나의 String 필드만 실패 allocator — 쓰인 대상 1·실패 1, undo가 쓰인 것만 되돌림), 경로 모양(배열 원소, 범위 밖 원소는 코어 `PathCheckWrite`가 원소 존재를 쓸 때만 알므로 `Failed`(쓴 것 0·실패 1, 빈 범위라 기록 없음), 단일 값 Optional 넣기·비우기, InstancedStruct 멤버 쓰기·노출 없는 멤버 `NotEditable`), 파생 다중 대상(공통 필드 둘 다 쓰임, 파생 필드는 기반 대상 색인으로 `UnknownField`), WrongThread(다른 스레드의 `SetProperty`·`Select`·`Undo` — 아무것도 바뀌지 않음), 선택 무변경 통지(바뀌지 않는 `Select`는 Transaction 통지 없음). fixture `CommandProbeComponent`에 `label`·`values`·`maybe`·`payload`, 파생 `CommandProbeExtraComponent`(`extra`). staged external `ReadOnly` 음성은 미룬다: 객체 밖 필드는 host(Sparks 런타임)가 등록하므로 C++ fixture로 만들 수 없고, 스크립트 component 필드가 편집 명령에 닿는 EI 단계(스크립트 필드 편집)에서 실제 host로 시험한다 |
 | ST4e3 | `CheckFile`·`MarkMissing`·`overwriteExternal`(요청 5·8) | 밖에서 바꾼 뒤 `Modified`, 지운 뒤 `Missing`, 새 패키지 `NotSaved`, Reload 뒤 새 값, 덮어쓰기 |
-| ST4e4 | `AutosaveService`, `WriteCopy`·`OpenFromCopy`(요청 6·7), 복구 표 | 시각을 넘겨 사본 생성, 사본 뒤 세대·dirty 불변(다음 주기에 다시 쓰지 않음), 조작·끌기 중 미룸, 저장 뒤 사본·항목 삭제, 표 왕복, 낡은 사본 `StaleAutosave`, 실패 항목 유지, 복구 뒤 내용 = 사본·dirty·원래 파일 불변, 새 패키지 복구 |
+| ST4e4a | `EditorPackageSet::WriteCopy`·`OpenFromCopy`(요청 6·7), `EditorCopyFields`, 진단 `StaleAutosave` | 사본 뒤 세대·dirty·saves·지문·원래 파일 불변·사본 재검증, 필드 콜백이 사본에만 들어가고 집합 값은 되돌림(실패한 `Write`도 `Restore`), Content 아래 경로 거부, 읽기 전용·미해결·`LostBulk` 거부, 실패 시 사본·임시 파일 없음. 사본으로 열기: 내용 = 사본·dirty·파일 이름·지문 = 원래, 사본 지운 뒤 저장(bulk 뗌), 원래 파일 바뀜·지워짐 `StaleAutosave`, 새 패키지 복구(unsaved — 저장이 파일을 만든다), 새 패키지가 그 뒤 저장됨 `StaleAutosave`, 이미 열림·사본 없음·경로 점유 |
+| ST4e4b | `AutosaveService` 쓰기·주기·미룸, 복구 표 쓰기·지우기 | 시각을 넘겨 사본 생성, 사본 뒤 다음 주기에 다시 쓰지 않음, 조작·끌기·Transaction 중 미룸, 저장·버리고 닫기 뒤 사본·항목 삭제, 표 왕복(임시 → 교체), 정상 종료 `restoreEnabled: false`, 실패 `LastFailure`·다음 주기 재시도 |
+| ST4e4c | 복구(`LoadRestoreTable`·`Restore`) | 표 읽기(`restoreEnabled` 거짓이면 항목 없음), 고른 항목 복구 뒤 항목·사본 삭제, 낡은 사본 `StaleAutosave`·실패 항목 유지, 버리기 항목만 삭제, 열린 패키지 닫고 복구 |
 | ST4e5 | World 문서 레벨 패키지 연결: `PackageOf`(Level), 저장·닫기, `SaveLevel` 사본 모드, 08장 SP-AS2 상태 갱신 | Spawn → 레벨 dirty → 저장 → 다시 열면 같다 → undo dirty, 안전 지점 밖 저장 Busy, 사본 모드가 집합 정보를 바꾸지 않음 |
 
 18장이 미룬 시험도 넣는다: 부분 실패 `Failed`·경로 모양·파생 다중 대상·WrongThread·staged external ReadOnly 음성(ST4e2b2)·공유 Registry Busy(ST4e2b1)·문서 닫기와 끌기(ST4e2b1)·선택 무변경 통지(ST4e2b2), `Contains` 하위 객체 범위·`TouchesObjects` 계약(ST4e1), 구조 진입 hook 안 선택 거부·[Spawn, Select] undo 중 Spawn 실패·묶음 안 Actor 삭제 뒤 Component 실패(ST4e5).
@@ -258,6 +267,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 10 | 2026-12-08 | ST4e4를 a(`WriteCopy`·`OpenFromCopy`)·b(`AutosaveService` 쓰기·복구 표)·c(복구)로 나눔. 19.9절 6·7 상세: 사본 쓰기는 저장과 같은 쓰기·재검증 길이고 교체 뒤 일이 없다, `EditorCopyFields`(`Write`·실패 없는 `Restore`), Content 아래 경로 거부, 읽지 않은 bulk의 `LostBulk` 규칙. 원래 파일 대조(`StaleAutosave`)는 `OpenFromCopy`가 한다(복구 1단계를 집합으로 — 대조와 열기 사이 경쟁 없음), 루트 저장소는 공개 전에 사본에서 뗀다 |
 | 9 | 2026-12-08 | ST4e3 리뷰 반영(권장 3·참고 3, 19.6절): 대상이 `Same`이 아닌 저장의 읽지 않은 bulk는 캐시와 관계없이 `LostBulk`(새 진단 — AssetSystem 4.6절), `missing` 저장은 지워진 부모 디렉터리를 다시 만든다, `missing` 패키지 경로도 점유, `DetachUnder`는 `missing`을 건너뛴다 |
 | 8 | 2026-12-08 | ST4e2b2 리뷰 반영: End 확정·Cancel 보존 경로에서도 `DropNoEffect`(19.5절), 18장 개정 11. ST4e3 설계(19.6절): `CheckFile`의 판정·오류(저장 판정과 같은 내부 함수, 깨진 헤더는 `Modified`, IO 실패는 오류), `MarkMissing`은 unsaved가 아니라 `missing` 표지(새 패키지 저장 경로가 색인의 같은 경로 행을 거부 — 같은 이름으로 다시 쓴다), `missing`은 늘 dirty·Reload 거부, `overwriteExternal`은 판정만 건너뛰고 IO 실패는 그대로 |
 | 7 | 2026-12-08 | ST4e2b2 행: 미룬 시험의 장면(부분 실패는 실패 allocator를 쓰는 String 필드, 경로 모양·파생 다중 대상 fixture), 선택 무변경은 `SelectionSet::WouldChange`(18장 개정 10), staged external `ReadOnly` 음성은 host 등록이 필요해 EI 단계로 미룸 |

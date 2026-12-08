@@ -244,6 +244,85 @@ RenderLightId Light(uint32 index) noexcept {
 
 // 시험 5: view light grid 입력 — directional 먼저, local의 view 공간 판정 데이터, 가장 먼 광원(하한
 // 1000, z + 반경), 셀 수 ceil(크기/64)·32, 목록 용량 = min(셀 × 32, 장치 상한), spot tan·둔각 0.
+// 반사 capture(Renderer 30.3절 RS7b3): capture 데이터 7 float4는 local 데이터 뒤(카메라 상대
+// 위치·반경, 밝기·slot·shape·fade, worldToBox 행, scale·전환, offset), 판정 구는 local 판정 뒤,
+// 머리 두 벌·목록 용량에 capture 몫, 먼 평면 = max(가장 먼 광원, 카메라 거리 + 반경), 참조의
+// capture 머리는 가상 셀 셀 수 + c다. capture가 없으면 지금 grid와 같다.
+TEST(LightGrid_BuildViewLightGridReflectionCaptures) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(100.0, 0.0, 0.0));
+    LightScene scene(allocator);
+    const RenderLightAdd adds[] = {{Light(0), PointLight(Vec3d(2100.0, 0.0, 0.0), 500.0)}};
+    REQUIRE(scene.Add(adds, view));
+    render::RenderReflectionCaptureDesc captures[2];
+    captures[0].position = Vec3d(1100.0, 0.0, 0.0);
+    captures[0].influenceRadius = 400.0;
+    captures[0].brightness = 2.0;
+    captures[0].captureOffset = Vec3d(0.0, 0.0, 25.0);
+    captures[1].shape = render::RenderReflectionCaptureShape::Box;
+    captures[1].position = Vec3d(5100.0, 0.0, 0.0);
+    captures[1].influenceRadius = 3000.0;
+    captures[1].boxScales = Vec3d(2000.0, 1500.0, 1500.0);
+    captures[1].boxTransitionDistance = 50.0;
+    captures[1].worldToBox = Mat4d::Scale(Vec3d(1.0 / 2000.0, 1.0 / 1500.0, 1.0 / 1500.0));
+    const uint32 slots[2] = {3, 0};
+    ViewLightGrid grid(allocator);
+    LightGridSettings settings;
+    constexpr uint32 DeviceLimit = 200000;
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table,
+                                       Span<const render::RenderReflectionCaptureDesc>(captures, 2),
+                                       Span<const uint32>(slots, 2), settings, DeviceLimit, grid));
+    REQUIRE(grid.localCount == 1 && grid.captureCount == 2);
+    CHECK(grid.captureDataStart == render::ForwardLightFloat4Count);
+    CHECK(grid.forwardLightData.Size() ==
+          render::ForwardLightFloat4Count + 2 * render::ReflectionCaptureDataFloat4Count);
+    const shader::ShaderFloat4* first = &grid.forwardLightData[grid.captureDataStart];
+    CHECK(first[0].x == 1000.0f && first[0].w == 400.0f);
+    CHECK(first[1].x == 2.0f && first[1].y == 3.0f && first[1].z == 0.0f && first[1].w == 1.0f);
+    CHECK(first[6].z == 25.0f);
+    const shader::ShaderFloat4* second = first + render::ReflectionCaptureDataFloat4Count;
+    CHECK(second[1].y == 0.0f && second[1].z == 1.0f);
+    CHECK(Near(second[2].x, 1.0 / 2000.0, 1e-9) && second[2].y == 0.0f);
+    CHECK(second[5].x == 2000.0f && second[5].w == 50.0f);
+    CHECK(grid.localCulling.Size() == 3 * render::LightCullingFloat4Count);
+    CHECK(grid.localCulling[render::LightCullingFloat4Count].z == 1000.0f &&
+          grid.localCulling[render::LightCullingFloat4Count].w == 400.0f &&
+          grid.localCulling[render::LightCullingFloat4Count + 1].w == 0.0f);
+    CHECK(grid.captureLights.Size() == 2 &&
+          Near(grid.captureLights[1].viewPosition.z, 5000.0, 1e-6));
+    CHECK(grid.layout.headerSets == 2);
+    const uint32 cells = grid.layout.CellCount();
+    CHECK(grid.layout.VirtualCellCount() == 2 * cells);
+    const uint32 wanted =
+        cells * (settings.maxLightsPerCell + settings.maxReflectionCapturesPerCell);
+    const uint32 room = DeviceLimit - 4 * cells;
+    CHECK(grid.layout.listCapacity == (wanted < room ? wanted : room));
+    // 먼 평면: 광원 2500, box capture 5000 + 3000 = 8000.
+    const render::LightGridZParams expected =
+        render::CalculateLightGridZParams(10.0, 8000.0 + render::LightGridFarPadding, 32);
+    CHECK(Near(grid.layout.zParams.b, expected.b, 1e-12));
+
+    render::LightGridReference reference(allocator);
+    REQUIRE(render::BuildLightGridReference(view, grid, 0.0, reference));
+    REQUIRE(reference.counts.Size() == 2 * cells);
+    uint32 captureEntries = 0;
+    bool capturesInRange = true;
+    for (uint32 cell = cells; cell < 2 * cells; ++cell) {
+        captureEntries += reference.counts[cell];
+        for (uint32 entry = 0; entry < reference.counts[cell]; ++entry) {
+            capturesInRange =
+                capturesInRange && reference.indices[reference.starts[cell] + entry] < 2;
+        }
+    }
+
+    CHECK(captureEntries > 0 && capturesInRange);
+
+    // capture가 없으면 머리 한 벌이다.
+    REQUIRE(
+        render::BuildViewLightGrid(view, scene.visible, scene.table, settings, DeviceLimit, grid));
+    CHECK(grid.captureCount == 0 && grid.layout.headerSets == 1 && grid.captureLights.IsEmpty());
+}
+
 TEST(LightGrid_BuildViewLightGrid) {
     SystemAllocator allocator;
     const RenderView view = MakeView(Vec3d(100.0, 0.0, 0.0));
