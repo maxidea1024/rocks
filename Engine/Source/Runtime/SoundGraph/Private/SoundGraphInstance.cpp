@@ -243,6 +243,7 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
     // 소멸 때 놓는다).
     if (environment.services != nullptr) {
         instance.patcher_ = environment.services->patcher;
+        instance.waveWriters_ = environment.services->waveWriters;
     }
 
     if (resourceBytes != 0) {

@@ -3,14 +3,13 @@
 #include "ControlBatch.h"
 
 #include <Audio/Decibels.h>
+#include <Audio/WavFloatWriter.h>
 #include <AudioAssets/AudioObjectKey.h>
-#include <Base/Endian.h>
 #include <Config/CVarCommand.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Platform/Clock.h>
-#include <Platform/File.h>
 
 // 오디오 진단(Docs/Design/AudioSystem 3.49절 AU8a): 콘솔 명령 audio.stats·playbacks·playback·
 // buses·capture, 출력 WAV 캡처, 버스 meter 묶음 채우기다(UE au.Debug·stat Sounds·
@@ -60,44 +59,11 @@ const char* StatusName(PlaybackStatus status) noexcept {
     return "Unknown";
 }
 
-// 캡처 WAV 머리 칸이다(3.49.4·3.50.2절). 2채널 이하는 fmt 18 byte(type 3 IEEE float·cbSize 0),
-// 그 위는 WAVE_FORMAT_EXTENSIBLE fmt 40 byte(subformat IEEE float·채널 마스크)이고, 둘 다
-// fact(frame 수)와 data가 뒤따른다.
-constexpr uint16 CaptureFloatFormat = 3;
-constexpr uint16 CaptureExtensibleFormat = 0xFFFE;
-constexpr uint16 CaptureBitsPerSample = 32;
-constexpr uint32 CaptureFmtBytes = 18;
-constexpr uint32 CaptureExtensibleFmtBytes = 40;
-constexpr uint16 CaptureExtensibleExtraBytes = 22;
-constexpr uint32 CaptureFactBytes = 4;
-constexpr usize CaptureMaxHeaderBytes = 80;
-constexpr uint32 CaptureMaxPlainChannels = 2;
-// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {00000003-0000-0010-8000-00AA00389B71}의 data1 뒤 12 byte다.
-constexpr uint8 CaptureFloatGuidTail[] = {0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
-                                          0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
-// 채널 수별 표준 마스크다(Quad 0x33 FL FR BL BR — SL·SR 칸을 back에 둔다, 5.1 0x60F side, 7.1
-// 0x63F — 내부 SL SR BL BR을 BL BR SL SR 순서로 바꿔 쓴다).
-constexpr uint32 CaptureMaskQuad = 0x33;
-constexpr uint32 CaptureMask51 = 0x60F;
-constexpr uint32 CaptureMask71 = 0x63F;
-constexpr uint32 CaptureQuadChannels = 4;
-constexpr uint32 Capture51Channels = 6;
+// 7.1 캡처의 채널 수와 내부 SL·BL 칸 위치다(3.49.4·3.50.2절 — WAV 머리 칸·마스크는
+// audio::WavFloatWriter).
 constexpr uint32 Capture71Channels = 8;
 constexpr uint32 Capture71SideLeft = 4;
 constexpr uint32 Capture71BackLeft = 6;
-
-uint32 CaptureChannelMask(uint32 channels) noexcept {
-    switch (channels) {
-    case CaptureQuadChannels:
-        return CaptureMaskQuad;
-    case Capture51Channels:
-        return CaptureMask51;
-    case Capture71Channels:
-        return CaptureMask71;
-    default:
-        return 0;
-    }
-}
 
 // 7.1 캡처를 표준 순서로 바꾼다(내부 FL FR FC LFE SL SR BL BR → FL FR FC LFE BL BR SL SR).
 void ReorderCapture71(Span<float> samples) noexcept {
@@ -110,70 +76,6 @@ void ReorderCapture71(Span<float> samples) noexcept {
             samples[back] = value;
         }
     }
-}
-
-// WAV(RIFF/WAVE IEEE float 32)로 쓴다. samples는 표준 채널 순서여야 한다.
-Result<void> WriteWavFloat(const char* path, Span<const float> samples, uint32 channels,
-                           uint32 sampleRate) noexcept {
-    const bool extensible = channels > CaptureMaxPlainChannels;
-    const uint32 fmtBytes = extensible ? CaptureExtensibleFmtBytes : CaptureFmtBytes;
-    const usize headerBytes = 12 + 8 + fmtBytes + 8 + CaptureFactBytes + 8;
-    const uint32 dataBytes = static_cast<uint32>(samples.Size() * sizeof(float));
-    const uint32 frames = static_cast<uint32>(samples.Size() / channels);
-    uint8 header[CaptureMaxHeaderBytes] = {};
-    const auto tag = [&](usize at, const char* text) noexcept {
-        for (usize index = 0; index < 4; ++index) {
-            header[at + index] = static_cast<uint8>(text[index]);
-        }
-    };
-    tag(0, "RIFF");
-    StoreLittleEndian<uint32>(header + 4, static_cast<uint32>(headerBytes - 8) + dataBytes);
-    tag(8, "WAVE");
-    tag(12, "fmt ");
-    StoreLittleEndian<uint32>(header + 16, fmtBytes);
-    StoreLittleEndian<uint16>(header + 20,
-                              extensible ? CaptureExtensibleFormat : CaptureFloatFormat);
-    StoreLittleEndian<uint16>(header + 22, static_cast<uint16>(channels));
-    StoreLittleEndian<uint32>(header + 24, sampleRate);
-    StoreLittleEndian<uint32>(header + 28, sampleRate * channels * sizeof(float));
-    StoreLittleEndian<uint16>(header + 32, static_cast<uint16>(channels * sizeof(float)));
-    StoreLittleEndian<uint16>(header + 34, CaptureBitsPerSample);
-    StoreLittleEndian<uint16>(header + 36, extensible ? CaptureExtensibleExtraBytes : 0);
-    usize at = 38;
-    if (extensible) {
-        StoreLittleEndian<uint16>(header + at, CaptureBitsPerSample);
-        StoreLittleEndian<uint32>(header + at + 2, CaptureChannelMask(channels));
-        StoreLittleEndian<uint32>(header + at + 6, CaptureFloatFormat);
-        for (usize index = 0; index < sizeof(CaptureFloatGuidTail); ++index) {
-            header[at + 10 + index] = CaptureFloatGuidTail[index];
-        }
-
-        at += CaptureExtensibleExtraBytes;
-    }
-
-    tag(at, "fact");
-    StoreLittleEndian<uint32>(header + at + 4, CaptureFactBytes);
-    StoreLittleEndian<uint32>(header + at + 8, frames);
-    at += 12;
-    tag(at, "data");
-    StoreLittleEndian<uint32>(header + at + 4, dataBytes);
-
-    platform::File file;
-    if (const platform::FileStatus opened = file.Open(path, platform::FileOpenMode::CreateAlways);
-        !opened) {
-        return Result<void>::Failure(ErrorCode::IoError);
-    }
-
-    const platform::FileTransfer head = file.WriteAll(header, headerBytes);
-    const bool headWritten = static_cast<bool>(head.status);
-    const bool bodyWritten =
-        headWritten && static_cast<bool>(file.WriteAll(samples.Data(), dataBytes).status);
-    const bool closed = static_cast<bool>(file.Close());
-    if (!headWritten || !bodyWritten || !closed) {
-        return Result<void>::Failure(ErrorCode::IoError);
-    }
-
-    return Result<void>::Success();
 }
 
 Result<void> Report(cvar::CommandContext& context, const StringBuilderBase& text) noexcept {
@@ -580,12 +482,15 @@ Result<void> AudioEngineSubsystem::DescribeGraphs(StringBuilderBase& out) const 
     (void)out.TryAppendFormat(
         "graph voices={} instances={} instanceBytes={} blockUs={} blockMaxUs={} budgetStops={} "
         "parameterUnknown={} parameterDropped={} clipUnsupported={} logDropped={} "
-        "transmitRejected={} busPatches={} busUnderruns={} busDropped={} busRejected={}\n",
+        "transmitRejected={} busPatches={} busUnderruns={} busDropped={} busRejected={} "
+        "waveFiles={} waveFrames={} waveDropped={} waveFailures={}\n",
         stats.graphVoices, stats.graphInstances, stats.graphInstanceBytes,
         stats.graphBlockMicroseconds, stats.graphBlockMaxMicroseconds, stats.graphBudgetStops,
         stats.graphParameterUnknown, stats.graphParameterDropped, stats.graphClipUnsupported,
         stats.graphLogDropped, stats.graphTransmitRejected, stats.graphBusPatches,
-        stats.graphBusUnderruns, stats.graphBusDropped, stats.graphBusRejected);
+        stats.graphBusUnderruns, stats.graphBusDropped, stats.graphBusRejected,
+        stats.graphWaveFiles, stats.graphWaveFrames, stats.graphWaveDropped,
+        stats.graphWaveFailures);
     uint32 count = 0;
     for (usize slot = 0; slot < playbacks_.Size(); ++slot) {
         const GamePlayback& playback = playbacks_[slot];
@@ -720,9 +625,9 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
     if (batch.captureRejected) {
         Log::Warning(LogAudioDiagnostics, "Audio output capture could not start ({Error})",
                      ErrorCodeName(batch.captureError));
-    } else if (auto written =
-                   WriteWavFloat(capturePath_.CStr(), CapturedSamples(batch.captureSamples),
-                                 captureChannels_, captureRate_);
+    } else if (auto written = audio::WriteWavFloatFile(
+                   capturePath_.CStr(), CapturedSamples(batch.captureSamples), captureChannels_,
+                   captureRate_, audio::StandardWavChannelMask(captureChannels_));
                written) {
         Log::Info(LogAudioDiagnostics, "Audio output capture written to {Path} ({Samples} samples)",
                   capturePath_.View(), CapturedSamples(batch.captureSamples).Size());

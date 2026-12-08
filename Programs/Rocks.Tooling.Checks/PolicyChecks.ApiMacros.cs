@@ -61,6 +61,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/AudioBeatScheduler.h",
         // 시험이 모듈레이션 routing 표를 직접 푼다(AU10b4).
         "Engine/Source/Runtime/EngineAudio/Private/AudioModulationRouting.h",
+        // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
