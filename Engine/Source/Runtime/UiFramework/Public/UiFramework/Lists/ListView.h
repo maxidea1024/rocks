@@ -131,6 +131,19 @@ public:
     // 행에서 두 번 누르면(올라온 왼쪽 누름의 clickCount 2 이상) 고른 뒤 부른다(UE STableViewBase
     // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기).
     void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
+    // 행 끌기 처리기다(누른 항목 키와 문턱을 넘은 이동 — reply의 beginDrag로 끌기를 시작한다).
+    using RowDragHandler = Delegate<PointerReply(uint64, const PointerEvent&)>;
+    // 행 끌기를 켠다(UE STableRow::OnDragDetected — Docs/Design/RocksStrata 22.5절 ST8a5c 1):
+    // 묶으면 마우스 왼쪽 행 누름이 끌기 감지를 원하고, 문턱을 넘으면 누른 항목 키로 handler를
+    // 부른다. Multi 모드에서 여럿 고른 중 고른 항목을 수식 키 없이 누르면 선택 바꾸기를 놓을 때로
+    // 미룬다 — 끌기가 시작되면(beginDrag) 고른 것을 그대로 둔다(UE bChangedSelectionOnMouseDown).
+    // 빈 delegate면 끈다.
+    //
+    // 사용 예:
+    //   list.SetOnRowDragDetected(ListView::RowDragHandler::CreateLambda(
+    //       [this](uint64 key, const PointerEvent& event) noexcept { return BeginDrag(key, event);
+    //       }));
+    void SetOnRowDragDetected(RowDragHandler&& handler) noexcept;
     void SetOnSelectionChanged(Delegate<void()>&& callback) noexcept;
     void SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noexcept;
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
@@ -154,6 +167,7 @@ public:
     virtual void Refresh() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    PointerReply OnDragDetected(const PointerEvent& event) noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     bool RemoveChild(Element& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -280,6 +294,15 @@ private:
         uint64 key;
     };
     Array<PressedRow> presses_;
+    // 끌기 감지 중인 행 누름이다(deferred면 놓을 때 고른다).
+    struct DragPress {
+        uint32 user;
+        uint32 pointer;
+        uint64 key;
+        bool deferred;
+    };
+    Optional<DragPress> dragPress_;
+    RowDragHandler rowDrag_;
     uint32 panUser_ = 0;
     uint32 panPointer_ = 0;
     float panStart_ = 0;

@@ -12,8 +12,10 @@ namespace rocks::soundgraph::nodes {
 
 namespace {
 
+// WaveTable은 변수가 없다(3.57.47절 f10d1 — view가 원천 버퍼를 가리켜 지연 복사가 깊은 복사가
+// 아니다).
 bool IsVariableNodeType(SoundPinType type) noexcept {
-    return static_cast<uint32>(type) < SoundPinTypeCount;
+    return static_cast<uint32>(type) < SoundPinTypeCount && type != SoundPinType::WaveTable;
 }
 
 // 배열 변수의 원소 버퍼다(원천 노드 버퍼는 블록 안에서 바뀌어 깊은 복사가 필요하다).

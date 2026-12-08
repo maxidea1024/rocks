@@ -399,6 +399,9 @@ uint64 ArrayContentHash(SoundPinType arrayType, const SoundArrayView& array) noe
             bits = reinterpret_cast<usize>(
                 element.clipValue != nullptr ? element.clipValue->pcm.Get() : nullptr);
             break;
+        case SoundPinType::WaveTableBank:
+            bits = reinterpret_cast<usize>(element.waveTableBankValue);
+            break;
         default:
             bits = HashStringBytes(element.stringValue != nullptr ? element.stringValue->text.View()
                                                                   : StringView());

@@ -19,6 +19,7 @@
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
 #include <AudioAssets/SoundStreamData.h>
+#include <AudioAssets/WaveTableBankData.h>
 #include <Object/AssetId.h>
 
 // 재생 요청이 넘기는 사운드 스냅숏이다(Docs/Design/AudioSystem 3.35.3절). 재생은 시작 때의
@@ -201,6 +202,15 @@ struct SoundGeneratorSignalBuses {
     SignalBusTarget buses[MaxGeneratorSignalBuses];
 };
 
+// 생성기 원본의 WaveTable bank 표다(SoundGraph 에셋 표 순서 — 3.57.47절 f10d). null bank는 bank
+// 없음이다. 인스턴스가 생성 때 쥐어 bank 칸 주소가 인스턴스 수명 동안 산다.
+inline constexpr uint32 MaxGeneratorWaveTableBanks = 16;
+
+struct SoundGeneratorWaveTableBanks {
+    uint32 count = 0;
+    WaveTableBankRef banks[MaxGeneratorWaveTableBanks];
+};
+
 struct SoundPlayable {
     SharedPtr<const SoundPcm> pcm;
     SharedPtr<const SoundStreamData> stream;
@@ -211,6 +221,8 @@ struct SoundPlayable {
     SharedPtr<const SoundGeneratorModulation> generatorModulation;
     // 생성기 원본의 신호 버스 표다(SoundGraph — 없으면 null, 3.57.44절 f7d).
     SharedPtr<const SoundGeneratorSignalBuses> generatorSignalBuses;
+    // 생성기 원본의 WaveTable bank 표다(SoundGraph — 없으면 null, 3.57.47절 f10d).
+    SharedPtr<const SoundGeneratorWaveTableBanks> generatorWaveTableBanks;
     bool looping = false;
     // loop 구간이다(frame). 둘 다 0이면 clip 전체다.
     uint32 loopBegin = 0;

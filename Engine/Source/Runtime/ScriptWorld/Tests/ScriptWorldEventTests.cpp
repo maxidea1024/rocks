@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/ScriptEventFixture.generated.h>
+#include <ReflectionTestFixtures/ScriptExposureFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -28,23 +29,31 @@ using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::BeaconMood;
 using reflection_fixture::EventBeacon;
+using reflection_fixture::ScriptExposurePair;
 namespace script_world_event_tests_file {
 
 namespace {
 
 constexpr usize SchemaBytes = 4096;
 constexpr double Frame = 1.0 / 60.0;
-constexpr usize ListenerEvents = 4;
+constexpr usize ListenerEvents = 8;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "BeaconMood", "id": @{BeaconMood}, "kind": "enum", "cases": ["Calm", "Alert"] },
+{ "name": "Pair", "id": @{ScriptExposurePair}, "kind": "struct", "fields": [
+  { "name": "Fixed", "id": @{ScriptExposurePair.fixed}, "type": "int32", "access": "read" },
+  { "name": "Open", "id": @{ScriptExposurePair.open}, "type": "int32", "access": "readWrite" } ] },
 { "name": "EventBeacon", "id": @{EventBeacon}, "kind": "object", "events": [
   { "name": "Scored", "id": @{EventBeacon.scored}, "parameters": [ { "name": "amount", "type": "int32" } ] },
   { "name": "Tagged", "id": @{EventBeacon.tagged}, "parameters": [ { "name": "label", "type": "string" }, { "name": "mood", "type": "BeaconMood" } ] },
   { "name": "Pinged", "id": @{EventBeacon.pinged} },
-  { "name": "Linked", "id": @{EventBeacon.linked}, "parameters": [ { "name": "other", "type": "EventBeacon?" } ] } ] }
+  { "name": "Linked", "id": @{EventBeacon.linked}, "parameters": [ { "name": "other", "type": "EventBeacon?" } ] },
+  { "name": "Paired", "id": @{EventBeacon.paired}, "parameters": [ { "name": "pair", "type": "Pair" } ] },
+  { "name": "Moved", "id": @{EventBeacon.moved}, "parameters": [ { "name": "where", "type": "vec3" } ] },
+  { "name": "Limited", "id": @{EventBeacon.limited}, "parameters": [ { "name": "limit", "type": "int32?" } ] },
+  { "name": "Noted", "id": @{EventBeacon.noted}, "parameters": [ { "name": "note", "type": "string?" } ] } ] }
 ] })";
 
 constexpr StringView Program = R"(class Listener : Actor {
@@ -55,6 +64,10 @@ constexpr StringView Program = R"(class Listener : Actor {
     var Pings: int32 = 0;
     var LinkedNull: int32 = 0;
     var LinkedSeen: int32 = 0;
+    var PairSum: int32 = 0;
+    var Moves: int32 = 0;
+    var Limits: int32 = 0;
+    var Notes: int32 = 0;
 
     on Source.Scored(amount: int32) { Total = Total + amount; }
     on Source.Tagged(label: string, mood: BeaconMood) {
@@ -64,6 +77,23 @@ constexpr StringView Program = R"(class Listener : Actor {
     on Source.Pinged() { Pings = Pings + 1; }
     on Source.Linked(other: EventBeacon?) {
         if (other == null) { LinkedNull = LinkedNull + 1; } else { LinkedSeen = LinkedSeen + 1; }
+    }
+    on Source.Paired(pair: Pair) { PairSum = PairSum + pair.Fixed * 100 + pair.Open; }
+    on Source.Moved(where: vec3) {
+        if (where.X > 1.4 && where.X < 1.6 && where.Y > 0.2 && where.Y < 0.3 && where.Z < -1.9 &&
+            where.Z > -2.1) {
+            Moves = Moves + 1;
+        }
+    }
+    on Source.Limited(limit: int32?) {
+        if (let value = limit) { Limits = Limits + value; } else { Limits = Limits + 1000; }
+    }
+    on Source.Noted(note: string?) {
+        if (let text = note) {
+            if (text == "memo") { Notes = Notes + 1; }
+        } else {
+            Notes = Notes + 10;
+        }
     }
 }
 
@@ -98,6 +128,10 @@ constexpr Guid LabeledId{0, 0x814};
 constexpr Guid PingsId{0, 0x815};
 constexpr Guid LinkedNullId{0, 0x816};
 constexpr Guid LinkedSeenId{0, 0x817};
+constexpr Guid PairSumId{0, 0x818};
+constexpr Guid MovesId{0, 0x819};
+constexpr Guid LimitId{0, 0x81c};
+constexpr Guid NotesId{0, 0x81d};
 constexpr TypeId WaiterType{0, 0x802};
 constexpr Guid WaiterSourceId{0, 0x821};
 constexpr Guid WokeId{0, 0x822};
@@ -112,6 +146,10 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Listener.Pings", "id": "00000000000000000000000000000815", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.LinkedNull", "id": "00000000000000000000000000000816", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.LinkedSeen", "id": "00000000000000000000000000000817", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.PairSum", "id": "00000000000000000000000000000818", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Moves", "id": "00000000000000000000000000000819", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Limits", "id": "0000000000000000000000000000081c", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Notes", "id": "0000000000000000000000000000081d", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Waiter", "id": "00000000000000000000000000000802", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Waiter.Source", "id": "00000000000000000000000000000821", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Waiter.Woke", "id": "00000000000000000000000000000822", "aliases": [], "retired": false },
@@ -229,6 +267,18 @@ struct Fixture {
 
     ScriptRuntime& Runtime() noexcept {
         return *session.Runtime();
+    }
+
+    // 논리 파괴 정리처럼 beacon의 노출 이벤트를 모두 비운다(EventReflection ED8).
+    void ClearBeacon(EventBeacon& target) noexcept {
+        target.scored.Clear();
+        target.tagged.Clear();
+        target.pinged.Clear();
+        target.linked.Clear();
+        target.paired.Clear();
+        target.moved.Clear();
+        target.limited.Clear();
+        target.noted.Clear();
     }
 
     // Source를 beacon으로 둔 Listener를 Spawn한다(Enable이 연결한다).
@@ -383,10 +433,7 @@ TEST(ScriptWorldEvents_PublisherClearAndDestroy) {
     // 정리는 이벤트를 비운 뒤 파괴를 요청한다(EventReflection ED8 — World Actor·Component 파괴
     // 정리와 같은 순서).
     beacon->scored.Broadcast(fixture.Context(), 3);
-    beacon->scored.Clear();
-    beacon->tagged.Clear();
-    beacon->pinged.Clear();
-    beacon->linked.Clear();
+    fixture.ClearBeacon(*beacon);
     REQUIRE(fixture.world->Objects().RequestDestroy(fixture.world->Access(), fixture.Beacon()));
     CHECK(fixture.Runtime().EngineEventRepairs() == ListenerEvents);
     // 단계가 아닌 수명 진입(Spawn)이 끝나도 이월 항목이 남은 발행자의 연결은 지우지 않는다(리뷰
@@ -426,6 +473,39 @@ TEST(ScriptWorldEvents_BusyPublisherRepairs) {
     CHECK(fixture.IntIs(listener, TotalId, 6));
 }
 
+// 함수 매개변수와 같은 형식 표의 인자(d1b2): 엔진 struct는 struct 버퍼, 수학 값은 성분, Optional
+// 수·문자열은 있음·없음으로 handler에 온다.
+TEST(ScriptWorldEvents_WideArguments) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    auto listener = fixture.SpawnListener();
+    REQUIRE(listener);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == ListenerEvents);
+    EventBeacon* beacon = fixture.Raw();
+    REQUIRE(beacon != nullptr);
+
+    ScriptExposurePair pair;
+    pair.fixed = 3;
+    pair.open = 4;
+    pair.hidden = 99; // 노출하지 않은 멤버는 VM 값에 없다
+    beacon->paired.Broadcast(fixture.Context(), pair);
+    beacon->moved.Broadcast(fixture.Context(), Vec3d{1.5, 0.25, -2.0});
+    beacon->limited.Broadcast(fixture.Context(), Optional<int32>(7));
+    beacon->limited.Broadcast(fixture.Context(), Optional<int32>());
+    String memo(fixture.allocator);
+    REQUIRE(memo.TryAssign("memo"));
+    Optional<String> note(Move(memo));
+    beacon->noted.Broadcast(fixture.Context(), note);
+    beacon->noted.Broadcast(fixture.Context(), Optional<String>());
+    REQUIRE(fixture.Tick());
+
+    CHECK(fixture.IntIs(listener.Value(), PairSumId, 304));
+    CHECK(fixture.IntIs(listener.Value(), MovesId, 1));
+    CHECK(fixture.IntIs(listener.Value(), LimitId, 1007));
+    CHECK(fixture.IntIs(listener.Value(), NotesId, 11));
+    CHECK(fixture.Runtime().DroppedEngineEvents() == 0);
+}
+
 // 엔진 Event 대기(d1b1): Start에서 `await Source.Pinged`로 정지한 실행은 연결(`on Source.Pinged`)과
 // 같은 엔진 구독을 쓰고, C++ 발행이 다음 단계에 연결과 대기를 함께 깨운다. 발행자 정리·파괴는
 // 기다리는 실행을 취소하고 구독이 0이 된다.
@@ -450,10 +530,7 @@ TEST(ScriptWorldEvents_AwaitEngineEvent) {
     CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
 
     // 발행자 정리·파괴: 대기가 실패해 실행이 취소되고 구독이 없다.
-    beacon->scored.Clear();
-    beacon->tagged.Clear();
-    beacon->pinged.Clear();
-    beacon->linked.Clear();
+    fixture.ClearBeacon(*beacon);
     REQUIRE(fixture.world->Objects().RequestDestroy(fixture.world->Access(), fixture.Beacon()));
     REQUIRE(fixture.Tick());
     CHECK(vm.SuspendedCount() == 0);

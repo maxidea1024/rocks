@@ -4,15 +4,18 @@
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
+#include "AssetBrowserDragOperation.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -69,6 +72,15 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
     contextMenu_ = menu.Value();
     prompter_ = prompter.Value();
     actions_ = actions.Value();
+    // 자산 보기 행 끌기다(22.5절 ST8a5c 1 — 두 보기 모두).
+    ui::ListView* views[] = {tiles_.Get(), list_.Get()};
+    for (ui::ListView* view : views) {
+        if (view) {
+            view->SetOnRowDragDetected(
+                ui::ListView::RowDragHandler::CreateRaw(this, &AssetBrowserView::BeginAssetDrag));
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -214,6 +226,25 @@ void AssetBrowserView::CommitRename(uint64 key, StringView name,
         return;
     }
 
+    // 목록 배치 중 행 회수가 편집기 초점을 뺏어 확정하면 배치 끝으로 미룬다(배치 안에서 모델을
+    // 다시 만들면 목록이 미룬 Refresh가 보이기 요청을 지운다 — ST8a5b 리뷰 권장 2).
+    if (arranging_) {
+        if (!commitName_.TryAssign(name)) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not keep the name committed during layout; the "
+                         "rename of row {Key} is dropped",
+                         key);
+            return;
+        }
+
+        commitKey_ = key;
+        return;
+    }
+
+    StartRename(key, name);
+}
+
+void AssetBrowserView::StartRename(uint64 key, StringView name) noexcept {
     if (!actions_) {
         return;
     }
@@ -580,11 +611,37 @@ bool AssetBrowserView::CheckActions() noexcept {
     const AssetBrowserMenuState rootState = MenuState();
     expect(!rootState.rename && !rootState.duplicate && !rootState.remove,
            "a mount root card disables Rename, Duplicate and Delete");
+    expect(!BeginAssetDrag(root.viewKey, {}).handled, "a mount root card cannot be dragged");
 
     // F2는 그 행을 편집 상태로 두고(배치 끝 대기 동작), Escape는 이름과 읽기 전용을 되돌린다.
     Navigate(asset->folder, true);
     view = AssetView();
     expect(view->SetItemSelection(asset->viewKey, true).IsOk(), "the asset can be selected again");
+
+    // 끌기(22.5절 ST8a5c): 고른 에셋을 끌면 그 경로를 싣는다. 지금 폴더와 All은 거부, 조상 폴더는
+    // 받는다. 놓지는 않는다(엔진 콘텐츠를 바꾸지 않는다).
+    const ui::PointerReply drag = BeginAssetDrag(asset->viewKey, {});
+    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(drag.beginDrag.Get());
+    expect(drag.handled && operation != nullptr && operation->Paths().Size() == 1 &&
+               operation->Paths()[0] == asset->path.View(),
+           "dragging an asset carries its path");
+    if (operation != nullptr) {
+        const ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = drag.beginDrag};
+        expect(DragOverFolder(folder.viewKey, event) == ui::DragOverReply::Reject &&
+                   operation->Verdict() == ui::DragOverReply::Reject,
+               "the current folder rejects the drop");
+        expect(DragOverFolder(AssetBrowserAllViewKey, event) == ui::DragOverReply::Reject,
+               "All rejects the drop");
+        expect(DragOverFolder(root.viewKey, event) == ui::DragOverReply::Accept &&
+                   operation->Verdict() == ui::DragOverReply::Accept,
+               "an ancestor folder accepts the drop");
+        expect(DragOverFolder(asset->viewKey, event) == ui::DragOverReply::Unhandled,
+               "an asset is not a drop target");
+        LeaveFolder(event);
+        expect(operation->Verdict() == ui::DragOverReply::Unhandled,
+               "leaving a folder clears the drag verdict");
+    }
+
     BeginRename(0);
     const ui::Geometry placed = GetGeometry();
     const ui::Geometry geometry =
