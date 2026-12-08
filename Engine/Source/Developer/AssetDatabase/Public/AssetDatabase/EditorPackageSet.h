@@ -707,6 +707,9 @@ private:
     // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
     // 실패.
     Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
+    // path(같은 경로 키)를 점유한 열린 패키지 id다(저장하지 않은 새 패키지의 논리 경로, missing
+    // 패키지 파일 이름의 논리 경로 — self는 보지 않는다, 없으면 null id). 오류: 경로 해석 실패.
+    Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self) const noexcept;
     // 새 파일 대상(논리 경로의 NFC 이름 — 첫 저장·복제)을 plan에 정한다.
     Result<void> PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
                                AssetDiagnostic& diagnostic) noexcept;

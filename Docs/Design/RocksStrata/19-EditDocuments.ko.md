@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 8(2026-12-08 — ST4e3 설계: `CheckFile` 판정, `MarkMissing`은 `missing` 표지, `overwriteExternal`). 개정 7(ST4e2b2).
+상태: 개정 9(2026-12-08 — ST4e3 리뷰: `LostBulk`, `missing` 경로 점유·부모 디렉터리). 개정 8(ST4e3 설계).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -173,11 +173,13 @@ protected:
   - 오류: 열리지 않음 `NotFound`, 대상 열기·읽기의 IO 실패는 그 오류(사용 중 `Busy` 등 — 판정하지 않는다), 할당 실패 `OutOfMemory`. 집합·파일을 바꾸지 않는다.
 - **`MarkMissing(id)`:** 파일이 사라진 패키지를 "다음 저장이 같은 파일 이름으로 새로 쓴다"로 둔다. `missing` 표지를 켜고 dirty로 둔다(세대를 올린다). unsaved로 바꾸지 않는다: 새 패키지 저장 경로(`PlanNewTarget`)는 색인에 남은 같은 경로 행을 `DuplicatePath`로 거부하고, 파일 이름이 같아야 색인·참조 표가 그대로 이어진다.
   - `missing` 패키지는 늘 dirty다(`SetDirty(id, false)`는 무시 — unsaved와 같다). 기록부가 undo로 저장 때 깨끗함을 되살려도 파일 없는 패키지가 깨끗해 보이지 않게 한다.
-  - 저장: 대상이 없으면 그대로 쓴다(교체는 이름 바꾸기). 대상이 다시 생겼으면 `ExternalModification`이다(`overwriteExternal`이면 덮어쓴다). 성공하면 표지를 끈다.
+  - 저장: 대상이 없으면 그대로 쓴다(교체는 이름 바꾸기 — 부모 디렉터리째 지워졌으면 다시 만든다). 대상이 다시 생겼으면 `ExternalModification`이다(`overwriteExternal`이면 덮어쓴다). 성공하면 표지를 끈다.
+  - 경로 점유: `missing` 패키지의 파일 이름(마운트 + `fileName`의 논리 경로)은 저장하지 않은 새 패키지의 경로처럼 점유다. 색인이 그 행을 다시 훑어 뺀 뒤에도 같은 경로의 `Create`·`Duplicate`·첫 저장은 `DuplicatePath`다(다른 id 파일을 덮어쓰기로 지우지 않게).
+  - 폴더 이동·삭제 전 떼기(`DetachUnder`)는 `missing` 패키지를 건너뛴다(떼어 읽을 파일이 없다 — 읽지 않은 bulk는 아래 한계).
   - `Reload`: 다시 읽을 파일이 없으므로 id가 `missing`이면 `InvalidArgument`, 닫을 집합의 다른 `missing` 패키지는 `discard`로 버리고 다시 열지 않는다(새 패키지와 같다).
-  - 한계: 지운 파일에서 아직 읽지 않은 bulk 내용은 되살릴 수 없다. 저장이 그 읽기 오류로 실패한다(진단은 저장의 것).
+  - 한계: 지운 파일에서 아직 읽지 않은 bulk 내용은 되살릴 수 없다. 저장 판정이 대상 상태가 `Same`이 아니고(`missing`·덮어쓰기) 저장소에 읽지 않은 파일 bulk가 있으면 쓰기 전에 `LostBulk` / `StaleHandle`(칸 Bulk, detail = 읽지 않은 수)로 거부한다. 캐시에 옛 파일 핸들이 남았는지와 관계없이 같은 결과다(결정성 — 캐시 용량·열기 순서에 기대지 않는다). 쓰기가 실제로 읽을 bulk만 보지 않으므로, 교체돼 참조가 없는 읽지 않은 slot도 거부 사유다(다음 정상 저장이 표에서 뺀다). 되살리는 길은 파일을 되돌리거나 버리고 닫는 것이다.
   - 오류: 열리지 않음 `NotFound`, 새 패키지 `InvalidArgument`(파일이 원래 없다).
-- **`EditorSaveOptions::overwriteExternal`:** 외부 변경 판정(`Modified`·`Missing`)을 건너뛰고 쓴다("내 것 덮어쓰기"). 대상 열기·읽기의 IO 실패는 덮어쓰기에서도 판정 전이라 그 오류다(사용 중인 파일을 덮지 않는다).
+- **`EditorSaveOptions::overwriteExternal`:** 외부 변경 판정(`Modified`·`Missing`)을 건너뛰고 쓴다("내 것 덮어쓰기"). 대상 열기·읽기의 IO 실패는 덮어쓰기에서도 판정 전이라 그 오류다(사용 중인 파일을 덮지 않는다). 바뀐 파일의 읽지 않은 bulk도 옛 내용이 없으므로 위 `LostBulk`다.
 - **부르는 때(STD30):** 셸이 주 창이 다시 활성화될 때와 저장 앞에 열린 패키지를 대조한다. 디렉터리 감시는 에셋 서비스의 감시가 생길 때 잇는다(13장 열린 항목).
 - **결과 처리:** 깨끗한 패키지가 바뀌었으면 `Reload` 후보, dirty 패키지가 바뀌었으면 "디스크 것 다시 열기 / 내 것 덮어쓰기 / 둘 다 두기"를 화면이 묻는다(ST8). 사라졌으면 `MarkMissing(id)`(위 — `missing` 표지·dirty)로 다음 저장이 같은 이름으로 새로 만든다.
 
@@ -256,6 +258,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-08 | ST4e3 리뷰 반영(권장 3·참고 3, 19.6절): 대상이 `Same`이 아닌 저장의 읽지 않은 bulk는 캐시와 관계없이 `LostBulk`(새 진단 — AssetSystem 4.6절), `missing` 저장은 지워진 부모 디렉터리를 다시 만든다, `missing` 패키지 경로도 점유, `DetachUnder`는 `missing`을 건너뛴다 |
 | 8 | 2026-12-08 | ST4e2b2 리뷰 반영: End 확정·Cancel 보존 경로에서도 `DropNoEffect`(19.5절), 18장 개정 11. ST4e3 설계(19.6절): `CheckFile`의 판정·오류(저장 판정과 같은 내부 함수, 깨진 헤더는 `Modified`, IO 실패는 오류), `MarkMissing`은 unsaved가 아니라 `missing` 표지(새 패키지 저장 경로가 색인의 같은 경로 행을 거부 — 같은 이름으로 다시 쓴다), `missing`은 늘 dirty·Reload 거부, `overwriteExternal`은 판정만 건너뛰고 IO 실패는 그대로 |
 | 7 | 2026-12-08 | ST4e2b2 행: 미룬 시험의 장면(부분 실패는 실패 allocator를 쓰는 String 필드, 경로 모양·파생 다중 대상 fixture), 선택 무변경은 `SelectionSet::WouldChange`(18장 개정 10), staged external `ReadOnly` 음성은 host 등록이 필요해 EI 단계로 미룸 |
 | 6 | 2026-12-08 | ST4e2b1 리뷰 반영(권장 2·참고 3): `CancelDocumentDrags`가 바꾸기 전에 모든 끌기의 stepping과 그 문서 기록부 명령 진입 검사를 보고, 회차마다 다시 찾아 포인터로 지운다. `End` 버리기·`Cancel`이 되살린 효과 없는 기록도 뺀다(`DropNoEffect`). Reload의 discard 판별은 `dirty || unsaved`. Reload 부분 닫기 실패는 한계로 적었다(순환 참조 때문에 참조자 먼저 순서를 늘 정할 수 없다) |

@@ -6,6 +6,8 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
 
+#include <initializer_list>
+
 // 열린 패키지의 디스크 대조(CheckFile)·사라진 파일 표시(MarkMissing)·외부 변경 덮어쓰기
 // (overwriteExternal) 시험이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절, AssetSystem
 // 7.1절 23 요청 5·8 — ST4e3).
@@ -19,7 +21,9 @@ using namespace rocks::editor_set_test;
 namespace {
 
 constexpr uint64 FreshId = 2853;
+constexpr uint64 OtherId = 2854;
 constexpr StringView LeafFile = "Leaf.rasset";
+constexpr StringView HeroFile = "Hero.rasset";
 
 // 연 뒤 Leaf 파일에 생긴 바깥 변경이다.
 enum class Change {
@@ -195,6 +199,111 @@ TEST(EditorPackageSet_MarkMissing) {
     REQUIRE(path);
     REQUIRE(set.Create(path.Value(), TestAssetType(), FixedId(FreshId)));
     CHECK(set.MarkMissing(FixedId(FreshId)).Error() == ErrorCode::InvalidArgument);
+}
+
+// 읽지 않은 bulk: 대상이 열 때의 파일이 아니면(지움 + MarkMissing·바꿈 + 덮어쓰기) 캐시에 옛
+// 핸들이 남아 있어도 LostBulk로 거부하고 아무것도 쓰지 않는다. missing 패키지는 떼기에서
+// 건너뛴다. bulk를 먼저 읽었으면 저장된다.
+TEST(EditorPackageSave_LostBulk) {
+    for (bool removed : {true, false}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        Sources sources(env.allocator);
+        REQUIRE(MakeSources(env, sources));
+        SaveScene scene(env, sources);
+        REQUIRE(scene.ready);
+        MemoryFileSystem& files = scene.project.files;
+        EditorPackageSet& set = scene.set;
+        REQUIRE(set.Open(FixedId(HeroId)));
+        const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        CHECK(info->store->UnloadedCount() == 1);
+        files.Remove(HeroFile);
+        EditorSaveOptions options;
+        if (removed) {
+            REQUIRE(set.MarkMissing(FixedId(HeroId)));
+        } else {
+            REQUIRE(files.AddFile(HeroFile, sources.villain.View()));
+            REQUIRE(set.MarkDirty(FixedId(HeroId)));
+            options.overwriteExternal = true;
+        }
+
+        AssetDiagnostic failure;
+        auto lost = set.Save(FixedId(HeroId), scene.lock, options, nullptr, &failure);
+        CHECK(!lost && lost.Error() == ErrorCode::StaleHandle);
+        CHECK(failure.code == AssetDiagnosticCode::LostBulk && failure.detail == 1 &&
+              failure.section == static_cast<uint32>(PackageSectionKind::Bulk));
+        CHECK(files.replaces == 0 && !HasTemporary(files) && info->dirty);
+        if (removed) {
+            CHECK(set.DetachUnder(AssetMount::Game, HeroFile));
+            CHECK(info->store->UnloadedCount() == 1);
+        }
+    }
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr);
+    TestAsset* hero = AssetOf(set, info->package);
+    REQUIRE(hero != nullptr);
+    REQUIRE(info->store->ReadBulk(hero->pixels));
+    CHECK(info->store->UnloadedCount() == 0);
+    files.Remove(HeroFile);
+    REQUIRE(set.MarkMissing(FixedId(HeroId)));
+    REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    CHECK(files.Has(HeroFile) && !info->missing && !info->dirty);
+    CHECK(Checked(set, HeroId) == EditorFileCheck::Same);
+}
+
+// missing 경로: 폴더째 지운 패키지의 대조는 Missing이고, 색인이 행을 뺀 뒤에도 그 경로는 점유다
+// (Create·Duplicate DuplicatePath). 저장이 지워진 부모 디렉터리를 다시 만들어 같은 이름으로 쓴다.
+TEST(EditorPackageSet_MissingPathOccupied) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    EditorPackageSet& set = scene.set;
+    auto path = ParseLogicalPath(env.allocator, "/Game/Sub/Fresh");
+    REQUIRE(path);
+    REQUIRE(set.Create(path.Value(), TestAssetType(), FixedId(FreshId)));
+    REQUIRE(set.Save(FixedId(FreshId), scene.lock, EditorSaveOptions{}));
+    REQUIRE(files.Has("Sub/Fresh.rasset"));
+
+    files.Remove("Sub/Fresh.rasset");
+    files.Remove("Sub");
+    CHECK(Checked(set, FreshId) == EditorFileCheck::Missing);
+    REQUIRE(set.MarkMissing(FixedId(FreshId)));
+    REQUIRE(scene.project.Rebuild());
+    REQUIRE(!scene.project.index.FindById(FixedId(FreshId)));
+
+    AssetDiagnostic failure;
+    auto created = set.Create(path.Value(), TestAssetType(), FixedId(OtherId), &failure);
+    CHECK(!created && created.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicatePath);
+    REQUIRE(set.Open(FixedId(LeafId)));
+    failure = AssetDiagnostic{};
+    auto duplicated = set.Duplicate(FixedId(LeafId), path.Value(), FixedId(OtherId), scene.lock,
+                                    nullptr, &failure);
+    CHECK(!duplicated && duplicated.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicatePath);
+    CHECK(set.Find(FixedId(OtherId)) == nullptr);
+
+    REQUIRE(set.Save(FixedId(FreshId), scene.lock, EditorSaveOptions{}));
+    const EditorPackageInfo* info = set.Find(FixedId(FreshId));
+    REQUIRE(info != nullptr);
+    CHECK(files.Has("Sub/Fresh.rasset") && !info->missing && !info->dirty);
+    CHECK(Checked(set, FreshId) == EditorFileCheck::Same);
+    CHECK(scene.project.index.FindById(FixedId(FreshId)));
 }
 
 } // namespace editor_package_file_check_tests_file
