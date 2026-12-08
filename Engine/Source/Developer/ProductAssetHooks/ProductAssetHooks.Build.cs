@@ -16,5 +16,5 @@ public sealed class ProductAssetHooks : EngineModuleRules
 
     // The modules that define the hooks.
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "TextureTools"];
+        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "TextureTools"];
 }

@@ -2389,6 +2389,174 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::bipolar",
+      "id": "170d94ee84264156a57db808b12fd80a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::entries",
+      "id": "bc32ce9a39a541a2ac9fb4695cc715c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::resolution",
+      "id": "ef0a1b38c85b4ffba31dc9ad9a48cddc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::sampleMode",
+      "id": "19ddf0e958834e9bbf2b45ba8bfe5d69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::sampleRate",
+      "id": "40877c87aa024ed9be4d78fc9745526c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBank::tables",
+      "id": "3da2901e92bd4a4dac7fbcdae1fd4302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::bitDepth",
+      "id": "52a438084f8240d38b749bdb3633768f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::curve",
+      "id": "720e5bd9deeb4c45903f3f8387f88888",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::custom",
+      "id": "a0ef9f8228f54e089bb1f3d3ce830423",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::duration",
+      "id": "f9f0c1da7fea4c1796bf0870460e4504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::file",
+      "id": "a7942de57f1a40cf959208bd4dc50d77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::scalar",
+      "id": "aa26eed9381345dbaf5539abcd1c5bfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableBankEntry::shared",
+      "id": "379e0640752747d880261989242eb26b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::channelIndex",
+      "id": "3ed517f9a4e744368aafe6250d378d69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::fadeIn",
+      "id": "7040bcdb7c594b178b9fe344c8d87047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::fadeOut",
+      "id": "d3b42d739d83434680f4a42f80f1cc6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::normalize",
+      "id": "f948de2d74f54644a956075a73e8693f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::phase",
+      "id": "e2ed4accce1f4174ae5698046bb7a4a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::removeOffset",
+      "id": "852ed9cc4b7c4227a10982cf4d5d1d77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::source",
+      "id": "65ecba3704b44f87b11f539f798d7640",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::sourcePath",
+      "id": "c3a8c845658e40ad85ea9c139a133b50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::sourceSampleRate",
+      "id": "d562fad25af64f38b40cb64a13e13915",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::tail",
+      "id": "44369a5a8d9842fe8675f4bce795f41f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WaveTableFileSource::top",
+      "id": "b2efdd8078aa4254911d8d038235d092",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AttenuationSettings",
       "id": "e09cbf1b74fe40a58c7b72bb3ccf1137",
@@ -2973,6 +3141,55 @@
       "kind": "type",
       "name": "rocks::SpatializerSourceSettings",
       "id": "9e6a75f0ed944803b3444ec5fb4b830a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableBank",
+      "id": "25a8a28599594a85be1bee86cfb04252",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableBankEntry",
+      "id": "4ca29a72a7ff4212aeaed95c4948d89f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableBankResolution",
+      "id": "8139bb66d0db4fffa6566751e45c226a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableBankSampleMode",
+      "id": "beb1035a94f54b0bb15e0d10cad6dc83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableEntryBitDepth",
+      "id": "a51b90418d3e4802aabb482fa8436933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableEntryCurve",
+      "id": "7e09974fc41448bdb784f7d72ce9a3f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveTableFileSource",
+      "id": "aa003f32e54e4cf8bc3ac9f4aa8b7519",
       "aliases": [],
       "retired": false
     }

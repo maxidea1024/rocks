@@ -1,6 +1,7 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
 #include <AnimationTools/AnimationTypeHooks.h>
+#include <AudioAssets/WaveTableBankAssetHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -38,6 +39,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // SoundGraph·Patch 빌드 의존(AudioSystem 3.57.46절 — 부르는 Patch).
     if (auto registered = RegisterSoundGraphAssetHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // WaveTable bank 빌드 의존(AudioSystem 3.57.47절 — 굽는 곡선 에셋).
+    if (auto registered = RegisterWaveTableBankAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

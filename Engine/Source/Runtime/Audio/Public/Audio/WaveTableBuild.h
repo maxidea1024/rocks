@@ -56,7 +56,7 @@ struct WaveTableCurveEvaluator {
 // - Log의 x = 0(−∞)은 자르기로 하한이 된다. finalValue도 같은 자르기를 거친다(UE는 Pcm16
 //   finalValue를 두지 않고 Float는 하드코딩 상수를 쓴다 — 07장).
 // 오류(InvalidArgument): out이 비었거나 MaxWaveTableEntrySamples 초과, File, Shared·Custom에 평가
-// 함수 없음, scalar가 유한하지 않거나 [WaveTableMinScalar, WaveTableMaxScalar] 밖.
+// 함수 없음 또는 평가 값 NaN, scalar가 유한하지 않거나 [WaveTableMinScalar, WaveTableMaxScalar] 밖.
 ROCKS_AUDIO_API Result<void> BuildWaveTableCurve(WaveTableCurve curve, float scalar, bool bipolar,
                                                  const WaveTableCurveEvaluator& evaluator,
                                                  Span<float> out, float& finalValue) noexcept;
@@ -75,7 +75,8 @@ struct WaveTableFileSettings {
     bool removeOffset = false;
 };
 
-// ⌊ratio·count⌋을 count − 1 이하로 자른 색인이다(UE RatioToIndex — count > 0, ratio ≥ 0).
+// ⌊ratio·count⌋(float 곱)을 count − 1 이하로 자른 색인이다(UE RatioToIndex — count > 0,
+// ratio ≥ 0).
 ROCKS_AUDIO_API uint32 WaveTableRatioToIndex(float ratio, uint32 count) noexcept;
 
 // 원본 표본 수에서 Top·Tail을 덜어낸 구간이다(UE GetEditSourceBounds).
@@ -97,8 +98,7 @@ ROCKS_AUDIO_API WaveTableSourceRange WaveTableFileSourceRange(uint32 sourceSampl
 // 5. 단극이면 절댓값 뒤 removeOffset이 아니면 평균을 다시 더한다.
 // finalValue는 첫 표본이다(반복 표).
 // 오류(InvalidArgument): out이 비었거나 MaxWaveTableEntrySamples 초과, 원본 구간이 빔(원본은 uint32
-// 표본 수까지), 설정 비율이
-// 유한하지 않거나 [0, 1] 밖.
+// 표본 수까지), 설정 비율이 유한하지 않거나 [0, 1] 밖.
 ROCKS_AUDIO_API Result<void> BuildWaveTableFile(Span<const float> source,
                                                 const WaveTableFileSettings& settings, bool bipolar,
                                                 Span<float> out, float& finalValue) noexcept;
@@ -146,8 +146,9 @@ struct WaveTableSampleCountInput {
     float duration = 1.0f;
 };
 
-// entry 표본 수다(UE GetWaveTableNumSamples): FixedSampleRate는 곡선이면 ⌊sampleRate·duration⌋,
-// File이면 ⌊fileRangeSamples·sampleRate / sourceSampleRate⌋. FixedResolution은 2^resolution,
+// entry 표본 수다(UE GetWaveTableNumSamples): FixedSampleRate는 곡선이면 ⌊sampleRate·duration⌋
+// (UE처럼 float 곱), File이면 ⌊fileRangeSamples·sampleRate / sourceSampleRate⌋(정수로 정확히 —
+// UE는 float 비율을 곱한다, 07장). FixedResolution은 2^resolution,
 // Maximum은 max(4096, maxFileRangeSamples)다.
 // 오류(InvalidArgument): 결과가 0이거나 MaxWaveTableEntrySamples 초과, sampleRate가
 // [WaveTableMinSampleRate, WaveTableMaxSampleRate] 밖, sourceSampleRate 0, duration이 유한하지
