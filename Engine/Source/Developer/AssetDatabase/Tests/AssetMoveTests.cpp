@@ -715,6 +715,24 @@ TEST(AssetMove_RejectsAndRestores) {
     scene.files.faults.replace = {};
     CHECK(warnings.Size() == 1 && warnings[0].kind == EditorWarningKind::NotDurable &&
           scene.files.Has("Content/Other2.rasset"));
+
+    // missing 패키지(파일이 사라진 채 열림)의 파일 이름 경로와 그 아래도 점유다(다음 저장이 그
+    // 파일을 만든다 — 색인·디스크에는 없다).
+    REQUIRE(service.Packages().Open(FixedId(LeafId)));
+    scene.files.Remove("Content/Dir/Sub/Leaf.rasset");
+    scene.files.Remove("Content/Dir/Sub");
+    REQUIRE(service.Packages().MarkMissing(FixedId(LeafId)));
+    REQUIRE(service.Index().Refresh(scene.files, AssetMount::Game, "Dir/Sub/Leaf.rasset",
+                                    ReadOptions()));
+    const StringView missingTargets[] = {"/Game/Dir/Sub/Leaf", "/Game/Dir/Sub"};
+    for (StringView target : missingTargets) {
+        failure = AssetDiagnostic{};
+        auto taken = service.Move(scene.lock, "/Game/Other2", target, result, nullptr, &failure);
+        CHECK(!taken && taken.Error() == ErrorCode::AlreadyExists &&
+              failure.code == AssetDiagnosticCode::DuplicatePath &&
+              failure.related == FixedId(LeafId) && scene.files.Has("Content/Other2.rasset") &&
+              Matches(env, scene, service.Index()));
+    }
 }
 
 // 할당 실패 장면이다: 고장 없는 서비스로 한 번 준비하고(prefix 이동·빈 디렉터리), 시도마다 새

@@ -2219,8 +2219,8 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
     return Result<void>::Success();
 }
 
-Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path,
-                                                AssetId self) const noexcept {
+Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path, AssetId self,
+                                                bool under) const noexcept {
     for (const EditorPackageInfo& info : open_) {
         if (info.id == self || (!info.unsaved && !info.missing)) {
             continue;
@@ -2234,7 +2234,8 @@ Result<AssetId> EditorPackageSet::FindPathOwner(const LogicalPath& path,
             return Result<AssetId>::Failure(other.Error());
         }
 
-        if (other.Value().Key() == path.Key()) {
+        if (under ? IsSameOrUnder(other.Value().Key(), path.Key())
+                  : other.Value().Key() == path.Key()) {
             return Result<AssetId>::Success(info.id);
         }
     }

@@ -11,10 +11,9 @@ class EditableTextBox;
 class TextLabel;
 class TextShaper;
 
-// 입력 팝업 배치 값이다(UE STextEntryPopup — 바탕 여백 10). 상자 최소 폭은 Rocks 값이다(UE는 10과
-// 메뉴 폭).
-inline constexpr float TextEntryPopupPadding = 10.0f;
-inline constexpr float TextEntryPopupLabelGap = 4.0f;
+// 입력 팝업 배치 값이다. 상자 최소 폭은 Rocks 값이다(UE는 10과 메뉴 폭). 바탕 여백 10(UE
+// STextEntryPopup)·레이블 뒤 4는 테마 키("TextEntryPopup.Padding"·"TextEntryPopup.LabelGap" —
+// Docs/Design/UiToolkit 42.7절)다.
 inline constexpr float TextEntryPopupMinBoxWidth = 200.0f;
 
 // 한 줄 글자를 받는 작은 팝업 내용이다(Docs/Design/UiToolkit 25.7절 — UE STextEntryPopup). 위에
@@ -72,6 +71,9 @@ private:
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
     MenuStyle style_;
+    // 판 여백·레이블 뒤 간격이다(테마 키 "TextEntryPopup.Padding"·"TextEntryPopup.LabelGap").
+    float padding_ = DefaultMetricValue(TextEntryPopupPaddingMetric);
+    float labelGap_ = DefaultMetricValue(TextEntryPopupLabelGapMetric);
     bool initialized_ = false;
     Verifier verify_;
     Delegate<void(StringView)> committed_;

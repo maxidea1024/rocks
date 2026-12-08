@@ -352,7 +352,7 @@ Result<void> ScriptHost::ElementValue(const ValueType& type, const uint64* slots
         return Result<void>::Success();
     case ElementKind::Weak:
     case ElementKind::StrongRef:
-        out.reference = slots[0] != 0 && IsAlive(slots[0]) ? FromVm(slots[0]) : ObjectHandle{};
+        out.reference = slots[0] != 0 && Observable(slots[0]) ? FromVm(slots[0]) : ObjectHandle{};
         return Result<void>::Success();
     case ElementKind::String:
         return out.string.TryAssign(sparks::VmStringOf(BufferOf(slots[0])));
@@ -705,8 +705,8 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
         }
 
         const uint64* element = slots + keySlots;
-        if (checked && kind == ElementKind::StrongRef && element[0] != 0 && IsAlive(element[0]) &&
-            binding.element.type != TypeId{}) {
+        if (checked && kind == ElementKind::StrongRef && element[0] != 0 &&
+            Observable(element[0]) && binding.element.type != TypeId{}) {
             auto lease = registry_->AcquireType(access_, FromVm(element[0]));
             // interface 대상은 구현 표다(12절 EI2f10 f10-D6).
             if (!lease || (!lease.Value().IsA(binding.element.type) &&

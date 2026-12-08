@@ -272,6 +272,15 @@ public:
     //   String shown(allocator_);
     //   (void)ResolveDisplayText(hintText_, shown);
     Result<void> ResolveDisplayText(const Text& text, String& out) const noexcept;
+    // metric 키 값이다(Docs/Design/UiToolkit 42.2절 — UiHostServices::Metric). 호스트를 못 찾으면
+    // 기본 단계 값이다. 필요할 때 만드는 자식(팝업 목록 등)이 만들 때 읽는다 — 붙어 있는 부품은
+    // ApplyStyles(host)에서 host.Metric으로 읽는다.
+    template <typename T>
+    T FindMetric(const MetricKey<T>& key) const noexcept {
+        const UiHostServices* host = FindUiHostServices();
+        return host ? host->Metric(key) : DefaultMetricValue(key);
+    }
+
     // 활성 앱 스타일에서 name을 찾는다(20.11절 — 측정·배치·그리기 어디서나). 없으면 fallback이다.
     template <typename T>
     const T& FindStyle(StringView name, const T& fallback) const noexcept {
@@ -453,6 +462,10 @@ public:
     void InvalidateLayout() noexcept;
     // 원하는 크기는 유지하고 자식의 위치·크기만 다시 배치한다.
     void InvalidateArrangement() noexcept;
+    // 다음 측정에서 ApplyStyles·ApplyTextContext를 같은 host·revision이어도 다시 부르게 한다(스타일
+    // 이름처럼 찾는 열쇠가 바뀐 파생 Element — 떼어 놓은 동안 바꾸고 다시 붙여도 맞는다). 배치도
+    // 무효화한다.
+    void InvalidateStyles() noexcept;
     void InvalidatePaint() noexcept;
     // 이 요소와 표시 중인 자손은 캐시 안에서도 매 프레임 그린다.
     void SetVolatile(bool enabled) noexcept;

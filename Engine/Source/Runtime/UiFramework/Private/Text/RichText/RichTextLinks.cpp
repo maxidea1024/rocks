@@ -6,6 +6,7 @@
 #include <UiCore/InputMetrics.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 #include "RichTextLinkTarget.h"
 
@@ -328,7 +329,7 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto made = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
+    auto made = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
     if (made) {
         made = tip.Value()->Construct({.text = Move(label.Value())});
     }
@@ -349,7 +350,7 @@ Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
     // 아이콘·Element·run 색·바탕이 그대로다. 글자색은 툴팁 글자색, 줄바꿈은 툴팁 폭·원본 방식이다.
     // 스타일 집합은 원본과 똑같이 둔다(Initialize가 단 기본 집합을 비운다 — 원본이 기본을 지웠으면
     // 사본에도 없다).
-    const ToolTipStyle& tipStyle = DefaultToolTipStyle();
+    const ToolTipStyle& tipStyle = FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle());
     auto copy = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!copy || !tip) {

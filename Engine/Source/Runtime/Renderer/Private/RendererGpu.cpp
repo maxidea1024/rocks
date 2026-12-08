@@ -799,6 +799,99 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, PipelineCache& cache,
+                                                     const SharedConstantBindings& bindings,
+                                                     ReflectionArrayFrame& array) noexcept {
+    if (!array.copyPending) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = AddReflectionCaptureArrayCopyPasses(
+            graph, cache, *shaders_, skyLight_, bindings, array.previous, array.array,
+            array.previousCubes, renderer_->ReflectionCaptures().resolution);
+        !copied) {
+        return copied;
+    }
+
+    array.copyPending = false;
+    array.written = true;
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddSpecifiedReflectionCaptures(RenderHandleTable& handles,
+                                                         RenderGraph& graph, PipelineCache& cache,
+                                                         RenderSceneId scene,
+                                                         ReflectionArrayFrame& array) noexcept {
+    const ReflectionCaptureFrame& frame = renderer_->ReflectionCaptures();
+    if (array.array.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 복사·축소·필터는 공유 상수를 읽지 않는다(빈 묶음).
+    const SharedConstantBindings bindings(*slots_);
+    for (const ReflectionCaptureFrameJob& job : frame.jobs) {
+        if (!job.specified) {
+            continue;
+        }
+
+        GraphTexture source{};
+        if (!(job.cubemap == captureCubemapRejected_)) {
+            auto state = handles.State(RenderHandle{job.cubemap.slot});
+            if (!state || state.Value() != RenderResourceState::Ready) {
+                // 게임 lane은 Ready만 보낸다(계약 밖) — 다음 프레임에 다시 찍는다.
+                if (!(captureCubemapReported_ == job.cubemap)) {
+                    captureCubemapReported_ = job.cubemap;
+                    Log::Warning(LogRenderer,
+                                 "A specified reflection capture cubemap is not a ready texture; "
+                                 "the capture contributes nothing and is retried next frame");
+                }
+
+                renderer_->RetryReflectionCapture(scene, job.row,
+                                                  ReflectionCaptureRetry::CubemapNotReady);
+            } else if (auto imported =
+                           ImportSkyLightSpecifiedCubemap(graph, job.cubemap, job.cubemapMips);
+                       imported) {
+                source = imported.Value();
+            } else {
+                // 선언 mip·slice가 장치 텍스처와 다르다(import가 Error를 남겼다) — 이 cube는
+                // 다시 찍지 않는다.
+                captureCubemapRejected_ = job.cubemap;
+            }
+        }
+
+        if (source.IsNull()) {
+            // 계획이 이 행을 찍힌 것으로 셌으므로 이번 프레임 셰이딩이 slot을 읽는다 — 검고
+            // 투명하게 지워 기여하지 않게 한다(초기화 안 된 값·같은 slot을 쓰던 옛 capture를 읽지
+            // 않게).
+            if (auto cleared =
+                    AddReflectionCaptureClearPasses(graph, cache, *shaders_, skyLight_, bindings,
+                                                    frame.resolution, array.array, job.slot);
+                !cleared) {
+                return cleared;
+            }
+
+            array.written = true;
+            continue;
+        }
+
+        if (auto added = AddReflectionCaptureCubemapPasses(
+                graph, cache, *shaders_, skyLight_, bindings, source,
+                static_cast<float>(job.sourceCubemapAngle), frame.resolution, array.array,
+                job.slot);
+            !added) {
+            return added;
+        }
+
+        if (captureCubemapReported_ == job.cubemap) {
+            captureCubemapReported_ = RenderTextureRef{};
+        }
+
+        array.written = true;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineCache& cache,
                                                    const SharedConstantBindings& bindings,
                                                    const RenderViewResult& view,
@@ -816,16 +909,8 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
         return Result<void>::Success();
     }
 
-    if (array.copyPending) {
-        if (auto copied = AddReflectionCaptureArrayCopyPasses(
-                graph, cache, *shaders_, skyLight_, bindings, array.previous, array.array,
-                array.previousCubes, frame.resolution);
-            !copied) {
-            return copied;
-        }
-
-        array.copyPending = false;
-        array.written = true;
+    if (auto copied = CopyReflectionCaptureArray(graph, cache, bindings, array); !copied) {
+        return copied;
     }
 
     if (view.captureFace == 0 || scratch.IsNull()) {
@@ -2739,6 +2824,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    // 배열을 키웠으면 이번 프레임에 쓰는 job이 있든 없든 옛 층을 먼저 옮긴다(셰이딩이 새 배열을
+    // 읽는다 — 30.3절 RS7b5c 리뷰 반영, 복사는 공유 상수를 읽지 않는다).
+    if (auto copied =
+            CopyReflectionCaptureArray(graph, cache, SharedConstantBindings(*slots_), captureArray);
+        !copied) {
+        return copied;
+    }
+
+    // 지정 cube capture(30.3절 RS7b5c)는 face view 없이 원본을 slot에 쓴다(같은 프레임 셰이딩 전).
+    if (auto specified = AddSpecifiedReflectionCaptures(handles, graph, cache, scene, captureArray);
+        !specified) {
+        return specified;
+    }
+
     // 반사 capture face view(views 끝)를 먼저 그린다 — 이번 프레임에 찍은 capture를 같은 프레임
     // packet view가 읽는다(30.3절 찍는 시점). 상수 블록 번호는 views 번호 그대로다.
     usize captureViews = 0;
@@ -3843,7 +3942,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 마지막 face까지 준비 안 된 메시를 건너뛰었으면 다음 프레임에 다시 찍는다.
             if (view.captureFace + 1 == ReflectionCaptureFaceCount && captureDrawsPending) {
                 renderer_->RetryReflectionCapture(
-                    scene, renderer_->ReflectionCaptures().jobs[view.captureJob].row);
+                    scene, renderer_->ReflectionCaptures().jobs[view.captureJob].row,
+                    ReflectionCaptureRetry::SkippedMeshes);
             }
 
             continue;

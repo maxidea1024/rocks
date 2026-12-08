@@ -34,9 +34,11 @@ struct MathMirror;
 //
 // handle 표현(SR-D2): VM Ref 값(u64) = 상위 32비트 slot, 하위 32비트 generation. 0은 null이다.
 // 생존(IsAlive): Registry에서 Alive인 객체만 살아 있다. 파괴 요청·Discard·cutoff·회수는
-// 죽었다(null로 읽힌다 — Registry 접근도 Destroyed다, FunctionReflection FD8). World의 파괴
-// 지연(SparksBinding B12 PendingDestroy — Registry로는 아직 Alive)은 SetPendingDestroyQuery가 알려
-// 준다.
+// 죽었다(Registry 접근도 Destroyed다, FunctionReflection FD8). World의 파괴 대기(SparksBinding B12
+// PendingDestroy — Registry로는 아직 Alive)는 SetPendingDestroyQuery가 알려 준다. 스크립트
+// 관찰(IsVisible)은 파괴 대기도 null로 읽는다 — 정리 hook의 같은 수명
+// 묶음(SetLifetimeBundleQuery)만 예외다(ScriptRuntime 12장 15절 b2-D7). VM 밖으로 나가는
+// 참조(native 인자, 엔진 필드·struct·컨테이너 쓰기)도 그 호출의 관찰 문맥으로 같은 규칙을 쓴다.
 //
 // 엔진 묶기(SR-D4): 엔진 참조는 REFS의 선언 ID·주인 TypeId로 TypeRegistry에서 찾고, 서술자는 런타임
 // schema로 만든 서술자와 글자로 대조한다. 값 대응(SR-D6)은 Bool·정수·실수(Scalar — 실수는 f64
@@ -143,6 +145,23 @@ public:
         pendingContext_ = context;
     }
 
+    // 객체의 수명 묶음(같이 정리되는 단위 — World는 Actor, Component는 소유 Actor)을 묻는 함수다
+    // (ScriptRuntime 12장 15절 b2-D7). 파괴 대기 객체는 파괴 대기인 viewer(정리 hook의 self)와 같은
+    // 묶음일 때만 스크립트에 보인다. 대상이 파괴 대기일 때만 불린다. 할당하지 않고 사용자 코드를
+    // 부르지 않는 조회여야 한다. null(기본)이거나 묶음이 null인 객체는 자기 자신만 같은 묶음이다.
+    //
+    // 사용 예:
+    //   host.SetLifetimeBundleQuery(
+    //       [](void* world, ObjectHandle object) noexcept {
+    //           return static_cast<World*>(world)->GetOwningActor(object);
+    //       },
+    //       &world);
+    using LifetimeBundleQuery = ObjectHandle (*)(void* context, ObjectHandle object) noexcept;
+    void SetLifetimeBundleQuery(LifetimeBundleQuery query, void* context) noexcept {
+        bundleQuery_ = query;
+        bundleContext_ = context;
+    }
+
     // VM이 Sparks 클래스 필드의 값을 바꿨을 때(OnFieldWritten — handle은 VM Ref 값, fieldId는 그
     // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 표지만 켜고 FlushFieldWrites가
     // 통지한다). 할당하지 않고 VM을 다시 부르지 않아야 한다. null이면 버린다.
@@ -156,6 +175,8 @@ public:
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
     bool IsAlive(uint64 handle) noexcept override;
+    bool IsPendingDestroy(uint64 handle) noexcept override;
+    bool IsVisible(uint64 handle, uint64 viewer) noexcept override;
     void ReleaseHeld(uint64 handle) noexcept override;
     uint64 StartLoad(uint64 assetLo, uint64 assetHi) noexcept override;
     LoadState WatchLoad(uint64 request, bool take, uint64& value, uint64& error) noexcept override;
@@ -396,6 +417,31 @@ private:
                                     const FieldValue& value) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // 파괴 대기 object가 파괴 대기인 other(VM handle — 0이면 거짓)와 같은 수명 묶음인지다.
+    bool SharesPendingBundle(ObjectHandle object, uint64 other) noexcept;
+    // VM 밖으로 나가는 참조 handle을 지금 host 호출의 관찰 문맥으로 본다(b2-D7 — 숨은 객체는
+    // null로 넘긴다).
+    bool Observable(uint64 handle) noexcept {
+        return IsVisible(handle, observeViewer_);
+    }
+
+    // host 호출 동안 관찰 문맥을 둔다(끝나면 앞 값으로 되돌린다).
+    struct ObserveScope {
+        ObserveScope(ScriptHost& owner, const sparks::VmHostCall& call) noexcept
+            : host(owner), viewer(owner.observeViewer_) {
+            owner.observeViewer_ = call.Viewer();
+        }
+
+        ~ObserveScope() noexcept {
+            host.observeViewer_ = viewer;
+        }
+
+        ObserveScope(const ObserveScope&) = delete;
+        ObserveScope& operator=(const ObserveScope&) = delete;
+
+        ScriptHost& host;
+        uint64 viewer;
+    };
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
     Result<void> BindComputed(const sparks::VmBindRequest& request, Binding& binding,
                               sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
@@ -563,6 +609,9 @@ private:
     ObjectHandle context_{};
     PendingDestroyQuery pendingQuery_ = nullptr;
     void* pendingContext_ = nullptr;
+    LifetimeBundleQuery bundleQuery_ = nullptr;
+    void* bundleContext_ = nullptr;
+    uint64 observeViewer_ = 0;
     FieldWriteSink writeSink_ = nullptr;
     void* writeContext_ = nullptr;
     Array<Binding> bindings_;

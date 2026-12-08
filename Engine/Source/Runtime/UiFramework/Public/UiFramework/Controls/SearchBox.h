@@ -4,7 +4,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <UiCore/Element.h>
-#include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiCore/Styles/SearchBoxStyle.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SearchResultInfo.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -19,9 +19,9 @@ class TextShaper;
 class UiTimer;
 
 // 검색 상자 값이다(UE SSearchBox·"SearchBox" 스타일 — Docs/Design/UiToolkit 26.6절): 아이콘 14,
-// 아이콘 왼쪽 여백 4, 늦춘 바뀜 알림 0.25초.
+// 늦춘 바뀜 알림 0.25초. 아이콘 칸 여백은 SearchBoxStyle.imagePadding, 결과 칸 여백은 테마 키
+// ("SearchBox.ResultTextPadding"·"SearchBox.ResultButtonPadding" — 42장)다.
 inline constexpr float SearchBoxIconSize = 14.0f;
-inline constexpr float SearchBoxIconPadding = 4.0f;
 inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
 inline constexpr StringView SearchBoxDefaultHint = "Search";
 
@@ -31,7 +31,7 @@ inline constexpr StringView SearchBoxDefaultHint = "Search";
 // 있는 동안 글자 바뀜 알림을 0.25초 늦추고(UE DelayChangeNotificationsWhileTyping),
 // 확정이 오면 대기 중인 바뀜을 먼저 알린다. 초점 받을 때 전체 선택, Esc는 되돌림이다. 검색 결과
 // 정보가 있으면 "n / m"과 이전·다음 화살표를 보인다(UE SearchResultData — 콜백 인자는 다음이면 참).
-// 스타일 키 "SearchBox"(편집 상자 스타일 — 외곽선 Secondary·Hover·Primary).
+// 스타일 키 "SearchBox"(SearchBoxStyle — 편집 상자 외곽선 Secondary·Hover·Primary, 아이콘 칸 여백).
 //
 // 사용 예(Outliner):
 //   auto search = SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, platform);
@@ -95,7 +95,10 @@ private:
     bool initialized_ = false;
     bool delayChanges_ = true;
     double delaySeconds_ = SearchBoxChangeDelaySeconds;
-    EditableTextBoxStyle style_;
+    SearchBoxStyle style_;
+    // 왼쪽 칸 테마 값(결과 글자·결과 단추 내용 여백)이다.
+    Vec4 resultTextPadding_ = DefaultMetricValue(SearchBoxResultTextPaddingMetric);
+    float resultButtonPadding_ = DefaultMetricValue(SearchBoxResultButtonPaddingMetric);
     SharedPtr<EditableTextBox> box_;
     SharedPtr<Image> glass_;
     SharedPtr<Button> clear_;

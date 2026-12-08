@@ -467,6 +467,9 @@ SpinBoxStyle MakeSpinBoxStyle(const StyleMetrics& metrics) noexcept {
     spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     spin.textPadding = SpinBoxTextPadding;
     spin.insetPadding = SpinBoxInsetPadding;
+    // UE SSpinBox ContentPadding (2, 1) — xxSmall·hairline.
+    spin.contentPadding = {metrics.spacing.xxSmall, metrics.spacing.hairline,
+                           metrics.spacing.xxSmall, metrics.spacing.hairline};
     return spin;
 }
 
@@ -568,11 +571,14 @@ EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexc
     return box;
 }
 
-EditableTextBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept {
-    EditableTextBoxStyle box = MakeEditableTextBoxStyle(metrics);
-    box.normal = StyleBrush::RoundedBox(ThemeSlot::Input, metrics.radius.control,
-                                        ThemeSlot::Secondary, ControlOutlineThickness);
-    return box;
+SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept {
+    SearchBoxStyle search;
+    search.textBox = MakeEditableTextBoxStyle(metrics);
+    search.textBox.normal = StyleBrush::RoundedBox(ThemeSlot::Input, metrics.radius.control,
+                                                   ThemeSlot::Secondary, ControlOutlineThickness);
+    // UE StarshipCoreStyle 1397행 SetImagePadding(4, 0, 0, 0).
+    search.imagePadding = {metrics.spacing.small, 0.0f, 0.0f, 0.0f};
+    return search;
 }
 
 ButtonStyle MakeBreadcrumbButtonStyle(const StyleMetrics& metrics) noexcept {
@@ -617,8 +623,8 @@ const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept {
     return style;
 }
 
-const EditableTextBoxStyle& DefaultSearchBoxStyle() noexcept {
-    static const EditableTextBoxStyle style = detail::MakeSearchBoxStyle(DefaultStyleMetrics());
+const SearchBoxStyle& DefaultSearchBoxStyle() noexcept {
+    static const SearchBoxStyle style = detail::MakeSearchBoxStyle(DefaultStyleMetrics());
     return style;
 }
 

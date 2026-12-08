@@ -292,7 +292,8 @@ TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
     REQUIRE(bench.Make(hint.Value()));
     CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
     const Vec2 empty = hint.Value()->ComputeDesiredSize(1);
-    CHECK(empty.x == icons::Icon16.x + ErrorHintPadding.x + ErrorHintPadding.z);
+    CHECK(empty.x == icons::Icon16.x + DefaultMetricValue(ErrorTextPaddingMetric).x +
+                         DefaultMetricValue(ErrorTextPaddingMetric).z);
     CHECK(!hint.Value()->MakeToolTip());
     REQUIRE(hint.Value()->SetError(Text::FromValue("Invalid")));
     CHECK(hint.Value()->GetVisibility() == Visibility::Visible && hint.Value()->HasError());

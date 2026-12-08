@@ -122,7 +122,8 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
           DefaultDarkNumericEntrySpinBoxStyle());
     CHECK(*core.Find<ColorPickerStyle>("ColorPicker") == DefaultColorPickerStyle());
-    CHECK(*core.Find<EditableTextBoxStyle>("SearchBox") == DefaultSearchBoxStyle());
+    CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
+    CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
     CHECK(*core.Find<ExpandableAreaStyle>("ExpandableArea") == DefaultExpandableAreaStyle());
     CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
@@ -228,7 +229,8 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<ColorPickerStyle>("ColorPicker")->recessedBackground.cornerRadii == Radii(9));
     CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding ==
           Vec4(10, 4.5f, 10, 5));
-    CHECK(core.Find<EditableTextBoxStyle>("SearchBox")->normal.cornerRadii == Radii(6));
+    CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->textBox.normal.cornerRadii == Radii(6));
+    CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->imagePadding == Vec4(5, 0, 0, 0));
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->headerPadding == Vec4(5, 3, 5, 3));
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->arrowGap == 4.5f);
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->bodyPadding ==

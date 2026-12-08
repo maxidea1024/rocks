@@ -734,6 +734,18 @@ public:
     // 열린 패키지 handle이다(PackageImportResolver — 없으면 NotFound).
     Result<ObjectHandle> FindPackage(AssetId asset) noexcept override;
 
+    // path(같은 경로 키 — under면 그 아래 경로도)를 점유한 열린 패키지 id다: 저장하지 않은 새
+    // 패키지의 논리 경로와 missing 패키지(파일이 사라진 채 열림 — MarkMissing) 파일 이름의 논리
+    // 경로. 둘 다 색인에 없지만 다음 저장이 그 파일을 만들므로, 첫 저장·복제와 서비스의 이동·
+    // 되살리기 대상 검사가 색인·디스크와 함께 본다. self는 보지 않는다. 없으면 null id.
+    //
+    // 사용 예: auto owner = set.FindPathOwner(path, AssetId{}, true);
+    //          if (owner && !owner.Value().IsNull()) { 점유 }
+    //
+    // 오류: 경로 해석 실패(할당 실패 등).
+    Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self,
+                                  bool under = false) const noexcept;
+
 private:
     struct Pending;
 
@@ -794,9 +806,6 @@ private:
     // 실패는 code None).
     Result<void> CheckUnloadedBulk(const EditorPackageInfo& info,
                                    AssetDiagnostic& diagnostic) const noexcept;
-    // path(같은 경로 키)를 점유한 열린 패키지 id다(저장하지 않은 새 패키지의 논리 경로, missing
-    // 패키지 파일 이름의 논리 경로 — self는 보지 않는다, 없으면 null id). 오류: 경로 해석 실패.
-    Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self) const noexcept;
     // 새 파일 대상(논리 경로의 NFC 이름 — 첫 저장·복제)을 plan에 정한다.
     Result<void> PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
                                AssetDiagnostic& diagnostic) noexcept;

@@ -29,7 +29,7 @@ SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexc
 ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
-EditableTextBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
+SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
 ButtonStyle MakeBreadcrumbButtonStyle(const StyleMetrics& metrics) noexcept;
 HeaderRowStyle MakeHeaderRowStyle(const StyleMetrics& metrics) noexcept;
 ScrollBarStyle MakeScrollBarStyle(const StyleMetrics& metrics) noexcept;

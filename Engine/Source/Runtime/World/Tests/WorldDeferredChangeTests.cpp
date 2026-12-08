@@ -869,4 +869,41 @@ TEST(WorldDeferredChange_EngineStageWindow) {
     REQUIRE(world.Shutdown());
 }
 
+// 파괴 대기 조회와 수명 묶음(ScriptRuntime 12장 15절 b2-D7): 파괴 대기가 없으면 빠른 길(Debug는
+// 레코드 판정과 같은지 단언한다)이고, 파괴가 적용되면 Actor·그 Component가 파괴 대기, 단독 파괴된
+// Component만 파괴 대기다. 정리가 끝나면 거짓이다. GetOwningActor는 Actor 자기·Component의 소유
+// Actor·World 밖 null이다.
+TEST(WorldDeferredChange_PendingDestroyQueryAndOwningActor) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Begin());
+    const ObjectHandle a = fixture.Spawn('A', true);
+    const ObjectHandle b = fixture.Spawn('B', true);
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    auto first = world.AddComponent<DeferComponent>(a);
+    auto second = world.AddComponent<DeferComponent>(b);
+    auto third = world.AddComponent<DeferComponent>(b);
+    REQUIRE(first && second && third);
+    REQUIRE(world.Tick(Frame));
+    CHECK(world.GetOwningActor(a) == a);
+    CHECK(world.GetOwningActor(first.Value()) == a);
+    CHECK(world.GetOwningActor(second.Value()) == b);
+    CHECK(world.GetOwningActor(ObjectHandle{}).IsNull());
+    CHECK(!world.IsPendingDestroy(a) && !world.IsPendingDestroy(first.Value()));
+    REQUIRE(world.DestroyActor(a));
+    REQUIRE(world.DestroyComponent(second.Value()));
+    CHECK(world.IsPendingDestroy(a) && world.IsPendingDestroy(first.Value()));
+    CHECK(world.IsPendingDestroy(second.Value()));
+    CHECK(!world.IsPendingDestroy(b) && !world.IsPendingDestroy(third.Value()));
+    // 파괴 대기여도 소유 Actor는 레코드로 그대로다.
+    CHECK(world.GetOwningActor(first.Value()) == a);
+    REQUIRE(world.Tick(Frame));
+    CHECK(!world.IsPendingDestroy(a) && !world.IsPendingDestroy(first.Value()));
+    CHECK(!world.IsPendingDestroy(second.Value()));
+    CHECK(world.GetOwningActor(a).IsNull() && world.GetOwningActor(second.Value()).IsNull());
+    CHECK(world.GetOwningActor(third.Value()) == b);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_deferred_change_tests_file

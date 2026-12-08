@@ -94,13 +94,14 @@ struct Quaternion {
             qx = (m12 - m21) / s;
             qy = (m20 - m02) / s;
             qz = (m01 - m10) / s;
-        } else if (m00 > m11 && m00 > m22) {
+        } else if (m00 >= m11 && m00 >= m22) {
+            // 같은 값이면 낮은 번호 축이다(UE TQuat(const TMatrix&) — 비직교 입력에서도 UE와 같다).
             const double s = math::Sqrt(1.0 + m00 - m11 - m22) * 2.0;
             qw = (m12 - m21) / s;
             qx = 0.25 * s;
             qy = (m01 + m10) / s;
             qz = (m02 + m20) / s;
-        } else if (m11 > m22) {
+        } else if (m11 >= m22) {
             const double s = math::Sqrt(1.0 + m11 - m00 - m22) * 2.0;
             qw = (m20 - m02) / s;
             qx = (m01 + m10) / s;

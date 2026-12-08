@@ -11,10 +11,16 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
 namespace {
+
+bool IsValidPadding(Vec4 padding) noexcept {
+    return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
+           padding.w >= 0;
+}
 
 // 스핀 칸의 슬라이더 범위 기본값이다(UE SNumericEntryBox MinSliderValue 0·MaxSliderValue 100).
 constexpr double EntrySliderMinimum = 0.0;
@@ -68,7 +74,11 @@ Result<void> NumericEntryBox::Initialize(float fontSize, bool allowSpin) noexcep
         }
 
         spin_ = Move(spin.Value());
-        spin_->SetSpinBoxStyle(DefaultSpinBoxStyle());
+        // UE SNumericEntryBox는 "NumericEntrySpinBox" 스타일이다(명시 값이 아니라 테마를 따른다).
+        if (auto named = spin_->SetSpinBoxStyleName(NumericEntrySpinBoxStyleName); !named) {
+            return named;
+        }
+
         spin_->SetOnChanged(Delegate<void(double)>::CreateLambda([this](double value) noexcept {
             value_ = value;
             changed_.ExecuteIfBound(value);
@@ -157,8 +167,9 @@ Result<void> NumericEntryBox::SetUndeterminedText(StringView text) noexcept {
 }
 
 Result<void> NumericEntryBox::SetLabel(const SharedPtr<Element>& label,
-                                       NumericLabelLocation location, Vec4 padding) noexcept {
-    if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 || padding.w < 0) {
+                                       NumericLabelLocation location,
+                                       Optional<Vec4> padding) noexcept {
+    if (padding && !IsValidPadding(*padding)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -177,9 +188,37 @@ Result<void> NumericEntryBox::SetLabel(const SharedPtr<Element>& label,
     }
 
     labelLocation_ = location;
-    labelPadding_ = padding;
+    labelPaddingExplicit_ = padding;
+    labelPadding_ = padding ? *padding : FindMetric(NumericEntryLabelPaddingMetric);
     InvalidateLayout();
     return Result<void>::Success();
+}
+
+Result<void> NumericEntryBox::SetLabelPadding(Optional<Vec4> padding) noexcept {
+    if (padding && !IsValidPadding(*padding)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    labelPaddingExplicit_ = padding;
+    const Vec4 next = padding ? *padding : FindMetric(NumericEntryLabelPaddingMetric);
+    if (next != labelPadding_) {
+        labelPadding_ = next;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+void NumericEntryBox::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const Vec4 label = labelPaddingExplicit_ ? *labelPaddingExplicit_
+                                             : host.Metric(NumericEntryLabelPaddingMetric);
+    const Vec4 toggle = host.Metric(NumericEntryTogglePaddingMetric);
+    if (label != labelPadding_ || toggle != togglePadding_) {
+        labelPadding_ = label;
+        togglePadding_ = toggle;
+        InvalidateLayout();
+    }
 }
 
 Result<void> NumericEntryBox::SetToggle(bool display, bool checked) noexcept {
@@ -567,7 +606,7 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), content, DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), content, ToolTipTextSize(*this));
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }
@@ -621,7 +660,7 @@ Vec2 NumericEntryBox::ComputeDesiredSize(float) const noexcept {
     float height = 0;
     if (toggle_) {
         const Vec2 size = toggle_->GetDesiredSize();
-        width += size.x + NumericTogglePadding.x + NumericTogglePadding.z;
+        width += size.x + togglePadding_.x + togglePadding_.z;
         height = math::Max(height, size.y);
     }
 
@@ -651,13 +690,13 @@ Result<void> NumericEntryBox::Arrange(const Geometry& geometry) noexcept {
     float x = 0;
     if (toggle_) {
         const Vec2 desired = toggle_->GetDesiredSize();
-        auto placed = Place(*toggle_, self, x + NumericTogglePadding.x, (size.y - desired.y) * 0.5f,
+        auto placed = Place(*toggle_, self, x + togglePadding_.x, (size.y - desired.y) * 0.5f,
                             desired.x, desired.y);
         if (!placed) {
             return placed;
         }
 
-        x += desired.x + NumericTogglePadding.x + NumericTogglePadding.z;
+        x += desired.x + togglePadding_.x + togglePadding_.z;
     }
 
     const bool inside = label_ && labelLocation_ == NumericLabelLocation::Inside;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Quaternion.h>
+#include <Platform/PlatformMath.h>
 
 // Core의 TRS 변환 세 가지다. UE 5.8 TTransform<T>(Core/Public/Math/TransformVectorized.h)와 규약이
 // 같다.
@@ -144,6 +145,68 @@ bool HasUniformScaleMagnitude(const Vector3<T>& scale, T tolerance) noexcept {
            math::Abs(math::Abs(scale.z) - ax) <= tolerance;
 }
 
+// UE SMALL_NUMBER다(GetSafeScaleReciprocal·Matrix Inverse의 0 판정).
+inline constexpr double DiscardShearSmallNumber = 1.0e-8;
+// UE KINDA_SMALL_NUMBER다(TQuat(const TMatrix&)의 0 길이 축 판정 — 성분별).
+inline constexpr double DiscardShearKindaSmallNumber = 1.0e-4;
+// UE THRESH_QUAT_NORMALIZED다(IsRotationNormalized SIMD 경로: |1 − |q|²|이 이 값을 넘지 않으면
+// 정규화됨 — Quat.h:1151–1152).
+inline constexpr double DiscardShearQuatNormalizedThreshold = 0.01;
+
+template <typename T>
+bool AnyNegativeComponent(const Vector3<T>& value) noexcept {
+    const T zero = static_cast<T>(0);
+    return value.x < zero || value.y < zero || value.z < zero;
+}
+
+// UE GetSafeScaleReciprocal: |s| <= SMALL_NUMBER면 0, 아니면 1 / s.
+template <typename T>
+Vector3<T> SafeScaleReciprocal(const Vector3<T>& scale) noexcept {
+    const T tolerance = static_cast<T>(DiscardShearSmallNumber);
+    const T one = static_cast<T>(1);
+    const T zero = static_cast<T>(0);
+    return Vector3<T>(math::Abs(scale.x) <= tolerance ? zero : one / scale.x,
+                      math::Abs(scale.y) <= tolerance ? zero : one / scale.y,
+                      math::Abs(scale.z) <= tolerance ? zero : one / scale.z);
+}
+
+// UE ConstructTransformFromMatrixWithDesiredScale(TransformVectorized.h:1555–1584)의 회전·이동
+// 부분이다: 행 0·1·2를 단위 길이로(제곱 합 0인 행은 그대로 — UE RemoveScaling), 원하는 scale 부호
+// (0 이상은 +1)를 곱한 뒤 회전을 만들고, 이동은 행 3이다. 0 길이 축(성분 모두 KINDA_SMALL_NUMBER
+// 이하)이 있으면 회전은 항등이다(UE TQuat(const TMatrix&)). 회전 부호는 w >= 0이다(UE는 부호를
+// 맞추지 않는다 — 같은 회전).
+template <typename T>
+void RotationTranslationFromMatrix(const Matrix4<T>& matrix, const Vector3<T>& desiredScale,
+                                   Quaternion<T>& rotation, Vector3<T>& translation) noexcept {
+    const T zero = static_cast<T>(0);
+    const T one = static_cast<T>(1);
+    const T signs[3] = {desiredScale.x >= zero ? one : -one, desiredScale.y >= zero ? one : -one,
+                        desiredScale.z >= zero ? one : -one};
+    Matrix4<T> axes = matrix;
+    bool degenerate = false;
+    for (int row = 0; row < 3; ++row) {
+        const Vector3<T> axis = axes.GetScaledAxis(row);
+        const T squareSum = axis.LengthSquared();
+        const T factor = (squareSum > zero ? one / math::Sqrt(squareSum) : one) * signs[row];
+        for (int column = 0; column < 3; ++column) {
+            axes.At(row, column) *= factor;
+        }
+
+        degenerate = degenerate || axes.GetScaledAxis(row).IsNearlyZero(
+                                       static_cast<T>(DiscardShearKindaSmallNumber));
+    }
+
+    translation = matrix.GetTranslation();
+    if (degenerate) {
+        rotation = Quaternion<T>::Identity();
+        return;
+    }
+
+    auto converted = Quaternion<T>::TryFromRotationMatrix(axes);
+    const T nan = platform::PlatformMath::QuietNaN<T>();
+    rotation = converted ? converted.Value() : Quaternion<T>(nan, nan, nan, nan);
+}
+
 } // namespace detail
 
 struct Transform;
@@ -278,6 +341,86 @@ struct Transform3 {
     static Result<Transform3> TryMultiply(const Transform3& first, const Transform3& second,
                                           double orthogonalityTolerance = 1.0e-5) noexcept {
         return TryFromMatrix(first.ToMatrix() * second.ToMatrix(), orthogonalityTolerance);
+    }
+
+    // first를 먼저, second를 나중에 적용하는 성분별 합성이다(UE FTransform::Multiply(Out, first,
+    // second) — TransformVectorized.cpp:295–345). 본 계층(애니메이션 pose)용이며 실패하지 않는다:
+    // 비균일 scale과 회전이 만드는 shear는 UE처럼 버린다(TryMultiply는 Unsupported로 실패).
+    // - 두 scale에 음수 성분이 없으면: 회전 = second.rotation * first.rotation, 이동 =
+    //   second.rotation.RotateVector(second.scale · first.translation) + second.translation, scale
+    //   = first.scale · second.scale.
+    // - 음수 성분이 있으면 UE MultiplyUsingMatrixWithScale: 행렬 곱의 축을 단위 길이로 만들고
+    //   원하는 scale(first.scale · second.scale)의 부호를 곱해 회전을, 원점을 이동으로 쓴다.
+    // rotation은 단위 quaternion이어야 한다(UE처럼 정규화하지 않는다). 비유한 입력은 비유한 결과다.
+    //
+    // 사용 예(본의 component 변환 — Docs/Design/AnimationRuntime 3.5절):
+    //   component[bone] = Transform3f::MultiplyDiscardShear(local[bone], component[parent]);
+    static Transform3 MultiplyDiscardShear(const Transform3& first,
+                                           const Transform3& second) noexcept {
+        if (detail::AnyNegativeComponent(first.scale) ||
+            detail::AnyNegativeComponent(second.scale)) {
+            Transform3 result;
+            result.scale = first.scale * second.scale;
+            detail::RotationTranslationFromMatrix(first.ToMatrix() * second.ToMatrix(),
+                                                  result.scale, result.rotation,
+                                                  result.translation);
+            return result;
+        }
+
+        return Transform3(second.rotation * first.rotation,
+                          second.rotation.RotateVector(first.translation * second.scale) +
+                              second.translation,
+                          first.scale * second.scale);
+    }
+
+    // 이 변환을 other 기준으로 나타낸 성분별 상대 변환이다(UE GetRelativeTransform(Other) —
+    // TransformVectorized.cpp:190–256). MultiplyDiscardShear(result, other)가 이 변환이 되는 값이며
+    // 실패하지 않는다.
+    // - other.rotation이 정규화돼 있지 않으면(|1 − |q|²| > 0.01) 항등이다(UE와 같다).
+    // - 음수 성분이 없으면: scale = scale · R(other.scale), 이동 =
+    //   other.rotation⁻¹.RotateVector(translation − other.translation) · R(other.scale), 회전 =
+    //   other.rotation⁻¹ * rotation. R(s)는 |s| <= 1e-8이면 0, 아니면 1 / s다(UE
+    //   GetSafeScaleReciprocal).
+    // - 음수 성분이 있으면 UE GetRelativeTransformUsingMatrixWithScale: this 행렬 × other
+    //   역행렬에서 MultiplyDiscardShear와 같은 방식으로 회전·이동을 만들고 scale은 scale ·
+    //   R(other.scale)이다. other 역행렬을 만들 수 없으면(세 축이 거의 0이거나 특이) 항등 행렬을
+    //   쓴다(UE Matrix Inverse).
+    //
+    // 사용 예(가상 본 기준 local — 대상의 component를 원본 component 기준으로):
+    //   const Transform3f local = targetComponent.RelativeToDiscardShear(sourceComponent);
+    Transform3 RelativeToDiscardShear(const Transform3& other) const noexcept {
+        const T one = static_cast<T>(1);
+        if (math::Abs(one - other.rotation.LengthSquared()) >
+            static_cast<T>(detail::DiscardShearQuatNormalizedThreshold)) {
+            return Identity();
+        }
+
+        const Vector3<T> reciprocal = detail::SafeScaleReciprocal(other.scale);
+        if (detail::AnyNegativeComponent(scale) || detail::AnyNegativeComponent(other.scale)) {
+            const Matrix4<T> otherMatrix = other.ToMatrix();
+            const T small = static_cast<T>(detail::DiscardShearSmallNumber);
+            Matrix4<T> otherInverse = Matrix4<T>::Identity();
+            if (!otherMatrix.GetScaledAxis(0).IsNearlyZero(small) ||
+                !otherMatrix.GetScaledAxis(1).IsNearlyZero(small) ||
+                !otherMatrix.GetScaledAxis(2).IsNearlyZero(small)) {
+                auto inverted = otherMatrix.TryInverse();
+                if (inverted) {
+                    otherInverse = inverted.Value();
+                }
+            }
+
+            Transform3 result;
+            result.scale = scale * reciprocal;
+            detail::RotationTranslationFromMatrix(ToMatrix() * otherInverse, result.scale,
+                                                  result.rotation, result.translation);
+            return result;
+        }
+
+        const Quaternion<T> inverseRotation = other.rotation.Conjugate();
+        return Transform3(inverseRotation * rotation,
+                          inverseRotation.RotateVector(translation - other.translation) *
+                              reciprocal,
+                          scale * reciprocal);
     }
 
     // 역변환을 TRS로 계산한다. 역 affine(선형 부분 R⁻¹ · S⁻¹, 이동 행 -t · R⁻¹ · S⁻¹)을 double로
