@@ -808,6 +808,12 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 이미 같은 부모·socket에 붙어 있으면 아무것도 하지 않는다(UE AttachToComponent "already
+    // attached" — 규칙을 다시 적용하지 않고 앵커도 지킨다).
+    if (parent == parent_ && socket == attachSocket_.View()) {
+        return Result<void>::Success();
+    }
+
     if (auto movable = CheckMovable("attach"); !movable) {
         return movable;
     }
@@ -902,6 +908,7 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
     // 앵커는 앞 부모 frame 앞의 값이다 — KeepWorld 상대 값은 앵커 없는 새 부모 frame 기준으로
     // 계산했다(Docs/Design/Prefab 14.6절).
     DropAnchor();
+
     relative_ = relative;
     worldDirty_ = false;
     MarkDirty();

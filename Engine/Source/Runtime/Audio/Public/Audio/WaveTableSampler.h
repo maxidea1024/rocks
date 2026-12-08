@@ -59,10 +59,14 @@ public:
     // 위반 assert). sync[i] ≠ 0이면 그 표본에서 누적 색인을 0부터 다시 센다(끝난 one-shot은 다시
     // 시작하지 않는다 — Reset만 다시 시작한다). 돌려주는 값은 이 블록에서 one-shot이 끝난
     // 표본(그 표본부터 0), 끝나지 않았거나 이미 끝나 있었으면 −1이다. 빈 표는 0을 쓰고 −1이다.
+    // oneShot이 거짓이면 끝 표지를 지우고 낸다. freq·phase·누적 색인이 유한하지 않으면 무음이고
+    // 누적 색인은 0, one-shot은 첫 표본에서 끝난다. phaseMod 표본이 유한하지 않으면 그 표본은
+    // 0이다.
     int32 Process(const WaveTableView& table, Span<const float> phaseMod, Span<const float> sync,
                   Span<float> out) noexcept;
 
-    // 단일 표본을 읽는다(UE FinalizeSingleSample — 상태를 바꾸지 않는다). 색인 = frac(phase)·N.
+    // 단일 표본을 읽는다(UE FinalizeSingleSample — 상태를 바꾸지 않는다, freq·누적 색인은 쓰지
+    // 않는다 — UE 노드의 freq 0·블록마다 Reset과 같다). 색인 = frac(phase)·N.
     // Loop가 아니면 색인 > N − 1은 [마지막 표본, mode 값] 두 표본 표를 같은 보간으로
     // frac(색인)에서 읽고, phase > 0이고 frac(phase) = 0이면 mode 값이다. 빈 표는 0이다.
     float ProcessSingle(const WaveTableView& table, WaveTableSingleSampleMode mode) const noexcept;
@@ -87,7 +91,8 @@ private:
     bool finished_ = false;
 };
 
-// 색인 index(표본 단위, 음수 가능 — N으로 감는다)의 보간 값이다. 빈 표는 0이다.
+// 색인 index(표본 단위, 음수 가능 — N으로 감는다)의 보간 값이다. 빈 표·유한하지 않은 색인은
+// 0이다.
 ROCKS_AUDIO_API float SampleWaveTable(const WaveTableView& table, double index,
                                       WaveTableInterpolation interpolation) noexcept;
 

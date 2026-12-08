@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 7 — 14.6절 PF5d2 리뷰 반영: `SetComponentAnchors` 검사 뒤 바꾸기, 같은 부모 AttachTo는 UE처럼 아무것도 하지 않음, 파괴 대기 root 건너뜀. 개정 6 — 14.6절 PF5d2 배치 이동·PF5d1 리뷰 반영(앵커 표 삽입 순서, 한계). 개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -115,14 +115,16 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
   - `WorldQuaternion`(UE TRS 합성)은 부모 frame 회전 × 앵커 회전 × 상대 회전, `WorldScale3D`는 상대 scale × 앵커 scale × 부모 frame scale이다.
   - 절대 성분(`absoluteLocation`·`absoluteRotation`·`absoluteScale`)은 앵커도 무시한다(앵커는 부모 frame 몫 — 3.10절, UE와 같다). 절대 성분 분기의 "부모 있음" 조건은 "부모 또는 앵커 있음"이 된다.
   - `SetWorldLocationAndRotation`은 앵커를 포함한 부모 frame의 역으로 상대 값을 구한다.
-  - 앵커는 그때의 부모 frame 앞 값이라 부착을 바꾸는 `AttachTo`·부모 있는 `Detach`가 지운다(KeepWorld 상대 값은 앵커를 포함한 지금 월드 값에서 앵커 없는 새 frame으로 구한다 — 월드 값이 지켜진다). `RestoreAttachment`(undo 원상 복구)는 건드리지 않는다 — 편집 트랜잭션이 앵커를 따로 되돌린다.
+  - 앵커는 그때의 부모 frame 앞 값이라 부착을 바꾸는 `AttachTo`(이미 같은 부모·socket이면 UE "already attached"처럼 규칙을 적용하지 않고 곧바로 성공 — 앵커도 지킨다)·부모 있는 `Detach`가 지운다(KeepWorld 상대 값은 앵커를 포함한 지금 월드 값에서 앵커 없는 새 frame으로 구한다 — 월드 값이 지켜진다). `RestoreAttachment`(undo 원상 복구)는 건드리지 않는다 — 편집 트랜잭션이 앵커를 따로 되돌린다. 부모가 파괴되어 떨어진 root(`DetachForDestroy`)는 앵커를 지킨다(UE처럼 상대 값을 지키는 것과 같다 — 월드 위치는 부모 frame만큼 바뀐다).
+  - **한계**: 부모 frame을 직접 조립하는 두 경로는 앵커를 모른다 — `World::ApplySpawnTransform`(지연 spawn의 Spawn Transform — 앵커는 편입·SetComponentAnchor만 두므로 지연 spawn root에는 생기지 않는다)과 SpringArm의 상속하지 않는 축(상대 회전을 월드 회전으로 쓴다 — 앵커 있는 root SpringArm은 그 축이 앵커 회전을 잃는다). 앵커가 그 경로에 생기면 그때 반영한다. 앵커는 NATIVE라 Tryout 복제·스냅샷 되살리기(새 객체 decode)에서 사라진다 — 편집 World 추적 인스턴스의 Tryout·undo가 앵커를 다시 세우는 일은 PF5e(배치 기록 `transform`으로)다.
 - **저장 위치**: World `componentAnchors_`(Component 슬롯 → Transform)와 SceneComponent `anchored_`(NATIVE bool — 월드 행렬 계산이 표를 볼지)다. 앵커를 가진 Component만 표 항목이 있다(모든 Component 고정비는 bool 하나). 저장하지 않는다(NATIVE — 저장은 배치 기록 `transform`, PF5e). Component 레코드가 지워질 때(정리·편입 되돌리기·회수) 항목도 지운다.
 - **World API**(Game 스레드):
-  - `SetComponentAnchor(ObjectHandle component, const Transform& anchor) → Result<void>`: 이 World 레코드의 SceneComponent에 앵커를 두거나 바꾼다. 월드 행렬 dirty·Transform 통지(상대 Transform 변경과 같은 효과). 오류: 무효 Transform·레코드 없음·SceneComponent 아님 InvalidArgument, 파괴 대기 Destroyed, Mobility 위반(이동과 같은 검사 — 시작한 게임 World의 Static) InvalidArgument, 할당 실패 OutOfMemory(바뀌지 않음).
+  - `SetComponentAnchor(ObjectHandle component, const Transform& anchor) → Result<void>`: 이 World 레코드의 SceneComponent에 앵커를 두거나 바꾼다. 월드 행렬 dirty·Transform 통지(상대 Transform 변경과 같은 효과). 오류: 무효 Transform·레코드 없음·SceneComponent 아님 InvalidArgument, 파괴 대기 Destroyed, Mobility 위반(이동과 같은 검사 — 시작한 게임 World의 Static·Stationary) InvalidArgument, 할당 실패 OutOfMemory(바뀌지 않음 — 새 키 삽입은 삭제 칸 정리로도 할당하므로 표를 먼저 바꾸고 객체 표지를 뒤에 세운다).
+  - `SetComponentAnchors(Span<const ObjectHandle>, const Transform&) → Result<void>`: 여러 component에 같은 앵커. 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 표를 바꾼 뒤(새 키 삽입 실패면 앞 항목을 거꾸로 되돌림 — 덮어쓰기·지우기는 할당 없음) 표지·통지를 낸다 — 실패하면 아무것도 바뀌지 않고 통지도 없다. 통지가 부른 코드가 뒤 component의 앵커를 지웠으면 그 표지는 세우지 않는다. `SetComponentAnchor`는 원소 하나인 이 호출이다.
   - `ClearComponentAnchor(ObjectHandle) → Result<void>`(없으면 그대로 성공), `GetComponentAnchor(ObjectHandle) const → Result<Transform>`(없으면 NotFound).
-- **편입**: `ActorAdoptGroup::hasTransform`을 `ActorAdoptTransform transformMode{None, Bake, Anchor}`로 바꾼다(하위호환 없음). Anchor면 최상위 root(구간 밖 부모 없음 — Bake와 같은 판정)에 굽지 않고 앵커 = `transform`을 둔다(표 항목은 목록에 붙이기 전에 확보 — 편입 뒤 실패할 곳이 없다). shear 실패가 없다. `attachParent`가 있으면 root를 붙이고 앵커는 그 부모 frame 앞이다(3.10절 "앵커 = 인스턴스 TRS × 부모 월드"와 같다). 구간 실패의 Actor 정리가 표 항목을 지운다.
+- **편입**: `ActorAdoptGroup::hasTransform`을 `ActorAdoptTransform transformMode{None, Bake, Anchor}`로 바꾼다(하위호환 없음). Anchor면 최상위 root(구간 밖 부모 없음 — Bake와 같은 판정)에 굽지 않고 앵커 = `transform`을 둔다(표 항목은 목록에 붙이기 전 되돌릴 수 있는 단계에서 넣고 뒤 실패면 지운다 — 편입 뒤 실패할 곳이 없다). shear 실패가 없다. `attachParent`가 있으면 root를 붙이고 앵커는 그 부모 frame 앞이다(3.10절 "앵커 = 인스턴스 TRS × 부모 월드"와 같다). 구간 실패의 Actor 정리가 표 항목을 지운다.
 - **Prefab**: 추적 spawn은 Anchor, 추적하지 않는 spawn은 Bake(D10 그대로), 편집 열기는 None이다. 항목 `transform`은 앵커 값이다.
-  - `SetPrefabInstanceTransform(PrefabWorld&, PrefabInstanceId, const Transform&) → Result<void>`(배치 이동): 살아 있는 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고 항목 `transform`을 갱신한다. 먼저 모두 검사하고(Mobility·상태) 바꾼다 — 검사 뒤 실패는 할당뿐인데 앵커 갱신은 이미 있는 표 항목을 덮어써 할당하지 않는다. 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported, 낡은 id StaleHandle, root의 Mobility 위반 InvalidArgument(아무것도 바뀌지 않음).
+  - `SetPrefabInstanceTransform(PrefabWorld&, PrefabInstanceId, const Transform&) → Result<void>`(배치 이동): 살아 있는 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고 항목 `transform`을 갱신한다. 살아 있고 파괴 대기가 아닌 Actor의 앵커 있는 root(부착을 바꿔 앵커가 지워진 root·파괴 대기 root component는 건너뛴다)를 모아 `SetComponentAnchors` 한 번으로 바꾼다 — 실패하면 아무 root도 바뀌지 않고 통지도 없다(바꿨다 되돌리는 방식은 그 사이 통지·overlap 사건이 밖에 보여 쓰지 않는다). 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported, 낡은 id StaleHandle, root의 Mobility 위반 InvalidArgument(아무것도 바뀌지 않음).
 - **P4-D10 해제(PF5d3)**: 최상위 root(원형 root·추가 루트 Actor의 root)의 `relativeTransform`을 override 단위로 받는다 — spawn 적용은 굽기·앵커 전 prefab 공간 값, 수집은 앵커 있는 root만 원형 값과 byte로 비교(구운 root는 값이 인스턴스 Transform을 품어 비교할 수 없다 — 세부는 착수 때 이 절에 쓴다), 되돌리기는 앵커 있는 root만. 최상위 root의 `attachParent`는 여전히 spawn이 정한다.
 
 **나누기**:
@@ -136,4 +138,4 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 **시험**:
 
 - PF5d1 World(`WorldComponentAnchorTests` 새 파일): 앵커만 있는 root·부모와 앵커가 함께인 root의 월드 행렬(상대 × 앵커 × 부모 frame), 자식이 따라옴(dirty 전파), `WorldQuaternion`·`WorldScale3D`, 절대 성분은 앵커 무시, `SetWorldLocationAndRotation` 왕복, Clear 뒤 원래 행렬, Static Mobility 거부, Component 파괴 뒤 표 항목 없음, 편입 Anchor(구움 없음·shear 없음·구간 실패 정리)·Bake 그대로.
-- PF5d2 Prefab: `PrefabAnchor_RootRelativeStaysByteEqual`(추적 spawn 뒤 최상위 root `relativeTransform`이 원형 byte 그대로, 월드 위치는 인스턴스 Transform 반영, 이동 뒤 자손 월드 위치 갱신), `PrefabAnchor_NonUniformScaleWithRotatedRoots`(추적은 성공·월드 행렬 = 상대 × TRS 행렬, 추적하지 않으면 PrefabTransformShear), `SetPrefabInstanceTransform` 오류.
+- PF5d2 Prefab: `PrefabAnchor_RootRelativeStaysByteEqual`(추적 spawn 뒤 최상위 root `relativeTransform`이 원형 byte 그대로, 월드 위치는 인스턴스 Transform 반영, 이동 뒤 자손 월드 위치 갱신), `PrefabAnchor_NonUniformScaleWithRotatedRoots`(추적은 성공·월드 행렬 = 상대 × TRS 행렬, 추적하지 않으면 PrefabTransformShear), `PrefabAnchor_SetTransformErrorsAndRollback`(`SetPrefabInstanceTransform` 오류 — 둘째 root Static이면 첫 root도 되돌아감, 항목이 사라진 id StaleHandle). World: `ComponentAnchor_ParentAbsoluteAndAttachment`에 같은 부모 다시 붙이기(앵커 유지).

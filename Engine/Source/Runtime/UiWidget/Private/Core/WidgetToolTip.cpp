@@ -1,6 +1,7 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <Core/Containers/HashSet.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -93,7 +94,7 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
     return owner.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda(
             [shaper = tree ? tree.Value().Get().Value()->GetTextShaper() : SharedPtr<TextShaper>{},
-             body = Move(shared), &allocator]() noexcept -> Result<SharedPtr<Element>> {
+             body = Move(shared), &allocator, &owner]() noexcept -> Result<SharedPtr<Element>> {
                 if (!shaper) {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
                 }
@@ -104,8 +105,9 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                 }
 
                 // 글자 툴팁 상자다(UE UWidget::SetToolTipText — SToolTip, Widget.cpp 552행).
-                auto shaped =
-                    shaper->Shape(*label.Value(), body, DefaultToolTipStyle().text.font.size);
+                // 글자 크기는 활성 "ToolTip"이다(공장은 owner가 소유하고 다른 요소로 옮기지
+                // 않으므로 owner 참조가 산다).
+                auto shaped = shaper->Shape(*label.Value(), body, ToolTipTextSize(owner));
                 if (!shaped) {
                     return Result<SharedPtr<Element>>::Failure(shaped.Error());
                 }

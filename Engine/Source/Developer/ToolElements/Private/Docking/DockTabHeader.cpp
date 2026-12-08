@@ -94,7 +94,7 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
     }
 
     if (result) {
-        result = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        result = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (result) {
@@ -207,6 +207,19 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
 
     return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
                             {1, 1, 1, 1}, layer);
+}
+
+void DockTabHeader::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
+    const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
+    if (style_ == next) {
+        return;
+    }
+
+    style_ = next;
+    InvalidateLayout();
+    InvalidatePaint();
 }
 
 ColorRef DockTabHeader::PaintForegroundColor(bool) const noexcept {

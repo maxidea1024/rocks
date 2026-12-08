@@ -257,7 +257,8 @@ Result<void> TransformRowValue::BuildLock() noexcept {
     icon.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = icon.Value()->SetStyleBrush(LockBrush(preserve_));
     if (built) {
-        built = lock.Value()->SetCheckBoxStyle(DefaultTransparentCheckBoxStyle());
+        built = lock.Value()->SetThemeCheckBoxStyle(TransparentCheckBoxStyleName,
+                                                    DefaultTransparentCheckBoxStyle);
     }
 
     if (built) {

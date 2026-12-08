@@ -63,6 +63,9 @@ struct alignas(16) ViewConstants {
     shader::ShaderFloat4 prevFirstPersonTanAndInvTanHalfFov;
     // temporal AA 표본 번호·개수·offset(x, y)이다(UE TemporalAAParams — TAA가 없으면 (0, 1, 0, 0)).
     shader::ShaderFloat4 temporalAaParams = {0.0f, 1.0f, 0.0f, 0.0f};
+    // device Z → view 깊이 변환이다(UE InvDeviceZToWorldZTransform — 깊이 = z·x + y + 1 / (z·z' −
+    // w), 원근 (0, 0, 1/M32, M22/M32 − 1e-13), 직교 (1/M22, −M32/M22 + 1, 0, 1)).
+    shader::ShaderFloat4 invDeviceZToWorldZTransform;
     // 카메라 world 위치의 double-float 상위·하위(cm)다. translated world = world − 카메라.
     shader::ShaderFloat3 cameraPositionHigh;
     shader::ShaderFloat3 cameraPositionLow;
@@ -358,6 +361,8 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     ForwardLightResources forwardLight;
 };
 
@@ -452,6 +457,66 @@ struct alignas(16) DistortionApplyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
     // 투명 뒤 SceneColor의 복사본이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+};
+
+// 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는
+// AmbientOcclusionSetup.<멤버>). Renderer/AmbientOcclusion.h AmbientOcclusionSetupParameters로
+// 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionSetup", RootConstants)
+struct alignas(16) AmbientOcclusionSetupConstants {
+    // 입력 사각형(min x·y, 크기 x·y)과 출력 사각형이다.
+    shader::ShaderInt4 inputRect;
+    shader::ShaderInt4 outputRect;
+    // (1 / 입력 extent x·y, ThresholdInverse, 0)이다.
+    shader::ShaderFloat4 extents;
+    // (BufferBilinearUVMinMax.zw — 장면 사각형 끝 UV, 0, 0)이다.
+    shader::ShaderFloat4 bufferUv;
+};
+
+// 화면 AO step·final CS의 dispatch별 상수다(128 byte, Renderer 30.4절 RS7c1 — 셰이더는
+// AmbientOcclusionPass.<멤버>, UE ScreenSpaceAOParams를 다시 묶음). Renderer/AmbientOcclusion.h
+// AmbientOcclusionPassParameters로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionPass", RootConstants)
+struct alignas(16) AmbientOcclusionPassConstants {
+    // (Power, Bias ÷ 1000, Intensity, fade 곱)이다.
+    shader::ShaderFloat4 params0;
+    // (ViewportUVToRandomUV x·y, 반경, 비율)이다.
+    shader::ShaderFloat4 params1;
+    // (ScaleToFullRes, 깊이 경계 device Z 하한, 월드 공간 반경 0·1, lerp 비율)이다.
+    shader::ShaderFloat4 params2;
+    // (TAA offset x·y, fade 더함, InvTanHalfFov)이다.
+    shader::ShaderFloat4 params3;
+    // 화면 위치 → HZB UV(scale x·y, bias x·y)다.
+    shader::ShaderFloat4 hzbRemap;
+    // pass 사각형(min x·y, 크기 x·y)과 upsample 원본 사각형(min x·y, max x·y)이다.
+    shader::ShaderInt4 rect;
+    shader::ShaderInt4 downsampledRect;
+    // (셰이더 품질 0–4, setup 입력 1·0, upsample 1·0, 깊이 경계 시험 1·0)이다.
+    shader::ShaderUint4 flags;
+};
+
+// 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로
+// 읽는다(UE point 샘플러를 texel 계산으로 — HZB R32F는 GLES에서 필터 불가 형식).
+ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionResources")
+struct alignas(16) AmbientOcclusionParameters {
+    // 장면 깊이(reversed-Z)와 GBuffer A(법선)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    // furthest HZB(22.9.1절 — mip 전체)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
+    // step 입력 setup, upsample 법선·깊이(앞 단계 setup)와 upsample AO(앞 단계 출력)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> setupInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> normalsInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> downsampledAo;
+    // 무작위 기저 텍스처(64×64 RG8 — Renderer/AmbientOcclusion.h)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> randomNormals;
+    // setup 쓰기 대상(RGBA16Float)과 AO 쓰기 대상(RGBA8Unorm — R)이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        setupTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        aoTarget;
 };
 
 // 후처리 histogram CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 생성 HLSL

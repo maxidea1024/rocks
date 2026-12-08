@@ -214,8 +214,9 @@ TEST(ComponentAnchor_WorldMatrixAndChildren) {
 }
 
 // 부모와 앵커가 함께인 root: 앵커는 부모 frame 앞이다. 절대 위치는 앵커도 무시한다.
-// SetWorldLocationAndRotation은 앵커를 포함한 frame의 역으로 상대 값을 쓴다. AttachTo·부모 있는
-// Detach(KeepWorld)는 월드 값을 지키며 앵커를 지운다.
+// SetWorldLocationAndRotation은 앵커를 포함한 frame의 역으로 상대 값을 쓴다. 같은 부모로 다시
+// 붙이면 앵커를 지키고, 다른 부모 AttachTo·부모 있는 Detach(KeepWorld)는 월드 값을 지키며 앵커를
+// 지운다.
 TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -249,6 +250,16 @@ TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
     CHECK(NearVector(forward, yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).x,
                      yaw30.RotateVector(Vec3d(1.0, 0.0, 0.0)).y, 0.0));
 
+    // 같은 부모·socket으로 다시 붙이면(KeepWorld) 부착이 그대로라 앵커를 지키고 월드 위치도 같다.
+    REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+        return value.AttachTo(parent, AttachmentRules::KeepWorldTransform());
+    }));
+    auto kept = world.GetComponentAnchor(root);
+    REQUIRE(kept);
+    CHECK(NearVector(kept.Value().translation, UniformAnchor().translation.x,
+                     UniformAnchor().translation.y, UniformAnchor().translation.z));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 50.0, 60.0, 70.0));
+
     // 다른 부모로 KeepWorld: 월드 위치 그대로, 앵커는 없다.
     REQUIRE(world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
         return value.AttachTo(other, AttachmentRules::KeepWorldTransform());
@@ -268,8 +279,8 @@ TEST(ComponentAnchor_ParentAbsoluteAndAttachment) {
 }
 
 // 오류: 무효 Transform·SceneComponent 아님·레코드 없음 InvalidArgument, 파괴 대기 Destroyed,
-// 시작한 게임 World의 Static InvalidArgument(편집 World는 된다). Component 파괴 정리 뒤 앵커가
-// 없다.
+// 시작한 게임 World의 Static InvalidArgument(편집 World는 된다 — 일괄도 하나라도 거부면 아무것도
+// 바뀌지 않는다). Component 파괴 정리 뒤 앵커가 없다.
 TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
     for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
         Fixture fixture(kind);
@@ -297,6 +308,22 @@ TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
         auto anchoredStatic = world.SetComponentAnchor(staticScene.Value(), At(1.0, 0.0, 0.0));
         CHECK(kind == WorldKind::Game ? anchoredStatic.Error() == ErrorCode::InvalidArgument
                                       : anchoredStatic.IsOk());
+
+        // 일괄(SetComponentAnchors)은 모두 검사한 뒤 바꾼다: 하나라도 거부되면 앞 component도
+        // 바뀌지 않는다.
+        const ObjectHandle pair[] = {scene, staticScene.Value()};
+        auto batch = world.SetComponentAnchors(pair, At(3.0, 0.0, 0.0));
+        if (kind == WorldKind::Game) {
+            CHECK(batch.Error() == ErrorCode::InvalidArgument);
+            CHECK(world.GetComponentAnchor(scene).Error() == ErrorCode::NotFound);
+        } else {
+            REQUIRE(batch);
+            auto first = world.GetComponentAnchor(scene);
+            auto second = world.GetComponentAnchor(staticScene.Value());
+            REQUIRE(first && second);
+            CHECK(NearVector(first.Value().translation, 3.0, 0.0, 0.0));
+            CHECK(NearVector(second.Value().translation, 3.0, 0.0, 0.0));
+        }
 
         REQUIRE(world.SetComponentAnchor(scene, At(1.0, 0.0, 0.0)));
         REQUIRE(world.DestroyComponent(scene));

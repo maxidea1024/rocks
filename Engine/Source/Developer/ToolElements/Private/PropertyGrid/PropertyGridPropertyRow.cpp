@@ -125,7 +125,7 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
     }
 
     if (built) {
-        built = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        built = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (built) {
@@ -328,7 +328,7 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
                               : Result<SharedPtr<Element>>::Failure(panel.Error());
              })});
     if (built) {
-        built = elementMenu_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        built = elementMenu_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     return built ? Result<SharedPtr<Element>>::Success(elementMenu_)

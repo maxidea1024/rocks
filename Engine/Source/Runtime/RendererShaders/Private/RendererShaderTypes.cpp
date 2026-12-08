@@ -22,6 +22,9 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char AmbientOcclusionSetupSource[] =
+    "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
+constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
@@ -308,6 +311,33 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
 
+// 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
+constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionSetupConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+constexpr shader::ShaderParameterLayout AmbientOcclusionPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionPassConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+
+constexpr shader::ShaderTypeDesc
+MakeAmbientOcclusionCompute(shader::ShaderTypeName name, StringView source, StringView entry,
+                            Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc AmbientOcclusionSetupComputeDesc =
+    MakeAmbientOcclusionCompute(AmbientOcclusionSetupComputeType, AmbientOcclusionSetupSource,
+                                "AmbientOcclusionSetupCompute", AmbientOcclusionSetupLayouts);
+constexpr shader::ShaderTypeDesc AmbientOcclusionComputeDesc =
+    MakeAmbientOcclusionCompute(AmbientOcclusionComputeType, AmbientOcclusionSource,
+                                "AmbientOcclusionCompute", AmbientOcclusionPassLayouts);
+
 // height fog PS다(28.2절 RS5a — 정점 입력 축 없음, 두 렌더 경로).
 constexpr shader::ShaderParameterLayout HeightFogLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -532,6 +562,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &AmbientOcclusionSetupComputeDesc,
+                                                   &AmbientOcclusionComputeDesc,
                                                    &HeightFogPixelDesc,
                                                    &TranslucentVertexDesc,
                                                    &TranslucentPixelDesc,

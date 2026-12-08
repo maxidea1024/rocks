@@ -2,6 +2,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Colors/EyeDropperButton.h>
 #include <UiFramework/Controls/Image.h>
@@ -104,7 +105,7 @@ Result<SharedPtr<Element>> EyeDropperButton::MakeToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

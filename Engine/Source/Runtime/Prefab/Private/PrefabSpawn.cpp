@@ -10,6 +10,7 @@
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabSpawn.h>
+#include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
@@ -600,7 +601,11 @@ struct PrefabSpawnAccess {
             const usize instanceRoots = rootCountOf(instance);
             ActorAdoptGroup group;
             group.actorCount = static_cast<uint32>(instanceRoots);
-            group.transformMode = placed ? ActorAdoptTransform::None : ActorAdoptTransform::Bake;
+            // 추적 인스턴스는 앵커(최상위 root relative가 원형 byte 그대로 — 14.6절), 추적하지
+            // 않는 실행 중 spawn은 구움(D10), 편집 열기는 Transform 없음이다.
+            group.transformMode = placed          ? ActorAdoptTransform::None
+                                  : param.tracked ? ActorAdoptTransform::Anchor
+                                                  : ActorAdoptTransform::Bake;
             group.transform = param.transform;
             group.attachParent = param.attachParent;
             group.owner = param.owner;
@@ -716,6 +721,56 @@ struct PrefabSpawnAccess {
 
         record.liveActors = static_cast<uint32>(actors.Size());
         return Out::Success(Move(made.Value()));
+    }
+
+    // 추적 인스턴스의 앵커를 옮긴다(14.6절 — 앵커 있는 root만, World::SetComponentAnchors가 모두
+    // 검사한 뒤 바꾸므로 실패하면 아무것도 바뀌지 않는다).
+    static Result<void> MoveInstance(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                     const Transform& transform) noexcept {
+        if (prefabs.FindInstance(instance) == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        PrefabInstanceRecord& record = *prefabs.instances_[instance.slot - 1].record;
+        World& world = prefabs.GetWorld();
+        Array<ObjectHandle> anchoredRoots(prefabs.allocator_);
+        if (!anchoredRoots.TryReserve(record.actors.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const ObjectHandle actor : record.actors) {
+            if (!world.HasActor(actor) || world.IsPendingDestroy(actor)) {
+                continue;
+            }
+
+            auto rootComponent = world.With<Actor>(
+                actor, [](Actor& value) noexcept { return value.RootComponent(); });
+            // 파괴 대기 root component(Actor는 살아 있음)는 Actor처럼 건너뛴다.
+            if (!rootComponent || rootComponent.Value().IsNull() ||
+                world.IsPendingDestroy(rootComponent.Value())) {
+                continue;
+            }
+
+            // 앵커 없는 root(부착을 바꿔 앵커가 지워짐 등)는 옮기지 않는다.
+            if (!world.GetComponentAnchor(rootComponent.Value())) {
+                continue;
+            }
+
+            (void)anchoredRoots.TryPushBack(rootComponent.Value());
+        }
+
+        if (auto moved = world.SetComponentAnchors(
+                Span<const ObjectHandle>(anchoredRoots.Data(), anchoredRoots.Size()), transform);
+            !moved) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} tracked instance could not move its roots; no root was "
+                       "moved",
+                       record.asset.value);
+            return moved;
+        }
+
+        record.transform = transform;
+        return Result<void>::Success();
     }
 
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
@@ -1154,6 +1209,22 @@ void PrefabWorld::Release(uint32 slot, uint32 count) noexcept {
         // 빈 자리 목록이 자라지 못했다 — 그 자리는 다시 쓰지 않는다(장부는 맞다).
         Log::Warning(LogPrefabSpawn, "Prefab world could not recycle a ledger slot; it is skipped");
     }
+}
+
+Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                        const Transform& transform) noexcept {
+    if (!transform.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!instance.IsValid()) {
+        Log::Error(LogPrefabSpawn,
+                   "Prefab instance transform needs a tracked instance; an untracked spawn bakes "
+                   "its transform into the roots");
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return PrefabSpawnAccess::MoveInstance(prefabs, instance, transform);
 }
 
 Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
