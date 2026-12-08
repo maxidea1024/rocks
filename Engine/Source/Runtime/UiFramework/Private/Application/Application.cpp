@@ -467,6 +467,16 @@ Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> se
     return Result<void>::Success();
 }
 
+Result<void> Application::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetSystemModalService(Move(service));
+    return Result<void>::Success();
+}
+
 bool Application::IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept {
     for (const auto& capture : captures_) {
         if (capture.source == source && capture.userId == user && capture.pointerId == pointer) {

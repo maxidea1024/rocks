@@ -10,6 +10,7 @@
 #include <UiCore/HitGrid.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ModalWindowService.h>
+#include <UiCore/SystemModalService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
@@ -125,6 +126,9 @@ public:
     // 모달 창 서비스를 단다(Docs/Design/UiToolkit 41.3절 — 빈 포인터면 뗀다). OpenModalWindow·
     // CloseModalWindow가 쓴다.
     Result<void> SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
+    // 시스템 모달 서비스를 단다(Docs/Design/RocksStrata 23장 STD59 — 빈 포인터면 뗀다). 요소가
+    // FindUiHostServices()->SystemModal()로 OS 모달 대화상자를 맡긴다.
+    Result<void> SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
     // 이 창의 알림 목록이다(Docs/Design/UiToolkit 41.2절 — UE FSlateNotificationManager). 앱이 창
     // 루트 Overlay 맨 위에 둔 목록을 약하게 단다(빈 포인터면 뗀다). NotificationList::Find가 쓴다.
     void SetNotificationList(const SharedPtr<NotificationList>& list) noexcept;

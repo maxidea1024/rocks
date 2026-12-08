@@ -173,6 +173,14 @@ const SharedPtr<ModalWindowService>& UiHostServices::ModalWindows() const noexce
     return modalWindows_;
 }
 
+void UiHostServices::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
+    systemModal_ = Move(service);
+}
+
+const SharedPtr<SystemModalService>& UiHostServices::SystemModal() const noexcept {
+    return systemModal_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }
