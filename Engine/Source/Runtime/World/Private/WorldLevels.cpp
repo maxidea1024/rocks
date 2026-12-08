@@ -104,6 +104,12 @@ Result<ObjectHandle> World::CreateLevel(StringView name) noexcept {
 }
 
 Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
+    // 스크립트 진입 안의 Level 파괴는 아직 지연 규칙이 없다(7.4절 ERD104 — 그 native가 생길 때
+    // 정한다).
+    if (scriptEntryDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);

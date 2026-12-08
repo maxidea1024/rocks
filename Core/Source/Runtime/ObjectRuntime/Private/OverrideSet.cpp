@@ -228,6 +228,16 @@ bool OverrideSet::Contains(Span<const Guid> unit) const noexcept {
     return found;
 }
 
+bool OverrideSet::Find(Span<const Guid> unit, usize& index) const noexcept {
+    bool found = false;
+    const usize position = LowerBound(unit, found);
+    if (found) {
+        index = position;
+    }
+
+    return found;
+}
+
 bool OverrideSet::Contains(Span<const PathStep> path) const noexcept {
     if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
         return false;
