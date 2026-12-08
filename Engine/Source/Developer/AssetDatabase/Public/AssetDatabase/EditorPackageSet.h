@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -48,6 +49,10 @@
 //   lock.Acquire(layout, 0);
 //   set.Save(heroId, lock, EditorSaveOptions{}, &warnings, &failure);
 namespace rocks {
+
+struct PackageWriteOptions;
+struct PackageWriteResult;
+struct PackageIndexView;
 
 struct EditorPackageSetConfig {
     TypeRegistry* types = nullptr;
@@ -445,6 +450,53 @@ public:
                       Array<EditorWarning>* warnings = nullptr,
                       AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id의 같은 id 사본을 absolutePath(Content 밖 — 자동 저장의
+    // `<Saved>/Autosaves/...`)에 쓴다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.9절 6).
+    // 쓰기는 저장과 같은 길(임시 파일 → WritePackage → 재검증 → 교체, 부모 디렉터리 만들기, 고아
+    // 임시 파일 정리)이고 집합은 바꾸지 않는다: 세대·dirty·saves·지문·파일 이름·저장소 연결·색인이
+    // 그대로다. 잠금은 받지 않는다. fields가 있으면 hook·직렬화 전에 대표 에셋에 저장 필드를 쓰고
+    // 뒤에 되돌린다(EditorCopyFields). warnings가 있으면 NotDurable·OrphanNotDeleted 경고를 붙인다.
+    //
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음
+    // InvalidArgument, 빈 경로·'/' 없는 경로·어느 마운트든 Content 아래 경로(byte 비교) InvalidPath
+    // / InvalidArgument, Create 초기화 안 Busy, 열리지 않음 NotFound, 읽기 전용 NewerVersion /
+    // Unsupported, 미해결 import MissingDependency / InvalidArgument(related = 첫 대상), 원래
+    // 파일이 열 때와 다른데(사라짐·바뀜·missing) 읽지 않은 bulk가 있음 LostBulk /
+    // StaleHandle(section Bulk, detail = 읽지 않은 수 — 19.6절), 원래 파일 대조의 IO 실패,
+    // fields·hook·WritePackage·IO·재검증의 오류(저장과 같다 — 임시 파일을 지운다), 할당 실패.
+    //
+    // 사용 예(자동 저장):
+    //   auto copied = set.WriteCopy(heroId, autosavePath.View(), nullptr, &warnings, &failure);
+    Result<void> WriteCopy(AssetId id, StringView absolutePath, EditorCopyFields* fields = nullptr,
+                           Array<EditorWarning>* warnings = nullptr,
+                           AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 사본 파일 copyPath(WriteCopy가 쓴 것)의 내용으로 id 패키지를 연다(19.9절 7 — 자동 저장 복구).
+    // original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일
+    // 지문이 *original과 같으면 그 파일에 이어 연다(파일 이름·마운트·지문은 원래 파일). original이
+    // null이고 색인에 id가 없으면 path에 새 패키지로 연다(unsaved — 첫 저장이 파일을 만든다). 그
+    // 밖은 StaleAutosave다. 열기는 Open과 같은 길(의존 닫힘·경고·원본 재구성 hook)이고 루트만
+    // copyPath를 읽는다. 공개 전에 루트 bulk를 모두 메모리로 읽어 사본에서 떼므로 연 뒤 사본을
+    // 지워도 된다. 연 패키지는 dirty다(원래 파일은 바꾸지 않는다 — 저장하면 원래 파일에 쓰고 버리면
+    // 그대로다).
+    //
+    // 오류(failure 진단 — 실패하면 아무것도 열리지 않는다): Initialize 전·빈 copyPath
+    // InvalidArgument, Create 초기화 안 Busy, 이미 열림 AlreadyExists(진단 None — 먼저 닫는다),
+    // 색인에 같은 id 둘 DuplicateAssetId / AlreadyExists, 원래 파일 상태가 다름 StaleAutosave /
+    // StaleHandle, 새 패키지 경로를 색인·열린 패키지가 점유 DuplicatePath / AlreadyExists, 원래
+    // 파일 열기·지문 읽기의 IO 실패(진단 None), 사본 열기 실패(없음 MissingFile / NotFound), 사본
+    // 헤더 id가 다름 ExternalModification / StaleHandle, 열기·Prepare·인스턴스·hook의 오류(Open과
+    // 같다), bulk 떼기의 오류, 할당 실패.
+    //
+    // 사용 예(복구 항목 하나):
+    //   auto restored = set.OpenFromCopy(heroId, copyPath.View(), logicalPath, &original,
+    //   &warnings,
+    //                                    &failure);
+    Result<ObjectHandle> OpenFromCopy(AssetId id, StringView copyPath, const LogicalPath& path,
+                                      const PackageFingerprint* original,
+                                      Array<EditorWarning>* warnings = nullptr,
+                                      AssetDiagnostic* failure = nullptr) noexcept;
+
     // 열린 패키지 source의 메모리 상태(저장하지 않은 편집 포함 — UE DuplicateAsset)를 newId로
     // target에 새 파일로 쓴다(7.1절 17 A2e3b). 사본은 집합에 열지 않고 원본 정보(파일·지문·dirty·
     // 저장소)는 바꾸지 않는다. writer 복제 옵션(PackageWriteOptions::duplicateId —
@@ -674,9 +726,23 @@ public:
 private:
     struct Pending;
 
+    // 사본으로 열기(OpenFromCopy)의 루트 원천이다: 읽을 사본 경로와 정보에 둘 원래 파일
+    // 이름·마운트· 지문(새 패키지는 unsaved와 논리 경로).
+    struct CopySource {
+        StringView path;
+        StringView fileName;
+        StringView logicalPath;
+        AssetMount mount = AssetMount::Game;
+        PackageFingerprint fingerprint{};
+        bool unsaved = false;
+    };
+
     // rootFile이 있으면 루트 패키지(id)는 색인 id 조회 대신 그 파일을 연다(ID 수정 — 같은 id 둘).
+    // copy가 있으면 루트는 사본 파일을 읽고 정보는 copy의 원래 파일로 둔다(공개 전에 bulk를 뗀다,
+    // dirty).
     Result<ObjectHandle> OpenEntry(AssetId id, Array<EditorWarning>* warnings,
-                                   AssetDiagnostic* failure, StringView rootFile = {}) noexcept;
+                                   AssetDiagnostic* failure, StringView rootFile = {},
+                                   const CopySource* copy = nullptr) noexcept;
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
     // 문자열)다.
     Result<void> OpenCachePath(const EditorPackageInfo& info, String& out) const noexcept;
@@ -707,6 +773,10 @@ private:
     // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
     // 실패.
     Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
+    // 절대 경로 path 패키지 파일의 헤더 + 섹션 표 지문을 out에 읽는다: 없으면 Missing, 헤더·표가
+    // 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당 실패.
+    Result<EditorFileCheck> ReadFileFingerprint(StringView path,
+                                                PackageFingerprint& out) const noexcept;
     // path(같은 경로 키)를 점유한 열린 패키지 id다(저장하지 않은 새 패키지의 논리 경로, missing
     // 패키지 파일 이름의 논리 경로 — self는 보지 않는다, 없으면 null id). 오류: 경로 해석 실패.
     Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self) const noexcept;
@@ -720,6 +790,16 @@ private:
                                  Span<const PackageDependencyEntry> importOwner,
                                  Span<const uint8> importRecord, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
+    // 저장·사본 공용 쓰기 옵션(종류·codec·엔진 버전·bulk source·Tags·추가 의존·ImportRecord)을
+    // 채운다.
+    void FillWriteOptions(const EditorPackageInfo& info, const SavePlan& plan,
+                          PackageWriteOptions& write) const noexcept;
+    // 임시 파일 temp를 새로 만들어 write로 info 패키지를 쓰고 닫은 뒤 다시 읽어 검증한다(5.5절 2–5
+    // — 저장·사본 공용). reread는 다시 읽은 색인이다(저장의 Rebind 입력). 실패하면 임시 파일을
+    // 지운다(진단은 diagnostic).
+    Result<void> WriteVerified(const EditorPackageInfo& info, const PackageWriteOptions& write,
+                               StringView temp, PackageWriteResult& result,
+                               PackageIndexView& reread, AssetDiagnostic& diagnostic) noexcept;
     // duplicate가 있으면 복제 모드다(원본 정보·저장소를 바꾸지 않는다).
     Result<void> WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                  Array<EditorWarning>* warnings, AssetDiagnostic& diagnostic,

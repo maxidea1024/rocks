@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AssetDatabaseInternal.h"
+
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Result.h>
@@ -49,7 +51,32 @@ Result<T> EditorFail(AssetDiagnostic* out, const AssetDiagnostic& diagnostic) no
     return Result<T>::Failure(diagnostic.error);
 }
 
-// 저장 대상 절대 경로(언제나 Content 아래 — '/'가 있다)의 부모 디렉터리 길이다(마지막 '/' 앞까지).
+// 임시 파일 경로 "<target>.<guid>.tmp"를 temp에 둔다(5.5절 2 — 저장·사본 공용, 고아 정리가 같은
+// 모양을 지운다). 오류: guid 발급 실패, 할당 실패.
+inline Result<void> EditorMakeTempPath(StringView target, String& temp) noexcept {
+    auto guid = TryNewGuid();
+    if (!guid) {
+        return Result<void>::Failure(guid.Error());
+    }
+
+    Result<void> step = temp.TryAssign(target);
+    if (step) {
+        step = temp.TryAppend(".");
+    }
+
+    if (step) {
+        step = asset_database_detail::EditorAppendGuidText(temp, guid.Value());
+    }
+
+    if (step) {
+        step = temp.TryAppend(asset_database_detail::EditorTempSuffix);
+    }
+
+    return step;
+}
+
+// 쓰기 대상 절대 경로(Content 아래 패키지·Saved 사본 — '/'가 있다)의 부모 디렉터리 길이다(마지막
+// '/' 앞까지).
 inline usize EditorParentBytes(StringView path) noexcept {
     usize slash = path.ByteCount();
     while (path.Data()[slash - 1] != '/') {
@@ -74,3 +101,24 @@ private:
 };
 
 } // namespace rocks::editor_package_detail
+
+namespace rocks {
+
+// 저장 판정의 결과다(교체 전 — 경로·쓰기 입력).
+struct EditorPackageSet::SavePlan {
+    explicit SavePlan(Allocator& allocator) noexcept
+        : target(allocator), fileName(allocator), tags(allocator), extra(allocator) {
+    }
+
+    // fileName의 마운트다(4.7절).
+    AssetMount mount = AssetMount::Game;
+
+    // 대상 절대 경로와 Content 상대 이름이다.
+    String target;
+    String fileName;
+    Array<uint8> tags;
+    Array<PackageDependencyEntry> extra;
+    uint64 startGeneration = 0;
+};
+
+} // namespace rocks

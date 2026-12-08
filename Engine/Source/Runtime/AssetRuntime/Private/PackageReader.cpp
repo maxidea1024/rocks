@@ -1329,6 +1329,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabEditScopeViolation";
     case AssetDiagnosticCode::LostBulk:
         return "LostBulk";
+    case AssetDiagnosticCode::StaleAutosave:
+        return "StaleAutosave";
     }
 
     return "Unknown";

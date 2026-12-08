@@ -1,0 +1,295 @@
+#include "AssetDatabaseInternal.h"
+#include "EditorPackageSetInternal.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
+#include <AssetRuntime/PackageReader.h>
+#include <AssetRuntime/PackageWriter.h>
+#include <Core/FileError.h>
+#include <Core/Optional.h>
+
+// 에디터 패키지 집합의 사본 쓰기·사본으로 열기다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
+// 19.7절·19.9절 6·7 — 자동 저장과 복구, ST4e4a).
+namespace rocks {
+
+namespace {
+
+// 사본 쓰기의 모든 출구에서 저장 필드를 되돌린다(Write를 부른 뒤에만 — EditorCopyFields 계약).
+class CopyFieldsRestore final {
+public:
+    CopyFieldsRestore(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept
+        : registry_(registry), access_(access) {
+    }
+
+    CopyFieldsRestore(const CopyFieldsRestore&) = delete;
+    CopyFieldsRestore& operator=(const CopyFieldsRestore&) = delete;
+
+    ~CopyFieldsRestore() {
+        if (fields_ != nullptr) {
+            fields_->Restore(registry_, access_, asset_);
+        }
+    }
+
+    void Arm(EditorCopyFields* fields, ObjectHandle asset) noexcept {
+        fields_ = fields;
+        asset_ = asset;
+    }
+
+private:
+    ObjectRegistry& registry_;
+    ObjectAccessContext access_;
+    EditorCopyFields* fields_ = nullptr;
+    ObjectHandle asset_{};
+};
+
+// 사본 경로를 볼 마운트다(Content 아래 사본은 색인·열기에 섞인다).
+constexpr AssetMount CopyCheckedMounts[] = {AssetMount::Game, AssetMount::Engine};
+
+} // namespace
+
+Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
+                                         EditorCopyFields* fields, Array<EditorWarning>* warnings,
+                                         AssetDiagnostic* failure) noexcept {
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
+    if (registry_.Get() == nullptr || config_.hooks == nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    // 경로: 비지 않고 부모가 있으며('/') 어느 Content 아래도 아니다(byte 비교).
+    bool hasParent = false;
+    for (usize at = 0; at < absolutePath.ByteCount(); ++at) {
+        hasParent = hasParent || absolutePath.Data()[at] == '/';
+    }
+
+    bool underContent = false;
+    for (AssetMount mount : CopyCheckedMounts) {
+        const StringView content = config_.layout->ContentDirectory(mount);
+        underContent =
+            underContent ||
+            (!content.IsEmpty() && asset_database_detail::IsSameOrUnder(absolutePath, content));
+    }
+
+    if (!hasParent || underContent) {
+        return fail(AssetDiagnosticCode::InvalidPath, ErrorCode::InvalidArgument);
+    }
+
+    if (creating_) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
+    }
+
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
+    }
+
+    EditorPackageInfo& info = open_[at];
+    if (info.readOnly) {
+        return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+    }
+
+    if (!info.unresolved.IsEmpty()) {
+        AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
+            AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument, id);
+        diagnostic.related = info.unresolved[0].target;
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
+    }
+
+    // 읽지 않은 bulk는 원래 파일에서 읽는다: 파일이 열 때와 다르면 옛 내용이 없다(19.6절과 같은
+    // 결정적 규칙 — 읽지 않은 bulk가 있을 때만 대조한다).
+    if (!info.unsaved && info.store != nullptr) {
+        if (const usize unloaded = info.store->UnloadedCount(); unloaded != 0) {
+            String original(*allocator_);
+            auto checked = ProbeFile(info, original);
+            if (!checked) {
+                return fail(AssetDiagnosticCode::None, checked.Error());
+            }
+
+            if (checked.Value() != EditorFileCheck::Same) {
+                AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
+                    AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle, id,
+                    static_cast<uint32>(PackageSectionKind::Bulk));
+                diagnostic.detail = unloaded;
+                return editor_package_detail::EditorFail<void>(failure, diagnostic);
+            }
+        }
+    }
+
+    // 저장 필드는 hook(Tags·Build 의존)과 직렬화가 보도록 먼저 쓰고, 출구에서 되돌린다.
+    CopyFieldsRestore restore(*registry_, Access());
+    if (fields != nullptr) {
+        auto representative = registry_->FindChild(Access(), info.package, StringView());
+        if (!representative) {
+            return fail(AssetDiagnosticCode::None, representative.Error());
+        }
+
+        restore.Arm(fields, representative.Value());
+        if (auto written = fields->Write(*registry_, Access(), representative.Value()); !written) {
+            return fail(AssetDiagnosticCode::None, written.Error());
+        }
+    }
+
+    SavePlan plan(*allocator_);
+    plan.mount = info.mount;
+    if (auto assigned = plan.target.TryAssign(absolutePath); !assigned) {
+        return fail(AssetDiagnosticCode::None, assigned.Error());
+    }
+
+    AssetDiagnostic diagnostic;
+    if (auto planned = PlanHookOutputs(info, id, info.importOwner.View(), info.importRecord.View(),
+                                       plan, diagnostic);
+        !planned) {
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
+    }
+
+    // 경고 자리(NotDurable + 고아 정리 하나)를 먼저 잡는다(교체 뒤에 실패하지 않게).
+    if (warnings != nullptr) {
+        if (auto reserved = warnings->TryReserve(warnings->Size() + 2); !reserved) {
+            return fail(AssetDiagnosticCode::None, reserved.Error());
+        }
+    }
+
+    platform::FileSystem& files = *config_.files;
+    String temp(*allocator_);
+    if (auto made = editor_package_detail::EditorMakeTempPath(absolutePath, temp); !made) {
+        return fail(AssetDiagnosticCode::None, made.Error());
+    }
+
+    if (auto made = platform::MakeDirectoryTree(
+            files, absolutePath.Data(), editor_package_detail::EditorParentBytes(absolutePath));
+        !made) {
+        return fail(AssetDiagnosticCode::None, FileErrorCode(made));
+    }
+
+    // 저장과 같은 옵션이다(override 집합·World Soft 참조 거부 포함).
+    PackageWriteOptions write;
+    FillWriteOptions(info, plan, write);
+    Optional<WorldObjectSoftReferenceCheck> softCheck;
+    if (config_.index != nullptr) {
+        softCheck.Emplace(*config_.index, *config_.hooks);
+        write.softReferenceCheck = &softCheck.Value();
+    }
+
+    editor_package_detail::PackageOverrides overrides(info.overrides);
+    write.overrides = &overrides;
+    PackageWriteResult result(*allocator_);
+    PackageIndexView reread(*allocator_);
+    if (auto written = WriteVerified(info, write, temp.View(), result, reread, diagnostic);
+        !written) {
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
+    }
+
+    // 교체 뒤 할 일이 없다(정보·저장소·색인 그대로 — 실패하지 않는다).
+    const platform::FileStatus replaced = files.Replace(
+        temp.View().Data(), temp.View().ByteCount(), absolutePath.Data(), absolutePath.ByteCount());
+    const bool notDurable = replaced.code == platform::FileCode::NotDurable;
+    if (!replaced && !notDurable) {
+        (void)files.Delete(temp.View().Data(), temp.View().ByteCount());
+        return fail(AssetDiagnosticCode::None, FileErrorCode(replaced));
+    }
+
+    if (warnings != nullptr && notDurable) {
+        EditorWarning warning;
+        warning.kind = EditorWarningKind::NotDurable;
+        warning.diagnostic = editor_package_detail::EditorDiagnostic(
+            AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), id);
+        (void)warnings->TryPushBack(warning);
+    }
+
+    DeleteOrphans(id, absolutePath, warnings);
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyPath,
+                                                    const LogicalPath& path,
+                                                    const PackageFingerprint* original,
+                                                    Array<EditorWarning>* warnings,
+                                                    AssetDiagnostic* failure) noexcept {
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
+    if (registry_.Get() == nullptr || copyPath.IsEmpty()) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    if (creating_) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
+    }
+
+    // 복구는 먼저 닫는다(열린 패키지 위에 사본을 덮지 않는다).
+    if (Find(id) != nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::AlreadyExists);
+    }
+
+    // 원래 파일 상태 대조(19.9절 7): 자동 저장 때와 같아야 연다.
+    CopySource copy;
+    copy.path = copyPath;
+    auto found = config_.index->FindById(id);
+    if (found) {
+        const AssetIndexEntry& entry = *found.Value();
+        String target(*allocator_);
+        const StringView content = config_.layout->ContentDirectory(entry.mount);
+        Result<void> step = target.TryAssign(content);
+        if (step) {
+            step = target.TryAppend("/");
+        }
+
+        if (step) {
+            step = target.TryAppend(entry.fileName.View());
+        }
+
+        if (!step) {
+            return fail(AssetDiagnosticCode::None, step.Error());
+        }
+
+        PackageFingerprint fingerprint{};
+        auto read = ReadFileFingerprint(target.View(), fingerprint);
+        if (!read) {
+            return fail(AssetDiagnosticCode::None, read.Error());
+        }
+
+        if (original == nullptr || read.Value() != EditorFileCheck::Same ||
+            !(fingerprint == *original)) {
+            return fail(AssetDiagnosticCode::StaleAutosave, ErrorCode::StaleHandle);
+        }
+
+        copy.fileName = entry.fileName.View();
+        copy.mount = entry.mount;
+        copy.fingerprint = fingerprint;
+    } else if (found.Error() == ErrorCode::AlreadyExists) {
+        return fail(AssetDiagnosticCode::DuplicateAssetId, ErrorCode::AlreadyExists);
+    } else if (found.Error() != ErrorCode::NotFound) {
+        return fail(AssetDiagnosticCode::None, found.Error());
+    } else {
+        // 그때 원래 파일이 있었는데 지금 색인에 없다(지워짐·옮겨짐).
+        if (original != nullptr) {
+            return fail(AssetDiagnosticCode::StaleAutosave, ErrorCode::StaleHandle);
+        }
+
+        // 새 패키지: 경로를 색인·열린 패키지가 점유하면 거부한다(Create와 같다).
+        auto indexed = config_.index->FindByPath(path);
+        if (indexed || indexed.Error() == ErrorCode::AlreadyExists) {
+            return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
+        }
+
+        auto occupied = FindPathOwner(path, id);
+        if (!occupied) {
+            return fail(AssetDiagnosticCode::None, occupied.Error());
+        }
+
+        if (!occupied.Value().IsNull()) {
+            return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
+        }
+
+        copy.mount = path.GetMount();
+        copy.logicalPath = path.Text();
+        copy.unsaved = true;
+    }
+
+    return OpenEntry(id, warnings, failure, StringView(), &copy);
+}
+
+} // namespace rocks

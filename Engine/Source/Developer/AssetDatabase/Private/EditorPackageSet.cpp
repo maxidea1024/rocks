@@ -109,6 +109,8 @@ struct EditorPackageSet::Pending {
     // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인). ID 수정은 `/Game`만이다(4.7절 5 —
     // 엔진 패키지의 ID는 바꾸지 않는다).
     StringView forcedFile;
+    // 사본으로 열기의 루트 원천이다(OpenFromCopy — 없으면 null).
+    const CopySource* copy = nullptr;
     // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 `/Game`).
     AssetMount mount = AssetMount::Game;
     UniquePtr<PackageLoadState> state;
@@ -116,23 +118,6 @@ struct EditorPackageSet::Pending {
     FilePackageBulkStore* store = nullptr;
     bool readOnly = false;
     bool excluded = false;
-};
-
-// 저장 판정의 결과다(교체 전 — 경로·쓰기 입력).
-struct EditorPackageSet::SavePlan {
-    explicit SavePlan(Allocator& allocator) noexcept
-        : target(allocator), fileName(allocator), tags(allocator), extra(allocator) {
-    }
-
-    // fileName의 마운트다(4.7절).
-    AssetMount mount = AssetMount::Game;
-
-    // 대상 절대 경로와 Content 상대 이름이다.
-    String target;
-    String fileName;
-    Array<uint8> tags;
-    Array<PackageDependencyEntry> extra;
-    uint64 startGeneration = 0;
 };
 
 EditorPackageSet::EditorPackageSet(Allocator& allocator,
@@ -721,7 +706,11 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
     // 수정의 루트는 주어진 파일이다.
     StringView fileName = pending.forcedFile;
     AssetMount mount = AssetMount::Game;
-    if (fileName.IsEmpty()) {
+    if (pending.copy != nullptr) {
+        // 사본으로 열기: 이름·마운트는 원래 파일(새 패키지는 빈 이름), 읽기는 사본 경로다.
+        fileName = pending.copy->fileName;
+        mount = pending.copy->mount;
+    } else if (fileName.IsEmpty()) {
         auto found = config_.index->FindById(id);
         if (!found) {
             if (found.Error() == ErrorCode::AlreadyExists) {
@@ -741,16 +730,22 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
 
     const StringView content = config_.layout->ContentDirectory(mount);
     Result<void> step = pending.fileName.TryAssign(fileName);
-    if (step) {
-        step = pending.path.TryAssign(content);
-    }
+    if (pending.copy != nullptr) {
+        if (step) {
+            step = pending.path.TryAssign(pending.copy->path);
+        }
+    } else {
+        if (step) {
+            step = pending.path.TryAssign(content);
+        }
 
-    if (step) {
-        step = pending.path.TryAppend("/");
-    }
+        if (step) {
+            step = pending.path.TryAppend("/");
+        }
 
-    if (step) {
-        step = pending.path.TryAppend(fileName);
+        if (step) {
+            step = pending.path.TryAppend(fileName);
+        }
     }
 
     if (!step) {
@@ -845,12 +840,20 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
         return fail(AssetDiagnosticCode::None, set.Error());
     }
 
+    // 사본으로 열기는 공개 전에 bulk를 모두 메모리로 읽어 사본에서 뗀다(복구 뒤 사본을 지운다 —
+    // 19.9절 7).
+    if (pending.copy != nullptr) {
+        if (auto detached = pending.store->Detach(&diagnostic); !detached) {
+            return editor_package_detail::EditorComplete(diagnostic, detached.Error(), id);
+        }
+    }
+
     return Result<void>::Success();
 }
 
 Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning>* warnings,
-                                                 AssetDiagnostic* failure,
-                                                 StringView rootFile) noexcept {
+                                                 AssetDiagnostic* failure, StringView rootFile,
+                                                 const CopySource* copy) noexcept {
     using Out = Result<ObjectHandle>;
     if (const EditorPackageInfo* open = Find(id); open != nullptr) {
         return Out::Success(open->package);
@@ -881,6 +884,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
     pending[0].id = id;
     pending[0].forcedFile = rootFile;
+    pending[0].copy = copy;
     if (auto pushed = seen.TryPushBack(id); !pushed) {
         return oom(pushed.Error());
     }
@@ -996,6 +1000,19 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         info.fileName = Move(source.fileName);
         info.mount = source.mount;
         info.store = source.store;
+        // 사본으로 연 루트: 지문은 원래 파일(새 패키지는 unsaved와 논리 경로), dirty다.
+        if (source.copy != nullptr) {
+            info.fingerprint = source.copy->fingerprint;
+            info.unsaved = source.copy->unsaved;
+            info.dirty = true;
+            ++info.generation;
+            if (source.copy->unsaved) {
+                if (auto assigned = info.logicalPath.TryAssign(source.copy->logicalPath);
+                    !assigned) {
+                    return oom(assigned.Error());
+                }
+            }
+        }
         if (auto copied = info.importRecord.TryAppend(contents.importRecord); !copied) {
             return oom(copied.Error());
         }
@@ -1506,29 +1523,43 @@ Result<EditorFileCheck> EditorPackageSet::ProbeFile(const EditorPackageInfo& inf
         return Result<EditorFileCheck>::Failure(step.Error());
     }
 
+    PackageFingerprint fingerprint{};
+    auto read = ReadFileFingerprint(target.View(), fingerprint);
+    if (!read || read.Value() == EditorFileCheck::Missing) {
+        return read;
+    }
+
+    // 지운 뒤 다른 쪽이 다시 만든 파일이다(표시 뒤의 내용은 이 집합이 모른다). 헤더·섹션 표가
+    // 깨졌으면 바뀐 것이다.
+    const bool same =
+        !info.missing && read.Value() == EditorFileCheck::Same && fingerprint == info.fingerprint;
+    return Result<EditorFileCheck>::Success(same ? EditorFileCheck::Same
+                                                 : EditorFileCheck::Modified);
+}
+
+Result<EditorFileCheck>
+EditorPackageSet::ReadFileFingerprint(StringView path, PackageFingerprint& out) const noexcept {
     FilePackageRangeReader reader;
-    if (auto opened = reader.Open(*config_.files, target.View()); !opened) {
+    if (auto opened = reader.Open(*config_.files, path); !opened) {
         return opened.Error() == ErrorCode::NotFound
                    ? Result<EditorFileCheck>::Success(EditorFileCheck::Missing)
                    : Result<EditorFileCheck>::Failure(opened.Error());
     }
 
-    // 지운 뒤 다른 쪽이 다시 만든 파일이다(표시 뒤의 내용은 이 집합이 모른다).
-    if (info.missing) {
+    AssetDiagnostic read;
+    auto fingerprint = ReadPackageFingerprint(*allocator_, reader, &read);
+    if (!fingerprint) {
+        // 진단 있는 실패는 헤더·섹션 표 손상이다(판정 — 바뀐 것). 그 밖은 IO·할당 오류다.
+        if (fingerprint.Error() == ErrorCode::OutOfMemory ||
+            read.code == AssetDiagnosticCode::None) {
+            return Result<EditorFileCheck>::Failure(fingerprint.Error());
+        }
+
         return Result<EditorFileCheck>::Success(EditorFileCheck::Modified);
     }
 
-    AssetDiagnostic read;
-    auto fingerprint = ReadPackageFingerprint(*allocator_, reader, &read);
-    if (!fingerprint &&
-        (fingerprint.Error() == ErrorCode::OutOfMemory || read.code == AssetDiagnosticCode::None)) {
-        return Result<EditorFileCheck>::Failure(fingerprint.Error());
-    }
-
-    // 헤더·섹션 표가 깨졌으면(진단 있는 실패) 바뀐 것이다.
-    return Result<EditorFileCheck>::Success(fingerprint && fingerprint.Value() == info.fingerprint
-                                                ? EditorFileCheck::Same
-                                                : EditorFileCheck::Modified);
+    out = fingerprint.Value();
+    return Result<EditorFileCheck>::Success(EditorFileCheck::Same);
 }
 
 Result<void> EditorPackageSet::MarkReadOnly(AssetId id) noexcept {
@@ -2680,6 +2711,91 @@ const OverrideSet* EditorPackageSet::FindOverrides(ObjectHandle object) const no
     return nullptr;
 }
 
+void EditorPackageSet::FillWriteOptions(const EditorPackageInfo& info, const SavePlan& plan,
+                                        PackageWriteOptions& write) const noexcept {
+    write.kind = PackageKind::Editor;
+    write.bulkCodec = EditorPackageBulkCodec;
+    write.engineVersion = config_.writeEngineVersion.IsEmpty() ? build::CurrentEngineVersion()
+                                                               : config_.writeEngineVersion;
+    write.bulkSource = info.store;
+    write.tags = plan.tags.View();
+    write.extraDependencies = plan.extra.View();
+    write.importRecord = info.importRecord.View();
+}
+
+Result<void> EditorPackageSet::WriteVerified(const EditorPackageInfo& info,
+                                             const PackageWriteOptions& write, StringView temp,
+                                             PackageWriteResult& result, PackageIndexView& reread,
+                                             AssetDiagnostic& diagnostic) noexcept {
+    Allocator& allocator = *allocator_;
+    platform::FileSystem& files = *config_.files;
+    const AssetId id = info.id;
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
+        return Result<void>::Failure(error);
+    };
+    // 실패하면 임시 파일을 지운다(지우기 실패는 무시 — 다음 쓰기의 고아 정리가 지운다).
+    auto discard = [&]() noexcept { (void)files.Delete(temp.Data(), temp.ByteCount()); };
+    {
+        platform::File file;
+        if (auto opened =
+                file.Open(files, temp.Data(), temp.ByteCount(), platform::FileOpenMode::CreateNew);
+            !opened) {
+            return fail(AssetDiagnosticCode::None, FileErrorCode(opened));
+        }
+
+        FilePackageSink sink(file);
+        auto written =
+            WritePackage(allocator, *registry_, Access(), info.package, write, sink, &diagnostic);
+        if (!written) {
+            (void)file.Close();
+            discard();
+            return editor_package_detail::EditorComplete(diagnostic, written.Error(), id);
+        }
+
+        result = Move(written.Value());
+        if (auto flushed = file.Flush(); !flushed) {
+            (void)file.Close();
+            discard();
+            return fail(AssetDiagnosticCode::None, FileErrorCode(flushed));
+        }
+
+        if (auto closed = file.Close(); !closed) {
+            discard();
+            return fail(AssetDiagnosticCode::None, FileErrorCode(closed));
+        }
+    }
+
+    PackageReadOptions edit;
+    edit.expectedKind = PackageKind::Editor;
+    FilePackageRangeReader reader;
+    if (auto opened = reader.Open(files, temp); !opened) {
+        discard();
+        return fail(AssetDiagnosticCode::None, opened.Error());
+    }
+
+    Array<uint8> scratch(allocator);
+    if (auto sized = scratch.TryResize(EditorSaveVerifyScratchBytes); !sized) {
+        discard();
+        return fail(AssetDiagnosticCode::None, sized.Error());
+    }
+
+    if (auto verified = VerifyPackageFile(allocator, reader, scratch.View(), &diagnostic);
+        !verified) {
+        discard();
+        return editor_package_detail::EditorComplete(diagnostic, verified.Error(), id);
+    }
+
+    auto read = ReadPackageForEdit(allocator, reader, edit, &diagnostic);
+    if (!read) {
+        discard();
+        return editor_package_detail::EditorComplete(diagnostic, read.Error(), id);
+    }
+
+    reread = Move(read.Value());
+    return Result<void>::Success();
+}
+
 Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                                Array<EditorWarning>* warnings,
                                                AssetDiagnostic& diagnostic,
@@ -2709,26 +2825,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     // 임시 파일 "<대상>.<guid>.tmp"(5.5절 2).
     String temp(allocator);
-    auto guid = TryNewGuid();
-    if (!guid) {
-        return fail(AssetDiagnosticCode::None, guid.Error());
-    }
-
-    Result<void> step = temp.TryAssign(plan.target.View());
-    if (step) {
-        step = temp.TryAppend(".");
-    }
-
-    if (step) {
-        step = EditorAppendGuidText(temp, guid.Value());
-    }
-
-    if (step) {
-        step = temp.TryAppend(EditorTempSuffix);
-    }
-
-    if (!step) {
-        return fail(AssetDiagnosticCode::None, step.Error());
+    if (auto made = editor_package_detail::EditorMakeTempPath(plan.target.View(), temp); !made) {
+        return fail(AssetDiagnosticCode::None, made.Error());
     }
 
     // 부모 디렉터리를 만든다(새 패키지·복제, 그리고 폴더째 지워진 missing·덮어쓰기 대상 — 19.6절,
@@ -2747,11 +2845,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         (void)files.Delete(temp.View().Data(), temp.View().ByteCount());
     };
     PackageWriteOptions write;
-    write.kind = PackageKind::Editor;
-    write.bulkCodec = EditorPackageBulkCodec;
-    write.engineVersion = config_.writeEngineVersion.IsEmpty() ? build::CurrentEngineVersion()
-                                                               : config_.writeEngineVersion;
-    write.bulkSource = info.store;
+    FillWriteOptions(info, plan, write);
     // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만): 사본에만 다른 bulk byte를 받는다.
     DuplicateBulk duplicateBulk(allocator, info.store,
                                 duplicate != nullptr ? duplicate->id : AssetId{}, warnings,
@@ -2790,75 +2884,21 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         write.softReferenceCheck = &softCheck.Value();
     }
 
-    write.tags = plan.tags.View();
-    write.extraDependencies = plan.extra.View();
-    write.importRecord = duplicate != nullptr ? duplicate->importRecord : info.importRecord.View();
+    if (duplicate != nullptr) {
+        write.importRecord = duplicate->importRecord;
+    }
+
     write.duplicateId = duplicate != nullptr ? duplicate->id : AssetId{};
     // 차이 형식(A5b): 이 패키지(복제·ID 수정은 원본) 객체들의 override 집합 단위는 기준과 같아도
     // 쓴다.
     editor_package_detail::PackageOverrides overrides(info.overrides);
     write.overrides = &overrides;
+    // 쓰고 다시 읽어 검증하고(5.5절 2–5) 새 파일의 bulk entry·섹션 offset을 얻는다(Rebind).
     PackageWriteResult result(allocator);
-    {
-        platform::File file;
-        if (auto opened = file.Open(files, temp.View().Data(), temp.View().ByteCount(),
-                                    platform::FileOpenMode::CreateNew);
-            !opened) {
-            return fail(AssetDiagnosticCode::None, FileErrorCode(opened));
-        }
-
-        FilePackageSink sink(file);
-        auto written =
-            WritePackage(allocator, *registry_, Access(), info.package, write, sink, &diagnostic);
-        if (!written) {
-            (void)file.Close();
-            discard();
-            return editor_package_detail::EditorComplete(diagnostic, written.Error(), id);
-        }
-
-        result = Move(written.Value());
-        if (auto flushed = file.Flush(); !flushed) {
-            (void)file.Close();
-            discard();
-            return fail(AssetDiagnosticCode::None, FileErrorCode(flushed));
-        }
-
-        if (auto closed = file.Close(); !closed) {
-            discard();
-            return fail(AssetDiagnosticCode::None, FileErrorCode(closed));
-        }
-    }
-
-    // 다시 읽어 검증하고(5.5절 5) 새 파일의 bulk entry·섹션 offset을 얻는다(Rebind).
-    PackageReadOptions edit;
-    edit.expectedKind = PackageKind::Editor;
     PackageIndexView reread(allocator);
-    {
-        FilePackageRangeReader reader;
-        if (auto opened = reader.Open(files, temp.View()); !opened) {
-            discard();
-            return fail(AssetDiagnosticCode::None, opened.Error());
-        }
-
-        Array<uint8> scratch(allocator);
-        if (auto sized = scratch.TryResize(EditorSaveVerifyScratchBytes); !sized) {
-            discard();
-            return fail(AssetDiagnosticCode::None, sized.Error());
-        }
-
-        if (auto verified = VerifyPackageFile(allocator, reader, scratch.View(), &diagnostic);
-            !verified) {
-            discard();
-            return editor_package_detail::EditorComplete(diagnostic, verified.Error(), id);
-        }
-
-        auto read = ReadPackageForEdit(allocator, reader, edit, &diagnostic);
-        if (!read) {
-            discard();
-            return editor_package_detail::EditorComplete(diagnostic, read.Error(), id);
-        }
-
-        reread = Move(read.Value());
+    if (auto written = WriteVerified(info, write, temp.View(), result, reread, diagnostic);
+        !written) {
+        return written;
     }
 
     // `/Engine` 패키지는 `/Game` 객체를 참조하지 않는다(4.7절 5 "EC1b 구현 세부" 4 — 반대 방향은
