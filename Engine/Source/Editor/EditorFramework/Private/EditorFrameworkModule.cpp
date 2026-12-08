@@ -195,6 +195,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
+    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셰이퍼는 뒤에서). 패널 내용 함수가 날
+    // 포인터로 쥐므로 등록부·창 집합보다 먼저 만들어 나중에 부순다.
+    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
     PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font));
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
@@ -277,8 +280,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셸 글꼴 셰이퍼). 등록부보다 오래 산다.
-    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
+    // Output Log 패널 셰이퍼(셸 글꼴)를 채운다(재료는 등록부 앞에 만들었다 — 21.3절).
     if (outputLog.sink) {
         auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
         if (!shaper) {

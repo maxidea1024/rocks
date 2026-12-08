@@ -186,13 +186,25 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         logSink = made.Value();
     }
 
-    // 셸이 끝난 뒤(이 함수를 떠날 때) 고리를 뗀다. 고리 자체는 logSink·셸 인자가 쥔다.
+    // 셸이 끝난 뒤(이 함수를 떠날 때) 고리를 뗀다. 고리 자체는 logSink·셸 인자가 쥔다. 떼지 못하면
+    // (출력 스레드가 sink에서 돌아오지 않음 — Busy) 등록된 채 부수지 않게 일부러 놓지 않는다(누수 —
+    // 프로세스 끝까지 산다).
     struct LogSinkScope {
         rocks::LogSystem* logs;
         rocks::SharedPtr<rocks::RingLogSink>& sink;
         ~LogSinkScope() {
-            if (sink) {
-                (void)logs->RemoveSink(*sink);
+            if (!sink) {
+                return;
+            }
+
+            if (auto removed = logs->RemoveSink(*sink); !removed) {
+                rocks::Log::Error(rocks::editor::LogRocksStrata,
+                                  "The Output Log ring could not be detached ({Error}); it is kept "
+                                  "alive until the process ends",
+                                  rocks::ErrorCodeName(removed.Error()));
+                alignas(rocks::SharedPtr<rocks::RingLogSink>) static unsigned char
+                    abandoned[sizeof(rocks::SharedPtr<rocks::RingLogSink>)];
+                ::new (abandoned) rocks::SharedPtr<rocks::RingLogSink>(sink);
             }
         }
     } logSinkScope{toolLog, logSink};
