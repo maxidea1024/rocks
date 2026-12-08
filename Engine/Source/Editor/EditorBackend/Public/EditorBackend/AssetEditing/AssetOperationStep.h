@@ -1,0 +1,33 @@
+#pragma once
+
+#include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetOperationKind.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+// 에셋 조작 기록의 단계 하나다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a5a 1).
+// 경로는 정규화한 논리 경로다.
+//
+// - Move(이름 바꾸기 포함): before = 원래 경로, after = 새 경로, id = 패키지 id(디렉터리는 null).
+// - Duplicate: before = 원본, after = 사본, id = 사본 id.
+// - Delete: before = 지운 경로, after는 비고, id = 지운 패키지 id.
+//
+// trashFile은 그 단계의 파일이 지금 이 실행 휴지통에 있을 때의 경로다: 적용된 삭제 단계와 되돌린
+// 복제 단계(사본을 휴지통에 넣은 것)가 쥔다. 그 밖에는 비어 있다.
+struct AssetOperationStep {
+    explicit AssetOperationStep(Allocator& allocator) noexcept
+        : before(allocator), after(allocator), trashFile(allocator) {
+    }
+
+    AssetOperationStep(AssetOperationStep&&) noexcept = default;
+    AssetOperationStep& operator=(AssetOperationStep&&) noexcept = default;
+
+    AssetOperationKind kind = AssetOperationKind::Move;
+    String before;
+    String after;
+    AssetId id{};
+    String trashFile;
+};
+
+} // namespace rocks::editor

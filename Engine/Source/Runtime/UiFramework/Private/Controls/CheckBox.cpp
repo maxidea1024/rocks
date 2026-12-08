@@ -1,6 +1,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 
 namespace rocks::ui {
@@ -17,7 +18,8 @@ bool IsValidCheckState(CheckState state) noexcept {
 } // namespace
 
 CheckBox::CheckBox(Allocator& allocator) noexcept
-    : Button(allocator), state_(*this, CheckState::Unchecked) {
+    : Button(allocator), checkThemeAllocator_(allocator), checkThemeName_(allocator),
+      state_(*this, CheckState::Unchecked) {
     // 상자는 CheckBoxStyle로 그리므로 버튼 brush·여백은 쓰지 않는다.
     (void)SetStyle(ButtonStyle{});
     UpdateBoxPadding();
@@ -29,15 +31,56 @@ Result<void> CheckBox::SetCheckBoxStyle(const CheckBoxStyle& style) noexcept {
     auto applied = ApplyCheckBoxStyle(style);
     if (applied) {
         checkStyleExplicit_ = true;
+        checkThemeName_.Clear();
+        checkThemeFallback_ = nullptr;
+    }
+
+    return applied;
+}
+
+Result<void> CheckBox::SetThemeCheckBoxStyle(StringView name,
+                                             CheckBoxStyleSource fallback) noexcept {
+    if (name.IsEmpty() || !fallback) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이름을 먼저 복사해 둔다(넣기가 값 검사를 겸하므로 실패하면 아무것도 바꾸지 않는다). 같은
+    // 이름이면 복사하지 않는다.
+    const bool sameName = checkThemeFallback_ && checkThemeName_.View() == name;
+    String copied(checkThemeAllocator_);
+    if (!sameName) {
+        if (auto assigned = copied.TryAssign(name); !assigned) {
+            return assigned;
+        }
+    }
+
+    auto applied = ApplyCheckBoxStyle(FindStyle<CheckBoxStyle>(name, fallback()));
+    if (applied) {
+        checkStyleExplicit_ = false;
+        if (!sameName) {
+            checkThemeName_ = Move(copied);
+        }
+
+        checkThemeFallback_ = fallback;
     }
 
     return applied;
 }
 
 void CheckBox::ApplyStyles(const UiHostServices& host) noexcept {
+    if (checkThemeFallback_) {
+        const CheckBoxStyle* style = host.FindStyle<CheckBoxStyle>(checkThemeName_.View());
+        if (auto applied = ApplyCheckBoxStyle(style ? *style : checkThemeFallback_()); !applied) {
+            Log::Warning(LogCheckBox, "The '{Name}' check box style could not be applied: {Error}",
+                         checkThemeName_.View(), ErrorCodeName(applied.Error()));
+        }
+
+        return;
+    }
+
     // 활성 집합에 키가 없으면 내장 기본값이다(20.11절).
     if (!checkStyleExplicit_) {
-        const CheckBoxStyle* style = host.FindStyle<CheckBoxStyle>("Checkbox");
+        const CheckBoxStyle* style = host.FindStyle<CheckBoxStyle>(CheckBoxStyleName);
         (void)ApplyCheckBoxStyle(style ? *style : DefaultCheckBoxStyle());
     }
 }

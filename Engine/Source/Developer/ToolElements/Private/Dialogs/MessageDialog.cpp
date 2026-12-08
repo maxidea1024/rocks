@@ -200,7 +200,6 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     if (built) {
         built = copy.Value()->Construct(
             {.content = glyph.Value(),
-             .style = SimpleButtonStyle(),
              .contentPadding =
                  UniformMetricPadding(FindMetric(MessageDialogCopyButtonPaddingMetric)),
              .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -209,6 +208,10 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
                                   ErrorCodeName(copied.Error()));
                  }
              })});
+    }
+
+    if (built) {
+        built = copy.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (built) {

@@ -12,13 +12,14 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
     : allocator_(allocator), parent_(allocator), buttons_(allocator), checkBoxes_(allocator),
       comboButtons_(allocator), comboBoxes_(allocator), dockTabs_(allocator),
       editableTexts_(allocator), editableTextBoxes_(allocator), searchBoxes_(allocator),
-      segmentedControls_(allocator), menuBars_(allocator), menus_(allocator),
-      progressBars_(allocator), scrollBars_(allocator), hyperlinks_(allocator),
-      expandableAreas_(allocator), noticeBoxes_(allocator), dropTargets_(allocator),
-      outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator), colorPickers_(allocator),
-      headerRows_(allocator), splitters_(allocator), tableRows_(allocator), texts_(allocator),
-      markdowns_(allocator), toolTips_(allocator), windows_(allocator), brushes_(allocator),
-      colors_(allocator), floats_(allocator), margins_(allocator) {
+      segmentedControls_(allocator), actionButtons_(allocator), toolBars_(allocator),
+      menuBars_(allocator), menus_(allocator), progressBars_(allocator), scrollBars_(allocator),
+      hyperlinks_(allocator), expandableAreas_(allocator), noticeBoxes_(allocator),
+      dropTargets_(allocator), outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator),
+      colorPickers_(allocator), headerRows_(allocator), splitters_(allocator),
+      tableRows_(allocator), texts_(allocator), markdowns_(allocator), toolTips_(allocator),
+      windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
+      margins_(allocator) {
 }
 
 template <typename T>
@@ -200,6 +201,23 @@ const SegmentedControlStyle* StyleSet::FindValue(StringView name,
     return Lookup(segmentedControls_, name);
 }
 
+Result<void> StyleSet::SetValue(StringView name, const ActionButtonStyle& value) noexcept {
+    return Store(actionButtons_, name, value);
+}
+
+const ActionButtonStyle* StyleSet::FindValue(StringView name,
+                                             const ActionButtonStyle*) const noexcept {
+    return Lookup(actionButtons_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const ToolBarStyle& value) noexcept {
+    return Store(toolBars_, name, value);
+}
+
+const ToolBarStyle* StyleSet::FindValue(StringView name, const ToolBarStyle*) const noexcept {
+    return Lookup(toolBars_, name);
+}
+
 Result<void> StyleSet::SetValue(StringView name, const ProgressBarStyle& value) noexcept {
     return Store(progressBars_, name, value);
 }
@@ -372,9 +390,10 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     const TextStyle small{{Typeface::Regular, SmallFontSize}, {ColorSource::Foreground}};
     const TextStyle primaryButton{{Typeface::Bold, NormalFontSize}, {ColorSource::Foreground}};
     const TextStyle large{{Typeface::Regular, LargeFontSize}, {ColorSource::Foreground}};
-    Result<void> added = styles.Set<ButtonStyle>("Button", detail::MakeButtonStyle(metrics));
+    Result<void> added = styles.Set<ButtonStyle>(ButtonStyleName, detail::MakeButtonStyle(metrics));
     if (added) {
-        added = styles.Set<ButtonStyle>("PrimaryButton", detail::MakePrimaryButtonStyle(metrics));
+        added = styles.Set<ButtonStyle>(PrimaryButtonStyleName,
+                                        detail::MakePrimaryButtonStyle(metrics));
     }
 
     if (added) {
@@ -406,7 +425,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     // Window, Rocks 이름: ToolTip·Menu·MenuBar — UE에는 ToolTip.Font·ToolTip.Background 같은 낱개
     // 키만 있다).
     if (added) {
-        added = styles.Set<CheckBoxStyle>("Checkbox", detail::MakeCheckBoxStyle(metrics));
+        added = styles.Set<CheckBoxStyle>(CheckBoxStyleName, detail::MakeCheckBoxStyle(metrics));
     }
 
     if (added) {
@@ -420,7 +439,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("TransparentCheckBox",
+        added = styles.Set<CheckBoxStyle>(TransparentCheckBoxStyleName,
                                           detail::MakeTransparentCheckBoxStyle(metrics));
     }
 
@@ -429,7 +448,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<DockTabStyle>("Docking.Tab", detail::MakeDockTabStyle(metrics));
+        added = styles.Set<DockTabStyle>(DockTabStyleName, detail::MakeDockTabStyle(metrics));
     }
 
     if (added) {
@@ -483,7 +502,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ComboButtonStyle>("SimpleComboButton",
+        added = styles.Set<ComboButtonStyle>(SimpleComboButtonStyleName,
                                              detail::MakeSimpleComboButtonStyle(metrics));
     }
 
@@ -537,6 +556,16 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
                                                   detail::MakeSegmentedControlStyle(metrics));
     }
 
+    // 툴바(UE "ToolBar"·"SlimToolBar" — StarshipCoreStyle.cpp 2362·2460행, 32.2절).
+    if (added) {
+        added = styles.Set<ToolBarStyle>(ToolBarStyleName, detail::MakeToolBarStyle(metrics));
+    }
+
+    if (added) {
+        added =
+            styles.Set<ToolBarStyle>(SlimToolBarStyleName, detail::MakeSlimToolBarStyle(metrics));
+    }
+
     // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
     if (added) {
         added = styles.Set<SplitterStyle>("Splitter", DefaultSplitterStyle());
@@ -561,11 +590,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<WindowStyle>("Window", detail::MakeWindowStyle(metrics));
+        added = styles.Set<WindowStyle>(WindowStyleName, detail::MakeWindowStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<MenuStyle>("Menu", detail::MakeMenuStyle(metrics));
+        added = styles.Set<MenuStyle>(MenuStyleName, detail::MakeMenuStyle(metrics));
     }
 
     if (added) {
@@ -592,6 +621,27 @@ Result<void> AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics) noex
         added = AddOwnedMetricKeys(styles, MetricOwner::EditorStyle, metrics);
     }
 
+    // 동작 버튼 일곱 항목(UE FToolWidgetsStyle — 부모가 AppStyle인 별도 집합, ToolWidgetsStyle.cpp
+    // 38–147행. Rocks는 ToolElements 몫인 EditorStyle에 둔다 — 42.7절 UWS3c3a).
+    struct ActionEntry {
+        ActionButtonKind kind;
+        bool combo;
+    };
+    constexpr ActionEntry actions[] = {
+        {ActionButtonKind::Default, false},         {ActionButtonKind::Positive, false},
+        {ActionButtonKind::NegativeWarning, false}, {ActionButtonKind::NegativeError, false},
+        {ActionButtonKind::Simple, true},           {ActionButtonKind::Simple, false},
+        {ActionButtonKind::Primary, false}};
+    for (const ActionEntry& action : actions) {
+        if (!added) {
+            break;
+        }
+
+        added = styles.Set<ActionButtonStyle>(
+            ActionButtonStyleKey(action.kind, action.combo),
+            detail::MakeActionButtonStyle(metrics, action.kind, action.combo));
+    }
+
     return added;
 }
 
@@ -599,7 +649,7 @@ Result<void> AddGameWidgetStyles(StyleSet& styles) noexcept {
     // UMGCoreStyle.cpp: Button 427행, NoBorder 323행, NormalText·SmallText 596·599행, Slider 731행.
     Result<void> added = styles.SetParentName({});
     if (added) {
-        added = styles.Set<ButtonStyle>("Button", GameButtonStyle());
+        added = styles.Set<ButtonStyle>(ButtonStyleName, GameButtonStyle());
     }
 
     if (added) {

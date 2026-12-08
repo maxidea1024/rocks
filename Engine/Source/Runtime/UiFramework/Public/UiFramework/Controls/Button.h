@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/Style.h>
 #include <UiFramework/Layout/Frame.h>
@@ -26,6 +27,17 @@ enum class ButtonPressMethod : uint8 {
 //
 // 사용 예:
 //   Make<Button>({.content = Label("Apply"), .style = PrimaryButtonStyle(), .onClicked = apply});
+// SetThemeStyle 대체 스타일을 내주는 함수다(예: SimpleButtonStyle — 내장 기본 스타일처럼 프로그램
+// 끝까지 사는 값을 돌려준다. 함수로 받아 임시값·지역 복사본을 넘기지 못하게 한다).
+using ButtonStyleSource = const ButtonStyle& (*)() noexcept;
+
+// SetThemeStyle이 찾은 항목의 여백을 어떻게 쓰는지다. Zero는 보통·눌림 여백을 0으로 둔다(바탕·
+// 전경색만 테마를 따르고 여백은 내용 여백만 — 예: 초기화 아이콘 단추, 필터 칩 바탕).
+enum class ButtonThemePadding : uint8 {
+    Keep,
+    Zero
+};
+
 class ROCKS_UIFRAMEWORK_API Button : public Frame {
     ROCKS_UI_ELEMENT(Button, Frame)
 
@@ -76,6 +88,15 @@ public:
     // 명시 스타일이다. 부르지 않으면 활성 앱 스타일의 "Button"(없으면
     // DefaultButtonStyle)다(20.11절).
     Result<void> SetStyle(const ButtonStyle& style) noexcept;
+    // 활성 앱 스타일의 name 항목을 따르게 한다(Docs/Design/UiToolkit 42.7절 UWS3c1·UWS3c2 — 예:
+    // SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle)). 붙지 않았거나 활성 집합에 없으면
+    // fallback()이다. 붙은 뒤 테마가 바뀌면 다시 찾는다. padding이 Zero면 찾은 항목의 보통·눌림
+    // 여백을 0으로 둔다. name은 복사한다. SetStyle을 부르면 이 이름을 지운다.
+    // 오류: name이 비거나 fallback이 null이거나 찾은 값(Zero 적용 뒤)이 그릴 수 없으면
+    // InvalidArgument, 이름 복사 실패는 그 오류(OutOfMemory 등) — 실패하면 아무것도 바뀌지 않는다.
+    // 파생이 ApplyStyles를 재정의하면 Button::ApplyStyles를 불러야 테마 변경을 따른다.
+    Result<void> SetThemeStyle(StringView name, ButtonStyleSource fallback,
+                               ButtonThemePadding padding = ButtonThemePadding::Keep) noexcept;
     static bool IsValidStyle(const ButtonStyle& style) noexcept;
     const ButtonStyle& GetStyle() const noexcept;
     // 호출자 내용 여백이다(스타일 여백·파생 형식 여백에 더한다 — Construct의 contentPadding도
@@ -125,8 +146,9 @@ protected:
 
     // 입력 방식과 무관하게 활성화될 때 호출한다.
     virtual void OnActivated() noexcept;
-    // 앱 스타일 "Button"을 적용한다(명시 스타일이면 그대로 둔다). 파생 버튼이 재정의하면 먼저
-    // 부른다.
+    // 앱 스타일 "Button"(SetThemeStyle을 불렀으면 그 이름)을 적용한다(명시 스타일이면 그대로
+    // 둔다). 파생 버튼이 재정의하면 먼저 부른다 — 부르지 않으면 SetThemeStyle도 테마 변경을
+    // 따르지 않는다(CheckBox는 체크 상자 스타일을 따로 골라 부르지 않는다).
     void ApplyStyles(const UiHostServices& host) noexcept override;
     // 파생 형식 여백을 정한다(스타일 여백·내용 여백과 따로 들어 호출자의 SetContentPadding·
     // Construct가 덮지 않는다). 유한하지 않거나 음수면 InvalidArgument다.
@@ -136,6 +158,14 @@ private:
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
     Result<void> ApplyStyle(const ButtonStyle& style) noexcept;
     bool styleExplicit_ = false;
+    // SetThemeStyle 이름(복사본)·대체 스타일·여백 규칙이다(대체가 null이면 "Button"·명시 스타일
+    // 규칙).
+    Allocator& themeAllocator_;
+    String themeName_;
+    ButtonStyleSource themeFallback_ = nullptr;
+    ButtonThemePadding themePadding_ = ButtonThemePadding::Keep;
+    // 찾은 항목에 padding 규칙을 적용한 스타일이다.
+    static ButtonStyle ThemeVariant(const ButtonStyle& found, ButtonThemePadding padding) noexcept;
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 파생 형식 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;

@@ -844,7 +844,8 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             }
 
             ErrorCode error = ErrorCode::None;
-            const uint64 handle = session_->NewEventWait(r[bb], link_->keys_[eventRef], error);
+            const uint64 handle = session_->NewEventWait(r[bb], link_->keys_[eventRef],
+                                                         link_->hosts_[eventRef].id, error);
             if (handle == 0) {
                 return error != ErrorCode::None
                            ? failed(error)

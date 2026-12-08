@@ -77,7 +77,8 @@ bool CollectDirectory(const platform::DirectoryEntry& entry, void* context) noex
 } // namespace
 
 EditorAssetSession::EditorAssetSession(Allocator& allocator) noexcept
-    : allocator_(&allocator), layout_(allocator), trash_{TrashRun{allocator}, TrashRun{allocator}} {
+    : allocator_(&allocator), layout_(allocator), trash_{TrashRun{allocator}, TrashRun{allocator}},
+      history_(allocator), pending_(allocator) {
 }
 
 EditorAssetSession::~EditorAssetSession() noexcept {
@@ -111,6 +112,7 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     }
 
     files_ = &platform::PhysicalFileSystem();
+    history_.SetFileSystem(files_);
     clock_ = config.clock != nullptr ? config.clock : &systemClock_;
     read_ = PackageReadOptions{};
     read_.expectedKind = PackageKind::Editor;
@@ -498,6 +500,13 @@ void EditorAssetSession::Close() noexcept {
         lock_.Release();
     }
 
+    if (groupDepth_ != 0) {
+        Log::Error(LogEditorBackend,
+                   "The asset session closed with {Count} operation group(s) still open; their "
+                   "{Steps} pending step(s) are dropped",
+                   groupDepth_, pending_.steps.Size());
+    }
+
     for (usize at = 0; at < AssetMountCount; ++at) {
         if (watches_[at]) {
             watches_[at]->Stop();
@@ -506,6 +515,11 @@ void EditorAssetSession::Close() noexcept {
     }
 
     service_.Reset();
+    // 기록을 비운다 — 휴지통 파일은 아래에서 폴더째 지운다(다음 실행에는 되돌릴 수 없다).
+    history_.Clear();
+    pending_.steps.Clear();
+    pending_.applied = 0;
+    groupDepth_ = 0;
     for (usize at = 0; at < AssetMountCount; ++at) {
         RemoveTrash(static_cast<AssetMount>(at));
     }

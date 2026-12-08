@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -38,14 +39,15 @@ Result<void> ResetToDefaultButton::Initialize() noexcept {
     icon.Value()->SetDesiredSize(ResetIconExtent);
     icon.Value()->SetVisibility(Visibility::HitTestInvisible);
     // UE SResetToDefaultPropertyEditor: SimpleButton, ContentPadding 0, IsFocusable false.
-    ButtonStyle style = SimpleButtonStyle();
-    style.normalPadding = {};
-    style.pressedPadding = {};
+    // 바탕·전경색은 활성 "SimpleButton"을 따르고 여백은 0이다.
     auto built = Construct({.content = icon.Value(),
-                            .style = style,
                             .horizontalAlignment = StackAlignment::Center,
                             .verticalAlignment = StackAlignment::Center,
                             .focusable = false});
+    if (built) {
+        built = SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle, ButtonThemePadding::Zero);
+    }
+
     if (!built) {
         return built;
     }
@@ -109,8 +111,7 @@ void ResetToDefaultButton::Refresh() noexcept {
 
 Result<SharedPtr<Element>> ResetToDefaultButton::MakeToolTipElement() noexcept {
     const StringView text = keepSlot_ ? ResetToDefaultRowToolTip : ResetToDefaultToolTip;
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text),
-                                DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

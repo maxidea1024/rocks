@@ -1,0 +1,634 @@
+#include "AssetBrowserActions.h"
+
+#include "../AssetBrowserLog.h"
+#include "../Model/AssetBrowserModel.h"
+
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Localization/Loc.h>
+
+// Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1·2·3·4·5).
+namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral EmptyNameText = Loc("AssetBrowser.Rename.Empty", "The name cannot be empty.");
+constexpr TextLiteral SlashNameText =
+    Loc("AssetBrowser.Rename.Slash", "The name cannot contain '/'.");
+constexpr TextLiteral InvalidNameText =
+    Loc("AssetBrowser.Rename.Invalid", "The name is not a valid asset name.");
+constexpr TextLiteral TakenNameText =
+    Loc("AssetBrowser.Rename.Taken", "An asset or folder with this name already exists here.");
+
+StringView ActionName(AssetBrowserActionKind action) noexcept {
+    switch (action) {
+    case AssetBrowserActionKind::Rename:
+        return "rename";
+    case AssetBrowserActionKind::Duplicate:
+        return "duplicate";
+    case AssetBrowserActionKind::Delete:
+        return "delete";
+    case AssetBrowserActionKind::Undo:
+        return "undo";
+    case AssetBrowserActionKind::Redo:
+        return "redo";
+    case AssetBrowserActionKind::Move:
+        return "move";
+    }
+
+    return "change";
+}
+
+constexpr TextLiteral UndoText = Loc("AssetBrowser.Undo", "Undo");
+constexpr TextLiteral RedoText = Loc("AssetBrowser.Redo", "Redo");
+constexpr TextLiteral UndoOneText = Loc("AssetBrowser.Undo.One", "Undo {Operation} ''{Name}''");
+constexpr TextLiteral RedoOneText = Loc("AssetBrowser.Redo.One", "Redo {Operation} ''{Name}''");
+constexpr TextLiteral UndoManyText =
+    Loc("AssetBrowser.Undo.Many", "Undo {Operation} {Count, plural, one {# Item} other {# Items}}");
+constexpr TextLiteral RedoManyText =
+    Loc("AssetBrowser.Redo.Many", "Redo {Operation} {Count, plural, one {# Item} other {# Items}}");
+constexpr TextLiteral RenameOperationText = Loc("AssetBrowser.Operation.Rename", "Rename");
+constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Move");
+constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");
+constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
+
+// 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
+Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
+    switch (step.kind) {
+    case AssetOperationKind::Duplicate:
+        return DuplicateOperationText;
+    case AssetOperationKind::Delete:
+        return DeleteOperationText;
+    case AssetOperationKind::Move:
+        break;
+    }
+
+    auto before = ParseLogicalPath(allocator, step.before.View());
+    auto after = ParseLogicalPath(allocator, step.after.View());
+    const bool rename = before && after && before.Value().Directory() == after.Value().Directory();
+    return rename ? Text(RenameOperationText) : Text(MoveOperationText);
+}
+
+bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId& candidate : ids) {
+        if (candidate == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSession& session,
+                                         AssetBrowserPrompter& prompter) noexcept
+    : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
+      result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator) {
+}
+
+AssetBrowserActions::~AssetBrowserActions() noexcept = default;
+
+bool AssetBrowserActions::ValidateName(Allocator& allocator, const AssetBrowserModel& model,
+                                       StringView path, StringView name, Text& error) noexcept {
+    if (name.IsEmpty()) {
+        error = EmptyNameText;
+        return false;
+    }
+
+    if (name.Contains("/")) {
+        error = SlashNameText;
+        return false;
+    }
+
+    auto source = ParseLogicalPath(allocator, path);
+    String candidate(allocator);
+    const bool joined = source && candidate.TryAssign(source.Value().Directory()) &&
+                        candidate.TryAppend("/") && candidate.TryAppend(name);
+    auto parsed = joined ? ParseLogicalPath(allocator, candidate.View())
+                         : Result<LogicalPath>::Failure(ErrorCode::InvalidArgument);
+    if (!parsed) {
+        error = InvalidNameText;
+        return false;
+    }
+
+    // 자기 자신(대소문자만 바꾸기)은 허용한다 — 이동이 이름을 바꾼다.
+    const StringView key = parsed.Value().Key();
+    if (key == source.Value().Key()) {
+        return true;
+    }
+
+    if (model.FindFolderByKey(key) != AssetBrowserNoFolder ||
+        model.FindItemByKey(key) != AssetBrowserNoItem) {
+        error = TakenNameText;
+        return false;
+    }
+
+    return true;
+}
+
+AssetBrowserFailureKind AssetBrowserActions::Classify(AssetBrowserActionKind action,
+                                                      ErrorCode error,
+                                                      const AssetOperationReport& report) noexcept {
+    if (report.droppedStep) {
+        return AssetBrowserFailureKind::Stale;
+    }
+
+    if (error == ErrorCode::AlreadyExists) {
+        return AssetBrowserFailureKind::Occupied;
+    }
+
+    if (action == AssetBrowserActionKind::Undo &&
+        report.diagnostic.code == AssetDiagnosticCode::ReferencedBy) {
+        return AssetBrowserFailureKind::ReferencedSince;
+    }
+
+    // 쓰기 잠금(BeginWrite)의 Busy는 진단도 편집 표지도 없다.
+    if (error == ErrorCode::Busy && !report.unsavedEdits &&
+        report.diagnostic.code == AssetDiagnosticCode::None) {
+        return AssetBrowserFailureKind::Locked;
+    }
+
+    return AssetBrowserFailureKind::General;
+}
+
+Text AssetBrowserActions::HistoryLabel(Allocator& allocator, const AssetOperationRecord* record,
+                                       bool undo) noexcept {
+    if (record == nullptr || record->steps.IsEmpty()) {
+        return undo ? Text(UndoText) : Text(RedoText);
+    }
+
+    const AssetOperationStep& first = record->steps[0];
+    if (record->steps.Size() > 1) {
+        return Text::Format(
+            undo ? UndoManyText : RedoManyText,
+            {{"Operation", OperationText(allocator, first)}, {"Count", record->steps.Size()}});
+    }
+
+    auto before = ParseLogicalPath(allocator, first.before.View());
+    const StringView name = before ? before.Value().Name() : first.before.View();
+    return Text::Format(
+        undo ? UndoOneText : RedoOneText,
+        {{"Operation", OperationText(allocator, first)}, {"Name", Text::FromValue(name)}});
+}
+
+Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
+                                        DoneCallback&& onDone) noexcept {
+    if (busy_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!token_) {
+        auto token = SharedPtr<LifetimeToken>::TryMake(allocator_);
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        token_ = rocks::Move(token.Value());
+    }
+
+    busy_ = true;
+    action_ = action;
+    mode_ = AssetDeleteMode::Normal;
+    next_ = 0;
+    onDone_ = rocks::Move(onDone);
+    result_.select.Clear();
+    result_.changed = false;
+    result_.renameFirst = false;
+    paths_.Clear();
+    ids_.Clear();
+    referencers_.Clear();
+    report_.Clear();
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::Finish() noexcept {
+    group_.End();
+    busy_ = false;
+    // 콜백 안에서 새 동작을 시작해도 되게 상태를 먼저 비운다.
+    AssetBrowserActionResult result = rocks::Move(result_);
+    result_ = AssetBrowserActionResult(allocator_);
+    DoneCallback done = rocks::Move(onDone_);
+    (void)done.ExecuteIfBound(result);
+}
+
+void AssetBrowserActions::Fail(ErrorCode error, StringView path) noexcept {
+    const StringView shown = report_.path.IsEmpty() ? path : report_.path.View();
+    Log::Warning(LogAssetBrowser, "The Asset Browser could not {Action} '{Path}' ({Error})",
+                 ActionName(action_), shown, ErrorCodeName(error));
+    prompter_.ShowFailure({.action = action_,
+                           .kind = Classify(action_, error, report_),
+                           .path = shown,
+                           .error = error,
+                           .diagnostic = report_.diagnostic.code});
+    Finish();
+}
+
+Result<void> AssetBrowserActions::AddSelect(StringView path) noexcept {
+    String text(allocator_);
+    if (auto assigned = text.TryAssign(path); !assigned) {
+        return assigned;
+    }
+
+    return result_.select.TryPushBack(rocks::Move(text));
+}
+
+Result<void> AssetBrowserActions::CopyPaths(Span<const StringView> paths) noexcept {
+    if (auto reserved = paths_.TryReserve(paths.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StringView path : paths) {
+        String text(allocator_);
+        if (auto assigned = text.TryAssign(path); !assigned) {
+            return assigned;
+        }
+
+        (void)paths_.TryPushBack(rocks::Move(text));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::Rename(StringView path, StringView newName,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Rename, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    if (auto renamed = session_.Rename(path, newName, report_); !renamed) {
+        Fail(renamed.Error(), path);
+        return Result<void>::Success();
+    }
+
+    result_.changed = true;
+    if (!AddSelect(report_.path.View())) {
+        Log::Warning(LogAssetBrowser, "The renamed asset '{Path}' could not be selected",
+                     report_.path.View());
+    }
+
+    Finish();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
+                                            DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Duplicate, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    auto group = session_.BeginGroup();
+    if (!group) {
+        Fail(group.Error(), paths.IsEmpty() ? StringView() : paths[0]);
+        return Result<void>::Success();
+    }
+
+    group_ = rocks::Move(group.Value());
+    for (const StringView path : paths) {
+        if (auto duplicated = session_.Duplicate(path, report_); !duplicated) {
+            Fail(duplicated.Error(), path);
+            return Result<void>::Success();
+        }
+
+        result_.changed = true;
+        if (!AddSelect(report_.path.View())) {
+            Log::Warning(LogAssetBrowser, "The duplicate '{Path}' could not be selected",
+                         report_.path.View());
+        }
+    }
+
+    result_.renameFirst = paths.Size() == 1 && result_.select.Size() == 1;
+    Finish();
+    return Result<void>::Success();
+}
+
+Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
+    const usize count = paths_.Size();
+    if (auto reserved = ids_.TryReserve(count); !reserved) {
+        return Result<usize>::Failure(reserved.Error());
+    }
+
+    usize dirty = 0;
+    for (const String& path : paths_) {
+        AssetId id{};
+        if (auto parsed = ParseLogicalPath(allocator_, path.View()); parsed) {
+            if (auto entry = session_.Service().Index().FindByPath(parsed.Value()); entry) {
+                id = entry.Value()->id;
+            } else if (auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
+                       owner) {
+                id = owner.Value();
+            }
+        }
+
+        (void)ids_.TryPushBack(id);
+        const EditorPackageInfo* info = id.IsNull() ? nullptr : session_.Packages().Find(id);
+        dirty += info != nullptr && info->dirty ? 1 : 0;
+    }
+
+    // 고른 것끼리 참조(j가 i를 참조 — j를 먼저 지운다)와 고른 것 밖 참조자를 모은다.
+    Array<uint32> pending(allocator_);
+    Array<uint64> edges(allocator_);
+    if (auto sized = pending.TryResize(count); !sized) {
+        return Result<usize>::Failure(sized.Error());
+    }
+
+    Array<const AssetIndexEntry*> referencers(allocator_);
+    for (usize target = 0; target < count; ++target) {
+        if (ids_[target].IsNull()) {
+            continue;
+        }
+
+        referencers.Clear();
+        if (auto listed = session_.Service().Index().Referencers(ids_[target], AllDependencyKinds,
+                                                                 referencers);
+            !listed) {
+            return Result<usize>::Failure(listed.Error());
+        }
+
+        for (const AssetIndexEntry* referencer : referencers) {
+            usize source = count;
+            for (usize at = 0; at < count; ++at) {
+                if (at != target && ids_[at] == referencer->id) {
+                    source = at;
+                    break;
+                }
+            }
+
+            if (source != count) {
+                if (auto pushed = edges.TryPushBack((uint64{source} << 32) | target); !pushed) {
+                    return Result<usize>::Failure(pushed.Error());
+                }
+
+                ++pending[target];
+                continue;
+            }
+
+            if (ContainsId(ids_.View(), referencer->id)) {
+                continue;
+            }
+
+            bool listedAlready = false;
+            for (const String& known : referencers_) {
+                listedAlready = listedAlready || known.View() == referencer->path.View();
+            }
+
+            if (!listedAlready) {
+                String text(allocator_);
+                if (!text.TryAssign(referencer->path.View()) ||
+                    !referencers_.TryPushBack(rocks::Move(text))) {
+                    return Result<usize>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    // 참조자 먼저 순서다(다른 대상이 참조하지 않는 것부터 — 순환이 남으면 고른 순서, 22.5절 ST8a5b
+    // 4·ST8a5a 리뷰 권장 2).
+    Array<uint32> order(allocator_);
+    Array<bool> placed(allocator_);
+    if (!order.TryReserve(count) || !placed.TryResize(count)) {
+        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    while (order.Size() < count) {
+        usize pick = count;
+        for (usize at = 0; at < count && pick == count; ++at) {
+            if (!placed[at] && pending[at] == 0) {
+                pick = at;
+            }
+        }
+
+        for (usize at = 0; at < count && pick == count; ++at) {
+            if (!placed[at]) {
+                pick = at;
+            }
+        }
+
+        placed[pick] = true;
+        (void)order.TryPushBack(static_cast<uint32>(pick));
+        for (const uint64 edge : edges) {
+            const usize to = static_cast<usize>(edge & 0xFFFFFFFFu);
+            if ((edge >> 32) == pick && pending[to] != 0) {
+                --pending[to];
+            }
+        }
+    }
+
+    Array<String> paths(allocator_);
+    Array<AssetId> ids(allocator_);
+    if (!paths.TryReserve(count) || !ids.TryReserve(count)) {
+        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const uint32 at : order) {
+        (void)paths.TryPushBack(rocks::Move(paths_[at]));
+        (void)ids.TryPushBack(ids_[at]);
+    }
+
+    paths_ = rocks::Move(paths);
+    ids_ = rocks::Move(ids);
+    return Result<usize>::Success(dirty);
+}
+
+Result<void> AssetBrowserActions::Delete(Span<const StringView> paths,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Delete, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    auto copied = CopyPaths(paths);
+    auto dirty = copied ? PrepareDelete() : Result<usize>::Failure(copied.Error());
+    if (!dirty) {
+        Fail(dirty.Error(), paths.IsEmpty() ? StringView() : paths[0]);
+        return Result<void>::Success();
+    }
+
+    if (dirty.Value() == 0) {
+        AskDelete();
+        return Result<void>::Success();
+    }
+
+    // 저장하지 않은 편집은 항목마다 묻지 않고 한 번 묻는다(22.5절 ST8a5b 4).
+    prompter_.ConfirmDiscard(dirty.Value(), AssetBrowserPrompter::ConfirmCallback::CreateWeakLambda(
+                                                token_, [this](bool discard) noexcept {
+                                                    if (!discard) {
+                                                        Finish();
+                                                        return;
+                                                    }
+
+                                                    mode_ = AssetDeleteMode::DiscardChanges;
+                                                    AskDelete();
+                                                }));
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::AskDelete() noexcept {
+    const usize shown = referencers_.Size() < AssetBrowserReferencerListLimit
+                            ? referencers_.Size()
+                            : AssetBrowserReferencerListLimit;
+    const AssetBrowserDeletePrompt prompt{.count = paths_.Size(),
+                                          .referencers =
+                                              Span<const String>(referencers_.Data(), shown),
+                                          .hiddenReferencers = referencers_.Size() - shown};
+    prompter_.ConfirmDelete(prompt, AssetBrowserPrompter::DeleteCallback::CreateWeakLambda(
+                                        token_, [this](AssetBrowserDeleteChoice choice) noexcept {
+                                            if (choice == AssetBrowserDeleteChoice::Cancel) {
+                                                Finish();
+                                                return;
+                                            }
+
+                                            if (choice == AssetBrowserDeleteChoice::ForceDelete) {
+                                                mode_ = DiscardsChanges(mode_)
+                                                            ? AssetDeleteMode::ForceDiscardChanges
+                                                            : AssetDeleteMode::Force;
+                                            }
+
+                                            RunDelete();
+                                        }));
+}
+
+void AssetBrowserActions::RunDelete() noexcept {
+    if (!group_.IsActive()) {
+        auto group = session_.BeginGroup();
+        if (!group) {
+            Fail(group.Error(), paths_.IsEmpty() ? StringView() : paths_[0].View());
+            return;
+        }
+
+        group_ = rocks::Move(group.Value());
+    }
+
+    while (next_ < paths_.Size()) {
+        const StringView path = paths_[next_].View();
+        auto deleted = session_.Delete(path, mode_, report_, ids_.View());
+        if (deleted) {
+            result_.changed = true;
+            if (!report_.recorded) {
+                Log::Warning(LogAssetBrowser,
+                             "The delete of '{Path}' was not recorded for undo; it cannot be "
+                             "undone",
+                             path);
+            }
+
+            ++next_;
+            continue;
+        }
+
+        // 확인한 뒤 dirty가 된 패키지는 그 항목에 한 번 더 묻는다.
+        if (report_.unsavedEdits && !DiscardsChanges(mode_)) {
+            prompter_.ConfirmDiscard(1, AssetBrowserPrompter::ConfirmCallback::CreateWeakLambda(
+                                            token_, [this](bool discard) noexcept {
+                                                if (!discard) {
+                                                    Finish();
+                                                    return;
+                                                }
+
+                                                mode_ = ForcesDelete(mode_)
+                                                            ? AssetDeleteMode::ForceDiscardChanges
+                                                            : AssetDeleteMode::DiscardChanges;
+                                                RunDelete();
+                                            }));
+            return;
+        }
+
+        Fail(deleted.Error(), path);
+        return;
+    }
+
+    Finish();
+}
+
+Result<void> AssetBrowserActions::CollectReplaySelect(bool undo) noexcept {
+    const AssetOperationHistory& history = session_.History();
+    const AssetOperationRecord* record = undo ? history.PeekUndo() : history.PeekRedo();
+    if (record == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const AssetOperationStep& step : record->steps) {
+        StringView path;
+        if (undo && step.kind != AssetOperationKind::Duplicate) {
+            path = step.before.View();
+        } else if (!undo && step.kind != AssetOperationKind::Delete) {
+            path = step.after.View();
+        }
+
+        if (!path.IsEmpty()) {
+            if (auto added = AddSelect(path); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::Undo(DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Undo, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    // 할 것이 없으면 조용히 끝난다(단축키를 눌렀을 뿐이다).
+    if (!session_.History().CanUndo()) {
+        Finish();
+        return Result<void>::Success();
+    }
+
+    if (!CollectReplaySelect(true)) {
+        Log::Warning(LogAssetBrowser, "The undone assets could not be selected");
+        result_.select.Clear();
+    }
+
+    RunReplay();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::Redo(DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Redo, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    if (!session_.History().CanRedo()) {
+        Finish();
+        return Result<void>::Success();
+    }
+
+    if (!CollectReplaySelect(false)) {
+        Log::Warning(LogAssetBrowser, "The redone assets could not be selected");
+        result_.select.Clear();
+    }
+
+    RunReplay();
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::RunReplay() noexcept {
+    const bool undo = action_ == AssetBrowserActionKind::Undo;
+    auto replayed = undo ? session_.Undo(report_, mode_) : session_.Redo(report_, mode_);
+    if (replayed) {
+        result_.changed = true;
+        Finish();
+        return;
+    }
+
+    // 중간에 멈췄어도 앞 단계는 바뀌었을 수 있다 — 모델을 다시 만든다.
+    result_.changed = true;
+    if (report_.unsavedEdits && !DiscardsChanges(mode_)) {
+        prompter_.ConfirmDiscard(1, AssetBrowserPrompter::ConfirmCallback::CreateWeakLambda(
+                                        token_, [this](bool discard) noexcept {
+                                            if (!discard) {
+                                                Finish();
+                                                return;
+                                            }
+
+                                            mode_ = AssetDeleteMode::DiscardChanges;
+                                            RunReplay();
+                                        }));
+        return;
+    }
+
+    Fail(replayed.Error(), StringView());
+}
+
+} // namespace rocks::editor

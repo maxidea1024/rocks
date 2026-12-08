@@ -415,7 +415,9 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     CHECK(confirmColumn->FindSlotLayout(*confirmColumn->ChildAt(1))->before == 0.0f);
     const auto* confirmButtons = static_cast<const StackPanel*>(confirmColumn->ChildAt(1));
     CHECK(confirmButtons->GetSpacing() == 10.0f);
-    CHECK(confirmButtons->FindSlotLayout(*confirmButtons->ChildAt(1))->crossBefore == 0.0f);
+    const StackSlot* cancelSlot = confirmButtons->FindSlotLayout(*confirmButtons->ChildAt(1));
+    CHECK(cancelSlot->before == 0.0f && cancelSlot->after == 0.0f &&
+          cancelSlot->crossBefore == 0.0f && cancelSlot->crossAfter == 0.0f);
     bench.app.Shutdown();
 }
 
@@ -473,6 +475,14 @@ TEST(ToolElements_ChordEditBoxSpacingFollowsTheme) {
     REQUIRE(column->ChildCount() == 2);
     CHECK(column->GetSpacing() == 10.0f);
     CHECK(column->FindSlotLayout(*column->ChildAt(1))->before == 0.0f);
+    // Override 단추 안 가로 줄(체크·글자)도 자식 사이에만 키 값이다.
+    const Element* overrideRow = column->ChildAt(1);
+    while (overrideRow && overrideRow->ChildCount() == 1) {
+        overrideRow = overrideRow->ChildAt(0);
+    }
+
+    REQUIRE(overrideRow && overrideRow->ChildCount() == 2);
+    CHECK(static_cast<const StackPanel*>(overrideRow)->GetSpacing() == 10.0f);
     bench.Press(input::Key::Escape);
     REQUIRE(bench.Frame());
     bench.app.Shutdown();

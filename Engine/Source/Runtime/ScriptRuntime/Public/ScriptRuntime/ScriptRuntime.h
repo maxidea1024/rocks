@@ -13,6 +13,7 @@ struct ScriptClassRecord;
 struct ScriptEnumRecord;
 struct ScriptStructRecord;
 struct ScriptClassOps;
+class ScriptEventLinks;
 } // namespace detail
 
 struct ScriptLifecycleEntry;
@@ -224,6 +225,15 @@ public:
         return pendingHookSkips_;
     }
 
+    // 엔진 Event session 구독 칸 수다(13장 d1-D4 — (발행자, 이벤트)마다 하나, 구독 중·수리 대기·
+    // 계약 위반으로 멈춤을 모두 센다. 진단 — 연결이 모두 지워지면 0).
+    usize EngineEventSubscriptions() const noexcept;
+    // 그중 수리 대기(엔진 항목 없음 — 다음 스크립트 단계 경계에 다시 구독하거나 정리) 칸 수다.
+    uint32 EngineEventRepairs() const noexcept;
+    // 전달하지 못하고 버린 엔진 Event 발행 수다(누적 — 인자 변환 실패와 VM 상한·inbox 옮기기
+    // 실패, 13장 d1-D5).
+    uint64 DroppedEngineEvents() const noexcept;
+
 private:
     friend struct detail::ScriptClassOps;
     friend struct ScriptLifecycleEntry;
@@ -274,6 +284,12 @@ private:
     void NotifyTickStops() noexcept;
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
+    // host 엔진 Event 연결 통지(13장 d1-D3)를 구독 표로 넘긴다(표는 처음 연결에서 만든다).
+    static Result<void> EventLinkConnected(void* context, uint64 publisher,
+                                           uint64 binding) noexcept;
+    static void EventLinkDisconnected(void* context, uint64 publisher, uint64 binding) noexcept;
+    // 스크립트 단계의 VM 진입 앞에서 구독 수리를 한다(13장 d1-D4).
+    void BeginEventStage() noexcept;
     // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
     // 등록 끝의 탐침 객체 대조(다르면 reason과 InvalidArgument).
     Result<bool> DiffersFromDefaults(const detail::ScriptClassRecord& record,
@@ -330,6 +346,9 @@ private:
     StageKey stage_;
     uint64 stagesOpened_ = 0;
     uint64 pendingHookSkips_ = 0;
+    // 엔진 Event 구독 표다(13장 d1-D4 — 따로 할당, 소멸 때 Close가 넘긴다 — 엔진 항목이 남으면
+    // 마지막 release가 해제한다). 엔진 Event 연결이 없었으면 null이다.
+    detail::ScriptEventLinks* eventLinks_ = nullptr;
     // 마지막 멤버라 먼저 소멸한다(모듈·host보다 먼저 — instance가 모듈을 가리킨다).
     sparks::VmSession session_;
 };

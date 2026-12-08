@@ -97,7 +97,8 @@ Result<void> ChartOverlay::OnPaint(PaintList& list, int32 layer) const noexcept 
 
     // 판 바탕은 툴팁 바탕이다.
     const Box2<float> panel = PanelBounds();
-    const StyleBrush& background = DefaultToolTipStyle().background;
+    const StyleBrush& background =
+        FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()).background;
     painted = list.TryAddBrush(
         geometry.MakeChild(panel.max - panel.min, {1, 0, 0, 1, panel.min.x, panel.min.y}, {}, {}),
         background.Resolve(theme, list.ColorContext()), {1, 1, 1, 1}, layer);

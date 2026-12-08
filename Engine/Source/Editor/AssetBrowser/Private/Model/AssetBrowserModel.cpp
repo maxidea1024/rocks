@@ -68,12 +68,15 @@ StringView ToView(Span<const char> text) noexcept {
 
 AssetBrowserModel::AssetBrowserModel(Allocator& allocator) noexcept
     : allocator_(allocator), folders_(allocator), roots_(allocator), folderIndex_(allocator),
-      items_(allocator), viewKeyIndex_(allocator), types_(allocator), typeIndex_(allocator) {
+      items_(allocator), viewKeyIndex_(allocator), itemIndex_(allocator), types_(allocator),
+      typeIndex_(allocator) {
 }
 
 void AssetBrowserModel::Clear() noexcept {
     folderIndex_.Clear();
     viewKeyIndex_.Clear();
+    itemIndex_.Clear();
+    revision_ = AssetBrowserNoRevision;
     roots_.Clear();
     folders_.Clear();
     items_.Clear();
@@ -95,6 +98,22 @@ uint32 AssetBrowserModel::FindFolderByPath(StringView path) const noexcept {
 
     auto parsed = ParseLogicalPath(allocator_, path);
     return parsed ? FindFolderByKey(parsed.Value().Key()) : AssetBrowserNoFolder;
+}
+
+uint32 AssetBrowserModel::FindItemByKey(StringView key) const noexcept {
+    const uint32* found = itemIndex_.Find(key);
+    return found != nullptr ? *found : AssetBrowserNoItem;
+}
+
+uint64 AssetBrowserModel::FindViewKeyByPath(StringView path) const noexcept {
+    const uint32 folder = FindFolderByPath(path);
+    if (folder != AssetBrowserNoFolder) {
+        return folders_[folder]->viewKey;
+    }
+
+    auto parsed = ParseLogicalPath(allocator_, path);
+    const uint32 item = parsed ? FindItemByKey(parsed.Value().Key()) : AssetBrowserNoItem;
+    return item != AssetBrowserNoItem ? items_[item]->viewKey : 0;
 }
 
 uint32 AssetBrowserModel::FindFolderByKey(StringView key) const noexcept {
@@ -297,6 +316,15 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
         return Result<void>::Failure(indexed.Error());
     }
 
+    // 같은 비교 키 둘(색인 진단 대상)은 먼저 것만 찾힌다.
+    if (itemIndex_.Find(items_[index]->key.View()) == nullptr) {
+        if (auto keyed = itemIndex_.Insert(items_[index]->key.View(), index); !keyed) {
+            (void)viewKeyIndex_.Erase(items_[index]->viewKey);
+            (void)items_.TryPopBack();
+            return Result<void>::Failure(keyed.Error());
+        }
+    }
+
     ++types_[type]->count;
     return Result<void>::Success();
 }
@@ -321,6 +349,7 @@ void AssetBrowserModel::SortChildren() noexcept {
 
 Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistry* types) noexcept {
     Clear();
+    const uint64 revision = session.Revision();
     const ProjectLayout& layout = session.Layout();
     for (const AssetMount mount : BrowserMountOrder) {
         if (!layout.HasMount(mount)) {
@@ -397,6 +426,7 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
     }
 
     SortChildren();
+    revision_ = revision;
     return Result<void>::Success();
 }
 

@@ -576,7 +576,8 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     }
 
     if (built) {
-        built = panel.Value()->SetStyleBrush(DefaultMenuStyle().background);
+        built = panel.Value()->SetStyleBrush(
+            FindStyle<MenuStyle>(MenuStyleName, DefaultMenuStyle()).background);
     }
 
     if (built) {

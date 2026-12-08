@@ -52,12 +52,10 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         label_ = label.Value();
         arrow_->SetDesiredSize(AdvancedArrowSize);
         arrow_->SetVisibility(Visibility::HitTestInvisible);
-        auto built = stack_->TryAddSlot(
-            arrow_, {.before = PropertyGridExpanderPadding, .alignment = StackAlignment::Center});
+        auto built = stack_->TryAddSlot(arrow_, {.alignment = StackAlignment::Center});
         if (built) {
-            built = stack_->TryAddSlot(label_, {.rule = StackSizeRule::Fill,
-                                                .before = PropertyGridCategoryNamePadding,
-                                                .alignment = StackAlignment::Center});
+            built = stack_->TryAddSlot(
+                label_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
         }
 
         if (built) {
@@ -67,6 +65,16 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         if (!built) {
             return built;
         }
+    }
+
+    // 칸은 한 번 짓고 다시 쓰므로 묶을 때마다 격자 여백을 넣는다(바뀌지 않았으면 setter가 그대로).
+    auto spaced = stack_->SetSlotBefore(*arrow_, grid.Spacing().expanderPadding);
+    if (spaced) {
+        spaced = stack_->SetSlotBefore(*label_, grid.Spacing().categoryNamePadding);
+    }
+
+    if (!spaced) {
+        return spaced;
     }
 
     auto icon = arrow_->SetStyleBrush(StyleBrush::Svg(

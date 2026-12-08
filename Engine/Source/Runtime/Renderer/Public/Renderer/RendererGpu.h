@@ -17,6 +17,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
@@ -131,6 +132,12 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
+    // Deferred view의 화면 AO(30.4절 RS7c1 — 조명 pass가 읽는 것: 켜졌으면 RGBA8Unorm R 장면
+    // extent, 꺼졌으면 1×1 흰 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은
+    // null)다.
+    GraphTexture screenAmbientOcclusion{};
+    GraphTexture ambientOcclusionSetup[2] = {};
+    GraphTexture ambientOcclusionStep[2] = {};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
@@ -592,6 +599,12 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
+    // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
+    AmbientOcclusionShaders ambientOcclusion_;
+    bool ambientOcclusionOpen_ = false;
+    bool ambientOcclusionMissingReported_ = false;
+    Array<uint8> aoRandom_;
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;

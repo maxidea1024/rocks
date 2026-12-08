@@ -1,0 +1,91 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/PostSettings.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/AmbientOcclusion.h>
+
+// 화면 AO pass의 그래프 쪽이다(Docs/Design/Renderer 30.4절 RS7c1). 엔진 셰이더
+// AmbientOcclusionSetupCompute·AmbientOcclusionCompute로 UE
+// AddPostProcessingAmbientOcclusion(CL:410–479)의 pass 사슬(Setup1 → [Setup2 → Step2] → Step1 →
+// Final)을 넣는다. RendererGpu가 Deferred view마다 HZB 뒤, Deferred 조명 앞에 부르고 결과를 조명
+// pass에 넘긴다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, view마다):
+//   render::AmbientOcclusionShaders shaders;
+//   if (render::OpenAmbientOcclusion(allocator, engineSet, slots, shaders).Error() ==
+//       ErrorCode::NotFound) { /* Deferred를 쿠킹하지 않았다 */ }
+//   render::AmbientOcclusionInputs inputs{...};
+//   auto outputs = render::AddAmbientOcclusionPasses(graph, cache, engineSet, shaders, inputs);
+namespace rocks::render {
+
+// 열린 AO CS 둘(0 setup, 1 step·final)이다.
+struct AmbientOcclusionShaders {
+    static constexpr uint32 Count = 2;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry};
+    SharedConstantSlotMap slotMaps[Count];
+    UniquePtr<ShaderResourceMap> resources[Count];
+};
+
+// view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
+struct AmbientOcclusionInputs {
+    // 장면 깊이·GBuffer A(view bufferSize)와 furthest HZB(최종 깊이 — 22.9.1절)다.
+    GraphTexture depth;
+    GraphTexture gbufferA;
+    GraphTexture hzbFurthest;
+    // 무작위 기저 텍스처(CreateAmbientOcclusionRandomTexture)와 1×1 흰 텍스처(쓰지 않는 자리 —
+    // CreateAmbientOcclusionWhiteTexture)다.
+    GraphTexture randomNormals;
+    GraphTexture white;
+    // 계획(PlanAmbientOcclusion이 참)과 view 값이다.
+    AmbientOcclusionPlan plan;
+    AmbientOcclusionViewInputs view;
+    const PostSettings* post = nullptr;
+    // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    const SharedConstantBindings* bindings = nullptr;
+};
+
+// pass 결과다(시험·진단이 export해 읽는다 — 없는 level은 null).
+struct AmbientOcclusionOutputs {
+    // 화면 AO(RGBA8Unorm R, 장면 extent — 사각형 밖은 정의되지 않음)다.
+    GraphTexture screen;
+    // setup(RGBA16Float)과 step(RGBA8Unorm R) — [0] ½, [1] ¼이다.
+    GraphTexture setup[2];
+    GraphTexture step[2];
+};
+
+// 엔진 집합에서 AO CS를 연다. 실패: 집합에 AmbientOcclusionSetupCompute가 없음(Deferred를 쿠킹하지
+// 않음) NotFound — 로그 없음, step·final만 없거나 공유 상수·자원 지도를 만들 수 없음은 Log Error와
+// 그 오류다.
+ROCKS_RENDERER_API Result<void> OpenAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
+                                                     const SharedConstantSlotTable& slots,
+                                                     AmbientOcclusionShaders& out) noexcept;
+
+// 무작위 기저 텍스처(64×64 RG8Unorm, Sampled)를 만들고 data(FillAmbientOcclusionRandomTexture 결과
+// 64 × 64 × 2 byte)를 올린다.
+ROCKS_RENDERER_API Result<GraphTexture>
+CreateAmbientOcclusionRandomTexture(RenderGraph& graph, Span<const uint8> data) noexcept;
+
+// 1×1 흰 RGBA8Unorm 텍스처(꺼진 view의 화면 AO — UE GetScreenSpaceAOFallback, 쓰지 않는 자원
+// 자리)를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture>
+CreateAmbientOcclusionWhiteTexture(RenderGraph& graph) noexcept;
+
+// view 하나의 AO pass 사슬을 넣는다. 실패: 입력 위반(bindings·post 없음, 계획 level 0)
+// InvalidArgument (Log Error), 그래프 arena·파이프라인 오류.
+ROCKS_RENDERER_API Result<AmbientOcclusionOutputs>
+AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const AmbientOcclusionShaders& opened,
+                          const AmbientOcclusionInputs& inputs) noexcept;
+
+} // namespace rocks::render

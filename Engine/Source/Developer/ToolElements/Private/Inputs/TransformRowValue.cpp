@@ -6,6 +6,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -256,7 +257,8 @@ Result<void> TransformRowValue::BuildLock() noexcept {
     icon.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = icon.Value()->SetStyleBrush(LockBrush(preserve_));
     if (built) {
-        built = lock.Value()->SetCheckBoxStyle(DefaultTransparentCheckBoxStyle());
+        built = lock.Value()->SetThemeCheckBoxStyle(TransparentCheckBoxStyleName,
+                                                    DefaultTransparentCheckBoxStyle);
     }
 
     if (built) {
@@ -268,25 +270,8 @@ Result<void> TransformRowValue::BuildLock() noexcept {
     }
 
     if (built) {
-        SharedPtr<TextShaper> shaper = shaper_;
-        Allocator* allocator = &allocator_;
-        built = lock.Value()->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
-            [shaper, allocator]() noexcept -> Result<SharedPtr<Element>> {
-                auto label =
-                    MakePlainLabel(*allocator, shaper, Text::FromValue(TransformLockToolTip),
-                                   DefaultToolTipStyle().text.font.size);
-                auto tip = SharedPtr<ToolTip>::TryMake(*allocator, *allocator);
-                if (!label || !tip) {
-                    return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                auto constructed = tip.Value()->Construct({.text = label.Value()});
-                if (!constructed) {
-                    return Result<SharedPtr<Element>>::Failure(constructed.Error());
-                }
-
-                return Result<SharedPtr<Element>>::Success(tip.Value());
-            }));
+        built = SetTextToolTip(*lock.Value(), allocator_, shaper_,
+                               Text::FromValue(TransformLockToolTip));
     }
 
     if (!built) {

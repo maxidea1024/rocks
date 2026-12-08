@@ -50,17 +50,20 @@ struct PrefabCollectInput {
 // 항목(Set·key 단위 Map 필드는 key 항목), 지운 노드는 부분 트리 꼭대기만 removed, 기록한 노드
 // 타입의 버전은 typeVersions다. 추가 노드(13.7.2절 — 대응 → 원형 Actor·대응 Actor·추가 루트
 // 아래 새 객체 순, 부모가 늘 앞)는 종류·부모·타입·이름·버전과 전부 저장 Record(소유 목록·Actor
-// entityGuid·추가 루트 root 배치·복제 제외 필드·Event 빼고)다. 모으지 않는 객체: 원형 노드 아래
-// 선언 subobject, 저장 불가 클래스, 파괴 요청(자손도). 건너뛰는 단위: 소유 목록 필드, spawn이
-// 정하는 단위(Actor entityGuid, 복제 제외 필드, 최상위 root의 relativeTransform·attachParent),
-// Transient. explicitOverrides가 있으면 그 노드의 명시 단위는 원형과 같아도 값 항목, 명시 key는
-// 이미 기록한 key·필드 통째 값이 아니면 인스턴스에 있을 때 지금 값의 넣기·쓰기, 없을 때 지움으로
-// 기록한다 (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은 쓰지 않는다.
+// entityGuid·추가 루트 root 부착(앵커 없으면 relativeTransform도)·복제 제외 필드·Event 빼고)다.
+// 모으지 않는 객체: 원형 노드 아래 선언 subobject, 저장 불가 클래스, 파괴 요청(자손도). 건너뛰는
+// 단위: 소유 목록 필드, spawn이 정하는 단위(Actor entityGuid, 복제 제외 필드, 최상위 root의
+// attachParent — relativeTransform은 인스턴스 root에 앵커가 있을 때만 비교한다,
+// Docs/Design/Prefab 14.6절 PF5d3), Transient. explicitOverrides가 있으면 그 노드의 명시 단위는
+// 원형과 같아도 값 항목, 명시 key는 이미 기록한 key·필드 통째 값이 아니면 인스턴스에 있을 때 지금
+// 값의 넣기·쓰기, 없을 때 지움으로 기록한다 (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은
+// 쓰지 않는다.
 //
 // 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
 // 노드 대상·사라진 함수 — 는 차이가 아니다), 원형 최상위 root를 인스턴스 노드에 붙인 변경, 원형
-// Actor의 root를 다른 객체로 바꾼 변경은 {PrefabOverridePathInvalid, Value,
-// PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5), 빼낸 객체(지운 노드·모으지 않는 객체·
+// Actor의 root를 다른 객체로 바꾼 변경, 원형에서 붙어 있던 root를 떼었는데 앵커가 없는 변경(그
+// relative는 prefab 공간 값이 아니다 — Docs/Design/Prefab 14.6절)은 {PrefabOverridePathInvalid,
+// Value, PrefabOverrideBodyEntry, 노드}(기록하지 않는다), 빼낸 객체(지운 노드·모으지 않는 객체·
 // 파괴 요청 객체)를 가리키는 참조는 null로 쓰고 {PrefabReferenceToRemovedNode, Value|Added,
 // PrefabOverrideBodyEntry|추가 노드 위치, 노드}, 추가 루트를 인스턴스 노드에 붙인 배치는
 // {PrefabOverridePathInvalid, Added, 추가 노드 위치, 노드}(기록하지 않는다 — PF5),
@@ -90,15 +93,15 @@ struct PrefabCollectInput {
 // 옮긴 노드, 부모 있는 노드의 빈 이름, 소유 타입 표에 없는 선언 subobject, 추가 선언 subobject
 // 아래 선언 subobject)·added의 handle 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌
 // 객체·NodeGuid 0 InvalidArgument, 이 인스턴스 표에 없는 PrefabNode 출처 객체(다른 인스턴스의
-// 노드)가 추가 루트이거나 노드 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 — Runtime
-// 출처 객체는 저장 불가 클래스처럼 부분 트리째 모으지 않는다), NodeGuid
-// 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아
-// 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름
-// InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed,
-// 주소 표 밖의 살아 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형
-// rootComponent 번호 범위 밖 CorruptData, 원형 본문 읽기·기준
-// Record·인코딩 오류(그대로), 집합 검증 실패(ValidatePrefabOverrideSet — 한도 CapacityExceeded·
-// PrefabOverrideLimit), 할당 실패 OutOfMemory.
+// 노드)가 대응 항목·추가 루트이거나 노드 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 —
+// Runtime 출처 객체는 저장 불가 클래스처럼 부분 트리째 모으지 않는다), NodeGuid 겹침
+// InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아 있는
+// 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름 InvalidArgument,
+// 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖의 살아
+// 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형 rootComponent 번호 범위
+// 밖 CorruptData, 원형 본문 읽기·기준 Record·인코딩 오류(그대로), 집합 검증 실패
+// (ValidatePrefabOverrideSet — 한도 CapacityExceeded·PrefabOverrideLimit), 할당 실패
+// OutOfMemory.
 ROCKS_PREFABEDITOR_API Result<void>
 CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                        const PrefabCollectInput& input, PrefabOverrideSet& out,

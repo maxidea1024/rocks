@@ -9,12 +9,14 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Prefab/PrefabArchetypeCache.h>
+#include <Prefab/PrefabInstance.h>
 
 // 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
 // 본문을 World registry에 해석하고(WorldBody — 생성 출처 PrefabNode, 복제 제외 필드는 생성자 값)
 // Actor 묶음으로 World에 편입한다(World::AdoptActors — 실행 중 생성 목록, 인스턴스 하나가 원자 hook
 // 구간 하나). 추적하지 않는 spawn은 Actor마다 World 장부 칸 하나(원형별 장부 자리 번호) 말고 아무
-// 상태도 남기지 않는다.
+// 상태도 남기지 않는다. 추적 spawn(tracked)은 인스턴스 항목(Prefab/PrefabInstance.h — 14.5절)을
+// 더 남기고 Actor 둘째 칸에 그 자리를 쓴다.
 //
 // 사용 예(게임 — 원형 lease를 쥔 쪽):
 //   PrefabWorldDesc desc;
@@ -56,14 +58,16 @@ struct PrefabWorldDesc {
     ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
 };
 
-// World 하나의 prefab 상태다(원형별 장부 — 3.9절 PrefabUsage). World 외부 장부 칸을 묶어
-// (World::BindActorLedger — World마다 하나) spawn한 Actor가 레코드에서 지워질 때 그 원형의 살아
-// 있는 Actor 수를 내리고, 0이 되면 장부가 쥔 원형 lease를 반납한다(상주가 spawn한 Actor 수명을
-// 따른다). Game 스레드 전용이다.
+// World 하나의 prefab 상태다(원형별 장부 — 3.9절 PrefabUsage, 추적 인스턴스 표 — 14.5절). World
+// 외부 장부 칸을 묶어(World::BindActorLedger — World마다 하나) spawn한 Actor가 레코드에서 지워질 때
+// 그 원형의 살아 있는 Actor 수를 내리고, 0이 되면 장부가 쥔 원형 lease를 반납한다(상주가 spawn한
+// Actor 수명을 따른다). 추적 인스턴스도 같은 통지로 살아 있는 Actor 수를 내리고 0이면 항목을
+// 지운다. Game 스레드 전용이다.
 //
 // 수명: World·캐시·AssetManager보다 먼저 없앤다(World Shutdown 뒤도 된다 — WorldSubsystem이 쥐면
 // Deinitialize에서 없앨 수 있다). spawn 중(그 hook 안 포함)에는 없애지 않는다(계약 위반 Fatal).
-// 없애면 장부를 풀고(남은 Actor는 칸이 0이 되어 통지가 없다) 남은 lease를 반납한다.
+// 없애면 장부를 풀고(남은 Actor는 칸이 0이 되어 통지가 없다) 남은 lease를 반납하고 추적 항목을
+// 모두 버린다.
 class ROCKS_PREFAB_API PrefabWorld {
 public:
     // desc로 만든다. 오류: world·cache 없음 InvalidArgument, World 장부가 이미 묶임 AlreadyExists
@@ -111,6 +115,21 @@ public:
     // spawn이 만든 항목도 뒤 lease spawn이 사본을 채운다).
     bool HoldsLease(AssetId asset) const noexcept;
 
+    // 살아 있는 추적 인스턴스 항목 수다.
+    usize InstanceCount() const noexcept {
+        return instanceIndex_.Count();
+    }
+
+    // id의 추적 항목이다(무효·낡은 id면 null). 포인터는 다음 spawn·Actor 정리(항목이 사라질 수
+    // 있다)까지 유효하다.
+    const PrefabInstanceRecord* FindInstance(PrefabInstanceId id) const noexcept;
+
+    // instanceGuid의 추적 인스턴스 id다(없으면 무효).
+    PrefabInstanceId FindInstanceByGuid(const Guid& instanceGuid) const noexcept;
+
+    // actor가 속한 추적 인스턴스 id다(추적 spawn의 Actor가 아니거나 World 레코드가 없으면 무효).
+    PrefabInstanceId InstanceOf(ObjectHandle actor) const noexcept;
+
 private:
     friend struct PrefabSpawnAccess;
 
@@ -122,11 +141,23 @@ private:
         bool used = false;
     };
 
-    static void OnRelease(ObjectHandle actor, uint32 entry, void* user) noexcept;
+    // 추적 인스턴스 표 자리 하나다(record가 null이면 빈 자리 — generation은 남는다).
+    struct InstanceSlot {
+        UniquePtr<PrefabInstanceRecord> record;
+        uint32 generation = 0;
+    };
+
+    static void OnRelease(ObjectHandle actor, uint32 entry, uint32 instance, void* user) noexcept;
     // asset 항목의 자리 번호(장부 칸 = 번호 + 1)를 찾거나 만든다(lease가 있으면 새 항목에 사본).
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
     void Release(uint32 slot, uint32 count) noexcept;
+    // record를 빈 자리에 넣고 자리 번호를 돌려준다(Guid 색인 포함 — 같은 Guid면 AlreadyExists).
+    Result<uint32> InsertInstance(UniquePtr<PrefabInstanceRecord> record) noexcept;
+    // 추적 자리의 살아 있는 Actor 수를 하나 내리고 0이면 항목을 지운다.
+    void ReleaseInstanceActor(uint32 slot) noexcept;
+    // 추적 자리의 항목을 지운다(generation 올림, Guid 색인에서 뺌).
+    void DropInstance(uint32 slot) noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -136,6 +167,9 @@ private:
     Array<Usage> usages_;
     Array<uint32> free_;
     HashMap<Guid, uint32> index_;
+    Array<InstanceSlot> instances_;
+    Array<uint32> freeInstances_;
+    HashMap<Guid, uint32> instanceIndex_;
     // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
     uint32 spawning_ = 0;
     bool bound_ = false;
@@ -177,8 +211,8 @@ ROCKS_PREFAB_API void LogPrefabOverrideIssues(AssetId asset,
 struct SpawnPrefabParams {
     // 들어갈 Level이다(이 World의 살아 있는 Level).
     ObjectHandle level;
-    // 인스턴스 원점이다(attachParent가 있으면 그 기준 — 원형 최상위 root relative에
-    // 곱한다, 12.6절).
+    // 인스턴스 원점이다(attachParent가 있으면 그 기준 — 추적이면 최상위 root 앵커, 아니면 원형
+    // 최상위 root relative에 곱한다, 12.6절·14.6절).
     Transform transform;
     // 원형 최상위 root를 붙일 이 World의 SceneComponent다(없으면 붙이지 않는다).
     ObjectHandle attachParent;
@@ -187,7 +221,10 @@ struct SpawnPrefabParams {
     ObjectHandle instigator;
     // 인스턴스 Guid다(비면 새로 발급 — 파생 Entity ID의 입력).
     Guid instanceGuid;
-    // 추적하는 spawn이다(PF5 — PF3은 참이면 Unsupported).
+    // 추적하는 spawn이다(14.5절 — 인스턴스 항목을 남긴다, PrefabSpawnResult::instance). 같은
+    // instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists다. 원점은 최상위 root의 앵커다
+    // (World::SetComponentAnchor — root relative는 원형 값 그대로, shear 실패 없음, 14.6절).
+    // 추적하지 않으면 최상위 root relative에 굽는다(shear면 PrefabTransformShear).
     bool tracked = false;
     // override 집합이다(13.6절 — null이면 원형 그대로). 인스턴스마다 다를 수 있고 같은 집합
     // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.
@@ -198,13 +235,6 @@ struct SpawnPrefabParams {
     Array<PrefabOverrideIssue>* issues = nullptr;
 };
 
-// 추가 노드 하나의 spawn 대응이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.3절 — 수집 입력).
-// handle은 만들지 않았으면(부모 없음·고아) null이다.
-struct PrefabSpawnedNode {
-    ObjectHandle handle;
-    Guid node;
-};
-
 // 인스턴스 하나의 spawn 결과다.
 struct PrefabSpawnResult {
     explicit PrefabSpawnResult(Allocator& allocator) noexcept : actors(allocator) {
@@ -212,6 +242,8 @@ struct PrefabSpawnResult {
 
     // 쓴 인스턴스 Guid다(발급했으면 그 값).
     Guid instanceGuid;
+    // 추적 인스턴스 id다(tracked가 아니거나 그 인스턴스의 hook 구간이 실패했으면 무효).
+    PrefabInstanceId instance;
     // 인스턴스의 Actor handle이다(실효 루트 — 원형 root 순서에서 지운 루트를 빼고 추가 루트를 주소
     // 순으로 더한 것, lease를 쥐지 않는다). 일괄 spawn에서 그 인스턴스의 hook 구간이 실패했으면
     // 비어 있다.
@@ -226,7 +258,7 @@ struct PrefabSpawnResult {
 // 항목은 issues 진단만 남기고 spawn은 성공한다). spawn은 Required 검사 진단을 늘 받아 실패로
 // 바꾼다(Required 값이 null이면 InvalidArgument).
 //
-// 오류(failure 진단): tracked Unsupported, overrides 검증(ValidatePrefabOverrideSet Caller — 그
+// 오류(failure 진단): overrides 검증(ValidatePrefabOverrideSet Caller — 그
 // 진단), 선언 subobject 노드 삭제·실효 루트가 0개가 되는 삭제 InvalidArgument·
 // PrefabRemoveNotAllowed, 추가 노드 모양 위반(13.6.3절)·소유 목록·Event·Transient·spawn이 정하는
 // 단위·key 항목 규칙 위반 InvalidArgument·PrefabOverridePathInvalid, 원형 노드와 추가 노드 수가
@@ -236,7 +268,8 @@ struct PrefabSpawnResult {
 // 오류(그 오류), transform 무효 InvalidArgument, 편집기 형태
 // Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
 // 원형 조회의 오류(GetPrefabArchetype — 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument,
-// 같은 instanceGuid로 이미 spawn함 AlreadyExists, World 종료 이후 ShuttingDown, Game 스레드 밖
+// 같은 instanceGuid로 이미 spawn함·같은 instanceGuid의 추적 인스턴스가 살아 있음 AlreadyExists,
+// World 종료 이후 ShuttingDown, Game 스레드 밖
 // WrongThread, 본문 해석·Commit의 오류, 원형 안 SoftEntityId 다시 매기기의 오류, Transform 합성이
 // shear Unsupported·PrefabTransformShear, 편입의 오류(Level·owner·attachParent StaleHandle·
 // Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook 로그), 할당 실패.

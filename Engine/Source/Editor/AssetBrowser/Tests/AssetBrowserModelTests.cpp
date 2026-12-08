@@ -1,15 +1,20 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
+#include <AssetTestFixtures/ValueAssets.generated.h>
+#include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <TestSupport/Test.h>
+
+#include <initializer_list>
 
 // Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a3·
 // ST8a4): 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트
 // 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(비교 키 순), 두 키
 // 공간(폴더·에셋 — 0·All 아님·서로 다름·역조회), 폴더 목록(하위 폴더 먼저 + 바로 아래 에셋), 검색
 // (대소문자 무시·아래 전부·에셋만), 형식 필터(이름 OR), 정렬(Name 내림은 묶음마다 역순·Path),
-// Show Engine Content, 조상·경로, 모르는 번호 거부, revision 뒤 다시 만들기(키 유지·사라진 폴더).
+// Show Engine Content, 조상·경로, 모르는 번호 거부, 형식 등록부 이름·Type 정렬·같은 이름 2차
+// 키·필터 모드 엔진 숨김, revision 뒤 다시 만들기(키 유지·사라진 폴더).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -17,12 +22,14 @@ using namespace rocks;
 namespace asset_browser_model_tests_file {
 
 using namespace rocks::editor_session_test;
+using asset_fixture::SimpleAsset;
 using editor::AssetBrowserAllViewKey;
 using editor::AssetBrowserFolder;
 using editor::AssetBrowserModel;
 using editor::AssetBrowserNoFolder;
 using editor::AssetBrowserQuery;
 using editor::AssetBrowserSortColumn;
+using editor::AssetBrowserType;
 using editor::AssetBrowserViewEntry;
 using editor::AssetDeleteMode;
 using editor::AssetOperationReport;
@@ -36,6 +43,18 @@ constexpr uint64 ZetaId = 3302;
 constexpr uint64 AlphaId = 3303;
 constexpr uint64 SubEId = 3304;
 constexpr uint64 SubFId = 3305;
+constexpr uint64 RockAId = 3306;
+constexpr uint64 StoneId = 3307;
+constexpr uint64 RockBId = 3308;
+constexpr uint64 EngineRockId = 3309;
+
+// type 패키지를 text에 만들어 저장한다(SessionScene::CreateSaved의 형식 지정판).
+bool CreateTyped(SessionScene& scene, StringView text, TypeId type, uint64 id) noexcept {
+    auto path = ParseLogicalPath(scene.allocator, text);
+    auto scope = scene.session.BeginWrite();
+    return path && scope && scene.session.Packages().Create(path.Value(), type, FixedId(id)) &&
+           scene.session.Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
+}
 
 StringView PathOf(const AssetBrowserModel& model, uint32 folder) noexcept {
     const AssetBrowserFolder* found = model.Folder(folder);
@@ -211,6 +230,70 @@ TEST(AssetBrowserModel_CollectQueries) {
     // Show Engine Content를 끄면 /Engine 뿌리가 All에서 빠진다.
     REQUIRE(model.Collect({.showEngine = false}, shown));
     CHECK(shown.Size() == 1 && shown[0] == model.Folder(model.RootAt(0))->viewKey);
+}
+
+TEST(AssetBrowserModel_TypesAndEngine) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-types", "browser-types-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    // 같은 이름 Rock이 세 폴더(엔진 하나)에, 형식은 EditableAsset·SimpleAsset 둘이다.
+    REQUIRE(CreateTyped(scene, "/Game/A/Rock", GeneratedType<EditableAsset>::Id(), RockAId));
+    REQUIRE(CreateTyped(scene, "/Game/A/Stone", GeneratedType<SimpleAsset>::Id(), StoneId));
+    REQUIRE(CreateTyped(scene, "/Game/B/Rock", GeneratedType<SimpleAsset>::Id(), RockBId));
+    REQUIRE(
+        CreateTyped(scene, "/Engine/Base/Rock", GeneratedType<EditableAsset>::Id(), EngineRockId));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, &env.types));
+    // 형식 등록부로 이름을 푼다(Unknown 아님 — 엔진 표에 없는 시험 형식이라 일반 아이콘).
+    REQUIRE(model.TypeCount() == 2);
+    for (uint32 at = 0; at < 2; ++at) {
+        const AssetBrowserType& type = model.Type(at);
+        CHECK(type.name.View() != UnknownAssetTypeName && !type.name.IsEmpty() &&
+              type.icon == &editor::UnknownAssetTypeIcon && type.count == 2);
+        CHECK(type.id == GeneratedType<EditableAsset>::Id() ||
+              type.id == GeneratedType<SimpleAsset>::Id());
+    }
+
+    // 검색 결과의 같은 이름은 경로 비교 키 오름이다(방향과 무관 — 2차 키).
+    Array<uint64> shown(env.allocator);
+    const auto pathOf = [&model](uint64 key) noexcept {
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(key);
+        return entry.IsValid() && !entry.folder ? model.ItemAt(entry.index).path.View()
+                                                : StringView();
+    };
+    for (const bool ascending : {true, false}) {
+        REQUIRE(model.Collect({.search = "rock", .ascending = ascending}, shown));
+        REQUIRE(shown.Size() == 3);
+        CHECK(pathOf(shown[0]) == "/Engine/Base/Rock" && pathOf(shown[1]) == "/Game/A/Rock" &&
+              pathOf(shown[2]) == "/Game/B/Rock");
+    }
+
+    // 필터 모드의 Show Engine Content 끔은 엔진 에셋을 뺀다.
+    REQUIRE(model.Collect({.search = "rock", .showEngine = false}, shown));
+    CHECK(shown.Size() == 2 && pathOf(shown[0]) == "/Game/A/Rock");
+    const uint32 editable = model.Type(0).id == GeneratedType<EditableAsset>::Id() ? 0 : 1;
+    const StringView editableName[] = {model.Type(editable).name.View()};
+    REQUIRE(model.Collect({.types = editableName, .showEngine = false}, shown));
+    CHECK(shown.Size() == 1 && pathOf(shown[0]) == "/Game/A/Rock");
+    REQUIRE(model.Collect({.types = editableName}, shown));
+    CHECK(shown.Size() == 2);
+
+    // Type 정렬: 형식 이름(대소문자 무시) 순, 내림은 역순이다.
+    const uint32 folderA = model.FindFolderByPath("/Game/A");
+    REQUIRE(folderA != AssetBrowserNoFolder);
+    REQUIRE(model.Collect({.folder = folderA, .sort = AssetBrowserSortColumn::Type}, shown));
+    REQUIRE(shown.Size() == 2);
+    const auto typeOf = [&model](uint64 key) noexcept {
+        return model.Type(model.ItemAt(model.FindEntryByViewKey(key).index).type).name.View();
+    };
+    CHECK(CompareIgnoringAsciiCase(typeOf(shown[0]), typeOf(shown[1])) < 0);
+    const uint64 first = shown[0];
+    REQUIRE(model.Collect(
+        {.folder = folderA, .sort = AssetBrowserSortColumn::Type, .ascending = false}, shown));
+    CHECK(shown.Size() == 2 && shown[1] == first);
 }
 
 TEST(AssetBrowserModel_RebuildKeepsKeys) {

@@ -146,7 +146,8 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
     // (도킹 영역)이 미리보기 자리에 오도록 창은 테두리 여백과 제목 막대만큼 크고 위·왼쪽으로
     // 놓는다(UE SWindow::GetWindowSizeFromClientSize). 제목 높이는 실제 제목 글자로 잰다. 탭 id는
     // 갤러리에서 곧 표시 이름이다(탭에 글자 이름이 생기면 그것을 쓴다 — UW4c).
-    const WindowStyle& frameStyle = DefaultWindowStyle();
+    const WindowStyle& frameStyle =
+        source.area->FindStyle<WindowStyle>(WindowStyleName, DefaultWindowStyle());
     float titleHeight = 0;
     if (auto label = windows_.MakeTitle(id, frameStyle.title.font); label && label.Value()) {
         titleHeight = label.Value()->GetDesiredSize().y;

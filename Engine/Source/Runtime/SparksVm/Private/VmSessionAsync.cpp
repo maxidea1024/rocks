@@ -64,6 +64,18 @@ uint32 VmSession::WaitRoot(uint32 index) const noexcept {
     return index;
 }
 
+void VmSession::EndWaitNotice(Wait& wait) noexcept {
+    // reload 확정 전에도 바로 알린다: 대기는 reload 되돌리기가 복원하지 않는다(연결과 다르다).
+    if (!wait.noticed) {
+        return;
+    }
+
+    wait.noticed = false;
+    if (host_ != nullptr) {
+        host_->OnEventDisconnected(wait.publisher, wait.binding);
+    }
+}
+
 void VmSession::FreeWaitTree(uint32 root) noexcept {
     // 첫 자식부터 잎을 하나씩 돌려받는다(부모 포인터로 오르내린다 — 재귀·추가 저장소 없음). 아직
     // 정지해 있는 하위 실행은 취소한다(부모 묶음을 돌려받는 길 — 부모에 알리지 않는다).
@@ -88,6 +100,7 @@ void VmSession::FreeWaitTree(uint32 root) noexcept {
             host_->ReleaseHeld(request);
         }
 
+        EndWaitNotice(waits_[node]);
         const uint32 parent = waits_[node].parent;
         const uint32 next = waits_[node].nextSibling;
         Wait& wait = waits_[node];
@@ -116,6 +129,7 @@ void VmSession::CancelWaitTree(uint32 root) noexcept {
         Wait& wait = waits_[node];
         if (!wait.done) {
             wait.cancelled = true;
+            EndWaitNotice(wait); // 취소된 대기는 더 받지 않는다
             if (wait.kind == WaitKind::Child && wait.child != NoBytecodeIndex) {
                 const uint32 child = wait.child;
                 wait.child = NoBytecodeIndex;
@@ -254,16 +268,29 @@ uint64 VmSession::NewWait(WaitKind kind, uint8 clock, double seconds, Span<const
     return VmWaitHandle(index, waits_[index].generation);
 }
 
-uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, ErrorCode& error) noexcept {
+uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 binding,
+                               ErrorCode& error) noexcept {
     const uint64 handle = NewWait(WaitKind::Event, 0, 0.0, Span<const uint64>(), error);
     uint32 index = NoBytecodeIndex;
     if (handle == 0 || !DecodeWait(handle, index)) {
         return 0;
     }
 
+    // 엔진 Event 대기는 연결과 같은 host 구독을 쓴다(d1b1): 통지가 실패(할당)하면 대기를
+    // 돌려놓고 실패한다.
+    if (binding != 0 && host_ != nullptr) {
+        if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+            FreeWaitTree(index);
+            error = noticed.Error();
+            return 0;
+        }
+    }
+
     Wait& wait = waits_[index];
     wait.publisher = publisher;
     wait.key = key;
+    wait.binding = binding;
+    wait.noticed = binding != 0 && host_ != nullptr;
     wait.connectionOrder = nextOrder_++;
     wait.afterSequence = itemSequence_;
     return handle;
@@ -755,10 +782,13 @@ void VmSession::FailWait(uint32 node) noexcept {
 }
 
 void VmSession::EndEventWaits(uint64 publisher) noexcept {
+    // 엔진 Event 대기(binding)는 남긴다: 그 C++ Event는 엔진 객체의 것이라 격리 중에도 발행되고,
+    // 파괴면 발행자 정리(Clear)의 release가 host 수리 → DisconnectPublisher로 이월 항목 뒤에
+    // 끝낸다(연결과 같다 — 13장 d1-D3, d1b1 리뷰).
     for (uint32 index = 0; index < waits_.Size(); ++index) {
         const Wait& wait = waits_[index];
         if (wait.used && wait.kind == WaitKind::Event && wait.publisher == publisher &&
-            !wait.done && !wait.cancelled) {
+            wait.binding == 0 && !wait.done && !wait.cancelled) {
             FailWait(index);
         }
     }
@@ -787,6 +817,7 @@ void VmSession::CompleteWait(uint32 index) noexcept {
         }
 
         wait.done = true;
+        EndWaitNotice(wait); // 끝난 대기는 더 받지 않는다
         const uint32 parent = wait.parent;
         if (parent == NoBytecodeIndex || waits_[parent].done || waits_[parent].cancelled) {
             return;
@@ -1227,6 +1258,12 @@ Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) n
     BeginEntry();
     execution_.keepLogs_ = true;
     deliveredInPhase_ = 0;
+    // 실행 밖 native 발행(inbox)은 이 단계의 이월 항목이다(ScriptRuntime 13장 d1-D5).
+    if (auto moved = MoveInbox(); !moved) {
+        execution_.keepLogs_ = false;
+        return moved;
+    }
+
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         queue_[at].carried = true;
     }
@@ -1289,6 +1326,12 @@ Result<void> VmSession::FixedStep() noexcept {
     BeginEntry();
     execution_.keepLogs_ = true;
     deliveredInPhase_ = 0;
+    // 실행 밖 native 발행(inbox)은 이 단계의 이월 항목이다(ScriptRuntime 13장 d1-D5).
+    if (auto moved = MoveInbox(); !moved) {
+        execution_.keepLogs_ = false;
+        return moved;
+    }
+
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         queue_[at].carried = true;
     }

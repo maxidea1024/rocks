@@ -458,7 +458,11 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             }
         }
 
-        if (!HostBound(entry)) {
+        // 엔진 선언 Event(정규 key 경로가 빈 것 — 이 모듈·다른 Sparks 모듈의 이벤트가 아님)는
+        // host가 묶는다(ScriptRuntime 13장 d1-D2).
+        const bool engineEvent =
+            entry.kind == BytecodeRefKind::Event && out.keys_[ref].path.IsEmpty();
+        if (!HostBound(entry) && !engineEvent) {
             continue; // LC5d2·LC6이 묶는다(그 명령은 실행 중 ContractViolation — V5)
         }
 
@@ -520,6 +524,14 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             return Reject(reason, module, ref, "the host returned an invalid value layout");
         }
 
+        if (entry.kind == BytecodeRefKind::Event) {
+            if (binding.id == 0 || binding.eventKey.name.IsEmpty()) {
+                return Reject(reason, module, ref, "the host returned an invalid event binding");
+            }
+
+            out.keys_[ref] = binding.eventKey;
+        }
+
         out.hosts_[ref] = binding;
     }
 
@@ -549,6 +561,13 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
 
                     return RejectWord(reason, module, function, address, why.View());
                 }
+            }
+
+            // host가 묶은 엔진 Event의 발행은 엔진만 한다(ScriptRuntime 13장 d1-D2 — EMIT은 C++
+            // 구독자를 건너뛴다). 대기는 host 구독을 연다(d1b1).
+            if (op == Opcode::Emit && out.hosts_[DecodeBx(word)].id != 0) {
+                return RejectWord(reason, module, function, address,
+                                  "a script cannot emit an engine event");
             }
 
             // NEWLIT: 결과 bank가 묶음과 같고, 결과 묶음이 frame 안이며, 이름 지정 인자가 있으면
@@ -626,6 +645,13 @@ bool VmHost::AppendEnumName(uint64, uint64, StringBuilderBase&) noexcept {
 }
 
 void VmHost::OnFieldWritten(uint64, const VmLinkedModule&, uint32, uint32) noexcept {
+}
+
+Result<void> VmHost::OnEventConnected(uint64, uint64, const VmEventKey&) noexcept {
+    return Result<void>::Success();
+}
+
+void VmHost::OnEventDisconnected(uint64, uint64) noexcept {
 }
 
 uint64 VmHost::ComponentDraftHandle(uint32) noexcept {

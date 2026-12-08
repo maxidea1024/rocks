@@ -183,7 +183,27 @@ TEST(ToolElements_FilterBarSpacingFollowsTheme) {
                                                  : -1.0f;
     };
     CHECK(labelGap(0) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
+    CHECK(labelGap(1) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
     CHECK(labelGap(2) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
+
+    // 칩 바탕은 활성 "Button"을 따르고 여백은 지운다(42.7절 UWS3c2 — 호출처 표본).
+    const auto withoutPadding = [](ButtonStyle style) noexcept {
+        style.normalPadding = {};
+        style.pressedPadding = {};
+        return style;
+    };
+    // "Button"은 에디터 집합의 부모(핵심 집합)에 있다.
+    const StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ButtonStyle>(ButtonStyleName));
+    CHECK(bar.Chip(0)->GetStyle() == withoutPadding(*core->Find<ButtonStyle>(ButtonStyleName)));
+    ButtonStyle themed = PrimaryButtonStyle();
+    themed.normalPadding = {7, 7, 7, 7};
+    REQUIRE(editor->Set<ButtonStyle>(ButtonStyleName, themed));
+    bench.app.BeginFrame();
+    REQUIRE(bench.Frame());
+    CHECK(bar.Chip(0)->GetStyle() == withoutPadding(themed));
+    CHECK(bar.Chip(2)->GetStyle() == withoutPadding(themed));
+    CHECK(bar.Chip(0)->GetContentPadding() == wider);
 }
 
 TEST(ToolElements_FilterBarAddMenuAddsRemovesAndResets) {

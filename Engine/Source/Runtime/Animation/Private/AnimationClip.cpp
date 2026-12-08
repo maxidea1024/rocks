@@ -108,6 +108,10 @@ Result<void> ValidateEvents(const AnimationClip& clip, double length,
             return animation_detail::ClipInvalid(failure, ClipIssue::EventChance, index);
         }
 
+        if (!math::IsFinite(event.triggerWeightThreshold) || event.filterLod < 0) {
+            return animation_detail::ClipInvalid(failure, ClipIssue::EventFilter, index);
+        }
+
         if (!ValidTrack(event.track, tracks)) {
             return animation_detail::ClipInvalid(failure, ClipIssue::EventTrack, index);
         }
@@ -248,6 +252,8 @@ const char* ClipIssueName(ClipIssue issue) noexcept {
         return "EventDuration";
     case ClipIssue::EventChance:
         return "EventChance";
+    case ClipIssue::EventFilter:
+        return "EventFilter";
     case ClipIssue::EventTrack:
         return "EventTrack";
     case ClipIssue::EventOrder:

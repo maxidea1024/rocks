@@ -45,12 +45,14 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
     name_ = name.Value();
     name_->SetEllipsisMarker(grid.EllipsisMarker());
     arrow_->Bind(item);
+    const PropertyGridSpacing& spacing = grid.Spacing();
+    bottomPadding_ = spacing.categoryBottomPadding;
     auto built = stack_->TryAddSlot(arrow_, {.minSize = PropertyGridExpanderWidth,
-                                             .before = PropertyGridExpanderPadding,
+                                             .before = spacing.expanderPadding,
                                              .alignment = StackAlignment::Center});
     if (built) {
         built = stack_->TryAddSlot(name_, {.rule = StackSizeRule::Fill,
-                                           .before = PropertyGridCategoryNamePadding,
+                                           .before = spacing.categoryNamePadding,
                                            .alignment = StackAlignment::Center});
     }
 
@@ -73,8 +75,7 @@ void PropertyGridCategoryRow::Unbind() noexcept {
 
 Vec2 PropertyGridCategoryRow::ComputeDesiredSize(float) const noexcept {
     const Vec2 content = stack_ ? stack_->GetDesiredSize() : Vec2{};
-    return {content.x,
-            math::Max(PropertyGridRowMinHeight, content.y + PropertyGridCategoryBottomPadding)};
+    return {content.x, math::Max(PropertyGridRowMinHeight, content.y + bottomPadding_)};
 }
 
 Result<void> PropertyGridCategoryRow::Arrange(const Geometry& geometry) noexcept {
@@ -83,7 +84,7 @@ Result<void> PropertyGridCategoryRow::Arrange(const Geometry& geometry) noexcept
         return Result<void>::Success();
     }
 
-    const float height = math::Max(0.0f, geometry.size.y - PropertyGridCategoryBottomPadding);
+    const float height = math::Max(0.0f, geometry.size.y - bottomPadding_);
     return stack_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, height}, {}, {}, {}));
 }
 

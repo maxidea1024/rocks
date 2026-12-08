@@ -151,6 +151,8 @@ inline bool IsUnsaveableType(const TypeLease& type, uint32 mask = UnsaveableType
 // 부분 트리 제외는 호출자가 Outer 순서로 넓힌다(PackageWriter·레벨 저장·원형 수집과 같다).
 //
 // 인자: type = object의 타입 임대(AcquireType), mask = 클래스 기준 표지(IsUnsaveableType).
+// 전제: object는 게시된 객체다(출처는 published 조회 — 공개 전 staged 객체는 클래스가 저장
+// 가능하면 오류다). 저장 경로(패키지·레벨·원형)는 게시된 객체만 넘긴다.
 // 오류: GetOrigin 실패(StaleHandle·Destroyed·WrongContext — 그대로 돌려준다).
 //
 // 사용 예(export 집합):

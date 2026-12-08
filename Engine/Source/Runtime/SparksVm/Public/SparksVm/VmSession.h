@@ -389,6 +389,42 @@ public:
     Result<void> Emit(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                       Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
+    // native 발행 inbox의 상한이다(ScriptRuntime 13장 d1-D5 — 엔진발 항목, 스크립트 큐 상한과
+    // 따로).
+    static constexpr uint32 MaxNativeInboxItems = 262144;
+
+    // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
+    // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
+    // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
+    // 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다. 인자는 Emit과 같다(Buf는
+    // 빌려 준다). 실패: 닫힌 session은 InvalidArgument, 상한(inbox·연쇄)으로 버리면
+    // CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님), 할당 실패. key 글자는 항목이
+    // 전달될 때까지 살아 있어야 한다(host 정규 key).
+    Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
+                            Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
+
+    // 상한으로 버린 native 발행 수다(누적).
+    uint64 DroppedNativeEvents() const noexcept {
+        return droppedNativeEvents_;
+    }
+
+    // inbox에서 다음 OpenPhase를 기다리는 native 항목 수다.
+    uint32 InboxCount() const noexcept {
+        return static_cast<uint32>(inbox_.Size());
+    }
+
+    // publisher의 native 발행 항목이 아직 전달 전(inbox나 큐)인지다(host가 죽은 발행자의 연결
+    // 정리를 그 뒤로 미룬다 — ScriptRuntime 13장 d1-D4, 리뷰 M1). 발행자별 수 표 조회다(O(1)).
+    bool HasNativeItems(uint64 publisher) const noexcept {
+        return nativePending_.Contains(publisher);
+    }
+
+    // publisher의 host 묶음 binding 이벤트 연결을 모두 지운다(각각 OnEventDisconnected — 발행자가
+    // 죽어 구독이 없어진 칸의 정리, ScriptRuntime 13장 d1-D4). 끝나지 않은 그 발행자·묶음의 이벤트
+    // 대기는 실패시킨다(발행자 파괴와 같다 — 기다리는 실행이 취소된다, d1b1). 실행 중이면
+    // InvalidArgument다.
+    Result<void> DisconnectPublisher(uint64 publisher, uint64 binding) noexcept;
+
     // 마지막 진입(RunHook·Call·Emit·OpenPhase)에서 실행된 handler 기록이다(다음 진입이 지운다).
     struct Delivery {
         uint64 subscriber = 0;
@@ -410,6 +446,16 @@ public:
 
     // 큐에 남은(이월) 항목 수다.
     uint32 QueuedCount() const noexcept;
+
+    // 큐에 남은 항목 중 native 발행 항목 수다(MaxNativeInboxItems가 상한 — 진단·시험).
+    uint32 NativeQueuedCount() const noexcept {
+        return nativeQueued_;
+    }
+
+    // 전달 전 native 항목이 있는 발행자 수다(HasNativeItems 표 — 진단·시험: 다 전달하면 0).
+    usize NativePendingPublishers() const noexcept {
+        return nativePending_.Count();
+    }
 
     // ---- async(SparksRuntime 2.4절 — LC6c) ----
 
@@ -647,8 +693,11 @@ private:
     friend class VmHostCall; // 관찰 문맥(Viewer)
     friend class detail::VmLibrary;
 
-    // 이벤트 대기 handle을 만든다(WAITEV — 실패는 0과 error).
-    uint64 NewEventWait(uint64 publisher, const VmEventKey& key, ErrorCode& error) noexcept;
+    // 이벤트 대기 handle을 만든다(WAITEV — 실패는 0과 error). binding이 0이 아니면 host가 묶은
+    // 엔진 Event라 연결과 같은 host 통지(OnEventConnected)를 낸다 — 해제 통지는 대기가 끝나거나
+    // 취소되거나 돌려받힐 때 한 번이다(ScriptRuntime 13장 d1b1).
+    uint64 NewEventWait(uint64 publisher, const VmEventKey& key, uint64 binding,
+                        ErrorCode& error) noexcept;
     // 끝난 하위 대기 handle이다(CALLW 경계 frame이 반환·ENDEXEC로 끝남).
     uint64 NewChildDone(ErrorCode& error) noexcept;
     // 로드 요청 대기 handle이다(AWAIT의 대기 값이 표지 없는 요청 handle일 때 — 요청이 아니면 0).
@@ -727,6 +776,8 @@ private:
         VmEventKey key;
         uint64 connectionOrder = 0;
         uint64 afterSequence = 0;
+        uint64 binding = 0;   // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
+        bool noticed = false; // Event: host 연결 통지를 냈고 해제 통지 전이다
         uint32 child =
             NoBytecodeIndex;      // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
         uint64 loadValue = 0;     // Load: 결과 객체 handle
@@ -756,12 +807,14 @@ private:
     // 대기가 완료되지 않은 채 끝났다(발행자 파괴·하위 실행 취소 — SD13): Race는 남은 인자를,
     // All·단독은 실행을 취소한다.
     void FailWait(uint32 wait) noexcept;
-    // 발행자의 이벤트 대기를 끝낸다(Detach·엔진 객체 소멸).
+    // 발행자의 Sparks 이벤트 대기를 끝낸다(Detach·격리 — 엔진 Event 대기는 host 수리가 끝낸다).
     void EndEventWaits(uint64 publisher) noexcept;
     // 대기 done 전파(All·Race)와 Race의 나머지 취소(반복 — 깊이 제한 없음).
     void CompleteWait(uint32 wait) noexcept;
     // handle을 번호로 푼다(표지·범위·세대가 맞지 않으면 false).
     bool DecodeWait(uint64 handle, uint32& index) const noexcept;
+    // 엔진 Event 대기의 host 해제 통지(한 번 — noticed 표지). 끝남·취소·돌려받음이 부른다.
+    void EndWaitNotice(Wait& wait) noexcept;
     // 대기와 그 하위 묶음을 돌려받는다 / 취소 표시한다.
     void FreeWaitTree(uint32 root) noexcept;
     void CancelWaitTree(uint32 root) noexcept;
@@ -790,6 +843,14 @@ private:
         bool fromArray = false;           // 배열 원천: 첫 인자가 발행한 원소
         bool active = true;
         uint64 order = 0; // 추가 순번(전달 순서)
+        // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
+        uint64 binding = 0;
+    };
+
+    // host 연결 통지 하나다(reload의 미룬 제거·이번 reload의 더하기 — d1-D3).
+    struct EventNotice {
+        uint64 publisher = 0;
+        uint64 binding = 0;
     };
 
     // 발행 큐 항목이다(인자는 values_·buffers_ 저장소의 구간).
@@ -815,6 +876,7 @@ private:
         uint64 sequence = 0; // 넣은 순 일련번호(이벤트 대기는 등록 뒤 항목만 받는다)
         const VmLinkedModule* targetModule = nullptr;
         uint32 targetHandler = NoBytecodeIndex;
+        bool native = false; // host 엔진 Event 발행(스크립트 큐 상한에 세지 않는다 — d1-D5)
     };
 
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다.
@@ -838,8 +900,19 @@ private:
                                   Span<VmBuffer* const> buffers, ErrorCode& error) noexcept;
     VmFaultKind Enqueue(uint64 publisher, const VmEventKey& key, const VmLinkedModule* module,
                         uint32 eventRef, uint32 depth, uint64 root, Span<const uint64> scalars,
-                        Span<const uint64> refs, Span<VmBuffer* const> buffers,
-                        ErrorCode& error) noexcept;
+                        Span<const uint64> refs, Span<VmBuffer* const> buffers, ErrorCode& error,
+                        bool native = false) noexcept;
+    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다).
+    void NoteConnectionRemoved(const Connection& connection) noexcept;
+    // 발행자의 전달 전 native 항목 수를 하나 올린다(할당 실패면 false — 발행을 버린다) / 내린다.
+    bool AddNativePending(uint64 publisher) noexcept;
+    void DropNativePending(uint64 publisher) noexcept;
+    // 큐 항목을 전달하지 않고 버린다(버퍼를 놓고 native 수를 내린다 — 연쇄 상한·spawn 실패).
+    void DiscardQueued(Item& item) noexcept;
+    // inbox를 큐로 옮긴다(OpenPhase — 이월 항목). 실패는 할당 실패(남은 inbox는 버리고 센다).
+    Result<void> MoveInbox() noexcept;
+    // inbox 항목의 버퍼를 놓고 비운다.
+    void ClearInbox() noexcept;
     // 로컬 필드 쓰기를 기록한다(조각에서 처음이면 시작 값 보관과 Changed 자리 확보). 반환은 쓰기
     // 명령의 fault(Changed 자리의 BudgetExceeded·CascadeLimit), 할당 실패는 error.
     VmFaultKind NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
@@ -863,6 +936,10 @@ private:
     // 경로를 풀어 발행자 handle들을 publishers에 둔다(배열이면 fromArray).
     Result<void> ResolvePath(uint32 instance, const VmLinkedModule& module, uint32 firstPath,
                              uint32 pathCount, Array<uint64>& publishers, bool& fromArray) noexcept;
+    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다. 발행자 쪽 host 이벤트 연결(다른
+    // 구독자의 — C++ Event는 엔진 객체의 것이다)은 남긴다: 격리면 C++가 계속 발행하고, 파괴면
+    // 발행자 정리(Clear)의 release가 host 수리로 그 연결을 지운다 — 이월 native 항목을 먼저
+    // 전달한 뒤(ScriptRuntime 13장 d1-D3·리뷰 M1).
     void Disconnect(uint32 instance) noexcept;
     void ReleaseItem(Item& item) noexcept;
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
@@ -1000,6 +1077,18 @@ private:
     VmSessionBudgets budgets_;
     uint64 droppedConnections_ = 0;
     uint64 skippedExecutions_ = 0;
+    // native 발행(d1-D5).
+    Array<Item> inbox_;
+    // 발행자별 전달 전 native 항목 수(inbox + 큐 — HasNativeItems). 0이 되면 지운다.
+    HashMap<uint64, uint32> nativePending_;
+    Array<uint64> inboxValues_;
+    Array<VmBuffer*> inboxBuffers_;
+    uint64 droppedNativeEvents_ = 0;
+    uint32 nativeQueued_ = 0; // 큐에 든 native 항목 수(스크립트 큐 상한에서 뺀다)
+    // reload 동안의 host 연결 통지(d1-D3): 제거는 확정 때, 되돌리기는 이번 더하기를 해제.
+    bool deferEventRemovals_ = false;
+    Array<EventNotice> deferredRemovals_;
+    Array<EventNotice> reloadAdds_;
     // 조각 하나의 예산이다(Teardown이면 작은 명령 예산).
     VmLimits FragmentLimits(bool teardown) const noexcept;
     // instance의 정지 실행이 동시 실행 상한에 닿았는지다.

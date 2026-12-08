@@ -1,11 +1,15 @@
 #include "AssetBrowserView.h"
 
+#include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserAssetSource.h"
+#include "AssetBrowserClipboard.h"
+#include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
 #include "AssetBrowserScrollPanel.h"
+#include "AssetBrowserTexts.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -15,7 +19,6 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
-#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
@@ -68,10 +71,6 @@ constexpr TextLiteral ShowEngineText =
 constexpr TextLiteral NameColumnText = Loc("AssetBrowser.Column.Name", "Name");
 constexpr TextLiteral TypeColumnText = Loc("AssetBrowser.Column.Type", "Type");
 constexpr TextLiteral PathColumnText = Loc("AssetBrowser.Column.Path", "Path");
-constexpr TextLiteral AllText = Loc("AssetBrowser.All", "All");
-constexpr TextLiteral GameRootText = Loc("AssetBrowser.Root.Game", "Content");
-constexpr TextLiteral EngineRootText = Loc("AssetBrowser.Root.Engine", "Engine");
-constexpr TextLiteral FolderTypeText = Loc("AssetBrowser.Type.Folder", "Folder");
 constexpr TextLiteral SearchHintText = Loc("AssetBrowser.SearchHint", "Search {Folder}");
 // UE SAssetView::GetAssetCountText(6020–6045행)와 같은 글이다.
 constexpr TextLiteral FooterText =
@@ -87,11 +86,6 @@ void WarnFailure(const Result<T>& result, StringView action) noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not {Action} ({Error})", action,
                      ErrorCodeName(result.Error()));
     }
-}
-
-ui::Platform BrowserClipboard() noexcept {
-    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                        .writeClipboardText = &platform::WriteClipboardText};
 }
 
 ui::StackSlot PaddedSlot() noexcept {
@@ -130,9 +124,9 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
                                    const TextContextSnapshot& texts) noexcept
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), texts_(texts), allLabel_(allocator), gameRootLabel_(allocator),
-      engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
-      currentKey_(allocator), history_(allocator), shown_(allocator), query_(allocator),
-      typeFilter_(allocator) {
+      engineRootLabel_(allocator), unknownTypeLabel_(allocator), folderTypeName_(allocator),
+      model_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
+      query_(allocator), typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -140,7 +134,7 @@ AssetBrowserView::~AssetBrowserView() noexcept {
         events_.Unsubscribe(subscription_);
     }
 
-    ui::MenuAnchor* anchors[] = {settings_.Get(), filters_.Get()};
+    ui::MenuAnchor* anchors[] = {settings_.Get(), filters_.Get(), contextMenu_.Get()};
     for (ui::MenuAnchor* anchor : anchors) {
         if (anchor) {
             anchor->DisconnectMenu();
@@ -164,19 +158,23 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         WarnFailure(shown, "resolve a label");
         return out.TryAssign(value);
     };
-    if (auto resolved = resolve(AllText, allLabel_); !resolved) {
+    if (auto resolved = resolve(AssetBrowserAllText, allLabel_); !resolved) {
         return resolved;
     }
 
-    if (auto resolved = resolve(FolderTypeText, folderTypeName_); !resolved) {
+    if (auto resolved = resolve(AssetBrowserFolderTypeText, folderTypeName_); !resolved) {
         return resolved;
     }
 
-    if (auto resolved = resolve(GameRootText, gameRootLabel_); !resolved) {
+    if (auto resolved = resolve(AssetBrowserGameRootText, gameRootLabel_); !resolved) {
         return resolved;
     }
 
-    if (auto resolved = resolve(EngineRootText, engineRootLabel_); !resolved) {
+    if (auto resolved = resolve(AssetBrowserEngineRootText, engineRootLabel_); !resolved) {
+        return resolved;
+    }
+
+    if (auto resolved = resolve(AssetBrowserUnknownTypeText, unknownTypeLabel_); !resolved) {
         return resolved;
     }
 
@@ -202,13 +200,22 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         built = TryAddChild(stack_);
     }
 
+    if (built) {
+        built = BuildActions();
+    }
+
     if (!built) {
         return built;
     }
 
+    // 조작 뒤 본체가 이미 다시 만든 revision의 알림은 건너뛴다(22.5절 ST8a5b 7).
     AssetBrowserView* self = this;
     auto subscribed = events_.Subscribe(
-        ShellAssetEvents::Listener::CreateLambda([self](uint64) noexcept { self->Rebuild(); }));
+        ShellAssetEvents::Listener::CreateLambda([self](uint64 revision) noexcept {
+            if (revision != self->model_.Revision()) {
+                self->Rebuild();
+            }
+        }));
     if (!subscribed) {
         return Result<void>::Failure(subscribed.Error());
     }
@@ -383,7 +390,7 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     auto filterBar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     auto filters = MakeTextMenu(FiltersText);
     auto search =
-        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, BrowserClipboard());
+        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, AssetBrowserClipboard());
     auto tileSource =
         SharedPtr<AssetBrowserAssetSource>::TryMake(allocator_, *this, AssetBrowserViewMode::Tiles);
     auto listSource =
@@ -588,14 +595,24 @@ StringView AssetBrowserView::KeyOf(uint32 folder) const noexcept {
 Text AssetBrowserView::FolderText(uint32 folder) const noexcept {
     const AssetBrowserFolder* found = model_.Folder(folder);
     if (found == nullptr) {
-        return AllText;
+        return AssetBrowserAllText;
     }
 
     if (found->parent == AssetBrowserNoFolder) {
-        return found->mount == AssetMount::Engine ? EngineRootText : GameRootText;
+        return found->mount == AssetMount::Engine ? AssetBrowserEngineRootText
+                                                  : AssetBrowserGameRootText;
     }
 
     return Text::FromValue(found->Name());
+}
+
+Text AssetBrowserView::TypeText(StringView typeName) const noexcept {
+    return typeName == UnknownAssetTypeName ? Text(AssetBrowserUnknownTypeText)
+                                            : Text::FromValue(typeName);
+}
+
+StringView AssetBrowserView::TypeLabel(StringView typeName) const noexcept {
+    return typeName == UnknownAssetTypeName ? unknownTypeLabel_.View() : typeName;
 }
 
 StringView AssetBrowserView::FolderLabel(uint32 folder) const noexcept {
@@ -623,14 +640,20 @@ uint32 AssetBrowserView::ResolveFolderKey(StringView key, bool& found) const noe
 }
 
 uint32 AssetBrowserView::FolderChildCount(uint64 key) const noexcept {
-    uint32 count = 0;
-    for (uint32 index = 0;; ++index) {
-        if (FolderChildKey(key, index) == 0) {
-            return count;
-        }
-
-        ++count;
+    const AssetBrowserFolder* parent =
+        key == AssetBrowserAllViewKey ? nullptr : model_.Folder(model_.FindFolderByViewKey(key));
+    if (key != AssetBrowserAllViewKey && parent == nullptr) {
+        return 0;
     }
+
+    const usize count = parent != nullptr ? parent->children.Size() : model_.RootCount();
+    uint32 visible = 0;
+    for (usize at = 0; at < count; ++at) {
+        visible +=
+            IsFolderVisible(parent != nullptr ? parent->children[at] : model_.RootAt(at)) ? 1 : 0;
+    }
+
+    return visible;
 }
 
 uint64 AssetBrowserView::FolderChildKey(uint64 key, uint32 index) const noexcept {
@@ -672,8 +695,8 @@ void AssetBrowserView::Navigate(uint32 folder, bool record) noexcept {
 
     if (record) {
         // 이동마다 앞 이력을 자른다(UE 이력).
-        while (!history_.IsEmpty() && historyIndex_ + 1 < history_.Size()) {
-            (void)history_.TryRemoveAt(history_.Size() - 1);
+        if (historyIndex_ + 1 < history_.Size()) {
+            (void)history_.TryRemoveAt(historyIndex_ + 1, history_.Size() - historyIndex_ - 1);
         }
 
         if (history_.IsEmpty() || history_[history_.Size() - 1].View() != key) {
@@ -1017,8 +1040,13 @@ void AssetBrowserView::UpdateFooter() noexcept {
 
 void AssetBrowserView::Rebuild() noexcept {
     if (auto rebuilt = model_.Rebuild(session_, types_); !rebuilt) {
+        // 지금 폴더·이력은 그대로 둔다(다음 revision에 되찾는다) — 빈 보기만 그린다.
         Log::Error(LogAssetBrowser, "The Asset Browser could not list the assets ({Error})",
                    ErrorCodeName(rebuilt.Error()));
+        SyncFolderTree();
+        SyncPath();
+        RefreshAssets(false);
+        return;
     }
 
     // 지금 폴더는 비교 키로 다시 찾는다(사라졌으면 남은 가장 가까운 부모, 없으면 All).
@@ -1030,14 +1058,25 @@ void AssetBrowserView::Rebuild() noexcept {
         folder = ResolveFolderKey(key, found);
     }
 
-    if (!currentKey_.TryAssign(KeyOf(folder))) {
+    if (key.ByteCount() == currentKey_.ByteCount()) {
+        PruneHistory();
+        SyncFolderTree();
+        SyncPath();
+        RefreshAssets(true);
+        return;
+    }
+
+    // 지금 폴더가 사라졌다: 이력의 지금 칸을 남은 폴더로 바꾸고 그 폴더로 간 것과 같게 한다(힌트·맨
+    // 위·선택 비움 — 22.5절 ST8a4 10).
+    String parent(allocator_);
+    if (!parent.TryAssign(key)) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not store the current folder");
+    } else if (historyIndex_ < history_.Size()) {
+        history_[historyIndex_] = Move(parent);
     }
 
     PruneHistory();
-    SyncFolderTree();
-    SyncPath();
-    RefreshAssets(true);
+    Navigate(folder, false);
 }
 
 Result<SharedPtr<ui::Element>> AssetBrowserView::MakeFiltersMenu() noexcept {
@@ -1070,7 +1109,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeFiltersMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), filters_.Get());
     menu.BeginSection(FiltersText);
     for (const StringView name : names) {
-        menu.AddEntry(Text::FromValue(name),
+        menu.AddEntry(TypeText(name),
                       {.execute = Delegate<void()>::CreateLambda([self, name]() noexcept {
                            self->SetTypeFilter(name, !self->IsTypeFilterEnabled(name));
                        }),
@@ -1139,6 +1178,7 @@ bool AssetBrowserView::SelfCheck() noexcept {
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
+    passed = CheckActions() && passed;
     // 되돌린다: 필터·검색어·폴더·보기·정렬·이력·선택 순서다(이력은 Navigate가 쓰지 않게 끝에 둔다).
     typeFilter_ = Move(typeFilter);
     if (!query_.TryAssign(query.View())) {
@@ -1372,7 +1412,16 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    return stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    auto arranged =
+        stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    if (arranged && contextMenu_) {
+        arranged =
+            contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7).
+    RunPending();
+    return arranged;
 }
 
 } // namespace rocks::editor

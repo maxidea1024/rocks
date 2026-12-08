@@ -416,23 +416,54 @@ void SceneComponent::MarkDirty() noexcept {
 }
 
 Mat4d SceneComponent::ParentFrameMatrix() const noexcept {
-    // 부모는 World가 붙인 경우에만 있다(장부 밖 객체는 루트로 계산한다).
-    if (parent_.IsNull() || !HasWorld()) {
+    // 부모·앵커는 World가 붙인 경우에만 있다(장부 밖 객체는 루트로 계산한다).
+    if (!HasParentFrame()) {
         return Mat4d();
     }
 
-    const StringView socket = attachSocket_.View();
-    auto frame =
-        GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
-            Mat4d matrix = parent.WorldMatrix();
-            auto local = parent.GetSocketTransform(socket, TransformSpace::Component);
-            if (local) {
-                matrix = local.Value().ToMatrix() * matrix;
-            }
+    Mat4d matrix;
+    if (!parent_.IsNull()) {
+        const StringView socket = attachSocket_.View();
+        auto frame =
+            GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
+                Mat4d parentMatrix = parent.WorldMatrix();
+                auto local = parent.GetSocketTransform(socket, TransformSpace::Component);
+                if (local) {
+                    parentMatrix = local.Value().ToMatrix() * parentMatrix;
+                }
 
-            return matrix;
-        });
-    return frame ? frame.Value() : Mat4d();
+                return parentMatrix;
+            });
+        if (frame) {
+            matrix = frame.Value();
+        }
+    }
+
+    // 앵커는 부모 frame 앞이다(Docs/Design/Prefab 14.6절 — 상대 × 앵커 × 부모 frame).
+    if (anchored_) {
+        matrix = AnchorTransform().ToMatrix() * matrix;
+    }
+
+    return matrix;
+}
+
+Transform SceneComponent::AnchorTransform() const noexcept {
+    if (!anchored_ || !HasWorld()) {
+        return Transform::Identity();
+    }
+
+    const Transform* anchor = GetWorld().FindComponentAnchor(Handle());
+    return anchor != nullptr ? *anchor : Transform::Identity();
+}
+
+void SceneComponent::DropAnchor() noexcept {
+    // 표지가 아직 서지 않은 항목(SetComponentAnchors 3단계 전 — 통지 hook이 부착을 바꾼 경우)도
+    // 지운다. Erase는 할당하지 않는다.
+    if (HasWorld()) {
+        (void)GetWorld().componentAnchors_.Erase(Handle().slot);
+    }
+
+    anchored_ = false;
 }
 
 Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
@@ -449,7 +480,7 @@ Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
     Transform relative = relative_;
     relative.translation = location;
     relative.rotation = unit.Value();
-    if (!parent_.IsNull() && HasWorld()) {
+    if (HasParentFrame()) {
         if (!absoluteLocation_) {
             auto inverse = ParentFrameMatrix().TryInverse();
             if (!inverse) {
@@ -460,17 +491,10 @@ Result<void> SceneComponent::SetWorldLocationAndRotation(const Vec3d& location,
         }
 
         if (!absoluteRotation_) {
-            const StringView socket = attachSocket_.View();
-            auto frameRotation =
-                GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
-                    Quatd parentRotation = parent.WorldQuaternion();
-                    auto local = parent.GetSocketTransform(socket, TransformSpace::Component);
-                    return local ? parentRotation * local.Value().rotation : parentRotation;
-                });
-            if (frameRotation) {
-                auto normalized = (frameRotation.Value().Conjugate() * unit.Value()).TryNormalize();
-                relative.rotation = normalized ? normalized.Value() : unit.Value();
-            }
+            // 부모 frame 회전 = 부모 회전 × socket 회전 × 앵커 회전(WorldQuaternion과 짝).
+            const Quatd frameRotation = FrameQuaternion();
+            auto normalized = (frameRotation.Conjugate() * unit.Value()).TryNormalize();
+            relative.rotation = normalized ? normalized.Value() : unit.Value();
         }
     }
 
@@ -509,7 +533,8 @@ Mat4d SceneComponent::WorldMatrix() const noexcept {
     // ParentToWorld). 절대 성분이 있으면 TRS로 합성해 그 성분만 상대 값으로 바꾼다(23.3절 ERD31 —
     // 부모 행렬이 TRS로 분해되지 않으면 절대 성분 없이 행렬 곱이다).
     worldMatrix_ = relative_.ToMatrix() * parentMatrix;
-    if ((absoluteLocation_ || absoluteRotation_ || absoluteScale_) && !parent_.IsNull()) {
+    if ((absoluteLocation_ || absoluteRotation_ || absoluteScale_) &&
+        (!parent_.IsNull() || anchored_)) {
         // 곱을 TRS로 분해하고, shear로 실패하면 부모 TRS와 성분별로 합성한다(UE ComposeTransforms —
         // 절대 성분은 shear 없는 TRS 의미다). 부모도 분해되지 않으면 절대 성분 없이 행렬 곱이다.
         auto composed = Transform::TryFromMatrix(worldMatrix_);
@@ -690,43 +715,63 @@ ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcep
 }
 
 Vec3d SceneComponent::WorldScale3D() const noexcept {
-    if (absoluteScale_ || parent_.IsNull() || !HasWorld()) {
+    if (absoluteScale_ || !HasParentFrame()) {
         return relative_.scale;
     }
 
     // UE Relative * Socket * Parent: scale은 성분별 곱이다(socket은 이름이 비어도 묻는다 — 한 번의
-    // 빌림으로 부모 월드 scale과 socket scale을 함께 얻는다).
-    const StringView socket = attachSocket_.View();
-    auto frame =
-        GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
-            Vec3d scale = parent.WorldScale3D();
-            if (auto local = parent.GetSocketTransform(socket, TransformSpace::Component)) {
-                scale = local.Value().scale * scale;
-            }
+    // 빌림으로 부모 월드 scale과 socket scale을 함께 얻는다). 앵커 scale도 성분별로 곱한다(앵커는
+    // 부모 frame 앞 — Docs/Design/Prefab 14.6절).
+    Vec3d frame = AnchorTransform().scale;
+    if (!parent_.IsNull()) {
+        const StringView socket = attachSocket_.View();
+        auto parentScale =
+            GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
+                Vec3d scale = parent.WorldScale3D();
+                if (auto local = parent.GetSocketTransform(socket, TransformSpace::Component)) {
+                    scale = local.Value().scale * scale;
+                }
 
-            return scale;
-        });
-    return frame ? relative_.scale * frame.Value() : relative_.scale;
+                return scale;
+            });
+        if (parentScale) {
+            frame = frame * parentScale.Value();
+        }
+    }
+
+    return relative_.scale * frame;
+}
+
+Quatd SceneComponent::FrameQuaternion() const noexcept {
+    // UE Parent.rot × Socket.rot에 앵커 회전을 뒤에 곱한다(상대 × 앵커 × 부모 frame의 회전 몫).
+    Quatd rotation = Quatd::Identity();
+    if (!parent_.IsNull() && HasWorld()) {
+        const StringView socket = attachSocket_.View();
+        auto frame =
+            GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
+                Quatd parentRotation = parent.WorldQuaternion();
+                if (auto local = parent.GetSocketTransform(socket, TransformSpace::Component)) {
+                    parentRotation = parentRotation * local.Value().rotation;
+                }
+
+                return parentRotation;
+            });
+        if (frame) {
+            rotation = frame.Value();
+        }
+    }
+
+    return anchored_ ? rotation * AnchorTransform().rotation : rotation;
 }
 
 Quatd SceneComponent::WorldQuaternion() const noexcept {
-    if (absoluteRotation_ || parent_.IsNull() || !HasWorld()) {
+    if (absoluteRotation_ || !HasParentFrame()) {
         return relative_.rotation;
     }
 
-    // UE Relative * Socket * Parent: 회전은 Parent.rot × Socket.rot × Relative.rot이다(socket은
-    // 이름이 비어도 묻는다).
-    const StringView socket = attachSocket_.View();
-    auto frame =
-        GetWorld().With<SceneComponent>(parent_, [socket](SceneComponent& parent) noexcept {
-            Quatd rotation = parent.WorldQuaternion();
-            if (auto local = parent.GetSocketTransform(socket, TransformSpace::Component)) {
-                rotation = rotation * local.Value().rotation;
-            }
-
-            return rotation;
-        });
-    return frame ? frame.Value() * relative_.rotation : relative_.rotation;
+    // UE Relative * Socket * Parent: 회전은 Parent.rot × Socket.rot × (앵커.rot) × Relative.rot이다
+    // (socket은 이름이 비어도 묻는다).
+    return FrameQuaternion() * relative_.rotation;
 }
 
 Result<Transform> SceneComponent::TryWorldTransform() const noexcept {
@@ -759,6 +804,12 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
                                       StringView socket) noexcept {
     if (!HasWorld() || parent.IsNull() || parent == Handle()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이미 같은 부모·socket에 붙어 있으면 아무것도 하지 않는다(UE AttachToComponent "already
+    // attached" — 규칙을 다시 적용하지 않고 앵커도 지킨다).
+    if (parent == parent_ && socket == attachSocket_.View()) {
+        return Result<void>::Success();
     }
 
     if (auto movable = CheckMovable("attach"); !movable) {
@@ -851,6 +902,10 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
     if (auto linked = LinkParent(parent, socket); !linked) {
         return linked;
     }
+
+    // 앵커는 앞 부모 frame 앞의 값이다 — KeepWorld 상대 값은 앵커 없는 새 부모 frame 기준으로
+    // 계산했다(Docs/Design/Prefab 14.6절).
+    DropAnchor();
 
     relative_ = relative;
     worldDirty_ = false;
@@ -979,6 +1034,8 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
     parent_ = {};
     attachParent_ = {};
     attachSocket_.Clear();
+    // 앵커는 앞 부모 frame 앞의 값이다(KeepWorld 상대 값 = 앵커를 포함한 지금 월드 값).
+    DropAnchor();
     relative_ = relative;
     worldDirty_ = false;
     MarkDirty();

@@ -4,6 +4,7 @@
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 
@@ -162,6 +163,61 @@ TEST(UiFramework_CheckBoxTakesTheAppStyleUnlessExplicit) {
     app.SetRoot(pinned.Value());
     REQUIRE(app.PrepareLayout(Geometry::Root({100, 30}, {}), 1));
     CHECK(pinned.Value()->GetCheckBoxStyle() == DefaultToggleButtonCheckBoxStyle());
+    app.Shutdown();
+}
+
+// SetThemeCheckBoxStyle은 활성 앱 스타일의 이름 항목을 따른다(Docs/Design/UiToolkit 42.7절
+// UWS3c2): 붙기 전에는 대체, 붙은 뒤 테마가 바뀌면 다시 찾고, SetCheckBoxStyle을 부르면 이름을
+// 지운다.
+TEST(UiFramework_CheckBoxThemeStyleFollowsNamedStyle) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto box = SharedPtr<CheckBox>::TryMake(allocator, allocator);
+    REQUIRE(registry && box);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    CheckBox& check = *box.Value();
+    CHECK(check.SetThemeCheckBoxStyle({}, DefaultTransparentCheckBoxStyle).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(check.SetThemeCheckBoxStyle(TransparentCheckBoxStyleName, nullptr).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(
+        check.SetThemeCheckBoxStyle(TransparentCheckBoxStyleName, DefaultTransparentCheckBoxStyle));
+    CHECK(check.GetCheckBoxStyle() == DefaultTransparentCheckBoxStyle());
+
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(CoreStyleName));
+    app.SetRoot(box.Value());
+    const Geometry viewport = Geometry::Root({100, 30}, {});
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(check.GetCheckBoxStyle() == *core->Find<CheckBoxStyle>(TransparentCheckBoxStyleName));
+
+    // 테마 항목이 바뀌면 따른다("Checkbox" 키가 아니다).
+    REQUIRE(core->Set<CheckBoxStyle>(TransparentCheckBoxStyleName, DefaultRadioButtonStyle()));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
+
+    // 테마 항목이 그릴 수 없게 되면 옛 스타일을 지킨다(Warning). 그 값으로 다시 붙이기도
+    // InvalidArgument이고 그대로다.
+    CheckBoxStyle broken = DefaultRadioButtonStyle();
+    broken.padding = {-1, 0, 0, 0};
+    REQUIRE(core->Set<CheckBoxStyle>(TransparentCheckBoxStyleName, broken));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
+    CHECK(check.SetThemeCheckBoxStyle(TransparentCheckBoxStyleName, DefaultTransparentCheckBoxStyle)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
+
+    // 명시 스타일은 이름을 지운다.
+    REQUIRE(check.SetCheckBoxStyle(DefaultToggleButtonCheckBoxStyle()));
+    REQUIRE(core->Set<CheckBoxStyle>(TransparentCheckBoxStyleName, DefaultCheckBoxStyle()));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(check.GetCheckBoxStyle() == DefaultToggleButtonCheckBoxStyle());
     app.Shutdown();
 }
 
