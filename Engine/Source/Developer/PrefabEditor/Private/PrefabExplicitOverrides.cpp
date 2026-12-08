@@ -271,6 +271,12 @@ Result<void> PrefabExplicitOverrides::Remove(const Guid& node, const TypeLease& 
 
 Result<void> PrefabExplicitOverrides::AddKey(const Guid& node, const TypeLease& lease,
                                              const Guid& field, const PathKey& key) noexcept {
+    return AddKeys(node, lease, field, Span<const PathKey>(&key, 1));
+}
+
+Result<void> PrefabExplicitOverrides::AddKeys(const Guid& node, const TypeLease& lease,
+                                              const Guid& field,
+                                              Span<const PathKey> keys) noexcept {
     if (node == Guid{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -284,40 +290,92 @@ Result<void> PrefabExplicitOverrides::AddKey(const Guid& node, const TypeLease& 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (key.kind != ExplicitKeyKind(*schema)) {
-        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    const ValueKind expected = ExplicitKeyKind(*schema);
+    for (const PathKey& key : keys) {
+        if (key.kind != expected) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (auto canonical = ReadPathKey(key); !canonical) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
-    if (auto canonical = ReadPathKey(key); !canonical) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (keys.IsEmpty()) {
+        return Result<void>::Success();
     }
 
+    // 새 key를 byte 순으로 복사하고(겹침 제거) 기존 목록과 한 번에 병합한다 — key마다 정렬 배열에
+    // 넣으면 큰 Map 통째 대입이 제곱 이동이 된다(리뷰). 할당을 모두 먼저 해서 실패하면 그대로다.
+    Allocator& allocator = *allocator_;
+    const uint32 kind = static_cast<uint32>(expected);
+    Array<PrefabExplicitKey> fresh(allocator);
+    if (auto reserved = fresh.TryReserve(keys.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PathKey& key : keys) {
+        PrefabExplicitKey copy(allocator);
+        copy.field = field;
+        copy.keyKind = kind;
+        if (auto copied = copy.key.TryAppend(key.wire); !copied) {
+            return copied;
+        }
+
+        (void)fresh.TryPushBack(Move(copy));
+    }
+
+    fresh.Sort([](const PrefabExplicitKey& left, const PrefabExplicitKey& right) noexcept {
+        return CompareExplicitBytes(left.key.View(), right.key.View()) < 0;
+    });
     auto entry = Acquire(node);
     if (!entry) {
         return Result<void>::Failure(entry.Error());
     }
 
-    Array<PrefabExplicitKey>& keys = entry.Value()->keys;
-    const uint32 kind = static_cast<uint32>(key.kind);
-    bool found = false;
-    const usize position = ExplicitKeyPosition(keys.View(), field, kind, key.wire, found);
-    if (found) {
-        return Result<void>::Success();
-    }
-
-    PrefabExplicitKey added(*allocator_);
-    added.field = field;
-    added.keyKind = kind;
-    if (auto copied = added.key.TryAppend(key.wire); !copied) {
+    Array<PrefabExplicitKey>& existing = entry.Value()->keys;
+    Array<PrefabExplicitKey> merged(allocator);
+    if (auto reserved = merged.TryReserve(existing.Size() + fresh.Size()); !reserved) {
         Trim(node);
-        return copied;
+        return reserved;
     }
 
-    if (auto inserted = keys.TryInsert(Move(added), position); !inserted) {
-        Trim(node);
-        return inserted;
+    // 예약했으므로 아래 TryPushBack은 실패하지 않는다.
+    usize left = 0;
+    usize right = 0;
+    while (left < existing.Size() || right < fresh.Size()) {
+        int order = 0;
+        if (left == existing.Size()) {
+            order = 1;
+        } else if (right == fresh.Size()) {
+            order = -1;
+        } else {
+            const PrefabExplicitKey& old = existing[left];
+            if (!(old.field == field)) {
+                order = GuidLess(old.field, field) ? -1 : 1;
+            } else if (old.keyKind != kind) {
+                order = old.keyKind < kind ? -1 : 1;
+            } else {
+                order = CompareExplicitBytes(old.key.View(), fresh[right].key.View());
+            }
+        }
+
+        if (order < 0) {
+            (void)merged.TryPushBack(Move(existing[left++]));
+        } else if (order > 0) {
+            (void)merged.TryPushBack(Move(fresh[right++]));
+            // 같은 key가 여러 번 왔으면 하나만 둔다.
+            const Span<const uint8> wire = merged[merged.Size() - 1].key.View();
+            while (right < fresh.Size() &&
+                   CompareExplicitBytes(fresh[right].key.View(), wire) == 0) {
+                ++right;
+            }
+        } else {
+            ++right;
+        }
     }
 
+    existing = Move(merged);
     return Result<void>::Success();
 }
 
@@ -394,12 +452,14 @@ Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, 
 
     const ValueKind kind = ExplicitKeyKind(*field);
     const bool map = field->value.kind == ValueKind::Map;
+    // 바뀐 key는 byte 순으로 모아 한 번에 병합한다(AddKeys).
+    Array<PathKey> changed(allocator);
     auto record = [&](Span<const uint8> wire) noexcept {
-        return explicitOverrides.AddKey(node, lease.Value(), field->id, PathKey{kind, wire});
+        return changed.TryPushBack(PathKey{kind, wire});
     };
 
     // Map 값 비교: key 단계 경로로 양쪽 값을 읽는다(key 단위 Map의 값은 단일 값이다).
-    auto valueChanged = [&](Span<const uint8> wire, bool& changed) noexcept -> Result<void> {
+    auto valueChanged = [&](Span<const uint8> wire, bool& differs) noexcept -> Result<void> {
         const PathStep steps[] = {{field->id, 0, PathSelector::Key}};
         const PathKey keys[] = {{kind, wire}};
         const PropertyPath path{steps, keys};
@@ -414,7 +474,7 @@ Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, 
             return read;
         }
 
-        changed = !SameFieldValue(oldValue, newValue);
+        differs = !SameFieldValue(oldValue, newValue);
         return Result<void>::Success();
     };
 
@@ -446,12 +506,12 @@ Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, 
                 continue;
             }
 
-            bool changed = false;
-            if (auto compared = valueChanged(wire, changed); !compared) {
+            bool differs = false;
+            if (auto compared = valueChanged(wire, differs); !compared) {
                 return compared;
             }
 
-            if (changed) {
+            if (differs) {
                 if (auto added = record(wire); !added) {
                     return added;
                 }
@@ -459,7 +519,7 @@ Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, 
         }
     }
 
-    return Result<void>::Success();
+    return explicitOverrides.AddKeys(node, lease.Value(), field->id, changed.View());
 }
 
 } // namespace rocks

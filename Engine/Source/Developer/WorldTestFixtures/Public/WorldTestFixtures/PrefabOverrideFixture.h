@@ -6,6 +6,7 @@
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Guid.h>
 #include <Core/Optional.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/InstancedStruct.h>
@@ -20,7 +21,7 @@
 // - PrefabOverrideTag: InstancedStruct에 담는 struct다.
 // - PrefabOverrideActor: 단위 종류마다 하나씩 둔 Actor다(단일 값·struct 멤버·Atomic·배열·Optional·
 //   InstancedStruct·참조·Set·단일 값 Map·값 struct Map·Registry Map·복제 제외 필드, key 항목이
-//   겨누는 Transient·복제 제외 Set, 값 종류별 단일 값 Map).
+//   겨누는 Transient·복제 제외 Set, 값 종류별 단일 값 Map, 문자열 key Set·Name key Map).
 // - PrefabOverrideNote: Component가 아닌 Inner 객체다(Actor 아래 추가 노드 — 소유 목록에 붙지
 // 않는다).
 namespace rocks::world_fixture {
@@ -57,7 +58,7 @@ public:
         : Actor(allocator), numbers(allocator), markers(allocator), scores(allocator),
           byKey(allocator), named(allocator), transientMarkers(allocator),
           skippedMarkers(allocator), weights(allocator), ratios(allocator), ids(allocator),
-          labels(allocator) {
+          labels(allocator), words(allocator), nameScores(allocator) {
     }
 
     ROCKS_PROPERTY() int32 value = 0;
@@ -84,6 +85,9 @@ public:
     ROCKS_PROPERTY() OrderedMap<uint32, double> ratios;
     ROCKS_PROPERTY() OrderedMap<uint32, Guid> ids;
     ROCKS_PROPERTY() OrderedMap<uint32, String> labels;
+    // 문자열 key다(명시 key 정규형 byte = 저장 Record key byte — Name은 표시 문자열, PF4e2).
+    ROCKS_PROPERTY() OrderedSet<String> words;
+    ROCKS_PROPERTY() OrderedMap<Name, int32> nameScores;
 };
 
 ROCKS_CLASS()

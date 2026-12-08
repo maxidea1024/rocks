@@ -80,7 +80,13 @@ public:
     // 키 종류와 다름 TypeMismatch, 할당 OutOfMemory(집합은 그대로).
     Result<void> AddKey(const Guid& node, const TypeLease& lease, const Guid& field,
                         const PathKey& key) noexcept;
-    // 명시 key 하나를 지운다(없으면 무동작). key.wire는 정규형 byte로 비교한다.
+    // field의 key 여럿을 한 번에 더한다(AddKey와 같은 검사 — 하나라도 거부되면 아무것도 더하지
+    // 않는다). 기존 목록과 byte 순으로 한 번 병합하므로 key 수에 선형이다(큰 Map 통째 대입의 key
+    // 추출). 오류: AddKey와 같다(실패하면 집합은 그대로).
+    Result<void> AddKeys(const Guid& node, const TypeLease& lease, const Guid& field,
+                         Span<const PathKey> keys) noexcept;
+    // 명시 key 하나를 지운다(없으면 무동작). key.wire는 AddKey가 받은 정규형 byte와 같아야 찾는다
+    // (정규형이 아닌 byte는 찾지 못하고 아무것도 하지 않는다).
     void RemoveKey(const Guid& node, const Guid& field, const PathKey& key) noexcept;
     // node의 명시 항목을 모두 지운다(노드를 지우거나 되돌릴 때).
     void Forget(const Guid& node) noexcept;

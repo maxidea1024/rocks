@@ -126,6 +126,9 @@ private:
     bool MarkExplicit(Span<const Guid> unit) noexcept;
     // 지금 노드의 명시 key를 기록하고 쓰지 못한 명시 단위·key를 진단한다(13.8.1절).
     Result<void> CollectExplicit() noexcept;
+    // 같은 필드의 명시 key explicitKeys_[begin, end)를 기록한다(쓰지 못한 key 수는 unusableKeys에
+    // 더한다).
+    Result<void> CollectExplicitField(usize begin, usize end, usize& unusableKeys) noexcept;
     Result<void> ArchetypeUnit(Span<const Guid> path, RecordUnit& unit, bool& found) noexcept;
     Result<void> AddValue(Span<const Guid> path, const RecordUnit& unit) noexcept;
     Result<void> AddKey(Span<const Guid> path, uint32 keyKind, Span<const uint8> key, bool removed,
@@ -766,106 +769,153 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
 }
 
 bool Collector::MarkExplicit(Span<const Guid> unit) noexcept {
-    if (!explicitUnits_->Contains(unit)) {
+    usize index = 0;
+    if (!explicitUnits_->Find(unit, index)) {
         return false;
     }
 
-    for (usize index = 0; index < explicitUnits_->Count(); ++index) {
-        if (SamePath(explicitUnits_->At(index), unit)) {
-            explicitUsed_[index] = 1;
-            break;
-        }
-    }
-
+    explicitUsed_[index] = 1;
     return true;
 }
 
 Result<void> Collector::CollectExplicit() noexcept {
     // 쓰지 못한 명시 단위(건너뛰는 단위 — 최상위 root 배치 필드, 스키마가 바뀌어 없는 단위·key
-    // 단위가 된 필드)는 기록하지 않고 노드마다 진단 하나다.
+    // 단위가 된 필드)는 기록하지 않고 노드마다 진단 하나, 수는 로그로 남긴다.
+    usize unusedUnits = 0;
     for (const uint8 used : explicitUsed_) {
-        if (used == 0) {
-            if (auto reported = AddBodyIssue(node_); !reported) {
-                return reported;
-            }
+        unusedUnits += used == 0 ? 1 : 0;
+    }
 
-            break;
+    if (unusedUnits != 0) {
+        Log::Warning(LogPrefabCollect,
+                     "Prefab collect node {Node} has {Count} explicit override units it cannot "
+                     "record",
+                     node_, unusedUnits);
+        if (auto reported = AddBodyIssue(node_); !reported) {
+            return reported;
         }
     }
 
-    // 명시 key는 (field, keyKind, key) 순이라 필드마다 인스턴스 항목을 한 번 읽는다.
+    // 명시 key는 (field, keyKind, key) 순이라 필드마다 한 묶음으로 병합한다.
+    usize unusableKeys = 0;
+    usize begin = 0;
+    while (begin < explicitKeys_.Size()) {
+        usize end = begin + 1;
+        while (end < explicitKeys_.Size() &&
+               explicitKeys_[end].field == explicitKeys_[begin].field) {
+            ++end;
+        }
+
+        if (auto run = CollectExplicitField(begin, end, unusableKeys); !run) {
+            return run;
+        }
+
+        begin = end;
+    }
+
+    if (unusableKeys == 0) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogPrefabCollect,
+                 "Prefab collect node {Node} has {Count} explicit override keys it cannot record",
+                 node_, unusableKeys);
+    return AddBodyIssue(node_, PrefabOverrideEntryKind::Key);
+}
+
+Result<void> Collector::CollectExplicitField(usize begin, usize end, usize& unusableKeys) noexcept {
+    const Guid fieldId = explicitKeys_[begin].field;
+    const FieldSchema* field = FindField(*schema_, fieldId);
+    bool skipped = false;
+    for (usize index = 0; index < skippedCount_; ++index) {
+        skipped = skipped || skipped_[index] == fieldId;
+    }
+
+    if (field == nullptr || skipped || !IsPrefabKeyField(*field) ||
+        (field->flags & (PrefabSpawnSkippedFlags | static_cast<uint32>(FieldFlags::Transient))) !=
+            0) {
+        unusableKeys += end - begin;
+        return Result<void>::Success();
+    }
+
+    // 원형과 wire가 달라 필드 통째 값으로 기록했으면 그 값이 key를 모두 덮는다.
+    const Guid path[] = {fieldId};
+    for (usize index = valuesStart_; index < out_.values.Size(); ++index) {
+        if (SamePath(out_.values[index].path.View(), path)) {
+            return Result<void>::Success();
+        }
+    }
+
+    const bool set = field->value.kind == ValueKind::Set;
+    const uint32 kind = static_cast<uint32>(set ? field->element.kind : field->key.kind);
+    // 차이로 이미 기록한 key(위치 — 아래 AddKey가 out_.keys 끝에 붙여도 그대로다)와 인스턴스
+    // 항목을 key byte 순으로 맞춰 걷는다(명시 key 수·항목 수에 선형 — 리뷰).
+    Array<usize> recorded(allocator_);
+    for (usize index = keysStart_; index < out_.keys.Size(); ++index) {
+        const PrefabKeyOverride& entry = out_.keys[index];
+        if (entry.keyKind == kind && SamePath(entry.path.View(), path) &&
+            !recorded.TryPushBack(index)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    recorded.Sort([&](usize left, usize right) noexcept {
+        return BytesLess(out_.keys[left].key.View(), out_.keys[right].key.View());
+    });
     KeyedEntries entries(allocator_);
-    Guid readField;
-    bool unusable = false;
-    for (const PrefabExplicitKey& key : explicitKeys_) {
-        const FieldSchema* field = FindField(*schema_, key.field);
-        bool skipped = false;
-        for (usize index = 0; index < skippedCount_; ++index) {
-            skipped = skipped || skipped_[index] == key.field;
-        }
+    RecordUnit instance;
+    bool present = false;
+    if (auto found = instanceIndex_.Find(path, instance, present); !found) {
+        return found;
+    }
 
-        const bool set = field != nullptr && field->value.kind == ValueKind::Set;
-        if (field == nullptr || skipped || !IsPrefabKeyField(*field) ||
-            (field->flags &
-             (PrefabSpawnSkippedFlags | static_cast<uint32>(FieldFlags::Transient))) != 0 ||
-            key.keyKind != static_cast<uint32>(set ? field->element.kind : field->key.kind)) {
-            unusable = true;
+    if (present) {
+        if (auto read = ReadKeyedEntries(instance.wireType, instance.payload, entries); !read) {
+            return read;
+        }
+    }
+
+    entries.entries.Sort([](const KeyedEntry& left, const KeyedEntry& right) noexcept {
+        return BytesLess(left.key, right.key);
+    });
+    const usize recordedCount = recorded.Size();
+    usize nextRecorded = 0;
+    usize nextEntry = 0;
+    for (usize index = begin; index < end; ++index) {
+        const PrefabExplicitKey& key = explicitKeys_[index];
+        if (key.keyKind != kind) {
+            ++unusableKeys;
             continue;
         }
 
-        // 차이로 이미 기록한 key·필드 통째 값 항목(원형과 wire가 달라 값으로 기록)이면 그대로다.
-        const Guid path[] = {key.field};
-        bool covered = false;
-        for (usize index = valuesStart_; !covered && index < out_.values.Size(); ++index) {
-            covered = SamePath(out_.values[index].path.View(), path);
+        const Span<const uint8> wire = key.key.View();
+        while (nextRecorded < recordedCount &&
+               BytesLess(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
+            ++nextRecorded;
         }
 
-        for (usize index = keysStart_; !covered && index < out_.keys.Size(); ++index) {
-            const PrefabKeyOverride& recorded = out_.keys[index];
-            covered = SamePath(recorded.path.View(), path) && recorded.keyKind == key.keyKind &&
-                      SameBytes(recorded.key.View(), key.key.View());
-        }
-
-        if (covered) {
+        if (nextRecorded < recordedCount &&
+            SameBytes(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
             continue;
         }
 
-        if (!(readField == key.field)) {
-            readField = key.field;
-            entries.entries.Clear();
-            entries.valueWire = 0;
-            RecordUnit instance;
-            bool present = false;
-            if (auto found = instanceIndex_.Find(path, instance, present); !found) {
-                return found;
-            }
-
-            if (present) {
-                if (auto read = ReadKeyedEntries(instance.wireType, instance.payload, entries);
-                    !read) {
-                    return read;
-                }
-            }
-        }
-
-        const KeyedEntry* now = nullptr;
-        for (const KeyedEntry& entry : entries.entries) {
-            if (SameBytes(entry.key, key.key.View())) {
-                now = &entry;
-                break;
-            }
+        while (nextEntry < entries.entries.Size() &&
+               BytesLess(entries.entries[nextEntry].key, wire)) {
+            ++nextEntry;
         }
 
         // 인스턴스에 있으면 지금 값으로 넣기·쓰기, 없으면 지움이다(원형에 없어도 — 3.5절 D16).
-        auto added = now != nullptr ? AddKey(path, key.keyKind, key.key.View(), false,
-                                             set ? 0u : entries.valueWire, now->value)
-                                    : AddKey(path, key.keyKind, key.key.View(), true, 0, {});
+        const bool exists =
+            nextEntry < entries.entries.Size() && SameBytes(entries.entries[nextEntry].key, wire);
+        auto added = exists ? AddKey(path, kind, wire, false, set ? 0u : entries.valueWire,
+                                     entries.entries[nextEntry].value)
+                            : AddKey(path, kind, wire, true, 0, {});
         if (!added) {
             return added;
         }
     }
 
-    return unusable ? AddBodyIssue(node_, PrefabOverrideEntryKind::Key) : Result<void>::Success();
+    return Result<void>::Success();
 }
 
 bool Collector::DroppedBySpawn(const RecordEventBinding& binding) noexcept {
