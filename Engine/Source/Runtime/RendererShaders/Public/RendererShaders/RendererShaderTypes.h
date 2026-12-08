@@ -137,6 +137,17 @@ ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel
 // HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
 // closest), dispatch별 상수는 HzbBuildConstants다.
 ROCKS_SHADER_TYPE_NAME(HzbBuildComputeType, "HzbBuildCompute");
+// sky light capture CS 넷(30.2절 RS7a1 — SkyLightCapture.rsf, 쓰기 대상 captureTarget·cubeTarget·
+// irradianceTarget, group 한 변 8)이다.
+ROCKS_SHADER_TYPE_NAME(SkyCaptureComputeType, "SkyCaptureCompute");
+ROCKS_SHADER_TYPE_NAME(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
+ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
+inline constexpr char SkyCaptureTargetName[] = "captureTarget";
+inline constexpr char SkyCubeTargetName[] = "cubeTarget";
+inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";
+inline constexpr char SkyCubeSourceName[] = "cubeSource";
+inline constexpr uint32 SkyLightGroupSide = 8;
 
 inline constexpr char HzbFurthestSourceName[] = "HzbFurthestSource";
 inline constexpr char HzbClosestSourceName[] = "HzbClosestSource";
