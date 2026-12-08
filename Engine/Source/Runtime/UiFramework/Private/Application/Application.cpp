@@ -3,6 +3,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 
 namespace rocks::ui {
 
@@ -59,6 +60,20 @@ void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept
     // 지역 캐시(CachePanel)는 테마 revision이 바뀌어야 다시 기록한다.
     ++themeRevision_;
     cache_.SetTheme(&theme_, themeRevision_);
+}
+
+Result<void> Application::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetAssetResolver(resolver);
+    return Result<void>::Success();
+}
+
+UiAssetResolver* Application::GetAssetResolver() const noexcept {
+    return host_ ? host_->AssetResolver() : nullptr;
 }
 
 void Application::SyncVectorRevision() noexcept {
@@ -327,6 +342,14 @@ void InvalidateSubtreeLayout(Element& element) noexcept {
 } // namespace
 
 void Application::SyncStyleRevision() noexcept {
+    // 에셋이 Ready·Failed가 되면 크기가 바뀌므로 해석기 revision을 스타일 revision에 더한다
+    // (Docs/Design/UiToolkit 41.16절 3항 — 드문 일이라 전체 다시 측정으로 충분하다).
+    if (host_) {
+        if (const UiAssetResolver* assets = host_->AssetResolver()) {
+            host_->SetAssetRevision(assets->Revision());
+        }
+    }
+
     const uint64 revision = host_ ? host_->StyleRevision() : 0;
     if (revision == styleRevision_) {
         return;

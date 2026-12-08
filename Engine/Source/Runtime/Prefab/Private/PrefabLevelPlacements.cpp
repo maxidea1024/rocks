@@ -257,16 +257,31 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     }
 
     const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
-    auto archetype = archetypes.resolve(placement.prefab.asset, failure, archetypes.user);
-    if (!archetype) {
-        return fail(archetype.Error());
+    auto source = archetypes.resolve(placement.prefab.asset, failure, archetypes.user);
+    if (!source) {
+        return fail(source.Error());
     }
 
-    if (archetype.Value().Get() == nullptr) {
+    const SharedPtr<const PrefabArchetype>& archetype = source.Value().archetype;
+    const AssetLease& lease = source.Value().lease;
+    if (archetype.Get() == nullptr) {
         return fail(ErrorCode::InvalidArgument);
     }
 
-    const bool revisionChanged = archetype.Value()->ResolvedRevision() != placement.baseRevision;
+    // 공급 계약: 원형·lease는 배치 에셋의 것이다(다르면 다른 에셋이 펼쳐진다).
+    if (archetype->Asset() != placement.prefab.asset ||
+        (lease.IsValid() && lease.Asset() != placement.prefab.asset)) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab {Prefab} placement {Instance} was supplied another asset's archetype or "
+                   "lease",
+                   placement.prefab.asset.value, placement.instanceGuid);
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    // baseRevision은 Editor 구성 값이라 Cooked 구성 원형과는 늘 다르다(구성이 열쇠에 든다 —
+    // 14.7절 PF5e3). 쿠킹 레벨의 갱신 판정은 PF8 쿠킹이 맡는다.
+    const bool revisionChanged = archetype->Configuration() == ClassDefaultsConfiguration::Editor &&
+                                 archetype->ResolvedRevision() != placement.baseRevision;
     if (revisionChanged) {
         Log::Warning(prefab_level_placements::LogPrefabPlacement,
                      "Prefab {Prefab} placement {Instance} was saved against another revision; "
@@ -282,8 +297,10 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;
-    auto spawned =
-        SpawnPrefabArchetype(placements.Prefabs(), archetype.Value(), params, {}, nullptr, failure);
+    // lease가 있으면(게임 형태) 장부가 사본을 쥐어 상주가 펼친 Actor 수명을 따른다.
+    auto spawned = lease.IsValid() ? SpawnPrefab(placements.Prefabs(), lease, params, failure)
+                                   : SpawnPrefabArchetype(placements.Prefabs(), archetype, params,
+                                                          {}, nullptr, failure);
     if (!spawned) {
         return fail(spawned.Error());
     }
@@ -298,6 +315,59 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     }
 
     return Out::Success(spawned.Value().instance);
+}
+
+namespace prefab_level_placements {
+
+Result<PrefabPlacementSource> ResolveResident(AssetId asset, AssetDiagnostic* failure,
+                                              void* user) noexcept {
+    using Out = Result<PrefabPlacementSource>;
+    PrefabWorld& prefabs = *static_cast<PrefabWorld*>(user);
+    auto fail = [&](ErrorCode error) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+            failure->asset = asset;
+        }
+
+        return Out::Failure(error);
+    };
+
+    AssetManager* assets = prefabs.Assets();
+    if (assets == nullptr) {
+        return fail(ErrorCode::Unsupported);
+    }
+
+    auto lease = assets->AcquireResidentLease(asset);
+    if (!lease) {
+        if (lease.Error() == ErrorCode::NotReady) {
+            Log::Error(LogPrefabPlacement,
+                       "Prefab {Prefab} is not resident; level placements expand only prefabs "
+                       "that the level holds as hard dependencies (PrefabPlacementNotResident)",
+                       asset.value);
+        }
+
+        return fail(lease.Error());
+    }
+
+    auto archetype = GetLeasedPrefabArchetype(prefabs, lease.Value(), failure);
+    if (!archetype) {
+        return Out::Failure(archetype.Error());
+    }
+
+    PrefabPlacementSource source;
+    source.archetype = Move(archetype.Value());
+    source.lease = Move(lease.Value());
+    return Out::Success(Move(source));
+}
+
+} // namespace prefab_level_placements
+
+PrefabPlacementArchetypes MakeResidentPrefabArchetypes(PrefabWorld& prefabs) noexcept {
+    PrefabPlacementArchetypes archetypes;
+    archetypes.resolve = &prefab_level_placements::ResolveResident;
+    archetypes.user = &prefabs;
+    return archetypes;
 }
 
 } // namespace rocks

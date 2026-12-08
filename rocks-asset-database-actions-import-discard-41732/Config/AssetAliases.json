@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "aliases": [
+    {
+      "path": "/Game/Leaf",
+      "asset": "5e570000-a55e-7000-0000-000000000af4",
+      "created": "2022-09-28T22:13:20Z",
+      "days": 90
+    }
+  ]
+}

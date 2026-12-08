@@ -65,6 +65,12 @@ uint32 VmSession::WaitRoot(uint32 index) const noexcept {
 }
 
 void VmSession::EndWaitNotice(Wait& wait) noexcept {
+    // 더 받지 않는 대기는 발행자 청취 수에서 뺀다(HasListeners — 13장 17.7절).
+    if (wait.listening) {
+        wait.listening = false;
+        DropListener(wait.publisher);
+    }
+
     // reload 확정 전에도 바로 알린다: 대기는 reload 되돌리기가 복원하지 않는다(연결과 다르다).
     if (!wait.noticed) {
         return;
@@ -276,10 +282,17 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
         return 0;
     }
 
-    // 엔진 Event 대기는 연결과 같은 host 구독을 쓴다(d1b1): 통지가 실패(할당)하면 대기를
-    // 돌려놓고 실패한다.
+    // 발행자 청취 수에 넣는다(HasListeners — 13장 17.7절). 엔진 Event 대기는 연결과 같은 host
+    // 구독을 쓴다(d1b1): 통지가 실패(할당)하면 대기를 돌려놓고 실패한다.
+    if (!AddListener(publisher)) {
+        FreeWaitTree(index);
+        error = ErrorCode::OutOfMemory;
+        return 0;
+    }
+
     if (binding != 0 && host_ != nullptr) {
         if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+            DropListener(publisher);
             FreeWaitTree(index);
             error = noticed.Error();
             return 0;
@@ -290,6 +303,7 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
     wait.publisher = publisher;
     wait.key = key;
     wait.binding = binding;
+    wait.listening = true;
     wait.noticed = binding != 0 && host_ != nullptr;
     wait.connectionOrder = nextOrder_++;
     wait.afterSequence = itemSequence_;
