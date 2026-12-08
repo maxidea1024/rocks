@@ -212,6 +212,9 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         event.triggerChance = source.triggerChance;
         event.triggerOnDedicatedServer = source.triggerOnDedicatedServer;
         event.triggerOnFollower = source.triggerOnFollower;
+        event.triggerWeightThreshold = source.triggerWeightThreshold;
+        event.filterType = source.filterType;
+        event.filterLod = source.filterLod;
         out.droppedProperties += source.droppedProperties;
         if (!out.events.TryPushBack(event)) {
             return OutOfMemory(context);

@@ -94,7 +94,10 @@ TEST(Clip_PackageRoundTripResaveIdentical) {
         Package* loadedPackage = asset_test::Pointer<Package>(*env.target, first.package);
         REQUIRE(loaded != nullptr && loadedPackage != nullptr);
         CHECK(loaded->events.Size() == 2 && loaded->events[1].triggerOnFollower &&
-              loaded->events[1].duration == 0.5f);
+              loaded->events[1].duration == 0.5f &&
+              loaded->events[1].triggerWeightThreshold == 0.25f &&
+              loaded->events[1].filterType == ClipEventFilterType::Lod &&
+              loaded->events[1].filterLod == 2);
         // 동기 마커 track은 EditorOnly다(7.1절 — 쿠킹 패키지에는 기본값 0으로 돌아온다).
         CHECK(loaded->syncMarkers.Size() == 2 &&
               loaded->syncMarkers[1].track == (kind == PackageKind::Editor ? 1 : 0));

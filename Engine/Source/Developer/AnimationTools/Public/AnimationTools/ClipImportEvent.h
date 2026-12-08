@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationClip.h>
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
@@ -18,6 +19,9 @@ struct ClipImportEvent {
     bool triggerOnDedicatedServer = true;
     bool triggerOnFollower = false;
     uint32 droppedProperties = 0;
+    float triggerWeightThreshold = ClipEventDefaultTriggerWeightThreshold;
+    ClipEventFilterType filterType = ClipEventFilterType::NoFiltering;
+    int32 filterLod = 0;
 };
 
 } // namespace rocks
