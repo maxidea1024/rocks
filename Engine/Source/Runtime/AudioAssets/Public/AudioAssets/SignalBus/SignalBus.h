@@ -35,7 +35,8 @@ public:
         (void)allocator;
     }
 
-    ROCKS_PROPERTY() SignalBusChannels channels = SignalBusChannels::Mono;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus")
+    SignalBusChannels channels = SignalBusChannels::Mono;
 
     // 스냅숏이다(키 = 이 객체의 AudioObjectKey). allocator는 스레드 안전하고 엔진보다 오래 살아야
     // 한다. 오류: 채널 범위 밖 InvalidArgument, 할당 실패.

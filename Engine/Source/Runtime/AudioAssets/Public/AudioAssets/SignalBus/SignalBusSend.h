@@ -25,24 +25,42 @@ struct SignalBusSend {
     explicit SignalBusSend(Allocator& allocator) noexcept : levelCurve(allocator) {
     }
 
-    ROCKS_PROPERTY() MixBusSendLevelMethod levelMethod = MixBusSendLevelMethod::Constant;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Level Control Method")
+    MixBusSendLevelMethod levelMethod = MixBusSendLevelMethod::Constant;
     // 대상 신호 버스(UE AudioBus)와 대상 신호 버스 사운드(UE SoundSourceBus — 그 사운드의 버스)다.
-    ROCKS_PROPERTY() ObjectRef<SignalBus> signalBus;
-    ROCKS_PROPERTY() ObjectRef<SignalBusSound> sound;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send") ObjectRef<SignalBus> signalBus;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Signal Bus Sound")
+    ObjectRef<SignalBusSound> sound;
     // Constant level(≥ 0 — 계산은 [0, 1])이다.
-    ROCKS_PROPERTY() float level = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Level", Min = 0,
+                   ShowIf = "levelMethod == MixBusSendLevelMethod::Constant")
+    float level = 1.0f;
     // DistanceLinear level 범위와 거리 방법의 거리 범위(cm, ≥ 0 — UE 기본 100·1000)다.
-    ROCKS_PROPERTY() float minLevel = 0.0f;
-    ROCKS_PROPERTY() float maxLevel = 1.0f;
-    ROCKS_PROPERTY() float minDistance = DefaultMixBusSendMinDistance;
-    ROCKS_PROPERTY() float maxDistance = DefaultMixBusSendMaxDistance;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Level Min", Min = 0,
+                   ShowIf = "levelMethod == MixBusSendLevelMethod::DistanceLinear")
+    float minLevel = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Level Max", Min = 0,
+                   ShowIf = "levelMethod == MixBusSendLevelMethod::DistanceLinear")
+    float maxLevel = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Distance Min", Min = 0,
+                   Units = "Centimeters", ShowIf = "levelMethod != MixBusSendLevelMethod::Constant")
+    float minDistance = DefaultMixBusSendMinDistance;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Send Distance Max", Min = 0,
+                   Units = "Centimeters", ShowIf = "levelMethod != MixBusSendLevelMethod::Constant")
+    float maxDistance = DefaultMixBusSendMaxDistance;
     // DistanceCurve 곡선(X = 정규화 거리 0–1)이다.
-    ROCKS_PROPERTY() FloatCurveSource levelCurve;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus Send", DisplayName = "Custom Send Level Curve",
+                   ShowIf = "levelMethod == MixBusSendLevelMethod::DistanceCurve")
+    FloatCurveSource levelCurve;
     // send 필터(Hz, 20–20000)다.
-    ROCKS_PROPERTY() bool lowPassEnabled = false;
-    ROCKS_PROPERTY() float lowPassHz = MaxMixBusSendFilterHz;
-    ROCKS_PROPERTY() bool highPassEnabled = false;
-    ROCKS_PROPERTY() float highPassHz = MinMixBusSendFilterHz;
+    ROCKS_PROPERTY(Edit, Category = "HPF/LPF", InlineToggle) bool lowPassEnabled = false;
+    ROCKS_PROPERTY(Edit, Category = "HPF/LPF", DisplayName = "LPF Cutoff", Min = 20, Max = 20000,
+                   Step = 0.1, Units = "Hertz", EnableIf = "lowPassEnabled")
+    float lowPassHz = MaxMixBusSendFilterHz;
+    ROCKS_PROPERTY(Edit, Category = "HPF/LPF", InlineToggle) bool highPassEnabled = false;
+    ROCKS_PROPERTY(Edit, Category = "HPF/LPF", DisplayName = "HPF Cutoff", Min = 20, Max = 20000,
+                   Step = 0.1, Units = "Hertz", EnableIf = "highPassEnabled")
+    float highPassHz = MinMixBusSendFilterHz;
 };
 
 // send 하나를 값으로 평탄화한다(대상마다 하나 — out에 0–2개를 붙인다). 둘 다 비면 Warning과 함께
