@@ -16,8 +16,6 @@ class StackPanel;
 
 // 단축키 표 값이다(Docs/Design/UiToolkit 34.7절 — UE InputBindingEditorModule 402–449행).
 inline constexpr float BindingNameMinWidth = 500.0f;
-// 주·보조 chord 칸 사이 여백(왼 1, 오른 9 — UE (1, 0, 9, 0))이다.
-inline constexpr Vec4 BindingChordGap{1.0f, 0.0f, 9.0f, 0.0f};
 inline constexpr StringView BindingResetAllLabel = "Reset All";
 inline constexpr StringView BindingResetAllQuestion =
     "Reset all keyboard shortcuts to their defaults?";
@@ -88,6 +86,12 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    // 행·머리 여백, 묶음 들여쓰기, chord 칸 사이, 위 줄 간격을 테마 키("CommandBindingTable.*" —
+    // Docs/Design/UiToolkit 42.7절 UWS3a2)로 받는다. 바뀌면 행을 다음 프레임에 다시 짓는다. 확인
+    // 팝업은 열 때 키를 읽는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     struct CommandRef {
         const CommandSet* set = nullptr;
@@ -105,6 +109,16 @@ private:
     Result<void> AddCommandRow(const CommandSet& set, const CommandInfo& info) noexcept;
     void RefreshRows() noexcept;
     Result<SharedPtr<Element>> MakeConfirmPanel() noexcept;
+    // host가 없으면 붙은 집합에서 찾는다(붙기 전이면 기본 단계 값).
+    struct Spacing {
+        Vec4 row{};
+        Vec4 header{};
+        Vec4 chordGap{};
+        float bundleIndent = 0;
+        float topGap = 0;
+        bool operator==(const Spacing&) const noexcept = default;
+    };
+    Spacing ResolveSpacing(const UiHostServices* host) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -122,6 +136,10 @@ private:
     SharedPtr<MenuAnchor> resetAll_;
     SharedPtr<Button> resetAllOk_;
     SharedPtr<StackPanel> list_;
+    // 위 줄(검색·Reset All)과 스크롤 칸이다(자식이 쥔다 — 위 줄 간격을 다시 넣는다).
+    StackPanel* top_ = nullptr;
+    Element* scroll_ = nullptr;
+    Spacing spacing_{};
     SharedPtr<UiTimer> rebuildTimer_;
 };
 
