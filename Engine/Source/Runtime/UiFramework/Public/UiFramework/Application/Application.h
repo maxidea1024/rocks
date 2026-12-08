@@ -94,6 +94,12 @@ public:
     // 사용 예:
     //   app.SetTextContextProvider(&textService);
     void SetTextContextProvider(TextContextProvider* provider) noexcept;
+    // 공급자(없으면 기본 공급자)의 문맥을 호스트에 옮긴다(revision이 바뀐 때만 — 요소는 다음
+    // 측정에서 다시 푼다). PrepareLayout이 부르고, 배치를 건너뛰는 창(최소화)의 제목을 맞추는 창
+    // 호스트도 부른다(Docs/Design/Localization 9.2b절 LZ2b5). 호스트 서비스가 아직 없으면(루트·창
+    // 서비스를 단 적 없음) 아무것도 하지 않고, 공급자가 없으면 호스트 문맥을 비운다. 공급자가 무효
+    // 문맥을 돌려주면 Fatal이다(공급자 계약 위반).
+    void SyncTextContext() noexcept;
 
     // 창의 텍스트 입력 서비스다(Docs/Design/UiToolkit 19.2절). 창 호스트가 한 번 부르고,
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
@@ -673,8 +679,6 @@ private:
                                    const SharedPtr<Element>& scope) noexcept;
     // 스타일이 바뀌었으면 테마 revision을 올리고 트리 전체 측정을 다시 하게 한다.
     void SyncStyleRevision() noexcept;
-    // 공급자(없으면 기본 공급자)의 문맥을 호스트에 옮긴다(revision이 바뀐 때만).
-    void SyncTextContext() noexcept;
     TextContextProvider* textProvider_ = nullptr;
     SharedPtr<StyleRegistry> styles_;
     uint64 styleRevision_ = 0;

@@ -11,6 +11,7 @@
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 #include <UiFramework/Layout/ScaleLayer.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -731,18 +732,22 @@ Result<SharedPtr<Element>> MakeTitleBar(GalleryContext& context,
     const WindowStyle& style = DefaultWindowStyle();
     auto title = MakeText(context, sample.title, style.title.font);
     auto bar = SharedPtr<WindowTitleBar>::TryMake(context.allocator, context.allocator);
-    if (const ErrorCode error = FirstError(title, bar); error != ErrorCode::None) {
+    auto made =
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+    if (const ErrorCode error = FirstError(title, bar, made); error != ErrorCode::None) {
         return Result<SharedPtr<Element>>::Failure(error);
     }
 
-    GalleryContext* target = &context;
+    // 창 단추 툴팁은 묶인 레이블이다(언어 전환을 따른다 — Docs/Design/Localization 9.2b절 LZ2b5).
+    Allocator* allocator = &context.allocator;
+    const SharedPtr<TextShaper> shaper = made.Value();
     auto built = bar.Value()->Construct(
         {.title = title.Value(),
          .canMaximize = sample.canMaximize,
          .makeLabel =
-             Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>::CreateLambda(
-                 [target](StringView text, const FontStyle& font) noexcept {
-                     return MakeText(*target, text, font);
+             Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)>::CreateLambda(
+                 [allocator, shaper](const Text& text, const FontStyle& font) noexcept {
+                     return MakeStyledLabel(*allocator, shaper, text, font);
                  })});
     if (!built) {
         return Result<SharedPtr<Element>>::Failure(built.Error());
