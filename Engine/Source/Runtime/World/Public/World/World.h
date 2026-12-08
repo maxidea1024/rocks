@@ -643,6 +643,36 @@ public:
     // 넘어간다(WorldStats::deferredDestroyFrames). Settle·EndPlay·Shutdown의 정리는 빌 때까지 한다.
     static constexpr uint32 MaxFrameDestroyRounds = 64;
 
+    // 스크립트 진입 경계를 알린다(Docs/Design/EngineRuntime 7.4절 ERD104 — 스크립트 bridge 전용,
+    // World 스레드). 진입 계수가 0보다 크면 DestroyActor·DestroyComponent·Actor·Component
+    // SetEnabled는 검사만 하고 World 큐에 넣는다(성공). 파괴 대상은 적용 때까지 살아 있고 Tick도
+    // 돌며, 활성 전환은 원하는 값만 바로 바뀌고 hook·실효 상태는 적용 때 바뀐다. 적용은 스크립트
+    // 단계 끝(World 내부 창 — phase dispatch·시작 처리·엔진 단계 콜백·파괴 정리 round)이고, 창
+    // 밖이면 가장 바깥 EndScriptEntry다. 진입은 중첩할 수 있고 짝이 맞아야 한다(계수가 0일 때
+    // End는 계약 위반 Fatal). 진입 안에서 Shutdown·EndPlay는 Fatal, DestroyLevel은 WrongContext다.
+    //
+    // 사용 예(bridge가 스크립트 hook을 부를 때):
+    //   world.BeginScriptEntry();
+    //   RunScriptHook(...); // 안에서 낸 파괴·활성 전환은 미뤄진다
+    //   world.EndScriptEntry();
+    void BeginScriptEntry() noexcept;
+    void EndScriptEntry() noexcept;
+
+    // 스크립트 진입 안인지다(계수 > 0).
+    bool InScriptEntry() const noexcept {
+        return scriptEntryDepth_ != 0;
+    }
+
+    // 적용을 기다리는 지연 변경 수다(시험·진단 — 같은 대상·같은 종류는 하나).
+    usize DeferredChangeCount() const noexcept {
+        return deferredChanges_.Size();
+    }
+
+    // 지연 변경 적용 한 번이 도는 최대 round 수다(7.4절 ERD104 — SL 9.3절). round 하나는 그 round
+    // 시작 때 큐에 있던 항목만큼이고, 다 쓰면 남은 항목은 다음 창 끝이나 그 프레임 파괴 정리 앞에
+    // 적용한다(WorldStats::deferredChangeApplies).
+    static constexpr uint32 MaxChangeApplyRounds = 64;
+
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
     //
@@ -1277,6 +1307,8 @@ private:
         bool startDeferred = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
+        // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
+        uint8 changeQueued = 0;
         // Level 배열에서의 위치다(파괴가 끝 원소와 바꿔 O(1)로 뗀다 — 게임 World의 Level 배열
         // 순서는 정하지 않는다). spawnedList면 spawnedActors_, 아니면 actors_의 자리다.
         uint32 levelPosition = 0;
@@ -1310,6 +1342,8 @@ private:
         bool bypassQueued = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyComponent(component, hold)).
         bool discardOnDestroy = false;
+        // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ActorRecord와 같다).
+        uint8 changeQueued = 0;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -1341,6 +1375,44 @@ private:
 
         HookScope(const HookScope&) = delete;
         HookScope& operator=(const HookScope&) = delete;
+
+        World& owner;
+    };
+
+    // 지연 변경 창이다(7.4절 ERD104): 가장 바깥 창이 닫힐 때 큐를 적용한다(적용 중·종료 정리
+    // 중이면 적용하지 않는다). 창 안의 진입 끝은 적용하지 않는다.
+    struct ChangeWindow {
+        explicit ChangeWindow(World& world) noexcept : owner(world) {
+            ++owner.changeWindowDepth_;
+        }
+
+        ~ChangeWindow() {
+            if (--owner.changeWindowDepth_ == 0) {
+                owner.ApplyDeferredChangesAtBoundary();
+            }
+        }
+
+        ChangeWindow(const ChangeWindow&) = delete;
+        ChangeWindow& operator=(const ChangeWindow&) = delete;
+
+        World& owner;
+    };
+
+    // 종료 정리(Shutdown·EndPlay) 범위다: 그동안 창 끝·진입 끝은 적용하지 않고, 가장 바깥 범위가
+    // 끝날 때 남은 지연 변경을 모두 버린다(버린 수 Info — 대상은 어차피 Disable → Destroy된다).
+    struct ChangeTermination {
+        explicit ChangeTermination(World& world) noexcept : owner(world) {
+            ++owner.changeTerminationDepth_;
+        }
+
+        ~ChangeTermination() {
+            if (--owner.changeTerminationDepth_ == 0) {
+                owner.DropDeferredChanges();
+            }
+        }
+
+        ChangeTermination(const ChangeTermination&) = delete;
+        ChangeTermination& operator=(const ChangeTermination&) = delete;
 
         World& owner;
     };
@@ -1435,6 +1507,49 @@ private:
     static bool TicksActive(const Component& component) noexcept;
     Result<void> SetActorEnabled(ObjectHandle actor, bool enabled) noexcept;
     Result<void> SetComponentEnabled(ObjectHandle component, bool enabled) noexcept;
+    // 원하는 값(enabled_)에 hook·실효 상태를 지금 맞춘다(지연 없는 활성 전환 — 적용 루프와 진입
+    // 밖 요청이 쓴다).
+    Result<void> ApplyActorEnabled(ObjectHandle actor) noexcept;
+    Result<void> ApplyComponentEnabled(ObjectHandle component) noexcept;
+    // Component를 지금 파괴 대기로 바꾼다(지연 없는 DestroyComponent — 생성 실패 경로·적용 루프).
+    Result<void> MarkComponentDestroy(ObjectHandle component) noexcept;
+    // DestroyComponent의 검사다: 큐에 넣을 대상이면 참, 이미 파괴 대기면 거짓, 아니면 그 오류.
+    Result<bool> CheckComponentDestroy(ObjectHandle component) noexcept;
+
+    // 지연 변경 종류다(7.4절 ERD104). 적용은 round마다 Enable 먼저, Destroy 나중이다.
+    enum class DeferredChangeKind : uint8 {
+        Enable,
+        Destroy
+    };
+
+    struct DeferredChange {
+        ObjectHandle object;
+        DeferredChangeKind kind = DeferredChangeKind::Enable;
+        bool actor = false;
+    };
+
+    static constexpr uint8 ChangeQueuedBit(DeferredChangeKind kind) noexcept {
+        return static_cast<uint8>(1u << static_cast<uint8>(kind));
+    }
+
+    // 지금 요청을 미루는지다(스크립트 진입 안이거나 적용 중 — 적용이 낳은 요청은 다음 round).
+    bool DefersChanges() const noexcept {
+        return scriptEntryDepth_ != 0 || changeApplying_;
+    }
+
+    // 검사를 통과한 요청을 큐에 넣는다(같은 대상·같은 종류는 하나). 오류: 할당 실패.
+    Result<void> DeferChange(ObjectHandle object, DeferredChangeKind kind, bool actor) noexcept;
+    // 두 큐에 객체 objects개 몫(종류 둘)의 용량을 확보한다(Spawn·AddComponent·편입·복원).
+    bool ReserveDeferredChanges(usize objects) noexcept;
+    // 창·진입 끝: 적용 중·종료 정리 중이 아니고 큐가 있으면 적용한다.
+    void ApplyDeferredChangesAtBoundary() noexcept;
+    // 큐를 최대 MaxChangeApplyRounds round 적용한다(넘기면 남긴다 — 넘김 경고·요약).
+    void ApplyDeferredChanges() noexcept;
+    void ApplyDeferredChange(const DeferredChange& change) noexcept;
+    // 모으는 쪽 큐를 적용 중 큐로 옮기고 객체의 '큐에 있음' 비트를 지운다.
+    void TakeDeferredChanges() noexcept;
+    // 남은 지연 변경을 모두 버린다(종료 정리 끝 — 버린 수 Info).
+    void DropDeferredChanges() noexcept;
     Result<void> SetActorTickEnabled(ObjectHandle actor, bool enabled) noexcept;
     Result<void> SetComponentTickEnabled(ObjectHandle component, bool enabled) noexcept;
     // Initialize: 설정 문맥에서 충돌 profile 표를 만든다(없으면 빈 표). 오류: 할당 실패.
@@ -1776,6 +1891,17 @@ private:
     uint32 deferredDestroyFrames_ = 0;
     // 지금 이어지는 넘김의 프레임 수다(0이면 넘김 없음 — 끝날 때 요약 경고에 쓴다).
     uint32 destroyCarryFrames_ = 0;
+    // 지연 변경 큐다(7.4절 ERD104): 모으는 쪽과 적용 중인 round(적용 중 요청은 모으는 쪽 — 다음
+    // round). 용량은 생성 경로가 미리 잡는다(ReserveDeferredChanges).
+    Array<DeferredChange> deferredChanges_{allocator_};
+    Array<DeferredChange> applyingChanges_{allocator_};
+    uint32 scriptEntryDepth_ = 0;
+    uint32 changeWindowDepth_ = 0;
+    uint32 changeTerminationDepth_ = 0;
+    bool changeApplying_ = false;
+    // 적용이 round 상한을 다 써 남긴 누적 횟수와 지금 이어지는 넘김 횟수다(0이면 넘김 없음).
+    uint32 deferredChangeApplies_ = 0;
+    uint32 changeCarryApplies_ = 0;
     // (객체 slot × 4 + hook) → 선언이다. 순환 검사 방문 번호와 탐색 스택은 재사용한다.
     HashMap<uint64, TickDeclarations> tickDeclarations_{allocator_};
     uint32 tickDeclarationMark_ = 0;

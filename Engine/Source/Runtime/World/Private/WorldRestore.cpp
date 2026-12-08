@@ -190,7 +190,8 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     // AddComponent와 같은 용량이다(Component 하나는 각 큐에 많아야 한 번 들어간다).
     if (!destroyComponents_.TryEnsureCapacity(componentCount_ + 1) ||
         !pendingComponentStart_.TryEnsureCapacity(componentCount_ + 1) ||
-        !record->components.TryEnsureCapacity(record->components.Size() + 1)) {
+        !record->components.TryEnsureCapacity(record->components.Size() + 1) ||
+        !ReserveDeferredChanges(1)) {
         return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
 

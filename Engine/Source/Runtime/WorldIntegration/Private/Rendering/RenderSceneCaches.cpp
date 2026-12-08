@@ -5,7 +5,8 @@ namespace rocks {
 RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager,
                                      render::RenderLane& lane,
                                      TextureRenderCache& textures) noexcept
-    : meshes_(allocator, manager, lane), materials_(allocator, manager, textures) {
+    : meshes_(allocator, manager, lane), materials_(allocator, manager, textures),
+      textures_(textures) {
 }
 
 Result<void> RenderSceneCaches::AcquireMesh(AssetId mesh) noexcept {
@@ -30,6 +31,18 @@ void RenderSceneCaches::ReleaseMaterial(AssetId material) noexcept {
 
 bool RenderSceneCaches::FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept {
     return materials_.Find(material, out);
+}
+
+Result<void> RenderSceneCaches::AcquireTexture(AssetId texture) noexcept {
+    return textures_.Acquire(texture);
+}
+
+void RenderSceneCaches::ReleaseTexture(AssetId texture) noexcept {
+    (void)textures_.Release(texture);
+}
+
+bool RenderSceneCaches::FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept {
+    return textures_.Find(texture, out);
 }
 
 uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices) noexcept {

@@ -166,6 +166,7 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
 
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
                                               platform::Window& window, PanelRegistry& panels,
+                                              ShellLayout& layout,
                                               const PanelLabelFactory& makeLabel,
                                               const ShellTexts& texts) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
@@ -197,6 +198,7 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
 
     platform::Window* owner = &window;
     PanelRegistry* registry = &panels;
+    ShellLayout* layouts = &layout;
     const ShellTexts* strings = &texts;
     auto added = bar.Value()->AddMenu(
         Text::FromValue(texts.Get(ShellText::MenuFile)),
@@ -228,7 +230,9 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
     if (added) {
         added = bar.Value()->AddMenu(
             Text::FromValue(texts.Get(ShellText::MenuWindow)),
-            ui::MenuFill::CreateLambda([registry](ui::MenuBuilder& menu) noexcept -> Result<void> {
+            ui::MenuFill::CreateLambda([registry, layouts,
+                                        strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
+                // 패널 목록이다(열려 있으면 체크 표시 — UE Window 메뉴처럼 누르면 열고 앞으로).
                 for (usize index = 0; index < registry->Count(); ++index) {
                     const StringView id = registry->IdAt(index);
                     menu.AddEntry(
@@ -239,9 +243,38 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
                                               "Panel '{Panel}' could not be opened ({Error})", id,
                                               ErrorCodeName(opened.Error()));
                              }
-                         })});
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [registry, id]() noexcept { return registry->IsOpen(id); }),
+                         .check = ui::MenuCheckKind::Check});
                 }
 
+                // 배치 저장·되돌리기다(20.4절 4 — 실패는 Warning, 실행을 멈추지 않는다).
+                menu.AddSeparator();
+                menu.AddEntry(
+                    Text::FromValue(strings->Get(ShellText::WindowSaveLayout)),
+                    {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
+                         if (auto saved = layouts->Save(); !saved) {
+                             Log::Warning(LogEditorFramework,
+                                          "The panel layout could not be saved ({Error})",
+                                          ErrorCodeName(saved.Error()));
+                         }
+                     }),
+                     .canExecute = Delegate<bool()>::CreateLambda(
+                         [layouts]() noexcept { return layouts->CanSave(); }),
+                     .toolTip = Text::FromValue(strings->Get(ShellText::WindowSaveLayoutToolTip))});
+                menu.AddEntry(Text::FromValue(strings->Get(ShellText::WindowResetLayout)),
+                              {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
+                                   if (auto reset = layouts->Reset(); !reset) {
+                                       Log::Warning(LogEditorFramework,
+                                                    "The panel layout could not be reset ({Error})",
+                                                    ErrorCodeName(reset.Error()));
+                                   }
+                               }),
+                               .canExecute = Delegate<bool()>::CreateLambda(
+                                   [layouts]() noexcept { return layouts->HasDefault(); }),
+                               .toolTip = Text::FromValue(
+                                   strings->Get(ShellText::WindowResetLayoutToolTip))});
                 return Result<void>::Success();
             }));
     }

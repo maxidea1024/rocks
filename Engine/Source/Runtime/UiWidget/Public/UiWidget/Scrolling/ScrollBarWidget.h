@@ -28,7 +28,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "offset") float offset_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "thumbSize") float thumbSize_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "horizontal") bool horizontal_ = false;
-    ROCKS_PROPERTY(Transient, Name = "scrolled", Params = "offset") Event<float> scrolled_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "scrolled", Params = "offset")
+    Event<float> scrolled_;
 };
 
 } // namespace rocks::ui

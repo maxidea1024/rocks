@@ -31,9 +31,10 @@ protected:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "checked", Notify) bool checked_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "indeterminate") bool indeterminate_ = false;
-    ROCKS_PROPERTY(Transient, Name = "stateChanged", Params = "state")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "stateChanged", Params = "state")
     Event<WidgetCheckState> stateChanged_;
-    ROCKS_PROPERTY(Transient, Name = "checkStateChanged", Params = "checked") Event<bool> changed_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "checkStateChanged", Params = "checked")
+    Event<bool> changed_;
 };
 
 } // namespace rocks::ui

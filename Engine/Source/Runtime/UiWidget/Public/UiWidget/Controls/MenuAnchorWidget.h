@@ -34,7 +34,8 @@ protected:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "placement") uint8 placement_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "fitInWindow") bool fitInWindow_ = true;
-    ROCKS_PROPERTY(Transient, Name = "openChanged", Params = "open") Event<bool> openChanged_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "menuOpenChanged", Params = "isOpen")
+    Event<bool> openChanged_;
     ROCKS_NATIVE() MenuAnchor::MenuFactory factory_;
 };
 

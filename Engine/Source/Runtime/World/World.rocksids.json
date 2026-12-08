@@ -3258,6 +3258,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ReflectionCaptureComponent::cubemap_",
+      "id": "7d1eeb2105ea4418ba1a164e29113e0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReflectionCaptureComponent::finiteFarPlane_",
       "id": "e3935269c1d54fe8992b899f1922bcc1",
       "aliases": [],
@@ -3638,6 +3645,13 @@
       "kind": "field",
       "name": "rocks::SkyLightComponent::cubemapResolution_",
       "id": "58fb54b0539347c48a826acc3ab3f832",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkyLightComponent::cubemap_",
+      "id": "1a62294b91ea4081922bdbe39710780d",
       "aliases": [],
       "retired": false
     },

@@ -2,6 +2,7 @@
 
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellLayout.h"
 #include "Shell/ShellSelfTest.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -195,6 +196,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 부르지 않는다.
     PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font));
+    // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
+    // 파일을 쓰지 않는다(STD36).
+    const bool headless = args.selfTest || args.snapshot;
+    ShellLayout layout(allocator, *content.Value().area);
+    if (!headless) {
+        if (auto enabled = layout.EnableUserFile(); !enabled) {
+            Log::Error(LogEditorFramework, "The panel layout file could not be set up ({Error})",
+                       ErrorCodeName(enabled.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+    }
+
     ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
@@ -210,10 +223,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
     SharedPtr<ui::MenuBar> menu;
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
-        [&allocator, &panels, &makeLabel, &texts,
+        [&allocator, &panels, &layout, &makeLabel, &texts,
          &menu](ui::Application& app,
                 platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto built = BuildShellMenu(allocator, app, owner, panels, makeLabel, texts);
+            auto built = BuildShellMenu(allocator, app, owner, panels, layout, makeLabel, texts);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
@@ -230,7 +243,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     desc.height = ShellHeight;
     desc.centerInWorkArea = true;
     // 사람 없는 실행과 시작 화면이 있는 실행은 숨긴 채 만든다(시작 화면은 첫 프레임 뒤 넘긴다).
-    const bool headless = args.selfTest || args.snapshot;
     const bool splash = args.splash != nullptr;
     desc.visible = !headless && !splash;
     desc.icons = windowIcons.Images();
@@ -268,8 +280,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 기본 배치를 떠 두고(Reset Layout) 저장 배치를 적용한다. 없거나 거부면 기본 배치가
+    // 남는다(원인은 LayoutFile이 남긴다).
+    if (auto captured = layout.CaptureDefault(); !captured) {
+        Log::Error(LogEditorFramework, "The default panel layout could not be captured ({Error})",
+                   ErrorCodeName(captured.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (auto restored = layout.RestoreSaved(); !restored) {
+        Log::Error(LogEditorFramework, "The saved panel layout could not be restored ({Error})",
+                   ErrorCodeName(restored.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     if (args.selfTest) {
-        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), menu.Get());
+        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
+                                layout, menu.Get());
     }
 
     if (args.snapshot) {
@@ -286,6 +313,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         Log::Error(LogEditorFramework, "The shell loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));
         return ExitCode(ShellExit::LoopFailed);
+    }
+
+    // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
+    // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
+    // 의도다 — 원인은 복원 때 Error로 남았다).
+    if (layout.CanSave()) {
+        if (auto saved = layout.Save(); !saved) {
+            return ExitCode(ShellExit::LayoutSaveFailed);
+        }
     }
 
     return ExitCode(ShellExit::Success);
