@@ -391,6 +391,18 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
         locked ? AssetBrowserImportFailureReason::Locked : AssetBrowserImportFailureReason::Failed;
     const AssetDiagnosticCode diagnostic = report_.diagnostic.code;
     if (!recorded) {
+        // 휴지통 파일이 있는데 단계가 기록되지 않았으면(기록 할당 실패) 되살릴 길이 없으니 휴지통
+        // 경로를 알린다. 휴지통 파일도 없으면 되살릴 것이 없다.
+        if (!trash.IsEmpty()) {
+            Log::Error(LogAssetBrowser,
+                       "The import of '{Source}' failed and the replaced asset '{Path}' was not "
+                       "recorded for undo; it stays in the trash at '{Trash}'",
+                       source, item.target.View(), trash.View());
+            AddImportFailure(source, AssetBrowserImportFailureReason::LeftInTrash, imported.Error(),
+                             diagnostic, trash.View());
+            return ImportStep::Advance;
+        }
+
         Log::Warning(LogAssetBrowser,
                      "The import of '{Source}' failed and the replaced asset '{Path}' left nothing "
                      "to restore",

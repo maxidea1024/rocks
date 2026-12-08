@@ -117,7 +117,25 @@ public:
         const AssetBrowserImportAnswer answer = nextAnswer < conflictAnswers.Size()
                                                     ? conflictAnswers[nextAnswer++]
                                                     : AssetBrowserImportAnswer{};
+        if (defer) {
+            pendingConflict = Move(onAnswer);
+            pendingAnswer = answer;
+            return;
+        }
+
         (void)onAnswer.ExecuteIfBound(answer);
+    }
+
+    // 미룬 충돌 답을 지금 준다(실제 대화상자처럼 나중에 콜백한다 — 한 번 쓰고 지운다).
+    bool ReleaseConflict() noexcept {
+        ImportConflictCallback callback = Move(pendingConflict);
+        return callback.ExecuteIfBound(pendingAnswer);
+    }
+
+    // 미룬 편집 버리기 답을 지금 준다(한 번 쓰고 지운다).
+    bool ReleaseDiscard() noexcept {
+        ConfirmCallback callback = Move(pendingDiscard);
+        return callback.ExecuteIfBound(discardAnswer);
     }
 
     void ShowImportFailures(const AssetBrowserImportFailureList& list) noexcept override {
@@ -169,6 +187,8 @@ public:
     Array<String> failurePaths;
     DeleteCallback pendingDelete;
     ConfirmCallback pendingDiscard;
+    ImportConflictCallback pendingConflict;
+    AssetBrowserImportAnswer pendingAnswer;
     Array<AssetBrowserImportAnswer> conflictAnswers;
     usize nextAnswer = 0;
     usize conflictAsked = 0;
@@ -835,6 +855,75 @@ TEST(AssetBrowserActions_ImportAliasAndDiscard) {
     REQUIRE(actions.ReimportWithFile("/Game/Rock", other.View(), fixture.done.Callback()));
     CHECK(fixture.done.Selected(0, "/Game/Rock") && fixture.fixture.ValueOf(rockId) == 11 &&
           fixture.IdAt("/Game/Rock") == rockId);
+}
+
+TEST(AssetBrowserActions_ImportDeferredAnswers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-deferred", "actions-import-deferred-engine",
+                               true);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    const editor::AssetOperationHistory& history = session.History();
+
+    String rock(env.allocator);
+    String rockOne(env.allocator);
+    String fresh(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=1\n", rockOne));
+    const StringView pair[] = {rock.View(), rockOne.View()};
+    REQUIRE(actions.Import(pair, "/Game", fixture.done.Callback()));
+    const AssetId rockId = fixture.IdAt("/Game/Rock");
+    const AssetId rockOneId = fixture.IdAt("/Game/Rock1");
+    REQUIRE(!rockId.IsNull() && !rockOneId.IsNull());
+    const usize calls = fixture.done.calls;
+
+    // 실제 대화상자처럼 답이 나중에 온다: 기다리는 동안 동작은 Busy, 묶음은 열려 있고, done은
+    // 불리지 않는다. 답하면 다음 파일로 이어지고 applyToAll이 남은 충돌(Rock1)에 쓰인다.
+    prompter.defer = true;
+    REQUIRE(fixture.Put("Rock.trock", "value=4\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=6\n", rockOne));
+    REQUIRE(fixture.Put("Fresh.trock", "value=2\n", fresh));
+    const StringView triple[] = {rock.View(), rockOne.View(), fresh.View()};
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, true}});
+    REQUIRE(actions.Import(triple, "/Game", fixture.done.Callback()));
+    CHECK(prompter.conflictAsked == 1 && prompter.lastMore && actions.IsBusy() &&
+          session.GroupDepth() == 1 && fixture.done.calls == calls);
+    REQUIRE(prompter.ReleaseConflict());
+    CHECK(prompter.conflictAsked == 1 && !actions.IsBusy() && session.GroupDepth() == 0 &&
+          fixture.done.calls == calls + 1);
+    CHECK(fixture.fixture.ValueOf(rockId) == 4 && fixture.fixture.ValueOf(rockOneId) == 6 &&
+          scene.Entry("/Game/Fresh") != nullptr && fixture.done.select.Size() == 3);
+
+    // 편집 버리기 답이 미뤄진 Overwrite: 기다리는 동안 Busy, 답하면 이어서 끝난다.
+    REQUIRE(set.Open(rockId) && set.MarkDirty(rockId));
+    REQUIRE(fixture.Put("Rock.trock", "value=7\n", rock));
+    const StringView rockOnly[] = {rock.View()};
+    const usize discards = prompter.discardAsked;
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, false}});
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    REQUIRE(prompter.ReleaseConflict());
+    CHECK(prompter.discardAsked == discards + 1 && actions.IsBusy() && session.GroupDepth() == 1 &&
+          fixture.done.calls == calls + 1);
+    REQUIRE(prompter.ReleaseDiscard());
+    CHECK(!actions.IsBusy() && session.GroupDepth() == 0 && fixture.done.calls == calls + 2 &&
+          fixture.fixture.ValueOf(rockId) == 7 && fixture.IdAt("/Game/Rock") == rockId);
+
+    // 재임포트의 편집 버리기 답이 미뤄진 경우: 묶음 없이 기다렸다가 이어진다.
+    REQUIRE(set.MarkDirty(rockId));
+    REQUIRE(fixture.Put("Rock.trock", "value=9\n", rock));
+    const usize records = history.UndoCount();
+    const StringView reimport[] = {"/Game/Rock"};
+    REQUIRE(actions.Reimport(reimport, fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discards + 2 && actions.IsBusy() && session.GroupDepth() == 0 &&
+          fixture.done.calls == calls + 2);
+    REQUIRE(prompter.ReleaseDiscard());
+    CHECK(!actions.IsBusy() && fixture.done.calls == calls + 3 &&
+          fixture.fixture.ValueOf(rockId) == 9 && history.UndoCount() == records);
 }
 
 } // namespace asset_browser_actions_tests_file

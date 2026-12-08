@@ -500,6 +500,29 @@ struct alignas(16) AmbientOcclusionPassConstants {
     shader::ShaderUint4 flags;
 };
 
+// Deferred GTAO CS 셋(Combined·공간 필터·upsample)의 dispatch별 상수다(128 byte, Renderer 30.4절
+// RS7c3 — 셰이더는 GroundTruthOcclusion.<멤버>, UE GTAOParams·ScreenSpaceAOParams·View 상수 중 쓰는
+// 칸을 다시 묶음). Renderer/GroundTruthOcclusion.h GtaoParameters로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "GroundTruthOcclusion", RootConstants)
+struct alignas(16) GroundTruthOcclusionConstants {
+    // (cos·sin 프레임 회전, 무작위 offset 더함, Thickness)다.
+    shader::ShaderFloat4 rotation;
+    // (방향 수, sin·cos(π ÷ 방향 수), FalloffEnd)다.
+    shader::ShaderFloat4 angles;
+    // 화면 UV → view(UE View.ScreenToViewSpace)다.
+    shader::ShaderFloat4 screenToView;
+    // (fade 곱, fade 더함, fade 거리, InvTanHalfFov)다.
+    shader::ShaderFloat4 fade;
+    // (1 ÷ 장면 extent x·y, 장면 UV → HZB UV 배율 x·y)다. 이름은 GLSL 예약어 buffer를 피한다.
+    shader::ShaderFloat4 extentScale;
+    // (Power, Intensity, 장면 extent y, 0)이다.
+    shader::ShaderFloat4 adjust;
+    // 장면 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 rect;
+    // (셰이더 품질 0–4, 0, 0, 0)이다.
+    shader::ShaderUint4 flags;
+};
+
 // 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로
 // 읽는다(UE point 샘플러를 texel 계산으로 — HZB R32F는 GLES에서 필터 불가 형식).
 ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionResources")
@@ -509,7 +532,9 @@ struct alignas(16) AmbientOcclusionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     // furthest HZB(22.9.1절 — mip 전체)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
-    // step 입력 setup, upsample 법선·깊이(앞 단계 setup)와 upsample AO(앞 단계 출력)다.
+    // step 입력 setup, upsample 법선·깊이(앞 단계 setup)와 upsample AO(앞 단계 출력)다. GTAO(30.4절
+    // RS7c3)도 이 자원 묶음을 쓴다: 공간 필터·upsample 입력 AO는 downsampledAo, 출력은
+    // aoTarget이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> setupInput;
     GraphTextureParameter<shader::ShaderTexture2D<>> normalsInput;
     GraphTextureParameter<shader::ShaderTexture2D<>> downsampledAo;

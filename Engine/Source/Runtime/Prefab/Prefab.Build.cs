@@ -19,6 +19,7 @@ public sealed class Prefab : EngineModuleRules
     // encoding.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody"];
 
-    // ContentHashing for the subobject node GUID derivation and the content revision hash.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing for the subobject node GUID derivation and the content revision hash, EngineAssets for the game world PrefabSubsystem
+    // that binds the engine AssetManager (PF5e3, like LevelLoader).
+    protected override string[] PrivateDependencies => ["ContentHashing", "EngineAssets"];
 }
