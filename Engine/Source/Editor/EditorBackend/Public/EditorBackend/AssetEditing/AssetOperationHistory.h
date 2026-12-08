@@ -87,6 +87,9 @@ private:
     // 옮긴다(자리는 Reserve가 잡았다).
     void MoveUndoTopToRedo() noexcept;
     void MoveRedoTopToUndo() noexcept;
+    // record(undo_·redo_ 안의 기록)의 단계 index를 뺀다(그 단계의 휴지통 파일을 지우고, 적용된
+    // 단계였으면 applied를 줄인다). 기록이 비어도 버리지 않는다(부르는 쪽이 Drop).
+    void RemoveStep(AssetOperationRecord& record, usize index) noexcept;
     // record(undo_·redo_ 안의 기록)를 버린다(쥔 휴지통 파일을 지운다).
     void Drop(const AssetOperationRecord& record) noexcept;
     // 모든 기록을 버린다(휴지통 파일은 지우지 않는다 — 세션이 휴지통 폴더째 지운다).

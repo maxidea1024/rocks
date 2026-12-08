@@ -15,7 +15,8 @@
 // 제자리(열린 dirty 사본 — mode로 다시), 휴지통 없는 삭제는 기록 없음, 할 것 없는 undo·redo
 // NotFound, Close가 기록을 비움. 교차검증 보강: 묶음 하나가 기록 하나(거꾸로 undo, 중간 실패 뒤
 // 남은 단계부터, 새 기록이 중간 실패 기록을 정리, 열린 묶음의 Undo NotReady, 상한보다 큰 묶음),
-// peers로 참조 사슬 삭제·undo·redo, id 불일치·휴지통 파일 없음은 기록을 버림.
+// peers로 참조 사슬 삭제·undo·redo, id 불일치·휴지통 파일 없음은 그 단계만 뺌(ST8a5a 리뷰 — 묶음
+// 중간 영구 실패 뒤 남은 삭제 단계는 계속 되돌림, redo 중간 실패 기록을 새 기록이 정리).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -393,8 +394,8 @@ TEST(AssetOperationHistory_PeersAndStale) {
     REQUIRE(trash.TryAssign(report.trashFile.View()));
     REQUIRE(platform::PhysicalFileSystem().Delete(trash.View().Data(), trash.View().ByteCount()));
     const usize undoCount = history.UndoCount();
-    CHECK(ErrorOf(session.Undo(report)) == ErrorCode::NotFound && report.droppedRecord &&
-          !report.staleRecord && history.UndoCount() == undoCount - 1);
+    CHECK(ErrorOf(session.Undo(report)) == ErrorCode::NotFound && report.staleRecord &&
+          report.droppedStep && report.droppedRecord && history.UndoCount() == undoCount - 1);
 
     // 손댈 경로의 에셋이 기록과 다르면(그 사이 바깥에서 지우고 다른 에셋을 만듦) 하지 않고 버린다.
     REQUIRE(session.Rename("/Game/Leaf", "Stone", report));
@@ -407,9 +408,73 @@ TEST(AssetOperationHistory_PeersAndStale) {
     REQUIRE(scene.CreateSaved("/Game/Stone", BlockerId));
     const usize beforeStale = history.UndoCount();
     CHECK(ErrorOf(session.Undo(report)) == ErrorCode::StaleHandle && report.staleRecord &&
-          report.droppedRecord && report.id == FixedId(BlockerId) &&
+          report.droppedStep && report.droppedRecord && report.id == FixedId(BlockerId) &&
           history.UndoCount() == beforeStale - 1);
     CHECK(scene.Entry("/Game/Stone") != nullptr && scene.Entry("/Game/Leaf") == nullptr);
+}
+
+TEST(AssetOperationHistory_PartialAndPermanent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    HistoryScene fixture(env, "history-partial", "history-partial-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    const AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+
+    // 묶음 중간 영구 실패: 뒤 단계(Villain)의 휴지통 파일이 없으면 그 단계만 빠지고, 앞
+    // 단계(Leaf)의 휴지통 파일과 기록은 남아 계속 되돌릴 수 있다.
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Delete("/Game/Leaf", AssetDeleteMode::Normal, report));
+        REQUIRE(session.Delete("/Game/Villain", AssetDeleteMode::Normal, report));
+    }
+
+    String leafTrash(env.allocator);
+    String villainTrash(env.allocator);
+    REQUIRE(leafTrash.TryAssign(StepOf(history.PeekUndo(), 0).trashFile.View()));
+    REQUIRE(villainTrash.TryAssign(StepOf(history.PeekUndo(), 1).trashFile.View()));
+    REQUIRE(platform::PhysicalFileSystem().Delete(villainTrash.View().Data(),
+                                                  villainTrash.View().ByteCount()));
+    CHECK(ErrorOf(session.Undo(report)) == ErrorCode::NotFound && report.staleRecord &&
+          report.droppedStep && !report.droppedRecord && report.path.View() == "/Game/Villain");
+    const AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1 && top->applied == 1);
+    CHECK(FileExists(leafTrash.View()));
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Leaf") != nullptr && history.RedoCount() == 1);
+
+    // redo 중간 실패(되살릴 자리 점유 — 영구 실패 아님)는 기록을 redo 목록에 남긴다. 새 기록은 그
+    // 기록의 다시 한 앞쪽만 undo 기록으로 옮기고 뒤쪽 단계의 휴지통 파일을 지운다.
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Duplicate("/Game/Base", report));
+        REQUIRE(session.Duplicate("/Game/Derived", report));
+    }
+
+    REQUIRE(session.Undo(report));
+    const AssetOperationRecord* redo = history.PeekRedo();
+    REQUIRE(redo != nullptr && redo->steps.Size() == 2 && redo->applied == 0);
+    String derivedTrash(env.allocator);
+    REQUIRE(derivedTrash.TryAssign(StepOf(redo, 1).trashFile.View()));
+    REQUIRE(scene.CreateSaved("/Game/Derived1", BlockerId));
+    CHECK(ErrorOf(session.Redo(report)) == ErrorCode::AlreadyExists && !report.droppedStep);
+    redo = history.PeekRedo();
+    REQUIRE(redo != nullptr && redo->applied == 1 && history.PeekUndo() == redo);
+    CHECK(scene.Entry("/Game/Base1") != nullptr && FileExists(derivedTrash.View()));
+    const usize undoCount = history.UndoCount();
+    REQUIRE(session.Rename("/Game/Leaf", "Stone", report));
+    CHECK(!history.CanRedo() && history.UndoCount() == undoCount + 2 &&
+          !FileExists(derivedTrash.View()));
+    REQUIRE(session.Undo(report));
+    top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1 && top->applied == 1 &&
+            StepOf(top).after.View() == "/Game/Base1");
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Base1") == nullptr);
 }
 
 } // namespace asset_operation_history_tests_file

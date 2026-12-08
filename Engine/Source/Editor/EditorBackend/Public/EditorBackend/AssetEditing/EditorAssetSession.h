@@ -199,15 +199,16 @@ public:
     // undo 대상 기록(History 대상 규칙)의 적용된 단계를 뒤에서부터 하나씩 되돌린다(새 단계를 남기지
     // 않는다): 이동은 되돌아오는 Move, 복제는 사본을 mode로 휴지통 삭제(force는 mode가 줄 때만 —
     // 그 사이 참조됐거나 열린 dirty면 실패, peers는 같은 기록의 복제 단계 id), 삭제는 휴지통에서
-    // 되살리기(AssetService::Restore). 단계 전에 손댈 경로의 id가 단계 id와 다르면 하지 않는다
-    // (StaleHandle, report.staleRecord). 단계가 실패하면 멈추고 기록은 그 자리에 남는다(다시 하면
-    // 남은 단계부터). 영구 실패(id 불일치·단계 오류 NotFound)는 기록을
-    // 버린다(report.droppedRecord). 모두 되돌리면 기록을 redo 목록으로 옮긴다. 휴지통 파일 없이
-    // 끝난 복제 단계(이미 디스크에 없던 사본)는 다시 할 수 없어 기록에서 뺀다(Warning — 남은 단계가
-    // 없으면 기록을 버린다). report.path는 마지막으로 다룬 단계의 에셋이 지금 있는 경로다(실패하면
-    // 실패한 단계 경로). 되돌린 복제 단계의 휴지통 경로는 기록이 가져간다(report.trashFile은 빈다).
-    // 오류: 할 것이 없음 NotFound, 열리지 않음 InvalidArgument, 묶음이 열림 NotReady, 반대 목록
-    // 자리 할당 실패, Move·Delete·Restore의 오류.
+    // 되살리기(AssetService::Restore). 단계가 실패하면 멈추고 기록은 그 자리에 남는다(다시 하면
+    // 남은 단계부터). 영구 실패 — 단계 전에 손댈 경로의 id가 단계 id와 다름(StaleHandle) 또는
+    // 되살릴 휴지통 파일이 없음(NotFound), 둘 다 report.staleRecord — 는 그 단계만 기록에서 뺀다
+    // (report.droppedStep — 다른 단계와 그 휴지통 파일은 남는다, 단계가 남지 않으면 기록을 버린다
+    // report.droppedRecord). 모두 되돌리면 기록을 redo 목록으로 옮긴다. 휴지통 파일 없이 끝난 복제
+    // 단계(이미 디스크에 없던 사본)는 다시 할 수 없어 기록에서 뺀다(Warning). report.path는
+    // 마지막으로 다룬 단계의 에셋이 지금 있는 경로다(실패하면 실패한 단계가 손댄 경로). 되돌린 복제
+    // 단계의 휴지통 경로는 기록이 가져간다(report.trashFile은 빈다). 오류: 할 것이 없음 NotFound,
+    // 열리지 않음 InvalidArgument, 묶음이 열림 NotReady, 반대 목록 자리 할당 실패,
+    // Move·Delete·Restore의 오류.
     Result<void> Undo(AssetOperationReport& report,
                       AssetDeleteMode mode = AssetDeleteMode::Normal) noexcept;
     // redo 대상 기록의 남은 단계를 앞에서부터 다시 한다: 이동은 Move, 복제는 휴지통의 사본을
@@ -271,6 +272,14 @@ private:
                           AssetOperationReport& report) noexcept;
     Result<void> RedoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
                           AssetOperationReport& report) noexcept;
+    // 휴지통 파일이 있는지 먼저 보고(없으면 report.staleRecord와 NotFound — 영구 실패)
+    // RestoreCore를 부른다.
+    Result<void> RestoreStep(StringView trashFile, StringView path,
+                             AssetOperationReport& report) noexcept;
+    // 실패한 되돌리기·다시 하기 단계(record.steps[index])를 마무리한다: 보고 경로를 채우고, 영구
+    // 실패면 그 단계만 기록에서 뺀다(비면 기록을 버린다).
+    void FinishFailedReplay(AssetOperationRecord& record, usize index, const Result<void>& failed,
+                            bool undo, AssetOperationReport& report) noexcept;
     // path의 에셋 id(색인 또는 집합 경로 표)가 expected와 같은지 본다(expected가 null이면 보지
     // 않는다). 다르면 report를 비우고 path·staleRecord를 담아 StaleHandle이다.
     Result<void> CheckStepId(StringView path, AssetId expected,
