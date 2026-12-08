@@ -13,6 +13,7 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/TextInputService.h>
 
 namespace rocks::ui {
@@ -72,6 +73,25 @@ public:
         const StyleSet* set = registry_ ? registry_->FindSetRaw(appStyle_.View()) : nullptr;
         return set ? registry_->FindStyle<T>(*set, name) : nullptr;
     }
+
+    // metric 키의 값이다(Docs/Design/UiToolkit 42.2절 — 부품 ApplyStyles에서 읽는다). 스타일
+    // revision이 바뀐 뒤 처음 부를 때 표의 모든 키를 한 번 풀어 배열에 두고, 그 뒤로는 배열을
+    // 읽는다(문자열 비교·부모 사슬 탐색이 부품마다 일어나지 않는다). 해석 규칙:
+    // - 활성 집합(부모 사슬 포함)에 키 이름이 있으면 그 값이다.
+    // - 없으면 키의 기본값 식을 활성 집합의 단계 항목("Spacing.*"·"Radius.*")으로 만든
+    //   StyleMetrics로 푼다(EditorStyle 키가 없는 CoreStyle 앱도 밀도를 따른다). 단계 항목이 없는
+    //   단계는 DefaultStyleMetrics 값이다. 단계 항목으로 만든 단계가 IsValid가 아니면 오류 로그를
+    //   남기고 다른 키의 기본값 식을 기본 단계로 푼다. 단계 키 자신("Spacing.Small" 등)은 첫
+    //   규칙대로 등록 값 그대로다(앱이 정한 명시 값 — 덮지 않는다).
+    // - 등록부가 없으면 DefaultStyleMetrics로 푼 기본값이다.
+    // 표 밖 키(index가 표 크기 이상)는 계약 위반이다(단언, 릴리스는 오류 로그 + 기본 단계 값).
+    //
+    // 사용 예:
+    //   void ApplyStyles(const UiHostServices& host) noexcept override {
+    //       SetPadding(host.Metric(MenuLabelContentPaddingMetric));
+    //   }
+    float Metric(const MetricKey<float>& key) const noexcept;
+    Vec4 Metric(const MetricKey<Vec4>& key) const noexcept;
 
     // 미룬 해체 통지다(Docs/Design/UiToolkit 21.4절). Element·Widget 소멸자는 사용자
     // 코드(OnDestruct· OnDeactivated 등)를 부르지 않고 여기에 넣는다. Application이 프레임 시작과
@@ -133,6 +153,11 @@ public:
     uint64 TextRevision() const noexcept;
 
 private:
+    // 표의 모든 metric 키를 지금 스타일로 푼다(metricRevision_이 StyleRevision과 다를 때).
+    void ResolveMetrics() const noexcept;
+    template <typename T>
+    T ResolveMetric(const MetricKey<T>& key, const StyleMetrics& steps) const noexcept;
+
     PopupWorkArea popupWorkArea_;
     SharedPtr<TextInputService> textInput_;
     SharedPtr<CursorService> cursor_;
@@ -152,6 +177,10 @@ private:
     uint64 frameActionEpoch_ = 0;
     uint64 styleChanges_ = 1;
     mutable uint64 inputPathRevision_ = 0;
+    // 푼 metric 값과 그때의 StyleRevision이다(0이면 아직 풀지 않음 — StyleRevision은 1부터).
+    mutable uint64 metricRevision_ = 0;
+    mutable float floatMetrics_[FloatMetricKeyCount] = {};
+    mutable Vec4 marginMetrics_[MarginMetricKeyCount] = {};
     TextContextSnapshot textContext_;
 };
 

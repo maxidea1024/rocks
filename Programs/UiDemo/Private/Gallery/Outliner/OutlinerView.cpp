@@ -209,13 +209,13 @@ Result<void> OutlinerView::BuildHeader() noexcept {
     }
 
     if (ready) {
-        auto added = row.AddColumn({.id = "ItemLabel", .label = "Item Label"});
+        auto added = row.AddColumn({.id = "ItemLabel", .label = Text::FromValue("Item Label")});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
     if (ready) {
         auto added = row.AddColumn({.id = "Type",
-                                    .label = "Type",
+                                    .label = Text::FromValue("Type"),
                                     .sizing = HeaderColumnSizing::Fixed,
                                     .width = OutlinerTypeColumnWidth});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());

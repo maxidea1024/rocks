@@ -87,6 +87,24 @@ constexpr double SkyChannelAverage = 0.3333;
 constexpr float SkyLowerCoverage = 0.25f;
 // 불변 시험의 view 값(capture는 view를 읽지 않아야 한다)이다.
 constexpr float SkyOtherViewPreExposure = 4.0f;
+// 지정 cube 시험(f — 30.3절 RS7b5b): 원본 cube 크기·mip 수, capture 크기, face가 분명한 방향의
+// 주축 ÷ 둘째 축 하한(bilinear 표본이 이웃 face에 닿지 않는다 — 원본 8 texel에서 face 좌표 0.8은
+// 가장자리 texel 중심 안쪽), 회전 각(도)과 아래 반구 색·비율이다.
+constexpr uint32 SkySourceSize = 8;
+constexpr uint32 SkySourceMips = 2;
+constexpr uint32 SkySpecifiedSize = 16;
+constexpr float SkyFaceMajorRatio = 1.25f;
+// face가 분명한 texel이 전체의 이 몫 이상 비교돼야 한다(face 가운데 영역 — 회전해도 같다).
+constexpr uint32 SkyFaceComparedDivisor = 4;
+constexpr float SkySpecifiedAngle = 90.0f;
+constexpr float SkySpecifiedLower[3] = {0.3f, 0.2f, 0.1f};
+constexpr float SkySpecifiedCoverage = 0.5f;
+// 원본 face 색(+X·−X·+Y·−Y·+Z·−Z — −X는 음수라 0으로 잘린다, 1보다 큰 값은 자르지 않는다)과 mip
+// 1 색(복사는 mip 0만 읽으니 나오면 안 된다 — 모든 face 색보다 크다)이다.
+constexpr float SkySourceFaceColors[6][3] = {{1.0f, 0.1f, 0.1f}, {-1.0f, -0.5f, -2.0f},
+                                             {0.1f, 1.0f, 0.1f}, {0.1f, 0.1f, 1.0f},
+                                             {2.0f, 2.0f, 0.5f}, {0.5f, 0.25f, 4.0f}};
+constexpr float SkySourceMipColor = 5.0f;
 
 // cube 한 벌(mip마다 6면 × size² × RGBA float — readback 순서)이다.
 struct SkyCube {
@@ -124,6 +142,10 @@ struct SkyRunDesc {
     float viewPreExposure = 1.0f;
     Vec3 viewCamera;
     uint32 readMips = 0;
+    // 지정 cube(null이 아니면 capture 대신 복사 — 30.3절 RS7b5b), 그 mip 수와 Z축 회전(도)이다.
+    render::RenderHandle specifiedCubemap;
+    uint32 specifiedMips = 0;
+    float sourceCubemapAngle = 0.0f;
 };
 
 struct SkyRunResult {
@@ -306,7 +328,18 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
         inputs.atmosphere = desc.atmosphere;
         inputs.fog = desc.fog;
         inputs.lowerHemisphere = desc.lowerHemisphere;
-        if (desc.atmosphere) {
+        if (!desc.specifiedCubemap.IsNull()) {
+            auto imported = render::ImportSkyLightSpecifiedCubemap(
+                graph, render::RenderTextureRef{desc.specifiedCubemap.slot}, desc.specifiedMips);
+            ok = imported.IsOk();
+            SkyCheck(ok, "the specified sky cubemap imports into the graph");
+            if (ok) {
+                inputs.specifiedCubemap = imported.Value();
+                inputs.sourceCubemapAngle = desc.sourceCubemapAngle;
+            }
+        }
+
+        if (ok && desc.atmosphere) {
             auto luts = render::AddSkyAtmosphereSceneLutPasses(graph, rig.cache, set,
                                                                rig.atmosphere, bindings);
             ok = luts.IsOk();
@@ -781,6 +814,143 @@ float SkyLuminance(const SkyCube& cube, uint32 face, uint32 x, uint32 y) noexcep
            cube.At(0, face, x, y, 2) * 0.11f;
 }
 
+float SkyHalfRound(float value) noexcept {
+    return platform::PlatformMath::HalfToFloat(platform::PlatformMath::FloatToHalf(value));
+}
+
+// 지정 cube 원본(face마다 한 색, mip 1은 SkySourceMipColor)을 만들어 handle로 묶는다. 실패하면 null
+// handle이다(호출자가 실패로 센다).
+render::RenderHandle CreateSkySourceCube(SkyRig& rig) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = SkySourceSize;
+    desc.height = SkySourceSize;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.mipLevels = SkySourceMips;
+    Array<uint16> pixels(rig.allocator);
+    // mip 0부터, mip 안은 face 순서다(Device::CreateTexture 배치).
+    for (uint32 mip = 0; mip < SkySourceMips; ++mip) {
+        const uint32 s = SkySourceSize >> mip;
+        for (uint32 face = 0; face < 6; ++face) {
+            for (uint32 texel = 0; texel < s * s; ++texel) {
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    const float value = channel == 3 ? 1.0f
+                                        : mip == 0   ? SkySourceFaceColors[face][channel]
+                                                     : SkySourceMipColor;
+                    if (!pixels.TryPushBack(platform::PlatformMath::FloatToHalf(value))) {
+                        return {};
+                    }
+                }
+            }
+        }
+    }
+
+    auto handle = rig.handles.Reserve(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return {};
+    }
+
+    auto created = rig.device.CreateTexture(
+        desc, Span<const uint8>(reinterpret_cast<const uint8*>(pixels.Data()),
+                                pixels.Size() * sizeof(uint16)));
+    if (!created || !rig.handles.BindTexture(handle.Value(), created.Value())) {
+        if (created) {
+            rig.device.Retire(created.Value());
+        }
+
+        if (rig.handles.BeginRetire(handle.Value())) {
+            (void)rig.handles.Remove(handle.Value());
+        }
+
+        return {};
+    }
+
+    return handle.Value();
+}
+
+// 지정 cube 복사 대조(f): face가 분명한 capture texel은 돌린 방향의 원본 face 색(아래 반구 lerp,
+// 음수 0)이고, 모든 texel은 α 1이며 mip 1 색이 섞이지 않는다(face 색 최댓값 이하).
+void CheckSpecifiedCopy(const SkyCube& capture, float angleDegrees, bool lower,
+                        const char* what) noexcept {
+    const double radians = math::DegreesToRadians(static_cast<double>(angleDegrees));
+    const float sine = static_cast<float>(math::Sin(radians));
+    const float cosine = static_cast<float>(math::Cos(radians));
+    float largest = 0.0f;
+    for (const auto& color : SkySourceFaceColors) {
+        for (const float value : color) {
+            largest = value > largest ? value : largest;
+        }
+    }
+
+    const uint32 s = capture.MipSize(0);
+    uint32 mismatches = 0;
+    uint32 compared = 0;
+    for (uint32 face = 0; face < 6; ++face) {
+        for (uint32 y = 0; y < s; ++y) {
+            for (uint32 x = 0; x < s; ++x) {
+                bool same = capture.At(0, face, x, y, 3) == 1.0f;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    same = same && capture.At(0, face, x, y, channel) <=
+                                       largest * (1.0f + SkyRelativeTolerance);
+                }
+
+                const float u =
+                    (static_cast<float>(x) + 0.5f) / static_cast<float>(s) * 2.0f - 1.0f;
+                const float v =
+                    (static_cast<float>(y) + 0.5f) / static_cast<float>(s) * 2.0f - 1.0f;
+                const SkyVec3 base = SkyCubemapVector(u, v, face);
+                const SkyVec3 turned{base.x * cosine - base.y * sine,
+                                     base.x * sine + base.y * cosine, base.z};
+                const float axes[3] = {turned.x < 0.0f ? -turned.x : turned.x,
+                                       turned.y < 0.0f ? -turned.y : turned.y,
+                                       turned.z < 0.0f ? -turned.z : turned.z};
+                uint32 major = 0;
+                for (uint32 axis = 1; axis < 3; ++axis) {
+                    major = axes[axis] > axes[major] ? axis : major;
+                }
+
+                float second = 0.0f;
+                for (uint32 axis = 0; axis < 3; ++axis) {
+                    second = axis != major && axes[axis] > second ? axes[axis] : second;
+                }
+
+                if (axes[major] > second * SkyFaceMajorRatio) {
+                    const float components[3] = {turned.x, turned.y, turned.z};
+                    const uint32 source = major * 2 + (components[major] < 0.0f ? 1u : 0u);
+                    ++compared;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        float expected = SkyHalfRound(SkySourceFaceColors[source][channel]);
+                        if (lower && turned.z < 0.0f) {
+                            expected +=
+                                (SkySpecifiedLower[channel] - expected) * SkySpecifiedCoverage;
+                        }
+
+                        expected = expected > 0.0f ? expected : 0.0f;
+                        same = same &&
+                               SkyNear(capture.At(0, face, x, y, channel), SkyHalfRound(expected));
+                    }
+                }
+
+                if (!same) {
+                    if (mismatches == 0) {
+                        printf("    face %u (%u, %u) GPU (%.6f, %.6f, %.6f, %.6f)\n", face, x, y,
+                               capture.At(0, face, x, y, 0), capture.At(0, face, x, y, 1),
+                               capture.At(0, face, x, y, 2), capture.At(0, face, x, y, 3));
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    if (mismatches != 0) {
+        printf("    %s: %u of %u texels differ\n", what, mismatches, 6u * s * s);
+    }
+
+    SkyCheck(mismatches == 0 && compared >= 6u * s * s / SkyFaceComparedDivisor, what);
+}
+
 } // namespace
 
 uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
@@ -1039,6 +1209,44 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 }
 
                 SkyCheck(same, "(e) the sky irradiance equals the CPU SH projection");
+            }
+
+            // (f) 지정 cube(30.3절 RS7b5b): capture CS 대신 원본 mip 0을 Z축으로 돌려 복사하고 아래
+            // 반구를 덮는다. 0°·90°·아래 반구 셋이다(노출·대기·안개 없음).
+            const render::RenderHandle source = CreateSkySourceCube(rig);
+            SkyCheck(!source.IsNull(), "(f) the specified source cubemap is created");
+            if (!source.IsNull()) {
+                SkyRunDesc specified;
+                specified.size = SkySpecifiedSize;
+                specified.exposure = 1.0f;
+                specified.atmosphere = false;
+                specified.readMips = 1;
+                specified.specifiedCubemap = source;
+                specified.specifiedMips = SkySourceMips;
+                SkyRunResult straight(allocator);
+                if (RunSkyCapture(rig, *set, specified, straight)) {
+                    CheckSpecifiedCopy(straight.capture, 0.0f, false,
+                                       "(f) the specified cubemap copies face colours unrotated");
+                }
+
+                SkyRunDesc rotated = specified;
+                rotated.sourceCubemapAngle = SkySpecifiedAngle;
+                SkyRunResult turned(allocator);
+                if (RunSkyCapture(rig, *set, rotated, turned)) {
+                    CheckSpecifiedCopy(turned.capture, SkySpecifiedAngle, false,
+                                       "(f) the specified cubemap rotates about Z");
+                }
+
+                SkyRunDesc covered = specified;
+                covered.lowerHemisphere = Vec4(SkySpecifiedLower[0], SkySpecifiedLower[1],
+                                               SkySpecifiedLower[2], SkySpecifiedCoverage);
+                SkyRunResult lowered(allocator);
+                if (RunSkyCapture(rig, *set, covered, lowered)) {
+                    CheckSpecifiedCopy(lowered.capture, 0.0f, true,
+                                       "(f) the specified cubemap covers the lower hemisphere");
+                }
+
+                rig.Retire(source);
             }
         }
 

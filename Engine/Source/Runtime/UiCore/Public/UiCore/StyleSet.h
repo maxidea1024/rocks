@@ -27,6 +27,7 @@
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/Styles/StyleMetrics.h>
 #include <UiCore/ColorRef.h>
 
 // 이름으로 형식별 스타일을 찾는 표다(UE FSlateStyleSet — Docs/Design/UiToolkit 4.1·20.11절).
@@ -184,13 +185,23 @@ private:
 
 // UE 5.8 핵심 스타일 중 Rocks 형식이 있는 항목을 넣는다(14장·20.11절). 이름은 UE 키와 같다
 // (StarshipCoreStyle.cpp — 버튼 1333–1339행, 글자 1503–1511행 등). UE에 같은 키가 없는 Rocks 형식은
-// Rocks 이름("Menu"·"MenuBar")이다.
-ROCKS_UICORE_API Result<void> AddCoreStyles(StyleSet& styles) noexcept;
+// Rocks 이름("Menu"·"MenuBar")이다. 여백·반경은 metrics 단계로 만들고(42장), 단계 항목
+// ("Spacing.*"·"Radius.*")과 CoreStyle 몫 metric 키(MetricStyles.h)도 넣는다. metrics가
+// IsValid가 아니면 InvalidArgument이고 아무것도 넣지 않는다.
+//
+// 사용 예(밀도 바꾸기):
+//   StyleMetrics compact = DefaultStyleMetrics();
+//   compact.spacing.medium = 6.0f;
+//   if (auto added = AddCoreStyles(styles, compact); !added) { return added; }
+ROCKS_UICORE_API Result<void>
+AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics = DefaultStyleMetrics()) noexcept;
 
 // UE 5.8 에디터 스타일(StarshipStyle.cpp)을 넣는다(20.11절). 부모는 CoreStyle이다(205행). Rocks
-// 형식이 있는 키는 UE도 다시 정하지 않으므로 부모 값을 받고, 에디터에만 있는 여백
-// "Menu.Label.Padding"·"Menu.Label.ContentPadding"(3394–3395행)만 둔다.
-ROCKS_UICORE_API Result<void> AddEditorStyles(StyleSet& styles) noexcept;
+// 형식이 있는 키는 UE도 다시 정하지 않으므로 부모 값을 받고, EditorStyle 몫 metric 키(에디터에만
+// 있는 여백 "Menu.Label.Padding"·"Menu.Label.ContentPadding" — 3394–3395행, ToolElements 부품
+// 키)만 metrics로 만들어 둔다. metrics가 IsValid가 아니면 InvalidArgument다.
+ROCKS_UICORE_API Result<void>
+AddEditorStyles(StyleSet& styles, const StyleMetrics& metrics = DefaultStyleMetrics()) noexcept;
 
 // UE 5.8 게임 위젯 스타일(UMGCoreStyle.cpp)을 넣는다(20.11절 — GameWidgetStyles.h). 부모는
 // 없다(UE와 같다).

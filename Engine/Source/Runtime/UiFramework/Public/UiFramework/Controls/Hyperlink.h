@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiCore/Styles/HyperlinkStyle.h>
 #include <UiCore/Styles/LabelUnderline.h>
@@ -18,13 +19,16 @@ class TextShaper;
 //
 // 사용 예:
 //   auto link = SharedPtr<Hyperlink>::TryMake(allocator, allocator, shaper);
-//   (void)link.Value()->Initialize({.text = "Documentation", .url = "https://example.com"});
+//   (void)link.Value()->Initialize(
+//       {.text = Loc("Help.Documentation", "Documentation"), .url = "https://example.com"});
 class ROCKS_UIFRAMEWORK_API Hyperlink final : public Button {
     ROCKS_UI_ELEMENT(Hyperlink, Button)
 
 public:
     struct Args {
-        StringView text{};
+        // 보일 문구다(묶인 레이블 — 언어가 바뀌면 다시 푼다, Docs/Design/Localization 9.2b절
+        // LZ2b4a). 빈 문구(Text::IsEmpty)는 InvalidArgument다.
+        Text text{};
         StringView url{};
         // 0이면 NormalFontSize다.
         float fontSize = 0;
@@ -34,10 +38,13 @@ public:
     Hyperlink(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~Hyperlink() noexcept override;
 
-    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이면 InvalidArgument,
-    // 셰이핑·할당 실패는 그 오류다.
+    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 빈 문구거나 글꼴 크기가 음수·비유한이면
+    // InvalidArgument, 셰이핑·할당 실패는 그 오류다.
     Result<void> Initialize(Args&& args) noexcept;
-    Result<void> SetText(StringView text) noexcept;
+    // 문구를 바꿔 묶는다. Initialize 전이면 NotReady, 빈 문구(Text::IsEmpty)는 InvalidArgument,
+    // 셰이핑 실패는 그 오류다(앞 문구를 둔다).
+    Result<void> SetText(const Text& text) noexcept;
+    // 지금 보이는 글자다(푼 결과 — 시험·진단).
     StringView GetText() const noexcept;
     Result<void> SetUrl(StringView url) noexcept;
     StringView Url() const noexcept;

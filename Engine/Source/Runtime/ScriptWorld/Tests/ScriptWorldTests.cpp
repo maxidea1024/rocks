@@ -49,6 +49,9 @@ constexpr StringView Program = R"(open class Mover : Actor {
     var WaitStart = false;
     var WaitFixed = false;
     var WaitDelay = false;
+    var Buddy: Actor?;
+    var Seen: int = 0;
+    var LateSeen: int = 0;
 
     on Awake() {
         Trace = Trace * 10 + 1;
@@ -80,6 +83,15 @@ constexpr StringView Program = R"(open class Mover : Actor {
 
     on Tick() {
         Ticks = Ticks + 1;
+        if (Buddy != null) {
+            Seen = Seen + 1;
+        }
+    }
+
+    on LateTick() {
+        if (Buddy != null) {
+            LateSeen = LateSeen + 1;
+        }
     }
 
     on Disable() {
@@ -149,6 +161,9 @@ constexpr Guid TicksId{0, 0x712};
 constexpr Guid WaitStartId{0, 0x713};
 constexpr Guid WaitFixedId{0, 0x714};
 constexpr Guid WaitDelayId{0, 0x715};
+constexpr Guid BuddyId{0, 0x716};
+constexpr Guid SeenId{0, 0x717};
+constexpr Guid LateSeenId{0, 0x718};
 constexpr Guid SpinnerTraceId{0, 0x721};
 constexpr Guid SpinnerTicksId{0, 0x722};
 constexpr Guid PartId{0, 0x731};
@@ -165,6 +180,9 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Mover.WaitStart", "id": "00000000000000000000000000000713", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Mover.WaitFixed", "id": "00000000000000000000000000000714", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Mover.WaitDelay", "id": "00000000000000000000000000000715", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Buddy", "id": "00000000000000000000000000000716", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Seen", "id": "00000000000000000000000000000717", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.LateSeen", "id": "00000000000000000000000000000718", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Trace", "id": "00000000000000000000000000000721", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Ticks", "id": "00000000000000000000000000000722", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Main.Rig.Part", "id": "00000000000000000000000000000731", "aliases": [], "retired": false },
@@ -387,6 +405,15 @@ struct Fixture {
         FieldValue value(allocator);
         value.kind = ValueKind::Bool;
         value.boolean = flag;
+        const PathStep step{id};
+        return PathWrite(world->Objects(), world->Access(), object,
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value);
+    }
+
+    Result<void> WriteReference(ObjectHandle object, Guid id, ObjectHandle target) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::WeakObjectReference;
+        value.reference = target;
         const PathStep step{id};
         return PathWrite(world->Objects(), world->Access(), object,
                          PropertyPath{Span<const PathStep>(&step, 1)}, value);
@@ -794,6 +821,64 @@ TEST(ScriptWorld_TickAttributeDefaults) {
     REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
                      PropertyPath{Span<const PathStep>(&ticksStep, 1)}, ticks));
     CHECK(ticks.signedInteger >= 1 && ticks.signedInteger < frames - 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 스크립트 진입 안(Sparks Tick 진입 끝의 필드 통지 handler — SL 4.3절 출처 셋째)의 C++ 파괴는 그
+// 단계 끝에 적용된다(EI3b2 b2b — 진입 경계가 World 진입 계수를 연다): handler 안에서는 아직 파괴
+// 대기가 아니고, phase 끝에 파괴 대기가 되어 프레임 끝에 정리된다. 진입 밖 C++ 파괴의
+// PendingDestroy 조회도 본다(Component는 소유 Actor로). 적용 뒤 스크립트의 null 읽기는 b2b2다.
+TEST(ScriptWorld_EntryDestroyAppliesAtStageEnd) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto watcher = world.SpawnActor(MoverType);
+    auto buddy = world.SpawnActor(MoverType);
+    REQUIRE(watcher && buddy);
+    REQUIRE(fixture.WriteReference(watcher.Value(), BuddyId, buddy.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(watcher.Value(), SeenId, 1));
+    CHECK(fixture.IntIs(watcher.Value(), LateSeenId, 1));
+
+    bool armed = true;
+    bool inEntry = false;
+    bool pendingInside = true;
+    auto subscribed = world.Objects().TrySubscribe(
+        world.Access(), watcher.Value(), NotifyTarget{TicksId},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            if (!armed) {
+                return;
+            }
+
+            armed = false;
+            inEntry = world.InScriptEntry();
+            CHECK(world.DestroyActor(buddy.Value()).IsOk());
+            pendingInside = world.IsPendingDestroy(buddy.Value());
+        }));
+    REQUIRE(subscribed);
+    REQUIRE(fixture.Tick());
+    CHECK(inEntry);
+    CHECK(!pendingInside);
+    // 같은 단계(PrePhysics Tick)에서는 살아 있었다(SD3). LateTick은 아직 B12대로 파괴 대기를 살아
+    // 있다고 본다(적용 뒤 null 읽기는 b2b2가 바꾼다).
+    CHECK(fixture.IntIs(watcher.Value(), SeenId, 2));
+    CHECK(fixture.IntIs(watcher.Value(), LateSeenId, 2));
+    CHECK(!world.HasActor(buddy.Value()));
+    CHECK(!world.InScriptEntry());
+
+    // 진입 밖 C++ 파괴는 즉시 파괴 대기이고, 그 Component도 파괴 대기로 조회된다.
+    auto other = world.SpawnActor(MoverType);
+    REQUIRE(other);
+    auto part = world.AddComponent(other.Value(), SpinnerType);
+    REQUIRE(part);
+    CHECK(!world.IsPendingDestroy(part.Value()));
+    REQUIRE(world.DestroyActor(other.Value()));
+    CHECK(world.IsPendingDestroy(other.Value()));
+    CHECK(world.IsPendingDestroy(part.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.IsPendingDestroy(other.Value()));
     CHECK(logs.Warnings() == 0);
 }
 

@@ -61,7 +61,7 @@ public:
     // 실패는 그 오류다.
     Result<void> SetText(const Text& text) noexcept;
     Result<void> SetSubText(const Text& text) noexcept;
-    // 하이퍼링크를 바꾼다. text가 비어 있으면(기본 생성 — IsValid 거짓) 글자는 그대로다(UE
+    // 하이퍼링크를 바꾼다. text가 빈 문구(Text::IsEmpty)면 글자는 그대로다(UE
     // SetHyperlink). 콜백이 비면 숨는다. Construct 전이면 NotReady다.
     Result<void> SetHyperlink(Delegate<void()>&& onHyperlink, const Text& text = {}) noexcept;
     // 음수·비유한은 InvalidArgument다.
@@ -122,11 +122,12 @@ private:
     // 목록이 사라질 때 부른다(목록 포인터·타이머를 끊는다).
     void Detach() noexcept;
     Result<SharedPtr<Element>> BuildContent(NotificationInfo& info) noexcept;
-    // 글자를 셰이핑한다. kept가 있으면 푼 글자를 남기고(복사 단추), wrap이면 줄바꿈 폭을 건다.
+    // 글자를 레이블에 묶는다(언어가 바뀌면 다시 푼다). kept가 있으면 문구를 남기고(복사 단추·
+    // 툴팁), wrap이면 줄바꿈 폭을 건다.
     Result<SharedPtr<TextLabel>> MakeLabel(const Text& text, bool bold, bool wrap,
-                                           String* kept = nullptr) noexcept;
+                                           Text* kept = nullptr) noexcept;
     Result<void> ShapeLabel(TextLabel& label, const Text& text, bool bold, bool wrap,
-                            String* kept = nullptr) noexcept;
+                            Text* kept = nullptr) noexcept;
     Result<void> CopyToClipboard() noexcept;
     void ApplyState() noexcept;
     void Step(double delta) noexcept;
@@ -151,9 +152,9 @@ private:
     SharedPtr<UiTimer> timer_;
     Delegate<void()> hyperlinkAction_;
     Delegate<void()> fadedOut_;
-    // 복사 단추가 쓰는 푼 글자다(UE OnCopyTextToClipboard).
-    String textValue_;
-    String subTextValue_;
+    // 복사 단추가 쓰는 문구다(복사할 때 그 창의 언어로 푼다 — UE OnCopyTextToClipboard).
+    Text textValue_;
+    Text subTextValue_;
     VectorImageKey baseImage_{};
     LinearColor pulseColor_{1, 1, 1, 1};
     NotificationCompletionState state_ = NotificationCompletionState::None;

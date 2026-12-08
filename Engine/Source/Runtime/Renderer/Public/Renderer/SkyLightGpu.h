@@ -11,6 +11,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 
 // sky light capture의 그래프 쪽이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8
@@ -55,9 +56,10 @@ ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
 
 // 열린 sky light capture 셰이더다(CS 넷 — capture·축소·필터·SH 순).
 struct SkyLightShaders {
-    // sky light CS 넷 + 반사 capture CS 둘(30.3절 RS7b2 — face 옮기기·배열 복사)이다.
-    static constexpr uint32 Count = 6;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+    // sky light CS 넷 + 반사 capture CS 둘(30.3절 RS7b2 — face 옮기기·배열 복사) + 지정 cube 복사
+    // CS(30.3절 RS7b5b)다.
+    static constexpr uint32 Count = 7;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
                              NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
@@ -77,6 +79,10 @@ struct SkyLightCaptureInputs {
     bool fog = false;
     // 아래 반구 색(rgb — 노출 전)과 덮는 비율(w — 음수면 덮지 않음)이다.
     Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
+    // 지정 cube(30.3절 RS7b5b — ImportSkyLightSpecifiedCubemap)다. null이 아니면 capture CS 대신
+    // 복사 CS가 capture cube mip 0을 채운다(대기·안개·노출은 쓰지 않는다). 회전은 도(Z축)다.
+    GraphTexture specifiedCubemap{};
+    float sourceCubemapAngle = 0.0f;
 };
 
 // capture 결과다: capture cube(원본 + 축소 mip), convolved cube(필터 — 셰이딩이 읽는다),
@@ -98,6 +104,19 @@ ROCKS_RENDERER_API Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& sh
 ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                   const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
+
+// 지정 cube 복사 CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다 — UE
+// CopyCubemapToCubeFaceColorPS, 30.3절 RS7b5b). inputs.specifiedCubemap이 원본이다. 실패: bindings
+// null·크기 범위 밖·원본 null InvalidArgument(Log Error), 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddSkyCubemapCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                      const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
+
+// 게임 lane이 보낸 지정 cube(lane 텍스처 handle)를 그래프에 들인다(선언: mips mip × 6면 — 장치가
+// 구성을 알려 주면 import가 대조한다). 실패: null 참조·mips 0 InvalidArgument(Log Error), import
+// 오류(Ready가 아닌 handle 등).
+ROCKS_RENDERER_API Result<GraphTexture>
+ImportSkyLightSpecifiedCubemap(RenderGraph& graph, RenderTextureRef cubemap, uint32 mips) noexcept;
 
 // capture cube의 mip 1..을 앞 mip에서 만든다(mip 0은 채워져 있어야 한다). size는 cube 크기다.
 ROCKS_RENDERER_API Result<void>
