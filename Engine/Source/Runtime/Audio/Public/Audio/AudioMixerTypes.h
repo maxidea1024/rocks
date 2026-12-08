@@ -204,6 +204,34 @@ struct AudioSignalFollowerSettings {
     float gain = 1.0f;
 };
 
+class AudioSignalPatchRing;
+
+// 신호 버스 patch 칸 수다(3.57.44절 f7d — 그래프 Read·Write 노드마다 하나).
+inline constexpr uint32 MaxSignalPatches = 128;
+
+// patch 방향이다: Read는 믹서가 버스 블록을 링에 쓰고, Write는 링에서 꺼내 버스에 더한다.
+enum class AudioSignalPatchDirection : uint8 {
+    Read,
+    Write
+};
+
+// 신호 버스 patch 칸이다. generation 0은 무효다.
+struct AudioSignalPatchHandle {
+    uint32 index = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+};
+
+// patch 설정이다(링은 호출자 소유 — ReleaseSignalPatch가 알려 준 mix frame까지 살아야 한다).
+struct AudioSignalPatchDesc {
+    AudioSignalBusHandle bus;
+    AudioSignalPatchDirection direction = AudioSignalPatchDirection::Read;
+    AudioSignalPatchRing* ring = nullptr;
+};
+
 struct AudioVoiceSend {
     AudioBusHandle bus;
     float level = 1.0f;

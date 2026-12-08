@@ -7,7 +7,17 @@
 
 namespace rocks::editor {
 
+class SelectionSet;
 class TransactionHistory;
+
+// 구조 단계의 패키지 기준 객체를 받는다(StructuralStep::VisitPackageAnchors — 19장 19.3절).
+class PackageAnchorVisitor {
+public:
+    virtual void Visit(ObjectHandle anchor) noexcept = 0;
+
+protected:
+    ~PackageAnchorVisitor() = default;
+};
 
 // Transaction의 구조 단계 하나다(생성·삭제·Attach —
 // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.6절·17.11절 ST4c3b·c2 리뷰). 기록부는
@@ -81,6 +91,15 @@ public:
         (void)history;
     }
 
+    // 이 단계가 바꾸는 패키지의 기준 객체를 visitor에 하나씩 준다(Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.3절 — 기록부가 PackageDirtyTracker::PackageOf로 패키지를 찾아
+    // 패키지 기록과 dirty를 둔다). 할당하지 않는다. 지운 객체 대신 늘 살아 있는 기준(지운 Actor의
+    // Level, 지운 Component의 소유 Actor)을 준다. 같은 객체를 여러 번 줘도 된다. 기본은
+    // 없음이다(내용 아닌 단계).
+    virtual void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
+        (void)visitor;
+    }
+
     // 문서 내용을 바꾸는 단계인지다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절).
     // 거짓이면(선택 단계) 기록·적용이 TransactionEvent::contentChanged를 켜지 않아 문서 revision이
     // 오르지 않는다. 기본은 참이다.
@@ -92,6 +111,20 @@ public:
     // 기록부가 이 단계 때문에 기록부 전체의 덮인 고정 놓기·고정 다시 잡기를 돌지 않는다. 기본은
     // 참이다.
     virtual bool TouchesObjects() const noexcept {
+        return true;
+    }
+
+    // selection을 가리키는 단계면 그 참조를 떼고 참이다(Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.5절 문서 닫기 — 닫는 문서의 선택 집합이 사라진다). 뗀 단계의 적용은
+    // 아무것도 하지 않고 HasEffect가 거짓이 된다. 기본은 거짓이다(선택 단계만 재정의한다).
+    virtual bool DetachSelection(const SelectionSet& selection) noexcept {
+        (void)selection;
+        return false;
+    }
+
+    // 적용하면 무엇이든 바꾸는 단계인지다(거짓이면 기록부가 효과 있는 단계가 없는 닫힌
+    // Transaction을 목록에서 뺀다 — TransactionHistory::DetachSelection). 기본은 참이다.
+    virtual bool HasEffect() const noexcept {
         return true;
     }
 

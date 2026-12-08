@@ -5,6 +5,7 @@
 #include "ControlBatch.h"
 
 #include <Audio/AudioMixer.h>
+#include <Audio/AudioSignalPatchRing.h>
 #include <Audio/AudioOutputDevice.h>
 #include <Audio/AudioStreamService.h>
 #include <Base/NumericLimits.h>
@@ -30,8 +31,18 @@
 namespace rocks {
 
 class AudioChunkCache;
+class AudioDeviceContext;
+
+// 그래프 신호 버스 patcher들이 함께 쥐는 장치 고리다(3.57.44절 f7d — AudioGraphSignalBuses.cpp).
+// 장치 문맥이 사라지면(Abandon·소멸) device가 null이 되고, patcher는 더 잡지 않고 놓기는 건너뛴다
+// (링은 장치 문맥이 소유해 함께 사라진다).
+struct GraphSignalHub {
+    AudioDeviceContext* device = nullptr;
+};
 
 class AudioDeviceContext {
+    friend class GraphSignalPatcher;
+
 public:
     // 보내기 전 Stop이 없다는 표지다.
     static constexpr uint32 NoPendingStop = NumericLimits<uint32>::Max();
@@ -986,6 +997,23 @@ private:
                            uint32& count) noexcept;
     void ReleaseGraphModulators(const uint32* entries, uint32 count) noexcept;
     void UpdateGraphModulation() noexcept;
+    // SoundGraph 신호 버스 patch(3.57.44절 f7d — AudioGraphSignalBuses.cpp): 장치 고리를 만든다,
+    // 떼어 낸다(종료), 재생 스냅숏의 버스 표로 patcher를 만든다(표가 없으면 null), 버스 칸 참조·링·
+    // 믹서 patch를 잡는다, 놓는다(링은 믹서가 알린 frame 뒤 놓는 목록), 묶음마다 놓을 링을 놓는다,
+    // 계수를 채운다.
+    // 그래프 BeatClock 노드가 읽는 장치 시계 표에 스케줄러 시계를 낸다(3.57.44절 f7e — 박자 묶음
+    // 앞 명령 적용 뒤와 묶음 끝).
+    void PublishGraphBeatClocks() noexcept;
+    Result<void> InitializeGraphPatches() noexcept;
+    void DetachGraphPatches() noexcept;
+    Result<SharedPtr<soundgraph::SoundGraphSignalPatcher>>
+    MakeGraphPatcher(const SoundPlayable& playable) noexcept;
+    Result<audio::AudioSignalPatchRing*>
+    AcquireGraphPatch(const SignalBusTarget& target, audio::AudioSignalPatchDirection direction,
+                      uint32 channels) noexcept;
+    void ReleaseGraphPatch(audio::AudioSignalPatchRing* ring) noexcept;
+    void CollectGraphPatches() noexcept;
+    void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
@@ -1197,6 +1225,23 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
+    // 그래프 신호 버스 링 장부(3.57.44절 f7d): 링·믹서 patch·버스 칸 참조, 산 표지, 놓은 링을
+    // 놓아도 되는 완료 mix frame이다. 놓은 링의 계수는 누계로 옮기고, patch를 못 잡은 수도 센다.
+    struct GraphPatchEntry {
+        UniquePtr<audio::AudioSignalPatchRing> ring;
+        audio::AudioSignalPatchHandle patch;
+        uint32 bus = NoSignalBus;
+        uint64 freeAfter = 0;
+        bool live = false;
+    };
+
+    SharedPtr<GraphSignalHub> graphSignalHub_;
+    // 그래프 BeatClock 노드가 읽는 장치 시계 표다(3.57.44절 f7e — 인스턴스도 쥔다).
+    SharedPtr<soundgraph::SoundGraphBeatClocks> graphBeatClocks_;
+    Array<GraphPatchEntry> graphPatches_;
+    uint64 graphBusUnderrunsRetired_ = 0;
+    uint64 graphBusDroppedRetired_ = 0;
+    uint64 graphPatchRejected_ = 0;
     // 공간화(3.55.5절): voice 색인마다 plugin 설정 참조(믹서 voice를 놓을 때까지), plugin을 쓰지
     // 못한 재생 수·4채널이 아닌 앰비소닉 표지 수(누계), 한 번 Warning한 사운드 고리다.
     Array<SpatializerSettingsRef> voiceSpatializerSettings_;

@@ -124,5 +124,9 @@ extern const SoundNodeType ReceiveNode;
 // f7c 모듈레이션(3.57.44절).
 extern const SoundNodeType ModulatorValueNode;
 extern const SoundNodeType MixModulatorsNode;
+// f7d 신호 버스(3.57.44절).
+extern const SoundNodeType SignalBusReadNode;
+extern const SoundNodeType SignalBusWriteNode;
+extern const SoundNodeType BeatClockNode;
 
 } // namespace rocks::soundgraph::nodes

@@ -36,6 +36,9 @@ constexpr double ConstraintMaxAngularLimitDegrees = 180.0;
 // Chaos soft 선형 한계 배율이다(PC/Private/ChaosConstraintSettings.cpp:13–24).
 constexpr double SoftLinearStiffnessScale = 1.5;
 constexpr double SoftLinearDampingScale = 1.2;
+// Chaos soft 각 한계 배율이다(같은 파일 — 가속도 방식 1/s²·1/s).
+constexpr double SoftAngularStiffnessScale = 100000.0;
+constexpr double SoftAngularDampingScale = 1000.0;
 // frame 회전 정규화 허용 오차다(Transform::IsValid 기본과 같다).
 constexpr double ConstraintFrameRotationTolerance = 1.0e-4;
 // frame scale이 1로 보이는 허용 오차다.
@@ -60,9 +63,8 @@ constexpr int JointTwistAxis = static_cast<int>(JPH::SixDOFConstraintSettings::E
 constexpr int JointSwing2Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationY);
 constexpr int JointSwing1Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationZ);
 
-// UE 모양과 다른 근사의 종류다(8.4절 PH8e 전 — 종류마다 프로세스에서 한 번 Warning).
+// UE 모양과 다른 근사의 종류다(8.4절 PH8e2·PH8e3 전 — 종류마다 프로세스에서 한 번 Warning).
 enum class LimitApproximation : uint32 {
-    AngularSoft,
     RadialLinear,
     Restitution,
     Count
@@ -75,13 +77,6 @@ void WarnApproximation(LimitApproximation kind) noexcept {
     }
 
     switch (kind) {
-    case LimitApproximation::AngularSoft:
-        Log::Warning(
-            LogPhysics,
-            "Soft angular constraint limits are not supported yet; they are solved as hard "
-            "limits ({Code}, reported once)",
-            DiagConstraintLimitApproximated);
-        break;
     case LimitApproximation::RadialLinear:
         Log::Warning(LogPhysics,
                      "Radial linear constraint limits (two or more limited axes) are not supported "
@@ -197,12 +192,21 @@ AngularAxis EffectiveAngularAxis(ConstraintMotion motion, double degrees,
     return axis;
 }
 
-// Jolt 축마다의 한계와 이동 축 spring이다(8.4절).
+// Jolt 축마다의 한계와 한계 spring이다(8.4절 — 회전은 swing 둘이 spring 하나를 같이 쓴다, UE).
 struct JointLimits {
     float min[JointAxes] = {};
     float max[JointAxes] = {};
     JPH::SpringSettings springs[JointTranslationAxes];
+    JPH::SpringSettings swingSpring;
+    JPH::SpringSettings twistSpring;
 };
+
+// soft 각 한계 spring이다(UE 가속도 방식 — PBDJointCachedSolverGaussSeidel.cpp:1290–1297).
+JPH::SpringSettings MakeAngularLimitSpring(const ConstraintSoftLimit& soft) noexcept {
+    return JPH::SpringSettings(JPH::ESpringMode::MassNormalizedStiffnessAndDamping,
+                               static_cast<float>(soft.stiffness * SoftAngularStiffnessScale),
+                               static_cast<float>(soft.damping * SoftAngularDampingScale));
+}
 
 void SetFree(JointLimits& out, int axis, float range) noexcept {
     out.min[axis] = -range;
@@ -251,11 +255,14 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
         ConstraintMotion motion;
         double degrees;
         const ConstraintSoftLimit* soft;
+        JPH::SpringSettings* spring;
     };
-    const AngularInput angular[] = {
-        {JointTwistAxis, limits.twist, limits.twistLimitDegrees, &limits.twistSoft},
-        {JointSwing2Axis, limits.swing2, limits.swing2LimitDegrees, &limits.swingSoft},
-        {JointSwing1Axis, limits.swing1, limits.swing1LimitDegrees, &limits.swingSoft}};
+    const AngularInput angular[] = {{JointTwistAxis, limits.twist, limits.twistLimitDegrees,
+                                     &limits.twistSoft, &out.twistSpring},
+                                    {JointSwing2Axis, limits.swing2, limits.swing2LimitDegrees,
+                                     &limits.swingSoft, &out.swingSpring},
+                                    {JointSwing1Axis, limits.swing1, limits.swing1LimitDegrees,
+                                     &limits.swingSoft, &out.swingSpring}};
     for (const AngularInput& input : angular) {
         const AngularAxis axis = EffectiveAngularAxis(input.motion, input.degrees, *input.soft);
         switch (axis.motion) {
@@ -267,8 +274,10 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
             break;
         case ConstraintMotion::Limited:
             SetFree(out, input.axis, static_cast<float>(axis.radians));
+            // spring은 Limited 축에만 둔다(Locked는 soft가 없다 — UE). Jolt는 swing 한 축만
+            // Limited여도 그 축에만 spring을 쓴다(SwingTwistConstraintPart Rocks 수정).
             if (input.soft->soft) {
-                WarnApproximation(LimitApproximation::AngularSoft);
+                *input.spring = MakeAngularLimitSpring(*input.soft);
             }
 
             restitution = restitution || input.soft->restitution > 0.0;
@@ -821,6 +830,8 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
         &settings, parent != nullptr ? parent->body : JPH::BodyID(), child.body);
     ROCKS_ASSERT(created != nullptr);
     slot.joint = static_cast<JPH::SixDOFConstraint*>(created);
+    // 회전 한계 spring은 Jolt settings에 칸이 없어 만든 뒤 넣는다(Rocks 수정).
+    slot.joint->SetRotationLimitsSpringSettings(limits.swingSpring, limits.twistSpring);
     system_.AddConstraint(created);
     ApplyJointMotors(slot);
 }
@@ -969,6 +980,8 @@ void JoltPhysicsScene::ApplyJointLimits(ConstraintSlot& slot) noexcept {
         slot.joint->SetLimitsSpringSettings(static_cast<JPH::SixDOFConstraintSettings::EAxis>(axis),
                                             limits.springs[axis]);
     }
+
+    slot.joint->SetRotationLimitsSpringSettings(limits.swingSpring, limits.twistSpring);
 }
 
 void JoltPhysicsScene::ApplyJointMotors(ConstraintSlot& slot) noexcept {

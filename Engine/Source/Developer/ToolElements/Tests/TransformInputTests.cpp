@@ -125,7 +125,7 @@ TEST(ToolElements_ResetToDefaultButtonShowsOnlyWhenDifferent) {
     REQUIRE(bench.Click(*reset.Value()));
     CHECK(resets == 1);
     CHECK(!reset.Value()->SupportsKeyboardFocus());
-    CHECK(reset.Value()->DefaultAccessibleText() == "Reset to Default");
+    CHECK(reset.Value()->DefaultAccessibleText().SourcePattern() == "Reset to Default");
     // 자리 맞춤 모드: 다르지 않아도 보이되 비활성(빈 아이콘)이다.
     reset.Value()->SetKeepSlot(true);
     reset.Value()->SetDiffers(false);

@@ -1,0 +1,687 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Meta/PropertyPathSchema.h>
+#include <Meta/TypeSchema.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabModule.h>
+#include <Prefab/PrefabOverride.generated.h>
+#include <Serialization/Record.h>
+#include <TestSupport/Test.h>
+#include <World/World.h>
+
+// 프리팹 override 집합 형식 시험이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.3절 PF4c): 형식
+// 규칙 위반(정렬·중복·접두 겹침·값/key 공존·추가 노드 부모 순서·종류 칸·removed·typeVersions)은
+// 호출자 집합이면 InvalidArgument·PrefabOverridePathInvalid(NodeGuid는 PrefabDuplicateNodeGuid),
+// 읽은 집합이면 CorruptData·CorruptPackage이고, 한도는 CapacityExceeded·PrefabOverrideLimit이며,
+// struct Record 왕복이 같은 byte다.
+using namespace rocks;
+namespace prefab_override_set_tests_file {
+
+namespace {
+
+constexpr uint64 OverrideContextKind = 0x50524f56ull;
+constexpr Guid NodeA{0x0a00000000000001ull, 1};
+constexpr Guid NodeB{0x0a00000000000001ull, 2};
+constexpr Guid NodeC{0x0a00000000000001ull, 3};
+constexpr Guid NodeAdded{0x0a00000000000001ull, 4};
+constexpr Guid NodeAddedPart{0x0a00000000000001ull, 5};
+constexpr Guid FieldOne{0x0f00000000000001ull, 1};
+constexpr Guid FieldTwo{0x0f00000000000001ull, 2};
+constexpr Guid FieldThree{0x0f00000000000001ull, 3};
+constexpr Guid FieldMap{0x0f00000000000001ull, 4};
+constexpr Guid FieldFive{0x0f00000000000001ull, 5};
+constexpr Guid TypeFirst{0x7700000000000001ull, 1};
+constexpr Guid TypeSecond{0x7700000000000001ull, 2};
+constexpr Guid SubobjectPart{0x5500000000000001ull, 1};
+// 원형 노드 수와 추가 노드 수다.
+constexpr uint32 ArchetypeNodes = 3;
+constexpr uint32 U32Wire = static_cast<uint32>(WireType::U32);
+// 알려지지 않은 WireType이다.
+constexpr uint32 UnknownWire = 99;
+
+// 4 byte little-endian U32 값을 out에 담는다.
+bool PutU32(Array<uint8>& out, uint32 value) noexcept {
+    const uint8 bytes[] = {static_cast<uint8>(value), static_cast<uint8>(value >> 8),
+                           static_cast<uint8>(value >> 16), static_cast<uint8>(value >> 24)};
+    out.Clear();
+    return out.TryAppend(Span<const uint8>(bytes)).IsOk();
+}
+
+bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool PutPath(Array<Guid>& out, Span<const Guid> path) noexcept {
+    out.Clear();
+    return out.TryAppend(path).IsOk();
+}
+
+bool AddAddress(PrefabOverrideSet& set, Allocator& allocator, Guid node) noexcept {
+    PrefabNodeAddress address(allocator);
+    address.node = node;
+    return set.addresses.TryPushBack(Move(address)).IsOk();
+}
+
+bool AddValue(PrefabOverrideSet& set, Allocator& allocator, uint32 address, Span<const Guid> path,
+              uint32 payload) noexcept {
+    PrefabValueOverride value(allocator);
+    value.address = address;
+    value.wireType = U32Wire;
+    return PutPath(value.path, path) && PutU32(value.payload, payload) &&
+           set.values.TryPushBack(Move(value));
+}
+
+bool AddKey(PrefabOverrideSet& set, Allocator& allocator, uint32 address, Span<const Guid> path,
+            uint32 key, bool removed) noexcept {
+    PrefabKeyOverride entry(allocator);
+    entry.address = address;
+    entry.keyKind = static_cast<uint32>(ValueKind::UInt32);
+    entry.removed = removed;
+    if (!removed) {
+        entry.valueWireType = U32Wire;
+        if (!PutU32(entry.value, key + 1)) {
+            return false;
+        }
+    }
+
+    return PutPath(entry.path, path) && PutU32(entry.key, key) && set.keys.TryPushBack(Move(entry));
+}
+
+bool AddNode(PrefabOverrideSet& set, Allocator& allocator, PrefabAddedNodeKind kind, uint32 parent,
+             Guid type, Guid subobject) noexcept {
+    PrefabAddedNode node(allocator);
+    node.kind = kind;
+    node.parent = parent;
+    node.type = type;
+    node.subobject = subobject;
+    node.schemaVersion = 1;
+    const uint8 record[] = {1, 2, 3};
+    return node.record.TryAppend(Span<const uint8>(record)) && set.added.TryPushBack(Move(node));
+}
+
+// 규칙을 모두 지키는 집합이다: 원형 노드 셋(A·B·C) + 추가 노드 둘(Object — 부모 A, 그 선언
+// subobject), 값 항목 셋, key 항목 둘, 삭제 하나(C), 타입 버전 둘.
+bool FillValid(PrefabOverrideSet& set, Allocator& allocator) noexcept {
+    const Guid one[] = {FieldOne};
+    const Guid twoThree[] = {FieldTwo, FieldThree};
+    const Guid map[] = {FieldMap};
+    set.archetypeNodes = ArchetypeNodes;
+    bool filled = AddAddress(set, allocator, NodeA) && AddAddress(set, allocator, NodeB) &&
+                  AddAddress(set, allocator, NodeC) && AddAddress(set, allocator, NodeAdded) &&
+                  AddAddress(set, allocator, NodeAddedPart);
+    filled = filled && AddValue(set, allocator, 1, one, 7) &&
+             AddValue(set, allocator, 1, twoThree, 8) && AddValue(set, allocator, 2, one, 9);
+    filled = filled && AddKey(set, allocator, 1, map, 3, false) &&
+             AddKey(set, allocator, 2, map, 4, true);
+    filled =
+        filled && AddNode(set, allocator, PrefabAddedNodeKind::Object, 1, TypeFirst, Guid{}) &&
+        AddNode(set, allocator, PrefabAddedNodeKind::DeclaredSubobject, 4, Guid{}, SubobjectPart);
+    filled = filled && set.removed.TryPushBack(3u);
+    filled = filled && set.typeVersions.TryPushBack(PrefabTypeVersion{TypeFirst, 1}) &&
+             set.typeVersions.TryPushBack(PrefabTypeVersion{TypeSecond, 2});
+    return filled;
+}
+
+// 유효한 집합에 mutate를 적용해 source로 검증한 결과다.
+struct Verdict {
+    ErrorCode error = ErrorCode::None;
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+};
+
+template <class Mutate>
+Verdict Judge(Allocator& allocator, PrefabOverrideSource source, Mutate&& mutate) noexcept {
+    PrefabOverrideSet set(allocator);
+    Verdict verdict;
+    if (!FillValid(set, allocator) || !mutate(set)) {
+        verdict.error = ErrorCode::OutOfMemory;
+        return verdict;
+    }
+
+    AssetDiagnostic failure;
+    auto valid = ValidatePrefabOverrideSet(allocator, set, source, &failure);
+    verdict.error = valid ? ErrorCode::None : valid.Error();
+    verdict.code = failure.code;
+    return verdict;
+}
+
+// 형식 위반 하나다(이름은 실패 메시지용).
+struct Malformed {
+    const char* name;
+    bool (*mutate)(PrefabOverrideSet&) noexcept;
+};
+
+// 원형 노드 수가 주소 수보다 크다.
+bool TooManyArchetypeNodes(PrefabOverrideSet& set) noexcept {
+    set.archetypeNodes = 6;
+    return true;
+}
+
+// added 수가 주소 수 − archetypeNodes와 다르다.
+bool AddedCountMismatch(PrefabOverrideSet& set) noexcept {
+    set.archetypeNodes = 2;
+    return true;
+}
+
+bool NestedPath(PrefabOverrideSet& set) noexcept {
+    return set.addresses[0].instancePath.TryPushBack(NodeB).IsOk();
+}
+
+bool ValueAddressZero(PrefabOverrideSet& set) noexcept {
+    set.values[0].address = 0;
+    return true;
+}
+
+bool ValueAddressOutside(PrefabOverrideSet& set) noexcept {
+    set.values[2].address = 6;
+    return true;
+}
+
+bool ValuePathEmpty(PrefabOverrideSet& set) noexcept {
+    set.values[0].path.Clear();
+    return true;
+}
+
+bool ValuePathZeroField(PrefabOverrideSet& set) noexcept {
+    set.values[1].path[1] = Guid{};
+    return true;
+}
+
+bool ValueWireZero(PrefabOverrideSet& set) noexcept {
+    set.values[0].wireType = 0;
+    return true;
+}
+
+bool ValueWireUnknown(PrefabOverrideSet& set) noexcept {
+    set.values[0].wireType = UnknownWire;
+    return true;
+}
+
+bool ValuesUnordered(PrefabOverrideSet& set) noexcept {
+    set.values[0].address = 2;
+    set.values[2].address = 1;
+    return true;
+}
+
+bool ValueDuplicate(PrefabOverrideSet& set) noexcept {
+    const Guid one[] = {FieldOne};
+    return PutPath(set.values[1].path, one);
+}
+
+// struct 통째(FieldTwo)와 그 멤버(FieldTwo·FieldThree)가 함께 있다.
+bool ValuePrefix(PrefabOverrideSet& set) noexcept {
+    const Guid two[] = {FieldTwo};
+    PrefabValueOverride value(set.values.GetAllocator());
+    value.address = 1;
+    value.wireType = U32Wire;
+    return PutPath(value.path, two) && PutU32(value.payload, 1) &&
+           set.values.TryInsert(Move(value), 1);
+}
+
+bool KeyKindNotMapKey(PrefabOverrideSet& set) noexcept {
+    set.keys[0].keyKind = static_cast<uint32>(ValueKind::Float32);
+    return true;
+}
+
+bool KeyKindOutside(PrefabOverrideSet& set) noexcept {
+    set.keys[0].keyKind = ValueKindCount;
+    return true;
+}
+
+bool KeyBytesMalformed(PrefabOverrideSet& set) noexcept {
+    return set.keys[0].key.TryPushBack(uint8{0}).IsOk();
+}
+
+bool RemovedKeyWithValue(PrefabOverrideSet& set) noexcept {
+    return PutU32(set.keys[1].value, 1);
+}
+
+bool KeyValueWithoutWire(PrefabOverrideSet& set) noexcept {
+    set.keys[0].valueWireType = 0;
+    return true;
+}
+
+bool KeyValueWireUnknown(PrefabOverrideSet& set) noexcept {
+    set.keys[0].valueWireType = UnknownWire;
+    return true;
+}
+
+bool KeysUnordered(PrefabOverrideSet& set) noexcept {
+    set.keys[0].address = 2;
+    set.keys[1].address = 1;
+    return true;
+}
+
+bool KeyDuplicate(PrefabOverrideSet& set) noexcept {
+    set.keys[1].address = 1;
+    set.keys[1].removed = false;
+    set.keys[1].valueWireType = U32Wire;
+    return PutU32(set.keys[1].key, 3) && PutU32(set.keys[1].value, 1);
+}
+
+// 값 항목 사슬과 key 사슬이 같다.
+bool KeyEqualsValuePath(PrefabOverrideSet& set) noexcept {
+    const Guid one[] = {FieldOne};
+    return PutPath(set.keys[0].path, one);
+}
+
+// 값 항목(FieldOne)이 key 사슬(FieldOne·FieldFive)의 접두다.
+bool ValueCoversKey(PrefabOverrideSet& set) noexcept {
+    const Guid nested[] = {FieldOne, FieldFive};
+    return PutPath(set.keys[0].path, nested);
+}
+
+// key 사슬(FieldTwo)이 값 항목 사슬(FieldTwo·FieldThree)의 접두다.
+bool KeyCoversValue(PrefabOverrideSet& set) noexcept {
+    const Guid two[] = {FieldTwo};
+    return PutPath(set.keys[0].path, two);
+}
+
+bool AddedObjectWithoutType(PrefabOverrideSet& set) noexcept {
+    set.added[0].type = Guid{};
+    return true;
+}
+
+bool AddedObjectWithSubobject(PrefabOverrideSet& set) noexcept {
+    set.added[0].subobject = SubobjectPart;
+    return true;
+}
+
+// 부모가 자기 주소(4) 이상이다.
+bool AddedParentNotBefore(PrefabOverrideSet& set) noexcept {
+    set.added[0].parent = 4;
+    return true;
+}
+
+bool AddedKindUnknown(PrefabOverrideSet& set) noexcept {
+    set.added[1].kind = static_cast<PrefabAddedNodeKind>(7);
+    return true;
+}
+
+bool DeclaredWithoutParent(PrefabOverrideSet& set) noexcept {
+    set.added[1].parent = 0;
+    return true;
+}
+
+// 선언 subobject의 부모가 원형 노드다(소유 추가 노드여야 한다).
+bool DeclaredUnderArchetype(PrefabOverrideSet& set) noexcept {
+    set.added[1].parent = 1;
+    return true;
+}
+
+bool DeclaredWithoutSubobject(PrefabOverrideSet& set) noexcept {
+    set.added[1].subobject = Guid{};
+    return true;
+}
+
+bool DeclaredWithType(PrefabOverrideSet& set) noexcept {
+    set.added[1].type = TypeFirst;
+    return true;
+}
+
+// 선언 subobject의 부모가 선언 subobject다.
+bool DeclaredUnderDeclared(PrefabOverrideSet& set) noexcept {
+    return AddAddress(set, set.addresses.GetAllocator(), Guid{0x0a00000000000001ull, 6}) &&
+           AddNode(set, set.added.GetAllocator(), PrefabAddedNodeKind::DeclaredSubobject, 5, Guid{},
+                   FieldFive);
+}
+
+// 같은 (부모, subobject) 선언 subobject가 둘이다.
+bool DeclaredTwice(PrefabOverrideSet& set) noexcept {
+    return AddAddress(set, set.addresses.GetAllocator(), Guid{0x0a00000000000001ull, 6}) &&
+           AddNode(set, set.added.GetAllocator(), PrefabAddedNodeKind::DeclaredSubobject, 4, Guid{},
+                   SubobjectPart);
+}
+
+// 선언 subobject는 이름이 None이다(구조만 맞는 Normal 이름 — 검증은 NamePool을 보지 않는다).
+bool DeclaredWithName(PrefabOverrideSet& set) noexcept {
+    set.added[1].name.kind = NameKind::Normal;
+    set.added[1].name.domain = 1;
+    set.added[1].name.id = 1;
+    set.added[1].name.displayId = 1;
+    return true;
+}
+
+// 사슬이 MaxPropertyPathSteps를 넘는다(공존 탐색 비용 상한).
+bool ValuePathTooLong(PrefabOverrideSet& set) noexcept {
+    Array<Guid>& path = set.values[2].path;
+    while (path.Size() <= MaxPropertyPathSteps) {
+        if (!path.TryPushBack(FieldFive)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool KeyPathTooLong(PrefabOverrideSet& set) noexcept {
+    Array<Guid>& path = set.keys[1].path;
+    while (path.Size() <= MaxPropertyPathSteps) {
+        if (!path.TryPushBack(FieldFive)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool RemovedZero(PrefabOverrideSet& set) noexcept {
+    set.removed[0] = 0;
+    return true;
+}
+
+// 추가 노드는 지울 수 없다(원형 노드 번호만).
+bool RemovedAddedNode(PrefabOverrideSet& set) noexcept {
+    set.removed[0] = 4;
+    return true;
+}
+
+bool RemovedTwice(PrefabOverrideSet& set) noexcept {
+    return set.removed.TryPushBack(3u).IsOk();
+}
+
+bool VersionZeroType(PrefabOverrideSet& set) noexcept {
+    set.typeVersions[0].type = Guid{};
+    return true;
+}
+
+bool VersionsUnordered(PrefabOverrideSet& set) noexcept {
+    set.typeVersions[0].type = TypeSecond;
+    set.typeVersions[1].type = TypeFirst;
+    return true;
+}
+
+constexpr Malformed MalformedCases[] = {
+    {"TooManyArchetypeNodes", &TooManyArchetypeNodes},
+    {"AddedCountMismatch", &AddedCountMismatch},
+    {"NestedPath", &NestedPath},
+    {"ValueAddressZero", &ValueAddressZero},
+    {"ValueAddressOutside", &ValueAddressOutside},
+    {"ValuePathEmpty", &ValuePathEmpty},
+    {"ValuePathZeroField", &ValuePathZeroField},
+    {"ValueWireZero", &ValueWireZero},
+    {"ValueWireUnknown", &ValueWireUnknown},
+    {"ValuesUnordered", &ValuesUnordered},
+    {"ValueDuplicate", &ValueDuplicate},
+    {"ValuePrefix", &ValuePrefix},
+    {"KeyKindNotMapKey", &KeyKindNotMapKey},
+    {"KeyKindOutside", &KeyKindOutside},
+    {"KeyBytesMalformed", &KeyBytesMalformed},
+    {"RemovedKeyWithValue", &RemovedKeyWithValue},
+    {"KeyValueWithoutWire", &KeyValueWithoutWire},
+    {"KeyValueWireUnknown", &KeyValueWireUnknown},
+    {"KeysUnordered", &KeysUnordered},
+    {"KeyDuplicate", &KeyDuplicate},
+    {"KeyEqualsValuePath", &KeyEqualsValuePath},
+    {"ValueCoversKey", &ValueCoversKey},
+    {"KeyCoversValue", &KeyCoversValue},
+    {"AddedObjectWithoutType", &AddedObjectWithoutType},
+    {"AddedObjectWithSubobject", &AddedObjectWithSubobject},
+    {"AddedParentNotBefore", &AddedParentNotBefore},
+    {"AddedKindUnknown", &AddedKindUnknown},
+    {"DeclaredWithoutParent", &DeclaredWithoutParent},
+    {"DeclaredUnderArchetype", &DeclaredUnderArchetype},
+    {"DeclaredWithoutSubobject", &DeclaredWithoutSubobject},
+    {"DeclaredWithType", &DeclaredWithType},
+    {"DeclaredUnderDeclared", &DeclaredUnderDeclared},
+    {"DeclaredTwice", &DeclaredTwice},
+    {"DeclaredWithName", &DeclaredWithName},
+    {"ValuePathTooLong", &ValuePathTooLong},
+    {"KeyPathTooLong", &KeyPathTooLong},
+    {"RemovedZero", &RemovedZero},
+    {"RemovedAddedNode", &RemovedAddedNode},
+    {"RemovedTwice", &RemovedTwice},
+    {"VersionZeroType", &VersionZeroType},
+    {"VersionsUnordered", &VersionsUnordered},
+};
+
+bool DuplicateNodeGuid(PrefabOverrideSet& set) noexcept {
+    set.addresses[4].node = NodeA;
+    return true;
+}
+
+bool ZeroNodeGuid(PrefabOverrideSet& set) noexcept {
+    set.addresses[1].node = Guid{};
+    return true;
+}
+
+bool Unchanged(PrefabOverrideSet&) noexcept {
+    return true;
+}
+
+// 집합 하나를 둔 World다(Name 칸 왕복에 NamePool이 필요하다).
+struct OverrideWorld {
+    OverrideWorld() noexcept : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() && RegisterPrefabTypes(modules).IsOk();
+        WorldDesc desc;
+        desc.name = "PrefabOverride";
+        desc.context = {OverrideContextKind, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (made) {
+            world = Move(made.Value());
+            registered = registered && world->Initialize().IsOk();
+        } else {
+            registered = false;
+        }
+    }
+
+    ~OverrideWorld() {
+        if (world.Get() != nullptr) {
+            CHECK(world->Shutdown());
+        }
+
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    UniquePtr<World> world;
+    bool registered = false;
+};
+
+} // namespace
+
+TEST(PrefabOverrideSet_ValidateRejectsMalformed) {
+    SystemAllocator allocator;
+    const Verdict valid = Judge(allocator, PrefabOverrideSource::Caller, &Unchanged);
+    CHECK(valid.error == ErrorCode::None && valid.code == AssetDiagnosticCode::None);
+    for (const Malformed& entry : MalformedCases) {
+        const Verdict verdict = Judge(allocator, PrefabOverrideSource::Caller, entry.mutate);
+        if (verdict.error != ErrorCode::InvalidArgument ||
+            verdict.code != AssetDiagnosticCode::PrefabOverridePathInvalid) {
+            test::RecordFailure(entry.name, __FILE__, __LINE__);
+        }
+    }
+
+    const Verdict duplicate = Judge(allocator, PrefabOverrideSource::Caller, &DuplicateNodeGuid);
+    CHECK(duplicate.error == ErrorCode::InvalidArgument &&
+          duplicate.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    const Verdict zero = Judge(allocator, PrefabOverrideSource::Caller, &ZeroNodeGuid);
+    CHECK(zero.error == ErrorCode::InvalidArgument &&
+          zero.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+}
+
+// 읽은 집합의 형식 위반은 본문 손상이다(CorruptData·CorruptPackage, NodeGuid는
+// PrefabDuplicateNodeGuid).
+TEST(PrefabOverrideSet_LoadPathCorruptPackage) {
+    SystemAllocator allocator;
+    const Verdict valid = Judge(allocator, PrefabOverrideSource::Loaded, &Unchanged);
+    CHECK(valid.error == ErrorCode::None);
+    for (const Malformed& entry : MalformedCases) {
+        const Verdict verdict = Judge(allocator, PrefabOverrideSource::Loaded, entry.mutate);
+        if (verdict.error != ErrorCode::CorruptData ||
+            verdict.code != AssetDiagnosticCode::CorruptPackage) {
+            test::RecordFailure(entry.name, __FILE__, __LINE__);
+        }
+    }
+
+    const Verdict duplicate = Judge(allocator, PrefabOverrideSource::Loaded, &DuplicateNodeGuid);
+    CHECK(duplicate.error == ErrorCode::CorruptData &&
+          duplicate.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    const Verdict zero = Judge(allocator, PrefabOverrideSource::Loaded, &ZeroNodeGuid);
+    CHECK(zero.error == ErrorCode::CorruptData &&
+          zero.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+}
+
+// 한도: 항목 합·주소 수·값 하나·내용 byte 합을 넘으면 출처와 무관하게 CapacityExceeded·
+// PrefabOverrideLimit이다(형식 검사보다 먼저). 배열 MaxElements는 한도와 같다.
+TEST(PrefabOverrideSet_LimitExceeded) {
+    SystemAllocator allocator;
+    const PrefabOverrideSource sources[] = {PrefabOverrideSource::Caller,
+                                            PrefabOverrideSource::Loaded};
+    auto limited = [&](const PrefabOverrideSet& set) noexcept {
+        bool all = true;
+        for (const PrefabOverrideSource source : sources) {
+            AssetDiagnostic failure;
+            auto valid = ValidatePrefabOverrideSet(allocator, set, source, &failure);
+            all = all && !valid && valid.Error() == ErrorCode::CapacityExceeded &&
+                  failure.code == AssetDiagnosticCode::PrefabOverrideLimit;
+        }
+
+        return all;
+    };
+
+    // 항목 합: removed가 MaxPrefabOverrides + 1개(값·key는 그대로 — 합이 넘는다).
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(FillValid(set, allocator));
+        REQUIRE(set.removed.TryResize(MaxPrefabOverrides));
+        CHECK(limited(set));
+    }
+
+    // 주소 수.
+    {
+        PrefabOverrideSet set(allocator);
+        for (uint32 index = 0; index <= MaxPrefabOverrideAddresses; ++index) {
+            REQUIRE(AddAddress(set, allocator, Guid{0x0b00000000000000ull, index + 1}));
+        }
+
+        CHECK(limited(set));
+    }
+
+    // 값 하나(payload·key·Map 값·추가 노드 Record).
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(FillValid(set, allocator));
+        REQUIRE(set.values[0].payload.TryResize(MaxPrefabOverrideValueBytes + 1));
+        CHECK(limited(set));
+    }
+
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(FillValid(set, allocator));
+        REQUIRE(set.added[0].record.TryResize(MaxPrefabOverrideValueBytes + 1));
+        CHECK(limited(set));
+    }
+
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(FillValid(set, allocator));
+        REQUIRE(set.keys[0].value.TryResize(MaxPrefabOverrideValueBytes + 1));
+        CHECK(limited(set));
+    }
+
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(FillValid(set, allocator));
+        REQUIRE(set.keys[0].key.TryResize(MaxPrefabOverrideValueBytes + 1));
+        CHECK(limited(set));
+    }
+
+    // typeVersions 수(배열 MaxElements와 같다).
+    {
+        PrefabOverrideSet set(allocator);
+        REQUIRE(set.typeVersions.TryResize(MaxPrefabOverrides + 1));
+        CHECK(limited(set));
+    }
+
+    // 내용 byte 합 경계: archetypeNodes 4 + 값 항목마다 (address·wireType 8 + payload)가 꼭
+    // MaxPrefabOverrideSetBytes면 한도를 지나 형식 규칙(빈 사슬)에서 걸리고, 1 byte 더하면 한도다.
+    {
+        PrefabOverrideSet set(allocator);
+        constexpr usize ValueHeaderBytes = 8;
+        constexpr usize SetHeaderBytes = 4;
+        const usize count = MaxPrefabOverrideSetBytes / MaxPrefabOverrideValueBytes;
+        for (usize index = 0; index < count; ++index) {
+            PrefabValueOverride value(allocator);
+            const usize trim = index + 1 == count ? SetHeaderBytes : 0;
+            REQUIRE(value.payload.TryResize(MaxPrefabOverrideValueBytes - ValueHeaderBytes - trim));
+            REQUIRE(set.values.TryPushBack(Move(value)));
+        }
+
+        AssetDiagnostic failure;
+        auto atLimit =
+            ValidatePrefabOverrideSet(allocator, set, PrefabOverrideSource::Caller, &failure);
+        CHECK(!atLimit && atLimit.Error() == ErrorCode::InvalidArgument &&
+              failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+        REQUIRE(set.values[0].payload.TryPushBack(uint8{0}));
+        CHECK(limited(set));
+    }
+
+    // 리플렉션 MaxElements(리터럴)는 한도 상수와 같다.
+    usize matched = 0;
+    for (const FieldSchema& field : GeneratedType<PrefabOverrideSet>::Schema().fields) {
+        if (field.value.kind == ValueKind::Array) {
+            CHECK(field.maxElements == MaxPrefabOverrides);
+            ++matched;
+        }
+    }
+
+    for (const FieldSchema& field : GeneratedType<PrefabValueOverride>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "payload") {
+            CHECK(field.maxElements == MaxPrefabOverrideValueBytes);
+            ++matched;
+        }
+    }
+
+    CHECK(matched == 7);
+    static_assert(MaxPrefabOverrides == MaxPrefabOverrideAddresses);
+}
+
+// struct Record 왕복: 저장 → 읽기 → 저장이 같은 byte이고 읽은 집합은 Loaded 검증을 통과한다.
+TEST(PrefabOverrideSet_RoundTripDeterministic) {
+    OverrideWorld fixture;
+    REQUIRE(fixture.registered);
+    ObjectRegistry& registry = fixture.world->Objects();
+    const ObjectAccessContext access = fixture.world->Access();
+    auto lease =
+        fixture.types.AcquireValueType(GeneratedType<PrefabOverrideSet>::Id(), TypeKind::Struct);
+    REQUIRE(lease);
+    PrefabOverrideSet source(fixture.allocator);
+    REQUIRE(FillValid(source, fixture.allocator));
+    auto first = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &source);
+    REQUIRE(first);
+    {
+        PrefabOverrideSet again(fixture.allocator);
+        REQUIRE(FillValid(again, fixture.allocator));
+        auto repeat = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &again);
+        REQUIRE(repeat);
+        CHECK(SameBytes(repeat.Value().View(), first.Value().View()));
+    }
+
+    PrefabOverrideSet loaded(registry.ObjectAllocator());
+    REQUIRE(LoadStructRecord(fixture.allocator, registry, access, first.Value().View(),
+                             lease.Value(), &loaded));
+    CHECK(ValidatePrefabOverrideSet(fixture.allocator, loaded, PrefabOverrideSource::Loaded));
+    CHECK(loaded.addresses.Size() == 5 && loaded.archetypeNodes == ArchetypeNodes);
+    CHECK(loaded.values.Size() == 3 && loaded.keys.Size() == 2 && loaded.added.Size() == 2);
+    CHECK(loaded.keys[1].removed && loaded.added[1].kind == PrefabAddedNodeKind::DeclaredSubobject);
+    auto second = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &loaded);
+    REQUIRE(second);
+    CHECK(SameBytes(second.Value().View(), first.Value().View()));
+}
+
+} // namespace prefab_override_set_tests_file

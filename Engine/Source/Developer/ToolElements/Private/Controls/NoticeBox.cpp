@@ -243,8 +243,8 @@ AccessibleRole NoticeBox::GetAccessibleRole() const noexcept {
     return AccessibleRole::Text;
 }
 
-StringView NoticeBox::DefaultAccessibleText() const noexcept {
-    return Message();
+Text NoticeBox::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(Message());
 }
 
 } // namespace rocks::ui

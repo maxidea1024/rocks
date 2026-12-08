@@ -150,6 +150,167 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::atom",
+      "id": "03a4c3cf77b04d9986857306b2403d44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::byKey",
+      "id": "b315e61cde68481ba5202cddcd9fe485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::cached",
+      "id": "bc84ee9ceadd4bc1a0b11d676f651171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::ids",
+      "id": "1367fa0060da421fac2413403921c98d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::labels",
+      "id": "d75043538d5f4996b9e22da23a31d10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::limit",
+      "id": "e8cd7762e7a841b7a57df00fb3f45096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::markers",
+      "id": "11413dfc6b904f3d9e158a1c0b04dab6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::named",
+      "id": "c560af5f1d8543f19033f09abd43d0a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::numbers",
+      "id": "700c77ede5af4d96affc005954835e80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::partner",
+      "id": "8fc274c750824bfd81300a65b9470b51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::payload",
+      "id": "62dbefcd827f4f0bbb3a084ae5573a0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::point",
+      "id": "34ea5bf9dc8f4190ad4b272b1fbc1c71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::ratios",
+      "id": "bc81fed5d2b24cbbb10a95f4abc82b71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::scores",
+      "id": "fcf0fd48095a4597a3b4ce9ee026a8c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::skippedMarkers",
+      "id": "af831d1210be483ea29bed4b06db5d0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::transientMarkers",
+      "id": "d930ddb03ca34b008cdb0c482bf99f90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::value",
+      "id": "84e602df67fe4e5c86f60cad312984ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::weights",
+      "id": "f0b96a83bd914c2da3b799d8f07c1c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideAtom::a",
+      "id": "77c88ed74105439d891b6dc431583382",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideAtom::b",
+      "id": "2c72ea22f96f498da376970b5d5376ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverridePoint::x",
+      "id": "164548ed89d443f88fbd98567ecdab1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverridePoint::y",
+      "id": "ae42083f84b347529c88a714e8d346a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideTag::level",
+      "id": "4bf39c32052245c891cfc429e2639a0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabSoftActor::editorOnly",
       "id": "71efbae348594670b8ed2bd1efcfc74a",
       "aliases": [],
@@ -427,6 +588,34 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabHookActor",
       "id": "1eae732f85dd4eccbcfc834949d9f65b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideActor",
+      "id": "ba0ec59caf0843da9bb35f8835dd993c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideAtom",
+      "id": "594b1b734c0d45f69a8e948241880ce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverridePoint",
+      "id": "cdf51f1622e64cf1bee4c0efa2f199ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideTag",
+      "id": "e595ea82987a494989dddebfc597a14c",
       "aliases": [],
       "retired": false
     },

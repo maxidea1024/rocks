@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Transform.h>
@@ -139,6 +140,29 @@ private:
     bool bound_ = false;
 };
 
+// override 진단이 가리키는 항목 종류다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절).
+enum class PrefabOverrideEntryKind : uint8 {
+    // PrefabOverrideSet::values 항목이다.
+    Value,
+    // PrefabOverrideSet::keys 항목이다.
+    Key,
+    // PrefabOverrideSet::added 항목이다.
+    Added,
+    // PrefabOverrideSet::removed 항목이다.
+    Removed
+};
+
+// override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
+// PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
+// kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목), node는 대상 노드의 NodeGuid(주소 표
+// 값)다.
+struct PrefabOverrideIssue {
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
+    uint32 entry = 0;
+    Guid node;
+};
+
 // 인스턴스 하나의 spawn 인자다.
 struct SpawnPrefabParams {
     // 들어갈 Level이다(이 World의 살아 있는 Level).
@@ -155,8 +179,13 @@ struct SpawnPrefabParams {
     Guid instanceGuid;
     // 추적하는 spawn이다(PF5 — PF3은 참이면 Unsupported).
     bool tracked = false;
-    // override 묶음이다(PF4 — PF3은 null이 아니면 Unsupported).
+    // override 집합이다(13.6절 — null이면 원형 그대로). 인스턴스마다 다를 수 있고 같은 집합
+    // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.
+    // PF4d1은 원형 노드의 값·key 항목만 적용한다(added·removed가 있으면 Unsupported).
     const PrefabOverrideSet* overrides = nullptr;
+    // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
+    // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
+    Array<PrefabOverrideIssue>* issues = nullptr;
 };
 
 // 인스턴스 하나의 spawn 결과다.
@@ -175,7 +204,15 @@ struct PrefabSpawnResult {
 // 실패하면 아무것도 남기지 않는다(만든 객체는 장부 밖에서 파괴 요청한다). hook 안에서도 된다.
 // failure는 들어올 때 비운다.
 //
-// 오류(failure 진단): tracked·overrides Unsupported, transform 무효 InvalidArgument, 편집기 형태
+// overrides가 있으면 Stage의 필드 적용 뒤·Required 검사 전에 항목을 적용한다(13.6절 — 고아·검토
+// 항목은 issues 진단만 남기고 spawn은 성공한다). spawn은 Required 검사 진단을 늘 받아 실패로
+// 바꾼다(Required 값이 null이면 InvalidArgument).
+//
+// 오류(failure 진단): tracked Unsupported, overrides 검증(ValidatePrefabOverrideSet Caller — 그
+// 진단)·added·removed가 있음 Unsupported(PF4d1), 항목 대상 타입이 typeVersions에 없음·소유
+// 목록·Event·Transient·spawn이 정하는 단위·key 항목 규칙 위반 InvalidArgument·
+// PrefabOverridePathInvalid, payload 안 참조 번호가 주소 수 밖 CorruptData, 그 밖의 항목 적용
+// 오류(그 오류), transform 무효 InvalidArgument, 편집기 형태
 // Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
 // 원형 조회의 오류(GetPrefabArchetype — 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument,
 // 같은 instanceGuid로 이미 spawn함 AlreadyExists, World 종료 이후 ShuttingDown, Game 스레드 밖

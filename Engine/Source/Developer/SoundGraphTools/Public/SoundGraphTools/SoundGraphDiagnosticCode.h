@@ -72,7 +72,13 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // 모듈레이션 노드의 에셋이 모듈레이터·매개변수 표에 없다(3.57.44절 f7c).
     UnresolvedModulator = 1031,
     // 모듈레이터·매개변수 표가 칸 한도(MaxSoundGraphModulators)를 넘는다.
-    TooManyModulators = 1032
+    TooManyModulators = 1032,
+    // 신호 버스 노드의 에셋이 신호 버스 표에 없다(3.57.44절 f7d).
+    UnresolvedSignalBus = 1033,
+    // 신호 버스 표가 칸 한도(MaxSoundGraphSignalBuses)를 넘는다.
+    TooManySignalBuses = 1034,
+    // BeatClock 시계 이름이 한도(MaxSoundGraphBeatClocks)를 넘는다(3.57.44절 f7e).
+    TooManyBeatClocks = 1035
 };
 
 } // namespace rocks::soundgraph

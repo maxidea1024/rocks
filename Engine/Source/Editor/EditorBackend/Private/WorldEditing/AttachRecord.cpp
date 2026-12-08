@@ -263,4 +263,17 @@ Span<const ObjectHandle> AttachRecord::Objects() const noexcept {
     return {};
 }
 
+void AttachRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
+    for (const UniquePtr<AttachEntry>& entry : entries_) {
+        visitor.Visit(entry->child);
+        if (!entry->before.parent.IsNull()) {
+            visitor.Visit(entry->before.parent);
+        }
+
+        if (!entry->after.parent.IsNull()) {
+            visitor.Visit(entry->after.parent);
+        }
+    }
+}
+
 } // namespace rocks::editor::detail

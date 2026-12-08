@@ -33,8 +33,8 @@ AccessibleRole CommandBindingRow::GetAccessibleRole() const noexcept {
     return AccessibleRole::ListItem;
 }
 
-StringView CommandBindingRow::DefaultAccessibleText() const noexcept {
-    return label_.View();
+Text CommandBindingRow::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(label_.View());
 }
 
 Vec2 CommandBindingRow::ComputeDesiredSize(float) const noexcept {

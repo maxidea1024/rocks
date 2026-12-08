@@ -2,6 +2,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
+#include <Gameplay/Camera/CameraShakeSourceComponent.generated.h>
+#include <Gameplay/Camera/CameraShakeSourceComponent.h>
+#include <Gameplay/Camera/Shakes/CameraShakeModifier.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -320,6 +323,159 @@ private:
     bool stop_;
 };
 
+// --- camera shake(CR29b) ---
+
+// 사용자 shake 패턴의 기록·동작이다(시험이 소유한다 — 패턴은 끝나면 파괴된다).
+struct ScriptShake {
+    Vec3d offset;
+    uint8 flags = 0;
+    int updates = 0;
+    bool finished = false;
+    // 갱신 중 할 일: 이 handle을 즉시 정지하고, 참이면 새 사용자 shake를 시작한다.
+    CameraDirector* director = nullptr;
+    CameraShakeHandle stopOnUpdate;
+    ScriptShake* startOnUpdate = nullptr;
+    CameraShakeHandle started;
+    Allocator* allocator = nullptr;
+    // 재진입 시험의 hook이다(director가 있을 때만): Start·Stop·Teardown·Update 안에서 Director를
+    // 다시 부른다.
+    bool stopAllInStart = false;
+    bool removeModifierInStop = false;
+    bool stopAllInTeardown = false;
+    bool removeModifierInUpdate = false;
+    // Start 안에서 shake modifier를 지운 뒤 UpdateCamera를 부른다(정리가 실행 중인 modifier를
+    // 파괴하지 않아야 한다).
+    bool removeAndUpdateInStart = false;
+    const CameraShakeDefinition* restartOnUpdate = nullptr;
+    int stops = 0;
+    int teardowns = 0;
+    int* destroyed = nullptr;
+};
+
+class ScriptPattern final : public CameraShakePattern {
+public:
+    explicit ScriptPattern(ScriptShake& script) noexcept : script_(&script) {
+    }
+
+    ~ScriptPattern() noexcept override {
+        if (script_->destroyed != nullptr) {
+            ++*script_->destroyed;
+        }
+    }
+
+    CameraShakeInfo Info() const noexcept override {
+        CameraShakeInfo info;
+        info.durationType = CameraShakeDurationType::Infinite;
+        return info;
+    }
+
+    void Start(const CameraShakePatternStartParams&) noexcept override {
+        script_->finished = false;
+        if (script_->director != nullptr && script_->stopAllInStart) {
+            script_->stopAllInStart = false;
+            script_->director->StopAllCameraShakes(true);
+        }
+
+        if (script_->director != nullptr && script_->removeAndUpdateInStart) {
+            script_->removeAndUpdateInStart = false;
+            CHECK(script_->director->RemoveCameraModifier(script_->director->ShakeModifier()));
+            script_->director->UpdateCamera(0.0);
+        }
+    }
+
+    void Update(const CameraShakePatternUpdateParams&,
+                CameraShakePatternUpdateResult& result) noexcept override;
+
+    bool IsFinished() const noexcept override {
+        return script_->finished;
+    }
+
+    void Stop(bool) noexcept override {
+        script_->finished = true;
+        ++script_->stops;
+        if (script_->director != nullptr && script_->removeModifierInStop) {
+            script_->removeModifierInStop = false;
+            CHECK(script_->director->RemoveCameraModifier(script_->director->ShakeModifier()));
+        }
+    }
+
+    void Teardown() noexcept override {
+        ++script_->teardowns;
+        if (script_->director != nullptr && script_->stopAllInTeardown) {
+            script_->stopAllInTeardown = false;
+            script_->director->StopAllCameraShakes(true);
+        }
+    }
+
+private:
+    ScriptShake* script_;
+};
+
+Result<CameraShakeHandle> StartScript(CameraDirector& director, ScriptShake& script,
+                                      Allocator& allocator,
+                                      const CameraShakeStartParams& params = {}) noexcept {
+    auto pattern = UniquePtr<ScriptPattern>::TryMake(allocator, script);
+    if (!pattern) {
+        return Result<CameraShakeHandle>::Failure(pattern.Error());
+    }
+
+    return director.StartCameraShakePattern(UniquePtr<CameraShakePattern>(Move(pattern.Value())),
+                                            params);
+}
+
+void ScriptPattern::Update(const CameraShakePatternUpdateParams&,
+                           CameraShakePatternUpdateResult& result) noexcept {
+    ++script_->updates;
+    result.location = script_->offset;
+    result.flags = script_->flags;
+    if (script_->director == nullptr) {
+        return;
+    }
+
+    if (script_->removeModifierInUpdate) {
+        script_->removeModifierInUpdate = false;
+        CHECK(script_->director->RemoveCameraModifier(script_->director->ShakeModifier()));
+        return;
+    }
+
+    if (script_->restartOnUpdate != nullptr) {
+        // 같은 갱신 안에서 즉시 정지한 single instance를 정리 전에 재시작하면 되살아난다.
+        script_->director->StopAllInstancesOfCameraShake(*script_->restartOnUpdate, true);
+        auto restarted = script_->director->StartCameraShake(*script_->restartOnUpdate);
+        CHECK(restarted.IsOk());
+        script_->started = restarted ? restarted.Value() : CameraShakeHandle{};
+        script_->restartOnUpdate = nullptr;
+    }
+
+    if (!script_->stopOnUpdate.IsNull()) {
+        script_->director->StopCameraShake(script_->stopOnUpdate, true);
+        script_->stopOnUpdate = {};
+    }
+
+    if (script_->startOnUpdate != nullptr) {
+        auto started =
+            StartScript(*script_->director, *script_->startOnUpdate, *script_->allocator);
+        CHECK(started.IsOk());
+        script_->started = started ? started.Value() : CameraShakeHandle{};
+        script_->startOnUpdate = nullptr;
+    }
+}
+
+// x만 흔드는 Wave 하나짜리 정의다(위상 0, blend 없음 — duration 0이면 끝없음).
+void MakeWaveShake(CameraShakeDefinition& definition, double amplitude, double duration,
+                   double blendOut = 0.0) noexcept {
+    CameraShakePatternSettings settings;
+    settings.kind = CameraShakePatternKind::WaveOscillator;
+    settings.duration = duration;
+    settings.blendInTime = 0.0;
+    settings.blendOutTime = blendOut;
+    settings.x = CameraShakeOscillator{amplitude, 1.0, WaveOscillatorOffset::Zero};
+    settings.y.amplitude = 0.0;
+    settings.z.amplitude = 0.0;
+    definition.patterns.Clear();
+    CHECK(definition.patterns.TryPushBack(settings));
+}
+
 // --- fixture ---
 
 struct Fixture {
@@ -471,6 +627,11 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     b.fov = 60.0;
     b.projection = CameraProjection::Orthographic;
     b.constrainAspectRatio = true;
+    b.offCenterProjectionOffset = Vec2d(0.2, -0.4);
+    b.perspectiveNearClipPlane = 9.0;
+    b.lens.overrideFocalDistance = true;
+    b.lens.focalDistance = 300.0;
+    CHECK(a.perspectiveNearClipPlane == -1.0 && !a.lens.overrideFstop);
     a.Blend(b, 0.5);
     CHECK(a.location == Vec3d(50.0, -25.0, 10.0));
     CHECK(a.rotation.yaw == 180.0);
@@ -478,6 +639,10 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     CHECK(a.fov == 75.0);
     CHECK(a.constrainAspectRatio);
     CHECK(a.projection == CameraProjection::Perspective);
+    // 37.11.6절: off-center 오프셋·near clip은 선형, 렌즈 값은 나가는 쪽.
+    CHECK(a.offCenterProjectionOffset == Vec2d(0.1, -0.2));
+    CHECK(a.perspectiveNearClipPlane == 4.0);
+    CHECK(!a.lens.overrideFocalDistance);
 
     ViewTargetBlend blend;
     blend.blendFunction = ViewTargetBlendFunction::Linear;
@@ -708,7 +873,7 @@ TEST(CameraDirector_ModifierOrder) {
     REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
         CHECK(camera.RemoveCameraModifier(stopper));
         CHECK(!camera.RemoveCameraModifier(stopper));
-        CHECK(camera.CameraModifierCount() == 5);
+        CHECK(camera.CameraModifierCount() == 6);
     }));
     fixture.Update(director, Step);
     CHECK(ModifyLogIs("abfe"));
@@ -792,7 +957,7 @@ TEST(CameraDirector_ModifierIterationChanges) {
         camera.ProcessViewRotation(Step, rotation, delta);
         CHECK(Near(rotation.yaw, 17.0));
         CHECK(delta == Rotator<double>());
-        CHECK(camera.CameraModifierCount() == 1);
+        CHECK(camera.CameraModifierCount() == 2);
     }));
     CHECK(ModifyLogIs("na"));
     CHECK(destroyedModifiers == 1);
@@ -1042,6 +1207,564 @@ TEST(CameraDirector_CameraCutAndLastFrame) {
         return camera.LastFrameView().location.x;
     });
     CHECK(last.Value() == 30.0);
+}
+
+// 37.8.4절: Director는 shake modifier를 스스로 가진다(priority 127 — 뒤에 더한 사용자 modifier
+// 127이 앞). 정의 shake는 결과를 view에 더하고 끝나면 지워진다. single instance는 같은 handle로
+// 재시작하고 길이 덮어쓰기를 버린다. 정의별 정지는 같은 값의 다른 정의를 멈추지 않는다.
+TEST(CameraDirector_ShakeStartAndFinish) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle origin = fixture.SpawnMarker(0.0);
+    fixture.Target(director, origin);
+    (void)fixture.Update(director, Step);
+    CameraShakeDefinition shake(fixture.allocator);
+    MakeWaveShake(shake, 10.0, 0.5);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier() != nullptr);
+        CHECK(camera.CameraModifierCount() == 1);
+        CHECK(camera.ShakeModifier()->Priority() == CameraModifier::DefaultPriority);
+        CHECK(camera.AddNewCameraModifier<TestModifier>('u').IsOk());
+        CHECK(&camera.CameraModifierAt(1) == camera.ShakeModifier());
+        auto started = camera.StartCameraShake(shake);
+        REQUIRE(started);
+        CHECK(camera.IsCameraShakeActive(started.Value()));
+        camera.UpdateCamera(0.125);
+        // 위상 π/4: 10·sin(π/4).
+        CHECK(Near(camera.View().location.x,
+                   10.0 * platform::PlatformMath::Sin(0.25 * 3.141592653589793), 1.0e-6));
+        camera.UpdateCamera(0.5);
+        CHECK(!camera.IsCameraShakeActive(started.Value()));
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+    }));
+
+    CameraShakeDefinition single(fixture.allocator);
+    MakeWaveShake(single, 1.0, 0.0);
+    single.singleInstance = true;
+    CameraShakeDefinition copy(fixture.allocator);
+    MakeWaveShake(copy, 1.0, 0.0);
+    copy.singleInstance = true;
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        auto first = camera.StartCameraShake(single);
+        CameraShakeStartParams shorter;
+        shorter.overrideDuration = true;
+        shorter.duration = 0.1;
+        auto again = camera.StartCameraShake(single, shorter);
+        REQUIRE(first && again);
+        CHECK(first.Value() == again.Value());
+        CHECK(camera.ShakeModifier()->ActiveCount() == 1);
+        camera.UpdateCamera(0.5);
+        CHECK(camera.IsCameraShakeActive(first.Value()));
+        camera.StopAllInstancesOfCameraShake(copy);
+        CHECK(camera.IsCameraShakeActive(first.Value()));
+        camera.StopAllInstancesOfCameraShake(single);
+        CHECK(!camera.IsCameraShakeActive(first.Value()));
+    }));
+}
+
+// 37.8.5절: 정지(blend out 중은 재생 중)·낡은 handle·배율 바꾸기·잘못된 값·modifier 제거·끄기.
+TEST(CameraDirector_ShakeStopScaleAndErrors) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    fixture.Target(director, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(director, Step);
+    CameraShakeDefinition fading(fixture.allocator);
+    MakeWaveShake(fading, 1.0, 0.0, 0.2);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        auto handle = camera.StartCameraShake(fading);
+        REQUIRE(handle);
+        camera.StopCameraShake(handle.Value(), false);
+        CHECK(camera.IsCameraShakeActive(handle.Value()));
+        camera.UpdateCamera(0.3);
+        CHECK(!camera.IsCameraShakeActive(handle.Value()));
+        // 낡은 handle은 무시하고 배율 바꾸기는 StaleHandle이다.
+        camera.StopCameraShake(handle.Value());
+        auto stale = camera.SetCameraShakeScale(handle.Value(), 2.0);
+        CHECK(!stale && stale.Error() == ErrorCode::StaleHandle);
+
+        ScriptShake script;
+        script.offset = Vec3d(10.0, 0.0, 0.0);
+        auto scripted = StartScript(camera, script, fixture.allocator);
+        REQUIRE(scripted);
+        camera.UpdateCamera(Step);
+        CHECK(Near(camera.View().location.x, 10.0, 1.0e-6));
+        CHECK(camera.SetCameraShakeScale(scripted.Value(), 2.0));
+        const float nan = platform::PlatformMath::QuietNaN<float>();
+        CHECK(!camera.SetCameraShakeScale(scripted.Value(), nan));
+        camera.UpdateCamera(Step);
+        CHECK(Near(camera.View().location.x, 20.0, 1.0e-6));
+
+        // modifier를 끄면(alpha 그대로·적용 안 함) shake가 멈춘다.
+        const int updates = script.updates;
+        camera.ShakeModifier()->DisableModifier(true);
+        camera.UpdateCamera(Step);
+        CHECK(script.updates == updates);
+        camera.ShakeModifier()->EnableModifier();
+        camera.UpdateCamera(Step);
+        CHECK(script.updates == updates + 1);
+        camera.StopAllCameraShakes();
+        CHECK(!camera.IsCameraShakeActive(scripted.Value()));
+
+        // 잘못된 값.
+        CameraShakeDefinition empty(fixture.allocator);
+        auto rejected = camera.StartCameraShake(empty);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        CHECK(!camera.StartCameraShakePattern(UniquePtr<CameraShakePattern>()));
+        CameraShakeStartParams bad;
+        bad.scale = nan;
+        CHECK(!camera.StartCameraShake(fading, bad));
+
+        // shake modifier를 지우면 WrongContext다.
+        CHECK(camera.RemoveCameraModifier(camera.ShakeModifier()));
+        CHECK(camera.ShakeModifier() == nullptr);
+        auto orphan = camera.StartCameraShake(fading);
+        CHECK(!orphan && orphan.Error() == ErrorCode::WrongContext);
+    }));
+}
+
+// 37.8.4절: 갱신 중 사용자 패턴이 다른 shake를 즉시 정지하고 새 shake를 시작해도 안전하다 — 새
+// shake는 다음 프레임부터, 정지한 것은 바로 재생 중이 아니다. view target 전환 중에는 shake
+// 시간이 두 번 간다(lockOutgoing이면 한 번).
+TEST(CameraDirector_ShakeReentryAndBlend) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    const ObjectHandle b = fixture.SpawnMarker(100.0);
+    fixture.Target(director, a);
+    (void)fixture.Update(director, Step);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        ScriptShake victim;
+        ScriptShake spawned;
+        ScriptShake driver;
+        auto victimHandle = StartScript(camera, victim, fixture.allocator);
+        REQUIRE(victimHandle);
+        driver.director = &camera;
+        driver.allocator = &fixture.allocator;
+        driver.stopOnUpdate = victimHandle.Value();
+        driver.startOnUpdate = &spawned;
+        REQUIRE(StartScript(camera, driver, fixture.allocator));
+        // driver가 victim보다 뒤라 victim은 이번 프레임에 한 번 갱신된 뒤 정지된다.
+        camera.UpdateCamera(Step);
+        CHECK(!camera.IsCameraShakeActive(victimHandle.Value()));
+        CHECK(camera.IsCameraShakeActive(driver.started));
+        CHECK(spawned.updates == 0);
+        camera.UpdateCamera(Step);
+        CHECK(spawned.updates == 1);
+        CHECK(victim.updates == 1);
+        camera.StopAllCameraShakes();
+    }));
+
+    CameraShakeDefinition half(fixture.allocator);
+    MakeWaveShake(half, 0.0, 0.5);
+    for (const bool lockOutgoing : {false, true}) {
+        CameraShakeHandle handle;
+        CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+            auto started = camera.StartCameraShake(half);
+            REQUIRE(started);
+            handle = started.Value();
+        }));
+        fixture.Target(director, b, LinearBlend(1.0, lockOutgoing));
+        (void)fixture.Update(director, 0.3);
+        CHECK(fixture
+                  .Camera(director,
+                          [&](CameraDirector& camera) noexcept {
+                              return camera.IsCameraShakeActive(handle);
+                          })
+                  .Value() == lockOutgoing);
+        fixture.Target(director, a);
+        (void)fixture.Update(director, 1.0);
+    }
+}
+
+// 37.7절 20: 사용자 패턴 Start·Stop·Teardown·Update 안에서 Director를 다시 불러도 안전하다 — 즉시
+// 정지는 가장 바깥 호출이 끝날 때 정리되고, shake modifier 제거는 실행 중인 호출 뒤에 파괴된다.
+// 정리 전 single instance 재시작은 같은 인스턴스를 되살린다. 활성 shake를 가진 Director 파괴는
+// 패턴을 파괴한다.
+TEST(CameraDirector_ShakeReentrantHooks) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    fixture.Target(director, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(director, Step);
+    CameraShakeDefinition single(fixture.allocator);
+    MakeWaveShake(single, 1.0, 0.0);
+    single.singleInstance = true;
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        // Start 안 전체 즉시 정지: 자기 자신도 멈추고 시작 호출이 끝날 때 정리된다.
+        ScriptShake self;
+        self.director = &camera;
+        self.stopAllInStart = true;
+        auto selfHandle = StartScript(camera, self, fixture.allocator);
+        REQUIRE(selfHandle);
+        CHECK(!camera.IsCameraShakeActive(selfHandle.Value()));
+        CHECK(self.teardowns == 1);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+
+        // Teardown 안 전체 즉시 정지: 다른 shake도 같은 정리 반복에서 거둔다.
+        ScriptShake first;
+        ScriptShake second;
+        first.director = &camera;
+        first.stopAllInTeardown = true;
+        auto firstHandle = StartScript(camera, first, fixture.allocator);
+        auto secondHandle = StartScript(camera, second, fixture.allocator);
+        REQUIRE(firstHandle && secondHandle);
+        camera.StopCameraShake(firstHandle.Value(), true);
+        CHECK(first.teardowns == 1 && second.teardowns == 1 && second.stops == 1);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+
+        // 갱신 중 즉시 정지한 single instance를 정리 전에 재시작하면 같은 handle로 산다.
+        auto singleHandle = camera.StartCameraShake(single);
+        REQUIRE(singleHandle);
+        ScriptShake restarter;
+        restarter.director = &camera;
+        restarter.restartOnUpdate = &single;
+        REQUIRE(StartScript(camera, restarter, fixture.allocator));
+        camera.UpdateCamera(Step);
+        CHECK(restarter.started == singleHandle.Value());
+        CHECK(camera.IsCameraShakeActive(singleHandle.Value()));
+        camera.StopAllCameraShakes();
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+
+        // Stop 안 shake modifier 제거: 호출이 끝난 뒤 파괴되고 패턴도 파괴된다.
+        int destroyed = 0;
+        ScriptShake remover;
+        remover.director = &camera;
+        remover.removeModifierInStop = true;
+        remover.destroyed = &destroyed;
+        auto removerHandle = StartScript(camera, remover, fixture.allocator);
+        REQUIRE(removerHandle);
+        camera.StopCameraShake(removerHandle.Value(), true);
+        CHECK(camera.ShakeModifier() == nullptr);
+        CHECK(camera.CameraModifierCount() == 0);
+        CHECK(remover.teardowns == 1);
+        CHECK(destroyed == 1);
+    }));
+
+    // shake modifier를 직접 부른 호출 중 제거(Director API를 거치지 않음)와, 사용자 Start 안 제거
+    // 뒤 UpdateCamera: 실행 중인 modifier는 다음 정리까지 산다.
+    const ObjectHandle direct = fixture.SpawnDirector();
+    fixture.Target(direct, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(direct, Step);
+    int directDestroyed = 0;
+    CHECK(fixture.Camera(direct, [&](CameraDirector& camera) noexcept {
+        ScriptShake remover;
+        remover.director = &camera;
+        remover.removeModifierInStop = true;
+        remover.destroyed = &directDestroyed;
+        auto handle = StartScript(camera, remover, fixture.allocator);
+        REQUIRE(handle);
+        camera.ShakeModifier()->Stop(handle.Value(), true);
+        CHECK(camera.ShakeModifier() == nullptr);
+        CHECK(remover.teardowns == 1 && directDestroyed == 1);
+        CHECK(camera.CameraModifierCount() == 0);
+        // 직접 호출에는 Director 정리가 따르지 않는다 — 다음 갱신 정리 때 파괴된다.
+        camera.UpdateCamera(Step);
+    }));
+
+    const ObjectHandle updater = fixture.SpawnDirector();
+    fixture.Target(updater, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(updater, Step);
+    int updaterDestroyed = 0;
+    CHECK(fixture.Camera(updater, [&](CameraDirector& camera) noexcept {
+        ScriptShake starter;
+        starter.director = &camera;
+        starter.removeAndUpdateInStart = true;
+        starter.destroyed = &updaterDestroyed;
+        auto handle = StartScript(camera, starter, fixture.allocator);
+        REQUIRE(handle);
+        CHECK(camera.ShakeModifier() == nullptr);
+        CHECK(camera.CameraModifierCount() == 0);
+        CHECK(updaterDestroyed == 1);
+    }));
+
+    // 갱신 중 shake modifier 제거: 순회 뒤 파괴되고 다음 프레임부터 shake가 없다.
+    const ObjectHandle other = fixture.SpawnDirector();
+    fixture.Target(other, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(other, Step);
+    int destroyed = 0;
+    CHECK(fixture.Camera(other, [&](CameraDirector& camera) noexcept {
+        ScriptShake remover;
+        remover.director = &camera;
+        remover.removeModifierInUpdate = true;
+        remover.destroyed = &destroyed;
+        REQUIRE(StartScript(camera, remover, fixture.allocator));
+        camera.UpdateCamera(Step);
+        CHECK(camera.ShakeModifier() == nullptr);
+        CHECK(camera.CameraModifierCount() == 0);
+        CHECK(destroyed == 1);
+    }));
+
+    // 활성 shake를 가진 Director 파괴는 패턴을 파괴한다.
+    destroyed = 0;
+    ScriptShake lingering;
+    lingering.destroyed = &destroyed;
+    CHECK(fixture.Camera(
+        other, [&](CameraDirector& camera) noexcept { CHECK(camera.ShakeModifier() == nullptr); }));
+    const ObjectHandle third = fixture.SpawnDirector();
+    fixture.Target(third, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(third, Step);
+    CHECK(fixture.Camera(third, [&](CameraDirector& camera) noexcept {
+        REQUIRE(StartScript(camera, lingering, fixture.allocator));
+    }));
+    World& world = fixture.Current();
+    REQUIRE(world.DestroyActor(third));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(destroyed == 1);
+}
+
+// 37.8.5절: CalcRadialShakeScale(마지막 view 위치 기준)와 PlayWorldCameraShake(PlayerController의
+// Director에 배율대로, orientTowardsEpicenter면 Pawn이 있을 때 UserDefined).
+TEST(CameraDirector_WorldShake) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    fixture.Target(director, fixture.SpawnMarker(0.0));
+    (void)fixture.Update(director, Step);
+    CHECK(fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        const auto scale = [&](double x, double inner, double outer, double falloff) noexcept {
+            return CameraDirector::CalcRadialShakeScale(camera, Vec3d(x, 0.0, 0.0), inner, outer,
+                                                        falloff);
+        };
+        CHECK(Near(scale(50.0, 100.0, 300.0, 1.0), 1.0));
+        CHECK(Near(scale(200.0, 100.0, 300.0, 1.0), 0.5));
+        CHECK(Near(scale(400.0, 100.0, 300.0, 1.0), 0.0));
+        CHECK(Near(scale(200.0, 100.0, 300.0, 2.0), 0.25));
+        CHECK(scale(50.0, 100.0, 100.0, 1.0) == 1.0);
+        CHECK(scale(100.0, 100.0, 50.0, 1.0) == 0.0);
+    }));
+
+    REQUIRE(!fixture.Pawn().IsNull());
+    auto controllerDirector = fixture.Current().With<PlayerController>(
+        fixture.Controller(),
+        [](PlayerController& controller) noexcept { return controller.CameraDirectorHandle(); });
+    REQUIRE(controllerDirector && !controllerDirector.Value().IsNull());
+    CameraShakeDefinition shake(fixture.allocator);
+    MakeWaveShake(shake, 1.0, 0.0);
+    CameraDirector::PlayWorldCameraShake(fixture.Current(), shake, Vec3d(1.0e6, 0.0, 0.0), 100.0,
+                                         300.0, 1.0, true);
+    CHECK(fixture.Camera(controllerDirector.Value(), [](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier() != nullptr);
+        REQUIRE(camera.ShakeModifier()->ActiveCount() == 1);
+        const CameraShake& started = camera.ShakeModifier()->ActiveShakeAt(0);
+        CHECK(started.Scale() == 0.0);
+        CHECK(started.PlaySpace() == CameraShakePlaySpace::UserDefined);
+    }));
+}
+
+// --- shake 원천(CM15a) ---
+
+namespace {
+
+// actor root에 붙인 shake 원천을 더한다.
+ObjectHandle AddShakeSource(World& world, ObjectHandle actor) noexcept {
+    auto added = world.AddComponent<CameraShakeSourceComponent>(actor);
+    if (!added) {
+        return {};
+    }
+
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    CHECK(world.With<SceneComponent>(added.Value(), [&](SceneComponent& scene) noexcept {
+        return scene.AttachTo(root.Value());
+    }));
+    return added.Value();
+}
+
+void PlaceSource(World& world, ObjectHandle source, const Vec3d& location) noexcept {
+    CHECK(world.With<SceneComponent>(source, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(location, Quatd::Identity());
+    }));
+}
+
+template <class F>
+auto WithSource(World& world, ObjectHandle source, F&& function) noexcept {
+    return world.With<CameraShakeSourceComponent>(source, Forward<F>(function));
+}
+
+ObjectHandle ControllerDirector(Fixture& fixture) noexcept {
+    auto director = fixture.Current().With<PlayerController>(
+        fixture.Controller(),
+        [](PlayerController& controller) noexcept { return controller.CameraDirectorHandle(); });
+    return director ? director.Value() : ObjectHandle{};
+}
+
+usize ActiveShakes(Fixture& fixture, ObjectHandle director) noexcept {
+    auto count = fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        return camera.ShakeModifier() != nullptr ? camera.ShakeModifier()->ActiveCount() : 0;
+    });
+    return count ? count.Value() : 0;
+}
+
+} // namespace
+
+// 37.12.2절: 감쇠 비율 — inner·outer 사이 거듭제곱(Quadratic·Linear), inner ≥ outer면 outer 절벽,
+// outer 0이면 1, 반지름 setter 검사.
+TEST(CameraDirector_ShakeSourceAttenuation) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle marker = fixture.SpawnMarker(0.0);
+    const ObjectHandle source = AddShakeSource(world, marker);
+    REQUIRE(!source.IsNull());
+    PlaceSource(world, source, Vec3d());
+    CHECK(WithSource(world, source, [](CameraShakeSourceComponent& shake) noexcept {
+        CHECK(shake.Attenuation() == CameraShakeAttenuation::Quadratic);
+        CHECK(shake.InnerAttenuationRadius() == 100.0 && shake.OuterAttenuationRadius() == 1000.0);
+        CHECK(!shake.AutoStart() && shake.CameraShake().patterns.Size() == 0);
+        CHECK(Near(shake.GetAttenuationFactor(Vec3d(50.0, 0.0, 0.0)), 1.0));
+        CHECK(Near(shake.GetAttenuationFactor(Vec3d(0.0, 550.0, 0.0)), 0.25));
+        CHECK(shake.GetAttenuationFactor(Vec3d(2000.0, 0.0, 0.0)) == 0.0);
+        shake.SetAttenuation(CameraShakeAttenuation::Linear);
+        CHECK(Near(shake.GetAttenuationFactor(Vec3d(0.0, 0.0, 550.0)), 0.5));
+        CHECK(shake.SetInnerAttenuationRadius(1000.0));
+        CHECK(shake.SetOuterAttenuationRadius(500.0));
+        CHECK(shake.GetAttenuationFactor(Vec3d(400.0, 0.0, 0.0)) == 1.0);
+        CHECK(shake.GetAttenuationFactor(Vec3d(500.0, 0.0, 0.0)) == 0.0);
+        CHECK(shake.SetOuterAttenuationRadius(0.0));
+        CHECK(shake.GetAttenuationFactor(Vec3d(1.0e6, 0.0, 0.0)) == 1.0);
+        const double nan = platform::PlatformMath::QuietNaN<double>();
+        CHECK(!shake.SetInnerAttenuationRadius(nan));
+        CHECK(!shake.SetOuterAttenuationRadius(nan));
+        CHECK(shake.InnerAttenuationRadius() == 1000.0 && shake.OuterAttenuationRadius() == 0.0);
+    }));
+}
+
+// 37.12.2·37.12.3절: 원천 시작이 PlayerController의 Director에 원천이 붙은 shake를 만들고 갱신이
+// 감쇠를 곱한다(원천을 옮기면 바뀐다). single instance 재시작은 원천을 옮긴다. 원천별 정지는 다른
+// 원천·원천 없는 shake·같은 원천의 다른 정의를 남긴다.
+TEST(CameraDirector_ShakeSourceStartAndStop) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = ControllerDirector(fixture);
+    REQUIRE(!director.IsNull());
+    const Vec3d base = fixture.Update(director, Step).location;
+    const ObjectHandle a = AddShakeSource(world, fixture.SpawnMarker(0.0));
+    const ObjectHandle b = AddShakeSource(world, fixture.SpawnMarker(0.0));
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    PlaceSource(world, a, base + Vec3d(0.0, 550.0, 0.0));
+    PlaceSource(world, b, base + Vec3d(0.0, 0.0, 50.0));
+
+    CameraShakeDefinition wave(fixture.allocator);
+    MakeWaveShake(wave, 10.0, 0.0, 0.2);
+    CameraShakeStartParams worldSpace;
+    worldSpace.playSpace = CameraShakePlaySpace::World;
+    CHECK(WithSource(world, a, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StartCameraShake(wave, worldSpace);
+    }));
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier()->ActiveCount() == 1);
+        CHECK(camera.ShakeModifier()->ActiveShakeAt(0).Source() == a);
+        // 위상 π/2에서 10 × 감쇠 0.25(Quadratic, 거리 550).
+        camera.UpdateCamera(0.25);
+        CHECK(Near(camera.View().location.x - base.x, 2.5, 1.0e-6));
+    }));
+    PlaceSource(world, a, base + Vec3d(0.0, 50.0, 0.0));
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        camera.UpdateCamera(1.0);
+        CHECK(Near(camera.View().location.x - base.x, 10.0, 1.0e-6));
+    }));
+
+    // 원천별 정지.
+    CameraShakeDefinition other(fixture.allocator);
+    MakeWaveShake(other, 1.0, 0.0);
+    CHECK(WithSource(world, b, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StartCameraShake(wave, worldSpace);
+        shake.StartCameraShake(other, worldSpace);
+    }));
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        CHECK(camera.StartCameraShake(wave, worldSpace).IsOk());
+        CHECK(camera.ShakeModifier()->ActiveCount() == 4);
+        camera.StopAllCameraShakesFromSource(ObjectHandle{});
+        CHECK(camera.ShakeModifier()->ActiveCount() == 4);
+    }));
+    CHECK(WithSource(world, b, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StopAllCameraShakesOfType(other);
+    }));
+    CHECK(ActiveShakes(fixture, director) == 3);
+    CHECK(WithSource(world, a, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StopAllCameraShakes(false);
+    }));
+    PlaceSource(world, a, base + Vec3d(0.0, 1.0e5, 0.0));
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier()->ActiveCount() == 3);
+        CHECK(camera.ShakeModifier()->ActiveShakeAt(0).Source() == a);
+        CHECK(!camera.IsCameraShakeActive(CameraShakeHandle{}));
+        camera.StopAllCameraShakesFromSource(b);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 2);
+        // a는 blend out 중에도 원천 감쇠를 받는다(멀리 옮겨 0 — 원천 없는 shake만 남게 끈다).
+        camera.ShakeModifier()->ActiveShakeAt(1).RootPattern().Stop(true);
+        camera.UpdateCamera(0.05);
+        CHECK(Near(camera.View().location.x, base.x, 1.0e-6));
+        camera.StopAllCameraShakes(true);
+    }));
+
+    // single instance 재시작은 원천을 옮긴다 — 옛 원천 정지로 멈추지 않는다.
+    CameraShakeDefinition single(fixture.allocator);
+    MakeWaveShake(single, 1.0, 0.0);
+    single.singleInstance = true;
+    CHECK(WithSource(world, a, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StartCameraShake(single);
+    }));
+    CHECK(WithSource(world, b, [&](CameraShakeSourceComponent& shake) noexcept {
+        shake.StartCameraShake(single);
+    }));
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier()->ActiveCount() == 1);
+        CHECK(camera.ShakeModifier()->ActiveShakeAt(0).Source() == b);
+        camera.StopAllCameraShakesFromSource(a);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 1);
+        camera.StopAllCameraShakesFromSource(b);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+    }));
+}
+
+// 37.12.2·37.12.3절: autoStart(패턴 없으면 시작 없음), 원천 Actor 파괴는 즉시 정지·정리, 원천을
+// 잃은 shake는 다음 갱신에 Stop 없이 Teardown·제거.
+TEST(CameraDirector_ShakeSourceLifetime) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = ControllerDirector(fixture);
+    REQUIRE(!director.IsNull());
+    (void)fixture.Update(director, Step);
+
+    const ObjectHandle autoActor = fixture.SpawnMarker(0.0);
+    const ObjectHandle autoSource = AddShakeSource(world, autoActor);
+    const ObjectHandle emptySource = AddShakeSource(world, fixture.SpawnMarker(0.0));
+    REQUIRE(!autoSource.IsNull() && !emptySource.IsNull());
+    CHECK(WithSource(world, autoSource, [&](CameraShakeSourceComponent& shake) noexcept {
+        MakeWaveShake(shake.CameraShake(), 1.0, 0.0);
+        CHECK(shake.SetOuterAttenuationRadius(0.0));
+        shake.SetAutoStart(true);
+    }));
+    CHECK(WithSource(world, emptySource,
+                     [](CameraShakeSourceComponent& shake) noexcept { shake.SetAutoStart(true); }));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        REQUIRE(camera.ShakeModifier()->ActiveCount() == 1);
+        CHECK(camera.ShakeModifier()->ActiveShakeAt(0).Source() == autoSource);
+    }));
+
+    REQUIRE(world.DestroyActor(autoActor));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(ActiveShakes(fixture, director) == 0);
+
+    // 파괴된 Component handle을 원천으로 시작한 사용자 패턴: Stop 없이 Teardown·제거.
+    ScriptShake lost;
+    CameraShakeStartParams params;
+    params.source = autoSource;
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        auto started = StartScript(camera, lost, fixture.allocator, params);
+        REQUIRE(started);
+        camera.UpdateCamera(Step);
+        CHECK(lost.updates == 0 && lost.stops == 0 && lost.teardowns == 1);
+        CHECK(camera.ShakeModifier()->ActiveCount() == 0);
+        CHECK(!camera.IsCameraShakeActive(started.Value()));
+    }));
 }
 
 } // namespace gameplay_camera_director_tests_file

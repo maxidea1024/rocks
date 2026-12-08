@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Documents/PackageDirtyTracker.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -125,10 +126,6 @@ struct TransactionAvailability {
 //   auto undone = history.Undo();
 class ROCKS_EDITORBACKEND_API TransactionHistory {
 public:
-    // 되쓰기(undo·redo·Cancel)로 바뀐 객체마다 불린다(임시 dirty 규칙 — 15.5절: 편집 문서 ST4e가
-    // 패키지 dirty를 켠다. 적용 중이라 기록부 연산은 Busy다).
-    using RewriteHandler = Delegate<void(ObjectHandle)>;
-
     TransactionHistory(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access, EditObservers& observers,
                        TransactionLimits limits = {}) noexcept;
@@ -174,6 +171,21 @@ public:
 
     // 모든 기록과 장벽을 비운다(15.7절). 열린 Transaction이 있거나 적용 중·통지 발행 중이면 Busy.
     Result<void> Reset() noexcept;
+
+    // selection(닫는 문서의 선택 집합)을 가리키는 선택 단계를 모든 기록(닫힌 것·redo 목록·열린
+    // Transaction·열린 동안 떼어 둔 것)에서 뗀다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
+    // 19.5절 문서 닫기 2). 열린 Transaction이 없으면 그 결과 효과 있는 단계가 하나도 없는 닫힌
+    // Transaction을 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다) HistoryChanged를 알린다. 열려
+    // 있으면 떼기만 한다(열린 동안 떼어 둔 목록·장벽과 섞이지 않게 — 빈 기록은 남는다). 오류: 적용
+    // 중·통지 발행 중·추적기 콜백 안 Busy(아무것도 바꾸지 않는다).
+    //
+    // 사용 예(문서 소멸 전):
+    //   if (auto detached = history.DetachSelection(document.Selection()); !detached) { ... }
+    Result<void> DetachSelection(const SelectionSet& selection) noexcept;
+
+    // 지금 기록부가 쉬는지다(19.5절 저장·닫기 앞검사): 열린 Transaction, 적용 중(기록부·Registry
+    // undo), 통지 발행 중, 추적기 콜백 안이면 Busy다.
+    Result<void> CheckIdle() const noexcept;
 
     // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
     // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
@@ -275,8 +287,9 @@ public:
     // 이미 있으면 그 옛 기록을 둔다 — 첫 기록 규칙). 적용 동안 targets를 고정한다(기록으로만 남는
     // 동안 회수되지 않게). 결과는 끊은 handle 수다(null로 바꾼 handle — 쓰인 owner만).
     //
-    // 관찰자는 끊기를 다른 되쓰기처럼 OnUndoApplied(origin Undo)로 받는다(dirty는 RewriteHandler가
-    // 알린다). 끊을 handle이 남은 Required 필드는 저장이 null을 거부하므로 받지 않는다.
+    // 관찰자는 끊기를 다른 되쓰기처럼 OnUndoApplied(origin Undo)로 받는다(dirty는 기록부가 owner의
+    // 패키지 기록과 함께 켠다 — 19장 19.3절). 끊을 handle이 남은 Required 필드는 저장이 null을
+    // 거부하므로 받지 않는다.
     //
     // receipt를 주면(빈 영수증이어야 한다 — 아니면 InvalidArgument) 쓴 기록을 남겨 RevertCut이
     // 되돌릴 수 있게 한다(자리는 쓰기 전에 확보한다).
@@ -310,8 +323,18 @@ public:
     StructuralStep* LastOpenStep() const noexcept;
 
     // 열린 Transaction 없이 World를 바꾼 구조 진입이 부른다: TransactionEventKind::Unrecorded
-    // (contentChanged 참)를 발행한다(18.3절 — 기록이 없어도 문서 revision이 오른다).
+    // (contentChanged 참, packages = 그 앞 MarkPackages의 패키지)를 발행한다(18.3절 — 기록이 없어도
+    // 문서 revision이 오른다).
     void NoteUnrecorded() noexcept;
+
+    // 기록하지 않는 변경(열린 Transaction 없음·기록 실패 뒤 되돌리기)이 바꿀 객체의 패키지를 기록
+    // 없이 dirty로 둔다(19.3절 — UE Modify의 bAlwaysMarkDirty). 지울 객체는 패키지를 찾을 수 있게
+    // 바꾸기 전에 부른다. 찾은 패키지는 다음 NoteUnrecorded의 통지에 싣는다. 추적기가 없으면
+    // 아무것도 하지 않는다.
+    void MarkPackages(Span<const ObjectHandle> objects) noexcept;
+    // step의 기준 객체(StructuralStep::VisitPackageAnchors)로 MarkPackages와 같이 한다(기록하지
+    // 못한 구조 단계 — 기준 객체는 지운 뒤에도 살아 있다).
+    void MarkStepPackages(const StructuralStep& step) noexcept;
 
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
@@ -327,8 +350,12 @@ public:
         return applying_;
     }
 
-    void SetRewriteHandler(RewriteHandler&& handler) noexcept {
-        rewrite_ = Move(handler);
+    // 패키지 dirty 추적기를 건다(19.3절 — null이면 뗀다). 걸면 기록부가 기록과 함께 패키지
+    // dirty를 켜고, 적용 전에 fence 규칙(새 dirty = 기록 때 dirty || 저장 수가 바뀜)으로 정하고,
+    // 적용 뒤 되쓰지 못한 객체·기록 없는 패키지를 dirty로 둔다. 기록이 빈 때(시작 직후·Reset 뒤)
+    // 건다 — 그 전 기록의 적용은 패키지 기록이 없어 객체마다 Warning과 함께 dirty로 둔다.
+    void SetPackageTracker(PackageDirtyTracker* tracker) noexcept {
+        tracker_ = tracker;
     }
 
     // 상태 구독자다(15.7절 — 발행 중 추가는 다음부터, 제거는 즉시). 오류: 이미 있으면
@@ -372,7 +399,43 @@ private:
     void ReleaseRemoved() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
-              bool contentChanged = false) noexcept;
+              bool contentChanged = false, Span<const AssetId> packages = {},
+              Span<const TransactionPackage> records = {}) noexcept;
+    // object의 패키지를 표시한다(19.3절): transaction이 있으면 그 패키지의 첫 기록을 남기고(지금
+    // dirty·저장 수), dirty를 켠다. 추적기가 없거나 추적하지 않는 객체면 아무것도 하지 않는다. 기록
+    // 할당 실패는 Warning이고 dirty는 켠다(적용 뒤 처리가 그 패키지를 dirty로 둔다).
+    void NotePackage(Transaction* transaction, ObjectHandle object) noexcept;
+    // transaction에 package의 기록이 있는지다.
+    static bool HasPackage(const Transaction& transaction, AssetId package) noexcept;
+    // 적용 전 fence 규칙이다: 기록마다 새 dirty를 두고 지금 값을 기록에 넣는다. previous에 바꾸기
+    // 전 기록(되돌리기용 — 쓰기 전 실패)을 남긴다(확보돼 있어야 한다).
+    // 적용 중이거나 추적기 콜백 안이다(기록부 연산 Busy).
+    bool Reentered() const noexcept {
+        return applying_ || trackerCalls_ > 0;
+    }
+
+    // 추적기 호출(깊이를 세어 콜백 안 재진입을 Busy로 막는다).
+    bool TrackerPackageOf(ObjectHandle object, AssetId& package) noexcept;
+    bool TrackerState(AssetId package, PackageDirtyState& state) noexcept;
+    void TrackerSetDirty(AssetId package, bool dirty) noexcept;
+
+    void ApplyPackageFence(Transaction& transaction, Array<TransactionPackage>& previous) noexcept;
+    // 쓰기 전 실패로 적용을 멈추면 fence를 되돌린다(dirty와 기록).
+    void RevertPackageFence(Transaction& transaction,
+                            Span<const TransactionPackage> previous) noexcept;
+    // 적용 뒤 처리다: object의 패키지를 dirty로 둔다(되쓰지 못함·기록 없음). warnUnrecorded면
+    // 기록이 없을 때 Warning이다.
+    void MarkAfterApply(Transaction& transaction, ObjectHandle object,
+                        bool warnUnrecorded) noexcept;
+    // 확정 기록 0건으로 버리는 Transaction의 패키지 dirty를 기록 때로 되돌린다(19.3절 빈
+    // Transaction — 저장 수가 같고 기록 실패가 없을 때만).
+    void RestorePackagesOnDiscard(const Transaction& transaction) noexcept;
+    // 단계가 있고 그 모두가 효과 없는 Transaction인지다(뗀 선택 단계·대상 없는 값 단계 — 19.5절).
+    static bool HasNoEffect(const Transaction& transaction) noexcept;
+    // 적용된 transactions_[at]을 빼기 전에 그 패키지 기록을 뒤의 적용된 Transaction 중 같은
+    // 패키지를 기록한 첫 것에 넘긴다(그 기록의 wasDirty·saves를 앞 것으로 — 둘을 차례로 undo한 것과
+    // 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로).
+    void HandOverPackages(usize at) noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;
@@ -415,11 +478,17 @@ private:
     // 열린 편집이 InteractiveEdit의 것인지다(openEdits_와 같은 순서 — 명령 진입의 끌기 예외).
     bool openInteractive_[MaxNestedEdits] = {};
     usize openEditCount_ = 0;
-    RewriteHandler rewrite_;
+    // 패키지 dirty 추적기(19.3절)와 다음 Unrecorded 통지의 패키지다(MarkPackages가 모은다 —
+    // 할당 실패면 unrecordedUnknown_로 "모름" 통지).
+    PackageDirtyTracker* tracker_ = nullptr;
+    Array<AssetId> unrecordedPackages_;
+    bool unrecordedUnknown_ = false;
     Array<TransactionListener*> listeners_;
     uint32 emitting_ = 0;
     // StepRecorded 통지 깊이다(통지 동안 Begin·End·Cancel·구조 진입이 Busy — 18.7절).
     uint32 recordNotifying_ = 0;
+    // 추적기 콜백 깊이다(콜백 안의 기록부 연산은 Busy — 19.3절).
+    uint32 trackerCalls_ = 0;
     bool listenerRemoved_ = false;
 };
 

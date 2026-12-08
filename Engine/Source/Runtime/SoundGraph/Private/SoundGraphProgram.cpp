@@ -29,8 +29,8 @@ bool IsValueType(SoundPinType type) noexcept {
 
 SoundGraphProgram::SoundGraphProgram(Allocator& allocator) noexcept
     : nodes_(allocator), pinSlots_(allocator), slots_(allocator), constants_(allocator),
-      inputs_(allocator), valueOutputs_(allocator), addresses_(allocator), clips_(allocator),
-      strings_(allocator), arrays_(allocator) {
+      inputs_(allocator), valueOutputs_(allocator), addresses_(allocator), beatClocks_(allocator),
+      clips_(allocator), strings_(allocator), arrays_(allocator) {
     for (uint32& slot : outputSlots_) {
         slot = NoSoundSlot;
     }
@@ -59,8 +59,8 @@ uint32 SoundGraphProgram::FindValueOutput(StringView name) const noexcept {
 SoundGraphBuilder::SoundGraphBuilder(Allocator& allocator) noexcept
     : allocator_(allocator), nodes_(allocator), sources_(allocator), outputTypes_(allocator),
       inputs_(allocator), valueOutputs_(allocator), valueOutputNodes_(allocator),
-      valueOutputPins_(allocator), addresses_(allocator), clips_(allocator), strings_(allocator),
-      arrays_(allocator) {
+      valueOutputPins_(allocator), addresses_(allocator), beatClocks_(allocator), clips_(allocator),
+      strings_(allocator), arrays_(allocator) {
     // 기본 입력(OnPlay·StartTime)이다. 이름 할당 실패는 Build가 TooManyInputs가 아니라 메모리로
     // 본다(첫 오류).
     SoundGraphInput onPlay(allocator);
@@ -499,6 +499,42 @@ Result<uint32> SoundGraphBuilder::AddModulationParameterSlot() noexcept {
     return Result<uint32>::Success(modulationParameterSlots_++);
 }
 
+Result<uint32> SoundGraphBuilder::AddSignalBusSlot() noexcept {
+    if (signalBusSlots_ >= MaxSoundGraphSignalBuses) {
+        (void)Fail(SoundGraphBuildCode::TooManySignalBuses, ErrorCode::CapacityExceeded,
+                   NoSoundSlot, signalBusSlots_);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(signalBusSlots_++);
+}
+
+Result<uint32> SoundGraphBuilder::AddBeatClock(StringView name) noexcept {
+    if (name.IsEmpty()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 index = 0; index < beatClocks_.Size(); ++index) {
+        if (beatClocks_[index].View() == name) {
+            return Result<uint32>::Success(index);
+        }
+    }
+
+    const auto index = static_cast<uint32>(beatClocks_.Size());
+    if (index >= MaxSoundGraphBeatClocks) {
+        (void)Fail(SoundGraphBuildCode::TooManyBeatClocks, ErrorCode::CapacityExceeded, NoSoundSlot,
+                   index);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    String added(allocator_);
+    if (!added.TryAssign(name) || !beatClocks_.TryPushBack(Move(added))) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(index);
+}
+
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
                                                    uint32 fromPin) noexcept {
     if (output >= valueOutputs_.Size()) {
@@ -894,6 +930,18 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
 
     program.modulatorSlots_ = modulatorSlots_;
     program.modulationParameterSlots_ = modulationParameterSlots_;
+    program.signalBusSlots_ = signalBusSlots_;
+    if (!program.beatClocks_.TryReserve(beatClocks_.Size())) {
+        return Built::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const String& name : beatClocks_) {
+        String copy(allocator);
+        if (!copy.TryAssign(name.View()) || !program.beatClocks_.TryPushBack(Move(copy))) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     if (!program.addresses_.TryReserve(addresses_.Size())) {
         return Built::Failure(ErrorCode::OutOfMemory);
     }

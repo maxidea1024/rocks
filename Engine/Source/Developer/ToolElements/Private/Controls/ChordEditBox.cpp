@@ -300,8 +300,8 @@ void ChordEditBox::Refresh() noexcept {
     }
 }
 
-StringView ChordEditBox::DefaultAccessibleText() const noexcept {
-    return text_.IsEmpty() ? ChordUnboundText : text_.View();
+Text ChordEditBox::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(text_.IsEmpty() ? ChordUnboundText : text_.View());
 }
 
 void ChordEditBox::OnActivated() noexcept {

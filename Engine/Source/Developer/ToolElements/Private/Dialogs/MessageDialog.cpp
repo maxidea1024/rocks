@@ -228,7 +228,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     }
 
     if (built) {
-        built = SetTextToolTip(*copy.Value(), allocator_, shaper_, text.View());
+        built = SetTextToolTip(*copy.Value(), allocator_, shaper_, Text::FromValue(text.View()));
     }
 
     if (built) {
@@ -260,7 +260,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     }
 
     if (built) {
-        built = SetTextToolTip(*check.Value(), allocator_, shaper_, text.View());
+        built = SetTextToolTip(*check.Value(), allocator_, shaper_, Text::FromValue(text.View()));
     }
 
     if (built) {

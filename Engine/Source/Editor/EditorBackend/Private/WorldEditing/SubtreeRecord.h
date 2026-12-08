@@ -129,6 +129,9 @@ public:
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     usize SnapshotBytes() const noexcept override;
+    // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의
+    // 부착 기록의 기준이다(19장 19.3절).
+    void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
 
 private:
     // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 기록 밖에서 없어졌으면 lost로

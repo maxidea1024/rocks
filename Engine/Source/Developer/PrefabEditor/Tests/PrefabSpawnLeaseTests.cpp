@@ -8,8 +8,10 @@
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabModule.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
+#include <Serialization/Record.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -461,6 +463,112 @@ TEST(SpawnPrefabBatch_SpawnsEachInstance) {
     CHECK(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), {}, out));
     CHECK(out.IsEmpty());
     CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == BatchCount);
+}
+
+namespace {
+
+// override 일괄 시험 값이다(SaveActor score).
+constexpr int64 SharedScore = 7;
+constexpr int64 OtherScore = 9;
+constexpr uint32 OverrideI64Wire = static_cast<uint32>(WireType::I64);
+constexpr uint32 OverrideRecordWire = static_cast<uint32>(WireType::Record);
+
+// 실효 이름(도구 이름, 없으면 C++ 이름)이 name인 필드 ID다(없으면 시험 실패).
+Guid SaveFieldOf(Span<const FieldSchema> fields, StringView name) noexcept {
+    for (const FieldSchema& field : fields) {
+        const Span<const char> effective = field.toolName.IsEmpty() ? field.name : field.toolName;
+        if (StringView(effective.Data(), effective.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    CHECK(false);
+    return Guid{};
+}
+
+// archetype 원형 노드 주소를 두고 SaveActor 노드에 값 항목 하나를 둔 집합을 만든다(field·wire·
+// payload). 원형 노드는 SaveActor 하나다.
+bool MakeSaveOverride(const PrefabArchetype& archetype, Guid field, uint32 wire, int64 score,
+                      PrefabOverrideSet& out) noexcept {
+    for (const PrefabNodeInfo& info : archetype.NodeInfo()) {
+        PrefabNodeAddress address(out.addresses.GetAllocator());
+        address.node = info.node;
+        if (!out.addresses.TryPushBack(Move(address))) {
+            return false;
+        }
+    }
+
+    out.archetypeNodes = static_cast<uint32>(out.addresses.Size());
+    PrefabValueOverride value(out.values.GetAllocator());
+    value.address = 1;
+    value.wireType = wire;
+    const uint64 bits = static_cast<uint64>(score);
+    for (uint32 shift = 0; shift < 64 && wire == OverrideI64Wire; shift += 8) {
+        if (!value.payload.TryPushBack(static_cast<uint8>(bits >> shift))) {
+            return false;
+        }
+    }
+
+    const PrefabTypeVersion version{GeneratedType<SaveActor>::Id(),
+                                    GeneratedType<SaveActor>::Schema().version};
+    return value.path.TryPushBack(field) && out.values.TryPushBack(Move(value)) &&
+           out.typeVersions.TryPushBack(version);
+}
+
+} // namespace
+
+// 일괄 spawn의 인스턴스마다 자기 override 집합을 쓴다(같은 포인터는 대응 하나를 나눈다 — 13.6절
+// 1). 규칙 위반 집합이 하나라도 있으면 그 묶음이 실패하고(PathInvalid) 아무것도 남지 않는다.
+TEST(PrefabOverride_BatchPerInstanceSets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Save));
+    auto archetype = scene.Resolve();
+    REQUIRE(archetype);
+    REQUIRE(archetype->NodeInfo().Size() == 1);
+    const Span<const FieldSchema> saveFields = GeneratedType<SaveActor>::Schema().fields;
+    const Guid score = SaveFieldOf(saveFields, "score");
+    PrefabOverrideSet shared(env.allocator);
+    PrefabOverrideSet other(env.allocator);
+    PrefabOverrideSet invalid(env.allocator);
+    REQUIRE(MakeSaveOverride(*archetype, score, OverrideI64Wire, SharedScore, shared));
+    REQUIRE(MakeSaveOverride(*archetype, score, OverrideI64Wire, OtherScore, other));
+    REQUIRE(MakeSaveOverride(*archetype,
+                             SaveFieldOf(GeneratedType<Actor>::Schema().fields, "entityGuid"),
+                             OverrideRecordWire, 0, invalid));
+    Array<PrefabOverrideIssue> issues[BatchCount] = {Array<PrefabOverrideIssue>(env.allocator),
+                                                     Array<PrefabOverrideIssue>(env.allocator),
+                                                     Array<PrefabOverrideIssue>(env.allocator)};
+    SpawnPrefabParams params[BatchCount];
+    const PrefabOverrideSet* const sets[BatchCount] = {&shared, &shared, &other};
+    const int64 expected[BatchCount] = {SharedScore, SharedScore, OtherScore};
+    for (usize index = 0; index < BatchCount; ++index) {
+        params[index] = scene.Params();
+        params[index].overrides = sets[index];
+        params[index].issues = &issues[index];
+    }
+
+    Array<PrefabSpawnResult> out(env.allocator);
+    REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
+    REQUIRE(out.Size() == BatchCount);
+    for (usize index = 0; index < BatchCount; ++index) {
+        REQUIRE(out[index].actors.Size() == 1);
+        CHECK(issues[index].IsEmpty());
+        auto read = scene.target->With<SaveActor>(
+            out[index].actors[0], [](SaveActor& value) noexcept { return value.score; });
+        CHECK(read && read.Value() == expected[index]);
+    }
+
+    // 둘째 인스턴스의 집합이 규칙 위반이다 — 묶음 전체가 실패하고 장부·목록은 그대로다.
+    const usize live = scene.prefabs->LiveActors(FixedId(PrefabId));
+    params[1].overrides = &invalid;
+    AssetDiagnostic failure;
+    auto failed = SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out, &failure);
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(out.IsEmpty());
+    CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == live);
 }
 
 namespace {

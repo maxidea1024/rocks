@@ -63,7 +63,9 @@ public:
         return revision_;
     }
 
-    bool IsReadOnly() const noexcept {
+    // 읽기 전용인지다(SetReadOnly 값 — 파생 문서가 원본 상태를 더할 수 있다: 에셋 문서는 패키지의
+    // 읽기 전용을 매번 본다).
+    virtual bool IsReadOnly() const noexcept {
         return readOnly_;
     }
 
@@ -101,6 +103,15 @@ public:
         return Result<void>::Success();
     }
 
+    // 기록부 통지의 패키지 목록(TransactionEvent::packages)이 이 문서
+    // 것인지다(Docs/Design/RocksStrata/ 19-EditDocuments.ko.md 19.3절 — 내용 변경 통지에서
+    // revision을 올릴지). 빈 목록은 모름이다(참으로 본다). 기본은 참이다(기록부를 혼자 쓰는 문서).
+    // 한 기록부를 나눠 쓰는 에셋 문서는 자기 패키지가 있을 때만 참이다.
+    virtual bool ConcernsPackages(Span<const AssetId> packages) const noexcept {
+        (void)packages;
+        return true;
+    }
+
     // World 문서면 자신이다(구조 명령의 문서 종류 판정 — WorldCommands). 기본은 null이다.
     virtual WorldDocument* AsWorldDocument() noexcept {
         return nullptr;
@@ -109,6 +120,11 @@ public:
     // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands만 부른다). 끌기가 남은 채
     // 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저 Commit·Cancel한다).
     void AdjustOpenDrags(int32 delta) noexcept;
+
+    // 이 문서에 걸린 끝나지 않은 명령 끌기 수다(저장·닫기 앞검사 — 19장 19.5절).
+    uint32 OpenDrags() const noexcept {
+        return openDrags_;
+    }
 
     // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
     // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른

@@ -1307,6 +1307,26 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabNodeLimit";
     case AssetDiagnosticCode::PrefabTransformShear:
         return "PrefabTransformShear";
+    case AssetDiagnosticCode::PrefabOverrideOrphaned:
+        return "PrefabOverrideOrphaned";
+    case AssetDiagnosticCode::PrefabOverrideTypeMismatch:
+        return "PrefabOverrideTypeMismatch";
+    case AssetDiagnosticCode::PrefabOverrideNeedsReview:
+        return "PrefabOverrideNeedsReview";
+    case AssetDiagnosticCode::PrefabAddedNodeParentMissing:
+        return "PrefabAddedNodeParentMissing";
+    case AssetDiagnosticCode::PrefabNodeNameConflict:
+        return "PrefabNodeNameConflict";
+    case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
+        return "PrefabReferenceToRemovedNode";
+    case AssetDiagnosticCode::PrefabRemoveNotAllowed:
+        return "PrefabRemoveNotAllowed";
+    case AssetDiagnosticCode::PrefabOverrideLimit:
+        return "PrefabOverrideLimit";
+    case AssetDiagnosticCode::PrefabOverridePathInvalid:
+        return "PrefabOverridePathInvalid";
+    case AssetDiagnosticCode::PrefabEditScopeViolation:
+        return "PrefabEditScopeViolation";
     }
 
     return "Unknown";
@@ -1329,6 +1349,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MaterialBakedFallback:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
+    case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Audio/AudioMixerTypes.h>
 #include <Audio/ControlModulationMath.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Platform/Atomics.h>
+#include <SoundGraph/SoundGraphBeatClocks.h>
 #include <SoundGraph/SoundGraphTypes.h>
 
 // 그래프 인스턴스가 그래프 밖(엔진)과 나누는 칸 묶음이다(Docs/Design/AudioSystem 3.57.44절 f7a1b).
@@ -100,12 +102,36 @@ struct SoundGraphModulation {
     audio::ControlParameterValues parameters[MaxSoundGraphModulationParameters];
 };
 
+// 엔진이 구현하는 신호 버스 patch 공급자다(3.57.44절 f7d — 재생마다 하나, 프로그램 신호 버스 칸을
+// 그 재생의 버스로 푼다). Read·Write 노드가 생성 때(제어 쪽 createResource) 링을 받고 소멸 때
+// 놓는다(둘 다 제어 쪽 — 할당 가능). Read 링은 믹서가 쓰고 노드가 읽으며, Write 링은 반대다.
+class SoundGraphSignalPatcher {
+public:
+    virtual ~SoundGraphSignalPatcher() noexcept = default;
+
+    // busSlot 칸 버스의 channels 채널 링을 잡는다. 오류: 칸 밖 InvalidArgument, 버스·patch 칸 없음
+    // CapacityExceeded, 할당 실패.
+    virtual Result<audio::AudioSignalPatchRing*> Acquire(uint32 busSlot,
+                                                         audio::AudioSignalPatchDirection direction,
+                                                         uint32 channels) noexcept = 0;
+    // Acquire로 받은 링을 놓는다.
+    virtual void Release(audio::AudioSignalPatchRing* ring) noexcept = 0;
+};
+
 struct SoundGraphServices {
     SoundGraphWatchCell watches[MaxSoundGraphValueOutputs];
     // Send·Receive 채널 표다(없으면 null — 그래프 사이 전송 없음, f7b).
     SharedPtr<SoundGraphTransmitter> transmitter;
     // 모듈레이터 칸이다(없으면 null — 모듈레이터 값 1, f7c). 엔진은 인스턴스를 만들기 전에 넣는다.
     SharedPtr<SoundGraphModulation> modulation;
+    // 신호 버스 patch 공급자다(없으면 null — Read 무음·Write 버림, f7d). 엔진은 인스턴스를 만들기
+    // 전에 넣는다.
+    SharedPtr<SoundGraphSignalPatcher> patcher;
+    // 장치 시계 표와 재생 scene이다(없으면 null — BeatClock 노드 출력 0, f7e). 인스턴스가 생성 때
+    // 프로그램 시계 이름을 이 scene에서 찾는다.
+    SharedPtr<SoundGraphBeatClocks> beatClocks;
+    uint32 beatScene = 0;
+    uint32 beatSceneEpoch = 0;
     // 로그 링이다(logWrite는 AudioRT, logRead는 제어 쪽이 올린다 — 누계).
     SoundGraphLogRecord logs[SoundGraphLogCapacity];
     uint64 logWrite = 0;

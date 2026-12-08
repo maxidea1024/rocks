@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
@@ -225,10 +226,14 @@ struct EditorPackageInfo {
     // 만든다).
     Array<uint8> importRecord;
     Array<PackageDependencyEntry> importOwner;
-    // 편집 세대(MarkDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
+    // 편집 세대(MarkDirty·SetDirty마다 오른다)와 dirty, 아직 파일이 없는 새 패키지인지다.
     uint64 generation = 0;
     bool dirty = false;
     bool unsaved = false;
+    // 저장 수다: Save가 성공할 때마다 1 오른다(사본 쓰기는 올리지 않는다). 편집 기록부의 dirty
+    // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
+    // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
+    uint64 saves = 0;
     // 이 패키지의 파일 bulk 저장소다(Package가 소유 — 저장의 bulk source·Rebind).
     FilePackageBulkStore* store = nullptr;
     // 이 패키지 객체들의 override 집합이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 차이
@@ -345,6 +350,14 @@ public:
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
 
+    // dirty를 직접 둔다(세대를 올린다 — 편집 기록부가 undo·redo 뒤 디스크와 같은지 정할 때,
+    // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절, UE UPackage::SetDirtyFlag). 아직
+    // 파일이 없는 새 패키지(unsaved)는 늘 dirty라 거짓을 무시한다. 오류: 열리지 않음 NotFound.
+    //
+    // 사용 예(undo 뒤 — 기록 때 깨끗했고 그 뒤 저장하지 않았다):
+    //   (void)set.SetDirty(heroId, false);
+    Result<void> SetDirty(AssetId id, bool dirty) noexcept;
+
     // 열린 패키지를 읽기 전용으로 둔다(저장이 거부한다 — 되돌리는 길은 다시 열기). 소비자가 열린
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
     // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
@@ -437,6 +450,14 @@ public:
     // 열린 패키지 정보다(없으면 null). 다음 Open까지 유효하다.
     const EditorPackageInfo* Find(AssetId id) const noexcept;
 
+    // Package 객체 handle의 열린 패키지 정보다(없으면 null — 다른 객체·닫힌 패키지). 편집마다
+    // 부르므로 handle 표로 찾는다(19장 19.3절 PackageOf). 다음 Open까지 유효하다.
+    //
+    // 사용 예(객체의 패키지 id):
+    //   auto outermost = set.Registry().GetOutermost(set.Access(), object);
+    //   const EditorPackageInfo* info = outermost ? set.FindByPackage(outermost.Value()) : nullptr;
+    const EditorPackageInfo* FindByPackage(ObjectHandle package) const noexcept;
+
     // object(열린 패키지 안 객체)의 경로 쓰기를 override 집합에 기록한다(RuntimeClassMetadata 'A5b'
     // — asset-set·asset-new·임포트 설정 대입). path는 그 객체 타입 스키마의 경로이고 단위로
     // 정규화한다 (AddOverrideUnits — 원소·key는 필드, Atomic은 struct, 비Atomic struct 끝은 잎
@@ -525,6 +546,16 @@ public:
     //   if (incoming && incoming.Value() != 0) { /* first가 Hero를 참조한다 */ }
     Result<usize> IncomingReferences(AssetId id, AssetId* referencer = nullptr) noexcept;
 
+    // id 패키지의 객체로 강한 참조를 가진 다른 열린 패키지를 out에 둔다(직접 참조자 — id 순, 중복
+    // 없음, SyncReferences 뒤라 저장하지 않은 편집 포함 — Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.9절 요청 9, 편집 기반 Reload의 닫을 집합). 열리지 않은 id는 빈
+    // 목록이다. 오류: SyncReferences의 오류, 할당 실패(out은 비운다).
+    //
+    // 사용 예:
+    //   Array<AssetId> referencers(allocator);
+    //   if (auto listed = set.Referencers(heroId, referencers); !listed) { return listed; }
+    Result<void> Referencers(AssetId id, Array<AssetId>& out) noexcept;
+
     // 열린 패키지를 닫는다(7.1절 17 A2e3 — 삭제): 그 패키지를 Discard하고(되돌릴 수 없다 —
     // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 표에서 뺀다. 오류(failure 진단):
     // Initialize 전 InvalidArgument, Create의 초기화 안 Busy, 열리지 않음 NotFound(진단 None), 다른
@@ -541,6 +572,22 @@ public:
     // 참조는 Discard된 객체를 가리킨다(Resolve는 Destroyed) — 같은 before로 다시 부르면 남은 것을
     // 닫는다). 닫을 것이 없으면 성공이다.
     Result<void> CloseOpened(Span<const AssetId> before) noexcept;
+
+    // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
+    // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
+    // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
+    // 되돌리기 닫기는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을 확인한다).
+    //
+    // 사용 예:
+    //   if (set.CloseGuard() != nullptr) { return Result<void>::Failure(ErrorCode::Busy); }
+    //   set.SetCloseGuard(&editing);
+    void SetCloseGuard(EditorPackageCloseGuard* guard) noexcept {
+        closeGuard_ = guard;
+    }
+
+    EditorPackageCloseGuard* CloseGuard() const noexcept {
+        return closeGuard_;
+    }
     // 사용 예(서비스 — 일 전에 열린 id를 적어 두고 실패하면 그 뒤에 연 것을 닫는다):
     //   Array<AssetId> before(allocator);   // set.At(i).id를 차례로
     //   if (!done) { (void)set.CloseOpened(before.View()); }
@@ -591,6 +638,9 @@ private:
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
     // 문자열)다.
     Result<void> OpenCachePath(const EditorPackageInfo& info, String& out) const noexcept;
+    // before에 없는 열린 패키지를 모두 닫는다(CloseOpened 본문). guarded면 닫기 guard에 묻고
+    // 알린다(공개 경로) — 한 호출 안의 되돌리기 닫기는 묻지 않는다.
+    Result<void> CloseNotIn(Span<const AssetId> before, bool guarded) noexcept;
     // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 표에서 뺀다.
     Result<void> DiscardOpen(usize at, StringView cachePath) noexcept;
     // before(id 순)에 없는 열린 패키지마다 원본 재구성 hook을 까닭 Open으로 부른다(A5j2c — Open의
@@ -637,6 +687,8 @@ private:
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;
+    // Package handle → id 표다(FindByPackage — open_과 함께 넣고 뺀다).
+    HashMap<ObjectHandle, AssetId> packageIds_;
     // 엔진 쓰기 구간의 잠금과 깊이다(BeginEngineWrite).
     AssetDatabaseLock engineLock_;
     uint32 engineWriteDepth_ = 0;
@@ -645,6 +697,8 @@ private:
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create가 초기화를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
+    // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
+    EditorPackageCloseGuard* closeGuard_ = nullptr;
 };
 
 // `/Engine` 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5). Begin이

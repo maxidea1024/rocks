@@ -109,6 +109,12 @@ struct AudioControlStats {
     // Send·Receive 채널 표(MaxGraphTransmitChannels)가 가득 차 잇지 못한 주소 수(누계 — 3.57.44절
     // f7b)다.
     uint64 graphTransmitRejected = 0;
+    // 그래프 신호 버스 Read·Write(3.57.44절 f7d): 산 patch 수(현재값), Read 링이 모자란 블록·Write
+    // 링이 가득 차 버린 블록·버스나 patch 칸이 없어 잡지 못한 patch 수(누계)다.
+    uint32 graphBusPatches = 0;
+    uint64 graphBusUnderruns = 0;
+    uint64 graphBusDropped = 0;
+    uint64 graphBusRejected = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

@@ -4,7 +4,7 @@
 
 ## 13. PF4 구현 명세
 
-기준일 2026-12-08(개정 6, PF4b 구현 반영 — 13.12절). 5.2절 PF4 행과 3.5·3.7절(override 몫)을 구현 단위로 내린다. 3.5·3.7·3.8·3.11절과 다르면 이 장이 정본이다(13.2절 결정). 근거 코드는 2026-12-08 `feature/engine-runtime`(28d51ddf9)이다.
+기준일 2026-12-08(개정 9, PF4d1 리뷰 반영 — 13.12절). 5.2절 PF4 행과 3.5·3.7절(override 몫)을 구현 단위로 내린다. 3.5·3.7·3.8·3.11절과 다르면 이 장이 정본이다(13.2절 결정). 근거 코드는 2026-12-08 `feature/engine-runtime`(28d51ddf9)이다.
 
 ### 13.1 범위
 
@@ -39,29 +39,29 @@ ROCKS_STRUCT() struct PrefabValueOverride {
     ROCKS_PROPERTY() uint32 address = 0;         // 주소 번호(1부터)
     ROCKS_PROPERTY() Array<Guid> path;           // 단위 경로(필드 ID 사슬)
     ROCKS_PROPERTY() uint32 wireType = 0;        // 단위 값 WireType
-    ROCKS_PROPERTY() Array<uint8> payload;       // 단위 값(참조 = 주소 번호 U32, 0 = null)
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> payload; // 단위 값(참조 = 주소 번호 U32, 0 = null)
 };
 ROCKS_STRUCT() struct PrefabKeyOverride {
     ROCKS_PROPERTY() uint32 address = 0;
     ROCKS_PROPERTY() Array<Guid> path;           // Set·단일 값 Map 필드까지의 사슬
     ROCKS_PROPERTY() uint32 keyKind = 0;         // ValueKind(PathKey 정규형 — PropertyPathSchema.h:24-35)
-    ROCKS_PROPERTY() Array<uint8> key;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> key;
     ROCKS_PROPERTY() bool removed = false;       // 참이면 key 제거(값 칸은 빈다)
     ROCKS_PROPERTY() uint32 valueWireType = 0;   // Map 값(Set은 0)
-    ROCKS_PROPERTY() Array<uint8> value;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> value;
 };
-ROCKS_ENUM() enum class PrefabAddedNodeKind : uint8 { Object, DeclaredSubobject };
+ROCKS_ENUM() enum class PrefabAddedNodeKind : uint8 { Object = 0, DeclaredSubobject = 1 };
 ROCKS_STRUCT() struct PrefabAddedNode {
     ROCKS_PROPERTY() PrefabAddedNodeKind kind = PrefabAddedNodeKind::Object;
     ROCKS_PROPERTY() uint32 parent = 0;          // Outer 주소 번호(최상위 추가 Actor는 0). 선언 subobject면 소유 노드
     ROCKS_PROPERTY() Guid subobject;             // 선언 subobject의 SubobjectGuid(Object는 0)
-    ROCKS_PROPERTY() TypeId type;                // Object만(선언 subobject는 소유 클래스가 정한다 — 0)
+    ROCKS_PROPERTY() Guid type;                  // TypeId. Object만(선언 subobject는 소유 클래스가 정한다 — 0)
     ROCKS_PROPERTY() Name name;                  // Object Component의 이름(Actor·선언 subobject는 None)
     ROCKS_PROPERTY() uint32 schemaVersion = 0;
-    ROCKS_PROPERTY() Array<uint8> record;        // 전부 저장 Record(참조 = 주소 번호, 소유 목록 필드 없음)
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> record; // 전부 저장 Record(참조 = 주소 번호, 소유 목록 필드 없음)
 };
 ROCKS_STRUCT() struct PrefabTypeVersion {
-    ROCKS_PROPERTY() TypeId type;
+    ROCKS_PROPERTY() Guid type;                  // TypeId
     ROCKS_PROPERTY() uint32 version = 0;
 };
 ROCKS_STRUCT() struct PrefabOverrideSet {
@@ -76,9 +76,11 @@ ROCKS_STRUCT() struct PrefabOverrideSet {
 ```
 
 - **선언 subobject 추가 노드**: 추가 노드(Object)가 가진 선언 subobject는 그 노드를 만들 때 instancing이 저절로 만든다. 그래서 따로 만들지 않고 `{kind DeclaredSubobject, parent = 소유 추가 노드, subobject}`로 묶기만 한다(graph 노드 종류 1과 같은 규칙 — 10.4절). Record는 만든 subobject 위에 적용한다.
-- **정렬·결정성**: `values`·`keys`는 (주소, 사슬 사전 순, key byte) 순, `removed`는 오름차순, `typeVersions`는 TypeId 순, `added`는 수집 순(13.7절)이다. 같은 인스턴스 상태면 같은 byte다.
-- **검증** `ValidatePrefabOverrideSet(set, types)`(spawn 전·로드 뒤): `archetypeNodes ≤ addresses` 수, `added` 수 = `addresses` 수 − `archetypeNodes`, 주소 NodeGuid 0·중복 없음(`PrefabDuplicateNodeGuid`), 항목 주소 번호 1..주소 수, 같은 (주소, 사슬) 값 항목 하나·같은 (주소, 사슬, key) key 항목 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두인 값 항목 쌍 거부(struct 통째 + 그 멤버), 같은 필드의 값 항목과 key 항목 공존 거부(3.5절 — 저장이 key 항목을 지운다, 로드가 보면 손상), 빈 사슬 거부, 추가 노드 부모는 0(Object Actor만) 또는 자기보다 앞 주소, DeclaredSubobject는 부모가 0이 아니고 subobject가 0이 아님·Object는 type이 0이 아님, `removed`는 원형 노드 번호만, payload 안 참조 번호 범위는 적용 때 본다(13.6절), 한도. 어기면 `InvalidArgument`(로드 경로는 `CorruptPackage`)·`PrefabOverridePathInvalid`.
-- **한도**(`PrefabLimits.h` — 3.8절 이름·값 그대로): `MaxPrefabOverrides`(값 + key + 추가 + 삭제 항목 합 65536), `MaxPrefabOverrideAddresses`(65536), `MaxPrefabOverrideValueBytes`(항목 payload·추가 노드 Record 1 MiB), `MaxPrefabOverrideSetBytes`(집합 전체 byte 64 MiB). 넘으면 `CapacityExceeded`·`PrefabOverrideLimit`.
+배열 필드는 모두 `MaxElements = 65536`(`MaxPrefabOverrides`·`MaxPrefabOverrideAddresses`와 같다), byte 칸(`payload`·`key`·`value`·`record`)은 `MaxElements = 1048576`(`MaxPrefabOverrideValueBytes`)이다. 리플렉션 TypeId 칸은 `Guid`로 둔다(`TypeId`는 `Guid` 별칭).
+
+- **정렬·결정성**: `values`는 (주소, 사슬 사전 순 — Guid는 high·low 순), `keys`는 (주소, 사슬, `keyKind`, key byte 사전 순) 순, `removed`는 오름차순, `typeVersions`는 TypeId 순, `added`는 수집 순(13.7절)이다. 같은 인스턴스 상태면 같은 byte다.
+- **검증** `ValidatePrefabOverrideSet(allocator, set, source, failure)`(spawn 전·로드 뒤 — `source`는 `Caller`·`Loaded`, `allocator`는 NodeGuid 중복 검사 임시 버퍼): 원형·타입 등록은 보지 않는다(주소 대응·payload 안 참조 번호 범위·경로 해석·타입 버전 비교는 spawn이 본다 — 13.6절. 그래서 명세 첫 판의 `types` 인자는 두지 않는다). 검사 순서: 한도 → `archetypeNodes ≤ addresses` 수, `added` 수 = `addresses` 수 − `archetypeNodes`, `instancePath` 비어 있음 → 주소 NodeGuid 0·중복 → 값 항목(주소 번호 1..주소 수, 빈 사슬·`MaxPropertyPathSteps` 초과 사슬·필드 ID 0 거부(길이 상한이 사슬 비교·공존 탐색을 상수 비용으로 묶는다 — `MakeUnitRecord`와 같은 상한), `wireType`이 알려진 WireType, 정렬·같은 (주소, 사슬) 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두인 쌍 거부 — struct 통째 + 그 멤버) → key 항목(주소·사슬 같은 규칙, `keyKind`가 Map 키 종류이고 `key`가 그 PathKey 정규형(`ReadPathKey`), `removed`면 값 칸 빔, `valueWireType` 0이면 `value` 빔(0이 아니면 알려진 WireType — 빈 String처럼 빈 값은 있으므로 반대 방향은 보지 않는다), 정렬·같은 (주소, 사슬, keyKind, key) 하나) → 값·key 공존(같은 주소에서 값 사슬과 key 사슬이 같거나 한쪽이 다른 쪽의 접두면 거부 — 3.5절: 저장이 key 항목을 지운다, 로드가 보면 손상) → 추가 노드(Object는 type 0 아님·subobject 0·parent가 0 또는 자기보다 앞 주소, DeclaredSubobject는 parent가 자기보다 앞 **추가 Object 노드**·subobject 0 아님·type 0·name None·같은 (parent, subobject) 하나, 알 수 없는 kind 거부) → `removed`(원형 노드 번호 1..archetypeNodes, 오름차순·중복 없음) → `typeVersions`(type 0 아님, TypeId 오름차순·중복 없음). 오류: NodeGuid 0·중복은 `PrefabDuplicateNodeGuid`(Caller `InvalidArgument`, Loaded `CorruptData`), 그 밖의 규칙 위반은 Caller `InvalidArgument`·`PrefabOverridePathInvalid`, Loaded `CorruptData`·`CorruptPackage`, 할당 실패 `OutOfMemory`(진단 None).
+- **한도**(`PrefabLimits.h` — 3.8절 이름·값 그대로): `MaxPrefabOverrides`(값 + key + 추가 + 삭제 항목 합 65536), `MaxPrefabOverrideAddresses`(65536), `typeVersions` 수도 `MaxPrefabOverrides` 이하(배열 `MaxElements`와 같다 — 저장에서 처음 드러나지 않게), `MaxPrefabOverrideValueBytes`(값 payload·key·Map 값·추가 노드 Record 하나 1 MiB), `MaxPrefabOverrideSetBytes`(집합 내용 byte 합 64 MiB — byte 칸 길이 + Guid 16·u32 4·bool 1로 센다. `Name`은 NamePool 항목이라 세지 않는다). 형식 검사보다 먼저 보고 출처와 무관하게 `CapacityExceeded`·`PrefabOverrideLimit`이다.
 
 ### 13.4 Core 보강(PF4a1·PF4a2·PF4f)
 
@@ -110,6 +112,18 @@ ROCKS_STRUCT() struct PrefabOverrideSet {
 6. **노드 대응 출력**: `SpawnPrefabArchetype`의 `nodes` 출력(원형 노드 순서 — 건너뛴 노드는 null)에 더해 `PrefabSpawnNodes* addedOut`(추가 노드 `{handle, NodeGuid}` 주소 순)을 둔다. 수집은 이 대응을 다시 받는다(13.7절 — 추가 Actor의 NodeGuid가 파생 entityGuid로 바뀌지 않게).
 7. 그 뒤는 PF3과 같다. 묶음 나누기(`MaxPrefabInstanceNodes`)는 인스턴스의 실효 노드 수로 센다.
 - **진단 수신**: `SpawnPrefabParams::issues`(`Array<PrefabOverrideIssue>*` — 들어올 때 비우지 않고 끝에 붙인다, null이면 종류별 Warning 로그 한 줄씩): `{AssetDiagnosticCode code; PrefabOverrideEntryKind kind; uint32 entry; Guid node}`. 실패하면 실패 전까지 붙인 진단이 남는다(실패 원인 진단은 `failure`). 진단만 있는 결과는 spawn 성공이다(편집기 구성).
+
+#### 13.6.1 PF4d1 세부
+
+- **범위**: 원형 노드 주소를 겨눈 값·key 항목만 적용한다. `added`·`removed`가 비지 않은 집합은 d2·d3 전까지 Unsupported다(조용히 무시하지 않는다).
+- **인자**: `CheckParams`가 `overrides`를 받는다(`tracked`는 그대로 Unsupported). 집합 검증은 묶음 인자 검사 때 한 번(`PrefabOverrideSource::Caller` — 실패는 그 진단). 같은 집합 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다(묶음 안 첫 출현이 만든 대응을 다시 쓴다).
+- **대응**: 원형 노드 주소 k마다 `PrefabArchetype::FindNode(addresses[k−1].node)` — 없으면 사라진 노드. 검토 노드는 Stage 뒤(`afterApply` 안)에 `ConstructionContext::AcquireType(node)`의 지금 스키마 버전과 `typeVersions` 행을 비교해 정한다(선언 subobject 노드는 NodeTable에 타입이 없다). 값·key 항목 대상 노드의 타입이 `typeVersions`에 없으면 검토 노드다(`PrefabOverrideNeedsReview` — 수집은 늘 쓰므로 행이 없으면 기록 뒤 원형이 NodeGuid를 둔 채 노드 클래스를 바꾼 것이다. `typeVersions`는 타입별이라 노드별 기록 타입을 모른다 — 옛 override가 spawn을 깨지 않는다는 P4-D4를 따라 실패가 아니라 검토다).
+- **적용 순서**: 값 항목을 집합 순서대로(정렬 순서 = 주소·사슬) `MakeUnitRecord`(lease = `AcquireType`, `skippedFlags` = spawn의 `SpawnSkippedFlags`(DuplicateTransient·NonTryoutDuplicateTransient — placed 열기도 같다: decode는 placed에서 0이지만 override 판정은 집합이 spawn 길과 무관하게 같은 결과여야 한다) — skipped면 복제 제외 필드라 P4-D10 단위로 InvalidArgument·`PrefabOverridePathInvalid`, Cooked EditorOnly 건너뛰기는 d4가 더한다) → `ApplyPartialRecord`(한도 = 원형 graph 한도, 정책 = spawn decode 정책). 그 뒤 key 항목을 `PathTarget::Staged`로: `removed`면 `PathEraseKey`(NotFound(KeyNotFound)는 그대로 — 목적 달성), Set은 `PathInsertKey`, 단일 값 Map은 key 단계 경로 `PathWrite`(값은 `value`를 그 Map 값 형식으로 읽은 단일 값). 경로는 사슬 + key 단계로 만들고 `ResolvePathFields`(staged)로 끝 필드를 본다. key 단위 Map의 값 종류는 Registry 없이 wire에서 `FieldValue`를 만들 수 있는 Bool·정수 8종·Enum·Float32·Float64·Guid·AssetId·Utf8String이다(정규형 읽기는 `ReadPathKey`와 같은 byte, Float는 4·8 byte LE) — Name·Text·SoftObjectReference·ClassReference·Digest256 값 Map, ObjectRefMap·값 struct Map은 key 단위가 아니다(P4-D8을 좁힘 — 수집은 필드 통째 값 항목으로 기록한다). key 항목의 단위 합법성은 값 항목과 같다 — 사슬 위 Event·Transient 필드, 경로 위 플래그의 합이 `SpawnSkippedFlags`와 겹침은 InvalidArgument·`PrefabOverridePathInvalid`(넣기·지우기 모두). staged 대상의 경로 쓰기는 ReadOnly를 막지 않는다(값 항목 `ApplyPartialRecord`와 같다). key 항목 규칙 위반(끝 필드가 Set·key 단위 Map이 아님, Set에 값 칸, 지우지 않는 Map 항목에 값 칸 없음)은 InvalidArgument·`PrefabOverridePathInvalid`, `valueWireType`이 Map 값 종류의 wire와 다르면 `PrefabOverrideTypeMismatch`(고아), key 종류가 필드 key 종류와 다르면 같은 고아다.
+- **참조 번호**: `PartialRecordReferences::resolve`가 주소 번호 → handle(원형 노드면 Stage `Nodes()`의 그 자리, 사라진 노드면 null + `PrefabReferenceToRemovedNode` 진단, 주소 수 밖은 CorruptData)이다. 참조 진단은 그 값 항목이 적용된 뒤에 확정한다 — 적용이 고아(NotFound·TypeMismatch)로 끝난 항목에는 쓰지 않은 참조의 진단을 남기지 않는다(원인이 둘로 보이지 않게).
+- **항목 결과**: 사라진 노드·검토 노드 항목은 적용하지 않고 고아(`PrefabOverrideOrphaned`·`PrefabOverrideNeedsReview`). `MakeUnitRecord`·적용의 NotFound는 고아, TypeMismatch는 `PrefabOverrideTypeMismatch`(고아). 소유 목록·Event 필드·Transient 필드 단위와 P4-D10 단위(Actor `entityGuid`, 최상위 root의 `relativeTransform`·부착 부모, `skippedFlags` 필드)는 InvalidArgument·`PrefabOverridePathInvalid`(spawn 실패). 최상위 root 판정은 인스턴스 Actor들의 root component 모음(인스턴스마다 처음 필요할 때 한 번)으로 한다. owner·instigator는 리플렉션 필드가 아니라(`ROCKS_NATIVE`) 경로로 이름 붙일 수 없다 — 그 ID를 담은 항목은 없는 단계라 고아다(수집은 만들지 않는다). 그 밖의 적용 오류는 spawn 실패(그 오류). 고아·검토 항목이 있어도 spawn은 성공한다(편집기 구성 — Cooked 거부는 d4).
+- **비용**: 묶음 안 집합 포인터 중복(검증 한 번·대응 하나)과 지정 `instanceGuid` 중복은 해시로 본다 — 서로 다른 집합 M개 묶음도 O(M)이다.
+- **진단 수신**: `SpawnPrefabParams::issues`(`Array<PrefabOverrideIssue>*`), `PrefabOverrideIssue{AssetDiagnosticCode code; PrefabOverrideEntryKind kind; uint32 entry; Guid node}`, `PrefabOverrideEntryKind{Value, Key, Added, Removed}` — `entry`는 그 배열의 위치(참조 진단은 참조를 담은 항목의 종류와 위치를 쓴다 — 따로 종류를 두지 않는다). 들어올 때 비우지 않고 끝에 붙인다. null이면 종류·코드별 Warning 로그 한 줄씩(개수와 첫 노드). 실패하면 실패 전까지 붙인 진단이 남는다.
+- **Required**: spawn은 graph hooks를 늘 준다(`FieldCodecHooks` 파생 — `RequiredMissing` 진단을 InvalidArgument 실패로 바꾸고 그 밖은 기본 동작). 값 항목이 Required 참조를 null로 쓴 경우도 같은 규칙으로 실패한다.
 
 ### 13.7 편집기 수집(PF4e)
 
@@ -144,7 +158,10 @@ ROCKS_STRUCT() struct PrefabOverrideSet {
 | PF4a2 | `ApplyPartialRecord`·`MakeUnitRecord` | `PartialRecord_SingleValueAndMember`, `PartialRecord_AtomicStructWithReference`, `PartialRecord_ArrayOptionalInstancedWhole`, `PartialRecord_RegistryContainerWhole`, `PartialRecord_ReferencesResolved`(null·범위 밖 CorruptData·죽은 weak null·죽은 강한 참조 StaleHandle·다른 Registry WrongContext), `PartialRecord_ValidationFailureLeavesTarget`(한도 CapacityExceeded 포함), `PartialRecord_ApplyAllocationFailureFailsTransaction`, `PartialRecord_MigratesNestedStruct`, `PartialRecord_RejectsOwnedListAndEvent`, `PartialRecord_UnitPathMissingMemberNotFound`, `PartialRecord_CookedSkipsEditorOnlyMembers`(건너뛴 참조는 콜백 없음) |
 | PF4b | graph `skipNodes`, 선언 subobject 목록 null 정리(LP9 정리 합침), `AppendToSubobjectList`, WorldBody `skipNodes`·`afterApply` | `ObjectGraph_SkipNodesOuterCascadeOnly`(Required 참조는 null로 남아 `RequiredMissing` 하나, 건너뛰기 진단 없음, 길이 다름·편의 복원 노드 1 InvalidArgument), `ObjectGraph_SkipFirstNodeStaged`(요약 `removed`), `DefaultSubobject_SkipNodesDropsListElement`(목록 null 없음, 선언 subobject 노드 직접 표지 InvalidArgument), `WorldBody_AfterApplyBeforeRequiredCheck`(콜백이 채우면 진단 없음, 실패 전파, 선언 subobject 소유 Actor 삭제는 손상 없이 열림, 선언 Component 직접 표지 InvalidArgument·진단 None), `WorldBody_SkippedComponentLeavesNoNullInList`(편입 null 정리 0개), `ConstructContext_AppendToSubobjectList`(목록 없음·null·Outer 다름·중복 InvalidArgument, 형식 TypeMismatch, 다른 트랜잭션 객체 StaleHandle, transaction이 그 오류로 고정), `GraphSkipUnknown_RemovedTargetDoesNotCascade`(LP9와 함께 — 삭제한 Required 대상은 번지지 않고 RequiredMissing 하나), 기존 LP9 시험 통과 |
 | PF4c | `PrefabOverrideSet` 형식·검증·한도·진단 코드 | `PrefabOverrideSet_ValidateRejectsMalformed`(접두 겹침·값/key 공존·부모 순서·종류 칸 포함), `PrefabOverrideSet_LoadPathCorruptPackage`, `PrefabOverrideSet_LimitExceeded`, `PrefabOverrideSet_RoundTripDeterministic` |
-| PF4d | override 담은 spawn | `PrefabOverride_AtomicStructAppliedByPathWire`(부분 Record 적용 — 이름은 5.3절 그대로), `PrefabOverride_ArrayOptionalInstancedStructWholeUnit`(참조 담은 값 포함), `PrefabOverride_AddAndRemoveNodes`(추가 노드 클러스터 가입·Remap·선언 subobject 묶기 포함), `PrefabOverride_RemoveFirstRootOfMultiRoot`, `PrefabOverride_RemoveClassSubobjectRejected`, `PrefabOverride_ReferenceToRemovedNodeBecomesNull`, `PrefabOverride_RequiredToRemovedNodeFailsSpawn`, `PrefabOverride_OrphanedEntriesKept`(사라진 노드·경로·타입 불일치·검토 노드·삭제 부분 트리), `PrefabOverride_AddedNodeNameConflictAndMissingParent`, `PrefabOverride_RegistryMapWholeField`(P4-D8), `PrefabOverride_CookedRulesAndEditorOnly`(고아 거부·EditorOnly 경로·EditorOnly 추가 노드·추가 노드 Record와 Atomic struct payload 안 EditorOnly 멤버 건너뛰기), `PrefabOverride_RemoveAllArchetypeRootsKeepsAddedRoot`(P4-D5 루트 규칙), `PrefabOverride_SoftEntityIdToRemovedActorBecomesNull`, `PrefabOverride_FailureLeavesNothing`, `PrefabOverride_BatchPerInstanceSets`(추가 노드 포함 묶음 나누기) |
+| PF4d1 | override 담은 spawn — 원형 노드의 값·key 항목(삭제·추가 없음): 검증·대응·검토 노드, `afterApply` 적용, 참조 번호 풀기, 항목 결과 분류, `issues`, RequiredMissing hook, 집합별 대응 한 번 | `PrefabOverride_AtomicStructAppliedByPathWire`(부분 Record 적용 — 이름은 5.3절 그대로), `PrefabOverride_ArrayOptionalInstancedStructWholeUnit`(참조 담은 값 포함), `PrefabOverride_KeyEntriesSetAndMap`(Set 넣기·지우기, 단일 값 Map 쓰기·지우기, 없는 key 지우기는 그대로), `PrefabOverride_OrphanedEntriesKept`(사라진 노드·경로·타입 불일치·검토 노드 — 값·key 항목 모두), `PrefabOverride_EntryRulesRejected`(소유 목록·Event·spawn이 정하는 단위·key 항목 Transient·복제 제외 Set·참조 번호 범위 밖, typeVersions 행 없음은 검토), `PrefabOverride_RegistryMapWholeField`(P4-D8), `PrefabOverride_FailureLeavesNothing`, `PrefabOverride_SetValidationBeforeStage`, `PrefabOverride_KeyedMapValueKinds`(Float32·Float64·Guid·Utf8String 값 Map), `PrefabOverride_NestedComponentTransformApplied`(최상위 아닌 component Transform은 단위), `PrefabOverride_BatchPerInstanceSets`(PrefabEditor lease 시험 — 인스턴스마다 다른 집합·같은 집합 포인터·규칙 위반 집합은 묶음 실패) |
+| PF4d2 | 노드 삭제: 건너뛰기 표지·`PrefabRemoveNotAllowed`·루트 규칙, 실효 루트(Entity ID·클러스터·Commit·편입 계수), 삭제 노드 참조 세기, Remap의 삭제 Actor null, 삭제 부분 트리 항목 고아 | `PrefabOverride_RemoveFirstRootOfMultiRoot`, `PrefabOverride_RemoveClassSubobjectRejected`, `PrefabOverride_ReferenceToRemovedNodeBecomesNull`, `PrefabOverride_RequiredToRemovedNodeFailsSpawn`, `PrefabOverride_SoftEntityIdToRemovedActorBecomesNull`, `PrefabOverride_OrphanedEntriesKept`(삭제 부분 트리 더함) |
+| PF4d3 | 추가 노드: 생성·선언 subobject 묶기·이름 겹침·부모 없음·추가 루트·`addedOut`·실효 노드 수 묶음 나누기 | `PrefabOverride_AddAndRemoveNodes`(추가 노드 클러스터 가입·Remap·선언 subobject 묶기 포함), `PrefabOverride_AddedNodeNameConflictAndMissingParent`, `PrefabOverride_RemoveAllArchetypeRootsKeepsAddedRoot`(P4-D5 루트 규칙), `PrefabOverride_BatchPerInstanceSets`(추가 노드 포함 묶음 나누기 더함) |
+| PF4d4 | Cooked 규칙(P4-D12) | `PrefabOverride_CookedRulesAndEditorOnly`(고아 거부·EditorOnly 경로·EditorOnly 추가 노드·추가 노드 Record와 Atomic struct payload 안 EditorOnly 멤버 건너뛰기) |
 | PF4e | 수집·명시 집합·key 추출 | `PrefabOverride_UnmodifiedInstanceCollectsEmpty`, `PrefabOverride_SpawnAssignedUnitsNotCollected`(entityGuid·DuplicateTransient·SoftEntityId 정규화·root Transform), `PrefabOverride_FieldValueSurvivesArchetypeChange`, `PrefabOverride_SameValueExplicitOverrideIsKept`, `PrefabOverride_TransformTranslationOnlyFollowsRotation`(root가 아닌 SceneComponent — 최상위 root Transform은 P4-D10으로 PF5), `PrefabOverride_MapKeyAddChangeRemoveExtractedFromPublish`, `PrefabOverride_ArrayHasNoIndexOverride`, `PrefabOverride_OwnedContainerNotOverridable`, `PrefabOverride_EventFieldReported`, `PrefabOverride_ExternalReferenceRejected`, `PrefabOverride_EditScopeViolationReported`, `PrefabOverride_CollectSpawnCollectSameBytes`(수집 → override spawn → 수집이 byte로 같음 — 추가 노드 NodeGuid·추가 Actor `entityGuid`·DuplicateTransient 필드·추가 Actor를 가리키는 `SoftEntityId` 왕복. 이름 충돌 접미가 붙은 경우는 다시 수집하면 접미 이름이 기록되므로 범위 밖 — 결정적이다), `PrefabOverride_NewClassSubobjectUnderArchetypeNodeNotAdded`(원형 저장 뒤 더한 선언 subobject·Runtime 출처·Transient 객체는 추가 노드가 아님), `PrefabOverride_AddedNodeEventFieldReported` |
 | PF4f | `PlanRevertTo`(기준 일반화), 되돌리기 | `ClassDefaults_PlanRevertToBaselineRecord`(기존 PlanRevert 시험 통과 포함), `PrefabOverride_RevertRestoresArchetypeValue`(단일 값·struct·단일 값 배열·Map key·참조), `PrefabOverride_RevertSetterReadOnlyField`(`enabled`), `PrefabOverride_RevertStructureFieldUnsupported` |
 
@@ -153,10 +170,13 @@ ROCKS_STRUCT() struct PrefabOverrideSet {
 
 ### 13.11 의존·순서
 
-PF4a1 → PF4a2 → PF4b → PF4c → PF4d → PF4e → PF4f. PF4d 시험은 손으로 만든 집합을 쓰므로 PF4e 앞에 둔다. 게시된 객체 쓰기(되돌리기)는 PF4f에만 있다.
+PF4a1 → PF4a2 → PF4b → PF4c → PF4d1 → PF4d2 → PF4d3 → PF4d4 → PF4e → PF4f. PF4d 시험은 손으로 만든 집합을 쓰므로 PF4e 앞에 둔다. 게시된 객체 쓰기(되돌리기)는 PF4f에만 있다.
 
 ### 13.12 개정 기록
 
+- 개정 9(2026-12-08): PF4d1 리뷰 반영 — `typeVersions` 행 없음은 검토(P4-D4 — 노드 클래스 바뀜이 spawn을 깨지 않음), key 항목도 Transient·`SpawnSkippedFlags` 단위 거부, override 판정의 skipped는 placed에서도 `SpawnSkippedFlags`, 참조 진단은 적용된 항목만, owner·instigator는 경로가 아님(고아), 진단 종류에서 Reference 뺌, 묶음 중복 검사 해시, d1 시험 셋 더함.
+- 개정 8(2026-12-08): PF4d를 d1(값·key 항목)·d2(삭제)·d3(추가 노드)·d4(Cooked)로 나눔(시험 15개 — 한 단계에 다 넣지 않는다), d1 시험 `KeyEntriesSetAndMap`·`EntryRulesRejected` 더함, 13.6절 d1 세부(13.6.1 — skipped 단위는 P4-D10 거부, key 단위 Map 값 종류를 Registry 없이 만드는 단일 값으로 좁힘).
+- 개정 7(2026-12-08): PF4c 구현 반영 — 검증 API는 `(allocator, set, source, failure)`(원형·타입은 spawn이 보므로 `types` 인자 없음, 출처 `PrefabOverrideSource`가 오류 코드를 고름), key 정렬에 `keyKind` 포함, 검사 순서·DeclaredSubobject 부모는 추가 Object 노드·name None, 한도는 형식 검사보다 먼저이고 내용 byte 합 셈법(`Name` 제외)·`typeVersions` 수, 사슬 길이 `MaxPropertyPathSteps`(리뷰 — 제곱 비용), `valueWireType` 규칙은 한 방향, TypeId 칸은 `Guid`, 배열 `MaxElements`, 새 진단 코드 등록(AS 4.6절 개정 21 — `PrefabReferenceToRemovedNode`만 경고).
 - 개정 6(2026-12-08): PF4b 구현 반영 — 삭제 Required 참조는 Required 검사의 `RequiredMissing` 진단(spawn hook이 실패로 바꾼다), 선언 subobject 노드 직접 표지 InvalidArgument, `GraphNodeSummary::removed`, 목록 null 정리는 `subobjectListField`만 있는 타입에도 부르고 World `AdoptLevel` 정리는 graph 밖 입력 방어로 남김, `AppendToSubobjectList` 오류 목록(중복·StaleHandle)과 Registry `GetOuterChecked`, WorldBody 타입 표 행 판정 완화.
 - 개정 5(2026-12-08): PF4a2 구현 반영 — `ApplyPartialRecord`는 임시 allocator와 `PartialRecordOptions`(한도·정책·hooks)를 받고 staged 판정·schema·버전·Transient·필터 오류를 그래프 로드와 맞춤, 참조는 1단계 콜백 + `AcquireType` 형식 확인 기록·2단계 소비(건너뛰는 값은 콜백 없음, 죽은 weak는 null), 2단계 실패는 트랜잭션 고정, 다른 Registry 대상은 weak도 WrongContext(리뷰), `MakeUnitRecord`는 allocator·`skippedFlags`를 받아 `UnitRecord{skipped, record}`를 돌려줌, 시험 fixture `PartialRecordFixture`(참조 Atomic struct·ObjectRefArray).
 - 개정 4(2026-12-08): PF4a1 구현 반영 — 노드 Record는 `ReadGraphNodeTable` 항목의 `record`(함수 하나 더 두지 않음), 단위 조회 API는 `ObjectRecord.h`, `SoftEntityId` 정규화는 Core가 World 타입을 모르므로 인코딩 콜백 대신 Record byte 다시 쓰기(`RewriteRecordGuids`), `EncodeObjectRecord` 옵션(`skipFields`·`events`).

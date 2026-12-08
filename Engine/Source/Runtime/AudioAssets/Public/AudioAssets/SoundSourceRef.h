@@ -170,6 +170,14 @@ struct SoundGeneratorModulation {
     audio::ControlParameterValues parameters[MaxGeneratorModulationParameters];
 };
 
+// 생성기 원본의 신호 버스 표다(SoundGraph 에셋 표 순서 — 3.57.44절 f7d).
+inline constexpr uint32 MaxGeneratorSignalBuses = 16;
+
+struct SoundGeneratorSignalBuses {
+    uint32 count = 0;
+    SignalBusTarget buses[MaxGeneratorSignalBuses];
+};
+
 struct SoundPlayable {
     SharedPtr<const SoundPcm> pcm;
     SharedPtr<const SoundStreamData> stream;
@@ -178,6 +186,8 @@ struct SoundPlayable {
     SharedPtr<SoundGeneratorFactory> generator;
     // 생성기 원본의 모듈레이터 표다(SoundGraph — 없으면 null, 3.57.44절 f7c).
     SharedPtr<const SoundGeneratorModulation> generatorModulation;
+    // 생성기 원본의 신호 버스 표다(SoundGraph — 없으면 null, 3.57.44절 f7d).
+    SharedPtr<const SoundGeneratorSignalBuses> generatorSignalBuses;
     bool looping = false;
     // loop 구간이다(frame). 둘 다 0이면 clip 전체다.
     uint32 loopBegin = 0;

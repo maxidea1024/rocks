@@ -25,6 +25,8 @@ class SoundGraphClipStreams;
 struct SoundGraphServices;
 struct SoundGraphTransmitChannel;
 struct SoundGraphModulation;
+class SoundGraphBeatClocks;
+struct SoundGraphBeatClockRef;
 
 // Clip Player 런타임 노드 id다(3.57.9절).
 inline constexpr StringView SoundClipPlayerNodeId = "Sound.ClipPlayer";
@@ -44,6 +46,12 @@ inline constexpr uint32 MaxSoundGraphAddresses = 64;
 // 프로그램 하나의 모듈레이터 칸·모듈레이션 매개변수 칸 수 상한이다(3.57.44절 f7c — 에셋 표).
 inline constexpr uint32 MaxSoundGraphModulators = 16;
 inline constexpr uint32 MaxSoundGraphModulationParameters = 16;
+// 프로그램 하나의 신호 버스 칸 수 상한이다(3.57.44절 f7d — 에셋 표).
+inline constexpr uint32 MaxSoundGraphSignalBuses = 16;
+// 프로그램 하나의 BeatClock 시계 이름 수 상한이다(3.57.44절 f7e).
+inline constexpr uint32 MaxSoundGraphBeatClocks = 16;
+// 블록 시작의 믹스 frame을 모른다(생성기가 voice 시작을 받지 않았다 — 미리 듣기·하네스, f7e).
+inline constexpr uint64 NoSoundMixFrame = NumericLimits<uint64>::Max();
 inline constexpr uint32 MaxSoundGraphArray = 256;
 // Clip 값의 "clip 없음" 번호다(SoundValue::intValue — 빌더 clip 표 번호, 3.57.17절). 연결도
 // 기본값도 없는 Clip 입력은 clip 없음이다.
@@ -419,6 +427,11 @@ struct SoundNodeEnvironment {
     uint32 channelCount = 0;
     // 모듈레이터·매개변수 칸이다(3.57.44절 f7c — 인스턴스가 생성 때 서비스에서 쥔다, 없으면 null).
     const SoundGraphModulation* modulation = nullptr;
+    // 장치 시계 표와 프로그램 시계 이름 번호마다 푼 시계다(3.57.44절 f7e — 인스턴스가 생성 때 푼다,
+    // 못 푼 이름은 무효 ref, 표가 없으면 null·0).
+    const SoundGraphBeatClocks* beatClocks = nullptr;
+    const SoundGraphBeatClockRef* beatClockRefs = nullptr;
+    uint32 beatClockCount = 0;
 
     // 주소 번호의 채널이다(없거나 범위 밖이면 null).
     SoundGraphTransmitChannel* Channel(int32 address) const noexcept {
@@ -434,6 +447,8 @@ struct SoundNodeContext {
     const SoundNodeSettings* settings = nullptr;
     const SoundNodeEnvironment* environment = nullptr;
     uint32 frames = SoundGraphBlockFrames;
+    // 이 블록 시작의 믹스 frame이다(3.57.44절 f7e — 모르면 NoSoundMixFrame).
+    uint64 mixFrame = NoSoundMixFrame;
 
     const float* AudioIn(uint32 pin) const noexcept {
         return static_cast<const float*>(inputs[pin]);

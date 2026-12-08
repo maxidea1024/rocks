@@ -3,6 +3,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <AudioAssets/Modulation/ControlModulator.h>
 #include <AudioAssets/Modulation/ControlParameter.h>
+#include <AudioAssets/SignalBus/SignalBus.h>
 #include <AudioAssets/SoundClip.h>
 #include <AudioAssets/SoundSource.h>
 #include <Base/Compiler.h>
@@ -42,7 +43,8 @@ public:
           document(allocator), layout(allocator),
 #endif
           clips(allocator), modulators(allocator), modulationParameters(allocator),
-          allocator_(&allocator), programBytes_(allocator), clipSnapshots_(allocator) {
+          signalBuses(allocator), allocator_(&allocator), programBytes_(allocator),
+          clipSnapshots_(allocator) {
     }
 
     // --- 사용자 설정 ---
@@ -68,6 +70,8 @@ public:
     // 이 순서로 값을 싣는다.
     ROCKS_PROPERTY() ObjectRefArray<ControlModulator> modulators;
     ROCKS_PROPERTY() ObjectRefArray<ControlParameter> modulationParameters;
+    // 프로그램 신호 버스 표다(하드 참조 — 3.57.44절 f7d).
+    ROCKS_PROPERTY() ObjectRefArray<SignalBus> signalBuses;
 
     // 프로그램 byte를 바꾼다(메모리 생성·편집 도구 — 시험·Tryout). 이미 만든 재생은 앞 프로그램으로
     // 돈다. 오류: 할당 실패(앞 byte를 둔다).
@@ -96,6 +100,10 @@ protected:
                                         const ObjectAccessContext& access) const noexcept override;
 
 private:
+    // 신호 버스 표를 playable에 싣는다(factory_가 있어야 한다).
+    Result<void> FillSignalBuses(SoundPlayable& playable, Allocator& allocator,
+                                 ObjectRegistry& registry,
+                                 const ObjectAccessContext& access) const noexcept;
     // 모듈레이터·매개변수 표 스냅숏을 playable에 싣는다(factory_가 있어야 한다).
     Result<void> FillModulation(SoundPlayable& playable, Allocator& allocator,
                                 ObjectRegistry& registry,

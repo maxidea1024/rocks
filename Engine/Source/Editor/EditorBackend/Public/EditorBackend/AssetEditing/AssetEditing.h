@@ -1,0 +1,163 @@
+#pragma once
+
+#include <AssetDatabase/EditorPackageCloseGuard.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetEditingListener.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/RegistryEditing.h>
+#include <Object/EditObjects.h>
+
+namespace rocks::editor {
+
+// EditorPackageSet 하나의 편집 기반이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.4절·
+// 19.5절). 집합 Registry의 RegistryEditing(기록부 하나)을 소유하고, 기록부의 패키지 dirty
+// 추적기(19.3절)와 집합의 닫기 guard가 된다. 그래서 편집이 dirty를 두고(저장 뒤 undo도 fence로
+// 정확히), 서비스·명령이 집합을 직접 닫아도 기록부와 문서가 정리된다. 열린 에셋 패키지마다
+// 문서(AssetDocument) 하나를 소유하고 EditDocuments에 등록한다. 쓴 경로의 override를
+// 기록한다(Undo가 아닌 확정 편집 — RuntimeClassMetadata A5b, dirty는 기록부가 둔다). 소유 스레드
+// 전용이다.
+//
+// 수명: 집합이 Initialize된 뒤 만들고 집합·documents보다 먼저 부순다. 소멸자가 guard·추적기를 떼고
+// 문서를 닫는다(끌기가 남은 문서는 Fatal — 셸이 먼저 끌기를 끝낸다).
+//
+// 사용 예:
+//   AssetEditing editing(allocator, set, documents);
+//   if (auto started = editing.Start(); !started) { return started; }
+//   auto opened = editing.OpenDocument(heroId);
+//   ... 명령으로 편집 ...
+//   (void)editing.Save(heroId, lock);
+class ROCKS_EDITORBACKEND_API AssetEditing final : private PackageDirtyTracker,
+                                                   private EditorPackageCloseGuard,
+                                                   private EditObserver {
+public:
+    AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
+                 TransactionLimits limits = {}) noexcept;
+    ~AssetEditing();
+    AssetEditing(const AssetEditing&) = delete;
+    AssetEditing& operator=(const AssetEditing&) = delete;
+
+    // 편집 기반을 시작하고 자신을 기록부 추적기·집합 닫기 guard·편집 관찰자로 건다. 오류: 이미
+    // 시작했으면 InvalidArgument, 집합에 다른 guard가 있으면 Busy, RegistryEditing::Start의
+    // 오류(Busy·OutOfMemory), 관찰자 추가 실패 OutOfMemory. 실패하면 다시 부를 수
+    // 있다(RegistryEditing은 시작된 채 둔다).
+    Result<void> Start() noexcept;
+
+    bool IsStarted() const noexcept {
+        return started_;
+    }
+
+    EditorPackageSet& Set() const noexcept {
+        return set_;
+    }
+
+    RegistryEditing& Editing() noexcept {
+        return editing_;
+    }
+
+    TransactionHistory& History() noexcept {
+        return editing_.History();
+    }
+
+    // 열린 패키지 id의 문서다(이미 있으면 그것 — UE FindEditorForAsset). 읽기 전용 패키지는 문서도
+    // 읽기 전용이다(명령이 ReadOnly로 거부한다). 오류: 시작 전 NotReady, 열리지 않음 NotFound,
+    // 레벨 패키지(대표 에셋이 LevelAsset — World 문서로만 연다) InvalidArgument, 대표 에셋 조회
+    // 오류, 문서 시작·등록 실패(OutOfMemory). 실패하면 문서를 남기지 않는다.
+    Result<AssetDocument*> OpenDocument(AssetId id) noexcept;
+
+    // id의 열린 문서다(없으면 null).
+    AssetDocument* FindDocument(AssetId id) const noexcept;
+
+    usize DocumentCount() const noexcept {
+        return documents_.Size();
+    }
+
+    // 문서를 닫는다(패키지는 열린 채 — 19.5절): 기록부의 그 문서 선택 단계를 떼고
+    // (TransactionHistory::DetachSelection — 효과 없는 기록은 빠진다) 구독자에게 알리고 등록을
+    // 풀고 부순다. document는 그 뒤 쓰지 않는다. 오류: 이 기반의 문서가 아님 InvalidArgument,
+    // 끝나지 않은 명령 끌기 Busy(셸이 EditCommands로 먼저 끝낸다), 기록부 적용·통지 중
+    // Busy(아무것도 바꾸지 않는다).
+    Result<void> CloseDocument(AssetDocument& document) noexcept;
+
+    // 열린 패키지 id를 저장한다(19.5절). 앞검사(Busy — 아무것도 쓰지 않는다): 기록부의 열린
+    // Transaction·적용·통지 중, 그 문서의 끝나지 않은 명령 끌기. 그 뒤
+    // EditorPackageSet::Save다(성공하면 집합이 저장 수를 올리고 dirty를 지운다 — 기록부는 그대로라
+    // 저장 뒤에도 undo한다). 오류: 시작 전 NotReady, 앞검사 Busy, 집합 Save의
+    // 오류(ExternalModification 포함 — failure 진단).
+    Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
+                      const EditorSaveOptions& options = {},
+                      Array<EditorWarning>* warnings = nullptr,
+                      AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 열린 패키지 id를 닫는다(19.5절 — 앞검사를 모두 끝낸 뒤 바꾼다). dirty(저장하지 않은 새 패키지
+    // 포함)면 discard가 참이어야 한다. 닫기는 집합 Close가 하고 guard가 기록부를 Reset하고 그
+    // 패키지 문서를 닫는다. 오류: 시작 전 NotReady, 열리지 않음 NotFound, dirty인데 discard 거짓
+    // InvalidArgument(진단 None), 집합 Close의 오류(다른 열린 패키지가 참조 ReferencedBy / Busy,
+    // guard 앞검사 Busy — 기록부 열린 Transaction·적용·통지 중, 그 문서의 끌기).
+    Result<void> ClosePackage(AssetId id, bool discard,
+                              AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 열린 패키지 id를 디스크에서 다시 읽는다(19.5절 다시 열기 — 외부 변경 반영). 닫을 집합은 id와
+    // 그것을 전이적으로 참조하는 열린 패키지다(EditorPackageSet::Referencers). 그 집합을 함께
+    // 닫고(guard가 기록부를 Reset하고 그 문서를 닫는다) 파일이 있던 것을 id 순으로 다시 연다(이미
+    // 다른 것의 의존으로 열렸으면 건너뛴다). 새 handle이 생기므로 화면은 문서를 다시 연다. 닫을
+    // 집합의 저장하지 않은 새 패키지는 버린다(다시 열지 않는다). warnings에는 열기 경고가 붙는다.
+    // 오류: 시작 전 NotReady, 열리지 않음 NotFound, id가 저장하지 않은 새 패키지 InvalidArgument,
+    // 닫을 집합에 dirty가 있는데 discard 거짓 InvalidArgument(진단 asset = id, related = 첫 dirty —
+    // id 순), 앞검사 Busy(기록부 CheckIdle, 닫을 집합 문서의 끌기), Referencers·닫기의
+    // 오류(아무것도 닫지 않았거나 닫기 규칙대로), 다시 열기의 오류(그 failure — 멈춘 뒤 남은 것은
+    // 닫힌 채).
+    //
+    // 사용 예(외부 변경 — 깨끗한 패키지):
+    //   if (auto reloaded = editing.Reload(heroId, false); !reloaded) { ... }
+    Result<void> Reload(AssetId id, bool discard, Array<EditorWarning>* warnings = nullptr,
+                        AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 문서 수명 구독자다. 오류: 이미 있으면 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddListener(AssetEditingListener& listener) noexcept;
+    void RemoveListener(AssetEditingListener& listener) noexcept;
+
+private:
+    // PackageDirtyTracker(19.3절): 객체의 Outermost가 열린 패키지면 그 id, 상태·dirty는 집합에서.
+    bool PackageOf(ObjectHandle object, AssetId& package) const noexcept override;
+    bool State(AssetId package, PackageDirtyState& state) const noexcept override;
+    void SetDirty(AssetId package, bool dirty) noexcept override;
+
+    // EditorPackageCloseGuard(19.5절): 기록부가 쉬고 그 패키지 문서에 끌기가 없어야 닫는다. 닫은
+    // 뒤 기록부를 Reset하고(늘 — 다른 패키지 기록이 닫힌 객체를 고정할 수 있다) 문서를 닫는다.
+    Result<void> CheckClose(Span<const AssetId> ids) noexcept override;
+    void OnClosed(Span<const AssetId> ids) noexcept override;
+
+    // EditObserver: Undo가 아닌 확정 쓰기의 경로를 override로 기록한다.
+    void OnBeforeEdit(const EditBatch& batch) noexcept override;
+    void OnAfterEdit(const EditBatch& batch) noexcept override;
+    void OnEditCancelled(const EditBatch& batch) noexcept override;
+
+    // id와 그것을 전이적으로 참조하는 열린 패키지를 out(id 순)에 둔다.
+    Result<void> CollectReferencers(AssetId id, Array<AssetId>& out) noexcept;
+
+    // ids 문서의 끌기가 있으면 Busy다.
+    Result<void> CheckDrags(Span<const AssetId> ids) const noexcept;
+
+    // documents_의 index를 찾는다(없으면 Size()).
+    usize IndexOf(AssetId id) const noexcept;
+
+    // at의 문서를 알리고 등록을 풀고 부순다(선택 단계는 뗀 뒤).
+    void DestroyDocument(usize at) noexcept;
+
+    Allocator& allocator_;
+    EditorPackageSet& set_;
+    EditDocuments& registered_;
+    RegistryEditing editing_;
+    Array<UniquePtr<AssetDocument>> documents_;
+    Array<AssetEditingListener*> listeners_;
+    // 문서 닫기 통지 중이다(그 안의 문서·패키지 연산은 Busy, 구독 바꾸기는 Fatal).
+    uint32 notifying_ = 0;
+    bool observing_ = false;
+    bool started_ = false;
+};
+
+} // namespace rocks::editor

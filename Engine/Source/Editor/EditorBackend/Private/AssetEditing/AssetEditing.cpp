@@ -1,0 +1,547 @@
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+
+#include <EditorBackend/EditorBackendLog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// ids에 id가 있는지다.
+bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// id 순으로 끼워 넣는다(이미 있으면 그대로다).
+Result<void> InsertSorted(Array<AssetId>& ids, AssetId id) noexcept {
+    usize at = 0;
+    while (at < ids.Size() && GuidLess(ids[at].value, id.value)) {
+        ++at;
+    }
+
+    if (at < ids.Size() && ids[at] == id) {
+        return Result<void>::Success();
+    }
+
+    return ids.TryInsert(id, at);
+}
+
+// 편집 항목 하나의 실제 종류다(General 발행이면 항목마다, 아니면 발행의 종류).
+EditChangeKind ItemKind(const EditBatch& batch, const EditItem& item) noexcept {
+    return batch.kind == EditChangeKind::General ? item.kind : batch.kind;
+}
+
+bool IsInteractive(EditChangeKind kind) noexcept {
+    return (static_cast<uint32>(kind) & static_cast<uint32>(EditChangeKind::Interactive)) != 0;
+}
+
+} // namespace
+
+// 기록부는 집합 Registry 위에 만든다(집합이 Initialize된 뒤여야 한다).
+AssetEditing::AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
+                           TransactionLimits limits) noexcept
+    : allocator_(allocator), set_(set), registered_(documents),
+      editing_(allocator, set.Registry(), set.Access(), limits), documents_(allocator),
+      listeners_(allocator) {
+}
+
+AssetEditing::~AssetEditing() {
+    if (notifying_ > 0) {
+        platform::Fatal("Asset editing is destroyed inside its own document closing "
+                        "notification");
+    }
+
+    if (started_ && set_.CloseGuard() == this) {
+        set_.SetCloseGuard(nullptr);
+    }
+
+    // 문서를 먼저 닫는다(선택 집합이 사라지기 전에 기록부의 선택 단계를 뗀다). 끌기가 남은 문서는
+    // 문서 소멸자가 Fatal로 알린다. 떼기는 기록부 적용·통지 안에서만 실패한다 — 그 안의 소멸은
+    // 계약 위반이다.
+    for (usize index = documents_.Size(); index > 0; --index) {
+        if (!History().DetachSelection(documents_[index - 1]->Selection())) {
+            platform::Fatal("Asset editing is destroyed while its transaction history is applying "
+                            "or notifying; destroy it outside history callbacks");
+        }
+
+        DestroyDocument(index - 1);
+    }
+
+    if (started_) {
+        History().SetPackageTracker(nullptr);
+    }
+
+    if (observing_) {
+        editing_.Observers().Remove(*this);
+    }
+}
+
+Result<void> AssetEditing::Start() noexcept {
+    if (started_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (set_.CloseGuard() != nullptr) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 앞선 Start가 관찰자 추가에서 실패했으면 editing_은 이미 시작했다.
+    if (!editing_.IsStarted()) {
+        if (auto started = editing_.Start(); !started) {
+            return started;
+        }
+    }
+
+    if (auto added = editing_.Observers().Add(*this); !added) {
+        return added;
+    }
+
+    observing_ = true;
+    // 기록부는 방금 시작해 비어 있다(추적기는 빈 기록부에 건다).
+    History().SetPackageTracker(this);
+    set_.SetCloseGuard(this);
+    started_ = true;
+    return Result<void>::Success();
+}
+
+Result<AssetDocument*> AssetEditing::OpenDocument(AssetId id) noexcept {
+    if (!started_) {
+        return Result<AssetDocument*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<AssetDocument*>::Failure(ErrorCode::Busy);
+    }
+
+    if (AssetDocument* existing = FindDocument(id); existing != nullptr) {
+        return Result<AssetDocument*>::Success(existing);
+    }
+
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return Result<AssetDocument*>::Failure(ErrorCode::NotFound);
+    }
+
+    // 레벨 패키지는 World 문서로만 연다(한 패키지의 dirty를 기록부 둘이 다루지 않게).
+    ObjectRegistry& registry = set_.Registry();
+    const ObjectAccessContext access = set_.Access();
+    auto representative = registry.FindChild(access, info->package, "");
+    if (!representative) {
+        return Result<AssetDocument*>::Failure(representative.Error());
+    }
+
+    if (auto level = registry.Resolve<LevelAsset>(access, representative.Value()); level) {
+        return Result<AssetDocument*>::Failure(ErrorCode::InvalidArgument);
+    } else if (level.Error() != ErrorCode::TypeMismatch) {
+        return Result<AssetDocument*>::Failure(level.Error());
+    }
+
+    if (auto reserved = documents_.TryReserve(documents_.Size() + 1); !reserved) {
+        return Result<AssetDocument*>::Failure(reserved.Error());
+    }
+
+    auto made = UniquePtr<AssetDocument>::TryMake(allocator_, allocator_, editing_, set_, id,
+                                                  info->package);
+    if (!made) {
+        return Result<AssetDocument*>::Failure(made.Error());
+    }
+
+    AssetDocument& document = *made.Value();
+    if (auto started = document.Start(); !started) {
+        return Result<AssetDocument*>::Failure(started.Error());
+    }
+
+    if (auto added = registered_.Register(document); !added) {
+        return Result<AssetDocument*>::Failure(added.Error());
+    }
+
+    (void)documents_.TryPushBack(Move(made.Value()));
+    return Result<AssetDocument*>::Success(&document);
+}
+
+AssetDocument* AssetEditing::FindDocument(AssetId id) const noexcept {
+    const usize at = IndexOf(id);
+    return at < documents_.Size() ? documents_[at].Get() : nullptr;
+}
+
+Result<void> AssetEditing::CloseDocument(AssetDocument& document) noexcept {
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const usize at = IndexOf(document.GetAssetId());
+    if (at == documents_.Size() || documents_[at].Get() != &document) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (document.OpenDrags() != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto detached = History().DetachSelection(document.Selection()); !detached) {
+        return detached;
+    }
+
+    DestroyDocument(at);
+    return Result<void>::Success();
+}
+
+Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
+                                const EditorSaveOptions& options, Array<EditorWarning>* warnings,
+                                AssetDiagnostic* failure) noexcept {
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 끌기 중 중간 값이 디스크에 남지 않게 한다.
+    if (auto idle = History().CheckIdle(); !idle) {
+        return idle;
+    }
+
+    if (const AssetDocument* document = FindDocument(id);
+        document != nullptr && document->OpenDrags() != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return set_.Save(id, lock, options, warnings, failure);
+}
+
+Result<void> AssetEditing::ClosePackage(AssetId id, bool discard,
+                                        AssetDiagnostic* failure) noexcept {
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if ((info->dirty || info->unsaved) && !discard) {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = ErrorCode::InvalidArgument;
+            failure->asset = id;
+        }
+
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 참조 검사는 집합이, 기록부·끌기 검사와 정리는 guard(CheckClose·OnClosed)가 한다.
+    return set_.Close(id, failure);
+}
+
+Result<void> AssetEditing::Reload(AssetId id, bool discard, Array<EditorWarning>* warnings,
+                                  AssetDiagnostic* failure) noexcept {
+    auto fail = [failure, id](ErrorCode error, AssetId related = {}) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+            failure->asset = id;
+            failure->related = related;
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 다시 읽을 파일이 없다.
+    if (info->unsaved) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    Array<AssetId> closing(allocator_);
+    if (auto collected = CollectReferencers(id, closing); !collected) {
+        return fail(collected.Error());
+    }
+
+    Array<AssetId> reopen(allocator_);
+    if (auto reserved = reopen.TryReserve(closing.Size()); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    for (const AssetId each : closing) {
+        const EditorPackageInfo* member = set_.Find(each);
+        if (member->dirty && !discard) {
+            return fail(ErrorCode::InvalidArgument, each);
+        }
+
+        if (!member->unsaved) {
+            (void)reopen.TryPushBack(each);
+        }
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return fail(idle.Error());
+    }
+
+    if (auto drags = CheckDrags(closing.View()); !drags) {
+        return fail(drags.Error());
+    }
+
+    // 닫을 집합 밖의 열린 id(집합 표 순서 — id 순)를 남기고 닫는다.
+    Array<AssetId> keep(allocator_);
+    if (auto reserved = keep.TryReserve(set_.Count()); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    for (usize index = 0; index < set_.Count(); ++index) {
+        if (!ContainsId(closing.View(), set_.At(index).id)) {
+            (void)keep.TryPushBack(set_.At(index).id);
+        }
+    }
+
+    if (auto closed = set_.CloseOpened(keep.View()); !closed) {
+        return fail(closed.Error());
+    }
+
+    for (const AssetId each : reopen) {
+        if (set_.Find(each) != nullptr) {
+            continue;
+        }
+
+        if (auto opened = set_.Open(each, warnings, failure); !opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetEditing::AddListener(AssetEditingListener& listener) noexcept {
+    if (notifying_ > 0) {
+        platform::Fatal("An asset editing listener is added inside a document closing "
+                        "notification");
+    }
+
+    for (const AssetEditingListener* each : listeners_) {
+        if (each == &listener) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return listeners_.TryPushBack(&listener);
+}
+
+void AssetEditing::RemoveListener(AssetEditingListener& listener) noexcept {
+    if (notifying_ > 0) {
+        platform::Fatal("An asset editing listener is removed inside a document closing "
+                        "notification");
+    }
+
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (listeners_[index] == &listener) {
+            (void)listeners_.TryRemoveAt(index, 1);
+            return;
+        }
+    }
+}
+
+bool AssetEditing::PackageOf(ObjectHandle object, AssetId& package) const noexcept {
+    auto outermost = set_.Registry().GetOutermost(set_.Access(), object);
+    if (!outermost) {
+        return false;
+    }
+
+    const EditorPackageInfo* info = set_.FindByPackage(outermost.Value());
+    if (info == nullptr) {
+        return false;
+    }
+
+    package = info->id;
+    return true;
+}
+
+bool AssetEditing::State(AssetId package, PackageDirtyState& state) const noexcept {
+    const EditorPackageInfo* info = set_.Find(package);
+    if (info == nullptr) {
+        return false;
+    }
+
+    state.dirty = info->dirty;
+    state.unsaved = info->unsaved;
+    state.saves = info->saves;
+    return true;
+}
+
+void AssetEditing::SetDirty(AssetId package, bool dirty) noexcept {
+    // 닫힌 패키지는 무시한다(추적기 계약 — 집합이 NotFound를 돌려준다).
+    (void)set_.SetDirty(package, dirty);
+}
+
+Result<void> AssetEditing::CheckClose(Span<const AssetId> ids) noexcept {
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return idle;
+    }
+
+    return CheckDrags(ids);
+}
+
+Result<void> AssetEditing::CheckDrags(Span<const AssetId> ids) const noexcept {
+    for (const AssetId id : ids) {
+        if (const AssetDocument* document = FindDocument(id);
+            document != nullptr && document->OpenDrags() != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetEditing::CollectReferencers(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto pushed = out.TryPushBack(id); !pushed) {
+        return pushed;
+    }
+
+    // 넓이 우선으로 넓힌다. 차례(pending)는 찾은 순서, out은 id 순 집합이다.
+    Array<AssetId> pending(allocator_);
+    Array<AssetId> direct(allocator_);
+    if (auto pushed = pending.TryPushBack(id); !pushed) {
+        return pushed;
+    }
+
+    for (usize next = 0; next < pending.Size(); ++next) {
+        if (auto listed = set_.Referencers(pending[next], direct); !listed) {
+            return listed;
+        }
+
+        for (const AssetId referencer : direct) {
+            if (ContainsId(out.View(), referencer)) {
+                continue;
+            }
+
+            if (auto inserted = InsertSorted(out, referencer); !inserted) {
+                return inserted;
+            }
+
+            if (auto queued = pending.TryPushBack(referencer); !queued) {
+                return queued;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {
+    // CheckClose가 기록부가 쉬는 것을 보았다 — Reset은 실패하지 않아야 한다.
+    if (auto reset = History().Reset(); !reset) {
+        Log::Error(LogEditorBackend,
+                   "The asset transaction history could not be reset after closing packages "
+                   "({Error}); records may still point at closed objects",
+                   ErrorCodeName(reset.Error()));
+    }
+
+    for (const AssetId id : ids) {
+        const usize at = IndexOf(id);
+        if (at == documents_.Size()) {
+            continue;
+        }
+
+        if (auto detached = History().DetachSelection(documents_[at]->Selection()); !detached) {
+            Log::Error(LogEditorBackend,
+                       "The selection steps of a closed asset document could not be detached "
+                       "({Error})",
+                       ErrorCodeName(detached.Error()));
+        }
+
+        DestroyDocument(at);
+    }
+}
+
+void AssetEditing::OnBeforeEdit(const EditBatch& batch) noexcept {
+    (void)batch;
+}
+
+void AssetEditing::OnAfterEdit(const EditBatch& batch) noexcept {
+    // undo는 기록한 값으로 되돌릴 뿐 새 명시 값이 아니다(override 단위는 undo로 지우지 않는다 —
+    // 19.4절 한계). 끌기 갱신은 Commit에서 한 번 기록한다.
+    if (batch.origin == EditOrigin::Undo) {
+        return;
+    }
+
+    for (const EditObjectResult& result : batch.results) {
+        if (result.write == EditWriteState::NotWritten) {
+            continue;
+        }
+
+        for (const EditItem& item : batch.items) {
+            if (IsInteractive(ItemKind(batch, item))) {
+                continue;
+            }
+
+            // 패키지 밖 객체(Transient)는 기록할 곳이 없다(NotFound).
+            if (auto recorded = set_.RecordOverride(result.object, item.path.steps);
+                !recorded && recorded.Error() != ErrorCode::NotFound) {
+                Log::Warning(LogEditorBackend,
+                             "An edited path could not be recorded as an override ({Error}); the "
+                             "value may be dropped on save when it equals the default",
+                             ErrorCodeName(recorded.Error()));
+            }
+        }
+    }
+}
+
+void AssetEditing::OnEditCancelled(const EditBatch& batch) noexcept {
+    (void)batch;
+}
+
+usize AssetEditing::IndexOf(AssetId id) const noexcept {
+    for (usize index = 0; index < documents_.Size(); ++index) {
+        if (documents_[index]->GetAssetId() == id) {
+            return index;
+        }
+    }
+
+    return documents_.Size();
+}
+
+void AssetEditing::DestroyDocument(usize at) noexcept {
+    AssetDocument& document = *documents_[at];
+    ++notifying_;
+    for (AssetEditingListener* listener : listeners_) {
+        listener->OnDocumentClosing(document);
+    }
+
+    --notifying_;
+
+    registered_.Unregister(document);
+    (void)documents_.TryRemoveAt(at, 1);
+}
+
+} // namespace rocks::editor

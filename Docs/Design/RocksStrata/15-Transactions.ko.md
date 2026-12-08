@@ -1,6 +1,6 @@
 ## 15. Transaction(ST4a 상세 설계)
 
-`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
+`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 5(2026-12-08 — 15.5절 dirty 임시 규칙을 [19장](19-EditDocuments.ko.md) 19.3절로 대신함). 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
 
 UE 근거는 5.8.4(`release`, commit `f45729c0b6f0`)의 `Editor/UnrealEd/Classes/Editor/TransBuffer.h`(`UTransBuffer` — 66–135행 `BeginInternal`), `Editor/UnrealEd/Private/EditorTransaction.cpp`(`FTransaction::IsTransient` 515–527행, `SaveObject` 701–783행, `Apply` 814–957행, `UTransBuffer::End` 1299–1371행, `Reset` 1373–1409행, `Cancel` 1411–1463행, `CanUndo` 1465–1500행, `CanRedo` 1502행, `Undo` 1615행, `Redo` 1682행), `Editor/UnrealEd/Private/ScopedTransaction.cpp`(`FScopedTransaction`)다.
 
@@ -88,7 +88,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - **개수 갱신 시점:** `ApplyUndo`가 Success(대상별 실패 포함)일 때만 undo 위치를 옮기고 통지한다. Failure면 위치를 그대로 두고 오류를 돌려준다(UE는 적용 전에 `UndoCount`를 올린다 — 1638행. Rocks는 실패한 적용이 위치를 옮기지 않게 한다).
 - **대상별 교환 상태:** 대상마다 "지금 상자에 있는 값이 기록 당시 값인가(되돌릴 쪽) 적용 뒤 값인가(다시 할 쪽)"를 둔다. `ApplyUndo` 결과의 객체별 `write`가 `Written`인 대상만 상태를 뒤집는다. undo할 때는 "되돌릴 쪽" 대상만, redo할 때는 "다시 할 쪽" 대상만 넘긴다. 그래서 한 번 실패했던 대상이 다음 방향에서 성공해도 옛 값이 들어가지 않는다(일시 실패·handle 재매핑에서 교환 방향이 어긋나는 것을 막는다). 상태가 맞지 않아 빠진 대상은 결과로 알린다.
 - **적용 결과:** 대상별 실패(Discard된 객체 `StaleHandle`·`Destroyed`, reload 뒤 `TypeMismatch`)는 그 대상을 건너뛴 채 나머지를 적용하고 결과(`EditOutcome`)와 로그로 알린다.
-- **dirty(임시 규칙):** ST4e(편집 문서)가 패키지 dirty 기록을 정하기 전까지, undo·redo·Cancel의 되쓰기로 바뀐 객체가 속한 패키지는 dirty로 켠다. 저장 뒤 undo하면 값이 디스크와 달라지는데 dirty가 꺼져 있으면 닫을 때 변경을 잃기 때문이다(UE는 `bWasDirty`·dirty fence로 정한다 — 832–842행). dirty 관찰자는 origin Undo를 무시하므로(CN-D28 (d)) 기록부가 직접 켠다.
+- **dirty:** 기록부가 Transaction마다 패키지 기록(`wasDirty`, 저장 수)을 남기고 dirty를 켜며, undo·redo·Cancel은 적용 전에 dirty fence 규칙으로 dirty를 정한다(UE `bWasDirty`·dirty fence — 832–842행). 규칙 전체는 [19장](19-EditDocuments.ko.md) 19.3절이다(ST4e1에서 이전의 임시 규칙 "되쓴 패키지는 dirty"와 `SetRewriteHandler`를 지웠다).
 - **예산:** 상자의 바이트 크기를 재는 API가 없다(`DetachedValue`·값 연산표에 크기 조회가 없고, 상자 allocator가 `ObjectAllocator`로 고정이라 계수 allocator도 쓸 수 없으며, 교환마다 크기가 바뀐다). 그래서 ST4b의 예산 단위는 **상자 수**와 **Transaction 수**다(이름 있는 상수 둘, 에디터 설정으로 바꿀 수 있게). 넘으면 새 Transaction을 열 때 가장 오래된 것부터 버린다(UE와 같다 — 열린 Transaction은 끊지 않는다). 바이트 예산은 코어에 값 트리 크기 추정(`EstimateDetachedBytes`)이 생기면 바꾼다(선행 SP-RF8, 열린 항목).
 
 ### 15.6 CN-D28 계약의 처리
@@ -98,7 +98,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | (a) (객체, 최상위 필드)마다 첫 기록, 새 필드는 같은 대상에 붙임 | 15.4절 "첫 기록만" |
 | (b) setter·`Apply`·hook·쓰기 콜백이 바꾼 다른 필드의 기록(UE `Modify`) | ST4b는 편집 항목의 최상위 필드만 기록한다. 부수 변경 기록 요청(`RecordModify(object, field)`)은 첫 사용처(asset-set의 원본 재구성·설정 정규화)와 함께 ST4e에서 더한다 |
 | (c) 강한 참조 필드는 상자로 기록할 수 없다 | 해소(ST4c3b): 최상위 참조 필드는 참조 기록, 받지 않는 모양만 15.4절 "기록 실패" |
-| (d) undo의 패키지 dirty 상태 | 15.5절 임시 규칙(되쓰기로 바뀐 패키지를 dirty로), 정식 규칙은 ST4e |
+| (d) undo의 패키지 dirty 상태 | 해소 — 19장 19.3절(패키지 기록·dirty fence, ST4e1) |
 | (e) 삭제 취소로 다시 만든 객체의 handle 재매핑 | 해소(ST4c): 재매핑하지 않는다. 삭제 undo는 붙잡은 슬롯(`ObjectSlotHold`)에 같은 handle로 되살린다(17.3·17.4절 STD17). 값·참조 기록의 handle은 그대로 맞다 |
 | (f) reload(type revision 교체) 뒤 기록은 적용이 `TypeMismatch` | 그 대상을 결과로 알린다. Strata가 reload 때 전체 기록을 비울지는 ST4e(UE는 맵 열기·hot reload에서 `Reset`) |
 
@@ -128,7 +128,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 적용: 새 Transaction이 redo를 지운다, 적용 중 편집은 기록되지 않는다, hook 안의 Reset·Undo·Begin은 `Busy`, Discard된 객체가 있는 undo가 나머지를 되돌린다, 한 번 실패한 대상이 다음 방향에서 옛 값을 받지 않는다(교환 상태), 적용 Failure가 undo 위치를 옮기지 않는다.
 - 기록 실패: 한 객체의 한 필드만 기록 실패하면 나머지 필드는 되돌려진다, 실패만 있는 Transaction은 버려지고 로그가 남는다.
 - 예산·장벽: 상자 수·Transaction 수 상한에서 가장 오래된 것부터 버린다, 버린 뒤 장벽 위치 보정, Reset이 장벽을 비운다.
-- 공존: 기록부와 다른 관찰자(시험용 dirty 표시)가 같은 목록에서 둘 다 통지를 받는다. undo 뒤 패키지 dirty가 켜진다(임시 규칙).
+- 공존: 기록부와 다른 관찰자(시험용 dirty 표시)가 같은 목록에서 둘 다 통지를 받는다. undo 뒤 패키지 dirty는 19.3절 fence 규칙을 따른다(시험은 19장 19.10절 ST4e1).
 - 통지 순서: Started → Finalized / Canceled, UndoApplied·RedoApplied 뒤 HistoryChanged.
 
 ### 15.10 개정 기록
@@ -139,6 +139,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 2 | 교차 검증(리뷰어 1명, 필수 6·권장 6·참고 3) 반영: 잠정 기록과 확정·철회(쓰기 없이 끝난 편집이 기록으로 남아 redo를 지우던 문제), 편집 일련번호 코어 보강 SP-RF7, Transaction id와 취소된 id의 End 무동작(안쪽 Cancel 뒤 바깥 범위 소멸), Cancel의 drag 중 `Busy`·Failure 때 Transaction 유지·기록 0개면 적용 안 함·목록에서 뗀 뒤 적용, 대상별 교환 상태(일시 실패 뒤 방향 어긋남), 기록부 자체 적용 중 표시와 재진입 `Busy`(Reset이 적용 중 상자를 해제하던 문제), 예산 단위를 상자 수·Transaction 수로(바이트 크기 API 없음 — SP-RF8), 기록 실패 필드는 대상에서 뺌, 관찰자 목록 소유와 해제 순서, 개수 갱신은 적용 성공 때만, dirty 임시 규칙, 장벽 보정과 Reset, `TransactionToken`과 "drag는 열린 Transaction 안에서" 규칙, 시험 보강, 표현 정정 |
 | 3 | ST4b 구현과 구현 리뷰(필수 1·권장 7·참고 6) 반영 — 15.12절 |
 | 4 | ST4c 해소 표기: 15.4절 대상 순서(Outer 깊이 안정 정렬 구현 — 17장 개정 19), 15.6 (e)(같은 handle로 되살려 재매핑 없음) |
+| 5 | 15.5절 dirty 임시 규칙·15.6 (d)·15.12절 `SetRewriteHandler`를 19장 19.3절로 대신함(ST4e1) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -154,7 +155,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 모듈: `Engine/Source/Editor/EditorBackend`(첫 Editor 그룹 모듈, 이름공간 `rocks::editor`). 파일: `Transactions/Transaction`·`TransactionHistory`·`TransactionRecorder`·`TransactionScope`·`TransactionToken`·`TransactionListener`(`TransactionEventKind`·`TransactionEvent`), `RegistryEditing`(15.2절 관찰자 목록 소유와 해제 순서), `EditorBackendLog`. 시험: `Tests/TransactionHistoryTests.cpp` 14개(`EditorTests` — 06장 6.4절).
 - 적용 결과 `TransactionOutcome`(Undo·Redo·Cancel): 객체별 결과 `objects`(`EditOutcome`), 방향이 맞지 않아 건너뛴 대상 수 `skipped`, 기록 불완전 `incomplete`. 로그와 함께 결과로도 알린다.
 - 객체별 교환 결과는 기록기가 자기 적용 중 `OnUndoApplied`의 대상 순서 결과로 받는다. 그래서 관찰자 목록이 Registry에 걸려 있지 않으면 Undo·Redo는 `NotReady`다.
-- dirty 임시 규칙(15.5절): 패키지 dirty API가 아직 없어 `TransactionHistory::SetRewriteHandler`(되쓴 객체마다 호출 — 적용 중이라 기록부 연산은 `Busy`)로 둔다. ST4e가 이것을 패키지 dirty에 잇는다.
+- dirty: ST4b의 임시 `SetRewriteHandler`는 ST4e1에서 지웠다. 기록부는 `SetPackageTracker(PackageDirtyTracker*)`로 패키지 dirty를 읽고 둔다(19장 19.3절 — 추적기 콜백 안에서 기록부 연산은 `Busy`).
 - 상태 통지의 title은 발행마다 복사한다(구독자가 기록부를 바꿔도 뒤 구독자가 받는 값이 살아 있게).
 - 취소된 id는 최근 `MaxRememberedCanceledIds`(64)개만 기억하고 Reset에도 남긴다(바깥 범위의 늦은 End가 오류가 되지 않게).
 - 예산 기본값: `DefaultMaxTransactions`(100)·`DefaultMaxTransactionBoxes`(65536).

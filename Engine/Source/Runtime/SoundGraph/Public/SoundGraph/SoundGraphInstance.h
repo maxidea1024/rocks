@@ -67,6 +67,12 @@ public:
     // 그래프 블록 하나를 실행한다.
     void RenderBlock() noexcept;
 
+    // 다음 블록 시작의 믹스 frame을 정한다(AudioRT — 생성기가 RenderBlock 앞에, 모르면
+    // NoSoundMixFrame, 3.57.44절 f7e).
+    void SetBlockMixFrame(uint64 mixFrame) noexcept {
+        blockMixFrame_ = mixFrame;
+    }
+
     // 출력 채널 블록(B frame)이다(RenderBlock 뒤).
     const float* Output(uint32 channel) const noexcept;
 
@@ -125,6 +131,13 @@ private:
     Array<SoundGraphTransmitChannel*> channels_;
     // 모듈레이터 칸이다(3.57.44절 f7c — 생성 때 서비스에서 쥔다, 없으면 null).
     SharedPtr<SoundGraphModulation> modulation_;
+    // 신호 버스 patch 공급자다(3.57.44절 f7d — Read·Write 노드 자원이 소멸 때 링을 놓으므로
+    // 자원보다 오래 산다, 없으면 null).
+    SharedPtr<SoundGraphSignalPatcher> patcher_;
+    // 장치 시계 표와 프로그램 시계 이름마다 푼 시계다(3.57.44절 f7e — 생성 때, 없으면 null·빔).
+    SharedPtr<SoundGraphBeatClocks> beatClocks_;
+    Array<SoundGraphBeatClockRef> beatClockRefs_;
+    uint64 blockMixFrame_ = NoSoundMixFrame;
 };
 
 // 그래프 인스턴스 생성기다(3.57.8절).
@@ -141,6 +154,7 @@ public:
     void Generate(const audio::PlanarView& out) noexcept override;
     uint64 EndFrame() const noexcept override;
     void Reset() noexcept override;
+    void Started(uint64 mixFrame, uint64 sourceFrame) noexcept override;
 
     // 블록 예산이다(3.57.8절 — 제어 쪽이 재생 전에 정한다). 블록 실행 시간이 blockNanoseconds
     // 이상인 블록이 연속 blocks개면 그 블록에서 끝낸다(EndFrame = 지금까지 낸 frame, 뒤는 0).
@@ -194,6 +208,10 @@ private:
     uint32 blockValid_ = SoundGraphBlockFrames;
     uint64 generated_ = 0;
     uint64 end_ = audio::NoGeneratorEndFrame;
+    // voice 시작(Started — 3.57.44절 f7e): 생성 frame startSource_가 믹스 frame startMix_에 들린다.
+    bool started_ = false;
+    uint64 startMix_ = 0;
+    uint64 startSource_ = 0;
 };
 
 } // namespace rocks::soundgraph

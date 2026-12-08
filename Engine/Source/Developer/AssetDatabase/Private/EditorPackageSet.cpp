@@ -197,7 +197,7 @@ struct EditorPackageSet::SavePlan {
 EditorPackageSet::EditorPackageSet(Allocator& allocator,
                                    const EditorPackageSetConfig& config) noexcept
     : allocator_(&allocator), config_(config), open_(allocator), roots_(allocator),
-      edges_(allocator), pendingEdges_(allocator) {
+      packageIds_(allocator), edges_(allocator), pendingEdges_(allocator) {
 }
 
 EditorPackageSet::~EditorPackageSet() {
@@ -212,6 +212,7 @@ EditorPackageSet::~EditorPackageSet() {
 
     roots_.Clear();
     open_.Clear();
+    packageIds_.Clear();
     registry_.Reset();
     cache_.Reset();
     observer_.Reset();
@@ -371,6 +372,33 @@ Result<usize> EditorPackageSet::IncomingReferences(AssetId id, AssetId* referenc
     return Result<usize>::Success(total);
 }
 
+Result<void> EditorPackageSet::Referencers(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto synced = SyncReferences(); !synced) {
+        return synced;
+    }
+
+    const EditorPackageInfo* target = Find(id);
+    if (target == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 열린 패키지 표가 id 순이라 목록도 id 순이다.
+    for (const EditorPackageInfo& info : open_) {
+        const int64* count = edges_.Find(EditorEdgeKey{info.package, target->package});
+        if (info.id == id || count == nullptr || *count <= 0) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(info.id); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EditorPackageSet::Close(AssetId id, AssetDiagnostic* failure) noexcept {
     auto fail = [failure](AssetDiagnosticCode code, ErrorCode error,
                           AssetId related = {}) noexcept {
@@ -411,8 +439,20 @@ Result<void> EditorPackageSet::Close(AssetId id, AssetDiagnostic* failure) noexc
         return fail(AssetDiagnosticCode::None, made.Error());
     }
 
+    // 편집 기반이 닫아도 되는지 묻는다(19.5절 — 편집 중이면 아무것도 닫지 않는다).
+    const AssetId ids[] = {id};
+    if (closeGuard_ != nullptr) {
+        if (auto allowed = closeGuard_->CheckClose(ids); !allowed) {
+            return fail(AssetDiagnosticCode::None, allowed.Error());
+        }
+    }
+
     if (auto discarded = DiscardOpen(LowerBound(id), path.View()); !discarded) {
         return fail(AssetDiagnosticCode::None, discarded.Error());
+    }
+
+    if (closeGuard_ != nullptr) {
+        closeGuard_->OnClosed(ids);
     }
 
     return Result<void>::Success();
@@ -476,12 +516,17 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
         cache_->Close(cachePath);
     }
 
+    (void)packageIds_.Erase(open_[at].package);
     (void)open_.TryRemoveAt(at);
     (void)roots_.TryRemoveAt(at);
     return Result<void>::Success();
 }
 
 Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept {
+    return CloseNotIn(before, true);
+}
+
+Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
     auto wasOpen = [before](AssetId id) noexcept {
         const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {
             return GuidLess(left.value, key.value);
@@ -515,14 +560,30 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
         (void)paths.TryPushBack(rocks::Move(path));
     }
 
-    for (usize index = group.Size(); index > 0; --index) {
-        if (auto discarded = DiscardOpen(LowerBound(group[index - 1]), paths[index - 1].View());
-            !discarded) {
-            return discarded;
+    EditorPackageCloseGuard* guard = guarded && !group.IsEmpty() ? closeGuard_ : nullptr;
+    if (guard != nullptr) {
+        if (auto allowed = guard->CheckClose(group.View()); !allowed) {
+            return allowed;
         }
     }
 
-    return Result<void>::Success();
+    // id 역순으로 닫는다 — 실패하면 그 뒤(작은 id)는 열린 채이고, 닫은 것(group 끝부분)만 알린다.
+    usize remaining = group.Size();
+    Result<void> result = Result<void>::Success();
+    for (; remaining > 0; --remaining) {
+        if (auto discarded =
+                DiscardOpen(LowerBound(group[remaining - 1]), paths[remaining - 1].View());
+            !discarded) {
+            result = Result<void>::Failure(discarded.Error());
+            break;
+        }
+    }
+
+    if (guard != nullptr && remaining < group.Size()) {
+        guard->OnClosed(Span<const AssetId>(group.Data() + remaining, group.Size() - remaining));
+    }
+
+    return result;
 }
 
 usize EditorPackageSet::LowerBound(AssetId id) const noexcept {
@@ -658,6 +719,11 @@ Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile
 const EditorPackageInfo* EditorPackageSet::Find(AssetId id) const noexcept {
     const usize at = LowerBound(id);
     return at < open_.Size() && open_[at].id == id ? &open_[at] : nullptr;
+}
+
+const EditorPackageInfo* EditorPackageSet::FindByPackage(ObjectHandle package) const noexcept {
+    const AssetId* id = packageIds_.Find(package);
+    return id != nullptr ? Find(*id) : nullptr;
 }
 
 Result<ObjectHandle> EditorPackageSet::FindPackage(AssetId asset) noexcept {
@@ -1090,6 +1156,10 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         return oom(reserved.Error());
     }
 
+    if (auto reserved = packageIds_.Reserve(packageIds_.Count() + count); !reserved) {
+        return oom(reserved.Error());
+    }
+
     // 열 때 원본 재구성(A5j2c)이 실패하면 닫을 수 있게 이 일 전에 열린 id를 적어 둔다(id 순 — 열린
     // 표 순서). hook 표가 없으면 부르지 않으므로 적지 않는다.
     Array<AssetId> before(allocator);
@@ -1139,6 +1209,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
     for (usize slot = 0; slot < count; ++slot) {
         const usize at = LowerBound(infos[slot].id);
+        (void)packageIds_.Insert(infos[slot].package, infos[slot].id);
         (void)open_.TryInsert(Move(infos[slot]), at);
         (void)roots_.TryInsert(Move(roots[slot]), at);
     }
@@ -1169,7 +1240,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         if (auto rebuilt = RebuildOpened(before.View(), warnings, &rebuildFailure); !rebuilt) {
             // 이번에 연 패키지를 모두 닫는다(트랜잭션 실패와 같은 결과). 닫기가 실패하면 그
             // 오류가 우선이다(남은 패키지가 열린 채다 — CloseOpened 설명).
-            if (auto closed = CloseOpened(before.View()); !closed) {
+            if (auto closed = CloseNotIn(before.View(), false); !closed) {
                 return oom(closed.Error());
             }
 
@@ -1368,6 +1439,10 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, reserved.Error());
     }
 
+    if (auto reserved = packageIds_.Reserve(packageIds_.Count() + 1); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
+    }
+
     auto root = transaction.Commit();
     if (!root) {
         return fail(AssetDiagnosticCode::None, root.Error());
@@ -1386,6 +1461,7 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
     ROCKS_ASSERT(joined);
     (void)joined;
     const usize at = LowerBound(id);
+    (void)packageIds_.Insert(handle, id);
     (void)open_.TryInsert(Move(info), at);
     (void)roots_.TryInsert(Move(root.Value()), at);
     return Out::Success(handle);
@@ -1420,6 +1496,19 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
 
     ++open_[at].generation;
     open_[at].dirty = true;
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    EditorPackageInfo& info = open_[at];
+    ++info.generation;
+    // 새 패키지는 파일이 없어 디스크와 같아질 수 없다.
+    info.dirty = dirty || info.unsaved;
     return Result<void>::Success();
 }
 
@@ -1765,7 +1854,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     // 여기부터 실패하면 이번에 연 패키지를 닫는다(닫기 실패는 원래 오류를 덮지 않는다 — 열린 채
     // 남는다).
     auto abandon = [&](AssetDiagnosticCode code, ErrorCode error, AssetId related = {}) noexcept {
-        (void)CloseOpened(before.View());
+        (void)CloseNotIn(before.View(), false);
         return fail(code, error, related);
     };
     EditorPackageInfo& info = open_[LowerBound(oldId)];
@@ -1873,7 +1962,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     if (auto planned =
             PlanHookOutputs(info, newId, info.importOwner.View(), recordBytes, plan, diagnostic);
         !planned) {
-        (void)CloseOpened(before.View());
+        (void)CloseNotIn(before.View(), false);
         return EditorFail<void>(failure, diagnostic);
     }
 
@@ -1911,7 +2000,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     if (auto written = WriteAndReplace(info, plan, warnings, diagnostic, &rewrite); !written) {
         // 닫기 전 실패면 아직 열려 있다(닫는다), 닫은 뒤의 실패면 이미 닫혔다. 진단 asset은
         // WriteAndReplace가 채운다(옛 id).
-        (void)CloseOpened(before.View());
+        (void)CloseNotIn(before.View(), false);
         return EditorFail<void>(failure, diagnostic);
     }
 
@@ -2789,7 +2878,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // ID 수정은 교체 직전에 원본(같은 경로)과 이번에 연 의존을 닫는다(Discard는 할당이 있어 교체
     // 뒤로 미루지 않는다 — 실패하면 파일·색인은 그대로다). 그 뒤 info는 쓰지 않는다.
     if (duplicate != nullptr && duplicate->closeSource) {
-        if (auto closed = CloseOpened(duplicate->openedBefore); !closed) {
+        if (auto closed = CloseNotIn(duplicate->openedBefore, false); !closed) {
             discard();
             return fail(AssetDiagnosticCode::None, closed.Error());
         }
@@ -2853,6 +2942,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     if (info.generation == plan.startGeneration) {
         info.dirty = false;
     }
+
+    // 파일이 그 시점의 메모리와 같아졌다(dirty fence — 그 전 기록으로 undo한 상태는 디스크와
+    // 다르다).
+    ++info.saves;
 
     info.store->CommitRebind(rebind);
     config_.index->CommitRefresh(refresh);

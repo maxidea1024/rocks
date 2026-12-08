@@ -16,7 +16,7 @@ namespace rocks {
 // 장치마다 Send·Receive 채널 수다.
 inline constexpr uint32 MaxGraphTransmitChannels = 256;
 
-class GraphTransmitTable final : public soundgraph::SoundGraphTransmitter {
+class ROCKS_ENGINEAUDIO_API GraphTransmitTable final : public soundgraph::SoundGraphTransmitter {
 public:
     explicit GraphTransmitTable(Allocator& allocator) noexcept;
 

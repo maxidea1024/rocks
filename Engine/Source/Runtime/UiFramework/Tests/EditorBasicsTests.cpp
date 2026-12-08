@@ -223,7 +223,7 @@ TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
     REQUIRE(bench.Pointer(PointerEventType::Up, at));
     CHECK(navigated == 1);
     CHECK(link.Value()->GetAccessibleRole() == AccessibleRole::Link);
-    CHECK(link.Value()->DefaultAccessibleText() == "Docs");
+    CHECK(link.Value()->DefaultAccessibleText().SourcePattern() == "Docs");
     // 만든 뒤 명시 스타일의 버튼 몫(여백)도 바로 버튼에 적용된다(31.10절).
     HyperlinkStyle padded = DefaultHyperlinkStyle();
     padded.button.normalPadding = {3, 1, 3, 1};

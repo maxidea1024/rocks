@@ -116,6 +116,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
+    // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체)다.
+    scene.ReflectionCaptures().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     ApplyMaterialChanges();

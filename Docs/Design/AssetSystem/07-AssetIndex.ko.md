@@ -423,3 +423,17 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       - 묶음: 구성원 사이 주 = 주, 주 = 다른 구성원 출력, id 준 새 구성원과 재임포트 구성원이 섞인 묶음, detail = 구성원 번호.
       - 명령: `--asset-id`·`--output-asset-id.<key>` 생성, 형식 오류·0 id·같은 인자 둘·빈 키·대문자 이름, `asset-reimport`에 둘 다 사용법 오류, `asset-index-verify` 진단 줄의 id, CH-B5 흐름(옛 판 파일 → verify로 id → 지움 → 같은 id 임포트). 번역기(`--cube=` 등)와 함께 쓰는 경우는 명령 시험 문맥에 번역기가 없어 두지 않는다(id는 번역 뒤 같은 `Import` 호출로 넘어간다).
     - **상태(2026-12-02)**: 구현·시험 완료(구현 리뷰 반영 — 추가 출력 상한 −1, 출력 경로 별칭 related, 자기 별칭 경로 시험). 모든 새 임포트의 디스크 점유 판정이 원본 전으로 옮겨졌다(DiskPathFree). 시험 장면 도우미는 `AssetImportSceneTestSupport.h`로 옮겼다.
+23. **A2h — 편집 문서 연결**(2026-12-08, 설계 — [Rocks Strata 19장](../RocksStrata/19-EditDocuments.ko.md) 19.9절 요청, 권장안으로 확정. Strata 세션이 구현하고 에셋 세션에 알린다):
+    - 목적: 에디터 기록부가 패키지 dirty를 기록·결정하고(UE `UObject::Modify`·`FTransactionPackageDirtyFenceCounter`), 에셋 문서가 저장·닫기·외부 변경·자동 저장을 하는 데 필요한 `EditorPackageSet` API다.
+    - 요청과 단계(Strata 19.10절):
+      1. `EditorPackageInfo::saves` — `Save` 성공마다 1 오른다(dirty fence). `Relocate`(파일 이동)·`FixDuplicateId`·`Duplicate`·`WriteCopy`는 올리지 않는다. — ST4e1
+      2. `SetDirty(id, bool)` — 세대를 올린다. unsaved 패키지는 늘 dirty(거짓 무시). 오류: 열리지 않음 NotFound. — ST4e1
+      3. `FindByPackage(ObjectHandle package)` — Package handle → 열린 패키지 정보(handle 표). — ST4e1
+      4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(한 호출 안에서 연 패키지의 되돌리기 닫기 — 열기 실패·`FixDuplicateId` — 는 묻지 않는다). — ST4e2a 완료
+      5. `CheckFile(id) → {Same, Modified, Missing, NotSaved}`, `MarkMissing(id)`. — ST4e3
+      6. `WriteCopy(id, absolutePath, fields, warnings, failure)` — 같은 id 사본(세대·dirty·saves·정보·색인 불변). — ST4e4
+      7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 원래 파일, dirty. — ST4e4
+      8. `EditorSaveOptions::overwriteExternal`. — ST4e3
+      9. `Referencers(id, Array<AssetId>& out)` — id로 강한 참조를 가진 다른 열린 패키지(직접, id 순 — 저장하지 않은 편집 포함). 열리지 않은 id는 빈 목록, 오류는 `SyncReferences`·할당 실패. — ST4e2b1 완료
+    - 시험: EngineTests `EditorPackageSet_*`(요청마다 양성·음성, 할당 실패).
+    - **상태(2026-12-08)**: 1–3 구현(ST4e1), 4 구현(ST4e2a), 9 구현(ST4e2b1).

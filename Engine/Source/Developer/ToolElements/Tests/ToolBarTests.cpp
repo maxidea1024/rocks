@@ -2,6 +2,10 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/ToolBarStyle.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -225,7 +229,7 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(clipped > 0);
     ToolBarComboButton* overflow = toolbar.OverflowButton();
     REQUIRE(overflow);
-    CHECK(overflow->DefaultAccessibleText() == "More");
+    CHECK(overflow->DefaultAccessibleText().SourcePattern() == "More");
     CHECK(overflow->SupportsKeyboardFocus());
     REQUIRE(fixture.Click(*overflow));
     REQUIRE(fixture.bench.Frame());
@@ -265,7 +269,7 @@ TEST(ToolElements_ToolBarArrowKeysMoveBetweenBlocks) {
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)));
     CHECK(app.GetFocus(0).Get() == save);
     // 아이콘만 보여도 접근 이름은 명령 이름이다.
-    CHECK(save->DefaultAccessibleText() == "Save");
+    CHECK(save->DefaultAccessibleText().SourcePattern() == "Save");
 }
 
 TEST(ToolElements_ToolBarLabelVisibilityAndIconPadding) {
@@ -301,6 +305,67 @@ TEST(ToolElements_ToolBarLabelVisibilityAndIconPadding) {
     CHECK(overrideShown == shown);
     // 글자가 안 보이면 iconPadding이 그대로 더해진다.
     CHECK(withPadding == overrideHidden + 10.0f);
+}
+
+// 위젯 칸 라벨과 위젯 사이는 widgetLabelPadding 오른쪽 값이고(UE SWidgetBlock 6 + 4), 칸 안 검색
+// 상자는 누르면 초점을 받아 글자를 입력받는다 — Slim(키보드 초점 없는 툴바)도 같다(32.2절,
+// 2026-12-08 사람 확인).
+TEST(ToolElements_ToolBarWidgetLabelGapAndSearchInput) {
+    const ToolBarKind kinds[] = {ToolBarKind::Normal, ToolBarKind::Slim};
+    for (const ToolBarKind kind : kinds) {
+        ToolBarFixture fixture;
+        REQUIRE(fixture.MakeCommands());
+        SearchBox* search = nullptr;
+        ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                               kind);
+        builder.AddWidget(
+            "Find",
+            ToolBarWidgetFactory::CreateLambda(
+                [&fixture, &search](Allocator& allocator) noexcept -> Result<SharedPtr<Element>> {
+                    auto made = SharedPtr<SearchBox>::TryMake(allocator, allocator,
+                                                              fixture.bench.shaper, Platform{});
+                    if (!made) {
+                        return Result<SharedPtr<Element>>::Failure(made.Error());
+                    }
+
+                    auto ready = made.Value()->Initialize({.fontSize = 10.0f});
+                    if (!ready) {
+                        return Result<SharedPtr<Element>>::Failure(ready.Error());
+                    }
+
+                    auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
+                    if (!box || !box.Value()->SetWidthOverride(50.0f) ||
+                        !box.Value()->TryAddChild(made.Value())) {
+                        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    search = made.Value().Get();
+                    return Result<SharedPtr<Element>>::Success(box.Value());
+                }),
+            true);
+        auto made = builder.MakeToolBar();
+        REQUIRE(made);
+        fixture.toolbar = made.Value();
+        REQUIRE(fixture.bench.Make(fixture.toolbar));
+        REQUIRE(fixture.bench.Frame());
+        REQUIRE(search);
+        Element* row = fixture.toolbar->BlockElement(0);
+        REQUIRE(row && row->ChildCount() == 2 && row->ChildAt(0)->ChildCount() == 1);
+        const Element& label = *row->ChildAt(0)->ChildAt(0);
+        const float labelRight =
+            label.GetGeometry().render.Apply({label.GetGeometry().size.x, 0}).x;
+        const float searchLeft = search->GetGeometry().render.Apply({}).x;
+        const ToolBarStyle& style =
+            kind == ToolBarKind::Normal ? DefaultToolBarStyle() : DefaultSlimToolBarStyle();
+        CHECK(searchLeft - labelRight == style.widgetLabelPadding.z);
+        CHECK(style.widgetLabelPadding == ToolBarWidgetLabelPadding);
+        // 상자를 누르면 편집 칸이 초점을 받고 글자가 들어간다.
+        REQUIRE(fixture.Click(search->Box()->Editor()));
+        CHECK(fixture.bench.app.GetFocus(0).Get() == &search->Box()->Editor());
+        REQUIRE(fixture.bench.app.RouteKey(0, input::InputEvent::Text('a')));
+        REQUIRE(fixture.bench.app.RouteKey(0, input::InputEvent::Text('b')));
+        CHECK(search->Box()->Editor().GetText() == "ab");
+    }
 }
 
 TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
