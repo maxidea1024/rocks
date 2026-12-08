@@ -50,6 +50,8 @@ struct DeferredLightingInputs {
     GraphTexture skyLightCube;
     GraphTexture skyIrradiance;
     GraphTexture preintegratedGf;
+    // 반사 capture cube array(30.3절 RS7b3)다.
+    GraphTexture reflectionCubeArray;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
