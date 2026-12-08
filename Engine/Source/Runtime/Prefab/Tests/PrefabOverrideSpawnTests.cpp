@@ -1644,7 +1644,8 @@ constexpr int32 DonorLevel = 7;
 
 // 추가 노드(13.6.3절): 추가 루트 Actor·그 선언 subobject 묶기(Record)·원형 Actor 아래 추가
 // Component(소유 목록·Record)·추가 Actor의 값 항목(SoftEntityId → 다시 매기기)과 원형 루트 삭제를
-// 함께 한다. 결과·Entity ID·장부는 실효 루트, added 출력은 주소 순 대응이다.
+// 함께 한다. 결과·Entity ID·장부는 실효 루트, added 출력은 주소 순 대응이다. 생성 출처(14.4절):
+// 추가 노드는 InstanceAdded, 추가 노드의 선언 subobject는 ClassSubobject, 원형 노드는 PrefabNode다.
 TEST(PrefabOverride_AddAndRemoveNodes) {
     OverrideScene scene(18);
     REQUIRE(scene.Ready());
@@ -1708,6 +1709,16 @@ TEST(PrefabOverride_AddAndRemoveNodes) {
 
     CHECK(scene.SpawnedCount() == 3);
     CHECK(scene.prefabs->LiveActors(OverrideAsset) == 3);
+    auto origin = [&](ObjectHandle handle) noexcept {
+        auto read = scene.target->Objects().GetOrigin(scene.target->Access(), handle);
+        CHECK(read);
+        return read ? read.Value() : ObjectOrigin::Default;
+    };
+    CHECK(origin(result.actors[0]) == ObjectOrigin::PrefabNode);
+    CHECK(origin(added[0].handle) == ObjectOrigin::InstanceAdded);
+    CHECK(origin(added[1].handle) == ObjectOrigin::ClassSubobject);
+    CHECK(origin(added[2].handle) == ObjectOrigin::InstanceAdded);
+    CHECK(origin(added[3].handle) == ObjectOrigin::InstanceAdded);
     // 선언 subobject 묶기: 추가 Actor의 logic이 그 노드이고 Record가 쓰였다.
     auto bound = scene.target->With<SubobjectActor>(
         added[0].handle, [&](SubobjectActor& value) { return value.Logic() == added[1].handle; });

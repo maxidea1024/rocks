@@ -136,6 +136,13 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access(), CreationKey());
+        // 게임 실행 중 생성은 Runtime 출처다(Docs/Design/Prefab 14.4절).
+        if (CreatesRuntimeObjects()) {
+            if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !origin) {
+                return Result<ObjectHandle>::Failure(origin.Error());
+            }
+        }
+
         auto pending = transaction.Create<Component>(type, actor, StringView(name, named.Value()));
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());

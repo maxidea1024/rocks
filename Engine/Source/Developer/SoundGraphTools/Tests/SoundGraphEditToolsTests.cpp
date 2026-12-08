@@ -8,6 +8,7 @@
 // AU10f9b SoundGraph 편집 도우미 시험이다(Docs/Design/AudioSystem 3.57.46절 f9b2–f9b4):
 // ConnectSoundGraphFormats는 UE 결합 표대로 채널을 잇고(형식 쌍·받는 핀 바꾸기·같은 간선 건너뜀),
 // 형식이 없는 노드는 InvalidArgument, 없는 노드는 NotFound다. 명령은 mutator 한 번으로 적용된다.
+// Refresh는 바뀐 핀을 정리하고, Randomizer는 주 그래프만 다시 만든다(개정 155).
 namespace sound_graph_edit_tools_tests_file {
 
 using namespace sound_graph_tools_test_env;
@@ -315,6 +316,111 @@ TEST(SoundGraphEdit_RefreshPatchNodes) {
     CHECK(result.updated == 0 && result.unchanged == 1);
     CHECK(again.Size() == 0);
     (void)skipped;
+
+    // 고아 핀 Old(입력)가 출력 Old로 돌아오면 고아 핀과 그 간선을 빼고 적용한다(RetainedShadowed
+    // 방지).
+    SoundGraphPatchSources reversed(env.allocator);
+    SoundDocument flipped(env);
+    const Guid fx = flipped.AddInput("Sound.Input.Float", "X", 1.0f);
+    const Guid old = flipped.Add("Sound.ValueOutput.Float", OutputRecord(env, "Old"));
+    const Guid fy = flipped.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+    flipped.Connect(fx, "Value", old, "Value");
+    flipped.Connect(fx, "Value", fy, "Value");
+    AddPatch(reversed, EditPatchId, flipped);
+    nodegraph::GraphCommandList flip(env.allocator);
+    REQUIRE(RefreshSoundGraphPatchNodes(scene.mutator.View(), reversed, env.catalog, env.names,
+                                        env.objects, env.objects.OwnerAccess(), env.allocator, flip,
+                                        result));
+    CHECK(result.updated == 1);
+    REQUIRE(scene.mutator.Execute(EditSource, scene.mutator.Revision(), flip));
+    CHECK(document.Find(call)->retainedPins.IsEmpty());
+    CHECK(scene.EdgesInto(call) == 0);
+}
+
+// Refresh(개정 155): 키는 같고 방향·타입이 바뀐 핀 — 입력 D → 출력 D(간선·기본값), Float A → Audio
+// A(값 숨김, 간선·기본값), Float I → Int I(기본값), 출력 O → 입력 O(나가는 간선) — 는 정리 명령 뒤
+// 사본을 바꾸고 mutator가 받아들인다. 다시 부르면 그대로다.
+TEST(SoundGraphEdit_RefreshChangedPins) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    (void)patch.AddInput("Sound.Input.Audio", "A", 0.0f);
+    (void)patch.AddInput("Sound.Input.Int", "I", 0.0f);
+    (void)patch.AddInput("Sound.Input.Float", "O", 0.0f);
+    (void)patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "D"));
+    AddPatch(patches, EditPatchId, patch);
+
+    constexpr PinSpec StaleIn[] = {
+        {"A", SoundPinType::Float}, {"D", SoundPinType::Float}, {"I", SoundPinType::Float}};
+    constexpr PinSpec StaleOut[] = {{"O", SoundPinType::Float}};
+    SoundDocument document(env);
+    const Guid call =
+        document.Add("Sound.Patch", CallRecordOf(env, EditPatchId, StaleIn, 3, StaleOut, 1));
+    const Guid source = document.AddInput("Sound.Input.Float", "F", 2.0f);
+    const Guid gain = document.Add("Sound.Gain");
+    document.Connect(source, "Value", call, "A");
+    document.Connect(source, "Value", call, "D");
+    document.Connect(call, "O", gain, "Gain");
+    SoundPinValue value(env.objects.ObjectAllocator());
+    value.floatValue = 1.5f;
+    document.SetValue(call, "A", value);
+    document.SetValue(call, "D", value);
+    document.SetValue(call, "I", value);
+    EditScene scene(document);
+    REQUIRE(scene.ready);
+
+    nodegraph::GraphCommandList list(env.allocator);
+    SoundPatchRefreshResult result;
+    REQUIRE(RefreshSoundGraphPatchNodes(scene.mutator.View(), patches, env.catalog, env.names,
+                                        env.objects, env.objects.OwnerAccess(), env.allocator, list,
+                                        result));
+    CHECK(result.updated == 1 && result.unchanged == 0);
+    REQUIRE(scene.mutator.Execute(EditSource, scene.mutator.Revision(), list));
+    const nodegraph::GraphNode* refreshed = document.Find(call);
+    REQUIRE(refreshed != nullptr);
+    CHECK(refreshed->inputDefaults.IsEmpty());
+    CHECK(refreshed->retainedPins.IsEmpty());
+    CHECK(scene.EdgesInto(call) == 0);
+    CHECK(scene.EdgesInto(gain) == 0);
+
+    nodegraph::GraphCommandList again(env.allocator);
+    REQUIRE(RefreshSoundGraphPatchNodes(scene.mutator.View(), patches, env.catalog, env.names,
+                                        env.objects, env.objects.OwnerAccess(), env.allocator,
+                                        again, result));
+    CHECK(result.updated == 0 && result.unchanged == 1);
+    CHECK(again.Size() == 0);
+}
+
+// 이름 붙은 핀은 그 쪽 채널 핀 이름을 쓰지 못한다(개정 155): Mono 출력 + Audio 값 출력 "Out 1"·
+// Float 입력 "In 0"은 PatchPinNameClash이고 빠진다. 출력 "In 1"은 입력 쪽 이름이라 괜찮다.
+TEST(SoundGraphEdit_PatchChannelNamesReserved) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument patch(env);
+    const Guid output = patch.Add("Sound.Output.Mono");
+    const Guid audio = patch.Add("Sound.ValueOutput.Audio", OutputRecord(env, "Out 1"));
+    const Guid named = patch.AddInput("Sound.Input.Float", "In 0", 0.0f);
+    const Guid other = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "In 1"));
+    REQUIRE(
+        nodegraph::CanonicalizeGraphDocument(patch.document, nullptr, env.names, env.allocator));
+    Array<SoundPatchInterfacePin> pins(env.allocator);
+    Array<SoundPatchInterfaceProblem> problems(env.allocator);
+    REQUIRE(CollectSoundGraphPatchInterface(patch.document, env.catalog, env.names, env.allocator,
+                                            pins, problems));
+    REQUIRE(problems.Size() == 2);
+    bool audioClash = false;
+    bool namedClash = false;
+    for (const SoundPatchInterfaceProblem& problem : problems) {
+        CHECK(problem.code == SoundGraphDiagnosticCode::PatchPinNameClash);
+        audioClash = audioClash || problem.node == audio;
+        namedClash = namedClash || problem.node == named;
+    }
+
+    CHECK(audioClash && namedClash);
+    REQUIRE(pins.Size() == 2);
+    CHECK(pins[0].node == output && !pins[0].named);
+    CHECK(pins[1].node == other && pins[1].named);
 }
 
 namespace {
@@ -460,6 +566,50 @@ TEST(SoundGraphEdit_RandomizerOneShotAndEmpty) {
                                         env.objects, env.objects.OwnerAccess(), scene.ids,
                                         env.allocator, list, result)
               .Error() == ErrorCode::NotFound);
+
+    // 채널 수 0인 clip(로드되지 않음)뿐이면 interface만 둔다(UE MaxNumChannels <= 0, Warning 없음).
+    const SoundRandomizerClip silent[] = {{ClipA, 0}};
+    SoundRandomizerOptions unloaded;
+    unloaded.clips = Span<const SoundRandomizerClip>(silent);
+    REQUIRE(Randomize(scene, unloaded, result));
+    CHECK(result.channels == 1 && !result.unknownChannels);
+    CHECK(document.Graph(SoundMainGraphId).nodes.Size() == 2);
+}
+
+// Randomizer는 주 그래프에만 쓴다(개정 155): 접힌 하위 그래프는 주인 노드와 함께 빠져 문서에
+// 주 그래프 하나만 남고, 하위 그래프를 graph로 주면 InvalidArgument다.
+TEST(SoundGraphEdit_RandomizerMainGraphOnly) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    const Guid subId{0x534e44535542475aull, 7};
+    const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
+    nodegraph::Graph sub(env.allocator);
+    sub.id = subId;
+    sub.role = nodegraph::GraphRole::Collapsed;
+    sub.ownerNode = collapsed;
+    REQUIRE(document.document.graphs.TryPushBack(Move(sub)));
+    (void)document.AddTo(subId, nodegraph::GraphInputNodeTypeName, Array<uint8>(env.allocator),
+                         nodegraph::BoundarySchemaVersion);
+    (void)document.AddTo(subId, nodegraph::GraphOutputNodeTypeName, Array<uint8>(env.allocator),
+                         nodegraph::BoundarySchemaVersion);
+    (void)document.AddTo(subId, "Sound.Gain", Array<uint8>(env.allocator));
+    EditScene scene(document);
+    REQUIRE(scene.ready);
+
+    SoundRandomizerResult result;
+    nodegraph::GraphCommandList list(env.allocator);
+    CHECK(ConfigureSoundGraphRandomizer(scene.mutator.View(), subId, SoundRandomizerOptions{},
+                                        env.names, env.objects, env.objects.OwnerAccess(),
+                                        scene.ids, env.allocator, list, result)
+              .Error() == ErrorCode::InvalidArgument);
+    const SoundRandomizerClip clips[] = {{ClipA, 2}};
+    SoundRandomizerOptions options;
+    options.clips = Span<const SoundRandomizerClip>(clips);
+    REQUIRE(Randomize(scene, options, result));
+    CHECK(document.document.graphs.Size() == 1);
+    CHECK(document.Find(collapsed) == nullptr);
+    CHECK(FindType(document, "Sound.ClipPlayer.Stereo") != nullptr);
 }
 
 } // namespace sound_graph_edit_tools_tests_file

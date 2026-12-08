@@ -443,6 +443,31 @@ TEST(PrefabAsset_RejectsBadRoots) {
     CHECK(plain.Shutdown(plain.OwnerAccess()));
 }
 
+// 생성 출처 Runtime 노드(Docs/Design/Prefab 14.4절 PF5b — BeginPlay 뒤 AddComponent·SpawnActor)도
+// 조용히 빼지 않고 Unsupported·PrefabUnsaveableNode로 거부한다(Component Inner·Actor root 모두).
+TEST(PrefabAsset_RejectsRuntimeOriginNodes) {
+    PrefabTypes fixture;
+    REQUIRE(fixture.registered);
+    PrefabWorld scene(fixture, 20);
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    REQUIRE(scene.world->BeginPlay());
+    const ObjectHandle part = scene.Add<SaveComponent>(actor);
+    auto origin = scene.world->Objects().GetOrigin(scene.world->Access(), part);
+    REQUIRE(origin);
+    CHECK(origin.Value() == ObjectOrigin::Runtime);
+    PrefabBodyEncodeResult encoded(fixture.allocator);
+    AssetDiagnostic failure;
+    const ObjectHandle owner[] = {actor};
+    CHECK(scene.Encode(owner, encoded, {}, &failure) == ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabUnsaveableNode);
+    CHECK(encoded.bytes.IsEmpty());
+
+    const ObjectHandle running[] = {scene.Spawn<SaveActor>()};
+    failure = AssetDiagnostic{};
+    CHECK(scene.Encode(running, encoded, {}, &failure) == ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabUnsaveableNode);
+}
+
 // 저장할 수 없는 노드는 조용히 빼지 않고 거부한다: Deprecated 클래스 Actor root, Actor가 소유한
 // Transient 클래스 Component(Inner), Actor가 소유한 Level(정책 없는 registry — World에는 그런 길이
 // 없다). 모두 Unsupported·PrefabUnsaveableNode. root 아닌 Actor 노드도 NodeGuid가 entityGuid라

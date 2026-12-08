@@ -49,6 +49,7 @@ public:
             external3 += diagnostic.value == 3 ? 1 : 0;
             external4 += diagnostic.value == 4 ? 1 : 0;
             external5 += diagnostic.value == 5 ? 1 : 0;
+            external6 += diagnostic.value == 6 ? 1 : 0;
         } else if (diagnostic.kind == FieldDiagnosticKind::TransientType) {
             ++transient;
         } else if (diagnostic.kind == FieldDiagnosticKind::DeprecatedType) {
@@ -64,6 +65,7 @@ public:
     usize external3 = 0;
     usize external4 = 0;
     usize external5 = 0;
+    usize external6 = 0;
     usize transient = 0;
     usize deprecated = 0;
     usize missing = 0;
@@ -645,4 +647,95 @@ TEST(ClassFlagGraph_StageValidateDoesNotReadBaseOuterType) {
 
     REQUIRE(objects.Shutdown(objects.OwnerAccess()));
 }
+
+// 생성 출처 Runtime(Docs/Design/Prefab 14.4절 PF5b): Exclude는 Runtime 객체와 그 Inner를 클래스
+// 저장 불가처럼 다룬다 — 그것을 가리키는 강한·weak 참조는 null + 진단 6, Runtime root는
+// InvalidArgument. Keep은 보통 노드다. SetCreationOrigin은 ClassSubobject만 거부한다.
+TEST(ClassFlagGraph_RuntimeOriginExcluded) {
+    SystemAllocator allocator;
+    ClassFlagFixture fixture(allocator);
+    ObjectRegistry objects(allocator, fixture.types, {0x434652, 1});
+    {
+        const auto access = objects.OwnerAccess();
+        RootRef<ClassFlagHolder> holder = New<ClassFlagHolder>(objects);
+        RootRef<Object> runtimeRoot[1];
+        ObjectHandle runtime;
+        {
+            ConstructionContext transaction(objects, access);
+            CHECK(transaction.SetCreationOrigin(ObjectOrigin::ClassSubobject).Error() ==
+                  ErrorCode::InvalidArgument);
+            REQUIRE(transaction.SetCreationOrigin(ObjectOrigin::InstanceAdded));
+            REQUIRE(transaction.SetCreationOrigin(ObjectOrigin::Runtime));
+            CHECK(transaction.CreationOrigin() == ObjectOrigin::Runtime);
+            auto made = transaction.Create<Object>(TypeIdOf<KindBase>(), ObjectHandle{}, "running");
+            REQUIRE(made);
+            runtime = made.Value();
+            REQUIRE(transaction.Commit(Span<const ObjectHandle>(&runtime, 1),
+                                       Span<RootRef<Object>>(runtimeRoot, 1)));
+        }
+
+        auto origin = objects.GetOrigin(access, runtime);
+        REQUIRE(origin);
+        CHECK(origin.Value() == ObjectOrigin::Runtime);
+        // Runtime Outer 아래 일반 객체도 부분 트리로 빠진다.
+        auto underRuntime = objects.NewObject<KindBase>(access, TypeIdOf<KindBase>(), runtime, "x");
+        REQUIRE(underRuntime);
+        With<ClassFlagHolder>(objects, holder.Handle(), [&](ClassFlagHolder& value) noexcept {
+            CHECK(objects.SetReference(access, holder.Handle(), value.strong, runtime));
+            value.weak = WeakObjectRef<Object>(underRuntime.Value().Handle());
+        });
+
+        ClassFlagDiagnostics excluded;
+        auto bytes =
+            Save(allocator, objects, holder.Handle(), UnsaveablePolicy::Exclude, &excluded);
+        REQUIRE(bytes);
+        CHECK(excluded.external6 == 2);
+        CHECK(excluded.external3 == 0 && excluded.external4 == 0 && excluded.external5 == 0);
+        {
+            ObjectRegistry target(allocator, fixture.types, {0x434652, 2});
+            {
+                auto loaded = LoadObjectGraph(allocator, target, fixture.types,
+                                              target.OwnerAccess(), bytes.Value().View());
+                REQUIRE(loaded);
+                With<ClassFlagHolder>(target, loaded.Value().Handle(),
+                                      [](ClassFlagHolder& value) noexcept {
+                                          CHECK(value.strong.Handle().IsNull());
+                                          CHECK(value.weak.Handle().IsNull());
+                                      });
+            }
+
+            REQUIRE(target.Collect(target.OwnerAccess()));
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+
+        // Runtime root·Runtime Outer 아래 root는 Exclude 집합에 둘 수 없다(앞은 객체 판정, 뒤는
+        // 호출자가 부분 트리로 거른다 — 집합 검사는 객체 하나만 본다).
+        auto rejected = Save(allocator, objects, runtime, UnsaveablePolicy::Exclude);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+        // Keep: Runtime 객체도 보통 노드·대상이다.
+        ClassFlagDiagnostics kept;
+        auto snapshot = Save(allocator, objects, holder.Handle(), UnsaveablePolicy::Keep, &kept);
+        REQUIRE(snapshot);
+        CHECK(kept.external6 == 0);
+        {
+            ObjectRegistry target(allocator, fixture.types, {0x434652, 3});
+            {
+                auto loaded = LoadObjectGraph(allocator, target, fixture.types,
+                                              target.OwnerAccess(), snapshot.Value().View());
+                REQUIRE(loaded);
+                With<ClassFlagHolder>(target, loaded.Value().Handle(),
+                                      [](ClassFlagHolder& value) noexcept {
+                                          CHECK(!value.strong.Handle().IsNull());
+                                      });
+            }
+
+            REQUIRE(target.Collect(target.OwnerAccess()));
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+    }
+
+    REQUIRE(objects.Shutdown(objects.OwnerAccess()));
+}
+
 } // namespace class_flag_graph_tests_file

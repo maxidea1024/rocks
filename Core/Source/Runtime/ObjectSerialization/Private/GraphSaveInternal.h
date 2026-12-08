@@ -237,11 +237,16 @@ protected:
     Result<void> WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle target,
                                         const ReferenceExpectation& expectation) noexcept override;
 
+    // Exclude 정책 ExternalReference 진단 value — 대상이 Runtime 출처라 빠짐(Docs/Design/Prefab
+    // 14.4절 — 3·4·5는 클래스 이유다).
+    static constexpr int64 RuntimeOriginReason = 6;
+
     // 저장 불가 대상(UnsaveablePolicy::Exclude — 리플렉션 B9h2)의 참조 하나를 null로 쓴다: 대상
     // 자신이나 집합 밖의 Outer 조상(집합 노드에서 멈춘다 — 조상마다 작업량 1) 중 하나라도 저장 불가
-    // 클래스면(UE SavePackage가 저장 불가 Outer 아래 객체도 빼는 것과 같다) ExternalReference
-    // 진단(value 3 = Transient, 4 = Deprecated — 처음 만난 저장 불가 클래스) 뒤 강한 참조면
-    // Required 규칙을 적용한다. 그래서 Include·Admit은 그런 대상과 조상을 노드·import로 넣지
+    // 클래스이거나 Runtime 출처면(UE SavePackage가 저장 불가 Outer 아래 객체도 빼는 것과 같다)
+    // ExternalReference 진단(value 3 = Transient, 4 = Deprecated, 5 = 그 밖의 mask 클래스,
+    // 6 = Runtime 출처 — 처음 만난 저장 불가 객체, 같은 객체면 클래스 이유가 앞선다) 뒤 강한
+    // 참조면 Required 규칙을 적용한다. 그래서 Include·Admit은 그런 대상과 조상을 노드·import로 넣지
     // 않는다. 대상이 저장 불가 사슬이 아니거나 Keep이면 거짓을 돌려주고 아무것도 쓰지 않는다.
     Result<bool> WriteUnsaveable(ArchiveWriter& out, ObjectHandle target, const TypeLease& actual,
                                  bool strong) noexcept;

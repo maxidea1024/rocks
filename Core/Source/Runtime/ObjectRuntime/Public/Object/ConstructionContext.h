@@ -60,8 +60,9 @@ public:
     Result<void> ReviveFrom(const ObjectSlotHold&&) = delete;
 
     // 이 트랜잭션의 일반 Create(그래프 복원의 객체 노드 포함)가 쓸 생성 출처를 정한다(Object/
-    // ObjectOrigin.h — Docs/Design/Prefab 12.3절, 기본 Default). 선언 subobject는 이 값과 무관하게
-    // ClassSubobject다. 정한 뒤의 Create에만 적용된다(이미 만든 객체는 바뀌지 않는다).
+    // ObjectOrigin.h — Docs/Design/Prefab 12.3·14.4절, 기본 Default — PrefabNode·InstanceAdded·
+    // Runtime도 받는다). 선언 subobject는 이 값과 무관하게 ClassSubobject다. 정한 뒤의 Create에만
+    // 적용된다(이미 만든 객체는 바뀌지 않는다 — 한 트랜잭션 안에서 바꿔 가며 쓸 수 있다).
     //
     // 오류: 트랜잭션 상태(CheckOpen 규칙), origin이 ClassSubobject이거나 모르는 값
     // (InvalidArgument). 실패해도 트랜잭션을 오류로 고정하지 않는다.
