@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -62,10 +62,12 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
   - 레벨 저장: Runtime Actor는 `spawnedActors`라 본문에 들지 않고 그 아래 component도 함께 빠진다. 저장되는 객체가 Runtime 객체를 가리키는 참조는 null + 진단 6이다.
   - **한계(소유 목록)**: 배치 Actor(`actors`)에 게임 실행 중 더한 Runtime component는 Actor의 Required 소유 목록 `components`에 들어 있어 레벨 본문 인코딩이 그 원소를 null로 쓰다 Required 규칙으로 InvalidArgument다 — 저장 불가 클래스(Transient) component와 같은 기존 빈틈이다. 레벨 저장은 편집 World에서만 하고 편집 World에는 Runtime이 생기지 않으므로 실사용 경로는 없다. 고치려면 graph 저장이 소유 목록(`subobjectListField`)의 저장 불가 원소를 null 대신 생략해야 한다(codec이 원소 수를 먼저 쓰므로 세기 단계 필요 — LevelStrip의 쿠킹 EditorOnly 제거와 같은 결과). 이 생략은 Transient 클래스 component와 함께 후속으로 둔다(LevelPackage·ObjectSerialization 개정 요청 대상).
   - Keep 정책(스냅샷·undo·Tryout 복제)은 Runtime 객체도 보존한다(클래스 기준과 같다).
+  - **한계(표지 경로)**: Runtime 표지는 `World::SpawnActor`·`AddComponent`만 붙인다. 게임 실행 중 코드(Sparks·모듈)가 Registry·`ConstructionContext`로 직접 만든 일반 Object가 배치 Actor 아래에 생기면 `Default`라 저장 대상이다 — 그런 생성 경로가 생기면 그 경로가 `World::CreatesRuntimeObjects`로 출처를 정한다. 판정은 게시된 객체만 받는다(출처는 published 조회 — 저장 경로는 게시된 객체만 넘긴다).
+  - 비용: Exclude 저장은 노드마다·참조 대상 Outer 사슬 단계마다 `GetOrigin` 잠금 하나가 는다(1M 객체 레벨 저장 측정은 BT 측정 때 함께 본다).
 - **InstanceAdded 표지(spawn)**: override 적용의 추가 노드 생성(`OverrideApply::CreateAdded`)은 그 동안 트랜잭션 출처를 `InstanceAdded`로 바꾸고 끝나면(성공·실패 모두) 앞 값(`PrefabNode`)으로 되돌린다 — 같은 트랜잭션의 다음 인스턴스 Stage가 `PrefabNode`를 받는다. 추가 노드의 선언 subobject는 `ClassSubobject`다. 편집기에서 인스턴스에 더한 노드(편집 World `AddComponent`·붙여넣기)는 지금 `Default`이고 수집은 `Default`·`InstanceAdded`를 똑같이 추가 노드로 본다 — 인스턴스 Actor 판정이 필요한 `InstanceAdded` 표시는 장부(PF5c — Actor 칸의 인스턴스 번호) 뒤에 편집기 경로에 붙인다.
 - **수집이 출처로 고름**(`CollectPrefabOverrides` 2단계·추가 루트·대응 항목):
   - `Runtime` 출처 객체와 그 부분 트리는 저장 불가 클래스와 같이 뺀다(`excluded_`).
-  - 이 인스턴스의 노드 표(원형 노드·추가 노드 대응)에 없는 `PrefabNode` 출처 객체가 원형 노드·추가 노드 아래에 있거나 추가 루트로 오면 InvalidArgument(로그 — 다른 인스턴스의 노드를 옮겨 붙인 호출 오류, 기록하면 두 인스턴스가 한 노드를 나눈다).
+  - 이 인스턴스의 노드 표(원형 노드·추가 노드 대응)에 없는 `PrefabNode` 출처 객체가 원형 노드·추가 노드 아래에 있거나 추가 루트·대응 항목(`input.added`)으로 오면 InvalidArgument(로그 — 다른 인스턴스의 노드를 옮겨 붙인 호출 오류, 기록하면 두 인스턴스가 한 노드를 나눈다).
   - `Default`·`InstanceAdded`는 지금처럼 추가 노드다.
 - `ObjectOrigin.h`·`ConstructionContext::SetCreationOrigin` 주석, 3.3절 10항의 "1차는 ClassSubobject·Runtime만"(PF1 기록)은 그대로 두고 이 절이 정본이다. `ObjectGraph.h` Exclude 설명에 value 6을 더한다.
 
@@ -75,3 +77,29 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - Core(ObjectSerialization `ClassFlagGraph_RuntimeOriginExcluded`): Exclude 저장 집합에 Runtime 객체가 있으면 InvalidArgument, Runtime 대상 참조·Runtime Outer 아래 대상 참조는 null + value 6, Keep은 노드로 보존, `SetCreationOrigin(ClassSubobject)` InvalidArgument. `DefaultSubobject_ReviveKeepsOrigins`(ObjectRuntime — `PrefabNode` 소유 객체와 선언 subobject를 붙잡아 되살리면 소유는 `PrefabNode`, subobject는 `ClassSubobject` — 14.2절 빈틈).
 - Prefab: spawn의 추가 노드는 `InstanceAdded`, 추가 노드의 선언 subobject는 `ClassSubobject`, 원형 노드는 `PrefabNode`(`PrefabOverride_AddAndRemoveNodes`), 같은 묶음의 다음 인스턴스 원형 노드도 `PrefabNode`(`PrefabOverride_BatchChunksCountAddedNodes`). `EncodePrefabBody`는 Runtime 노드(Component Inner·Actor root)를 `PrefabUnsaveableNode`로 거부(`PrefabAsset_RejectsRuntimeOriginNodes`).
 - PrefabEditor(`PrefabOverride_CollectChoosesByOrigin`): 수집은 인스턴스 Actor 아래 Runtime component와 Runtime 추가 루트를 기록하지 않고, 다른 인스턴스의 원형 노드를 추가 루트로 주거나 인스턴스 노드 아래에 PrefabNode 출처 객체가 있으면 InvalidArgument.
+
+### 14.5 PF5c 추적 인스턴스 장부
+
+**문제**: 3.9절 장부는 원형별 항목(`PrefabUsage`)과 Actor 칸 하나(그 번호)뿐이다. 편집기·레벨 배치(PF5e)는 인스턴스 단위로 "이 Actor가 어느 인스턴스인가", "인스턴스의 노드 g는 어느 객체인가", "그 인스턴스의 override 집합·원점은 무엇인가"를 물어야 한다. 지금 `tracked = true`는 Unsupported다.
+
+**결정**:
+
+- **World 칸 둘째**: Actor 외부 장부 칸을 둘로 넓힌다 — `ActorAdoptGroup::ledgerInstance`·ActorRecord `ledgerInstance`(불투명 u32, 0 = 없음). 통지 `ActorLedgerRelease(ObjectHandle actor, uint32 entry, uint32 instance, void* user)`는 레코드를 지울 때 두 값을 함께 넘긴다(entry가 0이 아닐 때만 부른다 — instance만 있는 Actor는 없다). 조회 `World::GetActorLedgerInstance(actor)`, `UnbindActorLedger`는 두 칸 모두 0으로. Actor 레코드가 4 byte 는다(3.9절 표 "추적이면 인스턴스 번호 u32" — 모든 Actor 고정비).
+- **`PrefabInstanceId{uint32 slot; uint32 generation}`**(Prefab `PrefabInstance.h`): slot = 인스턴스 표 자리 + 1(0 = 없음 — `IsValid`), generation은 자리를 다시 쓸 때마다 오른다(낡은 id는 찾지 못한다). Actor 칸 `ledgerInstance` = slot.
+- **`PrefabInstanceRecord`**(읽기 전용 — `PrefabWorld::FindInstance`): `instanceGuid`, `asset`, `resolvedRevision`, `archetype`(`SharedPtr<const PrefabArchetype>` — 노드 표 조회, 원형은 불변이고 캐시와 공유), `level`, `transform`·`attachParent`(인스턴스 원점 — 앵커 행렬은 PF5d), `overrides`(spawn에 준 집합의 사본 — 없으면 빈 집합, `CopyPrefabOverrideSet`), `nodes`(원형 노드 순서 handle — 지운 노드·그 자손·만들지 않은 노드는 null), `added`(추가 노드 대응 `PrefabSpawnedNode` — set.added 순서), `actors`(실효 루트), `liveActors`.
+  - **노드 대응표는 spawn 때 담는다**(3.9절의 지연 생성과 다르다): spawn은 이미 실효 노드 목록을 갖고 있고, 지연 재구성은 소유 목록을 따라 노드를 맞추는 규칙을 graph와 따로 두어야 한다. 추적 인스턴스는 편집기·배치뿐이라 노드당 8 byte가 감당된다. 추적하지 않는 spawn은 여전히 아무것도 남기지 않는다.
+  - **명시 집합은 담지 않는다**(14.1절 표와 다르다): 명시 집합은 PrefabEditor 타입이고 편집 세션이 인스턴스마다 쥔다(13.8.1절) — 편집 세션이 `PrefabInstanceId`를 열쇠로 쥔다. 런타임 모듈은 편집기 타입을 모른다.
+- **spawn**: `tracked`면 묶음의 그 인스턴스에 항목을 만든다. 항목 자리·사본·대응표 용량은 편입 전에 확보하고(편입 뒤 실패할 곳이 없다 — 12.5절 규칙) 편입하며 Actor 칸에 slot을 쓴다. `PrefabSpawnResult::instance`가 id다(추적하지 않으면 무효). 같은 instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists(파생 Entity ID 충돌과 같은 규칙 — 미리 본다). 편집 열기(placed)는 추적하지 않는다(PF5e가 배치 로드와 함께 정한다). 원점: PF5c의 추적 spawn은 추적하지 않는 spawn과 같이 최상위 root에 Transform을 굽는다 — 앵커로 바꾸는 것은 PF5d다.
+- **수명**: Actor 레코드 제거 통지마다 그 인스턴스 `liveActors`를 내리고 0이면 항목을 지운다(generation 올림, Guid 색인에서 뺌 — 사본·대응표 해제). 일괄 spawn에서 hook 구간이 실패한 인스턴스는 Actor가 정리되며 같은 길로 항목이 사라진다. `PrefabWorld`를 없애면 남은 항목을 모두 버린다.
+- **조회**(Game 스레드 — `PrefabWorld::InstanceCount`는 살아 있는 항목 수):
+  - `PrefabWorld::FindInstance(PrefabInstanceId) const → const PrefabInstanceRecord*`(낡거나 무효면 null — 포인터는 다음 spawn·Actor 정리까지 유효).
+  - `PrefabWorld::FindInstanceByGuid(const Guid&) const → PrefabInstanceId`(없으면 무효).
+  - `PrefabWorld::InstanceOf(ObjectHandle actor) const → PrefabInstanceId`(추적 인스턴스의 Actor가 아니면 무효 — Actor 칸과 표 자리의 지금 generation).
+  - `FindPrefabNode(const PrefabWorld&, PrefabInstanceId, const Guid& node) → Result<ObjectHandle>`: 원형 노드는 `archetype->FindNode`, 추가 노드는 `added`의 NodeGuid로 찾는다. 오류: 추적하지 않은 spawn의 id(무효) Unsupported·`PrefabNodeLookupUntracked`(로그 — 3.11절 표), 낡은 id StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됐거나 파괴 요청(World 상태) StaleHandle·Destroyed.
+- `CopyPrefabOverrideSet(const PrefabOverrideSet&, PrefabOverrideSet& out) → Result<void>`(Prefab `PrefabOverride.h` — 깊은 사본, out은 비우고 채운다, 할당 실패 OutOfMemory이며 out은 빈다).
+
+**시험**:
+
+- World(`WorldActorAdoptionTests`): 편입 구간의 `ledgerInstance`가 Actor 칸에 쓰이고 레코드 제거 통지가 (entry, instance)를 넘긴다, `UnbindActorLedger` 뒤 둘 다 0.
+- Prefab(`PrefabInstanceTests` 새 파일): `PrefabInstance_TrackedRecordAndFindNode` — 추적 spawn(추가 노드·삭제 노드 override)의 id, 항목 필드(Guid·asset·revision·원점·override 사본이 원본과 같은 내용·대응표), `FindPrefabNode`(원형 노드·추가 노드·지운 노드 NotFound·모르는 Guid NotFound), `InstanceOf(Actor)`, 추적하지 않는 spawn은 항목 없음·`InstanceOf` 무효, 같은 instanceGuid 추적 spawn AlreadyExists. `PrefabInstance_RecordRemovedWithLastActor` — 마지막 Actor 정리 뒤 `FindInstance` null·`FindPrefabNode` StaleHandle, 새 추적 spawn이 자리를 다시 써도 옛 id는 낡음, 노드 하나만 파괴 요청하면 Destroyed. `PrefabInstance_HookFailureDropsRecord` — hook 구간이 실패한 추적 spawn은 항목이 사라진다. `PrefabInstance_CopyOverrideSetIsDeep` — 깊은 사본(원본을 바꿔도 사본 그대로).
+- PrefabEditor(`PrefabSpawnLeaseTests` — 일괄 spawn은 lease 길): `PrefabInstance_BatchTrackedAndHookFailure` — 일괄 spawn의 추적·비추적 섞임, hook 구간이 실패한 추적 인스턴스는 결과 id 무효·항목이 사라진다.
