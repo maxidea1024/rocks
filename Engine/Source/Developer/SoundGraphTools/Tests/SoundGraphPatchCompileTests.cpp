@@ -1160,6 +1160,8 @@ TEST(SoundGraphPatch_PinMissingOncePerKey) {
             FindDiagnostic(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing);
         REQUIRE(found != nullptr);
         CHECK(found->node == call && found->pin == env.Intern("Old"));
+        // 없는 키를 받는 노드는 호출 노드에서 이어져 남는다(거짓 NodePruned 없음).
+        CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::NodePruned) == 0);
     }
 
     {
@@ -1240,7 +1242,8 @@ TEST(SoundGraphPatch_CheckSelfRecursion) {
 // 부른다.
 namespace {
 
-uint32 SharedGroupsOf(int32 behavior, bool nested) noexcept {
+// shuffle이면 Random Get 대신 Shuffle(속성 없음 — behavior는 쓰지 않는다)이다.
+uint32 SharedGroupsOf(int32 behavior, bool nested, bool shuffle = false) noexcept {
     SoundToolsEnv env;
     if (!env.ready) {
         platform::Fatal("Sound graph shared group test environment was not ready");
@@ -1250,7 +1253,8 @@ uint32 SharedGroupsOf(int32 behavior, bool nested) noexcept {
     SoundDocument rand(env);
     SoundArrayRandomProperties properties;
     properties.sharedStateBehavior = behavior;
-    const Guid get = rand.Add("Sound.ArrayRandomGet.Float", env.Save(properties));
+    const Guid get = shuffle ? rand.Add("Sound.ArrayShuffle.Float")
+                             : rand.Add("Sound.ArrayRandomGet.Float", env.Save(properties));
     const Guid y = rand.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
     rand.Connect(get, "Value", y, "Value");
     AddPatch(patches, PatchId(40), "Rand", rand);
@@ -1286,7 +1290,8 @@ uint32 SharedGroupsOf(int32 behavior, bool nested) noexcept {
     OutputValue(document, sum, "Out");
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
     auto compiled = CompileWith(document, &patches, diagnostics);
-    if (!compiled || CountRuntimeNodes(*compiled.Value(), "Sound.ArrayRandomGet") != 2) {
+    const StringView runtime = shuffle ? "Sound.ArrayShuffle" : "Sound.ArrayRandomGet";
+    if (!compiled || CountRuntimeNodes(*compiled.Value(), runtime) != 2) {
         platform::Fatal("Sound graph shared group test document was not compiled");
     }
 
@@ -1295,10 +1300,10 @@ uint32 SharedGroupsOf(int32 behavior, bool nested) noexcept {
 
 } // namespace
 
-// 공유 묶음 키(AU10f9b1 — 3.57.46절): 같은 Patch를 두 번 부르면 SameNode·SameNodeInComposition은
-// 한 칸, SameData는 노드마다다. 다른 Patch(A·B)에서 부른 같은 Patch는 SameNodeInComposition이면
-// 바깥 사슬이 달라 따로, SameNode면 같은 가장 안쪽 Patch라 같이다. 주 그래프의 Random Get 둘은 원래
-// 노드가 달라 따로다.
+// 공유 묶음 키(AU10f9b1 — 3.57.46절): 같은 Patch를 두 번 부르면
+// SameNode·SameNodeInComposition·Shuffle은 한 칸, SameData는 노드마다다. 다른 Patch(A·B)에서 부른
+// 같은 Patch는 SameNodeInComposition이면 바깥 사슬이 달라 따로, SameNode면 같은 가장 안쪽 Patch라
+// 같이다. 주 그래프의 Random Get 둘은 원래 노드가 달라 따로다.
 TEST(SoundGraphPatch_SharedGroups) {
     constexpr int32 SameNode = 0;
     constexpr int32 Composition = 1;
@@ -1309,6 +1314,9 @@ TEST(SoundGraphPatch_SharedGroups) {
     CHECK(SharedGroupsOf(SameNode, true) == 1);
     CHECK(SharedGroupsOf(Composition, true) == 2);
     CHECK(SharedGroupsOf(SameData, true) == 2);
+    // Shuffle은 SameNodeInComposition 키다: 같은 바깥 사슬이면 한 칸, 다른 사슬이면 따로.
+    CHECK(SharedGroupsOf(SameNode, false, true) == 1);
+    CHECK(SharedGroupsOf(SameNode, true, true) == 2);
 
     SoundToolsEnv env;
     REQUIRE(env.ready);

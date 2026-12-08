@@ -96,7 +96,7 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
         TickSettings settings;
         bool tickEnabled = false;
         uint8 externalOnly = 0;
-        const uint16 hooks = record->externalHooks;
+        const uint16 hooks = LiveExternalHooks(record->externalHooks, record->externalTicksStopped);
         auto read = With<Actor>(object, [&](Actor& value) noexcept {
             settings = EffectiveTickSettings(hooks, value.tickSettings_, externalOnly);
             tickEnabled = value.tickEnabled_;
@@ -117,7 +117,9 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
     ObjectHandle owner;
     TickHandle handles[detail::TickHookCount];
     auto read = With<Component>(object, [&](Component& value) noexcept {
-        settings = EffectiveTickSettings(value.externalHooks_, value.tickSettings_, externalOnly);
+        settings = EffectiveTickSettings(
+            LiveExternalHooks(value.externalHooks_, value.externalTicksStopped_),
+            value.tickSettings_, externalOnly);
         enabled = TicksActive(value);
         owner = value.owner_;
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
@@ -193,7 +195,9 @@ void World::RegisterComponentTicks(ObjectHandle component) noexcept {
     ObjectHandle owner;
     TickHandle handles[detail::TickHookCount];
     auto read = With<Component>(component, [&](Component& value) noexcept {
-        settings = EffectiveTickSettings(value.externalHooks_, value.tickSettings_, externalOnly);
+        settings = EffectiveTickSettings(
+            LiveExternalHooks(value.externalHooks_, value.externalTicksStopped_),
+            value.tickSettings_, externalOnly);
         enabled = TicksActive(value);
         owner = value.owner_;
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
@@ -242,7 +246,9 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
 
         // 외부 통로 Tick은 C++ hook 뒤, Borrow 밖이다(EI3b1a). pause 중에는 없다.
         const bool external =
-            (record->externalHooks & ExternalTickBit(target.hook)) != 0 && !context.paused;
+            (LiveExternalHooks(record->externalHooks, record->externalTicksStopped) &
+             ExternalTickBit(target.hook)) != 0 &&
+            !context.paused;
         const RuntimeExternalInstanceOps* ops = nullptr;
         auto called = With<Actor>(target.object, [&](Actor& actor) noexcept {
             if (external) {
@@ -303,7 +309,9 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
         }
 
         // 외부 통로 Tick은 C++ hook 뒤, Borrow 밖이다(EI3b1a). pause 중에는 없다.
-        if ((component.externalHooks_ & ExternalTickBit(target.hook)) != 0 && !context.paused) {
+        if ((LiveExternalHooks(component.externalHooks_, component.externalTicksStopped_) &
+             ExternalTickBit(target.hook)) != 0 &&
+            !context.paused) {
             ops = ExternalLifecycleOf(component, ExternalTickHookOf(target.hook));
         }
 

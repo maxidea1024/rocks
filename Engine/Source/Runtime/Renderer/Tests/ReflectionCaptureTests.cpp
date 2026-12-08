@@ -503,4 +503,144 @@ TEST(Renderer_ReflectionCaptureSpecifiedJobs) {
     CHECK(captureViews == render::ReflectionCaptureFaceCount);
 }
 
+// 장면 capture sky light 계획(30.3절 RS7b5c2)의 시험 값이다: 작은 cube, 문턱 거리 둘, 근평면보다
+// 작은 문턱.
+constexpr uint32 SkyCaptureTestResolution = 32;
+constexpr double SkyCaptureTestThreshold = 1000.0;
+constexpr double SkyCaptureTestMovedThreshold = 2000.0;
+constexpr double SkyCaptureTestNearPlane = 5.0;
+
+render::RenderSkyLightDesc SceneCaptureSky() noexcept {
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.source = render::RenderSkyLightSource::CapturedScene;
+    sky.realTimeCapture = false;
+    sky.cubemapResolution = SkyCaptureTestResolution;
+    sky.capturePosition = Vec3d(10.0, 20.0, 30.0);
+    sky.skyDistanceThreshold = SkyCaptureTestThreshold;
+    return sky;
+}
+
+// 마지막 프레임의 sky face view 수다(반사 capture face view 앞에 와야 한다 — 어기면 큰 수).
+uint32 SkyCaptureViews(const render::Renderer& renderer) noexcept {
+    uint32 sky = 0;
+    bool reflectionSeen = false;
+    for (const render::RenderViewResult& view : renderer.Views()) {
+        if (view.skyLightCapture) {
+            sky += reflectionSeen || !view.reflectionCapture ? 100u : 1u;
+        } else if (view.reflectionCapture) {
+            reflectionSeen = true;
+        }
+    }
+
+    return sky;
+}
+
+TEST(Renderer_SkyLightSceneCaptureViews) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.reflectionCapturesPerFrame = 0;
+    render::Renderer renderer(allocator, desc);
+    const render::RenderSceneId scene{13, 1, 0};
+    const auto apply = [&](const render::SceneChangeList& changes) {
+        render::RendererFramePacket packet;
+        packet.scene = scene;
+        packet.changes = changes;
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    };
+    const auto withSky = [](const render::RenderSkyLightDesc& sky) {
+        render::SceneChangeList changes;
+        changes.skyLightChanged = true;
+        changes.skyLight = sky;
+        return changes;
+    };
+
+    // 첫 프레임: face view 6개(문턱이 near, 노출 1, capture 표지)가 반사 capture view 앞이다.
+    const RenderReflectionCaptureAdd adds[] = {{Capture(0), Sphere(100.0)}};
+    render::SceneChangeList first = withSky(SceneCaptureSky());
+    first.reflectionCaptureAdds = adds;
+    REQUIRE(apply(first));
+    const render::SkyLightFrame& frame = renderer.SkyLight();
+    CHECK(frame.present && frame.sceneCapture && frame.captureViews);
+    CHECK(!frame.atmosphere && !frame.fog && frame.exposure == 1.0f);
+    CHECK(frame.firstCaptureView == 0);
+    CHECK(SkyCaptureViews(renderer) == render::ReflectionCaptureFaceCount);
+    REQUIRE(renderer.Views().Size() == 2 * render::ReflectionCaptureFaceCount);
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::RenderViewResult& view = renderer.Views()[face];
+        CHECK(view.skyLightCapture && view.reflectionCapture && view.captureFace == face);
+        CHECK(view.view.nearPlane == SkyCaptureTestThreshold);
+        const int32 side = static_cast<int32>(SkyCaptureTestResolution);
+        CHECK(view.view.renderSize == IntVec2(side, side));
+        CHECK(view.view.preExposure == 1.0f);
+        CHECK(view.constants.reflectionCaptureParameters.x == 1u);
+        CHECK(view.view.cameraLocation == Vec3d(10.0, 20.0, 30.0));
+    }
+
+    // 바뀜 없음·색만 바뀜은 다시 찍지 않는다.
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
+    CHECK(SkyCaptureViews(renderer) == 0);
+    render::RenderSkyLightDesc brighter = SceneCaptureSky();
+    brighter.color = Vec3d(4.0, 4.0, 4.0);
+    REQUIRE(apply(withSky(brighter)));
+    CHECK(!renderer.SkyLight().captureViews);
+
+    // 문턱이 바뀌면 다시 찍는다(near가 따라간다).
+    render::RenderSkyLightDesc moved = brighter;
+    moved.skyDistanceThreshold = SkyCaptureTestMovedThreshold;
+    REQUIRE(apply(withSky(moved)));
+    CHECK(renderer.SkyLight().captureViews);
+    REQUIRE(SkyCaptureViews(renderer) == render::ReflectionCaptureFaceCount);
+    CHECK(renderer.Views()[renderer.SkyLight().firstCaptureView].view.nearPlane ==
+          SkyCaptureTestMovedThreshold);
+
+    // GPU가 청하면 다음 프레임에 찍는다.
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(!renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::CubeMissing);
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 장면 적재 중이면 미루고, 끝나면 찍는다.
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::SkippedMeshes);
+    render::SceneChangeList loading;
+    loading.pendingLoads = 1;
+    REQUIRE(apply(loading));
+    CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
+    CHECK(SkyCaptureViews(renderer) == 0);
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 실시간·지정 cube는 view로 찍지 않고, 다시 장면 capture가 되면 찍는다.
+    render::RenderSkyLightDesc realTime = moved;
+    realTime.realTimeCapture = true;
+    REQUIRE(apply(withSky(realTime)));
+    CHECK(!renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
+    CHECK(SkyCaptureViews(renderer) == 0);
+    REQUIRE(apply(withSky(moved)));
+    CHECK(renderer.SkyLight().captureViews);
+    render::RenderSkyLightDesc specified = moved;
+    specified.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    specified.cubemap = render::RenderTextureRef{SlotHandle{7, 1}};
+    specified.cubemapMips = 3;
+    REQUIRE(apply(withSky(specified)));
+    CHECK(!renderer.SkyLight().sceneCapture && SkyCaptureViews(renderer) == 0);
+
+    // 근평면보다 작은 문턱은 근평면으로 찍는다(Warning).
+    render::RenderSkyLightDesc touching = moved;
+    touching.skyDistanceThreshold = 0.0;
+    REQUIRE(apply(withSky(touching)));
+    REQUIRE(SkyCaptureViews(renderer) == render::ReflectionCaptureFaceCount);
+    CHECK(renderer.Views()[renderer.SkyLight().firstCaptureView].view.nearPlane ==
+          SkyCaptureTestNearPlane);
+
+    // sky light를 지우면 view가 없다.
+    render::SceneChangeList off;
+    off.skyLightChanged = true;
+    REQUIRE(apply(off));
+    CHECK(!renderer.SkyLight().present && SkyCaptureViews(renderer) == 0);
+}
+
 } // namespace reflection_capture_tests_file

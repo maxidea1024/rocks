@@ -157,6 +157,25 @@ public:
         startObserverUser_ = user;
     }
 
+    // VM이 Tick을 멈췄거나(Tick 계열 hook fault) 격리한 instance의 엔진 객체를 알릴 콜백이다
+    // (ScriptRuntime 12장 15절 EI3b2 D5 — World가 그 객체의 외부 Tick 등록을 뺀다). 바깥 진입이
+    // 끝날 때(필드 통지·Start 관찰자 뒤, 경계 end 앞) VM 실행 밖에서 handle마다 부른다. 같은 객체를
+    // 다시 알릴 수 있다(VM 기록이 넘쳐 붙은 instance를 모두 훑은 경우 — 받는 쪽은 이미 멈춘 객체를
+    // 그대로 둔다). 이미 파괴된 객체의 handle일 수 있다. 콜백은 VM을 부르거나 instance를 붙이고
+    // 떼지 않아야 한다. observer가 null이면 알리지 않는다(기록은 버린다).
+    //
+    // 사용 예(ScriptWorld):
+    //   runtime.SetTickStopObserver(
+    //       [](void* world, ObjectHandle handle) noexcept {
+    //           (void)static_cast<World*>(world)->StopExternalTicks(handle);
+    //       },
+    //       &world);
+    using TickStopObserver = void (*)(void* user, ObjectHandle handle) noexcept;
+    void SetTickStopObserver(TickStopObserver observer, void* user) noexcept {
+        tickStopObserver_ = observer;
+        tickStopObserverUser_ = user;
+    }
+
     // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
     // 가장 바깥 진입(수명 통로·OpenStage·Advance·FixedStep·RunWantedStarts·SettleStarts)이 시작할
     // 때 begin, 그 진입이 끝난 뒤(필드 통지·Start 관찰자까지 끝나고 진입 표지를 내린 뒤) end를
@@ -239,6 +258,8 @@ private:
     void ForgetInstance(uint64 vm) noexcept;
     // 바깥 진입 끝: 필드 통지(FlushFieldWrites) 뒤 관찰자 대기열을 비운다.
     void EndLifecycleEntry() noexcept;
+    // VM 상태 변화 기록을 꺼내 Tick 중지 관찰자에 알린다(넘쳤으면 instance 표를 훑는다).
+    void NotifyTickStops() noexcept;
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
     // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
@@ -278,6 +299,8 @@ private:
     Array<ObjectHandle> startsDone_;
     StartObserver startObserver_ = nullptr;
     void* startObserverUser_ = nullptr;
+    TickStopObserver tickStopObserver_ = nullptr;
+    void* tickStopObserverUser_ = nullptr;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과
     // 함께 저장한다).
     EntryBoundary entryBegin_ = nullptr;

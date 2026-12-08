@@ -1,6 +1,6 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-08 · 개정 93 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3·f9a–f9d·f10·EI2g까지 구현 — f11은 EI3e로, f2는 EI5로, f6c는 소비자가 생길 때), EI3 계획(14절)·EI3b2 설계(15절)
+기준일: 2026-12-08 · 개정 94 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3·f9a–f9d·f10·EI2g까지 구현 — f11은 EI3e로, f2는 EI5로, f6c는 소비자가 생길 때), EI3 계획(14절)·EI3b2 설계(15절)
 
 이 문서는 장별 파일로 나뉜다(절 번호는 그대로다 — 코드 주석의 "ScriptRuntime N절"은 아래 장에서 찾는다).
 

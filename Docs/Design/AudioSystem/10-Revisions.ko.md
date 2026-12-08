@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 152(2026-12-08): 3.57.46절 f9b1 리뷰 반영 — 쿠킹 처리기 버전 3(컴파일 규칙·형식 판이 바뀌면 올림), Gather 실패 진단의 에셋 채움, Refresh는 interface 문제가 있는 Patch를 적용하지 않음, 07장 SameData·사본 묶음; f9b2 `ConnectSoundGraphFormats` 구현(명령 목록에 더하는 API, 스피커 위치 결합 = UE 표, 받는 핀 바꾸기).
 - 개정 151(2026-12-08): 3.57.46절 AU10f9a 리뷰 반영 — interface는 평탄화한 주 그래프(종류별 `Collapsed*` 문제·주 그래프 없음 InvalidArgument), Patch 안 평탄화 문제는 종류별 코드·접힌 노드의 그래프 위치(개정 149의 `CollapsedMultipleEdges` 하나를 바로잡음), `PatchPinMissing`은 (호출 노드, 키, 방향)마다 하나, 호출 노드 출력 연결의 출처 규칙(기본값뿐이면 사본 출력 노드·키 없음은 호출 노드), Patch 검사의 경로는 자기 에셋에서 시작, Gather는 실패마다 `failure`를 채움. f9b1 공유 묶음 완료.
 - 개정 150(2026-12-08): 3.57.46절 f9b 나눔(f9b1–f9b4)과 f9b1 공유 묶음 세부 — `sharedGroup`·`SetSharedKey`·`SharedKeyMismatch`, 형식 판 8(묶음 번호 정규형), 묶음마다 공유 칸, Random Get 키(SameNode·SameNodeInComposition의 DeriveGuid 도메인·Patch 사슬), Shuffle은 SameNodeInComposition 키.
 - 개정 149(2026-12-08): 3.57.46절 AU10f9a Patch 구현 반영 — 사본 id는 공용 `DeriveGuid`(도메인 `Rocks.SoundGraph.PatchNode.v1`), `SoundGraphBuilder::Check`는 첫 오류·위상 정렬만(칸 배정은 할당 밖에 실패하지 않음), hook 등록 자리는 `ProductAssetHooks` 모듈(Commandlet에서 옮겨 간 제품 hook 묶음), Patch 안 평탄화 문제는 Patch 자산 위치의 `CollapsedMultipleEdges`, 입력 형식 둘은 문서 검사가 아니라 interface가 `DuplicateInputFormat`으로 잡음(SinglePerDocument는 편집 명령 규칙). f9a 완료.
