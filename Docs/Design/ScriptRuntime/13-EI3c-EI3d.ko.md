@@ -81,7 +81,8 @@
     - 시험(VM — ScriptRuntime 시험 host): 대기 통지 짝(끝남·취소(Race 진 쪽)·Detach·CloseSession), 대기만 있는 발행자도 host 구독 하나, inbox 항목이 다음 단계에 대기를 깨움, 등록 전 항목은 깨우지 않음, `DisconnectPublisher`가 대기를 실패시킴, 통지 할당 실패. ScriptWorld: `await Source.Pinged` 뒤 C++ 발행 → 다음 단계 재개, 발행자 Clear·파괴 → 대기 취소.
   - **d1b2 나머지 인자 형식(ScriptHost):**
     - 대상: 엔진 struct(`st` — struct 버퍼), 수학 값(미러 — Scalar 여러 칸), `Soft<T>?`(Scalar 3칸), `Optional<T>`, `Array<T>`. frame 칸(`ParameterSchema::offset` — `BindingFrame` 배치)을 값 경로 대상(`PathTarget::Value` — struct 결과 읽기 `StructResultBuffer`와 같은 길)이나 `RuntimeParameterOps::read`(`FieldValue`)로 읽어 함수 결과 변환 규칙과 같은 VM 값을 만든다. 형식별 길은 구현 전에 함수 결과 경로(`WriteOutcome`·`StructResultBuffer`·`ReadMathResult`·`WriteOptionalResult`·컨테이너 결과)에서 frame 칸을 받는 helper로 뽑아 공유한다(이벤트 전용 변환을 따로 두지 않는다).
-    - 묶기의 d1b 거부(`IsBasicEventParameter`)를 지우고, 함수 매개변수가 받는 형식 표(서술자 글자가 있는 것)와 같게 한다.
+    - 묶기의 d1b 거부(`IsBasicEventParameter`)를 지우고, 함수 매개변수가 받는 형식 표와 같게 한다 — 표는 한 함수(`AppendParameterLetter`)를 함수 묶기와 이벤트 묶기가 같이 쓴다(갈라지지 않게 — d1b 설계 리뷰). 그래서 `Optional<T>`는 단일 값 내부(수·enum·문자열)뿐이고, 강한 참조 멤버가 있는 struct와 컨테이너(`Array<T>` 등)는 함수 매개변수처럼 거부한다(컨테이너는 EI2f6c — 함수 매개변수와 함께 연다. 그때 발행마다 깊은 복사 두 번(BindingFrame·VM 배열)의 비용을 측정 항목으로 둔다).
+    - 변환: 수학 값은 frame 칸의 C++ 값에서 성분을 읽고(`MathMirror::fromBox`), 엔진 struct는 frame 칸을 값 경로 대상(`PathTarget::Value`)으로 struct 버퍼를 만들며(`StructBufferOf` — 함수 struct 결과와 같은 image 길), `Optional`은 Scalar [있음, 값] 또는 문자열 Buf(없으면 null), `Soft<T>?`는 Scalar 3칸(`ScalarsOf`)이다.
     - 시험: ReflectionTestFixtures `EventBeacon.paired`(struct)로 묶기·전달, 수학·Soft·Optional·Array 인자 이벤트는 fixture를 더해 본다.
   - 순서: d1b1 → d1b2.
 - **EI3d1b1 구현(개정 100):**
@@ -91,4 +92,9 @@
   - 덜 본 것: 이미 죽은 발행자에 await(스크립트의 `let s = Source`가 파괴 대기 객체를 null로 보아 대기가 생기지 않는다 — VM `DisconnectPublisher` 시험이 실패 경로를 본다). 끝난 대기의 해제를 진입 끝에 모으는 최적화는 하지 않는다(같은 단계 다시 await의 subscribe·unsubscribe 반복 — 비용 작음).
   - 리뷰 반영: `EndEventWaits`는 `binding != 0` 대기를 건너뛴다(Sparks 발행자의 Detach·격리가 이월 항목 전에 대기를 실패시키지 않게). `DisconnectPublisher`는 `FailWait`가 그대로 둔 대기(기다리기 전·부모가 이미 끝남)를 취소 표시하고 구독을 놓는다. 진단 `NativePendingPublishers`(다 전달하면 0). 시험: Sparks instance 발행자 Detach 뒤 이월 항목이 대기를 깨움, 범람 뒤 다 전달하면 수 표가 빔. 남긴 것: reload 확정 뒤 취소 순서를 엔진 Event 대기의 host 수로 고정하는 시험.
   - **다음:** EI3d1b2(나머지 인자 형식 — 형식 표를 함수 매개변수와 한 함수로 공유, 컴파일러 양성·음성·golden 시험, `Array<T>` 인자 복사 비용은 한계로 적는다).
+- **EI3d1b2 구현(개정 101):**
+  - ScriptHost: `AppendParameterLetter`(함수 묶기·이벤트 묶기가 같이 쓰는 형식 표 — `IsBasicEventParameter` 삭제), `EventArgumentsToVm`이 수학 값(`fromBox` → `SlotsFromValues`), 엔진 struct(`StructBufferOf` + `PathTarget::Value`), Optional(문자열 Buf·null, 수 [있음, 값]), Soft(`ScalarsOf` 3칸)를 바꾼다.
+  - fixture: EventBeacon에 `moved`(Vec3d)·`limited`(`Optional<int32>`)·`noted`(`Optional<String>`) — `paired`(struct)는 d1a부터 있었다. Soft 인자 이벤트는 두지 않는다 — fixture 모듈(Core)에 에셋 타입이 없어 메타 컴파일러가 `Soft<T>`를 거부한다(RMC2602). Soft 변환은 필드·함수와 같은 `ScalarsOf` 길이라 그쪽 시험에 기댄다(덜 본 것).
+  - 시험: ScriptRuntime `ScriptEventBind_RefusesAndShares`(struct·수학·Optional 묶임, struct를 수로 쓴 서술자 불일치), ScriptWorld `ScriptWorldEvents_WideArguments`(struct 노출 멤버만, vec3 성분, Optional 있음·없음 — 수·문자열), 컴파일러 `SparksRules_WideEventHandlerTypes`(양성 넷, 음성 넷 — S0810이 schema 타입 `Pair`·`vec3`·`int32?`·`string?`을 알려 준다).
+  - **다음:** EI3d2.
 

@@ -197,8 +197,9 @@ public:
     }
 
     // 발행 frame(binding.ops->frameLayout 배치)의 인자를 VM 값으로 바꿔 bank별로 덧붙인다(13장
-    // d1-D5 — 수·enum은 Scalar, 객체는 Ref, 문자열은 execution의 새 버퍼 — 호출자가 놓는다). 실패:
-    // 대응하는 case가 없는 enum 값 등(InvalidArgument — 원인 로그), 읽기 오류, 할당 실패(그때까지
+    // d1-D5·d1b2 — 수·enum·Soft·수학 값·Optional 수는 Scalar, 객체는 Ref, 문자열·엔진 struct·
+    // Optional 문자열은 execution의 새 버퍼(없음은 null) — 호출자가 놓는다). 실패: 대응하는 case가
+    // 없는 enum 값·유한하지 않은 수 등(InvalidArgument — 원인 로그), 읽기 오류, 할당 실패(그때까지
     // 만든 버퍼는 buffers에 남는다 — 호출자가 놓는다).
     Result<void> EventArgumentsToVm(const EventBinding& binding, const void* frame,
                                     sparks::VmExecution& execution, Array<uint64>& scalars,
@@ -599,6 +600,11 @@ private:
                                                 ObjectHandle object) noexcept;
     // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
     bool LayoutHasStrongReference(usize layout) noexcept;
+    // 엔진 매개변수 하나의 서술자 글자를 expected에 붙인다(first면 앞 쉼표 없이). 함수 매개변수와
+    // 엔진 Event 인자가 같은 형식 표를 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조 struct·
+    // 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.
+    bool AppendParameterLetter(const ParameterSchema& parameter, bool first,
+                               StringBuilderBase& expected, const char*& why) noexcept;
     // value의 모든 멤버를 쓰기 전에 검증한다: 참조는 살아 있으면 멤버 기대 클래스인지, 그 밖은 엔진
     // 형식으로 바꿀 수 있는지(아니면 원인 로그 뒤 TypeMismatch — 12절 EI2f5f).
     Result<void> CheckStructReferences(usize layout, const sparks::VmBuffer& value) noexcept;
