@@ -48,7 +48,7 @@ constexpr StringView SchemaText =
   { "name": "PosePrecise", "id": @{MathTarget.posePrecise}, "type": "Transform", "access": "readWrite" },
   { "name": "Aimed", "id": @{MathTarget.aimed}, "type": "vec3", "access": "readWrite" },
   { "name": "Viewed", "id": @{MathTarget.viewed}, "type": "vec3", "access": "readWrite" },
-  { "name": "Fixed", "id": @{MathTarget.fixed}, "type": "vec3", "access": "readWrite" },
+  { "name": "Fixed", "id": @{MathTarget.fixed}, "type": "vec3", "access": "read" },
   { "name": "Ratio", "id": @{MathTarget.ratio}, "type": "float32", "access": "readWrite" } ], "functions": [
   { "name": "Shift", "id": @{MathTarget:Shift}, "parameters": [ { "name": "value", "type": "vec3" } ], "returns": "vec3" },
   { "name": "Compose", "id": @{MathTarget:Compose}, "parameters": [ { "name": "rotation", "type": "quat" }, { "name": "fail", "type": "bool" } ], "returns": "Result<Transform>" },
@@ -89,7 +89,6 @@ constexpr StringView Program = R"(class Probe : MathTarget {
     fn SAimed(v: vec3) { Aimed = v; }
     fn GViewed(): vec3 { return Viewed; }
     fn SViewed(v: vec3) { Viewed = v; }
-    fn SFixed(v: vec3) { Fixed = v; }
     fn GRatio(): float32 { return Ratio; }
     fn SRatio(v: float32) { Ratio = v; }
 
@@ -448,7 +447,6 @@ TEST(ScriptMath_MapsMirrorValues) {
                 ObjectHandle other{};
                 const uint32 target = fresh(other);
                 REQUIRE(target != sparks::NoBytecodeIndex);
-                CHECK(callOn(target, "SFixed", aim, sparks::VmOutcome::Faulted));
                 CHECK(callOn(target, "CallBroken", {}, sparks::VmOutcome::Faulted));
             }
 
@@ -514,8 +512,6 @@ TEST(ScriptMath_MapsMirrorValues) {
             CHECK(CapturedScriptLogs.Contains("does not fit an engine float32"));
             CHECK(CapturedScriptLogs.Contains("Engine math value component 0 is not finite"));
             CHECK(CapturedScriptLogs.Contains("is not finite; scripts only receive"));
-            CHECK(
-                CapturedScriptLogs.Contains("member 'MathTarget.Fixed' failed to write the field"));
 
             // 묶기: 미러 Optional은 대응이 없고(f5e), 서술자가 다르면 거부한다. 표 밖
             // 미러(IntVec3)는 엔진 struct로 묶인다(EI2f5c — 노출 금지는 메타 컴파일러 SparksBinding

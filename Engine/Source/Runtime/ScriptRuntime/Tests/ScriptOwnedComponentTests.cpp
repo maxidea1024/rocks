@@ -192,7 +192,8 @@ TEST(ScriptOwnedComponent_CreatesAndReplays) {
             const FieldSchema* gear = FieldOf(rig.Value(), GearId);
             REQUIRE(gear);
             CHECK(gear->kind == FieldKind::ObjectReference);
-            CHECK(gear->flags == static_cast<uint32>(FieldFlags::ReadOnly));
+            CHECK(gear->flags == (static_cast<uint32>(FieldFlags::ReadOnly) |
+                                  static_cast<uint32>(FieldFlags::ScriptReadOnly)));
             CHECK(gear->value.kind == ValueKind::ObjectReference);
             CHECK(gear->value.type == TypeIdOf<SubobjectScenePart>());
             const Span<const SubobjectSchema> table = rig.Value().Schema().subobjects;

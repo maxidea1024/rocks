@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphClipStreams.h>
+#include <SoundGraph/SoundGraphServices.h>
 #include <SoundGraph/SoundGraphSharedStates.h>
 
 // SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
@@ -119,6 +120,9 @@ private:
     Array<uint64> triggersSeen_;
     uint64 triggerCarries_ = 0;
     bool playPending_ = true;
+    // Send·Receive 채널(주소 번호마다 — 못 잡으면 null)과 그 표다(3.57.44절 f7b — 소멸 때 놓는다).
+    SharedPtr<SoundGraphTransmitter> transmitter_;
+    Array<SoundGraphTransmitChannel*> channels_;
 };
 
 // 그래프 인스턴스 생성기다(3.57.8절).

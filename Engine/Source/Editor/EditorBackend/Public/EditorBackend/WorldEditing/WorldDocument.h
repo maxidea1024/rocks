@@ -35,6 +35,10 @@ public:
     // 3항 — 생성 단계보다 앞에 선택 단계가 기록되지 않게).
     Result<void> CheckSelectionEntry() const noexcept override;
 
+    WorldDocument* AsWorldDocument() noexcept override {
+        return this;
+    }
+
 private:
     World& world_;
     RegistryEditing editing_;

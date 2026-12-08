@@ -38,6 +38,11 @@ struct VmBindRequest {
     // 계산 속성 Field 참조의 getter·setter FunctionId(BytecodeRef::getter·setter — 형식 10)다.
     BytecodeStableId getter{};
     BytecodeStableId setter{};
+    // Field·StructField 참조를 모듈이 쓰는지다(SETF·SETSF의 EXTRA 참조 — 링크가 명령을 훑어 정한다,
+    // ScriptRuntime 10장 g-D6). initialized는 NEWC·NEWS 바로 뒤 그 결과 레지스터에 잇는 생성 쓰기,
+    // written은 그 밖의 일반 쓰기다. host는 일반 쓰기 참조를 읽기 노출 선언에 묶지 않는다.
+    bool written = false;
+    bool initialized = false;
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는

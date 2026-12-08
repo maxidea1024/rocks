@@ -18,6 +18,11 @@ EditDocument::~EditDocument() {
                         "first");
     }
 
+    if (openDrags_ != 0) {
+        platform::Fatal("An edit document is destroyed while an interactive edit command on it "
+                        "is unfinished; commit or cancel it first");
+    }
+
     Stop();
 }
 

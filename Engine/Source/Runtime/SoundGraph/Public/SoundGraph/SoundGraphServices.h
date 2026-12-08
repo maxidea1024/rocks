@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
 #include <Platform/Atomics.h>
 #include <SoundGraph/SoundGraphTypes.h>
 
@@ -54,8 +56,32 @@ struct SoundGraphLogRecord {
     const SoundGraphString* text = nullptr;
 };
 
+// Send·Receive 채널이다(3.57.44절 f7b — 장치마다 (이름, 형식) 하나, 엔진 소유). Send가 블록 끝
+// 값(bits — SoundGraphWatchCell.bits와 같은 표현)을 release로 쓰고 sequence를 올린다(0이면 아직 값
+// 없음). Trigger는 triggers에 그 블록 trigger 수를 더한다. 모두 원자다.
+struct SoundGraphTransmitChannel {
+    uint64 bits = 0;
+    uint64 sequence = 0;
+    uint64 triggers = 0;
+};
+
+// 엔진이 구현하는 채널 표다(3.57.44절 f7b). 인스턴스가 생성 때 주소마다 Acquire하고 소멸 때
+// Release한다(둘 다 제어 쪽 — 할당 가능). 같은 (이름, 형식)은 같은 채널이다.
+class SoundGraphTransmitter {
+public:
+    virtual ~SoundGraphTransmitter() noexcept = default;
+
+    // (address, type)의 채널을 잡는다(참조를 센다). 오류: 표 가득 CapacityExceeded, 할당 실패.
+    virtual Result<SoundGraphTransmitChannel*> Acquire(StringView address,
+                                                       SoundPinType type) noexcept = 0;
+    // Acquire로 잡은 채널을 놓는다(마지막이면 표에서 비운다).
+    virtual void Release(SoundGraphTransmitChannel* channel) noexcept = 0;
+};
+
 struct SoundGraphServices {
     SoundGraphWatchCell watches[MaxSoundGraphValueOutputs];
+    // Send·Receive 채널 표다(없으면 null — 그래프 사이 전송 없음, f7b).
+    SharedPtr<SoundGraphTransmitter> transmitter;
     // 로그 링이다(logWrite는 AudioRT, logRead는 제어 쪽이 올린다 — 누계).
     SoundGraphLogRecord logs[SoundGraphLogCapacity];
     uint64 logWrite = 0;

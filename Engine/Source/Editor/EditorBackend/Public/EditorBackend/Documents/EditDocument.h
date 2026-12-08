@@ -11,6 +11,8 @@
 
 namespace rocks::editor {
 
+class WorldDocument;
+
 // 편집 문서의 골격이다(18.3절): 번호, 내용 revision, 읽기 전용, 대상 소속 판정. 문서 하나는
 // RegistryEditing 하나 위에 있다(World 문서는 World Registry를 혼자 쓴다). 열기·저장·수정 표시는
 // ST4e다. 소유 스레드(게임 스레드) 전용이다.
@@ -99,6 +101,28 @@ public:
         return Result<void>::Success();
     }
 
+    // World 문서면 자신이다(구조 명령의 문서 종류 판정 — WorldCommands). 기본은 null이다.
+    virtual WorldDocument* AsWorldDocument() noexcept {
+        return nullptr;
+    }
+
+    // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands만 부른다). 끌기가 남은 채
+    // 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저 Commit·Cancel한다).
+    void AdjustOpenDrags(int32 delta) noexcept {
+        openDrags_ = static_cast<uint32>(static_cast<int32>(openDrags_) + delta);
+    }
+
+    // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
+    // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른
+    // 값이다. 기본은 통과다.
+    virtual Result<void> CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
+                                   const FieldValue& value) const noexcept {
+        (void)targets;
+        (void)path;
+        (void)value;
+        return Result<void>::Success();
+    }
+
     // revision 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지
     // 살아야 한다.
     Result<void> AddListener(DocumentListener& listener) noexcept;
@@ -121,6 +145,7 @@ private:
     Array<DocumentListener*> listeners_;
     DocumentId id_{};
     uint64 revision_ = FirstRevision;
+    uint32 openDrags_ = 0;
     uint32 emitting_ = 0;
     bool listenerRemoved_ = false;
     bool started_ = false;

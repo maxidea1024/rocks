@@ -203,6 +203,24 @@ Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     return registry_.CheckEditEntry(access_);
 }
 
+Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive) const noexcept {
+    if (auto entered = registry_.CheckEditEntry(access_, allowInteractive); !entered) {
+        return entered;
+    }
+
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize index = 0; index < openEditCount_; ++index) {
+        if (!allowInteractive || !openInteractive_[index]) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> TransactionHistory::ReserveStructural(usize steps) noexcept {
     if (steps == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1101,7 +1119,7 @@ Result<void> TransactionHistory::PinCurrentReferences(Transaction& transaction,
     return Result<void>::Success();
 }
 
-void TransactionHistory::TrackEdit(uint64 serial) noexcept {
+void TransactionHistory::TrackEdit(uint64 serial, bool interactive) noexcept {
     for (usize index = 0; index < openEditCount_; ++index) {
         if (openEdits_[index] == serial) {
             return;
@@ -1112,13 +1130,16 @@ void TransactionHistory::TrackEdit(uint64 serial) noexcept {
         platform::Fatal("Too many nested edits are open (edit observer recursion runaway)");
     }
 
+    openInteractive_[openEditCount_] = interactive;
     openEdits_[openEditCount_++] = serial;
 }
 
 void TransactionHistory::UntrackEdit(uint64 serial) noexcept {
     for (usize index = 0; index < openEditCount_; ++index) {
         if (openEdits_[index] == serial) {
-            openEdits_[index] = openEdits_[--openEditCount_];
+            --openEditCount_;
+            openEdits_[index] = openEdits_[openEditCount_];
+            openInteractive_[index] = openInteractive_[openEditCount_];
             return;
         }
     }
@@ -1915,7 +1936,7 @@ Result<void> TransactionHistory::PopUndoBarrier() noexcept {
 
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
-    TrackEdit(batch.serial);
+    TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
     if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
         return;
     }

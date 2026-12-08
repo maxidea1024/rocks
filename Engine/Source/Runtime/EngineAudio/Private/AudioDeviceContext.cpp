@@ -117,6 +117,16 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    auto transmit = SharedPtr<GraphTransmitTable>::TryMake(allocator_, allocator_);
+    if (!transmit) {
+        return Result<void>::Failure(transmit.Error());
+    }
+
+    if (auto initialized = transmit.Value()->Initialize(); !initialized) {
+        return initialized;
+    }
+
+    graphTransmit_ = Move(transmit.Value());
     reverbQuad_ = reverbQuad;
     // 엔진 리버브 버스(3.48.3절 — 칸은 설정 수와 따로 하나 더 잡혀 있다).
     if (auto reverb = RegisterReverbReturn(); !reverb) {
@@ -623,6 +633,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
+    stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
     for (const SignalBusEntry& entry : signalBuses_) {
         stats.signalBuses += entry.refs != 0 ? 1u : 0u;
     }
@@ -1629,6 +1640,8 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
             return Acquired::Failure(services.Error());
         }
 
+        // Send·Receive 채널은 장치 표에서 잡는다(3.57.44절 f7b).
+        services.Value()->transmitter = graphTransmit_;
         environment.services = services.Value().Get();
         auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {

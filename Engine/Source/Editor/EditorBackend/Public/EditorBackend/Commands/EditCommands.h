@@ -1,0 +1,103 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <Object/PropertyPath.h>
+
+namespace rocks::editor {
+
+// 편집 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5·18.6절 — 전체
+// 계획 22.1절 "같은 validator"). 화면(Inspector·Outliner)과 자동화(스크립트·원격)가 같은 함수를
+// 부른다. 모든 검증을 쓰기 전에 끝내고(STD23 — 가장 앞의 이유 하나, revision은 마지막) 아무것도
+// 하지 않은 거부는 Rejected·Conflict, 적용을 시작한 뒤의 실패는 Failed다. 소유 스레드 전용이다.
+// 문서 표는 명령보다 오래 살아야 한다.
+//
+// 범위 규칙: 명령은 자기 Transaction 범위를 연다(열린 Transaction이 있으면 중첩 — UE
+// FScopedTransaction). 실패하면 깊이 0에서 직접 연 범위만 Cancel하고, 중첩된 범위는 End로 닫는다
+// (바깥 묶음의 앞선 명령을 되돌리지 않게 — 쓴 것이 있으면 바깥 묶음에 남는다).
+//
+// 사용 예(Inspector 커밋):
+//   CommandHeader header{++requestId, document.Id(), shownRevision};
+//   auto result = commands.SetProperty(header, selected, path.View(), value, &current);
+//   if (result.status == CommandStatus::Conflict) { /* current로 행을 다시 그린다 */ }
+class ROCKS_EDITORBACKEND_API EditCommands {
+public:
+    EditCommands(Allocator& allocator, EditDocuments& documents) noexcept;
+    // 끝나지 않은 끌기는 시작 값으로 되돌리고 범위를 닫는다(Warning).
+    ~EditCommands();
+
+    EditCommands(const EditCommands&) = delete;
+    EditCommands& operator=(const EditCommands&) = delete;
+
+    // 여러 명령을 undo 하나로 묶는 Transaction을 연다(transactionId를 돌려준다). 열린 Transaction이
+    // 있으면 그 안에 중첩되고 같은 번호다(header.transactionId는 0이거나 그 번호). revision을
+    // 검사한다. 오류: 검증 거부(18.6절 1–4단계)·Conflict, Begin 실패 Failed.
+    CommandResult BeginTransaction(const CommandHeader& header, StringView title) noexcept;
+
+    // header.transactionId(열린 Transaction 번호여야 한다)의 범위 하나를 닫는다. 끌기 중이면
+    // Busy다.
+    CommandResult EndTransaction(const CommandHeader& header) noexcept;
+
+    // header.transactionId의 Transaction 전체를 취소한다(TransactionHistory::Cancel). 다른 쪽이 연
+    // Transaction 안에 중첩된 범위(깊이 2 이상)는 취소할 수 없다 — TransactionMismatch.
+    CommandResult CancelTransaction(const CommandHeader& header) noexcept;
+
+    // targets의 path를 value로 쓴다(EditField — kind Committed, 자기 범위 "Set Property"). 18.6절
+    // 1–8단계를 모두 본다. Conflict면 conflictValues(주면)에 대상 순서로 지금 값을 채운다. 일부
+    // 대상만 쓰였으면 Failed이고 outcome이 대상별 수를 알린다.
+    CommandResult SetProperty(const CommandHeader& header, Span<const ObjectHandle> targets,
+                              PropertyPath path, const FieldValue& value,
+                              Array<FieldValue>* conflictValues = nullptr) noexcept;
+
+    // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
+    // 오류)다.
+    CommandResult Undo(const CommandHeader& header) noexcept;
+    CommandResult Redo(const CommandHeader& header) noexcept;
+
+    // 문서 선택을 바꾼다(SelectionSet::Apply, 자기 범위 "Select" — UE "Clicking on Elements").
+    // 선택은 내용이 아니므로 revision을 검사하지 않고 읽기 전용 문서에서도 된다. 바뀐 것이 없으면
+    // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다.
+    CommandResult Select(const CommandHeader& header, const SelectionEdit& edit) noexcept;
+
+    // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
+    // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
+    // Registry의 다른 명령은 Busy다(끌기 자신의 Update·Commit·Cancel은 빠진다). 값은 보지 않고
+    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다.
+    CommandResult BeginInteractive(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                   PropertyPath path) noexcept;
+
+    // 끌기 중의 값을 쓴다(kind Interactive — 기록은 Commit 때 하나). 값마다 형식·범위를 다시 본다
+    // (사용자 출처는 자른다). 거부된 갱신은 Rejected이고 끌기는 계속된다. revision은 검사하지
+    // 않는다.
+    CommandResult UpdateInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
+
+    // 마지막 값을 쓰고 끝낸다(undo 하나). 거부된 값은 Rejected이고 끌기는 계속된다. 코어 Commit이
+    // 쓰기 전에 실패하면(묶음 게시 Busy 등) Failed이고 끌기는 남는다(다시 Commit하거나 Cancel한다).
+    // 끌기의 갱신·취소가 부른 hook·관찰자 안에서 같은 끌기의 Update·Commit·Cancel을 부르면 Busy다.
+    CommandResult CommitInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
+
+    // 시작 값으로 되돌리고 끝낸다(기록 없음 — 범위는 End로 닫는다. 묶음의 앞선 명령은 남는다).
+    CommandResult CancelInteractive(const CommandHeader& header) noexcept;
+
+private:
+    // 진행 중인 끌기다(정의는 EditCommands.cpp).
+    struct Drag;
+
+    // header의 문서·끌기 번호에 맞는 끌기다(없으면 TransactionMismatch로 거부하고 null).
+    Drag* FindDrag(const CommandHeader& header, CommandResult& result) const noexcept;
+
+    // Update·Commit의 값 갱신이다.
+    CommandResult StepInteractive(const CommandHeader& header, const FieldValue& value,
+                                  bool commit) noexcept;
+
+    void RemoveDrag(const Drag* drag) noexcept;
+
+    Allocator& allocator_;
+    EditDocuments& documents_;
+    Array<UniquePtr<Drag>> drags_;
+};
+
+} // namespace rocks::editor
