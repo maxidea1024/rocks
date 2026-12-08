@@ -856,6 +856,16 @@ TEST(PrefabPlacement_SyncAllOrNothing) {
     attached.tracked = true;
     attached.attachParent = attachable.Value();
     REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached));
+    // 편집기 sync 자체: 앞 원소가 든 out에 앞 인스턴스를 기록한 뒤 두 번째가 실패해도 out은
+    // 그대로다.
+    Array<InstancedStruct<>> preview(scene.env.allocator);
+    InstancedStruct<> earlier;
+    REQUIRE(earlier.Emplace<PrefabPlacement>(scene.env.types, scene.env.allocator));
+    earlier.Get<PrefabPlacement>()->instanceGuid = ThirdInstance;
+    REQUIRE(preview.TryPushBack(Move(earlier)));
+    CHECK(side.sync->Collect(side.level, preview).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(preview.Size() == 1);
+    CHECK(preview[0].Get<PrefabPlacement>()->instanceGuid == ThirdInstance);
     CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
 
     auto kept = side.world->With<Level>(side.level, [](Level& value) noexcept {
@@ -894,6 +904,21 @@ TEST(PrefabPlacement_SpawnOpensClosedPrefab) {
     // 다시 연 prefab으로 저장한다(레벨이 이제 prefab을 참조한다 — 닫기는 ReferencedBy·Busy).
     REQUIRE(side.Save());
     CHECK(scene.set->Close(FixedId(PrefabId)).Error() == ErrorCode::Busy);
+
+    // 진단: 대표 객체가 PrefabAsset이 아니면 TypeMismatch 진단, 진단 없는 실패(빈 instanceGuid)도
+    // error·asset을 채우고 앞 진단을 남기지 않는다.
+    PrefabPlacement wrong(scene.env.allocator);
+    wrong.instanceGuid = SecondInstance;
+    REQUIRE(wrong.prefab.TryAssign(FixedId(LevelId), StringView()));
+    AssetDiagnostic failure;
+    CHECK(SpawnPrefabPlacement(*side.placements, side.level, wrong, nullptr, &failure).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(failure.code == AssetDiagnosticCode::TypeMismatch && failure.asset == FixedId(LevelId));
+    wrong.instanceGuid = Guid{};
+    CHECK(SpawnPrefabPlacement(*side.placements, side.level, wrong, nullptr, &failure).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::None &&
+          failure.error == ErrorCode::InvalidArgument && failure.asset == FixedId(LevelId));
 }
 
 } // namespace rocks::prefab_placement_tests_file

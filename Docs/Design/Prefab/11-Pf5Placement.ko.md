@@ -221,6 +221,7 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
   - **revision 계수**: Warning은 spawn 전에 남기고 `revisionChanged`는 spawn이 성공한 배치만 센다.
   - **참조만 저장의 청구**(LevelPackage 02장 2.6절): 선언 subobject 가리기를 건너뛰어도 노드 수만큼 같은 양을 청구한다. 이 모드는 ClassSubobject 이름 정합성 검사를 하지 않는다(보통 저장이 본다).
   - **시험 추가**: graph `DefaultSubobject_ReferencesOnlySavesWithoutNodeTable`(소유 객체·선언 subobject 집합 — 보통 저장은 NodeTable 없이 InvalidArgument, 참조만 저장은 성공·같은 노드 목록), PrefabEditor `PrefabPlacement_SyncFillSessionInputs`(fill이 guids를 세션 표로 바꾸고 명시 override를 줌 — 추가 노드 NodeGuid가 세션 값, 원형과 같은 명시 값도 기록), `PrefabPlacement_SyncAllOrNothing`(두 번째 인스턴스 Capture 실패 → 저장 실패·Level 배치 기록 그대로), `PrefabPlacement_SpawnOpensClosedPrefab`(닫힌 prefab 패키지를 원형 공급이 열기 — 레벨 열기는 저장된 배치의 prefab을 Hard 의존으로 함께 열므로 이 길은 아직 레벨이 참조하지 않는 prefab의 배치에서 탄다), `OpenWarnsOnRevisionAndSkipsFailedPlacement`에 대표 객체가 PrefabAsset이 아닌 배치(TypeMismatch → 실패 수·읽기 전용), 다시 열기 → 다시 저장 본문이 첫 본문과 같음(LevelSaveRoundTrip), `PrefabPlacement_SyncOwnershipRules`에 sync 둘 AlreadyExists·sync 몫 안 Create Busy(Fatal 없음).
+  - **재확인 반영**: `SpawnPrefabPlacement`는 failure를 들어올 때 비우고 진단 없는 실패(빈 instanceGuid·빈 prefab·null 원형)도 `error`·`asset`을 채운다. 편집기 공급의 대표 객체 TypeMismatch는 진단 코드 `TypeMismatch`다. `PrefabPlacementSync::Collect(level, out)`(sync 몫 한 번 — 저장 없이 미리 보기·PF5g Tryout 복제 전)를 공개해 편집기 sync 자체의 전부 아니면 무를 직접 시험한다(`SyncAllOrNothing` — 미리 채운 out이 그대로).
   - **한계**: `addedRoots`(인스턴스에 더한 최상위 Actor)는 편집 명령(ST)이 생기기 전에는 시험 장면이 없다 — 영속 Actor를 addedRoots로 넘기면 본문과 배치 기록에 함께 들어가므로 ST가 그 Actor를 실행 중 생성(InstanceAdded)으로 만든다.
 - **나누기**:
 

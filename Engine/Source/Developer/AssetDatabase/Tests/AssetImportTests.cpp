@@ -3146,6 +3146,14 @@ TEST(AssetImportStatus_Imported) {
         return shown && status.sources.Size() == 1 ? status.sources[0].state
                                                    : AssetDiagnosticCode::CorruptPackage;
     };
+    // 있음만 보는 검사(Presence — Docs/Design/RocksStrata 23장 STD51 개정 5).
+    auto presentState = [&](StringView target) noexcept {
+        AssetDiagnostic failure;
+        auto shown = service.ImportStatus(target, status, nullptr, &failure,
+                                          AssetImportSourceCheck::Presence);
+        return shown && status.sources.Size() == 1 ? status.sources[0].state
+                                                   : AssetDiagnosticCode::CorruptPackage;
+    };
     // 소유 기록: 임포터·원본 current, 패키지를 열지 않는다.
     REQUIRE(service.ImportStatus("/Game/Rock", status));
     CHECK(status.Owned() && status.id == imported.id && status.importerId == TestImporterId &&
@@ -3172,8 +3180,12 @@ TEST(AssetImportStatus_Imported) {
     CHECK(sourceState("/Game/Rock") == AssetDiagnosticCode::SourceChanged);
     REQUIRE(scene.PutSource(RockSource, "value=30\noutputs=extra"));
     CHECK(sourceState("/Game/Rock") == AssetDiagnosticCode::SourceChanged);
+    // Presence는 바뀜을 보지 않는다(있으면 None).
+    CHECK(presentState("/Game/Rock") == AssetDiagnosticCode::None);
     scene.files.Remove(RockSource);
     CHECK(sourceState("/Game/Rock") == AssetDiagnosticCode::MissingSource &&
+          status.sources[0].error == ErrorCode::None);
+    CHECK(presentState("/Game/Rock") == AssetDiagnosticCode::MissingSource &&
           status.sources[0].error == ErrorCode::None);
     // 원본 자리가 디렉터리·열기 사용 중·크기 조회 실패·읽기 실패(같은 크기라 읽는다) InvalidSource.
     REQUIRE(scene.files.AddDirectory(RockSource));
