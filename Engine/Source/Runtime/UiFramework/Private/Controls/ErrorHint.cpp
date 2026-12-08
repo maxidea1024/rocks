@@ -113,8 +113,16 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
 
 Vec2 ErrorHint::ComputeDesiredSize(float) const noexcept {
     const Vec2 icon = rollout_ ? rollout_->SlotDesiredSize() : Vec2{};
-    return {icon.x + ErrorHintPadding.x + ErrorHintPadding.z,
-            icon.y + ErrorHintPadding.y + ErrorHintPadding.w};
+    return {icon.x + padding_.x + padding_.z, icon.y + padding_.y + padding_.w};
+}
+
+void ErrorHint::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const Vec4 padding = host.Metric(ErrorTextPaddingMetric);
+    if (padding != padding_) {
+        padding_ = padding;
+        InvalidateLayout();
+    }
 }
 
 Result<void> ErrorHint::Arrange(const Geometry& geometry) noexcept {

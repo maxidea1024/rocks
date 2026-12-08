@@ -286,6 +286,19 @@ void SpinBox::SetSpinBoxStyle(const SpinBoxStyle& style) noexcept {
     ApplyStyle(style);
 }
 
+void SpinBox::SetSpinBoxStyleName(StringView name) noexcept {
+    const StringView next = name.IsEmpty() ? SpinBoxStyleName : name;
+    if (next.ByteCount() == styleName_.ByteCount() && next.StartsWith(styleName_)) {
+        return;
+    }
+
+    styleName_ = next;
+    // 다음 측정에서 새 이름으로 다시 찾는다(붙어 있으면 지금 찾는다).
+    if (const UiHostServices* host = FindUiHostServices(); host && !styleExplicit_) {
+        ApplyStyles(*host);
+    }
+}
+
 const SpinBoxStyle& SpinBox::GetSpinBoxStyle() const noexcept {
     return style_;
 }
@@ -301,7 +314,7 @@ void SpinBox::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    const SpinBoxStyle* style = host.FindStyle<SpinBoxStyle>("SpinBox");
+    const SpinBoxStyle* style = host.FindStyle<SpinBoxStyle>(styleName_);
     const SpinBoxStyle& next = style ? *style : DefaultSpinBoxStyle();
     if (!(next == style_)) {
         ApplyStyle(next);
@@ -1011,7 +1024,7 @@ input::MouseCursor SpinBox::QueryMouseCursor(Vec2) const noexcept {
 }
 
 Vec2 SpinBox::ComputeDesiredSize(float) const noexcept {
-    const Vec4 content = SpinBoxContentPadding;
+    const Vec4 content = style_.contentPadding;
     const Vec4 text = style_.textPadding;
     Vec2 inner = editor_ ? editor_->GetDesiredSize() : Vec2{};
     inner.x = math::Max(inner.x, minDesiredWidth_ - style_.arrowsImage.imageSize.x);
@@ -1028,7 +1041,7 @@ Result<void> SpinBox::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    const Vec4 content = SpinBoxContentPadding;
+    const Vec4 content = style_.contentPadding;
     const Vec4 text = style_.textPadding;
     const float arrows =
         style_.arrowsImage.mode != BrushMode::None ? style_.arrowsImage.imageSize.x : 0.0f;
@@ -1086,7 +1099,7 @@ Result<void> SpinBox::OnPaint(PaintList& list, int32 layer) const noexcept {
 
     if (style_.arrowsImage.mode != BrushMode::None) {
         const Vec2 image = style_.arrowsImage.imageSize;
-        const Vec4 content = SpinBoxContentPadding;
+        const Vec4 content = style_.contentPadding;
         const auto arrows = geometry.MakeChild(
             image,
             {1, 0, 0, 1, geometry.size.x - content.z - image.x, (geometry.size.y - image.y) * 0.5f},

@@ -16,7 +16,9 @@ class ObjectRegistry;
 //   붙잡힌다(Held). 그 handle의 풀기·weak Resolve는 Destroyed이고 InspectLifecycle은 Retired다.
 //   붙잡힌 슬롯에는 객체가 없어 GC 대상이 아니고, 묶음은 root가 아니다(객체 수명을 늘리지 않는다).
 // - 되살리기: ConstructionContext::ReviveFrom으로 이 묶음을 준 트랜잭션의 Create는 (Outer, 이름)이
-//   등록 항목과 같으면 그 슬롯에 같은 handle로 새 객체를 만든다(선언 subobject 생성도 같다). 그
+//   등록 항목과 같으면 그 슬롯에 같은 handle로 새 객체를 만든다(선언 subobject 생성도 같다).
+//   생성 출처(ObjectOrigin)는 옛 객체의 것이다(트랜잭션 출처가 아니다 — 선언 subobject 여부는
+//   클래스 구조가 정한다, Docs/Design/Prefab 14.2절). 그
 //   슬롯이 아직 붙잡히지 않았으면(살아 있음·회수 대기·이미 되살림) InvalidArgument다. 되살린 생성이
 //   Rollback되면 슬롯은 같은 generation으로 다시 붙잡힌다. 등록은 되살린 뒤에도 남아 같은 객체를
 //   다시 파괴하면(redo) 또 붙잡힌다.

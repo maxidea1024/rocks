@@ -17,8 +17,15 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     ColorRef background_;
+    // 글자 둘레 여백과 바탕 반경이다(테마 키 "NumericEntry.LabelTextPadding"·
+    // "NumericEntry.LabelCornerRadius" — Docs/Design/UiToolkit 42장).
+    Vec4 padding_ = DefaultMetricValue(NumericEntryLabelTextPaddingMetric);
+    float cornerRadius_ = DefaultMetricValue(NumericEntryLabelCornerRadiusMetric);
 };
 
 } // namespace rocks::ui
