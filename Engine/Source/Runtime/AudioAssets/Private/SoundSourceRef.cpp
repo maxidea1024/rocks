@@ -319,7 +319,49 @@ private:
     SharedPtr<audio::AudioPcmQueue> queue_;
 };
 
+// 마이크 입력 팩토리다(3.57.45.6절).
+class CaptureFactory final : public SoundGeneratorFactory {
+public:
+    explicit CaptureFactory(SharedPtr<audio::AudioCaptureStream> stream) noexcept
+        : stream_(Move(stream)) {
+    }
+
+    uint32 Channels() const noexcept override {
+        return stream_->Format().channels;
+    }
+
+    uint32 SampleRate() const noexcept override {
+        return stream_->Format().sampleRate;
+    }
+
+    Result<UniquePtr<audio::AudioGenerator>> Create(Allocator& allocator) noexcept override {
+        return stream_->CreateGenerator(allocator);
+    }
+
+    bool FixedRate() const noexcept override {
+        return true;
+    }
+
+private:
+    SharedPtr<audio::AudioCaptureStream> stream_;
+};
+
 } // namespace
+
+Result<SharedPtr<SoundGeneratorFactory>>
+MakeCaptureFactory(SharedPtr<audio::AudioCaptureStream> stream, Allocator& allocator) noexcept {
+    using Made = Result<SharedPtr<SoundGeneratorFactory>>;
+    if (!stream) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = SharedPtr<CaptureFactory>::TryMake(allocator, Move(stream));
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    return Made::Success(SharedPtr<SoundGeneratorFactory>(Move(made.Value())));
+}
 
 Result<SharedPtr<SoundGeneratorFactory>> MakePcmQueueFactory(SharedPtr<audio::AudioPcmQueue> queue,
                                                              Allocator& allocator) noexcept {

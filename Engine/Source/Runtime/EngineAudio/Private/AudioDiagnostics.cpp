@@ -157,6 +157,20 @@ Result<void> RunGraphs(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+Result<void> RunInputs(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeCaptures(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
 Result<void> RunPlaybacks(cvar::CommandContext& context) noexcept {
     AudioEngineSubsystem* audio = TargetOf(context);
     if (audio == nullptr) {
@@ -330,6 +344,11 @@ constinit cvar::ConsoleCommand AudioGraphsCommand =
         .Help("Print sound graph statistics and each graph playback with its node and input "
               "counts");
 
+constinit cvar::ConsoleCommand AudioInputsCommand =
+    cvar::Command<&RunInputs>("audio.inputs")
+        .Help("Print microphone permission and each open audio capture with its format, state "
+              "and counters");
+
 constinit cvar::ConsoleCommand AudioBeatClocksCommand =
     cvar::Command<&RunBeatClocks>("audio.beatclocks")
         .Help("Print beat clocks: tempo, time signature, transport and pending commands");
@@ -345,7 +364,8 @@ Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
         &AudioStatsCommand,      &AudioPlaybacksCommand,   &AudioPlaybackCommand,
         &AudioBusesCommand,      &AudioCaptureCommand,     &AudioStopCaptureCommand,
         &AudioDevicesCommand,    &AudioDeviceCommand,      &AudioBeatClocksCommand,
-        &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand};
+        &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand,
+        &AudioInputsCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 

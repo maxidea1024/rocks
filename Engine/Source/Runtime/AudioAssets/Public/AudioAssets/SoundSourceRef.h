@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioCaptureStream.h>
 #include <Audio/AudioGenerator.h>
 #include <Audio/AudioSpatializer.h>
 #include <Audio/DistanceAttenuation.h>
@@ -146,6 +147,13 @@ public:
     // 재생 하나의 생성기를 만든다(제어 쪽 — 할당). 오류는 그 재생 시작 실패다.
     virtual Result<UniquePtr<audio::AudioGenerator>> Create(Allocator& allocator) noexcept = 0;
 
+    // 생성기가 늘 1배속으로 소비되어야 하는가다(3.57.45.4절 — 마이크 입력은 jitter·drift 조절이
+    // capture rate 소비를 전제로 한다). 참이면 엔진이 그 재생의 pitch를 1로 고정한다(사운드·분류·
+    // 모듈레이션·재생 pitch를 곱하지 않고, 재생 때 요청 pitch가 1이 아니면 Warning).
+    virtual bool FixedRate() const noexcept {
+        return false;
+    }
+
     // SoundGraph 팩토리면 그 팩토리다(엔진이 그래프 재생의 파라미터 접점·mix rate 인스턴스를 만든다
     // — 3.57.18절). 그 밖은 null이다.
     virtual soundgraph::SoundGraphGeneratorFactory* AsSoundGraph() noexcept {
@@ -157,6 +165,21 @@ public:
 // Create가 Busy다). 오류: queue null InvalidArgument, 할당 실패.
 ROCKS_AUDIOASSETS_API Result<SharedPtr<SoundGeneratorFactory>>
 MakePcmQueueFactory(SharedPtr<audio::AudioPcmQueue> queue, Allocator& allocator) noexcept;
+
+// 마이크 입력 팩토리다(3.57.45.6절 — UE UAudioCaptureComponent). Create는 stream의 생성기를 만든다
+// (stream 하나는 한 번에 소비자 하나: 앞 재생의 생성기나 reader가 남아 있으면 Busy, Closed면
+// InvalidArgument). 채널·rate는 stream 형식이고 FixedRate는 참이다. 오류: stream null
+// InvalidArgument, 할당 실패.
+//
+// 사용 예:
+//   auto stream = audio.OpenCapture(request, {});
+//   auto factory = MakeCaptureFactory(stream.Value(), allocator);
+//   SoundPlayable playable;
+//   playable.generator = factory.Value();
+//   auto sound = SoundSourceRef::TryCreate(allocator, playable);
+//   auto handle = audio.Play2D(sound.Value());     // 마이크 → 출력
+ROCKS_AUDIOASSETS_API Result<SharedPtr<SoundGeneratorFactory>>
+MakeCaptureFactory(SharedPtr<audio::AudioCaptureStream> stream, Allocator& allocator) noexcept;
 
 // 생성기 원본의 모듈레이터·모듈레이션 매개변수 표다(SoundGraph 에셋 표 순서 — 3.57.44절 f7c).
 // 에셋이 재생 스냅숏마다 만든다(모듈레이터는 새 serial — 편집한 설정이 다음 재생에 반영된다).
