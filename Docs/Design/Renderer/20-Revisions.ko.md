@@ -40,6 +40,7 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 113(2026-12-08): RS7b5 설계(30.3절) — 지정 cube·sky light 장면 몫(원본만 바꾸고 처리는 30.2절 pipeline, 컴포넌트 cubemap soft 참조·텍스처 렌더 캐시, 복사 CS 회전·아래 반구, 비실시간 sky light의 capture view 장면 몫).
 - 개정 112(2026-12-08): RS7b4 구현 기록(30.3절) — 장면 적재 뒤 찍기(pendingInstances·Wait section, Pending 메시 재찍기), 계획 단위 시험, 배열 확장 복사 시험, 기본 맵 sphere capture·기준 영상, 구·Sponza·남은 시험은 RS-T20.
 - 개정 111(2026-12-08): RS7b3b 구현 기록(30.3절) — 합성 셰이딩(Forward·Deferred·투명), cube array 묶음·검은 배열, D3D12 SRV 원본 힙 65536, capture 프레임 그림자 공유(RS-T19), 장면 E 합성 CPU 대조.
 - 개정 110(2026-12-08): RS7b3a 구현 기록(30.3절) — capture 데이터·판정 구를 광원 뒤에, 머리 두 벌(가상 셀), 먼 평면에 capture 거리, view 상수, GPU grid capture 시나리오.
