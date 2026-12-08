@@ -9,8 +9,10 @@
 namespace rocks {
 
 // 반사 캡처의 기반이다(UE UReflectionCaptureComponent — Docs/Design/EngineRuntime 27.6절). 생성자
-// Mobility는 Static이다(UE "실행 중 바꾸면 안 된다"). 데이터만 있다: 캡처·렌더(RS 단계) 연결 전에는
-// 아무것도 하지 않는다. 파생: Sphere·Box·PlaneReflectionCaptureComponent.
+// Mobility는 Static이다(UE "실행 중 바꾸면 안 된다"). 렌더 연결(Docs/Design/Renderer 30.3절 RS7b):
+// 보이면 렌더 장면에 항목 하나를 넣고(RenderLightScene — 광원·안개와 같은 접점), 렌더러가 장면에
+// 들어오거나 값이 바뀔 때 다시 찍는다. 파생: Sphere·Box·PlaneReflectionCaptureComponent(Plane은
+// 렌더 미지원 — RS-T18).
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract)
@@ -84,6 +86,17 @@ public:
     // 영향 경계 구 반지름(cm)이다(UE GetInfluenceBoundingRadius — 파생마다 다르다).
     virtual double InfluenceBoundingRadius() const noexcept = 0;
 
+    // 렌더 장면에 항목이 있는가다(시험·진단).
+    bool HasRenderCapture() const noexcept {
+        return renderCaptureGeneration_ != 0;
+    }
+
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "sourceType", Edit, Category = "Reflection Capture",
                    DisplayName = "Reflection Source Type",
@@ -118,6 +131,9 @@ private:
                    ShowIf = "runtimeCapture && maxViewDistance > 0",
                    Help = "Use the max view distance as the far plane of runtime captures.")
     bool finiteFarPlane_ = false;
+    // 렌더 장면 항목 handle이다(RenderLightScene::AddLight — generation 0이면 없음).
+    ROCKS_NATIVE() uint32 renderCaptureIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderCaptureGeneration_ = 0;
 };
 
 } // namespace rocks

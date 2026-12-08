@@ -2,6 +2,8 @@
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Base/NumericLimits.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Guid.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
@@ -12,6 +14,8 @@
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldBody/WorldBody.h>
+
+#include "PrefabOverrideApply.h"
 
 // 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
 // 여럿 — 일괄 spawn이 노드 합 한도로 나눈 단위)은 transaction 하나로 만들고 Commit 한 번에 공개한
@@ -101,7 +105,7 @@ struct PrefabSpawnAccess {
 
     // 인자 하나를 본다(묶음 전체를 먼저 본다 — 아무것도 바꾸지 않는다).
     static Result<void> CheckParams(const SpawnPrefabParams& params) noexcept {
-        if (params.tracked || params.overrides != nullptr) {
+        if (params.tracked) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
@@ -143,6 +147,41 @@ struct PrefabSpawnAccess {
         const usize rootCount = rootNodes.Size();
         if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+        }
+
+        // 0. override 대응(13.6절 1 — 같은 집합 포인터는 대응 하나). planOf[instance]는 plans 위치
+        // + 1이고 0은 override 없음이다.
+        // 집합 포인터 → plans 위치 + 1 색인이라 서로 다른 집합이 많아도 선형이다.
+        Array<UniquePtr<prefab_override_apply::OverridePlan>> plans(allocator);
+        Array<uint32> planOf(allocator);
+        HashMap<uptr, uint32> planIndex(allocator);
+        if (!planOf.TryResize(count)) {
+            return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+        }
+
+        for (usize instance = 0; instance < count; ++instance) {
+            const PrefabOverrideSet* set = params[instance].overrides;
+            if (set == nullptr) {
+                continue;
+            }
+
+            if (const uint32* known = planIndex.Find(reinterpret_cast<uptr>(set))) {
+                planOf[instance] = *known;
+                continue;
+            }
+
+            auto made =
+                UniquePtr<prefab_override_apply::OverridePlan>::TryMake(allocator, allocator);
+            if (!made || !plans.TryPushBack(Move(made.Value())) ||
+                !prefab_override_apply::BuildOverridePlan(archetype, *set,
+                                                          *plans[plans.Size() - 1])) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            planOf[instance] = static_cast<uint32>(plans.Size());
+            if (!planIndex.Insert(reinterpret_cast<uptr>(set), planOf[instance])) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
         }
 
         // 1. 파생 Entity ID(root 순서)와 이미 있는 인스턴스(첫 ID) 확인.
@@ -214,18 +253,55 @@ struct PrefabSpawnAccess {
         load.judged = &archetype.Judged();
         load.label = "Prefab body";
         load.diagnostic = &code;
+        // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
+        prefab_override_apply::SpawnRequiredHooks requiredHooks;
+        load.hooks = &requiredHooks;
         const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
         Array<UniquePtr<WorldBodyStage>> stages(allocator);
         Array<ObjectHandle> roots(allocator);
-        if (!stages.TryReserve(count) || !roots.TryReserve(count * rootCount)) {
+        Array<UniquePtr<prefab_override_apply::OverrideApply>> applies(allocator);
+        if (!stages.TryReserve(count) || !roots.TryReserve(count * rootCount) ||
+            !applies.TryReserve(count)) {
             return failIdle(ErrorCode::OutOfMemory);
         }
 
+        // 수신자 없는 인스턴스의 override 진단은 끝날 때(성공·실패 모두) 로그로 남긴다.
+        struct IssueLog {
+            Array<UniquePtr<prefab_override_apply::OverrideApply>>& applies;
+            AssetId asset;
+            ~IssueLog() {
+                for (const UniquePtr<prefab_override_apply::OverrideApply>& apply : applies) {
+                    apply->LogLocalIssues(asset);
+                }
+            }
+        } issueLog{applies, asset};
+        prefab_override_apply::OverrideApply* current = nullptr;
         auto failBody = [&](ErrorCode error) noexcept {
             Release(prefabs, slot.Value(), 0);
-            return SpawnFail<void>(failure, error, asset, code);
+            const AssetDiagnosticCode cause =
+                current != nullptr && current->FailureCode() != AssetDiagnosticCode::None
+                    ? current->FailureCode()
+                    : code;
+            return SpawnFail<void>(failure, error, asset, cause);
         };
         for (usize instance = 0; instance < count; ++instance) {
+            load.afterApply = nullptr;
+            load.afterApplyUser = nullptr;
+            current = nullptr;
+            if (planOf[instance] != 0) {
+                auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
+                    allocator, allocator, world.Objects(), world.Access(),
+                    *plans[planOf[instance] - 1], SpawnSkippedFlags, params[instance].issues);
+                if (!apply) {
+                    return failBody(apply.Error());
+                }
+
+                current = apply.Value().Get();
+                (void)applies.TryPushBack(Move(apply.Value()));
+                load.afterApply = &prefab_override_apply::OverrideApply::AfterApply;
+                load.afterApplyUser = current;
+            }
+
             auto stage = BeginWorldBody(allocator, world.Objects(), world.Objects().Types(),
                                         world.Access(), archetype.Body(), tables, load);
             if (!stage) {
@@ -255,6 +331,7 @@ struct PrefabSpawnAccess {
             (void)stages.TryPushBack(Move(stage.Value()));
         }
 
+        current = nullptr;
         Array<RootRef<Object>> held(allocator);
         if (!held.TryResize(roots.Size())) {
             (void)transaction.Fail(ErrorCode::OutOfMemory);
@@ -370,23 +447,71 @@ struct PrefabSpawnAccess {
     }
 
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
+    // overrides 집합마다 검증을 한 번 한다(13.6절 1 — 같은 포인터는 앞 인스턴스가 봤다: seen).
+    // failure는 검증 진단을 받는다.
+    static Result<void> CheckOverrides(Allocator& allocator, const SpawnPrefabParams& param,
+                                       HashSet<uptr>& seen, AssetDiagnostic* failure) noexcept {
+        const PrefabOverrideSet* set = param.overrides;
+        if (set == nullptr) {
+            return Result<void>::Success();
+        }
+
+        auto added = seen.Add(reinterpret_cast<uptr>(set));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() == InsertOutcome::AlreadyPresent) {
+            return Result<void>::Success();
+        }
+
+        if (auto valid =
+                ValidatePrefabOverrideSet(allocator, *set, PrefabOverrideSource::Caller, failure);
+            !valid) {
+            return valid;
+        }
+
+        // PF4d1은 원형 노드의 값·key 항목만 적용한다(삭제는 d2, 추가 노드는 d3).
+        if (!set->added.IsEmpty() || !set->removed.IsEmpty()) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab override sets with added or removed nodes are not supported yet");
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<void>::Success();
+    }
+
     static Result<void> PrepareResults(Allocator& allocator, Span<const SpawnPrefabParams> params,
-                                       Array<PrefabSpawnResult>& out) noexcept {
+                                       Array<PrefabSpawnResult>& out,
+                                       AssetDiagnostic* failure) noexcept {
         out.Clear();
         if (!out.TryReserve(params.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        for (usize index = 0; index < params.Size(); ++index) {
-            if (auto checked = CheckParams(params[index]); !checked) {
+        // 집합 포인터·지정 instanceGuid 중복은 해시로 본다(큰 묶음도 선형).
+        HashSet<uptr> seenSets(allocator);
+        HashSet<Guid> givenGuids(allocator);
+        for (const SpawnPrefabParams& param : params) {
+            if (auto checked = CheckParams(param); !checked) {
                 return checked;
             }
 
-            const Guid given = params[index].instanceGuid;
-            for (usize earlier = 0; earlier < index && given != Guid{}; ++earlier) {
-                if (params[earlier].instanceGuid == given) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
+            if (auto checked = CheckOverrides(allocator, param, seenSets, failure); !checked) {
+                return checked;
+            }
+
+            if (param.instanceGuid == Guid{}) {
+                continue;
+            }
+
+            auto added = givenGuids.Add(param.instanceGuid);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            if (added.Value() == InsertOutcome::AlreadyPresent) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }
 
@@ -666,9 +791,11 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
 
     Array<PrefabSpawnResult> results(prefabs.GetAllocator());
     const Span<const SpawnPrefabParams> one(&params, 1);
-    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results);
+    AssetDiagnostic checked;
+    if (auto prepared =
+            PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results, &checked);
         !prepared) {
-        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), lease.Asset());
+        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), lease.Asset(), checked.code);
     }
 
     usize done = 0;
@@ -686,10 +813,12 @@ Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
                               AssetDiagnostic* failure) noexcept {
     ClearFailure(failure);
     out.Clear();
-    if (auto prepared = PrefabSpawnAccess::PrepareResults(out.GetAllocator(), params, out);
+    AssetDiagnostic checked;
+    if (auto prepared =
+            PrefabSpawnAccess::PrepareResults(out.GetAllocator(), params, out, &checked);
         !prepared) {
         out.Clear();
-        return SpawnFail<void>(failure, prepared.Error(), lease.Asset());
+        return SpawnFail<void>(failure, prepared.Error(), lease.Asset(), checked.code);
     }
 
     if (params.IsEmpty()) {
@@ -737,9 +866,11 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld& prefabs,
 
     Array<PrefabSpawnResult> results(prefabs.GetAllocator());
     const Span<const SpawnPrefabParams> one(&params, 1);
-    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results);
+    AssetDiagnostic checked;
+    if (auto prepared =
+            PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results, &checked);
         !prepared) {
-        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), value.Asset());
+        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), value.Asset(), checked.code);
     }
 
     usize done = 0;

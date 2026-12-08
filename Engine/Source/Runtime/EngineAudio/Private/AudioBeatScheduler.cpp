@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Memory.h>
 
 namespace rocks::engine_audio_detail {
 
@@ -17,13 +18,6 @@ constexpr uint64 BeatNoFrame = NumericLimits<uint64>::Max();
 bool IsClockAltering(BeatQuantizedKind kind) noexcept {
     return kind == BeatQuantizedKind::TempoChange || kind == BeatQuantizedKind::TransportReset ||
            kind == BeatQuantizedKind::StartOther;
-}
-
-// 박자표 구간 기준 tick 비교 허용 오차다(BeatClockMath의 격자 오차와 같은 크기).
-constexpr double BeatSectionEpsilon = 1e-9;
-
-bool IsHold(double framesPerTick) noexcept {
-    return !(framesPerTick > 0.0);
 }
 
 } // namespace
@@ -60,6 +54,21 @@ void BeatScheduler::Initialize(uint32 sampleRate) noexcept {
     lastLateCommands_ = 0;
     deferredEvents_ = 0;
     droppedEvents_ = 0;
+}
+
+bool BeatScheduler::ViewClock(uint32 slot, BeatClockView& out) const noexcept {
+    if (slot >= MaxBeatClocks || !clocks_[slot].live) {
+        return false;
+    }
+
+    const Clock& clock = clocks_[slot];
+    out.id = BeatClockId{slot, clock.generation};
+    out.scene = clock.scene;
+    out.sceneEpoch = clock.sceneEpoch;
+    out.name = StringView(clock.name, clock.nameBytes);
+    out.running = clock.state == BeatClockRunState::Running;
+    out.timeline = &clock.timeline;
+    return true;
 }
 
 uint32 BeatScheduler::PendingCount() const noexcept {
@@ -110,66 +119,24 @@ void BeatScheduler::PushCommandEvent(Array<BeatEventRecord>& events, const Pendi
 // --- 시간축 ---
 
 uint32 BeatScheduler::SegmentIndexAt(const Clock& clock, uint64 frame) const noexcept {
-    uint32 index = 0;
-    for (uint32 segment = 1; segment < clock.segmentCount; ++segment) {
-        if (clock.segments[segment].startFrame <= frame) {
-            index = segment;
-        }
-    }
-
-    return index;
+    return audio::BeatTimelineSegmentAt(clock.timeline, frame);
 }
 
 const BeatScheduler::Section& BeatScheduler::SectionAt(const Clock& clock,
                                                        uint64 frame) const noexcept {
-    uint32 index = 0;
-    for (uint32 section = 1; section < clock.sectionCount; ++section) {
-        if (clock.sections[section].startFrame <= frame) {
-            index = section;
-        }
-    }
-
-    return clock.sections[index];
+    return audio::BeatTimelineSectionAt(clock.timeline, frame);
 }
 
 double BeatScheduler::TicksAt(const Clock& clock, uint64 frame) const noexcept {
-    if (clock.segmentCount == 0) {
-        return 0.0;
-    }
-
-    const Segment& segment = clock.segments[SegmentIndexAt(clock, frame)];
-    if (IsHold(segment.framesPerTick) || frame <= segment.startFrame) {
-        return segment.startTicks;
-    }
-
-    return audio::BeatTicksAtFrame(
-        audio::BeatTempoSegment{segment.startFrame, segment.startTicks, segment.framesPerTick},
-        frame);
+    return audio::BeatTimelineTicksAt(clock.timeline, frame);
 }
 
 uint64 BeatScheduler::ElapsedAt(const Clock& clock, uint64 frame) const noexcept {
-    if (clock.segmentCount == 0) {
-        return 0;
-    }
-
-    const Segment& segment = clock.segments[SegmentIndexAt(clock, frame)];
-    if (IsHold(segment.framesPerTick) || frame <= segment.startFrame) {
-        return segment.elapsedFrames;
-    }
-
-    return segment.elapsedFrames + (frame - segment.startFrame);
+    return audio::BeatTimelineElapsedAt(clock.timeline, frame);
 }
 
 double BeatScheduler::FramesPerTickAt(const Clock& clock, uint64 frame) const noexcept {
-    double framesPerTick = clock.restFramesPerTick;
-    for (uint32 index = 0; index < clock.segmentCount; ++index) {
-        const Segment& segment = clock.segments[index];
-        if (segment.startFrame <= frame && !IsHold(segment.framesPerTick)) {
-            framesPerTick = segment.framesPerTick;
-        }
-    }
-
-    return framesPerTick;
+    return audio::BeatTimelineFramesPerTickAt(clock.timeline, frame, clock.restFramesPerTick);
 }
 
 void BeatScheduler::InsertSegment(Clock& clock, const Segment& segment) noexcept {
@@ -177,27 +144,27 @@ void BeatScheduler::InsertSegment(Clock& clock, const Segment& segment) noexcept
     Segment later[MaxBeatTempoSegments];
     uint32 laterCount = 0;
     uint32 kept = 0;
-    for (uint32 index = 0; index < clock.segmentCount; ++index) {
-        const Segment& existing = clock.segments[index];
+    for (uint32 index = 0; index < clock.timeline.segmentCount; ++index) {
+        const Segment& existing = clock.timeline.segments[index];
         if (existing.startFrame < segment.startFrame) {
-            clock.segments[kept++] = existing;
+            clock.timeline.segments[kept++] = existing;
         } else if (existing.startFrame > segment.startFrame) {
             later[laterCount++] = existing;
         }
     }
 
-    clock.segmentCount = kept;
+    clock.timeline.segmentCount = kept;
     const auto append = [&clock](const Segment& next) noexcept {
-        if (clock.segmentCount == MaxBeatTempoSegments) {
+        if (clock.timeline.segmentCount == MaxBeatTempoSegments) {
             // 가장 오래된(지난) 구간을 버린다.
-            for (uint32 index = 1; index < clock.segmentCount; ++index) {
-                clock.segments[index - 1] = clock.segments[index];
+            for (uint32 index = 1; index < clock.timeline.segmentCount; ++index) {
+                clock.timeline.segments[index - 1] = clock.timeline.segments[index];
             }
 
-            --clock.segmentCount;
+            --clock.timeline.segmentCount;
         }
 
-        clock.segments[clock.segmentCount++] = next;
+        clock.timeline.segments[clock.timeline.segmentCount++] = next;
     };
 
     append(segment);
@@ -214,158 +181,44 @@ void BeatScheduler::InsertSegment(Clock& clock, const Segment& segment) noexcept
 
 void BeatScheduler::InsertSection(Clock& clock, const Section& section) noexcept {
     uint32 kept = 0;
-    for (uint32 index = 0; index < clock.sectionCount; ++index) {
-        if (clock.sections[index].startFrame < section.startFrame) {
-            clock.sections[kept++] = clock.sections[index];
+    for (uint32 index = 0; index < clock.timeline.sectionCount; ++index) {
+        if (clock.timeline.sections[index].startFrame < section.startFrame) {
+            clock.timeline.sections[kept++] = clock.timeline.sections[index];
         }
     }
 
     if (kept == MaxBeatSignatureSections) {
         for (uint32 index = 1; index < kept; ++index) {
-            clock.sections[index - 1] = clock.sections[index];
+            clock.timeline.sections[index - 1] = clock.timeline.sections[index];
         }
 
         --kept;
     }
 
-    clock.sections[kept++] = section;
-    clock.sectionCount = kept;
+    clock.timeline.sections[kept++] = section;
+    clock.timeline.sectionCount = kept;
 }
 
 bool BeatScheduler::NextBoundary(const Clock& clock, const audio::BeatBoundary& boundary,
                                  uint64 fromFrame, uint64& out) const noexcept {
-    if (clock.state != BeatClockRunState::Running || clock.segmentCount == 0) {
+    if (clock.state != BeatClockRunState::Running) {
         return false;
     }
 
-    // 경계는 tick 영역에서 센다(tempo 구간은 tick 흐름을 바꾸지 않으므로 tick → frame 변환만 한다).
-    // 박자표 구간 시작은 경계 하나로 세고 남은 multiplier를 새 박자표로 잇는다. transport 재설정
-    // frame을 넘으면 그 frame에서 transport 0 규칙으로 다시 센다. 첫 구간 앞(미래 시작)이면 그
-    // 시작에서 찾는다.
-    uint64 from =
-        fromFrame < clock.segments[0].startFrame ? clock.segments[0].startFrame : fromFrame;
-    audio::BeatBoundary remaining = boundary;
-    for (uint32 attempt = 0; attempt <= MaxBeatTempoSegments + MaxBeatSignatureSections;
-         ++attempt) {
-        uint32 index = SegmentIndexAt(clock, from);
-        // 멈춤 구간이면 다음 실행 구간 시작에서 찾는다.
-        while (index < clock.segmentCount && IsHold(clock.segments[index].framesPerTick)) {
-            ++index;
-        }
-
-        if (index == clock.segmentCount) {
-            return false;
-        }
-
-        const Segment& segment = clock.segments[index];
-        from = from < segment.startFrame ? segment.startFrame : from;
-        const bool transportZero = segment.transportStart && from == segment.startFrame;
-        const double ticks = TicksAt(clock, from);
-        // 반 frame 앞에서 찾아 from으로 반올림되는 경계를 포함한다.
-        const double search = transportZero ? ticks : ticks - 0.5 / segment.framesPerTick;
-
-        // 이 transport 안의 다음 박자표 구간(기준 tick)과 다음 transport 재설정 frame이 경계다.
-        uint64 resetFrame = BeatNoFrame;
-        for (uint32 other = index + 1; other < clock.segmentCount; ++other) {
-            if (clock.segments[other].transportStart && clock.segments[other].startFrame > from) {
-                resetFrame = clock.segments[other].startFrame;
-                break;
-            }
-        }
-
-        const Section& section = SectionAt(clock, from);
-        const Section* nextSection = nullptr;
-        for (uint32 other = 0; other < clock.sectionCount; ++other) {
-            const Section& candidate = clock.sections[other];
-            if (candidate.startFrame > from && candidate.startFrame < resetFrame &&
-                (nextSection == nullptr || candidate.startFrame < nextSection->startFrame)) {
-                nextSection = &candidate;
-            }
-        }
-
-        const double target =
-            audio::NextBoundaryTicks(section.info, remaining, search, transportZero);
-        if (nextSection != nullptr &&
-            target >= nextSection->info.anchorTicks - BeatSectionEpsilon) {
-            // 박자표 구간을 넘는다: 새 박자표에서 기준점(bar 시작)을 첫 격자점으로 포함해 다시
-            // 센다. CurrentTimeRelative는 옛 박자표에서 기준점 앞까지 지난 경계 수만큼 multiplier를
-            // 줄인다 (BarRelative·TransportRelative는 위치가 절대라 그대로).
-            if (remaining.reference == audio::BeatReference::CurrentTimeRelative) {
-                audio::BeatBoundary single = remaining;
-                single.multiplier = 1.0f;
-                double cursor = search;
-                bool zero = transportZero;
-                float passed = 0.0f;
-                for (float step = 0.0f; step + 1.0f < remaining.multiplier; step += 1.0f) {
-                    const double point =
-                        audio::NextBoundaryTicks(section.info, single, cursor, zero);
-                    if (point >= nextSection->info.anchorTicks - BeatSectionEpsilon) {
-                        break;
-                    }
-
-                    passed += 1.0f;
-                    cursor = point;
-                    zero = false;
-                }
-
-                remaining.multiplier -= passed;
-            }
-
-            remaining.fireOnClockStart = false;
-            from = nextSection->startFrame;
-            continue;
-        }
-
-        uint64 frame = 0;
-        if (!FrameAtTicks(clock, target, from, frame)) {
-            return false;
-        }
-
-        if (frame >= resetFrame) {
-            // transport 재설정을 넘는다: 그 frame에서 다시 센다.
-            from = resetFrame;
-            continue;
-        }
-
-        out = frame;
-        return true;
-    }
-
-    return false;
+    return audio::BeatTimelineNextBoundary(clock.timeline, boundary, fromFrame, out);
 }
 
 bool BeatScheduler::FrameAtTicks(const Clock& clock, double ticks, uint64 fromFrame,
                                  uint64& out) const noexcept {
-    if (clock.segmentCount == 0) {
-        return false;
-    }
-
-    for (uint32 index = SegmentIndexAt(clock, fromFrame); index < clock.segmentCount; ++index) {
-        const Segment& segment = clock.segments[index];
-        if (IsHold(segment.framesPerTick)) {
-            continue;
-        }
-
-        const uint64 limit =
-            index + 1 < clock.segmentCount ? clock.segments[index + 1].startFrame : BeatNoFrame;
-        const uint64 frame = audio::BeatFrameAtTicks(
-            audio::BeatTempoSegment{segment.startFrame, segment.startTicks, segment.framesPerTick},
-            ticks);
-        if (frame < limit) {
-            out = frame < fromFrame ? fromFrame : frame;
-            return true;
-        }
-    }
-
-    return false;
+    return audio::BeatTimelineFrameAtTicks(clock.timeline, ticks, fromFrame, out);
 }
 
 audio::BeatTransport BeatScheduler::TransportAt(const Clock& clock, uint64 frame) const noexcept {
-    if (clock.sectionCount == 0 || clock.state == BeatClockRunState::Stopped) {
+    if (clock.state == BeatClockRunState::Stopped) {
         return audio::BeatTransport{};
     }
 
-    return audio::BeatTransportAt(SectionAt(clock, frame).info, TicksAt(clock, frame));
+    return audio::BeatTimelineTransportAt(clock.timeline, frame);
 }
 
 uint64 BeatScheduler::AnticipationFrames(const Clock& clock,
@@ -376,7 +229,7 @@ uint64 BeatScheduler::AnticipationFrames(const Clock& clock,
             offset.milliseconds * static_cast<double>(sampleRate_) / BeatMillisecondsPerSecondValue;
     }
 
-    if (offset.note != audio::BeatQuantization::None && clock.sectionCount != 0) {
+    if (offset.note != audio::BeatQuantization::None && clock.timeline.sectionCount != 0) {
         const float multiplier = offset.noteMultiplier > 0.0f ? offset.noteMultiplier : 0.0f;
         frames +=
             audio::BeatQuantizationTicks(SectionAt(clock, schedulingFrame_).info, offset.note) *
@@ -425,18 +278,19 @@ void BeatScheduler::EmitRevocations(Array<BeatEventRecord>& events) noexcept {
 void BeatScheduler::StartClock(Clock& clock, uint64 frame) noexcept {
     clock.state = BeatClockRunState::Running;
     const double framesPerTick = clock.restFramesPerTick;
-    clock.segmentCount = 1;
-    clock.segments[0] = Segment{frame, 0.0, framesPerTick, true, 0};
+    clock.timeline.segmentCount = 1;
+    clock.timeline.segments[0] = Segment{frame, 0.0, framesPerTick, true, 0};
     const audio::BeatTimeSignature signature =
-        clock.deferredSection     ? clock.deferred.signature
-        : clock.sectionCount != 0 ? clock.sections[clock.sectionCount - 1].signature
-                                  : audio::BeatTimeSignature{};
+        clock.deferredSection ? clock.deferred.signature
+        : clock.timeline.sectionCount != 0
+            ? clock.timeline.sections[clock.timeline.sectionCount - 1].signature
+            : audio::BeatTimeSignature{};
     clock.deferredSection = false;
-    clock.sectionCount = 1;
-    clock.sections[0] = Section{};
-    clock.sections[0].startFrame = frame;
-    clock.sections[0].signature = signature;
-    (void)audio::BuildBeatSignature(signature, clock.sections[0].info);
+    clock.timeline.sectionCount = 1;
+    clock.timeline.sections[0] = Section{};
+    clock.timeline.sections[0].startFrame = frame;
+    clock.timeline.sections[0].signature = signature;
+    (void)audio::BuildBeatSignature(signature, clock.timeline.sections[0].info);
     ++clock.transportEpoch;
     const uint32 slot = SlotOf(clock);
     for (Subscription& subscription : subscriptions_) {
@@ -476,7 +330,7 @@ void BeatScheduler::UncommitFuture(uint32 slot, uint64 frame, bool cancel,
 
 void BeatScheduler::PauseClock(Clock& clock, uint64 frame,
                                Array<BeatEventRecord>& events) noexcept {
-    if (clock.state != BeatClockRunState::Running || clock.segmentCount == 0) {
+    if (clock.state != BeatClockRunState::Running || clock.timeline.segmentCount == 0) {
         return;
     }
 
@@ -485,21 +339,21 @@ void BeatScheduler::PauseClock(Clock& clock, uint64 frame,
     UncommitFuture(slot, frame, false, events);
     // 그 뒤 구간(확정된 미래 효과)을 걷어 내고 멈춤 구간을 연다.
     uint32 kept = 0;
-    for (uint32 index = 0; index < clock.segmentCount; ++index) {
-        if (clock.segments[index].startFrame <= frame) {
-            clock.segments[kept++] = clock.segments[index];
+    for (uint32 index = 0; index < clock.timeline.segmentCount; ++index) {
+        if (clock.timeline.segments[index].startFrame <= frame) {
+            clock.timeline.segments[kept++] = clock.timeline.segments[index];
         }
     }
 
-    clock.segmentCount = kept;
+    clock.timeline.segmentCount = kept;
     uint32 keptSections = 0;
-    for (uint32 index = 0; index < clock.sectionCount; ++index) {
-        if (clock.sections[index].startFrame <= frame || keptSections == 0) {
-            clock.sections[keptSections++] = clock.sections[index];
+    for (uint32 index = 0; index < clock.timeline.sectionCount; ++index) {
+        if (clock.timeline.sections[index].startFrame <= frame || keptSections == 0) {
+            clock.timeline.sections[keptSections++] = clock.timeline.sections[index];
         }
     }
 
-    clock.sectionCount = keptSections;
+    clock.timeline.sectionCount = keptSections;
     clock.restFramesPerTick = FramesPerTickAt(clock, frame);
     InsertSegment(clock,
                   Segment{frame, TicksAt(clock, frame), 0.0, false, ElapsedAt(clock, frame)});
@@ -539,13 +393,13 @@ void BeatScheduler::StopClock(uint32 slot, bool cancelPending,
                               Array<BeatEventRecord>& events) noexcept {
     Clock& clock = clocks_[slot];
     Revoke(slot, schedulingFrame_ > 0 ? schedulingFrame_ - 1 : 0);
-    if (clock.segmentCount != 0) {
+    if (clock.timeline.segmentCount != 0) {
         clock.restFramesPerTick = FramesPerTickAt(clock, schedulingFrame_);
     }
 
     UncommitFuture(slot, schedulingFrame_ > 0 ? schedulingFrame_ - 1 : 0, cancelPending, events);
     clock.state = BeatClockRunState::Stopped;
-    clock.segmentCount = 0;
+    clock.timeline.segmentCount = 0;
     clock.userPaused = false;
     for (Pending& pending : pending_) {
         if (!pending.live || pending.clock != slot || pending.committed) {
@@ -588,10 +442,10 @@ void BeatScheduler::ApplySignature(uint32 slot,
         return;
     }
 
-    if (clock.state == BeatClockRunState::Stopped || clock.sectionCount == 0) {
+    if (clock.state == BeatClockRunState::Stopped || clock.timeline.sectionCount == 0) {
         // 정지: 다음 Start가 이 박자표로 연다.
-        clock.sections[0] = section;
-        clock.sectionCount = 1;
+        clock.timeline.sections[0] = section;
+        clock.timeline.sectionCount = 1;
         clock.deferredSection = false;
         return;
     }
@@ -726,11 +580,13 @@ void BeatScheduler::ApplyCommand(const BeatControlCommand& command,
         clock.generation = command.clock.generation;
         clock.scene = command.scene;
         clock.sceneEpoch = command.sceneEpoch;
+        clock.nameBytes = command.nameBytes <= MaxBeatClockNameBytes ? command.nameBytes : 0u;
+        platform::MemoryCopy(clock.name, command.name, clock.nameBytes);
         clock.runWhilePaused = command.runWhilePaused;
         clock.restFramesPerTick = audio::FramesPerTickOf(command.tempo, sampleRate_);
-        clock.sectionCount = 1;
-        clock.sections[0].signature = command.signature;
-        (void)audio::BuildBeatSignature(command.signature, clock.sections[0].info);
+        clock.timeline.sectionCount = 1;
+        clock.timeline.sections[0].signature = command.signature;
+        (void)audio::BuildBeatSignature(command.signature, clock.timeline.sections[0].info);
         return;
     }
 
@@ -879,12 +735,12 @@ void BeatScheduler::ApplyCommitted(Pending& pending, Array<BeatEventRecord>& eve
         break;
     case BeatQuantizedKind::TempoChange:
     case BeatQuantizedKind::TransportReset: {
-        if (clock.state != BeatClockRunState::Running || clock.segmentCount == 0) {
+        if (clock.state != BeatClockRunState::Running || clock.timeline.segmentCount == 0) {
             break;
         }
 
         const bool reset = pending.kind == BeatQuantizedKind::TransportReset;
-        const Segment& current = clock.segments[SegmentIndexAt(clock, at)];
+        const Segment& current = clock.timeline.segments[SegmentIndexAt(clock, at)];
         const double framesPerTick =
             reset ? FramesPerTickAt(clock, at) : audio::FramesPerTickOf(pending.tempo, sampleRate_);
         Segment next;
@@ -1118,20 +974,20 @@ void BeatScheduler::EmitMetronome(Array<BeatEventRecord>& events) noexcept {
 // --- 묶음 ---
 
 void BeatScheduler::Prune(Clock& clock, uint64 frame) noexcept {
-    while (clock.segmentCount >= 2 && clock.segments[1].startFrame <= frame) {
-        for (uint32 index = 1; index < clock.segmentCount; ++index) {
-            clock.segments[index - 1] = clock.segments[index];
+    while (clock.timeline.segmentCount >= 2 && clock.timeline.segments[1].startFrame <= frame) {
+        for (uint32 index = 1; index < clock.timeline.segmentCount; ++index) {
+            clock.timeline.segments[index - 1] = clock.timeline.segments[index];
         }
 
-        --clock.segmentCount;
+        --clock.timeline.segmentCount;
     }
 
-    while (clock.sectionCount >= 2 && clock.sections[1].startFrame <= frame) {
-        for (uint32 index = 1; index < clock.sectionCount; ++index) {
-            clock.sections[index - 1] = clock.sections[index];
+    while (clock.timeline.sectionCount >= 2 && clock.timeline.sections[1].startFrame <= frame) {
+        for (uint32 index = 1; index < clock.timeline.sectionCount; ++index) {
+            clock.timeline.sections[index - 1] = clock.timeline.sections[index];
         }
 
-        --clock.sectionCount;
+        --clock.timeline.sectionCount;
     }
 }
 
@@ -1150,14 +1006,14 @@ void BeatScheduler::WriteSnapshots(const BeatFrameContext& frames,
         snapshot.controlNanoseconds = frames.controlNanoseconds;
         BeatClockInfo& info = snapshot.info;
         info.state = clock.state;
-        info.framesPerTick = clock.segmentCount != 0
+        info.framesPerTick = clock.timeline.segmentCount != 0
                                  ? FramesPerTickAt(clock, frames.completedMixFrame)
                                  : clock.restFramesPerTick;
         info.beatsPerMinute =
             info.framesPerTick > 0.0
                 ? BeatBpmNumerator * static_cast<double>(sampleRate_) / info.framesPerTick
                 : 0.0;
-        if (clock.sectionCount != 0) {
+        if (clock.timeline.sectionCount != 0) {
             info.signature = SectionAt(clock, frames.completedMixFrame).signature;
         }
 
@@ -1165,7 +1021,7 @@ void BeatScheduler::WriteSnapshots(const BeatFrameContext& frames,
         info.audibleMixFrame = frames.audibleMixFrame;
         info.renderTransport = TransportAt(clock, frames.completedMixFrame);
         info.audibleTransport = TransportAt(clock, frames.audibleMixFrame);
-        if (clock.state != BeatClockRunState::Stopped && clock.sectionCount != 0) {
+        if (clock.state != BeatClockRunState::Stopped && clock.timeline.sectionCount != 0) {
             info.audibleTicks = TicksAt(clock, frames.audibleMixFrame);
             info.anchorTicks = SectionAt(clock, frames.audibleMixFrame).info.anchorTicks;
         }

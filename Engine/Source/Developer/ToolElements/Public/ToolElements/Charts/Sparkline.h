@@ -34,7 +34,7 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 private:
     void Rebuild() noexcept;

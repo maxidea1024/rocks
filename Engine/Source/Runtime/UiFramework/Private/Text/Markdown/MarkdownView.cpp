@@ -295,8 +295,8 @@ bool MarkdownView::HandleLink(const RichTextLink& link) noexcept {
     return false;
 }
 
-StringView MarkdownView::DefaultAccessibleText() const noexcept {
-    return document_ ? document_->AccessibleText() : StringView{};
+Text MarkdownView::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(document_ ? document_->AccessibleText() : StringView{});
 }
 
 Result<void> MarkdownView::TryAddChild(const SharedPtr<Element>&) noexcept {

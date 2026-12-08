@@ -5,6 +5,47 @@
   "TracePresets": {
     "default": ["cpu", "task", "gpu", "frame", "log", "mark", "counter"]
   },
+  // Cinematic camera presets (Docs/Design/EngineRuntime/37-CameraSystem.ko.md section 37.11.2): the same presets as
+  // UE 5.8 BaseEngine.ini [/Script/CinematicCamera.CineCameraSettings]. Lengths are in mm.
+  "CinematicCamera": {
+    "filmbackPresets": [
+      { "name": "16:9 Film", "filmbackSettings": { "sensorWidth": 24.0, "sensorHeight": 13.5 } },
+      { "name": "16:9 Digital Film", "filmbackSettings": { "sensorWidth": 23.76, "sensorHeight": 13.365 } },
+      { "name": "16:9 DSLR", "filmbackSettings": { "sensorWidth": 36, "sensorHeight": 20.25 } },
+      { "name": "Super 8mm", "filmbackSettings": { "sensorWidth": 5.79, "sensorHeight": 4.01 } },
+      { "name": "Super 16mm", "filmbackSettings": { "sensorWidth": 12.52, "sensorHeight": 7.58 } },
+      { "name": "Super 35mm", "filmbackSettings": { "sensorWidth": 24.89, "sensorHeight": 18.66 } },
+      { "name": "35mm Academy", "filmbackSettings": { "sensorWidth": 21.946, "sensorHeight": 16.002 } },
+      { "name": "35mm Full Aperture", "filmbackSettings": { "sensorWidth": 24.892, "sensorHeight": 18.9121 } },
+      { "name": "35mm VistaVision", "filmbackSettings": { "sensorWidth": 37.719, "sensorHeight": 25.146 } },
+      { "name": "IMAX 70mm", "filmbackSettings": { "sensorWidth": 70.41, "sensorHeight": 56.63 } },
+      { "name": "APS-C (Canon)", "filmbackSettings": { "sensorWidth": 22.2, "sensorHeight": 14.8 } },
+      { "name": "Full Frame DSLR", "filmbackSettings": { "sensorWidth": 36, "sensorHeight": 24 } },
+      { "name": "Micro Four Thirds", "filmbackSettings": { "sensorWidth": 17.3, "sensorHeight": 13 } }
+    ],
+    "defaultFilmbackPreset": "16:9 Digital Film",
+    "lensPresets": [
+      { "name": "12mm Prime f/2.8", "lensSettings": { "minFocalLength": 12, "maxFocalLength": 12, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "30mm Prime f/1.4", "lensSettings": { "minFocalLength": 30, "maxFocalLength": 30, "minFStop": 1.4, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "50mm Prime f/1.8", "lensSettings": { "minFocalLength": 50, "maxFocalLength": 50, "minFStop": 1.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "85mm Prime f/1.8", "lensSettings": { "minFocalLength": 85, "maxFocalLength": 85, "minFStop": 1.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "105mm Prime f/2", "lensSettings": { "minFocalLength": 105, "maxFocalLength": 105, "minFStop": 2, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "200mm Prime f/2", "lensSettings": { "minFocalLength": 200, "maxFocalLength": 200, "minFStop": 2, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "24-70mm Zoom f/2.8", "lensSettings": { "minFocalLength": 24, "maxFocalLength": 70, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "70-200mm Zoom f/2.8", "lensSettings": { "minFocalLength": 70, "maxFocalLength": 200, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "Universal Zoom", "lensSettings": { "minFocalLength": 4, "maxFocalLength": 1000, "minFStop": 1.2, "maxFStop": 22, "diaphragmBladeCount": 7 } }
+    ],
+    "defaultLensPresetName": "Universal Zoom",
+    "cropPresets": [
+      { "name": "No Crop", "cropSettings": { "aspectRatio": 0 } },
+      { "name": "1.33 (4:3)", "cropSettings": { "aspectRatio": 1.333333 } },
+      { "name": "1.77 (16:9)", "cropSettings": { "aspectRatio": 1.777778 } },
+      { "name": "2.39", "cropSettings": { "aspectRatio": 2.39 } }
+    ],
+    "defaultCropPresetName": "No Crop",
+    "defaultLensFocalLength": 35,
+    "defaultLensFStop": 2.8
+  },
   // Collision profiles (Docs/Design/CollisionData.ko.md section 3): the same profiles as UE 5.8 BaseEngine.ini
   // [/Script/Engine.CollisionProfile] +Profiles. Projects add channels and profiles with array operations ($add).
   "Collision": {

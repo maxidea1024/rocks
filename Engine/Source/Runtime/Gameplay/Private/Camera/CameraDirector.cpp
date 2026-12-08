@@ -73,6 +73,11 @@ void CameraView::Blend(const CameraView& other, double weight) noexcept {
     fov = LerpValue(fov, other.fov, weight);
     orthoWidth = LerpValue(orthoWidth, other.orthoWidth, weight);
     aspectRatio = LerpValue(aspectRatio, other.aspectRatio, weight);
+    offCenterProjectionOffset =
+        Vec2d(LerpValue(offCenterProjectionOffset.x, other.offCenterProjectionOffset.x, weight),
+              LerpValue(offCenterProjectionOffset.y, other.offCenterProjectionOffset.y, weight));
+    perspectiveNearClipPlane =
+        LerpValue(perspectiveNearClipPlane, other.perspectiveNearClipPlane, weight);
     constrainAspectRatio = constrainAspectRatio || other.constrainAspectRatio;
 }
 
@@ -425,6 +430,9 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
         view.orthoWidth = info.orthoWidth;
         view.aspectRatio = info.aspectRatio;
         view.constrainAspectRatio = info.constrainAspectRatio;
+        view.offCenterProjectionOffset = info.offCenterProjectionOffset;
+        view.perspectiveNearClipPlane = info.perspectiveNearClipPlane;
+        view.lens = info.lens;
         auto pawn =
             info.usePawnControlRotation
                 ? world.With<Pawn>(target,

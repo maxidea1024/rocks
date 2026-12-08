@@ -40,7 +40,7 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
     // 시험 접근자다.
     Splitter* Columns() const noexcept;

@@ -100,19 +100,19 @@ AccessibleRole RichTextLinkTarget::GetAccessibleRole() const noexcept {
     return AccessibleRole::Link;
 }
 
-StringView RichTextLinkTarget::DefaultAccessibleText() const noexcept {
+Text RichTextLinkTarget::DefaultAccessibleText() const noexcept {
     if (!owner_ || index_ >= owner_->links_.Size()) {
-        return {};
+        return Text();
     }
 
     // 글자가 모두 안쪽 링크 몫이면(링크 안 링크) 주소, 그것도 없으면 id로 이름 짓는다(27.7절).
     const RichText::LinkRecord& record = owner_->links_[index_];
     if (!record.text.IsEmpty()) {
-        return record.text.View();
+        return Text::FromValue(record.text.View());
     }
 
     const RichTextLink link = owner_->Link(index_);
-    return !link.Href().IsEmpty() ? link.Href() : link.Id();
+    return Text::FromValue(!link.Href().IsEmpty() ? link.Href() : link.Id());
 }
 
 const StyleBrush* RichTextLinkTarget::FocusOutlineBrush() const noexcept {

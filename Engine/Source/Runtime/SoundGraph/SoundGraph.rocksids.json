@@ -108,6 +108,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundBeatClockProperties::clock",
+      "id": "437328a08a7c4485bf702733cd25ae6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundConstantProperties::arrayValue",
       "id": "a377a6ac3ee843248e9178db4a981d91",
       "aliases": [],
@@ -418,6 +425,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundArrayRandomProperties",
       "id": "b0b91e937d0e4236856c6179e8f867c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundBeatClockProperties",
+      "id": "7c3d51298805408690493b8a2582d729",
       "aliases": [],
       "retired": false
     },

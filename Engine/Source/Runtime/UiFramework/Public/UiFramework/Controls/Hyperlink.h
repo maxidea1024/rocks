@@ -50,7 +50,7 @@ public:
     TextLabel* Label() const noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 protected:

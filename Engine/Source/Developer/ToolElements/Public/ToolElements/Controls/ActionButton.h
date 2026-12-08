@@ -53,7 +53,7 @@ public:
     Vec4 ContentPadding() const noexcept;
     TextLabel* Label() const noexcept;
 
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 protected:
     void OnActivated() noexcept override;

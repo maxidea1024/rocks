@@ -93,19 +93,19 @@ TEST(ToolElements_ChordEditBoxCapturesShowsHeldKeysAndClears) {
     REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
     REQUIRE(bench.Frame());
-    CHECK(chord.Value()->DefaultAccessibleText() == ChordUnboundText);
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText);
     CHECK(chord.Value()->ClearButton()->GetVisibility() == Visibility::Hidden);
 
     // 누르면 편집, 보조 키는 누르는 동안 보이고 일반 키에서 즉시 확정한다(충돌 없음).
     REQUIRE(bench.Click(*chord.Value()));
     REQUIRE(chord.Value()->IsEditing());
     bench.Press(input::Key::LeftControl);
-    CHECK(chord.Value()->DefaultAccessibleText() == "Ctrl+");
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == "Ctrl+");
     bench.Press(input::Key::K);
     bench.Release(input::Key::LeftControl);
     CHECK(!chord.Value()->IsEditing());
     CHECK((bench.Chords(FindCommand).primary == KeyChord{.key = input::Key::K, .control = true}));
-    CHECK(chord.Value()->DefaultAccessibleText() == "Ctrl+K");
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == "Ctrl+K");
     REQUIRE(bench.Frame());
     CHECK(chord.Value()->ClearButton()->GetVisibility() == Visibility::Visible);
 
@@ -214,7 +214,7 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
                                     {.key = input::Key::F9}));
     const CommandBindingTable::CommandRow* find = view.FindRow(FindCommand);
     REQUIRE(find && find->reset->Differs());
-    CHECK(find->primary->DefaultAccessibleText() == "F9");
+    CHECK(find->primary->DefaultAccessibleText().SourcePattern() == "F9");
     REQUIRE(bench.Frame());
     REQUIRE(bench.Click(*find->reset));
     CHECK(bench.Chords(FindCommand).primary == KeyChord{} && !find->reset->Differs());
@@ -255,7 +255,7 @@ TEST(ToolElements_ChordEditBoxMovesWithinCommandAndCancelsOnFocusLoss) {
     // 바인딩 없는 칸: 화면은 힌트, 접근 글자는 "Unbound".
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
     CHECK(shaper->last.View() == ChordTypeHint);
-    CHECK(chord.Value()->DefaultAccessibleText() == ChordUnboundText);
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText);
     bench.app.Shutdown();
 }
 
@@ -288,7 +288,7 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     const CommandBindingTable::CommandRow* save = view.FindRow(SaveCommand);
     REQUIRE(save && save->line);
     CHECK(save->line->GetAccessibleRole() == AccessibleRole::ListItem);
-    CHECK(save->line->DefaultAccessibleText() == "Save");
+    CHECK(save->line->DefaultAccessibleText().SourcePattern() == "Save");
     // 이름 칸: 행 → 가로 줄 → 이름 상자 → 이름 글자.
     Element* line = save->line->ChildAt(0);
     Element* nameBox = line ? line->ChildAt(0) : nullptr;
