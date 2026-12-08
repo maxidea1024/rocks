@@ -31,7 +31,8 @@ struct PrefabCollectInput {
     // spawn이 만든 추가 노드 대응이다(spawn의 added 출력 — 주소 순, null·죽은 handle은 지운 추가
     // 노드). 이 순서가 추가 노드 주소의 앞부분이라 수집 → spawn → 수집이 같은 주소다.
     Span<const PrefabSpawnedNode> added{};
-    // 편집 중 더한 최상위 Actor다(그 아래 객체도 모은다 — 원형 노드는 넣지 않는다).
+    // 편집 중 더한 최상위 Actor다(그 아래 객체도 모은다 — 원형 노드는 넣지 않는다, 회수·파괴
+    // 요청한 루트와 이미 모은 루트는 건너뛴다).
     Span<const ObjectHandle> addedRoots{};
     // 새로 모은 추가 노드(대응에 없는 노드 — Actor 포함, 선언 subobject는 파생 식이라 묻지
     // 않는다)의 NodeGuid를 묻는 콜백이다(편집 세션이 기억한다 — 같은 노드에 늘 같은 값).
@@ -57,13 +58,19 @@ struct PrefabCollectInput {
 // 기록한다 (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은 쓰지 않는다.
 //
 // 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
-// 노드 대상·사라진 함수 — 는 차이가 아니다)와 원형 최상위 root를 인스턴스 노드에 붙인 변경은
-// {PrefabOverridePathInvalid, Value, PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5),
+// 노드 대상·사라진 함수 — 는 차이가 아니다), 원형 최상위 root를 인스턴스 노드에 붙인 변경, 원형
+// Actor의 root를 다른 객체로 바꾼 변경은 {PrefabOverridePathInvalid, Value,
+// PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5), 빼낸 객체(지운 노드·모으지 않는 객체·
+// 파괴 요청 객체)를 가리키는 참조는 null로 쓰고 {PrefabReferenceToRemovedNode, Value|Added,
+// PrefabOverrideBodyEntry|추가 노드 위치, 노드}, 추가 루트를 인스턴스 노드에 붙인 배치는
+// {PrefabOverridePathInvalid, Added, 추가 노드 위치, 노드}(기록하지 않는다 — PF5),
 // EditScope = Archetype 필드의 항목은 {PrefabEditScopeViolation, Value|Key, 정렬 뒤 항목 위치,
-// 노드}(값은 기록한다), 추가 노드의 Event 바인딩은 {PrefabOverridePathInvalid, Added, 추가 노드
-// 위치, 노드}(Record는 Event 없이 기록), 쓰지 못한 명시 단위·key(건너뛰는 단위·스키마가 바뀐
+// 노드}(값은 기록한다), 추가 노드의 Event 바인딩(대상이 인스턴스 밖이어도)은
+// {PrefabOverridePathInvalid, Added, 추가 노드 위치, 노드}(Record는 Event 없이 기록), 쓰지 못한
+// 명시 단위·key(건너뛰는 단위·스키마가 바뀐
 // 필드)는 노드마다 {PrefabOverridePathInvalid, Value|Key, PrefabOverrideBodyEntry, 노드}(기록하지
-// 않는다). 최상위 root는 원형 기준(원형 attachParent가 null인 Actor root)이다.
+// 않는다). 최상위 root는 원형 기준(원형 Actor 노드의 원형 rootComponent 중 원형 attachParent가
+// null인 것 — 인스턴스 root가 아니다)이다.
 //
 // 사용 예(편집기 — spawn한 인스턴스를 고친 뒤):
 //   PrefabCollectInput input;
@@ -80,11 +87,14 @@ struct PrefabCollectInput {
 // 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
 // InvalidArgument, 같은 handle이 두 노드 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 —
 // PF5) InvalidArgument, 추가 노드 모양 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor —
-// 옮긴 노드)·addedRoots의 null·원형 노드·Actor 아닌 객체·NodeGuid 0 InvalidArgument, NodeGuid
+// 옮긴 노드, 부모 있는 노드의 빈 이름, 소유 타입 표에 없는 선언 subobject, 추가 선언 subobject
+// 아래 선언 subobject)·added의 handle 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌
+// 객체·NodeGuid 0 InvalidArgument, NodeGuid
 // 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아
 // 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름
 // InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed,
-// 주소 표 밖 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형 본문 읽기·기준
+// 주소 표 밖의 살아 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형
+// rootComponent 번호 범위 밖 CorruptData, 원형 본문 읽기·기준
 // Record·인코딩 오류(그대로), 집합 검증 실패(ValidatePrefabOverrideSet — 한도 CapacityExceeded·
 // PrefabOverrideLimit), 할당 실패 OutOfMemory.
 ROCKS_PREFABEDITOR_API Result<void>

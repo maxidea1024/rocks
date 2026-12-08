@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
 #include <ObjectSerialization/StructRecord.h>
@@ -110,9 +111,20 @@ bool AddNode(PrefabOverrideSet& set, Allocator& allocator, PrefabAddedNodeKind k
     return node.record.TryAppend(Span<const uint8>(record)) && set.added.TryPushBack(Move(node));
 }
 
-// 규칙을 모두 지키는 집합이다: 원형 노드 셋(A·B·C) + 추가 노드 둘(Object — 부모 A, 그 선언
-// subobject), 값 항목 셋, key 항목 둘, 삭제 하나(C), 타입 버전 둘.
-bool FillValid(PrefabOverrideSet& set, Allocator& allocator) noexcept {
+// 구조만 맞는 Normal 이름이다(검증은 NamePool을 보지 않는다 — 저장 왕복은 pool 이름을 쓴다).
+Name StructuralName() noexcept {
+    Name name;
+    name.kind = NameKind::Normal;
+    name.domain = 1;
+    name.id = 1;
+    name.displayId = 1;
+    return name;
+}
+
+// 규칙을 모두 지키는 집합이다: 원형 노드 셋(A·B·C) + 추가 노드 둘(Object — 부모 A·이름
+// addedName, 그 선언 subobject), 값 항목 셋, key 항목 둘, 삭제 하나(C), 타입 버전 둘.
+bool FillValid(PrefabOverrideSet& set, Allocator& allocator,
+               const Name& addedName = StructuralName()) noexcept {
     const Guid one[] = {FieldOne};
     const Guid twoThree[] = {FieldTwo, FieldThree};
     const Guid map[] = {FieldMap};
@@ -127,6 +139,10 @@ bool FillValid(PrefabOverrideSet& set, Allocator& allocator) noexcept {
     filled =
         filled && AddNode(set, allocator, PrefabAddedNodeKind::Object, 1, TypeFirst, Guid{}) &&
         AddNode(set, allocator, PrefabAddedNodeKind::DeclaredSubobject, 4, Guid{}, SubobjectPart);
+    if (filled) {
+        set.added[0].name = addedName;
+    }
+
     filled = filled && set.removed.TryPushBack(3u);
     filled = filled && set.typeVersions.TryPushBack(PrefabTypeVersion{TypeFirst, 1}) &&
              set.typeVersions.TryPushBack(PrefabTypeVersion{TypeSecond, 2});
@@ -298,6 +314,12 @@ bool AddedObjectWithSubobject(PrefabOverrideSet& set) noexcept {
 }
 
 // 부모가 자기 주소(4) 이상이다.
+// 부모 있는 Object의 이름이 None이다(이름으로 묶을 수 없다).
+bool AddedChildUnnamed(PrefabOverrideSet& set) noexcept {
+    set.added[0].name = Name{};
+    return true;
+}
+
 bool AddedParentNotBefore(PrefabOverrideSet& set) noexcept {
     set.added[0].parent = 4;
     return true;
@@ -428,6 +450,7 @@ constexpr Malformed MalformedCases[] = {
     {"AddedObjectWithoutType", &AddedObjectWithoutType},
     {"AddedObjectWithSubobject", &AddedObjectWithSubobject},
     {"AddedParentNotBefore", &AddedParentNotBefore},
+    {"AddedChildUnnamed", &AddedChildUnnamed},
     {"AddedKindUnknown", &AddedKindUnknown},
     {"DeclaredWithoutParent", &DeclaredWithoutParent},
     {"DeclaredUnderArchetype", &DeclaredUnderArchetype},
@@ -461,9 +484,11 @@ bool Unchanged(PrefabOverrideSet&) noexcept {
 
 // 집합 하나를 둔 World다(Name 칸 왕복에 NamePool이 필요하다).
 struct OverrideWorld {
-    OverrideWorld() noexcept : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() && RegisterPrefabTypes(modules).IsOk();
+    OverrideWorld() noexcept : types(allocator), modules(types, allocator), names(allocator) {
+        registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
+                     RegisterPrefabTypes(modules).IsOk();
         WorldDesc desc;
+        desc.objects.names = &names;
         desc.name = "PrefabOverride";
         desc.context = {OverrideContextKind, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
@@ -483,11 +508,13 @@ struct OverrideWorld {
 
         world.Reset();
         CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown().IsOk());
     }
 
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    NamePool names;
     UniquePtr<World> world;
     bool registered = false;
 };
@@ -660,13 +687,15 @@ TEST(PrefabOverrideSet_RoundTripDeterministic) {
     auto lease =
         fixture.types.AcquireValueType(GeneratedType<PrefabOverrideSet>::Id(), TypeKind::Struct);
     REQUIRE(lease);
+    auto child = fixture.names.TryIntern("Child");
+    REQUIRE(child);
     PrefabOverrideSet source(fixture.allocator);
-    REQUIRE(FillValid(source, fixture.allocator));
+    REQUIRE(FillValid(source, fixture.allocator, child.Value()));
     auto first = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &source);
     REQUIRE(first);
     {
         PrefabOverrideSet again(fixture.allocator);
-        REQUIRE(FillValid(again, fixture.allocator));
+        REQUIRE(FillValid(again, fixture.allocator, child.Value()));
         auto repeat = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &again);
         REQUIRE(repeat);
         CHECK(SameBytes(repeat.Value().View(), first.Value().View()));
