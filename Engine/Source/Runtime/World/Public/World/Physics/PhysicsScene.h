@@ -11,6 +11,8 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/BodyWeldDesc.h>
+#include <World/Physics/ConstraintBreakSettings.h>
+#include <World/Physics/ConstraintDrives.h>
 #include <World/Physics/ConstraintLimits.h>
 #include <World/Physics/ConstraintState.h>
 #include <World/Physics/HitResult.h>
@@ -244,8 +246,11 @@ public:
     // 두 body(한쪽은 월드 가능) 사이 constraint를 만든다(UE FConstraintInstance::InitConstraint —
     // PhysicsModule 8장). 둘 다 잠든 Dynamic body면 그대로 두고 아니면 둘 다 깨운다(UE 생성 깨움).
     // 오류: 없는 handle·옛 세대(StaleHandle), 둘 다 null·같은 body·둘 다 Static(또는 Static과
-    // 월드)·비유한 frame·음수 한계·stiffness·damping·범위 밖 restitution(InvalidArgument), 할당
-    // 실패.
+    // 월드)·비유한 frame·음수 한계·stiffness·damping·끊김 문턱·범위 밖
+    // restitution(InvalidArgument), 할당 실패.
+    //
+    // 아래 setter(한계·frame·충돌 끔·drive·끊김)는 끊긴 constraint에 WrongContext를 돌려주고
+    // 아무것도 바꾸지 않는다(UE는 조용히 무시한다 — 8.2절). 읽기·지우기는 된다.
     virtual Result<PhysicsConstraintHandle>
     CreateConstraint(const PhysicsConstraintDesc& desc) noexcept = 0;
 
@@ -269,9 +274,36 @@ public:
     virtual Result<void> SetConstraintDisableCollision(PhysicsConstraintHandle constraint,
                                                        bool disable) noexcept = 0;
 
-    // constraint 상태를 읽는다(UE GetCurrentTwist·Swing1·Swing2). 오류: StaleHandle.
+    // constraint 상태를 읽는다(UE GetCurrentTwist·Swing1·Swing2·IsBroken·GetConstraintForce —
+    // ConstraintState). 오류: StaleHandle.
     virtual Result<ConstraintState>
     ReadConstraint(PhysicsConstraintHandle constraint) const noexcept = 0;
+
+    // drive·목표를 바꾼다(UE SetLinearPositionTarget·SetAngularDriveParams 등 drive setter 전부 —
+    // 묶음 값, PhysicsModule 8.4절). setter는 body를 깨우지 않는다(UE — 잠든 body에 바로 걸려면
+    // SetBodyAwake). 쓰던 body가 지워진 constraint도 값을 저장하고 성공한다. 오류: StaleHandle,
+    // 음수·비유한 값(InvalidArgument).
+    virtual Result<void> SetConstraintDrives(PhysicsConstraintHandle constraint,
+                                             const ConstraintDrives& drives) noexcept = 0;
+
+    // 끊김 문턱을 바꾼다(UE SetLinearBreakable·SetAngularBreakable — 묶음 값, 8.4절). 다음 고정
+    // 스텝부터 본다. body를 깨우지 않는다. 오류: StaleHandle, 끊긴 constraint(WrongContext), 음수·
+    // 비유한 문턱(InvalidArgument).
+    virtual Result<void> SetConstraintBreak(PhysicsConstraintHandle constraint,
+                                            const ConstraintBreakSettings& breaking) noexcept = 0;
+
+    // constraint 끝점으로 쓸 숨은 Kinematic body를 만든다(UE PhysicsHandle의 kinematic actor —
+    // 8.4절). 충돌·질의·결과 반영에 나오지 않는다. SetBodyTransform(…, TeleportMode::None)이
+    // kinematic 목표로 옮기고(움직이면 묶인 잠든 body가 깨어난다) DestroyBody로 지운다. 오류:
+    // scale이 1이 아니거나 잘못된 transform(InvalidArgument), 장면 body 용량 초과, 할당 실패.
+    //
+    // 사용 예(잡기 — UE body 1 = kinematic anchor, body 2 = 잡은 body):
+    //   auto anchor = scene.CreateAnchorBody(grabTransform);
+    //   desc.child = anchor.Value();
+    //   desc.parent = grabbed;
+    //   (매 tick) scene.SetBodyTransform(anchor.Value(), target, TeleportMode::None);
+    virtual Result<PhysicsBodyHandle>
+    CreateAnchorBody(const Transform& worldTransform) noexcept = 0;
 
 protected:
     PhysicsScene() noexcept = default;

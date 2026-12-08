@@ -125,6 +125,9 @@ private:
     bool removed_ = false;
 };
 
+// 대상 색인이 없다는 표지다(CanEditTargets — 모두 받음).
+inline constexpr uint32 NoTargetIndex = ~0u;
+
 // 편집 결과다(EditObjects — 부분 실패는 여기서 알린다).
 struct EditOutcome {
     // 쓰인 객체(Written)·일부 쓰인 객체(Partial)·쓰기 실패 객체(NotWritten + 오류)·같은 값으로 빠진
@@ -165,6 +168,19 @@ using EditDiffersFunction = bool (*)(void* user, ObjectHandle object, uint32 obj
 ROCKS_OBJECTRUNTIME_API Result<EditOutcome>
 EditObjects(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
             EditWriteFunction write, void* user, EditDiffersFunction differs = nullptr) noexcept;
+
+// EditObjects의 (1)단계(타입 hook canEdit — UE CanEditChange)만 한다(Docs/Design/RocksStrata/
+// 18-SelectionAndCommands/ 18.7절 — 명령 계층의 쓰기 전 검증). 아무것도 쓰지 않고 관찰자에게
+// 알리지 않는다. 처음 거부한 대상의 objects 색인을 내고, 모두 받으면 NoTargetIndex다. 오류: 빈
+// objects·path InvalidArgument, 타입 조회·Resolve 오류(StaleHandle·WrongThread 등).
+//
+// 사용 예:
+//   auto refused = CanEditTargets(registry, access, selected, path.View());
+//   if (refused && refused.Value() != NoTargetIndex) { /* NotEditable — selected[refused] */ }
+ROCKS_OBJECTRUNTIME_API Result<uint32> CanEditTargets(ObjectRegistry& registry,
+                                                      const ObjectAccessContext& access,
+                                                      Span<const ObjectHandle> objects,
+                                                      PropertyPath path) noexcept;
 
 // 항목 하나(path)를 value로 쓰는 편집이다(PathWrite — setter 경유, CN-D14). 지금 값이 value와 같은
 // 객체는 뺀다(EditValueDiffers — getter 필드는 getter 값과 메모리 값 둘 다). 오류·결과는
@@ -209,17 +225,20 @@ public:
     Begin(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
           EditDiffersFunction differs = nullptr, void* user = nullptr) noexcept;
 
-    // 드래그 중의 값을 쓴다(kind Interactive). 끝난 편집이면 InvalidArgument. BeforeEdit가 실패한
-    // 객체는 이번 갱신에서 쓰지 않는다(그 객체에 AfterEdit(cancelled)).
+    // 드래그 중의 값을 쓴다(kind Interactive). 끝난 편집이면 InvalidArgument. 같은 편집의 Update가
+    // 부른 hook·관찰자 안에서 다시 부르면 Busy다. Commit·Cancel 안이면 이미 끝난 편집이라
+    // InvalidArgument다(어느 쪽이든 그 안에서 이 객체를 부수면 안 된다). BeforeEdit가 실패한 객체는
+    // 이번 갱신에서 쓰지 않는다(그 객체에 AfterEdit(cancelled)).
     Result<EditOutcome> Update(EditWriteFunction write, void* user) noexcept;
 
     // 마지막 값을 Committed로 쓰고 끝낸다.
     Result<EditOutcome> Commit(EditWriteFunction write, void* user) noexcept;
 
-    // 시작 값으로 되돌리고 끝낸다(할당하지 않는다). 객체 하나의 되쓰기는 원자다(ApplyUndo와 같은
-    // 되쓰기 — 모든 필드를 준비한 뒤 한 묶음 게시). 되쓰기에 실패한 객체는 쓰인 채로
-    // OnAfterEdit(Committed)로 알리고 첫 오류를 돌려준다. Discard된 객체는 건너뛴다(cancelled —
-    // result StaleHandle·Destroyed).
+    // 시작 값으로 되돌리고 끝낸다(할당하지 않는다). Update 안에서 부르면 Busy, Commit·Cancel 안이면
+    // 끝난 편집이라 InvalidArgument다. 객체 하나의
+    // 되쓰기는 원자다(ApplyUndo와 같은 되쓰기 — 모든 필드를 준비한 뒤 한 묶음 게시). 되쓰기에
+    // 실패한 객체는 쓰인 채로 OnAfterEdit(Committed)로 알리고 첫 오류를 돌려준다. Discard된 객체는
+    // 건너뛴다(cancelled — result StaleHandle·Destroyed).
     Result<void> Cancel() noexcept;
 
     bool IsActive() const noexcept;

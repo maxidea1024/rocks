@@ -71,6 +71,13 @@ struct MovedBody {
     Quatd rotation;
 };
 
+// 끊김 통지 한 건이다(PhysicsModule 8.5절): 끊긴 constraint와 desc의 owner·onBroken(null 아님)이다.
+struct ConstraintBrokenNotice {
+    PhysicsConstraintHandle constraint;
+    ObjectHandle owner;
+    PhysicsConstraintBrokenFn onBroken = nullptr;
+};
+
 // PhysicsScene의 Jolt 구현이다(Docs/Design/PhysicsModule 2장, 7.1.1절). Jolt PhysicsSystem·임시
 // 할당기·job 시스템·층 판정 객체를 소유하고, 만드는 동안 Jolt 공유 자원 참조(JoltRuntimeLease)를
 // 쥔다. 파괴는 남은 Task가 끝나기를 기다린 뒤 Jolt 객체를 정리하고 마지막에 참조를 놓는다.
@@ -110,6 +117,11 @@ public:
                                                bool disable) noexcept override;
     Result<ConstraintState>
     ReadConstraint(PhysicsConstraintHandle constraint) const noexcept override;
+    Result<void> SetConstraintDrives(PhysicsConstraintHandle constraint,
+                                     const ConstraintDrives& drives) noexcept override;
+    Result<void> SetConstraintBreak(PhysicsConstraintHandle constraint,
+                                    const ConstraintBreakSettings& breaking) noexcept override;
+    Result<PhysicsBodyHandle> CreateAnchorBody(const Transform& worldTransform) noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -188,6 +200,17 @@ public:
     // PhysicsResults가 부른다). 돌려준 Span은 다음 호출까지 유효하다(발행 중 hook이 장면을 바꿔도
     // 그대로다).
     Span<const PhysicsContactHit> TakeContactHits() noexcept;
+
+    // 지난 꺼냄 뒤 step들이 끊은 constraint 통지를 스텝 순서·칸 번호 순으로 꺼낸다(8.5절 —
+    // PhysicsResults가 자세 반영 전에 부른다). 돌려준 Span은 다음 호출까지 유효하다(통지 안에서
+    // 장면을 바꿔도 그대로다). 부르기 전에 constraint 세대를 다시 보아야 한다(앞 통지가 지웠을 수
+    // 있다).
+    Span<const ConstraintBrokenNotice> TakeBrokenConstraints() noexcept;
+
+    // constraint handle이 아직 살아 있는지다(지워졌거나 칸이 재사용되면 거짓).
+    bool HasConstraint(PhysicsConstraintHandle constraint) const noexcept {
+        return FindConstraint(constraint) != nullptr;
+    }
 
     // step 전에 게임 thread의 FP 환경을 결정적 환경으로 바꿔야 했던 횟수다(누적 — 진단).
     uint64 FloatingPointCorrections() const noexcept {
@@ -307,9 +330,25 @@ private:
         Transform childFrame;
         Transform parentFrame;
         ConstraintLimits limits;
+        ConstraintDrives drives;
+        ConstraintBreakSettings breaking;
         bool disableCollision = false;
+        // 끊김 통지 대상이다(desc 그대로 — 8.5절).
+        ObjectHandle owner;
+        PhysicsConstraintBrokenFn onBroken = nullptr;
+        // 끊겼는지다(Jolt 구속은 꺼 두고 칸·충돌 끔은 남긴다 — 8.3절).
+        bool broken = false;
+        // 마지막으로 푼 step에서 구속이 자식에 준 힘(kg·cm/s²)·토크(kg·cm²/s²), 월드 축이다(8.4절 —
+        // 스텝 뒤 활성 구속만 갱신한다).
+        Vec3d linearForce = Vec3d::Zero();
+        Vec3d angularTorque = Vec3d::Zero();
+        // 이번 step에 Jolt가 푸는 구속인지다(step 시작 때 활성 — MarkSolvingConstraints).
+        bool solving = false;
         // 충돌 끔 쌍을 장면 표에 넣었는지다.
         bool ignoring = false;
+        // SLERP 각속도 drive가 켜졌는지다(목표가 부모 frame이라 스텝마다 자식 축으로 돌린다 —
+        // 8.4절). 켜진 칸 수는 slerpVelocityConstraints_다.
+        bool slerpVelocity = false;
         JPH::Ref<JPH::SixDOFConstraint> joint;
     };
 
@@ -642,6 +681,20 @@ private:
     void SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept;
     // 칸 한계를 Jolt 구속에 넣는다(만든 뒤 바꿀 때).
     void ApplyJointLimits(ConstraintSlot& slot) noexcept;
+    // 칸 drive·목표를 Jolt motor에 넣는다(한계 뒤 — 실효 Locked 축은 끈다, 목표 자세는 한계로
+    // 잘린다).
+    void ApplyJointMotors(ConstraintSlot& slot) noexcept;
+    // 칸의 SLERP 각속도 표지와 켜진 칸 수를 맞춘다.
+    void SetSlerpVelocity(ConstraintSlot& slot, bool enabled) noexcept;
+    // Update 직전에 이번 step에 풀 구속을 표시한다(Jolt는 step 시작 때 활성 구속만 푼다 —
+    // ConstraintManager::GetActiveConstraints). kinematic 목표가 깨운 body까지 본 뒤에 부른다.
+    void MarkSolvingConstraints() noexcept;
+    // 고정 스텝 뒤 이번 step에 푼 구속의 힘·토크를 읽고 끊김 문턱을 본다(8.4절 — 넘으면 끊고
+    // 통지를 쌓는다).
+    void CollectConstraintForces(float seconds) noexcept;
+    // SLERP 각속도 목표(부모 frame)를 지금 상대 자세로 자식 축에 돌려 넣는다(고정 스텝마다
+    // Update 전 — 8.4절).
+    void UpdateSlerpVelocityTargets() noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
     // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
@@ -737,6 +790,7 @@ private:
     // constraint 칸과 빈 칸 목록이다(8.2절).
     Array<ConstraintSlot> constraints_;
     Array<uint32> freeConstraints_;
+    uint32 slerpVelocityConstraints_ = 0;
     // hull·삼각형 메시 안쪽 형상 공유(7.1.30절 — body 칸의 원소 형상이 키를 쥔다).
     SharedShapeCache sharedShapes_;
     // 결과 목록(handle — 칸 재사용을 세대로 거른다)·Kinematic 목표가 있는 칸·지난 step에 움직인
@@ -760,6 +814,9 @@ private:
     // 쌓는 접촉 hit 목록과 꺼내 준 목록이다(TakeContactHits가 두 버퍼를 바꿔 쥔다 — 용량 재사용).
     Array<PhysicsContactHit> contactHits_;
     Array<PhysicsContactHit> takenContactHits_;
+    // 쌓는 끊김 통지와 꺼내 준 목록이다(TakeBrokenConstraints가 두 버퍼를 바꿔 쥔다).
+    Array<ConstraintBrokenNotice> brokenNotices_;
+    Array<ConstraintBrokenNotice> takenBrokenNotices_;
     // 지난 step이 모은 접촉 수(놓친 수 포함)다 — 다음 step 전 listener 용량을 정한다.
     usize lastContactNotices_ = 0;
     // 알림 표지가 켜진 살아 있는 칸 수다(listener 용량 하한 — 7.1.12절).

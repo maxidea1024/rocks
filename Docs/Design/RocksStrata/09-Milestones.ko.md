@@ -53,7 +53,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST4 편집 기반 | **ST4a** 상세 스펙(이 폴더에 장 추가, 교차 검증): Transaction 기록 형식, 묶음, 메모리 예산, 문서·revision, 저장과 자동 저장·journal 복구 — 가능. **ST4b** `Engine/Source/Editor/EditorBackend` 모듈과 값 변경 Transaction(속성 경로 + 이전·새 값, undo/redo, drag 묶음), 정책 `editor-backend-headless` — 가능(리플렉션 시험 객체와 에셋 객체로 검증). **ST4c** 구조 변경 patch(생성·삭제·부모 바꾸기·컴포넌트 추가·프리팹 구조 override) — 대기(SP-WD1). **ST4d** 선택 집합, typed 명령과 검증기(revision 충돌 응답) — 대기(SP-WD1. 에셋 대상 부분은 가능). **ST4e** 편집 문서(열기·수정 표시·원자 저장·외부 변경 감지·자동 저장) — 에셋 문서는 가능, World 문서는 대기(SP-AS2). **ST4f** 노드 그래프 patch 연결 — 대기(노드 그래프 NG4와 함께) | 일부 가능 | `EditorTests`에서 창·장치 없이: 값·구조 변경의 undo/redo 왕복 뒤 객체 그래프가 원래와 같다(직렬화 비교), 묶음은 undo 하나, 예산 초과 때 오래된 기록부터 버린다, 삭제 객체가 예산 밖에서 root로 남지 않는다, revision 충돌이 `Conflict`로 돌아온다 |
+| ST4 편집 기반 | **ST4a** 상세 스펙(이 폴더에 장 추가, 교차 검증): Transaction 기록 형식, 묶음, 메모리 예산, 문서·revision, 저장과 자동 저장·journal 복구 — 가능. **ST4b** `Engine/Source/Editor/EditorBackend` 모듈과 값 변경 Transaction(속성 경로 + 이전·새 값, undo/redo, drag 묶음), 정책 `editor-backend-headless` — 가능(리플렉션 시험 객체와 에셋 객체로 검증). **ST4c** 구조 변경 patch(생성·삭제·부모 바꾸기·컴포넌트 추가·프리팹 구조 override) — 대기(SP-WD1). **ST4d** 선택 집합, typed 명령과 검증기(revision 충돌 응답) — 가능(SP-WD1 풀림, 상세 설계 18장). **ST4e** 편집 문서(열기·수정 표시·원자 저장·외부 변경 감지·자동 저장) — 에셋 문서는 가능, World 문서는 대기(SP-AS2). **ST4f** 노드 그래프 patch 연결 — 대기(노드 그래프 NG4와 함께) | 일부 가능 | `EditorTests`에서 창·장치 없이: 값·구조 변경의 undo/redo 왕복 뒤 객체 그래프가 원래와 같다(직렬화 비교), 묶음은 undo 하나, 예산 초과 때 오래된 기록부터 버린다, 삭제 객체가 예산 밖에서 root로 남지 않는다, revision 충돌이 `Conflict`로 돌아온다 |
 
 #### 묶음 C — 셸과 속성 편집
 
@@ -126,3 +126,7 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST3b | 완료 — 셸 화면(주 메뉴 File·Edit·Window·Help, 주 독 영역, 상태 표시줄, 패널 둘), `PanelRegistry`, Developer `ToolFontSet`(UiDemo도 사용), self-test 구조 검사 — 16장 | ST3b 커밋 |
 | World 선행 | SP-WD1·SP-WD2 구현(WE1a·WE2·WE3a·WE3b — [World 편집 기반](../WorldEditing.ko.md) 개정 5), SP-AS4 구현(에셋 세션) | 79dbfa0e5 |
 | ST4c 설계 | 17장 개정 2(교차 검증 반영) — 결정 STD17–STD20, 단계 ST4c1–ST4c4 | 17장 |
+| ST4c1–ST4c3 | 완료 — 구조 단계 기록부·Spawn·Destroy·AddComponent·Attach·Detach 기록 진입점(17장 개정 8까지), ST4c4는 PF3 대기 | 17장, a3b699742 |
+| ST4d 설계 | 18장 개정 2(교차 검증 반영) — 결정 STD21–STD25, 단계 ST4d1–ST4d5 | 18장, e6c63e57f |
+| ST4d | 완료 — 편집 문서·revision, 선택 집합, 편집 명령·검증기·Conflict, 끌기 명령, `WorldCommands`(18장 개정 9, 단계마다 리뷰 반영) | 18장, dadb6951b–31eb9d488와 ST4d5 리뷰 커밋 |
+| ST4e 설계 | 19장 개정 2(교차 검증 반영) — 결정 STD26–STD31, 단계 ST4e1–ST4e5(World 문서 포함 — 레벨 패키지 `OpenLevel`·`SaveLevel` 있음) | 19장 |

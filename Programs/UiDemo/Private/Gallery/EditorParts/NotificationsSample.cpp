@@ -33,7 +33,8 @@ Result<void> NotificationsSample::Build(GalleryGrid& grid) noexcept {
     auto pending = MakeTextButton(context_, "Pending", DefaultButtonStyle());
     auto details = MakeTextButton(context_, "Details", DefaultButtonStyle());
     auto manual = MakeTextButton(context_, "Manual", DefaultButtonStyle());
-    auto status = MakePlainLabel(allocator, *shaper_, "Last event: (none)", SmallFontSize);
+    auto status =
+        MakePlainLabel(allocator, shaper_, Text::FromValue("Last event: (none)"), SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     if (!info || !pending || !details || !manual || !status || !row || !column) {
@@ -102,8 +103,8 @@ void NotificationsSample::SetStatus(StringView text) noexcept {
     auto shaped = statusText_.TryAssign(text);
     if (shaped) {
         auto line = TryFormat(context_.allocator, "Last event: {}", text);
-        shaped = line ? ShapePlainLabel(context_.allocator, *shaper_, *status_, line.Value().View(),
-                                        SmallFontSize)
+        shaped = line ? BindPlainLabel(*status_, shaper_, Text::FromValue(line.Value().View()),
+                                       SmallFontSize)
                       : Result<void>::Failure(line.Error());
     }
 

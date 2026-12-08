@@ -1,0 +1,771 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/ComponentValueChecks.h>
+#include <World/Physics/ConstraintDrive.generated.h>
+#include <World/Physics/ConstraintDrives.generated.h>
+#include <World/Physics/ConstraintLimits.generated.h>
+#include <World/Physics/PhysicsConstraintComponent.generated.h>
+#include <World/Physics/PhysicsConstraintComponent.h>
+#include <World/Physics/PhysicsScene.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <World/WorldLog.h>
+
+// constraint 컴포넌트다(Docs/Design/EngineRuntime 36.7절 — UE PhysicsConstraintComponent.cpp,
+// 물리 장면 API는 PhysicsModule 8장).
+namespace rocks {
+
+namespace {
+
+// UE 각 한계 상한(도 — FConeConstraint·FTwistConstraint ClampMax)이다.
+constexpr double MaxLimitDegrees = 180.0;
+constexpr uint32 ChildSlot = 0;
+constexpr uint32 ParentSlot = 1;
+
+uint32 SlotOf(ConstraintFrame frame) noexcept {
+    return frame == ConstraintFrame::Child ? ChildSlot : ParentSlot;
+}
+
+bool ValidSoft(const ConstraintSoftLimit& soft) noexcept {
+    return component_checks::NonNegative(soft.stiffness) &&
+           component_checks::NonNegative(soft.damping) && math::IsFinite(soft.restitution) &&
+           soft.restitution >= 0.0 && soft.restitution <= 1.0;
+}
+
+bool ValidAngle(double degrees) noexcept {
+    return math::IsFinite(degrees) && degrees >= 0.0 && degrees <= MaxLimitDegrees;
+}
+
+bool ValidLimits(const ConstraintLimits& limits) noexcept {
+    return component_checks::NonNegative(limits.linearLimit) && ValidSoft(limits.linearSoft) &&
+           ValidAngle(limits.swing1LimitDegrees) && ValidAngle(limits.swing2LimitDegrees) &&
+           ValidAngle(limits.twistLimitDegrees) && ValidSoft(limits.swingSoft) &&
+           ValidSoft(limits.twistSoft);
+}
+
+bool ValidDrive(const ConstraintDrive& drive) noexcept {
+    return component_checks::NonNegative(drive.stiffness) &&
+           component_checks::NonNegative(drive.damping) &&
+           component_checks::NonNegative(drive.maxForce);
+}
+
+bool ValidDrives(const ConstraintDrives& drives) noexcept {
+    return ValidDrive(drives.linearX) && ValidDrive(drives.linearY) && ValidDrive(drives.linearZ) &&
+           ValidDrive(drives.twist) && ValidDrive(drives.swing) && ValidDrive(drives.slerp) &&
+           component_checks::FiniteVector(drives.positionTarget) &&
+           component_checks::FiniteVector(drives.velocityTarget) &&
+           component_checks::FiniteVector(drives.angularVelocityTarget) &&
+           math::IsFinite(drives.orientationTarget.pitch) &&
+           math::IsFinite(drives.orientationTarget.yaw) &&
+           math::IsFinite(drives.orientationTarget.roll);
+}
+
+// body 원점 자세(scale 없음)의 역으로 월드 자세를 옮긴다.
+Transform ToBodySpace(const BodyKinematics& body, const Quatd& rotation,
+                      const Vec3d& location) noexcept {
+    const Quatd inverse = body.rotation.Conjugate();
+    return Transform(inverse * rotation, inverse.RotateVector(location - body.location),
+                     Vec3d::One());
+}
+
+} // namespace
+
+// --- 대상 ---
+
+ObjectHandle PhysicsConstraintComponent::ResolveTarget(ConstraintFrame frame) noexcept {
+    // UE GetComponentInternal(PhysicsConstraintComponent.cpp:50–150).
+    World& world = GetWorld();
+    const uint32 slot = SlotOf(frame);
+    const auto isPrimitive = [&](ObjectHandle handle) noexcept {
+        return !handle.IsNull() &&
+               world.With<PrimitiveComponent>(handle, [](PrimitiveComponent&) noexcept {}).IsOk();
+    };
+    if (isPrimitive(overrideComponents_[slot])) {
+        return overrideComponents_[slot];
+    }
+
+    const WeakObjectRef<Actor>& actorRef =
+        slot == ChildSlot ? constraintActor1_ : constraintActor2_;
+    const rocks::Name name = slot == ChildSlot ? componentName1_ : componentName2_;
+    ObjectHandle actor = actorRef.Handle();
+    if (actor.IsNull() && name.IsNone()) {
+        return {};
+    }
+
+    if (actor.IsNull()) {
+        actor = GetOwner();
+    }
+
+    ObjectHandle found;
+    if (name.IsNone()) {
+        auto root =
+            world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        if (root && isPrimitive(root.Value())) {
+            found = root.Value();
+        }
+
+        return found;
+    }
+
+    // 이름 원문은 이 Registry의 이름 pool에서 읽는다(Name은 pool 토큰이다).
+    NamePool* pool = world.Objects().Names();
+    auto lease =
+        pool != nullptr ? pool->Acquire(name) : Result<NameLease>::Failure(ErrorCode::Unsupported);
+    if (!lease) {
+        Log::Warning(LogWorld,
+                     "Constraint component #{Slot} could not read its target component name: "
+                     "{Error}",
+                     Handle().slot, ErrorCodeName(lease.Error()));
+        return found;
+    }
+
+    const StringView wanted = lease.Value().View();
+    String componentName(*allocator_);
+    (void)world.With<Actor>(actor, [&](Actor& value) noexcept {
+        for (const ObjectHandle component : value.Components()) {
+            // UE FName 비교(대소문자 무시·번호 접미사)와 같은 규칙이다.
+            if (!world.Objects().GetName(world.Access(), component, componentName) ||
+                !NameTextEquals(componentName.View(), wanted)) {
+                continue;
+            }
+
+            // UE: 이름이 같은 첫 컴포넌트가 Primitive가 아니면 대상이 없다.
+            if (isPrimitive(component)) {
+                found = component;
+            }
+
+            break;
+        }
+    });
+    return found;
+}
+
+void PhysicsConstraintComponent::SetConstrainedComponents(ObjectHandle component1,
+                                                          ObjectHandle component2) noexcept {
+    // UE SetConstrainedComponents: null이 아닌 쪽만 덮어쓴다(이름은 그대로 — 36.8절 12항).
+    const ObjectHandle components[TargetCount] = {component1, component2};
+    for (uint32 slot = 0; slot < TargetCount; ++slot) {
+        if (components[slot].IsNull()) {
+            continue;
+        }
+
+        overrideComponents_[slot] = components[slot];
+    }
+
+    InitComponentConstraint();
+}
+
+void PhysicsConstraintComponent::GetConstrainedComponents(ObjectHandle& component1,
+                                                          ObjectHandle& component2) noexcept {
+    component1 = HasWorld() ? ResolveTarget(ConstraintFrame::Child) : ObjectHandle{};
+    component2 = HasWorld() ? ResolveTarget(ConstraintFrame::Parent) : ObjectHandle{};
+}
+
+// --- 수명 ---
+
+void PhysicsConstraintComponent::InitComponentConstraint() noexcept {
+    // UE InitComponentConstraint(PhysicsConstraintComponent.cpp:330–352).
+    TermComponentConstraint();
+    brokenLocal_ = false;
+    framesValid_ = false;
+    if (!IsRegistered() || GetWorld().GetPhysicsScene() == nullptr) {
+        return;
+    }
+
+    targets_[ChildSlot] = ResolveTarget(ConstraintFrame::Child);
+    targets_[ParentSlot] = ResolveTarget(ConstraintFrame::Parent);
+    Subscribe(targets_[ChildSlot], ChildSlot);
+    // 두 칸이 같은 대상이면 한 번만 듣는다(장면은 같은 body 둘을 거부한다).
+    if (!(targets_[ParentSlot] == targets_[ChildSlot])) {
+        Subscribe(targets_[ParentSlot], ParentSlot);
+    }
+
+    TryCreate();
+}
+
+void PhysicsConstraintComponent::TermComponentConstraint() noexcept {
+    DestroyConstraint();
+    Unsubscribe();
+    targets_[ChildSlot] = {};
+    targets_[ParentSlot] = {};
+}
+
+void PhysicsConstraintComponent::BreakConstraint() noexcept {
+    DestroyConstraint();
+    brokenLocal_ = true;
+}
+
+void PhysicsConstraintComponent::DestroyConstraint() noexcept {
+    if (constraint_.IsNull()) {
+        return;
+    }
+
+    if (HasWorld()) {
+        if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+            scene->DestroyConstraint(constraint_);
+        }
+    }
+
+    constraint_ = {};
+}
+
+bool PhysicsConstraintComponent::UpdateConstraintFrames(ObjectHandle child,
+                                                        ObjectHandle parent) noexcept {
+    // UE UpdateConstraintFrames(PhysicsConstraintComponent.cpp:605–646): 자기 월드 위치·축을 각
+    // body 원점 공간으로 옮긴다. 부모 축은 angularRotationOffset만큼 더 돈다. scale은 frame에
+    // 넣지 않고 linearLimit에 곱한다(36.7절).
+    World& world = GetWorld();
+    PhysicsScene* scene = world.GetPhysicsScene();
+    const Vec3d location = WorldLocation();
+    const Quatd rotations[TargetCount] = {
+        WorldQuaternion(), WorldQuaternion() * angularRotationOffset_.ToQuaternion()};
+    const ObjectHandle bodies[TargetCount] = {child, parent};
+    for (uint32 slot = 0; slot < TargetCount; ++slot) {
+        if (bodies[slot].IsNull()) {
+            frames_[slot] = Transform(rotations[slot], location, Vec3d::One());
+            continue;
+        }
+
+        // weld된 대상은 weld 루트 body 공간이다(UE GetBodyInstance(bGetWelded)).
+        auto body = world.With<PrimitiveComponent>(
+            bodies[slot], [](PrimitiveComponent& value) noexcept { return value.PhysicsBody(); });
+        if (!body || body.Value().IsNull()) {
+            return false;
+        }
+
+        auto pose = scene->ReadKinematics(body.Value());
+        if (!pose) {
+            Log::Warning(LogWorld,
+                         "Constraint component #{Slot} could not read its target body pose: "
+                         "{Error}",
+                         Handle().slot, ErrorCodeName(pose.Error()));
+            return false;
+        }
+
+        frames_[slot] = ToBodySpace(pose.Value(), rotations[slot], location);
+    }
+
+    // UE GetConstraintScale(LastKnownScale): 하한 없는 가장 작은 축 scale이다(36.8절 14항).
+    const Vec3d scale = WorldScale3D();
+    constraintScale_ =
+        math::Min(math::Abs(scale.x), math::Min(math::Abs(scale.y), math::Abs(scale.z)));
+    framesValid_ = true;
+    return true;
+}
+
+void PhysicsConstraintComponent::TryCreate() noexcept {
+    if (!constraint_.IsNull() || brokenLocal_ || !IsRegistered()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    PhysicsScene* scene = world.GetPhysicsScene();
+    const ObjectHandle child = targets_[ChildSlot];
+    const ObjectHandle parent = targets_[ParentSlot];
+    // UE Object1 || Object2: 둘 다 월드면 묶지 않는다.
+    if (scene == nullptr || (child.IsNull() && parent.IsNull())) {
+        return;
+    }
+
+    PhysicsBodyHandle bodies[TargetCount];
+    const ObjectHandle targets[TargetCount] = {child, parent};
+    for (uint32 slot = 0; slot < TargetCount; ++slot) {
+        if (targets[slot].IsNull()) {
+            continue;
+        }
+
+        auto body = world.With<PrimitiveComponent>(
+            targets[slot], [](PrimitiveComponent& value) noexcept { return value.PhysicsBody(); });
+        // 36.8절 9항: 대상 컴포넌트에 body가 아직 없으면 Created를 기다린다.
+        if (!body || body.Value().IsNull()) {
+            return;
+        }
+
+        bodies[slot] = body.Value();
+    }
+
+    if (!framesValid_ && !UpdateConstraintFrames(child, parent)) {
+        return;
+    }
+
+    PhysicsConstraintDesc desc;
+    desc.child = bodies[ChildSlot];
+    desc.parent = bodies[ParentSlot];
+    desc.childFrame = frames_[ChildSlot];
+    desc.parentFrame = frames_[ParentSlot];
+    desc.limits = constraintLimits_;
+    if (scaleLinearLimits_) {
+        desc.limits.linearLimit *= constraintScale_;
+    }
+
+    desc.drives = constraintDrives_;
+    desc.disableCollision = disableCollision_;
+    auto created = scene->CreateConstraint(desc);
+    if (!created) {
+        Log::Warning(LogWorld,
+                     "Constraint component #{Slot} could not create its constraint: {Error}",
+                     Handle().slot, ErrorCodeName(created.Error()));
+        return;
+    }
+
+    constraint_ = created.Value();
+}
+
+void PhysicsConstraintComponent::Subscribe(ObjectHandle target, uint32 slot) noexcept {
+    if (target.IsNull()) {
+        return;
+    }
+
+    World* world = &GetWorld();
+    const ObjectHandle self = Handle();
+    auto added =
+        world->With<PrimitiveComponent>(target, [&](PrimitiveComponent& primitive) noexcept {
+            return primitive.componentPhysicsStateChanged.TryAddLambda(
+                [world, self](WeakObjectRef<PrimitiveComponent>,
+                              ComponentPhysicsStateChange change) noexcept {
+                    (void)world->With<PhysicsConstraintComponent>(
+                        self, [change](PhysicsConstraintComponent& constraint) noexcept {
+                            constraint.OnTargetPhysicsStateChanged(
+                                change == ComponentPhysicsStateChange::Created);
+                        });
+                });
+        });
+    if (!added) {
+        // 구독이 없으면 대상 body가 다시 만들어질 때 constraint를 다시 묶지 못한다.
+        Log::Warning(LogWorld,
+                     "Constraint component #{Slot} could not subscribe to target physics state "
+                     "changes: {Error}",
+                     Handle().slot, ErrorCodeName(added.Error()));
+        return;
+    }
+
+    subscribed_[slot] = target;
+    subscriptions_[slot] = added.Value();
+}
+
+void PhysicsConstraintComponent::Unsubscribe() noexcept {
+    for (uint32 slot = 0; slot < TargetCount; ++slot) {
+        if (!subscribed_[slot].IsNull() && HasWorld()) {
+            const DelegateHandle subscription = subscriptions_[slot];
+            (void)GetWorld().With<PrimitiveComponent>(
+                subscribed_[slot], [subscription](PrimitiveComponent& primitive) noexcept {
+                    (void)primitive.componentPhysicsStateChanged.Remove(subscription);
+                });
+        }
+
+        subscribed_[slot] = {};
+        subscriptions_[slot] = {};
+    }
+}
+
+void PhysicsConstraintComponent::OnTargetPhysicsStateChanged(bool created) noexcept {
+    // 36.7절: 물리 장면은 body를 지우면 constraint를 떼어 두기만 하므로(PhysicsModule 8.3절)
+    // 지우고, body가 다시 생기면 처음 frame으로 다시 묶는다(UE
+    // InitComponentConstraintWithoutUpdatingFrames).
+    if (!created) {
+        DestroyConstraint();
+        return;
+    }
+
+    DestroyConstraint();
+    TryCreate();
+}
+
+Result<void> PhysicsConstraintComponent::OnAwake() noexcept {
+    // UE InitializeComponent.
+    InitComponentConstraint();
+    return Result<void>::Success();
+}
+
+void PhysicsConstraintComponent::OnUnregister() noexcept {
+    // UE OnUnregister·EndPlay.
+    TermComponentConstraint();
+}
+
+// --- 한계·설정 ---
+
+Result<void> PhysicsConstraintComponent::ApplyLimits(const ConstraintLimits& limits) noexcept {
+    if (!ValidLimits(limits)) {
+        return component_checks::Invalid();
+    }
+
+    PhysicsScene* scene =
+        !constraint_.IsNull() && HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene != nullptr) {
+        ConstraintLimits scaled = limits;
+        if (scaleLinearLimits_) {
+            scaled.linearLimit *= constraintScale_;
+        }
+
+        // 장면이 거부하면(범위 밖 — scale을 곱해 넘친 값 등) 값을 그대로 두고 그 오류를 돌려준다.
+        auto applied = scene->SetConstraintLimits(constraint_, scaled);
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    constraintLimits_ = limits;
+    return Result<void>::Success();
+}
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintLimits(const ConstraintLimits& limits) noexcept {
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearXLimit(ConstraintMotion motion,
+                                                         double limit) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.linearX = motion;
+    limits.linearLimit = limit;
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearYLimit(ConstraintMotion motion,
+                                                         double limit) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.linearY = motion;
+    limits.linearLimit = limit;
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearZLimit(ConstraintMotion motion,
+                                                         double limit) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.linearZ = motion;
+    limits.linearLimit = limit;
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularSwing1Limit(ConstraintMotion motion,
+                                                               double degrees) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.swing1 = motion;
+    limits.swing1LimitDegrees = degrees;
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularSwing2Limit(ConstraintMotion motion,
+                                                               double degrees) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.swing2 = motion;
+    limits.swing2LimitDegrees = degrees;
+    return ApplyLimits(limits);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularTwistLimit(ConstraintMotion motion,
+                                                              double degrees) noexcept {
+    ConstraintLimits limits = constraintLimits_;
+    limits.twist = motion;
+    limits.twistLimitDegrees = degrees;
+    return ApplyLimits(limits);
+}
+
+void PhysicsConstraintComponent::SetDisableCollision(bool disable) noexcept {
+    disableCollision_ = disable;
+    if (constraint_.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+        auto applied = scene->SetConstraintDisableCollision(constraint_, disable);
+        if (!applied) {
+            Log::Warning(LogWorld,
+                         "Constraint component #{Slot} could not change its collision: {Error}",
+                         Handle().slot, ErrorCodeName(applied.Error()));
+        }
+    }
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularRotationOffset(const Rotator<double>& offset) noexcept {
+    if (!math::IsFinite(offset.pitch) || !math::IsFinite(offset.yaw) ||
+        !math::IsFinite(offset.roll)) {
+        return component_checks::Invalid();
+    }
+
+    angularRotationOffset_ = offset;
+    return Result<void>::Success();
+}
+
+// --- drive ---
+
+Result<void> PhysicsConstraintComponent::ApplyDrives(const ConstraintDrives& drives) noexcept {
+    if (!ValidDrives(drives)) {
+        return component_checks::Invalid();
+    }
+
+    PhysicsScene* scene =
+        !constraint_.IsNull() && HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene != nullptr) {
+        auto applied = scene->SetConstraintDrives(constraint_, drives);
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    constraintDrives_ = drives;
+    return Result<void>::Success();
+}
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintDrives(const ConstraintDrives& drives) noexcept {
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearPositionDrive(bool x, bool y, bool z) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearX.positionDrive = x;
+    drives.linearY.positionDrive = y;
+    drives.linearZ.positionDrive = z;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearVelocityDrive(bool x, bool y, bool z) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearX.velocityDrive = x;
+    drives.linearY.velocityDrive = y;
+    drives.linearZ.velocityDrive = z;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetOrientationDriveTwistAndSwing(bool twist,
+                                                                          bool swing) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.twist.positionDrive = twist;
+    drives.swing.positionDrive = swing;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetOrientationDriveSLERP(bool enable) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.slerp.positionDrive = enable;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularVelocityDriveTwistAndSwing(bool twist,
+                                                                              bool swing) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.twist.velocityDrive = twist;
+    drives.swing.velocityDrive = swing;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularVelocityDriveSLERP(bool enable) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.slerp.velocityDrive = enable;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularDriveMode(AngularDriveMode mode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularMode = mode;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetLinearDriveAccelerationMode(bool accelerationMode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearAccelerationMode = accelerationMode;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularDriveAccelerationMode(bool accelerationMode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularAccelerationMode = accelerationMode;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearPositionTarget(const Vec3d& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.positionTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearVelocityTarget(const Vec3d& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.velocityTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularOrientationTarget(const Rotator<double>& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.orientationTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularVelocityTarget(const Vec3d& revolutionsPerSecond) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularVelocityTarget = revolutionsPerSecond;
+    return ApplyDrives(drives);
+}
+
+namespace {
+
+void SetDriveParams(ConstraintDrive& drive, double stiffness, double damping,
+                    double forceLimit) noexcept {
+    drive.stiffness = stiffness;
+    drive.damping = damping;
+    drive.maxForce = forceLimit;
+}
+
+} // namespace
+
+Result<void> PhysicsConstraintComponent::SetLinearDriveParams(double stiffness, double damping,
+                                                              double forceLimit) noexcept {
+    // UE FLinearDriveConstraint::SetDriveParams(ConstraintDrives.cpp:74–79).
+    ConstraintDrives drives = constraintDrives_;
+    SetDriveParams(drives.linearX, stiffness, damping, forceLimit);
+    SetDriveParams(drives.linearY, stiffness, damping, forceLimit);
+    SetDriveParams(drives.linearZ, stiffness, damping, forceLimit);
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularDriveParams(double stiffness, double damping,
+                                                               double forceLimit) noexcept {
+    // UE FAngularDriveConstraint::SetDriveParams(ConstraintDrives.cpp:118–123).
+    ConstraintDrives drives = constraintDrives_;
+    SetDriveParams(drives.twist, stiffness, damping, forceLimit);
+    SetDriveParams(drives.swing, stiffness, damping, forceLimit);
+    SetDriveParams(drives.slerp, stiffness, damping, forceLimit);
+    return ApplyDrives(drives);
+}
+
+// --- frame ---
+
+Transform
+PhysicsConstraintComponent::ConstraintReferenceFrame(ConstraintFrame frame) const noexcept {
+    return framesValid_ ? frames_[SlotOf(frame)] : Transform{};
+}
+
+void PhysicsConstraintComponent::ApplyFrames() noexcept {
+    if (constraint_.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+        auto applied =
+            scene->SetConstraintFrames(constraint_, frames_[ChildSlot], frames_[ParentSlot]);
+        if (!applied) {
+            Log::Warning(LogWorld,
+                         "Constraint component #{Slot} could not update its frames: {Error}",
+                         Handle().slot, ErrorCodeName(applied.Error()));
+        }
+    }
+}
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintReferenceFrame(ConstraintFrame frame,
+                                                        const Transform& reference) noexcept {
+    if (!framesValid_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    auto rotation = reference.rotation.TryNormalize();
+    if (!rotation || !component_checks::FiniteVector(reference.translation)) {
+        return component_checks::Invalid();
+    }
+
+    // UE SetRefFrame: scale은 쓰지 않는다.
+    frames_[SlotOf(frame)] = Transform(rotation.Value(), reference.translation, Vec3d::One());
+    ApplyFrames();
+    return Result<void>::Success();
+}
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintReferencePosition(ConstraintFrame frame,
+                                                           const Vec3d& position) noexcept {
+    if (!framesValid_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (!component_checks::FiniteVector(position)) {
+        return component_checks::Invalid();
+    }
+
+    frames_[SlotOf(frame)].translation = position;
+    ApplyFrames();
+    return Result<void>::Success();
+}
+
+Result<void> PhysicsConstraintComponent::SetConstraintReferenceOrientation(
+    ConstraintFrame frame, const Vec3d& primaryAxis, const Vec3d& secondaryAxis) noexcept {
+    if (!framesValid_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // UE SetRefOrientation은 축을 그대로 쓴다. Rocks는 둘째 축을 주축에 직교화해 Y로 둔다(36.8절
+    // 15항).
+    auto x = primaryAxis.TryNormalize();
+    if (!x || !component_checks::FiniteVector(secondaryAxis)) {
+        return component_checks::Invalid();
+    }
+
+    auto z = Cross(x.Value(), secondaryAxis).TryNormalize();
+    if (!z) {
+        return component_checks::Invalid();
+    }
+
+    // UE FMatrix(X, Y, Z, 0)처럼 축을 행으로 둔 회전 행렬이다.
+    const Vec3d y = Cross(z.Value(), x.Value());
+    auto rotation = Quatd::TryFromRotationMatrix(Mat4d::FromRows(
+        Vec4d(x.Value().x, x.Value().y, x.Value().z, 0.0), Vec4d(y.x, y.y, y.z, 0.0),
+        Vec4d(z.Value().x, z.Value().y, z.Value().z, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0)));
+    if (!rotation) {
+        return component_checks::Invalid();
+    }
+
+    frames_[SlotOf(frame)].rotation = rotation.Value();
+    ApplyFrames();
+    return Result<void>::Success();
+}
+
+// --- 상태 ---
+
+double PhysicsConstraintComponent::CurrentAngle(Angle angle) const noexcept {
+    if (constraint_.IsNull() || !HasWorld()) {
+        return 0.0;
+    }
+
+    const PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return 0.0;
+    }
+
+    auto state = scene->ReadConstraint(constraint_);
+    if (!state || !state.Value().attached) {
+        return 0.0;
+    }
+
+    const double radians = angle == Angle::Twist    ? state.Value().twistRadians
+                           : angle == Angle::Swing1 ? state.Value().swing1Radians
+                                                    : state.Value().swing2Radians;
+    return math::RadiansToDegrees(radians);
+}
+
+double PhysicsConstraintComponent::GetCurrentTwist() const noexcept {
+    return CurrentAngle(Angle::Twist);
+}
+
+double PhysicsConstraintComponent::GetCurrentSwing1() const noexcept {
+    return CurrentAngle(Angle::Swing1);
+}
+
+double PhysicsConstraintComponent::GetCurrentSwing2() const noexcept {
+    return CurrentAngle(Angle::Swing2);
+}
+
+} // namespace rocks

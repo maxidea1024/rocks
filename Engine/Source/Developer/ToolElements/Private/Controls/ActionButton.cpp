@@ -50,7 +50,7 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     const ActionButtonStyle& style = DefaultActionButtonStyle(args.kind);
     const Optional<VectorImageKey> icon = args.icon ? args.icon : style.icon;
     fontSize_ = args.fontSize > 0 ? args.fontSize : style.text.font.size;
-    auto label = MakePlainLabel(allocator_, *shaper_, args.text, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.text), fontSize_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!label || !row) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
@@ -167,7 +167,7 @@ Result<void> ActionButton::SetText(StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto shaped = ShapePlainLabel(allocator_, *shaper_, *label_, text, fontSize_);
+    auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(text), fontSize_);
     if (!shaped) {
         return shaped;
     }

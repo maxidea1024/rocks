@@ -1,6 +1,6 @@
 # Rocks 물리 어댑터 경계: Jolt 좌표·단위 변환 계약
 
-기준일: 2026-11-25, 개정 4. 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
+기준일: 2026-12-08, 개정 6. 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
 
 이 문서는 Rocks 물리 모듈이 Jolt Physics와 주고받는 값의 좌표·방향·단위 변환 계약과 Jolt 라이브러리 반입 방식을 정한다. 물리 모듈(CR16)과 어댑터는 구현되지 않았다. 상태 표기는 **설계**(이 문서가 정한 계약, 코드 없음), **확인**(고정 판 소스·문서로 확인함, 근거 경로·행은 8절), **미확인**(남은 검증 항목)이다. Jolt 경로는 `Jolt/`(원본 저장소의 라이브러리 폴더) 기준, UE 경로는 `Engine/Source/Runtime/` 기준이다.
 
@@ -262,6 +262,29 @@ Jolt는 solver가 접촉점마다 쓴 충격량(non-penetration lambda)을 다�
 - 시험(연결 시험 파일, Windows x64 Debug 통과 2026-11-25)
   - `ThirdParty_JoltReportsAppliedContactImpulse`: 잠듦을 끄고 10 m에서 떨어뜨린 구(접촉점 1)와 정육면체(면 접촉 4점) 각각 330 스텝 모두에서 받은 충격량 수직 성분이 m·(v후 − v전 + g·dt)와 0.1 N·s 안에서 같고 수평 성분이 수직 크기의 10⁻⁴ 안이다. 첫 접촉이 실제로 파고드는 스텝이거나 그 한 스텝 전이고 그 뒤 끊기지 않으며, 충돌 스텝이 들어 있고(최대값 > m·1 m/s), 정지 뒤 m·g·dt이며, 순서를 바꿔 물으면 부호만 반대다. collision step 2로 정지시킨 구는 m·g·dt/2(마지막 collision step 값)다.
   - 다루지 않은 것: dynamic 대 dynamic, CCD, LargeIslandSplitter(큰 island 분할 경로 — 리뷰에서 원본으로 확인만 했다). 물리 모듈 PH 단계 시험에서 다룬다.
+- 판을 올릴 때: upstream에 같은 기능이 생기면 수정을 지우고 그 API로 바꾼다.
+
+### 10.7 추적 가능한 수정: 가속도 방식 motor 한도(2026-12-08)
+
+UE 가속도 방식 drive(`bAccelerationMode`, 기본 참)는 `MaxForce`를 그 축의 hard 유효 질량(spring softness 없는 1/(J M⁻¹ Jᵀ))으로 곱한 한도로 쓴다(`CH/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:2995–3019` — `ConstraintHardIM`으로 나눈다). Jolt motor 한도(`MotorSettings::mMin/MaxForceLimit`·`TorqueLimit`)는 절대 힘·토크뿐이라 자세·관성에 따라 바뀌는 유효 질량을 장면이 스텝마다 다시 넣어야 한다. Jolt는 같은 축 값을 이미 계산하므로 표지 하나를 더했다(물리 모듈 8.4절 PMD28, `ThirdParty.json` `modifications` 4개 파일 + `Rocks.patch`).
+
+- `MotorSettings::mMassNormalizedLimits`(기본 거짓, 객체 스트림 속성·`SaveBinaryState`에 같이 들어간다): 참이면 한도가 가속도(m/s²·rad/s²)다.
+- `SixDOFConstraint::SetupVelocityConstraint`가 drive 상태(`Velocity`·`Position`·`PositionAndVelocity`)인 축마다 `mMotorLimitScale[축]`을 구한다. 표지가 참이면 선형 축은 Σ(1/m + (r×a)·I⁻¹(r×a)), 회전 축은 Σ a·I⁻¹a(Dynamic body만)의 역수, 아니면 1이다. `SolveVelocityConstraint`가 drive 한도에 곱한다. 1을 곱한 float 값은 그대로라 표지를 쓰지 않는 motor는 이전과 bit가 같다.
+- 다른 constraint(Hinge·Slider 등)는 표지를 읽지 않는다. Rocks는 `SixDOFConstraint`만 쓴다.
+- 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상 직렬화·생성과 무관 — 물리 모듈 7.1.30절 규칙).
+- 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `Physics_ConstraintDriveMaxForce` — 가속도 방식 선형 한도 100 cm/s²에서 가벼운·무거운(8배) 구가 0.5초 뒤 모두 50 cm/s(5% 안), 회전 한도 2 rad/s²에서 둘 다 1 rad/s, 힘 방식 20 N 한도는 F/m·t다. Jolt 연결 시험 4개도 그대로 통과했다.
+- 판을 올릴 때: upstream에 같은 기능이 생기면 수정을 지우고 그 API로 바꾼다.
+
+### 10.8 추적 가능한 수정: constraint 월드 충격량 합(2026-12-08)
+
+UE constraint 끊김(`GetJointShouldBreak`)과 `GetConstraintForce`는 joint가 마지막 step에 준 선형·각 충격량의 월드 벡터 합을 쓴다(`CH/Private/Chaos/Joint/PBDJointContainerSolver.cpp:63–84, 271–274`). Jolt `SixDOFConstraint`의 lambda getter(`GetTotalLambdaPosition`·`Rotation`·`MotorTranslation`·`MotorRotation`)는 경우마다 공간이 다르다 — 점·Euler 부분은 월드 벡터, 축별·swing twist·motor 부분은 서로 다른 축의 스칼라다. 축은 part 안에 있으므로 합을 돌려주는 함수를 더했다(물리 모듈 8.4절 PMD27, `ThirdParty.json` `modifications` 3개 파일 + `Rocks.patch`).
+
+- `SixDOFConstraint::GetTotalWorldSpaceImpulse(outLinear, outAngular)`: `SolveVelocityConstraint`와 같은 조건·축으로 활성 part의 λ·축을 더한다 — 선형은 translation motor(`mTranslationAxis`)와 점 부분(완전 잠금) 또는 축별 한계, 각은 rotation motor(`mRotationAxis`, motor가 켜졌을 때만 계산된다)와 Euler 부분(완전 잠금) 또는 swing twist 한계. 마찰도 motor part라 들어간다. 결과는 body 2가 받은 충격량이다(part가 body 2에 +λ·축을 준다 — `AxisConstraintPart.h:60–67`, `AngleConstraintPart.h:52–54`, `PointConstraintPart.h:57–64`, `RotationEulerConstraintPart.h:52–54`). 꺼진 part는 `Deactivate`가 λ를 0으로 두지만 축이 계산되지 않았을 수 있어 `IsActive`로 거른다.
+- `SwingTwistConstraintPart::GetTotalWorldSpaceImpulse()`: swing Y·Z·twist 한계 part 중 활성인 것의 λ·월드 축 합이다. 축은 `CalculateConstraintProperties`가 velocity 단계 전에 정하고(min 한계면 뒤집는다 — λ·축은 그대로 충격량이다) position 단계는 지역 값만 쓰므로 step 뒤에도 velocity 단계 축이다.
+- 장면은 `Update` 직전에 활성(`TwoBodyConstraint::IsActive`)인 구속을 표시하고(Jolt가 그 step에 푸는 집합) 스텝 뒤 그 구속만 읽어 힘 = 충격량 / dt로 바꾼다(collision step 1). UE `GetConstraintForce`는 힘 × dt라 크기가 다르다(물리 모듈 PMD29). 선형 구속의 팔 토크는 각 쪽에 넣지 않는다(UE도 각 부분만 더한다).
+- 정지에서 시작한 첫 스텝은 Gauss-Seidel이 선형·각 부분의 결합을 다 풀지 못해 팔 토크가 정적 값보다 작다(시험에서 43% — warm start로 몇 스텝 안에 다다른다). UE도 반복 solver라 같은 성질이다.
+- 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상과 무관 — 물리 모듈 7.1.30절 규칙).
+- 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `Physics_ConstraintForceReadsHangingWeight`(점 부분·축별 + motor — 매단 무게 m·g 위쪽 2% 안), `Physics_ConstraintTorqueReadsLeverArm`(Euler·swing twist — 팔 d의 토크 (0, d·m·g, 0) 3% 안), 끊김 시험 넷. Jolt 연결 시험 4개도 그대로 통과했다.
 - 판을 올릴 때: upstream에 같은 기능이 생기면 수정을 지우고 그 API로 바꾼다.
 
 ## 11. 다른 구현 대조: UnrealJolt

@@ -34,6 +34,7 @@
 #include <HostConfig/HostSettings.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -134,6 +135,10 @@ int SelfTestExitCode(int code) noexcept {
 }
 
 int Run(launch::ApplicationContext& context) noexcept {
+    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
+    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
+    SourceTextContextProvider textSource;
+    const TextContextProviderScope textInstalled(&textSource);
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
     uint32 snapshotHeight = GalleryHeight;

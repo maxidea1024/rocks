@@ -12,7 +12,7 @@
 //   Loc("Hud.Ok", "OK", {.note = "Confirm button on the pause menu.", .maxChars = 8})
 //   constexpr TextLiteral EmptyThemeText = Loc("ColorTheme.Empty", "No Colors Added Yet");
 //   Text title = Loc("Asset.Title", "Asset {Name}").Format({{"Name", name}});
-//   MakePlainLabel(*shaper, Invariant("X"), fontSize);
+//   MakePlainLabel(allocator, shaper, Invariant("X"), fontSize);
 //
 // rocks namespace 밖의 코드는 rocks::Loc을 쓰거나 함수 안에서 using rocks::Loc;을 쓴다(cpp의
 // namespace 범위 using 선언은 유니티 빌드 규칙으로 금지).

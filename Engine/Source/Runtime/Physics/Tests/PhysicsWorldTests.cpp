@@ -264,6 +264,17 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         Result<ConstraintState> ReadConstraint(PhysicsConstraintHandle) const noexcept override {
             return Result<ConstraintState>::Failure(ErrorCode::StaleHandle);
         }
+        Result<void> SetConstraintDrives(PhysicsConstraintHandle,
+                                         const ConstraintDrives&) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+        Result<void> SetConstraintBreak(PhysicsConstraintHandle,
+                                        const ConstraintBreakSettings&) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+        Result<PhysicsBodyHandle> CreateAnchorBody(const Transform&) noexcept override {
+            return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+        }
     };
 
     NullScene first;

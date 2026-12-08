@@ -3991,7 +3991,10 @@ struct ScriptClassOps {
             FieldSchema schema;
             schema.id = GuidOf(field.id);
             schema.kind = FieldKind::Value;
-            schema.flags = readOnly ? FlagBits(FieldFlags::ReadOnly) : 0u;
+            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+            schema.flags =
+                readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                         : FlagBits(FieldFlags::ScriptWritable);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
             schema.element = element;
@@ -4005,6 +4008,7 @@ struct ScriptClassOps {
             slot.value = value;
             slot.element = element;
             slot.readOnly = readOnly;
+            slot.exposure = schema.flags;
             slot.bank = field.bank;
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
@@ -4437,7 +4441,9 @@ struct ScriptClassOps {
                 FieldSchema schema;
                 schema.id = owned.id;
                 schema.kind = FieldKind::ObjectReference;
-                schema.flags = FlagBits(FieldFlags::ReadOnly);
+                // 스크립트는 소유 component를 읽기만 한다(10장 g-D3).
+                schema.flags =
+                    FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly);
                 schema.name = Span<const char>(owned.name.Data(), owned.name.ByteCount());
                 schema.value = ValueType{ValueKind::ObjectReference, componentType};
                 const uint32 slot =
@@ -4752,8 +4758,10 @@ struct ScriptClassOps {
                 ((field.attributes & sparks::BytecodeFieldSave) != 0
                      ? FlagBits(FieldFlags::SaveGame)
                      : 0u) |
-                ((field.attributes & sparks::BytecodeFieldLet) != 0 ? FlagBits(FieldFlags::ReadOnly)
-                                                                    : 0u);
+                // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+                ((field.attributes & sparks::BytecodeFieldLet) != 0
+                     ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                     : FlagBits(FieldFlags::ScriptWritable));
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;

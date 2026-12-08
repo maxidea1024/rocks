@@ -81,6 +81,20 @@ public:
         (void)history;
     }
 
+    // 문서 내용을 바꾸는 단계인지다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절).
+    // 거짓이면(선택 단계) 기록·적용이 TransactionEvent::contentChanged를 켜지 않아 문서 revision이
+    // 오르지 않는다. 기본은 참이다.
+    virtual bool ChangesContent() const noexcept {
+        return true;
+    }
+
+    // 객체(hold·고정·덮개)를 건드리는 단계인지다(18.7절). 거짓이면 Covers·고정이 없어야 하고,
+    // 기록부가 이 단계 때문에 기록부 전체의 덮인 고정 놓기·고정 다시 잡기를 돌지 않는다. 기본은
+    // 참이다.
+    virtual bool TouchesObjects() const noexcept {
+        return true;
+    }
+
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).
     virtual usize BoxCount() const noexcept = 0;
 

@@ -64,6 +64,8 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintBreakTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintDriveTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
@@ -231,7 +233,7 @@ public abstract class TestsModule : ModuleRules
         ["RendererShaders"] = ["ShaderCompiler"],
         // The script runtime tests compile Sparks sources with the compiler (test only — ScriptRuntime does not depend on it, Docs/Design/
         // ScriptRuntime/README.ko.md SR-D1) and bind reflected fixture types and their generated binding schemas.
-        ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "ObjectSerialization", "CoreTypeBindings"],
+        ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "AssetTestFixtures", "AssetRuntime", "ObjectSerialization", "CoreTypeBindings"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],

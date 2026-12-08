@@ -1,0 +1,1047 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
+#include <Gameplay/Camera/CameraDirector.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/Pawn.generated.h>
+#include <Gameplay/Pawn.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <stdio.h>
+#include <string.h>
+
+// 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
+namespace rocks::test {
+ModuleLoader& ProcessModules() noexcept;
+} // namespace rocks::test
+
+// CameraDirector 시험이다(Docs/Design/EngineRuntime 37장 CR29a): view blend·비율 함수, view target
+// 전환과 hook 짝, camera modifier, 시점 입력·제한, fade, camera cut·직전 프레임 view.
+using namespace rocks;
+namespace gameplay_camera_director_tests_file {
+
+namespace {
+
+constexpr double Step = 1.0 / 60.0;
+constexpr double Tolerance = 1.0e-9;
+
+bool Near(double a, double b, double tolerance = Tolerance) noexcept {
+    return math::Abs(a - b) <= tolerance;
+}
+
+// --- view target hook 기록 ---
+
+struct HookRecord {
+    bool become;
+    ObjectHandle actor;
+};
+
+constexpr uint32 MaxHooks = 32;
+HookRecord hooks[MaxHooks];
+uint32 hookCount = 0;
+
+void ResetHooks() noexcept {
+    hookCount = 0;
+}
+
+void RecordHook(bool become, ObjectHandle actor) noexcept {
+    if (hookCount < MaxHooks) {
+        hooks[hookCount++] = HookRecord{become, actor};
+    }
+}
+
+// 기록이 expected(Become이면 참)와 같은지다.
+bool HooksAre(std::initializer_list<HookRecord> expected) noexcept {
+    bool same = hookCount == expected.size();
+    uint32 index = 0;
+    for (const HookRecord& item : expected) {
+        if (!same) {
+            break;
+        }
+
+        same = hooks[index].become == item.become && hooks[index].actor == item.actor;
+        ++index;
+    }
+
+    if (!same) {
+        printf("  hooks:");
+        for (uint32 i = 0; i < hookCount; ++i) {
+            printf(" %s#%u", hooks[i].become ? "B" : "E", hooks[i].actor.slot);
+        }
+
+        printf("\n");
+    }
+
+    return same;
+}
+
+HookRecord Become(ObjectHandle actor) noexcept {
+    return HookRecord{true, actor};
+}
+
+HookRecord End(ObjectHandle actor) noexcept {
+    return HookRecord{false, actor};
+}
+
+// 위치가 있는 대상 Actor다(root SceneComponent). hook을 기록하고, retarget이 있으면 처음 Become에서
+// 그 director의 대상을 retarget으로 바꾼다(hook 안 재호출 시험).
+class Marker final : public Actor {
+    ROCKS_NATIVE_TYPE(Marker, Actor, 0x3c81f05a9d2e4b67ull, 0x8a17d6e2b4c90f35ull)
+
+public:
+    explicit Marker(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    Result<void> OnAwake() noexcept override {
+        auto root = GetWorld().AddComponent<SceneComponent>(Handle());
+        if (!root) {
+            return Result<void>::Failure(root.Error());
+        }
+
+        return SetRootComponent(root.Value());
+    }
+
+    void OnBecomeViewTarget(ObjectHandle) noexcept override {
+        RecordHook(true, Handle());
+        if (!retarget.IsNull()) {
+            const ObjectHandle next = retarget;
+            retarget = {};
+            (void)GetWorld().With<CameraDirector>(
+                director, [next](CameraDirector& camera) noexcept { camera.SetViewTarget(next); });
+        }
+    }
+
+    void OnEndViewTarget(ObjectHandle) noexcept override {
+        RecordHook(false, Handle());
+    }
+
+    ObjectHandle director;
+    ObjectHandle retarget;
+};
+
+class CameraPawn final : public Pawn {
+    ROCKS_NATIVE_TYPE(CameraPawn, Pawn, 0x6d2e9b14c07a5f83ull, 0x1f94a3c6e8b27d50ull)
+
+public:
+    explicit CameraPawn(Allocator& allocator) noexcept : Pawn(allocator) {
+    }
+
+    Result<void> OnAwake() noexcept override {
+        auto root = GetWorld().AddComponent<SceneComponent>(Handle());
+        if (!root) {
+            return Result<void>::Failure(root.Error());
+        }
+
+        return SetRootComponent(root.Value());
+    }
+
+    void OnBecomeViewTarget(ObjectHandle) noexcept override {
+        RecordHook(true, Handle());
+        if (!retarget.IsNull()) {
+            const ObjectHandle next = retarget;
+            retarget = {};
+            (void)GetWorld().With<CameraDirector>(
+                director, [next](CameraDirector& camera) noexcept { camera.SetViewTarget(next); });
+        }
+    }
+
+    void OnEndViewTarget(ObjectHandle) noexcept override {
+        RecordHook(false, Handle());
+    }
+
+    ObjectHandle director;
+    ObjectHandle retarget;
+};
+
+// OnUpdateView가 fov에 FovBoost를 더하는 director다.
+class BoostDirector final : public CameraDirector {
+    ROCKS_NATIVE_TYPE(BoostDirector, CameraDirector, 0x9b4f2c7e1a06d358ull, 0x5e83b0d9f2c4a716ull)
+
+public:
+    static constexpr double FovBoost = 10.0;
+
+    explicit BoostDirector(Allocator& allocator) noexcept : CameraDirector(allocator) {
+    }
+
+protected:
+    void OnUpdateView(CameraView& view) noexcept override {
+        view.fov += FovBoost;
+    }
+};
+
+class CameraGameDirector final : public GameDirector {
+    ROCKS_NATIVE_TYPE(CameraGameDirector, GameDirector, 0x47c0e9a3b5d21f68ull,
+                      0xd3a6f18e0b7c4925ull)
+
+public:
+    explicit CameraGameDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
+        defaultPawnType = ObjectTypeIdOf<CameraPawn>();
+    }
+};
+
+template <class T>
+Result<void> RegisterOne(TypeRegistry& types) noexcept {
+    auto registered = RegisterNativeClass<T>(types);
+    return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+}
+
+Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
+    Result<void> registered = RegisterOne<Marker>(types);
+    if (registered) {
+        registered = RegisterOne<CameraPawn>(types);
+    }
+
+    if (registered) {
+        registered = RegisterOne<BoostDirector>(types);
+    }
+
+    if (registered) {
+        registered = RegisterOne<CameraGameDirector>(types);
+    }
+
+    return registered;
+}
+
+// --- modifier ---
+
+constexpr uint32 MaxModifyLog = 32;
+char modifyLog[MaxModifyLog + 1] = {};
+uint32 modifyLength = 0;
+// 파괴된 TestModifier 수다(순회 중 제거의 파괴 시점).
+int destroyedModifiers = 0;
+
+void ResetModifyLog() noexcept {
+    modifyLength = 0;
+    modifyLog[0] = '\0';
+    destroyedModifiers = 0;
+}
+
+bool ModifyLogIs(const char* expected) noexcept {
+    const bool same = strcmp(modifyLog, expected) == 0;
+    if (!same) {
+        printf("  modify log: %s (expected %s)\n", modifyLog, expected);
+    }
+
+    return same;
+}
+
+class TestModifier final : public CameraModifier {
+public:
+    explicit TestModifier(char name, uint8 priority = DefaultPriority, bool exclusive = false,
+                          bool stop = false) noexcept
+        : name_(name), stop_(stop) {
+        SetPriority(priority);
+        SetExclusive(exclusive);
+    }
+
+    ~TestModifier() noexcept override {
+        ++destroyedModifiers;
+    }
+
+    // 다음 OnModifyCamera에서 Director에서 뺄 modifier·더할 modifier다.
+    CameraModifier* removeOnModify = nullptr;
+    bool addOnModify = false;
+    bool stopRotation = false;
+    // 다음 ProcessViewRotation에서 뺄 modifier다.
+    CameraModifier* removeOnRotate = nullptr;
+    // switchOnCall번째 OnModifyCamera에서 그 대상으로 바로 바꾼다(0이면 없음).
+    ObjectHandle switchTarget;
+    int switchOnCall = 0;
+    // 참이면 OnModifyCamera에서 UpdateCamera·ProcessViewRotation을 다시 부른다(무시돼야 한다).
+    bool reenter = false;
+    int added = 0;
+    int calls = 0;
+
+protected:
+    bool OnModifyCamera(double, CameraView& view) noexcept override {
+        if (modifyLength < MaxModifyLog) {
+            modifyLog[modifyLength++] = name_;
+            modifyLog[modifyLength] = '\0';
+        }
+
+        view.fov += 1.0;
+        ++calls;
+        if (switchOnCall != 0 && calls == switchOnCall) {
+            Director()->SetViewTarget(switchTarget);
+        }
+
+        if (reenter) {
+            reenter = false;
+            Director()->UpdateCamera(Step);
+            Rotator<double> rotation;
+            Rotator<double> delta;
+            Director()->ProcessViewRotation(Step, rotation, delta);
+        }
+
+        if (removeOnModify != nullptr) {
+            CHECK(Director()->RemoveCameraModifier(removeOnModify));
+            removeOnModify = nullptr;
+        }
+
+        if (addOnModify) {
+            addOnModify = false;
+            CHECK(Director()->AddNewCameraModifier<TestModifier>('n', uint8{0}).IsOk());
+        }
+
+        return stop_;
+    }
+
+    bool ProcessViewRotation(ObjectHandle, double, Rotator<double>&,
+                             Rotator<double>& delta) noexcept override {
+        if (modifyLength < MaxModifyLog) {
+            modifyLog[modifyLength++] = name_;
+            modifyLog[modifyLength] = '\0';
+        }
+
+        delta.yaw += 1.0;
+        if (removeOnRotate != nullptr) {
+            CHECK(Director()->RemoveCameraModifier(removeOnRotate));
+            removeOnRotate = nullptr;
+        }
+
+        return stopRotation;
+    }
+
+    void OnAdded() noexcept override {
+        ++added;
+    }
+
+private:
+    char name_;
+    bool stop_;
+};
+
+// --- fixture ---
+
+struct Fixture {
+    Fixture() noexcept {
+        game.defaultDirectorType = ObjectTypeIdOf<CameraGameDirector>();
+        game.timeStep = {Step, 0.25, 8};
+        game.defaultMap.name = "Arena";
+        config.modules = &test::ProcessModules();
+        config.fixedFrameDeltaSeconds = Step;
+        config.registerTypes = &RegisterTestTypes;
+        ResetHooks();
+        ResetModifyLog();
+    }
+
+    Result<void> Start() noexcept {
+        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
+        if (!madeClient) {
+            return Result<void>::Failure(madeClient.Error());
+        }
+
+        client = Move(madeClient.Value());
+        config.client = client.Get();
+        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
+        if (!madeEngine) {
+            return Result<void>::Failure(madeEngine.Error());
+        }
+
+        engine = Move(madeEngine.Value());
+        return engine->Initialize(config);
+    }
+
+    ~Fixture() {
+        if (engine) {
+            CHECK(engine->Shutdown().IsOk());
+        }
+
+        engine.Reset();
+        client.Reset();
+    }
+
+    World& Current() noexcept {
+        auto world = client->WithInstance([](GameInstance& instance) noexcept {
+            return reinterpret_cast<uptr>(instance.CurrentWorld());
+        });
+        return *reinterpret_cast<World*>(world.Value());
+    }
+
+    ObjectHandle Controller() noexcept {
+        auto player = client->WithInstance(
+            [](GameInstance& instance) noexcept { return instance.LocalPlayerAt(0); });
+        auto controller = client->WithInstance([&](GameInstance& instance) noexcept {
+            return instance.WithLocalPlayer(player.Value(), [](LocalPlayer& local) noexcept {
+                return local.PlayerControllerHandle();
+            });
+        });
+        return controller ? controller.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle Pawn() noexcept {
+        auto pawn = Current().With<rocks::Controller>(
+            Controller(), [](rocks::Controller& value) noexcept { return value.PawnHandle(); });
+        return pawn ? pawn.Value() : ObjectHandle{};
+    }
+
+    // Owner = PlayerController인 따로 선 director다(엔진 단계는 PlayerController의 것만 돈다 —
+    // 시험이 UpdateCamera를 직접 부른다).
+    template <class T = CameraDirector>
+    ObjectHandle SpawnDirector() noexcept {
+        SpawnParams params;
+        params.owner = Controller();
+        auto spawned = Current().SpawnActor<T>(params);
+        return spawned ? spawned.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle SpawnMarker(double x, ObjectHandle director = {}) noexcept {
+        auto spawned = Current().SpawnActor<Marker>(
+            SpawnParams::At(Transform(Quatd::Identity(), Vec3d(x, 0.0, 0.0), Vec3d::One())));
+        if (!spawned) {
+            return {};
+        }
+
+        (void)Current().With<Marker>(
+            spawned.Value(), [director](Marker& marker) noexcept { marker.director = director; });
+        return spawned.Value();
+    }
+
+    void MoveMarker(ObjectHandle marker, double x) noexcept {
+        auto root = Current().With<Actor>(
+            marker, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        CHECK(Current().With<SceneComponent>(root.Value(), [x](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(Vec3d(x, 0.0, 0.0));
+        }));
+    }
+
+    template <class F>
+    auto Camera(ObjectHandle director, F&& function) noexcept {
+        return Current().With<CameraDirector>(director, Forward<F>(function));
+    }
+
+    CameraView Update(ObjectHandle director, double deltaSeconds) noexcept {
+        return Camera(director,
+                      [deltaSeconds](CameraDirector& camera) noexcept {
+                          camera.UpdateCamera(deltaSeconds);
+                          return camera.View();
+                      })
+            .Value();
+    }
+
+    void Target(ObjectHandle director, ObjectHandle target,
+                const ViewTargetBlend& blend = {}) noexcept {
+        CHECK(Camera(director, [&](CameraDirector& camera) noexcept {
+            camera.SetViewTarget(target, blend);
+        }));
+    }
+
+    ObjectHandle ViewTargetOf(ObjectHandle director) noexcept {
+        return Camera(director, [](CameraDirector& camera) noexcept { return camera.ViewTarget(); })
+            .Value();
+    }
+
+    SystemAllocator allocator;
+    GameInstanceConfig game;
+    EngineConfig config;
+    UniquePtr<GameInstanceClient> client;
+    UniquePtr<Engine> engine;
+};
+
+ViewTargetBlend LinearBlend(double seconds, bool lockOutgoing = false) noexcept {
+    ViewTargetBlend blend;
+    blend.blendTime = seconds;
+    blend.blendFunction = ViewTargetBlendFunction::Linear;
+    blend.lockOutgoing = lockOutgoing;
+    return blend;
+}
+
+} // namespace
+
+// 37.2절: CameraView::Blend는 UE BlendViewInfo — 위치·fov 선형, 회전 짧은 쪽(감지 않음),
+// constrain OR, projection 유지. 37.3절 비율 함수.
+TEST(CameraDirector_BlendViewAndFunctions) {
+    CameraView a;
+    a.location = Vec3d(0.0, 0.0, 0.0);
+    a.rotation = Rotator<double>(0.0, 170.0, 0.0);
+    a.fov = 90.0;
+    a.projection = CameraProjection::Perspective;
+    CameraView b;
+    b.location = Vec3d(100.0, -50.0, 20.0);
+    b.rotation = Rotator<double>(10.0, -170.0, 0.0);
+    b.fov = 60.0;
+    b.projection = CameraProjection::Orthographic;
+    b.constrainAspectRatio = true;
+    a.Blend(b, 0.5);
+    CHECK(a.location == Vec3d(50.0, -25.0, 10.0));
+    CHECK(a.rotation.yaw == 180.0);
+    CHECK(a.rotation.pitch == 5.0);
+    CHECK(a.fov == 75.0);
+    CHECK(a.constrainAspectRatio);
+    CHECK(a.projection == CameraProjection::Perspective);
+
+    ViewTargetBlend blend;
+    blend.blendFunction = ViewTargetBlendFunction::Linear;
+    CHECK(blend.Alpha(0.25) == 0.25);
+    blend.blendFunction = ViewTargetBlendFunction::Cubic;
+    CHECK(Near(blend.Alpha(0.25), 0.15625));
+    CHECK(Near(blend.Alpha(0.5), 0.5));
+    blend.blendFunction = ViewTargetBlendFunction::EaseIn;
+    CHECK(Near(blend.Alpha(0.25), 0.0625));
+    blend.blendFunction = ViewTargetBlendFunction::EaseOut;
+    CHECK(Near(blend.Alpha(0.25), 0.5));
+    CHECK(Near(blend.Alpha(0.5), 0.70710678118654757));
+    blend.blendFunction = ViewTargetBlendFunction::EaseInOut;
+    CHECK(Near(blend.Alpha(0.25), 0.125));
+    CHECK(Near(blend.Alpha(0.5), 0.5));
+    blend.blendFunction = ViewTargetBlendFunction::PreBlended;
+    CHECK(blend.Alpha(0.25) == 1.0);
+}
+
+// 37.3절: 두 대상 사이 1초 Linear 전환 — 가운데·도착·blendCompleted 한 번, 전환 중 ViewTarget은
+// 도착 대상, 도착 대상 재지정 무시, 기본값(종횡비 1.33333). blendTime 0은 바로.
+TEST(CameraDirector_ViewTargetBlend) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    const ObjectHandle b = fixture.SpawnMarker(100.0);
+    REQUIRE(!director.IsNull() && !a.IsNull() && !b.IsNull());
+    int completed = 0;
+    REQUIRE(fixture
+                .Camera(director,
+                        [&](CameraDirector& camera) noexcept {
+                            return camera.blendCompleted
+                                .TryAddLambda([&completed]() noexcept { ++completed; })
+                                .IsOk();
+                        })
+                .Value());
+
+    fixture.Target(director, a);
+    CameraView view = fixture.Update(director, Step);
+    CHECK(view.location.x == 0.0);
+    CHECK(view.aspectRatio == CameraDirector::DefaultAspectRatio);
+    CHECK(view.fov == CameraView::DefaultFov);
+
+    fixture.Target(director, b, LinearBlend(1.0));
+    CHECK(fixture.ViewTargetOf(director) == b);
+    view = fixture.Update(director, 0.5);
+    CHECK(Near(view.location.x, 50.0));
+    // 같은 도착 대상 재지정은 무시된다(남은 시간 그대로).
+    fixture.Target(director, b, LinearBlend(10.0));
+    view = fixture.Update(director, 0.25);
+    CHECK(Near(view.location.x, 75.0));
+    CHECK(completed == 0);
+    view = fixture.Update(director, 0.25);
+    CHECK(view.location.x == 100.0);
+    CHECK(completed == 1);
+    CHECK(
+        !fixture
+             .Camera(director, [](CameraDirector& camera) noexcept { return camera.IsBlending(); })
+             .Value());
+    view = fixture.Update(director, 0.25);
+    CHECK(completed == 1);
+
+    // 바로 전환.
+    fixture.Target(director, a);
+    view = fixture.Update(director, Step);
+    CHECK(view.location.x == 0.0);
+}
+
+// 37.3절: 지금 대상으로 되돌리면 전환 취소, lockOutgoing이면 나가는 대상을 움직여도 결과가 그대로,
+// 파괴된 대상은 조종 Pawn으로(Pawn 없으면 PlayerController), OnUpdateView는 전환 시작에 두 번
+// 적용되지 않는다.
+TEST(CameraDirector_ViewTargetEdgeCases) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = fixture.SpawnDirector<BoostDirector>();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    const ObjectHandle b = fixture.SpawnMarker(100.0);
+    REQUIRE(!director.IsNull());
+
+    fixture.Target(director, a);
+    CameraView view = fixture.Update(director, Step);
+    CHECK(view.fov == CameraView::DefaultFov + BoostDirector::FovBoost);
+    // 전환 시작: 나가는 view는 hook 전 값이다(fov가 20 더해지지 않는다).
+    fixture.Target(director, b, LinearBlend(1.0));
+    view = fixture.Update(director, 1.0e-6);
+    CHECK(Near(view.fov, CameraView::DefaultFov + BoostDirector::FovBoost));
+    // 취소.
+    fixture.Target(director, a);
+    CHECK(fixture.ViewTargetOf(director) == a);
+    view = fixture.Update(director, 0.5);
+    CHECK(view.location.x == 0.0);
+
+    // lockOutgoing: a를 옮겨도 나가는 view는 전환 시작 때 값이다.
+    fixture.Target(director, b, LinearBlend(1.0, true));
+    fixture.MoveMarker(a, -1000.0);
+    view = fixture.Update(director, 0.5);
+    CHECK(Near(view.location.x, 50.0));
+    // lockOutgoing이 아니면 다음 갱신에서 나가는 대상의 view를 다시 계산한다.
+    fixture.Target(director, a);
+    fixture.Update(director, Step);
+    fixture.Target(director, b, LinearBlend(1.0));
+    view = fixture.Update(director, 0.5);
+    CHECK(Near(view.location.x, -450.0));
+
+    // 전환 중 도착 대상 파괴 → 조종 Pawn.
+    REQUIRE(world.DestroyActor(b));
+    fixture.Update(director, Step);
+    CHECK(fixture.ViewTargetOf(director) == fixture.Pawn());
+    // Pawn도 없으면 PlayerController.
+    fixture.Target(director, a);
+    fixture.Update(director, Step);
+    REQUIRE(world.DestroyActor(fixture.Pawn()));
+    REQUIRE(world.DestroyActor(a));
+    fixture.Update(director, Step);
+    CHECK(fixture.ViewTargetOf(director) == fixture.Controller());
+    // null은 소유 PlayerController다.
+    fixture.Target(director, ObjectHandle{});
+    CHECK(fixture.ViewTargetOf(director) == fixture.Controller());
+}
+
+// 37.3절 view target hook: 늘 짝, 상태를 다 정한 뒤, 전환 끝에 나가던 대상 End, hook 안 재호출이
+// 이긴다, Director Destroyed EndPlay에 End.
+TEST(CameraDirector_ViewTargetHooksPair) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0, director);
+    const ObjectHandle b = fixture.SpawnMarker(100.0, director);
+    const ObjectHandle c = fixture.SpawnMarker(200.0, director);
+    REQUIRE(!director.IsNull());
+
+    // 시작 때 PlayerController의 director가 Pawn에 낸 Become은 뺀다.
+    ResetHooks();
+    fixture.Target(director, a);
+    CHECK(HooksAre({Become(a)}));
+    ResetHooks();
+    fixture.Target(director, b);
+    CHECK(HooksAre({End(a), Become(b)}));
+
+    // 전환 시작: 나가는 대상은 아직 집합 안 — Become(도착)만. 끝나면 나가던 대상 End.
+    ResetHooks();
+    fixture.Target(director, a, LinearBlend(0.5));
+    CHECK(HooksAre({Become(a)}));
+    fixture.Update(director, 0.25);
+    fixture.Update(director, 0.25);
+    CHECK(HooksAre({Become(a), End(b)}));
+
+    // 취소: 도착 대상 End.
+    ResetHooks();
+    fixture.Target(director, b, LinearBlend(1.0));
+    fixture.Target(director, a);
+    CHECK(HooksAre({Become(b), End(b)}));
+
+    // 전환 중 재지정: 옛 도착 End·새 Become(나가는 대상 hook 없음). 전환 중 즉시 전환: 둘 다 End.
+    ResetHooks();
+    fixture.Target(director, b, LinearBlend(1.0));
+    fixture.Target(director, c, LinearBlend(1.0));
+    CHECK(HooksAre({Become(b), End(b), Become(c)}));
+    ResetHooks();
+    fixture.Target(director, b);
+    CHECK(HooksAre({End(a), End(c), Become(b)}));
+
+    // 파괴된 대상은 hook 없이 빠지고 대체 대상(조종 Pawn)이 Become을 받는다.
+    ResetHooks();
+    REQUIRE(world.DestroyActor(b));
+    fixture.Update(director, Step);
+    CHECK(HooksAre({Become(fixture.Pawn())}));
+    CHECK(fixture.ViewTargetOf(director) == fixture.Pawn());
+
+    // hook 안 재호출: a의 Become이 대상을 c로 바꾼다 → (Pawn End) a Become·End, c Become(마지막
+    // 호출이 이긴다).
+    REQUIRE(world.With<Marker>(a, [c](Marker& marker) noexcept { marker.retarget = c; }));
+    ResetHooks();
+    fixture.Target(director, a);
+    CHECK(HooksAre({End(fixture.Pawn()), Become(a), End(a), Become(c)}));
+    CHECK(fixture.ViewTargetOf(director) == c);
+
+    // PlayerController가 아닌 이유로 파괴(Destroyed)되면 남은 대상에 End.
+    ResetHooks();
+    REQUIRE(world.DestroyActor(director));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(HooksAre({End(c)}));
+}
+
+// 37.4절: priority 순서(같은 priority는 나중 것이 앞), exclusive 거부와 비대칭, null 거부, 참
+// 반환이 뒤를 막는다, 꺼진 modifier 건너뜀, OnAdded, 제거.
+TEST(CameraDirector_ModifierOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    fixture.Target(director, a);
+    TestModifier* first = nullptr;
+    TestModifier* late = nullptr;
+    TestModifier* stopper = nullptr;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        first = camera.AddNewCameraModifier<TestModifier>('a', uint8{10}).Value();
+        CHECK(camera.AddNewCameraModifier<TestModifier>('b', uint8{20}).IsOk());
+        late = camera.AddNewCameraModifier<TestModifier>('c', uint8{10}).Value();
+        // exclusive 신참은 같은 priority가 있으면 거부, 이미 있는 exclusive는 신참을 막지 않는다.
+        auto refused = camera.AddNewCameraModifier<TestModifier>('x', uint8{20}, true);
+        CHECK(!refused && refused.Error() == ErrorCode::AlreadyExists);
+        CHECK(camera.AddNewCameraModifier<TestModifier>('e', uint8{30}, true).IsOk());
+        CHECK(camera.AddNewCameraModifier<TestModifier>('f', uint8{30}).IsOk());
+        auto empty = camera.AddCameraModifier(UniquePtr<CameraModifier>());
+        CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+        CHECK(first->added == 1 && first->Director() == &camera);
+        CHECK(first->ViewTarget() == camera.ViewTarget());
+    }));
+    CameraView view = fixture.Update(director, Step);
+    CHECK(ModifyLogIs("cabfe"));
+    CHECK(view.fov == CameraView::DefaultFov + 5.0);
+
+    // 참 반환이 뒤를 막는다.
+    ResetModifyLog();
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        stopper = camera.AddNewCameraModifier<TestModifier>('s', uint8{15}, false, true).Value();
+    }));
+    fixture.Update(director, Step);
+    CHECK(ModifyLogIs("cas"));
+
+    // 꺼진 modifier는 건너뛰고, 제거하면 빠진다.
+    ResetModifyLog();
+    late->DisableModifier(true);
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        CHECK(camera.RemoveCameraModifier(stopper));
+        CHECK(!camera.RemoveCameraModifier(stopper));
+        CHECK(camera.CameraModifierCount() == 5);
+    }));
+    fixture.Update(director, Step);
+    CHECK(ModifyLogIs("abfe"));
+}
+
+// 37.4절: alpha in/out(새 modifier는 0에서), 꺼짐 대기가 alpha 0에서 꺼진다, immediate 뒤 켜면
+// alpha 그대로, 전환 중에는 한 프레임에 두 번 간다.
+TEST(CameraDirector_ModifierAlpha) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    const ObjectHandle b = fixture.SpawnMarker(100.0);
+    fixture.Target(director, a);
+    TestModifier* modifier = nullptr;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        modifier = camera.AddNewCameraModifier<TestModifier>('a').Value();
+    }));
+    modifier->SetAlphaInTime(1.0);
+    modifier->SetAlphaOutTime(0.5);
+    CHECK(modifier->Alpha() == 0.0);
+    fixture.Update(director, 0.5);
+    CHECK(Near(modifier->Alpha(), 0.5));
+    fixture.Update(director, 1.0);
+    CHECK(modifier->Alpha() == 1.0);
+
+    modifier->DisableModifier();
+    CHECK(modifier->IsPendingDisable() && !modifier->IsDisabled());
+    fixture.Update(director, 0.25);
+    CHECK(Near(modifier->Alpha(), 0.5) && !modifier->IsDisabled());
+    fixture.Update(director, 0.25);
+    CHECK(modifier->Alpha() == 0.0 && modifier->IsDisabled() && !modifier->IsPendingDisable());
+
+    modifier->EnableModifier();
+    fixture.Update(director, 0.5);
+    modifier->DisableModifier(true);
+    CHECK(modifier->IsDisabled());
+    fixture.Update(director, 0.5);
+    CHECK(Near(modifier->Alpha(), 0.5));
+    modifier->ToggleModifier();
+    CHECK(!modifier->IsDisabled());
+    CHECK(Near(modifier->Alpha(), 0.5));
+
+    // 전환 중에는 두 대상 모두에 적용된다(alpha가 한 프레임에 두 번 간다).
+    fixture.Target(director, b, LinearBlend(1.0));
+    fixture.Update(director, 0.1);
+    CHECK(Near(modifier->Alpha(), 0.7));
+}
+
+// 37.4절: 순회 중 제거는 사본 뒤쪽이면 이번 순회에서 불리고 파괴는 순회 뒤, 순회 중 추가는 다음
+// 순회부터. 시점 처리도 같은 사본 규칙이다.
+TEST(CameraDirector_ModifierIterationChanges) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    fixture.Target(director, a);
+    TestModifier* first = nullptr;
+    TestModifier* second = nullptr;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        first = camera.AddNewCameraModifier<TestModifier>('a', uint8{1}).Value();
+        second = camera.AddNewCameraModifier<TestModifier>('b', uint8{2}).Value();
+    }));
+    first->removeOnModify = second;
+    first->addOnModify = true;
+    fixture.Update(director, Step);
+    CHECK(ModifyLogIs("ab"));
+    // b는 순회가 끝난 뒤 파괴됐다.
+    CHECK(destroyedModifiers == 1);
+    ResetModifyLog();
+    fixture.Update(director, Step);
+    CHECK(ModifyLogIs("na"));
+
+    // 시점 처리: 사본을 돈다 — n이 뒤쪽 a를 빼도 a가 불리고(참 반환으로 멈춤) 파괴는 뒤다.
+    ResetModifyLog();
+    first->stopRotation = true;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        static_cast<TestModifier&>(camera.CameraModifierAt(0)).removeOnRotate = first;
+        Rotator<double> rotation(0.0, 10.0, 0.0);
+        Rotator<double> delta(0.0, 5.0, 0.0);
+        camera.ProcessViewRotation(Step, rotation, delta);
+        CHECK(Near(rotation.yaw, 17.0));
+        CHECK(delta == Rotator<double>());
+        CHECK(camera.CameraModifierCount() == 1);
+    }));
+    CHECK(ModifyLogIs("na"));
+    CHECK(destroyedModifiers == 1);
+}
+
+// 37.3·37.4절 회귀: 전환 중 도착 대상 계산에서 modifier가 바로 전환해도 상태가 깨지지 않고 hook은
+// 갱신 끝에 맞춘다, +inf blendTime은 바로 전환, blendExp 0은 기본 지수, modifier 안 재진입은
+// 무시된다(37.7절 11항).
+TEST(CameraDirector_ModifierRetargetAndInvalidBlend) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0, director);
+    const ObjectHandle b = fixture.SpawnMarker(100.0, director);
+    const ObjectHandle x = fixture.SpawnMarker(500.0, director);
+    fixture.Target(director, a);
+    fixture.Update(director, Step);
+    int completed = 0;
+    TestModifier* modifier = nullptr;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        CHECK(camera.blendCompleted.TryAddLambda([&completed]() noexcept { ++completed; }).IsOk());
+        modifier = camera.AddNewCameraModifier<TestModifier>('m').Value();
+    }));
+    modifier->switchTarget = x;
+    modifier->calls = 0;
+    modifier->switchOnCall = 2;
+    ResetHooks();
+    fixture.Target(director, b, LinearBlend(1.0));
+    CameraView view = fixture.Update(director, 0.5);
+    CHECK(view.location.x == 0.0);
+    CHECK(completed == 0);
+    CHECK(HooksAre({Become(b), End(a), End(b), Become(x)}));
+    CHECK(fixture.ViewTargetOf(director) == x);
+    view = fixture.Update(director, Step);
+    CHECK(view.location.x == 500.0);
+    CHECK(completed == 0);
+    modifier->switchOnCall = 0;
+
+    // +inf 시간은 바로 전환(비율 NaN 없음).
+    ViewTargetBlend infinite = LinearBlend(platform::PlatformMath::Infinity<double>());
+    fixture.Target(director, a, infinite);
+    CHECK(
+        !fixture
+             .Camera(director, [](CameraDirector& camera) noexcept { return camera.IsBlending(); })
+             .Value());
+    view = fixture.Update(director, Step);
+    CHECK(view.location.x == 0.0);
+
+    // blendExp 0은 기본 지수 2로(EaseIn 0.5초 → 0.25).
+    ViewTargetBlend easeIn = LinearBlend(1.0);
+    easeIn.blendFunction = ViewTargetBlendFunction::EaseIn;
+    easeIn.blendExp = 0.0;
+    fixture.Target(director, b, easeIn);
+    view = fixture.Update(director, 0.5);
+    CHECK(Near(view.location.x, 25.0));
+
+    // 재진입은 무시된다(한 순회에 OnModifyCamera는 대상마다 한 번).
+    fixture.Update(director, 1.0);
+    modifier->calls = 0;
+    modifier->reenter = true;
+    fixture.Update(director, Step);
+    CHECK(modifier->calls == 1);
+}
+
+// 37.3절: UpdateCamera 시작 확인이 파괴된 대상을 Pawn으로 바꾸고, 그 Become 안의 재호출이 이긴다.
+TEST(CameraDirector_UpdateStartReentry) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0, director);
+    const ObjectHandle c = fixture.SpawnMarker(200.0, director);
+    const ObjectHandle pawn = fixture.Pawn();
+    fixture.Target(director, a);
+    fixture.Update(director, Step);
+    REQUIRE(world.With<CameraPawn>(pawn, [&](CameraPawn& value) noexcept {
+        value.director = director;
+        value.retarget = c;
+    }));
+    REQUIRE(world.DestroyActor(a));
+    ResetHooks();
+    CameraView view = fixture.Update(director, Step);
+    CHECK(HooksAre({Become(pawn), End(pawn), Become(c)}));
+    CHECK(fixture.ViewTargetOf(director) == c);
+    CHECK(view.location.x == 200.0);
+}
+
+// 37.5절: 시점 제한(pitch 100 → 89.9, −100 → 270.1, yaw 감김), PlayerController 시점 입력 → control
+// rotation, 무시 수(쌓인 입력도 버림), pause 중 갱신 없고 입력도 버려진다,
+// autoManageActiveCameraTarget 거짓이면 UnPossess가 view target을 바꾸지 않는다.
+TEST(CameraDirector_ViewRotation) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = fixture.SpawnDirector();
+    REQUIRE(fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        Rotator<double> rotation(0.0, 350.0, 0.0);
+        Rotator<double> delta(100.0, 30.0, 0.0);
+        camera.ProcessViewRotation(Step, rotation, delta);
+        CHECK(rotation.pitch == 89.9);
+        CHECK(Near(rotation.yaw, 20.0));
+        rotation = Rotator<double>();
+        delta = Rotator<double>(-100.0, 0.0, 200.0);
+        camera.ProcessViewRotation(Step, rotation, delta);
+        CHECK(Near(rotation.pitch, 270.1, 1.0e-12));
+        CHECK(Near(rotation.roll, 270.1, 1.0e-12));
+        CHECK(camera.SetViewPitchLimits(-10.0, 10.0).IsOk());
+        CHECK(!camera.SetViewPitchLimits(platform::PlatformMath::Infinity<double>(), 10.0));
+        rotation = Rotator<double>();
+        delta = Rotator<double>(30.0, 0.0, 0.0);
+        camera.ProcessViewRotation(Step, rotation, delta);
+        CHECK(rotation.pitch == 10.0);
+    }));
+
+    const ObjectHandle controller = fixture.Controller();
+    auto rotationOf = [&]() noexcept {
+        return world
+            .With<Controller>(controller,
+                              [](Controller& value) noexcept { return value.ControlRotation(); })
+            .Value();
+    };
+    auto withPc = [&](auto&& function) noexcept {
+        CHECK(world.With<PlayerController>(controller, function));
+    };
+    withPc([](PlayerController& pc) noexcept { pc.AddYawInput(30.0); });
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(Near(rotationOf().yaw, 30.0));
+    withPc([](PlayerController& pc) noexcept { CHECK(pc.RotationInput() == Rotator<double>()); });
+
+    // 무시 수: 더하지 않고, 켜지기 전에 쌓인 입력도 버린다.
+    withPc([](PlayerController& pc) noexcept {
+        pc.AddYawInput(10.0);
+        pc.SetIgnoreLookInput(true);
+        pc.AddYawInput(10.0);
+        CHECK(pc.RotationInput().yaw == 10.0);
+    });
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(Near(rotationOf().yaw, 30.0));
+    withPc([](PlayerController& pc) noexcept { pc.SetIgnoreLookInput(false); });
+
+    // pause: 갱신 없고 입력도 버려진다.
+    world.SetPaused(true);
+    withPc([](PlayerController& pc) noexcept { pc.AddYawInput(10.0); });
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(Near(rotationOf().yaw, 30.0));
+    world.SetPaused(false);
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(Near(rotationOf().yaw, 30.0));
+
+    // autoManageActiveCameraTarget 거짓: UnPossess·Possess가 view target을 바꾸지 않는다.
+    const ObjectHandle pawn = fixture.Pawn();
+    auto pcDirector = world.With<PlayerController>(
+        controller, [](PlayerController& pc) noexcept { return pc.CameraDirectorHandle(); });
+    ResetHooks();
+    withPc([](PlayerController& pc) noexcept { pc.SetAutoManageActiveCameraTarget(false); });
+    withPc([](PlayerController& pc) noexcept { pc.UnPossess(); });
+    CHECK(fixture.ViewTargetOf(pcDirector.Value()) == pawn);
+    withPc([](PlayerController& pc) noexcept { pc.SetViewTargetWithBlend(pc.Handle()); });
+    CHECK(fixture.ViewTargetOf(pcDirector.Value()) == controller);
+    CHECK(HooksAre({End(pawn)}));
+    // Pawn 없이도 control rotation은 갱신된다.
+    withPc([](PlayerController& pc) noexcept { pc.AddYawInput(15.0); });
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(Near(rotationOf().yaw, 45.0));
+    withPc([pawn](PlayerController& pc) noexcept { CHECK(pc.Possess(pawn)); });
+    CHECK(fixture.ViewTargetOf(pcDirector.Value()) == controller);
+    CHECK(HooksAre({End(pawn)}));
+
+    // 참이면 UnPossess는 자신으로, Possess는 Pawn으로(즉시 전환 — hook이 난다).
+    withPc([](PlayerController& pc) noexcept { pc.SetAutoManageActiveCameraTarget(true); });
+    withPc([](PlayerController& pc) noexcept { pc.UnPossess(); });
+    withPc([pawn](PlayerController& pc) noexcept { CHECK(pc.Possess(pawn)); });
+    CHECK(fixture.ViewTargetOf(pcDirector.Value()) == pawn);
+    withPc([](PlayerController& pc) noexcept { pc.UnPossess(); });
+    CHECK(fixture.ViewTargetOf(pcDirector.Value()) == controller);
+    CHECK(HooksAre({End(pawn), Become(pawn), End(pawn)}));
+}
+
+// 37.5절 fade: 진행·끝나면 꺼짐·hold·manual·stop·audio 이벤트.
+TEST(CameraDirector_Fade) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    int audioEvents = 0;
+    bool lastFadeOut = false;
+    REQUIRE(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        CHECK(camera.audioFadeChanged
+                  .TryAddLambda([&](bool fadeOut, double duration) noexcept {
+                      ++audioEvents;
+                      lastFadeOut = fadeOut;
+                      CHECK(duration == 1.0);
+                  })
+                  .IsOk());
+        const LinearColor black(0.0f, 0.0f, 0.0f);
+        camera.StartCameraFade(0.0, 1.0, 1.0, black, true);
+        CHECK(camera.FadeEnabled() && camera.FadeAudio());
+        camera.UpdateCamera(0.5);
+        CHECK(Near(camera.FadeAmount(), 0.5));
+        camera.UpdateCamera(0.5);
+        CHECK(camera.FadeAmount() == 1.0 && !camera.FadeEnabled());
+
+        camera.StartCameraFade(1.0, 0.0, 1.0, black, true, true);
+        camera.UpdateCamera(2.0);
+        CHECK(camera.FadeAmount() == 0.0 && camera.FadeEnabled());
+        camera.StopCameraFade();
+        CHECK(!camera.FadeEnabled());
+
+        camera.SetManualCameraFade(0.3, LinearColor(1.0f, 0.0f, 0.0f));
+        camera.UpdateCamera(1.0);
+        CHECK(camera.FadeAmount() == 0.3 && camera.FadeEnabled());
+        CHECK(camera.FadeColor() == LinearColor(1.0f, 0.0f, 0.0f));
+
+        camera.StartCameraFade(0.0, 0.8, 1.0, black);
+        camera.UpdateCamera(0.25);
+        camera.StopCameraFade();
+        CHECK(camera.FadeAmount() == 0.8);
+    }));
+    CHECK(audioEvents == 2);
+    CHECK(!lastFadeOut);
+}
+
+// 37.6절: camera cut 표지는 다음 view에만, 직전 프레임 view는 같은 프레임 두 번 갱신에도 앞 프레임
+// 값을 지킨다.
+TEST(CameraDirector_CameraCutAndLastFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(10.0);
+    fixture.Target(director, a);
+    REQUIRE(fixture.Camera(
+        director, [](CameraDirector& camera) noexcept { camera.SetCameraCutThisFrame(); }));
+    CHECK(fixture.Update(director, Step).cameraCut);
+    CHECK(!fixture.Update(director, Step).cameraCut);
+
+    REQUIRE(fixture.engine->RunFrame());
+    fixture.MoveMarker(a, 20.0);
+    fixture.Update(director, Step);
+    fixture.MoveMarker(a, 30.0);
+    fixture.Update(director, Step);
+    auto last = fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        return camera.LastFrameView().location.x;
+    });
+    CHECK(last.Value() == 10.0);
+    REQUIRE(fixture.engine->RunFrame());
+    fixture.Update(director, Step);
+    last = fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        return camera.LastFrameView().location.x;
+    });
+    CHECK(last.Value() == 30.0);
+}
+
+} // namespace gameplay_camera_director_tests_file

@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>

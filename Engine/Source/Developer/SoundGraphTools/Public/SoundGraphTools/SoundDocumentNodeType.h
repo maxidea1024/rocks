@@ -82,7 +82,13 @@ enum class SoundDocumentProperties : uint8 {
     // SoundStereoDelayProperties.maxDelayTime → settings.floats[0](3.57.40절).
     StereoDelay,
     // SoundGrainDelayProperties.maxDelayTime → settings.floats[0](3.57.40절).
-    GrainDelay
+    GrainDelay,
+    // SoundTransmitProperties.address → 프로그램 주소 번호 settings.ints[1](3.57.44절 f7b).
+    Transmit,
+    // SoundModulatorProperties → 모듈레이터 칸 번호 ints[0](3.57.44절 f7c).
+    Modulator,
+    // SoundMixModulatorsProperties → 모듈레이터 칸 ints[0]·ints[1], 매개변수 칸 ints[2](f7c).
+    MixModulators
 };
 
 // 문서 노드 종류 하나다. 문자열은 정적 data다.
@@ -104,6 +110,9 @@ struct SoundDocumentNodeType {
     StringView category;
     // 에디터 전용 노드다(Debug Log — 쿠킹 컴파일 stripEditorOnly가 지운다, 3.57.44절 f7a2).
     bool editorOnly = false;
+    // 출력 없이 효과만 있는 노드다(Send·Debug Log — 가지치기가 출력처럼 뒤로 가는 시작점으로 둔다,
+    // 3.57.44절 f7b).
+    bool sink = false;
 };
 
 // 이 빌드의 문서 노드 종류 전체다(정적 표).

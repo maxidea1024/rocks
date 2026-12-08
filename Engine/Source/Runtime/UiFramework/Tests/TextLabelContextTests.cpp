@@ -12,6 +12,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <string.h>
@@ -20,7 +21,7 @@
 // 다음 측정 전에 다시 풀기, 같은 글자면 셰이핑 생략, 잠정 원문 셰이핑의 교체, 글꼴 양식 유지,
 // SetShapedText가 묶음을 풂, 트리 밖 레이블의 RefreshText, Application 공급자와 기본 공급자,
 // 부모 아래·다른 앱으로 옮긴 레이블, Application 소멸, 문맥 없는 호스트에서 묶인 레이블을 재거나
-// 잠정 글자를 그리면 Fatal.
+// 잠정 글자를 그리면 Fatal. 같은 글자 다시 묶기·평문 레이블·ResolveDisplayText(9.2b절 — LZ2b1).
 
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
@@ -43,6 +44,8 @@ constexpr Vec2 ContextViewport{200, 40};
 constexpr uint32 ResolveFailureNesting = TextResolveLimits{}.maxDepth + 1;
 // 오버레이 슬롯 하나의 z 순서다.
 constexpr int32 OverlayZOrder = 0;
+// 평문 레이블 시험의 글꼴 크기다.
+constexpr float PlainFontSize = 12.0f;
 // probe 실행 파일 경로와 자식 stderr를 담는 버퍼 크기다.
 constexpr usize ExecutablePathCapacity = 4096;
 constexpr usize ProbeErrorCapacity = 4096;
@@ -235,6 +238,13 @@ int ContextProbe(int argc, const char* const* argv) noexcept {
 
         PaintList list(allocator);
         (void)label.Value()->OnPaint(list, 0);
+    } else if (scenario == "display-text-without-context") {
+        // 공급자 없는 호스트에 붙은 요소가 표시 문구를 풀면 계약 위반이다(8.3절).
+        Application app(allocator);
+        app.SetRoot(label.Value());
+        (void)app.PrepareLayout(Viewport(), 1);
+        String out(allocator);
+        (void)label.Value()->ResolveDisplayText(Greeting(), out);
     } else if (scenario == "provider-returns-invalid") {
         // 늘 무효 문맥을 주는 공급자는 계약 위반이다(8.3절 — Acquire는 늘 유효).
         SwitchingProvider provider(allocator);
@@ -602,6 +612,150 @@ TEST(UiFramework_DestroyedApplicationClearsTheHostContext) {
     CHECK(label.Value()->FindUiHostServices() == nullptr);
 }
 
+TEST(UiFramework_RebindingTheSameTextSkipsShaping) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto other = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && other && label);
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(shaper.Value()->styledShapes == 1);
+
+    // 같은 shaper·양식·글자면 다시 묶어도 셰이핑하지 않는다(새 Text 객체여도).
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(shaper.Value()->styledShapes == 1);
+    CHECK(label.Value()->IsTextBound());
+
+    // 글자·양식·shaper 중 하나가 바뀌면 셰이핑한다.
+    REQUIRE(label.Value()->BindText(Text::FromValue("Other"), shaper.Value(), FontStyle{}));
+    CHECK(shaper.Value()->styledShapes == 2);
+    const FontStyle bold{.typeface = Typeface::Bold};
+    REQUIRE(label.Value()->BindText(Text::FromValue("Other"), shaper.Value(), bold));
+    CHECK(shaper.Value()->styledShapes == 3);
+    REQUIRE(label.Value()->BindText(Text::FromValue("Other"), other.Value(), bold));
+    CHECK(other.Value()->styledShapes == 1);
+    CHECK(shaper.Value()->styledShapes == 3);
+
+    // 직접 셰이핑으로 묶음이 풀린 뒤 같은 글자를 묶으면 처음 묶기다(셰이핑한다).
+    REQUIRE(other.Value()->Shape(*label.Value(), Text::FromValue("Other"), 10.0f));
+    REQUIRE(label.Value()->BindText(Text::FromValue("Other"), other.Value(), bold));
+    CHECK(other.Value()->styledShapes == 2);
+}
+
+TEST(UiFramework_PlainLabelsAreBoundToTheirText) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    provider.Set(GermanContext());
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const SharedPtr<TextShaper> plainShaper = shaper.Value();
+    auto label = MakePlainLabel(allocator, plainShaper, Greeting(), PlainFontSize);
+    REQUIRE(label);
+    CHECK(label.Value()->IsTextBound());
+    CHECK(shaper.Value()->lastStyle == FontStyle{.size = PlainFontSize});
+    CHECK(label.Value()->GetText() == StringView(GreetingSource));
+
+    // 같은 글자로 다시 묶으면 셰이핑하지 않는다(값이 자주 바뀌는 레이블).
+    REQUIRE(BindPlainLabel(*label.Value(), plainShaper, Greeting(), PlainFontSize));
+    CHECK(shaper.Value()->styledShapes == 1);
+
+    // 언어가 바뀌면 스스로 다시 푼다.
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label.Value()->GetText() == StringView(GreetingGerman));
+
+    auto empty = MakePlainLabel(allocator, plainShaper, Text(), PlainFontSize);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(UiFramework_ResolveDisplayTextUsesTheHostContext) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    provider.Set(GermanContext());
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(label);
+    String out(allocator);
+
+    // 트리 밖은 원문 문맥이다.
+    REQUIRE(label.Value()->ResolveDisplayText(Greeting(), out));
+    CHECK(out.View() == StringView(GreetingSource));
+
+    // 붙은 호스트의 문맥으로 푼다.
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    REQUIRE(label.Value()->ResolveDisplayText(Greeting(), out));
+    CHECK(out.View() == StringView(GreetingGerman));
+
+    // 해석 실패는 오류와 원문 패턴이다.
+    Text nested = Text::FromValue("x");
+    for (uint32 level = 0; level < ResolveFailureNesting; ++level) {
+        nested = Text::Format(Text::FromValue("<{Inner}>"), {{"Inner", nested}});
+    }
+
+    auto failed = label.Value()->ResolveDisplayText(nested, out);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::CapacityExceeded);
+    CHECK(out.View() == StringView("<{Inner}>"));
+
+    auto invalid = label.Value()->ResolveDisplayText(Text(), out);
+    REQUIRE(!invalid);
+    CHECK(invalid.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(UiFramework_HostContextIsReadyBeforeTheFirstLayout) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    provider.Set(GermanContext());
+    // 나중에 바꿔 걸 공급자다(Application보다 오래 산다 — 먼저 선언).
+    SwitchingProvider source(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+
+    // 측정 전이어도 붙은 요소는 호스트 언어로 푼다.
+    String out(allocator);
+    REQUIRE(label.Value()->ResolveDisplayText(Greeting(), out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(label.Value()->GetText() == StringView(GreetingGerman));
+    CHECK(shaper.Value()->styledShapes == 1);
+    PaintList list(allocator);
+    REQUIRE(label.Value()->OnPaint(list, 0));
+
+    // 공급자를 바꾸면 그 자리에서 호스트 문맥이 바뀐다(레이블은 다음 측정에 다시 푼다).
+    app.SetTextContextProvider(&source);
+    CHECK(HostOf(*label.Value()).TextRevision() == SourceTextContextRevision);
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label.Value()->GetText() == StringView(GreetingSource));
+}
+
+TEST(UiFramework_ProvisionalLabelReboundUnderTheHostIsPaintable) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    // 트리 밖에서 원문으로 잠정 셰이핑한다.
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+
+    // 붙은 뒤 같은 글자로 다시 묶으면 셰이핑은 건너뛰지만 호스트 문맥으로 푼 것이라 잠정이 아니다.
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(shaper.Value()->styledShapes == 1);
+    PaintList list(allocator);
+    REQUIRE(label.Value()->OnPaint(list, 0));
+}
+
 TEST(UiFramework_ResolveFailureShowsTheSourcePattern) {
     SystemAllocator allocator;
     auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
@@ -650,6 +804,8 @@ TEST(UiFramework_TextContextContractViolationsAreFatal) {
     CheckFatal("bound-label-without-context",
                "A bound text label was laid out under a UI host without a text context provider");
     CheckFatal("provider-returns-invalid", "A text context provider returned an invalid context");
+    CheckFatal("display-text-without-context",
+               "A display text was resolved under a UI host without a text context provider");
     CheckFatal("provisional-label-painted",
                "A bound text label was painted before it was resolved against its text context");
 }

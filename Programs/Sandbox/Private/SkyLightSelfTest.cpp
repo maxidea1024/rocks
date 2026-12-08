@@ -1,0 +1,1059 @@
+#include "SkyLightSelfTest.h"
+
+#include "SandboxShaders.h"
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Memory/FrameArena.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderBase/ShaderParameters.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderGraph/GraphResourcePool.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/HeightFog.h>
+#include <Renderer/SkyAtmosphere.h>
+#include <Renderer/SkyAtmosphereGpu.h>
+#include <Renderer/SkyLight.h>
+#include <Renderer/SkyLightGpu.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <stdio.h>
+
+namespace sandbox {
+
+namespace {
+
+using namespace rocks;
+
+uint32 skyFailures = 0;
+const char* skyBackendName = "";
+
+void SkyCheck(bool condition, const char* what) noexcept {
+    if (!condition) {
+        ++skyFailures;
+        printf("  [FAIL] %s: %s\n", skyBackendName, what);
+    }
+}
+
+// 시험 cube 크기(mip 6 — SH는 mip 1, 16×16 face)다.
+constexpr uint32 SkyTestSize = 32;
+// 필터 복사 경로(roughness < 0.01 — mip 0이 1024 cube에서만)를 보는 큰 cube 크기와 최대 mip 수다.
+constexpr uint32 SkyCopyTestSize = 1024;
+constexpr uint32 SkyTestMaxMips = 11;
+// capture 노출(real-time — 2⁻⁴)과 capture 위치 고도 둘(cm)이다.
+constexpr float SkyTestExposure = 1.0f / 16.0f;
+constexpr double SkyTestLowAltitude = 20000.0;
+constexpr double SkyTestHighAltitude = 900000.0;
+// 대조 허용(half 저장 상대 2⁻¹¹ + float 연산 순서 — 절대 하한 1e-5)과 동점 폭(면·texel·mip)이다.
+constexpr float SkyRelativeTolerance = 2.0e-3f;
+constexpr float SkyAbsoluteTolerance = 1.0e-5f;
+constexpr double SkyFaceTieWidth = 1.0e-5;
+// texel·mip 동점 폭은 D3D가 허용하는 subtexel·LOD 정밀도(1/256)보다 넓다.
+constexpr double SkyTexelTieWidth = 4.0e-3;
+constexpr double SkyMipTieWidth = 4.0e-3;
+// half 정규 최솟값(2⁻¹⁴)과 subnormal 간격(2⁻²⁴)이다.
+constexpr float SkyHalfMinNormal = 6.103515625e-05f;
+constexpr float SkyHalfSubnormalStep = 5.9604644775390625e-08f;
+// 태양 방향 texel과 이웃의 비 상한(원반이 있으면 수천 배)이다.
+constexpr float SkyMaxSunSpike = 8.0f;
+// 무한 거리 안개 광선 길이(셰이더 SkyCaptureFogDistance)다.
+constexpr double SkyCaptureFogDistance = 5.0e10;
+// half 최댓값(유한 검사)이다.
+constexpr float SkyHalfMax = 65504.0f;
+// 태양을 둔 +X face texel(texel 중심 방향 — 원반이 그 texel을 덮는다)과 원반 sin 반각(약 2.9° —
+// texel 폭 약 2.8°), 비교 이웃까지의 texel 수다.
+constexpr uint32 SkySunX = 10;
+constexpr uint32 SkySunY = 12;
+constexpr float SkySunSinHalfAngle = 0.05f;
+constexpr uint32 SkySunNeighbourOffset = 3;
+// 셰이더 상수의 CPU 짝(SkyLightCapture.rsf)이다.
+constexpr float SkyDownsampleDiagonal = 0.7f;
+constexpr float SkyDownsampleWeight = 0.375f;
+constexpr float SkyFilterCopyRoughness = 0.01f;
+constexpr float SkyFilterCosineRoughness = 0.99f;
+constexpr float SkyFilterLowRoughness = 0.1f;
+constexpr uint32 SkyFilterLowSamples = 32;
+constexpr uint32 SkyFilterSamples = 64;
+constexpr float SkyFilterHammersleyClamp = 0.995f;
+constexpr float SkyFilterMinPdf = 1.0e-20f;
+constexpr double SkyShBand0Basis = 0.282095;
+constexpr double SkyChannelAverage = 0.3333;
+// 아래 반구 시험 색·비율(대칭이 아닌 비율 — a와 1 − a가 바뀌면 드러난다)이다.
+constexpr float SkyLowerCoverage = 0.25f;
+// 불변 시험의 view 값(capture는 view를 읽지 않아야 한다)이다.
+constexpr float SkyOtherViewPreExposure = 4.0f;
+
+// cube 한 벌(mip마다 6면 × size² × RGBA float — readback 순서)이다.
+struct SkyCube {
+    explicit SkyCube(Allocator& allocator) noexcept
+        : mips{Array<float>(allocator), Array<float>(allocator), Array<float>(allocator),
+               Array<float>(allocator), Array<float>(allocator), Array<float>(allocator),
+               Array<float>(allocator), Array<float>(allocator), Array<float>(allocator),
+               Array<float>(allocator), Array<float>(allocator)} {
+        static_assert(SkyTestMaxMips == 11 && (1u << (SkyTestMaxMips - 1)) == SkyCopyTestSize,
+                      "the sky cube holds every mip of the largest test cube");
+    }
+
+    uint32 size = 0;
+    uint32 mipCount = 0;
+    Array<float> mips[SkyTestMaxMips];
+
+    uint32 MipSize(uint32 mip) const noexcept {
+        return size >> mip;
+    }
+
+    float At(uint32 mip, uint32 face, uint32 x, uint32 y, uint32 channel) const noexcept {
+        const uint32 s = MipSize(mip);
+        return mips[mip][((usize{face} * s + y) * s + x) * 4 + channel];
+    }
+};
+
+struct SkyRunDesc {
+    uint32 size = SkyTestSize;
+    float exposure = SkyTestExposure;
+    bool atmosphere = true;
+    bool fog = false;
+    double altitude = SkyTestLowAltitude;
+    Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
+    // View 상수(capture는 읽지 않아야 한다 — 불변 시험)와 읽을 mip 수(0이면 전부)다.
+    float viewPreExposure = 1.0f;
+    Vec3 viewCamera;
+    uint32 readMips = 0;
+};
+
+struct SkyRunResult {
+    explicit SkyRunResult(Allocator& allocator) noexcept
+        : capture(allocator), convolved(allocator) {
+    }
+
+    SkyCube capture;
+    SkyCube convolved;
+    Vec4d irradiance[render::SkyIrradianceElementCount];
+};
+
+struct SkyRig {
+    SkyRig(graphics::Device& device, Allocator& allocator) noexcept
+        : device(device), allocator(allocator), handles(allocator), pool(allocator, device),
+          arena(allocator), cache(allocator, device), removals(allocator) {
+    }
+
+    graphics::Device& device;
+    Allocator& allocator;
+    render::RenderHandleTable handles;
+    render::GraphResourcePool pool;
+    FrameArena arena;
+    render::PipelineCache cache;
+    render::SkyLightShaders sky;
+    render::SkyAtmosphereShaders atmosphere;
+    Array<render::RenderHandle> removals;
+    uint64 frame = 0;
+
+    void Retire(render::RenderHandle handle) noexcept {
+        if (handle.IsNull()) {
+            return;
+        }
+
+        auto begun = handles.BeginRetire(handle);
+        if (begun) {
+            render::ReleaseRetiredResource(device, handle, begun.Value());
+            (void)removals.TryPushBack(handle);
+        }
+    }
+};
+
+// 시험 대기·태양·안개다.
+// UE 기본 대기(MaterialSceneSelfTest 장면 E와 같은 값)이고 행성 중심은 world 원점 아래 바닥
+// 반경이다 (capture 위치 Z = 고도).
+render::RenderSkyAtmosphereDesc SkyTestAtmosphere() noexcept {
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    atmosphere.mieScattering = Vec3d(0.003996, 0.003996, 0.003996);
+    atmosphere.mieAbsorption = Vec3d(0.000444, 0.000444, 0.000444);
+    atmosphere.mieExtinction = atmosphere.mieScattering + atmosphere.mieAbsorption;
+    atmosphere.absorptionExtinction = Vec3d(0.00065, 0.001881, 0.000085);
+    atmosphere.absorptionDensity0LayerWidth = 25.0f;
+    atmosphere.absorptionDensity0LinearTerm = 1.0f / 15.0f;
+    atmosphere.absorptionDensity0ConstantTerm = 1.0f - 25.0f / 15.0f;
+    atmosphere.absorptionDensity1LinearTerm = -1.0f / 15.0f;
+    atmosphere.absorptionDensity1ConstantTerm = 1.0f + 25.0f / 15.0f;
+    atmosphere.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -atmosphere.bottomRadiusKm);
+    return atmosphere;
+}
+
+render::RenderLightDesc SkyTestSun() noexcept {
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    // 태양 쪽 방향은 +X face texel (SkySunX, SkySunY)의 중심 방향이다(원반이 있으면 그 texel을
+    // 덮는다).
+    const Vec3d toward = render::CubemapVector(
+        Vec2d((SkySunX + 0.5) / SkyTestSize * 2.0 - 1.0, (SkySunY + 0.5) / SkyTestSize * 2.0 - 1.0),
+        0);
+    sun.direction =
+        toward / math::Sqrt(toward.x * toward.x + toward.y * toward.y + toward.z * toward.z);
+    sun.color = Vec3d(10.0, 10.0, 10.0);
+    sun.sourceRadius = SkySunSinHalfAngle;
+    return sun;
+}
+
+render::RenderHeightFogDesc SkyTestFog() noexcept {
+    render::RenderHeightFogDesc fog;
+    fog.present = true;
+    // 실제 장면 범위의 값(MaterialSceneSelfTest와 같은 크기 — falloff는 cm 단위라 작다; 큰 값은
+    // 원점 접기를 float denormal로 만들어 GPU가 0으로 내린다)이다.
+    fog.density[0] = 0.0008f;
+    fog.heightFalloff[0] = 0.0005f;
+    fog.height[0] = 0.0;
+    fog.inscatteringColor = Vec3d(0.3, 0.4, 0.6);
+    fog.maxOpacity = 0.8f;
+    return fog;
+}
+
+bool ReadCube(SkyRig& rig, render::RenderHandle handle, uint32 size, uint32 readMips,
+              SkyCube& out) noexcept {
+    auto texture = rig.handles.Texture(handle);
+    if (!texture) {
+        return false;
+    }
+
+    out.size = size;
+    out.mipCount = render::SkyLightCubeMipCount(size);
+    if (readMips != 0 && readMips < out.mipCount) {
+        out.mipCount = readMips;
+    }
+
+    Array<uint16> halves(rig.allocator);
+    for (uint32 mip = 0; mip < out.mipCount; ++mip) {
+        const uint32 s = size >> mip;
+        const usize count = usize{6} * s * s * 4;
+        if (!halves.TryResize(count) || !out.mips[mip].TryResize(count) ||
+            !rig.device
+                 .ReadTexture(texture.Value(), mip, 0,
+                              Span<uint8>(reinterpret_cast<uint8*>(halves.Data()),
+                                          halves.Size() * sizeof(uint16)))
+                 .IsOk()) {
+            return false;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            out.mips[mip][index] = platform::PlatformMath::HalfToFloat(halves[index]);
+        }
+    }
+
+    return true;
+}
+
+// 한 capture를 돌리고 readback한다.
+bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
+                   SkyRunResult& out) noexcept {
+    const render::RenderSkyAtmosphereDesc atmosphere = SkyTestAtmosphere();
+    const render::RenderLightDesc sun = SkyTestSun();
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
+    const Vec3d capturePosition(0.0, 0.0, desc.altitude);
+    const render::SkyAtmosphereViewData viewData = render::ComputeSkyAtmosphereViewData(
+        atmosphere, capturePosition, Vec3d(1.0, 0.0, 0.0), 5.0);
+    const render::SkyAtmosphereConstants skyConstants =
+        render::ComputeSkyAtmosphereConstants(atmosphere, viewData, lights);
+    const render::HeightFogConstants fogConstants =
+        render::ComputeHeightFogConstants(SkyTestFog(), capturePosition.z, &sun);
+    render::ViewConstants viewConstants{};
+    viewConstants.preExposure = desc.viewPreExposure;
+    viewConstants.cameraPositionHigh = {desc.viewCamera.x, desc.viewCamera.y, desc.viewCamera.z};
+
+    render::ConstantBlock viewBlock(rig.allocator,
+                                    shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+                                    render::ConstantBlockLifetime::PerFrame);
+    render::ConstantBlock skyBlock(
+        rig.allocator, shader::ShaderParameterLayoutOf<render::SkyAtmosphereConstants>(),
+        render::ConstantBlockLifetime::PerFrame);
+    render::ConstantBlock fogBlock(rig.allocator,
+                                   shader::ShaderParameterLayoutOf<render::HeightFogConstants>(),
+                                   render::ConstantBlockLifetime::PerFrame);
+    const render::SharedConstantSlotTable& slots = shaders::Host().SharedConstantSlots();
+    render::SharedConstantBindings bindings(slots);
+    bool ok = viewBlock.Initialize().IsOk() && skyBlock.Initialize().IsOk() &&
+              fogBlock.Initialize().IsOk() && viewBlock.SetStruct(viewConstants).IsOk() &&
+              skyBlock.SetStruct(skyConstants).IsOk() && fogBlock.SetStruct(fogConstants).IsOk() &&
+              viewBlock.Commit(rig.device).IsOk() && skyBlock.Commit(rig.device).IsOk() &&
+              fogBlock.Commit(rig.device).IsOk() && bindings.Bind("View", &viewBlock).IsOk() &&
+              bindings.Bind("SkyAtmosphere", &skyBlock).IsOk() &&
+              bindings.Bind("Fog", &fogBlock).IsOk();
+    SkyCheck(ok, "the sky light capture constants are bound");
+    render::RenderHandle captureHandle;
+    render::RenderHandle convolvedHandle;
+    render::RenderHandle irradianceHandle;
+    if (ok) {
+        auto cleared = rig.arena.Reset();
+        (void)cleared;
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &rig.device;
+        graphDesc.handles = &rig.handles;
+        graphDesc.pool = &rig.pool;
+        graphDesc.arena = &rig.arena;
+        graphDesc.frame = ++rig.frame;
+        render::RenderGraph graph(graphDesc);
+        render::SkyLightCaptureInputs inputs;
+        inputs.bindings = &bindings;
+        inputs.size = desc.size;
+        inputs.exposure = desc.exposure;
+        inputs.atmosphere = desc.atmosphere;
+        inputs.fog = desc.fog;
+        inputs.lowerHemisphere = desc.lowerHemisphere;
+        if (desc.atmosphere) {
+            auto luts = render::AddSkyAtmosphereSceneLutPasses(graph, rig.cache, set,
+                                                               rig.atmosphere, bindings);
+            ok = luts.IsOk();
+            if (ok) {
+                inputs.transmittanceLut = luts.Value().transmittance;
+                inputs.multiScatteringLut = luts.Value().multiScattering;
+            }
+        }
+
+        auto captured =
+            ok ? render::AddSkyLightCapturePasses(graph, rig.cache, set, rig.sky, inputs)
+               : Result<render::SkyLightCaptureOutputs>::Failure(ErrorCode::InvalidArgument);
+        SkyCheck(captured.IsOk(), "the sky light capture passes are added");
+        if (captured) {
+            auto capture =
+                graph.ExportTexture(captured.Value().capture, graphics::ResourceAccess::SrvCompute);
+            auto convolved = graph.ExportTexture(captured.Value().convolved,
+                                                 graphics::ResourceAccess::SrvCompute);
+            auto irradiance = graph.ExportBuffer(captured.Value().irradiance,
+                                                 graphics::ResourceAccess::SrvCompute);
+            ok = capture && convolved && irradiance;
+            captureHandle = capture ? capture.Value() : render::RenderHandle{};
+            convolvedHandle = convolved ? convolved.Value() : render::RenderHandle{};
+            irradianceHandle = irradiance ? irradiance.Value() : render::RenderHandle{};
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            SkyCheck(executed.IsOk(), "the sky light capture graph executes");
+            if (!executed) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        } else {
+            ok = false;
+        }
+    }
+
+    SkyCheck(rig.device.WaitIdle().IsOk(), "the device finishes the sky light capture");
+    if (ok) {
+        ok = ReadCube(rig, captureHandle, desc.size, desc.readMips, out.capture) &&
+             ReadCube(rig, convolvedHandle, desc.size, desc.readMips, out.convolved);
+        float values[render::SkyIrradianceElementCount * 4];
+        auto buffer = rig.handles.Buffer(irradianceHandle);
+        ok = ok && buffer &&
+             rig.device
+                 .ReadBuffer(buffer.Value(), 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(values), sizeof(values)))
+                 .IsOk();
+        for (uint32 index = 0; ok && index < render::SkyIrradianceElementCount; ++index) {
+            out.irradiance[index] = Vec4d(values[index * 4], values[index * 4 + 1],
+                                          values[index * 4 + 2], values[index * 4 + 3]);
+        }
+    }
+
+    SkyCheck(ok, "the sky light capture reads back");
+    rig.Retire(captureHandle);
+    rig.Retire(convolvedHandle);
+    rig.Retire(irradianceHandle);
+    viewBlock.Release(rig.device);
+    skyBlock.Release(rig.device);
+    fogBlock.Release(rig.device);
+    return ok;
+}
+
+// --- CPU 이식(SkyLightCapture.rsf — float 연산) ---
+
+struct SkyVec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+SkyVec3 SkyCubemapVector(float u, float v, uint32 face) noexcept {
+    switch (face) {
+    case 0:
+        return {1.0f, -v, -u};
+    case 1:
+        return {-1.0f, -v, u};
+    case 2:
+        return {u, 1.0f, v};
+    case 3:
+        return {u, -1.0f, -v};
+    case 4:
+        return {u, -v, 1.0f};
+    default:
+        return {-u, -v, -1.0f};
+    }
+}
+
+float SkyLength(const SkyVec3& v) noexcept {
+    return static_cast<float>(
+        platform::PlatformMath::Sqrt(static_cast<double>(v.x * v.x + v.y * v.y + v.z * v.z)));
+}
+
+SkyVec3 SkyNormalize(const SkyVec3& v) noexcept {
+    const float length = SkyLength(v);
+    return {v.x / length, v.y / length, v.z / length};
+}
+
+SkyVec3 SkyCross(const SkyVec3& a, const SkyVec3& b) noexcept {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+double SkyAbs(double value) noexcept {
+    return value < 0.0 ? -value : value;
+}
+
+// 면·mip 하나의 texel 후보(경계 동점이면 양쪽)를 읽어 최소·최대를 넓힌다.
+void SkyGatherFace(const SkyCube& cube, uint32 mip, uint32 face, double u, double v,
+                   float (&low)[4], float (&high)[4]) noexcept {
+    const uint32 s = cube.MipSize(mip);
+    const double coordinates[2] = {(u * 0.5 + 0.5) * s, (v * 0.5 + 0.5) * s};
+    int32 candidates[2][2];
+    uint32 counts[2];
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        const double rounded = platform::PlatformMath::Floor(coordinates[axis] + 0.5);
+        const int32 floor = static_cast<int32>(platform::PlatformMath::Floor(coordinates[axis]));
+        if (SkyAbs(coordinates[axis] - rounded) < SkyTexelTieWidth) {
+            candidates[axis][0] = static_cast<int32>(rounded) - 1;
+            candidates[axis][1] = static_cast<int32>(rounded);
+            counts[axis] = 2;
+        } else {
+            candidates[axis][0] = floor;
+            counts[axis] = 1;
+        }
+    }
+
+    for (uint32 ix = 0; ix < counts[0]; ++ix) {
+        for (uint32 iy = 0; iy < counts[1]; ++iy) {
+            int32 x = candidates[0][ix];
+            int32 y = candidates[1][iy];
+            x = x < 0 ? 0 : (x >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : x);
+            y = y < 0 ? 0 : (y >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : y);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const float value =
+                    cube.At(mip, face, static_cast<uint32>(x), static_cast<uint32>(y), channel);
+                low[channel] = value < low[channel] ? value : low[channel];
+                high[channel] = value > high[channel] ? value : high[channel];
+            }
+        }
+    }
+}
+
+// point cube 표본이다(면 선택·가까운 texel·가까운 mip — D3D 규칙). 경계(면·texel·mip) 동점에
+// 가까우면 하드웨어가 어느 쪽을 골랐는지 알 수 없으므로 후보를 모두 읽어 중간값을 out에, 반폭 ×
+// weight를 spread에 더한다(대조 허용에 들어간다).
+void SkySamplePoint(const SkyCube& cube, const SkyVec3& direction, double lod, float weight,
+                    float (&spread)[4], float (&out)[4]) noexcept {
+    uint32 mips[2] = {0, 0};
+    uint32 mipCount = 1;
+    if (lod > 0.0) {
+        const double fraction = lod - platform::PlatformMath::Floor(lod);
+        mips[0] = static_cast<uint32>(platform::PlatformMath::Floor(lod + 0.5));
+        if (SkyAbs(fraction - 0.5) < SkyMipTieWidth) {
+            mips[0] = static_cast<uint32>(platform::PlatformMath::Floor(lod));
+            mips[1] = mips[0] + 1;
+            mipCount = 2;
+        }
+    }
+
+    const double axes[3] = {SkyAbs(direction.x), SkyAbs(direction.y), SkyAbs(direction.z)};
+    const double largest = axes[0] > axes[1] ? (axes[0] > axes[2] ? axes[0] : axes[2])
+                                             : (axes[1] > axes[2] ? axes[1] : axes[2]);
+    float low[4] = {3.0e38f, 3.0e38f, 3.0e38f, 3.0e38f};
+    float high[4] = {-3.0e38f, -3.0e38f, -3.0e38f, -3.0e38f};
+    for (uint32 m = 0; m < mipCount; ++m) {
+        const uint32 mip = mips[m] >= cube.mipCount ? cube.mipCount - 1 : mips[m];
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            if (largest - axes[axis] > SkyFaceTieWidth * largest) {
+                continue;
+            }
+
+            const double a = axes[axis];
+            const float sign = axis == 0 ? direction.x : (axis == 1 ? direction.y : direction.z);
+            uint32 face = axis * 2 + (sign >= 0.0f ? 0u : 1u);
+            double u = 0.0;
+            double v = 0.0;
+            if (axis == 0) {
+                u = (face == 0 ? -direction.z : direction.z) / a;
+                v = -direction.y / a;
+            } else if (axis == 1) {
+                u = direction.x / a;
+                v = (face == 2 ? direction.z : -direction.z) / a;
+            } else {
+                u = (face == 4 ? direction.x : -direction.x) / a;
+                v = -direction.y / a;
+            }
+
+            SkyGatherFace(cube, mip, face, u, v, low, high);
+        }
+    }
+
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        out[channel] = 0.5f * (low[channel] + high[channel]);
+        spread[channel] += 0.5f * (high[channel] - low[channel]) * weight;
+    }
+}
+
+bool SkyNear(float actual, float expected, float spread = 0.0f) noexcept {
+    const float difference = actual > expected ? actual - expected : expected - actual;
+    const float magnitude = expected < 0.0f ? -expected : expected;
+    return difference <= SkyAbsoluteTolerance + SkyRelativeTolerance * magnitude + spread;
+}
+
+// UE DownsampleCS의 CPU 이식(mip k texel 하나 — 원본은 mip k − 1)이다.
+void SkyCpuDownsample(const SkyCube& cube, uint32 mip, uint32 face, uint32 x, uint32 y,
+                      float (&spread)[4], float (&out)[4]) noexcept {
+    const uint32 mipSize = cube.MipSize(mip);
+    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(mipSize) * 2.0f - 1.0f;
+    const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(mipSize) * 2.0f - 1.0f;
+    const SkyVec3 coordinates = SkyCubemapVector(u, v, face);
+    const SkyVec3 tangentZ = SkyNormalize(coordinates);
+    const SkyVec3 tangentX = SkyNormalize(SkyCross(SkyCubemapVector(u, v + 1.0f, face), tangentZ));
+    const SkyVec3 tangentY = SkyCross(tangentZ, tangentX);
+    const float offset = 2.0f * 2.0f / static_cast<float>(mipSize);
+    const float diagonal = SkyDownsampleDiagonal;
+    const float offsets[8][2] = {
+        {-diagonal, -diagonal}, {diagonal, -diagonal}, {-diagonal, diagonal}, {diagonal, diagonal},
+        {0.0f, -1.0f},          {-1.0f, 0.0f},         {1.0f, 0.0f},          {0.0f, 1.0f}};
+    float sum[4];
+    float sample[4];
+    const auto sampleMip = [&](const SkyVec3& direction, float weight,
+                               float (&result)[4]) noexcept {
+        // lod는 원본 mip(mip − 1)에 고정한다.
+        SkySamplePoint(cube, direction, static_cast<double>(mip - 1), weight, spread, result);
+    };
+    sampleMip(coordinates, 1.0f, sum);
+    for (const auto& tap : offsets) {
+        SkyVec3 direction = coordinates;
+        direction.x += tangentX.x * (tap[0] * offset) + tangentY.x * (tap[1] * offset);
+        direction.y += tangentX.y * (tap[0] * offset) + tangentY.y * (tap[1] * offset);
+        direction.z += tangentX.z * (tap[0] * offset) + tangentY.z * (tap[1] * offset);
+        sampleMip(direction, SkyDownsampleWeight, sample);
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            sum[channel] += sample[channel] * SkyDownsampleWeight;
+        }
+    }
+
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        out[channel] = sum[channel] * (1.0f / (1.0f + 1.0f + 2.0f));
+        spread[channel] *= 1.0f / (1.0f + 1.0f + 2.0f);
+    }
+}
+
+float SkyReverseBitsFloat(uint32 bits) noexcept {
+    bits = (bits << 16) | (bits >> 16);
+    bits = ((bits & 0x00ff00ffu) << 8) | ((bits & 0xff00ff00u) >> 8);
+    bits = ((bits & 0x0f0f0f0fu) << 4) | ((bits & 0xf0f0f0f0u) >> 4);
+    bits = ((bits & 0x33333333u) << 2) | ((bits & 0xccccccccu) >> 2);
+    bits = ((bits & 0x55555555u) << 1) | ((bits & 0xaaaaaaaau) >> 1);
+    return static_cast<float>(bits) * 2.3283064365386963e-10f;
+}
+
+// UE FilterCS의 CPU 이식(convolved mip texel 하나 — 원본은 capture cube 전체)이다.
+void SkyCpuFilter(const SkyCube& capture, uint32 mip, uint32 face, uint32 x, uint32 y,
+                  float (&spread)[4], float (&out)[4]) noexcept {
+    const uint32 mipSize = capture.MipSize(mip);
+    const float pi = math::Pi<float>;
+    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(mipSize) * 2.0f - 1.0f;
+    const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(mipSize) * 2.0f - 1.0f;
+    const SkyVec3 coordinates = SkyCubemapVector(u, v, face);
+    const SkyVec3 normal = SkyNormalize(coordinates);
+    const float side = normal.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (side + normal.z);
+    const float b = normal.x * normal.y * a;
+    const SkyVec3 tangentX{1.0f + side * a * normal.x * normal.x, side * b, -side * normal.x};
+    const SkyVec3 tangentY{b, side + a * normal.y * normal.y, -normal.y};
+    const float roughness = static_cast<float>(render::ReflectionCaptureRoughnessFromMip(
+        static_cast<double>(mip), static_cast<double>(capture.mipCount - 1)));
+    const auto toWorld = [&](const SkyVec3& local) noexcept {
+        return SkyVec3{local.x * tangentX.x + local.y * tangentY.x + local.z * normal.x,
+                       local.x * tangentX.y + local.y * tangentY.y + local.z * normal.y,
+                       local.x * tangentX.z + local.y * tangentY.z + local.z * normal.z};
+    };
+    for (float& channel : out) {
+        channel = 0.0f;
+    }
+
+    if (roughness < SkyFilterCopyRoughness) {
+        SkySamplePoint(capture, coordinates, 0.0, 1.0f, spread, out);
+        return;
+    }
+
+    const uint32 cubeSize = 1u << (capture.mipCount - 1);
+    const float solidAngleTexel = 4.0f * pi / static_cast<float>(6u * cubeSize * cubeSize) * 2.0f;
+    const uint32 count = roughness < SkyFilterLowRoughness ? SkyFilterLowSamples : SkyFilterSamples;
+    float sample[4];
+    if (roughness > SkyFilterCosineRoughness) {
+        for (uint32 index = 0; index < count; ++index) {
+            const float e1 = static_cast<float>(index) / static_cast<float>(count);
+            const float e2 = SkyReverseBitsFloat(index);
+            const float phi = 2.0f * pi * e1;
+            const float cosTheta = static_cast<float>(platform::PlatformMath::Sqrt(e2));
+            const float sinTheta =
+                static_cast<float>(platform::PlatformMath::Sqrt(1.0f - cosTheta * cosTheta));
+            const SkyVec3 local{sinTheta * static_cast<float>(platform::PlatformMath::Cos(phi)),
+                                sinTheta * static_cast<float>(platform::PlatformMath::Sin(phi)),
+                                cosTheta};
+            // 셰이더 SkyFilterMinPdf(첫 표본 PDF 0 → 최대 mip과 같은 결과)다.
+            const float pdf = local.z / pi > SkyFilterMinPdf ? local.z / pi : SkyFilterMinPdf;
+            const float solidAngleSample = 1.0f / (static_cast<float>(count) * pdf);
+            const double lod =
+                0.5 * platform::PlatformMath::Log2(solidAngleSample / solidAngleTexel);
+            SkySamplePoint(capture, toWorld(local), lod, 1.0f, spread, sample);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                out[channel] += sample[channel];
+            }
+        }
+
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            out[channel] /= static_cast<float>(count);
+            spread[channel] /= static_cast<float>(count);
+        }
+
+        return;
+    }
+
+    const float a2 = roughness * roughness * roughness * roughness;
+    float weight = 0.0f;
+    for (uint32 index = 0; index < count; ++index) {
+        const float e1 = static_cast<float>(index) / static_cast<float>(count);
+        const float e2 = SkyReverseBitsFloat(index) * SkyFilterHammersleyClamp;
+        const float phi = 2.0f * pi * e1;
+        const float cosTheta = static_cast<float>(
+            platform::PlatformMath::Sqrt((1.0f - e2) / (1.0f + (a2 - 1.0f) * e2)));
+        const float sinTheta =
+            static_cast<float>(platform::PlatformMath::Sqrt(1.0f - cosTheta * cosTheta));
+        const SkyVec3 h{sinTheta * static_cast<float>(platform::PlatformMath::Cos(phi)),
+                        sinTheta * static_cast<float>(platform::PlatformMath::Sin(phi)), cosTheta};
+        const SkyVec3 local{2.0f * h.z * h.x, 2.0f * h.z * h.y, 2.0f * h.z * h.z - 1.0f};
+        if (local.z > 0.0f) {
+            const float d = (h.z * a2 - h.z) * h.z + 1.0f;
+            const float pdf = a2 / (pi * d * d) * 0.25f;
+            const float solidAngleSample = 1.0f / (static_cast<float>(count) * pdf);
+            const double lod =
+                0.5 * platform::PlatformMath::Log2(solidAngleSample / solidAngleTexel);
+            SkySamplePoint(capture, toWorld(local), lod, local.z, spread, sample);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                out[channel] += sample[channel] * local.z;
+            }
+
+            weight += local.z;
+        }
+    }
+
+    for (uint32 channel = 0; channel < 4; ++channel) {
+        out[channel] /= weight;
+        spread[channel] /= weight;
+    }
+}
+
+// UE ComputeSkyEnvMapDiffuseIrradianceCS의 CPU 이식이다(convolved mip — 셰이더와 같은 반씩 합
+// 순서).
+void SkyCpuIrradiance(const SkyCube& convolved, Vec4d (&out)[render::SkyIrradianceElementCount],
+                      Vec4d (&bound)[render::SkyIrradianceElementCount]) noexcept {
+    constexpr uint32 Samples = 64;
+    double shared[Samples][27];
+    // 계수마다 동점 후보 반폭의 절대 합(|기저| × 가중 × 반폭)이다.
+    double uncertainty[27] = {};
+    const uint32 mip = convolved.mipCount - 1 - render::SkyIrradianceSourceSizeLog2;
+    for (uint32 index = 0; index < Samples; ++index) {
+        const uint32 x = index % 8;
+        const uint32 y = index / 8;
+        const float e1 = (static_cast<float>(x) + 0.5f) / 8.0f;
+        const float e2 = (static_cast<float>(y) + 0.5f) / 8.0f;
+        const float phi = 2.0f * math::Pi<float> * e1;
+        const float cosTheta = 1.0f - 2.0f * e2;
+        const float sinTheta =
+            static_cast<float>(platform::PlatformMath::Sqrt(1.0f - cosTheta * cosTheta));
+        const SkyVec3 direction{sinTheta * static_cast<float>(platform::PlatformMath::Cos(phi)),
+                                sinTheta * static_cast<float>(platform::PlatformMath::Sin(phi)),
+                                cosTheta};
+        float sample[4];
+        float spread[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        SkySamplePoint(convolved, direction, static_cast<double>(mip), 1.0f, spread, sample);
+        double basis[render::SkyShCoefficientCount];
+        render::SkyShBasis(Vec3d(direction.x, direction.y, direction.z), basis);
+        const double weight = 4.0 * math::Pi<double> / Samples;
+        for (uint32 coefficient = 0; coefficient < 9; ++coefficient) {
+            shared[index][coefficient] = basis[coefficient] * sample[0] * weight;
+            shared[index][9 + coefficient] = basis[coefficient] * sample[1] * weight;
+            shared[index][18 + coefficient] = basis[coefficient] * sample[2] * weight;
+            const double magnitude = SkyAbs(basis[coefficient]) * weight;
+            uncertainty[coefficient] += magnitude * spread[0];
+            uncertainty[9 + coefficient] += magnitude * spread[1];
+            uncertainty[18 + coefficient] += magnitude * spread[2];
+        }
+    }
+
+    for (uint32 stride = Samples / 2; stride > 0; stride >>= 1) {
+        for (uint32 index = 0; index < stride; ++index) {
+            for (uint32 value = 0; value < 27; ++value) {
+                shared[index][value] += shared[index + stride][value];
+            }
+        }
+    }
+
+    double red[9];
+    double green[9];
+    double blue[9];
+    for (uint32 index = 0; index < 9; ++index) {
+        red[index] = shared[0][index];
+        green[index] = shared[0][9 + index];
+        blue[index] = shared[0][18 + index];
+    }
+
+    render::PackSkyIrradiance(red, green, blue, out);
+    // 재배치 계수의 절댓값으로 반폭을 옮긴다(PackSkyIrradiance와 같은 식, 합은 절댓값 합).
+    const double sqrtPi = platform::PlatformMath::Sqrt(math::Pi<double>);
+    const double c0 = 1.0 / (2.0 * sqrtPi);
+    const double c1 = platform::PlatformMath::Sqrt(3.0) / (3.0 * sqrtPi);
+    const double c2 = platform::PlatformMath::Sqrt(15.0) / (8.0 * sqrtPi);
+    const double c3 = platform::PlatformMath::Sqrt(5.0) / (16.0 * sqrtPi);
+    const double c4 = 0.5 * c2;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double* u = uncertainty + channel * 9;
+        bound[channel] = Vec4d(c1 * u[3], c1 * u[1], c1 * u[2], c0 * u[0] + c3 * u[6]);
+        bound[3 + channel] = Vec4d(c2 * u[4], c2 * u[5], 3.0 * c3 * u[6], c2 * u[7]);
+    }
+
+    bound[6] = Vec4d(c4 * uncertainty[8], c4 * uncertainty[17], c4 * uncertainty[26], 0.0);
+    const double average = (uncertainty[0] + uncertainty[9] + uncertainty[18]) /
+                           (SkyShBand0Basis * 4.0 * math::Pi<double>)*SkyChannelAverage;
+    bound[7] = Vec4d(average, average, average, average);
+}
+
+// 단계 대조: CPU 함수 결과(중간값과 동점 반폭)와 GPU cube mip을 texel마다 비교한다.
+template <typename Cpu>
+void CheckSkyStage(const SkyCube& gpu, uint32 mip, Cpu cpu, const char* what) noexcept {
+    const uint32 s = gpu.MipSize(mip);
+    uint32 mismatches = 0;
+    for (uint32 face = 0; face < 6; ++face) {
+        for (uint32 y = 0; y < s; ++y) {
+            for (uint32 x = 0; x < s; ++x) {
+                float spread[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                float expected[4];
+                cpu(face, x, y, spread, expected);
+                bool same = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const float reference = platform::PlatformMath::HalfToFloat(
+                        platform::PlatformMath::FloatToHalf(expected[channel]));
+                    same = same &&
+                           SkyNear(gpu.At(mip, face, x, y, channel), reference, spread[channel]);
+                }
+
+                if (!same) {
+                    if (mismatches == 0) {
+                        printf(
+                            "    mip %u face %u (%u, %u) GPU (%.6f, %.6f, %.6f) CPU (%.6f, %.6f, "
+                            "%.6f) spread %.6f\n",
+                            mip, face, x, y, gpu.At(mip, face, x, y, 0), gpu.At(mip, face, x, y, 1),
+                            gpu.At(mip, face, x, y, 2), expected[0], expected[1], expected[2],
+                            spread[0]);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    if (mismatches != 0) {
+        printf("    %s: %u of %u texels differ\n", what, mismatches, 6u * s * s);
+    }
+
+    SkyCheck(mismatches == 0, what);
+}
+
+float SkyLuminance(const SkyCube& cube, uint32 face, uint32 x, uint32 y) noexcept {
+    return cube.At(0, face, x, y, 0) * 0.3f + cube.At(0, face, x, y, 1) * 0.59f +
+           cube.At(0, face, x, y, 2) * 0.11f;
+}
+
+} // namespace
+
+uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
+                         Allocator& allocator) noexcept {
+    skyFailures = 0;
+    skyBackendName = name;
+    render::ShaderSet* set = shaders::ActiveSet();
+    if (set == nullptr) {
+        SkyCheck(false, "the active engine shader set is ready");
+        return skyFailures;
+    }
+
+    const uint64 validationBefore = device.ValidationErrorCount();
+    {
+        SkyRig rig(device, allocator);
+        const render::SharedConstantSlotTable& slots = shaders::Host().SharedConstantSlots();
+        const bool opened =
+            render::OpenSkyLight(allocator, *set, slots, rig.sky).IsOk() &&
+            render::OpenSkyAtmosphere(allocator, *set, slots, rig.atmosphere).IsOk();
+        SkyCheck(opened, "the sky light and sky atmosphere shaders open");
+        if (opened) {
+            SkyRunDesc base;
+            SkyRunResult reference(allocator);
+            const bool ran = RunSkyCapture(rig, *set, base, reference);
+            if (ran) {
+                // (a) 성질: 음수·비유한 없음, 하늘(+Z face 가운데)이 밝다, 태양 쪽 원반 없음.
+                bool finite = true;
+                for (usize index = 0; index < reference.capture.mips[0].Size(); ++index) {
+                    const float value = reference.capture.mips[0][index];
+                    finite = finite && value == value && value >= 0.0f && value <= SkyHalfMax;
+                }
+
+                SkyCheck(finite, "(a) the capture is finite and non-negative");
+                SkyCheck(SkyLuminance(reference.capture, 4, SkyTestSize / 2, SkyTestSize / 2) >
+                             0.0f,
+                         "(a) the zenith of the capture is lit by the atmosphere");
+                // 태양 texel(원반이 있으면 덮는다)이 이웃보다 크게 밝지 않다.
+                const float sunTexel = SkyLuminance(reference.capture, 0, SkySunX, SkySunY);
+                const float neighbour =
+                    SkyLuminance(reference.capture, 0, SkySunX + SkySunNeighbourOffset, SkySunY);
+                SkyCheck(sunTexel <= neighbour * SkyMaxSunSpike,
+                         "(a) the capture has no light disk toward the sun");
+
+                // (b) view 상수(preExposure·카메라)를 바꿔도 cube·SH가 bit 같다.
+                SkyRunDesc otherView = base;
+                otherView.viewPreExposure = SkyOtherViewPreExposure;
+                otherView.viewCamera = Vec3(100000.0f, -200000.0f, 300000.0f);
+                SkyRunResult viewed(allocator);
+                if (RunSkyCapture(rig, *set, otherView, viewed)) {
+                    bool same = true;
+                    for (uint32 mip = 0; mip < reference.capture.mipCount; ++mip) {
+                        for (usize index = 0; index < reference.capture.mips[mip].Size(); ++index) {
+                            same = same &&
+                                   viewed.capture.mips[mip][index] ==
+                                       reference.capture.mips[mip][index] &&
+                                   viewed.convolved.mips[mip][index] ==
+                                       reference.convolved.mips[mip][index];
+                        }
+                    }
+
+                    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+                        same = same &&
+                               viewed.irradiance[index].x == reference.irradiance[index].x &&
+                               viewed.irradiance[index].y == reference.irradiance[index].y &&
+                               viewed.irradiance[index].z == reference.irradiance[index].z &&
+                               viewed.irradiance[index].w == reference.irradiance[index].w;
+                    }
+
+                    SkyCheck(same, "(b) the capture ignores the view pre-exposure and camera");
+                }
+
+                // (b) 노출 2배 → cube 2배.
+                SkyRunDesc doubled = base;
+                doubled.exposure = base.exposure * 2.0f;
+                SkyRunResult brighter(allocator);
+                if (RunSkyCapture(rig, *set, doubled, brighter)) {
+                    bool exact = true;
+                    for (usize index = 0; index < reference.capture.mips[0].Size(); ++index) {
+                        if (index % 4 == 3) {
+                            continue;
+                        }
+
+                        const float base = reference.capture.mips[0][index];
+                        const float twice = brighter.capture.mips[0][index];
+                        // half 정규 범위면 정확히 2배, subnormal(2⁻¹⁴ 미만)은 반올림 한 칸(2⁻²⁴)
+                        // 안이다.
+                        exact = exact && (base >= SkyHalfMinNormal ? twice == base * 2.0f
+                                                                   : SkyAbs(twice - base * 2.0f) <=
+                                                                         SkyHalfSubnormalStep);
+                    }
+
+                    if (!exact) {
+                        for (usize index = 0; index < reference.capture.mips[0].Size(); ++index) {
+                            if (index % 4 == 3) {
+                                continue;
+                            }
+
+                            const float base = reference.capture.mips[0][index];
+                            const float twice = brighter.capture.mips[0][index];
+                            if (base >= SkyHalfMinNormal
+                                    ? twice != base * 2.0f
+                                    : SkyAbs(twice - base * 2.0f) > SkyHalfSubnormalStep) {
+                                printf("    value %zu: %.9g doubled %.9g\n",
+                                       static_cast<size_t>(index), base, twice);
+                                break;
+                            }
+                        }
+                    }
+
+                    SkyCheck(exact, "(b) doubling the capture exposure doubles the capture");
+                }
+
+                // (c) capture 위치 고도.
+                SkyRunDesc high = base;
+                high.altitude = SkyTestHighAltitude;
+                SkyRunResult raised(allocator);
+                if (RunSkyCapture(rig, *set, high, raised)) {
+                    usize changed = 0;
+                    for (usize index = 0; index < reference.capture.mips[0].Size(); index += 4) {
+                        changed += raised.capture.mips[0][index] != reference.capture.mips[0][index]
+                                       ? 1u
+                                       : 0u;
+                    }
+
+                    SkyCheck(changed > reference.capture.mips[0].Size() / 8,
+                             "(c) moving the capture position changes the capture");
+                }
+
+                // (d) 안개만(대기 없음): dst = 안개 rgb × 노출 + 0 × a다.
+                SkyRunDesc foggy = base;
+                foggy.fog = true;
+                SkyRunResult fogged(allocator);
+                const render::RenderLightDesc sun = SkyTestSun();
+                const render::HeightFogConstants sunFog =
+                    render::ComputeHeightFogConstants(SkyTestFog(), SkyTestLowAltitude, &sun);
+                if (RunSkyCapture(rig, *set, foggy, fogged)) {
+                    CheckSkyStage(
+                        fogged.capture, 0,
+                        [&](uint32 face, uint32 x, uint32 y, float (&spread)[4],
+                            float (&expected)[4]) noexcept {
+                            (void)spread;
+                            const float u =
+                                (static_cast<float>(x) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                            const float v =
+                                (static_cast<float>(y) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                            const SkyVec3 direction = SkyNormalize(SkyCubemapVector(u, v, face));
+                            const render::HeightFogSample fog = render::EvaluateHeightFog(
+                                sunFog, Vec3d(direction.x, direction.y, direction.z) *
+                                            SkyCaptureFogDistance);
+                            // dst = 안개 rgb × 노출 + 하늘 × a(대기 위 — a 항까지 본다)다.
+                            const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                expected[channel] = static_cast<float>(
+                                    fogColor[channel] * base.exposure +
+                                    reference.capture.At(0, face, x, y, channel) *
+                                        fog.transmittance);
+                            }
+
+                            expected[3] = 1.0f;
+                        },
+                        "(d) the capture blends the infinite height fog over the sky like the CPU");
+                }
+
+                // (d) 아래 반구 비율 0.5(대기 위): dst = 색 × 노출 × 0.5 + 하늘 × 0.5다.
+                SkyRunDesc lower = base;
+                lower.lowerHemisphere = Vec4(0.2f, 0.1f, 0.05f, SkyLowerCoverage);
+                SkyRunResult covered(allocator);
+                if (RunSkyCapture(rig, *set, lower, covered)) {
+                    CheckSkyStage(
+                        covered.capture, 0,
+                        [&](uint32 face, uint32 x, uint32 y, float (&spread)[4],
+                            float (&expected)[4]) noexcept {
+                            (void)spread;
+                            const float u =
+                                (static_cast<float>(x) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                            const float v =
+                                (static_cast<float>(y) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                            const SkyVec3 direction = SkyNormalize(SkyCubemapVector(u, v, face));
+                            const float colors[3] = {0.2f, 0.1f, 0.05f};
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                const float sky = reference.capture.At(0, face, x, y, channel);
+                                expected[channel] =
+                                    direction.z < 0.0f
+                                        ? colors[channel] * base.exposure * SkyLowerCoverage +
+                                              sky * (1.0f - SkyLowerCoverage)
+                                        : sky;
+                            }
+
+                            expected[3] = 1.0f;
+                        },
+                        "(d) the capture covers the lower hemisphere by its coverage");
+                }
+
+                // (e) 필터 복사 경로: 1024 cube의 convolved mip 0(roughness < 0.01)은 capture mip
+                // 0과 bit 같다(안개만 — 값이 방향마다 다르고 싸다).
+                SkyRunDesc large = base;
+                large.size = SkyCopyTestSize;
+                large.atmosphere = false;
+                large.fog = true;
+                large.readMips = 1;
+                SkyRunResult copied(allocator);
+                if (RunSkyCapture(rig, *set, large, copied)) {
+                    bool exact = copied.capture.mips[0].Size() == copied.convolved.mips[0].Size();
+                    for (usize index = 0; exact && index < copied.capture.mips[0].Size(); ++index) {
+                        exact = copied.convolved.mips[0][index] == copied.capture.mips[0][index];
+                    }
+
+                    SkyCheck(exact,
+                             "(e) the roughest-free mip 0 of a 1024 cube copies the capture");
+                }
+
+                // (e) 축소·필터·SH 단계 대조.
+                for (uint32 mip = 1; mip < reference.capture.mipCount; ++mip) {
+                    CheckSkyStage(
+                        reference.capture, mip,
+                        [&](uint32 face, uint32 x, uint32 y, float (&spread)[4],
+                            float (&expected)[4]) noexcept {
+                            SkyCpuDownsample(reference.capture, mip, face, x, y, spread, expected);
+                        },
+                        "(e) the capture mip chain equals the CPU downsample");
+                }
+
+                for (uint32 mip = 0; mip < reference.convolved.mipCount; ++mip) {
+                    CheckSkyStage(
+                        reference.convolved, mip,
+                        [&](uint32 face, uint32 x, uint32 y, float (&spread)[4],
+                            float (&expected)[4]) noexcept {
+                            SkyCpuFilter(reference.capture, mip, face, x, y, spread, expected);
+                        },
+                        "(e) the convolved cube equals the CPU GGX filter");
+                }
+
+                Vec4d expected[render::SkyIrradianceElementCount];
+                Vec4d bound[render::SkyIrradianceElementCount];
+                SkyCpuIrradiance(reference.convolved, expected, bound);
+                bool same = true;
+                for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+                    const double values[4][3] = {
+                        {reference.irradiance[index].x, expected[index].x, bound[index].x},
+                        {reference.irradiance[index].y, expected[index].y, bound[index].y},
+                        {reference.irradiance[index].z, expected[index].z, bound[index].z},
+                        {reference.irradiance[index].w, expected[index].w, bound[index].w}};
+                    for (const auto& triple : values) {
+                        same = same &&
+                               SkyNear(static_cast<float>(triple[0]), static_cast<float>(triple[1]),
+                                       static_cast<float>(triple[2]));
+                    }
+                }
+
+                if (!same) {
+                    printf("    irradiance [0] GPU (%.6f, %.6f, %.6f, %.6f) CPU (%.6f, %.6f, %.6f, "
+                           "%.6f)\n",
+                           reference.irradiance[0].x, reference.irradiance[0].y,
+                           reference.irradiance[0].z, reference.irradiance[0].w, expected[0].x,
+                           expected[0].y, expected[0].z, expected[0].w);
+                }
+
+                SkyCheck(same, "(e) the sky irradiance equals the CPU SH projection");
+            }
+        }
+
+        SkyCheck(device.WaitIdle().IsOk(), "the device finishes the sky light cleanup");
+        for (const render::RenderHandle handle : rig.removals) {
+            SkyCheck(rig.handles.Remove(handle).IsOk(),
+                     "retired sky light handles are removed after GPU completion");
+        }
+
+        SkyCheck(rig.handles.Count() == 0, "the handle table is empty after the sky light checks");
+    }
+
+    SkyCheck(device.ValidationErrorCount() == validationBefore,
+             "the sky light checks add no validation errors");
+    return skyFailures;
+}
+
+} // namespace sandbox

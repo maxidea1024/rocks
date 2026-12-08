@@ -106,6 +106,9 @@ struct AudioControlStats {
     // Debug Log 기록 중 재생 로그 링(SoundGraphLogCapacity)이 가득 차 버린 수(누계 — 3.57.44절
     // f7a2)다.
     uint64 graphLogDropped = 0;
+    // Send·Receive 채널 표(MaxGraphTransmitChannels)가 가득 차 잇지 못한 주소 수(누계 — 3.57.44절
+    // f7b)다.
+    uint64 graphTransmitRejected = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

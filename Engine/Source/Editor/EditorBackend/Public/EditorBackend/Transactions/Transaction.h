@@ -100,7 +100,8 @@ public:
     // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;
 
-    // 구조 단계가 있는지다.
+    // 객체를 건드리는 구조 단계(StructuralStep::TouchesObjects)가 있는지다 — 버릴 때 기록부 전체의
+    // 고정을 다시 잡아야 하는지(18.7절 — 선택 단계만 있으면 거짓).
     bool HasStructural() const noexcept;
 
     // 기록하지 못한 필드가 있었다(받지 않는 참조 모양·할당 실패 — 그 필드는 되돌리지 못한다).

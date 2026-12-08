@@ -54,7 +54,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 | RCM A5c 명세(Summary `ClassDefaults`) | prefab 패키지는 본문 타입·subobject 기본값 레코드 지문 행을 더하고 저장 hook이 내준다 | 반영(PF2에서 구현) |
 | OF 5.1절 | graph v2 형식 3: NodeTable 노드 종류 칸 "선언 subobject", A1 Exports 같은 칸, 노드별 기준 | 반영 — 5.1절 머리에 예정 개정(PF1에서 본문 개정) |
 | OF 5.6절 | `MaxPrefabNodes` = 4096, 인스턴스·cooked는 부분 그래프 여러 개 | 레벨 패키지 단계에서 함께 재검토(변경 없음) |
-| `OR/PropertyPath.h:375` | 통째 쓰기는 지금 `Unsupported(AggregateValue)` → `ApplyPathWire`(PF4) | PF4 |
+| `OR/PropertyPath.h:375` | 통째 쓰기는 지금 `Unsupported(AggregateValue)` → PF4는 경로 통째 쓰기 대신 staged 부분 Record 적용 `ApplyPartialRecord`(10장 13.2절 P4-D3) | PF4 |
 | RX 9.1절 | decode 정책 `skippedFlags`(PF2) | 반영 |
 | RX 9.2절·20절 | Transient·Within 템플릿 예외는 생기지 않는다 | 반영 — 열린 문제 닫음 |
 | RX 20절(key·원소 단위 차이) | prefab에서 Map·Set은 key 단위, 정적 배열은 통째(D5) | 반영 — prefab 몫 닫음, A5 몫은 남음 |

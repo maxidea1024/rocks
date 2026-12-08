@@ -1,6 +1,7 @@
-// JoltPhysicsScene의 constraint다(Docs/Design/PhysicsModule 8장 — PH8b): 두 body(한쪽은 월드) 사이
-// Jolt SixDOFConstraint 생성·파괴, frame·한계(UE FConstraintInstance 값 — 강등·승격·Chaos 배율),
-// 충돌 끔 쌍(GroupFilter), body 삭제·질량 중심 이동 처리, 상대 각도 읽기.
+// JoltPhysicsScene의 constraint다(Docs/Design/PhysicsModule 8장 — PH8b·PH8c): 두 body(한쪽은 월드)
+// 사이 Jolt SixDOFConstraint 생성·파괴, frame·한계(UE FConstraintInstance 값 — 강등·승격·Chaos
+// 배율), drive(위치·속도·자세, SLERP·TwistAndSwing, 가속도·힘 방식), 충돌 끔 쌍(GroupFilter), body
+// 삭제·질량 중심 이동 처리, 상대 각도 읽기, PhysicsHandle anchor body.
 #include "JoltPhysicsScene.h"
 
 #include "JoltConversions.h"
@@ -11,6 +12,8 @@
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Atomics.h>
+#include <World/Physics/BodyCreateDesc.h>
+#include <World/Physics/BodyShapeElement.h>
 
 // clang-format off
 #include <Jolt/Jolt.h>
@@ -41,7 +44,15 @@ constexpr double ConstraintFrameScaleTolerance = 1.0e-6;
 constexpr double ConstraintMaxValue = 1.0e30;
 // UE는 Limited 선형 축이 이 수 이상이면 반지름 한계(원기둥·구)다(8.1절).
 constexpr int RadialLinearMinAxes = 2;
+// Chaos 각 drive 배율이다(선형 drive는 1 — PC/Private/ChaosConstraintSettings.cpp:13–16).
+constexpr double AngularDriveScale = 1.5;
+// cm → m, cm² → m²(힘 방식 각 drive 값·토크 한도 kg·cm² → kg·m², 선형 힘 한도 kg·cm/s² → N)다.
+constexpr double MetersPerCentimeter = 0.01;
+constexpr double SquareMetersPerSquareCentimeter = 1.0e-4;
+// PhysicsHandle anchor body 구 반지름(cm)이다. Kinematic이라 질량은 쓰이지 않고 충돌도 없다(8.4절).
+constexpr double AnchorSphereRadius = 1.0;
 constexpr int JointTranslationAxes = 3;
+constexpr int JointRotationAxes = 3;
 constexpr int JointAxes = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::Num);
 // Jolt 축 번호다(SixDOFConstraint EAxis): Twist = 회전 X, Swing2(UE Y축 회전) = 회전 Y, Swing1(UE
 // Z축 회전) = 회전 Z(8.4절 — 축 재배치는 행렬식 +1이라 constraint 공간 축이 그대로 대응한다).
@@ -91,6 +102,11 @@ void WarnApproximation(LimitApproximation kind) noexcept {
 // 0 이상이고 Jolt float로 넘쳐도(배율 포함) 무한이 되지 않는 값이다.
 bool IsNonNegativeFinite(double value) noexcept {
     return math::IsFinite(value) && value >= 0.0 && value <= ConstraintMaxValue;
+}
+
+bool IsValidBreak(const ConstraintBreakSettings& breaking) noexcept {
+    return IsNonNegativeFinite(breaking.linearThreshold) &&
+           IsNonNegativeFinite(breaking.angularThreshold);
 }
 
 bool IsValidMotion(ConstraintMotion motion) noexcept {
@@ -267,6 +283,153 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
     return out;
 }
 
+// ---- drive(8.4절 PH8c) ----
+
+bool IsValidDrive(const ConstraintDrive& drive) noexcept {
+    return IsNonNegativeFinite(drive.stiffness) && IsNonNegativeFinite(drive.damping) &&
+           IsNonNegativeFinite(drive.maxForce);
+}
+
+bool IsBoundedValue(double value) noexcept {
+    return math::IsFinite(value) && math::Abs(value) <= ConstraintMaxValue;
+}
+
+bool IsBoundedVector(const Vec3d& value) noexcept {
+    return IsBoundedValue(value.x) && IsBoundedValue(value.y) && IsBoundedValue(value.z);
+}
+
+bool AreValidDrives(const ConstraintDrives& drives) noexcept {
+    const bool mode = drives.angularMode == AngularDriveMode::Slerp ||
+                      drives.angularMode == AngularDriveMode::TwistAndSwing;
+    return mode && IsBoundedVector(drives.positionTarget) &&
+           IsBoundedVector(drives.velocityTarget) && IsValidDrive(drives.linearX) &&
+           IsValidDrive(drives.linearY) && IsValidDrive(drives.linearZ) &&
+           IsValidDrive(drives.twist) && IsValidDrive(drives.swing) && IsValidDrive(drives.slerp) &&
+           IsBoundedValue(drives.orientationTarget.pitch) &&
+           IsBoundedValue(drives.orientationTarget.yaw) &&
+           IsBoundedValue(drives.orientationTarget.roll) &&
+           IsBoundedVector(drives.angularVelocityTarget);
+}
+
+// UE는 stiffness를 위치 drive에서만, damping을 속도 drive에서만
+// 쓴다(PBDJointConstraintUtilities.cpp :482–515). 위치만 → Position(damping 0), 속도만 →
+// PositionAndVelocity(stiffness 0 — Jolt Velocity는 hard라 쓰지 않는다), 둘 다 →
+// PositionAndVelocity, 없음 → Off(8.4절).
+JPH::EMotorState MotorStateOf(const ConstraintDrive& drive) noexcept {
+    if (drive.positionDrive && !drive.velocityDrive) {
+        return JPH::EMotorState::Position;
+    }
+
+    return drive.positionDrive || drive.velocityDrive ? JPH::EMotorState::PositionAndVelocity
+                                                      : JPH::EMotorState::Off;
+}
+
+// drive 하나의 Jolt motor 값이다. 가속도 방식은 질량 정규화 spring과 질량 정규화 한도(Rocks Jolt
+// 수정 — PMD28), 힘 방식은 SI 값이다(선형 kg/s²·kg/s는 같은 값, 각은 kg·cm² → kg·m²).
+JPH::MotorSettings MakeMotorSettings(const ConstraintDrive& drive, bool accelerationMode,
+                                     bool angular, double driveScale) noexcept {
+    const double unit = !accelerationMode && angular ? SquareMetersPerSquareCentimeter : 1.0;
+    const double stiffness = drive.positionDrive ? drive.stiffness * driveScale * unit : 0.0;
+    const double damping = drive.velocityDrive ? drive.damping * driveScale * unit : 0.0;
+    JPH::MotorSettings settings;
+    settings.mSpringSettings =
+        JPH::SpringSettings(accelerationMode ? JPH::ESpringMode::MassNormalizedStiffnessAndDamping
+                                             : JPH::ESpringMode::StiffnessAndDamping,
+                            static_cast<float>(stiffness), static_cast<float>(damping));
+    // 0은 무제한이다(UE MaxForce 0 — 기본 ±FLT_MAX를 둔다).
+    if (drive.maxForce > 0.0) {
+        // 가속도 방식: 선형 cm/s² → m/s², 각 rad/s² 그대로. 힘 방식: kg·cm/s² → N,
+        // kg·cm²/s² → N·m.
+        if (angular) {
+            settings.SetTorqueLimit(static_cast<float>(
+                accelerationMode ? drive.maxForce
+                                 : drive.maxForce * SquareMetersPerSquareCentimeter));
+        } else {
+            settings.SetForceLimit(static_cast<float>(drive.maxForce * MetersPerCentimeter));
+        }
+
+        settings.mMassNormalizedLimits = accelerationMode;
+    }
+
+    return settings;
+}
+
+// Jolt 축마다의 motor 상태·값이다(8.4절).
+struct JointMotors {
+    JPH::EMotorState states[JointAxes] = {JPH::EMotorState::Off, JPH::EMotorState::Off,
+                                          JPH::EMotorState::Off, JPH::EMotorState::Off,
+                                          JPH::EMotorState::Off, JPH::EMotorState::Off};
+    JPH::MotorSettings settings[JointAxes];
+    // SLERP 각속도 drive가 켜졌는지다(목표는 부모 frame — 스텝마다 자식 축으로 돌린다).
+    bool slerpVelocity = false;
+};
+
+// 실효 Locked 축(강등·승격 뒤)의 drive는 끈다. SLERP는 회전 축 하나라도 Locked면 세 회전 motor를
+// 모두 끈다(UE PBDJointCachedSolverGaussSeidel.cpp:1829–1831, 2497, 2504–2507 — Jolt는 고정 축에도
+// motor를 걸어 잠금과 싸운다).
+JointMotors MakeJointMotors(const ConstraintLimits& limits,
+                            const ConstraintDrives& drives) noexcept {
+    JointMotors out;
+    const ConstraintMotion linear[JointTranslationAxes] = {
+        EffectiveLinearMotion(limits.linearX, limits),
+        EffectiveLinearMotion(limits.linearY, limits),
+        EffectiveLinearMotion(limits.linearZ, limits)};
+    const ConstraintDrive* linearDrives[JointTranslationAxes] = {&drives.linearX, &drives.linearY,
+                                                                 &drives.linearZ};
+    for (int axis = 0; axis < JointTranslationAxes; ++axis) {
+        if (linear[axis] == ConstraintMotion::Locked) {
+            continue;
+        }
+
+        out.states[axis] = MotorStateOf(*linearDrives[axis]);
+        out.settings[axis] =
+            MakeMotorSettings(*linearDrives[axis], drives.linearAccelerationMode, false, 1.0);
+    }
+
+    // Jolt 회전 축 X·Y·Z = Twist·Swing2·Swing1(8.4절).
+    const bool locked[JointRotationAxes] = {
+        EffectiveAngularAxis(limits.twist, limits.twistLimitDegrees, limits.twistSoft).motion ==
+            ConstraintMotion::Locked,
+        EffectiveAngularAxis(limits.swing2, limits.swing2LimitDegrees, limits.swingSoft).motion ==
+            ConstraintMotion::Locked,
+        EffectiveAngularAxis(limits.swing1, limits.swing1LimitDegrees, limits.swingSoft).motion ==
+            ConstraintMotion::Locked};
+    const int rotationAxes[JointRotationAxes] = {JointTwistAxis, JointSwing2Axis, JointSwing1Axis};
+    const double driveScale = drives.solverValues ? 1.0 : AngularDriveScale;
+    const bool slerp = drives.angularMode == AngularDriveMode::Slerp;
+    if (slerp && (locked[0] || locked[1] || locked[2])) {
+        return out;
+    }
+
+    for (int index = 0; index < JointRotationAxes; ++index) {
+        if (locked[index]) {
+            continue;
+        }
+
+        const ConstraintDrive& drive =
+            slerp ? drives.slerp : (index == 0 ? drives.twist : drives.swing);
+        out.states[rotationAxes[index]] = MotorStateOf(drive);
+        out.settings[rotationAxes[index]] =
+            MakeMotorSettings(drive, drives.angularAccelerationMode, true, driveScale);
+    }
+
+    out.slerpVelocity = slerp && drives.slerp.velocityDrive;
+    return out;
+}
+
+// constraint 공간 cm 값의 성분을 m로 바꾼다(목표는 축 재배치를 하지 않는다 — 8.4절).
+JPH::Vec3 ToJoltConstraintSpaceLength(const Vec3d& centimeters) noexcept {
+    return JPH::Vec3(ToJoltLength(centimeters.x), ToJoltLength(centimeters.y),
+                     ToJoltLength(centimeters.z));
+}
+
+// UE 각속도 목표(rev/s)의 rad/s 성분이다(PhysInterface_Chaos.cpp:480).
+JPH::Vec3 AngularVelocityTargetRadians(const ConstraintDrives& drives) noexcept {
+    const Vec3d radians = drives.angularVelocityTarget * math::TwoPi<double>;
+    return JPH::Vec3(static_cast<float>(radians.x), static_cast<float>(radians.y),
+                     static_cast<float>(radians.z));
+}
+
 // 쌍 키다(낮은 칸, 높은 칸).
 uint64 IgnorePairKey(uint32 first, uint32 second) noexcept {
     const uint32 low = first < second ? first : second;
@@ -335,7 +498,8 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
     }
 
     if (child.IsNull() || child == parent || !IsValidFrame(childFrame) ||
-        !IsValidFrame(parentFrame) || !AreValidLimits(desc.limits)) {
+        !IsValidFrame(parentFrame) || !AreValidLimits(desc.limits) ||
+        !AreValidDrives(desc.drives) || !IsValidBreak(desc.breaking)) {
         return Result<PhysicsConstraintHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -373,7 +537,11 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
     slot.childFrame = childFrame;
     slot.parentFrame = parentFrame;
     slot.limits = desc.limits;
+    slot.drives = desc.drives;
+    slot.breaking = desc.breaking;
     slot.disableCollision = desc.disableCollision;
+    slot.owner = desc.owner;
+    slot.onBroken = desc.onBroken;
     if (desc.disableCollision) {
         if (auto added = AddIgnorePair(slot); !added) {
             slot.live = false;
@@ -382,6 +550,7 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
         }
     }
 
+    SetSlerpVelocity(slot, MakeJointMotors(slot.limits, slot.drives).slerpVelocity);
     AttachJoint(slot);
 
     // 생성은 두 body를 깨우고, 둘 다 잠든 Dynamic body였을 때만 다시 재운다(UE
@@ -417,6 +586,7 @@ void JoltPhysicsScene::DestroyConstraint(PhysicsConstraintHandle constraint) noe
     ConstraintSlot& slot = constraints_[constraint.index];
     DetachJoint(slot);
     RemoveIgnorePair(slot);
+    SetSlerpVelocity(slot, false);
     const uint32 generation = slot.generation + 1 == 0 ? 1 : slot.generation + 1;
     slot = ConstraintSlot();
     slot.generation = generation;
@@ -430,6 +600,10 @@ Result<void> JoltPhysicsScene::SetConstraintLimits(PhysicsConstraintHandle const
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    if (constraints_[constraint.index].broken) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     if (!AreValidLimits(limits)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -437,7 +611,72 @@ Result<void> JoltPhysicsScene::SetConstraintLimits(PhysicsConstraintHandle const
     ConstraintSlot& slot = constraints_[constraint.index];
     slot.limits = limits;
     ApplyJointLimits(slot);
+    // 실효 Locked 축이 바뀌면 drive도 바뀐다(8.4절).
+    SetSlerpVelocity(slot, MakeJointMotors(slot.limits, slot.drives).slerpVelocity);
+    ApplyJointMotors(slot);
     return Result<void>::Success();
+}
+
+Result<void> JoltPhysicsScene::SetConstraintDrives(PhysicsConstraintHandle constraint,
+                                                   const ConstraintDrives& drives) noexcept {
+    AssertNotStepping();
+    if (FindConstraint(constraint) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (constraints_[constraint.index].broken) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (!AreValidDrives(drives)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // body를 깨우지 않는다(UE setter — 8.3절 PMU7).
+    ConstraintSlot& slot = constraints_[constraint.index];
+    slot.drives = drives;
+    SetSlerpVelocity(slot, MakeJointMotors(slot.limits, slot.drives).slerpVelocity);
+    ApplyJointMotors(slot);
+    return Result<void>::Success();
+}
+
+Result<void>
+JoltPhysicsScene::SetConstraintBreak(PhysicsConstraintHandle constraint,
+                                     const ConstraintBreakSettings& breaking) noexcept {
+    AssertNotStepping();
+    if (FindConstraint(constraint) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (constraints_[constraint.index].broken) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (!IsValidBreak(breaking)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 다음 고정 스텝 뒤부터 본다. body를 깨우지 않는다(UE setter — 8.3절).
+    constraints_[constraint.index].breaking = breaking;
+    return Result<void>::Success();
+}
+
+Result<PhysicsBodyHandle>
+JoltPhysicsScene::CreateAnchorBody(const Transform& worldTransform) noexcept {
+    AssertNotStepping();
+    if (!worldTransform.IsValid() ||
+        !worldTransform.scale.Equals(Vec3d::One(), ConstraintFrameScaleTolerance)) {
+        return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 충돌 없음(ResolvedCollision 기본)이라 참여 bit가 없어 QueryOnly broadphase 층이다 — 쌍·질의가
+    // 없다(6.1절). 컴포넌트가 없어 결과 반영·통지에도 나오지 않는다.
+    const BodyShapeElement sphere = BodyShapeElement::Sphere(AnchorSphereRadius);
+    BodyCreateDesc desc;
+    desc.geometry = Span<const BodyShapeElement>(&sphere, 1);
+    desc.worldTransform = worldTransform;
+    desc.motion = BodyMotion::Kinematic;
+    return CreateBody(desc);
 }
 
 Result<void> JoltPhysicsScene::SetConstraintFrames(PhysicsConstraintHandle constraint,
@@ -446,6 +685,10 @@ Result<void> JoltPhysicsScene::SetConstraintFrames(PhysicsConstraintHandle const
     AssertNotStepping();
     if (FindConstraint(constraint) == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (constraints_[constraint.index].broken) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
     if (!IsValidFrame(childFrame) || !IsValidFrame(parentFrame)) {
@@ -472,6 +715,10 @@ Result<void> JoltPhysicsScene::SetConstraintDisableCollision(PhysicsConstraintHa
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    if (constraints_[constraint.index].broken) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     ConstraintSlot& slot = constraints_[constraint.index];
     // 떨어진 constraint(body 없음)는 값만 저장한다(8.3절).
     if (slot.joint != nullptr) {
@@ -496,6 +743,7 @@ JoltPhysicsScene::ReadConstraint(PhysicsConstraintHandle constraint) const noexc
     }
 
     ConstraintState state;
+    state.broken = slot->broken;
     if (slot->joint == nullptr) {
         return Result<ConstraintState>::Success(state);
     }
@@ -514,6 +762,8 @@ JoltPhysicsScene::ReadConstraint(PhysicsConstraintHandle constraint) const noexc
 
     const Quatd relative = parentWorld.Conjugate() * childWorld;
     state.attached = true;
+    state.linearForce = slot->linearForce;
+    state.angularTorque = slot->angularTorque;
     state.twistRadians = TwistAngleAbout(relative, Vec3d(1.0, 0.0, 0.0));
     state.swing1Radians = TwistAngleAbout(relative, Vec3d(0.0, 0.0, 1.0));
     state.swing2Radians = TwistAngleAbout(relative, Vec3d(0.0, 1.0, 0.0));
@@ -572,6 +822,7 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
     ROCKS_ASSERT(created != nullptr);
     slot.joint = static_cast<JPH::SixDOFConstraint*>(created);
     system_.AddConstraint(created);
+    ApplyJointMotors(slot);
 }
 
 void JoltPhysicsScene::DetachJoint(ConstraintSlot& slot) noexcept {
@@ -581,6 +832,8 @@ void JoltPhysicsScene::DetachJoint(ConstraintSlot& slot) noexcept {
 
     system_.RemoveConstraint(slot.joint.GetPtr());
     slot.joint = nullptr;
+    slot.linearForce = Vec3d::Zero();
+    slot.angularTorque = Vec3d::Zero();
     --slots_[slot.child.index].constraints;
     if (!slot.parent.IsNull()) {
         --slots_[slot.parent.index].constraints;
@@ -716,6 +969,143 @@ void JoltPhysicsScene::ApplyJointLimits(ConstraintSlot& slot) noexcept {
         slot.joint->SetLimitsSpringSettings(static_cast<JPH::SixDOFConstraintSettings::EAxis>(axis),
                                             limits.springs[axis]);
     }
+}
+
+void JoltPhysicsScene::ApplyJointMotors(ConstraintSlot& slot) noexcept {
+    if (slot.joint == nullptr) {
+        return;
+    }
+
+    using JointAxis = JPH::SixDOFConstraintSettings::EAxis;
+    const JointMotors motors = MakeJointMotors(slot.limits, slot.drives);
+    for (int axis = 0; axis < JointAxes; ++axis) {
+        // 값을 먼저 넣는다(SetMotorState가 켜는 motor 값을 검사한다).
+        slot.joint->GetMotorSettings(static_cast<JointAxis>(axis)) = motors.settings[axis];
+        slot.joint->SetMotorState(static_cast<JointAxis>(axis), motors.states[axis]);
+    }
+
+    // 목표는 constraint 공간 성분 그대로다(8.4절): 선형은 부모(Jolt body 1) frame, 자세는 부모
+    // frame에서 본 자식 frame(Jolt가 한계로 자른다 — 한계 뒤에 넣는다).
+    const ConstraintDrives& drives = slot.drives;
+    slot.joint->SetTargetPositionCS(ToJoltConstraintSpaceLength(drives.positionTarget));
+    slot.joint->SetTargetVelocityCS(ToJoltConstraintSpaceLength(drives.velocityTarget));
+    const Quatd orientation = drives.orientationTarget.ToQuaternion();
+    slot.joint->SetTargetOrientationCS(
+        JPH::Quat(static_cast<float>(orientation.x), static_cast<float>(orientation.y),
+                  static_cast<float>(orientation.z), static_cast<float>(orientation.w))
+            .Normalized());
+    // Jolt 회전 motor는 자식(body 2) frame이다: TwistAndSwing 각속도(자식 축)는 그대로, SLERP
+    // 각속도(부모 frame)는 지금 상대 자세로 돌린다(스텝마다 다시 — UpdateSlerpVelocityTargets).
+    const JPH::Vec3 angularVelocity = AngularVelocityTargetRadians(drives);
+    slot.joint->SetTargetAngularVelocityCS(
+        motors.slerpVelocity
+            ? slot.joint->GetRotationInConstraintSpace().Conjugated() * angularVelocity
+            : angularVelocity);
+}
+
+void JoltPhysicsScene::SetSlerpVelocity(ConstraintSlot& slot, bool enabled) noexcept {
+    if (slot.slerpVelocity == enabled) {
+        return;
+    }
+
+    slot.slerpVelocity = enabled;
+    if (enabled) {
+        ++slerpVelocityConstraints_;
+    } else {
+        --slerpVelocityConstraints_;
+    }
+}
+
+void JoltPhysicsScene::UpdateSlerpVelocityTargets() noexcept {
+    if (slerpVelocityConstraints_ == 0) {
+        return;
+    }
+
+    for (ConstraintSlot& slot : constraints_) {
+        if (!slot.live || !slot.slerpVelocity || slot.joint == nullptr) {
+            continue;
+        }
+
+        // ω자식 = q⁻¹ ω부모(q = 부모 frame에서 본 자식 frame — Jolt GetRotationInConstraintSpace).
+        slot.joint->SetTargetAngularVelocityCS(
+            slot.joint->GetRotationInConstraintSpace().Conjugated() *
+            AngularVelocityTargetRadians(slot.drives));
+    }
+}
+
+void JoltPhysicsScene::MarkSolvingConstraints() noexcept {
+    if (constraints_.Size() == freeConstraints_.Size()) {
+        return;
+    }
+
+    for (ConstraintSlot& slot : constraints_) {
+        slot.solving = slot.live && slot.joint != nullptr && slot.joint->IsActive();
+    }
+}
+
+void JoltPhysicsScene::CollectConstraintForces(float seconds) noexcept {
+    if (constraints_.Size() == freeConstraints_.Size()) {
+        return;
+    }
+
+    const double stepSeconds = static_cast<double>(seconds);
+    for (uint32 index = 0; index < constraints_.Size(); ++index) {
+        ConstraintSlot& slot = constraints_[index];
+        // 꺼진(끊긴)·잠든 구속은 이번 step에 풀지 않았다 — 마지막 값을 두고 끊김도 보지 않는다(UE도
+        // 잠든 island는 풀지 않는다). step 중 접촉으로 깨어난 구속도 이번 step에는 풀지 않았다.
+        if (!slot.solving || slot.joint == nullptr) {
+            continue;
+        }
+
+        slot.solving = false;
+
+        // 자식(Jolt body 2)이 받은 충격량 합 / dt다(UE 출력 — 8.4절). collision step이 1이라
+        // substep dt = 스텝 dt다.
+        JPH::Vec3 linear;
+        JPH::Vec3 angular;
+        slot.joint->GetTotalWorldSpaceImpulse(linear, angular);
+        slot.linearForce =
+            math::NewtonsToKilogramCentimetersPerSecondSquared(AxisFromJolt(linear) / stepSeconds);
+        slot.angularTorque = math::NewtonMetersToKilogramCentimetersSquaredPerSecondSquared(
+            AxisFromJolt(angular) / stepSeconds);
+        // UE GetJointShouldBreak처럼 크기가 문턱보다 클 때
+        // 끊는다(PBDJointContainerSolver.cpp:63–84).
+        const bool linearBreak = slot.breaking.linearBreakable &&
+                                 slot.linearForce.Length() > slot.breaking.linearThreshold;
+        const bool angularBreak = slot.breaking.angularBreakable &&
+                                  slot.angularTorque.Length() > slot.breaking.angularThreshold;
+        if (!linearBreak && !angularBreak) {
+            continue;
+        }
+
+        // 끊는다: 구속은 꺼 두고 칸·충돌 끔 쌍은 남긴다(UE BreakConstraint — 8.3절). 끊긴 step의
+        // 힘은 그대로 둔다.
+        slot.broken = true;
+        slot.joint->SetEnabled(false);
+        SetSlerpVelocity(slot, false);
+        if (slot.onBroken == nullptr) {
+            continue;
+        }
+
+        const ConstraintBrokenNotice notice{PhysicsConstraintHandle{index, slot.generation},
+                                            slot.owner, slot.onBroken};
+        if (!brokenNotices_.TryPushBack(notice)) {
+            Log::Error(LogPhysics,
+                       "Physics step {Step} could not store the break notification of constraint "
+                       "{Constraint} (out of memory); its owner is not notified",
+                       steps_ + 1, index);
+        }
+    }
+}
+
+Span<const ConstraintBrokenNotice> JoltPhysicsScene::TakeBrokenConstraints() noexcept {
+    AssertNotStepping();
+    // 두 버퍼를 바꿔 쥐어 쌓는 쪽이 지난 프레임 용량을 다시 쓴다.
+    Array<ConstraintBrokenNotice> previous = Move(takenBrokenNotices_);
+    takenBrokenNotices_ = Move(brokenNotices_);
+    brokenNotices_ = Move(previous);
+    brokenNotices_.Clear();
+    return takenBrokenNotices_.View();
 }
 
 } // namespace rocks::physics

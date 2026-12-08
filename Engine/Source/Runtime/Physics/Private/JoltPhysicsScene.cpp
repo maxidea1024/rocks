@@ -226,7 +226,8 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       kinematicTargets_(allocator), kinematicMoving_(allocator), wakeEventBodies_(allocator),
       wakeEvents_(allocator), transitionData_(allocator), transitionAwake_(allocator),
       pendingImpulses_(allocator), frameForces_(allocator), slept_(allocator), moved_(allocator),
-      contactHits_(allocator), takenContactHits_(allocator),
+      contactHits_(allocator), takenContactHits_(allocator), brokenNotices_(allocator),
+      takenBrokenNotices_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
       maxAngularVelocityRadians_(
@@ -2178,6 +2179,8 @@ Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
                 // 대기 충격량·MoveKinematic의 속도 계산도 같은 FP 환경에서 한다.
                 step.scene->ApplyPendingImpulses();
                 step.scene->ApplyKinematicTargets(step.seconds);
+                step.scene->UpdateSlerpVelocityTargets();
+                step.scene->MarkSolvingConstraints();
                 step.error = step.scene->system_.Update(step.seconds, CollisionStepsPerStep,
                                                         &step.scene->temp_, &step.scene->jobs_);
             },
@@ -2193,6 +2196,7 @@ Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
     CollectMovedBodies();
     CollectWakeTransitions();
     CollectContactHits();
+    CollectConstraintForces(seconds);
     ++steps_;
     if (error != JPH::EPhysicsUpdateError::None) {
         Log::Warning(LogPhysics,

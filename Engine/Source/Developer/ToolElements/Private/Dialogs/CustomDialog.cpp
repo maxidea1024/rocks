@@ -188,7 +188,7 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
     }
 
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, *shaper_, text.View(), NormalFontSize);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), NormalFontSize);
     if (!button || !label) {
         return Result<SharedPtr<Button>>::Failure(!label ? label.Error() : button.Error());
     }

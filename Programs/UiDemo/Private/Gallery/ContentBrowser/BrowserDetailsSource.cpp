@@ -1272,9 +1272,9 @@ Result<SharedPtr<Element>> BrowserDetailsSource::MakePropertyValue(usize index,
 Result<SharedPtr<Element>> BrowserDetailsSource::MakeValueElement(const PropertyGridItem& item,
                                                                   Allocator& allocator) noexcept {
     if (item.key == TypeKey || item.key == PathKey) {
-        auto label =
-            MakePlainLabel(allocator, *shaper_, item.key == TypeKey ? type_.View() : path_.View(),
-                           DetailsSourceFontSize);
+        auto label = MakePlainLabel(
+            allocator, shaper_, Text::FromValue(item.key == TypeKey ? type_.View() : path_.View()),
+            DetailsSourceFontSize);
         if (!label) {
             return Result<SharedPtr<Element>>::Failure(label.Error());
         }

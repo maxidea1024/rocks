@@ -64,7 +64,7 @@ struct IntegerWidthPair {
     ROCKS_PROPERTY() ByteOffset offset = ByteOffset::Zero;
 };
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 struct IntegerWidthFields final : Object {
     ROCKS_GENERATED_BODY()
 
@@ -72,8 +72,8 @@ struct IntegerWidthFields final : Object {
         : tinies(allocator), narrows(allocator), wideOffsets(allocator), pairs(allocator) {
     }
 
-    ROCKS_PROPERTY() int8 tiny = 0;
-    ROCKS_PROPERTY() int16 narrow = 0;
+    ROCKS_PROPERTY(ScriptWritable) int8 tiny = 0;
+    ROCKS_PROPERTY(ScriptWritable) int16 narrow = 0;
     ROCKS_PROPERTY() IntegerWidthPair pair;
     ROCKS_PROPERTY() Array<int8> tinies;
     ROCKS_PROPERTY() Array<int16> narrows;
