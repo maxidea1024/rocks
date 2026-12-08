@@ -85,9 +85,18 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     // 실패하면 Actor째 만들지 않는다.
     ObjectHandle subobjects[MaxClassSubobjects];
     usize subobjectCount = 0;
+    // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
+    // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
+    const bool runtime = CreatesRuntimeObjects();
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access(), CreationKey());
+        if (runtime) {
+            if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !origin) {
+                return Result<ObjectHandle>::Failure(origin.Error());
+            }
+        }
+
         auto pending = transaction.Create<Actor>(type);
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());
@@ -182,8 +191,9 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     // Level의 강한 간선으로 소유를 넘긴다. 이후 임시 루트를 놓아도 Level이 살아 있는 동안 보존된다.
     uint32 levelPosition = 0;
     auto owned = With<Level>(level, [&](Level& owner) noexcept {
-        levelPosition = static_cast<uint32>(owner.actors_.Size());
-        return objects_.AddReference(Access(), level, owner.actors_, handle);
+        ObjectRefArray<Actor>& list = runtime ? owner.spawnedActors_ : owner.actors_;
+        levelPosition = static_cast<uint32>(list.Size());
+        return objects_.AddReference(Access(), level, list, handle);
     });
     if (!owned) {
         for (usize index = subobjectCount; index > 0; --index) {
@@ -201,6 +211,7 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     record.level = level;
     record.clustered = clustered;
     record.levelPosition = levelPosition;
+    record.spawnedList = runtime;
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
     record.entityId = entityGuid;

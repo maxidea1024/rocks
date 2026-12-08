@@ -120,12 +120,15 @@ enum class GraphWeakExternalPolicy : uint8 {
 };
 
 // 저장 불가 객체(클래스 Transient·Deprecated — 상속 포함, 리플렉션 B9h2, Docs/Design/
-// ReflectionExtensions.ko.md 9.2절)의 저장 정책이다.
+// ReflectionExtensions.ko.md 9.2절, 생성 출처 Runtime — Docs/Design/Prefab 14.4절, 그리고 Outer
+// 사슬에 그런 객체가 있는 객체)의 저장 정책이다.
 //   Exclude(기본) — 패키지 저장(UE SavePackage와 같다): 저장 집합에 저장 불가 객체가 있으면
 //                   InvalidArgument(호출자가 미리 거른다 — IsUnsaveableObject), 그것을 가리키는
 //                   강한·weak 참조는 외부 정책과 무관하게 null로 쓰고 ExternalReference 진단(value
-//                   3 = Transient 클래스, 4 = Deprecated 클래스)을 남긴다(Required 위치면 null에
-//                   Required 규칙 — rejectMissingRequired). Include도 그 대상을 집합에 넣지 않는다.
+//                   3 = Transient 클래스, 4 = Deprecated 클래스, 5 = 그 밖의 mask 클래스(쿠킹
+//                   EditorOnly), 6 = Runtime 출처 — 클래스 이유가 앞선다)을 남긴다(Required 위치면
+//                   null에 Required 규칙 — rejectMissingRequired). Include도 그 대상을 집합에 넣지
+//                   않는다.
 //   Keep           — 스냅샷·undo·Tryout 복제(UE 복제와 같다): 저장 불가 객체도 보통 노드·대상이다.
 //
 // 사용 예(스냅샷):
@@ -141,6 +144,33 @@ enum class UnsaveablePolicy : uint8 {
 // 이것으로 거른다(저장 불가 객체의 부분 트리도 뺀다).
 inline bool IsUnsaveableType(const TypeLease& type, uint32 mask = UnsaveableTypeFlags) noexcept {
     return (type.Schema().flags & mask) != 0;
+}
+
+// 객체 하나가 저장 불가인지다: 클래스가 저장 불가(IsUnsaveableType)이거나 생성 출처가 Runtime
+// (Docs/Design/Prefab 14.4절 — 게임 실행 중 만든 Actor·component). Outer 사슬은 보지 않는다 —
+// 부분 트리 제외는 호출자가 Outer 순서로 넓힌다(PackageWriter·레벨 저장·원형 수집과 같다).
+//
+// 인자: type = object의 타입 임대(AcquireType), mask = 클래스 기준 표지(IsUnsaveableType).
+// 오류: GetOrigin 실패(StaleHandle·Destroyed·WrongContext — 그대로 돌려준다).
+//
+// 사용 예(export 집합):
+//   auto unsaveable = IsUnsaveableObject(registry, access, inner, lease.Value());
+//   if (!unsaveable) { return unsaveable.Error(); }
+//   if (unsaveable.Value()) { /* inner와 그 부분 트리를 뺀다 */ }
+inline Result<bool> IsUnsaveableObject(const ObjectRegistry& registry,
+                                       const ObjectAccessContext& access, ObjectHandle object,
+                                       const TypeLease& type,
+                                       uint32 mask = UnsaveableTypeFlags) noexcept {
+    if (IsUnsaveableType(type, mask)) {
+        return Result<bool>::Success(true);
+    }
+
+    auto origin = registry.GetOrigin(access, object);
+    if (!origin) {
+        return Result<bool>::Failure(origin.Error());
+    }
+
+    return Result<bool>::Success(origin.Value() == ObjectOrigin::Runtime);
 }
 
 class OverrideSet;

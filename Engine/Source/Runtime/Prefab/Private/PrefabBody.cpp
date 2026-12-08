@@ -252,8 +252,8 @@ Result<void> CheckRoots(Allocator& allocator, ObjectRegistry& objects, TypeRegis
     return Result<void>::Success();
 }
 
-// 노드 하나가 저장할 수 없는 노드인지 보고(Transient·Deprecated 클래스, Level 파생 — 11.4절)
-// Actor인지 돌려준다.
+// 노드 하나가 저장할 수 없는 노드인지 보고(Transient·Deprecated 클래스, Level 파생 — 11.4절,
+// Runtime 출처 — 14.4절) Actor인지 돌려준다.
 Result<bool> CheckSaveable(ObjectRegistry& objects, TypeRegistry& types,
                            const ObjectAccessContext& access, ObjectHandle node,
                            AssetDiagnostic* failure) noexcept {
@@ -268,7 +268,12 @@ Result<bool> CheckSaveable(ObjectRegistry& objects, TypeRegistry& types,
         return Result<bool>::Failure(level.Error());
     }
 
-    if ((schema.flags & UnsaveableTypeFlags) != 0 || level.Value()) {
+    auto unsaveable = IsUnsaveableObject(objects, access, node, lease.Value());
+    if (!unsaveable) {
+        return Result<bool>::Failure(unsaveable.Error());
+    }
+
+    if (unsaveable.Value() || level.Value()) {
         Log::Error(LogPrefab, "Prefab node of type {Type} cannot be saved in a prefab archetype",
                    schema.id);
         return PrefabFail<bool>(failure, AssetDiagnosticCode::PrefabUnsaveableNode,
