@@ -300,6 +300,17 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             return;
         }
 
+        // 교체 재생의 신호 버스 patcher를 만든다(3.57.44절 f7d — 옛 인스턴스는 옛 patcher를 쥔다).
+        auto freshPatcher = MakeGraphPatcher(*command.sound.Get());
+        if (!freshPatcher) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph replacement signal buses could not be prepared ({Error}); "
+                         "the playback keeps its graph",
+                         ErrorCodeName(freshPatcher.Error()));
+            return;
+        }
+
         // 교체 재생의 모듈레이터 칸을 새로 만든다(3.57.44절 f7c — 옛 인스턴스는 옛 칸을 쥐고,
         // 내놓기를 받으면 옛 ModulationSystem 칸을 놓는다).
         uint32 freshEntries[soundgraph::MaxSoundGraphModulators] = {};
@@ -316,15 +327,19 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
         }
 
         SharedPtr<soundgraph::SoundGraphModulation> previousModulation;
+        SharedPtr<soundgraph::SoundGraphSignalPatcher> previousPatcher;
         if (entry.graphServices) {
             previousModulation = entry.graphServices->modulation;
             entry.graphServices->modulation = freshModulation.Value();
+            previousPatcher = entry.graphServices->patcher;
+            entry.graphServices->patcher = Move(freshPatcher.Value());
         }
 
-        // 교체가 실패하면 옛 칸으로 되돌린다.
+        // 교체가 실패하면 옛 칸·patcher로 되돌린다.
         auto restoreModulation = [&]() noexcept {
             if (entry.graphServices) {
                 entry.graphServices->modulation = previousModulation;
+                entry.graphServices->patcher = previousPatcher;
             }
 
             ReleaseGraphModulators(freshEntries, freshCount);

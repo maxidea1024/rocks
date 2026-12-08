@@ -61,7 +61,8 @@ TEST(UiWidget_RadialSliderUsesAnglesCaptureAndRebuildsSavedValues) {
     REQUIRE(restored.Arrange(area));
     PaintList paint(allocator);
     REQUIRE(restored.OnPaint(paint, 0));
-    REQUIRE(paint.Boxes().Size() > 4);
+    // 트랙·진행 꺾은선 둘과 손잡이 원이다(손잡이가 마지막).
+    REQUIRE(paint.Boxes().Size() >= 3);
     CHECK(paint.Boxes()[paint.Boxes().Size() - 1].color == LinearColor(1, 0, 0, 1));
     // 분리된 이전 요소의 입력은 재생성된 객체 값을 변경하지 않는다.
     CHECK(native.SendKey(0, input::InputEvent::KeyDown(input::Key::End)).IsHandled());

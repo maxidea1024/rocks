@@ -239,6 +239,12 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         }
     }
 
+    // 신호 버스 patch 공급자를 자원보다 먼저 쥔다(3.57.44절 f7d — 노드 자원이 생성 때 링을 받고
+    // 소멸 때 놓는다).
+    if (environment.services != nullptr) {
+        instance.patcher_ = environment.services->patcher;
+    }
+
     if (resourceBytes != 0) {
         auto storage = allocator.Allocate(AlignInstanceBytes(resourceBytes, NodeStateAlignment),
                                           InstanceArenaAlignment);

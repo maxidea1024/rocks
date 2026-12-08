@@ -108,6 +108,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialAggregate::attributes",
+      "id": "f33c2dea53c24d17801b26d763e374dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialAggregateAttribute::aggregate",
+      "id": "3db77f324925448da280aca783e8cb81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialAggregateAttribute::defaultValue",
+      "id": "d77654a7ab2c462c81bc5735043cf00e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialAggregateAttribute::name",
+      "id": "b095e65301ca40fcba8131c12559a156",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialAggregateAttribute::type",
+      "id": "1fa4d1a9ccb04c1bb92842237360ed66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialBase::lightBakeSettings",
       "id": "743b726761e94a6cadd9b14a176405e1",
       "aliases": [],
@@ -740,6 +775,20 @@
       "kind": "type",
       "name": "rocks::Material",
       "id": "76129e92dc294ea294ab42577cd231a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaterialAggregate",
+      "id": "462746a3dacc4be99dfb17a6a54a3c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaterialAggregateAttribute",
+      "id": "c9cf4d0031c84fa28befa9ec291653aa",
       "aliases": [],
       "retired": false
     },

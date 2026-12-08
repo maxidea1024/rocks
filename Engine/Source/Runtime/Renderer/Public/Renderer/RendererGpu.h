@@ -21,6 +21,7 @@
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
+#include <Renderer/SkyLightGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
@@ -267,6 +268,15 @@ public:
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 장면의 마지막 sky light capture 결과(30.2절 RS7a2 — convolved cube·SH 8×1 텍스처 handle과
+    // cube 크기, 시험 readback)다. sky light가 없거나 아직 찍지 않았으면 null·0이다.
+    struct SkyLightHandles {
+        RenderHandle cube;
+        RenderHandle irradiance;
+        uint32 size = 0;
+    };
+    SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
+
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
     // 프레임에 그 view가 없었거나 historyReset이거나 HZB 크기가 바뀌었거나 handle이 Ready가
@@ -342,7 +352,33 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
+        // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
+        // cube·SH — export handle)와 그 크기·찍은 desc다.
+        UniquePtr<ConstantBlock> skyLightConstants;
+        UniquePtr<ConstantBlock> skyCaptureView;
+        UniquePtr<ConstantBlock> skyCaptureAtmosphere;
+        UniquePtr<ConstantBlock> skyCaptureFog;
+        RenderHandle skyCube;
+        RenderHandle skyIrradiance;
+        uint32 skyCubeSize = 0;
+        RenderSkyLightDesc skyCaptured;
     };
+
+    // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
+    struct SkyLightGraphResources {
+        GraphTexture cube;
+        GraphTexture irradiance;
+        GraphTexture preintegratedGf;
+        ConstantBlock* constants = nullptr;
+    };
+
+    // 장면 sky light를 준비한다: 필요하면 capture하고(장면 대기 LUT를 먼저 만들어 luts에 둔다)
+    // 셰이딩 자원·상수를 out에 둔다. sky light가 없으면 검은 cube·0 버퍼·셰이딩 없음 상수다.
+    Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
+                                 RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
+                                 Array<RenderHandle>& retired, SkyAtmosphereSceneLuts& luts,
+                                 bool& lutsReady, SkyLightGraphResources& out) noexcept;
 
     // HZB 생성 파이프라인이다(첫 AddScenePasses가 장치 형식 능력으로 형식을 고른다 — 22.9.1절).
     struct HzbPipeline {
@@ -500,6 +536,10 @@ private:
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
+    // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(RG16Unorm 128×32 — 시작 때 한
+    // 번 만들고 프레임마다 그래프로 올린다)다.
+    SkyLightShaders skyLight_;
+    Array<uint16> preintegratedGf_;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.

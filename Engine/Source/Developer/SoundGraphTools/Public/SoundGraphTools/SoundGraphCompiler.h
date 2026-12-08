@@ -52,6 +52,9 @@ struct SoundGraphCompileInput {
     // 이 안 번호가 된다(없으면 진단 UnresolvedModulator, 한도를 넘으면 TooManyModulators).
     Span<const Guid> modulators;
     Span<const Guid> modulationParameters;
+    // 프로그램 신호 버스 표다(에셋 `signalBuses`의 에셋 id, 그 순서 — 3.57.44절 f7d). 없는 id는
+    // UnresolvedSignalBus, 한도를 넘으면 TooManySignalBuses다.
+    Span<const Guid> signalBuses;
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서

@@ -26,6 +26,10 @@ namespace rocks::material::detail {
 
 namespace {
 
+// 속성 에셋 참조 선언이다(Docs/Design/MaterialSystem 19.4.3절 "참조 선언", 6.12절 개정 88).
+constexpr MaterialAssetReferenceField AggregateReference[] = {
+    {"userAggregate", MaterialAssetReferenceRole::Aggregate}};
+
 constexpr MaterialPinDefinition AggregatePins[] = {
     MaterialInput("PrototypeInput", MaterialPinType::Any, "Prototype", {},
                   MaterialPinFlags::HideValue),
@@ -164,7 +168,10 @@ constexpr MaterialNodeDefinition MaterialAttributesDefinitions[] = {
     MaterialNode("Material.Aggregate")
         .Properties(&GeneratedType<AggregateProperties>::Schema)
         .Pins(AggregatePins)
+        .AssetReferences(AggregateReference)
         .DynamicPins(&AggregateDynamicPins)
+        // 2: UserDefined 사용자 aggregate 번역(6.12절 개정 88).
+        .LoweringVersion(2)
         .Menu("Aggregate", "Material Attributes", "Aggregates", "Aggregate."),
     MaterialNode("Material.Blend")
         .Properties(&GeneratedType<BlendProperties>::Schema)

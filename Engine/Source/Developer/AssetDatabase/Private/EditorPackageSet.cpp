@@ -197,7 +197,7 @@ struct EditorPackageSet::SavePlan {
 EditorPackageSet::EditorPackageSet(Allocator& allocator,
                                    const EditorPackageSetConfig& config) noexcept
     : allocator_(&allocator), config_(config), open_(allocator), roots_(allocator),
-      edges_(allocator), pendingEdges_(allocator) {
+      packageIds_(allocator), edges_(allocator), pendingEdges_(allocator) {
 }
 
 EditorPackageSet::~EditorPackageSet() {
@@ -212,6 +212,7 @@ EditorPackageSet::~EditorPackageSet() {
 
     roots_.Clear();
     open_.Clear();
+    packageIds_.Clear();
     registry_.Reset();
     cache_.Reset();
     observer_.Reset();
@@ -476,6 +477,7 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
         cache_->Close(cachePath);
     }
 
+    (void)packageIds_.Erase(open_[at].package);
     (void)open_.TryRemoveAt(at);
     (void)roots_.TryRemoveAt(at);
     return Result<void>::Success();
@@ -658,6 +660,11 @@ Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile
 const EditorPackageInfo* EditorPackageSet::Find(AssetId id) const noexcept {
     const usize at = LowerBound(id);
     return at < open_.Size() && open_[at].id == id ? &open_[at] : nullptr;
+}
+
+const EditorPackageInfo* EditorPackageSet::FindByPackage(ObjectHandle package) const noexcept {
+    const AssetId* id = packageIds_.Find(package);
+    return id != nullptr ? Find(*id) : nullptr;
 }
 
 Result<ObjectHandle> EditorPackageSet::FindPackage(AssetId asset) noexcept {
@@ -1090,6 +1097,10 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         return oom(reserved.Error());
     }
 
+    if (auto reserved = packageIds_.Reserve(packageIds_.Count() + count); !reserved) {
+        return oom(reserved.Error());
+    }
+
     // 열 때 원본 재구성(A5j2c)이 실패하면 닫을 수 있게 이 일 전에 열린 id를 적어 둔다(id 순 — 열린
     // 표 순서). hook 표가 없으면 부르지 않으므로 적지 않는다.
     Array<AssetId> before(allocator);
@@ -1139,6 +1150,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
     for (usize slot = 0; slot < count; ++slot) {
         const usize at = LowerBound(infos[slot].id);
+        (void)packageIds_.Insert(infos[slot].package, infos[slot].id);
         (void)open_.TryInsert(Move(infos[slot]), at);
         (void)roots_.TryInsert(Move(roots[slot]), at);
     }
@@ -1368,6 +1380,10 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, reserved.Error());
     }
 
+    if (auto reserved = packageIds_.Reserve(packageIds_.Count() + 1); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
+    }
+
     auto root = transaction.Commit();
     if (!root) {
         return fail(AssetDiagnosticCode::None, root.Error());
@@ -1386,6 +1402,7 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
     ROCKS_ASSERT(joined);
     (void)joined;
     const usize at = LowerBound(id);
+    (void)packageIds_.Insert(handle, id);
     (void)open_.TryInsert(Move(info), at);
     (void)roots_.TryInsert(Move(root.Value()), at);
     return Out::Success(handle);
@@ -1420,6 +1437,19 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
 
     ++open_[at].generation;
     open_[at].dirty = true;
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    EditorPackageInfo& info = open_[at];
+    ++info.generation;
+    // 새 패키지는 파일이 없어 디스크와 같아질 수 없다.
+    info.dirty = dirty || info.unsaved;
     return Result<void>::Success();
 }
 
@@ -2853,6 +2883,10 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     if (info.generation == plan.startGeneration) {
         info.dirty = false;
     }
+
+    // 파일이 그 시점의 메모리와 같아졌다(dirty fence — 그 전 기록으로 undo한 상태는 디스크와
+    // 다르다).
+    ++info.saves;
 
     info.store->CommitRebind(rebind);
     config_.index->CommitRefresh(refresh);

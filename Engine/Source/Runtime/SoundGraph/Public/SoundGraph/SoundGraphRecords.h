@@ -195,4 +195,13 @@ struct SoundMixModulatorsProperties {
     ROCKS_PROPERTY() Guid parameterAsset;
 };
 
+// 신호 버스 Read·Write 노드(Sound.SignalBusRead.*·Sound.SignalBusWrite.*)의 속성이다(SignalBus
+// 에셋 id — 0이면 없음, Read 무음·Write 버림, 3.57.44절 f7d).
+ROCKS_STRUCT()
+struct SoundSignalBusProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid busAsset;
+};
+
 } // namespace rocks::soundgraph
