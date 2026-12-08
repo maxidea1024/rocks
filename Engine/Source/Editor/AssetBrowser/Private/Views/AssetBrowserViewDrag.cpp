@@ -1,0 +1,133 @@
+#include "AssetBrowserView.h"
+
+#include "../Actions/AssetBrowserActions.h"
+#include "../AssetBrowserLog.h"
+#include "AssetBrowserDragOperation.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
+#include <UiCore/DragEvent.h>
+#include <UiFramework/Lists/ListView.h>
+
+// Asset Browser 본체의 끌어 옮기기 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5c 1·2·3): 자산 보기
+// 행 끌기 시작, 폴더 트리 행·폴더 카드의 놓을 곳 판정과 놓기.
+namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral DragItemsText =
+    Loc("AssetBrowser.Drag.Items", "{Count, plural, one {# item} other {# items}}");
+
+} // namespace
+
+ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerEvent&) noexcept {
+    const ui::ListView* view = AssetView();
+    if (!view || !actions_ || actions_->IsBusy()) {
+        return {};
+    }
+
+    // 보기 순서(정렬된 줄)대로 모은다 — 누른 항목이 선택에 없으면 그것만이다.
+    const bool selection = view->IsSelected(key);
+    Array<StringView> paths(allocator_);
+    StringView name;
+    for (const uint64 shownKey : shown_) {
+        if (selection ? !view->IsSelected(shownKey) : shownKey != key) {
+            continue;
+        }
+
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(shownKey);
+        if (!entry.IsValid()) {
+            return {};
+        }
+
+        // 마운트 뿌리 카드는 끌 수 없다(22.5절 ST8a5c 1).
+        if (entry.folder && model_.Folder(entry.index)->parent == AssetBrowserNoFolder) {
+            return {};
+        }
+
+        if (!paths.TryPushBack(PathOfKey(shownKey))) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not start a drag (out of memory)");
+            return {};
+        }
+
+        name =
+            entry.folder ? model_.Folder(entry.index)->Name() : model_.ItemAt(entry.index).Name();
+    }
+
+    if (paths.IsEmpty()) {
+        return {};
+    }
+
+    const Text label =
+        paths.Size() == 1
+            ? Text::FromValue(name)
+            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(paths.Size())}});
+    auto operation = SharedPtr<AssetBrowserDragOperation>::TryMake(allocator_, allocator_, shaper_);
+    auto ready = operation ? operation.Value()->Initialize(paths.View(), label.Clone())
+                           : Result<void>::Failure(operation.Error());
+    if (!ready) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not start a drag ({Error})",
+                     ErrorCodeName(ready.Error()));
+        return {};
+    }
+
+    return ui::PointerReply{.handled = true, .beginDrag = operation.Value()};
+}
+
+uint32 AssetBrowserView::DropFolderOfKey(uint64 key, bool& asset) const noexcept {
+    const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+    asset = entry.IsValid() && !entry.folder;
+    return entry.IsValid() && entry.folder ? entry.index : AssetBrowserNoFolder;
+}
+
+ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
+                                                   const ui::DragEvent& event) noexcept {
+    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    if (!operation) {
+        return ui::DragOverReply::Unhandled;
+    }
+
+    bool asset = false;
+    const uint32 folder = DropFolderOfKey(key, asset);
+    // 에셋 위는 놓을 곳이 아니다(목록으로 올라간다 — 판정 없음).
+    if (asset) {
+        operation->SetVerdict(ui::DragOverReply::Unhandled);
+        return ui::DragOverReply::Unhandled;
+    }
+
+    const bool accepted = actions_ && !actions_->IsBusy() &&
+                          AssetBrowserActions::CanMoveTo(model_, operation->Paths(), folder);
+    const ui::DragOverReply verdict =
+        accepted ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
+    operation->SetVerdict(verdict);
+    return verdict;
+}
+
+void AssetBrowserView::LeaveFolder(const ui::DragEvent& event) noexcept {
+    if (auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get())) {
+        operation->SetVerdict(ui::DragOverReply::Unhandled);
+    }
+}
+
+bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept {
+    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    if (!operation || DragOverFolder(key, event) != ui::DragOverReply::Accept) {
+        return false;
+    }
+
+    bool asset = false;
+    const uint32 folder = DropFolderOfKey(key, asset);
+    actionUser_ = event.pointer.userId;
+    if (auto started = actions_->MoveTo(
+            operation->Paths(), model_.Folder(folder)->path.View(),
+            AssetBrowserActions::DoneCallback::CreateRaw(this, &AssetBrowserView::OnActionDone));
+        !started) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser could not start to move ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+
+    return true;
+}
+
+} // namespace rocks::editor
