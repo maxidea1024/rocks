@@ -25,7 +25,7 @@ struct PrefabCollectInput {
     // 인스턴스 Guid다(spawn 결과 instanceGuid — 파생 Entity ID를 NodeGuid로 되돌린다).
     Guid instanceGuid;
     // 원형 노드 순서의 인스턴스 handle이다(spawn의 nodes 출력 — 길이 = 원형 노드 수). null·죽은
-    // handle은 지운 노드다.
+    // handle·World 파괴 요청(정리 전) 노드와 지운 노드의 Outer 자손은 지운 노드다.
     Span<const ObjectHandle> nodes{};
     // spawn이 만든 추가 노드 대응이다(spawn의 added 출력 — PF4e3 전에는 비어 있어야 한다).
     Span<const PrefabSpawnedNode> added{};
@@ -47,9 +47,11 @@ struct PrefabCollectInput {
 // 타입의 버전은 typeVersions다. 건너뛰는 단위: 소유 목록 필드, spawn이 정하는 단위(Actor
 // entityGuid, 복제 제외 필드, 최상위 root의 relativeTransform·attachParent), Transient.
 //
-// 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이 {PrefabOverridePathInvalid, Value,
-// PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5), EditScope = Archetype 필드의 항목
-// {PrefabEditScopeViolation, Value|Key, 정렬 뒤 항목 위치, 노드}(값은 기록한다).
+// 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
+// 노드 대상·사라진 함수 — 는 차이가 아니다)와 원형 최상위 root를 인스턴스 노드에 붙인 변경은
+// {PrefabOverridePathInvalid, Value, PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5),
+// EditScope = Archetype 필드의 항목은 {PrefabEditScopeViolation, Value|Key, 정렬 뒤 항목 위치,
+// 노드}(값은 기록한다). 최상위 root는 원형 기준(원형 attachParent가 null인 Actor root)이다.
 //
 // 사용 예(편집기 — spawn한 인스턴스를 고친 뒤):
 //   PrefabCollectInput input;
@@ -64,9 +66,10 @@ struct PrefabCollectInput {
 //   }
 //
 // 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
-// InvalidArgument, added·addedRoots가 비지 않음·explicitOverrides가 null 아님 Unsupported(PF4e3·
-// PF4e2 전), 살아 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과
-// 다름 InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개
+// InvalidArgument, 같은 handle이 두 노드 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 —
+// PF5) InvalidArgument, added·addedRoots가 비지 않음·explicitOverrides가 null 아님
+// Unsupported(PF4e3· PF4e2 전), 살아 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이
+// 원형 노드 타입과 다름 InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개
 // InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖 대상을 가리키는 참조
 // InvalidArgument·PrefabExternalReference, 원형 본문 읽기·기준 Record·인코딩 오류(그대로), 집합
 // 검증 실패(ValidatePrefabOverrideSet — 한도 CapacityExceeded· PrefabOverrideLimit), 할당 실패

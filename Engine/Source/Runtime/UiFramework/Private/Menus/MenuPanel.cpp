@@ -259,7 +259,29 @@ void MenuPanel::OnRowHovered(MenuRow& row) noexcept {
     }
 
     // 다른 하위 메뉴가 열려 있으면 잠시 뒤 바꾼다(포인터가 하위 메뉴로 가는 중일 수 있다).
-    MenuRow* target = row.HasSubMenu() ? &row : nullptr;
+    ScheduleSubMenuSwitch(row.HasSubMenu() ? &row : nullptr);
+}
+
+void MenuPanel::OnWidgetHovered() noexcept {
+    OnPointerMoved();
+    MenuRow* open = OpenSubMenu();
+    if (!open) {
+        return;
+    }
+
+    // 열린 항목의 강조는 다른 칸을 hover하는 동안 꺼진다.
+    open->InvalidatePaint();
+    ScheduleSubMenuSwitch(nullptr);
+}
+
+void MenuPanel::OnWidgetUnhovered() noexcept {
+    clobber_.Reset();
+    if (openSub_) {
+        openSub_->InvalidatePaint();
+    }
+}
+
+void MenuPanel::ScheduleSubMenuSwitch(MenuRow* target) noexcept {
     auto self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (!self) {
         return;
