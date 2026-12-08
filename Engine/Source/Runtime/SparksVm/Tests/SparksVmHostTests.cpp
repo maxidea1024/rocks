@@ -964,4 +964,198 @@ TEST(SparksVmHost_StructFieldBanksAreSeparated) {
     CHECK(execution.LiveBuffers() == 0);
 }
 
+namespace {
+
+// 링크가 넘긴 쓰기 표지(written·initialized)를 참조 이름별로 적는 시험 host다(ScriptRuntime 10장
+// g-D6). 객체 필드·엔진 struct 멤버는 Scalar 1칸, 엔진 struct Point는 Scalar 2칸이다.
+class WriteRecordingHost final : public VmHost {
+public:
+    struct Seen {
+        StringView name;
+        bool written = false;
+        bool initialized = false;
+    };
+
+    Result<VmHostBinding> Bind(const VmBindRequest& request, StringBuilderBase&) noexcept override {
+        VmHostBinding binding;
+        binding.id = 1;
+        if (request.kind == BytecodeRefKind::Type && request.name == "Point") {
+            binding.structSlots[0] = 2;
+        } else if (request.kind == BytecodeRefKind::Field ||
+                   request.kind == BytecodeRefKind::StructField) {
+            binding.bank = 0;
+            binding.slots = 1;
+            binding.offset = request.name == "Point.Y" ? 1 : 0;
+            if (count < MaxSeen) {
+                seen[count++] = {request.name, request.written, request.initialized};
+            }
+        }
+
+        return Result<VmHostBinding>::Success(binding);
+    }
+
+    // name 참조의 기록이다(없으면 nullptr).
+    const Seen* Find(StringView name) const noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (seen[index].name == name) {
+                return &seen[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool Is(StringView name, bool written, bool initialized) const noexcept {
+        const Seen* entry = Find(name);
+        return entry != nullptr && entry->written == written && entry->initialized == initialized;
+    }
+
+    bool IsAlive(uint64) noexcept override {
+        return false;
+    }
+
+    void ReleaseHeld(uint64) noexcept override {
+    }
+
+    uint64 StartLoad(uint64, uint64) noexcept override {
+        return 0;
+    }
+
+    LoadState WatchLoad(uint64, bool, uint64&, uint64&) noexcept override {
+        return LoadState::NotRequest;
+    }
+
+    VmFaultKind GetContext(VmHostCall&) noexcept override {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmFaultKind GetField(VmHostCall&, uint64) noexcept override {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmFaultKind SetField(VmHostCall&, uint64) noexcept override {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmFaultKind CallNative(VmHostCall&) noexcept override {
+        return VmFaultKind::ContractViolation;
+    }
+
+    VmFaultKind MakeLiteral(VmHostCall&) noexcept override {
+        return VmFaultKind::ContractViolation;
+    }
+
+    static constexpr uint32 MaxSeen = 16;
+    Seen seen[MaxSeen];
+    uint32 count = 0;
+};
+
+} // namespace
+
+// 링크의 쓰기 분류(ScriptRuntime 10장 g-D6): NEWC·NEWS 바로 뒤 결과 레지스터에 잇는 같은 bank의
+// SETF·SETSF 묶음만 생성 쓰기이고, 다른 명령이 끼거나 다른 레지스터·다른 bank이거나 분기 대상이면
+// 일반 쓰기다. 같은 참조를 두 방식으로 쓰면 둘 다, 도달하지 않는 쓰기도 일반 쓰기로 표시한다.
+TEST(SparksVmHost_LinkClassifiesFieldWrites) {
+    SystemAllocator allocator;
+    WriteRecordingHost host;
+    Assembler assembler(allocator);
+    const uint32 thing = assembler.Ref(BytecodeRefKind::Type, "Thing");
+    const uint32 point = assembler.Ref(BytecodeRefKind::Type, "Point");
+    const auto field = [&](StringView name) noexcept {
+        return assembler.Ref(BytecodeRefKind::Field, name);
+    };
+    const auto member = [&](StringView name) noexcept {
+        return assembler.Ref(BytecodeRefKind::StructField, name);
+    };
+    const uint32 a = field("Thing.A");
+    const uint32 b = field("Thing.B");
+    const uint32 c = field("Thing.C");
+    const uint32 d = field("Thing.D");
+    const uint32 e = field("Thing.E");
+    const uint32 f = field("Thing.F");
+    const uint32 g = field("Thing.G");
+    const uint32 h = field("Thing.H");
+    const uint32 x = member("Point.X");
+    const uint32 y = member("Point.Y");
+    const Shape shape = Plain();
+    const auto set = [&](Opcode op, uint32 target, uint32 ref) noexcept {
+        EmitField(assembler, op, target, 0, 1, ref);
+    };
+    const auto ret = [&]() noexcept { assembler.Emit(EncodeABC(Opcode::Ret, 0, 0, 0)); };
+
+    // 0 NEWC r1 뒤 SETF r1.A·r1.B(EXTRA를 건너뛰고 묶음이 이어진다).
+    assembler.Begin("Construct", shape);
+    assembler.Emit(EncodeABx(Opcode::NewC, 1, thing));
+    set(Opcode::SetFS, 1, a);
+    set(Opcode::SetFS, 1, b);
+    ret();
+    assembler.End();
+    // 1 사이에 다른 명령이 끼면 일반 쓰기.
+    assembler.Begin("Interleaved", shape);
+    assembler.Emit(EncodeABx(Opcode::NewC, 1, thing));
+    assembler.Emit(EncodeAsBx(Opcode::LoadI, 0, 1));
+    set(Opcode::SetFS, 1, c);
+    ret();
+    assembler.End();
+    // 2 다른 레지스터(매개변수 r0 — 이미 있는 객체).
+    assembler.Begin("OtherRegister", shape);
+    assembler.Emit(EncodeABx(Opcode::NewC, 1, thing));
+    set(Opcode::SetFS, 0, d);
+    ret();
+    assembler.End();
+    // 3 NEWS b0 뒤 같은 번호의 Ref 레지스터 r0에 SETF — bank가 다르다.
+    assembler.Begin("BankMismatch", shape);
+    assembler.Emit(EncodeABx(Opcode::NewS, 0, point));
+    set(Opcode::SetFS, 0, e);
+    ret();
+    assembler.End();
+    // 4 분기 대상인 SETF: 0 NEWC r1, 1 SETF r1.F(대상), 3 BRT s0 → 1, 4 RET.
+    assembler.Begin("BranchTarget", shape);
+    assembler.Emit(EncodeABx(Opcode::NewC, 1, thing));
+    set(Opcode::SetFS, 1, f);
+    assembler.Emit(EncodeAsBx(Opcode::Brt, 0, -3));
+    ret();
+    assembler.End();
+    // 5 같은 참조의 생성 쓰기와 일반 쓰기.
+    assembler.Begin("Mixed", shape);
+    assembler.Emit(EncodeABx(Opcode::NewC, 1, thing));
+    set(Opcode::SetFS, 1, g);
+    set(Opcode::SetFS, 0, g);
+    ret();
+    assembler.End();
+    // 6 도달하지 않는 쓰기.
+    assembler.Begin("Unreachable", shape);
+    ret();
+    set(Opcode::SetFS, 0, h);
+    ret();
+    assembler.End();
+    // 7 NEWS b0 뒤 SETSF b0.X는 생성 쓰기, 묶음이 끊긴 뒤 SETSF b0.Y는 일반 쓰기.
+    assembler.Begin("Struct", shape);
+    assembler.Emit(EncodeABx(Opcode::NewS, 0, point));
+    set(Opcode::SetSFS, 0, x);
+    assembler.Emit(EncodeAsBx(Opcode::LoadI, 0, 1));
+    set(Opcode::SetSFS, 0, y);
+    ret();
+    assembler.End();
+    REQUIRE(assembler.Verified()); // host 참조가 있어 Verify(host 없는 미리 링크)를 쓰지 않는다
+    VmLinkedModule linked(allocator);
+    StringBuilder<256> reason(allocator);
+    const bool bound = LinkModule(assembler.module, &host, linked, reason).IsOk();
+    if (!bound) {
+        test::RecordFailure(reason.CString(), "link", 0);
+    }
+
+    REQUIRE(bound);
+    CHECK(host.Is("Thing.A", false, true));
+    CHECK(host.Is("Thing.B", false, true));
+    CHECK(host.Is("Thing.C", true, false));
+    CHECK(host.Is("Thing.D", true, false));
+    CHECK(host.Is("Thing.E", true, false));
+    CHECK(host.Is("Thing.F", true, false));
+    CHECK(host.Is("Thing.G", true, true));
+    CHECK(host.Is("Thing.H", true, false));
+    CHECK(host.Is("Point.X", false, true));
+    CHECK(host.Is("Point.Y", true, false));
+}
+
 } // namespace sparks_vm_host_tests_file
