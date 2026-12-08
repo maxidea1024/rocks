@@ -25,6 +25,7 @@ public sealed class UiDemoProgram : ModuleRules
                 ? new IosPackage("com.rocks.uidemo", EngineContent: true, RepositoryDirectories:
                 [
                     "Engine/Content/Ui", "Engine/Source/ThirdParty/IcuData", "Engine/Source/ThirdParty/TestFontRoboto", "Engine/Source/ThirdParty/TestFontDroidSansMono",
+                    "Engine/Source/ThirdParty/TestFontDroidSansFallback",
                     "Engine/Source/ThirdParty/TestFontGenerated", "Engine/Source/ThirdParty/TestFontNanumGothic",
                     "Engine/Source/ThirdParty/TestFontNotoNaskhArabic", "Programs/UiDemo/Content"
                 ])

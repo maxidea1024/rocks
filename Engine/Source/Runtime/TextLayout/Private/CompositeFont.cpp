@@ -284,11 +284,15 @@ FontSelection ResolvedCompositeFont::SelectOnce(uint32 codePoint, StringView typ
         }
     }
 
-    // fallback typeface는 글리프 검사 없이 받는다(UE 675행).
+    // fallback typeface는 글리프 검사 없이 받는다(UE 675행). 그 face에도 글리프가 없으면 아래
+    // 마지막 fallback을 본다(UE SlateFontRenderer.cpp 390–403행 — Docs/Design/Font 6.3절 5항).
     if (fallbackTypeface_.entries.Size() != 0) {
         CompositeFontEntry& last = PickEntry(fallbackTypeface_, typefaceName, style);
-        return {last.face.Get(), fallbackTypeface_.scalingFactor, last.face->GlyphIndex(codePoint),
-                codePoint};
+        selection = {last.face.Get(), fallbackTypeface_.scalingFactor,
+                     last.face->GlyphIndex(codePoint), codePoint};
+        if (selection.glyphIndex != 0) {
+            return selection;
+        }
     }
 
     if (fallback != FontFallback::None && lastResort_.Get() != nullptr) {

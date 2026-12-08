@@ -22,6 +22,9 @@ constexpr const char* NanumPath =
 constexpr const char* NaskhPath =
     "Engine/Source/ThirdParty/TestFontNotoNaskhArabic/google-fonts-06bfe0d62a98/ofl/"
     "notonaskharabic/NotoNaskhArabic-wght.ttf";
+// CBDT 비트맵 strike 하나뿐인 이모지 글꼴(U+1F600)이다.
+constexpr const char* EmojiPath =
+    "Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/NotoColorEmoji-U1F600.ttf";
 
 constexpr text::CodePointRange HangulSyllables{0xAC00, 0xD7A3};
 
@@ -37,6 +40,8 @@ constexpr const char* Family =
 constexpr const char* MixedBidi = "abc \xD7\x90\xD7\x91\xD7\x92";
 constexpr const char* RtlFirst = "\xD7\x90\xD7\x91\xD7\x92 abc";
 constexpr const char* Salam = "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85";
+// U+1F600(웃는 얼굴)이다.
+constexpr const char* GrinningFace = "\xF0\x9F\x98\x80";
 
 struct Fixture {
     SystemAllocator allocator;
@@ -67,9 +72,10 @@ struct Fixture {
         return data ? Move(data.Value()) : SharedPtr<const text::FontFaceData>();
     }
 
-    UniquePtr<text::ResolvedCompositeFont> Single(const char* path) noexcept {
+    UniquePtr<text::ResolvedCompositeFont>
+    Single(const char* path, text::FontHinting hinting = text::FontHinting::Default) noexcept {
         const text::CompositeTypefaceEntry entry[] = {
-            {.name = "Regular", .face = {.data = Load(path)}}};
+            {.name = "Regular", .face = {.data = Load(path), .hinting = hinting}}};
         auto font =
             text::ResolvedCompositeFont::TryCreate(allocator, *backend, {.defaultTypeface = entry});
         return font ? Move(font.Value()) : UniquePtr<text::ResolvedCompositeFont>();
@@ -235,6 +241,41 @@ TEST(TextLayoutBackend_ShapeArabicAndMixedFaces) {
             text::ShapeText(*fixture.backend, *mixed.Value(), "A\xED\x95\x9C", {}, glyphs)));
         CHECK(glyphs.Size() == 2u && glyphs[0].face != glyphs[1].face && glyphs[1].cluster == 1u);
         CHECK(glyphs.Size() == 2u && glyphs[0].advance > 0.0f && glyphs[1].advance > 0.0f);
+    }
+}
+
+TEST(TextLayoutBackend_ShapeBitmapStrikeAdvance) {
+    Fixture fixture;
+    CHECK(fixture.Create());
+    if (fixture.backend.Get() == nullptr) {
+        return;
+    }
+
+    // 비트맵 strike advance는 strike 픽셀이라 요청 크기로 줄여야 한다(Docs/Design/Font 6.4절, UE
+    // FontCacheFreeType.cpp 817–823행). 줄이지 않으면 strike(136px) 폭이 그대로 나온다. hinting이
+    // AutoLight·None이어도 같다(6.2절 표 — strike face는 TARGET_NORMAL 고정).
+    constexpr float Size = 24.0f;
+    constexpr float MinAdvancePerSize = 0.5f;
+    constexpr float MaxAdvancePerSize = 2.0f;
+    const text::FontHinting hintings[] = {text::FontHinting::Default, text::FontHinting::AutoLight,
+                                          text::FontHinting::None};
+    const text::TextShapingMethod methods[] = {text::TextShapingMethod::KerningOnly,
+                                               text::TextShapingMethod::FullShaping};
+    for (text::FontHinting hinting : hintings) {
+        auto emoji = fixture.Single(EmojiPath, hinting);
+        CHECK(emoji.Get() != nullptr);
+        if (emoji.Get() == nullptr) {
+            continue;
+        }
+
+        for (text::TextShapingMethod method : methods) {
+            Array<text::ShapedGlyph> glyphs(fixture.allocator);
+            CHECK(static_cast<bool>(text::ShapeText(*fixture.backend, *emoji, GrinningFace,
+                                                    {.size = Size, .method = method}, glyphs)));
+            CHECK(glyphs.Size() == 1u && glyphs[0].glyphIndex != 0u);
+            CHECK(glyphs.Size() == 1u && glyphs[0].advance > Size * MinAdvancePerSize &&
+                  glyphs[0].advance < Size * MaxAdvancePerSize);
+        }
     }
 }
 

@@ -228,6 +228,25 @@ TEST(TextLayout_CompositeFallbackTypefaceAndLastResort) {
         CHECK(withLastResort->Select(GrinningFace, {}, {}, text::FontFallback::All).glyphIndex !=
               0);
     }
+
+    // fallback typeface에도 없는 글자는 마지막 fallback으로 간다(6.3절 5항 — UE SlateFontRenderer
+    // 390–403행). FontFallback::None이면 fallback typeface 선택(글리프 0)이 U+FFFD로 다시 고른다.
+    auto both = fixture.Resolve({.defaultTypeface = latin,
+                                 .fallbackTypeface = korean,
+                                 .lastResort = {.data = fixture.emoji}});
+    CHECK(both.Get() != nullptr);
+    if (both.Get() != nullptr) {
+        const text::FontSelection emoji =
+            both->Select(GrinningFace, {}, {}, text::FontFallback::LastResort);
+        CHECK(emoji.codePoint == GrinningFace && emoji.glyphIndex != 0 &&
+              !IsFamily(fixture.allocator, emoji.face, "NanumGothic"));
+        CHECK(both->Select(GrinningFace, {}, {}, text::FontFallback::None).codePoint ==
+              Replacement);
+        // fallback typeface에 있는 글자는 그대로 fallback typeface다.
+        CHECK(IsFamily(fixture.allocator,
+                       both->Select(HangulHan, {}, {}, text::FontFallback::LastResort).face,
+                       "NanumGothic"));
+    }
 }
 
 TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {
