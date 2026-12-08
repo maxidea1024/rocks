@@ -749,6 +749,15 @@ public:
     // hook이 지금 실행되는 단계(늦춤 반영)다. Tick을 등록하지 않았으면 NotFound다.
     Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
 
+    // 외부 instance 수명 통로의 Start가 끝났다(ScriptRuntime 11장 14절 EI3b1a): 통로 Start가
+    // Pending을 돌려줘 보류한 object(Actor·Component)의 Tick 보류를 풀고, 활성이고 Tick이 켜져
+    // 있으면 바로 켠다(그 프레임의 다음 해당 단계부터 돈다). 스크립트 bridge가 Start 실행의 끝을
+    // 보고 부른다.
+    //   world.CompleteExternalStart(component);
+    // 실패: 보류 표지가 없는 객체(보류하지 않았거나 이미 완료 — 호출자 버그) InvalidArgument, 다른
+    // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
+    Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
+
     // 엔진 단계 자리에 콜백을 둔다(자리마다 하나 — 이미 있으면 AlreadyExists, null·범위 밖은
     // InvalidArgument). 물리·애니메이션·Gameplay 모듈이 World를 만든 뒤 등록한다.
     Result<void> SetEngineStage(EngineStage stage, EngineStageFunction function,
@@ -1275,6 +1284,17 @@ private:
         bool spawnedList = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
+        // 외부 instance 수명 통로 표지다(ScriptRuntime 11장 14절 EI3b1a — Component 멤버와 같은
+        // 뜻): 통로 Awake Done, 통로 Enable Done, Start Pending의 Tick 보류, 값을 decode한
+        // 편입·복원 레코드(Awake의 fresh 거짓), 생성 중 Enable이 Faulted(ActivateActor가 Spawn
+        // 실패로 정리).
+        bool externalAwake = false;
+        bool externalEnabled = false;
+        bool startHeld = false;
+        bool decoded = false;
+        bool spawnFaulted = false;
+        // 타입이 선언한 통로 hook 비트의 사본이다(Awake 때 — Tick 실행이 타입을 다시 읽지 않게).
+        uint16 externalHooks = 0;
         TickHandle ticks[detail::TickHookCount];
     };
 
@@ -1356,19 +1376,68 @@ private:
 
     // Component를 Actor 단계에 맞춰 OnRegister·OnAwake·OnEnable까지 진행한다. 실패한 Component는
     // 정리 대기로 만들고 그 오류를 반환한다.
-    Result<void> AdvanceComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // externalFault: 외부 수명 통로의 Awake·spawning Enable fault로 그 Component를 제거했으면
+    // 참으로 둔다(spawn 묶음이면 Actor의 Spawn 실패로 올린다 — ScriptRuntime 11장 14절 EI3b1a).
+    Result<void> AdvanceComponent(ObjectHandle actor, ObjectHandle component,
+                                  bool* externalFault = nullptr) noexcept;
     // Actor 단계에 아직 못 미친 Component를 모두 진행한다(hook이 추가한 Component 포함).
-    void AdvanceComponents(ObjectHandle actor) noexcept;
-    void EnableActor(ObjectHandle actor, bool enabled) noexcept;
-    void EnableComponent(ObjectHandle component, bool enabled) noexcept;
+    // 외부 통로 fault로 Component를 제거했으면 거기서 멈추고 참이다.
+    bool AdvanceComponents(ObjectHandle actor) noexcept;
+    // spawning은 그 객체를 처음 켜는 생성·편입 묶음 안이다(외부 수명 통로의 Enable 문맥 — Faulted면
+    // Component는 제거, Actor는 spawnFaulted). EnableComponent는 그 fault로 제거했을 때만 거짓이다.
+    void EnableActor(ObjectHandle actor, bool enabled, bool spawning = false) noexcept;
+    bool EnableComponent(ObjectHandle component, bool enabled, bool spawning = false) noexcept;
+    // ---- 외부 instance 수명 통로(ScriptRuntime 11장 14절 EI3b1a — WorldExternalLifecycle.cpp)
+    // ---- object(Borrow 안 value)의 타입이 hook을 선언했으면 그 수명 함수표, 아니면 nullptr다.
+    static const RuntimeExternalInstanceOps*
+    ExternalLifecycleOf(const Object& value, ExternalLifecycleHook hook) noexcept;
+    // 타입이 선언한 통로 hook 비트다(통로가 없으면 0).
+    static uint16 ExternalHooksOf(const Object& value) noexcept;
+    // World Tick hook 번호(detail::TickHook*)의 통로 hook과 그 비트다.
+    static ExternalLifecycleHook ExternalTickHookOf(uint8 hook) noexcept;
+    static uint16 ExternalTickBit(uint8 hook) noexcept;
+    // hook 하나의 통로 호출 인자다(지금 프레임 번호·pause, 단계는 PrePhysics — Tick 계열은 Tick
+    // 문맥으로 덮는다).
+    ExternalLifecycleCall ExternalCall(ExternalLifecycleHook hook) const noexcept;
+    // World 정리 이유의 통로 정리 이유다(switch — 값 동기에 기대지 않는다).
+    static ExternalEndReason ToExternalEndReason(EndPlayReason reason) noexcept;
+    // 통로를 부른다(Borrow 밖): 기반 오류는 Warning·계수, 계약 위반(허용하지 않는
+    // Pending·Faulted)은 Error 로그 뒤 Done이다. 결과는 Done·Pending(Start)·Faulted(Awake·spawning
+    // Enable)다.
+    // failed는 통로가 Result 오류를 돌려줬을 때 참이다(그 hook이 전달되지 않았다 — Enable이면
+    // externalEnabled를 세우지 않는다).
+    ExternalLifecycleOutcome RunExternalLifecycle(ObjectHandle object,
+                                                  const RuntimeExternalInstanceOps& ops,
+                                                  const ExternalLifecycleCall& call,
+                                                  bool* failed = nullptr) noexcept;
+    // 선언한 Tick 계열 비트(hooks — Awake 직전 객체에 담은 값)를 더한 실효 Tick 설정이다.
+    // externalOnly는 통로만 원한 hook 비트(1 << TickHook — 그 등록은 tickWhenPaused 거짓)다.
+    static TickSettings EffectiveTickSettings(uint16 hooks, const TickSettings& settings,
+                                              uint8& externalOnly) noexcept;
+    // 이 Actor 레코드가 spawn 묶음(SpawnActor — decode 안 함, 또는 실행 중 생성 목록의 편입)인지다.
+    // 레벨 배치 객체는 아니다(그 Component fault는 Component만 제거 — SL 5.1절).
+    static bool InSpawnBundle(const ActorRecord& record) noexcept {
+        return !record.decoded || record.spawnedList;
+    }
+    // Component의 정리 hook(통로 Destroy → C++ OnDestroy)을 한 번 부른다(두 표지를 지운다).
+    void RunComponentDestroyHooks(ObjectHandle component) noexcept;
+    // 이 객체의 Tick을 켜도 되는지다(활성 적용 && 원하는 Tick && !Start 보류).
+    static bool TicksActive(const ActorRecord& record, bool tickEnabled) noexcept {
+        return record.enabledApplied && tickEnabled && !record.startHeld;
+    }
+
+    static bool TicksActive(const Component& component) noexcept;
     Result<void> SetActorEnabled(ObjectHandle actor, bool enabled) noexcept;
     Result<void> SetComponentEnabled(ObjectHandle component, bool enabled) noexcept;
     Result<void> SetActorTickEnabled(ObjectHandle actor, bool enabled) noexcept;
     Result<void> SetComponentTickEnabled(ObjectHandle component, bool enabled) noexcept;
     // Initialize: 설정 문맥에서 충돌 profile 표를 만든다(없으면 빈 표). 오류: 할당 실패.
     Result<void> BuildWorldCollisionProfiles() noexcept;
+    // externalOnly: 외부 통로만 원한 hook 비트(1 << TickHook) — 그 등록은 tickWhenPaused 거짓이다
+    // (스크립트 Tick은 pause 중 없음 — ScriptRuntime 11장 14절 EI3b1a).
     void RegisterTicks(ObjectHandle object, uint8 kind, const TickSettings& settings, bool enabled,
-                       TickHandle (&handles)[detail::TickHookCount]) noexcept;
+                       TickHandle (&handles)[detail::TickHookCount],
+                       uint8 externalOnly = 0) noexcept;
     void UnregisterTicks(TickHandle (&handles)[detail::TickHookCount]) noexcept;
     // Playing Component의 Tick을 등록하고 소유 Actor의 같은 hook Tick 뒤에 오도록 선행 의존을 건다.
     // 소유 Actor가 아직 Playing이 아니면 아무것도 하지 않는다(Actor 시작 때 등록된다).
@@ -1404,7 +1473,8 @@ private:
     // priority·interval을 제자리에서 고치고(tickWhenPaused가 바뀌면 그 hook만 다시 등록), 켜진
     // hook을 등록한다(RefreshTicks).
     void RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettings& settings,
-                            bool enabled, TickHandle (&handles)[detail::TickHookCount]) noexcept;
+                            bool enabled, TickHandle (&handles)[detail::TickHookCount],
+                            uint8 externalOnly = 0) noexcept;
     // object의 대기 비트를 꺼내 지우고 효과를 한다(파괴된 객체·비트 없음은 건너뛴다).
     void FlushEditEffects(ObjectHandle object) noexcept;
     // Playing인 Actor·Component의 Tick을 지금 설정에 맞춘다(RefreshTickHandles — 시작 전이면 시작이
@@ -1505,8 +1575,9 @@ private:
     // 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
-    // 돌려준 Actor에만 부른다.
-    void ActivateActor(ObjectHandle actor) noexcept;
+    // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그
+    // 실패(DependencyFailed)다.
+    Result<void> ActivateActor(ObjectHandle actor) noexcept;
     // 편집 World Level 배열의 at부터 끝까지 Actor 레코드 위치를 다시 적는다.
     void RenumberLevelPositions(ObjectHandle level, usize at) noexcept;
 
@@ -1693,6 +1764,7 @@ private:
     uint64 tickNanoseconds_ = 0;
     uint32 skippedTicks_ = 0;
     uint32 repairedBypasses_ = 0;
+    uint32 externalLifecycleFailures_ = 0;
     uint32 deferredDestroyFrames_ = 0;
     // 지금 이어지는 넘김의 프레임 수다(0이면 넘김 없음 — 끝날 때 요약 경고에 쓴다).
     uint32 destroyCarryFrames_ = 0;

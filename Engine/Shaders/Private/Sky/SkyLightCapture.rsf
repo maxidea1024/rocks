@@ -9,6 +9,12 @@
 // - SkyIrradianceCompute: convolved cube의 mip에서 UE ComputeSkyEnvMapDiffuseIrradianceCS(8×8 균등 구 표본 → 3대역 SH
 //   계수 재배치 + 평균 밝기)를 8×1 텍스처에 쓴다.
 // 축소·필터·SH의 cube 표본은 point 샘플러(UE SF_Point — 소수 mip은 가까운 mip)다. CPU 참조는 Renderer/SkyLight.h다.
+// 반사 capture(30.3절 RS7b2)도 이 원문을 쓴다: 축소는 bilinear, 필터는 trilinear 샘플러(UE CreateCubeMips·FilterCubeMap)로
+// 같은 CS를 돌리고, 아래 두 CS를 더한다.
+// - ReflectionCaptureFaceCompute: capture face view의 장면 색을 capture cube face mip 0에 쓴다(UE
+//   CopySceneColorToCubeFaceColorPS + PremultiplyCubeMipAlpha — half 범위로 자르고, sky light가 있으면 α = 1 −
+//   smoothstep(0.8 D, D, 거리), rgb × α).
+// - ReflectionCaptureCopyCompute: cube array를 키울 때 옛 배열 mip 하나의 층을 새 배열로 복사한다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SkyLightPassConstants.rsh"
@@ -300,4 +306,46 @@ void SkyIrradianceCompute(uint3 id : SV_DispatchThreadID) {
     const float inverse = 1.0 / (SkyShBand0Basis * 4.0 * SkyLightPi);
     const float average = dot(float3(red[0], green[0], blue[0]) * inverse, float3(SkyChannelAverage, SkyChannelAverage, SkyChannelAverage));
     irradianceTarget[uint2(7u, 0u)] = float4(average, average, average, average);
+}
+
+// 반사 capture face 옮기기의 상수다(UE ClampToHalfFloatRange 상한·하늘 fade 시작 비율).
+static const float ReflectionCaptureHalfMax = 65504.0;
+static const float ReflectionCaptureSkyFadeStart = 0.8;
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void ReflectionCaptureFaceCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = (uint)SkyLightPass.capture.x;
+    if (id.x >= size || id.y >= size) {
+        return;
+    }
+
+    const float3 color = clamp(captureSceneColor.Load(int3(id.xy, 0)).rgb, -ReflectionCaptureHalfMax,
+                               ReflectionCaptureHalfMax);
+    float alpha = 1.0;
+    if (SkyLightPass.reflection.z > 0.5) {
+        // 픽셀까지 거리다: 90° face(tan 반각 1), reversed-Z 무한 원평면(view z = near ÷ device z, 0이면 하늘).
+        const float device = captureSceneDepth.Load(int3(id.xy, 0));
+        const float2 ndc = (float2(id.xy) + 0.5) / float(size) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+        const float threshold = SkyLightPass.reflection.w;
+        if (device <= 0.0) {
+            alpha = 0.0;
+        } else {
+            const float pixelDistance = SkyLightPass.reflection.y / device * length(float3(ndc, 1.0));
+            const float low = ReflectionCaptureSkyFadeStart * threshold;
+            alpha = threshold > low ? 1.0 - smoothstep(low, threshold, pixelDistance)
+                                    : (pixelDistance > threshold ? 0.0 : 1.0);
+        }
+    }
+
+    captureTarget[uint3(id.xy, (uint)SkyLightPass.reflection.x)] = float4(color * alpha, alpha);
+}
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void ReflectionCaptureCopyCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = SkyLightPass.mip.z;
+    if (id.x >= size || id.y >= size) {
+        return;
+    }
+
+    cubeTarget[id] = copySource.Load(int4(id, 0));
 }

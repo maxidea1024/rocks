@@ -2,9 +2,18 @@
 
 namespace rocks::editor {
 
-AssetDocument::AssetDocument(Allocator& allocator, RegistryEditing& editing, AssetId id,
-                             ObjectHandle package) noexcept
-    : EditDocument(allocator, editing), id_(id), package_(package) {
+AssetDocument::AssetDocument(Allocator& allocator, RegistryEditing& editing,
+                             const EditorPackageSet& set, AssetId id, ObjectHandle package) noexcept
+    : EditDocument(allocator, editing), set_(set), id_(id), package_(package) {
+}
+
+bool AssetDocument::IsReadOnly() const noexcept {
+    if (EditDocument::IsReadOnly()) {
+        return true;
+    }
+
+    const EditorPackageInfo* info = set_.Find(id_);
+    return info != nullptr && info->readOnly;
 }
 
 AssetDocument::~AssetDocument() {

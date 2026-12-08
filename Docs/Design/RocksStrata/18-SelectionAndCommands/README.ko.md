@@ -12,7 +12,7 @@
 
 15장(값 Transaction)과 17장(구조 변경)의 기록부 위에 얹는다.
 
-상태: 개정 9(2026-12-08 — ST4d5 리뷰 반영 18.6·18.9·18.14절, 장 폴더로 나눔). ST4d 끝.
+상태: 개정 11(2026-12-08 — ST4e2b2 리뷰 반영: const `WouldChange`, 읽기 전용 끌기 취소). 개정 10(ST4e2b2 `WouldChange`, 바뀌지 않는 `Select`는 범위 없음). 개정 9(ST4d5 리뷰 반영, 장 폴더로 나눔). ST4d 끝.
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/TypedElementRuntime/Public/Elements/Framework/TypedElementSelectionSet.h` — 선택 집합이다.

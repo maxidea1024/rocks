@@ -74,8 +74,9 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
       graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
       signalBuses_(allocator), signalFollowers_(allocator), graphPatches_(allocator),
-      voiceSpatializerSettings_(allocator), emitters_(allocator), releasing_(allocator),
-      detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
+      graphWaves_(allocator), graphWaveCounters_(allocator), graphWaveScratch_(allocator),
+      graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
+      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
       terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
       groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
       categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
@@ -87,8 +88,9 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
 
 AudioDeviceContext::~AudioDeviceContext() noexcept {
     // 남은 그래프 인스턴스(믹서가 쥔 생성기)는 이 뒤에 사라진다 — patcher가 문맥을 부르지 않게
-    // 한다(3.57.44절 f7d).
+    // 한다(3.57.44절 f7d). Wave Writer는 남은 표본을 쓰고 파일을 닫는다(f7f).
     DetachGraphPatches();
+    DetachGraphWaveWriters();
 }
 
 Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
@@ -246,6 +248,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     UpdateGraphModulation();
     // 믹서가 더 보지 않는 그래프 신호 버스 링을 놓는다(3.57.44절 f7d).
     CollectGraphPatches();
+    CollectGraphWaveWriters();
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
         case ControlCommandType::Play:
@@ -603,8 +606,9 @@ bool AudioDeviceContext::IsIdle() const noexcept {
 
 void AudioDeviceContext::Abandon() noexcept {
     // 믹서가 쥔 그래프 인스턴스는 장치와 함께 사라진다 — 그 patcher가 문맥을 부르지 않게 한다
-    // (3.57.44절 f7d).
+    // (3.57.44절 f7d). Wave Writer는 남은 표본을 쓰고 파일을 닫는다(f7f).
     DetachGraphPatches();
+    DetachGraphWaveWriters();
     for (Record& record : records_) {
         ReleaseRecordModulation(record);
         ReleaseRecordSignalSends(record);
@@ -682,6 +686,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
     stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
     FillGraphPatchStats(stats);
+    FillGraphWaveStats(stats);
     for (const SignalBusEntry& entry : signalBuses_) {
         stats.signalBuses += entry.refs != 0 ? 1u : 0u;
     }
@@ -1712,6 +1717,12 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         }
 
         services.Value()->patcher = Move(patcher.Value());
+        // Wave Writer 쓰기 칸 공급자는 장치에 하나다(3.57.44절 f7f).
+        if (graphWaveHost_) {
+            services.Value()->waveWriters =
+                SharedPtr<soundgraph::SoundGraphWaveWriterHost>(graphWaveHost_);
+        }
+
         // BeatClock 시계는 재생 scene에서 찾는다(scene이 없으면 엔진 scene — 게임 쪽 시계 소유
         // 규칙과 같다, 3.57.44절 f7e).
         services.Value()->beatClocks = graphBeatClocks_;

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
 #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
@@ -17,7 +18,27 @@
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+#define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
+#define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+
+// 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
+static const float ForwardFullyRoughDiffuseScale = 0.45;
+
+// view에 맞춘 셰이딩 값이다: 반사 capture face view면 roughness 1·diffuse += 0.45 F0·F0 = F90 = 0(UE
+// RenderingReflectionCaptureMask — 직접광·sky specular가 0, BasePassPixelShader.usf:1284–1289).
+ShadingParameters ForwardShadingParameters(SurfaceAttributes surface) {
+    ShadingParameters shading = MakeShadingParameters(surface);
+    if (reflectionCaptureParameters.x != 0u) {
+        shading.diffuseColor += ForwardFullyRoughDiffuseScale * shading.f0;
+        shading.f0 = float3(0.0, 0.0, 0.0);
+        shading.f90 = 0.0;
+        shading.roughness = 1.0;
+        shading.alpha = RoughnessToAlpha(1.0);
+    }
+
+    return shading;
+}
 
 // 머티리얼 표면의 직접광이다. 법선은 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치
 // (MeshPassApplyPixelDepthOffset 뒤에 부른다)다.
@@ -27,18 +48,21 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     lit.normal = inputs.pixelNormal;
     lit.cameraVector = inputs.cameraVector;
     lit.svPosition = inputs.svPosition;
-    lit.shading = MakeShadingParameters(surface);
+    lit.shading = ForwardShadingParameters(surface);
     return EvaluateDirectLighting(lit);
 }
 
 // 머티리얼 표면의 sky light 기여다(30.2절 RS7a2 — UE forward base pass·투명 TLM_SurfaceForwardShading).
 // Unlit 등 조명을 받지 않는 모델은 0이다.
 float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface) {
-    const ShadingParameters shading = MakeShadingParameters(surface);
+    const ShadingParameters shading = ForwardShadingParameters(surface);
     if (shading.shadingModel != ShadingModelDefaultLit) {
         return float3(0.0, 0.0, 0.0);
     }
 
+    const float roughness = reflectionCaptureParameters.x != 0u ? 1.0 : saturate(surface.roughness);
+    const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
     return ForwardSkyLighting(inputs.pixelNormal, inputs.cameraVector, shading.diffuseColor, shading.f0,
-                              surface.baseColor, saturate(surface.roughness), saturate(surface.ambientOcclusion));
+                              surface.baseColor, roughness, saturate(surface.ambientOcclusion),
+                              inputs.translatedWorldPosition, inputs.svPosition, viewDepth);
 }

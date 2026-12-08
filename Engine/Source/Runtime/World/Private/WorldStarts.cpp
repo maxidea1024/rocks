@@ -49,8 +49,25 @@ void World::StartComponent(ObjectHandle component) noexcept {
         return;
     }
 
-    auto started = With<Component>(component, [](Component& value) noexcept { value.OnStart(); });
-    (void)started;
+    // 외부 instance 수명 통로 Start는 C++ OnStart 뒤, Borrow 밖이다(EI3b1a). Pending이면 Start 보류
+    // — Tick은 CompleteExternalStart까지 켜지 않는다.
+    const RuntimeExternalInstanceOps* startOps = nullptr;
+    auto started = With<Component>(component, [&](Component& value) noexcept {
+        value.OnStart();
+        if (value.externalAwake_ && value.enabledApplied_ &&
+            value.state_ == ComponentState::Initialized) {
+            startOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Start);
+        }
+    });
+    if (started && startOps != nullptr) {
+        ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
+        if (RunExternalLifecycle(component, *startOps, call) == ExternalLifecycleOutcome::Pending) {
+            auto held = With<Component>(
+                component, [](Component& value) noexcept { value.externalStartHeld_ = true; });
+            (void)held;
+        }
+    }
+
     auto playing = With<Component>(component, [](Component& value) noexcept {
         if (value.state_ != ComponentState::Initialized) {
             return false;
@@ -144,9 +161,24 @@ void World::ProcessStarts() noexcept {
             continue;
         }
 
-        auto started = With<Actor>(actor, [](Actor& value) noexcept { value.OnStart(); });
-        (void)started;
+        const RuntimeExternalInstanceOps* startOps = nullptr;
+        auto started = With<Actor>(actor, [&](Actor& value) noexcept {
+            value.OnStart();
+            startOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Start);
+        });
         ActorRecord* updated = FindActorRecord(actor);
+        // 외부 instance 수명 통로 Start는 C++ OnStart 뒤, Borrow 밖이다(EI3b1a). Pending이면 Start
+        // 보류 — Tick은 CompleteExternalStart까지 켜지 않는다.
+        if (started && startOps != nullptr && updated != nullptr && updated->externalAwake &&
+            updated->enabledApplied && updated->state == ActorState::Initialized) {
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
+            const ExternalLifecycleOutcome outcome = RunExternalLifecycle(actor, *startOps, call);
+            updated = FindActorRecord(actor);
+            if (updated != nullptr && outcome == ExternalLifecycleOutcome::Pending) {
+                updated->startHeld = true;
+            }
+        }
+
         if (updated == nullptr || updated->state != ActorState::Initialized) {
             continue;
         }
@@ -195,14 +227,16 @@ void World::ProcessStarts() noexcept {
 
         TickSettings settings;
         bool tickEnabled = false;
+        uint8 externalOnly = 0;
+        const uint16 hooks = updated != nullptr ? updated->externalHooks : uint16{0};
         auto read = With<Actor>(actor, [&](Actor& value) noexcept {
-            settings = value.tickSettings_;
+            settings = EffectiveTickSettings(hooks, value.tickSettings_, externalOnly);
             tickEnabled = value.tickEnabled_;
         });
         updated = FindActorRecord(actor);
         if (read && updated != nullptr) {
             RegisterTicks(actor, detail::TickKindActor, settings,
-                          updated->enabledApplied && tickEnabled, updated->ticks);
+                          TicksActive(*updated, tickEnabled), updated->ticks, externalOnly);
         }
 
         // Actor OnStart 안에서 추가된 Component를 시작하고, 먼저 시작한 Component의 Tick을

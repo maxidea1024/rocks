@@ -28,7 +28,8 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
       classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      dirty_(allocator), session_(allocator, &host_) {
+      dirty_(allocator), flushing_(allocator), notifying_(allocator), starts_(allocator),
+      startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
 }
 
@@ -186,6 +187,18 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
 
     auto probe = registry.NewObject<Object>(access, record.id);
     if (!probe) {
+        // World registry는 WorldOnly 클래스(Sparks Actor·component)를 그 World의 생성으로만 만든다
+        // (RegistryPolicy::worldOnlyCreationKey) — 설계상 탐침이 없는 경우라 Info로 남긴다.
+        auto lease = registry.Types().Acquire(record.id);
+        if (probe.Error() == ErrorCode::Unsupported && lease &&
+            HasFlag(lease.Value().Schema().flags, TypeFlags::WorldOnly)) {
+            Log::Info(LogScriptRuntime,
+                      "Sparks class {Class}: class defaults check skipped, this registry creates "
+                      "WorldOnly objects only through its World",
+                      record.name.View());
+            return Result<void>::Success();
+        }
+
         Log::Warning(LogScriptRuntime,
                      "Sparks class {Class}: class defaults check skipped, a probe object could not "
                      "be created ({Error})",
@@ -257,10 +270,13 @@ void ScriptRuntime::OnScriptFieldWritten(void* context, uint64 handle, Guid fiel
 }
 
 void ScriptRuntime::FlushFieldWrites() noexcept {
-    if (dirty_.IsEmpty()) {
+    // 통지 구독자가 VM·수명 통로를 다시 불러 쓰기가 더 쌓일 수 있다(14절 EI3b1b): 바깥 Flush가 빌
+    // 때까지 돌고, 안쪽 Flush는 할 일이 없다(바깥이 잇는다).
+    if (flushingWrites_ || dirty_.IsEmpty()) {
         return;
     }
 
+    flushingWrites_ = true;
     ObjectRegistry& registry = host_.Registry();
     const ObjectAccessContext& access = host_.Access();
     // 한 객체의 여러 필드 변경을 한 번씩 모아 낸다(CN-D10). 묶음을 열지 못하면 바로 낸다.
@@ -271,33 +287,69 @@ void ScriptRuntime::FlushFieldWrites() noexcept {
                        StringView(what), ErrorCodeName(error));
         }
     };
-    for (const uint64 handle : dirty_) {
-        InstanceState* state = instances_.Find(handle);
-        if (state == nullptr) {
-            continue;
+    for (uint32 round = 0; !dirty_.IsEmpty(); ++round) {
+        if (round == MaxFlushRounds) {
+            Log::Error(LogScriptRuntime,
+                       "Script field notifications kept producing writes for {Rounds} rounds; the "
+                       "rest wait for the next flush",
+                       MaxFlushRounds);
+            break;
         }
 
-        const ObjectHandle object = host_.FromVm(handle);
-        if (auto marked = registry.MarkExternalWrite(access, object); !marked) {
-            report("mark", marked.Error());
-        }
-
-        for (const Guid& id : state->dirty) {
-            // 엔진 필드가 담지 못할 값(Color 범위 밖 — 12절 EI2f8a)은 저장·읽기 실패 전에 알린다.
-            detail::WarnUnstorableScriptField(*this, handle, *state->record, id);
-            if (auto notified = registry.NotifyIfTarget(access, object, id); !notified) {
-                report("notification", notified.Error());
+        // 이번 묶음을 꺼낸다(통지 중의 쓰기는 비운 dirty_에 새로 쌓인다 — 두 목록 모두 attach가
+        // instance 수만큼 잡았다).
+        Array<uint64> batch = Move(dirty_);
+        dirty_ = Move(flushing_);
+        dirty_.Clear();
+        flushing_ = Move(batch);
+        auto group = registry.BeginNotifyGroup(access);
+        for (const uint64 handle : flushing_) {
+            InstanceState* state = instances_.Find(handle);
+            if (state == nullptr) {
+                continue;
             }
+
+            // 바뀐 필드 목록을 꺼내고 빈 목록을 돌려 둔다(통지 중 같은 instance의 쓰기는 다시 큐에
+            // 들어간다). 통지 뒤 state는 쓰지 않는다(구독자가 host 표를 바꿀 수 있다).
+            const detail::ScriptClassRecord* record = state->record;
+            Array<Guid> fields = Move(state->dirty);
+            state->dirty = Move(notifying_);
+            state->dirty.Clear();
+            state->queued = false;
+            if (state->dirty.Capacity() < record->chainFields) {
+                if (auto reserved = state->dirty.TryReserve(record->chainFields); !reserved) {
+                    Log::Error(LogScriptRuntime,
+                               "Script field write list could not be restored ({Error}); later "
+                               "notifications of this object may be dropped",
+                               ErrorCodeName(reserved.Error()));
+                }
+            }
+
+            const ObjectHandle object = host_.FromVm(handle);
+            if (auto marked = registry.MarkExternalWrite(access, object); !marked) {
+                report("mark", marked.Error());
+            }
+
+            for (const Guid& id : fields) {
+                // 엔진 필드가 담지 못할 값(Color 범위 밖 — 12절 EI2f8a)은 저장·읽기 실패 전에
+                // 알린다.
+                detail::WarnUnstorableScriptField(*this, handle, *record, id);
+                if (auto notified = registry.NotifyIfTarget(access, object, id); !notified) {
+                    report("notification", notified.Error());
+                }
+            }
+
+            fields.Clear();
+            notifying_ = Move(fields);
         }
 
-        state->dirty.Clear();
-        state->queued = false;
+        flushing_.Clear();
+        if (group) {
+            group.Value().End();
+        }
     }
 
-    dirty_.Clear();
-    if (group) {
-        group.Value().End();
-    }
+    flushingWrites_ = false;
 }
 
 } // namespace rocks

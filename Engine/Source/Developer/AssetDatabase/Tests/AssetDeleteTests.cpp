@@ -292,6 +292,60 @@ TEST(AssetDelete_EdgeTableAndClose) {
     CHECK(inside.error == ErrorCode::Busy);
 }
 
+// 직접 참조자 목록(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.9절 요청 9): 열기의 간선
+// (Villain → Hero, Hero → Base), 편집으로 더한 참조(Leaf → Hero — id 순), 끊은 참조, 열리지 않은
+// id·참조자 없는 id는 빈 목록, Initialize 전 InvalidArgument, 할당 실패 OutOfMemory(목록 비움).
+TEST(AssetDelete_Referencers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    Project project(env.allocator);
+    REQUIRE(project.ready && project.files.Ready());
+    REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
+    REQUIRE(project.files.AddFile("Derived.rasset", sources.derived.View()));
+    REQUIRE(project.files.AddFile("Hero.rasset", sources.hero.View()));
+    REQUIRE(project.files.AddFile("Villain.rasset", sources.villain.View()));
+    REQUIRE(project.files.AddFile("Leaf.rasset", sources.leaf.View()));
+    REQUIRE(project.Rebuild());
+    EditorPackageSet set(env.allocator, Config(env, project));
+    Array<AssetId> out(env.allocator);
+    CHECK(set.Referencers(FixedId(HeroId), out).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(set.Initialize());
+    REQUIRE(set.Referencers(FixedId(HeroId), out));
+    CHECK(out.IsEmpty());
+    REQUIRE(set.Open(FixedId(VillainId)));
+    REQUIRE(set.Open(FixedId(LeafId)));
+    REQUIRE(set.Referencers(FixedId(HeroId), out));
+    CHECK(out.Size() == 1 && out[0] == FixedId(VillainId));
+    REQUIRE(set.Referencers(FixedId(BaseId), out));
+    CHECK(out.Size() == 1 && out[0] == FixedId(HeroId));
+    REQUIRE(set.Referencers(FixedId(VillainId), out));
+    CHECK(out.IsEmpty());
+    REQUIRE(set.Referencers(FixedId(NowhereId), out));
+    CHECK(out.IsEmpty());
+
+    // 편집으로 더한 참조는 다음 조회에 보인다(id 순 — Villain 2803, Leaf 2804).
+    const ObjectHandle hero = RepresentativeOf(set, HeroId);
+    REQUIRE(SetHard(set, LeafId, hero, false));
+    REQUIRE(set.Referencers(FixedId(HeroId), out));
+    CHECK(out.Size() == 2 && out[0] == FixedId(VillainId) && out[1] == FixedId(LeafId));
+    REQUIRE(SetHard(set, VillainId, ObjectHandle{}, false));
+    REQUIRE(SetHard(set, VillainId, ObjectHandle{}, true));
+    REQUIRE(set.Referencers(FixedId(HeroId), out));
+    CHECK(out.Size() == 1 && out[0] == FixedId(LeafId));
+
+    // 목록 할당 실패는 그 오류이고 목록을 비운다.
+    test::NFailAllocator failing(env.allocator);
+    Array<AssetId> starved(failing);
+    failing.FailOnAttempt(1);
+    CHECK(set.Referencers(FixedId(HeroId), starved).Error() == ErrorCode::OutOfMemory);
+    CHECK(starved.IsEmpty());
+    failing.DisableFailure();
+    REQUIRE(set.Referencers(FixedId(HeroId), starved));
+    CHECK(starved.Size() == 1);
+}
+
 // 간선 표의 할당 실패: 묶음을 꺼낸 뒤 적용이 실패하면 쥔 채 다음 호출이 다시 적용한다(다중도를
 // 잃지 않는다). 닫기의 할당 실패(경로·Discard)는 아무것도 바꾸지 않는다.
 TEST(AssetDelete_EdgeTableAllocationFailures) {

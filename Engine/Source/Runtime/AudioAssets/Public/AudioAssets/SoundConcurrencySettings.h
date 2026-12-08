@@ -46,24 +46,38 @@ struct SoundConcurrencySettings {
     ROCKS_GENERATED_BODY()
 
     // 그룹의 최대 재생 수다(1 이상, UE DefaultMaxCount 16).
-    ROCKS_PROPERTY() uint32 maxCount = 16;
+    ROCKS_PROPERTY(Edit, Category = "Concurrency", Min = 1) uint32 maxCount = 16;
     // 켜면 소유자(PlayOptions::owner)마다 따로 센다. 소유자가 없으면 전역 그룹이다.
-    ROCKS_PROPERTY() bool limitToOwner = false;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Concurrency") bool limitToOwner = false;
+    ROCKS_PROPERTY(Edit, Category = "Concurrency")
     SoundConcurrencyRule resolutionRule = SoundConcurrencyRule::StopFarthestThenOldest;
     // 그룹의 마지막 재생에서 이 초가 지나기 전 새 재생은 받지 않는다(0이면 끔).
-    ROCKS_PROPERTY() float retriggerTime = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Concurrency", Min = 0, Units = "Seconds")
+    float retriggerTime = 0.0f;
     // 그룹 안 재생마다 곱하는 감쇠 배수([0, 1])와 순서·바뀌는 시간(초)이다.
-    ROCKS_PROPERTY() float volumeScale = 1.0f;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Volume Scaling", Min = 0, Max = 1) float volumeScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Volume Scaling")
     SoundConcurrencyVolumeScaleMode volumeScaleMode = SoundConcurrencyVolumeScaleMode::Default;
-    ROCKS_PROPERTY() float volumeScaleAttackTime = 0.01f;
-    ROCKS_PROPERTY() float volumeScaleReleaseTime = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Volume Scaling", DisplayName = "Duck Time", Min = 0,
+                   Max = 1000000, SliderMax = 10, Units = "Seconds")
+    float volumeScaleAttackTime = 0.01f;
+    ROCKS_PROPERTY(
+        Edit, Category = "Volume Scaling", DisplayName = "Recover Time",
+        DisplayAfter = "volumeScaleCanRelease",
+        ShowIf =
+            "volumeScaleCanRelease && volumeScaleMode == SoundConcurrencyVolumeScaleMode::Default",
+        Min = 0, Max = 1000000, SliderMax = 10, Units = "Seconds")
+    float volumeScaleReleaseTime = 0.5f;
     // 켜면 재생이 빠질 때 남은 재생의 감쇠를 되돌린다(Default 순서만).
-    ROCKS_PROPERTY() bool volumeScaleCanRelease = false;
+    ROCKS_PROPERTY(Edit, Category = "Volume Scaling", DisplayName = "Can Recover",
+                   DisplayAfter = "volumeScaleMode",
+                   ShowIf = "volumeScaleMode == SoundConcurrencyVolumeScaleMode::Default")
+    bool volumeScaleCanRelease = false;
     // 빼앗긴 재생이 사라지는 시간(초, [0, MaxVoiceStealReleaseSeconds])이다. 0이면 믹서 정지 fade만
     // 한다.
-    ROCKS_PROPERTY() float voiceStealReleaseTime = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Voice Stealing", Min = 0, Max = 60, SliderMax = 1,
+                   Units = "Seconds")
+    float voiceStealReleaseTime = 0.0f;
 };
 
 // voiceStealReleaseTime 상한(초)이다(긴 steal fade가 voice 여유를 오래 묶지 않게).

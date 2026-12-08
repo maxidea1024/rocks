@@ -65,10 +65,16 @@ ROCKS_STRUCT()
 struct BusEqBand {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool enabled = false;
-    ROCKS_PROPERTY() float frequency = 500.0f;
-    ROCKS_PROPERTY() float bandwidth = 2.0f;
-    ROCKS_PROPERTY() float gainDb = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Equalizer") bool enabled = false;
+    ROCKS_PROPERTY(Edit, Category = "Equalizer", DisplayName = "Cutoff Frequency", Min = 20,
+                   Max = 20000, SliderMax = 15000, Units = "Hertz", EnableIf = "enabled")
+    float frequency = 500.0f;
+    ROCKS_PROPERTY(Edit, Category = "Equalizer", DisplayName = "Bandwidth (octaves)", Min = 0.1,
+                   Max = 2, EnableIf = "enabled")
+    float bandwidth = 2.0f;
+    ROCKS_PROPERTY(Edit, Category = "Equalizer", DisplayName = "Gain (dB)", Min = -90, Max = 20,
+                   EnableIf = "enabled")
+    float gainDb = 0.0f;
 };
 
 // dynamics key shelf다(UE FSubmixEffectDynamicProcessorFilterSettings — cutoff [20, 20000] Hz, gain
@@ -77,9 +83,13 @@ ROCKS_STRUCT()
 struct BusDynamicsShelf {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool enabled = false;
-    ROCKS_PROPERTY() float cutoffHz = 20.0f;
-    ROCKS_PROPERTY() float gainDb = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Filter") bool enabled = false;
+    ROCKS_PROPERTY(Edit, Category = "Filter", DisplayName = "Cutoff", Min = 20, Max = 20000,
+                   Units = "Hertz", EnableIf = "enabled")
+    float cutoffHz = 20.0f;
+    ROCKS_PROPERTY(Edit, Category = "Filter", DisplayName = "Gain (dB)", Min = -60, Max = 6,
+                   EnableIf = "enabled")
+    float gainDb = 0.0f;
 };
 
 // 효과 하나의 값 스냅숏이다(프리셋 키·믹서 효과 값·key 버스 키 — 0이면 입력이 key). Convolution은

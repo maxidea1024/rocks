@@ -22,6 +22,9 @@ void CameraShake::Start(const CameraShakeStartParams& params, RandomStream& rand
     userPlaySpaceRotation_ = params.playSpace == CameraShakePlaySpace::UserDefined
                                  ? params.userPlaySpaceRotation
                                  : Rotator<double>();
+    // 재시작은 원천을 새 값으로 바꾼다(UE CameraModifier_CameraShake.cpp:245).
+    source_ = params.source;
+    abandoned_ = false;
     const bool restarting = active_;
     active_ = true;
     CameraShakePatternStartParams start(random);
@@ -74,7 +77,7 @@ void CameraShake::Teardown() noexcept {
 }
 
 bool CameraShake::IsFinished() const noexcept {
-    return root_->IsFinished();
+    return abandoned_ || root_->IsFinished();
 }
 
 void CameraShake::ApplyResult(double scale, CameraShakePlaySpace playSpace,

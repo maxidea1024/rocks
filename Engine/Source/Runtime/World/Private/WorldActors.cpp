@@ -449,7 +449,7 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
     }
 
     if (awoke.Value()) {
-        ActivateActor(actor);
+        return ActivateActor(actor);
     }
 
     return Result<void>::Success();
@@ -563,6 +563,17 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Success(false));
     }
 
+    // 외부 수명 통로 hook 비트를 담는다(C++ OnAwake 앞 — 그 안의 Tick 의존 선언도 실효 설정으로
+    // 판정한다. Tick 실행·등록·의존 판정이 이 값 하나를 쓴다 — ScriptRuntime 11장 14절 EI3b1a).
+    auto externalHooks =
+        With<Actor>(actor, [](Actor& value) noexcept { return ExternalHooksOf(value); });
+    record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+    }
+
+    record->externalHooks = externalHooks ? externalHooks.Value() : uint16{0};
+
     // 2) 프레임워크 PreAwake(UE PreInitializeComponents) → Actor OnAwake. PreAwake 실패는 OnAwake
     //    실패와 같다.
     auto prepared =
@@ -598,6 +609,43 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Success(false));
     }
 
+    // 외부 instance 수명 통로 Awake(C++ OnAwake 뒤 — ScriptRuntime 11장 14절 EI3b1a). Faulted면
+    // Spawn 실패다(C++ OnAwake는 성공했으므로 정리에서 C++ OnDestroy만 받는다).
+    const RuntimeExternalInstanceOps* awakeOps = nullptr;
+    auto read = With<Actor>(actor, [&](Actor& value) noexcept {
+        awakeOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Awake);
+    });
+    record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+    }
+
+    if (read && record->externalHooks != 0) {
+        ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+        if (awakeOps != nullptr) {
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Awake);
+            call.fresh = !record->decoded;
+            call.spawning = true;
+            outcome = RunExternalLifecycle(actor, *awakeOps, call);
+        }
+
+        record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+        }
+
+        if (outcome == ExternalLifecycleOutcome::Faulted) {
+            auto destroyed = DestroyActor(actor);
+            (void)destroyed;
+            return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
+        }
+
+        record->externalAwake = true;
+        if (record->state == ActorState::PendingDestroy) {
+            return finish(Result<bool>::Success(false));
+        }
+    }
+
     auto settings = With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
     if (!settings || !IsValidTickSettings(settings.Value())) {
         auto destroyed = DestroyActor(actor);
@@ -623,10 +671,18 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(placed.Error()));
     }
 
-    // 4) Component를 Actor 단계까지 진행한다(OnAwake 중 추가된 Component의 OnRegister 포함).
-    AdvanceComponents(actor);
+    // 4) Component를 Actor 단계까지 진행한다(OnAwake 중 추가된 Component의 OnRegister 포함). spawn
+    //    묶음 안 Component의 외부 통로 fault는 Spawn 실패다(SL 5.1절 SD43 — 레벨 배치 객체는 그
+    //    Component만 제거).
+    const bool componentFault = AdvanceComponents(actor);
 
     record = FindActorRecord(actor);
+    if (record != nullptr && componentFault && InSpawnBundle(*record)) {
+        auto destroyed = DestroyActor(actor);
+        (void)destroyed;
+        return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
+    }
+
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
         return finish(Result<bool>::Success(false));
     }
@@ -655,20 +711,30 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     return Result<bool>::Success(true);
 }
 
-void World::ActivateActor(ObjectHandle actor) noexcept {
+Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
-        return;
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     ObjectAccessScope scope(Access());
     HookScope hooks(*this);
     record->state = ActorState::Initialized;
 
-    // 4) 활성이면 OnEnable(Actor -> Component).
+    // 4) 활성이면 OnEnable(Actor -> Component). 생성 중 Enable이므로 외부 통로 Faulted는 Spawn
+    //    실패다(EI3b1a).
     auto enabled = With<Actor>(actor, [](Actor& value) noexcept { return value.enabled_; });
     if (enabled && enabled.Value()) {
-        EnableActor(actor, true);
+        EnableActor(actor, true, true);
+    }
+
+    record = FindActorRecord(actor);
+    if (record != nullptr && record->spawnFaulted) {
+        record->spawnFaulted = false;
+        record->finishing = false;
+        auto destroyed = DestroyActor(actor);
+        (void)destroyed;
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     // 시작은 World가 Playing일 때 다음 프레임 시작(또는 BeginPlay)에서 한다. 용량은 Spawn에서
@@ -678,6 +744,8 @@ void World::ActivateActor(ObjectHandle actor) noexcept {
     if (ActorRecord* current = FindActorRecord(actor)) {
         current->finishing = false;
     }
+
+    return Result<void>::Success();
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {

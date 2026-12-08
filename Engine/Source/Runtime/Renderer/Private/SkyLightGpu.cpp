@@ -21,20 +21,26 @@ TraceScopeName SkyCapturePassName("Renderer.SkyLightCapture");
 TraceScopeName SkyDownsamplePassName("Renderer.SkyLightDownsample");
 TraceScopeName SkyFilterPassName("Renderer.SkyLightFilter");
 TraceScopeName SkyIrradiancePassName("Renderer.SkyLightIrradiance");
+TraceScopeName ReflectionFacePassName("Renderer.ReflectionCaptureFace");
+TraceScopeName ReflectionFilterPassName("Renderer.ReflectionCaptureFilter");
+TraceScopeName ReflectionCopyPassName("Renderer.ReflectionCaptureCopy");
 
 // CS 번호(SkyLightShaders 배열 순)다.
 constexpr uint32 SkyCaptureIndex = 0;
 constexpr uint32 SkyDownsampleIndex = 1;
 constexpr uint32 SkyFilterIndex = 2;
 constexpr uint32 SkyIrradianceIndex = 3;
+constexpr uint32 ReflectionFaceIndex = 4;
+constexpr uint32 ReflectionCopyIndex = 5;
 
 constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
-    SkyCaptureComputeType, SkyCubeDownsampleComputeType, SkyCubeFilterComputeType,
-    SkyIrradianceComputeType};
+    SkyCaptureComputeType,    SkyCubeDownsampleComputeType,     SkyCubeFilterComputeType,
+    SkyIrradianceComputeType, ReflectionCaptureFaceComputeType, ReflectionCaptureCopyComputeType};
 
 // CS마다 쓰기 대상 이름이다.
 constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
-    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName, SkyIrradianceTargetName};
+    SkyCaptureTargetName,    SkyCubeTargetName,    SkyCubeTargetName,
+    SkyIrradianceTargetName, SkyCaptureTargetName, SkyCubeTargetName};
 
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
@@ -43,7 +49,17 @@ graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     return names;
 }
 
-// point clamp 샘플러다(UE SF_Point — 축소·필터·SH 원본).
+// clamp 샘플러다(sky light는 UE SF_Point — 축소·필터·SH 원본, 반사 capture는 축소 bilinear·필터
+// trilinear).
+graphics::SamplerDesc SkyClampSampler(graphics::Filter filter) noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = filter;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
 graphics::SamplerDesc SkyPointSampler() noexcept {
     graphics::SamplerDesc sampler;
     sampler.filter = graphics::Filter::Point;
@@ -375,7 +391,8 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
 Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache,
                                         ShaderSet& shaders, const SkyLightShaders& opened,
                                         const SharedConstantBindings& bindings,
-                                        GraphTexture capture, uint32 size) noexcept {
+                                        GraphTexture capture, uint32 size,
+                                        graphics::Filter sourceFilter) noexcept {
     if (!ValidSkyCubeSize(size, "downsample")) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -400,7 +417,7 @@ Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache
         }
 
         parameters->cubeSource.view = source.Value();
-        parameters->cubeSource.sampler = SamplerOverride::Of(SkyPointSampler());
+        parameters->cubeSource.sampler = SamplerOverride::Of(SkyClampSampler(sourceFilter));
         parameters->cubeTarget.view = write.Value();
         GraphPassAccesses accesses(graph);
         accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
@@ -559,6 +576,223 @@ AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
 
     return Result<SkyLightCaptureOutputs>::Success(
         SkyLightCaptureOutputs{capture.Value(), convolved.Value(), irradiance.Value()});
+}
+
+Result<GraphTexture> CreateReflectionCaptureBlackArray(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCubeArray;
+    desc.width = 1;
+    desc.height = 1;
+    desc.arraySize = 1;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "ReflectionCaptureBlackArray");
+    if (!texture) {
+        return SkyGraphFailure<GraphTexture>("reflection black array", texture.Error());
+    }
+
+    const uint16 black[CubeFaceCount * 4] = {};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(black), sizeof(black)));
+        !uploaded) {
+        return SkyGraphFailure<GraphTexture>("reflection black array", uploaded.Error());
+    }
+
+    return texture;
+}
+
+Result<GraphTexture> CreateReflectionCaptureScratch(RenderGraph& graph, uint32 size) noexcept {
+    if (!ValidSkyCubeSize(size, "reflection capture")) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = size;
+    desc.height = size;
+    desc.mipLevels = SkyLightCubeMipCount(size);
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto scratch = graph.CreateTexture(desc, "ReflectionCaptureCube");
+    if (!scratch) {
+        return SkyGraphFailure<GraphTexture>("reflection capture", scratch.Error());
+    }
+
+    return scratch;
+}
+
+graphics::TextureDesc ReflectionCaptureArrayDesc(uint32 size, uint32 cubes) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCubeArray;
+    desc.width = size;
+    desc.height = size;
+    desc.arraySize = cubes;
+    desc.mipLevels = SkyLightCubeMipCount(size);
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    return desc;
+}
+
+GraphImportOptions ReflectionCaptureArrayImportOptions(uint32 size, uint32 cubes) noexcept {
+    const graphics::TextureDesc desc = ReflectionCaptureArrayDesc(size, cubes);
+    GraphImportOptions options;
+    options.mipLevels = desc.mipLevels;
+    options.slices = graphics::TextureSliceCount(desc);
+    return options;
+}
+
+Result<void> AddReflectionCaptureFacePass(RenderGraph& graph, PipelineCache& cache,
+                                          ShaderSet& shaders, const SkyLightShaders& opened,
+                                          const ReflectionCaptureFaceInputs& inputs) noexcept {
+    if (inputs.bindings == nullptr || inputs.face >= CubeFaceCount ||
+        !ValidSkyCubeSize(inputs.size, "reflection capture face")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline =
+        SkyLightPipeline(cache, shaders, opened, ReflectionFaceIndex, "reflection face");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    auto write = SkyCubeWriteView(graph, inputs.scratch, 0);
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!write || parameters == nullptr) {
+        return SkyGraphFailure<void>("reflection face",
+                                     !write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->captureSceneColor.texture = inputs.sceneColor;
+    parameters->captureSceneDepth.texture = inputs.sceneDepth;
+    parameters->captureTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(inputs.sceneColor, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.sceneDepth, graphics::ResourceAccess::SrvCompute)
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    SkyLightRecord record(*inputs.bindings);
+    record.what = "reflection face";
+    record.constants.capture = {static_cast<float>(inputs.size), 1.0f, 0.0f, 0.0f};
+    record.constants.reflection = {static_cast<float>(inputs.face), inputs.nearPlane,
+                                   inputs.skyLightPresent ? 1.0f : 0.0f,
+                                   inputs.skyDistanceThreshold};
+    record.groups = GroupCountFor(inputs.size, inputs.size, SkyLightGroupSide, SkyLightGroupSide);
+    return AddSkyLightPass(graph, opened, ReflectionFaceIndex, pipeline.Value(), accesses,
+                           parameters, record, ReflectionFacePassName);
+}
+
+Result<void> AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache& cache,
+                                              ShaderSet& shaders, const SkyLightShaders& opened,
+                                              const SharedConstantBindings& bindings,
+                                              GraphTexture scratch, uint32 size,
+                                              GraphTexture cubeArray, uint32 slot) noexcept {
+    if (!ValidSkyCubeSize(size, "reflection filter")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyFilterIndex, "reflection filter");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    const uint32 mipCount = SkyLightCubeMipCount(size);
+    auto source = graph.CreateTextureView(scratch, graphics::TextureViewDesc{});
+    if (!source) {
+        return SkyGraphFailure<void>("reflection filter", source.Error());
+    }
+
+    for (uint32 mip = 0; mip < mipCount; ++mip) {
+        // 대상은 cube array의 slot 층 6개(2D 배열 view — 필터 CS의 cubeTarget)다.
+        graphics::TextureViewDesc writeDesc;
+        writeDesc.firstMip = mip;
+        writeDesc.mipCount = 1;
+        writeDesc.firstSlice = slot * CubeFaceCount;
+        writeDesc.sliceCount = CubeFaceCount;
+        writeDesc.access = graphics::ViewAccess::ReadWrite;
+        writeDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
+        auto write = graph.CreateTextureView(cubeArray, writeDesc);
+        SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+        if (!write || parameters == nullptr) {
+            return SkyGraphFailure<void>("reflection filter",
+                                         !write ? write.Error() : ErrorCode::OutOfMemory);
+        }
+
+        parameters->cubeSource.view = source.Value();
+        parameters->cubeSource.sampler =
+            SamplerOverride::Of(SkyClampSampler(graphics::Filter::Trilinear));
+        parameters->cubeTarget.view = write.Value();
+        GraphPassAccesses accesses(graph);
+        accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        const uint32 mipSize = size >> mip;
+        SkyLightRecord record(bindings);
+        record.what = "reflection filter";
+        record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
+        record.groups.z = CubeFaceCount;
+        if (auto added = AddSkyLightPass(graph, opened, SkyFilterIndex, pipeline.Value(), accesses,
+                                         parameters, record, ReflectionFilterPassName);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCache& cache,
+                                                 ShaderSet& shaders, const SkyLightShaders& opened,
+                                                 const SharedConstantBindings& bindings,
+                                                 GraphTexture source, GraphTexture target,
+                                                 uint32 cubes, uint32 size) noexcept {
+    if (cubes == 0 || !ValidSkyCubeSize(size, "reflection copy")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline =
+        SkyLightPipeline(cache, shaders, opened, ReflectionCopyIndex, "reflection copy");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    const uint32 mipCount = SkyLightCubeMipCount(size);
+    for (uint32 mip = 0; mip < mipCount; ++mip) {
+        graphics::TextureViewDesc readDesc;
+        readDesc.firstMip = mip;
+        readDesc.mipCount = 1;
+        readDesc.firstSlice = 0;
+        readDesc.sliceCount = cubes * CubeFaceCount;
+        readDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
+        graphics::TextureViewDesc writeDesc = readDesc;
+        writeDesc.access = graphics::ViewAccess::ReadWrite;
+        auto read = graph.CreateTextureView(source, readDesc);
+        auto write = graph.CreateTextureView(target, writeDesc);
+        SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+        if (!read || !write || parameters == nullptr) {
+            return SkyGraphFailure<void>("reflection copy", !read    ? read.Error()
+                                                            : !write ? write.Error()
+                                                                     : ErrorCode::OutOfMemory);
+        }
+
+        parameters->copySource.view = read.Value();
+        parameters->cubeTarget.view = write.Value();
+        GraphPassAccesses accesses(graph);
+        accesses.TextureView(read.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        const uint32 mipSize = size >> mip;
+        SkyLightRecord record(bindings);
+        record.what = "reflection copy";
+        record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
+        record.groups.z = cubes * CubeFaceCount;
+        if (auto added = AddSkyLightPass(graph, opened, ReflectionCopyIndex, pipeline.Value(),
+                                         accesses, parameters, record, ReflectionCopyPassName);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

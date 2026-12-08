@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditingListener.h>
+#include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
 #include <EditorBackend/RegistryEditing.h>
@@ -18,8 +19,8 @@ namespace rocks::editor {
 // 추적기(19.3절)와 집합의 닫기 guard가 된다. 그래서 편집이 dirty를 두고(저장 뒤 undo도 fence로
 // 정확히), 서비스·명령이 집합을 직접 닫아도 기록부와 문서가 정리된다. 열린 에셋 패키지마다
 // 문서(AssetDocument) 하나를 소유하고 EditDocuments에 등록한다. 쓴 경로의 override를
-// 기록한다(Undo가 아닌 확정 편집 — RuntimeClassMetadata A5b, dirty는 기록부가 둔다). 소유 스레드
-// 전용이다.
+// 기록한다(Undo가 아닌 확정 편집 — RuntimeClassMetadata A5b, dirty는 기록부가 둔다). 자동 저장
+// 참여자다(19.7절 — `Autosave()`를 AutosaveService::AddParticipant에 건다). 소유 스레드 전용이다.
 //
 // 수명: 집합이 Initialize된 뒤 만들고 집합·documents보다 먼저 부순다. 소멸자가 guard·추적기를 떼고
 // 문서를 닫는다(끌기가 남은 문서는 Fatal — 셸이 먼저 끌기를 끝낸다).
@@ -32,7 +33,8 @@ namespace rocks::editor {
 //   (void)editing.Save(heroId, lock);
 class ROCKS_EDITORBACKEND_API AssetEditing final : private PackageDirtyTracker,
                                                    private EditorPackageCloseGuard,
-                                                   private EditObserver {
+                                                   private EditObserver,
+                                                   private AutosaveParticipant {
 public:
     AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
                  TransactionLimits limits = {}) noexcept;
@@ -60,6 +62,16 @@ public:
 
     TransactionHistory& History() noexcept {
         return editing_.History();
+    }
+
+    // 자동 저장 참여자다(19.7절): 시작했고 기록부가 쉬지 않거나(열린 Transaction·적용·통지 중)
+    // 문서 닫기 통지 중이거나 어느 문서에 끝나지 않은 명령 끌기가 있으면 미룬다. 에셋 패키지는
+    // 집합의 WriteCopy가 쓰므로 레벨을 갖지 않는다.
+    //
+    // 사용 예:
+    //   (void)autosave.AddParticipant(editing.Autosave());
+    AutosaveParticipant& Autosave() noexcept {
+        return *this;
     }
 
     // 열린 패키지 id의 문서다(이미 있으면 그것 — UE FindEditorForAsset). 읽기 전용 패키지는 문서도
@@ -100,6 +112,22 @@ public:
     Result<void> ClosePackage(AssetId id, bool discard,
                               AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id를 디스크에서 다시 읽는다(19.5절 다시 열기 — 외부 변경 반영). 닫을 집합은 id와
+    // 그것을 전이적으로 참조하는 열린 패키지다(EditorPackageSet::Referencers). 그 집합을 함께
+    // 닫고(guard가 기록부를 Reset하고 그 문서를 닫는다) 파일이 있던 것을 id 순으로 다시 연다(이미
+    // 다른 것의 의존으로 열렸으면 건너뛴다). 새 handle이 생기므로 화면은 문서를 다시 연다. 닫을
+    // 집합의 저장하지 않은 새 패키지는 버린다(다시 열지 않는다). warnings에는 열기 경고가 붙는다.
+    // 오류: 시작 전 NotReady, 열리지 않음 NotFound, id가 저장하지 않은 새 패키지 InvalidArgument,
+    // 닫을 집합에 dirty가 있는데 discard 거짓 InvalidArgument(진단 asset = id, related = 첫 dirty —
+    // id 순), 앞검사 Busy(기록부 CheckIdle, 닫을 집합 문서의 끌기), Referencers·닫기의
+    // 오류(아무것도 닫지 않았거나 닫기 규칙대로), 다시 열기의 오류(그 failure — 멈춘 뒤 남은 것은
+    // 닫힌 채).
+    //
+    // 사용 예(외부 변경 — 깨끗한 패키지):
+    //   if (auto reloaded = editing.Reload(heroId, false); !reloaded) { ... }
+    Result<void> Reload(AssetId id, bool discard, Array<EditorWarning>* warnings = nullptr,
+                        AssetDiagnostic* failure = nullptr) noexcept;
+
     // 문서 수명 구독자다. 오류: 이미 있으면 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> AddListener(AssetEditingListener& listener) noexcept;
     void RemoveListener(AssetEditingListener& listener) noexcept;
@@ -115,10 +143,19 @@ private:
     Result<void> CheckClose(Span<const AssetId> ids) noexcept override;
     void OnClosed(Span<const AssetId> ids) noexcept override;
 
+    // AutosaveParticipant(19.7절).
+    bool AutosaveBlocked() noexcept override;
+
     // EditObserver: Undo가 아닌 확정 쓰기의 경로를 override로 기록한다.
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
     void OnAfterEdit(const EditBatch& batch) noexcept override;
     void OnEditCancelled(const EditBatch& batch) noexcept override;
+
+    // id와 그것을 전이적으로 참조하는 열린 패키지를 out(id 순)에 둔다.
+    Result<void> CollectReferencers(AssetId id, Array<AssetId>& out) noexcept;
+
+    // ids 문서의 끌기가 있으면 Busy다.
+    Result<void> CheckDrags(Span<const AssetId> ids) const noexcept;
 
     // documents_의 index를 찾는다(없으면 Size()).
     usize IndexOf(AssetId id) const noexcept;
@@ -132,6 +169,8 @@ private:
     RegistryEditing editing_;
     Array<UniquePtr<AssetDocument>> documents_;
     Array<AssetEditingListener*> listeners_;
+    // 문서 닫기 통지 중이다(그 안의 문서·패키지 연산은 Busy, 구독 바꾸기는 Fatal).
+    uint32 notifying_ = 0;
     bool observing_ = false;
     bool started_ = false;
 };

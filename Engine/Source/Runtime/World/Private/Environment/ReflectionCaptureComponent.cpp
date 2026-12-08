@@ -6,6 +6,8 @@
 #include <World/Environment/ReflectionSourceType.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Lights/RenderLightScene.h>
+#include <World/World.h>
 
 // 반사 캡처 기반 컴포넌트다(Docs/Design/EngineRuntime 27.6절, D5).
 namespace rocks {
@@ -69,6 +71,57 @@ void ReflectionCaptureComponent::SetFiniteFarPlane(bool finite) noexcept {
 void ReflectionCaptureComponent::SetRuntimeCapture(bool runtime) noexcept {
     runtimeCapture_ = runtime;
     MarkRenderStateDirtyIfPresent();
+}
+
+bool ReflectionCaptureComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
+}
+
+Result<void> ReflectionCaptureComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return SceneComponent::CreateSystemState(kind);
+    }
+
+    // 보이는 capture만 장면에 넣는다(UE OnRegister·bVisible).
+    RenderLightScene* scene = HasWorld() ? GetWorld().GetRenderLightScene() : nullptr;
+    if (scene == nullptr || !IsVisible()) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddLight(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    renderCaptureIndex_ = added.Value().index;
+    renderCaptureGeneration_ = added.Value().generation;
+    return Result<void>::Success();
+}
+
+void ReflectionCaptureComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        SceneComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (renderCaptureGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RemoveLight(SlotHandle{renderCaptureIndex_, renderCaptureGeneration_});
+        }
+    }
+
+    renderCaptureIndex_ = 0;
+    renderCaptureGeneration_ = 0;
+}
+
+void ReflectionCaptureComponent::OnTransformUpdated() noexcept {
+    SceneComponent::OnTransformUpdated();
+    // 위치·상자 변환이 셰이딩 값과 capture 시점이라 값 교체로 보낸다(렌더러가 다시 찍는다).
+    if (renderCaptureGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->MarkLightValuesDirty(SlotHandle{renderCaptureIndex_, renderCaptureGeneration_});
+        }
+    }
 }
 
 Result<void> ReflectionCaptureComponent::SetMaxViewDistance(float distance) noexcept {

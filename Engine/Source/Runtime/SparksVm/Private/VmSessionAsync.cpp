@@ -448,6 +448,8 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     entry.random = execution_.random_;
     // 재개 중인 하위 실행이 다시 정지하면 부모 묶음의 하위 대기를 이 자리로 잇는다.
     entry.childWait = currentChildWait_;
+    // Start 실행: Start hook 조각이나 그 재개가 루트 실행으로 정지했다(하위 실행 제외).
+    entry.start = currentStart_ && currentChildWait_ == 0;
     entry.depthOffset = execution_.depthBase_;
     uint32 childIndex = NoBytecodeIndex;
     if (currentChildWait_ != 0 && DecodeWait(currentChildWait_, childIndex)) {
@@ -455,9 +457,7 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     }
 
     entry.live = true;
-    if (entry.instance < instances_.Size()) {
-        ++instances_[entry.instance].suspendedCount;
-    }
+    CountSuspended(entry);
 
     if (cancelNext_) {
         cancelNext_ = false;
@@ -564,11 +564,10 @@ VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRe
     entry.order = waits_[index].order;
     entry.random = execution_.random_;
     entry.childWait = handle;
+    entry.start = false; // 하위 실행은 Start 실행이 아니다
     entry.depthOffset = execution_.depthBase_ + static_cast<uint32>(boundary);
     entry.live = true;
-    if (entry.instance < instances_.Size()) {
-        ++instances_[entry.instance].suspendedCount;
-    }
+    CountSuspended(entry);
 
     if (cancelNext_) {
         cancelNext_ = false;
@@ -611,12 +610,33 @@ void VmSession::ReleaseSuspended(Suspended& entry) noexcept {
     entry.refs.Empty();
     entry.buffers.Empty();
     entry.childWait = 0;
-    if (entry.live && entry.instance < instances_.Size() &&
-        instances_[entry.instance].suspendedCount > 0) {
-        --instances_[entry.instance].suspendedCount;
+    if (entry.live) {
+        UncountSuspended(entry);
     }
 
     entry.live = false;
+}
+
+void VmSession::CountSuspended(Suspended& entry) noexcept {
+    if (entry.instance >= instances_.Size()) {
+        entry.start = false;
+        return;
+    }
+
+    ++instances_[entry.instance].suspendedCount;
+    if (entry.start) {
+        ++instances_[entry.instance].startCount;
+    }
+}
+
+void VmSession::UncountSuspended(Suspended& entry) noexcept {
+    if (entry.instance < instances_.Size()) {
+        Instance& owner = instances_[entry.instance];
+        owner.suspendedCount -= owner.suspendedCount > 0 ? 1 : 0;
+        owner.startCount -= entry.start && owner.startCount > 0 ? 1 : 0;
+    }
+
+    entry.start = false;
 }
 
 namespace {
@@ -919,6 +939,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentHandlerModule_ = entry.handlerModule;
     currentHandler_ = entry.handler;
     currentChildWait_ = childWait;
+    const bool start = entry.start; // 재개한 Start 실행이 다시 정지하면 같은 실행이다
     entry.frames.Empty();
     entry.generations.Empty();
     entry.held.Empty();
@@ -926,10 +947,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     entry.refs.Empty();
     entry.buffers.Empty();
     entry.childWait = 0;
-    if (entry.instance < instances_.Size() && instances_[entry.instance].suspendedCount > 0) {
-        --instances_[entry.instance].suspendedCount;
-    }
-
+    UncountSuspended(entry);
     entry.live = false;
     uint32 childIndex = NoBytecodeIndex;
     if (childWait != 0 && DecodeWait(childWait, childIndex)) {
@@ -941,7 +959,9 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentDepth_ = depth;
     currentRoot_ = root;
     execution_.depthBase_ = depthOffset;
+    currentStart_ = start;
     auto continued = execution_.Continue(FragmentLimits(false));
+    currentStart_ = false;
     execution_.depthBase_ = 0;
     currentInstance_ = NoBytecodeIndex;
     currentPublisher_ = 0;
@@ -1183,6 +1203,16 @@ Result<void> VmSession::ResumeDone(bool fixedPhase) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> VmSession::BeginFrame() noexcept {
+    if (closed_ || execution_.running_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ++frame_;
+    frameBegun_ = true;
+    return Result<void>::Success();
+}
+
 Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) noexcept {
     if (closed_ || execution_.running_ || !math::IsFinite(gameDelta) || !math::IsFinite(uiDelta) ||
         gameDelta < 0.0 || uiDelta < 0.0) {
@@ -1215,7 +1245,13 @@ Result<void> VmSession::Advance(double gameDelta, double uiDelta, bool paused) n
         }
     }
 
-    ++frame_;
+    // BeginFrame이 연 프레임이면 이미 올렸다(재개 단계 앞에서 등록한 대기는 다음 프레임 — SL
+    // 6.1절).
+    if (!frameBegun_) {
+        ++frame_;
+    }
+
+    frameBegun_ = false;
     gameTime_ += gameDelta;
     uiTime_ += uiDelta;
     for (uint32 index = 0; index < waits_.Size(); ++index) {

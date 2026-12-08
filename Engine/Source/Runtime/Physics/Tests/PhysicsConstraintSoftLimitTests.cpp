@@ -3,42 +3,19 @@
 // 양쪽, swing 한 축·두 축), 진동 주기(√k), 스텝이 풀 수 없는 강성(ωdt ≥ π)은 hard — UE 기본 값은
 // 팔이 긴 진자도 튕기지 않고 멈춤, 감쇠만 있는 damper, 구속 토크 읽기에 spring 몫, Locked·hard 축은
 // 그대로, 근사 Warning 없음. Jolt 장면을 직접 만들므로 Monolithic 시험(EngineTests)에서만 돈다.
-#include "../Private/JoltPhysicsScene.h"
-
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
-#include <Core/Math/MathUtility.h>
-#include <Core/Memory/SystemAllocator.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Physics/PhysicsSettings.h>
-#include <TestSupport/Test.h>
-#include <World/Physics/BodyCreateDesc.h>
-#include <World/Physics/BodyForce.h>
-#include <World/Physics/PhysicsConstraintDesc.h>
+#include "PhysicsConstraintSoftScene.h"
 
 using namespace rocks;
 namespace physics_constraint_soft_limit_tests_file {
 
+using namespace physics_constraint_soft_scene;
+
 namespace {
 
-constexpr double StepSeconds = 1.0 / 60.0;
 // 임계 감쇠에 가까운 spring이 정적 값에 닿는 데 넉넉한 스텝 수다(느린 모드 시간 상수 0.1초).
 constexpr int SettleSteps = 240;
 // 진동 시험에서 첫 한계 진입·이탈을 기다리는 최대 스텝 수다.
 constexpr int OscillationMaxSteps = 240;
-constexpr uint32 TestMaxBodies = 64;
-constexpr uint32 TestMaxBodyPairs = 256;
-constexpr uint32 TestMaxContactConstraints = 256;
-constexpr uint32 TestTempAllocatorBytes = 4u * 1024u * 1024u;
-constexpr double SphereRadius = 20.0;
-constexpr double BodySpacing = 500.0; // cm(body끼리 닿지 않는 간격)
-constexpr double BodyHeight = 200.0;  // cm
-// 균일한 구의 관성 계수다(I = 2/5 · m · r²).
-constexpr double SolidSphereInertiaFactor = 0.4;
-// UE 장면 배율이다(Chaos SoftAngularStiffnessScale·SoftAngularDampingScale — 시험이 기대를 직접
-// 센다).
-constexpr double UeAngularStiffnessScale = 100000.0;
-constexpr double UeAngularDampingScale = 1000.0;
 // 정적 처짐 시험: 낮은 강성(k = 200/s²)과 임계에 가까운 감쇠(c = 30/s, 임계 2√k ≈ 28)다(UE 값).
 constexpr double SoftStiffness = 0.002;
 constexpr double SoftDamping = 0.03;
@@ -77,152 +54,6 @@ constexpr double GravityZ = -980.0; // cm/s²(PhysicsSettings 기본값)
 // 되튐 판정: 한계에 닿은 뒤 한계 안으로 이만큼(rad) 넘게 돌아가면 되튄 것이다(속도 단계 spring으로
 // 풀면 0.03 rad 넘게 돌아간다).
 constexpr double BounceAngleTolerance = 0.01;
-constexpr uint64 FakeRegistry = 1;
-constexpr uint32 FakeGeneration = 1;
-
-PhysicsSettings TestSettings() noexcept {
-    PhysicsSettings settings;
-    settings.maxBodies = TestMaxBodies;
-    settings.maxBodyPairs = TestMaxBodyPairs;
-    settings.maxContactConstraints = TestMaxContactConstraints;
-    settings.tempAllocatorBytes = TestTempAllocatorBytes;
-    return settings;
-}
-
-bool Near(double value, double expected, double tolerance) noexcept {
-    return math::Abs(value - expected) <= tolerance;
-}
-
-Transform At(const Vec3d& translation) noexcept {
-    return Transform(Quatd::Identity(), translation, Vec3d::One());
-}
-
-ConstraintSoftLimit Soft(double stiffness, double damping) noexcept {
-    return ConstraintSoftLimit{true, stiffness, damping, 0.0};
-}
-
-// 시험 동안 Physics 범주 Warning 이상 기록을 센다(근사 Warning이 없어졌는지 — 8.4절).
-struct PhysicsWarningCapture {
-    PhysicsWarningCapture() noexcept : logs(logAllocator, Config()), installed(logs) {
-        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
-    }
-
-    static LogSystemConfig Config() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Warning;
-        return config;
-    }
-
-    uint32 Warnings() noexcept {
-        (void)logs.Pump();
-        return sink.physics;
-    }
-
-    class Sink final : public RuntimeLogSink {
-    public:
-        Result<void> Write(const LogEvent& event) noexcept override {
-            if (event.level >= LogLevel::Warning && event.category == "Physics") {
-                ++physics;
-            }
-
-            return Result<void>::Success();
-        }
-
-        uint32 physics = 0;
-    };
-
-    Sink sink;
-    SystemAllocator logAllocator;
-    LogSystem logs;
-    LogInstallScope installed;
-    bool started = false;
-};
-
-struct SoftScene {
-    SoftScene() noexcept : floating(allocator) {
-        floating.enableGravity = false;
-        floating.linearDamping = 0.0f;
-        floating.angularDamping = 0.0f;
-        auto created = physics::JoltPhysicsScene::Create(allocator, TestSettings(), nullptr);
-        if (created) {
-            scene = Move(created.Value());
-            scene->SetSimulates(true);
-        }
-    }
-
-    // 떨어져 뜬 구 하나다(column번째 자리, 중력·감쇠 없음).
-    PhysicsBodyHandle Sphere(int column) noexcept {
-        const BodyShapeElement element = BodyShapeElement::Sphere(SphereRadius);
-        BodyCreateDesc desc;
-        desc.component = ObjectHandle{FakeRegistry, ++tags, FakeGeneration};
-        desc.actor = desc.component;
-        desc.geometry = Span<const BodyShapeElement>(&element, 1);
-        desc.worldTransform.translation =
-            Vec3d(static_cast<double>(column) * BodySpacing, 0.0, BodyHeight);
-        desc.motion = BodyMotion::Dynamic;
-        desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
-        desc.settings = &floating;
-        auto created = scene->CreateBody(desc);
-        CHECK(created);
-        return created ? created.Value() : PhysicsBodyHandle{};
-    }
-
-    // body를 지금 자리에서 월드에 묶는다(frame = body 원점 — 선형 Locked가 질량 중심을 잡는다).
-    PhysicsConstraintHandle Anchor(PhysicsBodyHandle body,
-                                   const ConstraintLimits& limits) noexcept {
-        PhysicsConstraintDesc desc;
-        desc.child = body;
-        desc.parentFrame = At(Read(body).location);
-        desc.limits = limits;
-        auto created = scene->CreateConstraint(desc);
-        CHECK(created);
-        return created ? created.Value() : PhysicsConstraintHandle{};
-    }
-
-    // 모든 고정 스텝에 작용하는 토크다(EndFrame을 부르지 않는다 — 7.1.17절).
-    void Torque(PhysicsBodyHandle body, const Vec3d& torque) noexcept {
-        BodyForce force;
-        force.kind = BodyForceKind::Torque;
-        force.value = torque;
-        force.everyFixedStep = true;
-        scene->ApplyBodyForce(body, force);
-    }
-
-    void Steps(int count) noexcept {
-        for (int step = 0; step < count; ++step) {
-            CHECK(scene->Step(static_cast<float>(StepSeconds)));
-        }
-    }
-
-    BodyKinematics Read(PhysicsBodyHandle body) noexcept {
-        auto read = scene->ReadKinematics(body);
-        CHECK(read);
-        return read ? read.Value() : BodyKinematics{};
-    }
-
-    ConstraintState State(PhysicsConstraintHandle constraint) noexcept {
-        auto read = scene->ReadConstraint(constraint);
-        CHECK(read);
-        return read ? read.Value() : ConstraintState{};
-    }
-
-    // 구의 질량 중심 관성(kg·cm²)이다. 각 한계 part의 유효 관성이다(부모는 월드).
-    double Inertia(PhysicsBodyHandle body) noexcept {
-        return SolidSphereInertiaFactor * Read(body).mass * SphereRadius * SphereRadius;
-    }
-
-    // UE soft 강성으로 한계 밖 각 beyond를 만드는 토크 크기(kg·cm²/s²)다: τ = I · k · C(가속도
-    // 방식).
-    double TorqueFor(PhysicsBodyHandle body, double ueStiffness, double beyond) noexcept {
-        return Inertia(body) * ueStiffness * UeAngularStiffnessScale * beyond;
-    }
-
-    SystemAllocator allocator;
-    BodySettings floating;
-    UniquePtr<physics::JoltPhysicsScene> scene;
-    uint32 tags = 0;
-};
 
 // soft 한계에 처음 들어간 뒤 다시 나올 때까지의 시간(초)이다. 한계 안은 힘이 없으므로(감쇠 없는
 // 뜬 구) 들어가기 전 각속도는 그대로다.

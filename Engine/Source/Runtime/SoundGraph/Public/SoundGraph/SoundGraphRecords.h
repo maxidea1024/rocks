@@ -74,7 +74,7 @@ struct SoundTransmitProperties {
     explicit SoundTransmitProperties(Allocator& allocator) noexcept : address(allocator) {
     }
 
-    ROCKS_PROPERTY() String address;
+    ROCKS_PROPERTY(Edit, Category = "Transmit") String address;
 };
 
 // 그래프 값 출력 노드(Sound.ValueOutput.*)의 속성이다(이름 — 출력 감시가 이 이름으로 찾는다,
@@ -86,7 +86,7 @@ struct SoundGraphOutputProperties {
     explicit SoundGraphOutputProperties(Allocator& allocator) noexcept : name(allocator) {
     }
 
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Output") String name;
 };
 
 // 그래프 입력 노드(Sound.Input.*)의 속성이다(파라미터 이름과 기본값 — 3.57.6절).
@@ -98,7 +98,7 @@ struct SoundGraphInputProperties {
         : name(allocator), stringValue(allocator), arrayValue(allocator) {
     }
 
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Input") String name;
     ROCKS_PROPERTY() float floatValue = 0.0f;
     ROCKS_PROPERTY() int32 intValue = 0;
     ROCKS_PROPERTY() bool boolValue = false;
@@ -119,7 +119,7 @@ struct SoundVariableProperties {
         : name(allocator), stringValue(allocator), arrayValue(allocator) {
     }
 
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Variable") String name;
     ROCKS_PROPERTY() float floatValue = 0.0f;
     ROCKS_PROPERTY() int32 intValue = 0;
     ROCKS_PROPERTY() bool boolValue = false;
@@ -135,7 +135,11 @@ ROCKS_STRUCT()
 struct SoundArrayRandomProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 sharedStateBehavior = 1;
+    ROCKS_PROPERTY(
+        Edit, Category = "Random Get", Min = 0, Max = 2,
+        Help = "Which nodes share the no-repeat history: 0 this node only, 1 this node across "
+               "graph instances (default), 2 every node reading the same array data.")
+    int32 sharedStateBehavior = 1;
 };
 
 // Super Oscillator 노드(Sound.SuperOscillator.*)의 속성이다(UE 생성자 핀 — voice 수 [1, 16], 모양
@@ -144,8 +148,10 @@ ROCKS_STRUCT()
 struct SoundSuperOscillatorProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 voices = 3;
-    ROCKS_PROPERTY() int32 waveshape = 0;
+    ROCKS_PROPERTY(Edit, Category = "Super Oscillator", Min = 1, Max = 16) int32 voices = 3;
+    ROCKS_PROPERTY(Edit, Category = "Super Oscillator", DisplayName = "Type", Min = 0, Max = 3,
+                   Help = "0 Sine, 1 Saw, 2 Triangle, 3 Square.")
+    int32 waveshape = 0;
 };
 
 // Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
@@ -154,7 +160,8 @@ ROCKS_STRUCT()
 struct SoundDelayProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float maxDelayTime = 5.0f;
+    ROCKS_PROPERTY(Edit, Category = "Delay", Min = 0.001, Max = 1000, Units = "Seconds")
+    float maxDelayTime = 5.0f;
 };
 
 // Stereo Delay 노드의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time 기본 2.5, [0.001,
@@ -163,7 +170,8 @@ ROCKS_STRUCT()
 struct SoundStereoDelayProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float maxDelayTime = 2.5f;
+    ROCKS_PROPERTY(Edit, Category = "Stereo Delay", Min = 0.001, Max = 1000, Units = "Seconds")
+    float maxDelayTime = 2.5f;
 };
 
 // Grain Delay 노드의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time 기본 2, [0.001, 1000]으로
@@ -172,7 +180,8 @@ ROCKS_STRUCT()
 struct SoundGrainDelayProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float maxDelayTime = 2.0f;
+    ROCKS_PROPERTY(Edit, Category = "Grain Delay", Min = 0.001, Max = 1000, Units = "Seconds")
+    float maxDelayTime = 2.0f;
 };
 
 // Modulator Value 노드(Sound.ModulatorValue)의 속성이다(ControlModulator 에셋 id — 0이면 없음,
@@ -204,7 +213,9 @@ struct SoundBeatClockProperties {
     explicit SoundBeatClockProperties(Allocator& allocator) noexcept : clock(allocator) {
     }
 
-    ROCKS_PROPERTY() String clock;
+    ROCKS_PROPERTY(Edit, Category = "Beat Clock",
+                   Help = "Name of the beat clock in the playing scene. Empty outputs nothing.")
+    String clock;
 };
 
 // 신호 버스 Read·Write 노드(Sound.SignalBusRead.*·Sound.SignalBusWrite.*)의 속성이다(SignalBus

@@ -1,0 +1,477 @@
+#include <ScriptRuntime/ScriptRuntime.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Platform/Memory.h>
+#include "ScriptClasses.h"
+
+// 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b): World 수명 dispatch가
+// Sparks 클래스의 lifecycle 칸으로 부르는 hook을 VM hook으로 옮기고, Start 상태 기계·스크립트 단계
+// 키·완료 관찰자를 맡는다.
+
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptLifecycle{"ScriptRuntime"};
+
+sparks::BytecodeHookKind VmHookKind(ExternalLifecycleHook hook) noexcept {
+    switch (hook) {
+    case ExternalLifecycleHook::Awake:
+        return sparks::BytecodeHookKind::Awake;
+    case ExternalLifecycleHook::Enable:
+        return sparks::BytecodeHookKind::Enable;
+    case ExternalLifecycleHook::Start:
+        return sparks::BytecodeHookKind::Start;
+    case ExternalLifecycleHook::Tick:
+        return sparks::BytecodeHookKind::Tick;
+    case ExternalLifecycleHook::FixedTick:
+        return sparks::BytecodeHookKind::FixedTick;
+    case ExternalLifecycleHook::LateTick:
+        return sparks::BytecodeHookKind::LateTick;
+    case ExternalLifecycleHook::Disable:
+        return sparks::BytecodeHookKind::Disable;
+    case ExternalLifecycleHook::Destroy:
+    case ExternalLifecycleHook::Count:
+        break;
+    }
+
+    return sparks::BytecodeHookKind::Destroy;
+}
+
+bool IsFault(const sparks::VmCallResult& result) noexcept {
+    return result.outcome == sparks::VmOutcome::Faulted;
+}
+
+} // namespace
+
+// 바깥 진입 하나의 범위다: 끝에서 필드 통지와 관찰자 대기열을 비운다(VM 실행 밖).
+struct ScriptLifecycleEntry {
+    explicit ScriptLifecycleEntry(ScriptRuntime& owner) noexcept : runtime(owner) {
+        ++runtime.lifecycleDepth_;
+    }
+
+    ~ScriptLifecycleEntry() noexcept {
+        runtime.EndLifecycleEntry();
+    }
+
+    ScriptLifecycleEntry(const ScriptLifecycleEntry&) = delete;
+    ScriptLifecycleEntry& operator=(const ScriptLifecycleEntry&) = delete;
+
+    ScriptRuntime& runtime;
+};
+
+Result<ExternalLifecycleOutcome>
+ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
+    using Out = Result<ExternalLifecycleOutcome>;
+    // 중첩 거부: VM 실행 중(native 호출 안)의 수명 진입은 host 계약 밖이다(SL World.Spawn의 중첩은
+    // EI4 — World가 Warning·계수, 생성 hook이면 생성 실패, Enable이면 전달 안 됨).
+    if (session_.Running()) {
+        return Out::Failure(ErrorCode::WrongContext);
+    }
+
+    auto encoded = host_.ToVm(handle);
+    if (!encoded) {
+        return Out::Failure(encoded.Error());
+    }
+
+    const uint64 vm = encoded.Value();
+    const uint32 instance = session_.Find(vm);
+    InstanceState* state = instances_.Find(vm);
+    if (instance == sparks::NoBytecodeIndex || state == nullptr) {
+        // Detach 뒤(Destroy·spawn 실패 — 회수 전): 할 일이 없다.
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    const sparks::BytecodeHookKind kind = VmHookKind(call.hook);
+    switch (call.hook) {
+    case ExternalLifecycleHook::Awake: {
+        // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다).
+        // 생성 hook의 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가
+        // spawn 실패 instance에 Destroy hook을 돌리지 않게).
+        if (call.fresh) {
+            auto initialized = Initialize(handle);
+            if (!initialized) {
+                ForgetInstance(vm);
+                return Out::Failure(initialized.Error());
+            }
+
+            if (IsFault(initialized.Value())) {
+                ForgetInstance(vm);
+                return Out::Success(ExternalLifecycleOutcome::Faulted);
+            }
+        }
+
+        // Awake fault는 늘 그 생성의 실패다(SL 8.3절 spawn 행 — 발행 폐기·Detach).
+        auto ran = session_.RunLifecycleHook(instance, kind, true, Span<const uint64>());
+        if (!ran) {
+            ForgetInstance(vm);
+            return Out::Failure(ran.Error());
+        }
+
+        if (IsFault(ran.Value())) {
+            ForgetInstance(vm);
+            return Out::Success(ExternalLifecycleOutcome::Faulted);
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+    case ExternalLifecycleHook::Enable: {
+        auto ran = session_.RunLifecycleHook(instance, kind, call.spawning, Span<const uint64>());
+        if (!ran) {
+            // 생성 묶음이면 생성 실패(떼고 돌려준다), 재활성화면 전달되지 않은 Enable이다(World가
+            // externalEnabled를 세우지 않는다 — b1a 보강).
+            if (call.spawning) {
+                ForgetInstance(vm);
+            }
+
+            return Out::Failure(ran.Error());
+        }
+
+        if (IsFault(ran.Value()) && call.spawning) {
+            ForgetInstance(vm);
+            return Out::Success(ExternalLifecycleOutcome::Faulted);
+        }
+
+        // 재활성화 fault는 VM이 격리했다(Done). 원하는 Start가 있으면 처음부터 다시 돈다 — 격리
+        // instance는 hook이 돌지 않아 Start가 끝난다(엔진 보류가 풀린다).
+        state = instances_.Find(vm);
+        if (state == nullptr) {
+            return Out::Success(ExternalLifecycleOutcome::Done);
+        }
+
+        state->enabled = true;
+        if (state->start == StartState::Wanted && !call.paused) {
+            if (auto started = RunStart(vm, instance, *state); !started) {
+                Log::Warning(LogScriptLifecycle,
+                             "Sparks Start could not run again on re-enable ({Error}); it stays "
+                             "wanted",
+                             ErrorCodeName(started.Error()));
+            }
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+    case ExternalLifecycleHook::Start: {
+        // pause 중 Start는 없다(SL 5.4절): 미뤘다가 RunWantedStarts가 돌린다. 엔진은 보류한다.
+        if (call.paused) {
+            state->startHeld = true;
+            SetStart(vm, *state, StartState::Wanted);
+            return Out::Success(ExternalLifecycleOutcome::Pending);
+        }
+
+        if (auto opened = OpenLifecycleStage(call); !opened) {
+            return Out::Failure(opened.Error());
+        }
+
+        if (auto started = RunStart(vm, instance, *state); !started) {
+            // 엔진은 오류를 끝남으로 본다(보류 없음 — World b1a). 다시 돌리지 않는다.
+            if (InstanceState* current = instances_.Find(vm); current != nullptr) {
+                SetStart(vm, *current, StartState::Done);
+            }
+
+            return Out::Failure(started.Error());
+        }
+
+        state = instances_.Find(vm);
+        if (state == nullptr || state->start == StartState::Done) {
+            return Out::Success(ExternalLifecycleOutcome::Done);
+        }
+
+        state->startHeld = true;
+        return Out::Success(ExternalLifecycleOutcome::Pending);
+    }
+    case ExternalLifecycleHook::Tick:
+    case ExternalLifecycleHook::LateTick:
+    case ExternalLifecycleHook::FixedTick: {
+        // FixedTick은 FixedStep이 연 단계에 속한다(SL 5.4절 4행).
+        if (call.hook != ExternalLifecycleHook::FixedTick) {
+            if (auto opened = OpenLifecycleStage(call); !opened) {
+                return Out::Failure(opened.Error());
+            }
+        }
+
+        const uint64 delta = platform::BitCast<uint64>(call.deltaSeconds);
+        auto ran = session_.RunLifecycleHook(instance, kind, false, Span<const uint64>(&delta, 1));
+        if (!ran) {
+            return Out::Failure(ran.Error());
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done); // fault는 VM이 Tick을 멈췄다
+    }
+    case ExternalLifecycleHook::Disable: {
+        auto ran = session_.RunLifecycleHook(instance, kind, false, Span<const uint64>());
+        // VM이 정지 실행을 취소했으면 진행 중이던 Start는 다시 활성화될 때 처음부터다(SL 5.1절).
+        // Start 상태는 VM 기준(StartExecutions)으로 맞춘다: 취소 전에 실패했으면 Running이 남는다.
+        state = instances_.Find(vm);
+        if (state != nullptr) {
+            state->enabled = false;
+            if (state->start == StartState::Running && session_.StartExecutions(instance) == 0) {
+                SetStart(vm, *state, StartState::Wanted);
+            }
+        }
+
+        if (!ran) {
+            Log::Error(LogScriptLifecycle,
+                       "Sparks Disable could not run ({Error}); the script instance may stay "
+                       "enabled in the VM",
+                       ErrorCodeName(ran.Error()));
+            return Out::Failure(ran.Error());
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+    case ExternalLifecycleHook::Destroy: {
+        // hook이 반환한 직후 Detach한다(SL 5.1절) — 오류여도 뗀다. 뒤의 release는 할 일이 없다.
+        auto ran = session_.RunLifecycleHook(instance, kind, false, Span<const uint64>());
+        ForgetInstance(vm);
+        if (!ran) {
+            return Out::Failure(ran.Error());
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+    case ExternalLifecycleHook::Count:
+        break;
+    }
+
+    return Out::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> ScriptRuntime::RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept {
+    static_cast<void>(state); // 호출 뒤 다시 찾는다(hook이 host 표를 바꿀 수 있다)
+    auto ran = session_.RunLifecycleHook(instance, sparks::BytecodeHookKind::Start, false,
+                                         Span<const uint64>());
+    if (!ran) {
+        return Result<void>::Failure(ran.Error());
+    }
+
+    InstanceState* current = instances_.Find(vm);
+    if (current == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 정지한 Start 실행이 남으면 진행 중, 아니면 끝(fault·격리로 돌지 않은 것 포함)이다.
+    SetStart(vm, *current,
+             session_.StartExecutions(instance) == 0 ? StartState::Done : StartState::Running);
+    return Result<void>::Success();
+}
+
+void ScriptRuntime::SetStart(uint64 vm, InstanceState& state, StartState next) noexcept {
+    bool listed = next == StartState::Wanted || next == StartState::Running;
+    if (listed && state.startSlot == NoStartSlot) {
+        // attach가 instance 수만큼 자리를 잡았다. 그래도 못 넣으면(계약 깨짐) 추적할 수 없으니 끝난
+        // 것으로 두고 엔진 보류를 푼다(Start가 영영 돌지 않거나 보류가 영영 남지 않게).
+        if (auto pushed = starts_.TryPushBack(vm); !pushed) {
+            Log::Error(LogScriptLifecycle,
+                       "Sparks Start work list could not grow ({Error}); the Start is treated as "
+                       "done so the engine stops holding it",
+                       ErrorCodeName(pushed.Error()));
+            next = StartState::Done;
+            listed = false;
+        } else {
+            state.startSlot = static_cast<uint32>(starts_.Size() - 1);
+        }
+    }
+
+    if (!listed && state.startSlot != NoStartSlot) {
+        // 뒤 항목과 바꿔 뺀다(옮겨 온 항목의 자리를 고친다).
+        const uint32 slot = state.startSlot;
+        static_cast<void>(starts_.TryRemoveAtSwap(slot));
+        if (slot < starts_.Size()) {
+            if (InstanceState* other = instances_.Find(starts_[slot]); other != nullptr) {
+                other->startSlot = slot;
+            }
+        }
+
+        state.startSlot = NoStartSlot;
+    }
+
+    // 엔진이 보류 중인 Start가 끝났다: 바깥 진입 끝에 관찰자에 알린다.
+    if (next == StartState::Done && state.startHeld) {
+        state.startHeld = false;
+        if (auto pushed = startsDone_.TryPushBack(state.object); !pushed) {
+            // 계약 깨짐(attach가 자리를 잡았다): 대기열 없이 바로 알린다(VM 실행 밖이다).
+            Log::Error(LogScriptLifecycle,
+                       "Sparks Start completion could not be queued ({Error}); notifying the "
+                       "engine immediately",
+                       ErrorCodeName(pushed.Error()));
+            if (startObserver_ != nullptr) {
+                startObserver_(startObserverUser_, state.object);
+            }
+        }
+    }
+
+    state.start = next;
+}
+
+Result<void> ScriptRuntime::OpenLifecycleStage(const ExternalLifecycleCall& call) noexcept {
+    // 스크립트 단계는 World phase 단위다(SL 5.4절): 같은 (프레임, phase, hook 종류)의 진입은 한
+    // 단계다(객체마다 열면 단계당 전달 상한·이월 반복 판정이 객체 수만큼 어긋난다).
+    const uint8 hook = static_cast<uint8>(call.hook);
+    if (stage_.open && stage_.frameIndex == call.frameIndex && stage_.phase == call.phase &&
+        stage_.hook == hook) {
+        return Result<void>::Success();
+    }
+
+    if (auto opened = session_.OpenPhase(); !opened) {
+        return opened;
+    }
+
+    stage_.frameIndex = call.frameIndex;
+    stage_.phase = call.phase;
+    stage_.hook = hook;
+    stage_.open = true;
+    ++stagesOpened_;
+    return Result<void>::Success();
+}
+
+void ScriptRuntime::ForgetInstance(uint64 vm) noexcept {
+    // 대기열에서 빼고(Flush가 사라진 instance를 보지 않게) instance를 뗀다.
+    for (usize at = 0; at < dirty_.Size(); ++at) {
+        if (dirty_[at] == vm) {
+            static_cast<void>(dirty_.TryRemoveAtSwap(at));
+            break;
+        }
+    }
+
+    if (InstanceState* state = instances_.Find(vm); state != nullptr) {
+        state->startHeld = false;
+        SetStart(vm, *state, StartState::None);
+        // 관찰자 대기열의 자리는 비운다(비우는 중일 수 있어 순서를 바꾸지 않는다).
+        for (ObjectHandle& done : startsDone_) {
+            done = done == state->object ? ObjectHandle{} : done;
+        }
+    }
+
+    static_cast<void>(instances_.Erase(vm));
+    // 실행 중 Detach는 계약 위반이다(host 상태만 지워지고 VM instance가 남는다).
+    if (auto detached = session_.Detach(session_.Find(vm)); !detached) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks script instance could not be detached ({Error}); it stays attached "
+                   "in the VM",
+                   ErrorCodeName(detached.Error()));
+    }
+}
+
+void ScriptRuntime::EndLifecycleEntry() noexcept {
+    if (lifecycleDepth_ > 1) {
+        --lifecycleDepth_;
+        return;
+    }
+
+    // 깊이를 쥔 채 비운다: 통지·콜백 안의 진입(엔진 handler → 활성 전환 등)은 비우지 않고, 그
+    // 쓰기·완료도 이 순회가 빌 때까지 같은 바깥 진입 안에서 낸다.
+    for (uint32 round = 0; !dirty_.IsEmpty() || !startsDone_.IsEmpty(); ++round) {
+        if (round == MaxFlushRounds) {
+            Log::Error(LogScriptLifecycle,
+                       "Sparks lifecycle entry kept producing notifications for {Rounds} rounds; "
+                       "the rest wait for the next entry",
+                       MaxFlushRounds);
+            break;
+        }
+
+        FlushFieldWrites();
+        for (usize at = 0; at < startsDone_.Size(); ++at) {
+            const ObjectHandle object = startsDone_[at];
+            if (!object.IsNull() && startObserver_ != nullptr) {
+                startObserver_(startObserverUser_, object);
+            }
+        }
+
+        startsDone_.Clear();
+    }
+
+    lifecycleDepth_ = 0;
+}
+
+Result<void> ScriptRuntime::BeginFrame() noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return session_.BeginFrame();
+}
+
+Result<void> ScriptRuntime::OpenStage() noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    stage_.open = false; // 단계 밖이 연 단계 — 뒤의 Tick·LateTick 진입이 다시 연다
+    return session_.OpenPhase();
+}
+
+Result<void> ScriptRuntime::Advance(double gameDelta, double uiDelta, bool paused) noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    stage_.open = false;
+    return session_.Advance(gameDelta, uiDelta, paused);
+}
+
+Result<void> ScriptRuntime::FixedStep() noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    stage_.open = false;
+    return session_.FixedStep();
+}
+
+Result<void> ScriptRuntime::RunWantedStarts(bool paused) noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (paused || starts_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    ErrorCode firstError = ErrorCode::None;
+    // 작업 목록은 끝난 항목을 뒤 항목과 바꿔 뺀다: 빠졌으면 같은 자리를 다시 본다.
+    for (usize at = 0; at < starts_.Size();) {
+        const uint64 vm = starts_[at];
+        InstanceState* state = instances_.Find(vm);
+        if (state != nullptr && state->start == StartState::Wanted && state->enabled) {
+            if (auto started = RunStart(vm, session_.Find(vm), *state);
+                !started && firstError == ErrorCode::None) {
+                firstError = started.Error(); // 남은 instance는 다음 호출이 잇는다
+            }
+        }
+
+        if (at < starts_.Size() && starts_[at] == vm) {
+            ++at; // 같은 항목이 그대로면(Running·실패·대상 아님) 다음으로
+        }
+    }
+
+    return firstError == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(firstError);
+}
+
+void ScriptRuntime::SettleStarts() noexcept {
+    if (session_.Running() || starts_.IsEmpty()) {
+        return;
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    for (usize at = 0; at < starts_.Size();) {
+        const uint64 vm = starts_[at];
+        InstanceState* state = instances_.Find(vm);
+        if (state != nullptr && state->start == StartState::Running &&
+            session_.StartExecutions(session_.Find(vm)) == 0) {
+            SetStart(vm, *state, StartState::Done);
+            continue; // 뒤 항목이 이 자리로 왔다
+        }
+
+        ++at;
+    }
+}
+
+} // namespace rocks

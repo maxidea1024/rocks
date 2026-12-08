@@ -20,12 +20,14 @@ struct ControlMixStage {
         (void)allocator;
     }
 
-    ROCKS_PROPERTY() ObjectRef<ControlBus> bus;
+    ROCKS_PROPERTY(Edit, Category = "Stage") ObjectRef<ControlBus> bus;
     // 정규화 목표다(UE TargetValue).
-    ROCKS_PROPERTY() float value = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Stage") float value = 1.0f;
     // 초(≥ 0)다: 버스 기본값에서 목표까지, 목표에서 기본값까지.
-    ROCKS_PROPERTY() float attackTime = DefaultControlMixFadeSeconds;
-    ROCKS_PROPERTY() float releaseTime = DefaultControlMixFadeSeconds;
+    ROCKS_PROPERTY(Edit, Category = "Stage", Min = 0, Units = "Seconds")
+    float attackTime = DefaultControlMixFadeSeconds;
+    ROCKS_PROPERTY(Edit, Category = "Stage", Min = 0, Units = "Seconds")
+    float releaseTime = DefaultControlMixFadeSeconds;
 };
 
 } // namespace rocks

@@ -167,6 +167,14 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     summary.version = source.version;
     summary.skipped = source.skipped;
     summary.removed = source.removed;
+    if (!source.skipped && data_->envelope.anyRemoved) {
+        for (const ReferenceToken& token : source.tokens) {
+            const bool internal = ExternalIndexOf(token) == 0 && token.target != 0;
+            summary.removedReferences +=
+                internal && data_->envelope.nodes[token.target - 1].removed ? 1u : 0u;
+        }
+    }
+
     return Result<GraphNodeSummary>::Success(summary);
 }
 
@@ -388,14 +396,21 @@ Result<usize> ObjectGraphStage::BindEvents() noexcept {
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 객체가 게시되기 전이면(Commit 전) 바인딩을 만들 수 없다 — 순서 오류다.
-    if (!nodes_.IsEmpty()) {
-        auto lifecycle = registry_.InspectLifecycle(access_, nodes_[0]);
+    // 객체가 게시되기 전이면(Commit 전) 바인딩을 만들 수 없다 — 순서 오류다. 건너뛴 노드(삭제
+    // 표지는 단계형 복원에서 노드 1도 받는다) 자리는 null이라 처음 만든 노드로 본다.
+    for (const ObjectHandle node : nodes_) {
+        if (node.IsNull()) {
+            continue;
+        }
+
+        auto lifecycle = registry_.InspectLifecycle(access_, node);
         if (!lifecycle) {
             return Result<usize>::Failure(lifecycle.Error() == ErrorCode::StaleHandle
                                               ? ErrorCode::InvalidArgument
                                               : lifecycle.Error());
         }
+
+        break;
     }
 
     eventsBound_ = true;

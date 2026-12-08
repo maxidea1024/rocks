@@ -93,10 +93,10 @@ struct SoundCuePoint {
     explicit SoundCuePoint(Allocator& allocator) noexcept : name(allocator) {
     }
 
-    ROCKS_PROPERTY() uint32 id = 0;
-    ROCKS_PROPERTY() uint32 frame = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info", DisplayName = "Cue Point ID") uint32 id = 0;
+    ROCKS_PROPERTY(Edit, Category = "Info", DisplayName = "Frame Position") uint32 frame = 0;
     // marker 이름(파일 `LIST adtl labl` — 없으면 빈 값)이다.
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Info", DisplayName = "Label") String name;
 };
 
 // 사용자 loop 구간이다(설정 — 재임포트가 덮지 않는다, 3.10.2절). enabled면 파일 loop보다 앞선다.
@@ -104,9 +104,11 @@ ROCKS_STRUCT()
 struct SoundLoopOverride {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool enabled = false;
-    ROCKS_PROPERTY() uint32 begin = 0;
-    ROCKS_PROPERTY() uint32 end = 0;
+    ROCKS_PROPERTY(Edit, Category = "Loop Override", InlineToggle) bool enabled = false;
+    ROCKS_PROPERTY(Edit, Category = "Loop Override", EnableIf = "enabled") uint32 begin = 0;
+    ROCKS_PROPERTY(Edit, Category = "Loop Override", EnableIf = "enabled",
+                   Help = "Exclusive end frame of the loop.")
+    uint32 end = 0;
 };
 
 // 에디터 원본이다(EditorOnly — 쿠킹 패키지에 넣지 않는다). 디코드한 PCM을 채널마다 이어 담는다.

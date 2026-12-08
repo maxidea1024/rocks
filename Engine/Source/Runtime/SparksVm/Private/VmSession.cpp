@@ -324,11 +324,24 @@ Result<VmCallResult> VmSession::RunHook(uint32 instance, BytecodeHookKind kind,
     return RunHookImpl(instance, kind, scalars, refs, buffers, nullptr, NoBytecodeIndex);
 }
 
+Result<VmCallResult> VmSession::RunLifecycleHook(uint32 instance, BytecodeHookKind kind,
+                                                 bool spawning,
+                                                 Span<const uint64> scalars) noexcept {
+    return RunHookImpl(instance, kind, scalars, Span<const uint64>(), Span<VmBuffer* const>(),
+                       nullptr, NoBytecodeIndex, spawning ? HookSpawn::Spawning : HookSpawn::Live);
+}
+
+uint32 VmSession::StartExecutions(uint32 instance) const noexcept {
+    return instance < instances_.Size() && instances_[instance].attached
+               ? instances_[instance].startCount
+               : 0;
+}
+
 Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind kind,
                                             Span<const uint64> scalars, Span<const uint64> refs,
                                             Span<VmBuffer* const> buffers,
-                                            const VmLinkedModule* onlyModule,
-                                            uint32 onlyFunction) noexcept {
+                                            const VmLinkedModule* onlyModule, uint32 onlyFunction,
+                                            HookSpawn spawn) noexcept {
     if (closed_ || execution_.running_ || instance >= instances_.Size() ||
         !instances_[instance].attached ||
         (instances_[instance].pendingDestroy && kind != BytecodeHookKind::Disable &&
@@ -433,10 +446,22 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
             // Disable·Destroy(Teardown)는 명령 예산이 작다(SL 9.3절).
             const VmLimits limits = FragmentLimits(kind == BytecodeHookKind::Disable ||
                                                    kind == BytecodeHookKind::Destroy);
+            // host 수명 통로: hook마다 선언한 Scalar 매개변수 수만큼만 앞에서 넘긴다(적으면 Call이
+            // 인자 모양으로 거부한다).
+            Span<const uint64> hookScalars = scalars;
+            if (spawn != HookSpawn::Infer) {
+                const usize declared = bytecode.functions[bytecode.hooks[hook].function]
+                                           .parameters[static_cast<uint32>(BytecodeBank::Scalar)];
+                hookScalars = declared < scalars.Size()
+                                  ? Span<const uint64>(scalars.Data(), declared)
+                                  : scalars;
+            }
 
+            currentStart_ = kind == BytecodeHookKind::Start;
             auto called =
-                execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, scalars,
+                execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
                                 Span<const uint64>(refArguments, refs.Size() + 1), buffers, limits);
+            currentStart_ = false;
             currentInstance_ = NoBytecodeIndex;
             SettleWaits(called);
             if (!called) {
@@ -455,9 +480,15 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 if (result.outcome == VmOutcome::Faulted) {
                     // spawn 경로: host가 직접 부른 Awake·첫 Enable(적용 루프의 Enable은 재활성화 —
                     // LC6d3 리뷰 3).
-                    const bool spawning = kind == BytecodeHookKind::Awake ||
-                                          (kind == BytecodeHookKind::Enable &&
-                                           !instances_[instance].enabledOnce && !nested_);
+                    // host 수명 통로는 host가 판단한다(꺼진 채 Spawn한 객체를 켜는 첫 Enable은
+                    // 재활성화 — ScriptRuntime 11장 14절 EI3b1b).
+                    const bool spawning =
+                        spawn == HookSpawn::Infer
+                            ? kind == BytecodeHookKind::Awake ||
+                                  (kind == BytecodeHookKind::Enable &&
+                                   !instances_[instance].enabledOnce && !nested_)
+                            : spawn == HookSpawn::Spawning && (kind == BytecodeHookKind::Awake ||
+                                                               kind == BytecodeHookKind::Enable);
                     // Teardown(Disable·Destroy)은 그 hook만 끊고 종료를 잇고, Validate는 편집기
                     // 경계다(SL 8.3·8.4절) — 기록만 한다.
                     const bool recordOnly = kind == BytecodeHookKind::Disable ||

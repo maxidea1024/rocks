@@ -449,6 +449,10 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
 
     context_ = Move(context.Value());
+    if (auto waves = context_->InitializeGraphWaveWriters(options_.graphCaptureDirectory); !waves) {
+        return waves;
+    }
+
     return context_->Initialize(maxVoices, reverbQuad_);
 }
 

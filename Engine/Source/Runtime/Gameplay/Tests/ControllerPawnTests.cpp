@@ -21,6 +21,9 @@
 #include <World/Camera/CameraComponent.generated.h>
 #include <World/Component.generated.h>
 #include <World/Camera/CameraComponent.h>
+#include <World/Camera/CinematicCameraComponent.generated.h>
+#include <World/Camera/CinematicCameraComponent.h>
+#include <World/Camera/Lens/CinematicLens.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <stdio.h>
@@ -1031,5 +1034,69 @@ TEST(ControllerPawn_CameraDirectorPrefersCameraComponent) {
     REQUIRE(fixture.engine->RunFrame());
     seen = view();
     CHECK(seen.location.z == 0.0 && seen.fov == CameraView::DefaultFov);
+}
+
+// 37.13 CM15b: view target Pawn의 시네마틱 카메라 값(시야·종횡비·오프셋·near clip·렌즈)이
+// CameraView로 옮겨지고, usePawnControlRotation이면 추적 초점이 control rotation 앞 방향으로
+// 잰다(자기 Pawn 추적 — Director가 쥔 Actor borrow 안에서 대상 Actor를 다시 빌린다).
+TEST(ControllerPawn_CameraDirectorCinematicCamera) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle controller = fixture.PlayerControllerOf(0);
+    const ObjectHandle pawn = fixture.PawnOf(controller);
+    REQUIRE(!pawn.IsNull());
+    auto root =
+        world.With<Actor>(pawn, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root && !root.Value().IsNull());
+    auto camera = world.AddComponent<CinematicCameraComponent>(pawn);
+    REQUIRE(camera);
+    constexpr double TrackedSide = 500.0;
+    REQUIRE(world.With<CinematicCameraComponent>(
+        camera.Value(), [&](CinematicCameraComponent& value) noexcept -> Result<void> {
+            value.SetUsePawnControlRotation(true);
+            value.SetOverrideCustomNearClippingPlane(true);
+            if (auto attached = value.AttachTo(root.Value()); !attached) {
+                return attached;
+            }
+
+            CameraFocusSettings focus = value.FocusSettings();
+            focus.focusMethod = CameraFocusMethod::Tracking;
+            focus.trackingFocusSettings.actorToTrack = WeakObjectRef<Actor>(pawn);
+            focus.trackingFocusSettings.relativeOffset = Vec3d(0.0, TrackedSide, 0.0);
+            return value.SetFocusSettings(focus);
+        }));
+    REQUIRE(world.With<Controller>(controller, [](Controller& value) noexcept {
+        value.SetControlRotation(Rotator<double>(0.0, 90.0, 0.0));
+    }));
+    auto director = world.With<PlayerController>(
+        controller, [](PlayerController& value) noexcept { return value.CameraDirectorHandle(); });
+    REQUIRE(director);
+    REQUIRE(fixture.engine->RunFrame());
+    const CameraView seen =
+        world
+            .With<CameraDirector>(director.Value(),
+                                  [](CameraDirector& value) noexcept { return value.View(); })
+            .Value();
+    auto setup = world.With<CinematicCameraComponent>(
+        camera.Value(), [](CinematicCameraComponent& value) noexcept { return value.LensSetup(); });
+    REQUIRE(setup);
+    CHECK(seen.fov == CinematicLens::HorizontalFieldOfView(setup.Value()));
+    CHECK(seen.aspectRatio == CinematicLens::AspectRatio(setup.Value()));
+    CHECK(seen.constrainAspectRatio);
+    CHECK(seen.perspectiveNearClipPlane ==
+          CinematicCameraComponent::DefaultCustomNearClippingPlane);
+    CHECK(seen.offCenterProjectionOffset.x == 0.0);
+    CHECK(seen.rotation.yaw > 89.999 && seen.rotation.yaw < 90.001);
+    // 대상 점 = Pawn root 안 (0, 500, 0). 앞 방향 (0, 1, 0)으로의 성분이 초점 거리다.
+    auto rootTransform = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& scene) noexcept { return scene.TryWorldTransform(); });
+    REQUIRE(rootTransform);
+    const Vec3d point = rootTransform.Value().TransformPoint(Vec3d(0.0, TrackedSide, 0.0));
+    const double expected = point.y - seen.location.y;
+    CHECK(seen.lens.overrideFocalDistance);
+    CHECK(seen.lens.focalDistance > expected - 1.0e-6 &&
+          seen.lens.focalDistance < expected + 1.0e-6);
+    CHECK(seen.lens.overrideFstop && seen.lens.fstop == 2.8);
 }
 } // namespace gameplay_controller_pawn_tests_file

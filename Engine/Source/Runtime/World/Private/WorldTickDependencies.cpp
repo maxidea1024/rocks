@@ -130,14 +130,21 @@ bool World::IsTickTargetDestroying(ObjectHandle object) noexcept {
 }
 
 Result<TickSettings> World::ReadTickSettings(ObjectHandle object) noexcept {
-    if (FindActorRecord(object) != nullptr) {
-        return With<Actor>(object, [](Actor& actor) noexcept { return actor.tickSettings_; });
+    if (const ActorRecord* record = FindActorRecord(object); record != nullptr) {
+        const uint16 hooks = record->externalHooks;
+        return With<Actor>(object, [hooks](Actor& actor) noexcept {
+            uint8 externalOnly = 0;
+            return EffectiveTickSettings(hooks, actor.tickSettings_, externalOnly);
+        });
     }
 
     const ComponentRecord* entry = componentRecords_.Find(object.slot);
     if (entry != nullptr && entry->component == object) {
-        return With<Component>(
-            object, [](Component& component) noexcept { return component.tickSettings_; });
+        return With<Component>(object, [](Component& component) noexcept {
+            uint8 externalOnly = 0;
+            return EffectiveTickSettings(component.externalHooks_, component.tickSettings_,
+                                         externalOnly);
+        });
     }
 
     return Result<TickSettings>::Failure(ErrorCode::StaleHandle);
