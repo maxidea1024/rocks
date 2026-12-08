@@ -283,6 +283,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundTransmitProperties::address",
+      "id": "0aa8a6b385924b8c96536d4276dbc73a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundVariableProperties::arrayValue",
       "id": "4886dad0f5fa47859f3f7c488cfdc026",
       "aliases": [],
@@ -411,6 +418,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundSuperOscillatorProperties",
       "id": "853749605983485eaeb1f5697940838d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundTransmitProperties",
+      "id": "79485334ec074d84b43eb161de4a0cd9",
       "aliases": [],
       "retired": false
     },

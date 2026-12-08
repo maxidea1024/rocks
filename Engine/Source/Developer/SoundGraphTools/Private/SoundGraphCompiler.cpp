@@ -178,6 +178,8 @@ SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) noexcept 
         return SoundGraphDiagnosticCode::TooManyOutputs;
     case SoundGraphBuildCode::MissingValueOutput:
         return SoundGraphDiagnosticCode::UnconnectedValueOutput;
+    case SoundGraphBuildCode::TooManyAddresses:
+        return SoundGraphDiagnosticCode::TooManyAddresses;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -205,6 +207,8 @@ StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph has too many value outputs";
     case SoundGraphBuildCode::MissingValueOutput:
         return "A graph value output is not connected";
+    case SoundGraphBuildCode::TooManyAddresses:
+        return "The sound graph has too many send/receive addresses";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -266,6 +270,7 @@ private:
     Result<void> ConnectRuntimeNode(uint32 index) noexcept;
     Result<void> ConnectOutput(uint32 index) noexcept;
     Result<void> ConnectValueOutput(uint32 index) noexcept;
+    Result<void> ReadTransmitAddress(uint32 index) noexcept;
     Result<void> ConnectPin(uint32 index, const nodegraph::GraphEdge& edge, uint32 toNode,
                             uint32 toPin, SoundPinType toType) noexcept;
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
@@ -970,9 +975,9 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
     return input_.stripEditorOnly ? MarkKept(true) : Result<void>::Success();
 }
 
-// 그래프 입력에서 앞으로 닿는 노드, 출력(값 출력 포함)과 남은 노드에서 뒤로 닿는 노드를 kept로
-// 표시한다(links_는 Prune이 채운다). strip이면 에디터 전용 노드를 건너뛴다(앞으로 가지 않고 뒤로
-// 가는 시작점도 아니다).
+// 그래프 입력에서 앞으로 닿는 노드, 출력(값 출력·효과 노드 포함)과 남은 노드에서 뒤로 닿는 노드를
+// kept로 표시한다(links_는 Prune이 채운다). strip이면 에디터 전용 노드를 건너뛴다(앞으로 가지 않고
+// 뒤로 가는 시작점도 아니다).
 Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
     const auto stripped = [&](uint32 index) noexcept {
         return strip && nodes_[index].document != nullptr && nodes_[index].document->editorOnly;
@@ -1017,10 +1022,17 @@ Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
         return forward;
     }
 
-    // 출력(값 출력 포함)과 남은 노드 모두에서 뒤로(남은 노드의 출처도 남긴다).
+    // 출력(값 출력·효과 노드 포함)과 남은 노드 모두에서 뒤로(남은 노드의 출처도 남긴다).
     nodes_[outputNode_].kept = true;
     for (const uint32 output : valueOutputs_) {
         nodes_[output].kept = true;
+    }
+
+    for (uint32 index = 0; index < nodes_.Size(); ++index) {
+        const SoundDocumentNodeType* document = nodes_[index].document;
+        if (document != nullptr && document->sink && !stripped(index)) {
+            nodes_[index].kept = true;
+        }
     }
 
     for (uint32 index = 0; index < nodes_.Size(); ++index) {
@@ -1129,6 +1141,13 @@ Result<uint32> SoundGraphCompilation::AddBuilderNode(StringView runtimeId,
 
 Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
     CompileNode& node = nodes_[index];
+    // 남은 Send·Receive만 주소 표에 넣는다(3.57.44절 f7b).
+    if (node.document->properties == SoundDocumentProperties::Transmit) {
+        if (auto read = ReadTransmitAddress(index); !read) {
+            return read;
+        }
+    }
+
     auto added = AddBuilderNode(node.document->runtimeId, node.settings, index);
     if (!added) {
         return Result<void>::Failure(added.Error());
@@ -1764,6 +1783,42 @@ Result<void> SoundGraphCompilation::ConnectValueOutput(uint32 index) noexcept {
                                                         : ReportBuilderError(index);
     }
 
+    return Result<void>::Success();
+}
+
+// Send·Receive 주소(SoundTransmitProperties.address)를 빌더 주소 표 번호로 바꿔 settings.ints[1]에
+// 둔다(3.57.44절 f7b). 빈 이름은 EmptyAddress다.
+Result<void> SoundGraphCompilation::ReadTransmitAddress(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundTransmitProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The send/receive properties cannot be read");
+    }
+
+    auto address = reader.Value().ReadText("address");
+    if (!address) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The send/receive properties cannot be read");
+    }
+
+    if (address.Value().IsEmpty()) {
+        return Report(SoundGraphDiagnosticCode::EmptyAddress, index, Name(),
+                      "The send/receive node has no address");
+    }
+
+    auto added =
+        builder_.AddAddress(address.Value(), static_cast<SoundPinType>(node.settings.ints[0]));
+    if (!added) {
+        return added.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(added.Error())
+                                                       : ReportBuilderError(index);
+    }
+
+    node.settings.ints[1] = static_cast<int32>(added.Value());
     return Result<void>::Success();
 }
 

@@ -118,5 +118,8 @@ extern const SoundNodeType MidiNoteQuantizerNode;
 extern const SoundNodeType ScaleToNoteArrayNode;
 // f7a2 Debug Log(3.57.44절).
 extern const SoundNodeType DebugLogNode;
+// f7b Send·Receive(3.57.44절).
+extern const SoundNodeType SendNode;
+extern const SoundNodeType ReceiveNode;
 
 } // namespace rocks::soundgraph::nodes

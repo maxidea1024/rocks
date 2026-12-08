@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioGraphTransmitter.h"
 #include "AudioModulationSystem.h"
 #include "ControlBatch.h"
 
@@ -1113,6 +1114,8 @@ private:
     audio::AudioStreamService* streams_ = nullptr;
     const audio::AudioDecoderTable* decoders_ = nullptr;
     SharedPtr<AudioChunkCache> chunkCache_;
+    // 그래프 Send·Receive 채널 표다(3.57.44절 f7b — 인스턴스도 쥐어 표가 인스턴스보다 오래 산다).
+    SharedPtr<GraphTransmitTable> graphTransmit_;
     uint32 maxActiveVoices_ = 0;
     // 지금 실효 상한이다(묶음의 voiceLimit — maxActiveVoices_ 이하, 3.50.9절).
     uint32 activeVoiceLimit_ = 0;

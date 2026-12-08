@@ -25,6 +25,7 @@ constexpr StringView CategoryMusic = "Music";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 constexpr StringView CategoryDebug = "Debug";
+constexpr StringView CategoryTransmission = "Transmission";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -56,6 +57,18 @@ constexpr SoundDocumentNodeType RuntimeType(StringView type, StringView runtimeI
     return result;
 }
 
+// Send·Receive 변형이다(3.57.44절 f7b — 런타임 Sound.Send·Sound.Receive, ints[0] 형식, 속성 주소).
+constexpr SoundDocumentNodeType TransmitType(StringView type, StringView runtimeId,
+                                             SoundPinType valueType,
+                                             StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, runtimeId, DocumentSettings(static_cast<int32>(valueType), 0),
+                    displayName, CategoryTransmission);
+    result.properties = SoundDocumentProperties::Transmit;
+    result.sink = runtimeId == "Sound.Send";
+    return result;
+}
+
 // 에디터 전용 Debug Log 변형이다(3.57.44절 f7a2 — 런타임 Sound.DebugLog, ints[0] 형식).
 constexpr SoundDocumentNodeType DebugLogType(StringView type, SoundPinType valueType,
                                              StringView displayName) noexcept {
@@ -63,6 +76,7 @@ constexpr SoundDocumentNodeType DebugLogType(StringView type, SoundPinType value
         RuntimeType(type, "Sound.DebugLog", DocumentSettings(static_cast<int32>(valueType), 0),
                     displayName, CategoryDebug);
     result.editorOnly = true;
+    result.sink = true;
     return result;
 }
 
@@ -1038,6 +1052,18 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     DebugLogType("Sound.DebugLog.Float", SoundPinType::Float, "Debug Log (Float)"),
     DebugLogType("Sound.DebugLog.Int", SoundPinType::Int, "Debug Log (Int)"),
     DebugLogType("Sound.DebugLog.String", SoundPinType::String, "Debug Log (String)"),
+    // f7b Send·Receive(3.57.44절)
+    TransmitType("Sound.Send.Bool", "Sound.Send", SoundPinType::Bool, "Send (Bool)"),
+    TransmitType("Sound.Send.Int", "Sound.Send", SoundPinType::Int, "Send (Int)"),
+    TransmitType("Sound.Send.Float", "Sound.Send", SoundPinType::Float, "Send (Float)"),
+    TransmitType("Sound.Send.Time", "Sound.Send", SoundPinType::Time, "Send (Time)"),
+    TransmitType("Sound.Send.Trigger", "Sound.Send", SoundPinType::Trigger, "Send (Trigger)"),
+    TransmitType("Sound.Receive.Bool", "Sound.Receive", SoundPinType::Bool, "Receive (Bool)"),
+    TransmitType("Sound.Receive.Int", "Sound.Receive", SoundPinType::Int, "Receive (Int)"),
+    TransmitType("Sound.Receive.Float", "Sound.Receive", SoundPinType::Float, "Receive (Float)"),
+    TransmitType("Sound.Receive.Time", "Sound.Receive", SoundPinType::Time, "Receive (Time)"),
+    TransmitType("Sound.Receive.Trigger", "Sound.Receive", SoundPinType::Trigger,
+                 "Receive (Trigger)"),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],
