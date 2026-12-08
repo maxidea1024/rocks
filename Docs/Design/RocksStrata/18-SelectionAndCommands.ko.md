@@ -8,7 +8,7 @@
 
 15장(값 Transaction)과 17장(구조 변경)의 기록부 위에 얹는다.
 
-상태: 개정 7(2026-12-08 — ST4d3 리뷰 반영·ST4d4 끌기 명령 18.5·18.6·18.7·18.9절).
+상태: 개정 8(2026-12-08 — ST4d4 리뷰 반영·ST4d5 WorldCommands 18.5·18.6·18.9·18.13절).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/TypedElementRuntime/Public/Elements/Framework/TypedElementSelectionSet.h` — 선택 집합이다.
@@ -194,7 +194,8 @@ struct CommandResult {
     uint32 targetIndex = NoTargetIndex;          // 거부한 대상의 색인
     uint64 transactionId = 0;                    // BeginTransaction·BeginInteractive가 준 번호
     EditOutcome outcome{};
-    SelectionOutcome selection{};                // Select의 결과
+    SelectionOutcome selection{};                // Select와 select 인자를 준 구조 명령의 선택 결과
+    ObjectHandle created{};                      // SpawnActor·AddComponent가 만든 객체
     bool clamped = false;                        // 사용자 출처 값을 범위 안으로 잘랐다
 };
 ```
@@ -219,6 +220,7 @@ struct CommandResult {
 - 문서와 상태: `UnknownDocument`·`WrongThread`·`Busy`·`ReadOnly`·`NotPermitted`·`TransactionMismatch`·`ShuttingDown`(Registry 종료 중)
 - Undo·Redo: `NoHistory`(그 방향으로 적용할 Transaction이 없다)·`UndoBarrier`(undo 장벽). 열린 Transaction·끌기·적용 중은 `Busy`다. 모두 적용 전 거부라 `Rejected`다
 - 대상: `NoTargets`·`StaleTarget`·`NotInDocument`·`InvalidTarget`
+- 문서 종류: `UnsupportedDocument`(그 명령을 받지 않는 문서 — 구조 명령은 World 문서만)
 - 필드와 값: `UnknownField`·`NotEditable`·`WrongScope`·`Disabled`·`TypeMismatch`·`InvalidValue`
 - 문서 고유: `DocumentRule`
 
@@ -274,7 +276,8 @@ struct CommandResult {
   - 끌기 취소는 `InteractiveEdit::Cancel`로 시작 값을 되쓰고 범위를 `End`로 닫는다.
   - 이유: 기록부 `Cancel(id)`는 바깥 Transaction 전체를 취소한다(15장). 묶음 안의 앞선 명령까지 되돌리면 안 된다.
 - `Cancel`은 쓴 것을 되돌려야 하는 구조 명령(`DestroyObjects` 실패)이 깊이 0에서 직접 연 범위에만 쓴다.
-- 깊이는 부른 쪽마다가 아니라 기록부 하나에 공유된다. 번호를 아는 쪽이면 누구나 `End`·`Cancel`할 수 있다. A가 열고 B가 중첩한 뒤 A가 `End`하면, B의 `Cancel`이 깊이 1이라 통과해 A의 묶음까지 취소한다(한계 — 부른 쪽 구분은 전달 계층 13장).
+- 쓴 것에는 타입 hook(BeforeEdit 등)이 쓴 다른 필드도 든다. 진입점이 그 뒤 실패해도 `End`라 기록에 남는다(undo로 되돌린다).
+- 깊이는 부른 쪽마다가 아니라 기록부 하나에 공유된다. 번호를 아는 쪽이면 누구나 `End`·`Cancel`할 수 있다. A가 열고 B가 중첩한 뒤 A가 `End`하면, B의 `Cancel`이 깊이 1이라 통과해 A의 묶음까지 취소한다(한계 — 부른 쪽 구분은 전달 계층 13장). 묶음 안 끌기의 번호는 바깥 번호와 같으므로, 그 번호를 아는 다른 쪽도 끌기를 `Commit`·`Cancel`할 수 있다(같은 한계).
 
 **ST4d에 넣는 명령**
 
@@ -287,11 +290,15 @@ struct CommandResult {
 | `CancelInteractive(header)` | 시작 값으로 되돌린다(기록 없음, revision은 오른다). 범위는 `End`로 닫는다 | 없다 |
 | `Undo(header)`·`Redo(header)` | 기록부 Undo·Redo. `CanUndo`·`CanRedo`가 거부하면 적용 전이라 `Rejected`(`Busy`·`NoHistory`·`UndoBarrier`)다 | 한다 |
 | `Select(header, edit)` | `SelectionSet::Apply`. 자기 범위 이름은 "Select"(UE "Clicking on Elements"). 바뀐 것이 없는 선택도 범위를 열고 닫으므로 Transaction 통지(Started·Canceled)가 나간다(한계 — 미리 같은지 보는 질의는 ST4e) | 하지 않는다(선택은 내용이 아니다) |
-| `SpawnActor(header, params, select)` | `SpawnActorRecorded`. `select`가 참이면 같은 Transaction에서 새 Actor로 선택을 바꾼다. 선택 단계가 생성 단계 뒤에 온다 | 한다 |
-| `DestroyObjects(header, objects)` | 아래 | 한다 |
-| `AddComponent(header, ...)`·`Attach(header, ...)`·`Detach(header, ...)` | 17.9절 진입점 | 한다 |
+| `SpawnActor(header, type, params, select)` | `SpawnActorRecorded`. 결과의 `created`가 새 Actor다. `select`가 참이면 같은 Transaction에서 새 Actor로 선택을 바꾼다(`Replace`). 선택 단계가 생성 단계 뒤에 온다. 범위 이름 "Spawn Actor" | 한다 |
+| `DestroyObjects(header, objects)` | 아래. 범위 이름 "Delete" | 한다 |
+| `AddComponent(header, actor, type, select)` | `AddComponentRecorded`. `created`가 새 Component다. `select`면 새 Component로 선택을 바꾼다(UE 서브오브젝트 편집기). 범위 이름 "Add Component" | 한다 |
+| `Attach(header, child, parent, rules, socket)`·`Detach(header, child, rule)` | `AttachRecorded`·`DetachRecorded`(기본 KeepWorld). 대상 색인은 child 0, parent 1. 범위 이름 "Attach"·"Detach" | 한다 |
+
+구조 명령은 `WorldCommands` 클래스(`EditorBackend/WorldEditing/WorldCommands.h`)의 멤버다. 문서 표에서 찾은 문서가 World 문서가 아니면(`EditDocument::AsWorldDocument()`가 null) 1단계 뒤 `UnsupportedDocument`다. 검사 1–5·8단계와 범위 규칙은 `EditCommands`와 같은 함수(내부 `CommandValidation`)를 쓴다. 구조 진입점의 오류는 범위를 연 뒤라 `Failed`이고, 쓴 것이 없으면 `End`가 빈 범위를 버린다. `select` 선택이 실패하면 생성은 남고 `Failed`다(오류는 선택의 것). `select`를 주면 범위를 열기 전에 `CheckSelectionEntry`도 본다.
 
 **`DestroyObjects`**
+- **분류:** 목록의 중복은 처음 것만 쓴다. World에 레코드가 있으면 Actor, `GetComponentState`가 풀리면 Component다. 둘 다 아니면 `InvalidTarget`이다.
 - **미리 거부(`InvalidTarget`):** 루트 Component와 ClassSubobject Component다. 17장 삭제 규칙이 거부하는 대상이므로 선택을 바꾸기 전에 걸러 낸다.
 - **목록 정리:** 지울 Actor에 속한 Component는 목록에서 뺀다. Actor 삭제가 함께 지운다. 빼지 않으면 Component 삭제가 소유 Actor의 PendingDestroy 때문에 `InvalidArgument`를 낸다.
 - **선택 해제:** 지울 객체와 그 부분 트리를 선택에서 빼고 기록한다.
@@ -308,7 +315,11 @@ struct CommandResult {
 - 삭제 undo가 같은 handle로 되살리므로, 화면이 쥔 handle은 그대로 맞다.
 - 영속 안정 ID(`EntityRef`·actorGuid)로 대상을 주는 경우는 전달 계층(13장)이 handle로 바꿔 넘긴다. 전체 계획 22.1절도 이 뜻으로 고친다.
 
-**끌기 수명** — 끝나지 않은 끌기는 `EditCommands` 소멸 때 `Cancel`로 시작 값을 되쓰고 토큰을 `End`로 닫는다(Warning). 문서가 끌기 중에 닫히는 경우는 ST4e(문서 닫기)가 정한다.
+**끌기 수명**
+- 끝나지 않은 끌기는 `EditCommands` 소멸 때 `Cancel`로 시작 값을 되쓰고 토큰을 `End`로 닫는다(Warning).
+- 끌기는 문서의 기록부와 Registry를 쥔다. 문서는 끝나지 않은 명령 끌기 수(`AdjustOpenDrags`)를 세고, 남은 채 소멸하면 `Fatal`이다. 문서 닫기가 끌기를 먼저 끝내는 흐름은 ST4e(문서 닫기)가 정한다.
+- 끌기의 갱신·취소가 부른 hook·관찰자 안에서 같은 끌기의 `Update`·`Commit`·`Cancel`을 부르면 `Busy`다(명령 계층 표지, 코어 `InteractiveEdit`도 같은 편집의 재진입을 `Busy`로 막는다). 콜백 안에서 끌기를 지워 해제된 상태를 쓰지 않게 하기 위해서다.
+- 코어 `Commit`이 쓰기 전에 실패하면(묶음 게시 Busy 등) `Failed`이고 끌기는 남는다. 다시 `Commit`하거나 `Cancel`한다.
 
 **구조 명령의 위치** — 구조 명령은 `WorldDocument`에만 있다(`EditorBackend/WorldEditing/WorldCommands.h`).
 
@@ -400,7 +411,7 @@ struct CommandResult {
 | ST4d2 | `SelectionSet`·`SelectionStep`·`SelectionBatch`·`SelectionListener`·Prune | 선택 시험 — 완료: `Selection_ModesAndOrder`·`_RecordsInOpenTransaction`·`_BatchAndPrune`·`_BusyStates`·`_DeleteUndoRestoresSelection`. 문서 머리는 클래스마다 파일로 나눴다(`DocumentId.h`·`DocumentListener.h`·`EditDocuments.h`). 구조 진입 hook 안 선택 거부 시험은 ST4d5(SpawnActor 명령)와 함께 |
 | ST4d3 | 코어 `CanEditTargets`·`ResolvePathFields`·`PathCheckWrite`, `EditCommands`(머리·결과·검증, Transaction 명령, `SetProperty`, undo·redo, `Select`) | 검증·`Conflict`·묶음 시험 — 완료: EditorTests `EditCommand_SetPropertyUndoRedo`·`_ConflictReturnsCurrentValues`·`_DocumentAndStateRejections`·`_TargetRejections`·`_FieldRejections`·`_RangeAndDocumentRule`·`_TransactionGrouping`·`_SelectKeepsRevision`, FoundationTests `EditObjects_PreWriteQueries`. fixture `CommandProbeComponent`(WorldTestFixtures). setter 있는 `ReadOnly` 양성 시험은 `absoluteLocation`으로 한다(`relativeTransform`은 struct 값이라 `FieldValue` 하나로 통째 쓰지 못한다 — 끌기 단계에서 멤버 경로로). 아직 없는 시험: `WrongThread`(다른 스레드 호출), Registry를 나눠 쓰는 다른 문서의 Busy(ST4e) |
 | ST4d4 | 끌기 명령, ST4d3 리뷰 반영(18.12절) | 끌기 시험 — 완료: `EditCommand_InteractiveCommitIsOneUndo`·`_InteractiveCancel`·`_EntryAndHistoryRejections`, FoundationTests `ExternalFieldAccess_StagedCheckWriteDoesNotWrite` |
-| ST4d5 | `WorldCommands`: Spawn·Destroy·AddComponent·Attach·Detach와 선택 | 삭제와 선택 시험 |
+| ST4d5 | `WorldCommands`: Spawn·Destroy·AddComponent·Attach·Detach와 선택, ST4d4 리뷰 반영(18.13절) | 삭제와 선택 시험 — 완료: `WorldCommand_SpawnSelectUndo`·`_AddComponentAttachDetach`·`_DestroyObjectsSelection`, `EditCommand_InteractiveReentryAndImmediateEnd`, FoundationTests `InteractiveEdit_ReentryIsBusy`. 공용 검사는 내부 `Private/Commands/CommandValidation`로 옮겼다. 삭제 실패 시험은 Borrow 안(회수할 수 없어 `Busy`)으로 만든다. 묶음 안 실패는 합쳐서 순변경이 없는 선택 단계가 남아 묶음이 기록 하나를 남긴다(18.4절 기록 4항). 남은 시험: 구조 진입 hook 안 선택 거부, [Spawn, Select] undo 중 Spawn 실패("쓴 뒤 실패") — 진입 hook fixture와 함께 ST4e |
 
 **다른 문서 개정(함께 한다)**
 - 07장 7.2 표: 상세 설계를 18장으로 잇는다.
@@ -443,6 +454,7 @@ struct CommandResult {
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-08 | ST4d5 `WorldCommands`(`CommandResult::created`, `UnsupportedDocument`, `EditDocument::AsWorldDocument`, `DestroyObjects` 분류), ST4d4 리뷰 반영(18.13절): 끌기 재진입 Busy(명령·코어), 문서의 끝나지 않은 끌기 `Fatal`, hook 쓰기도 남는 범위 규칙, 묶음 안 끌기 번호 한계 |
 | 7 | 2026-12-08 | ST4d3 리뷰 반영(18.12절): 명령 진입 검사 `CheckCommandEntry`, 범위는 늘 `End`, Undo·Redo 적용 전 거부 `Rejected`(`NoHistory`·`UndoBarrier`), `ShuttingDown`, 이유 표 정리, `PathCheckWrite` staged·한계, 공유 깊이·`Select` 중첩 한계. ST4d4 끌기 명령 시그니처(머리의 끌기 번호)·수명 |
 | 6 | 2026-12-08 | ST4d3 구현 반영: `CommandResult::selection`, `EditCommands` 클래스, `CancelTransaction` 깊이 1 규칙, 단계 표 |
 | 5 | 2026-12-08 | ST4d2 리뷰 반영(18.4절): 합치기 경로 진입 검사·검사 뒤 Prune, Prune 시점에 `contentChanged`, 묶음 cause 규칙, 선택 단계 수 검사(`Fatal`) |
@@ -465,3 +477,15 @@ struct CommandResult {
   4. 이유 표 → `CanEditTargets` 오류는 Busy·StaleTarget·NotEditable로 가른다, struct 통째 쓰기(`AggregateValue`)·검증 hook struct 안(`InsideValidatedStruct`)은 `NotEditable`, 종료는 `ShuttingDown`.
   5. 시험 빈틈 → 관찰자 콜백 안 명령, 열린 Transaction 안 Undo, 원격 End·Cancel, Redo `NoHistory`를 더했다. 남은 것: 일부 대상만 쓰인 `Failed`(쓰기 단계 실패를 만드는 fixture가 필요하다)와 중첩 범위의 `Failed`, 원소·InstancedStruct·Optional 경로 모양, `EnableIf` 평가 실패, 파생 타입이 섞인 다중 대상, 코어 `PathWrite`와 갈리는 경우(viaSetter 하위·getter·hook struct·external 최상위)는 ST4e 시험 묶음으로 미룬다.
 - **참고** — `owners` 주석을 구체 타입으로 고쳤다. `Conflict` 값 누락, 공유 깊이, `Select` 중첩을 18.5·18.6절에 적었다. `CheckDocument`의 겹친 검사는 명령 진입 검사 하나로 모았다. 나머지(검증 순서·checkOnly 위치·자른 값 재검사 불필요 등)는 확인 결과다.
+
+### 18.13 ST4d4 리뷰 반영(개정 8)
+
+필수 1건, 권장 4건, 참고 5건을 받았다.
+
+- **필수** — 끌기 갱신의 관찰자 안에서 같은 끌기의 `Commit`·`Cancel`을 부르면, 끌기를 지운 뒤 바깥 갱신이 해제된 상태를 썼다 → 명령 계층 `Drag::stepping`과 코어 `InteractiveEdit` 재진입 막이(`Busy`). 시험 `EditCommand_InteractiveReentryAndImmediateEnd`·`InteractiveEdit_ReentryIsBusy`.
+- **권장**
+  1. 끌기 중 문서를 부수면 소멸자가 부서진 기록부를 썼다 → 문서가 끝나지 않은 명령 끌기 수를 세고 남은 채 소멸하면 `Fatal`(`Drag::document`로 센다).
+  2. Commit 실패로 끌기가 남는 경로 → 헤더 주석·18.6절 끌기 수명에 적고, Commit 값 거부 뒤 계속되는 시험을 더했다.
+  3. `End` 전환으로 hook이 쓴 필드도 남는다 → 18.6절 범위 규칙에 적었다.
+  4. 시험 빈틈 → Begin 직후 Commit·Cancel, 끌기 중 Undo Busy, 끌기 중 구조 명령 Busy를 더했다. staged external 필드의 ReadOnly 음성 시험은 fixture에 ReadOnly external 필드가 없어 미룬다(ST4e).
+- **참고** — 묶음 안 끌기 번호 한계를 18.6절에 적었다. 나머지(swap·Interactive 플래그·경로 복사·소멸 순서·staged 분기·이유 표)는 확인 결과다.
