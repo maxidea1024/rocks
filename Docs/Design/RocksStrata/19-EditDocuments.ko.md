@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 6(2026-12-08 — ST4e2b1 리뷰 반영: `CancelDocumentDrags` 앞검사·포인터 지우기, 되살린 효과 없는 기록 빼기, Reload 부분 닫기 한계). 개정 5(ST4e2b 설계).
+상태: 개정 7(2026-12-08 — ST4e2b2 시험 범위와 staged external 음성 미룸, `WouldChange`). 개정 6(ST4e2b1 리뷰 반영).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -235,7 +235,7 @@ protected:
 | ST4e1 | `PackageDirtyTracker`, 기록부 패키지 기록·dirty 표시·적용 3단계·빈 Transaction 되돌림, `VisitPackageAnchors`·`MarkPackages`, `TransactionEvent::packages`·`ConcernsPackages`, 임시 규칙 삭제, 요청 1–3 | 시험 추적기로: 편집 → undo 깨끗, 편집 → 저장 → undo dirty → redo 깨끗, 묶음의 여러 패키지, 지울 때 끊긴 참조 owner의 패키지 dirty·undo 깨끗, 여러 Level Actor 삭제의 패키지 여럿, 일부 되쓰기 실패 → dirty, 끌기 취소·빈 End 뒤 깨끗, 기록 없는 편집 dirty, 선택 단계는 기록 없음, 추적기 없음. `saves`·`SetDirty`(unsaved)·`FindByPackage` |
 | ST4e2a | `AssetEditing`·`AssetDocument`, override 기록, 저장(앞검사·fence), 문서 닫기(`DetachSelection`·빈 Transaction 빼기), 패키지 닫기·guard(요청 4) | 실제 집합과 시험 에셋으로: 명령 편집 → dirty → 저장 → 깨끗 → undo → dirty, 끌기 중 저장·닫기 Busy, 닫기 뒤 undo 없음, 직접 `set.Close` 뒤 기록부·문서 정리, 열린 Transaction이면 아무것도 닫지 않음, 뗀 선택 단계, 에셋 문서 사이 revision 격리, 같은 패키지 문서 하나, 레벨 패키지 거부, 읽기 전용 거부, override 기록 |
 | ST4e2b1 | Reload(참조자 함께), `CancelDocumentDrags`, `Referencers`(요청 9), ST4e2a 리뷰 반영 | 참조받는 패키지 Reload(참조자 함께 닫고 다시 엶 — 새 handle, 참조 다시 이음), dirty면 discard 필요(related = 첫 dirty), 새 패키지 Reload 거부, 끌기 취소 뒤 닫기, hook 안 끌기 취소 Busy, `Referencers` 양성·음성, 18장 미룬 시험 중 공유 Registry Busy·문서 닫기와 끌기 |
-| ST4e2b2 | 18장이 미룬 나머지 ST4e2 시험 | 부분 실패 `Failed`·경로 모양·파생 다중 대상·WrongThread·staged external ReadOnly 음성·선택 무변경 통지 |
+| ST4e2b2 | 18장이 미룬 나머지 ST4e2 시험, `SelectionSet::WouldChange`(18.4절) | 부분 실패 `Failed`(대상 하나의 String 필드만 실패 allocator — 쓰인 대상 1·실패 1, undo가 쓰인 것만 되돌림), 경로 모양(배열 원소, 범위 밖 원소는 코어 `PathCheckWrite`가 원소 존재를 쓸 때만 알므로 `Failed`(쓴 것 0·실패 1, 빈 범위라 기록 없음), 단일 값 Optional 넣기·비우기, InstancedStruct 멤버 쓰기·노출 없는 멤버 `NotEditable`), 파생 다중 대상(공통 필드 둘 다 쓰임, 파생 필드는 기반 대상 색인으로 `UnknownField`), WrongThread(다른 스레드의 `SetProperty`·`Select`·`Undo` — 아무것도 바뀌지 않음), 선택 무변경 통지(바뀌지 않는 `Select`는 Transaction 통지 없음). fixture `CommandProbeComponent`에 `label`·`values`·`maybe`·`payload`, 파생 `CommandProbeExtraComponent`(`extra`). staged external `ReadOnly` 음성은 미룬다: 객체 밖 필드는 host(Sparks 런타임)가 등록하므로 C++ fixture로 만들 수 없고, 스크립트 component 필드가 편집 명령에 닿는 EI 단계(스크립트 필드 편집)에서 실제 host로 시험한다 |
 | ST4e3 | `CheckFile`·`MarkMissing`·`overwriteExternal`(요청 5·8) | 밖에서 바꾼 뒤 `Modified`, 지운 뒤 `Missing`, 새 패키지 `NotSaved`, Reload 뒤 새 값, 덮어쓰기 |
 | ST4e4 | `AutosaveService`, `WriteCopy`·`OpenFromCopy`(요청 6·7), 복구 표 | 시각을 넘겨 사본 생성, 사본 뒤 세대·dirty 불변(다음 주기에 다시 쓰지 않음), 조작·끌기 중 미룸, 저장 뒤 사본·항목 삭제, 표 왕복, 낡은 사본 `StaleAutosave`, 실패 항목 유지, 복구 뒤 내용 = 사본·dirty·원래 파일 불변, 새 패키지 복구 |
 | ST4e5 | World 문서 레벨 패키지 연결: `PackageOf`(Level), 저장·닫기, `SaveLevel` 사본 모드, 08장 SP-AS2 상태 갱신 | Spawn → 레벨 dirty → 저장 → 다시 열면 같다 → undo dirty, 안전 지점 밖 저장 Busy, 사본 모드가 집합 정보를 바꾸지 않음 |
@@ -246,6 +246,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-08 | ST4e2b2 행: 미룬 시험의 장면(부분 실패는 실패 allocator를 쓰는 String 필드, 경로 모양·파생 다중 대상 fixture), 선택 무변경은 `SelectionSet::WouldChange`(18장 개정 10), staged external `ReadOnly` 음성은 host 등록이 필요해 EI 단계로 미룸 |
 | 6 | 2026-12-08 | ST4e2b1 리뷰 반영(권장 2·참고 3): `CancelDocumentDrags`가 바꾸기 전에 모든 끌기의 stepping과 그 문서 기록부 명령 진입 검사를 보고, 회차마다 다시 찾아 포인터로 지운다. `End` 버리기·`Cancel`이 되살린 효과 없는 기록도 뺀다(`DropNoEffect`). Reload의 discard 판별은 `dirty || unsaved`. Reload 부분 닫기 실패는 한계로 적었다(순환 참조 때문에 참조자 먼저 순서를 늘 정할 수 없다) |
 | 5 | 2026-12-08 | ST4e2b를 b1·b2로 나눔. ST4e2a 리뷰 반영: 효과 없는 기록을 뺄 때 패키지 기록 넘기기, 효과 없는 열린 Transaction은 End가 버림, 읽기 전용 동적 조회, 문서 닫기 통지 안 재진입(문서·패키지 연산 `Busy`, 구독 바꾸기·소멸 `Fatal`), 소멸자 떼기 실패 `Fatal`. ST4e2b 설계: `Reload`의 닫을 집합(요청 9 `Referencers`)·새 패키지 처리·`CloseOpened`로 함께 닫기·다시 열기 실패 규칙, `CancelDocumentDrags` 모양 |
 | 4 | 2026-12-08 | ST4e2를 a(문서·저장·닫기·guard)·b(Reload·끌기 취소·미룬 시험)로 나눔. 닫기 guard는 공개 `Close`·`CloseOpened`만(한 호출 안 되돌리기 닫기 제외, `Relocate`는 닫지 않음), `OnClosed`는 늘 Reset(Registry `Discard`는 남은 RootRef와 관계없이 되므로 Reset은 닫은 뒤). `DetachSelection`은 `StructuralStep` 가상(`DetachSelection`·`HasEffect`), 열린 Transaction이 있으면 떼기만. `CheckIdle`·`OpenDrags`. `AssetEditing` 생성 인자와 모듈 의존. ST4e2a 시험 장면: 시험 에셋 `EditableAsset`(Edit 필드 `level` — AssetTestFixtures), EditorTests가 AssetTestFixtures와 `AssetTestSupport.cpp`(AssetRuntime 시험 묶음)를 쓴다 |
