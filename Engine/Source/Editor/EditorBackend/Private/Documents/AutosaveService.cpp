@@ -28,13 +28,18 @@ constexpr StringView AutosaveTableLogicalPathKey = "logicalPath";
 constexpr StringView AutosaveTableFileKey = "autosaveFile";
 constexpr StringView AutosaveTableOriginalKey = "originalFingerprint";
 constexpr StringView AutosaveTableSavedAtKey = "savedAt";
+// 고르지 않은 이어받은 항목 표지다(정상 종료 표에서도 다음 세션이 다시 묻는다).
+constexpr StringView AutosaveTablePendingKey = "pending";
 // id(36자)·시각(최대 28자) 텍스트 칸이다.
 constexpr usize AutosaveFieldBytes = 64;
 // 사본 상대 경로의 앞부분이다(표에서 읽은 경로가 Autosaves 밖을 가리키지 않게).
 constexpr StringView AutosaveFilePrefix = "Autosaves/";
+// 사본 경로에 허용하지 않는 제어 문자 범위다(첫 인쇄 가능 byte 미만과 DEL).
+constexpr unsigned char AutosaveFirstPrintable = 0x20;
+constexpr unsigned char AutosaveDeleteByte = 0x7f;
 
 // 표에서 읽은 사본 상대 경로가 Autosaves 아래 패키지 파일인지다: 앞부분 "Autosaves/", 확장자
-// .rasset, '\'·':' 없음, 빈 조각·"."·".." 조각 없음.
+// .rasset, '\'·':'·제어 문자 없음, 빈 조각·"."·".." 조각 없음.
 bool AutosaveFileIsSafe(StringView file) noexcept {
     if (!file.StartsWith(AutosaveFilePrefix, StringComparison::CaseSensitive) ||
         !file.EndsWith(EditorPackageExtension, StringComparison::CaseSensitive)) {
@@ -45,8 +50,12 @@ bool AutosaveFileIsSafe(StringView file) noexcept {
     const usize count = file.ByteCount();
     usize start = 0;
     for (usize at = 0; at <= count; ++at) {
-        if (at < count && (bytes[at] == '\\' || bytes[at] == ':')) {
-            return false;
+        if (at < count) {
+            const auto byte = static_cast<unsigned char>(bytes[at]);
+            if (byte == '\\' || byte == ':' || byte < AutosaveFirstPrintable ||
+                byte == AutosaveDeleteByte) {
+                return false;
+            }
         }
 
         if (at == count || bytes[at] == '/') {
@@ -445,7 +454,16 @@ Result<bool> AutosaveService::PlanCopy(const EditorPackageInfo& info, String& lo
 Result<bool> AutosaveService::WritePackage(const EditorPackageInfo& info,
                                            AutosaveParticipant* owner, String& logical,
                                            String& relative, DateTime now) noexcept {
-    const AutosaveIdText id(info.id);
+    // 콜백(WriteLevelCopy)이 계약을 어겨 집합을 바꾸면 info가 매달린다 — 쓸 값을 먼저
+    // 복사한다(호출자가 그 뒤 Fatal).
+    const AssetId asset = info.id;
+    const ObjectHandle package = info.package;
+    const uint64 generation = info.generation;
+    const PackageFingerprint fingerprint = info.fingerprint;
+    // 파일이 사라진 패키지(missing)는 새 패키지처럼 복구한다(지문은 사라진 파일의 것이라 맞을 수
+    // 없다 — 색인에 그 id가 없을 때 OpenFromCopy의 새 패키지 분기).
+    const bool hasOriginal = !info.unsaved && !info.missing;
+    const AutosaveIdText id(asset);
     auto fail = [&](const AssetDiagnostic& failure) noexcept {
         RecordFailure(failure);
         Log::Warning(LogEditorBackend, "Autosave of package {Asset} failed ({Code}, {Error})",
@@ -461,8 +479,8 @@ Result<bool> AutosaveService::WritePackage(const EditorPackageInfo& info,
     AssetDiagnostic failure;
     Array<EditorWarning> warnings(allocator_);
     const Result<void> copied =
-        owner != nullptr ? owner->WriteLevelCopy(info.id, absolute.View(), &failure)
-                         : set_.WriteCopy(info.id, absolute.View(), nullptr, &warnings, &failure);
+        owner != nullptr ? owner->WriteLevelCopy(asset, absolute.View(), &failure)
+                         : set_.WriteCopy(asset, absolute.View(), nullptr, &warnings, &failure);
     if (!copied) {
         if (copied.Error() == ErrorCode::OutOfMemory) {
             return Result<bool>::Failure(copied.Error());
@@ -470,7 +488,7 @@ Result<bool> AutosaveService::WritePackage(const EditorPackageInfo& info,
 
         if (failure.code == AssetDiagnosticCode::None && failure.error == ErrorCode::None) {
             failure.error = copied.Error();
-            failure.asset = info.id;
+            failure.asset = asset;
         }
 
         return fail(failure);
@@ -483,7 +501,7 @@ Result<bool> AutosaveService::WritePackage(const EditorPackageInfo& info,
 
     // 항목 갱신: 경로가 바뀌었으면(Relocate) 옛 사본을 지운다(이름에 id가 있어 남의 사본이 아니다).
     bool found = false;
-    const usize at = LowerBound(info.id, found);
+    const usize at = LowerBound(asset, found);
     if (!found) {
         if (auto inserted = entries_.TryEmplaceAt(at, allocator_); !inserted) {
             return Result<bool>::Failure(inserted.Error());
@@ -494,15 +512,13 @@ Result<bool> AutosaveService::WritePackage(const EditorPackageInfo& info,
 
     tableDirty_ = true;
     AutosaveEntry& entry = entries_[at];
-    entry.asset = info.id;
-    entry.package = info.package;
-    entry.generation = info.generation;
+    entry.asset = asset;
+    entry.package = package;
+    entry.generation = generation;
     entry.logicalPath = Move(logical);
     entry.autosaveFile = Move(relative);
-    entry.original = info.fingerprint;
-    // 파일이 사라진 패키지(missing)는 새 패키지처럼 복구한다(지문은 사라진 파일의 것이라 맞을 수
-    // 없다 — 색인에 그 id가 없을 때 OpenFromCopy의 새 패키지 분기).
-    entry.hasOriginal = !info.unsaved && !info.missing;
+    entry.original = fingerprint;
+    entry.hasOriginal = hasOriginal;
     entry.savedAt = now;
     entry.carried = false;
     return Result<bool>::Success(true);
@@ -513,9 +529,11 @@ Result<void> AutosaveService::ForgetPackage(AssetId id) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 이어받은 항목은 복구·버리기 결정 전이다(Discard만 지운다 — 같은 id 패키지를 그냥 열어
+    // 버리고 닫아도 지난 세션 사본은 남는다).
     bool found = false;
     const usize at = LowerBound(id, found);
-    if (!found) {
+    if (!found || entries_[at].carried) {
         return Result<void>::Success();
     }
 
@@ -546,9 +564,10 @@ Result<bool> AutosaveService::LoadRestoreTable() noexcept {
     // 파일이 있다 — 다음 표 쓰기가 덮는다(항목이 없어도).
     tableWritten_ = exists || !read;
     Array<AutosaveEntry> loaded(allocator_);
+    Array<bool> pending(allocator_);
     bool enabled = false;
     if (read) {
-        read = ParseTable(bytes.View(), loaded, enabled);
+        read = ParseTable(bytes.View(), loaded, pending, enabled);
     }
 
     if (!read) {
@@ -570,14 +589,21 @@ Result<bool> AutosaveService::LoadRestoreTable() noexcept {
         return Result<bool>::Success(!entries_.IsEmpty());
     }
 
-    // 정상 종료가 남긴 사본은 복구하지 않는다 — 지우고 빈 표를 쓴다.
-    for (const AutosaveEntry& entry : loaded) {
-        (void)DeleteCopy(entry.autosaveFile.View());
+    // 정상 종료가 남긴 사본은 복구하지 않는다 — 지난 세션이 고르지 않은 이어받은 항목(pending)만
+    // 남기고 나머지 사본을 지운 뒤 표를 다시 쓴다.
+    for (usize index = loaded.Size(); index > 0; --index) {
+        if (pending[index - 1]) {
+            continue;
+        }
+
+        (void)DeleteCopy(loaded[index - 1].autosaveFile.View());
+        (void)loaded.TryRemoveAt(index - 1);
     }
 
+    entries_ = Move(loaded);
     tableDirty_ = true;
     WriteTable(true);
-    return Result<bool>::Success(false);
+    return Result<bool>::Success(!entries_.IsEmpty());
 }
 
 Result<void> AutosaveService::ReadTableFile(Array<uint8>& bytes, bool& exists) const noexcept {
@@ -627,7 +653,7 @@ Result<void> AutosaveService::ReadTableFile(Array<uint8>& bytes, bool& exists) c
 }
 
 Result<void> AutosaveService::ParseTable(Span<const uint8> bytes, Array<AutosaveEntry>& entries,
-                                         bool& enabled) const noexcept {
+                                         Array<bool>& pending, bool& enabled) const noexcept {
     const auto corrupt = []() noexcept { return Result<void>::Failure(ErrorCode::CorruptData); };
     JsonDocument document(allocator_);
     const JsonError parsed =
@@ -658,8 +684,15 @@ Result<void> AutosaveService::ParseTable(Span<const uint8> bytes, Array<Autosave
             !AutosaveStringField(item, AutosaveTableFileKey, fileText) ||
             !AutosaveStringField(item, AutosaveTableOriginalKey, originalText) ||
             !AutosaveStringField(item, AutosaveTableSavedAtKey, savedText) ||
-            !AutosaveFileIsSafe(fileText)) {
+            !AutosaveFileIsSafe(fileText) || !item.Find(AutosaveTablePendingKey).IsBool()) {
             return corrupt();
+        }
+
+        // 서로 다른 항목이 같은 사본을 가리키면 한 항목의 버리기가 다른 항목의 사본을 지운다.
+        for (const AutosaveEntry& existing : entries) {
+            if (existing.autosaveFile.View() == fileText) {
+                return corrupt();
+            }
         }
 
         auto asset = AssetId::TryParse(assetText);
@@ -695,6 +728,11 @@ Result<void> AutosaveService::ParseTable(Span<const uint8> bytes, Array<Autosave
         auto made = entries.TryEmplaceAt(at, allocator_);
         if (!made) {
             return Result<void>::Failure(made.Error());
+        }
+
+        if (auto marked = pending.TryInsert(item.Find(AutosaveTablePendingKey).GetBool(), at);
+            !marked) {
+            return marked;
         }
 
         AutosaveEntry& entry = *made.Value();
@@ -826,7 +864,10 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
     }
 
     // 다시 열기: 미해결 import 대상이 이번에 연 다른 항목이면 닫고 다시 연다(그 대상이 이제 열려
-    // 있다). 순환은 닫기가 ReferencedBy로 막혀 그대로 남는다.
+    // 있다). 대상이 아직 기다리지 않는 패키지부터 다시 연다 — 먼저 다시 연 패키지가 대상을 참조하면
+    // 대상의 닫기가 ReferencedBy로 막히므로 사슬은 끝(대상 쪽)부터 푼다. 그런 패키지가 없으면(순환)
+    // 기다리는 패키지를 모두 시도하고, 진척이 없으면 끝낸다(순환만 남는다). 진척마다 기다리는
+    // 패키지가 하나 이상 영구히 줄어 opened 수 + 1번 안에 끝난다.
     const auto openedNow = [&](AssetId target) noexcept {
         for (usize index : opened) {
             if (outcomes[index].error == ErrorCode::None && outcomes[index].asset == target) {
@@ -836,50 +877,74 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
 
         return false;
     };
+    const auto waits = [&](AssetId asset) noexcept {
+        const EditorPackageInfo* info = set_.Find(asset);
+        if (info == nullptr) {
+            return false;
+        }
+
+        for (const PackageUnresolvedImport& missing : info->unresolved) {
+            if (openedNow(missing.target)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const auto waitsOnWaiting = [&](AssetId asset) noexcept {
+        const EditorPackageInfo* info = set_.Find(asset);
+        for (const PackageUnresolvedImport& missing : info->unresolved) {
+            if (openedNow(missing.target) && waits(missing.target)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
 
     for (usize pass = 0; pass <= opened.Size(); ++pass) {
         bool progressed = false;
-        for (usize index : opened) {
-            AutosaveRestoreOutcome& outcome = outcomes[index];
-            const EditorPackageInfo* info = set_.Find(outcome.asset);
-            if (outcome.error != ErrorCode::None || info == nullptr) {
-                continue;
-            }
-
-            bool waiting = false;
-            for (const PackageUnresolvedImport& missing : info->unresolved) {
-                waiting = waiting || openedNow(missing.target);
-            }
-
-            if (!waiting) {
-                continue;
-            }
-
-            const AutosaveIdText id(outcome.asset);
-            AssetDiagnostic closing;
-            if (auto closed = set_.Close(outcome.asset, &closing); !closed) {
-                Log::Info(LogEditorBackend,
-                          "Restored package {Asset} keeps an unresolved import of another "
-                          "restored package ({Error})",
-                          id.View(), ErrorCodeName(closed.Error()));
-                continue;
-            }
-
-            auto reopened = OpenCarried(*FindEntry(outcome.asset), outcome.failure);
-            if (!reopened) {
-                if (reopened.Error() == ErrorCode::OutOfMemory) {
-                    return reopened;
+        for (int tier = 0; tier < 2 && !progressed; ++tier) {
+            const bool chainEndsOnly = tier == 0;
+            for (usize index : opened) {
+                AutosaveRestoreOutcome& outcome = outcomes[index];
+                if (outcome.error != ErrorCode::None || !waits(outcome.asset) ||
+                    (chainEndsOnly && waitsOnWaiting(outcome.asset))) {
+                    continue;
                 }
 
-                outcome.error = reopened.Error();
-                continue;
-            }
+                AssetDiagnostic closing;
+                if (auto closed = set_.Close(outcome.asset, &closing); !closed) {
+                    continue;
+                }
 
-            progressed = true;
+                auto reopened = OpenCarried(*FindEntry(outcome.asset), outcome.failure);
+                if (!reopened) {
+                    if (reopened.Error() == ErrorCode::OutOfMemory) {
+                        return reopened;
+                    }
+
+                    outcome.error = reopened.Error();
+                    continue;
+                }
+
+                progressed = true;
+            }
         }
 
         if (!progressed) {
             break;
+        }
+    }
+
+    for (usize index : opened) {
+        const AutosaveRestoreOutcome& outcome = outcomes[index];
+        if (outcome.error == ErrorCode::None && waits(outcome.asset)) {
+            const AutosaveIdText id(outcome.asset);
+            Log::Info(LogEditorBackend,
+                      "Restored package {Asset} keeps an unresolved import of another restored "
+                      "package (an import cycle among restored packages)",
+                      id.View());
         }
     }
 
@@ -901,11 +966,12 @@ Result<void> AutosaveService::Restore(Span<const AssetId> ids,
     return Result<void>::Success();
 }
 
-Result<void> AutosaveService::Discard(Span<const AssetId> ids) noexcept {
+Result<uint32> AutosaveService::Discard(Span<const AssetId> ids) noexcept {
     if (shutdown_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
+    uint32 kept = 0;
     bool changed = false;
     for (AssetId id : ids) {
         bool found = false;
@@ -915,6 +981,7 @@ Result<void> AutosaveService::Discard(Span<const AssetId> ids) noexcept {
         }
 
         if (!DeleteCopy(entries_[at].autosaveFile.View())) {
+            ++kept;
             continue;
         }
 
@@ -927,7 +994,7 @@ Result<void> AutosaveService::Discard(Span<const AssetId> ids) noexcept {
         WriteTable(true);
     }
 
-    return Result<void>::Success();
+    return Result<uint32>::Success(kept);
 }
 
 Result<void> AutosaveService::Shutdown(bool clean) noexcept {
@@ -1016,6 +1083,8 @@ void AutosaveService::WriteTable(bool restoreEnabled) noexcept {
         field.Clear();
         (void)field.TryAppendFormat("{}", entry.savedAt);
         (void)writer.String(field.View());
+        (void)writer.Key(AutosaveTablePendingKey);
+        (void)writer.Bool(entry.carried);
         (void)writer.EndObject();
     }
 
