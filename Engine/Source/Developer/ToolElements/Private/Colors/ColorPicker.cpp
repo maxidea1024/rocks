@@ -1522,9 +1522,15 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     }
 
     // 2행: 왼쪽 R·G·B·A, 오른쪽 H·S·V·16진.
+    // 두 열은 내용 폭(색 영역 + 열 간격 + 견본 열)에서 열 사이(rowGap)를 뺀 폭을 반씩 나눈다(UE
+    // SColorPicker.cpp 326·359–360행 SHorizontalBox Fill 칸 — 오른쪽 끝이 견본 열·취소 버튼과
+    // 같다).
     const float rowTop = area.max.y + style_.rowGap;
     const float leftX = area.min.x;
-    const float rightX = leftX + ColorSliderHorizontalSize.x + style_.rowGap;
+    const float contentWidth = ColorPickerAreaSize.x + style_.columnGap + ColorPickerPreviewSize.x;
+    const float columnWidth = math::Max(0.0f, (contentWidth - style_.rowGap) * 0.5f);
+    const Vec2 sliderSize{columnWidth, ColorSliderHorizontalSize.y};
+    const float rightX = leftX + columnWidth + style_.rowGap;
     const float pitch = ColorSliderHorizontalSize.y + style_.sliderGap;
     const ColorPickerChannel left[] = {ColorPickerChannel::Red, ColorPickerChannel::Green,
                                        ColorPickerChannel::Blue, ColorPickerChannel::Alpha};
@@ -1532,13 +1538,12 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
         ColorPickerChannel::Hue, ColorPickerChannel::Saturation, ColorPickerChannel::Value};
     for (usize i = 0; arranged && i < 4; ++i) {
         arranged = place(sliders_[Index(left[i])], {leftX, rowTop + pitch * static_cast<float>(i)},
-                         ColorSliderHorizontalSize);
+                         sliderSize);
     }
 
     for (usize i = 0; arranged && i < 3; ++i) {
-        arranged =
-            place(sliders_[Index(rightColumn[i])], {rightX, rowTop + pitch * static_cast<float>(i)},
-                  ColorSliderHorizontalSize);
+        arranged = place(sliders_[Index(rightColumn[i])],
+                         {rightX, rowTop + pitch * static_cast<float>(i)}, sliderSize);
     }
 
     const float hexY = rowTop + pitch * 3;
@@ -1547,8 +1552,9 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
                          {ColorPickerHexModeWidth, ColorSliderHorizontalSize.y});
     }
 
+    // 16진 상자는 열 오른쪽 끝에 붙는다(UE 392–420행 — 모드 콤보는 왼쪽, 상자는 HAlign_Right).
     if (arranged) {
-        arranged = place(hexBox_, {rightX + ColorPickerHexModeWidth + style_.itemGap, hexY},
+        arranged = place(hexBox_, {rightX + columnWidth - ColorPickerHexBoxWidth, hexY},
                          {ColorPickerHexBoxWidth, ColorSliderHorizontalSize.y});
     }
 

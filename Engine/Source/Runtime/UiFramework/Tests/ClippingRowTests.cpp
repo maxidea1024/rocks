@@ -190,4 +190,21 @@ TEST(UiFramework_ClippingRowReplacesClippedItemAndOverflowButton) {
     CHECK(IsActive(row, *overflow) && row.IsClipped(3));
 }
 
+// 넘침 버튼 넣기가 실패하면(이미 다른 곳에 붙은 버튼) 옛 버튼·초점 대상·여백이 그대로다(42.7절
+// UWS4a 리뷰 반영).
+TEST(UiFramework_ClippingRowKeepsOverflowButtonWhenInsertFails) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsOverflowing());
+    const Vec2 before = fixture.overflow->GetGeometry().render.Apply({});
+    auto failed = row.SetOverflowButton(fixture.items[0], {5, 0, 5, 0});
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+    CHECK(row.OverflowButton() == fixture.overflow.Get());
+    CHECK(fixture.overflow->Parent() == &row && row.ItemCount() == 4);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(fixture.overflow->GetGeometry().render.Apply({}) == before);
+}
+
 } // namespace rocks::ui

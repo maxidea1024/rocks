@@ -340,6 +340,11 @@ Result<void> ClippingRow::RebuildActive() noexcept {
     return Result<void>::Success();
 }
 
+void ClippingRow::OnUiHostServicesChanged() noexcept {
+    cleanup_.Reset();
+    Element::OnUiHostServicesChanged();
+}
+
 void ClippingRow::ScheduleCleanup() noexcept {
     if (cleanup_) {
         return;

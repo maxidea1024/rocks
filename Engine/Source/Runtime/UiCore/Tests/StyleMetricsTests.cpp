@@ -173,6 +173,12 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
           DefaultColorPickerStyle().sliderLabelGap == 8.0f);
     CHECK(DefaultColorPickerStyle().previewRadius == 4.0f &&
           DefaultColorPickerStyle().sliderBarRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().palettePadding == 8.0f &&
+          DefaultColorPickerStyle().paletteSwatchGap == 4.0f);
+    CHECK(DefaultColorPickerStyle().paletteHeaderGap == 4.0f &&
+          DefaultColorPickerStyle().paletteSectionGap == 6.0f);
+    CHECK(DefaultColorPickerStyle().paletteComboGap == 6.0f &&
+          DefaultColorPickerStyle().paletteSwatchRadius == 2.0f);
     CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
     CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
     CHECK(*core.Find<SegmentedControlStyle>(SegmentedControlStyleName) ==
@@ -373,6 +379,10 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(picker->columnGap == ColorPickerColumnGap &&
           picker->toolButtonGap == ColorPickerToolButtonGap);
     CHECK(picker->previewRadius == 6.0f && picker->sliderBarRadius == 6.0f);
+    CHECK(picker->palettePadding == 10.0f && picker->paletteSwatchGap == 5.0f);
+    CHECK(picker->paletteHeaderGap == 5.0f && picker->paletteSwatchRadius == 2.5f);
+    CHECK(picker->paletteSectionGap == ColorPaletteSectionGap &&
+          picker->paletteComboGap == ColorPaletteComboGap);
 
     CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
     CHECK(*core.Find<float>("Radius.Control") == 6.0f);

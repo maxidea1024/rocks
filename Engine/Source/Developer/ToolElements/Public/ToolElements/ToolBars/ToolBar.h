@@ -77,6 +77,11 @@ public:
     // 명시 스타일이 없으면 활성 종류 항목을 따른다(바뀌었을 때만 블록을 다시 짓는다).
     void ApplyStyles(const UiHostServices& host) noexcept override;
 
+protected:
+    // 다른 앱으로 옮겨지면 옛 앱에 건 예약을 버린다(그 타이머는 다시 돌지 않는다 — 새 앱의 첫
+    // 측정이 다시 판정한다).
+    void OnUiHostServicesChanged() noexcept override;
+
 private:
     // 블록 칸 정보다(위젯 칸을 그 자리에서 다시 꾸밀 때 쓴다).
     struct BlockCell {
