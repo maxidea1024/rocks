@@ -362,7 +362,7 @@ struct CommandResult {
 
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
-| ST4d1 | 18.7절 기록부 추가(`ChangesContent`·`TouchesObjects`·통지 종류·`NoteUnrecorded`·`LastOpenStep`), `EditDocument`·`EditDocuments`·`DocumentListener`·revision, `WorldDocument` | revision 시험 |
+| ST4d1 | 18.7절 기록부 추가(`ChangesContent`·`TouchesObjects`·통지 종류·`NoteUnrecorded`·`LastOpenStep`), `EditDocument`·`EditDocuments`·`DocumentListener`·revision, `WorldDocument` | revision 시험 — 완료: `WorldDocument_RevisionTracksContent`·`_NonContentStepKeepsRevision`·`_RegistryAndContains`. 구조 진입의 기록 없는 경로는 범위 객체 `UnrecordedChange`가 쓰기 직전에 켜 두고 범위를 벗어날 때 알린다 |
 | ST4d2 | `SelectionSet`·`SelectionStep`·`SelectionBatch`·`SelectionListener`·Prune | 선택 시험 |
 | ST4d3 | 코어 `CanEditTargets`, `EditCommands`(머리·결과·검증, Transaction 명령, `SetProperty`, undo·redo, `Select`) | 검증·`Conflict`·묶음 시험 |
 | ST4d4 | 끌기 명령 | 끌기 시험 |

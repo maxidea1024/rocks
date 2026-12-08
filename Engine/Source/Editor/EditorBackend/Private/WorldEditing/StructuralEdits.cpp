@@ -153,6 +153,27 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
     return Result<bool>::Failure(entered.Error());
 }
 
+// 열린 Transaction 없이 World를 바꾸는 경로의 알림이다: 범위를 벗어날 때 바꾼 것이 있었으면
+// TransactionHistory::NoteUnrecorded로 알린다(기록이 없어도 문서 revision이 오르게 —
+// Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3절). 쓰기 직전에 켠다(실패해 바뀐 것이
+// 없어도 알림 하나가 더 갈 뿐이다).
+struct UnrecordedChange {
+    explicit UnrecordedChange(TransactionHistory& owner) noexcept : history(owner) {
+    }
+
+    UnrecordedChange(const UnrecordedChange&) = delete;
+    UnrecordedChange& operator=(const UnrecordedChange&) = delete;
+
+    ~UnrecordedChange() {
+        if (changed) {
+            history.NoteUnrecorded();
+        }
+    }
+
+    TransactionHistory& history;
+    bool changed = false;
+};
+
 // child가 이 World의 파괴 대기 아닌 SceneComponent인지 본다(부착 진입점 — 아니면 그 오류).
 Result<void> CheckLiveScene(World& world, ObjectHandle component) noexcept {
     auto state = world.GetComponentState(component);
@@ -464,12 +485,15 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
 
     Allocator& allocator = history.GetAllocator();
     if (!entered.Value()) {
+        UnrecordedChange note(history);
+        note.changed = true;
         detail::AttachRecord scratch(allocator, world);
         auto changed = change(scratch);
         if (!changed) {
             return Result<void>::Failure(changed.Error());
         }
 
+        note.changed = changed.Value();
         if (changed.Value()) {
             Log::Warning(LogEditorBackend,
                          "Scene component #{Slot} was re-attached outside a transaction; it "
@@ -540,6 +564,7 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         Log::Warning(LogEditorBackend,
                      "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
                      actor.slot);
+        history.NoteUnrecorded();
         return spawned;
     }
 
@@ -615,6 +640,8 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         Log::Warning(LogEditorBackend,
                      "{Count} actor(s) were deleted outside a transaction; they cannot be undone",
                      actors.Size());
+        UnrecordedChange note(history);
+        note.changed = true;
         for (const ObjectHandle actor : actors) {
             if (auto destroyed = world.DestroyActor(actor); !destroyed) {
                 return destroyed;
@@ -651,6 +678,7 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         Log::Warning(LogEditorBackend,
                      "Component #{Slot} was added outside a transaction; it cannot be undone",
                      component.slot);
+        history.NoteUnrecorded();
         return added;
     }
 
@@ -752,6 +780,8 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
                      "{Count} component(s) were deleted outside a transaction; they cannot be "
                      "undone",
                      components.Size());
+        UnrecordedChange note(history);
+        note.changed = true;
         detail::AttachRecord scratch(allocator, world);
         if (auto promoted = PromoteForComponentDelete(world, components, scratch, allocator);
             !promoted) {

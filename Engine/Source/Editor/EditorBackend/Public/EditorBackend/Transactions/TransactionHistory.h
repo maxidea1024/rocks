@@ -288,6 +288,15 @@ public:
     // Failure.
     Result<void> RevertCut(CutReceipt& receipt) noexcept;
 
+    // 열린 Transaction의 마지막 단계가 구조 단계면 그것이다(값 단계가 뒤에 있거나 열린
+    // Transaction이 없으면 null — 18.7절 선택 단계 합치기). 포인터는 그 단계가 버려질 때까지
+    // 유효하다.
+    StructuralStep* LastOpenStep() const noexcept;
+
+    // 열린 Transaction 없이 World를 바꾼 구조 진입이 부른다: TransactionEventKind::Unrecorded
+    // (contentChanged 참)를 발행한다(18.3절 — 기록이 없어도 문서 revision이 오른다).
+    void NoteUnrecorded() noexcept;
+
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
         return depth_ > 0;
@@ -346,8 +355,8 @@ private:
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
-              Span<const ObjectHandle> revived = {},
-              Span<const ObjectHandle> removed = {}) noexcept;
+              Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
+              bool contentChanged = false) noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;
@@ -375,6 +384,8 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
+    bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
     Array<UniquePtr<TransactionStep>> reservedSteps_;
     // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).

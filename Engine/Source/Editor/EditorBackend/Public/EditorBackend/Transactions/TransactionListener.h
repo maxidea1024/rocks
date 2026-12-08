@@ -20,7 +20,13 @@ enum class TransactionEventKind : uint8 {
     UndoApplied,
     RedoApplied,
     // undo·redo 목록이 바뀌었다(Finalized·Canceled·적용·Reset 뒤 — 메뉴·기록 패널 갱신).
-    HistoryChanged
+    HistoryChanged,
+    // 열린 Transaction에 내용 구조 단계(StructuralStep::ChangesContent)를 기록했다 — World가 이미
+    // 바뀌었다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절, 문서 revision).
+    StepRecorded,
+    // 열린 Transaction 없이 구조 진입점이 World를 바꿨다(기록 없음 — TransactionHistory::
+    // NoteUnrecorded).
+    Unrecorded
 };
 
 // 상태 통지 하나다. title·revived·removed는 통지 동안만 유효하다(HistoryChanged·Reset은 비어
@@ -34,6 +40,10 @@ struct TransactionEvent {
     StringView title{};
     Span<const ObjectHandle> revived{};
     Span<const ObjectHandle> removed{};
+    // 문서 내용이 바뀌었다(18.7절): StepRecorded·Unrecorded는 늘 참, UndoApplied·RedoApplied·
+    // Canceled(그리고 Cancel이 Transaction을 남긴 Finalized)는 그 적용이 객체 값을 썼거나 내용 구조
+    // 단계가 바꾼 것이 있을 때 참이다. 선택만 바꾼 적용과 그 밖의 종류는 거짓이다.
+    bool contentChanged = false;
 };
 
 // 기록부 상태 구독자다(Strata Edit 메뉴·undo 기록 패널). 소유 스레드에서 불린다. 발행 중 추가는
