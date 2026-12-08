@@ -74,7 +74,7 @@ UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::A
   - capture 재사용 비교에서 색(색 × 세기)을 뺀다 — 셰이딩 상수에만 들어가므로 세기 애니메이션이 다시 찍지 않는다.
   - 시험 보강: specular 항만으로 허용의 두 배를 넘는 픽셀이 10% 이상이어야 한다(cube·off-specular·EnvBRDF 오류가 diffuse에 묻히지 않게), 시험 수치(유전체 F0 0.08, F90 50, 가시 1%)는 이름 있는 상수다.
 
-### 30.3 RS7b — 반사 capture(개정 106–109)
+### 30.3 RS7b — 반사 capture(개정 106–110)
 
 UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/ReflectionEnvironment.cpp`, `SH/ReflectionEnvironmentComposite.ush` — 이하 RCO, `SH/ReflectionEnvironmentShared.ush` — 이하 RES, `R/RendererScene.cpp:5035–5195` `UpdateReflectionSceneData`, `EN/Private/Components/ReflectionCaptureComponent.cpp:1364–1470` — 이하 RCC)를 옮긴다. UE는 편집기가 구운 cube를 적재하고, 실행 중 capture는 `runtimeCapture` 켬일 때만이다. Rocks는 bake가 없으므로(RS7e·계획 14.10절) **모든 CapturedScene capture를 실행 중에 찍는다** — 장면에 들어오거나 값이 바뀌면 찍고, 결과는 다음 변경까지 이어 쓴다. 나눔: **RS7b1** 데이터·변환·CPU 참조, **RS7b2** capture 파이프라인(capture view·cube array), **RS7b3** 셰이딩(grid 배정·두 경로·투명 합성), **RS7b4** 시험·월드 화면, **RS7b5** SpecifiedCubemap(sky light·capture)과 CapturedScene sky light의 장면 몫.
 
@@ -122,3 +122,8 @@ UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/Reflec
   - GPU: 축소·필터 CS를 다시 쓴다(축소 `sourceFilter` 인자 — capture는 bilinear, 필터는 trilinear로 cube array의 slot 층 6개 2D 배열 view에 바로 쓴다 — 따로 복사하지 않는다). `RendererGpu`는 capture face view(views 끝)를 **먼저** 돌려 같은 프레임 packet view보다 앞에 찍고(상수 블록 번호는 그대로), capture view는 후처리·HZB·출력 없이 끝난다. cube array는 capture가 있을 때만 만들고, 새 배열은 그 그래프가 썼을 때만 export한다(쓰지 않은 export는 그래프 오류). 키울 때 1.5^k와 복사 CS(첫 capture view가 한다). 머티리얼 pass가 없으면 Error 한 번 뒤 빈 cube다.
   - 시험: 장면 B(체커 Unlit 평면) 열두째 프레임에 카메라 위치 capture 하나 — job 하나·view 1 + 6, cube array +X face mip 0 texel 방향을 view 투영으로 옮긴 픽셀과 같음(view 3×3과 capture 반경 4 texel 이웃이 균일한 곳 — UE mip 0도 roughness ≈ 0.056 GGX라 경계에서 번진다, 대조 texel ≥ 20%), −X face는 검정·α 1. 장치 readback은 mip 하나의 모든 층을 한 번에 읽는다(`Device::ReadTexture` — 층 인자 없음).
   - 월드 화면은 이번 동기화로 들어온 다른 변경 때문에 카메라 구도가 바뀌어 기준과 10.4% 다르다(조명 변화 없음 — 카메라 세션이 원인을 찾는 중, 기준 영상은 그 뒤에 다시 찍는다).
+- **구현 기록(RS7b3a — grid·capture 데이터, 개정 110).** RS7b3을 a(grid·데이터)와 b(합성 셰이딩·자원 묶음)로 나눴다.
+  - `BuildViewLightGrid`가 셰이딩 순서 capture(desc·slot)를 받는다: 데이터 7 float4(`PackReflectionCaptureData`)를 local 데이터 바로 뒤에 붙이고(그림자 view 데이터는 그 뒤 — BuildShadows가 크기 뒤에 붙인다), 판정 구를 local 판정 뒤에 붙인다. capture가 있으면 `LightGridLayout::headerSets` 2(`VirtualCellCount` = 셀 × 2), 목록 용량에 셀 × `maxReflectionCapturesPerCell`(기본 8), pixel size 올림 조건은 셀 × (2 × 벌 + 벌), 먼 평면 = min(max(가장 먼 광원, 카메라 거리 + 반경), 상한) + 10. capture 한도는 typed buffer 절반 ÷ 9 float4다. capture view는 capture 0개라 지금 grid와 같다.
+  - GPU: 개수·scan·쓰기 CS가 가상 셀을 돌고(`LightGrid.counts.w` = capture 수 — 가상 셀 c ≥ 셀 수는 capture 항목, 목록 index는 capture 번호), local이 0이어도 capture가 있으면 grid를 만든다. `DirectLighting.rsh`의 목록 시작은 머리 전체(가상 셀) 뒤다.
+  - view 상수 `reflectionCaptureParameters` = (capture view, capture 수, 데이터 시작, cube 최대 mip log₂N)이다.
+  - 시험: 단위(데이터·판정 배치, 머리 두 벌·용량, 먼 평면, 참조 capture 머리, capture 없음은 한 벌), GPU grid self-test 시나리오 둘(광원 + capture 넷 — 겹친 sphere·box·먼 sphere, directional만 + capture — local 0 grid) — 엄격 참조 ⊆ GPU 목록 ⊆ 넓힌 참조, 시작 = prefix, 데이터 = CPU 묶음. 장치 전부 통과.

@@ -5,7 +5,9 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Containers/Span.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderReflectionCaptureDesc.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -44,6 +46,9 @@ inline constexpr double ForwardLightMinRadius = 1e-5;
 inline constexpr uint32 LightGridDefaultPixelSize = 64;
 inline constexpr uint32 LightGridDefaultSizeZ = 32;
 inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
+inline constexpr uint32 LightGridDefaultMaxReflectionCapturesPerCell = 8;
+// 반사 capture 셰이딩 데이터 float4 수(30.3절 RS7b3 — UE FReflectionCaptureShaderData)다.
+inline constexpr uint32 ReflectionCaptureDataFloat4Count = 7;
 // UE UE_OLD_HALF_WORLD_MAX / 5(cm)다.
 inline constexpr double LightCullingDefaultMaxDistance = 1048576.0 / 5.0;
 // near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
@@ -62,6 +67,8 @@ struct LightGridSettings {
     uint32 pixelSize = LightGridDefaultPixelSize;
     uint32 sizeZ = LightGridDefaultSizeZ;
     uint32 maxLightsPerCell = LightGridDefaultMaxLightsPerCell;
+    // 셀당 반사 capture 목록 용량(30.3절 RS7b3 — UE MaxCulledLightsPerCell와 같은 몫)이다.
+    uint32 maxReflectionCapturesPerCell = LightGridDefaultMaxReflectionCapturesPerCell;
     double maxCullingDistance = LightCullingDefaultMaxDistance;
 };
 
@@ -86,14 +93,22 @@ struct LightGridLayout {
     double nearPlane = 0.0;
     // 목록 용량(셀 index 총 수 — grid 버퍼에서 머리 뒤)이다.
     uint32 listCapacity = 0;
+    // 셀 머리 벌 수(1 = 광원만, 2 = 반사 capture 머리가 뒤에 한 벌 더 — 30.3절 RS7b3, UE
+    // GetCulledReflectionCapturesGridHeader)다.
+    uint32 headerSets = 1;
 
     // grid 버퍼 원소 수(머리 + 목록)다.
     uint32 GridElements() const noexcept {
-        return CellCount() * LightGridHeaderUints + listCapacity;
+        return VirtualCellCount() * LightGridHeaderUints + listCapacity;
     }
 
     uint32 CellCount() const noexcept {
         return sizeX * sizeY * sizeZ;
+    }
+
+    // 머리 수(셀 × headerSets — 가상 셀 c ≥ 셀 수는 셀 c − 셀 수의 반사 capture 목록)다.
+    uint32 VirtualCellCount() const noexcept {
+        return CellCount() * headerSets;
     }
 
     // UE ComputeLightGridCellIndex다.
@@ -142,7 +157,8 @@ ROCKS_RENDERER_API bool LightGridOverlapsLight(const LightGridCellBounds& cell,
 // view 하나의 light grid 입력이다(렌더러가 view마다 채운다 — RenderViewResult::lightGrid).
 struct ViewLightGrid {
     explicit ViewLightGrid(Allocator& allocator) noexcept
-        : forwardLightData(allocator), localCulling(allocator), localLights(allocator) {
+        : forwardLightData(allocator), localCulling(allocator), localLights(allocator),
+          captureLights(allocator) {
     }
 
     LightGridLayout layout;
@@ -161,6 +177,12 @@ struct ViewLightGrid {
     uint32 droppedLocal = 0;
     // 가장 먼 광원 view 깊이(cm — z + 반경의 최대, 하한 LightGridFurthestLightMinimum)다.
     double furthestLight = LightGridFurthestLightMinimum;
+    // 반사 capture(30.3절 RS7b3): grid 판정 구(view 위치·영향 반경 — culling 항목은 local 뒤), 수,
+    // 셰이딩 데이터의 forwardLightData 시작(float4 번호), 한도로 뺀 수다.
+    Array<LightGridLight> captureLights;
+    uint32 captureCount = 0;
+    uint32 captureDataStart = 0;
+    uint32 droppedCaptures = 0;
 };
 
 // view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼
@@ -172,6 +194,23 @@ ROCKS_RENDERER_API Result<void> BuildViewLightGrid(const RenderView& view, const
                                                    const LightGridSettings& settings,
                                                    uint32 texelBufferElements,
                                                    ViewLightGrid& out) noexcept;
+
+// 반사 capture를 함께 담는다(30.3절 RS7b3): captures·slots는 셰이딩 순서(정렬 — 먼저가 위, 같은
+// 길이)다. capture 데이터(7 float4 — PackReflectionCaptureData)를 local 광원 데이터 뒤에 붙이고,
+// 판정 구를 local 판정 뒤에 붙이며, capture가 있으면 머리를 두 벌로 하고 grid 먼 평면에 capture
+// 거리(UE FurthestReflectionCaptureDistance)를 넣는다. 장치 typed buffer 한도를 넘는 capture는
+// 뒤에서 뺀다.
+ROCKS_RENDERER_API Result<void>
+BuildViewLightGrid(const RenderView& view, const ViewLights& lights, const RenderLightTable& table,
+                   Span<const RenderReflectionCaptureDesc> captures,
+                   Span<const uint32> captureSlots, const LightGridSettings& settings,
+                   uint32 texelBufferElements, ViewLightGrid& out) noexcept;
+
+// capture 셰이딩 데이터 7 float4다(30.3절): (카메라 상대 위치, 반경), (밝기, slot, shape, fade 1),
+// worldToBox 세 행(xyz, 0), (boxScales, 전환 거리), (captureOffset, 0).
+ROCKS_RENDERER_API void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc,
+                                                  uint32 slot, const Vec3d& cameraLocation,
+                                                  shader::ShaderFloat4* out) noexcept;
 
 // GPU 셀 bounds 투영 계수다(24.4절 — 축마다 view = ndc·(z·a + b) + (z·c + d), 행 벡터 viewToClip
 // P에서 a = P23/P00, b = P33/P00, c = −P20/P00, d = −P30/P00, y는 P11·P21·P31).

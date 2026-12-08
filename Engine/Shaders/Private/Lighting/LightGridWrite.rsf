@@ -14,31 +14,36 @@ static const uint LightGridOverflowBit = 0x80000000u;
 
 [numthreads(64, 1, 1)]
 void LightGridWriteCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const uint cell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
-    const uint cellCount = LightGrid.counts.z;
-    if (cell >= cellCount) {
+    const uint virtualCell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint virtualCount = LightGridVirtualCellCount();
+    if (virtualCell >= virtualCount) {
         return;
     }
 
-    const uint count = LightGridCounts[cell];
-    const uint start = LightGridOffsets[cell];
+    const uint count = LightGridCounts[virtualCell];
+    const uint start = LightGridOffsets[virtualCell];
     const uint capacity = LightGrid.counts.y;
-    LightGridOut[cell * 2u] = start;
+    LightGridOut[virtualCell * 2u] = start;
     if (start > capacity || count > capacity - start) {
-        LightGridOut[cell * 2u + 1u] = count | LightGridOverflowBit;
+        LightGridOut[virtualCell * 2u + 1u] = count | LightGridOverflowBit;
         return;
     }
 
-    const uint listBase = cellCount * 2u + start;
+    // 목록은 머리 전체(가상 셀 × 2) 뒤다. capture 목록의 index는 capture 번호(0부터)다.
+    const uint listBase = virtualCount * 2u + start;
+    uint first;
+    uint entries;
+    LightGridVirtualCellEntries(virtualCell, first, entries);
+    const uint cell = virtualCell % LightGrid.counts.z;
     const LightGridCellBounds bounds = LightGridComputeCellBounds(LightGridCellCoordinate(cell));
     uint written = 0u;
-    for (uint light = 0u; light < LightGrid.counts.x && written < count; ++light) {
-        if (LightGridOverlapsLight(bounds, light)) {
-            LightGridOut[listBase + written] = light;
+    for (uint entry = 0u; entry < entries && written < count; ++entry) {
+        if (LightGridOverlapsLight(bounds, first + entry)) {
+            LightGridOut[listBase + written] = entry;
             ++written;
         }
     }
 
     // 머리 개수는 실제로 쓴 수다(개수 CS와 판정이 어긋나도 목록 끝 쓰레기 index를 읽지 않는다 — 24.4절).
-    LightGridOut[cell * 2u + 1u] = written;
+    LightGridOut[virtualCell * 2u + 1u] = written;
 }

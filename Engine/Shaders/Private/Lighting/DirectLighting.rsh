@@ -503,7 +503,9 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
                                                      viewDepth);
             }
         } else {
-            const uint listBase = cellCount * ForwardLightGridHeaderUints + start;
+            // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
+            const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+            const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
             for (uint entry = 0u; entry < packed; ++entry) {
                 const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
                 lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,

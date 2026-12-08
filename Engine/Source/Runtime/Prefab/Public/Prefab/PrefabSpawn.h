@@ -193,6 +193,13 @@ struct SpawnPrefabParams {
     Array<PrefabOverrideIssue>* issues = nullptr;
 };
 
+// 추가 노드 하나의 spawn 대응이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.3절 — 수집 입력).
+// handle은 만들지 않았으면(부모 없음·고아) null이다.
+struct PrefabSpawnedNode {
+    ObjectHandle handle;
+    Guid node;
+};
+
 // 인스턴스 하나의 spawn 결과다.
 struct PrefabSpawnResult {
     explicit PrefabSpawnResult(Allocator& allocator) noexcept : actors(allocator) {
@@ -200,8 +207,9 @@ struct PrefabSpawnResult {
 
     // 쓴 인스턴스 Guid다(발급했으면 그 값).
     Guid instanceGuid;
-    // 인스턴스의 Actor handle이다(원형 root 순서 — lease를 쥐지 않는다). 일괄 spawn에서 그
-    // 인스턴스의 hook 구간이 실패했으면 비어 있다.
+    // 인스턴스의 Actor handle이다(실효 루트 — 원형 root 순서에서 지운 루트를 빼고 추가 루트를 주소
+    // 순으로 더한 것, lease를 쥐지 않는다). 일괄 spawn에서 그 인스턴스의 hook 구간이 실패했으면
+    // 비어 있다.
     Array<ObjectHandle> actors;
 };
 
@@ -214,9 +222,11 @@ struct PrefabSpawnResult {
 // 바꾼다(Required 값이 null이면 InvalidArgument).
 //
 // 오류(failure 진단): tracked Unsupported, overrides 검증(ValidatePrefabOverrideSet Caller — 그
-// 진단)·added가 있음 Unsupported(PF4d3 전), 선언 subobject 노드 삭제·실효 루트가 0개가 되는
-// 삭제 InvalidArgument·PrefabRemoveNotAllowed, 소유 목록·Event·Transient·spawn이 정하는 단위·key
-// 항목 규칙 위반 InvalidArgument·PrefabOverridePathInvalid, 삭제 노드를 Required로 가리키던 값
+// 진단), 선언 subobject 노드 삭제·실효 루트가 0개가 되는 삭제 InvalidArgument·
+// PrefabRemoveNotAllowed, 추가 노드 모양 위반(13.6.3절)·소유 목록·Event·Transient·spawn이 정하는
+// 단위·key 항목 규칙 위반 InvalidArgument·PrefabOverridePathInvalid, 원형 노드와 추가 노드 수가
+// MaxPrefabInstanceNodes를 넘음 CapacityExceeded·PrefabOverrideLimit, 추가 노드의 Required 값이
+// null InvalidArgument, 삭제 노드를 Required로 가리키던 값
 // InvalidArgument, payload 안 참조 번호가 주소 수 밖 CorruptData, 그 밖의 항목 적용
 // 오류(그 오류), transform 무효 InvalidArgument, 편집기 형태
 // Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
@@ -243,10 +253,13 @@ ROCKS_PREFAB_API Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const Asset
 // lease 없이 해석된 원형으로 spawn한다(편집 World로 열기·시험 — 12.5·12.7절). 장부 항목은 원형
 // AssetId로 같은 규칙이고 lease를 쥐지 않는다. nodes를 주면(길이 = 원형 노드 수) 노드 번호마다 만든
 // handle을 쓴다(편집 세션의 노드 대응표 — override로 지운 노드와 그 Outer 자손의 자리는 null).
-// 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 그 밖은 SpawnPrefab과 같다(lease 오류 없음).
+// added를 주면 들어올 때 비우고 성공하면 override 추가 노드마다 {handle, NodeGuid}를 set.added
+// 순서로 채운다(만들지 않은 노드는 null handle — 13.6.3절). 오류: 원형 없음·nodes 길이 다름
+// InvalidArgument, 그 밖은 SpawnPrefab과 같다(lease 오류 없음).
 ROCKS_PREFAB_API Result<PrefabSpawnResult>
 SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
                      const SpawnPrefabParams& params, Span<ObjectHandle> nodes = {},
+                     Array<PrefabSpawnedNode>* added = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
 
 // 편집 World로 열기 길이다(12.7절 — PrefabEditor OpenPrefabForEditing이 쓴다). archetype을 level에

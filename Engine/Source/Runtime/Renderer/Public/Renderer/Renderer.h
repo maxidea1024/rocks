@@ -360,10 +360,11 @@ private:
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
-    // 같이 쓴다.
+    // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
     Result<void> AddViewResult(const RenderScene& scene, const GpuScene& gpuScene, uint64 frame,
                                const RenderView& view, bool historyReset,
-                               const RenderView& previous, uint32& skipped) noexcept;
+                               const RenderView& previous, bool reflectionCapture,
+                               uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.

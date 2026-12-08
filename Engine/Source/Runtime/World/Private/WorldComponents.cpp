@@ -284,8 +284,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
     if (hooks && hooks.Value()) {
         ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
         if (awakeOps != nullptr) {
-            ExternalLifecycleCall call;
-            call.hook = ExternalLifecycleHook::Awake;
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Awake);
             call.fresh = fresh;
             call.spawning = true;
             outcome = RunExternalLifecycle(component, *awakeOps, call);

@@ -411,7 +411,8 @@ TEST(SpawnPrefab_ShearFailsWithoutLeftovers) {
     ObjectHandle nodes[Nodes];
     const WorldStats before = scene.target->Stats();
     AssetDiagnostic failure;
-    auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params, nodes, &failure);
+    auto spawned =
+        SpawnPrefabArchetype(*scene.prefabs, archetype, params, nodes, nullptr, &failure);
     CHECK(spawned.Error() == ErrorCode::Unsupported);
     CHECK(failure.code == AssetDiagnosticCode::PrefabTransformShear);
     CHECK(scene.SpawnedCount() == 0);
@@ -783,7 +784,8 @@ TEST(SpawnPrefab_EditorOnlyRejectionIsNotShear) {
     auto archetype = scene.Make(roots, SpawnAsset, guids.Guids());
     REQUIRE(archetype);
     AssetDiagnostic failure;
-    auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Params(), {}, &failure);
+    auto spawned =
+        SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Params(), {}, nullptr, &failure);
     CHECK(spawned.Error() == ErrorCode::Unsupported);
     CHECK(failure.code != AssetDiagnosticCode::PrefabTransformShear);
     CHECK(scene.SpawnedCount() == 0);
