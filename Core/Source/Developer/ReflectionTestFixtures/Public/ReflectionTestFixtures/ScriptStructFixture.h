@@ -16,7 +16,7 @@
 namespace rocks::reflection_fixture {
 
 // 중첩 struct다(기본값 depth 7, tag "inner").
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct ScriptInner {
     ROCKS_GENERATED_BODY()
 
@@ -24,13 +24,15 @@ struct ScriptInner {
         static_cast<void>(tag.TryAssign("inner"));
     }
 
-    ROCKS_PROPERTY() int32 depth = 7;
-    ROCKS_PROPERTY() String tag;
+    ROCKS_PROPERTY(ScriptWritable) int32 depth = 7;
+    ROCKS_PROPERTY(ScriptWritable, ScriptName = "TagText") String tag;
 };
+
+class StructTarget;
 
 // 멤버 종류마다 하나씩 담은 struct다(기본값 count 3, weight 0.5, offset (1, 2, 3), label "point").
 // note는 Sparks에 대응이 없는 멤버(Name — 배치에서 빠진다)다.
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct ScriptPoint {
     ROCKS_GENERATED_BODY()
 
@@ -38,20 +40,20 @@ struct ScriptPoint {
         static_cast<void>(label.TryAssign("point"));
     }
 
-    ROCKS_PROPERTY() int32 count = 3;
-    ROCKS_PROPERTY() float weight = 0.5f;
-    ROCKS_PROPERTY() Vec3 offset { 1.0f, 2.0f, 3.0f };
-    ROCKS_PROPERTY() String label;
-    ROCKS_PROPERTY() WeakObjectRef<Object> owner;
-    ROCKS_PROPERTY() ScriptInner inner;
+    ROCKS_PROPERTY(ScriptWritable) int32 count = 3;
+    ROCKS_PROPERTY(ScriptWritable) float weight = 0.5f;
+    ROCKS_PROPERTY(ScriptWritable) Vec3 offset { 1.0f, 2.0f, 3.0f };
+    ROCKS_PROPERTY(ScriptWritable) String label;
+    ROCKS_PROPERTY(ScriptWritable) WeakObjectRef<StructTarget> owner;
+    ROCKS_PROPERTY(ScriptWritable) ScriptInner inner;
     ROCKS_PROPERTY() Name note;
     // 단일 값 내부 Optional 멤버다(12절 EI2f5e2 — 기본 unset).
-    ROCKS_PROPERTY() Optional<int32> limit;
-    ROCKS_PROPERTY() Optional<String> alias;
+    ROCKS_PROPERTY(ScriptWritable) Optional<int32> limit;
+    ROCKS_PROPERTY(ScriptWritable) Optional<String> alias;
 };
 
 // ScriptPoint 필드와 struct 매개변수·반환 함수(12절 EI2f5d)를 가진 클래스다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class StructTarget : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -60,15 +62,15 @@ public:
         : point(allocator), allocator_(&allocator) {
     }
 
-    ROCKS_PROPERTY(Notify) ScriptPoint point;
+    ROCKS_PROPERTY(Notify, ScriptWritable) ScriptPoint point;
 
     // value의 count와 inner.depth의 합이다.
-    ROCKS_FUNCTION() int32 Sum(const ScriptPoint& value) const noexcept {
+    ROCKS_FUNCTION(ScriptCallable) int32 Sum(const ScriptPoint& value) const noexcept {
         return value.count + value.inner.depth;
     }
 
     // count와 label "made"를 담은 기본 struct다. 부를 때마다 calls가 1 오른다.
-    ROCKS_FUNCTION() ScriptPoint Make(int32 count) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) ScriptPoint Make(int32 count) noexcept {
         ++calls;
         ScriptPoint made(*allocator_);
         made.count = count;
@@ -77,7 +79,7 @@ public:
     }
 
     // count가 음수면 NotFound, 아니면 Make와 같다.
-    ROCKS_FUNCTION() Result<ScriptPoint> MakeChecked(int32 count) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) Result<ScriptPoint> MakeChecked(int32 count) noexcept {
         if (count < 0) {
             return Result<ScriptPoint>::Failure(ErrorCode::NotFound);
         }
@@ -92,21 +94,21 @@ private:
 };
 
 // 강한 참조 멤버를 담은 struct다(12절 EI2f5f — 상자로 분리할 수 없어 멤버마다 쓴다).
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct ScriptLink {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ObjectRef<StructTarget> target;
-    ROCKS_PROPERTY() int32 count = 0;
+    ROCKS_PROPERTY(ScriptWritable) ObjectRef<StructTarget> target;
+    ROCKS_PROPERTY(ScriptWritable) int32 count = 0;
 };
 
 // ScriptLink 필드를 가진 클래스다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class LinkTarget : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_PROPERTY(Notify) ScriptLink link;
+    ROCKS_PROPERTY(Notify, ScriptWritable) ScriptLink link;
 };
 
 } // namespace rocks::reflection_fixture

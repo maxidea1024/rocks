@@ -63,12 +63,12 @@ struct ValidateLog {
 // thread_local을 두지 않는다 — BuildTargets BD29).
 ROCKS_REFLECTIONTESTFIXTURES_API ValidateLog& CurrentValidateLog() noexcept;
 
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct ValidRange {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 low = 0;
-    ROCKS_PROPERTY() int32 high = 0;
+    ROCKS_PROPERTY(ScriptWritable) int32 low = 0;
+    ROCKS_PROPERTY(ScriptWritable) int32 high = 0;
 
     static Result<void> Validate(const ValidRange& value) noexcept {
         CurrentValidateLog().Note('r');

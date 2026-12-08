@@ -17,6 +17,10 @@ constexpr usize VmLinkReasonBytes = 256;
 constexpr uint8 VmLinkRefBank = static_cast<uint8>(BytecodeBank::Ref);
 constexpr uint8 VmLinkBufBank = static_cast<uint8>(BytecodeBank::Buf);
 
+// 참조 쓰기 표지 비트다(ScriptRuntime 10장 g-D6 — 일반 쓰기·생성 쓰기).
+constexpr uint8 OrdinaryWrite = 1;
+constexpr uint8 InitializedWrite = 2;
+
 // host가 묶는 참조인지다(TYPE이 없는 Type·StructField — 엔진 타입·Sparks 클래스 — 포함, 6.5절).
 bool HostBound(const BytecodeRef& ref) noexcept {
     const BytecodeRefKind kind = ref.kind;
@@ -228,6 +232,46 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         out.keys_[ref].name = name;
     }
 
+    // 모듈이 쓰는 Field·StructField 참조(SETF·SETSF의 EXTRA)다 — host가 읽기 노출 선언의 쓰기를
+    // 링크 때 거부한다(ScriptRuntime 10장 g-D6). NEWC·NEWS 바로 뒤 그 결과 레지스터에 잇는 쓰기
+    // 묶음은 생성 쓰기(막 만든 공개 전 값 — 컴파일러의 생성 인자 모양), 그 밖은 일반 쓰기다.
+    // verifier가 명령 길이·참조 번호·종류를 봤다. 도달하지 않는 코드의 쓰기도 표시한다(거부 쪽).
+    Array<uint8> writes(out.hosts_.GetAllocator());
+    if (auto resized = writes.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (usize ref = 0; ref < count; ++ref) {
+        writes[ref] = 0;
+    }
+
+    for (const BytecodeFunction& function : module.functions) {
+        bool constructing = false; // 생성 쓰기 묶음 안이다
+        uint32 created = 0;        // 그 묶음의 NEWC·NEWS 결과 레지스터
+        for (uint32 address = 0; address < function.wordCount; ++address) {
+            const uint32 word = module.words[function.firstWord + address];
+            const Opcode op = DecodeOpcode(word);
+            const bool set = (op >= Opcode::SetFS && op <= Opcode::SetFB) ||
+                             (op >= Opcode::SetSFS && op <= Opcode::SetSFB);
+            if (set) {
+                const uint32 ref = DecodeAx(module.words[function.firstWord + address + 1]);
+                const bool initializer = constructing && DecodeA(word) == created;
+                if (ref < count) {
+                    writes[ref] |= initializer ? InitializedWrite : OrdinaryWrite;
+                }
+
+                constructing = initializer;
+            } else {
+                constructing = op == Opcode::NewC || op == Opcode::NewS;
+                created = DecodeA(word);
+            }
+
+            if (InfoOf(op).extra) {
+                ++address; // EXTRA 단어는 명령이 아니다
+            }
+        }
+    }
+
     bool imports = false;
 
     for (usize ref = 0; ref < count; ++ref) {
@@ -364,6 +408,8 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         request.owner = entry.owner;
         request.getter = entry.getter;
         request.setter = entry.setter;
+        request.written = (writes[ref] & OrdinaryWrite) != 0;
+        request.initialized = (writes[ref] & InitializedWrite) != 0;
         if (entry.kind == BytecodeRefKind::Literal) {
             request.literal = TextOf(module, entry.detail);
             request.namedArguments = TextOf(module, entry.arguments);

@@ -218,4 +218,42 @@ TEST(ObjectMetadataRetainsCodeUntilLastReaderAndUnregisterCompletes) {
 
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+// Sparks 노출 표지(ScriptRuntime 10장 g-D1): 값 필드는 ScriptReadOnly·ScriptWritable 중 하나만
+// 받고, ScriptAssignable(이벤트 필드 전용)과 둘 겹침은 InvalidArgument다.
+TEST(ObjectMetadataAcceptsOneScriptExposureFlag) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        char typeName[] = "Probe";
+        char fieldName[] = "Exposed";
+        const auto attempt = [&](uint32 flags) noexcept {
+            FieldSchema fields[] = {{Guid{102, 1},
+                                     FieldKind::Value,
+                                     flags,
+                                     Span<const char>(fieldName, sizeof(fieldName) - 1),
+                                     {}}};
+            TypeSchema schema{MetadataType, 1, Span<const FieldSchema>(fields, 1),
+                              Span<const char>(typeName, sizeof(typeName) - 1)};
+            auto registered = types.Register(schema, MakeRuntimeTypeOps<MetadataProbe>());
+            if (registered) {
+                CHECK(types.Unregister(registered.Value()).IsOk());
+                return ErrorCode::None;
+            }
+
+            return registered.Error();
+        };
+        constexpr uint32 ScriptReadOnly = static_cast<uint32>(FieldFlags::ScriptReadOnly);
+        constexpr uint32 ScriptWritable = static_cast<uint32>(FieldFlags::ScriptWritable);
+        constexpr uint32 ScriptAssignable = static_cast<uint32>(FieldFlags::ScriptAssignable);
+        constexpr uint32 ReadOnly = static_cast<uint32>(FieldFlags::ReadOnly);
+        CHECK(attempt(ScriptReadOnly) == ErrorCode::None);
+        CHECK(attempt(ScriptWritable) == ErrorCode::None);
+        CHECK(attempt(ReadOnly | ScriptWritable) == ErrorCode::None);
+        CHECK(attempt(ScriptReadOnly | ScriptWritable) == ErrorCode::InvalidArgument);
+        CHECK(attempt(ScriptAssignable) == ErrorCode::InvalidArgument);
+        CHECK(attempt(ScriptWritable | ScriptAssignable) == ErrorCode::InvalidArgument);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace metadata_tests_file
