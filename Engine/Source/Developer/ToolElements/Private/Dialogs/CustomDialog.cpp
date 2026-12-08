@@ -23,12 +23,25 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogCustomDialog{"ToolElements.CustomDialog"};
-// 아이콘과 내용 사이다(UE CreateContentBox SBox Padding(0,0,8,0)).
-constexpr float DialogIconGap = 8.0f;
-// 단추 왼쪽 간격이다(UE StandardDialog.SlotPadding (8,0,0,0)).
-constexpr float DialogButtonGap = 8.0f;
 // 아이콘 기본 크기다(UE SMessageDialog IconDesiredSizeOverride 24).
 constexpr Vec2 DialogDefaultIconSize = icons::Icon24;
+
+// 칸 값을 change로 고쳐 바뀌었을 때만 다시 넣는다.
+template <typename Change>
+Result<void> UpdateSlot(StackPanel& panel, const Element& child, Change&& change) noexcept {
+    const StackSlot* slot = panel.FindSlotLayout(child);
+    if (!slot) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    StackSlot next = *slot;
+    change(next);
+    if (next == *slot) {
+        return Result<void>::Success();
+    }
+
+    return panel.SetSlotLayout(child, next);
+}
 
 bool IsValidLength(float value) noexcept {
     return math::IsFinite(value) && value >= 0;
@@ -52,8 +65,12 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !args.content || !IsValidPadding(args.rootPadding) ||
-        !IsValidPadding(args.buttonAreaPadding) || !IsValidPadding(args.contentAreaPadding) ||
+    const auto validOptional = [](const Optional<Vec4>& padding) noexcept {
+        return !padding || IsValidPadding(*padding);
+    };
+    if (!shaper_ || !args.content || !validOptional(args.rootPadding) ||
+        !validOptional(args.buttonAreaPadding) || !validOptional(args.contentAreaPadding) ||
+        !args.paddingKeys.root || !args.paddingKeys.buttonArea || !args.paddingKeys.contentArea ||
         !IsValidLength(args.scrollBoxMaxHeight) || !IsValidLength(args.minButtonWidth) ||
         !IsValidLength(args.iconSize.x) || !IsValidLength(args.iconSize.y) ||
         !IsValidLength(args.clientSize.x) || !IsValidLength(args.clientSize.y)) {
@@ -65,6 +82,12 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(column.Error());
     }
 
+    rootPadding_ = args.rootPadding;
+    buttonAreaPadding_ = args.buttonAreaPadding;
+    contentAreaPadding_ = args.contentAreaPadding;
+    paddingKeys_ = args.paddingKeys;
+    spacing_ = ResolveSpacing(nullptr);
+    column_ = column.Value().Get();
     auto content = BuildContentRow(args);
     if (!content) {
         return Result<void>::Failure(content.Error());
@@ -74,12 +97,15 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
     auto built = column.Value()->TryAddSlot(content.Value(), {.rule = StackSizeRule::Fill});
     if (built && !args.buttons.IsEmpty()) {
         auto row = BuildButtonRow(args);
-        built =
-            row ? column.Value()->TryAddSlot(row.Value(), {.before = args.buttonAreaPadding.y,
-                                                           .after = args.buttonAreaPadding.w,
-                                                           .crossBefore = args.buttonAreaPadding.x,
-                                                           .crossAfter = args.buttonAreaPadding.z})
-                : Result<void>::Failure(row.Error());
+        const Vec4 area = spacing_.buttonArea;
+        built = row ? column.Value()->TryAddSlot(row.Value(), {.before = area.y,
+                                                               .after = area.w,
+                                                               .crossBefore = area.x,
+                                                               .crossAfter = area.z})
+                    : Result<void>::Failure(row.Error());
+        if (built) {
+            buttonRow_ = row.Value().Get();
+        }
     }
 
     if (built) {
@@ -87,7 +113,7 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
     }
 
     if (built) {
-        built = SetPadding(args.rootPadding);
+        built = SetPadding(spacing_.root);
     }
 
     if (built) {
@@ -96,6 +122,7 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
 
     if (!built) {
         // 반쯤 만든 단추 상태를 되돌린다(다시 Initialize해도 번호가 어긋나지 않게).
+        ResetLayoutHandles();
         buttons_.Clear();
         confirm_.Reset();
         cancel_.Reset();
@@ -130,7 +157,11 @@ Result<SharedPtr<Element>> CustomDialog::BuildContentRow(Args& args) noexcept {
         built = icon.Value()->SetStyleBrush(StyleBrush::Svg(args.icon, size, args.iconColor));
         if (built) {
             built = row.Value()->TryAddSlot(
-                icon.Value(), {.after = DialogIconGap, .alignment = args.iconAlignment});
+                icon.Value(), {.after = spacing_.iconGap, .alignment = args.iconAlignment});
+        }
+
+        if (built) {
+            icon_ = icon.Value().Get();
         }
     }
 
@@ -158,12 +189,17 @@ Result<SharedPtr<Element>> CustomDialog::BuildContentRow(Args& args) noexcept {
     }
 
     if (built) {
-        const Vec4 pad = args.contentAreaPadding;
+        const Vec4 pad = spacing_.contentArea;
         built = row.Value()->TryAddSlot(body, {.rule = StackSizeRule::Fill,
                                                .before = pad.x,
                                                .after = pad.z,
                                                .crossBefore = pad.y,
                                                .crossAfter = pad.w});
+    }
+
+    if (built) {
+        contentRow_ = row.Value().Get();
+        body_ = body.Get();
     }
 
     if (!built) {
@@ -237,7 +273,8 @@ Result<SharedPtr<Element>> CustomDialog::BuildButtonRow(Args& args) noexcept {
         }
 
         grid = made.Value();
-        built = grid->SetCellPadding({DialogButtonGap, 0, 0, 0});
+        buttonGrid_ = grid.Get();
+        built = grid->SetCellPadding({spacing_.buttonGap, 0, 0, 0});
         if (built) {
             built = grid->SetMinimumCellSize({args.minButtonWidth, 0});
         }
@@ -248,6 +285,7 @@ Result<SharedPtr<Element>> CustomDialog::BuildButtonRow(Args& args) noexcept {
         }
 
         line = made.Value();
+        buttonLine_ = line.Get();
     }
 
     if (!built || !buttons_.TryReserve(args.buttons.Size())) {
@@ -266,7 +304,7 @@ Result<SharedPtr<Element>> CustomDialog::BuildButtonRow(Args& args) noexcept {
 
         built = grid ? grid->TryAddSlot(button.Value(), 0, static_cast<uint32>(i))
                      : line->TryAddSlot(button.Value(), {.minSize = args.minButtonWidth,
-                                                         .before = DialogButtonGap});
+                                                         .before = spacing_.buttonGap});
         if (!built) {
             break;
         }
@@ -312,6 +350,90 @@ Result<SharedPtr<Element>> CustomDialog::BuildButtonRow(Args& args) noexcept {
     }
 
     return Result<SharedPtr<Element>>::Success(row.Value());
+}
+
+void CustomDialog::ApplyStyles(const UiHostServices& host) noexcept {
+    Frame::ApplyStyles(host);
+    if (!initialized_) {
+        return;
+    }
+
+    const Spacing next = ResolveSpacing(&host);
+    if (next == spacing_) {
+        return;
+    }
+
+    if (auto applied = ApplySpacing(next); !applied) {
+        Log::Warning(LogCustomDialog, "The dialog theme spacing could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+CustomDialog::Spacing CustomDialog::ResolveSpacing(const UiHostServices* host) const noexcept {
+    const auto margin = [this, host](const MetricKey<Vec4>& key) noexcept {
+        return host ? host->Metric(key) : FindMetric(key);
+    };
+    const auto length = [this, host](const MetricKey<float>& key) noexcept {
+        return host ? host->Metric(key) : FindMetric(key);
+    };
+    return {.root = rootPadding_ ? *rootPadding_ : margin(*paddingKeys_.root),
+            .buttonArea =
+                buttonAreaPadding_ ? *buttonAreaPadding_ : margin(*paddingKeys_.buttonArea),
+            .contentArea =
+                contentAreaPadding_ ? *contentAreaPadding_ : margin(*paddingKeys_.contentArea),
+            .iconGap = length(CustomDialogIconGapMetric),
+            .buttonGap = length(CustomDialogButtonGapMetric)};
+}
+
+Result<void> CustomDialog::ApplySpacing(const Spacing& next) noexcept {
+    auto applied = SetPadding(next.root);
+    if (applied && column_ && buttonRow_) {
+        applied = UpdateSlot(*column_, *buttonRow_, [&next](StackSlot& slot) noexcept {
+            slot.before = next.buttonArea.y;
+            slot.after = next.buttonArea.w;
+            slot.crossBefore = next.buttonArea.x;
+            slot.crossAfter = next.buttonArea.z;
+        });
+    }
+
+    if (applied && contentRow_ && body_) {
+        applied = UpdateSlot(*contentRow_, *body_, [&next](StackSlot& slot) noexcept {
+            slot.before = next.contentArea.x;
+            slot.after = next.contentArea.z;
+            slot.crossBefore = next.contentArea.y;
+            slot.crossAfter = next.contentArea.w;
+        });
+    }
+
+    if (applied && contentRow_ && icon_) {
+        applied = UpdateSlot(*contentRow_, *icon_,
+                             [&next](StackSlot& slot) noexcept { slot.after = next.iconGap; });
+    }
+
+    if (applied && buttonGrid_) {
+        applied = buttonGrid_->SetCellPadding({next.buttonGap, 0, 0, 0});
+    }
+
+    for (usize i = 0; applied && buttonLine_ && i < buttons_.Size(); ++i) {
+        applied = UpdateSlot(*buttonLine_, *buttons_[i].button,
+                             [&next](StackSlot& slot) noexcept { slot.before = next.buttonGap; });
+    }
+
+    if (applied) {
+        spacing_ = next;
+    }
+
+    return applied;
+}
+
+void CustomDialog::ResetLayoutHandles() noexcept {
+    column_ = nullptr;
+    contentRow_ = nullptr;
+    buttonRow_ = nullptr;
+    icon_ = nullptr;
+    body_ = nullptr;
+    buttonGrid_ = nullptr;
+    buttonLine_ = nullptr;
 }
 
 Result<void> CustomDialog::Show(const Element& from, ClosedCallback&& onClosed) noexcept {

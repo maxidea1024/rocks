@@ -57,9 +57,8 @@ void SegmentedControl::ApplyStyles(const UiHostServices& host) noexcept {
         const SegmentedControlStyle* found =
             host.FindStyle<SegmentedControlStyle>(SegmentedControlStyleName);
         SegmentedControlStyle next = found ? *found : DefaultSegmentedControlStyle();
-        if (fontSize_ > 0) {
-            next.text.font.size = fontSize_;
-        }
+        // 글자 스타일은 만들 때 값이다(레이블은 그 크기로 잰 뒤 다시 재지 않는다).
+        next.text = style_.text;
 
         if (!(next == style_)) {
             applied = ApplyStyleValue(next);
@@ -164,20 +163,8 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // UE RebuildChildren: 칸 여백은 UniformPadding(오른쪽 0), 바탕 오른쪽 여백이 마지막 칸 오른쪽을
-    // 채운다.
-    Vec4 cellPadding = style_.uniformPadding;
-    cellPadding.z = 0;
-    auto built = grid.Value()->SetCellPadding(cellPadding);
-    if (built) {
-        built = frame.Value()->Construct(
-            {.content = grid.Value(), .padding = {0, 0, style_.uniformPadding.z, 0}});
-    }
-
-    if (built) {
-        built = frame.Value()->SetStyleBrush(style_.background);
-    }
-
+    // 칸 여백·바탕·칸 체크 스타일은 칸을 만든 뒤 ApplyStyleValue가 한곳에서 넣는다.
+    auto built = frame.Value()->Construct({.content = grid.Value()});
     if (built) {
         built = TryAddChild(frame.Value());
     }
@@ -190,12 +177,16 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     grid_ = grid.Value();
     const uint32 perLine = args.maxSegmentsPerLine;
     for (usize i = 0; built && i < args.options.Size(); ++i) {
-        built = MakeSegment(args.options[i], i, args.options.Size());
+        built = MakeSegment(args.options[i], i);
         if (built) {
             const auto column = static_cast<uint32>(perLine > 0 ? i % perLine : i);
             const auto row = static_cast<uint32>(perLine > 0 ? i / perLine : 0);
             built = grid_->TryAddSlot(entries_[i].button, row, column);
         }
+    }
+
+    if (built) {
+        built = ApplyStyleValue(style_);
     }
 
     if (!built) {
@@ -215,8 +206,7 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     return SetValues(initial);
 }
 
-Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index,
-                                           usize count) noexcept {
+Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index) noexcept {
     Entry entry(allocator_);
     entry.value = option.value;
     entry.visible = option.visible;
@@ -255,13 +245,6 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
     auto built =
         row.Value()->Construct({.slots = icon ? Span<const StackPanel::SlotArgs>(slots, 2)
                                               : Span<const StackPanel::SlotArgs>(slots + 1, 1)});
-    const CheckBoxStyle& check = index == 0           ? style_.first
-                                 : index + 1 == count ? style_.last
-                                                      : style_.control;
-    if (built) {
-        built = button.Value()->SetCheckBoxStyle(check);
-    }
-
     if (built) {
         built = button.Value()->Construct({.content = row.Value(),
                                            .horizontalAlignment = option.horizontalAlignment,

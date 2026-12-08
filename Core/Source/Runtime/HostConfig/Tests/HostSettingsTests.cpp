@@ -297,6 +297,41 @@ TEST(HostSettings_ProjectDirectoryAndUserData) {
     CHECK(directory.View().EndsWith("/Game", StringComparison::CaseSensitive));
     CHECK(name.View() == StringView("Alpha"));
 
+    // 프로젝트 인자(Docs/Design/RocksStrata 22.4절 1): 기술자 파일이면 그 폴더와 이름, 폴더면 그 안
+    // 첫 기술자다. 위로 올라가지 않는다(기술자 없는 하위 폴더는 NotFound).
+    char gameText[256];
+    FixedStringBuilder game{Span<char>(gameText)};
+    REQUIRE(game.TryAppendFormat("{}/Game", StringView(tree.root, tree.rootBytes)));
+    char alphaText[256];
+    FixedStringBuilder alpha{Span<char>(alphaText)};
+    REQUIRE(alpha.TryAppendFormat("{}/Alpha.rocksproject", game.View()));
+    String resolved(allocator);
+    String resolvedName(allocator);
+    REQUIRE(ResolveProjectArgument(alpha.View(), resolved, resolvedName));
+    CHECK(resolved.View().EndsWith("/Game", StringComparison::CaseSensitive));
+    CHECK(resolvedName.View() == StringView("Alpha"));
+    char slashText[256];
+    FixedStringBuilder slash{Span<char>(slashText)};
+    REQUIRE(slash.TryAppendFormat("{}/", game.View()));
+    REQUIRE(ResolveProjectArgument(slash.View(), resolved, resolvedName));
+    CHECK(resolved.View() == game.View());
+    CHECK(resolvedName.View() == StringView("Alpha"));
+    CHECK(ResolveProjectArgument(nestedText.View(), resolved, resolvedName).Error() ==
+          ErrorCode::NotFound);
+    char missingText[256];
+    FixedStringBuilder missing{Span<char>(missingText)};
+    REQUIRE(missing.TryAppendFormat("{}/Beta.rocksproject", game.View()));
+    CHECK(ResolveProjectArgument(missing.View(), resolved, resolvedName).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(tree.Write("Game/Notes.txt", "{}", path));
+    char notesText[256];
+    FixedStringBuilder notes{Span<char>(notesText)};
+    REQUIRE(notes.TryAppendFormat("{}/Notes.txt", game.View()));
+    CHECK(ResolveProjectArgument(notes.View(), resolved, resolvedName).Error() ==
+          ErrorCode::NotFound);
+    CHECK(ResolveProjectArgument(StringView(), resolved, resolvedName).Error() ==
+          ErrorCode::InvalidArgument);
+
     String user(allocator);
     REQUIRE(UserDataDirectory(user));
     CHECK(!user.IsEmpty() && !user.View().Contains("\\", StringComparison::CaseSensitive));

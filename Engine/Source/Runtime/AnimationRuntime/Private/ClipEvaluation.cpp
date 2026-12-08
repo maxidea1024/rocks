@@ -1,3 +1,4 @@
+#include "PoseMath.h"
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipEvaluation.h>
@@ -9,23 +10,6 @@
 namespace rocks {
 
 namespace {
-
-// OrientAndScale 애니메이션 이동이 원본 기준 이동과 같다고 보는 허용 오차다(UE
-// BONE_TRANS_RT_ORIENT_AND_SCALE_PRECISION).
-constexpr float OrientAndScalePrecision = 0.001f;
-// 회전 정규화의 길이 제곱 하한이다(UE VectorNormalizeSafe — SmallLengthThreshold).
-constexpr float NormalizeSmallLengthSquared = 1.0e-8f;
-
-// UE NormalizeRotation(VectorNormalizeQuaternion): 길이 제곱이 하한 미만이면 항등이다.
-Quat NormalizeOrIdentity(const Quat& value) noexcept {
-    const float lengthSquared = value.LengthSquared();
-    if (!(lengthSquared >= NormalizeSmallLengthSquared)) {
-        return Quat::Identity();
-    }
-
-    const float inverse = 1.0f / math::Sqrt(lengthSquared);
-    return Quat(value.x * inverse, value.y * inverse, value.z * inverse, value.w * inverse);
-}
 
 bool NearlyZero(const Vec3& value, float tolerance) noexcept {
     return math::Abs(value.x) <= tolerance && math::Abs(value.y) <= tolerance &&
@@ -39,13 +23,15 @@ void ApplyRetarget(const ClipTrackBinding& entry, Transform3f& value) noexcept {
         value.translation = value.translation * entry.translationScale;
         break;
     case BoneTranslationRetarget::AnimationRelative:
-        value.rotation = NormalizeOrIdentity(value.rotation * entry.rotationDelta);
+        value.rotation =
+            animation_runtime_detail::NormalizeOrIdentity(value.rotation * entry.rotationDelta);
         value.translation = value.translation + entry.translationDelta;
         value.scale = value.scale * entry.scaleFactor;
         break;
     case BoneTranslationRetarget::OrientAndScale:
         value.translation =
-            NearlyZero(value.translation - entry.sourceTranslation, OrientAndScalePrecision)
+            NearlyZero(value.translation - entry.sourceTranslation,
+                       static_cast<float>(animation_runtime_detail::OrientAndScalePrecision))
                 ? entry.targetTranslation
                 : entry.orientRotation.RotateVector(value.translation) * entry.translationScale;
         break;

@@ -1,3 +1,4 @@
+#include "PoseMath.h"
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/PoseSkeleton.h>
@@ -9,16 +10,8 @@ namespace {
 
 // AnimationScaled 원본 이동 길이 하한이다(UE UE_KINDA_SMALL_NUMBER — AnimationDecompression.cpp).
 constexpr double ScaledMinSourceLength = 1.0e-4;
-// OrientAndScale 같은 이동 판정 허용 오차다(UE BONE_TRANS_RT_ORIENT_AND_SCALE_PRECISION).
-constexpr double OrientAndScalePrecision = 0.001;
 // OrientAndScale 길이 곱 0 판정이다(UE FMath::IsNearlyZero 기본 UE_SMALL_NUMBER).
 constexpr double OrientAndScaleMinLengthProduct = 1.0e-8;
-// AnimationRelative scale 역수 하한이다(UE GetSafeScaleReciprocal 기본 UE_SMALL_NUMBER).
-constexpr double RelativeScaleSmallNumber = 1.0e-8;
-
-double SafeReciprocal(double value) noexcept {
-    return math::Abs(value) <= RelativeScaleSmallNumber ? 0.0 : 1.0 / value;
-}
 
 bool NearlyEqual(const Vec3d& a, const Vec3d& b, double tolerance) noexcept {
     return math::Abs(a.x - b.x) <= tolerance && math::Abs(a.y - b.y) <= tolerance &&
@@ -54,13 +47,15 @@ void PrepareRetarget(const Transform& source, const Transform3f& target,
         entry.rotationDelta = Quat(source.rotation.Conjugate() * targetRotation);
         entry.translationDelta = ToFloat(targetTranslation - source.translation);
         const Vec3d targetScale = ToDouble(target.scale);
-        entry.scaleFactor = ToFloat(Vec3d(targetScale.x * SafeReciprocal(source.scale.x),
-                                          targetScale.y * SafeReciprocal(source.scale.y),
-                                          targetScale.z * SafeReciprocal(source.scale.z)));
+        entry.scaleFactor = ToFloat(
+            Vec3d(targetScale.x * animation_runtime_detail::SafeScaleReciprocal(source.scale.x),
+                  targetScale.y * animation_runtime_detail::SafeScaleReciprocal(source.scale.y),
+                  targetScale.z * animation_runtime_detail::SafeScaleReciprocal(source.scale.z)));
         break;
     }
     case BoneTranslationRetarget::OrientAndScale: {
-        if (NearlyEqual(source.translation, targetTranslation, OrientAndScalePrecision)) {
+        if (NearlyEqual(source.translation, targetTranslation,
+                        animation_runtime_detail::OrientAndScalePrecision)) {
             break;
         }
 
@@ -89,14 +84,15 @@ void PrepareRetarget(const Transform& source, const Transform3f& target,
 // 아니면 항등.
 Transform InverseLikeUe(const Transform& value) noexcept {
     const Vec3d& scale = value.scale;
-    if (!(math::Abs(scale.x) > RelativeScaleSmallNumber ||
-          math::Abs(scale.y) > RelativeScaleSmallNumber ||
-          math::Abs(scale.z) > RelativeScaleSmallNumber)) {
+    if (!(math::Abs(scale.x) > animation_runtime_detail::ScaleReciprocalSmallNumber ||
+          math::Abs(scale.y) > animation_runtime_detail::ScaleReciprocalSmallNumber ||
+          math::Abs(scale.z) > animation_runtime_detail::ScaleReciprocalSmallNumber)) {
         return Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d::One());
     }
 
-    const Vec3d inverseScale(SafeReciprocal(scale.x), SafeReciprocal(scale.y),
-                             SafeReciprocal(scale.z));
+    const Vec3d inverseScale(animation_runtime_detail::SafeScaleReciprocal(scale.x),
+                             animation_runtime_detail::SafeScaleReciprocal(scale.y),
+                             animation_runtime_detail::SafeScaleReciprocal(scale.z));
     const Quatd inverseRotation = value.rotation.Conjugate();
     const Vec3d translation = -inverseRotation.RotateVector(inverseScale * value.translation);
     return Transform(inverseRotation, translation, inverseScale);

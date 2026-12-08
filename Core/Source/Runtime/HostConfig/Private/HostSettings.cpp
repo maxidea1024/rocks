@@ -38,6 +38,9 @@ Result<void> AssignForwardSlashes(StringView path, String& out) noexcept {
     return replaced ? Result<void>::Success() : Result<void>::Failure(replaced.Error());
 }
 
+// 프로젝트 기술자 파일 확장자다.
+constexpr StringView ProjectExtension = ".rocksproject";
+
 // 디렉터리에서 이름 byte 순서로 첫 `*.rocksproject` 파일 이름(확장자 제외)을 찾는다.
 struct ProjectScan {
     explicit ProjectScan(Allocator& allocator) noexcept : name(allocator) {
@@ -49,7 +52,7 @@ struct ProjectScan {
 };
 
 bool VisitProjectCandidate(const platform::DirectoryEntry& entry, void* raw) noexcept {
-    constexpr StringView Extension = ".rocksproject";
+    constexpr StringView Extension = ProjectExtension;
     auto& scan = *static_cast<ProjectScan*>(raw);
     const StringView name(entry.name, entry.nameBytes);
     if (entry.info.type != platform::FileType::File || name.ByteCount() <= Extension.ByteCount() ||
@@ -156,6 +159,98 @@ Result<void> FindProjectFrom(StringView start, String& directory, String& name) 
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> ResolveProjectArgument(StringView argument, String& directory, String& name) noexcept {
+    if (argument.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = directory.GetAllocator();
+    String path(allocator);
+    if (auto assigned = AssignForwardSlashes(argument, path); !assigned) {
+        return assigned;
+    }
+
+    // 끝 '/'를 뗀다(루트 "/"와 드라이브 루트 "C:/"는 남긴다).
+    StringView trimmed = path.View();
+    while (trimmed.ByteCount() > 1 && trimmed.EndsWith("/", StringComparison::CaseSensitive) &&
+           !trimmed.TryLeftBytes(trimmed.ByteCount() - 1)
+                .Value()
+                .EndsWith(":", StringComparison::CaseSensitive)) {
+        trimmed = trimmed.TryLeftBytes(trimmed.ByteCount() - 1).Value();
+    }
+
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    platform::FileInfo info;
+    if (const platform::FileStatus stat = files.Stat(trimmed.Data(), trimmed.ByteCount(), info);
+        !stat) {
+        return Result<void>::Failure(
+            stat.code == platform::FileCode::NotFound ? ErrorCode::NotFound : FileErrorCode(stat));
+    }
+
+    if (info.type == platform::FileType::File) {
+        // 구분자가 없는 상대 경로("Scene.rocksproject")는 지금 폴더(".")다.
+        StringView parent = ".";
+        StringView leaf = trimmed;
+        const bool separated = trimmed.Split("/", parent, leaf, StringComparison::CaseSensitive,
+                                             StringSearchDirection::FromEnd);
+        if (!separated) {
+            leaf = trimmed;
+        }
+
+        if (!trimmed.EndsWith(ProjectExtension, StringComparison::CaseSensitive) ||
+            leaf.ByteCount() <= ProjectExtension.ByteCount()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        // 루트·드라이브 루트 바로 아래 기술자("/A.rocksproject"·"C:/A.rocksproject")는 폴더
+        // "/"·"C:/"다.
+        String folder(allocator);
+        Result<void> assigned = folder.TryAssign(separated ? parent : StringView("."));
+        if (assigned && separated &&
+            (parent.IsEmpty() || parent.EndsWith(":", StringComparison::CaseSensitive))) {
+            assigned = folder.TryAppend("/");
+        }
+
+        if (!assigned) {
+            return assigned;
+        }
+
+        if (auto named = name.TryAssign(
+                leaf.TryLeftBytes(leaf.ByteCount() - ProjectExtension.ByteCount()).Value());
+            !named) {
+            return named;
+        }
+
+        directory = Move(folder);
+        return Result<void>::Success();
+    }
+
+    if (info.type != platform::FileType::Directory) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ProjectScan scan(allocator);
+    if (const platform::FileStatus listed = files.EnumerateDirectory(
+            trimmed.Data(), trimmed.ByteCount(), &VisitProjectCandidate, &scan);
+        !listed) {
+        return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    if (scan.failed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!scan.found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto assigned = directory.TryAssign(trimmed); !assigned) {
+        return assigned;
+    }
+
+    return name.TryAssign(scan.name.View());
 }
 
 Result<void> FindProjectDirectory(String& directory, String& name) noexcept {

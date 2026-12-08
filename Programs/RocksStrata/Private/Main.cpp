@@ -47,6 +47,37 @@ constexpr int ShaderHostFailed = 20;
 constexpr int ShellLoadFailed = 21;
 constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
+constexpr int ArgumentsInvalid = 24;
+constexpr int FeatureLoadFailed = 25;
+// 준 프로젝트를 풀지 못했다(셸 종료 코드 ProjectOpenFailed와 같은 값 — 22장 STD43).
+constexpr int ProjectOpenFailed = 12;
+
+// 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
+// 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
+constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser"};
+
+// 위치 인자(`--`로 시작하지 않는 것)다 — 프로젝트 폴더 또는 `.rocksproject`(22장 STD43). 없으면 빈
+// 값, 둘 이상이면 Error와 실패다.
+rocks::Result<rocks::StringView>
+FindProjectArgument(rocks::Span<const rocks::StringView> arguments) noexcept {
+    rocks::StringView found;
+    for (const rocks::StringView argument : arguments) {
+        if (argument.StartsWith("--")) {
+            continue;
+        }
+
+        if (!found.IsEmpty()) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "Only one project argument is accepted: '{First}' and '{Second}'",
+                              found, argument);
+            return rocks::Result<rocks::StringView>::Failure(rocks::ErrorCode::InvalidArgument);
+        }
+
+        found = argument;
+    }
+
+    return rocks::Result<rocks::StringView>::Success(found);
+}
 
 bool HasArgument(rocks::Span<const rocks::StringView> arguments,
                  rocks::StringView wanted) noexcept {
@@ -220,6 +251,27 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    // 프로젝트 위치 인자를 폴더로 푼다(22.4절 1). 풀지 못하면 엔진 전용으로 넘어가지 않는다.
+    auto projectArgument = FindProjectArgument(arguments);
+    if (!projectArgument) {
+        return ArgumentsInvalid;
+    }
+
+    rocks::String projectDirectory(context.DefaultAllocator());
+    if (!projectArgument.Value().IsEmpty()) {
+        rocks::String projectName(context.DefaultAllocator());
+        if (auto resolved = rocks::ResolveProjectArgument(projectArgument.Value(), projectDirectory,
+                                                          projectName);
+            !resolved) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The project '{Project}' could not be opened ({Error}); give a "
+                              "folder that holds a .rocksproject file or the file itself",
+                              projectArgument.Value(), rocks::ErrorCodeName(resolved.Error()));
+            return ProjectOpenFailed;
+        }
+
+        args.projectDirectory = projectDirectory.View();
+    }
     // 시작 화면은 부트 맨 앞에 띄우고 셸이 주 창 첫 프레임 뒤 닫는다(16.14절). 셸까지 가지 못하고
     // 끝나면 소멸자가 닫는다.
     rocks::Optional<rocks::splash::SplashScreen> splash =
@@ -278,6 +330,19 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                           rocks::StringView(loaded.failed), rocks::StringView(loaded.stage),
                           rocks::StringView(loaded.message));
         return ShellLoadFailed;
+    }
+
+    for (const rocks::StringView feature : StrataFeatureModules) {
+        const rocks::ModuleLoadReport featureLoaded = context.Modules().Load(feature);
+        if (!featureLoaded.IsOk()) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The feature module {Feature} could not load: {Module} at {Stage}: "
+                              "{Message}",
+                              feature, rocks::StringView(featureLoaded.failed),
+                              rocks::StringView(featureLoaded.stage),
+                              rocks::StringView(featureLoaded.message));
+            return FeatureLoadFailed;
+        }
     }
 
     if (!shaderHost.Freeze()) {

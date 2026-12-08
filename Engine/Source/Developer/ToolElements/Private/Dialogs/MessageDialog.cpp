@@ -18,17 +18,12 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogMessageDialog{"ToolElements.MessageDialog"};
-// 배치 값이다(UE SChoiceDialog::Construct).
-constexpr float MessageRootPadding = 16.0f;
-constexpr float MessageTextGap = 16.0f;
-constexpr float MessageButtonAreaTop = 32.0f;
+// 배치 값이다(UE SChoiceDialog::Construct — 여백·간격은 테마 키 "MessageDialog.*", Docs/Design/
+// UiToolkit 42.7절 UWS3a1).
 constexpr float MessageMaxHeight = 550.0f;
 // 단추 최소 폭이다(UE StandardDialog.MinDesiredSlotWidth).
 constexpr float MessageMinButtonWidth = 80.0f;
-// 복사 단추와 Apply to All 사이다(UE Padding(16,0,0,0)).
-constexpr float ApplyToAllGap = 16.0f;
-// 복사 단추 여백·아이콘이다(UE ContentPadding(2)·Icons.Clipboard 16).
-constexpr float CopyButtonPadding = 2.0f;
+// 복사 단추 아이콘이다(UE Icons.Clipboard 16).
 constexpr Vec2 CopyIconSize = icons::Icon16;
 // 한 형식의 단추 수 상한이다(UE SChoiceDialog switch — 가장 긴 것이 셋).
 constexpr usize MaxMessageButtons = 3;
@@ -162,21 +157,21 @@ Result<void> MessageDialog::Initialize(Args&& args) noexcept {
         (void)values_.TryPushBack(value);
     }
 
-    auto built = CustomDialog::Initialize({.title = Move(args.title),
-                                           .content = label.Value(),
-                                           .buttons = Span<CustomDialogButton>(buttons, set.count),
-                                           .icon = icon.Value().image,
-                                           .iconColor = icon.Value().color,
-                                           .iconSize = icons::Icon24,
-                                           .iconAlignment = StackAlignment::Start,
-                                           .beforeButtons = before.Value(),
-                                           .rootPadding = {MessageRootPadding, MessageRootPadding,
-                                                           MessageRootPadding, MessageRootPadding},
-                                           .buttonAreaPadding = {0, MessageButtonAreaTop, 0, 0},
-                                           .contentAreaPadding = {MessageTextGap, 0, 0, 0},
-                                           .scrollBoxMaxHeight = MessageMaxHeight,
-                                           .minButtonWidth = MessageMinButtonWidth,
-                                           .uniformButtons = true});
+    auto built = CustomDialog::Initialize(
+        {.title = Move(args.title),
+         .content = label.Value(),
+         .buttons = Span<CustomDialogButton>(buttons, set.count),
+         .icon = icon.Value().image,
+         .iconColor = icon.Value().color,
+         .iconSize = icons::Icon24,
+         .iconAlignment = StackAlignment::Start,
+         .beforeButtons = before.Value(),
+         .paddingKeys = {.root = &MessageDialogPaddingMetric,
+                         .buttonArea = &MessageDialogButtonAreaPaddingMetric,
+                         .contentArea = &MessageDialogContentAreaPaddingMetric},
+         .scrollBoxMaxHeight = MessageMaxHeight,
+         .minButtonWidth = MessageMinButtonWidth,
+         .uniformButtons = true});
     if (!built) {
         values_.Clear();
         copy_ = nullptr;
@@ -205,8 +200,8 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
         built = copy.Value()->Construct(
             {.content = glyph.Value(),
              .style = SimpleButtonStyle(),
-             .contentPadding = {CopyButtonPadding, CopyButtonPadding, CopyButtonPadding,
-                                CopyButtonPadding},
+             .contentPadding =
+                 UniformMetricPadding(FindMetric(MessageDialogCopyButtonPaddingMetric)),
              .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
                  if (auto copied = CopyMessage(); !copied) {
                      Log::Warning(LogMessageDialog, "The message could not be copied: {Error}",
@@ -249,8 +244,9 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     if (built) {
         check.Value()->SetVisibility(HasApplyToAll(type) ? Visibility::Visible
                                                          : Visibility::Hidden);
-        built = row.Value()->TryAddSlot(
-            check.Value(), {.before = ApplyToAllGap, .alignment = StackAlignment::Center});
+        built = row.Value()->TryAddSlot(check.Value(),
+                                        {.before = FindMetric(MessageDialogApplyToAllGapMetric),
+                                         .alignment = StackAlignment::Center});
     }
 
     if (!built) {
@@ -259,7 +255,40 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
 
     copy_ = copy.Value();
     applyToAll_ = check.Value();
+    beforeRow_ = row.Value().Get();
     return Result<SharedPtr<Element>>::Success(row.Value());
+}
+
+void MessageDialog::ApplyStyles(const UiHostServices& host) noexcept {
+    CustomDialog::ApplyStyles(host);
+    if (!copy_ || !applyToAll_ || !beforeRow_) {
+        return;
+    }
+
+    const Vec4 copyPadding =
+        UniformMetricPadding(host.Metric(MessageDialogCopyButtonPaddingMetric));
+    const float gap = host.Metric(MessageDialogApplyToAllGapMetric);
+    Result<void> applied = Result<void>::Success();
+    if (copy_->GetContentPadding() != copyPadding) {
+        applied = copy_->SetContentPadding(copyPadding);
+    }
+
+    const StackSlot* slot = applied ? beforeRow_->FindSlotLayout(*applyToAll_) : nullptr;
+    if (applied && !slot) {
+        applied = Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (applied && slot->before != gap) {
+        StackSlot next = *slot;
+        next.before = gap;
+        applied = beforeRow_->SetSlotLayout(*applyToAll_, next);
+    }
+
+    if (!applied) {
+        Log::Warning(LogMessageDialog,
+                     "The message dialog theme spacing could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 Result<void> MessageDialog::Show(const Element& from, ResultCallback&& onResult) noexcept {

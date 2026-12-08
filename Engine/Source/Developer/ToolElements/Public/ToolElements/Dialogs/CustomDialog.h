@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <UiCore/ModalWindowService.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Layout/Frame.h>
@@ -12,14 +13,25 @@
 namespace rocks::ui {
 
 class Button;
+class StackPanel;
 class TextShaper;
+class UniformGrid;
+
+// 비운 대화상자 여백을 찾을 테마 키다(Docs/Design/UiToolkit 42.7절 UWS3a1). 파생 대화상자가 자기
+// 키를 준다(MessageDialog — UE SChoiceDialog 값). 비어 있으면 InvalidArgument다.
+struct CustomDialogPaddingKeys {
+    const MetricKey<Vec4>* root = &CustomDialogRootPaddingMetric;
+    const MetricKey<Vec4>* buttonArea = &CustomDialogButtonAreaPaddingMetric;
+    const MetricKey<Vec4>* contentArea = &CustomDialogContentAreaPaddingMetric;
+};
 
 // 아무 요소나 내용으로 두고 단추 줄을 붙인 대화상자다(UE SCustomDialog — Docs/Design/UiToolkit
 // 41.3절 a3b). 모달 창(a3a OpenModalWindow) 안의 내용이고, 결과는 콜백으로 받는다(차단 대기 없음).
 //
 // - 배치: 바탕(테마 Panel — UE ToolPanel.GroupBorder)과 rootPadding 안에 [아이콘 | 내용] 줄과
 //   [beforeButtons | 단추들(오른쪽)] 줄이다. 내용이 scrollBoxMaxHeight보다 높으면 세로로
-//   스크롤한다.
+//   스크롤한다. 정하지 않은 여백과 아이콘 뒤·단추 앞 간격은 테마 키(paddingKeys·
+//   "CustomDialog.IconGap"·"CustomDialog.ButtonGap")를 따른다.
 // - 단추를 누르면 LastPressedButton에 번호를 남기고, autoClose면 창을 닫은 뒤 단추 콜백, 그 다음
 //   onClosed(번호)를 부른다.
 // - 키: Enter는 Confirm 단추, Escape는 Cancel 단추(없으면 열린 창을 CustomDialogClosed로 닫는다).
@@ -64,10 +76,12 @@ public:
         StackAlignment iconAlignment = StackAlignment::Center;
         // 단추 줄 왼쪽 칸이다(UE BeforeButtons — 비면 없음).
         SharedPtr<Element> beforeButtons{};
-        // 여백은 (왼, 위, 오른, 아래)다(UE 기본값).
-        Vec4 rootPadding{4, 4, 4, 4};
-        Vec4 buttonAreaPadding{20, 16, 0, 0};
-        Vec4 contentAreaPadding{};
+        // 여백은 (왼, 위, 오른, 아래)다. 비우면 paddingKeys의 테마 키를 따르고(기본 키는 UE 기본값
+        // 4·(20, 16, 0, 0)·0), 주면 그 값에 고정한다.
+        Optional<Vec4> rootPadding{};
+        Optional<Vec4> buttonAreaPadding{};
+        Optional<Vec4> contentAreaPadding{};
+        CustomDialogPaddingKeys paddingKeys{};
         bool useScrollBox = true;
         float scrollBoxMaxHeight = 300;
         bool autoCloseOnButtonPress = true;
@@ -110,7 +124,21 @@ public:
 
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 
+protected:
+    // 정하지 않은 여백과 간격을 테마 키로 다시 넣는다. 파생 대화상자가 재정의하면 먼저 부른다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
+    // 푼 배치 값이다(명시 값, 아니면 테마 키).
+    struct Spacing {
+        Vec4 root{};
+        Vec4 buttonArea{};
+        Vec4 contentArea{};
+        float iconGap = 0;
+        float buttonGap = 0;
+        bool operator==(const Spacing&) const noexcept = default;
+    };
+
     struct DialogButton {
         SharedPtr<Button> button;
         Delegate<void()> onClicked;
@@ -125,6 +153,10 @@ private:
     // 호스트가 CloseModal 없이 창을 뺐다(ModalWindowRequest::onRemoved).
     void HandleRemoved() noexcept;
     void FocusInitialButton() noexcept;
+    // host가 없으면 붙은 집합에서 찾는다(붙기 전이면 기본 단계 값).
+    Spacing ResolveSpacing(const UiHostServices* host) const noexcept;
+    Result<void> ApplySpacing(const Spacing& spacing) noexcept;
+    void ResetLayoutHandles() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -135,6 +167,19 @@ private:
     Optional<usize> initialFocus_{};
     ClosedCallback onClosed_{};
     Vec2 clientSize_{};
+    Optional<Vec4> rootPadding_{};
+    Optional<Vec4> buttonAreaPadding_{};
+    Optional<Vec4> contentAreaPadding_{};
+    CustomDialogPaddingKeys paddingKeys_{};
+    Spacing spacing_{};
+    // 간격을 다시 넣을 칸이다(자식이 쥔다 — 없는 칸은 nullptr).
+    StackPanel* column_ = nullptr;
+    StackPanel* contentRow_ = nullptr;
+    Element* buttonRow_ = nullptr;
+    Element* icon_ = nullptr;
+    Element* body_ = nullptr;
+    UniformGrid* buttonGrid_ = nullptr;
+    StackPanel* buttonLine_ = nullptr;
     ModalWindowId modalId_ = 0;
     int32 lastPressed_ = CustomDialogClosed;
     bool autoClose_ = true;

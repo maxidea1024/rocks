@@ -1,0 +1,34 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Localization/TextContext.h>
+
+namespace rocks::ui {
+
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorAssetSession;
+class ShellAssetEvents;
+
+// 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
+// 만들어 넘긴다 — 참조·포인터는 그 호출 동안 유효하고, 패널이 쥐려면 아래 수명을 따른다.
+struct PanelContext {
+    // 패널 부품을 만들 allocator다(독 영역이 준다).
+    Allocator& allocator;
+    // 셸 글꼴 셰이퍼다(글자 레이블·목록 행 — 셸 수명 동안 산다, 쥐어도 된다).
+    SharedPtr<ui::TextShaper> shaper;
+    // 셸 표시 문자열 문맥이다(지역화 문구를 푼다 — 이 호출 동안만).
+    const TextContextSnapshot& texts;
+    // 셸 에셋 세션이다(없을 수 있다 — 에셋 세션 없이 도는 셸). 패널보다 오래 산다(셸이 독
+    // 영역·등록부·창 집합보다 먼저 만든다 — 22.4절 2).
+    EditorAssetSession* assets = nullptr;
+    // 에셋 세션 revision이 바뀌면 알리는 곳이다(assets가 있으면 있다 — 패널보다 오래 산다).
+    ShellAssetEvents* assetEvents = nullptr;
+};
+
+} // namespace rocks::editor
