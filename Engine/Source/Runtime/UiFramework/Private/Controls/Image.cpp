@@ -122,6 +122,16 @@ Result<SharedPtr<MaterialBrush>> Image::GetDynamicMaterial() noexcept {
     return made;
 }
 
+void Image::AdoptAssetMaterial(SharedPtr<MaterialBrush> brush) noexcept {
+    if (brush.Get() == materialBrush_.Get()) {
+        return;
+    }
+
+    const bool adopted = static_cast<bool>(brush);
+    SetMaterialBrush(Move(brush));
+    assetMaterial_ = adopted;
+}
+
 void Image::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
     // 해석기를 늦게 달았거나 바꿨으면 여기서 다시 얻고, 해석기 revision이 바뀌어 다시 측정할 때

@@ -513,7 +513,8 @@ struct alignas(16) GroundTruthOcclusionConstants {
     shader::ShaderFloat4 screenToView;
     // (fade 곱, fade 더함, fade 거리, InvTanHalfFov)다.
     shader::ShaderFloat4 fade;
-    // (1 ÷ 장면 extent x·y, 장면 UV → HZB UV 배율 x·y)다. 이름은 GLSL 예약어 buffer를 피한다.
+    // (1 ÷ 장면 extent x·y, 장면 UV → HZB UV 배율 x·y — 사각형 min UV를 뺀 뒤 곱한다)다. 이름은
+    // GLSL 예약어 buffer를 피한다.
     shader::ShaderFloat4 extentScale;
     // (Power, Intensity, 장면 extent y, 0)이다.
     shader::ShaderFloat4 adjust;

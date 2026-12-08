@@ -33,6 +33,10 @@ struct MaterialRenderInfo {
     // 수명이다(Ready일 때만). UI 에셋 brush가 칸마다 자기 텍스처 기록을 잇는 데 쓴다(Docs/Design/
     // UiToolkit 41.16절 6항).
     Span<const AssetId> textureAssets;
+    // textureAssets 칸마다 텍스처 요청 오류다(None이면 요청함 또는 원래 없는 칸). 요청이 실패한
+    // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
+    // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
+    Span<const ErrorCode> textureErrors;
 };
 
 } // namespace rocks

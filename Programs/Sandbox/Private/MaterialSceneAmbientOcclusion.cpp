@@ -21,9 +21,14 @@ constexpr float PassByteTolerance = 2.0f;
 constexpr rocks::uint32 MinMaterialOccludedPixels = 32;
 // 비공허 하한이다: final 사각형에서 가려진(AO < 0.95) 픽셀과 AO로 어두워진 장면 색 픽셀 수.
 constexpr float OccludedThreshold = 0.95f;
-// GTAO(30.4절 RS7c3a)는 기본 세기 0.5와 Power 0.5배로 큐브 장면 가림이 부드러워(AO < 0.95가 수십
-// 픽셀) AO < 1 픽셀을 센다.
-constexpr float GtaoOccludedThreshold = 1.0f;
+// GTAO(30.4절 RS7c3a)는 기본 세기 0.5와 Power 0.5배로 큐브 장면 가림이 부드럽다(AO < 0.95가 수십
+// 픽셀). 평평한 벽도 Combined가 2/π보다 조금 낮아 화면 AO가 약 0.98–0.99(252–254)이므로 그 아래를
+// 센다(개정 126 — AO < 1은 가리지 않은 벽도 세어 공허했다).
+constexpr float GtaoOccludedThreshold = 0.98f;
+// GTAO Combined의 허용 불일치 비율(대조 texel ÷ 100)이다. 무작위 방향은 IGN frac이 GPU mad·sin·cos
+// 반올림 차이를 키워(약 1e-3 rad) 먼 탭의 HZB texel이 바뀔 수 있다 — 그 픽셀은 불확실 표지로 다
+// 잡을 수 없다(개정 126). 수는 늘 출력한다.
+constexpr rocks::uint32 GtaoCombinedMismatchDivisor = 100;
 constexpr rocks::uint32 MinOccludedPixels = 64;
 constexpr rocks::uint32 MinDarkenedPixels = 32;
 // 어두워짐 판정(채널 하나라도 기준의 99% 미만)과 밝아지지 않음 허용(half 반올림)이다.
@@ -224,8 +229,8 @@ bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& f
     const render::GtaoParameters parameters = render::ComputeGtaoParameters(
         frame.view.post, viewInputs, plan.config.shaderQuality, extent, frame.view.frameIndex);
     bool matched = true;
-    const auto compare = [&](const char* stage, bool computed,
-                             const Array<float>& actual) noexcept {
+    const auto compare = [&](const char* stage, bool computed, const Array<float>& actual,
+                             uint32 allowedDivisor) noexcept {
         check(computed, "the GTAO stage reference computes");
         if (!computed) {
             matched = false;
@@ -235,22 +240,24 @@ bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& f
         const StageResult result =
             ComparePass(plan.scene, expected.View(), uncertain.View(), actual);
         Report(label, stage, result);
-        matched = matched && result.mismatches == 0 && result.compared > pixels / 2;
+        const uint32 allowed = allowedDivisor == 0 ? 0u : result.compared / allowedDivisor;
+        matched = matched && result.mismatches <= allowed && result.compared > pixels / 2;
     };
+    // 공간 필터·upsample은 GPU 앞 단계 출력을 입력으로 받아 불일치를 허용하지 않는다.
     compare("GTAO combined",
             render::ComputeGtaoCombinedReference(inputs, parameters, extent, expected.View(),
                                                  uncertain.View()),
-            gpuCombined);
+            gpuCombined, GtaoCombinedMismatchDivisor);
     compare("GTAO spatial filter",
             render::ComputeGtaoSpatialFilterReference(inputs, parameters, gpuCombined.View(),
                                                       Span<const uint8>(), extent, expected.View(),
                                                       uncertain.View()),
-            gpuFiltered);
+            gpuFiltered, 0);
     compare("GTAO upsample",
             render::ComputeGtaoUpsampleReference(parameters, gpuFiltered.View(),
                                                  Span<const uint8>(), extent, expected.View(),
                                                  uncertain.View()),
-            gpuScreen);
+            gpuScreen, 0);
     return matched;
 }
 
@@ -592,7 +599,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     // 머티리얼 AO 프레임은 가려진 픽셀 대부분이 min 대조로 빠지므로 가려짐 하한을 두지 않고, 남은
     // 픽셀의 어두워짐 하한만 요구한다(30.4절 개정 121).
     const bool occludedEnough = materialOcclusion || occluded >= MinOccludedPixels;
-    if (unchangedMismatches != 0 || brighter != 0 || !occludedEnough ||
+    if (plan.gtao || unchangedMismatches != 0 || brighter != 0 || !occludedEnough ||
         darkened < MinDarkenedPixels || !materialEnough) {
         printf("    %s AO (levels %d): unoccluded changed %u, brighter %u, occluded %u, darkened "
                "%u, material occluded %u\n",

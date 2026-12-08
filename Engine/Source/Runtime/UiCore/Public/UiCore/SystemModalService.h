@@ -6,8 +6,9 @@
 namespace rocks::ui {
 
 // 시스템 모달 task의 owner 창 OS 핸들이다(platform::NativeWindowHandle과 같은 값 — UiCore는
-// PlatformWindow에 기대지 않는다). owner 창이 task 전에 빠졌으면 둘 다 nullptr이다(부모 없는
-// 대화상자).
+// PlatformWindow에 기대지 않는다). owner 창이 task 전에 빠졌으면 주 창의 핸들이다. task는 이
+// 창을 대화상자의 부모로 넘긴다(OS 모달 대화상자가 부모를 끄고 닫기 전에 켜서 활성이 부모로
+// 돌아온다 — 창 호스트는 부모를 끄지 않는다).
 struct SystemModalOwner {
     void* window = nullptr;
     void* instance = nullptr;
