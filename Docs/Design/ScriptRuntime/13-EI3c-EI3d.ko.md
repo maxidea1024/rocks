@@ -127,3 +127,23 @@
   - d2d 전달: VM `EMIT` 훅·변환·엔진 쪽 발행. 시험: emit 때 C++ 구독자가 바로(인자 형식별, Sparks handler보다 먼저), 리플렉션 바인딩 호출, 구독 없으면 frame 없음, 구독자 안의 Sparks Actor Spawn이 동작, 연쇄 상한, `broadcastFromFrame`이 Sparks handler에도 전달, 상속한 Sparks 기반 클래스의 이벤트 순서(기반 먼저).
   - 리뷰 반영(교차검증): M1 전달 시점(Drain → `EMIT` 동기), M2 Core 배치 함수 하나, M3 엔진 쪽 발행이 Sparks handler에도. rec: 상태 배열 지연 할당, XF-D5 문구, 발급 대기 이벤트, 재쿠킹은 필요 없음(Sandbox TestContent에 Sparks bytecode가 없다 — 형식을 올리면 golden·fixture manifest만 같은 커밋에서).
 
+### 17.1 d2a 구현(개정 103)
+
+- 컴파일러: `CheckStableIds`가 class 이벤트를 `field` 키(`<패키지>/<모듈>.<클래스>.<이벤트>`)로 맞춘다(발급 대기·`@formerly`·S1005·S1007·S1008이 필드와 같다). `@formerly`는 class 이벤트에 둘 수 있고(attribute 자리 `ClassEvent`) 확장 이벤트에는 둘 수 없다(S0621).
+- bytecode 형식 15: CLAS 이벤트 항목에 FieldId(u64 high·low — 발급 대기면 0)를 더한다. verifier의 모듈 안 ID 유일성 검사가 클래스·필드·이벤트를 함께 본다. 덤프는 0이 아닌 ` id <hex>`.
+- 시험: `SparksStableIds_ClassEventsAreFields`(발급 대기, manifest로 푼 ID와 rename, 덤프, 파일 왕복, 이벤트 ID가 클래스·필드·다른 이벤트와 겹치면 거부, S1005·S1007·S1008, 확장 이벤트 `@formerly` 거부).
+- 재쿠킹: 필요 없다(Sandbox TestContent에 Sparks bytecode가 없다).
+- 리뷰 반영: 시험 보강(클래스 둘 — 뒤 클래스 이벤트 ID가 앞 클래스의 클래스·필드·이벤트 ID와 겹침, 같은 클래스에서 앞선 쪽이 필드, 발급 대기 0 둘은 겹치지 않음).
+  - 필드와 이벤트 사이의 `@formerly` 승계는 컴파일러가 막지 않는다. manifest 종류가 둘 다 `field`이기 때문이다(C++ 이벤트 필드도 `field`로 발급한다 — 종류를 나누면 C++·Sparks의 ID 종류 공간이 갈라진다). 이것이 조용히 넘어가지는 않는다: 그래프 로드는 schema의 필드 종류로 기록을 읽는다(이벤트면 바인딩 기록 — EventReflection ED21). 그래서 다른 종류로 저장된 기록은 해독이 실패해 로드가 거부된다. 종류를 바꾸는 rename 대신 은퇴(`rocks ids retire`)와 새 발급을 쓴다(SparksBytecode 6.1절 "ID의 kind는 바뀌지 않는다"와 같은 취지).
+  - verifier 유일성 검사는 모듈 안 ID 수에 대해 이차다. 모듈은 원문 파일 하나라 ID 수가 작으므로 그대로 둔다(큰 모듈이 생기면 공용 HashSet으로 바꾼다).
+
+### 17.2 d2b 구현(개정 104)
+
+- `RuntimeEventOps`: 모든 thunk의 첫 인자 `const RuntimeEventOps& self`, 칸 `context`(EventReflection ED16 개정 11). 생성 thunk(`detail::MakeEventOps`)는 무시한다. 호출자(GraphEvents·ScriptEventLinks·시험)는 같은 커밋에서 바꿨다.
+- 런타임 배치: `ComputeFrameLayout(Span<const FrameSlotLayout>)`(Object/FunctionBinding.h). constexpr `BindingFrameShape`와 같은 규칙 `detail::FramePlacer` 하나를 쓴다. `FrameLayout`에 `errorOffset`을 더했다(digest에는 넣지 않는다 — 칸으로 정해진다). 실패: 칸 수 초과·정렬 오류 InvalidArgument, 크기 Overflow.
+- `FunctionBinding::InvokeWithDigest`를 공개했다(형식 지운 frame 호출).
+- `FrameEvent`(Object/FrameEvent.h, ED25): `TrySubscribe`(release 계약은 연산표 subscribe와 같다)·`TryBind`·`TryKeepUnresolved`·`Remove`·`Unbind` 둘·`UnbindAll`·`Clear`·`Compact`·`ForEachBinding(visitor, user)`·`TryBroadcast(context, frame)`.
+- 등록 규칙: Core 등록은 이벤트를 연산표로만 다루므로(이벤트 필드에 `RuntimeFieldOps`가 없다) 객체 밖 이벤트를 위해 바꿀 검사가 없다. instance hook 확인은 host 연산표가 자기 상태를 찾는 방법이라 Core가 보지 않는다. `context`·`frameLayout`은 포인터를 그대로 복사한다(수명은 `RuntimeTypeOps::module` — 객체 밖 필드 `context`와 같다). XF-D5 문구를 고쳤다.
+- 시험: `EventTests`를 템플릿으로 바꿔 Event와 FrameEvent 어댑터(런타임 배치·형식 지움 구독자) 둘에 돌린다(10개 표). 더해 `FrameEvent_RuntimeLayoutMatchesTemplate`(4칸·0칸 digest 같음, 칸 수·정렬·Overflow 거부), `FrameEvent_SubscriberContract`(ops 누락은 release 없음, 죽은 구독자 release 한 번, null frame, 소멸 때 release).
+- **다음:** d2c(ScriptRuntime 등록·저장).
+

@@ -1,0 +1,479 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Mesh/SkeletalMesh/SkinnedAsset.h>
+#include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
+#include <Core/Memory/SharedPtr.h>
+#include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/SkinCacheUsage.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.h>
+
+namespace rocks {
+
+struct ComponentAssetReady;
+
+// 본으로 변형하는 메시 컴포넌트의 기반이다(UE USkinnedMeshComponent — Docs/Design/EngineRuntime
+// 38장). 메시 참조는 SoftObjectRef<SkinnedAsset>다. 이 단계(CM7a)는 영속 데이터와 setter다. 메시
+// 로드·pose·LOD·skinning·leader pose는 CM7b–c3이 붙이고, 렌더 proxy는 RS12다.
+//
+// 규약: setter는 값 검증 실패면 InvalidArgument이고 값을 바꾸지 않는다. Mobility는 보지 않는다(UE
+// SetSkinnedAsset에 AreDynamicDataChangesAllowed가 없다). 바뀌면 Render 다시 보내기를 표시한다.
+//
+// 사용 예(구체 타입은 SkeletalMeshComponent):
+//   auto mesh = world.AddComponent<SkeletalMeshComponent>(actor);
+//   world.With<SkeletalMeshComponent>(mesh.Value(), [&](SkeletalMeshComponent& component) noexcept
+//   {
+//       SoftObjectRef<SkinnedAsset> hero(allocator);
+//       (void)hero.TryAssign(heroAsset, {});
+//       return component.SetSkinnedAsset(hero);
+//   });
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(Abstract)
+class ROCKS_WORLDINTEGRATION_API SkinnedMeshComponent : public MeshComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // 클래스 기본 충돌 profile(UE SkinnedMeshComponent.cpp:476 NoCollision)이다.
+    static constexpr const char* SkinnedMeshCollisionProfileName = "NoCollision";
+    // UE 생성자 기본값(SkinnedMeshComponent.cpp:463–537)이다.
+    static constexpr float DefaultCapsuleIndirectShadowMinVisibility = 0.1f;
+
+    explicit SkinnedMeshComponent(Allocator& allocator) noexcept;
+
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return StringView(SkinnedMeshCollisionProfileName);
+    }
+
+    // --- 메시 ---
+
+    const SoftObjectRef<SkinnedAsset>& GetSkinnedAsset() const noexcept {
+        return skinnedAsset_;
+    }
+
+    // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 바뀌면 로드 사본을 지우고, 등록된 동안이면
+    // 옛 요청을 놓고 새 메시를 요청한다(33.3절 — null이면 놓기만). 오류: 잘못된 soft 참조 값, 할당
+    // 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절).
+    Result<void> SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) noexcept;
+
+    // 로드 사본(공유 값)을 넣는다(38.5절). 로드 통지가 요청한 에셋(requested)과 함께 부른다.
+    // 공유 값을 쥐기만 하고 복사하지 않는다(ERD106). 넣으면 메시 교체 초기화(38.5절)를 한다.
+    // 오류: requested가 null이거나 지금 skinnedAsset(경로 없는 대표 에셋)과 다름, shared가 null
+    // (InvalidArgument — 값 유지).
+    Result<void> ApplyLoadedSkinnedMesh(AssetId requested,
+                                        SharedPtr<const SkinnedMeshShared> shared) noexcept;
+
+    // 로드 사본을 놓는다(메시 교체 초기화 — 38.5절).
+    void ClearLoadedSkinnedMesh() noexcept;
+
+    // 로드 사본이다(없으면 nullptr).
+    const SkinnedMeshShared* LoadedSkinnedMesh() const noexcept {
+        return loaded_.Get();
+    }
+
+    // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — 33.4절). World 밖·등록 전·loader
+    // 없음이면 거짓이다.
+    bool IsMeshLoadPending() const noexcept;
+
+    // 메시 요청이 대기 중이면 거짓이다(17.4절 — 소유 Actor 시작을 미룬다).
+    bool IsReadyToStart() const noexcept override {
+        return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();
+    }
+
+    // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
+    usize NumMaterials() const noexcept override;
+
+    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(30.3절 StaticMesh와 같은 순서): 비어 있지 않은
+    // override, 아니면 로드 사본의 메시 슬롯 머티리얼, 둘 다 없으면 null.
+    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
+
+    // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
+    // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
+    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점이다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
+    rocks::SkinCacheUsage SkinCacheUsageAt(int32 lod) const noexcept;
+
+    usize NumSkinCacheUsages() const noexcept {
+        return skinCacheUsage_.Size();
+    }
+
+    // 배열이 짧으면 Auto로 늘린다. 오류: lod < 0 또는 ≥ SkeletalMeshMaxLods, 할당 실패.
+    Result<void> SetSkinCacheUsage(int32 lod, rocks::SkinCacheUsage usage) noexcept;
+
+    // --- LOD ---
+
+    int32 ForcedLodModel() const noexcept {
+        return forcedLodModel_;
+    }
+
+    // 0 = 자동, n ≥ 1 = LOD n − 1 고정. 메시 LOD 수로 자르기는 LOD를 고를 때다(ERD105). 오류:
+    // 음수. minLodModel도 같다.
+    Result<void> SetForcedLodModel(int32 model) noexcept;
+
+    int32 MinLodModel() const noexcept {
+        return minLodModel_;
+    }
+
+    Result<void> SetMinLodModel(int32 lod) noexcept;
+
+    bool OverridesMinLod() const noexcept {
+        return overrideMinLod_;
+    }
+
+    void SetOverrideMinLod(bool enabled) noexcept {
+        Change(overrideMinLod_, enabled);
+    }
+
+    bool SyncsAttachParentLod() const noexcept {
+        return syncAttachParentLod_;
+    }
+
+    void SetSyncAttachParentLod(bool sync) noexcept {
+        Change(syncAttachParentLod_, sync);
+    }
+
+    bool IgnoresLeaderPoseComponentLod() const noexcept {
+        return ignoreLeaderPoseComponentLod_;
+    }
+
+    void SetIgnoreLeaderPoseComponentLod(bool ignore) noexcept {
+        Change(ignoreLeaderPoseComponentLod_, ignore);
+    }
+
+    // --- 메시 동작 ---
+
+    bool SkinWeightProfileOnRenderThread() const noexcept {
+        return skinWeightProfileOnRenderThread_;
+    }
+
+    void SetSkinWeightProfileOnRenderThread(bool renderThread) noexcept {
+        Change(skinWeightProfileOnRenderThread_, renderThread);
+    }
+
+    bool UsesBoundsFromLeaderPoseComponent() const noexcept {
+        return useBoundsFromLeaderPoseComponent_;
+    }
+
+    void SetUseBoundsFromLeaderPoseComponent(bool use) noexcept {
+        Change(useBoundsFromLeaderPoseComponent_, use);
+    }
+
+    bool IncludesComponentLocationIntoBounds() const noexcept {
+        return includeComponentLocationIntoBounds_;
+    }
+
+    void SetIncludeComponentLocationIntoBounds(bool include) noexcept {
+        Change(includeComponentLocationIntoBounds_, include);
+    }
+
+    bool DisablesMorphTarget() const noexcept {
+        return disableMorphTarget_;
+    }
+
+    void SetDisableMorphTarget(bool disable) noexcept {
+        Change(disableMorphTarget_, disable);
+    }
+
+    bool HidesSkin() const noexcept {
+        return hideSkin_;
+    }
+
+    void SetHideSkin(bool hide) noexcept {
+        Change(hideSkin_, hide);
+    }
+
+    bool PerBoneMotionBlur() const noexcept {
+        return perBoneMotionBlur_;
+    }
+
+    void SetPerBoneMotionBlur(bool perBone) noexcept {
+        Change(perBoneMotionBlur_, perBone);
+    }
+
+    float StreamingDistanceMultiplier() const noexcept {
+        return streamingDistanceMultiplier_;
+    }
+
+    // 오류: 음수·비유한(Rocks 결정 — UE는 검증이 없고 음수도 받는다, StaticMesh와 같은 규칙).
+    Result<void> SetStreamingDistanceMultiplier(float multiplier) noexcept;
+
+    // --- 최적화 ---
+
+    rocks::VisibilityBasedPoseTick VisibilityBasedPoseTick() const noexcept {
+        return visibilityBasedPoseTick_;
+    }
+
+    void SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
+        Change(visibilityBasedPoseTick_, option);
+    }
+
+    bool ComponentUsesFixedSkeletonBounds() const noexcept {
+        return componentUseFixedSkeletonBounds_;
+    }
+
+    void SetComponentUseFixedSkeletonBounds(bool fixed) noexcept {
+        Change(componentUseFixedSkeletonBounds_, fixed);
+    }
+
+    bool ConsidersAllBodiesForBounds() const noexcept {
+        return considerAllBodiesForBounds_;
+    }
+
+    void SetConsiderAllBodiesForBounds(bool consider) noexcept {
+        Change(considerAllBodiesForBounds_, consider);
+    }
+
+    bool UsesScreenRenderStateForUpdate() const noexcept {
+        return useScreenRenderStateForUpdate_;
+    }
+
+    void SetUseScreenRenderStateForUpdate(bool use) noexcept {
+        Change(useScreenRenderStateForUpdate_, use);
+    }
+
+    bool EnablesUpdateRateOptimizations() const noexcept {
+        return enableUpdateRateOptimizations_;
+    }
+
+    void SetEnableUpdateRateOptimizations(bool enable) noexcept {
+        Change(enableUpdateRateOptimizations_, enable);
+    }
+
+    bool DisplaysDebugUpdateRateOptimizations() const noexcept {
+        return displayDebugUpdateRateOptimizations_;
+    }
+
+    void SetDisplayDebugUpdateRateOptimizations(bool display) noexcept {
+        Change(displayDebugUpdateRateOptimizations_, display);
+    }
+
+    bool RendersStatic() const noexcept {
+        return renderStatic_;
+    }
+
+    void SetRenderStatic(bool renderStatic) noexcept {
+        Change(renderStatic_, renderStatic);
+    }
+
+    // --- 그리기 ---
+
+    int32 WorldPositionOffsetDisableDistance() const noexcept {
+        return worldPositionOffsetDisableDistance_;
+    }
+
+    // 0 = 끄지 않음(cm). 오류: 음수.
+    Result<void> SetWorldPositionOffsetDisableDistance(int32 distance) noexcept;
+
+    bool EvaluatesWorldPositionOffset() const noexcept {
+        return evaluateWorldPositionOffset_;
+    }
+
+    void SetEvaluateWorldPositionOffset(bool evaluate) noexcept {
+        Change(evaluateWorldPositionOffset_, evaluate);
+    }
+
+    bool DisallowsNanite() const noexcept {
+        return disallowNanite_;
+    }
+
+    void SetDisallowNanite(bool disallow) noexcept {
+        Change(disallowNanite_, disallow);
+    }
+
+    bool ForcesDisableNanite() const noexcept {
+        return forceDisableNanite_;
+    }
+
+    void SetForceDisableNanite(bool disable) noexcept {
+        Change(forceDisableNanite_, disable);
+    }
+
+    float NanitePixelProgrammableDistance() const noexcept {
+        return nanitePixelProgrammableDistance_;
+    }
+
+    // 0 = 끄지 않음(cm). 오류: 음수·비유한.
+    Result<void> SetNanitePixelProgrammableDistance(float distance) noexcept;
+
+    bool ForcesWireframe() const noexcept {
+        return forceWireframe_;
+    }
+
+    void SetForceWireframe(bool force) noexcept {
+        Change(forceWireframe_, force);
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 본 디버그 표시다(UE WITH_EDITORONLY_DATA bDisplayBones).
+    bool DisplaysBones() const noexcept {
+        return displayBones_;
+    }
+
+    void SetDisplayBones(bool display) noexcept {
+        Change(displayBones_, display);
+    }
+#endif
+
+    // --- 조명 ---
+
+    bool CastsCapsuleDirectShadow() const noexcept {
+        return castCapsuleDirectShadow_;
+    }
+
+    void SetCastCapsuleDirectShadow(bool cast) noexcept {
+        Change(castCapsuleDirectShadow_, cast);
+    }
+
+    bool CastsCapsuleIndirectShadow() const noexcept {
+        return castCapsuleIndirectShadow_;
+    }
+
+    void SetCastCapsuleIndirectShadow(bool cast) noexcept {
+        Change(castCapsuleIndirectShadow_, cast);
+    }
+
+    float CapsuleIndirectShadowMinVisibility() const noexcept {
+        return capsuleIndirectShadowMinVisibility_;
+    }
+
+    // 오류: [0, 1] 밖·비유한(UE는 UIMin·UIMax).
+    Result<void> SetCapsuleIndirectShadowMinVisibility(float visibility) noexcept;
+
+    bool SortsTriangles() const noexcept {
+        return sortTriangles_;
+    }
+
+    void SetSortTriangles(bool sort) noexcept {
+        Change(sortTriangles_, sort);
+    }
+
+protected:
+    // 로드 사본이 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
+    usize SlotOverlayLimit() const noexcept override;
+
+    // 사본의 확장 bounds × boundsScale이다. 사본이 없거나 includeComponentLocationIntoBounds면
+    // 거짓(CalcBounds가 계산한다).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
+    // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
+    Result<void> OnRegister() noexcept override;
+    // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
+    void OnUnregister() noexcept override;
+
+private:
+    // 메시 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
+    static void OnMeshReady(const ComponentAssetReady& ready) noexcept;
+    // skinnedAsset을 요청한다(null이면 요청 없음). 실패는 Warning이고 대기하지 않는다(33.4절).
+    void RequestMeshLoad() noexcept;
+    // 메시 요청을 놓는다(대기 해제·lease 놓기).
+    void ReleaseMeshLoad() noexcept;
+    // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — bounds·렌더·물리).
+    void OnLoadedMeshChanged() noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
+    SoftObjectRef<SkinnedAsset> skinnedAsset_;
+    ROCKS_PROPERTY(ReadOnly, Name = "skinCacheUsage", Edit, Category = "Mesh",
+                   Help = "GPU skin cache use per LOD. Missing entries mean Auto.")
+    Array<rocks::SkinCacheUsage> skinCacheUsage_;
+    ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
+                   Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
+    int32 forcedLodModel_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "minLodModel", Edit, Advanced, Category = "LOD", Min = 0,
+                   EnableIf = "overrideMinLod", DisplayName = "Min LOD Model")
+    int32 minLodModel_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideMinLod", Edit, Advanced, Category = "LOD",
+                   DisplayName = "Override Min LOD")
+    bool overrideMinLod_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "streamingDistanceMultiplier", Edit, Advanced,
+                   Category = "Skeletal Mesh", Min = 0,
+                   Help = "Scale of the texture streaming distance. Higher values stream more "
+                          "detail.")
+    float streamingDistanceMultiplier_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance", Edit, Advanced,
+                   Category = "Rendering", Min = 0, Units = "Centimeters")
+    float nanitePixelProgrammableDistance_ = 0.0f;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "worldPositionOffsetDisableDistance", Edit, Advanced,
+        Category = "Rendering", Min = 0, Units = "Centimeters",
+        Help = "Distance beyond which world position offset is off. Zero means no limit.")
+    int32 worldPositionOffsetDisableDistance_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffset", Edit, Advanced,
+                   Category = "Rendering")
+    bool evaluateWorldPositionOffset_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering")
+    bool disallowNanite_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite") bool forceDisableNanite_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "visibilityBasedPoseTick", Edit, Advanced,
+                   Category = "Optimization",
+                   Help = "How the pose ticks and bones refresh when the mesh is not rendered.")
+    rocks::VisibilityBasedPoseTick visibilityBasedPoseTick_ =
+        rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
+    ROCKS_PROPERTY(ReadOnly, Name = "skinWeightProfileOnRenderThread", Edit, Advanced,
+                   Category = "Skeletal Mesh")
+    bool skinWeightProfileOnRenderThread_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "useBoundsFromLeaderPoseComponent", Edit, Advanced,
+                   Category = "Skeletal Mesh")
+    bool useBoundsFromLeaderPoseComponent_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "includeComponentLocationIntoBounds", Edit, Advanced,
+                   Category = "Skeletal Mesh")
+    bool includeComponentLocationIntoBounds_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceWireframe") bool forceWireframe_ = false;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(ReadOnly, EditorOnly, Name = "displayBones", Edit, Advanced,
+                   Category = "Rendering")
+    bool displayBones_ = false;
+#endif
+    ROCKS_PROPERTY(ReadOnly, Name = "disableMorphTarget", Edit, Advanced,
+                   Category = "Skeletal Mesh")
+    bool disableMorphTarget_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "hideSkin") bool hideSkin_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "perBoneMotionBlur", Edit, Advanced, Category = "Skeletal Mesh")
+    bool perBoneMotionBlur_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "componentUseFixedSkeletonBounds", Edit, Advanced,
+                   Category = "Optimization")
+    bool componentUseFixedSkeletonBounds_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "considerAllBodiesForBounds", Edit, Advanced,
+                   Category = "Optimization")
+    bool considerAllBodiesForBounds_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "syncAttachParentLod", Edit, Advanced, Category = "Rendering",
+                   DisplayName = "Sync Attach Parent LOD")
+    bool syncAttachParentLod_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castCapsuleDirectShadow", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "castShadow",
+                   DisplayName = "Capsule Direct Shadow")
+    bool castCapsuleDirectShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castCapsuleIndirectShadow", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "castShadow",
+                   DisplayName = "Capsule Indirect Shadow")
+    bool castCapsuleIndirectShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "capsuleIndirectShadowMinVisibility", Edit, Advanced,
+                   Category = "Lighting", Min = 0, Max = 1, EnableIf = "castCapsuleIndirectShadow",
+                   DisplayName = "Capsule Indirect Shadow Min Visibility")
+    float capsuleIndirectShadowMinVisibility_ = DefaultCapsuleIndirectShadowMinVisibility;
+    ROCKS_PROPERTY(ReadOnly, Name = "useScreenRenderStateForUpdate", Edit, Advanced,
+                   Category = "Optimization")
+    bool useScreenRenderStateForUpdate_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "enableUpdateRateOptimizations", Edit, Advanced,
+                   Category = "Optimization")
+    bool enableUpdateRateOptimizations_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "displayDebugUpdateRateOptimizations", Edit, Advanced,
+                   Category = "Optimization")
+    bool displayDebugUpdateRateOptimizations_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderStatic", Edit, Advanced, Category = "Optimization")
+    bool renderStatic_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "ignoreLeaderPoseComponentLod", Edit, Advanced,
+                   Category = "LOD", DisplayName = "Ignore Leader Pose Component LOD")
+    bool ignoreLeaderPoseComponentLod_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
+    bool sortTriangles_ = false;
+
+    // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
+    ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
+};
+
+} // namespace rocks

@@ -1,6 +1,6 @@
 ## 26. 에디터 견본 탭과 선행 부품(UW4w — 9.1절)
 
-- 수명: Outliner·Content Browser 견본 탭은 Rocks Strata ST8·ST9a에서 실제 패널로 옮긴 뒤 갤러리에서 지운다([Rocks Strata](../RocksStrata/12-OtherDocRevisions.ko.md) 12.2). 그때까지 일반 부품(분할 막대·열 머리·검색 상자 등)의 실사용 견본이다.
+- 수명: Outliner·Content Browser 견본 탭은 Rocks Strata ST8·ST9a에서 실제 패널로 옮긴 뒤 갤러리에서 지운다([Rocks Strata](../RocksStrata/12-OtherDocRevisions.ko.md) 12.2). 그때까지 일반 부품(분할 막대·열 머리·검색 상자 등)의 실사용 견본이다. Content Browser 견본은 Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 26.12절과 그 self-test 서술은 기록으로 남긴다.
 
 외부 작업(ChatGPT, 2026-11-30 — 커밋하지 않은 채 남김)이 갤러리에 Outliner·Content Browser 견본 탭, 오류 팝업 자동 열기 옵션, 스포이드 "Esc" 안내의 툴팁 이동, 창 작업 영역 가운데 배치를 더했다. 사용자는 실행해 보고 모두 정상 동작한다고 확인했고(2026-12-01), 리뷰(엔진 쪽 2건 + UiDemo 22건) 뒤 "리뷰 지적 다 반영하고 이어서 진행해"라고 정했다. 이 장은 그 반영의 설계다.
 
@@ -121,6 +121,8 @@
 - Godot 흉내(노드 형식·자식 더하기 버튼·장면 인스턴스 링크·Scene/Import 안쪽 탭·이름으로 고른 링크 아이콘 D11)는 모두 없앤다.
 
 ### 26.12 견본 Content Browser(UW4w11 — UE `SContentBrowser`)
+
+> Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 아래는 기록이다. 일반 부품 확인은 EngineTests가 맡는다: 문맥 메뉴 자리 `MenuTests`, 열 머리 끌기 `HeaderRowTests`, 두 번 누르기 맞춤 `SplitterTests`, 스크롤 막대·휠 `ListViewTests`, Details `PropertyGridTests`(+ 갤러리 Editor Parts Details 검사), 안쪽 도킹 탭 끌기·닫기는 갤러리 Layout 탭 검사, 외부 끌기는 `DragDropTests`·갤러리 끌기 견본 파일 칸.
 
 - **구조**(UE `SContentBrowser` 위에서 아래로):
   - 도구 막대: "Add"(메뉴 `MenuAnchor` — "New Folder"·그 아래 자산 형식별 "Material"·"Texture"·"Level"·"Prefab"), "Import", "Save All", 뒤로·앞으로(`Common/ChevronLeft`·`ChevronRight` — D20), 경로 표시(`Breadcrumb` 26.7절), 오른쪽 끝 "Settings"(메뉴: 보기 방식 "Tiles"·"List" 라디오).

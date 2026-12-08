@@ -222,6 +222,8 @@ public:
                     out_.AppendFormat(" args \"{}\"", module_.String(event.arguments));
                 }
 
+                AppendStableId(event.id); // 형식 15
+
                 out_.Append("\n");
             }
         }

@@ -92,9 +92,14 @@ struct CookSetup {
     // withEditorOnly와 함께 참이면 첫 Actor의 참조 Component가 EditorOnly Component를 강한 참조로
     // 가리킨다(쿠킹 검증 EditorOnlyStrongReference — 저장 검증을 거치지 않은 본문).
     bool withEditorOnlyReference = false;
+    // 참이면 Level 배치 기록에 SavePlacement 하나(value = PlacementValue)를 둔다(Prefab 14.7절 —
+    // 쿠킹·Strip 뒤에도 남고 편입 뒤 펼친다).
+    bool withPlacement = false;
     // 쿠킹이 실패하면 그 진단을 담는다(null이면 담지 않는다).
     AssetDiagnostic* cookFailure = nullptr;
 };
+
+constexpr int32 PlacementValue = 17;
 
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
 // 쿠킹 패키지·sidecar byte를 package·sidecar에, withHard면 Base 쿠킹 패키지를 basePackage에 둔다.
@@ -121,6 +126,20 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
         auto level = world.CreateLevel("Loaded");
         if (!level) {
             return false;
+        }
+
+        if (setup.withPlacement) {
+            Array<InstancedStruct<>> placements(env.allocator);
+            InstancedStruct<> element;
+            if (!element.Emplace<world_fixture::SavePlacement>(env.types, env.allocator)) {
+                return false;
+            }
+
+            element.Get<world_fixture::SavePlacement>()->value = PlacementValue;
+            if (!placements.TryPushBack(Move(element)) ||
+                !world.SetLevelPlacements(level.Value(), Move(placements))) {
+                return false;
+            }
         }
 
         SpawnParams params;
@@ -444,6 +463,33 @@ bool RegisterTypes(AssetEnv& env) noexcept {
     return env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
            RegisterLevelAssetsTypes(env.modules).IsOk() &&
            generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk();
+}
+
+// 배치 spawn hook 기록이다.
+struct PlacementSpawns {
+    uint32 calls = 0;
+    uint32 elements = 0;
+};
+
+Result<uint32> CountPlacements(World&, ObjectHandle, Span<const uint32> elements,
+                               void* user) noexcept {
+    PlacementSpawns& spawns = *static_cast<PlacementSpawns*>(user);
+    ++spawns.calls;
+    spawns.elements += static_cast<uint32>(elements.Size());
+    return Result<uint32>::Success(0);
+}
+
+// level의 첫 배치 원소 value다(없으면 -1).
+int32 FirstPlacementValue(World& world, ObjectHandle level) noexcept {
+    auto read = world.With<Level>(level, [](Level& value) noexcept {
+        if (value.Placements().IsEmpty()) {
+            return -1;
+        }
+
+        const auto* placement = value.Placements()[0].Get<world_fixture::SavePlacement>();
+        return placement != nullptr ? placement->value : -1;
+    });
+    return read ? read.Value() : -1;
 }
 
 } // namespace
@@ -835,6 +881,48 @@ TEST(LevelLoader_FingerprintMismatchIsUnsupported) {
     scene.world->ForEachLevel([&](ObjectHandle) noexcept { ++after; });
     CHECK(after == levels);
     lease.Value() = AssetLease();
+}
+
+// 배치 기록(Prefab 14.7절): 쿠킹 레벨의 placements가 쿠킹·로드로 남고, 편입 뒤 spawn hook에
+// 넘어간다. hook이 없으면 배치는 펼치지 않고 LoadedLevel·통계의 실패 수다(로드 실패가 아니다).
+TEST(LevelLoader_PlacementsSurviveCookAndCountFailures) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord unbound;
+    LoadRecord bound;
+    {
+        LevelLoadScene scene(env);
+        CookSetup setup;
+        setup.withPlacement = true;
+        REQUIRE(scene.Start(setup));
+        auto first = scene.Request(unbound);
+        REQUIRE(first);
+        REQUIRE(scene.Run());
+        REQUIRE(unbound.calls == 1);
+        REQUIRE(unbound.error == ErrorCode::None);
+        CHECK(unbound.level.FailedPlacements() == 1);
+        CHECK(FirstPlacementValue(*scene.world, unbound.level.Level()) == PlacementValue);
+        CHECK(scene.loader->Stats().failedPlacements == 1);
+
+        PlacementSpawns spawns;
+        LevelPlacementHooks hooks;
+        hooks.spawn = &CountPlacements;
+        hooks.user = &spawns;
+        REQUIRE(scene.world->BindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id(), hooks));
+        auto second = scene.Request(bound, InstanceGuid);
+        REQUIRE(second);
+        REQUIRE(scene.Run());
+        REQUIRE(bound.calls == 1);
+        REQUIRE(bound.error == ErrorCode::None);
+        CHECK(bound.level.FailedPlacements() == 0);
+        CHECK(spawns.calls == 1 && spawns.elements == 1);
+        CHECK(scene.loader->Stats().failedPlacements == 1);
+        CHECK(scene.loader->UnloadLevel(Move(unbound.level)));
+        CHECK(scene.loader->UnloadLevel(Move(bound.level)));
+        REQUIRE(scene.world->UnbindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id()));
+    }
 }
 
 } // namespace level_loader_tests_file

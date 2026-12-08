@@ -29,6 +29,9 @@ struct FrameLayout {
     uint32 count = 0;
     uint32 size = 0;
     uint32 alignment = 0;
+    // 뒤의 ErrorCode 칸 offset이다(frame을 만드는 쪽이 ErrorCode::None으로 둔다 — digest에 넣지
+    // 않는다, 칸 offset·크기로 정해진다).
+    uint32 errorOffset = 0;
     // 칸 서술·크기·정렬의 FNV-1a 64비트 digest다(바인딩이 쥐고 Invoke가 frame과 대조한다).
     uint64 digest = 0;
 };
@@ -46,6 +49,31 @@ namespace detail {
 constexpr uint32 AlignFrameOffset(uint32 offset, uint32 alignment) noexcept {
     return (offset + alignment - 1) / alignment * alignment;
 }
+
+// frame 배치 규칙 하나다(생성 frame과 같은 표준 배치 struct — 칸을 차례로 정렬해 놓고, 뒤에
+// ErrorCode 칸, 전체 크기는 가장 큰 정렬의 배수). constexpr 판(BindingFrameShape)과 런타임 판
+// (ComputeFrameLayout — host 이벤트, ScriptRuntime 13장 d2-D2b)이 함께 쓴다.
+struct FramePlacer {
+    uint32 offset = 0;
+    uint32 alignment = static_cast<uint32>(alignof(ErrorCode));
+
+    // 칸 하나를 놓고 그 offset을 돌려준다.
+    constexpr uint32 Place(uint32 slotSize, uint32 slotAlignment) noexcept {
+        offset = AlignFrameOffset(offset, slotAlignment);
+        const uint32 placed = offset;
+        offset += slotSize;
+        alignment = alignment < slotAlignment ? slotAlignment : alignment;
+        return placed;
+    }
+
+    // 뒤의 ErrorCode 칸을 놓는다. errorOffset·size를 채운다.
+    constexpr void Finish(uint32& errorOffset, uint32& size) noexcept {
+        offset = AlignFrameOffset(offset, static_cast<uint32>(alignof(ErrorCode)));
+        errorOffset = offset;
+        offset += static_cast<uint32>(sizeof(ErrorCode));
+        size = AlignFrameOffset(offset, alignment);
+    }
+};
 
 // 배치 digest다(칸 서술·offset·frame 크기·정렬 — FNV-1a 64비트).
 ROCKS_OBJECTRUNTIME_API uint64 FrameLayoutDigest(const FrameLayout& layout) noexcept;
@@ -68,23 +96,14 @@ struct BindingFrameShape {
 
     static constexpr Computed Compute() noexcept {
         Computed computed;
-        uint32 offset = 0;
-        uint32 alignment = static_cast<uint32>(alignof(ErrorCode));
+        FramePlacer placer;
         uint32 index = 0;
-        auto place = [&](uint32 slotSize, uint32 slotAlignment) noexcept {
-            offset = AlignFrameOffset(offset, slotAlignment);
-            computed.offsets[index++] = offset;
-            offset += slotSize;
-            alignment = alignment < slotAlignment ? slotAlignment : alignment;
-        };
-        (place(static_cast<uint32>(sizeof(FrameSlot<BindingSlotType<Args>>)),
-               static_cast<uint32>(alignof(FrameSlot<BindingSlotType<Args>>))),
+        ((computed.offsets[index++] =
+              placer.Place(static_cast<uint32>(sizeof(FrameSlot<BindingSlotType<Args>>)),
+                           static_cast<uint32>(alignof(FrameSlot<BindingSlotType<Args>>)))),
          ...);
-        offset = AlignFrameOffset(offset, static_cast<uint32>(alignof(ErrorCode)));
-        computed.errorOffset = offset;
-        offset += static_cast<uint32>(sizeof(ErrorCode));
-        computed.size = AlignFrameOffset(offset, alignment);
-        computed.alignment = alignment;
+        placer.Finish(computed.errorOffset, computed.size);
+        computed.alignment = placer.alignment;
         return computed;
     }
 
@@ -99,6 +118,7 @@ FrameLayout FrameLayoutOf() noexcept {
     layout.count = Shape::Count;
     layout.size = Shape::Value.size;
     layout.alignment = Shape::Value.alignment;
+    layout.errorOffset = Shape::Value.errorOffset;
     uint32 index = 0;
     ((layout.slots[index] = BindingSlotLayoutOf<BindingSlotType<Args>>(),
       layout.slots[index].offset = Shape::Value.offsets[index], ++index),
@@ -116,6 +136,18 @@ uint64 FrameLayoutDigestOf() noexcept {
 }
 
 } // namespace detail
+
+// 칸 서술 목록(값 형식·flag·크기·정렬 — offset은 무시)으로 frame 배치를 계산한다(형식을 컴파일
+// 때 모르는 host 이벤트 — ScriptRuntime 13장 d2-D2b). 규칙과 digest는 detail::FrameLayoutOf와
+// 같다(같은 형식 목록이면 같은 digest). 실패: 칸이 MaxFunctionParameters보다 많거나 정렬이 2의
+// 거듭제곱이 아니면 InvalidArgument, 크기 합이 uint32를 넘으면 Overflow.
+//
+// 사용 예:
+//   FrameSlotLayout slots[2] = {detail::BindingSlotLayoutOf<int32>(),
+//                               detail::BindingSlotLayoutOf<String>()};
+//   auto layout = ComputeFrameLayout(Span<const FrameSlotLayout>(slots, 2));
+ROCKS_OBJECTRUNTIME_API Result<FrameLayout>
+ComputeFrameLayout(Span<const FrameSlotLayout> slots) noexcept;
 
 template <class... Args>
 class BindingFrame;
@@ -155,6 +187,11 @@ public:
         return InvokeWithDigest(registry, access, frame.Data(), frame.Digest());
     }
 
+    // 형식 지운 frame으로 부른다(FrameEvent — 배치는 frame을 만든 쪽이 안다). digest는 frame의
+    // 배치 digest다(FrameLayout::digest). 실패는 Invoke와 같다.
+    Result<void> InvokeWithDigest(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  void* frame, uint64 digest) const noexcept;
+
     bool IsBound() const noexcept {
         return ops_ != nullptr;
     }
@@ -168,9 +205,6 @@ public:
     }
 
 private:
-    Result<void> InvokeWithDigest(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  void* frame, uint64 digest) const noexcept;
-
     ObjectHandle target_{};
     Guid functionId_{};
     uint64 layoutDigest_ = 0;

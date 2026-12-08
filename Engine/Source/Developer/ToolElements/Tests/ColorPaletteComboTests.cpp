@@ -3,6 +3,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Colors/ColorPaletteCombo.h>
 #include <ToolElements/Colors/ColorPaletteGrid.h>
@@ -97,10 +99,13 @@ TEST(ToolElements_ColorPaletteGridGroupsSlotsPaletteAndRecents) {
     CHECK(g.CellName(PaletteSlotCells + 3) == "00FF00FF");
     CHECK(g.CellName(g.CellCount() - 1) == "More...");
     // 배치: 8열, 칸 24 — 아홉째 accent는 다음 줄 첫 칸이다.
-    CHECK(g.CellBounds(0).min.x == PalettePadding);
-    CHECK(g.CellBounds(8).min == Vec2(PalettePadding, g.CellBounds(0).min.y + PalettePitch));
+    const ColorPickerStyle& look = DefaultColorPickerStyle();
+    const float pitch = PaletteSwatchSize + look.paletteSwatchGap;
+    CHECK(pitch == 24.0f);
+    CHECK(g.CellBounds(0).min.x == look.palettePadding);
+    CHECK(g.CellBounds(8).min == Vec2(look.palettePadding, g.CellBounds(0).min.y + pitch));
     CHECK(g.CellBounds(0).max - g.CellBounds(0).min == Vec2(PaletteSwatchSize, PaletteSwatchSize));
-    CHECK(g.ComputeDesiredSize(1).x == PalettePitch * 8 - 4 + PalettePadding * 2);
+    CHECK(g.ComputeDesiredSize(1).x == pitch * 8 - 4 + look.palettePadding * 2);
 }
 
 TEST(ToolElements_ColorPaletteGridMovesByKeysAndFindsByText) {
@@ -213,6 +218,65 @@ TEST(ToolElements_ColorPaletteComboChoosesAndOpensThePickerFromMore) {
     CHECK(!c.IsOpen() && chosen.source == ColorPaletteSource::Picker);
     CHECK(c.DisplayName().StartsWith("#"));
     app.Shutdown();
+}
+
+// 정해진 색 격자·콤보 여백은 활성 "ColorPicker" 항목을 따른다(Docs/Design/UiToolkit 42.7절
+// UWS4b1): 격자 여백·견본 사이·머리글 아래·묶음 사이를 늘리면 칸 자리와 원하는 크기가 따르고, 콤보
+// 칸 사이를 늘리면 버튼 폭이 사이 둘만큼 넓어진다.
+TEST(ToolElements_ColorPaletteLayoutFollowsTheme) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(shaper && registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ColorPickerStyle>(ColorPickerStyleName));
+    auto grid = SharedPtr<ColorPaletteGrid>::TryMake(allocator, allocator, shaper.Value());
+    auto combo =
+        SharedPtr<ColorPaletteCombo>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(grid && combo && root);
+    REQUIRE(grid.Value()->Initialize(
+        {.theme = &DefaultThemeColors(), .fontSize = PaletteTestFontSize}));
+    REQUIRE(combo.Value()->Initialize(PaletteTestFontSize));
+    REQUIRE(root.Value()->TryAddChild(grid.Value()));
+    REQUIRE(root.Value()->TryAddChild(combo.Value()));
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(CoreStyleName));
+    app.SetRoot(root.Value());
+    const Geometry viewport = Geometry::Root({400, 600}, {});
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    ColorPaletteGrid& g = *grid.Value();
+    const ColorPickerStyle& look = DefaultColorPickerStyle();
+    const Vec2 gridBefore = g.ComputeDesiredSize(1);
+    const Box2<float> secondRow = g.CellBounds(8);
+    REQUIRE(g.SectionCount() >= 2);
+    const usize secondSection = g.SectionFirst(1);
+    const float secondSectionY = g.CellBounds(secondSection).min.y;
+    const float comboBefore = combo.Value()->GetDesiredSize().x;
+
+    ColorPickerStyle wide = *core->Find<ColorPickerStyle>(ColorPickerStyleName);
+    wide.palettePadding += 2;
+    wide.paletteSwatchGap += 2;
+    wide.paletteHeaderGap += 3;
+    wide.paletteSectionGap += 1;
+    wide.paletteComboGap += 4;
+    REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    // 폭: 여백 둘 + 견본 사이 일곱. 첫 묶음 둘째 줄은 여백·머리글 아래·칸 간격이 늘어난 만큼
+    // 내려간다.
+    CHECK(g.ComputeDesiredSize(1).x == gridBefore.x + 2 * 2 + 2 * 7);
+    CHECK(g.CellBounds(0).min.x == wide.palettePadding);
+    CHECK(g.CellBounds(8).min.x == wide.palettePadding);
+    CHECK(g.CellBounds(8).min.y == secondRow.min.y + 2 + 3 + 2);
+    CHECK(g.ComputeDesiredSize(1).y > gridBefore.y);
+    // 둘째 묶음 첫 칸: 여백 +2, 머리글 아래 둘 +3 × 2, 첫 묶음 줄 사이 +2 × (줄 − 1), 묶음 사이 +1.
+    const usize firstRows = (secondSection + 7) / 8;
+    CHECK(g.CellBounds(secondSection).min.y ==
+          secondSectionY + 2 + 3 * 2 + 2 * static_cast<float>(firstRows - 1) + 1);
+    CHECK(combo.Value()->GetDesiredSize().x == comboBefore + 4 * 2);
+    CHECK(look.paletteSectionGap == ColorPaletteSectionGap);
+    app.SetRoot({});
 }
 
 } // namespace rocks::ui
