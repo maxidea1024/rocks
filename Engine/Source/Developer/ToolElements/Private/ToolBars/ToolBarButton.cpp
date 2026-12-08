@@ -42,7 +42,7 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     }
 
     const ToolBarStyle& style = *args.style;
-    auto content = MakeToolBarContent(allocator_, *shaper_, style,
+    auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
                                        .label = args.block->label.View(),
@@ -153,8 +153,8 @@ Result<SharedPtr<Element>> ToolBarButton::MakeToolTipElement() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
-    auto label =
-        MakePlainLabel(allocator_, *shaper_, text.View(), DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()),
+                                DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

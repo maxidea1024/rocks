@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 선택 변경 방식이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.4절 — UE
+// 선택 변경 방식이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절 — UE
 // SelectElements·DeselectElements·SetSelection·ClearSelection).
 enum class SelectionMode : uint8 {
     // 목록으로 바꾼다(SetSelection).

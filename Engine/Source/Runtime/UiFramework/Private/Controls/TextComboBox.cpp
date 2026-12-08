@@ -96,7 +96,7 @@ Result<SharedPtr<Element>> TextComboBox::MakeOption(usize index) noexcept {
         text = custom.View();
     }
 
-    auto label = MakePlainLabel(allocator_, *shaper_, text, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), fontSize_);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }

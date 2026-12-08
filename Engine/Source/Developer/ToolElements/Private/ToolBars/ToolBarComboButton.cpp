@@ -29,7 +29,7 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
 
     const ToolBarStyle& style = *args.style;
     const ComboButtonStyle& combo = args.comboStyle ? *args.comboStyle : style.comboButton;
-    auto content = MakeToolBarContent(allocator_, *shaper_, style,
+    auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
                                        .label = args.block->label.View(),
@@ -124,7 +124,8 @@ Result<SharedPtr<Element>> ToolBarComboButton::MakeMenu() noexcept {
 
 Result<SharedPtr<Element>> ToolBarComboButton::MakeToolTipElement() noexcept {
     const StringView text = block_ ? block_->toolTip.View() : StringView{};
-    auto label = MakePlainLabel(allocator_, *shaper_, text, DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text),
+                                DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

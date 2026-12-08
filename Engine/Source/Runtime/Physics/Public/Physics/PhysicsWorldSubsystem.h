@@ -53,7 +53,8 @@ public:
     Result<void> SimulateStep(double seconds) noexcept;
 
     // 지난 반영 뒤 움직인 Dynamic body의 위치·회전을 컴포넌트에 쓴다(엔진 자리 PhysicsResults가
-    // 부른다 — 3.4절). 칸 번호 순이다. 오류: 장면 없음(NotReady), 할당 실패. 컴포넌트 이동 실패는
+    // 부른다 — 3.4절). 칸 번호 순이다. 순서는 UE OnSyncBodies와 같다: constraint 끊김 통지(8.5절) →
+    // 자세 반영 → 깨움·잠듦 → 접촉 hit. 오류: 장면 없음(NotReady), 할당 실패. 컴포넌트 이동 실패는
     // 그 컴포넌트만 건너뛰고 첫 오류를 돌려준다.
     Result<void> ApplyResults(World& world) noexcept;
 

@@ -162,5 +162,5 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 리뷰에서 남긴 항목(후속):
   - 일시 실패(할당)로 기록하지 못한 필드가 같은 Transaction의 다음 편집에서 중간 값으로 기록될 수 있다. `incomplete` 표지는 철회된 편집의 실패도 남긴다.
   - `FindTarget`이 선형이다. 큰 다중 선택에서는 색인을 둔다.
-  - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. 명령 계층은 끌기 중 그 문서의 다른 명령(End 포함)을 `Busy`로 막는다([18장](18-SelectionAndCommands.ko.md) 18.6절 2단계). 기록부 직접 호출은 지금 규칙 그대로다.
+  - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. 명령 계층은 끌기 중 그 문서의 다른 명령(End 포함)을 `Busy`로 막는다([18장](18-SelectionAndCommands/README.ko.md) 18.6절 2단계). 기록부 직접 호출은 지금 규칙 그대로다.
   - drag Cancel의 되쓰기 실패와 `ApplyUndo` Failure 때 Cancel이 Transaction을 유지하는 경로는 코어로 재현하기 어려워 시험이 없다.

@@ -81,7 +81,7 @@ public:
         (void)history;
     }
 
-    // 문서 내용을 바꾸는 단계인지다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절).
+    // 문서 내용을 바꾸는 단계인지다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절).
     // 거짓이면(선택 단계) 기록·적용이 TransactionEvent::contentChanged를 켜지 않아 문서 revision이
     // 오르지 않는다. 기본은 참이다.
     virtual bool ChangesContent() const noexcept {

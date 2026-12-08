@@ -155,7 +155,7 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
 
 // 열린 Transaction 없이 World를 바꾸는 경로의 알림이다: 범위를 벗어날 때 바꾼 것이 있었으면
 // TransactionHistory::NoteUnrecorded로 알린다(기록이 없어도 문서 revision이 오르게 —
-// Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3절). 쓰기 직전에 켠다(실패해 바뀐 것이
+// Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). 쓰기 직전에 켠다(실패해 바뀐 것이
 // 없어도 알림 하나가 더 갈 뿐이다).
 struct UnrecordedChange {
     explicit UnrecordedChange(TransactionHistory& owner) noexcept : history(owner) {

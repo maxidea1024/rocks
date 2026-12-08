@@ -1,3 +1,27 @@
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
+index 1418435..6a89dfb 100644
+--- a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
+@@ -527,6 +527,19 @@ public:
+ 		return mTwistLimitConstraintPart.GetTotalLambda();
+ 	}
+ 
++	/// Rocks modification: world space angular impulse applied to body 2 during the last physics update (sum of the active swing and twist limit parts, body 1 receives the opposite)
++	inline Vec3					GetTotalWorldSpaceImpulse() const
++	{
++		Vec3 impulse = Vec3::sZero();
++		if (mSwingLimitYConstraintPart.IsActive())
++			impulse += mSwingLimitYConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitYRotationAxis;
++		if (mSwingLimitZConstraintPart.IsActive())
++			impulse += mSwingLimitZConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitZRotationAxis;
++		if (mTwistLimitConstraintPart.IsActive())
++			impulse += mTwistLimitConstraintPart.GetTotalLambda() * mWorldSpaceTwistLimitRotationAxis;
++		return impulse;
++	}
++
+ 	/// Save state of this constraint part
+ 	void						SaveState(StateRecorder &inStream) const
+ 	{
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 index 7bc01409..14671dbf 100644
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
@@ -135,7 +159,7 @@ index 25072a363..31659096a 100644
  
  JPH_NAMESPACE_END
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.cpp b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
-index 89b2490b9..e3900bdd0 100644
+index 89b2490..b3e2328 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 @@ -16,6 +16,36 @@
@@ -213,11 +237,57 @@ index 89b2490b9..e3900bdd0 100644
  					break;
  				}
  		}
+@@ -801,6 +837,35 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+ 	return impulse;
+ }
+ 
++// Rocks modification: impulse sum of the last physics update, same parts and axes as SolveVelocityConstraint
++void SixDOFConstraint::GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const
++{
++	Vec3 linear = Vec3::sZero();
++	if (mTranslationMotorActive)
++		for (int i = 0; i < 3; ++i)
++			if (mMotorTranslationConstraintPart[i].IsActive())
++				linear += mMotorTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
++	if (IsTranslationFullyConstrained())
++		linear += mPointConstraintPart.GetTotalLambda();
++	else if (IsTranslationConstrained())
++		for (int i = 0; i < 3; ++i)
++			if (mTranslationConstraintPart[i].IsActive())
++				linear += mTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
++
++	Vec3 angular = Vec3::sZero();
++	if (mRotationMotorActive)
++		for (int i = 0; i < 3; ++i)
++			if (mMotorRotationConstraintPart[i].IsActive())
++				angular += mMotorRotationConstraintPart[i].GetTotalLambda() * mRotationAxis[i];
++	if (IsRotationFullyConstrained())
++		angular += mRotationConstraintPart.GetTotalLambda();
++	else if (IsRotationConstrained())
++		angular += mSwingTwistConstraintPart.GetTotalWorldSpaceImpulse();
++
++	outLinear = linear;
++	outAngular = angular;
++}
++
+ #ifdef JPH_DEBUG_RENDERER
+ void SixDOFConstraint::DrawConstraint(DebugRenderer *inRenderer) const
+ {
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.h b/Jolt/Physics/Constraints/SixDOFConstraint.h
-index 2ebb9856b..47a4fc768 100644
+index 2ebb985..5ea1f3e 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.h
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.h
-@@ -257,6 +257,9 @@ private:
+@@ -198,6 +198,9 @@ public:
+ 	inline Vec3					GetTotalLambdaMotorTranslation() const						{ return Vec3(mMotorTranslationConstraintPart[0].GetTotalLambda(), mMotorTranslationConstraintPart[1].GetTotalLambda(), mMotorTranslationConstraintPart[2].GetTotalLambda()); }
+ 	inline Vec3					GetTotalLambdaMotorRotation() const							{ return Vec3(mMotorRotationConstraintPart[0].GetTotalLambda(), mMotorRotationConstraintPart[1].GetTotalLambda(), mMotorRotationConstraintPart[2].GetTotalLambda()); }
+ 
++	/// Rocks modification: world space linear and angular impulse the constraint applied to body 2 during the last physics update (sum of the active limit, motor and friction parts, body 1 receives the opposite)
++	void						GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const;
++
+ private:
+ 	// Calculate properties needed for the position constraint
+ 	inline void					GetPositionConstraintProperties(Vec3 &outR1PlusU, Vec3 &outR2, Vec3 &outU) const;
+@@ -257,6 +260,9 @@ private:
  	// Friction settings for each axis
  	float						mMaxFriction[EAxis::Num];
  

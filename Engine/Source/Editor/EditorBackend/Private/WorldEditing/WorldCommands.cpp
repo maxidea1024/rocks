@@ -42,8 +42,10 @@ bool CheckWorldDocument(const EditDocuments& documents, const CommandHeader& hea
     return true;
 }
 
-// 선택을 바꿀 명령은 범위를 열기 전에 문서의 선택 진입을 본다(거부가 통지를 내지 않게).
-bool CheckSelectEntry(const EditDocument& document, CommandResult& result) noexcept {
+// 구조 명령은 select와 관계없이 범위를 열기 전에 문서의 진입 검사를 본다(World 문서는
+// CheckSettle — 구조 진입과 선택 변경이 같은 조건이다). 거부가 범위를 열지 않아 통지를 내지 않고,
+// 같은 원인이 인자에 따라 Rejected·Failed로 갈리지 않는다.
+bool CheckStructuralEntry(const EditDocument& document, CommandResult& result) noexcept {
     if (auto entry = document.CheckSelectionEntry(); !entry) {
         Reject(result, EntryIssue(entry.Error()), NoTargetIndex, entry.Error());
         return false;
@@ -64,36 +66,62 @@ void SelectCreated(EditDocument& document, ObjectHandle created, CommandResult& 
     result.selection = applied.Value();
 }
 
-// handle이 이 World의 SceneComponent인지다(아니면 그 대상을 InvalidTarget으로 거부한다).
+// 대상 조회 오류의 이유다. 타입이 다른 것만 InvalidTarget이고, 처리 중 Registry(Busy)·사라진
+// 대상·종료는 그 이유다.
+CommandIssue TargetLookupIssue(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::Busy:
+        return CommandIssue::Busy;
+    case ErrorCode::ShuttingDown:
+        return CommandIssue::ShuttingDown;
+    case ErrorCode::StaleHandle:
+    case ErrorCode::Destroyed:
+        return CommandIssue::StaleTarget;
+    default:
+        return CommandIssue::InvalidTarget;
+    }
+}
+
+// handle이 이 World의 SceneComponent인지다(타입이 다르면 그 대상을 InvalidTarget으로 거부한다).
 bool CheckSceneComponent(World& world, ObjectHandle object, uint32 index,
                          CommandResult& result) noexcept {
     auto scene = world.With<SceneComponent>(object, [](SceneComponent&) noexcept { return true; });
     if (!scene) {
-        Reject(result, CommandIssue::InvalidTarget, index, scene.Error());
+        Reject(result, TargetLookupIssue(scene.Error()), index, scene.Error());
         return false;
     }
 
     return true;
 }
 
-// 지울 수 있는 Component면 owner에 소유 Actor를 두고 참이다. 루트·선언 subobject면
-// InvalidTarget이다 (17장 삭제 규칙 — 선택을 바꾸기 전에 거른다).
-bool CheckDeletableComponent(World& world, ObjectHandle component, uint32 index,
-                             ObjectHandle& owner, CommandResult& result) noexcept {
-    auto origin = world.Objects().GetOrigin(world.Access(), component);
+// Component의 소유 Actor를 owner에 둔다(Component가 아니면 InvalidTarget).
+bool FindComponentOwner(World& world, ObjectHandle component, uint32 index, ObjectHandle& owner,
+                        CommandResult& result) noexcept {
     auto found = world.With<Component>(component,
                                        [](Component& value) noexcept { return value.GetOwner(); });
-    if (!origin || !found) {
-        Reject(result, CommandIssue::InvalidTarget, index,
-               !origin ? origin.Error() : found.Error());
+    if (!found) {
+        Reject(result, TargetLookupIssue(found.Error()), index, found.Error());
         return false;
     }
 
     owner = found.Value();
+    return true;
+}
+
+// 소유 Actor를 지우지 않는 Component가 지울 수 있는 것인지다. 루트·선언 subobject면
+// InvalidTarget이다 (17장 삭제 규칙 — 선택을 바꾸기 전에 거른다).
+bool CheckDeletableComponent(World& world, ObjectHandle component, ObjectHandle owner, uint32 index,
+                             CommandResult& result) noexcept {
+    auto origin = world.Objects().GetOrigin(world.Access(), component);
+    if (!origin) {
+        Reject(result, TargetLookupIssue(origin.Error()), index, origin.Error());
+        return false;
+    }
+
     auto root =
         world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
     if (!root) {
-        Reject(result, CommandIssue::InvalidTarget, index, root.Error());
+        Reject(result, TargetLookupIssue(root.Error()), index, root.Error());
         return false;
     }
 
@@ -116,8 +144,7 @@ CommandResult WorldCommands::SpawnActor(const CommandHeader& header, TypeId type
     CommandResult result = StartResult(header);
     WorldDocument* document = nullptr;
     if (!CheckWorldDocument(documents_, header, document, result) ||
-        (select && !CheckSelectEntry(*document, result)) ||
-        CheckRevision(header, *document, result)) {
+        !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
 
@@ -164,8 +191,7 @@ CommandResult WorldCommands::AddComponent(const CommandHeader& header, ObjectHan
         return result;
     }
 
-    if ((select && !CheckSelectEntry(*document, result)) ||
-        CheckRevision(header, *document, result)) {
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
 
@@ -205,10 +231,10 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
         return result;
     }
 
-    // 분류: Actor, Component(소유 Actor와 함께). 중복은 처음 것만 쓴다.
+    // 1차 분류: 중복은 처음 것만 쓰고, Actor와 나머지(색인)를 나눈다.
     Array<ObjectHandle> actors(allocator_);
-    Array<ObjectHandle> components(allocator_);
-    Array<ObjectHandle> owners(allocator_);
+    Array<uint32> others(allocator_);
+    HashSet<ObjectHandle> actorSet(allocator_);
     HashSet<ObjectHandle> seen(allocator_);
     if (auto reserved = seen.Reserve(objects.Size()); !reserved) {
         Fail(result, reserved.Error());
@@ -227,50 +253,48 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
             continue;
         }
 
-        if (world.HasActor(object)) {
-            if (auto pushed = actors.TryPushBack(object); !pushed) {
-                Fail(result, pushed.Error());
-                return result;
-            }
+        const bool actor = world.HasActor(object);
+        Result<void> pushed = actor ? actors.TryPushBack(object) : others.TryPushBack(index);
+        if (pushed && actor) {
+            auto inserted = actorSet.Add(object);
+            pushed = inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+        }
 
+        if (!pushed) {
+            Fail(result, pushed.Error());
+            return result;
+        }
+    }
+
+    // 2차: Component. 지울 Actor의 Component는 검사 없이 뺀다 — Actor 삭제가 함께 지우고(빼지
+    // 않으면 소유 Actor의 PendingDestroy로 Component 삭제가 InvalidArgument다), Actor와 그 루트를
+    // 함께 고른 Delete도 받는다.
+    Array<ObjectHandle> kept(allocator_);
+    for (const uint32 index : others) {
+        ObjectHandle owner{};
+        if (!FindComponentOwner(world, objects[index], index, owner, result)) {
+            return result;
+        }
+
+        if (actorSet.Contains(owner)) {
             continue;
         }
 
-        ObjectHandle owner{};
-        if (!CheckDeletableComponent(world, object, index, owner, result)) {
+        if (!CheckDeletableComponent(world, objects[index], owner, index, result)) {
             return result;
         }
 
-        if (auto pushed = components.TryPushBack(object); !pushed) {
-            Fail(result, pushed.Error());
-            return result;
-        }
-
-        if (auto pushed = owners.TryPushBack(owner); !pushed) {
+        if (auto pushed = kept.TryPushBack(objects[index]); !pushed) {
             Fail(result, pushed.Error());
             return result;
         }
     }
 
-    if (CheckSelectEntry(*document, result) == false || CheckRevision(header, *document, result)) {
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
 
-    // 목록 정리: 지울 Actor의 Component는 Actor 삭제가 함께 지운다(빼지 않으면 소유 Actor의
-    // PendingDestroy로 Component 삭제가 InvalidArgument다).
-    HashSet<ObjectHandle> actorSet(allocator_);
-    Result<void> prepared = actorSet.Reserve(actors.Size());
-    for (usize index = 0; prepared && index < actors.Size(); ++index) {
-        auto added = actorSet.Add(actors[index]);
-        prepared = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
-    }
-
-    Array<ObjectHandle> kept(allocator_);
-    for (usize index = 0; prepared && index < components.Size(); ++index) {
-        if (!actorSet.Contains(owners[index])) {
-            prepared = kept.TryPushBack(components[index]);
-        }
-    }
+    Result<void> prepared = Result<void>::Success();
 
     // 선택 해제 목록: 지울 객체와 그 Inner(부분 트리). 승격되어 남는 부착 자식은 Inner가 아니라
     // 그대로 남는다(17.3절).
@@ -319,6 +343,8 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
 
     if (!destroyed) {
         Fail(result, destroyed.Error());
+        // 실패면 선택 결과를 싣지 않는다(아래에서 선택을 되돌린다).
+        result.selection = SelectionOutcome{};
         if (topLevel) {
             // 깊이 0에서 연 범위다 — 선택까지 함께 되돌린다.
             auto canceled = history.Cancel(begun.Value());
@@ -331,8 +357,13 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
                        "A failed delete could not cancel its transaction ({Error}); what was "
                        "deleted stays recorded for undo",
                        ErrorCodeName(canceled.Error()));
-        } else if (deselected) {
-            // 중첩된 범위다 — 선택을 앞 목록으로 되돌린다(같은 선택 단계에 합쳐진다).
+        }
+
+        if (deselected) {
+            // 중첩된 범위이거나 Cancel이 실패했다 — 선택을 앞 목록으로 되돌린다(지워진 객체는
+            // 건너뛴다). 삭제 기록이 없으면 같은 선택 단계에 합쳐지고, Actor 삭제 뒤 Component
+            // 삭제가 실패했으면 새 선택 단계다 — 앞서 성공한 삭제는 범위에 남는다("쓴 것은
+            // 남는다").
             if (auto restored =
                     document->Selection().Apply({SelectionMode::Replace, previous.View()});
                 !restored) {
@@ -363,7 +394,7 @@ CommandResult WorldCommands::Attach(const CommandHeader& header, ObjectHandle ch
     if (!CheckTargets(*document, history.Registry(), history.Access(), targets, result) ||
         !CheckSceneComponent(world, child, 0, result) ||
         !CheckSceneComponent(world, parent, 1, result) ||
-        CheckRevision(header, *document, result)) {
+        !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
         return result;
     }
 
@@ -395,7 +426,8 @@ CommandResult WorldCommands::Detach(const CommandHeader& header, ObjectHandle ch
     World& world = document->GetWorld();
     const ObjectHandle targets[] = {child};
     if (!CheckTargets(*document, history.Registry(), history.Access(), targets, result) ||
-        !CheckSceneComponent(world, child, 0, result) || CheckRevision(header, *document, result)) {
+        !CheckSceneComponent(world, child, 0, result) || !CheckStructuralEntry(*document, result) ||
+        CheckRevision(header, *document, result)) {
         return result;
     }
 
