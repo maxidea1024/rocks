@@ -25,6 +25,21 @@ Result<void> JudgePrefabNodes(World& world, const ObjectAccessContext& access,
                               Span<const GraphNodeTableEntry> table, Span<const ObjectHandle> nodes,
                               Array<TypeLease>& expected, Array<uint8>& alive) noexcept;
 
+// 참조 wire(U32 little-endian 번호 — 원형 본문·인스턴스 Record의 참조 값)를 읽는다. 4 byte가
+// 아니면 CorruptData다.
+inline Result<uint32> ReadReferenceNumber(Span<const uint8> payload) noexcept {
+    if (payload.Size() != sizeof(uint32)) {
+        return Result<uint32>::Failure(ErrorCode::CorruptData);
+    }
+
+    uint32 number = 0;
+    for (usize index = 0; index < sizeof(uint32); ++index) {
+        number |= static_cast<uint32>(payload[index]) << (index * 8);
+    }
+
+    return Result<uint32>::Success(number);
+}
+
 } // namespace prefab_editor_detail
 
 } // namespace rocks

@@ -54,20 +54,6 @@ const FieldSchema* FindRevertField(const TypeSchema& schema, const Guid& id) noe
     return nullptr;
 }
 
-// 참조 wire(U32 little-endian 번호)를 읽는다.
-Result<uint32> ReadReferenceNumber(Span<const uint8> payload) noexcept {
-    if (payload.Size() != sizeof(uint32)) {
-        return Result<uint32>::Failure(ErrorCode::CorruptData);
-    }
-
-    uint32 number = 0;
-    for (usize index = 0; index < sizeof(uint32); ++index) {
-        number |= static_cast<uint32>(payload[index]) << (index * 8);
-    }
-
-    return Result<uint32>::Success(number);
-}
-
 // 되돌리기 한 번의 문맥이다.
 class Reverter {
 public:
@@ -168,7 +154,7 @@ Result<bool> Reverter::IsTopRoot(usize node) noexcept {
         return Result<bool>::Success(false);
     }
 
-    auto root = ReadReferenceNumber(unit.payload);
+    auto root = prefab_editor_detail::ReadReferenceNumber(unit.payload);
     if (!root) {
         return Result<bool>::Failure(root.Error());
     }
@@ -187,7 +173,7 @@ Result<bool> Reverter::IsTopRoot(usize node) noexcept {
         return Result<bool>::Success(true);
     }
 
-    auto parent = ReadReferenceNumber(unit.payload);
+    auto parent = prefab_editor_detail::ReadReferenceNumber(unit.payload);
     if (!parent) {
         return Result<bool>::Failure(parent.Error());
     }

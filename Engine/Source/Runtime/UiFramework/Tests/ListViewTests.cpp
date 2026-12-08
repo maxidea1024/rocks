@@ -1,6 +1,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
@@ -586,13 +590,14 @@ TEST(UiFramework_ListScrollBarFollowsOverflowAndScrolls) {
     ScrollBar& bar = *view.GetScrollBar();
     // 막대 칸은 두께 + 기본 여백 2·2다(UE SScrollBar DefaultUniformPadding).
     const float thickness = bar.GetStyle().thickness;
-    const float slot = thickness + ListScrollBarDefaultPadding * 2;
+    const float slot = thickness + DefaultMetricValue(ScrollBarPaddingMetric) * 2;
     CHECK(view.IsScrollbarVisible() && bar.GetVisibility() == Visibility::Visible);
     CHECK(view.RowAreaWidth() == 100.0f - slot);
     CHECK(view.ChildAt(0)->GetGeometry().size.x == 100.0f - slot);
-    CHECK(bar.GetGeometry().layout.tx == 100.0f - ListScrollBarDefaultPadding - thickness);
-    CHECK(bar.GetGeometry().layout.ty == ListScrollBarDefaultPadding);
-    CHECK(bar.GetGeometry().size.y == 50.0f - ListScrollBarDefaultPadding * 2);
+    CHECK(bar.GetGeometry().layout.tx ==
+          100.0f - DefaultMetricValue(ScrollBarPaddingMetric) - thickness);
+    CHECK(bar.GetGeometry().layout.ty == DefaultMetricValue(ScrollBarPaddingMetric));
+    CHECK(bar.GetGeometry().size.y == 50.0f - DefaultMetricValue(ScrollBarPaddingMetric) * 2);
     // 손잡이: 50 / 200 = 0.25, 맨 위.
     CHECK(bar.ThumbSize() == 0.25f && bar.Offset() == 0.0f);
     // 목록을 끝으로 옮기면 배치 때 손잡이가 따라온다.
@@ -675,6 +680,46 @@ TEST(UiFramework_ListScrollBarFollowsWheelAndExpansion) {
     app.SetRoot({});
 }
 
+// 막대 여백은 테마 키 "ScrollBar.Padding"을 따르고 명시 값이 이기며, 비우면 테마로 돌아간다
+// (Docs/Design/UiToolkit 42.7절 UWS2c1).
+TEST(UiFramework_ListScrollBarPaddingFollowsTheme) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    app.SetStyleRegistry(registry.Value());
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    REQUIRE(view.SetScrollbarThickness(6));
+    app.SetRoot(list.Value());
+    const auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root({100, 50}, {}), 1));
+    };
+    REQUIRE(frame());
+    const float padding = DefaultMetricValue(ScrollBarPaddingMetric);
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 2 * padding);
+    REQUIRE(core->Set<float>(ScrollBarPaddingMetric.name, 5.0f));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(5, 5, 5, 5));
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 10);
+    REQUIRE(view.SetScrollbarPadding(Vec4(1, 1, 1, 1)));
+    REQUIRE(core->Set<float>(ScrollBarPaddingMetric.name, 6.0f));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(1, 1, 1, 1));
+    REQUIRE(view.SetScrollbarPadding({}));
+    REQUIRE(frame());
+    CHECK(view.GetScrollbarPadding() == Vec4(6, 6, 6, 6));
+    CHECK(view.RowAreaWidth() == 100.0f - 6 - 12);
+    app.SetRoot({});
+}
+
 // 막대 두께·여백(ScrollView와 같은 이름): Reserve 칸은 두께 + 왼·오른 여백이고, 막대는 여백 안쪽
 // 오른쪽 끝이다. 음수·유한하지 않은 값은 거부한다.
 TEST(UiFramework_ListScrollBarThicknessAndPadding) {
@@ -687,7 +732,7 @@ TEST(UiFramework_ListScrollBarThicknessAndPadding) {
     ListView& view = *list.Value();
     REQUIRE(view.SetRowHeight(10));
     REQUIRE(view.SetScrollbarThickness(6));
-    REQUIRE(view.SetScrollbarPadding({3, 2, 5, 4}));
+    REQUIRE(view.SetScrollbarPadding(Vec4(3, 2, 5, 4)));
     app.SetRoot(list.Value());
     const auto area = Geometry::Root({100, 50}, {});
     REQUIRE(app.UpdatePaintCache(area, 1));
@@ -698,7 +743,7 @@ TEST(UiFramework_ListScrollBarThicknessAndPadding) {
     CHECK(bar.GetGeometry().size.x == 6.0f && bar.GetGeometry().size.y == 44.0f);
     CHECK(bar.GetGeometry().layout.tx == 89.0f && bar.GetGeometry().layout.ty == 2.0f);
     CHECK(view.SetScrollbarThickness(-1).Error() == ErrorCode::InvalidArgument);
-    CHECK(view.SetScrollbarPadding({-1, 0, 0, 0}).Error() == ErrorCode::InvalidArgument);
+    CHECK(view.SetScrollbarPadding(Vec4(-1, 0, 0, 0)).Error() == ErrorCode::InvalidArgument);
     CHECK(view.SetScrollbarThickness(platform::PlatformMath::Infinity<float>()).Error() ==
           ErrorCode::InvalidArgument);
     app.SetRoot({});

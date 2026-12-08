@@ -192,6 +192,37 @@ inline constexpr MetricKey<Vec4> NotificationPaddingMetric{
         return Vec4{m.spacing.xLarge, m.spacing.medium, m.spacing.xLarge, m.spacing.medium};
     }};
 
+// UWS2c 공개 API 기본값이다(Docs/Design/UiToolkit 42.7절 UWS2c).
+// - 스크롤 막대 둘레 여백 2 — ScrollView(UE SScrollBox ScrollBarPadding 기본 2)와 ListView(UE
+//   SListView ScrollBarPadding은 0이고 막대 자신의 SScrollBar::DefaultUniformPadding 2 —
+//   SScrollBar.h 39행, STableViewBase.cpp 189행)가 함께 쓴다. 결과는 둘 다 막대 둘레 2다.
+// - 펼침 화살표 들여쓰기 10(UE SExpanderArrow IndentAmount 기본).
+// - 툴팁: 커서 기준 (12, 16)(이전 Rocks 값 — UE ToolTipOffsetFromMouse는 5.8에서 쓰이지 않는다),
+//   소유자 아래 간격 2.
+inline constexpr float ExpanderDefaultIndent = 10.0f;
+inline constexpr float ToolTipCursorOffsetX = 12.0f;
+inline constexpr float ToolTipCursorOffsetY = 16.0f;
+inline constexpr MetricKey<float> ScrollBarPaddingMetric{
+    "ScrollBar.Padding", 29, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> ExpanderArrowIndentMetric{
+    "ExpanderArrow.Indent", 30, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ExpanderDefaultIndent; }};
+inline constexpr MetricKey<float> ToolTipCursorOffsetXMetric{
+    "ToolTip.CursorOffsetX", 31, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ToolTipCursorOffsetX; }};
+inline constexpr MetricKey<float> ToolTipCursorOffsetYMetric{
+    "ToolTip.CursorOffsetY", 32, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ToolTipCursorOffsetY; }};
+inline constexpr MetricKey<float> ToolTipOwnerGapMetric{
+    "ToolTip.OwnerGap", 33, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+// 세그먼트 아이콘·글자 사이 간격 8(UE SSegmentedControl RebuildChildren SSpacer — 위젯 코드 값,
+// 42.7절 UWS2c2). 칸 여백·바탕은 SegmentedControlStyle(키 "SegmentedControl")이다.
+inline constexpr MetricKey<float> SegmentedControlIconTextSpacingMetric{
+    "SegmentedControl.IconTextSpacing", 34, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.medium; }};
+
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &SpacingHairlineMetric,
@@ -225,6 +256,13 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &TextEntryPopupPaddingMetric,
     &TextEntryPopupLabelGapMetric,
     &DragDecoratorIconGapMetric,
+    // UWS2c 공개 API 기본값.
+    &ScrollBarPaddingMetric,
+    &ExpanderArrowIndentMetric,
+    &ToolTipCursorOffsetXMetric,
+    &ToolTipCursorOffsetYMetric,
+    &ToolTipOwnerGapMetric,
+    &SegmentedControlIconTextSpacingMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -285,6 +323,17 @@ constexpr bool MetricKeyTableConsistent() noexcept {
 }
 
 static_assert(MetricKeyTableConsistent<float>() && MetricKeyTableConsistent<Vec4>());
+
+// 네 변이 같은 여백이다(float 키를 여백 칸에 넣는 부품).
+constexpr Vec4 UniformMetricPadding(float value) noexcept {
+    return {value, value, value, value};
+}
+
+// 네 변 모두 유한한 0 이상이면 true다(공개 API의 명시 여백 검사).
+inline bool IsValidMetricPadding(const Vec4& padding) noexcept {
+    return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
+           padding.w >= 0;
+}
 
 // 기본 단계에서의 키 값이다(등록부 없는 부품·시험의 기준값).
 template <typename T>

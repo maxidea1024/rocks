@@ -180,6 +180,9 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
 
     public bool ScriptOneShot { get; init; }
 
+    // 요청이 스크립트 단계 끝에 적용된다는 schema 표지 `deferred`다(SparksBinding B11 — 동작은 World가 정한다).
+    public bool ScriptStageDeferred { get; init; }
+
     public IReadOnlyList<string> ScriptPerSecond { get; init; } = [];
 
     // 계산 값의 변경 통지 대상이다(Docs/Design/ChangeNotification.ko.md CN-D1 — UE FieldNotify 함수). 매개변수가 없고 값을 돌려주는 Pure const
@@ -557,19 +560,19 @@ internal static class Specifiers
         Dictionary<string, Value?> values = Parse(text, symbol);
         foreach ((string key, Value? value) in values)
         {
-            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOneShot" or "Notify";
+            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOneShot" or "ScriptStageDeferred" or "Notify";
             bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported FUNCTION specifier/value {key}",
                     hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\" and the Sparks specifiers ScriptCallable, ScriptName, ScriptEffects, " +
-                        "ScriptOneShot, ScriptPerSecond, ScriptGetter and ScriptSetter (display metadata, script overrides and cheat specifiers come with later stages).");
+                        "ScriptOneShot, ScriptStageDeferred, ScriptPerSecond, ScriptGetter and ScriptSetter (display metadata, script overrides and cheat specifiers come with later stages).");
             }
         }
 
         // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable과 함께만, Pure와 효과·일회성은 함께 쓸 수 없다.
         bool scriptCallable = values.ContainsKey("ScriptCallable");
-        string? lone = new[] { "ScriptName", "ScriptEffects", "ScriptOneShot", "ScriptPerSecond" }.FirstOrDefault(values.ContainsKey);
+        string? lone = new[] { "ScriptName", "ScriptEffects", "ScriptOneShot", "ScriptStageDeferred", "ScriptPerSecond" }.FirstOrDefault(values.ContainsKey);
         if (lone is not null && !scriptCallable)
         {
             throw new MetadataException($"{symbol}: {lone} needs ScriptCallable", "RMC2603",
@@ -631,10 +634,10 @@ internal static class Specifiers
         }
 
         bool pure = values.ContainsKey("Pure");
-        if (pure && (effects.Count != 0 || values.ContainsKey("ScriptOneShot")))
+        if (pure && (effects.Count != 0 || values.ContainsKey("ScriptOneShot") || values.ContainsKey("ScriptStageDeferred")))
         {
-            throw new MetadataException($"{symbol}: a Pure function has no effects or one-shot effect", "RMC2603",
-                "Remove Pure, or remove ScriptEffects and ScriptOneShot (Pure functions only read state).");
+            throw new MetadataException($"{symbol}: a Pure function has no effects, one-shot effect or stage-deferred request", "RMC2603",
+                "Remove Pure, or remove ScriptEffects, ScriptOneShot and ScriptStageDeferred (Pure functions only read state).");
         }
 
         string toolName = values.GetValueOrDefault("Name")?.Text ?? "";
@@ -650,6 +653,7 @@ internal static class Specifiers
             ScriptName = scriptName,
             ScriptEffects = [.. ScriptEffectNames.Where(name => effects.Contains(name, StringComparer.Ordinal))],
             ScriptOneShot = values.ContainsKey("ScriptOneShot"),
+            ScriptStageDeferred = values.ContainsKey("ScriptStageDeferred"),
             ScriptPerSecond = perSecond,
             Notify = values.ContainsKey("Notify"),
             ScriptGetter = scriptGetter,

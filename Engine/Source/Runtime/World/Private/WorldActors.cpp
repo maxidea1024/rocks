@@ -774,8 +774,8 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
             return Result<void>::Success();
         }
 
-        // 아직 생성 중인 대상(FinishSpawning 전·중)은 어느 스크립트도 본 적이 없다 — 생성
-        // 되돌리기는 즉시다("Spawn은 즉시"의 짝).
+        // 아직 생성 중인 대상(FinishSpawning 전·중)의 파괴는 생성 되돌리기라 즉시다("Spawn은
+        // 즉시"의 짝 — SD3 밖: 같은 spawn 묶음의 다른 Awake가 잡은 참조도 바로 null이 된다).
         if (record->state == ActorState::Constructed || record->finishing) {
             return DestroyActorFor(actor, EndPlayReason::Destroyed);
         }

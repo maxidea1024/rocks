@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiFramework/Controls/Button.h>
@@ -79,7 +80,7 @@ TEST(UiWidget_ListScrollBarProperties) {
             [](Element&, ObjectHandle) noexcept { return Result<void>::Success(); })));
     CHECK(list->IsScrollbarShown() && list->GetScrollBarVisibility() == ScrollBarVisibility::Auto &&
           list->GetScrollBarPlacement() == ScrollBarPlacement::Reserve &&
-          list->GetScrollbarPadding().x == ListScrollBarDefaultPadding);
+          list->GetScrollbarPadding().x == DefaultMetricValue(ScrollBarPaddingMetric));
     CHECK(list->SetScrollBarVisibility(ScrollBarVisibility::OnHover).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(list->SetScrollbarPadding({-1, 0, 0, 0}).Error() == ErrorCode::InvalidArgument);

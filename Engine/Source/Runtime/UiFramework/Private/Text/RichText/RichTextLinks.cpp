@@ -5,8 +5,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Popups/ToolTip.h>
 
 #include "RichTextLinkTarget.h"
 
@@ -380,7 +380,8 @@ Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
     }
 
     if (made) {
-        made = tip.Value()->Construct({.content = Move(copy.Value()), .style = &tipStyle});
+        // 스타일은 정하지 않는다 — 열려 있는 동안 테마가 바뀌어도 활성 "ToolTip"을 따른다.
+        made = tip.Value()->Construct({.content = Move(copy.Value())});
     }
 
     if (!made) {
