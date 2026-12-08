@@ -1,5 +1,4 @@
-#include "../../../Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
-#include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "EditorAssetSessionTestSupport.h"
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
@@ -30,6 +29,7 @@ namespace editor_asset_session_tests_file {
 using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
+using namespace rocks::editor_session_test;
 using asset_fixture::EditableAsset;
 using editor::AssetDeleteMode;
 using editor::AssetOperationReport;
@@ -41,7 +41,6 @@ using platform::DirectoryEntryKind;
 
 namespace {
 
-constexpr int64 SessionStartTicks = 638000000000000000;
 constexpr uint64 RockId = 2960;
 constexpr uint64 RockNineId = 2961;
 constexpr uint64 RockPaddedId = 2962;
@@ -62,69 +61,6 @@ template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
-
-// 시험이 이벤트를 넣는 변경 원천이다(열기 실패를 고를 수 있다).
-class SessionChangeSource final : public AssetChangeSource {
-public:
-    explicit SessionChangeSource(Allocator& allocator) noexcept
-        : allocator_(&allocator), events_(allocator) {
-    }
-
-    bool Push(DirectoryChangeKind kind, StringView path) noexcept {
-        Array<char> text(*allocator_);
-        if (!text.TryAppend(Span<const char>(path.Data(), path.ByteCount())) ||
-            !text.TryPushBack('\0')) {
-            return false;
-        }
-
-        Event event{kind, Move(text)};
-        return static_cast<bool>(events_.TryPushBack(Move(event)));
-    }
-
-    Result<void> Open(StringView root) noexcept override {
-        (void)root;
-        if (openError != ErrorCode::None) {
-            return Result<void>::Failure(openError);
-        }
-
-        return Result<void>::Success();
-    }
-
-    Result<void> Poll(platform::DirectoryChangeVisitor visitor, void* context) noexcept override {
-        usize consumed = 0;
-        for (; consumed < events_.Size(); ++consumed) {
-            platform::DirectoryChange change;
-            change.kind = events_[consumed].kind;
-            change.entry = DirectoryEntryKind::File;
-            change.path = events_[consumed].path.Data();
-            change.pathBytes = events_[consumed].path.Size() - 1;
-            if (!visitor(change, context)) {
-                break;
-            }
-        }
-
-        for (usize at = 0; at < consumed; ++at) {
-            (void)events_.TryRemoveAt(0);
-        }
-
-        return Result<void>::Success();
-    }
-
-    void Close() noexcept override {
-        events_.Clear();
-    }
-
-    ErrorCode openError = ErrorCode::None;
-
-private:
-    struct Event {
-        DirectoryChangeKind kind;
-        Array<char> path;
-    };
-
-    Allocator* allocator_;
-    Array<Event> events_;
-};
 
 // 삭제 전 닫기를 시험이 정하는 닫는 쪽이다.
 class TestCloser final : public AssetPackageCloser {
@@ -193,97 +129,6 @@ String JoinText(Allocator& allocator, StringView root, StringView child) noexcep
     (void)(text.TryAssign(root) && text.TryAppend(child));
     return text;
 }
-
-// 세션 장면이다: 디스크 임시 프로젝트·엔진 폴더(빈 Content), 마운트별 가짜 원천, 수동 시계.
-struct SessionScene {
-    SessionScene(AssetEnv& env, const char* projectTag, const char* engineTag) noexcept
-        : allocator(env.allocator), project(projectTag), engine(engineTag),
-          clock(SessionStartTicks), hooks(env.allocator, env.types), gameSource(env.allocator),
-          engineSource(env.allocator), session(env.allocator) {
-    }
-
-    // 엔진 Content를 만들고, sources가 있으면 프로젝트 Content에 시험 원본 다섯을 쓴다.
-    bool Prepare(AssetEnv& env, const Sources* sources) noexcept {
-        if (!project.made || !engine.made || !MakeDirectory(engine.Root(), "/Content") ||
-            !MakeDirectory(project.Root(), "/Content")) {
-            return false;
-        }
-
-        if (sources == nullptr) {
-            return true;
-        }
-
-        return WriteContentFile(env.allocator, project, "Base.rasset", sources->base.View()) &&
-               WriteContentFile(env.allocator, project, "Derived.rasset",
-                                sources->derived.View()) &&
-               WriteContentFile(env.allocator, project, "Hero.rasset", sources->hero.View()) &&
-               WriteContentFile(env.allocator, project, "Villain.rasset",
-                                sources->villain.View()) &&
-               WriteContentFile(env.allocator, project, "Leaf.rasset", sources->leaf.View());
-    }
-
-    bool MakeDirectory(StringView root, StringView child) noexcept {
-        String path(allocator);
-        return path.TryAssign(root) && path.TryAppend(child) &&
-               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(),
-                                           path.View().ByteCount());
-    }
-
-    EditorAssetSessionConfig Config(AssetEnv& env, bool engineOnly = false) noexcept {
-        EditorAssetSessionConfig config;
-        config.projectRoot = engineOnly ? StringView() : project.Root();
-        config.engineRoot = engine.Root();
-        config.types = &env.types;
-        config.names = &env.names;
-        config.hooks = &hooks;
-        config.sources[static_cast<usize>(AssetMount::Game)] = &gameSource;
-        config.sources[static_cast<usize>(AssetMount::Engine)] = &engineSource;
-        config.clock = &clock;
-        config.engineVersion = TestEngineVersion;
-        return config;
-    }
-
-    bool Open(AssetEnv& env, bool engineOnly = false) noexcept {
-        return static_cast<bool>(session.Open(Config(env, engineOnly)));
-    }
-
-    // 프로젝트 Content 아래 relative의 절대 경로다.
-    String ContentPath(StringView relative) noexcept {
-        String path(allocator);
-        (void)(path.TryAssign(project.Root()) && path.TryAppend("/Content/") &&
-               path.TryAppend(relative));
-        return path;
-    }
-
-    const AssetIndexEntry* Entry(StringView text) noexcept {
-        auto path = ParseLogicalPath(allocator, text);
-        if (!path) {
-            return nullptr;
-        }
-
-        auto entry = session.Service().Index().FindByPath(path.Value());
-        return entry ? entry.Value() : nullptr;
-    }
-
-    // EditableAsset 패키지를 text에 만들어 저장한다(열린 채 남는다).
-    bool CreateSaved(StringView text, uint64 id) noexcept {
-        auto path = ParseLogicalPath(allocator, text);
-        auto scope = session.BeginWrite();
-        return path && scope &&
-               session.Packages().Create(path.Value(), GeneratedType<EditableAsset>::Id(),
-                                         FixedId(id)) &&
-               session.Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
-    }
-
-    Allocator& allocator;
-    TempProject project;
-    TempProject engine;
-    ManualAssetClock clock;
-    AssetTypeHookTable hooks;
-    SessionChangeSource gameSource;
-    SessionChangeSource engineSource;
-    EditorAssetSession session;
-};
 
 } // namespace
 

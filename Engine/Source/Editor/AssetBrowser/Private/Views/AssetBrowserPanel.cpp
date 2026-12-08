@@ -96,10 +96,23 @@ void AssetBrowserPanel::Rebuild() noexcept {
     tree_->Refresh();
     // 뿌리는 펼쳐 둔다(UE Content Browser처럼 마운트 바로 아래 폴더가 보인다).
     for (usize at = 0; at < model_.RootCount(); ++at) {
-        (void)tree_->SetExpanded(FolderKey(model_.RootAt(at)), true);
+        Expand(model_.RootAt(at));
     }
 
     SyncSelection();
+}
+
+void AssetBrowserPanel::Expand(uint32 folder) noexcept {
+    const AssetBrowserFolder* found = model_.Folder(folder);
+    if (found == nullptr) {
+        return;
+    }
+
+    if (auto expanded = tree_->SetExpanded(found->viewKey, true); !expanded) {
+        Log::Warning(LogAssetBrowser,
+                     "Asset Browser folder '{Folder}' could not be expanded ({Error})",
+                     found->path.View(), ErrorCodeName(expanded.Error()));
+    }
 }
 
 void AssetBrowserPanel::SyncSelection() noexcept {
@@ -108,13 +121,18 @@ void AssetBrowserPanel::SyncSelection() noexcept {
     for (const AssetBrowserFolder* folder = model_.Folder(selected);
          folder != nullptr && folder->parent != AssetBrowserNoFolder;
          folder = model_.Folder(folder->parent)) {
-        (void)tree_->SetExpanded(FolderKey(folder->parent), true);
+        Expand(folder->parent);
     }
 
     syncing_ = true;
     tree_->ClearSelection();
-    if (selected != AssetBrowserNoFolder) {
-        (void)tree_->SetItemSelection(FolderKey(selected), true);
+    if (const AssetBrowserFolder* folder = model_.Folder(selected)) {
+        if (auto marked = tree_->SetItemSelection(folder->viewKey, true); !marked) {
+            Log::Warning(LogAssetBrowser,
+                         "Asset Browser folder '{Folder}' could not be selected in the tree "
+                         "({Error})",
+                         folder->path.View(), ErrorCodeName(marked.Error()));
+        }
     }
 
     syncing_ = false;
@@ -128,11 +146,12 @@ void AssetBrowserPanel::OnFolderSelectionChanged() noexcept {
     }
 
     const Optional<uint64> key = tree_->SelectedKey();
-    if (!key || FolderFromKey(key.Value()) == model_.SelectedFolder()) {
+    const uint32 folder = key ? model_.FindFolderByViewKey(key.Value()) : AssetBrowserNoFolder;
+    if (folder == AssetBrowserNoFolder || folder == model_.SelectedFolder()) {
         return;
     }
 
-    if (auto selected = model_.SelectFolder(session_, FolderFromKey(key.Value())); !selected) {
+    if (auto selected = model_.SelectFolder(session_, folder); !selected) {
         Log::Error(LogAssetBrowser, "The Asset Browser could not list the folder ({Error})",
                    ErrorCodeName(selected.Error()));
     }
@@ -154,35 +173,70 @@ bool AssetBrowserPanel::SelfCheck() noexcept {
     const AssetBrowserFolder* engineFolder = model_.Folder(engine);
     expect(engineFolder != nullptr && engineFolder->parent == AssetBrowserNoFolder,
            "the /Engine folder is a tree root");
-    expect(engine != AssetBrowserNoFolder && tree_->FindIndex(FolderKey(engine)).IsOk(),
+    expect(engineFolder != nullptr && tree_->FindIndex(engineFolder->viewKey).IsOk(),
            "the folder tree shows the /Engine folder");
 
+    // 모든 폴더를 펼친 트리에 폴더마다 행이 있다(행 원본·자식 키를 화면 쪽에서 본다).
     const uint32 original = model_.SelectedFolder();
-    AssetIndex& index = session_.Service().Index();
-    Array<const AssetIndexEntry*> entries(allocator_);
+    if (auto expanded = tree_->ExpandAll(); !expanded) {
+        expect(false, "the folder tree expands every folder");
+    }
+
+    bool rows = true;
+    for (usize folder = 0; folder < model_.FolderCount(); ++folder) {
+        rows = rows && tree_->FindIndex(model_.Folder(static_cast<uint32>(folder))->viewKey).IsOk();
+    }
+
+    expect(rows, "the expanded folder tree has a row for every folder");
+
+    // 폴더마다 트리에서 고르면(사용자 선택과 같은 길) 목록 부품이 그 폴더의 에셋을 순서대로
+    // 보인다.
     usize shown = 0;
     bool listed = true;
     for (usize folder = 0; folder < model_.FolderCount(); ++folder) {
-        entries.Clear();
         const auto at = static_cast<uint32>(folder);
-        if (!model_.SelectFolder(session_, at) ||
-            !index.ListUnder(model_.Folder(at)->path.View(), false, entries) ||
-            model_.ItemCount() != entries.Size()) {
+        tree_->ClearSelection();
+        const bool selected = tree_->SetItemSelection(model_.Folder(at)->viewKey, true).IsOk() &&
+                              model_.SelectedFolder() == at;
+        bool rowsMatch = selected;
+        for (usize item = 0; rowsMatch && item < model_.ItemCount(); ++item) {
+            auto row = list_->FindIndex(uint64{item} + 1);
+            rowsMatch = row && row.Value() == item;
+        }
+
+        rowsMatch = rowsMatch && !list_->FindIndex(uint64{model_.ItemCount()} + 1).IsOk();
+        if (!rowsMatch) {
             Log::Error(LogAssetBrowser,
-                       "Shell self-test check failed: folder '{Folder}' shows {Shown} asset(s), "
-                       "the index lists {Listed}",
-                       model_.Folder(at)->path.View(), model_.ItemCount(), entries.Size());
+                       "Shell self-test check failed: selecting folder '{Folder}' in the tree "
+                       "lists its {Count} asset(s) in order",
+                       model_.Folder(at)->path.View(), model_.ItemCount());
             listed = false;
         }
 
         shown += model_.ItemCount();
     }
 
-    expect(listed, "every folder shows the assets the index lists directly under it");
-    entries.Clear();
-    expect(index.ListUnder(StringView(), true, entries).IsOk() && shown == entries.Size(),
-           "every indexed asset is shown in one folder");
+    expect(listed, "selecting each folder lists its assets");
+
+    // 색인에서 따로 본다: 모든 항목의 디렉터리가 폴더로 있고, 폴더별 수의 합이 전체다.
+    AssetIndex& index = session_.Service().Index();
+    Array<const AssetIndexEntry*> entries(allocator_);
+    bool directories = index.ListUnder(StringView(), true, entries).IsOk();
+    for (const AssetIndexEntry* entry : entries) {
+        auto path = ParseLogicalPath(allocator_, entry->path.View());
+        directories = directories && path &&
+                      model_.FindFolderByPath(path.Value().Directory()) != AssetBrowserNoFolder;
+    }
+
+    expect(directories, "every indexed asset's directory is a folder in the tree");
+    expect(shown == entries.Size(), "every indexed asset is shown in one folder");
     expect(shown != 0, "the engine content has at least one asset");
+
+    // 처음 상태로 돌린다(접고 뿌리만 펼친다).
+    tree_->CollapseAll();
+    for (usize at = 0; at < model_.RootCount(); ++at) {
+        Expand(model_.RootAt(at));
+    }
 
     if (original != AssetBrowserNoFolder) {
         (void)model_.SelectFolder(session_, original);
