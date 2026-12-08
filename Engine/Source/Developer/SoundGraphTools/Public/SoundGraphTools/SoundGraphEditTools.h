@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
@@ -27,6 +28,12 @@ namespace rocks {
 class ObjectRegistry;
 
 } // namespace rocks
+
+namespace rocks::nodegraph {
+
+class GraphIdSource;
+
+} // namespace rocks::nodegraph
 
 namespace rocks::soundgraph {
 
@@ -72,5 +79,50 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void> RefreshSoundGraphPatchNodes(
     const SoundGraphCatalog& catalog, NamePool& names, ObjectRegistry& registry,
     const ObjectAccessContext& access, Allocator& allocator, nodegraph::GraphCommandList& list,
     SoundPatchRefreshResult& result) noexcept;
+
+// Randomizer 문서의 clip 하나다(SoundClip 에셋 id와 채널 수).
+struct SoundRandomizerClip {
+    Guid clip{};
+    uint32 channels = 1;
+};
+
+// Randomizer 문서 선택이다(UE FMetaSoundRandomizerTemplate 대응).
+struct SoundRandomizerOptions {
+    // 참이면 Clip Player On Finished → 출력 On Finished, 거짓이면 Clip Player Loop 기본값 참이다.
+    // 에셋 oneShot 값은 호출자가 맞춘다.
+    bool oneShot = false;
+    Span<const SoundRandomizerClip> clips;
+    // 반음 범위다(MinSoundRandomizerPitch·MaxSoundRandomizerPitch로 자르고 min·max 순서를
+    // 바로잡는다).
+    float pitchMin = -3.0f;
+    float pitchMax = 3.0f;
+};
+
+// Randomizer pitch 반음 한도다(UE 속성 ClampMin·ClampMax).
+inline constexpr float MinSoundRandomizerPitch = -36.0f;
+inline constexpr float MaxSoundRandomizerPitch = 36.0f;
+
+// ConfigureSoundGraphRandomizer 결과다.
+struct SoundRandomizerResult {
+    // 고른 출력 채널 수(1·2·4·6·8 — clip이 없거나 모르는 채널 수면 1)다.
+    uint32 channels = 1;
+    // clip 최대 채널 수가 형식이 아니라 Mono로 만들었다(UE와 같은 Warning — 호출자가 알린다).
+    bool unknownChannels = false;
+};
+
+// graph(보통 주 그래프)의 노드를 모두 빼고 UE Randomizer template과 같은 문서를 만드는 명령을
+// list에 더한다(3.57.46절 f9b4): 입력 `Sounds`(ClipArray, 기본값 clips), OnPlay →
+// `Sound.ArrayRandomGet.Clip` Next, `Sound.Random.Float`(Min·Max = pitch, trigger 간선 없음 —
+// 재생마다 처음 한 번) → Clip Player Pitch Shift, Random Get On Next → Play·Value → Clip, Clip
+// Player 변형·출력 형식은 clip 최대 채널 수, oneShot이면 On Finished를 출력에, 아니면 Loop 기본값
+// 참. clip이 없으면 OnPlay·Mono 출력만 둔다. 배치는 UE 값(OnPlay (−500, 0), Sounds (−500, 250),
+// Random Get (0, 0), Pitch (250, 400), Clip Player (500, 0))이고 출력 노드는 (1000, 0)이다. 바깥
+// clip 표(Hard 참조)는 호출자가 문서에서 맞춘다 (CollectSoundGraphClipIds). 노드 id는 ids가 낸다.
+// 오류: graph 없음 NotFound, 노드 종류가 등록되지 않음 NotFound, Record 쓰기·id·할당 오류.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void> ConfigureSoundGraphRandomizer(
+    const nodegraph::GraphReadView& view, Guid graph, const SoundRandomizerOptions& options,
+    NamePool& names, ObjectRegistry& registry, const ObjectAccessContext& access,
+    nodegraph::GraphIdSource& ids, Allocator& allocator, nodegraph::GraphCommandList& list,
+    SoundRandomizerResult& result) noexcept;
 
 } // namespace rocks::soundgraph
