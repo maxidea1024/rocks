@@ -8,7 +8,7 @@
 
 15장(값 Transaction)과 17장(구조 변경)의 기록부 위에 얹는다.
 
-상태: 개정 3(2026-12-08 — ST4d1 리뷰 반영, 18.7절).
+상태: 개정 5(2026-12-08 — ST4d2 리뷰 반영 18.4절, ST4d3 설계 보강 18.3·18.7절).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/TypedElementRuntime/Public/Elements/Framework/TypedElementSelectionSet.h` — 선택 집합이다.
@@ -80,7 +80,7 @@ UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 | `bool AcceptsRemote()` | `Remote` 출처 명령을 받는지다. 기본은 거짓이다 |
 | `virtual bool Contains(ObjectHandle)` | 대상이 이 문서의 살아 있는 객체인지 |
 | `virtual EditScope TargetScope(ObjectHandle)` | 대상이 원형인지 배치 인스턴스인지(EditorMetadata 7.3 (a) 강제 위치). World 문서는 `Instance`다 |
-| `virtual CommandIssue CheckEdit(...)` | 문서 고유 검증. 기본은 통과다 |
+| `virtual Result<void> CheckEdit(targets, path, value)` | 문서 고유 검증. 기본은 통과다. 실패하면 명령이 `DocumentRule`로 거부하고 오류 코드를 `error`에 싣는다 |
 
 **revision(STD22)**
 - 1부터 시작한다. 명령 머리의 `AnyRevision`(0)은 "revision을 검사하지 않음"이다.
@@ -129,8 +129,10 @@ UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 **기록(STD21)**
 1. 문서 기록부에 열린 Transaction이 있으면, 바꾸기 전에 `ReserveStructural`로 `SelectionStep` 자리를 확보하고 바꾼 뒤 `RecordStructural`로 기록한다. 바뀐 것이 없으면 `CancelReservation`으로 자리를 돌려놓는다.
 2. **기록할 수 없으면 바꾸지 않는다.** 그 경우 결과는 `Busy`다.
-   - 해당하는 경우: 확보 검사(`CheckStructuralEntry`)가 막을 때. 적용 중, 관찰자 Before와 After 사이, 진행 중인 `InteractiveEdit`, 그 밖에 코어가 편집 진입을 거부하는 경우다.
-   - 기록 없이 선택만 바꾸는 길은 두지 않는다.
+   - 해당하는 경우: 확보 검사(`CheckStructuralEntry`)가 막을 때. 적용 중, Registry undo 적용 중, 기록 통지 중, 그리고 열린 Transaction이 있으면 관찰자 Before와 After 사이, 진행 중인 `InteractiveEdit`, 그 밖에 코어가 편집 진입을 거부하는 경우다.
+   - 이 검사는 `Apply` 맨 앞에서 한 번 한다. 합치기 경로(4항)도 같은 검사를 지난다.
+   - 기록 없이 선택만 바꾸는 길은 두지 않는다. 열린 Transaction이 없으면(검사가 `NotFound`) 기록할 것이 없으므로 관찰자 콜백 안이나 끌기 중에도 바꾼다.
+   - 검사에서 거부하면 선택은 그대로다. 살아 있지 않은 원소 정리(Prune)도 검사를 통과한 뒤에 한다.
 3. **구조 진입 도중에는 바꾸지 않는다.** 문서의 `CheckSelectionEntry()`가 거부하면 선택 변경은 `Busy`다. World 문서는 World Tick·hook 안(`World::CheckSettle` 거부)을 거부한다. 기록부 확보 풀로 판정하지 않는다 — 진입이 남긴 칸이 Transaction 끝까지 남아 그 뒤의 정상 선택(`SpawnActor(select)`)까지 막기 때문이다.
    - 이유: 진입 hook(예: BeginPlay)이 선택을 바꾸면 선택 단계가 생성 단계보다 앞에 기록된다. 그러면 redo가 아직 없는 객체를 선택하려다 건너뛴다.
    - 이 규칙 때문에 선택 단계는 늘 그 Transaction의 앞선 구조 단계보다 뒤에 놓인다.
@@ -155,10 +157,14 @@ UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - 통지 횟수:
   - `Apply` 하나에 한 번, `SelectionStep` 적용 하나에 한 번.
   - `SelectionBatch` 범위 안의 변경은 범위 끝에 한 번(UE `NotifyPendingChanges`). 범위가 겹치면 가장 바깥 범위 끝에서 한 번.
+  - 묶음 안에서 cause가 섞이면 `Command`가 하나라도 있으면 `Command`, 아니면 마지막 것을 알린다. 화면이 명령 변경을 놓치지 않게 하기 위해서다.
 
 **정리(Prune)**
 - 기록 없이 사라진 객체는 선택에서 기록 없이 뺀다. cause `Prune`으로 알린다.
-- 찾는 시점: 기록부 `TransactionEvent::removed`를 받을 때, 그리고 명령 앞 검사 때.
+- 찾는 시점: 기록부 `TransactionEvent::removed`를 받을 때, `contentChanged` 통지(`StepRecorded`·`Unrecorded` — 진입점을 직접 불러 지운 경우)를 받을 때, 그리고 `Apply`가 검사를 통과한 뒤.
+- `Prune()`은 기록부 적용 중에도 돈다. 같은 Transaction의 선택 단계가 적용 결과를 덮어쓰므로 결과는 맞다.
+
+**수명** — `SelectionSet`은 자신을 가리키는 `SelectionStep` 수를 센다. 단계가 남은 채 소멸하면 `Fatal`이다. 기록부를 나눠 쓰는 문서(ST4e)가 닫을 때 기록부를 비우지 않으면 해제된 집합을 쓰게 되기 때문이다.
 
 **이 집합에 넣지 않는 선택**
 - Asset Browser의 에셋 선택과 그래프 편집기의 노드 선택은 넣지 않는다. UE에서도 Transaction에 들지 않는 화면 상태다.
@@ -316,7 +322,12 @@ struct CommandResult {
 
 **선택 단계 합치기** — `TransactionHistory::LastOpenStep()`을 더한다. 열린 Transaction의 마지막 단계가 구조 단계면 그것을 돌려준다. 값 단계가 뒤에 있으면 null이다.
 
-**코어(ObjectRuntime)** — `CanEditTargets(registry, access, objects, path) → Result<uint32>`를 더한다. `EditObjects`의 (1)단계(CanEdit)만 한다. 처음 거부한 대상의 색인을 내고, 모두 받으면 `NoTargetIndex`를 낸다.
+**코어(ObjectRuntime)** — 쓰기 전 검증(18.6절 6단계)에 쓰는 질의 셋을 더한다. 셋 다 쓰지 않는다.
+- `CanEditTargets(registry, access, objects, path) → Result<uint32>`: `EditObjects`의 (1)단계(CanEdit)만 한다. 처음 거부한 대상의 색인을 내고, 모두 받으면 `NoTargetIndex`(`EditObjects.h`)를 낸다. `EditObjects`의 (1)단계도 같은 함수를 쓴다.
+- `ResolvePathFields(registry, access, target, path, PathFieldChain&)`: 경로 마디마다 필드 스키마를 푼다. 마디의 필드, 그 필드를 선언한 타입 ID, 전파한 유효 플래그, 최상위 필드의 setter 유무를 담는다. InstancedStruct 뒤 마디는 지금 담긴 struct로 푼다. 스키마 수명은 체인이 쥔 lease가 지킨다. 오류는 `FormatPropertyPath` 객체 문맥 판과 같다(없는 필드 `NotFound`, 모양 불일치 `TypeMismatch`).
+  - 명령은 이 체인으로 노출 `Edit`, `ReadOnly`(setter 없을 때), 편집 위치, `EnableIf`(마디의 주인 경로는 앞 마디까지)를 본다.
+- `PathCheckWrite(registry, access, target, path, value, failure)`: `PathWrite`와 같은 해석·검증(1–6단계 — 참조 대상 타입, `ValidateFieldWrite`, Name 토큰, ClassRef)을 하고 Borrow·쓰기 앞에서 멈춘다. 오류 코드와 사유는 `PathWrite`와 같다.
+  - 한계: struct 검증 hook(CurveData 9.1절)과 setter 자신의 거부는 쓸 때만 안다. 그 실패는 명령이 `Failed`로 알린다.
 
 ### 18.8 결정
 
@@ -415,6 +426,8 @@ struct CommandResult {
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2026-12-08 | ST4d2 리뷰 반영(18.4절): 합치기 경로 진입 검사·검사 뒤 Prune, Prune 시점에 `contentChanged`, 묶음 cause 규칙, 선택 단계 수 검사(`Fatal`) |
+| 4 | 2026-12-08 | ST4d3 설계 보강: 코어 질의 `ResolvePathFields`·`PathCheckWrite`·`NoTargetIndex`(18.7절), `CheckEdit` 시그니처(18.3절) |
 | 3 | 2026-12-08 | ST4d1 리뷰 반영(18.7절): `StepRecorded` 통지 중 Busy, 기록 실패 뒤 `Unrecorded`, 적용 통지에서 값 쓰기 제외, `Finalized` 예외, 적용 중 구조 진입 Busy |
 | 2 | 2026-12-08 | 교차 검증 반영(18.10절): revision 원천(기록 시점·기록 없는 구조 진입·한계), 편집 가능 판정(ReadOnly·EnableIf·canEdit·하위 경로), 범위 규칙 6, 중첩 범위 취소, 선택 Busy·구조 진입 중 금지·`TouchesObjects`, `DestroyObjects` 규칙, 검증 순서(revision 마지막) |
 | 1 | 2026-12-08 | 초안 |

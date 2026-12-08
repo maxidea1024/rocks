@@ -115,8 +115,9 @@ void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
         Bump();
     }
 
-    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체).
-    if (!event.removed.IsEmpty()) {
+    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체, 진입점이 바로 지운
+    // 객체(기록 시점·기록 없는 구조 변경)).
+    if (!event.removed.IsEmpty() || event.contentChanged) {
         (void)selection_.Prune();
     }
 }

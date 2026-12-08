@@ -945,6 +945,121 @@ TEST(WorldDocument_ListenerRemovedDuringNotify) {
     document.RemoveListener(after);
 }
 
+// Cancel은 합친 선택 단계를 앞 목록으로 되돌리고 cause Undo로 한 번 알린다. 합친 뒤 앞·뒤 목록이
+// 같아지면 선택은 그대로이고 기록은 남되 적용해도 통지가 없다. redo의 뒤 목록에 살아 있지 않은
+// handle이 있으면 건너뛴다.
+TEST(Selection_CancelAndMergedNoop) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    REQUIRE(a && b);
+    const ObjectHandle pickA[] = {a.Value()};
+    const ObjectHandle pickB[] = {b.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pickA}));
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+
+    // 합친 단계의 Cancel.
+    {
+        TransactionScope scope(history, "Select");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+        REQUIRE(selection.Apply({SelectionMode::Add, pickA}));
+        CHECK(SelectionIs(selection, {b.Value(), a.Value()}));
+        const usize before = probe.count;
+        REQUIRE(scope.Cancel());
+        CHECK(probe.count == before + 1);
+        CHECK(probe.last.cause == SelectionCause::Undo);
+    }
+
+    CHECK(SelectionIs(selection, {a.Value()}));
+    CHECK(history.UndoCount() == 0);
+
+    // 합친 뒤 같아진 단계.
+    {
+        TransactionScope scope(history, "Select Back");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickA}));
+    }
+
+    CHECK(SelectionIs(selection, {a.Value()}));
+    CHECK(history.UndoCount() == 1);
+    usize notified = probe.count;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(probe.count == notified);
+    REQUIRE(history.Redo());
+    CHECK(probe.count == notified);
+
+    // redo의 뒤 목록에 사라진 handle.
+    {
+        TransactionScope scope(history, "Select B");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(SelectionIs(selection, {a.Value()}));
+    REQUIRE(world.DestroyActor(b.Value()));
+    REQUIRE(history.Redo());
+    CHECK(selection.Count() == 0);
+    selection.RemoveListener(probe);
+}
+
+// 살아 있지 않은 handle은 넣는 경우만 skipped로 센다(Remove·Toggle의 빼는 쪽은 세지 않는다).
+// 진입점을 직접 불러 지운 객체(기록 없는 삭제)와 undo가 없앤 객체는 cause Prune으로 선택에서
+// 빠진다.
+TEST(Selection_SkippedAndPruneFromHistory) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto dead = world.SpawnActor<DocActor>();
+    REQUIRE(a && dead);
+    REQUIRE(world.DestroyActor(dead.Value()));
+    const ObjectHandle withDead[] = {a.Value(), dead.Value()};
+    auto added = selection.Apply({SelectionMode::Add, withDead});
+    REQUIRE(added);
+    CHECK(added.Value().added == 1 && added.Value().skipped == 1);
+    const ObjectHandle onlyDead[] = {dead.Value()};
+    auto removed = selection.Apply({SelectionMode::Remove, onlyDead});
+    REQUIRE(removed);
+    CHECK(removed.Value().removed == 0 && removed.Value().skipped == 0);
+    auto toggled = selection.Apply({SelectionMode::Toggle, onlyDead});
+    REQUIRE(toggled);
+    CHECK(toggled.Value().added == 0 && toggled.Value().skipped == 1);
+    CHECK(SelectionIs(selection, {a.Value()}));
+
+    // 기록 없는 삭제(Unrecorded).
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+    const ObjectHandle actors[] = {a.Value()};
+    REQUIRE(DestroyActorsRecorded(history, world, actors));
+    CHECK(selection.Count() == 0);
+    CHECK(probe.count == 1 && probe.last.cause == SelectionCause::Prune);
+
+    // undo가 없앤 생성.
+    ObjectHandle spawned{};
+    {
+        TransactionScope scope(history, "Spawn");
+        auto made = SpawnActorRecorded<DocActor>(history, world);
+        REQUIRE(made);
+        spawned = made.Value();
+    }
+
+    const ObjectHandle pickSpawned[] = {spawned};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pickSpawned}));
+    const usize before = probe.count;
+    REQUIRE(history.Undo());
+    CHECK(selection.Count() == 0);
+    CHECK(probe.count == before + 1 && probe.last.cause == SelectionCause::Prune);
+    selection.RemoveListener(probe);
+}
+
 } // namespace world_document_tests_file
 
 #endif
