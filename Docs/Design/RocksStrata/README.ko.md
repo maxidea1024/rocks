@@ -41,4 +41,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [15. Transaction(ST4a 상세 설계)](15-Transactions.ko.md)
 - [16. Strata 뼈대(ST3 상세 설계)](16-Shell.ko.md)
 - [17. 구조 변경 Transaction(ST4c 상세 설계)](17-StructuralChanges.ko.md)
-- [18. 선택 집합·편집 명령·검증기(ST4d 상세 설계)](18-SelectionAndCommands.ko.md)
+- [18. 선택 집합·편집 명령·검증기(ST4d 상세 설계)](18-SelectionAndCommands/README.ko.md)

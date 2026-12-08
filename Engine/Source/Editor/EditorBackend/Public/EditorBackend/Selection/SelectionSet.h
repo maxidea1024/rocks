@@ -15,7 +15,7 @@ namespace detail {
 class SelectionStep;
 } // namespace detail
 
-// 문서 하나의 선택이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.4절 — UE
+// 문서 하나의 선택이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절 — UE
 // UTypedElementSelectionSet). 원소는 문서 Registry 객체의 handle이고 고른 순서를 지키는 유일
 // 목록이다(마지막이 가장 최근 — gizmo 기준점). EditDocument가 소유한다. 소유 스레드 전용이다.
 //

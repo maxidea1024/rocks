@@ -7,7 +7,7 @@
 
 namespace rocks::world_fixture {
 
-// 편집 명령 시험의 struct 멤버 노출 fixture다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md
+// 편집 명령 시험의 struct 멤버 노출 fixture다(Docs/Design/RocksStrata/18-SelectionAndCommands/
 // 18.6절 6단계 — 경로의 마디마다 노출을 본다).
 ROCKS_STRUCT()
 struct CommandProbeSettings {

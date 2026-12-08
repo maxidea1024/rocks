@@ -351,7 +351,7 @@ struct PathFieldChain {
 };
 
 // target(게시된 객체·staged 객체·struct 값)의 스키마로 path의 마디마다 필드를 풀어 out에 둔다
-// (Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절). InstancedStruct 뒤 마디는 그
+// (Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절). InstancedStruct 뒤 마디는 그
 // 자리에 지금 담긴 struct로 푼다(PathReadInstancedType). 값을 읽지 않는다(InstancedStruct 형 조회
 // 제외). 실패하면 out은 그대로다. 오류: 단계 0개·17 초과·정규형이 아닌 단계·enum 시작 위치
 // InvalidArgument, 시작 위치 조회 오류(StaleHandle·WrongContext 등 — 상자는 Unsupported), 없는
@@ -504,7 +504,7 @@ PathWrite(ObjectRegistry& registry, const ObjectAccessContext& access, const Pat
 
 // PathWrite와 같은 해석·검증(입력 형식·문맥·단계 해석·끝 분류·참조 대상 타입·ValidateFieldWrite·
 // Name 토큰·ClassRef — setter 있는 최상위 필드는 ReadOnly를 막지 않는다)을 하고 Borrow·쓰기 앞에서
-// 멈춘다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절 — 명령 계층의 쓰기 전 검증).
+// 멈춘다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절 — 명령 계층의 쓰기 전 검증).
 // 아무것도 바꾸지 않고 알리지 않는다. 오류 코드와 failure 사유는 PathWrite와 같다(ReadOnly는
 // Unsupported·ReadOnly, 값 종류·enum·참조 타입 TypeMismatch 등). struct 검증 hook(CurveData
 // 9.1절)·setter 자신의 거부·Borrow Busy·정수 폭 Overflow, 원소 존재(색인 범위 IndexOutOfRange·없는

@@ -21,7 +21,7 @@
 #include <WorldTestFixtures/CommandFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 편집 명령 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5·18.6·18.9절 ST4d3):
+// 편집 명령 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5·18.6·18.9절 ST4d3):
 // SetProperty·Undo·Redo·Select·Transaction 명령, 검증 순서(문서·상태 → 대상 → 필드·값 → 문서 규칙 →
 // revision)의 이유마다 음성 시험(거부 뒤 값·기록 수·revision이 그대로), Conflict의 지금 값, 범위
 // 자르기(사용자)와 그대로 쓰기(스크립트), setter 있는 ReadOnly 필드 편집.
@@ -1147,6 +1147,17 @@ TEST(WorldCommand_DestroyObjectsSelection) {
     CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
     CHECK(history.UndoCount() == before);
 
+    // Actor와 그 루트를 함께 주면 루트는 검사 없이 빠진다.
+    const ObjectHandle withRoot[] = {c.created, root.created};
+    auto rooted = fixture.worldCommands.DestroyObjects(fixture.Header(), withRoot);
+    REQUIRE(rooted.IsSuccess());
+    CHECK(!IsAlive(fixture, c.created) && !IsAlive(fixture, root.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created}));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(IsAlive(fixture, c.created) && IsAlive(fixture, root.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(history.UndoCount() == before);
+
     const ObjectHandle doomed[] = {a.created, part.created, b.created, a.created};
     auto deleted = fixture.worldCommands.DestroyObjects(fixture.Header(), doomed);
     REQUIRE(deleted.IsSuccess());
@@ -1188,11 +1199,18 @@ TEST(WorldCommand_DestroyObjectsSelection) {
     });
     REQUIRE(nested);
     CHECK(nested.Value().status == CommandStatus::Failed);
+    CHECK(nested.Value().selection.removed == 0);
     CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
     CHECK(history.IsOpen());
     REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
     // 합쳐져 순변경이 없는 선택 단계는 빼지 않는다(18.4절 기록 4항) — 묶음이 기록 하나를 남긴다.
     CHECK(history.UndoCount() == before + 1);
+    // 그 기록을 undo해도 선택·revision이 바뀌지 않는다.
+    const uint64 revision = fixture.document->Revision();
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(fixture.document->Revision() == revision);
+    CHECK(history.UndoCount() == before);
 }
 
 } // namespace edit_command_tests_file

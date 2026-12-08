@@ -8,10 +8,12 @@
 
 namespace rocks::editor {
 
-// World 문서의 구조 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.6절 — 화면과
+// World 문서의 구조 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 — 화면과
 // 자동화가 같은 함수를 부른다). 명령마다 문서를 찾고(World 문서가 아니면 UnsupportedDocument)
-// 18.6절 1–5·8단계를 본 뒤 자기 범위를 열고 17.9절 기록 진입점(StructuralEdits.h)을 부른다.
-// 진입점 오류는 범위를 연 뒤라 Failed다(쓴 것이 없으면 범위가 버려진다). 소유 스레드 전용이다.
+// 18.6절 1–5·8단계와 문서 진입 검사(World Tick·hook 안이면 Busy — select와 관계없이 범위를 열기
+// 전)를 본 뒤 자기 범위를 열고 17.9절 기록 진입점(StructuralEdits.h)을 부른다. 진입점 오류는
+// 범위를 연 뒤라 Failed다(쓴 것이 없으면 범위가 버려진다). 대상 조회 오류는 타입이 다르면
+// InvalidTarget, 사라진 대상이면 StaleTarget, Registry 처리 중이면 Busy다. 소유 스레드 전용이다.
 //
 // 수명: documents보다 먼저 부순다. 끌기 같은 진행 상태는 없다.
 //
@@ -41,10 +43,12 @@ public:
                                bool select = false) noexcept;
 
     // Actor·Component를 지운다(18.6절 DestroyObjects — 범위 "Delete"). 중복은 처음 것만 쓴다.
-    // Actor도 Component도 아니거나 루트·선언 subobject Component면 InvalidTarget(그 색인)이다. 지울
-    // Actor의 Component는 목록에서 뺀다. 지울 객체와 그 Inner를 선택에서 빼고 기록한 뒤 지운다.
-    // 삭제가 실패하면 깊이 0에서 연 범위는 Cancel하고(선택까지 되돌린다), 중첩된 범위면 선택을 앞
-    // 목록으로 되돌리고 End한다.
+    // 지울 Actor의 Component는 검사 없이 목록에서 뺀다(Actor와 그 루트를 함께 줘도 된다). 그
+    // 밖에 Actor도 Component도 아니거나 루트·선언 subobject Component면 InvalidTarget(그 색인)이다.
+    // 지울 객체와 그 Inner를 선택에서 빼고 기록한 뒤 Actor, Component 순으로 지운다. 삭제가
+    // 실패하면 깊이 0에서 연 범위는 Cancel하고(선택까지 되돌린다), 중첩된 범위면 선택을 앞 목록으로
+    // 되돌리고 End한다 — 앞서 성공한 Actor 삭제는 바깥 묶음에 남는다. 실패 결과의 selection은
+    // 비어 있다.
     CommandResult DestroyObjects(const CommandHeader& header,
                                  Span<const ObjectHandle> objects) noexcept;
 
