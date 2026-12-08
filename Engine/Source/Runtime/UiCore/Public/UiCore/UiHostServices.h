@@ -13,6 +13,7 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
+#include <UiCore/SystemModalService.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/TextInputService.h>
 
@@ -62,6 +63,10 @@ public:
     // 모달 창 서비스다(41.3절 — 이 창이 owner인 모달 창을 연다).
     void SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
     const SharedPtr<ModalWindowService>& ModalWindows() const noexcept;
+    // 시스템 모달 서비스다(Docs/Design/RocksStrata 23장 STD59 — 이 창을 owner로 OS 모달 대화상자를
+    // 연다).
+    void SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
+    const SharedPtr<SystemModalService>& SystemModal() const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -178,6 +183,7 @@ private:
     SharedPtr<LinkService> link_;
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
+    SharedPtr<SystemModalService> systemModal_;
     FrameTime time_{};
     UiAssetResolver* assetResolver_ = nullptr;
     uint64 assetRevision_ = 0;

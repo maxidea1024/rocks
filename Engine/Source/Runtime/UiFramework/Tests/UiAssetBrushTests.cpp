@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
@@ -42,7 +43,9 @@ public:
     }
 
     ~FakeResolver() noexcept override {
-        ShutdownLifetime();
+        if (shutdownOnDestroy) {
+            ShutdownLifetime();
+        }
     }
 
     struct Entry {
@@ -83,6 +86,16 @@ public:
     void Shutdown() noexcept {
         ShutdownLifetime();
     }
+
+    // 상태를 바꾸지 않고 Revision만 올린다(다시 측정을 부른다).
+    void Bump() noexcept {
+        ++revision_;
+    }
+
+    // 참이면 OnAcquire가 OutOfMemory다.
+    bool failAcquire = false;
+    // 거짓이면 소멸자가 ShutdownLifetime을 부르지 않는다(기반 소멸자 경로).
+    bool shutdownOnDestroy = true;
 
     UiAssetState Find(UiAssetKey key) const noexcept override {
         UiAssetState state;
@@ -128,6 +141,10 @@ public:
 
 protected:
     Result<void> OnAcquire(UiAssetKey key) noexcept override {
+        if (failAcquire) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         Entry* entry = Lookup(key);
         if (!entry) {
             Entry made;
@@ -521,6 +538,129 @@ TEST(UiFramework_ImageAssetBrushResolverFirst) {
     // 남은 lease 소멸은 무동작이다(사용 수가 그대로).
     image.Value()->SetAssetBrush({});
     CHECK(bench.resolver.Uses(TextureKey) == 1);
+}
+
+// 같은 키를 그리는 중에 호스트 해석기를 바꾸면 새 해석기가 Ready가 될 때까지 옛 그림을 유지한다.
+// 붙은 Application 수를 센다.
+TEST(UiFramework_ImageAssetBrushResolverSwap) {
+    Bench bench;
+    REQUIRE(bench.Build());
+    FakeResolver second(bench.allocator, bench.renderer);
+    REQUIRE(bench.app.SetAssetResolver(&bench.resolver));
+    CHECK(bench.resolver.AttachedHostCount() == 1);
+    auto image = SharedPtr<Image>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(image);
+    image.Value()->SetAssetBrush(TextureKey);
+    bench.app.SetRoot(image.Value());
+    bench.resolver.Set(TextureKey, bench.ReadyTexture(bench.texture, TextureWidth, TextureHeight));
+    REQUIRE(bench.Paint() != nullptr);
+
+    REQUIRE(bench.app.SetAssetResolver(&second));
+    CHECK(bench.resolver.AttachedHostCount() == 0);
+    CHECK(second.AttachedHostCount() == 1);
+    const PaintList* list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(second.Uses(TextureKey) == 1);
+    REQUIRE(list->Boxes().Size() == 1);
+    CHECK(list->Boxes()[0].resource == bench.texture);
+    CHECK(bench.resolver.Uses(TextureKey) == 1);
+
+    second.Set(TextureKey,
+               bench.ReadyTexture(bench.otherTexture, OtherTextureWidth, OtherTextureHeight));
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    REQUIRE(list->Boxes().Size() == 1);
+    CHECK(list->Boxes()[0].resource == bench.otherTexture);
+    CHECK(bench.resolver.Uses(TextureKey) == 0);
+
+    // Application 소멸이 붙은 수를 내린다.
+    bench.app.SetRoot({});
+    image.Value().Reset();
+    {
+        Application other(bench.allocator);
+        REQUIRE(other.SetAssetResolver(&second));
+        CHECK(second.AttachedHostCount() == 2);
+    }
+
+    CHECK(second.AttachedHostCount() == 1);
+    REQUIRE(bench.app.SetAssetResolver(nullptr));
+    CHECK(second.AttachedHostCount() == 0);
+}
+
+// 해석기를 뗀 채 다른 키로 바꾸면 앞 그림을 그리되 Warning을 한 번 남긴다. 앞 키로 되돌아올 때 그
+// lease의 해석기가 죽었으면 호스트 해석기에서 다시 얻는다.
+TEST(UiFramework_ImageAssetBrushDetachedSwitch) {
+    ImageWarnings warnings;
+    REQUIRE(warnings.started);
+    Bench bench;
+    REQUIRE(bench.Build());
+    FakeResolver second(bench.allocator, bench.renderer);
+    REQUIRE(bench.app.SetAssetResolver(&bench.resolver));
+    auto image = SharedPtr<Image>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(image);
+    image.Value()->SetAssetBrush(TextureKey);
+    bench.app.SetRoot(image.Value());
+    bench.resolver.Set(TextureKey, bench.ReadyTexture(bench.texture, TextureWidth, TextureHeight));
+    REQUIRE(bench.Paint() != nullptr);
+
+    REQUIRE(bench.app.SetAssetResolver(nullptr));
+    REQUIRE(bench.Paint() != nullptr);
+    CHECK(warnings.Count() == 0);
+    image.Value()->SetAssetBrush(OtherTextureKey);
+    const PaintList* list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(warnings.Count() == 1);
+    REQUIRE(list->Boxes().Size() == 1);
+    CHECK(list->Boxes()[0].resource == bench.texture);
+
+    // 앞 키의 해석기가 죽은 뒤 되돌아오면 지금 호스트 해석기에서 얻는다.
+    REQUIRE(bench.app.SetAssetResolver(&second));
+    bench.resolver.Shutdown();
+    image.Value()->SetAssetBrush(TextureKey);
+    CHECK(second.Uses(TextureKey) == 1);
+    second.Set(TextureKey,
+               bench.ReadyTexture(bench.otherTexture, OtherTextureWidth, OtherTextureHeight));
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    REQUIRE(list->Boxes().Size() == 1);
+    CHECK(list->Boxes()[0].resource == bench.otherTexture);
+    REQUIRE(bench.app.SetAssetResolver(nullptr));
+}
+
+// lease 얻기 실패는 Warning 한 번이고, 다음 Revision의 다시 측정에서 다시 얻는다. 소멸자가
+// ShutdownLifetime을 부르지 않는 해석기도 기반 소멸자가 남은 lease를 무동작으로 만든다.
+TEST(UiFramework_ImageAssetBrushAcquireRetry) {
+    ImageWarnings warnings;
+    REQUIRE(warnings.started);
+    Bench bench;
+    REQUIRE(bench.Build());
+    auto resolver =
+        UniquePtr<FakeResolver>::TryMake(bench.allocator, bench.allocator, bench.renderer);
+    REQUIRE(resolver);
+    FakeResolver& fake = *resolver.Value();
+    fake.failAcquire = true;
+    fake.shutdownOnDestroy = false;
+    REQUIRE(bench.app.SetAssetResolver(&fake));
+    auto image = SharedPtr<Image>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(image);
+    image.Value()->SetAssetBrush(TextureKey);
+    bench.app.SetRoot(image.Value());
+    REQUIRE(bench.Paint() != nullptr);
+    fake.Bump();
+    REQUIRE(bench.Paint() != nullptr);
+    CHECK(warnings.Count() == 1);
+    CHECK(fake.Acquires(TextureKey) == 0);
+
+    fake.failAcquire = false;
+    fake.Bump();
+    REQUIRE(bench.Paint() != nullptr);
+    CHECK(fake.Acquires(TextureKey) == 1);
+
+    REQUIRE(bench.app.SetAssetResolver(nullptr));
+    resolver.Value().Reset();
+    CHECK(image.Value()->GetAssetState().error == ErrorCode::Destroyed);
+    image.Value()->SetAssetBrush({});
+    CHECK(warnings.Count() == 1);
 }
 
 } // namespace ui_asset_brush_tests_file

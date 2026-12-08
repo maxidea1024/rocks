@@ -1,6 +1,7 @@
 #include <UiFramework/Assets/UiAssetResolver.h>
 
 #include <Core/Move.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::ui {
 
@@ -73,6 +74,13 @@ UiAssetResolver::UiAssetResolver(Allocator& allocator) noexcept : allocator_(&al
 }
 
 UiAssetResolver::~UiAssetResolver() noexcept {
+    // 붙은 Application이 남았으면 다음 프레임이 부서진 해석기를 부른다 — 해제 후 사용 대신 멈춘다
+    // (41.16절 4항 계약 위반).
+    if (attachedHosts_ != 0) {
+        platform::Fatal("A UI asset resolver was destroyed while Applications still use it; "
+                        "detach it with SetAssetResolver(nullptr) first");
+    }
+
     // 구현이 ShutdownLifetime을 빠뜨려도 남은 lease가 부서진 객체를 부르지 않게 한다.
     lifetime_.Reset();
 }

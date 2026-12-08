@@ -395,6 +395,15 @@ public:
     // 지원하지 않는 플랫폼은 Unsupported, OS 실패는 없다(FlashWindowEx는 이전 상태를 돌려줄
     // 뿐이다).
     virtual Result<void> DrawAttention(WindowAttention request) noexcept;
+    // 창의 OS 입력(마우스·키보드·크기 조절·활성화)을 끄거나 켠다(UE FGenericWindow::Enable —
+    // OS 모달 대화상자 동안 다른 창을 막는다, Docs/Design/RocksStrata 23장 STD59). 꺼진 창도 그리기
+    // 메시지는 받는다. Win64는 EnableWindow다(이전 상태를 돌려줄 뿐 실패가 없다). 지원하지 않는
+    // 플랫폼은 Unsupported다.
+    //
+    // 사용 예:
+    //   (void)window.SetInputEnabled(false);   // 대화상자를 열기 전
+    //   (void)window.SetInputEnabled(true);    // 닫힌 뒤
+    virtual Result<void> SetInputEnabled(bool enabled) noexcept;
     // client 크기를 바꾼다(논리 픽셀 — WindowDesc와 같은 단위, 창 DPI로 올림, Docs/Design/UiToolkit
     // 41.3절 내용에 맞춘 모달 창). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 0이면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
