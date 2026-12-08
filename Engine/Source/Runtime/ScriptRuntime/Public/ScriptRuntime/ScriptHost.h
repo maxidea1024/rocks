@@ -209,7 +209,31 @@ public:
     Result<void> EventArgumentsToVm(const EventBinding& binding, const void* frame,
                                     sparks::VmExecution& execution, Array<uint64>& scalars,
                                     Array<uint64>& refs,
-                                    Array<sparks::VmBuffer*>& buffers) noexcept;
+                                    Array<sparks::VmBuffer*>& buffers) noexcept {
+        return FrameArgumentsToVm(binding.schema->eventParameters, binding.ops->parameters,
+                                  binding.structTypes.View(), binding.structLayouts.View(), frame,
+                                  execution, scalars, refs, buffers);
+    }
+
+    // EventArgumentsToVm의 매개변수 목록판이다(Sparks 클래스 이벤트의 엔진 쪽 발행도 쓴다 — 13장
+    // 17.6절 d2d). parameters·ops는 frame 배치의 인자 서술·값 연산이고, structTypes·
+    // structLayouts는 엔진 struct 인자의 값 형식 lease·host 배치 번호다(인자 순 — 엔진 struct
+    // 인자가 없으면 비어도 된다, 모자라면 Unsupported). 결과·실패는 EventArgumentsToVm과 같다.
+    Result<void>
+    FrameArgumentsToVm(Span<const ParameterSchema> parameters, Span<const RuntimeParameterOps> ops,
+                       Span<const TypeLease> structTypes, Span<const usize> structLayouts,
+                       const void* frame, sparks::VmExecution& execution, Array<uint64>& scalars,
+                       Array<uint64>& refs, Array<sparks::VmBuffer*>& buffers) noexcept;
+
+    // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
+    // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
+    // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
+    // 실패(원인 로그 뒤): 엔진 값으로 담을 수 없는 값(float 범위 밖 성분 등)은 InvalidArgument,
+    // 창이 매개변수 목록과 맞지 않으면(남는 칸 — 손상) CorruptData, 할당 실패는 OutOfMemory다.
+    // 실패해도 frame은 construct된 상태라 호출자가 destroy한다.
+    Result<void> EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                      Span<const ParameterSchema> parameters,
+                                      Span<const RuntimeParameterOps> ops, void* frame) noexcept;
 
     // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
     // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).
@@ -224,9 +248,22 @@ public:
         eventSink_ = sink;
     }
 
+    // Sparks 이벤트 `EMIT` 통지(OnScriptEventEmitted — 13장 17.6절 d2d)를 받을 곳이다
+    // (ScriptRuntime의 instance 이벤트 블록). 결과는 OnScriptEventEmitted와 같다. null이면
+    // 아무것도 하지 않는다(None).
+    using EventEmitSink = sparks::VmFaultKind (*)(void* context, sparks::VmHostCall& call,
+                                                  uint64 publisher,
+                                                  const sparks::VmEventKey& key) noexcept;
+    void SetEventEmitSink(EventEmitSink sink, void* context) noexcept {
+        emitSink_ = sink;
+        emitContext_ = context;
+    }
+
     Result<void> OnEventConnected(uint64 publisher, uint64 binding,
                                   const sparks::VmEventKey& key) noexcept override;
     void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
+    sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
+                                             const sparks::VmEventKey& key) noexcept override;
 
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -693,6 +730,8 @@ private:
     // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
     Array<UniquePtr<EventBinding>> eventBindings_;
     EventLinkSink eventSink_{};
+    EventEmitSink emitSink_ = nullptr;
+    void* emitContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;

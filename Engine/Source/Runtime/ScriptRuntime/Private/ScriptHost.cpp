@@ -952,6 +952,89 @@ void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept 
     }
 }
 
+sparks::VmFaultKind ScriptHost::OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
+                                                     const sparks::VmEventKey& key) noexcept {
+    if (emitSink_ == nullptr) {
+        return sparks::VmFaultKind::None;
+    }
+
+    // 인자의 객체 참조는 이 조각의 관찰 문맥으로 읽는다(native 호출과 같다 — b2-D7).
+    ObserveScope observe(*this, call);
+    return emitSink_(emitContext_, call, publisher, key);
+}
+
+Result<void> ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                              Span<const ParameterSchema> parameters,
+                                              Span<const RuntimeParameterOps> ops,
+                                              void* frame) noexcept {
+    auto* bytes = static_cast<unsigned char*>(frame);
+    // 담을 수 없는 값의 원인 로그다(할당 실패는 OutOfMemory — 로그 없음).
+    const auto unfit = [&](usize index) noexcept {
+        if (call.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}' argument {Index} has no engine value for C++ "
+                   "subscribers",
+                   event, index);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
+    WindowCursor cursor;
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        const ParameterSchema& parameter = parameters[index];
+        unsigned char* slot = bytes + parameter.offset;
+        // 수학 값은 성분을 엔진 정밀도로 옮겨 칸의 C++ 값을 채운다(float 범위 밖은 원인 로그 뒤
+        // 거짓 — 함수 인자와 같다, 12절 EI2f4).
+        if (const script_math::MathMirror* mirror = MirrorOf(parameter.value)) {
+            double values[MaxValueSlots] = {};
+            if (cursor.scalar > call.Scalars().Size() ||
+                call.Scalars().Size() - cursor.scalar < mirror->slots ||
+                !script_math::ValuesFromSlots(*mirror, call.Scalars().Data() + cursor.scalar,
+                                              values)) {
+                return unfit(index);
+            }
+
+            cursor.scalar += mirror->slots;
+            mirror->toBox(values, slot);
+            continue;
+        }
+
+        // 노출 형식 표(17.4절)에 Optional·엔진 struct는 없다 — 등록이 막는다(안전장치).
+        if (parameter.value.kind == ValueKind::Optional || IsEngineStruct(parameter.value)) {
+            return unfit(index);
+        }
+
+        FieldValue argument(*allocator_);
+        if (!ReadArgument(call, parameter.value, cursor, argument)) {
+            return unfit(index);
+        }
+
+        if (auto written = ops[index].write(*registry_, access_, slot, argument, *allocator_);
+            !written) {
+            if (written.Error() == ErrorCode::OutOfMemory) {
+                return written;
+            }
+
+            Log::Error(LogScriptHost,
+                       "Sparks event '{Event}' could not store argument {Index} for C++ "
+                       "subscribers ({Error})",
+                       event, index, ErrorCodeName(written.Error()));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 창을 다 읽어야 한다(링크가 EMIT 창을 이벤트 서술자와 대조했다 — 남으면 손상, 17.7절).
+    if (cursor.scalar != call.Scalars().Size() || cursor.ref != call.Refs().Size() ||
+        cursor.buf != call.Buffers().Size()) {
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}': the emit window does not match its parameters", event);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<void>::Success();
+}
+
 bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool first,
                                        StringBuilderBase& expected, const char*& why) noexcept {
     // Optional 매개변수는 단일 값 내부만이다(12절 EI2f5e — aggregate Optional 칸 API 없음).
@@ -990,12 +1073,14 @@ bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool fi
     return true;
 }
 
-Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const void* frame,
+Result<void> ScriptHost::FrameArgumentsToVm(Span<const ParameterSchema> parameters,
+                                            Span<const RuntimeParameterOps> ops,
+                                            Span<const TypeLease> structTypes,
+                                            Span<const usize> structLayouts, const void* frame,
                                             sparks::VmExecution& execution, Array<uint64>& scalars,
                                             Array<uint64>& refs,
                                             Array<sparks::VmBuffer*>& buffers) noexcept {
     const auto* bytes = static_cast<const unsigned char*>(frame);
-    const Span<const ParameterSchema> parameters = binding.schema->eventParameters;
     const auto pushBuffer = [&](sparks::VmBuffer* buffer) noexcept {
         if (!buffers.TryPushBack(buffer)) {
             execution.Release(buffer);
@@ -1029,12 +1114,16 @@ Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const v
         // 엔진 struct는 frame 칸을 값 경로 대상으로 struct 버퍼를 만든다(함수 struct 결과와 같은
         // image 길 — 칸은 읽기만 한다).
         if (IsEngineStruct(parameter.value)) {
-            const TypeLease& lease = binding.structTypes[index];
+            if (index >= structTypes.Size() || index >= structLayouts.Size()) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            const TypeLease& lease = structTypes[index];
             auto made =
                 StructBufferOf(execution,
                                PathTarget::Value(lease, lease.Struct(),
                                                  const_cast<unsigned char*>(slot), *allocator_),
-                               binding.structLayouts[index]);
+                               structLayouts[index]);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -1047,7 +1136,7 @@ Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const v
         }
 
         FieldValue value(*allocator_);
-        if (auto read = binding.ops->parameters[index].read(slot, value); !read) {
+        if (auto read = ops[index].read(slot, value); !read) {
             return read;
         }
 

@@ -547,7 +547,8 @@ Result<void> World::BindActorLedger(ActorLedgerRelease release, void* user) noex
         return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
-    if (hookDepth_ != 0) {
+    // Subsystem Initialize 구간 자체는 된다(그 안의 더 깊은 hook은 Busy — 12.2.3절).
+    if (hookDepth_ != 0 && hookDepth_ != subsystemInitHookDepth_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

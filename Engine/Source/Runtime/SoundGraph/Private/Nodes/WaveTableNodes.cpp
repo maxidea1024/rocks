@@ -556,9 +556,16 @@ void ExecuteWaveTableOscillator(void* state, const SoundNodeContext& context) no
         return;
     }
 
+    // NaN Freq 블록은 무음이고 위상을 둔다(UE는 Clamp가 +20000 Hz — sampler에 넘기면 색인을
+    // 지운다).
+    const float requested = context.FloatIn(OscillatorFrequencyPin);
+    if (platform::PlatformMath::IsNaN(requested)) {
+        SilenceFrom(out, 0, context.frames);
+        return;
+    }
+
     // 블록마다 도는 표 주기 수다(UE Freq·BlockPeriod — 거꾸로 읽기 허용, 자르기로 감기 폭주 막음).
-    const float frequency = ClampTo(context.FloatIn(OscillatorFrequencyPin), -MaxWaveTableFrequency,
-                                    MaxWaveTableFrequency);
+    const float frequency = ClampTo(requested, -MaxWaveTableFrequency, MaxWaveTableFrequency);
     oscillator.sampler.settings.freq =
         static_cast<float>(static_cast<double>(frequency) * static_cast<double>(context.frames) /
                            static_cast<double>(context.environment->mixRate));
@@ -608,6 +615,14 @@ int32 RenderPlayerEntry(WaveTablePlayerState& player, const SoundNodeContext& co
     const auto entry =
         static_cast<uint32>((index < 0 ? -index : index) % static_cast<int64>(bank.Count()));
     const audio::WaveTableView table = bank.Table(entry);
+    player.sampler.settings.oneShot = !context.BoolIn(WaveTablePlayerLoopPin);
+    if (table.count == 0) {
+        // 빈 entry는 무음이고 one-shot이면 frame 0에 끝난다(Envelope 빈 표와 같다 — UE는 freq가
+        // inf라 끝나지 않는다).
+        SilenceFrom(out, 0, context.frames);
+        return player.sampler.settings.oneShot ? 0 : NoTriggerFrame;
+    }
+
     const float pitch = ClampTo(NanToZero(context.FloatIn(WaveTablePlayerPitchPin)),
                                 -MaxWaveTablePitchShift, MaxWaveTablePitchShift);
     double ratio =
@@ -618,7 +633,6 @@ int32 RenderPlayerEntry(WaveTablePlayerState& player, const SoundNodeContext& co
 
     player.sampler.settings.freq = static_cast<float>(ratio * static_cast<double>(context.frames) /
                                                       static_cast<double>(table.count));
-    player.sampler.settings.oneShot = !context.BoolIn(WaveTablePlayerLoopPin);
     return player.sampler.Process(
         table, Span<const float>(context.AudioIn(WaveTablePlayerPhasePin), context.frames),
         SyncSpan(context.TriggerIn(WaveTablePlayerSyncPin), player.sync, context.frames),

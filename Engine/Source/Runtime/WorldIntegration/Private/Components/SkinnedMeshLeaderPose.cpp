@@ -85,8 +85,14 @@ Result<void> SkinnedMeshComponent::SetLeaderPoseComponent(ObjectHandle leader, b
         auto rerouted = world.With<SkinnedMeshComponent>(
             follower, [top](SkinnedMeshComponent& component) noexcept {
                 component.leader_ = ObjectHandle{};
-                return component.SetLeaderPoseComponent(top, false,
-                                                        component.followerShouldTickPose_);
+                auto linked =
+                    component.SetLeaderPoseComponent(top, false, component.followerShouldTickPose_);
+                if (!linked) {
+                    // 옛 leader 상태를 남기지 않고 자기 pose로 돌아간다.
+                    component.DetachFromLeader(false);
+                }
+
+                return linked;
             });
         if (!rerouted) {
             Log::Warning(LogSkinnedMeshLeaderPose,
@@ -162,7 +168,9 @@ void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
     leaderBoneMap_.Clear();
     followerVisibility_.Clear();
     if (leader_.IsNull()) {
+        // 끊어도 물리 상태를 다시 만든다(UE :3269 RecreatePhysicsState).
         DetachFromLeader(false);
+        RecreateLeaderPhysics();
         return;
     }
 
@@ -176,16 +184,32 @@ void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
                      skinnedAsset_.asset, ErrorCodeName(linked.Error()));
     }
 
-    auto synced = GetWorld().With<SkinnedMeshComponent>(
-        leader_, [&](SkinnedMeshComponent& leader) noexcept { SyncWithLeader(leader); });
-    if (!synced) {
-        DetachFromLeader(true);
+    if (!SyncWithLeaderHandle()) {
+        RecreateLeaderPhysics();
         return;
     }
 
     MarkSkinningDirty();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
+    RecreateLeaderPhysics();
+}
+
+bool SkinnedMeshComponent::SyncWithLeaderHandle() noexcept {
+    auto synced =
+        HasWorld()
+            ? GetWorld().With<SkinnedMeshComponent>(
+                  leader_, [&](SkinnedMeshComponent& leader) noexcept { SyncWithLeader(leader); })
+            : Result<void>::Failure(ErrorCode::StaleHandle);
+    if (!synced) {
+        DetachFromLeader(true);
+        return false;
+    }
+
+    return true;
+}
+
+void SkinnedMeshComponent::RecreateLeaderPhysics() noexcept {
     if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics); !recreated) {
         Log::Warning(LogSkinnedMeshLeaderPose,
                      "Skinned mesh {Asset} physics state was not recreated: {Error}",

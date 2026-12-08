@@ -393,6 +393,14 @@ public:
     // 따로).
     static constexpr uint32 MaxNativeInboxItems = 262144;
 
+    // publisher(handle)를 듣는 이가 있는지다: 그 발행자의 연결(`on`)이나 끝나지 않은 이벤트
+    // 대기(`await`)가 하나라도 있으면 참이다(ScriptRuntime 13장 17.7절 — host가 듣는 이 없는
+    // 엔진 쪽 발행을 인자 변환·inbox 전에 거른다). O(1)이다. 색인을 다시 세다 할당이 실패한
+    // 뒤(reload 되돌리기)에는 늘 참이다(거르지 않을 뿐 — 전달은 그대로 맞다).
+    bool HasListeners(uint64 publisher) const noexcept {
+        return !listenersExact_ || listeners_.Find(publisher) != nullptr;
+    }
+
     // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
     // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
     // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
@@ -776,8 +784,9 @@ private:
         VmEventKey key;
         uint64 connectionOrder = 0;
         uint64 afterSequence = 0;
-        uint64 binding = 0;   // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
-        bool noticed = false; // Event: host 연결 통지를 냈고 해제 통지 전이다
+        uint64 binding = 0;     // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
+        bool noticed = false;   // Event: host 연결 통지를 냈고 해제 통지 전이다
+        bool listening = false; // Event: 발행자 청취 수(listeners_)에 들어 있다
         uint32 child =
             NoBytecodeIndex;      // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
         uint64 loadValue = 0;     // Load: 결과 객체 handle
@@ -902,8 +911,14 @@ private:
                         uint32 eventRef, uint32 depth, uint64 root, Span<const uint64> scalars,
                         Span<const uint64> refs, Span<VmBuffer* const> buffers, ErrorCode& error,
                         bool native = false) noexcept;
-    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다).
+    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다). 발행자
+    // 청취 수도 내린다.
     void NoteConnectionRemoved(const Connection& connection) noexcept;
+    // 발행자 청취 수(연결 + 이벤트 대기)를 올린다(할당 실패면 false) / 내린다 / 연결 표·대기에서
+    // 다시 센다(reload 되돌리기 — 할당 실패면 색인을 버리고 HasListeners가 늘 참).
+    bool AddListener(uint64 publisher) noexcept;
+    void DropListener(uint64 publisher) noexcept;
+    void RecountListeners() noexcept;
     // 발행자의 전달 전 native 항목 수를 하나 올린다(할당 실패면 false — 발행을 버린다) / 내린다.
     bool AddNativePending(uint64 publisher) noexcept;
     void DropNativePending(uint64 publisher) noexcept;
@@ -1004,6 +1019,9 @@ private:
     HashMap<uint64, uint32> byHandle_;
     // 발행·전달(LC6b).
     Array<Connection> connections_;
+    // 발행자별 청취 수(연결 + 끝나지 않은 이벤트 대기 — HasListeners)와 그 색인이 정확한지다.
+    HashMap<uint64, uint32> listeners_;
+    bool listenersExact_ = true;
     Array<Item> queue_;
     usize queueHead_ = 0;
     Array<uint64> itemValues_;

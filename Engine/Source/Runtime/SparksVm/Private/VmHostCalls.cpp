@@ -157,6 +157,24 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
     }
 
     const BytecodeFunction& current = module_->functions[frames_[frames_.Size() - 1].function];
+    // Sparks 이벤트의 host 통지(C++ 구독자 — 큐보다 먼저, ScriptRuntime 13장 17.6절 d2d). 발행자가
+    // null이면 부르지 않는다(아래 EnqueueFromScript가 계약 위반을 낸다).
+    VmHost* host = link_->host_;
+    const VmEventKey& key = link_->keys_[ref];
+    const uint64 publisher = shape.parameters[1] == 0 ? 0 : banks.r[current.registers[1]];
+    if (host != nullptr && !key.path.IsEmpty() && publisher != 0) {
+        VmHostCall call;
+        call.execution_ = this;
+        call.scalars_ = Span<uint64>(banks.s + current.registers[0], shape.parameters[0]);
+        call.refs_ = Span<uint64>(banks.r + current.registers[1] + 1, shape.parameters[1] - 1u);
+        call.buffers_ = Span<VmBuffer*>(banks.b + current.registers[2], shape.parameters[2]);
+        const VmFaultKind fault = host->OnScriptEventEmitted(call, publisher, key);
+        if (fault != VmFaultKind::None || call.error_ != ErrorCode::None) {
+            error = call.error_;
+            return fault;
+        }
+    }
+
     return session_->EnqueueFromScript(
         *link_, ref, Span<const uint64>(banks.s + current.registers[0], shape.parameters[0]),
         Span<const uint64>(banks.r + current.registers[1], shape.parameters[1]),

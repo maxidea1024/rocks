@@ -10,8 +10,8 @@ namespace prefab_editor_archetypes {
 
 constexpr LogCategory LogPrefabEditorArchetypes{"Prefab"};
 
-Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, AssetDiagnostic* failure,
-                                                 void* user) noexcept {
+Result<SharedPtr<const PrefabArchetype>> ResolveArchetype(AssetId asset, AssetDiagnostic* failure,
+                                                          void* user) noexcept {
     using Out = Result<SharedPtr<const PrefabArchetype>>;
     const PrefabEditorArchetypes* source = static_cast<const PrefabEditorArchetypes*>(user);
     if (source == nullptr || source->set == nullptr || source->cache == nullptr ||
@@ -51,6 +51,8 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, AssetDiagnostic*
                        "Asset {Asset} placed as a prefab is not a prefab; the placement cannot be "
                        "expanded",
                        asset.value);
+            return FailAsset<SharedPtr<const PrefabArchetype>>(
+                failure, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, asset);
         }
 
         return Out::Failure(borrowed.Error());
@@ -69,6 +71,19 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, AssetDiagnostic*
     return GetPrefabArchetype(*source->cache, *source->allocator, *source->types,
                               ClassDefaultsConfiguration::Editor, *ownerPointer.Value(),
                               *assetPointer.Value(), asset, failure);
+}
+
+// 편집기 형태는 lease가 없다(연 패키지 수명은 EditorPackageSet이 갖는다).
+Result<PrefabPlacementSource> Resolve(AssetId asset, AssetDiagnostic* failure,
+                                      void* user) noexcept {
+    auto archetype = ResolveArchetype(asset, failure, user);
+    if (!archetype) {
+        return Result<PrefabPlacementSource>::Failure(archetype.Error());
+    }
+
+    PrefabPlacementSource source;
+    source.archetype = Move(archetype.Value());
+    return Result<PrefabPlacementSource>::Success(Move(source));
 }
 
 } // namespace prefab_editor_archetypes

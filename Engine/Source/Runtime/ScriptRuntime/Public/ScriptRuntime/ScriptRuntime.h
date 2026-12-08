@@ -322,6 +322,14 @@ private:
     // 클래스 뒤·enum 앞 역순).
     Array<UniquePtr<detail::ScriptStructRecord>> structs_;
     HashMap<uint64, InstanceState> instances_;
+    // Sparks 클래스 이벤트의 VM 정규 key 이름(`선언클래스.이벤트` — 같은 글자는 하나)이다(13장
+    // 17.6절 d2d — PostNative 항목이 전달까지 빌리므로 runtime 수명).
+    Array<UniquePtr<String>> eventKeys_;
+    // 엔진 쪽 발행의 VM 인자 작업 목록이다(17.7절 — 변환과 PostNative 사이에 재진입이 없어 함께
+    // 쓴다, 발행마다 할당하지 않는다).
+    Array<uint64> eventScalars_;
+    Array<uint64> eventRefs_;
+    Array<sparks::VmBuffer*> eventBuffers_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다), Flush가 꺼낸 묶음, 통지 중인
     // 한 instance의 필드 목록(Flush가 instance 목록과 바꿔 쓴다), Flush 중인지.
     Array<uint64> dirty_;

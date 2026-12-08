@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -15,11 +16,12 @@ constexpr uint8 TitleBarDoubleClickCount = 2;
 
 constexpr usize ButtonCount = 3;
 // 창 버튼 툴팁 글자다(UE SWindowTitleBar.cpp 636–653행).
-constexpr StringView MinimizeToolTip = "Minimize";
-constexpr StringView MaximizeToolTip = "Maximize";
-constexpr StringView RestoreToolTip = "Restore Down";
-constexpr StringView CloseToolTip = "Close";
-constexpr StringView ExitFullscreenToolTip = "Exit Fullscreen";
+constexpr TextLiteral MinimizeToolTip = Loc("UiFramework.WindowTitleBar.Minimize", "Minimize");
+constexpr TextLiteral MaximizeToolTip = Loc("UiFramework.WindowTitleBar.Maximize", "Maximize");
+constexpr TextLiteral RestoreToolTip = Loc("UiFramework.WindowTitleBar.Restore", "Restore Down");
+constexpr TextLiteral CloseToolTip = Loc("UiFramework.WindowTitleBar.Close", "Close");
+constexpr TextLiteral ExitFullscreenToolTip =
+    Loc("UiFramework.WindowTitleBar.ExitFullscreen", "Exit Fullscreen");
 constexpr WindowButtonRole ButtonOrder[ButtonCount] = {
     WindowButtonRole::Minimize, WindowButtonRole::Maximize, WindowButtonRole::Close};
 
@@ -94,11 +96,11 @@ Result<void> WindowTitleBar::AttachToolTip(WindowControlButton& button,
     // 최대화 버튼의 글자는 열 때의 상태(최대화 중이면 "Restore Down")를 따른다.
     return button.SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
         [this, &button, role]() noexcept -> Result<SharedPtr<Element>> {
-            const StringView text = role == WindowButtonRole::Minimize ? MinimizeToolTip
-                                    : role == WindowButtonRole::Close  ? CloseToolTip
-                                    : button.IsFullscreen()            ? ExitFullscreenToolTip
-                                    : button.IsMaximized()             ? RestoreToolTip
-                                                                       : MaximizeToolTip;
+            const TextLiteral& text = role == WindowButtonRole::Minimize ? MinimizeToolTip
+                                      : role == WindowButtonRole::Close  ? CloseToolTip
+                                      : button.IsFullscreen()            ? ExitFullscreenToolTip
+                                      : button.IsMaximized()             ? RestoreToolTip
+                                                                         : MaximizeToolTip;
             auto label = makeLabel_.Execute(
                 text, FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()).text.font);
             if (!label) {

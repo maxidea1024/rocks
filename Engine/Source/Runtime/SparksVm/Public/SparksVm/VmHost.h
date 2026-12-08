@@ -249,6 +249,17 @@ public:
     // 그 연결 하나가 없어졌다(원천 변경·Detach·격리 구독자·reload 확정·CloseSession·
     // DisconnectPublisher). VM을 다시 부르지 않는다.
     virtual void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept;
+
+    // ---- ScriptRuntime 13장 EI3d2d(17.6절) — 기본 구현은 None(아무것도 하지 않는다). ----
+    // Sparks가 선언한 이벤트(정규 key 경로가 비지 않은 것)를 `EMIT`이 큐에 넣기 **전에** 부른다(C++
+    // 구독자 동기 전달 — d2-D6). call의 창은 인자만이다: Scalar·Buf는 `EMIT` 창, Ref는 발행자(창
+    // Ref 0번)를 뺀 나머지다. publisher는 발행자 Ref 값(0 아님)이고 key는 정규 key다. 결과는 native
+    // 호출과 같다: fault면 그 조각의 fault, call.Fail이면 실행 실패다. 재진입 규칙도 native 호출과
+    // 같다(VM 실행 중 — 수명 통로·Call은 거부, PostNative는 실행 중 길). 돌아온 뒤 VM은 같은
+    // register 창으로 큐에 넣으므로, 이 안에서 register bank를 늘리는 VM 경로(Sparks 함수 실행)를
+    // 부르지 않는다 — 위 거부가 막는다.
+    virtual VmFaultKind OnScriptEventEmitted(VmHostCall& call, uint64 publisher,
+                                             const VmEventKey& key) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

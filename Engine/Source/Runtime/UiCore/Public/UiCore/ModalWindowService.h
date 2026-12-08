@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Core/Math/Vector2.h>
+#include <Localization/Text.h>
 
 namespace rocks::ui {
 
@@ -13,10 +14,12 @@ class Element;
 // 모달 창 번호다(0은 없음).
 using ModalWindowId = uint64;
 
-// 모달 창 요청이다(Docs/Design/UiToolkit 41.3절 — UE SWindow 인자 일부).
+// 모달 창 요청이다(Docs/Design/UiToolkit 41.3절 — UE SWindow 인자 일부). Text를 쥐어 이동
+// 전용이다.
 struct ModalWindowRequest {
-    // 직접 그린 제목 막대의 제목이다(여는 동안만 빌린다).
-    StringView title{};
+    // 창 제목이다(OS 제목과 직접 그린 제목 막대 — 창이 쥐고 언어가 바뀌면 다시 푼다, Docs/Design/
+    // Localization 9.2b절 LZ2b5). 무효면 제목이 없다.
+    Text title{};
     // client 크기다. 0(두 축 모두)이면 내용 원하는 크기에 맞춘다(UE ESizingRule::Autosized —
     // minSize· maxSize로 자른다, 0이면 그 축 제한 없음).
     Vec2 size{};
@@ -40,7 +43,7 @@ struct ModalWindowRequest {
 // 스레드: 게임 lane에서만 부른다.
 //
 // 사용 예(UiFramework 도우미 경로):
-//   auto opened = OpenModalWindow(*button, {.title = "Save Changes?"}, dialogContent);
+//   auto opened = OpenModalWindow(*button, {.title = SaveChangesTitle}, dialogContent);
 //   if (opened) { id_ = opened.Value(); }
 //   ...
 //   (Result 확인) CloseModalWindow(*button, id_);
