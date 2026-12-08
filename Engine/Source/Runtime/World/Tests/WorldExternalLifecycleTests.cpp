@@ -112,6 +112,9 @@ struct Control {
     ExternalLifecycleCall lastTick;
     // 참이면 C++ 생성자가 무효한 interval을 둔다(클래스 Tick 기본값의 무효 결과 시험).
     bool invalidCtorInterval = false;
+    // 통로 Tick 안에서 자기 외부 Tick을 멈춘다(스크립트 bridge가 진입 끝에 부르는 자리)와 그 결과.
+    char stopInTick = '\0';
+    Result<void> stopResult = Result<void>::Success();
 };
 
 Control control;
@@ -279,6 +282,10 @@ Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps&, Ob
         Record(tag, 'U');
         control.lastTickDelta = call.deltaSeconds;
         control.lastTick = call;
+        if (control.stopInTick == tag) {
+            control.stopResult = control.world->StopExternalTicks(handle);
+        }
+
         if (control.errorTick == tag) {
             return Result<Outcome>::Failure(ErrorCode::InvalidArgument);
         }
@@ -1331,6 +1338,121 @@ TEST(ExternalLifecycle_TickDefaultsInvalidAndAdopt) {
     CHECK(stored.phase == TickPhase::PrePhysics);
     CHECK(stored.priority == 0);
     CHECK(stored.intervalSeconds == 0.0);
+    REQUIRE(world.Shutdown());
+}
+
+// 외부 Tick 중지(EI3b2 D5): 통로 Tick만 원한 등록은 빠지고 C++ Tick 등록은 남아 C++ hook만 돈다.
+// Tick 켜고 끄기·phase 바꾸기·비활성화 → 활성화가 통로 Tick을 되살리지 않는다. 저장된 Tick 설정은
+// 그대로다. 시작 전에 멈춘 객체는 시작 등록이 표지를 본다.
+TEST(ExternalLifecycle_StopExternalTicks) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    const uint32 base = world.Stats().ticks.registered;
+    auto both = fixture.SpawnWith(Kind::ActorTick, 'a', WantTick);
+    auto pathOnly = fixture.Spawn(Kind::ActorTick, 'b');
+    REQUIRE(both && pathOnly);
+    auto part = fixture.AddComponent(pathOnly.Value(), Kind::ComponentTick, 'c');
+    REQUIRE(part);
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 3);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("auaUbUcU"));
+
+    REQUIRE(world.StopExternalTicks(both.Value()));
+    REQUIRE(world.StopExternalTicks(pathOnly.Value()));
+    REQUIRE(world.StopExternalTicks(part.Value()));
+    REQUIRE(world.StopExternalTicks(part.Value())); // 이미 멈췄다 — 성공
+    CHECK(world.Stats().ticks.registered == base + 1);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("au"));
+
+    // Tick 재등록 경로가 되살리지 않는다.
+    REQUIRE(world.With<Actor>(pathOnly.Value(), [](Actor& value) noexcept {
+        CHECK(value.SetTickEnabled(false).IsOk());
+        CHECK(value.SetTickEnabled(true).IsOk());
+    }));
+    REQUIRE(world.SetTickPhase(pathOnly.Value(), TickPhase::PostPhysics));
+    REQUIRE(world.SetTickPhase(part.Value(), TickPhase::PreRender));
+    REQUIRE(fixture.SetEnabled(part.Value(), false));
+    REQUIRE(fixture.SetEnabled(pathOnly.Value(), false));
+    REQUIRE(fixture.SetEnabled(pathOnly.Value(), true));
+    REQUIRE(fixture.SetEnabled(part.Value(), true));
+    REQUIRE(fixture.SetEnabled(both.Value(), false));
+    REQUIRE(fixture.SetEnabled(both.Value(), true));
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 1);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("au"));
+    const TickSettings stored = StoredTicks(world, pathOnly.Value());
+    CHECK(stored.phase == TickPhase::PostPhysics && !stored.tick);
+
+    // 시작 전에 멈춘 Actor는 통로 Tick을 등록하지 않는다.
+    nextTag = 'd';
+    auto early = world.SpawnActorDeferred(KindId(Kind::ActorTick));
+    REQUIRE(early);
+    REQUIRE(world.StopExternalTicks(early.Value()));
+    REQUIRE(world.FinishSpawning(early.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 1);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("au"));
+
+    // 회수된 객체·World 밖 handle.
+    REQUIRE(world.DestroyActor(early.Value()));
+    REQUIRE(fixture.Tick());
+    const ErrorCode gone = world.StopExternalTicks(early.Value()).Error();
+    CHECK(gone == ErrorCode::StaleHandle || gone == ErrorCode::Destroyed);
+    CHECK(world.StopExternalTicks(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
+    REQUIRE(world.Shutdown());
+}
+
+// 통로 Tick 안에서 자기 외부 Tick을 멈춰도(Tick dispatch 중 재등록) C++ Tick은 그 프레임과 뒤
+// 프레임마다 한 번이다. 파괴 대기 객체를 멈추는 것은 성공이고 등록을 다시 만들지 않는다. 통로만
+// 원한 Tick 객체의 SetTickPriority는 저장된 hook 비트·tickWhenPaused를 바꾸지 않는다(b2d 정정).
+TEST(ExternalLifecycle_StopExternalTicksInsideTick) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto both = fixture.SpawnWith(Kind::ActorTick, 'a', WantTick);
+    REQUIRE(both);
+    REQUIRE(fixture.Tick());
+    control.stopInTick = 'a';
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("auaU"));
+    CHECK(control.stopResult.IsOk());
+    control.stopInTick = '\0';
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        ResetLog();
+        REQUIRE(fixture.Tick());
+        CHECK(LogIs("au"));
+    }
+
+    auto doomed = fixture.Spawn(Kind::ActorTick, 'b');
+    REQUIRE(doomed);
+    REQUIRE(fixture.Tick());
+    const uint32 registered = world.Stats().ticks.registered;
+    REQUIRE(world.DestroyActor(doomed.Value()));
+    CHECK(world.StopExternalTicks(doomed.Value()).IsOk());
+    CHECK(world.Stats().ticks.registered <= registered);
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(doomed.Value()));
+
+    auto pathOnly = fixture.Spawn(Kind::ActorTick, 'c');
+    REQUIRE(pathOnly);
+    REQUIRE(fixture.Tick());
+    REQUIRE(world.SetTickPriority(pathOnly.Value(), 5));
+    REQUIRE(world.SetTickInterval(pathOnly.Value(), Frame));
+    const TickSettings stored = StoredTicks(world, pathOnly.Value());
+    CHECK(!stored.tick && !stored.fixedTick && !stored.lateTick && !stored.tickWhenPaused);
+    CHECK(stored.priority == 5 && stored.intervalSeconds == Frame);
     REQUIRE(world.Shutdown());
 }
 

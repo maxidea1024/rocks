@@ -231,7 +231,9 @@ void World::ProcessStarts() noexcept {
         TickSettings settings;
         bool tickEnabled = false;
         uint8 externalOnly = 0;
-        const uint16 hooks = updated != nullptr ? updated->externalHooks : uint16{0};
+        const uint16 hooks = updated != nullptr ? LiveExternalHooks(updated->externalHooks,
+                                                                    updated->externalTicksStopped)
+                                                : uint16{0};
         auto read = With<Actor>(actor, [&](Actor& value) noexcept {
             settings = EffectiveTickSettings(hooks, value.tickSettings_, externalOnly);
             tickEnabled = value.tickEnabled_;

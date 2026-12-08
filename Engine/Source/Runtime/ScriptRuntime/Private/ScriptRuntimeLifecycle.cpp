@@ -397,6 +397,8 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
         startsDone_.Clear();
     }
 
+    // 위 순회 안의 중첩 진입이 낸 기록까지 한 번에 알린다(관찰자는 VM을 부르지 않는다).
+    NotifyTickStops();
     lifecycleDepth_ = 0;
     // 진입 표지를 내린 뒤 경계를 닫는다: World가 여기서 지연 변경을 적용할 수 있고(창 밖 진입),
     // 그 hook이 다시 부르는 수명 통로는 새 바깥 진입이다.
@@ -407,6 +409,39 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
         openEntryContext_ = nullptr;
         end(context);
     }
+}
+
+void ScriptRuntime::NotifyTickStops() noexcept {
+    // 바깥 진입(객체 Tick 하나하나)마다 오는 자리라 기록이 없으면 바로 돌아간다.
+    if (!session_.HasStateChanges()) {
+        return;
+    }
+
+    sparks::VmStateChanges changes;
+    session_.TakeStateChanges(changes);
+    if (tickStopObserver_ == nullptr) {
+        return;
+    }
+
+    for (uint32 at = 0; at < changes.count; ++at) {
+        tickStopObserver_(tickStopObserverUser_, host_.FromVm(changes.handles[at]));
+    }
+
+    if (changes.overflowed == 0) {
+        return;
+    }
+
+    // 넘친 기록은 누구인지 모른다: 붙은 instance 중 Normal이 아닌 것을 모두 알린다(이미 알린 객체가
+    // 다시 와도 받는 쪽은 그대로 둔다). 관찰자는 이 표를 바꾸지 않는다.
+    Log::Info(LogScriptLifecycle,
+              "Sparks state change record overflowed by {Count}; scanning all script instances "
+              "for stopped ticks",
+              changes.overflowed);
+    instances_.ForEach([this](const uint64& vm, InstanceState& state) noexcept {
+        if (session_.StateOf(session_.Find(vm)) != sparks::VmSession::InstanceState::Normal) {
+            tickStopObserver_(tickStopObserverUser_, state.object);
+        }
+    });
 }
 
 Result<void> ScriptRuntime::BeginFrame() noexcept {

@@ -102,6 +102,8 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     runtime_->SetStartObserver(&OnStartCompleted, &world);
+    // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 뺀다(EI3b2 D5 — C++ Tick은 남는다).
+    runtime_->SetTickStopObserver(&OnTicksStopped, &world);
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, &world);
@@ -140,6 +142,7 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
     runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
     runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
     runtime_->SetStartObserver(nullptr, nullptr);
+    runtime_->SetTickStopObserver(nullptr, nullptr);
     runtime_.Reset();
     world_ = nullptr;
     return Result<void>::Success();
@@ -153,6 +156,18 @@ void ScriptSession::OnStartCompleted(void* user, ObjectHandle handle) noexcept {
         Log::Error(LogScriptWorld,
                    "World {World} refused the completed script Start of slot {Slot}: {Error}",
                    world.Name(), handle.slot, ErrorCodeName(completed.Error()));
+    }
+}
+
+void ScriptSession::OnTicksStopped(void* user, ObjectHandle handle) noexcept {
+    World& world = *static_cast<World*>(user);
+    // 이미 파괴·회수된 객체는 멈출 Tick이 없다. 그 밖은 bridge 버그이거나 다른 World의 handle이다.
+    auto stopped = world.StopExternalTicks(handle);
+    if (!stopped && stopped.Error() != ErrorCode::StaleHandle &&
+        stopped.Error() != ErrorCode::Destroyed) {
+        Log::Warning(LogScriptWorld,
+                     "World {World} could not stop the script ticks of slot {Slot}: {Error}",
+                     world.Name(), handle.slot, ErrorCodeName(stopped.Error()));
     }
 }
 

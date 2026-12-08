@@ -313,6 +313,8 @@ private:
     ROCKS_NATIVE() bool externalDecoded_ = false;
     // 타입이 선언한 통로 hook 비트의 사본이다(Awake 때 — Tick 실행이 타입을 다시 읽지 않게).
     ROCKS_NATIVE() uint16 externalHooks_ = 0;
+    // 통로 Tick 계열을 멈췄다(World::StopExternalTicks — 저장하지 않는다, EI3b2 D5).
+    ROCKS_NATIVE() bool externalTicksStopped_ = false;
     // 있는 시스템 상태와 다시 만들 표시다(종류마다 비트).
     ROCKS_NATIVE() uint8 systemStates_ = 0;
     ROCKS_NATIVE() uint8 dirtySystemStates_ = 0;

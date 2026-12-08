@@ -500,6 +500,10 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                                             kind == BytecodeHookKind::Validate;
                     if (tickKind) {
                         RecordFault(result.fault, instance);
+                        if (!instances_[instance].ticksStopped) {
+                            NoteStateChange(instance);
+                        }
+
                         instances_[instance].ticksStopped = true;
                         instances_[instance].tickStopModule = result.fault.module;
                         instances_[instance].tickStopGeneration =
@@ -1204,6 +1208,7 @@ Result<void> VmSession::CloseSession() noexcept {
     destroys_.Clear();
     deliveries_.Clear(); // 모듈 포인터를 남기지 않는다(닫은 뒤 모듈을 먼저 놓아도 된다)
     faults_.Clear();
+    stateChanges_ = VmStateChanges{};
     execution_.logs_.Clear();
     execution_.logText_.Clear();
     execution_.Unwind();
@@ -1275,11 +1280,33 @@ void VmSession::Isolate(uint32 instance) noexcept {
 
     entry.isolated = true;
     entry.enabled = false;
+    NoteStateChange(instance);
     CancelExecutions(instance, true);
     ReleaseHeldFields(instance);
     Disconnect(instance);
     DropWrites(instance);
     EndEventWaits(entry.handle);
+}
+
+void VmSession::NoteStateChange(uint32 instance) noexcept {
+    if (stateChanges_.count == VmSessionMaxStateChanges) {
+        ++stateChanges_.overflowed;
+        return;
+    }
+
+    stateChanges_.handles[stateChanges_.count++] = instances_[instance].handle;
+}
+
+void VmSession::TakeStateChanges(VmStateChanges& out) noexcept {
+    // 쓴 칸만 옮기고 수만 지운다(배열을 지우지 않는다 — 앞 count개만 유효하다).
+    for (uint32 at = 0; at < stateChanges_.count; ++at) {
+        out.handles[at] = stateChanges_.handles[at];
+    }
+
+    out.count = stateChanges_.count;
+    out.overflowed = stateChanges_.overflowed;
+    stateChanges_.count = 0;
+    stateChanges_.overflowed = 0;
 }
 
 VmLimits VmSession::FragmentLimits(bool teardown) const noexcept {

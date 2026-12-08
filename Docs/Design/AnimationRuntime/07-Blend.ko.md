@@ -2,7 +2,7 @@
 
 pose를 가중 섞기하고 additive를 만들고 적용한다. UE `FAnimationRuntime`(`E/Private/Animation/AnimationRuntime.cpp`)의 `BlendPosesTogether`(364)·`BlendTwoPosesTogether`(509)·`BlendTwoPosesTogetherPerBone`(553)·`ConvertTransformToAdditive`(1109)·`ConvertPoseToMeshRotation`(1150)·`ConvertMeshRotationPoseToLocalSpace`(1181)·`AccumulateAdditivePose`(1263–1340)와 `FTransform` 섞기 도우미(`C/Public/Math/TransformVectorized.h` — `operator*(ScalarRegister)` 516, `Accumulate` 1005, `AccumulateWithShortestRotation` 1060, `AccumulateWithAdditiveScale` 1091, `BlendFromIdentityAndAccumulate` 1163)에 대응한다.
 
-AR4는 넷으로 나눈다: AR4a pose 섞기·additive 변환·적용(이 장 7.1–7.5), AR4b additive 클립 평가(기준 pose 종류 넷·root motion scale 보정 — 7.6), AR4c 커브 값 묶음·섞기·additive(7.7), AR4d 가중 root motion 누적(7.8). AR4b–d는 각 단계에서 이 장에 명세를 더한다.
+AR4는 다섯으로 나눈다: AR4a pose 섞기·additive 변환·적용(이 장 7.1–7.5), AR4b additive 클립 평가(기준 pose 종류 넷·root motion scale 보정 — 7.6), AR4c 커브 값 묶음·섞기·additive(7.7), AR4d 가중 root motion 누적(7.8), AR4e 가지 마스크(7.9). AR4b–e는 각 단계에서 이 장에 명세를 더한다.
 
 ## 7.1 공통 규칙
 
@@ -69,10 +69,10 @@ UE `AccumulateAdditivePose`:
 ## 7.5 시험(AR4a)
 
 - 섞기: 둘·셋 가중(이동·scale 선형, 회전 최단 경로 — 반대 부호 quaternion), 하나면 정규화 안 함(w = 0.5 → 회전 길이 0.5), 같은 버퍼, 목록 밖 칸 그대로.
-- 본별: 전체·0·중간 가중, 1e-5 경계.
+- 본별: 전체·0·중간 가중, 1e-5 경계, 중간 가중의 반대 부호 quaternion. 가중치 모두 0이면 회전 항등.
 - additive 만들기: 손 계산(회전 차·이동 차·scale 비 − 1·scale 0 → −1), 만든 뒤 적용(전체 가중)하면 target이 돌아옴(local·mesh 공간).
 - mesh 회전 변환: 사슬 세 본, 왕복이 원래 값.
-- 적용: 부분 가중(BlendFromIdentity — 손 계산), 가중 0(정규화만), mesh 공간(부모 회전이 자식 additive 축을 바꾸는 경우 손 계산).
+- 적용: 부분 가중(BlendFromIdentity — 손 계산), 가중 0(정규화만), mesh 공간(부모 회전이 자식 additive 축을 바꾸는 경우 손 계산 — 전체·부분 가중). additive 만들기는 target scale 0 성분·비단위 회전 입력도 본다.
 
 ## 7.6 AR4b — additive 클립 평가(예정)
 
@@ -85,3 +85,7 @@ UE `GetBonePose_Additive`·`GetBonePose_AdditiveMeshRotationOnly`·`GetAdditiveB
 ## 7.8 AR4d — 가중 root motion 누적(예정)
 
 UE `FRootMotionMovementParams::AccumulateWithBlend`·`MakeUpToFullWeight`.
+
+## 7.9 AR4e — 가지 마스크(예정)
+
+가지 필터(본 이름·깊이)에서 본별 가중과 pose 번호를 만들고(UE `FAnimationRuntime::CreateMaskWeights`·`UpdateDesiredBoneWeight`), 여러 pose를 본별로 섞는다(UE `BlendPosesPerBoneFilter` — mesh 공간 회전·scale 섞기 선택, 커브 섞기 방식). AR4a의 `BlendTwoPosesPerBone`은 이미 만든 본별 가중을 받는 바탕이다.

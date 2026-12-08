@@ -322,10 +322,71 @@ class PacedRig : Actor {
         Ticks = Ticks + 1;
     }
 }
+
+// 격리 bridge(ScriptRuntime 12장 15절 b2-D5). Tick hook 자리는 정지할 수 있는 Pulse로 바꾼다: TickFault면
+// 그 Tick이 fault(Tick 중지), LateFault면 다음 프레임 재개에서 fault(격리 창 — 세 번째에 격리). Bounce면
+// Enable·Disable hook이 반대 SetEnabled를 내는 사슬이다. Trace: Enable 2, Disable 5, Destroy 6.
+class Faulter : Actor {
+    var Trace: int = 0;
+    var Ticks: int = 0;
+    var Bounces: int = 0;
+    var TickFault = false;
+    var LateFault = false;
+    var Bounce = false;
+    var Notes: int = 0;
+
+    on Enable() {
+        if (Bounce) {
+            Bounces = Bounces + 1;
+            _ = SetEnabled(false);
+        } else {
+            Trace = Trace * 10 + 2;
+        }
+    }
+
+    on Disable() {
+        if (Bounce) {
+            Bounces = Bounces + 1;
+            _ = SetEnabled(true);
+        } else {
+            Trace = Trace * 10 + 5;
+        }
+    }
+
+    on Tick() {
+    }
+
+    async fn Pulse() {
+        Ticks = Ticks + 1;
+        if (TickFault) {
+            Notes = Trip();
+        }
+        if (LateFault) {
+            await NextTick();
+            Notes = Trip();
+        }
+    }
+
+    fn Trip(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    fn TripDestroy(): int {
+        return int(uint8(Ticks - Ticks - 1));
+    }
+
+    // 격리 instance의 Destroy hook이 도는지 fault 위치(TripDestroy)로 알린다.
+    on Destroy() {
+        Trace = Trace * 10 + 6;
+        if (LateFault) {
+            Notes = TripDestroy();
+        }
+    }
+}
 )";
 
-// Program의 클래스 수다(Mover·Spinner·Rig·Bomber·Pacer·PacedRig).
-constexpr uint32 ProgramClassCount = 6;
+// Program의 클래스 수다(Mover·Spinner·Rig·Bomber·Pacer·PacedRig·Faulter).
+constexpr uint32 ProgramClassCount = 7;
 constexpr TypeId MoverType{0, 0x701};
 constexpr TypeId SpinnerType{0, 0x702};
 constexpr TypeId RigType{0, 0x703};
@@ -361,6 +422,13 @@ constexpr Guid BomberLateSeenId{0, 0x75a};
 constexpr Guid BomberDimSeenId{0, 0x75b};
 constexpr Guid BomberDimPartId{0, 0x75e};
 constexpr Guid BomberBlastOnStartId{0, 0x75f};
+constexpr TypeId FaulterType{0, 0x707};
+constexpr Guid FaulterTraceId{0, 0x771};
+constexpr Guid FaulterTicksId{0, 0x772};
+constexpr Guid FaulterBouncesId{0, 0x773};
+constexpr Guid FaulterTickFaultId{0, 0x774};
+constexpr Guid FaulterLateFaultId{0, 0x775};
+constexpr Guid FaulterBounceId{0, 0x776};
 constexpr Guid PacedTicksId{0, 0x741};
 constexpr Guid PacedPartId{0, 0x742};
 
@@ -406,7 +474,15 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Bomber.Notes", "id": "0000000000000000000000000000075d", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Bomber.DimPart", "id": "0000000000000000000000000000075e", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Bomber.BlastOnStart", "id": "0000000000000000000000000000075f", "aliases": [], "retired": false },
-{ "kind": "subobject", "name": "Game/Main.PacedRig.Part", "id": "00000000000000000000000000000742", "aliases": [], "retired": false }
+{ "kind": "subobject", "name": "Game/Main.PacedRig.Part", "id": "00000000000000000000000000000742", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Faulter", "id": "00000000000000000000000000000707", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Trace", "id": "00000000000000000000000000000771", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Ticks", "id": "00000000000000000000000000000772", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Bounces", "id": "00000000000000000000000000000773", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.TickFault", "id": "00000000000000000000000000000774", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.LateFault", "id": "00000000000000000000000000000775", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Bounce", "id": "00000000000000000000000000000776", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faulter.Notes", "id": "00000000000000000000000000000777", "aliases": [], "retired": false }
 ] })json";
 
 // Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
@@ -537,11 +613,25 @@ struct Fixture {
             return FailWith("compile", compiled.FirstDiagnostic());
         }
 
+        if (!ReplaceHook("Mover", sparks::BytecodeHookKind::Start, "Mover.Hold")) {
+            return FailWith("hook", "Mover Start");
+        }
+
+        if (!ReplaceHook("Faulter", sparks::BytecodeHookKind::Tick, "Faulter.Pulse")) {
+            return FailWith("hook", "Faulter Tick");
+        }
+
+        return true;
+    }
+
+    // klass의 kind hook 함수를 function(정지할 수 있는 async 함수)으로 바꾼다.
+    bool ReplaceHook(const char* klass, sparks::BytecodeHookKind kind,
+                     const char* function) noexcept {
         auto& hooks = const_cast<sparks::BytecodeModule*>(module)->hooks;
-        const sparks::BytecodeClass& mover = module->classes[ClassNamed(*module, "Mover")];
-        for (uint32 hook = mover.firstHook; hook < mover.firstHook + mover.hookCount; ++hook) {
-            if (hooks[hook].kind == sparks::BytecodeHookKind::Start) {
-                hooks[hook].function = FunctionNamed(*module, "Mover.Hold");
+        const sparks::BytecodeClass& entry = module->classes[ClassNamed(*module, klass)];
+        for (uint32 hook = entry.firstHook; hook < entry.firstHook + entry.hookCount; ++hook) {
+            if (hooks[hook].kind == kind) {
+                hooks[hook].function = FunctionNamed(*module, function);
                 return true;
             }
         }
@@ -1328,6 +1418,162 @@ TEST(ScriptWorld_RequestDestroyOutsideWorldWarns) {
     CHECK(world.IsPendingDestroy(actor.Value()));
     REQUIRE(fixture.Tick());
     CHECK(!world.HasActor(actor.Value()));
+    CHECK(logs.Warnings() == 1);
+}
+
+// function 위치의 fault 기록 횟수다(없으면 0).
+uint64 FaultCount(Fixture& fixture, const char* function) noexcept {
+    const uint32 index = FunctionNamed(*fixture.module, function);
+    uint64 count = 0;
+    for (const sparks::VmSession::FaultRecord& record :
+         fixture.session.Runtime()->Session().Faults()) {
+        count += record.function == index ? record.count : 0;
+    }
+
+    return count;
+}
+
+// Actor의 Tick 켜고 끄기·phase 바꾸기·비활성화 → 활성화(외부 Tick 재등록 경로 모두)를 낸다.
+void ReviveTicks(World& world, ObjectHandle actor) noexcept {
+    CHECK(world.With<Actor>(actor, [](Actor& value) noexcept {
+        CHECK(value.SetTickEnabled(false).IsOk());
+        CHECK(value.SetTickEnabled(true).IsOk());
+    }));
+    CHECK(world.SetTickPhase(actor, TickPhase::PostPhysics).IsOk());
+    CHECK(world.With<Actor>(actor, [](Actor& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(world.With<Actor>(actor, [](Actor& value) noexcept { return value.SetEnabled(true); }));
+}
+
+// Tick hook fault는 VM Tick 중지이고 bridge가 World 외부 Tick 등록을 뺀다(b2-D5 — C++ Tick이 남는
+// 것은 World ExternalLifecycle_StopExternalTicks). Tick 재등록 경로가 되살리지 않고, Tick 중지는
+// 격리가 아니라 Disable·Enable hook은 돈다.
+TEST(ScriptWorld_TickFaultStopsExternalTicks) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const uint32 base = world.Stats().ticks.registered;
+    auto faulter = world.SpawnActor(FaulterType);
+    REQUIRE(faulter);
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 1);
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTicksId, 1));
+
+    REQUIRE(fixture.WriteBool(faulter.Value(), FaulterTickFaultId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTicksId, 2));
+    CHECK(FaultCount(fixture, "Faulter.Trip") == 1);
+    CHECK(world.Stats().ticks.registered == base);
+
+    ReviveTicks(world, faulter.Value());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base);
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTicksId, 2));
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTraceId, 252));
+    CHECK(FaultCount(fixture, "Faulter.Trip") == 1);
+    CHECK(!logs.Contains("could not stop"));
+}
+
+// 격리 창의 세 번째 fault(재개된 Tick 실행)는 격리이고 bridge가 외부 Tick 등록을 뺀다(b2-D5). 격리
+// 뒤 비활성화 → 활성화에 Disable·Enable hook이 없고, 파괴 때 Destroy hook은 한 번 돈다.
+TEST(ScriptWorld_IsolationStopsExternalTicks) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const uint32 base = world.Stats().ticks.registered;
+    auto faulter = world.SpawnActor(FaulterType);
+    REQUIRE(faulter);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.WriteBool(faulter.Value(), FaulterLateFaultId, true));
+    // 프레임마다 Tick(PrePhysics)이 정지하고 다음 프레임 재개 단계(ScriptResume — PostPhysics
+    // 시작)에서 fault한다: 세 번째 fault는 넷째 프레임의 Tick 뒤라 Tick 횟수는 처음 1 + 넷이다.
+    constexpr uint32 Frames = sparks::VmSession::IsolationFaults + 1;
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        REQUIRE(fixture.Tick());
+    }
+
+    CHECK(FaultCount(fixture, "Faulter.Trip") == sparks::VmSession::IsolationFaults);
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTicksId, 1 + Frames));
+    CHECK(world.Stats().ticks.registered == base);
+
+    ReviveTicks(world, faulter.Value());
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base);
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTicksId, 1 + Frames));
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTraceId, 2));
+
+    REQUIRE(world.DestroyActor(faulter.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!world.HasActor(faulter.Value()));
+    CHECK(FaultCount(fixture, "Faulter.TripDestroy") == 1);
+    CHECK(!logs.Contains("could not stop"));
+}
+
+// 한 진입(재개 단계) 안에서 VM 기록 상한(VmSessionMaxStateChanges)보다 많은 instance가 격리되면
+// ScriptRuntime이 instance 표를 훑어 넘친 객체까지 모두 외부 Tick을 멈춘다(b2-D5 넘침 — Info).
+TEST(ScriptWorld_StateChangeOverflowScansInstances) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const uint32 base = world.Stats().ticks.registered;
+    constexpr uint32 Count = sparks::VmSessionMaxStateChanges + 6;
+    ObjectHandle faulters[Count];
+    for (ObjectHandle& faulter : faulters) {
+        auto spawned = world.SpawnActor(FaulterType);
+        REQUIRE(spawned);
+        faulter = spawned.Value();
+    }
+
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + Count);
+    for (const ObjectHandle faulter : faulters) {
+        REQUIRE(fixture.WriteBool(faulter, FaulterLateFaultId, true));
+    }
+
+    // 모두 같은 프레임에 정지·재개하므로 세 번째 fault 프레임의 재개 단계 하나가 모두 격리한다.
+    for (uint32 frame = 0; frame < sparks::VmSession::IsolationFaults + 1; ++frame) {
+        REQUIRE(fixture.Tick());
+    }
+
+    CHECK(FaultCount(fixture, "Faulter.Trip") ==
+          uint64{Count} * sparks::VmSession::IsolationFaults);
+    CHECK(world.Stats().ticks.registered == base);
+    REQUIRE(fixture.Tick());
+    CHECK(
+        fixture.IntIs(faulters[Count - 1], FaulterTicksId, 2 + sparks::VmSession::IsolationFaults));
+    CHECK(!logs.Contains("could not stop"));
+}
+
+// Disable·Enable hook이 서로 반대 SetEnabled를 내는 스크립트 사슬은 한 번에 64 round까지 적용하고
+// 나머지를 넘긴다(b2a 상한 — 넘김 Warning 한 번). 사슬을 끊으면 넘긴 요청이 적용된다.
+TEST(ScriptWorld_EnableChainCarriesOver) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto faulter = world.SpawnActor(FaulterType);
+    REQUIRE(faulter);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.WriteBool(faulter.Value(), FaulterBounceId, true));
+    // 진입 밖 C++ 비활성화는 즉시: 그 Disable hook의 켜기 요청부터 적용 루프가 64 round 돈다.
+    REQUIRE(world.With<Actor>(faulter.Value(),
+                              [](Actor& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(fixture.IntIs(faulter.Value(), FaulterBouncesId, 1 + World::MaxChangeApplyRounds));
+    CHECK(world.DeferredChangeCount() == 1);
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Contains("DeferredChangesCarried"));
+
+    REQUIRE(fixture.WriteBool(faulter.Value(), FaulterBounceId, false));
+    REQUIRE(world.Settle());
+    CHECK(world.DeferredChangeCount() == 0);
+    CHECK(fixture.IntIs(faulter.Value(), FaulterTraceId, 22));
     CHECK(logs.Warnings() == 1);
 }
 
