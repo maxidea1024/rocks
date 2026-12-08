@@ -28,6 +28,9 @@ constexpr TextLiteral DeleteMessageText =
 constexpr TextLiteral DeleteReferencedText =
     Loc("AssetBrowser.Delete.Referenced", "Other assets still reference them:");
 constexpr TextLiteral DeleteMoreText = Loc("AssetBrowser.Delete.More", "and {Count} more");
+constexpr TextLiteral DeleteEngineText =
+    Loc("AssetBrowser.Delete.Engine",
+        "Engine content can be used by other projects. Their references cannot be checked here.");
 constexpr TextLiteral DeleteWarningText =
     Loc("AssetBrowser.Delete.Warning",
         "Aliases to these assets are removed, so references through old paths stay broken even "
@@ -213,6 +216,10 @@ AssetBrowserDialogPrompter::MakeDeleteContent(const AssetBrowserDeletePrompt& pr
         }
     }
 
+    if (added && prompt.engine) {
+        added = add(DeleteEngineText, ParagraphGap);
+    }
+
     if (added) {
         added = add(DeleteWarningText, ParagraphGap);
     }
@@ -224,8 +231,8 @@ AssetBrowserDialogPrompter::MakeDeleteContent(const AssetBrowserDeletePrompt& pr
 void AssetBrowserDialogPrompter::ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
                                                DeleteCallback&& onAnswer) noexcept {
     CloseOpen();
-    // 참조자가 남으면 Force Delete만 있다(22.5절 ST8a5b 4).
-    force_ = prompt.IsReferenced();
+    // 참조자가 남거나 /Engine 에셋이 있으면 Force Delete만 있다(22.5절 ST8a5b 4).
+    force_ = prompt.RequiresForce();
     auto content = MakeDeleteContent(prompt);
     auto dialog = SharedPtr<ui::CustomDialog>::TryMake(allocator_, allocator_, shaper_);
     Result<void> shown = !content         ? Result<void>::Failure(content.Error())
@@ -310,6 +317,8 @@ bool AssetBrowserDialogPrompter::ShowMessage(bool error, bool question, const Te
 
 void AssetBrowserDialogPrompter::ConfirmDiscard(usize dirtyCount,
                                                 ConfirmCallback&& onAnswer) noexcept {
+    // 앞 대화상자를 먼저 닫는다(닫힘 처리가 앞 물음에 아니오로 답한다 — 새 콜백을 먹지 않게).
+    CloseOpen();
     pendingConfirm_ = Move(onAnswer);
     const Text message =
         Text::Format(DiscardMessageText, {{"Count", static_cast<int64>(dirtyCount)}});

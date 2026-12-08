@@ -1,5 +1,7 @@
+#include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelDiagnostics.h>
+#include <World/Level.generated.h>
 #include <World/LevelSaveChecks.h>
 #include <World/WorldCreationPermit.h>
 
@@ -7,6 +9,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogLevelAdopt{"LevelAssets"};
 
 // Commit 전 클러스터 가입 상태다(06-World 6.9절).
 struct ClusterJoin {
@@ -89,7 +93,29 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
         }
     }
 
-    return world.AdoptLevel(Move(root), Move(options));
+    auto adopted = world.AdoptLevel(Move(root), Move(options));
+    if (!adopted) {
+        return adopted;
+    }
+
+    // 편입 뒤 배치 기록을 펼친다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절). 배치 실패는 편입
+    // 실패가 아니다(Actor failedActors와 같다). 오류여도 Level은 이미 World에 있으므로(호출자가
+    // 실패로 알면 handle을 잃는다) 원인 로그 뒤 배치 전부를 실패로 센다.
+    LevelAdoption result = adopted.Value();
+    auto spawned = world.SpawnLevelPlacements(result.level);
+    if (spawned) {
+        result.failedPlacements = spawned.Value();
+    } else {
+        usize count = 0;
+        (void)world.With<Level>(result.level,
+                                [&](Level& level) noexcept { count = level.Placements().Size(); });
+        Log::Error(LogLevelAdopt,
+                   "Level {Level} placements could not be expanded ({Count} placements): {Error}",
+                   checks.level.value, count, spawned.Error());
+        result.failedPlacements = static_cast<uint32>(count);
+    }
+
+    return Result<LevelAdoption>::Success(result);
 }
 
 } // namespace rocks

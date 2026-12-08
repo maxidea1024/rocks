@@ -145,7 +145,7 @@ Result<void> EditorAssetSession::Move(StringView source, StringView target,
                                       AssetOperationReport& report) noexcept {
     auto moved = MoveCore(source, target, report);
     if (moved) {
-        Record(AssetOperationKind::Move, source, report);
+        Record(AssetOperationKind::Move, source, false, report);
     }
 
     return moved;
@@ -156,7 +156,7 @@ Result<void> EditorAssetSession::Delete(StringView path, AssetDeleteMode mode,
                                         Span<const AssetId> peers) noexcept {
     auto deleted = DeleteCore(path, mode, report, peers);
     if (deleted) {
-        Record(AssetOperationKind::Delete, path, report);
+        Record(AssetOperationKind::Delete, path, ForcesDelete(mode), report);
     }
 
     return deleted;
@@ -166,7 +166,7 @@ Result<void> EditorAssetSession::Duplicate(StringView source,
                                            AssetOperationReport& report) noexcept {
     auto duplicated = DuplicateCore(source, report);
     if (duplicated) {
-        Record(AssetOperationKind::Duplicate, source, report);
+        Record(AssetOperationKind::Duplicate, source, false, report);
     }
 
     return duplicated;
@@ -617,7 +617,7 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
     return Result<void>::Success();
 }
 
-void EditorAssetSession::Record(AssetOperationKind kind, StringView before,
+void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,
                                 AssetOperationReport& report) noexcept {
     // 되살릴 파일이 없는 삭제(저장하지 않은 새 패키지 등)는 되돌릴 수 없다(22.6절 계약).
     if (kind == AssetOperationKind::Delete && report.trashFile.IsEmpty()) {
@@ -627,6 +627,7 @@ void EditorAssetSession::Record(AssetOperationKind kind, StringView before,
     AssetOperationStep step(*allocator_);
     step.kind = kind;
     step.id = report.id;
+    step.force = force;
     bool filled = false;
     if (auto source = ParseLogicalPath(*allocator_, before); source) {
         filled = static_cast<bool>(step.before.TryAssign(source.Value().Text()));
@@ -842,7 +843,12 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        auto deleted = DeleteCore(step.before.View(), mode, report, peers);
+        // Force로 지운 단계는 다시 할 때도 Force다(사용자가 이미 한 결정 — 리뷰 필수 2).
+        const AssetDeleteMode redoMode = !step.force || ForcesDelete(mode) ? mode
+                                         : DiscardsChanges(mode)
+                                             ? AssetDeleteMode::ForceDiscardChanges
+                                             : AssetDeleteMode::Force;
+        auto deleted = DeleteCore(step.before.View(), redoMode, report, peers);
         if (deleted) {
             step.trashFile = rocks::Move(report.trashFile);
         }
