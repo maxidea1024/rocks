@@ -160,6 +160,14 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
         return Result<ObjectHandle>::Failure(error);
     };
 
+    // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다.
+    auto defaulted = With<Component>(handle, [this, handle](Component& component) noexcept {
+        ApplyExternalTickDefaults(component, handle, component.tickSettings_);
+    });
+    if (!defaulted) {
+        return rollback(defaulted.Error());
+    }
+
     // 타입 규칙·EditorOnly(23.2절) — 등록 전이라 hook을 하나도 부르지 않는다.
     if (auto allowed = CheckComponentRules(actor, handle); !allowed) {
         return rollback(allowed.Error());

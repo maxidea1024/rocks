@@ -240,9 +240,30 @@ private:
                             bool isVar, bool noParameters, bool worldServiceVar) noexcept;
     void CheckAttributeArguments(const CheckContext& context, uint32 declaration, uint32 attribute,
                                  StringView name, uint8 shape) noexcept;
-    // attribute 인자가 숫자(리터럴, 앞의 `-`, 숫자 const 이름)인지다.
-    bool IsAttributeNumber(uint32 module, uint32 expression, bool integer,
-                           bool nonNegative) noexcept;
+    // attribute 인자 숫자(리터럴, 앞의 `-`, 숫자 const 이름)의 값이다. 숫자가 아니거나 integer·
+    // nonNegative 규칙에 맞지 않으면 kind가 None이다(정수 리터럴·const는 Integer, 그 밖은 Float).
+    ConstantValue AttributeNumber(uint32 module, uint32 expression, bool integer,
+                                  bool nonNegative) noexcept;
+
+    // handler 하나의 `@tick` 인자 값이다(EI3b1d — 검사와 같은 해석). flags 비트는 bytecode
+    // BytecodeTick*Set과 같고 phase는 TickPhaseNames 순번(BytecodeTickPhase와 같다)이다. 규칙에
+    // 맞지 않는 인자(검사가 이미 알렸다)는 싣지 않는다. *Node는 그 인자 노드(진단 위치)다.
+    struct TickAttribute {
+        uint8 flags = 0;
+        uint8 phase = 0;
+        double interval = 0.0;
+        int32 priority = 0;
+        uint32 intervalNode = NoNode;
+        uint32 priorityNode = NoNode;
+    };
+
+    TickAttribute TickAttributeOf(uint32 module, uint32 handler) noexcept;
+    // handler 경로가 이름 하나이면 그 이름이다(`on Tick`이면 "Tick" — 아니면 빈 글자).
+    StringView HookNameOf(uint32 module, uint32 handler) const noexcept;
+    // 같은 클래스의 Tick 계열 handler들이 Interval·Priority에 서로 다른 값을 주면 S0623이다(엔진
+    // Tick 설정은 객체 하나에 하나 — EI3b1d).
+    void CheckTickAttributeAgreement(const CheckContext& context,
+                                     Span<const uint32> handlers) noexcept;
     void AnalyzeEffects() noexcept;
     void CollectBodyEffects(uint32 bodyIndex) noexcept;
     void CheckBodyContext(uint32 bodyIndex) noexcept;

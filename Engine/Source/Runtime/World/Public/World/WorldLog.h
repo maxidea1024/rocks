@@ -90,6 +90,9 @@ inline constexpr char DiagDestroyCleanupDeferred[] = "DestroyCleanupDeferred";
 //   (Warning — 객체·hook·오류, ScriptRuntime 11장 14절 EI3b1a).
 //   WorldStats::externalLifecycleFailures.
 inline constexpr char DiagExternalLifecycleFailed[] = "ExternalLifecycleFailed";
+// - ExternalTickDefaultsInvalid: 외부 클래스 Tick 기본값(Sparks `@tick`)을 쓴 결과가 유효한 Tick
+//   설정이 아니라 쓰지 않았다(Warning — 객체·타입, ScriptRuntime 11장 14절 EI3b1d).
+inline constexpr char DiagExternalTickDefaultsInvalid[] = "ExternalTickDefaultsInvalid";
 // - ExternalLifecyclePendingMisuse: Start 밖의 hook이 Pending을, Awake·생성 중 Enable 밖의 hook이
 //   Faulted를 돌려줬다(Error — 통로 계약 위반, Done으로 다룬다).
 inline constexpr char DiagExternalLifecycleContract[] = "ExternalLifecycleContract";

@@ -1,0 +1,36 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content c9dec015dd5084c5146685dacfede1383f4c260546d496b0d9417d150f97f641
+interface 475ba4db4e897dafa89b2245fcb4b747ab86e6089ec8f12ab63c9f50d8015d4f
+t0 = "Pacer.on Tick"
+t1 = "Paced.on Tick"
+t2 = "Paced.on FixedTick"
+t3 = "Paced.on LateTick"
+t4 = "Pacer"
+t5 = "ScriptableComponent"
+t6 = "Paced"
+t7 = "sparks 0.4.0"
+t8 = "Main"
+class0 = Pacer : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+  hook Tick Pacer.on Tick phase=PostPhysics priority=-3
+class1 = Paced : class0 s0 r0 b0
+  hook Tick Paced.on Tick interval=0.25
+  hook FixedTick Paced.on FixedTick interval=0.25 priority=-3
+  hook LateTick Paced.on LateTick
+
+function Pacer.on Tick  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body dd80b032da0eeea24395479451fe8066cbf1be95ca01daa3b8cfecfde36c3a12
+  0000  RET  -    ; 6:5
+
+function Paced.on Tick  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 0d99ea1f0908feb5b86c105d4f59b9d6fdb072245c7d03887a474ec17c625891
+  0000  RET  -    ; 12:5
+
+function Paced.on FixedTick  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 09a70f47798a07afb0929c12cdb827d47556969d891fb54bde3fae02e2ff8084
+  0000  RET  -    ; 16:5
+
+function Paced.on LateTick  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body b690aad3e5e07849a6b3c2d3d28ff462d4b5e4546f97c25e2bdaa5cdd888a796
+  0000  RET  -    ; 19:5
