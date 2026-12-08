@@ -15,6 +15,8 @@ namespace rocks::editor {
 // 파일이라 .json).
 inline constexpr StringView AutosaveDirectoryName = "Autosaves";
 inline constexpr StringView AutosaveRestoreTableName = "PackageRestoreData.json";
+// 복구 표 읽기 상한이다(byte — 넘으면 CorruptData).
+inline constexpr usize AutosaveMaxRestoreTableBytes = 4u * 1024u * 1024u;
 
 // Tick 하나의 결과 상태다.
 enum class AutosaveTickState : uint8 {
@@ -44,17 +46,30 @@ struct AutosaveEntry {
     }
 
     AssetId asset{};
-    // 사본을 쓴 때의 패키지 세대다(같으면 다시 쓰지 않는다).
+    // 사본을 쓴 때의 패키지 handle·세대다(둘 다 같고 사본 경로도 같으면 다시 쓰지 않는다 — 닫고
+    // 다시 연 패키지는 handle이 다르다).
+    ObjectHandle package{};
     uint64 generation = 0;
     String logicalPath;
-    // Saved 기준 상대 경로다("Autosaves/Game/Hero.rasset").
+    // Saved 기준 상대 경로다("Autosaves/Game/Hero.<id>.rasset" — 이름에 id를 넣어 다른 패키지의
+    // 사본과 겹치지 않는다).
     String autosaveFile;
-    // 자동 저장 때의 원래 파일 지문이다(새 패키지는 hasOriginal 거짓 — OpenFromCopy의 original).
+    // 자동 저장 때의 원래 파일 지문이다(새 패키지·파일이 사라진 패키지는 hasOriginal 거짓 —
+    // OpenFromCopy의 original).
     PackageFingerprint original{};
     bool hasOriginal = false;
     DateTime savedAt{};
     // 지난 세션 표에서 이어받은 항목이다(열린 패키지와 묶지 않는다 — ST4e4c).
     bool carried = false;
+};
+
+// 복구 항목 하나의 결과다(Restore).
+struct AutosaveRestoreOutcome {
+    AssetId asset{};
+    // None이면 열었다. 그 밖은 열기 오류다(이어받은 항목이 아니면 NotFound, 열려 있으면
+    // AlreadyExists, 원래 파일이 바뀌었으면 StaleHandle — failure.code StaleAutosave).
+    ErrorCode error = ErrorCode::None;
+    AssetDiagnostic failure;
 };
 
 // 열린 패키지의 자동 저장이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.7절 — UE
@@ -69,6 +84,11 @@ struct AutosaveEntry {
 // 사용 예:
 //   AutosaveService autosave(allocator, set, files, layout);
 //   autosave.AddParticipant(editing.Autosave());
+//   if (auto pending = autosave.LoadRestoreTable(); pending && pending.Value()) {
+//       ... 화면이 carried 항목을 고른다 ...
+//       autosave.Restore(chosen, outcomes);
+//       autosave.Discard(dropped);
+//   }
 //   autosave.Start(DateTime::UtcNow());
 //   ... 셸의 프레임마다 ...
 //   autosave.NoteInteraction(now);          // 입력이 있을 때
@@ -83,7 +103,8 @@ public:
     AutosaveService(const AutosaveService&) = delete;
     AutosaveService& operator=(const AutosaveService&) = delete;
 
-    // 첫 마감을 now + intervalSeconds로 둔다(표는 쓰지 않는다). 오류: 두 번째 호출 InvalidArgument.
+    // 첫 마감을 now + intervalSeconds로 둔다(표는 쓰지 않는다 — LoadRestoreTable을 부르지 않았으면
+    // 표 파일이 있는지만 본다, 있으면 다음 표 쓰기가 덮는다). 오류: 두 번째 호출 InvalidArgument.
     Result<void> Start(DateTime now) noexcept;
 
     bool IsStarted() const noexcept {
@@ -137,6 +158,24 @@ public:
     // 전·Shutdown 뒤 NotReady.
     Result<void> ForgetPackage(AssetId id) noexcept;
 
+    // 지난 세션의 복구 표를 읽는다(19.7절 "ST4e4c 구현 세부"). restoreEnabled 참이면 항목을
+    // 이어받은 항목(carried)으로 두고 항목이 있으면 참이다. 표가 없으면 거짓, restoreEnabled
+    // 거짓(정상 종료)이면 나열된 사본을 지우고 빈 표를 쓰고 거짓이다. 오류: Start 뒤·두 번째 호출
+    // InvalidArgument, 표가 상한을 넘거나 모양·값이 어긋남 CorruptData(Warning 로그 — 항목 없음,
+    // 파일은 그대로), 읽기 IO 오류, 할당 실패.
+    Result<bool> LoadRestoreTable() noexcept;
+
+    // 고른 이어받은 항목을 사본으로 연다(EditorPackageSet::OpenFromCopy). 결과는 ids마다 하나씩
+    // outcomes에 둔다(비운 뒤). 원래 파일이 있던 항목 먼저 id 순, 새 패키지 다음 id 순으로 열고,
+    // 미해결 import 대상이 이번에 연 다른 항목이면 다시 연다. 성공한 항목은 열린 패키지의 자동 저장
+    // 항목이 된다(carried 거짓, 세대 = 연 세대 — 사본은 남는다). 실패한 항목은 그대로다. 열려 있는
+    // 패키지는 셸이 먼저 닫는다(AlreadyExists). 오류: Shutdown 뒤 NotReady, 할당 실패.
+    Result<void> Restore(Span<const AssetId> ids, Array<AutosaveRestoreOutcome>& outcomes) noexcept;
+
+    // 고른 이어받은 항목의 사본을 지우고 항목을 뺀 뒤 표를 쓴다(이어받지 않은 id는 무시). 오류:
+    // Shutdown 뒤 NotReady.
+    Result<void> Discard(Span<const AssetId> ids) noexcept;
+
     // 표를 마지막으로 쓴다: clean이면 restoreEnabled: false(사본은 남긴다), 아니면 지금 표 그대로.
     // 그 뒤 Tick·ForgetPackage는 NotReady다. 표 쓰기 실패는 LastFailure·Warning 로그다. 오류: Start
     // 전·두 번째 호출 NotReady.
@@ -160,12 +199,26 @@ public:
     const AutosaveEntry* FindEntry(AssetId id) const noexcept;
 
 private:
+    // 표 파일을 읽는다(없으면 exists 거짓). 오류: 상한 초과 CorruptData, IO, 할당 실패.
+    Result<void> ReadTableFile(Array<uint8>& bytes, bool& exists) const noexcept;
+    // 표 byte를 검증해 entries(id 순, carried)와 enabled에 둔다. 오류: CorruptData, 할당 실패.
+    Result<void> ParseTable(Span<const uint8> bytes, Array<AutosaveEntry>& entries,
+                            bool& enabled) const noexcept;
+    // 이어받은 항목 entry를 사본으로 연다(실패는 failure — 오류는 그 열기 오류).
+    Result<void> OpenCarried(const AutosaveEntry& entry, AssetDiagnostic& failure) noexcept;
     // id 항목의 자리다(없으면 끼울 자리 — found 거짓).
     usize LowerBound(AssetId id, bool& found) const noexcept;
-    // 패키지 하나의 사본을 쓰고 항목을 갱신한다(실패는 기록 — 오류는 할당 실패뿐).
-    Result<bool> WritePackage(const EditorPackageInfo& info, DateTime now) noexcept;
-    // relative(Saved 기준)의 사본을 지운다(없으면 성공 — 실패는 기록).
-    void DeleteCopy(StringView relative) noexcept;
+    // 패키지의 논리 경로와 사본 상대 경로를 만든다(거짓은 실패를 기록했다 — 오류는 할당 실패뿐).
+    Result<bool> PlanCopy(const EditorPackageInfo& info, String& logical,
+                          String& relative) noexcept;
+    // 패키지 하나의 사본을 쓰고 항목을 갱신한다(owner가 있으면 레벨 사본 — 실패는 기록, 오류는 할당
+    // 실패뿐).
+    Result<bool> WritePackage(const EditorPackageInfo& info, AutosaveParticipant* owner,
+                              String& logical, String& relative, DateTime now) noexcept;
+    // id를 쓰지 않는 까닭을 처음 한 번만 Info로 남긴다. 오류: 할당 실패.
+    Result<void> NoteOnce(AssetId id, StringView reason) noexcept;
+    // relative(Saved 기준)의 사본을 지운다(없으면 성공 — 실패는 기록하고 거짓).
+    bool DeleteCopy(StringView relative) noexcept;
     // 표를 다시 쓴다(restoreEnabled는 enabled — 실패는 기록하고 tableDirty_를 남긴다).
     void WriteTable(bool restoreEnabled) noexcept;
     void RecordFailure(const AssetDiagnostic& failure) noexcept;
@@ -179,7 +232,8 @@ private:
     AutosaveSettings settings_;
     Array<AutosaveParticipant*> participants_;
     Array<AutosaveEntry> entries_;
-    // 읽기 전용·미해결 import로 처음 뺄 때 Info를 남긴 패키지다(id 순 — 한 번만).
+    // 쓰지 않는 까닭(읽기 전용·미해결 import·참여자 없는 레벨·복구 결정 대기)을 Info로 남긴
+    // 패키지다(id 순 — 한 번만).
     Array<AssetId> noted_;
     AssetDiagnostic lastFailure_;
     DateTime nextDue_{};
@@ -191,6 +245,8 @@ private:
     bool tableDirty_ = false;
     // 표 파일을 한 번이라도 썼다(항목이 없고 쓴 적도 없으면 쓰지 않는다).
     bool tableWritten_ = false;
+    // LoadRestoreTable을 불렀다.
+    bool loaded_ = false;
     bool started_ = false;
     bool shutdown_ = false;
 };

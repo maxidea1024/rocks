@@ -16,8 +16,12 @@
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 // 자동 저장 시험이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.7절 "ST4e4b 구현 세부"):
 // 시각을 넘기는 Tick으로 마감 전·사본 쓰기·같은 세대 다시 쓰지 않기·조작·끌기·Transaction·셸 표시
@@ -37,6 +41,7 @@ using editor::AnyRevision;
 using editor::AssetDocument;
 using editor::AssetEditing;
 using editor::AutosaveEntry;
+using editor::AutosaveRestoreOutcome;
 using editor::AutosaveService;
 using editor::AutosaveSettings;
 using editor::AutosaveTickResult;
@@ -53,6 +58,7 @@ namespace {
 constexpr uint64 HeroAutosaveId = 2960;
 constexpr uint64 OtherAutosaveId = 2961;
 constexpr uint64 FreshAutosaveId = 2962;
+constexpr uint64 LevelAutosaveId = 2963;
 // 시험 주기·미룸(초)이다.
 constexpr uint32 TestIntervalSeconds = 60;
 constexpr uint32 TestDelaySeconds = 15;
@@ -88,8 +94,10 @@ struct Scene {
           commands(env.allocator, documents) {
     }
 
-    bool Start(AssetEnv& env) noexcept {
-        if (!project.ready || !project.files.Ready() || !project.Rebuild() || !root.made) {
+    // startService가 거짓이면 AutosaveService를 만들지 않는다(복구 시험이 직접 만든다).
+    bool Start(AssetEnv& env, bool startService = true) noexcept {
+        if (!project.ready || !project.files.Ready() || !project.Rebuild() || !root.made ||
+            !RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules)) {
             return false;
         }
 
@@ -112,6 +120,15 @@ struct Scene {
         }
 
         editing = Move(editingMade.Value());
+        start = DateTime::TryFromUnixSeconds(TestStartUnixSeconds).Value();
+        heroCopy = CopyName("/Game/Auto/Hero", HeroAutosaveId);
+        otherCopy = CopyName("/Game/Auto/Other", OtherAutosaveId);
+        return !startService || (MakeService() && autosave->Start(start));
+    }
+
+    // 새 AutosaveService를 만들어 참여자를 건다(Start는 하지 않는다 — 앞 서비스는 부순다).
+    bool MakeService() noexcept {
+        autosave.Reset();
         auto autosaveMade = UniquePtr<AutosaveService>::TryMake(
             allocator, allocator, *set, project.files, project.layout, TestSettings());
         if (!autosaveMade) {
@@ -119,8 +136,18 @@ struct Scene {
         }
 
         autosave = Move(autosaveMade.Value());
-        start = DateTime::TryFromUnixSeconds(TestStartUnixSeconds).Value();
-        return autosave->AddParticipant(editing->Autosave()) && autosave->Start(start);
+        return static_cast<bool>(autosave->AddParticipant(editing->Autosave()));
+    }
+
+    // 사본 상대 경로다("Autosaves<논리 경로>.<id>.rasset").
+    String CopyName(StringView logical, uint64 id) noexcept {
+        char bytes[64] = {};
+        FixedStringBuilder text(Span<char>(bytes, sizeof(bytes)));
+        (void)text.TryAppendFormat("{}", FixedId(id));
+        String name(allocator);
+        (void)(name.TryAssign("Autosaves") && name.TryAppend(logical) && name.TryAppend(".") &&
+               name.TryAppend(text.View()) && name.TryAppend(".rasset"));
+        return name;
     }
 
     bool CreateSaved(AssetEnv& env, StringView text, uint64 id) noexcept {
@@ -199,13 +226,35 @@ struct Scene {
     EditCommands commands;
     UniquePtr<AssetEditing> editing;
     UniquePtr<AutosaveService> autosave;
+    String heroCopy{allocator};
+    String otherCopy{allocator};
     DateTime start{};
     uint64 requests = 0;
 };
 
-constexpr StringView HeroCopy = "Autosaves/Game/Auto/Hero.rasset";
-constexpr StringView OtherCopy = "Autosaves/Game/Auto/Other.rasset";
 constexpr StringView RestoreTable = "Autosaves/PackageRestoreData.json";
+
+// Saved 기준 relative 파일을 text로 둔다(조상 디렉터리를 만든다 — 표 시험).
+bool PutSaved(Scene& scene, StringView relative, StringView text) noexcept {
+    MemoryFileSystem& files = scene.project.files;
+    const String path = scene.Saved(relative);
+    const StringView full = path.View();
+    const usize savedBytes = scene.project.layout.SavedDirectory().ByteCount();
+    for (usize at = savedBytes; at <= full.ByteCount(); ++at) {
+        if (at == full.ByteCount() || full.Data()[at] != '/') {
+            continue;
+        }
+
+        platform::FileInfo info;
+        if (!files.Stat(full.Data(), at, info) && !files.MakeDirectory(full.Data(), at)) {
+            return false;
+        }
+    }
+
+    platform::File file;
+    return file.Open(files, full.Data(), full.ByteCount(), platform::FileOpenMode::CreateAlways) &&
+           file.WriteAll(text.Data(), text.ByteCount()).status && file.Close();
+}
 
 // 복구 표를 읽는다(없으면 parsed 거짓).
 struct TableView {
@@ -249,12 +298,14 @@ TEST(AutosaveService_WritesDirtyCopies) {
     CHECK(scene.autosave->IsWarningDue(scene.At(TestIntervalSeconds - TestWarningSeconds)));
     const AutosaveTickResult ran = scene.Tick(TestIntervalSeconds);
     CHECK(ran.state == AutosaveTickState::Ran && ran.written == 1 && ran.failed == 0);
-    CHECK(scene.Exists(HeroCopy) && !scene.Exists(OtherCopy) && scene.Exists(RestoreTable));
+    CHECK(scene.Exists(scene.heroCopy.View()) && !scene.Exists(scene.otherCopy.View()) &&
+          scene.Exists(RestoreTable));
     CHECK(info.dirty && info.generation == generation && info.saves == 1);
     REQUIRE(scene.autosave->EntryCount() == 1);
     const AutosaveEntry& entry = scene.autosave->EntryAt(0);
     CHECK(entry.asset == FixedId(HeroAutosaveId) && entry.generation == generation);
-    CHECK(entry.logicalPath.View() == "/Game/Auto/Hero" && entry.autosaveFile.View() == HeroCopy);
+    CHECK(entry.logicalPath.View() == "/Game/Auto/Hero" &&
+          entry.autosaveFile.View() == scene.heroCopy.View());
     CHECK(entry.hasOriginal && entry.original == info.fingerprint && !entry.carried);
     CHECK(entry.savedAt == scene.At(TestIntervalSeconds));
     CHECK(scene.autosave->NextDue() == scene.At(2 * TestIntervalSeconds));
@@ -305,13 +356,13 @@ TEST(AutosaveService_Defers) {
     REQUIRE(scene.commands.UpdateInteractive(drag, Int32Value(scene.allocator, 9)).IsSuccess());
     CHECK(scene.Tick(due).state == AutosaveTickState::DeferredBusy);
     REQUIRE(scene.commands.CommitInteractive(drag, Int32Value(scene.allocator, 9)).IsSuccess());
-    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(HeroCopy));
+    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()));
 
     scene.autosave->NoteInteraction(scene.At(due));
     CHECK(scene.Tick(due + TestDelaySeconds - 1).state == AutosaveTickState::DeferredInteraction);
     scene.autosave->NoteWarningShown();
     CHECK(scene.Tick(due + TestDelaySeconds - 1).state == AutosaveTickState::Ran);
-    CHECK(scene.Exists(HeroCopy));
+    CHECK(scene.Exists(scene.heroCopy.View()));
 
     // 경고 표시는 쓰기 뒤 지워진다 — 다시 조작으로 미룬다.
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 5));
@@ -389,7 +440,8 @@ TEST(AutosaveService_CleanupAndTable) {
     // 저장하면 다음 Tick(마감 전이어도)이 그 사본을 지운다.
     REQUIRE(scene.editing->Save(FixedId(HeroAutosaveId), scene.lock));
     CHECK(scene.Tick(TestIntervalSeconds + 1).state == AutosaveTickState::NotDue);
-    CHECK(!scene.Exists(HeroCopy) && scene.autosave->FindEntry(FixedId(HeroAutosaveId)) == nullptr);
+    CHECK(!scene.Exists(scene.heroCopy.View()) &&
+          scene.autosave->FindEntry(FixedId(HeroAutosaveId)) == nullptr);
     CHECK(scene.autosave->EntryCount() == 2);
 
     // 버리고 닫은 새 패키지도 지운다.
@@ -398,12 +450,12 @@ TEST(AutosaveService_CleanupAndTable) {
     (void)scene.Tick(TestIntervalSeconds + 2);
     scene.autosave->SetShellBusy(false);
     CHECK(scene.autosave->FindEntry(FixedId(FreshAutosaveId)) == nullptr &&
-          !scene.Exists("Autosaves/Game/Auto/Fresh.rasset"));
+          !scene.Exists(scene.CopyName("/Game/Auto/Fresh", FreshAutosaveId).View()));
 
     // ForgetPackage는 바로 지운다(없는 id는 아무것도 않는다).
     REQUIRE(scene.autosave->ForgetPackage(FixedId(HeroAutosaveId)));
     REQUIRE(scene.autosave->ForgetPackage(FixedId(OtherAutosaveId)));
-    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(OtherCopy));
+    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.otherCopy.View()));
     {
         TableView table(env.allocator);
         ReadTable(scene, table);
@@ -423,7 +475,7 @@ TEST(AutosaveService_CleanupAndTable) {
         CHECK(table.document.Root().Find("items").Size() == 1);
     }
 
-    CHECK(scene.Exists(OtherCopy) && !scene.autosave->IsStarted());
+    CHECK(scene.Exists(scene.otherCopy.View()) && !scene.autosave->IsStarted());
     CHECK(!scene.autosave->Tick(scene.At(3 * TestIntervalSeconds)) &&
           scene.autosave->Tick(scene.At(3 * TestIntervalSeconds)).Error() == ErrorCode::NotReady);
     CHECK(scene.autosave->ForgetPackage(FixedId(OtherAutosaveId)).Error() == ErrorCode::NotReady);
@@ -454,13 +506,236 @@ TEST(AutosaveService_FailureRetries) {
     const AutosaveTickResult failed = scene.Tick(TestIntervalSeconds);
     CHECK(failed.state == AutosaveTickState::Ran && failed.written == 0 && failed.failed == 1);
     CHECK(scene.autosave->LastFailure().error != ErrorCode::None &&
-          scene.autosave->EntryCount() == 0 && !scene.Exists(HeroCopy));
+          scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()));
     CHECK(!scene.Exists(RestoreTable));
 
     scene.project.files.faults.makeDirectory = {};
     const AutosaveTickResult retried = scene.Tick(2 * TestIntervalSeconds);
-    CHECK(retried.written == 1 && retried.failed == 0 && scene.Exists(HeroCopy));
+    CHECK(retried.written == 1 && retried.failed == 0 && scene.Exists(scene.heroCopy.View()));
     CHECK(scene.autosave->EntryCount() == 1);
+}
+
+// 레벨 패키지는 그것을 쓰는 참여자가 없으면 쓰지 않는다(Info 한 번 — 저장 필드가 사본 모드에만
+// 있다). 지난 세션 표가 있으면 Start가 그것을 알아 항목이 없어도 정상 종료가 restoreEnabled 거짓을
+// 쓴다. 사본을 지우지 못하면 항목을 남기고 다음 Tick이 다시 지운다.
+TEST(AutosaveService_LevelsTableAndDeleteFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env, false));
+    REQUIRE(PutSaved(scene, RestoreTable, "{\"restoreEnabled\": true, \"items\": []}\n"));
+    REQUIRE(scene.MakeService());
+    REQUIRE(scene.autosave->Start(scene.start));
+
+    auto levelPath = ParseLogicalPath(env.allocator, "/Game/Auto/Level");
+    REQUIRE(levelPath);
+    REQUIRE(scene.set->Create(levelPath.Value(), GeneratedType<LevelAsset>::Id(),
+                              FixedId(LevelAutosaveId)));
+    CHECK(scene.set->Find(FixedId(LevelAutosaveId))->dirty);
+    const AutosaveTickResult level = scene.Tick(TestIntervalSeconds);
+    CHECK(level.state == AutosaveTickState::Ran && level.written == 0 && level.failed == 0);
+    CHECK(scene.autosave->EntryCount() == 0);
+    REQUIRE(scene.editing->ClosePackage(FixedId(LevelAutosaveId), true));
+
+    // 사본을 지우지 못하면 항목이 남는다.
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    CHECK(scene.Tick(2 * TestIntervalSeconds).written == 1);
+    REQUIRE(scene.editing->Save(FixedId(HeroAutosaveId), scene.lock));
+    scene.project.files.faults.remove = MemoryBusy;
+    REQUIRE(scene.autosave->ForgetPackage(FixedId(HeroAutosaveId)));
+    CHECK(scene.autosave->EntryCount() == 1 && scene.Exists(scene.heroCopy.View()));
+    (void)scene.Tick(2 * TestIntervalSeconds + 1);
+    CHECK(scene.autosave->EntryCount() == 1);
+    scene.project.files.faults.remove = {};
+    (void)scene.Tick(2 * TestIntervalSeconds + 2);
+    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()));
+
+    REQUIRE(scene.autosave->Shutdown(true));
+    TableView table(env.allocator);
+    ReadTable(scene, table);
+    REQUIRE(table.parsed);
+    CHECK(!table.document.Root().Find("restoreEnabled").GetBool());
+}
+
+// 복구: 비정상 종료가 남긴 표를 새 서비스가 읽어(이어받은 항목) 고른 것을 사본으로 연다. 원래
+// 파일이 있던 패키지는 그 파일 이름·지문으로, 새 패키지는 논리 경로로 열리고 dirty다. 성공 항목은
+// 열린 패키지의 자동 저장 항목이 되어 다음 Tick이 다시 쓰지 않고, 저장하면 정리된다. 열려 있는
+// 패키지는 AlreadyExists, 이어받지 않은 id는 NotFound다.
+TEST(AutosaveService_Restore) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    auto freshPath = ParseLogicalPath(env.allocator, "/Game/Auto/Fresh");
+    REQUIRE(freshPath);
+    REQUIRE(scene.set->Create(freshPath.Value(), GeneratedType<EditableAsset>::Id(),
+                              FixedId(FreshAutosaveId)));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 2);
+    REQUIRE(scene.autosave->Shutdown(false));
+    // 비정상 종료 뒤 새 세션처럼 패키지를 버리고 닫는다(표·사본은 그대로).
+    REQUIRE(scene.editing->ClosePackage(FixedId(HeroAutosaveId), true));
+    REQUIRE(scene.editing->ClosePackage(FixedId(FreshAutosaveId), true));
+    REQUIRE(scene.Exists(scene.heroCopy.View()));
+
+    REQUIRE(scene.MakeService());
+    auto pending = scene.autosave->LoadRestoreTable();
+    REQUIRE(pending && pending.Value());
+    REQUIRE(scene.autosave->EntryCount() == 2);
+    CHECK(scene.autosave->EntryAt(0).carried && scene.autosave->EntryAt(1).carried);
+    CHECK(scene.autosave->LoadRestoreTable().Error() == ErrorCode::InvalidArgument);
+
+    // Other는 이어받은 항목이 아니다(NotFound).
+    REQUIRE(scene.set->Open(FixedId(OtherAutosaveId)));
+    const AssetId ids[] = {FixedId(FreshAutosaveId), FixedId(HeroAutosaveId),
+                           FixedId(OtherAutosaveId)};
+    Array<AutosaveRestoreOutcome> outcomes(env.allocator);
+    REQUIRE(scene.autosave->Restore(Span<const AssetId>(ids, 3), outcomes));
+    REQUIRE(outcomes.Size() == 3);
+    CHECK(outcomes[0].error == ErrorCode::None && outcomes[1].error == ErrorCode::None);
+    CHECK(outcomes[2].error == ErrorCode::NotFound);
+    const EditorPackageInfo* restoredHero = scene.set->Find(FixedId(HeroAutosaveId));
+    const EditorPackageInfo* restoredFresh = scene.set->Find(FixedId(FreshAutosaveId));
+    REQUIRE(restoredHero != nullptr && restoredFresh != nullptr);
+    CHECK(restoredHero->dirty && !restoredHero->unsaved);
+    CHECK(restoredFresh->dirty && restoredFresh->unsaved &&
+          restoredFresh->logicalPath.View() == "/Game/Auto/Fresh");
+    int32 level = -1;
+    (void)WithBorrow<EditableAsset>(scene.set->Registry(), scene.Representative(HeroAutosaveId),
+                                    [&](EditableAsset& asset) noexcept {
+                                        level = asset.level;
+                                        return true;
+                                    });
+    CHECK(level == 4);
+    const AutosaveEntry* heroEntry = scene.autosave->FindEntry(FixedId(HeroAutosaveId));
+    REQUIRE(heroEntry != nullptr);
+    CHECK(!heroEntry->carried && heroEntry->generation == restoredHero->generation &&
+          heroEntry->package == restoredHero->package);
+
+    // 다시 고르면 이미 이어받은 항목이 아니라 NotFound다.
+    REQUIRE(scene.autosave->Restore(Span<const AssetId>(ids, 1), outcomes));
+    CHECK(outcomes.Size() == 1 && outcomes[0].error == ErrorCode::NotFound);
+
+    REQUIRE(scene.autosave->Start(scene.At(0)));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 0);
+    REQUIRE(scene.editing->Save(FixedId(HeroAutosaveId), scene.lock));
+    (void)scene.Tick(TestIntervalSeconds + 1);
+    CHECK(scene.autosave->FindEntry(FixedId(HeroAutosaveId)) == nullptr &&
+          !scene.Exists(scene.heroCopy.View()));
+}
+
+// 복구 거부·버리기: 원래 파일이 자동 저장 뒤 바뀌었으면 StaleAutosave로 거부하고 항목을 남긴다.
+// 이어받은 항목이 있는 동안 같은 패키지를 고쳐도 그 사본을 덮지 않는다. Discard는 사본과 항목을
+// 지운다. 열려 있는 패키지는 AlreadyExists다.
+TEST(AutosaveService_RestoreStaleAndDiscard) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    AssetDocument* other = scene.Open(OtherAutosaveId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    REQUIRE(scene.SetLevel(*other, OtherAutosaveId, 8));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 2);
+    REQUIRE(scene.autosave->Shutdown(false));
+    // 그 뒤 Hero는 원래 파일에 저장되었다(자동 저장 때와 다른 파일).
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 5));
+    REQUIRE(scene.editing->Save(FixedId(HeroAutosaveId), scene.lock));
+    REQUIRE(scene.Exists(scene.heroCopy.View()));
+
+    REQUIRE(scene.MakeService());
+    auto pending = scene.autosave->LoadRestoreTable();
+    REQUIRE(pending && pending.Value());
+    const AssetId otherIds[] = {FixedId(OtherAutosaveId)};
+    Array<AutosaveRestoreOutcome> outcomes(env.allocator);
+    REQUIRE(scene.autosave->Restore(Span<const AssetId>(otherIds, 1), outcomes));
+    CHECK(outcomes.Size() == 1 && outcomes[0].error == ErrorCode::AlreadyExists);
+    REQUIRE(scene.editing->ClosePackage(FixedId(HeroAutosaveId), true));
+    const AssetId heroIds[] = {FixedId(HeroAutosaveId)};
+    REQUIRE(scene.autosave->Restore(Span<const AssetId>(heroIds, 1), outcomes));
+    REQUIRE(outcomes.Size() == 1);
+    CHECK(outcomes[0].error == ErrorCode::StaleHandle &&
+          outcomes[0].failure.code == AssetDiagnosticCode::StaleAutosave);
+    CHECK(scene.set->Find(FixedId(HeroAutosaveId)) == nullptr &&
+          scene.autosave->FindEntry(FixedId(HeroAutosaveId))->carried);
+
+    // 이어받은 항목이 있는 동안 Other를 고쳐도 사본을 덮지 않는다.
+    REQUIRE(scene.autosave->Start(scene.At(0)));
+    REQUIRE(scene.SetLevel(*other, OtherAutosaveId, 9));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 0);
+    CHECK(scene.autosave->FindEntry(FixedId(OtherAutosaveId))->carried);
+
+    const AssetId both[] = {FixedId(HeroAutosaveId), FixedId(OtherAutosaveId)};
+    REQUIRE(scene.autosave->Discard(Span<const AssetId>(both, 2)));
+    CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()) &&
+          !scene.Exists(scene.otherCopy.View()));
+    // 버린 뒤에는 Other를 쓴다.
+    CHECK(scene.Tick(2 * TestIntervalSeconds).written == 1);
+}
+
+// 표 읽기: 없으면 거짓, 정상 종료 표는 사본을 지우고 빈 표를 쓰고 거짓, 모양·값이 어긋나거나
+// Autosaves 밖 경로를 가리키면 CorruptData(항목 없음, 파일 그대로), Start 뒤는 InvalidArgument다.
+TEST(AutosaveService_LoadRestoreTableRules) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env, false));
+    REQUIRE(scene.MakeService());
+    auto none = scene.autosave->LoadRestoreTable();
+    CHECK(none && !none.Value());
+
+    const String cleanName = scene.CopyName("/Game/Auto/Hero", HeroAutosaveId);
+    REQUIRE(PutSaved(scene, cleanName.View(), "copy"));
+    String clean(env.allocator);
+    REQUIRE(clean.TryAssign("{\"restoreEnabled\": false, \"items\": [{\"asset\": "
+                            "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": "
+                            "\"/Game/Auto/Hero\", \"autosaveFile\": \"") &&
+            clean.TryAppend(cleanName.View()) &&
+            clean.TryAppend("\", \"originalFingerprint\": \"\", \"savedAt\": "
+                            "\"2026-12-08T00:00:00Z\"}]}\n"));
+    REQUIRE(PutSaved(scene, RestoreTable, clean.View()));
+    REQUIRE(scene.MakeService());
+    auto cleaned = scene.autosave->LoadRestoreTable();
+    CHECK(cleaned && !cleaned.Value() && !scene.Exists(cleanName.View()));
+    {
+        TableView table(env.allocator);
+        ReadTable(scene, table);
+        REQUIRE(table.parsed);
+        CHECK(table.document.Root().Find("items").Size() == 0);
+    }
+
+    const StringView corrupt[] = {
+        "not json",
+        "{\"restoreEnabled\": true}",
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": \"x\", \"logicalPath\": "
+        "\"/Game/A\", \"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": "
+        "\"\", \"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
+        "\"autosaveFile\": \"Autosaves/../Config/A.rasset\", \"originalFingerprint\": \"\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
+        "\"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": \"abc\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+    };
+    for (StringView text : corrupt) {
+        REQUIRE(PutSaved(scene, RestoreTable, text));
+        REQUIRE(scene.MakeService());
+        auto read = scene.autosave->LoadRestoreTable();
+        CHECK(!read && read.Error() == ErrorCode::CorruptData);
+        CHECK(scene.autosave->EntryCount() == 0 &&
+              scene.autosave->LastFailure().error == ErrorCode::CorruptData);
+    }
+
+    REQUIRE(scene.MakeService());
+    REQUIRE(scene.autosave->Start(scene.start));
+    CHECK(scene.autosave->LoadRestoreTable().Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace autosave_service_tests_file
