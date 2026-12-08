@@ -55,6 +55,34 @@ public:
         return cameraDirector_;
     }
 
+    // --- 시점 입력·카메라 대상(Docs/Design/EngineRuntime 37.3·37.5절) ---
+
+    // 시점 회전 입력(도)을 모은다(UE AddPitchInput·AddYawInput·AddRollInput). 시점 입력 무시
+    // 중이면 더하지 않는다. 다음 회전 갱신(OnTick)이 CameraDirector ProcessViewRotation으로 control
+    // rotation에 더하고, 매 Tick 끝에 0이 된다(pause 중에도 — 재개 때 몰아 들어가지 않는다).
+    void AddPitchInput(double degrees) noexcept;
+    void AddYawInput(double degrees) noexcept;
+    void AddRollInput(double degrees) noexcept;
+
+    // 이번 Tick에 모은 시점 입력이다.
+    const Rotator<double>& RotationInput() const noexcept {
+        return rotationInput_;
+    }
+
+    // CameraDirector SetViewTarget으로 넘긴다(UE SetViewTargetWithBlend). CameraDirector가 없으면
+    // 아무것도 하지 않는다.
+    void SetViewTargetWithBlend(ObjectHandle target, const ViewTargetBlend& blend = {}) noexcept;
+
+    // 참(기본)이면 Possess는 view target을 Pawn으로, UnPossess는 자신으로 바꾼다(UE
+    // bAutoManageActiveCameraTarget). 거짓이면 view target을 건드리지 않는다.
+    bool AutoManageActiveCameraTarget() const noexcept {
+        return autoManageActiveCameraTarget_;
+    }
+
+    void SetAutoManageActiveCameraTarget(bool manage) noexcept {
+        autoManageActiveCameraTarget_ = manage;
+    }
+
     // LocalPlayer와 잇는다(UE SetPlayer — GameInstance Login이 부른다). source는 그 LocalPlayer의
     // 입력 원천이다(null이면 입력 없음). gamepad는 그 LocalPlayer의 패드 번호(ControllerId)다.
     // userSettings는 그 LocalPlayer의 키 설정이다(입력 액션 평가기에 붙는다 — null이면 없음,
@@ -315,6 +343,8 @@ private:
     Result<ObjectHandle> FindLiveInputComponent(ObjectHandle actor) noexcept;
     // Possess한 Pawn에 플레이어 입력 컴포넌트를 만들고 hook을 부른다.
     void SetupPawnInput(ObjectHandle pawn) noexcept;
+    // 시점 입력으로 control rotation을 갱신하고 조종 Pawn을 돌린다(UE UpdateRotation — 37.5절).
+    void UpdateRotation(double deltaSeconds) noexcept;
     // actor가 이 PlayerController가 조종하는 Pawn인지(참) 본다. Pawn이 아니면 거짓, 다른
     // Controller가 조종하거나 Controller가 없는 Pawn은 InvalidArgument다.
     Result<bool> IsOwnPawn(ObjectHandle actor) noexcept;
@@ -348,6 +378,10 @@ private:
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
     ROCKS_NATIVE() ObjectHandle localPlayer_;
     ROCKS_NATIVE() ObjectHandle cameraDirector_;
+    // 이번 Tick에 모은 시점 입력이다(UE RotationInput).
+    ROCKS_NATIVE() Rotator<double> rotationInput_;
+    ROCKS_PROPERTY(Name = "autoManageActiveCameraTarget", Edit, Category = "Camera")
+    bool autoManageActiveCameraTarget_ = true;
     ROCKS_NATIVE() Array<AppliedInputAsset> inputAssets_;
     // Push한 InputComponent(넣은 자리 순 — UE CurrentInputStack).
     ROCKS_NATIVE() Array<ObjectHandle> inputStack_;

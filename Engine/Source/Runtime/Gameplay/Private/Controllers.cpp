@@ -364,6 +364,10 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     // 입력 스택을 쌓아 위층부터 전달한다(InputActions 5.5절).
     DispatchInputStack();
     actionInput_.FinishDispatch();
+    // 시점 입력 무시 중이면 이번 Tick에 모은 입력을 버린다(UE PostProcessInput — 37.5절).
+    if (IsLookInputIgnored()) {
+        rotationInput_ = Rotator<double>();
+    }
 
     // 진동 합성(Docs/Design/InputActions 6.3절 — UE ProcessForceFeedbackAndHaptics). 전달 뒤라 이번
     // 틱 콜백이 시작한 효과도 기여한다. pause 중 deltaSeconds는 unscaled delta다(TickWhenPaused).
@@ -380,19 +384,68 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     }
 
     if (!context.paused) {
-        // UE UpdateRotation: 시점 입력(AddYawInput 등)은 아직 없다 — control rotation 그대로 조종
-        // Pawn을 돌린다(Docs/Design/EngineRuntime 35.2절).
-        if (const ObjectHandle controlled = PawnHandle(); !controlled.IsNull()) {
-            const Rotator<double> view = ControlRotation();
-            (void)GetWorld().With<Pawn>(controlled, [&](Pawn& pawn) noexcept {
-                pawn.FaceRotation(view, context.deltaSeconds);
-            });
+        // UE UpdateRotation(PlayerController.cpp:2328–2366 — 로컬 Controller만).
+        if (IsLocalController()) {
+            UpdateRotation(context.deltaSeconds);
         }
 
         OnPlayerTick(context);
     }
 
     OnControllerTick(context);
+    // 다 쓴 시점 입력을 비운다(UE TickActor 끝 — pause 중에도).
+    rotationInput_ = Rotator<double>();
+}
+
+void PlayerController::UpdateRotation(double deltaSeconds) noexcept {
+    // view += 입력 → 시점 제한은 CameraDirector가 한다(UE는 PlayerCameraManager가 없으면 입력을
+    // 더하지 않는다).
+    Rotator<double> delta = rotationInput_;
+    Rotator<double> view = ControlRotation();
+    if (!cameraDirector_.IsNull()) {
+        auto processed =
+            GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
+                camera.ProcessViewRotation(deltaSeconds, view, delta);
+            });
+        (void)processed;
+    }
+
+    SetControlRotation(view);
+    if (const ObjectHandle controlled = PawnHandle(); !controlled.IsNull()) {
+        (void)GetWorld().With<Pawn>(
+            controlled, [&](Pawn& pawn) noexcept { pawn.FaceRotation(view, deltaSeconds); });
+    }
+}
+
+void PlayerController::AddPitchInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.pitch += degrees;
+    }
+}
+
+void PlayerController::AddYawInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.yaw += degrees;
+    }
+}
+
+void PlayerController::AddRollInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.roll += degrees;
+    }
+}
+
+void PlayerController::SetViewTargetWithBlend(ObjectHandle target,
+                                              const ViewTargetBlend& blend) noexcept {
+    if (cameraDirector_.IsNull()) {
+        return;
+    }
+
+    auto targeted =
+        GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
+            camera.SetViewTarget(target, blend);
+        });
+    (void)targeted;
 }
 
 Result<void> PlayerController::OnFrameworkPostAwake() noexcept {
@@ -425,11 +478,14 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
     }
 
     SetState(ControllerState::Playing);
-    // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동 입력 무시를 비운다.
+    // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동·시점 입력 무시를
+    // 비운다.
     ResetIgnoreMoveInput();
-    auto targeted = GetWorld().With<CameraDirector>(
-        cameraDirector_, [pawn](CameraDirector& camera) noexcept { camera.SetViewTarget(pawn); });
-    (void)targeted;
+    ResetIgnoreLookInput();
+    if (autoManageActiveCameraTarget_) {
+        SetViewTargetWithBlend(pawn);
+    }
+
     // 플레이어 입력 컴포넌트(UE PawnClientRestart — Pawn.cpp:496–527, InputActions 5.5절).
     SetupPawnInput(pawn);
     return Result<void>::Success();
@@ -437,10 +493,9 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
 
 void PlayerController::OnUnPossess() noexcept {
     Controller::OnUnPossess();
-    const ObjectHandle self = Handle();
-    auto targeted = GetWorld().With<CameraDirector>(
-        cameraDirector_, [self](CameraDirector& camera) noexcept { camera.SetViewTarget(self); });
-    (void)targeted;
+    if (autoManageActiveCameraTarget_) {
+        SetViewTargetWithBlend(Handle());
+    }
 }
 
 void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {

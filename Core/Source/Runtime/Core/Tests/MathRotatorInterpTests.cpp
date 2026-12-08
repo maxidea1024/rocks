@@ -340,6 +340,17 @@ TEST(Rotator_ClampAndNormalizeAxisMatchUnreal) {
     CHECK(!Rotator<double>(180.0, 0.0, 0.0).Equals(Rotator<double>(0.0, 180.0, 180.0), 1.0e-6));
     CHECK(AngularDistance(Rotator<double>(180.0, 0.0, 0.0).ToQuaternion(),
                           Rotator<double>(0.0, 180.0, 180.0).ToQuaternion()) < 1.0e-15);
+    // ClampAngle(UE FMath::ClampAngle): 시점 제한 기본 구간, 감김 구간, yaw 0–359.999.
+    CHECK(Rotator<double>::ClampAngle(100.0, -89.9, 89.9) == 89.9);
+    // 아래 끝은 [0, 360) 감김을 거쳐 반올림 수준만 다르다.
+    CHECK(math::Abs(Rotator<double>::ClampAngle(-100.0, -89.9, 89.9) + 89.9) < 1.0e-12);
+    CHECK(math::Abs(Rotator<double>::ClampAngle(270.0, -89.9, 89.9) + 89.9) < 1.0e-12);
+    CHECK(Rotator<double>::ClampAngle(45.0, -89.9, 89.9) == 45.0);
+    CHECK(Rotator<double>::ClampAngle(200.0, 170.0, -170.0) == -170.0);
+    CHECK(Rotator<double>::ClampAngle(175.0, 170.0, -170.0) == 175.0);
+    CHECK(Rotator<double>::ClampAngle(160.0, 170.0, -170.0) == 170.0);
+    CHECK(Rotator<double>::ClampAngle(370.0, 0.0, 359.999) == 10.0);
+    CHECK(Rotator<float>::ClampAngle(100.0f, -89.9f, 89.9f) == 89.9f);
     const double nan = platform::PlatformMath::QuietNaN<double>();
     CHECK(!Rotator<double>(nan, 0.0, 0.0).IsFinite());
     CHECK(!Rotator<double>(nan, 0.0, 0.0).Equals(Rotator<double>(nan, 0.0, 0.0), 1.0));
