@@ -434,5 +434,6 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       6. `WriteCopy(id, absolutePath, fields, warnings, failure)` — 같은 id 사본(세대·dirty·saves·정보·색인 불변). — ST4e4
       7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 원래 파일, dirty. — ST4e4
       8. `EditorSaveOptions::overwriteExternal`. — ST4e3
+      9. `Referencers(id, Array<AssetId>& out)` — id로 강한 참조를 가진 다른 열린 패키지(직접, id 순 — 저장하지 않은 편집 포함). 열리지 않은 id는 빈 목록, 오류는 `SyncReferences`·할당 실패. — ST4e2b1 완료
     - 시험: EngineTests `EditorPackageSet_*`(요청마다 양성·음성, 할당 실패).
-    - **상태(2026-12-08)**: 1–3 구현(ST4e1).
+    - **상태(2026-12-08)**: 1–3 구현(ST4e1), 4 구현(ST4e2a), 9 구현(ST4e2b1).

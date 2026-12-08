@@ -86,6 +86,13 @@ inline constexpr char DiagDestroyNameReleaseFailed[] = "DestroyNameReleaseFailed
 //   잇는 사슬), 또는 넘김이 끝났다(넘긴 프레임 수 요약 — Info, Docs/Design/EngineRuntime 7.4절
 //   ERD102).
 inline constexpr char DiagDestroyCleanupDeferred[] = "DestroyCleanupDeferred";
+// - ExternalLifecycleFailed: 외부 instance 수명 통로(스크립트 hook 등)가 기반 오류를 돌려줬다
+//   (Warning — 객체·hook·오류, ScriptRuntime 11장 14절 EI3b1a).
+//   WorldStats::externalLifecycleFailures.
+inline constexpr char DiagExternalLifecycleFailed[] = "ExternalLifecycleFailed";
+// - ExternalLifecyclePendingMisuse: Start 밖의 hook이 Pending을, Awake·생성 중 Enable 밖의 hook이
+//   Faulted를 돌려줬다(Error — 통로 계약 위반, Done으로 다룬다).
+inline constexpr char DiagExternalLifecycleContract[] = "ExternalLifecycleContract";
 // - RestorePositionOutOfRange: 구조 복원의 기록 위치가 Level 배열·Component 목록 밖이라 끝에
 //   넣었다(Warning — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절).
 inline constexpr char DiagRestorePositionOutOfRange[] = "RestorePositionOutOfRange";

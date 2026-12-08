@@ -295,6 +295,9 @@ struct WorldStats {
     // 지금 살아 있는 Borrow 수다. Tick 밖에서 0이 아니면 외부 코드가 Borrow를 쥐고 있어 GC가
     // 미뤄진다.
     uint32 externalBorrows = 0;
+    // 외부 instance 수명 통로가 기반 오류를 돌려준 누적 수다(Awake·생성 중 Enable의 실패는 그
+    // 생성의 실패라 세지 않는다 — ScriptRuntime 11장 14절 EI3b1a).
+    uint32 externalLifecycleFailures = 0;
 };
 
 // 미룬 편집 효과의 종류다(Docs/Design/WorldEditing.ko.md 3.1절 3항). 편집·undo 쓰기의 setter

@@ -546,6 +546,16 @@ public:
     //   if (incoming && incoming.Value() != 0) { /* first가 Hero를 참조한다 */ }
     Result<usize> IncomingReferences(AssetId id, AssetId* referencer = nullptr) noexcept;
 
+    // id 패키지의 객체로 강한 참조를 가진 다른 열린 패키지를 out에 둔다(직접 참조자 — id 순, 중복
+    // 없음, SyncReferences 뒤라 저장하지 않은 편집 포함 — Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.9절 요청 9, 편집 기반 Reload의 닫을 집합). 열리지 않은 id는 빈
+    // 목록이다. 오류: SyncReferences의 오류, 할당 실패(out은 비운다).
+    //
+    // 사용 예:
+    //   Array<AssetId> referencers(allocator);
+    //   if (auto listed = set.Referencers(heroId, referencers); !listed) { return listed; }
+    Result<void> Referencers(AssetId id, Array<AssetId>& out) noexcept;
+
     // 열린 패키지를 닫는다(7.1절 17 A2e3 — 삭제): 그 패키지를 Discard하고(되돌릴 수 없다 —
     // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 표에서 뺀다. 오류(failure 진단):
     // Initialize 전 InvalidArgument, Create의 초기화 안 Busy, 열리지 않음 NotFound(진단 None), 다른

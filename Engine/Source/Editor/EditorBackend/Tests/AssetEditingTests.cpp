@@ -19,7 +19,8 @@
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
-// 에셋 편집 시험이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.4절·19.5절·19.10절 ST4e2a):
+// 에셋 편집 시험이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.4절·19.5절·19.10절 ST4e2a·
+// ST4e2b — Reload·끌기 취소·공유 Registry Busy는 파일 끝):
 // 실제 EditorPackageSet과 시험 에셋으로 명령 편집 → dirty → 저장 → 깨끗 → undo → dirty, override
 // 기록, 끌기 중 저장·닫기 Busy, 문서 닫기의 선택 단계 떼기(효과 없는 기록 빼기·장벽 보정), 직접
 // set.Close 뒤 기록부·문서 정리와 열린 Transaction의 닫기 거부, 에셋 문서 사이 revision 격리, 같은
@@ -60,6 +61,10 @@ ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
+CommandIssue RejectedIssue(const CommandResult& result) noexcept {
+    return result.status == CommandStatus::Rejected ? result.issue : CommandIssue::None;
+}
+
 FieldValue Int32Value(Allocator& allocator, int32 value) noexcept {
     FieldValue field(allocator);
     field.kind = ValueKind::Int32;
@@ -79,6 +84,50 @@ public:
     AssetId last{};
 };
 
+// 닫기 통지 안에서 다른 문서·패키지 연산을 부른다(Busy여야 한다).
+class ReentrantListener final : public AssetEditingListener {
+public:
+    void OnDocumentClosing(AssetDocument& document) noexcept override {
+        (void)document;
+        if (editing == nullptr || other == nullptr) {
+            return;
+        }
+
+        auto closed = editing->CloseDocument(*other);
+        closeError = closed ? ErrorCode::None : closed.Error();
+        auto opened = editing->OpenDocument(other->GetAssetId());
+        openError = opened ? ErrorCode::None : opened.Error();
+        auto packaged = editing->ClosePackage(other->GetAssetId(), true);
+        packageError = packaged ? ErrorCode::None : packaged.Error();
+    }
+
+    AssetEditing* editing = nullptr;
+    AssetDocument* other = nullptr;
+    ErrorCode closeError = ErrorCode::None;
+    ErrorCode openError = ErrorCode::None;
+    ErrorCode packageError = ErrorCode::None;
+};
+
+// level을 InteractiveEdit로 쓴다.
+struct LevelWrite {
+    Allocator& allocator;
+    ObjectRegistry& registry;
+    ObjectAccessContext access;
+    PropertyPath path;
+    int32 value = 0;
+};
+
+EditWrite WriteLevel(void* user, ObjectHandle object, uint32) noexcept {
+    auto& write = *static_cast<LevelWrite*>(user);
+    if (auto written = PathWrite(write.registry, write.access, object, write.path,
+                                 Int32Value(write.allocator, write.value));
+        !written) {
+        return EditWrite{EditWriteState::NotWritten, false, written.Error()};
+    }
+
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
+}
+
 // 편집 장면이다: 디스크 임시 루트(잠금), 메모리 Content, 빈 hook 표로 연 집합, 저장한 EditableAsset
 // 패키지 둘(Hero·Other), 문서 표·명령, 시작한 AssetEditing.
 struct Scene {
@@ -88,8 +137,18 @@ struct Scene {
           commands(env.allocator, documents) {
     }
 
-    // 타입 등록(레벨 — 거부 시험)·집합·패키지·편집 기반을 만든다.
-    bool Start(AssetEnv& env) noexcept {
+    // 타입 등록(레벨 — 거부 시험)·집합·패키지·편집 기반을 만든다. sources가 있으면 시험 원본
+    // 패키지 파일(Base·Derived·Hero·Villain·Leaf — 참조가 있다)도 둔다.
+    bool Start(AssetEnv& env, const Sources* sources = nullptr) noexcept {
+        if (sources != nullptr &&
+            (!project.files.AddFile("Base.rasset", sources->base.View()) ||
+             !project.files.AddFile("Derived.rasset", sources->derived.View()) ||
+             !project.files.AddFile("Hero.rasset", sources->hero.View()) ||
+             !project.files.AddFile("Villain.rasset", sources->villain.View()) ||
+             !project.files.AddFile("Leaf.rasset", sources->leaf.View()))) {
+            return false;
+        }
+
         if (!project.ready || !project.files.Ready() || !project.Rebuild() || !root.made ||
             !RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules)) {
             return false;
@@ -349,8 +408,17 @@ TEST(AssetEditing_CloseCleansHistoryAndDocuments) {
 
     CHECK(scene.set->Count() == 2 && scene.editing->DocumentCount() == 2 && closing.count == 0);
 
-    // 직접 닫기: 다른 패키지의 기록도 지운다(Reset — 닫힌 객체를 고정할 수 있다).
+    // 직접 닫기: 다른 패키지의 기록도 지운다(Reset — 닫힌 객체를 고정할 수 있다). 닫기 통지 안의
+    // 문서·패키지 연산은 Busy다.
+    ReentrantListener reentrant;
+    reentrant.editing = scene.editing.Get();
+    reentrant.other = other;
+    REQUIRE(scene.editing->AddListener(reentrant));
     REQUIRE(scene.set->Close(FixedId(HeroEditId)));
+    scene.editing->RemoveListener(reentrant);
+    CHECK(reentrant.closeError == ErrorCode::Busy && reentrant.openError == ErrorCode::Busy &&
+          reentrant.packageError == ErrorCode::Busy);
+    CHECK(scene.editing->FindDocument(FixedId(OtherEditId)) == other);
     CHECK(closing.count == 1 && closing.last == FixedId(HeroEditId));
     CHECK(scene.editing->FindDocument(FixedId(HeroEditId)) == nullptr);
     CHECK(scene.editing->DocumentCount() == 1 && scene.documents.Count() == 1);
@@ -403,10 +471,206 @@ TEST(AssetEditing_OpenDocumentRules) {
     AssetDocument* other = scene.Open(OtherEditId);
     REQUIRE(other != nullptr);
     CHECK(other->IsReadOnly() && !hero->IsReadOnly());
+    // 연 뒤의 읽기 전용도 문서에 보인다(패키지 상태를 매번 본다).
+    REQUIRE(scene.set->MarkReadOnly(FixedId(HeroEditId)));
+    CHECK(hero->IsReadOnly());
     const CommandResult refused = scene.SetLevel(*other, OtherEditId, EditedLevel);
     CHECK(refused.status == CommandStatus::Rejected && refused.issue == CommandIssue::ReadOnly);
     CHECK(scene.Level(OtherEditId) == 0 && !scene.Info(OtherEditId).dirty);
     CHECK(editing.CloseDocument(*other).IsOk() && editing.DocumentCount() == 1);
+}
+
+// Reload는 id와 그 참조자(전이)를 함께 닫고 다시 연다: 새 handle, 참조는 새 handle로 다시 이어지고,
+// 참조자가 아닌 의존은 그대로, 문서는 닫히고 기록부는 빈다. 닫을 집합에 dirty가 있으면 discard가
+// 필요하다(related = 첫 dirty). 새 패키지·열리지 않은 패키지·열린 Transaction은 거부한다.
+TEST(AssetEditing_ReloadWithReferencers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    Scene scene(env);
+    REQUIRE(scene.Start(env, &sources));
+    EditorPackageSet& set = *scene.set;
+    REQUIRE(set.Open(FixedId(VillainId)));
+    REQUIRE(set.Open(FixedId(LeafId)));
+    ClosingCounter closing;
+    REQUIRE(scene.editing->AddListener(closing));
+    REQUIRE(scene.Open(HeroId) != nullptr && scene.Open(LeafId) != nullptr);
+    REQUIRE(scene.SetLevel(*scene.Open(HeroEditId), HeroEditId, EditedLevel).IsSuccess());
+    const ObjectHandle oldHero = set.Find(FixedId(HeroId))->package;
+    const ObjectHandle oldVillain = set.Find(FixedId(VillainId))->package;
+    const ObjectHandle oldBase = set.Find(FixedId(BaseId))->package;
+    const ObjectHandle oldLeaf = set.Find(FixedId(LeafId))->package;
+
+    // 거부: 열리지 않음, 새 패키지, 열린 Transaction, 닫을 집합의 dirty.
+    CHECK(ErrorOf(scene.editing->Reload(FixedId(NowhereId), true)) == ErrorCode::NotFound);
+    auto freshPath = ParseLogicalPath(env.allocator, "/Game/Edit/Fresh");
+    REQUIRE(freshPath);
+    REQUIRE(
+        set.Create(freshPath.Value(), GeneratedType<EditableAsset>::Id(), FixedId(LevelEditId)));
+    CHECK(ErrorOf(scene.editing->Reload(FixedId(LevelEditId), true)) == ErrorCode::InvalidArgument);
+    {
+        TransactionScope scope(scene.History(), "Open");
+        CHECK(ErrorOf(scene.editing->Reload(FixedId(HeroId), true)) == ErrorCode::Busy);
+    }
+
+    REQUIRE(set.MarkDirty(FixedId(VillainId)));
+    AssetDiagnostic failure;
+    CHECK(ErrorOf(scene.editing->Reload(FixedId(HeroId), false, nullptr, &failure)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(failure.asset == FixedId(HeroId) && failure.related == FixedId(VillainId));
+    CHECK(set.Find(FixedId(HeroId))->package == oldHero && closing.count == 0);
+    CHECK(scene.History().UndoCount() == 1);
+
+    // discard: Hero·Villain만 새로 열린다(Base·Leaf 그대로). Hero 문서는 닫히고 기록부는 빈다.
+    REQUIRE(scene.editing->Reload(FixedId(HeroId), true));
+    const EditorPackageInfo* hero = set.Find(FixedId(HeroId));
+    const EditorPackageInfo* villain = set.Find(FixedId(VillainId));
+    REQUIRE(hero != nullptr && villain != nullptr);
+    CHECK(hero->package != oldHero && villain->package != oldVillain);
+    CHECK(set.Find(FixedId(BaseId))->package == oldBase);
+    CHECK(set.Find(FixedId(LeafId))->package == oldLeaf);
+    CHECK(!villain->dirty && !hero->dirty);
+    CHECK(closing.count == 1 && closing.last == FixedId(HeroId));
+    CHECK(scene.editing->FindDocument(FixedId(HeroId)) == nullptr);
+    CHECK(scene.editing->FindDocument(FixedId(LeafId)) != nullptr);
+    CHECK(scene.History().UndoCount() == 0);
+    const ObjectHandle heroAsset = RepresentativeOf(set, HeroId);
+    bool relinked = false;
+    REQUIRE(WithBorrow<TestAsset>(set.Registry(), RepresentativeOf(set, VillainId),
+                                  [&](TestAsset& value) noexcept {
+                                      relinked = value.hard.Handle() == heroAsset;
+                                      return true;
+                                  }));
+    CHECK(relinked);
+    Array<AssetId> referencers(env.allocator);
+    REQUIRE(set.Referencers(FixedId(HeroId), referencers));
+    CHECK(referencers.Size() == 1 && referencers[0] == FixedId(VillainId));
+
+    // 참조자가 없는 깨끗한 패키지는 discard 없이 그것만 다시 연다.
+    REQUIRE(scene.editing->Reload(FixedId(LeafId), false));
+    CHECK(set.Find(FixedId(LeafId))->package != oldLeaf && closing.count == 2);
+    scene.editing->RemoveListener(closing);
+}
+
+// 셸의 문서 닫기 흐름: CancelDocumentDrags가 그 문서의 끌기를 시작 값으로 되돌리고 끝낸 뒤 문서를
+// 닫는다. 다른 문서 번호는 아무것도 하지 않는다. 끌기 자신의 갱신 관찰자 안에서는 Busy다. 한
+// Registry를 나눠 쓰는 다른 문서의 명령은 끌기 동안 Busy다(18장 미룬 시험 — 공유 Registry).
+TEST(AssetEditing_CancelDocumentDragsThenClose) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroEditId);
+    AssetDocument* other = scene.Open(OtherEditId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    PropertyPathBuffer path;
+    REQUIRE(scene.LevelPath(HeroEditId, path));
+    const ObjectHandle targets[] = {scene.Representative(HeroEditId)};
+    // 끌기 갱신의 관찰자 안 취소는 Busy다(관찰자는 끌기 시작 전에 건다 — Before를 받은 관찰자만
+    // 갱신 통지를 받는다).
+    struct InsideCancel final : public EditObserver {
+        void OnBeforeEdit(const EditBatch& batch) noexcept override {
+            (void)batch;
+        }
+
+        void OnAfterEdit(const EditBatch& batch) noexcept override {
+            if (batch.kind == EditChangeKind::Interactive && commands != nullptr) {
+                auto canceled = commands->CancelDocumentDrags(document);
+                seen = canceled ? ErrorCode::None : canceled.Error();
+            }
+        }
+
+        void OnEditCancelled(const EditBatch& batch) noexcept override {
+            (void)batch;
+        }
+
+        EditCommands* commands = nullptr;
+        editor::DocumentId document{};
+        ErrorCode seen = ErrorCode::None;
+    } inside;
+    inside.commands = &scene.commands;
+    inside.document = hero->Id();
+    REQUIRE(scene.editing->Editing().Observers().Add(inside));
+    auto begun = scene.commands.BeginInteractive(scene.Header(*hero), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    const CommandHeader drag = scene.Header(*hero, begun.transactionId);
+    REQUIRE(scene.commands.UpdateInteractive(drag, Int32Value(scene.allocator, 8)).IsSuccess());
+    scene.editing->Editing().Observers().Remove(inside);
+    CHECK(inside.seen == ErrorCode::Busy && hero->OpenDrags() == 1);
+    CHECK(scene.Level(HeroEditId) == 8);
+
+    // 공유 Registry: 다른 문서의 명령도 끌기 동안 Busy다.
+    const CommandResult shared = scene.SetLevel(*other, OtherEditId, EditedLevel);
+    CHECK(shared.status == CommandStatus::Rejected && shared.issue == CommandIssue::Busy);
+    CHECK(scene.Level(OtherEditId) == 0);
+
+    auto none = scene.commands.CancelDocumentDrags(other->Id());
+    REQUIRE(none);
+    CHECK(none.Value() == 0 && hero->OpenDrags() == 1);
+    auto canceled = scene.commands.CancelDocumentDrags(hero->Id());
+    REQUIRE(canceled);
+    CHECK(canceled.Value() == 1 && hero->OpenDrags() == 0);
+    CHECK(scene.Level(HeroEditId) == 0 && !scene.History().IsOpen());
+    CHECK(scene.History().UndoCount() == 0 && !scene.Info(HeroEditId).dirty);
+    CHECK(RejectedIssue(scene.commands.CommitInteractive(drag, Int32Value(scene.allocator, 3))) ==
+          CommandIssue::TransactionMismatch);
+    REQUIRE(scene.editing->CloseDocument(*hero));
+    CHECK(scene.editing->DocumentCount() == 1);
+}
+
+// 효과 없는 기록을 빼면 그 패키지 기록(dirty fence)을 뒤의 같은 패키지 기록에 넘긴다: 선택과
+// 철회한 끌기(Other dirty, 기록 때 깨끗)만 든 기록을 문서 닫기로 빼도, 뒤의 Other 편집을 undo하면
+// Other가 깨끗하다. 열린 Transaction 중 문서를 닫아 뗀 선택만 남은 기록은 End가 버린다.
+TEST(AssetEditing_DetachHandsOverDirtyFence) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroEditId);
+    AssetDocument* other = scene.Open(OtherEditId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    TransactionHistory& history = scene.History();
+    PropertyPathBuffer path;
+    REQUIRE(scene.LevelPath(OtherEditId, path));
+    const ObjectHandle objects[] = {scene.Representative(OtherEditId)};
+    const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
+    const ObjectHandle pick[] = {scene.Representative(HeroEditId)};
+    {
+        TransactionScope scope(history, "Select And Withdraw");
+        REQUIRE(hero->Selection().Apply({SelectionMode::Replace, pick}));
+        auto begun = InteractiveEdit::Begin(scene.set->Registry(), scene.set->Access(),
+                                            {objects, items, EditOrigin::User});
+        REQUIRE(begun);
+        InteractiveEdit edit = Move(begun.Value());
+        LevelWrite write{scene.allocator, scene.set->Registry(), scene.set->Access(), path.View(),
+                         7};
+        REQUIRE(edit.Update(&WriteLevel, &write));
+        REQUIRE(edit.Cancel());
+    }
+
+    CHECK(history.UndoCount() == 1 && scene.Info(OtherEditId).dirty);
+    REQUIRE(scene.SetLevel(*other, OtherEditId, EditedLevel).IsSuccess());
+    CHECK(history.UndoCount() == 2);
+
+    REQUIRE(scene.editing->CloseDocument(*hero));
+    CHECK(history.UndoCount() == 1);
+    REQUIRE(history.Undo());
+    CHECK(scene.Level(OtherEditId) == 0 && !scene.Info(OtherEditId).dirty);
+    REQUIRE(history.Redo());
+    CHECK(scene.Info(OtherEditId).dirty);
+
+    // 열린 Transaction 중 문서 닫기: 떼기만 하고, End가 효과 없는 기록을 버린다.
+    hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    {
+        TransactionScope scope(history, "Select Then Close");
+        REQUIRE(hero->Selection().Apply({SelectionMode::Replace, pick}));
+        REQUIRE(scene.editing->CloseDocument(*hero));
+        CHECK(history.IsOpen());
+    }
+
+    CHECK(history.UndoCount() == 1 && StringView(history.NextUndoTitle()) != "Select Then Close");
 }
 
 } // namespace asset_editing_tests_file

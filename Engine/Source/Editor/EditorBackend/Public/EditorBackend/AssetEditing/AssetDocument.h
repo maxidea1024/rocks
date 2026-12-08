@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/EditorPackageSet.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Object/AssetId.h>
 
@@ -19,9 +20,9 @@ namespace rocks::editor {
 //   (void)commands.SetProperty(document.Id(), ...);
 class ROCKS_EDITORBACKEND_API AssetDocument final : public EditDocument {
 public:
-    // editing은 집합 Registry의 편집 기반, package는 열린 패키지 id의 Package 객체다.
-    AssetDocument(Allocator& allocator, RegistryEditing& editing, AssetId id,
-                  ObjectHandle package) noexcept;
+    // editing은 set Registry의 편집 기반, package는 열린 패키지 id의 Package 객체다.
+    AssetDocument(Allocator& allocator, RegistryEditing& editing, const EditorPackageSet& set,
+                  AssetId id, ObjectHandle package) noexcept;
     ~AssetDocument() override;
 
     AssetId GetAssetId() const noexcept {
@@ -38,10 +39,15 @@ public:
     // 늘 Archetype이다(에셋 객체는 배치 인스턴스가 아니다).
     EditScope TargetScope(ObjectHandle object) const noexcept override;
 
+    // SetReadOnly 값이거나 패키지가 읽기 전용(EditorPackageInfo::readOnly — 열린 뒤 MarkReadOnly
+    // 포함)이다.
+    bool IsReadOnly() const noexcept override;
+
     // packages에 이 패키지가 있는지다(빈 목록은 모름 — 참).
     bool ConcernsPackages(Span<const AssetId> packages) const noexcept override;
 
 private:
+    const EditorPackageSet& set_;
     AssetId id_;
     ObjectHandle package_;
 };

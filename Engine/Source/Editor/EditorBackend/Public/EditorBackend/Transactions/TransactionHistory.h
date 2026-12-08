@@ -430,6 +430,15 @@ private:
     // 확정 기록 0건으로 버리는 Transaction의 패키지 dirty를 기록 때로 되돌린다(19.3절 빈
     // Transaction — 저장 수가 같고 기록 실패가 없을 때만).
     void RestorePackagesOnDiscard(const Transaction& transaction) noexcept;
+    // 단계가 있고 그 모두가 효과 없는 Transaction인지다(뗀 선택 단계·대상 없는 값 단계 — 19.5절).
+    static bool HasNoEffect(const Transaction& transaction) noexcept;
+    // 적용된 transactions_[at]을 빼기 전에 그 패키지 기록을 뒤의 적용된 Transaction 중 같은
+    // 패키지를 기록한 첫 것에 넘긴다(그 기록의 wasDirty·saves를 앞 것으로 — 둘을 차례로 undo한 것과
+    // 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로).
+    void HandOverPackages(usize at) noexcept;
+    // 깊이 0에서 효과 없는 닫힌 Transaction을 뒤에서부터 뺀다(적용된 것은 HandOverPackages 뒤
+    // 장벽을 내리고, redo 목록의 것은 redo 수를 줄인다). 뺀 수를 낸다(통지는 부른 쪽이 한다).
+    usize DropNoEffect() noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;

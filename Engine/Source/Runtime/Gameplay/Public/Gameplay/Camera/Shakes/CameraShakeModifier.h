@@ -44,6 +44,10 @@ public:
     void Stop(CameraShakeHandle handle, bool immediately) noexcept;
     void StopAllOf(const CameraShakeDefinition& definition, bool immediately) noexcept;
     void StopAll(bool immediately) noexcept;
+    // 원천이 source인 shake만 멈춘다(definition이 있으면 그 정의만 — 37.12.3절). source가 null이면
+    // 아무것도 하지 않는다.
+    void StopAllFromSource(const CameraShakeDefinition* definition, ObjectHandle source,
+                           bool immediately) noexcept;
 
     // 재생 중인지다(blend out 중은 참, 즉시 정지해 정리를 기다리면 거짓).
     bool IsActive(CameraShakeHandle handle) const noexcept;

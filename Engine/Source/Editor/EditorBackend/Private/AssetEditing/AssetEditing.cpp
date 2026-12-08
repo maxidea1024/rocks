@@ -3,12 +3,38 @@
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 
 namespace rocks::editor {
 
 namespace {
+
+// ids에 id가 있는지다.
+bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// id 순으로 끼워 넣는다(이미 있으면 그대로다).
+Result<void> InsertSorted(Array<AssetId>& ids, AssetId id) noexcept {
+    usize at = 0;
+    while (at < ids.Size() && GuidLess(ids[at].value, id.value)) {
+        ++at;
+    }
+
+    if (at < ids.Size() && ids[at] == id) {
+        return Result<void>::Success();
+    }
+
+    return ids.TryInsert(id, at);
+}
 
 // 편집 항목 하나의 실제 종류다(General 발행이면 항목마다, 아니면 발행의 종류).
 EditChangeKind ItemKind(const EditBatch& batch, const EditItem& item) noexcept {
@@ -30,20 +56,22 @@ AssetEditing::AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocu
 }
 
 AssetEditing::~AssetEditing() {
+    if (notifying_ > 0) {
+        platform::Fatal("Asset editing is destroyed inside its own document closing "
+                        "notification");
+    }
+
     if (started_ && set_.CloseGuard() == this) {
         set_.SetCloseGuard(nullptr);
     }
 
     // 문서를 먼저 닫는다(선택 집합이 사라지기 전에 기록부의 선택 단계를 뗀다). 끌기가 남은 문서는
-    // 문서 소멸자가 Fatal로 알린다.
+    // 문서 소멸자가 Fatal로 알린다. 떼기는 기록부 적용·통지 안에서만 실패한다 — 그 안의 소멸은
+    // 계약 위반이다.
     for (usize index = documents_.Size(); index > 0; --index) {
-        if (auto detached = History().DetachSelection(documents_[index - 1]->Selection());
-            !detached) {
-            Log::Error(LogEditorBackend,
-                       "Asset editing is destroyed while its transaction history is applying or "
-                       "notifying; the selection steps of a document could not be detached "
-                       "({Error})",
-                       ErrorCodeName(detached.Error()));
+        if (!History().DetachSelection(documents_[index - 1]->Selection())) {
+            platform::Fatal("Asset editing is destroyed while its transaction history is applying "
+                            "or notifying; destroy it outside history callbacks");
         }
 
         DestroyDocument(index - 1);
@@ -91,6 +119,10 @@ Result<AssetDocument*> AssetEditing::OpenDocument(AssetId id) noexcept {
         return Result<AssetDocument*>::Failure(ErrorCode::NotReady);
     }
 
+    if (notifying_ > 0) {
+        return Result<AssetDocument*>::Failure(ErrorCode::Busy);
+    }
+
     if (AssetDocument* existing = FindDocument(id); existing != nullptr) {
         return Result<AssetDocument*>::Success(existing);
     }
@@ -118,14 +150,13 @@ Result<AssetDocument*> AssetEditing::OpenDocument(AssetId id) noexcept {
         return Result<AssetDocument*>::Failure(reserved.Error());
     }
 
-    auto made =
-        UniquePtr<AssetDocument>::TryMake(allocator_, allocator_, editing_, id, info->package);
+    auto made = UniquePtr<AssetDocument>::TryMake(allocator_, allocator_, editing_, set_, id,
+                                                  info->package);
     if (!made) {
         return Result<AssetDocument*>::Failure(made.Error());
     }
 
     AssetDocument& document = *made.Value();
-    document.SetReadOnly(info->readOnly);
     if (auto started = document.Start(); !started) {
         return Result<AssetDocument*>::Failure(started.Error());
     }
@@ -144,6 +175,10 @@ AssetDocument* AssetEditing::FindDocument(AssetId id) const noexcept {
 }
 
 Result<void> AssetEditing::CloseDocument(AssetDocument& document) noexcept {
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     const usize at = IndexOf(document.GetAssetId());
     if (at == documents_.Size() || documents_[at].Get() != &document) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -168,6 +203,10 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     // 끌기 중 중간 값이 디스크에 남지 않게 한다.
     if (auto idle = History().CheckIdle(); !idle) {
         return idle;
@@ -185,6 +224,10 @@ Result<void> AssetEditing::ClosePackage(AssetId id, bool discard,
                                         AssetDiagnostic* failure) noexcept {
     if (!started_) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     const EditorPackageInfo* info = set_.Find(id);
@@ -206,7 +249,102 @@ Result<void> AssetEditing::ClosePackage(AssetId id, bool discard,
     return set_.Close(id, failure);
 }
 
+Result<void> AssetEditing::Reload(AssetId id, bool discard, Array<EditorWarning>* warnings,
+                                  AssetDiagnostic* failure) noexcept {
+    auto fail = [failure, id](ErrorCode error, AssetId related = {}) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+            failure->asset = id;
+            failure->related = related;
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 다시 읽을 파일이 없다.
+    if (info->unsaved) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    Array<AssetId> closing(allocator_);
+    if (auto collected = CollectReferencers(id, closing); !collected) {
+        return fail(collected.Error());
+    }
+
+    Array<AssetId> reopen(allocator_);
+    if (auto reserved = reopen.TryReserve(closing.Size()); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    for (const AssetId each : closing) {
+        const EditorPackageInfo* member = set_.Find(each);
+        // ClosePackage와 같은 식이다(새 패키지는 늘 dirty지만 그 불변식에 기대지 않는다).
+        if ((member->dirty || member->unsaved) && !discard) {
+            return fail(ErrorCode::InvalidArgument, each);
+        }
+
+        if (!member->unsaved) {
+            (void)reopen.TryPushBack(each);
+        }
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return fail(idle.Error());
+    }
+
+    if (auto drags = CheckDrags(closing.View()); !drags) {
+        return fail(drags.Error());
+    }
+
+    // 닫을 집합 밖의 열린 id(집합 표 순서 — id 순)를 남기고 닫는다.
+    Array<AssetId> keep(allocator_);
+    if (auto reserved = keep.TryReserve(set_.Count()); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    for (usize index = 0; index < set_.Count(); ++index) {
+        if (!ContainsId(closing.View(), set_.At(index).id)) {
+            (void)keep.TryPushBack(set_.At(index).id);
+        }
+    }
+
+    if (auto closed = set_.CloseOpened(keep.View()); !closed) {
+        return fail(closed.Error());
+    }
+
+    for (const AssetId each : reopen) {
+        if (set_.Find(each) != nullptr) {
+            continue;
+        }
+
+        if (auto opened = set_.Open(each, warnings, failure); !opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AssetEditing::AddListener(AssetEditingListener& listener) noexcept {
+    if (notifying_ > 0) {
+        platform::Fatal("An asset editing listener is added inside a document closing "
+                        "notification");
+    }
+
     for (const AssetEditingListener* each : listeners_) {
         if (each == &listener) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -217,6 +355,11 @@ Result<void> AssetEditing::AddListener(AssetEditingListener& listener) noexcept 
 }
 
 void AssetEditing::RemoveListener(AssetEditingListener& listener) noexcept {
+    if (notifying_ > 0) {
+        platform::Fatal("An asset editing listener is removed inside a document closing "
+                        "notification");
+    }
+
     for (usize index = 0; index < listeners_.Size(); ++index) {
         if (listeners_[index] == &listener) {
             (void)listeners_.TryRemoveAt(index, 1);
@@ -258,14 +401,58 @@ void AssetEditing::SetDirty(AssetId package, bool dirty) noexcept {
 }
 
 Result<void> AssetEditing::CheckClose(Span<const AssetId> ids) noexcept {
+    if (notifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (auto idle = History().CheckIdle(); !idle) {
         return idle;
     }
 
+    return CheckDrags(ids);
+}
+
+Result<void> AssetEditing::CheckDrags(Span<const AssetId> ids) const noexcept {
     for (const AssetId id : ids) {
         if (const AssetDocument* document = FindDocument(id);
             document != nullptr && document->OpenDrags() != 0) {
             return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetEditing::CollectReferencers(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto pushed = out.TryPushBack(id); !pushed) {
+        return pushed;
+    }
+
+    // 넓이 우선으로 넓힌다. 차례(pending)는 찾은 순서, out은 id 순 집합이다.
+    Array<AssetId> pending(allocator_);
+    Array<AssetId> direct(allocator_);
+    if (auto pushed = pending.TryPushBack(id); !pushed) {
+        return pushed;
+    }
+
+    for (usize next = 0; next < pending.Size(); ++next) {
+        if (auto listed = set_.Referencers(pending[next], direct); !listed) {
+            return listed;
+        }
+
+        for (const AssetId referencer : direct) {
+            if (ContainsId(out.View(), referencer)) {
+                continue;
+            }
+
+            if (auto inserted = InsertSorted(out, referencer); !inserted) {
+                return inserted;
+            }
+
+            if (auto queued = pending.TryPushBack(referencer); !queued) {
+                return queued;
+            }
         }
     }
 
@@ -347,9 +534,12 @@ usize AssetEditing::IndexOf(AssetId id) const noexcept {
 
 void AssetEditing::DestroyDocument(usize at) noexcept {
     AssetDocument& document = *documents_[at];
+    ++notifying_;
     for (AssetEditingListener* listener : listeners_) {
         listener->OnDocumentClosing(document);
     }
+
+    --notifying_;
 
     registered_.Unregister(document);
     (void)documents_.TryRemoveAt(at, 1);

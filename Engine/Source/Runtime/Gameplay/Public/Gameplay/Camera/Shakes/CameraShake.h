@@ -43,8 +43,19 @@ public:
     // 정리하고 활성을 끈다(UE TeardownShake).
     void Teardown() noexcept;
 
-    // root가 끝났는지다.
+    // root가 끝났거나 원천을 잃어 버려졌는지다.
     bool IsFinished() const noexcept;
+
+    // 원천을 잃었다고 표시한다(37.12.3절 — Stop 없이 끝난 것이 되어 정리된다). 다시 시작하면
+    // 지워진다.
+    void Abandon() noexcept {
+        abandoned_ = true;
+    }
+
+    // shake 원천 Component다(없으면 null — 시작·재시작 인자의 source).
+    ObjectHandle Source() const noexcept {
+        return source_;
+    }
 
     bool IsActive() const noexcept {
         return active_;
@@ -92,7 +103,9 @@ private:
     double scale_ = 1.0;
     CameraShakePlaySpace playSpace_ = CameraShakePlaySpace::CameraLocal;
     Rotator<double> userPlaySpaceRotation_;
+    ObjectHandle source_;
     bool active_ = false;
+    bool abandoned_ = false;
 };
 
 } // namespace rocks

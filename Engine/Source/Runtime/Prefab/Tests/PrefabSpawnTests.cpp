@@ -618,9 +618,10 @@ TEST(SpawnPrefab_ConfigurationMismatchRejected) {
     CHECK(scene.prefabs->UsageCount() == 0);
 }
 
-// 인자 거부: tracked·overrides Unsupported, 무효 Transform·빈 원형·nodes 길이 InvalidArgument,
-// 편집기 형태의 lease spawn Unsupported. PrefabWorld는 World마다 하나다.
-TEST(SpawnPrefab_RejectsTrackedAndOverrides) {
+// 인자 거부: tracked Unsupported, 무효 Transform·빈 원형·nodes 길이 InvalidArgument, 편집기
+// 형태의 lease spawn Unsupported. PrefabWorld는 World마다 하나다(override 거부는
+// PrefabOverrideSpawnTests).
+TEST(SpawnPrefab_RejectsInvalidParams) {
     SpawnScene scene(14);
     REQUIRE(scene.Ready());
     const ObjectHandle roots[] = {scene.Author<SaveActor>()};
@@ -629,11 +630,6 @@ TEST(SpawnPrefab_RejectsTrackedAndOverrides) {
     SpawnPrefabParams tracked = scene.Params();
     tracked.tracked = true;
     CHECK(SpawnPrefabArchetype(*scene.prefabs, archetype, tracked).Error() ==
-          ErrorCode::Unsupported);
-    const int dummy = 0;
-    SpawnPrefabParams overridden = scene.Params();
-    overridden.overrides = reinterpret_cast<const PrefabOverrideSet*>(&dummy);
-    CHECK(SpawnPrefabArchetype(*scene.prefabs, archetype, overridden).Error() ==
           ErrorCode::Unsupported);
     SpawnPrefabParams invalid = scene.Params();
     invalid.transform.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
