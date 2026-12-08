@@ -1,3 +1,4 @@
+#include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -252,6 +253,37 @@ TEST(ObjectMetadataAcceptsOneScriptExposureFlag) {
         CHECK(attempt(ScriptReadOnly | ScriptWritable) == ErrorCode::InvalidArgument);
         CHECK(attempt(ScriptAssignable) == ErrorCode::InvalidArgument);
         CHECK(attempt(ScriptWritable | ScriptAssignable) == ErrorCode::InvalidArgument);
+
+        // struct 멤버도 같은 규칙이다(ValidateFieldList의 struct 경로).
+        const auto member = [&](uint32 flags) noexcept {
+            TypeRegistry structs(allocator);
+            const TypeSchema& point = GeneratedType<reflection_fixture::CallPoint>::Schema();
+            constexpr usize MaxMembers = 8;
+            FieldSchema members[MaxMembers];
+            const usize memberCount =
+                point.fields.Size() < MaxMembers ? point.fields.Size() : MaxMembers;
+            CHECK(point.fields.Size() <= MaxMembers);
+            for (usize index = 0; index < memberCount; ++index) {
+                members[index] = point.fields[index];
+            }
+
+            members[0].flags |= flags;
+            TypeSchema edited = point;
+            edited.fields = Span<const FieldSchema>(members, memberCount);
+            auto registered =
+                structs.RegisterStruct(edited, GeneratedType<reflection_fixture::CallPoint>::Ops());
+            const ErrorCode error = registered ? ErrorCode::None : registered.Error();
+            if (registered) {
+                CHECK(structs.Unregister(registered.Value()).IsOk());
+            }
+
+            CHECK(structs.Shutdown().IsOk());
+            return error;
+        };
+        CHECK(member(ScriptReadOnly) == ErrorCode::None);
+        CHECK(member(ScriptWritable) == ErrorCode::None);
+        CHECK(member(ScriptReadOnly | ScriptWritable) == ErrorCode::InvalidArgument);
+        CHECK(member(ScriptAssignable) == ErrorCode::InvalidArgument);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
