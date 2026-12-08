@@ -9,8 +9,8 @@
 
 // AU10f10d1 WaveTable 핀 타입 런타임 시험이다(Docs/Design/AudioSystem 3.57.47절): 타입 표(칸
 // 크기·배열 짝·빈 값·16 byte view), 빌더 bank 칸 상한·값 검사, 인스턴스 bank 표(상수·배열 상수·입력
-// 기본값을 표로 풂, 표 없음·수 다름 InvalidArgument), 형식 9 왕복·손상, 파라미터 값 셋, 변수 노드
-// WaveTable 거부.
+// 기본값을 표로 풂, 표 없음·수 다름 InvalidArgument, Reset 뒤 같은 주소), 형식 9 왕복·손상,
+// 파라미터 값 셋, 변수 노드 WaveTable 거부, WaveTable 표 유한값(빌더·SetValue·형식).
 namespace sound_graph_wave_table_type_tests_file {
 
 using namespace rocks;
@@ -311,6 +311,89 @@ TEST(SoundGraphWaveTable_ParameterValues) {
     CHECK(SoundGraphParameterValue::MakeScalarArray(allocator, SoundPinType::WaveTableBankArray,
                                                     Span<const SoundValue>(elements))
               .Error() == ErrorCode::InvalidArgument);
+    Array<WaveTableBankRef> tooMany(allocator);
+    REQUIRE(tooMany.TryResize(MaxSoundGraphArray + 1));
+    CHECK(SoundGraphParameterValue::MakeWaveTableBankArray(allocator, tooMany.View()).Error() ==
+          ErrorCode::CapacityExceeded);
+}
+
+// Reset은 할당 없이 상수 bank·bank 배열 사본·입력 기본값을 다시 푼다(같은 주소).
+TEST(SoundGraphWaveTable_ResetKeepsBanks) {
+    SystemAllocator allocator;
+    const SharedPtr<const SoundGraphProgram> program = BankGraph(allocator);
+    REQUIRE(program);
+    const WaveTableBankRef first = MakeBank(allocator, 1);
+    const WaveTableBankRef second = MakeBank(allocator, 2);
+    const WaveTableBankRef banks[] = {first, second};
+    auto instance =
+        SoundGraphInstance::TryCreate(program, SoundNodeEnvironment{}, allocator, {},
+                                      MakeTable(allocator, Span<const WaveTableBankRef>(banks)));
+    REQUIRE(instance);
+    instance.Value()->RenderBlock();
+    const void* copy = static_cast<const SoundArrayView*>(instance.Value()->ValueOutput(1))->data;
+    instance.Value()->Reset();
+    instance.Value()->RenderBlock();
+    CHECK(BankOutput(*instance.Value(), 0) == second.Get());
+    const SoundArrayView view =
+        *static_cast<const SoundArrayView*>(instance.Value()->ValueOutput(1));
+    REQUIRE(view.count == 3);
+    CHECK(static_cast<const void*>(view.data) == copy);
+    CHECK(view.Elements<const SoundGraphWaveTableBank*>()[0] == second.Get() &&
+          view.Elements<const SoundGraphWaveTableBank*>()[2] == first.Get());
+    CHECK(BankOutput(*instance.Value(), 2) == first.Get());
+}
+
+// WaveTable 표는 늘 유한하다: 빌더는 유한하지 않은 리터럴을, 인스턴스는 그런 표 값을 받지 않고
+// 형식 읽기는 CorruptData다.
+TEST(SoundGraphWaveTable_FiniteTables) {
+    SystemAllocator allocator;
+    const float infinity = static_cast<float>(platform::PlatformMath::Exp(1000.0));
+    SoundGraphBuilder builder(allocator);
+    const SoundValue samples[] = {SoundValue::Float(0.0f), SoundValue::Float(infinity)};
+    const uint32 floats =
+        builder.AddArray(SoundPinType::FloatArray, Span<const SoundValue>(samples)).Value();
+    SoundValue table = SoundValue::Of(SoundPinType::WaveTable);
+    table.intValue = static_cast<int32>(floats);
+    CHECK(builder.AddInput("Table", SoundPinType::WaveTable, table).Error() ==
+          ErrorCode::InvalidArgument);
+
+    const SharedPtr<const SoundGraphProgram> program = BankGraph(allocator);
+    REQUIRE(program);
+    const WaveTableBankRef banks[] = {MakeBank(allocator, 1), MakeBank(allocator, 1)};
+    auto instance =
+        SoundGraphInstance::TryCreate(program, SoundNodeEnvironment{}, allocator, {},
+                                      MakeTable(allocator, Span<const WaveTableBankRef>(banks)));
+    REQUIRE(instance);
+    auto raw = SoundGraphParameterValue::MakeScalarArray(allocator, SoundPinType::FloatArray,
+                                                         Span<const SoundValue>(samples));
+    REQUIRE(raw);
+    SoundValue infinite = SoundValue::Of(SoundPinType::WaveTable);
+    infinite.arrayValue = raw.Value()->Value().arrayValue;
+    CHECK(instance.Value()->SetValue(program->FindInput("Table"), infinite).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 리터럴 [0.5, −0.5]의 0.5 표본 byte를 +무한으로 바꾼다.
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteSoundGraphProgram(*program, bytes));
+    constexpr uint8 Literal[] = {0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0xbf};
+    constexpr uint8 PositiveInfinity[] = {0x00, 0x00, 0x80, 0x7f};
+    usize found = bytes.Size();
+    for (usize at = 0; at + sizeof(Literal) <= bytes.Size() && found == bytes.Size(); ++at) {
+        bool same = true;
+        for (usize index = 0; index < sizeof(Literal); ++index) {
+            same = same && bytes[at + index] == Literal[index];
+        }
+
+        found = same ? at : found;
+    }
+
+    REQUIRE(found < bytes.Size());
+    for (usize index = 0; index < sizeof(PositiveInfinity); ++index) {
+        bytes[found + index] = PositiveInfinity[index];
+    }
+
+    CHECK(ReadSoundGraphProgram(bytes.View(), Span<const SoundGraphClip>(), allocator).Error() ==
+          ErrorCode::CorruptData);
 }
 
 } // namespace sound_graph_wave_table_type_tests_file

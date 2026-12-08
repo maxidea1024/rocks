@@ -578,13 +578,19 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
     fixture.bench.app.SetStyleRegistry(registry.Value());
     REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
     int widgets = 0;
+    // 블록이 잘리지 않게 넓은 화면(600)으로 그린다(시험대 기본 폭은 100).
+    const auto frame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return static_cast<bool>(
+            fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
+    };
     ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Normal);
-    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddComboButton("Options", icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
                                menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }));
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddSeparator();
     builder.AddWidget("Search",
                       ToolBarWidgetFactory::CreateLambda(
@@ -612,10 +618,14 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
     REQUIRE(column.Value()->TryAddChild(made.Value()));
     REQUIRE(column.Value()->TryAddChild(pinned.Value()));
     REQUIRE(column.Value()->TryAddChild(slimBar.Value()));
+    Element* const initialCombo = fixture.toolbar->BlockElement(0);
     REQUIRE(fixture.bench.Make(column.Value()));
-    REQUIRE(fixture.bench.Frame());
+    REQUIRE(frame());
+    REQUIRE(frame());
     ToolBar& toolbar = *fixture.toolbar;
     REQUIRE(toolbar.BlockCount() == 4);
+    // 기본 단계 항목은 처음 지은 기본값과 같아 다시 짓지 않는다.
+    CHECK(toolbar.BlockElement(0) == initialCombo);
     CHECK(toolbar.Style() == *core->Find<ToolBarStyle>(ToolBarStyleName));
     CHECK(slimBar.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
     Element* const cell = toolbar.BlockElement(3);
@@ -626,6 +636,17 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
     REQUIRE(label);
     const float labelHeight = label->GetDesiredSize().y;
     CHECK(widgets == 1);
+    REQUIRE(toolbar.BlockElement(2) && toolbar.OverflowButton());
+    const float separatorWidth = toolbar.BlockElement(2)->GetDesiredSize().x;
+    const float overflowWidth = toolbar.OverflowButton()->GetDesiredSize().x;
+    // 콤보 메뉴를 연 채 항목이 바뀌어도 배치 중에는 메뉴를 닫지 않고, 다음 프레임에 닫은 뒤 초점을
+    // 새 콤보로 옮긴다.
+    auto* combo = ElementCast<ToolBarComboButton>(toolbar.BlockElement(0));
+    REQUIRE(combo);
+    REQUIRE(!toolbar.IsBlockClipped(0));
+    REQUIRE(fixture.Click(*combo));
+    REQUIRE(frame());
+    REQUIRE(combo->IsOpen());
 
     ToolBarStyle changed = toolbar.Style();
     changed.buttonPadding = {7, 1, 7, 1};
@@ -633,18 +654,32 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
     changed.indentedBlockPadding = {11, 1, 2, 3};
     changed.widgetLabelPadding = {5, 0, 9, 0};
     changed.label.font.size += 6;
+    changed.separatorThickness += 3;
+    const Vec2 expand = changed.wrapButton.expandBrush.imageSize;
+    changed.wrapButton.expandBrush.imageSize = {expand.x + 4, expand.y + 4};
     REQUIRE(core->Set<ToolBarStyle>(ToolBarStyleName, changed));
-    REQUIRE(fixture.bench.Frame());
+    REQUIRE(frame());
+    // 배치 중에는 값만 적는다(블록·메뉴는 그대로).
+    CHECK(!(toolbar.Style() == changed));
+    CHECK(combo->IsOpen() && toolbar.BlockElement(0) == combo);
+    REQUIRE(frame());
+    REQUIRE(frame());
 
     CHECK(toolbar.Style() == changed);
     REQUIRE(toolbar.BlockCount() == 4 && toolbar.BlockElement(0) && toolbar.BlockElement(1));
     REQUIRE(toolbar.BlockElement(0)->GetSlotPlacement() &&
             toolbar.BlockElement(1)->GetSlotPlacement());
     // 버튼 칸은 좌우만 쓴다(UE ToHorizontalMargin), 콤보 칸은 네 변이다.
-    CHECK(toolbar.BlockElement(0)->GetSlotPlacement()->padding == Vec4(7, 0, 7, 0));
-    CHECK(toolbar.BlockElement(1)->GetSlotPlacement()->padding == Vec4(3, 4, 3, 4));
-    CHECK(ElementCast<ToolBarButton>(toolbar.BlockElement(0)) != nullptr);
-    CHECK(toolbar.OverflowButton() != nullptr);
+    CHECK(toolbar.BlockElement(1)->GetSlotPlacement()->padding == Vec4(7, 0, 7, 0));
+    CHECK(toolbar.BlockElement(0)->GetSlotPlacement()->padding == Vec4(3, 4, 3, 4));
+    CHECK(ElementCast<ToolBarButton>(toolbar.BlockElement(1)) != nullptr);
+    REQUIRE(toolbar.OverflowButton() && toolbar.BlockElement(2));
+    CHECK(toolbar.BlockElement(2)->GetDesiredSize().x == separatorWidth + 3);
+    CHECK(toolbar.OverflowButton()->GetDesiredSize().x > overflowWidth);
+    auto* newCombo = ElementCast<ToolBarComboButton>(toolbar.BlockElement(0));
+    REQUIRE(newCombo);
+    CHECK(!newCombo->IsOpen());
+    CHECK(fixture.bench.app.GetFocus(0).Get() == newCombo);
     // 위젯 칸은 같은 요소다(factory를 다시 부르지 않는다).
     CHECK(toolbar.BlockElement(3) == cell && widgets == 1);
     REQUIRE(cell->GetSlotPlacement());
@@ -658,6 +693,54 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
     CHECK(pinned.Value()->BlockElement(0)->GetSlotPlacement()->padding ==
           Vec4(DefaultToolBarStyle().buttonPadding.x, 0, DefaultToolBarStyle().buttonPadding.z, 0));
     CHECK(slimBar.Value()->Style() == *core->Find<ToolBarStyle>(SlimToolBarStyleName));
+}
+
+// 넘침 메뉴를 연 채 종류 항목이 바뀌어도 배치 중에는 메뉴·자식을 바꾸지 않고(조상 Overlay가 자식을
+// 순회 중이다 — 42.7절 UWS3c3b 리뷰 반영), 다음 프레임에 메뉴를 닫고 넘침 버튼을 다시 짓는다.
+TEST(ToolElements_ToolBarRestyleClosesOverflowMenuNextFrame) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator& allocator = fixture.bench.allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ToolBarStyle>(SlimToolBarStyleName));
+    fixture.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(fixture.bench.app.SetAppStyle(CoreStyleName));
+    ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddCommand(GridId, MenuCheckKind::None, icons::Search);
+    auto made = builder.MakeToolBar();
+    auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
+    REQUIRE(made && box);
+    fixture.toolbar = made.Value();
+    REQUIRE(box.Value()->SetWidthOverride(40.0f));
+    REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
+    REQUIRE(fixture.bench.Make(box.Value()));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.bench.Frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.IsOverflowing());
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(overflow->IsOpen());
+
+    ToolBarStyle changed = *core->Find<ToolBarStyle>(SlimToolBarStyleName);
+    changed.buttonPadding.x += 1;
+    changed.buttonPadding.z += 1;
+    REQUIRE(core->Set<ToolBarStyle>(SlimToolBarStyleName, changed));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(overflow->IsOpen() && toolbar.OverflowButton() == overflow);
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.bench.Frame());
+    CHECK(toolbar.Style() == changed);
+    REQUIRE(toolbar.OverflowButton());
+    CHECK(!toolbar.OverflowButton()->IsOpen());
+    CHECK(toolbar.IsOverflowing());
 }
 
 } // namespace rocks::ui

@@ -6,6 +6,7 @@
 #include <AudioAssets/SignalBus/SignalBus.h>
 #include <AudioAssets/SoundClip.h>
 #include <AudioAssets/SoundSource.h>
+#include <AudioAssets/WaveTableBank.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -43,8 +44,8 @@ public:
           document(allocator), layout(allocator),
 #endif
           clips(allocator), modulators(allocator), modulationParameters(allocator),
-          signalBuses(allocator), allocator_(&allocator), programBytes_(allocator),
-          clipSnapshots_(allocator) {
+          signalBuses(allocator), waveTableBanks(allocator), allocator_(&allocator),
+          programBytes_(allocator), clipSnapshots_(allocator) {
     }
 
     // --- 사용자 설정 ---
@@ -75,6 +76,9 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<ControlParameter> modulationParameters;
     // 프로그램 신호 버스 표다(하드 참조 — 3.57.44절 f7d).
     ROCKS_PROPERTY() ObjectRefArray<SignalBus> signalBuses;
+    // 프로그램 WaveTable bank 표다(하드 참조 — 3.57.47절 f10d). 재생 스냅숏이 이 순서로 bank를
+    // 싣는다.
+    ROCKS_PROPERTY() ObjectRefArray<WaveTableBank> waveTableBanks;
 
     // 프로그램 byte를 바꾼다(메모리 생성·편집 도구 — 시험·Tryout). 이미 만든 재생은 앞 프로그램으로
     // 돈다. 오류: 할당 실패(앞 byte를 둔다).

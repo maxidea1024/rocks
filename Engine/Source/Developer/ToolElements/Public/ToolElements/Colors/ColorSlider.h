@@ -12,15 +12,14 @@ namespace rocks::ui {
 class SpinBox;
 class TextShaper;
 
-// 색 막대 배치 값이다(UE SColorSlider — 가로 [레이블 8] + 8 + [막대 123] + 8 + [숫자 칸 60] =
-// 207×20, 세로 28×200, 선택자 두께 3, 막대 반경 4).
+// 색 막대 크기 값이다(UE SColorSlider — 가로 [레이블 8] + 간격 + [막대] + 간격 + [숫자 칸 60] =
+// 207×20, 세로 28×200, 선택자 두께 3). 간격(기본 8)과 막대 반경(기본 4)은 테마 칸이다
+// (`ColorPickerStyle::sliderLabelGap`·`sliderBarRadius` — 42.7절 UWS4a).
 inline constexpr Vec2 ColorSliderHorizontalSize{207.0f, 20.0f};
 inline constexpr Vec2 ColorSliderVerticalSize{28.0f, 200.0f};
 inline constexpr float ColorSliderLabelWidth = 8.0f;
-inline constexpr float ColorSliderGap = 8.0f;
 inline constexpr float ColorSliderSpinWidth = 60.0f;
 inline constexpr float ColorSliderSelectorThickness = 3.0f;
-inline constexpr float ColorSliderBarRadius = 4.0f;
 // 가로 선택자 3×18(y 1)·세로 선택자 26×3(x 1)의 긴 변 여백이다.
 inline constexpr float ColorSliderSelectorInset = 1.0f;
 // 숫자 칸 소수 자리(UE MaxFractionalDigits 3)다.

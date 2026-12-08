@@ -604,6 +604,11 @@ private:
     AmbientOcclusionShaders ambientOcclusion_;
     bool ambientOcclusionOpen_ = false;
     bool ambientOcclusionMissingReported_ = false;
+    // 30.4절 개정 121: GTAO 요청을 SSAO로 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프 실행이
+    // 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
+    bool ambientOcclusionGtaoReported_ = false;
+    uint32 ambientOcclusionBindFailures_ = 0;
+    bool ambientOcclusionDisabledReported_ = false;
     Array<uint8> aoRandom_;
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.

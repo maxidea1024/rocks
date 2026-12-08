@@ -570,8 +570,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     }
 
     if (aoRandom_.IsEmpty()) {
-        if (auto sized = aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
-                                             AmbientOcclusionRandomSize * 2);
+        if (auto sized =
+                aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
+                                    AmbientOcclusionRandomSize * AmbientOcclusionRandomTexelBytes);
             !sized || !FillAmbientOcclusionRandomTexture(aoRandom_.View())) {
             Log::Error(LogRenderer,
                        "Renderer could not build the ambient occlusion random texture");
@@ -623,6 +624,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
+    ambientOcclusionGtaoReported_ = false;
+    platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
+    ambientOcclusionDisabledReported_ = false;
     renderPathMissingReported_[0] = false;
     renderPathMissingReported_[1] = false;
     deferredBlendMissingReported_ = false;
@@ -3841,7 +3845,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                    "engine shaders); the view is drawn without screen AO");
                         ambientOcclusionMissingReported_ = true;
                     }
+                } else if (platform::AtomicLoad(&ambientOcclusionBindFailures_) != 0) {
+                    // 앞 프레임 pass가 묶지 못했다(Error는 그때) — 같은 셰이더로는 다시 실패하므로
+                    // 흰 AO다.
+                    if (!ambientOcclusionDisabledReported_) {
+                        Log::Warning(LogRenderer,
+                                     "Renderer ambient occlusion is off after a pass failed to "
+                                     "bind; Deferred views are drawn without screen AO");
+                        ambientOcclusionDisabledReported_ = true;
+                    }
                 } else {
+                    if (view.view.post.ambientOcclusionMethod == AmbientOcclusionMethod::Gtao &&
+                        !ambientOcclusionGtaoReported_) {
+                        // GTAO는 RS7c3이다 — 그 전에는 SSAO로 그린다(30.4절 개정 121).
+                        Log::Warning(LogRenderer,
+                                     "A Deferred view asks for GTAO ambient occlusion, which is "
+                                     "not implemented yet; it is drawn with SSAO");
+                        ambientOcclusionGtaoReported_ = true;
+                    }
+
                     if (aoRandom.IsNull()) {
                         auto random = CreateAmbientOcclusionRandomTexture(graph, aoRandom_.View());
                         if (!random) {
@@ -3868,6 +3890,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     ao.view.hzbSize = finalHzb.size;
                     ao.post = &view.view.post;
                     ao.bindings = &bindings;
+                    ao.bindFailures = &ambientOcclusionBindFailures_;
                     auto passes =
                         AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
                     if (!passes) {

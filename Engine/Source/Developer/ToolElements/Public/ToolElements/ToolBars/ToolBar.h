@@ -26,11 +26,12 @@ class TextShaper;
 // 나간다 (UE ToNextFocusedPath). 접근성 역할은 Toolbar다.
 //
 // 스타일(Docs/Design/UiToolkit 42.7절 UWS3c3b — UE FToolBarBuilder 기본 FCoreStyle "ToolBar"·
-// "SlimToolBar"): 명시 스타일이 없으면 활성 집합의 종류 항목을 따른다. 항목이 바뀌면 버튼·토글·
-// 콤보·구분선 블록과 넘침 버튼을 새 스타일로 다시 짓고(같은 자리 바꿈 — 그 블록의 초점·열린 메뉴는
-// 닫힌다), 위젯 칸은 factory를 다시 부르지 않고 그 자리에서 칸 여백·라벨 여백·라벨 글자를 고친다
-// (위젯 상태를 지킨다). 블록 하나를 다시 짓지 못하면 그 블록은 옛 요소로 남고 원인을 경고 로그로
-// 남긴다.
+// "SlimToolBar"): 명시 스타일이 없으면 활성 집합의 종류 항목을 따른다. 항목이 바뀌면 다음 프레임
+// 시작에(배치 중에는 메뉴·초점·자식을 바꾸지 않는다) 열린 메뉴를 닫고, 버튼·토글·콤보·구분선
+// 블록과 넘침 버튼을 새 스타일로 다시 짓는다(같은 자리 바꿈 — 초점은 같은 자리의 새 요소로
+// 옮긴다). 위젯 칸은 factory를 다시 부르지 않고 그 자리에서 칸 여백·라벨 여백·라벨 글자를 고친다
+// (위젯 상태를 지킨다). 블록 하나를 다시 짓지 못하면 그 블록은 옛 요소로 남고 번호와 원인을 경고
+// 로그로 남긴다(다음 스타일 바뀜까지 다시 시도하지 않는다).
 class ROCKS_TOOLELEMENTS_API ToolBar final : public Element {
     ROCKS_UI_ELEMENT(ToolBar, Element)
 
@@ -90,8 +91,12 @@ private:
                                                 BlockCell& cell) noexcept;
     // 넘침 버튼을 짓고 줄에 둔다(옛 버튼이 있으면 바꾼다 — 실패하면 옛 버튼을 둔다).
     Result<void> MakeOverflowButton() noexcept;
-    // 지금 style_로 블록 요소와 넘침 버튼을 다시 짓는다(첫 오류를 돌려주고 나머지는 계속).
-    Result<void> RestyleBlocks() noexcept;
+    // 지금 style_로 블록 요소와 넘침 버튼을 다시 짓는다(실패한 블록은 경고 로그를 남기고 계속).
+    void RestyleBlocks() noexcept;
+    // 다음 프레임 시작에 RunRestyle을 예약한다(이미 예약됐으면 그대로).
+    void ScheduleRestyle() noexcept;
+    // 예약된 스타일(pendingStyle_)을 받아 블록을 다시 짓는다.
+    void RunRestyle() noexcept;
     // index 위젯 칸의 칸 여백·라벨 여백·라벨 색·글자 크기를 style_로 고친다.
     Result<void> RestyleWidgetCell(usize index) noexcept;
     // ClippingRow 정리 콜백이다(다음 프레임): 잘린 콤보 블록의 열린 메뉴와, 사라진 넘침 버튼
@@ -106,6 +111,9 @@ private:
     ToolBarStyle style_{};
     // 명시 스타일을 받았는지다(받았으면 활성 항목을 따르지 않는다).
     bool explicitStyle_ = false;
+    // 다음 프레임에 받을 활성 항목이다(배치 중에 읽고 다음 프레임 시작에 적용한다).
+    Optional<ToolBarStyle> pendingStyle_{};
+    SharedPtr<UiTimer> restyle_;
     Optional<bool> labelVisibility_{};
     SharedPtr<const CommandList> commands_;
     Array<SharedPtr<ToolBarBlock>> blocks_;
