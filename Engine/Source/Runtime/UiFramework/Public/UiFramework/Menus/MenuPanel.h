@@ -43,6 +43,12 @@ public:
     // 항목에서 포인터가 떠났다. 대기 중인 하위 메뉴 바꾸기를 취소한다(UE OnMouseLeave
     // CancelPendingSubMenu — 하위 메뉴로 가는 길에 형제 항목을 스쳐도 닫히지 않는다).
     void OnRowUnhovered(MenuRow& row) noexcept;
+    // 위젯 칸(MenuWidgetSlot — AddWidget)에 포인터가 들어왔다. 열린 하위 메뉴를 다른 항목 hover와
+    // 같은 지연 뒤 닫는다(UE SWidgetBlock::OnMouseEnter는 바로 닫는다 — Rocks는 하위 메뉴로 가는
+    // 길에 칸을 스쳐도 남도록 항목과 같은 지연, 19.5절).
+    void OnWidgetHovered() noexcept;
+    // 위젯 칸에서 포인터가 떠났다. 대기 중인 닫기를 취소한다(항목 이탈과 같다).
+    void OnWidgetUnhovered() noexcept;
     // 지금 포인터가 올라간 항목이다(없으면 null).
     MenuRow* HoveredRow() const noexcept;
     // 포인터가 패널 위(항목·구분선·여백 어디든)에 있는지다(UE OwnerMultiBoxWidget->IsHovered —
@@ -74,6 +80,8 @@ public:
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
 
 private:
+    // SubMenuClobberDelay 뒤 열린 하위 메뉴를 target으로 바꾸도록 예약한다(null이면 닫기).
+    void ScheduleSubMenuSwitch(MenuRow* target) noexcept;
     bool MoveFocus(uint32 user, int32 step, bool toEnd) noexcept;
     // 글자 점프(R10 — Windows): key 글자로 시작하는 다음 항목으로 초점을 옮기고, 그런 항목이
     // 하나뿐이면 실행한다. 맞는 항목이 없으면 false다.

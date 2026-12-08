@@ -278,15 +278,37 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
         return Result<Out>::Success(result);
     }
 
-    // 4. 쓰기. 사본 쓰기는 집합을 바꾸지 않는다(WriteCopy·WriteLevelCopy 계약 — 어기면 순회 중
-    // 정보 참조가 무효라 Fatal). 항목이 바뀌면 그 자리에서 tableDirty_를 켠다(뒤에서 할당 실패로
-    // 돌아가도 다음 표 쓰기가 반영한다).
-    const usize openCount = set_.Count();
-    for (usize index = 0; index < openCount; ++index) {
-        const EditorPackageInfo& info = set_.At(index);
-        if (!info.dirty) {
+    // 4. 쓰기. 쓸 후보(dirty 패키지 id)를 먼저 떠 두고 항목마다 다시 찾는다 — 레벨 사본 쓰기는 의존
+    // 패키지를 열 수 있다(SaveLevel과 같은 부수 효과, 이번 Tick에 연 패키지는 깨끗해 대상이
+    // 아니다). 사본 쓰기가 열린 패키지를 닫으면 계약 위반이라 Fatal이다(WriteCopy·WriteLevelCopy
+    // 계약). 항목이 바뀌면 그 자리에서 tableDirty_를 켠다(뒤에서 할당 실패로 돌아가도 다음 표
+    // 쓰기가 반영한다).
+    Array<AssetId> candidates(allocator_);
+    for (usize index = 0; index < set_.Count(); ++index) {
+        if (set_.At(index).dirty) {
+            if (auto pushed = candidates.TryPushBack(set_.At(index).id); !pushed) {
+                return Result<Out>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    const auto checkNoneClosed = [&]() noexcept {
+        for (AssetId id : candidates) {
+            if (set_.Find(id) == nullptr) {
+                Log::Fatal(LogEditorBackend,
+                           "An autosave copy write closed an open package; WriteCopy and "
+                           "WriteLevelCopy must not close packages");
+            }
+        }
+    };
+
+    for (AssetId candidate : candidates) {
+        const EditorPackageInfo* found = set_.Find(candidate);
+        if (found == nullptr || !found->dirty) {
             continue;
         }
+
+        const EditorPackageInfo& info = *found;
 
         const AutosaveEntry* entry = FindEntry(info.id);
         AutosaveParticipant* owner = nullptr;
@@ -355,11 +377,7 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
             return Result<Out>::Failure(written.Error());
         }
 
-        if (set_.Count() != openCount) {
-            Log::Fatal(LogEditorBackend,
-                       "An autosave copy write changed the open package set; WriteCopy and "
-                       "WriteLevelCopy must not open or close packages");
-        }
+        checkNoneClosed();
 
         if (written.Value()) {
             ++result.written;

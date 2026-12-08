@@ -384,4 +384,81 @@ TEST(Renderer_ReflectionCaptureComposite) {
     CHECK(NearVector(tiny, sky * 0.0005));
 }
 
+// capture 계획(30.3절 RS7b2 찍는 시점·예산): 예산 1이면 내용 판 순서로 하나씩 찍고(찍힌 것만
+// 셰이딩), slot은 가장 낮은 빈 번호, 값 교체는 다시 찍기 대기(옛 cube로 셰이딩 유지), sky light
+// 있음·문턱이 바뀌면 모두 다시 찍기, 제거는 slot을 놓아 다음 capture가 다시 쓴다, 한도 밖으로
+// 밀리면 slot을 놓는다.
+TEST(Renderer_ReflectionCapturePlan) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd adds[] = {
+        {Capture(0), Sphere(300.0)}, {Capture(1), Sphere(100.0)}, {Capture(2), Sphere(200.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+
+    // 예산 1: 첫 프레임은 내용 판이 가장 작은 행 0만(slot 0) — 셰이딩도 행 0만이다.
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    CHECK(plan.captures[0].row == 0 && plan.captures[0].slot == 0);
+    CHECK(plan.shadingRows.Size() == 1 && plan.shadingRows[0] == 0 && plan.slotCount == 1);
+    // 둘째·셋째 프레임: 행 1(slot 1), 행 2(slot 2). 셰이딩은 반경 순(1, 2, 0)이다.
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 1 && plan.captures[0].slot == 1);
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2 && plan.captures[0].slot == 2);
+    REQUIRE(plan.shadingRows.Size() == 3);
+    CHECK(plan.shadingRows[0] == 1 && plan.shadingRows[1] == 2 && plan.shadingRows[2] == 0);
+    CHECK(plan.slotCount == 3);
+    // 다 찍으면 대기가 없다.
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.IsEmpty() && plan.shadingRows.Size() == 3 && !plan.recaptureAll);
+
+    // 값 교체는 다시 찍기 대기지만 옛 cube로 셰이딩한다(같은 slot).
+    const RenderReflectionCaptureUpdate updates[] = {{Capture(2), Sphere(250.0)}};
+    SceneChangeList second;
+    second.reflectionCaptureUpdates = updates;
+    Apply(table, second);
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2 && plan.captures[0].slot == 2);
+
+    // sky light가 생기면 모두 다시 찍는다(예산 0 = 대기 전부), 문턱이 같으면 다시 찍지 않는다.
+    REQUIRE(table.PlanCaptures(true, 1000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(plan.recaptureAll && plan.captures.Size() == 3 && plan.shadingRows.Size() == 3);
+    REQUIRE(table.PlanCaptures(true, 1000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(!plan.recaptureAll && plan.captures.IsEmpty());
+    REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(plan.recaptureAll && plan.captures.Size() == 3);
+
+    // 제거한 행의 slot(0)은 다음 capture가 다시 쓴다.
+    const RenderReflectionCaptureId removes[] = {Capture(0)};
+    const RenderReflectionCaptureAdd more[] = {{Capture(3), Sphere(50.0)}};
+    SceneChangeList third;
+    third.reflectionCaptureRemoves = removes;
+    third.reflectionCaptureAdds = more;
+    Apply(table, third);
+    REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    CHECK(plan.captures[0].row == 3 && plan.captures[0].slot == 0);
+    CHECK(plan.shadingRows.Size() == 3 && plan.shadingRows[0] == 3);
+
+    // 한도 2: 등록 순 앞 둘(행 1·2)만 남고 행 3은 밀려 slot을 놓는다(Warning은 Renderer가 낸다).
+    REQUIRE(table.PlanCaptures(true, 2000.0, 2, 0, true, plan));
+    CHECK(plan.dropped == 1 && plan.shadingRows.Size() == 2);
+    CHECK(table.Slot(3) == render::ReflectionCaptureNoSlot);
+    // 한도가 풀리면 행 3은 다시 찍는다.
+    REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3);
+
+    // 찍기를 미루면(장면 준비 전) 대기를 고르지 않고 셰이딩 목록만 만든다.
+    table.MarkNotCaptured(3);
+    REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, false, plan));
+    CHECK(plan.captures.IsEmpty() && plan.shadingRows.Size() == 2);
+    // 미루기가 끝나면 다시 찍는다(slot은 그대로).
+    REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3 &&
+          plan.captures[0].slot == table.Slot(3) && plan.shadingRows.Size() == 3);
+}
+
 } // namespace reflection_capture_tests_file

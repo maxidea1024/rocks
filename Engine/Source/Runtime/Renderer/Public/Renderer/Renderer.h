@@ -296,6 +296,10 @@ public:
         return skyLight_;
     }
 
+    // 장면 scene의 반사 capture 행을 다시 찍게 한다(30.3절 RS7b4 — RendererGpu가 capture face
+    // view에서 준비 안 된 메시를 건너뛰었을 때). 장면·행이 없으면 아무것도 하지 않는다.
+    void RetryReflectionCapture(RenderSceneId scene, uint32 row) noexcept;
+
     // 마지막 ApplyFrame 장면의 반사 capture 값이다(30.3절 RS7b2 — 다음 ApplyFrame 전까지 유효).
     const ReflectionCaptureFrame& ReflectionCaptures() const noexcept {
         return reflectionCaptures_;
@@ -421,6 +425,8 @@ private:
     uint32 reflectionCapturesPerFrame_;
     // capture 한도 넘침을 알린 직전 수(바뀔 때 Warning 한 번)다.
     uint32 lastCapturesDropped_ = 0;
+    // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.
+    bool capturesDeferredReported_ = false;
     // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름, SpecifiedCubemap 미지원).
     uint32 skyLightClampedResolution_ = 0;
     bool skyLightSpecifiedReported_ = false;
