@@ -97,6 +97,7 @@ setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바
 - **pose 몫**(늘 있다): `bones`(`PoseSkeleton` — AR1 `BuildPoseSkeleton(mesh, *mesh.skeleton)`. 실패면 Warning, 공유 값 없음. 보고 경고는 Warning 로그 — AnimationRuntime 3장), 확장 bounds(`renderData.box`·`sphereRadius` + `positiveBoundsExtension`·`negativeBoundsExtension`), 메시 최소 LOD(`minLod` 기본 플랫폼 값), 머티리얼 슬롯 수와 슬롯 머티리얼 AssetId(30.3절 `StaticMeshLoadInfo`와 같은 형식 — 공용 도우미로 뽑는다), morph 커브 이름(스켈레톤 커브 정보 `isMorphTarget` — AnimationRuntime 9.3절. UE는 메시 커브 정보(`UAnimCurveMetaData`)도 합치지만 Rocks `SkeletalMesh`에는 커브 정보가 없다 — 메시 에셋이 들이면 여기서 합친다).
 - **렌더 몫**(쿠킹 데이터가 있을 때): LOD별(`SkinnedRenderLod` 순) `requiredBones`·`boneMap` 복사, morph target 이름·driven 표(`MarkMorphDrivenTargets`), 데이터가 있는 LOD 표지(UE `GetFirstValidLODIdx`), `inverseBindMatrices` byte 복사. 쿠킹은 inverse bind와 LOD bulk를 패키지 안 bulk로 싣는다(`SkeletalMeshCook.cpp:762·777` — 기본 배치) — 33.5절 패키지 bulk 복사다. 편집기 패키지(쿠킹 전)는 LOD가 없고 inverse bind가 빈 참조다(MeshAnimationAssets 6.7.1절 7): 렌더 몫만 비우고 pose 몫은 둔다(편집기·Tryout에서도 본·소켓 질의가 된다). LOD 수가 0이면 skinning 출력이 없다.
 - `generation`: 만들 때마다 늘어나는 프로세스 단위 번호(skinning 이력 키 — 38.7절, 주소 재사용에 안전하다).
+- `names`: 메시를 읽은 Registry의 이름 pool(`ObjectRegistry::Names` — 없으면 null). 본·소켓 이름 원문 질의(38.6절 hook)가 쓴다.
 - 확장 bounds는 Mesh `SkeletalMeshExtendedBounds`다(UE `CalculateExtendedBounds` — 확장이 0이어도 상자로 다시 만들어 반지름이 반 대각선이다, 정적 메시와 다르다). bounds 합치기는 Core `UnionBoxSphereBounds`(UE `FBoxSphereBounds::operator+`)다.
 - 읽기 전에 로드 검증을 부른다(MeshAnimationAssets 6.7.1절 7 — PostLoad가 없어 소비자 몫): 두 본 계층(`ValidateBoneHierarchy` — 실패면 공유 값 없음), 렌더 몫(`ValidateSkeletalMeshRenderData` — 실패면 Warning 뒤 렌더 몫만 비움). LOD 정점 bulk 값 검증(`ValidateSkinnedRenderLodBulk`)은 bulk를 읽는 렌더 캐시(RS12) 몫이다. outermost Package를 풀지 못해도 pose 몫은 남긴다. 슬롯 머티리얼 id는 StaticMesh와 공용 도우미(`MeshSlotRenderMaterialAsset`)다.
 - 읽기 함수는 `ReadSkinnedMeshShared(mesh, skeleton, package, registry, out)`(공개 — 시험·도구도 쓴다)다. 통지 안에서는 메시의 `skeleton` hard 참조와 outermost Package를 Registry에서 푼다.
@@ -113,12 +114,20 @@ skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항�
 
 ### 38.6 pose 상태(CM7c1)
 
-- `componentSpace_`: `Array<Transform3f>`(PoseSkeleton 본 수 — 가상 본 포함). 사본을 넣으면 참조 pose의 component 공간 변환으로 채운다(AR1 `ResetToReferencePose`·`FillComponentSpace`). 사본이 없으면 비운다.
+- `componentSpace_`: `Array<Transform3f>`(PoseSkeleton 본 수 — 가상 본 포함). 사본을 넣으면 참조 pose의 component 공간 변환(`PoseSkeleton::ReferenceComponent` — AR1이 만들 때 계산해 둔 값)으로 채운다. 사본이 없으면 비운다. 채우기가 할당에 실패하면 넣기가 그 오류이고 사본 없이 둔다.
 - 질의(본 번호는 PoseSkeleton 번호):
   - `BoneIndex(Name)`(없으면 −1, UE `GetBoneIndex`), `BoneName(index)`, `NumBones()`.
   - `BoneComponentTransform(index)`·`BoneWorldTransform(index)`(UE `GetBoneTransform` — 월드 = component 공간 × 컴포넌트 월드 변환, `Transform3f`→`Transform` 정밀도 변환은 World 규칙).
-  - `SocketTransform(Name, space)`(space = World·Actor·Component·ParentBoneSpace — UE `ERelativeTransformSpace` 네 값): 같은 이름 소켓이 있으면 AR6 `SocketComponentTransform`, 없고 같은 이름 본이 있으면 그 본, 둘 다 없으면 SceneComponent 규칙(컴포넌트 변환 — UE `SkinnedMeshComponent.cpp:3551–3556`). `DoesSocketExist(Name)`는 소켓 또는 본. SceneComponent 소켓 hook(`HasAnySockets`·`GetSocketTransform` — 부착이 쓴다)을 재정의한다.
-- 본 숨기기(UE `HideBone`·`UnHideBone`·`IsBoneHidden`·`IsBoneHiddenByName`): `boneVisibility_`(AR6 `BoneVisibility` — 메시 본 수).
+  - `SocketTransform(Name, space)`(space = `SocketSpace` World·Actor·Component·ParentBone — UE `ERelativeTransformSpace` 네 값, UE `GetSocketTransform` `:3525–3590`):
+    - 같은 이름 소켓: ParentBone이면 소켓 local 그대로. 아니면 AR6 `SocketComponentTransform`(붙은 본이 없으면 항등 — 컴포넌트 변환, UE도 소켓 local을 곱하지 않는다).
+    - 소켓이 없고 같은 이름 본: 그 본. ParentBone이면 부모 본 기준 상대(루트면 component 공간 값).
+    - 둘 다 없음: 컴포넌트 변환. 이때 ParentBone은 World와 같다(UE `switch`가 Actor·Component만 다룬다 — 그대로 따른다).
+    - 공간 바꾸기: Component는 component 공간 값, World는 그 값 × 컴포넌트 월드 변환, Actor는 World 값을 소유 Actor root의 월드 변환 기준 상대로(소유자·root가 없으면 World 값 — UE).
+    - 합성·상대는 UE `FTransform`처럼 성분별이다(Core `MultiplyDiscardShear`·`RelativeToDiscardShear` — shear를 버리고 실패하지 않는다). 컴포넌트·root 월드 변환도 UE `GetComponentTransform`처럼 월드 회전·위치·scale을 따로 읽는다(행렬 분해 아님 — Primitive body 변환과 같다).
+    - `DoesSocketExist(Name)`는 소켓 또는 본.
+  - SceneComponent 소켓 hook(`HasSocket`·`GetSocketTransform(StringView, TransformSpace)` — 부착이 쓴다)을 재정의한다. 이름 원문은 공유 값 `names`(메시를 읽은 Registry의 이름 pool — 38.5절)에서 `TryFind`로 찾는다(intern하지 않는다 — 없는 이름은 그 pool에 없으면 소켓·본도 없다). pool이 없으면 원문 hook은 소켓이 없다(Name API는 그대로 된다).
+  - 사본이 바뀌면(넣기·지우기) 자식에게 소켓 변환이 바뀌었다고 알린다(SceneComponent `NotifyChildSocketsChanged` — 소켓에 붙은 자식이 새 참조 pose를 따른다).
+- 본 숨기기(UE `HideBone`·`UnHideBone`·`IsBoneHidden`·`IsBoneHiddenByName`): `boneVisibility_`(AR6 `BoneVisibility` — 메시 본 수, 가상 본은 숨기지 않는다 — AR6 visibility 길이 계약).
   - 숨기기: 그 본을 `ExplicitlyHidden`으로 두고 배열 전체를 다시 계산한다.
   - 풀기: 그 본을 `Visible`로 두고 배열 전체를 다시 계산한다(UE `RebuildVisibilityArray` — `:2124–2163`).
   - 다시 계산: 부모 순(본 번호 순)으로 `ExplicitlyHidden`은 그대로, 나머지는 부모가 Visible이 아니면 `HiddenByParent`, 아니면 `Visible`. 그래서 숨은 부모 아래에서 푼 본은 `HiddenByParent`이고 `ExplicitlyHidden` 자손은 그대로다.
@@ -173,4 +182,4 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
 1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
 2. CM7b(구현): 공유 사본(본·소켓·bounds·최소 LOD·슬롯·morph 커브·세대 번호), 렌더 몫 없는 메시(pose 몫만), 패키지 없는 렌더 몫(Warning·pose 몫 유지), 요청 참조 불일치·null 거부, 같은 사본을 두 컴포넌트가 나눔, 슬롯 수·overlay 상한·렌더 머티리얼 해석, 메시 교체가 사본을 지움, loader 없는 World는 대기 없음, bounds(사본 없음과 위치 포함·scale·위치 상자가 메시 상자를 넓힘·회전과 비균일 scale — 반지름은 새 상자 크기로 자른다)와 합치기 식, 로드 검증(렌더 몫 손상은 렌더 몫만 버림·본 계층 손상은 공유 값 없음), `includeComponentLocationIntoBounds` 바꾸면 bounds 다시 계산. 남은 시험: 쿠킹 패키지 bulk를 읽는 렌더 몫과 loader 통지 경로(대기·교체·늦은 통지 — StaticMesh `MeshLoad_` 시험 장치를 skeletal 쿠킹 패키지로 넓히는 일, CM7c2 렌더 출력과 함께)·다른 SkinnedAsset 파생(지금 파생이 없다).
-3. CM7c: 이름 질의·소켓 대체·공간 넷, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent), LOD 우선순위 다섯 갈래·최소 자르기·override가 메시 최소보다 낮음·bias, skinning 이력 이어짐·LOD·메시 바뀜, morph disable·CVar 상한, leader 가장 위 연결·고리 거부·표 밖 본·숨김·LOD 따르기·leader 소멸.
+3. CM7c1(구현): 이름 질의·소켓 대체·공간 넷(없는 이름 ParentBone = World, 붙은 본 없는 소켓, 루트 본 ParentBone, Actor root 기준)·원문 hook·사본 없음, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent, 명시 숨은 자손 유지, 가상 본·범위 밖 거부), 메시 교체가 숨김·pose를 다시 잡음. CM7c2–c3: 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent), LOD 우선순위 다섯 갈래·최소 자르기·override가 메시 최소보다 낮음·bias, skinning 이력 이어짐·LOD·메시 바뀜, morph disable·CVar 상한, leader 가장 위 연결·고리 거부·표 밖 본·숨김·LOD 따르기·leader 소멸.

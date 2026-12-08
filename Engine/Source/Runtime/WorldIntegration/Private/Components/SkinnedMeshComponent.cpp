@@ -2,6 +2,7 @@
 #include <Animation/Skeleton.h>
 #include <AnimationRuntime/MorphTargetWeights.h>
 #include <AnimationRuntime/PoseSkeletonReport.h>
+#include <AnimationRuntime/SocketTransform.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,6 +17,7 @@
 #include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
 #include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -195,6 +197,7 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     }
 
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
+    out.names = registry != nullptr ? registry->Names() : nullptr;
     return Result<void>::Success();
 }
 
@@ -275,7 +278,8 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 } // namespace
 
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator) {
+    : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
+      componentSpace_(allocator), boneVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
 }
@@ -315,8 +319,7 @@ SkinnedMeshComponent::ApplyLoadedSkinnedMesh(AssetId requested,
     }
 
     loaded_ = Move(shared);
-    OnLoadedMeshChanged();
-    return Result<void>::Success();
+    return OnLoadedMeshChanged();
 }
 
 void SkinnedMeshComponent::ClearLoadedSkinnedMesh() noexcept {
@@ -325,18 +328,250 @@ void SkinnedMeshComponent::ClearLoadedSkinnedMesh() noexcept {
     }
 
     loaded_.Reset();
-    OnLoadedMeshChanged();
+    // 사본이 없으면 비우기만 해 실패하지 않는다.
+    (void)OnLoadedMeshChanged();
 }
 
-void SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
-    // UE SetSkinnedAssetAndUpdate(SkinnedMeshComponent.cpp:2759–2818)의 순서다. pose·숨김·LOD·
-    // skinning·morph·follower 초기화는 그 상태를 들이는 단계(CM7c1–c3)가 여기에 더한다.
+Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
+    // UE SetSkinnedAssetAndUpdate(SkinnedMeshComponent.cpp:2759–2818)의 순서다. LOD·skinning·
+    // morph·follower 초기화는 그 상태를 들이는 단계(CM7c2–c3)가 여기에 더한다.
+    Result<void> reset = ResetPoseState();
+    if (!reset) {
+        // pose 상태 없이 사본만 두지 않는다(질의·skinning이 본 수를 믿는다).
+        loaded_.Reset();
+        (void)ResetPoseState();
+    }
+
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
+    // 소켓에 붙은 자식이 새 참조 pose를 따른다(38.6절).
+    NotifyChildSocketsChanged();
     if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics); !recreated) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Asset} physics state was not recreated: {Error}",
                      skinnedAsset_.asset, ErrorCodeName(recreated.Error()));
+    }
+
+    return reset;
+}
+
+Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
+    componentSpace_.Clear();
+    boneVisibility_.Clear();
+    if (!loaded_) {
+        return Result<void>::Success();
+    }
+
+    // 참조 pose의 component 공간(AR1이 만들 때 계산해 둔 값)과 모두 Visible이다(UE
+    // AllocateTransformData·ResetBoneTransformRevisionNumber).
+    const PoseSkeleton& bones = loaded_->bones;
+    const Span<const Transform3f> reference = bones.ReferenceComponent();
+    if (auto reserved = componentSpace_.TryReserve(reference.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = boneVisibility_.TryReserve(bones.RawBoneCount()); !reserved) {
+        componentSpace_.Clear();
+        return reserved;
+    }
+
+    // 용량을 앞에서 잡았다.
+    for (const Transform3f& value : reference) {
+        (void)componentSpace_.TryPushBack(value);
+    }
+
+    for (uint32 bone = 0; bone < bones.RawBoneCount(); ++bone) {
+        (void)boneVisibility_.TryPushBack(BoneVisibility::Visible);
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 SkinnedMeshComponent::NumBones() const noexcept {
+    return loaded_ ? loaded_->bones.BoneCount() : 0;
+}
+
+int32 SkinnedMeshComponent::BoneIndex(Name bone) const noexcept {
+    return loaded_ && !bone.IsNone() ? loaded_->bones.FindBone(bone) : -1;
+}
+
+Name SkinnedMeshComponent::BoneName(uint32 bone) const noexcept {
+    return bone < NumBones() ? loaded_->bones.BoneName(bone) : Name{};
+}
+
+Result<Transform> SkinnedMeshComponent::BoneComponentTransform(uint32 bone) const noexcept {
+    if (bone >= componentSpace_.Size()) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<Transform>::Success(componentSpace_[bone].ToTransform());
+}
+
+Result<Transform> SkinnedMeshComponent::BoneWorldTransform(uint32 bone) const noexcept {
+    if (bone >= componentSpace_.Size()) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<Transform>::Success(
+        Transform3d::MultiplyDiscardShear(componentSpace_[bone].ToTransform().ToTransform3d(),
+                                          ComponentWorldTransform().ToTransform3d())
+            .ToTransform());
+}
+
+bool SkinnedMeshComponent::DoesSocketExist(Name socket) const noexcept {
+    return loaded_ && !socket.IsNone() &&
+           (loaded_->bones.FindSocket(socket) >= 0 || loaded_->bones.FindBone(socket) >= 0);
+}
+
+Transform SkinnedMeshComponent::SocketTransform(Name socket, SocketSpace space) const noexcept {
+    // component 공간 값이다. 없는 이름이면 항등(컴포넌트 자신)이다(UE :3525–3590).
+    Transform3d component = Transform3d::Identity();
+    if (loaded_ && !socket.IsNone()) {
+        const PoseSkeleton& bones = loaded_->bones;
+        const int32 socketIndex = bones.FindSocket(socket);
+        const int32 bone = socketIndex >= 0 ? -1 : bones.FindBone(socket);
+        if (socketIndex >= 0) {
+            // 소켓 local은 붙은 본 기준이다. 붙은 본이 없으면 SocketComponentTransform이 항등이다.
+            if (space == SocketSpace::ParentBone) {
+                return bones.Sockets()[static_cast<usize>(socketIndex)].local.ToTransform();
+            }
+
+            component = SocketComponentTransform(bones, componentSpace_.View(),
+                                                 static_cast<uint32>(socketIndex))
+                            .ToTransform()
+                            .ToTransform3d();
+        } else if (bone >= 0) {
+            component = componentSpace_[static_cast<usize>(bone)].ToTransform().ToTransform3d();
+            if (space == SocketSpace::ParentBone) {
+                // 루트 본은 컴포넌트 기준(= component 공간 값)이다.
+                const int32 parent = bones.ParentIndex(static_cast<uint32>(bone));
+                if (parent < 0) {
+                    return component.ToTransform();
+                }
+
+                return component
+                    .RelativeToDiscardShear(
+                        componentSpace_[static_cast<usize>(parent)].ToTransform().ToTransform3d())
+                    .ToTransform();
+            }
+        }
+    }
+
+    if (space == SocketSpace::Component) {
+        return component.ToTransform();
+    }
+
+    // World·Actor(없는 이름의 ParentBone도 — UE switch는 Actor·Component만 다룬다)다.
+    const Transform3d world =
+        Transform3d::MultiplyDiscardShear(component, ComponentWorldTransform().ToTransform3d());
+    Transform root;
+    if (space == SocketSpace::Actor && TryOwnerRootTransform(root)) {
+        return world.RelativeToDiscardShear(root.ToTransform3d()).ToTransform();
+    }
+
+    return world.ToTransform();
+}
+
+bool SkinnedMeshComponent::HasSocket(StringView socket) const noexcept {
+    return DoesSocketExist(FindPoseName(socket));
+}
+
+Result<Transform> SkinnedMeshComponent::GetSocketTransform(StringView socket,
+                                                           TransformSpace space) const noexcept {
+    const SocketSpace target =
+        space == TransformSpace::Component ? SocketSpace::Component : SocketSpace::World;
+    return Result<Transform>::Success(SocketTransform(FindPoseName(socket), target));
+}
+
+Transform SkinnedMeshComponent::ComponentWorldTransform() const noexcept {
+    return Transform(WorldQuaternion(), WorldLocation(), WorldScale3D());
+}
+
+bool SkinnedMeshComponent::TryOwnerRootTransform(Transform& out) const noexcept {
+    const ObjectHandle owner = GetOwner();
+    if (!HasWorld() || owner.IsNull()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    auto root =
+        world.With<Actor>(owner, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    if (!root || root.Value().IsNull()) {
+        return false;
+    }
+
+    if (root.Value() == Handle()) {
+        out = ComponentWorldTransform();
+        return true;
+    }
+
+    auto transform = world.With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
+        return Transform(scene.WorldQuaternion(), scene.WorldLocation(), scene.WorldScale3D());
+    });
+    if (!transform) {
+        // 소유자의 root를 빌리지 못하는 것은 장부 불일치다(조용히 World로 넘기지 않는다).
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Asset} cannot read its owner root transform: {Error}",
+                     skinnedAsset_.asset, ErrorCodeName(transform.Error()));
+        return false;
+    }
+
+    out = transform.Value();
+    return true;
+}
+
+Name SkinnedMeshComponent::FindPoseName(StringView text) const noexcept {
+    if (!loaded_ || loaded_->names == nullptr || text.IsEmpty()) {
+        return Name{};
+    }
+
+    // 그 pool에 없는 원문이면 그런 이름의 본·소켓도 없다(NotFound).
+    auto found = loaded_->names->TryFind(text);
+    return found ? found.Value() : Name{};
+}
+
+Result<void> SkinnedMeshComponent::HideBone(uint32 bone) noexcept {
+    if (bone >= boneVisibility_.Size()) {
+        return component_checks::Invalid();
+    }
+
+    boneVisibility_[bone] = BoneVisibility::ExplicitlyHidden;
+    RebuildBoneVisibility();
+    return Result<void>::Success();
+}
+
+Result<void> SkinnedMeshComponent::UnHideBone(uint32 bone) noexcept {
+    if (bone >= boneVisibility_.Size()) {
+        return component_checks::Invalid();
+    }
+
+    boneVisibility_[bone] = BoneVisibility::Visible;
+    RebuildBoneVisibility();
+    return Result<void>::Success();
+}
+
+bool SkinnedMeshComponent::IsBoneHidden(uint32 bone) const noexcept {
+    return bone < boneVisibility_.Size() && boneVisibility_[bone] != BoneVisibility::Visible;
+}
+
+bool SkinnedMeshComponent::IsBoneHiddenByName(Name bone) const noexcept {
+    const int32 index = BoneIndex(bone);
+    return index >= 0 && IsBoneHidden(static_cast<uint32>(index));
+}
+
+void SkinnedMeshComponent::RebuildBoneVisibility() noexcept {
+    // 부모 번호가 자식보다 작다(BoneHierarchy 불변식)라 한 번 훑으면 된다. 명시 숨김은 그대로,
+    // 나머지는 부모가 Visible이면 Visible, 아니면 HiddenByParent다(UE :2124–2163).
+    for (usize bone = 0; bone < boneVisibility_.Size(); ++bone) {
+        if (boneVisibility_[bone] == BoneVisibility::ExplicitlyHidden) {
+            continue;
+        }
+
+        const int32 parent = loaded_->bones.ParentIndex(static_cast<uint32>(bone));
+        boneVisibility_[bone] =
+            parent < 0 || boneVisibility_[static_cast<usize>(parent)] == BoneVisibility::Visible
+                ? BoneVisibility::Visible
+                : BoneVisibility::HiddenByParent;
     }
 }
 

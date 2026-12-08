@@ -34,7 +34,8 @@ namespace {
 constexpr rocks::AssetId HeroAsset{rocks::Guid{0x4845524f00000000ull, 1}};
 constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
 
-ErrorCode ErrorOf(const Result<void>& result) noexcept {
+template <typename T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
@@ -115,13 +116,25 @@ bool Near(double value, double expected) noexcept {
     return fabs(value - expected) <= Tolerance;
 }
 
+bool NearPoint(const rocks::Vec3d& value, double x, double y, double z) noexcept {
+    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+}
+
+// 이름 pool을 쓰는 에셋 Registry 선택이다(본·소켓 원문 질의 — 38.6절).
+rocks::RegistryOptions NamedRegistry(rocks::NamePool& pool) noexcept {
+    rocks::RegistryOptions options;
+    options.names = &pool;
+    return options;
+}
+
 // 에셋 Registry의 SkeletalMesh(슬롯 둘)와 독립 Skeleton이다(38.5절 원본). 본은 root·arm, 소켓
 // grip(arm), 스켈레톤 커브는 morph 커브 Smile 하나와 머티리얼 커브 Tint 하나다. 메시 bounds는
 // 상자 (−10, −20, 0)–(10, 20, 100)이다(확장 없음 — 반지름은 UE CalculateExtendedBounds처럼 반
 // 대각선 √3000).
 struct SkinnedAssets {
     explicit SkinnedAssets(Fixture& fixture) noexcept
-        : names(fixture.allocator), registry(fixture.allocator, fixture.types, {0x534b4153ull, 1}),
+        : names(fixture.allocator),
+          registry(fixture.allocator, fixture.types, {0x534b4153ull, 1}, NamedRegistry(names)),
           skeleton(fixture.allocator) {
         ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
         auto made = registry.NewObject<rocks::SkeletalMesh>(registry.OwnerAccess(),
@@ -638,6 +651,151 @@ TEST(SkinnedMesh_ApplyLoadedMesh) {
         CHECK(c.LoadedSkinnedMesh() == shared.Get());
         c.ClearLoadedSkinnedMesh();
         CHECK(c.LoadedSkinnedMesh() == nullptr);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.6절 질의: 본 이름·번호, component·월드 변환(scale 2, 위치 x 100), 소켓 grip(arm (10, 0, 0) 위
+// local (1, 0, 0))과 같은 이름 본 대체·없는 이름, 공간 넷(없는 이름 ParentBone = World, 루트 본
+// ParentBone = component 값), Actor 공간(root 자신·root 아닌 컴포넌트), 원문 hook, 사본 없음.
+TEST(SkinnedMesh_PoseQueries) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    CHECK(shared->names == &assets.names);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    const rocks::Name root = assets.Intern("root");
+    const rocks::Name arm = assets.Intern("arm");
+    const rocks::Name grip = assets.Intern("grip");
+    const rocks::Name nope = assets.Intern("nope");
+    ObjectHandle owner{};
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        owner = c.GetOwner();
+        CHECK(c.NumBones() == 0 && c.BoneIndex(arm) == -1 &&
+              c.ComponentSpaceTransforms().IsEmpty());
+        CHECK(!c.DoesSocketExist(grip) && !c.HasSocket("grip"));
+        CHECK(ErrorOf(c.BoneComponentTransform(0)) == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(100.0, 0.0, 0.0)));
+        CHECK(NearPoint(c.SocketTransform(grip, rocks::SocketSpace::World).translation, 100.0, 0.0,
+                        0.0));
+    }));
+    CHECK(world.With<EmptyActor>(
+        owner, [&](EmptyActor& actor) noexcept { return actor.SetRootComponent(mesh); }));
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d(2.0, 2.0, 2.0)));
+        CHECK(c.NumBones() == 2 && c.ComponentSpaceTransforms().Size() == 2);
+        CHECK(c.BoneIndex(arm) == 1 && c.BoneIndex(root) == 0 && c.BoneIndex(nope) == -1 &&
+              c.BoneIndex(rocks::Name{}) == -1);
+        CHECK(c.BoneName(1) == arm && c.BoneName(2).IsNone());
+        auto armComponent = c.BoneComponentTransform(1);
+        REQUIRE(armComponent);
+        CHECK(NearPoint(armComponent.Value().translation, 10.0, 0.0, 0.0));
+        auto armWorld = c.BoneWorldTransform(1);
+        REQUIRE(armWorld);
+        CHECK(NearPoint(armWorld.Value().translation, 120.0, 0.0, 0.0) &&
+              Near(armWorld.Value().scale.x, 2.0));
+        CHECK(ErrorOf(c.BoneWorldTransform(2)) == ErrorCode::InvalidArgument);
+        // 소켓: component (11, 0, 0), 월드 100 + 2 × 11, 붙은 본 기준 local.
+        CHECK(c.DoesSocketExist(grip) && c.DoesSocketExist(arm) && !c.DoesSocketExist(nope));
+        using rocks::SocketSpace;
+        CHECK(
+            NearPoint(c.SocketTransform(grip, SocketSpace::Component).translation, 11.0, 0.0, 0.0));
+        CHECK(NearPoint(c.SocketTransform(grip, SocketSpace::World).translation, 122.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(grip, SocketSpace::ParentBone).translation, 1.0, 0.0, 0.0));
+        // root 자신이 Actor root라 Actor 공간은 component 값이다.
+        CHECK(NearPoint(c.SocketTransform(grip, SocketSpace::Actor).translation, 11.0, 0.0, 0.0));
+        // 같은 이름 본 대체: arm의 부모 기준은 (10, 0, 0), 루트 본은 component 값이다.
+        CHECK(NearPoint(c.SocketTransform(arm, SocketSpace::World).translation, 120.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(arm, SocketSpace::ParentBone).translation, 10.0, 0.0, 0.0));
+        CHECK(
+            NearPoint(c.SocketTransform(root, SocketSpace::ParentBone).translation, 0.0, 0.0, 0.0));
+        // 없는 이름: 컴포넌트 자신, ParentBone은 World와 같다(UE).
+        CHECK(
+            NearPoint(c.SocketTransform(nope, SocketSpace::Component).translation, 0.0, 0.0, 0.0));
+        CHECK(NearPoint(c.SocketTransform(nope, SocketSpace::ParentBone).translation, 100.0, 0.0,
+                        0.0));
+        // 원문 hook(이름 pool TryFind — pool에 없는 원문은 없음).
+        CHECK(c.HasSocket("grip") && c.HasSocket("arm") && !c.HasSocket("nope") &&
+              !c.HasSocket("missing") && !c.HasSocket(""));
+        auto hooked = c.GetSocketTransform("grip", rocks::TransformSpace::Component);
+        REQUIRE(hooked);
+        CHECK(NearPoint(hooked.Value().translation, 11.0, 0.0, 0.0));
+        auto hookedWorld = c.GetSocketTransform("missing", rocks::TransformSpace::World);
+        REQUIRE(hookedWorld);
+        CHECK(NearPoint(hookedWorld.Value().translation, 100.0, 0.0, 0.0));
+    }));
+
+    // root 아닌 컴포넌트의 Actor 공간: 월드 값을 root(위치 x 100, scale 2) 기준으로 본다.
+    auto second = world.AddComponent<SkeletalMeshComponent>(owner);
+    REQUIRE(second);
+    rocks::Vec3d secondWorld{};
+    CHECK(world.With<SkeletalMeshComponent>(second.Value(), [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(40.0, 0.0, 0.0)));
+        secondWorld = c.WorldLocation();
+        const rocks::Transform actorSpace = c.SocketTransform(nope, rocks::SocketSpace::Actor);
+        CHECK(NearPoint(actorSpace.translation, (secondWorld.x - 100.0) / 2.0, 0.0, 0.0));
+        CHECK(Near(actorSpace.scale.x, c.WorldScale3D().x / 2.0));
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.6절 숨기기: 숨은 부모 아래 자손은 HiddenByParent, 숨은 부모 아래 풀기는 HiddenByParent로
+// 남는다, 명시 숨은 자손은 부모를 풀어도 남는다, 범위 밖(가상 본 자리) 거부, 메시 교체가 다시
+// 잡는다.
+TEST(SkinnedMesh_HideBones) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    using rocks::BoneVisibility;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.HideBone(0)) == ErrorCode::InvalidArgument && !c.IsBoneHidden(0));
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        REQUIRE(c.BoneVisibilityStates().Size() == 2);
+        CHECK(c.BoneVisibilityStates()[1] == BoneVisibility::Visible);
+        REQUIRE(c.HideBone(0));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::ExplicitlyHidden &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        CHECK(c.IsBoneHidden(1) && c.IsBoneHiddenByName(assets.Intern("arm")));
+        REQUIRE(c.UnHideBone(1));
+        CHECK(c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        REQUIRE(c.HideBone(1));
+        REQUIRE(c.UnHideBone(0));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::Visible &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::ExplicitlyHidden);
+        REQUIRE(c.UnHideBone(1));
+        CHECK(!c.IsBoneHidden(1) && !c.IsBoneHidden(7) &&
+              !c.IsBoneHiddenByName(assets.Intern("nope")));
+        CHECK(ErrorOf(c.HideBone(2)) == ErrorCode::InvalidArgument);
+        // 메시 교체(지우고 다시 넣기)는 모두 Visible로 다시 잡는다.
+        REQUIRE(c.HideBone(0));
+        c.ClearLoadedSkinnedMesh();
+        CHECK(c.BoneVisibilityStates().IsEmpty() && c.ComponentSpaceTransforms().IsEmpty());
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::Visible);
     }));
     REQUIRE(world.Shutdown());
 }
