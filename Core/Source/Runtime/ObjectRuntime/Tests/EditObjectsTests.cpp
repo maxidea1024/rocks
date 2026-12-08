@@ -102,6 +102,9 @@ public:
 
     void OnAfterEdit(const EditBatch& batch) noexcept override {
         Push(ObservedCall::After, batch);
+        if (onAfter) {
+            onAfter(onAfterUser);
+        }
     }
 
     void OnEditCancelled(const EditBatch& batch) noexcept override {
@@ -128,6 +131,8 @@ public:
     usize count = 0;
     void (*onBefore)(void* user) noexcept = nullptr;
     void* onBeforeUser = nullptr;
+    void (*onAfter)(void* user) noexcept = nullptr;
+    void* onAfterUser = nullptr;
     void (*onUndo)(void* user, const EditBatch& batch) noexcept = nullptr;
     void* onUndoUser = nullptr;
 
@@ -416,7 +421,7 @@ TEST(EditObjects_CanEditRejectsWholeEdit) {
     CHECK(fixture.Get(objects[0])->level == 1 && fixture.Get(objects[1])->level == 2);
 }
 
-// 쓰기 전 검증 질의(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절): CanEditTargets는
+// 쓰기 전 검증 질의(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절): CanEditTargets는
 // 처음 거부한 대상의 색인을 내고 hook·관찰자를 부르지 않는다(BeforeEdit 없음). PathCheckWrite는
 // PathWrite와 같은 검증(ReadOnly는 Unsupported·ReadOnly, 값 종류 TypeMismatch — setter 있는 필드는
 // 받는다)을 하고 쓰지 않는다. ResolvePathFields는 마디의 필드·선언 타입·유효 플래그·setter 유무를
@@ -1062,6 +1067,70 @@ TEST(EditBatch_SerialPairsEntryCalls) {
     REQUIRE(recorder.count == 2);
     CHECK(recorder.calls[0].serial > interactive);
     CHECK(recorder.calls[1].serial > recorder.calls[0].serial);
+}
+
+namespace {
+
+// 같은 편집을 After 안에서 다시 부른다(재진입 Busy 시험).
+struct StepReentry {
+    InteractiveEdit* edit = nullptr;
+    LevelWrite* write = nullptr;
+    ErrorCode update = ErrorCode::None;
+    ErrorCode commit = ErrorCode::None;
+    ErrorCode cancel = ErrorCode::None;
+};
+
+void StepInsideAfter(void* user) noexcept {
+    auto& reentry = *static_cast<StepReentry*>(user);
+    if (reentry.edit == nullptr) {
+        return;
+    }
+
+    InteractiveEdit& edit = *reentry.edit;
+    reentry.edit = nullptr;
+    auto updated = edit.Update(&WriteLevel, reentry.write);
+    reentry.update = updated ? ErrorCode::None : updated.Error();
+    auto committed = edit.Commit(&WriteLevel, reentry.write);
+    reentry.commit = committed ? ErrorCode::None : committed.Error();
+    auto canceled = edit.Cancel();
+    reentry.cancel = canceled ? ErrorCode::None : canceled.Error();
+}
+
+} // namespace
+
+// 재진입: 갱신이 부른 관찰자 안에서 같은 편집의 Update·Commit·Cancel은 Busy이고 편집은 계속된다
+// (Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.12절 — ST4d4 리뷰).
+TEST(InteractiveEdit_ReentryIsBusy) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    const ObjectHandle objects[] = {a.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {objects, items, EditOrigin::User});
+    REQUIRE(begun);
+    InteractiveEdit edit = Move(begun.Value());
+    LevelWrite first{fixture, 5};
+    REQUIRE(edit.Update(&WriteLevel, &first));
+
+    LevelWrite inner{fixture, 9};
+    StepReentry reentry{&edit, &inner};
+    recorder.onAfter = &StepInsideAfter;
+    recorder.onAfterUser = &reentry;
+    LevelWrite second{fixture, 7};
+    REQUIRE(edit.Update(&WriteLevel, &second));
+    recorder.onAfter = nullptr;
+    CHECK(reentry.update == ErrorCode::Busy);
+    CHECK(reentry.commit == ErrorCode::Busy);
+    CHECK(reentry.cancel == ErrorCode::Busy);
+    CHECK(inner.calls == 0);
+    CHECK(edit.IsActive());
+    CHECK(fixture.Get(objects[0])->level == 7);
+    REQUIRE(edit.Commit(&WriteLevel, &second));
+    CHECK(!edit.IsActive());
 }
 
 // 관찰자: Begin의 OnBeforeEdit 안의 다른 편집은 Busy다(진행 중 표시가 Before보다 먼저다). 드래그 중

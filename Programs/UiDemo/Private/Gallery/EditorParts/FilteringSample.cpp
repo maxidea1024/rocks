@@ -153,7 +153,7 @@ Result<SharedPtr<Element>> FilteringSample::BuildSearchRow(Platform platform) no
     auto listBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto searchBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    auto count = MakePlainLabel(allocator_, *shaper_, {}, SmallFontSize);
+    auto count = MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), SmallFontSize);
     if (!search || !bar || !rows || !scroll || !listBox || !searchBox || !column || !count) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
@@ -184,9 +184,9 @@ Result<SharedPtr<Element>> FilteringSample::BuildSearchRow(Platform platform) no
     for (usize i = 0; built && i < FilteringAssetCount; ++i) {
         const FilteringAsset& asset = FilteringAssets[i];
         auto text = TryFormat(allocator_, "{}  ({}, {} KB)", asset.name, asset.type, asset.sizeKb);
-        auto label = text
-                         ? MakePlainLabel(allocator_, *shaper_, text.Value().View(), NormalFontSize)
-                         : Result<SharedPtr<TextLabel>>::Failure(text.Error());
+        auto label = text ? MakePlainLabel(allocator_, shaper_,
+                                           Text::FromValue(text.Value().View()), NormalFontSize)
+                          : Result<SharedPtr<TextLabel>>::Failure(text.Error());
         built = label ? rows.Value()->TryAddSlot(label.Value(), {})
                       : Result<void>::Failure(label.Error());
         if (built) {
@@ -261,7 +261,7 @@ Result<SharedPtr<Element>> FilteringSample::BuildComboRow(Platform platform) noe
     auto combo = SharedPtr<SearchableComboBox>::TryMake(allocator_, allocator_, shaper_, platform);
     auto box = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-    auto status = MakePlainLabel(allocator_, *shaper_, {}, SmallFontSize);
+    auto status = MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), SmallFontSize);
     if (!combo || !box || !column || !status) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
@@ -272,8 +272,8 @@ Result<SharedPtr<Element>> FilteringSample::BuildComboRow(Platform platform) noe
         self->comboSelection_ = index;
         auto text = TryFormat(self->allocator_, "Selected: {} (option {})",
                               self->comboNames_[static_cast<usize>(index)].View(), index);
-        auto shaped = text ? ShapePlainLabel(self->allocator_, *self->shaper_, *label,
-                                             text.Value().View(), SmallFontSize)
+        auto shaped = text ? BindPlainLabel(*label, self->shaper_,
+                                            Text::FromValue(text.Value().View()), SmallFontSize)
                            : Result<void>::Failure(text.Error());
         if (!shaped) {
             Log::Warning(LogUiDemo, "The searchable combo status could not be updated: {Error}",
@@ -389,7 +389,7 @@ void FilteringSample::Refresh() noexcept {
 
     auto text = TryFormat(allocator_, "{} of {} assets", visible, FilteringAssetCount);
     auto shaped =
-        text ? ShapePlainLabel(allocator_, *shaper_, *count_, text.Value().View(), SmallFontSize)
+        text ? BindPlainLabel(*count_, shaper_, Text::FromValue(text.Value().View()), SmallFontSize)
              : Result<void>::Failure(text.Error());
     if (!shaped) {
         Log::Warning(LogUiDemo, "The filter result count could not be updated: {Error}",

@@ -15,6 +15,11 @@ namespace rocks::detail {
 
 namespace {
 
+// Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
+constexpr uint32 ScriptFunctionExposureFlags = static_cast<uint32>(FunctionFlags::ScriptCallable) |
+                                               static_cast<uint32>(FunctionFlags::ScriptGetter) |
+                                               static_cast<uint32>(FunctionFlags::ScriptSetter);
+
 constexpr bool IsPowerOfTwo(uint32 value) noexcept {
     return value != 0 && (value & (value - 1)) == 0;
 }
@@ -93,6 +98,12 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             (function.flags & static_cast<uint32>(FunctionFlags::EditorOnly)) != 0;
         if (notify && (!pure || !isConst || isStatic || editorOnly || !hasResult ||
                        function.parameters.Size() != 0)) {
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // Sparks 노출 표지는 하나까지다(Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
+        const uint32 exposure = function.flags & ScriptFunctionExposureFlags;
+        if ((exposure & (exposure - 1)) != 0) {
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 

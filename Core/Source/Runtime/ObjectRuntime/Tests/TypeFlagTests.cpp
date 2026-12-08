@@ -69,8 +69,10 @@ TEST(TypeFlags_KnownFlagsAreAcceptedAndUnknownBitsRejected) {
           ErrorCode::InvalidArgument);
     CHECK(RegisterBase(types, {}, static_cast<uint32>(TypeFlags::Atomic)).Error() ==
           ErrorCode::InvalidArgument);
-    // 알려진 마지막 필드 플래그(LazyLoad 1024 — Docs/Design/LevelPackage LP2a) 다음 비트다.
-    FieldSchema unknown[] = {Field(1, "value", FieldKind::Value, Flag(FieldFlags::LazyLoad) << 1)};
+    // 알려진 마지막 필드 플래그(ScriptAssignable 8192 — Docs/Design/ScriptRuntime 10장 g-D1) 다음
+    // 비트다.
+    FieldSchema unknown[] = {
+        Field(1, "value", FieldKind::Value, Flag(FieldFlags::ScriptAssignable) << 1)};
     CHECK(RegisterBase(types, Span<const FieldSchema>(unknown, 1)).Error() ==
           ErrorCode::InvalidArgument);
 

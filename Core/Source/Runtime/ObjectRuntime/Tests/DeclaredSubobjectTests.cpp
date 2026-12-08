@@ -273,4 +273,110 @@ TEST(DefaultSubobject_DefaultsContextRecordMode) {
     CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument && !called);
 }
 
+// staged 소유 목록 붙이기(Docs/Design/Prefab 13.5절 PF4b — ConstructionContext::
+// AppendToSubobjectList): 끝에 붙이고, 목록 지정자 없음·item null·Outer 다름·이미 있음은
+// InvalidArgument, 원소 형식 다름은 TypeMismatch이며 오류는 트랜잭션을 고정한다(Commit 실패).
+TEST(ConstructContext_AppendToSubobjectList) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    {
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        auto owner = transaction.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>());
+        REQUIRE(owner);
+        ObjectHandle parts[MaxClassSubobjects];
+        REQUIRE(transaction.CreateDeclaredSubobjects(owner.Value(), parts));
+        auto extra =
+            transaction.Create<SubobjectPart>(TypeIdOf<SubobjectPart>(), owner.Value(), "extra");
+        REQUIRE(extra);
+        REQUIRE(transaction.AppendToSubobjectList(owner.Value(), extra.Value()));
+        auto committed = transaction.Commit();
+        REQUIRE(committed);
+        auto view =
+            fixture.registry.Resolve<SubobjectOwner>(fixture.access, committed.Value().Handle());
+        REQUIRE(view);
+        const SubobjectOwner& value = *view.Value().Get().Value();
+        REQUIRE(value.parts.Size() == 4);
+        CHECK(value.parts[3] == extra.Value() && value.parts[0] == value.Body());
+    }
+
+    // 실패 경우마다 새 트랜잭션: 오류 코드를 돌려주고 그 뒤 Commit이 실패하는지 본다.
+    enum class Case : uint8 {
+        NoList,
+        NullItem,
+        OtherOuter,
+        WrongType,
+        Duplicate,
+        Foreign
+    };
+    auto attempt = [&](Case which) noexcept {
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        auto owner = transaction.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>());
+        ObjectHandle parts[MaxClassSubobjects];
+        if (!owner || !transaction.CreateDeclaredSubobjects(owner.Value(), parts)) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        ObjectHandle target = owner.Value();
+        ObjectHandle item{};
+        switch (which) {
+        case Case::NoList: {
+            // SubobjectPart에는 소유 목록 지정자가 없다.
+            target = parts[2];
+            auto inner = transaction.Create<SubobjectPart>(TypeIdOf<SubobjectPart>(), target, "x");
+            item = inner ? inner.Value() : ObjectHandle{};
+            break;
+        }
+        case Case::NullItem:
+            break;
+        case Case::OtherOuter: {
+            auto inner =
+                transaction.Create<SubobjectPart>(TypeIdOf<SubobjectPart>(), parts[0], "deep");
+            item = inner ? inner.Value() : ObjectHandle{};
+            break;
+        }
+        case Case::WrongType: {
+            auto inner = transaction.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>(),
+                                                            owner.Value(), "wrong");
+            item = inner ? inner.Value() : ObjectHandle{};
+            break;
+        }
+        case Case::Duplicate:
+            item = parts[1];
+            break;
+        case Case::Foreign:
+            break;
+        }
+
+        // 다른 트랜잭션의 공개 전 객체는 StaleHandle이다(Outer를 읽기 전에 거부한다).
+        ConstructionContext other(fixture.registry, fixture.access);
+        if (which == Case::Foreign) {
+            auto foreign = other.Create<SubobjectPart>(TypeIdOf<SubobjectPart>());
+            item = foreign ? foreign.Value() : ObjectHandle{};
+        }
+
+        if (which != Case::NullItem && item.IsNull()) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        auto appended = transaction.AppendToSubobjectList(target, item);
+        const ErrorCode error = appended ? ErrorCode::None : appended.Error();
+        other.Rollback();
+        // 오류는 트랜잭션을 그 오류로 고정한다.
+        auto state = transaction.CheckOpen();
+        if (state || state.Error() != error) {
+            return ErrorCode::None;
+        }
+
+        transaction.Rollback();
+        return error;
+    };
+    CHECK(attempt(Case::NoList) == ErrorCode::InvalidArgument);
+    CHECK(attempt(Case::NullItem) == ErrorCode::InvalidArgument);
+    CHECK(attempt(Case::OtherOuter) == ErrorCode::InvalidArgument);
+    CHECK(attempt(Case::WrongType) == ErrorCode::TypeMismatch);
+    CHECK(attempt(Case::Duplicate) == ErrorCode::InvalidArgument);
+    CHECK(attempt(Case::Foreign) == ErrorCode::StaleHandle);
+}
+
 } // namespace declared_subobject_tests_file

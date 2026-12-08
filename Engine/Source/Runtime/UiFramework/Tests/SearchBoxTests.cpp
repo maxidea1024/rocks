@@ -117,6 +117,13 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     // X는 비우고 바로 알린다(확정은 아니다), 초점은 상자로.
     frame(0);
     const Geometry& clear = search.ClearButton()->GetGeometry();
+    // 돋보기·X는 상자 왼쪽 끝 + 4이고, 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(26.6절 —
+    // UE SSearchBox, 글자 시작 4 + 14 + 8).
+    const float boxLeft = search.GetGeometry().render.Apply({}).x;
+    CHECK(clear.render.Apply({}).x - boxLeft == SearchBoxIconPadding);
+    CHECK(search.Box()->GetStyle().padding.x ==
+          SearchBoxIconPadding + SearchBoxIconSize + DefaultSearchBoxStyle().padding.x);
+    CHECK(DefaultSearchBoxStyle().padding.x > 0.0f);
     const Vec2 at = clear.render.Apply(clear.size * 0.5f);
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = at});
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = at});

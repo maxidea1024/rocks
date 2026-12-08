@@ -404,6 +404,10 @@ Result<void> TextLabel::SetLayoutOptions(float width, text::TextAlignment alignm
     return Result<void>::Success();
 }
 
+text::TextWrapPolicy TextLabel::GetWrapPolicy() const noexcept {
+    return policy_;
+}
+
 Result<void> TextLabel::ArrangeForWidth(float width) noexcept {
     if (!math::IsFinite(width) || width < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -958,12 +962,17 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
     Text previousText = Move(boundText_);
     SharedPtr<TextShaper> previousShaper = Move(boundShaper_);
     const FontStyle previousStyle = boundStyle_;
+    // 같은 shaper·양식으로 다시 묶으면 푼 글자가 지금 글자와 같을 때 셰이핑을 건너뛴다(9.2b절 —
+    // 값이 자주 바뀌는 레이블을 매번 묶어도 비용이 없게). 처음 묶거나 shaper·양식이 바뀌면 늘
+    // 셰이핑한다.
+    const bool reshape = !previousText.IsValid() || previousShaper.Get() != shaper.Get() ||
+                         !(previousStyle == style);
     boundText_ = text.Clone();
     boundShaper_ = Move(shaper);
     boundStyle_ = style;
     bool shown = false;
     auto shaped = ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(),
-                             true, shown);
+                             reshape, shown);
     if (!shown) {
         boundText_ = Move(previousText);
         boundShaper_ = Move(previousShaper);

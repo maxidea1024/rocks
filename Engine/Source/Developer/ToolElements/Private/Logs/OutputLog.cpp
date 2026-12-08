@@ -249,7 +249,8 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, *shaper_, OutputLogFiltersLabel, NormalFontSize);
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(OutputLogFiltersLabel), NormalFontSize);
     if (!bar || !search || !button || !content || !icon || !label) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }

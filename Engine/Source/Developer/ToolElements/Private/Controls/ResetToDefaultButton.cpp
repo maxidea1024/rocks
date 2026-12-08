@@ -109,7 +109,8 @@ void ResetToDefaultButton::Refresh() noexcept {
 
 Result<SharedPtr<Element>> ResetToDefaultButton::MakeToolTipElement() noexcept {
     const StringView text = keepSlot_ ? ResetToDefaultRowToolTip : ResetToDefaultToolTip;
-    auto label = MakePlainLabel(allocator_, *shaper_, text, DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text),
+                                DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

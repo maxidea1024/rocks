@@ -41,7 +41,7 @@ Result<void> Hyperlink::Initialize(Args&& args) noexcept {
     }
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
-    auto label = MakePlainLabel(allocator_, *shaper_, args.text, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.text), fontSize_);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -67,7 +67,7 @@ Result<void> Hyperlink::SetText(StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return ShapePlainLabel(allocator_, *shaper_, *label_, text, fontSize_);
+    return BindPlainLabel(*label_, shaper_, Text::FromValue(text), fontSize_);
 }
 
 StringView Hyperlink::GetText() const noexcept {

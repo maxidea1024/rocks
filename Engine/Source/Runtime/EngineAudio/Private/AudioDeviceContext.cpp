@@ -117,6 +117,16 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    auto transmit = SharedPtr<GraphTransmitTable>::TryMake(allocator_, allocator_);
+    if (!transmit) {
+        return Result<void>::Failure(transmit.Error());
+    }
+
+    if (auto initialized = transmit.Value()->Initialize(); !initialized) {
+        return initialized;
+    }
+
+    graphTransmit_ = Move(transmit.Value());
     reverbQuad_ = reverbQuad;
     // 엔진 리버브 버스(3.48.3절 — 칸은 설정 수와 따로 하나 더 잡혀 있다).
     if (auto reverb = RegisterReverbReturn(); !reverb) {
@@ -217,6 +227,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     // 모듈레이터 갱신(UE ProcessModulators 순서 — 생성기 → 버스 → 믹스 → patch)이다. 재생·버스
     // 대상은 그 뒤에 이 값을 읽는다.
     modulation_.Update(now);
+    // SoundGraph 모듈레이터 칸도 이 값을 쓴다(3.57.44절 f7c).
+    UpdateGraphModulation();
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
         case ControlCommandType::Play:
@@ -623,6 +635,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
+    stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
     for (const SignalBusEntry& entry : signalBuses_) {
         stats.signalBuses += entry.refs != 0 ? 1u : 0u;
     }
@@ -1409,12 +1422,14 @@ void AudioDeviceContext::ReclaimClips() noexcept {
                         DrainGraphLogs(entry);
                     }
 
+                    ReleaseGraphModulators(entry.graphModulatorEntries, entry.graphModulatorCount);
                     entry = ClipEntry{};
                     // 인스턴스가 끝났다 — 파라미터 값 소유자를 놓는다(3.57.31절).
                     ReleaseGraphValueHolds(static_cast<uint32>(&entry - clips_.Data()));
                 } else if (released.Error() != ErrorCode::Busy) {
                     Log::Error(LogAudioDevice, "Generator clip release failed ({Error})",
                                ErrorCodeName(released.Error()));
+                    ReleaseGraphModulators(entry.graphModulatorEntries, entry.graphModulatorCount);
                     entry = ClipEntry{};
                     ReleaseGraphValueHolds(static_cast<uint32>(&entry - clips_.Data()));
                 }
@@ -1629,9 +1644,23 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
             return Acquired::Failure(services.Error());
         }
 
+        // Send·Receive 채널은 장치 표에서 잡는다(3.57.44절 f7b).
+        services.Value()->transmitter = graphTransmit_;
+        // 모듈레이터 칸은 그 재생(교체면 교체 재생) 스냅숏의 표로 만든다(3.57.44절 f7c).
+        uint32 modulatorEntries[soundgraph::MaxSoundGraphModulators] = {};
+        uint32 modulatorCount = 0;
+        auto modulation = AcquireGraphModulation(
+            record.graphReplacement.IsValid() ? *record.graphReplacement.Get() : playable,
+            modulatorEntries, modulatorCount);
+        if (!modulation) {
+            return Acquired::Failure(modulation.Error());
+        }
+
+        services.Value()->modulation = Move(modulation.Value());
         environment.services = services.Value().Get();
         auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {
+            ReleaseGraphModulators(modulatorEntries, modulatorCount);
             Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
                          ErrorCodeName(created.Error()));
             return Acquired::Failure(created.Error());
@@ -1652,6 +1681,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         auto registered = mixer_.RegisterGenerator(
             UniquePtr<audio::AudioGenerator>(Move(created.Value())), allocator_);
         if (!registered) {
+            ReleaseGraphModulators(modulatorEntries, modulatorCount);
             return Acquired::Failure(registered.Error());
         }
 
@@ -1665,6 +1695,9 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         entry.graphGenerator = generator;
         entry.graphServices = Move(services.Value());
         entry.graphPlaybackId = environment.playbackId;
+        entry.graphModulatorCount = modulatorCount;
+        platform::MemoryCopy(entry.graphModulatorEntries, modulatorEntries,
+                             sizeof(modulatorEntries));
         return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 

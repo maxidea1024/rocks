@@ -41,7 +41,7 @@ Result<void> InlineErrorText::Initialize(float fontSize) noexcept {
     fontSize_ = fontSize > 0 ? fontSize : NormalFontSize;
     auto rollout = SharedPtr<RolloutBox>::TryMake(allocator_, allocator_);
     auto frame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, *shaper_, {}, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), fontSize_);
     if (!rollout || !frame || !label) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
@@ -101,7 +101,7 @@ Result<void> InlineErrorText::SetErrorText(StringView message) noexcept {
 
 Result<void> InlineErrorText::ApplyError(StringView message) noexcept {
     const bool had = HasError();
-    auto shaped = ShapePlainLabel(allocator_, *shaper_, *label_, message, fontSize_);
+    auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(message), fontSize_);
     if (!shaped) {
         return shaped;
     }

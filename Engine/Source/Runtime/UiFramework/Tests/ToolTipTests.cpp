@@ -30,39 +30,44 @@ Result<void> ShapeWords(TextLabel& label, StringView text, float lineHeight) noe
 
 } // namespace
 
-TEST(UiFramework_ToolTipTextUsesBrightStyle) {
+TEST(UiFramework_ToolTipTextUsesThemeStyle) {
     SystemAllocator allocator;
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
     REQUIRE(label && tip);
     REQUIRE(ShapeWords(*label.Value(), "tip", 12));
     REQUIRE(tip.Value()->Construct({.text = label.Value()}));
-    // 글자 툴팁은 밝은 바탕·검은 글자·여백 11이다.
+    // 글자 툴팁도 테마색 둥근 바탕·전경색 글자·여백 8이다(9.1절 UW4t 정정).
     CHECK(tip.Value()->GetStyle() == DefaultToolTipStyle());
-    CHECK(label.Value()->GetColor() == ColorRef::Specified({0, 0, 0, 1}));
+    CHECK(label.Value()->GetColor() == DefaultToolTipStyle().text.color);
     Application app(allocator);
     app.SetRoot(tip.Value());
     auto cache = app.UpdatePaintCache(Geometry::Root({120, 40}, {}), 1);
     REQUIRE(cache);
-    CHECK(label.Value()->GetGeometry().layout.tx == TextToolTipPadding);
-    CHECK(label.Value()->GetGeometry().layout.ty == TextToolTipPadding);
-    bool bright = false;
+    CHECK(label.Value()->GetGeometry().layout.tx == ToolTipPadding);
+    CHECK(label.Value()->GetGeometry().layout.ty == ToolTipPadding);
+    const Vec4 radius{ToolTipCornerRadius, ToolTipCornerRadius, ToolTipCornerRadius,
+                      ToolTipCornerRadius};
+    bool themed = false;
     for (const PaintBox& box : cache.Value()->List().Boxes()) {
-        bright = bright || (box.roundedBox && box.color == BrightToolTipFill &&
-                            box.outlineColor == BrightToolTipOutline);
+        themed = themed || (box.roundedBox && box.color == app.Theme().Get(ThemeSlot::Dropdown) &&
+                            box.outlineColor == app.Theme().Get(ThemeSlot::DropdownOutline) &&
+                            box.cornerRadius == radius);
     }
 
-    CHECK(bright);
+    CHECK(themed);
+    CHECK(ToolTipCornerRadius > 0.0f);
 }
 
-TEST(UiFramework_ToolTipContentUsesDarkStyle) {
+TEST(UiFramework_ToolTipContentUsesSameStyle) {
     SystemAllocator allocator;
     auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
     REQUIRE(content && tip);
     content.Value()->SetDesiredSize({30, 10});
     REQUIRE(tip.Value()->Construct({.content = content.Value()}));
-    CHECK(tip.Value()->GetStyle() == ContentToolTipStyle());
+    // 내용 툴팁도 글자 툴팁과 같은 스타일이다(한 모양 — 9.1절 UW4t 정정).
+    CHECK(tip.Value()->GetStyle() == DefaultToolTipStyle());
     // 원하는 크기는 내용 + 여백 8씩이다.
     Application app(allocator);
     app.SetRoot(tip.Value());
@@ -329,15 +334,15 @@ TEST(UiFramework_ToolTipWrapsToWindowWidthInSameFrame) {
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
     REQUIRE(label && tip);
-    // "aaaa bbbb cccc"(글자 폭 10)는 한 줄 140이다. 폭 72(여백 11씩 → 안쪽 50)이면 단어마다 한
+    // "aaaa bbbb cccc"(글자 폭 10)는 한 줄 140이다. 폭 66(여백 8씩 → 안쪽 50)이면 단어마다 한
     // 줄, 세 줄이다.
     REQUIRE(ShapeWords(*label.Value(), "aaaa bbbb cccc", 12));
     REQUIRE(tip.Value()->Construct({.text = label.Value()}));
-    const Vec2 measured = tip.Value()->MeasureForWidth(72);
+    const Vec2 measured = tip.Value()->MeasureForWidth(50 + 2 * ToolTipPadding);
     CHECK(label.Value()->Layout().Lines().Size() == 3);
-    CHECK(measured.y == label.Value()->GetDesiredSize().y + 2 * TextToolTipPadding ||
-          measured.y == label.Value()->ComputeDesiredSize(1).y + 2 * TextToolTipPadding);
-    CHECK(measured.y > 2 * label.Value()->LineHeight() + 2 * TextToolTipPadding);
+    CHECK(measured.y == label.Value()->GetDesiredSize().y + 2 * ToolTipPadding ||
+          measured.y == label.Value()->ComputeDesiredSize(1).y + 2 * ToolTipPadding);
+    CHECK(measured.y > 2 * label.Value()->LineHeight() + 2 * ToolTipPadding);
 }
 
 TEST(UiFramework_ToolTipPartsApiAndForeground) {
@@ -355,7 +360,7 @@ TEST(UiFramework_ToolTipPartsApiAndForeground) {
     // 제목·단축키·설명으로 짠 툴팁은 스타일 색을 레이블에 적용한다.
     REQUIRE(tip.Value()->Construct(
         {.title = title.Value(), .shortcut = keys.Value(), .description = description.Value()}));
-    const ToolTipStyle& style = ContentToolTipStyle();
+    const ToolTipStyle& style = DefaultToolTipStyle();
     CHECK(title.Value()->GetColor() == style.title.color);
     CHECK(keys.Value()->GetColor() == style.shortcut.color);
     CHECK(description.Value()->GetColor() == style.description.color);
@@ -372,7 +377,7 @@ TEST(UiFramework_ToolTipPartsApiAndForeground) {
     REQUIRE(mixed);
     CHECK(mixed.Value()->Construct({.text = keys.Value(), .title = title.Value()}).Error() ==
           ErrorCode::InvalidArgument);
-    // 밝은 스타일 내용 툴팁의 자식은 검은 전경색을 물려받는다(흰 글자가 밝은 바탕에 묻히지 않게).
+    // 내용 툴팁의 자식은 툴팁 글자색을 전경색으로 물려받는다.
     REQUIRE(
         bright.Value()->Construct({.content = content.Value(), .style = &DefaultToolTipStyle()}));
     CHECK(bright.Value()->GetForegroundColor() == DefaultToolTipStyle().text.color);

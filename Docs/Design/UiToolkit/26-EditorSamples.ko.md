@@ -53,7 +53,7 @@
 
 ### 26.6 검색 상자(`SearchBox` — UE `SSearchBox`, UW4w5)
 
-- `EditableTextBox` 위에 왼쪽 돋보기(글자가 비었을 때)·지우기 X 버튼(글자가 있을 때 — UE `GetXVisibility`, 누르면 비우고 바뀜을 바로 알린 뒤 **누른 사용자**의 초점을 상자로 돌린다 — 확정은 아니다, UE `OnClearSearch`. 누른 사용자는 `Button::ActivatingUser()`(마지막 활성화의 사용자 — 키·포인터 모두)이고 `SearchBox::Clear(user)`가 받는다. 초점을 못 옮기면 경고 로그다, R7)을 둔다(UE 스타일: 아이콘 14, 여백 왼쪽 4, 돋보기·지우기 왼쪽 정렬, 힌트 "Search").
+- `EditableTextBox` 위에 왼쪽 돋보기(글자가 비었을 때)·지우기 X 버튼(글자가 있을 때 — UE `GetXVisibility`, 누르면 비우고 바뀜을 바로 알린 뒤 **누른 사용자**의 초점을 상자로 돌린다 — 확정은 아니다, UE `OnClearSearch`. 누른 사용자는 `Button::ActivatingUser()`(마지막 활성화의 사용자 — 키·포인터 모두)이고 `SearchBox::Clear(user)`가 받는다. 초점을 못 옮기면 경고 로그다, R7)을 둔다(UE 스타일: 아이콘 14, 여백 왼쪽 4, 돋보기·지우기 왼쪽 정렬, 힌트 "Search"). 돋보기·X는 상자 왼쪽 끝에서 4이고 글자 칸은 그 뒤에 상자 글자 여백(왼쪽 8)을 둔다 — 글자 시작 = 4 + 14 + 8(UE SSearchBox 아이콘 칸은 SEditableTextBox 가로 상자의 글자 칸 앞 칸이고 바깥 테두리 여백은 0, 2026-12-08 사람 확인 — 돋보기와 글자가 붙어 있던 것을 고침). 후속: 오른쪽 결과 표시·위/아래 단추는 아직 상자 오른쪽 글자 여백 안쪽에 놓인다 — UE는 글자 칸 바깥 슬롯(결과 글자 SearchResultPadding (2,0,2,0)·단추 ImagePadding + ContentPadding (5,0))이라 왼쪽과 같은 구조로 맞춘다(UWS 여백 테마화 때).
 - 글자 바뀜 알림은 초점이 있는 동안 0.25초 늦춘다(UE `DelayChangeNotificationsWhileTyping` 기본 켬·0.25초 — `Application::StartTimer`, 시험은 수동 시계). 확정이 오면 대기 중인 바뀜을 먼저 알린다(UE `HandleTextCommitted`). 초점 받을 때 전체 선택(기본 켬), Esc는 되돌림(UE `RevertTextOnEscape`).
 - 모양(UE "SearchBox" 1391행): 상자 바탕 Input, 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기 전용 Header·InputOutline.
 - 검색 결과 이동(위·아래 화살표·"n / m")은 결과 정보가 주어질 때만 보인다 — 이 단계에 둔다(UE `SearchResultData`, Output Log·디테일 검색이 쓴다).

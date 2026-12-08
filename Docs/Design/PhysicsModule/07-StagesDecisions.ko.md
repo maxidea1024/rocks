@@ -29,11 +29,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.3 미확인
 
-| ID | 내용 | 닫는 때 |
-|---|---|---|
-| PMU8 | UE `OnSyncBodies`에서 constraint 끊김 통지와 깨움·hit 통지의 순서 | PH8d |
-
-PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어댑터 경계 10.6절), PMU3·PMU4는 개정 5(PMD18·PMD19), PMU7은 개정 44(setter는 깨우지 않는다 — 8.3절)에서 닫았다.
+남은 미확인은 없다. PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어댑터 경계 10.6절), PMU3·PMU4는 개정 5(PMD18·PMD19), PMU7은 개정 44(setter는 깨우지 않는다 — 8.3절), PMU8은 개정 45(끊김 → 자세 반영 → 깨움 → hit — 8.5절)에서 닫았다.
 
 ## 7.4 다른 문서 개정 요청
 
@@ -75,11 +71,13 @@ PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어�
 | PMD25 | 장면 constraint API는 UE `FConstraintInstance` 값(cm·도·UE stiffness)을 받고 Chaos 배율·단위는 장면이 바꾼다 | 컴포넌트가 값만 복사한다. 배율(`ChaosConstraintSettings.cpp`)이 한곳에 있다 |
 | PMD26 | projection·shock propagation·mass conditioning·parent dominates·plasticity·contact transfer·limit violation·contact distance·violated 통지는 들이지 않는다 | Chaos solver 고유 조정이고 Jolt에 대응이 없다. 필요해지면 단계를 따로 둔다(8.7절) |
 | PMD27 | Jolt를 넓힌다: 가속도 방식 motor 한도(PH8c), 마지막 step 월드 공간 선형·각 충격량 합(PH8d — 끊김·힘 읽기), 각 soft limit·반경 선형 한계·한계 restitution(PH8e) — 어댑터 경계 10절 추적 수정 | UE 거동을 우회 없이 맞춘다. 앞의 둘은 작은 수정(유효 질량·축은 part에 이미 있다), 뒤의 셋은 constraint part 확장이라 API 뒤 단계로 둔다 |
+| PMD29 | `ReadConstraint` 힘·토크는 힘(kg·cm/s²·kg·cm²/s²)이다. 방향·공간(자식이 받는 쪽, 월드 축)은 UE `GetConstraintForce`와 같다 | UE는 위치 충격량 / dt(= 힘 × dt)를 그대로 `GetConstraintForce`로 내보내 값이 프레임율에 따라 바뀐다(`JointConstraintProxy.cpp:55`). 이름과 단위가 맞지 않는 UE 부작용으로 보고 따르지 않는다(PMD19와 같은 판단). 끊김 문턱 비교는 UE도 힘이라 같다 |
 | PMD28 | 가속도 방식 drive 최대 힘은 Jolt motor 한도에 그 축의 hard 유효 질량(spring softness 없음)을 곱하는 표지(`MotorSettings::mMassNormalizedLimits`)로 푼다. `SixDOFConstraint`만 읽는다 | UE `SetMaxForce`가 `ConstraintHardIM`으로 나눈다(`JS:2995–3019`). 장면이 질량을 미리 곱하면 자세·관성에 따라 바뀌는 유효 질량을 스텝마다 다시 넣어야 하고, Jolt는 이미 같은 축 값을 계산한다 |
 | PMD19 | DOF 잠금은 `mAllowedDOFs`(월드 축, 속도 성분 제거), CustomPlane만 `SixDOFConstraint` | UE도 월드 축·생성 시점 기준이다(6.5절). 한계 둘: (1) UE는 joint라 잠긴 축으로 teleport하면 생성 시점 값으로 끌려 돌아가지만(joint frame을 갱신하지 않는다) Rocks는 teleport한 값을 유지한다 — UE의 부작용으로 보고 따르지 않는다. (2) UE `SixDOF`의 회전 잠금은 twist·swing 분해 각을 잠그고 Jolt는 월드 축 각속도 성분을 없앤다. 회전 축 하나만 잠그고 나머지 둘로 크게 돌면 결과 자세가 다를 수 있다(두 축 이상 잠금·평면 방식은 같다). 비스듬한 CustomPlane·모두 잠금의 구속도 teleport·형상 변경 때 새 자세로 다시 붙여 (1)과 같게 한다(7.1.16절) |
 
 ## 7.6 개정 이력
 
+- 개정 45(2026-12-08): PH8d 완료 — 끊김 문턱(`ConstraintBreakSettings`·`SetConstraintBreak`), 끊김 통지(`PhysicsConstraintBrokenFn` — PhysicsResults가 자세 반영 전에), `ReadConstraint` 힘·토크·broken, 끊긴 뒤 setter WrongContext, 시험 8개(`PhysicsConstraintBreakTests.cpp`·`PhysicsConstraintBreakWorldTests.cpp`). 설계 세부 — PMU8 닫음(UE `OnSyncBodies` 순서: 끊김 → 자세 반영 → 깨움 → hit), 힘 부호(자식이 받는 쪽 — Chaos 입자 순서 뒤집음), 문턱 비교 `>`, 힘 읽기는 힘(UE는 힘 × dt — PMD29), 풀 구속은 `Update` 직전에 표시, 잠든 구속은 마지막 값·끊김 안 봄, 끊긴 구속은 끊긴 step 값 유지, Jolt 수정 `GetTotalWorldSpaceImpulse`(어댑터 경계 10.8절).
 - 개정 44(2026-12-08): PH8c 완료 — drive(위치·속도·자세, SLERP·TwistAndSwing, 가속도·힘 방식, 실효 Locked 축 끔, SLERP 각속도 스텝마다 자식 축 투영), `SetConstraintDrives`·`CreateAnchorBody`, 시험 12개(`PhysicsConstraintDriveTests.cpp` — 리뷰어 1명 반영: SLERP 각속도 스텝마다 투영·힘 방식 단위·팔 길이 유효 질량 시험, 자식 frame 구분, weld 문장 정정). 설계 세부 — drive 값 형식은 리플렉션 struct(CM14b), PMU7 닫음(setter는 UE처럼 깨우지 않는다), 가속도 방식 최대 힘은 Jolt `MotorSettings::mMassNormalizedLimits`로 hard 유효 질량을 곱한다(PMD28, 어댑터 경계 10.7절), SLERP 각속도 투영 시점, anchor body는 `NoCollision` Kinematic(QueryOnly 층).
 - 개정 43(2026-12-08): PH8b 완료 — constraint 생성·파괴·frame·한계·충돌 끔(GroupFilter)·상대 각도 읽기, body 삭제 떨어짐·질량 중심 이동 통지. 리뷰어 1명 반영(생성 깨움을 UE 그대로 — 월드·Static·Kinematic 상대면 깨움, frame scale 1·float 범위 검증, 시험 보강 — 칸 재사용 group·swing 읽기·실행 중 선형 한계·부모 쪽과 질량 덮어쓰기 질량 중심). setter 깨움은 PMU7(PH8c).
 - 개정 42(2026-12-08): PH8 constraint 설계(8장 — 컴포넌트 세션 CM14b 요청, UE `FConstraintInstance`·Chaos joint 대응, Jolt `SixDOFConstraint` 사상, 끊김 통지 함수 포인터, PhysicsHandle anchor body, PMD23–PMD27, PMU7·PMU8). 리뷰어 1명 반영(치명 1 — 목표는 constraint 공간이라 축 재배치 없음 / 중요 8 — 위치만 drive는 damping 0, Locked 축 motor·spring 끔, 충돌 끔은 Jolt `GroupFilter`(접촉 cache 앞), 목표 공간 확정, PhysicsHandle Chaos 값 그대로(`solverValues`), 끊김·힘은 Jolt 월드 충격량 합 확장, 질량 중심 이동은 `NotifyShapeChanged`·weld 자식은 재생성 길 / 경미 10).

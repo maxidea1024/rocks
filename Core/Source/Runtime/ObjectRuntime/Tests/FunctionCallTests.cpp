@@ -535,6 +535,19 @@ TEST(FunctionCall_RegistrationRejectsBadTables) {
                ErrorCode::InvalidArgument);
         expect([](CounterFunctions& f) noexcept { f.schemas[2].toolName = Text("bad name"); },
                ErrorCode::InvalidArgument);
+        // Sparks 노출 표지는 함수마다 하나다(ScriptRuntime 10장 g-D1).
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |=
+                    Flag(FunctionFlags::ScriptCallable) | Flag(FunctionFlags::ScriptGetter);
+            },
+            ErrorCode::InvalidArgument);
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |=
+                    Flag(FunctionFlags::ScriptGetter) | Flag(FunctionFlags::ScriptSetter);
+            },
+            ErrorCode::InvalidArgument);
 
         // struct 등록은 함수를 받지 않는다.
         {

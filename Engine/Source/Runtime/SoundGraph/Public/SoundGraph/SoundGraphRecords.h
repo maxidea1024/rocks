@@ -65,6 +65,18 @@ struct SoundConstantProperties {
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
 
+// Send·Receive 노드(Sound.Send.*·Sound.Receive.*)의 속성이다(주소 이름 — 형식과 함께 주소다,
+// 3.57.44절 f7b).
+ROCKS_STRUCT()
+struct SoundTransmitProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundTransmitProperties(Allocator& allocator) noexcept : address(allocator) {
+    }
+
+    ROCKS_PROPERTY() String address;
+};
+
 // 그래프 값 출력 노드(Sound.ValueOutput.*)의 속성이다(이름 — 출력 감시가 이 이름으로 찾는다,
 // 3.57.44절 f7a1).
 ROCKS_STRUCT()
@@ -161,6 +173,26 @@ struct SoundGrainDelayProperties {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY() float maxDelayTime = 2.0f;
+};
+
+// Modulator Value 노드(Sound.ModulatorValue)의 속성이다(ControlModulator 에셋 id — 0이면 없음,
+// 값 1, 3.57.44절 f7c).
+ROCKS_STRUCT()
+struct SoundModulatorProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid modulatorAsset;
+};
+
+// Mix Modulators 노드(Sound.MixModulators)의 속성이다(두 ControlModulator와 섞기 ControlParameter
+// 에셋 id — 0이면 없음, 매개변수가 없으면 곱, 3.57.44절 f7c).
+ROCKS_STRUCT()
+struct SoundMixModulatorsProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid firstAsset;
+    ROCKS_PROPERTY() Guid secondAsset;
+    ROCKS_PROPERTY() Guid parameterAsset;
 };
 
 } // namespace rocks::soundgraph

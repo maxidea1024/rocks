@@ -1,30 +1,26 @@
 #include <UiFramework/Text/PlainLabel.h>
 
-#include <Localization/Text.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
 
-Result<void> ShapePlainLabel(Allocator&, TextShaper& shaper, TextLabel& label, StringView text,
-                             float fontSize) noexcept {
-    if (!text.IsEmpty() && label.GetText() == text) {
-        return Result<void>::Success();
-    }
-
-    return shaper.Shape(label, Text::FromValue(text), fontSize);
+Result<void> BindPlainLabel(TextLabel& label, const SharedPtr<TextShaper>& shaper, const Text& text,
+                            float fontSize) noexcept {
+    return label.BindText(text, shaper, FontStyle{.size = fontSize});
 }
 
-Result<SharedPtr<TextLabel>> MakePlainLabel(Allocator& allocator, TextShaper& shaper,
-                                            StringView text, float fontSize) noexcept {
+Result<SharedPtr<TextLabel>> MakePlainLabel(Allocator& allocator,
+                                            const SharedPtr<TextShaper>& shaper, const Text& text,
+                                            float fontSize) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     if (!label) {
         return label;
     }
 
-    auto shaped = ShapePlainLabel(allocator, shaper, *label.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
+    auto bound = BindPlainLabel(*label.Value(), shaper, text, fontSize);
+    if (!bound) {
+        return Result<SharedPtr<TextLabel>>::Failure(bound.Error());
     }
 
     return label;

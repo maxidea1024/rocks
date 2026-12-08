@@ -96,10 +96,10 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
     return true;
 }
 
-Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, TextShaper& shaper, StringView text,
-                                         float fontSize, const ButtonStyle& style,
+Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
+                                         StringView text, float fontSize, const ButtonStyle& style,
                                          Delegate<void()>&& onClicked) noexcept {
-    auto label = MakePlainLabel(allocator, shaper, text, fontSize);
+    auto label = MakePlainLabel(allocator, shaper, Text::FromValue(text), fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     if (!label || !button) {
         return Result<SharedPtr<Button>>::Failure(ErrorCode::OutOfMemory);
@@ -175,7 +175,8 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
 
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto resetAll = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
-    auto resetLabel = MakePlainLabel(allocator_, *shaper_, BindingResetAllLabel, fontSize);
+    auto resetLabel =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllLabel), fontSize);
     auto top = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto list = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto scroll = SharedPtr<ScrollView>::TryMake(allocator_, allocator_);
@@ -391,9 +392,9 @@ Result<void> CommandBindingTable::ScheduleRebuild() noexcept {
 Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
     // 범주 머리: 펼침 화살표 + 굵은 이름(UE 단축키 편집기 범주 행) — 누르면 접고 편다.
     auto arrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label =
-        MakePlainLabel(allocator_, *shaper_,
-                       category.IsEmpty() ? BindingDefaultCategoryLabel : category, fontSize_);
+    auto label = MakePlainLabel(
+        allocator_, shaper_,
+        Text::FromValue(category.IsEmpty() ? BindingDefaultCategoryLabel : category), fontSize_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
     if (!arrow || !label || !content || !button) {
@@ -443,7 +444,7 @@ Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
 }
 
 Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
-    auto label = MakePlainLabel(allocator_, *shaper_, bundle, fontSize_);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(bundle), fontSize_);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -460,7 +461,7 @@ Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
 
 Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
                                                 const CommandInfo& info) noexcept {
-    auto name = MakePlainLabel(allocator_, *shaper_, info.label.View(), fontSize_);
+    auto name = MakePlainLabel(allocator_, shaper_, Text::FromValue(info.label.View()), fontSize_);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto primary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
     auto secondary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
@@ -495,11 +496,13 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     if (built) {
-        TextShaper* shaper = shaper_.Get();
+        SharedPtr<TextShaper> shaper = shaper_;
         Allocator* allocator = &allocator_;
-        built = name.Value()->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
+        // 공유 shaper·글자를 쥐어 inline 저장을 넘으므로 allocator에 만든다.
+        auto factory = Element::ToolTipFactory::TryCreateLambda(
+            allocator_,
             [shaper, allocator, tip = Move(tip)]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(*allocator, *shaper, tip.View(),
+                auto label = MakePlainLabel(*allocator, shaper, Text::FromValue(tip.View()),
                                             DefaultToolTipStyle().text.font.size);
                 auto box = SharedPtr<ToolTip>::TryMake(*allocator, *allocator);
                 if (!label || !box) {
@@ -512,7 +515,9 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
                 }
 
                 return Result<SharedPtr<Element>>::Success(box.Value());
-            }));
+            });
+        built = factory ? name.Value()->SetToolTipFactory(Move(factory.Value()))
+                        : Result<void>::Failure(factory.Error());
     }
 
     if (built) {
@@ -674,14 +679,15 @@ Button* CommandBindingTable::ResetAllConfirmButton() const noexcept {
 
 Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
-    auto question = MakePlainLabel(allocator_, *shaper_, BindingResetAllQuestion, fontSize_);
-    auto ok = MakeTextButton(allocator_, *shaper_, OkLabel, fontSize_, PrimaryButtonStyle(),
+    auto question =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllQuestion), fontSize_);
+    auto ok = MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyle(),
                              Delegate<void()>::CreateLambda([this]() noexcept {
                                  ResetAll();
                                  resetAll_->Close();
                              }));
     auto cancel =
-        MakeTextButton(allocator_, *shaper_, CancelLabel, fontSize_, DefaultButtonStyle(),
+        MakeTextButton(allocator_, shaper_, CancelLabel, fontSize_, DefaultButtonStyle(),
                        Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
     auto buttons = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);

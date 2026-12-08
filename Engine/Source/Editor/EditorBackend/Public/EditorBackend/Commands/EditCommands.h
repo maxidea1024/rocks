@@ -9,7 +9,7 @@
 
 namespace rocks::editor {
 
-// 편집 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5·18.6절 — 전체
+// 편집 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5·18.6절 — 전체
 // 계획 22.1절 "같은 validator"). 화면(Inspector·Outliner)과 자동화(스크립트·원격)가 같은 함수를
 // 부른다. 모든 검증을 쓰기 전에 끝내고(STD23 — 가장 앞의 이유 하나, revision은 마지막) 아무것도
 // 하지 않은 거부는 Rejected·Conflict, 적용을 시작한 뒤의 실패는 Failed다. 소유 스레드 전용이다.
@@ -74,7 +74,9 @@ public:
     // 않는다.
     CommandResult UpdateInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
 
-    // 마지막 값을 쓰고 끝낸다(undo 하나). 거부된 값은 Rejected이고 끌기는 계속된다.
+    // 마지막 값을 쓰고 끝낸다(undo 하나). 거부된 값은 Rejected이고 끌기는 계속된다. 코어 Commit이
+    // 쓰기 전에 실패하면(묶음 게시 Busy 등) Failed이고 끌기는 남는다(다시 Commit하거나 Cancel한다).
+    // 끌기의 갱신·취소가 부른 hook·관찰자 안에서 같은 끌기의 Update·Commit·Cancel을 부르면 Busy다.
     CommandResult CommitInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
 
     // 시작 값으로 되돌리고 끝낸다(기록 없음 — 범위는 End로 닫는다. 묶음의 앞선 명령은 남는다).
@@ -83,11 +85,6 @@ public:
 private:
     // 진행 중인 끌기다(정의는 EditCommands.cpp).
     struct Drag;
-
-    // 18.6절 1–4단계다. 통과하면 document에 문서를 둔다. mutates면 읽기 전용 문서를 거부한다.
-    // allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신).
-    bool CheckDocument(const CommandHeader& header, bool mutates, EditDocument*& document,
-                       CommandResult& result, bool allowInteractive = false) const noexcept;
 
     // header의 문서·끌기 번호에 맞는 끌기다(없으면 TransactionMismatch로 거부하고 null).
     Drag* FindDrag(const CommandHeader& header, CommandResult& result) const noexcept;

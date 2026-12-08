@@ -46,6 +46,24 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+// 장면 sky light 프레임 값이다(Docs/Design/Renderer 30.2절 RS7a2 — 마지막 ApplyFrame 장면).
+// RendererGpu가 capture(다시 찍을지는 RendererGpu의 장면 상태가 정한다)와 셰이딩 상수에 쓴다.
+struct SkyLightFrame {
+    // sky light가 있고 CapturedScene인가(SpecifiedCubemap은 RS7b — 없음과 같다)다.
+    bool present = false;
+    RenderSkyLightDesc desc;
+    // capture 위치의 대기·안개 상수(있을 때만 — 30.2절 capture 위치 상수)다.
+    bool atmosphere = false;
+    bool fog = false;
+    SkyAtmosphereConstants atmosphereConstants{};
+    HeightFogConstants fogConstants{};
+    // cube 크기(ResolveSkyLightCubemapResolution), capture 노출(real-time 2⁻⁴, 아니면 1)과 셰이딩
+    // 색 보정(1 ÷ 노출)이다.
+    uint32 resolution = 0;
+    float exposure = 1.0f;
+    float colorScale = 1.0f;
+};
+
 // InstanceIndices 상한 기본값이다(장치 texel buffer 원소 최소 보장).
 inline constexpr uint32 DefaultMaxInstanceIndices = 65536;
 
@@ -234,6 +252,11 @@ public:
         return shadows_;
     }
 
+    // 마지막 ApplyFrame 장면의 sky light 값이다(30.2절 RS7a2 — 다음 ApplyFrame 전까지 유효).
+    const SkyLightFrame& SkyLight() const noexcept {
+        return skyLight_;
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효).
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
@@ -286,6 +309,8 @@ private:
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
+    // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2).
+    void BuildSkyLightFrame(const RenderScene& scene) noexcept;
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
@@ -332,6 +357,10 @@ private:
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
+    SkyLightFrame skyLight_;
+    // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름, SpecifiedCubemap 미지원).
+    uint32 skyLightClampedResolution_ = 0;
+    bool skyLightSpecifiedReported_ = false;
     // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).
     uint32 lastShadowDemoted_ = 0;
     uint32 lastShadowDropped_ = 0;

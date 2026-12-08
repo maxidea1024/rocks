@@ -82,11 +82,13 @@ public:
     // 포함)에 단다. 빈 delegate면 뗀다(팝업은 창 경계만 지킨다).
     Result<void> SetPopupWorkArea(Element::PopupWorkArea&& provider) noexcept;
 
-    // 이 Application의 문구를 풀 해석 문맥 공급자다(Docs/Design/Localization 9.2a절). 소유하지 않는다
-    // — 공급자는 이 Application보다 오래 산다. PrepareLayout이 프레임마다 Acquire해 revision이 바뀌면
-    // 루트 호스트의 문맥을 바꾸고, 그 아래 요소가 ApplyTextContext로 다시 푼다. nullptr이면
-    // TextContextProviderScope로 설치한 기본 공급자를 쓰고, 그것도 없으면 문맥이 없다(묶인 레이블이
-    // 있으면 Fatal — 공급자 없는 호스트는 없다, Localization 8.3절).
+    // 이 Application의 문구를 풀 해석 문맥 공급자다(Docs/Design/Localization 9.2a절). 소유하지
+    // 않는다 — 공급자는 이 Application보다 오래 산다. PrepareLayout이 프레임마다 Acquire해
+    // revision이 바뀌면 루트 호스트의 문맥을 바꾸고, 그 아래 요소가 ApplyTextContext로 다시 푼다.
+    // nullptr이면 TextContextProviderScope로 설치한 기본 공급자를 쓰고, 그것도 없으면 문맥이
+    // 없다(묶인 레이블이 있으면 Fatal — 공급자 없는 호스트는 없다, Localization 8.3절). 걸 때와
+    // SetRoot 때도 바로 Acquire해 호스트 문맥을 맞춘다(첫 측정 전 질의도 호스트 언어로 푼다
+    // — 9.2b절).
     //
     // 사용 예:
     //   app.SetTextContextProvider(&textService);

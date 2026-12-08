@@ -47,7 +47,11 @@ Result<void> RichTextStyleSet::AddDefaults() noexcept {
         {"Bold", {.typeface = Typeface::Bold}},
         {"Italic", {.italic = true}},
         {"Mono", {.typeface = Typeface::Mono}},
-        {"Code", {.typeface = Typeface::Mono, .highlight = ColorRef::FromTheme(ThemeSlot::Input)}},
+        // 바탕을 정하므로 대비를 위해 글자색도 정한다(바깥 run 색을 물려받지 않는다 — 27.3절).
+        {"Code",
+         {.typeface = Typeface::Mono,
+          .color = ColorRef::FromTheme(ThemeSlot::Foreground),
+          .highlight = ColorRef::FromTheme(ThemeSlot::Input)}},
         {"Warning", {.color = ColorRef::FromTheme(ThemeSlot::Warning)}},
         {"Error", {.color = ColorRef::FromTheme(ThemeSlot::Error)}},
         {"Muted", {.color = ColorRef::FromTheme(ThemeSlot::White25)}},
@@ -55,6 +59,16 @@ Result<void> RichTextStyleSet::AddDefaults() noexcept {
     };
     for (const Default& entry : defaults) {
         if (auto set = Set(entry.name, entry.style); !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RichTextStyleSet::AddAll(const RichTextStyleSet& other) noexcept {
+    for (const Entry& entry : other.entries_) {
+        if (auto set = Set(entry.name.View(), entry.style); !set) {
             return set;
         }
     }

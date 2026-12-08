@@ -5,7 +5,7 @@
 
 namespace rocks::editor {
 
-// 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3절). World는
+// 편집 World 하나의 문서다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). World는
 // 빌리고(문서보다 오래 산다) 그 Registry의 RegistryEditing을 소유한다. 대상은 World Registry의 살아
 // 있는 객체다(Actor·Component는 파괴 대기가 아니어야 한다). 모든 대상은 배치 인스턴스다.
 //
@@ -34,6 +34,10 @@ public:
     // World Tick·hook 안이면(구조 진입 도중 — World::CheckSettle) 선택을 바꾸지 않는다(18.4절 기록
     // 3항 — 생성 단계보다 앞에 선택 단계가 기록되지 않게).
     Result<void> CheckSelectionEntry() const noexcept override;
+
+    WorldDocument* AsWorldDocument() noexcept override {
+        return this;
+    }
 
 private:
     World& world_;

@@ -31,7 +31,7 @@ public sealed class UiDemoProgram : ModuleRules
                 ])
                 : null,
             Sources = context.Sources("Programs/UiDemo/Private"),
-            PublicDependencies = ["Launch", "PlatformWindow", "D3D11Graphics", "MetalGraphics", "UiFramework", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
+            PublicDependencies = ["Launch", "Localization", "PlatformWindow", "D3D11Graphics", "MetalGraphics", "UiFramework", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             PrivateDefines = [$"UIDEMO_COOKED_SHADERS={(shaderProvider ? 0 : 1)}"],
             PrivateDependencies = ["EngineAssets", "Engine", "Material", "AssetRuntime", "RendererShaders", "AssetDatabase", "UiScreens", "UiWorld", "TextLayoutBackend", "HostConfig", "Config", "UiRemoteImage"]

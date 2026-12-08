@@ -268,12 +268,13 @@ Result<void> TransformRowValue::BuildLock() noexcept {
     }
 
     if (built) {
-        TextShaper* shaper = shaper_.Get();
+        SharedPtr<TextShaper> shaper = shaper_;
         Allocator* allocator = &allocator_;
         built = lock.Value()->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
             [shaper, allocator]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(*allocator, *shaper, TransformLockToolTip,
-                                            DefaultToolTipStyle().text.font.size);
+                auto label =
+                    MakePlainLabel(*allocator, shaper, Text::FromValue(TransformLockToolTip),
+                                   DefaultToolTipStyle().text.font.size);
                 auto tip = SharedPtr<ToolTip>::TryMake(*allocator, *allocator);
                 if (!label || !tip) {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);

@@ -112,7 +112,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(deferredLighting != nullptr);
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
-    CHECK(deferredLighting->parameterLayouts.Size() == 2);
+    CHECK(deferredLighting->parameterLayouts.Size() == 3);
     for (const shader::ShaderTypeDesc* type : types) {
         if ((type->flags & shader::ShaderTypeMaterialShader) == 0 && type != deferredLighting) {
             CHECK(type->renderPaths == 0);
@@ -154,7 +154,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
               (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
         CHECK(type->materialShouldCompile != nullptr);
         CHECK(type->shouldCompile == nullptr);
-        CHECK(type->parameterLayouts.Size() == 4);
+        CHECK(type->parameterLayouts.Size() == 5);
     }
 
     for (const StringView name : engineTypes) {
@@ -162,7 +162,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK(type->flags == shader::ShaderTypeVertexInputAxis);
         CHECK(type->shouldCompile != nullptr);
-        CHECK(type->parameterLayouts.Size() == 4);
+        CHECK(type->parameterLayouts.Size() == 5);
     }
 
     // 등록부가 받는다(이름·해시·표지·레이아웃 검증).

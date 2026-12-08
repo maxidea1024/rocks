@@ -9,6 +9,7 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <World/Actor.generated.h>
@@ -19,17 +20,11 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
-// Controller·AiController·PlayerController·CameraDirector·Pawn이다(Docs/Design/EngineRuntime 20절,
+// Controller·AiController·PlayerController·Pawn이다(Docs/Design/EngineRuntime 20절,
 // S12).
 namespace rocks {
 
 namespace {
-
-// 이 World의 살아 있는(파괴 대기가 아닌) Actor인지다.
-bool IsAlive(World& world, ObjectHandle actor) noexcept {
-    auto state = world.GetActorState(actor);
-    return state && state.Value() != ActorState::PendingDestroy;
-}
 
 // actor의 root SceneComponent 월드 Transform이다(root가 없으면 NotFound).
 Result<Transform> RootWorldTransform(World& world, ObjectHandle actor) noexcept {
@@ -369,6 +364,10 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     // 입력 스택을 쌓아 위층부터 전달한다(InputActions 5.5절).
     DispatchInputStack();
     actionInput_.FinishDispatch();
+    // 시점 입력 무시 중이면 이번 Tick에 모은 입력을 버린다(UE PostProcessInput — 37.5절).
+    if (IsLookInputIgnored()) {
+        rotationInput_ = Rotator<double>();
+    }
 
     // 진동 합성(Docs/Design/InputActions 6.3절 — UE ProcessForceFeedbackAndHaptics). 전달 뒤라 이번
     // 틱 콜백이 시작한 효과도 기여한다. pause 중 deltaSeconds는 unscaled delta다(TickWhenPaused).
@@ -385,19 +384,68 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     }
 
     if (!context.paused) {
-        // UE UpdateRotation: 시점 입력(AddYawInput 등)은 아직 없다 — control rotation 그대로 조종
-        // Pawn을 돌린다(Docs/Design/EngineRuntime 35.2절).
-        if (const ObjectHandle controlled = PawnHandle(); !controlled.IsNull()) {
-            const Rotator<double> view = ControlRotation();
-            (void)GetWorld().With<Pawn>(controlled, [&](Pawn& pawn) noexcept {
-                pawn.FaceRotation(view, context.deltaSeconds);
-            });
+        // UE UpdateRotation(PlayerController.cpp:2328–2366 — 로컬 Controller만).
+        if (IsLocalController()) {
+            UpdateRotation(context.deltaSeconds);
         }
 
         OnPlayerTick(context);
     }
 
     OnControllerTick(context);
+    // 다 쓴 시점 입력을 비운다(UE TickActor 끝 — pause 중에도).
+    rotationInput_ = Rotator<double>();
+}
+
+void PlayerController::UpdateRotation(double deltaSeconds) noexcept {
+    // view += 입력 → 시점 제한은 CameraDirector가 한다(UE는 PlayerCameraManager가 없으면 입력을
+    // 더하지 않는다).
+    Rotator<double> delta = rotationInput_;
+    Rotator<double> view = ControlRotation();
+    if (!cameraDirector_.IsNull()) {
+        auto processed =
+            GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
+                camera.ProcessViewRotation(deltaSeconds, view, delta);
+            });
+        (void)processed;
+    }
+
+    SetControlRotation(view);
+    if (const ObjectHandle controlled = PawnHandle(); !controlled.IsNull()) {
+        (void)GetWorld().With<Pawn>(
+            controlled, [&](Pawn& pawn) noexcept { pawn.FaceRotation(view, deltaSeconds); });
+    }
+}
+
+void PlayerController::AddPitchInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.pitch += degrees;
+    }
+}
+
+void PlayerController::AddYawInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.yaw += degrees;
+    }
+}
+
+void PlayerController::AddRollInput(double degrees) noexcept {
+    if (!IsLookInputIgnored()) {
+        rotationInput_.roll += degrees;
+    }
+}
+
+void PlayerController::SetViewTargetWithBlend(ObjectHandle target,
+                                              const ViewTargetBlend& blend) noexcept {
+    if (cameraDirector_.IsNull()) {
+        return;
+    }
+
+    auto targeted =
+        GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
+            camera.SetViewTarget(target, blend);
+        });
+    (void)targeted;
 }
 
 Result<void> PlayerController::OnFrameworkPostAwake() noexcept {
@@ -430,11 +478,14 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
     }
 
     SetState(ControllerState::Playing);
-    // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동 입력 무시를 비운다.
+    // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동·시점 입력 무시를
+    // 비운다.
     ResetIgnoreMoveInput();
-    auto targeted = GetWorld().With<CameraDirector>(
-        cameraDirector_, [pawn](CameraDirector& camera) noexcept { camera.SetViewTarget(pawn); });
-    (void)targeted;
+    ResetIgnoreLookInput();
+    if (autoManageActiveCameraTarget_) {
+        SetViewTargetWithBlend(pawn);
+    }
+
     // 플레이어 입력 컴포넌트(UE PawnClientRestart — Pawn.cpp:496–527, InputActions 5.5절).
     SetupPawnInput(pawn);
     return Result<void>::Success();
@@ -442,10 +493,9 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
 
 void PlayerController::OnUnPossess() noexcept {
     Controller::OnUnPossess();
-    const ObjectHandle self = Handle();
-    auto targeted = GetWorld().With<CameraDirector>(
-        cameraDirector_, [self](CameraDirector& camera) noexcept { camera.SetViewTarget(self); });
-    (void)targeted;
+    if (autoManageActiveCameraTarget_) {
+        SetViewTargetWithBlend(Handle());
+    }
 }
 
 void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
@@ -466,97 +516,6 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     // 에셋 컨텍스트 lease는 World 파괴 안에서 놓는다(AssetSystem 11.8절 6 — 5.4절).
     ReleaseInputAssets();
     ClearPlayer();
-}
-
-// --- CameraDirector ---
-
-CameraDirector::CameraDirector(Allocator& allocator) noexcept : Actor(allocator) {
-}
-
-CameraDirector::~CameraDirector() noexcept = default;
-
-void CameraDirector::UpdateCamera(double deltaSeconds) noexcept {
-    World& world = GetWorld();
-    // 대상이 없거나 사라졌으면 소유 PlayerController로 되돌린다.
-    if (viewTarget_.IsNull() || !IsAlive(world, viewTarget_)) {
-        viewTarget_ = Owner();
-    }
-
-    const ObjectHandle target = viewTarget_;
-    // 켜진 첫 CameraComponent(UE CalcCamera의 bFindCameraComponentWhenViewTarget — Actor.cpp:3688).
-    bool fromCamera = false;
-    CameraViewInfo info;
-    auto searched = world.With<Actor>(target, [&](Actor& actor) noexcept {
-        for (ObjectHandle component : actor.Components()) {
-            auto used =
-                world.With<CameraComponent>(component, [&](CameraComponent& camera) noexcept {
-                    if (!camera.IsEnabled() ||
-                        camera.GetState() == ComponentState::PendingDestroy) {
-                        return false;
-                    }
-
-                    camera.GetCameraView(deltaSeconds, info);
-                    return true;
-                });
-            if (used && used.Value()) {
-                fromCamera = true;
-                return;
-            }
-        }
-    });
-    (void)searched;
-    if (fromCamera) {
-        view_.location = info.location;
-        view_.fov = info.fieldOfView;
-        view_.projection = info.projection;
-        view_.orthoWidth = info.orthoWidth;
-        view_.aspectRatio = info.aspectRatio;
-        view_.constrainAspectRatio = info.constrainAspectRatio;
-        auto pawn =
-            info.usePawnControlRotation
-                ? world.With<Pawn>(target,
-                                   [](Pawn& value) noexcept { return value.GetControlRotation(); })
-                : Result<Rotator<double>>::Failure(ErrorCode::NotFound);
-        if (pawn) {
-            view_.rotation = pawn.Value();
-        } else if (auto rotator = Rotator<double>::TryFromQuaternion(info.rotation)) {
-            view_.rotation = rotator.Value();
-        }
-
-        OnUpdateView(view_);
-        return;
-    }
-
-    // 카메라 Component가 없으면 시야·투영은 기본이다.
-    view_.fov = CameraView::DefaultFov;
-    view_.projection = CameraProjection::Perspective;
-    view_.orthoWidth = CameraComponent::DefaultOrthoWidth;
-    view_.aspectRatio = CameraComponent::DefaultAspectRatio;
-    view_.constrainAspectRatio = false;
-    auto transform = RootWorldTransform(world, target);
-    if (transform) {
-        view_.location = transform.Value().translation;
-    }
-
-    // 회전: Controller면 controlRotation, Pawn이면 GetControlRotation(UE 기본 CalcCamera), 그 밖은
-    // root 회전.
-    auto controller =
-        world.With<Controller>(target, [](Controller& value) noexcept -> Rotator<double> {
-            return value.ControlRotation();
-        });
-    if (controller) {
-        view_.rotation = controller.Value();
-    } else if (auto pawn = world.With<Pawn>(
-                   target, [](Pawn& value) noexcept { return value.GetControlRotation(); })) {
-        view_.rotation = pawn.Value();
-    } else if (transform) {
-        auto rotator = Rotator<double>::TryFromQuaternion(transform.Value().rotation);
-        if (rotator) {
-            view_.rotation = rotator.Value();
-        }
-    }
-
-    OnUpdateView(view_);
 }
 
 // --- Pawn ---

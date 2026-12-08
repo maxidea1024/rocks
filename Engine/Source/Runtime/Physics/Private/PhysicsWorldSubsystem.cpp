@@ -1,5 +1,6 @@
 // World 물리 장면 Subsystem(Docs/Design/PhysicsModule 2.1절, 7.1.1·7.1.4절).
 #include "JoltPhysicsScene.h"
+#include "PhysicsLog.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Math/MathUtility.h>
@@ -136,6 +137,23 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
     physics::JoltPhysicsScene& scene = JoltScene(*scene_);
     // 이번 프레임의 고정 스텝이 끝났다(프레임 힘 — 7.1.17절).
     scene.EndFrame();
+    // 끊김 통지를 자세 반영 전에 스텝 순서대로 낸다(UE OnSyncBodies — joint proxy를 당기며 끊김
+    // 위임을 부르고 이동·깨움은 그 뒤, PhysicsModule 8.5절). 꺼낸 목록은 통지가 장면을 바꿔도
+    // 그대로고, 앞 통지가 지운 constraint는 건너뛴다.
+    for (const physics::ConstraintBrokenNotice& notice : scene.TakeBrokenConstraints()) {
+        if (scene.HasConstraint(notice.constraint)) {
+            notice.onBroken(world, notice.owner, notice.constraint);
+        }
+    }
+
+    // 통지는 장면을 지우면 안 된다(8.5절 계약) — 어겼으면 크게 알리고 반영을 그만둔다.
+    if (!scene_ || &JoltScene(*scene_) != &scene) {
+        Log::Error(physics::LogPhysics,
+                   "A constraint break notification destroyed the physics scene; the "
+                   "rest of this frame's physics results were dropped");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     auto moved = scene.TakeMovedBodies();
     ErrorCode failure = moved ? ErrorCode::None : moved.Error();
     const Span<const physics::MovedBody> bodies =

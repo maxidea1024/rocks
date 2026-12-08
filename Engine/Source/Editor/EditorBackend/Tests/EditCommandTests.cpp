@@ -1,9 +1,11 @@
 #include <Base/Compiler.h>
+#include <initializer_list>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
@@ -19,7 +21,7 @@
 #include <WorldTestFixtures/CommandFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 편집 명령 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5·18.6·18.9절 ST4d3):
+// 편집 명령 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5·18.6·18.9절 ST4d3):
 // SetProperty·Undo·Redo·Select·Transaction 명령, 검증 순서(문서·상태 → 대상 → 필드·값 → 문서 규칙 →
 // revision)의 이유마다 음성 시험(거부 뒤 값·기록 수·revision이 그대로), Conflict의 지금 값, 범위
 // 자르기(사용자)와 그대로 쓰기(스크립트), setter 있는 ReadOnly 필드 편집.
@@ -43,6 +45,7 @@ using editor::RegistryEditing;
 using editor::SelectionMode;
 using editor::TransactionHistory;
 using editor::TransactionScope;
+using editor::WorldCommands;
 using editor::WorldDocument;
 using world_fixture::CommandProbeComponent;
 
@@ -110,7 +113,7 @@ struct Fixture {
     explicit Fixture(StringView name = "EditCommands", uint32 context = 1,
                      bool ruleDocument = false) noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
-          commands(allocator, documents) {
+          commands(allocator, documents), worldCommands(allocator, documents) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         auto token = RegisterNativeClass<CommandActor>(types);
@@ -221,6 +224,7 @@ struct Fixture {
     UniquePtr<EditDocument> document;
     EditDocuments documents;
     EditCommands commands;
+    WorldCommands worldCommands;
     uint64 requests = 0;
     // MakeProbe가 마지막으로 만든 Actor다.
     ObjectHandle lastActor{};
@@ -286,6 +290,62 @@ public:
     CommandResult set{};
     uint32 opened = 0;
 };
+
+// 끌기 갱신의 After 안에서 같은 끌기의 Commit·Cancel을 불러 본다(재진입 Busy — ST4d4 리뷰 필수 1).
+class AfterEditDragCaller final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        if (fixture == nullptr) {
+            return;
+        }
+
+        Fixture& target = *fixture;
+        fixture = nullptr;
+        committed = target.commands.CommitInteractive(drag, FloatValue(target.allocator, 9.0f));
+        canceled = target.commands.CancelInteractive(drag);
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    Fixture* fixture = nullptr;
+    CommandHeader drag{};
+    CommandResult committed{};
+    CommandResult canceled{};
+};
+
+ObjectHandle ParentOf(Fixture& fixture, ObjectHandle scene) noexcept {
+    auto parent = fixture.world->With<SceneComponent>(
+        scene, [](SceneComponent& value) noexcept { return value.Parent(); });
+    return parent ? parent.Value() : ObjectHandle{};
+}
+
+bool SelectionIs(Fixture& fixture, std::initializer_list<ObjectHandle> expected) noexcept {
+    const Span<const ObjectHandle> elements = fixture.document->Selection().Elements();
+    if (elements.Size() != expected.size()) {
+        return false;
+    }
+
+    usize index = 0;
+    for (const ObjectHandle handle : expected) {
+        if (elements[index++] != handle) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsAlive(Fixture& fixture, ObjectHandle object) noexcept {
+    auto state = fixture.world->Objects().InspectLifecycle(fixture.world->Access(), object);
+    return state && state.Value() == ObjectLifecycle::Alive;
+}
 
 float Intensity(Fixture& fixture, ObjectHandle probe) noexcept {
     float value = -1.0f;
@@ -890,6 +950,267 @@ TEST(EditCommand_InteractiveCancel) {
     CHECK(Intensity(fixture, probe) == initial);
     CHECK(!history.IsOpen());
     CHECK(history.UndoCount() == 1);
+}
+
+// 끌기 재진입·즉시 끝: 갱신의 After 안에서 같은 끌기의 Commit·Cancel은 Busy이고 끌기는 계속된다.
+// 끌기 중 Undo는 Busy다. Commit 값이 거부되면 끌기가 남는다. Begin 직후 Commit은 undo 하나(값이
+// 같으면 없음), Begin 직후 Cancel은 기록이 없다.
+TEST(EditCommand_InteractiveReentryAndImmediateEnd) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(probe, "intensity", path));
+    const ObjectHandle targets[] = {probe};
+    TransactionHistory& history = fixture.History();
+    auto& document = static_cast<WorldDocument&>(*fixture.document);
+    const float initial = Intensity(fixture, probe);
+
+    // 편집은 시작 때의 관찰자 목록에만 알린다 — 끌기 전에 건다.
+    AfterEditDragCaller caller;
+    REQUIRE(document.Editing().Observers().Add(caller));
+    auto begun = fixture.commands.BeginInteractive(fixture.Header(), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    CommandHeader drag = fixture.Header();
+    drag.transactionId = begun.transactionId;
+    CHECK(RejectedWith(fixture.commands.Undo(fixture.Header()), CommandIssue::Busy));
+
+    caller.fixture = &fixture;
+    caller.drag = drag;
+    auto updated = fixture.commands.UpdateInteractive(drag, FloatValue(fixture.allocator, 20.0f));
+    document.Editing().Observers().Remove(caller);
+    CHECK(updated.IsSuccess());
+    CHECK(RejectedWith(caller.committed, CommandIssue::Busy));
+    CHECK(RejectedWith(caller.canceled, CommandIssue::Busy));
+    CHECK(Intensity(fixture, probe) == 20.0f);
+    CHECK(history.IsOpen());
+
+    auto rejected = fixture.commands.CommitInteractive(
+        drag, FloatValue(fixture.allocator, platform::BitCast<float>(QuietNaNBits)));
+    CHECK(RejectedWith(rejected, CommandIssue::InvalidValue));
+    CHECK(history.IsOpen());
+    REQUIRE(
+        fixture.commands.CommitInteractive(drag, FloatValue(fixture.allocator, 25.0f)).IsSuccess());
+    CHECK(history.UndoCount() == 1);
+    CHECK(Intensity(fixture, probe) == 25.0f);
+
+    // Begin 직후 Commit.
+    auto quick = fixture.commands.BeginInteractive(fixture.Header(), targets, path.View());
+    REQUIRE(quick.IsSuccess());
+    CommandHeader quickDrag = fixture.Header();
+    quickDrag.transactionId = quick.transactionId;
+    auto quickCommit =
+        fixture.commands.CommitInteractive(quickDrag, FloatValue(fixture.allocator, 40.0f));
+    CHECK(quickCommit.IsSuccess() && quickCommit.outcome.written == 1);
+    CHECK(history.UndoCount() == 2);
+    CHECK(!history.IsOpen());
+
+    // Begin 직후 Cancel.
+    auto idle = fixture.commands.BeginInteractive(fixture.Header(), targets, path.View());
+    REQUIRE(idle.IsSuccess());
+    CommandHeader idleDrag = fixture.Header();
+    idleDrag.transactionId = idle.transactionId;
+    CHECK(fixture.commands.CancelInteractive(idleDrag).IsSuccess());
+    CHECK(Intensity(fixture, probe) == 40.0f);
+    CHECK(history.UndoCount() == 2);
+    CHECK(!history.IsOpen());
+    REQUIRE(history.Undo());
+    REQUIRE(history.Undo());
+    CHECK(Intensity(fixture, probe) == initial);
+}
+
+// SpawnActor: 생성과 선택이 undo 하나다(선택 단계가 생성 뒤 — undo는 선택을 되돌리고 없앤다). World
+// 문서가 아니면 UnsupportedDocument, 기대 revision이 다르면 Conflict다.
+TEST(WorldCommand_SpawnSelectUndo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const TypeId actorType = ObjectTypeIdOf<CommandActor>();
+    const uint64 start = fixture.document->Revision();
+    CHECK(fixture.worldCommands.SpawnActor(fixture.Header(start + 5), actorType).status ==
+          CommandStatus::Conflict);
+    CHECK(history.UndoCount() == 0);
+
+    auto spawned = fixture.worldCommands.SpawnActor(fixture.Header(start), actorType, {}, true);
+    REQUIRE(spawned.IsSuccess());
+    REQUIRE(!spawned.created.IsNull());
+    CHECK(spawned.selection.added == 1);
+    CHECK(SelectionIs(fixture, {spawned.created}));
+    CHECK(spawned.revision > start);
+    CHECK(history.UndoCount() == 1);
+    CHECK(!history.IsOpen());
+
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!IsAlive(fixture, spawned.created));
+    CHECK(fixture.document->Selection().Count() == 0);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(IsAlive(fixture, spawned.created));
+    CHECK(SelectionIs(fixture, {spawned.created}));
+
+    Fixture ruled("RuleWorldCommands", 4, true);
+    REQUIRE(ruled.Start());
+    CHECK(RejectedWith(ruled.worldCommands.SpawnActor(ruled.Header(), actorType),
+                       CommandIssue::UnsupportedDocument));
+}
+
+// AddComponent·Attach·Detach: 각자 undo 하나다. Actor가 아닌 대상에 AddComponent, SceneComponent가
+// 아닌 대상의 부착은 InvalidTarget(그 색인)이다. 끌기 중 구조 명령은 Busy다.
+TEST(WorldCommand_AddComponentAttachDetach) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    auto spawned =
+        fixture.worldCommands.SpawnActor(fixture.Header(), ObjectTypeIdOf<CommandActor>());
+    REQUIRE(spawned.IsSuccess());
+    const ObjectHandle actor = spawned.created;
+    const TypeId sceneType = ObjectTypeIdOf<SceneComponent>();
+    auto root = fixture.worldCommands.AddComponent(fixture.Header(), actor, sceneType);
+    REQUIRE(root.IsSuccess());
+    auto child = fixture.worldCommands.AddComponent(fixture.Header(), actor, sceneType, true);
+    REQUIRE(child.IsSuccess());
+    CHECK(SelectionIs(fixture, {child.created}));
+    CHECK(history.UndoCount() == 3);
+
+    auto attached = fixture.worldCommands.Attach(fixture.Header(), child.created, root.created);
+    CHECK(attached.IsSuccess());
+    CHECK(ParentOf(fixture, child.created) == root.created);
+    CHECK(history.UndoCount() == 4);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(ParentOf(fixture, child.created).IsNull());
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(ParentOf(fixture, child.created) == root.created);
+    auto detached = fixture.worldCommands.Detach(fixture.Header(), child.created);
+    CHECK(detached.IsSuccess());
+    CHECK(ParentOf(fixture, child.created).IsNull());
+    CHECK(history.UndoCount() == 5);
+
+    // 대상 거부.
+    CHECK(
+        RejectedWith(fixture.worldCommands.AddComponent(fixture.Header(), child.created, sceneType),
+                     CommandIssue::InvalidTarget, 0));
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    CHECK(RejectedWith(fixture.worldCommands.Attach(fixture.Header(), child.created, probe),
+                       CommandIssue::InvalidTarget, 1));
+    CHECK(RejectedWith(fixture.worldCommands.Detach(fixture.Header(), probe),
+                       CommandIssue::InvalidTarget, 0));
+    CHECK(RejectedWith(
+        fixture.worldCommands.AddComponent(fixture.Header(), ObjectHandle{}, sceneType),
+        CommandIssue::NotInDocument, 0));
+
+    // 끌기 중 구조 명령은 Busy다.
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(probe, "intensity", path));
+    const ObjectHandle targets[] = {probe};
+    auto drag = fixture.commands.BeginInteractive(fixture.Header(), targets, path.View());
+    REQUIRE(drag.IsSuccess());
+    CHECK(RejectedWith(fixture.worldCommands.Attach(fixture.Header(), child.created, root.created),
+                       CommandIssue::Busy));
+    CHECK(RejectedWith(
+        fixture.worldCommands.SpawnActor(fixture.Header(), ObjectTypeIdOf<CommandActor>()),
+        CommandIssue::Busy));
+    CommandHeader dragHeader = fixture.Header();
+    dragHeader.transactionId = drag.transactionId;
+    REQUIRE(fixture.commands.CancelInteractive(dragHeader).IsSuccess());
+}
+
+// DestroyObjects: 지울 Actor의 Component와 중복은 빠지고, 선택 해제와 삭제가 undo 하나다. undo는
+// 같은 handle로 되살리고 선택을 같은 순서로 되돌린다. 루트 Component는 InvalidTarget이고 선택은
+// 그대로다. 삭제가 실패하면 깊이 0 범위는 Cancel(선택 복원·기록 없음), 묶음 안이면 선택을 되돌린다.
+TEST(WorldCommand_DestroyObjectsSelection) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    World& world = *fixture.world;
+    const TypeId actorType = ObjectTypeIdOf<CommandActor>();
+    auto a = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
+    auto b = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
+    auto c = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
+    REQUIRE(a.IsSuccess() && b.IsSuccess() && c.IsSuccess());
+    auto part = fixture.worldCommands.AddComponent(fixture.Header(), a.created,
+                                                   ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(part.IsSuccess());
+    auto root = fixture.worldCommands.AddComponent(fixture.Header(), c.created,
+                                                   ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(root.IsSuccess());
+    REQUIRE(world.With<Actor>(
+        c.created, [&](Actor& value) noexcept { return value.SetRootComponent(root.created); }));
+    const ObjectHandle pick[] = {a.created, b.created, c.created};
+    REQUIRE(fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick}).IsSuccess());
+    const usize before = history.UndoCount();
+
+    // 루트 Component는 미리 거부한다.
+    const ObjectHandle rootOnly[] = {b.created, root.created};
+    CHECK(RejectedWith(fixture.worldCommands.DestroyObjects(fixture.Header(), rootOnly),
+                       CommandIssue::InvalidTarget, 1));
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(history.UndoCount() == before);
+
+    // Actor와 그 루트를 함께 주면 루트는 검사 없이 빠진다.
+    const ObjectHandle withRoot[] = {c.created, root.created};
+    auto rooted = fixture.worldCommands.DestroyObjects(fixture.Header(), withRoot);
+    REQUIRE(rooted.IsSuccess());
+    CHECK(!IsAlive(fixture, c.created) && !IsAlive(fixture, root.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created}));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(IsAlive(fixture, c.created) && IsAlive(fixture, root.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(history.UndoCount() == before);
+
+    const ObjectHandle doomed[] = {a.created, part.created, b.created, a.created};
+    auto deleted = fixture.worldCommands.DestroyObjects(fixture.Header(), doomed);
+    REQUIRE(deleted.IsSuccess());
+    CHECK(deleted.selection.removed == 2);
+    CHECK(!IsAlive(fixture, a.created) && !IsAlive(fixture, part.created) &&
+          !IsAlive(fixture, b.created));
+    CHECK(SelectionIs(fixture, {c.created}));
+    CHECK(history.UndoCount() == before + 1);
+
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(IsAlive(fixture, a.created) && IsAlive(fixture, part.created) &&
+          IsAlive(fixture, b.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(!IsAlive(fixture, a.created));
+    CHECK(SelectionIs(fixture, {c.created}));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+
+    // 실패(Borrow 안 — 회수할 수 없어 Busy): 깊이 0 범위는 Cancel한다.
+    const ObjectHandle onlyA[] = {a.created};
+    auto failed = world.With<Actor>(c.created, [&](Actor&) noexcept {
+        return fixture.worldCommands.DestroyObjects(fixture.Header(), onlyA);
+    });
+    REQUIRE(failed);
+    CHECK(failed.Value().status == CommandStatus::Failed);
+    CHECK(failed.Value().error == ErrorCode::Busy);
+    CHECK(IsAlive(fixture, a.created));
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(history.UndoCount() == before);
+    CHECK(!history.IsOpen());
+
+    // 묶음 안이면 선택을 되돌리고 묶음은 열린 채다.
+    auto batch = fixture.commands.BeginTransaction(fixture.Header(), "Batch");
+    REQUIRE(batch.IsSuccess());
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = batch.transactionId;
+    auto nested = world.With<Actor>(c.created, [&](Actor&) noexcept {
+        return fixture.worldCommands.DestroyObjects(inside, onlyA);
+    });
+    REQUIRE(nested);
+    CHECK(nested.Value().status == CommandStatus::Failed);
+    CHECK(nested.Value().selection.removed == 0);
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(history.IsOpen());
+    REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
+    // 합쳐져 순변경이 없는 선택 단계는 빼지 않는다(18.4절 기록 4항) — 묶음이 기록 하나를 남긴다.
+    CHECK(history.UndoCount() == before + 1);
+    // 그 기록을 undo해도 선택·revision이 바뀌지 않는다.
+    const uint64 revision = fixture.document->Revision();
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(SelectionIs(fixture, {a.created, b.created, c.created}));
+    CHECK(fixture.document->Revision() == revision);
+    CHECK(history.UndoCount() == before);
 }
 
 } // namespace edit_command_tests_file

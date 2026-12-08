@@ -164,6 +164,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::angularBreakable",
+      "id": "73e0d1b5812b4a79ac7116ebbe294c46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::angularThreshold",
+      "id": "a2fc7beca5fb4ea1abf3cca6ef9d6da4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::linearBreakable",
+      "id": "fc5d11b27cb94bd0aa7ae1ed87b1be34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::linearThreshold",
+      "id": "cabbe9bd997b404f8c2ab170063e4956",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ConstraintDrive::damping",
       "id": "cc76c228c49d46eb81979a33f762e4e9",
       "aliases": [],
@@ -1461,6 +1489,20 @@
       "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::constraintActor2_",
       "id": "056a88b48d5c41d9bbebef8c16dea2e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBreak_",
+      "id": "f547be13fd6444239aae617920cbeba1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBroken",
+      "id": "d9139333bd894474a6f5847372e1fe8d",
       "aliases": [],
       "retired": false
     },
@@ -3862,6 +3904,13 @@
       "kind": "type",
       "name": "rocks::ComponentPhysicsStateChange",
       "id": "21e446dff9d1418b9416c8e98f1cc0b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintBreakSettings",
+      "id": "98457816e6594cc3a430eac4367a188e",
       "aliases": [],
       "retired": false
     },

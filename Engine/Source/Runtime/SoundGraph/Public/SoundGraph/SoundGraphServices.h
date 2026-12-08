@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Audio/ControlModulationMath.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
 #include <Platform/Atomics.h>
 #include <SoundGraph/SoundGraphTypes.h>
 
@@ -54,8 +57,55 @@ struct SoundGraphLogRecord {
     const SoundGraphString* text = nullptr;
 };
 
+// Send·Receive 채널이다(3.57.44절 f7b — 장치마다 (이름, 형식) 하나, 엔진 소유). Send가 블록 끝
+// 값(bits — SoundGraphWatchCell.bits와 같은 표현)을 release로 쓰고 sequence를 올린다(0이면 아직 값
+// 없음). Trigger는 triggers에 그 블록 trigger 수를 더한다. 모두 원자다.
+struct SoundGraphTransmitChannel {
+    uint64 bits = 0;
+    uint64 sequence = 0;
+    uint64 triggers = 0;
+};
+
+// 엔진이 구현하는 채널 표다(3.57.44절 f7b). 인스턴스가 생성 때 주소마다 Acquire하고 소멸 때
+// Release한다(둘 다 제어 쪽 — 할당 가능). 같은 (이름, 형식)은 같은 채널이다.
+class SoundGraphTransmitter {
+public:
+    virtual ~SoundGraphTransmitter() noexcept = default;
+
+    // (address, type)의 채널을 잡는다(참조를 센다). 오류: 표 가득 CapacityExceeded, 할당 실패.
+    virtual Result<SoundGraphTransmitChannel*> Acquire(StringView address,
+                                                       SoundPinType type) noexcept = 0;
+    // Acquire로 잡은 채널을 놓는다(마지막이면 표에서 비운다).
+    virtual void Release(SoundGraphTransmitChannel* channel) noexcept = 0;
+};
+
+// 모듈레이터 칸이다(3.57.44절 f7c — 프로그램 모듈레이터 표 번호마다). valueBits는 정규값 float의
+// 비트(제어 쪽이 묶음마다 release로 쓰고 AudioRT가 acquire로 읽는다 — 모듈레이터를 못 잡았으면
+// 1), parameter는 그 모듈레이터의 매개변수다(단위 변환 — 인스턴스에 넘긴 뒤 바뀌지 않는다).
+struct SoundGraphModulatorCell {
+    // 1.0f의 비트다.
+    static constexpr uint32 UnitBits = 0x3F800000u;
+
+    uint32 valueBits = UnitBits;
+    audio::ControlParameterValues parameter;
+};
+
+// 재생 하나의 모듈레이터·매개변수 칸이다(3.57.44절 f7c). 엔진(제어 쪽)이 재생 스냅숏마다 만들고
+// 인스턴스가 SharedPtr로 쥔다(교체 페이드 중 옛 인스턴스는 옛 칸을 읽는다). 칸 수는 프로그램 표
+// 수와 같다.
+struct SoundGraphModulation {
+    uint32 modulatorCount = 0;
+    SoundGraphModulatorCell modulators[MaxSoundGraphModulators];
+    uint32 parameterCount = 0;
+    audio::ControlParameterValues parameters[MaxSoundGraphModulationParameters];
+};
+
 struct SoundGraphServices {
     SoundGraphWatchCell watches[MaxSoundGraphValueOutputs];
+    // Send·Receive 채널 표다(없으면 null — 그래프 사이 전송 없음, f7b).
+    SharedPtr<SoundGraphTransmitter> transmitter;
+    // 모듈레이터 칸이다(없으면 null — 모듈레이터 값 1, f7c). 엔진은 인스턴스를 만들기 전에 넣는다.
+    SharedPtr<SoundGraphModulation> modulation;
     // 로그 링이다(logWrite는 AudioRT, logRead는 제어 쪽이 올린다 — 누계).
     SoundGraphLogRecord logs[SoundGraphLogCapacity];
     uint64 logWrite = 0;
