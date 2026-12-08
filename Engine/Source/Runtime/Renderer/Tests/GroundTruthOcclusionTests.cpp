@@ -72,7 +72,10 @@ struct Scene {
         : depth(allocator), hzb0(allocator), hzb1(allocator), hzb2(allocator) {
     }
 
+    // 깊이 버퍼(width × SceneSide)와 장면 사각형 min x(사각형은 SceneSide × SceneSide)다.
     Array<float> depth;
+    int32 width = SceneSide;
+    int32 rectMinX = 0;
     Array<float> hzb0;
     Array<float> hzb1;
     Array<float> hzb2;
@@ -80,12 +83,14 @@ struct Scene {
     render::AmbientOcclusionReferenceInputs inputs;
 };
 
-void Downsample(const Array<float>& source, int32 sourceSide, Array<float>& target) noexcept {
+// 2×2 최소 축소다(source는 stride 폭 행, offsetX 열부터 sourceSide × sourceSide).
+void Downsample(const Array<float>& source, int32 sourceSide, int32 stride, int32 offsetX,
+                Array<float>& target) noexcept {
     const int32 side = sourceSide / 2;
     for (int32 y = 0; y < side; ++y) {
         for (int32 x = 0; x < side; ++x) {
             const auto at = [&](int32 dx, int32 dy) noexcept {
-                return source[static_cast<usize>(2 * y + dy) * sourceSide + (2 * x + dx)];
+                return source[static_cast<usize>(2 * y + dy) * stride + offsetX + (2 * x + dx)];
             };
             const float a = math::Min(at(0, 0), at(1, 0));
             const float b = math::Min(at(0, 1), at(1, 1));
@@ -94,28 +99,33 @@ void Downsample(const Array<float>& source, int32 sourceSide, Array<float>& targ
     }
 }
 
-// x < split은 nearDepth, 나머지는 farDepth(cm)인 장면이다(같으면 평평한 벽).
-bool BuildScene(Scene& scene, float nearDepth, float farDepth, int32 split) noexcept {
-    if (!scene.depth.TryResize(SceneTexels) || !scene.hzb0.TryResize(64) ||
-        !scene.hzb1.TryResize(16) || !scene.hzb2.TryResize(4)) {
+// 사각형 x < split은 nearDepth, 나머지는 farDepth(cm)인 장면이다(같으면 평평한 벽). rectMinX가 0이
+// 아니면 버퍼 폭은 rectMinX + SceneSide이고 사각형 왼쪽 버퍼 열은 nearDepth다. HZB는 장면
+// 사각형에서 만든다(Rocks HZB mip 0은 사각형 min에서 시작 — 22.9.1절).
+bool BuildScene(Scene& scene, float nearDepth, float farDepth, int32 split,
+                int32 rectMinX = 0) noexcept {
+    scene.width = rectMinX + SceneSide;
+    scene.rectMinX = rectMinX;
+    if (!scene.depth.TryResize(static_cast<usize>(scene.width) * SceneSide) ||
+        !scene.hzb0.TryResize(64) || !scene.hzb1.TryResize(16) || !scene.hzb2.TryResize(4)) {
         return false;
     }
 
     for (int32 y = 0; y < SceneSide; ++y) {
-        for (int32 x = 0; x < SceneSide; ++x) {
-            const float depth = x < split ? nearDepth : farDepth;
-            scene.depth[static_cast<usize>(y) * SceneSide + x] =
+        for (int32 x = 0; x < scene.width; ++x) {
+            const float depth = x - rectMinX < split ? nearDepth : farDepth;
+            scene.depth[static_cast<usize>(y) * scene.width + x] =
                 static_cast<float>(NearPlane) / depth;
         }
     }
 
-    Downsample(scene.depth, SceneSide, scene.hzb0);
-    Downsample(scene.hzb0, HzbSide, scene.hzb1);
-    Downsample(scene.hzb1, HzbSide / 2, scene.hzb2);
+    Downsample(scene.depth, SceneSide, scene.width, rectMinX, scene.hzb0);
+    Downsample(scene.hzb0, HzbSide, HzbSide, 0, scene.hzb1);
+    Downsample(scene.hzb1, HzbSide / 2, HzbSide / 2, 0, scene.hzb2);
     scene.hzbImages[0] = {scene.hzb0.Data(), IntVec2(8, 8), 1};
     scene.hzbImages[1] = {scene.hzb1.Data(), IntVec2(4, 4), 1};
     scene.hzbImages[2] = {scene.hzb2.Data(), IntVec2(2, 2), 1};
-    scene.inputs.sceneDepth = {scene.depth.Data(), IntVec2(SceneSide, SceneSide), 1};
+    scene.inputs.sceneDepth = {scene.depth.Data(), IntVec2(scene.width, SceneSide), 1};
     scene.inputs.hzb = Span<const render::AmbientOcclusionImage>(scene.hzbImages);
     scene.inputs.invDeviceZToWorldZ =
         render::ComputeInvDeviceZToWorldZTransform(ReversedPerspective(SceneInvTanHalfFov));
@@ -131,7 +141,7 @@ double LinearDepth(double deviceZ) noexcept {
     return NearPlane / deviceZ;
 }
 
-// 장면 UV → view 위치(사각형 = 버퍼 — ndc = (2u − 1, 1 − 2v), × 깊이 × tan(반 FOV))다.
+// 사각형 UV → view 위치(ndc = (2u − 1, 1 − 2v), × 깊이 × tan(반 FOV))다.
 Vec3d ViewPosition(double u, double v, double depth) noexcept {
     return Vec3d((2.0 * u - 1.0) * depth / SceneInvTanHalfFov,
                  (1.0 - 2.0 * v) * depth / SceneInvTanHalfFov, depth);
@@ -168,15 +178,21 @@ double InnerIntegralDouble(double horizonX, double horizonY, double dirX, double
 }
 
 // UE GTAOCombinedPSandCS를 double로 세운 값이다(품질 2 — 탭 8, 시작 mip 0, 방향 2, 기본 post).
+// x·y는 버퍼 픽셀이다. 버퍼 UV u는 사각형 UV (u × 폭 − rectMinX) ÷ SceneSide로 view 위치와 HZB
+// 표본에 쓴다.
 double CombinedDouble(const Scene& scene, const render::GtaoParameters& parameters, int32 x,
                       int32 y) noexcept {
+    const double inverseX = 1.0 / scene.width;
     const double inverse = 1.0 / SceneSide;
-    const double u = (x + 0.5) * inverse + inverse * 0.125;
+    const double u = (x + 0.5) * inverseX + inverseX * 0.125;
     const double v = (y + 0.5) * inverse + inverse * 0.125;
+    const auto rectU = [&](double su) noexcept {
+        return (su * scene.width - scene.rectMinX) / SceneSide;
+    };
     const auto deviceAt = [&](double su, double sv) noexcept {
         return static_cast<double>(
-            scene.depth[static_cast<usize>(PointTexel(sv, SceneSide)) * SceneSide +
-                        PointTexel(su, SceneSide)]);
+            scene.depth[static_cast<usize>(PointTexel(sv, SceneSide)) * scene.width +
+                        PointTexel(su, scene.width)]);
     };
     const double deviceZ = deviceAt(u, v);
     const double depth = LinearDepth(deviceZ);
@@ -184,16 +200,16 @@ double CombinedDouble(const Scene& scene, const render::GtaoParameters& paramete
         return 1.0;
     }
 
-    const Vec3d center = ViewPosition(u, v, depth);
+    const Vec3d center = ViewPosition(rectU(u), v, depth);
     const auto smaller = [](double left, double mid, double right) noexcept {
         const double a = mid - left;
         const double b = right - mid;
         return math::Abs(a) < math::Abs(b) ? a : b;
     };
-    const double ddx = smaller(deviceAt(u - inverse, v), deviceZ, deviceAt(u + inverse, v));
+    const double ddx = smaller(deviceAt(u - inverseX, v), deviceZ, deviceAt(u + inverseX, v));
     const double ddy = smaller(deviceAt(u, v - inverse), deviceZ, deviceAt(u, v + inverse));
-    const Vec3d right = ViewPosition(u + inverse, v, LinearDepth(deviceZ + ddx)) - center;
-    const Vec3d down = ViewPosition(u, v + inverse, LinearDepth(deviceZ + ddy)) - center;
+    const Vec3d right = ViewPosition(rectU(u + inverseX), v, LinearDepth(deviceZ + ddx)) - center;
+    const Vec3d down = ViewPosition(rectU(u), v + inverse, LinearDepth(deviceZ + ddy)) - center;
     const Vec3d normal = NormalizeDouble(Cross(right, down));
     const Vec3d viewDir = NormalizeDouble(-center);
 
@@ -216,7 +232,7 @@ double CombinedDouble(const Scene& scene, const render::GtaoParameters& paramete
         double best[2] = {-1.0, -1.0};
         for (int32 i = 1; i <= Taps; ++i) {
             const double scale = math::Max(stepRadius * (i + offset), i + 1.0);
-            const double offsetU = dirX * inverse * scale;
+            const double offsetU = dirX * inverseX * scale;
             const double offsetV = -dirY * inverse * scale;
             int32 level = (i == 2 ? 1 : 0) + (i > 3 ? 2 : 0);
             level = level < HzbLevels ? level : HzbLevels - 1;
@@ -224,10 +240,11 @@ double CombinedDouble(const Scene& scene, const render::GtaoParameters& paramete
             for (int32 side = 0; side < 2; ++side) {
                 const double su = side == 0 ? u + offsetU : u - offsetU;
                 const double sv = side == 0 ? v + offsetV : v - offsetV;
+                // HZB는 사각형에서 만들었으므로 사각형 UV로 읽는다.
                 const double hzbZ =
                     image.texels[static_cast<usize>(PointTexel(sv, image.size.y)) * image.size.x +
-                                 PointTexel(su, image.size.x)];
-                const Vec3d sample = ViewPosition(su, sv, LinearDepth(hzbZ)) - center;
+                                 PointTexel(rectU(su), image.size.x)];
+                const Vec3d sample = ViewPosition(rectU(su), sv, LinearDepth(hzbZ)) - center;
                 const double lengthSquared = Dot(sample, sample);
                 const double inverseLength =
                     render::GtaoRsqrtFast(static_cast<float>(lengthSquared + 1.0e-4));
@@ -506,6 +523,45 @@ TEST(Renderer_GtaoCombinedReference) {
     // 경계 바로 옆이 가장 어둡고 멀어질수록 평평한 벽 값에 가까워진다.
     const float* row = out + 8 * SceneSide;
     CHECK(row[8] < flatCenter - 0.02f && row[8] < row[9] && row[9] < row[10]);
+
+    // 사각형 min (16, 0)의 32×16 버퍼(HZB 배율 x 2): HZB는 사각형에서 시작하므로 HZB UV는 사각형
+    // min UV를 뺀 값이다(30.4절 개정 126 — UE GTAO 더함 0과 다르다). 같은 단차 장면이 사각형 안에
+    // 있다.
+    {
+        constexpr int32 OffsetX = SceneSide;
+        constexpr usize OffsetTexels = static_cast<usize>(2 * SceneSide) * SceneSide;
+        Scene offsetStep(allocator);
+        REQUIRE(BuildScene(offsetStep, 450.0f, 500.0f, 8, OffsetX));
+        const render::GtaoParameters offsetParameters = render::ComputeGtaoParameters(
+            render::PostSettings{}, ViewInputs(IntVec2(OffsetX, 0), IntVec2(SceneSide, SceneSide)),
+            2, IntVec2(2 * SceneSide, SceneSide), 0);
+        CHECK(offsetParameters.hzbScale.x == 2.0f && offsetParameters.hzbScale.y == 1.0f);
+        Array<float> offsetOut(allocator);
+        Array<uint8> offsetUncertain(allocator);
+        REQUIRE(offsetOut.TryResize(OffsetTexels) && offsetUncertain.TryResize(OffsetTexels));
+        REQUIRE(render::ComputeGtaoCombinedReference(
+            offsetStep.inputs, offsetParameters, IntVec2(2 * SceneSide, SceneSide),
+            Span<float>(offsetOut.Data(), OffsetTexels),
+            Span<uint8>(offsetUncertain.Data(), OffsetTexels)));
+        uint32 offsetCompared = 0;
+        for (int32 y = 0; y < SceneSide; ++y) {
+            for (int32 x = OffsetX; x < OffsetX + SceneSide; ++x) {
+                const usize index = static_cast<usize>(y) * (2 * SceneSide) + x;
+                if (offsetUncertain[index] != 0) {
+                    continue;
+                }
+
+                ++offsetCompared;
+                CHECK(Near(offsetOut[index], CombinedDouble(offsetStep, offsetParameters, x, y),
+                           1.0e-3));
+            }
+        }
+
+        CHECK(offsetCompared > SceneTexels / 2);
+        // 경계 옆 먼 면이 가려진다(HZB를 사각형 밖으로 읽으면 단차를 보지 못한다).
+        const float* offsetRow = offsetOut.Data() + 8 * (2 * SceneSide) + OffsetX;
+        CHECK(offsetRow[8] < flatCenter - 0.02f && offsetRow[8] < offsetRow[10]);
+    }
 
     // 하늘(device Z 0)은 fade 거리 밖이라 1이다.
     for (float& depth : step.depth) {

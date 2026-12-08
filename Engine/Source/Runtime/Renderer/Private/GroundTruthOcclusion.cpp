@@ -87,6 +87,9 @@ Vec2 SearchHorizon(const AmbientOcclusionReferenceInputs& inputs, const GtaoPara
                    bool& uncertain) noexcept {
     const uint32 taps = GtaoTapCounts[parameters.shaderQuality];
     const float biasMip = static_cast<float>(GtaoBiasMipLevels[parameters.shaderQuality]);
+    // HZB mip 0은 장면 사각형 min에서 시작한다(22.9.1절 — Rocks 차이, 30.4절 개정 126).
+    const Vec2 hzbOrigin(static_cast<float>(parameters.rectMin.x) * parameters.invBufferSize.x,
+                         static_cast<float>(parameters.rectMin.y) * parameters.invBufferSize.y);
     float bestX = -1.0f;
     float bestY = -1.0f;
     for (uint32 i = 1; i < taps + 1; ++i) {
@@ -109,12 +112,14 @@ Vec2 SearchHorizon(const AmbientOcclusionReferenceInputs& inputs, const GtaoPara
 
         const float depthA = ConvertFromDeviceZ(
             detail::SampleHzb(inputs.hzb,
-                              Vec2(uvA.x * parameters.hzbScale.x, uvA.y * parameters.hzbScale.y),
+                              Vec2((uvA.x - hzbOrigin.x) * parameters.hzbScale.x,
+                                   (uvA.y - hzbOrigin.y) * parameters.hzbScale.y),
                               mip, uncertain),
             inputs.invDeviceZToWorldZ);
         const float depthB = ConvertFromDeviceZ(
             detail::SampleHzb(inputs.hzb,
-                              Vec2(uvB.x * parameters.hzbScale.x, uvB.y * parameters.hzbScale.y),
+                              Vec2((uvB.x - hzbOrigin.x) * parameters.hzbScale.x,
+                                   (uvB.y - hzbOrigin.y) * parameters.hzbScale.y),
                               mip, uncertain),
             inputs.invDeviceZToWorldZ);
         UpdateHorizon(parameters, GtaoScreenToView(parameters, uvA, depthA), viewPos, viewDir,
