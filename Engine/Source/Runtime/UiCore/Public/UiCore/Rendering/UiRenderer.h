@@ -43,7 +43,7 @@ public:
 
     // 텍스처를 만든다. pixels는 비었거나(렌더 타깃·나중에 채울 갱신 텍스처) 위에서 아래 순서의 전체
     // 픽셀(width × height × 형식 byte)이다. 크기가 틀리거나 렌더 타깃이 픽셀을 받거나 Rgba8Srgb가
-    // 아니면 InvalidArgument다.
+    // 아니거나 형식이 External(바깥 텍스처 — 구현의 등록 함수로 잇는다)이면 InvalidArgument다.
     virtual Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
                                               Span<const uint8> pixels) noexcept = 0;
     // 내용 전체를 바꾼다(영역 갱신은 Graphics 업로드 ring GX8 뒤). 정적 텍스처·렌더 타깃은
