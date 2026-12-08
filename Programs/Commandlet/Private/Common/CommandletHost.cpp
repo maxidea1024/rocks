@@ -5,14 +5,11 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
-#include <AudioTools/ImpulseResponseImporter.h>
-#include <AudioTools/SoundClipImporter.h>
-#include <CurveAssetTools/CurveAssetImporterSet.h>
-#include <MaterialCook/MaterialSourceImporter.h>
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
 #include "ProductAssetSetup.h"
 #include <ProductAssetHooks/ProductAssetHooks.h>
+#include <ProductAssetImporters/ProductImporterSet.h>
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>
@@ -36,50 +33,26 @@ namespace {
 // Unreal 교환 플러그인 모듈 이름이다(호스트가 시작해 옵션 타입을 등록한다).
 constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 
-// 명령 호스트의 임포터 칸은 하나라서(AssetCommandContext::importers) 제품 임포터를 한 묶음으로
-// 등록한다(Docs/Design/AudioSystem 3.36.3절): 텍스처 9개 → 사운드 하나 → 임펄스 응답 하나
-// (3.56.4절 — 기본 확장자 없음) → 커브 에셋
-// 다섯(Docs/Design/CurveAssets 5.1절) → 머티리얼 텍스트 원본(Docs/Design/MaterialSystem 4.7절) →
-// Unreal 교환 A2f 임포터(텍스처 다섯·정적 메시 — Docs/Design/UnrealExchange 10.6절 9번, 5.5절 10번
-// — 일반 asset-reimport도 교환 에셋을 다시 임포트한다). 교환 임포터는 옵션 타입이 UnrealExchange
-// 모듈에 있어 그 모듈이 시작했을 때만 건다.
-struct ProductImporters {
-    TextureImporterSet textures;
-    SoundClipImporter sound;
-    ImpulseResponseImporter impulse;
-    CurveAssetImporterSet curves;
-    MaterialSourceImporter material;
+// 명령 호스트의 임포터 칸은 하나라서(AssetCommandContext::importers) 임포터를 한 묶음으로 등록한다:
+// 제품 임포터 묶음(ProductAssetImporters — 에디터 셸과 같은 묶음, Docs/Design/RocksStrata 23장
+// STD50) → Unreal 교환 A2f 임포터(텍스처 다섯·정적 메시 — Docs/Design/UnrealExchange 10.6절 9번,
+// 5.5절 10번 — 일반 asset-reimport도 교환 에셋을 다시 임포트한다). 교환 임포터는 플러그인이고 옵션
+// 타입이 UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
+struct HostImporters {
+    ProductImporterSet product;
     UnrealExchangeImporterSet unrealImporters;
     bool unrealExchange = false;
 };
 
-Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
-                                      Array<AssetImporterRegistration>& tokens) noexcept {
+Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
+                                   Array<AssetImporterRegistration>& tokens) noexcept {
     if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto& importers = *static_cast<ProductImporters*>(state);
-    if (auto textures = RegisterTextureImporters(&importers.textures, table, tokens); !textures) {
-        return textures;
-    }
-
-    if (auto sound = RegisterSoundClipImporter(&importers.sound, table, tokens); !sound) {
-        return sound;
-    }
-
-    if (auto impulse = RegisterImpulseResponseImporter(&importers.impulse, table, tokens);
-        !impulse) {
-        return impulse;
-    }
-
-    if (auto curves = RegisterCurveAssetImporters(&importers.curves, table, tokens); !curves) {
-        return curves;
-    }
-
-    if (auto material = RegisterMaterialSourceImporter(&importers.material, table, tokens);
-        !material) {
-        return material;
+    auto& importers = *static_cast<HostImporters*>(state);
+    if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
+        return product;
     }
 
     return importers.unrealExchange
@@ -313,12 +286,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     // 제품 임포터(텍스처·사운드)·예약 인자 번역기다(Docs/Design/AssetSystem 12.12절, AudioSystem
     // 3.36.3절 — 임포터 묶음은 명령보다 오래 산다. 번역기는 예약 인자 없는 사운드 원본을 그대로
     // 통과시킨다).
-    ProductImporters productImporters;
+    HostImporters productImporters;
     // 교환 임포터의 옵션 타입(UnrealExchangeImportOptions)은 UnrealExchange 모듈 타입이다 — 세션
     // 타입 등록기가 붙을 때 시작한 모듈의 타입을 등록하므로 먼저 시작한다(실패하면 교환 임포터만
     // 빠진다).
     productImporters.unrealExchange = modules.Load(UnrealExchangeModuleName).IsOk();
-    assetContext.importers = {&RegisterProductImporters, &productImporters};
+    assetContext.importers = {&RegisterHostImporters, &productImporters};
     // 타입 hook은 텍스처(설정 정규화·원본 재구성), 애니메이션(Build 의존 — MeshAnimationAssets
     // 7.6.1절 2), 색 커브 atlas(굽기·Build 의존·정규화 — CurveAssets 4.3절)다(사운드는 hook이
     // 없다).

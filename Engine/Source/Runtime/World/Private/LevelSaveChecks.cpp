@@ -374,8 +374,13 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
             break;
         }
         case LevelMembership::ExpandedPrefab:
-            // weak는 배치 참조 행으로 간다(Prefab D22). 강한 참조는 본문에 둘 수 없다.
-            violated = crossLevel && !reference.weak;
+            // 강한 참조는 본문에 둘 수 없다. weak는 배치 참조 행(Prefab D22 — PF5f)으로 갈 몫이지만
+            // 행이 생기기 전에는 본문 인코더가 0으로 써 잃으므로 거부한다(14.7절 PF5e2).
+            violated = crossLevel;
+            if (reference.weak) {
+                code = LevelDiagnosticCode::ExpandedPrefabReference;
+            }
+
             break;
         case LevelMembership::OtherLevel:
         case LevelMembership::OutsideWorld:
@@ -486,6 +491,8 @@ StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
         return "EditorOnlyRoot";
     case LevelDiagnosticCode::EditorOnlyStrongReference:
         return "EditorOnlyStrongReference";
+    case LevelDiagnosticCode::ExpandedPrefabReference:
+        return "ExpandedPrefabReference";
     }
 
     return "Unknown";

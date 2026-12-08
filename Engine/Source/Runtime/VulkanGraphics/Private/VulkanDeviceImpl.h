@@ -445,11 +445,17 @@ struct AcquireSemaphore {
     uint64 fenceValue = 0;
 };
 
+// 엔진 자체 상태 추적이 찾은 검증 오류 가운데 원인을 로그로 남기는 최대 개수다(그 뒤로는 세기만
+// 한다). 같은 잘못이 프레임마다 되풀이되어도 로그가 넘치지 않게 한다.
+inline constexpr uint32 MaxLoggedTrackedValidationErrors = 16;
+
 // 검증 messenger가 드라이버 스레드에서 쓰는 상태다(원자 접근만).
 struct ValidationState {
     uint64 errors = 0;
     int32 loggedIds[MaxLoggedValidationIds] = {};
     uint32 loggedCount = 0;
+    // 원인을 남긴 엔진 자체 추적 오류 수다(MaxLoggedTrackedValidationErrors까지).
+    uint32 trackedLogged = 0;
 };
 
 class VulkanDevice;
@@ -731,6 +737,10 @@ private:
     // 실패 진단을 LastError(와 생성 중이면 report)에 남기고 오류를 돌려준다.
     Result<void> Fail(const char* stage, VkResult result) noexcept;
     Result<void> FailCode(const char* stage, ErrorCode code, const char* detail) noexcept;
+    // 엔진 자체 상태 추적이 찾은 검증 오류를 센다(ValidationErrorCount, LastError). 처음
+    // MaxLoggedTrackedValidationErrors개는 true를 돌려주어 부른 쪽이 원인을 Warning으로 남기게
+    // 한다.
+    bool CountTrackedValidationError(const char* stage, const char* detail) noexcept;
     template <class T>
     Result<T> FailWith(const char* stage, VkResult result) noexcept {
         auto failed = Fail(stage, result);

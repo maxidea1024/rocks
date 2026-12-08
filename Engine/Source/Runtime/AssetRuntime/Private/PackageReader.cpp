@@ -1291,6 +1291,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "EditorOnlyRoot";
     case AssetDiagnosticCode::EditorOnlyStrongReference:
         return "EditorOnlyStrongReference";
+    case AssetDiagnosticCode::ExpandedPrefabReference:
+        return "ExpandedPrefabReference";
     case AssetDiagnosticCode::SoundGraphCompileFailed:
         return "SoundGraphCompileFailed";
     case AssetDiagnosticCode::SoundGraphNoFinish:

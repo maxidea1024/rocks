@@ -29,6 +29,8 @@ struct SkinnedMeshLodInfo {
     // morph target(이름·항목 수 — 렌더가 쓰는 stream 자리 그대로)과 morph 커브로 움직이는지다.
     Array<SkinnedMorphTarget> morphTargets;
     Array<bool> morphDriven;
+    // 그릴 데이터가 있는지다(정점 수 > 0 — UE GetNumVertices, 최소 LOD 고르기 38.7절).
+    bool hasData = false;
 };
 
 // 같은 skinned 메시 객체를 읽은 컴포넌트들이 나누는 로드 사본이다(38.5절, ERD106 — 33.5절 공유

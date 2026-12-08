@@ -505,17 +505,23 @@ void VulkanDevice::SetTexture(ShaderStage stage, uint32 binding, TextureHandle h
     // SrvGraphics)가 있고 layout이 SHADER_READ_ONLY여야 한다(descriptor를 그 layout으로 썼다.
     // D3D12도 같은 규칙이다). 그래서 compute 파이프라인을 먼저 묶어야 그래프가 낸 SrvCompute를 다시
     // 바꾸지 않는다(RG1 남은 것 B부). 패스 대상 자신은 attachment라 바꾸지 않는다(샘플링할 수
-    // 없다).
+    // 없다). 깊이·스텐실 이미지는 DepthRead를 낀 읽기도 같은 DEPTH_STENCIL_READ_ONLY layout이다
+    // (LayoutFor·descriptor와 같은 기준). 그래프가 SRV 읽기와 뒤 pass의 DepthRead를 한 상태로
+    // 합치면 앞 pass는 그 상태 그대로 읽는다(바꾸면 그래프가 아는 상태와 어긋난다).
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
     const ResourceAccess readState = pipeline != nullptr && pipeline->compute
                                          ? ResourceAccess::SrvCompute
                                          : ResourceAccess::SrvGraphics;
+    const ResourceAccess readOnlyMask =
+        (record->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0
+            ? SrvAccessMask | ResourceAccess::DepthRead
+            : SrvAccessMask;
     bool readable = true;
     for (uint32 layer = range.firstSlice; layer < range.firstSlice + range.sliceCount; ++layer) {
         for (uint32 mip = range.firstMip; mip < range.firstMip + range.mipCount; ++mip) {
             const ResourceAccess state = record->current.At(mip, layer);
             readable = readable && HasAnyAccess(state, readState) &&
-                       (state & ~SrvAccessMask) == ResourceAccess::Unknown;
+                       (state & ~readOnlyMask) == ResourceAccess::Unknown;
         }
     }
 

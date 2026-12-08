@@ -39,7 +39,8 @@ constexpr bool ForcesDelete(AssetDeleteMode mode) noexcept {
 // 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
 struct AssetOperationReport {
     explicit AssetOperationReport(Allocator& allocator) noexcept
-        : warnings(allocator), path(allocator), referencerPaths(allocator), trashFile(allocator) {
+        : warnings(allocator), path(allocator), imported(allocator), referencerPaths(allocator),
+          trashFile(allocator) {
     }
 
     AssetOperationReport(AssetOperationReport&&) noexcept = default;
@@ -49,6 +50,7 @@ struct AssetOperationReport {
         diagnostic = AssetDiagnostic{};
         warnings.Clear();
         path.Clear();
+        imported.Clear();
         id = AssetId{};
         referencerPaths.Clear();
         trashFile.Clear();
@@ -68,8 +70,10 @@ struct AssetOperationReport {
     // 결과 경로다: 이름 바꾸기·이동은 새 경로, 복제는 사본 경로, 삭제는 지운 경로(정규화한 논리
     // 경로).
     String path;
-    // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본 — 디렉터리 이동은
-    // null).
+    // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력 — 23장 STD51).
+    Array<String> imported;
+    // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본, 임포트는 주 출력 —
+    // 디렉터리 이동은 null).
     AssetId id{};
     // 삭제의 디스크 참조자 경로다(거부·force 모두 — 확인 대화상자 목록).
     Array<String> referencerPaths;

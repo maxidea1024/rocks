@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <AnimationRuntime/BoneVisibility.h>
+#include <AnimationRuntime/SkinningMatrixHistory.h>
 #include <Core/Containers/Array.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Meta/Annotations.h>
@@ -136,6 +137,70 @@ public:
     // 부착 hook이다: SocketTransform(원문 이름, World·Component). 실패하지 않는다.
     Result<Transform> GetSocketTransform(StringView socket,
                                          TransformSpace space) const noexcept override;
+
+    // --- LOD(38.7절) ---
+
+    // 예측 LOD다(UE GetPredictedLODLevel — skinning·렌더가 쓴다).
+    int32 PredictedLod() const noexcept {
+        return predictedLod_;
+    }
+
+    // 렌더 몫 LOD 수다(렌더 몫이 없으면 0 — UE GetNumLODs).
+    int32 NumLods() const noexcept;
+
+    // 최소 LOD다(UE ComputeMinLOD — override·메시 최소·데이터 있는 첫 LOD, 38.7절).
+    int32 ComputeMinLod() const noexcept;
+
+    // 예측 LOD를 다시 고른다(UE UpdateLODStatus — 우선순위 38.7절). 바뀌면 morph 가중치를 다시
+    // 잡고 skinning 갱신을 표시하며 참이다. Tick이 부르고, 메시를 넣을 때도 부른다.
+    bool UpdateLodStatus() noexcept;
+
+    // 렌더가 화면 크기로 고른 LOD다(RS12 — UE MeshObject MinDesiredLODLevel). 음수면 값 없음이다.
+    void SetDesiredLodFromRender(int32 lod) noexcept {
+        desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
+    }
+
+    // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + bias, 값이 없거나 사본이 없으면 −1.
+    int32 DesiredSyncLod() const noexcept;
+
+    int32 NumSyncLods() const noexcept {
+        return NumLods();
+    }
+
+    // forcedLodModel = clamp(lod + 1, 0, LOD 수)다(UE SetForceRenderedLOD).
+    void SetSyncLod(int32 lod) noexcept;
+
+    int32 ForceRenderedSyncLod() const noexcept {
+        return forcedLodModel_ - 1;
+    }
+
+    // --- skinning·morph(38.7절) ---
+
+    // 예측 LOD의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
+    // frame·같은 배치의 두 번째 부름은 현재만 다시 쓴다(이전은 지난 프레임 값). renderStatic이면
+    // 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
+    Result<void> RefreshSkinning(uint64 frame) noexcept;
+
+    // skinning 현재·이전 행렬이다(렌더 RS12가 읽는다 — 같은 길이).
+    const SkinningMatrixHistory& SkinningHistory() const noexcept {
+        return skinningHistory_;
+    }
+
+    // Tick이 skinning을 다시 계산할 차례가 남았는지다.
+    bool IsSkinningRefreshPending() const noexcept {
+        return skinningRefreshes_ != 0;
+    }
+
+    // 예측 LOD morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e).
+    Span<const float> MorphWeights() const noexcept {
+        return morphWeights_.View();
+    }
+
+    // morph 가중치 상한이다(CVar render.morph_target.max_blend_weight — 묶인 설정 문맥에서 읽는다).
+    static float MaxMorphBlendWeight() noexcept;
+
+    // PrePhysics Tick이다(UE TickComponent — LOD 갱신 뒤 대기 중인 skinning 갱신, ERD107).
+    void OnTick(const TickContext& context) noexcept override;
 
     // --- 본 숨기기(38.6절 — UE HideBone·UnHideBone) ---
 
@@ -323,7 +388,12 @@ public:
         return renderStatic_;
     }
 
+    // 바뀌면 skinning 갱신을 표시한다(참조 pose ↔ pose).
     void SetRenderStatic(bool renderStatic) noexcept {
+        if (renderStatic_ != renderStatic) {
+            MarkSkinningDirty();
+        }
+
         Change(renderStatic_, renderStatic);
     }
 
@@ -419,7 +489,22 @@ public:
         Change(sortTriangles_, sort);
     }
 
+    // 렌더 값 없음 표지다.
+    static constexpr int32 NoRenderLod = -1;
+    // 바뀐 뒤 Tick이 skinning을 다시 계산하는 횟수다(바뀐 프레임 + 다음 프레임에 이전을 맞춘다).
+    static constexpr uint8 SkinningRefreshesPerChange = 2;
+
 protected:
+    // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
+    Span<float> MutableMorphWeights() noexcept {
+        return morphWeights_.View();
+    }
+
+    // skinning을 다시 계산하게 한다(다음 Tick 두 번).
+    void MarkSkinningDirty() noexcept {
+        skinningRefreshes_ = SkinningRefreshesPerChange;
+    }
+
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override;
 
@@ -456,6 +541,10 @@ private:
     bool TryOwnerRootTransform(Transform& out) const noexcept;
     // 이름 원문을 사본의 이름 pool에서 찾는다(없으면 None — intern하지 않는다).
     Name FindPoseName(StringView text) const noexcept;
+    // 예측 LOD의 morph target 수만큼 0으로 다시 잡는다. 할당 실패면 Warning 뒤 비운다.
+    void ResetMorphWeights() noexcept;
+    // 부착 부모가 skinned 메시면 그 예측 LOD, 아니면 −1이다.
+    int32 AttachParentPredictedLod() const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
     SoftObjectRef<SkinnedAsset> skinnedAsset_;
@@ -560,6 +649,17 @@ private:
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.
     ROCKS_NATIVE() Array<BoneVisibility> boneVisibility_;
+    // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
+    ROCKS_NATIVE() int32 predictedLod_ = 0;
+    ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    // skinning 행렬 이력과 마지막 갱신 frame·배치다.
+    ROCKS_NATIVE() SkinningMatrixHistory skinningHistory_;
+    ROCKS_NATIVE() uint64 skinningFrame_ = 0;
+    ROCKS_NATIVE() uint64 skinningLayout_ = 0;
+    ROCKS_NATIVE() bool hasSkinningFrame_ = false;
+    ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
+    // 예측 LOD morph 가중치다.
+    ROCKS_NATIVE() Array<float> morphWeights_;
 };
 
 } // namespace rocks

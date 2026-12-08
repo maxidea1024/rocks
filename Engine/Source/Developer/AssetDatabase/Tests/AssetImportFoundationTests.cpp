@@ -545,6 +545,9 @@ TEST(AssetImporterTable_RegisterAndFind) {
         auto plainRegistered = table.Register(plain);
         REQUIRE(plainRegistered);
         CHECK(table.FindByName("plain") == &plain && table.FindByExtension("dds") == &second);
+        // 열거는 등록 순서다(RocksStrata 23.3절 — 형식 필터).
+        CHECK(table.Count() == 3 && &table.ImporterAt(0) == &first &&
+              &table.ImporterAt(1) == &second && &table.ImporterAt(2) == &plain);
         // 등록 동안 쥔 타입 lease(옵션 없는 importer·등록되지 않은 importer는 null).
         CHECK(table.OutputType(first) != nullptr &&
               table.OutputType(first)->Id() == IdOf<TestAsset>() &&
@@ -552,7 +555,8 @@ TEST(AssetImporterTable_RegisterAndFind) {
               table.OutputType(sameIdUnregistered) == nullptr &&
               table.OptionsType(sameIdUnregistered) == nullptr);
         plainRegistered.Value().Release();
-        CHECK(table.Count() == 2 && table.FindById(Guid{0x494d50, 1}) == &first &&
+        CHECK(table.Count() == 2 && &table.ImporterAt(1) == &second &&
+              table.FindById(Guid{0x494d50, 1}) == &first &&
               table.FindByName("test_IMPORTER2") == &first &&
               table.FindByName("CUBEIMPORTER") == &second &&
               table.FindByExtension("PNG") == &first && table.FindByExtension("tga") == &first &&
@@ -577,7 +581,8 @@ TEST(AssetImporterTable_RegisterAndFind) {
         AssetImporterRegistration moved = rocks::Move(other.Value());
         CHECK(!other.Value().IsActive() && moved.IsActive());
         moved.Release();
-        CHECK(table.Count() == 1 && table.FindByName("CubeImporter") == nullptr);
+        CHECK(table.Count() == 1 && table.FindByName("CubeImporter") == nullptr &&
+              &table.ImporterAt(0) == &first);
         AssetImporterRegistration assigned;
         assigned = rocks::Move(registered.Value());
         CHECK(assigned.IsActive() && table.Count() == 1);

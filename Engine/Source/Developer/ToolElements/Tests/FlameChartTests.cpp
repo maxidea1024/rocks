@@ -335,10 +335,12 @@ TEST(ToolElements_FlameChartTextIndentFollowsTheme) {
                bench.chart->GetGeometry().render.Apply({}).x;
     };
     CHECK(indent() == DefaultChartStyle().flameTextIndent);
-    // 첫 상자 글자(C — 상자 왼쪽 20, 폭 10, 글자 폭 4)는 다시 계산된 들여쓰기를 쓴다. 들여쓰기 4면
-    // 글자 하나가 들어간다.
+    // 첫 상자 글자(C — 상자 왼쪽 20, 폭 10, 글자 폭 4)는 다시 계산된 들여쓰기를 쓴다. 기본 들여쓰기
+    // 2면 글자 둘("Si"), 4면 하나("S")가 들어간다(폭 − 들여쓰기로 자른다).
+    REQUIRE(DefaultChartStyle().flameTextIndent == 2.0f);
     REQUIRE(bench.chart->DrawnTextCount() > 0);
     CHECK(bench.chart->DrawnTextX(0) == 20 + DefaultChartStyle().flameTextIndent);
+    CHECK(bench.chart->DrawnTextClusterCount(0) == 2);
     ChartStyle wide = *core->Find<ChartStyle>(ChartStyleName);
     wide.flameTextIndent = 4;
     REQUIRE(core->Set<ChartStyle>(ChartStyleName, wide));
@@ -346,6 +348,7 @@ TEST(ToolElements_FlameChartTextIndentFollowsTheme) {
     CHECK(indent() == 4.0f);
     REQUIRE(bench.chart->DrawnTextCount() > 0);
     CHECK(bench.chart->DrawnTextX(0) == 24.0f);
+    CHECK(bench.chart->DrawnTextClusterCount(0) == 1);
 }
 
 } // namespace rocks::ui

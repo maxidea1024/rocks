@@ -3,6 +3,7 @@
 #include <AnimationRuntime/MorphTargetWeights.h>
 #include <AnimationRuntime/PoseSkeletonReport.h>
 #include <AnimationRuntime/PoseSocket.h>
+#include <AnimationRuntime/SkinningMatrices.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
@@ -29,6 +30,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "MeshSlotRenderMaterial.h"
+#include "SkinnedMeshSettings.h"
 
 namespace rocks {
 
@@ -58,6 +60,19 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
     }
 
     return Result<void>::Success();
+}
+
+// LOD 번호 정수 도우미다(Core math는 부동소수만 — UE FMath::Clamp·Max·Min).
+constexpr int32 MinLodIndex(int32 a, int32 b) noexcept {
+    return a < b ? a : b;
+}
+
+constexpr int32 MaxLodIndex(int32 a, int32 b) noexcept {
+    return a < b ? b : a;
+}
+
+constexpr int32 ClampLodIndex(int32 value, int32 minimum, int32 maximum) noexcept {
+    return value < minimum ? minimum : (value > maximum ? maximum : value);
 }
 
 // 렌더 몫(LOD 표·inverse bind)을 읽는다(38.5절). 오류: 할당 실패(그 오류), bulk를 읽지 못함
@@ -113,6 +128,8 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
             !lod.morphDriven.TryResize(source.morphTargets.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
+        lod.hasData = source.vertexCount > 0;
 
         MarkMorphDrivenTargets(lod.morphTargets.View(), out.morphCurves.View(),
                                lod.morphDriven.View());
@@ -287,9 +304,14 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
     : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
-      componentSpace_(allocator), boneVisibility_(allocator) {
+      componentSpace_(allocator), boneVisibility_(allocator), skinningHistory_(allocator),
+      morphWeights_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
+    // UE TG_PrePhysics·bCanEverTick(SkinnedMeshComponent.cpp:463–537 — ERD107): LOD 갱신.
+    TickSettings& tick = PrimaryTick();
+    tick.tick = true;
+    tick.phase = TickPhase::PrePhysics;
 }
 
 Result<void>
@@ -350,6 +372,14 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
         (void)ResetPoseState();
     }
 
+    // 예측 LOD 0에서 다시 고르고(UE PredictedLODLevel = 0 뒤 UpdateLODStatus), 이력은 이전 = 현재,
+    // morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
+    predictedLod_ = 0;
+    skinningHistory_.InvalidatePrevious();
+    hasSkinningFrame_ = false;
+    (void)UpdateLodStatus();
+    ResetMorphWeights();
+    MarkSkinningDirty();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
     // 소켓에 붙은 자식이 새 참조 pose를 따른다(38.6절).
@@ -398,6 +428,171 @@ Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+int32 SkinnedMeshComponent::NumLods() const noexcept {
+    return loaded_ ? static_cast<int32>(loaded_->lods.Size()) : 0;
+}
+
+int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
+    const int32 count = NumLods();
+    if (count == 0) {
+        return 0;
+    }
+
+    // UE ComputeMinLOD·GetValidMinLOD·GetFirstValidLODIdx: override는 메시 최소보다 낮아지지
+    // 않고, 자른 자리부터 데이터가 있는 첫 LOD(없으면 −1)를 [0, 수 − 1]로 자른다.
+    const int32 meshMin = loaded_->meshMinLod;
+    const int32 requested = overrideMinLod_ ? MaxLodIndex(minLodModel_, meshMin) : meshMin;
+    int32 first = ClampLodIndex(requested, 0, count - 1);
+    while (first < count && !loaded_->lods[static_cast<usize>(first)].hasData) {
+        ++first;
+    }
+
+    return ClampLodIndex(first < count ? first : -1, 0, count - 1);
+}
+
+bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
+    // UE UpdateLODStatus_Internal(:4699–4855)다. leader(2번 갈래)는 CM7c3이 더한다.
+    const int32 old = predictedLod_;
+    int32 next = 0;
+    const int32 count = NumLods();
+    if (count > 0) {
+        const int32 minLod = ComputeMinLod();
+        const int32 maxLod = MaxLodIndex(count - 1, minLod);
+        if (forcedLodModel_ > 0) {
+            next = ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
+        } else {
+            // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
+            constexpr int32 maxFirstLodInAttachmentTree = 0;
+            const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
+            if (parentLod >= 0) {
+                next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
+            } else if (desiredLodFromRender_ != NoRenderLod) {
+                next = ClampLodIndex(
+                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
+            } else {
+                next = ClampLodIndex(old, minLod, maxLod);
+            }
+
+            if (minLod > 0) {
+                next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
+            }
+        }
+    }
+
+    predictedLod_ = next;
+    if (next == old) {
+        return false;
+    }
+
+    ResetMorphWeights();
+    MarkSkinningDirty();
+    return true;
+}
+
+int32 SkinnedMeshComponent::AttachParentPredictedLod() const noexcept {
+    const ObjectHandle parent = Parent();
+    if (parent.IsNull() || !HasWorld()) {
+        return -1;
+    }
+
+    // skinned 메시가 아닌 부모는 TypeMismatch다(그 갈래를 쓰지 않는다 — UE IsA 검사).
+    auto lod = GetWorld().With<SkinnedMeshComponent>(
+        parent, [](SkinnedMeshComponent& skinned) noexcept { return skinned.PredictedLod(); });
+    return lod ? lod.Value() : -1;
+}
+
+int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
+    if (!loaded_ || desiredLodFromRender_ == NoRenderLod) {
+        return -1;
+    }
+
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+}
+
+void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
+    forcedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
+}
+
+float SkinnedMeshComponent::MaxMorphBlendWeight() noexcept {
+    return skinned_mesh_settings::MorphTargetMaxBlendWeightVar.Get();
+}
+
+void SkinnedMeshComponent::ResetMorphWeights() noexcept {
+    morphWeights_.Clear();
+    const int32 count = NumLods();
+    if (count == 0) {
+        return;
+    }
+
+    const usize targets =
+        loaded_->lods[static_cast<usize>(ClampLodIndex(predictedLod_, 0, count - 1))]
+            .morphTargets.Size();
+    if (auto resized = morphWeights_.TryResize(targets); !resized) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Asset} morph weights could not be allocated: {Error}",
+                     skinnedAsset_.asset, ErrorCodeName(resized.Error()));
+        return;
+    }
+
+    for (float& weight : morphWeights_) {
+        weight = 0.0f;
+    }
+}
+
+Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
+    const int32 count = NumLods();
+    if (count == 0 || !loaded_->HasRenderData()) {
+        return Result<void>::Success();
+    }
+
+    const int32 lod = ClampLodIndex(predictedLod_, 0, count - 1);
+    const SkinnedMeshLodInfo& info = loaded_->lods[static_cast<usize>(lod)];
+    // ERD109: 공유 값 세대 + LOD다.
+    constexpr uint32 layoutLodBits = 8;
+    const uint64 layout = (loaded_->generation << layoutLodBits) | static_cast<uint64>(lod);
+    const bool sameFrame = hasSkinningFrame_ && frame == skinningFrame_ &&
+                           layout == skinningLayout_ &&
+                           skinningHistory_.Current().Size() == info.boneMap.Size();
+    if (!sameFrame) {
+        if (auto begun = skinningHistory_.BeginFrame(static_cast<uint32>(info.boneMap.Size()),
+                                                     layout, frame);
+            !begun) {
+            return begun;
+        }
+    }
+
+    const PoseSkeleton& bones = loaded_->bones;
+    const Span<const Transform3f> pose =
+        renderStatic_ ? bones.ReferenceComponent() : componentSpace_.View();
+    const Span<const BoneVisibility> visibility =
+        renderStatic_ ? Span<const BoneVisibility>{} : boneVisibility_.View();
+    ComputeSkinningMatrices(bones, pose, loaded_->inverseBindMatrices.View(), info.boneMap.View(),
+                            visibility, skinningHistory_.Current());
+    if (!sameFrame) {
+        skinningHistory_.EndFrame();
+    }
+
+    skinningFrame_ = frame;
+    skinningLayout_ = layout;
+    hasSkinningFrame_ = true;
+    return Result<void>::Success();
+}
+
+void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
+    MeshComponent::OnTick(context);
+    // UE TickComponent: LOD를 먼저 갱신한다(pose 평가 전).
+    (void)UpdateLodStatus();
+    if (skinningRefreshes_ == 0) {
+        return;
+    }
+
+    --skinningRefreshes_;
+    if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+        Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                     skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+    }
 }
 
 uint32 SkinnedMeshComponent::NumBones() const noexcept {
@@ -553,6 +748,8 @@ Result<void> SkinnedMeshComponent::HideBone(uint32 bone) noexcept {
 
     boneVisibility_[bone] = BoneVisibility::ExplicitlyHidden;
     RebuildBoneVisibility();
+    // UE bBoneVisibilityDirty(:2163)다.
+    MarkSkinningDirty();
     return Result<void>::Success();
 }
 
@@ -563,6 +760,7 @@ Result<void> SkinnedMeshComponent::UnHideBone(uint32 bone) noexcept {
 
     boneVisibility_[bone] = BoneVisibility::Visible;
     RebuildBoneVisibility();
+    MarkSkinningDirty();
     return Result<void>::Success();
 }
 

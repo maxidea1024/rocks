@@ -54,9 +54,21 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     return EvaluateDirectLighting(lit);
 }
 
+// Forward+ 화면 AO 값이다(UE GetIndirectOcclusion — ForwardLightingCommon.ush:121–134, 30.4절 RS7c2). texel은
+// trunc(svPosition.xy × invBufferSize × 텍스처 크기)라 1×1 흰 텍스처(AO 없음)도 같은 식으로 읽는다. capsule 자기 그림자
+// lerp는 Rocks에 없다.
+float ForwardIndirectOcclusion(float4 svPosition) {
+    uint width = 0u;
+    uint height = 0u;
+    forwardLight_indirectOcclusion.GetDimensions(width, height);
+    const int2 texel = int2(trunc(svPosition.xy * invBufferSize * float2(width, height)));
+    return forwardLight_indirectOcclusion.Load(int3(texel, 0)).r;
+}
+
 // 머티리얼 표면의 sky light 기여다(30.2절 RS7a2 — UE forward base pass·투명 TLM_SurfaceForwardShading).
-// Unlit 등 조명을 받지 않는 모델은 0이다.
-float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface) {
+// Unlit 등 조명을 받지 않는 모델은 0이다. indirectOcclusion은 화면 AO(불투명 base pass — ForwardIndirectOcclusion,
+// 투명은 1)이고 sky diffuse와 반사 결과에 곱한다(UE BasePassPixelShader.usf:1371–1374·1504 — 머티리얼 AO와 곱).
+float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
     const ShadingParameters shading = ForwardShadingParameters(surface);
     if (shading.shadingModel != ShadingModelDefaultLit) {
         return float3(0.0, 0.0, 0.0);
@@ -66,5 +78,5 @@ float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface) {
     const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
     return ForwardSkyLighting(inputs.pixelNormal, inputs.cameraVector, shading.diffuseColor, shading.f0,
                               surface.baseColor, roughness, saturate(surface.ambientOcclusion),
-                              inputs.translatedWorldPosition, inputs.svPosition, viewDepth);
+                              indirectOcclusion, inputs.translatedWorldPosition, inputs.svPosition, viewDepth);
 }

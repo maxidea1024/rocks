@@ -76,10 +76,10 @@ float3 SkyLightingOffSpecularPeak(float3 normal, float3 reflection, float roughn
 // AO, baseColor는 재질 색, P는 translated world 셰이딩 위치, svPosition·viewDepth는 grid 셀이다. sky light도
 // capture도 없으면 0이다.
 float3 ForwardSkyLighting(float3 normal, float3 cameraVector, float3 diffuseColor, float3 specularColor,
-                          float3 baseColor, float roughness, float ao, float3 P, float4 svPosition,
-                          float viewDepth) {
+                          float3 baseColor, float roughness, float ao, float indirectOcclusion, float3 P,
+                          float4 svPosition, float viewDepth) {
     const bool sky = SkyLightingPresent();
-    const float3 diffuse = sky ? SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor *
+    const float3 diffuse = sky ? SkyLightingShDiffuse(normal) * skyLightColor.rgb * indirectOcclusion * diffuseColor *
                                      AmbientOcclusionMultiBounce(baseColor, ao)
                                : float3(0.0, 0.0, 0.0);
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
@@ -87,7 +87,7 @@ float3 ForwardSkyLighting(float3 normal, float3 cameraVector, float3 diffuseColo
     const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
     const float3 specular = ReflectionCaptureComposite(P, reflection, roughness, 1.0, skyReflection, svPosition,
                                                        viewDepth) *
-                            SkyLightingEnvBrdfApprox(specularColor, roughness, noV) *
+                            SkyLightingEnvBrdfApprox(specularColor, roughness, noV) * indirectOcclusion *
                             AmbientOcclusionMultiBounce(specularColor, ao);
     return diffuse + specular;
 }
