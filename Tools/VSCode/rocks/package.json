@@ -1,0 +1,42 @@
+{
+  "name": "rocks-files",
+  "displayName": "Rocks Files",
+  "description": "Syntax highlighting for Rocks file formats: shaders (.rsh, .rsf) as HLSL with Rocks platform macros, and project and plugin descriptors (.rocksproject, .rocksplugin) as JSON.",
+  "version": "0.1.0",
+  "publisher": "rocks",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "hlsl",
+        "extensions": [
+          ".rsh",
+          ".rsf"
+        ]
+      },
+      {
+        "id": "json",
+        "extensions": [
+          ".rocksproject",
+          ".rocksplugin"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "source.hlsl.rocks",
+        "path": "./syntaxes/rocks-shader.injection.tmLanguage.json",
+        "injectTo": [
+          "source.hlsl"
+        ]
+      }
+    ]
+  }
+}

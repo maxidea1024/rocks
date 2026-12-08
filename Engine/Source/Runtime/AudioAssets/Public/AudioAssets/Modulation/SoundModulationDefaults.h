@@ -19,10 +19,14 @@ struct SoundModulationDefaults {
         lowPass.value = audio::ControlMaxFilterFrequency;
     }
 
-    ROCKS_PROPERTY() SoundModulationDestination volume;
-    ROCKS_PROPERTY() SoundModulationDestination pitch;
-    ROCKS_PROPERTY() SoundModulationDestination highPass;
-    ROCKS_PROPERTY() SoundModulationDestination lowPass;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Volume")
+    SoundModulationDestination volume;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Pitch")
+    SoundModulationDestination pitch;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Highpass")
+    SoundModulationDestination highPass;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Lowpass")
+    SoundModulationDestination lowPass;
 };
 
 // 평탄화 값이다(routing은 Inherit). 오류: 비유한 값 InvalidArgument, 목록 평탄화 오류.

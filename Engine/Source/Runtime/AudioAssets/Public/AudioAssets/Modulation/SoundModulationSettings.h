@@ -21,14 +21,22 @@ struct SoundModulationSettings {
         lowPass.value = audio::ControlMaxFilterFrequency;
     }
 
-    ROCKS_PROPERTY() SoundModulationDestination volume;
-    ROCKS_PROPERTY() SoundModulationDestination pitch;
-    ROCKS_PROPERTY() SoundModulationDestination highPass;
-    ROCKS_PROPERTY() SoundModulationDestination lowPass;
-    ROCKS_PROPERTY() ModulationRouting volumeRouting = ModulationRouting::Inherit;
-    ROCKS_PROPERTY() ModulationRouting pitchRouting = ModulationRouting::Inherit;
-    ROCKS_PROPERTY() ModulationRouting highPassRouting = ModulationRouting::Inherit;
-    ROCKS_PROPERTY() ModulationRouting lowPassRouting = ModulationRouting::Inherit;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Volume")
+    SoundModulationDestination volume;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Pitch")
+    SoundModulationDestination pitch;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Highpass")
+    SoundModulationDestination highPass;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Lowpass")
+    SoundModulationDestination lowPass;
+    ROCKS_PROPERTY(Edit, Category = "Modulation")
+    ModulationRouting volumeRouting = ModulationRouting::Inherit;
+    ROCKS_PROPERTY(Edit, Category = "Modulation")
+    ModulationRouting pitchRouting = ModulationRouting::Inherit;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Highpass Routing")
+    ModulationRouting highPassRouting = ModulationRouting::Inherit;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", DisplayName = "Lowpass Routing")
+    ModulationRouting lowPassRouting = ModulationRouting::Inherit;
 };
 
 // 평탄화 값이다. 오류: 비유한 값·routing 범위 밖 InvalidArgument, 목록 평탄화 오류.

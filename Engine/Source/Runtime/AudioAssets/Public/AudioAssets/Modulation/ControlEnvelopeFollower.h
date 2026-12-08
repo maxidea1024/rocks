@@ -18,13 +18,18 @@ public:
     explicit ControlEnvelopeFollower(Allocator& allocator) noexcept : ControlGenerator(allocator) {
     }
 
-    ROCKS_PROPERTY() ObjectRef<SignalBus> signalBus;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass")
+    ObjectRef<SignalBus> signalBus;
     // 입력 이득(≥ 0)이다.
-    ROCKS_PROPERTY() float gain = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, EnableIf = "!bypass") float gain = 1.0f;
     // 초(> 0 — UE 기본 0.010·0.100)다.
-    ROCKS_PROPERTY() float attackTime = 0.010f;
-    ROCKS_PROPERTY() float releaseTime = 0.100f;
-    ROCKS_PROPERTY() bool invert = false;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, ExclusiveMin, Units = "Seconds",
+                   EnableIf = "!bypass")
+    float attackTime = 0.010f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, ExclusiveMin, Units = "Seconds",
+                   EnableIf = "!bypass")
+    float releaseTime = 0.100f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass") bool invert = false;
 
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,
