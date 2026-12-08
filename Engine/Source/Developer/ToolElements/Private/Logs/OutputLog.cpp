@@ -836,6 +836,23 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
         return;
     }
 
+    // 스타일은 통째로 바뀐다 — 여백·글꼴 중 하나라도 실패하면 옛 스타일로 돌린다(다음 revision에
+    // 다시 시도). 여백을 먼저 넣고, 글꼴 행 높이가 실패하면 옛 여백을 다시 넣는다.
+    if (initialized_) {
+        if (auto spaced = ApplySpacing(style); !spaced) {
+            Log::Warning(LogToolElements,
+                         "The output log style spacing could not be applied: {Error}",
+                         ErrorCodeName(spaced.Error()));
+            if (auto restored = ApplySpacing(style_); !restored) {
+                Log::Warning(LogToolElements,
+                             "The output log spacing could not be restored: {Error}",
+                             ErrorCodeName(restored.Error()));
+            }
+
+            return;
+        }
+    }
+
     const OutputLogStyle previous = style_;
     style_ = style;
     if (initialized_ && !(previous.text.font == style.text.font)) {
@@ -843,17 +860,12 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
             Log::Warning(LogToolElements, "The output log style could not be applied: {Error}",
                          ErrorCodeName(measured.Error()));
             style_ = previous;
-            return;
-        }
-    }
+            if (auto restored = ApplySpacing(previous); !restored) {
+                Log::Warning(LogToolElements,
+                             "The output log spacing could not be restored: {Error}",
+                             ErrorCodeName(restored.Error()));
+            }
 
-    // 실패하면 옛 스타일로 돌린다(다음 revision에 다시 시도 — 이미 넣은 칸은 setter가 비교한다).
-    if (initialized_) {
-        if (auto spaced = ApplySpacing(style); !spaced) {
-            Log::Warning(LogToolElements,
-                         "The output log style spacing could not be applied: {Error}",
-                         ErrorCodeName(spaced.Error()));
-            style_ = previous;
             return;
         }
     }
@@ -868,6 +880,11 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
 Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
     if (!stack_ || !body_ || !list_ || !bar_ || !filters_ || !filterContent_ || !filterLabel_) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 바깥 여백은 측정·배치가 바로 쓴다 — 칸 간격과 같은 규칙으로 거른다.
+    if (!math::IsFinite(style.outerPadding) || style.outerPadding < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto applied = stack_->SetSlotBefore(*body_, style.barGap);

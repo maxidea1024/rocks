@@ -64,9 +64,11 @@ void WarnGridFailure(const Result<void>& result, StringView action) noexcept {
 PropertyGrid::PropertyGrid(Allocator& allocator, SharedPtr<TextShaper> shaper,
                            Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      viewId_(allocator), nodes_(allocator), roots_(allocator), visibleRoots_(allocator),
-      advancedExpanded_(allocator), savedExpansion_(allocator), savedAdvanced_(allocator),
-      searchText_(allocator), words_(allocator), seen_(allocator) {
+      viewId_(allocator), spacing_(ResolvePropertyGridSpacing(
+                              [](const auto& key) noexcept { return DefaultMetricValue(key); })),
+      nodes_(allocator), roots_(allocator), visibleRoots_(allocator), advancedExpanded_(allocator),
+      savedExpansion_(allocator), savedAdvanced_(allocator), searchText_(allocator),
+      words_(allocator), seen_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -97,6 +99,8 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
 
     columns_.SetValueRatio(args.valueRatio);
     committedRatio_ = columns_.ValueRatio();
+    spacing_ =
+        ResolvePropertyGridSpacing([this](const auto& key) noexcept { return FindMetric(key); });
     PropertyGrid* self = this;
     // 비율·폭·올림이 바뀌면 보이는 행을 다시 배치한다(저장 알림은 끌기를 놓을 때 —
     // ColumnsResizeFinished).
@@ -246,15 +250,20 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     }
 
     if (built) {
-        built = bar.Value()->TryAddSlot(viewButton_, {.before = PropertyGridSearchPadding,
-                                                      .alignment = StackAlignment::Center});
+        built = bar.Value()->TryAddSlot(
+            viewButton_, {.before = spacing_.searchPadding, .alignment = StackAlignment::Center});
+    }
+
+    const float searchGap = spacing_.searchPadding;
+    if (built) {
+        built = stack_->TryAddSlot(bar.Value(), {.before = searchGap,
+                                                 .after = searchGap,
+                                                 .crossBefore = searchGap,
+                                                 .crossAfter = searchGap});
     }
 
     if (built) {
-        built = stack_->TryAddSlot(bar.Value(), {.before = PropertyGridSearchPadding,
-                                                 .after = PropertyGridSearchPadding,
-                                                 .crossBefore = PropertyGridSearchPadding,
-                                                 .crossAfter = PropertyGridSearchPadding});
+        bar_ = bar.Value();
     }
 
     return built;
@@ -269,11 +278,11 @@ Result<void> PropertyGrid::BuildBody() noexcept {
 
     // 표 여백(UE DetailsViewStyle TablePadding)이다. 막대 칸은 목록이 스스로 비운다(38장).
     auto built = treeFrame.Value()->Construct(
-        {.content = tree_, .brush = TransparentBrush(), .padding = PropertyGridTablePadding});
+        {.content = tree_, .brush = TransparentBrush(), .padding = spacing_.tablePadding});
     if (built) {
         built = emptyFrame.Value()->Construct({.content = empty_,
                                                .brush = TransparentBrush(),
-                                               .padding = PropertyGridEmptyMessagePadding,
+                                               .padding = spacing_.emptyMessagePadding,
                                                .horizontalAlignment = StackAlignment::Center,
                                                .verticalAlignment = StackAlignment::Start});
     }
@@ -286,6 +295,11 @@ Result<void> PropertyGrid::BuildBody() noexcept {
 
     if (built) {
         built = body_->TryAddChild(emptyFrame.Value());
+    }
+
+    if (built) {
+        treeFrame_ = treeFrame.Value();
+        emptyFrame_ = emptyFrame.Value();
     }
 
     return built;
@@ -1403,6 +1417,47 @@ void PropertyGrid::ApplyStyles(const UiHostServices& host) noexcept {
     const float thickness = (style ? *style : DefaultScrollBarStyle()).thickness;
     const float side = math::Max(0.0f, (PropertyGridScrollBarWidth - thickness) * 0.5f);
     WarnGridFailure(tree_->SetScrollbarPadding(Vec4(side, 0, side, 0)), "place the scroll bar");
+    const PropertyGridSpacing spacing =
+        ResolvePropertyGridSpacing([&host](const auto& key) noexcept { return host.Metric(key); });
+    if (!initialized_ || spacing == spacing_) {
+        return;
+    }
+
+    // 다 넣었을 때만 기억한다(실패하면 다음 revision에 다시 시도 — 넣은 칸은 setter가 비교한다).
+    if (auto applied = ApplySpacing(spacing); !applied) {
+        WarnGridFailure(applied, "apply the theme spacing");
+        return;
+    }
+
+    spacing_ = spacing;
+    // 행은 묶을 때 여백을 읽는다 — 보이는 행을 다시 묶는다.
+    tree_->Refresh();
+}
+
+Result<void> PropertyGrid::ApplySpacing(const PropertyGridSpacing& spacing) noexcept {
+    if (!treeFrame_ || !emptyFrame_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto applied = treeFrame_->SetPadding(spacing.tablePadding);
+    if (applied) {
+        applied = emptyFrame_->SetPadding(spacing.emptyMessagePadding);
+    }
+
+    if (applied && bar_) {
+        applied = stack_->SetSlotPadding(*bar_, spacing.searchPadding);
+    }
+
+    if (applied && bar_ && viewButton_) {
+        applied =
+            static_cast<StackPanel&>(*bar_).SetSlotBefore(*viewButton_, spacing.searchPadding);
+    }
+
+    return applied;
+}
+
+const PropertyGridSpacing& PropertyGrid::Spacing() const noexcept {
+    return spacing_;
 }
 
 ScrollBar* PropertyGrid::VerticalScrollBar() const noexcept {
