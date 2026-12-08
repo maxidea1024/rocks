@@ -5,6 +5,7 @@
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserDragOperation.h"
+#include "AssetBrowserImportDialog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -32,6 +33,11 @@ constexpr TextLiteral DeleteMenuText = Loc("AssetBrowser.Menu.Delete", "Delete")
 constexpr TextLiteral ShowInFolderMenuText =
     Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
 constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
+constexpr TextLiteral ImportToMenuText =
+    Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
+constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
+constexpr TextLiteral ReimportWithNewFileMenuText =
+    Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
 // 배치되지 않은 본체를 self-test가 배치할 크기다(행이 생기게).
 constexpr Vec2 SelfTestArrangeSize{960, 640};
 
@@ -59,9 +65,14 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
 
     auto actions = SharedPtr<AssetBrowserActions>::TryMake(allocator_, allocator_, session_,
                                                            *prompter.Value());
-    if (!actions) {
-        return Result<void>::Failure(actions.Error());
+    auto dialog = SharedPtr<AssetBrowserImportDialog>::TryMake(
+        allocator_, allocator_, session_.Importers(), types_, texts_);
+    if (!actions || !dialog) {
+        return Result<void>::Failure(!actions ? actions.Error() : dialog.Error());
     }
+
+    dialog.Value()->SetOnPicked(AssetBrowserImportDialog::PickedCallback::CreateRaw(
+        this, &AssetBrowserView::OnFilesPicked));
 
     menu.Value()->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeContextMenu));
@@ -72,6 +83,7 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
     contextMenu_ = menu.Value();
     prompter_ = prompter.Value();
     actions_ = actions.Value();
+    importDialog_ = dialog.Value();
     // 자산 보기 행 끌기다(22.5절 ST8a5c 1 — 두 보기 모두).
     ui::ListView* views[] = {tiles_.Get(), list_.Get()};
     for (ui::ListView* view : views) {
@@ -103,6 +115,13 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
 
     // 폴더 삭제·복제는 ST8a에 없다(STD48). 마운트 뿌리 카드는 이름을 바꾸지 않는다.
     AssetBrowserMenuState state{.rename = false, .duplicate = assets, .remove = assets};
+    // 재임포트는 고른 에셋이 모두 소유 기록일 때다(23.5절 세부 4 — 색인 요약).
+    state.reimport = assets && session_.CanImport();
+    for (usize at = 0; state.reimport && at < keys.Size(); ++at) {
+        state.reimport = IsImportOwned(PathOfKey(keys[at]));
+    }
+
+    state.reimportWithFile = state.reimport && keys.Size() == 1;
     if (keys.Size() == 1) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(keys[0]);
         state.rename = !entry.folder || model_.Folder(entry.index)->parent != AssetBrowserNoFolder;
@@ -444,6 +463,12 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
              .canExecute = Enabled(idle && history.CanRedo())},
             ui::KeyChord{.key = input::Key::Y, .control = true});
+        menu.AddSeparator();
+        menu.AddEntry(
+            Text::Format(ImportToMenuText, {{"Folder", Text::FromValue(ImportFolderPath())}}),
+            {.execute =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
+             .canExecute = Enabled(CanImportHere())});
     } else {
         const AssetBrowserMenuState state = MenuState();
         menu.AddEntry(RenameMenuText,
@@ -461,6 +486,14 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
                            [self]() noexcept { self->DeleteSelection(); }),
                        .canExecute = Enabled(state.remove)},
                       ui::KeyChord{.key = input::Key::Delete});
+        menu.AddSeparator();
+        menu.AddEntry(ReimportMenuText, {.execute = Delegate<void()>::CreateLambda(
+                                             [self]() noexcept { self->ReimportSelection(); }),
+                                         .canExecute = Enabled(state.reimport)});
+        menu.AddEntry(ReimportWithNewFileMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->ReimportSelectionWithNewFile(); }),
+                       .canExecute = Enabled(state.reimportWithFile && idle)});
         menu.AddSeparator();
         menu.AddEntry(ShowInFolderMenuText,
                       {.execute = Delegate<void()>::CreateLambda(
