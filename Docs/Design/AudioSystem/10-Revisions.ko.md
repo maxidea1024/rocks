@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 160(2026-12-08): 3.57.47절 f10d1 리뷰 반영(WaveTable 표 유한값 — 빌더·형식·SetValue·MakeWaveTable, bank 배열 칸 폭 static_assert, bank 배열 상수 바로 찾기)과 f10d2 세부 — 값 Record `waveTableBankAsset`, 에셋 `waveTableBanks` 표·id 모으기, 컴파일 입력 `waveTableBanks`, 진단 1046·1047, 노드 종류(입력·Patch 값 출력·상수·bank 변수·배열 8종), WaveTable 핀 값 편집 Hidden, schema 타입 이름.
 - 개정 159(2026-12-08): 3.57.47절 f10d를 d1 런타임·d2 도구·d3 엔진으로 나누고 f10d1 세부 — bank 값은 `WaveTableBankData` 주소·프로그램은 칸 번호, `SoundWaveTableView` 16 byte, bank 배열 상수는 칸 번호로 담고 인스턴스가 사본으로 풂, 인스턴스·팩토리가 bank 스냅숏을 받음, 빌더 칸·형식 9, 파라미터 값 셋, 변수 노드 WaveTable 제외.
 - 개정 158(2026-12-08): 3.57.47절 f10b 리뷰 반영 — 곡선은 결정적 평가(쿠킹 byte), RatioToIndex 상한은 정수 비교(큰 원본 범위 밖 읽기), File 원본 없음은 두 모드 모두 NotReady, y = x는 키 없는 인라인 Custom만, tables padding 0 검사, entries MaxElements 256, 내장 곡선 수학의 호스트 차이를 알려진 한계로.
 - 개정 157(2026-12-08): 3.57.47절 f10a 리뷰 반영·f10b 구현 — 표 데이터·곡선 평가 NaN InvalidArgument, sampler의 유한하지 않은 step·phase·last는 0 블록, RatioToIndex·곡선 표본 수는 UE처럼 float 곱 뒤 버림(File FixedSampleRate는 정수 — 07장), Custom 키 없음은 y = x, 곡선 에셋 참조는 EditorOnly 닫힘으로 열리고 Build 의존 hook이 보고(dependencies 선언 아님), `RebuildTables` 인자·오류, `tables` bulk 형식, 시험 목록.

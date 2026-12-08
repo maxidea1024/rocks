@@ -2,6 +2,7 @@
 #include <AudioAssets/Modulation/ControlParameter.generated.h>
 #include <AudioAssets/SignalBus/SignalBus.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
+#include <AudioAssets/WaveTableBank.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Meta/GeneratedType.h>
@@ -20,9 +21,10 @@ namespace rocks::soundgraph {
 
 namespace {
 
-// record가 schema의 Record면 그 clipAsset을 out에 더한다(다른 schema·빈 Record는 넘긴다).
-Result<void> AppendRecordClip(Span<const uint8> record, const TypeSchema& schema,
-                              Allocator& allocator, Array<Guid>& out) noexcept {
+// record가 schema의 값 Record면 그 field 에셋 id(값 칸과 arrayValue 원소 칸 — clipAsset·
+// waveTableBankAsset)를 out에 더한다(다른 schema·빈 Record는 넘긴다).
+Result<void> AppendRecordAsset(Span<const uint8> record, const TypeSchema& schema, StringView field,
+                               Allocator& allocator, Array<Guid>& out) noexcept {
     if (record.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -33,18 +35,18 @@ Result<void> AppendRecordClip(Span<const uint8> record, const TypeSchema& schema
                                                          : Result<void>::Failure(reader.Error());
     }
 
-    auto clip = reader.Value().ReadGuid("clipAsset", Guid{});
-    if (!clip) {
-        return Result<void>::Failure(clip.Error());
+    auto asset = reader.Value().ReadGuid(field, Guid{});
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
     }
 
-    if (clip.Value() != Guid{}) {
-        if (auto added = out.TryPushBack(clip.Value()); !added) {
+    if (asset.Value() != Guid{}) {
+        if (auto added = out.TryPushBack(asset.Value()); !added) {
             return added;
         }
     }
 
-    // Clip 배열 원소다(3.57.29절).
+    // 배열 원소다(3.57.29절).
     auto elements = reader.Value().OpenStructArray("arrayValue",
                                                    GeneratedType<SoundArrayElementValue>::Schema());
     if (!elements) {
@@ -57,13 +59,13 @@ Result<void> AppendRecordClip(Span<const uint8> record, const TypeSchema& schema
             return Result<void>::Failure(element.Error());
         }
 
-        auto elementClip = element.Value().ReadGuid("clipAsset", Guid{});
-        if (!elementClip) {
-            return Result<void>::Failure(elementClip.Error());
+        auto elementAsset = element.Value().ReadGuid(field, Guid{});
+        if (!elementAsset) {
+            return Result<void>::Failure(elementAsset.Error());
         }
 
-        if (elementClip.Value() != Guid{}) {
-            if (auto added = out.TryPushBack(elementClip.Value()); !added) {
+        if (elementAsset.Value() != Guid{}) {
+            if (auto added = out.TryPushBack(elementAsset.Value()); !added) {
                 return added;
             }
         }
@@ -199,6 +201,58 @@ Result<void> ForEachSoundDocument(const nodegraph::GraphDocument& document,
     return Result<void>::Success();
 }
 
+// 값 Record(상수·입력·변수 속성, 입력 기본값)의 field 에셋 id 집합을 모은다(Clip·bank 공용).
+Result<void> CollectValueAssetIds(const nodegraph::GraphDocument& root, StringView field,
+                                  Allocator& allocator, Array<Guid>& out,
+                                  const SoundGraphPatchProvider* patches) noexcept {
+    out.Clear();
+    const TypeSchema& pinValue = GeneratedType<SoundPinValue>::Schema();
+    const TypeSchema& inputProperties = GeneratedType<SoundGraphInputProperties>::Schema();
+    const TypeSchema& variableProperties = GeneratedType<SoundVariableProperties>::Schema();
+    const TypeSchema& constantProperties = GeneratedType<SoundConstantProperties>::Schema();
+    auto collected = ForEachSoundDocument(
+        root, patches, allocator,
+        [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    if (auto added = AppendRecordAsset(node.properties.bytes.View(),
+                                                       constantProperties, field, allocator, out);
+                        !added) {
+                        return added;
+                    }
+
+                    if (auto added = AppendRecordAsset(node.properties.bytes.View(),
+                                                       inputProperties, field, allocator, out);
+                        !added) {
+                        return added;
+                    }
+
+                    if (auto added = AppendRecordAsset(node.properties.bytes.View(),
+                                                       variableProperties, field, allocator, out);
+                        !added) {
+                        return added;
+                    }
+
+                    for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
+                        if (auto added = AppendRecordAsset(entry.value.bytes.View(), pinValue,
+                                                           field, allocator, out);
+                            !added) {
+                            return added;
+                        }
+                    }
+                }
+            }
+
+            return Result<void>::Success();
+        });
+    if (!collected) {
+        return collected;
+    }
+
+    SortUniqueIds(out);
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> CollectSoundGraphModulationIds(const nodegraph::GraphDocument& root,
@@ -302,57 +356,24 @@ Result<void> SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry
 Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& root, Allocator& allocator,
                                       Array<Guid>& out,
                                       const SoundGraphPatchProvider* patches) noexcept {
-    out.Clear();
-    const TypeSchema& pinValue = GeneratedType<SoundPinValue>::Schema();
-    const TypeSchema& inputProperties = GeneratedType<SoundGraphInputProperties>::Schema();
-    const TypeSchema& variableProperties = GeneratedType<SoundVariableProperties>::Schema();
-    const TypeSchema& constantProperties = GeneratedType<SoundConstantProperties>::Schema();
-    auto collected = ForEachSoundDocument(
-        root, patches, allocator,
-        [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
-            for (const nodegraph::Graph& graph : document.graphs) {
-                for (const nodegraph::GraphNode& node : graph.nodes) {
-                    if (auto added = AppendRecordClip(node.properties.bytes.View(),
-                                                      constantProperties, allocator, out);
-                        !added) {
-                        return added;
-                    }
+    return CollectValueAssetIds(root, "clipAsset", allocator, out, patches);
+}
 
-                    if (auto added = AppendRecordClip(node.properties.bytes.View(), inputProperties,
-                                                      allocator, out);
-                        !added) {
-                        return added;
-                    }
-
-                    if (auto added = AppendRecordClip(node.properties.bytes.View(),
-                                                      variableProperties, allocator, out);
-                        !added) {
-                        return added;
-                    }
-
-                    for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
-                        if (auto added = AppendRecordClip(entry.value.bytes.View(), pinValue,
-                                                          allocator, out);
-                            !added) {
-                            return added;
-                        }
-                    }
-                }
-            }
-
-            return Result<void>::Success();
-        });
-    if (!collected) {
-        return collected;
-    }
-
-    SortUniqueIds(out);
-    return Result<void>::Success();
+Result<void> CollectSoundGraphWaveTableBankIds(const nodegraph::GraphDocument& root,
+                                               Allocator& allocator, Array<Guid>& out,
+                                               const SoundGraphPatchProvider* patches) noexcept {
+    return CollectValueAssetIds(root, "waveTableBankAsset", allocator, out, patches);
 }
 
 Result<void> SoundGraphClipTableIds(const SoundGraph& asset, ObjectRegistry& registry,
                                     const ObjectAccessContext& access, Array<Guid>& out) noexcept {
     return TableIds(asset.clips, registry, access, out);
+}
+
+Result<void> SoundGraphWaveTableBankTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             Array<Guid>& out) noexcept {
+    return TableIds(asset.waveTableBanks, registry, access, out);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -383,10 +404,15 @@ CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
         return Compiled::Failure(table.Error());
     }
 
+    Array<Guid> bankIds(allocator);
+    if (auto table = SoundGraphWaveTableBankTableIds(asset, registry, access, bankIds); !table) {
+        return Compiled::Failure(table.Error());
+    }
+
     const SoundGraphCompileInput input{
         asset.document,      nodes.Registry(), nodes.Catalog(), nodes.Names(),
         clipIds.View(),      asset.Id().value, stripEditorOnly, modulatorIds.View(),
-        parameterIds.View(), busIds.View(),    patches};
+        parameterIds.View(), busIds.View(),    patches,         bankIds.View()};
     auto compiled = CompileSoundGraph(input, allocator, diagnostics);
     if (!compiled) {
         return compiled;
