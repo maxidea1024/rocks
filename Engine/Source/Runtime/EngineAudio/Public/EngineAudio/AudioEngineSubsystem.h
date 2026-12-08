@@ -66,6 +66,7 @@ class AssetManager;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
+class WaveTableBank;
 struct AudioCaptureBuffer;
 struct ControlBatch;
 struct ControlCommand;
@@ -240,6 +241,22 @@ public:
                                          Span<const StringView> texts) noexcept;
     Result<void> SetClipArrayParameter(PlaybackHandle handle, StringView name,
                                        Span<const SoundClip* const> clips) noexcept;
+
+    // WaveTable·bank 파라미터다(3.57.47절 f10d3 — UE WaveTable 리터럴·SetObjectParameter(bank)).
+    // WaveTable은 Float 표본(유한, MaxSoundGraphArray개 이하 — finalValue 0)이다. bank는 null이면
+    // bank 없음이고 표가 올라와 있어야 한다(WaveTableBank::LoadTables·RebuildTables — 호출자
+    // 책임). 이름·타입·보유 규칙은 배열 파라미터와 같다. 예:
+    //   const float ramp[] = {0.0f, 0.5f, 1.0f};
+    //   audio->SetWaveTableParameter(handle, "Table", Span<const float>(ramp));
+    //   audio->SetWaveTableBankParameter(handle, "Bank", bank);
+    // 오류: 잘못된 handle·표본·원소가 MaxSoundGraphArray 초과·비유한 표본 InvalidArgument, 표가
+    // 올라오지 않은 bank NotReady, 할당 실패.
+    Result<void> SetWaveTableParameter(PlaybackHandle handle, StringView name,
+                                       Span<const float> samples) noexcept;
+    Result<void> SetWaveTableBankParameter(PlaybackHandle handle, StringView name,
+                                           const WaveTableBank* bank) noexcept;
+    Result<void> SetWaveTableBankArrayParameter(PlaybackHandle handle, StringView name,
+                                                Span<const WaveTableBank* const> banks) noexcept;
 
     // SoundGraph 재생 교체다(3.57.10절). 도는 재생의 그래프를 sound의 그래프로 바꾸고 fadeSeconds
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
