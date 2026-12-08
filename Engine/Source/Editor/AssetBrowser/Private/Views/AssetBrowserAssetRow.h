@@ -21,7 +21,7 @@ class AssetBrowserView;
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
 // SAssetTileItem·SAssetListItem). 타일은 [썸네일 자리 아이콘 / 이름 / 형식], 목록은 열 머리 열
 // 배치를 따라 [아이콘 + 이름 | 형식 | 경로]다. 폴더 카드는 폴더 아이콘·"Folder"·폴더 경로다. 이름은
-// 읽기 전용 InlineEditableText다(이름 바꾸기는 ST8a5가 켠다).
+// InlineEditableText다(평소 읽기 전용 — 이름 바꾸기 때만 그 행을 편집 상태로, 22.5절 ST8a5b 2).
 class AssetBrowserAssetRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserAssetRow, ui::Element)
 
@@ -38,6 +38,10 @@ public:
     // 이 항목만 선택돼 있는지다(UE IsSelectedExclusively).
     bool IsRowSelected() const noexcept;
     uint64 Key() const noexcept;
+    // 이름 편집을 시작한다(그동안만 읽기 전용을 푼다 — 끝나면 되돌린다, 22.5절 ST8a5b 2).
+    void BeginEditing(uint32 user) noexcept;
+    // 이름 편집 부품이다(self-test).
+    ui::InlineEditableText* NameEditor() const noexcept;
     // 지금 보이는 형식 글자 레이블이다(self-test).
     ui::TextLabel* TypeLabel() const noexcept;
     // 지금 목록 전체에서 column 열에 필요한 폭을 잰다(화면 밖 항목도 행 없이 잰다). 오류: 모르는

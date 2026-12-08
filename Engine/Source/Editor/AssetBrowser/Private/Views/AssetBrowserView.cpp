@@ -1,8 +1,11 @@
 #include "AssetBrowserView.h"
 
+#include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserAssetSource.h"
+#include "AssetBrowserClipboard.h"
+#include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
 #include "AssetBrowserScrollPanel.h"
@@ -16,7 +19,6 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
-#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
@@ -86,11 +88,6 @@ void WarnFailure(const Result<T>& result, StringView action) noexcept {
     }
 }
 
-ui::Platform BrowserClipboard() noexcept {
-    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                        .writeClipboardText = &platform::WriteClipboardText};
-}
-
 ui::StackSlot PaddedSlot() noexcept {
     return {.before = BarPadding.y,
             .after = BarPadding.w,
@@ -137,7 +134,7 @@ AssetBrowserView::~AssetBrowserView() noexcept {
         events_.Unsubscribe(subscription_);
     }
 
-    ui::MenuAnchor* anchors[] = {settings_.Get(), filters_.Get()};
+    ui::MenuAnchor* anchors[] = {settings_.Get(), filters_.Get(), contextMenu_.Get()};
     for (ui::MenuAnchor* anchor : anchors) {
         if (anchor) {
             anchor->DisconnectMenu();
@@ -203,13 +200,22 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         built = TryAddChild(stack_);
     }
 
+    if (built) {
+        built = BuildActions();
+    }
+
     if (!built) {
         return built;
     }
 
+    // 조작 뒤 본체가 이미 다시 만든 revision의 알림은 건너뛴다(22.5절 ST8a5b 7).
     AssetBrowserView* self = this;
     auto subscribed = events_.Subscribe(
-        ShellAssetEvents::Listener::CreateLambda([self](uint64) noexcept { self->Rebuild(); }));
+        ShellAssetEvents::Listener::CreateLambda([self](uint64 revision) noexcept {
+            if (revision != self->model_.Revision()) {
+                self->Rebuild();
+            }
+        }));
     if (!subscribed) {
         return Result<void>::Failure(subscribed.Error());
     }
@@ -384,7 +390,7 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     auto filterBar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     auto filters = MakeTextMenu(FiltersText);
     auto search =
-        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, BrowserClipboard());
+        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, AssetBrowserClipboard());
     auto tileSource =
         SharedPtr<AssetBrowserAssetSource>::TryMake(allocator_, *this, AssetBrowserViewMode::Tiles);
     auto listSource =
@@ -1172,6 +1178,7 @@ bool AssetBrowserView::SelfCheck() noexcept {
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
+    passed = CheckActions() && passed;
     // 되돌린다: 필터·검색어·폴더·보기·정렬·이력·선택 순서다(이력은 Navigate가 쓰지 않게 끝에 둔다).
     typeFilter_ = Move(typeFilter);
     if (!query_.TryAssign(query.View())) {
@@ -1405,7 +1412,16 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    return stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    auto arranged =
+        stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    if (arranged && contextMenu_) {
+        arranged =
+            contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7).
+    RunPending();
+    return arranged;
 }
 
 } // namespace rocks::editor

@@ -2,6 +2,7 @@
 
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetTypeIcons.h"
+#include "AssetBrowserClipboard.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserView.h"
 
@@ -120,8 +121,8 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
 
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    auto label =
-        SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, shaper, ui::Platform{});
+    auto label = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, shaper,
+                                                            AssetBrowserClipboard());
     auto type = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto path = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     if (!icon || !label || !type || !path) {
@@ -131,13 +132,24 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
     icon.Value()->SetDesiredSize(tile ? TileIconSize : ListIconSize);
     AssetBrowserAssetRow* self = this;
-    // 이름 바꾸기는 ST8a5가 켠다(지금은 읽기 전용).
-    auto ready =
-        label.Value()->Initialize({.text = {},
-                                   .fontSize = ui::NormalFontSize,
-                                   .readOnly = true,
-                                   .isSelected = Delegate<bool()>::CreateLambda(
-                                       [self]() noexcept { return self->IsRowSelected(); })});
+    // 이름은 F2·문맥 메뉴가 BeginEditing으로 그 행만 편집 상태로 둔다(그 밖은 읽기 전용 — 22.5절
+    // ST8a5b 2). 끝나면 다시 읽기 전용이다.
+    auto ready = label.Value()->Initialize(
+        {.text = {},
+         .fontSize = ui::NormalFontSize,
+         .readOnly = true,
+         .isSelected =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->IsRowSelected(); }),
+         .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [self](StringView text, Text& error) noexcept {
+                 return self->view_.ValidateName(self->Key(), text, error);
+             }),
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [self](StringView text, ui::TextCommitReason reason) noexcept {
+                 self->view_.CommitRename(self->Key(), text, reason);
+             }),
+         .onExitEditingMode = Delegate<void()>::CreateLambda(
+             [self]() noexcept { self->label_->SetReadOnly(true); })});
     if (ready && tile) {
         ui::TextLabel* name = label.Value()->Label();
         auto marker = shaper->ShapeEllipsis(allocator_, ui::NormalFontSize);
@@ -234,6 +246,19 @@ bool AssetBrowserAssetRow::IsRowSelected() const noexcept {
 
 uint64 AssetBrowserAssetRow::Key() const noexcept {
     return item_.key;
+}
+
+void AssetBrowserAssetRow::BeginEditing(uint32 user) noexcept {
+    if (!label_) {
+        return;
+    }
+
+    label_->SetReadOnly(false);
+    label_->EnterEditingMode(user);
+}
+
+ui::InlineEditableText* AssetBrowserAssetRow::NameEditor() const noexcept {
+    return label_.Get();
 }
 
 ui::TextLabel* AssetBrowserAssetRow::TypeLabel() const noexcept {
