@@ -58,7 +58,8 @@ Result<void> NullUiRenderer::DestroyWindowSurface(UiWindowSurfaceId surface) noe
 
 Result<UiTextureId> NullUiRenderer::CreateTexture(const UiTextureDesc& desc,
                                                   Span<const uint8> pixels) noexcept {
-    if (desc.width == 0 || desc.height == 0 || (!pixels.IsEmpty() && !PixelsMatch(desc, pixels)) ||
+    if (desc.width == 0 || desc.height == 0 || desc.format == UiTextureFormat::External ||
+        (!pixels.IsEmpty() && !PixelsMatch(desc, pixels)) ||
         (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
          (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {

@@ -10,7 +10,8 @@ namespace prefab_editor_archetypes {
 
 constexpr LogCategory LogPrefabEditorArchetypes{"Prefab"};
 
-Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, void* user) noexcept {
+Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, AssetDiagnostic* failure,
+                                                 void* user) noexcept {
     using Out = Result<SharedPtr<const PrefabArchetype>>;
     const PrefabEditorArchetypes* source = static_cast<const PrefabEditorArchetypes*>(user);
     if (source == nullptr || source->set == nullptr || source->cache == nullptr ||
@@ -23,7 +24,7 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, void* user) noex
     if (const EditorPackageInfo* info = set.Find(asset)) {
         package = info->package;
     } else {
-        auto opened = set.Open(asset, nullptr, nullptr);
+        auto opened = set.Open(asset, nullptr, failure);
         if (!opened) {
             return Out::Failure(opened.Error());
         }
@@ -50,6 +51,8 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, void* user) noex
                        "Asset {Asset} placed as a prefab is not a prefab; the placement cannot be "
                        "expanded",
                        asset.value);
+            return FailAsset<SharedPtr<const PrefabArchetype>>(
+                failure, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, asset);
         }
 
         return Out::Failure(borrowed.Error());
@@ -67,7 +70,7 @@ Result<SharedPtr<const PrefabArchetype>> Resolve(AssetId asset, void* user) noex
 
     return GetPrefabArchetype(*source->cache, *source->allocator, *source->types,
                               ClassDefaultsConfiguration::Editor, *ownerPointer.Value(),
-                              *assetPointer.Value(), asset);
+                              *assetPointer.Value(), asset, failure);
 }
 
 } // namespace prefab_editor_archetypes

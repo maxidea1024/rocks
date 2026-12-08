@@ -736,6 +736,38 @@ TEST(Renderer_AmbientOcclusionReconstructNormal) {
         }
     }
 
+    // view 사각형이 extent 안쪽(min (4, 4), 크기 8)이어도 ndc는 사각형 기준이다(sv − viewRectMin).
+    // viewRectMin을 빼먹거나 크기를 extent로 잡으면 위치가 선형으로 어긋나 법선이 기운다.
+    constexpr int32 OffsetRectMin = 4;
+    constexpr int32 OffsetRectSize = 8;
+    inputs.invRenderSize =
+        Vec2(1.0f / static_cast<float>(OffsetRectSize), 1.0f / static_cast<float>(OffsetRectSize));
+    inputs.viewRectMin = Vec2(static_cast<float>(OffsetRectMin), static_cast<float>(OffsetRectMin));
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            const double ndcX = (x - OffsetRectMin + 0.5) / OffsetRectSize * 2.0 - 1.0;
+            const double ndcY = 1.0 - (y - OffsetRectMin + 0.5) / OffsetRectSize * 2.0;
+            const double z = offset / (normal[0] * ndcX + normal[1] * ndcY + normal[2]);
+            depth[static_cast<usize>(y) * SceneSide + static_cast<usize>(x)] =
+                static_cast<float>(NearPlane / z);
+        }
+    }
+
+    for (const IntVec2 pixel : {IntVec2(5, 6), IntVec2(8, 8), IntVec2(10, 10)}) {
+        float reconstructed[3] = {};
+        render::ReconstructAmbientOcclusionNormal(inputs, pixel, reconstructed);
+        const float size = platform::PlatformMath::Sqrt(reconstructed[0] * reconstructed[0] +
+                                                        reconstructed[1] * reconstructed[1] +
+                                                        reconstructed[2] * reconstructed[2]);
+        REQUIRE(size > 0.0f);
+        for (int32 axis = 0; axis < 3; ++axis) {
+            CHECK(math::Abs(reconstructed[axis] / size - static_cast<float>(normal[axis])) <=
+                  1.0e-4f);
+        }
+    }
+
+    FillClipToTranslatedWorld(inputs, 1.0);
+
     // 단차: 왼쪽 절반 깊이 500, 오른쪽 1000(둘 다 카메라를 마주 본다). 경계 양쪽 픽셀은 같은 면
     // 이웃의 차분(0)을 골라 (0, 0, −1)이다.
     for (int32 y = 0; y < SceneSide; ++y) {

@@ -534,7 +534,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
                 "at or above the material AO (product)"
               : "the material occlusion frame has enough pixels where min(GBuffer AO, screen "
                 "AO) is the material AO");
-    check(brighter == 0, "screen ambient occlusion never brightens the Deferred scene color");
+    check(brighter == 0, "screen ambient occlusion never brightens the scene color");
     check(occludedEnough && darkened >= MinDarkenedPixels,
           "screen ambient occlusion occludes and darkens enough sky lit pixels");
 }

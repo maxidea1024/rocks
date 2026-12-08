@@ -70,7 +70,8 @@ struct PrefabPlacementInputs {
 // 수명: PrefabLevelPlacements보다 먼저 없앤다. sync 몫 실행 중에 없애지 않는다(ClearSync Fatal).
 class ROCKS_PREFABEDITOR_API PrefabPlacementSync {
 public:
-    // placements에 sync 몫을 둔다. 오류: 할당 실패.
+    // placements에 sync 몫을 둔다. 오류: sync 몫 실행 중 Busy, 이미 다른 몫이 있음 AlreadyExists
+    // (PrefabLevelPlacements::SetSync), 할당 실패. 실패하면 placements의 몫은 그대로다.
     static Result<UniquePtr<PrefabPlacementSync>>
     Create(Allocator& allocator, PrefabLevelPlacements& placements,
            const PrefabPlacementInputs& inputs = {}) noexcept;
@@ -89,6 +90,16 @@ public:
     // 기본 대응표 콜백이다(이 객체를 가리킨다).
     PrefabNodeGuids Guids() noexcept;
 
+    // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
+    // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소를 out 끝에
+    // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. 오류: CollectInstances·fill·
+    // CapturePrefabPlacement의 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   Array<InstancedStruct<>> preview(allocator);
+    //   if (auto made = sync->Collect(level, preview); !made) { return made; }
+    Result<void> Collect(ObjectHandle level, Array<InstancedStruct<>>& out) noexcept;
+
 private:
     static Result<void> OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
                                Array<InstancedStruct<>>& out, void* user) noexcept;
@@ -98,6 +109,8 @@ private:
     PrefabLevelPlacements* placements_ = nullptr;
     PrefabPlacementInputs inputs_;
     HashMap<ObjectHandle, Guid> guids_;
+    // SetSync가 성공했는지다(소멸은 자기 몫만 지운다).
+    bool set_ = false;
 };
 
 } // namespace rocks

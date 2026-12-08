@@ -3,18 +3,21 @@
 #include <Audio/WaveTableSampler.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <AudioAssets/WaveTableBankData.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
 #include <SoundGraph/SoundGraphServices.h>
 #include <TestSupport/Test.h>
 
-// AU10f10e1·e2 WaveTable 노드 시험이다(Docs/Design/AudioSystem 3.57.47절 — UE 5.8 의미, 결함 고침):
+// AU10f10e WaveTable 노드 시험이다(Docs/Design/AudioSystem 3.57.47절 — UE 5.8 의미, 결함 고침):
 // Evaluate(보간 셋·Input 자르기·Hold 끝 구간·phase 1·Interpolation 자르기·유한하지 않은 입력·빈
 // 표), Bank Evaluate(섞기·감기·음수 Index·음수 Input frac 감기·단극 자르기·캐시·bank 바뀜·빈
 // bank), Get(복사 없음·섞은 표·finalValue·감기·FixedSampleRate·entry 하나·캐시·빈 bank·스냅숏
 // 버퍼·버퍼 초과 계수·Reset), Envelope(경사 값·Mode 넷·끝 frame·Loop·정수배 Duration·Stop·Pause·
-// 빈 표·Duration 하한).
+// 빈 표·Duration 하한·Duration 줄임), Oscillator(블록당 주기·이어짐·Sync·Phase Modulator·Play·
+// Stop·위상 유지·빈 표), Player(one-shot 끝·재시작·Pitch Shift·FixedSampleRate 비·Loop·Stop frame·
+// 같은 블록 Stop 뒤 Play·Index 감기·bank 없음).
 namespace sound_graph_wave_table_node_tests_file {
 
 using namespace sound_node_harness;
@@ -499,6 +502,29 @@ TEST(SoundGraph_WaveTableEnvelopeLoop) {
     CHECK(SameFrames(envelope.Finished(), {4}));
 }
 
+// 재생 중 Duration을 줄여 경과가 크게 넘치면 넘침이 블록보다 커 frame 0에 OnFinished 하나다. Loop는
+// 한 번에 감고(4 블록 mod 1.5 = 1) 다음 블록은 0.5 블록 넘쳐 frame 128에 다시 감는다.
+TEST(SoundGraph_WaveTableEnvelopeShortened) {
+    for (const bool loop : {false, true}) {
+        EnvelopeFixture envelope(loop ? audio::WaveTableSingleSampleMode::Loop
+                                      : audio::WaveTableSingleSampleMode::Zero);
+        envelope.node.TriggerIn(EnvelopePlay).Add(0);
+        (void)envelope.Run();
+        (void)envelope.Run();
+        (void)envelope.Run();
+        envelope.node.SetTime(EnvelopeDuration, BlockSeconds * 1.5);
+        (void)envelope.Run();
+        CHECK(SameFrames(envelope.Finished(), {0}));
+        // Loop: 경과 4 블록을 1.5로 감은 1 블록(위치 2/3), 아니면 정지 값이다.
+        CHECK(Near(envelope.Run(), loop ? 2.0f / 3.0f : 0.0f));
+        if (loop) {
+            CHECK(SameFrames(envelope.Finished(), {SoundGraphBlockFrames / 2}));
+        } else {
+            CHECK(!envelope.Finished().IsTriggered());
+        }
+    }
+}
+
 // Stop: 같은 frame이면 Stop이 이기고(서 있으면 OnFinished 없음), 산 envelope은 Stop frame에
 // 끝난다. 같은 블록에서 Stop 뒤 Play면 재생이다. Duration은 블록 시간보다 짧지 않다.
 TEST(SoundGraph_WaveTableEnvelopeStop) {
@@ -524,6 +550,23 @@ TEST(SoundGraph_WaveTableEnvelopeStop) {
     CHECK(Near(envelope.Run(), 0.0f));
     CHECK(SameFrames(envelope.Finished(), {LastBlockFrame}));
     CHECK(Near(envelope.Run(), 1.0f));
+    // NaN·음수 Duration도 블록 시간이다.
+    const double largest = NumericLimits<double>::Max();
+    const double infinity = largest * 2.0;
+    for (const double duration : {infinity - infinity, -1.0}) {
+        envelope.node.SetTime(EnvelopeDuration, duration);
+        envelope.node.TriggerIn(EnvelopePlay).Add(0);
+        CHECK(Near(envelope.Run(), 0.0f));
+        CHECK(SameFrames(envelope.Finished(), {LastBlockFrame}));
+    }
+
+    // 빈 표에서 Play(frame 37)는 frame 0에 끝난다(UE와 같다).
+    envelope.node.SetTime(EnvelopeDuration, BlockSeconds * EnvelopeBlocks);
+    envelope.node.SetWaveTable(EnvelopeTable, SoundWaveTableView{});
+    envelope.node.TriggerIn(EnvelopePlay).Add(37);
+    CHECK(Near(envelope.Run(), 1.0f));
+    CHECK(SameFrames(envelope.Finished(), {0}));
+    envelope.node.SetWaveTable(EnvelopeTable, SoundWaveTableView::From(envelope.table.View()));
 
     // 빈 표: 산 envelope은 frame 0에 끝난다.
     envelope.node.SetTime(EnvelopeDuration, BlockSeconds * EnvelopeBlocks);
@@ -536,8 +579,9 @@ TEST(SoundGraph_WaveTableEnvelopeStop) {
     CHECK(!envelope.Finished().IsTriggered());
 }
 
-// Pause: 산 envelope에서 뒤집고 멈춘 동안 마지막 값이다. 멈춘 채 Stop은 그 블록부터 정지 값(UE는
-// 한 블록 앞 값), 같은 블록 Play 뒤 Pause는 시작 값(UE는 정지 값)이고, Play 앞 Pause는 무시한다.
+// Pause: 산 envelope에서 뒤집고 멈춘 동안 내내 마지막 값이다(UE는 둘째 블록부터 정지 값 — 고침).
+// 멈춘 채 Stop은 그 블록부터 정지 값(UE와 같음), 같은 블록 Play 뒤 Pause는 시작 값(UE는 정지
+// 값)이고, Play 앞 Pause는 무시한다.
 TEST(SoundGraph_WaveTableEnvelopePause) {
     EnvelopeFixture envelope(audio::WaveTableSingleSampleMode::Zero);
     envelope.node.TriggerIn(EnvelopePause).Add(1);
@@ -574,6 +618,220 @@ TEST(SoundGraph_WaveTableEnvelopePause) {
     CHECK(Near(envelope.Run(), 0.5f));
     // 색인 4/3.7 = 1.08: 0.5와 1.0 사이.
     CHECK(Near(envelope.Run(), 0.5f + static_cast<float>(4.0 / EnvelopeBlocks - 1.0) * 0.5f));
+}
+
+namespace {
+
+// Oscillator·Player 핀이다.
+constexpr uint32 OscillatorPlay = 0;
+constexpr uint32 OscillatorStop = 1;
+constexpr uint32 OscillatorTable = 2;
+constexpr uint32 OscillatorSync = 3;
+constexpr uint32 OscillatorFrequency = 4;
+constexpr uint32 OscillatorPhase = 5;
+constexpr uint32 PlayerPlay = 0;
+constexpr uint32 PlayerStop = 1;
+constexpr uint32 PlayerBank = 3;
+constexpr uint32 PlayerIndex = 4;
+constexpr uint32 PlayerPitch = 5;
+constexpr uint32 PlayerLoop = 6;
+constexpr uint32 PlayerOut = 0;
+constexpr uint32 PlayerFinished = 1;
+// 블록마다 반 주기인 주파수다(48 kHz·256 frame에서 93.75 Hz — 4표본 표의 색인 1/128씩).
+constexpr float HalfCyclePerBlock = static_cast<float>(audio::DefaultMixSampleRate) /
+                                    static_cast<float>(SoundGraphBlockFrames) / 2.0f;
+// one-shot이 둘째 블록 frame 44에 끝나는 표본 수다(색인 1씩 — 256 + 44).
+constexpr uint32 LongEntrySamples = SoundGraphBlockFrames + 44;
+constexpr uint32 LongEntryEnd = 44;
+
+const float RampSamples[] = {0.0f, 0.25f, 0.5f, 0.75f};
+
+bool Silent(const float* out, uint32 from, uint32 to) noexcept {
+    for (uint32 frame = from; frame < to; ++frame) {
+        if (out[frame] != 0.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// Oscillator: 처음은 멈춤, Play(블록 단위)부터 freq·블록 frame/표본률 주기로 표를 돌고 다음 블록에
+// 이어진다. Sync frame은 처음부터, Phase Modulator는 표 길이 비율로 민다.
+TEST(SoundGraph_WaveTableOscillator) {
+    SystemAllocator allocator;
+    audio::WaveTableData table(allocator);
+    REQUIRE(table.Assign(audio::WaveTableBitDepth::Float, Span<const float>(RampSamples), 0.0f));
+    NodeHarness node("Sound.WaveTableOscillator", SoundNodeSettings{});
+    CHECK(node.Layout().inputs[OscillatorFrequency].defaultValue.floatValue == 440.0f);
+    node.SetWaveTable(OscillatorTable, SoundWaveTableView::From(table.View()));
+    node.SetFloat(OscillatorFrequency, HalfCyclePerBlock);
+    node.Run();
+    CHECK(Silent(node.AudioOut(0), 0, SoundGraphBlockFrames));
+
+    node.TriggerIn(OscillatorPlay).Add(10);
+    node.Run();
+    // 색인 frame/128: frame 64는 0.5 → 0.125.
+    CHECK(Near(node.AudioOut(0)[0], 0.0f));
+    CHECK(Near(node.AudioOut(0)[64], 0.125f));
+    node.Run();
+    CHECK(Near(node.AudioOut(0)[0], 0.5f));
+
+    // Sync frame 100에서 처음부터 읽는다.
+    node.TriggerIn(OscillatorSync).Add(100);
+    node.Run();
+    CHECK(Near(node.AudioOut(0)[100], 0.0f));
+    CHECK(Near(node.AudioOut(0)[164], 0.125f));
+
+    // Stop(같은 frame Play면 Stop)은 무음이고 위상은 그대로다.
+    node.TriggerIn(OscillatorPlay).Add(20);
+    node.TriggerIn(OscillatorStop).Add(20);
+    node.Run();
+    CHECK(Silent(node.AudioOut(0), 0, SoundGraphBlockFrames));
+    node.Run();
+    CHECK(Silent(node.AudioOut(0), 0, SoundGraphBlockFrames));
+    // 앞 블록 끝 색인 = (256 − 100)/128.
+    node.TriggerIn(OscillatorPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(0)[0], 0.25f * 156.0f / 128.0f));
+
+    // Phase Modulator 0.25는 색인 1을 민다.
+    NodeHarness modulated("Sound.WaveTableOscillator", SoundNodeSettings{});
+    modulated.SetWaveTable(OscillatorTable, SoundWaveTableView::From(table.View()));
+    modulated.SetFloat(OscillatorFrequency, HalfCyclePerBlock);
+    for (uint32 frame = 0; frame < SoundGraphBlockFrames; ++frame) {
+        modulated.AudioIn(OscillatorPhase)[frame] = 0.25f;
+    }
+
+    modulated.TriggerIn(OscillatorPlay).Add(0);
+    modulated.Run();
+    CHECK(Near(modulated.AudioOut(0)[0], 0.25f));
+
+    // 빈 표는 무음이다.
+    modulated.SetWaveTable(OscillatorTable, SoundWaveTableView{});
+    modulated.Run();
+    CHECK(Silent(modulated.AudioOut(0), 0, SoundGraphBlockFrames));
+}
+
+// Player: entry를 2^(pitch/12)·(bank 표본률/장치 표본률) 비로 한 번 읽고(one-shot) 끝 frame부터
+// 무음· On Finished다. Play는 처음부터 다시(UE는 끝난 one-shot을 다시 못 낸다 — 고침), Loop는
+// 감는다.
+TEST(SoundGraph_WaveTablePlayer) {
+    SystemAllocator allocator;
+    auto bank = MakeBank(allocator, audio::WaveTableSampleMode::FixedResolution, true);
+    REQUIRE(bank);
+    REQUIRE(AddEntry(*bank, audio::WaveTableBitDepth::Float, Span<const float>(RampSamples), 0.0f));
+    NodeHarness node("Sound.WaveTablePlayer", SoundNodeSettings{});
+    node.SetWaveTableBank(PlayerBank, bank.Get());
+    node.TriggerIn(PlayerPlay).Add(30);
+    node.Run();
+    const float* out = node.AudioOut(PlayerOut);
+    CHECK(Near(out[1], 0.25f));
+    CHECK(Near(out[3], 0.75f));
+    CHECK(Silent(out, 4, SoundGraphBlockFrames));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {4}));
+    node.Run();
+    CHECK(Silent(node.AudioOut(PlayerOut), 0, SoundGraphBlockFrames));
+    CHECK(!node.TriggerOut(PlayerFinished).IsTriggered());
+
+    // 끝난 뒤 Play는 처음부터 다시 낸다.
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[1], 0.25f));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {4}));
+
+    // Pitch Shift ±12는 두 배·절반 속도다.
+    node.SetFloat(PlayerPitch, 12.0f);
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[1], 0.5f));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {2}));
+    node.SetFloat(PlayerPitch, -12.0f);
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[1], 0.125f));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {8}));
+
+    // FixedSampleRate bank(24 kHz)는 장치 표본률 비 1/2이다.
+    auto rated = MakeBank(allocator, audio::WaveTableSampleMode::FixedSampleRate, true);
+    REQUIRE(rated);
+    rated->sampleRate = audio::DefaultMixSampleRate / 2;
+    REQUIRE(
+        AddEntry(*rated, audio::WaveTableBitDepth::Float, Span<const float>(RampSamples), 0.0f));
+    node.SetFloat(PlayerPitch, 0.0f);
+    node.SetWaveTableBank(PlayerBank, rated.Get());
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[1], 0.125f));
+
+    // Loop는 끝나지 않고 감는다.
+    node.SetWaveTableBank(PlayerBank, bank.Get());
+    node.SetBool(PlayerLoop, true);
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[5], 0.25f));
+    CHECK(!node.TriggerOut(PlayerFinished).IsTriggered());
+}
+
+// Player Stop: 재생 중 Stop frame부터 무음·그 frame에 On Finished(frame 0도 지운다 — UE는 아니다),
+// 같은 블록 Stop 뒤 Play는 재생(지우지 않음), 서 있으면 On Finished 없음. one-shot이 Stop 전에
+// 끝나면 그 frame이다. Index는 절댓값을 entry 수로 감고, bank가 없으면 무음이다.
+TEST(SoundGraph_WaveTablePlayerStop) {
+    SystemAllocator allocator;
+    auto bank = MakeBank(allocator, audio::WaveTableSampleMode::FixedResolution, true);
+    REQUIRE(bank);
+    REQUIRE(AddEntry(*bank, audio::WaveTableBitDepth::Float, Span<const float>(RampSamples), 0.0f));
+    REQUIRE(AddFilled(allocator, *bank, LongEntrySamples, 0.5f));
+    NodeHarness node("Sound.WaveTablePlayer", SoundNodeSettings{});
+    node.SetWaveTableBank(PlayerBank, bank.Get());
+    node.SetBool(PlayerLoop, true);
+    node.TriggerIn(PlayerStop).Add(9);
+    node.Run();
+    CHECK(!node.TriggerOut(PlayerFinished).IsTriggered());
+
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    node.TriggerIn(PlayerStop).Add(0);
+    node.Run();
+    CHECK(Silent(node.AudioOut(PlayerOut), 0, SoundGraphBlockFrames));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {0}));
+
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    node.TriggerIn(PlayerStop).Add(3);
+    node.TriggerIn(PlayerPlay).Add(9);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[5], 0.25f));
+    CHECK(!node.TriggerOut(PlayerFinished).IsTriggered());
+    node.TriggerIn(PlayerStop).Add(100);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[97], 0.25f));
+    CHECK(Silent(node.AudioOut(PlayerOut), 100, SoundGraphBlockFrames));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {100}));
+
+    // Index −3 → |−3| mod 2 = 1(긴 entry): one-shot이 둘째 블록 frame 44에 끝나고 Stop(100)보다
+    // 앞이다.
+    node.SetBool(PlayerLoop, false);
+    node.SetInt(PlayerIndex, -3);
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[200], 0.5f));
+    node.TriggerIn(PlayerStop).Add(100);
+    node.Run();
+    CHECK(Near(node.AudioOut(PlayerOut)[LongEntryEnd - 1], 0.5f));
+    CHECK(Silent(node.AudioOut(PlayerOut), LongEntryEnd, SoundGraphBlockFrames));
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {LongEntryEnd}));
+
+    // bank가 없으면 무음이고 Stop은 그 frame에 On Finished다.
+    node.TriggerIn(PlayerPlay).Add(0);
+    node.SetWaveTableBank(PlayerBank, nullptr);
+    node.Run();
+    CHECK(Silent(node.AudioOut(PlayerOut), 0, SoundGraphBlockFrames));
+    node.TriggerIn(PlayerStop).Add(50);
+    node.Run();
+    CHECK(SameFrames(node.TriggerOut(PlayerFinished), {50}));
 }
 
 } // namespace sound_graph_wave_table_node_tests_file

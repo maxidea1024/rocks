@@ -1,5 +1,6 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <ReflectionText/TextDiagnostics.h>
@@ -213,6 +214,24 @@ Result<void> EditorAssetSession::CloseForReimport(AssetId owner, bool discardCha
         }
     }
 
+    // 주 출력을 EditorOnly로 참조하는 열린 dirty 패키지는 서비스 원소 재임포트 전파가 Busy로
+    // 거부한다 — 같은 dirty 검사·닫기에 넣는다(개정 5).
+    Array<const AssetIndexEntry*> editorOnly(*allocator_);
+    if (auto listed = service_->Index().Referencers(
+            owner, DependencyKindBit(PackageDependencyKind::EditorOnly), editorOnly);
+        !listed) {
+        return listed;
+    }
+
+    for (const AssetIndexEntry* entry : editorOnly) {
+        const EditorPackageInfo* info = Packages().Find(entry->id);
+        if (info != nullptr && info->dirty) {
+            if (auto pushed = ids.TryPushBack(entry->id); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
     return ClosePackages(ids.View(), discardChanges, report);
 }
 
@@ -282,9 +301,13 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
         return Result<void>::Failure(scope.Error());
     }
 
-    // 열린 출력을 먼저 닫는다(서비스는 열린 출력을 Busy로 거부한다). 색인에 없거나 같은 경로 키
-    // 둘이면 서비스가 진단한다.
+    // 서비스가 거부할 재임포트를 먼저 보고(편집을 버리지 않게), 열린 출력을 닫는다(서비스는 열린
+    // 출력을 Busy로 거부한다). 색인에 없거나 같은 경로 키 둘이면 서비스가 진단한다.
     if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
+        if (auto checked = CheckReimportable(*entry.Value(), newSource, report); !checked) {
+            return checked;
+        }
+
         if (auto closed = CloseForReimport(entry.Value()->id, discardChanges, report); !closed) {
             return closed;
         }
@@ -301,6 +324,18 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
                     : Span<const AssetImportSourceInput>(),
             {}, diagnostics, result, &report.warnings, &report.diagnostic, replace);
         !reimported) {
+        // 사전 검사 뒤 열린 dirty 패키지가 막았으면(진단 없는 Busy) 편집 버리기를 물을 수 있게
+        // 알린다(쓰기 잠금으로 오분류하지 않게).
+        const AssetId blocker = report.diagnostic.asset;
+        if (reimported.Error() == ErrorCode::Busy &&
+            report.diagnostic.code == AssetDiagnosticCode::None && !blocker.IsNull()) {
+            if (const EditorPackageInfo* info = Packages().Find(blocker);
+                info != nullptr && info->dirty) {
+                report.id = blocker;
+                report.unsavedEdits = true;
+            }
+        }
+
         return reimported;
     }
 
@@ -309,6 +344,80 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
                      "The reimport of '{Path}' succeeded but its result could not be reported "
                      "({Error})",
                      target.Value().Text(), ErrorCodeName(taken.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
+                                                   StringView newSource,
+                                                   AssetOperationReport& report) noexcept {
+    const AssetId id = main.id;
+    auto refuse = [&report, id](AssetDiagnosticCode code, ErrorCode error,
+                                AssetId related = AssetId{}) noexcept {
+        report.id = id;
+        report.diagnostic.code = code;
+        report.diagnostic.error = error;
+        report.diagnostic.asset = id;
+        report.diagnostic.related = related;
+        return Result<void>::Failure(error);
+    };
+
+    // 서비스 PrepareReimport와 같은 순서·진단이다.
+    if (main.duplicateId) {
+        return refuse(AssetDiagnosticCode::DuplicateAssetId, ErrorCode::AlreadyExists);
+    }
+
+    if (main.readOnly) {
+        return refuse(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+    }
+
+    const AssetIndexImportSummary& summary = main.importRecord;
+    if (!summary.present || summary.owner != id) {
+        return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                      summary.present ? summary.owner : AssetId{});
+    }
+
+    const AssetImporter* importer = importers_->FindById(summary.importerId);
+    if (importer == nullptr) {
+        return refuse(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported);
+    }
+
+    if (summary.importerVersion > importer->Info().version) {
+        return refuse(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+    }
+
+    // 원본이 있는지 본다(내용은 서비스가 읽는다). 새 원본은 그 파일, 아니면 기록 원본이다.
+    if (!newSource.IsEmpty()) {
+        bool exists = false;
+        if (auto checked = files_->FileExists(newSource.Data(), newSource.ByteCount(), exists);
+            !checked) {
+            return refuse(AssetDiagnosticCode::InvalidSource, FileErrorCode(checked));
+        }
+
+        return exists ? Result<void>::Success()
+                      : refuse(AssetDiagnosticCode::MissingSource, ErrorCode::NotFound);
+    }
+
+    AssetImportStatus status(*allocator_);
+    if (auto shown = service_->ImportStatus(main.path.View(), status, nullptr, &report.diagnostic,
+                                            AssetImportSourceCheck::Presence);
+        !shown) {
+        report.id = id;
+        return shown;
+    }
+
+    for (usize index = 0; index < status.sources.Size(); ++index) {
+        const AssetImportSourceStatus& source = status.sources[index];
+        if (source.state == AssetDiagnosticCode::None) {
+            continue;
+        }
+
+        const ErrorCode error =
+            source.error != ErrorCode::None ? source.error : ErrorCode::NotFound;
+        auto refused = refuse(source.state, error);
+        report.diagnostic.detail = index;
+        return refused;
     }
 
     return Result<void>::Success();
