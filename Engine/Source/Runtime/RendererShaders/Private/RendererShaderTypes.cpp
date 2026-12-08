@@ -27,6 +27,7 @@ constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.r
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
@@ -36,6 +37,7 @@ constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDowns
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
+constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -405,6 +407,33 @@ constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
     MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
                                 "SkyAerialPerspectiveVolumeCompute");
 
+// sky light capture CS 넷(30.2절 RS7a1 — 정점 입력 축·퍼뮤테이션 없음, 모든 형식)이다. capture는
+// SkyAtmosphere·Fog 상수(capture 위치 값)와 대기 LUT를, 축소·필터·SH는 cube 원본과 대상을 쓴다.
+constexpr shader::ShaderParameterLayout SkyLightCaptureLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightPassConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyLightCaptureCompute(shader::ShaderTypeName name,
+                                                            StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SkyLightCaptureSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyLightCaptureLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyCaptureComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCaptureComputeType, "SkyCaptureCompute");
+constexpr shader::ShaderTypeDesc SkyCubeDownsampleComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
+constexpr shader::ShaderTypeDesc SkyCubeFilterComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
+constexpr shader::ShaderTypeDesc SkyIrradianceComputeDesc =
+    MakeSkyLightCaptureCompute(SkyIrradianceComputeType, "SkyIrradianceCompute");
+
 constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -437,6 +466,8 @@ constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
     shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
 constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
+constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
+    shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakePostChainType(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
@@ -465,6 +496,12 @@ constexpr shader::ShaderTypeDesc BloomDownsampleComputeDesc =
 constexpr shader::ShaderTypeDesc BloomBlurComputeDesc =
     MakePostChainType(BloomBlurComputeType, BloomBlurSource, "BloomBlurCompute",
                       shader::ShaderStageCompute, BloomBlurLayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAAUpsampleComputeDesc = MakePostChainType(
+    PostTemporalAAUpsampleComputeType, PostTemporalAASource, "PostTemporalAAUpsampleCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAAMainComputeDesc = MakePostChainType(
+    PostTemporalAAMainComputeType, PostTemporalAASource, "PostTemporalAAMainCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
 constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
     PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
@@ -497,6 +534,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &SkyCaptureComputeDesc,
+                                                   &SkyCubeDownsampleComputeDesc,
+                                                   &SkyCubeFilterComputeDesc,
+                                                   &SkyIrradianceComputeDesc,
                                                    &PostHistogramComputeDesc,
                                                    &EyeAdaptationComputeDesc,
                                                    &CombineLutComputeDesc,
@@ -505,6 +546,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &BloomBlurComputeDesc,
                                                    &PostFxaaPixelDesc,
                                                    &PostUpscalePixelDesc,
+                                                   &PostTemporalAAUpsampleComputeDesc,
+                                                   &PostTemporalAAMainComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,

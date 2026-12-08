@@ -62,6 +62,12 @@ Result<SharedPtr<UserWidgetAnimation>> UserWidget::StartAnimation(ObjectRegistry
     if (!queued) {
         bound = player.Advance(0);
         if (!bound) {
+            // 첫 프레임이 일부를 넣고 실패했으면 되돌린다(시작하지 않았으므로 onEnded는 없다 —
+            // Docs/Design/UiToolkit 41.13절 5항).
+            if (player.applied_ && player.options_.restoreState) {
+                (void)player.Apply(true);
+            }
+
             active->Remove(&player);
             return Result<SharedPtr<UserWidgetAnimation>>::Failure(bound.Error());
         }

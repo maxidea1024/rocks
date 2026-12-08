@@ -22,12 +22,12 @@ namespace rocks::reflection_fixture {
 // struct, 참조 단위(B9i3c2)의 자리 — ObjectRef 필드(ReadOnly 포함)·정적 배열 원소·StructRefArray
 // 원소 멤버, 컨테이너 단위(B9i3c3)의 ObjectRefArray·ObjectRefMap과 그것을 담은 참조 struct를
 // 담는다.
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct AssignPoint {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 x = 0;
-    ROCKS_PROPERTY() int32 y = 0;
+    ROCKS_PROPERTY(ScriptWritable) int32 x = 0;
+    ROCKS_PROPERTY(ScriptWritable) int32 y = 0;
 };
 
 ROCKS_STRUCT(Atomic)
@@ -38,13 +38,13 @@ struct AssignAtom {
     ROCKS_PROPERTY() int32 b = 0;
 };
 
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct AssignInner {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 value = 0;
-    ROCKS_PROPERTY(ReadOnly) int32 fixed = 0;
-    ROCKS_PROPERTY() AssignPoint point;
+    ROCKS_PROPERTY(ScriptWritable) int32 value = 0;
+    ROCKS_PROPERTY(ReadOnly, ScriptReadOnly) int32 fixed = 0;
+    ROCKS_PROPERTY(ScriptWritable) AssignPoint point;
 };
 
 ROCKS_CLASS()

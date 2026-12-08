@@ -144,7 +144,7 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
         // 등록 시점에 자기 참조나 별칭이 아직 미등록일 수 있으므로 호출 시 각 레지스트리에서
         // 참조 타입을 확인한다. 서로 다른 GUID라도 같은 native 타입인 별칭은 허용한다.
         if (referencedType_ != TypeId{}) {
-            auto expected = registry_->Acquire(referencedType_);
+            auto expected = registry_->AcquireReferenceTarget(referencedType_);
             if (!expected) {
                 return Result<void>::Failure(expected.Error());
             }
@@ -153,7 +153,7 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
         }
 
         if (actual->value.type != TypeId{}) {
-            auto expected = registry.AcquireRegisteredType(access, actual->value.type);
+            auto expected = registry.AcquireReferenceTargetType(access, actual->value.type);
             if (!expected) {
                 return Result<void>::Failure(expected.Error());
             }
@@ -161,14 +161,11 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
             targetExpected = Move(expected.Value());
         }
 
-        target.sourceExpectedNative =
-            sourceExpected.IsValid() ? sourceExpected.Ops().nativeType : nullptr;
-        target.targetExpectedNative =
-            targetExpected.IsValid() ? targetExpected.Ops().nativeType : nullptr;
-        // 원본·대상 스키마의 기대 타입이 서로 다른 native면 참조 값을 조회하기 전에 거부한다(별칭은
-        // 같은 native라 통과한다). ValidateFieldWrite도 같은 검사를 한다.
-        if (target.sourceExpectedNative && target.targetExpectedNative &&
-            target.sourceExpectedNative != target.targetExpectedNative) {
+        target.sourceExpected = sourceExpected.IsValid() ? &sourceExpected : nullptr;
+        target.targetExpected = targetExpected.IsValid() ? &targetExpected : nullptr;
+        // 원본·대상 스키마의 기대 타입이 서로 다르면 참조 값을 조회하기 전에 거부한다(별칭은 같은
+        // native라 통과한다). ValidateFieldWrite도 같은 검사를 한다.
+        if (detail::ExpectedReferencesDiffer(target.sourceExpected, target.targetExpected)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
@@ -305,6 +302,16 @@ void ConstructWithoutContext(void*, Allocator&) noexcept {
                     "detail::ConstructValue");
 }
 
+bool ExpectedReferencesDiffer(const TypeLease* source, const TypeLease* target) noexcept {
+    if (source == nullptr || target == nullptr || source->Kind() != target->Kind()) {
+        return false;
+    }
+
+    return source->Kind() == TypeKind::Interface
+               ? source->Id() != target->Id()
+               : source->Ops().nativeType != target->Ops().nativeType;
+}
+
 Result<void> ValidateFieldWrite(const FieldWriteBinding& binding, const FieldWriteTarget& target,
                                 const FieldValue& value) noexcept {
     const ValueKind kind = binding.value.kind;
@@ -339,10 +346,11 @@ Result<void> ValidateFieldWrite(const FieldWriteBinding& binding, const FieldWri
 
     if (kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference) {
         // 서로 다른 GUID라도 같은 native 타입인 별칭은 허용한다. weak 참조도 쓰는 순간에는 같은
-        // Registry의 생존 객체여야 한다(죽으면 읽을 때 null이 되는 것은 그 뒤의 일이다).
-        const void* source = target.sourceExpectedNative;
-        const void* expected = target.targetExpectedNative;
-        if (source && expected && source != expected) {
+        // Registry의 생존 객체여야 한다(죽으면 읽을 때 null이 되는 것은 그 뒤의 일이다). 기대가
+        // 클래스와 interface로 섞이면 사전 거부 없이 값마다 둘 다 본다(f10-D2).
+        const TypeLease* source = target.sourceExpected;
+        const TypeLease* expected = target.targetExpected;
+        if (ExpectedReferencesDiffer(source, expected)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
@@ -350,8 +358,8 @@ Result<void> ValidateFieldWrite(const FieldWriteBinding& binding, const FieldWri
         // null(IsNull인 non-zero handle)도 null이다(쓰는 쪽이 ObjectHandle{}로 정규화한다).
         if (!value.reference.IsNull()) {
             // 선언 타입 또는 그 파생 타입 객체를 허용한다(SetReference와 같은 상속 규칙).
-            if (!target.referenced || (source && !target.referenced->IsNativeA(source)) ||
-                (expected && !target.referenced->IsNativeA(expected))) {
+            if (!target.referenced || (source && !target.referenced->SatisfiesReference(*source)) ||
+                (expected && !target.referenced->SatisfiesReference(*expected))) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
         }

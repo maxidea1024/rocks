@@ -27,12 +27,12 @@ struct LevelStripAccess;
 //   auto unloaded = world.DestroyLevel(dungeon.Value());   // 소속 Actor를 정리한 뒤 Level 회수
 //
 // 리플렉션(Docs/Design/ReflectionFoundations.ko.md 9.1절): WorldOnly 리플렉션 클래스다. 영속
-// 필드는 actors(소속 Actor 목록)·name이고 ReadOnly다(Spawn·정리는 World API로만 한다). World
-// 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체 그래프(graph v2 편의 API)로 Level을 저장할 수
-// 있지만 구조 시험용이다 — 부착 계층(parent·children)은 저장되지 않고, 로드한 객체는 World 장부
-// 밖이다(편입은 레벨 패키지 단계, EngineRuntime 문서 4.6절). 그래프에 native
-// 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은 Unsupported다. 저장 안전 지점은 Tick
-// 밖·파괴 대기 정리 뒤다.
+// 필드는 actors(소속 Actor 목록)·name이고 ReadOnly다(Spawn·정리는 World API로만 한다). 실행 중
+// 생성 목록 spawnedActors는 Transient다. World 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체
+// 그래프(graph v2 편의 API)로 Level을 저장할 수 있지만 구조 시험용이다 — 부착
+// 계층(parent·children)은 저장되지 않고, 로드한 객체는 World 장부 밖이다(편입은 레벨 패키지 단계,
+// EngineRuntime 문서 4.6절). 그래프에 native 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은
+// Unsupported다. 저장 안전 지점은 Tick 밖·파괴 대기 정리 뒤다.
 //
 // 객체 포인터는 World가 준 Borrow 범위에서만 쓴다. 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
@@ -40,7 +40,8 @@ class Level final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit Level(Allocator& allocator) noexcept : actors_(allocator), name_(allocator) {
+    explicit Level(Allocator& allocator) noexcept
+        : actors_(allocator), spawnedActors_(allocator), name_(allocator) {
     }
 
     // 소속 Actor handle 목록이다. 게임 World는 순서를 정하지 않는다(파괴가 끝 원소와 바꿔 뗀다 —
@@ -48,6 +49,13 @@ public:
     // LevelPackage 6.2절). 이 Level의 Borrow 범위에서만 쓰며 Spawn·정리 후 다시 얻는다.
     Span<const ObjectHandle> Actors() const noexcept {
         return actors_.View();
+    }
+
+    // 실행 중 생성(프리팹 spawn — World::AdoptActors)한 Actor handle 목록이다(Docs/Design/Prefab
+    // 12.2.1절). Transient라 저장하지 않고 GC 소유 간선 역할만 한다. 순서는 정하지 않는다(파괴가 끝
+    // 원소와 바꿔 뗀다). Actors()와 같이 Borrow 범위에서만 쓴다.
+    Span<const ObjectHandle> SpawnedActors() const noexcept {
+        return spawnedActors_.View();
     }
 
     StringView Name() const noexcept {
@@ -79,6 +87,10 @@ private:
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_PROPERTY(ReadOnly, Required, Name = "actors", MaxElements = 1048576)
     ObjectRefArray<Actor> actors_;
+    // 실행 중 생성한 Actor다(저장하지 않는다 — 레벨 저장의 집합 밖 강한 참조가 되지 않게, Prefab
+    // 3.3절 9항).
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "spawnedActors", MaxElements = 1048576)
+    ObjectRefArray<Actor> spawnedActors_;
     // 표시 이름이다(편집·경로 쓰기는 setter — Docs/Design/WorldEditing.ko.md 3.2절).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "name", Edit, Category = "Level",
                    Help = "Display name of the level.")

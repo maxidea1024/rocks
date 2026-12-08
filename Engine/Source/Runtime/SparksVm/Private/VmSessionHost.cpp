@@ -62,11 +62,259 @@ void VmSession::ReleaseInitialValues(VmInitialValues& values) noexcept {
         buffer = nullptr;
     }
 
+    for (VmBuffer*& buffer : values.componentBuffers) {
+        execution_.Release(buffer);
+        buffer = nullptr;
+    }
+
     values.scalars.Clear();
     values.refs.Clear();
     values.buffers.Clear();
+    values.components.Clear();
+    values.componentWrites.Clear();
+    values.componentValues.Clear();
+    values.componentBuffers.Clear();
     values.module = nullptr;
     values.classIndex = NoBytecodeIndex;
+}
+
+bool VmSession::DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall& call) noexcept {
+    if (write >= values.componentWrites.Size()) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    call = VmHostCall();
+    call.execution_ = &execution_;
+    call.binding_ = entry.binding;
+    if (entry.bank == static_cast<uint8>(BytecodeBank::Scalar)) {
+        call.scalars_ = Span<uint64>(values.componentValues.Data() + entry.at, entry.slots);
+    } else if (entry.bank == static_cast<uint8>(BytecodeBank::Ref)) {
+        call.refs_ = Span<uint64>(values.componentValues.Data() + entry.at, entry.slots);
+    } else {
+        call.buffers_ = Span<VmBuffer*>(values.componentBuffers.Data() + entry.at, entry.slots);
+    }
+
+    return true;
+}
+
+bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
+                                     uint32& classIndex) const noexcept {
+    if (write >= values.componentWrites.Size()) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    if (!entry.local || entry.draft >= values.components.Size()) {
+        return false;
+    }
+
+    const VmLinkedModule* module = values.components[entry.draft].module;
+    if (module == nullptr || entry.ref >= module->localFields_.Size()) {
+        return false;
+    }
+
+    classIndex = module->localFields_[entry.ref].classIndex;
+    return classIndex != NoBytecodeIndex;
+}
+
+bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept {
+    uint32 classIndex = NoBytecodeIndex;
+    if (!LocalDraftWriteClass(values, write, classIndex)) {
+        return false;
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    const VmLinkedModule::LocalField& local =
+        values.components[entry.draft].module->localFields_[entry.ref];
+    return !local.held && local.bank == entry.bank && local.slots == entry.slots;
+}
+
+Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
+                                             uint64 handle) noexcept {
+    uint32 classIndex = NoBytecodeIndex;
+    // 유지 자원 필드는 획득·해제 짝이 있어 기본값으로 두지 않는다(SL 필드 초기값이 낼 수 없다).
+    if (!LocalDraftWriteClass(values, write, classIndex) || !LocalDraftWriteFits(values, write)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const VmComponentWrite& entry = values.componentWrites[write];
+    const VmLinkedModule& module = *values.components[entry.draft].module;
+    const VmLinkedModule::LocalField& local = module.localFields_[entry.ref];
+    if (Find(handle) == NoBytecodeIndex) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    uint64* slots = nullptr;
+    VmBuffer** buffers = nullptr;
+    uint32 instance = NoBytecodeIndex;
+    uint32 where = 0;
+    if (!FieldSlots(handle, module, classIndex, entry.bank, local.offset, entry.slots, slots,
+                    buffers, instance, where) ||
+        instance == NoBytecodeIndex) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entry.bank == static_cast<uint8>(BytecodeBank::Buf)) {
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            if (!FitsInstanceMemory(instance, where + slot,
+                                    values.componentBuffers[entry.at + slot])) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+        }
+
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            VmBuffer* incoming = values.componentBuffers[entry.at + slot];
+            execution_.Retain(incoming);
+            VmBuffer* previous = buffers[slot];
+            buffers[slot] = incoming;
+            execution_.Release(previous);
+        }
+    } else {
+        for (uint32 slot = 0; slot < entry.slots; ++slot) {
+            slots[slot] = values.componentValues[entry.at + slot];
+        }
+    }
+
+    // 생성 인자는 소유자의 override다 — component 클래스 reload의 새 기본값이 덮지 않게 쓰기 bit를
+    // 세운다(SparksReload K5).
+    SetWrittenBits(instance, entry.bank, where, entry.slots);
+    return Result<void>::Success();
+}
+
+uint32 VmSession::DraftIndex(uint64 handle) const noexcept {
+    if (capture_ == nullptr || handle == 0) {
+        return NoBytecodeIndex;
+    }
+
+    for (usize index = 0; index < capture_->components.Size(); ++index) {
+        if (capture_->components[index].handle == handle) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return NoBytecodeIndex;
+}
+
+VmFaultKind VmSession::RecordDraftWrite(uint32 draft, const VmLinkedModule& link, uint32 ref,
+                                        bool local, uint32 bank, const uint64* values,
+                                        VmBuffer* const* buffers, uint32 slots,
+                                        ErrorCode& error) noexcept {
+    VmInitialValues& capture = *capture_;
+    // 초안은 만든 `$init` 안에서만 쓴다(필드 참조 번호는 초안 모듈의 것). 초안을 다른 초안의 값으로
+    // 두지 않는다.
+    if (capture.components[draft].module != &link) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    if (bank == static_cast<uint32>(BytecodeBank::Ref)) {
+        for (uint32 slot = 0; slot < slots; ++slot) {
+            if (DraftIndex(values[slot]) != NoBytecodeIndex) {
+                return VmFaultKind::ContractViolation;
+            }
+        }
+    }
+
+    const bool buffer = bank == static_cast<uint32>(BytecodeBank::Buf);
+    VmComponentWrite entry;
+    entry.draft = draft;
+    entry.ref = ref;
+    entry.binding = local ? 0 : link.hosts_[ref].id;
+    entry.local = local;
+    entry.bank = static_cast<uint8>(bank);
+    entry.slots = static_cast<uint8>(slots);
+    entry.at = static_cast<uint32>(buffer ? capture.componentBuffers.Size()
+                                          : capture.componentValues.Size());
+    if (auto reserved = capture.componentWrites.TryReserve(capture.componentWrites.Size() + 1);
+        !reserved) {
+        error = reserved.Error();
+        return VmFaultKind::None;
+    }
+
+    for (uint32 slot = 0; slot < slots; ++slot) {
+        if (buffer) {
+            if (auto pushed = capture.componentBuffers.TryPushBack(buffers[slot]); !pushed) {
+                error = pushed.Error();
+                return VmFaultKind::None;
+            }
+
+            execution_.Retain(buffers[slot]);
+        } else if (auto pushed = capture.componentValues.TryPushBack(values[slot]); !pushed) {
+            error = pushed.Error();
+            return VmFaultKind::None;
+        }
+    }
+
+    // 예약했으므로 실패하지 않는다.
+    static_cast<void>(capture.componentWrites.TryPushBack(entry));
+    return VmFaultKind::None;
+}
+
+bool VmSession::SealDrafts(VmInitialValues& values) noexcept {
+    for (VmComponentDraft& draft : values.components) {
+        uint32 found = NoBytecodeIndex;
+        for (usize at = 0; at < values.refs.Size(); ++at) {
+            if (values.refs[at] != draft.handle) {
+                continue;
+            }
+
+            if (found != NoBytecodeIndex) {
+                return false; // 두 자리
+            }
+
+            found = static_cast<uint32>(at);
+        }
+
+        if (found == NoBytecodeIndex) {
+            return false; // 필드에 두지 않은 초안
+        }
+
+        draft.refSlot = found;
+    }
+
+    for (const VmComponentDraft& draft : values.components) {
+        values.refs[draft.refSlot] = 0;
+    }
+
+    return true;
+}
+
+bool VmSession::SameDrafts(const VmInitialValues& left, const VmInitialValues& right) noexcept {
+    if (left.components.Size() != right.components.Size() ||
+        left.componentWrites.Size() != right.componentWrites.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.components.Size(); ++index) {
+        const VmComponentDraft& a = left.components[index];
+        const VmComponentDraft& b = right.components[index];
+        if (a.module != b.module || a.typeRef != b.typeRef || a.handle != b.handle ||
+            a.refSlot != b.refSlot) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.componentWrites.Size(); ++index) {
+        const VmComponentWrite& a = left.componentWrites[index];
+        const VmComponentWrite& b = right.componentWrites[index];
+        if (a.draft != b.draft || a.ref != b.ref || a.local != b.local || a.bank != b.bank ||
+            a.slots != b.slots) {
+            return false;
+        }
+
+        for (uint32 slot = 0; slot < a.slots; ++slot) {
+            const bool same =
+                a.bank == static_cast<uint8>(BytecodeBank::Buf)
+                    ? VmValuesSame(left.componentBuffers[a.at + slot],
+                                   right.componentBuffers[b.at + slot])
+                    : left.componentValues[a.at + slot] == right.componentValues[b.at + slot];
+            if (!same) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 Result<bool> VmSession::CaptureOnce(const VmLinkedModule& module, uint32 classIndex,
@@ -114,11 +362,13 @@ Result<bool> VmSession::CaptureOnce(const VmLinkedModule& module, uint32 classIn
     staging_.sizes[1] = static_cast<uint32>(values.refs.Size());
     staging_.sizes[2] = static_cast<uint32>(values.buffers.Size());
     capturing_ = true;
+    capture_ = &values;
     struct CloseStaging {
         VmSession& session;
         ~CloseStaging() noexcept {
             session.staging_ = Staging();
             session.capturing_ = false;
+            session.capture_ = nullptr;
         }
     } close{*this};
     const VmLinkedModule* modules[MaxBaseDepth] = {};
@@ -145,7 +395,8 @@ Result<bool> VmSession::CaptureOnce(const VmLinkedModule& module, uint32 classIn
         }
     }
 
-    return Result<bool>::Success(true);
+    // component 초안은 instance Ref 자리 정확히 하나에 놓여야 한다(EI2f9 f9-D3).
+    return Result<bool>::Success(SealDrafts(values));
 }
 
 Result<VmCaptureOutcome> VmSession::CaptureInitialValues(const VmLinkedModule& module,
@@ -188,6 +439,8 @@ Result<VmCaptureOutcome> VmSession::CaptureInitialValues(const VmLinkedModule& m
     for (usize at = 0; same && at < out.buffers.Size(); ++at) {
         same = VmValuesSame(out.buffers[at], again.buffers[at]);
     }
+
+    same = same && SameDrafts(out, again);
 
     ReleaseInitialValues(again);
     if (!second) {

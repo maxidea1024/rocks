@@ -21,8 +21,8 @@ struct ReloadTree {
 
     bool Make() noexcept {
         if (!tree.Make() ||
-            !tree.Write("Engine/Config/Render.json", R"({"RenderGraph": {"maxPasses": 10}})") ||
-            !tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 20}})") ||
+            !tree.Write("Engine/Config/Render.json5", R"({"RenderGraph": {"maxPasses": 10}})") ||
+            !tree.Write("Game/Config/Render.json5", R"({"RenderGraph": {"maxPasses": 20}})") ||
             !tree.Write("User/Game/Config/Game.json",
                         R"({"$version": 1, "Settings": {"game.input.sensitivity": 2}})")) {
             return false;
@@ -70,12 +70,12 @@ TEST(Config_HotReloadAppliesOnlyAtSyncPoint) {
     auto again = reloader.Start(false);
     CHECK(!again && again.Error() == ErrorCode::AlreadyExists);
 
-    REQUIRE(paths.tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 40}})"));
+    REQUIRE(paths.tree.Write("Game/Config/Render.json5", R"({"RenderGraph": {"maxPasses": 40}})"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 20 && reloader.LastReloadCount() == 0);
 
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json")); // 같은 표시는 하나
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5")); // 같은 표시는 하나
     CHECK(fixture.Graph().maxPasses == 20 && !context.HasPendingChanges());
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 40 && reloader.LastReloadCount() == 1);
@@ -99,29 +99,29 @@ TEST(Config_HotReloadKeepsValuesOnRejectAndUnsetsRemovedFile) {
     ConfigFileReloader reloader(context, platform::PhysicalFileSystem());
     REQUIRE(reloader.Start(false));
 
-    REQUIRE(paths.tree.Write("Game/Config/Render.json", "{\"RenderGraph\": {\"maxPasses\": "));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json"));
+    REQUIRE(paths.tree.Write("Game/Config/Render.json5", "{\"RenderGraph\": {\"maxPasses\": "));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 20 && reloader.LastReloadCount() == 0);
     CHECK(fixture.HasDiagnostic(ConfigDiagnosticCode::JsonSyntax));
 
     context.Diagnostics().Clear();
-    REQUIRE(paths.tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"unknown": 1}})"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json"));
+    REQUIRE(paths.tree.Write("Game/Config/Render.json5", R"({"RenderGraph": {"unknown": 1}})"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 20);
     CHECK(fixture.HasDiagnostic(ConfigDiagnosticCode::FieldValue, 0, 0,
                                 reflection_text::TextDiagnosticCode::UnknownProperty));
 
-    REQUIRE(paths.tree.Remove("Game/Config/Render.json"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json"));
+    REQUIRE(paths.tree.Remove("Game/Config/Render.json5"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 10 && reloader.LastReloadCount() == 1);
     const ConfigLayer engineOnly[] = {ConfigLayer::Engine};
     CHECK(fixture.SourcesAre("Render", "RenderGraph", "maxPasses", engineOnly));
 
-    REQUIRE(paths.tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 50}})"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json"));
+    REQUIRE(paths.tree.Write("Game/Config/Render.json5", R"({"RenderGraph": {"maxPasses": 50}})"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 50);
 }
@@ -139,9 +139,9 @@ TEST(Config_HotReloadPlatformUserAndOverflow) {
     ConfigFileReloader reloader(context, platform::PhysicalFileSystem());
     REQUIRE(reloader.Start(false));
 
-    REQUIRE(paths.tree.Write("Game/Config/Windows/Render.json",
+    REQUIRE(paths.tree.Write("Game/Config/Windows/Render.json5",
                              R"({"RenderGraph": {"maxPasses": 60}})"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Windows/Render.json"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Windows/Render.json5"));
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().maxPasses == 60);
     const ConfigLayer platformTop[] = {ConfigLayer::Engine, ConfigLayer::Project,
@@ -157,19 +157,21 @@ TEST(Config_HotReloadPlatformUserAndOverflow) {
     CHECK(context.Diagnostics().ErrorCount() == 0);
     CHECK(fixture.HasDiagnostic(ConfigDiagnosticCode::UnknownSetting));
 
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json.tmp"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Unknown.json"));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Mac/Render.json"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json5.tmp"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Unknown.json5"));
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Render.json")); // 층 파일은 .json5
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::User, "Game.json5"));     // 사용자 층은 .json
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Project, "Mac/Render.json5"));
     REQUIRE(reloader.NotifyChanged(ConfigFileRoot::User, "Windows/Render.json"));
     REQUIRE(context.Sync());
     CHECK(reloader.LastReloadCount() == 0);
 
     // 루트 전체: 엔진 파일 두 개를 바꾸고 표시 하나로 둘 다 다시 읽는다(없는 파일은 Unset이므로
     // 그 루트 branch 수 × 폴더 수만큼 센다).
-    REQUIRE(paths.tree.Write("Engine/Config/Render.json", R"({"RenderGraph": {"workers": 6}})"));
-    REQUIRE(paths.tree.Write("Engine/Config/Game.json", R"({"Gameplay": {"lives": 9}})"));
+    REQUIRE(paths.tree.Write("Engine/Config/Render.json5", R"({"RenderGraph": {"workers": 6}})"));
+    REQUIRE(paths.tree.Write("Engine/Config/Game.json5", R"({"Gameplay": {"lives": 9}})"));
     REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Engine, {}));
-    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Engine, "Render.json")); // 전체에 들어간다
+    REQUIRE(reloader.NotifyChanged(ConfigFileRoot::Engine, "Render.json5")); // 전체에 들어간다
     REQUIRE(context.Sync());
     CHECK(fixture.Graph().workers == 6 && fixture.Gameplay().lives == 9);
     CHECK(reloader.LastReloadCount() ==
@@ -204,7 +206,7 @@ TEST(Config_HotReloadWatcherEventReachesSyncPoint) {
     }
     REQUIRE(reloader.Start(true));
 
-    REQUIRE(paths.tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 70}})"));
+    REQUIRE(paths.tree.Write("Game/Config/Render.json5", R"({"RenderGraph": {"maxPasses": 70}})"));
     const uint64 deadline = platform::MonotonicNanoseconds() + 10000000000ull;
     bool applied = false;
     while (!applied && platform::MonotonicNanoseconds() < deadline) {

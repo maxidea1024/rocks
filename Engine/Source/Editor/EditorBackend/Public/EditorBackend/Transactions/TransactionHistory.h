@@ -52,6 +52,51 @@ struct TransactionLimits {
     usize maxSnapshotBytes = DefaultMaxTransactionSnapshotBytes;
 };
 
+// 강한 참조 끊기의 영수증이다(TransactionHistory::CutStrongReferences가 채우고 RevertCut이
+// 되돌린다 — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 c2 리뷰). 끊은 (owner,
+// 필드)와 끊기 전 기록을 가리킨다: 열린 Transaction에 새로 넣은 기록은 그 기록을, 첫 기록 규칙으로
+// Transaction이 받지 않은 기록은 영수증이 쥔다. 같은 열린 Transaction에서만 쓰고 그 Transaction보다
+// 먼저 부순다. 소유 스레드 전용이다.
+//
+// 사용 예(삭제 진입점):
+//   CutReceipt receipt(history.GetAllocator());
+//   auto cut = history.CutStrongReferences(doomed, &SkipLedger, &AcrossRoots, &context, &receipt);
+//   ...
+//   if (!snapshotted) { (void)history.RevertCut(receipt); }   // 끊기만 남지 않게
+class ROCKS_EDITORBACKEND_API CutReceipt {
+public:
+    explicit CutReceipt(Allocator& allocator) noexcept;
+
+    CutReceipt(const CutReceipt&) = delete;
+    CutReceipt& operator=(const CutReceipt&) = delete;
+
+    // 끊어 기록한 (owner, 필드) 수다(되돌리면 0).
+    usize Count() const noexcept {
+        return entries_.Size();
+    }
+
+private:
+    friend class TransactionHistory;
+
+    // 영수증 기록이 없음(Transaction 기록을 가리킨다)이다.
+    static constexpr usize NoSpare = static_cast<usize>(-1);
+
+    struct Entry {
+        ObjectHandle owner{};
+        Guid field{};
+        // spares_ 색인 또는 NoSpare(열린 값 단계의 기록).
+        usize spare = NoSpare;
+    };
+
+    Array<Entry> entries_;
+    Array<UniquePtr<UndoReferenceValue>> spares_;
+    // entries_와 같은 순서의 끊은 뒤 내용이다(찍지 못했으면 null — 되돌리기 전 hook 변경 감지).
+    Array<UniquePtr<UndoReferenceValue>> cutStates_;
+    // 기록이 든 값 단계와 열린 Transaction id다.
+    TransactionStep* step_ = nullptr;
+    uint64 transaction_ = 0;
+};
+
 // undo·redo를 지금 할 수 있는지와 아니면 그 이유다(메뉴 항목의 비활성 툴팁 — 15.7절).
 struct TransactionAvailability {
     bool allowed = false;
@@ -155,21 +200,64 @@ public:
         return registry_;
     }
 
+    // 기록부의 접근 문맥이다(명령 계층이 같은 문맥으로 검증·편집한다).
+    const ObjectAccessContext& Access() const noexcept {
+        return access_;
+    }
+
+    // 열린 범위 깊이다(0이면 열린 Transaction이 없다 — 명령 범위 규칙, 18.6절).
+    uint32 Depth() const noexcept {
+        return depth_;
+    }
+
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
     // InteractiveEdit Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
 
+    // 명령 진입 검사다(18.6절 1·2단계 — 명령 계층이 Transaction을 열기 전에 부른다). 코어 편집 진입
+    // 거부(CheckEditEntry — 스레드·문맥은 그 오류)를 먼저 보고, 적용 중·Registry undo 적용 중·기록
+    // 통지 중·열린 편집(관찰자 Before와 After 사이)은 Busy다. allowInteractive면 진행 중인
+    // InteractiveEdit와 그 열린 편집을 빼고 본다(끌기 자신의 갱신 — 18.6절 2단계 예외).
+    Result<void> CheckCommandEntry(bool allowInteractive = false) const noexcept;
+
+    // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
+    // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
+    // 칸이 남아 있는 동안 RecordStructural은 진입 검사를 다시 하지 않고(열린 Transaction만 본다)
+    // 할당하지 않는다(중첩 진입이 자리를 먼저 썼으면 늘린다). 남은 칸은 다음 기록이 쓴다. 오류:
+    // steps 0 InvalidArgument, CheckStructuralEntry의 오류, 할당 실패 OutOfMemory(아무것도 바꾸지
+    // 않는다).
+    Result<void> ReserveStructural(usize steps = 1) noexcept;
+    // 확보한 칸 steps개를 돌려놓는다(진입점이 확보 뒤 기록 없이 실패할 때 — 남은 칸이 다음 기록의
+    // 진입 검사를 건너뛰게 하지 않는다). 남은 칸보다 많으면 모두 버린다.
+    void CancelReservation(usize steps) noexcept;
+
     // 열린 Transaction 끝에 구조 단계를 더한다(앞 값 단계는 봉인되고 이후 편집은 새 값 단계를
-    // 연다). 같은 Transaction의 참조 기록 고정 중 step이 덮는 handle의 고정을 놓는다. 성공하면
+    // 연다). 기록부 전체에서 step이 덮는 handle의 고정을 놓고(참조 기록·다른 구조 단계의 import
+    // 고정 — 그리고 step 자신의 고정 중 다른 구조 단계가 덮는 것) step->Finish()를 부른다. 성공하면
     // step의 소유가 넘어가고, 실패하면 step은 호출자에게 그대로 남는다(진입점이 World를 되돌린다).
-    // 오류: 빈 step InvalidArgument, CheckStructuralEntry의 오류, 할당 실패 OutOfMemory.
+    // ReserveStructural 뒤에는 열린 Transaction 없음(NotFound — 그 사이 hook이 닫음)·적용 중
+    // Busy·자리를 다시 늘리는 할당 실패만 있다. 오류: 빈 step InvalidArgument,
+    // CheckStructuralEntry의 오류, 할당 실패 OutOfMemory.
     //
     // 사용 예:
     //   UniquePtr<StructuralStep> step = ...;   // World를 바꾼 기록
     //   if (auto recorded = history.RecordStructural(step); !recorded) { ... step으로 되돌린다 ...
     //   }
     Result<void> RecordStructural(UniquePtr<StructuralStep>& step) noexcept;
+
+    // 구조 단계 step이 덮는 handle의 고정을 기록부 전체에서 놓는다(값 기록 고정, 다른 구조 단계의
+    // 고정, step 자신의 고정 중 다른 구조 단계가 덮는 것). RecordStructural·적용이 부르고, 진입점은
+    // 기록하지 못한 단계를 되돌리기 전에 부른다(지운 노드가 기록의 고정 때문에 회수되지 않아
+    // 되살리지 못하는 일을 막는다 — 17.11절 c2 재검토).
+    void ReleaseCoveredPins(StructuralStep& step) noexcept;
+    // 기록부 전체의 참조 기록과 구조 단계 고정을 지금 덮개로 다시 잡는다(덮던 단계를 버린 뒤 —
+    // 기록하지 못한 단계를 되돌린 진입점도 부른다).
+    void RefreshAllPins() noexcept;
+
+    // 기록부의 어느 구조 단계(열린·되돌린·떼어 둔 Transaction 모두)가 handle을 덮는지다(참조 기록·
+    // import 고정에서 뺀다 — 17.11절 c2 리뷰).
+    bool IsCovered(ObjectHandle handle) const noexcept;
 
     // 강한 참조 끊기의 거르기다(CutStrongReferences — 참이면 그 항목을 끊는다).
     using ReferrerFilter = bool (*)(void* user, const StrongReferenceField& entry) noexcept;
@@ -190,6 +278,9 @@ public:
     // 관찰자는 끊기를 다른 되쓰기처럼 OnUndoApplied(origin Undo)로 받는다(dirty는 RewriteHandler가
     // 알린다). 끊을 handle이 남은 Required 필드는 저장이 null을 거부하므로 받지 않는다.
     //
+    // receipt를 주면(빈 영수증이어야 한다 — 아니면 InvalidArgument) 쓴 기록을 남겨 RevertCut이
+    // 되돌릴 수 있게 한다(자리는 쓰기 전에 확보한다).
+    //
     // 오류: CheckStructuralEntry의 오류, 찾기 오류(생성 트랜잭션 진행 중 Busy 등), 거른 항목 중
     // 끊을 수 없는 모양(None)이나 끊을 handle이 남은 Required 필드가 있으면 Unsupported, 할당 실패,
     // ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로
@@ -200,7 +291,27 @@ public:
     //   auto cut = history.CutStrongReferences(doomed, &SkipLedger, &AcrossRoots, &context);
     //   if (!cut) { return cut.Error(); }   // 아무것도 지우지 않는다
     Result<usize> CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
-                                      EdgeFilter edge, void* user) noexcept;
+                                      EdgeFilter edge, void* user,
+                                      CutReceipt* receipt = nullptr) noexcept;
+
+    // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
+    // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
+    // 기록으로 남는다(Transaction의 undo·Cancel이 되돌린다). 끝나면 영수증은 빈다. 끊긴 대상이
+    // 살아 있어야 한다(지우기 전에 부른다). 그 사이 hook이 그 Transaction을 Cancel했으면 이미
+    // 되돌려졌으니 무동작 성공이고, End로 닫았으면(가장 최근 Transaction) 그 기록으로 되돌리고 비면
+    // 버린다(17.11절 c2 재검토). 오류: 그 뒤 다른 Transaction이 열렸거나 더해졌으면
+    // InvalidArgument, 적용 중 Busy, 할당 실패 OutOfMemory(그때 아무것도 쓰지 않는다), ApplyUndo의
+    // Failure.
+    Result<void> RevertCut(CutReceipt& receipt) noexcept;
+
+    // 열린 Transaction의 마지막 단계가 구조 단계면 그것이다(값 단계가 뒤에 있거나 열린
+    // Transaction이 없으면 null — 18.7절 선택 단계 합치기). 포인터는 그 단계가 버려질 때까지
+    // 유효하다.
+    StructuralStep* LastOpenStep() const noexcept;
+
+    // 열린 Transaction 없이 World를 바꾼 구조 진입이 부른다: TransactionEventKind::Unrecorded
+    // (contentChanged 참)를 발행한다(18.3절 — 기록이 없어도 문서 revision이 오른다).
+    void NoteUnrecorded() noexcept;
 
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
@@ -239,21 +350,20 @@ private:
     static TransactionStep* OpenValueStep(Transaction& transaction) noexcept;
     // step에서 object의 기록을 찾는다(없으면 nullptr).
     static TransactionTarget* FindTarget(TransactionStep& step, ObjectHandle object) noexcept;
-    // transaction의 단계를 방향 순서로 적용한다: redoSide == wantRedoSide인 대상·구조 단계만
-    // 적용하고 쓰인 것의 방향을 뒤집는다(17.11절 ST4c3b 실패 계약).
+    // transaction의 단계를 방향 순서로 적용한다: redoSide == wantRedoSide인 값 대상만 적용하고
+    // 쓰인 것의 방향을 뒤집는다. 구조 단계는 늘 적용한다(항목별 교환 상태 — 17.11절 ST4c3b 실패
+    // 계약·c2 리뷰).
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
-    // 참조 기록의 handle을 다시 고정하고(null·구조 단계가 덮는 것·중복 제외) 예산 계수를 서로 다른
-    // handle 수로 다시 센다. 실패는 Warning이다.
+    // 참조 기록의 handle을 다시 고정하고(null·기록부 구조 단계가 덮는 것·중복 제외) 예산 계수를
+    // 서로 다른 handle 수로 다시 센다. 실패는 Warning이다.
     void PinReferences(Transaction& transaction, TransactionField& field) noexcept;
     // 적용할 대상들의 참조 필드 지금 내용(교환 뒤 기록에 들어올 handle)을 out에 고정한다(적용
     // 동안의 다리 고정). 오류: 할당 실패(그때 아무것도 쓰지 않았다).
     Result<void> PinCurrentReferences(Transaction& transaction,
                                       Span<TransactionTarget* const> chosen,
                                       Array<RootRef<Object>>& out) noexcept;
-    // 구조 단계 step이 덮는 handle의 고정을 transaction에서 놓는다.
-    static void ReleaseCoveredPins(Transaction& transaction, const StructuralStep& step) noexcept;
     // 열린 편집 serial 목록이다(관찰자 Before에서 넣고 After·Cancelled에서 뺀다).
-    void TrackEdit(uint64 serial) noexcept;
+    void TrackEdit(uint64 serial, bool interactive) noexcept;
     void UntrackEdit(uint64 serial) noexcept;
     // 잠정 기록을 모두 철회한다(닫거나 취소할 때 남은 drag 기록).
     void DropProvisional(Transaction& transaction) noexcept;
@@ -261,8 +371,8 @@ private:
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
-              Span<const ObjectHandle> revived = {},
-              Span<const ObjectHandle> removed = {}) noexcept;
+              Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
+              bool contentChanged = false) noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;
@@ -290,6 +400,10 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
+    bool contentApplied_ = false;
+    // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
+    Array<UniquePtr<TransactionStep>> reservedSteps_;
     // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).
     Array<ObjectHandle> revived_;
     Array<ObjectHandle> removed_;
@@ -298,10 +412,14 @@ private:
     bool appliedReceived_ = false;
     // 열린 편집의 serial이다(구조 진입 Busy 판정 — 17.11절 ST4c3b).
     uint64 openEdits_[MaxNestedEdits] = {};
+    // 열린 편집이 InteractiveEdit의 것인지다(openEdits_와 같은 순서 — 명령 진입의 끌기 예외).
+    bool openInteractive_[MaxNestedEdits] = {};
     usize openEditCount_ = 0;
     RewriteHandler rewrite_;
     Array<TransactionListener*> listeners_;
     uint32 emitting_ = 0;
+    // StepRecorded 통지 깊이다(통지 동안 Begin·End·Cancel·구조 진입이 Busy — 18.7절).
+    uint32 recordNotifying_ = 0;
     bool listenerRemoved_ = false;
 };
 

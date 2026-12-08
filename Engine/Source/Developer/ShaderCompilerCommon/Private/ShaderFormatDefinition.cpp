@@ -25,7 +25,7 @@ constexpr uint8 MaxShaderModel6Minor = 9;
 constexpr uint32 EsslVersion320 = 320;
 // 형식 정의 파일 크기 상한(JSON 읽기 전 거부)이다.
 constexpr uint64 MaxDefinitionFileBytes = 1u << 20;
-// 경로 버퍼 크기다(디렉터리 + "/" + id + ".json").
+// 경로 버퍼 크기다(디렉터리 + "/" + id + ".json5").
 constexpr usize MaxFilePathBytes = 1024;
 
 template <typename T>
@@ -824,7 +824,7 @@ bool ReadFile(const char* path, Array<uint8>& bytes) noexcept {
     return read.status && read.bytes == bytes.Size() && closed;
 }
 
-// directory/<id>.json을 읽는다. id는 IsIdCharacter만 받아 경로 구분자가 들어가지 않는다.
+// directory/<id>.json5를 읽는다. id는 IsIdCharacter만 받아 경로 구분자가 들어가지 않는다.
 bool ReadConfigFile(const char* directory, StringView id, Array<uint8>& bytes,
                     ShaderFormatStatus& status) noexcept {
     bool valid = id.ByteCount() > 0 && id.ByteCount() < MaxShaderFormatIdBytes;
@@ -833,8 +833,9 @@ bool ReadConfigFile(const char* directory, StringView id, Array<uint8>& bytes,
     }
 
     char path[MaxFilePathBytes];
-    const int written = snprintf(path, sizeof(path), "%s/%.*s.json", directory,
-                                 static_cast<int>(id.ByteCount()), id.Data());
+    const int written = snprintf(
+        path, sizeof(path), "%s/%.*s%.*s", directory, static_cast<int>(id.ByteCount()), id.Data(),
+        static_cast<int>(ShaderFormatFileExtension.ByteCount()), ShaderFormatFileExtension.Data());
     if (!valid || written <= 0 || static_cast<usize>(written) >= sizeof(path)) {
         status.code = ShaderFormatErrorCode::InvalidValue;
         snprintf(status.path, sizeof(status.path), "%.*s", static_cast<int>(id.ByteCount()),
@@ -853,11 +854,14 @@ bool ReadConfigFile(const char* directory, StringView id, Array<uint8>& bytes,
 
 bool ParseDocument(Span<const uint8> bytes, JsonDocument& document, Reader& reader,
                    ShaderFormatStatus& status) noexcept {
+    JsonReadOptions read;
+    read.syntax = JsonSyntax::Json5;
     const JsonError parsed =
-        document.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
+        document.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), read);
     if (!parsed.Succeeded()) {
         status.code = ShaderFormatErrorCode::InvalidJson;
-        snprintf(status.path, sizeof(status.path), "%s", JsonErrorMessage(parsed.code));
+        snprintf(status.path, sizeof(status.path), "%s",
+                 JsonErrorMessage(parsed.code, JsonSyntax::Json5));
         status.line = parsed.position.line;
         return false;
     }

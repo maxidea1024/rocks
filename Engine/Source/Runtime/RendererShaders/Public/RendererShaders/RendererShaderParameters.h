@@ -2,7 +2,9 @@
 
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -360,6 +362,39 @@ struct alignas(16) SkyAtmosphereLutParameters {
         volumeTarget;
 };
 
+// sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
+// SkyLightPass.<멤버>, 한 타입에 root 상수 표는 하나라 네 CS가 같은 표를 쓴다).
+ROCKS_SHADER_PARAMETERS(Name = "SkyLightPass", RootConstants)
+struct alignas(16) SkyLightPassConstants {
+    // capture: (cube 크기, capture 노출, 안개 있음 1·0, 대기 있음 1·0)다.
+    shader::ShaderFloat4 capture;
+    // capture: 아래 반구 색(rgb — 노출 전)과 덮는 비율(a — 음수면 덮지 않는다)이다.
+    shader::ShaderFloat4 lowerHemisphere;
+    // 축소·필터·SH: (쓰는 mip, cube mip 수, 쓰는 mip 크기, 원본 view의 기준 mip —
+    // TextureViewBaseMip)다. SH는 x가 읽는 mip이다.
+    shader::ShaderUint4 mip;
+};
+
+// sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만
+// 묶는다). 대기 LUT는 Load로 읽고, cube 원본은 point 샘플러(UE SF_Point)다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyLightResources")
+struct alignas(16) SkyLightParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    // capture cube mip 0(6면 — cube 쓰기 view는 2D 배열)이다(RGBA16Float).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        captureTarget;
+    GraphTextureSrvParameter<shader::ShaderTextureCube<>> cubeSource;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        cubeTarget;
+    // sky irradiance(SH 7 float4 + 평균 밝기 — RGBA32Float typed buffer 원소 8)다.
+    GraphBufferUavParameter<
+        shader::ShaderRWBuffer<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        irradianceTarget;
+};
+
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
 // 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "SkyAtmospherePass")
@@ -463,6 +498,23 @@ struct alignas(16) PostUpscaleConstants {
     shader::ShaderInt4 area;
     // 입력 폭·높이(= render 크기), 출력 사각형 폭·높이다.
     shader::ShaderFloat4 sizes;
+};
+
+// TAA MainUpsampling CS의 dispatch별 상수다(128 byte, Renderer 29.9절 RS6d1 — 셰이더는
+// PostTemporalAA.<멤버>). 출력은 원점 사각형 새 history(출력 크기)다.
+ROCKS_SHADER_PARAMETERS(Name = "PostTemporalAA", RootConstants)
+struct alignas(16) PostTemporalAAConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — reset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 입력 view 사각형 min x·y와 render 크기 x·y(texel)다.
+    shader::ShaderInt4 inputRect;
+    // 입력(장면 색·깊이·velocity) 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderInt4 extents;
+    // jitter x·y(render 픽셀), 프레임 번호 mod 8(양자화), 1 ÷ preExposure다.
+    shader::ShaderFloat4 jitterExposure;
+    // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 표지 bit(1 cut, 2 노출 있음, 4
+    // velocity 없음)다.
+    shader::ShaderFloat4 history;
 };
 
 // bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는

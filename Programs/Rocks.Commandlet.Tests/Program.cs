@@ -9,7 +9,7 @@ if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
 int failures = 0;
-// 명령은 격리한 엔진 배치에서 돈다: 저장소 Engine/Config·Engine/Shaders 사본과 빈 EngineContent.json, Content 없음(저장소
+// 명령은 격리한 엔진 배치에서 돈다: 저장소 Engine/Config·Engine/Shaders 사본과 빈 EngineContent.json5, Content 없음(저장소
 // Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
 string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
 string toolExecutable = EngineCookLayout(executable, toolRoot);
@@ -45,9 +45,9 @@ if (OperatingSystem.IsWindows())
     await Check("invalid UTF-16 argument", ["bad\uD800"], 2, "", "command line arguments could not be captured (InvalidArgument)");
 }
 
-// config-dump: 엔진 호스트와 같은 설정 부트를 거친 값과 출처(엔진 층 Engine.json의 TracePresets 포함).
+// config-dump: 엔진 호스트와 같은 설정 부트를 거친 값과 출처(엔진 층 Engine.json5의 TracePresets 포함).
 await Check("config dump", ["config-dump"], 0, "\"section\": \"TracePresets\"", "");
-await Check("config dump engine file", ["config-dump"], 0, "\"tag\": \"Engine.json\"", "");
+await Check("config dump engine file", ["config-dump"], 0, "\"tag\": \"Engine.json5\"", "");
 await Check("config dump usage", ["config-dump", "extra"], 2, "", "usage: config-dump");
 
 // trace-report: 사용법·파일 오류(원본 오류 코드 포함)·trace가 아닌 입력·머리만 있는 trace(표준 출력과 파일 출력).
@@ -1987,7 +1987,7 @@ try
     string project = Path.Combine(cookDirectory, "Cooking");
     Directory.CreateDirectory(Path.Combine(project, "Config"));
     File.WriteAllText(Path.Combine(project, "Cooking.rocksproject"), "{}\n");
-    File.WriteAllText(Path.Combine(project, "Config", "CookSettings.json"), "{\"alwaysCook\": [\"/Game/\"]}\n");
+    File.WriteAllText(Path.Combine(project, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/\"]}\n");
     string projectOption = $"--project={project}";
 
     async Task<ProcessResult> RunCook(params string[] arguments) =>
@@ -2432,9 +2432,9 @@ static string ShaderlessEngineLayout(string executable, string root)
     }
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
-    File.WriteAllText(Path.Combine(targetConfig, "EngineContent.json"), "{\"requiredAssets\": []}\n");
-    string profile = Path.Combine(targetConfig, "TargetProfiles", "Windows.json");
-    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(profile))!.AsObject();
+    File.WriteAllText(Path.Combine(targetConfig, "EngineContent.json5"), "{\"requiredAssets\": []}\n");
+    string profile = Path.Combine(targetConfig, "TargetProfiles", "Windows.json5");
+    var json = Json5Reader.Parse(File.ReadAllBytes(profile))!.AsObject();
     json["graphicsBackends"] = new System.Text.Json.Nodes.JsonArray();
     json["shaderFormats"] = new System.Text.Json.Nodes.JsonObject();
     File.WriteAllText(profile, json.ToJsonString());
@@ -2522,7 +2522,7 @@ static string EngineCookLayout(string executable, string root)
     }
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
-    File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json"), "{\"requiredAssets\": []}\n");
+    File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json5"), "{\"requiredAssets\": []}\n");
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);
     string directory = Path.GetDirectoryName(Path.GetFullPath(executable))!;

@@ -42,7 +42,7 @@
 | A2 | 저장·복제(`asset-duplicate` 제외 정책)·인덱스 | 구현 |
 | A5 | 클래스 기본값 레코드·차이 쓰기·override 집합·지문, 차이 형식의 "기준(base)" 명시 API(RCM 72행) | A5a 레코드·A5b 차이 쓰기와 `OverrideSet`·A5c Summary 지문 구현. 기준 일반화는 남음 — 노드별 기준 제공자(PF1), `PlanRevert` 기준 인자(PF4) |
 | RCM 개정 | 58·59·68행: 선언형 subobject, 표가 정한 subobject 참조, subobject 기본값 레코드(3.2절) | PF0에서 반영(7절) |
-| ObjectRuntime·Serialization | graph v2 "선언 subobject" 노드 종류·형식 3(PF1), `ApplyPathWire`(PF4), decode 정책 `skippedFlags`(PF2), Transient 참조 필드의 GC Trace 방문 | Trace 방문 확인(`CppEmitter.cs:487-491`). decode 정책은 지금 제외 필드를 거부(3.3절 7항). 나머지 미구현 |
+| ObjectRuntime·Serialization | graph v2 "선언 subobject" 노드 종류·형식 3(PF1), staged 부분 Record 적용 `ApplyPartialRecord`·되돌리기 기준 일반화 `PlanRevertTo`(PF4 — 10장 13.4절), decode 정책 `skippedFlags`(PF2), Transient 참조 필드의 GC Trace 방문 | Trace 방문 확인(`CppEmitter.cs:487-491`). decode 정책은 지금 제외 필드를 거부(3.3절 7항). 나머지 미구현 |
 | MetaCompiler | `Subobject` 지정자·subobject 표·C++ `subobject` ID kind·`InitSubobjectDefaults` 탐지 | 미구현(Sparks `subobject` kind만 있음) |
 | World 단계 | 부착 계층 영속, 레벨 편입 계약, SpawnActor 한 트랜잭션·Component Outer(PF1), staged 묶음 등록 키 `worldOnlyCreationKey`, `spawnedActors`, 생성 출처, 앵커 부모 행렬, 편집 World 모드, Actor 영속 Entity Guid(Unpack), 영속 Entity 참조(셀 사이·D12) | 부착 계층 영속 끝(`attachParent`, ER 29절). GC-S7 Level 클러스터 병합. 나머지 미구현 |
 | 레벨 패키지 | WorldOnly 그래프의 패키지 저장·export 집합 규칙(OF 5.6절 "레벨 패키지(WorldOnly, 후속)"), 배치 기록 필드 | 후속 |
@@ -58,7 +58,7 @@
 | PF1 | (클래스 원형 — 3.2절) MetaCompiler `Subobject` 지정자·subobject 표·C++ `subobject` ID kind, ObjectRuntime `ConstructionContext`의 subobject 생성, SpawnActor 한 트랜잭션·Component Outer = Actor, subobject 기본값 레코드(`InitSubobjectDefaults`, 결정성 대조), 표 참조와 같음 판정, graph v2 형식 3 "선언 subobject" 노드·A1 Exports 칸, 노드별 차이 기준, 파생 클래스 덮기, 생성 출처 slot 표지, ERD37 엔진 Actor root 이전 | L | A5(끝), RCM 개정(PF0 반영), Sparks L2(Sparks 부분만) |
 | PF2 | (원형 데이터 형식) `PrefabAsset`·`PrefabNodeInfo`·NodeGuid, 본문 인코딩(편집 World → graph v2 + 레코드 대비 차이), 두 revision, A1 저장·로드, Summary 본문 타입 지문, 해석된 원형 캐시(사슬 없는 경우), 제외 필드 건너뛰기 decode(`skippedFlags`), Summary `ClassDefaults` 본문 타입 행·Hard 의존을 내주는 저장 hook, AssetManager Discard 통지 | M | A1, A5, PF1, 부착 계층 영속 |
 | PF3 | (실행 중 생성) `Prefab` 모듈(World 위)·`SpawnPrefab`·`SpawnPrefabBatch`, World staged 묶음 등록 키, Level 소속 유도·`levelPosition`의 `spawnedActors` 처리, 부분 그래프 복원·그래프 사이 참조, `spawnedActors`, 구움 Transform, 다중 root Commit, hook 묶음, `PrefabUsage` 장부·lease, Level 클러스터 가입, 벤치 | M | PF2, `worldOnlyCreationKey` |
-| PF4 | (override) `PrefabOverrideSet` 형식(노드 주소 표·참조 번호·타입 버전), `ApplyPathWire`, 값·Map/Set key·노드 추가·삭제, 명시 집합 ∪ 차이 수집, key 추출, Revert(`PlanRevert` 기준 인자 일반화) | L | PF3, CU4 소유형 경로 |
+| PF4 | (override) `PrefabOverrideSet` 형식(노드 주소 표·참조 번호·타입 버전), staged 부분 Record 적용(`ApplyPartialRecord` — 13.2절 P4-D3), 값·Map/Set key·노드 추가·삭제, 명시 집합 ∪ 차이 수집, key 추출, Revert(`PlanRevert` 기준 일반화 `PlanRevertTo`) | L | PF3(CU4 소유형 경로는 13.2절 P4-D1로 의존하지 않는다) |
 | PF5 | (레벨 배치) `PrefabPlacement`, 추적 인스턴스 장부·앵커 행렬, 파생 ID, 로드 시 spawn, 편집 World 모드 | M | PF4, 레벨 패키지 |
 | PF6 | (중첩·variant) 기준 사슬·중첩 해석, 주소 경로, 순환·점진 한도 검사, 우선순위, 해석 입력 복사(Game)·해석(worker) | L | PF4 |
 | PF7 | (전파) resolvedRevision 비교, 제자리 갱신·재생성, override 마이그레이션, 충돌 분류·고아 보존, Apply to source·Make variant·Unpack API | L | PF6, CU5(제자리 갱신), Actor 영속 Entity Guid(Unpack) |

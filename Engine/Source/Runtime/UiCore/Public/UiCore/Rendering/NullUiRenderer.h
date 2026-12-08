@@ -58,6 +58,11 @@ public:
     usize LiveMaterials() const noexcept;
     // SetDefaultMaterial로 정한 대체 머티리얼이다(없으면 NoUiMaterial).
     UiMaterialId DefaultMaterial() const noexcept;
+    // 마지막 DrawWindows 버퍼의 머티리얼 시간이다(호스트 시간 시험 — 41.15절).
+    const UiMaterialTime& LastMaterialTime() const noexcept {
+        return lastMaterialTime_;
+    }
+
     const Stats& Statistics() const noexcept;
 
 private:
@@ -81,6 +86,7 @@ private:
     SlotArray<MaterialShape> materials_;
     usize pendingMaterials_ = 0;
     UiMaterialId defaultMaterial_ = NoUiMaterial;
+    UiMaterialTime lastMaterialTime_{};
     Array<Capture> captures_;
     uint64 nextCapture_ = 0;
     Stats stats_;

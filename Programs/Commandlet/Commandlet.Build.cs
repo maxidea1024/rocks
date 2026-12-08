@@ -32,7 +32,7 @@ public sealed class CommandletHost : ModuleRules
         // (Docs/Design/AssetSystem section 12.12).
         // MeshTools and AnimationTools (Developer): the static mesh, skeletal mesh and animation clip cook processors and the animation
         // Build dependency hook (Docs/Design/MeshAnimationAssets section 13.1 item 1).
-        // Collision: owns the Engine.json Collision section (Docs/Design/CollisionData.ko.md section 3); a program that reads the engine config
+        // Collision: owns the Engine.json5 Collision section (Docs/Design/CollisionData.ko.md section 3); a program that reads the engine config
         // must register every section's settings struct (an unknown section is a config error), as Sandbox does.
         // Cooker module set (Docs/Design/BuildTargets section 3.10, BS10 item 1 and 4): the engine Runtime and ClientOnly modules that the engine
         // repository shipping target (Sandbox, Release) links, so their module lifetime objects register the same shader types in the cooker as in

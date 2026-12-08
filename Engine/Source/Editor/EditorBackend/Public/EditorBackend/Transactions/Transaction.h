@@ -23,8 +23,8 @@ struct TransactionField {
     UniquePtr<DetachedValue> box;
     // 강한 참조 필드의 기록이다(CaptureUndoReferences — 같은 교환 규칙).
     UniquePtr<UndoReferenceValue> reference;
-    // reference가 담은 반대쪽 handle의 고정이다(17.11절 A2 — 같은 Transaction의 구조 단계가 덮는
-    // handle은 고정하지 않는다).
+    // reference가 담은 반대쪽 handle의 고정이다(17.11절 A2 — 기록부 전체의 구조 단계가 덮는
+    // handle은 고정하지 않는다, c2 리뷰).
     Array<RootRef<Object>> pins;
     // 예산 계수다(값 상자 1, 참조 기록은 담은 서로 다른 non-null handle 수 — 최소 1, 고정할 때마다
     // 다시 센다).
@@ -59,9 +59,8 @@ struct TransactionStep {
     }
 
     Array<UniquePtr<TransactionTarget>> targets;
+    // 구조 단계다(교환 상태는 단계가 항목마다 쥔다 — StructuralStep).
     UniquePtr<StructuralStep> structural;
-    // 구조 단계의 교환 상태다(값 대상의 redoSide와 같은 뜻).
-    bool redoSide = false;
 };
 
 // undo·redo 단위 하나다(UE FTransaction — 15.2절). TransactionHistory가 만들고 소유한다. 기록은
@@ -101,7 +100,8 @@ public:
     // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;
 
-    // 구조 단계가 있는지다.
+    // 객체를 건드리는 구조 단계(StructuralStep::TouchesObjects)가 있는지다 — 버릴 때 기록부 전체의
+    // 고정을 다시 잡아야 하는지(18.7절 — 선택 단계만 있으면 거짓).
     bool HasStructural() const noexcept;
 
     // 기록하지 못한 필드가 있었다(받지 않는 참조 모양·할당 실패 — 그 필드는 되돌리지 못한다).

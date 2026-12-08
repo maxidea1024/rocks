@@ -6,7 +6,7 @@
 #include <Platform/File.h>
 
 // 프로젝트의 에셋 너겟 설정이다(Docs/Design/AssetSystem 9.1절 결정 4·10, "A3c1 구현 세부").
-// 파일 `Config/AssetNuggets.json`(엄격 JSON):
+// 파일 `Config/AssetNuggets.json5`(JSON5 — Docs/Design/ConfigSystem.ko.md 4.1절):
 //   { "backend": "filesystem" | "rockpile" | "off" | "auto", "required": bool,
 //     "localPath": 문자열, "generation": Guid 표준 문자열 }
 // 모든 칸이 선택이고 모르는 키는 거부한다. 파일이 없으면 기본값이다. 결과에 영향을 주는 값은
@@ -21,7 +21,7 @@
 namespace rocks {
 
 // 설정 파일의 프로젝트 상대 경로와 크기 상한이다.
-inline constexpr StringView NuggetSettingsFile = "Config/AssetNuggets.json";
+inline constexpr StringView NuggetSettingsFile = "Config/AssetNuggets.json5";
 inline constexpr usize NuggetSettingsMaxBytes = 64 * 1024;
 // localPath 기본값(프로젝트 루트 상대)이다.
 inline constexpr StringView NuggetDefaultLocalPath = "Intermediate/AssetNuggets";
@@ -53,7 +53,7 @@ enum class NuggetSettingsField : uint8 {
     None,
     // 파일이 상한보다 크다.
     File,
-    // JSON 문법(line·column이 위치).
+    // JSON5 문법(line·column이 위치).
     Json,
     // 루트가 객체가 아니다.
     Root,
@@ -72,7 +72,7 @@ struct NuggetSettingsFailure {
     uint32 column = 0;
 };
 
-// projectRoot/Config/AssetNuggets.json을 읽는다. 없으면 기본값(filesystem·false·
+// projectRoot/Config/AssetNuggets.json5을 읽는다. 없으면 기본값(filesystem·false·
 // NuggetDefaultLocalPath·null 세대)이다. 오류: 거부(InvalidArgument — failure에 칸, 상한 초과
 // 파일은 CapacityExceeded·File), 파일 읽기 오류는 그 오류(FileErrorCode), 할당 실패 OutOfMemory.
 // failure는 null이어도 된다.

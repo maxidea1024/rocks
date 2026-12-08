@@ -11,8 +11,11 @@
 #include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabCook.h>
+#include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabEditing.h>
+#include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
+#include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -23,10 +26,13 @@
 // 편집 World의 Actor로 프리팹 패키지를 저장하고 다시 열어 다중 root로 해석하며, 의존 분류·자기
 // 참조·거부(읽기 전용·안전 지점·타입·Level 소속·원형 밖 참조 — 패키지 바뀜 없음)·대표 표지·본문
 // 타입 태그·복제의 자기 참조 바꾸기와 contentRevision 확인·쿠킹 거부를 본다. 해석된 원형
-// 캐시(11.5절 PF2d)의 편집기 형태도 여기서 본다(편집기 패키지가 있어야 한다).
+// 캐시(11.5절 PF2d)의 편집기 형태와 편집 World로 열기(09-Pf3Spawn.ko.md 12.7절 PF3d)도 여기서
+// 본다(편집기 패키지가 있어야 한다).
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using world_fixture::PrefabCacheActor;
 using world_fixture::PrefabEventComponent;
+using world_fixture::PrefabHookActor;
 using world_fixture::PrefabSoftActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
@@ -220,7 +226,7 @@ struct PrefabScene {
 
         auto key = ComputePrefabResolvedRevision(env.allocator, env.types,
                                                  ClassDefaultsConfiguration::Editor,
-                                                 asset->contentRevision, asset->bodyTypes.View());
+                                                 MakePrefabResolveKeyInput(*asset));
         CHECK(key);
         return key ? key.Value() : ContentHash{};
     }
@@ -868,54 +874,60 @@ TEST(PrefabArchetypeCache_KeepsOneRevisionPerAsset) {
 
 // 실패 기억(11.5절 — 3.11절): 키를 구한 뒤의 해석 실패(여기서는 저장 표의 스키마가 지금보다 높음 —
 // Unsupported·NewerVersion)는 (AssetId, resolvedRevision)으로 기억해 다음 조회가 해석 없이 그
-// 실패를 돌려준다(저장 표를 되돌려도 키가 같으므로 기억한 실패다 — Forget 뒤에야 다시 해석한다).
-// 키 전 실패(미등록 타입 NotFound)는 기억하지 않는다. 할당 실패는 기억하지 않고, 빈 오류와 null
-// 원형은 InvalidArgument다.
+// 실패를 돌려준다. 기억한 진단 코드는 첫 호출이 진단을 넘겼는지와 무관하다(첫 호출은 null). 저장
+// 표는 키에 들어가므로 표를 되돌리면 다른 키라 다시 해석해 성공하고 실패 항목을 바꾼다. 키 전
+// 실패(미등록 타입 NotFound)는 기억하지 않는다. 할당 실패는 기억하지 않고, 빈 오류와 null 원형은
+// InvalidArgument다. Clear는 모든 항목을 버린다.
 TEST(PrefabArchetypeCache_RemembersOnlyKeyedFailures) {
     PrefabScene scene("prefab-archetype-failures");
     REQUIRE(scene.ready);
     REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
     const ObjectHandle actor = scene.Spawn<SaveActor>();
+    const ObjectHandle other = scene.Spawn<SaveActor>();
     REQUIRE(scene.SaveScore(actor, 1));
+    REQUIRE(scene.SaveScore(other, 2, OtherPrefabId));
     const ContentHash key = scene.Key();
     PrefabAsset* asset = scene.MutableAsset(PrefabId);
     REQUIRE(asset != nullptr && !asset->bodyTypes.IsEmpty());
 
     PrefabArchetypeCache cache(scene.env.allocator);
     ++asset->bodyTypes[0].schemaVersion;
-    CHECK(scene.Key() == key);
-    AssetDiagnostic failure;
-    auto refused = scene.Archetype(cache, PrefabId, &failure);
+    const ContentHash newer = scene.Key();
+    CHECK(!(newer == key));
+    auto refused = scene.Archetype(cache);
     REQUIRE(!refused);
     CHECK(refused.Error() == ErrorCode::Unsupported);
-    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
-    CHECK(failure.asset == FixedId(PrefabId));
     CHECK(cache.Size() == 1);
-    CHECK(cache.Find(FixedId(PrefabId), key).Get() == nullptr);
+    CHECK(cache.Find(FixedId(PrefabId), newer).Get() == nullptr);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    CHECK(cache.FindFailure(FixedId(PrefabId), key, &code) == ErrorCode::Unsupported);
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer, &code) == ErrorCode::Unsupported);
     CHECK(code == AssetDiagnosticCode::NewerVersion);
 
-    --asset->bodyTypes[0].schemaVersion;
-    failure = AssetDiagnostic{};
+    AssetDiagnostic failure;
     auto remembered = scene.Archetype(cache, PrefabId, &failure);
     REQUIRE(!remembered);
     CHECK(remembered.Error() == ErrorCode::Unsupported);
+    CHECK(failure.error == ErrorCode::Unsupported);
     CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(PrefabId));
 
-    cache.Forget(FixedId(PrefabId));
-    CHECK(cache.FindFailure(FixedId(PrefabId), key) == ErrorCode::None);
+    --asset->bodyTypes[0].schemaVersion;
+    CHECK(scene.Key() == key);
     auto resolved = scene.Archetype(cache);
     REQUIRE(resolved);
     CHECK(cache.Size() == 1);
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer) == ErrorCode::None);
 
     // 키 전 실패는 기억하지 않는다.
     cache.Forget(FixedId(PrefabId));
     const Guid type = asset->bodyTypes[asset->bodyTypes.Size() - 1].type;
     asset->bodyTypes[asset->bodyTypes.Size() - 1].type = UnknownType;
-    auto unknown = scene.Archetype(cache);
+    failure = AssetDiagnostic{};
+    auto unknown = scene.Archetype(cache, PrefabId, &failure);
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(failure.error == ErrorCode::NotFound && failure.asset == FixedId(PrefabId));
     CHECK(cache.Size() == 0);
     asset->bodyTypes[asset->bodyTypes.Size() - 1].type = type;
 
@@ -925,6 +937,12 @@ TEST(PrefabArchetypeCache_RemembersOnlyKeyedFailures) {
     CHECK(cache.RememberFailure(FixedId(PrefabId), key, ErrorCode::None, AssetDiagnosticCode::None)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(cache.Insert(SharedPtr<const PrefabArchetype>()).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.Size() == 0);
+
+    REQUIRE(scene.Archetype(cache));
+    REQUIRE(scene.Archetype(cache, OtherPrefabId));
+    CHECK(cache.Size() == 2);
+    cache.Clear();
     CHECK(cache.Size() == 0);
 }
 
@@ -992,6 +1010,259 @@ TEST(PrefabArchetypeCache_EditorFormWithoutObserver) {
     REQUIRE(reopened);
     CHECK(reopened.Value().Get() != held.Value().Get());
     CHECK(reopened.Value()->ResolvedRevision() == held.Value()->ResolvedRevision());
+}
+
+namespace {
+
+constexpr uint64 EditWorldContextKind = 0x50455357ull;
+// 열기 시험이 원형에 넣는 복제 제외·유지 값이다(생성자 값과 다르다).
+constexpr int32 CachedValue = 5;
+constexpr int32 KeptValue = 6;
+
+// 프리팹을 여는 편집 World와 그 편집기 형태 PrefabWorld다(scene World와 따로 — 원본 Actor와 같은
+// entityGuid가 겹치지 않게).
+struct EditWorld {
+    EditWorld(
+        PrefabScene& scene, PrefabArchetypeCache& cache, uint64 context,
+        WorldKind kind = WorldKind::Editor,
+        ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor) noexcept
+        : allocator(scene.env.allocator) {
+        WorldDesc desc;
+        desc.name = "PrefabEditOpen";
+        desc.kind = kind;
+        desc.context = {EditWorldContextKind, context};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(allocator, allocator, scene.env.types, desc);
+        if (!made || !made.Value()->Initialize()) {
+            return;
+        }
+
+        world = Move(made.Value());
+        auto created = world->CreateLevel("PrefabOpen");
+        if (!created) {
+            return;
+        }
+
+        level = created.Value();
+        PrefabWorldDesc prefabDesc;
+        prefabDesc.world = world.Get();
+        prefabDesc.cache = &cache;
+        prefabDesc.configuration = configuration;
+        auto bound = PrefabWorld::Create(allocator, prefabDesc);
+        if (bound) {
+            prefabs = Move(bound.Value());
+        }
+    }
+
+    ~EditWorld() {
+        prefabs.Reset();
+        if (world.Get() != nullptr) {
+            CHECK(world->Shutdown());
+        }
+    }
+
+    bool Ready() const noexcept {
+        return world.Get() != nullptr && prefabs.Get() != nullptr && !level.IsNull();
+    }
+
+    // actor의 Component handle이다(Actor 목록 순서).
+    Array<ObjectHandle> Components(ObjectHandle actor) noexcept {
+        Array<ObjectHandle> out(allocator);
+        (void)world->With<Actor>(
+            actor, [&](Actor& value) noexcept { return out.TryAppend(value.Components()); });
+        return out;
+    }
+
+    Allocator& allocator;
+    UniquePtr<World> world;
+    UniquePtr<PrefabWorld> prefabs;
+    ObjectHandle level{};
+};
+
+bool HasNode(const PrefabAsset& asset, const Guid& node) noexcept {
+    for (const PrefabNodeInfo& info : asset.nodeInfo) {
+        if (info.node == node) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 깨우기 hook 호출 수다.
+void CountAwake(PrefabHookActor&, void* user) noexcept {
+    ++*static_cast<usize*>(user);
+}
+
+} // namespace
+
+// 열고 저장하기 왕복(12.7절): 연 Actor는 Level의 영속 actors이고 Entity ID는 저장 값 entityGuid다.
+// 대응표는 Actor가 더한 Component만 담는다(선언 subobject·Actor 없음). 열어서 Component 하나를 더해
+// 저장하면 Actor·기존 Component의 NodeGuid는 그대로고 새 Component만 새 NodeGuid를 받으며, 다시
+// 열면 같은 대응이다.
+TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
+    PrefabScene scene("prefab-edit-roundtrip");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle actor = scene.Spawn<SubobjectActor>();
+    auto part = scene.world->AddComponent<SaveComponent>(actor);
+    REQUIRE(part);
+    const Guid actorNode = scene.world->GetEntityId(actor);
+    OneGuid guids{part.Value(), PartNode};
+    const ObjectHandle roots[] = {actor};
+    REQUIRE(scene.Save(roots, guids.Guids()));
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    auto archetype = scene.Archetype(cache);
+    REQUIRE(archetype);
+    EditWorld edit(scene, cache, 1);
+    REQUIRE(edit.Ready());
+    PrefabEditSession session(scene.env.allocator);
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    CHECK(session.Asset() == FixedId(PrefabId));
+    REQUIRE(session.Actors().Size() == 1);
+    const ObjectHandle opened = session.Actors()[0];
+    CHECK(edit.world->GetEntityId(opened) == actorNode);
+    auto placed = edit.world->With<Level>(edit.level, [&](Level& value) noexcept {
+        return value.Actors().Size() == 1 && value.Actors()[0] == opened &&
+               value.SpawnedActors().IsEmpty();
+    });
+    REQUIRE(placed);
+    CHECK(placed.Value());
+    CHECK(session.NodeCount() == 1);
+
+    // 연 Actor의 Component 가운데 대응표에 있는 것은 PartNode다(선언 subobject는 대응표 밖).
+    Array<ObjectHandle> components = edit.Components(opened);
+    REQUIRE(components.Size() == ActorSubobjects + 1);
+    ObjectHandle openedPart;
+    for (const ObjectHandle component : components) {
+        auto origin = edit.world->Objects().GetOrigin(edit.world->Access(), component);
+        REQUIRE(origin);
+        if (origin.Value() != ObjectOrigin::ClassSubobject) {
+            openedPart = component;
+        }
+    }
+
+    REQUIRE(!openedPart.IsNull());
+    auto partGuid = session.NodeGuid(openedPart);
+    REQUIRE(partGuid);
+    CHECK(partGuid.Value() == PartNode);
+
+    // Component 하나를 더해 저장한다.
+    auto extra = edit.world->AddComponent<SaveComponent>(opened);
+    REQUIRE(extra);
+    auto saved = SavePrefab(scene.env.allocator, *scene.set, scene.lock, *edit.world,
+                            session.Actors(), session.Guids(), session.Asset());
+    REQUIRE(saved);
+    auto extraGuid = session.NodeGuid(extra.Value());
+    REQUIRE(extraGuid);
+    CHECK(extraGuid.Value() != Guid{} && extraGuid.Value() != PartNode);
+    CHECK(session.NodeCount() == 2);
+    const PrefabAsset* asset = scene.Asset();
+    REQUIRE(asset != nullptr);
+    CHECK(asset->nodeInfo.Size() == 1 + ActorSubobjects + 2);
+    CHECK(HasNode(*asset, actorNode) && HasNode(*asset, PartNode) &&
+          HasNode(*asset, extraGuid.Value()));
+
+    // 닫고 다시 연다(새 revision의 원형): 같은 NodeGuid 대응이다.
+    REQUIRE(edit.world->DestroyActor(opened));
+    REQUIRE(edit.world->Tick(1.0 / 60.0));
+    auto reread = scene.Archetype(cache);
+    REQUIRE(reread);
+    CHECK(reread.Value()->ResolvedRevision() != archetype.Value()->ResolvedRevision());
+    PrefabEditSession again(scene.env.allocator);
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, reread.Value(), edit.level, again));
+    REQUIRE(again.Actors().Size() == 1);
+    CHECK(again.NodeCount() == 2);
+    usize matched = 0;
+    for (const ObjectHandle component : edit.Components(again.Actors()[0])) {
+        auto origin = edit.world->Objects().GetOrigin(edit.world->Access(), component);
+        REQUIRE(origin);
+        if (origin.Value() == ObjectOrigin::ClassSubobject) {
+            continue;
+        }
+
+        auto guid = again.NodeGuid(component);
+        REQUIRE(guid);
+        matched += guid.Value() == PartNode || guid.Value() == extraGuid.Value() ? 1 : 0;
+    }
+
+    CHECK(matched == 2);
+    CHECK(again.NodeCount() == 2);
+}
+
+// 편집 World는 게임 hook을 부르지 않는다(12.7절). 같은 원형을 두 번 열면 AlreadyExists, 게임
+// World나 Cooked 구성에 열면 Unsupported이고 모두 아무것도 남기지 않는다(세션은 빈 채).
+TEST(PrefabEditSession_NoGameHooks) {
+    PrefabScene scene("prefab-edit-hooks");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle roots[] = {scene.Spawn<PrefabHookActor>()};
+    REQUIRE(scene.Save(roots, {}));
+    PrefabArchetypeCache cache(scene.env.allocator);
+    auto archetype = scene.Archetype(cache);
+    REQUIRE(archetype);
+
+    EditWorld edit(scene, cache, 2);
+    REQUIRE(edit.Ready());
+    usize awakened = 0;
+    PrefabHookActor::SetAwakeHook(&CountAwake, &awakened);
+    PrefabEditSession session(scene.env.allocator);
+    auto opened = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session);
+    PrefabEditSession twice(scene.env.allocator);
+    auto again = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, twice);
+    PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(opened);
+    CHECK(awakened == 0);
+    CHECK(again.Error() == ErrorCode::AlreadyExists);
+    CHECK(twice.Actors().IsEmpty() && twice.Asset() == AssetId{});
+    CHECK(edit.prefabs->LiveActors(FixedId(PrefabId)) == 1);
+
+    EditWorld game(scene, cache, 3, WorldKind::Game);
+    REQUIRE(game.Ready());
+    PrefabEditSession rejected(scene.env.allocator);
+    CHECK(OpenPrefabForEditing(*game.prefabs, archetype.Value(), game.level, rejected).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(rejected.Actors().IsEmpty());
+    CHECK(game.prefabs->UsageCount() == 0);
+
+    // Cooked 구성 PrefabWorld도 거부한다(EditorOnly 필드를 빼고 해석하므로 다시 저장하면 잃는다).
+    EditWorld cooked(scene, cache, 5, WorldKind::Editor, ClassDefaultsConfiguration::Cooked);
+    REQUIRE(cooked.Ready());
+    PrefabEditSession stripped(scene.env.allocator);
+    CHECK(
+        OpenPrefabForEditing(*cooked.prefabs, archetype.Value(), cooked.level, stripped).Error() ==
+        ErrorCode::Unsupported);
+    CHECK(stripped.Actors().IsEmpty());
+}
+
+// 열기는 로드다(12.7절): 복제 제외(DuplicateTransient) 필드도 저장 값으로 되살린다(spawn은 생성자
+// 값 — SpawnPrefab_DuplicateTransientFieldsKeepConstructorValues).
+TEST(PrefabEditSession_KeepsDuplicateTransientValues) {
+    PrefabScene scene("prefab-edit-transient");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle actor = scene.Spawn<PrefabCacheActor>();
+    REQUIRE(scene.world->With<PrefabCacheActor>(actor, [](PrefabCacheActor& value) noexcept {
+        value.cached = CachedValue;
+        value.kept = KeptValue;
+    }));
+    const ObjectHandle roots[] = {actor};
+    REQUIRE(scene.Save(roots, {}));
+    PrefabArchetypeCache cache(scene.env.allocator);
+    auto archetype = scene.Archetype(cache);
+    REQUIRE(archetype);
+    EditWorld edit(scene, cache, 4);
+    REQUIRE(edit.Ready());
+    PrefabEditSession session(scene.env.allocator);
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    REQUIRE(session.Actors().Size() == 1);
+    auto values = edit.world->With<PrefabCacheActor>(
+        session.Actors()[0], [](PrefabCacheActor& value) noexcept {
+            return value.cached == CachedValue && value.kept == KeptValue;
+        });
+    REQUIRE(values);
+    CHECK(values.Value());
 }
 
 } // namespace prefab_editing_tests_file

@@ -13,6 +13,7 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/LocalPlayer.generated.h>

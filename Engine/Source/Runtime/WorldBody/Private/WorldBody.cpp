@@ -444,6 +444,7 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                                   WorldBodyTableCheck& out) noexcept {
     out.readOnly = false;
     out.changedDefaults.Clear();
+    out.configuration = options.configuration;
     SetDiagnostic(options.diagnostic, AssetDiagnosticCode::None);
     auto corrupt = [&]() noexcept {
         SetDiagnostic(options.diagnostic, AssetDiagnosticCode::CorruptPackage);
@@ -622,9 +623,33 @@ struct WorldBodyAccess {
         check.allowNewerReadOnly = options.hooks != nullptr;
         check.label = options.label;
         check.diagnostic = options.diagnostic;
+        // 건너뛰는 필드 플래그가 EditorOnly 제외(Cooked)와 겹치면 호출자 오류다(graph Validate가
+        // 같은 판정을 하지만 본문 손상으로 바뀌므로 Stage 전에 진단 없이 거부한다).
+        const uint32 excluded = options.configuration != ClassDefaultsConfiguration::Editor
+                                    ? static_cast<uint32>(FieldFlags::EditorOnly)
+                                    : 0;
+        SetDiagnostic(options.diagnostic, AssetDiagnosticCode::None);
+        if ((options.skippedFlags & excluded) != 0) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
         WorldBodyTableCheck judged(allocator);
-        if (auto checked = CheckWorldBodyTables(allocator, types, tables, check, judged);
-            !checked) {
+        if (options.judged != nullptr) {
+            // 앞선 판정을 그대로 쓴다(프리팹 원형 — 새 스키마 원형은 해석이 거부했다). 판정은
+            // 구성에 묶이고 건너뛰기 없이 계산한 것이다.
+            if (options.judged->readOnly ||
+                options.judged->configuration != options.configuration ||
+                options.skipUnknownTypes) {
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto copied =
+                    judged.changedDefaults.TryAppend(options.judged->changedDefaults.View());
+                !copied) {
+                return Out::Failure(copied.Error());
+            }
+        } else if (auto checked = CheckWorldBodyTables(allocator, types, tables, check, judged);
+                   !checked) {
             return Out::Failure(checked.Error());
         }
 
@@ -632,9 +657,8 @@ struct WorldBodyAccess {
         graph.limits = options.limits;
         graph.keepUnresolvedEventBindings = options.keepUnresolvedEventBindings;
         graph.hooks = options.hooks;
-        if (options.configuration != ClassDefaultsConfiguration::Editor) {
-            graph.policy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
-        }
+        graph.policy.skippedFlags = options.skippedFlags;
+        graph.policy.excludedFlags = excluded;
 
         if (judged.readOnly) {
             graph.policy.newerVersion = NewerVersionPolicy::LoadNewerSkippingUnknown;
@@ -825,21 +849,15 @@ struct WorldBodyAccess {
             return reserved;
         }
 
-        if (auto created = stage.graph_.CreateObjects(transaction); !created) {
-            return created;
+        auto staged = Stage(stage, transaction);
+        if (!staged) {
+            return Result<void>::Failure(staged.Error());
         }
 
-        if (auto applied = stage.graph_.ApplyFields(transaction); !applied) {
-            return applied;
-        }
-
-        if (auto checked = stage.graph_.CheckRequired(transaction); !checked) {
-            return checked;
-        }
-
-        const Span<const ObjectHandle> nodes = stage.graph_.Nodes();
+        const Span<const ObjectHandle> nodes = staged.Value();
         if (prepare.prepare != nullptr) {
             if (auto prepared = prepare.prepare(transaction, nodes, prepare.user); !prepared) {
+                (void)transaction.Fail(prepared.Error());
                 return prepared;
             }
         }
@@ -852,10 +870,53 @@ struct WorldBodyAccess {
             return committed;
         }
 
-        // 이벤트 바인딩 수는 쓰지 않는다(미해결 바인딩은 graph 진단으로 hooks에 간다).
+        return Finish(stage);
+    }
+
+    static Result<Span<const ObjectHandle>> Stage(WorldBodyStage& stage,
+                                                  ConstructionContext& transaction) noexcept {
+        using Out = Result<Span<const ObjectHandle>>;
+        if (!stage.validated_ || stage.staged_) {
+            (void)transaction.Fail(ErrorCode::InvalidArgument);
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 실패한 Stage는 다시 쓰지 않는다(객체를 만든 뒤의 graph 실패는 되돌릴 수 없다 — 새
+        // Stage). 실패는 transaction을 고정한다(graph의 사전 확인 실패는 고정하지 않으므로 여기서
+        // 고정한다 — 여러 본문 중 하나가 빠진 채 공개되지 않게, Fail은 먼저 고정된 오류를 덮지
+        // 않는다).
+        stage.staged_ = true;
+        auto fail = [&](ErrorCode error) noexcept {
+            (void)transaction.Fail(error);
+            return Out::Failure(error);
+        };
+        if (auto created = stage.graph_.CreateObjects(transaction); !created) {
+            return fail(created.Error());
+        }
+
+        if (auto applied = stage.graph_.ApplyFields(transaction); !applied) {
+            return fail(applied.Error());
+        }
+
+        if (auto checked = stage.graph_.CheckRequired(transaction); !checked) {
+            return fail(checked.Error());
+        }
+
+        return Out::Success(stage.graph_.Nodes());
+    }
+
+    static Result<void> Finish(WorldBodyStage& stage) noexcept {
+        if (!stage.staged_ || stage.finished_) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 이벤트 바인딩 수는 쓰지 않는다(미해결 바인딩은 graph 진단으로 hooks에 간다). 표지는 성공
+        // 뒤에 켠다(Commit 전 잘못된 호출의 거부가 Commit 뒤 정상 호출을 막지 않게).
         if (auto bound = stage.graph_.BindEvents(); !bound) {
             return Result<void>::Failure(bound.Error());
         }
+
+        stage.finished_ = true;
 
         if (stage.skipHooks_.skipped != 0) {
             Log::Warning(LogWorldBody,
@@ -883,6 +944,15 @@ Result<void> CommitWorldBody(WorldBodyStage& stage, ConstructionContext& transac
                              Span<const uint32> rootNodes, Span<RootRef<Object>> out,
                              const WorldBodyPrepare& prepare) noexcept {
     return WorldBodyAccess::Commit(stage, transaction, rootNodes, out, prepare);
+}
+
+Result<Span<const ObjectHandle>> StageWorldBodyObjects(WorldBodyStage& stage,
+                                                       ConstructionContext& transaction) noexcept {
+    return WorldBodyAccess::Stage(stage, transaction);
+}
+
+Result<void> FinishWorldBodyCommit(WorldBodyStage& stage) noexcept {
+    return WorldBodyAccess::Finish(stage);
 }
 
 } // namespace rocks

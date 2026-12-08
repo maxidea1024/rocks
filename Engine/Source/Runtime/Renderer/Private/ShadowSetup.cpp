@@ -139,8 +139,9 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     const double tanX = 1.0 / view.invTanHalfFov[0];
     const double tanY = 1.0 / view.invTanHalfFov[1];
     // UE ProjectionMatrix.M[2][0]·M[2][1](비대칭 투영 계수).
-    const double asymmetricX = view.viewToClip.At(2, 0);
-    const double asymmetricY = view.viewToClip.At(2, 1);
+    // jitter 없는 투영이다(UE GetViewToClipNoAA — TAA jitter로 cascade 구가 흔들리지 않게).
+    const double asymmetricX = view.viewToClipNoJitter.At(2, 0);
+    const double asymmetricY = view.viewToClipNoJitter.At(2, 1);
     const Vec3d right = view.viewToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0));
     const Vec3d up = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0));
     const Vec3d forward = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0));
@@ -251,8 +252,9 @@ void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& s
 
 double LocalLightScreenRadius(const RenderView& view, const RenderLightDesc& light) noexcept {
     // UE ProjectionScale(투영 M[0][0]·M[1][1] — 원근은 cot, 직교는 2/폭)다.
-    const double screenScale = math::Max(view.renderSize.x * 0.5 * view.viewToClip.At(0, 0),
-                                         view.renderSize.y * 0.5 * view.viewToClip.At(1, 1));
+    const double screenScale =
+        math::Max(view.renderSize.x * 0.5 * view.viewToClipNoJitter.At(0, 0),
+                  view.renderSize.y * 0.5 * view.viewToClipNoJitter.At(1, 1));
     if (light.kind == RenderLightKind::Spot) {
         // UE FSpotLightSceneProxy::GetEffectiveScreenRadius(원뿔 끝 내접 구 — 나눗셈 없는 근사
         // 그대로).

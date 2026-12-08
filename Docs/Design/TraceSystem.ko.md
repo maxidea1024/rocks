@@ -168,14 +168,14 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
   - 변경은 정의 기록(채널 변경)으로 스트림에 남긴다.
   - 읽기 전용 채널은 세션 시작 뒤 고정이다.
 - **묶음(preset)**
-  - 데이터로 정의한다: `Engine/Config/Engine.json`의 `"TracePresets": { "default": [ ... ] }`. 기본 묶음은 `default` = cpu·task·gpu·frame·log·mark·counter다.
+  - 데이터로 정의한다: `Engine/Config/Engine.json5`의 `"TracePresets": { "default": [ ... ] }`. 기본 묶음은 `default` = cpu·task·gpu·frame·log·mark·counter다.
   - 설정 계층의 배열 연산으로 프로젝트가 고칠 수 있다.
 - **켜는 경로**
   - 명령줄 `--trace=<채널|묶음>,…`
   - 콘솔 명령 `trace.enable`·`trace.disable`·`trace.file`·`trace.stop`·`trace.snapshot`(ConfigSystem CF2 뒤)
   - 코드 API
 - **구현(TR5).** 설정 계층과 잇는 일은 새 모듈 `TraceControl`(Config·TraceCapture 위)이 맡는다. TraceCapture는 Core만 안다.
-  - 묶음은 설정 struct `TracePresetSettings`(branch `Engine`, 섹션 `TracePresets`)의 필드다. 필드 하나가 묶음 하나이고 도구 이름이 묶음 이름이다(`default`). 기본 목록은 `Engine/Config/Engine.json`에 있다. 프로젝트는 같은 섹션에 배열 연산(`$append`·`$remove` 등)을 쓴다. 배열 연산은 struct 필드에만 되므로(ConfigSystem 4.2절) 묶음을 Map으로 두지 않았다. 묶음을 더하면 필드와 이름 표 항목을 함께 더한다.
+  - 묶음은 설정 struct `TracePresetSettings`(branch `Engine`, 섹션 `TracePresets`)의 필드다. 필드 하나가 묶음 하나이고 도구 이름이 묶음 이름이다(`default`). 기본 목록은 `Engine/Config/Engine.json5`에 있다. 프로젝트는 같은 섹션에 배열 연산(`$append`·`$remove` 등)을 쓴다. 배열 연산은 struct 필드에만 되므로(ConfigSystem 4.2절) 묶음을 Map으로 두지 않았다. 묶음을 더하면 필드와 이름 표 항목을 함께 더한다.
   - 이름 목록은 쉼표로 나눈 채널·묶음 이름이고, 앞의 `-`는 끄기다(`--trace=default,-log`). 묶음 안의 모르는 이름(아직 없는 채널)은 세기만 하고, 직접 적은 모르는 이름은 경고 로그를 한 번 남긴다.
 - **표준 채널(개정 7):** `cpu`·`counter`·`mark`·`span`·`frame`·`context`·`task`·`stats`·`log`(TraceCapture가 세션 Start 때 꺼진 상태로 등록), `gpu`(RenderBase). `log`는 로깅 LG15에서 더했다(6.6절).
   - 콘솔 명령은 CVar 명령 핸들이고 인자는 줄의 나머지다(CVarSystem CVR6): `trace.enable cpu,gpu`, `trace.disable log`, `trace.file <경로>`, `trace.stop`(trace.file이 붙인 출력만 뗀다), `trace.snapshot <경로>`.

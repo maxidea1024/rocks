@@ -59,6 +59,25 @@ public:
     // 임시 묶음은 문장 끝에 놓여 매달린다.
     Result<void> ReviveFrom(const ObjectSlotHold&&) = delete;
 
+    // 이 트랜잭션의 일반 Create(그래프 복원의 객체 노드 포함)가 쓸 생성 출처를 정한다(Object/
+    // ObjectOrigin.h — Docs/Design/Prefab 12.3절, 기본 Default). 선언 subobject는 이 값과 무관하게
+    // ClassSubobject다. 정한 뒤의 Create에만 적용된다(이미 만든 객체는 바뀌지 않는다).
+    //
+    // 오류: 트랜잭션 상태(CheckOpen 규칙), origin이 ClassSubobject이거나 모르는 값
+    // (InvalidArgument). 실패해도 트랜잭션을 오류로 고정하지 않는다.
+    //
+    // 사용 예(prefab spawn):
+    //   ConstructionContext transaction(registry, access);
+    //   if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::PrefabNode); !origin) {
+    //       return origin;
+    //   }
+    Result<void> SetCreationOrigin(ObjectOrigin origin) noexcept;
+
+    // 이 트랜잭션의 일반 Create가 쓰는 생성 출처다(SetCreationOrigin — 기본 Default).
+    ObjectOrigin CreationOrigin() const noexcept {
+        return creationOrigin_;
+    }
+
     // type 객체를 outer 아래 name으로 만든다(Docs/Design/ObjectFoundations.ko.md 1절). 공개 전
     // 객체도 생성 때부터 이름을 점유하므로 다른 트랜잭션이 같은 이름을 만들 수 없다.
     //
@@ -540,6 +559,8 @@ private:
     const ObjectSlotHold* revive_ = nullptr;
     // 다음 열쇠 없는 Create가 받을 hold 항목 순번이다(ReviveFrom이 0으로 되돌린다).
     uint32 reviveUnkeyed_ = 0;
+    // 일반 Create의 생성 출처다(SetCreationOrigin).
+    ObjectOrigin creationOrigin_ = ObjectOrigin::Default;
     Array<ObjectHandle> staged_;
     uint64 transaction_ = 0;
     ErrorCode error_ = ErrorCode::None;

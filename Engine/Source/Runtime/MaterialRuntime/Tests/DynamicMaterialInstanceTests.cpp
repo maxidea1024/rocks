@@ -124,6 +124,15 @@ TEST(MaterialRuntime_DynamicInstanceFind) {
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
 
+    // 다른 pool의 같은 글자는 문맥 오류다(없다고 하지 않는다).
+    NamePool other(fixture.allocator);
+    REQUIRE(other.Initialize());
+    auto foreign = other.TryIntern("Glow");
+    REQUIRE(foreign);
+    auto wrongPool = instance.FindSlot(foreign.Value());
+    REQUIRE(!wrongPool);
+    CHECK(wrongPool.Error() == ErrorCode::WrongContext);
+
     // 사본은 원본과 독립이다.
     fixture.table[GlowSlot].defaults[0] = 9.0;
     CHECK(instance.Parameters()[GlowSlot].defaults[0] == 0.25);

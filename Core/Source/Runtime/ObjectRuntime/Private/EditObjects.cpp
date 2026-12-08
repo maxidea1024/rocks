@@ -112,6 +112,44 @@ NotifyGroup OpenNotifyGroup(ObjectRegistry& registry, const ObjectAccessContext&
     return Move(opened.Value());
 }
 
+// objects 중 items 하나라도 타입 hook canEdit이 거부한 첫 대상의 색인이다(모두 받으면
+// NoTargetIndex). 타입 조회·Resolve 오류는 그 오류다.
+Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 Span<const ObjectHandle> objects,
+                                 Span<const EditItem> items) noexcept {
+    for (uint32 index = 0; index < objects.Size(); ++index) {
+        auto lease = registry.AcquireType(access, objects[index]);
+        if (!lease) {
+            return Result<uint32>::Failure(lease.Error());
+        }
+
+        const RuntimeTypeOps::EditHookOps hooks = lease.Value().Ops().editHooks;
+        if (!hooks.canEdit) {
+            continue;
+        }
+
+        auto borrowed = registry.Resolve<Object>(access, objects[index]);
+        if (!borrowed) {
+            return Result<uint32>::Failure(borrowed.Error());
+        }
+
+        auto target = borrowed.Value().Get();
+        if (!target) {
+            return Result<uint32>::Failure(target.Error());
+        }
+
+        for (const EditItem& item : items) {
+            const EditQuery query{item.path.steps[0].fieldId, item.path};
+            ObjectAccessScope scope(access);
+            if (!hooks.canEdit(*target.Value(), query)) {
+                return Result<uint32>::Success(index);
+            }
+        }
+    }
+
+    return Result<uint32>::Success(NoTargetIndex);
+}
+
 // 편집 하나의 실행 문맥이다(객체 목록은 같은 값을 뺀 뒤 — 순서 유지). observers·limit은 관찰자
 // Before 때의 목록과 발행 한도다: After·Cancelled는 그 목록이 지금도 걸려 있을 때만 보낸다(CN-D18
 // 짝 규칙 — 편집 중 목록이 바뀌면 새 목록은 Before를 받지 않았다).
@@ -165,36 +203,13 @@ struct EditRun {
 
     // (1) 객체·항목마다 CanEdit이다(하나라도 거짓이면 Unsupported).
     Result<void> CheckCanEdit() const noexcept {
-        for (uint32 index = 0; index < objects.Size(); ++index) {
-            auto hooks = Hooks(objects[index]);
-            if (!hooks) {
-                return Result<void>::Failure(hooks.Error());
-            }
-
-            if (!hooks.Value().canEdit) {
-                continue;
-            }
-
-            auto borrowed = registry.Resolve<Object>(access, objects[index]);
-            if (!borrowed) {
-                return Result<void>::Failure(borrowed.Error());
-            }
-
-            auto target = borrowed.Value().Get();
-            if (!target) {
-                return Result<void>::Failure(target.Error());
-            }
-
-            for (uint32 item = 0; item < items.Size(); ++item) {
-                const EditQuery query{items[item].path.steps[0].fieldId, items[item].path};
-                ObjectAccessScope scope(access);
-                if (!hooks.Value().canEdit(*target.Value(), query)) {
-                    return Result<void>::Failure(ErrorCode::Unsupported);
-                }
-            }
+        auto refused = FindRefusedTarget(registry, access, objects, items);
+        if (!refused) {
+            return Result<void>::Failure(refused.Error());
         }
 
-        return Result<void>::Success();
+        return refused.Value() == NoTargetIndex ? Result<void>::Success()
+                                                : Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 객체 하나의 BeforeEdit를 항목 순서로 부른다. 성공한 항목 수를 succeeded에 둔다.
@@ -671,6 +686,16 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
     return Result<EditOutcome>::Success(written);
 }
 
+Result<uint32> CanEditTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              Span<const ObjectHandle> objects, PropertyPath path) noexcept {
+    if (objects.IsEmpty() || path.steps.IsEmpty()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const EditItem items[] = {{path, EditChangeKind::Committed}};
+    return FindRefusedTarget(registry, access, objects, Span<const EditItem>(items));
+}
+
 Result<EditOutcome> EditField(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const ObjectHandle> objects, PropertyPath path,
                               const FieldValue& value, EditChangeKind kind,
@@ -714,6 +739,22 @@ struct InteractiveEdit::State {
                        requests.View(), observers, limit, serial};
     }
 
+    // 갱신·취소가 hook·관찰자를 부르는 동안 켜 둔다(같은 편집의 재진입 Busy).
+    struct Stepping {
+        explicit Stepping(State& owner) noexcept : state(owner) {
+            state.stepping = true;
+        }
+
+        ~Stepping() {
+            state.stepping = false;
+        }
+
+        Stepping(const Stepping&) = delete;
+        Stepping& operator=(const Stepping&) = delete;
+
+        State& state;
+    };
+
     // 진행 중 표시를 내린다(한 번만).
     void Uncount() noexcept {
         if (counted) {
@@ -746,6 +787,8 @@ struct InteractiveEdit::State {
     uint64 serial = 0;
     // Registry의 진행 중 Interactive 수에 들어가 있는지다(Begin 시작부터 Commit·Cancel 끝까지).
     bool counted = false;
+    // 갱신·취소 중이다(Stepping).
+    bool stepping = false;
     bool active = false;
 };
 
@@ -940,10 +983,15 @@ Result<EditOutcome> InteractiveEdit::Step(EditChangeKind kind, EditWriteFunction
     }
 
     State& state = *state_;
+    if (state.stepping) {
+        return Result<EditOutcome>::Failure(ErrorCode::Busy);
+    }
+
     if (auto entered = state.registry.CheckEditEntry(state.access, true); !entered) {
         return Result<EditOutcome>::Failure(entered.Error());
     }
 
+    const State::Stepping stepping(state);
     const bool commit = kind == EditChangeKind::Committed;
     if (commit) {
         state.active = false;
@@ -978,6 +1026,11 @@ Result<void> InteractiveEdit::Cancel() noexcept {
     }
 
     State& state = *state_;
+    if (state.stepping) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const State::Stepping stepping(state);
     state.active = false;
     const EditRun run = state.Run();
     // 닫힌 짝은 다시 연다(되쓰기는 그 결과와 무관하다 — undo처럼 기록 값을 복원한다).

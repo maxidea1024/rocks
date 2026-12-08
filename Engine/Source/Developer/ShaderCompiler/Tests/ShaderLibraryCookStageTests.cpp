@@ -315,8 +315,8 @@ struct StageCase {
     bool CopyFormat(const char* id, StringView suffix = StringView()) noexcept {
         char source[ManagerPathBytes];
         char target[ManagerPathBytes];
-        snprintf(source, sizeof(source), "%s/%s.json", ShaderFormatDirectory, id);
-        snprintf(target, sizeof(target), "Engine/Config/ShaderFormats/%s.json", id);
+        snprintf(source, sizeof(source), "%s/%s.json5", ShaderFormatDirectory, id);
+        snprintf(target, sizeof(target), "Engine/Config/ShaderFormats/%s.json5", id);
         Array<uint8> bytes(TestAllocator());
         bool existed = false;
         if (!ReadWholeFile(platform::PhysicalFileSystem(), StringView(source), FormatFileMaxBytes,

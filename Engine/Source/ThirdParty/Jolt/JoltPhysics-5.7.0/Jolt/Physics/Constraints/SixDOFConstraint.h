@@ -257,6 +257,9 @@ private:
 	// Friction settings for each axis
 	float						mMaxFriction[EAxis::Num];
 
+	// Rocks modification: factor for the motor force and torque limits, the effective mass of the axis when MotorSettings::mMassNormalizedLimits is set (calculated in SetupVelocityConstraint), 1 otherwise
+	float						mMotorLimitScale[EAxis::Num] = { 1, 1, 1, 1, 1, 1 };
+
 	// Motor controls
 	EMotorState					mMotorState[EAxis::Num] = { EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off };
 	Vec3						mTargetVelocity = Vec3::sZero();

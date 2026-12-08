@@ -1,6 +1,7 @@
 #include "WebImagesPage.h"
 
 #include "WebImageGrid.h"
+#include "WebImageLoader.h"
 #include "WebImageRows.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -28,28 +29,35 @@ void Report(StringView action, const Result<void>& done) noexcept {
     }
 }
 
-ErrorCode CompletionError(const RemoteImageView& view) noexcept {
-    if (view.State() == image::RemoteImageState::Ready) {
+} // namespace
+
+WebImagesPage::WebImagesPage(GalleryContext& context, WebImageLoader* loader) noexcept
+    : context_(context), loader_(loader) {
+}
+
+ErrorCode WebImagesPage::CompletionError(const RemoteImageView& view) const noexcept {
+    if (loader_->State(view) == image::RemoteImageState::Ready) {
         return ErrorCode::None;
     }
 
-    const auto error = view.Error();
+    const auto error = loader_->Error(view);
     return error != ErrorCode::None ? error : ErrorCode::InvalidArgument;
 }
 
-} // namespace
-
-WebImagesPage::WebImagesPage(GalleryContext& context) noexcept : context_(context) {
+bool WebImagesPage::IsState(const SharedPtr<RemoteImageView>& view,
+                            image::RemoteImageState state) const noexcept {
+    return view && loader_ != nullptr && loader_->State(*view) == state;
 }
 
 Result<SharedPtr<WebImagesPage>> WebImagesPage::Create(GalleryContext& context,
                                                        Span<const WebImageSample> catalog,
+                                                       WebImageLoader* loader,
                                                        Delegate<void()> onClearCache) noexcept {
     if (catalog.Size() > NumericLimits<uint32>::Max()) {
         return Result<SharedPtr<WebImagesPage>>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    auto page = SharedPtr<WebImagesPage>::TryMake(context.allocator, context);
+    auto page = SharedPtr<WebImagesPage>::TryMake(context.allocator, context, loader);
     if (!page) {
         return page;
     }
@@ -151,12 +159,28 @@ WebImageCounts WebImagesPage::Counts() const noexcept {
     return counts_;
 }
 
+WebImageControls WebImagesPage::Controls() const noexcept {
+    return {.load = load_->IsEnabled(), .stop = stop_->IsEnabled(), .clear = clear_->IsEnabled()};
+}
+
 bool WebImagesPage::IsRunning() const noexcept {
     return running_;
 }
 
 const RemoteImageView* WebImagesPage::Image(usize index) const noexcept {
     return index < rows_->items.Size() ? rows_->items[index].image.Get() : nullptr;
+}
+
+const RemoteImageView* WebImagesPage::Request(usize index) const noexcept {
+    return index < rows_->items.Size() ? rows_->items[index].request.Get() : nullptr;
+}
+
+WebImageItemState WebImagesPage::ItemState(usize index) const noexcept {
+    return index < rows_->items.Size() ? rows_->items[index].state : WebImageItemState::Queued;
+}
+
+ErrorCode WebImagesPage::ItemError(usize index) const noexcept {
+    return index < rows_->items.Size() ? rows_->items[index].error : ErrorCode::None;
 }
 
 void WebImagesPage::SetCacheStatus(bool clearing, StringView message) noexcept {
@@ -171,7 +195,7 @@ void WebImagesPage::SetCacheStatus(bool clearing, StringView message) noexcept {
 }
 
 void WebImagesPage::UpdateControls() noexcept {
-    const bool available = context_.remoteImages && !clearing_;
+    const bool available = loader_ != nullptr && !clearing_;
     load_->SetEnabled(available && !running_ && !rows_->items.IsEmpty());
     stop_->SetEnabled(available && running_);
     clear_->SetEnabled(available);
@@ -183,7 +207,7 @@ void WebImagesPage::UpdateControls() noexcept {
 }
 
 void WebImagesPage::Start() noexcept {
-    if (running_ || clearing_ || !context_.remoteImages || rows_->items.IsEmpty()) {
+    if (running_ || clearing_ || loader_ == nullptr || rows_->items.IsEmpty()) {
         return;
     }
 
@@ -204,12 +228,12 @@ void WebImagesPage::Stop() noexcept {
     for (usize i = 0; i < counts_.active; ++i) {
         const auto index = active_[i];
         auto& item = rows_->items[index];
-        if (item.request->State() != image::RemoteImageState::Loading) {
+        if (!IsState(item.request, image::RemoteImageState::Loading)) {
             Finish(index, CompletionError(*item.request));
             continue;
         }
 
-        Report("release a request", context_.remoteImages->SetUrl(item.request, {}));
+        Report("release a request", loader_->SetUrl(item.request, {}));
         if (item.request == item.image) {
             Report("clear a tile", rows_->Show(index, {}));
         }
@@ -221,14 +245,14 @@ void WebImagesPage::Stop() noexcept {
     counts_ = {};
     for (usize i = 0; i < rows_->items.Size(); ++i) {
         const auto& item = rows_->items[i];
-        if (item.image && item.image->State() == image::RemoteImageState::Ready) {
+        if (IsState(item.image, image::RemoteImageState::Ready)) {
             ++counts_.ready;
             rows_->SetState(i, WebImageItemState::Ready);
         } else if (item.state == WebImageItemState::Failed ||
-                   (item.image && item.image->State() == image::RemoteImageState::Failed)) {
+                   IsState(item.image, image::RemoteImageState::Failed)) {
             ++counts_.failed;
             rows_->SetState(i, WebImageItemState::Failed,
-                            item.image ? item.image->Error() : item.error);
+                            item.image ? loader_->Error(*item.image) : item.error);
         } else {
             ++counts_.queued;
             rows_->SetState(i, WebImageItemState::Queued);
@@ -242,12 +266,12 @@ void WebImagesPage::Reset() noexcept {
     running_ = false;
     for (usize i = 0; i < rows_->items.Size(); ++i) {
         auto& item = rows_->items[i];
-        if (item.request) {
-            Report("release a request", context_.remoteImages->SetUrl(item.request, {}));
+        if (item.request && loader_ != nullptr) {
+            Report("release a request", loader_->SetUrl(item.request, {}));
         }
 
-        if (item.image && item.image != item.request) {
-            Report("release an image", context_.remoteImages->SetUrl(item.image, {}));
+        if (item.image && item.image != item.request && loader_ != nullptr) {
+            Report("release an image", loader_->SetUrl(item.image, {}));
         }
 
         item.request.Reset();
@@ -286,22 +310,21 @@ void WebImagesPage::Submit(usize index) noexcept {
     }
 
     item.request = view.Value();
-    if (item.image && item.image->State() == image::RemoteImageState::Ready) {
+    if (IsState(item.image, image::RemoteImageState::Ready)) {
         Report("skip the fade", item.request->SetFadeInDuration(0));
     }
 
-    if (auto requested = context_.remoteImages->SetUrl(item.request, rows_->catalog[index].url);
-        !requested) {
+    if (auto requested = loader_->SetUrl(item.request, rows_->catalog[index].url); !requested) {
         Finish(index, requested.Error());
         return;
     }
 
-    if (item.request->State() != image::RemoteImageState::Loading) {
+    if (!IsState(item.request, image::RemoteImageState::Loading)) {
         Finish(index, CompletionError(*item.request));
         return;
     }
 
-    if (!item.image || item.image->State() != image::RemoteImageState::Ready) {
+    if (!IsState(item.image, image::RemoteImageState::Ready)) {
         if (auto shown = rows_->Show(index, item.request); !shown) {
             Finish(index, shown.Error());
             return;
@@ -321,7 +344,7 @@ bool WebImagesPage::Pump() noexcept {
     for (usize slot = 0; slot < counts_.active;) {
         const auto index = active_[slot];
         const auto& request = rows_->items[index].request;
-        if (request->State() == image::RemoteImageState::Loading) {
+        if (IsState(request, image::RemoteImageState::Loading)) {
             ++slot;
             continue;
         }
@@ -390,7 +413,7 @@ usize WebImagesPage::NextQueued() const noexcept {
 void WebImagesPage::Suspend(usize slot) noexcept {
     const usize index = active_[slot];
     auto& item = rows_->items[index];
-    Report("release a request", context_.remoteImages->SetUrl(item.request, {}));
+    Report("release a request", loader_->SetUrl(item.request, {}));
     if (item.request == item.image) {
         Report("clear a tile", rows_->Show(index, {}));
     }

@@ -10,6 +10,7 @@
 #include <Object/ClassDefaults.h>
 #include <Object/TypeRegistry.h>
 #include <Prefab/PrefabAsset.h>
+#include <WorldBody/WorldBody.h>
 
 // 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d). spawn(PF3)이
 // 쓰는 불변 공유 값으로, 에셋 lease를 쥐지 않는다(3.9절 — 패키지가 Discard돼도 쥔 쪽은 그대로
@@ -51,15 +52,23 @@ class PrefabArchetype;
 // 오류(failure 진단): 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입 NotFound, 낮은 스키마
 // Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름 Unsupported·UnsupportedVersion,
 // Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은 Warning과 계속 —
-// ChangedDefaults), NodeTable 읽기 오류·노드 수가 objectCount와 다름 CorruptData·
-// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 할당 실패.
+// ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도 CapacityExceeded·손상
+// CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름 CorruptData·
+// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의 타입이 bodyTypes에
+// 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 해석된 원형이다(불변 — SharedPtr<const PrefabArchetype>로 나눈다). 만든 뒤 바뀌지 않으므로
-// 어느 스레드에서나 읽는다.
+// 어느 스레드에서나 읽는다. 본문 타입 TypeLease를 쥐므로 그 타입 등록 해제 전에 놓는다.
+//
+// 사용 예(PF3 spawn — 본문을 WorldBody로 해석한다):
+//   const PrefabArchetype& archetype = *shared;
+//   auto stage = BeginWorldBody(allocator, registry, types, access, archetype.Body(),
+//                               WorldBodyTables{archetype.BodyTypes(), archetype.BodySubobjects()},
+//                               load);
 class ROCKS_PREFAB_API PrefabArchetype {
 public:
     explicit PrefabArchetype(Allocator& allocator) noexcept;
@@ -104,7 +113,20 @@ public:
 
     // 표 판정에서 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속).
     bool ChangedDefaults() const noexcept {
-        return changedDefaults_;
+        return !judged_.changedDefaults.IsEmpty();
+    }
+
+    // 해석 때의 표 판정 결과다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다). spawn이
+    // WorldBodyLoadOptions::judged로 넘겨 spawn마다 기본값 지문을 다시 세지 않는다(Docs/Design/
+    // Prefab 12.3절). Configuration() 구성의 판정이다.
+    const WorldBodyTableCheck& Judged() const noexcept {
+        return judged_;
+    }
+
+    // 본문 타입 중 SoftEntityId 값을 가질 수 있는 타입이 있는지다(World MayHoldSoftEntityIds — 해석
+    // 때 한 번). 거짓이면 spawn이 원형 안 SoftEntityId 다시 매기기를 건너뛴다(12.4절).
+    bool HoldsSoftEntityIds() const noexcept {
+        return holdsSoftEntityIds_;
     }
 
     // node(NodeGuid)의 노드 번호다. 오류: 없는 NodeGuid NotFound.
@@ -127,7 +149,8 @@ private:
     Array<uint32> roots_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
-    bool changedDefaults_ = false;
+    WorldBodyTableCheck judged_;
+    bool holdsSoftEntityIds_ = false;
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·

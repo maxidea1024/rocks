@@ -11,7 +11,7 @@
 | 단순 충돌 형상(Box·Sphere·Capsule·Cylinder), 메시 단순 충돌(`SimpleCollision`), complex-as-simple 정적 메시 | heightfield(지형 CM18), skeletal ragdoll·physics asset(CM7·CM14) |
 | 장면 질의(line·shape trace, overlap), 질의 필터(채널·object type·profile) | 비동기 질의(UE `AsyncLineTrace` — 필요할 때 4.7절) |
 | `MoveComponent` sweep 이동, 침투 해소 질의, overlap·hit 이벤트 | 캐릭터 이동(CM13 — 이 질의 API 위에 따로) |
-| 힘·충격량·속도·질량·잠듦 API, DOF 잠금, CCD, weld | constraint·handle·spring·thruster·radial force(CM14) |
+| 힘·충격량·속도·질량·잠듦 API, DOF 잠금, CCD, weld, constraint(8장 — PH8) | constraint·handle·spring·thruster·radial force 컴포넌트(CM14 — 컴포넌트 세션) |
 | 물리 재질의 기본값 경로(마찰·반발 기본값) | 물리 재질 에셋(에셋 단계 — 6.6절) |
 
 ## 1.2 모듈

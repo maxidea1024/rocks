@@ -41,6 +41,11 @@ Result<void> Image::SetBrush(const Brush& brush) noexcept {
 }
 
 void Image::SetMaterialBrush(SharedPtr<MaterialBrush> brush) noexcept {
+    // 같은 brush면 아무것도 하지 않는다(죽은 렌더러 경고를 다시 찍지 않는다).
+    if (brush.Get() == materialBrush_.Get()) {
+        return;
+    }
+
     // null은 쥔 MaterialBrush의 머티리얼만 뗀다(정적 머티리얼은 그대로 — 41.12절 7항).
     const bool held = static_cast<bool>(materialBrush_);
     const UiMaterialId material = brush ? brush->Id() : (held ? NoUiMaterial : brush_.material);

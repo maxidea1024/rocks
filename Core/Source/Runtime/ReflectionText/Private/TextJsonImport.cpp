@@ -664,7 +664,18 @@ Result<bool> Importer::Scalar(const TextScalarType& type, JsonValue value, Strin
     } else if (IsNumberKind(kind)) {
         const bool real = kind == ValueKind::Float32 || kind == ValueKind::Float64;
         if (value.IsNumber()) {
-            return ParseTextScalar(Context(), type, value.RawNumber(), source, pathText, out);
+            // JSON5 문서의 비유한 수(토큰 "NaN"·"Infinity"·"-Infinity" — Core Json.h)는 실수
+            // 필드에서 텍스트 표기 nan·inf·-inf와 같다(사람이 고치는 설정 파일 —
+            // ConfigSystem 4.1절).
+            StringView number = value.RawNumber();
+            if (real) {
+                number = number == "NaN"         ? StringView("nan")
+                         : number == "Infinity"  ? StringView("inf")
+                         : number == "-Infinity" ? StringView("-inf")
+                                                 : number;
+            }
+
+            return ParseTextScalar(Context(), type, number, source, pathText, out);
         }
 
         if (real && value.IsString() && detail::IsNonFiniteText(value.GetString())) {

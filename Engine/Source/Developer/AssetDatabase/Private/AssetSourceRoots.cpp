@@ -168,7 +168,9 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
     usize fileRoots = 0;
     if (existed) {
         JsonDocument document(allocator);
+        // 사람이 고치는 설정 파일이라 JSON5로 읽는다(Docs/Design/ConfigSystem.ko.md 4.1절).
         JsonReadOptions options;
+        options.syntax = JsonSyntax::Json5;
         options.maxNodes = static_cast<uint32>(MaxAssetSourceRoots) + SourceRootsBaseNodes;
         const JsonError error = document.Parse(
             StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), options);

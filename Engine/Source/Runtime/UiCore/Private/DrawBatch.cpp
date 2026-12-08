@@ -57,11 +57,15 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
         const bool end = (box.gradientAxis == GradientAxis::Horizontal && horizontalEnd[i]) ||
                          (box.gradientAxis == GradientAxis::Vertical && verticalEnd[i]);
-        const auto color = (box.operation == PaintOperation::BlurBackdrop ||
-                            box.operation == PaintOperation::BlurToBuffer)
-                               ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
-                           : end ? box.endColor
-                                 : box.color;
+        auto color = (box.operation == PaintOperation::BlurBackdrop ||
+                      box.operation == PaintOperation::BlurToBuffer)
+                         ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
+                     : end ? box.endColor
+                           : box.color;
+        if (box.premultiplyVertexColor) {
+            color = {color.r * color.a, color.g * color.a, color.b * color.a, color.a};
+        }
+
         const Vec2 local{whole.x > 0 ? (box.materialOrigin.x + corners[i].x) / whole.x : 0.0f,
                          whole.y > 0 ? (box.materialOrigin.y + corners[i].y) / whole.y : 0.0f};
         auto added = vertices.TryPushBack(

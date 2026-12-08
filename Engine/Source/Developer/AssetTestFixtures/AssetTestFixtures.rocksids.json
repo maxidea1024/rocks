@@ -2922,6 +2922,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::asset",
+      "id": "be1da96d9f9c4ebca0fd7dac3c47ea3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::calls",
+      "id": "e1be58a916584465b06f26f848b0b5b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::SimpleAsset::big",
       "id": "5bab38c0adc74bbeabcd589079124493",
       "aliases": [],
@@ -3281,6 +3295,34 @@
       "kind": "field",
       "name": "rocks::asset_fixture::ValueAsset::words",
       "id": "3c1466aac39146eba83d8bc7b22a6046",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::Exact",
+      "id": "193e9b91f1f645a09bf3cf98eb620d30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::Holds",
+      "id": "daa8c85ce59d48e3b6882aa3d108d055",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::Lookup",
+      "id": "5512f7c3fb334a10ae92f46a9a084aed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::asset_fixture::ScriptSoftTarget::Same",
+      "id": "42dc0b2f31ef4576ad411ae6b2b226cc",
       "aliases": [],
       "retired": false
     },
@@ -3764,6 +3806,20 @@
       "kind": "type",
       "name": "rocks::asset_fixture::ReservedImportOptions",
       "id": "4554aa69fdd7466aa67cd6191bacec64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::ScriptPack",
+      "id": "95c8cbf29dfb43fd83d12bf3d5a41490",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::ScriptSoftTarget",
+      "id": "4be82059a2164b708d2ca489521ade8b",
       "aliases": [],
       "retired": false
     },

@@ -170,13 +170,35 @@ struct RenderSkyAtmosphereDesc {
     bool renderInMainPass = true;
 };
 
-// 장면 sky light 값이다(24.2절 — RS1은 값만 두고 SH는 0, capture는 RS7).
+// sky light 광원 출처다(UE ESkyLightSourceType).
+enum class RenderSkyLightSource : uint8 {
+    // 먼 장면(RS7a는 하늘·안개·아래 반구 — 장면 메시 몫은 RS7b)을 capture한다.
+    CapturedScene = 0,
+    // 지정 cube를 쓴다(RS7b와 함께 — RS7a는 sky light 없음과 같다).
+    SpecifiedCubemap = 1
+};
+
+// sky light 기본 cube 크기(UE CubemapResolution 128)다.
+inline constexpr uint32 DefaultSkyLightCubemapResolution = 128;
+
+// 장면 sky light 값이다(24.2절, 30.2절 RS7a — capture·SH·셰이딩).
 struct RenderSkyLightDesc {
     bool present = false;
     // 색 × 세기(선형)다.
     Vec3d color;
+    // 아래 반구를 단색으로 덮는가(UE bLowerHemisphereIsSolidColor)와 그 색·덮는 비율(UE
+    // LowerHemisphereColor.rgb·a — 기본 검정 a 1)이다.
     bool lowerHemisphereIsBlack = true;
     Vec3d lowerHemisphereColor;
+    double lowerHemisphereCoverage = 1.0;
+    // capture 위치(world cm — 컴포넌트 위치, UE CapturePosition)다.
+    Vec3d capturePosition;
+    // 매 프레임 capture하는가(UE bRealTimeCaptureEnabled — mobility가 Static이 아닐 때만)다.
+    bool realTimeCapture = false;
+    // capture cube 크기(UE CubemapResolution — 렌더러가 2의 거듭제곱으로 올리고 [16, 1024]로
+    // 자른다)다.
+    uint32 cubemapResolution = DefaultSkyLightCubemapResolution;
+    RenderSkyLightSource source = RenderSkyLightSource::CapturedScene;
 };
 
 } // namespace rocks::render

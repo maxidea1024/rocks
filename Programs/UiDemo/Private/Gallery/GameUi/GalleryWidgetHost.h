@@ -31,8 +31,11 @@ public:
     GalleryWidgetHost(const GalleryWidgetHost&) = delete;
     GalleryWidgetHost& operator=(const GalleryWidgetHost&) = delete;
 
-    // 위젯·화면 형식을 등록하고 견본 트리를 만든다. 한 번만 부른다(AlreadyExists).
-    Result<void> Initialize(FontText& text) noexcept;
+    // 위젯·화면 형식을 등록하고 견본 트리를 만든다. 한 번만 부른다(AlreadyExists). names가 있으면
+    // 객체 등록부가 그 이름 pool을 쓴다(갤러리 UI 머티리얼의 엔진 pool — 머티리얼 트랙 이름이 같은
+    // pool이어야 찾는다, Docs/Design/UiToolkit 41.15절 b7b1 2항). names는 이 호스트보다 오래 살아야
+    // 한다. 없으면 자기 pool이다.
+    Result<void> Initialize(FontText& text, NamePool* names = nullptr) noexcept;
     ObjectRegistry& Objects() noexcept;
     Allocator& GetAllocator() noexcept;
     NamePool& Names() noexcept;
@@ -76,6 +79,8 @@ public:
 private:
     Allocator& allocator_;
     NamePool names_;
+    // 객체 등록부가 쓰는 pool이다(바깥 pool 또는 names_).
+    NamePool* activeNames_ = &names_;
     TypeRegistry types_;
     ModuleRegistration modules_;
     UniquePtr<ObjectRegistry> objects_;

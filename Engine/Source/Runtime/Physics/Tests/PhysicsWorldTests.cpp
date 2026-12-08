@@ -237,6 +237,40 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
 
         void UnweldBody(PhysicsBodyHandle, ObjectHandle) noexcept override {
         }
+
+        Result<PhysicsConstraintHandle>
+        CreateConstraint(const PhysicsConstraintDesc&) noexcept override {
+            return Result<PhysicsConstraintHandle>::Failure(ErrorCode::NotFound);
+        }
+
+        void DestroyConstraint(PhysicsConstraintHandle) noexcept override {
+        }
+
+        Result<void> SetConstraintLimits(PhysicsConstraintHandle,
+                                         const ConstraintLimits&) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        Result<void> SetConstraintFrames(PhysicsConstraintHandle, const Transform&,
+                                         const Transform&) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        Result<void> SetConstraintDisableCollision(PhysicsConstraintHandle,
+                                                   bool) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        Result<ConstraintState> ReadConstraint(PhysicsConstraintHandle) const noexcept override {
+            return Result<ConstraintState>::Failure(ErrorCode::StaleHandle);
+        }
+        Result<void> SetConstraintDrives(PhysicsConstraintHandle,
+                                         const ConstraintDrives&) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+        Result<PhysicsBodyHandle> CreateAnchorBody(const Transform&) noexcept override {
+            return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+        }
     };
 
     NullScene first;

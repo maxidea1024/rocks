@@ -1,0 +1,71 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+
+namespace rocks::editor {
+
+// World 문서의 구조 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 — 화면과
+// 자동화가 같은 함수를 부른다). 명령마다 문서를 찾고(World 문서가 아니면 UnsupportedDocument)
+// 18.6절 1–5·8단계와 문서 진입 검사(World Tick·hook 안이면 Busy — select와 관계없이 범위를 열기
+// 전)를 본 뒤 자기 범위를 열고 17.9절 기록 진입점(StructuralEdits.h)을 부른다. 진입점 오류는
+// 범위를 연 뒤라 Failed다(쓴 것이 없으면 범위가 버려진다). 대상 조회 오류는 타입이 다르면
+// InvalidTarget, 사라진 대상이면 StaleTarget, Registry 처리 중이면 Busy다. 소유 스레드 전용이다.
+//
+// 수명: documents보다 먼저 부순다. 끌기 같은 진행 상태는 없다.
+//
+// 사용 예(Outliner의 "Add Actor"):
+//   WorldCommands commands(allocator, documents);
+//   CommandHeader header;
+//   header.document = document.Id();
+//   header.expectedRevision = document.Revision();
+//   auto spawned = commands.SpawnActor(header, LampTypeId, {}, true);
+//   if (spawned.IsSuccess()) { focus(spawned.created); }
+class ROCKS_EDITORBACKEND_API WorldCommands {
+public:
+    WorldCommands(Allocator& allocator, EditDocuments& documents) noexcept;
+
+    WorldCommands(const WorldCommands&) = delete;
+    WorldCommands& operator=(const WorldCommands&) = delete;
+
+    // type Actor를 Spawn한다(SpawnActorRecorded — 범위 "Spawn Actor"). 결과의 created가 새 Actor다.
+    // select면 같은 Transaction에서 선택을 새 Actor로 바꾼다(선택 단계가 생성 단계 뒤). 선택이
+    // 실패하면 생성은 남고 Failed다.
+    CommandResult SpawnActor(const CommandHeader& header, TypeId type,
+                             const SpawnParams& params = {}, bool select = false) noexcept;
+
+    // actor에 type Component를 더한다(AddComponentRecorded — 범위 "Add Component"). actor가 이
+    // World의 Actor가 아니면 InvalidTarget(0)이다. select면 선택을 새 Component로 바꾼다.
+    CommandResult AddComponent(const CommandHeader& header, ObjectHandle actor, TypeId type,
+                               bool select = false) noexcept;
+
+    // Actor·Component를 지운다(18.6절 DestroyObjects — 범위 "Delete"). 중복은 처음 것만 쓴다.
+    // 지울 Actor의 Component는 검사 없이 목록에서 뺀다(Actor와 그 루트를 함께 줘도 된다). 그
+    // 밖에 Actor도 Component도 아니거나 루트·선언 subobject Component면 InvalidTarget(그 색인)이다.
+    // 지울 객체와 그 Inner를 선택에서 빼고 기록한 뒤 Actor, Component 순으로 지운다. 삭제가
+    // 실패하면 깊이 0에서 연 범위는 Cancel하고(선택까지 되돌린다), 중첩된 범위면 선택을 앞 목록으로
+    // 되돌리고 End한다 — 앞서 성공한 Actor 삭제는 바깥 묶음에 남는다. 실패 결과의 selection은
+    // 비어 있다.
+    CommandResult DestroyObjects(const CommandHeader& header,
+                                 Span<const ObjectHandle> objects) noexcept;
+
+    // child를 parent의 socket에 붙인다(AttachRecorded — 범위 "Attach"). 둘 중 SceneComponent가
+    // 아니면 InvalidTarget(child 0·parent 1)이다.
+    CommandResult Attach(const CommandHeader& header, ObjectHandle child, ObjectHandle parent,
+                         const AttachmentRules& rules = AttachmentRules::KeepWorldTransform(),
+                         StringView socket = {}) noexcept;
+
+    // child를 부모에서 뗀다(DetachRecorded — 범위 "Detach"). SceneComponent가 아니면
+    // InvalidTarget(0)이다.
+    CommandResult Detach(const CommandHeader& header, ObjectHandle child,
+                         AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;
+
+private:
+    Allocator& allocator_;
+    EditDocuments& documents_;
+};
+
+} // namespace rocks::editor

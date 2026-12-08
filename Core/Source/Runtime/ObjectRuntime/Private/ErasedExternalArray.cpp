@@ -572,6 +572,11 @@ Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
         }
 
         value = input.signedInteger;
+    } else if (auto fits =
+                   cursor.CheckDataDepth(ErasedDefaultDataDepth(*array.Inner(), MaxStructDepth));
+               !fits) {
+        // 런타임 struct 원소의 기본 값 깊이(XF-D31)다.
+        return fits;
     }
 
     if (auto pinned = cursor.Pin(); !pinned) {

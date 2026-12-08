@@ -7,6 +7,9 @@ sample.hangul = 에디터 부품 미리보기 — 한글 보조 글꼴(나눔고
 sample.arabic = مرحبا بالعالم — نص من اليمين إلى اليسار
 sample.bidi = Level 3 — المستوى الثالث — 레벨 3
 sample.emoji = Emoji fallback 😀 last resort
+sample.cjk.hans = 简体中文：编辑器部件预览 — 中文后备字体
+sample.cjk.kana = ひらがな カタカナ — 日本語のテキスト
+sample.box = ┌─┬─┐ ├─┼─┤ └─┴─┘ ▁▂▃▄▅▆▇█ ▒▓ ＡＢＣ１２３
 sample.math = ∑ ∫ √ ∞ ≠ ≤ ≥ ± × ÷ ° µ π Ω
 sample.mono = 0O 1lI | {} [] () <> => != == // log.Info("Ready");
 sample.log = [2026.11.25-09.30.00:000][  0]LogInit: Display: Engine version: 5.8.4

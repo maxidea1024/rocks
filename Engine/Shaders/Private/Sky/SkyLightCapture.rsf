@@ -1,0 +1,303 @@
+// sky light capture CS 넷이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8 ReflectionEnvironmentRealTimeCapture.cpp
+// AllocateAndCaptureFrameSkyEnvMap, ReflectionEnvironmentShaders.usf). 장면마다 view 그리기 전에 돈다:
+// - SkyCaptureCompute(엔진 타입 같은 이름): cube face 6면 mip 0. 픽셀마다 capture 위치에서 대기 ray march(sky view LUT
+//   없음, 광원 원반 없음, 잡음 없음 — UE bFastSky 거짓·RenderingReflectionCaptureMask), 무한 거리 높이 안개
+//   (dst = rgb + dst × a), 아래 반구 단색(dst = 색 × 비율 + dst × (1 − 비율))을 capture 노출로 쓴다. UE의 하늘 PS·안개
+//   PS·아래 반구 PS(블렌드 One·SrcAlpha)를 한 CS로 합쳤다(같은 식, 중간 half 반올림만 없다).
+// - SkyCubeDownsampleCompute: mip k를 mip k − 1에서 UE DownsampleCS(가운데 + 탄젠트 평면 8표본)로 만든다.
+// - SkyCubeFilterCompute: convolved mip k를 capture cube에서 UE FilterCS(GGX importance·cosine·복사)로 만든다.
+// - SkyIrradianceCompute: convolved cube의 mip에서 UE ComputeSkyEnvMapDiffuseIrradianceCS(8×8 균등 구 표본 → 3대역 SH
+//   계수 재배치 + 평균 밝기)를 버퍼 원소 8에 쓴다.
+// 축소·필터·SH의 cube 표본은 point 샘플러(UE SF_Point — 소수 mip은 가까운 mip)다. CPU 참조는 Renderer/SkyLight.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyLightPassConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyLightParameters.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+
+static const float SkyLightPi = 3.14159265358979323846;
+// 무한 거리 안개의 광선 길이(UE capture view 근평면 5 cm ÷ device 깊이 하한 1e-10 — RenderRealTimeReflectionHeightFogPS)다.
+static const float SkyCaptureFogDistance = 5.0e10;
+// group 한 변(UE THREADGROUP_SIZE 8)이다.
+#define SKY_LIGHT_GROUP_SIDE 8
+// SH 표본 수(8×8 — UE THREADGROUP_SIZE_X·Y)다.
+#define SKY_IRRADIANCE_SAMPLES 64
+// 축소 표본의 대각 배율·가중(UE 0.7·0.375)과 필터의 roughness 경계·표본 수(UE 0.01·0.99·0.1, 32·64)다.
+static const float SkyDownsampleDiagonal = 0.7;
+static const float SkyDownsampleWeight = 0.375;
+static const float SkyFilterCopyRoughness = 0.01;
+static const float SkyFilterCosineRoughness = 0.99;
+static const float SkyFilterLowRoughness = 0.1;
+static const uint SkyFilterLowSamples = 32u;
+static const uint SkyFilterSamples = 64u;
+static const float SkyFilterHammersleyClamp = 0.995;
+// cosine 표본 PDF 하한이다. UE는 첫 표본(E.y = 0)의 PDF 0으로 lod가 무한대가 되어 최대 mip을 읽는다 —
+// 하한도 lod를 최대 mip 너머로 보내 같은 결과이고 FXC의 컴파일 시점 0 나눗셈 오류를 피한다.
+static const float SkyFilterMinPdf = 1.0e-20;
+// Hammersley 둘째 성분 배율(2⁻³² — UE 2.3283064365386963e-10)이다.
+static const float SkyHammersleyScale = 2.3283064365386963e-10;
+// SH L0 기저(UE SHBasisFunction3 V0.x)와 채널 평균 가중(UE dot(·, 0.3333))이다.
+static const float SkyShBand0Basis = 0.282095;
+static const float SkyChannelAverage = 0.3333;
+
+// UE GetCubemapVector다(face 0–5 = +X·−X·+Y·−Y·+Z·−Z).
+float3 SkyCubemapVector(float2 scaledUv, uint face) {
+    if (face == 0u) {
+        return float3(1.0, -scaledUv.y, -scaledUv.x);
+    }
+
+    if (face == 1u) {
+        return float3(-1.0, -scaledUv.y, scaledUv.x);
+    }
+
+    if (face == 2u) {
+        return float3(scaledUv.x, 1.0, scaledUv.y);
+    }
+
+    if (face == 3u) {
+        return float3(scaledUv.x, -1.0, -scaledUv.y);
+    }
+
+    if (face == 4u) {
+        return float3(scaledUv.x, -scaledUv.y, 1.0);
+    }
+
+    return float3(-scaledUv.x, -scaledUv.y, -1.0);
+}
+
+// D3D −min(−x, 0)(NaN·음수 → 0)이다.
+float4 SkyLightPositive(float4 value) {
+    return float4(value.x > 0.0 ? value.x : 0.0, value.y > 0.0 ? value.y : 0.0, value.z > 0.0 ? value.z : 0.0,
+                  value.w > 0.0 ? value.w : 0.0);
+}
+
+// point 샘플러 cube 표본(view 기준 mip + lod)이다.
+float4 SkySampleCube(float3 direction, float lod) {
+    return cubeSource.SampleLevel(cubeSourceSampler, direction, float(SkyLightPass.mip.w) + lod);
+}
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void SkyCaptureCompute(uint3 id : SV_DispatchThreadID) {
+    const uint size = uint(SkyLightPass.capture.x);
+    if (id.x >= size || id.y >= size) {
+        return;
+    }
+
+    const float exposure = SkyLightPass.capture.y;
+    const float2 scaledUv = (float2(id.xy) + 0.5) / float(size) * 2.0 - 1.0;
+    const float3 direction = normalize(SkyCubemapVector(scaledUv, id.z));
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (SkyLightPass.capture.w > 0.0) {
+        // capture 위치(atmosphereCameraPlanetKm — 이 pass용 상수)에서 ray march한다.
+        float3 position = atmosphereCameraPlanetKm.xyz;
+        if (SkyMoveToTopAtmosphere(position, direction)) {
+            SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+            input.variableSampling = true;
+            input.minSampleCount = SkySampleCountMin;
+            input.maxSampleCount = atmosphereSampleCounts.x;
+            input.distanceToMaxInv = SkyDistanceToSampleCountMaxInvKm;
+            const SkyIntegrationResult result = SkyIntegrate(position, direction, input);
+            color = min(result.luminance * atmosphereSkyLuminanceFactor.xyz * exposure, SkyMaxOutputLuminance);
+        }
+    }
+
+    if (SkyLightPass.capture.z > 0.0) {
+        // 무한 거리 안개(capture 위치의 관측 높이 — 이 pass용 Fog 상수)다.
+        const float4 fog = EvaluateHeightFog(direction * SkyCaptureFogDistance);
+        color = fog.rgb * exposure + color * fog.a;
+    }
+
+    const float coverage = SkyLightPass.lowerHemisphere.w;
+    if (coverage >= 0.0 && direction.z < 0.0) {
+        const float amount = saturate(coverage);
+        color = SkyLightPass.lowerHemisphere.rgb * exposure * amount + color * (1.0 - amount);
+    }
+
+    captureTarget[id] = SkyLightPositive(float4(color, 1.0));
+}
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void SkyCubeDownsampleCompute(uint3 id : SV_DispatchThreadID) {
+    const uint mipSize = SkyLightPass.mip.z;
+    if (id.x >= mipSize || id.y >= mipSize) {
+        return;
+    }
+
+    const float2 scaledUv = (float2(id.xy) + 0.5) / float(mipSize) * 2.0 - 1.0;
+    const float3 cubeCoordinates = SkyCubemapVector(scaledUv, id.z);
+    const float3 tangentZ = normalize(cubeCoordinates);
+    const float3 tangentX = normalize(cross(SkyCubemapVector(scaledUv + float2(0.0, 1.0), id.z), tangentZ));
+    const float3 tangentY = cross(tangentZ, tangentX);
+    const float sampleOffset = 2.0 * 2.0 / float(mipSize);
+    const float2 offsets[8] = {float2(-1.0, -1.0) * SkyDownsampleDiagonal, float2(1.0, -1.0) * SkyDownsampleDiagonal,
+                               float2(-1.0, 1.0) * SkyDownsampleDiagonal,  float2(1.0, 1.0) * SkyDownsampleDiagonal,
+                               float2(0.0, -1.0),                          float2(-1.0, 0.0),
+                               float2(1.0, 0.0),                           float2(0.0, 1.0)};
+    float4 color = SkySampleCube(cubeCoordinates, 0.0);
+    for (uint tap = 0u; tap < 8u; ++tap) {
+        float3 direction = cubeCoordinates;
+        direction += tangentX * (offsets[tap].x * sampleOffset);
+        direction += tangentY * (offsets[tap].y * sampleOffset);
+        color += SkySampleCube(direction, 0.0) * SkyDownsampleWeight;
+    }
+
+    cubeTarget[id] = color * (1.0 / (1.0 + 1.0 + 2.0));
+}
+
+// UE ComputeReflectionCaptureRoughnessFromMip(최상위 mip 1, 배율 1.2)다.
+float SkyRoughnessFromMip(float mip, float maxMip) {
+    const float levelFrom1x1 = maxMip - 1.0 - mip;
+    return exp2((1.0 - levelFrom1x1) / 1.2);
+}
+
+// UE Hammersley(무작위 0)다.
+float2 SkyHammersley(uint index, uint count) {
+    return float2(float(index) / float(count), float(reversebits(index)) * SkyHammersleyScale);
+}
+
+// UE GetTangentBasis(Frisvad)다 — 행 X·Y·Z.
+float3x3 SkyTangentBasis(float3 tangentZ) {
+    const float side = tangentZ.z >= 0.0 ? 1.0 : -1.0;
+    const float a = -1.0 / (side + tangentZ.z);
+    const float b = tangentZ.x * tangentZ.y * a;
+    const float3 tangentX = float3(1.0 + side * a * tangentZ.x * tangentZ.x, side * b, -side * tangentZ.x);
+    const float3 tangentY = float3(b, side + a * tangentZ.y * tangentZ.y, -tangentZ.y);
+    return float3x3(tangentX, tangentY, tangentZ);
+}
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void SkyCubeFilterCompute(uint3 id : SV_DispatchThreadID) {
+    const uint mipSize = SkyLightPass.mip.z;
+    if (id.x >= mipSize || id.y >= mipSize) {
+        return;
+    }
+
+    const uint mipCount = SkyLightPass.mip.y;
+    const float2 scaledUv = (float2(id.xy) + 0.5) / float(mipSize) * 2.0 - 1.0;
+    const float3 cubeCoordinates = SkyCubemapVector(scaledUv, id.z);
+    const float3 normal = normalize(cubeCoordinates);
+    const float3x3 tangentToWorld = SkyTangentBasis(normal);
+    const float roughness = SkyRoughnessFromMip(float(SkyLightPass.mip.x), float(mipCount - 1u));
+    if (roughness < SkyFilterCopyRoughness) {
+        cubeTarget[id] = SkyLightPositive(SkySampleCube(cubeCoordinates, 0.0));
+        return;
+    }
+
+    const uint cubeSize = 1u << (mipCount - 1u);
+    const float solidAngleTexel = 4.0 * SkyLightPi / float(6u * cubeSize * cubeSize) * 2.0;
+    const uint sampleCount = roughness < SkyFilterLowRoughness ? SkyFilterLowSamples : SkyFilterSamples;
+    float4 filtered = float4(0.0, 0.0, 0.0, 0.0);
+    if (roughness > SkyFilterCosineRoughness) {
+        // roughness 1의 GGX는 상수라 cosine 분포다.
+        for (uint index = 0u; index < sampleCount; ++index) {
+            const float2 e = SkyHammersley(index, sampleCount);
+            const float phi = 2.0 * SkyLightPi * e.x;
+            const float cosTheta = sqrt(e.y);
+            const float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+            const float3 local = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+            const float pdf = max(local.z / SkyLightPi, SkyFilterMinPdf);
+            const float solidAngleSample = 1.0 / (float(sampleCount) * pdf);
+            const float lod = 0.5 * log2(solidAngleSample / solidAngleTexel);
+            filtered += SkySampleCube(mul(local, tangentToWorld), lod);
+        }
+
+        cubeTarget[id] = SkyLightPositive(filtered / float(sampleCount));
+        return;
+    }
+
+    const float a2 = roughness * roughness * roughness * roughness;
+    float weight = 0.0;
+    for (uint index = 0u; index < sampleCount; ++index) {
+        float2 e = SkyHammersley(index, sampleCount);
+        e.y *= SkyFilterHammersleyClamp;
+        const float phi = 2.0 * SkyLightPi * e.x;
+        const float cosTheta = sqrt((1.0 - e.y) / (1.0 + (a2 - 1.0) * e.y));
+        const float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+        const float3 h = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+        const float3 local = 2.0 * h.z * h - float3(0.0, 0.0, 1.0);
+        const float noL = local.z;
+        if (noL > 0.0) {
+            const float d = (h.z * a2 - h.z) * h.z + 1.0;
+            const float pdf = a2 / (SkyLightPi * d * d) * 0.25;
+            const float solidAngleSample = 1.0 / (float(sampleCount) * pdf);
+            const float lod = 0.5 * log2(solidAngleSample / solidAngleTexel);
+            filtered += SkySampleCube(mul(local, tangentToWorld), lod) * noL;
+            weight += noL;
+        }
+    }
+
+    cubeTarget[id] = SkyLightPositive(filtered / weight);
+}
+
+groupshared float SkyIrradianceShared[SKY_IRRADIANCE_SAMPLES][27];
+
+[numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]
+void SkyIrradianceCompute(uint3 id : SV_DispatchThreadID) {
+    const uint threadIndex = SKY_LIGHT_GROUP_SIDE * id.y + id.x;
+    // UE UniformSampleSphere((id + 0.5) ÷ 8)다.
+    const float2 e = (float2(id.xy) + 0.5) / float(SKY_LIGHT_GROUP_SIDE);
+    const float phi = 2.0 * SkyLightPi * e.x;
+    const float cosTheta = 1.0 - 2.0 * e.y;
+    const float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+    const float3 direction = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+    // convolved cube의 mip x(UE log₂N − 4 — 16×16 face)를 읽는다.
+    const float3 sampled =
+        SkySampleCube(direction, float(SkyLightPass.mip.x)).rgb * (4.0 * SkyLightPi / float(SKY_IRRADIANCE_SAMPLES));
+    // UE SHBasisFunction3다.
+    float basis[9];
+    basis[0] = SkyShBand0Basis;
+    basis[1] = -0.488603 * direction.y;
+    basis[2] = 0.488603 * direction.z;
+    basis[3] = -0.488603 * direction.x;
+    basis[4] = 1.092548 * direction.x * direction.y;
+    basis[5] = -1.092548 * direction.y * direction.z;
+    basis[6] = 0.315392 * (3.0 * direction.z * direction.z - 1.0);
+    basis[7] = -1.092548 * direction.x * direction.z;
+    basis[8] = 0.546274 * (direction.x * direction.x - direction.y * direction.y);
+    for (uint coefficient = 0u; coefficient < 9u; ++coefficient) {
+        SkyIrradianceShared[threadIndex][coefficient] = basis[coefficient] * sampled.r;
+        SkyIrradianceShared[threadIndex][9u + coefficient] = basis[coefficient] * sampled.g;
+        SkyIrradianceShared[threadIndex][18u + coefficient] = basis[coefficient] * sampled.b;
+    }
+
+    // UE와 같은 순서의 반씩 합이다(32·16·8·4·2·1).
+    for (uint stride = SKY_IRRADIANCE_SAMPLES / 2u; stride > 0u; stride >>= 1u) {
+        GroupMemoryBarrierWithGroupSync();
+        if (threadIndex < stride) {
+            for (uint value = 0u; value < 27u; ++value) {
+                SkyIrradianceShared[threadIndex][value] += SkyIrradianceShared[threadIndex + stride][value];
+            }
+        }
+    }
+
+    if (threadIndex != 0u) {
+        return;
+    }
+
+    float red[9];
+    float green[9];
+    float blue[9];
+    for (uint index = 0u; index < 9u; ++index) {
+        red[index] = SkyIrradianceShared[0][index];
+        green[index] = SkyIrradianceShared[0][9u + index];
+        blue[index] = SkyIrradianceShared[0][18u + index];
+    }
+
+    const float sqrtPi = sqrt(SkyLightPi);
+    const float c0 = 1.0 / (2.0 * sqrtPi);
+    const float c1 = sqrt(3.0) / (3.0 * sqrtPi);
+    const float c2 = sqrt(15.0) / (8.0 * sqrtPi);
+    const float c3 = sqrt(5.0) / (16.0 * sqrtPi);
+    const float c4 = 0.5 * c2;
+    irradianceTarget[0] = float4(-c1 * red[3], -c1 * red[1], c1 * red[2], c0 * red[0] - c3 * red[6]);
+    irradianceTarget[1] = float4(-c1 * green[3], -c1 * green[1], c1 * green[2], c0 * green[0] - c3 * green[6]);
+    irradianceTarget[2] = float4(-c1 * blue[3], -c1 * blue[1], c1 * blue[2], c0 * blue[0] - c3 * blue[6]);
+    irradianceTarget[3] = float4(c2 * red[4], -c2 * red[5], 3.0 * c3 * red[6], -c2 * red[7]);
+    irradianceTarget[4] = float4(c2 * green[4], -c2 * green[5], 3.0 * c3 * green[6], -c2 * green[7]);
+    irradianceTarget[5] = float4(c2 * blue[4], -c2 * blue[5], 3.0 * c3 * blue[6], -c2 * blue[7]);
+    irradianceTarget[6] = float4(c4 * red[8], c4 * green[8], c4 * blue[8], 1.0);
+    const float inverse = 1.0 / (SkyShBand0Basis * 4.0 * SkyLightPi);
+    const float average = dot(float3(red[0], green[0], blue[0]) * inverse, float3(SkyChannelAverage, SkyChannelAverage, SkyChannelAverage));
+    irradianceTarget[7] = float4(average, average, average, average);
+}

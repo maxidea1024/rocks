@@ -410,7 +410,7 @@ public:
 - **읽기:** `LogHost::Start(preset, &context, hostName)`은 문맥의 snapshot(`Acquire`)을 묶어 핸들로 읽는다. 시작 뒤 고정 값을 읽으므로 문맥이 봉인(`CompleteStartup`)된 뒤에 부른다(아니면 `InvalidArgument`).
 - **실행 중 변경:** `LogHost::Watch`가 문맥의 `OnSynced`(Sync마다 한 번)에 알림 하나를 더하고, `Watcher`(세대 비교)로 `log.level`·`log.levels`·`log.rate_limits` 중 바뀐 것만 다시 적용한다. 다시 적용할 때 앞의 재정의를 지운다. 시작 뒤 고정 항목은 `BootCVar`이고 봉인 뒤 바로 쓰는 층(콘솔·코드)의 쓰기는 `BootSealed`로 거부된다(CVarSystem 9절).
 - **실패:** 암호화를 켰는데 키가 없거나 틀리면 파일 sink를 만들지 않고 Error를 한 번 남긴다(평문으로 기록하지 않음, L12). 파일 폴더를 열지 못하면 Error를 남기고 파일 없이 계속한다. `LogHost::Start`는 설치 전에 돌기 때문에 이 Error는 설치 전 비상 경로(stderr)로 나간다.
-- **호스트 순서(Sandbox `--engine --config <Engine.json>`, ConfigSystem 5.3·5.4절):** `HostSettings`(HostConfig 모듈)가 문맥을 만든다.
+- **호스트 순서(Sandbox `--engine --config <Engine.json5>`, ConfigSystem 5.3·5.4절):** `HostSettings`(HostConfig 모듈)가 문맥을 만든다.
   - 설정 단계: 등록(`RegisterLogSettings` → `trace.*` → 호스트) → 층 파일 → `--config` → `--set` → Sync → `CompleteStartup`(`log.mode`·`log.file.*`·`log.console.layout` 고정).
   - 실행 단계: `LogHost::Start(preset, &context, hostName)` → 설치 → `Watch` → trace 세션 → 엔진 루프(프레임마다 Config Sync가 `log.level`·`log.levels` 변경을 적용).
   - 종료 단계: 엔진 정리 → `LogSystem::Flush` → trace sink(`TraceLogSink`) 제거 → trace 정지 → 설치 해제 → `LogHost::Stop`(`WriterAbandoned()`면 정리 없이 종료). trace sink는 trace 시작 직후 더한다(14.1.5).

@@ -2,6 +2,7 @@
 #include <Core/Optional.h>
 #include <Object/ConstructionContext.h>
 #include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/ValueText.h>
 
 // 문자열 경로(ParsePropertyPath·FormatPropertyPath)다. 도구 이름 조회는 대소문자 무시이고 원소
@@ -743,6 +744,90 @@ Result<void> FormatPropertyPath(ObjectRegistry& registry, const ObjectAccessCont
 
     TargetInstancedTypes instanced(registry, access, target);
     return FormatPropertyPath(type.Value(), path, out, hook, &instanced);
+}
+
+Result<void> ResolvePathFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               const PathTarget& target, PropertyPath path,
+                               PathFieldChain& out) noexcept {
+    const Span<const PathStep> steps = path.steps;
+    if (steps.Size() == 0 || steps.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto type = TargetSchema(registry, access, target);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (type.Value().Kind() == TypeKind::Enum) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PathFieldChain chain;
+    chain.type = Move(type.Value());
+    const TypeLease& lease = chain.type;
+    TargetInstancedTypes instanced(registry, access, target);
+    StructView scope;
+    for (usize index = 0; index < steps.Size(); ++index) {
+        const PathStep& step = steps[index];
+        if (!IsCanonicalPathStep(step, path.keys.Size())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const usize position =
+            index == 0 ? lease.FieldIndex(step.fieldId) : scope.FieldIndex(step.fieldId);
+        if (position == TypeLease::NoField) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const FieldSchema& field =
+            index == 0 ? lease.Schema().fields[position] : scope.Schema().fields[position];
+        if (field.value.kind == ValueKind::Opaque) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if ((step.selector == PathSelector::Index && !ValueKindTakesIndex(field.value.kind)) ||
+            (step.selector == PathSelector::Key && !IsKeyedField(field))) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        chain.fields[index] = &field;
+        chain.owners[index] = index == 0 ? lease.Schema().id : scope.Schema().id;
+        chain.effectiveFlags[index] =
+            index == 0 ? field.flags
+                       : PropagateFieldFlags(chain.effectiveFlags[index - 1], field.flags);
+        if (index == 0 && target.GetKind() == PathTarget::Kind::Object) {
+            const RuntimeFieldOps* ops = lease.FieldOps(position);
+            chain.topSetter = ops != nullptr && ops->setter != nullptr;
+        }
+
+        StructView next = index == 0 ? lease.FieldStruct(position) : scope.FieldStruct(position);
+        if (index + 1 < steps.Size() && IsInstancedStep(field, step.selector)) {
+            TypeLease resolved;
+            if (auto queried = instanced.InstancedType(
+                    PropertyPath{Span<const PathStep>(steps.Data(), index + 1), path.keys},
+                    resolved);
+                !queried) {
+                return queried;
+            }
+
+            if (!resolved.IsValid()) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            chain.content[index + 1] = Move(resolved);
+            next = chain.content[index + 1].Struct();
+        } else if (index + 1 < steps.Size() &&
+                   (!IsStructStep(field, step.selector) || next.IsEmpty())) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        scope = next;
+    }
+
+    chain.count = steps.Size();
+    out = Move(chain);
+    return Result<void>::Success();
 }
 
 Result<void> FormatPropertyPath(const TypeLease& type, PropertyPath path, String& out,

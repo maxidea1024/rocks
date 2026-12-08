@@ -18,6 +18,8 @@
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
@@ -153,6 +155,17 @@ constexpr const char* UnregisteredSparksEnum =
 constexpr const char* UnregisteredSparksStruct =
     "the Sparks struct is not registered (its manifest ids are pending, it holds a pending struct "
     "or enum, or its declaring module is not registered yet - register modules in import order)";
+
+// interface를 대상으로 하는 Soft 필드·원소·키의 거부 사유다(12절 EI2f10 f10-D5 — 소프트 참조는
+// 에셋 객체 경로다, UE에도 interface 소프트 참조가 없다).
+constexpr const char* SoftInterfaceTarget =
+    "a Soft reference cannot target an interface (soft references name asset objects)";
+
+// target이 등록된 엔진 interface인지다(EI2f10 — interface 대상 weak 참조는 받고 Soft는 거부한다).
+bool IsInterfaceTarget(TypeRegistry& types, TypeId target) noexcept {
+    return target != TypeId{} &&
+           static_cast<bool>(types.AcquireValueType(target, TypeKind::Interface));
+}
 
 // 등록하지 않은 이 모듈 Sparks struct와 그 사유·오류다(12절 EI2f8e3d — 발급 대기, 아직 엔진 대응이
 // 없는 멤버 형식, 그런 struct·enum을 담은 멤버). 그 struct를 쓰는 필드·원소·Map 값·멤버가 이
@@ -2544,6 +2557,369 @@ struct ScriptClassOps {
         }
     }
 
+    // ---- 소유 component(08-EI2f9 f9-D4·D5) ----
+
+    // 모듈 클래스의 등록 순서다(f9-D8): CLAS 순서를 지킨 깊이 우선 — 같은 모듈 기반과 소유
+    // component 필드 대상 클래스를 먼저 둔다. 명시 스택이라 재귀 깊이에 기대지 않는다. 소유 관계
+    // 순환(자기 자신 포함)은 원인과 함께 InvalidArgument다.
+    static Result<void> RegistrationOrder(const sparks::BytecodeModule& bytecode,
+                                          Array<uint32>& order,
+                                          StringBuilderBase& reason) noexcept {
+        constexpr uint8 Unvisited = 0;
+        constexpr uint8 Visiting = 1;
+        constexpr uint8 Done = 2;
+        const uint32 count = static_cast<uint32>(bytecode.classes.Size());
+        Array<uint8> state(order.GetAllocator());
+        // 스택 항목: 클래스 번호와 다음에 볼 의존 번호(0 = 기반, 1.. = 필드 순서).
+        struct Frame {
+            uint32 index = 0;
+            uint32 next = 0;
+        };
+        Array<Frame> stack(order.GetAllocator());
+        if (!state.TryResize(count) || !order.TryReserve(count) || !stack.TryReserve(count)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 예약 안의 넣기·빼기는 실패하지 않는다(클래스마다 Visiting 한 번 — 깨지면 순서가 빠진다).
+        const auto must = [](bool done) noexcept {
+            if (!done) {
+                platform::Fatal("Sparks class registration order exceeded its reservation");
+            }
+        };
+
+        for (uint32 index = 0; index < count; ++index) {
+            state[index] = Unvisited;
+        }
+
+        // 의존 하나(dependency 번째)의 모듈 클래스 번호다(없으면 NoBytecodeIndex, 끝이면 거짓).
+        const auto dependency = [&](uint32 index, uint32 at, uint32& out) noexcept {
+            const sparks::BytecodeClass& entry = bytecode.classes[index];
+            out = sparks::NoBytecodeIndex;
+            if (at > entry.fieldCount) {
+                return false;
+            }
+
+            const sparks::BytecodeStableId target =
+                at == 0 ? entry.baseId : bytecode.classFields[entry.firstField + at - 1].targetId;
+            if (at != 0 && (bytecode.classFields[entry.firstField + at - 1].attributes &
+                            sparks::BytecodeFieldSubobject) == 0) {
+                return true;
+            }
+
+            for (uint32 other = 0; other < count && !target.IsZero(); ++other) {
+                if (GuidOf(bytecode.classes[other].id) == GuidOf(target)) {
+                    out = other;
+                }
+            }
+
+            return true;
+        };
+
+        for (uint32 root = 0; root < count; ++root) {
+            if (state[root] != Unvisited) {
+                continue;
+            }
+
+            state[root] = Visiting;
+            must(static_cast<bool>(stack.TryPushBack(Frame{root, 0})));
+            while (!stack.IsEmpty()) {
+                Frame& top = stack[stack.Size() - 1];
+                uint32 next = sparks::NoBytecodeIndex;
+                if (!dependency(top.index, top.next, next)) {
+                    state[top.index] = Done;
+                    must(static_cast<bool>(order.TryPushBack(top.index)));
+                    must(static_cast<bool>(stack.TryRemoveAt(stack.Size() - 1)));
+                    continue;
+                }
+
+                ++top.next;
+                if (next == sparks::NoBytecodeIndex || state[next] == Done) {
+                    continue;
+                }
+
+                if (state[next] == Visiting) {
+                    reason.AppendFormat("Sparks class '{}': owned components and bases form a "
+                                        "cycle through class '{}'",
+                                        bytecode.String(bytecode.classes[top.index].name),
+                                        bytecode.String(bytecode.classes[next].name));
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                state[next] = Visiting;
+                // 예약했다(클래스마다 한 번 Visiting — 스택 깊이 count 이하).
+                must(static_cast<bool>(stack.TryPushBack(Frame{next, 0})));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 캡처 초안을 소유 component 필드에 맞춘다: 초안마다 놓인 자리가 이 클래스나 Sparks 기반의 소유
+    // 필드여야 하고(`var` 자리 등은 거부 — 조용히 null이 되지 않게), 이 클래스 필드의 초안은 타입이
+    // 같아야 하며, 자기 소유 필드마다 초안이 있어야 한다. 같은 모듈 Sparks 클래스 필드
+    // 쓰기(local)는 Sparks component 클래스(f9d) 전까지 거부한다.
+    static Result<void> MatchDrafts(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                    StringView className, StringBuilderBase& reason) noexcept {
+        const auto refuse = [&](ErrorCode error, const char* why, StringView field) noexcept {
+            if (field.IsEmpty()) {
+                reason.AppendFormat("Sparks class '{}': {}", className, why);
+            } else {
+                reason.AppendFormat("Sparks class '{}' field '{}': {}", className, field, why);
+            }
+
+            return Result<void>::Failure(error);
+        };
+        if (record.owned.IsEmpty() && record.initial.components.Size() == 0) {
+            return Result<void>::Success();
+        }
+
+        if (!record.owned.IsEmpty() && !record.captured) {
+            return refuse(ErrorCode::Unsupported,
+                          "owned component fields need captured initial values (the class "
+                          "initializer could not be captured without the engine)",
+                          record.owned[0].name);
+        }
+
+        const sparks::VmInitialValues& initial = record.initial;
+        for (usize index = 0; index < initial.components.Size(); ++index) {
+            const sparks::VmComponentDraft& draft = initial.components[index];
+            ScriptOwnedComponent* found = nullptr;
+            bool own = false;
+            for (ScriptClassRecord* at = &record; at != nullptr && found == nullptr;
+                 at = at->base) {
+                for (ScriptOwnedComponent& owned : at->owned) {
+                    if (owned.refLocation == draft.refSlot) {
+                        found = &owned;
+                        own = at == &record;
+                    }
+                }
+            }
+
+            if (found == nullptr) {
+                return refuse(ErrorCode::InvalidArgument,
+                              "a component construction is stored in a field that is not an "
+                              "owned component field of this class or its Sparks bases ('let' "
+                              "with a component initial value; bases from another script "
+                              "runtime are not matched)",
+                              StringView());
+            }
+
+            if (!own) {
+                continue; // 기반 클래스 hook이 그 기반의 캡처로 재생한다
+            }
+
+            if (runtime.host_.BoundType(draft.typeBinding) != found->type) {
+                return refuse(ErrorCode::TypeMismatch,
+                              "the constructed component type differs from the field type",
+                              found->name);
+            }
+
+            found->draft = static_cast<uint32>(index);
+        }
+
+        for (usize at = 0; at < initial.componentWrites.Size(); ++at) {
+            const sparks::VmComponentWrite& write = initial.componentWrites[at];
+            // 자기 초안의 인자는 재생할 수 있는 필드여야 한다(spawn마다 실패하지 않게 등록 때
+            // 거른다). 기반 사슬 초안의 인자는 그 기반 등록이 보았다.
+            const ScriptOwnedComponent* owner = nullptr;
+            for (const ScriptOwnedComponent& owned : record.owned) {
+                owner = owned.draft == write.draft ? &owned : owner;
+            }
+
+            if (owner == nullptr) {
+                continue;
+            }
+
+            // Sparks 필드 인자(f9-D9): 필드의 클래스가 component Sparks 클래스 사슬(같은 모듈)이다.
+            if (write.local) {
+                uint32 fieldClass = sparks::NoBytecodeIndex;
+                bool inChain = runtime.session_.LocalDraftWriteClass(
+                    initial, static_cast<uint32>(at), fieldClass);
+                const ScriptClassRecord* chain = nullptr;
+                for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
+                    chain = other->id == owner->type ? other.Get() : chain;
+                }
+
+                bool found = false;
+                for (; inChain && chain != nullptr && !found; chain = chain->base) {
+                    found = chain->module == initial.components[write.draft].module &&
+                            chain->classIndex == fieldClass;
+                }
+
+                if (!found) {
+                    return refuse(ErrorCode::TypeMismatch,
+                                  "a construction argument is not a field of the component class",
+                                  owner->name);
+                }
+
+                if (!runtime.session_.LocalDraftWriteFits(initial, static_cast<uint32>(at))) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "a construction argument does not fit the Sparks field (a held "
+                                  "resource field or a different layout)",
+                                  owner->name);
+                }
+
+                continue;
+            }
+
+            if (auto replayable = runtime.host_.CheckReplayableField(write.binding, owner->type);
+                !replayable) {
+                return refuse(replayable.Error(),
+                              replayable.Error() == ErrorCode::Unsupported
+                                  ? "a construction argument sets a computed engine property "
+                                    "(getter or setter functions run only on published objects)"
+                                  : "a construction argument is not a field of the component type",
+                              owner->name);
+            }
+        }
+
+        for (const ScriptOwnedComponent& owned : record.owned) {
+            if (owned.draft == sparks::NoBytecodeIndex) {
+                return refuse(ErrorCode::InvalidArgument,
+                              "the owned component field has no captured construction", owned.name);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 펼친 subobject 표를 만든다(기반 표 + 자기 항목). 부착(f9-D2 — UE SCS 기본): 기반 표에 Root
+    // 항목이 있고 component 타입에 부착 필드가 있으며 그 필드의 기대 타입이 Root 항목 타입을 받으면
+    // Root에 붙인다.
+    static Result<void> BuildSubobjectTable(TypeRegistry& types, ScriptClassRecord& record,
+                                            const TypeSchema& baseSchema,
+                                            const RuntimeTypeOps& baseOps) noexcept {
+        const usize count = baseSchema.subobjects.Size() + record.owned.Size();
+        if (!record.subobjects.TryReserve(count) || !record.subobjectOps.TryReserve(count)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        int32 root = -1;
+        for (usize index = 0; index < baseSchema.subobjects.Size(); ++index) {
+            const SubobjectSchema& entry = baseSchema.subobjects[index];
+            if ((entry.flags & static_cast<uint32>(SubobjectFlags::Root)) != 0) {
+                root = static_cast<int32>(index);
+            }
+
+            static_cast<void>(record.subobjects.TryPushBack(entry));
+            static_cast<void>(record.subobjectOps.TryPushBack(baseOps.subobjects[index]));
+        }
+
+        for (usize index = 0; index < record.owned.Size(); ++index) {
+            const ScriptOwnedComponent& owned = record.owned[index];
+            SubobjectSchema entry;
+            entry.id = owned.id;
+            entry.type = owned.type;
+            auto component = types.Acquire(owned.type);
+            if (!component) {
+                return Result<void>::Failure(component.Error());
+            }
+
+            const Guid attach = component.Value().Schema().subobjectAttachField;
+            if (root >= 0 && attach != Guid{}) {
+                auto rootType = types.Acquire(baseSchema.subobjects[root].type);
+                for (const FieldSchema& field : component.Value().Schema().fields) {
+                    if (field.id == attach && rootType && rootType.Value().IsA(field.value.type)) {
+                        entry.attachParent = root;
+                    }
+                }
+            }
+
+            RuntimeSubobjectOps ops;
+            ops.id = owned.id;
+            ops.referenceSlot = baseOps.referenceSlotCount + static_cast<uint32>(index);
+            static_cast<void>(record.subobjects.TryPushBack(entry));
+            static_cast<void>(record.subobjectOps.TryPushBack(ops));
+        }
+
+        return Result<void>::Success();
+    }
+
+    // subobject 기본값 hook(f9-D5): 자기 소유 component마다 캡처한 생성 인자를 공개 전 subobject에
+    // 재생하고, 소유 객체 VM instance의 그 필드 Ref 자리에 subobject handle을 둔다(VM 필드는
+    // 약한 handle — 원본은 엔진 칸). 쓰기 거부는 원인 로그 뒤 그 오류로 생성 실패다.
+    static Result<void> SubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
+        const ScriptClassRecord& record = *static_cast<const ScriptClassRecord*>(
+            context.DeclaringType().Ops().externalInstance.context);
+        ScriptRuntime& runtime = *record.runtime;
+        ConstructionContext* transaction = context.Transaction();
+        if (transaction == nullptr) {
+            return Result<void>::Failure(ErrorCode::Unsupported); // 기록 모드(Prefab 10.6절)
+        }
+
+        auto owner = runtime.host_.ToVm(context.Owner().Handle());
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        const uint32 instance = runtime.session_.Find(owner.Value());
+        if (instance == sparks::NoBytecodeIndex) {
+            // attach는 객체 생성 직후 instance를 붙인다(ObjectRegistry Create) — 없으면 계약
+            // 위반이다.
+            Log::Error(LogScriptClass,
+                       "Sparks class '{Class}' owner object has no attached script instance while "
+                       "creating its owned components",
+                       record.name.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
+        auto& initial = const_cast<sparks::VmInitialValues&>(record.initial);
+        for (const ScriptOwnedComponent& owned : record.owned) {
+            const usize index = context.IndexOf(owned.id);
+            const ObjectHandle subobject = context.SubobjectHandle(index);
+            if (index == SubobjectDefaultsContext::NoIndex || subobject.IsNull()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (usize write = 0; write < initial.componentWrites.Size(); ++write) {
+                if (initial.componentWrites[write].draft != owned.draft) {
+                    continue;
+                }
+
+                Result<void> replayed = Result<void>::Success();
+                if (initial.componentWrites[write].local) {
+                    // Sparks 필드 인자(f9-D9): subobject의 VM instance(Create의 attach가 붙였다).
+                    auto vm = runtime.host_.ToVm(subobject);
+                    replayed = !vm ? Result<void>::Failure(vm.Error())
+                                   : runtime.session_.ApplyLocalDraftWrite(
+                                         initial, static_cast<uint32>(write), vm.Value());
+                } else {
+                    sparks::VmHostCall call;
+                    if (!runtime.session_.DraftWriteCall(initial, static_cast<uint32>(write),
+                                                         call)) {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+
+                    replayed = runtime.host_.ReplayFieldWrite(call, *transaction, subobject);
+                }
+
+                if (!replayed) {
+                    Log::Error(LogScriptClass,
+                               "Sparks class '{Class}' could not apply a construction argument "
+                               "to owned component '{Field}' ({Error})",
+                               record.name.View(), owned.name, ErrorCodeName(replayed.Error()));
+                    return replayed;
+                }
+            }
+
+            auto encoded = runtime.host_.ToVm(subobject);
+            if (!encoded) {
+                return Result<void>::Failure(encoded.Error());
+            }
+
+            // attach가 instance를 이미 붙였다(생성 직후 — ObjectRegistry Create). 쓰기
+            // bit·Changed는 없다(기본값).
+            if (owned.refLocation >= storage.refs.Size()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            storage.refs[owned.refLocation] = encoded.Value();
+        }
+
+        return Result<void>::Success();
+    }
+
     // ---- instance hook(XF-D6) ----
 
     static Result<void> Attach(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
@@ -2676,6 +3052,10 @@ struct ScriptClassOps {
                                   "entry is still pending)");
                 }
 
+                if (IsInterfaceTarget(types, target)) {
+                    return Refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
+                }
+
                 if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                     return Refuse(ErrorCode::NotFound,
                                   "a set element's or map key's target type is not registered");
@@ -2771,12 +3151,14 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::InvalidArgument,
                               "a container element has no target TypeId (the manifest entry is "
                               "still pending)");
-            } else if (types.AcquireValueType(target, TypeKind::Interface)) {
-                // 단일 객체 필드와 같다 — 엔진 참조 쓰기·로드가 interface 기대 타입을 아직
-                // 대조하지 못한다(EI2f10).
-                return Refuse(ErrorCode::Unsupported,
-                              "interface-typed container elements arrive in EI2f10 (engine "
-                              "reference checks for interface targets)");
+            } else if (IsInterfaceTarget(types, target)) {
+                // interface 대상 원소·멤버는 weak 참조다(12절 EI2f10 — Core 참조 검사가 구현 표로
+                // 본다), Soft는 받지 않는다.
+                if (inner.StartsWith("Soft<")) {
+                    return Refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
+                }
+
+                out = ValueType{ValueKind::WeakObjectReference, target};
             } else if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                 return Refuse(ErrorCode::NotFound,
                               "a container element's target type is not registered");
@@ -3215,33 +3597,36 @@ struct ScriptClassOps {
                     }
 
                     // 컨테이너·Optional 멤버는 그 원소·키·값 타입에 의존한다(12절 EI2f8e3e2).
-                    ForEachMemberComponent(bytecode.String(member.type), [&](StringView part,
-                                                                             bool) noexcept {
-                        const uint32 used = DeclaredTypeIndex(bytecode, part);
-                        if (used == sparks::NoBytecodeIndex) {
-                            return;
-                        }
+                    // 컨테이너 안 자기 이름(`Array<Node>` — XF10c)은 기다리지 않는다.
+                    ForEachMemberComponent(
+                        bytecode.String(member.type), [&](StringView part, bool outside) noexcept {
+                            const uint32 used = DeclaredTypeIndex(bytecode, part);
+                            if (used == sparks::NoBytecodeIndex || (used == index && !outside)) {
+                                return;
+                            }
 
-                        const sparks::BytecodeType& dependency = bytecode.types[used];
-                        const StringView dependencyName = bytecode.String(dependency.name);
-                        if (dependency.kind == sparks::BytecodeTypeKind::Enum) {
-                            if (error == ErrorCode::None &&
-                                !types.AcquireValueType(GuidOf(dependency.id), TypeKind::Enum)) {
-                                error = ErrorCode::NotFound;
-                                why.AppendFormat("it holds the Sparks enum '{}', which is not "
-                                                 "registered (its manifest ids are pending)",
-                                                 dependencyName);
+                            const sparks::BytecodeType& dependency = bytecode.types[used];
+                            const StringView dependencyName = bytecode.String(dependency.name);
+                            if (dependency.kind == sparks::BytecodeTypeKind::Enum) {
+                                if (error == ErrorCode::None &&
+                                    !types.AcquireValueType(GuidOf(dependency.id),
+                                                            TypeKind::Enum)) {
+                                    error = ErrorCode::NotFound;
+                                    why.AppendFormat("it holds the Sparks enum '{}', which is not "
+                                                     "registered (its manifest ids are pending)",
+                                                     dependencyName);
+                                }
+                            } else {
+                                ready = ready && states[used] != Waiting;
+                                if (error == ErrorCode::None && states[used] == Skipped) {
+                                    error = skippedError(dependencyName);
+                                    why.AppendFormat(
+                                        "it holds the Sparks struct '{}', which is not "
+                                        "registered",
+                                        dependencyName);
+                                }
                             }
-                        } else {
-                            ready = ready && states[used] != Waiting;
-                            if (error == ErrorCode::None && states[used] == Skipped) {
-                                error = skippedError(dependencyName);
-                                why.AppendFormat("it holds the Sparks struct '{}', which is not "
-                                                 "registered",
-                                                 dependencyName);
-                            }
-                        }
-                    });
+                        });
                 }
 
                 if (!ready) {
@@ -3275,8 +3660,9 @@ struct ScriptClassOps {
         }
 
         // 남은 struct는 순환에 걸렸거나 그런 struct를 담는다. SL은 직접·`S?` 순환을 막는다(S0426
-        // — 손으로 만든 모듈의 계약 위반). 컨테이너를 거친 자기 참조(`Array<Node>`)는 EI2f8e3e3
-        // (XF10c)까지 건너뛰고, 그런 struct를 담기만 한 struct는 등록하지 않은 struct 사유다.
+        // — 손으로 만든 모듈의 계약 위반). 컨테이너를 거친 자기 참조(`Array<Node>`)는 기다리지
+        // 않으므로 남은 컨테이너 순환은 상호 재귀(XF-D30 — 한 레코드씩 등록해 받지 않는다)이고,
+        // 그런 struct를 담기만 한 struct는 등록하지 않은 struct 사유다.
         for (uint32 index = 0; index < bytecode.types.Size(); ++index) {
             if (states[index] != Waiting || !isStruct(index)) {
                 continue;
@@ -3297,8 +3683,8 @@ struct ScriptClassOps {
             StringBuilder<ToolNameBytes> why(allocator);
             ErrorCode error = ErrorCode::Unsupported;
             if (any.Value()) {
-                why.Append("it holds itself through a container (recursive struct values arrive "
-                           "in EI2f8e3e3)");
+                why.Append("it holds itself through another struct's container (mutually "
+                           "recursive structs are not registered)");
             } else {
                 error = ErrorCode::NotFound;
                 StringView held;
@@ -3391,6 +3777,40 @@ struct ScriptClassOps {
         }
 
         return Result<bool>::Success(false);
+    }
+
+    // 상자 멤버 box가 자기 struct를 담는지다(XF10c).
+    static bool IsSelfBox(const ScriptStructRecord& record, const ScriptFieldRecord& box) noexcept {
+        return box.element.kind == ValueKind::Struct && box.element.type == record.id;
+    }
+
+    // 자기 상자 멤버의 자기 타입 lease를 얻는다(등록된 타입이라 실패하면 계약 위반이다).
+    static void AcquireSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept {
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (!IsSelfBox(record, *box) || box->structType.IsValid()) {
+                continue;
+            }
+
+            auto lease = types.AcquireValueType(record.id, TypeKind::Struct);
+            if (!lease) {
+                Log::Error(LogScriptClass,
+                           "Sparks struct {Struct} could not lease itself ({Error}) while "
+                           "registered",
+                           record.toolName.View(), ErrorCodeName(lease.Error()));
+                platform::Fatal("Sparks struct self lease failed while registered");
+            }
+
+            box->structType = Move(lease.Value());
+        }
+    }
+
+    // 자기 타입 lease를 놓는다(쥔 채 해제하면 Busy — 해제 앞에서 부른다).
+    static void ReleaseSelfLeases(ScriptStructRecord& record) noexcept {
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                box->structType = TypeLease{};
+            }
+        }
     }
 
     // TYPE 표 typeIndex의 Sparks struct 하나를 런타임 struct로 등록한다(12절 EI2f8e3d): 멤버
@@ -3497,10 +3917,22 @@ struct ScriptClassOps {
             usize nestedLayout = 0;
             TypeLease lease;
             Result<void> classified = Result<void>::Success();
+            // 상자 원소·Map 값이 등록 중인 struct 자신이면(XF10c — ExternalFieldStorage XF-D27)
+            // 아직 등록되지 않았으므로 찾지 않고 자기 대상으로 둔다(lease·배치는 등록 뒤 채운다).
+            bool self = false;
+            const auto elementOrSelf = [&](StringView part, Guid target) noexcept {
+                if (DeclaredTypeIndex(bytecode, part) == typeIndex) {
+                    self = true;
+                    element = ValueType{ValueKind::Struct, record.id};
+                    return Result<void>::Success();
+                }
+
+                return classify.Element(part, target, element, nestedLayout, lease);
+            };
             if (array) {
                 value = ValueType{ValueKind::Array, TypeId{}};
-                classified = classify.Element(StringView(text.Data() + 6, text.ByteCount() - 7),
-                                              GuidOf(field.targetId), element, nestedLayout, lease);
+                classified = elementOrSelf(StringView(text.Data() + 6, text.ByteCount() - 7),
+                                           GuidOf(field.targetId));
             } else if (set) {
                 value = ValueType{ValueKind::Set, TypeId{}};
                 classified = classify.Key(StringView(text.Data() + 4, text.ByteCount() - 5),
@@ -3517,8 +3949,7 @@ struct ScriptClassOps {
 
                 classified = classify.Key(keyText, GuidOf(field.targetId), key);
                 if (classified) {
-                    classified = classify.Element(valueText, GuidOf(field.valueTargetId), element,
-                                                  nestedLayout, lease);
+                    classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
 
                 // 수학 미러 값은 double 판 엔진 struct 저장소다(클래스 Map 필드와 같다).
@@ -3535,6 +3966,7 @@ struct ScriptClassOps {
                 }
             } else if (optional) {
                 value = ValueType{ValueKind::Optional, TypeId{}};
+                // `S?` 자기는 SL 값 순환(S0426)이라 등록 순서에서 계약 위반으로 끝난다.
                 classified =
                     classify.Element(bare, GuidOf(field.targetId), element, nestedLayout, lease);
                 // 수학 Optional은 host 단일 값 Optional이 아직 수학 slot을 옮기지 못한다.
@@ -3559,7 +3991,10 @@ struct ScriptClassOps {
             FieldSchema schema;
             schema.id = GuidOf(field.id);
             schema.kind = FieldKind::Value;
-            schema.flags = readOnly ? FlagBits(FieldFlags::ReadOnly) : 0u;
+            // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+            schema.flags =
+                readOnly ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                         : FlagBits(FieldFlags::ScriptWritable);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
             schema.element = element;
@@ -3573,6 +4008,7 @@ struct ScriptClassOps {
             slot.value = value;
             slot.element = element;
             slot.readOnly = readOnly;
+            slot.exposure = schema.flags;
             slot.bank = field.bank;
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
@@ -3593,7 +4029,10 @@ struct ScriptClassOps {
                 script.name = owner.member;
                 script.element = element;
                 script.key = key;
+                // 담긴 생성 struct의 정적 깊이(데이터 깊이 불변식 — XF-D31)다.
+                uint32 depth = 0;
                 if (lease.IsValid()) {
+                    depth = lease.Struct().Depth();
                     script.structType = Move(lease);
                     script.structLayout = nestedLayout;
                     StructValueOps(script.structType, script.structValueOps);
@@ -3601,6 +4040,13 @@ struct ScriptClassOps {
                     script.structSlot.value = optional ? &ErasedOptionalStructValueOps()
                                               : array  ? &ErasedArrayValueOps()
                                                        : &script.structValueOps;
+                } else if (self) {
+                    // 값 연산은 배치가 정해진 뒤(등록 직전) 채운다 — native 키는 지금 정한다(함수표
+                    // 대조). 기본 상자는 비어 있어 그 전에 값을 만들지 않는다. Map 값은 아래에서
+                    // Map 상자 연산으로 덮는다.
+                    script.structValueOps.nativeType = &record.layout;
+                    script.structSlot = RuntimeParameterOps{};
+                    script.structSlot.value = &ErasedArrayValueOps();
                 }
 
                 if (array && element.kind == ValueKind::Enum) {
@@ -3636,11 +4082,12 @@ struct ScriptClassOps {
                 static_cast<void>(members.TryPushBack(ErasedStructMember{
                     schema.id, value, nullptr, &script.ops, nativeType,
                     key.kind == ValueKind::Enum ? ErasedValueNativeType() : nullptr,
-                    ShapeFor(script)})); // 예약했다
+                    ShapeFor(script), depth})); // 예약했다
             } else {
                 // struct 멤버(엔진·Sparks struct, 수학 미러의 double 판 엔진 struct)는 그 값
                 // 연산을 쥔다.
                 const RuntimeValueOps* inner = nullptr;
+                uint32 depth = 0;
                 if (value.kind == ValueKind::Struct) {
                     if (!lease.IsValid()) {
                         auto structure = types.AcquireValueType(value.type, TypeKind::Struct);
@@ -3654,14 +4101,16 @@ struct ScriptClassOps {
                         lease = Move(structure.Value());
                     }
 
+                    depth = lease.Struct().Depth();
                     static_cast<void>(record.inners.TryPushBack(RuntimeValueOps{})); // 예약했다
                     StructValueOps(lease, record.inners[record.inners.Size() - 1]);
                     inner = &record.inners[record.inners.Size() - 1];
                     static_cast<void>(record.leases.TryPushBack(Move(lease))); // 예약했다
                 }
 
-                static_cast<void>(
-                    members.TryPushBack(ErasedStructMember{schema.id, value, inner})); // 예약했다
+                static_cast<void>(members.TryPushBack(
+                    ErasedStructMember{schema.id, value, inner, nullptr, nullptr, nullptr, nullptr,
+                                       depth})); // 예약했다
             }
 
             static_cast<void>(record.fields.TryPushBack(schema)); // 예약했다
@@ -3681,6 +4130,12 @@ struct ScriptClassOps {
         schema.toolName =
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
         RuntimeStructOps ops = MakeErasedStructOps(record.layout, &record.layout, fieldOps.View());
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                StructValueOps(ops, box->structValueOps);
+            }
+        }
+
         auto token = types.RegisterStruct(schema, Move(ops));
         if (!token) {
             // AlreadyExists는 같은 struct의 재등록(재적재 — TR·EI3 몫) 또는 도구 이름 충돌이다.
@@ -3692,6 +4147,8 @@ struct ScriptClassOps {
 
         record.token = token.Value();
         static_cast<void>(runtime.structs_.TryPushBack(Move(made.Value()))); // 예약했다
+        // 자기 상자 멤버의 변환이 쓰는 자기 타입 lease다(해제 앞에서 놓는다 — ReleaseSelfLeases).
+        AcquireSelfLeases(types, record);
 
         // host 배치 = TYPE 배치(VM 버퍼 모양은 TYPE이 정한다 — 멤버마다 host 형태와 대조).
         usize mismatch = 0;
@@ -3706,6 +4163,12 @@ struct ScriptClassOps {
 
             return owner.Refuse(layout.Error(),
                                 "its bytecode slot counts do not match its members");
+        }
+
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                box->structLayout = layout.Value();
+            }
         }
 
         if (auto filled = FillDefaults(runtime, linked, type, record, layout.Value(), owner);
@@ -3897,9 +4360,102 @@ struct ScriptClassOps {
                 continue;
             }
 
+            // 소유 component 필드(08-EI2f9 f9-D1): 선언 subobject의 소유 필드 = 런타임 참조 칸.
             if ((field.attributes & sparks::BytecodeFieldSubobject) != 0) {
-                return refuse(ErrorCode::Unsupported,
-                              "component construction fields arrive in EI2f (default subobjects)");
+                if (field.id.IsZero()) {
+                    return refuse(
+                        ErrorCode::InvalidArgument,
+                        "a field has no stable FieldId (the manifest entry is still pending)");
+                }
+
+                if (baseSchema.subobjectListField == Guid{}) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "owned component fields need a base class with a subobject "
+                                  "list (an Actor)");
+                }
+
+                if (field.bank != RefBank || field.slots != 1 || field.targetId.IsZero()) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "an owned component field must hold one component reference");
+                }
+
+                const TypeId componentType = GuidOf(field.targetId);
+                auto component = types.Acquire(componentType);
+                if (!component || component.Value().Ops().construct == nullptr) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an owned component field's type must be a registered concrete "
+                                  "class (a Sparks component class from a later module is not "
+                                  "registered yet)");
+                }
+
+                // component 타입의 선언 subobject는 Core가 만들지 않는다(subobject의 subobject —
+                // 조용히 빠지지 않게 거부, f9-D8).
+                if (!component.Value().Schema().subobjects.IsEmpty()) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an owned component class must not declare owned components of "
+                                  "its own (nested default subobjects are not created)");
+                }
+
+                // Sparks component 클래스는 초기값이 Captured여야 한다(f9-D8 — NeedsInit이면 나중
+                // Initialize의 `$init`이 생성 인자를 덮는다).
+                for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
+                    if (other->id == componentType && !other->captured) {
+                        return refuse(ErrorCode::Unsupported,
+                                      "an owned Sparks component class needs captured initial "
+                                      "values (its initializer could not be captured)");
+                    }
+                }
+
+                // 기반의 소유 목록(ObjectRefArray<T>)이 담을 수 있어야 한다(T의 파생 — UE의
+                // Components 목록이 UActorComponent를 담는 것과 같다).
+                TypeId listElement{};
+                for (const FieldSchema& inherited : baseSchema.fields) {
+                    if (inherited.id == baseSchema.subobjectListField) {
+                        listElement = inherited.element.type;
+                    }
+                }
+
+                if (listElement != TypeId{} && !component.Value().IsA(listElement)) {
+                    return refuse(ErrorCode::TypeMismatch,
+                                  "an owned component field's type does not derive from the "
+                                  "element type of the base class's subobject list");
+                }
+
+                if (baseOps.referenceSlotCount + record.owned.Size() >= MaxReferenceSlots ||
+                    baseSchema.subobjects.Size() + record.owned.Size() >= MaxClassSubobjects) {
+                    return refuse(ErrorCode::CapacityExceeded, "has too many owned components");
+                }
+
+                ScriptOwnedComponent owned;
+                owned.id = GuidOf(field.id);
+                owned.type = componentType;
+                owned.name = bytecode.String(field.name);
+                sparks::VmFieldLocation location;
+                if (!runtime.session_.FieldLocation(linked, classIndex, at, location)) {
+                    return refuse(ErrorCode::InvalidArgument, "a field has no storage location");
+                }
+
+                owned.refLocation = location.at;
+                // 소유 필드는 ReadOnly 저장 필드다(Prefab 10.4절 — Notify 없음, 쓰기는 Registry
+                // subobject 규칙).
+                FieldSchema schema;
+                schema.id = owned.id;
+                schema.kind = FieldKind::ObjectReference;
+                // 스크립트는 소유 component를 읽기만 한다(10장 g-D3).
+                schema.flags =
+                    FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly);
+                schema.name = Span<const char>(owned.name.Data(), owned.name.ByteCount());
+                schema.value = ValueType{ValueKind::ObjectReference, componentType};
+                const uint32 slot =
+                    baseOps.referenceSlotCount + static_cast<uint32>(record.owned.Size());
+                if (!record.owned.TryPushBack(owned)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                static_cast<void>(record.fields.TryPushBack(schema));
+                static_cast<void>(
+                    record.fieldOps.TryPushBack(MakeReferenceSlotFieldOps(owned.id, slot)));
+                continue;
             }
 
             if (field.id.IsZero()) {
@@ -4064,17 +4620,10 @@ struct ScriptClassOps {
                 // 자기 자신·이 runtime의 Sparks 클래스는 등록 전이어도 받는다(자기 참조·같은 모듈
                 // 뒤 클래스·상호 참조 — weak 대상은 등록을 요구하지 않는다), 엔진 타입은 등록돼
                 // 있어야 한다.
+                // 대상이 엔진 interface여도 같다(12절 EI2f10 — Core 참조 검사가 구현 표로 본다).
                 const TypeId target = GuidOf(field.targetId);
-                if (types.AcquireValueType(target, TypeKind::Interface)) {
-                    // 엔진 참조 쓰기·로드는 기대 타입을 클래스(native 키)로만 대조한다 — interface
-                    // 대상은 엔진 경로가 쓸 수 없어 반쪽 동작이 된다(EI2f).
-                    return refuse(ErrorCode::Unsupported,
-                                  "interface-typed object fields arrive in EI2f (engine reference "
-                                  "checks for interface targets)");
-                }
-
                 if (target != record.id && !runtime.host_.IsScriptClass(target) &&
-                    !types.Acquire(target)) {
+                    !IsInterfaceTarget(types, target) && !types.Acquire(target)) {
                     return refuse(ErrorCode::NotFound,
                                   "an object field's target type is not registered");
                 }
@@ -4094,6 +4643,10 @@ struct ScriptClassOps {
                     return refuse(ErrorCode::InvalidArgument,
                                   "a Soft field has no target TypeId (the manifest entry is "
                                   "still pending)");
+                }
+
+                if (IsInterfaceTarget(types, target)) {
+                    return refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
                 }
 
                 if (target != record.id && !runtime.host_.IsScriptClass(target) &&
@@ -4205,8 +4758,10 @@ struct ScriptClassOps {
                 ((field.attributes & sparks::BytecodeFieldSave) != 0
                      ? FlagBits(FieldFlags::SaveGame)
                      : 0u) |
-                ((field.attributes & sparks::BytecodeFieldLet) != 0 ? FlagBits(FieldFlags::ReadOnly)
-                                                                    : 0u);
+                // Sparks 노출 표지(10장 g-D3 — `let`은 읽기, `var`는 읽기·쓰기 노출).
+                ((field.attributes & sparks::BytecodeFieldLet) != 0
+                     ? FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly)
+                     : FlagBits(FieldFlags::ScriptWritable));
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;
@@ -4238,6 +4793,18 @@ struct ScriptClassOps {
         }
 
         record.captured = captured.Value() == sparks::VmCaptureOutcome::Captured;
+        if (auto matched = MatchDrafts(runtime, record, className, reason); !matched) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return matched;
+        }
+
+        // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드).
+        if (!record.owned.IsEmpty()) {
+            if (auto built = BuildSubobjectTable(types, record, baseSchema, baseOps); !built) {
+                runtime.session_.ReleaseInitialValues(record.initial);
+                return built;
+            }
+        }
 
         // TypeSchema(SR-D8): 기반의 subobject·interface·Within·EditorOnly 목록을 그대로, 함수 표는
         // 비운다(FD10), Abstract는 물려받지 않는다.
@@ -4252,7 +4819,8 @@ struct ScriptClassOps {
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
         schema.withinType = baseSchema.withinType;
         schema.editorOnlyFieldIds = baseSchema.editorOnlyFieldIds;
-        schema.subobjects = baseSchema.subobjects;
+        schema.subobjects =
+            record.owned.IsEmpty() ? baseSchema.subobjects : record.subobjects.View();
         schema.subobjectListField = baseSchema.subobjectListField;
         schema.subobjectRootField = baseSchema.subobjectRootField;
         schema.subobjectAttachField = baseSchema.subobjectAttachField;
@@ -4272,15 +4840,20 @@ struct ScriptClassOps {
         ops.fields = record.fieldOps.View();
         ops.nativeBaseType = baseOps.nativeType;
         ops.parallelTraceSafe = baseOps.parallelTraceSafe;
-        ops.hasStrongReferences = baseOps.hasStrongReferences;
+        // 소유 component 칸은 강한 간선이다(XF-D33 — 칸이 있으면 잎 기반이어도 참).
+        ops.referenceSlotCount =
+            baseOps.referenceSlotCount + static_cast<uint32>(record.owned.Size());
+        ops.hasStrongReferences = baseOps.hasStrongReferences || ops.referenceSlotCount != 0;
         ops.completeFieldLayout = baseOps.completeFieldLayout;
         // native 파생 base(조상 배치 선언 — LevelPackage 3.6절)의 Sparks 파생도 그 배치로 저장한다.
         ops.ancestorFieldLayout = baseOps.ancestorFieldLayout;
         ops.generatedFieldCodecs = baseOps.generatedFieldCodecs;
         ops.referenceLayout = baseOps.referenceLayout;
         ops.events = baseOps.events;
-        ops.subobjects = baseOps.subobjects;
-        ops.initSubobjectDefaults = baseOps.initSubobjectDefaults;
+        ops.subobjects = record.owned.IsEmpty() ? baseOps.subobjects : record.subobjectOps.View();
+        // 기반 hook은 Core가 사슬로 부른다 — 물려 싣지 않는다(f9-D5). 자기 소유 component가 있으면
+        // 생성 인자 재생 hook이다.
+        ops.initSubobjectDefaults = record.owned.IsEmpty() ? nullptr : &SubobjectDefaults;
         ops.subobjectListAccess = baseOps.subobjectListAccess;
         ops.subobjectRootAccess = baseOps.subobjectRootAccess;
         ops.subobjectAttachAccess = baseOps.subobjectAttachAccess;
@@ -4337,8 +4910,17 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
         return structs;
     }
 
-    // CLAS는 같은 모듈 기반이 앞선다(verifier) — 순서대로 등록하면 기반이 먼저다.
-    for (uint32 index = 0; index < bytecode.classes.Size(); ++index) {
+    // 의존 순서(08-EI2f9 f9-D8): 같은 모듈 기반(verifier가 앞에 둔다)과 소유 component 대상
+    // 클래스가 먼저다. 소유 관계 순환은 모듈 거부다.
+    Array<uint32> order(*allocator_);
+    if (auto ordered = detail::ScriptClassOps::RegistrationOrder(bytecode, order, reason);
+        !ordered) {
+        RollbackStructs(firstStruct);
+        RollbackEnums(firstEnum);
+        return ordered;
+    }
+
+    for (const uint32 index : order) {
         if (auto registered =
                 detail::ScriptClassOps::Register(*this, linked, index, skipped, reason);
             !registered) {
@@ -4377,9 +4959,11 @@ void ScriptRuntime::RollbackEnums(usize first) noexcept {
 void ScriptRuntime::RollbackStructs(usize first) noexcept {
     TypeRegistry& types = host_.Registry().Types();
     while (structs_.Size() > first) {
-        const detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
-        // 기본값 그림의 분리 상자가 struct lease를 쥔다 — 먼저 놓는다(12절 EI2f8e3e2).
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        // 기본값 그림의 분리 상자와 자기 상자 멤버(XF10c)가 struct lease를 쥔다 — 먼저 놓는다(12절
+        // EI2f8e3e2).
         host_.ReleaseStructImages(record.id);
+        detail::ScriptClassOps::ReleaseSelfLeases(record);
         // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다(함수표가
         // 해제될 배치를 가리키게 된다).
         if (auto removed = types.Unregister(record.token); !removed) {
@@ -4421,9 +5005,12 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
     // struct를 lease로 쥔다). 해제 실패(Busy — 다른 runtime·엔진 쪽이 쥐고 있다)는 enum과 같이 원인
     // 로그와 함께 돌아간다.
     while (!structs_.IsEmpty()) {
-        const detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
         host_.ReleaseStructImages(record.id);
+        detail::ScriptClassOps::ReleaseSelfLeases(record);
         if (auto removed = types.Unregister(record.token); !removed) {
+            // 남는 struct의 자기 상자 변환은 lease를 쓴다 — 되돌린다.
+            detail::ScriptClassOps::AcquireSelfLeases(types, record);
             Log::Error(detail::LogScriptClass,
                        "Sparks struct {Struct} could not be unregistered ({Error}); something "
                        "still holds it - call UnregisterClasses again after releasing it",

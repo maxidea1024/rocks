@@ -55,6 +55,10 @@ constexpr StringView HangulFontPath =
 constexpr StringView ArabicFontPath = "Source/ThirdParty/TestFontNotoNaskhArabic/"
                                       "google-fonts-06bfe0d62a98/ofl/notonaskharabic/"
                                       "NotoNaskhArabic-wght.ttf";
+// UE 기본 합성 글꼴의 대체 typeface와 "Roboto에 없는 글리프" 보조 typeface(DroidSansFallback —
+// LegacySlateFontInfoCache.cpp 125–136행)다. CJK 한자·가나는 대체 typeface가 받는다(33.14절).
+constexpr StringView FallbackFontPath =
+    "Source/ThirdParty/TestFontDroidSansFallback/aosp-android-4.4_r1/DroidSansFallback.ttf";
 constexpr StringView EmojiFontPath =
     "Source/ThirdParty/TestFontGenerated/generated-2026-11-24/NotoColorEmoji-U1F600.ttf";
 
@@ -63,6 +67,9 @@ constexpr text::CodePointRange HangulRanges[] = {
     {0x1100, 0x11FF}, {0x3130, 0x318F}, {0xA960, 0xA97F}, {0xAC00, 0xD7AF}, {0xD7B0, 0xD7FF}};
 constexpr text::CodePointRange ArabicRanges[] = {
     {0x0600, 0x06FF}, {0x0750, 0x077F}, {0x08A0, 0x08FF}, {0xFB50, 0xFDFF}, {0xFE70, 0xFEFF}};
+// 박스 그리기·블록 요소·반각/전각 형태다(UE BoxDrawing·BlockElements·HalfwidthAndFullwidthForms).
+constexpr text::CodePointRange FallbackRanges[] = {
+    {0x2500, 0x257F}, {0x2580, 0x259F}, {0xFF00, 0xFFEF}};
 
 // 엔진 폴더 기준 relative 파일을 out에 읽는다. 실패는 원인을 Error로 남긴다(없음과 읽기 실패를
 // 가른다).
@@ -137,6 +144,7 @@ Result<void> ToolFontSet::Load() noexcept {
     defaultFaces_[LatinFaceCount] = {"Mono", {.data = faces[LatinFaceCount]}};
     SharedPtr<const text::FontFaceData> hangul;
     SharedPtr<const text::FontFaceData> arabic;
+    SharedPtr<const text::FontFaceData> fallback;
     SharedPtr<const text::FontFaceData> emoji;
     if (auto loaded = LoadFace(allocator_, HangulFontPath, hangul); !loaded) {
         return loaded;
@@ -146,16 +154,22 @@ Result<void> ToolFontSet::Load() noexcept {
         return loaded;
     }
 
+    if (auto loaded = LoadFace(allocator_, FallbackFontPath, fallback); !loaded) {
+        return loaded;
+    }
+
     if (auto loaded = LoadFace(allocator_, EmojiFontPath, emoji); !loaded) {
         return loaded;
     }
 
     hangulFace_[0] = {"Regular", {.data = hangul}};
     arabicFace_[0] = {"Regular", {.data = arabic}};
+    fallbackFace_[0] = {"Regular", {.data = fallback}};
     subTypefaces_[0] = {.typeface = hangulFace_, .ranges = HangulRanges};
     subTypefaces_[1] = {.typeface = arabicFace_, .ranges = ArabicRanges};
+    subTypefaces_[2] = {.typeface = fallbackFace_, .ranges = FallbackRanges};
     spec_.defaultTypeface = defaultFaces_;
-    spec_.fallbackTypeface = hangulFace_;
+    spec_.fallbackTypeface = fallbackFace_;
     spec_.subTypefaces = subTypefaces_;
     spec_.lastResort = {.data = emoji};
     loaded_ = true;

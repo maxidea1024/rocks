@@ -49,18 +49,18 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body,
 
 Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegistry& types,
                                                   ClassDefaultsConfiguration configuration,
-                                                  const ContentHash& contentRevision,
-                                                  Span<const WorldBodyType> bodyTypes) noexcept {
+                                                  const PrefabResolveKeyInput& input) noexcept {
     ContentHasher hasher;
     UpdateDomain(hasher, PrefabResolvedRevisionDomain, sizeof(PrefabResolvedRevisionDomain) - 1);
     const uint8 config = static_cast<uint8>(configuration);
     hasher.Update(Span<const uint8>(&config, 1));
-    hasher.Update(Span<const uint8>(contentRevision.bytes, ContentHash::Bytes));
+    hasher.Update(Span<const uint8>(input.contentRevision.bytes, ContentHash::Bytes));
     hasher.Update(Span<const uint8>(&NoBase, 1));
     UpdateLittle<sizeof(uint32)>(hasher, NoNested);
-    UpdateLittle<sizeof(uint32)>(hasher, bodyTypes.Size());
+    UpdateLittle<sizeof(uint32)>(hasher, input.objectCount);
+    UpdateLittle<sizeof(uint32)>(hasher, input.bodyTypes.Size());
     WorldTypeFingerprint fingerprint(allocator);
-    for (const WorldBodyType& row : bodyTypes) {
+    for (const WorldBodyType& row : input.bodyTypes) {
         fingerprint.subobjects.Clear();
         if (auto made =
                 WorldTypeFingerprints(allocator, types, row.type, configuration, fingerprint);
@@ -69,12 +69,33 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
         }
 
         hasher.Update(GuidBytes(row.type).View());
+        UpdateLittle<sizeof(uint32)>(hasher, row.schemaVersion);
+        hasher.Update(Span<const uint8>(row.classDefaults.bytes, ContentHash::Bytes));
         UpdateLittle<sizeof(uint32)>(hasher, fingerprint.schemaVersion);
         hasher.Update(Span<const uint8>(fingerprint.classDefaults.bytes, ContentHash::Bytes));
         UpdateLittle<sizeof(uint32)>(hasher, fingerprint.subobjects.Size());
         for (const ContentHash& subobject : fingerprint.subobjects) {
             hasher.Update(Span<const uint8>(subobject.bytes, ContentHash::Bytes));
         }
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, input.bodySubobjects.Size());
+    for (const WorldBodySubobject& row : input.bodySubobjects) {
+        // 소유 타입이 본문 타입 표 밖이면 등록됐는지 본다(미등록은 키 전 실패 — 3.11절).
+        bool listed = false;
+        for (const WorldBodyType& type : input.bodyTypes) {
+            listed = listed || type.type == row.owner;
+        }
+
+        if (!listed) {
+            if (auto lease = types.Acquire(row.owner); !lease) {
+                return Result<ContentHash>::Failure(lease.Error());
+            }
+        }
+
+        hasher.Update(GuidBytes(row.owner).View());
+        hasher.Update(GuidBytes(row.subobject).View());
+        hasher.Update(Span<const uint8>(row.defaults.bytes, ContentHash::Bytes));
     }
 
     return Result<ContentHash>::Success(hasher.Finish());

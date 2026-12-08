@@ -3,13 +3,19 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistryOptions.h>
 
 // World 구현 파일들이 함께 쓰는 내부 helper다(공개 API 아님). 시험은
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
+namespace rocks {
+struct ActorAdoptGroup;
+} // namespace rocks
+
 namespace rocks::detail {
 
 // 진행 중인 증분 cycle을 끝까지 진행하는 Step 상한과 그 Step의 예산이다(종료 — GC 설계 17.3절).
@@ -39,6 +45,14 @@ struct BatchComponent {
     ObjectHandle parent;
     // 부모가 묶음 밖 이 World의 SceneComponent다(복원 — 끊지 않고 잇는다).
     bool externalParent = false;
+    // 부모가 구간의 attachParent다(Actor 묶음 편입 — attachParent 필드도 쓴다, 12.6절).
+    bool groupParent = false;
+};
+
+// 구운 최상위 root 하나다(Actor 묶음 편입 — components 번호와 새 상대 Transform, 12.6절).
+struct BakedRoot {
+    usize component = 0;
+    Transform relative;
 };
 
 // Actor 묶음 편입의 Actor 하나다. components의 [firstComponent, firstComponent + componentCount)가
@@ -54,6 +68,8 @@ struct BatchActor {
     // 저장된 영속 Entity ID와 World 안 Entity ID다(Docs/Design/WorldEditing.ko.md 2.3절).
     Guid entityGuid;
     Guid entityId;
+    // Actor의 rootComponent다(components 안이 아니면 정리가 비운다).
+    ObjectHandle root;
 };
 
 // 기존 Level에 Actor 묶음을 넣는 편입이다(Docs/Design/LevelPackage/06-World.ko.md 6.7절 LP-W12 —
@@ -62,7 +78,7 @@ struct BatchActor {
 // 되돌림) → FinishActorBatch(정리·부착·수명 — 실패하지 않음).
 struct ActorBatch {
     explicit ActorBatch(Allocator& allocator) noexcept
-        : actors(allocator), components(allocator), actorSlots(allocator),
+        : baked(allocator), actors(allocator), components(allocator), actorSlots(allocator),
           componentIndex(allocator), createdSlots(allocator) {
     }
 
@@ -73,6 +89,17 @@ struct ActorBatch {
     bool clustered = false;
     // 구조 복원이다: 묶음 밖 부모가 이 World의 SceneComponent면 끊지 않고 잇는다.
     bool restore = false;
+    // Actor 묶음 편입(AdoptActors — Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절)이다: Level의
+    // spawnedActors_에 넣는다(spawned), Entity ID는 entityIds(비면 entityGuid·instanceGuid 결합),
+    // 구간(groups)마다 구움·바깥 부착·원자 hook, 클러스터 소속은 실제 소속 질의로 적는다.
+    bool spawned = false;
+    bool inspectMembership = false;
+    Span<const Guid> entityIds;
+    Span<const ActorAdoptGroup> groups;
+    // 구간의 구운 최상위 root다(CollectActorBatch가 계산하고 편입이 쓴다).
+    Array<BakedRoot> baked;
+    // 구움 합성이 Transform으로 나타나지 않아 수집이 실패했다(ActorAdoptFailure 세부 원인).
+    bool bakeNotRepresentable = false;
     // 첫 Actor의 Level 배열 위치다(다음 Actor는 하나씩 뒤).
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).

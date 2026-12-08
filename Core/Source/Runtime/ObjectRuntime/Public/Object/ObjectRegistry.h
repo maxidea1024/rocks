@@ -902,6 +902,9 @@ public:
     // 참조 필드의 선언 타입을 이 저장소의 등록 타입에서 조회한다. 객체를 생성하거나 pin하지 않는다.
     // owner/context/종료/재진입 규약은 AcquireType과 같고 미등록 ID는 NotFound다.
     Result<TypeLease> AcquireRegisteredType(const ObjectAccessContext&, TypeId) noexcept;
+    // 참조 필드의 기대 타입(클래스 또는 interface — TypeRegistry::AcquireReferenceTarget)을 연다.
+    // 규약은 AcquireRegisteredType과 같고 클래스·interface가 아닌 레코드는 TypeMismatch다.
+    Result<TypeLease> AcquireReferenceTargetType(const ObjectAccessContext&, TypeId) noexcept;
     // 소유 스레드 full STW 수집. Borrow/생성 트랜잭션/재진입 중에는 Busy다.
     // 작업 큐 할당이나 Trace 간선 검증 실패 시 부분 표식으로 sweep하지 않는다.
     // scheduler를 주면 표식을 병렬로 한다(StepCollection의 scheduler 규칙과 같다 — 소유 스레드도
@@ -918,6 +921,15 @@ public:
     //   if (registry.HasPendingReclaim()) { registry.DrainRetired(access, frame); }
     Result<GcReport> Collect(const ObjectAccessContext&, WorkerScheduler* scheduler = nullptr,
                              GcReclaim reclaim = GcReclaim::Immediately) noexcept;
+    // 지금이 Collect의 safepoint인지다(접근 규칙 오류, 처리·생성 트랜잭션·Borrow 중 Busy —
+    // Collect의 진입 거부 중 증분 cycle만 빼고 같다). 증분 cycle(BeginCollection 뒤 Idle 전)은 보지
+    // 않는다 — 호출자가 Collect 전에 닫는다(Marking은 CancelCollection, Sweeping·Reclaiming은
+    // FinishCollectionDeferringReclaim — 둘 다 같은 safepoint 조건이다). 잠금만 잡고 할당하지
+    // 않으며 아무것도 바꾸지 않는다.
+    //
+    // 사용 예(구조 undo가 쓰기 전에 거부 — Docs/Design/RocksStrata 17.11절):
+    //   if (auto ready = registry.CheckCollectSafepoint(access); !ready) { return ready; }
+    Result<void> CheckCollectSafepoint(const ObjectAccessContext&) const noexcept;
     // Begin/Step은 Borrow=0·활성 생성=0인 소유 스레드 safepoint에서만 진행한다.
     // slice 사이에는 mutator를 재개하며 root/간선/신규 게시가 삽입 장벽을 거친다.
     Result<void> BeginCollection(const ObjectAccessContext&) noexcept;
@@ -1065,7 +1077,8 @@ private:
     // 큐에서 몇 칸 앞 객체의 배열 버퍼를 미리 읽는다(참조 위치 표의 배열 칸만).
     void PrefetchArrays(uint32 index) const noexcept;
     // 잠금 밖·처리 표시 아래: 새 객체로 그 타입의 참조 위치 표를 정한다(첫 객체에서 한 번).
-    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord) noexcept;
+    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord,
+                                usize objectOffset) noexcept;
     // ReplaceRevision의 변경 통지 구독 재매김이다(ObjectRegistryNotify.cpp — 소유 스레드, 할당을
     // 먼저 마치고 바꾼다). 새 revision에 없는 대상의 목록은 removed로 옮겨 지운 수를 돌려준다.
     Result<uint32> RemapNotifyTargets(

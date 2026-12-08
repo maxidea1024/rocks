@@ -163,6 +163,7 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
         member.value = field.value;
         member.element = field.element;
         member.readOnly = HasFlag(field.flags, FieldFlags::ReadOnly);
+        member.exposure = field.flags;
         member.offset = static_cast<uint16>(next[member.bank]);
         next[member.bank] += member.slots;
         static_cast<void>(structMembers_.TryPushBack(member)); // 예약했다
@@ -836,8 +837,26 @@ Result<void> ScriptHost::WriteStructValue(const PathTarget& target, usize layout
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
+    return WriteStructNested(target, layout, value, false);
+}
+
+Result<void> ScriptHost::WriteStructNested(const PathTarget& target, usize layout,
+                                           const sparks::VmBuffer& value, bool defaults) noexcept {
+    // 상자 원소의 struct 값은 새 쓰기로 들어온다 — 자기 참조 struct의 VM 값은 깊이 제한이 없으므로
+    // 엔진 깊이 한도(MaxStructDepth) 밖의 중첩은 쓰기 전에 거부한다(Core 붙이기가 정확한 깊이를
+    // 막는다 — 이것은 C 스택 방어다).
+    if (writeNesting_ > MaxStructDepth) {
+        Log::Error(LogScriptHostStruct,
+                   "Script struct value nests deeper than the engine struct depth limit {Limit}",
+                   MaxStructDepth);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     PathStep steps[MaxPropertyPathSteps];
-    return WriteStructMembers(target, steps, 0, layout, value);
+    ++writeNesting_;
+    auto written = WriteStructMembers(target, steps, 0, layout, value, defaults);
+    --writeNesting_;
+    return written;
 }
 
 Result<void> ScriptHost::WriteStructDefaults(const PathTarget& target, usize layout,
@@ -846,8 +865,7 @@ Result<void> ScriptHost::WriteStructDefaults(const PathTarget& target, usize lay
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    PathStep steps[MaxPropertyPathSteps];
-    return WriteStructMembers(target, steps, 0, layout, value, true);
+    return WriteStructNested(target, layout, value, true);
 }
 
 namespace {
@@ -1124,9 +1142,21 @@ Result<void> ScriptHost::WriteBoxedMember(const PathTarget& target, PropertyPath
         return converted;
     }
 
+    // 자기 참조 struct의 VM 값은 깊이 제한이 없다 — 엔진 깊이 한도(XF-D31)를 넘으면 Core가 붙이기를
+    // 거부하고, 엔진 쪽 읽기·쓰기가 실패하는 원인을 여기서 남긴다.
     PreparedAttach prepared;
-    if (auto located = PathPrepareAttach(*registry_, access_, target, path, box, prepared);
+    PropertyPathFailure failure;
+    if (auto located =
+            PathPrepareAttach(*registry_, access_, target, path, box, prepared, &failure);
         !located) {
+        if (located.Error() == ErrorCode::CapacityExceeded &&
+            failure.reason == PropertyPathError::TooDeep) {
+            Log::Error(LogScriptHostStruct,
+                       "Script struct member {Field} holds a value nested deeper than the engine "
+                       "struct depth limit {Limit}",
+                       member.field, MaxStructDepth);
+        }
+
         return located;
     }
 
@@ -1134,7 +1164,7 @@ Result<void> ScriptHost::WriteBoxedMember(const PathTarget& target, PropertyPath
 }
 
 sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const Binding& binding,
-                                                 ObjectHandle object) noexcept {
+                                                 const PathTarget& target) noexcept {
     if (call.Buffers().Size() == 0) {
         return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
     }
@@ -1146,10 +1176,10 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
 
     // 강한 참조를 담은 struct는 상자 없이 멤버마다 쓴다(12절 EI2f5f).
     if (LayoutHasStrongReference(binding.structLayout)) {
-        return WriteReferenceStruct(call, binding, object, *value);
+        return WriteReferenceStruct(call, binding, target, *value);
     }
 
-    auto kind = FieldWriteKind(object, binding.member);
+    auto kind = FieldWriteKind(target, binding.member);
     if (!kind) {
         return Fault(call, binding, "write the field", kind.Error());
     }
@@ -1158,7 +1188,7 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
     AggregateSource source;
     source.structure = value;
     source.layout = binding.structLayout;
-    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+    return CommitAggregate(call, binding, target, (kind.Value() & SetterField) != 0, source);
 }
 
 bool ScriptHost::LayoutHasStrongReference(usize layout) noexcept {
@@ -1236,7 +1266,9 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
             }
 
             auto lease = registry_->AcquireType(access_, FromVm(handle));
-            if (!lease || !lease.Value().IsA(member.value.type)) {
+            // interface 대상은 구현 표다(12절 EI2f10 f10-D6).
+            if (!lease || (!lease.Value().IsA(member.value.type) &&
+                           !lease.Value().Implements(member.value.type))) {
                 Log::Error(LogScriptHostStruct,
                            "Script struct member {Field} references an object that is not of the "
                            "member's class",
@@ -1265,7 +1297,8 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
 }
 
 sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
-                                                     const Binding& binding, ObjectHandle object,
+                                                     const Binding& binding,
+                                                     const PathTarget& target,
                                                      const sparks::VmBuffer& value) noexcept {
     // 강한 참조를 담은 struct는 상자로 분리할 수 없고 setter도 없다(12절 EI2f5f): 미리 검증한 뒤
     // 통지 묶음 하나 안에서 멤버마다 객체 경로로 쓴다. 안쪽 값 struct의 검증 hook은 멤버 쓰기
@@ -1285,15 +1318,23 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
         return Fault(call, binding, "convert a script struct value", checked.Error());
     }
 
-    auto group = registry_->BeginNotifyGroup(access_);
-    if (!group) {
-        return Fault(call, binding, "write the field", group.Error());
-    }
-
     PathStep steps[MaxPropertyPathSteps];
     steps[0] = PathStep{binding.member};
-    auto written = WriteStructMembers(object, steps, 1, binding.structLayout, value);
-    group.Value().End();
+    Result<void> written = Result<void>::Success();
+    const bool staged = target.GetKind() == PathTarget::Kind::Staged;
+    if (staged) {
+        // 공개 전 객체는 통지하지 않는다(EI2f9 재생).
+        written = WriteStructMembers(target, steps, 1, binding.structLayout, value);
+    } else {
+        auto group = registry_->BeginNotifyGroup(access_);
+        if (!group) {
+            return Fault(call, binding, "write the field", group.Error());
+        }
+
+        written = WriteStructMembers(target, steps, 1, binding.structLayout, value);
+        group.Value().End();
+    }
+
     if (written) {
         return sparks::VmFaultKind::None;
     }
@@ -1305,8 +1346,8 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
                "earlier members may already be written",
                binding.name, ErrorCodeName(written.Error()));
 
-    // 값 거부(검증의 InvalidArgument)는 B33 경고 뒤 이어 간다.
-    if (written.Error() == ErrorCode::InvalidArgument) {
+    // 값 거부(검증의 InvalidArgument)는 B33 경고 뒤 이어 간다(기본값 재생은 실패).
+    if (written.Error() == ErrorCode::InvalidArgument && !staged) {
         Log::Warning(LogScriptHostStruct,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",

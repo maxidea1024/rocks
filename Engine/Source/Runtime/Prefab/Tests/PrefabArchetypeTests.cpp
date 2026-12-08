@@ -39,7 +39,11 @@ enum class KeyTweak : uint8 {
     None,
     SchemaVersion,
     ClassDefaults,
-    Subobject
+    Subobject,
+    StoredVersion,
+    StoredDefaults,
+    ObjectCount,
+    SubobjectRow
 };
 
 // World·Prefab·fixture 타입을 등록한 TypeRegistry와 World 하나다.
@@ -108,14 +112,19 @@ struct ArchetypeScene {
         out.nodeInfo = Move(encoded.nodeInfo);
         out.bodyTypes = Move(description.types);
         out.bodySubobjects = Move(description.subobjects);
-        auto key = ComputePrefabResolvedRevision(allocator, types, configuration,
-                                                 out.contentRevision, out.bodyTypes.View());
+        auto key = ComputePrefabResolvedRevision(allocator, types, configuration, KeyOf(out));
         if (!key) {
             return false;
         }
 
         out.resolvedRevision = key.Value();
         return true;
+    }
+
+    // input의 키 입력이다.
+    static PrefabResolveKeyInput KeyOf(const PrefabArchetypeInput& input) noexcept {
+        return PrefabResolveKeyInput{input.contentRevision, input.objectCount,
+                                     input.bodyTypes.View(), input.bodySubobjects.View()};
     }
 
     // input의 복사본이다(시험이 판정마다 한 칸을 바꾼다).
@@ -168,10 +177,12 @@ void HashLittle(ContentHasher& hasher, uint64 value) noexcept {
     hasher.Update(Span<const uint8>(bytes, Size));
 }
 
-// 11.5절 resolvedRevision 형식을 시험 쪽에서 다시 센다(지문은 지금 등록 — WorldTypeFingerprints).
-// tweak은 subobject 지문이 있는 첫 타입(SchemaVersion·ClassDefaults는 첫 타입)의 한 자리를 바꾼다.
+// 11.5절 resolvedRevision 형식을 시험 쪽에서 다시 센다(지금 등록 지문은 WorldTypeFingerprints).
+// tweak은 한 자리를 바꾼다: 지금 등록 스키마 버전·클래스 기본값(첫 타입), 지금 등록 subobject
+// 지문(그것이 있는 첫 타입), 저장 스키마 버전·클래스 기본값(첫 행), objectCount, 첫 subobject 행의
+// 저장 기본값.
 ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration configuration,
-                        const ContentHash& content, Span<const WorldBodyType> rows,
+                        const PrefabResolveKeyInput& input,
                         KeyTweak tweak = KeyTweak::None) noexcept {
     ContentHasher hasher;
     const usize domain = sizeof(PrefabResolvedRevisionDomain) - 1;
@@ -180,24 +191,28 @@ ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration config
         Span<const uint8>(reinterpret_cast<const uint8*>(PrefabResolvedRevisionDomain), domain));
     const uint8 config = configuration == ClassDefaultsConfiguration::Cooked ? 1 : 0;
     hasher.Update(Span<const uint8>(&config, 1));
-    hasher.Update(Span<const uint8>(content.bytes, ContentHash::Bytes));
+    hasher.Update(Span<const uint8>(input.contentRevision.bytes, ContentHash::Bytes));
     const uint8 noBase = 0;
     hasher.Update(Span<const uint8>(&noBase, 1));
     HashLittle<sizeof(uint32)>(hasher, 0);
-    HashLittle<sizeof(uint32)>(hasher, rows.Size());
+    HashLittle<sizeof(uint32)>(hasher,
+                               input.objectCount + (tweak == KeyTweak::ObjectCount ? 1 : 0));
+    HashLittle<sizeof(uint32)>(hasher, input.bodyTypes.Size());
     bool tweaked = false;
-    for (usize index = 0; index < rows.Size(); ++index) {
+    for (usize index = 0; index < input.bodyTypes.Size(); ++index) {
+        const WorldBodyType& row = input.bodyTypes[index];
         WorldTypeFingerprint fingerprint(scene.allocator);
-        CHECK(WorldTypeFingerprints(scene.allocator, scene.types, rows[index].type, configuration,
+        CHECK(WorldTypeFingerprints(scene.allocator, scene.types, row.type, configuration,
                                     fingerprint));
+        uint32 storedVersion = row.schemaVersion;
+        ContentHash storedDefaults = row.classDefaults;
         uint32 version = fingerprint.schemaVersion;
         ContentHash defaults = fingerprint.classDefaults;
-        if (index == 0 && tweak == KeyTweak::SchemaVersion) {
-            ++version;
-        }
-
-        if (index == 0 && tweak == KeyTweak::ClassDefaults) {
-            defaults.bytes[0] ^= 1;
+        if (index == 0) {
+            version += tweak == KeyTweak::SchemaVersion ? 1 : 0;
+            defaults.bytes[0] ^= tweak == KeyTweak::ClassDefaults ? 1 : 0;
+            storedVersion += tweak == KeyTweak::StoredVersion ? 1 : 0;
+            storedDefaults.bytes[0] ^= tweak == KeyTweak::StoredDefaults ? 1 : 0;
         }
 
         if (!tweaked && tweak == KeyTweak::Subobject && !fingerprint.subobjects.IsEmpty()) {
@@ -205,7 +220,9 @@ ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration config
             tweaked = true;
         }
 
-        hasher.Update(GuidBytes(rows[index].type).View());
+        hasher.Update(GuidBytes(row.type).View());
+        HashLittle<sizeof(uint32)>(hasher, storedVersion);
+        hasher.Update(Span<const uint8>(storedDefaults.bytes, ContentHash::Bytes));
         HashLittle<sizeof(uint32)>(hasher, version);
         hasher.Update(Span<const uint8>(defaults.bytes, ContentHash::Bytes));
         HashLittle<sizeof(uint32)>(hasher, fingerprint.subobjects.Size());
@@ -214,7 +231,21 @@ ContentHash ExpectedKey(ArchetypeScene& scene, ClassDefaultsConfiguration config
         }
     }
 
-    CHECK(tweak != KeyTweak::Subobject || tweaked);
+    HashLittle<sizeof(uint32)>(hasher, input.bodySubobjects.Size());
+    for (usize index = 0; index < input.bodySubobjects.Size(); ++index) {
+        const WorldBodySubobject& row = input.bodySubobjects[index];
+        ContentHash stored = row.defaults;
+        if (index == 0 && tweak == KeyTweak::SubobjectRow) {
+            stored.bytes[0] ^= 1;
+            tweaked = true;
+        }
+
+        hasher.Update(GuidBytes(row.owner).View());
+        hasher.Update(GuidBytes(row.subobject).View());
+        hasher.Update(Span<const uint8>(stored.bytes, ContentHash::Bytes));
+    }
+
+    CHECK((tweak != KeyTweak::Subobject && tweak != KeyTweak::SubobjectRow) || tweaked);
     return hasher.Finish();
 }
 
@@ -247,10 +278,11 @@ Judged Judge(ArchetypeScene& scene, const PrefabArchetypeInput& input,
 
 } // namespace
 
-// resolvedRevision(11.5절)은 문서 형식 그대로다: 시험이 지금 등록의 지문으로 다시 센 값과 같고,
-// 형식의 각 자리(스키마 버전·클래스 기본값·subobject 기본값)를 바꾸면 다른 값이 된다 — 지금 등록이
-// 바뀌면 키가 바뀐다. contentRevision과 구성도 키에 들어간다. 저장 지문(bodyTypes 행의 버전·지문)은
-// 키에 들어가지 않는다(키는 지금 등록 — 표 판정은 해석이 한다). 미등록 타입은 NotFound다.
+// resolvedRevision(11.5절)은 문서 형식 그대로다: 시험이 다시 센 값과 같고, 형식의 각 자리(지금
+// 등록의 스키마 버전·클래스 기본값·subobject 기본값, 저장 표의 스키마 버전·클래스 기본값·
+// subobject 기본값, objectCount)를 바꾸면 다른 값이 된다 — 지금 등록이 바뀌어도, 다시 저장해 표만
+// 바뀌어도 키가 바뀐다. 구현에서도 저장 표·objectCount·contentRevision·구성·타입 목록을 바꾸면 키가
+// 바뀐다. 미등록 타입(본문 타입 표, 표 밖 subobject 소유 타입)은 키 전 NotFound다.
 TEST(PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint) {
     ArchetypeScene scene;
     const ObjectHandle owner = scene.Spawn<SubobjectActor>();
@@ -258,57 +290,75 @@ TEST(PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint) {
     const ObjectHandle roots[] = {owner, plain};
     PrefabArchetypeInput input(scene.allocator);
     REQUIRE(scene.MakeInput(roots, {}, ClassDefaultsConfiguration::Editor, input));
-    const Span<const WorldBodyType> rows = input.bodyTypes.View();
-    REQUIRE(rows.Size() >= 2);
+    REQUIRE(input.bodyTypes.Size() >= 2);
+    REQUIRE(!input.bodySubobjects.IsEmpty());
+    const PrefabResolveKeyInput base = ArchetypeScene::KeyOf(input);
 
-    auto key = [&](ClassDefaultsConfiguration configuration, const ContentHash& content,
-                   Span<const WorldBodyType> table) noexcept {
-        auto made = ComputePrefabResolvedRevision(scene.allocator, scene.types, configuration,
-                                                  content, table);
+    using C = ClassDefaultsConfiguration;
+    auto key = [&](C configuration, const PrefabResolveKeyInput& parts) noexcept {
+        auto made =
+            ComputePrefabResolvedRevision(scene.allocator, scene.types, configuration, parts);
         CHECK(made);
         return made ? made.Value() : ContentHash{};
     };
 
-    const ContentHash editor = key(ClassDefaultsConfiguration::Editor, input.contentRevision, rows);
+    const ContentHash editor = key(C::Editor, base);
     CHECK(editor == input.resolvedRevision);
-    CHECK(editor ==
-          ExpectedKey(scene, ClassDefaultsConfiguration::Editor, input.contentRevision, rows));
-    CHECK(key(ClassDefaultsConfiguration::Editor, input.contentRevision, rows) == editor);
+    CHECK(editor == ExpectedKey(scene, C::Editor, base));
+    CHECK(key(C::Editor, base) == editor);
     for (const KeyTweak tweak :
-         {KeyTweak::SchemaVersion, KeyTweak::ClassDefaults, KeyTweak::Subobject}) {
-        CHECK(!(ExpectedKey(scene, ClassDefaultsConfiguration::Editor, input.contentRevision, rows,
-                            tweak) == editor));
+         {KeyTweak::SchemaVersion, KeyTweak::ClassDefaults, KeyTweak::Subobject,
+          KeyTweak::StoredVersion, KeyTweak::StoredDefaults, KeyTweak::ObjectCount,
+          KeyTweak::SubobjectRow}) {
+        CHECK(!(ExpectedKey(scene, C::Editor, base, tweak) == editor));
     }
 
-    const ContentHash cooked = key(ClassDefaultsConfiguration::Cooked, input.contentRevision, rows);
+    const ContentHash cooked = key(C::Cooked, base);
     CHECK(!(cooked == editor));
-    CHECK(cooked ==
-          ExpectedKey(scene, ClassDefaultsConfiguration::Cooked, input.contentRevision, rows));
+    CHECK(cooked == ExpectedKey(scene, C::Cooked, base));
 
-    ContentHash otherContent = input.contentRevision;
-    otherContent.bytes[ContentHash::Bytes - 1] ^= 1;
-    CHECK(!(key(ClassDefaultsConfiguration::Editor, otherContent, rows) == editor));
+    PrefabResolveKeyInput changed = base;
+    changed.contentRevision.bytes[ContentHash::Bytes - 1] ^= 1;
+    CHECK(!(key(C::Editor, changed) == editor));
+    changed = base;
+    ++changed.objectCount;
+    CHECK(!(key(C::Editor, changed) == editor));
 
-    // 저장 지문은 키에 들어가지 않는다.
+    // 저장 표(다시 저장하면 바뀌는 칸)가 바뀌면 키가 바뀐다.
     Array<WorldBodyType> stored(scene.allocator);
-    REQUIRE(stored.TryAppend(rows));
-    for (WorldBodyType& row : stored) {
-        ++row.schemaVersion;
-        row.classDefaults.bytes[0] ^= 1;
-    }
-
-    CHECK(key(ClassDefaultsConfiguration::Editor, input.contentRevision, stored.View()) == editor);
+    REQUIRE(stored.TryAppend(base.bodyTypes));
+    stored[0].classDefaults.bytes[0] ^= 1;
+    changed = base;
+    changed.bodyTypes = stored.View();
+    CHECK(!(key(C::Editor, changed) == editor));
+    Array<WorldBodySubobject> subobjects(scene.allocator);
+    REQUIRE(subobjects.TryAppend(base.bodySubobjects));
+    subobjects[0].defaults.bytes[0] ^= 1;
+    changed = base;
+    changed.bodySubobjects = subobjects.View();
+    CHECK(!(key(C::Editor, changed) == editor));
 
     // 타입 목록이 바뀌면 키가 바뀐다.
-    CHECK(!(key(ClassDefaultsConfiguration::Editor, input.contentRevision, rows.Slice(0, 1)) ==
-            editor));
+    changed = base;
+    changed.bodyTypes = base.bodyTypes.Slice(0, 1);
+    CHECK(!(key(C::Editor, changed) == editor));
 
     stored[stored.Size() - 1].type = UnknownType;
-    auto unknown = ComputePrefabResolvedRevision(scene.allocator, scene.types,
-                                                 ClassDefaultsConfiguration::Editor,
-                                                 input.contentRevision, stored.View());
+    changed = base;
+    changed.bodyTypes = stored.View();
+    auto unknown = ComputePrefabResolvedRevision(scene.allocator, scene.types, C::Editor, changed);
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
+
+    WorldBodySubobject orphanRow;
+    orphanRow.owner = UnknownType;
+    orphanRow.subobject = Guid{1, 1};
+    REQUIRE(subobjects.TryPushBack(orphanRow));
+    changed = base;
+    changed.bodySubobjects = subobjects.View();
+    auto orphan = ComputePrefabResolvedRevision(scene.allocator, scene.types, C::Editor, changed);
+    REQUIRE(!orphan);
+    CHECK(orphan.Error() == ErrorCode::NotFound);
 }
 
 // 표 판정(11.5절 해석 1단계 — 11.2절 규칙): Editor 기준은 통과하고 지문 다름은 Warning과
@@ -346,6 +396,10 @@ TEST(PrefabArchetype_TableJudgement) {
     Judged warned = Judge(scene, changed, C::Editor);
     REQUIRE(warned.archetype);
     CHECK(warned.archetype->ChangedDefaults());
+    // 판정 사본(spawn이 WorldBodyLoadOptions::judged로 넘긴다 — 12.3절).
+    CHECK(warned.archetype->Judged().changedDefaults.Size() == 1);
+    CHECK(warned.archetype->Judged().changedDefaults[0] == changed.bodyTypes[0].type);
+    CHECK(!warned.archetype->Judged().readOnly);
     REQUIRE(scene.CopyInput(cooked, changed));
     changed.bodyTypes[0].classDefaults.bytes[0] ^= 1;
     Judged refused = Judge(scene, changed, C::Cooked);
@@ -391,11 +445,59 @@ TEST(PrefabArchetype_TableJudgement) {
     Judged zero = Judge(scene, changed, C::Editor);
     CHECK(zero.error == ErrorCode::CorruptData);
     CHECK(zero.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+
+    // subobject 표: Cooked subobject 기본값 지문 다름 Unsupported·UnsupportedVersion, Editor는
+    // Warning과 계속. 표 정렬이 깨지면 CorruptData.
+    const ObjectHandle owner = scene.Spawn<SubobjectActor>();
+    const ObjectHandle plain = scene.Spawn<SaveActor>();
+    auto component = scene.world->AddComponent<SaveComponent>(plain);
+    REQUIRE(component);
+    OneGuid guids{component.Value(), ComponentNode};
+    const ObjectHandle mixed[] = {owner, plain};
+    PrefabArchetypeInput editorMixed(scene.allocator);
+    PrefabArchetypeInput cookedMixed(scene.allocator);
+    REQUIRE(scene.MakeInput(mixed, guids.Guids(), C::Editor, editorMixed));
+    REQUIRE(scene.MakeInput(mixed, guids.Guids(), C::Cooked, cookedMixed));
+    REQUIRE(!cookedMixed.bodySubobjects.IsEmpty() && editorMixed.bodyTypes.Size() >= 2);
+    REQUIRE(Judge(scene, cookedMixed, C::Cooked).archetype);
+    REQUIRE(scene.CopyInput(cookedMixed, changed));
+    changed.bodySubobjects[0].defaults.bytes[0] ^= 1;
+    Judged subobject = Judge(scene, changed, C::Cooked);
+    CHECK(subobject.error == ErrorCode::Unsupported);
+    CHECK(subobject.code == AssetDiagnosticCode::UnsupportedVersion);
+    REQUIRE(scene.CopyInput(editorMixed, changed));
+    changed.bodySubobjects[0].defaults.bytes[0] ^= 1;
+    Judged warnedSubobject = Judge(scene, changed, C::Editor);
+    REQUIRE(warnedSubobject.archetype);
+    CHECK(warnedSubobject.archetype->ChangedDefaults());
+
+    REQUIRE(scene.CopyInput(editorMixed, changed));
+    const WorldBodyType first = changed.bodyTypes[0];
+    changed.bodyTypes[0] = changed.bodyTypes[1];
+    changed.bodyTypes[1] = first;
+    Judged unsorted = Judge(scene, changed, C::Editor);
+    CHECK(unsorted.error == ErrorCode::CorruptData);
+
+    // 원형이 만든 노드(SaveComponent — 종류 0)의 타입이 본문 타입 표에 없으면 CorruptData·
+    // PrefabNodeTableMismatch다.
+    REQUIRE(scene.CopyInput(editorMixed, changed));
+    Array<WorldBodyType> without(scene.allocator);
+    for (const WorldBodyType& row : changed.bodyTypes) {
+        if (!(row.type == GeneratedType<SaveComponent>::Id())) {
+            REQUIRE(without.TryPushBack(row));
+        }
+    }
+
+    REQUIRE(without.Size() + 1 == changed.bodyTypes.Size());
+    changed.bodyTypes = Move(without);
+    Judged missing = Judge(scene, changed, C::Editor);
+    CHECK(missing.error == ErrorCode::CorruptData);
+    CHECK(missing.code == AssetDiagnosticCode::PrefabNodeTableMismatch);
 }
 
 // 해석된 원형(11.5절 3단계): 본문·노드 정보·타입 표를 입력 그대로 담고, NodeGuid → 노드 번호
 // 색인(모든 노드 — 없는 NodeGuid는 NotFound)과 root 목록(Outer 없는 노드 — 본문 순서)을 만든다.
-// World를 닫아도 원형은 그대로다(입력 byte와 타입 lease만 쥔다 — 타입 등록 해제 전에 놓는다).
+// World를 닫아도 원형은 그대로다(입력 byte와 타입 lease만 쥔다 — 쥔 동안 타입 등록 해제는 Busy).
 TEST(PrefabArchetype_IndexesNodesAndRoots) {
     ArchetypeScene scene;
     SharedPtr<const PrefabArchetype> archetype;
@@ -467,6 +569,11 @@ TEST(PrefabArchetype_IndexesNodesAndRoots) {
         CHECK(archetype->Body()[index] == body[index]);
     }
 
+    // 원형은 본문 타입 lease를 쥔다 — 쥔 동안 타입 등록 해제는 Busy다(놓으면 scene 소멸이
+    // 해제한다).
+    auto unregistered = scene.modules.Unregister();
+    REQUIRE(!unregistered);
+    CHECK(unregistered.Error() == ErrorCode::Busy);
     archetype = SharedPtr<const PrefabArchetype>();
 }
 

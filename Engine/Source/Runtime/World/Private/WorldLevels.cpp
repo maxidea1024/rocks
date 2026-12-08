@@ -1,6 +1,7 @@
 #include "WorldInternal.h"
 
 #include <Object/ConstructionContext.h>
+#include <Base/InitializerList.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -126,11 +127,15 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     // 회수한다. Level 배열만 훑는다(World 전체 Actor가 아니라 — Level이 정리 중이면 Actor 파괴는
     // 배열을 고치지 않는다).
     auto listed = With<Level>(level, [&](Level& owner) noexcept {
-        for (usize at = 0; at < owner.actors_.Size(); ++at) {
-            const ActorRecord* actor = FindActorRecord(owner.actors_[at]);
-            if (actor != nullptr && actor->state != ActorState::PendingDestroy) {
-                auto destroyed = DestroyActorFor(actor->handle, EndPlayReason::RemovedFromWorld);
-                (void)destroyed;
+        // 배치 목록과 실행 중 생성 목록 모두다(Docs/Design/Prefab 12.2절).
+        for (const ObjectRefArray<Actor>* list : {&owner.actors_, &owner.spawnedActors_}) {
+            for (usize at = 0; at < list->Size(); ++at) {
+                const ActorRecord* actor = FindActorRecord((*list)[at]);
+                if (actor != nullptr && actor->state != ActorState::PendingDestroy) {
+                    auto destroyed =
+                        DestroyActorFor(actor->handle, EndPlayReason::RemovedFromWorld);
+                    (void)destroyed;
+                }
             }
         }
     });
@@ -157,8 +162,12 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
 void World::ReleaseLevel(usize index) noexcept {
     const ObjectHandle handle = levels_[index].handle;
     // 소속 Actor는 이미 모두 정리됐다. 남은 간선(정리 중 개별 제거를 생략한 경우)을 한 번에 비운다.
-    auto cleared = With<Level>(handle, [&](Level& level) noexcept {
-        return objects_.ClearReferences(Access(), handle, level.actors_);
+    auto cleared = With<Level>(handle, [&](Level& level) noexcept -> Result<void> {
+        if (auto actors = objects_.ClearReferences(Access(), handle, level.actors_); !actors) {
+            return actors;
+        }
+
+        return objects_.ClearReferences(Access(), handle, level.spawnedActors_);
     });
     (void)cleared;
     RootRef<Level> root = Move(levels_[index].root);
@@ -199,9 +208,11 @@ void World::DetachFromLevel(ObjectHandle level, const ActorRecord& record) noexc
     // Registry에는 관찰자가 없다)는 일어날 수 없으므로 Fatal로 막는다 — 버리면 지울 Actor가 배열에
     // 남는다.
     auto detached = With<Level>(level, [&](Level& owner) noexcept {
+        // 실행 중 생성 목록은 World 종류와 무관하게 끝 원소와 바꿔 뗀다(순서가 저장 값이 아니다 —
+        // Docs/Design/Prefab 12.2절).
+        ObjectRefArray<Actor>& list = record.spawnedList ? owner.spawnedActors_ : owner.actors_;
         const uint32 at = record.levelPosition;
-        if (owner.actors_.IsEmpty() || at >= owner.actors_.Size() ||
-            owner.actors_[at] != record.handle) {
+        if (list.IsEmpty() || at >= list.Size() || list[at] != record.handle) {
             platform::Fatal("Actor record position diverged from its Level array");
         }
 
@@ -209,7 +220,7 @@ void World::DetachFromLevel(ObjectHandle level, const ActorRecord& record) noexc
         // 순서는 저장 값이라 삭제 → undo → 저장이 byte를 바꾸지 않게. UE는 자리를 null로 두고
         // 순서를 지켜 압축한다). 뒤 원소가 당겨지므로 그 Actor들의 위치를 고친다(O(n) — 큰 레벨의
         // 대량 삭제가 느리면 일괄 압축으로 바꾼다).
-        if (Kind() == WorldKind::Editor) {
+        if (Kind() == WorldKind::Editor && !record.spawnedList) {
             if (auto removed = objects_.RemoveReferenceAt(Access(), level, owner.actors_, at);
                 !removed) {
                 platform::Fatal(detail::LevelDetachFailureMessage(removed.Error()));
@@ -227,10 +238,9 @@ void World::DetachFromLevel(ObjectHandle level, const ActorRecord& record) noexc
             return;
         }
 
-        const usize last = owner.actors_.Size() - 1;
-        const ObjectHandle moved = owner.actors_[last];
-        if (auto removed = objects_.RemoveReferenceAtSwap(Access(), level, owner.actors_, at);
-            !removed) {
+        const usize last = list.Size() - 1;
+        const ObjectHandle moved = list[last];
+        if (auto removed = objects_.RemoveReferenceAtSwap(Access(), level, list, at); !removed) {
             platform::Fatal(detail::LevelDetachFailureMessage(removed.Error()));
         }
 

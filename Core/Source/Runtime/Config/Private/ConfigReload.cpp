@@ -317,7 +317,10 @@ Result<uint32> ConfigFileReloader::ReloadMarked() noexcept {
                     static_cast<void>(relative.TryAppendFormat("{}/", folder));
                 }
 
-                static_cast<void>(relative.TryAppendFormat("{}.json", branch.View()));
+                static_cast<void>(relative.TryAppendFormat("{}{}", branch.View(),
+                                                           mark->root == ConfigFileRoot::User
+                                                               ? UserConfigFileExtension
+                                                               : ConfigFileExtension));
                 Result<void> assigned = relative.Status();
                 if (assigned) {
                     assigned = made.Value()->relative.TryAssign(relative.View());
@@ -342,7 +345,8 @@ Result<uint32> ConfigFileReloader::ReloadMarked() noexcept {
             continue;
         }
 
-        // `<폴더>/<Branch>.json` 또는 `<Branch>.json`만 설정 파일이다.
+        // `<폴더>/<Branch>.json5` 또는 `<Branch>.json5`(사용자 층은 `<Branch>.json`)만 설정
+        // 파일이다(4.1절).
         const StringView relative = mark->relative.View();
         StringView folder;
         StringView file = relative;
@@ -352,7 +356,8 @@ Result<uint32> ConfigFileReloader::ReloadMarked() noexcept {
             file = relative;
         }
 
-        constexpr StringView Extension = ".json";
+        const StringView Extension =
+            mark->root == ConfigFileRoot::User ? UserConfigFileExtension : ConfigFileExtension;
         if (!file.EndsWith(Extension, StringComparison::CaseSensitive)) {
             continue;
         }

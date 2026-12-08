@@ -35,6 +35,26 @@ class ShaderSet;
 
 namespace rocks::ui {
 
+// 머티리얼 GPU 캐시와 로그 기록의 수다(Docs/Design/UiToolkit 41.15절 b7b2 1항 — 시험·self-test
+// 판정). 열지 않았거나 닫힌 렌더러는 모두 0·거짓이다.
+struct UiMaterialDiagnostics {
+    // 머티리얼 id마다의 GPU 상태(상수 버퍼·텍스처 handle) 수다. 표에 없는 id는 다음 프레임 정리가
+    // 놓는다.
+    usize gpuStates = 0;
+    // 파이프라인 수(실패로 기억한 것 포함)와 그 가운데 실패로 기억한 수다. 키는 (묶음, 모양,
+    // 블렌드, 대상 종류, 형식)이다.
+    usize pipelines = 0;
+    usize failedPipelines = 0;
+    // 로그를 남긴 id 수다(모르는 id Warning·tint Error·장치 텍스처 풀기 실패 Error — id마다 한 번).
+    usize unknownReports = 0;
+    usize tintReports = 0;
+    usize unresolvedReports = 0;
+    // Project 셰이더 집합 없음 Warning(렌더러 전체 한 줄)을 남겼다.
+    bool noProjectReported = false;
+    // Project 셰이더 집합(UI 머티리얼 묶음)을 열었다.
+    bool projectSet = false;
+};
+
 // UI 프레임을 RenderGraph pass로 기록하는 Render lane 쪽 렌더러다(Docs/Design/UiToolkit 18.4절,
 // UE FSlateRHIRenderer의 render thread 부분). 렌더 lane 처리기가 소유하고, 장치는 그 lane에서만
 // 만진다. 게임 lane 쪽 짝은 LaneUiRenderer다.
@@ -181,6 +201,8 @@ public:
 
     // 렌더 lane에서 읽는다(시험은 lane이 멈춘 뒤 읽는다).
     const Stats& Statistics() const noexcept;
+    // 머티리얼 진단 수다(Statistics와 같이 렌더 lane에서, 또는 lane이 쉴 때 — 캡처 기다림 뒤).
+    UiMaterialDiagnostics MaterialDiagnostics() const noexcept;
 
 private:
     struct Pipelines;
