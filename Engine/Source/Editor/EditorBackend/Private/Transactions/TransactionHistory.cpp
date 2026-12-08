@@ -138,7 +138,7 @@ TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& reg
       limits_(limits), recorder_(*this), transactions_(allocator), removedRedo_(allocator),
       removedOld_(allocator), savedBarriers_(allocator), barriers_(allocator),
       canceledIds_(allocator), reservedSteps_(allocator), revived_(allocator), removed_(allocator),
-      appliedResults_(allocator), listeners_(allocator) {
+      appliedResults_(allocator), unrecordedPackages_(allocator), listeners_(allocator) {
 }
 
 TransactionHistory::~TransactionHistory() noexcept {
@@ -187,7 +187,7 @@ TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
 Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
     // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
-    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -208,7 +208,7 @@ Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive) const 
         return entered;
     }
 
-    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -274,7 +274,7 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
         if (auto entered = CheckStructuralEntry(); !entered) {
             return entered;
         }
-    } else if (applying_ || recordNotifying_ > 0) {
+    } else if (Reentered() || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     } else if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -312,13 +312,33 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
     }
 
     added.Finish();
+    // 바꾼 패키지를 기록하고 dirty로 둔다(19.3절 — World를 바꾼 뒤지만 dirty는 기록부만 켜므로 지금
+    // 상태가 이 Transaction의 첫 표시 전 값이다).
+    if (added.ChangesContent() && tracker_ != nullptr) {
+        struct Noter final : PackageAnchorVisitor {
+            Noter(TransactionHistory& owner, Transaction& open) noexcept
+                : history(owner), transaction(open) {
+            }
+
+            void Visit(ObjectHandle anchor) noexcept override {
+                history.NotePackage(&transaction, anchor);
+            }
+
+            TransactionHistory& history;
+            Transaction& transaction;
+        };
+
+        Noter noter(*this, transaction);
+        added.VisitPackageAnchors(noter);
+    }
+
     // World는 이미 바뀌었다 — Transaction이 끝나기 전에 문서 revision이 오르게 알린다(18.7절).
     // 진입점이 돌아가기 전이므로 통지 동안 Begin·End·Cancel·구조 진입은 Busy다(구독자가 방금 한
     // 변경을 되돌려 진입점이 거짓 성공을 내지 않게).
     if (added.ChangesContent()) {
         ++recordNotifying_;
         Emit(TransactionEventKind::StepRecorded, transaction.Id(), transaction.Title(), {}, {},
-             true);
+             true, {}, transaction.packages_.View());
         --recordNotifying_;
     }
 
@@ -340,7 +360,197 @@ StructuralStep* TransactionHistory::LastOpenStep() const noexcept {
 }
 
 void TransactionHistory::NoteUnrecorded() noexcept {
-    Emit(TransactionEventKind::Unrecorded, 0, {}, {}, {}, true);
+    // 모은 패키지가 없거나 모으지 못했으면 "모름"(빈 목록)이다.
+    const Array<AssetId> packages = Move(unrecordedPackages_);
+    const bool unknown = unrecordedUnknown_;
+    unrecordedUnknown_ = false;
+    Emit(TransactionEventKind::Unrecorded, 0, {}, {}, {}, true,
+         unknown ? Span<const AssetId>() : packages.View());
+}
+
+bool TransactionHistory::TrackerPackageOf(ObjectHandle object, AssetId& package) noexcept {
+    ++trackerCalls_;
+    const bool found = tracker_->PackageOf(object, package);
+    --trackerCalls_;
+    return found;
+}
+
+bool TransactionHistory::TrackerState(AssetId package, PackageDirtyState& state) noexcept {
+    ++trackerCalls_;
+    const bool open = tracker_->State(package, state);
+    --trackerCalls_;
+    return open;
+}
+
+void TransactionHistory::TrackerSetDirty(AssetId package, bool dirty) noexcept {
+    ++trackerCalls_;
+    tracker_->SetDirty(package, dirty);
+    --trackerCalls_;
+}
+
+void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept {
+    // 열린 Transaction 안의 기록 밖 변경이다 — 그 Transaction을 버려도 dirty를 되돌리지 않고
+    // 적용 fence가 dirty로 둔다(19.3절).
+    if (Transaction* open = Open(); open != nullptr && !objects.IsEmpty()) {
+        open->outsideChange_ = true;
+    }
+
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    for (const ObjectHandle object : objects) {
+        AssetId package;
+        if (!TrackerPackageOf(object, package)) {
+            continue;
+        }
+
+        TrackerSetDirty(package, true);
+        bool listed = false;
+        for (const AssetId& existing : unrecordedPackages_) {
+            listed = listed || existing == package;
+        }
+
+        if (!listed && !unrecordedPackages_.TryPushBack(package)) {
+            unrecordedUnknown_ = true;
+        }
+    }
+}
+
+void TransactionHistory::MarkStepPackages(const StructuralStep& step) noexcept {
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    struct Marker final : PackageAnchorVisitor {
+        explicit Marker(TransactionHistory& owner) noexcept : history(owner) {
+        }
+
+        void Visit(ObjectHandle anchor) noexcept override {
+            const ObjectHandle one[] = {anchor};
+            history.MarkPackages(one);
+        }
+
+        TransactionHistory& history;
+    };
+
+    Marker marker(*this);
+    step.VisitPackageAnchors(marker);
+}
+
+void TransactionHistory::NotePackage(Transaction* transaction, ObjectHandle object) noexcept {
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    AssetId package;
+    if (!TrackerPackageOf(object, package)) {
+        return;
+    }
+
+    if (transaction != nullptr && !HasPackage(*transaction, package)) {
+        PackageDirtyState state;
+        if (TrackerState(package, state)) {
+            if (auto pushed = transaction->packages_.TryPushBack(
+                    TransactionPackage{package, state.dirty || state.unsaved, state.saves});
+                !pushed) {
+                Log::Warning(LogEditorBackend,
+                             "Transaction '{Title}' could not record a package for dirty tracking "
+                             "({Error}); the package stays dirty after undo",
+                             transaction->Title(), ErrorCodeName(pushed.Error()));
+            }
+        }
+    }
+
+    TrackerSetDirty(package, true);
+}
+
+bool TransactionHistory::HasPackage(const Transaction& transaction, AssetId package) noexcept {
+    for (const TransactionPackage& record : transaction.packages_) {
+        if (record.package == package) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void TransactionHistory::ApplyPackageFence(Transaction& transaction,
+                                           Array<TransactionPackage>& previous) noexcept {
+    previous.Clear();
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    for (TransactionPackage& record : transaction.packages_) {
+        PackageDirtyState state;
+        if (!TrackerState(record.package, state)) {
+            continue;
+        }
+
+        (void)previous.TryPushBack(record);
+        // UE FTransaction::Apply(bFlip): 기록 뒤 저장했으면 되돌린 상태는 디스크와 다르다. 기록하지
+        // 못한 변경(incomplete·기록 밖 변경)이 있으면 되돌려도 디스크와 다를 수 있다.
+        TrackerSetDirty(record.package, record.wasDirty || record.saves != state.saves ||
+                                            transaction.incomplete_ || transaction.outsideChange_);
+        record.wasDirty = state.dirty || state.unsaved;
+        record.saves = state.saves;
+    }
+}
+
+void TransactionHistory::RevertPackageFence(Transaction& transaction,
+                                            Span<const TransactionPackage> previous) noexcept {
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    for (const TransactionPackage& old : previous) {
+        for (TransactionPackage& record : transaction.packages_) {
+            if (record.package == old.package) {
+                // 맞바꾼 지금 값이 적용 전 dirty다.
+                TrackerSetDirty(record.package, record.wasDirty);
+                record = old;
+            }
+        }
+    }
+}
+
+void TransactionHistory::MarkAfterApply(Transaction& transaction, ObjectHandle object,
+                                        bool warnUnrecorded) noexcept {
+    if (tracker_ == nullptr) {
+        return;
+    }
+
+    AssetId package;
+    if (!TrackerPackageOf(object, package)) {
+        return;
+    }
+
+    if (warnUnrecorded) {
+        if (HasPackage(transaction, package)) {
+            return;
+        }
+
+        Log::Warning(LogEditorBackend,
+                     "Object #{Slot} was rewritten by transaction '{Title}' without a package "
+                     "record; its package is marked dirty",
+                     object.slot, transaction.Title());
+    }
+
+    TrackerSetDirty(package, true);
+}
+
+void TransactionHistory::RestorePackagesOnDiscard(const Transaction& transaction) noexcept {
+    if (tracker_ == nullptr || transaction.incomplete_ || transaction.outsideChange_) {
+        return;
+    }
+
+    for (const TransactionPackage& record : transaction.packages_) {
+        PackageDirtyState state;
+        if (TrackerState(record.package, state) && state.saves == record.saves) {
+            TrackerSetDirty(record.package, record.wasDirty);
+        }
+    }
 }
 
 void TransactionHistory::RefreshAllPins() noexcept {
@@ -835,9 +1045,8 @@ Result<usize> TransactionHistory::CutStrongReferences(Span<const ObjectHandle> t
             PinReferences(transaction, owner.target->fields[owner.target->fields.Size() - 1]);
         }
 
-        if (rewrite_.IsBound()) {
-            rewrite_.Execute(found[owner.begin].owner);
-        }
+        // 끊은 owner의 패키지를 기록하고 dirty로 둔다(19.3절 — 관찰자 통지는 origin Undo다).
+        NotePackage(&transaction, found[owner.begin].owner);
     }
 
     if (newStep.Get() != nullptr && !newStep->targets.IsEmpty()) {
@@ -881,7 +1090,7 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
         return Result<void>::Success();
     }
 
-    if (applying_ || registry_.IsApplyingUndo()) {
+    if (Reentered() || registry_.IsApplyingUndo()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1034,12 +1243,9 @@ Result<void> TransactionHistory::RevertCut(CutReceipt& receipt) noexcept {
                 });
             }
         }
-
-        if (rewrite_.IsBound()) {
-            rewrite_.Execute(handle);
-        }
     }
 
+    // 되돌린 owner의 패키지는 끊을 때 켠 dirty 그대로다(보수적 — 19.3절).
     RemoveEmptyTargets(step);
     receipt.entries_.Clear();
     receipt.spares_.Clear();
@@ -1181,7 +1387,7 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -1327,7 +1533,7 @@ void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
 }
 
 Result<void> TransactionHistory::End(uint64 id) noexcept {
-    if (applying_ || recordNotifying_ > 0) {
+    if (Reentered() || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1355,6 +1561,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
                          transaction.Title());
         }
 
+        RestorePackagesOnDiscard(transaction);
         auto taken = transactions_.TryPopBack();
         RestoreRemoved();
         if (taken) {
@@ -1371,7 +1578,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
 }
 
 Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
-    if (applying_ || recordNotifying_ > 0) {
+    if (Reentered() || recordNotifying_ > 0) {
         return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
@@ -1418,6 +1625,9 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         }
 
         applied = result.Value();
+    } else {
+        // 적용하지 않는 Cancel은 빈 End와 같이 패키지 dirty를 기록 때 값으로 되돌린다(19.3절).
+        RestorePackagesOnDiscard(*transaction);
     }
 
     // 확보 풀은 Cancel이 성공한 뒤 버린다(실패하면 Transaction과 함께 남는다 — 17.11절 c2 재검토
@@ -1444,14 +1654,14 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         ReleaseRemoved();
         Transaction& closed = *transactions_[transactions_.Size() - 1];
         Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
-             contentApplied_);
+             contentApplied_, {}, closed.packages_.View());
         Emit(TransactionEventKind::HistoryChanged, 0, {});
         return Result<TransactionOutcome>::Success(applied);
     }
 
     RestoreRemoved();
     Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View(),
-         contentApplied_);
+         contentApplied_, {}, transaction->packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     const bool refresh = transaction->HasStructural();
     transaction.Reset();
@@ -1689,7 +1899,16 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
         return Result<TransactionOutcome>::Failure(bridged.Error());
     }
 
+    // 패키지 dirty를 쓰기 전에 정한다(19.3절 적용 1단계 — UE처럼 객체 적용보다 먼저, 적용 중
+    // 통지로는 표시하지 않는다). 쓰기 전 실패면 되돌린다.
+    Array<TransactionPackage> fence(allocator_);
+    if (auto room = fence.TryReserve(transaction.packages_.Size()); !room) {
+        return Result<TransactionOutcome>::Failure(room.Error());
+    }
+
+    // 추적기 콜백이 기록부를 다시 부르면 Busy다(적용 중) — fence보다 먼저 켠다.
     applying_ = true;
+    ApplyPackageFence(transaction, fence);
     contentApplied_ = false;
     // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값
     // 단계는 쓴 것이 아니다.
@@ -1716,14 +1935,36 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             // 바꾼 것이 있어야 쓴 것이다(이미 목표 쪽이던 단계의 성공은 쓴 것이 아니다 — 17.11절 c2
             // 재검토). 바꾼 것 없이 실패한 첫 단계는 쓰기 전 실패다.
             wrote = wrote || changed > 0;
+            if (!structural && !wrote) {
+                RevertPackageFence(transaction, fence.View());
+                applying_ = false;
+                return Result<TransactionOutcome>::Failure(structural.Error());
+            }
+
+            // 19.3절 적용 3단계: 되쓰지 못한 구조 단계의 기준 객체 패키지, 되쓴 단계라도 패키지
+            // 기록이 없는 기준 객체(기록 할당 실패)의 패키지는 dirty로 둔다.
+            struct Marker final : PackageAnchorVisitor {
+                Marker(TransactionHistory& owner, Transaction& applied, bool rewritten) noexcept
+                    : history(owner), transaction(applied), warn(rewritten) {
+                }
+
+                void Visit(ObjectHandle anchor) noexcept override {
+                    history.MarkAfterApply(transaction, anchor, warn);
+                }
+
+                TransactionHistory& history;
+                Transaction& transaction;
+                bool warn = false;
+            };
+
+            Marker marker(*this, transaction, structural.IsOk());
+            if (structuralStep.ChangesContent()) {
+                structuralStep.VisitPackageAnchors(marker);
+            }
+
             if (structural) {
                 ++applied.structuralApplied;
                 continue;
-            }
-
-            if (!wrote) {
-                applying_ = false;
-                return Result<TransactionOutcome>::Failure(structural.Error());
             }
 
             ++applied.structuralFailed;
@@ -1749,8 +1990,13 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             ApplyUndo(registry_, access_, Span<const UndoTarget>(targets.Data() + begin, count));
         if (!result) {
             if (!wrote) {
+                RevertPackageFence(transaction, fence.View());
                 applying_ = false;
                 return Result<TransactionOutcome>::Failure(result.Error());
+            }
+
+            for (usize offset = 0; offset < count; ++offset) {
+                MarkAfterApply(transaction, targets[begin + offset].object, false);
             }
 
             applied.objects.failed += static_cast<uint32>(count);
@@ -1784,6 +2030,8 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
                              "Object #{Slot} in transaction '{Title}' was not rewritten ({Error})",
                              target.object.slot, transaction.Title(),
                              ErrorCodeName(appliedResults_[offset].result));
+                // 되쓰지 못한 객체의 패키지는 디스크와 다를 수 있다(19.3절 적용 3단계).
+                MarkAfterApply(transaction, target.object, false);
                 continue;
             }
 
@@ -1795,10 +2043,8 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
                 }
             }
 
-            // 되쓰기로 바뀐 객체를 알린다(임시 dirty 규칙 — 15.5절).
-            if (rewrite_.IsBound()) {
-                rewrite_.Execute(target.object);
-            }
+            // 패키지 기록이 없는 객체(기록 할당 실패)의 패키지는 dirty로 둔다(19.3절 적용 3단계).
+            MarkAfterApply(transaction, target.object, true);
         }
     }
 
@@ -1821,7 +2067,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
 }
 
 TransactionAvailability TransactionHistory::Availability(bool undo) const noexcept {
-    if (applying_ || registry_.IsApplyingUndo()) {
+    if (Reentered() || registry_.IsApplyingUndo()) {
         return {false, ErrorCode::Busy, "An undo or redo is being applied"};
     }
 
@@ -1873,7 +2119,7 @@ Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View(), contentApplied_);
+         removed.View(), contentApplied_, {}, transaction.packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -1894,14 +2140,14 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View(), contentApplied_);
+         removed.View(), contentApplied_, {}, transaction.packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
 
 Result<void> TransactionHistory::Reset() noexcept {
     // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
-    if (applying_ || depth_ > 0 || emitting_ > 0) {
+    if (Reentered() || depth_ > 0 || emitting_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1914,7 +2160,7 @@ Result<void> TransactionHistory::Reset() noexcept {
 }
 
 Result<void> TransactionHistory::PushUndoBarrier() noexcept {
-    if (applying_ || depth_ > 0) {
+    if (Reentered() || depth_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1922,7 +2168,7 @@ Result<void> TransactionHistory::PushUndoBarrier() noexcept {
 }
 
 Result<void> TransactionHistory::PopUndoBarrier() noexcept {
-    if (applying_ || depth_ > 0) {
+    if (Reentered() || depth_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1942,6 +2188,12 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     }
 
     Transaction* transaction = Open();
+    // 쓰기 전에 패키지를 기록하고 dirty로 둔다(19.3절 — UE Modify). 열린 Transaction이 없으면 기록
+    // 없이 dirty만 켠다.
+    for (const ObjectHandle object : batch.objects) {
+        NotePackage(transaction, object);
+    }
+
     if (transaction == nullptr) {
         // 조용히 넘기지 않는다(UE는 GUndo가 없으면 그냥 기록하지 않는다 — 15.4절).
         Log::Warning(LogEditorBackend,
@@ -2177,7 +2429,8 @@ void TransactionHistory::RemoveListener(TransactionListener& listener) noexcept 
 
 void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title,
                               Span<const ObjectHandle> revived, Span<const ObjectHandle> removed,
-                              bool contentChanged) noexcept {
+                              bool contentChanged, Span<const AssetId> packages,
+                              Span<const TransactionPackage> records) noexcept {
     // 구독자가 기록부를 바꿔도(Undo·End) 뒤 구독자가 받는 title이 사라지지 않게 복사해 둔다.
     String copy(allocator_);
     if (auto copied = copy.TryAssign(title); !copied) {
@@ -2185,7 +2438,22 @@ void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView t
                      ErrorCodeName(copied.Error()));
     }
 
-    const TransactionEvent event{kind, id, copy.View(), revived, removed, contentChanged};
+    // 패키지 목록도 복사한다(구독자가 그 Transaction을 버려도 뒤 구독자가 받게). 복사하지 못하면
+    // "모름"(빈 목록)이다 — 모든 문서가 자기 것으로 본다.
+    Array<AssetId> packageCopy(allocator_);
+    if (auto copied = packageCopy.TryReserve(packages.Size() + records.Size()); !copied) {
+        Log::Warning(LogEditorBackend,
+                     "A transaction event package list could not be copied ({Error})",
+                     ErrorCodeName(copied.Error()));
+    } else {
+        (void)packageCopy.TryAppend(packages);
+        for (const TransactionPackage& record : records) {
+            (void)packageCopy.TryPushBack(record.package);
+        }
+    }
+
+    const TransactionEvent event{
+        kind, id, copy.View(), revived, removed, contentChanged, packageCopy.View()};
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
     const usize count = listeners_.Size();
     ++emitting_;

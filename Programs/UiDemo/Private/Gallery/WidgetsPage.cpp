@@ -488,9 +488,9 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     }
 }
 
-// 제목·단축키·설명 툴팁이다(어두운 바탕 — ToolTip 표준 API, ContentToolTipStyle).
+// 제목·단축키·설명 툴팁이다(ToolTip 표준 API — 모든 툴팁과 같은 DefaultToolTipStyle).
 Result<SharedPtr<Element>> MakeContentToolTip(GalleryContext& context) noexcept {
-    const ToolTipStyle& style = ContentToolTipStyle();
+    const ToolTipStyle& style = DefaultToolTipStyle();
     auto title = MakeText(context, "Save Current Level", style.title.font);
     auto keys = MakeText(context, "Ctrl+S", style.shortcut.font);
     auto description =
@@ -750,14 +750,14 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     EditorBasicsSamples editorBasics;
     AddEditorBasicsRows(context, rows, status, editorBasics);
 
-    // 툴팁: 글자 툴팁(밝은 바탕)과 내용 툴팁(어두운 바탕, 제목·단축키·설명).
+    // 툴팁: 글자 툴팁과 제목·단축키·설명 툴팁(같은 테마색 둥근 바탕 — 9.1절 UW4t 정정).
     {
         auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
         auto rich = MakeTextButton(context, "Rich tip", DefaultButtonStyle());
         auto tipShaper =
             SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
         if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
-            // 글자 툴팁은 공용 도우미(밝은 바탕 위 검은 글자 — DefaultToolTipStyle)다.
+            // 글자 툴팁은 공용 도우미(DefaultToolTipStyle)다.
             auto set = SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
                                       "Plain text tool tip");
             if (status.Take(set)) {
@@ -771,8 +771,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
             if (status.Take(set)) {
                 const SharedPtr<Element> parts[] = {plain.Value(), rich.Value()};
-                rows.AddRow("Tool Tip", "ToolTip + DefaultToolTipStyle() / ContentToolTipStyle()",
-                            parts);
+                rows.AddRow("Tool Tip", "ToolTip + DefaultToolTipStyle()", parts);
             }
         }
     }

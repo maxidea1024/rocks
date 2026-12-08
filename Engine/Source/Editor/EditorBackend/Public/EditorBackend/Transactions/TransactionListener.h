@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
@@ -44,6 +45,11 @@ struct TransactionEvent {
     // Canceled(그리고 Cancel이 Transaction을 남긴 Finalized)는 그 적용이 객체 값을 썼거나 내용 구조
     // 단계가 바꾼 것이 있을 때 참이다. 선택만 바꾼 적용과 그 밖의 종류는 거짓이다.
     bool contentChanged = false;
+    // 그 기록·적용이 닿은 추적 패키지다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 —
+    // 기록부를 나눠 쓰는 문서가 자기 패키지일 때만 revision을 올린다). StepRecorded·적용 통지는 그
+    // Transaction의 패키지 기록 전체, Unrecorded는 그 변경의 패키지다. 비어 있으면 모른다(추적기
+    // 없음·복사 실패 — 모든 문서가 자기 것으로 본다).
+    Span<const AssetId> packages{};
 };
 
 // 기록부 상태 구독자다(Strata Edit 메뉴·undo 기록 패널). 소유 스레드에서 불린다. 발행 중 추가는

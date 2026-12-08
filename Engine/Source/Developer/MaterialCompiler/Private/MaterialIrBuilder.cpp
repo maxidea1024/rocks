@@ -442,6 +442,7 @@ bool IrBuilder::IsConstantEqualTo(IrValueId id, int32 value) const noexcept {
         case IrScalar::Texture:
         case IrScalar::Surface:
         case IrScalar::Attributes:
+        case IrScalar::Aggregate:
             // 텍스처는 수 값이 아니다(6.10절 MS2c3 — 이 경로에 오지 않는다).
             break;
         case IrScalar::Float:
@@ -676,6 +677,7 @@ Result<IrValueId> IrBuilder::Fold(const IrValue& value) noexcept {
             case IrScalar::Texture:
             case IrScalar::Surface:
             case IrScalar::Attributes:
+            case IrScalar::Aggregate:
                 // 텍스처는 수 값이 아니다(6.10절 MS2c3 — 이 경로에 오지 않는다).
                 return none();
             case IrScalar::Float:
@@ -1342,6 +1344,14 @@ Result<IrValueId> IrBuilder::AttributesRef(uint32 record) noexcept {
     IrValue value;
     value.type = IrAttributesType();
     value.op = IrOp::AttributesRef;
+    value.immediate[0] = record;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::AggregateRef(uint32 record) noexcept {
+    IrValue value;
+    value.type = IrAggregateType();
+    value.op = IrOp::AggregateRef;
     value.immediate[0] = record;
     return Intern(value);
 }

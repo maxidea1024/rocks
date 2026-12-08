@@ -10,6 +10,8 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Shading/AmbientOcclusion.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
 VertexInputVaryings GBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
@@ -40,7 +42,8 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.metallic = surface.metallic;
     data.specular = surface.specular;
     data.roughness = surface.roughness;
-    data.ambientOcclusion = surface.ambientOcclusion;
+    // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
+    data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
     const GBufferTargets targets = EncodeGBuffer(data);

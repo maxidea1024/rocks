@@ -113,7 +113,8 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
 constexpr shader::ShaderTypeDesc
@@ -293,7 +294,8 @@ constexpr shader::ShaderTypeDesc IndirectArgsBuildComputeDesc = MakeInstanceComp
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
-    shader::ShaderParameterLayoutOf<DeferredLightingParameters>()};
+    shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -330,7 +332,8 @@ constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
-    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
@@ -649,6 +652,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"Fog", &shader::ShaderParameterLayoutOf<HeightFogConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"SkyAtmosphere", &shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"SkyLight", &shader::ShaderParameterLayoutOf<SkyLightConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

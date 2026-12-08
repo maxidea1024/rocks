@@ -295,6 +295,9 @@ struct LoadNode {
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 해석·생성·적용하지 않고 handle은 null).
     bool skipped = false;
+    // 건너뛰기 표지(skipNodes)로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — Required 참조로
+    // 번지지 않는다, Docs/Design/Prefab 13.5절).
+    bool removed = false;
     Span<const uint8> source;
     TypeLease lease;
     Array<uint8> migrated;

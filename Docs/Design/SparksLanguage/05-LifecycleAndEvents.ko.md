@@ -108,7 +108,7 @@ Sparks 코드는 엔진의 정해진 지점에서 실행되며 이 실행 묶음
 | 6 | LateUpdate | **LateTick** |
 | 7 | PreRender 뒤 프레임 끝 정리 | 적용된 파괴의 Disable·Destroy·Detach(§4.3), reload 경계(§12.4) |
 
-입력 batch·재개 단계를 실행할 World의 phase 경계 hook은 ER 8절에 계약으로 추가한다(연동 요구 SE-W1). "가변 tick"은 프레임마다 1회, "고정 tick"은 고정 step마다 1회의 실행 시점이며, 재개 순서 key의 tick은 프레임 번호다.
+입력 batch·재개 단계를 실행할 World의 phase 경계 hook은 ER 8절에 계약으로 추가한다(연동 요구 SE-W1). 7행 프레임 끝 단계 안에서 요청한 파괴의 Disable·Destroy는 그 프레임 정리가 끝난 뒤라 다음 프레임 끝 정리에서 실행한다(ScriptRuntime 11장 14절 EI3a — 엔진 단계 `ScriptFrameEnd`는 파괴 정리 뒤다). "가변 tick"은 프레임마다 1회, "고정 tick"은 고정 step마다 1회의 실행 시점이며, 재개 순서 key의 tick은 프레임 번호다.
 
 실행 조각 → 발행 큐(FIFO · emit·Changed) → 다음 실행 조각(연쇄 깊이 상한 16) → 활성 전환 적용(World `SetEnabled`, Enable·Disable hook 실행, 이때 등록된 emit은 같은 큐로 전달) → 파괴 적용(World `DestroyActor`·`DestroyComponent` 호출, 실제 hook은 프레임 끝 정리) → 다음 스크립트 단계
 

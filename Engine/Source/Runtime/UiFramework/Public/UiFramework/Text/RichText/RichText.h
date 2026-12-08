@@ -217,6 +217,9 @@ private:
     void OnLinkFocusChanged() noexcept;
     Result<void> InstallToolTip() noexcept;
     Result<SharedPtr<Element>> MakeLinkToolTip() noexcept;
+    // 잘렸을 때의 전체 글자 툴팁이다(같은 마크업·스타일·데코레이터의 새 RichText — 27.9절).
+    // 잘리지 않았으면 NotFound다.
+    Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 보이는 클러스터를 시각 순서로 돈다: visit(클러스터 번호, 줄 높이 상자) — 거짓이면 멈춘다.
     template <typename Visit>
     void ForEachVisibleCluster(Visit&& visit) const noexcept;

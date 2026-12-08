@@ -23,6 +23,9 @@
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
 #include <MaterialCompiler/MaterialCurveAtlasSnapshot.h>
 #include <MaterialCompiler/MaterialGraphSnapshot.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
+#include <Material/MaterialAggregateAttribute.generated.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <NodeGraph/GraphClone.h>
 #include <Texture/Texture.generated.h>
@@ -81,6 +84,19 @@ struct MaterialCookSources::OwnedCollection {
     Guid asset;
     Array<material::MaterialCollectionEntry> entries;
     uint32 vectors = 0;
+};
+
+// 소유한 사용자 aggregate다(칸 이름은 text 한 버퍼에 이어 담고 snapshot이 빌린다).
+struct MaterialCookSources::OwnedAggregate {
+    explicit OwnedAggregate(Allocator& allocator) noexcept
+        : name(allocator), text(allocator), attributes(allocator) {
+    }
+
+    Guid asset;
+    String name;
+    String text;
+    Array<material::MaterialAggregateSnapshotAttribute> attributes;
+    material::MaterialAggregateSnapshot snapshot;
 };
 
 namespace {
@@ -147,8 +163,8 @@ bool TextureKindOf(const TypeLease& type, material::IrTextureKind& out) noexcept
 
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
-      ownedCollections_(allocator), textures_(allocator), collections_(allocator),
-      references_(allocator) {
+      ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
+      collections_(allocator), references_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -158,6 +174,7 @@ void MaterialCookSources::Clear() noexcept {
     curves_.Clear();
     atlases_.Clear();
     ownedCollections_.Clear();
+    aggregates_.Clear();
     textures_.Clear();
     collections_.Clear();
     references_.Clear();
@@ -326,6 +343,13 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         }
 
         return AddCollection(context, asset, object.Value(), reference);
+    case MaterialAssetReferenceRole::Aggregate:
+        if (!type.Value().IsA(TypeIdOf<MaterialAggregate>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return AddAggregate(context, asset, object.Value(), pending);
     }
 
     return Result<void>::Success();
@@ -715,6 +739,107 @@ Result<void> MaterialCookSources::AddCurve(const MaterialCookGatherContext& cont
     return curves_.TryPushBack(Move(owned.Value()));
 }
 
+Result<void> MaterialCookSources::AddAggregate(const MaterialCookGatherContext& context, Guid asset,
+                                               ObjectHandle object,
+                                               Array<MaterialCookReference>& pending) noexcept {
+    auto owned = UniquePtr<OwnedAggregate>::TryMake(*allocator_, *allocator_);
+    if (!owned) {
+        return Result<void>::Failure(owned.Error());
+    }
+
+    OwnedAggregate& aggregate = *owned.Value();
+    aggregate.asset = asset;
+    ObjectRegistry& registry = *context.registry;
+    // 진단 이름은 패키지 이름의 마지막 조각이다(UE GetName — 그래프 snapshot과 같다).
+    auto package = registry.GetOutermost(context.access, object);
+    if (package) {
+        String full(*allocator_);
+        if (registry.GetName(context.access, package.Value(), full)) {
+            const StringView text = full.View();
+            usize start = 0;
+            for (usize at = 0; at < text.ByteCount(); ++at) {
+                start = text.Data()[at] == '/' ? at + 1 : start;
+            }
+
+            if (auto assigned = aggregate.name.TryAssign(
+                    StringView(text.Data() + start, text.ByteCount() - start));
+                !assigned) {
+                return assigned;
+            }
+        }
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    auto borrow = registry.Resolve<MaterialAggregate>(context.access, object);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<MaterialAggregate*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    const MaterialAggregate& source = *pointer.Value();
+    NamePool& names = *registry.Names();
+    // 이름은 한 버퍼에 이어 담고 버퍼가 다 찬 뒤에 view를 만든다(버퍼가 옮겨질 수 있다).
+    Array<usize> offsets(*allocator_);
+    for (usize index = 0; index < source.attributes.Size(); ++index) {
+        const MaterialAggregateAttribute& attribute = source.attributes[index];
+        if (auto pushed = offsets.TryPushBack(aggregate.text.View().ByteCount()); !pushed) {
+            return pushed;
+        }
+
+        if (!attribute.name.IsNone()) {
+            auto text = names.Acquire(attribute.name);
+            if (!text) {
+                return Result<void>::Failure(text.Error());
+            }
+
+            if (auto appended = aggregate.text.TryAppend(text.Value().View()); !appended) {
+                return appended;
+            }
+        }
+
+        material::MaterialAggregateSnapshotAttribute entry;
+        entry.type = attribute.type;
+        entry.defaultValue[0] = attribute.defaultValue.x;
+        entry.defaultValue[1] = attribute.defaultValue.y;
+        entry.defaultValue[2] = attribute.defaultValue.z;
+        entry.defaultValue[3] = attribute.defaultValue.w;
+        if (attribute.type == material::MaterialAggregateAttributeType::Aggregate) {
+            auto nested = AssetOfObject(context, attribute.aggregate.Handle());
+            if (!nested) {
+                return Result<void>::Failure(nested.Error());
+            }
+
+            entry.aggregate = nested.Value().value;
+            if (!nested.Value().IsNull()) {
+                const MaterialCookReference reference{
+                    material::MaterialAssetReferenceRole::Aggregate, nested.Value(), {}};
+                if (auto pushed = pending.TryPushBack(reference); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (auto pushed = aggregate.attributes.TryPushBack(entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    const StringView text = aggregate.text.View();
+    for (usize index = 0; index < aggregate.attributes.Size(); ++index) {
+        const usize end = index + 1 < offsets.Size() ? offsets[index + 1] : text.ByteCount();
+        aggregate.attributes[index].name =
+            StringView(text.Data() + offsets[index], end - offsets[index]);
+    }
+#else
+    (void)pending;
+#endif
+
+    aggregate.snapshot =
+        material::MaterialAggregateSnapshot{aggregate.name.View(), aggregate.attributes.View()};
+    return aggregates_.TryPushBack(Move(owned.Value()));
+}
+
 Result<void> MaterialCookSources::AddAtlas(const MaterialCookGatherContext& context, Guid asset,
                                            ObjectHandle object) noexcept {
     auto owned = UniquePtr<OwnedAtlas>::TryMake(*allocator_, *allocator_);
@@ -940,6 +1065,17 @@ MaterialCookSources::FindColorCurve(Guid asset) const noexcept {
     for (const UniquePtr<OwnedCurve>& curve : curves_) {
         if (curve->asset == asset) {
             return &curve->snapshot;
+        }
+    }
+
+    return nullptr;
+}
+
+const material::MaterialAggregateSnapshot*
+MaterialCookSources::FindAggregate(Guid asset) const noexcept {
+    for (const UniquePtr<OwnedAggregate>& aggregate : aggregates_) {
+        if (aggregate->asset == asset) {
+            return &aggregate->snapshot;
         }
     }
 

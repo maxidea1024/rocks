@@ -562,6 +562,31 @@ Result<TypeLease> ObjectRegistry::AcquireTypeChecked(const ObjectAccessContext& 
     return slot->type.Clone();
 }
 
+Result<ObjectHandle> ObjectRegistry::GetOuterChecked(const ObjectAccessContext& access,
+                                                     ObjectHandle handle,
+                                                     uint64 transaction) noexcept {
+    auto valid = CheckAccess(access);
+    if (!valid) {
+        return Result<ObjectHandle>::Failure(valid.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    if (closed_ || processing_) {
+        return Result<ObjectHandle>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
+    }
+
+    // AcquireTypeChecked와 같은 slot 규칙이다(Outer는 예약 때 기록되어 공개 전에도 읽을 수 있다).
+    const Slot* slot = FindSlot(handle);
+    if (!slot || IsCutoff(slot) ||
+        !(slot->state == SlotState::Alive ||
+          (transaction != 0 && slot->state == SlotState::Reserved &&
+           ColdOf(*slot).transaction == transaction && slot->object != nullptr))) {
+        return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<ObjectHandle>::Success(ColdOf(*slot).outer);
+}
+
 void ObjectRegistry::ValidateStagedEdge(void* pointer, ObjectHandle handle) noexcept {
     auto& state = *static_cast<MarkState*>(pointer);
     if (handle.IsNull() || state.error != ErrorCode::None) {

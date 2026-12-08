@@ -13,6 +13,8 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 
+#include "PackageTrackerTestSupport.h"
+
 // Transaction 단계 목록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
 // ST4c3b): 가짜 구조 단계로 봉인(구조 단계 뒤 같은 필드의 새 기록)·적용 순서(undo 뒤에서부터, redo
 // 앞에서부터)·구조 진입 검사(열린 Transaction·열린 편집·Interactive)·실패 계약(첫 단계 전 Failure,
@@ -718,8 +720,9 @@ TEST(TransactionStep_ReferenceRecordsAndPins) {
     CHECK(fixture.Next().IsNull() && fixture.GroupSize() == 0);
 }
 
-// 다리 고정: 적용이 두 객체의 참조를 기록 쪽으로 옮길 때, 앞 객체의 되쓰기 콜백이 Collect를 불러도
-// 뒤 객체에서 떨어진 대상은 다시 고정되기 전에 회수되지 않는다. 예산 계수는 적용 뒤 다시 센다.
+// 다리 고정: 적용이 두 객체의 참조를 기록 쪽으로 옮길 때, 앞 객체 뒤의 추적기 콜백이 Collect를
+// 불러도 뒤 객체에서 떨어진 대상은 다시 고정되기 전에 회수되지 않는다. 예산 계수는 적용 뒤 다시
+// 센다.
 TEST(TransactionStep_BridgePinsSurviveCollectDuringApply) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -751,20 +754,29 @@ TEST(TransactionStep_BridgePinsSurviveCollectDuringApply) {
 
     REQUIRE(history.Undo());
     CHECK(history.BoxCount() == 2);
-    ErrorCode collected = ErrorCode::None;
-    usize calls = 0;
-    history.SetRewriteHandler(TransactionHistory::RewriteHandler::CreateLambda(
-        [&fixture, &collected, &calls](ObjectHandle) noexcept {
-            if (calls++ == 0) {
-                collected = ErrorOf(fixture.registry.Collect(fixture.access));
-            }
-        }));
-    // redo가 두 객체의 next를 기록 쪽으로 옮긴다 — 첫 되쓰기 콜백의 Collect가 둘째 대상을 회수하면
+    // 되쓴 객체마다 적용 3단계가 패키지를 묻는다(19장 19.3절) — 첫 물음에서 Collect를 부른다.
+    package_tracker_test::TestPackageTracker tracker;
+    struct CollectProbe {
+        Fixture* fixture = nullptr;
+        ErrorCode collected = ErrorCode::None;
+        bool done = false;
+    } probe{&fixture};
+    tracker.user = &probe;
+    tracker.onPackageOf = [](void* user) noexcept {
+        auto& state = *static_cast<CollectProbe*>(user);
+        if (!state.done) {
+            state.done = true;
+            state.collected = ErrorOf(state.fixture->registry.Collect(state.fixture->access));
+        }
+    };
+    history.SetPackageTracker(&tracker);
+    // redo가 두 객체의 next를 기록 쪽으로 옮긴다 — 첫 대상 뒤 콜백의 Collect가 둘째 대상을 회수하면
     // 다음 undo가 실패한다.
     auto redone = history.Redo();
     REQUIRE(redone);
-    CHECK(redone.Value().objects.written == 2 && calls == 2 && collected == ErrorCode::None);
-    history.SetRewriteHandler({});
+    CHECK(redone.Value().objects.written == 2 && tracker.packageOfCalls == 2);
+    CHECK(probe.done && probe.collected == ErrorCode::None);
+    history.SetPackageTracker(nullptr);
     auto undone = history.Undo();
     REQUIRE(undone);
     CHECK(undone.Value().objects.written == 2 && undone.Value().objects.failed == 0);

@@ -580,11 +580,12 @@ Result<void> AudioEngineSubsystem::DescribeGraphs(StringBuilderBase& out) const 
     (void)out.TryAppendFormat(
         "graph voices={} instances={} instanceBytes={} blockUs={} blockMaxUs={} budgetStops={} "
         "parameterUnknown={} parameterDropped={} clipUnsupported={} logDropped={} "
-        "transmitRejected={}\n",
+        "transmitRejected={} busPatches={} busUnderruns={} busDropped={} busRejected={}\n",
         stats.graphVoices, stats.graphInstances, stats.graphInstanceBytes,
         stats.graphBlockMicroseconds, stats.graphBlockMaxMicroseconds, stats.graphBudgetStops,
         stats.graphParameterUnknown, stats.graphParameterDropped, stats.graphClipUnsupported,
-        stats.graphLogDropped, stats.graphTransmitRejected);
+        stats.graphLogDropped, stats.graphTransmitRejected, stats.graphBusPatches,
+        stats.graphBusUnderruns, stats.graphBusDropped, stats.graphBusRejected);
     uint32 count = 0;
     for (usize slot = 0; slot < playbacks_.Size(); ++slot) {
         const GamePlayback& playback = playbacks_[slot];

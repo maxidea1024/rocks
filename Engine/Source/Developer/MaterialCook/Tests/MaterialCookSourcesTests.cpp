@@ -8,6 +8,9 @@
 #include <CurveAtlas/CurveAtlasModule.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
+#include <Material/MaterialAggregateAttribute.generated.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -24,6 +27,8 @@
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.generated.h>
@@ -71,6 +76,10 @@ constexpr uint64 EdgeMaterialIdValue = 0x9b0;
 constexpr uint64 FirstFunctionIdValue = 0x9b1;
 constexpr uint64 SecondFunctionIdValue = 0x9b2;
 constexpr uint64 BrickTwinIdValue = 0x9b3;
+// 사용자 aggregate 시험의 에셋 id다(바깥 → 안 → 바깥 순환, 머티리얼).
+constexpr uint64 AggregateMaterialIdValue = 0x9c0;
+constexpr uint64 OuterAggregateIdValue = 0x9c1;
+constexpr uint64 InnerAggregateIdValue = 0x9c2;
 // 텍스처 파라미터 노드 id다(기본 텍스처를 바꿔 본다).
 constexpr Guid TextureParameterNodeId{0x40, 3};
 
@@ -833,6 +842,176 @@ TEST(MaterialCook_GatherFunctionInstanceOverrides) {
     ContentHash cubeTexture;
     REQUIRE(keyNow(cubeTexture));
     CHECK(!(cubeTexture == twinTexture));
+}
+
+// 사용자 aggregate 모으기(6.12절 개정 88): Aggregate 노드가 가리키는 aggregate와 그 중첩
+// aggregate를 Aggregate 역할로 열어 칸 목록(이름·종류·중첩 AssetId·기본값)을 모으고, 중첩 순환은
+// 끝난다. 다른 형을 가리키면 object null이고 snapshot이 없다. 키는 칸 기본값·이름이 바뀌면 바뀐다.
+TEST(MaterialCook_GatherAggregates) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+
+    RootRef<Package> packages[4];
+    const ObjectHandle material =
+        MakeAsset<Material>(env, AggregateMaterialIdValue, packages[0], opener);
+    const ObjectHandle outer =
+        MakeAsset<MaterialAggregate>(env, OuterAggregateIdValue, packages[1], opener);
+    const ObjectHandle inner =
+        MakeAsset<MaterialAggregate>(env, InnerAggregateIdValue, packages[2], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[3], opener);
+    REQUIRE(!material.IsNull() && !outer.IsNull() && !inner.IsNull() && !brick.IsNull());
+
+    // 칸 하나를 더한다(nested가 null이 아니면 Aggregate 종류의 중첩 참조).
+    const auto addAttribute = [&](ObjectHandle owner, StringView name,
+                                  material::MaterialAggregateAttributeType type,
+                                  ObjectHandle nested, float x) noexcept {
+        return asset_test::WithBorrow<MaterialAggregate>(
+            source, owner, [&](MaterialAggregate& value) noexcept {
+                auto index = source.AddElement(access, owner, value.attributes);
+                auto interned = source.Names()->TryIntern(name);
+                if (!index || !interned) {
+                    return false;
+                }
+
+                MaterialAggregateAttribute& attribute = value.attributes[index.Value()];
+                attribute.name = interned.Value();
+                attribute.type = type;
+                attribute.defaultValue = Vec4(x, 0.0f, 0.0f, 0.0f);
+                return nested.IsNull() ||
+                       source
+                           .SetElementReference(access, owner, value.attributes, index.Value(),
+                                                attribute.aggregate, nested)
+                           .IsOk();
+            });
+    };
+    REQUIRE(addAttribute(outer, "Inner", material::MaterialAggregateAttributeType::Aggregate, inner,
+                         0.0f));
+    REQUIRE(addAttribute(outer, "Scale", material::MaterialAggregateAttributeType::Float1,
+                         ObjectHandle{}, 2.0f));
+    REQUIRE(addAttribute(inner, "Value", material::MaterialAggregateAttributeType::Float1,
+                         ObjectHandle{}, 0.7f));
+    REQUIRE(addAttribute(inner, "Back", material::MaterialAggregateAttributeType::Aggregate, outer,
+                         0.0f));
+
+    // 머티리얼: 바깥 aggregate 노드와 텍스처를 가리키는 aggregate 노드다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::AggregateProperties user(source.ObjectAllocator());
+        user.kind = material::AggregateKind::UserDefined;
+        user.userAggregate.assetId = asset_test::FixedId(OuterAggregateIdValue);
+        material::AggregateProperties wrong(source.ObjectAllocator());
+        wrong.kind = material::AggregateKind::UserDefined;
+        wrong.userAggregate.assetId = asset_test::FixedId(BrickIdValue);
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x50, 1}, "Material.Aggregate", user) &&
+               AddNode(env, value.graph, Guid{0x50, 2}, "Material.Aggregate", wrong);
+    }));
+
+    const MaterialCookGatherContext gather{&source, access, &opener};
+    MaterialCookSources sources(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return sources.Gather(gather, value.graph).IsOk();
+    }));
+
+    const material::MaterialAggregateSnapshot* outerSnapshot =
+        sources.FindAggregate(asset_test::FixedId(OuterAggregateIdValue).value);
+    REQUIRE(outerSnapshot != nullptr);
+    REQUIRE(outerSnapshot->attributes.Size() == 2);
+    CHECK(outerSnapshot->attributes[0].name == "Inner");
+    CHECK(outerSnapshot->attributes[0].type == material::MaterialAggregateAttributeType::Aggregate);
+    CHECK(outerSnapshot->attributes[0].aggregate ==
+          asset_test::FixedId(InnerAggregateIdValue).value);
+    CHECK(outerSnapshot->attributes[1].name == "Scale");
+    CHECK(outerSnapshot->attributes[1].aggregate == Guid{});
+    CHECK(outerSnapshot->attributes[1].defaultValue[0] == 2.0f);
+    const material::MaterialAggregateSnapshot* innerSnapshot =
+        sources.FindAggregate(asset_test::FixedId(InnerAggregateIdValue).value);
+    REQUIRE(innerSnapshot != nullptr);
+    REQUIRE(innerSnapshot->attributes.Size() == 2);
+    CHECK(innerSnapshot->attributes[0].name == "Value");
+    CHECK(innerSnapshot->attributes[1].aggregate ==
+          asset_test::FixedId(OuterAggregateIdValue).value);
+    CHECK(sources.FindAggregate(asset_test::FixedId(BrickIdValue).value) == nullptr);
+
+    usize aggregates = 0;
+    bool wrongSeen = false;
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.role != material::MaterialAssetReferenceRole::Aggregate) {
+            continue;
+        }
+
+        if (reference.asset == asset_test::FixedId(BrickIdValue)) {
+            wrongSeen = true;
+            CHECK(reference.object.IsNull());
+        } else {
+            ++aggregates;
+            CHECK(!reference.object.IsNull());
+        }
+    }
+
+    CHECK(aggregates == 2);
+    CHECK(wrongSeen);
+
+    // aggregate는 Build 의존이라 Hard 필드가 바뀌지 않는다.
+    bool changed = true;
+    REQUIRE(SyncMaterialReferences(gather, material, changed));
+    CHECK(!changed);
+
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    const material::MaterialTraitsDesc traits{};
+    auto keyNow = [&](ContentHash& out) noexcept {
+        return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            MaterialCookSources current(env.allocator);
+            if (!current.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &current;
+            auto key = ComputeMaterialTranslationKey(desc);
+            if (!key) {
+                return false;
+            }
+
+            out = key.Value();
+            return true;
+        });
+    };
+
+    ContentHash base;
+    REQUIRE(keyNow(base));
+    ContentHash again;
+    REQUIRE(keyNow(again));
+    CHECK(again == base);
+
+    // 중첩 aggregate의 칸 기본값을 바꾸면 다르다.
+    REQUIRE(asset_test::WithBorrow<MaterialAggregate>(source, inner,
+                                                      [&](MaterialAggregate& value) noexcept {
+                                                          value.attributes[0].defaultValue.x = 0.9f;
+                                                          return true;
+                                                      }));
+    ContentHash defaultChanged;
+    REQUIRE(keyNow(defaultChanged));
+    CHECK(!(defaultChanged == base));
+
+    // 칸 이름을 바꾸면 다르다.
+    REQUIRE(asset_test::WithBorrow<MaterialAggregate>(
+        source, outer, [&](MaterialAggregate& value) noexcept {
+            value.attributes[1].name = source.Names()->TryIntern("Gain").Value();
+            return true;
+        }));
+    ContentHash nameChanged;
+    REQUIRE(keyNow(nameChanged));
+    CHECK(!(nameChanged == defaultChanged));
 }
 #endif
 

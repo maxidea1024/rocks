@@ -35,8 +35,7 @@ Result<void> ToolTip::Construct(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const ToolTipStyle& style =
-        args.style ? *args.style : (args.text ? DefaultToolTipStyle() : ContentToolTipStyle());
+    const ToolTipStyle& style = args.style ? *args.style : DefaultToolTipStyle();
     if (!IsValidStyle(style)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

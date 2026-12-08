@@ -5,6 +5,9 @@
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
+#include <Material/MaterialAggregateAttribute.generated.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialGraphReferences.h>
 #include <Material/MaterialFunction.generated.h>
@@ -202,6 +205,41 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
 #endif
 }
 
+// 칸의 중첩 aggregate를 Build 의존으로 더한다(Docs/Design/MaterialSystem 6.12절 개정 88 — 번역이
+// 중첩 배치를 읽는다). 자기 참조는 AddAssetOf가 건너뛴다(번역이 순환으로 진단한다).
+Result<void> AggregateBuildDependencies(const AssetTypeHookContext& context,
+                                        AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    auto borrow = context.registry.Resolve<MaterialAggregate>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    const MaterialAggregate& aggregate = *pointer.Value();
+    for (usize index = 0; index < aggregate.attributes.Size(); ++index) {
+        const MaterialAggregateAttribute& attribute = aggregate.attributes[index];
+        if (attribute.type != material::MaterialAggregateAttributeType::Aggregate) {
+            continue;
+        }
+
+        if (auto added = AddAssetOf(context, attribute.aggregate.Handle(), sink); !added) {
+            return added;
+        }
+    }
+#endif
+
+    return Result<void>::Success();
+}
+
 // 변형 인스턴스 색인 태그다(12.11절 MS7c — 사용 대상 유도가 변형 아래로 내려가지 않게).
 Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
@@ -237,6 +275,7 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
         {GeneratedType<MaterialInstance>::Id(), &InstanceBuildDependencies, &InstanceTags},
         {GeneratedType<MaterialFunctionInstance>::Id(), &FunctionInstanceBuildDependencies,
          nullptr},
+        {GeneratedType<MaterialAggregate>::Id(), &AggregateBuildDependencies, nullptr},
 #if ROCKS_WITH_EDITOR_DATA
         {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
         {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>, nullptr},

@@ -23,12 +23,14 @@ namespace rocks::ui {
 
 namespace {
 
-// 칩 색 띠 폭, 띠·글자 사이, 칩·줄 사이, 꺼진 칩 불투명도다(UE SFilter 색 상자·흐린 꺼짐).
+// 칩 색 띠 폭, 띠·글자 사이, 칩·줄 사이, 꺼진 칩 불투명도다(UE SFilter 색 상자·흐린 꺼짐). 띠는
+// 칩 바탕 안쪽 1에 붙고 글자는 양옆 4다(UE SBasicFilterBar 525–545행 SBorder Padding 1·
+// GetFilterNamePadding (4,1,4,1) — 칩 버튼 스타일 여백은 0).
 constexpr float FilterChipStripWidth = 4.0f;
-constexpr float FilterChipLabelGap = 6.0f;
+constexpr float FilterChipLabelGap = 4.0f;
 constexpr Vec2 FilterBarSpacing{4.0f, 4.0f};
 constexpr float FilterChipDisabledOpacity = 0.45f;
-constexpr Vec4 FilterChipPadding{2.0f, 1.0f, 6.0f, 1.0f};
+constexpr Vec4 FilterChipPadding{1.0f, 1.0f, 4.0f, 1.0f};
 // 배치 전 첫 측정의 줄 폭 한도다(사실상 한 줄 — 배치 뒤에는 받은 폭).
 constexpr float FilterBarFirstMeasureExtent = 1.0e6f;
 
@@ -171,8 +173,12 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
     }
 
     if (built) {
+        // 칩 바탕은 보통 버튼 모양이고 여백은 칩 여백만이다(UE 칩 바탕 SBorder Padding 1).
+        ButtonStyle style = DefaultButtonStyle();
+        style.normalPadding = {};
+        style.pressedPadding = {};
         built = chip.Value()->Construct(
-            {.content = content.Value(), .contentPadding = FilterChipPadding});
+            {.content = content.Value(), .style = style, .contentPadding = FilterChipPadding});
     }
 
     if (!built) {

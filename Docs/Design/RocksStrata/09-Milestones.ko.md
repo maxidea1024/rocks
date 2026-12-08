@@ -129,3 +129,5 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST4c1–ST4c3 | 완료 — 구조 단계 기록부·Spawn·Destroy·AddComponent·Attach·Detach 기록 진입점(17장 개정 8까지), ST4c4는 PF3 대기 | 17장, a3b699742 |
 | ST4d 설계 | 18장 개정 2(교차 검증 반영) — 결정 STD21–STD25, 단계 ST4d1–ST4d5 | 18장, e6c63e57f |
 | ST4d | 완료 — 편집 문서·revision, 선택 집합, 편집 명령·검증기·Conflict, 끌기 명령, `WorldCommands`(18장 개정 9, 단계마다 리뷰 반영) | 18장, dadb6951b–31eb9d488와 ST4d5 리뷰 커밋 |
+| ST4e 설계 | 19장 개정 2(교차 검증 반영) — 결정 STD26–STD31, 단계 ST4e1–ST4e5(World 문서 포함 — 레벨 패키지 `OpenLevel`·`SaveLevel` 있음) | 19장 |
+| ST4e1 | 완료 — 기록부 패키지 dirty(패키지 기록·fence·적용 3단계·빈 Transaction 되돌림·기록 밖 표시·추적기 콜백 Busy), `TransactionEvent::packages`·`ConcernsPackages`, `EditorPackageSet` `saves`·`SetDirty`·`FindByPackage`(19장 개정 3, 리뷰 반영) | 19장 |

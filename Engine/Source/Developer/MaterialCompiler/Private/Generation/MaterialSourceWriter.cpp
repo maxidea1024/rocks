@@ -428,6 +428,7 @@ Result<void> SourceWriter::TypeName(IrType type) noexcept {
     case IrScalar::Texture:
     case IrScalar::Surface:
     case IrScalar::Attributes:
+    case IrScalar::Aggregate:
         // 텍스처는 수 값이 아니다(6.10절 MS2c3 — 이 경로에 오지 않는다).
         break;
     case IrScalar::Float:
@@ -505,6 +506,7 @@ Result<void> SourceWriter::Literal(const IrValue& value) noexcept {
         case IrScalar::Texture:
         case IrScalar::Surface:
         case IrScalar::Attributes:
+        case IrScalar::Aggregate:
             // 텍스처는 수 값이 아니다(6.10절 MS2c3 — 이 경로에 오지 않는다).
             break;
         case IrScalar::Float:

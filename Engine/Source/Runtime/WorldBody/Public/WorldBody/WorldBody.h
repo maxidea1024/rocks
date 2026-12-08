@@ -270,6 +270,18 @@ struct WorldBodyLoadOptions {
     // readOnly인 판정, configuration이 다른 판정, skipUnknownTypes와 함께 주면 InvalidArgument다.
     // Begin이 끝나면 더 쓰지 않는다.
     const WorldBodyTableCheck* judged = nullptr;
+    // 건너뛸 노드 표지다(graph ObjectGraphLoadOptions::skipNodes에 그대로 넘긴다 — 프리팹 노드
+    // 삭제, Docs/Design/Prefab 13.5절). 비면 끈다. 길이가 노드 수와 다르거나 선언 subobject 노드를
+    // 직접 표지하면 Validate가 InvalidArgument다(본문 손상 CorruptData가 아니다 — 길이는 graph
+    // Validate 전에 NodeTable로 대조한다). Stage가 사는 동안 유효해야 한다.
+    Span<const uint8> skipNodes{};
+    // null이 아니면 StageWorldBodyObjects(CommitWorldBody 포함)가 필드 적용 뒤·Required 검사 전에
+    // 부른다(Docs/Design/Prefab 13.5절 — 프리팹 override를 staged 객체에 쓰는 자리). nodes는 노드
+    // handle이다(건너뛴 노드 자리는 null). 실패하면 그 오류로 transaction을 고정하고 Stage가 그
+    // 오류로 실패한다. afterApplyUser는 그대로 넘긴다.
+    Result<void> (*afterApply)(ConstructionContext&, Span<const ObjectHandle> nodes,
+                               void* user) noexcept = nullptr;
+    void* afterApplyUser = nullptr;
 };
 
 // CommitWorldBody가 Commit 전에 부르는 콜백이다(LP 6.9절 — 클러스터 가입). null이면 부르지 않는다.
@@ -388,6 +400,13 @@ private:
     Array<WorldBodySubobject> subobjects_;
     Array<TypeId> changedDefaults_;
     AssetDiagnosticCode* diagnostic_ = nullptr;
+    // 필드 적용 뒤·Required 검사 전 콜백이다(WorldBodyLoadOptions::afterApply).
+    Result<void> (*afterApply_)(ConstructionContext&, Span<const ObjectHandle>,
+                                void*) noexcept = nullptr;
+    void* afterApplyUser_ = nullptr;
+    // 노드 삭제 표지와 graph 한도다(Validate가 표지 길이를 노드 수와 먼저 대조한다).
+    Span<const uint8> skipNodes_;
+    ObjectGraphLimits limits_;
     bool readOnly_ = false;
     bool validated_ = false;
     // StageWorldBodyObjects·FinishWorldBodyCommit을 지났는지다(두 번 부르기 거부).
@@ -405,7 +424,9 @@ BeginWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& typ
 
 // 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
 // 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
-// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다).
+// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다), 삭제
+// 표지(skipNodes) 길이가 노드 수와 다름·선언 subobject 노드 직접 표지 InvalidArgument(graph
+// Validate 전에 NodeTable로 본다 — 진단 코드 None).
 ROCKS_WORLDBODY_API Result<void> ValidateWorldBody(WorldBodyStage& stage) noexcept;
 
 // 3단계(소유 스레드): transaction에 본문 객체를 만들고 rootNodes(노드 번호 — 0부터)를 root로
@@ -419,11 +440,11 @@ ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
                                                  Span<RootRef<Object>> out,
                                                  const WorldBodyPrepare& prepare) noexcept;
 
-// 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고 Required를 본다
-// (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의 Nodes()와 같다 — 건너뛴 노드 자리는
-// null)이며 호출자가 prepare와 root 고르기에 쓴다. 한 transaction에 Stage 여럿을 올릴 수 있다.
-// 실패하면 transaction은 그 오류로 고정되고(다른 본문도 공개되지 않는다) 호출자가 Rollback한다.
-// 실패한 Stage는 다시 쓰지 않는다(새 Stage를 만든다).
+// 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고(afterApply가 있으면
+// 그 뒤에 부른다) Required를 본다 (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의
+// Nodes()와 같다 — 건너뛴 노드 자리는 null)이며 호출자가 prepare와 root 고르기에 쓴다. 한
+// transaction에 Stage 여럿을 올릴 수 있다. 실패하면 transaction은 그 오류로 고정되고(다른 본문도
+// 공개되지 않는다) 호출자가 Rollback한다. 실패한 Stage는 다시 쓰지 않는다(새 Stage를 만든다).
 //
 // 사용 예(인스턴스 둘을 한 번에 공개):
 //   auto first = StageWorldBodyObjects(*a, transaction);    // a·b는 Validate한 Stage
