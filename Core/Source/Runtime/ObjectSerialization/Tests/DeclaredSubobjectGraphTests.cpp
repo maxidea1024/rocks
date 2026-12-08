@@ -164,6 +164,41 @@ TEST(GraphV3_DeclaredSubobjectNodeRoundTrip) {
     CHECK(fixture.CountOf(after.body) == 1);
 }
 
+// 참조만 저장(LevelPackage 02 2.6절 LP3f)은 출력이 없어 NodeTable 없이도 소유 객체와 선언
+// subobject를 함께 받는다(레벨 저장 검증의 길). 보통 저장은 NodeTable 없이 선언 subobject를 표현할
+// 수 없어 InvalidArgument이고, NodeTable이 있으면 같은 노드 목록이다.
+TEST(DefaultSubobject_ReferencesOnlySavesWithoutNodeTable) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<Object> owner = fixture.SpawnOwner();
+    REQUIRE(!owner.Handle().IsNull());
+    const Fixture::View view = fixture.Read(owner.Handle());
+    const ObjectHandle set[] = {owner.Handle(), view.body, view.arm, view.plain};
+
+    ObjectGraphSaveOptions plain;
+    plain.writeNodeTable = false;
+    CHECK(SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, plain).Error() ==
+          ErrorCode::InvalidArgument);
+
+    ObjectGraphSaveOptions only = plain;
+    only.referencesOnly = true;
+    auto visited = SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, only);
+    REQUIRE(visited);
+    CHECK(visited.Value().Bytes().Size() == 0);
+
+    ObjectGraphSaveOptions table;
+    table.writeNodeTable = true;
+    auto saved = SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, table);
+    REQUIRE(saved);
+    const Span<const ObjectHandle> fullNodes = saved.Value().Nodes();
+    const Span<const ObjectHandle> onlyNodes = visited.Value().Nodes();
+    REQUIRE(fullNodes.Size() == onlyNodes.Size());
+    for (usize index = 0; index < fullNodes.Size(); ++index) {
+        CHECK(fullNodes[index] == onlyNodes[index]);
+    }
+}
+
 TEST(DefaultSubobject_ClearedRootIsSaved) {
     SystemAllocator allocator;
     Fixture fixture(allocator);

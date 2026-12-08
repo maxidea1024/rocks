@@ -28,8 +28,8 @@ namespace rocks {
 // PF5e3이 더한다.
 struct PrefabPlacementArchetypes {
     // asset 원형을 돌려준다(null 결과는 계약 위반 — spawn이 InvalidArgument로 센다). 오류는 그
-    // 배치의 실패다.
-    Result<SharedPtr<const PrefabArchetype>> (*resolve)(AssetId asset,
+    // 배치의 실패이고 진단은 failure(null 가능)에 담는다.
+    Result<SharedPtr<const PrefabArchetype>> (*resolve)(AssetId asset, AssetDiagnostic* failure,
                                                         void* user) noexcept = nullptr;
     // resolve에 그대로 넘긴다. PrefabLevelPlacements보다 오래 산다.
     void* user = nullptr;
@@ -61,8 +61,9 @@ struct PrefabPlacementStats {
 // GeneratedType<PrefabPlacement>::Id()). spawn과 sync를 함께 묶는다: sync 몫(SetSync)이 없으면
 // sync는 지금 PrefabPlacement 원소를 그대로 옮겨 적는다(게임 World — 배치 기록을 바꾸지 않는다).
 //
-// 수명: PrefabWorld·World보다 먼저 없앤다. 소멸이 묶음을 푼다 — 푸는 것이 실패하면(배치 hook 안
-// Busy, 남이 푼 NotFound) 해제된 객체가 hook 표에 남으므로 계약 위반이다(Error 로그 뒤
+// 수명: PrefabWorld·World보다 먼저, sync 몫(PrefabPlacementSync)보다 나중에 없앤다. 소멸이 묶음을
+// 푼다 — 푸는 것이 실패하면(배치 hook 안 Busy, 남이 푼 NotFound) 해제된 객체가 hook 표에 남고, sync
+// 몫이 남아 있으면 그 주인이 해제된 서비스를 가리키므로 둘 다 계약 위반이다(Error 로그 뒤
 // platform::Fatal).
 class ROCKS_PREFAB_API PrefabLevelPlacements {
 public:
@@ -97,13 +98,15 @@ public:
         return stats_;
     }
 
-    // 편집기 sync 몫을 둔다(앞 몫을 바꾼다 — World 묶음은 그대로). 오류: sync null InvalidArgument,
-    // sync 몫 실행 중 Busy.
+    // 편집기 sync 몫을 둔다(World 묶음은 그대로). 몫은 하나다 — 앞 몫을 조용히 덮지 않는다.
+    // 오류: sync null InvalidArgument, sync 몫 실행 중 Busy, 이미 몫이 있음 AlreadyExists(Error
+    // 로그).
     Result<void> SetSync(const PrefabPlacementSyncHook& hook) noexcept;
 
-    // sync 몫을 지운다(sync는 원소를 그대로 옮겨 적는다). sync 몫 실행 중에 부르면 계약 위반이다
-    // (Error 로그 뒤 platform::Fatal — 실행 중인 몫의 user가 사라진다).
-    void ClearSync() noexcept;
+    // user가 둔 sync 몫을 지운다(sync는 원소를 그대로 옮겨 적는다). 지금 몫의 user가 user가
+    // 아니거나 몫이 없으면(남의 몫을 지우면 새 배치가 조용히 저장에서 빠진다), sync 몫 실행
+    // 중이면(실행 중인 몫의 user가 사라진다) 계약 위반이다(Error 로그 뒤 platform::Fatal).
+    void ClearSync(const void* user) noexcept;
 
 private:
     friend struct PrefabLevelPlacementsAccess;
@@ -126,8 +129,9 @@ private:
 // 배치 하나를 level에 추적 spawn한다(spawn hook과 편집 undo 공용 — 같은 기록이면 같은 파생 Entity
 // ID·값이다). 원형을 placements.Archetypes()로 공급받아 SpawnPrefabArchetype(tracked, instanceGuid,
 // transform, level, 비지 않은 overrides)한다. 원형 revision이 baseRevision과 다르면 Warning
-// (PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다. issues·failure는
-// SpawnPrefabArchetype과 같다. 성공·실패는 Stats에 센다.
+// (PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이 성공한
+// 배치만 센다). issues는 SpawnPrefabArchetype과 같고 failure는 resolve·spawn의 진단을 받는다.
+// 성공·실패는 Stats에 센다.
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
