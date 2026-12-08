@@ -65,6 +65,18 @@ struct SoundConstantProperties {
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
 
+// Send·Receive 노드(Sound.Send.*·Sound.Receive.*)의 속성이다(주소 이름 — 형식과 함께 주소다,
+// 3.57.44절 f7b).
+ROCKS_STRUCT()
+struct SoundTransmitProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundTransmitProperties(Allocator& allocator) noexcept : address(allocator) {
+    }
+
+    ROCKS_PROPERTY() String address;
+};
+
 // 그래프 값 출력 노드(Sound.ValueOutput.*)의 속성이다(이름 — 출력 감시가 이 이름으로 찾는다,
 // 3.57.44절 f7a1).
 ROCKS_STRUCT()
