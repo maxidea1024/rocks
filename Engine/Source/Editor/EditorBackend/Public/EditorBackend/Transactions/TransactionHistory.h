@@ -200,10 +200,26 @@ public:
         return registry_;
     }
 
+    // 기록부의 접근 문맥이다(명령 계층이 같은 문맥으로 검증·편집한다).
+    const ObjectAccessContext& Access() const noexcept {
+        return access_;
+    }
+
+    // 열린 범위 깊이다(0이면 열린 Transaction이 없다 — 명령 범위 규칙, 18.6절).
+    uint32 Depth() const noexcept {
+        return depth_;
+    }
+
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
     // InteractiveEdit Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
+
+    // 명령 진입 검사다(18.6절 1·2단계 — 명령 계층이 Transaction을 열기 전에 부른다). 코어 편집 진입
+    // 거부(CheckEditEntry — 스레드·문맥은 그 오류)를 먼저 보고, 적용 중·Registry undo 적용 중·기록
+    // 통지 중·열린 편집(관찰자 Before와 After 사이)은 Busy다. allowInteractive면 진행 중인
+    // InteractiveEdit와 그 열린 편집을 빼고 본다(끌기 자신의 갱신 — 18.6절 2단계 예외).
+    Result<void> CheckCommandEntry(bool allowInteractive = false) const noexcept;
 
     // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
     // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
@@ -288,6 +304,15 @@ public:
     // Failure.
     Result<void> RevertCut(CutReceipt& receipt) noexcept;
 
+    // 열린 Transaction의 마지막 단계가 구조 단계면 그것이다(값 단계가 뒤에 있거나 열린
+    // Transaction이 없으면 null — 18.7절 선택 단계 합치기). 포인터는 그 단계가 버려질 때까지
+    // 유효하다.
+    StructuralStep* LastOpenStep() const noexcept;
+
+    // 열린 Transaction 없이 World를 바꾼 구조 진입이 부른다: TransactionEventKind::Unrecorded
+    // (contentChanged 참)를 발행한다(18.3절 — 기록이 없어도 문서 revision이 오른다).
+    void NoteUnrecorded() noexcept;
+
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
         return depth_ > 0;
@@ -338,7 +363,7 @@ private:
                                       Span<TransactionTarget* const> chosen,
                                       Array<RootRef<Object>>& out) noexcept;
     // 열린 편집 serial 목록이다(관찰자 Before에서 넣고 After·Cancelled에서 뺀다).
-    void TrackEdit(uint64 serial) noexcept;
+    void TrackEdit(uint64 serial, bool interactive) noexcept;
     void UntrackEdit(uint64 serial) noexcept;
     // 잠정 기록을 모두 철회한다(닫거나 취소할 때 남은 drag 기록).
     void DropProvisional(Transaction& transaction) noexcept;
@@ -346,8 +371,8 @@ private:
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
-              Span<const ObjectHandle> revived = {},
-              Span<const ObjectHandle> removed = {}) noexcept;
+              Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
+              bool contentChanged = false) noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;
@@ -375,6 +400,8 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
+    bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
     Array<UniquePtr<TransactionStep>> reservedSteps_;
     // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).
@@ -385,10 +412,14 @@ private:
     bool appliedReceived_ = false;
     // 열린 편집의 serial이다(구조 진입 Busy 판정 — 17.11절 ST4c3b).
     uint64 openEdits_[MaxNestedEdits] = {};
+    // 열린 편집이 InteractiveEdit의 것인지다(openEdits_와 같은 순서 — 명령 진입의 끌기 예외).
+    bool openInteractive_[MaxNestedEdits] = {};
     usize openEditCount_ = 0;
     RewriteHandler rewrite_;
     Array<TransactionListener*> listeners_;
     uint32 emitting_ = 0;
+    // StepRecorded 통지 깊이다(통지 동안 Begin·End·Cancel·구조 진입이 Busy — 18.7절).
+    uint32 recordNotifying_ = 0;
     bool listenerRemoved_ = false;
 };
 

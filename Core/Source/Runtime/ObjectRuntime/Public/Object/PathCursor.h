@@ -518,6 +518,8 @@ private:
     // FieldWriteOperation이 알리므로(값 같음 포함) 경로 진입점이 최상위 필드를 다시 알리지 않는다
     // (Docs/Design/ChangeNotification.ko.md CN-D10).
     bool topValue_ = false;
+    // 쓰기 검사(PathCheckWrite)다: 검증(5·6단계)을 마치면 Borrow·쓰기 없이 돌아온다.
+    bool checkOnly_ = false;
     // 게시된 객체 시작 위치의 변경 연산이 setter 있는 최상위 필드(RuntimeFieldOps::setter)를 지나면
     // 연산하지 않고 그 setter를 남기고 돌아온다(redirectHooks_를 켠 공개 진입점만 —
     // Docs/Design/ChangeNotification.ko.md CN-D14). 진입점이 최상위 값을 상자로 분리해 연산하고

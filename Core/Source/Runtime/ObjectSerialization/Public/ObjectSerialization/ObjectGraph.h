@@ -897,11 +897,15 @@ struct GraphNodeTableEntry {
     uint8 kind = GraphNodeKindObject;
     // 선언 subobject 노드의 SubobjectGuid다(kind 0이면 0).
     Guid subobject{};
+    // 노드 Record 전체 byte다(입력 bytes 안 — 입력이 사는 동안 유효). 내용은 검사하지 않는다(프리팹
+    // override 수집이 원형 본문 노드 값을 단위로 찾는다 — Docs/Design/Prefab 13.4절).
+    Span<const uint8> record{};
 };
 
 // graph v2 bytes의 머리와 NodeTable을 registry 없이 읽어 노드마다 out에 담는다(Docs/Design/Prefab/
 // 08-Pf2ArchetypeData.ko.md 11.4절 — 프리팹 노드 정보 검증이 Stage 없이 쓴다). Record는 경계만
-// 확인하고 내용은 읽지 않는다. 어느 스레드에서나 부른다(입력 byte만 읽는다).
+// 확인하고 내용은 읽지 않는다(항목의 record가 그 범위다). 어느 스레드에서나 부른다(입력 byte만
+// 읽는다).
 //
 // 사용 예:
 //   Array<GraphNodeTableEntry> nodes(allocator);

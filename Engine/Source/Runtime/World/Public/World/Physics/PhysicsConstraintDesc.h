@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Transform.h>
+#include <World/Physics/ConstraintDrives.h>
 #include <World/Physics/ConstraintLimits.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 
@@ -16,6 +17,8 @@ namespace rocks {
 // childFrame·parentFrame은 constraint frame을 각 body 원점 공간에서 준다(null 쪽은 월드 공간).
 // X축이 Twist 축(UE PriAxis), Y축이 UE SecAxis다. scale은 쓰지 않는다 — UE처럼 frame 위치와
 // limits.linearLimit에 컴포넌트 scale을 곱해 넘긴다(UE bScaleLinearLimits).
+//
+// drives는 위치·속도·자세 drive다(PH8c — ConstraintDrives, 기본은 모두 꺼짐).
 //
 // disableCollision이면 두 body가 서로 충돌하지 않는다(UE bDisableCollision — 월드 고정이면 뜻
 // 없음).
@@ -35,6 +38,7 @@ struct PhysicsConstraintDesc {
     Transform childFrame;
     Transform parentFrame;
     ConstraintLimits limits;
+    ConstraintDrives drives;
     bool disableCollision = false;
 };
 

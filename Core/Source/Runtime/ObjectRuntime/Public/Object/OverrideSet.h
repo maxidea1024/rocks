@@ -90,4 +90,26 @@ AddPresentUnit(const TypeLease& lease, Span<const Guid> fieldIds, OverrideSet& s
 ROCKS_OBJECTRUNTIME_API Result<void>
 RemoveOverrideUnits(const TypeLease& lease, Span<const PathStep> path, OverrideSet& set) noexcept;
 
+// 단위 하나를 받는 콜백이다(ForEachOverrideUnit). unit은 호출 동안만 유효하다. 실패를 돌려주면
+// 열거가 그 오류로 끝난다.
+using OverrideUnitVisit = Result<void> (*)(Span<const Guid> unit, void* user) noexcept;
+
+// lease 타입의 모든 override 단위를 스키마 필드 순서로 visit에 넘긴다(이벤트·Transient 필드는
+// 건너뛴다). 정규화는 AddOverrideUnits와 같다: 단일 값·배열 계열·Atomic struct 필드는 그 필드, 비
+// Atomic struct는 잎 멤버(Transient 멤버 말고)까지 펼친다. 프리팹 override 수집이 인스턴스와 원형의
+// 값을 단위마다 비교할 때 쓴다(Docs/Design/Prefab 13.4절).
+//
+// 사용 예:
+//   auto count = [](Span<const Guid>, void* user) noexcept -> Result<void> {
+//       ++*static_cast<usize*>(user);
+//       return Result<void>::Success();
+//   };
+//   usize units = 0;
+//   (void)ForEachOverrideUnit(lease, count, &units);
+//
+// 오류: visit null InvalidArgument, 펼침이 MaxPropertyPathSteps를 넘음 InvalidArgument, visit의
+// 오류.
+ROCKS_OBJECTRUNTIME_API Result<void>
+ForEachOverrideUnit(const TypeLease& lease, OverrideUnitVisit visit, void* user) noexcept;
+
 } // namespace rocks

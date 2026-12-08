@@ -93,6 +93,140 @@ index ed6f06d2..929e8a99 100644
  	/// Get the number of contact constraints that were found
  	uint32						GetNumConstraints() const											{ return min<uint32>(uint32(mNumConstraintsAndNextConstraintOffset.load(memory_order_relaxed)), mMaxConstraints); }
  
+diff --git a/Jolt/Physics/Constraints/MotorSettings.cpp b/Jolt/Physics/Constraints/MotorSettings.cpp
+index e4daecdd7..5ddbebb0d 100644
+--- a/Jolt/Physics/Constraints/MotorSettings.cpp
++++ b/Jolt/Physics/Constraints/MotorSettings.cpp
+@@ -20,6 +20,7 @@ JPH_IMPLEMENT_SERIALIZABLE_NON_VIRTUAL(MotorSettings)
+ 	JPH_ADD_ATTRIBUTE(MotorSettings, mMaxForceLimit)
+ 	JPH_ADD_ATTRIBUTE(MotorSettings, mMinTorqueLimit)
+ 	JPH_ADD_ATTRIBUTE(MotorSettings, mMaxTorqueLimit)
++	JPH_ADD_ATTRIBUTE(MotorSettings, mMassNormalizedLimits) // Rocks modification
+ }
+ 
+ void MotorSettings::SaveBinaryState(StreamOut &inStream) const
+@@ -29,6 +30,7 @@ void MotorSettings::SaveBinaryState(StreamOut &inStream) const
+ 	inStream.Write(mMaxForceLimit);
+ 	inStream.Write(mMinTorqueLimit);
+ 	inStream.Write(mMaxTorqueLimit);
++	inStream.Write(mMassNormalizedLimits); // Rocks modification
+ }
+ 
+ void MotorSettings::RestoreBinaryState(StreamIn &inStream)
+@@ -38,6 +40,7 @@ void MotorSettings::RestoreBinaryState(StreamIn &inStream)
+ 	inStream.Read(mMaxForceLimit);
+ 	inStream.Read(mMinTorqueLimit);
+ 	inStream.Read(mMaxTorqueLimit);
++	inStream.Read(mMassNormalizedLimits); // Rocks modification
+ }
+ 
+ JPH_NAMESPACE_END
+diff --git a/Jolt/Physics/Constraints/MotorSettings.h b/Jolt/Physics/Constraints/MotorSettings.h
+index 25072a363..31659096a 100644
+--- a/Jolt/Physics/Constraints/MotorSettings.h
++++ b/Jolt/Physics/Constraints/MotorSettings.h
+@@ -77,6 +77,8 @@ public:
+ 	float					mMaxForceLimit = FLT_MAX;					///< Maximum force to apply in case of a linear constraint (N). Not used when motor is an angular motor.
+ 	float					mMinTorqueLimit = -FLT_MAX;					///< Minimum torque to apply in case of a angular constraint (N m). Usually this is -mMaxTorqueLimit unless you want a motor that can e.g. push but not pull. Not used when motor is a linear motor.
+ 	float					mMaxTorqueLimit = FLT_MAX;					///< Maximum torque to apply in case of a angular constraint (N m). Not used when motor is a linear motor.
++	/// Rocks modification: when true the force and torque limits are accelerations (m/s^2 and rad/s^2) that SixDOFConstraint multiplies by the effective mass or inertia of the motor axis without spring softness (like ESpringMode::MassNormalizedStiffnessAndDamping, UE acceleration mode drives). Other constraints ignore it.
++	bool					mMassNormalizedLimits = false;
+ };
+ 
+ JPH_NAMESPACE_END
+diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.cpp b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
+index 89b2490b9..e3900bdd0 100644
+--- a/Jolt/Physics/Constraints/SixDOFConstraint.cpp
++++ b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
+@@ -16,6 +16,36 @@
+ 
+ JPH_NAMESPACE_BEGIN
+ 
++// Rocks modification: effective mass K^-1 = (J M^-1 J^T)^-1 of a translation motor axis without spring softness (0 when no body is dynamic)
++static float sTranslationMotorEffectiveMass(const Body &inBody1, Vec3Arg inR1PlusU, const Body &inBody2, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis)
++{
++	float inv_effective_mass = 0.0f;
++	if (inBody1.IsDynamic())
++	{
++		const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
++		Vec3 r1_plus_u_x_axis = inR1PlusU.Cross(inWorldSpaceAxis);
++		inv_effective_mass += mp1->GetInverseMass() + mp1->MultiplyWorldSpaceInverseInertiaByVector(inBody1.GetRotation(), r1_plus_u_x_axis).Dot(r1_plus_u_x_axis);
++	}
++	if (inBody2.IsDynamic())
++	{
++		const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
++		Vec3 r2_x_axis = inR2.Cross(inWorldSpaceAxis);
++		inv_effective_mass += mp2->GetInverseMass() + mp2->MultiplyWorldSpaceInverseInertiaByVector(inBody2.GetRotation(), r2_x_axis).Dot(r2_x_axis);
++	}
++	return inv_effective_mass < FLT_MIN? 0.0f : 1.0f / inv_effective_mass;
++}
++
++// Rocks modification: effective inertia of a rotation motor axis without spring softness (0 when no body is dynamic)
++static float sRotationMotorEffectiveMass(const Body &inBody1, const Body &inBody2, Vec3Arg inWorldSpaceAxis)
++{
++	float inv_effective_mass = 0.0f;
++	if (inBody1.IsDynamic())
++		inv_effective_mass += inBody1.GetMotionPropertiesUnchecked()->MultiplyWorldSpaceInverseInertiaByVector(inBody1.GetRotation(), inWorldSpaceAxis).Dot(inWorldSpaceAxis);
++	if (inBody2.IsDynamic())
++		inv_effective_mass += inBody2.GetMotionPropertiesUnchecked()->MultiplyWorldSpaceInverseInertiaByVector(inBody2.GetRotation(), inWorldSpaceAxis).Dot(inWorldSpaceAxis);
++	return inv_effective_mass < FLT_MIN? 0.0f : 1.0f / inv_effective_mass;
++}
++
+ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(SixDOFConstraintSettings)
+ {
+ 	JPH_ADD_BASE_CLASS(SixDOFConstraintSettings, TwoBodyConstraintSettings)
+@@ -447,6 +477,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 					break;
+ 				}
+ 			}
++
++			// Rocks modification: acceleration limits get the effective mass of the axis
++			mMotorLimitScale[i] = mMotorSettings[i].mMassNormalizedLimits && mMotorState[i] != EMotorState::Off? sTranslationMotorEffectiveMass(*mBody1, r1_plus_u, *mBody2, r2, translation_axis) : 1.0f;
+ 		}
+ 	}
+ 
+@@ -588,6 +621,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 						break;
+ 					}
+ 				}
++
++				// Rocks modification: acceleration limits get the effective inertia of the axis
++				mMotorLimitScale[axis] = mMotorSettings[axis].mMassNormalizedLimits && mMotorState[axis] != EMotorState::Off? sRotationMotorEffectiveMass(*mBody1, *mBody2, rotation_axis) : 1.0f;
+ 			}
+ 		}
+ 	}
+@@ -657,7 +693,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 				case EMotorState::Position:
+ 				case EMotorState::PositionAndVelocity:
+ 					// Drive motor
+-					impulse |= mMotorTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], inDeltaTime * mMotorSettings[i].mMinForceLimit, inDeltaTime * mMotorSettings[i].mMaxForceLimit);
++					impulse |= mMotorTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], inDeltaTime * mMotorSettings[i].mMinForceLimit * mMotorLimitScale[i], inDeltaTime * mMotorSettings[i].mMaxForceLimit * mMotorLimitScale[i]); // Rocks modification: mMotorLimitScale
+ 					break;
+ 				}
+ 
+@@ -681,7 +717,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 				case EMotorState::Position:
+ 				case EMotorState::PositionAndVelocity:
+ 					// Drive motor
+-					impulse |= mMotorRotationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mRotationAxis[i], inDeltaTime * mMotorSettings[axis].mMinTorqueLimit, inDeltaTime * mMotorSettings[axis].mMaxTorqueLimit);
++					impulse |= mMotorRotationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mRotationAxis[i], inDeltaTime * mMotorSettings[axis].mMinTorqueLimit * mMotorLimitScale[axis], inDeltaTime * mMotorSettings[axis].mMaxTorqueLimit * mMotorLimitScale[axis]); // Rocks modification: mMotorLimitScale
+ 					break;
+ 				}
+ 		}
+diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.h b/Jolt/Physics/Constraints/SixDOFConstraint.h
+index 2ebb9856b..47a4fc768 100644
+--- a/Jolt/Physics/Constraints/SixDOFConstraint.h
++++ b/Jolt/Physics/Constraints/SixDOFConstraint.h
+@@ -257,6 +257,9 @@ private:
+ 	// Friction settings for each axis
+ 	float						mMaxFriction[EAxis::Num];
+ 
++	// Rocks modification: factor for the motor force and torque limits, the effective mass of the axis when MotorSettings::mMassNormalizedLimits is set (calculated in SetupVelocityConstraint), 1 otherwise
++	float						mMotorLimitScale[EAxis::Num] = { 1, 1, 1, 1, 1, 1 };
++
+ 	// Motor controls
+ 	EMotorState					mMotorState[EAxis::Num] = { EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off };
+ 	Vec3						mTargetVelocity = Vec3::sZero();
 diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
 index b244a516..b805e035 100644
 --- a/Jolt/Physics/PhysicsSystem.h

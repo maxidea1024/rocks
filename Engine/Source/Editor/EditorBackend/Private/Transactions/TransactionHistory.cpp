@@ -185,16 +185,40 @@ TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
 }
 
 Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
+    // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
+    // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 열린 편집 중이면 봉인이 잠정 기록을 가른다(17.11절 ST4c3b).
-    if (applying_ || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+    if (openEditCount_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     return registry_.CheckEditEntry(access_);
+}
+
+Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive) const noexcept {
+    if (auto entered = registry_.CheckEditEntry(access_, allowInteractive); !entered) {
+        return entered;
+    }
+
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize index = 0; index < openEditCount_; ++index) {
+        if (!allowInteractive || !openInteractive_[index]) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TransactionHistory::ReserveStructural(usize steps) noexcept {
@@ -250,10 +274,10 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
         if (auto entered = CheckStructuralEntry(); !entered) {
             return entered;
         }
+    } else if (applying_ || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
     } else if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
-    } else if (applying_) {
-        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     Transaction& transaction = *Open();
@@ -281,10 +305,42 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
     slot->structural = Move(step);
     StructuralStep& added = *slot->structural;
     (void)transaction.steps_.TryPushBack(Move(slot));
-    // 기록부 전체에서 덮인 고정을 놓아야 회수가 된다(17.11절 c2 리뷰).
-    ReleaseCoveredPins(added);
+    // 기록부 전체에서 덮인 고정을 놓아야 회수가 된다(17.11절 c2 리뷰). 객체를 건드리지 않는
+    // 단계(선택)는 덮개가 없다 — 기록부 전체를 훑지 않는다(18.7절).
+    if (added.TouchesObjects()) {
+        ReleaseCoveredPins(added);
+    }
+
     added.Finish();
+    // World는 이미 바뀌었다 — Transaction이 끝나기 전에 문서 revision이 오르게 알린다(18.7절).
+    // 진입점이 돌아가기 전이므로 통지 동안 Begin·End·Cancel·구조 진입은 Busy다(구독자가 방금 한
+    // 변경을 되돌려 진입점이 거짓 성공을 내지 않게).
+    if (added.ChangesContent()) {
+        ++recordNotifying_;
+        Emit(TransactionEventKind::StepRecorded, transaction.Id(), transaction.Title(), {}, {},
+             true);
+        --recordNotifying_;
+    }
+
     return Result<void>::Success();
+}
+
+StructuralStep* TransactionHistory::LastOpenStep() const noexcept {
+    if (depth_ == 0 || transactions_.IsEmpty()) {
+        return nullptr;
+    }
+
+    const Transaction& transaction = *transactions_[transactions_.Size() - 1];
+    if (transaction.steps_.IsEmpty()) {
+        return nullptr;
+    }
+
+    const TransactionStep& last = *transaction.steps_[transaction.steps_.Size() - 1];
+    return last.IsStructural() ? last.structural.Get() : nullptr;
+}
+
+void TransactionHistory::NoteUnrecorded() noexcept {
+    Emit(TransactionEventKind::Unrecorded, 0, {}, {}, {}, true);
 }
 
 void TransactionHistory::RefreshAllPins() noexcept {
@@ -1063,7 +1119,7 @@ Result<void> TransactionHistory::PinCurrentReferences(Transaction& transaction,
     return Result<void>::Success();
 }
 
-void TransactionHistory::TrackEdit(uint64 serial) noexcept {
+void TransactionHistory::TrackEdit(uint64 serial, bool interactive) noexcept {
     for (usize index = 0; index < openEditCount_; ++index) {
         if (openEdits_[index] == serial) {
             return;
@@ -1074,13 +1130,16 @@ void TransactionHistory::TrackEdit(uint64 serial) noexcept {
         platform::Fatal("Too many nested edits are open (edit observer recursion runaway)");
     }
 
+    openInteractive_[openEditCount_] = interactive;
     openEdits_[openEditCount_++] = serial;
 }
 
 void TransactionHistory::UntrackEdit(uint64 serial) noexcept {
     for (usize index = 0; index < openEditCount_; ++index) {
         if (openEdits_[index] == serial) {
-            openEdits_[index] = openEdits_[--openEditCount_];
+            --openEditCount_;
+            openEdits_[index] = openEdits_[openEditCount_];
+            openInteractive_[index] = openInteractive_[openEditCount_];
             return;
         }
     }
@@ -1122,7 +1181,7 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (applying_ || registry_.IsApplyingUndo()) {
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -1268,7 +1327,7 @@ void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
 }
 
 Result<void> TransactionHistory::End(uint64 id) noexcept {
-    if (applying_) {
+    if (applying_ || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1312,7 +1371,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
 }
 
 Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
-    if (applying_) {
+    if (applying_ || recordNotifying_ > 0) {
         return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
@@ -1346,6 +1405,8 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
     const uint32 depth = depth_;
     depth_ = 0;
     DropProvisional(*transaction);
+    // 적용하지 않으면(확정된 기록 없음) 바뀐 내용도 없다.
+    contentApplied_ = false;
     TransactionOutcome applied;
     if (transaction->ConfirmedCount() > 0) {
         auto result = Apply(*transaction, false);
@@ -1382,13 +1443,15 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         (void)transactions_.TryPushBack(Move(transaction));
         ReleaseRemoved();
         Transaction& closed = *transactions_[transactions_.Size() - 1];
-        Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View());
+        Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
+             contentApplied_);
         Emit(TransactionEventKind::HistoryChanged, 0, {});
         return Result<TransactionOutcome>::Success(applied);
     }
 
     RestoreRemoved();
-    Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View());
+    Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View(),
+         contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     const bool refresh = transaction->HasStructural();
     transaction.Reset();
@@ -1627,6 +1690,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
     }
 
     applying_ = true;
+    contentApplied_ = false;
     // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값
     // 단계는 쓴 것이 아니다.
     bool wrote = false;
@@ -1641,8 +1705,12 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             // 기록부 전체에서 놓은 뒤 단계가 마무리(회수)한다.
             const usize changed = structuralStep.AppendChanged(revived_, removed_);
             if (changed > 0) {
-                ReleaseCoveredPins(structuralStep);
+                if (structuralStep.TouchesObjects()) {
+                    ReleaseCoveredPins(structuralStep);
+                }
+
                 structuralStep.Finish();
+                contentApplied_ = contentApplied_ || structuralStep.ChangesContent();
             }
 
             // 바꾼 것이 있어야 쓴 것이다(이미 목표 쪽이던 단계의 성공은 쓴 것이 아니다 — 17.11절 c2
@@ -1696,7 +1764,10 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             continue;
         }
 
-        wrote = wrote || result.Value().written + result.Value().partial > 0;
+        const bool valuesWritten = result.Value().written + result.Value().partial > 0;
+        // 값 쓰기는 contentChanged에 넣지 않는다 — 문서가 OnUndoApplied에서 자기 대상만 세어
+        // 올린다(18.7절 — 대상 없는 통지가 Registry를 나눠 쓰는 모든 문서를 올리지 않게).
+        wrote = wrote || valuesWritten;
         Merge(applied.objects, result.Value());
         // 기록기가 대상별 결과를 받지 못하면 어느 대상이 쓰였는지 모른다 — 교환 상태가 어긋나므로
         // 계약 위반이다(관찰자 목록은 진입에서 확인했다).
@@ -1802,7 +1873,7 @@ Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View());
+         removed.View(), contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -1823,7 +1894,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View());
+         removed.View(), contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -1865,7 +1936,7 @@ Result<void> TransactionHistory::PopUndoBarrier() noexcept {
 
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
-    TrackEdit(batch.serial);
+    TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
     if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
         return;
     }
@@ -2105,8 +2176,8 @@ void TransactionHistory::RemoveListener(TransactionListener& listener) noexcept 
 }
 
 void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title,
-                              Span<const ObjectHandle> revived,
-                              Span<const ObjectHandle> removed) noexcept {
+                              Span<const ObjectHandle> revived, Span<const ObjectHandle> removed,
+                              bool contentChanged) noexcept {
     // 구독자가 기록부를 바꿔도(Undo·End) 뒤 구독자가 받는 title이 사라지지 않게 복사해 둔다.
     String copy(allocator_);
     if (auto copied = copy.TryAssign(title); !copied) {
@@ -2114,7 +2185,7 @@ void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView t
                      ErrorCodeName(copied.Error()));
     }
 
-    const TransactionEvent event{kind, id, copy.View(), revived, removed};
+    const TransactionEvent event{kind, id, copy.View(), revived, removed, contentChanged};
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
     const usize count = listeners_.Size();
     ++emitting_;

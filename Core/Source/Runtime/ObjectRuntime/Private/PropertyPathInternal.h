@@ -115,6 +115,11 @@ struct PathRunner {
         cursor.redirectHooks_ = true;
     }
 
+    // 검증(5·6단계)을 마치면 Borrow·쓰기 없이 돌아오게 한다(PathCheckWrite).
+    static void CheckOnly(PathCursor& cursor) noexcept {
+        cursor.checkOnly_ = true;
+    }
+
     // Run의 끝 단계가 Set 원소(키 단계)였는지다.
     static bool EndsAtSetElement(const PathCursor& cursor) noexcept {
         return cursor.setElement_;

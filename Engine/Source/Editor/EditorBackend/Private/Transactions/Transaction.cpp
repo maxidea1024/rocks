@@ -64,7 +64,7 @@ usize Transaction::ConfirmedCount() const noexcept {
 
 bool Transaction::HasStructural() const noexcept {
     for (const UniquePtr<TransactionStep>& step : steps_) {
-        if (step->IsStructural()) {
+        if (step->IsStructural() && step->structural->TouchesObjects()) {
             return true;
         }
     }

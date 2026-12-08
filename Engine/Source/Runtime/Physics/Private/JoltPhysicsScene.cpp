@@ -2178,6 +2178,7 @@ Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
                 // 대기 충격량·MoveKinematic의 속도 계산도 같은 FP 환경에서 한다.
                 step.scene->ApplyPendingImpulses();
                 step.scene->ApplyKinematicTargets(step.seconds);
+                step.scene->UpdateSlerpVelocityTargets();
                 step.error = step.scene->system_.Update(step.seconds, CollisionStepsPerStep,
                                                         &step.scene->temp_, &step.scene->jobs_);
             },

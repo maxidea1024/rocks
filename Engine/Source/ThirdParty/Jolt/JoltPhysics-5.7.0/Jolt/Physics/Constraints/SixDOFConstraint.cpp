@@ -16,6 +16,36 @@
 
 JPH_NAMESPACE_BEGIN
 
+// Rocks modification: effective mass K^-1 = (J M^-1 J^T)^-1 of a translation motor axis without spring softness (0 when no body is dynamic)
+static float sTranslationMotorEffectiveMass(const Body &inBody1, Vec3Arg inR1PlusU, const Body &inBody2, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis)
+{
+	float inv_effective_mass = 0.0f;
+	if (inBody1.IsDynamic())
+	{
+		const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
+		Vec3 r1_plus_u_x_axis = inR1PlusU.Cross(inWorldSpaceAxis);
+		inv_effective_mass += mp1->GetInverseMass() + mp1->MultiplyWorldSpaceInverseInertiaByVector(inBody1.GetRotation(), r1_plus_u_x_axis).Dot(r1_plus_u_x_axis);
+	}
+	if (inBody2.IsDynamic())
+	{
+		const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
+		Vec3 r2_x_axis = inR2.Cross(inWorldSpaceAxis);
+		inv_effective_mass += mp2->GetInverseMass() + mp2->MultiplyWorldSpaceInverseInertiaByVector(inBody2.GetRotation(), r2_x_axis).Dot(r2_x_axis);
+	}
+	return inv_effective_mass < FLT_MIN? 0.0f : 1.0f / inv_effective_mass;
+}
+
+// Rocks modification: effective inertia of a rotation motor axis without spring softness (0 when no body is dynamic)
+static float sRotationMotorEffectiveMass(const Body &inBody1, const Body &inBody2, Vec3Arg inWorldSpaceAxis)
+{
+	float inv_effective_mass = 0.0f;
+	if (inBody1.IsDynamic())
+		inv_effective_mass += inBody1.GetMotionPropertiesUnchecked()->MultiplyWorldSpaceInverseInertiaByVector(inBody1.GetRotation(), inWorldSpaceAxis).Dot(inWorldSpaceAxis);
+	if (inBody2.IsDynamic())
+		inv_effective_mass += inBody2.GetMotionPropertiesUnchecked()->MultiplyWorldSpaceInverseInertiaByVector(inBody2.GetRotation(), inWorldSpaceAxis).Dot(inWorldSpaceAxis);
+	return inv_effective_mass < FLT_MIN? 0.0f : 1.0f / inv_effective_mass;
+}
+
 JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(SixDOFConstraintSettings)
 {
 	JPH_ADD_BASE_CLASS(SixDOFConstraintSettings, TwoBodyConstraintSettings)
@@ -447,6 +477,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
 					break;
 				}
 			}
+
+			// Rocks modification: acceleration limits get the effective mass of the axis
+			mMotorLimitScale[i] = mMotorSettings[i].mMassNormalizedLimits && mMotorState[i] != EMotorState::Off? sTranslationMotorEffectiveMass(*mBody1, r1_plus_u, *mBody2, r2, translation_axis) : 1.0f;
 		}
 	}
 
@@ -588,6 +621,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
 						break;
 					}
 				}
+
+				// Rocks modification: acceleration limits get the effective inertia of the axis
+				mMotorLimitScale[axis] = mMotorSettings[axis].mMassNormalizedLimits && mMotorState[axis] != EMotorState::Off? sRotationMotorEffectiveMass(*mBody1, *mBody2, rotation_axis) : 1.0f;
 			}
 		}
 	}
@@ -657,7 +693,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
 				case EMotorState::Position:
 				case EMotorState::PositionAndVelocity:
 					// Drive motor
-					impulse |= mMotorTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], inDeltaTime * mMotorSettings[i].mMinForceLimit, inDeltaTime * mMotorSettings[i].mMaxForceLimit);
+					impulse |= mMotorTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], inDeltaTime * mMotorSettings[i].mMinForceLimit * mMotorLimitScale[i], inDeltaTime * mMotorSettings[i].mMaxForceLimit * mMotorLimitScale[i]); // Rocks modification: mMotorLimitScale
 					break;
 				}
 
@@ -681,7 +717,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
 				case EMotorState::Position:
 				case EMotorState::PositionAndVelocity:
 					// Drive motor
-					impulse |= mMotorRotationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mRotationAxis[i], inDeltaTime * mMotorSettings[axis].mMinTorqueLimit, inDeltaTime * mMotorSettings[axis].mMaxTorqueLimit);
+					impulse |= mMotorRotationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mRotationAxis[i], inDeltaTime * mMotorSettings[axis].mMinTorqueLimit * mMotorLimitScale[axis], inDeltaTime * mMotorSettings[axis].mMaxTorqueLimit * mMotorLimitScale[axis]); // Rocks modification: mMotorLimitScale
 					break;
 				}
 		}

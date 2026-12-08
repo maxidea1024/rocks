@@ -77,6 +77,8 @@ public:
 	float					mMaxForceLimit = FLT_MAX;					///< Maximum force to apply in case of a linear constraint (N). Not used when motor is an angular motor.
 	float					mMinTorqueLimit = -FLT_MAX;					///< Minimum torque to apply in case of a angular constraint (N m). Usually this is -mMaxTorqueLimit unless you want a motor that can e.g. push but not pull. Not used when motor is a linear motor.
 	float					mMaxTorqueLimit = FLT_MAX;					///< Maximum torque to apply in case of a angular constraint (N m). Not used when motor is a linear motor.
+	/// Rocks modification: when true the force and torque limits are accelerations (m/s^2 and rad/s^2) that SixDOFConstraint multiplies by the effective mass or inertia of the motor axis without spring softness (like ESpringMode::MassNormalizedStiffnessAndDamping, UE acceleration mode drives). Other constraints ignore it.
+	bool					mMassNormalizedLimits = false;
 };
 
 JPH_NAMESPACE_END

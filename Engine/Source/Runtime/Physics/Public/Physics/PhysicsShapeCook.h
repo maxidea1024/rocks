@@ -25,7 +25,8 @@ namespace rocks {
 // 물리 라이브러리 원본 commit의 앞 64 bit다(Engine/Source/ThirdParty/Jolt/ThirdParty.json —
 // v5.7.0 cf16769bb0ede9c45d57d06068ff0689e9702f5c).
 inline constexpr uint64 PhysicsLibraryCommit = 0xcf16769bb0ede9c4ull;
-// Rocks 수정 판이다(Engine/Source/ThirdParty/Jolt/Rocks.patch를 바꾸면 올린다).
+// Rocks 수정 판이다(Engine/Source/ThirdParty/Jolt/Rocks.patch 중 형상 직렬화·형상 생성에 닿는
+// 수정을 바꾸면 올린다 — constraint motor 한도 같은 solver 수정은 쿠킹 형상과 무관해 그대로 둔다).
 inline constexpr uint32 PhysicsLibraryPatch = 1;
 // 어댑터 쿠킹 schema 판이다(직렬화 대상·hull·메시 라이브러리 설정 값·byte 배치를 바꾸면 올린다).
 // 쿠킹 삼각형 메시 하나가 실을 수 있는 머티리얼 슬롯 수다(Jolt MeshShape 삼각형 재질 index 5 bit —

@@ -416,6 +416,70 @@ TEST(EditObjects_CanEditRejectsWholeEdit) {
     CHECK(fixture.Get(objects[0])->level == 1 && fixture.Get(objects[1])->level == 2);
 }
 
+// 쓰기 전 검증 질의(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절): CanEditTargets는
+// 처음 거부한 대상의 색인을 내고 hook·관찰자를 부르지 않는다(BeforeEdit 없음). PathCheckWrite는
+// PathWrite와 같은 검증(ReadOnly는 Unsupported·ReadOnly, 값 종류 TypeMismatch — setter 있는 필드는
+// 받는다)을 하고 쓰지 않는다. ResolvePathFields는 마디의 필드·선언 타입·유효 플래그·setter 유무를
+// 준다.
+TEST(EditObjects_PreWriteQueries) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    auto b = fixture.Make<EditTarget>(2);
+    fixture.Get(b.Handle())->locked = true;
+    const ObjectHandle objects[] = {a.Handle(), b.Handle()};
+    auto refused =
+        CanEditTargets(fixture.registry, fixture.access, objects, fixture.levelPath.View());
+    REQUIRE(refused);
+    CHECK(refused.Value() == 1);
+    fixture.Get(b.Handle())->locked = false;
+    refused = CanEditTargets(fixture.registry, fixture.access, objects, fixture.levelPath.View());
+    REQUIRE(refused);
+    CHECK(refused.Value() == NoTargetIndex);
+    CHECK(ErrorOf(CanEditTargets(fixture.registry, fixture.access, {}, fixture.levelPath.View())) ==
+          ErrorCode::InvalidArgument);
+    CHECK(recorder.count == 0 && fixture.log.Count(EditHookName::Before) == 0);
+
+    FieldValue seven(allocator);
+    seven.kind = ValueKind::Int32;
+    seven.signedInteger = 7;
+    CHECK(PathCheckWrite(fixture.registry, fixture.access, a.Handle(), fixture.levelPath.View(),
+                         seven));
+    CHECK(fixture.Get(a.Handle())->level == 1);
+    FieldValue flag(allocator);
+    flag.kind = ValueKind::Bool;
+    flag.boolean = true;
+    CHECK(ErrorOf(PathCheckWrite(fixture.registry, fixture.access, a.Handle(),
+                                 fixture.levelPath.View(), flag)) == ErrorCode::TypeMismatch);
+    PropertyPathBuffer lockedPath;
+    REQUIRE(fixture.Parse("locked", lockedPath));
+    PropertyPathFailure failure;
+    CHECK(ErrorOf(PathCheckWrite(fixture.registry, fixture.access, a.Handle(), lockedPath.View(),
+                                 flag, &failure)) == ErrorCode::Unsupported);
+    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    CHECK(!fixture.Get(a.Handle())->locked);
+    CHECK(recorder.count == 0);
+
+    PathFieldChain chain;
+    REQUIRE(ResolvePathFields(fixture.registry, fixture.access, a.Handle(),
+                              fixture.levelPath.View(), chain));
+    CHECK(chain.count == 1);
+    CHECK(chain.fields[0]->id == fixture.level);
+    CHECK(chain.owners[0] == TypeIdOf<EditTarget>());
+    CHECK(chain.topSetter);
+    REQUIRE(
+        ResolvePathFields(fixture.registry, fixture.access, a.Handle(), lockedPath.View(), chain));
+    CHECK(!chain.topSetter);
+    CHECK(HasFlag(chain.effectiveFlags[0], FieldFlags::ReadOnly));
+    const PathStep unknown[] = {{Guid{1, 2}}};
+    CHECK(ErrorOf(ResolvePathFields(fixture.registry, fixture.access, a.Handle(),
+                                    PropertyPath{unknown}, chain)) == ErrorCode::NotFound);
+    CHECK(chain.count == 1);
+}
+
 // 뒤 객체의 BeforeEdit 실패: 그 오류이고 쓰지 않는다. 앞 객체의 모든 항목과 실패한 객체의 앞서
 // 성공한 항목이 AfterEdit(cancelled)를 받고(짝 불변식), 관찰자는 Before → Cancelled다(After 없음).
 TEST(EditObjects_BeforeFailureCancelsWithPairs) {
