@@ -129,6 +129,139 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CameraFilmbackSettings::sensorHeight",
+      "id": "724b1e9d863a4ce8800ed7252737fa13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFilmbackSettings::sensorHorizontalOffset",
+      "id": "fb140830d822497ebd1c87a6fe484871",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFilmbackSettings::sensorVerticalOffset",
+      "id": "92b31cfb35f64a188dc6cf197d3d3fa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFilmbackSettings::sensorWidth",
+      "id": "00984c37e3854658bfa981f52d23e043",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::focusMethod",
+      "id": "4f9f11bc438a45e88b49f071ec7d0b42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::focusOffset",
+      "id": "710cc9f99ea84e51b5bbe7356017772a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::focusSmoothingInterpSpeed",
+      "id": "4da50fdc53624b208cd9dbd22866fc76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::manualFocusDistance",
+      "id": "b6da39ff20094acbb244fc19da58152f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::smoothFocusChanges",
+      "id": "1445cbdd14c242b4ad1f30f0af34d0d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraFocusSettings::trackingFocusSettings",
+      "id": "1cea0ddabbeb4c4aa9249b3529f30b4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::diaphragmBladeCount",
+      "id": "eb1ba09e877c4c8da50e35809b14c461",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::maxFStop",
+      "id": "422bb9aab1004db995c037d0154d4567",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::maxFocalLength",
+      "id": "3041791f1dc0492cb5dc8a31f946649d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::minFStop",
+      "id": "a2702294830f40f7bbba172cb973e032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::minFocalLength",
+      "id": "2d945908e1694dcfa2e1c64f5bec96e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::minimumFocusDistance",
+      "id": "c60fd7ffd5644818b8feb56a96a6db6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraLensSettings::squeezeFactor",
+      "id": "3692f0698a10450ca0650eb787b08313",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraTrackingFocusSettings::actorToTrack",
+      "id": "4f4e639b5d2949ff8988439ac30d3ce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraTrackingFocusSettings::relativeOffset",
+      "id": "14725b1cfad24cd39831bd2b1699930b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CapsuleComponent::capsuleHalfHeight_",
       "id": "a029742bcfa8449190b22189d3aeb3da",
       "aliases": [],
@@ -138,6 +271,62 @@
       "kind": "field",
       "name": "rocks::CapsuleComponent::capsuleRadius_",
       "id": "11c6f88a49ab446a9bc90799e9404dbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::cropPresets",
+      "id": "6b5f68093b4f45eeb58f2be83101ca67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::defaultCropPresetName",
+      "id": "106a5e51d441417980ff78c20ba1a826",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::defaultFilmbackPreset",
+      "id": "99be32ce9def4450b8da79f320384bf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::defaultLensFStop",
+      "id": "f5dd39b27eb742c5bb49448f563eac7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::defaultLensFocalLength",
+      "id": "66ee90257882435192dbd57bb920b493",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::defaultLensPresetName",
+      "id": "8f9c470cc4a1437d9b533389ea41c657",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::filmbackPresets",
+      "id": "f1c8c965aba84beaaf08cc544ac3280f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraSettings::lensPresets",
+      "id": "5aad84cfbea147e4a79778507271ed3f",
       "aliases": [],
       "retired": false
     },
@@ -1291,6 +1480,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NamedFilmbackPreset::filmbackSettings",
+      "id": "af9f5e6228c44605abcac0e2f51f9a9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NamedFilmbackPreset::name",
+      "id": "26754cd325fc48fa9839e01fa62df854",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NamedLensPreset::lensSettings",
+      "id": "f7de021fb85148e98fdbd8d5e269e794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NamedLensPreset::name",
+      "id": "15a54f10816347beb7e7d542c97166d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NamedPlateCropPreset::cropSettings",
+      "id": "69139ab496f645078a1cc021c38ca662",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NamedPlateCropPreset::name",
+      "id": "4fa53c18305649f6a14d35e1de917424",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMovementComponent::navMovementProperties_",
       "id": "9b5a223d42cd4c41a5f113973f62ee2c",
       "aliases": [],
@@ -1678,6 +1909,13 @@
       "kind": "field",
       "name": "rocks::PlaneReflectionCaptureComponent::influenceRadiusScale_",
       "id": "b97eda278a024d7cad3d8b047a694449",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlateCropSettings::aspectRatio",
+      "id": "90e730db81e446d098698c7fc3a323e4",
       "aliases": [],
       "retired": false
     },
@@ -3867,8 +4105,50 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CameraExposureMethod",
+      "id": "3881eb0ce9db4434a7a42420e7affff2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraFilmbackSettings",
+      "id": "8ee50d04f8e04bfb90a1b737f3d50532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraFocusMethod",
+      "id": "f3fbc43c59014ed0900f8ac5a6aa4b76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraFocusSettings",
+      "id": "ae745c4fc8d041c6bb18e0728fc7eb70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraLensSettings",
+      "id": "512c19bf084e47169d35db62ea50a1a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CameraProjection",
       "id": "1fcc7761e5fa4ca2b4095aa29d3a2b26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraTrackingFocusSettings",
+      "id": "dcff9ed022024fb7bfd596eb37bbf514",
       "aliases": [],
       "retired": false
     },
@@ -3883,6 +4163,13 @@
       "kind": "type",
       "name": "rocks::CapsuleComponent",
       "id": "a9de7850236242b1bd23c0cab62edc8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CinematicCameraSettings",
+      "id": "b75783cea8c049888d815e3a59b928a3",
       "aliases": [],
       "retired": false
     },
@@ -4070,6 +4357,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NamedFilmbackPreset",
+      "id": "428050c06c9247ed8b56cbf784365fed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NamedLensPreset",
+      "id": "ad4e2202030340d78bbb3a1f5dde00fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NamedPlateCropPreset",
+      "id": "0589d00086904fb0b505a469196f2892",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavMovementComponent",
       "id": "70b6ae535639485aa8c2572355086330",
       "aliases": [],
@@ -4156,6 +4464,13 @@
       "kind": "type",
       "name": "rocks::PlaneReflectionCaptureComponent",
       "id": "a2589827eabb4e1ba02046e993a94d23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlateCropSettings",
+      "id": "9878501782aa40f6851ecafe8fbfd5e7",
       "aliases": [],
       "retired": false
     },

@@ -625,6 +625,11 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     b.fov = 60.0;
     b.projection = CameraProjection::Orthographic;
     b.constrainAspectRatio = true;
+    b.offCenterProjectionOffset = Vec2d(0.2, -0.4);
+    b.perspectiveNearClipPlane = 9.0;
+    b.lens.overrideFocalDistance = true;
+    b.lens.focalDistance = 300.0;
+    CHECK(a.perspectiveNearClipPlane == -1.0 && !a.lens.overrideFstop);
     a.Blend(b, 0.5);
     CHECK(a.location == Vec3d(50.0, -25.0, 10.0));
     CHECK(a.rotation.yaw == 180.0);
@@ -632,6 +637,10 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     CHECK(a.fov == 75.0);
     CHECK(a.constrainAspectRatio);
     CHECK(a.projection == CameraProjection::Perspective);
+    // 37.11.6절: off-center 오프셋·near clip은 선형, 렌즈 값은 나가는 쪽.
+    CHECK(a.offCenterProjectionOffset == Vec2d(0.1, -0.2));
+    CHECK(a.perspectiveNearClipPlane == 4.0);
+    CHECK(!a.lens.overrideFocalDistance);
 
     ViewTargetBlend blend;
     blend.blendFunction = ViewTargetBlendFunction::Linear;

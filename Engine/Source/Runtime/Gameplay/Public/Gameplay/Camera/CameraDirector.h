@@ -34,10 +34,15 @@ struct CameraView {
     bool constrainAspectRatio = false;
     // 이 view가 이전 view와 이어지지 않는다(렌더러는 시간 누적을 버린다 — 37.6절).
     bool cameraCut = false;
+    // view target CameraComponent의 off-center 투영 오프셋·near clip(0 이하면 전역)·렌즈 값이다
+    // (37.11.5절).
+    Vec2d offCenterProjectionOffset;
+    double perspectiveNearClipPlane = CameraViewInfo::DefaultPerspectiveNearClipPlane;
+    CameraLensView lens;
 
-    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비는 선형,
-    // 회전은 성분마다 짧은 쪽(결과는 감지 않는다), constrainAspectRatio는 OR,
-    // projection·cameraCut은 그대로다.
+    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비·
+    // off-center 오프셋·near clip은 선형, 회전은 성분마다 짧은 쪽(결과는 감지 않는다),
+    // constrainAspectRatio는 OR, projection·cameraCut·lens는 그대로다(37.7절 26항).
     void Blend(const CameraView& other, double weight) noexcept;
 };
 
