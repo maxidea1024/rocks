@@ -74,9 +74,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
 // Package이고, registry는 슬롯 머티리얼 id를 읽을 에셋 Registry다(null이면 슬롯 머티리얼은
 // null). 둘 다 그 Registry 소유 스레드에서 부른다.
 //
-// 오류: PoseSkeleton 만들기 실패(그 오류 — failure·report는 Warning으로 남긴다), 할당 실패. 렌더
-// 몫 bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치) Warning을 남기고 렌더 몫만 비운다(pose
-// 몫은 남는다 — 조용히 넘기지 않는다).
+// 오류: 본 계층 손상(ValidateBoneHierarchy — 메시·스켈레톤), PoseSkeleton 만들기 실패(그 오류 —
+// failure·report는 Warning으로 남긴다), 할당 실패. 렌더 몫이
+// 손상이거나(ValidateSkeletalMeshRenderData) bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치)
+// Warning을 남기고 렌더 몫만 비운다(pose 몫은 남는다 — 조용히 넘기지 않는다).
 ROCKS_WORLDINTEGRATION_API Result<void>
 ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton, const Package* package,
                       ObjectRegistry* registry, SkinnedMeshShared& out) noexcept;

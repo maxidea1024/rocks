@@ -26,6 +26,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "MeshSlotRenderMaterial.h"
+
 namespace rocks {
 
 namespace {
@@ -38,24 +40,22 @@ constexpr double ComponentLocationBoundsExtent = 1.0;
 // 공유 사본 세대 번호의 다음 값이다(ERD109 — 0은 쓰지 않는다).
 uint64 skinnedMeshSharedGenerations = 0;
 
-// 슬롯 머티리얼 에셋 id를 읽는다(대표 에셋이 아니거나 없으면 null — 30.3절과 같은 규칙).
-void ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMesh& mesh,
-                              SkinnedMeshShared& out) noexcept {
-    for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
-        AssetId material{};
-        const ObjectHandle handle = mesh.materialSlots[index].material.Handle();
-        if (registry != nullptr && !handle.IsNull()) {
-            auto resolved = registry->Resolve<MaterialBase>(registry->OwnerAccess(), handle);
-            auto value = resolved ? resolved.Value().Get()
-                                  : Result<MaterialBase*>::Failure(resolved.Error());
-            if (value) {
-                material = value.Value()->Id();
-            }
-        }
-
-        // 용량은 호출자가 잡았다.
-        (void)out.renderSlotMaterials.TryPushBack(material);
+// 슬롯 머티리얼 에셋 id를 읽는다(공용 도우미 — 30.3절과 같은 규칙, registry가 null이면 null).
+// 오류: 할당 실패.
+Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMesh& mesh,
+                                      SkinnedMeshShared& out) noexcept {
+    if (auto reserved = out.renderSlotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
+        return reserved;
     }
+
+    for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
+        const ObjectHandle handle = mesh.materialSlots[index].material.Handle();
+        // 용량을 앞에서 잡았다.
+        (void)out.renderSlotMaterials.TryPushBack(
+            registry != nullptr ? MeshSlotRenderMaterialAsset(*registry, handle) : AssetId{});
+    }
+
+    return Result<void>::Success();
 }
 
 // 렌더 몫(LOD 표·inverse bind)을 읽는다(38.5절). 오류: 할당 실패(그 오류), bulk를 읽지 못함
@@ -65,6 +65,19 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
     const SkeletalMeshRenderData& render = mesh.renderData;
     if (render.lods.IsEmpty()) {
         return Result<void>::Success();
+    }
+
+    // 로드 검증(MeshAnimationAssets 6.7.1절 7 — PostLoad가 없어 소비자가 부른다): LOD 수·bone map·
+    // 필요 본·morph 표·inverse bind 참조. 손상이면 렌더 몫만 버린다(호출자 Warning).
+    MeshDiagnostic failure;
+    if (auto valid = ValidateSkeletalMeshRenderData(render, mesh.bones.bones.Size(), &failure);
+        !valid) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} render data is corrupt: {Error} ({Issue}, LOD {Lod}, "
+                     "item {Item})",
+                     mesh.Id(), ErrorCodeName(valid.Error()), MeshIssueName(failure.issue),
+                     failure.index, failure.count);
+        return valid;
     }
 
     if (package == nullptr) {
@@ -115,6 +128,23 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                                    SkinnedMeshShared& out) noexcept {
     PoseSkeletonReport report(out.lods.GetAllocator());
     SkeletonDiagnostic failure;
+    // BuildPoseSkeleton 전제(로드 검증 — 6.7.1절 7): 두 본 계층이 올바르다.
+    if (auto valid = ValidateBoneHierarchy(mesh.bones, out.lods.GetAllocator(), &failure); !valid) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} bone hierarchy is corrupt: {Error} (bone {Index})",
+                     mesh.Id(), ErrorCodeName(valid.Error()), static_cast<uint64>(failure.index));
+        return valid;
+    }
+
+    if (auto valid = ValidateBoneHierarchy(skeleton.bones, out.lods.GetAllocator(), &failure);
+        !valid) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} skeleton bone hierarchy is corrupt: {Error} (bone "
+                     "{Index})",
+                     mesh.Id(), ErrorCodeName(valid.Error()), static_cast<uint64>(failure.index));
+        return valid;
+    }
+
     if (auto built = BuildPoseSkeleton(mesh, skeleton, out.bones, report, &failure); !built) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} cannot bind its skeleton: {Error} (issue {Issue}, bone "
@@ -137,11 +167,9 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.meshMinLod = mesh.minLod.defaultValue;
     out.materialSlotCount = mesh.materialSlots.Size();
-    if (auto reserved = out.renderSlotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
-        return reserved;
+    if (auto slots = ReadSkinnedSlotMaterials(registry, mesh, out); !slots) {
+        return slots;
     }
-
-    ReadSkinnedSlotMaterials(registry, mesh, out);
     // morph 커브: 스켈레톤 커브 정보의 isMorphTarget(메시 커브 정보는 Rocks 메시에 없다 —
     // 38.5절).
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
@@ -211,27 +239,17 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
-        // 렌더 몫 bulk를 읽을 outermost Package다(33.5절 — 이미 상주).
+        // 렌더 몫 bulk를 읽을 outermost Package다(33.5절 — 이미 상주). 풀지 못하면 null로 넘겨
+        // 렌더 몫만 비운다(pose 몫은 남는다 — ReadSkinnedMeshShared가 Warning).
         const Package* packagePointer = nullptr;
-        auto outermost = registry.GetOutermost(access, object);
-        if (!outermost) {
-            error = outermost.Error();
-            return;
+        if (auto outermost = registry.GetOutermost(access, object)) {
+            if (auto package = registry.Resolve<Package>(access, outermost.Value())) {
+                if (auto packageValue = package.Value().Get()) {
+                    packagePointer = packageValue.Value();
+                }
+            }
         }
 
-        auto package = registry.Resolve<Package>(access, outermost.Value());
-        if (!package) {
-            error = package.Error();
-            return;
-        }
-
-        auto packageValue = package.Value().Get();
-        if (!packageValue) {
-            error = packageValue.Error();
-            return;
-        }
-
-        packagePointer = packageValue.Value();
         if (auto read = ReadSkinnedMeshShared(*meshValue.Value(), *skeletonValue.Value(),
                                               packagePointer, &registry, *made.Value());
             !read) {
@@ -367,15 +385,16 @@ bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept
 }
 
 ComponentBounds SkinnedMeshComponent::CalcBounds(const Transform& world) const noexcept {
-    if (!loaded_) {
-        return MeshComponent::CalcBounds(world);
+    // 사본이 없으면 위치의 점이다(UE CalcMeshBound 끝 — 그 뒤 위치 상자 합치기는 같다).
+    ComponentBounds mesh = MeshComponent::CalcBounds(world);
+    if (loaded_) {
+        const double scale = static_cast<double>(boundsScale_);
+        ComponentBounds local = loaded_->bounds;
+        local.boxExtent = local.boxExtent * scale;
+        local.sphereRadius = local.sphereRadius * scale;
+        mesh = TransformComponentBounds(local, world.ToMatrix());
     }
 
-    const double scale = static_cast<double>(boundsScale_);
-    ComponentBounds local = loaded_->bounds;
-    local.boxExtent = local.boxExtent * scale;
-    local.sphereRadius = local.sphereRadius * scale;
-    const ComponentBounds mesh = TransformComponentBounds(local, world.ToMatrix());
     if (!includeComponentLocationIntoBounds_) {
         return mesh;
     }

@@ -24,6 +24,8 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
+#include "MeshSlotRenderMaterial.h"
+
 // 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 30.3절, D2b). 메시 로드는 33장
 // ComponentAssetLoader다. 렌더·충돌 연결은 30.6절이다.
 namespace rocks {
@@ -385,18 +387,8 @@ Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh,
     for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
         BodyMaterial value;
         const ObjectHandle material = mesh.materialSlots[index].material.Handle();
-        // 렌더 몫: 슬롯 머티리얼 에셋 id다(머티리얼은 Asset — 대표 에셋이면 id, 아니면 null).
-        AssetId renderMaterial{};
-        if (!material.IsNull()) {
-            auto resolved = registry.Resolve<MaterialBase>(registry.OwnerAccess(), material);
-            auto value = resolved ? resolved.Value().Get()
-                                  : Result<MaterialBase*>::Failure(resolved.Error());
-            if (value) {
-                renderMaterial = value.Value()->Id();
-            }
-        }
-
-        (void)info.renderSlotMaterials.TryPushBack(renderMaterial);
+        // 렌더 몫: 슬롯 머티리얼 에셋 id다(공용 도우미 — 38.5절과 같다).
+        (void)info.renderSlotMaterials.TryPushBack(MeshSlotRenderMaterialAsset(registry, material));
         if (!material.IsNull()) {
             ErrorCode error = ErrorCode::None;
             auto physical =

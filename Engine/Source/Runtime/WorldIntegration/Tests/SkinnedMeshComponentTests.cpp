@@ -2,6 +2,7 @@
 #include <Animation/Skeleton.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -553,6 +554,35 @@ TEST(SkinnedMesh_RenderDataUnreadableKeepsPose) {
     CHECK(shared->bones.RawBoneCount() == 2 && shared->materialSlotCount == 2);
 }
 
+// 38.5절 로드 검증: 렌더 몫 손상(bone map 번호 ≥ 본 수)은 렌더 몫만 버리고(Warning) pose 몫은
+// 남는다. 본 계층 손상(부모가 자기 자신)은 공유 값을 만들지 않는다.
+TEST(SkinnedMesh_LoadValidation) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        rocks::SkinnedRenderLod lod(fixture.allocator);
+        REQUIRE(lod.boneMap.TryPushBack(uint16{5}));
+        REQUIRE(mesh->renderData.lods.TryPushBack(rocks::Move(lod)));
+    }
+
+    auto shared = assets.Read(fixture.allocator);
+    REQUIRE(shared);
+    CHECK(!shared->HasRenderData() && shared->bones.RawBoneCount() == 2);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        mesh->bones.bones[1].parentIndex = 1;
+    }
+
+    CHECK(!assets.Read(fixture.allocator));
+}
+
 // 38.5절 넣기: 요청 참조 대조, null 사본 거부, 두 컴포넌트가 사본 하나를 나눈다, 슬롯 수·overlay
 // 상한·렌더 머티리얼 해석, 메시를 바꾸면 사본을 지운다, loader 없는 World는 대기하지 않는다.
 TEST(SkinnedMesh_ApplyLoadedMesh) {
@@ -631,6 +661,12 @@ TEST(SkinnedMesh_Bounds) {
         REQUIRE(c.SetRelativeLocation(rocks::Vec3d(100.0, 0.0, 0.0)));
         const rocks::ComponentBounds point = c.Bounds();
         CHECK(Near(point.origin.x, 100.0) && point.boxExtent.x == 0.0 && point.sphereRadius == 0.0);
+        // 사본 없음 + 위치 포함: 점과 위치 상자(extent 1, 반지름 1)의 합치기다.
+        c.SetIncludeComponentLocationIntoBounds(true);
+        const rocks::ComponentBounds pointBox = c.Bounds();
+        CHECK(Near(pointBox.origin.x, 100.0) && Near(pointBox.boxExtent.x, 1.0) &&
+              Near(pointBox.boxExtent.z, 1.0) && Near(pointBox.sphereRadius, 1.0));
+        c.SetIncludeComponentLocationIntoBounds(false);
         SoftObjectRef<SkinnedAsset> hero(allocator);
         REQUIRE(hero.TryAssign(HeroAsset, {}));
         REQUIRE(c.SetSkinnedAsset(hero));
@@ -645,6 +681,22 @@ TEST(SkinnedMesh_Bounds) {
         CHECK(Near(withLocation.origin.x, 100.0) && Near(withLocation.origin.z, 50.0));
         CHECK(Near(withLocation.boxExtent.z, 100.0) &&
               Near(withLocation.sphereRadius, 2.0 * HalfDiagonal));
+        // 위치 상자가 메시 상자 밖으로 나가면(scale 1 — 바닥 z 0, 위치 상자 z −1) 넓힌다: z −1–100,
+        // 반지름 min(|extent| = √3050.25, max(0.5 + √3000, 49.5 + 1)) = √3050.25.
+        REQUIRE(c.SetBoundsScale(1.0f));
+        const rocks::ComponentBounds widened = c.Bounds();
+        CHECK(Near(widened.origin.x, 100.0) && Near(widened.origin.z, 49.5) &&
+              Near(widened.boxExtent.x, 10.0) && Near(widened.boxExtent.z, 50.5) &&
+              Near(widened.sphereRadius, sqrt(3050.25)));
+        // 회전(yaw 90)·비균일 scale (1, 1, 2): 상자는 (20, 10, 100), 원점 z 100, 반지름은 최대
+        // 축 scale 2배를 새 상자 크기로 자른다(UE TransformBy — min(2√3000, √10500)).
+        c.SetIncludeComponentLocationIntoBounds(false);
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d(1.0, 1.0, 2.0)));
+        REQUIRE(c.SetRelativeRotation(rocks::Rotator<double>(0.0, 90.0, 0.0).ToQuaternion()));
+        const rocks::ComponentBounds turned = c.Bounds();
+        CHECK(Near(turned.origin.x, 100.0) && Near(turned.origin.z, 100.0));
+        CHECK(Near(turned.boxExtent.x, 20.0) && Near(turned.boxExtent.y, 10.0) &&
+              Near(turned.boxExtent.z, 100.0) && Near(turned.sphereRadius, sqrt(10500.0)));
         c.ClearLoadedSkinnedMesh();
         CHECK(c.Bounds().boxExtent.x == 0.0);
     }));

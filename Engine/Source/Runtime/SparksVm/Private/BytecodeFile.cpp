@@ -32,8 +32,8 @@ constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
-// 형식 15: FieldId.
-constexpr usize EventBytes = 4 + 4 + 16;
+// 형식 15: FieldId, 16: 매개변수 이름.
+constexpr usize EventBytes = 4 + 4 + 16 + 4;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
@@ -286,6 +286,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(event.arguments);
             writer.WriteU64LE(event.id.high);
             writer.WriteU64LE(event.id.low);
+            writer.WriteU32LE(event.parameters);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -710,6 +711,7 @@ private:
             event.arguments = reader.ReadU32LE();
             event.id.high = reader.ReadU64LE();
             event.id.low = reader.ReadU64LE();
+            event.parameters = reader.ReadU32LE();
         }
 
         return Result<void>::Success();
@@ -1199,8 +1201,11 @@ public:
 
             for (uint32 at = entry.firstEvent; at < entry.firstEvent + entry.eventCount; ++at) {
                 const BytecodeEvent& event = module_.events[at];
+                // 인자와 이름은 함께 있거나 함께 없다(형식 16).
                 if (event.name >= strings ||
-                    (event.arguments != NoBytecodeIndex && event.arguments >= strings)) {
+                    (event.arguments != NoBytecodeIndex && event.arguments >= strings) ||
+                    (event.parameters != NoBytecodeIndex && event.parameters >= strings) ||
+                    (event.arguments == NoBytecodeIndex) != (event.parameters == NoBytecodeIndex)) {
                     return Reject(BytecodeLoadError::BadTable);
                 }
             }

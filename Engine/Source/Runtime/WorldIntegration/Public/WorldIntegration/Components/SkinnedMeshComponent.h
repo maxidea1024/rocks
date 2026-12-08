@@ -92,7 +92,7 @@ public:
 
     // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
     // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
-    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점이다.
+    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
     // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
@@ -167,8 +167,13 @@ public:
         return includeComponentLocationIntoBounds_;
     }
 
+    // bounds를 다시 계산하게 한다(위치 상자 합치기가 바뀐다).
     void SetIncludeComponentLocationIntoBounds(bool include) noexcept {
-        Change(includeComponentLocationIntoBounds_, include);
+        if (includeComponentLocationIntoBounds_ != include) {
+            includeComponentLocationIntoBounds_ = include;
+            InvalidateBounds();
+            MarkRenderStateDirtyIfPresent();
+        }
     }
 
     bool DisablesMorphTarget() const noexcept {
