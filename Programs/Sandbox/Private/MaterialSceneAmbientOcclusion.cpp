@@ -4,6 +4,7 @@
 #include <Core/Math/Vector4.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
 
@@ -28,6 +29,11 @@ constexpr float BrighterTolerance = 1.0f / 1024.0f;
 constexpr float TenBitMax = 1023.0f;
 constexpr float TwoBitMax = 3.0f;
 constexpr rocks::uint32 MaxHzbMips = 16;
+// 두 경로 대조(30.4절 RS7c2)다: GBuffer 법선과 재구성 법선(정규화)의 내적 문턱, 화면 AO byte 허용
+// 오차, 대조 픽셀 하한.
+constexpr float PathNormalAgreement = 0.999f;
+constexpr rocks::int32 PathByteTolerance = 4;
+constexpr rocks::uint32 MinPathComparedPixels = 1024;
 
 float HalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     const rocks::uint16 bits =
@@ -160,6 +166,33 @@ rocks::usize TexelCount(rocks::IntVec2 extent) noexcept {
     return static_cast<rocks::usize>(extent.x) * static_cast<rocks::usize>(extent.y);
 }
 
+// 깊이 재구성 법선의 View 상수(셰이더와 같은 float — RenderView.cpp)다.
+void FillViewTransform(rocks::render::AmbientOcclusionReferenceInputs& inputs,
+                       const rocks::render::RenderView& view) noexcept {
+    for (rocks::int32 row = 0; row < 4; ++row) {
+        for (rocks::int32 column = 0; column < 4; ++column) {
+            inputs.clipToTranslatedWorld[row][column] =
+                static_cast<float>(view.clipToTranslatedWorld.At(row, column));
+        }
+    }
+
+    inputs.invRenderSize = rocks::Vec2(1.0f / static_cast<float>(view.renderSize.x),
+                                       1.0f / static_cast<float>(view.renderSize.y));
+    inputs.viewRectMin =
+        rocks::Vec2(static_cast<float>(view.viewRectMin.x), static_cast<float>(view.viewRectMin.y));
+}
+
+// GBuffer A(RGB10A2Unorm) texel의 법선(× 2 − 1)이다.
+void DecodeGBufferNormal(const rocks::Array<rocks::uint8>& gbufferA, rocks::usize pixel,
+                         float (&out)[3]) noexcept {
+    rocks::uint32 packed = 0;
+    rocks::platform::MemoryCopy(&packed, gbufferA.Data() + pixel * sizeof(rocks::uint32),
+                                sizeof(rocks::uint32));
+    for (rocks::uint32 axis = 0; axis < 3; ++axis) {
+        out[axis] = static_cast<float>((packed >> (axis * 10)) & 1023u) / TenBitMax * 2.0f - 1.0f;
+    }
+}
+
 } // namespace
 
 bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
@@ -202,11 +235,23 @@ bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
 
 void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameReadback& frame,
                                 const rocks::Array<rocks::uint8>& baselineColor,
-                                bool materialOcclusion, rocks::Allocator& allocator,
-                                AmbientOcclusionCheck check) noexcept {
+                                bool materialOcclusion,
+                                const rocks::Array<rocks::uint8>* materialMask,
+                                rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept {
     using namespace rocks;
     check(frame.present, "the ambient occlusion frame reads back its stages and scene color");
     if (!frame.present) {
+        return;
+    }
+
+    if (!frame.screenExpected) {
+        // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2 — UE도 base pass 앞 HZB가
+        // 없으면 forward AO가 없다).
+        check(frame.color.Size() == baselineColor.Size() &&
+                  platform::MemoryEquals(frame.color.Data(), baselineColor.Data(),
+                                         frame.color.Size()),
+              "a Forward+ view without the depth prepass draws no screen AO (scene color "
+              "unchanged)");
         return;
     }
 
@@ -215,9 +260,15 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     const IntVec2 sceneExtent = plan.scene.extent;
     const usize scenePixels = TexelCount(sceneExtent);
     const int32 levels = plan.config.levels;
+    // Forward+(깊이 재구성 법선)는 GBuffer가 없고 머티리얼 AO는 Deferred 프레임에서 읽는다.
+    const bool forward = plan.normalFromDepth;
+    const usize gbufferPixels = forward ? 0 : scenePixels;
+    const Array<uint8>* materialSource = forward ? materialMask : &frame.gbufferC;
     bool sized = frame.depth.Size() == scenePixels * sizeof(float) &&
-                 frame.gbufferA.Size() == scenePixels * sizeof(uint32) &&
-                 frame.gbufferC.Size() == scenePixels * 4 &&
+                 frame.gbufferA.Size() == gbufferPixels * sizeof(uint32) &&
+                 frame.gbufferC.Size() == gbufferPixels * 4 &&
+                 (!materialOcclusion ||
+                  (materialSource != nullptr && materialSource->Size() == scenePixels * 4)) &&
                  frame.color.Size() == scenePixels * 4 * sizeof(uint16) &&
                  baselineColor.Size() == frame.color.Size() &&
                  frame.screen.Size() == scenePixels * 4;
@@ -244,7 +295,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
                  render::FillAmbientOcclusionRandomTexture(Span<uint8>(randomBytes));
     if (built) {
         platform::MemoryCopy(depth.Data(), frame.depth.Data(), scenePixels * sizeof(float));
-        for (usize pixel = 0; pixel < scenePixels; ++pixel) {
+        for (usize pixel = 0; pixel < gbufferPixels; ++pixel) {
             uint32 packed = 0;
             platform::MemoryCopy(&packed, frame.gbufferA.Data() + pixel * sizeof(uint32),
                                  sizeof(uint32));
@@ -278,7 +329,9 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
 
     render::AmbientOcclusionReferenceInputs inputs;
     inputs.sceneDepth = {depth.Data(), sceneExtent, 1};
-    inputs.gbufferA = {gbuffer.Data(), sceneExtent, 4};
+    inputs.gbufferA = forward ? render::AmbientOcclusionImage{}
+                              : render::AmbientOcclusionImage{gbuffer.Data(), sceneExtent, 4};
+    FillViewTransform(inputs, view);
     inputs.hzb = Span<const render::AmbientOcclusionImage>(hzbImages, hzbMips);
     inputs.random = {
         random.Data(),
@@ -362,7 +415,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
         const render::AmbientOcclusionPassParameters parameters =
             render::ComputeAmbientOcclusionPassParameters(
                 view.post, viewInputs, quality, viewport, plan.scene,
-                upsample ? &plan.setup[1] : nullptr, true, false);
+                upsample ? &plan.setup[1] : nullptr, true, false, false);
         render::AmbientOcclusionPassImages images;
         images.setup = setupImage(level);
         images.normals = setupImage(level);
@@ -391,7 +444,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     const render::AmbientOcclusionPassParameters finalParameters =
         render::ComputeAmbientOcclusionPassParameters(
             view.post, viewInputs, quality, plan.scene, plan.scene,
-            upsample ? &plan.setup[0] : nullptr, false, plan.depthBounds);
+            upsample ? &plan.setup[0] : nullptr, false, plan.depthBounds, plan.normalFromDepth);
     render::AmbientOcclusionPassImages finalImages;
     if (upsample) {
         finalImages.normals = setupImage(0);
@@ -414,9 +467,10 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
           "the screen ambient occlusion matches the CPU reference");
 
     // 소비: AO 1인 픽셀은 AO를 끈 기준 색과 bit 단위로 같고, 가려진 픽셀은 밝아지지 않으며 sky
-    // light를 받는 가려진 픽셀은 어두워진다(UE sky diffuse min(GBuffer AO, 화면 AO)·반사 곱, 그림자
-    // 없는 광원 × 화면 AO). 머티리얼 AO 장면(광원 없음, specular 0)은 화면 AO ≥ GBuffer AO인 픽셀도
-    // 같다(min).
+    // light를 받는 가려진 픽셀은 어두워진다(UE Deferred sky diffuse min(GBuffer AO, 화면 AO)·반사
+    // 곱, 그림자 없는 광원 × 화면 AO, Forward+ sky diffuse·반사 × 화면 AO). 머티리얼 AO 장면(광원
+    // 없음, specular 0)은 화면 AO ≥ GBuffer AO인 픽셀이 Deferred에서 같고(min) Forward+에서
+    // 어두워진다(곱).
     uint32 occluded = 0;
     uint32 darkened = 0;
     uint32 unchangedMismatches = 0;
@@ -427,9 +481,10 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
             const usize pixel =
                 static_cast<usize>(y) * static_cast<usize>(sceneExtent.x) + static_cast<usize>(x);
             const uint8 ao = frame.screen[pixel * 4];
-            const uint8 materialAo = frame.gbufferC[pixel * 4 + 3];
-            const bool minHolds =
+            const uint8 materialAo = materialOcclusion ? (*materialSource)[pixel * 4 + 3] : 255;
+            const bool aboveMaterial =
                 materialOcclusion && materialAo < 255 && ao < 255 && ao >= materialAo;
+            const bool minHolds = !forward && aboveMaterial;
             materialOccluded += minHolds ? 1u : 0u;
             if (ao == 255 || minHolds) {
                 for (usize byte = 0; byte < 6; ++byte) {
@@ -454,6 +509,8 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
 
             darkened += darker ? 1u : 0u;
             brighter += lighter ? 1u : 0u;
+            // Forward+는 곱이라 머티리얼 AO 이상의 화면 AO도 어둡게 한다.
+            materialOccluded += forward && aboveMaterial && darker ? 1u : 0u;
         }
     }
 
@@ -471,11 +528,114 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     check(unchangedMismatches == 0,
           "pixels without screen ambient occlusion (or with screen AO at or above the material AO) "
           "keep the scene color drawn without it");
-    check(materialEnough, "the material occlusion frame has enough pixels where min(GBuffer AO, "
-                          "screen AO) is the material AO");
+    check(materialEnough,
+          forward
+              ? "the Forward+ material occlusion frame darkens enough pixels whose screen AO is "
+                "at or above the material AO (product)"
+              : "the material occlusion frame has enough pixels where min(GBuffer AO, screen "
+                "AO) is the material AO");
     check(brighter == 0, "screen ambient occlusion never brightens the Deferred scene color");
     check(occludedEnough && darkened >= MinDarkenedPixels,
           "screen ambient occlusion occludes and darkens enough sky lit pixels");
+}
+
+void CheckAmbientOcclusionPaths(const char* label,
+                                const AmbientOcclusionFrameReadback& deferredFrame,
+                                const AmbientOcclusionFrameReadback& forwardFrame,
+                                rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept {
+    using namespace rocks;
+    // 각 프레임의 읽기 실패·prepass 없음은 프레임 대조가 알린다.
+    if (!deferredFrame.present || !forwardFrame.present || !forwardFrame.screenExpected) {
+        return;
+    }
+
+    const render::AmbientOcclusionPlan& plan = forwardFrame.plan;
+    const IntVec2 extent = plan.scene.extent;
+    const usize pixels = TexelCount(extent);
+    const bool sameShape = deferredFrame.plan.config.levels == 1 && plan.config.levels == 1 &&
+                           deferredFrame.plan.config.shaderQuality == plan.config.shaderQuality &&
+                           deferredFrame.plan.scene.extent.x == extent.x &&
+                           deferredFrame.plan.scene.extent.y == extent.y &&
+                           deferredFrame.depth.Size() == forwardFrame.depth.Size() &&
+                           forwardFrame.depth.Size() == pixels * sizeof(float) &&
+                           deferredFrame.gbufferA.Size() == pixels * sizeof(uint32) &&
+                           deferredFrame.screen.Size() == pixels * 4 &&
+                           forwardFrame.screen.Size() == pixels * 4;
+    check(sameShape, "the two path ambient occlusion frames have one level and the same extent");
+    if (!sameShape) {
+        return;
+    }
+
+    check(platform::MemoryEquals(deferredFrame.depth.Data(), forwardFrame.depth.Data(),
+                                 forwardFrame.depth.Size()),
+          "both paths draw the same depth for the ambient occlusion comparison");
+    Array<float> depth(allocator);
+    if (!depth.TryResize(pixels)) {
+        check(false, "the two path ambient occlusion comparison allocates");
+        return;
+    }
+
+    platform::MemoryCopy(depth.Data(), forwardFrame.depth.Data(), pixels * sizeof(float));
+    render::AmbientOcclusionReferenceInputs inputs;
+    inputs.sceneDepth = {depth.Data(), extent, 1};
+    FillViewTransform(inputs, forwardFrame.view);
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    int32 maxDifference = 0;
+    for (int32 y = plan.scene.rectMin.y; y < plan.scene.rectMax.y; ++y) {
+        for (int32 x = plan.scene.rectMin.x; x < plan.scene.rectMax.x; ++x) {
+            const usize pixel =
+                static_cast<usize>(y) * static_cast<usize>(extent.x) + static_cast<usize>(x);
+            // 픽셀과 quad blur가 섞는 2×2 quad 짝(가로·세로)이 모두 법선이 맞아야 한다. 하늘(재구성
+            // w 0 — NaN)·모서리·법선 맵 픽셀은 뺀다.
+            const IntVec2 quadPixels[] = {IntVec2(x, y), IntVec2(x ^ 1, y), IntVec2(x, y ^ 1)};
+            bool agrees = true;
+            for (const IntVec2 sample : quadPixels) {
+                if (sample.x >= extent.x || sample.y >= extent.y) {
+                    agrees = false;
+                    break;
+                }
+
+                const usize index = static_cast<usize>(sample.y) * static_cast<usize>(extent.x) +
+                                    static_cast<usize>(sample.x);
+                float gbufferNormal[3] = {};
+                float reconstructed[3] = {};
+                DecodeGBufferNormal(deferredFrame.gbufferA, index, gbufferNormal);
+                render::ReconstructAmbientOcclusionNormal(inputs, sample, reconstructed);
+                float lengths[2] = {};
+                float dot = 0.0f;
+                for (uint32 axis = 0; axis < 3; ++axis) {
+                    lengths[0] += gbufferNormal[axis] * gbufferNormal[axis];
+                    lengths[1] += reconstructed[axis] * reconstructed[axis];
+                    dot += gbufferNormal[axis] * reconstructed[axis];
+                }
+
+                const float agreement = dot / platform::PlatformMath::Sqrt(lengths[0] * lengths[1]);
+                agrees = agrees && agreement >= PathNormalAgreement;
+            }
+
+            if (!agrees) {
+                continue;
+            }
+
+            ++compared;
+            const int32 difference = static_cast<int32>(forwardFrame.screen[pixel * 4]) -
+                                     static_cast<int32>(deferredFrame.screen[pixel * 4]);
+            const int32 magnitude = difference < 0 ? -difference : difference;
+            maxDifference = magnitude > maxDifference ? magnitude : maxDifference;
+            if (magnitude > PathByteTolerance && mismatches++ == 0) {
+                printf("    %s AO paths: first difference at (%d, %d): Deferred %u Forward+ %u\n",
+                       label, x, y, deferredFrame.screen[pixel * 4],
+                       forwardFrame.screen[pixel * 4]);
+            }
+        }
+    }
+
+    printf("    %s AO paths: compared %u, over tolerance %u, max byte difference %d\n", label,
+           compared, mismatches, maxDifference);
+    check(
+        mismatches == 0 && compared >= MinPathComparedPixels,
+        "Forward+ and Deferred screen AO agree where the depth normal matches the GBuffer normal");
 }
 
 } // namespace sandbox
