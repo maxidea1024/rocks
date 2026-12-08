@@ -84,6 +84,24 @@ void PrepareRetarget(const Transform& source, const Transform3f& target,
     }
 }
 
+// UE FTransform::Inverse(TransformVectorized.h:363·1423): scale 성분 하나라도 |s| > 1e-8이면
+// InverseFast(회전 켤레, scale 역수(1e-8 이하는 0), 이동 = −켤레.RotateVector(scale⁻¹ · 이동)),
+// 아니면 항등.
+Transform InverseLikeUe(const Transform& value) noexcept {
+    const Vec3d& scale = value.scale;
+    if (!(math::Abs(scale.x) > RelativeScaleSmallNumber ||
+          math::Abs(scale.y) > RelativeScaleSmallNumber ||
+          math::Abs(scale.z) > RelativeScaleSmallNumber)) {
+        return Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d::One());
+    }
+
+    const Vec3d inverseScale(SafeReciprocal(scale.x), SafeReciprocal(scale.y),
+                             SafeReciprocal(scale.z));
+    const Quatd inverseRotation = value.rotation.Conjugate();
+    const Vec3d translation = -inverseRotation.RotateVector(inverseScale * value.translation);
+    return Transform(inverseRotation, translation, inverseScale);
+}
+
 bool NeedsSourcePose(BoneTranslationRetarget mode) noexcept {
     return mode == BoneTranslationRetarget::AnimationScaled ||
            mode == BoneTranslationRetarget::AnimationRelative ||
@@ -178,6 +196,10 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleto
     }
 
     built.boneCount_ = bones.BoneCount();
+    // 스켈레톤 본은 1개 이상이다(PoseSkeleton이 빈 스켈레톤을 거부하고 본 수를 위에서 대조했다).
+    const Transform& root = skeleton.bones.referencePose[0];
+    built.rootReference_ = root.RoundToTransform3f();
+    built.rootToComponent_ = InverseLikeUe(root).RoundToTransform3f();
     out = Move(built);
     return Result<void>::Success();
 }
