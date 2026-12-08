@@ -25,7 +25,7 @@ public:
         (void)allocator;
     }
 
-    ROCKS_PROPERTY() SoundConcurrencySettings settings;
+    ROCKS_PROPERTY(Edit, Category = "Settings", FlattenStruct) SoundConcurrencySettings settings;
 
     // 재생 스냅숏 항목이다(키는 이 객체의 실행 중 유일 id). 설정이 범위 밖이면 InvalidArgument다.
     Result<SoundConcurrencyEntry> MakeEntry() const noexcept;
