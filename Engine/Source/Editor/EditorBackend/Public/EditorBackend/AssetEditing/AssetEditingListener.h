@@ -16,7 +16,8 @@ class AssetDocument;
 class AssetEditingListener {
 public:
     // document를 닫기 직전이다(문서 닫기·패키지 닫기·집합의 직접 닫기·AssetEditing 소멸 — 문서는
-    // 아직 등록돼 있다). 콜백 안에서 AssetEditing의 문서·구독을 바꾸면 안 된다.
+    // 아직 등록돼 있다). 콜백 안의 AssetEditing 문서·패키지 연산은 Busy이고 구독 바꾸기·소멸은
+    // Fatal이다.
     virtual void OnDocumentClosing(AssetDocument& document) noexcept = 0;
 
 protected:
