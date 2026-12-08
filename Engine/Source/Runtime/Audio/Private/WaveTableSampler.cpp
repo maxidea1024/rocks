@@ -83,6 +83,11 @@ int32 WaveTableSampler::Process(const WaveTableView& table, Span<const float> ph
         return -1;
     }
 
+    // one-shot이 아니면 끝 표지를 쓰지 않는다(loop로 바꾸면 다시 낸다 — UE는 bOneShot일 때만 본다).
+    if (!settings.oneShot) {
+        finished_ = false;
+    }
+
     if (table.IsEmpty() || finished_) {
         for (usize i = 0; i < out.Size(); ++i) {
             out[i] = 0.0f;
@@ -95,6 +100,23 @@ int32 WaveTableSampler::Process(const WaveTableView& table, Span<const float> ph
     const double length = static_cast<double>(out.Size());
     const double step = static_cast<double>(settings.freq) * count / length;
     const double phaseOffset = Frac(settings.phase) * count;
+    // 유한하지 않은 freq·phase·누적 색인은 무음이고, one-shot은 첫 표본에서 끝낸다(끝 통지가
+    // 오도록).
+    if (!PlatformMath::IsFinite(step) || !PlatformMath::IsFinite(phaseOffset) ||
+        !PlatformMath::IsFinite(last_)) {
+        for (usize i = 0; i < out.Size(); ++i) {
+            out[i] = 0.0f;
+        }
+
+        last_ = 0.0;
+        if (settings.oneShot) {
+            finished_ = true;
+            return 0;
+        }
+
+        return -1;
+    }
+
     double base = last_;
     usize start = 0;
     for (usize i = 0; i < out.Size(); ++i) {

@@ -70,7 +70,7 @@ public:
     explicit WaveTableData(Allocator& allocator) noexcept;
 
     // 정규화 표본으로 표를 채운다(Pcm16이면 WaveTableFloatToPcm16로 바꾼다).
-    // 오류: 표본 수 > MaxWaveTableEntrySamples·유한하지 않은 finalValue InvalidArgument,
+    // 오류: 표본 수 > MaxWaveTableEntrySamples·유한하지 않은 표본이나 finalValue InvalidArgument,
     // OutOfMemory(표는 그대로).
     Result<void> Assign(WaveTableBitDepth bitDepth, Span<const float> samples,
                         float finalValue) noexcept;
