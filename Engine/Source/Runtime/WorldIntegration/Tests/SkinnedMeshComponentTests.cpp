@@ -1058,6 +1058,203 @@ TEST(SkinnedMesh_Skinning) {
     REQUIRE(world.Shutdown());
 }
 
+// 38.8절 leader pose: 자기 자신·skinned 메시 아님·고리 거부, 이름 본 표(표 밖 본은 참조 local ×
+// leader 결과), follower 숨김 무동작·leader 숨김 따르기, 가장 위 leader 연결·follower 옮기기, 같은
+// 공유 값은 항등 표, LOD 따르기·무시, follower Tick skinning, bounds 갈래(leader CalcBounds·비균일
+// scale·leader 고정 bounds), 끊기 = 자기 참조 pose·숨김, leader 파괴 = follower 끊김.
+TEST(SkinnedMesh_LeaderPose) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto leaderPose = assets.Read(allocator);
+    auto lods = assets.ReadWithLods(allocator, 3);
+    REQUIRE(leaderPose && lods);
+    // follower 메시: arm 참조 (20, 0, 0), arm 아래 cape (0, 0, 5)(leader에 없음), 작은 상자.
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        mesh->bones.referencePose[1] = rocks::Transform(
+            rocks::Quatd::Identity(), rocks::Vec3d(20.0, 0.0, 0.0), rocks::Vec3d::One());
+        REQUIRE(assets.AddBone(*mesh, "cape", 1, rocks::Vec3d(0.0, 0.0, 5.0)));
+        mesh->renderData.box =
+            rocks::Box<double>{rocks::Vec3d(-1.0, -1.0, 0.0), rocks::Vec3d(1.0, 1.0, 10.0)};
+    }
+
+    auto followerPose = assets.Read(allocator);
+    REQUIRE(followerPose);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle leader = fixture.AddMesh();
+    const ObjectHandle follower = fixture.AddMesh();
+    const ObjectHandle middle = fixture.AddMesh();
+    const ObjectHandle rider = fixture.AddMesh();
+    const ObjectHandle lodLeader = fixture.AddMesh();
+    const ObjectHandle lodFollower = fixture.AddMesh();
+    REQUIRE(!leader.IsNull() && !follower.IsNull() && !middle.IsNull() && !rider.IsNull() &&
+            !lodLeader.IsNull() && !lodFollower.IsNull());
+    auto apply = [&](ObjectHandle handle,
+                     const rocks::SharedPtr<const rocks::SkinnedMeshShared>& shared) noexcept {
+        return world
+            .With<SkeletalMeshComponent>(
+                handle,
+                [&](SkeletalMeshComponent& c) noexcept -> rocks::Result<void> {
+                    SoftObjectRef<SkinnedAsset> hero(allocator);
+                    if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                        return assigned;
+                    }
+
+                    if (auto set = c.SetSkinnedAsset(hero); !set) {
+                        return set;
+                    }
+
+                    return c.ApplyLoadedSkinnedMesh(HeroAsset, shared);
+                })
+            .IsOk();
+    };
+    REQUIRE(apply(leader, leaderPose) && apply(follower, followerPose) &&
+            apply(middle, leaderPose) && apply(rider, leaderPose) && apply(lodLeader, lods) &&
+            apply(lodFollower, lods));
+    rocks::SpawnParams params;
+    auto actor = world.SpawnActor<EmptyActor>(params);
+    REQUIRE(actor);
+    // 연결: 거부 셋 뒤 이름 표, 표 밖 cape는 자기 참조 local × leader arm.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(follower)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(actor.Value())) == ErrorCode::InvalidArgument);
+        CHECK(c.LeaderPoseComponent().IsNull());
+        REQUIRE(c.SetLeaderPoseComponent(leader, false, true));
+        CHECK(c.LeaderPoseComponent() == leader && c.FollowerShouldTickPose());
+        const rocks::Span<const int32> map = c.LeaderBoneMap();
+        REQUIRE(map.Size() == 3);
+        CHECK(map[0] == 0 && map[1] == 1 && map[2] == -1);
+        auto arm = c.BoneComponentTransform(1);
+        auto cape = c.BoneComponentTransform(2);
+        REQUIRE(arm && cape);
+        CHECK(NearPoint(arm.Value().translation, 10.0, 0.0, 0.0) &&
+              NearPoint(cape.Value().translation, 10.0, 0.0, 5.0));
+        // follower 숨김은 무동작이다(성공).
+        CHECK(c.HideBone(0).IsOk() && !c.IsBoneHidden(0));
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.FollowerPoseComponents().Size() == 1);
+        CHECK(c.FollowerPoseComponents()[0] == follower);
+        // 고리: 자기 follower를 따르면 거부, 상태 그대로.
+        CHECK(ErrorOf(c.SetLeaderPoseComponent(follower)) == ErrorCode::InvalidArgument);
+        CHECK(c.LeaderPoseComponent().IsNull());
+        REQUIRE(c.HideBone(1));
+    }));
+    // leader 숨김: 질의는 표로 묻고, Tick이 옮긴 보이기 상태는 표 밖 cape를 부모 따라 접는다.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.IsBoneHidden(1) && !c.IsBoneHidden(2));
+        rocks::TickContext tick;
+        tick.frameIndex = 1;
+        c.OnTick(tick);
+        const rocks::Span<const rocks::BoneVisibility> states = c.BoneVisibilityStates();
+        REQUIRE(states.Size() == 3);
+        CHECK(states[0] == rocks::BoneVisibility::Visible &&
+              states[1] == rocks::BoneVisibility::ExplicitlyHidden &&
+              states[2] == rocks::BoneVisibility::HiddenByParent);
+    }));
+    // 가장 위 leader: rider → middle, 그 뒤 middle → follower(leader를 따름)면 둘 다 leader로 간다.
+    REQUIRE(world.With<SkeletalMeshComponent>(rider, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(middle);
+    }));
+    REQUIRE(world.With<SkeletalMeshComponent>(middle, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(follower);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(middle, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && c.FollowerPoseComponents().IsEmpty());
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(rider, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.LeaderPoseComponent() == leader && !c.FollowerShouldTickPose());
+        const rocks::Span<const int32> map = c.LeaderBoneMap();
+        REQUIRE(map.Size() == 2);
+        CHECK(map[0] == 0 && map[1] == 1);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.FollowerPoseComponents().Size() == 3);
+    }));
+    // bounds 갈래: 기본은 자기 메시, useBoundsFromLeaderPoseComponent면 leader CalcBounds(자기
+    // 변환), 비균일 scale이면 자기 메시, leader 고정 bounds면 leader 메시.
+    const rocks::Transform placed(rocks::Quatd::Identity(), rocks::Vec3d(100.0, 0.0, 0.0),
+                                  rocks::Vec3d::One());
+    const rocks::Transform stretched(rocks::Quatd::Identity(), rocks::Vec3d(100.0, 0.0, 0.0),
+                                     rocks::Vec3d(1.0, 2.0, 1.0));
+    auto boundsOf = [&](ObjectHandle handle, const rocks::Transform& transform) noexcept {
+        auto bounds = world.With<SkeletalMeshComponent>(
+            handle, [&](SkeletalMeshComponent& c) noexcept { return c.CalcBounds(transform); });
+        return bounds ? bounds.Value() : rocks::ComponentBounds{};
+    };
+    CHECK(NearPoint(boundsOf(follower, placed).boxExtent, 1.0, 1.0, 5.0));
+    REQUIRE(world.With<SkeletalMeshComponent>(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.SetUseBoundsFromLeaderPoseComponent(true);
+    }));
+    const rocks::ComponentBounds fromLeader = boundsOf(follower, placed);
+    CHECK(NearPoint(fromLeader.origin, 100.0, 0.0, 50.0) &&
+          NearPoint(fromLeader.boxExtent, 10.0, 20.0, 50.0) &&
+          Near(fromLeader.sphereRadius, boundsOf(leader, placed).sphereRadius));
+    CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 1.0, 2.0, 5.0));
+    REQUIRE(world.With<SkeletalMeshComponent>(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.SetUseBoundsFromLeaderPoseComponent(false);
+    }));
+    REQUIRE(world.With<SkeletalMeshComponent>(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetComponentUseFixedSkeletonBounds(true);
+    }));
+    CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 10.0, 40.0, 50.0));
+    // LOD: 같은 공유 값은 항등 표, leader가 고른 값을 follower가 따르고 따로 고르지 않는다,
+    // ignoreLeaderPoseComponentLod면 자기 값, follower Tick은 매번 skinning을 쓴다.
+    REQUIRE(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
+        return c.SetLeaderPoseComponent(lodLeader);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(lodLeader, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.PredictedLod() == 2 && !c.UpdateLodStatus());
+        c.SetIgnoreLeaderPoseComponentLod(true);
+        c.SetDesiredLodFromRender(1);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1);
+        rocks::TickContext tick;
+        tick.frameIndex = 5;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(
+        lodLeader, [&](SkeletalMeshComponent& c) noexcept { (void)c.UpdateLodStatus(); }));
+    CHECK(world.With<SkeletalMeshComponent>(
+        lodFollower, [&](SkeletalMeshComponent& c) noexcept { CHECK(c.PredictedLod() == 1); }));
+    // 끊기: 자기 참조 pose와 자기 숨김(follower 때 HideBone은 무동작이었다)으로 돌아간다.
+    CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetLeaderPoseComponent(ObjectHandle{}));
+        auto arm = c.BoneComponentTransform(1);
+        REQUIRE(arm);
+        CHECK(NearPoint(arm.Value().translation, 20.0, 0.0, 0.0) && c.LeaderBoneMap().IsEmpty());
+        for (const rocks::BoneVisibility state : c.BoneVisibilityStates()) {
+            CHECK(state == rocks::BoneVisibility::Visible);
+        }
+    }));
+    CHECK(world.With<SkeletalMeshComponent>(leader, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.FollowerPoseComponents().Size() == 2);
+    }));
+    // leader 파괴: 해제가 follower 연결을 끊는다.
+    REQUIRE(world.DestroyComponent(leader));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    const ObjectHandle detached[] = {middle, rider};
+    for (const ObjectHandle handle : detached) {
+        CHECK(world.With<SkeletalMeshComponent>(handle, [](SkeletalMeshComponent& c) noexcept {
+            CHECK(c.LeaderPoseComponent().IsNull() && c.LeaderBoneMap().IsEmpty());
+        }));
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
 // 38.5절 bounds(UE CalcMeshBound·CalcBounds 손계산): 사본 없음 = 위치의 점, 사본 = 메시 bounds를
 // 옮기고 boundsScale을 곱한다, includeComponentLocationIntoBounds = 위치 상자(extent 1)와 합친다
 // (위치가 상자 안이면 그대로).

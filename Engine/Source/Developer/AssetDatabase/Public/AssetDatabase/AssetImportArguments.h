@@ -42,7 +42,9 @@ struct AssetImportTranslation {
 };
 
 // 번역기다. 예약 인자가 있거나, 예약 인자 없이 원본 하나(역할 DefaultImportSourceRole)를 주고
-// `--importer=`가 없을 때 명령이 부른다. reserved는 명령 줄 순서, sources는 명령이 준 원본(위치
+// `--importer=`가 없을 때 명령이 부른다. 에디터 세션도 새 임포트의 임포터를 고를 때 예약 인자 없이
+// 원본 하나(절대 OS 경로)와 빈 importer로 부른다(Docs/Design/RocksStrata 23장 STD51 — 세션은 절대
+// 경로만 받으므로 상대 경로 풀이가 없다). reserved는 명령 줄 순서, sources는 명령이 준 원본(위치
 // 인자 하나는 역할 source — 절대 경로로 푼 뒤), importer는 `--importer=` 값(없으면 빈 값)이다.
 // 반환: 사용법 위반이면 false(명령이 사용법을 쓰고 종료 코드 2), 아니면 true(바꿀 것이 없으면 out을
 // 비워 둔다). 오류: 할당 실패.
