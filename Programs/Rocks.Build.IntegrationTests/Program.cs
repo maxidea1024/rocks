@@ -10,6 +10,13 @@ if (args.Length != 0 && args[0] == "--output-lock-child")
     return await OutputInvocationLockTests.ChildAsync(args);
 }
 
+// 묶음 규칙 마이크 opt-in만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--package-microphone")
+{
+    PackageMicrophoneTests.Run();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--platform-path-header")
 {
     var native = await NativeToolchains.DiscoverAsync();
@@ -151,6 +158,7 @@ try
     await OutputInvocationLockTests.RunAsync();
     MetadataOutputTransactionTests.Run();
     MetadataLayoutTests.Run();
+    PackageMicrophoneTests.Run();
     TargetDefinitionsTests.Run();
     TestProgramsTests.Run();
     TargetKindRulesTests.Run();

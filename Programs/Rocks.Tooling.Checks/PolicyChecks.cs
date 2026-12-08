@@ -330,8 +330,11 @@ public static partial class PolicyChecks
         }
 
         bool platform = parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" or "IOS";
+        // Launch의 Android 액티비티 층(Private/Android — Launch.Build.cs가 Android에서만 빌드한다)은 looper pipe 같은 OS API를 쓴다
+        // (Docs/Design/AndroidPlatform.ko.md 3절, AudioSystem 3.57.45.7절).
         return (parts[2] == "Runtime" && parts[3] == "PlatformBase" && platform) ||
-               (parts[2] == "Developer" && parts[3] == "TestSupport" && platform);
+               (parts[2] == "Developer" && parts[3] == "TestSupport" && platform) ||
+               (parts[2] == "Runtime" && parts[3] == "Launch" && parts[5] == "Android");
     }
 
     // 플랫폼 진입점 매크로 헤더다(D3·D7). 진입 기호를 플랫폼마다 고르는 것이 이 헤더의 일이다.
