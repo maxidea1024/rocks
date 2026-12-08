@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/InputMetrics.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
@@ -55,7 +56,8 @@ const StyleBrush* Button::FocusOutlineBrush() const noexcept {
     return accent ? &FocusOutlineOnAccentStyle() : &FocusOutlineStyle();
 }
 
-Button::Button(Allocator& allocator) noexcept : Frame(allocator) {
+Button::Button(Allocator& allocator) noexcept
+    : Frame(allocator), themeAllocator_(allocator), themeName_(allocator) {
     // UE SButton의 ForegroundColor 기본값 UseStyle이다.
     (void)SetForegroundColor(ColorRef{ColorSource::Style});
     UpdatePadding();
@@ -124,34 +126,59 @@ Result<void> Button::SetStyle(const ButtonStyle& style) noexcept {
     auto applied = ApplyStyle(style);
     if (applied) {
         styleExplicit_ = true;
-        themeName_ = {};
+        themeName_.Clear();
         themeFallback_ = nullptr;
     }
 
     return applied;
 }
 
-Result<void> Button::SetThemeStyle(StringView name, const ButtonStyle& fallback) noexcept {
-    if (name.IsEmpty() || !IsValidStyle(fallback)) {
+Result<void> Button::SetThemeStyle(StringView name, ButtonStyleSource fallback,
+                                   ButtonThemePadding padding) noexcept {
+    if (name.IsEmpty() || !fallback) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto applied = ApplyStyle(FindStyle<ButtonStyle>(name, fallback));
+    const ButtonStyle style = ThemeVariant(FindStyle<ButtonStyle>(name, fallback()), padding);
+    if (!IsValidStyle(style)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이름을 먼저 복사해 둔다(실패하면 아무것도 바꾸지 않는다).
+    String copied(themeAllocator_);
+    if (auto assigned = copied.TryAssign(name); !assigned) {
+        return assigned;
+    }
+
+    auto applied = ApplyStyle(style);
     if (applied) {
         styleExplicit_ = false;
-        themeName_ = name;
-        themeFallback_ = &fallback;
+        themeName_ = Move(copied);
+        themeFallback_ = fallback;
+        themePadding_ = padding;
     }
 
     return applied;
 }
 
+ButtonStyle Button::ThemeVariant(const ButtonStyle& found, ButtonThemePadding padding) noexcept {
+    ButtonStyle style = found;
+    if (padding == ButtonThemePadding::Zero) {
+        style.normalPadding = {};
+        style.pressedPadding = {};
+    }
+
+    return style;
+}
+
 void Button::ApplyStyles(const UiHostServices& host) noexcept {
     if (themeFallback_) {
-        const ButtonStyle* style = host.FindStyle<ButtonStyle>(themeName_);
-        if (auto applied = ApplyStyle(style ? *style : *themeFallback_); !applied) {
+        const ButtonStyle* style = host.FindStyle<ButtonStyle>(themeName_.View());
+        if (auto applied =
+                ApplyStyle(ThemeVariant(style ? *style : themeFallback_(), themePadding_));
+            !applied) {
             Log::Warning(LogButton, "The '{Name}' button style could not be applied: {Error}",
-                         themeName_, ErrorCodeName(applied.Error()));
+                         themeName_.View(), ErrorCodeName(applied.Error()));
         }
 
         return;
@@ -159,7 +186,7 @@ void Button::ApplyStyles(const UiHostServices& host) noexcept {
 
     if (!styleExplicit_) {
         // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값으로 돌린다.
-        const ButtonStyle* style = host.FindStyle<ButtonStyle>("Button");
+        const ButtonStyle* style = host.FindStyle<ButtonStyle>(ButtonStyleName);
         (void)ApplyStyle(style ? *style : DefaultButtonStyle());
     }
 }

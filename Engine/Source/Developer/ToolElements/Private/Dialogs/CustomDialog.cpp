@@ -239,7 +239,7 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
              }
          })});
     if (built && source.primary) {
-        built = button.Value()->SetThemeStyle(PrimaryButtonStyleName, PrimaryButtonStyle());
+        built = button.Value()->SetThemeStyle(PrimaryButtonStyleName, PrimaryButtonStyle);
     }
 
     if (built && !source.toolTip.IsEmpty()) {

@@ -1,0 +1,50 @@
+// 화면 AO CS 둘의 공용 식이다(Docs/Design/Renderer 30.4절 RS7c — UE PostProcessAmbientOcclusionCommon.ush). UE는
+// point 샘플러(SF_Point·clamp, 무작위는 wrap)로 읽는다. 여기서는 같은 texel을 정수 Load로 고른다(floor(uv × 크기)를
+// [0, 크기 − 1]로 자름 — HZB R32F는 GLES에서 필터 불가 형식이라 샘플러를 쓸 수 없다). CPU 참조
+// Renderer/AmbientOcclusion.cpp가 같은 순서로 float 계산한다.
+#pragma once
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/AmbientOcclusionParameters.rsh"
+
+// setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)과 0 나눗셈 방지 초기값(UE 0.0001)이다.
+static const float AoDepthScale = 131072.0;
+static const float AoWeightEpsilon = 0.0001;
+// group 한 변(8×8 — quad 2×2를 groupshared로 맞춘다)이다.
+#define AO_GROUP_SIDE 8
+
+// device Z → view 깊이다(UE ConvertFromDeviceZ — View.invDeviceZToWorldZTransform).
+float AoConvertFromDeviceZ(float deviceZ) {
+    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
+           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+}
+
+// point·clamp 표본의 texel이다.
+int2 AoPointTexel(float2 uv, int2 size) {
+    return clamp(int2(floor(uv * float2(size))), int2(0, 0), size - int2(1, 1));
+}
+
+int2 AoDepthSize() {
+    uint width = 0u;
+    uint height = 0u;
+    sceneDepth.GetDimensions(width, height);
+    return int2(width, height);
+}
+
+int2 AoColorSize(Texture2D<float4> colors) {
+    uint width = 0u;
+    uint height = 0u;
+    colors.GetDimensions(width, height);
+    return int2(width, height);
+}
+
+// GBuffer A 법선(× 2 − 1, 정규화 안 함)이다.
+float3 AoGBufferNormal(float2 uv) {
+    const int2 size = AoColorSize(gbufferA);
+    return gbufferA.Load(int3(AoPointTexel(uv, size), 0)).xyz * 2.0 - 1.0;
+}
+
+// 장면 깊이(view, cm)다.
+float AoSceneDepth(float2 uv) {
+    return AoConvertFromDeviceZ(sceneDepth.Load(int3(AoPointTexel(uv, AoDepthSize()), 0)));
+}

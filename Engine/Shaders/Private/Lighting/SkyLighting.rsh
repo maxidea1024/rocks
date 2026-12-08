@@ -110,14 +110,19 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
     return specularColor * ab.x + saturate(SkyLightingF90Scale * specularColor.g) * ab.y;
 }
 
-// Deferred(UE movable sky light 경로) sky 기여다. ao는 GBuffer AO(화면 AO는 RS7c — 지금 1)다.
-// P·svPosition·viewDepth는 반사 capture 합성 입력이다(30.3절 RS7b3 — UE ReflectionEnvironmentPixelShader:
-// 시작 알파 = specular occlusion, off-specular 방향, 결과 × EnvBRDF).
+// Deferred(UE movable sky light 경로) sky 기여다. gbufferAo는 GBuffer AO, screenAo는 화면 AO(30.4절 RS7c1 — 꺼지면
+// 1)다. diffuse는 min(GBuffer AO, 화면 AO)(UE GetSkyLightVisibilityData OcclusionCombineMode 0), specular occlusion·반사
+// 합성의 AO는 곱(UE ReflectionEnvironment — GBufferAO × AmbientOcclusion)이다. P·svPosition·viewDepth는 반사 capture
+// 합성 입력이다(30.3절 RS7b3 — UE ReflectionEnvironmentPixelShader: 시작 알파 = specular occlusion, off-specular
+// 방향, 결과 × EnvBRDF).
 float3 DeferredSkyLighting(float3 normal, float3 cameraVector, float3 diffuseColor, float3 specularColor,
-                           float roughness, float ao, float3 P, float4 svPosition, float viewDepth) {
+                           float roughness, float gbufferAo, float screenAo, float3 P, float4 svPosition,
+                           float viewDepth) {
     const bool sky = SkyLightingPresent();
-    const float3 diffuse =
-        sky ? ao * SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor : float3(0.0, 0.0, 0.0);
+    const float ao = gbufferAo * screenAo;
+    const float3 diffuse = sky ? min(gbufferAo, screenAo) * SkyLightingShDiffuse(normal) * skyLightColor.rgb *
+                                     diffuseColor
+                               : float3(0.0, 0.0, 0.0);
     const float noV = saturate(dot(normal, cameraVector));
     const float3 reflection = SkyLightingOffSpecularPeak(
         normal, 2.0 * dot(cameraVector, normal) * normal - cameraVector, roughness);

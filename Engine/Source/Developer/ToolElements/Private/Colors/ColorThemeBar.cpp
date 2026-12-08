@@ -819,7 +819,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
     // UE SThemeColorBlock 툴팁: 큰 견본, 레이블(있으면), R·G·B | H·S·V, A(알파를 쓸 때).
     const LinearColor hsv = ShownColor(index);
     const LinearColor rgb = HsvToLinearColor(hsv);
-    const float fontSize = DefaultToolTipStyle().text.font.size;
+    const float fontSize = ToolTipTextSize(*this);
     const auto line = [&](StringView name, float value) noexcept -> Result<SharedPtr<TextLabel>> {
         char digits[ColorToolTipNumberCapacity] = {};
         StringBuilder<> text(allocator_);

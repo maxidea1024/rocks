@@ -284,7 +284,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = filters_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        built = filters_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (built) {

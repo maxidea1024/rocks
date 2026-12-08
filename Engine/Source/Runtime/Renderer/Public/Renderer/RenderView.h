@@ -6,6 +6,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -100,5 +101,14 @@ ROCKS_RENDERER_API shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) no
 // double 값을 상위·하위 float로 나눈다(high = float(v), low = float(v − high) — UE FDFScalar).
 ROCKS_RENDERER_API void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
                                          shader::ShaderFloat3& low) noexcept;
+
+// device Z → view 깊이 변환(UE CreateInvDeviceZToWorldZTransform — SceneView.cpp:498)이다. 원근
+// (M33 < 1)은 (0, 0, 1/M32, M22/M32 − 1e-13)(M32가 0이면 1e-8), 직교는 (1/M22, −M32/M22 + 1, 0,
+// 1)이다(계산은 UE처럼 float). 예: constants.invDeviceZToWorldZTransform =
+// ToShader(…(view.viewToClip)).
+ROCKS_RENDERER_API Vec4 ComputeInvDeviceZToWorldZTransform(const Mat4d& viewToClip) noexcept;
+
+// 그 변환으로 device Z를 view 깊이로 바꾼다(UE ConvertFromDeviceZ — float).
+ROCKS_RENDERER_API float ConvertFromDeviceZ(float deviceZ, const Vec4& transform) noexcept;
 
 } // namespace rocks::render

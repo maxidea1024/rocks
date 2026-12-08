@@ -13,6 +13,26 @@ namespace rocks::ui {
 
 namespace {
 
+// 그릴 수 없는 대체 스타일이다(왼쪽 여백 음수).
+const ButtonStyle& NegativePaddingButtonStyle() noexcept {
+    static const ButtonStyle style = []() noexcept {
+        ButtonStyle made = SimpleButtonStyle();
+        made.normalPadding = {-1, 0, 0, 0};
+        return made;
+    }();
+    return style;
+}
+
+// 처음에는 어느 집합에도 없는 테마 이름이다.
+constexpr StringView LateButtonStyleName = "Test.LateButton";
+
+// 보통·눌림 여백을 지운 스타일이다(ButtonThemePadding::Zero 기대값).
+ButtonStyle WithoutPadding(ButtonStyle style) noexcept {
+    style.normalPadding = {};
+    style.pressedPadding = {};
+    return style;
+}
+
 // 물려받은 전경색으로 상자 하나를 그린다(레이블 대역).
 class ForegroundProbe final : public Element {
     ROCKS_UI_ELEMENT(ForegroundProbe, Element)
@@ -180,8 +200,8 @@ TEST(UiFramework_ButtonThemeStyleFollowsNamedStyle) {
     Button& button = *made.Value();
     StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
     REQUIRE(core);
-    CHECK(button.SetThemeStyle({}, SimpleButtonStyle()).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(button.SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle()));
+    CHECK(button.SetThemeStyle({}, SimpleButtonStyle).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(button.SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle));
     CHECK(button.GetStyle() == SimpleButtonStyle());
 
     Application application(allocator);
@@ -208,6 +228,68 @@ TEST(UiFramework_ButtonThemeStyleFollowsNamedStyle) {
     application.BeginFrame();
     REQUIRE(application.UpdatePaintCache(viewport, 1));
     CHECK(button.GetStyle() == PrimaryButtonStyle());
+    application.Shutdown();
+}
+
+// SetThemeStyle의 대체·여백 규칙과 실패 규칙이다(Docs/Design/UiToolkit 42.7절 UWS3c2): null·그릴 수
+// 없는 대체는 InvalidArgument이고 아무것도 바꾸지 않는다. 활성 집합에 없으면 대체, 나중에 등록되면
+// 따른다. Zero는 여백을 지운다. 붙은 뒤 테마 항목이 그릴 수 없게 되면 옛 스타일을 지킨다.
+TEST(UiFramework_ButtonThemeStyleFallbackPaddingAndFailures) {
+    SystemAllocator allocator;
+    auto made = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(made && registry);
+    Button& button = *made.Value();
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    const ButtonStyle before = button.GetStyle();
+    CHECK(button.SetThemeStyle(SimpleButtonStyleName, nullptr).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(button.SetThemeStyle(SimpleButtonStyleName, NegativePaddingButtonStyle).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(button.GetStyle() == before);
+
+    REQUIRE(button.SetThemeStyle(LateButtonStyleName, SimpleButtonStyle, ButtonThemePadding::Zero));
+    CHECK(button.GetStyle() == WithoutPadding(SimpleButtonStyle()));
+    Application application(allocator);
+    application.SetStyleRegistry(registry.Value());
+    REQUIRE(application.SetAppStyle(CoreStyleName));
+    application.SetRoot(made.Value());
+    const Geometry viewport = Geometry::Root({100, 40}, {});
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    // 활성 집합에 없으면 대체 스타일이다(여백은 지운다).
+    CHECK(button.GetStyle() == WithoutPadding(SimpleButtonStyle()));
+
+    // 나중에 등록된 항목을 따른다(여백은 지운다).
+    ButtonStyle themed = PrimaryButtonStyle();
+    themed.normalPadding = {9, 2, 9, 2};
+    REQUIRE(core->Set<ButtonStyle>(LateButtonStyleName, themed));
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == WithoutPadding(themed));
+
+    // Keep으로 다시 붙이면 여백도 따른다.
+    REQUIRE(button.SetThemeStyle(LateButtonStyleName, SimpleButtonStyle));
+    CHECK(button.GetStyle() == themed);
+
+    // 테마 항목이 그릴 수 없게 되면 옛 스타일을 지킨다(Warning).
+    ButtonStyle broken = themed;
+    broken.normalPadding = {-1, 2, 9, 2};
+    REQUIRE(core->Set<ButtonStyle>(LateButtonStyleName, broken));
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == themed);
+    CHECK(button.SetThemeStyle(LateButtonStyleName, SimpleButtonStyle).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(button.GetStyle() == themed);
+
+    // 고쳐지면 다시 따른다(이름은 실패한 호출에도 그대로다).
+    themed.normalPadding = {5, 2, 5, 2};
+    REQUIRE(core->Set<ButtonStyle>(LateButtonStyleName, themed));
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == themed);
     application.Shutdown();
 }
 
