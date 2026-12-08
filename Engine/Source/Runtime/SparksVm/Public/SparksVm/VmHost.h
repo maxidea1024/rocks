@@ -47,6 +47,18 @@ struct VmBindRequest {
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는
 // Field·Context·Literal 값의 배치다(Context는 Ref 1 slot이어야 한다 — 링크가 본다).
+// 이벤트·필드의 정규 key다(SparksRuntime 2.3절): 선언한 모듈의 경로(엔진 선언은 빈 글자)와
+// `Class.Member` 이름. 모듈 사이에서 같은 선언은 같은 key다. host가 묶은 엔진 Event는 host가 준
+// key다(VmHostBinding::eventKey).
+struct VmEventKey {
+    StringView path;
+    StringView name;
+
+    bool operator==(const VmEventKey& other) const noexcept {
+        return path == other.path && name == other.name;
+    }
+};
+
 struct VmHostBinding {
     uint64 id = 0;
     uint8 bank = 0;
@@ -56,20 +68,13 @@ struct VmHostBinding {
     uint16 offset = 0;
     // 엔진 struct 타입(Type)의 bank별 slot 수(0이면 struct가 아니다 — 객체·enum 타입).
     uint16 structSlots[BytecodeBankCount] = {};
+    // 엔진 Event 참조의 정규 key다(ScriptRuntime 13장 d1-D2 — name이 비지 않아야 한다). 글자는 host
+    // 저장소에 있고 링크한 모듈·그 모듈이 낸 항목보다 오래 산다. VM은 그 참조의 대조 key를 이것으로
+    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key).
+    VmEventKey eventKey;
 };
 
 class VmLinkedModule;
-
-// 이벤트·필드의 정규 key다(SparksRuntime 2.3절): 선언한 모듈의 경로(엔진 선언은 빈 글자)와
-// `Class.Member` 이름. 모듈 사이에서 같은 선언은 같은 key다.
-struct VmEventKey {
-    StringView path;
-    StringView name;
-
-    bool operator==(const VmEventKey& other) const noexcept {
-        return path == other.path && name == other.name;
-    }
-};
 
 // 가상 호출의 대상이다(6.5절): Sparks 함수(링크된 모듈과 함수 번호) 또는 native(묶음 번호).
 struct VmVirtualTarget {
@@ -233,6 +238,17 @@ public:
     // 초안을 생존 검사에 넘기지 않는다) 같은 index에 같은 값이어야 한다(두 번 캡처 비교). 0이면
     // NEWC가 ContractViolation이다(캡처는 NeedsInit). VM을 다시 부르지 않고 할당하지 않는다.
     virtual uint64 ComponentDraftHandle(uint32 index) noexcept;
+
+    // ---- ScriptRuntime 13장 EI3d1(d1-D3) — 기본 구현은 성공·아무것도 하지 않는다. ----
+    // host가 묶은 엔진 Event 참조(binding — Bind 결과 id)의 연결 하나가 생겼다: publisher의 그
+    // 이벤트를 구독 instance 하나의 handler 하나가 듣는다(key는 정규 key). 연결 하나에 이것과
+    // OnEventDisconnected가 한 번씩이다(host가 센다). 실패는 할당 실패만이고 그 연결은 만들어지지
+    // 않는다(발행자가 빌려졌거나 죽은 상황은 host가 받아 둔다). VM을 다시 부르지 않는다.
+    virtual Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+                                          const VmEventKey& key) noexcept;
+    // 그 연결 하나가 없어졌다(원천 변경·Detach·격리 구독자·reload 확정·CloseSession·
+    // DisconnectPublisher). VM을 다시 부르지 않는다.
+    virtual void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

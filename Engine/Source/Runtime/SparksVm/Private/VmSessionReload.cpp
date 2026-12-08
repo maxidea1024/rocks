@@ -1457,14 +1457,28 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         modules_[slots[pair]] = plan.entries_[pair].fresh;
     }
 
+    // host 이벤트 통지(ScriptRuntime 13장 d1-D3): 제거 통지는 확정까지 미루고(용량은 지금 확보 —
+    // 제거되는 것은 reload 전 연결뿐이다), 이번 reload의 더하기 통지는 되돌리기가 해제하도록
+    // 적는다.
+    usize hostConnections = 0;
+    for (const Connection& connection : connections_) {
+        hostConnections += connection.binding != 0 ? 1 : 0;
+    }
+
+    deferredRemovals_.Clear();
+    reloadAdds_.Clear();
+    const bool noticesReserved =
+        static_cast<bool>(deferredRemovals_.TryEnsureCapacity(hostConnections));
+    deferEventRemovals_ = noticesReserved;
     // 연결의 module·handler·key 교체(순서 유지 — K8), 삭제된 handler의 연결은 지운다.
     usize kept = 0;
-    for (usize at = 0; at < connections_.Size(); ++at) {
+    for (usize at = 0; at < connections_.Size() && noticesReserved; ++at) {
         Connection connection = connections_[at];
         const usize pair = pairOf(connection.module);
         if (pair < pairs) {
             const uint32 handler = plan.entries_[pair].handlerMap[connection.handler];
             if (handler == NoBytecodeIndex) {
+                NoteConnectionRemoved(connection);
                 continue;
             }
 
@@ -1476,11 +1490,15 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         connections_[kept++] = connection;
     }
 
-    static_cast<void>(connections_.TryResize(kept));
+    if (noticesReserved) {
+        static_cast<void>(connections_.TryResize(kept));
+    }
+
     // ---- 연결 다시 풀기: 남는 발행자는 순서 유지, 새 `on`·새 발행자는 끝(K8) ----
     const uint64 dropped = droppedConnections_;
     const uint64 order = nextOrder_; // 되돌리기에 복원(LC7b 리뷰 3)
-    Result<void> connected = Result<void>::Success();
+    Result<void> connected =
+        noticesReserved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
     for (usize at = 0; at < moving.Size() && connected; ++at) {
         const Instance& instance = instances_[moving[at].instance];
         if (instance.enabled && !instance.isolated) {
@@ -1495,7 +1513,15 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     }
 
     if (!connected) {
-        // 되돌리기: 연결 표(capacity는 사본 이상)·거부 수·session 모듈·저장소를 원래대로.
+        // 되돌리기: 연결 표(capacity는 사본 이상)·거부 수·session 모듈·저장소를 원래대로. host
+        // 통지는 미룬 제거를 버리고 이번 더하기만 해제한다(host 수가 reload 전과 같다 — d1-D3).
+        deferEventRemovals_ = false;
+        deferredRemovals_.Clear();
+        for (const EventNotice& notice : reloadAdds_) {
+            host_->OnEventDisconnected(notice.publisher, notice.binding);
+        }
+
+        reloadAdds_.Clear();
         connections_.Clear();
         static_cast<void>(connections_.TryAppend(savedConnections.View()));
         droppedConnections_ = dropped;
@@ -1513,6 +1539,13 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     }
 
     // ---- 확정(실패 없음) ----
+    deferEventRemovals_ = false;
+    for (const EventNotice& notice : deferredRemovals_) {
+        host_->OnEventDisconnected(notice.publisher, notice.binding);
+    }
+
+    deferredRemovals_.Clear();
+    reloadAdds_.Clear();
     VmReloadReport report;
     report.modules = static_cast<uint32>(pairs);
     for (const VmReloadPlan::Entry& entry : plan.entries_) {

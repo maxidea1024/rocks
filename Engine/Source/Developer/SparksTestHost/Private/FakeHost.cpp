@@ -255,6 +255,23 @@ static bool FakeDescribe(const Compilation& compilation, StringView text,
 
 Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& request,
                                      StringBuilderBase& reason) noexcept {
+    // 엔진 Event(ScriptRuntime 13장 d1-D2): 묶음 번호와 정규 key만 준다. key 글자는 참조 이름
+    // 그대로다(모듈 문자열 표 — 실행기가 모듈을 시험 끝까지 쥔다). 연결 통지는 받지 않는다(golden의
+    // `emit #n.Event(...)`는 Emit으로 들어온다). 번호는 0이 아니어야 하므로 표 번호 + 1이다.
+    if (request.kind == BytecodeRefKind::Event) {
+        FakeBinding event(*allocator_);
+        event.kind = request.kind;
+        if (!event.name.TryAssign(request.name) ||
+            !bindings_.TryPushBack(static_cast<FakeBinding&&>(event))) {
+            return Result<VmHostBinding>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        VmHostBinding result;
+        result.id = bindings_.Size();
+        result.eventKey.name = request.name;
+        return Result<VmHostBinding>::Success(result);
+    }
+
     FakeBinding binding(*allocator_);
     binding.kind = request.kind;
     StringView owner;
