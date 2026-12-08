@@ -34,9 +34,9 @@ constexpr rocks::usize EngineDirectoryBytes = 4096;
 // 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
 // Docs/Design/RocksStrata 16.12절).
 constexpr rocks::StringView GraphicsArgument = "--graphics=";
-// 플랫폼 기본 backend다(Windows D3D11, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
+// 플랫폼 기본 backend다(Windows D3D12, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
 constexpr rocks::graphics::Backend DefaultGraphicsBackend =
-    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D11 : rocks::graphics::Backend::Vulkan;
+    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D12 : rocks::graphics::Backend::Vulkan;
 
 // Output Log 패널이 쥐는 최근 로그 건수다(Docs/Design/RocksStrata 21장 STD38 — 가장 오래된 것부터
 // 덮는다).
