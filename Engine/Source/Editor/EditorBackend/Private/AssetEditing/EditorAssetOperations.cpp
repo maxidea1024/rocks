@@ -883,7 +883,7 @@ StringView TouchedPath(const AssetOperationStep& step, bool undo) noexcept {
 } // namespace
 
 void EditorAssetSession::FinishFailedReplay(AssetOperationRecord& record, usize index,
-                                            const Result<void>& failed, bool undo,
+                                            const Result<void>& failed, bool undo, bool inOpposite,
                                             AssetOperationReport& report) noexcept {
     // 실패한 단계를 알린다(Core가 경로를 비웠으면 그 단계가 손대는 경로).
     if (report.path.IsEmpty()) {
@@ -903,10 +903,20 @@ void EditorAssetSession::FinishFailedReplay(AssetOperationRecord& record, usize 
                  ErrorCodeName(failed.Error()));
     history_.RemoveStep(record, index);
     report.droppedStep = true;
-    if (record.steps.IsEmpty()) {
-        history_.Drop(record);
-        report.droppedRecord = true;
+    if (!record.steps.IsEmpty()) {
+        // 단계를 빼서 기록이 끝까지 되돌려졌거나(undo) 다시 해졌으면(redo) 반대 목록으로 옮긴다 —
+        // 다음 Ctrl+Z·Ctrl+Y가 할 일 없이 옮기기만 하지 않게(자리는 Reserve가 잡았다).
+        if (!inOpposite && undo && record.applied == 0) {
+            history_.MoveUndoTopToRedo();
+        } else if (!inOpposite && !undo && record.IsApplied()) {
+            history_.MoveRedoTopToUndo();
+        }
+
+        return;
     }
+
+    history_.Drop(record);
+    report.droppedRecord = true;
 }
 
 Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteMode mode) noexcept {
@@ -946,7 +956,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         const usize index = record->applied - 1;
         AssetOperationStep& step = record->steps[index];
         if (auto done = UndoStep(step, mode, peers.View(), report); !done) {
-            FinishFailedReplay(*record, index, done, true, report);
+            FinishFailedReplay(*record, index, done, true, inRedo, report);
             return done;
         }
 
@@ -1007,7 +1017,7 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
         const usize index = record->applied;
         AssetOperationStep& step = record->steps[index];
         if (auto done = RedoStep(step, mode, peers.View(), report); !done) {
-            FinishFailedReplay(*record, index, done, false, report);
+            FinishFailedReplay(*record, index, done, false, inUndo, report);
             return done;
         }
 
