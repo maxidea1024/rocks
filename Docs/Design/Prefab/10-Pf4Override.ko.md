@@ -4,7 +4,7 @@
 
 ## 13. PF4 구현 명세
 
-기준일 2026-12-08(개정 6, PF4b 구현 반영 — 13.12절). 5.2절 PF4 행과 3.5·3.7절(override 몫)을 구현 단위로 내린다. 3.5·3.7·3.8·3.11절과 다르면 이 장이 정본이다(13.2절 결정). 근거 코드는 2026-12-08 `feature/engine-runtime`(28d51ddf9)이다.
+기준일 2026-12-08(개정 7, PF4c 구현 반영 — 13.12절). 5.2절 PF4 행과 3.5·3.7절(override 몫)을 구현 단위로 내린다. 3.5·3.7·3.8·3.11절과 다르면 이 장이 정본이다(13.2절 결정). 근거 코드는 2026-12-08 `feature/engine-runtime`(28d51ddf9)이다.
 
 ### 13.1 범위
 
@@ -39,29 +39,29 @@ ROCKS_STRUCT() struct PrefabValueOverride {
     ROCKS_PROPERTY() uint32 address = 0;         // 주소 번호(1부터)
     ROCKS_PROPERTY() Array<Guid> path;           // 단위 경로(필드 ID 사슬)
     ROCKS_PROPERTY() uint32 wireType = 0;        // 단위 값 WireType
-    ROCKS_PROPERTY() Array<uint8> payload;       // 단위 값(참조 = 주소 번호 U32, 0 = null)
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> payload; // 단위 값(참조 = 주소 번호 U32, 0 = null)
 };
 ROCKS_STRUCT() struct PrefabKeyOverride {
     ROCKS_PROPERTY() uint32 address = 0;
     ROCKS_PROPERTY() Array<Guid> path;           // Set·단일 값 Map 필드까지의 사슬
     ROCKS_PROPERTY() uint32 keyKind = 0;         // ValueKind(PathKey 정규형 — PropertyPathSchema.h:24-35)
-    ROCKS_PROPERTY() Array<uint8> key;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> key;
     ROCKS_PROPERTY() bool removed = false;       // 참이면 key 제거(값 칸은 빈다)
     ROCKS_PROPERTY() uint32 valueWireType = 0;   // Map 값(Set은 0)
-    ROCKS_PROPERTY() Array<uint8> value;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> value;
 };
-ROCKS_ENUM() enum class PrefabAddedNodeKind : uint8 { Object, DeclaredSubobject };
+ROCKS_ENUM() enum class PrefabAddedNodeKind : uint8 { Object = 0, DeclaredSubobject = 1 };
 ROCKS_STRUCT() struct PrefabAddedNode {
     ROCKS_PROPERTY() PrefabAddedNodeKind kind = PrefabAddedNodeKind::Object;
     ROCKS_PROPERTY() uint32 parent = 0;          // Outer 주소 번호(최상위 추가 Actor는 0). 선언 subobject면 소유 노드
     ROCKS_PROPERTY() Guid subobject;             // 선언 subobject의 SubobjectGuid(Object는 0)
-    ROCKS_PROPERTY() TypeId type;                // Object만(선언 subobject는 소유 클래스가 정한다 — 0)
+    ROCKS_PROPERTY() Guid type;                  // TypeId. Object만(선언 subobject는 소유 클래스가 정한다 — 0)
     ROCKS_PROPERTY() Name name;                  // Object Component의 이름(Actor·선언 subobject는 None)
     ROCKS_PROPERTY() uint32 schemaVersion = 0;
-    ROCKS_PROPERTY() Array<uint8> record;        // 전부 저장 Record(참조 = 주소 번호, 소유 목록 필드 없음)
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> record; // 전부 저장 Record(참조 = 주소 번호, 소유 목록 필드 없음)
 };
 ROCKS_STRUCT() struct PrefabTypeVersion {
-    ROCKS_PROPERTY() TypeId type;
+    ROCKS_PROPERTY() Guid type;                  // TypeId
     ROCKS_PROPERTY() uint32 version = 0;
 };
 ROCKS_STRUCT() struct PrefabOverrideSet {
@@ -76,9 +76,11 @@ ROCKS_STRUCT() struct PrefabOverrideSet {
 ```
 
 - **선언 subobject 추가 노드**: 추가 노드(Object)가 가진 선언 subobject는 그 노드를 만들 때 instancing이 저절로 만든다. 그래서 따로 만들지 않고 `{kind DeclaredSubobject, parent = 소유 추가 노드, subobject}`로 묶기만 한다(graph 노드 종류 1과 같은 규칙 — 10.4절). Record는 만든 subobject 위에 적용한다.
-- **정렬·결정성**: `values`·`keys`는 (주소, 사슬 사전 순, key byte) 순, `removed`는 오름차순, `typeVersions`는 TypeId 순, `added`는 수집 순(13.7절)이다. 같은 인스턴스 상태면 같은 byte다.
-- **검증** `ValidatePrefabOverrideSet(set, types)`(spawn 전·로드 뒤): `archetypeNodes ≤ addresses` 수, `added` 수 = `addresses` 수 − `archetypeNodes`, 주소 NodeGuid 0·중복 없음(`PrefabDuplicateNodeGuid`), 항목 주소 번호 1..주소 수, 같은 (주소, 사슬) 값 항목 하나·같은 (주소, 사슬, key) key 항목 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두인 값 항목 쌍 거부(struct 통째 + 그 멤버), 같은 필드의 값 항목과 key 항목 공존 거부(3.5절 — 저장이 key 항목을 지운다, 로드가 보면 손상), 빈 사슬 거부, 추가 노드 부모는 0(Object Actor만) 또는 자기보다 앞 주소, DeclaredSubobject는 부모가 0이 아니고 subobject가 0이 아님·Object는 type이 0이 아님, `removed`는 원형 노드 번호만, payload 안 참조 번호 범위는 적용 때 본다(13.6절), 한도. 어기면 `InvalidArgument`(로드 경로는 `CorruptPackage`)·`PrefabOverridePathInvalid`.
-- **한도**(`PrefabLimits.h` — 3.8절 이름·값 그대로): `MaxPrefabOverrides`(값 + key + 추가 + 삭제 항목 합 65536), `MaxPrefabOverrideAddresses`(65536), `MaxPrefabOverrideValueBytes`(항목 payload·추가 노드 Record 1 MiB), `MaxPrefabOverrideSetBytes`(집합 전체 byte 64 MiB). 넘으면 `CapacityExceeded`·`PrefabOverrideLimit`.
+배열 필드는 모두 `MaxElements = 65536`(`MaxPrefabOverrides`·`MaxPrefabOverrideAddresses`와 같다), byte 칸(`payload`·`key`·`value`·`record`)은 `MaxElements = 1048576`(`MaxPrefabOverrideValueBytes`)이다. 리플렉션 TypeId 칸은 `Guid`로 둔다(`TypeId`는 `Guid` 별칭).
+
+- **정렬·결정성**: `values`는 (주소, 사슬 사전 순 — Guid는 high·low 순), `keys`는 (주소, 사슬, `keyKind`, key byte 사전 순) 순, `removed`는 오름차순, `typeVersions`는 TypeId 순, `added`는 수집 순(13.7절)이다. 같은 인스턴스 상태면 같은 byte다.
+- **검증** `ValidatePrefabOverrideSet(allocator, set, source, failure)`(spawn 전·로드 뒤 — `source`는 `Caller`·`Loaded`, `allocator`는 NodeGuid 중복 검사 임시 버퍼): 원형·타입 등록은 보지 않는다(주소 대응·payload 안 참조 번호 범위·경로 해석·타입 버전 비교는 spawn이 본다 — 13.6절. 그래서 명세 첫 판의 `types` 인자는 두지 않는다). 검사 순서: 한도 → `archetypeNodes ≤ addresses` 수, `added` 수 = `addresses` 수 − `archetypeNodes`, `instancePath` 비어 있음 → 주소 NodeGuid 0·중복 → 값 항목(주소 번호 1..주소 수, 빈 사슬·`MaxPropertyPathSteps` 초과 사슬·필드 ID 0 거부(길이 상한이 사슬 비교·공존 탐색을 상수 비용으로 묶는다 — `MakeUnitRecord`와 같은 상한), `wireType`이 알려진 WireType, 정렬·같은 (주소, 사슬) 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두인 쌍 거부 — struct 통째 + 그 멤버) → key 항목(주소·사슬 같은 규칙, `keyKind`가 Map 키 종류이고 `key`가 그 PathKey 정규형(`ReadPathKey`), `removed`면 값 칸 빔, `valueWireType` 0이면 `value` 빔(0이 아니면 알려진 WireType — 빈 String처럼 빈 값은 있으므로 반대 방향은 보지 않는다), 정렬·같은 (주소, 사슬, keyKind, key) 하나) → 값·key 공존(같은 주소에서 값 사슬과 key 사슬이 같거나 한쪽이 다른 쪽의 접두면 거부 — 3.5절: 저장이 key 항목을 지운다, 로드가 보면 손상) → 추가 노드(Object는 type 0 아님·subobject 0·parent가 0 또는 자기보다 앞 주소, DeclaredSubobject는 parent가 자기보다 앞 **추가 Object 노드**·subobject 0 아님·type 0·name None·같은 (parent, subobject) 하나, 알 수 없는 kind 거부) → `removed`(원형 노드 번호 1..archetypeNodes, 오름차순·중복 없음) → `typeVersions`(type 0 아님, TypeId 오름차순·중복 없음). 오류: NodeGuid 0·중복은 `PrefabDuplicateNodeGuid`(Caller `InvalidArgument`, Loaded `CorruptData`), 그 밖의 규칙 위반은 Caller `InvalidArgument`·`PrefabOverridePathInvalid`, Loaded `CorruptData`·`CorruptPackage`, 할당 실패 `OutOfMemory`(진단 None).
+- **한도**(`PrefabLimits.h` — 3.8절 이름·값 그대로): `MaxPrefabOverrides`(값 + key + 추가 + 삭제 항목 합 65536), `MaxPrefabOverrideAddresses`(65536), `typeVersions` 수도 `MaxPrefabOverrides` 이하(배열 `MaxElements`와 같다 — 저장에서 처음 드러나지 않게), `MaxPrefabOverrideValueBytes`(값 payload·key·Map 값·추가 노드 Record 하나 1 MiB), `MaxPrefabOverrideSetBytes`(집합 내용 byte 합 64 MiB — byte 칸 길이 + Guid 16·u32 4·bool 1로 센다. `Name`은 NamePool 항목이라 세지 않는다). 형식 검사보다 먼저 보고 출처와 무관하게 `CapacityExceeded`·`PrefabOverrideLimit`이다.
 
 ### 13.4 Core 보강(PF4a1·PF4a2·PF4f)
 
@@ -157,6 +159,7 @@ PF4a1 → PF4a2 → PF4b → PF4c → PF4d → PF4e → PF4f. PF4d 시험은 손
 
 ### 13.12 개정 기록
 
+- 개정 7(2026-12-08): PF4c 구현 반영 — 검증 API는 `(allocator, set, source, failure)`(원형·타입은 spawn이 보므로 `types` 인자 없음, 출처 `PrefabOverrideSource`가 오류 코드를 고름), key 정렬에 `keyKind` 포함, 검사 순서·DeclaredSubobject 부모는 추가 Object 노드·name None, 한도는 형식 검사보다 먼저이고 내용 byte 합 셈법(`Name` 제외)·`typeVersions` 수, 사슬 길이 `MaxPropertyPathSteps`(리뷰 — 제곱 비용), `valueWireType` 규칙은 한 방향, TypeId 칸은 `Guid`, 배열 `MaxElements`, 새 진단 코드 등록(AS 4.6절 개정 21 — `PrefabReferenceToRemovedNode`만 경고).
 - 개정 6(2026-12-08): PF4b 구현 반영 — 삭제 Required 참조는 Required 검사의 `RequiredMissing` 진단(spawn hook이 실패로 바꾼다), 선언 subobject 노드 직접 표지 InvalidArgument, `GraphNodeSummary::removed`, 목록 null 정리는 `subobjectListField`만 있는 타입에도 부르고 World `AdoptLevel` 정리는 graph 밖 입력 방어로 남김, `AppendToSubobjectList` 오류 목록(중복·StaleHandle)과 Registry `GetOuterChecked`, WorldBody 타입 표 행 판정 완화.
 - 개정 5(2026-12-08): PF4a2 구현 반영 — `ApplyPartialRecord`는 임시 allocator와 `PartialRecordOptions`(한도·정책·hooks)를 받고 staged 판정·schema·버전·Transient·필터 오류를 그래프 로드와 맞춤, 참조는 1단계 콜백 + `AcquireType` 형식 확인 기록·2단계 소비(건너뛰는 값은 콜백 없음, 죽은 weak는 null), 2단계 실패는 트랜잭션 고정, 다른 Registry 대상은 weak도 WrongContext(리뷰), `MakeUnitRecord`는 allocator·`skippedFlags`를 받아 `UnitRecord{skipped, record}`를 돌려줌, 시험 fixture `PartialRecordFixture`(참조 Atomic struct·ObjectRefArray).
 - 개정 4(2026-12-08): PF4a1 구현 반영 — 노드 Record는 `ReadGraphNodeTable` 항목의 `record`(함수 하나 더 두지 않음), 단위 조회 API는 `ObjectRecord.h`, `SoftEntityId` 정규화는 Core가 World 타입을 모르므로 인코딩 콜백 대신 Record byte 다시 쓰기(`RewriteRecordGuids`), `EncodeObjectRecord` 옵션(`skipFields`·`events`).

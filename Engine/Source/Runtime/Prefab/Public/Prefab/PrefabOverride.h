@@ -1,0 +1,187 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/Compiler.h>
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Meta/Annotations.h>
+
+// 프리팹 인스턴스 override 집합 형식이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.3절 PF4c — UE
+// 인스턴스 property override·추가·삭제 컴포넌트 대응). 원형과 다른 값(단위 경로 + 값), Map·Set key
+// 하나, 추가 노드, 삭제한 원형 노드, 값·key 항목 대상 노드 타입의 저장 버전을 담는다. 노드는 주소
+// 번호(1부터)로 가리킨다: 1..archetypeNodes는 수집 때 원형 노드(그 NodeGuid), 그 뒤는 추가 노드다.
+// payload 안 참조도 주소 번호(U32, 0 = null)라 원형 본문 Record와 byte로 비교된다(13.2절 P4-D2).
+// PF5 배치(PrefabPlacement)·PF6 variant(PrefabAsset.overrides)가 이 struct를 필드로 쓴다.
+//
+// 스레드: 값 형식이다(검증은 어느 스레드에서나 — 입력만 읽는다).
+namespace rocks {
+
+// 노드 주소다(NodeGuid — 원형 노드면 원형의 노드 정보 NodeGuid, 추가 노드면 수집이 정한 NodeGuid).
+ROCKS_STRUCT()
+struct PrefabNodeAddress {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabNodeAddress(Allocator& allocator) noexcept : instancePath(allocator) {
+    }
+
+    // 중첩 인스턴스 경로다(PF6 — PF4에서는 비어 있어야 한다).
+    ROCKS_PROPERTY() Array<Guid> instancePath;
+    ROCKS_PROPERTY() Guid node;
+};
+
+// 값 override 하나다: 노드 하나의 단위 경로(필드 ID 사슬)와 그 단위 값이다.
+ROCKS_STRUCT()
+struct PrefabValueOverride {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabValueOverride(Allocator& allocator) noexcept
+        : path(allocator), payload(allocator) {
+    }
+
+    // 주소 번호다(1부터).
+    ROCKS_PROPERTY() uint32 address = 0;
+    // 단위 경로다(필드 ID 사슬 — 비지 않는다).
+    ROCKS_PROPERTY() Array<Guid> path;
+    // 단위 값의 WireType이다.
+    ROCKS_PROPERTY() uint32 wireType = 0;
+    // 단위 값이다(참조 = 주소 번호 U32, 0 = null). MaxElements는 MaxPrefabOverrideValueBytes와
+    // 같다.
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> payload;
+};
+
+// Map·Set key override 하나다: Set 원소 하나 또는 단일 값 Map 항목 하나(13.2절 P4-D8).
+ROCKS_STRUCT()
+struct PrefabKeyOverride {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabKeyOverride(Allocator& allocator) noexcept
+        : path(allocator), key(allocator), value(allocator) {
+    }
+
+    ROCKS_PROPERTY() uint32 address = 0;
+    // Set·단일 값 Map 필드까지의 필드 ID 사슬이다.
+    ROCKS_PROPERTY() Array<Guid> path;
+    // key의 값 종류(ValueKind — Map 키 종류)이고 key는 그 PathKey 정규형 byte다(Object/PathKey.h).
+    ROCKS_PROPERTY() uint32 keyKind = 0;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> key;
+    // 참이면 key를 지운다(값 칸은 빈다).
+    ROCKS_PROPERTY() bool removed = false;
+    // Map 값의 WireType과 payload다(Set·removed는 0·빈 값).
+    ROCKS_PROPERTY() uint32 valueWireType = 0;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> value;
+};
+
+// 추가 노드의 종류다.
+ROCKS_ENUM()
+enum class PrefabAddedNodeKind : uint8 {
+    // 새로 만드는 객체(Actor·Component)다.
+    Object = 0,
+    // 추가 Object 노드가 instancing으로 만든 선언 subobject다(묶기만 한다 — graph 노드 종류 1과
+    // 같다).
+    DeclaredSubobject = 1
+};
+
+// 추가 노드 하나다(addresses[archetypeNodes + i]의 노드).
+ROCKS_STRUCT()
+struct PrefabAddedNode {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabAddedNode(Allocator& allocator) noexcept : record(allocator) {
+    }
+
+    ROCKS_PROPERTY() PrefabAddedNodeKind kind = PrefabAddedNodeKind::Object;
+    // Outer 주소 번호다(최상위 추가 Actor는 0, 선언 subobject는 소유 추가 노드).
+    ROCKS_PROPERTY() uint32 parent = 0;
+    // 선언 subobject의 SubobjectGuid다(Object는 0).
+    ROCKS_PROPERTY() Guid subobject;
+    // Object의 타입이다(선언 subobject는 소유 클래스가 정한다 — 0).
+    ROCKS_PROPERTY() Guid type;
+    // Object Component의 이름이다(Actor·선언 subobject는 None).
+    ROCKS_PROPERTY() Name name;
+    // record의 스키마 버전이다.
+    ROCKS_PROPERTY() uint32 schemaVersion = 0;
+    // 저장 Record 전부다(참조 = 주소 번호, 소유 목록 필드 없음).
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> record;
+};
+
+// 값·key 항목 대상 노드 타입의 저장 스키마 버전이다(다르면 그 노드 항목은 검토 — P4-D4).
+ROCKS_STRUCT()
+struct PrefabTypeVersion {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid type;
+    ROCKS_PROPERTY() uint32 version = 0;
+};
+
+// 인스턴스 하나의 override 집합이다. 정렬(결정성 — 같은 인스턴스 상태면 같은 byte): values·keys는
+// (주소, 사슬 사전 순 — Guid는 high·low 순, key는 (keyKind, key byte 사전 순)), removed는 오름차순,
+// typeVersions는 TypeId 순, added는 수집 순이다. MaxElements는 PrefabLimits.h 한도와 같다
+// (PrefabOverrideSet_LimitExceeded가 대조한다).
+ROCKS_STRUCT()
+struct PrefabOverrideSet {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabOverrideSet(Allocator& allocator) noexcept
+        : addresses(allocator), values(allocator), keys(allocator), added(allocator),
+          removed(allocator), typeVersions(allocator) {
+    }
+
+    // 원형 노드(수집 때 순서) + 추가 노드다.
+    ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabNodeAddress> addresses;
+    // addresses 앞부분의 원형 노드 수다.
+    ROCKS_PROPERTY() uint32 archetypeNodes = 0;
+    ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabValueOverride> values;
+    ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabKeyOverride> keys;
+    ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabAddedNode> added;
+    // 삭제한 원형 노드 주소 번호다.
+    ROCKS_PROPERTY(MaxElements = 65536) Array<uint32> removed;
+    ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabTypeVersion> typeVersions;
+};
+
+// 검증할 집합의 출처다(오류 코드를 고른다).
+enum class PrefabOverrideSource : uint8 {
+    // 호출자가 만든 집합(spawn 인자·수집 결과) — 형식 위반은 InvalidArgument다.
+    Caller,
+    // 패키지에서 읽은 집합 — 형식 위반은 CorruptData·CorruptPackage다.
+    Loaded
+};
+
+// 집합의 형식 규칙을 본다(13.3절 — spawn 전·로드 뒤). 원형·타입 등록은 보지 않는다(주소 대응·
+// payload 안 참조 번호·경로 해석은 spawn이 본다 — 13.6절). 어느 스레드에서나 부른다(set만
+// 읽는다). allocator는 NodeGuid 중복 검사의 임시 버퍼다. failure는 들어올 때 비운다.
+//
+// 규칙(검사 순서): 한도(항목 합 = values + keys + added + removed가 MaxPrefabOverrides 이하,
+// 주소 수 MaxPrefabOverrideAddresses 이하, typeVersions 수 MaxPrefabOverrides 이하,
+// payload·key·value·record 하나 MaxPrefabOverrideValueBytes 이하, 내용 byte 합
+// MaxPrefabOverrideSetBytes 이하) → 주소(archetypeNodes ≤ 주소 수, added 수 = 주소 수 −
+// archetypeNodes, instancePath 비어 있음) → NodeGuid 0·중복 → 값 항목(주소 1..주소 수, 사슬이 비지
+// 않고 MaxPropertyPathSteps 이하이며 필드 ID 0 없음, WireType이 알려진 값, 정렬·같은 (주소, 사슬)
+// 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두 아님) → key 항목(주소·사슬 같은 규칙, keyKind가
+// Map 키 종류이고 key가 그 정규형, removed면 값 칸 빔, valueWireType 0이면 value 빔(빈 String처럼
+// 빈 값은 있다), valueWireType이 0이 아니면 알려진 값, 정렬·같은 (주소, 사슬, keyKind, key) 하나) →
+// 값·key 공존(같은 주소에서 값 사슬과 key 사슬이 같거나 한쪽이 다른 쪽의 접두) → 추가 노드(Object는
+// type이 0 아님·subobject 0·parent가 0 또는 자기보다 앞 주소, DeclaredSubobject는 parent가 자기보다
+// 앞 추가 Object 노드·subobject 0 아님·type 0·같은 (parent, subobject) 하나) →
+// removed(1..archetypeNodes, 오름차순·중복 없음) → typeVersions(type 0 아님, TypeId 오름차순·중복
+// 없음).
+//
+// 오류(failure 진단): 한도 CapacityExceeded·PrefabOverrideLimit, NodeGuid 0·중복은 Caller
+// InvalidArgument·Loaded CorruptData와 PrefabDuplicateNodeGuid, 그 밖의 규칙 위반은 Caller
+// InvalidArgument·PrefabOverridePathInvalid, Loaded CorruptData·CorruptPackage, 할당 실패
+// OutOfMemory(진단 None).
+//
+// 사용 예(spawn 전):
+//   AssetDiagnostic failure;
+//   if (auto valid = ValidatePrefabOverrideSet(allocator, set, PrefabOverrideSource::Caller,
+//                                              &failure);
+//       !valid) {
+//       return valid;
+//   }
+ROCKS_PREFAB_API Result<void>
+ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrideSet& set,
+                          PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks
