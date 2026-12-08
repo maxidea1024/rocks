@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 
 #include <Core/Text/NamePool.h>
+#include <Object/ArrayFieldCodec.h>
 #include <Object/ClassRef.h>
 #include <Object/DetachedPath.h>
 #include <Object/FieldValueParse.h>
@@ -10,8 +11,11 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <ObjectSerialization/ObjectRecord.h>
+#include <Platform/Memory.h>
 #include <Serialization/OptionalWire.h>
 #include <Serialization/Record.h>
+#include <Serialization/ValueArray.h>
 
 // 클래스 기본값으로 되돌리기다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b2 decode 명세'). 레코드의
 // 그 경로 payload를 경로 쓰기 연산으로 재생한다: 사전 단계(PlanRevert)가 연산 목록을 만들고 검사한
@@ -24,13 +28,14 @@ using namespace graph_detail;
 
 // 재생 전용 decode 문맥이다(복원 2단계처럼 기록하지 않음, hook 없음). 1단계 기록을 꺼내는 대신
 // ClassRef는 대상 TypeRegistry로, Name은 대상 Registry 풀로 바로 판정한다(교차 검증 필수 1 — 한
-// 번에 해석). 단일 값만 이 문맥으로 해석한다(struct·Optional<struct>는 재생이 Record를 직접 연다).
+// 번에 해석). 단일 값·배열 원소·Map 값만 이 문맥으로 해석한다(struct·Optional<struct>는 재생이
+// Record를 직접 연다). 참조 번호는 resolver로 푼다(없으면 0만 받는다 — 클래스 기본값).
 class RevertDecodeContext final : public FieldDecodeContext {
 public:
-    RevertDecodeContext(Allocator& allocator, TypeRegistry& types, NamePool* names,
-                        TypeId type) noexcept
+    RevertDecodeContext(Allocator& allocator, TypeRegistry& types, NamePool* names, TypeId type,
+                        RevertReferenceResolver resolve = nullptr, void* user = nullptr) noexcept
         : FieldDecodeContext(FieldDecodePolicy{}, nullptr, ReferenceWire), allocator_(allocator),
-          types_(types), names_(names) {
+          types_(types), names_(names), resolve_(resolve), user_(user) {
         SetObject(type, 0);
         SetRecording(false);
     }
@@ -56,15 +61,15 @@ public:
         return Result<Span<const uint8>>::Failure(ErrorCode::Unsupported);
     }
 
-    // 기준 참조는 늘 null이다(A5a — 레코드의 참조는 0만).
+    // 참조 번호 0은 null, 그 밖은 resolver가 푼다(클래스 기본값 레코드는 0만 — A5a).
     Result<DecodedReference> ReadReference(ArchiveReader& reader,
                                            const ReferenceExpectation&) noexcept override {
-        return ReadNull(reader);
+        return ReadNumber(reader);
     }
 
     Result<DecodedReference> ReadWeakReference(ArchiveReader& reader,
                                                const ReferenceExpectation&) noexcept override {
-        return ReadNull(reader);
+        return ReadNumber(reader);
     }
 
     // Name은 대상 풀에 바로 intern한다(None은 기본 Name, 풀이 없으면 그 밖은 Unsupported).
@@ -136,24 +141,37 @@ protected:
     }
 
 private:
-    static Result<DecodedReference> ReadNull(ArchiveReader& reader) noexcept {
+    Result<DecodedReference> ReadNumber(ArchiveReader& reader) noexcept {
         auto local = reader.ReadU32();
         if (!local) {
             return Result<DecodedReference>::Failure(local.Error());
         }
 
-        if (local.Value() != 0) {
+        DecodedReference decoded;
+        decoded.isNull = true;
+        if (local.Value() == 0) {
+            return Result<DecodedReference>::Success(decoded);
+        }
+
+        if (resolve_ == nullptr) {
             return Result<DecodedReference>::Failure(ErrorCode::InvalidArgument);
         }
 
-        DecodedReference decoded;
-        decoded.isNull = true;
+        auto handle = resolve_(user_, local.Value());
+        if (!handle) {
+            return Result<DecodedReference>::Failure(handle.Error());
+        }
+
+        decoded.isNull = handle.Value().IsNull();
+        decoded.handle = handle.Value();
         return Result<DecodedReference>::Success(decoded);
     }
 
     Allocator& allocator_;
     TypeRegistry& types_;
     NamePool* names_;
+    RevertReferenceResolver resolve_;
+    void* user_;
 };
 
 // 레코드를 다시 읽는 한도다(그래프 기본 한도 — ClassDefaults.cpp의 읽기 한도와 같다).
@@ -178,33 +196,11 @@ struct RevertPosition {
     uint32 flags = 0;
 };
 
-// 재생 중인 경로다(필드 단계만 — 원소·key 단계는 1차 범위에서 만들지 않는다).
+// 재생 중인 경로다(필드 단계 — 원소·key 단계는 연산을 만들 때 마지막 단계로만 붙인다).
 struct RevertSteps {
     PathStep steps[MaxPropertyPathSteps]{};
     usize count = 0;
 };
-
-// 연산 하나를 계획에 더한다(경로 사본, 값은 옮긴다).
-Result<void> AppendRevertOperation(Allocator& allocator, RevertPlan& plan,
-                                   RevertOperation::Kind kind, const RevertSteps& path,
-                                   FieldValue* value) noexcept {
-    RevertOperation operation(allocator);
-    operation.kind = kind;
-    for (usize index = 0; index < path.count; ++index) {
-        operation.steps[index] = path.steps[index];
-    }
-
-    operation.stepCount = path.count;
-    if (value != nullptr) {
-        operation.value = Move(*value);
-    }
-
-    if (!plan.operations.TryPushBack(Move(operation))) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
 
 // 경로에 필드 단계 하나를 더한 사본이다(최대 단계 수를 넘으면 InvalidArgument — 등록이 깊이를
 // 묶으므로 정상 입력에서는 일어나지 않는다).
@@ -219,17 +215,100 @@ Result<RevertSteps> ChildRevertSteps(const RevertSteps& path, Guid field) noexce
     return Result<RevertSteps>::Success(child);
 }
 
-Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
-                             const RevertSteps& path, const RevertPosition& at, uint32 wire,
-                             Span<const uint8> payload, bool inspect) noexcept;
+// 컨테이너 재생이 받는 원소·값 종류인지다(단일 값 — struct·InstancedStruct·Optional·참조는 아니다,
+// Docs/Design/Prefab 13.8.2절).
+bool IsRevertibleElement(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Struct:
+    case ValueKind::InstancedStruct:
+    case ValueKind::Optional:
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+    case ValueKind::Opaque:
+        return false;
+    default:
+        return true;
+    }
+}
 
-// struct Record(전체 envelope byte)의 스키마 멤버마다 재생한다. Editor 레코드는 Transient 말고 모든
-// 멤버를 담는다.
-Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
-                               const RevertSteps& path, StructView view, uint32 flags,
-                               Span<const uint8> record, bool inspect) noexcept {
+// 계획 하나를 만드는 재생기다. inspect는 검사 모드(CheckEditDefaults — ReadOnly도 읽고 기준
+// 위치가 없는 컨테이너·스키마 모르는 struct는 건너뜀), containers는 컨테이너·key 재생을 하는지다
+// (PlanRevertTo — 클래스 기본값 계획은 컨테이너를 Unsupported로 둔다).
+class RevertEmitter {
+public:
+    RevertEmitter(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
+                  bool inspect, bool containers) noexcept
+        : allocator_(allocator), context_(context), plan_(plan), inspect_(inspect),
+          containers_(containers) {
+    }
+
+    Result<void> Value(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                       Span<const uint8> payload) noexcept;
+    // key 단계로 끝나는 경로다(at은 컨테이너 필드, wire·payload는 기준 컨테이너 값).
+    Result<void> Key(const RevertSteps& path, const RevertPosition& at, const PathKey& key,
+                     uint32 wire, Span<const uint8> payload) noexcept;
+
+private:
+    Result<void> Members(const RevertSteps& path, StructView view, uint32 flags,
+                         Span<const uint8> record) noexcept;
+    Result<void> ValueArray(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                            Span<const uint8> payload) noexcept;
+    Result<void> Keyed(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                       Span<const uint8> payload) noexcept;
+    // Map 값 하나(key 항목의 payload)를 그 위치의 값으로 해석한다.
+    Result<void> ParseMapValue(const RevertPosition& at, Span<const uint8> payload,
+                               FieldValue& out) noexcept;
+    // 연산 하나를 더한다(경로 사본 + 마지막에 index·key 단계, 값은 옮긴다).
+    Result<void> Append(RevertOperation::Kind kind, const RevertSteps& path, FieldValue* value,
+                        const PathStep* last = nullptr, const PathKey* key = nullptr) noexcept;
+
+    Allocator& allocator_;
+    RevertDecodeContext& context_;
+    RevertPlan& plan_;
+    bool inspect_;
+    bool containers_;
+};
+
+Result<void> RevertEmitter::Append(RevertOperation::Kind kind, const RevertSteps& path,
+                                   FieldValue* value, const PathStep* last,
+                                   const PathKey* key) noexcept {
+    RevertOperation operation(allocator_);
+    operation.kind = kind;
+    for (usize index = 0; index < path.count; ++index) {
+        operation.steps[index] = path.steps[index];
+    }
+
+    operation.stepCount = path.count;
+    // 원소·key 단계는 마지막 필드 단계를 바꾼다(단계 수를 늘리지 않는다).
+    if (last != nullptr) {
+        operation.steps[path.count - 1] = *last;
+    }
+
+    if (key != nullptr) {
+        operation.keyed = true;
+        operation.keyKind = key->kind;
+        if (!operation.keyWire.TryAppend(key->wire)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (value != nullptr) {
+        operation.value = Move(*value);
+    }
+
+    if (!plan_.operations.TryPushBack(Move(operation))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+// struct Record(전체 envelope byte)의 스키마 멤버마다 재생한다. Editor 레코드·기준 단위 Record는
+// Transient 말고 모든 멤버를 담는다.
+Result<void> RevertEmitter::Members(const RevertSteps& path, StructView view, uint32 flags,
+                                    Span<const uint8> record) noexcept {
     const TypeSchema& schema = view.Schema();
-    auto reader = RecordReader::Open(allocator, record, schema.id, schema.version, schema.version,
+    auto reader = RecordReader::Open(allocator_, record, schema.id, schema.version, schema.version,
                                      RevertReadLimits());
     if (!reader) {
         return Result<void>::Failure(reader.Error());
@@ -243,7 +322,7 @@ Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& contex
 
         auto found = reader.Value().Find(member.id);
         if (!found) {
-            // Editor 레코드는 Transient 말고 모든 멤버를 담는다 — 없으면 레코드와 등록이 어긋났다.
+            // Transient 말고 모든 멤버가 있어야 한다 — 없으면 레코드와 등록이 어긋났다.
             return Result<void>::Failure(found.Error());
         }
 
@@ -259,8 +338,8 @@ Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& contex
         position.structure = view.FieldStruct(index);
         position.keyEnumeration = view.FieldKeyEnum(index);
         position.flags = PropagateFieldFlags(flags, member.flags);
-        if (auto emitted = EmitRevertValue(allocator, context, plan, child.Value(), position,
-                                           found.Value().wireType, found.Value().payload, inspect);
+        if (auto emitted =
+                Value(child.Value(), position, found.Value().wireType, found.Value().payload);
             !emitted) {
             return emitted;
         }
@@ -269,13 +348,12 @@ Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& contex
     return Result<void>::Success();
 }
 
-Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
-                             const RevertSteps& path, const RevertPosition& at, uint32 wire,
-                             Span<const uint8> payload, bool inspect) noexcept {
+Result<void> RevertEmitter::Value(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                                  Span<const uint8> payload) noexcept {
     const FieldSchema& field = *at.field;
     // ReadOnly 위치가 하나라도 있으면 되돌리기 전체를 거부한다(사전 단계 — 아무것도 쓰지 않는다).
     // 기본값 읽기(CheckEditDefaults)는 ReadOnly도 읽는다.
-    if (!inspect && HasFlag(at.flags, FieldFlags::ReadOnly)) {
+    if (!inspect_ && HasFlag(at.flags, FieldFlags::ReadOnly)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -283,8 +361,8 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
     case ValueKind::Struct:
         if (at.structure.IsEmpty()) {
             // 검사 모드(CheckEditDefaults)는 스키마를 모르는 값을 건너뛴다(볼 범위도 없다).
-            return inspect ? Result<void>::Success()
-                           : Result<void>::Failure(ErrorCode::Unsupported);
+            return inspect_ ? Result<void>::Success()
+                            : Result<void>::Failure(ErrorCode::Unsupported);
         }
 
         if (wire != static_cast<uint32>(WireType::Record)) {
@@ -292,19 +370,35 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
         }
 
         // Atomic struct도 멤버마다 쓴다(모든 멤버를 쓰므로 결과는 통째 쓰기와 같다).
-        return EmitRevertMembers(allocator, context, plan, path, at.structure, at.flags, payload,
-                                 inspect);
+        return Members(path, at.structure, at.flags, payload);
     case ValueKind::InstancedStruct:
-        // 기준은 늘 빈 값이다(A5a — 생성자는 struct lease를 얻을 수 없다).
-        return AppendRevertOperation(allocator, plan, RevertOperation::Kind::ClearInstanced, path,
-                                     nullptr);
+        // 클래스 기본값은 늘 빈 값이다(A5a — 생성자는 struct lease를 얻을 수 없다). 담긴 struct를
+        // 다시 만드는 재생은 없다(PF5 — 비지 않은 기준은 Unsupported).
+        if (!inspect_ && !payload.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Append(RevertOperation::Kind::ClearInstanced, path, nullptr);
     case ValueKind::Array:
-    case ValueKind::StaticArray:
+        if (!containers_) {
+            // 1차 범위 밖이다(RuntimeClassMetadata 'A5b2 1차 구현 범위'). 검사
+            // 모드(CheckEditDefaults)는 컨테이너를 검사하지 않으므로 건너뛴다.
+            return inspect_ ? Result<void>::Success()
+                            : Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return ValueArray(path, at, wire, payload);
     case ValueKind::Set:
     case ValueKind::Map:
-        // 1차 범위 밖이다(컨테이너 재생은 후속 — RuntimeClassMetadata 'A5b2 1차 구현 범위'). 검사
-        // 모드(CheckEditDefaults)는 컨테이너를 검사하지 않으므로 건너뛴다.
-        return inspect ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Unsupported);
+        if (!containers_) {
+            return inspect_ ? Result<void>::Success()
+                            : Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Keyed(path, at, wire, payload);
+    case ValueKind::StaticArray:
+        // 정적 배열은 재생하지 않는다(PF5 편집 World 모드).
+        return inspect_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Unsupported);
     case ValueKind::Optional:
         if (FieldIsAggregate(field)) {
             if (at.structure.IsEmpty()) {
@@ -322,19 +416,16 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
             }
 
             if (!optional.Value().IsSet()) {
-                return AppendRevertOperation(allocator, plan, RevertOperation::Kind::ResetOptional,
-                                             path, nullptr);
+                return Append(RevertOperation::Kind::ResetOptional, path, nullptr);
             }
 
             // set이면 기본 값을 만든 뒤(이미 set이어도 기본 값으로 바꾼다) 멤버를 쓴다.
-            if (auto emplaced = AppendRevertOperation(
-                    allocator, plan, RevertOperation::Kind::EmplaceOptional, path, nullptr);
+            if (auto emplaced = Append(RevertOperation::Kind::EmplaceOptional, path, nullptr);
                 !emplaced) {
                 return emplaced;
             }
 
-            return EmitRevertMembers(allocator, context, plan, path, at.structure, at.flags,
-                                     optional.Value().RecordBytes(), inspect);
+            return Members(path, at.structure, at.flags, optional.Value().RecordBytes());
         }
 
         break;
@@ -344,16 +435,240 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
 
     // 단일 값(bool·정수·실수·enum·String·Text·Name·Guid·AssetId·Digest·Soft·ClassRef·참조)·
     // bitfield·Optional 단일 값: 그 위치의 FieldScope로 FieldValue를 만든다.
-    FieldScope scope(context, field, at.declaringType, at.enumeration, at.structure,
+    FieldScope scope(context_, field, at.declaringType, at.enumeration, at.structure,
                      FieldCodecFrame::NoIndex, at.keyEnumeration);
-    FieldValue value(allocator);
+    FieldValue value(allocator_);
     if (auto parsed =
-            detail::ParseFieldValue(FieldView{field.id, wire, payload}, context, nullptr, &value);
+            detail::ParseFieldValue(FieldView{field.id, wire, payload}, context_, nullptr, &value);
         !parsed) {
         return parsed;
     }
 
-    return AppendRevertOperation(allocator, plan, RevertOperation::Kind::Write, path, &value);
+    return Append(RevertOperation::Kind::Write, path, &value);
+}
+
+// 단일 값 원소 배열: 비운 뒤 원소마다 끝에 넣는다.
+Result<void> RevertEmitter::ValueArray(const RevertSteps& path, const RevertPosition& at,
+                                       uint32 wire, Span<const uint8> payload) noexcept {
+    const FieldSchema& field = *at.field;
+    if (!IsRevertibleElement(field.element.kind)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (wire != static_cast<uint32>(WireType::ValueArray)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    FieldScope scope(context_, field, at.declaringType, at.enumeration, at.structure,
+                     FieldCodecFrame::NoIndex, at.keyEnumeration);
+    auto elementWire = detail::FieldWireType(field.element.kind, context_.ReferenceWireType());
+    if (!elementWire) {
+        return Result<void>::Failure(elementWire.Error());
+    }
+
+    auto opened =
+        context_.OpenValueArray(FieldView{field.id, wire, payload}, elementWire.Value(),
+                                MaxArrayElements, detail::ElementArrayShape(field.element.kind));
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    if (auto cleared = Append(RevertOperation::Kind::Clear, path, nullptr); !cleared) {
+        return cleared;
+    }
+
+    ValueArrayReader& reader = opened.Value();
+    ElementIndexScope element(context_);
+    for (uint32 index = 0; index < reader.Count(); ++index) {
+        element.Set(index);
+        FieldValue value(allocator_);
+        if (auto parsed = detail::ParseValuePayload(reader.Elements(), context_, field.element,
+                                                    nullptr, &value, false);
+            !parsed) {
+            return parsed;
+        }
+
+        const PathStep last{field.id, index, PathSelector::Index};
+        if (auto inserted = Append(RevertOperation::Kind::InsertElement, path, &value, &last);
+            !inserted) {
+            return inserted;
+        }
+    }
+
+    return reader.Finish();
+}
+
+Result<void> RevertEmitter::ParseMapValue(const RevertPosition& at, Span<const uint8> payload,
+                                          FieldValue& out) noexcept {
+    const FieldSchema& field = *at.field;
+    FieldScope scope(context_, field, at.declaringType, at.enumeration, at.structure,
+                     FieldCodecFrame::NoIndex, at.keyEnumeration);
+    auto archive = ArchiveReader::Create(payload);
+    if (!archive) {
+        return Result<void>::Failure(archive.Error());
+    }
+
+    return detail::ParseValuePayload(archive.Value(), context_, field.element, nullptr, &out);
+}
+
+// key 종류다(Map은 key 형식, Set은 원소 형식 — PathKey).
+ValueKind RevertKeyKind(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Map ? field.key.kind : field.element.kind;
+}
+
+// Set·단일 값 Map을 받을 수 있는지다(참조 원소·struct 값·ObjectRefMap은 아니다).
+bool IsRevertibleKeyed(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Set
+               ? IsRevertibleElement(field.element.kind)
+               : IsRevertibleElement(field.element.kind) && IsRevertibleElement(field.key.kind);
+}
+
+// Set·Map 통째: 비운 뒤 원소는 InsertKey, 항목은 Write(key)로 삽입 순서대로 넣는다.
+Result<void> RevertEmitter::Keyed(const RevertSteps& path, const RevertPosition& at, uint32 wire,
+                                  Span<const uint8> payload) noexcept {
+    const FieldSchema& field = *at.field;
+    if (!IsRevertibleKeyed(field)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const bool map = field.value.kind == ValueKind::Map;
+    const WireType expected = map ? WireType::Map : WireType::Set;
+    if (wire != static_cast<uint32>(expected)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    KeyedEntries entries(allocator_);
+    if (auto read = ReadKeyedEntries(wire, payload, entries); !read) {
+        return read;
+    }
+
+    if (auto cleared = Append(RevertOperation::Kind::Clear, path, nullptr); !cleared) {
+        return cleared;
+    }
+
+    const PathStep last{field.id, 0, PathSelector::Key};
+    for (const KeyedEntry& entry : entries.entries) {
+        const PathKey key{RevertKeyKind(field), entry.key};
+        if (!map) {
+            if (auto inserted =
+                    Append(RevertOperation::Kind::InsertKey, path, nullptr, &last, &key);
+                !inserted) {
+                return inserted;
+            }
+
+            continue;
+        }
+
+        FieldValue value(allocator_);
+        if (auto parsed = ParseMapValue(at, entry.value, value); !parsed) {
+            return parsed;
+        }
+
+        if (auto written = Append(RevertOperation::Kind::Write, path, &value, &last, &key);
+            !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RevertEmitter::Key(const RevertSteps& path, const RevertPosition& at,
+                                const PathKey& key, uint32 wire,
+                                Span<const uint8> payload) noexcept {
+    const FieldSchema& field = *at.field;
+    if (field.value.kind != ValueKind::Set && field.value.kind != ValueKind::Map) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (HasFlag(at.flags, FieldFlags::ReadOnly) || !IsRevertibleKeyed(field)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (key.kind != RevertKeyKind(field)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const bool map = field.value.kind == ValueKind::Map;
+    const WireType expected = map ? WireType::Map : WireType::Set;
+    if (wire != static_cast<uint32>(expected)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    KeyedEntries entries(allocator_);
+    if (auto read = ReadKeyedEntries(wire, payload, entries); !read) {
+        return read;
+    }
+
+    const PathStep last{field.id, 0, PathSelector::Key};
+    for (const KeyedEntry& entry : entries.entries) {
+        if (entry.key.Size() != key.wire.Size() ||
+            (!key.wire.IsEmpty() &&
+             platform::MemoryCompare(entry.key.Data(), key.wire.Data(), key.wire.Size()) != 0)) {
+            continue;
+        }
+
+        if (!map) {
+            return Append(RevertOperation::Kind::InsertKey, path, nullptr, &last, &key);
+        }
+
+        FieldValue value(allocator_);
+        if (auto parsed = ParseMapValue(at, entry.value, value); !parsed) {
+            return parsed;
+        }
+
+        return Append(RevertOperation::Kind::Write, path, &value, &last, &key);
+    }
+
+    // 기준에 없는 key는 지운다.
+    return Append(RevertOperation::Kind::EraseKey, path, nullptr, &last, &key);
+}
+
+// steps(필드 단계)의 끝 위치 스키마·유효 플래그(바깥 플래그 누적 — PropagateFieldFlags)를 찾는다.
+// 중간 단계는 struct 값이어야 한다. 최상위 setter 필드면 throughSetter이고 ReadOnly를 막지 않는다
+// (CN-D14). inspect도 ReadOnly를 지운다.
+Result<void> ResolveRevertPosition(const TypeLease& type, Span<const PathStep> steps, bool inspect,
+                                   RevertPosition& position, RevertSteps& out,
+                                   bool& throughSetter) noexcept {
+    StructView view{};
+    uint32 flags = 0;
+    throughSetter = false;
+    for (usize step = 0; step < steps.Size(); ++step) {
+        const bool top = step == 0;
+        if (!top && (position.field->value.kind != ValueKind::Struct || view.IsEmpty())) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        const Guid id = steps[step].fieldId;
+        const usize index = top ? type.FieldIndex(id) : view.FieldIndex(id);
+        if (index == TypeLease::NoField) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const TypeSchema& owner = top ? type.Schema() : view.Schema();
+        const FieldSchema& field = owner.fields[index];
+        flags = PropagateFieldFlags(flags, field.flags);
+        if (top) {
+            const RuntimeFieldOps* ops = type.FieldOps(index);
+            throughSetter = ops && ops->setter;
+        }
+
+        if (throughSetter || inspect) {
+            flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
+        }
+
+        position.field = &field;
+        position.declaringType = owner.id;
+        position.enumeration = top ? type.FieldEnum(index) : view.FieldEnum(index);
+        position.structure = top ? type.FieldStruct(index) : view.FieldStruct(index);
+        position.keyEnumeration = top ? type.FieldKeyEnum(index) : view.FieldKeyEnum(index);
+        position.flags = flags;
+        view = position.structure;
+        out.steps[step] = PathStep{id};
+    }
+
+    out.count = steps.Size();
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -383,6 +698,55 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
                                      scratch, out, diagnostic, false);
 }
 
+Result<void> PlanRevertTo(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, PropertyPath path, const RevertBaseline& baseline,
+                          Allocator& scratch, RevertPlan& out) noexcept {
+    out.operations.Clear();
+    out.object = object;
+    out.throughSetter = false;
+    const usize count = path.steps.Size();
+    if (count == 0 || count > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 필드 단계만, 마지막 단계만 Key(keys 하나)일 수 있다.
+    const bool keyed = path.steps[count - 1].selector == PathSelector::Key;
+    if (path.keys.Size() != (keyed ? 1u : 0u) || (keyed && path.steps[count - 1].index != 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index + 1 < count || (!keyed && index < count); ++index) {
+        if (path.steps[index].selector != PathSelector::None || path.steps[index].index != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    RevertPosition position;
+    RevertSteps steps;
+    if (auto resolved = ResolveRevertPosition(lease.Value(), path.steps, false, position, steps,
+                                              out.throughSetter);
+        !resolved) {
+        return resolved;
+    }
+
+    RevertDecodeContext context(scratch, registry.Types(), registry.Names(), lease.Value().Id(),
+                                baseline.resolve, baseline.user);
+    RevertEmitter emitter(scratch, context, out, false, true);
+    auto emitted = keyed
+                       ? emitter.Key(steps, position, path.keys[0], baseline.wire, baseline.payload)
+                       : emitter.Value(steps, position, baseline.wire, baseline.payload);
+    if (!emitted) {
+        out.operations.Clear();
+    }
+
+    return emitted;
+}
+
 namespace detail {
 
 Result<void> PlanDefaultValues(TypeRegistry& types, NamePool* names, const TypeLease& type,
@@ -410,48 +774,18 @@ Result<void> PlanDefaultValues(TypeRegistry& types, NamePool* names, const TypeL
         return Result<void>::Failure(payload.Error());
     }
 
-    // 경로 끝 위치의 스키마와 유효 플래그(바깥 플래그 누적 — PropagateFieldFlags)를 찾는다.
     // FindDefaultPayload가 경로 모양(필드 → 비Atomic struct 멤버)을 이미 검사했다.
     RevertPosition position;
     RevertSteps steps;
-    StructView view{};
-    uint32 flags = 0;
-    for (usize step = 0; step < path.count; ++step) {
-        const bool top = step == 0;
-        const Guid id = path.steps[step].fieldId;
-        const usize index = top ? type.FieldIndex(id) : view.FieldIndex(id);
-        if (index == TypeLease::NoField) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        const TypeSchema& owner = top ? type.Schema() : view.Schema();
-        const FieldSchema& field = owner.fields[index];
-        flags = PropagateFieldFlags(flags, field.flags);
-        // 최상위 setter 필드는 되돌리기도 setter로 가므로 ReadOnly(전파 포함)를 막지
-        // 않는다(CN-D14).
-        if (top) {
-            const RuntimeFieldOps* ops = type.FieldOps(index);
-            out.throughSetter = ops && ops->setter;
-        }
-
-        if (out.throughSetter || inspect) {
-            flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
-        }
-
-        position.field = &field;
-        position.declaringType = owner.id;
-        position.enumeration = top ? type.FieldEnum(index) : view.FieldEnum(index);
-        position.structure = top ? type.FieldStruct(index) : view.FieldStruct(index);
-        position.keyEnumeration = top ? type.FieldKeyEnum(index) : view.FieldKeyEnum(index);
-        position.flags = flags;
-        view = position.structure;
-        steps.steps[step] = PathStep{id};
+    if (auto resolved = ResolveRevertPosition(type, Span<const PathStep>(path.steps, path.count),
+                                              inspect, position, steps, out.throughSetter);
+        !resolved) {
+        return resolved;
     }
 
-    steps.count = path.count;
     RevertDecodeContext context(scratch, types, names, type.Id());
-    auto emitted = EmitRevertValue(scratch, context, out, steps, position, payload.Value().wire,
-                                   payload.Value().bytes, inspect);
+    RevertEmitter emitter(scratch, context, out, inspect, false);
+    auto emitted = emitter.Value(steps, position, payload.Value().wire, payload.Value().bytes);
     if (!emitted) {
         out.operations.Clear();
     }
@@ -483,6 +817,28 @@ Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessC
             break;
         case RevertOperation::Kind::ClearInstanced:
             step = PathClearInstanced(registry, access, target, path, failure);
+            break;
+        case RevertOperation::Kind::Clear:
+            step = PathClear(registry, access, target, path, failure);
+            break;
+        case RevertOperation::Kind::InsertElement:
+            step = PathInsertElement(registry, access, target, path, &operation.value, failure);
+            break;
+        case RevertOperation::Kind::InsertKey: {
+            auto inserted = PathInsertKey(registry, access, target, path, failure);
+            step = inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+            break;
+        }
+        case RevertOperation::Kind::EraseKey:
+            // 이미 없으면 되돌린 것과 같다.
+            step = PathEraseKey(registry, access, target, path, nullptr, failure);
+            if (!step && step.Error() == ErrorCode::NotFound) {
+                step = Result<void>::Success();
+                if (failure != nullptr) {
+                    *failure = PropertyPathFailure{};
+                }
+            }
+
             break;
         }
 
@@ -602,6 +958,12 @@ bool RevertWouldChange(ObjectRegistry& registry, const ObjectAccessContext& acce
 
             break;
         }
+        case RevertOperation::Kind::Clear:
+        case RevertOperation::Kind::InsertElement:
+        case RevertOperation::Kind::InsertKey:
+        case RevertOperation::Kind::EraseKey:
+            // 컨테이너·key 연산은 판정하지 않는다(클래스 기본값 계획은 만들지 않는다).
+            return true;
         }
     }
 

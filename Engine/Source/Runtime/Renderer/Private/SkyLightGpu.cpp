@@ -24,6 +24,7 @@ TraceScopeName SkyIrradiancePassName("Renderer.SkyLightIrradiance");
 TraceScopeName ReflectionFacePassName("Renderer.ReflectionCaptureFace");
 TraceScopeName ReflectionFilterPassName("Renderer.ReflectionCaptureFilter");
 TraceScopeName ReflectionCopyPassName("Renderer.ReflectionCaptureCopy");
+TraceScopeName SkyCubemapCopyPassName("Renderer.SkyLightCubemapCopy");
 
 // CS 번호(SkyLightShaders 배열 순)다.
 constexpr uint32 SkyCaptureIndex = 0;
@@ -32,15 +33,17 @@ constexpr uint32 SkyFilterIndex = 2;
 constexpr uint32 SkyIrradianceIndex = 3;
 constexpr uint32 ReflectionFaceIndex = 4;
 constexpr uint32 ReflectionCopyIndex = 5;
+constexpr uint32 SkyCubemapCopyIndex = 6;
 
 constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
     SkyCaptureComputeType,    SkyCubeDownsampleComputeType,     SkyCubeFilterComputeType,
-    SkyIrradianceComputeType, ReflectionCaptureFaceComputeType, ReflectionCaptureCopyComputeType};
+    SkyIrradianceComputeType, ReflectionCaptureFaceComputeType, ReflectionCaptureCopyComputeType,
+    SkyCubemapCopyComputeType};
 
 // CS마다 쓰기 대상 이름이다.
 constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
-    SkyCaptureTargetName,    SkyCubeTargetName,    SkyCubeTargetName,
-    SkyIrradianceTargetName, SkyCaptureTargetName, SkyCubeTargetName};
+    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName,   SkyIrradianceTargetName,
+    SkyCaptureTargetName, SkyCubeTargetName, SkyCaptureTargetName};
 
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
@@ -188,6 +191,18 @@ Result<T> SkyGraphFailure(const char* what, ErrorCode error) noexcept {
     return Result<T>::Failure(error);
 }
 
+// capture cube(mip 사슬, Storage)를 만든다.
+Result<GraphTexture> CreateSkyCaptureCube(RenderGraph& graph, uint32 size) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = size;
+    desc.height = size;
+    desc.mipLevels = SkyLightCubeMipCount(size);
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    return graph.CreateTexture(desc, "SkyLightCaptureCube");
+}
+
 // 1×1 검은 텍스처(대기가 없을 때 LUT 자리)다.
 Result<GraphTexture> SkyBlackTexture(RenderGraph& graph) noexcept {
     graphics::TextureDesc desc;
@@ -331,14 +346,7 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    graphics::TextureDesc desc;
-    desc.dimension = graphics::TextureDimension::TextureCube;
-    desc.width = inputs.size;
-    desc.height = inputs.size;
-    desc.mipLevels = SkyLightCubeMipCount(inputs.size);
-    desc.format = SkyLightCubeFormat;
-    desc.usage = graphics::TextureUsage::Storage;
-    auto capture = graph.CreateTexture(desc, "SkyLightCaptureCube");
+    auto capture = CreateSkyCaptureCube(graph, inputs.size);
     if (!capture) {
         return capture;
     }
@@ -386,6 +394,87 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
     }
 
     return capture;
+}
+
+Result<GraphTexture> AddSkyCubemapCopyPass(RenderGraph& graph, PipelineCache& cache,
+                                           ShaderSet& shaders, const SkyLightShaders& opened,
+                                           const SkyLightCaptureInputs& inputs) noexcept {
+    if (inputs.bindings == nullptr || inputs.specifiedCubemap.IsNull()) {
+        Log::Error(LogRenderer, "Renderer sky light cubemap copy inputs are invalid (bindings or "
+                                "source cubemap); the sky light is not captured");
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!ValidSkyCubeSize(inputs.size, "cubemap copy")) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyCubemapCopyIndex, "cubemap copy");
+    if (!pipeline) {
+        return Result<GraphTexture>::Failure(pipeline.Error());
+    }
+
+    auto capture = CreateSkyCaptureCube(graph, inputs.size);
+    if (!capture) {
+        return capture;
+    }
+
+    // 원본 mip 0만 표본한다(UE TextureCubeSampleLevel(…, 0) — 축소 mip은 capture가 다시 만든다).
+    graphics::TextureViewDesc sourceDesc;
+    sourceDesc.firstMip = 0;
+    sourceDesc.mipCount = 1;
+    auto source = graph.CreateTextureView(inputs.specifiedCubemap, sourceDesc);
+    auto write = SkyCubeWriteView(graph, capture.Value(), 0);
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!source || !write || parameters == nullptr) {
+        return SkyGraphFailure<GraphTexture>("cubemap copy", !source  ? source.Error()
+                                                             : !write ? write.Error()
+                                                                      : ErrorCode::OutOfMemory);
+    }
+
+    // UE SF_Bilinear clamp다(CopyCubemapToScratchCubemapInner).
+    parameters->cubeSource.view = source.Value();
+    parameters->cubeSource.sampler =
+        SamplerOverride::Of(SkyClampSampler(graphics::Filter::Bilinear));
+    parameters->captureTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+        .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    const double radians = math::DegreesToRadians(static_cast<double>(inputs.sourceCubemapAngle));
+    SkyLightRecord record(*inputs.bindings);
+    record.what = "cubemap copy";
+    record.constants.capture = {static_cast<float>(inputs.size), 1.0f, 0.0f, 0.0f};
+    record.constants.lowerHemisphere = {inputs.lowerHemisphere.x, inputs.lowerHemisphere.y,
+                                        inputs.lowerHemisphere.z, inputs.lowerHemisphere.w};
+    record.constants.sourceRotation = {static_cast<float>(math::Sin(radians)),
+                                       static_cast<float>(math::Cos(radians)), 0.0f, 0.0f};
+    record.sourceDesc = sourceDesc;
+    record.sourceRange = true;
+    record.groups = GroupCountFor(inputs.size, inputs.size, SkyLightGroupSide, SkyLightGroupSide);
+    record.groups.z = CubeFaceCount;
+    if (auto added = AddSkyLightPass(graph, opened, SkyCubemapCopyIndex, pipeline.Value(), accesses,
+                                     parameters, record, SkyCubemapCopyPassName);
+        !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return capture;
+}
+
+Result<GraphTexture> ImportSkyLightSpecifiedCubemap(RenderGraph& graph, RenderTextureRef cubemap,
+                                                    uint32 mips) noexcept {
+    if (cubemap.IsNull() || mips == 0) {
+        Log::Error(LogRenderer,
+                   "Renderer got a specified sky cubemap without a texture or mips ({Mips}); the "
+                   "sky light is not captured",
+                   mips);
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GraphImportOptions options;
+    options.mipLevels = mips;
+    options.slices = CubeFaceCount;
+    return graph.ImportTexture(RenderHandle{cubemap.slot}, "SkyLightSpecifiedCubemap", options);
 }
 
 Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache,
@@ -551,7 +640,10 @@ Result<SkyLightCaptureOutputs>
 AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                          const SkyLightShaders& opened,
                          const SkyLightCaptureInputs& inputs) noexcept {
-    auto capture = AddSkyCapturePass(graph, cache, shaders, opened, inputs);
+    // 지정 cube면 원본 복사가 mip 0을 채운다(30.3절 RS7b5b — 이후 단계는 같다).
+    auto capture = inputs.specifiedCubemap.IsNull()
+                       ? AddSkyCapturePass(graph, cache, shaders, opened, inputs)
+                       : AddSkyCubemapCopyPass(graph, cache, shaders, opened, inputs);
     if (!capture) {
         return Result<SkyLightCaptureOutputs>::Failure(capture.Error());
     }

@@ -70,7 +70,9 @@ inline constexpr StringView EditorStyleName = "EditorStyle";
 inline constexpr StringView GameWidgetStyleName = "GameWidgetStyle";
 
 // CoreStyle·EditorStyle·GameWidgetStyle 세 집합을 넣은 등록부를 만든다(Docs/Design/UiToolkit
-// 20.11절). 호스트가 하나 만들어 모든 Application에 준다.
+// 20.11절). 호스트가 하나 만들어 모든 Application에 준다. CoreStyle·EditorStyle은 metrics 단계로
+// 만든다(42장 밀도 — GameWidgetStyle은 게임 데이터라 따르지 않는다). metrics가 IsValid가 아니면
+// InvalidArgument다.
 //
 // 사용 예:
 //   auto styles = CreateStandardStyleRegistry(allocator);
@@ -78,6 +80,7 @@ inline constexpr StringView GameWidgetStyleName = "GameWidgetStyle";
 //   app.SetStyleRegistry(styles.Value());
 //   (void)app.SetAppStyle(EditorStyleName);
 ROCKS_UICORE_API Result<SharedPtr<StyleRegistry>>
-CreateStandardStyleRegistry(Allocator& allocator) noexcept;
+CreateStandardStyleRegistry(Allocator& allocator,
+                            const StyleMetrics& metrics = DefaultStyleMetrics()) noexcept;
 
 } // namespace rocks::ui
