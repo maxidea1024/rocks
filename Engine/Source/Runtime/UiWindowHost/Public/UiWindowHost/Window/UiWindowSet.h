@@ -197,8 +197,9 @@ public:
     // 차례로 돈다: 모든 창의 팝업을 닫고 바로 그린 뒤, owner 밖 창의 OS 입력을 끄고(owner는 OS 모달
     // 대화상자가 스스로 끈다), task를 부르고, 끈 창 중 남은 창을 켠다. 그동안 live resize 바로
     // 그리기와 OS 파일 끌기는 무시·거부한다. task 안에서 맡긴 task는 다음 Step에 돈다. owner가 그
-    // 사이 빠지면 빈 owner로 부른다(Info). task 안에서 Step·Run을 부르지 않는다. 오류: 빈 task
-    // InvalidArgument, owner가 이 집합의 창이 아님 NotFound, 할당 실패 OutOfMemory.
+    // 사이 빠지면 주 창을 owner로 쓴다(Info). 주 창이 닫혔거나 닫기 요청을 받은 Step이면 남은
+    // task를 버린다(Info). task 안에서 Step·Run을 부르지 않는다. 오류: 빈 task InvalidArgument,
+    // owner가 이 집합의 창이 아님 NotFound, 할당 실패 OutOfMemory.
     //
     // 사용 예:
     //   (void)windows.PostSystemModal(*primary, SystemModalTask::CreateLambda(
@@ -208,6 +209,9 @@ public:
     bool IsSystemModal() const noexcept {
         return systemModal_;
     }
+    // Run이 다음 Step 전에 기다릴 시간(ms)이다: 모든 창의 다음 타이머 마감까지(상한 있음), 남은
+    // 시스템 모달 task가 있으면 0이다(시험·진단).
+    uint32 IdleWaitMilliseconds() const noexcept;
 
     // 창 제목 글자 레이블을 만든다(TitleFactory — 없으면 빈 레이블 없이 nullptr 성공).
     Result<SharedPtr<TextLabel>> MakeTitle(const Text& text, const FontStyle& font) noexcept;
@@ -260,8 +264,6 @@ private:
     Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
     // 머티리얼 시계의 지금 값(초)이다.
     double ReadMaterialClock() const noexcept;
-    // 모든 창의 다음 타이머 마감까지 기다릴 시간(ms)이다(상한 있음).
-    uint32 IdleWaitMilliseconds() const noexcept;
     // Step 밖에서 그 창만 바로 그린다(크기 조절 modal 루프·OS 파일 드래그 — 지역 버퍼, present까지
     // 기다림). 실패는 창의 liveResizeError_에 두고 다음 Step이 돌려준다.
     void RenderNow(UiWindow& window) noexcept;
