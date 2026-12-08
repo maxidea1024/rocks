@@ -12,7 +12,6 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/UniformGrid.h>
 #include <UiFramework/Popups/TextToolTip.h>
-#include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -207,18 +206,18 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
 }
 
 Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index) noexcept {
-    Entry entry(allocator_);
+    Entry entry;
     entry.value = option.value;
     entry.visible = option.visible;
-    auto tip = entry.toolTip.TryAssign(option.toolTip);
+    // 복제는 할당하지 않는다(같은 노드를 공유한다).
+    entry.toolTip = option.toolTip.Clone();
+
     auto button = SharedPtr<SegmentButton>::TryMake(allocator_, allocator_, !multi_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(option.text), style_.text.font.size);
-    if (!tip || !button || !row || !label) {
-        return Result<void>::Failure(!tip     ? tip.Error()
-                                     : !label ? label.Error()
-                                              : ErrorCode::OutOfMemory);
+        MakePlainLabel(allocator_, shaper_, BlankIfEmpty(option.text), style_.text.font.size);
+    if (!button || !row || !label) {
+        return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
 
     label.Value()->SetVisibility(option.text.IsEmpty() ? Visibility::Collapsed
@@ -251,9 +250,9 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
                                            .verticalAlignment = StackAlignment::Center});
     }
 
+    // 툴팁은 열 때 묶고 접근성 설명으로도 단다(빈 문구면 툴팁이 없다).
     if (built && !entry.toolTip.IsEmpty()) {
-        built = button.Value()->SetToolTipFactory(ToolTipFactory::CreateLambda(
-            [this, index]() noexcept { return MakeSegmentToolTip(index); }));
+        built = SetTextToolTip(*button.Value(), allocator_, shaper_, entry.toolTip);
     }
 
     if (!built) {
@@ -480,27 +479,6 @@ usize SegmentedControl::FocusedSegment() const noexcept {
     return focus_;
 }
 
-Result<SharedPtr<Element>> SegmentedControl::MakeSegmentToolTip(usize index) noexcept {
-    if (index >= entries_.Size() || entries_[index].toolTip.IsEmpty()) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
-    }
-
-    auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(entries_[index].toolTip.View()),
-                       ToolTipTextSize(*this));
-    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !tip) {
-        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
-    }
-
-    auto built = tip.Value()->Construct({.text = label.Value()});
-    if (!built) {
-        return Result<SharedPtr<Element>>::Failure(built.Error());
-    }
-
-    return Result<SharedPtr<Element>>::Success(tip.Value());
-}
-
 Vec2 SegmentedControl::ComputeDesiredSize(float) const noexcept {
     return frame_ ? frame_->SlotDesiredSize() : Vec2{};
 }
@@ -584,8 +562,7 @@ Result<void> SegmentedControl::OnPaint(PaintList& list, int32 layer) const noexc
 
 Text SegmentedControl::DefaultAccessibleText() const noexcept {
     // 키보드 자리 칸의 툴팁(없으면 비움)을 이름으로 알린다(칸은 초점을 받지 않는다).
-    return Text::FromValue(focus_ < entries_.Size() ? entries_[focus_].toolTip.View()
-                                                    : StringView{});
+    return focus_ < entries_.Size() ? entries_[focus_].toolTip.Clone() : Text();
 }
 
 AccessibleRole SegmentedControl::GetAccessibleRole() const noexcept {

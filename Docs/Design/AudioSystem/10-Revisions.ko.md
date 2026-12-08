@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 159(2026-12-08): 3.57.47절 f10d를 d1 런타임·d2 도구·d3 엔진으로 나누고 f10d1 세부 — bank 값은 `WaveTableBankData` 주소·프로그램은 칸 번호, `SoundWaveTableView` 16 byte, bank 배열 상수는 칸 번호로 담고 인스턴스가 사본으로 풂, 인스턴스·팩토리가 bank 스냅숏을 받음, 빌더 칸·형식 9, 파라미터 값 셋, 변수 노드 WaveTable 제외.
 - 개정 158(2026-12-08): 3.57.47절 f10b 리뷰 반영 — 곡선은 결정적 평가(쿠킹 byte), RatioToIndex 상한은 정수 비교(큰 원본 범위 밖 읽기), File 원본 없음은 두 모드 모두 NotReady, y = x는 키 없는 인라인 Custom만, tables padding 0 검사, entries MaxElements 256, 내장 곡선 수학의 호스트 차이를 알려진 한계로.
 - 개정 157(2026-12-08): 3.57.47절 f10a 리뷰 반영·f10b 구현 — 표 데이터·곡선 평가 NaN InvalidArgument, sampler의 유한하지 않은 step·phase·last는 0 블록, RatioToIndex·곡선 표본 수는 UE처럼 float 곱 뒤 버림(File FixedSampleRate는 정수 — 07장), Custom 키 없음은 y = x, 곡선 에셋 참조는 EditorOnly 닫힘으로 열리고 Build 의존 hook이 보고(dependencies 선언 아님), `RebuildTables` 인자·오류, `tables` bulk 형식, 시험 목록.
 - 개정 156(2026-12-08): 3.57.47절 AU10f10 WaveTable 설계(새 문서 3.57.D) — UE 대응, f10a Audio 핵심(표 데이터·sampler·곡선·File 처리·표본 수), f10b `WaveTableBank` 에셋·쿠킹, f10c File 임포트, f10d 핀 타입 셋·bank 표·형식 9, f10e 노드 여섯과 UE 결함 고침, f10f 엔진 통합.

@@ -457,10 +457,8 @@ Transform SceneComponent::AnchorTransform() const noexcept {
 }
 
 void SceneComponent::DropAnchor() noexcept {
-    if (!anchored_) {
-        return;
-    }
-
+    // 표지가 아직 서지 않은 항목(SetComponentAnchors 3단계 전 — 통지 hook이 부착을 바꾼 경우)도
+    // 지운다. Erase는 할당하지 않는다.
     if (HasWorld()) {
         (void)GetWorld().componentAnchors_.Erase(Handle().slot);
     }

@@ -56,7 +56,9 @@ enum class SoundGraphBuildCode : uint8 {
     // BeatClock 시계 이름(3.57.44절 f7e): 상한이다.
     TooManyBeatClocks,
     // 공유 묶음 키(3.57.46절 f9b1): 공유 칸 없는 종류에 키, 같은 키의 종류·설정이 다름이다.
-    SharedKeyMismatch
+    SharedKeyMismatch,
+    // WaveTable bank 칸(3.57.47절 f10d1): 상한이다.
+    TooManyWaveTableBanks
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -179,6 +181,12 @@ public:
         return signalBusSlots_;
     }
 
+    // WaveTable bank 칸 수다(에셋 표 순서 — 3.57.47절 f10d1). WaveTableBank 값(intValue)과 bank
+    // 배열 원소는 이 안 번호이고, 인스턴스가 같은 수의 bank 표로 푼다.
+    uint32 WaveTableBankSlots() const noexcept {
+        return waveTableBankSlots_;
+    }
+
     // BeatClock 시계 이름 표다(노드 설정 ints[0]이 이 번호 — 3.57.44절 f7e).
     Span<const String> BeatClocks() const noexcept {
         return Span<const String>(beatClocks_.Data(), beatClocks_.Size());
@@ -216,7 +224,8 @@ public:
         return Span<const SoundGraphClip>(clips_.Data(), clips_.Size());
     }
 
-    // 프로그램이 쥔 String·배열 상수다(칸 값은 이 표의 원소 주소다 — 3.57.29절).
+    // 프로그램이 쥔 String·배열 상수다(칸 값은 이 표의 원소 주소다 — 3.57.29절). WaveTableBankArray
+    // 상수는 원소마다 bank 칸 번호를 담는다(인스턴스가 주소 사본을 만든다 — 3.57.47절 f10d1).
     Span<const SoundGraphString> Strings() const noexcept {
         return Span<const SoundGraphString>(strings_.Data(), strings_.Size());
     }
@@ -239,6 +248,7 @@ private:
     uint32 modulatorSlots_ = 0;
     uint32 modulationParameterSlots_ = 0;
     uint32 signalBusSlots_ = 0;
+    uint32 waveTableBankSlots_ = 0;
     Array<String> beatClocks_;
     uint32 sharedGroupCount_ = 0;
     Array<SoundGraphClip> clips_;
@@ -278,8 +288,9 @@ public:
     Result<void> ConnectInput(uint32 input, uint32 toNode, uint32 toPin) noexcept;
 
     // 이어지지 않은 노드 입력의 값이다(설명 기본값을 덮는다 — 값 타입만). Clip 값은 AddClip 번호를
-    // intValue에 둔다(clipValue는 쓰지 않는다, NoSoundClip은 clip 없음). 번호가 clip 표 밖이면
-    // InvalidArgument다.
+    // intValue에 둔다(clipValue는 쓰지 않는다, NoSoundClip은 clip 없음). WaveTable 값은 FloatArray
+    // 배열(AddArray) 번호, WaveTableBank 값은 bank 칸(AddWaveTableBankSlot) 번호다. 번호가 표
+    // 밖이거나 WaveTable 배열이 FloatArray가 아니면 InvalidArgument다.
     Result<void> SetDefault(uint32 node, uint32 pin, const SoundValue& value) noexcept;
 
     // 프로그램이 쥘 clip 상수를 더한다(번호). null pcm은 InvalidArgument다.
@@ -323,6 +334,10 @@ public:
     // 신호 버스 칸을 더한다(번호 — 3.57.44절 f7d, 에셋 표 순서). MaxSoundGraphSignalBuses를 넘으면
     // TooManySignalBuses(CapacityExceeded)다.
     Result<uint32> AddSignalBusSlot() noexcept;
+
+    // WaveTable bank 칸을 더한다(번호 — 3.57.47절 f10d1, 에셋 표 순서).
+    // MaxSoundGraphWaveTableBanks를 넘으면 TooManyWaveTableBanks(CapacityExceeded)다.
+    Result<uint32> AddWaveTableBankSlot() noexcept;
 
     // BeatClock 시계 이름을 더한다(번호 — 3.57.44절 f7e, 같은 이름은 같은 번호). 빈 이름은
     // InvalidArgument, MaxSoundGraphBeatClocks를 넘으면 TooManyBeatClocks(CapacityExceeded)다.
@@ -410,6 +425,7 @@ private:
     uint32 modulatorSlots_ = 0;
     uint32 modulationParameterSlots_ = 0;
     uint32 signalBusSlots_ = 0;
+    uint32 waveTableBankSlots_ = 0;
     Array<String> beatClocks_;
     Array<SoundGraphClip> clips_;
     Array<String> strings_;

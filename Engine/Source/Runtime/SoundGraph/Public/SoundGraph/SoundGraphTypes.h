@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Audio/AudioFormat.h>
+#include <Audio/WaveTable.h>
 #include <AudioAssets/SoundClipData.h>
 #include <AudioAssets/SoundPcm.h>
 #include <AudioAssets/SoundStreamData.h>
+#include <AudioAssets/WaveTableBankData.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Assert.h>
@@ -51,6 +53,8 @@ inline constexpr uint32 MaxSoundGraphModulationParameters = 16;
 inline constexpr uint32 MaxSoundGraphSignalBuses = 16;
 // 프로그램 하나의 BeatClock 시계 이름 수 상한이다(3.57.44절 f7e).
 inline constexpr uint32 MaxSoundGraphBeatClocks = 16;
+// 프로그램 하나의 WaveTable bank 칸 수 상한이다(3.57.47절 f10d — 에셋 표).
+inline constexpr uint32 MaxSoundGraphWaveTableBanks = 16;
 // 블록 시작의 믹스 frame을 모른다(생성기가 voice 시작을 받지 않았다 — 미리 듣기·하네스, f7e).
 inline constexpr uint64 NoSoundMixFrame = NumericLimits<uint64>::Max();
 inline constexpr uint32 MaxSoundGraphArray = 256;
@@ -76,16 +80,28 @@ enum class SoundPinType : uint8 {
     BoolArray,
     ClipArray,
     StringArray,
-    TimeArray
+    TimeArray,
+    // WaveTable(3.57.47절 f10d): 표 view, bank 주소, bank 배열이다.
+    WaveTable,
+    WaveTableBank,
+    WaveTableBankArray
 };
 
-inline constexpr uint32 SoundPinTypeCount = 14;
+inline constexpr uint32 SoundPinTypeCount = 17;
 
 // 배열 핀 타입인가.
 inline constexpr bool IsSoundArrayType(SoundPinType type) noexcept {
     return type == SoundPinType::FloatArray || type == SoundPinType::IntArray ||
            type == SoundPinType::BoolArray || type == SoundPinType::ClipArray ||
-           type == SoundPinType::StringArray || type == SoundPinType::TimeArray;
+           type == SoundPinType::StringArray || type == SoundPinType::TimeArray ||
+           type == SoundPinType::WaveTableBankArray;
+}
+
+// 값이 표 번호·주소인 타입인가(Clip·String·배열·WaveTable·WaveTableBank — 빈 값은 번호 −1, 노드
+// 설명에 literal 기본값이 없다).
+inline constexpr bool IsSoundTableValueType(SoundPinType type) noexcept {
+    return type == SoundPinType::Clip || type == SoundPinType::String || IsSoundArrayType(type) ||
+           type == SoundPinType::WaveTable || type == SoundPinType::WaveTableBank;
 }
 
 // 배열 핀 타입의 원소 타입이다(배열이 아니면 그대로).
@@ -103,6 +119,8 @@ inline constexpr SoundPinType SoundArrayElementType(SoundPinType type) noexcept 
         return SoundPinType::String;
     case SoundPinType::TimeArray:
         return SoundPinType::Time;
+    case SoundPinType::WaveTableBankArray:
+        return SoundPinType::WaveTableBank;
     default:
         return type;
     }
@@ -123,6 +141,8 @@ inline constexpr SoundPinType SoundArrayTypeOf(SoundPinType element) noexcept {
         return SoundPinType::StringArray;
     case SoundPinType::Time:
         return SoundPinType::TimeArray;
+    case SoundPinType::WaveTableBank:
+        return SoundPinType::WaveTableBankArray;
     default:
         return SoundPinType::Audio;
     }
@@ -263,10 +283,47 @@ inline SoundGraphClipShape SoundGraphClipShapeOf(const SoundGraphClip* clip) noe
     return shape;
 }
 
+// WaveTable bank 값이다(AudioAssets 불변 데이터 — 재생 스냅숏이 쥐고 AudioRT는 주소만 본다,
+// 3.57.47절 f10d1). 칸·배열 원소는 이 주소(null = bank 없음)다.
+using SoundGraphWaveTableBank = WaveTableBankData;
+
+// WaveTable 칸이다(16 byte — 3.57.47절 f10d1): 표 주소, 표본 수(위 1비트가 Pcm16), finalValue.
+// 표는 상수·파라미터·bank·노드 버퍼가 쥔다(칸은 빌린 view).
+struct SoundWaveTableView {
+    static constexpr uint32 Pcm16Flag = 1u << 31;
+
+    const void* data = nullptr;
+    uint32 countAndDepth = 0;
+    float finalValue = 0.0f;
+
+    static SoundWaveTableView From(const audio::WaveTableView& view) noexcept {
+        SoundWaveTableView result;
+        result.data = view.data;
+        result.countAndDepth =
+            view.count | (view.bitDepth == audio::WaveTableBitDepth::Pcm16 ? Pcm16Flag : 0u);
+        result.finalValue = view.finalValue;
+        return result;
+    }
+
+    audio::WaveTableView View() const noexcept {
+        audio::WaveTableView view;
+        view.data = data;
+        view.count = countAndDepth & ~Pcm16Flag;
+        view.bitDepth = (countAndDepth & Pcm16Flag) != 0 ? audio::WaveTableBitDepth::Pcm16
+                                                         : audio::WaveTableBitDepth::Float;
+        view.finalValue = finalValue;
+        return view;
+    }
+};
+
+static_assert(sizeof(SoundWaveTableView) == 16, "WaveTable slots are 16 bytes");
+static_assert(audio::MaxWaveTableEntrySamples < SoundWaveTableView::Pcm16Flag,
+              "WaveTable sample counts must leave the Pcm16 flag bit free");
+
 // 배열 칸이다(원소 view — 3.57.29절). 상수·파라미터는 SoundGraphArray를, 배열을 만드는 노드는 자기
 // 상태 버퍼를 가리킨다. 원소 표현은 SoundArrayElementBytes와 같다(Float float, Int int32, Time
-// double, Bool bool, Clip SoundGraphClip 주소, String SoundGraphString 주소 — null은 clip 없음·빈
-// String).
+// double, Bool bool, Clip SoundGraphClip 주소, String SoundGraphString 주소, WaveTableBank
+// SoundGraphWaveTableBank 주소 — null은 clip 없음·빈 String·bank 없음).
 struct SoundArrayView {
     const void* data = nullptr;
     uint32 count = 0;
@@ -292,6 +349,8 @@ inline constexpr usize SoundArrayElementBytes(SoundPinType element) noexcept {
         return sizeof(const SoundGraphClip*);
     case SoundPinType::String:
         return sizeof(const SoundGraphString*);
+    case SoundPinType::WaveTableBank:
+        return sizeof(const SoundGraphWaveTableBank*);
     default:
         return 0;
     }
@@ -323,6 +382,9 @@ struct SoundValue {
     const SoundGraphClip* clipValue = nullptr;
     const SoundGraphString* stringValue = nullptr;
     const SoundGraphArray* arrayValue = nullptr;
+    // WaveTableBank 주소다(3.57.47절 f10d1 — 프로그램 값은 intValue에 bank 칸 번호를 두고
+    // 인스턴스가 자기 bank 표로 푼다). WaveTable 값은 arrayValue(FloatArray)다.
+    const SoundGraphWaveTableBank* waveTableBankValue = nullptr;
 
     static SoundValue Float(float value) noexcept {
         SoundValue result;
@@ -352,14 +414,12 @@ struct SoundValue {
         return result;
     }
 
-    // type의 빈 값이다(Clip은 clip 없음, String은 빈 String, 배열은 빈 배열).
+    // type의 빈 값이다(Clip은 clip 없음, String은 빈 String, 배열·WaveTable은 빈 배열·표,
+    // WaveTableBank는 bank 없음).
     static SoundValue Of(SoundPinType type) noexcept {
         SoundValue result;
         result.type = type;
-        result.intValue =
-            type == SoundPinType::Clip || type == SoundPinType::String || IsSoundArrayType(type)
-                ? NoSoundClip
-                : 0;
+        result.intValue = IsSoundTableValueType(type) ? NoSoundClip : 0;
         return result;
     }
 };
@@ -400,10 +460,9 @@ struct SoundNodeLayout {
 
     void AddInput(StringView name, SoundPinType type, SoundValue value = {}) noexcept {
         ROCKS_ASSERT(inputCount < MaxSoundNodePins);
-        // Clip·String·배열 입력의 기본값은 늘 비었다(노드 설명에 literal 표가 없다).
-        value = type == SoundPinType::Clip || type == SoundPinType::String || IsSoundArrayType(type)
-                    ? SoundValue::Of(type)
-                    : value;
+        // Clip·String·배열·WaveTable·bank 입력의 기본값은 늘 비었다(노드 설명에 literal 표가
+        // 없다).
+        value = IsSoundTableValueType(type) ? SoundValue::Of(type) : value;
         value.type = type;
         inputs[inputCount++] = SoundPinDesc{name, type, value};
     }

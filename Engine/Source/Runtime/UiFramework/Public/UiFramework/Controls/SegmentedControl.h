@@ -2,7 +2,6 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
-#include <Core/Text/String.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/Styles/SegmentedControlStyle.h>
@@ -26,7 +25,8 @@ class UniformGrid;
 // 키 "SegmentedControl.IconTextSpacing"이다(Docs/Design/UiToolkit 42.7절 UWS2c2).
 //
 // 사용 예:
-//   const SegmentOption options[] = {{.value = 0, .text = "Left"}, {.value = 1, .text = "Right"}};
+//   const SegmentOption options[] = {{.value = 0, .text = Loc("Align.Left", "Left")},
+//                                    {.value = 1, .text = Loc("Align.Right", "Right")}};
 //   auto segmented = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, shaper);
 //   (void)segmented.Value()->Initialize({.options = options, .initial = 0});
 class ROCKS_UIFRAMEWORK_API SegmentedControl final : public Element {
@@ -86,14 +86,12 @@ protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
-    // 칸 하나다(값·툴팁 복사·체크 상자 — SegmentButton). row·label은 아이콘과 글자가 다 있을 때만
-    // 있다(간격 키를 다시 넣는 칸 — 자식이 쥔다).
+    // 칸 하나다(값·툴팁 Text 복제·체크 상자 — SegmentButton). row·label은 아이콘과 글자가 다
+    // 있을 때만 있다(간격 키를 다시 넣는 칸 — 자식이 쥔다).
     struct Entry {
-        explicit Entry(Allocator& allocator) noexcept : toolTip(allocator) {
-        }
-
         uint64 value = 0;
-        String toolTip;
+        // 툴팁을 열 때 묶고 접근성 이름으로도 쓴다(창의 언어로 푼다).
+        Text toolTip;
         SharedPtr<CheckBox> button;
         StackPanel* row = nullptr;
         Element* label = nullptr;
@@ -110,7 +108,6 @@ private:
     void Commit(usize index, CheckState state, bool modifier) noexcept;
     void SyncChecks() noexcept;
     void SyncFocus() noexcept;
-    Result<SharedPtr<Element>> MakeSegmentToolTip(usize index) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;

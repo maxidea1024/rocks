@@ -10,13 +10,6 @@ namespace rocks::ui::gallery {
 
 namespace {
 
-constexpr SegmentOption AlignmentOptions[] = {
-    {.value = 0, .text = "Left", .toolTip = "Align left"},
-    {.value = 1, .text = "Center", .toolTip = "Align center"},
-    {.value = 2, .text = "Right", .toolTip = "Align right"}};
-const SegmentOption FilterOptions[] = {{.value = 0, .text = "Meshes"},
-                                       {.value = 1, .text = "Materials"},
-                                       {.value = 2, .icon = icons::Search}};
 constexpr uint64 FilterInitial[] = {0};
 constexpr StringView QualityOptions[] = {"Low", "Medium", "High", "Epic"};
 constexpr StringView PresetOptions[] = {"Default", "Cinematic", "Mobile"};
@@ -51,10 +44,23 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         auto single = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, text);
         auto multi = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, text);
         if (status.Take(single) && status.Take(multi)) {
-            auto ready = single.Value()->Initialize({.options = AlignmentOptions});
+            const SegmentOption alignmentOptions[] = {{.value = 0,
+                                                       .text = Text::FromValue("Left"),
+                                                       .toolTip = Text::FromValue("Align left")},
+                                                      {.value = 1,
+                                                       .text = Text::FromValue("Center"),
+                                                       .toolTip = Text::FromValue("Align center")},
+                                                      {.value = 2,
+                                                       .text = Text::FromValue("Right"),
+                                                       .toolTip = Text::FromValue("Align right")}};
+            const SegmentOption filterOptions[] = {
+                {.value = 0, .text = Text::FromValue("Meshes")},
+                {.value = 1, .text = Text::FromValue("Materials")},
+                {.value = 2, .icon = icons::Search}};
+            auto ready = single.Value()->Initialize({.options = alignmentOptions});
             if (ready) {
                 ready = multi.Value()->Initialize(
-                    {.options = FilterOptions, .multiSelect = true, .initial = FilterInitial});
+                    {.options = filterOptions, .multiSelect = true, .initial = FilterInitial});
             }
 
             if (status.Take(ready, "segmented control")) {
