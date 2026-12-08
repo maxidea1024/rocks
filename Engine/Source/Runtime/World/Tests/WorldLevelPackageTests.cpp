@@ -14,6 +14,7 @@
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 레벨 패키지의 World 몫 LP2w·LP3w 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.1·6.2·6.4절):
@@ -487,6 +488,27 @@ TEST(LevelPackage_SaveChecksPassCleanLevel) {
     // Level이 아니면 TypeMismatch다.
     const CheckOutcome notLevel = RunCheck(fixture, actor.Value(), LevelCheckPoint::EditorSave);
     CHECK(notLevel.error == ErrorCode::TypeMismatch);
+    REQUIRE(world.Shutdown());
+}
+
+// 선언 subobject를 가진 Actor(Component Outer·부착이 선언에서 온다)도 깨끗한 Level이다(세 지점 모두
+// 통과).
+TEST(LevelPackage_SaveChecksPassSubobjectActor) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto actor = world.SpawnActor<world_fixture::SubobjectActor>();
+    REQUIRE(actor);
+    for (LevelCheckPoint point :
+         {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook, LevelCheckPoint::CookedLoad}) {
+        const CheckOutcome outcome = RunCheck(fixture, level, point);
+        CHECK(outcome.passed);
+        CHECK(outcome.error == ErrorCode::None);
+        CHECK(outcome.found.IsEmpty());
+    }
+
     REQUIRE(world.Shutdown());
 }
 

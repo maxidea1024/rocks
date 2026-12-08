@@ -278,7 +278,8 @@ Result<bool> ResolveNodeTable(const Array<SaveNode>& nodes, const GraphEncodeCon
 // 집합 안 노드(소유 객체)인 노드는 소유 노드 타입 표에서 이름(= 소유 필드 도구 이름)이 같은 항목의
 // SubobjectGuid를 subobjectId에 둔다 — 복원이 새로 만들지 않고 소유 노드가 만든 subobject에 묶는다.
 // 소유 객체 없이 저장한 선언 subobject는 객체 노드로 쓴다. NodeTable을 쓰지 않으면(writeNodeTable
-// 거짓) 선언 subobject를 표현할 수 없으므로 소유 객체와 함께 든 선언 subobject는 InvalidArgument다.
+// 거짓) 선언 subobject를 표현할 수 없으므로 소유 객체와 함께 든 선언 subobject는 InvalidArgument다
+// (참조만 저장은 출력이 없어 부르지 않는다).
 Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncodeContext& context,
                                         ObjectRegistry& registry, const ObjectAccessContext& access,
                                         bool nodeTable, Budget& budget) noexcept {
