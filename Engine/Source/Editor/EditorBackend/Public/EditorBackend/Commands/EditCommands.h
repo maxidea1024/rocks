@@ -79,7 +79,8 @@ public:
     // 끌기의 갱신·취소가 부른 hook·관찰자 안에서 같은 끌기의 Update·Commit·Cancel을 부르면 Busy다.
     CommandResult CommitInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
 
-    // 시작 값으로 되돌리고 끝낸다(기록 없음 — 범위는 End로 닫는다. 묶음의 앞선 명령은 남는다).
+    // 시작 값으로 되돌리고 끝낸다(기록 없음 — 범위는 End로 닫는다. 묶음의 앞선 명령은 남는다). 끌기
+    // 중 문서가 읽기 전용이 되어도 받는다(내용을 시작 값으로 되돌릴 뿐이다).
     CommandResult CancelInteractive(const CommandHeader& header) noexcept;
 
     // document의 끝나지 않은 끌기를 모두 취소한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md

@@ -43,58 +43,9 @@ constexpr bool PartCases[] = {false, true};
 // 이름 규칙(ValidateNameComponent)에 어긋나는 하위 객체 이름이다.
 constexpr StringView InvalidPartName = "bad/name";
 
-// 저장 집합 설정이다(hook 표를 넘긴다 — 저장에 필수).
-EditorPackageSetConfig SaveConfig(AssetEnv& env, Project& project,
-                                  const AssetTypeHookTable& hooks) noexcept {
-    EditorPackageSetConfig config = Config(env, project);
-    config.hooks = &hooks;
-    return config;
-}
-
-// 저장 장면이다: 루트는 디스크 임시 디렉터리(잠금 파일 — 이 프로젝트의 잠금), Content는 메모리의
-// Base·Derived·Hero·Villain·Leaf 파일, 색인, 빈 hook 표로 연 집합, 잡은 잠금.
-struct SaveScene {
-    SaveScene(AssetEnv& env, Sources& sources) noexcept
-        : root("save-scene"), project(env.allocator, root.Root()), hooks(env.allocator, env.types),
-          set(env.allocator, SaveConfig(env, project, hooks)) {
-        MemoryFileSystem& files = project.files;
-        ready = project.ready && files.Ready() &&
-                files.AddFile("Base.rasset", sources.base.View()) &&
-                files.AddFile("Derived.rasset", sources.derived.View()) &&
-                files.AddFile("Hero.rasset", sources.hero.View()) &&
-                files.AddFile("Villain.rasset", sources.villain.View()) &&
-                files.AddFile("Leaf.rasset", sources.leaf.View()) && project.Rebuild() &&
-                root.made && static_cast<bool>(lock.Acquire(project.layout, 0)) &&
-                static_cast<bool>(set.Initialize());
-    }
-
-    // 같은 프로젝트·빈 hook 표의 다른 집합 설정이다.
-    EditorPackageSetConfig Config(AssetEnv& env) noexcept {
-        return SaveConfig(env, project, hooks);
-    }
-
-    TempProject root;
-    Project project;
-    AssetTypeHookTable hooks;
-    AssetDatabaseLock lock;
-    EditorPackageSet set;
-    bool ready = false;
-};
-
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return left.Size() == right.Size() &&
            (left.IsEmpty() || memcmp(left.Data(), right.Data(), left.Size()) == 0);
-}
-
-// Content에 남은 임시 파일(".tmp")이 있는지다.
-bool HasTemporary(const MemoryFileSystem& files) noexcept {
-    for (usize index = 0; index < files.NodeCount(); ++index) {
-        if (files.NodeName(index).EndsWith(".tmp")) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // 저장한 byte를 다른 집합으로 다시 연다(같은 프로젝트 — 색인은 다시 만든다).

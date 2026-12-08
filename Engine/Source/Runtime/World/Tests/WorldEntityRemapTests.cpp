@@ -71,6 +71,41 @@ Result<Guid> IssueSame(void*, Guid) noexcept {
     return Result<Guid>::Success(Guid{0x5a5e, 0x1});
 }
 
+// 지우기 대응(to = 빈 Guid) 시험의 user다.
+struct ClearingUser {
+    Guid asset;
+    Guid removed[2];
+    uint32 cleared = 0;
+    usize node = 0;
+    ObjectHandle object;
+    Guid from;
+};
+
+Result<Guid> IssueForClearing(void* user, Guid old) noexcept {
+    return Result<Guid>::Success(
+        DeriveGuid(World::DuplicatedEntityDomain, static_cast<ClearingUser*>(user)->asset, old));
+}
+
+Result<void> AddClearing(void* user, Span<const EntityRemap>, Array<EntityRemap>& out) noexcept {
+    const auto* clearing = static_cast<const ClearingUser*>(user);
+    for (const Guid& removed : clearing->removed) {
+        if (!out.TryPushBack(EntityRemap{removed, Guid{}})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CountCleared(void* user, usize node, ObjectHandle object, Guid from) noexcept {
+    auto* clearing = static_cast<ClearingUser*>(user);
+    ++clearing->cleared;
+    clearing->node = node;
+    clearing->object = object;
+    clearing->from = from;
+    return Result<void>::Success();
+}
+
 // 사본 하나다(편입하지 않은 Registry의 Level과 그 Inner).
 struct DetachedCopy {
     DetachedCopy(RemapFixture& fixture, uint32 salt) noexcept
@@ -238,6 +273,62 @@ TEST(WorldEntityRemap_RemapsActorsAndSameGraphReferences) {
         REQUIRE(copy.Actors(entities, targets));
         CHECK(entities[0] == firstEntity && targets[0] == secondEntity);
     }
+}
+
+// 지우기 대응(deriveExpanded의 to = 빈 Guid — 프리팹 spawn의 삭제 Actor, Prefab 13.6.2절): 그
+// 값을 빈 Guid로 쓰고 cleared를 부른다. 빈 대상 여럿은 대상 유일 검사에서 빠진다. nodes의 null
+// 자리는 건너뛴다.
+TEST(WorldEntityRemap_ClearsValuesMappedToEmpty) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Clear");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto first = world.SpawnActor<SaveActor>(params);
+    auto second = world.SpawnActor<SaveActor>(params);
+    REQUIRE(first && second);
+    const Guid secondEntity = world.GetEntityId(second.Value());
+    REQUIRE(world.With<SaveActor>(first.Value(), [&](SaveActor& actor) noexcept {
+        actor.target.entity = secondEntity;
+        return true;
+    }));
+    REQUIRE(world.With<SaveActor>(second.Value(), [&](SaveActor& actor) noexcept {
+        actor.target.entity = OtherLevelEntity;
+        return true;
+    }));
+
+    DetachedCopy copy(fixture, 4);
+    REQUIRE(copy.Load(fixture, level.Value()));
+    REQUIRE(copy.nodes.TryPushBack(ObjectHandle{}));
+    ClearingUser user;
+    user.asset = NewAsset;
+    user.removed[0] = OtherLevelEntity;
+    user.removed[1] = Guid{0x0e7e0000ee110000ull, 0x77};
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueForClearing;
+    callbacks.deriveExpanded = &AddClearing;
+    callbacks.cleared = &CountCleared;
+    callbacks.user = &user;
+    Array<EntityRemap> issued(fixture.allocator);
+    REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                          copy.nodes.View(), callbacks, issued));
+    CHECK(issued.Size() == 4);
+    Array<Guid> entities(fixture.allocator);
+    Array<Guid> targets(fixture.allocator);
+    REQUIRE(copy.Actors(entities, targets));
+    REQUIRE(targets.Size() == 2);
+    CHECK(targets[0] == DeriveGuid(World::DuplicatedEntityDomain, NewAsset, secondEntity));
+    CHECK(targets[1] == Guid{});
+    CHECK(user.cleared == 1);
+    CHECK(user.from == OtherLevelEntity);
+    auto level2 = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());
+    REQUIRE(level2);
+    CHECK(user.object == level2.Value().Get().Value()->Actors()[1]);
+    REQUIRE(user.node < copy.nodes.Size());
+    CHECK(copy.nodes[user.node] == user.object);
 }
 
 // 컨테이너 안 값(6.10절 — 배열·Map 값·Optional): Component의 SoftEntityId 값도 같은 그래프 값이면

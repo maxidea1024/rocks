@@ -1070,6 +1070,7 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
                 (node.outer != 0 && node.outer <= index && nodes[node.outer - 1].removed)) {
                 node.skipped = true;
                 node.removed = true;
+                data.envelope.anyRemoved = true;
                 identity.Skip(node);
                 continue;
             }

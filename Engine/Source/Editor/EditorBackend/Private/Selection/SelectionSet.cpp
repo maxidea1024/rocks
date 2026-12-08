@@ -52,8 +52,13 @@ SelectionSet::~SelectionSet() {
 }
 
 Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
+                                                 Span<const ObjectHandle> current,
                                                  Array<ObjectHandle>& next) const noexcept {
     SelectionOutcome outcome;
+    // current에 든 handle인지다(색인은 살아 있지 않은 원소도 담을 수 있다 — current는 산 것만).
+    auto selected = [&](ObjectHandle handle) noexcept {
+        return index_.Contains(handle) && document_.Contains(handle);
+    };
     // edit.handles 안의 중복을 거른다(처음 것만 쓴다).
     HashSet<ObjectHandle> seen(allocator_);
     if (auto reserved = seen.Reserve(edit.handles.Size()); !reserved) {
@@ -83,22 +88,22 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
                     return Result<SelectionOutcome>::Failure(pushed.Error());
                 }
 
-                outcome.added += index_.Contains(handle) ? 0 : 1;
+                outcome.added += selected(handle) ? 0 : 1;
             }
         }
 
-        for (const ObjectHandle handle : elements_) {
+        for (const ObjectHandle handle : current) {
             outcome.removed += seen.Contains(handle) && document_.Contains(handle) ? 0 : 1;
         }
 
         break;
     case SelectionMode::Add:
-        if (auto copied = AssignHandles(next, elements_.View()); !copied) {
+        if (auto copied = AssignHandles(next, current); !copied) {
             return Result<SelectionOutcome>::Failure(copied.Error());
         }
 
         for (const ObjectHandle handle : edit.handles) {
-            if (!index_.Contains(handle) && admit(handle)) {
+            if (!selected(handle) && admit(handle)) {
                 if (auto pushed = next.TryPushBack(handle); !pushed) {
                     return Result<SelectionOutcome>::Failure(pushed.Error());
                 }
@@ -113,7 +118,7 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
             (void)seen.Add(handle);
         }
 
-        for (const ObjectHandle handle : elements_) {
+        for (const ObjectHandle handle : current) {
             if (seen.Contains(handle)) {
                 ++outcome.removed;
                 continue;
@@ -130,7 +135,7 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
         HashSet<ObjectHandle> dropped(allocator_);
         Array<ObjectHandle> appended(allocator_);
         for (const ObjectHandle handle : edit.handles) {
-            if (index_.Contains(handle)) {
+            if (selected(handle)) {
                 auto added = seen.Add(handle);
                 if (added && added.Value() == InsertOutcome::Inserted) {
                     if (auto marked = dropped.Add(handle); !marked) {
@@ -148,7 +153,7 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
             }
         }
 
-        for (const ObjectHandle handle : elements_) {
+        for (const ObjectHandle handle : current) {
             if (dropped.Contains(handle)) {
                 ++outcome.removed;
                 continue;
@@ -167,7 +172,7 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
         break;
     }
     case SelectionMode::Clear:
-        outcome.removed = elements_.Size();
+        outcome.removed = current.Size();
         break;
     }
 
@@ -175,10 +180,21 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
 }
 
 Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
-                                       SelectionOutcome* outcome) noexcept {
-    (void)Prune();
+                                       SelectionOutcome* outcome) const noexcept {
+    // Prune한 뒤의 목록(살아 있는 원소만)을 지역에 만든다(이 집합은 바꾸지 않는다).
+    Array<ObjectHandle> live(allocator_);
+    if (auto reserved = live.TryReserve(elements_.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (const ObjectHandle handle : elements_) {
+        if (document_.Contains(handle)) {
+            (void)live.TryPushBack(handle);
+        }
+    }
+
     Array<ObjectHandle> next(allocator_);
-    auto built = BuildNext(edit, next);
+    auto built = BuildNext(edit, live.View(), next);
     if (!built) {
         return Result<bool>::Failure(built.Error());
     }
@@ -187,7 +203,7 @@ Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
         *outcome = built.Value();
     }
 
-    return Result<bool>::Success(!SameSequence(next.View(), elements_.View()));
+    return Result<bool>::Success(!SameSequence(next.View(), live.View()));
 }
 
 Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept {
@@ -206,7 +222,7 @@ Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept
     // 검사를 통과한 뒤에 뺀다(거부하면 선택이 그대로다).
     (void)Prune();
     Array<ObjectHandle> next(allocator_);
-    auto built = BuildNext(edit, next);
+    auto built = BuildNext(edit, elements_.View(), next);
     if (!built) {
         return built;
     }
