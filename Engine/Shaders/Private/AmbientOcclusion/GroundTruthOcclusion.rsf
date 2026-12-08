@@ -6,7 +6,8 @@
 // (ScreenToViewSpace·BufferSizeAndInvSize)와 GTAOParams·ScreenSpaceAOParams는 pass 상수 하나(GroundTruthOcclusion)로
 // 다시 묶는다. 깊이·HZB는 정수 Load(UE point 샘플러 — RS7c1 규칙)다. 공간 필터는 장면 사각형 밖 이웃을 AO·깊이 0으로
 // 읽고(UE는 텍스처 밖만 0), upsample은 PS 대신 CS로 사각형으로 자른 texel을 같은 bilinear 가중(± 0.25 texel →
-// 0.75·0.25)으로 섞는다. 출력은 RGBA8Unorm 저장 텍스처의 R이다(UE G8).
+// 0.75·0.25)으로 섞는다. HZB UV는 사각형 min UV를 뺀 뒤 배율을 곱한다(UE 더함 0 — HZB는 사각형 min에서 시작한다).
+// 출력은 RGBA8Unorm 저장 텍스처의 R이다(UE G8).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Math/MathConstants.rsh"
 #include "/Engine/Generated/RendererShaders/GroundTruthOcclusionConstants.rsh"
@@ -128,6 +129,9 @@ float2 GtaoSearchHorizon(float2 baseUv, float2 screenDir, float stepRadius, floa
     const uint taps = GtaoTapCounts[quality];
     const float biasMip = GtaoBiasMipLevels[quality];
     const float2 hzbScale = GroundTruthOcclusion.extentScale.zw;
+    // HZB mip 0은 장면 사각형 min에서 시작한다(22.9.1절) — 사각형 min UV를 빼고 배율을 곱한다(Rocks 차이: UE GTAO는
+    // 더함 0이라 사각형 min이 0이 아닌 view에서 어긋난다, 30.4절 개정 126).
+    const float2 hzbOrigin = float2(GroundTruthOcclusion.rect.xy) * GroundTruthOcclusion.extentScale.xy;
     float bestX = -1.0;
     float bestY = -1.0;
     for (uint i = 1u; i < taps + 1u; ++i) {
@@ -146,8 +150,8 @@ float2 GtaoSearchHorizon(float2 baseUv, float2 screenDir, float stepRadius, floa
             mip += 2.0;
         }
 
-        const float depthA = AoConvertFromDeviceZ(AoHzbDeviceZ(uvA * hzbScale, mip));
-        const float depthB = AoConvertFromDeviceZ(AoHzbDeviceZ(uvB * hzbScale, mip));
+        const float depthA = AoConvertFromDeviceZ(AoHzbDeviceZ((uvA - hzbOrigin) * hzbScale, mip));
+        const float depthB = AoConvertFromDeviceZ(AoHzbDeviceZ((uvB - hzbOrigin) * hzbScale, mip));
         GtaoUpdateHorizon(GtaoScreenToView(uvA, depthA), viewPos, viewDir, attenFactor, bestX);
         GtaoUpdateHorizon(GtaoScreenToView(uvB, depthB), viewPos, viewDir, attenFactor, bestY);
     }

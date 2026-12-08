@@ -401,6 +401,23 @@ public:
         return !listenersExact_ || listeners_.Find(publisher) != nullptr;
     }
 
+    // 두 Buf 값이 같은지다(SL 5.3절 Changed 비교 — 문자열 byte, 컨테이너·struct·Result는 원소별, 둘
+    // 다 null이면 같다). host가 엔진 값 사본을 비교할 때 쓴다(ScriptRuntime 18절 e1-D5).
+    static bool ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept;
+
+    // publisher(handle)의 Changed를 지금 낼 수 있는지다(ScriptRuntime 18절 e1-D7): VM instance면
+    // 활성일 때만(쓰기의 Changed와 같은 규칙), 그 밖(엔진 객체)은 늘 참이다.
+    bool ChangedPublishable(uint64 publisher) const noexcept;
+
+    // host 필드 묶음 binding(GETF가 쓰는 VmHostBinding::id)으로 object의 값을 창에 읽는다
+    // (ScriptRuntime 18절 e1-D5 — host가 Changed 값 사본을 만들고 비교할 때, GETF와 같은 host
+    // 코드). 창은 그 묶음의 bank 배치다: Scalar는 scalars, Ref는 refs, Buf는 buffers(새 참조 —
+    // 호출자가 Execution().Release로 놓는다). buffers는 null로 시작한다. 실행 밖에서도
+    // 부른다(사용자 코드는 계산 속성 getter뿐). 실패: 닫힌 session·host 없음·host
+    // fault(InvalidArgument — 원인은 host 로그), 할당 실패(OutOfMemory — 만든 버퍼는 놓았다).
+    Result<void> ReadHostField(uint64 object, uint64 binding, Span<uint64> scalars,
+                               Span<uint64> refs, Span<VmBuffer*> buffers) noexcept;
+
     // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
     // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
     // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
@@ -853,7 +870,9 @@ private:
         bool active = true;
         uint64 order = 0; // 추가 순번(전달 순서)
         // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
+        // host Changed 원천(감시 엔진 필드 — 18절 e1-D3)도 같다.
         uint64 binding = 0;
+        bool changed = false; // `on X.F.Changed` 연결
     };
 
     // host 연결 통지 하나다(reload의 미룬 제거·이번 reload의 더하기 — d1-D3).

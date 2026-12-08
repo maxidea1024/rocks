@@ -8,6 +8,7 @@
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
+#include "AssetBrowserImportDialog.h"
 #include "AssetBrowserScrollPanel.h"
 #include "AssetBrowserTexts.h"
 
@@ -35,6 +36,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -58,9 +60,15 @@ constexpr Vec4 BarPadding{4, 4, 4, 4};
 constexpr float BarGap = 4.0f;
 constexpr ui::VectorImageKey BackIcon = ui::VectorImageKey::FromPath("Common/ChevronLeft");
 constexpr ui::VectorImageKey ForwardIcon = ui::VectorImageKey::FromPath("Common/ChevronRight");
+constexpr ui::VectorImageKey ImportIcon = ui::VectorImageKey::FromPath("Common/Import");
+// Import 단추 아이콘과 글자 사이다.
+constexpr float ImportIconGap = 4.0f;
 
 // 패널 문구다(현지화 — 원문 + 안정 키, 22.5절 ST8a4 7).
 constexpr TextLiteral SettingsText = Loc("AssetBrowser.Settings", "Settings");
+constexpr TextLiteral ImportText = Loc("AssetBrowser.Import", "Import");
+constexpr TextLiteral ImportToolTipText =
+    Loc("AssetBrowser.Import.ToolTip", "Import files into the current folder");
 constexpr TextLiteral FiltersText = Loc("AssetBrowser.Filters", "Filters");
 constexpr TextLiteral ViewTypeText = Loc("AssetBrowser.Settings.ViewType", "View Type");
 constexpr TextLiteral TilesText = Loc("AssetBrowser.Settings.Tiles", "Tiles");
@@ -270,14 +278,67 @@ Result<SharedPtr<ui::MenuAnchor>> AssetBrowserView::MakeTextMenu(const Text& lab
     return ready ? Move(anchor) : Result<SharedPtr<ui::MenuAnchor>>::Failure(ready.Error());
 }
 
+Result<SharedPtr<ui::Button>> AssetBrowserView::MakeImportButton() noexcept {
+    // 아이콘 + 글자 단추다(UE Content Browser 도구 막대 Import — 23.5절 세부 2).
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto label = ui::MakePlainLabel(allocator_, shaper_, ImportText, ui::NormalFontSize);
+    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    if (!row || !icon || !label || !button) {
+        return Result<SharedPtr<ui::Button>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    icon.Value()->SetDesiredSize(ToolIconSize);
+    auto ready = icon.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(ImportIcon, ToolIconSize, ui::ThemeSlot::Foreground));
+    if (ready) {
+        ready = row.Value()->TryAddSlot(
+            icon.Value(), {.after = ImportIconGap, .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = row.Value()->TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = button.Value()->Construct({.content = row.Value(),
+                                           .style = ui::SimpleButtonStyle(),
+                                           .horizontalAlignment = ui::StackAlignment::Center,
+                                           .verticalAlignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, ImportToolTipText);
+    }
+
+    AssetBrowserView* self = this;
+    if (ready) {
+        ready = button.Value()->BindEnabled(
+            Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanImportHere(); }));
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<ui::Button>>::Failure(ready.Error());
+    }
+
+    button.Value()->SetOnClicked(
+        Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }));
+    return Move(button);
+}
+
 Result<void> AssetBrowserView::BuildToolbar() noexcept {
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto import = MakeImportButton();
     auto back = MakeIconButton(BackIcon);
     auto forward = MakeIconButton(ForwardIcon);
     auto path = SharedPtr<ui::Breadcrumb>::TryMake(allocator_, allocator_, shaper_);
     auto settings = MakeTextMenu(SettingsText);
     if (!bar || !back || !forward || !path || !settings) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!import) {
+        return Result<void>::Failure(import.Error());
     }
 
     auto ready = path.Value()->Initialize(ui::NormalFontSize);
@@ -295,7 +356,8 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
                                                          : self->model_.FindFolderByViewKey(key),
                            true);
         }));
-    const SharedPtr<ui::Element> fixed[] = {back.Value(), forward.Value()};
+    // Import는 경로 줄 앞 맨 왼쪽이다(UE Content Browser 순서 — 23.5절 세부 2).
+    const SharedPtr<ui::Element> fixed[] = {import.Value(), back.Value(), forward.Value()};
     for (const SharedPtr<ui::Element>& part : fixed) {
         if (ready) {
             ready = bar.Value()->TryAddSlot(
@@ -321,6 +383,7 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
         return ready;
     }
 
+    import_ = import.Value();
     back_ = back.Value();
     forward_ = forward.Value();
     path_ = path.Value();

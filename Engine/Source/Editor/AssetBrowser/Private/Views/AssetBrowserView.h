@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Model/AssetBrowserModel.h"
+#include "AssetBrowserFileDialogPurpose.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -41,6 +42,7 @@ class AssetBrowserAssetRow;
 class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
 class AssetBrowserFolderSource;
+class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
 class EditorAssetSession;
 class ShellAssetEvents;
@@ -55,10 +57,14 @@ inline constexpr usize AssetBrowserPathColumn = 2;
 inline constexpr uint32 AssetBrowserRevealMaxArranges = 3;
 
 // 항목 문맥 메뉴 항목의 켜짐이다(22.5절 ST8a5b 8 — 메뉴와 self-test가 같이 본다).
+// reimport·reimportWithFile은 23.5절 세부 4(고른 것이 모두 /Game 소유 기록 에셋 — 하나만이면 새
+// 파일로도).
 struct AssetBrowserMenuState {
     bool rename = false;
     bool duplicate = false;
     bool remove = false;
+    bool reimport = false;
+    bool reimportWithFile = false;
 };
 
 // Asset Browser 본체다(Docs/Design/RocksStrata 22.5절 ST8a4 — 견본 BrowserView를 옮김, UE
@@ -165,6 +171,15 @@ public:
     void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept;
     // 지금 고른 것에 대한 항목 문맥 메뉴 켜짐이다.
     AssetBrowserMenuState MenuState() const noexcept;
+
+    // 임포트다(Docs/Design/RocksStrata 23.5절 세부 2–4). Import 단추·빈 자리 메뉴는 지금 폴더가
+    // `/Game` 마운트 아래이고 세션이 임포트할 수 있고 동작·대화상자가 쉬고 있을 때만 켜진다.
+    // OpenImportDialog·ReimportSelectionWithNewFile은 파일 열기 대화상자를 시스템 모달 task로
+    // 맡긴다(창 호스트가 이번 프레임 뒤에 연다 — STD59). 켜지지 않았으면 아무것도 하지 않는다.
+    bool CanImportHere() const noexcept;
+    void OpenImportDialog() noexcept;
+    void ReimportSelection() noexcept;
+    void ReimportSelectionWithNewFile() noexcept;
     // 끌어 옮기기 놓을 곳 판정이다(22.5절 ST8a5c 2 — 폴더 트리 행·폴더 카드가 부른다, key는 그
     // 행의 목록 부품 키). Asset Browser 끌기가 아니거나 에셋 위면 Unhandled, 옮길 수 없으면
     // Reject(All·자기 자신·자기 아래·지금 부모·다른 마운트, 동작 진행 중), 아니면 Accept다. 판정을
@@ -212,6 +227,15 @@ private:
     bool CheckActions() noexcept;
 
     Result<void> BuildToolbar() noexcept;
+    Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
+    // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
+    StringView ImportFolderPath() const noexcept;
+    // path가 `/Game` 에셋이고 색인 요약상 소유 기록인지다.
+    bool IsImportOwned(StringView path) const noexcept;
+    void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
+    void OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
+                       const Result<bool>& chosen, Span<const String> files) noexcept;
+    void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
     Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
@@ -253,6 +277,7 @@ private:
     SharedPtr<AssetBrowserAssetSource> tileSource_;
     SharedPtr<AssetBrowserAssetSource> listSource_;
     SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::Button> import_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;
     SharedPtr<ui::Breadcrumb> path_;
@@ -271,6 +296,8 @@ private:
     SharedPtr<ui::MenuAnchor> contextMenu_;
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
+    // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).
+    SharedPtr<AssetBrowserImportDialog> importDialog_;
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;

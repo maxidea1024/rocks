@@ -73,6 +73,9 @@ public:
     // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
     // EI2f4).
     static constexpr usize MaxValueSlots = 10;
+    // 감시(`on X.F.Changed`)할 수 있는 Scalar 값의 최대 slot 수다(Optional 수학 값 = 있음 1 + 미러
+    // — 18절 e1-D5, host 사본 칸 크기).
+    static constexpr usize MaxChangedSlots = 16;
 
     // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
     // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
@@ -191,6 +194,14 @@ public:
         // — 발행마다 다시 찾지 않는다, 13장 d1b2 리뷰), 아니면 빈 lease.
         Array<TypeLease> structTypes;
         Array<usize> structLayouts;
+        // Changed 원천(18절 e1-D2)이면 참이다: target은 통지 대상(저장 필드 FieldId 또는 계산 속성
+        // getter FunctionId), reader는 값을 읽는 필드 묶음 번호(GETF id —
+        // VmSession::ReadHostField), bank·slots는 그 창 배치다. 그때 field·schema·ops는 비어 있다.
+        bool changed = false;
+        Guid target{};
+        uint64 reader = 0;
+        uint8 bank = 0;
+        uint8 slots = 0;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
@@ -535,6 +546,11 @@ private:
         ScriptHost& host;
         uint64 viewer;
     };
+    // 감시 Field 참조(request.changed)의 Changed 원천을 묶는다(18절 e1-D2): out.id의 필드 묶음이
+    // 통지 대상이어야 한다(저장 필드는 fieldFlags의 Notify, 계산 속성은 getter Notify). 대상마다
+    // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
+    Result<void> BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
+                             sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
     Result<void> BindComputed(const sparks::VmBindRequest& request, Binding& binding,
                               sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;

@@ -43,6 +43,10 @@ struct VmBindRequest {
     // written은 그 밖의 일반 쓰기다. host는 일반 쓰기 참조를 읽기 노출 선언에 묶지 않는다.
     bool written = false;
     bool initialized = false;
+    // 엔진 선언 Field 참조를 `on X.F.Changed`가 감시하는지다(handler 경로의 마지막 마디 — 링크가
+    // 정한다, ScriptRuntime 18절 e1-D1). host는 이때 Changed 원천을 묶어 changes·eventKey를
+    // 돌려준다(통지 대상이 아닌 필드는 거부).
+    bool changed = false;
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는
@@ -70,8 +74,12 @@ struct VmHostBinding {
     uint16 structSlots[BytecodeBankCount] = {};
     // 엔진 Event 참조의 정규 key다(ScriptRuntime 13장 d1-D2 — name이 비지 않아야 한다). 글자는 host
     // 저장소에 있고 링크한 모듈·그 모듈이 낸 항목보다 오래 산다. VM은 그 참조의 대조 key를 이것으로
-    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key).
+    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key). 감시 Field 참조(changed 요청)도
+    // 같다 — Changed 항목의 대조 key다.
     VmEventKey eventKey;
+    // 감시 Field 참조의 host Changed 원천 번호다(0이 아님 — 엔진 Event 묶음 id와 같은 번호 공간,
+    // ScriptRuntime 18절 e1-D2). VM은 Changed 연결의 host 통지 묶음으로 쓴다.
+    uint64 changes = 0;
 };
 
 class VmLinkedModule;

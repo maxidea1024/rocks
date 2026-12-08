@@ -35,21 +35,34 @@ Result<void> UiWindowSet::PostSystemModal(UiWindow& owner, SystemModalTask&& tas
 void UiWindowSet::RunSystemModalTasks() noexcept {
     // 이번 차례에 쌓인 것만 돈다 — task 안에서 맡긴 task는 뒤에 붙어 다음 Step에 돈다.
     const usize count = systemModalTasks_.Size();
+    if (count == 0) {
+        return;
+    }
+
+    // 주 창이 닫혔거나 닫기 요청을 받았으면(Run이 이 Step 뒤 끝난다) 대화상자를 열지 않는다.
+    if (primary_.IsNull() || windows_.Find(primary_) == nullptr ||
+        windows_[primary_]->window_->IsCloseRequested()) {
+        Log::Info(LogUiWindowHost,
+                  "{Count} system modal task(s) are dropped because the primary window closed",
+                  count);
+        systemModalTasks_.Clear();
+        return;
+    }
+
     for (usize index = 0; index < count; ++index) {
         // task가 줄에 더하면 배열이 옮겨질 수 있으므로 꺼내서 부른다.
         SystemModalEntry entry{systemModalTasks_[index].owner, Move(systemModalTasks_[index].task)};
-        SystemModalOwner owner;
-        if (windows_.Find(entry.owner) != nullptr) {
-            const platform::NativeWindowHandle native =
-                windows_[entry.owner]->window_->NativeHandle();
-            owner.window = native.window;
-            owner.instance = native.instance;
-        } else {
+        // owner가 그 사이 빠졌으면 주 창을 owner로 쓴다(부모 없는 대화상자는 닫힐 때 활성이 다른
+        // 앱으로 가고 창 뒤에 숨을 수 있다 — 주 창은 Remove로 빠지지 않는다).
+        if (windows_.Find(entry.owner) == nullptr) {
             Log::Info(LogUiWindowHost,
-                      "The owner window of a system modal task was removed; the task runs without "
-                      "an owner");
+                      "The owner window of a system modal task was removed; the primary window "
+                      "owns the dialog");
+            entry.owner = primary_;
         }
 
+        const platform::NativeWindowHandle native = windows_[entry.owner]->window_->NativeHandle();
+        const SystemModalOwner owner{native.window, native.instance};
         EnterSystemModal(entry.owner);
         (void)entry.task.ExecuteIfBound(owner);
         LeaveSystemModal();

@@ -673,8 +673,12 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
             }
 
             // 새 발행자를 끝에 더한다(이 instance의 연결 수는 한 번 세고 더할 때마다 올린다).
-            // host가 묶은 엔진 Event면 더할 때 host에 알린다(d1-D3).
-            const uint64 binding = changed ? 0 : module.hosts_[handler.eventRef].id;
+            // host가 묶은 엔진 Event면 더할 때 host에 알린다(d1-D3). 감시 엔진 필드의 Changed는
+            // host Changed 원천이다(Sparks 필드는 0 — 18절 e1-D3).
+            const uint64 binding =
+                changed
+                    ? module.hosts_[bytecode.handlerPaths[handler.firstPath + sourceCount]].changes
+                    : module.hosts_[handler.eventRef].id;
             uint32 mine = 0;
             for (const Connection& other : connections_) {
                 mine += other.subscriber == instance ? 1 : 0;
@@ -711,6 +715,7 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
                 connection.handler = index;
                 connection.fromArray = fromArray;
                 connection.binding = binding;
+                connection.changed = changed;
                 // 용량을 먼저 확보하고 통지가 성공한 뒤 넣는다(통지 짝 — d1-D3).
                 if (!connections_.TryEnsureCapacity(connections_.Size() + 1) ||
                     !AddListener(publisher)) {
@@ -755,7 +760,9 @@ void VmSession::Disconnect(uint32 instance) noexcept {
     usize kept = 0;
     for (usize at = 0; at < connections_.Size(); ++at) {
         const Connection connection = connections_[at];
-        const bool keepPublished = connection.binding != 0;
+        // host Changed 연결은 발행자와 함께 지운다(인자 없는 Changed의 늦은 전달은 뜻이 없다 —
+        // 18절 e1-D3).
+        const bool keepPublished = connection.binding != 0 && !connection.changed;
         if (connection.subscriber != instance &&
             (connection.publisher != handle || keepPublished)) {
             connections_[kept++] = connection;
@@ -1050,6 +1057,45 @@ Result<void> VmSession::OpenPhase() noexcept {
     auto drained = Drain();
     execution_.keepLogs_ = false;
     return drained;
+}
+
+bool VmSession::ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept {
+    return VmValuesEqual(left, right);
+}
+
+bool VmSession::ChangedPublishable(uint64 publisher) const noexcept {
+    const uint32 instance = Find(publisher);
+    return instance == NoBytecodeIndex || instances_[instance].enabled;
+}
+
+Result<void> VmSession::ReadHostField(uint64 object, uint64 binding, Span<uint64> scalars,
+                                      Span<uint64> refs, Span<VmBuffer*> buffers) noexcept {
+    for (VmBuffer*& buffer : buffers) {
+        buffer = nullptr;
+    }
+
+    if (closed_ || host_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    VmHostCall call;
+    call.binding_ = binding;
+    call.scalars_ = scalars;
+    call.refs_ = refs;
+    call.buffers_ = buffers;
+    call.execution_ = &execution_;
+    const VmFaultKind fault = host_->GetField(call, object);
+    if (fault == VmFaultKind::None && call.Error() == ErrorCode::None) {
+        return Result<void>::Success();
+    }
+
+    for (VmBuffer*& buffer : buffers) {
+        execution_.Release(buffer);
+        buffer = nullptr;
+    }
+
+    return Result<void>::Failure(call.Error() != ErrorCode::None ? call.Error()
+                                                                 : ErrorCode::InvalidArgument);
 }
 
 Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,

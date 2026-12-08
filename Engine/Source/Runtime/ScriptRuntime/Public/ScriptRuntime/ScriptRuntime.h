@@ -232,6 +232,9 @@ public:
     usize EngineEventSubscriptions() const noexcept;
     // 그중 수리 대기(엔진 항목 없음 — 다음 스크립트 단계 경계에 다시 구독하거나 정리) 칸 수다.
     uint32 EngineEventRepairs() const noexcept;
+    // 그중 엔진 값 Changed 감시 칸 수다(18절 e1-D4 — (발행자, 감시 필드)마다 하나, 칸마다 값 사본을
+    // 쥔다 — CN-D21 비용 진단).
+    uint32 EngineWatchSlots() const noexcept;
     // 전달하지 못하고 버린 엔진 Event 발행 수다(누적 — 인자 변환 실패와 VM 상한·inbox 옮기기
     // 실패, 13장 d1-D5).
     uint64 DroppedEngineEvents() const noexcept;
