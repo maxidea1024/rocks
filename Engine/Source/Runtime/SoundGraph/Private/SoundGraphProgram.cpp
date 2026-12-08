@@ -535,6 +535,21 @@ Result<uint32> SoundGraphBuilder::AddBeatClock(StringView name) noexcept {
     return Result<uint32>::Success(index);
 }
 
+Result<void> SoundGraphBuilder::SetSharedKey(uint32 node, const Guid& key) noexcept {
+    if (node >= nodes_.Size()) {
+        return Fail(SoundGraphBuildCode::PinOutOfRange, ErrorCode::InvalidArgument, node,
+                    NoSoundSlot);
+    }
+
+    if (nodes_[node].type->sharedBytes == nullptr && key != Guid{}) {
+        return Fail(SoundGraphBuildCode::SharedKeyMismatch, ErrorCode::InvalidArgument, node,
+                    NoSoundSlot);
+    }
+
+    nodes_[node].sharedKey = key;
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
                                                    uint32 fromPin) noexcept {
     if (output >= valueOutputs_.Size()) {
@@ -648,6 +663,51 @@ Result<void> SoundGraphBuilder::SortNodes(Array<uint32>& order, Array<uint32>& p
     return Result<void>::Success();
 }
 
+// 실행 순서로 공유 묶음 번호를 매긴다(3.57.46절 f9b1): 키 없는 공유 노드는 저마다 새 번호, 같은
+// 키는 처음 나온 번호다. 같은 키 노드는 종류·설정이 같아야 한다.
+Result<uint32> SoundGraphBuilder::AssignSharedGroups(Span<const uint32> order,
+                                                     Array<uint32>& groups,
+                                                     SoundGraphBuildError& error) const noexcept {
+    if (!groups.TryResize(nodes_.Size())) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 묶음마다 첫 노드다(키 비교·종류 확인).
+    Array<uint32> firsts(allocator_);
+    for (const uint32 node : order) {
+        const PendingNode& pending = nodes_[node];
+        groups[node] = NoSoundSlot;
+        if (pending.type->sharedBytes == nullptr) {
+            continue;
+        }
+
+        uint32 group = NoSoundSlot;
+        for (uint32 at = 0; pending.sharedKey != Guid{} && at < firsts.Size(); ++at) {
+            group = nodes_[firsts[at]].sharedKey == pending.sharedKey ? at : group;
+        }
+
+        if (group != NoSoundSlot) {
+            const PendingNode& first = nodes_[firsts[group]];
+            if (first.type != pending.type ||
+                !SameSoundNodeSettings(first.settings, pending.settings)) {
+                error =
+                    SoundGraphBuildError{SoundGraphBuildCode::SharedKeyMismatch, node, NoSoundSlot};
+                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            groups[node] = group;
+            continue;
+        }
+
+        groups[node] = static_cast<uint32>(firsts.Size());
+        if (!firsts.TryPushBack(node)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(firsts.Size()));
+}
+
 Result<void> SoundGraphBuilder::Check(SoundGraphBuildError& error) const noexcept {
     error = firstError_;
     if (firstError_.code != SoundGraphBuildCode::None) {
@@ -656,7 +716,13 @@ Result<void> SoundGraphBuilder::Check(SoundGraphBuildError& error) const noexcep
 
     Array<uint32> order(allocator_);
     Array<uint32> position(allocator_);
-    return SortNodes(order, position, error);
+    if (auto sorted = SortNodes(order, position, error); !sorted) {
+        return sorted;
+    }
+
+    Array<uint32> groups(allocator_);
+    auto assigned = AssignSharedGroups(order.View(), groups, error);
+    return assigned ? Result<void>::Success() : Result<void>::Failure(assigned.Error());
 }
 
 Result<SharedPtr<const SoundGraphProgram>>
@@ -702,6 +768,14 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     if (auto sorted = SortNodes(order, position, error); !sorted) {
         return Built::Failure(sorted.Error());
     }
+
+    Array<uint32> sharedGroups(allocator_);
+    auto groupCount = AssignSharedGroups(order.View(), sharedGroups, error);
+    if (!groupCount) {
+        return Built::Failure(groupCount.Error());
+    }
+
+    program.sharedGroupCount_ = groupCount.Value();
 
     // 2. 출력 칸의 마지막 사용(실행 위치)이다.
     Array<uint32> lastUse(allocator_);
@@ -870,6 +944,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         record.inputCount = pending.inputCount;
         record.outputCount = pending.outputCount;
         record.sourceNode = node;
+        record.sharedGroup = sharedGroups[node];
         for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
             const InputSource& source = sources_[pending.firstInput + pin];
             uint32 slot = NoSoundSlot;

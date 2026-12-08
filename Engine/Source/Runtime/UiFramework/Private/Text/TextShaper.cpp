@@ -1,7 +1,5 @@
 #include <UiFramework/Text/TextShaper.h>
 
-#include <Localization/TextContext.h>
-
 namespace rocks::ui {
 
 namespace {
@@ -74,18 +72,6 @@ Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
     }
 
     return Shape(label, Text::FromValue(resolved), style.size);
-}
-
-Result<void> TextShaper::Resolve(const Text& text, String& out) noexcept {
-    // 원문 언어 문맥이다(지역화 Text는 원문으로 풀린다 — 창의 문맥으로 푸는 일은 LZ2, Docs/Design/
-    // Localization 9.1절).
-    auto resolved = ResolveText(text, TextContextSnapshot::Source());
-    if (!resolved) {
-        return Result<void>::Failure(resolved.Error());
-    }
-
-    out = Move(resolved.Value().value);
-    return Result<void>::Success();
 }
 
 Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,

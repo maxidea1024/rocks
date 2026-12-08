@@ -7,6 +7,10 @@ namespace rocks::ui {
 
 class TextShaper;
 
+// context가 붙은 활성 앱 스타일 "ToolTip"의 글자 크기다(붙지 않았거나 없으면 DefaultToolTipStyle —
+// Docs/Design/UiToolkit 42.7절 UWS2b). 툴팁 레이블을 만드는 부품이 쓴다.
+ROCKS_UIFRAMEWORK_API float ToolTipTextSize(const Element& context) noexcept;
+
 // target에 글자 툴팁을 단다(Docs/Design/UiToolkit 9.1절 UW4t — UE SToolTip 글자 툴팁, 4.4절 공용
 // 도우미). 문구(Text)를 쥐고, 툴팁을 열 때 shaper로 target의 활성 "ToolTip" 글꼴
 // 크기(ToolTipTextSize) 레이블에 묶어 ToolTip에 담는다 — 그 창의 언어로
@@ -21,10 +25,6 @@ class TextShaper;
 //       !set) {
 //       return set;
 //   }
-// context가 붙은 활성 앱 스타일 "ToolTip"의 글자 크기다(붙지 않았거나 없으면 DefaultToolTipStyle —
-// Docs/Design/UiToolkit 42.7절 UWS2b). 툴팁 레이블을 만드는 부품이 쓴다.
-ROCKS_UIFRAMEWORK_API float ToolTipTextSize(const Element& context) noexcept;
-
 ROCKS_UIFRAMEWORK_API Result<void> SetTextToolTip(Element& target, Allocator& allocator,
                                                   const SharedPtr<TextShaper>& shaper,
                                                   const Text& text) noexcept;

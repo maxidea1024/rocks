@@ -36,10 +36,6 @@ public:
     virtual Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
                                    Span<const TextShapeRun> runs,
                                    const ParagraphShapeOptions& options) noexcept;
-    // 지역화 Text를 지금 culture의 글자로 푼다(27.2절 — 리치 텍스트는 번역문에서 마크업을
-    // 분석한다). 기본 구현은 번역 없는 원문이다(카탈로그를 가진 호스트가 재정의한다). 해석 오류는
-    // 그 오류다.
-    virtual Result<void> Resolve(const Text& text, String& out) noexcept;
     // 말줄임표도 본문과 같은 글꼴·크기·아틀라스에서 얻는다. 한 줄·폭 있는 "…"가 아니면
     // InvalidArgument다.
     Result<SharedPtr<TextLabel>> ShapeEllipsis(Allocator& allocator, float fontSize) noexcept;

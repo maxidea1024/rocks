@@ -77,8 +77,9 @@ struct SoundPatchInterfaceProblem {
 // `Sound.ValueOutput.*`(이름 순). 이름은 names에 intern한다(컴파일 입력과 같은 pool). 문제는
 // problems에 남기고 그 핀은 뺀다: 속성을 읽을 수 없음 InvalidProperties, 빈 입력·출력 이름
 // EmptyInputName·EmptyOutputName, 입력 형식 노드 둘 이상 DuplicateInputFormat(id가 가장 작은 노드만
-// 쓴다), 입력·출력 전체에서 겹친 이름 PatchPinNameClash(뒤 핀). 문서의 모든 그래프(하위 그래프
-// 포함)를 본다. 오류: Record 손상 밖의 읽기 오류, intern·할당 실패.
+// 쓴다), 입력·출력 전체에서 겹친 이름 PatchPinNameClash(뒤 핀), 하위 그래프를 평탄화할 수 없음
+// Collapsed*(접힌 노드 — 핀 없음). 컴파일과 같은 그래프 — 하위 그래프를 평탄화한 주 그래프를
+// 본다. 오류: 주 그래프 없음 InvalidArgument, Record 손상 밖의 읽기 오류, intern·할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& document,
                                 const SoundGraphCatalog& catalog, NamePool& names,
@@ -121,8 +122,8 @@ public:
     // roots에서 시작해 opener로 Patch 패키지를 열고 그 문서가 부르는 Patch까지(중첩, 같은 에셋은 한
     // 번) 사본을 더한다. 이름은 index의 논리 경로다(index가 null이거나 없으면 id 표기). opener가
     // null이면 아무것도 열지 않는다. 열리지 않는 id(NotFound)와 SoundGraphPatch가 아닌 에셋은
-    // 건너뛴다(컴파일이 MissingPatch로 진단한다). 오류: opener의 그 밖 오류(failure 진단), Registry
-    // 오류, 할당 실패.
+    // 건너뛴다(컴파일이 MissingPatch로 진단한다). 오류: opener의 그 밖 오류, Registry 오류, 할당
+    // 실패 — 실패마다 failure를 채운다(opener 진단, 그 밖은 오류만).
     Result<void> Gather(Span<const Guid> roots, ObjectRegistry& registry,
                         const ObjectAccessContext& access, CookDependencyOpener* opener,
                         const AssetIndex* index, AssetDiagnostic* failure) noexcept;

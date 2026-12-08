@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphClone.h>
+#include <NodeGraph/GraphFlatten.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
@@ -221,12 +222,41 @@ Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& doc
                                              Array<SoundPatchInterfaceProblem>& problems) noexcept {
     pins.Clear();
     problems.Clear();
+    const nodegraph::Graph* main = nullptr;
     for (const nodegraph::Graph& graph : document.graphs) {
-        if (auto appended = patch_interface::AppendNodes(graph.nodes.View(), catalog, names,
-                                                         allocator, pins, problems);
-            !appended) {
-            return appended;
-        }
+        main = graph.id == document.mainGraph ? &graph : main;
+    }
+
+    if (main == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 컴파일과 같은 그래프(하위 그래프를 평탄화한 주 그래프)를 본다 — 참조되지 않는 하위 그래프의
+    // interface 노드는 interface가 아니다.
+    nodegraph::Graph flat(allocator);
+    Array<nodegraph::FlattenedNodeOwner> owners(allocator);
+    nodegraph::FlattenProblem problem;
+    auto flattened =
+        nodegraph::FlattenCollapsedGraphs(document, *main, names, flat, owners, problem);
+    if (!flattened) {
+        return Result<void>::Failure(flattened.Error());
+    }
+
+    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        const SoundGraphDiagnosticCode code =
+            problem.kind == nodegraph::FlattenProblemKind::Disabled
+                ? SoundGraphDiagnosticCode::CollapsedDisabled
+            : problem.kind == nodegraph::FlattenProblemKind::MultipleEdges
+                ? SoundGraphDiagnosticCode::CollapsedMultipleEdges
+                : SoundGraphDiagnosticCode::CollapsedTooDeep;
+        return problems.TryPushBack(SoundPatchInterfaceProblem{code, problem.node});
+    }
+
+    const nodegraph::Graph& graph = flattened.Value() ? flat : *main;
+    if (auto appended = patch_interface::AppendNodes(graph.nodes.View(), catalog, names, allocator,
+                                                     pins, problems);
+        !appended) {
+        return appended;
     }
 
     return patch_interface::Finish(pins, problems);
@@ -274,10 +304,20 @@ Result<void> SoundGraphPatchSources::Gather(Span<const Guid> roots, ObjectRegist
         return Result<void>::Success();
     }
 
+    // opener 밖 오류의 실패 진단(코드 없음 — 오류만)이다.
+    const auto fail = [&](ErrorCode error) noexcept {
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+        }
+
+        return Result<void>::Failure(error);
+    };
+
     Array<Guid> pending(allocator_);
     Array<Guid> nested(allocator_);
     if (auto appended = pending.TryAppend(roots); !appended) {
-        return appended;
+        return fail(appended.Error());
     }
 
     while (!pending.IsEmpty()) {
@@ -296,6 +336,8 @@ Result<void> SoundGraphPatchSources::Gather(Span<const Guid> roots, ObjectRegist
 
             if (failure != nullptr) {
                 *failure = opened;
+                failure->error =
+                    failure->error == ErrorCode::None ? package.Error() : failure->error;
             }
 
             return Result<void>::Failure(package.Error());
@@ -307,12 +349,12 @@ Result<void> SoundGraphPatchSources::Gather(Span<const Guid> roots, ObjectRegist
                 continue;
             }
 
-            return Result<void>::Failure(asset.Error());
+            return fail(asset.Error());
         }
 
         auto type = registry.AcquireType(access, asset.Value());
         if (!type) {
-            return Result<void>::Failure(type.Error());
+            return fail(type.Error());
         }
 
         if (type.Value().Id() != TypeIdOf<SoundGraphPatch>()) {
@@ -329,32 +371,32 @@ Result<void> SoundGraphPatchSources::Gather(Span<const Guid> roots, ObjectRegist
         auto name = entry != nullptr ? TryFormat(allocator_, "{}", entry->path.View())
                                      : TryFormat(allocator_, "{}", id);
         if (!name) {
-            return Result<void>::Failure(name.Error());
+            return fail(name.Error());
         }
 
         {
             auto borrowed = registry.Resolve<SoundGraphPatch>(access, asset.Value());
             if (!borrowed) {
-                return Result<void>::Failure(borrowed.Error());
+                return fail(borrowed.Error());
             }
 
             auto pointer = borrowed.Value().Get();
             if (!pointer) {
-                return Result<void>::Failure(pointer.Error());
+                return fail(pointer.Error());
             }
 
             if (auto added = Add(id, name.Value().View(), pointer.Value()->document); !added) {
-                return added;
+                return fail(added.Error());
             }
         }
 
         if (auto collected = CollectSoundGraphPatchIds(*Find(id)->document, allocator_, nested);
             !collected) {
-            return collected;
+            return fail(collected.Error());
         }
 
         if (auto appended = pending.TryAppend(nested.View()); !appended) {
-            return appended;
+            return fail(appended.Error());
         }
     }
 

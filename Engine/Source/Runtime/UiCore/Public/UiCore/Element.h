@@ -462,9 +462,9 @@ public:
     void InvalidateLayout() noexcept;
     // 원하는 크기는 유지하고 자식의 위치·크기만 다시 배치한다.
     void InvalidateArrangement() noexcept;
-    // 다음 측정에서 ApplyStyles·ApplyTextContext를 같은 host·revision이어도 다시 부르게 한다(스타일
-    // 이름처럼 찾는 열쇠가 바뀐 파생 Element — 떼어 놓은 동안 바꾸고 다시 붙여도 맞는다). 배치도
-    // 무효화한다.
+    // 다음 측정에서 ApplyStyles를 같은 host·revision이어도 다시 부르게 한다(스타일 이름처럼 찾는
+    // 열쇠가 바뀐 파생 Element — 떼어 놓은 동안 바꾸고 다시 붙여도 맞는다). 글자 문맥
+    // (ApplyTextContext)은 다시 부르지 않는다. 배치도 무효화한다.
     void InvalidateStyles() noexcept;
     void InvalidatePaint() noexcept;
     // 이 요소와 표시 중인 자손은 캐시 안에서도 매 프레임 그린다.

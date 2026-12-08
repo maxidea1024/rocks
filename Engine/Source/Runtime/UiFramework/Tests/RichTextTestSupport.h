@@ -37,6 +37,7 @@ public:
     Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
                            Span<const TextShapeRun> shapeRuns,
                            const ParagraphShapeOptions& options) noexcept override {
+        ++shapeCalls;
         runs.Clear();
         if (!runs.TryAppend(shapeRuns) || !last.TryAssign(plain)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -85,12 +86,22 @@ public:
         }
 
         const float size = options.defaultFont.size;
-        return label.SetShapedText(plain, clusters.View(), {}, size * 1.25f, false, {}, size);
+        auto set = label.SetShapedText(plain, clusters.View(), {}, size * 1.25f, false, {}, size);
+        if (set && failAfterShaping > 0) {
+            --failAfterShaping;
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return set;
     }
 
     Array<TextShapeRun> runs;
     // 마지막으로 모양 낸 글자다(툴팁·힌트 확인).
     String last;
+    // ShapeRuns를 부른 수다(다시 분석 생략 확인).
+    uint32 shapeCalls = 0;
+    // 0보다 크면 다음 ShapeRuns가 레이블을 바꾼 뒤 OutOfMemory로 실패하고 1 줄인다(실패 경로 시험).
+    uint32 failAfterShaping = 0;
 
 private:
     Allocator& allocator_;

@@ -74,7 +74,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement") uint8 placement_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "touchScrolling") bool touchScrolling_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "rightDragScrolling") bool rightDrag_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding") Vec4 barPadding_ {};
+    // UE UScrollBox ScrollbarPadding 기본 2(ScrollBox.cpp 23행)다 — 키 "ScrollBar.Padding" 기본과
+    // 같게 둔다(위젯은 저작 값이라 늘 명시로 넣는다).
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
+    Vec4 barPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
     ROCKS_PROPERTY(ReadOnly, Name = "alwaysShowTrack") bool alwaysShowTrack_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "backPadScrolling") bool padBefore_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "frontPadScrolling") bool padAfter_ = false;

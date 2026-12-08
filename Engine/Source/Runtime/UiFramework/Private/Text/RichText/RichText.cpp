@@ -28,9 +28,9 @@ enum class RichTagMode : uint8 {
 
 RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), styles_(allocator),
-      decorators_(allocator), plain_(allocator), accessible_(allocator), altText_(allocator),
-      resolved_(allocator), segments_(allocator), objects_(allocator), links_(allocator),
-      clusterLinks_(allocator), baseDecorations_(allocator), warned_(allocator) {
+      decorators_(allocator), shownSource_(allocator), plain_(allocator), accessible_(allocator),
+      altText_(allocator), resolved_(allocator), segments_(allocator), objects_(allocator),
+      links_(allocator), clusterLinks_(allocator), baseDecorations_(allocator), warned_(allocator) {
 }
 
 RichText::~RichText() noexcept {
@@ -268,14 +268,79 @@ Result<void> RichText::Rebuild() noexcept {
     }
 
     String source(allocator_);
-    if (text_.IsValid()) {
-        if (auto resolved = shaper_->Resolve(text_, source); !resolved) {
-            return resolved;
-        }
+    if (auto resolved = ResolveSource(source); !resolved) {
+        return resolved;
     }
 
+    auto built = RebuildFrom(source.View());
+    if (built) {
+        shownSource_ = Move(source);
+    }
+
+    return built;
+}
+
+Result<void> RichText::ResolveSource(String& out) const noexcept {
+    out.Clear();
+    if (!text_.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    auto resolved = ResolveDisplayText(text_, out);
+    if (!resolved && resolved.Error() != ErrorCode::OutOfMemory) {
+        return Result<void>::Success();
+    }
+
+    return resolved;
+}
+
+void RichText::ApplyTextContext(const UiHostServices&) noexcept {
+    if (!initialized_ || !label_ || !shaper_ || !text_.IsValid()) {
+        return;
+    }
+
+    String source(allocator_);
+    if (auto resolved = ResolveSource(source); !resolved) {
+        Log::Error(LogRichText, "The rich text could not be resolved for its window: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return;
+    }
+
+    // 같은 글자면(번역 없는 문구·같은 번역) 다시 분석하지 않는다.
+    if (source.View() == shownSource_.View()) {
+        return;
+    }
+
+    if (auto built = RebuildFrom(source.View()); !built) {
+        Log::Error(LogRichText,
+                   "The rich text could not be rebuilt for its window language: {Error}",
+                   ErrorCodeName(built.Error()));
+        return;
+    }
+
+    shownSource_ = Move(source);
+}
+
+Result<void> RichText::RebuildFrom(StringView source) noexcept {
+    bool labelTouched = false;
+    auto built = BuildFrom(source, labelTouched);
+    if (built || !labelTouched) {
+        return built;
+    }
+
+    // 레이블만 새 글자이고 나머지(평문·구간·링크)는 앞 값이다 — 마지막으로 보인 글자로 맞춘다.
+    bool restoredTouched = false;
+    if (auto restored = BuildFrom(shownSource_.View(), restoredTouched); !restored) {
+        Log::Error(LogRichText, "The rich text could not restore its previous text: {Error}",
+                   ErrorCodeName(restored.Error()));
+    }
+
+    return built;
+}
+
+Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept {
     RichTextMarkup markup(allocator_);
-    if (auto parsed = markup.Parse(source.View()); !parsed) {
+    if (auto parsed = markup.Parse(source); !parsed) {
         return parsed;
     }
 
@@ -626,6 +691,7 @@ Result<void> RichText::Rebuild() noexcept {
         segmentBegin = segment.end;
     }
 
+    labelTouched = true;
     Result<void> shaped = Result<void>::Success();
     if (plain.View().IsEmpty()) {
         auto height = shaper_->MeasureLineHeight(allocator_, style_.font.size);

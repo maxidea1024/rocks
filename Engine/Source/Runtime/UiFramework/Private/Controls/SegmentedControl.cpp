@@ -11,10 +11,10 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/UniformGrid.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -41,6 +41,90 @@ SegmentedControl::SegmentedControl(Allocator& allocator, SharedPtr<TextShaper> s
 
 SegmentedControl::~SegmentedControl() noexcept = default;
 
+void SegmentedControl::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!frame_) {
+        return;
+    }
+
+    Result<void> applied = Result<void>::Success();
+    const float spacing = host.Metric(SegmentedControlIconTextSpacingMetric);
+    if (spacing != iconTextSpacing_) {
+        applied = ApplyIconTextSpacing(spacing);
+    }
+
+    if (applied && !styleExplicit_) {
+        const SegmentedControlStyle* found =
+            host.FindStyle<SegmentedControlStyle>(SegmentedControlStyleName);
+        SegmentedControlStyle next = found ? *found : DefaultSegmentedControlStyle();
+        // 글자 스타일은 만들 때 값이다(레이블은 그 크기로 잰 뒤 다시 재지 않는다).
+        next.text = style_.text;
+
+        if (!(next == style_)) {
+            applied = ApplyStyleValue(next);
+        }
+    }
+
+    if (!applied) {
+        Log::Warning(LogSegmentedControl,
+                     "The segmented control theme values could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> SegmentedControl::ApplyStyleValue(const SegmentedControlStyle& style) noexcept {
+    // UE RebuildChildren과 같은 자리: 칸 여백은 UniformPadding(오른쪽 0), 바탕 오른쪽 여백.
+    Vec4 cellPadding = style.uniformPadding;
+    cellPadding.z = 0;
+    auto applied = grid_->SetCellPadding(cellPadding);
+    if (applied) {
+        applied = frame_->SetPadding({0, 0, style.uniformPadding.z, 0});
+    }
+
+    if (applied) {
+        applied = frame_->SetStyleBrush(style.background);
+    }
+
+    const usize count = entries_.Size();
+    for (usize i = 0; applied && i < count; ++i) {
+        const CheckBoxStyle& check = i == 0           ? style.first
+                                     : i + 1 == count ? style.last
+                                                      : style.control;
+        applied = entries_[i].button->SetCheckBoxStyle(check);
+    }
+
+    if (!applied) {
+        return applied;
+    }
+
+    style_ = style;
+    InvalidateLayout();
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+Result<void> SegmentedControl::ApplyIconTextSpacing(float spacing) noexcept {
+    for (const Entry& entry : entries_) {
+        if (!entry.row || !entry.label) {
+            continue;
+        }
+
+        const StackSlot* slot = entry.row->FindSlotLayout(*entry.label);
+        if (!slot) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        StackSlot next = *slot;
+        next.before = spacing;
+        if (auto set = entry.row->SetSlotLayout(*entry.label, next); !set) {
+            return set;
+        }
+    }
+
+    iconTextSpacing_ = spacing;
+    return Result<void>::Success();
+}
+
 Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     if (frame_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
@@ -62,13 +146,16 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
 
     multi_ = args.multiSelect;
     allowEmpty_ = args.allowEmpty;
-    if (args.style) {
-        style_ = *args.style;
+    styleExplicit_ = args.style.HasValue();
+    style_ = args.style ? *args.style
+                        : FindStyle<SegmentedControlStyle>(SegmentedControlStyleName,
+                                                           DefaultSegmentedControlStyle());
+    fontSize_ = args.fontSize;
+    if (fontSize_ > 0) {
+        style_.text.font.size = fontSize_;
     }
 
-    if (args.fontSize > 0) {
-        style_.text.font.size = args.fontSize;
-    }
+    iconTextSpacing_ = FindMetric(SegmentedControlIconTextSpacingMetric);
 
     auto frame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<UniformGrid>::TryMake(allocator_, allocator_);
@@ -76,20 +163,8 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // UE RebuildChildren: 칸 여백은 UniformPadding(오른쪽 0), 바탕 오른쪽 여백이 마지막 칸 오른쪽을
-    // 채운다.
-    Vec4 cellPadding = style_.uniformPadding;
-    cellPadding.z = 0;
-    auto built = grid.Value()->SetCellPadding(cellPadding);
-    if (built) {
-        built = frame.Value()->Construct(
-            {.content = grid.Value(), .padding = {0, 0, style_.uniformPadding.z, 0}});
-    }
-
-    if (built) {
-        built = frame.Value()->SetStyleBrush(style_.background);
-    }
-
+    // 칸 여백·바탕·칸 체크 스타일은 칸을 만든 뒤 ApplyStyleValue가 한곳에서 넣는다.
+    auto built = frame.Value()->Construct({.content = grid.Value()});
     if (built) {
         built = TryAddChild(frame.Value());
     }
@@ -102,12 +177,16 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     grid_ = grid.Value();
     const uint32 perLine = args.maxSegmentsPerLine;
     for (usize i = 0; built && i < args.options.Size(); ++i) {
-        built = MakeSegment(args.options[i], i, args.options.Size());
+        built = MakeSegment(args.options[i], i);
         if (built) {
             const auto column = static_cast<uint32>(perLine > 0 ? i % perLine : i);
             const auto row = static_cast<uint32>(perLine > 0 ? i / perLine : 0);
             built = grid_->TryAddSlot(entries_[i].button, row, column);
         }
+    }
+
+    if (built) {
+        built = ApplyStyleValue(style_);
     }
 
     if (!built) {
@@ -127,8 +206,7 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     return SetValues(initial);
 }
 
-Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index,
-                                           usize count) noexcept {
+Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index) noexcept {
     Entry entry(allocator_);
     entry.value = option.value;
     entry.visible = option.visible;
@@ -158,21 +236,15 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
         icon = made.Value();
     }
 
+    const bool spaced = icon && !option.text.IsEmpty();
     StackSlot textSlot = Auto;
-    textSlot.before = icon && !option.text.IsEmpty() ? SegmentIconTextSpacing : 0.0f;
+    textSlot.before = spaced ? iconTextSpacing_ : 0.0f;
     StackPanel::SlotArgs slots[2] = {
         {.align = StackAlignment::Center, .content = icon},
         {.size = textSlot, .align = StackAlignment::Center, .content = label.Value()}};
     auto built =
         row.Value()->Construct({.slots = icon ? Span<const StackPanel::SlotArgs>(slots, 2)
                                               : Span<const StackPanel::SlotArgs>(slots + 1, 1)});
-    const CheckBoxStyle& check = index == 0           ? style_.first
-                                 : index + 1 == count ? style_.last
-                                                      : style_.control;
-    if (built) {
-        built = button.Value()->SetCheckBoxStyle(check);
-    }
-
     if (built) {
         built = button.Value()->Construct({.content = row.Value(),
                                            .horizontalAlignment = option.horizontalAlignment,
@@ -186,6 +258,11 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
 
     if (!built) {
         return built;
+    }
+
+    if (spaced) {
+        entry.row = row.Value().Get();
+        entry.label = label.Value().Get();
     }
 
     button.Value()->SetVisibility(option.visible ? Visibility::Visible : Visibility::Collapsed);

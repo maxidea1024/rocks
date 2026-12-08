@@ -60,11 +60,6 @@ TEST(UiFramework_TextShaperDefaultShapeRunsUsesShapeOnlyForTheDefaultFont) {
     // run이 원문을 덮지 않으면 InvalidArgument다. 실패는 레이블을 바꾸지 않는다.
     CHECK(shaper.ShapeRuns(allocator, label, "Hey", one, {}).Error() == ErrorCode::InvalidArgument);
     CHECK(label.GetText() == "Hi");
-    // 기본 Resolve는 번역 없는 원문이다.
-    Text text = Text::FromValue("Plain");
-    String resolved(allocator);
-    REQUIRE(shaper.Resolve(text, resolved));
-    CHECK(resolved.View() == "Plain");
 }
 
 } // namespace rocks::ui

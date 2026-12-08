@@ -46,8 +46,8 @@ bool IsTextBlock(MarkdownBlockKind kind) noexcept {
 } // namespace
 
 MarkdownView::MarkdownView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), records_(allocator),
-      decorators_(allocator), columnMin_(allocator), columnMax_(allocator),
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), shownSource_(allocator),
+      records_(allocator), decorators_(allocator), columnMin_(allocator), columnMax_(allocator),
       columnWidth_(allocator) {
     style_ = DefaultMarkdownStyle();
     // 넘친 표는 뷰 경계에서 잘린다(28.3절 — 가로 스크롤은 후속).
@@ -89,12 +89,8 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
     }
 
     String source(allocator_);
-    if (markdown.IsValid()) {
-        if (auto resolved = shaper_->Resolve(markdown, source); !resolved) {
-            Log::Warning(LogMarkdownView, "Markdown text could not be resolved: {Error}",
-                         ErrorCodeName(resolved.Error()));
-            return resolved;
-        }
+    if (auto resolved = ResolveSource(markdown, source); !resolved) {
+        return resolved;
     }
 
     Text copy = markdown.Clone();
@@ -104,6 +100,7 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
     }
 
     markdown_ = Move(copy);
+    shownSource_ = Move(source);
     return Result<void>::Success();
 }
 
@@ -136,15 +133,57 @@ Result<void> MarkdownView::Refresh() noexcept {
     }
 
     String source(allocator_);
-    if (markdown_.IsValid()) {
-        if (auto resolved = shaper_->Resolve(markdown_, source); !resolved) {
-            Log::Warning(LogMarkdownView, "Markdown text could not be resolved: {Error}",
-                         ErrorCodeName(resolved.Error()));
-            return resolved;
-        }
+    if (auto resolved = ResolveSource(markdown_, source); !resolved) {
+        return resolved;
     }
 
-    return Rebuild(source.View());
+    auto rebuilt = Rebuild(source.View());
+    if (rebuilt) {
+        shownSource_ = Move(source);
+    }
+
+    return rebuilt;
+}
+
+Result<void> MarkdownView::ResolveSource(const Text& markdown, String& out) const noexcept {
+    out.Clear();
+    if (!markdown.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    auto resolved = ResolveDisplayText(markdown, out);
+    if (!resolved && resolved.Error() != ErrorCode::OutOfMemory) {
+        return Result<void>::Success();
+    }
+
+    return resolved;
+}
+
+void MarkdownView::ApplyTextContext(const UiHostServices&) noexcept {
+    if (!initialized_ || !shaper_ || !markdown_.IsValid()) {
+        return;
+    }
+
+    String source(allocator_);
+    if (auto resolved = ResolveSource(markdown_, source); !resolved) {
+        Log::Error(LogMarkdownView, "Markdown text could not be resolved for its window: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return;
+    }
+
+    // 같은 글자면(번역 없는 문구·같은 번역) 블록을 다시 만들지 않는다.
+    if (source.View() == shownSource_.View()) {
+        return;
+    }
+
+    if (auto rebuilt = Rebuild(source.View()); !rebuilt) {
+        Log::Error(LogMarkdownView,
+                   "Markdown blocks could not be rebuilt for the window language: {Error}",
+                   ErrorCodeName(rebuilt.Error()));
+        return;
+    }
+
+    shownSource_ = Move(source);
 }
 
 const MarkdownDocument* MarkdownView::Document() const noexcept {
