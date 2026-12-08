@@ -114,11 +114,13 @@ struct PrefabSpawnAccess {
 
     // 묶음 하나(params와 results는 같은 길이 — results의 instanceGuid는 정해져 있다)를 만든다.
     // 실패하면 그 묶음의 아무것도 남기지 않는다. 편입 단계에 들어간 뒤의 실패는 앞 인스턴스를
-    // 남긴다(일괄 spawn 부분 성공 — chunkDone에 성공한 인스턴스 수를 둔다).
+    // 남긴다(일괄 spawn 부분 성공 — chunkDone에 성공한 인스턴스 수를 둔다). placed면 편집 열기
+    // 길이다(12.7절 — Placed 목록, Entity ID = 저장 값 entityGuid, 다시 매기기·복제 제외 없음,
+    // Transform 없음).
     static Result<void> SpawnChunk(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                                    const AssetLease* lease, Span<const SpawnPrefabParams> params,
                                    Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
-                                   bool failGroupIsError, usize& chunkDone,
+                                   bool failGroupIsError, bool placed, usize& chunkDone,
                                    AssetDiagnostic* failure) noexcept {
         chunkDone = 0;
         // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
@@ -152,14 +154,24 @@ struct PrefabSpawnAccess {
         for (usize instance = 0; instance < count; ++instance) {
             for (const uint32 root : rootNodes) {
                 (void)entityIds.TryPushBack(
-                    DerivePrefabEntityId(results[instance].instanceGuid, nodeInfo[root].node));
+                    placed ? nodeInfo[root].node
+                           : DerivePrefabEntityId(results[instance].instanceGuid,
+                                                  nodeInfo[root].node));
             }
 
             if (!world.FindActorByEntityId(entityIds[instance * rootCount]).IsNull()) {
-                Log::Error(LogPrefabSpawn,
-                           "Prefab {Prefab} instance was already spawned in this world with the "
-                           "same instance guid",
-                           asset.value);
+                if (placed) {
+                    Log::Error(LogPrefabSpawn,
+                               "Prefab {Prefab} cannot be opened: an actor with the same entity "
+                               "guid is already in this world",
+                               asset.value);
+                } else {
+                    Log::Error(LogPrefabSpawn,
+                               "Prefab {Prefab} instance was already spawned in this world with "
+                               "the same instance guid",
+                               asset.value);
+                }
+
                 return SpawnFail<void>(failure, ErrorCode::AlreadyExists, asset);
             }
         }
@@ -195,7 +207,10 @@ struct PrefabSpawnAccess {
         WorldBodyLoadOptions load;
         load.limits = MakePrefabGraphLimits();
         load.configuration = prefabs.Configuration();
-        load.skippedFlags = SpawnSkippedFlags;
+        load.skippedFlags = placed ? 0u : SpawnSkippedFlags;
+        // 편집 열기는 로드다: 함수를 못 찾은 이벤트 바인딩을 버리지 않고 남겨 다시 저장해도 잃지
+        // 않는다(ObjectGraph ED24 — 레벨·프리팹 편집기 열기와 같다).
+        load.keepUnresolvedEventBindings = placed;
         load.judged = &archetype.Judged();
         load.label = "Prefab body";
         load.diagnostic = &code;
@@ -263,7 +278,7 @@ struct PrefabSpawnAccess {
             }
         }
 
-        if (archetype.HoldsSoftEntityIds()) {
+        if (!placed && archetype.HoldsSoftEntityIds()) {
             Array<EntityRemap> issued(allocator);
             for (usize instance = 0; instance < count; ++instance) {
                 EntityRemapCallbacks callbacks;
@@ -295,7 +310,7 @@ struct PrefabSpawnAccess {
             const SpawnPrefabParams& param = params[instance];
             ActorAdoptGroup group;
             group.actorCount = perInstance;
-            group.hasTransform = true;
+            group.hasTransform = !placed;
             group.transform = param.transform;
             group.attachParent = param.attachParent;
             group.owner = param.owner;
@@ -305,7 +320,7 @@ struct PrefabSpawnAccess {
             ActorAdoptOptions options;
             options.failureCause = &cause;
             options.level = param.level;
-            options.list = ActorAdoptList::Spawned;
+            options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
             options.entityIds = entityIds.View().Slice(instance * rootCount, rootCount);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
             uint8 groupFailed = 0;
@@ -461,8 +476,9 @@ struct PrefabSpawnAccess {
         while (done < params.Size()) {
             const usize take = params.Size() - done < perChunk ? params.Size() - done : perChunk;
             usize chunkDone = 0;
-            auto made = SpawnChunk(prefabs, archetype, lease, params.Slice(done, take),
-                                   out.View().Slice(done, take), {}, false, chunkDone, failure);
+            auto made =
+                SpawnChunk(prefabs, archetype, lease, params.Slice(done, take),
+                           out.View().Slice(done, take), {}, false, false, chunkDone, failure);
             if (!made) {
                 const usize kept = done + chunkDone;
                 (void)out.TryRemoveAt(kept, out.Size() - kept);
@@ -657,7 +673,7 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
 
     usize done = 0;
     if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, *archetype.Value(), &lease, one,
-                                                  results.View(), {}, true, done, failure);
+                                                  results.View(), {}, true, false, done, failure);
         !made) {
         return Out::Failure(made.Error());
     }
@@ -728,7 +744,52 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld& prefabs,
 
     usize done = 0;
     if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, value, nullptr, one, results.View(),
-                                                  nodes, true, done, failure);
+                                                  nodes, true, false, done, failure);
+        !made) {
+        return Out::Failure(made.Error());
+    }
+
+    return Out::Success(Move(results[0]));
+}
+
+Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
+                                               const SharedPtr<const PrefabArchetype>& archetype,
+                                               ObjectHandle level, Span<ObjectHandle> nodes,
+                                               AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabSpawnResult>;
+    ClearFailure(failure);
+    if (!archetype) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, AssetId{});
+    }
+
+    const PrefabArchetype& value = *archetype;
+    if (!nodes.IsEmpty() && nodes.Size() != value.NodeInfo().Size()) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, value.Asset());
+    }
+
+    // 편집 World·편집기 구성만 연다(Cooked 해석은 EditorOnly 필드를 빼서 다시 저장하면 잃는다).
+    // 해석 전에 거부한다(만든 뒤 편입이 거부하면 비용과 GC 쓰레기만 남는다).
+    if (prefabs.GetWorld().Kind() != WorldKind::Editor ||
+        prefabs.Configuration() != ClassDefaultsConfiguration::Editor) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::Unsupported, value.Asset());
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, value, failure); !same) {
+        return Out::Failure(same.Error());
+    }
+
+    // 편집 열기는 인스턴스 Guid가 없다(Entity ID = 저장 값 entityGuid).
+    SpawnPrefabParams params;
+    params.level = level;
+    Array<PrefabSpawnResult> results(prefabs.GetAllocator());
+    if (!results.TryEmplaceBack(prefabs.GetAllocator())) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::OutOfMemory, value.Asset());
+    }
+
+    usize done = 0;
+    const Span<const SpawnPrefabParams> one(&params, 1);
+    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, value, nullptr, one, results.View(),
+                                                  nodes, true, true, done, failure);
         !made) {
         return Out::Failure(made.Error());
     }
