@@ -33,7 +33,7 @@
 #include <math.h>
 #include <string.h>
 
-// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.10절 1·2): 기본값, setter
+// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.12절 1·2): 기본값, setter
 // 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼.
 namespace rocks::test {
 namespace skinned_mesh_component_tests_file {

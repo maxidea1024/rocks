@@ -23,7 +23,7 @@
 | CM7c2 | Tick(PrePhysics — LOD 갱신), LOD 선택(UE 우선순위 — 38.7절), CVar `r.SkeletalMeshLODBias`, skinning 출력(현재·이전 행렬), morph 가중치 자리·`disableMorphTarget`·CVar `r.MorphTarget.MaxBlendWeight`. LodSync 자리(UE `ILODSyncInterface`) | CM7c1, AnimationRuntime 이전 칸 쓰기(38.7절 — AR 쪽 작은 단계) |
 | CM7c3 | leader pose(가장 위 leader로 연결, 이름 본 표, 표 밖 본, 숨김·LOD·morph·bounds 따르기)(38.8절) | CM7c2 |
 | CM7d | `SkeletalMeshComponent` 필드(38.9절 표)·`SkeletalMeshActor`, morph override API(UE `SetMorphTarget` — `USkeletalMeshComponent` 것) | CM7c3 |
-| CM7e | 단일 클립 재생(UE `AnimationSingleNode` — 시간 진행·loop·AR5 이벤트·root motion), 커브 → morph 가중치, 보이기 기반 Tick 선택, 숨은 본을 평가에서 빼기(UE `ExcludeHiddenBones`) | CM7d |
+| CM7e | 단일 클립 재생(UE `AnimationSingleNode`). CM7e1 클립 로드·binding, CM7e2 재생 상태·API·시간 진행·pose·커브 → morph, CM7e3 이벤트·보이기 기반 Tick 선택·숨은 본 빼기·follower 커브(38.10절) | CM7d |
 | CM7f | `PoseableMeshComponent`(본 변환 직접 쓰기) | CM7c3 |
 | CM7g | `LodSyncComponent`(컴포넌트 묶음 LOD 맞추기) | CM7c2 |
 | (뒤) | physics asset override·body 기반 bounds·capsule 그림자·ragdoll(CR16), 애니메이션 그래프 모드, mesh deformer | 각 기능 |
@@ -187,9 +187,9 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 |---|---|---|---|
 | `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다 |
 | `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
-| `looping`·`playing` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다) |
+| `initialLooping`·`initialPlaying` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다. 지금 상태는 38.10절 실행 API) |
 | `initialPosition` | float | 0 (초) | UE `SavedPosition`. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |
-| `playRate` | float | 1 | UE `SavedPlayRate`. 비유한 거부(음수는 거꾸로 재생 — UE 허용) |
+| `initialPlayRate` | float | 1 | UE `SavedPlayRate`. 비유한 거부(음수는 거꾸로 재생 — UE 허용) |
 | `globalAnimRateScale` | float | 1 | 모든 애니메이션 속도 배율. 음수·비유한 거부(Rocks 결정 — UE는 검증 없음, 배율 필드 규칙) |
 | `pauseAnims` | bool | 거짓 | |
 | `enableAnimation` | bool | 참 | 거짓이면 내장 애니메이션을 돌리지 않는다(외부 체계가 움직인다) |
@@ -231,14 +231,50 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 
 **SkeletalMeshActor**(UE `ASkeletalMeshActor` — `E/Classes/Animation/SkeletalMeshActor.h`, 생성자 `E/Private/Animation/SkeletalMeshActor.cpp`): 선언 root `skeletalMeshComponent`(Subobject·Root — 30.4절 `StaticMeshActor`와 같은 방식). `InitSubobjectDefaults`: `visibilityBasedPoseTick = AlwaysTickPose`, 충돌 profile "PhysicsActor"(UE `UCollisionProfile::PhysicsActor_ProfileName`). 필드 `shouldDoAnimNotifies`(bool, 참 — Animation·Advanced, 적용은 CM7e). 들이지 않음: `ReplicatedMesh`·`ReplicatedPhysAsset`·`ReplicatedMaterial0`·`ReplicatedMaterial1`(복제 — 네트워크 단계), `bWakeOnLevelStart_DEPRECATED`.
 
-### 38.10 시스템 연결
+### 38.10 단일 클립 재생(CM7e)
+
+UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animation/AnimSingleNodeInstance.cpp`, proxy `AnimSingleNodeInstanceProxy.cpp`, 시작 값 `FSingleAnimationPlayData::Initialize` — `E/Private/SingleAnimationPlayData.cpp`, 컴포넌트 API `SkeletalMeshComponent.cpp:4246–4440`). 애니메이션 그래프(`AnimationBlueprint`) 모드는 뒤 단계라 그 모드에서는 pose를 평가하지 않는다(참조 pose). 이 절의 재생은 `SkeletalMeshComponent`의 것이다.
+
+**CM7e1 — 클립 로드·binding**
+
+1. 공유 값 `AnimationClipShared`(`ComponentAssetShared` 파생 — 33.5절, 클립 객체당 하나): 푼 `ClipPlayback`, 이벤트 목록, 재생 길이(`ClipPlayback` 표본 수·비율 — UE `GetPlayLength`), `rateScale`, `interpolation`, `rootMotion`, 가산 여부(`additive.type != None`), 클립 스켈레톤 `AssetId`, 스켈레톤 참조 pose, 클립 `retargetSource` 이름의 리타깃 pose(있으면 하나 — 스켈레톤 `retargetSources`에서 골라 둔다). 읽기는 `ValidateCookedAnimationClip`(스켈레톤 대조 — MA6b)이다. 실패는 Warning 뒤 사본 없음(재생 없음).
+2. `SkinnedMeshShared`에 메시 스켈레톤 `AssetId`(`skeleton`)를 더한다(대조용).
+3. 요청: loader 슬롯 `ComponentClipAssetSlot`(1 — 메시는 0). 조건 = 등록됨·`enableAnimation`·`animationMode == AnimationSingleNode`·지금 클립(아래 `currentClip`)이 null 아님. 조건이 깨지면(해제·모드 바꿈·클립 바꿈) 놓고 사본을 지운다. sub-object 경로는 Warning(메시와 같다).
+4. binding: 메시 사본과 클립 사본이 둘 다 있을 때 만든다(어느 쪽이 바뀌어도 다시). 스켈레톤 `AssetId`가 다르면 Warning 뒤 binding 없음(Rocks 결정 — UE 호환 스켈레톤 다시 잇기 `IsCompatibleForEditor`는 뒤 단계, 지금은 같은 스켈레톤만). 만들기는 AnimationRuntime `BuildClipBinding`의 스켈레톤 보기 판(스켈레톤 객체 대신 참조 pose·리타깃 pose 목록을 받는다 — 기존 판은 이것을 부른다)이다. binding 경고는 Warning 로그다.
+5. 가산 클립: UE는 cooked에서 참조 pose다(`Evaluate_AnyThread` — 편집기 밖 `bCanProcessAdditiveAnimations` 거짓, `SetAnimationAsset`이 Warning). Rocks도 binding을 만들지 않고 Warning, 시간은 진행한다.
+
+**CM7e2 — 재생 상태·API·pose**
+
+실행 상태(native — 저장하지 않는다, UE proxy `CurrentTime`·`PlayRate`·`bPlaying`·`bLooping`·`CurrentAsset`): `currentClip`(soft 참조), `clipTime`, `clipPlayRate`, `clipPlaying`, `clipLooping`, 단일 노드 활성 여부.
+
+- 시작(UE `InitializeAnimScriptInstance` → `AnimationData.Initialize`): 등록 때와 `SetAnimationMode`로 단일 노드가 될 때, `enableAnimation`이면 `currentClip = animationToPlay`, `clipTime = 0` 뒤 `SetPosition(initialPosition, 이벤트 없음)`, `clipPlayRate = initialPlayRate`, `clipPlaying = initialPlaying`, `clipLooping = initialLooping`. 해제는 활성을 끈다.
+- 위치 자르기: [0, 길이](UE `SetPositionWithPreviousTime`). 클립 사본이 아직 없으면 값을 두고 사본이 붙을 때 자른다(비동기 로드 — Rocks).
+- API(UE 이름 — `enableAnimation` 거짓이면 Warning 뒤 무동작, 단일 노드가 아니면 Warning 뒤 무동작·질의는 0/거짓):
+  - `SetAnimationMode(mode)`: 바뀌면 상태를 지우고 단일 노드면 시작한다.
+  - `SetAnimation(clip)`: `currentClip`을 바꾸고(같으면 요청 유지) `clipTime = 0`·`clipPlayRate = 1`·`clipLooping = 거짓`·`clipPlaying = 거짓`(UE `SetAnimationAsset(asset, false)` 기본 rate 1 뒤 `SetPlaying(false)`). 저장 필드 `animationToPlay`는 바꾸지 않는다(UE와 같다).
+  - `PlayAnimation(clip, looping)` = `SetAnimationMode(AnimationSingleNode)`·`SetAnimation`·`Play`.
+  - `Play(looping)`, `Stop()`, `IsPlaying()`, `IsLooping()`(Rocks 질의), `SetPosition(seconds, fireEvents = true)`, `Position()`, `SetPlayRate(rate)`, `PlayRate()`. 비유한 위치·rate는 `InvalidArgument`(Rocks 결정 — 이 API들만 `Result`).
+  - `OverrideAnimationData(clip, looping = true, playing = true, position = 0, rate = 1)`: 저장 필드 다섯을 쓰고 단일 노드면 다시 시작한다(UE `:4440`).
+- Tick(기반 Tick의 LOD·follower 뒤, morph 적용 전): 조건 = 단일 노드 활성·`!pauseAnims`·`!noSkeletonUpdate`·follower 아님(follower는 leader pose — 38.8절). 진행량 = `deltaSeconds × globalAnimRateScale × (clipPlaying ? clipPlayRate : 0) × rateScale`(UE `TickAnimation(DeltaTime × GlobalAnimRateScale)`·`FAnimTickRecord` — 재생 중이 아니어도 pose는 평가한다). loop면 [0, 길이)로 감고, 아니면 자르고 끝에 닿으면(정방향 ≥ 길이, 역방향 ≤ 0) `clipPlaying = 거짓`(UE `UpdateAssetPlayer`).
+- pose: binding이 있고 `forceRefPose`·가산이 아니면 예측 LOD 필요 본(`BuildRequiredBones` — 렌더 몫이 없으면 모든 본)으로 `EvaluateClipPose`(context = 시간·`interpolation`·`rootMotion`, `extractRootMotion` = 참 — UE `FAnimExtractContext(…, Sequence->bEnableRootMotion)`이므로 root 고정은 클립 `rootMotion.enable`·`forceRootLock`이 정한다) → `FillComponentSpace` → component 공간. 아니면 참조 pose. root motion 값은 버린다(UE AnimInstance 기본 `RootMotionFromMontagesOnly` — 클립 root motion은 Actor에 쓰지 않는다). 평가 뒤 skinning 갱신·bounds 무효·소켓 자식 통지.
+- 커브 → morph(UE `RefreshMorphTargets`의 커브 갈래): `allowAnimCurveEvaluation`이고 클립 사본이 있으면 `EvaluateClipCurves` → `CurveSet` → `ComputeMorphTargetWeights`(LOD `morphDriven`)로 0 뒤 커브 값을 쓰고, override(38.9절)를 덮는다.
+
+**CM7e3 — 이벤트·보이기 기반 Tick·숨은 본·follower 커브**
+
+- 이벤트: 진행 구간의 `ExtractClipEvents`(AR5), `SetPosition(…, fireEvents)`도 이전 → 새 위치 구간. 전달은 컴포넌트 이벤트 listener(설계는 CM7e3 때 — UE named notify·`AnimNotify` 객체 자리). `suppressNotifyEventDispatch`·Actor `shouldDoAnimNotifies` 거짓이면 보내지 않는다.
+- 보이기 기반 Tick(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 최근 렌더 여부 입력이 렌더(RS12)에서 와야 한다. 그 전까지 CM7e2는 늘 Tick하는 것으로 둔다(모든 값 = `AlwaysTickPoseAndRefreshBones`처럼).
+- 숨은 본 빼기: 숨은 본(`BoneVisibilityStates`)을 `RequiredBonesInput.excludedBones`로 넘긴다(UE `ComputeRequiredBones`의 숨김 제외).
+- `useRefPoseOnInitAnim`: 시작 직후 첫 평가를 참조 pose로(UE `InitAnim`).
+- follower 커브: `propagateCurvesToFollowers`면 leader 커브를 follower morph에 쓴다(UE `UpdateFollowerComponent`의 커브 갈래).
+
+### 38.11 시스템 연결
 
 - 렌더(RS12 — 렌더 세션): 렌더 상태 생성·갱신 시 `SkinningHistory()`의 현재·이전, `MorphWeights()`, `PredictedLod()`, 렌더 머티리얼 해석, LOD 단위 `skinCacheUsage`. 화면 크기 LOD를 `SetDesiredLodFromRender`로 돌려준다.
 - 물리(CR16): physics asset override·body bounds·capsule 그림자·`PhysBodyOption`·ragdoll(`PhysicalAnimationComponent` — CM14).
 - 부착(SceneComponent 소켓): 38.6절 소켓 hook.
-- 애니메이션 그래프(뒤): CM7e 단일 클립 모드 옆에 붙는다.
+- 애니메이션 그래프(뒤): CM7e 단일 클립 모드(38.10절) 옆에 붙는다.
 
-### 38.11 결정·시험
+### 38.12 결정·시험
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
@@ -247,6 +283,8 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 | ERD107 | Tick | UE처럼 SkinnedMeshComponent가 PrePhysics Tick(LOD·follower)을 CM7c2부터 켠다 | UE `TickComponent`, LOD 재계산 주체 |
 | ERD108 | leader 연결 저장 | 저장하지 않는다(native) | UE도 실행 중 API로만 세운다, 편집 노출 없음 |
 | ERD109 | skinning 이력 키 | 공유 값 세대 번호 + LOD | 주소 재사용(ABA)·XOR 충돌 회피 |
+| ERD110 | 단일 클립 스켈레톤 | 메시와 같은 스켈레톤 `AssetId`만 재생, 다르면 Warning | 트랙 번호가 스켈레톤 본 번호다. 호환 스켈레톤 다시 잇기는 뒤 단계 |
+| ERD111 | 시작 값 필드 이름 | `initialLooping`·`initialPlaying`·`initialPosition`·`initialPlayRate` | UE `Saved*`와 실행 API(`Play`·`SetPlayRate`)가 같은 이름을 쓰지 않게 |
 
 시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
 1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
