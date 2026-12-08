@@ -127,3 +127,11 @@
   - d2d 전달: VM `EMIT` 훅·변환·엔진 쪽 발행. 시험: emit 때 C++ 구독자가 바로(인자 형식별, Sparks handler보다 먼저), 리플렉션 바인딩 호출, 구독 없으면 frame 없음, 구독자 안의 Sparks Actor Spawn이 동작, 연쇄 상한, `broadcastFromFrame`이 Sparks handler에도 전달, 상속한 Sparks 기반 클래스의 이벤트 순서(기반 먼저).
   - 리뷰 반영(교차검증): M1 전달 시점(Drain → `EMIT` 동기), M2 Core 배치 함수 하나, M3 엔진 쪽 발행이 Sparks handler에도. rec: 상태 배열 지연 할당, XF-D5 문구, 발급 대기 이벤트, 재쿠킹은 필요 없음(Sandbox TestContent에 Sparks bytecode가 없다 — 형식을 올리면 golden·fixture manifest만 같은 커밋에서).
 
+### 17.1 d2a 구현(개정 103)
+
+- 컴파일러: `CheckStableIds`가 class 이벤트를 `field` 키(`<패키지>/<모듈>.<클래스>.<이벤트>`)로 맞춘다(발급 대기·`@formerly`·S1005·S1007·S1008이 필드와 같다). `@formerly`는 class 이벤트에 둘 수 있고(attribute 자리 `ClassEvent`) 확장 이벤트에는 둘 수 없다(S0621).
+- bytecode 형식 15: CLAS 이벤트 항목에 FieldId(u64 high·low — 발급 대기면 0)를 더한다. verifier의 모듈 안 ID 유일성 검사가 클래스·필드·이벤트를 함께 본다. 덤프는 0이 아닌 ` id <hex>`.
+- 시험: `SparksStableIds_ClassEventsAreFields`(발급 대기, manifest로 푼 ID와 rename, 덤프, 파일 왕복, 이벤트 ID가 클래스·필드·다른 이벤트와 겹치면 거부, S1005·S1007·S1008, 확장 이벤트 `@formerly` 거부).
+- 재쿠킹: 필요 없다(Sandbox TestContent에 Sparks bytecode가 없다).
+- **다음:** d2b(Core).
+
