@@ -92,6 +92,12 @@ public:
         return failedActors_;
     }
 
+    // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Docs/Design/Prefab 14.7절,
+    // 배치 실패는 로드 실패가 아니다).
+    uint32 FailedPlacements() const noexcept {
+        return failedPlacements_;
+    }
+
     // 모르는 타입이라 건너뛴 객체 수다(2.5절 LP9 — 0이 아니면 패키징에서 모듈이 빠진 것이다).
     uint32 SkippedObjects() const noexcept {
         return skippedObjects_;
@@ -104,6 +110,7 @@ private:
     AssetId asset_{};
     uint32 actors_ = 0;
     uint32 failedActors_ = 0;
+    uint32 failedPlacements_ = 0;
     uint32 skippedObjects_ = 0;
 };
 
@@ -150,6 +157,8 @@ struct LevelLoaderStats {
     // 편입한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
     // 수다(02 2.4절 — 레벨마다 Warning 한 줄).
     uint64 outsideSoftReferences = 0;
+    // 편입한 레벨에서 펼치지 못한 배치 기록 원소 누적 수다(Prefab 14.7절).
+    uint64 failedPlacements = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };

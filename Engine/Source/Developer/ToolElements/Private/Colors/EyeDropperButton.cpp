@@ -45,7 +45,7 @@ Result<void> EyeDropperButton::Initialize() noexcept {
     }
 
     auto ready = Construct({.content = icon.Value(),
-                            .contentPadding = EyeDropperPadding,
+                            .contentPadding = DefaultColorPickerStyle().eyeDropperPadding,
                             .horizontalAlignment = StackAlignment::Center,
                             .verticalAlignment = StackAlignment::Center});
     if (ready) {
@@ -90,6 +90,14 @@ bool EyeDropperButton::Sampling() const noexcept {
 
 void EyeDropperButton::ApplyStyles(const UiHostServices& host) noexcept {
     Button::ApplyStyles(host);
+    const ColorPickerStyle* found = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
+    const ColorPickerStyle& look = found ? *found : DefaultColorPickerStyle();
+    if (auto padded = SetContentPadding(look.eyeDropperPadding); !padded) {
+        Log::Warning(LogEyeDropper,
+                     "The eyedropper button could not take the theme padding: {Error}",
+                     ErrorCodeName(padded.Error()));
+    }
+
     // 화면 색 서비스가 없으면 비활성이다(툴팁이 까닭을 말한다 — 조용히 무시하지 않는다).
     SetEnabled(static_cast<bool>(host.ScreenColor()));
 }

@@ -28,10 +28,26 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
 
     // 보기 순서(정렬된 줄)대로 모은다 — 누른 항목이 선택에 없으면 그것만이다.
     const bool selection = view->IsSelected(key);
+    const auto dragged = [&](uint64 shownKey) noexcept {
+        return selection ? view->IsSelected(shownKey) : shownKey == key;
+    };
+    // 끄는 폴더들이다(그 아래 항목은 폴더와 함께 옮겨지므로 따로 싣지 않는다 — UE도 뺀다, ST8a5c
+    // 리뷰 권장 3: 검색 보기에서 폴더와 그 안 항목을 같이 고른 경우).
+    Array<uint32> folders(allocator_);
+    for (const uint64 shownKey : shown_) {
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(shownKey);
+        if (dragged(shownKey) && entry.IsValid() && entry.folder &&
+            !folders.TryPushBack(entry.index)) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not start a drag (out of memory)");
+            return {};
+        }
+    }
+
     Array<StringView> paths(allocator_);
     StringView name;
     for (const uint64 shownKey : shown_) {
-        if (selection ? !view->IsSelected(shownKey) : shownKey != key) {
+        if (!dragged(shownKey)) {
             continue;
         }
 
@@ -41,8 +57,19 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
         }
 
         // 마운트 뿌리 카드는 끌 수 없다(22.5절 ST8a5c 1).
-        if (entry.folder && model_.Folder(entry.index)->parent == AssetBrowserNoFolder) {
+        const uint32 container =
+            entry.folder ? model_.Folder(entry.index)->parent : model_.ItemAt(entry.index).folder;
+        if (entry.folder && container == AssetBrowserNoFolder) {
             return {};
+        }
+
+        bool nested = false;
+        for (const uint32 folder : folders) {
+            nested = nested || model_.IsBelow(container, folder);
+        }
+
+        if (nested) {
+            continue;
         }
 
         if (!paths.TryPushBack(PathOfKey(shownKey))) {

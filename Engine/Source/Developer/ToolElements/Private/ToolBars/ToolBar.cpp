@@ -433,6 +433,12 @@ void ToolBar::ScheduleRestyle() noexcept {
     restyle_ = Move(timer.Value());
 }
 
+void ToolBar::OnUiHostServicesChanged() noexcept {
+    restyle_.Reset();
+    pendingStyle_.Reset();
+    Element::OnUiHostServicesChanged();
+}
+
 void ToolBar::RunRestyle() noexcept {
     restyle_.Reset();
     if (!pendingStyle_) {
@@ -649,6 +655,11 @@ Result<void> ToolBar::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     if (!row_) {
         return Result<void>::Success();
+    }
+
+    // 예약하지 못한 스타일 바뀜은 배치 뒤에 다시 예약한다(ClippingRow 정리와 같은 자리).
+    if (pendingStyle_ && !restyle_) {
+        ScheduleRestyle();
     }
 
     const Vec4 padding = style_.backgroundPadding;

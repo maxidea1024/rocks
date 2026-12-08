@@ -33,6 +33,7 @@ public:
     void SetAlphaMode(ColorBlockAlphaMode mode) noexcept;
     // 네 모서리 반경(왼쪽 위부터 시계 방향)이다. 음수·비유한이면 InvalidArgument다.
     Result<void> SetCornerRadius(Vec4 radius) noexcept;
+    Vec4 GetCornerRadius() const noexcept;
     // 원하는 크기다. 음수·비유한이면 InvalidArgument다.
     Result<void> SetSize(Vec2 size) noexcept;
     // 누름 콜백이다(UE OnMouseButtonDown — 묶였을 때만 누름을 처리한다).

@@ -528,6 +528,28 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept {
     picker.sliderLabelGap = metrics.spacing.medium;
     picker.previewRadius = radius;
     picker.sliderBarRadius = radius;
+    // 정해진 색 격자·콤보(42.7절 UWS4b1): 8 medium, 4 small, 반경 2 radius.small. 6은 단계 밖
+    // 값이다.
+    picker.palettePadding = metrics.spacing.medium;
+    picker.paletteSwatchGap = metrics.spacing.small;
+    picker.paletteHeaderGap = metrics.spacing.small;
+    picker.paletteSectionGap = ColorPaletteSectionGap;
+    picker.paletteComboGap = ColorPaletteComboGap;
+    picker.paletteSwatchRadius = metrics.radius.small;
+    // 테마 막대·작은 단추(42.7절 UWS4b2): 2 xxSmall, 3 xSmall, 4 small, 반경 4 control. 6·2.5는
+    // 단계 밖 값이다.
+    const float small = metrics.spacing.small;
+    const float xxSmall = metrics.spacing.xxSmall;
+    picker.themeSwatchGap = xxSmall;
+    picker.themeSwatchRadius = radius;
+    picker.themeAddButtonPadding = small;
+    picker.themeComboPadding = {ColorThemeComboLeadingPadding, small, small, small};
+    picker.themeToolTipPadding = xxSmall;
+    picker.themeToolTipLinePadding = metrics.spacing.xSmall;
+    picker.pickerButtonPadding = xxSmall;
+    picker.pickerButtonRadius = radius;
+    picker.eyeDropperPadding = {xxSmall, EyeDropperVerticalPadding, xxSmall,
+                                EyeDropperVerticalPadding};
     return picker;
 }
 

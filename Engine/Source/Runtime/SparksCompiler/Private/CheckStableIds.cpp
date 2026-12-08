@@ -440,6 +440,7 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
                 // 이름 공간 — ScriptRuntime 13장 d2-D1).
                 if (entry.kind == SyntaxKind::Event && kind == SyntaxKind::Class) {
                     const uint32 name = tree.Child(member, 2);
+                    // 심볼이 없는 이벤트는 선언 단계가 이미 진단했다(중복 이름 등 — 필드와 같다).
                     const uint32 symbol = c.NodeSymbol(module, name);
                     if (symbol != NoSymbol) {
                         want(FieldKind, module, name, owner, c.symbols_[symbol].name,

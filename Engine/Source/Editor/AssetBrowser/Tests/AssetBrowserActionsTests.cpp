@@ -447,6 +447,23 @@ TEST(AssetBrowserActions_MoveTo) {
     CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Missing");
     REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
     CHECK(scene.Entry("/Game/Villain") != nullptr && fixture.done.Selected(0, "/Game/Villain"));
+
+    // 대상 폴더에 같은 이름이 있으면 서비스가 거부한다 — 점유 알림(ST8a5c 리뷰 권장 2).
+    // 옮긴 자리(/Game/Base)에는 별칭이 남으므로 새 이름(Base1)으로 겹침을 만든다.
+    report.Clear();
+    REQUIRE(scene.session.Duplicate("/Game/Props/Base", report));
+    REQUIRE(report.path.View() == "/Game/Props/Base1");
+    REQUIRE(scene.session.Duplicate("/Game/Villain", report));
+    String copy(env.allocator);
+    REQUIRE(copy.TryAssign(report.path.View()));
+    REQUIRE(scene.session.Move(copy.View(), "/Game/Base1", report));
+    const usize failures = fixture.prompter.failures.Size();
+    const StringView occupied[] = {"/Game/Base1"};
+    REQUIRE(fixture.actions.MoveTo(occupied, "/Game/Props", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && scene.Entry("/Game/Base1") != nullptr);
+    REQUIRE(fixture.prompter.failures.Size() == failures + 1);
+    CHECK(fixture.prompter.failures.Last() == AssetBrowserFailureKind::Occupied &&
+          fixture.prompter.failurePaths.Last().View() == "/Game/Base1");
 }
 
 } // namespace asset_browser_actions_tests_file
