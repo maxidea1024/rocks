@@ -104,7 +104,7 @@ private:
     Result<void> ApplyStyleValue(const SegmentedControlStyle& style) noexcept;
     Result<void> ApplyIconTextSpacing(float spacing) noexcept;
 
-    Result<void> MakeSegment(const SegmentOption& option, usize index, usize count) noexcept;
+    Result<void> MakeSegment(const SegmentOption& option, usize index) noexcept;
     usize IndexOf(uint64 value) const noexcept;
     // 칸이 상태를 바꿨다(누름·키) — 수정키로 더하기·빼기인지 정해 값 집합을 바꾸고 알린다.
     void Commit(usize index, CheckState state, bool modifier) noexcept;

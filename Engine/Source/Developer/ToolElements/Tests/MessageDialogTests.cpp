@@ -3,6 +3,10 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
@@ -267,6 +271,42 @@ TEST(ToolElements_MessageDialogInitializeFailures) {
           ErrorCode::InvalidArgument);
     CHECK(fresh.Value()->Initialize({.wrapMessageAt = -1}).Error() == ErrorCode::InvalidArgument);
     REQUIRE(fresh.Value()->Initialize({}));
+}
+
+// 메시지 대화상자는 자기 키("MessageDialog.*")를 따른다(Docs/Design/UiToolkit 42.7절 UWS3a1).
+TEST(ToolElements_MessageDialogSpacingFollowsTheme) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(bench.shaper && registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    bench.app.SetStyleRegistry(registry.Value());
+    Allocator& allocator = bench.allocator;
+    auto dialog = SharedPtr<MessageDialog>::TryMake(allocator, allocator, bench.shaper, Platform{});
+    REQUIRE(dialog);
+    REQUIRE(dialog.Value()->Initialize(
+        {.type = AppMessageType::YesNoYesAllNoAll, .message = Loc("Test.Message", "Delete it?")}));
+    REQUIRE(bench.Make(dialog.Value()));
+    CHECK(dialog.Value()->GetPadding() == DefaultMetricValue(MessageDialogPaddingMetric));
+    const float copyPadding = DefaultMetricValue(MessageDialogCopyButtonPaddingMetric);
+    CHECK(dialog.Value()->CopyButton()->GetContentPadding() == UniformMetricPadding(copyPadding));
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const auto applyGap = [&]() noexcept {
+        const Element& copy = *dialog.Value()->CopyButton();
+        return left(*dialog.Value()->ApplyToAllCheckBox()) - left(copy) - copy.GetGeometry().size.x;
+    };
+    CHECK(applyGap() == DefaultMetricValue(MessageDialogApplyToAllGapMetric));
+    REQUIRE(core->Set<Vec4>(MessageDialogPaddingMetric.name, Vec4(9, 9, 9, 9)));
+    REQUIRE(core->Set<float>(MessageDialogCopyButtonPaddingMetric.name, copyPadding + 1));
+    REQUIRE(core->Set<float>(MessageDialogApplyToAllGapMetric.name, 7.0f));
+    REQUIRE(bench.Frame());
+    CHECK(dialog.Value()->GetPadding() == Vec4(9, 9, 9, 9));
+    CHECK(dialog.Value()->CopyButton()->GetContentPadding() ==
+          UniformMetricPadding(copyPadding + 1));
+    CHECK(applyGap() == 7.0f);
 }
 
 } // namespace rocks::ui

@@ -51,7 +51,7 @@
 
 ### 28.4 API
 
-- `MarkdownView(Allocator&, SharedPtr<TextShaper>)`, `Initialize(const TextStyle&)`(기본 글꼴·색), `SetMarkdown(const Text&)`(원문 — `TextShaper::Resolve`로 번역문을 얻는다, 입력 검사·파싱·블록 Element를 모두 새로 만든 뒤 바꿔 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다), `GetMarkdown`, `Refresh()`, `Document()`(마지막 문서 — 시험·진단).
+- `MarkdownView(Allocator&, SharedPtr<TextShaper>)`, `Initialize(const TextStyle&)`(기본 글꼴·색), `SetMarkdown(const Text&)`(원문 — `Element::ResolveDisplayText`로 그 창의 언어로 푼다, 언어가 바뀌면 다시 풀어 글자가 바뀌었을 때만 다시 만든다(Localization 9.2b절), 입력 검사·파싱·블록 Element를 모두 새로 만든 뒤 바꿔 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다), `GetMarkdown`, `Refresh()`, `Document()`(마지막 문서 — 시험·진단).
 - `SetTextStyle(const TextStyle&)`(기본 글꼴·색을 바꾸고 다시 만든다), `SetStyle(const MarkdownStyle&)`(제목 비율·인용 글자색이 바뀌면 블록을 다시 만든다 — 앱 스타일 "Markdown"이 바뀔 때도 Prepass의 `ApplyStyles`에서 같다), `AddDecorator`(블록 RichText마다 단다 — `mdimage` 등 앱 객체), `SetImageResolver`, `SetOnLinkClicked`(RichText와 같은 모양 — 참이면 처리), `SetSelectable`·`SetPlatform`(블록마다 같은 값 — 28.6절).
 - 시험 접근: `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `MarkerBounds(i)`, `HeadingSlug(i)`, `Document()`(Initialize 전 null). `ScrollToHeading(slug)`는 `#조각` 링크와 같다.
 - 뷰는 자기 경계로 잘라 그린다(넘친 표 — `SetClipToBounds`). 블록 마크업 Text 상한은 16 MiB다(이스케이프로 원문보다 커진다 — Text 기본 1 MiB). 원문을 바꿀 때 새 블록을 모두 붙인 뒤 앞 블록을 뗀다(붙이다 실패하면 새로 붙인 것만 뗀다).

@@ -380,7 +380,8 @@ Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
     }
 
     if (made) {
-        // 스타일은 정하지 않는다 — 열려 있는 동안 테마가 바뀌어도 활성 "ToolTip"을 따른다.
+        // 스타일은 정하지 않는다 — 열려 있는 동안 테마가 바뀌어도 상자(여백·바탕)는 활성
+        // "ToolTip"을 따른다(안쪽 사본의 글자색·줄바꿈 폭은 만들 때 찾은 값이다).
         made = tip.Value()->Construct({.content = Move(copy.Value())});
     }
 

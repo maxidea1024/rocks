@@ -6,8 +6,8 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/SectionHeader.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
@@ -255,7 +255,8 @@ TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     const SegmentOption options[] = {{.value = 0, .text = "A", .icon = icons::MenuCheck},
-                                     {.value = 1, .text = "B"}};
+                                     {.value = 1, .text = "B"},
+                                     {.value = 2, .text = "C"}};
     auto themed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
     auto fixed = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, theme.bench.shaper);
     REQUIRE(themed && fixed);
@@ -270,22 +271,27 @@ TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
     const Vec2 themedSize = themed.Value()->GetDesiredSize();
     const Vec2 fixedSize = fixed.Value()->GetDesiredSize();
     CHECK(themed.Value()->Segment(0)->GetCheckBoxStyle() == DefaultSegmentedControlStyle().first);
-    // 칸 여백 가로 +2는 두 칸이라 폭 +4, 칸 둘레 여백 +1은 폭 +3(왼쪽 둘·오른쪽 바탕 하나)·높이 +2,
-    // 아이콘·글자 간격 +3은 첫 칸 폭 +3 — 균일 격자라 두 칸 모두 +3, 폭 +6이다.
+    // 칸 여백 가로 +2는 세 칸이라 폭 +6, 칸 둘레 여백 +1은 폭 +4(왼쪽 셋·오른쪽 바탕 하나)·높이 +2,
+    // 아이콘·글자 간격 +3은 첫 칸 폭 +3 — 균일 격자라 세 칸 모두 +3, 폭 +9다.
     SegmentedControlStyle wide = DefaultSegmentedControlStyle();
     const Vec4 cell = wide.control.padding;
     wide.control.padding = wide.first.padding = wide.last.padding =
         Vec4(cell.x + 1, cell.y, cell.z + 1, cell.w);
     wide.uniformPadding = {2, 2, 2, 2};
+    wide.background = StyleBrush::RoundedBox(ThemeSlot::Input, 7.0f);
     REQUIRE(theme.core->Set<SegmentedControlStyle>(SegmentedControlStyleName, wide));
     REQUIRE(theme.core->Set<float>(SegmentedControlIconTextSpacingMetric.name,
                                    DefaultMetricValue(SegmentedControlIconTextSpacingMetric) + 3));
     REQUIRE(theme.bench.Frame());
-    CHECK(themed.Value()->Segment(1)->GetCheckBoxStyle() == wide.last);
-    CHECK(themed.Value()->GetDesiredSize() == Vec2(themedSize.x + 4 + 3 + 6, themedSize.y + 2));
+    CHECK(themed.Value()->Segment(1)->GetCheckBoxStyle() == wide.control);
+    CHECK(themed.Value()->Segment(2)->GetCheckBoxStyle() == wide.last);
+    CHECK(themed.Value()->GetDesiredSize() == Vec2(themedSize.x + 6 + 4 + 9, themedSize.y + 2));
+    const auto* frame = static_cast<const Frame*>(themed.Value()->ChildAt(0));
+    REQUIRE(frame && frame->GetStyleBrush());
+    CHECK(frame->GetStyleBrush()->cornerRadii == Vec4(7, 7, 7, 7));
     // 정한 스타일은 그대로이고 간격 키만 따른다.
     CHECK(fixed.Value()->Segment(0)->GetCheckBoxStyle() == mine.first);
-    CHECK(fixed.Value()->GetDesiredSize() == Vec2(fixedSize.x + 6, fixedSize.y));
+    CHECK(fixed.Value()->GetDesiredSize() == Vec2(fixedSize.x + 9, fixedSize.y));
 }
 
 } // namespace rocks::ui
