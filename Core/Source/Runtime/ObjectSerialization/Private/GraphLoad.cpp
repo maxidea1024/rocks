@@ -950,7 +950,8 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
     if ((nodeTable && input.nodes.Size() != 0) || (!nodeTable && input.nodes.Size() == 0) ||
         (nodeTable && ((flags & BaseOuterFlag) != 0) != input.hasBase) ||
         (!nodeTable && input.nodes.Size() != count) || input.importTypes.Size() != externalCount ||
-        (input.hasBase && input.base.pathBytes > MaxObjectPathBytes)) {
+        (input.hasBase && input.base.pathBytes > MaxObjectPathBytes) ||
+        (options.skipNodes.Size() != 0 && options.skipNodes.Size() != count)) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1055,6 +1056,25 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
     usize nameBytes = 0;
     usize declaredSubobjects = 0;
     for (usize index = 0; index < nodes.Size(); ++index) {
+        // 삭제 건너뛰기(skipNodes — Docs/Design/Prefab 13.5절 P4-D5): 표지 노드와 Outer가 삭제로
+        // 건너뛴 노드인 노드. 진단은 내지 않는다(호출자가 고른 것이다). 선언 subobject 노드를 직접
+        // 표지하면 InvalidArgument다(소유 객체가 늘 만든다 — 소유 노드를 표지한다).
+        if (options.skipNodes.Size() != 0) {
+            LoadNode& node = nodes[index];
+            const bool marked = options.skipNodes[index] != 0;
+            if (marked && node.kind == NodeKindDeclaredSubobject) {
+                return Output::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (marked ||
+                (node.outer != 0 && node.outer <= index && nodes[node.outer - 1].removed)) {
+                node.skipped = true;
+                node.removed = true;
+                identity.Skip(node);
+                continue;
+            }
+        }
+
         // 건너뛰기(skipUnknownNodeTypes — LevelPackage 2.5절 LP9): Outer가 건너뛴 노드인 노드,
         // 타입이 미등록인 객체 노드. outer 범위 손상은 건너뛰지 않고 아래 검사가 거부한다.
         if (options.skipUnknownNodeTypes) {
@@ -1110,7 +1130,8 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
 
     // Required 단일 참조의 대상이 건너뛴 노드면 그 노드도 건너뛰고, Outer를 따라 자손도
     // 건너뛴다(LP9 — 바뀌지 않을 때까지 노드 순서로 되풀이해 결정적이다. 훑는 일은 예산으로
-    // 청구한다).
+    // 청구한다). 삭제로 건너뛴 노드(skipNodes)는 Required로 번지지 않는다(P4-D5 — 그 값은 null로
+    // 남아 Required 검사가 RequiredMissing으로 진단한다).
     for (bool changed = options.skipUnknownNodeTypes; changed;) {
         changed = false;
         for (usize index = 0; index < nodes.Size(); ++index) {
@@ -1129,7 +1150,7 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
             } else {
                 for (const ReferenceToken& token : node.tokens) {
                     if (token.requiredSingle && ExternalIndexOf(token) == 0 &&
-                        nodes[token.target - 1].skipped) {
+                        nodes[token.target - 1].skipped && !nodes[token.target - 1].removed) {
                         reason = UnknownNodeSkippedRequiredTarget;
                         break;
                     }

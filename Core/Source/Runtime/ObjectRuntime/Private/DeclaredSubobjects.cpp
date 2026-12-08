@@ -389,7 +389,7 @@ Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owne
     const TypeLease& lease = ownerType.Value();
     const TypeSchema& schema = lease.Schema();
     const Span<const RuntimeSubobjectOps> ops = lease.Ops().subobjects;
-    if (ops.Size() == 0) {
+    if (ops.Size() == 0 && schema.subobjectListField == Guid{}) {
         return Result<void>::Success();
     }
 
@@ -435,9 +435,11 @@ Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owne
         (void)rebuilt.TryPushBack(child.Value());
     }
 
-    // 나머지 원소는 지금 순서로 한 번씩(저장된 선언 subobject 원소는 앞에 이미 있다).
+    // 나머지 원소는 지금 순서로 한 번씩(저장된 선언 subobject 원소는 앞에 이미 있다). null 원소는
+    // 뺀다(건너뛴 노드를 가리키던 원소 — Docs/Design/Prefab 13.5절, 소유 목록에 null을 두지
+    // 않는다).
     for (uint32 index = 0; index < list.size; ++index) {
-        bool declared = false;
+        bool declared = list.data[index].IsNull();
         for (usize scan = 0; scan < ops.Size(); ++scan) {
             declared = declared || rebuilt[scan] == list.data[index];
         }
@@ -447,6 +449,114 @@ Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owne
         }
     }
 
+    // 바뀐 것이 없으면 쓰지 않는다(선언 subobject 없는 목록 타입의 흔한 경우).
+    bool same = rebuilt.Size() == list.size;
+    for (usize index = 0; same && index < rebuilt.Size(); ++index) {
+        same = rebuilt[index] == list.data[index];
+    }
+
+    if (same) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned =
+            registry_.AssignArrayEdges(access_, owner, list, rebuilt.View(), transaction_, nullptr);
+        !assigned) {
+        return failWith(assigned.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ConstructionContext::AppendToSubobjectList(ObjectHandle owner,
+                                                        ObjectHandle item) noexcept {
+    if (auto state = CheckOpen(); !state) {
+        return state;
+    }
+
+    const auto failWith = [this](ErrorCode error) noexcept {
+        (void)Fail(error);
+        return Result<void>::Failure(error);
+    };
+    auto ownerObject = Get<Object>(owner);
+    if (!ownerObject) {
+        return failWith(ownerObject.Error());
+    }
+
+    auto ownerType = AcquireType(owner);
+    if (!ownerType) {
+        return failWith(ownerType.Error());
+    }
+
+    const TypeLease& lease = ownerType.Value();
+    const TypeSchema& schema = lease.Schema();
+    if (schema.subobjectListField == Guid{} || item.IsNull()) {
+        return failWith(ErrorCode::InvalidArgument);
+    }
+
+    auto listAccess =
+        FindAccess(registry_.Types(), lease, [](const RuntimeTypeOps& typeOps) noexcept {
+            return typeOps.subobjectListAccess;
+        });
+    if (!listAccess || listAccess.Value() == nullptr) {
+        return failWith(!listAccess ? listAccess.Error() : ErrorCode::InvalidArgument);
+    }
+
+    // 원소는 owner를 Outer로 둔 생존 객체이거나 이 트랜잭션의 공개 전 객체다.
+    auto outer = registry_.GetOuterChecked(access_, item, transaction_);
+    if (!outer) {
+        return failWith(outer.Error());
+    }
+
+    if (outer.Value() != owner) {
+        return failWith(ErrorCode::InvalidArgument);
+    }
+
+    // 원소 타입은 목록 필드의 원소 기대 타입을 만족해야 한다(0이면 Object).
+    const usize fieldIndex = lease.FieldIndex(schema.subobjectListField);
+    if (fieldIndex == TypeLease::NoField) {
+        return failWith(ErrorCode::InvalidArgument);
+    }
+
+    const TypeId elementType = schema.fields[fieldIndex].element.type;
+    if (elementType != TypeId{}) {
+        auto itemType = AcquireType(item);
+        if (!itemType) {
+            return failWith(itemType.Error());
+        }
+
+        auto expected = registry_.AcquireReferenceTargetType(access_, elementType);
+        if (!expected) {
+            return failWith(expected.Error());
+        }
+
+        if (!itemType.Value().SatisfiesReference(expected.Value())) {
+            return failWith(ErrorCode::TypeMismatch);
+        }
+    }
+
+    auto& list =
+        *static_cast<detail::ObjectRefArrayStorage*>(listAccess.Value()(*ownerObject.Value()));
+    for (uint32 index = 0; index < list.size; ++index) {
+        if (list.data[index] == item) {
+            return failWith(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (auto writable = CheckStagedWrite(); !writable) {
+        return failWith(writable.Error());
+    }
+
+    Array<ObjectHandle> rebuilt(ObjectAllocator());
+    if (auto reserved = rebuilt.TryReserve(usize{list.size} + 1); !reserved) {
+        return failWith(reserved.Error());
+    }
+
+    for (uint32 index = 0; index < list.size; ++index) {
+        (void)rebuilt.TryPushBack(list.data[index]);
+    }
+
+    (void)rebuilt.TryPushBack(item);
     if (auto assigned =
             registry_.AssignArrayEdges(access_, owner, list, rebuilt.View(), transaction_, nullptr);
         !assigned) {

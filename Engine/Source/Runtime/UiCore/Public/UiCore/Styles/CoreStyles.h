@@ -230,19 +230,12 @@ inline constexpr float BreadcrumbCornerRadius = 4.0f;
 // Slate.ToolTipWrapWidth 기본 1000 — SToolTip.cpp 9–12행)이다.
 inline constexpr float ToolTipFontSize = 9.0f;
 inline constexpr float ToolTipWrapWidth = 1000.0f;
-// 글자 툴팁 여백(UE SToolTip 글자 전용 경로 Padding 11 — SToolTip.cpp 76행)과 내용 툴팁 여백(UE
-// SToolTip TextMargin 기본 8 — SToolTip.h 30행)이다.
-inline constexpr float TextToolTipPadding = 11.0f;
-inline constexpr float ContentToolTipPadding = 8.0f;
-// 밝은 툴팁 바탕이다. UE "ToolTip.BrightBackground"는 9분할 이미지(Old/ToolTip_BrightBackground,
-// 여백 8/64)인데 UE 클론에 이미지가 없어 밝은 회색 둥근 상자로 근사한다(sRGB 약 #E6E6E6, 외곽선 약
-// #A0A0A0, 반경 3 — 실제 에디터 화면과 대조는 사람 확인 목록, Docs/Design/UiToolkit 9.1절 UW4t).
-inline constexpr LinearColor BrightToolTipFill{0.79f, 0.79f, 0.79f, 1.0f};
-// 밝은 툴팁의 흐린 설명 글자색이다(UE "Documentation.SDocumentationTooltipSubdued" — (0.1, 0.1,
-// 0.1), StarshipStyle.cpp 3464–3466행).
-inline constexpr LinearColor BrightToolTipSubdued{0.1f, 0.1f, 0.1f, 1.0f};
-// 밝은 툴팁의 글자색이다(UE FLinearColor::Black — SToolTip.cpp 66행).
-inline constexpr LinearColor BrightToolTipText{0.0f, 0.0f, 0.0f, 1.0f};
+// 툴팁 여백이다(UE SToolTip TextMargin 기본 8 — SToolTip.h 30행). 모든 툴팁이 같다(9.1절 UW4t
+// 정정 — UE 글자 전용 경로의 11은 밝은 바탕용이라 쓰지 않는다).
+inline constexpr float ToolTipPadding = 8.0f;
+// 툴팁 바탕 모서리 반경이다(UE "ToolTip.Background"는 각졌다 — 메뉴 판과 같은 4로 둥글린다,
+// 사용자 결정 2026-12-08).
+inline constexpr float ToolTipCornerRadius = 4.0f;
 // 툴팁 단축키 표지다(UE "ToolTip.KeybindBorder" RB(#808080, 4)·"ToolTip.KeybindText" Bold 10 흰색 —
 // DocumentationStyleSet.cpp 65–69행, 여백 (4, 2)·제목과 9 — SDocumentationToolTip.cpp 189–193행).
 // 설명 줄 간격은 Padding(0, 5, 0, 0)(278행)이다.
@@ -251,20 +244,14 @@ inline constexpr Vec4 ToolTipShortcutPadding{4.0f, 2.0f, 4.0f, 2.0f};
 inline constexpr float ToolTipShortcutGap = 9.0f;
 inline constexpr float ToolTipShortcutFontSize = 10.0f;
 inline constexpr float ToolTipLineGap = 5.0f;
-inline constexpr LinearColor BrightToolTipOutline{0.35f, 0.35f, 0.35f, 1.0f};
-inline constexpr float BrightToolTipRadius = 3.0f;
 
-// 글자 툴팁 스타일이다. UE 5.8 에디터의 글자 툴팁과 문서 툴팁은 모두 밝은 바탕 위 검은 글자
-// Regular 9, 여백 11이다(SToolTip.cpp 64–80행, Documentation.cpp 258–266행, StarshipStyle.cpp
-// 3456–3462행). Element::SetToolTipFactory에 글자만 줄 때 쓴다.
+// 툴팁 스타일이다 — 글자·제목/단축키/설명·내용 툴팁이 모두 이것이다(Docs/Design/UiToolkit 9.1절
+// UW4t 정정, 사용자 결정 2026-12-08). 바탕 RB(Dropdown, ToolTipCornerRadius, DropdownOutline, 1)·
+// 여백 8·글자 Regular 9 Foreground, 제목 ForegroundHover·설명 Foreground다(UE "ToolTip.Background"
+// 색 — StarshipCoreStyle.cpp 511행, 모서리만 둥글림). 테마를 바꾸면 툴팁도 따라 바뀐다.
 ROCKS_UICORE_API const ToolTipStyle& DefaultToolTipStyle() noexcept;
 // 마크다운 뷰 기본값이다(Docs/Design/UiToolkit 28.3절 — MarkdownStyle 기본 멤버 값).
 ROCKS_UICORE_API const MarkdownStyle& DefaultMarkdownStyle() noexcept;
-
-// 내용 툴팁 스타일이다(UE "ToolTip.Background" — StarshipCoreStyle.cpp 511행: RB(Dropdown, 0,
-// DropdownOutline, 1), 여백 8, 글자 Regular 9·전경색). 제목·설명·단축키처럼 여러 부품을 담는 툴팁에
-// 쓴다.
-ROCKS_UICORE_API const ToolTipStyle& ContentToolTipStyle() noexcept;
 
 // 바탕·여백 없는 툴팁 스타일이다(UE UWidget::SetToolTip — SToolTip.TextMargin(0).BorderImage(
 // nullptr), Widget.cpp 1514–1516행). 모양을 스스로 그리는 사용자 위젯 툴팁에 쓴다.

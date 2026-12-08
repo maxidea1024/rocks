@@ -47,7 +47,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 합성: 바깥에서 안쪽으로 차례로 덮는다. 최종 typeface = 가장 안쪽 typeface(없으면 기본 글꼴)에 가장 안쪽 italic을 적용한 것이다. italic 적용 표: Regular→Italic, Bold→BoldItalic, Black→BlackItalic, BoldCondensed→BoldCondensedItalic, 이미 기울임이면 그대로. 기울임 짝이 없는 typeface(Medium·Light·VeryLight·Mono)에 italic이면 그 typeface 그대로이고 경고 로그 한 번이다(`<Italic><Bold>x</></>`는 BoldItalic — `Typeface`가 단일 열거라 따로 합성한다).
 - `RichTextStyleSet`: 이름 → `RichTextRunStyle`. 이름 비교는 대소문자를 구별한다(UE `FName`은 구별하지 않는다 — 앱 코드 이름이라 오타를 숨기지 않고, 알 수 없는 이름은 경고한다).
 - 기본 스타일은 `RichText`의 `TextStyle`(글꼴·색 — UE `TextStyle` 인자)이다.
-- 기본 집합(`RichTextStyleSet::AddDefaults` — `RichText`가 처음에 단다, 앱이 더하거나 바꾼다): `Bold`(typeface Bold), `Italic`(italic), `Mono`(Mono), `Code`(Mono + highlight `Input`), `Warning`(색 Warning), `Error`(색 Error), `Muted`(색 White25), `Hyperlink`(27.7).
+- 기본 집합(`RichTextStyleSet::AddDefaults` — `RichText`가 처음에 단다, 앱이 더하거나 바꾼다): `Bold`(typeface Bold), `Italic`(italic), `Mono`(Mono), `Code`(Mono + highlight `Input` + 색 `Foreground` — 바탕을 정하는 스타일은 대비를 위해 글자색도 정한다 — 바깥 run 색(예: `Warning` 안 `Code`)도 물려받지 않는다: 물려받은 색이면 그때의 밝은 툴팁 안에서 어두운 글자가 어두운 바탕에 놓여 안 보였다, 2026-12-08 사람 확인. 지금은 밝은 툴팁이 없다 — 9.1 UW4t 정정), `Warning`(색 Warning), `Error`(색 Error), `Muted`(색 White25), `Hyperlink`(27.7).
 - 색은 `ColorRef`다(테마 슬롯이면 그릴 때 활성 테마로 푼다 — 테마를 바꿔도 다시 셰이핑하지 않는다). 지정된 색은 레이블 색을 **바꾼다**(곱하지 않는다 — UE run 스타일 색과 같다). 비활성 흐림은 레이블 규칙 그대로다.
 - 셰이핑 경계: 글꼴(typeface·size·letterSpacing)이 바뀌는 곳에서만 run을 나눠 셰이핑한다. 색·밑줄·취소선·바탕은 셰이핑 뒤 클러스터별로 입힌다(한 run 안의 결합 글자·아랍 연결을 나누지 않는 지금 규칙 유지). 글꼴 경계가 grapheme 안에 떨어지면 경계를 그 grapheme 시작으로 옮긴다(첫 byte 스타일 — 결합 글자를 나누지 않는다).
 
@@ -57,6 +57,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 스타일 run: 내용을 그 스타일로(링크는 링크 대상이 붙는다).
   - 인라인 객체: 종류(Element·아이콘 — SVG 벡터 brush·이미지 — 텍스처 `PaintGlyph`), 크기, 기준선 오프셋(비면 글자 상자 가운데 — 27.5), alt 글자. 범위 태그면 내용은 버리고 객체 하나다(UE `FSlateWidgetRun`).
   - 실패(오류): `RichText`가 경고 로그(태그 이름·원인)를 남기고 그 태그는 알 수 없는 태그처럼(내용은 바깥 스타일) 둔다.
+- 다시 부름(2026-12-08): 같은 데코레이터가 다른 소유자를 위해 다시 불릴 수 있다 — 말줄임 전체 글자 툴팁 사본(27.9)이 같은 마크업을 새 `RichText`로 다시 짓는다. 그래서 `Decorate`는 부를 때마다 새 Element를 돌려주고(이미 부모가 있는 Element는 붙지 못해 빈칸이 된다), 소유자 전용 부수효과(앱 상태에 "그 Element" 기록 등)를 두지 않는다. 데코레이터는 사본도 공유 소유하므로 앱 객체 참조는 툴팁이 닫힐 때까지 살아 있어야 한다.
 - 고르는 순서: 앱 데코레이터(등록 순서, `Supports`가 참인 첫 것) → 기본 데코레이터(링크·아이콘) → 스타일 집합 이름 → 알 수 없음(27.1). 알 수 없는 이름은 경고 로그를 이름마다 한 번(마크업을 바꿀 때까지).
 - 아이콘 `<icon src="Common/Settings" size="16" color="Primary" alt="Settings"/>`: `VectorImageKey` 경로, size는 UI 단위(배율 1의 px — UE brush `ImageSize`와 같다, 기본 = 그 자리 글꼴의 em — 96 DPI 포인트 × 4/3. 개정 3: "기본 글꼴의 ascent"에서 바꿈 — 굵은·큰 run 안 아이콘이 그 글자 크기를 따른다), color는 테마 슬롯 이름 또는 `#RRGGBB`·`#RRGGBBAA`(기본 = 그 자리 글자색), alt는 복사·접근 글자. src가 비었거나 값이 잘못되면 실패다. 키의 등록 여부는 그릴 때 `PaintList`의 벡터 이미지 해석기가 판정한다(데코레이터 시점에는 아틀라스가 없다). 아이콘은 그리기만 하는 객체다(자식 Element가 아니다 — `PaintList` 벡터 brush).
 - 인라인 Element(`<widget id="x"/>` 같은 앱 데코레이터): 데코레이터가 `SharedPtr<Element>`를 준다. `RichText`의 자식이 되고 입력(누름·초점·hover)을 받는다. 원하는 크기가 바뀌면(자식 `InvalidateLayout`) 그 객체 클러스터의 폭·ascent·descent를 고치고 다시 줄을 나눈다(다시 셰이핑하지 않음 — UE도 배치마다 `GetDesiredSize`). 마크업을 바꾸면 버리고 새로 만든다.
@@ -118,7 +119,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - `TextLabel::SetDecorations(Span<const LabelDecoration>)`: 배치를 건드리지 않고 그리기만 무효화(링크 hover·초점 바꾸기).
 - `TextLabel::SetObjectMetrics(clusterIndex, advance, ascent, descent)`: 객체 클러스터 크기 바꾸기 → 다시 셰이핑 없이 줄 다시 나누기.
 - 넘침 표: 지금 `OnPaint`에서 그때그때 하던 넘침 계산(End·MultiLineEnd·Middle·Start — 오른쪽 조각을 x로 옮겨 그림)을 Arrange에서 한 번 한다. 결과 `VisibleSegments()`(줄마다 보이는 시각 클러스터 구간 + x 이동량 + 표지 자리)를 공개하고 그리기·히트·`RichText` 자식 배치가 같이 쓴다. 표지 "…"는 `line.baseline − 표지 ascent`에 둔다. 숨은 클러스터의 객체는 배치 크기 0 + `HitTestInvisible`(원래 보이기 값은 기억했다가 다시 보이면 되돌린다 — Tab 수집에서도 빠진다), 링크는 판정에서 빠지고 초점 자식도 초점을 받지 않는다.
-- 툴팁·접근 글자: `RichText`의 툴팁 칸은 하나다 — href 링크 위면 href(27.7절), 아니면 말줄임으로 잘렸을 때 전체 글자(`TextLabel::MakeFullTextToolTip` — 레이블은 hover 소유자가 아니라 `RichText`가 대신 만든다), 둘 다 아니면 없음. `SetLinkToolTips(false)`는 href 툴팁만 끈다. `DefaultAccessibleText`는 U+FFFC → alt로 바꾼 원문이다.
+- 툴팁·접근 글자: `RichText`의 툴팁 칸은 하나다 — href 링크 위면 href(27.7절), 아니면 말줄임으로 잘렸을 때 전체 글자(`RichText::MakeFullTextToolTip` — 같은 마크업·스타일 집합·앱 데코레이터로 새 `RichText`를 만들어 툴팁 내용으로 넣는다. 글자 스타일은 이 요소의 것에 색만 툴팁 글자색, 스타일 집합은 원본과 똑같이(기본 집합을 비우고 원본 것을 모두 — 원본이 기본을 지웠으면 사본도 없다), 줄바꿈 폭은 툴팁 `wrapWidth`·줄바꿈 방식은 원본 것, 말줄임 없음. 툴팁을 열 때마다 다시 분석·셰이핑한다(hover 한 번에 한 번). 그래서 인라인 아이콘·이미지·Element와 run 색·바탕이 툴팁에도 그대로 보인다 — 레이블 글리프만 복사하던 `TextLabel::MakeFullTextToolTip`은 인라인 객체 자리가 빈칸이었다, 2026-12-08 사람 확인. 툴팁 안 Element는 입력을 받지 않는다), 둘 다 아니면 없음. `SetLinkToolTips(false)`는 href 툴팁만 끈다. `DefaultAccessibleText`는 U+FFFC → alt로 바꾼 원문이다.
 - 실패 원자성: 셰이핑 뒤 단계(장식·접근 글자 배열)가 할당 실패로 멈추면 레이블은 새 글자, 원문·링크·객체 표는 앞 값으로 남는다(모든 조회가 범위를 검사해 충돌하지 않는다 — 할당 실패에서만 생기고 다음 `SetText`·`Refresh`가 바로잡는다).
 
 ### 27.10 링크 열기 — 범용 `OpenUrl`·`UrlPolicy`(Core), `platform::LaunchUrl`(PlatformBase), UI 연결 `LinkService`

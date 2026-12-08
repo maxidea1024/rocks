@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/AccessibleNode.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/RichText/RichText.h>
@@ -262,6 +263,36 @@ TEST(UiFramework_RichTextElidedTextShowsFullTextToolTip) {
     REQUIRE(bench.rich->Label()->IsElided());
     auto tip = bench.rich->MakeToolTip();
     CHECK(tip && tip.Value());
+}
+
+// 전체 글자 툴팁은 같은 마크업의 새 RichText다 — 인라인 아이콘·앱 스타일이 남고, 글자색은 툴팁
+// 글자색이고, 말줄임이 없다(27.9절 — 2026-12-08 툴팁 안 아이콘이 빈칸이던 것을 고침).
+TEST(UiFramework_RichTextFullTextToolTipKeepsObjectsAndStyles) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.rich->Styles().Set("Accent", {.color = ColorRef::FromTheme(ThemeSlot::Primary)}));
+    // 원본이 지운 기본 스타일은 사본에도 없다.
+    REQUIRE(bench.rich->Styles().Find("Bold"));
+    bench.rich->Styles().Clear();
+    REQUIRE(bench.rich->Styles().Set("Accent", {.color = ColorRef::FromTheme(ThemeSlot::Primary)}));
+    REQUIRE(bench.rich->SetOverflow(TextOverflow::End));
+    REQUIRE(bench.Set("<Accent>abcdefghij</> <icon src=\"Common/Save\"/> tail"));
+    REQUIRE(bench.Layout({30, 20}));
+    REQUIRE(bench.rich->Label()->IsElided());
+    auto tip = bench.rich->MakeToolTip();
+    REQUIRE(tip && tip.Value());
+    RichText* full = ElementCast<RichText>(tip.Value()->ChildAt(0));
+    REQUIRE(full);
+    CHECK(full != bench.rich.Get());
+    CHECK(full->ObjectCount() == 1 && full->ObjectKind(0) == RichTextObjectKind::Icon);
+    CHECK(full->Styles().Find("Accent") && !full->Styles().Find("Bold"));
+    REQUIRE(full->Label());
+    CHECK(full->Label()->GetColor() == DefaultToolTipStyle().text.color);
+    CHECK(full->Label()->GetWrapPolicy() == bench.rich->Label()->GetWrapPolicy());
+    REQUIRE(tip.Value()->Prepass(1));
+    REQUIRE(tip.Value()->Arrange(Geometry::Root(tip.Value()->GetDesiredSize(), {})));
+    CHECK(!full->Label()->IsTruncated());
 }
 
 // 말줄임으로 숨은 링크는 조각이 없고 초점을 받지 않으며 누를 수 없다.
