@@ -12,6 +12,7 @@
 #include <Object/ObjectRefMap.h>
 #include <Object/ObjectRefs.h>
 #include <World/Actor.h>
+#include <World/Component.h>
 
 // 프리팹 override spawn 시험 대상이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절 PF4d):
 // - PrefabOverridePoint: 비Atomic struct — 멤버가 단위다.
@@ -20,6 +21,8 @@
 // - PrefabOverrideActor: 단위 종류마다 하나씩 둔 Actor다(단일 값·struct 멤버·Atomic·배열·Optional·
 //   InstancedStruct·참조·Set·단일 값 Map·값 struct Map·Registry Map·복제 제외 필드, key 항목이
 //   겨누는 Transient·복제 제외 Set, 값 종류별 단일 값 Map).
+// - PrefabOverrideNote: Component가 아닌 Inner 객체다(Actor 아래 추가 노드 — 소유 목록에 붙지
+// 않는다).
 namespace rocks::world_fixture {
 
 ROCKS_STRUCT()
@@ -81,6 +84,51 @@ public:
     ROCKS_PROPERTY() OrderedMap<uint32, double> ratios;
     ROCKS_PROPERTY() OrderedMap<uint32, Guid> ids;
     ROCKS_PROPERTY() OrderedMap<uint32, String> labels;
+};
+
+ROCKS_CLASS()
+class PrefabOverrideNote final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabOverrideNote(Allocator&) noexcept {
+    }
+
+    ROCKS_PROPERTY() int32 note = 0;
+};
+
+ROCKS_STRUCT(Atomic)
+struct PrefabOverrideEditorAtom {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 a = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) int32 note = 0;
+#endif
+};
+
+ROCKS_CLASS()
+class PrefabOverrideEditorComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // clang-format off
+    explicit PrefabOverrideEditorComponent(Allocator& allocator) noexcept
+        : Component(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+        , editorMarkers(allocator)
+#endif
+    {
+    }
+    // clang-format on
+
+    ROCKS_PROPERTY() int32 value = 0;
+    ROCKS_PROPERTY() PrefabOverrideEditorAtom atom;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) int32 editorValue = 0;
+    // EditorOnly key 단위 Set이다(key 항목 걷어 냄).
+    ROCKS_PROPERTY(EditorOnly) OrderedSet<uint32> editorMarkers;
+#endif
 };
 
 } // namespace rocks::world_fixture

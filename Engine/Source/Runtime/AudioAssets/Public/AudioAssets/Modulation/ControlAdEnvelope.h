@@ -15,13 +15,17 @@ public:
     }
 
     // 초(≥ 0 — looping이면 합 > 0)다.
-    ROCKS_PROPERTY() float attackTime = 0.0f;
-    ROCKS_PROPERTY() float decayTime = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Units = "Seconds", EnableIf = "!bypass")
+    float attackTime = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, Units = "Seconds", EnableIf = "!bypass")
+    float decayTime = 1.0f;
     // 곡선 지수(> 0)다.
-    ROCKS_PROPERTY() float attackCurve = 1.0f;
-    ROCKS_PROPERTY() float decayCurve = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, ExclusiveMin, EnableIf = "!bypass")
+    float attackCurve = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", Min = 0, ExclusiveMin, EnableIf = "!bypass")
+    float decayCurve = 1.0f;
     // 거짓이면 끝난 뒤 0을 유지한다.
-    ROCKS_PROPERTY() bool looping = true;
+    ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass") bool looping = true;
 
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,

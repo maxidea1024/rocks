@@ -76,26 +76,68 @@ public:
         (void)allocator;
     }
 
-    ROCKS_PROPERTY() ReverbPresetKind kind = ReverbPresetKind::Algorithmic;
+    ROCKS_PROPERTY(Edit, Category = "Reverb",
+                   Help = "Algorithmic uses the reflection settings below. Convolution uses the "
+                          "impulse response.")
+    ReverbPresetKind kind = ReverbPresetKind::Algorithmic;
     // early reflection(UE 기본은 bypass 참)이다. 지연 s, gainHf·gain은 선형이다.
-    ROCKS_PROPERTY() bool bypassEarlyReflections = true;
-    ROCKS_PROPERTY() float reflectionsDelay = 0.007f;
-    ROCKS_PROPERTY() float gainHf = 0.89f;
-    ROCKS_PROPERTY() float reflectionsGain = 0.05f;
+    ROCKS_PROPERTY(Edit, Category = "Early Reflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    bool bypassEarlyReflections = true;
+    ROCKS_PROPERTY(Edit, Category = "Early Reflections", Min = 0, Max = 0.3, Units = "Seconds",
+                   EnableIf = "!bypassEarlyReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float reflectionsDelay = 0.007f;
+    ROCKS_PROPERTY(Edit, Category = "Early Reflections", DisplayName = "Gain HF", Min = 0, Max = 1,
+                   EnableIf = "!bypassEarlyReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float gainHf = 0.89f;
+    ROCKS_PROPERTY(Edit, Category = "Early Reflections", Min = 0, Max = 3.16,
+                   EnableIf = "!bypassEarlyReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float reflectionsGain = 0.05f;
     // late reflection이다. 지연·감쇠 시간은 s다.
-    ROCKS_PROPERTY() bool bypassLateReflections = false;
-    ROCKS_PROPERTY() float lateDelay = 0.011f;
-    ROCKS_PROPERTY() float decayTime = 1.49f;
-    ROCKS_PROPERTY() float density = 1.0f;
-    ROCKS_PROPERTY() float diffusion = 1.0f;
-    ROCKS_PROPERTY() float airAbsorptionGainHf = 0.994f;
-    ROCKS_PROPERTY() float decayHfRatio = 0.83f;
-    ROCKS_PROPERTY() float lateGain = 1.26f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    bool bypassLateReflections = false;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0, Max = 0.1, Units = "Seconds",
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float lateDelay = 0.011f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0.1, Max = 20, Units = "Seconds",
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float decayTime = 1.49f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0, Max = 1,
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float density = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0, Max = 1,
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float diffusion = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", DisplayName = "Air Absorption Gain HF",
+                   Min = 0, Max = 1, EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float airAbsorptionGainHf = 0.994f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", DisplayName = "Decay HF Ratio", Min = 0.1,
+                   Max = 2, EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float decayHfRatio = 0.83f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0, Max = 10,
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float lateGain = 1.26f;
     // 전체 gain이다(UE Gain 0.32 — 장치 변환에서 late gain으로 간다, 3.47.5절).
-    ROCKS_PROPERTY() float gain = 0.32f;
+    ROCKS_PROPERTY(Edit, Category = "Late Reflections", Min = 0, Max = 1,
+                   EnableIf = "!bypassLateReflections",
+                   ShowIf = "kind == ReverbPresetKind::Algorithmic")
+    float gain = 0.32f;
     // Convolution의 IR(하드 참조 — 같이 로드된다, 비면 wet 무음)과 분할 크기다(3.56.6절).
-    ROCKS_PROPERTY() ObjectRef<ImpulseResponse> impulseResponse;
-    ROCKS_PROPERTY() ConvolutionBlockSize convolutionBlockSize = ConvolutionBlockSize::Frames256;
+    ROCKS_PROPERTY(Edit, Category = "Convolution", ShowIf = "kind == ReverbPresetKind::Convolution")
+    ObjectRef<ImpulseResponse> impulseResponse;
+    ROCKS_PROPERTY(Edit, Category = "Convolution", ShowIf = "kind == ReverbPresetKind::Convolution")
+    ConvolutionBlockSize convolutionBlockSize = ConvolutionBlockSize::Frames256;
 
     // 값 스냅숏이다(IR 참조를 registry·access로 푼다). 오류: 범위 밖·모르는 kind·IR을 찾지 못함
     // InvalidArgument(UE는 자른다 — 07장), IR 표본이 아직 없음 NotReady(원인 Warning을 남긴다 —

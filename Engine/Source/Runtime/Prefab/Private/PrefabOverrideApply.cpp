@@ -7,9 +7,11 @@
 #include <Core/Text/NamePool.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <ObjectSerialization/PartialRecord.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 
 #include "PrefabOverrideApply.h"
@@ -127,10 +129,31 @@ Result<void> ReadMapValue(const ValueType& type, Span<const uint8> payload,
     return Result<void>::Success();
 }
 
+// 에디터 데이터를 뺀 빌드에서 path(최상위 필드, 그 뒤 비Atomic struct 멤버) 중 스키마에 없는 단계가
+// EditorOnly 필드 ID인지다(있는 단계·그 밖의 없는 단계는 거짓).
+bool MissingEditorOnlyStep(const TypeLease& lease, Span<const Guid> path) noexcept {
+    StructView view{};
+    for (usize step = 0; step < path.Size(); ++step) {
+        const bool top = step == 0;
+        const TypeSchema& owner = top ? lease.Schema() : view.Schema();
+        const usize index = top ? lease.FieldIndex(path[step]) : view.FieldIndex(path[step]);
+        if (index == TypeLease::NoField) {
+            return IsEditorOnlyFieldId(owner, path[step]);
+        }
+
+        view = top ? lease.FieldStruct(index) : view.FieldStruct(index);
+        if (view.IsEmpty() && step + 1 < path.Size()) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
-                               const PrefabOverrideSet& set, OverridePlan& out,
+                               const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
                                AssetDiagnosticCode& rejection) noexcept {
     rejection = AssetDiagnosticCode::None;
     out.set = &set;
@@ -241,6 +264,26 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
             }
         }
 
+        // Record 버전이 다르면 검토다(P4-D4). 선언 subobject는 소유 객체가 늘 만들어 따로 뺄 수
+        // 없으므로 소유 추가 Object도 만들지 않는다(Record 없이 생성자 값만 둔 객체가 Required를
+        // 어기지 않게 — 13.6.3절).
+        if (plan.known && !node.record.IsEmpty() &&
+            node.schemaVersion != plan.lease.Schema().version) {
+            plan.reviewed = true;
+            if (node.kind == PrefabAddedNodeKind::DeclaredSubobject) {
+                out.added[node.parent - set.archetypeNodes - 1].reviewed = true;
+            }
+        }
+
+        // Cooked의 EditorOnly 타입 노드와 걷어 낸 노드의 자손은 걷어 낸다(13.6.4절 — 부모는 앞
+        // 주소라 이미 정했다).
+        if (cooked) {
+            const bool parentStripped = node.parent > set.archetypeNodes &&
+                                        out.added[node.parent - set.archetypeNodes - 1].stripped;
+            plan.stripped = parentStripped || (plan.known && HasFlag(plan.lease.Schema().flags,
+                                                                     TypeFlags::EditorOnly));
+        }
+
         (void)out.added.TryPushBack(Move(plan));
     }
 
@@ -255,7 +298,7 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
 
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         if (set.added[index].kind == PrefabAddedNodeKind::Object && set.added[index].parent == 0 &&
-            out.added[index].known) {
+            out.added[index].known && !out.added[index].stripped && !out.added[index].reviewed) {
             (void)out.roots.TryPushBack(out.archetypeCount + index);
             (void)out.rootGuids.TryPushBack(set.addresses[set.archetypeNodes + index].node);
         }
@@ -272,12 +315,14 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
 
 OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
                              ObjectAccessContext access, const OverridePlan& plan,
-                             Span<const PrefabNodeInfo> nodeInfo, uint32 skippedFlags,
+                             Span<const PrefabNodeInfo> nodeInfo, uint32 skippedFlags, bool cooked,
                              FieldCodecHooks* requiredHooks,
                              Array<PrefabOverrideIssue>* issues) noexcept
     : allocator_(allocator), registry_(registry), access_(access), plan_(plan), info_(nodeInfo),
-      skippedFlags_(skippedFlags), requiredHooks_(requiredHooks), sink_(issues), local_(allocator),
-      pending_(allocator), added_(allocator), created_(allocator), effective_(allocator),
+      skippedFlags_(skippedFlags), cooked_(cooked),
+      editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
+      requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
+      added_(allocator), created_(allocator), effective_(allocator), suffixes_(allocator),
       roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
@@ -413,7 +458,7 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
 
     if (!created_.IsEmpty()) {
         FieldDecodePolicy policy;
-        policy.skippedFlags = skippedFlags_;
+        policy.skippedFlags = skippedFlags_ | editorFlags_;
         if (auto checked = CheckStagedRequired(allocator_, transaction, created_.View(), policy,
                                                requiredHooks_);
             !checked) {
@@ -448,10 +493,8 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
     const PrefabAddedNode& node = plan_.set->added[index];
     NamePool* names = registry_.Names();
     if (names == nullptr) {
-        Log::Error(LogPrefabOverride,
-                   "Prefab override added node {Index} has a name but the world has no name pool",
-                   index);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        // 이름 있는 노드를 담는 World는 이름 pool이 있어야 한다(엔진 World는 늘 있다 — 계약 위반).
+        platform::Fatal("Prefab override: added node has a name but the world has no name pool");
     }
 
     auto lease = names->Acquire(node.name);
@@ -494,10 +537,14 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
         return Result<void>::Success();
     }
 
-    // 겹치면 처음 빈 <이름>_<n>(n = 1부터)이다. 형제 수보다 많이 돌 수 없다.
+    // 겹치면 처음 빈 <이름>_<n>(n = 1부터)이다. 같은 부모·이름의 다음 후보를 기억해 앞서 고른
+    // 접미 다음부터 본다(고른 접미까지는 모두 쓰였고 spawn 중 비지 않는다 — 결과는 처음부터 찾은
+    // 것과 같고 같은 이름 k개가 FindChild k² 번이 되지 않는다). 형제 수보다 많이 돌 수 없다.
     const StringView base = lease.Value().View();
     const uint32 address = plan_.set->archetypeNodes + index + 1;
-    for (uint32 suffix = 1; suffix != 0; ++suffix) {
+    const Guid key{(static_cast<uint64>(node.parent) << 32) | node.name.number, node.name.id};
+    const uint32* remembered = suffixes_.Find(key);
+    for (uint32 suffix = remembered != nullptr ? *remembered : 1; suffix != 0; ++suffix) {
         char digits[MaxSuffixDigits];
         usize length = 0;
         for (uint32 rest = suffix; rest != 0; rest /= 10) {
@@ -524,6 +571,10 @@ Result<void> OverrideApply::ChooseName(ConstructionContext& transaction, ObjectH
         }
 
         if (!used.Value()) {
+            if (auto kept = suffixes_.InsertOrAssign(key, suffix + 1); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
             return AddIssue(AssetDiagnosticCode::PrefabNodeNameConflict,
                             EntryRef{PrefabOverrideEntryKind::Added, index}, address);
         }
@@ -536,6 +587,7 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
     const PrefabOverrideSet& set = *plan_.set;
     added_.Clear();
     created_.Clear();
+    suffixes_.Clear();
     if (!added_.TryResize(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -545,6 +597,23 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         const AddedNodePlan& plan = plan_.added[index];
         const EntryRef entry{PrefabOverrideEntryKind::Added, index};
         const uint32 address = set.archetypeNodes + index + 1;
+        // Cooked에서 걷어 낸 노드는 진단 없이 만들지 않는다(13.6.4절).
+        if (plan.stripped) {
+            continue;
+        }
+
+        // 검토 노드는 만들지 않는다(대응이 정했다 — 원형 노드와 달리 남기지 않는다, 자손은 부모
+        // 없음).
+        if (plan.reviewed) {
+            if (auto added =
+                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
         // 부모가 사라졌거나 지웠거나 만들지 않았으면 만들지 않는다(그 자손도 같다).
         const ObjectHandle parent = node.parent == 0 ? ObjectHandle{} : HandleOf(node.parent);
         if (node.parent != 0 && parent.IsNull()) {
@@ -603,8 +672,8 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         }
 
         // Actor 아래 추가 Component는 그 Actor 소유 목록 끝에 붙는다(Record는 소유 목록을 담지
-        // 않는다 — P4-D9).
-        if (!parent.IsNull()) {
+        // 않는다 — P4-D9). Component가 아닌 Inner는 Outer만 Actor다.
+        if (!parent.IsNull() && plan.lease.IsNativeA(NativeTypeKey<Component>())) {
             auto owner = transaction.AcquireType(parent);
             if (!owner) {
                 return Result<void>::Failure(owner.Error());
@@ -627,12 +696,10 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
 Result<void> OverrideApply::ApplyRecordResult(Result<void> applied, EntryRef entry, uint32 address,
                                               const char* what) noexcept {
     if (applied) {
-        for (const uint32 wire : pending_) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabReferenceToRemovedNode, entry, wire);
-                !added) {
-                return added;
-            }
+        // 참조 진단은 항목마다 하나이고 node는 참조를 담은 노드다(13.6.1절 — 가리킨 노드가
+        // 아니다).
+        if (!pending_.IsEmpty()) {
+            return AddIssue(AssetDiagnosticCode::PrefabReferenceToRemovedNode, entry, address);
         }
 
         return applied;
@@ -661,35 +728,67 @@ Result<void> OverrideApply::ApplyAddedRecords(ConstructionContext& transaction) 
     references.user = this;
     PartialRecordOptions options;
     options.limits = MakePrefabGraphLimits();
-    options.policy.skippedFlags = skippedFlags_;
+    options.policy.skippedFlags = skippedFlags_ | editorFlags_;
+    // 추가 루트 Actor의 root component다(그 Actor Record를 쓴 뒤 모은다).
+    HashSet<ObjectHandle> rootComponents(allocator_);
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         const ObjectHandle object = added_[index];
         const PrefabAddedNode& node = set.added[index];
         const EntryRef entry{PrefabOverrideEntryKind::Added, index};
         const uint32 address = set.archetypeNodes + index + 1;
-        if (object.IsNull() || node.record.IsEmpty()) {
+        if (object.IsNull()) {
             continue;
         }
 
-        // 기록 뒤 타입 버전이 바뀌었으면 검토다(P4-D4 — 노드는 남고 Record는 쓰지 않는다).
-        if (node.schemaVersion != plan_.added[index].lease.Schema().version) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
-                !added) {
-                return added;
+        // 추가 루트 배치는 spawn이 정한다(P4-D10): 추가 루트 root component의 Record에
+        // relativeTransform·부착 부모가 있으면 값 항목과 같이 규칙 위반이다. 추가 루트 Actor는
+        // 그 Component보다 앞 주소라 Record(rootComponent)를 이미 썼다.
+        if (!node.record.IsEmpty() && rootComponents.Contains(object)) {
+            const Guid fields[] = {relativeTransformField_, attachParentField_};
+            for (const Guid& field : fields) {
+                RecordUnit unit;
+                bool found = false;
+                if (auto read = FindRecordUnit(allocator_, node.record.View(),
+                                               Span<const Guid>(&field, 1), unit, found);
+                    !read) {
+                    return read;
+                }
+
+                if (found) {
+                    Log::Error(LogPrefabOverride,
+                               "Prefab override added node {Index} record places the root of an "
+                               "added root actor, which spawn decides",
+                               index);
+                    return Reject(ErrorCode::InvalidArgument,
+                                  AssetDiagnosticCode::PrefabOverridePathInvalid);
+                }
+            }
+        }
+
+        if (!node.record.IsEmpty()) {
+            current_ = entry;
+            pending_.Clear();
+            if (auto result =
+                    ApplyRecordResult(ApplyPartialRecord(allocator_, transaction, object,
+                                                         node.record.View(), references, options),
+                                      entry, address, "added node");
+                !result) {
+                return result;
+            }
+        }
+
+        if (node.parent == 0 && plan_.added[index].actor) {
+            auto actor = transaction.Get<Actor>(object);
+            if (!actor) {
+                return Result<void>::Failure(actor.Error());
             }
 
-            continue;
-        }
-
-        current_ = entry;
-        pending_.Clear();
-        if (auto result =
-                ApplyRecordResult(ApplyPartialRecord(allocator_, transaction, object,
-                                                     node.record.View(), references, options),
-                                  entry, address, "added node");
-            !result) {
-            return result;
+            const ObjectHandle root = actor.Value()->RootComponent();
+            if (!root.IsNull()) {
+                if (auto kept = rootComponents.Add(root); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+            }
         }
     }
 
@@ -726,6 +825,20 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // Cooked는 고아·검토를 spawn 실패로 바꾼다(13.6.4절 — 진단은 붙인 뒤다). 고치기(이름 겹침)·
+    // 경고(참조)는 진단만이다.
+    const bool rejected = code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
+                          code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
+                          code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
+                          code == AssetDiagnosticCode::PrefabAddedNodeParentMissing;
+    if (cooked_ && rejected) {
+        Log::Error(LogPrefabOverride,
+                   "Prefab override entry {Entry} (kind {Kind}) is orphaned or needs review "
+                   "(diagnostic {Code}); a cooked spawn rejects it",
+                   entry.index, static_cast<uint32>(entry.kind), static_cast<uint32>(code));
+        return Reject(ErrorCode::InvalidArgument, code);
+    }
+
     return Result<void>::Success();
 }
 
@@ -736,6 +849,12 @@ Result<void> OverrideApply::Reject(ErrorCode error, AssetDiagnosticCode code) no
 
 Result<ObjectHandle> OverrideApply::Target(ConstructionContext& transaction, uint32 address,
                                            EntryRef entry, TypeLease& lease) noexcept {
+    // 0. Cooked에서 걷어 낸 추가 노드를 겨눈 항목은 진단 없이 넘긴다(13.6.4절).
+    const PrefabOverrideSet& set = *plan_.set;
+    if (address > set.archetypeNodes && plan_.added[address - set.archetypeNodes - 1].stripped) {
+        return Result<ObjectHandle>::Success(ObjectHandle{});
+    }
+
     // 1. 주소 → 지금 노드(원형 노드 또는 만든 추가 노드 — 없으면 고아).
     const ObjectHandle target = HandleOf(address);
     if (target.IsNull()) {
@@ -867,7 +986,7 @@ Result<void> OverrideApply::ApplyValue(ConstructionContext& transaction, uint32 
     }
 
     auto unit = MakeUnitRecord(allocator_, lease, value.path.View(), value.wireType,
-                               value.payload.View(), skippedFlags_);
+                               value.payload.View(), skippedFlags_ | editorFlags_);
     if (!unit) {
         switch (unit.Error()) {
         case ErrorCode::NotFound:
@@ -885,6 +1004,11 @@ Result<void> OverrideApply::ApplyValue(ConstructionContext& transaction, uint32 
     }
 
     if (unit.Value().skipped) {
+        // EditorOnly 경로(Cooked 또는 에디터 데이터를 뺀 빌드)는 진단 없이 넘긴다(13.6.4절).
+        if ((unit.Value().flags & skippedFlags_) == 0) {
+            return Result<void>::Success();
+        }
+
         // 복제 제외 필드다(P4-D10 — spawn은 생성자 값을 쓴다).
         Log::Error(LogPrefabOverride,
                    "Prefab override value entry {Entry} writes a field that spawn skips", index);
@@ -896,7 +1020,7 @@ Result<void> OverrideApply::ApplyValue(ConstructionContext& transaction, uint32 
     references.user = this;
     PartialRecordOptions options;
     options.limits = MakePrefabGraphLimits();
-    options.policy.skippedFlags = skippedFlags_;
+    options.policy.skippedFlags = skippedFlags_ | editorFlags_;
     current_ = entry;
     pending_.Clear();
     return ApplyRecordResult(ApplyPartialRecord(allocator_, transaction, target.Value(),
@@ -939,6 +1063,11 @@ Result<void> OverrideApply::ApplyKey(ConstructionContext& transaction, uint32 in
         !resolved) {
         switch (resolved.Error()) {
         case ErrorCode::NotFound:
+            // 에디터 데이터를 뺀 빌드의 EditorOnly 단계는 고아가 아니라 걷어 냄이다(13.6.4절).
+            if (MissingEditorOnlyStep(lease, key.path.View())) {
+                return Result<void>::Success();
+            }
+
             return AddIssue(AssetDiagnosticCode::PrefabOverrideOrphaned, entry, key.address);
         case ErrorCode::TypeMismatch:
             return AddIssue(AssetDiagnosticCode::PrefabOverrideTypeMismatch, entry, key.address);
@@ -966,6 +1095,11 @@ Result<void> OverrideApply::ApplyKey(ConstructionContext& transaction, uint32 in
         Log::Error(LogPrefabOverride,
                    "Prefab override key entry {Entry} targets a field that spawn skips", index);
         return Reject(ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabOverridePathInvalid);
+    }
+
+    // Cooked의 EditorOnly 사슬은 진단 없이 넘긴다(13.6.4절).
+    if ((flags & editorFlags_) != 0) {
+        return Result<void>::Success();
     }
 
     const FieldSchema& field = *chain.fields[chain.count - 1];

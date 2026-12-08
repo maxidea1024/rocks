@@ -928,9 +928,12 @@ TEST(PartialRecord_CookedSkipsEditorOnlyMembers) {
                 MakeUnitRecord(allocator, lease, path, unit.wireType, unit.payload, editorOnly);
             REQUIRE(cooked);
             CHECK(cooked.Value().skipped && cooked.Value().record.IsEmpty());
+            // flags는 건너뛰게 한 플래그를 담는다(호출자가 EditorOnly와 다른 건너뛰기를 가른다).
+            CHECK((cooked.Value().flags & editorOnly) != 0);
             auto editor = MakeUnitRecord(allocator, lease, path, unit.wireType, unit.payload, 0);
             REQUIRE(editor);
             CHECK(!editor.Value().skipped);
+            CHECK((editor.Value().flags & editorOnly) != 0);
         }
 
         const ObjectAccessContext access = fixture.registry.OwnerAccess();

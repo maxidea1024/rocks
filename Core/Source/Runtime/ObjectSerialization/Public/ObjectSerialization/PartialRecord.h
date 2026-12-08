@@ -67,6 +67,10 @@ struct UnitRecord {
     }
 
     bool skipped = false;
+    // 경로 위 유효 플래그의 합이다(FieldFlags 비트). skipped면 건너뛰게 한 단계까지이고(에디터
+    // 데이터를 뺀 빌드의 EditorOnly 단계면 EditorOnly를 더한다), 아니면 경로 전체다. 호출자가 어느
+    // 플래그 때문에 건너뛰었는지 가른다(예: 복제 제외는 거부, EditorOnly는 조용히 넘김).
+    uint32 flags = 0;
     Array<uint8> record;
 };
 

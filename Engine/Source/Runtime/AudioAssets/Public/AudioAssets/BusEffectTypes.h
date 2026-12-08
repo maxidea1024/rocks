@@ -83,9 +83,13 @@ ROCKS_STRUCT()
 struct BusDynamicsShelf {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool enabled = false;
-    ROCKS_PROPERTY() float cutoffHz = 20.0f;
-    ROCKS_PROPERTY() float gainDb = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Filter") bool enabled = false;
+    ROCKS_PROPERTY(Edit, Category = "Filter", DisplayName = "Cutoff", Min = 20, Max = 20000,
+                   Units = "Hertz", EnableIf = "enabled")
+    float cutoffHz = 20.0f;
+    ROCKS_PROPERTY(Edit, Category = "Filter", DisplayName = "Gain (dB)", Min = -60, Max = 6,
+                   EnableIf = "enabled")
+    float gainDb = 0.0f;
 };
 
 // 효과 하나의 값 스냅숏이다(프리셋 키·믹서 효과 값·key 버스 키 — 0이면 입력이 key). Convolution은

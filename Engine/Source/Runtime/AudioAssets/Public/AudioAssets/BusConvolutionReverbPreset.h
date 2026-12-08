@@ -25,19 +25,38 @@ public:
     }
 
     // IR이다(하드 참조 — 프리셋과 같이 로드된다). 비면 wet이 무음이다(UE).
-    ROCKS_PROPERTY() ObjectRef<ImpulseResponse> impulseResponse;
-    ROCKS_PROPERTY() float wetVolumeDb = 0.0f;
-    ROCKS_PROPERTY() float dryVolumeDb = -96.0f;
-    ROCKS_PROPERTY() bool bypass = false;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset") ObjectRef<ImpulseResponse> impulseResponse;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset", DisplayName = "Wet Volume (dB)", Min = -96,
+                   Max = 0)
+    float wetVolumeDb = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset", DisplayName = "Dry Volume (dB)", Min = -96,
+                   Max = 0)
+    float dryVolumeDb = -96.0f;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset") bool bypass = false;
     // 버스 입력을 IR 채널 배치로 섞는다(UE bMixInputChannelFormatToImpulseResponseFormat).
-    ROCKS_PROPERTY() bool mixInputToImpulse = true;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset",
+                   DisplayName = "Mix Input Channel Format To Impulse Response Format",
+                   EnableIf = "!bypass")
+    bool mixInputToImpulse = true;
     // convolution 출력을 버스 배치로 섞는다(UE bMixReverbOutputToOutputChannelFormat).
-    ROCKS_PROPERTY() bool mixOutputToOutput = true;
-    ROCKS_PROPERTY() float rearBleedDb = -60.0f;
-    ROCKS_PROPERTY() bool invertRearBleedPhase = false;
-    ROCKS_PROPERTY() bool rearFlip = false;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset",
+                   DisplayName = "Mix Reverb Output To Output Channel Format", EnableIf = "!bypass")
+    bool mixOutputToOutput = true;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset|Surround",
+                   DisplayName = "Surround Rear Channel Bleed (dB)", Min = -60, Max = 15,
+                   EnableIf = "mixOutputToOutput && !bypass")
+    float rearBleedDb = -60.0f;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset|Surround",
+                   DisplayName = "Invert Rear Channel Bleed Phase",
+                   EnableIf = "mixOutputToOutput && !bypass")
+    bool invertRearBleedPhase = false;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset|Surround",
+                   DisplayName = "Surround Rear Channel Flip",
+                   EnableIf = "mixOutputToOutput && !bypass")
+    bool rearFlip = false;
     // 분할 크기다(UE BlockSize 기본 1024 — Rocks 기본 256, 07장).
-    ROCKS_PROPERTY() ConvolutionBlockSize blockSize = ConvolutionBlockSize::Frames256;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Bus Effect Preset")
+    ConvolutionBlockSize blockSize = ConvolutionBlockSize::Frames256;
 
     // 값 오류: 범위 밖 dB·분할 크기 InvalidArgument, IR을 찾지 못함 InvalidArgument, IR 표본이 아직
     // 없음 NotReady(원인 Warning을 남긴다 — 3.56.4절), IR 스냅숏 오류.

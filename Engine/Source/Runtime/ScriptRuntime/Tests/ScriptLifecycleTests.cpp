@@ -503,6 +503,42 @@ TEST(ScriptLifecycle_EnableFaults) {
 // Start: 즉시 끝은 Done(관찰자 없음), 정지는 Pending → 재개 뒤 SettleStarts에서 관찰자 한 번,
 // pause는 Pending·hook 없음 → RunWantedStarts가 돌림, 정지 중 Disable → 재활성화 Enable이 처음부터
 // 다시 돌림(바로 끝나면 진입 끝에 관찰자), 기반·파생 중 기반만 정지, Start fault는 Done.
+// 프레임 경계(VM BeginFrame): 연 프레임 안에서 등록한 NextTick은 그 프레임 Advance에서 풀리지 않고
+// 다음 프레임(BeginFrame → Advance)에서 풀린다. 단계 밖 BeginFrame은 실행 중이면 WrongContext다.
+TEST(ScriptLifecycle_BeginFrameDefersNextTick) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start());
+    Observed observed;
+    bench.runtime.SetStartObserver(&Observe, &observed);
+    auto waiting = bench.registry.NewObject<MathTarget>(bench.access, ProbeType, {}, {});
+    REQUIRE(waiting);
+    const ObjectHandle object = waiting.Value().Handle();
+    REQUIRE(bench.WriteBool(object, WaitStartId, true));
+    const uint64 frame = bench.runtime.Session().Frame();
+    REQUIRE(bench.runtime.BeginFrame());
+    CHECK(bench.runtime.Session().Frame() == frame + 1);
+    REQUIRE(Spawn(bench, ProbeType, object));
+    CHECK(Outcome(bench.Run(ProbeType, object, Call(ExternalLifecycleHook::Start)),
+                  ExternalLifecycleOutcome::Pending));
+    REQUIRE(bench.runtime.Advance(Frame, Frame));
+    CHECK(bench.runtime.Session().Frame() == frame + 1);
+    bench.runtime.SettleStarts();
+    CHECK(TraceIs(bench, object, 123));
+    CHECK(observed.count == 0);
+    REQUIRE(bench.runtime.BeginFrame());
+    REQUIRE(bench.runtime.Advance(Frame, Frame));
+    CHECK(bench.runtime.Session().Frame() == frame + 2);
+    bench.runtime.SettleStarts();
+    CHECK(TraceIs(bench, object, 1234));
+    CHECK(observed.count == 1);
+    // BeginFrame 없는 Advance는 프레임을 올린다(단독 VM).
+    REQUIRE(bench.runtime.Advance(Frame, Frame));
+    CHECK(bench.runtime.Session().Frame() == frame + 3);
+}
+
 TEST(ScriptLifecycle_StartStates) {
     SystemAllocator allocator;
     Scene scene(allocator);
