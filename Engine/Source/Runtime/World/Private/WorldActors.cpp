@@ -605,17 +605,10 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
     }
 
-    // 3) Component를 Actor 단계까지 진행한다(OnAwake 중 추가된 Component의 OnRegister 포함).
-    AdvanceComponents(actor);
-
-    record = FindActorRecord(actor);
-    if (record == nullptr || record->state == ActorState::PendingDestroy) {
-        return finish(Result<bool>::Success(false));
-    }
-
-    // 4) Spawn 인자의 Transform을 root에 쓴다. OnAwake에서 만든 root도 받도록 Component 초기화 뒤,
-    //    프레임워크 PostAwake 전에 한다 — UE는 PostInitializeComponents(자동 Possess 등) 전에 이미
-    //    Transform을 적용한다(PostSpawnInitialize — Actor.cpp:4303–4323). UE
+    // 3) Spawn 인자의 Transform을 root에 쓴다. Actor OnAwake에서 만든 root도 받도록 그 뒤,
+    // Component
+    //    OnAwake 전에 한다 — UE PostSpawnInitialize는 root를 옮긴 뒤 InitializeComponent를 부른다
+    //    (Actor.cpp:4303–4323 — constraint frame처럼 OnAwake가 월드 위치를 읽는다). UE
     //    기본(MultiplyWithRoot)처럼 root 상대 Transform × Spawn Transform을 root의 월드
     //    Transform으로 둔다. 표현할 수 없는 합성(shear)이면 Spawn이 실패한다.
     auto placed = ApplySpawnTransform(actor);
@@ -628,6 +621,14 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         auto destroyed = DestroyActor(actor);
         (void)destroyed;
         return finish(Result<bool>::Failure(placed.Error()));
+    }
+
+    // 4) Component를 Actor 단계까지 진행한다(OnAwake 중 추가된 Component의 OnRegister 포함).
+    AdvanceComponents(actor);
+
+    record = FindActorRecord(actor);
+    if (record == nullptr || record->state == ActorState::PendingDestroy) {
+        return finish(Result<bool>::Success(false));
     }
 
     // 5) 프레임워크 PostAwake(UE PostInitializeComponents — 모든 Component OnAwake 뒤). 실패하면
