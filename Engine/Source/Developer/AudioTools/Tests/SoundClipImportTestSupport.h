@@ -8,6 +8,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 // SoundClipImporter 시험 지원이다(Docs/Design/AudioSystem 3.36.5절): AudioAssets 타입 등록, 가짜
@@ -45,7 +46,7 @@ class FakeAudioImportContext final : public AssetImportContext {
 public:
     FakeAudioImportContext(SoundEnv& env, Span<const AssetImportSource> sources,
                            const void* options, ObjectHandle existing = {}) noexcept
-        : bulk(env.allocator), warnings(env.allocator), env_(&env),
+        : bulk(env.allocator), bulks(env.allocator), warnings(env.allocator), env_(&env),
           access_(env.objects.OwnerAccess()), sources_(sources), options_(options),
           existing_(existing), roots_(env.allocator) {
     }
@@ -98,8 +99,22 @@ public:
             return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // bulkId는 더한 순서(1부터)다. bulk는 마지막 것, bulks는 전부다.
+        Array<uint8> copy(env_->allocator);
+        if (!copy.TryResize(raw.Size())) {
+            return Result<BulkDataRef>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (!raw.IsEmpty()) {
+            platform::MemoryCopy(copy.Data(), raw.Data(), raw.Size());
+        }
+
+        if (auto pushed = bulks.TryPushBack(Move(copy)); !pushed) {
+            return Result<BulkDataRef>::Failure(pushed.Error());
+        }
+
         BulkDataRef ref;
-        ref.bulkId = 1;
+        ref.bulkId = bulks.Size();
         ref.rawBytes = raw.Size();
         ref.hash = ContentHasher::Hash(raw.View());
         bulk = Move(raw);
@@ -157,6 +172,7 @@ public:
 
     ObjectHandle output{};
     Array<uint8> bulk;
+    Array<Array<uint8>> bulks;
     Array<SeenWarning> warnings;
     AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
     ErrorCode failError = ErrorCode::None;

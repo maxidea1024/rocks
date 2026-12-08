@@ -222,5 +222,36 @@
   - subscribe가 블록을 만든 뒤 `TrySubscribe`가 실패하면(alive 거짓 등) 빈 블록이 남는다(할당 하나 — instance 수명 동안, 다음 구독이 쓴다).
   - `?<x>` 인자는 `WeakObjectRef<Object>` 칸이라 대상 TypeId가 없다: 바인딩할 C++ 함수의 매개변수도 `WeakObjectRef<Object>`여야 한다(`WeakObjectRef<Actor>`면 서명 불일치 — 17.3절과 같다).
 - 시험(R5): 블록 할당 실패(release 한 번, 다음 구독이 블록을 만든다), 같은 블록의 중첩 발행 중 논리 파괴(계수 2 → 0에서 해제, 구독마다 release 한 번), 구독이 살아 있는 CloseSession(release 한 번 — 뒤 연산은 `Destroyed`), 상속 엔진 필드와 이름이 겹치는 이벤트(TypeRegistry 거부 사유 — 컴파일러는 schema에 없는 엔진 필드 이름을 모른다), 손상 bytecode.
-- **다음:** d2d(VM `EMIT` 훅 — C++ 구독자 동기 전달, 엔진 쪽 발행의 Sparks handler 전달).
+- **다음:** d2d(17.6절).
 
+### 17.6 d2d 세부 설계(개정 108)
+
+- **VM 훅:** `VmHost::OnScriptEventEmitted(VmHostCall& call, uint64 publisher, const VmEventKey& key)`(기본 구현은 아무것도 하지 않고 None)를 둔다.
+  - `EMIT`이 큐에 넣기 **전에** 부른다(C++ 먼저 — d2-D6). Sparks가 선언한 이벤트(정규 key 경로가 비지 않은 것)에만 부른다. 엔진 이벤트는 `EMIT`할 수 없고(d1-D2) 확장 이벤트는 빈 경로다.
+  - call의 창은 인자만이다: Scalar·Buf는 `EMIT` 창 그대로, Ref는 발행자(창 Ref 0번)를 뺀 나머지다. 발행자는 따로 넘긴다.
+  - 결과는 native 호출과 같다: fault면 그 조각의 fault, `call.Fail`이면 실행 실패다. 재진입 규칙도 native 호출과 같다 — VM 실행 중이라 수명 통로·`Call`은 거부되고, 엔진 이벤트·Sparks 이벤트의 엔진 쪽 발행은 `PostNative`의 실행 중 길(지금 조각 깊이 + 1)이다. 그래서 연쇄 깊이는 큐 깊이 상한이 막는다.
+- **host(ScriptRuntime):** `ScriptHost`가 훅을 sink(`SetEventEmitSink` — ScriptRuntime)로 넘긴다.
+  - 빠른 길: instance 상태가 없거나 블록이 없으면 바로 돌아간다. key가 instance 클래스 사슬의 노출 이벤트(정규 key = 모듈 경로·`선언클래스.이벤트`)가 아니거나 그 `FrameEvent`에 구독이 없어도(`IsBound` 거짓) 바로 돌아간다. 이때는 frame을 만들지 않는다.
+  - 구독이 있으면 frame을 만든다(512 byte·정렬 16 이하면 스택, 아니면 runtime allocator). 그 뒤 construct → 창 값을 칸에 쓰기(`ScriptHost::EventArgumentsFromVm` — 함수 인자와 같은 `ReadArgument`·수학 미러 `ValuesFromSlots`, 담을 수 없는 값은 원인 로그 뒤 ContractViolation) → 블록 발행 도움 함수(진행 중 발행 계수 — 17.5절 R2) → destroy 순서다.
+  - 발행 오류: `Destroyed`·`StaleHandle`(파괴 요청·회수된 발행자 — ED8)은 정상으로 건너뛴다. 그 밖은 Warning 로그(이벤트 이름·오류)이고 조각은 계속된다(C++ 구독자의 실패는 Sparks 조각의 fault가 아니다 — 엔진 `Broadcast`와 같다).
+- **엔진 쪽 발행(d2-D6b):** `broadcastFromFrame`은 C++ 구독자(블록이 있으면)를 부른 뒤 frame 인자를 VM 값으로 바꿔(`ScriptHost::FrameArgumentsToVm` — d1 `EventArgumentsToVm`을 매개변수·값 연산 목록판으로 일반화) `PostNative(발행자, 정규 key)`로 Sparks handler에 넘긴다.
+  - 실행 밖이면 inbox(다음 OpenPhase), 실행 중이면 지금 진입이 전달한다(d1-D5와 같다).
+  - 넘기지 못하면(상한 `CapacityExceeded` — VM이 센다, 할당 실패) Warning 로그를 남기고, C++ 구독자 발행 결과를 돌려준다.
+  - 발행자에 붙은 instance가 없으면(논리 파괴 뒤) 연산표가 이미 `Destroyed`다.
+- **정규 key 글자 수명:** `PostNative` 항목은 key 글자를 전달까지 빌린다. 클래스 등록 해제 뒤에도 inbox에 남을 수 있으므로 key 이름(`선언클래스.이벤트`)은 runtime 수명 저장소(같은 글자는 하나)에 둔다. 경로는 모듈 문자열이다(모듈은 runtime보다 오래 산다 — AddModule 계약).
+- **시험(`ScriptClassEvent_Emit*`):**
+  - Sparks `emit` 때 C++ native 구독자·리플렉션 바인딩이 동기로 불리고 Sparks handler(`on this.Rang`)보다 먼저다(구독자가 본 Sparks 필드는 handler 전 값).
+  - 형식별로 본다: int32·문자열·수학 값·약한 객체 참조.
+  - 구독이 없으면 frame이 없다(할당 수가 그대로).
+  - 상속 이벤트를 파생 instance에서 `emit`한다.
+  - `broadcastFromFrame`이 Sparks handler에도 전달한다(실행 밖 → OpenStage).
+  - C++ 구독자가 `broadcastFromFrame`으로 Sparks 이벤트를 다시 발행하면(실행 중 길) 같은 진입이 전달한다.
+  - 담을 수 없는 값(`LinearColor` float 범위 밖)은 fault와 원인 로그다.
+- **구현(개정 108):**
+  - VM: `VmHost::OnScriptEventEmitted`(기본 None)와 `VmExecution::EmitEvent`의 호출(발행자 0이면 부르지 않는다 — 큐가 계약 위반을 낸다).
+  - `ScriptHost`: `SetEventEmitSink`·`OnScriptEventEmitted`(관찰 문맥 — native 호출과 같다), `EventArgumentsFromVm`(수학 값은 `toBox`, 그 밖은 `ReadArgument` 뒤 칸 `write` — 할당 실패는 `call.Fail`), `FrameArgumentsToVm`(`EventArgumentsToVm`은 이것의 묶음판이다).
+  - `ScriptRuntime`: 정규 key 이름 저장소 `eventKeys_`(등록 때 선형 탐색), EMIT sink(`ScriptEventOps::OnEmitted`), 블록 발행 도움 함수 `BroadcastBlock`, 엔진 쪽 발행의 `PostToScript`(C++ 구독자가 발행자를 논리 파괴했으면 넘기지 않는다).
+  - 엔진 쪽 발행은 C++ 구독이 없어도(블록 없음) VM에 넘긴다 — handler 연결 유무는 VM이 안다(VM 연결 표는 발행자별 색인이 없어 host가 미리 보지 않는다). 그래서 Sparks handler가 없는 발행도 inbox 항목 하나를 쓴다.
+  - 문법 메모: 클래스는 자기 이벤트를 받지 않는다(`on this.X`는 엔진·확장 이벤트만). Sparks 클래스 이벤트의 handler는 그 클래스를 담은 필드 원천이다(`on Source.Rang(...)`).
+  - 시험: `ScriptClassEvent_EmitReachesNativeFirst`(C++ 구독자·리플렉션 바인딩이 handler보다 먼저, int32·문자열·vec3·약한 참조 null/객체·Color, 구독 없는 이벤트의 frame 없음, float 범위 밖 Color fault·원인 로그, 파생 instance 발행, 다른 발행자 분리), `ScriptClassEvent_EngineBroadcastReachesHandlers`(블록 없는 엔진 쪽 발행 → OpenStage, C++ 먼저·handler는 다음 단계, EMIT의 C++ 구독자가 다시 발행하면 같은 진입이 전달). `ScriptClassEvent_HostOps`의 할당 비교는 inbox 저장소를 먼저 만든 뒤 잰다.
+- **다음:** EI3d2 리뷰 반영 뒤 EI3e(11장 14절 — 엔진 변경 → VM Changed).
