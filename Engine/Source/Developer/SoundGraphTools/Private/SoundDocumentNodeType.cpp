@@ -95,6 +95,17 @@ constexpr SoundDocumentNodeType DebugLogType(StringView type, SoundPinType value
     return result;
 }
 
+// 에디터 전용 Wave Writer 변형이다(3.57.44절 f7f — 런타임 Sound.WaveWriter, ints[0] 채널, sink).
+constexpr SoundDocumentNodeType WaveWriterType(StringView type, int32 channels,
+                                               StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, "Sound.WaveWriter", DocumentSettings(channels, NoModulationSlot),
+                    displayName, CategoryExternalIo);
+    result.editorOnly = true;
+    result.sink = true;
+    return result;
+}
+
 constexpr SoundDocumentNodeType RoleType(StringView type, SoundDocumentRole role,
                                          SoundPinType valueType, StringView displayName,
                                          StringView category) noexcept {
@@ -1104,6 +1115,15 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     SignalBusType("Sound.SignalBusWrite.4", "Sound.SignalBusWrite", 4, "Signal Bus Write (4 ch)"),
     SignalBusType("Sound.SignalBusWrite.6", "Sound.SignalBusWrite", 6, "Signal Bus Write (6 ch)"),
     SignalBusType("Sound.SignalBusWrite.8", "Sound.SignalBusWrite", 8, "Signal Bus Write (8 ch)"),
+    // f7f Wave Writer(3.57.44절 — 에디터 전용)
+    WaveWriterType("Sound.WaveWriter.1", 1, "Wave Writer (1 ch, Mono)"),
+    WaveWriterType("Sound.WaveWriter.2", 2, "Wave Writer (2 ch, Stereo)"),
+    WaveWriterType("Sound.WaveWriter.3", 3, "Wave Writer (3 ch)"),
+    WaveWriterType("Sound.WaveWriter.4", 4, "Wave Writer (4 ch)"),
+    WaveWriterType("Sound.WaveWriter.5", 5, "Wave Writer (5 ch)"),
+    WaveWriterType("Sound.WaveWriter.6", 6, "Wave Writer (6 ch)"),
+    WaveWriterType("Sound.WaveWriter.7", 7, "Wave Writer (7 ch)"),
+    WaveWriterType("Sound.WaveWriter.8", 8, "Wave Writer (8 ch)"),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

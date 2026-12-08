@@ -76,8 +76,8 @@
 |---|---|---|---|
 | `UCameraComponent`(`RT/Engine/Classes/Camera/CameraComponent.h`) | `CameraComponent` | CR11 | CM0 |
 | `UCameraProxyMeshComponent`(같은 헤더) | `CameraProxyMeshComponent`(EditorOnly — 편집 화면의 카메라 모형) | CM1a·CR5 | CM2 |
-| `UCameraShakeSourceComponent` | `CameraShakeSourceComponent` | CR29 | CM15 |
-| `UCineCameraComponent`(`RT/CinematicCamera/Public/CineCameraComponent.h`) | `CinematicCameraComponent` | CR29(렌즈·필름백·초점 — 렌더러 DOF, EIP 26절) | CM15 |
+| `UCameraShakeSourceComponent` | `CameraShakeSourceComponent` | CR29 | CM15a 구현(ER 37.12절) |
+| `UCineCameraComponent`(`RT/CinematicCamera/Public/CineCameraComponent.h`) | `CinematicCameraComponent` | CR29(렌즈·필름백·초점 — 렌더러 DOF, EIP 26절) | CM15b(렌즈 계산 CR29c — ER 37.11절) |
 
 **이동**(`RT/Engine/Classes/GameFramework/`)
 
