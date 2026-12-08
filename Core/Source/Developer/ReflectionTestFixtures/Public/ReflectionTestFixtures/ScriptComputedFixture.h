@@ -64,6 +64,12 @@ public:
         return level * 2;
     }
 
+    // 통지 대상 읽기 전용 속성이다(level의 십의 자리 — ScriptRuntime 18절 e1의 계산 속성 Changed,
+    // 같은 십의 자리 안의 level 변경은 값이 같다). level을 바꾼 코드가 이 함수를 알린다.
+    ROCKS_FUNCTION(Pure, Notify, ScriptGetter = "Rank") int32 Rank() const noexcept {
+        return level / 10;
+    }
+
     // 엔진 struct 속성이다(depth는 innerDepth, tag는 "computed").
     ROCKS_FUNCTION(Pure, ScriptGetter = "Nested") ScriptInner GetInner() const noexcept {
         ScriptInner made(*allocator_);

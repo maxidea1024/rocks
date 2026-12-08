@@ -43,6 +43,10 @@ struct VmBindRequest {
     // written은 그 밖의 일반 쓰기다. host는 일반 쓰기 참조를 읽기 노출 선언에 묶지 않는다.
     bool written = false;
     bool initialized = false;
+    // 엔진 선언 Field 참조를 `on X.F.Changed`가 감시하는지다(handler 경로의 마지막 마디 — 링크가
+    // 정한다, ScriptRuntime 18절 e1-D1). host는 이때 Changed 원천을 묶어 changes·eventKey를
+    // 돌려준다(통지 대상이 아닌 필드는 거부).
+    bool changed = false;
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는
@@ -70,8 +74,12 @@ struct VmHostBinding {
     uint16 structSlots[BytecodeBankCount] = {};
     // 엔진 Event 참조의 정규 key다(ScriptRuntime 13장 d1-D2 — name이 비지 않아야 한다). 글자는 host
     // 저장소에 있고 링크한 모듈·그 모듈이 낸 항목보다 오래 산다. VM은 그 참조의 대조 key를 이것으로
-    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key).
+    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key). 감시 Field 참조(changed 요청)도
+    // 같다 — Changed 항목의 대조 key다.
     VmEventKey eventKey;
+    // 감시 Field 참조의 host Changed 원천 번호다(0이 아님 — 엔진 Event 묶음 id와 같은 번호 공간,
+    // ScriptRuntime 18절 e1-D2). VM은 Changed 연결의 host 통지 묶음으로 쓴다.
+    uint64 changes = 0;
 };
 
 class VmLinkedModule;
@@ -260,6 +268,12 @@ public:
     // 부르지 않는다 — 위 거부가 막는다.
     virtual VmFaultKind OnScriptEventEmitted(VmHostCall& call, uint64 publisher,
                                              const VmEventKey& key) noexcept;
+    // 실행 조각 하나가 끝났다(조각의 Changed 판정 앞 — ScriptRuntime 18절 e1b). host는 조각 동안
+    // 바뀌었을 수 있는 엔진 값을 판정해 VmSession::PostNative로 넣는다 — 이 안의 PostNative는 실행
+    // 중 길이다(지금 조각 깊이 + 1, 같은 루트, 같은 진입이 전달한다). suppressed면 Changed 억제
+    // 문맥(초기화·Awake·Enable·Disable·Destroy)의 조각이다. 사용자 Sparks 코드를 부르지 않는다
+    // (값 읽기의 계산 속성 getter만). 기본 구현은 아무것도 하지 않는다.
+    virtual void OnFragmentEnded(bool suppressed) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.
