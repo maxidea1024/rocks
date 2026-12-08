@@ -89,7 +89,7 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
             return Result<void>::Failure(expected.Error());
         }
 
-        if (!actual->IsNativeA(expected.Value()->Ops().nativeType)) {
+        if (!actual->SatisfiesReference(*expected.Value())) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }
@@ -226,7 +226,7 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
             return Result<void>::Failure(expected.Error());
         }
 
-        if (!actual->IsNativeA(expected.Value()->Ops().nativeType)) {
+        if (!actual->SatisfiesReference(*expected.Value())) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }
@@ -311,7 +311,7 @@ Result<const TypeLease*> GraphEncodeContext::ExpectedLease(TypeId type) noexcept
         return Result<const TypeLease*>::Success(cached);
     }
 
-    auto acquired = registry_.AcquireRegisteredType(access_, type);
+    auto acquired = registry_.AcquireReferenceTargetType(access_, type);
     if (!acquired) {
         return Result<const TypeLease*>::Failure(acquired.Error());
     }

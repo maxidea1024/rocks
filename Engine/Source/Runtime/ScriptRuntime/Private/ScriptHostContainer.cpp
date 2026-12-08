@@ -708,7 +708,9 @@ sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
         if (checked && kind == ElementKind::StrongRef && element[0] != 0 && IsAlive(element[0]) &&
             binding.element.type != TypeId{}) {
             auto lease = registry_->AcquireType(access_, FromVm(element[0]));
-            if (!lease || !lease.Value().IsA(binding.element.type)) {
+            // interface 대상은 구현 표다(12절 EI2f10 f10-D6).
+            if (!lease || (!lease.Value().IsA(binding.element.type) &&
+                           !lease.Value().Implements(binding.element.type))) {
                 checked = Result<void>::Failure(ErrorCode::TypeMismatch);
             }
         } else if (checked && kind == ElementKind::Struct) {

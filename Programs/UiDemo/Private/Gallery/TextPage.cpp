@@ -142,6 +142,9 @@ constexpr FontRow ScriptFonts[] = {
     {"Arabic (Noto Naskh, RTL)", {Typeface::Regular, 14}, Inherit, "sample.arabic"},
     {"Mixed direction (BiDi)", {Typeface::Regular, 14}, Inherit, "sample.bidi"},
     {"Emoji (last resort)", {Typeface::Regular, 14}, Inherit, "sample.emoji"},
+    {"Chinese (DroidSansFallback)", {Typeface::Regular, 14}, Inherit, "sample.cjk.hans"},
+    {"Japanese kana (DroidSansFallback)", {Typeface::Regular, 14}, Inherit, "sample.cjk.kana"},
+    {"Box drawing, fullwidth (DroidSansFallback)", {Typeface::Regular, 14}, Inherit, "sample.box"},
     {"Math symbols", {Typeface::Regular, 14}, Inherit, "sample.math"},
 };
 

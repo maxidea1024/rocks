@@ -76,6 +76,12 @@ public:
         return moved_;
     }
 
+    // 옮긴 수를 0으로 둔다(실패 경로가 되돌린 뒤 — 순변경 없음은 쓴 것이 아니다, 17.11절 c3
+    // 재확인).
+    void ResetMoved() noexcept {
+        moved_ = 0;
+    }
+
     // CheckSettle이다(Tick·hook 안 Busy).
     Result<void> CheckApply() const noexcept override;
     Result<void> Apply(bool toRedoSide) noexcept override;

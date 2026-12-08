@@ -257,18 +257,24 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
             continue;
         }
 
-        // 부모 목록 안 자리다(승격한 자식을 여기에 넣는다 — UE AttachChildren.Insert).
+        // 부모 목록 안 자리다(승격한 자식을 여기에 넣는다 — UE AttachChildren.Insert). 목록에
+        // 자신이 없으면 World 계층이 어긋났다 — 끝에 붙이지 않고 InvalidArgument다.
         auto slot =
             world.With<SceneComponent>(parent.Value(), [component](SceneComponent& scene) noexcept {
                 const Span<const ObjectHandle> siblings = scene.Children();
-                usize index = 0;
-                while (index < siblings.Size() && !(siblings[index] == component)) {
-                    ++index;
+                for (usize index = 0; index < siblings.Size(); ++index) {
+                    if (siblings[index] == component) {
+                        return Result<usize>::Success(index);
+                    }
                 }
 
-                return index;
+                return Result<usize>::Failure(ErrorCode::InvalidArgument);
             });
         if (!slot) {
+            Log::Error(LogEditorBackend,
+                       "Scene component #{Slot} is missing from the children of its parent "
+                       "({Error}); it is not deleted",
+                       component.slot, ErrorCodeName(slot.Error()));
             return Result<void>::Failure(slot.Error());
         }
 

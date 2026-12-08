@@ -164,6 +164,125 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ConstraintLimits::linearLimit",
+      "id": "11432595650c407c9db14d7af3058e8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearSoft",
+      "id": "e73ec937912047029a63b3e5f423b92f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearX",
+      "id": "07795368396e42ac815bf9b93092f70e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearY",
+      "id": "f634426df05641d4a23cccd1e232a5a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearZ",
+      "id": "83af204a517841f799ef896d69db1003",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing1",
+      "id": "97e2e0f670d1422d90828080821b34a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing1LimitDegrees",
+      "id": "32a4f838246a40c89b9a4279a75755a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing2",
+      "id": "ee4b2aa4f7c44f3e8ac6621b7408f128",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing2LimitDegrees",
+      "id": "4bd4c177d9f14a84908f81ffb0bf8915",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swingSoft",
+      "id": "c29d74f3af0a43178d9d00c07448bed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twist",
+      "id": "8926a63d1b004bedaddce42c6a083964",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twistLimitDegrees",
+      "id": "127e5347069f4793be0644fad0f9c9e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twistSoft",
+      "id": "4c06728d848d4267b19c28569c1c4ecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::damping",
+      "id": "2a592f2cc316475cb812d2bd1a8f788b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::restitution",
+      "id": "e65e3b47d4974a41acbcab2cb5c19409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::soft",
+      "id": "db585379e0c241e88b2f3cd1c66e8b52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::stiffness",
+      "id": "f126f4fbbef74225b9338346948b159d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DecalComponent::decalColor_",
       "id": "dabe0ea5beae444cb41b820437ccb681",
       "aliases": [],
@@ -3484,6 +3603,27 @@
       "kind": "type",
       "name": "rocks::ComponentPhysicsStateChange",
       "id": "21e446dff9d1418b9416c8e98f1cc0b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintLimits",
+      "id": "e5058592957a4d59ae1c9cb3c7aab27a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintMotion",
+      "id": "8bc19dad4dc94c1aa7c35e0216f2ebc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintSoftLimit",
+      "id": "82d5032c973e47628c0044068ad382df",
       "aliases": [],
       "retired": false
     },

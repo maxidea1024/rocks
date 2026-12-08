@@ -906,7 +906,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     if (value && referenceKind && value->kind == kind) {
         const TypeId expected = endType.type;
         if (expected != TypeId{}) {
-            auto lease = cursor.registry_.AcquireRegisteredType(cursor.access_, expected);
+            auto lease = cursor.registry_.AcquireReferenceTargetType(cursor.access_, expected);
             if (!lease) {
                 return cursor.Fail(lease.Error());
             }
@@ -939,8 +939,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     target.actual = end.field;
     target.effectiveFlags = end.effectiveFlags;
     target.actualEnum = end.enumeration;
-    target.targetExpectedNative =
-        cursor.expectedType_.IsValid() ? cursor.expectedType_.Ops().nativeType : nullptr;
+    target.targetExpected = cursor.expectedType_.IsValid() ? &cursor.expectedType_ : nullptr;
     target.referenced = cursor.referencedType_.IsValid() ? &cursor.referencedType_ : nullptr;
     target.element = end.selector != PathSelector::None;
     if (value) {

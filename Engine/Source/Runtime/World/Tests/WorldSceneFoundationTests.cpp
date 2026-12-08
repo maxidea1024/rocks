@@ -356,6 +356,115 @@ TEST(SceneFoundation_StaticMobilityRejectsMovesInGameWorlds) {
     }
 }
 
+namespace {
+
+// scene의 자식 목록이 expected와 순서까지 같은지다.
+bool ChildrenAre(World& world, ObjectHandle scene,
+                 std::initializer_list<ObjectHandle> expected) noexcept {
+    auto same = world.With<SceneComponent>(scene, [&](SceneComponent& value) noexcept {
+        const Span<const ObjectHandle> children = value.Children();
+        if (children.Size() != expected.size()) {
+            return false;
+        }
+
+        usize index = 0;
+        for (const ObjectHandle handle : expected) {
+            if (!(children[index++] == handle)) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+    return same && same.Value();
+}
+
+Result<void> Restore(World& world, ObjectHandle scene, ObjectHandle parent, StringView socket,
+                     const Transform& relative, usize index) noexcept {
+    return world.With<SceneComponent>(scene, [&](SceneComponent& value) noexcept {
+        return value.RestoreAttachment(parent, socket, relative, index);
+    });
+}
+
+Result<void> Reorder(World& world, ObjectHandle parent, ObjectHandle child, usize index) noexcept {
+    return world.With<SceneComponent>(
+        parent, [&](SceneComponent& value) noexcept { return value.ReorderChild(child, index); });
+}
+
+} // namespace
+
+// 부착 되쓰기(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절): RestoreAttachment는 부모·
+// socket·상대 값·자식 목록 자리를 그대로 쓰고(socket만 바뀜·떼기·부모 바꾸기 뒤 자리), 순환·자기
+// 자신·무효 relative는 바뀌지 않고 InvalidArgument다. Mobility 검사를 하지 않는다(게임 World의
+// Static 루트도 되쓴다). ReorderChild는 끝을 넘으면 끝, 자식이 아니면 InvalidArgument다.
+TEST(SceneFoundation_RestoreAttachmentAndReorderChild) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    const ObjectHandle parent = fixture.AddScene(actor.Value(), Transform::Identity());
+    const ObjectHandle a = fixture.AddScene(actor.Value(), Transform::Identity());
+    const ObjectHandle b = fixture.AddScene(actor.Value(), Transform::Identity());
+    const ObjectHandle c = fixture.AddScene(actor.Value(), Transform::Identity());
+    REQUIRE(!parent.IsNull() && !a.IsNull() && !b.IsNull() && !c.IsNull());
+    for (const ObjectHandle child : {a, b, c}) {
+        REQUIRE(world.With<SceneComponent>(
+            child, [&](SceneComponent& value) noexcept { return value.AttachTo(parent); }));
+    }
+
+    CHECK(Reorder(world, parent, c, 0) && ChildrenAre(world, parent, {c, a, b}));
+    CHECK(Reorder(world, parent, c, 99) && ChildrenAre(world, parent, {a, b, c}));
+    CHECK(Reorder(world, parent, actor.Value(), 0).Error() == ErrorCode::InvalidArgument);
+
+    // 같은 부모의 socket만 바꾸고 맨 앞 자리로 둔다.
+    const Transform grip(Quatd::Identity(), Vec3d(1.0, 2.0, 3.0), Vec3d::One());
+    REQUIRE(Restore(world, b, parent, "Grip", grip, 0));
+    CHECK(ChildrenAre(world, parent, {b, a, c}));
+    auto socket = world.With<SceneComponent>(b, [](SceneComponent& value) noexcept {
+        return value.AttachSocketName() == StringView("Grip") &&
+               value.RelativeTransform().translation == Vec3d(1.0, 2.0, 3.0);
+    });
+    CHECK(socket && socket.Value());
+
+    // 떼기는 부모 목록에서 빼고 상대 값을 그대로 쓴다.
+    const Transform loose(Quatd::Identity(), Vec3d(7.0, 0.0, 0.0), Vec3d::One());
+    REQUIRE(Restore(world, a, {}, "", loose, 0));
+    CHECK(ChildrenAre(world, parent, {b, c}));
+    auto detached = world.With<SceneComponent>(a, [](SceneComponent& value) noexcept {
+        return value.Parent().IsNull() && value.AttachSocketName().IsEmpty() &&
+               value.RelativeTransform().translation == Vec3d(7.0, 0.0, 0.0);
+    });
+    CHECK(detached && detached.Value());
+
+    // 부모를 바꾸며 가운데 자리에 넣는다.
+    REQUIRE(Restore(world, a, parent, "", Transform::Identity(), 1));
+    CHECK(ChildrenAre(world, parent, {b, a, c}));
+
+    // 거부: 순환(자식 아래로)·자기 자신·무효 relative. 바뀌지 않는다.
+    CHECK(Restore(world, parent, a, "", Transform::Identity(), 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(Restore(world, a, a, "", Transform::Identity(), 0).Error() == ErrorCode::InvalidArgument);
+    Transform bad = Transform::Identity();
+    bad.translation = Vec3d(INFINITY, 0.0, 0.0);
+    CHECK(Restore(world, c, {}, "", bad, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(ChildrenAre(world, parent, {b, a, c}));
+
+    // 게임 World의 Static 루트도 Movable 부모에 되쓴다(AttachTo는 거부한다).
+    auto statics = world.SpawnActor<StaticRootActor>();
+    REQUIRE(statics);
+    auto staticRoot = world.With<Actor>(
+        statics.Value(), [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(staticRoot && !staticRoot.Value().IsNull());
+    auto refused = world.With<SceneComponent>(
+        staticRoot.Value(), [&](SceneComponent& value) noexcept { return value.AttachTo(parent); });
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(Restore(world, staticRoot.Value(), parent, "", Transform::Identity(), 0));
+    CHECK(ChildrenAre(world, parent, {staticRoot.Value(), b, a, c}));
+    REQUIRE(world.Shutdown());
+}
+
 // 23.3절 가시성: visible 전파, hiddenInGame은 게임 World에서만 숨긴다. 바뀔 때만 hook.
 TEST(SceneFoundation_VisibilityPropagationAndHiddenInGame) {
     for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
