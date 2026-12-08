@@ -1,0 +1,251 @@
+## 19. 편집 문서: 수정 표시·저장·외부 변경·자동 저장(ST4e 상세 설계)
+
+이 장은 07장 7.2 표의 "편집 문서" 중 18장(번호·revision·선택)이 남긴 것을 정한다.
+- 수정 표시(dirty)와 undo·redo의 관계 — 15.5절 임시 규칙을 대신한다
+- 에셋 문서와 World 문서의 열기·저장·닫기
+- 외부 변경 감지와 다시 열기
+- 자동 저장과 비정상 종료 뒤 복구
+
+상태: 개정 2(2026-12-08 — 교차 검증 반영, 19.12절).
+
+UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
+- `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
+- `Editor/UnrealEd/Private/EditorTransaction.cpp`
+  - 25–80행 `FTransactionPackageDirtyFenceCounter`: 패키지마다 fence 수를 센다. 자동 저장·절차 저장이 아닌 저장(`PackageSavedWithContextEvent`)과 패키지 삭제가 올린다.
+  - 685–697행 `FTransaction::SavePackage`: Transaction마다 패키지의 첫 기록에 `DirtyFenceCount`와 `bWasDirty`를 남긴다. `RF_Transactional`이고 Transient·스크립트가 아닌 패키지만이다.
+  - 820–846행: 적용 방향을 뒤집을 때(`bFlip`) 객체 적용보다 먼저, 패키지마다 새 dirty = `bWasDirty || 기록한 fence != 지금 fence`로 두고 지금 값(fence·dirty)을 기록에 바꿔 넣는다(반대 방향용).
+- `Editor/UnrealEd/Private/PackageTools.cpp` — 457행: 패키지를 내릴 때 `bResetTransBuffer`면 Transaction 버퍼를 비운다. 1233행: 다시 읽으면 늘 비운다(`ResetTransaction`).
+- `Editor/UnrealEd/Private/PackageAutoSaver.cpp`
+  - 107행: 복구 표 `PackageRestoreData.json`(패키지 이름 → 원래 파일·자동 저장 파일). 정상 종료면 복구 꺼짐으로 다시 쓴다.
+  - 304행: 주기(`AutoSaveTimeMinutes`)가 차면 자동 저장한다. 1166–1237행 `CanAutoSave`: 마우스 capture·drag drop·조작 중·느린 작업·PIE·메뉴·셰이더·에셋 컴파일이면 미룬다. 최근 조작 지연(`AutoSaveInteractionDelayInSeconds`)은 알림이 뜨지 않았고 실패 뒤 지연이 아닐 때만 본다.
+  - 자동 저장 파일은 `AutoSaveUtils::GetAutoSaveDir()` = `<프로젝트>/Saved/Autosaves`에 쓴다.
+- `Editor/UnrealEd/Private/PackageRestore.cpp` 690–705행 — 복구는 패키지를 내린 뒤 자동 저장 파일을 원래 파일 위에 복사하고 다시 연다.
+- `Config/BaseEditorPerProjectUserSettings.ini` 180–190행 — `bAutoSaveEnable=True`, `bAutoSaveMaps`·`bAutoSaveContent`, `AutoSaveTimeMinutes=10`, `AutoSaveInteractionDelayInSeconds=15`, `AutoSaveWarningInSeconds=10`.
+
+### 19.1 범위와 이미 있는 기반
+
+| 항목 | 있는 것 | ST4e가 더하는 것 |
+|---|---|---|
+| 에셋 패키지 | `EditorPackageSet`(AssetDatabase): Open·Create·`MarkDirty`(세대·dirty)·`MarkReadOnly`·Save(임시 파일 → 재검증 → 원자 교체, 지문 비교로 `ExternalModification`)·Close(다른 열린 패키지가 참조하면 `ReferencedBy`)·Find, override 집합(`RecordOverride`) | 저장 수(fence)·dirty 직접 지정·handle 찾기·닫기 guard·파일 대조·사본 쓰기·사본에서 열기(19.9절) |
+| 레벨 패키지 | `LevelAssetsEditor` `OpenLevel`·`SaveLevel`(LevelPackage 3.2절 LP3) | World 문서의 열기·저장·dirty·사본 모드 |
+| 기록부 | `TransactionHistory` Reset·장벽, 되쓴 객체마다 `RewriteHandler`(15.5절 임시 규칙) | 패키지 기록과 dirty 표시(19.3절) — 임시 규칙과 `RewriteHandler`를 지운다 |
+| 문서 | `EditDocument`(18.3절), `WorldDocument` | `AssetEditing`·`AssetDocument`, 저장·닫기, 패키지별 revision 거르기 |
+
+범위 밖: 저장·복구 대화상자와 알림(ST8 — SP-UI7·SP-UI8), 디렉터리 감시(STD30), 소스 관리(13장), 여러 패키지 묶음 저장의 원자성(UE도 패키지마다 따로 저장한다).
+
+### 19.2 UE 방식과 Rocks의 차이
+
+| 항목 | UE | Rocks |
+|---|---|---|
+| dirty 표시 주체 | `Modify`가 기록과 dirty를 함께 | 같다. 기록부가 패키지 기록을 남긴 직후 dirty를 켠다(STD26). 편집 관찰자는 dirty를 표시하지 않는다 |
+| fence 소유 | 전역 정적 카운터가 저장 이벤트를 듣는다 | `EditorPackageSet`이 패키지 정보에 저장 수(`saves`)를 둔다. 기록부는 `PackageDirtyTracker`로 읽는다 |
+| fence 키 | 패키지 약한 참조, GC 뒤 정리 | `AssetId`. 패키지를 닫으면 기록부를 비우므로(STD27) 정리가 필요 없다 |
+| 적용 실패 | 다루지 않는다 | 되쓰지 못한 객체·패키지 기록이 없는 객체의 패키지는 적용 뒤 dirty다(보수적) |
+| 빈 Transaction | 버린다 | 버리면서 패키지 기록의 dirty로 되돌린다(끌기 취소 뒤 깨끗) |
+| 에셋 편집기 undo | 버퍼 하나를 공유한다 | 같다. 에셋 Registry 하나에 기록부 하나(`AssetEditing`)를 모든 에셋 문서가 공유한다(STD28) |
+| 다시 읽기 | 참조를 제자리에서 고친다(`PackageReloadInternal`) | 참조하는 열린 패키지까지 닫고 다시 연다(STD27). 제자리 고치기는 handle·hold 재배선이 필요해 나중 |
+| 외부 변경 | 저장 때 검사 | 저장 때 검사 + 명시 대조(STD30) |
+| 복구 | 사본을 원래 파일 위에 복사하고 연다 | 원래 파일은 두고 사본 내용으로 열어 dirty로 둔다 — 버리면 원래 파일이 남는다(STD31) |
+
+### 19.3 패키지 기록과 dirty
+
+**인터페이스**(EditorBackend `Documents/PackageDirtyTracker.h`):
+```cpp
+struct PackageDirtyState {
+    bool dirty = false;
+    bool unsaved = false;   // 파일이 아직 없는 새 패키지 — 늘 dirty
+    uint64 saves = 0;       // fence — 자동 저장이 아닌 저장이 성공할 때마다 오른다
+};
+
+class PackageDirtyTracker {
+public:
+    // object가 속한 추적 패키지다(없으면 false — Transient·패키지 밖 객체).
+    virtual bool PackageOf(ObjectHandle object, AssetId& package) const noexcept = 0;
+    // 열린 패키지의 상태다(닫혔으면 false).
+    virtual bool State(AssetId package, PackageDirtyState& state) const noexcept = 0;
+    // dirty를 둔다(세대를 올린다 — 19.9절 SetDirty). unsaved면 거짓을 무시한다.
+    virtual void SetDirty(AssetId package, bool dirty) noexcept = 0;
+protected:
+    ~PackageDirtyTracker() = default;
+};
+```
+`TransactionHistory::SetPackageTracker(PackageDirtyTracker*)`로 건다. 추적기를 소유한 쪽(World 문서·`AssetEditing`)은 기록부를 소유하므로, 소멸자 첫 줄에서 `SetPackageTracker(nullptr)`를 부른다.
+
+**기록과 표시**(기록부만 한다 — STD26)
+- Transaction마다 패키지 기록 목록(`AssetId`, `wasDirty`, `saves`)을 둔다. 같은 패키지는 첫 기록만 남긴다(UE `PackageRecordMap`).
+- 기록 지점과 패키지:
+  - 값 기록 — `RecordBefore`의 객체별 첫 기록, 대상 객체의 패키지.
+  - 끊기 기록 — `CutStrongReferences`가 참조를 끊은 owner의 패키지(지금 `RewriteHandler`를 부르는 자리 — TransactionHistory.cpp 838–840·1038–1040행).
+  - 구조 단계 — 내용을 바꾸는 단계(`ChangesContent`)의 `StructuralStep::AppendPackageAnchors(Array<ObjectHandle>&)`(새 가상 — 기본은 없음) 목록. World 단계는 지운·만든 루트 Actor 전부, 승격되는 부착 자식, Attach의 child·parent다.
+- 순서: 패키지 기록을 남기고(없을 때만) 곧바로 `SetDirty(true)`. 그래서 기록의 상태는 그 Transaction의 그 패키지 첫 표시 전 값이다.
+  - 값·끊기 기록은 쓰기 전에 남긴다.
+  - 구조 단계는 World를 바꾼 **뒤** `RecordStructural`에서 남긴다(StructuralStep.h 30–33행). 그래도 맞는 이유는 불변 하나다: **패키지 dirty는 기록부만 켠다.** 구조 진입점·World·편집 관찰자는 dirty를 켜지 않는다. 이 불변을 깨는 코드(관찰자의 `MarkDirty` 등)를 두지 않는다.
+- 기록 없는 편집(열린 Transaction 없음)과 기록 실패(`Unrecorded` — 18.7절)는 기록 없이 `SetDirty(true)`만 한다(UE `bAlwaysMarkDirty`). 기록부가 기록하지 않는 쓰기는 관찰자 통지(`OnAfterEdit`·기록 없는 구조 통지)로 알고, 기록부가 그 통지에서 표시한다.
+- 할당: 패키지 기록은 `Array`에 더한다. 구조 단계는 `ReserveStructural`이 앵커 상한만큼 확보한다(진입점이 안다 — 지울 루트 수 + 승격 자식 수, Spawn·Attach는 2). 확보를 넘거나 할당이 실패하면 그 패키지는 기록 없이 `SetDirty(true)`하고 Warning을 남긴다. 아래 적용 3단계가 그 패키지를 dirty로 둔다(기록을 잃어도 dirty를 잃지 않는다). 값 기록의 패키지 할당 실패도 같다 — 대상 기록에서 빼지 않는다.
+- 추적기가 없거나 `PackageOf`가 거짓이면 아무것도 하지 않는다.
+- 철회된 편집(쓰기 없이 끝남)의 패키지 기록은 남는다(UE도 `Modify`에서 남긴다 — 결과상 해가 없다).
+
+**적용**(undo·redo·`Cancel`)
+1. `CheckApply`를 통과한 뒤, 단계·대상을 쓰기 전에 패키지 기록마다: 지금 상태를 읽고(닫힌 패키지는 건너뛴다), 새 dirty = `wasDirty || saves != 지금 saves`로 `SetDirty`, 기록에 지금 값(`dirty`·`saves`)을 넣는다.
+2. 단계·대상을 적용한다. 적용 중의 편집 통지(origin Undo)로는 표시하지 않는다.
+3. 적용 뒤: 되쓰지 못한 대상·실패한 단계의 패키지, 그리고 되쓴 객체 중 패키지 기록이 없는 것의 패키지는 `SetDirty(true)`(디스크와 다를 수 있다 — 보수적). 기록이 없던 경우는 Warning.
+- 예: 연다(깨끗, saves 0) → 편집(기록: false, 0) → undo: false || 0 != 0 = 깨끗.
+- 예: 편집 → 저장(saves 1, 깨끗) → undo: false || 0 != 1 = dirty(디스크와 다르다) → redo: 기록은 (false, 1)로 바뀌어 있어 false || 1 != 1 = 깨끗.
+- `Cancel`은 첫 기록 전 상태로 돌아가므로 결과는 기록 때의 dirty다.
+
+**빈 Transaction**
+- 확정 기록 0건으로 버리는 `End`(끌기 Cancel 뒤, 철회된 편집만)는 패키지 기록마다 지금 `saves`가 같으면 `SetDirty(wasDirty)`로 되돌린다. `incomplete_`(기록 실패가 있었다)면 되돌리지 않는다.
+
+**한계** — 기록 밖의 dirty 원인(열 때의 원본 재구성 hook, `SetImportRecord`, `WriteSaveFields`)은 fence 적용이 지울 수 있다(UE도 같다). 이런 dirty는 저장 산출물·재구성이라 다시 만들어진다.
+
+**지우는 것** — 15.5절 임시 규칙과 `SetRewriteHandler`·`RewriteHandler`(하위호환 없음). 15장 15.5·15.6 (d)·15.12절을 이 절로 고친다.
+
+**revision 거르기** — `TransactionEvent`에 그 기록·적용이 닿은 패키지 목록(`Span<const AssetId> packages`)을 더한다. `EditDocument::ConcernsPackages(packages)`(새 가상 — 기본 참)로 거른 문서만 revision을 올린다. `AssetDocument`는 자기 id가 있을 때만 참이다(한 기록부를 공유하는 에셋 문서 사이 revision 격리). 관찰자 경로(`OnAfterEdit` 등)는 이미 `Contains`로 거른다.
+
+### 19.4 에셋 편집 `AssetEditing`·`AssetDocument`
+
+**`AssetEditing`**(EditorBackend `AssetEditing/AssetEditing.h`) — `EditorPackageSet` 하나의 편집 기반이다.
+- `RegistryEditing`을 소유하고 `set.Registry()`에 건다. 자신을 기록부의 `PackageDirtyTracker`와 집합의 닫기 guard(19.5절)로 건다.
+- 편집 관찰자 하나를 더한다: origin이 Undo가 아닌 `OnAfterEdit`의 쓴 경로 → `RecordOverride`(RuntimeClassMetadata A5b "편집기와 경로 쓰기가 기록한다"). dirty는 표시하지 않는다(19.3절 불변). override 단위는 undo로 지우지 않는다(한계 — 기본값과 같은 값이 명시 값으로 남는다. "기본값으로 되돌리기"가 지운다).
+- `AssetDocument`들을 소유한다(`OpenDocument(id)`가 있으면 그것을 준다 — UE `FindEditorForAsset`). 문서 수명 통지는 `AssetEditingListener`(`OnDocumentClosing`)로 화면에 준다.
+- 수명: `EditorPackageSet`보다 먼저 부순다. 소멸자는 guard·추적기를 떼고 문서를 닫는다(끌기가 남은 문서는 `Fatal` — 셸이 먼저 끌기를 끝낸다).
+
+**`AssetDocument`**(`AssetEditing/AssetDocument.h`) — 열린 에셋 패키지 하나의 문서다(UE 에셋 편집기 하나).
+- `Contains(object)`: 살아 있고 `GetOutermost`가 이 패키지다.
+- `TargetScope`: `Archetype`이다(에셋 객체는 배치 인스턴스가 아니다 — EditorMetadata 7.3 (a)).
+- 읽기 전용: `EditorPackageInfo::readOnly`를 문서 읽기 전용에 잇는다(명령 `ReadOnly` 거부 — 18.6절 1단계).
+- 레벨 패키지(`LevelAsset`)는 열지 않는다(`InvalidArgument` — World 문서로만 연다. 한 패키지의 dirty를 기록부 둘이 다루지 않게).
+- undo 장벽은 걸지 않는다(STD28). 모달 편집기가 원하면 `History().PushUndoBarrier()`를 직접 쓴다.
+
+### 19.5 저장·닫기
+
+**저장**(`AssetEditing::Save(id, lock, options, warnings, failure)`, `WorldDocument::Save(lock, ...)`)
+- 앞검사(`Busy` — 아무것도 쓰지 않는다): 그 Registry의 열린 Transaction, 그 문서의 끝나지 않은 명령 끌기, 기록부 적용·통지 중. 끌기 중 중간 값이 디스크에 남지 않게 하기 위해서다.
+- 에셋은 `EditorPackageSet::Save`, World는 `SaveLevel`(안전 지점 밖이면 `Busy`)이다.
+- 성공하면 집합이 `saves`를 올리고 dirty를 지운다(시작한 세대 그대로일 때). 기록부는 그대로다(저장 뒤에도 undo한다).
+- 외부 변경(`ExternalModification`)은 그대로 돌려준다. 덮어쓰기는 `EditorSaveOptions::overwriteExternal`(사용자가 고른 경우)이다.
+- 저장 뒤 그 패키지의 자동 저장 사본과 복구 표 항목을 지운다(19.7절).
+
+**문서 닫기**(`AssetEditing::CloseDocument(document)` — 패키지는 열린 채)
+1. 그 문서의 끝나지 않은 명령 끌기가 있으면 `Busy`다. 셸이 각 `EditCommands`의 `CancelDocumentDrags(DocumentId)`(새 API — 그 문서의 끌기를 모두 Cancel·End)를 먼저 부른다. 문서 기반이 명령 계층을 부르지 않는다.
+2. 기록부의 그 문서 선택 단계를 뗀다: `TransactionHistory::DetachSelection(SelectionSet&)` — `SelectionStep`의 `SelectionSet&`를 포인터로 바꾸고 null로 둔다. 뗀 단계의 적용은 아무것도 하지 않는다. 닫힌 Transaction·redo 목록·열린 Transaction 모두에 적용한다. 그 결과 효과 있는 단계·대상이 하나도 없는 닫힌 Transaction은 목록에서 뺀다(Ctrl+Z가 아무것도 하지 않는 기록이 남지 않게 — 장벽 위치는 15.7절 버리기 규칙처럼 보정한다).
+3. `EditDocuments::Unregister` → 소멸.
+
+**패키지 닫기**(`AssetEditing::ClosePackage(id, discard)`) — 앞검사를 모두 끝낸 뒤 바꾼다.
+- 앞검사: dirty(unsaved 포함)인데 `discard`가 거짓이면 `InvalidArgument`, 다른 열린 패키지가 참조하면 `ReferencedBy / Busy`(집합 규칙), 그 Registry의 열린 Transaction이나 적용·통지 중이면 `Busy`, 그 패키지 문서의 끌기가 남았으면 `Busy`.
+- 바꾸기: 기록부 `Reset`(STD27) → 그 패키지 문서 닫기(2–3) → `set.Close`.
+
+**닫기 guard**(19.9절) — 집합을 직접 닫는 경로(서비스 `Close`·`CloseOpened`·`FixDuplicateId`·`Relocate`의 다시 열기)도 `AssetEditing`을 거친다.
+- `EditorPackageCloseGuard::CheckClose(Span<const AssetId>)`: 위 앞검사 중 기록부·끌기 조건을 본다. 실패하면 집합이 아무것도 닫지 않고 그 오류를 돌려준다.
+- `OnClosed(Span<const AssetId>)`: 기록부 `Reset`, 그 패키지 문서 닫기. 실패하지 않는다(앞검사에서 걸렀다).
+
+**다시 열기**(`AssetEditing::Reload(id, discard)`) — 외부 변경 반영.
+- 닫을 집합 = id와 그것을 (전이적으로) 참조하는 열린 패키지들. 그중 dirty가 있으면 `discard`가 참일 때만 진행한다(아니면 `InvalidArgument`, 진단 related = 첫 dirty).
+- 앞검사(위와 같다) → 기록부 `Reset` → 문서 닫기 → 닫을 집합을 참조 순서대로 닫고 원래 열려 있던 것을 다시 연다. 새 handle이 생기므로 화면은 문서를 다시 연다(UE의 제자리 고치기와 다르다 — 19.2절).
+
+**World 문서**(ST4e5)
+- 추적 패키지는 편입한 Level의 `AssetId`(`World::GetLevelAsset`)다. `PackageOf`는 Actor의 Level(`GetActorLevel`, Component는 소유 Actor)에서 찾는다. dirty는 같은 `EditorPackageSet`에 둔다.
+- World Registry 기록부의 추적기는 World 문서다(에셋 기록부와 따로 — Registry가 다르다).
+- 닫기: 끌기가 남았으면 `Busy`(셸이 먼저 끝낸다), 열린 Transaction이 있으면 `Busy`, dirty면 `discard` 필요. 그 뒤 World 기록부 `Reset` → 문서 소멸. 레벨 패키지를 닫는 것은 집합의 일이다.
+
+### 19.6 외부 변경
+
+- **저장 때:** `EditorPackageSet::Save`가 지문으로 막는다(`ExternalModification`).
+- **대조:** `EditorPackageSet::CheckFile(id) → {Same, Modified, Missing, NotSaved}`(19.9절). 헤더 + 섹션 표 지문만 읽는다(열 때와 같은 비교 — 5.5절 1). 새 패키지는 `NotSaved`다.
+- **부르는 때(STD30):** 셸이 주 창이 다시 활성화될 때와 저장 앞에 열린 패키지를 대조한다. 디렉터리 감시는 에셋 서비스의 감시가 생길 때 잇는다(13장 열린 항목).
+- **결과 처리:** 깨끗한 패키지가 바뀌었으면 `Reload` 후보, dirty 패키지가 바뀌었으면 "디스크 것 다시 열기 / 내 것 덮어쓰기 / 둘 다 두기"를 화면이 묻는다(ST8). 사라졌으면 `MarkMissing(id)`(19.9절 — unsaved·dirty로 두고 지문을 지운다)로 다음 저장이 새로 만든다.
+
+### 19.7 자동 저장과 복구
+
+**쓰기**
+- `AutosaveService`(EditorBackend `Documents/AutosaveService.h`)가 dirty이고 마지막 자동 저장 뒤 세대가 다른 패키지를 사본으로 쓴다. 읽기 전용·미해결 import 패키지는 미리 뺀다(주기마다 같은 Warning이 나지 않게 — 한 번 Info).
+- 사본 위치: `<Saved>/Autosaves/<마운트>/<논리 경로>.rasset`(UE `Saved/Autosaves`). 같은 형식, 같은 id다. 색인 밖이라 열기·쿠킹에 섞이지 않는다.
+- 사본 쓰기는 `EditorPackageSet::WriteCopy`(19.9절 — 같은 id, 세대·dirty·fence·정보·색인 불변)다. 자동 저장은 fence를 올리지 않는다(UE `IsFromAutoSave`).
+- World 문서는 `SaveLevel`의 사본 모드다: 저장 필드(레벨 본문 ref·지문 표·의존 표)를 집합의 패키지에 쓰지 않고, `WriteCopy`의 필드 콜백으로 사본 직렬화에만 넣는다(19.9절). 안전 지점 밖이면 다음 기회로 미룬다.
+
+**주기와 미룸**
+- 설정(`AutosaveSettings`): `enabled`(기본 참), `assets`·`levels`(UE `bAutoSaveContent`·`bAutoSaveMaps`, 기본 참), `intervalSeconds`(600), `interactionDelaySeconds`(15), `warningSeconds`(10 — 화면 알림용). 기본값은 이름 있는 상수다. 에디터 설정 층(13장)이 채운다.
+- 판정은 `AutosaveService::Tick(now)` 명시 호출이고 시계를 주입한다(시험은 sleep 없이 시각을 넘긴다).
+- 미루는 조건(UE `CanAutoSave`): 어느 Registry든 열린 Transaction·끝나지 않은 끌기, 기록부 적용 중, 셸이 알리는 느린 작업·모달, 최근 조작(`NoteInteraction(now)`) 뒤 `interactionDelaySeconds` 미만(경고 알림 뒤에는 보지 않는다 — UE와 같다). 미루면 다음 Tick에 다시 본다.
+- 사본 실패는 Warning 로그와 `LastFailure`로 남기고 다음 주기에 다시 한다.
+
+**복구 표**
+- `<Saved>/Autosaves/PackageRestoreData.json`(도구가 쓰는 파일이라 `.json`). 내용: `restoreEnabled`, 항목마다 `asset`(id)·`logicalPath`·`autosaveFile`(Saved 기준 상대)·`originalFingerprint`(자동 저장 때의 원래 파일 지문, 새 패키지는 비움)·`savedAt`(UTC ISO 8601).
+- 사본을 쓰거나 지울 때마다 임시 파일 → 교체로 다시 쓴다. 정상 종료(`Shutdown(clean)`)는 `restoreEnabled: false`로 쓴다.
+- 패키지를 저장하거나 버리고 닫으면 그 항목과 사본을 지운다.
+
+**복구**(`AutosaveService::LoadRestoreTable` → `Restore(items)`)
+- 시작할 때 표가 있고 `restoreEnabled`가 참이면 항목을 셸에 알린다(고르기는 화면 몫 — ST8).
+- 고른 항목마다:
+  1. 원래 파일 지문을 `originalFingerprint`와 대조한다. 다르면(그 뒤 다른 경로로 저장됨) 진단 `StaleAutosave`로 거부하고 항목을 남긴다(새 파일을 낡은 사본으로 덮지 않는다).
+  2. 그 패키지가 열려 있으면 닫는다(패키지 닫기 규칙 — dirty면 화면이 확인한 `discard`).
+  3. `EditorPackageSet::OpenFromCopy(id, autosaveFile)`(19.9절)로 연다: 내용은 사본, 파일 이름·지문은 원래 파일(없으면 새 패키지 — 논리 경로로 unsaved), dirty다. 원래 파일은 바꾸지 않는다. 저장하면 원래 파일에 쓰고, 버리면 원래 파일이 그대로다.
+- 성공한 항목은 표와 사본에서 지운다. 실패한 항목은 진단과 함께 돌려주고 표·사본에 남긴다. 사용자가 "버리기"를 고른 항목만 지운다.
+
+### 19.8 결정
+
+| 번호 | 결정(권장안) | 대안과 버린 이유 |
+|---|---|---|
+| STD26 | dirty는 기록부가 켠다(UE `Modify`). Transaction마다 패키지 (wasDirty, saves)를 남기고 적용 전에 fence 규칙으로 계산, 적용 뒤 실패·기록 없는 패키지는 dirty. 추적은 `PackageDirtyTracker`, fence는 `EditorPackageSet`의 저장 수 | 관찰자가 dirty를 켠다 — 끊기 기록(origin Undo 통지)·구조 단계(기준 객체 없는 통지)를 놓치고 관찰자 순서에 기댄다. 15.5절 임시 규칙 — 저장한 상태로 undo해도 dirty가 남는다 |
+| STD27 | 패키지를 닫거나 다시 열면 그 Registry의 기록부 전체를 비운다. 다시 열기는 참조하는 열린 패키지까지 닫고 연다. 직접 닫기도 guard로 같은 규칙을 탄다 | 그 패키지를 건드린 Transaction만 지운다 — 구조 단계가 다른 패키지 객체의 hold·handle을 함께 쥔다. 제자리 다시 읽기 — handle·hold 재배선이 크다(나중) |
+| STD28 | 에셋 문서는 기록부 하나를 공유하고 장벽을 자동으로 걸지 않는다. revision은 패키지 목록으로 거른다 | 문서마다 기록부 — Registry 하나에 관찰자 목록 하나다(15.2절). 열 때 장벽 — 다른 편집기 작업의 undo가 막힌다 |
+| STD29 | 저장은 열린 Transaction·끌기 중이면 `Busy`. 닫기는 앞검사를 모두 끝낸 뒤 바꾸고, dirty면 `discard` 인자를 요구한다. 끌기 취소는 셸이 명령 계층에 시킨다 | 저장이 끌기를 Commit한다 — 놓지 않은 값이 확정된다. 문서 기반이 명령 계층을 부른다 — 계층이 거꾸로이고 명령 인스턴스가 여럿일 수 있다 |
+| STD30 | 외부 변경은 저장 때 검사와 명시 대조(창 활성화·저장 앞)로 본다. 디렉터리 감시는 나중 | 지금 감시 — 에셋 서비스와 감시 소유가 겹친다 |
+| STD31 | 자동 저장은 같은 id 사본을 `Saved/Autosaves`에 쓰고 복구 표 `.json`으로 복구한다. 주기 판정은 주입 시계의 명시 Tick이다. 복구는 원래 파일을 두고 사본 내용으로 dirty 상태로 연다 | UE처럼 사본을 원래 파일 위에 복사 — 확인 전에 원래 파일이 사라져 "버리기"가 뜻이 없다. journal(편집 재생) — 기록은 메모리 전용이다(STD20) |
+
+### 19.9 다른 모듈에 요청
+
+**AssetDatabase `EditorPackageSet`**
+1. `EditorPackageInfo::saves` — `Save` 성공마다(파일을 메모리 상태로 다시 쓰는 `Relocate`·`FixDuplicateId`도) 1 오른다. `WriteCopy`는 올리지 않는다.
+2. `SetDirty(id, bool)` — 세대를 올린다. unsaved 패키지에 거짓은 무시한다(늘 dirty). 오류: 열리지 않음 `NotFound`.
+3. `FindByPackage(ObjectHandle package) → const EditorPackageInfo*` — handle 표(HashMap).
+4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — Close·CloseOpened·FixDuplicateId·Relocate가 닫기 전에 묻고 닫은 뒤 알린다.
+5. `CheckFile(id) → Result<EditorFileCheck{Same, Modified, Missing, NotSaved}>`, `MarkMissing(id)`.
+6. `WriteCopy(id, absolutePath, const SaveFieldWriter* fields, warnings, failure)` — 같은 id 사본(임시 → 교체, 재검증). `fields`가 있으면 저장 필드를 사본 직렬화에만 쓰고 집합의 객체는 바꾸지 않는다(구현: 쓰고 직렬화한 뒤 이전 값으로 되돌리며 기록·통지·dirty 없음). 세대·dirty·saves·정보·색인 불변.
+7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 색인의 원래 파일(없으면 unsaved), dirty.
+8. `EditorSaveOptions::overwriteExternal`.
+
+**LevelAssetsEditor(이 세션)**: `SaveLevel`의 사본 모드(`LevelSaveOptions::copyTo` — 본문 인코딩 뒤 6의 필드 콜백).
+
+**15장**: 15.5절 dirty 임시 규칙, 15.6 (d) 행, 15.12절 `SetRewriteHandler`를 19.3절로 고친다.
+
+요청은 작은 API라 이 세션이 구현하고 에셋 세션에 알린다(AssetSystem 문서 7.1절 해당 항목을 먼저 고친다).
+
+### 19.10 시험·단계
+
+| 단계 | 내용 | 완료 기준(EditorTests·AssetDatabase 시험, 창·장치 없이) |
+|---|---|---|
+| ST4e1 | `PackageDirtyTracker`, 기록부 패키지 기록·dirty 표시·적용 3단계·빈 Transaction 되돌림, `AppendPackageAnchors`, `TransactionEvent::packages`·`ConcernsPackages`, 임시 규칙 삭제, 요청 1–3 | 시험 추적기로: 편집 → undo 깨끗, 편집 → 저장 → undo dirty → redo 깨끗, 묶음의 여러 패키지, 지울 때 끊긴 참조 owner의 패키지 dirty·undo 깨끗, 여러 Level Actor 삭제의 패키지 여럿, 일부 되쓰기 실패 → dirty, 끌기 취소·빈 End 뒤 깨끗, 기록 없는 편집 dirty, 선택 단계는 기록 없음, 추적기 없음. `saves`·`SetDirty`(unsaved)·`FindByPackage` |
+| ST4e2 | `AssetEditing`·`AssetDocument`, override 기록, 저장(앞검사·fence), 문서 닫기(`DetachSelection`·빈 Transaction 빼기), 패키지 닫기·guard(요청 4), Reload, `CancelDocumentDrags` | 실제 집합과 시험 에셋으로: 명령 편집 → dirty → 저장 → 깨끗 → undo → dirty, 끌기 중 저장·닫기 Busy, 닫기 뒤 undo 없음, 참조받는 패키지 Reload(참조자 함께), 직접 `set.Close` 뒤 기록부·문서 정리, Reset Busy면 아무것도 닫지 않음, 뗀 선택 단계, 에셋 문서 사이 revision 격리, 같은 패키지 문서 하나, 레벨 패키지 거부, 읽기 전용 거부 |
+| ST4e3 | `CheckFile`·`MarkMissing`·`overwriteExternal`(요청 5·8) | 밖에서 바꾼 뒤 `Modified`, 지운 뒤 `Missing`, 새 패키지 `NotSaved`, Reload 뒤 새 값, 덮어쓰기 |
+| ST4e4 | `AutosaveService`, `WriteCopy`·`OpenFromCopy`(요청 6·7), 복구 표 | 시각을 넘겨 사본 생성, 사본 뒤 세대·dirty 불변(다음 주기에 다시 쓰지 않음), 조작·끌기 중 미룸, 저장 뒤 사본·항목 삭제, 표 왕복, 낡은 사본 `StaleAutosave`, 실패 항목 유지, 복구 뒤 내용 = 사본·dirty·원래 파일 불변, 새 패키지 복구 |
+| ST4e5 | World 문서 레벨 패키지 연결: `PackageOf`(Level), 저장·닫기, `SaveLevel` 사본 모드, 08장 SP-AS2 상태 갱신 | Spawn → 레벨 dirty → 저장 → 다시 열면 같다 → undo dirty, 안전 지점 밖 저장 Busy, 사본 모드가 집합 정보를 바꾸지 않음 |
+
+18장이 미룬 시험도 넣는다: 부분 실패 `Failed`·경로 모양·파생 다중 대상·WrongThread·공유 Registry Busy·staged external ReadOnly 음성·문서 닫기와 끌기·선택 무변경 통지(ST4e2), `Contains` 하위 객체 범위·`TouchesObjects` 계약(ST4e1), 구조 진입 hook 안 선택 거부·[Spawn, Select] undo 중 Spawn 실패·묶음 안 Actor 삭제 뒤 Component 실패(ST4e5).
+
+### 19.11 개정 기록
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 2 | 2026-12-08 | 교차 검증 반영(19.12절): dirty는 기록부가 켠다, 끊기 기록·구조 앵커 목록, 적용 3단계·빈 Transaction 되돌림, revision 패키지 거르기, 닫기 guard·참조자 Reload, 앞검사 뒤 바꾸기, 레벨 사본 모드 필드 콜백, 복구는 사본 내용으로 열기, 낡은 사본 대조·실패 항목 유지 |
+| 1 | 2026-12-08 | 초안: STD26–STD31, 단계 ST4e1–ST4e5 |
+
+### 19.12 교차 검증 반영(개정 2)
+
+리뷰어 1명, 필수 5·권장 7·참고 8.
+
+- **필수**
+  1. 지울 때 참조를 끊은 owner의 패키지가 dirty도 기록도 남지 않았다(끊기는 origin Undo 통지, 지금은 `RewriteHandler`가 표시) → 끊기 기록도 패키지 기록·표시 지점(19.3절).
+  2. 구조 단계는 World를 바꾼 뒤 기록하고, 패키지가 여럿일 수 있다 → 불변 "dirty는 기록부만 켠다", `AppendPackageAnchors` 목록, `ReserveStructural` 확보와 실패 시 보수적 dirty.
+  3. `TransactionEvent`에 기준 객체가 없어 관찰자가 구조 변경 dirty를 표시할 수 없고, 공유 기록부의 모든 문서 revision이 오른다 → dirty는 기록부가(UE `Modify` — Obj.cpp 1655–1676행), 이벤트에 패키지 목록과 `ConcernsPackages`.
+  4. 참조받는 패키지는 닫기·다시 열기·복구가 막히고, 집합을 직접 닫는 경로가 기록부를 우회한다 → 닫기 guard, 참조자까지 닫고 다시 여는 Reload.
+  5. 레벨 사본 모드가 `WriteSaveFields`로 세대·저장 필드를 바꾼다 → `WriteCopy`의 필드 콜백(사본 직렬화에만).
+- **권장**
+  1. 닫기 순서가 원자적이지 않았다 → 앞검사를 모두 끝낸 뒤 Reset·문서 닫기·Close. World 문서 닫기도 같이 적었다.
+  2. 끌기 취소·빈 End 뒤 dirty가 남았다 → 빈 Transaction을 버릴 때 `wasDirty`로 되돌린다.
+  3. undo 일부 실패 → 적용 3단계(실패 패키지 dirty), `SetDirty`는 `CheckApply` 뒤.
+  4. 복구한 패키지를 dirty로 두는 결정이 흐름과 맞지 않았다 → 원래 파일을 두고 사본 내용으로 연다(`OpenFromCopy`, STD31 대안 칸).
+  5. 낡은 사본으로 새 파일을 덮거나 실패 항목을 버렸다 → `originalFingerprint` 대조(`StaleAutosave`), 실패 항목 유지.
+  6. `MarkMissing`이 요청 목록에 없었고 새 패키지 규칙이 없었다 → 요청 5, `SetDirty`의 unsaved 규칙, `NotSaved`.
+  7. 문서 기반이 명령 계층을 불렀다 → 끌기가 남으면 `CloseDocument`가 `Busy`, 셸이 각 `EditCommands`에 취소를 시킨다.
+- **참고** — UE 인용 세부(`RF_Transactional`, `bFlip`, 457행 조건, `bAutoSaveMaps`·`bAutoSaveContent`, 조작 지연 조건)를 고쳤다. 패키지 기록 할당 실패는 대상 기록을 빼지 않고 보수적 dirty로. `DetachSelection`은 포인터로 바꾸고 효과 없는 Transaction을 뺀다. 추적기 수명은 소멸자 첫 줄에서 뗀다. 레벨 패키지는 `AssetDocument`로 열지 않는다. 기록 밖 dirty 원인은 한계로 적었다. 자동 저장은 읽기 전용·미해결 import를 미리 빼고 새 패키지 복구를 적었고, `Relocate`·`FixDuplicateId`는 `saves`를 올린다.
