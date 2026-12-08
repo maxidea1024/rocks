@@ -530,6 +530,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SaveWeakPlacement::target",
+      "id": "39a0b3b2bdb546809365ca626f067fb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectLogicComponent::level",
       "id": "28d8a168f3bd4366b741d53769ba9437",
       "aliases": [],
@@ -798,6 +805,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SavePlacement",
       "id": "7afd4fccece1429fbca829bbe2342db0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SaveWeakPlacement",
+      "id": "f1ae8ee866e0408bad4bd1e27ac35736",
       "aliases": [],
       "retired": false
     },

@@ -29,7 +29,7 @@ constexpr StringView SplitLayoutFields[] = {"Two Player Splitscreen Layout",
                                             "Four Player Splitscreen Layout"};
 // 레벨 썸네일을 값 칸 앞에 두는 묶음이다(UE 자산 선택기 썸네일).
 constexpr StringView MapGroup = "Default Maps";
-constexpr VectorImageKey MapThumbnail = VectorImageKey::FromPath("UiDemo/Browser/Level");
+constexpr VectorImageKey MapThumbnail = VectorImageKey::FromPath("UiDemo/Level");
 constexpr Vec2 MapThumbnailSize{24, 24};
 constexpr float MapThumbnailGap = 6.0f;
 // 배열 속성 새 원소 글자와 원소 수 상한(키에 8 bit — 견본)이다. 붙여넣기 참·거짓 글자다.

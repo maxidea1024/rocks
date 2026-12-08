@@ -57,6 +57,14 @@ struct SavePlacement {
     ROCKS_PROPERTY() int32 value = 0;
 };
 
+// weak 참조를 담은 배치 원소 fixture다(World::SetLevelPlacements가 거부한다 — 14.7절).
+ROCKS_STRUCT()
+struct SaveWeakPlacement {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() WeakObjectRef<Object> target;
+};
+
 // 영속 상태를 더한 SceneComponent 파생이다. 같은 Actor의 형제 Component를 가리키는 강한 참조(새
 // 생존 경로를 만들지 않는다)와 값 배열을 더한다.
 ROCKS_CLASS()

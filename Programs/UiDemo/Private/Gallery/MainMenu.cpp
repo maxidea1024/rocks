@@ -65,11 +65,12 @@ Delegate<void()> LogCommand(StringView label) noexcept {
 
 } // namespace
 
-Result<SharedPtr<MenuBar>>
-BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions,
-              CommandList& commands, platform::Window& window, const SharedPtr<DockManager>& area,
-              const SharedPtr<DockManager>& browserDock, const SharedPtr<DockManager>& layoutDock,
-              Delegate<void()>* openProjectSettings) noexcept {
+Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
+                                         CommandSet& definitions, CommandList& commands,
+                                         platform::Window& window,
+                                         const SharedPtr<DockManager>& area,
+                                         const SharedPtr<DockManager>& layoutDock,
+                                         Delegate<void()>* openProjectSettings) noexcept {
     Allocator& allocator = context.allocator;
     // 명령 정의(UE UI_COMMAND — 라벨·설명·기본 단축키)다.
     const CommandSpec specs[] = {
@@ -238,11 +239,10 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
     if (added) {
         const DockManager* tabs = area.Get();
         DockManager* activate = area.Get();
-        DockManager* browser = browserDock.Get();
         DockManager* layout = layoutDock.Get();
         added = bar.Value()->AddMenu(
             Text::FromValue("View"),
-            MenuFill::CreateLambda([command, tabs, activate, browser, openProjectSettings,
+            MenuFill::CreateLambda([command, tabs, activate, openProjectSettings,
                                     layout](MenuBuilder& menu) noexcept -> Result<void> {
                 menu.BeginSection(Text::FromValue("Settings"));
                 menu.AddEntry(
@@ -262,14 +262,6 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
                                        [tabs, id]() noexcept { return tabs->IsActive(id); }),
                                    .check = MenuCheckKind::Radio});
                 }
-
-                menu.AddEntry(
-                    Text::FromValue("Content Browser Assets"),
-                    {.execute = Delegate<void()>::CreateLambda([activate, browser]() noexcept {
-                         if (activate->OpenTab(GalleryWindow::ContentBrowserTab) && browser) {
-                             (void)browser->OpenTab(GalleryWindow::BrowserAssetsTab);
-                         }
-                     })});
 
                 menu.BeginSection(Text::FromValue("Layout Demo Panels"));
                 constexpr StringView layoutTabs[] = {"Viewport", "Outliner", "Details",
