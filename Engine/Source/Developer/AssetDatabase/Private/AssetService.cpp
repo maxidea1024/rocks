@@ -455,19 +455,14 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
             return occupied(existing ? existing.Value()->id : AssetId{});
         }
 
-        for (usize index = 0; index < set_.Count(); ++index) {
-            if (!set_.At(index).unsaved) {
-                continue;
-            }
+        // 저장하지 않은 새 패키지·missing 패키지(다음 저장이 그 파일을 만든다).
+        auto owner = set_.FindPathOwner(to.Value(), AssetId{}, true);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
 
-            auto path = ParseLogicalPath(*allocator_, set_.At(index).logicalPath.View());
-            if (!path) {
-                return Result<void>::Failure(path.Error());
-            }
-
-            if (IsSameOrUnder(path.Value().Key(), to.Value().Key())) {
-                return occupied(set_.At(index).id);
-            }
+        if (!owner.Value().IsNull()) {
+            return occupied(owner.Value());
         }
 
         String full(*allocator_);
@@ -1108,21 +1103,15 @@ Result<void> AssetService::Restore(const AssetDatabaseLock& lock, StringView tra
                                aliases.Value()->At(alias).asset);
     }
 
-    for (usize index = 0; index < set_.Count(); ++index) {
-        const EditorPackageInfo& info = set_.At(index);
-        if (!info.unsaved) {
-            continue;
-        }
+    // 저장하지 않은 새 패키지·missing 패키지(다음 저장이 그 파일을 만든다).
+    auto owner = set_.FindPathOwner(path.Value(), AssetId{});
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
 
-        auto other = ParseLogicalPath(*allocator_, info.logicalPath.View());
-        if (!other) {
-            return Result<void>::Failure(other.Error());
-        }
-
-        if (other.Value().Key() == path.Value().Key()) {
-            return FailAsset<void>(failure, AssetDiagnosticCode::DuplicatePath,
-                                   ErrorCode::AlreadyExists, id, 0, 0, info.id);
-        }
+    if (!owner.Value().IsNull()) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                               ErrorCode::AlreadyExists, id, 0, 0, owner.Value());
     }
 
     if (auto free = DiskPathFree(path.Value(), 0, failure); !free) {
