@@ -71,6 +71,9 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
     uint64 generation = 0;
+    // 메시 스켈레톤의 대표 에셋 id다(단일 클립 스켈레톤과 대조 — 38.10절 ERD110). 대표 에셋이
+    // 아니면 null이다.
+    AssetId skeleton;
     // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
     // (38.6절 — 그 pool이 사본보다 오래 산다).
     NamePool* names = nullptr;
