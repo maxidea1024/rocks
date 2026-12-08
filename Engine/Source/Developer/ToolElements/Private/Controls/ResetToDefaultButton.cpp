@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -109,8 +110,7 @@ void ResetToDefaultButton::Refresh() noexcept {
 
 Result<SharedPtr<Element>> ResetToDefaultButton::MakeToolTipElement() noexcept {
     const StringView text = keepSlot_ ? ResetToDefaultRowToolTip : ResetToDefaultToolTip;
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text),
-                                DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

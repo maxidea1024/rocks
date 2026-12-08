@@ -120,9 +120,12 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
         image.Value()->SetStyleBrush(StyleBrush::Svg(icon, RowIconSize, ThemeSlot::Foreground));
     if (built) {
         built = button.Value()->Construct({.content = image.Value(),
-                                           .style = SimpleButtonStyle(),
                                            .horizontalAlignment = StackAlignment::Center,
                                            .verticalAlignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = button.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
     }
 
     if (built) {
@@ -325,7 +328,7 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
                               : Result<SharedPtr<Element>>::Failure(panel.Error());
              })});
     if (built) {
-        built = elementMenu_->SetStyle(SimpleButtonStyle());
+        built = elementMenu_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
     }
 
     return built ? Result<SharedPtr<Element>>::Success(elementMenu_)
