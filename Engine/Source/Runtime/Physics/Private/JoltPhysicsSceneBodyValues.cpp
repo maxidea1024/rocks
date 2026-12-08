@@ -36,6 +36,8 @@ void JoltPhysicsScene::RebuildMass(BodySlot& slot, const BodyMassValues& mass) n
     }
 
     slot.massShift = bodyMass.shift;
+    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절).
+    SyncConstraintCenters(static_cast<uint32>(&slot - slots_.Data()));
     slot.massProperties = bodyMass.properties;
     {
         JPH::BodyLockWrite lock(system_.GetBodyLockInterface(), slot.body);

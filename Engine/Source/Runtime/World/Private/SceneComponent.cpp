@@ -986,6 +986,80 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView socket,
+                                               const Transform& relative, usize index) noexcept {
+    if (!HasWorld() || parent == Handle() || !relative.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle self = Handle();
+    if (parent.IsNull()) {
+        if (!parent_.IsNull()) {
+            OnDetachingFromParent();
+            auto removed = GetWorld().With<SceneComponent>(
+                parent_,
+                [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
+            (void)removed;
+            GetWorld().UpdateAttachmentTicks(self, parent_, {});
+            parent_ = {};
+        }
+
+        attachParent_ = {};
+        attachSocket_.Clear();
+    } else {
+        // 검증·연결은 AttachTo와 같은 LinkParent다(실패하면 바뀌지 않는다). 자리 옮기기는 같은
+        // 목록 안이라 할당하지 않는다.
+        if (auto linked = LinkParent(parent, socket); !linked) {
+            return linked;
+        }
+
+        auto placed = GetWorld().With<SceneComponent>(
+            parent, [self, index](SceneComponent& component) noexcept {
+                return component.ReorderChild(self, index);
+            });
+        if (!placed) {
+            return placed;
+        }
+    }
+
+    relative_ = relative;
+    worldDirty_ = false;
+    MarkDirty();
+    NotifyTransformUpdated();
+    if (!parent.IsNull()) {
+        OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SceneComponent::ReorderChild(ObjectHandle child, usize index) noexcept {
+    usize from = children_.Size();
+    for (usize position = 0; position < children_.Size(); ++position) {
+        if (children_[position] == child) {
+            from = position;
+            break;
+        }
+    }
+
+    if (from == children_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize to = index < children_.Size() ? index : children_.Size() - 1;
+    // 같은 목록 안 회전이다(할당 없음).
+    for (; from < to; ++from) {
+        children_[from] = children_[from + 1];
+    }
+
+    for (; from > to; --from) {
+        children_[from] = children_[from - 1];
+    }
+
+    children_[to] = child;
+    return Result<void>::Success();
+}
+
 void SceneComponent::DetachForDestroy() noexcept {
     // World가 정리하는 Component만 부른다(장부 밖 객체는 DestroyComponent가 거부한다).
     if (!HasWorld()) {

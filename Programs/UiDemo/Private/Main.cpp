@@ -347,14 +347,14 @@ int Run(launch::ApplicationContext& context) noexcept {
             return lines;
         }
 
-        // 갤러리 UI 머티리얼 픽셀(Docs/Design/UiToolkit 41.15절 b7b1 5항)이다. 쿠킹이 없으면 b7b2의
-        // 대체 경로 검사가 맡는다.
-        if (galleryMaterials.IsLoaded()) {
-            if (const int materialPixels =
-                    VerifyUiMaterialPixels(allocator, renderer, galleryMaterials);
-                materialPixels != 0) {
-                return materialPixels;
-            }
+        // 갤러리 UI 머티리얼 픽셀·렌더러 진단(Docs/Design/UiToolkit 41.15절 b7b1 5항·b7b2 4항)이다.
+        // 쿠킹이 없으면 코드 desc의 대체 경로(b7b2 5항)를 본다.
+        const int materialChecked =
+            galleryMaterials.IsLoaded()
+                ? VerifyUiMaterialPixels(allocator, renderer, galleryMaterials, logSystem)
+                : VerifyUiMaterialFallback(allocator, renderer, logSystem);
+        if (materialChecked != 0) {
+            return materialChecked;
         }
     }
 

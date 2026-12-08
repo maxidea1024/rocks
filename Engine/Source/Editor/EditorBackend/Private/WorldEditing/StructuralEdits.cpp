@@ -227,10 +227,11 @@ bool IsEditorOnlyType(World& world, ObjectHandle component) noexcept {
     return flagged && flagged.Value();
 }
 
-// Component 삭제의 승격이다(UE USceneComponent::DestroyComponent(true)의 비루트 경로 — 17.11절 c3):
-// 목록 순서대로 자신을 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그
-// 부모에 붙이고(부모가 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld, socket
-// 없음). 뒤 Component의 자식 목록은 앞 처리 뒤의 것이다.
+// Component 삭제의 승격이다(UE USceneComponent::DestroyComponent(true)의 비루트 경로 — 17.11절 c3·
+// c3 리뷰): 목록 순서대로 자신을 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫
+// 자식)을 그 부모의 자신이 있던 색인에 붙이고(KeepWorld, socket 없음), 나머지 자식을 승격한 자식
+// 아래에 붙인다(KeepWorld). 부모가 없으면 승격하지 않고 모든 자식을 뗀다(UE ensure 실패 —
+// ChildToPromote가 null). 뒤 Component의 자식 목록은 앞 처리 뒤의 것이다.
 Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> components,
                                        detail::AttachRecord& attachments,
                                        Allocator& allocator) noexcept {
@@ -245,11 +246,34 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
             return Result<void>::Failure(parent.Error());
         }
 
-        if (!parent.Value().IsNull()) {
-            if (auto detached = attachments.Detach(component, AttachmentRule::KeepWorld);
-                !detached) {
-                return Result<void>::Failure(detached.Error());
+        if (parent.Value().IsNull()) {
+            for (const ObjectHandle child : children) {
+                if (auto detached = attachments.Detach(child, AttachmentRule::KeepWorld);
+                    !detached) {
+                    return Result<void>::Failure(detached.Error());
+                }
             }
+
+            continue;
+        }
+
+        // 부모 목록 안 자리다(승격한 자식을 여기에 넣는다 — UE AttachChildren.Insert).
+        auto slot =
+            world.With<SceneComponent>(parent.Value(), [component](SceneComponent& scene) noexcept {
+                const Span<const ObjectHandle> siblings = scene.Children();
+                usize index = 0;
+                while (index < siblings.Size() && !(siblings[index] == component)) {
+                    ++index;
+                }
+
+                return index;
+            });
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        if (auto detached = attachments.Detach(component, AttachmentRule::KeepWorld); !detached) {
+            return Result<void>::Failure(detached.Error());
         }
 
         if (children.IsEmpty()) {
@@ -264,12 +288,10 @@ Result<void> PromoteForComponentDelete(World& world, Span<const ObjectHandle> co
             }
         }
 
-        const Result<bool> moved =
-            parent.Value().IsNull()
-                ? attachments.Detach(promoted, AttachmentRule::KeepWorld)
-                : attachments.Attach(promoted, parent.Value(),
-                                     AttachmentRules::KeepWorldTransform(), StringView());
-        if (!moved) {
+        if (auto moved =
+                attachments.Attach(promoted, parent.Value(), AttachmentRules::KeepWorldTransform(),
+                                   StringView(), slot.Value());
+            !moved) {
             return Result<void>::Failure(moved.Error());
         }
 

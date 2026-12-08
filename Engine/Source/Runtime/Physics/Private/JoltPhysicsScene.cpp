@@ -220,12 +220,13 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
     : runtime_(Move(runtime)), responseSets_(allocator), layerPairs_(responseSets_),
       temp_(settings.tempAllocatorBytes),
       jobs_(scheduler, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers), activations_(allocator),
-      contacts_(*this, allocator), slots_(allocator), freeSlots_(allocator),
-      sharedShapes_(allocator), pendingResults_(allocator), kinematicTargets_(allocator),
-      kinematicMoving_(allocator), wakeEventBodies_(allocator), wakeEvents_(allocator),
-      transitionData_(allocator), transitionAwake_(allocator), pendingImpulses_(allocator),
-      frameForces_(allocator), slept_(allocator), moved_(allocator), contactHits_(allocator),
-      takenContactHits_(allocator),
+      contacts_(*this, allocator), ignoreKeys_(allocator), ignoreCounts_(allocator),
+      slots_(allocator), freeSlots_(allocator), constraints_(allocator),
+      freeConstraints_(allocator), sharedShapes_(allocator), pendingResults_(allocator),
+      kinematicTargets_(allocator), kinematicMoving_(allocator), wakeEventBodies_(allocator),
+      wakeEvents_(allocator), transitionData_(allocator), transitionAwake_(allocator),
+      pendingImpulses_(allocator), frameForces_(allocator), slept_(allocator), moved_(allocator),
+      contactHits_(allocator), takenContactHits_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
       maxAngularVelocityRadians_(
@@ -256,6 +257,17 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
 JoltPhysicsScene::~JoltPhysicsScene() {
     // Jolt WaitForJobs가 끝난 뒤에도 Task가 job 참조를 놓는 중일 수 있다(6.7절).
     jobs_.WaitForOutstandingTasks();
+    // 소유자가 지우지 않은 constraint는 장면과 함께 사라진다(8.3절 — Jolt 구속은 PhysicsSystem이
+    // 놓는다).
+    usize leftConstraints = 0;
+    for (const ConstraintSlot& slot : constraints_) {
+        leftConstraints += slot.live ? 1u : 0u;
+    }
+
+    if (leftConstraints != 0) {
+        Log::Warning(LogPhysics, "Physics scene destroyed with {Count} live constraints ({Code})",
+                     leftConstraints, DiagConstraintsLeftAtShutdown);
+    }
 }
 
 Result<UniquePtr<JoltPhysicsScene>> JoltPhysicsScene::Create(Allocator& allocator,
@@ -528,6 +540,7 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
     BodySlot& slot = slots_[body.index];
     // 구속을 body보다 먼저 뗀다(구속이 body를 가리킨다).
     DetachDofConstraint(slot);
+    DetachBodyConstraints(body.index);
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     // 삭제의 비활성은 잠듦 이벤트가 아니다(세대 검사로 버려질 기록이 용량을 쓰지 않게 끈다).
     activations_.SetRecordTransitions(false);
@@ -1040,6 +1053,8 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     slot.inner = shape.Value().inner;
     ReleaseElementShapes(&sharedShapes_, previous);
     slot.massShift = bodyMass.shift;
+    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절).
+    SyncConstraintCenters(static_cast<uint32>(&slot - slots_.Data()));
     slot.scale = scale;
     // 운동 전환의 교체는 전환이 알린다(재질 교체는 형상 역할이 그대로라 알리지 않는다).
     if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion &&
