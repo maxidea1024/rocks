@@ -28,7 +28,7 @@
     - 더하기: 배열 용량을 먼저 확보한 뒤 통지하고, 통지가 성공하면 push한다(push는 실패하지 않는다). `OnEventConnected`는 할당 실패만 실패로 돌려준다(그 밖의 상황은 host가 수리 대기로 받는다 — D4). 할당 실패는 `Connect`의 실패다.
     - 지우기: 모든 제거 자리가 한 helper를 지난다 — `Connect`의 사라진 발행자, `Disconnect`(Detach·격리), reload의 handler 삭제·재구성, `CloseSession`, 새 `DisconnectPublisher`(D4). 비활성 표시(Disable)는 항목을 지우지 않으므로 통지가 없다(SL 5.5절).
     - reload: reload 동안 제거 통지는 미뤄 두고(목록), 확정 때 낸다. 더하기 통지는 바로 낸다(실패할 수 있다). 되돌리기는 미룬 제거 목록을 버리고 이번 reload에서 더한 host 연결만 해제 통지한다 — 사본 복원 뒤 host 수와 구독이 reload 전과 같다.
-    - 격리: 격리된 Sparks instance가 엔진 Event의 발행자여도 그 연결(묶음 `id`가 있는 것 — 다른 구독자의 연결)은 지우지 않는다(C++가 계속 발행한다 — 격리는 그 instance의 코드만 멈춘다). `Connect`가 격리된 발행자를 건너뛰는 규칙도 Sparks 이벤트에만 쓴다. Detach(파괴)도 발행자 쪽 엔진 Event 연결은 남긴다 — 그 C++ Event는 엔진 객체의 것이고, 발행자 정리(`Clear`)의 `release`가 host 수리로 연결을 지운다(이월 native 항목을 먼저 전달한 뒤 — d1a 리뷰 M1). 구독자 쪽 연결은 Detach가 지운다.
+    - 격리: 격리된 Sparks instance가 엔진 Event의 발행자여도 그 연결(묶음 `id`가 있는 것 — 다른 구독자의 연결)은 지우지 않는다(C++가 계속 발행한다 — 격리는 그 instance의 코드만 멈춘다). `Connect`가 격리된 발행자를 건너뛰는 규칙도 Sparks 이벤트에만 쓴다. Detach(파괴)도 발행자 쪽 엔진 Event 연결은 남긴다 — 그 C++ Event는 엔진 객체의 것이고, 발행자 정리(`Clear`)의 `release`가 host 수리로 연결을 지운다(이월 native 항목을 먼저 전달한 뒤 — d1a 리뷰 M1). 구독자 쪽 연결은 Detach가 지운다. 엔진 Event 대기도 같다 — 발행자 Detach·격리(`EndEventWaits`)는 Sparks 이벤트 대기만 끝내고, 엔진 Event 대기는 host 수리의 `DisconnectPublisher`가 이월 항목 뒤에 끝낸다(d1b1 리뷰).
     - host 훅은 VM을 다시 부르지 않는다(연결 갱신은 VM 진입 중이다).
   - **d1-D4 host 구독 표·수리(ScriptRuntime):**
     - (발행자, 묶음)마다 구독 하나다(B27의 두 방식 중 "session마다 이벤트별 native 구독 하나" — 발행 1회가 항목 하나라는 SL 5.4절 규칙이 구조로 지켜진다). 칸: 발행자 handle·묶음·연결 수·`DelegateHandle`·generation·상태(구독 중·수리 대기·없음). 빈 칸은 재사용하고 generation을 올린다. `HashMap<(발행자, 묶음), 칸>`으로 찾는다. 칸 배열은 `subscribe` 전에 늘려 둔다(재진입한 `release`가 칸을 읽는 동안 옮겨지지 않게).
@@ -89,5 +89,6 @@
   - reload: 대기 해제 통지는 미루지 않는다 — reload의 실행 취소는 확정 뒤에만 일어나고(되돌릴 수 없어 연결 뒤에 한다), 대기는 되돌리기가 복원하는 표가 아니다.
   - 시험: ScriptRuntime `ScriptSession_EngineEventAwait`(등록 전 항목 무시, 다음 단계 깨움과 해제, Race 진 쪽 취소의 해제, `DisconnectPublisher`가 실행 취소, 통지 할당 실패, 기다리는 채 CloseSession). ScriptWorld `ScriptWorldEvents_AwaitEngineEvent`(연결과 대기가 구독 하나, C++ 발행이 연결과 대기를 함께 깨움, 발행자 Clear·파괴가 실행 취소·구독 0), `ScriptWorldEvents_AwaitBusyPublisher`(Busy 동안 등록 → 수리 → 그 뒤 발행이 깨움).
   - 덜 본 것: 이미 죽은 발행자에 await(스크립트의 `let s = Source`가 파괴 대기 객체를 null로 보아 대기가 생기지 않는다 — VM `DisconnectPublisher` 시험이 실패 경로를 본다). 끝난 대기의 해제를 진입 끝에 모으는 최적화는 하지 않는다(같은 단계 다시 await의 subscribe·unsubscribe 반복 — 비용 작음).
+  - 리뷰 반영: `EndEventWaits`는 `binding != 0` 대기를 건너뛴다(Sparks 발행자의 Detach·격리가 이월 항목 전에 대기를 실패시키지 않게). `DisconnectPublisher`는 `FailWait`가 그대로 둔 대기(기다리기 전·부모가 이미 끝남)를 취소 표시하고 구독을 놓는다. 진단 `NativePendingPublishers`(다 전달하면 0). 시험: Sparks instance 발행자 Detach 뒤 이월 항목이 대기를 깨움, 범람 뒤 다 전달하면 수 표가 빔. 남긴 것: reload 확정 뒤 취소 순서를 엔진 Event 대기의 host 수로 고정하는 시험.
   - **다음:** EI3d1b2(나머지 인자 형식 — 형식 표를 함수 매개변수와 한 함수로 공유, 컴파일러 양성·음성·golden 시험, `Array<T>` 인자 복사 비용은 한계로 적는다).
 

@@ -97,6 +97,7 @@ constexpr uint64 BindingCount = 4;
 constexpr uint64 Publisher = 7000;
 constexpr uint64 WatcherA = 1001;
 constexpr uint64 WatcherB = 1002;
+constexpr uint32 MaxDrainPhases = 64; // 범람 이월 항목을 다 전달하는 단계 수 상한(시험)
 
 // host 정규 key는 참조 이름과 다른 글자다(대조가 host 정체성으로 맞는지 본다).
 const VmEventKey ScoredKey{StringView(), "engine/scored"};
@@ -447,6 +448,15 @@ TEST(ScriptSession_EngineEventInboxLimit) {
         CHECK(scene.session.NativeQueuedCount() ==
               VmSession::MaxNativeInboxItems - VmSession::MaxDeliveriesPerPhase);
         CHECK(scene.session.DroppedNativeEvents() == 1 + uint64{carried});
+        CHECK(scene.session.NativePendingPublishers() == 1);
+        // 이월 항목을 다 전달하면 발행자별 수 표가 빈다(버림·전달이 수를 맞춘다).
+        for (uint32 phase = 0; phase < MaxDrainPhases && scene.session.NativeQueuedCount() != 0;
+             ++phase) {
+            REQUIRE(scene.session.OpenPhase());
+        }
+
+        CHECK(scene.session.NativeQueuedCount() == 0);
+        CHECK(scene.session.NativePendingPublishers() == 0);
         REQUIRE(scene.session.CloseSession());
         CHECK(scene.session.InboxCount() == 0);
     }
@@ -546,6 +556,20 @@ TEST(ScriptSession_EngineEventAwait) {
         scene.host.failConnect = false;
         CHECK(scene.session.SuspendedCount() == 0);
         CHECK(scene.host.connects == scene.host.disconnects);
+
+        // 발행자가 Sparks instance여도 Detach는 엔진 Event 대기를 끝내지 않는다(C++ Event는 엔진
+        // 객체의 것 — 이월 항목 먼저, 정리는 host 수리의 DisconnectPublisher).
+        REQUIRE(scene.Start(waiter.Value(), "Waiter.Wait"));
+        auto publisher = scene.Spawn(Publisher);
+        REQUIRE(publisher);
+        REQUIRE(scene.Post(PingedKey, 0));
+        REQUIRE(scene.session.Detach(publisher.Value()));
+        CHECK(scene.session.SuspendedCount() == 1);
+        CHECK(scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 102);
+        CHECK(scene.host.live[PingedBinding] == 0);
+        CHECK(scene.session.NativePendingPublishers() == 0);
 
         // 기다리는 채 닫으면 해제 통지가 짝을 맞춘다.
         REQUIRE(scene.Start(waiter.Value(), "Waiter.Wait"));

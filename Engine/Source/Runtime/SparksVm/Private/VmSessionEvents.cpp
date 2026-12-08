@@ -742,6 +742,14 @@ Result<void> VmSession::DisconnectPublisher(uint64 publisher, uint64 binding) no
         if (wait.used && wait.kind == WaitKind::Event && wait.publisher == publisher &&
             wait.binding == binding && !wait.done && !wait.cancelled) {
             FailWait(index);
+            // 정지 실행이 아직 없거나(기다리기 전) 부모가 이미 끝난 대기는 FailWait가 그대로 둔다:
+            // 더 받지 않게 취소 표시하고 구독을 놓는다(host 칸이 0이 되게 — d1b1 리뷰).
+            Wait& left = waits_[index];
+            if (left.used && left.kind == WaitKind::Event && left.publisher == publisher &&
+                left.binding == binding && !left.done && !left.cancelled) {
+                left.cancelled = true;
+                EndWaitNotice(left);
+            }
         }
     }
 
