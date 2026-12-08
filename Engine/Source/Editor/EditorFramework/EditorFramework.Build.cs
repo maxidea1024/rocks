@@ -19,10 +19,11 @@ public sealed class EditorFramework : EngineModuleRules
     protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore"];
 
     // EditorBackend, ProductAssetHooks and AssetRuntime: the shell opens the asset type session, product type hooks and the editor asset session
-    // that panels read (section 22.4).
+    // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
+    // translator (section 23 STD50 and STD51).
     protected override string[] PrivateDependencies =>
         [
             "ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
-            "EditorBackend", "ProductAssetHooks", "AssetRuntime",
+            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime",
         ];
 }

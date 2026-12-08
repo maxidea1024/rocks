@@ -5,6 +5,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <ToolElements/Charts/ChartTicks.h>
@@ -26,8 +27,6 @@ constexpr LinearColor RulerMajorColor{0.4f, 0.4f, 0.4f, 1};
 constexpr LinearColor RulerTextColor{0.8f, 0.8f, 0.8f, 1};
 constexpr LinearColor RulerInvalidTextColor{0.7f, 0.5f, 0.5f, 1};
 constexpr float RulerTickWidth = 1;
-// 글자 왼쪽 여백(UE EventX1 + 2)·가장자리(UE EventW − 2)다.
-constexpr float TextIndent = 2;
 // 세로 스크롤 한 칸(UE 16 × 3)·맞춤 여유다.
 constexpr float ScrollStep = 48;
 constexpr double FitMargin = 0.05;
@@ -126,6 +125,22 @@ Result<void> FlameChart::ShapeLabel(TextLabel& label, StringView text) noexcept 
     Text value = Text::FromValue(text);
 
     return shaper_->Shape(label, value, fontSize_);
+}
+
+void FlameChart::ApplyStyles(const UiHostServices& host) noexcept {
+    // 들여쓰기가 바뀌면 자른 상자 글자를 다시 계산한다.
+    const ChartStyle* style = host.FindStyle<ChartStyle>(ChartStyleName);
+    const float indent = (style ? *style : DefaultChartStyle()).flameTextIndent;
+    if (indent != textIndent_) {
+        textIndent_ = indent;
+        viewDirty_ = true;
+        InvalidateLayout();
+        InvalidatePaint();
+    }
+}
+
+const TextLabel* FlameChart::Title() const noexcept {
+    return title_.Get();
 }
 
 Result<void> FlameChart::Initialize(Args&& args) noexcept {
@@ -398,6 +413,10 @@ usize FlameChart::DrawnTextCount() const noexcept {
     return texts_.Size();
 }
 
+float FlameChart::DrawnTextX(usize index) const noexcept {
+    return index < texts_.Size() ? texts_[index].x : 0.0f;
+}
+
 Box2<float> FlameChart::PlotBounds() const noexcept {
     const Vec2 size = GetGeometry().size;
     return {{0, FlameRulerHeight}, {size.x, math::Max(FlameRulerHeight, size.y)}};
@@ -505,7 +524,7 @@ Result<void> FlameChart::AddEventText(const FlameEvent& event, float x1, float w
     }
 
     // 들어가는 마지막 온전한 글자까지 자른다.
-    const float available = width - TextIndent;
+    const float available = width - textIndent_;
     float advance = 0;
     usize fits = 0;
     for (const text::TextCluster& cluster : label.ShapedClusters()) {
@@ -532,7 +551,7 @@ Result<void> FlameChart::AddEventText(const FlameEvent& event, float x1, float w
     const float luminance = fill.r * LuminanceR + fill.g * LuminanceG + fill.b * LuminanceB;
     label.SetColor(luminance < FlameDarkLuminance ? LinearColor{1, 1, 1, 1}
                                                   : LinearColor{0, 0, 0, 1});
-    return texts_.TryPushBack({pool, x1 + TextIndent, track, depth});
+    return texts_.TryPushBack({pool, x1 + textIndent_, track, depth});
 }
 
 Result<void> FlameChart::BuildTrack(usize trackIndex) noexcept {
@@ -800,7 +819,7 @@ Result<void> FlameChart::Arrange(const Geometry& geometry) noexcept {
         return label.Arrange(
             geometry.MakeChild(label.ComputeDesiredSize(1), {1, 0, 0, 1, at.x, at.y}, {}, {}));
     };
-    auto arranged = place(*title_, {TextIndent, 0});
+    auto arranged = place(*title_, {textIndent_, 0});
     usize label = 0;
     for (const ChartTick& tick : ticks_) {
         if (!arranged || !tick.major || label >= rulerLabels_.Size()) {
@@ -813,7 +832,7 @@ Result<void> FlameChart::Arrange(const Geometry& geometry) noexcept {
     }
 
     for (usize i = 0; arranged && i < tracks_.Size(); ++i) {
-        arranged = place(*tracks_[i]->label, {TextIndent, RowTop(i, 0) - FlameTrackHeaderHeight});
+        arranged = place(*tracks_[i]->label, {textIndent_, RowTop(i, 0) - FlameTrackHeaderHeight});
     }
 
     const float rowHeight = RowHeight();

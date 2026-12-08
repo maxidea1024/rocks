@@ -3,6 +3,7 @@
 #include <Platform/Memory.h>
 #include <Base/InitializerList.h>
 #include <SoundGraph/SoundGraphInstance.h>
+#include <SoundGraphTools/SoundDocumentNodeType.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
 
@@ -10,7 +11,7 @@
 // 배열 원소의 bank 에셋 id가 bank 표 칸 번호가 된다, 프로그램은 표 순서의 칸을 갖고 형식 왕복에도
 // 남는다, 문서·Patch가 쓰는 bank id 모음, 표에 없는 id는 UnresolvedWaveTableBank, 칸 한도 초과는
 // TooManyWaveTableBanks, WaveTable 리터럴은 유한한 Float 표본 256개까지, WaveTable 입력 핀은 값
-// 편집이 숨겨진다.
+// 편집이 숨겨진다. f10e1: WaveTable 노드 문서 → 컴파일 → 출력, Patch WaveTable 출력 펼치기.
 namespace sound_graph_wave_table_compile_tests_file {
 
 using namespace sound_graph_tools_test_env;
@@ -191,6 +192,63 @@ void InputDocument(SoundDocument& document, Guid bank) noexcept {
     (void)document.Add("Sound.Input.WaveTable",
                        TableInput(env, "Table", Span<const float>(TableSamples)));
     SineOutput(document);
+}
+
+Array<uint8> BankConstant(SoundToolsEnv& env, Guid bank) noexcept {
+    SoundConstantProperties properties(env.objects.ObjectAllocator());
+    properties.waveTableBankAsset = bank;
+    return env.Save(properties);
+}
+
+// value 노드의 pin(WaveTableBank) → Set(bank 배열 상수 [FirstBank]의 Value) → Num → 출력이다. Set이
+// 남아 받는 핀 기본값이 프로그램 상수가 된다.
+void BankValueDocument(SoundDocument& document, Guid value, StringView pin) noexcept {
+    const Guid banks[] = {FirstBank};
+    const Guid array = document.Add("Sound.Constant.WaveTableBankArray",
+                                    BankArrayConstant(document.env, Span<const Guid>(banks)));
+    const Guid set = document.Add("Sound.ArraySet.WaveTableBank");
+    const Guid count = document.Add("Sound.ArrayNum.WaveTableBank");
+    document.Connect(array, "Value", set, "Init Array");
+    document.Connect(value, pin, set, "Value");
+    document.Connect(set, "Array", count, "Array");
+    ValueOutput(document, count, "Num");
+}
+
+// 프로그램 상수 중 WaveTableBank 값의 칸 번호다(없으면 −2).
+int32 BankConstantSlot(const SoundGraphProgram& program) noexcept {
+    constexpr int32 Missing = -2;
+    int32 slot = Missing;
+    for (const SoundGraphConstant& constant : program.Constants()) {
+        slot = constant.value.type == SoundPinType::WaveTableBank ? constant.value.intValue : slot;
+    }
+
+    return slot;
+}
+
+// 표 [0, 1, 0, −1](Float, finalValue 0.5) 하나인 bank 하나의 스냅숏이다(Evaluate Input 0.25 → 1).
+SharedPtr<const SoundGeneratorWaveTableBanks> RampBanks(Allocator& allocator) noexcept {
+    auto bank = SharedPtr<WaveTableBankData>::TryMake(allocator, allocator);
+    auto made = SharedPtr<SoundGeneratorWaveTableBanks>::TryMake(allocator);
+    if (!bank || !made) {
+        platform::Fatal("Sound graph wave table test bank was not allocated");
+    }
+
+    const float samples[] = {0.0f, 1.0f, 0.0f, -1.0f};
+    audio::WaveTableData table(allocator);
+    if (!table.Assign(audio::WaveTableBitDepth::Float, Span<const float>(samples), 0.5f) ||
+        !bank.Value()->tables.TryPushBack(Move(table))) {
+        platform::Fatal("Sound graph wave table test table was not assigned");
+    }
+
+    made.Value()->banks[made.Value()->count++] = WaveTableBankRef(Move(bank.Value()));
+    return SharedPtr<const SoundGeneratorWaveTableBanks>(Move(made.Value()));
+}
+
+// node의 Float 핀 pin 기본값을 value로 둔다.
+void SetFloatPin(SoundDocument& document, Guid node, StringView pin, float value) noexcept {
+    SoundPinValue pinValue(document.env.objects.ObjectAllocator());
+    pinValue.floatValue = value;
+    document.SetValue(node, pin, pinValue);
 }
 
 } // namespace
@@ -430,6 +488,138 @@ TEST(SoundGraphTools_WaveTableBankPatch) {
     REQUIRE(instance);
     instance.Value()->RenderBlock();
     CHECK(instance.Value()->Output(0)[0] == 2.0f);
+}
+
+// bank 단일 상수·bank 변수 처음 값도 칸 번호가 되고, 같은 변수의 처음 bank가 다르면
+// VariableMismatch다.
+TEST(SoundGraphTools_WaveTableBankConstantAndVariable) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    const Guid table[] = {FirstBank, SecondBank};
+    {
+        SoundDocument document(env);
+        const Guid constant =
+            document.Add("Sound.Constant.WaveTableBank", BankConstant(env, SecondBank));
+        BankValueDocument(document, constant, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        auto compiled = CompileWith(document, Span<const Guid>(table), diagnostics);
+        REQUIRE(compiled);
+        CHECK(BankConstantSlot(*compiled.Value()) == 1);
+    }
+
+    {
+        SoundDocument document(env);
+        const Guid get =
+            document.Add("Sound.VariableGet.WaveTableBank", BankVariable(env, "Chosen", FirstBank));
+        BankValueDocument(document, get, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        auto compiled = CompileWith(document, Span<const Guid>(table), diagnostics);
+        REQUIRE(compiled);
+        CHECK(BankConstantSlot(*compiled.Value()) == 0);
+    }
+
+    {
+        SoundDocument document(env);
+        const Guid get =
+            document.Add("Sound.VariableGet.WaveTableBank", BankVariable(env, "Chosen", FirstBank));
+        (void)document.Add("Sound.VariableSet.WaveTableBank",
+                           BankVariable(env, "Chosen", SecondBank));
+        BankValueDocument(document, get, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(!CompileWith(document, Span<const Guid>(table), diagnostics));
+        CHECK(HasDiagnostic(diagnostics, SoundGraphDiagnosticCode::VariableMismatch));
+    }
+}
+
+// WaveTable 노드 문서(3.57.47절 f10e1): bank 입력 → Get(색인 0) → Evaluate(Input 0.25)와 bank
+// 입력 → Bank Evaluate(Input 0.25)를 더해 출력한다(1 + 1 = 2). 핀 키는 UE 이름이고 분류는
+// WaveTables다.
+TEST(SoundGraphTools_WaveTableNodes) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    const Guid bank = document.Add("Sound.Input.WaveTableBank", BankInput(env, "Bank", FirstBank));
+    const Guid get = document.Add("Sound.WaveTableGet");
+    const Guid evaluate = document.Add("Sound.WaveTableEvaluate");
+    const Guid bankEvaluate = document.Add("Sound.WaveTableBankEvaluate");
+    const Guid add = document.Add("Sound.Add.Float");
+    document.Connect(bank, "Value", get, "WaveTableBank");
+    document.Connect(get, "Out", evaluate, "WaveTable");
+    document.Connect(bank, "Value", bankEvaluate, "WaveTableBank");
+    SetFloatPin(document, evaluate, "Input", 0.25f);
+    SetFloatPin(document, bankEvaluate, "Input", 0.25f);
+    document.Connect(evaluate, "Output", add, "A");
+    document.Connect(bankEvaluate, "Output", add, "B");
+    ValueOutput(document, add, "Out");
+    REQUIRE(document.ready);
+    uint32 waveTableTypes = 0;
+    for (const SoundDocumentNodeType& type : SoundDocumentNodeTypes()) {
+        if (type.type == "Sound.WaveTableGet" || type.type == "Sound.WaveTableEvaluate" ||
+            type.type == "Sound.WaveTableBankEvaluate") {
+            CHECK(type.category == "WaveTables");
+            ++waveTableTypes;
+        }
+    }
+
+    CHECK(waveTableTypes == 3);
+
+    const Guid table[] = {FirstBank};
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, Span<const Guid>(table), diagnostics);
+    REQUIRE(compiled);
+    auto instance = SoundGraphInstance::TryCreate(compiled.Value(), SoundNodeEnvironment{},
+                                                  env.allocator, {}, RampBanks(env.allocator));
+    REQUIRE(instance);
+    instance.Value()->RenderBlock();
+    CHECK(instance.Value()->Output(0)[0] == 2.0f);
+}
+
+// WaveTable Patch 출력 펼치기(3.57.47절 f10d·f10e1): Patch 안 bank 상수 → Get → 값 출력 Table,
+// 바깥 Patch 호출의 Table → Evaluate(Input 0.25) → 출력(1)이다. Patch 안 bank도 바깥 표에 든다.
+TEST(SoundGraphTools_WaveTablePatchOutput) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument patch(env);
+    const Guid constant = patch.Add("Sound.Constant.WaveTableBank", BankConstant(env, FirstBank));
+    const Guid get = patch.Add("Sound.WaveTableGet");
+    const Guid output = patch.Add("Sound.ValueOutput.WaveTable", OutputRecord(env, "Table"));
+    patch.Connect(constant, "Value", get, "WaveTableBank");
+    patch.Connect(get, "Out", output, "Value");
+    REQUIRE(patch.ready);
+    REQUIRE(
+        nodegraph::CanonicalizeGraphDocument(patch.document, nullptr, env.names, env.allocator));
+    SoundGraphPatchSources sources(env.allocator);
+    REQUIRE(sources.Add(PatchAsset, "Tables", patch.document));
+
+    SoundDocument document(env);
+    SoundPatchProperties properties(env.objects.ObjectAllocator());
+    properties.patch = PatchAsset;
+    SoundPatchPin pin(env.objects.ObjectAllocator());
+    pin.type = static_cast<int32>(SoundPinType::WaveTable);
+    REQUIRE(pin.name.TryAssign("Table"));
+    REQUIRE(properties.outputs.TryPushBack(Move(pin)));
+    const Guid call = document.Add("Sound.Patch", env.Save(properties));
+    const Guid evaluate = document.Add("Sound.WaveTableEvaluate");
+    document.Connect(call, "Table", evaluate, "WaveTable");
+    SetFloatPin(document, evaluate, "Input", 0.25f);
+    ValueOutput(document, evaluate, "Output");
+    REQUIRE(document.ready);
+
+    Array<Guid> banks(env.allocator);
+    REQUIRE(CollectSoundGraphWaveTableBankIds(document.document, env.allocator, banks, &sources));
+    REQUIRE(banks.Size() == 1);
+    CHECK(banks[0] == FirstBank);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, banks.View(), diagnostics, &sources);
+    REQUIRE(compiled);
+    auto instance = SoundGraphInstance::TryCreate(compiled.Value(), SoundNodeEnvironment{},
+                                                  env.allocator, {}, RampBanks(env.allocator));
+    REQUIRE(instance);
+    instance.Value()->RenderBlock();
+    CHECK(instance.Value()->Output(0)[0] == 1.0f);
 }
 
 } // namespace sound_graph_wave_table_compile_tests_file

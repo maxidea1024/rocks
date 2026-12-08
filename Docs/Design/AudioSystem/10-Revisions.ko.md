@@ -1,5 +1,7 @@
 ## 10. 개정 이력
 
+- 개정 162(2026-12-08): 3.57.47절 f10e를 e1(Evaluate·Bank Evaluate·Get)·e2(Envelope)·e3(Oscillator·Player)로 나누고 f10e1 세부 — 노드 문맥 WaveTable·bank 접근자, Interpolation 자르기·유한하지 않은 입력 0, Bank Evaluate 캐시 키(bank 주소 포함 — UE 결함 고침), Get 복사 없음·섞기·노드 자원 버퍼(4096과 스냅숏 최댓값), 버퍼 초과 bank 계수 `waveTableUnblended`·엔진 Warning, 시험 목록. f10f에 bank 칸 교체 시험(f10d3 리뷰 권장).
+- 개정 161(2026-12-08): 3.57.47절 f10d3 — 에셋 bank 표 스냅숏(`FillWaveTableBanks`, 칸 수 다름·없는 bank InvalidArgument, 표 없음 NotReady), 엔진 CreateGraph·교체 CreateInstance에 bank 표, 게임 쪽 WaveTable·bank·bank 배열 파라미터 API, bank 표 올리기는 호스트 몫(엔진 도우미 없음), WaveTable Patch 출력 시험은 f10e로.
 - 개정 160(2026-12-08): 3.57.47절 f10d1 리뷰 반영(WaveTable 표 유한값 — 빌더·형식·SetValue·MakeWaveTable, bank 배열 칸 폭 static_assert, bank 배열 상수 바로 찾기)과 f10d2 세부 — 값 Record `waveTableBankAsset`, 에셋 `waveTableBanks` 표·id 모으기, 컴파일 입력 `waveTableBanks`, 진단 1046·1047, 노드 종류(입력·Patch 값 출력·상수·bank 변수·배열 8종), WaveTable 핀 값 편집 Hidden, schema 타입 이름.
 - 개정 159(2026-12-08): 3.57.47절 f10d를 d1 런타임·d2 도구·d3 엔진으로 나누고 f10d1 세부 — bank 값은 `WaveTableBankData` 주소·프로그램은 칸 번호, `SoundWaveTableView` 16 byte, bank 배열 상수는 칸 번호로 담고 인스턴스가 사본으로 풂, 인스턴스·팩토리가 bank 스냅숏을 받음, 빌더 칸·형식 9, 파라미터 값 셋, 변수 노드 WaveTable 제외.
 - 개정 158(2026-12-08): 3.57.47절 f10b 리뷰 반영 — 곡선은 결정적 평가(쿠킹 byte), RatioToIndex 상한은 정수 비교(큰 원본 범위 밖 읽기), File 원본 없음은 두 모드 모두 NotReady, y = x는 키 없는 인라인 Custom만, tables padding 0 검사, entries MaxElements 256, 내장 곡선 수학의 호스트 차이를 알려진 한계로.

@@ -104,7 +104,7 @@ Result<void> WritePpm(Allocator& allocator, StringView name, Span<const uint8> r
 Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
                             FontText& font, Span<const StringView> tabs, uint32 width,
-                            uint32 height) noexcept {
+                            uint32 height, const SharedPtr<StyleRegistry>& styles) noexcept {
     auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
     if (!target) {
         return Result<void>::Failure(target.Error());
@@ -125,6 +125,10 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
 
     if (auto added = host.Value()->TryAddChild(area); !added) {
         return added;
+    }
+
+    if (styles) {
+        app.SetStyleRegistry(styles);
     }
 
     app.SetRoot(host.Value());

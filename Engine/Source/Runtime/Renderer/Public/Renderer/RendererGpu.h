@@ -609,6 +609,8 @@ private:
     bool ambientOcclusionGtaoReported_ = false;
     uint32 ambientOcclusionBindFailures_ = 0;
     bool ambientOcclusionDisabledReported_ = false;
+    // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
+    bool ambientOcclusionForwardPrepassReported_ = false;
     Array<uint8> aoRandom_;
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.

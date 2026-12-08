@@ -133,6 +133,10 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     service.packages.registryOptions.names = config.names;
     service.scheduler = config.scheduler;
     service.clock = clock_;
+    // 임포터 표는 서비스가, 번역기는 세션이 쥔다(23장 STD51 — 번역은 세션이 직접 부른다).
+    service.importers = config.importers;
+    importers_ = config.importers;
+    translator_ = config.importTranslator;
     auto made = UniquePtr<AssetService>::TryMake(*allocator_, *allocator_, layout_, service);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -525,6 +529,8 @@ void EditorAssetSession::Close() noexcept {
     }
 
     closer_ = nullptr;
+    importers_ = nullptr;
+    translator_ = {};
     open_ = false;
 }
 

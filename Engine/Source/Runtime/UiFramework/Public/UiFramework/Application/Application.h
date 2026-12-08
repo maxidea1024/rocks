@@ -165,6 +165,8 @@ public:
     // 스타일 등록부다(Docs/Design/UiToolkit 20.11절 — 호스트가 하나 만들어 모든 Application에
     // 준다). 바꾸면 활성 집합 이름으로 다시 찾는다.
     void SetStyleRegistry(SharedPtr<StyleRegistry> registry) noexcept;
+    // 붙인 등록부다(없으면 null — 밀도 전환 RebuildStandardStyles, 42.7절 UWS5).
+    const SharedPtr<StyleRegistry>& GetStyleRegistry() const noexcept;
     // 활성 앱 스타일 집합을 이름으로 고른다(UE FAppStyle — 기본 CoreStyleName, 에디터는
     // EditorStyle). 등록부에 없으면 NotFound이고 바꾸지 않는다. 바뀌면 전체 측정·그리기를 다시
     // 한다.

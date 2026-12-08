@@ -22,6 +22,12 @@
 //   버퍼, Trigger는 블록 안 frame 목록, 나머지는 블록마다 값 하나다.
 // - 노드 종류는 함수 표(설명·상태 크기·초기화·실행)다. 상태는 인스턴스 arena 안의 byte이고
 //   초기화(=재시작)·실행은 AudioRT에서 무할당·무잠금이다.
+namespace rocks {
+
+struct SoundGeneratorWaveTableBanks;
+
+} // namespace rocks
+
 namespace rocks::soundgraph {
 
 class SoundGraphClipStreams;
@@ -505,6 +511,9 @@ struct SoundNodeEnvironment {
     const SoundGraphBeatClocks* beatClocks = nullptr;
     const SoundGraphBeatClockRef* beatClockRefs = nullptr;
     uint32 beatClockCount = 0;
+    // 인스턴스의 WaveTable bank 표다(3.57.47절 f10e1 — 프로그램 bank 칸이 없으면 null). 노드
+    // 자원이 생성 때 크기를 정하는 데 쓴다(Get 버퍼).
+    const SoundGeneratorWaveTableBanks* waveTableBanks = nullptr;
 
     // 주소 번호의 채널이다(없거나 범위 밖이면 null).
     SoundGraphTransmitChannel* Channel(int32 address) const noexcept {
@@ -586,6 +595,20 @@ struct SoundNodeContext {
 
     const SoundGraphString*& StringOut(uint32 pin) const noexcept {
         return *static_cast<const SoundGraphString**>(outputs[pin]);
+    }
+
+    // WaveTable 칸(표 view — 표는 칸 주인이 쥔다, 3.57.47절 f10d1)이다.
+    const SoundWaveTableView& WaveTableIn(uint32 pin) const noexcept {
+        return *static_cast<const SoundWaveTableView*>(inputs[pin]);
+    }
+
+    SoundWaveTableView& WaveTableOut(uint32 pin) const noexcept {
+        return *static_cast<SoundWaveTableView*>(outputs[pin]);
+    }
+
+    // WaveTableBank 칸(null은 bank 없음)이다.
+    const SoundGraphWaveTableBank* WaveTableBankIn(uint32 pin) const noexcept {
+        return *static_cast<const SoundGraphWaveTableBank* const*>(inputs[pin]);
     }
 
     const SoundArrayView& ArrayIn(uint32 pin) const noexcept {

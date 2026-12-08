@@ -32,6 +32,7 @@ constexpr uint32 FlagQualityMask = 7u;
 constexpr uint32 FlagSetupAsInput = 1u << 3;
 constexpr uint32 FlagUpsample = 1u << 4;
 constexpr uint32 FlagDepthBounds = 1u << 5;
+constexpr uint32 FlagNormalFromDepth = 1u << 6;
 
 graphics::PipelineBindingNames AmbientOcclusionBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
@@ -204,7 +205,8 @@ AmbientOcclusionPassConstants ToShader(const AmbientOcclusionPassParameters& par
     const uint32 bits = (parameters.shaderQuality & FlagQualityMask) |
                         (parameters.setupAsInput ? FlagSetupAsInput : 0u) |
                         (parameters.upsample ? FlagUpsample : 0u) |
-                        (parameters.depthBounds ? FlagDepthBounds : 0u);
+                        (parameters.depthBounds ? FlagDepthBounds : 0u) |
+                        (parameters.normalFromDepth ? FlagNormalFromDepth : 0u);
     constants.flags = {bits, platform::BitCast<uint32>(parameters.extentInverse.x),
                        platform::BitCast<uint32>(parameters.extentInverse.y), 0u};
     return constants;
@@ -326,12 +328,17 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                           const AmbientOcclusionShaders& opened,
                           const AmbientOcclusionInputs& inputs) noexcept {
     const AmbientOcclusionPlan& plan = inputs.plan;
+    // 깊이 재구성 법선(Forward+)은 1 level final만이고 GBuffer A가 없어도 된다(30.4절 RS7c2).
+    const bool normalsInvalid = plan.normalFromDepth
+                                    ? plan.config.levels != AmbientOcclusionForwardMaxLevels
+                                    : inputs.gbufferA.IsNull();
     if (inputs.bindings == nullptr || inputs.post == nullptr || inputs.bindFailures == nullptr ||
         plan.config.levels <= 0 || plan.config.levels > AmbientOcclusionMaxLevels ||
-        inputs.white.IsNull() || inputs.randomNormals.IsNull()) {
+        inputs.white.IsNull() || inputs.randomNormals.IsNull() || inputs.depth.IsNull() ||
+        inputs.hzbFurthest.IsNull() || normalsInvalid) {
         Log::Error(LogRenderer, "Renderer ambient occlusion inputs are invalid (bindings, post "
-                                "settings, failure counter, plan levels or fallback textures); no "
-                                "AO is drawn");
+                                "settings, failure counter, plan levels, depth, HZB, GBuffer A or "
+                                "fallback textures); no AO is drawn");
         return Result<AmbientOcclusionOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -398,8 +405,10 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         const GraphTexture setupBound = setupInput.IsNull() ? inputs.white : setupInput;
         const GraphTexture normalsBound = normals.IsNull() ? inputs.white : normals;
         const GraphTexture downsampledBound = downsampled.IsNull() ? inputs.white : downsampled;
+        // 깊이 재구성 법선이면 GBuffer A를 읽지 않는다(흰 자리).
+        const GraphTexture gbufferBound = inputs.gbufferA.IsNull() ? inputs.white : inputs.gbufferA;
         parameters->sceneDepth.texture = inputs.depth;
-        parameters->gbufferA.texture = inputs.gbufferA;
+        parameters->gbufferA.texture = gbufferBound;
         parameters->hzb.texture = inputs.hzbFurthest;
         parameters->setupInput.texture = setupBound;
         parameters->normalsInput.texture = normalsBound;
@@ -407,7 +416,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         parameters->randomNormals.texture = inputs.randomNormals;
         ReadSet reads;
         reads.Add(inputs.depth);
-        reads.Add(inputs.gbufferA);
+        reads.Add(gbufferBound);
         reads.Add(inputs.hzbFurthest);
         reads.Add(setupBound);
         reads.Add(normalsBound);
@@ -417,7 +426,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         record.failures = inputs.bindFailures;
         const AmbientOcclusionPassParameters values = ComputeAmbientOcclusionPassParameters(
             post, inputs.view, quality, viewport, plan.scene, downsampledViewport, setupAsInput,
-            !setupAsInput && plan.depthBounds);
+            !setupAsInput && plan.depthBounds, !setupAsInput && plan.normalFromDepth);
         record.pass = ToShader(values);
         record.groups = PassGroups(values);
         if (auto added = AddAmbientOcclusionPass(graph, opened, PassIndex, passPipeline.Value(),

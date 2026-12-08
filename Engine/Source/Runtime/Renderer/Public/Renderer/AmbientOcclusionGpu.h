@@ -39,7 +39,8 @@ struct AmbientOcclusionShaders {
 
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct AmbientOcclusionInputs {
-    // 장면 깊이·GBuffer A(view bufferSize)와 furthest HZB(최종 깊이 — 22.9.1절)다.
+    // 장면 깊이·GBuffer A(view bufferSize)와 furthest HZB(최종 깊이 — 22.9.1절)다. 계획이
+    // normalFromDepth(Forward+)면 GBuffer A는 비워 둔다(흰 자리를 묶는다 — 30.4절 RS7c2).
     GraphTexture depth;
     GraphTexture gbufferA;
     GraphTexture hzbFurthest;
@@ -84,8 +85,9 @@ CreateAmbientOcclusionRandomTexture(RenderGraph& graph, Span<const uint8> data) 
 ROCKS_RENDERER_API Result<GraphTexture>
 CreateAmbientOcclusionWhiteTexture(RenderGraph& graph) noexcept;
 
-// view 하나의 AO pass 사슬을 넣는다. 실패: 입력 위반(bindings·post·bindFailures 없음, 계획 level
-// 0) InvalidArgument (Log Error), 그래프 arena·파이프라인 오류.
+// view 하나의 AO pass 사슬을 넣는다. 실패: 입력 위반(bindings·post·bindFailures·깊이·HZB 없음,
+// 계획 level 0, GBuffer A 없는 Deferred 계획, 1 level이 아닌 normalFromDepth 계획) InvalidArgument
+// (Log Error), 그래프 arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<AmbientOcclusionOutputs>
 AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                           const AmbientOcclusionShaders& opened,

@@ -489,6 +489,16 @@ void VulkanDevice::Transition(Span<const ResourceTransition> transitions) noexce
     TransitionLocked(transitions);
 }
 
+bool VulkanDevice::CountTrackedValidationError(const char* stage, const char* detail) noexcept {
+    platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&validationState_.errors,
+                                                                    uint64{1});
+    auto failed = FailCode(stage, ErrorCode::InvalidArgument, detail);
+    (void)failed;
+    const uint32 logged = platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(
+        &validationState_.trackedLogged, 1u);
+    return logged < MaxLoggedTrackedValidationErrors;
+}
+
 TextureRecord* VulkanDevice::ResolveTextureTransition(const ResourceTransition& transition,
                                                       SlotHandle& slot,
                                                       ResolvedSubresourceRange& range) noexcept {
@@ -524,30 +534,44 @@ TextureRecord* VulkanDevice::ResolveTextureTransition(const ResourceTransition& 
     // 획득 전이의 before는 Discard다(이전 내용이 없다). 어기면 검증 오류로 세고 획득은 그대로 한다.
     if (validation_ && transition.acquire && !record->heap.IsNull() &&
         transition.before != ResourceAccess::Discard) {
-        platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&validationState_.errors,
-                                                                        uint64{1});
-        auto failed = FailCode("Transition", ErrorCode::InvalidArgument,
-                               "acquire transition needs the Discard before-state");
-        (void)failed;
+        if (CountTrackedValidationError("Transition",
+                                        "acquire transition needs the Discard before-state")) {
+            Log::Warning(LogGraphicsVulkanValidation,
+                         "Tracked transition error: acquiring a {Width}x{Height} texture (format "
+                         "{Format}) names before-state {Before}, not Discard",
+                         record->width, record->height, static_cast<uint32>(record->format),
+                         static_cast<uint32>(transition.before));
+        }
     } else if (validation_ && transition.before != ResourceAccess::Unknown &&
                transition.before != ResourceAccess::Discard) {
-        bool matched = true;
-        for (uint32 layer = range.firstSlice;
-             matched && layer < range.firstSlice + range.sliceCount; ++layer) {
+        const ResourceAccess expected = CanonicalAccess(transition.before);
+        for (uint32 layer = range.firstSlice; layer < range.firstSlice + range.sliceCount;
+             ++layer) {
+            uint32 mismatchMip = range.firstMip + range.mipCount;
             for (uint32 mip = range.firstMip; mip < range.firstMip + range.mipCount; ++mip) {
-                if (record->current.At(mip, layer) != CanonicalAccess(transition.before)) {
-                    matched = false;
+                if (record->current.At(mip, layer) != expected) {
+                    mismatchMip = mip;
                     break;
                 }
             }
-        }
 
-        if (!matched) {
-            platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(
-                &validationState_.errors, uint64{1});
-            auto failed = FailCode("Transition", ErrorCode::InvalidArgument,
-                                   "transition before-state differs from the tracked state");
-            (void)failed;
+            if (mismatchMip == range.firstMip + range.mipCount) {
+                continue;
+            }
+
+            if (CountTrackedValidationError(
+                    "Transition", "transition before-state differs from the tracked state")) {
+                Log::Warning(
+                    LogGraphicsVulkanValidation,
+                    "Tracked transition error: a {Width}x{Height} texture (format "
+                    "{Format}, mip {Mip}, slice {Slice}) is in state {Tracked}, but the "
+                    "transition to {After} names before-state {Before}",
+                    record->width, record->height, static_cast<uint32>(record->format), mismatchMip,
+                    layer, static_cast<uint32>(record->current.At(mismatchMip, layer)),
+                    static_cast<uint32>(transition.after), static_cast<uint32>(transition.before));
+            }
+
+            break;
         }
     }
 
@@ -765,12 +789,13 @@ void VulkanDevice::EndTransitions(SplitTransition split,
         return;
     }
 
-    if (ended == SplitEndResult::Mismatch && validation_) {
-        platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&validationState_.errors,
-                                                                        uint64{1});
-        auto failed = FailCode("EndTransitions", ErrorCode::InvalidArgument,
-                               "split transition ended with a list different from its begin");
-        (void)failed;
+    if (ended == SplitEndResult::Mismatch && validation_ &&
+        CountTrackedValidationError(
+            "EndTransitions", "split transition ended with a list different from its begin")) {
+        Log::Warning(LogGraphicsVulkanValidation,
+                     "Tracked transition error: split transition {Split} ended with a list "
+                     "different from its begin",
+                     split.id);
     }
 
     usize found = pendingSplits_.Size();
@@ -812,10 +837,14 @@ void VulkanDevice::CloseSplitTransitions() noexcept {
     const usize unended = splits_.Close();
     if (validation_ && unended != 0) {
         platform::AtomicFetchAdd<platform::MemoryOrder::AcquireRelease>(&validationState_.errors,
-                                                                        uint64{unended});
-        auto failed = FailCode("EndFrame", ErrorCode::InvalidArgument,
-                               "split transitions were begun but not ended before EndFrame");
-        (void)failed;
+                                                                        uint64{unended - 1});
+        if (CountTrackedValidationError(
+                "EndFrame", "split transitions were begun but not ended before EndFrame")) {
+            Log::Warning(LogGraphicsVulkanValidation,
+                         "Tracked transition error: {Count} split transitions were begun but not "
+                         "ended before EndFrame",
+                         static_cast<uint64>(unended));
+        }
     }
 
     // 이 기록이 신호한 event를 기록 끝에서 되돌린다(UE FVulkanCommandBuffer::End와 같다). 다음

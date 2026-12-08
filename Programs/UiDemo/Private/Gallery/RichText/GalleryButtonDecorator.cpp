@@ -20,7 +20,7 @@ bool GalleryButtonDecorator::Supports(const RichTextTagView& tag) const noexcept
 Result<RichTextDecoration> GalleryButtonDecorator::Decorate(Allocator&, const RichTextTagView& tag,
                                                             const FontStyle&) noexcept {
     const Optional<StringView> label = tag.Attribute("label");
-    auto button = MakeTextButton(context_, label ? *label : StringView("OK"), DefaultButtonStyle());
+    auto button = MakeTextButton(context_, label ? *label : StringView("OK"));
     if (!button) {
         return Result<RichTextDecoration>::Failure(button.Error());
     }

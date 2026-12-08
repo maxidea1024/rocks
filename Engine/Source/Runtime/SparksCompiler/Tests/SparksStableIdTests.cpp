@@ -1259,6 +1259,9 @@ TEST(SparksStableIds_ClassEventsAreFields) {
         REQUIRE(AppendBytecodeDump(dump, *module));
         CHECK(HasText(dump.View(), "  event Tapped id 00000000000000000000000000000004\n"));
         CHECK(HasText(dump.View(), " id 00000000000000000000000000000003\n"));
+        // 형식 16: 매개변수 이름(엔진 schema 이름 — 13장 d2c1).
+        CHECK(HasText(dump.View(), " params \"count\" id 00000000000000000000000000000003\n"));
+        CHECK(module->events[door.firstEvent + 1].parameters == NoBytecodeIndex);
 
         // 파일 왕복이 ID를 그대로 싣는다.
         Array<uint8> bytes(allocator);
@@ -1296,6 +1299,12 @@ TEST(SparksStableIds_ClassEventsAreFields) {
         CHECK(rejects(
             [&](BytecodeModule& m) noexcept { m.events[first + 1].id = m.events[first].id; }));
         CHECK(!rejects([&](BytecodeModule& m) noexcept { m.events[first].id.low = 9; }));
+        // 인자와 매개변수 이름은 함께 있거나 함께 없다.
+        CHECK(rejects(
+            [&](BytecodeModule& m) noexcept { m.events[first].parameters = NoBytecodeIndex; }));
+        CHECK(rejects([&](BytecodeModule& m) noexcept {
+            m.events[first + 1].parameters = m.events[first].arguments;
+        }));
         // 같은 클래스 안에서 앞선 쪽이 필드여도(필드에 이벤트 ID) 거부한다.
         CHECK(rejects([&](BytecodeModule& m) noexcept {
             m.classFields[m.classes[0].firstField].id = m.events[first + 1].id;

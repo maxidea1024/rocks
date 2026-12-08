@@ -49,6 +49,7 @@ class SkinningMatrixHistory {
     Span<SkinningMatrix> Current() noexcept;              // 이번 프레임 값을 채운다(ComputeSkinningMatrices의 out)
     void EndFrame() noexcept;                             // 이전이 쓸 수 없으면 현재를 이전으로 복사
     void InvalidatePrevious() noexcept;                   // 순간 이동·재생 시작 — 다음 EndFrame까지의 이전 = 현재
+    Span<SkinningMatrix> RewritePrevious() noexcept;      // BeginFrame–EndFrame 사이: 이전을 다시 쓴다(UE UpdatePrevious)
     Span<const SkinningMatrix> Current() const noexcept;
     Span<const SkinningMatrix> Previous() const noexcept;
 };
@@ -56,7 +57,7 @@ class SkinningMatrixHistory {
 
 - UE는 이전 본 행렬 버퍼와 revision을 두고(`FSkeletalMeshObjectGPUSkin`), 이전 revision이 바로 앞이 아니면(`GPUSkinVertexFactory.h:375` — 차이 > 1) 현재를 쓰고, bone map이 바뀌면 현재를 복사한다(`CopyPreviousTransforms`). Rocks: 이전은 첫 프레임이 아니고, 본 수·`layoutKey`(호출자가 메시·LOD bone map마다 다른 값 — LOD 바꿈이면 바뀐다)가 지난 프레임과 같고, frame이 지난 frame + 1(갱신을 건너뛴 컴포넌트 — UE 갱신 주기 낮춤의 `DuplicateCurrentToPrevious`)이고, 무효 요청이 없을 때만 쓴다.
 - `InvalidatePrevious`는 다음 `EndFrame`까지 남는다(게임플레이 순간 이동은 애니메이션 프레임 앞에서 일어난다).
-- UE `UpdatePrevious`(render state 재생성·한 프레임 여러 번 갱신 때 이전 component 변환·이전 visibility로 이전 행렬을 다시 계산 — `SkinnedMeshComponent.cpp:1166·1343`, `SkeletalRender.cpp:579–585`)는 이전 pose를 들고 있는 CM7이 맡는다. 그때 이전 칸에 쓰는 통로를 이 클래스에 더한다.
+- UE `UpdatePrevious`(render state 재생성·한 프레임 여러 번 갱신 때 이전 component 변환·이전 visibility로 이전 행렬을 다시 계산 — `SkinnedMeshComponent.cpp:1166·1343`, `SkeletalRender.cpp:579–585`)는 이전 pose를 들고 있는 CM7이 맡는다. 통로는 `RewritePrevious()`다: `BeginFrame`과 `EndFrame` 사이에서만 부르고(계약 — assert), 이전을 현재 길이로 맞춰(BeginFrame이 용량을 잡았다 — 할당하지 않는다) 쓸 Span을 주고 이전을 쓸 수 있다고 표시한다(`EndFrame`이 현재로 덮지 않는다). 호출자는 이전 pose로 `ComputeSkinningMatrices`를 그 Span에 부른다. 무효 요청이 있으면 빈 Span이다(이번 프레임 이전 = 현재 — UE 큐 끝이 `ClearMotionVector`면 이전을 다시 쓰지 않는다, `SkinnedMeshComponent.cpp:1159`).
 - 렌더러에는 `Current()`·`Previous()`를 같은 길이로 넘긴다(R18 — 같은 버퍼의 다른 구간).
 - 할당 실패(`BeginFrame`)면 그 오류이고 현재·이전은 그대로다(돌리기 전에 용량을 확보한다).
 

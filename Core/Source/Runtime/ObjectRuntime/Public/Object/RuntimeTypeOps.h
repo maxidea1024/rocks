@@ -1077,10 +1077,12 @@ struct EventSubscriber {
 };
 
 // 리플렉션 이벤트 필드 하나의 연산이다(Docs/Design/EventReflection.ko.md ED16 — 필드 형식
-// Event<Args...>). 모든 thunk는 publisher(이벤트 필드를 가진 객체 — Alive여야 한다)를 해석하고
-// 그 Registry 오류(WrongThread·WrongContext·StaleHandle·Destroyed·TypeMismatch·Busy·
-// ShuttingDown)를 그대로 돌려준다: 바꾸는 연산은 쓰기 Borrow(ResolveForWrite — encode 고정 중이면
-// Busy), 발행은 읽기 Borrow다. 생성 코드와 손으로 만든 함수표 모두
+// Event<Args...>, 또는 host가 형식 없이 담는 이벤트 — FrameEvent, ScriptRuntime 13장 d2-D2). 모든
+// thunk는 첫 인자로 자기 연산표(self — context를 읽는다)를 받는다: `ops.bind(ops, registry, ...)`.
+// 모든 thunk는 publisher(이벤트 필드를 가진 객체 — Alive여야 한다)를 해석하고 그 Registry
+// 오류(WrongThread·WrongContext·StaleHandle·Destroyed·TypeMismatch·Busy· ShuttingDown)를 그대로
+// 돌려준다: 바꾸는 연산은 쓰기 Borrow(ResolveForWrite — encode 고정 중이면 Busy), 발행은 읽기
+// Borrow다. 생성 코드와 손으로 만든 함수표 모두
 // detail::MakeEventOps<&Class::member>(fieldId)(Object/EventOps.h)로 만든다 — thunk는 발행자
 // 클래스 모듈 image에 있고 RuntimeTypeOps::module이 코드 수명을 지킨다. 파괴 요청 뒤에는 연산표로
 // 지우지 않는다: 논리 파괴의 정리가 RequestDestroy 전에 비우고(ED8), 그 뒤에는 발행할 수 없으며
@@ -1118,38 +1120,52 @@ struct EventSubscriber {
 //   소멸한다. 칸 배치는 FieldSchema::eventParameters의 offset이고 BindingFrame<Args...>와 같다
 //   (ED17). parameters는 칸마다 값 연산이다(FunctionCall 쓰기·읽기와 같은 RuntimeParameterOps).
 // - frameLayout: 발행 frame의 기대 배치(FunctionSignatureMatches에 넘겨 바인딩 후보 함수를 거른다 —
-//   에디터 목록). 정적 저장소라 연산표와 수명이 같다.
+//   에디터 목록). 생성 코드는 정적 저장소, host는 클래스 레코드다(context와 같은 수명 — 등록은
+//   포인터를 그대로 복사하고 digest·error 칸을 확인한다).
 struct RuntimeEventOps {
     Guid fieldId{};
-    Result<DelegateHandle> (*bind)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle publisher, ObjectHandle target,
-                                   Guid functionId) noexcept = nullptr;
-    Result<void> (*unbind)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           ObjectHandle publisher, DelegateHandle handle) noexcept = nullptr;
-    Result<void> (*unbindFunction)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle publisher, ObjectHandle target,
-                                   Guid functionId) noexcept = nullptr;
-    Result<usize> (*unbindAll)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle publisher, ObjectHandle target) noexcept = nullptr;
-    Result<void> (*clear)(ObjectRegistry& registry, const ObjectAccessContext& access,
+    // thunk 문맥이다(ScriptRuntime 13장 d2-D2 — 객체 밖 필드 XF-D4와 같은 방법). 생성 thunk는 쓰지
+    // 않는다(null). host 연산표는 이벤트마다 자기 항목을 가리킨다. 가리키는 저장소(와 host
+    // frameLayout)는 그 타입 레코드가 retire될 때까지 살아야 한다 — 교체(RegisterRevision) 뒤에도
+    // 옛 레코드의 lease가 남아 있으면 옛 연산표가 불린다(ExternalFieldStorage 6절 교체 뒤 문맥과
+    // 같다).
+    const void* context = nullptr;
+    Result<DelegateHandle> (*bind)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle publisher,
+                                   ObjectHandle target, Guid functionId) noexcept = nullptr;
+    Result<void> (*unbind)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                           const ObjectAccessContext& access, ObjectHandle publisher,
+                           DelegateHandle handle) noexcept = nullptr;
+    Result<void> (*unbindFunction)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle publisher,
+                                   ObjectHandle target, Guid functionId) noexcept = nullptr;
+    Result<usize> (*unbindAll)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                               const ObjectAccessContext& access, ObjectHandle publisher,
+                               ObjectHandle target) noexcept = nullptr;
+    Result<void> (*clear)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                          const ObjectAccessContext& access,
                           ObjectHandle publisher) noexcept = nullptr;
-    Result<usize> (*compact)(ObjectRegistry& registry, const ObjectAccessContext& access,
+    Result<usize> (*compact)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                             const ObjectAccessContext& access,
                              ObjectHandle publisher) noexcept = nullptr;
-    Result<DelegateHandle> (*subscribe)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                        ObjectHandle publisher,
+    Result<DelegateHandle> (*subscribe)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access, ObjectHandle publisher,
                                         EventSubscriber subscriber) noexcept = nullptr;
-    Result<void> (*unsubscribe)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                ObjectHandle publisher, DelegateHandle handle) noexcept = nullptr;
-    Result<void> (*bindings)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                             ObjectHandle publisher, EventBindingVisitor visitor,
-                             void* user) noexcept = nullptr;
-    Result<void> (*keepUnresolved)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle publisher, ObjectHandle target,
-                                   Guid functionId) noexcept = nullptr;
-    Result<void> (*broadcastFromFrame)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       ObjectHandle publisher, void* frame) noexcept = nullptr;
-    Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
-    void (*destroy)(void* frame) noexcept = nullptr;
+    Result<void> (*unsubscribe)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                const ObjectAccessContext& access, ObjectHandle publisher,
+                                DelegateHandle handle) noexcept = nullptr;
+    Result<void> (*bindings)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                             const ObjectAccessContext& access, ObjectHandle publisher,
+                             EventBindingVisitor visitor, void* user) noexcept = nullptr;
+    Result<void> (*keepUnresolved)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                   const ObjectAccessContext& access, ObjectHandle publisher,
+                                   ObjectHandle target, Guid functionId) noexcept = nullptr;
+    Result<void> (*broadcastFromFrame)(const RuntimeEventOps& self, ObjectRegistry& registry,
+                                       const ObjectAccessContext& access, ObjectHandle publisher,
+                                       void* frame) noexcept = nullptr;
+    Result<void> (*construct)(const RuntimeEventOps& self, void* frame,
+                              Allocator& allocator) noexcept = nullptr;
+    void (*destroy)(const RuntimeEventOps& self, void* frame) noexcept = nullptr;
     Span<const RuntimeParameterOps> parameters{};
     uint32 frameSize = 0;
     uint32 frameAlignment = 0;

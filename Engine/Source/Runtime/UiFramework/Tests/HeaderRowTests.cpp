@@ -241,4 +241,100 @@ TEST(UiFramework_HeaderRowBoundaryResizesOnlyTheColumnBeforeIt) {
     app.SetRoot({});
 }
 
+TEST(UiFramework_HeaderRowBoundaryDoubleClickFitsColumnToContent) {
+    // 경계 두 번 누르기는 질의한 데이터 폭(화면 밖 행 포함 — 질의가 정한다)과 머리 글자 폭 중 큰
+    // 쪽으로 앞 열을 맞춘다. 정렬은 바뀌지 않고, 손으로 바꾼 뒤 다시 하면 같은 폭으로 돌아오며,
+    // 질의가 실패하면 폭을 그대로 둔다(Docs/Design/UiToolkit 26.5절 — UE SHeaderRow 열 맞춤).
+    constexpr float ContentWidth = 90.0f;
+    constexpr float NarrowContentWidth = 4.0f;
+    constexpr float ManualDrag = 40.0f;
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize, SplitterResizeMode::Independent));
+    REQUIRE(header.AddColumn({.id = "Name",
+                              .label = Text::FromValue("Name"),
+                              .sizing = HeaderColumnSizing::Manual,
+                              .width = 150}));
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .sizing = HeaderColumnSizing::Manual,
+                              .width = 100}));
+    REQUIRE(header.SetSortMode(0, ColumnSortMode::Ascending));
+    usize sorts = 0;
+    header.SetOnSort(HeaderRow::SortRequest::CreateLambda(
+        [&sorts](usize, ColumnSortMode) noexcept { ++sorts; }));
+    usize queries = 0;
+    float content = ContentWidth;
+    bool failQuery = false;
+    header.SetOnGetColumnContentWidth(HeaderRow::ColumnContentWidthQuery::CreateLambda(
+        [&](usize column) noexcept -> Result<float> {
+            ++queries;
+            if (failQuery) {
+                return Result<float>::Failure(ErrorCode::IoError);
+            }
+
+            return Result<float>::Success(column == 0 ? content : 0.0f);
+        }));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto layout = [&]() noexcept {
+        auto updated = app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1);
+        return static_cast<bool>(updated);
+    };
+    const auto boundary = [&]() noexcept {
+        return header.ColumnLayout(0).x + header.ColumnLayout(0).width + HeaderColumnBoundarySize +
+               1.5f;
+    };
+    const auto doubleClick = [&](float x) noexcept {
+        (void)app.RoutePointer({.type = PointerEventType::Down, .position = {x, 10}});
+        (void)app.RoutePointer({.type = PointerEventType::Up, .position = {x, 10}});
+        (void)app.RoutePointer(
+            {.type = PointerEventType::Down, .position = {x, 10}, .clickCount = 2});
+        (void)app.RoutePointer({.type = PointerEventType::Up, .position = {x, 10}});
+    };
+    REQUIRE(layout());
+    REQUIRE(HeaderNear(header.ColumnLayout(0).width, 150));
+
+    // 데이터 폭이 머리 글자보다 넓으면 데이터 폭으로 줄어든다.
+    doubleClick(boundary());
+    REQUIRE(layout());
+    CHECK(queries != 0);
+    const float fitted = header.ColumnLayout(0).width;
+    CHECK(HeaderNear(fitted, ContentWidth));
+    CHECK(HeaderNear(header.ColumnLayout(1).width, 100));
+    CHECK(sorts == 0 && header.GetSortMode(0) == ColumnSortMode::Ascending);
+
+    // 손으로 넓힌 뒤 다시 두 번 누르면 같은 폭으로 돌아온다.
+    const float press = boundary();
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down, .position = {press, 10}}));
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {press + ManualDrag, 10}});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {press + ManualDrag, 10}});
+    REQUIRE(layout());
+    CHECK(HeaderNear(header.ColumnLayout(0).width, fitted + ManualDrag));
+    doubleClick(boundary());
+    REQUIRE(layout());
+    CHECK(HeaderNear(header.ColumnLayout(0).width, fitted));
+
+    // 데이터가 머리 글자보다 좁으면 머리 글자 폭(데이터 폭보다 넓다)에 맞춘다.
+    content = NarrowContentWidth;
+    doubleClick(boundary());
+    REQUIRE(layout());
+    const float headerFit = header.ColumnLayout(0).width;
+    CHECK(headerFit > NarrowContentWidth && headerFit < fitted);
+
+    // 질의가 실패하면 폭을 그대로 둔다(Warning).
+    failQuery = true;
+    const usize asked = queries;
+    doubleClick(boundary());
+    REQUIRE(layout());
+    CHECK(queries > asked);
+    CHECK(HeaderNear(header.ColumnLayout(0).width, headerFit));
+    CHECK(sorts == 0 && header.GetSortMode(0) == ColumnSortMode::Ascending);
+    app.SetRoot({});
+}
+
 } // namespace rocks::ui

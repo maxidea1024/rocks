@@ -129,5 +129,9 @@ extern const SoundNodeType SignalBusReadNode;
 extern const SoundNodeType SignalBusWriteNode;
 extern const SoundNodeType BeatClockNode;
 extern const SoundNodeType WaveWriterNode;
+// f10e WaveTable(3.57.47절).
+extern const SoundNodeType WaveTableEvaluateNode;
+extern const SoundNodeType WaveTableBankEvaluateNode;
+extern const SoundNodeType WaveTableGetNode;
 
 } // namespace rocks::soundgraph::nodes

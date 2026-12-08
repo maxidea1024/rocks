@@ -23,7 +23,8 @@ inline constexpr float ColorPickerButtonOutlineWidth = 1.0f;
 // 바탕의 둥근 칸에 테두리 1(평소 InputOutline·올림 Hover)을 두르고, 그 안 1 px 띠를 남긴 채 견본이
 // 폭을 채운다(알파를 쓰면 Separate). 선택기는 실시간으로 반영하고 견본도
 // 따라 바뀐다. 다른 선택기 버튼을 누르면 메뉴 바깥 누름이라 앞 선택기가 닫기 규칙으로 닫힌다(한
-// 번에 하나 — UE DestroyColorPicker). Initialize를 먼저 부른다.
+// 번에 하나 — UE DestroyColorPicker). Initialize를 먼저 부른다. 버튼 모양(테두리·여백)은 이 부품이
+// 정한다 — 물려받은 SetStyle·SetThemeStyle로 준 값은 다음 스타일 변경 때 덮인다(42.7절 UWS4b2).
 //
 // 사용 예:
 //   auto button = SharedPtr<ColorPickerButton>::TryMake(allocator, allocator, shaper, platform);

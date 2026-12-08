@@ -106,6 +106,9 @@ struct AudioControlStats {
     // Debug Log 기록 중 재생 로그 링(SoundGraphLogCapacity)이 가득 차 버린 수(누계 — 3.57.44절
     // f7a2)다.
     uint64 graphLogDropped = 0;
+    // Get WaveTable From Bank가 버퍼보다 큰 bank를 섞지 못하고 floor entry를 낸 수(누계 —
+    // 3.57.47절 f10e1, 늘어날 때 Warning)다.
+    uint64 graphWaveTableUnblended = 0;
     // Send·Receive 채널 표(MaxGraphTransmitChannels)가 가득 차 잇지 못한 주소 수(누계 — 3.57.44절
     // f7b)다.
     uint64 graphTransmitRejected = 0;

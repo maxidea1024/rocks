@@ -1740,7 +1740,11 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         services.Value()->beatSceneEpoch =
             record.sceneEpoch != 0 ? record.sceneEpoch : EngineSceneEpoch;
         environment.services = services.Value().Get();
-        auto created = graph->CreateGraph(allocator_, environment, this);
+        // WaveTable bank 표도 그 스냅숏의 표다(3.57.47절 f10d3).
+        auto created = graph->CreateGraph(
+            allocator_, environment, this,
+            (record.graphReplacement.IsValid() ? *record.graphReplacement.Get() : playable)
+                .generatorWaveTableBanks);
         if (!created) {
             ReleaseGraphModulators(modulatorEntries, modulatorCount);
             Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
