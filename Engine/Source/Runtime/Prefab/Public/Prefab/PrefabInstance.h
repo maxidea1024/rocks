@@ -73,7 +73,8 @@ struct PrefabInstanceRecord {
     // SetPrefabInstanceTransform이 바꾼다).
     Transform transform;
     ObjectHandle attachParent;
-    // spawn에 준 override 집합의 사본이다(없었으면 빈 집합).
+    // spawn에 준 override 집합의 사본이다(없었으면 빈 집합 — 편집기 배치 동기화도 바꾸지 않는다,
+    // Docs/Design/Prefab 14.7절 PF5e2).
     PrefabOverrideSet overrides;
     // 원형 노드 순서의 handle이다(지운 노드·그 Outer 자손·만들지 않은 노드는 null).
     Array<ObjectHandle> nodes;
