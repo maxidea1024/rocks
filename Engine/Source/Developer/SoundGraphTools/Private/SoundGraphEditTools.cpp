@@ -1,7 +1,14 @@
 #include <SoundGraphTools/SoundGraphEditTools.h>
 
 #include <Audio/AudioFormat.h>
+#include <Core/Optional.h>
+#include <Meta/GeneratedType.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
+#include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <SoundGraph/SoundGraphRecords.generated.h>
+#include <SoundGraph/SoundGraphRecords.h>
 #include <SoundGraphTools/SoundDocumentNodeType.h>
 
 namespace rocks::soundgraph {
@@ -94,6 +101,39 @@ Result<bool> ReadFormatSide(const nodegraph::GraphReadView& view, const nodegrap
     return Result<bool>::Success(LayoutOfCount(count, side.layout));
 }
 
+// 호출 노드가 부르는 Patch id다(속성을 읽을 수 없으면 0 — OOM은 오류).
+Result<Guid> ReadPatchId(const nodegraph::GraphNode& node, Allocator& allocator) noexcept {
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, node.properties.bytes.View(), GeneratedType<SoundPatchProperties>::Schema());
+    auto patch =
+        reader ? reader.Value().ReadGuid("patch", Guid{}) : Result<Guid>::Failure(reader.Error());
+    if (!patch) {
+        return patch.Error() == ErrorCode::OutOfMemory ? Result<Guid>::Failure(patch.Error())
+                                                       : Result<Guid>::Success(Guid{});
+    }
+
+    return patch;
+}
+
+// interface 핀 목록에서 사본 속성(patch, inputs·outputs — interface 순서)을 채운다.
+Result<void> FillPatchProperties(Span<const SoundPatchInterfacePin> pins, Allocator& objects,
+                                 SoundPatchProperties& properties) noexcept {
+    for (const SoundPatchInterfacePin& pin : pins) {
+        SoundPatchPin copy(objects);
+        copy.type = static_cast<int32>(pin.type);
+        if (auto assigned = copy.name.TryAssign(pin.name); !assigned) {
+            return assigned;
+        }
+
+        Array<SoundPatchPin>& out = pin.output ? properties.outputs : properties.inputs;
+        if (auto pushed = out.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<uint32> ConnectSoundGraphFormats(const nodegraph::GraphReadView& view, Guid graph, Guid from,
@@ -161,6 +201,97 @@ Result<uint32> ConnectSoundGraphFormats(const nodegraph::GraphReadView& view, Gu
     }
 
     return Result<uint32>::Success(added);
+}
+
+Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
+                                         const SoundGraphPatchProvider& provider,
+                                         const SoundGraphCatalog& catalog, NamePool& names,
+                                         ObjectRegistry& registry,
+                                         const ObjectAccessContext& access, Allocator& allocator,
+                                         nodegraph::GraphCommandList& list,
+                                         SoundPatchRefreshResult& result) noexcept {
+    result = SoundPatchRefreshResult{};
+    auto patchName = names.TryIntern(SoundPatchNodeTypeName);
+    if (!patchName) {
+        return Result<void>::Failure(patchName.Error());
+    }
+
+    Optional<TypeLease> lease;
+    Array<SoundPatchInterfacePin> pins(allocator);
+    Array<SoundPatchInterfaceProblem> problems(allocator);
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type != patchName.Value()) {
+                continue;
+            }
+
+            auto patch = ReadPatchId(node, allocator);
+            if (!patch) {
+                return Result<void>::Failure(patch.Error());
+            }
+
+            const SoundGraphPatchSource* source =
+                patch.Value() != Guid{} ? provider.Find(patch.Value()) : nullptr;
+            if (source == nullptr || source->document == nullptr) {
+                ++result.missing;
+                continue;
+            }
+
+            auto collected = CollectSoundGraphPatchInterface(*source->document, catalog, names,
+                                                             allocator, pins, problems);
+            if (!collected && collected.Error() != ErrorCode::InvalidArgument) {
+                return collected;
+            }
+
+            if (!collected || !problems.IsEmpty()) {
+                ++result.skipped;
+                continue;
+            }
+
+            if (!lease.HasValue()) {
+                auto acquired = registry.Types().AcquireValueType(
+                    GeneratedType<SoundPatchProperties>::Id(), TypeKind::Struct);
+                if (!acquired) {
+                    return Result<void>::Failure(acquired.Error());
+                }
+
+                lease.Emplace(Move(acquired.Value()));
+            }
+
+            SoundPatchProperties properties(registry.ObjectAllocator());
+            properties.patch = patch.Value();
+            if (auto filled =
+                    FillPatchProperties(pins.View(), registry.ObjectAllocator(), properties);
+                !filled) {
+                return filled;
+            }
+
+            auto saved = SaveStructRecord(allocator, registry, access, *lease, &properties);
+            if (!saved) {
+                return Result<void>::Failure(saved.Error());
+            }
+
+            const Span<const uint8> current = node.properties.bytes.View();
+            const Span<const uint8> next = saved.Value().View();
+            bool same = current.Size() == next.Size();
+            for (usize index = 0; same && index < next.Size(); ++index) {
+                same = current[index] == next[index];
+            }
+
+            if (same) {
+                ++result.unchanged;
+                continue;
+            }
+
+            if (auto set = list.SetNodeProperties(graph.id, node.id, next); !set) {
+                return set;
+            }
+
+            ++result.updated;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::soundgraph

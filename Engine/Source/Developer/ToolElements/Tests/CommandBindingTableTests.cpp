@@ -1,6 +1,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
@@ -319,6 +323,50 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     REQUIRE(bench.Click(*ok));
     CHECK(!bench.bindings.DiffersFromDefault(*bench.set.Find(FindCommand)));
     bench.app.Shutdown();
+}
+
+// 단축키 칸·표 여백은 테마 키를 따른다(Docs/Design/UiToolkit 42.7절 UWS3a2) — 표는 값이 바뀌면
+// 다음 프레임에 행을 다시 짓는다.
+TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(shaper && table && registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    ChordBench bench(allocator);
+    bench.app.SetStyleRegistry(registry.Value());
+    // ToolElements 앱처럼 EditorStyle을 활성 집합으로 쓴다(키는 EditorStyle 몫).
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    const CommandBindingTable::CommandRow* save = table.Value()->FindRow(SaveCommand);
+    REQUIRE(save && save->line && save->primary);
+    CHECK(save->line->GetSlotPlacement()->padding ==
+          DefaultMetricValue(CommandBindingTableRowPaddingMetric));
+    CHECK(save->primary->GetSlotPlacement()->padding ==
+          DefaultMetricValue(CommandBindingTableChordGapMetric));
+    CHECK(save->primary->ClearButton()->GetSlotPlacement()->padding ==
+          DefaultMetricValue(ChordEditBoxClearPaddingMetric));
+    const float chordHeight = save->primary->GetDesiredSize().y;
+    const Vec4 box = DefaultMetricValue(ChordEditBoxPaddingMetric);
+    REQUIRE(editor->Set<Vec4>(CommandBindingTableRowPaddingMetric.name, Vec4(5, 2, 5, 2)));
+    REQUIRE(editor->Set<Vec4>(CommandBindingTableChordGapMetric.name, Vec4(2, 0, 10, 0)));
+    REQUIRE(editor->Set<Vec4>(ChordEditBoxClearPaddingMetric.name, Vec4(3, 0, 3, 0)));
+    REQUIRE(editor->Set<Vec4>(ChordEditBoxPaddingMetric.name,
+                              Vec4(box.x, box.y + 1, box.z, box.w + 1)));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    save = table.Value()->FindRow(SaveCommand);
+    REQUIRE(save && save->line && save->primary);
+    CHECK(save->line->GetSlotPlacement()->padding == Vec4(5, 2, 5, 2));
+    CHECK(save->primary->GetSlotPlacement()->padding == Vec4(2, 0, 10, 0));
+    CHECK(save->primary->ClearButton()->GetSlotPlacement()->padding == Vec4(3, 0, 3, 0));
+    // 칸 바탕 위·아래 여백 +1씩은 칸 높이 +2다.
+    CHECK(save->primary->GetDesiredSize().y == chordHeight + 2);
 }
 
 } // namespace rocks::ui

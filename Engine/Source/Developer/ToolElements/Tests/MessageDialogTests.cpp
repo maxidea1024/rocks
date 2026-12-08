@@ -273,21 +273,33 @@ TEST(ToolElements_MessageDialogInitializeFailures) {
     REQUIRE(fresh.Value()->Initialize({}));
 }
 
+// 단추 격자가 제 폭을 받는 시험 화면이다.
+inline constexpr Vec2 MessageDialogTestViewport{800, 600};
+
 // 메시지 대화상자는 자기 키("MessageDialog.*")를 따른다(Docs/Design/UiToolkit 42.7절 UWS3a1).
 TEST(ToolElements_MessageDialogSpacingFollowsTheme) {
     BasicsBench bench;
     bench.shaper = MakeShaper(bench.allocator);
     auto registry = CreateStandardStyleRegistry(bench.allocator);
     REQUIRE(bench.shaper && registry);
-    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
-    REQUIRE(core);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
     bench.app.SetStyleRegistry(registry.Value());
+    // ToolElements 앱처럼 EditorStyle을 활성 집합으로 쓴다(키는 EditorStyle 몫).
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
     Allocator& allocator = bench.allocator;
     auto dialog = SharedPtr<MessageDialog>::TryMake(allocator, allocator, bench.shaper, Platform{});
     REQUIRE(dialog);
     REQUIRE(dialog.Value()->Initialize(
         {.type = AppMessageType::YesNoYesAllNoAll, .message = Loc("Test.Message", "Delete it?")}));
+    // 기본 시험 화면(EditorBasicsViewport)은 단추 격자를 폭 0으로 누르므로 넓은 화면으로 돈다.
+    const auto wideFrame = [&bench]() noexcept {
+        bench.app.BeginFrame();
+        return static_cast<bool>(
+            bench.app.UpdatePaintCache(Geometry::Root(MessageDialogTestViewport, {}), 1));
+    };
     REQUIRE(bench.Make(dialog.Value()));
+    REQUIRE(wideFrame());
     CHECK(dialog.Value()->GetPadding() == DefaultMetricValue(MessageDialogPaddingMetric));
     const float copyPadding = DefaultMetricValue(MessageDialogCopyButtonPaddingMetric);
     CHECK(dialog.Value()->CopyButton()->GetContentPadding() == UniformMetricPadding(copyPadding));
@@ -299,14 +311,33 @@ TEST(ToolElements_MessageDialogSpacingFollowsTheme) {
         return left(*dialog.Value()->ApplyToAllCheckBox()) - left(copy) - copy.GetGeometry().size.x;
     };
     CHECK(applyGap() == DefaultMetricValue(MessageDialogApplyToAllGapMetric));
-    REQUIRE(core->Set<Vec4>(MessageDialogPaddingMetric.name, Vec4(9, 9, 9, 9)));
-    REQUIRE(core->Set<float>(MessageDialogCopyButtonPaddingMetric.name, copyPadding + 1));
-    REQUIRE(core->Set<float>(MessageDialogApplyToAllGapMetric.name, 7.0f));
-    REQUIRE(bench.Frame());
+    // 같은 폭 단추 격자는 칸마다 앞 여백 "CustomDialog.ButtonGap"을 둔다 — 단추가 칸을 채우므로
+    // 단추 사이 빈 곳이 그 값이다.
+    const auto buttonGap = [&]() noexcept {
+        const Element& first = *dialog.Value()->ButtonAt(0);
+        return left(*dialog.Value()->ButtonAt(1)) - left(first) - first.GetGeometry().size.x;
+    };
+    CHECK(buttonGap() == DefaultMetricValue(CustomDialogButtonGapMetric));
+    const float height = dialog.Value()->GetDesiredSize().y;
+    const Vec4 area = DefaultMetricValue(MessageDialogButtonAreaPaddingMetric);
+    const Vec4 content = DefaultMetricValue(MessageDialogContentAreaPaddingMetric);
+    REQUIRE(editor->Set<Vec4>(MessageDialogPaddingMetric.name, Vec4(9, 9, 9, 9)));
+    REQUIRE(editor->Set<Vec4>(MessageDialogButtonAreaPaddingMetric.name,
+                              Vec4(area.x, area.y + 3, area.z, area.w)));
+    REQUIRE(editor->Set<Vec4>(MessageDialogContentAreaPaddingMetric.name,
+                              Vec4(content.x, content.y + 2, content.z, content.w)));
+    REQUIRE(editor->Set<float>(CustomDialogButtonGapMetric.name, 11.0f));
+    REQUIRE(editor->Set<float>(MessageDialogCopyButtonPaddingMetric.name, copyPadding + 1));
+    REQUIRE(editor->Set<float>(MessageDialogApplyToAllGapMetric.name, 7.0f));
+    REQUIRE(wideFrame());
     CHECK(dialog.Value()->GetPadding() == Vec4(9, 9, 9, 9));
     CHECK(dialog.Value()->CopyButton()->GetContentPadding() ==
           UniformMetricPadding(copyPadding + 1));
     CHECK(applyGap() == 7.0f);
+    CHECK(buttonGap() == 11.0f);
+    // 바탕 위·아래 16 → 9는 높이 −14, 단추 줄 위 +3, 내용 위 +2다.
+    const float defaultPadding = DefaultMetricValue(MessageDialogPaddingMetric).y;
+    CHECK(dialog.Value()->GetDesiredSize().y == height - 2 * (defaultPadding - 9) + 3 + 2);
 }
 
 } // namespace rocks::ui

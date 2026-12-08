@@ -18,6 +18,7 @@ public sealed class SoundGraphTools : EngineModuleRules
     // registry, flattening and property record reading. AssetCooker: the SoundGraph cook processor (section 3.57.18).
     protected override string[] PublicDependencies => ["SoundGraph", "NodeGraph", "AssetCooker"];
 
-    // ContentHashing: deterministic ids of expanded patch nodes (DeriveGuid, section 3.57.46).
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing: deterministic ids of expanded patch nodes (DeriveGuid, section 3.57.46). ObjectSerialization: node property
+    // records written by the editing helpers (RefreshSoundGraphPatchNodes, section 3.57.46 f9b3).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
 }
