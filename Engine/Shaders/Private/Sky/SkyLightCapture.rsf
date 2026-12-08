@@ -13,7 +13,8 @@
 // 같은 CS를 돌리고, 아래 두 CS를 더한다.
 // - ReflectionCaptureFaceCompute: capture face view의 장면 색을 capture cube face mip 0에 쓴다(UE
 //   CopySceneColorToCubeFaceColorPS + PremultiplyCubeMipAlpha — half 범위로 자르고, sky light가 있으면 α = 1 −
-//   smoothstep(0.8 D, D, 거리), rgb × α).
+//   smoothstep(0.8 D, D, 거리), rgb × α). 장면 capture sky light(30.3절 RS7b5c2)도 이 CS로 sky capture cube에
+//   옮긴다(α 1, 아래 반구 lerp — UE SkyLightCaptureParameters.x 0).
 // - ReflectionCaptureCopyCompute: cube array를 키울 때 옛 배열 mip 하나의 층을 새 배열로 복사한다.
 // 지정 cube(30.3절 RS7b5b)는 capture CS 대신 아래 CS가 capture cube mip 0을 채우고 이후 단계는 같다.
 // - SkyCubemapCopyCompute: UE CopyCubemapToCubeFaceColorPS — 방향을 Z축으로 돌려 원본 cube mip 0을 bilinear로 표본하고,
@@ -322,8 +323,18 @@ void ReflectionCaptureFaceCompute(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
-    const float3 color = clamp(captureSceneColor.Load(int3(id.xy, 0)).rgb, -ReflectionCaptureHalfMax,
-                               ReflectionCaptureHalfMax);
+    float3 color = clamp(captureSceneColor.Load(int3(id.xy, 0)).rgb, -ReflectionCaptureHalfMax,
+                         ReflectionCaptureHalfMax);
+    // 장면 capture sky(30.3절 RS7b5c2 — UE SkyLightCaptureParameters.x 0)는 아래 반구를 덮는다(비율이
+    // 음수면 덮지 않음 — 반사 capture는 −1). 방향은 face texel 방향이다.
+    const float coverage = SkyLightPass.lowerHemisphere.w;
+    if (coverage >= 0.0) {
+        const float2 faceUv = (float2(id.xy) + 0.5) / float(size) * 2.0 - 1.0;
+        if (SkyCubemapVector(faceUv, (uint)SkyLightPass.reflection.x).z < 0.0) {
+            color = lerp(color, SkyLightPass.lowerHemisphere.rgb, saturate(coverage));
+        }
+    }
+
     float alpha = 1.0;
     if (SkyLightPass.reflection.z > 0.5) {
         // 픽셀까지 거리다: 90° face(tan 반각 1), reversed-Z 무한 원평면(view z = near ÷ device z, 0이면 하늘).
