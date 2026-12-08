@@ -301,6 +301,21 @@ ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
                                                        const SpawnPrefabParams& params,
                                                        AssetDiagnostic* failure = nullptr) noexcept;
 
+// lease(대표 PrefabAsset의 상주 lease)의 해석된 원형을 PrefabWorld 캐시에서 얻는다(SpawnPrefab과
+// 같은 조회와 구성 검사 — spawn 전에 원형 revision을 보거나 배치 원형을 공급할 때,
+// Docs/Design/Prefab/ 11-Pf5Placement.ko.md 14.7절 PF5e3). failure는 들어올 때 비운다. Game 스레드.
+//
+// 사용 예:
+//   auto archetype = GetLeasedPrefabArchetype(prefabs, lease);
+//   if (archetype) { const ContentHash revision = archetype.Value()->ResolvedRevision(); }
+//
+// 오류(failure 진단): 편집기 형태(AssetManager 없음) Unsupported, 대표 에셋이 PrefabAsset 아님
+// TypeMismatch, lease 회수·다른 AssetManager StaleHandle, 원형 조회의 오류(GetPrefabArchetype — 그
+// 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+GetLeasedPrefabArchetype(PrefabWorld& prefabs, const AssetLease& lease,
+                         AssetDiagnostic* failure = nullptr) noexcept;
+
 // 같은 원형의 인스턴스 여럿을 spawn한다(12.5절). 노드 합이 MaxPrefabInstanceNodes를 넘지 않게
 // 묶음을 나눠 묶음마다 Commit 한 번이다. out은 비운 뒤 인스턴스 순서로 채운다. 인자 검사는 모든
 // 인스턴스를 먼저 본다(instanceGuid 중복 InvalidArgument). 한 묶음이 실패하면 앞 묶음의 결과를

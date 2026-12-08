@@ -216,7 +216,7 @@ TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
     attached.instanceGuid = FirstInstance;
     attached.tracked = true;
     attached.attachParent = holderRoot;
-    auto spawned = SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached);
+    auto spawned = SpawnPrefabArchetype(*side.prefabs, archetype.Value().archetype, attached);
     REQUIRE(spawned);
     CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
     PrefabPlacement captured(scene.env.allocator);
@@ -503,7 +503,7 @@ TEST(PrefabPlacement_SyncAllOrNothing) {
     attached.instanceGuid = SecondInstance;
     attached.tracked = true;
     attached.attachParent = attachable.Value();
-    REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached));
+    REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value().archetype, attached));
     // 편집기 sync 자체: 앞 원소가 든 out에 앞 인스턴스를 기록한 뒤 두 번째가 실패해도 out은
     // 그대로다.
     Array<InstancedStruct<>> preview(scene.env.allocator);

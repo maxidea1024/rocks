@@ -315,7 +315,7 @@ struct EditorSide {
         const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(source);
         auto archetype = archetypes.resolve(FixedId(asset), nullptr, archetypes.user);
         CHECK(archetype);
-        return archetype ? archetype.Value()->ResolvedRevision() : ContentHash{};
+        return archetype ? archetype.Value().archetype->ResolvedRevision() : ContentHash{};
     }
 
     // 배치 기록 하나를 만든다(지금 원형 revision).
