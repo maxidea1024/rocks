@@ -51,7 +51,10 @@ public:
 
     // OnFinished에서 끝나는 소리다(UE 새 MetaSound Source 기본 OneShot). 거짓이면 Stop까지 도는
     // loop 그래프다(가상화 대상 — 3.57.8절).
-    ROCKS_PROPERTY() bool oneShot = true;
+    ROCKS_PROPERTY(Edit, Category = "Sound",
+                   Help = "The sound ends when the graph triggers On Finished. When off, the graph "
+                          "loops until stopped.")
+    bool oneShot = true;
 
     // --- 편집 문서 ---
 
