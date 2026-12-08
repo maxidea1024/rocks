@@ -168,6 +168,11 @@ struct PrefabOverrideIssue {
     Guid node;
 };
 
+// issues를 (종류, 코드)마다 Warning 로그 한 줄(개수와 첫 노드)로 남긴다(issues 받을 곳이 null인
+// spawn·수집의 진단 — 13.6절). asset은 로그의 원형이다. 어느 스레드에서나 부른다.
+ROCKS_PREFAB_API void LogPrefabOverrideIssues(AssetId asset,
+                                              Span<const PrefabOverrideIssue> issues) noexcept;
+
 // 인스턴스 하나의 spawn 인자다.
 struct SpawnPrefabParams {
     // 들어갈 Level이다(이 World의 살아 있는 Level).

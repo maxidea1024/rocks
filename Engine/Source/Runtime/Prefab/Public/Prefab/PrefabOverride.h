@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Meta/TypeSchema.h>
 
 // 프리팹 인스턴스 override 집합 형식이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.3절 PF4c — UE
 // 인스턴스 property override·추가·삭제 컴포넌트 대응). 원형과 다른 값(단위 경로 + 값), Map·Set key
@@ -140,6 +141,24 @@ struct PrefabOverrideSet {
     ROCKS_PROPERTY(MaxElements = 65536) Array<uint32> removed;
     ROCKS_PROPERTY(MaxElements = 65536) Array<PrefabTypeVersion> typeVersions;
 };
+
+// spawn이 원형 값을 쓰지 않는 필드 플래그다(복제 제외 — Prefab 3.3절 7항). 그 필드는 override
+// 단위가 아니다(P4-D10 — 적용은 거부, 수집은 건너뛴다).
+inline constexpr uint32 PrefabSpawnSkippedFlags =
+    static_cast<uint32>(FieldFlags::DuplicateTransient) |
+    static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
+
+// key 단위 Map의 값 종류인지다(13.6.1절 — Registry 없이 wire에서 단일 값을 만들 수 있는 Bool·정수
+// 8종·Enum·Float32·Float64·Guid·AssetId·Utf8String). 어느 스레드에서나 부른다.
+ROCKS_PREFAB_API bool IsPrefabKeyedMapValueKind(ValueKind kind) noexcept;
+
+// field가 key 단위 필드인지다(P4-D8 — Set, 또는 값 종류가 IsPrefabKeyedMapValueKind인 Map). Map
+// 키·Set 원소는 스키마 규칙상 강한·weak 참조가 될 수 없으므로 key는 늘 PathKey 정규형이다. 그 밖의
+// Set·Map(값 struct Map·ObjectRefMap)은 필드 통째 값 항목이다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   if (IsPrefabKeyField(field)) { /* key 항목으로 기록 */ }
+ROCKS_PREFAB_API bool IsPrefabKeyField(const FieldSchema& field) noexcept;
 
 // 검증할 집합의 출처다(오류 코드를 고른다).
 enum class PrefabOverrideSource : uint8 {

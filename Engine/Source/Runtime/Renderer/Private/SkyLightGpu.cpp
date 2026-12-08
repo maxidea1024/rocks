@@ -578,6 +578,30 @@ AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
         SkyLightCaptureOutputs{capture.Value(), convolved.Value(), irradiance.Value()});
 }
 
+Result<GraphTexture> CreateReflectionCaptureBlackArray(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCubeArray;
+    desc.width = 1;
+    desc.height = 1;
+    desc.arraySize = 1;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "ReflectionCaptureBlackArray");
+    if (!texture) {
+        return SkyGraphFailure<GraphTexture>("reflection black array", texture.Error());
+    }
+
+    const uint16 black[CubeFaceCount * 4] = {};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(black), sizeof(black)));
+        !uploaded) {
+        return SkyGraphFailure<GraphTexture>("reflection black array", uploaded.Error());
+    }
+
+    return texture;
+}
+
 Result<GraphTexture> CreateReflectionCaptureScratch(RenderGraph& graph, uint32 size) noexcept {
     if (!ValidSkyCubeSize(size, "reflection capture")) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);

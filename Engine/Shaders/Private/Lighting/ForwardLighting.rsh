@@ -18,6 +18,8 @@
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+#define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
+#define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
@@ -59,6 +61,8 @@ float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface) {
     }
 
     const float roughness = reflectionCaptureParameters.x != 0u ? 1.0 : saturate(surface.roughness);
+    const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
     return ForwardSkyLighting(inputs.pixelNormal, inputs.cameraVector, shading.diffuseColor, shading.f0,
-                              surface.baseColor, roughness, saturate(surface.ambientOcclusion));
+                              surface.baseColor, roughness, saturate(surface.ambientOcclusion),
+                              inputs.translatedWorldPosition, inputs.svPosition, viewDepth);
 }

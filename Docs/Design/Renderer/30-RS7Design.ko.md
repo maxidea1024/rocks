@@ -74,7 +74,7 @@ UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::A
   - capture 재사용 비교에서 색(색 × 세기)을 뺀다 — 셰이딩 상수에만 들어가므로 세기 애니메이션이 다시 찍지 않는다.
   - 시험 보강: specular 항만으로 허용의 두 배를 넘는 픽셀이 10% 이상이어야 한다(cube·off-specular·EnvBRDF 오류가 diffuse에 묻히지 않게), 시험 수치(유전체 F0 0.08, F90 50, 가시 1%)는 이름 있는 상수다.
 
-### 30.3 RS7b — 반사 capture(개정 106–110)
+### 30.3 RS7b — 반사 capture(개정 106–111)
 
 UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/ReflectionEnvironment.cpp`, `SH/ReflectionEnvironmentComposite.ush` — 이하 RCO, `SH/ReflectionEnvironmentShared.ush` — 이하 RES, `R/RendererScene.cpp:5035–5195` `UpdateReflectionSceneData`, `EN/Private/Components/ReflectionCaptureComponent.cpp:1364–1470` — 이하 RCC)를 옮긴다. UE는 편집기가 구운 cube를 적재하고, 실행 중 capture는 `runtimeCapture` 켬일 때만이다. Rocks는 bake가 없으므로(RS7e·계획 14.10절) **모든 CapturedScene capture를 실행 중에 찍는다** — 장면에 들어오거나 값이 바뀌면 찍고, 결과는 다음 변경까지 이어 쓴다. 나눔: **RS7b1** 데이터·변환·CPU 참조, **RS7b2** capture 파이프라인(capture view·cube array), **RS7b3** 셰이딩(grid 배정·두 경로·투명 합성), **RS7b4** 시험·월드 화면, **RS7b5** SpecifiedCubemap(sky light·capture)과 CapturedScene sky light의 장면 몫.
 
@@ -127,3 +127,9 @@ UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/Reflec
   - GPU: 개수·scan·쓰기 CS가 가상 셀을 돌고(`LightGrid.counts.w` = capture 수 — 가상 셀 c ≥ 셀 수는 capture 항목, 목록 index는 capture 번호), local이 0이어도 capture가 있으면 grid를 만든다. `DirectLighting.rsh`의 목록 시작은 머리 전체(가상 셀) 뒤다.
   - view 상수 `reflectionCaptureParameters` = (capture view, capture 수, 데이터 시작, cube 최대 mip log₂N)이다.
   - 시험: 단위(데이터·판정 배치, 머리 두 벌·용량, 먼 평면, 참조 capture 머리, capture 없음은 한 벌), GPU grid self-test 시나리오 둘(광원 + capture 넷 — 겹친 sphere·box·먼 sphere, directional만 + capture — local 0 grid) — 엄격 참조 ⊆ GPU 목록 ⊆ 넓힌 참조, 시작 = prefix, 데이터 = CPU 묶음. 장치 전부 통과.
+- **구현 기록(RS7b3b — 합성 셰이딩, 개정 111).** 장치 결과: D3D12·D3D12 WARP·D3D11·D3D11 WARP·Vulkan·Vulkan software 모두 합성 대조 통과(GLES는 머티리얼 장면 NOT RUN).
+  - 셰이더 `Lighting/ReflectionCaptures.rsh`(`ReflectionCaptureComposite` — 셀의 두째 머리 벌·넘침이면 capture 전체, sphere·box UE 식, 상자 거리는 `max`로 같은 값, 표본은 cube array trilinear). `ForwardSkyLighting`·`DeferredSkyLighting`이 위치·svPosition·view 깊이를 받아 specular를 합성으로 바꾼다(Forward 시작 알파 1, Deferred specular occlusion). sky light가 없어도 capture는 셰이딩한다(sky diffuse·sky 반사만 0).
+  - 자원: `ForwardLightResources::reflectionCubeArray`(trilinear clamp — base·투명·Deferred 같은 이름). capture face view와 capture 없는 장면은 1층 검은 배열(`CreateReflectionCaptureBlackArray` — 그 프레임에 쓰는 배열과 묶이지 않게)이다.
+  - D3D12 SRV·UAV 원본(CPU) descriptor 힙이 장치 전체 1024칸이라 장면 셋 + capture face view 12개 프레임에서 바닥났다(그래프 "could not create a view" DependencyFailed). 65536칸(약 2 MB)으로 올렸다(UE는 offline heap을 늘린다 — Rocks는 고정 상한).
+  - capture face view는 찍는 프레임에 장면 그림자 atlas를 같이 써서 그 프레임 packet view의 그림자가 강등될 수 있다(설계대로 Warning). UE는 capture를 별도 장면 렌더로 해 영향이 없다 — capture 그림자 분리는 RS-T19 후속이다.
+  - 시험: 장면 E sky light 프레임에 sphere(반경 250, 밝기 1.5)·회전 box(yaw 20°, 비균일 scale, 전환 60, offset)를 더하고 **다음 프레임**(capture view 없음 — 그림자 정상)에서 두 경로 lit = 둘째 프레임 색 + preExposure × CPU 항(30.2절 식의 sky 표본 자리를 CPU 합성 `CompositeReflectionCaptures`로 — cube array 전체 mip readback을 CPU trilinear RGBA로 표본)과 대조한다. capture가 sky만의 반사를 0.01 넘게 바꾼 픽셀이 5% 이상이어야 한다.

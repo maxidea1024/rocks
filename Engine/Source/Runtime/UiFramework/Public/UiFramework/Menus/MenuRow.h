@@ -36,8 +36,9 @@ public:
         MenuFactory subMenu{};
         // 아이콘 칸 그림(체크 표시가 없을 때)이다.
         VectorImageKey icon{};
-        // 항목에 머무르면 보이는 설명이다(명령 설명). 문맥의 레이블 factory로 글자 툴팁을 만든다.
-        StringView toolTip{};
+        // 항목에 머무르면 보이는 설명이다(명령 설명). 문맥의 레이블 factory로 글자 툴팁을 만든다(열
+        // 때 묶으므로 그 창의 언어다). 비면(Text::IsEmpty) 툴팁이 없다.
+        Text toolTip{};
     };
 
     MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) noexcept;
@@ -86,7 +87,7 @@ private:
     Delegate<bool()> isChecked_;
     Delegate<void()> execute_;
     VectorImageKey icon_{};
-    String toolTip_;
+    Text toolTip_;
     bool hasSubMenu_ = false;
     MenuPanel* panel_ = nullptr;
 };

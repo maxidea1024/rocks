@@ -384,7 +384,7 @@ TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
         Delegate<void(bool)>::CreateLambda([&playing](bool value) noexcept { playing = value; }));
     builder.AddComboButton("Options", icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
-                               menu.AddEntry("Inner", {});
+                               menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }));
     builder.AddWidget("Search",
@@ -435,7 +435,7 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddComboButton("Options", icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
-                               menu.AddEntry("Inner", {});
+                               menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }),
                            "Toolbar options");
@@ -541,6 +541,21 @@ TEST(ToolElements_ToolBarToggleUsesCheckedForeground) {
     auto plainMade = plain.MakeToolBar();
     REQUIRE(plainMade);
     CHECK(!plainMade.Value()->BlockElement(0)->HasToolTip());
+
+    // 동작의 툴팁 문구는 블록 툴팁이 된다(블록이 Text를 쥐기 전까지 원문 문맥으로 푼 글자).
+    ToolBarBuilder described(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                             ToolBarKind::Slim);
+    described.AddButton("Run", icons::Plus,
+                        {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                         .toolTip = Text::FromValue("Runs the preview")});
+    auto describedMade = described.MakeToolBar();
+    REQUIRE(describedMade);
+    REQUIRE(fixture.bench.Make(describedMade.Value()));
+    auto* run = ElementCast<ToolBarButton>(describedMade.Value()->BlockElement(0));
+    REQUIRE(run);
+    String tip(fixture.bench.allocator);
+    REQUIRE(run->BuildToolTipText(tip));
+    CHECK(tip.View() == "Runs the preview");
 }
 
 } // namespace rocks::ui

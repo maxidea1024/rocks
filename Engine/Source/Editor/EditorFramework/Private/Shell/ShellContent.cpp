@@ -4,6 +4,7 @@
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -170,9 +171,20 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
     const PanelLabelFactory* labels = &makeLabel;
     auto context = SharedPtr<ui::MenuContext>::TryMake(
         allocator, allocator, app,
+        // 셸 레이블 factory는 아직 StringView를 받는다(Docs/Design/Localization 9.2b절 LZ2b3 —
+        // LZ2c에서 Text). 넘기는 셸 문구는 셸 문맥으로 이미 푼 FromValue라 원문 문맥으로 풀어도
+        // 같은 글자다.
         ui::MenuLabelFactory::CreateLambda(
-            [labels](StringView text, const ui::FontStyle& font) noexcept {
-                return labels->Execute(text, font);
+            [labels](const Text& text,
+                     const ui::FontStyle& font) noexcept -> Result<SharedPtr<ui::TextLabel>> {
+                auto resolved = ResolveText(text, TextContextSnapshot::Source());
+                if (!resolved) {
+                    Log::Error(LogEditorFramework, "Shell menu text could not be resolved: {Error}",
+                               ErrorCodeName(resolved.Error()));
+                    return Result<SharedPtr<ui::TextLabel>>::Failure(resolved.Error());
+                }
+
+                return labels->Execute(resolved.Value().value.View(), font);
             }));
     if (!context) {
         return Result<SharedPtr<ui::MenuBar>>::Failure(context.Error());
@@ -187,38 +199,40 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
     PanelRegistry* registry = &panels;
     const ShellTexts* strings = &texts;
     auto added = bar.Value()->AddMenu(
-        texts.Get(ShellText::MenuFile),
-        ui::MenuFill::CreateLambda(
-            [owner, strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                menu.AddEntry(strings->Get(ShellText::FileExit),
-                              {.execute = Delegate<void()>::CreateLambda(
-                                   [owner]() noexcept { owner->RequestClose(); }),
-                               .toolTip = strings->Get(ShellText::FileExitToolTip)},
-                              {.key = input::Key::F4, .alt = true});
-                return Result<void>::Success();
-            }));
+        Text::FromValue(texts.Get(ShellText::MenuFile)),
+        ui::MenuFill::CreateLambda([owner,
+                                    strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
+            menu.AddEntry(Text::FromValue(strings->Get(ShellText::FileExit)),
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [owner]() noexcept { owner->RequestClose(); }),
+                           .toolTip = Text::FromValue(strings->Get(ShellText::FileExitToolTip))},
+                          {.key = input::Key::F4, .alt = true});
+            return Result<void>::Success();
+        }));
     if (added) {
         // Transaction 연결(ST4) 전이라 비활성이다.
         added = bar.Value()->AddMenu(
-            texts.Get(ShellText::MenuEdit),
+            Text::FromValue(texts.Get(ShellText::MenuEdit)),
             ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
                 const auto disabled = []() noexcept {
                     return Delegate<bool()>::CreateLambda([]() noexcept { return false; });
                 };
-                menu.AddEntry(strings->Get(ShellText::EditUndo), {.canExecute = disabled()});
-                menu.AddEntry(strings->Get(ShellText::EditRedo), {.canExecute = disabled()});
+                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditUndo)),
+                              {.canExecute = disabled()});
+                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditRedo)),
+                              {.canExecute = disabled()});
                 return Result<void>::Success();
             }));
     }
 
     if (added) {
         added = bar.Value()->AddMenu(
-            texts.Get(ShellText::MenuWindow),
+            Text::FromValue(texts.Get(ShellText::MenuWindow)),
             ui::MenuFill::CreateLambda([registry](ui::MenuBuilder& menu) noexcept -> Result<void> {
                 for (usize index = 0; index < registry->Count(); ++index) {
                     const StringView id = registry->IdAt(index);
                     menu.AddEntry(
-                        registry->DisplayNameAt(index),
+                        Text::FromValue(registry->DisplayNameAt(index)),
                         {.execute = Delegate<void()>::CreateLambda([registry, id]() noexcept {
                              if (auto opened = registry->Open(id); !opened) {
                                  Log::Warning(LogEditorFramework,
@@ -234,9 +248,9 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
 
     if (added) {
         added = bar.Value()->AddMenu(
-            texts.Get(ShellText::MenuHelp),
+            Text::FromValue(texts.Get(ShellText::MenuHelp)),
             ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                menu.AddEntry(strings->Get(ShellText::HelpAbout),
+                menu.AddEntry(Text::FromValue(strings->Get(ShellText::HelpAbout)),
                               {.execute = Delegate<void()>::CreateLambda([]() noexcept {
                                    Log::Info(LogEditorFramework, "Rocks Strata (editor shell)");
                                })});

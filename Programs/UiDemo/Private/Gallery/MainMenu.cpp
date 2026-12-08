@@ -4,6 +4,8 @@
 #include "GalleryWindow.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
@@ -152,11 +154,17 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
     }
 
     GalleryContext* target = &context;
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
+    if (!shaper) {
+        return Result<SharedPtr<MenuBar>>::Failure(shaper.Error());
+    }
+
     auto menuContext = SharedPtr<MenuContext>::TryMake(
         allocator, allocator, app,
-        MenuLabelFactory::CreateLambda([target](StringView text, const FontStyle& font) noexcept {
-            return MakeText(*target, text, font);
-        }));
+        MenuLabelFactory::CreateLambda(
+            [target, shaper = shaper.Value()](const Text& text, const FontStyle& font) noexcept {
+                return MakeStyledLabel(target->allocator, shaper, text, font);
+            }));
     if (!menuContext) {
         return Result<SharedPtr<MenuBar>>::Failure(menuContext.Error());
     }
@@ -173,13 +181,14 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
     };
 
     auto added = bar.Value()->AddMenu(
-        "File", MenuFill::CreateLambda([command, list](MenuBuilder& menu) noexcept -> Result<void> {
-            menu.BeginSection("Level");
+        Text::FromValue("File"),
+        MenuFill::CreateLambda([command, list](MenuBuilder& menu) noexcept -> Result<void> {
+            menu.BeginSection(Text::FromValue("Level"));
             command(menu, MenuCommand::New, NewIcon);
             command(menu, MenuCommand::Open, OpenIcon);
             // 최근 파일 하위 메뉴(데모 목록 — 창보다 길어 스크롤한다).
             menu.AddSubMenu(
-                "Recent Levels",
+                Text::FromValue("Recent Levels"),
                 MenuFill::CreateLambda([](MenuBuilder& recent) noexcept -> Result<void> {
                     constexpr StringView Levels[] = {"Level_00", "Level_01", "Level_02", "Level_03",
                                                      "Level_04", "Level_05", "Level_06", "Level_07",
@@ -187,31 +196,33 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
                     constexpr StringView Areas[] = {"Forest", "Desert", "Harbor", "Castle"};
                     for (usize i = 0; i < RecentLevelCount; ++i) {
                         const StringView name = i < 10 ? Levels[i] : Areas[i % 4];
-                        recent.AddEntry(name, {.execute = LogCommand(name)});
+                        recent.AddEntry(Text::FromValue(name), {.execute = LogCommand(name)});
                     }
 
                     recent.AddSeparator();
-                    recent.AddEntry("Clear Recent Levels",
-                                    {.execute = LogCommand("Clear Recent Levels"),
-                                     .toolTip = "Removes every level from this list"});
+                    recent.AddEntry(
+                        Text::FromValue("Clear Recent Levels"),
+                        {.execute = LogCommand("Clear Recent Levels"),
+                         .toolTip = Text::FromValue("Removes every level from this list")});
                     return Result<void>::Success();
                 }));
-            menu.BeginSection("Save");
+            menu.BeginSection(Text::FromValue("Save"));
             command(menu, MenuCommand::Save, SaveIcon);
             command(menu, MenuCommand::SaveAll);
             menu.BeginSection();
             // Alt+F4는 OS가 닫으므로 표시만 한다(명령으로 묶으면 닫기 요청이 두 번 간다).
-            menu.AddEntry("Exit",
+            menu.AddEntry(Text::FromValue("Exit"),
                           {.execute = Delegate<void()>::CreateLambda([list]() noexcept {
                                (void)list->Execute(CommandId(MenuCommand::Exit));
                            }),
-                           .toolTip = "Closes the gallery"},
+                           .toolTip = Text::FromValue("Closes the gallery")},
                           {.key = input::Key::F4, .alt = true});
             return Result<void>::Success();
         }));
     if (added) {
         added = bar.Value()->AddMenu(
-            "Edit", MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
+            Text::FromValue("Edit"),
+            MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
                 command(menu, MenuCommand::Undo, UndoIcon);
                 command(menu, MenuCommand::Redo, RedoIcon);
                 menu.AddSeparator();
@@ -230,20 +241,21 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
         DockManager* browser = browserDock.Get();
         DockManager* layout = layoutDock.Get();
         added = bar.Value()->AddMenu(
-            "View", MenuFill::CreateLambda([command, tabs, activate, browser, openProjectSettings,
-                                            layout](MenuBuilder& menu) noexcept -> Result<void> {
-                menu.BeginSection("Settings");
+            Text::FromValue("View"),
+            MenuFill::CreateLambda([command, tabs, activate, browser, openProjectSettings,
+                                    layout](MenuBuilder& menu) noexcept -> Result<void> {
+                menu.BeginSection(Text::FromValue("Settings"));
                 menu.AddEntry(
-                    "Project Settings...",
+                    Text::FromValue("Project Settings..."),
                     {.execute = Delegate<void()>::CreateLambda([openProjectSettings]() noexcept {
                          if (openProjectSettings) {
                              openProjectSettings->ExecuteIfBound();
                          }
                      })});
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
-                menu.BeginSection("Tabs");
+                menu.BeginSection(Text::FromValue("Tabs"));
                 for (StringView id : GalleryWindow::TopLevelTabs) {
-                    menu.AddEntry(id,
+                    menu.AddEntry(Text::FromValue(id),
                                   {.execute = Delegate<void()>::CreateLambda(
                                        [activate, id]() noexcept { (void)activate->OpenTab(id); }),
                                    .isChecked = Delegate<bool()>::CreateLambda(
@@ -252,27 +264,27 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
                 }
 
                 menu.AddEntry(
-                    "Content Browser Assets",
+                    Text::FromValue("Content Browser Assets"),
                     {.execute = Delegate<void()>::CreateLambda([activate, browser]() noexcept {
                          if (activate->OpenTab(GalleryWindow::ContentBrowserTab) && browser) {
                              (void)browser->OpenTab(GalleryWindow::BrowserAssetsTab);
                          }
                      })});
 
-                menu.BeginSection("Layout Demo Panels");
+                menu.BeginSection(Text::FromValue("Layout Demo Panels"));
                 constexpr StringView layoutTabs[] = {"Viewport", "Outliner", "Details",
                                                      "Output Log", "Content"};
                 for (StringView id : layoutTabs) {
-                    menu.AddEntry(
-                        id, {.execute =
-                                 Delegate<void()>::CreateLambda([activate, layout, id]() noexcept {
-                                     if (activate->OpenTab(GalleryWindow::LayoutTab) && layout) {
-                                         (void)layout->OpenTab(id);
-                                     }
-                                 })});
+                    menu.AddEntry(Text::FromValue(id),
+                                  {.execute = Delegate<void()>::CreateLambda([activate, layout,
+                                                                              id]() noexcept {
+                                       if (activate->OpenTab(GalleryWindow::LayoutTab) && layout) {
+                                           (void)layout->OpenTab(id);
+                                       }
+                                   })});
                 }
 
-                menu.BeginSection("Window");
+                menu.BeginSection(Text::FromValue("Window"));
                 command(menu, MenuCommand::Fullscreen, {}, MenuCheckKind::Check);
                 return Result<void>::Success();
             }));
@@ -280,7 +292,8 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
 
     if (added) {
         added = bar.Value()->AddMenu(
-            "Help", MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
+            Text::FromValue("Help"),
+            MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
                 command(menu, MenuCommand::Documentation);
                 menu.AddSeparator();
                 command(menu, MenuCommand::About, InfoIcon);

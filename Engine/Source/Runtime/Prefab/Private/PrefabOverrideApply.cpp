@@ -65,31 +65,8 @@ bool FindTypeVersion(Span<const PrefabTypeVersion> versions, const Guid& type,
     return true;
 }
 
-// key 단위 Map의 값 종류인지다(13.6.1절 — Registry 없이 wire에서 FieldValue를 만든다).
-bool KeyedMapValueKind(ValueKind kind) noexcept {
-    switch (kind) {
-    case ValueKind::Bool:
-    case ValueKind::UInt8:
-    case ValueKind::UInt16:
-    case ValueKind::UInt32:
-    case ValueKind::UInt64:
-    case ValueKind::Int8:
-    case ValueKind::Int16:
-    case ValueKind::Int32:
-    case ValueKind::Int64:
-    case ValueKind::Enum:
-    case ValueKind::Float32:
-    case ValueKind::Float64:
-    case ValueKind::Guid:
-    case ValueKind::AssetId:
-    case ValueKind::Utf8String:
-        return true;
-    default:
-        return false;
-    }
-}
-
-// Map 값 payload(KeyedMapValueKind 종류의 정규형)를 out으로 읽는다. 정규형이 아니면 CorruptData.
+// Map 값 payload(IsPrefabKeyedMapValueKind 종류의 정규형)를 out으로 읽는다. 정규형이 아니면
+// CorruptData.
 Result<void> ReadMapValue(const ValueType& type, Span<const uint8> payload,
                           FieldValue& out) noexcept {
     out.kind = type.kind;
@@ -340,29 +317,7 @@ void OverrideApply::LogLocalIssues(AssetId asset) const noexcept {
         return;
     }
 
-    // 종류·코드마다 한 줄(개수와 첫 노드)이다. 진단 수는 항목 수 이하라 두 겹 훑기로 충분하다.
-    for (usize index = 0; index < local_.Size(); ++index) {
-        const PrefabOverrideIssue& issue = local_[index];
-        bool seen = false;
-        for (usize earlier = 0; earlier < index && !seen; ++earlier) {
-            seen = local_[earlier].code == issue.code && local_[earlier].kind == issue.kind;
-        }
-
-        if (seen) {
-            continue;
-        }
-
-        usize count = 0;
-        for (usize later = index; later < local_.Size(); ++later) {
-            count += local_[later].code == issue.code && local_[later].kind == issue.kind ? 1 : 0;
-        }
-
-        Log::Warning(LogPrefabOverride,
-                     "Prefab {Prefab} override: {Count} entries of kind {Kind} reported {Code} "
-                     "(first node {NodeHigh}:{NodeLow})",
-                     asset.value, count, static_cast<uint32>(issue.kind),
-                     AssetDiagnosticName(issue.code), issue.node.high, issue.node.low);
-    }
+    LogPrefabOverrideIssues(asset, local_.View());
 }
 
 Guid OverrideApply::NodeGuid(usize node) const noexcept {
@@ -1104,8 +1059,7 @@ Result<void> OverrideApply::ApplyKey(ConstructionContext& transaction, uint32 in
 
     const FieldSchema& field = *chain.fields[chain.count - 1];
     const bool set = field.value.kind == ValueKind::Set;
-    const bool map = field.value.kind == ValueKind::Map && KeyedMapValueKind(field.element.kind);
-    if (!set && !map) {
+    if (!IsPrefabKeyField(field)) {
         return rejectKey();
     }
 

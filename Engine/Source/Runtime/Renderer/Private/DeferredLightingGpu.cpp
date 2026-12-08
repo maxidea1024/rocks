@@ -133,6 +133,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->forwardLight.skyLightCube.texture = inputs.skyLightCube;
     parameters->forwardLight.skyLightCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.skyIrradiance.texture = inputs.skyIrradiance;
+    parameters->forwardLight.reflectionCubeArray.texture = inputs.reflectionCubeArray;
+    parameters->forwardLight.reflectionCubeArray.sampler =
+        SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.preintegratedGf.texture = inputs.preintegratedGf;
 
     GraphColorTarget color;
@@ -149,6 +152,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyLightCube, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{

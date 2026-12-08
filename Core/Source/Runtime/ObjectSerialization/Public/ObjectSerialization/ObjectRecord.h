@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Optional.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 // 게시된 객체 하나의 전부 저장 Record와 Record 단위 조회다(Docs/Design/Prefab/10-Pf4Override.ko.md
@@ -65,6 +67,47 @@ struct RecordUnit {
     uint32 wireType = 0;
     // 값 payload다(입력 Record 안 — 입력이 사는 동안 유효).
     Span<const uint8> payload{};
+};
+
+// Record 하나를 한 번 열어 단위를 여러 번 찾는 색인이다(Docs/Design/Prefab 13.7.1절 — 수집이
+// 노드마다 단위 수만큼 Record를 다시 열지 않게). 단계마다 마지막으로 연 reader를 기억해 같은
+// payload면 다시 쓴다(형제 멤버 단위가 같은 struct Record를 다시 열지 않는다). 찾기 규칙·오류는
+// FindRecordUnit과 같다. record와 scratch는 색인보다 오래 산다. 한 스레드에서 쓴다.
+//
+// 사용 예:
+//   RecordUnitIndex index(allocator);
+//   if (auto opened = index.Open(nodeRecord); !opened) {...}
+//   for (각 단위 path) { RecordUnit unit; bool found = false; index.Find(path, unit, found); }
+class ROCKS_OBJECTSERIALIZATION_API RecordUnitIndex {
+public:
+    explicit RecordUnitIndex(Allocator& scratch) noexcept : scratch_(scratch) {
+    }
+
+    RecordUnitIndex(const RecordUnitIndex&) = delete;
+    RecordUnitIndex& operator=(const RecordUnitIndex&) = delete;
+
+    // record를 연다(앞 색인은 버린다). 빈 record는 "모든 단위 없음"이다(기준 Record가 없는 노드).
+    // 오류: Record 손상(머리·TLV 경계) CorruptData, 할당 실패(색인은 빈다).
+    Result<void> Open(Span<const uint8> record) noexcept;
+
+    // path의 끝 필드 wire·payload를 찾는다(없는 단계면 found 거짓). 오류: Open 전 InvalidArgument,
+    // 빈 path·MaxPropertyPathSteps 초과 InvalidArgument, 중간 단계 wire가 Record가 아님
+    // TypeMismatch, 중첩 Record 손상 CorruptData, 할당 실패.
+    Result<void> Find(Span<const Guid> path, RecordUnit& unit, bool& found) noexcept;
+
+    // 지금까지 연 reader 수다(Open 포함 — 재사용 확인·진단용).
+    usize OpenedReaders() const noexcept {
+        return opened_;
+    }
+
+private:
+    Allocator& scratch_;
+    Span<const uint8> record_{};
+    bool ready_ = false;
+    // 단계마다 마지막으로 연 Record 범위와 그 reader다.
+    Span<const uint8> spans_[MaxPropertyPathSteps]{};
+    Optional<RecordReader> readers_[MaxPropertyPathSteps];
+    usize opened_ = 0;
 };
 
 // record에서 path(필드 ID 사슬 — 최상위 필드, 그 뒤는 중첩 struct Record의 멤버)를 따라 내려가 끝

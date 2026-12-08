@@ -1000,30 +1000,33 @@ Result<SharedPtr<Element>> PropertyGrid::MakeViewMenu() noexcept {
     PropertyGrid* self = this;
     const auto toggle = [self](bool PropertyGridViewOptions::* field, StringView label,
                                MenuBuilder& menu) noexcept {
-        menu.AddEntry(label, {.execute = Delegate<void()>::CreateLambda([self, field]() noexcept {
-                                  self->options_.*field = !(self->options_.*field);
-                                  self->ViewOptionsChanged();
-                              }),
-                              .isChecked = Delegate<bool()>::CreateLambda(
-                                  [self, field]() noexcept { return self->options_.*field; }),
-                              .check = MenuCheckKind::Check});
+        menu.AddEntry(Text::FromValue(label),
+                      {.execute = Delegate<void()>::CreateLambda([self, field]() noexcept {
+                           self->options_.*field = !(self->options_.*field);
+                           self->ViewOptionsChanged();
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda(
+                           [self, field]() noexcept { return self->options_.*field; }),
+                       .check = MenuCheckKind::Check});
     };
     MenuBuilder menu(context.Value(), viewButton_.Get());
-    menu.BeginSection("Show");
+    menu.BeginSection(Text::FromValue("Show"));
     toggle(&PropertyGridViewOptions::showOnlyModified, "Show Only Modified Properties", menu);
     toggle(&PropertyGridViewOptions::showAllAdvanced, "Show All Advanced Details", menu);
     toggle(&PropertyGridViewOptions::showChildOnCategoryMatch, "Show Child On Category Match",
            menu);
     menu.BeginSection();
-    menu.AddEntry("Collapse All", {.execute = Delegate<void()>::CreateLambda(
-                                       [self]() noexcept { self->CollapseAll(); })});
-    menu.AddEntry("Expand All", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                     if (auto expanded = self->ExpandAll(); !expanded) {
-                                         Log::Warning(LogToolElements,
-                                                      "The property grid could not expand: {Error}",
-                                                      ErrorCodeName(expanded.Error()));
-                                     }
-                                 })});
+    menu.AddEntry(
+        Text::FromValue("Collapse All"),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CollapseAll(); })});
+    menu.AddEntry(Text::FromValue("Expand All"),
+                  {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                       if (auto expanded = self->ExpandAll(); !expanded) {
+                           Log::Warning(LogToolElements,
+                                        "The property grid could not expand: {Error}",
+                                        ErrorCodeName(expanded.Error()));
+                       }
+                   })});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());
@@ -1048,36 +1051,36 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
     MenuBuilder menu(context.Value(), rowMenu_.Get());
     // 메뉴 묶음 순서는 UE PropertyEditorModule 776–783행: Expansion → Edit.
     if (hasChildren) {
-        menu.BeginSection("Expansion");
-        menu.AddEntry("Collapse All",
+        menu.BeginSection(Text::FromValue("Expansion"));
+        menu.AddEntry(Text::FromValue("Collapse All"),
                       {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                            WarnGridFailure(self->tree_->SetExpandedRecursive(key, false),
                                            "collapse a row");
                        })});
-        menu.AddEntry("Expand All",
+        menu.AddEntry(Text::FromValue("Expand All"),
                       {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                            WarnGridFailure(self->tree_->SetExpandedRecursive(key, true),
                                            "expand a row");
                        })});
     }
 
-    menu.BeginSection("Edit");
+    menu.BeginSection(Text::FromValue("Edit"));
     const bool category = IsCategory(item);
     const bool group = item.kind == PropertyGridItemKind::Group;
     if (category) {
-        menu.AddEntry("Copy All Properties in Category",
+        menu.AddEntry(Text::FromValue("Copy All Properties in Category"),
                       {.execute = Delegate<void()>::CreateLambda(
                            [source, key]() noexcept { source->OnCopyCategory(key); }),
                        .canExecute = Delegate<bool()>::CreateLambda(
                            [source, key]() noexcept { return source->CanCopy(key); })});
-        menu.AddEntry("Paste All Properties in Category",
+        menu.AddEntry(Text::FromValue("Paste All Properties in Category"),
                       {.execute = Delegate<void()>::CreateLambda(
                            [source, key]() noexcept { source->OnPasteCategory(key); }),
                        .canExecute = Delegate<bool()>::CreateLambda(
                            [source, key]() noexcept { return source->CanPaste(key); })});
     } else {
         // 실행·가능 여부는 누를 때 그 키의 지금 서술로 본다(메뉴가 열린 채 Refresh될 수 있다).
-        menu.AddEntry(group ? "Copy All Properties in Group" : "Copy",
+        menu.AddEntry(Text::FromValue(group ? "Copy All Properties in Group" : "Copy"),
                       {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                            if (!self->RowPointerShortcut(key, false)) {
                                Log::Warning(LogToolElements,
@@ -1088,7 +1091,7 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
                            return self->FindNode(key) && self->source_->CanCopy(key);
                        })});
         menu.AddEntry(
-            group ? "Paste All Properties in Group" : "Paste",
+            Text::FromValue(group ? "Paste All Properties in Group" : "Paste"),
             {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                  if (!self->RowPointerShortcut(key, true)) {
                      Log::Warning(LogToolElements,
@@ -1113,13 +1116,13 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
         }
     };
     // 이름 글자는 누를 때 그 키의 지금 서술에서 읽는다(원본 글자 수명 — 35.10.9).
-    menu.AddEntry("Copy Display Name",
+    menu.AddEntry(Text::FromValue("Copy Display Name"),
                   {.execute = Delegate<void()>::CreateLambda([self, copyText, key]() noexcept {
                        if (const Node* current = self->FindNode(key)) {
                            copyText(current->item.displayName);
                        }
                    })});
-    menu.AddEntry("Copy Internal Name",
+    menu.AddEntry(Text::FromValue("Copy Internal Name"),
                   {.execute = Delegate<void()>::CreateLambda([self, copyText, key]() noexcept {
                        if (const Node* current = self->FindNode(key)) {
                            const PropertyGridItem& named = current->item;
