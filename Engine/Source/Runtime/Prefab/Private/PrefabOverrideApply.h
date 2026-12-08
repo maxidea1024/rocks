@@ -3,11 +3,13 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Text/String.h>
 #include <Object/ConstructionContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabSpawn.h>
+#include <WorldBody/WorldBody.h>
 
 // override를 담은 spawn의 적용 단계다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절 PF4d — spawn
 // 내부). PrefabSpawn.cpp가 Stage의 afterApply로 건다. Game 스레드(World registry 소유 스레드)
@@ -17,26 +19,59 @@ namespace rocks::prefab_override_apply {
 // 지금 원형에 없는 원형 노드 주소의 표지다(사라진 노드).
 inline constexpr uint32 MissingNode = NumericLimits<uint32>::Max();
 
-// 집합 하나의 원형 대응이다(묶음 안 같은 집합 포인터는 대응 하나를 나눈다).
+// 추가 노드 하나의 대응이다(13.6.3절). lease가 비었으면 모르는 타입(Object)·없는 SubobjectGuid
+// (DeclaredSubobject)다 — 적용 때 고아다.
+struct AddedNodePlan {
+    TypeLease lease;
+    // DeclaredSubobject의 소유 타입 선언 subobject 표 위치다(Object는 MissingNode).
+    uint32 subobjectIndex = NumericLimits<uint32>::Max();
+    // lease가 있다(아는 타입·찾은 SubobjectGuid).
+    bool known = false;
+    // Object 타입이 Actor다(추가 루트·Component 판정).
+    bool actor = false;
+};
+
+// 집합 하나의 원형 대응이다(묶음 안 같은 집합 포인터는 대응 하나를 나눈다). 실효 노드 번호는
+// 원형 노드(Stage Nodes() 순서) 다음 추가 노드(주소 순)다(13.6.3절).
 struct OverridePlan {
-    explicit OverridePlan(Allocator& allocator) noexcept : nodes(allocator) {
+    explicit OverridePlan(Allocator& allocator) noexcept
+        : nodes(allocator), skip(allocator), roots(allocator), rootGuids(allocator),
+          added(allocator) {
     }
 
     const PrefabOverrideSet* set = nullptr;
+    // 원형 노드 수(실효 노드 번호에서 추가 노드가 시작하는 곳)다.
+    uint32 archetypeCount = 0;
     // 원형 노드 주소 k(1..archetypeNodes)마다 지금 원형 노드 번호다(없으면 MissingNode).
     Array<uint32> nodes;
+    // 삭제 표지다(원형 노드 수 byte — WorldBodyLoadOptions::skipNodes, 삭제가 없으면 비었다).
+    Array<uint8> skip;
+    // 실효 루트의 실효 노드 번호다(원형 Roots() 순서에서 삭제한 루트를 뺀 것 + 추가 루트 주소 순 —
+    // 13.6.2·13.6.3절)와 그 NodeGuid다(Entity ID 파생).
+    Array<uint32> roots;
+    Array<Guid> rootGuids;
+    // set.added와 같은 순서의 추가 노드 대응이다.
+    Array<AddedNodePlan> added;
 };
 
-// set(검증한 집합)의 원형 노드 주소를 archetype 노드 번호로 푼다(13.6절 1). 오류: 할당 실패.
-Result<void> BuildOverridePlan(const PrefabArchetype& archetype, const PrefabOverrideSet& set,
-                               OverridePlan& out) noexcept;
+// set(검증한 집합)의 원형 노드 주소를 archetype 노드 번호로 풀고 삭제 표지·추가 노드 타입·실효
+// 루트를 만든다(13.6절 1·13.6.2·13.6.3절). types는 추가 노드 타입을 연다. 오류: 선언 subobject 노드
+// 삭제·실효 루트 0개 InvalidArgument(rejection = PrefabRemoveNotAllowed), 추가 노드 모양 위반(부모
+// 0인 Actor 아닌 타입·이름 있는 루트·부모 있는 Actor·이름 없는 Component·클래스가 아닌 타입 ID)
+// InvalidArgument(rejection = PrefabOverridePathInvalid) — 모두 로그를 남긴다, 타입 조회의 그 밖의
+// 오류, 할당 실패.
+Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
+                               const PrefabOverrideSet& set, OverridePlan& out,
+                               AssetDiagnosticCode& rejection) noexcept;
 
 // 인스턴스 하나의 적용 문맥이다(afterApply user). issues가 null이면 진단을 자기 목록에 모으고
-// LogLocalIssues가 로그로 남긴다.
+// LogLocalIssues가 로그로 남긴다. nodeInfo는 원형 노드 정보, requiredHooks는 추가 노드 Required
+// 검사 hooks다(13.6.3절 — spawn의 것).
 class OverrideApply {
 public:
     OverrideApply(Allocator& allocator, ObjectRegistry& registry, ObjectAccessContext access,
-                  const OverridePlan& plan, uint32 skippedFlags,
+                  const OverridePlan& plan, Span<const PrefabNodeInfo> nodeInfo,
+                  uint32 skippedFlags, FieldCodecHooks* requiredHooks,
                   Array<PrefabOverrideIssue>* issues) noexcept;
 
     // 실패 진단 코드다(PathInvalid 등 — 진단 없는 실패는 None).
@@ -47,6 +82,30 @@ public:
     // 자기 목록에 모은 진단을 종류·코드마다 Warning 한 줄로 남긴다(수신자가 있으면 아무것도 하지
     // 않는다).
     void LogLocalIssues(AssetId asset) const noexcept;
+
+    // 실효 노드 node의 NodeGuid다(원형 노드 정보 → 추가 노드 주소 — 13.6.3절). node는 실효 노드 수
+    // 미만이어야 한다.
+    Guid NodeGuid(usize node) const noexcept;
+
+    // 실효 노드 node의 본문 값 진단을 남긴다({PrefabReferenceToRemovedNode, Removed,
+    // PrefabOverrideBodyEntry, NodeGuid} — 13.6.2절). 노드마다 한 번이다(참조·SoftEntityId 값이
+    // 여럿이어도). 오류: node가 실효 노드 밖이면 InvalidArgument, 할당 실패.
+    Result<void> AddBodyIssue(usize node) noexcept;
+
+    // stage(삭제 표지로 Stage한 본문)에서 삭제 노드를 가리키던 값이 있는 남은 노드마다 본문 진단을
+    // 남긴다(GraphNodeSummary::removedReferences — 이벤트 바인딩 대상 포함). 오류: stage 노드 수가
+    // 원형 노드 정보 수와 다르면 InvalidArgument(계약 위반), 요약 조회, 할당 실패.
+    Result<void> ReportBodyReferences(const WorldBodyStage& stage) noexcept;
+
+    // 실효 노드다(원형 Stage 노드 + 추가 노드 — 만들지 않은 노드는 null). afterApply 뒤에 있다.
+    Span<const ObjectHandle> EffectiveNodes() const noexcept {
+        return effective_.View();
+    }
+
+    // 추가 노드 handle이다(set.added 순서 — 만들지 않은 노드는 null). afterApply 뒤에 있다.
+    Span<const ObjectHandle> AddedNodes() const noexcept {
+        return added_.View();
+    }
 
     // WorldBodyLoadOptions::afterApply 콜백이다(user = OverrideApply).
     static Result<void> AfterApply(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
@@ -61,16 +120,26 @@ private:
     static Result<ObjectHandle> ResolveReference(uint32 wire, bool weak, void* user) noexcept;
 
     Result<void> Run(ConstructionContext& transaction, Span<const ObjectHandle> nodes) noexcept;
+    // 추가 노드를 주소 순으로 만든다(13.6.3절 — 부모 없음·고아·이름 겹침 진단).
+    Result<void> CreateAdded(ConstructionContext& transaction) noexcept;
+    // 추가 노드 index의 Outer 아래에서 겹치지 않는 이름을 정한다(겹치면 _<n>과 진단).
+    Result<void> ChooseName(ConstructionContext& transaction, ObjectHandle outer, uint32 index,
+                            String& name) noexcept;
+    // 만든 추가 노드의 Record를 쓰고 추가 Actor의 entityGuid를 NodeGuid로 둔다.
+    Result<void> ApplyAddedRecords(ConstructionContext& transaction) noexcept;
+    // 주소의 지금 handle이다(원형 노드면 Stage 노드, 추가 노드면 만든 handle — 없으면 null).
+    ObjectHandle HandleOf(uint32 address) const noexcept;
+    // 값 Record 적용 오류를 항목 결과로 바꾼다(고아·형식 불일치 진단, 규칙 위반 거부).
+    Result<void> ApplyRecordResult(Result<void> applied, EntryRef entry, uint32 address,
+                                   const char* what) noexcept;
     // 항목 대상 노드를 푼다: 적용할 handle(대상이 없거나 검토면 null — 진단을 남겼다)과 lease.
-    Result<ObjectHandle> Target(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                                uint32 address, EntryRef entry, TypeLease& lease) noexcept;
-    Result<void> ApplyValue(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                            uint32 index) noexcept;
-    Result<void> ApplyKey(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                          uint32 index) noexcept;
+    Result<ObjectHandle> Target(ConstructionContext& transaction, uint32 address, EntryRef entry,
+                                TypeLease& lease) noexcept;
+    Result<void> ApplyValue(ConstructionContext& transaction, uint32 index) noexcept;
+    Result<void> ApplyKey(ConstructionContext& transaction, uint32 index) noexcept;
     // P4-D10 단위인지다(Actor entityGuid, 최상위 root의 relativeTransform·attachParent).
-    Result<bool> SpawnOwnedUnit(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                                ObjectHandle node, Span<const Guid> path) noexcept;
+    Result<bool> SpawnOwnedUnit(ConstructionContext& transaction, ObjectHandle node,
+                                Span<const Guid> path) noexcept;
     Result<void> AddIssue(AssetDiagnosticCode code, EntryRef entry, uint32 address) noexcept;
     Result<void> Reject(ErrorCode error, AssetDiagnosticCode code) noexcept;
 
@@ -78,7 +147,9 @@ private:
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
     const OverridePlan& plan_;
+    Span<const PrefabNodeInfo> info_;
     uint32 skippedFlags_ = 0;
+    FieldCodecHooks* requiredHooks_ = nullptr;
     Array<PrefabOverrideIssue>* sink_ = nullptr;
     Array<PrefabOverrideIssue> local_;
     AssetDiagnosticCode failure_ = AssetDiagnosticCode::None;
@@ -87,9 +158,16 @@ private:
     EntryRef current_;
     Span<const ObjectHandle> nodes_;
     Array<uint32> pending_;
+    // 추가 노드 handle(set.added 순서), 만든 객체 전부(Object 노드와 그 선언 subobject — Required
+    // 검사 대상), 실효 노드(원형 + 추가)다.
+    Array<ObjectHandle> added_;
+    Array<ObjectHandle> created_;
+    Array<ObjectHandle> effective_;
     // 인스턴스 Actor들의 root component다(SpawnOwnedUnit이 처음 필요할 때 만든다).
     HashSet<ObjectHandle> roots_;
     bool rootsReady_ = false;
+    // 본문 진단을 낸 실효 노드 표지다(실효 노드 수 — AddBodyIssue가 처음 부를 때 만든다).
+    Array<uint8> bodyReported_;
     // P4-D10 필드 ID다(생성자에서 리플렉션으로 찾는다).
     Guid entityGuidField_;
     Guid relativeTransformField_;

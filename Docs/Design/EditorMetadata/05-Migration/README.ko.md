@@ -25,3 +25,7 @@
 - [5.19 Material — 에셋·traits·인스턴스·파라미터 컬렉션](5.19-Material.ko.md)
 - [5.20 MaterialSchema — 노드 속성](5.20-MaterialNodes.ko.md)
 - [5.21 NodeGraph — 문서·배치(주석 상자)](5.21-NodeGraph.ko.md)
+- [5.22 AudioAssets — AttenuationSettings](5.22-AudioAttenuation.ko.md)
+- [5.23 AudioAssets — SoundSource·SoundClip·임포트 옵션·ImpulseResponse](5.23-AudioSources.ko.md)
+- [5.24 AudioAssets — SoundCategory·MixSnapshot·동시 발음](5.24-AudioCategoryMix.ko.md)
+- [5.25 AudioAssets — MixBus·send·신호 버스·EQ·Delay](5.25-AudioBuses.ko.md)

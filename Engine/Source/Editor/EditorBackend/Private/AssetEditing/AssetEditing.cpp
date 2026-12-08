@@ -275,8 +275,8 @@ Result<void> AssetEditing::Reload(AssetId id, bool discard, Array<EditorWarning>
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 다시 읽을 파일이 없다.
-    if (info->unsaved) {
+    // 다시 읽을 파일이 없다(새 패키지·사라진 파일 — 19.6절).
+    if (info->unsaved || info->missing) {
         return fail(ErrorCode::InvalidArgument);
     }
 
@@ -292,11 +292,12 @@ Result<void> AssetEditing::Reload(AssetId id, bool discard, Array<EditorWarning>
 
     for (const AssetId each : closing) {
         const EditorPackageInfo* member = set_.Find(each);
-        if (member->dirty && !discard) {
+        // ClosePackage와 같은 식이다(새 패키지는 늘 dirty지만 그 불변식에 기대지 않는다).
+        if ((member->dirty || member->unsaved) && !discard) {
             return fail(ErrorCode::InvalidArgument, each);
         }
 
-        if (!member->unsaved) {
+        if (!member->unsaved && !member->missing) {
             (void)reopen.TryPushBack(each);
         }
     }

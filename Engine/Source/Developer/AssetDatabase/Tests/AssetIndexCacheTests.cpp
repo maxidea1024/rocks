@@ -287,16 +287,6 @@ String Filled(Allocator& allocator, usize count) noexcept {
     return text;
 }
 
-bool HasTemporary(MemoryFileSystem& files) noexcept {
-    for (usize index = 0; index < files.NodeCount(); ++index) {
-        if (files.NodeName(index).EndsWith(".tmp", StringComparison::CaseSensitive)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 } // namespace
 
 // 왕복과 재사용: 캐시 없는 검색을 캐시로 쓰고 읽으면 진단 없는 파일만 담긴다(Tags 진단의 BadTags·

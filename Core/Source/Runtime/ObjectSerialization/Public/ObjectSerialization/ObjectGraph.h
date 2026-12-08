@@ -532,6 +532,10 @@ struct GraphNodeSummary {
     bool skipped = false;
     // skipNodes로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — skipped도 참이다).
     bool removed = false;
+    // 이 노드 값 중 removed 노드를 가리키는 노드 참조 값 수다(배열 원소는 원소마다, 약한 참조
+    // 포함 — 그 값은 null로 쓴다). 건너뛴 노드·삭제 표지 없는 Stage는 0이다. 프리팹 spawn이 삭제
+    // 노드 참조 진단을 낸다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.2절).
+    uint32 removedReferences = 0;
 };
 
 // 외부 참조 하나의 쓰임이다(1단계가 그래프 안 외부 참조 값으로 모은다 — 저장의 GraphExternal과 같은

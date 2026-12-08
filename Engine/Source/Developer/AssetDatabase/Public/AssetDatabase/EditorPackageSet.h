@@ -153,6 +153,23 @@ struct EditorWarning {
 struct EditorSaveOptions {
     // 미해결 import가 있어도 null로 저장한다(명령 --force — 경고 DroppedUnresolvedImport).
     bool dropUnresolved = false;
+    // 외부 변경 판정(대상이 열 때·마지막 저장 때와 다름·사라짐)을 건너뛰고 쓴다(Docs/Design/
+    // RocksStrata/19-EditDocuments.ko.md 19.6절 "내 것 덮어쓰기"). 대상 열기·읽기의 IO 실패는
+    // 판정 전이라 그대로 그 오류다(사용 중인 파일을 덮지 않는다).
+    bool overwriteExternal = false;
+};
+
+// 열린 패키지 파일의 디스크 대조 결과다(EditorPackageSet::CheckFile — 19.6절).
+enum class EditorFileCheck : uint8 {
+    // 지문이 열 때(마지막 저장 때)와 같다.
+    Same,
+    // 지문이 다르거나 헤더·섹션 표가 깨졌다(저장은 ExternalModification). missing 표지가 있는데
+    // 파일이 다시 생긴 것도 여기다.
+    Modified,
+    // 파일이 없다.
+    Missing,
+    // 아직 파일이 없는 새 패키지다(디스크를 보지 않는다).
+    NotSaved
 };
 
 // 새 대표 에셋의 공개 전 초기화다(EditorPackageSet::Create — asset-new의 대입 묶음, 7.1절 15
@@ -230,6 +247,9 @@ struct EditorPackageInfo {
     uint64 generation = 0;
     bool dirty = false;
     bool unsaved = false;
+    // 파일이 사라졌다고 표시했다(MarkMissing — 19.6절): 늘 dirty이고 다음 저장이 같은 파일 이름으로
+    // 새로 쓴다(대상이 다시 생겼으면 ExternalModification). 저장이 성공하면 꺼진다.
+    bool missing = false;
     // 저장 수다: Save가 성공할 때마다 1 오른다(사본 쓰기는 올리지 않는다). 편집 기록부의 dirty
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
@@ -352,11 +372,33 @@ public:
 
     // dirty를 직접 둔다(세대를 올린다 — 편집 기록부가 undo·redo 뒤 디스크와 같은지 정할 때,
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절, UE UPackage::SetDirtyFlag). 아직
-    // 파일이 없는 새 패키지(unsaved)는 늘 dirty라 거짓을 무시한다. 오류: 열리지 않음 NotFound.
+    // 파일이 없는 새 패키지(unsaved)와 파일이 사라진 패키지(missing)는 늘 dirty라 거짓을 무시한다.
+    // 오류: 열리지 않음 NotFound.
     //
     // 사용 예(undo 뒤 — 기록 때 깨끗했고 그 뒤 저장하지 않았다):
     //   (void)set.SetDirty(heroId, false);
     Result<void> SetDirty(AssetId id, bool dirty) noexcept;
+
+    // 열린 패키지 파일을 디스크와 대조한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절 —
+    // 셸이 창 활성화·저장 앞에 부른다). 헤더 + 섹션 표 지문만 읽고 저장의 외부 변경 판정과 같은
+    // 비교를 쓴다. 새 패키지는 NotSaved(디스크를 보지 않는다), 파일이 없으면 Missing, 지문이 같으면
+    // Same, 다르거나 헤더가 깨졌으면 Modified, missing 표지가 있는데 파일이 있으면 Modified다.
+    // 집합과 파일을 바꾸지 않는다. 오류: 열리지 않음 NotFound, 대상 열기·읽기의 IO 실패는 그
+    // 오류(판정하지 않는다), 할당 실패 OutOfMemory.
+    //
+    // 사용 예(창 활성화):
+    //   auto checked = set.CheckFile(heroId);
+    //   if (checked && checked.Value() == EditorFileCheck::Missing) {
+    //   (void)set.MarkMissing(heroId); }
+    Result<EditorFileCheck> CheckFile(AssetId id) const noexcept;
+
+    // 파일이 사라진 패키지를 표시한다(19.6절): missing 표지를 켜고 dirty로 둔다(세대를 올린다).
+    // unsaved로 바꾸지 않는다 — 다음 저장이 같은 파일 이름으로 새로 써서 색인·참조 표가 이어진다.
+    // 파일이 실제로 없는지는 보지 않는다(저장이 대상을 다시 본다). 오류: 열리지 않음 NotFound, 새
+    // 패키지(파일이 원래 없다) InvalidArgument.
+    //
+    // 사용 예: 위 CheckFile.
+    Result<void> MarkMissing(AssetId id) noexcept;
 
     // 열린 패키지를 읽기 전용으로 둔다(저장이 거부한다 — 되돌리는 길은 다시 열기). 소비자가 열린
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
@@ -661,6 +703,13 @@ private:
     };
     Result<void> PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options, SavePlan& plan,
                           AssetDiagnostic& diagnostic) noexcept;
+    // 파일이 있는 열린 패키지(unsaved 아님)의 대상 경로를 target에 두고 디스크와
+    // 대조한다(CheckFile과 저장의 외부 변경 판정 공용). 오류: 대상 열기·지문 읽기의 IO 실패·할당
+    // 실패.
+    Result<EditorFileCheck> ProbeFile(const EditorPackageInfo& info, String& target) const noexcept;
+    // path(같은 경로 키)를 점유한 열린 패키지 id다(저장하지 않은 새 패키지의 논리 경로, missing
+    // 패키지 파일 이름의 논리 경로 — self는 보지 않는다, 없으면 null id). 오류: 경로 해석 실패.
+    Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self) const noexcept;
     // 새 파일 대상(논리 경로의 NFC 이름 — 첫 저장·복제)을 plan에 정한다.
     Result<void> PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
                                AssetDiagnostic& diagnostic) noexcept;

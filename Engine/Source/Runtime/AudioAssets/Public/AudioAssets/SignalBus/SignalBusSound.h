@@ -25,11 +25,16 @@ public:
     explicit SignalBusSound(Allocator& allocator) noexcept : SoundSource(allocator) {
     }
 
-    ROCKS_PROPERTY() SignalBusSoundChannels busChannels = SignalBusSoundChannels::Mono;
+    ROCKS_PROPERTY(Edit, Category = "Sound|Signal Bus", DisplayName = "Signal Bus Channels")
+    SignalBusSoundChannels busChannels = SignalBusSoundChannels::Mono;
     // 초(0 = 무한 loop, 아니면 one-shot — UE SourceBusDuration)다.
-    ROCKS_PROPERTY() float duration = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound|Signal Bus", DisplayName = "Signal Bus Duration",
+                   Min = 0, Units = "Seconds",
+                   Help = "Play length of the signal bus sound. Zero loops until stopped.")
+    float duration = 0.0f;
     // 읽을 신호 버스(UE AudioBus — null이면 자동 버스)다.
-    ROCKS_PROPERTY() ObjectRef<SignalBus> signalBus;
+    ROCKS_PROPERTY(Edit, Category = "Sound|Signal Bus", DisplayName = "Signal Bus Return")
+    ObjectRef<SignalBus> signalBus;
 
     // 이 사운드가 읽는 버스(send 대상 해석에도 쓴다)다. registry·access는 이 객체의 Registry와
     // 소유 문맥이다. 오류: signalBus를 찾지 못함 InvalidArgument.

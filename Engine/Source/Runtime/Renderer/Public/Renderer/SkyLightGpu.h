@@ -55,9 +55,10 @@ ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
 
 // 열린 sky light capture 셰이더다(CS 넷 — capture·축소·필터·SH 순).
 struct SkyLightShaders {
-    static constexpr uint32 Count = 4;
+    // sky light CS 넷 + 반사 capture CS 둘(30.3절 RS7b2 — face 옮기기·배열 복사)이다.
+    static constexpr uint32 Count = 6;
     uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
-                             NoShaderSetEntry};
+                             NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
 };
@@ -102,7 +103,8 @@ AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
 ROCKS_RENDERER_API Result<void>
 AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                            const SkyLightShaders& opened, const SharedConstantBindings& bindings,
-                           GraphTexture capture, uint32 size) noexcept;
+                           GraphTexture capture, uint32 size,
+                           graphics::Filter sourceFilter = graphics::Filter::Point) noexcept;
 
 // capture cube에서 convolved cube(모든 mip)를 만든다.
 ROCKS_RENDERER_API Result<GraphTexture>
@@ -121,5 +123,55 @@ ROCKS_RENDERER_API Result<SkyLightCaptureOutputs>
 AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                          const SkyLightShaders& opened,
                          const SkyLightCaptureInputs& inputs) noexcept;
+
+// 반사 capture(Docs/Design/Renderer 30.3절 RS7b2)의 GPU 단계다. capture cube(scratch — 크기 size,
+// mip 사슬)에 face view 장면 색을 옮기고(AddReflectionCaptureFacePass, face마다), bilinear
+// 축소(AddSkyCubeDownsamplePasses sourceFilter Bilinear) 뒤 trilinear 필터 결과를 장면 cube array의
+// slot 층(slot × 6 …)에 쓴다 (AddReflectionCaptureFilterPasses). 배열을 키울 때는 옛 층을 새 배열로
+// 복사한다 (AddReflectionCaptureArrayCopyPasses). 실패는 그래프·파이프라인 오류(Log Error 뒤
+// 반환)다.
+
+// 반사 capture face 옮기기 입력이다.
+struct ReflectionCaptureFaceInputs {
+    const SharedConstantBindings* bindings = nullptr;
+    // face view의 장면 색(RGBA16Float)과 깊이(reversed-Z)다. 크기는 size × size다.
+    GraphTexture sceneColor{};
+    GraphTexture sceneDepth{};
+    // CreateReflectionCaptureScratch가 만든 capture cube다.
+    GraphTexture scratch{};
+    uint32 face = 0;
+    uint32 size = 0;
+    float nearPlane = 0.0f;
+    bool skyLightPresent = false;
+    float skyDistanceThreshold = 0.0f;
+};
+
+// capture cube(TextureCube RGBA16Float, mip 사슬, Storage)를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture> CreateReflectionCaptureScratch(RenderGraph& graph,
+                                                                       uint32 size) noexcept;
+
+// 장면 cube array 설명(TextureCubeArray RGBA16Float, mip 사슬, Storage, cube 수 cubes)과 import
+// 선언이다.
+ROCKS_RENDERER_API graphics::TextureDesc ReflectionCaptureArrayDesc(uint32 size,
+                                                                    uint32 cubes) noexcept;
+ROCKS_RENDERER_API GraphImportOptions ReflectionCaptureArrayImportOptions(uint32 size,
+                                                                          uint32 cubes) noexcept;
+
+ROCKS_RENDERER_API Result<void>
+AddReflectionCaptureFacePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                             const SkyLightShaders& opened,
+                             const ReflectionCaptureFaceInputs& inputs) noexcept;
+
+ROCKS_RENDERER_API Result<void>
+AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                 const SkyLightShaders& opened,
+                                 const SharedConstantBindings& bindings, GraphTexture scratch,
+                                 uint32 size, GraphTexture cubeArray, uint32 slot) noexcept;
+
+ROCKS_RENDERER_API Result<void>
+AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                    const SkyLightShaders& opened,
+                                    const SharedConstantBindings& bindings, GraphTexture source,
+                                    GraphTexture target, uint32 cubes, uint32 size) noexcept;
 
 } // namespace rocks::render

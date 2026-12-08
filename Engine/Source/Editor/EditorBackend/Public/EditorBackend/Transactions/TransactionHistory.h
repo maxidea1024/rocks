@@ -436,6 +436,10 @@ private:
     // 패키지를 기록한 첫 것에 넘긴다(그 기록의 wasDirty·saves를 앞 것으로 — 둘을 차례로 undo한 것과
     // 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로).
     void HandOverPackages(usize at) noexcept;
+    // 깊이 0에서 효과 없는 닫힌 Transaction을 뒤에서부터 뺀다(DetachSelection, 그리고 End·Cancel이
+    // 깊이 0으로 돌아온 모든 경로 — 열린 동안 뗀 기록을 남기지 않는다)(적용된 것은 HandOverPackages
+    // 뒤 장벽을 내리고, redo 목록의 것은 redo 수를 줄인다). 뺀 수를 낸다(통지는 부른 쪽이 한다).
+    usize DropNoEffect() noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;

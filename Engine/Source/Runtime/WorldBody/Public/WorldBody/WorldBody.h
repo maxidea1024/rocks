@@ -326,6 +326,13 @@ public:
         return graph_.Nodes();
     }
 
+    // node 위치(local ID − 1)의 graph 노드 요약이다(ObjectGraphStage::NodeSummary — Validate 성공
+    // 전이나 범위 밖은 InvalidArgument). 프리팹 spawn이 삭제 노드 참조 수(removedReferences)를
+    // 읽는다.
+    Result<GraphNodeSummary> NodeSummary(usize node) const noexcept {
+        return graph_.NodeSummary(node);
+    }
+
     // Validate가 건너뛴 노드 수다(skipUnknownTypes — LP9).
     uint32 SkippedNodes() const noexcept {
         return skipHooks_.skipped;

@@ -276,6 +276,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CinematicCameraComponent::cropSettings_",
+      "id": "b3947f3e544c4567906e55af964cdaf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::currentAperture_",
+      "id": "cb22c7ea009740d6b44aaa86f9103791",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::currentFocalLength_",
+      "id": "ff055562d6324eaba2a8ac8978945063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::customNearClippingPlane_",
+      "id": "9f6b3ef2cfaf4a968582527c7c90d435",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::exposureMethod_",
+      "id": "d0b2c5e5a49542d6b321db640b93daf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::filmback_",
+      "id": "a3c0f8871fe54274a3304f71f960dbd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::focusSettings_",
+      "id": "e3fed506929e4a94a00707935c8ab0dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::lensSettings_",
+      "id": "57ce7576135c415abad4fda4e5b858b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CinematicCameraComponent::overrideCustomNearClippingPlane_",
+      "id": "ca60b870d054419dbd09a976febbc41a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CinematicCameraSettings::cropPresets",
       "id": "6b5f68093b4f45eeb58f2be83101ca67",
       "aliases": [],
@@ -4163,6 +4226,13 @@
       "kind": "type",
       "name": "rocks::CapsuleComponent",
       "id": "a9de7850236242b1bd23c0cab62edc8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CinematicCameraComponent",
+      "id": "185bd9abbf634e5cb367c2dc363d8d45",
       "aliases": [],
       "retired": false
     },

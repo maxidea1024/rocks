@@ -1,3 +1,5 @@
+#include <ObjectSerialization/PartialRecord.h>
+
 #include "GraphInternal.h"
 
 // 그래프 로드의 Required 실효 값 진단(2c 단계)이다(Docs/Design/ObjectFoundations.ko.md 4절). 적용을
@@ -180,4 +182,70 @@ Result<void> CheckRequiredFields(Allocator& allocator, ConstructionContext& tran
     return Result<void>::Success();
 }
 
+// 그래프 밖 staged 객체의 Required 검사다(PartialRecord.h CheckStagedRequired — 같은 검사 문맥).
+Result<void> CheckObjectsRequired(Allocator& allocator, ConstructionContext& transaction,
+                                  Span<const ObjectHandle> objects,
+                                  const ObjectGraphLoadOptions& options) noexcept {
+    if (!options.hooks) {
+        return Result<void>::Success();
+    }
+
+    RequiredCheckContext context(allocator, transaction, options);
+    ArchiveWriter writer(allocator, UnboundedArchive());
+    for (usize index = 0; index < objects.Size(); ++index) {
+        if (objects[index].IsNull()) {
+            continue;
+        }
+
+        auto lease = transaction.AcquireType(objects[index]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const TypeSchema& schema = lease.Value().Schema();
+        context.BeginObject(schema.id, static_cast<uint32>(index));
+        for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
+            const FieldSchema& field = schema.fields[fieldIndex];
+            const StructView structure = lease.Value().FieldStruct(fieldIndex);
+            if (!detail::CarriesRequired(field, structure)) {
+                continue;
+            }
+
+            FieldScope scope(context, field, schema.id, lease.Value().FieldEnum(fieldIndex),
+                             structure, FieldCodecFrame::NoIndex,
+                             lease.Value().FieldKeyEnum(fieldIndex));
+            if (context.ExcludesCurrent()) {
+                continue;
+            }
+
+            const RuntimeFieldOps* ops = lease.Value().FieldOps(fieldIndex);
+            if (!ops || !ops->encode) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            writer.Clear();
+            auto wire = ops->encode(*ops, &transaction.Registry(), transaction.Access(),
+                                    objects[index], writer, context);
+            if (!wire) {
+                return Result<void>::Failure(wire.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::graph_detail
+
+namespace rocks {
+
+Result<void> CheckStagedRequired(Allocator& allocator, ConstructionContext& transaction,
+                                 Span<const ObjectHandle> objects, const FieldDecodePolicy& policy,
+                                 FieldCodecHooks* hooks) noexcept {
+    ObjectGraphLoadOptions options;
+    options.policy = policy;
+    options.hooks = hooks;
+    return graph_detail::CheckObjectsRequired(allocator, transaction, objects, options);
+}
+
+} // namespace rocks

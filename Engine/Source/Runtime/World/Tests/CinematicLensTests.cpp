@@ -9,6 +9,7 @@
 #include <Platform/File.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <World/Camera/CinematicCameraComponent.h>
 #include <World/Camera/Lens/CinematicCameraSettings.generated.h>
 #include <World/Camera/Lens/CinematicCameraSettings.h>
 #include <World/Camera/Lens/CinematicLens.h>
@@ -354,6 +355,25 @@ TEST(CinematicLens_EnginePresets) {
     CHECK(FilmbackPresetNameOf(settings, *film) == "16:9 Digital Film");
     CHECK(LensPresetNameOf(settings, *zoom) == "Universal Zoom");
     CHECK(CropPresetNameOf(settings, *crop) == "2.39");
+    // 시네마틱 카메라 코드 기본값이 기본 프리셋과 같다(37.7절 31항 — 두 곳이 어긋나지 않게).
+    using Camera = CinematicCameraComponent;
+    CHECK(film->sensorWidth == Camera::DefaultSensorWidth);
+    CHECK(film->sensorHeight == Camera::DefaultSensorHeight);
+    const CameraLensSettings* defaultLens =
+        FindLensPreset(settings, settings.defaultLensPresetName.View());
+    REQUIRE(defaultLens != nullptr);
+    CHECK(defaultLens->minFocalLength == Camera::DefaultMinFocalLength);
+    CHECK(defaultLens->maxFocalLength == Camera::DefaultMaxFocalLength);
+    CHECK(defaultLens->minFStop == Camera::DefaultMinFStop);
+    CHECK(defaultLens->maxFStop == Camera::DefaultMaxFStop);
+    CHECK(defaultLens->diaphragmBladeCount == Camera::DefaultDiaphragmBladeCount);
+    CHECK(defaultLens->minimumFocusDistance == CameraLensSettings::DefaultMinimumFocusDistance);
+    const PlateCropSettings* defaultCrop =
+        FindCropPreset(settings, settings.defaultCropPresetName.View());
+    REQUIRE(defaultCrop != nullptr);
+    CHECK(defaultCrop->aspectRatio == 0.0);
+    CHECK(settings.defaultLensFocalLength == CinematicLensSetup::DefaultFocalLength);
+    CHECK(settings.defaultLensFStop == CinematicLensSetup::DefaultAperture);
     CHECK(FilmbackPresetNameOf(settings, CameraFilmbackSettings{}).IsEmpty());
     CameraLensSettings custom = *zoom;
     custom.squeezeFactor = 2.0;

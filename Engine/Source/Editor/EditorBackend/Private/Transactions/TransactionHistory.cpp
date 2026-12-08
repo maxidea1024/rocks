@@ -1605,14 +1605,22 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
         RestorePackagesOnDiscard(transaction);
         auto taken = transactions_.TryPopBack();
         RestoreRemoved();
+        // 열린 동안 뗀 선택 단계만 남은 되살린 기록도 뺀다(ST4e2b1 리뷰 참고 2).
+        const usize dropped = DropNoEffect();
         if (taken) {
             Emit(TransactionEventKind::Canceled, id, taken.Value()->Title());
+        }
+
+        if (dropped > 0) {
+            Emit(TransactionEventKind::HistoryChanged, 0, {});
         }
 
         return Result<void>::Success();
     }
 
     ReleaseRemoved();
+    // 열린 동안 뗀 앞의 닫힌 기록도 뺀다(ST4e2b2 리뷰 권장 1 — HistoryChanged는 아래에서 낸다).
+    (void)DropNoEffect();
     Emit(TransactionEventKind::Finalized, id, transaction.Title());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<void>::Success();
@@ -1693,6 +1701,7 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         const uint64 kept = transaction->Id();
         (void)transactions_.TryPushBack(Move(transaction));
         ReleaseRemoved();
+        (void)DropNoEffect();
         Transaction& closed = *transactions_[transactions_.Size() - 1];
         Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
              contentApplied_, {}, closed.packages_.View());
@@ -1701,6 +1710,7 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
     }
 
     RestoreRemoved();
+    (void)DropNoEffect();
     Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View(),
          contentApplied_, {}, transaction->packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
@@ -2222,6 +2232,14 @@ Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) 
         return Result<void>::Success();
     }
 
+    if (DropNoEffect() > 0) {
+        Emit(TransactionEventKind::HistoryChanged, 0, {});
+    }
+
+    return Result<void>::Success();
+}
+
+usize TransactionHistory::DropNoEffect() noexcept {
     // 뒤에서부터 뺀다. 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내리고, redo 목록의 것을 빼면
     // redo 수를 줄인다(장벽은 적용된 수 이하라 그대로다).
     usize removed = 0;
@@ -2244,11 +2262,7 @@ Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) 
         ++removed;
     }
 
-    if (removed > 0) {
-        Emit(TransactionEventKind::HistoryChanged, 0, {});
-    }
-
-    return Result<void>::Success();
+    return removed;
 }
 
 Result<void> TransactionHistory::CheckIdle() const noexcept {
