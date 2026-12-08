@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 97(2026-12-08): EI3d1 설계(13장 16절 d1-D1–D7, 교차 검토 반영 — release 한 번 계약·reload 통지 미룸·구독 수리 대기·native inbox 별도 상한·엔진 Event `await`·`EMIT` 링크 거부·host 정규 key) — 형식 지움 native 구독(`RuntimeEventOps::subscribe`·`unsubscribe`, C1 대상 `EventSubscriber`), 엔진 Event 참조의 host 묶기(`ScriptAssignable` 검사), VM 연결 통지, (발행자, 이벤트)마다 session 구독 하나, 단계 밖 native 발행의 inbox 이월(`PostNative`), d1a·d1b 나눔.
 - 개정 96(2026-12-08): EI3c 확인(13장 16절) — Core C1–C4는 CU3 EV0·EV1b가 먼저 구현했다. SL 5.5절·SE-C2의 C2 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다.
 - 개정 95(2026-12-08): EI3b2e 종료 경로(12장 15절 b2-D6) — ScriptRuntime `CloseSession`·EndWorld 남은 instance 진단, 자기 Awake 중 파괴의 Spawn 결과 결정(World 계약 유지 — Spawn 성공·파괴 대기 handle, 스크립트에는 null — UE 5.8 `SpawnActor` null과 같은 관찰, SL 5.1절), 정리 단계 필드 변경 통지 없음은 의도(SR-D7). EI3b2 끝.
 - 개정 94(2026-12-08): EI3b2d 구현·정정(12장 15절 b2-D5) — VM 상태 변화 기록(`TakeStateChanges` — 고정 64, 넘치면 instance 표 훑기)·ScriptRuntime Tick 중지 관찰자·World `StopExternalTicks`(격리도 Tick 중지로 알림). 시험이 찾은 b2a 정정: 활성 전환 안의 경계 적용이 전환 중 대상의 큐 항목을 버리고 최종 값 맞추기가 상한에서 원하는 값과 적용 값을 어긋나게 두던 것 → `ActivationScope`(전환·Spawn·편입 묶음 동안 경계 적용 보류)와 큐 차례 맡기기. Tick setter 정정: 실효 설정을 통째로 저장 값에 쓰던 것 → 바꾼 필드만(`WriteTickSetting`).
