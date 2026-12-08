@@ -73,19 +73,23 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
       graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
-      signalBuses_(allocator), signalFollowers_(allocator), voiceSpatializerSettings_(allocator),
-      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
-      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
-      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
-      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
-      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
-      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
-      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
-      keyWalk_(allocator), keyVisited_(allocator), convolutionCache_(allocator),
-      reverbZones_(allocator) {
+      signalBuses_(allocator), signalFollowers_(allocator), graphPatches_(allocator),
+      voiceSpatializerSettings_(allocator), emitters_(allocator), releasing_(allocator),
+      detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
+      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
+      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
+      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
+      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
+      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
+      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
+      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator) {
 }
 
-AudioDeviceContext::~AudioDeviceContext() noexcept = default;
+AudioDeviceContext::~AudioDeviceContext() noexcept {
+    // 남은 그래프 인스턴스(믹서가 쥔 생성기)는 이 뒤에 사라진다 — patcher가 문맥을 부르지 않게
+    // 한다(3.57.44절 f7d).
+    DetachGraphPatches();
+}
 
 Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
                                             audio::ReverbQuadBehavior reverbQuad) noexcept {
@@ -127,6 +131,10 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     }
 
     graphTransmit_ = Move(transmit.Value());
+    if (auto patches = InitializeGraphPatches(); !patches) {
+        return patches;
+    }
+
     reverbQuad_ = reverbQuad;
     // 엔진 리버브 버스(3.48.3절 — 칸은 설정 수와 따로 하나 더 잡혀 있다).
     if (auto reverb = RegisterReverbReturn(); !reverb) {
@@ -229,6 +237,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     modulation_.Update(now);
     // SoundGraph 모듈레이터 칸도 이 값을 쓴다(3.57.44절 f7c).
     UpdateGraphModulation();
+    // 믹서가 더 보지 않는 그래프 신호 버스 링을 놓는다(3.57.44절 f7d).
+    CollectGraphPatches();
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
         case ControlCommandType::Play:
@@ -560,6 +570,9 @@ bool AudioDeviceContext::IsIdle() const noexcept {
 }
 
 void AudioDeviceContext::Abandon() noexcept {
+    // 믹서가 쥔 그래프 인스턴스는 장치와 함께 사라진다 — 그 patcher가 문맥을 부르지 않게 한다
+    // (3.57.44절 f7d).
+    DetachGraphPatches();
     for (Record& record : records_) {
         ReleaseRecordModulation(record);
         ReleaseRecordSignalSends(record);
@@ -636,6 +649,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.controlMixes = modulation_.LiveMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
     stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
+    FillGraphPatchStats(stats);
     for (const SignalBusEntry& entry : signalBuses_) {
         stats.signalBuses += entry.refs != 0 ? 1u : 0u;
     }
@@ -1657,6 +1671,15 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         }
 
         services.Value()->modulation = Move(modulation.Value());
+        // 신호 버스 patcher도 그 스냅숏의 버스 표로 만든다(3.57.44절 f7d).
+        auto patcher = MakeGraphPatcher(
+            record.graphReplacement.IsValid() ? *record.graphReplacement.Get() : playable);
+        if (!patcher) {
+            ReleaseGraphModulators(modulatorEntries, modulatorCount);
+            return Acquired::Failure(patcher.Error());
+        }
+
+        services.Value()->patcher = Move(patcher.Value());
         environment.services = services.Value().Get();
         auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {

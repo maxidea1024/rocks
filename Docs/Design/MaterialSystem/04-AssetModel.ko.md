@@ -30,6 +30,7 @@ UE는 파라미터 기본값을 `FMaterialCachedExpressionData`의 타입별 병
 | `MaterialFunction` | `graph`(EditorOnly), `usage : {General, Layer, LayerBlend}`, `exposeToLibrary`(EditorOnly), 입출력 선언 | 없다(쿠킹 런타임에 함수는 필요 없다. 함수를 쓰는 머티리얼에 펼쳐져 들어간다) |
 | `MaterialFunctionInstance` | `parent : ObjectRef<MaterialFunctionBase>`, 파라미터 기본값 override(모두 EditorOnly — 4.6.1절) | 없다 |
 | `ParameterCollection` | `scalars`·`vectors : Array<CollectionParameter>`(`ParameterId`·이름·기본값), `base`(Hard)·`scalarBaseOverrides`·`vectorBaseOverrides`(4.6.1절) | layout과 기본값(World 상태가 쓴다) |
+| `MaterialAggregate` | `attributes : Array<MaterialAggregateAttribute>`(EditorOnly — 이름·종류·중첩 aggregate·기본값, 6.12절 개정 88) | 없다(번역 입력 — Build 의존) |
 
 `DynamicMaterialInstance`는 에셋이 아니다. World 쪽 객체가 만들어 소유하며, 부모 머티리얼은 `SoftObjectRef`와 `AssetLease`로 붙잡는다(AssetSystem 6.3절. 계획 7.1절 예시의 `SoftObjectRef<MaterialAsset>`과 같은 규칙). dynamic 파라미터만 바꿀 수 있고 static 값·기본 속성은 바꿀 수 없다(`UnsupportedSetting`). UE도 static 변형 갱신 함수가 에디터 전용이다(`RE/Public/Materials/MaterialInstance.h:1042–1083`). 다만 UE에서 실행 중 인스턴스가 static override를 거부하는 경로 전체를 추적하지는 않았다(미확인).
 
@@ -79,6 +80,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | `MaterialFunction.h` | `MaterialFunction` | `graph`·`layout`(EditorOnly)·`usage : MaterialFunctionUsage {General, Layer, LayerBlend}`·`exposeToLibrary`·`libraryCategories`·`description`·`userExposedCaption`(모두 EditorOnly) |
 | `MaterialFunctionInstance.h` | `MaterialFunctionInstance` | `parent : ObjectRef<MaterialFunctionBase>`·파라미터 override 배열(모두 EditorOnly) |
 | `ParameterCollection.h` | `ParameterCollection` | `scalars`·`vectors : Array<CollectionParameter>`·`base`·`scalarBaseOverrides`·`vectorBaseOverrides` |
+| `MaterialAggregate.h`·`MaterialAggregateAttribute.h` | `MaterialAggregate`·`MaterialAggregateAttribute` | `attributes`(EditorOnly)·칸 `name`·`type`·`aggregate`·`defaultValue`(6.12절 개정 88) |
 
 **모듈 `MaterialSchema`(장치·객체 없는 값 타입 — 번역·쿠킹·런타임이 함께 쓴다)**
 
@@ -90,6 +92,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | `ParameterKey.h` | `ParameterKey`·`ParameterScope` | 9.2절 |
 | `ParameterOverride*.h` | `ScalarParameterOverride`·`VectorParameterOverride`·`DoubleVectorParameterOverride`·`TextureParameterOverride`·`StaticSwitchOverride`·`StaticComponentMaskOverride` 등 | `{ key, value }`. 텍스처 값은 4.3절대로 Material 모듈 쪽 `ObjectRef<Texture>` 멤버 struct |
 | `MaterialAssetReference.h` | `MaterialAssetReference` | 19.4.3절(노드 속성 안 에셋 참조) |
+| `MaterialAggregateAttributeType.h` | `MaterialAggregateAttributeType` | 사용자 aggregate 칸 종류(UE `EMaterialAggregateAttributeType` 순서 — 6.12절 개정 88) |
 | `VertexInputUsage.h` | `VertexInputUsage` | 사용 대상 정점 입력 타입 이름 집합(8.4절, 19.10절) |
 
 - **번호표.** 영역·블렌드 모드·shading model 열거는 Renderer 스펙이 정의 권한을 가지며 C++ 정의는 `RenderData` 모듈에 둔다(Renderer 3.2·14.2절, 결정 RN5). `RenderData`가 아직 없으므로 MS3b에서 번호표 세 열거만 가진 `RenderData` 모듈을 만든다. 장면 기술 값 타입 등 나머지는 Renderer RS0이 더한다. 리플렉션 열거라 ObjectRuntime에 의존한다(16절 MRD15). `TranslucentColoredTransmittance`는 Renderer 14.2절이 넣지 않기로 했지만, 머티리얼 쪽은 UE 값 전부를 받는 사용자 지시에 따라 TODO 값으로 끝에 둔다(`MPQ-ColoredTransmittance`, 16절 MRD15).

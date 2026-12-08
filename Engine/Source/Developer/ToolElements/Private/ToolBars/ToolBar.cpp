@@ -155,7 +155,8 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
             return ElementResult::Failure(widget ? ErrorCode::InvalidArgument : widget.Error());
         }
 
-        // 라벨이 있으면 위젯 왼쪽에 툴바 글자 스타일로 둔다(UE SWidgetBlock 41–80행).
+        // 라벨이 있으면 위젯 왼쪽에 툴바 글자 스타일로 두고, 위젯과는 widgetLabelPadding만큼 띄운다
+        // (UE SWidgetBlock 214–222행 — 32.2절).
         SharedPtr<Element> cell = widget.Value();
         if (!block->label.IsEmpty()) {
             auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(block->label.View()),
@@ -171,7 +172,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
             // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
             auto built = padded.Value()->SetStyleBrush(StyleBrush::None());
             if (built) {
-                built = padded.Value()->SetPadding(style_.labelPadding);
+                built = padded.Value()->SetPadding(style_.widgetLabelPadding);
             }
 
             if (built) {

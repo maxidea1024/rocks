@@ -38,6 +38,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "CurveAtlas";
     case MaterialAssetReferenceRole::Collection:
         return "Collection";
+    case MaterialAssetReferenceRole::Aggregate:
+        return "Aggregate";
     }
 
     return "Unknown";
@@ -607,6 +609,30 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
                 writer.WriteGuid(entry.parameterId);
                 writer.WriteU32(entry.vector);
                 writer.WriteU32(entry.component);
+            }
+
+            break;
+        }
+        case MaterialAssetReferenceRole::Aggregate: {
+            // 표시 이름과 칸 정규 바이트다(중첩 aggregate는 모은 닫힘에 따로 든다 — 6.12절 개정
+            // 88).
+            const material::MaterialAggregateSnapshot* aggregate =
+                desc.sources->FindAggregate(asset);
+            if (aggregate == nullptr) {
+                writer.WriteNone();
+                break;
+            }
+
+            writer.WriteString(aggregate->name);
+            writer.WriteList(aggregate->attributes.Size());
+            for (const material::MaterialAggregateSnapshotAttribute& attribute :
+                 aggregate->attributes) {
+                writer.WriteString(attribute.name);
+                writer.WriteU32(static_cast<uint32>(attribute.type));
+                writer.WriteGuid(attribute.aggregate);
+                for (float component : attribute.defaultValue) {
+                    writer.WriteF32(component);
+                }
             }
 
             break;

@@ -1,5 +1,6 @@
 #include <AudioAssets/Modulation/ControlModulator.generated.h>
 #include <AudioAssets/Modulation/ControlParameter.generated.h>
+#include <AudioAssets/SignalBus/SignalBus.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -17,6 +18,7 @@ inline constexpr LogCategory LogSoundGraphAssets{"SoundGraphAssets"};
 
 static_assert(soundgraph::MaxSoundGraphModulators == MaxGeneratorModulators);
 static_assert(soundgraph::MaxSoundGraphModulationParameters == MaxGeneratorModulationParameters);
+static_assert(soundgraph::MaxSoundGraphSignalBuses == MaxGeneratorSignalBuses);
 
 } // namespace
 
@@ -159,8 +161,50 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         return filled;
     }
 
+    // 신호 버스 표(3.57.44절 f7d)다.
+    if (auto filled = FillSignalBuses(playable, allocator, registry, access); !filled) {
+        return filled;
+    }
+
     SharedPtr<soundgraph::SoundGraphGeneratorFactory> shared = factory_;
     playable.generator = SharedPtr<SoundGeneratorFactory>(Move(shared));
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraph::FillSignalBuses(SoundPlayable& playable, Allocator& allocator,
+                                         ObjectRegistry& registry,
+                                         const ObjectAccessContext& access) const noexcept {
+    const soundgraph::SoundGraphProgram& program = *factory_->Program();
+    if (signalBuses.Size() != program.SignalBusSlots()) {
+        Log::Warning(LogSoundGraphAssets,
+                     "Sound graph signal bus table ({Buses}) differs from its program "
+                     "({ProgramBuses}); recompile the graph",
+                     signalBuses.Size(), program.SignalBusSlots());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (signalBuses.IsEmpty()) {
+        playable.generatorSignalBuses = SharedPtr<const SoundGeneratorSignalBuses>{};
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<SoundGeneratorSignalBuses>::TryMake(allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    for (usize index = 0; index < signalBuses.Size(); ++index) {
+        auto resolved = registry.Resolve<SignalBus>(access, signalBuses[index]);
+        if (!resolved || !resolved.Value().Get()) {
+            Log::Warning(LogSoundGraphAssets, "Sound graph signal bus {Index} cannot be found",
+                         index);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        made.Value()->buses[made.Value()->count++] = resolved.Value().Get().Value()->Target();
+    }
+
+    playable.generatorSignalBuses = SharedPtr<const SoundGeneratorSignalBuses>(Move(made.Value()));
     return Result<void>::Success();
 }
 

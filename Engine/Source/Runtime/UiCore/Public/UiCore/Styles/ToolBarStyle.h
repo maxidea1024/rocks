@@ -27,6 +27,10 @@ inline constexpr float ToolBarSeparatorThickness = 2.0f;
 // comboButtonPadding 네 변(SToolBarComboButtonBlock 378행), 위젯 칸은 blockPadding(들여쓰면
 // indentedBlockPadding — SWidgetBlock 106행). checkBoxPadding은 UE 필드이고 UE MultiBox가 쓰지
 // 않는다(값만 같게 둔다).
+// 위젯 칸 라벨 여백 기본값이다(UE SWidgetBlock 라벨 칸 Padding (2, 0, 6, 0) + 글자 오른쪽
+// IconRightPadding 4 — SWidgetBlock.cpp 172·214–222행).
+inline constexpr Vec4 ToolBarWidgetLabelPadding{2.0f, 0.0f, 10.0f, 0.0f};
+
 struct ToolBarStyle {
     StyleBrush background{};
     Vec4 backgroundPadding{};
@@ -43,6 +47,9 @@ struct ToolBarStyle {
     Vec4 separatorPadding{};
     TextStyle label{};
     Vec4 labelPadding{};
+    // 위젯 칸(AddWidget) 라벨 여백이다 — 라벨과 위젯 사이는 오른쪽 값이다(32.2절). UE는 코드
+    // 고정값, Rocks는 스타일 필드다.
+    Vec4 widgetLabelPadding = ToolBarWidgetLabelPadding;
     float iconSize = 16.0f;
     Vec4 iconPadding{};
     // 글자가 보일 때의 아이콘 여백이다(UE IconPaddingWithVisibleLabel — 비우면 iconPadding).

@@ -150,7 +150,8 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
       lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator),
       results_(allocator), collections_(allocator), samplers_(allocator), deferred_(allocator),
       surfaces_(allocator), attributeEntries_(allocator), attributeRanges_(allocator),
-      attributeOutputs_(allocator), defines_(allocator) {
+      attributeOutputs_(allocator), aggregateLayouts_(allocator), aggregateSlots_(allocator),
+      aggregateRecords_(allocator), aggregateValues_(allocator), defines_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {

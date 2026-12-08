@@ -101,6 +101,15 @@ public:
         return Result<void>::Success();
     }
 
+    // 기록부 통지의 패키지 목록(TransactionEvent::packages)이 이 문서
+    // 것인지다(Docs/Design/RocksStrata/ 19-EditDocuments.ko.md 19.3절 — 내용 변경 통지에서
+    // revision을 올릴지). 빈 목록은 모름이다(참으로 본다). 기본은 참이다(기록부를 혼자 쓰는 문서).
+    // 한 기록부를 나눠 쓰는 에셋 문서는 자기 패키지가 있을 때만 참이다.
+    virtual bool ConcernsPackages(Span<const AssetId> packages) const noexcept {
+        (void)packages;
+        return true;
+    }
+
     // World 문서면 자신이다(구조 명령의 문서 종류 판정 — WorldCommands). 기본은 null이다.
     virtual WorldDocument* AsWorldDocument() noexcept {
         return nullptr;

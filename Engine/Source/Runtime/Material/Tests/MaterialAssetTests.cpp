@@ -4,6 +4,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
+#include <Material/MaterialAggregateAttribute.generated.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialFunction.generated.h>
@@ -206,6 +209,7 @@ TEST(Material_RegistersAllAssetClasses) {
     CHECK(IsA(env.types, TypeOf<MaterialFunctionInstance>(), TypeOf<MaterialFunctionBase>()));
     CHECK(IsA(env.types, TypeOf<MaterialFunctionBase>(), GeneratedType<Asset>::Id()));
     CHECK(IsA(env.types, TypeOf<ParameterCollection>(), GeneratedType<Asset>::Id()));
+    CHECK(IsA(env.types, TypeOf<MaterialAggregate>(), GeneratedType<Asset>::Id()));
     CHECK(!IsA(env.types, TypeOf<MaterialFunction>(), TypeOf<MaterialBase>()));
     CHECK(!IsA(env.types, TypeOf<ParameterCollection>(), TypeOf<MaterialBase>()));
 
@@ -636,9 +640,9 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(RegisterMaterialAssetHooks(table, registrations));
     CHECK(RegisterMaterialAssetHooks(table, registrations).Error() == ErrorCode::AlreadyExists);
 #if ROCKS_WITH_EDITOR_DATA
-    CHECK(registrations.Size() == 4);
+    CHECK(registrations.Size() == 5);
 #else
-    CHECK(registrations.Size() == 2);
+    CHECK(registrations.Size() == 3);
 #endif
 
     AssetDependencySink instanceSink(env.allocator);
@@ -777,6 +781,88 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     CHECK(functionSink.Dependencies()[1].asset == asset_test::FixedId(0x6a6));
     // CurveAtlasRowParameter는 atlas(행 목록)만이다 — 커브 값은 atlas가 굽는다(6.10절 MS2c5).
     CHECK(functionSink.Dependencies()[2].asset == asset_test::FixedId(0x6a7));
+    registrations.Clear();
+}
+
+// 사용자 aggregate(6.12절 개정 88): 칸(이름·종류·기본값·중첩 참조)이 왕복하고 재저장 byte가 같다.
+// 중첩 참조는 EditorOnly 의존이고, hook은 Aggregate 종류 칸의 참조만 Build 의존으로 낸다(숨은
+// 종류 칸에 남은 참조는 뺀다).
+TEST(Material_AggregateRoundTripAndBuildDependencies) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> outerPackage;
+    const ObjectHandle outer = MakeAsset<MaterialAggregate>(env, 0x6b0, outerPackage);
+    RootRef<Package> innerPackage;
+    const ObjectHandle inner = MakeAsset<MaterialAggregate>(env, 0x6b1, innerPackage);
+    RootRef<Package> stalePackage;
+    const ObjectHandle stale = MakeAsset<MaterialAggregate>(env, 0x6b2, stalePackage);
+    REQUIRE(!outer.IsNull() && !inner.IsNull() && !stale.IsNull());
+
+    const auto add = [&](MaterialAggregate& value, StringView name,
+                         material::MaterialAggregateAttributeType type, Vec4 defaultValue,
+                         ObjectHandle nested) noexcept {
+        auto index = source.AddElement(access, outer, value.attributes);
+        auto interned = source.Names()->TryIntern(name);
+        if (!index || !interned) {
+            return false;
+        }
+
+        MaterialAggregateAttribute& attribute = value.attributes[index.Value()];
+        attribute.name = interned.Value();
+        attribute.type = type;
+        attribute.defaultValue = defaultValue;
+        return nested.IsNull() ||
+               source
+                   .SetElementReference(access, outer, value.attributes, index.Value(),
+                                        attribute.aggregate, nested)
+                   .IsOk();
+    };
+    REQUIRE(asset_test::WithBorrow<MaterialAggregate>(
+        source, outer, [&](MaterialAggregate& value) noexcept {
+            return add(value, "Inner", material::MaterialAggregateAttributeType::Aggregate, Vec4(),
+                       inner) &&
+                   add(value, "Tint", material::MaterialAggregateAttributeType::Float3,
+                       Vec4(0.1f, 0.2f, 0.3f, 0.0f), ObjectHandle{}) &&
+                   add(value, "Hidden", material::MaterialAggregateAttributeType::Float1, Vec4(),
+                       stale);
+        }));
+
+    // 숨은 칸이 가리키는 패키지도 함께 로드한다(참조가 풀려야 로드가 끝난다).
+    const Array<uint8> files[3] = {asset_test::Write(env.allocator, source, outerPackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source, innerPackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source, stalePackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[0], asset_test::FixedId(0x6b1),
+                        PackageDependencyKind::EditorOnly));
+    CHECK(!HasDependency(env, files[0], asset_test::FixedId(0x6b1), PackageDependencyKind::Hard));
+
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    MaterialAggregate* copy = asset_test::Pointer<MaterialAggregate>(*env.target, loaded.assets[0]);
+    REQUIRE(copy != nullptr);
+    REQUIRE(copy->attributes.Size() == 3);
+    CHECK(copy->attributes[0].name == env.target->Names()->TryIntern("Inner").Value());
+    CHECK(copy->attributes[0].type == material::MaterialAggregateAttributeType::Aggregate);
+    CHECK(copy->attributes[0].aggregate.Handle() == loaded.assets[1]);
+    CHECK(copy->attributes[1].type == material::MaterialAggregateAttributeType::Float3);
+    CHECK(copy->attributes[1].defaultValue.y == 0.2f);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+    AssetDependencySink sink(env.allocator);
+    REQUIRE(table.CollectBuildDependencies(source, access, outer, TypeOf<MaterialAggregate>(),
+                                           asset_test::FixedId(0x6b0), sink));
+    REQUIRE(sink.Dependencies().Size() == 1);
+    CHECK(sink.Dependencies()[0].asset == asset_test::FixedId(0x6b1));
+    CHECK(sink.Dependencies()[0].kind == PackageDependencyKind::Build);
     registrations.Clear();
 }
 #endif

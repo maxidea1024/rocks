@@ -18,6 +18,13 @@ inline constexpr usize MaxPrefabValueBytes = usize{16} * 1024 * 1024;
 // 묶음을 나눈다). 인스턴스 하나는 MaxPrefabNodes 이하라 묶음마다 인스턴스가 적어도 하나다.
 inline constexpr uint32 MaxPrefabInstanceNodes = 65536;
 static_assert(MaxPrefabInstanceNodes >= MaxPrefabNodes);
+// 인스턴스 override 집합 한도다(Docs/Design/Prefab 3.8절·13.3절 — PrefabOverrideSet): 항목 합(값 +
+// key + 추가 노드 + 삭제), 노드 주소 수, 항목 payload·key·Map 값·추가 노드 Record 하나의 byte, 집합
+// 내용 byte 합(Guid 16·U32 4·byte 배열 길이의 합). 넘으면 CapacityExceeded·PrefabOverrideLimit다.
+inline constexpr uint32 MaxPrefabOverrides = 65536;
+inline constexpr uint32 MaxPrefabOverrideAddresses = 65536;
+inline constexpr usize MaxPrefabOverrideValueBytes = usize{1} * 1024 * 1024;
+inline constexpr usize MaxPrefabOverrideSetBytes = usize{64} * 1024 * 1024;
 
 // 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
 // 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.

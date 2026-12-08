@@ -1,5 +1,6 @@
 #include <AudioAssets/Modulation/ControlModulator.generated.h>
 #include <AudioAssets/Modulation/ControlParameter.generated.h>
+#include <AudioAssets/SignalBus/SignalBus.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
@@ -194,6 +195,31 @@ Result<void> SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistr
     return TableIds(asset.modulationParameters, registry, access, parameters);
 }
 
+Result<void> CollectSoundGraphSignalBusIds(const nodegraph::GraphDocument& document,
+                                           Allocator& allocator, Array<Guid>& out) noexcept {
+    constexpr StringView BusFields[] = {"busAsset"};
+    out.Clear();
+    const TypeSchema& schema = GeneratedType<SoundSignalBusProperties>::Schema();
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (auto added = AppendRecordIds(node.properties.bytes.View(), schema,
+                                             Span<const StringView>(BusFields, 1), allocator, out);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    SortUniqueIds(out);
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                                         const ObjectAccessContext& access,
+                                         Array<Guid>& out) noexcept {
+    return TableIds(asset.signalBuses, registry, access, out);
+}
+
 Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
                                       Allocator& allocator, Array<Guid>& out) noexcept {
     out.Clear();
@@ -262,9 +288,15 @@ CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
         return Compiled::Failure(table.Error());
     }
 
+    Array<Guid> busIds(allocator);
+    if (auto table = SoundGraphSignalBusTableIds(asset, registry, access, busIds); !table) {
+        return Compiled::Failure(table.Error());
+    }
+
     const SoundGraphCompileInput input{asset.document,  nodes.Registry(),    nodes.Catalog(),
                                        nodes.Names(),   clipIds.View(),      asset.Id().value,
-                                       stripEditorOnly, modulatorIds.View(), parameterIds.View()};
+                                       stripEditorOnly, modulatorIds.View(), parameterIds.View(),
+                                       busIds.View()};
     auto compiled = CompileSoundGraph(input, allocator, diagnostics);
     if (!compiled) {
         return compiled;

@@ -5652,6 +5652,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::material::MaterialAggregateAttributeType",
+      "id": "1c53594046c5422daee9a0cedabf032d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::material::MaterialArtifact",
       "id": "596b923ad4f544adb95ff58ddf1413cb",
       "aliases": [],

@@ -49,7 +49,9 @@ enum class SoundGraphBuildCode : uint8 {
     // Send·Receive 주소(3.57.44절 f7b): 상한이다.
     TooManyAddresses,
     // 모듈레이터·매개변수 칸(3.57.44절 f7c): 상한이다.
-    TooManyModulators
+    TooManyModulators,
+    // 신호 버스 칸(3.57.44절 f7d): 상한이다.
+    TooManySignalBuses
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -164,6 +166,11 @@ public:
         return modulationParameterSlots_;
     }
 
+    // 신호 버스 칸 수다(에셋 표 순서 — 3.57.44절 f7d).
+    uint32 SignalBusSlots() const noexcept {
+        return signalBusSlots_;
+    }
+
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
     }
@@ -213,6 +220,7 @@ private:
     Array<SoundGraphAddress> addresses_;
     uint32 modulatorSlots_ = 0;
     uint32 modulationParameterSlots_ = 0;
+    uint32 signalBusSlots_ = 0;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
     Array<SoundGraphArray> arrays_;
@@ -292,6 +300,10 @@ public:
     Result<uint32> AddModulatorSlot() noexcept;
     Result<uint32> AddModulationParameterSlot() noexcept;
 
+    // 신호 버스 칸을 더한다(번호 — 3.57.44절 f7d, 에셋 표 순서). MaxSoundGraphSignalBuses를 넘으면
+    // TooManySignalBuses(CapacityExceeded)다.
+    Result<uint32> AddSignalBusSlot() noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -352,6 +364,7 @@ private:
     Array<SoundGraphAddress> addresses_;
     uint32 modulatorSlots_ = 0;
     uint32 modulationParameterSlots_ = 0;
+    uint32 signalBusSlots_ = 0;
     Array<SoundGraphClip> clips_;
     Array<String> strings_;
     Array<PendingArray> arrays_;
