@@ -372,7 +372,8 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         !destroyComponents_.TryEnsureCapacity(componentTotal) ||
         !pendingComponentStart_.TryEnsureCapacity(componentTotal) ||
         !entityIndex_.Reserve(entityIndex_.Count() + batch.actors.Size()) ||
-        !batch.createdSlots.TryEnsureCapacity(batch.actors.Size())) {
+        !batch.createdSlots.TryEnsureCapacity(batch.actors.Size()) ||
+        !ReserveDeferredChanges(batch.actors.Size() + batch.components.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

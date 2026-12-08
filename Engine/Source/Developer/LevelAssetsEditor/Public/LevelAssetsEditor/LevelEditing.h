@@ -54,8 +54,10 @@ SaveLevel(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, 
 // level을 asset 레벨 패키지의 사본으로 absolutePath(절대 경로)에 쓴다(Docs/Design/RocksStrata/
 // 19-EditDocuments.ko.md 19.5절 ST4e5b — 자동 저장의 레벨 사본 모드). SaveLevel과 같은 안전 지점·
 // 검증·본문·의존 표를 만들고 EditorPackageSet::WriteCopy로 쓴다(저장 필드는 사본 쓰기 동안만 쓰고
-// 되돌린다, 본문 bulk는 뒤에 뗀다). 집합 정보(세대·dirty·저장 수·지문)는 바뀌지 않는다. 오류(진단은
-// failure): asset이 열려 있지 않음 NotFound, 그 밖은 SaveLevel의 1–5단계 오류와 WriteCopy의 오류.
+// 되돌린다, 본문 bulk는 뒤에 뗀다). 그 패키지의 집합 정보(세대·dirty·저장 수·지문)는 바뀌지
+// 않는다 — 의존 분류가 열리지 않은 Hard·EditorOnly 대상 패키지를 여는 것은 SaveLevel과 같다.
+// 오류(진단은 failure): asset이 열려 있지 않음 NotFound, 그 밖은 SaveLevel의 1–5단계 오류와
+// WriteCopy의 오류.
 //
 // 사용 예(자동 저장 참여자):
 //   auto copied = SaveLevelCopy(allocator, set, world, level, levelId, path, &failure);

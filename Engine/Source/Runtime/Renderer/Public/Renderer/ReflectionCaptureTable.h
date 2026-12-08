@@ -112,8 +112,16 @@ public:
     // light가 생기거나 없어지거나 문턱이 바뀌면 모두 다시 찍는다(capture α가 달라진다). 한도 밖으로
     // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다.
     // 실패는 out의 OutOfMemory뿐이다(그때 표의 capture 상태는 바뀌지 않는다).
+    // allowCapture가 거짓이면(장면이 아직 그릴 준비가 안 됐다 — 30.3절 RS7b4) 이번 프레임에 찍지
+    // 않고 셰이딩 목록만 만든다.
     Result<void> PlanCaptures(bool skyLightPresent, double skyDistanceThreshold, uint32 limit,
-                              uint32 capturesPerFrame, ReflectionCapturePlan& out) noexcept;
+                              uint32 capturesPerFrame, bool allowCapture,
+                              ReflectionCapturePlan& out) noexcept;
+
+    // 찍은 행을 아직 찍지 않은 것으로 되돌린다(capture view가 준비 안 된 메시를 건너뛰었다 — 다음
+    // 계획이 다시 찍고, 그동안 셰이딩에서 빠진다). slot은 그대로다. 죽은 행이면 아무것도 하지
+    // 않는다.
+    void MarkNotCaptured(uint32 row) noexcept;
 
     // 행의 cube array slot(없으면 ReflectionCaptureNoSlot)이다.
     uint32 Slot(uint32 row) const noexcept {
@@ -144,6 +152,8 @@ private:
     double skyThreshold_ = 0.0;
     uint64 nextOrder_ = 0;
     uint64 nextVersion_ = 0;
+    // 지정 cube capture를 아직 처리하지 않음을 알렸다(30.3절 RS7b5c 전 — 한 번).
+    bool specifiedReported_ = false;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };

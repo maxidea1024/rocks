@@ -151,8 +151,21 @@ UE는 `SObjectWidget` 소멸자가 `NativeDestruct`를 부르지만, Rocks는 �
   - ExpandableArea 펼침의 프로그램 발행을 없앴다(머리 버튼을 누를 때 보낸다). 콤보 선택은 UE처럼 프로그램 선택도 Direct로 보낸다(위 항목).
   - Widget 층 미러 enum(`WidgetCheckState`·`WidgetTextCommitReason`·`WidgetSpinCommitReason`·`WidgetSelectionCause`)은 값 번호와 함께 개수도 대조한다(Element 층 enum 끝 표지 `Count` — 한쪽에만 값이 생기면 컴파일 오류).
   - ID 명세에 이벤트 필드 31개, `InputChordValue`(필드 5개), Widget enum 셋을 등록했다.
-  - 도구 이름(`Name`)은 UE 이벤트 이름에서 `On`을 뗀 것이다(`checkStateChanged`·`textChanged`·`textCommitted`·`valueChanged`·`valueCommitted` — UE `OnCheckStateChanged`·`OnTextChanged`·`OnTextCommitted`·`OnValueChanged`·`OnValueCommitted`). 맨 이름 `changed`는 쓰지 않는다: Sparks 이벤트 이름은 도구 이름 첫 글자를 대문자로 쓰고 `Changed`는 예약 이름이다(EventReflection EV4·SparksBinding 9절). CheckBox의 세 상태 이벤트 `stateChanged`(`WidgetCheckState`)는 UE에 없는 확장이라 따로 둔다. Sparks 노출(`ScriptAssignable`)은 병합 뒤 정한다.
+  - 도구 이름(`Name`)은 UE 이벤트 이름에서 `On`을 뗀 것이다(`checkStateChanged`·`textChanged`·`textCommitted`·`valueChanged`·`valueCommitted` — UE `OnCheckStateChanged`·`OnTextChanged`·`OnTextCommitted`·`OnValueChanged`·`OnValueCommitted`). 맨 이름 `changed`는 쓰지 않는다: Sparks 이벤트 이름은 도구 이름 첫 글자를 대문자로 쓰고 `Changed`는 예약 이름이다(EventReflection EV4·SparksBinding 9절). CheckBox의 세 상태 이벤트 `stateChanged`(`WidgetCheckState`)는 UE에 없는 확장이라 따로 둔다. Sparks 노출(`ScriptAssignable`)은 21.5b절(UW9h)이다.
 - **시험.** 구독 둘이 모두 불림, 대상 파괴 뒤 자동 해제, 재구성된 Element의 늦은 사건 버림. 바인딩 저장(EV3a1 — `Transient`가 아니면)은 그래프 저장 시험 하나로 본다.
+
+### 21.5b Widget 이벤트의 Sparks 노출(UW9h — 2026-12-08 사용자 결정 "스크립트에 이벤트 노출해야함")
+
+- **결정.** SparksBinding B28이 UI 세션에 맡긴 `ScriptAssignable` 지정을 정한다: Widget 이벤트는 스크립트에 노출한다(UE UMG 주요 위젯 사건이 `BlueprintAssignable`인 것과 같다 — Button.h 75행. `UListView`처럼 BP용 사건을 따로 두는 위젯도 있다).
+- **타입.** `Widget`에 `ScriptType`을 붙인다(UE `UWidget`은 `BlueprintType` — Widget.h 215행 `UCLASS(Abstract, BlueprintType, Blueprintable, …)`). 파생 Widget은 모두 상속으로 노출된다(SparksBinding B2). `ScriptExtensible`은 붙이지 않는다 — UE는 `Blueprintable`이라 이것은 UE와 다른 결정이다. Sparks가 UI 동작을 만드는 길은 `WidgetController`(SL 10.4절, SE-G6 — EI5)이고 Widget 파생 class가 아니다. `EditorOnly` 파생은 schema에서 빠진다.
+- **이벤트.** 인자를 Sparks로 표기할 수 있는 이벤트 필드 모두에 `ScriptAssignable`을 붙인다(UiWidget 38개 전부, UiScreens는 아래 하나를 뺀다). Sparks 이름은 도구 이름 첫 글자를 대문자로 쓴 것이다(SparksBinding B22 — `Clicked`·`ValueChanged`·`TextCommitted`·`SelectionChanged` 등).
+  - UiScreens `ScreenTabListWidget`의 `tabSelected`(`Name` 인자)는 노출하지 않는다 — `Name`은 Sparks 대응 타입이 없다(SparksBinding B4 표, 태그·이름 사전 SE-G2 뒤).
+  - 이름을 UE 규칙(UE 이벤트 이름에서 `On`을 뗀 것 — 21.5a절)에 맞춘다. 노출 뒤 바꾸면 스크립트가 깨지므로 노출과 함께 고친다(필드 ID는 C++ 멤버 이름에 묶여 그대로): 키 선택기 `selected` → `keySelected`(UE `OnKeySelected`), 슬라이더 `captureBegin`·`captureEnd` → `mouseCaptureBegin`·`mouseCaptureEnd`(UE `OnMouseCaptureBegin`·`End` — `controllerCaptureBegin`과 짝), 메뉴 anchor `openChanged` → `menuOpenChanged`(UE `OnMenuOpenChanged`), SpinBox·NumericEntryBox·VectorInputBox `dragBegin`·`dragEnd` → `beginSliderMovement`·`endSliderMovement`(UE `USpinBox::OnBeginSliderMovement`·`OnEndSliderMovement`). ListView `selectionChanged`(인자 없음)는 그대로다 — UE `BP_OnItemSelectionChanged`(항목·선택 여부 인자)와 맞추려면 인자 모양이 바뀌므로 목록 항목 객체가 스크립트에 보일 때(SE-G6) 정한다.
+  - `MenuAnchorWidget::menuOpenChanged`의 인자 이름 `open`은 Sparks 키워드라(RMC2606) `isOpen`으로 바꾼다(필드 ID는 그대로 — 인자 이름은 ID가 아니다).
+- **인자 타입.** `WidgetCheckState`·`WidgetTextCommitReason`·`WidgetSpinCommitReason`·`WidgetSelectionCause`(enum)와 `InputChordValue`(struct)에 `ScriptType`을 붙인다. `InputChordValue`의 필드 다섯(`KeyName`·`Shift`·`Control`·`Alt`·`Super`)은 `ScriptReadOnly`다 — handler가 받은 키를 읽는다. `KeyName`은 지금 검증 없는 `string`이다(스크립트는 `chord.KeyName == "Enter"`처럼 비교한다). 키 이름 검증 타입(InputKey)은 이름 사전(SE-G2) 뒤 후속이다 — `tabSelected`의 `Name` 인자를 뺀 것과 같은 사전을 기다린다.
+- **이름 영향.** 노출된 Widget 타입 이름(`Screen`·`ButtonWidget` 등 UiWidget·UiScreens 파생 전부)은 엔진 타입이라 Sparks 사용자 선언 이름으로 쓸 수 없다(S0310 — UE에서 `UButton` 이름을 BP 클래스가 못 쓰는 것과 같다).
+- **연결 대상.** 이 단계에서 Sparks가 위젯 이벤트에 연결하는 길은 필드·매개변수 원천이다(`@edit var Ok: ButtonWidget?` + `on Ok.Clicked()`, `await button.Clicked` — SparksBinding B29와 같은 모양). WidgetAsset 안 자식의 평면 경로 `on Widget.Ok.Clicked()`와 `WidgetController`는 SE-G6(EI5)에서 WidgetAsset schema와 함께 한다. 실행(host의 Event 묶기)은 EI3d1이다 — 이 단계는 schema와 컴파일 검사까지다.
+- **시험.** SparksTools `SparksBinding_WidgetEventsCompile`: CoreTypeBindings·World·UiWidget·UiScreens schema로 `Actor` 파생 class의 위젯 이벤트 handler(인자 없음·float·string + enum·enum 비교 — enum 넷 모두·struct 필드 읽기·상속 이벤트)와 `await`가 진단 0, 인자 타입이 다른 handler S0810, 노출하지 않은 이벤트(`TabSelected`)는 S0808이고 같은 타입의 필드 선언만은 진단 0(타입은 보이고 이벤트만 빠짐). 네 모듈을 함께 읽어 패키지 안 타입 이름이 겹치지 않음도 본다(reader S1120).
 
 ### 21.6 단계
 
@@ -164,3 +177,4 @@ UE는 `SObjectWidget` 소멸자가 `NativeDestruct`를 부르지만, Rocks는 �
 | UW9d | 소멸자 사용자 코드 제거, 해체 대기열, policy(21.4절) | UV7 수명 시험 |
 | UW9e | UV7 음성 시험 묶음(21.5절) | 21.5절 항목 전부 |
 | UW9f | Widget 사건 30개를 리플렉션 `Event`로(21.5a절 — 최종 동기화 뒤, 병합 전) | 구독 둘·자동 해제·늦은 사건 버림 시험, 옛 `SetOnX` 0 |
+| UW9h | Widget 이벤트 Sparks 노출(21.5b절 — `Widget` `ScriptType`, 이벤트 `ScriptAssignable`, 인자 enum·struct 노출) | `SparksBinding_WidgetEventsCompile` |

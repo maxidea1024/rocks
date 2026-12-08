@@ -86,6 +86,16 @@ inline constexpr char DiagDestroyNameReleaseFailed[] = "DestroyNameReleaseFailed
 //   잇는 사슬), 또는 넘김이 끝났다(넘긴 프레임 수 요약 — Info, Docs/Design/EngineRuntime 7.4절
 //   ERD102).
 inline constexpr char DiagDestroyCleanupDeferred[] = "DestroyCleanupDeferred";
+// - DeferredChangesCarried: 스크립트 진입 안 지연 변경의 적용이 round 상한을 다 써 남은 요청을
+//   뒤로 넘겼다(넘김 시작에 Warning — 적용이 전환·파괴를 길게 다시 낳는 사슬), 또는 넘김이
+//   끝났다(넘긴 횟수 요약 — Info, Docs/Design/EngineRuntime 7.4절 ERD104).
+inline constexpr char DiagDeferredChangesCarried[] = "DeferredChangesCarried";
+// - DeferredChangeFailed: 지연 변경을 적용 때 대상이 사라진 것 밖의 이유로 적용하지 못했다
+//   (Warning — 대상·종류·오류).
+inline constexpr char DiagDeferredChangeFailed[] = "DeferredChangeFailed";
+// - DeferredChangesDropped: 종료 정리(Shutdown·EndPlay)가 끝날 때 남은 지연 변경을 버렸다(Info
+//   — 버린 수, 대상은 어차피 정리됐다).
+inline constexpr char DiagDeferredChangesDropped[] = "DeferredChangesDropped";
 // - ExternalLifecycleFailed: 외부 instance 수명 통로(스크립트 hook 등)가 기반 오류를 돌려줬다
 //   (Warning — 객체·hook·오류, ScriptRuntime 11장 14절 EI3b1a).
 //   WorldStats::externalLifecycleFailures.

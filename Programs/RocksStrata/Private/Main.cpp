@@ -3,6 +3,8 @@
 #include <Base/Compiler.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
 #include <Graphics/GraphicsBackendRegistry.h>
@@ -35,6 +37,10 @@ constexpr rocks::StringView GraphicsArgument = "--graphics=";
 // 플랫폼 기본 backend다(Windows D3D11, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
 constexpr rocks::graphics::Backend DefaultGraphicsBackend =
     ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D11 : rocks::graphics::Backend::Vulkan;
+
+// Output Log 패널이 쥐는 최근 로그 건수다(Docs/Design/RocksStrata 21장 STD38 — 가장 오래된 것부터
+// 덮는다).
+constexpr rocks::usize StrataOutputLogCapacity = 10000;
 
 // 호스트 종료 코드다(셸 종료 코드는 그대로 돌려준다 — 이 값들은 셸에 닿기 전 실패).
 constexpr int ShaderHostFailed = 20;
@@ -159,8 +165,56 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
     rocks::SourceTextContextProvider textSource;
     const rocks::TextContextProviderScope textInstalled(&textSource);
+    // Output Log 패널이 읽는 최근 로그 고리를 가장 먼저 도구 로그에 단다(21장 STD38 — 셰이더
+    // 호스트·backend·셸 적재 로그도 보인다). 달지 못하면 Warning이고 셸은 안내 패널을 연다(STD40).
+    rocks::LogSystem* const toolLog = context.ToolLog();
+    rocks::SharedPtr<rocks::RingLogSink> logSink;
+    if (toolLog == nullptr) {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "No tool log is running; the Output Log panel shows no log output");
+    } else if (auto made =
+                   rocks::RingLogSink::Create(context.DefaultAllocator(), StrataOutputLogCapacity);
+               !made) {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "The Output Log ring could not be created ({Error})",
+                            rocks::ErrorCodeName(made.Error()));
+    } else if (auto added = toolLog->AddSink(*made.Value()); !added) {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "The Output Log ring could not be attached to the tool log ({Error})",
+                            rocks::ErrorCodeName(added.Error()));
+    } else {
+        logSink = made.Value();
+    }
+
+    // 셸이 끝난 뒤(이 함수를 떠날 때) 고리를 뗀다. 고리 자체는 logSink·셸 인자가 쥔다. 떼지 못하면
+    // (출력 스레드가 sink에서 돌아오지 않음 — Busy) 등록된 채 부수지 않게 일부러 놓지 않는다(누수 —
+    // 프로세스 끝까지 산다).
+    struct LogSinkScope {
+        rocks::LogSystem* logs;
+        rocks::SharedPtr<rocks::RingLogSink>& sink;
+        ~LogSinkScope() {
+            if (!sink) {
+                return;
+            }
+
+            if (auto removed = logs->RemoveSink(*sink); !removed) {
+                rocks::Log::Error(rocks::editor::LogRocksStrata,
+                                  "The Output Log ring could not be detached ({Error}); it is kept "
+                                  "alive until the process ends",
+                                  rocks::ErrorCodeName(removed.Error()));
+                alignas(rocks::SharedPtr<rocks::RingLogSink>) static unsigned char
+                    abandoned[sizeof(rocks::SharedPtr<rocks::RingLogSink>)];
+                ::new (abandoned) rocks::SharedPtr<rocks::RingLogSink>(sink);
+            }
+        }
+    } logSinkScope{toolLog, logSink};
     const rocks::Span<const rocks::StringView> arguments = context.Arguments();
     rocks::editor::EditorShellArgs args;
+    if (logSink) {
+        args.logs = toolLog;
+        args.logSink = logSink;
+    }
+
     args.allocator = &context.DefaultAllocator();
     args.modules = &context.Modules();
     args.selfTest = HasArgument(arguments, SelfTestArgument);

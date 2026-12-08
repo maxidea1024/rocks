@@ -272,11 +272,14 @@ inline constexpr Vec4 WindowBorderPadding{3.0f, 3.0f, 3.0f, 3.0f};
 // 창 내용 여백이다(UE 메인 프레임의 도킹 영역이 창 가장자리에서 떨어진 간격 — 사용자 지적
 // 2026-11-26: 내용이 창 외곽선에 붙어 선이 두 겹으로 보였다).
 inline constexpr Vec4 WindowContentPadding{4.0f, 2.0f, 4.0f, 4.0f};
-// 제목 글자 여백(SWindowTitleBar.cpp 297행)과 작은 앱 아이콘(UE "AppIcon.Small" 24x24, 여백 (4, 4,
-// 0, 0) — StarshipCoreStyle.cpp 289–290행)이다.
+// 제목 글자 여백(SWindowTitleBar.cpp 297행)과 작은 앱 아이콘이다. UE "AppIcon.Small"은 24x24에 여백
+// (4, 4, 0, 0)이지만(StarshipCoreStyle.cpp 289–290행) 그 SVG는 그림 안에 여백이 있다. Rocks 로고는
+// 칸을 꽉 채워 같은 값이면 제목 막대·메뉴에 붙어 답답했다(사용자 지적 2026-12-08). 그래서 20x20에
+// 사방 여백(좌우 8, 위아래 4)을 둔다 — 칸 높이는 UE와 같은 28이라 제목 막대 높이는
+// 그대로다(19.6절).
 inline constexpr Vec4 WindowTitlePadding{5.0f, 2.0f, 5.0f, 2.0f};
-inline constexpr Vec2 WindowAppIconSize{24.0f, 24.0f};
-inline constexpr Vec4 WindowAppIconPadding{4.0f, 4.0f, 0.0f, 0.0f};
+inline constexpr Vec2 WindowAppIconSize{20.0f, 20.0f};
+inline constexpr Vec4 WindowAppIconPadding{8.0f, 4.0f, 8.0f, 4.0f};
 // 비활성 창의 제목·앱 아이콘 불투명도다(UE FWidgetStyle::SubdueAmount 0.6 — WidgetStyle.cpp 11행).
 // UE Starship은 활성·비활성 제목 brush가 둘 다 없어 차이가 없다 — 어느 창이 활성인지 보이게 하는
 // Rocks 개선이다.

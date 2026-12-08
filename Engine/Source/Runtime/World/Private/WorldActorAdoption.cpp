@@ -382,7 +382,7 @@ bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count
             }
 
             record->finishing = false;
-            auto destroyed = DestroyActor(actor);
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
             (void)destroyed;
         }
 

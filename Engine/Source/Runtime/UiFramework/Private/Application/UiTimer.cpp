@@ -63,7 +63,7 @@ Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexc
 
 double Application::SecondsUntilNextTimer() const noexcept {
     double wait = SecondsUntilNextToolTip();
-    if (timers_.IsEmpty()) {
+    if (timers_.IsEmpty() || !root_) {
         return wait;
     }
 
@@ -72,6 +72,14 @@ double Application::SecondsUntilNextTimer() const noexcept {
     for (const auto& weak : timers_) {
         auto timer = weak.Lock();
         if (!timer) {
+            continue;
+        }
+
+        // 진행해도 실행되지 않을 타이머(owner가 사라졌거나 루트 트리 밖 — 닫힌 탭의 내용을 페이지가
+        // 쥐고 있을 때)는 앱을 깨우지 않는다(20.3절). 트리에 다시 붙으면 다음 대기 계산부터 다시
+        // 본다.
+        auto owner = timer->owner_.Lock();
+        if (!owner || !owner->IsWithin(*root_)) {
             continue;
         }
 

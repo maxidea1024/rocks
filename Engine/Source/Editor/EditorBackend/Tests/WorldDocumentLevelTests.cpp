@@ -62,7 +62,8 @@ DateTime TestAt(int64 seconds) noexcept {
 struct Scene {
     explicit Scene(AssetEnv& env) noexcept
         : allocator(env.allocator), root("world-document-level"),
-          project(env.allocator, root.Root()), hooks(env.allocator, env.types) {
+          project(env.allocator, root.Root()), hooks(env.allocator, env.types),
+          sources(env.allocator) {
     }
 
     ~Scene() {
@@ -73,7 +74,8 @@ struct Scene {
     bool Start(AssetEnv& env) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
             !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) || !root.made ||
-            !project.ready || !project.files.Ready() || !project.Rebuild() ||
+            !project.ready || !project.files.Ready() || !MakeSources(env, sources) ||
+            !project.files.AddFile("Base.rasset", sources.base.View()) || !project.Rebuild() ||
             !RegisterLevelAssetHooks(hooks)) {
             return false;
         }
@@ -126,6 +128,8 @@ struct Scene {
     TempProject root;
     Project project;
     AssetTypeHookTable hooks;
+    // 열리지 않은 에셋 Base(Actor가 참조 — 레벨 사본이 의존 패키지를 연다)의 원본이다.
+    Sources sources;
     AssetDatabaseLock lock;
     UniquePtr<EditorPackageSet> set;
     UniquePtr<World> world;
@@ -217,7 +221,12 @@ TEST(WorldDocument_AutosavesLevelCopies) {
     params.level = scene.level;
     {
         TransactionScope scope(document.History(), "Add Actor");
-        REQUIRE(SpawnActorRecorded<SaveActor>(document.History(), *scene.world, params));
+        auto spawned = SpawnActorRecorded<SaveActor>(document.History(), *scene.world, params);
+        REQUIRE(spawned);
+        // 열리지 않은 에셋 Base를 참조한다(사본 쓰기가 그 패키지를 연다 — 리뷰 필수).
+        REQUIRE(scene.world->With<SaveActor>(spawned.Value(), [](SaveActor& actor) noexcept {
+            return actor.asset.TryAssign(FixedId(BaseId), "").IsOk();
+        }));
         // 열린 Transaction은 미룬다.
         auto deferred = autosave.Tick(TestAt(TestIntervalSeconds));
         REQUIRE(deferred);
@@ -225,12 +234,14 @@ TEST(WorldDocument_AutosavesLevelCopies) {
     }
 
     REQUIRE(scene.Main() != nullptr && scene.Main()->dirty);
+    CHECK(scene.set->Find(FixedId(BaseId)) == nullptr);
     const uint64 generation = scene.Main()->generation;
     const uint64 saves = scene.Main()->saves;
     auto ticked = autosave.Tick(TestAt(TestIntervalSeconds + 1));
     REQUIRE(ticked);
     CHECK(ticked.Value().state == AutosaveTickState::Ran && ticked.Value().written == 1 &&
           ticked.Value().failed == 0);
+    CHECK(scene.set->Find(FixedId(BaseId)) != nullptr);
     const AutosaveEntry* entry = autosave.FindEntry(FixedId(MainLevelId));
     REQUIRE(entry != nullptr);
     CHECK(entry->generation == generation);

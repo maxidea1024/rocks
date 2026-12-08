@@ -4,8 +4,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
@@ -13,7 +15,9 @@
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
+#include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabOverrideCollect.h>
+#include <ReflectionText/TextAssignments.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -28,11 +32,19 @@
 
 // 원형 노드 override 수집 시험이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1): 고치지
 // 않은 인스턴스는 빈 집합, spawn이 정하는 단위는 건너뜀, 값·key 단위 기록과 spawn 왕복, 소유
-// 목록·Event·외부 참조·편집 위치 규칙, 지운 노드(부분 트리 꼭대기) 기록.
+// 목록·Event·외부 참조·편집 위치 규칙, 지운 노드(부분 트리 꼭대기) 기록. 명시 집합·key
+// 추출(13.8.1절 PF4e2)과 추가 노드 수집·왕복(13.7.2절 PF4e3)도 여기서 본다.
 using namespace rocks;
+using reflection_text::AssignmentKind;
+using reflection_text::AssignmentTarget;
+using reflection_text::PrepareAssignments;
+using reflection_text::TextAssignment;
+using reflection_text::TextCodecOptions;
+using reflection_text::TextDiagnostics;
 using world_fixture::PrefabEventComponent;
 using world_fixture::PrefabOverrideActor;
 using world_fixture::PrefabOverridePoint;
+using world_fixture::PrefabTransientComponent;
 using world_fixture::SaveActor;
 using world_fixture::SubobjectActor;
 using world_fixture::SubobjectSceneComponent;
@@ -293,7 +305,8 @@ struct CollectScene {
     Result<PrefabSpawnResult> Spawn(const SharedPtr<const PrefabArchetype>& archetype,
                                     Array<ObjectHandle>& nodes,
                                     const PrefabOverrideSet* set = nullptr,
-                                    ObjectHandle attachParent = {}) noexcept {
+                                    ObjectHandle attachParent = {},
+                                    Array<PrefabSpawnedNode>* added = nullptr) noexcept {
         if (auto sized = nodes.TryResize(archetype->NodeInfo().Size()); !sized) {
             return Result<PrefabSpawnResult>::Failure(sized.Error());
         }
@@ -304,15 +317,17 @@ struct CollectScene {
         params.attachParent = attachParent;
         params.overrides = set;
         params.issues = &spawnIssues;
-        return SpawnPrefabArchetype(*prefabs, archetype, params, nodes.View());
+        return SpawnPrefabArchetype(*prefabs, archetype, params, nodes.View(), added);
     }
 
     Result<void> Collect(const PrefabArchetype& archetype, const PrefabSpawnResult& spawned,
                          Span<const ObjectHandle> nodes, PrefabOverrideSet& out,
-                         AssetDiagnostic* failure = nullptr) noexcept {
+                         AssetDiagnostic* failure = nullptr,
+                         const PrefabExplicitOverrides* explicitOverrides = nullptr) noexcept {
         PrefabCollectInput input;
         input.instanceGuid = spawned.instanceGuid;
         input.nodes = nodes;
+        input.explicitOverrides = explicitOverrides;
         return CollectPrefabOverrides(*prefabs, archetype, input, out, &issues, failure);
     }
 
@@ -343,6 +358,196 @@ struct CollectScene {
     bool targetReady = false;
     bool ready = false;
 };
+
+// UInt32 key의 정규형 byte다.
+Array<uint8> U32Key(Allocator& allocator, uint32 number) noexcept {
+    Array<uint8> wire(allocator);
+    PathKeyValue key;
+    key.kind = ValueKind::UInt32;
+    key.unsignedInteger = number;
+    CHECK(AppendPathKey(key, wire));
+    return wire;
+}
+
+// 추가 노드 NodeGuid 표다(편집 세션이 기억하는 값 — 넷까지).
+struct AddedGuids {
+    static constexpr usize Capacity = 4;
+    ObjectHandle handles[Capacity];
+    Guid guids[Capacity];
+    usize count = 0;
+
+    void Add(ObjectHandle handle, Guid guid) noexcept {
+        REQUIRE(count < Capacity);
+        handles[count] = handle;
+        guids[count] = guid;
+        ++count;
+    }
+
+    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept {
+        const auto* table = static_cast<const AddedGuids*>(user);
+        for (usize index = 0; index < table->count; ++index) {
+            if (node == table->handles[index]) {
+                return Result<Guid>::Success(table->guids[index]);
+            }
+        }
+
+        return Result<Guid>::Success(Guid{});
+    }
+
+    PrefabNodeGuids Guids() const noexcept {
+        return PrefabNodeGuids{&AddedGuids::Lookup, const_cast<AddedGuids*>(this)};
+    }
+};
+
+bool SameByteArrays(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// world의 object에 텍스트 대입을 게시한다(published가 있으면 옛 값을 넘긴다).
+Result<void> ApplyText(World& world, ObjectHandle object, Span<const TextAssignment> inputs,
+                       Allocator& allocator, PrefabExplicitOverrides* explicitOverrides = nullptr,
+                       Guid node = {}) noexcept {
+    ObjectRegistry& registry = world.Objects();
+    const ObjectAccessContext access = world.Access();
+    ObjectAccessScope scope(access);
+    TextCodecOptions options;
+    TextDiagnostics diagnostics(allocator);
+    auto prepared = PrepareAssignments(AssignmentTarget::Live(registry, access, object), inputs,
+                                       options, diagnostics);
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
+    }
+
+    auto published = prepared.Value().Publish();
+    if (!published) {
+        return Result<void>::Failure(published.Error());
+    }
+
+    for (usize index = 0; explicitOverrides != nullptr && index < published.Value().UnitCount();
+         ++index) {
+        if (auto recorded = RecordPrefabKeyChanges(*explicitOverrides, node, registry, access,
+                                                   object, published.Value().UnitPath(index),
+                                                   published.Value().OldValue(index));
+            !recorded) {
+            return recorded;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameKeyEntries(const PrefabOverrideSet& left, const PrefabOverrideSet& right) noexcept {
+    if (left.keys.Size() != right.keys.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.keys.Size(); ++index) {
+        const PrefabKeyOverride& a = left.keys[index];
+        const PrefabKeyOverride& b = right.keys[index];
+        if (a.address != b.address || !SameGuids(a.path, b.path.View()) || a.keyKind != b.keyKind ||
+            a.removed != b.removed || a.valueWireType != b.valueWireType ||
+            a.key.Size() != b.key.Size() || a.value.Size() != b.value.Size()) {
+            return false;
+        }
+
+        for (usize at = 0; at < a.key.Size(); ++at) {
+            if (a.key[at] != b.key[at]) {
+                return false;
+            }
+        }
+
+        for (usize at = 0; at < a.value.Size(); ++at) {
+            if (a.value[at] != b.value[at]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 두 집합이 같은 내용인지다(수집 → spawn → 수집 왕복 — 13.3절 정렬이라 같은 상태면 같은 순서다).
+bool SameSets(const PrefabOverrideSet& left, const PrefabOverrideSet& right) noexcept {
+    if (left.archetypeNodes != right.archetypeNodes ||
+        left.addresses.Size() != right.addresses.Size() ||
+        left.values.Size() != right.values.Size() || left.added.Size() != right.added.Size() ||
+        left.removed.Size() != right.removed.Size() ||
+        left.typeVersions.Size() != right.typeVersions.Size() || !SameKeyEntries(left, right)) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.addresses.Size(); ++index) {
+        if (!(left.addresses[index].node == right.addresses[index].node) ||
+            !left.addresses[index].instancePath.IsEmpty() ||
+            !right.addresses[index].instancePath.IsEmpty()) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.values.Size(); ++index) {
+        const PrefabValueOverride& a = left.values[index];
+        const PrefabValueOverride& b = right.values[index];
+        if (a.address != b.address || !SameGuids(a.path, b.path.View()) ||
+            a.wireType != b.wireType || !SameByteArrays(a.payload, b.payload)) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.added.Size(); ++index) {
+        const PrefabAddedNode& a = left.added[index];
+        const PrefabAddedNode& b = right.added[index];
+        if (a.kind != b.kind || a.parent != b.parent || !(a.subobject == b.subobject) ||
+            !(a.type == b.type) || !(a.name == b.name) || a.schemaVersion != b.schemaVersion ||
+            !SameByteArrays(a.record, b.record)) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.removed.Size(); ++index) {
+        if (left.removed[index] != right.removed[index]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.typeVersions.Size(); ++index) {
+        if (!(left.typeVersions[index].type == right.typeVersions[index].type) ||
+            left.typeVersions[index].version != right.typeVersions[index].version) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// record에 최상위 field 단위가 있는지다.
+bool RecordHas(Allocator& allocator, const Array<uint8>& record, const Guid& field) noexcept {
+    RecordUnit unit;
+    bool found = false;
+    CHECK(FindRecordUnit(allocator, record.View(), Span<const Guid>(&field, 1), unit, found));
+    return found;
+}
+
+// set에서 path·key의 key 항목이다(없으면 null).
+const PrefabKeyOverride* FindKey(const PrefabOverrideSet& set, Span<const Guid> path,
+                                 uint32 number) noexcept {
+    for (const PrefabKeyOverride& key : set.keys) {
+        if (SameGuids(key.path, path) && ReadU32(key.key) == number) {
+            return &key;
+        }
+    }
+
+    return nullptr;
+}
 
 void ExpectEmpty(const PrefabOverrideSet& set, const PrefabArchetype& archetype) noexcept {
     CHECK(set.values.IsEmpty());
@@ -1044,8 +1249,8 @@ TEST(PrefabOverride_EventDroppedBindingsNotReported) {
     CHECK(repeat.values.IsEmpty());
 }
 
-// 입력 검사: 노드 수, 추가 노드·명시 집합(PF4e3·PF4e2 전), 다른 Registry, 타입 불일치, 같은
-// handle 중복.
+// 입력 검사: 노드 수, 추가 루트(원형 노드·Actor 아닌 객체·NodeGuid 없음·겹침), 다른 Registry, 타입
+// 불일치, 같은 handle 중복.
 TEST(PrefabOverride_CollectInputRejected) {
     CollectScene scene(15);
     REQUIRE(scene.ready);
@@ -1069,19 +1274,36 @@ TEST(PrefabOverride_CollectInputRejected) {
     CHECK(shortNodes.Error() == ErrorCode::InvalidArgument);
 
     input.nodes = nodes.View();
-    const ObjectHandle addedRoots[] = {nodes[0]};
-    input.addedRoots = addedRoots;
-    auto added = collect(input);
-    REQUIRE(!added);
-    CHECK(added.Error() == ErrorCode::Unsupported);
-    input.addedRoots = {};
+    const ObjectHandle archetypeRoot[] = {nodes[0]};
+    input.addedRoots = archetypeRoot;
+    auto archetypeAdded = collect(input);
+    REQUIRE(!archetypeAdded);
+    CHECK(archetypeAdded.Error() == ErrorCode::InvalidArgument);
 
-    const uint8 placeholder = 0;
-    input.explicitOverrides = reinterpret_cast<const PrefabExplicitOverrides*>(&placeholder);
-    auto explicitSet = collect(input);
-    REQUIRE(!explicitSet);
-    CHECK(explicitSet.Error() == ErrorCode::Unsupported);
-    input.explicitOverrides = nullptr;
+    const ObjectHandle stranger = scene.Outside<SubobjectActor>();
+    const ObjectHandle strangerRoot[] = {scene.RootOf(*scene.target, stranger)};
+    input.addedRoots = strangerRoot;
+    auto componentAdded = collect(input);
+    REQUIRE(!componentAdded);
+    CHECK(componentAdded.Error() == ErrorCode::InvalidArgument);
+
+    const ObjectHandle strangerActor[] = {stranger};
+    input.addedRoots = strangerActor;
+    auto unnamed = collect(input);
+    REQUIRE(!unnamed);
+    CHECK(unnamed.Error() == ErrorCode::InvalidArgument);
+
+    AddedGuids archetypeGuid;
+    archetypeGuid.Add(stranger, archetype->NodeInfo()[0].node);
+    input.guids = archetypeGuid.Guids();
+    AssetDiagnostic failure;
+    auto duplicate =
+        CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues, &failure);
+    REQUIRE(!duplicate);
+    CHECK(duplicate.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    input.addedRoots = {};
+    input.guids = {};
 
     Array<ObjectHandle> changed(scene.allocator);
     REQUIRE(changed.TryAppend(nodes.View()));
@@ -1192,6 +1414,599 @@ TEST(PrefabOverride_KeyedOrderOnlyAndEmptied) {
     }
 
     CHECK(emptied.typeVersions.Size() == 1);
+}
+
+// 명시 단위·key는 원형과 같아도 기록하고, 원형을 바꿔 다시 spawn해도 명시 값이 남는다(13.8.1절 —
+// 3.5절 D16). 원형에 없는 key의 명시는 지움, 최상위 root 배치 필드 명시는 진단이다. 명시 집합은
+// key 단위 필드·spawn이 정하는 필드·Event를 단위로 받지 않고 key 종류·정규형을 검사한다.
+TEST(PrefabOverride_SameValueExplicitOverrideIsKept) {
+    CollectScene scene(18);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle holder = scene.Author<SubobjectActor>();
+    REQUIRE(scene.source
+                ->With<PrefabOverrideActor>(
+                    actor,
+                    [](PrefabOverrideActor& value) noexcept {
+                        value.value = ArchetypeValue;
+                        value.point.x = ArchetypePointX;
+                        return value.scores.InsertOrAssign(KeepKey, KeepScore).IsOk();
+                    })
+                .Value());
+    const ObjectHandle roots[] = {actor, holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    const uint32 actorAddress = CollectScene::AddressOf(*archetype, scene.NodeOf(actor));
+    const uint32 holderAddress = CollectScene::AddressOf(*archetype, scene.NodeOf(holder));
+    REQUIRE(actorAddress != 0);
+    REQUIRE(holderAddress != 0);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle holderRoot = scene.RootOf(*scene.target, nodes[holderAddress - 1]);
+    uint32 rootAddress = 0;
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        rootAddress = nodes[index] == holderRoot ? static_cast<uint32>(index + 1) : rootAddress;
+    }
+
+    REQUIRE(rootAddress != 0);
+    const Guid actorGuid = archetype->NodeInfo()[actorAddress - 1].node;
+    const Guid rootGuid = archetype->NodeInfo()[rootAddress - 1].node;
+    auto lease = scene.types.Acquire(GeneratedType<PrefabOverrideActor>::Id());
+    REQUIRE(lease);
+    auto eventLease = scene.types.Acquire(GeneratedType<PrefabEventComponent>::Id());
+    REQUIRE(eventLease);
+    auto rootLease = [&]() noexcept {
+        ObjectAccessScope scope(scene.target->Access());
+        return scene.target->Objects().AcquireType(scene.target->Access(), holderRoot);
+    }();
+    REQUIRE(rootLease);
+    const Guid valueField = FieldOf<PrefabOverrideActor>("value");
+    const Guid pointField = FieldOf<PrefabOverrideActor>("point");
+    const Guid scoresField = FieldOf<PrefabOverrideActor>("scores");
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    // 단위 거부: key 단위 필드(원소 단계도 그 필드로 자른다)·entityGuid·소유 목록·복제 제외·
+    // Event, node 0.
+    const Guid rejected[] = {scoresField, FieldOf<PrefabOverrideActor>("entityGuid"),
+                             GeneratedType<PrefabOverrideActor>::Schema().subobjectListField,
+                             FieldOf<PrefabOverrideActor>("cached")};
+    for (const Guid& field : rejected) {
+        const PathStep steps[] = {{field}};
+        auto added = explicitOverrides.Add(actorGuid, lease.Value(), steps);
+        REQUIRE(!added);
+        CHECK(added.Error() == ErrorCode::InvalidArgument);
+    }
+
+    const PathStep eventSteps[] = {{FieldOf<PrefabEventComponent>("fired")}};
+    CHECK(explicitOverrides.Add(actorGuid, eventLease.Value(), eventSteps).Error() ==
+          ErrorCode::InvalidArgument);
+    const PathStep valueSteps[] = {{valueField}};
+    CHECK(explicitOverrides.Add(Guid{}, lease.Value(), valueSteps).Error() ==
+          ErrorCode::InvalidArgument);
+    // key 거부: key 단위 아닌 필드·복제 제외 Set, 종류 다름, 정규형 아님, 스키마에 없는 필드.
+    const Array<uint8> keepWire = U32Key(scene.allocator, KeepKey);
+    const PathKey keep{ValueKind::UInt32, keepWire.View()};
+    CHECK(explicitOverrides.AddKey(actorGuid, lease.Value(), valueField, keep).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        explicitOverrides
+            .AddKey(actorGuid, lease.Value(), FieldOf<PrefabOverrideActor>("skippedMarkers"), keep)
+            .Error() == ErrorCode::InvalidArgument);
+    CHECK(explicitOverrides
+              .AddKey(actorGuid, lease.Value(), scoresField,
+                      PathKey{ValueKind::Int32, keepWire.View()})
+              .Error() == ErrorCode::TypeMismatch);
+    const uint8 shortWire[] = {1, 0, 0};
+    CHECK(explicitOverrides
+              .AddKey(actorGuid, lease.Value(), scoresField,
+                      PathKey{ValueKind::UInt32, Span<const uint8>(shortWire)})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(explicitOverrides.AddKey(actorGuid, lease.Value(), ChildNode, keep).Error() ==
+          ErrorCode::NotFound);
+    CHECK(explicitOverrides.IsEmpty());
+    // 원형과 같은 값·struct(잎 멤버로 펼친다)·Map 값, 원형에 없는 key, 최상위 root Transform.
+    const PathStep pointSteps[] = {{pointField}};
+    REQUIRE(explicitOverrides.Add(actorGuid, lease.Value(), valueSteps));
+    REQUIRE(explicitOverrides.Add(actorGuid, lease.Value(), pointSteps));
+    REQUIRE(explicitOverrides.AddKey(actorGuid, lease.Value(), scoresField, keep));
+    REQUIRE(explicitOverrides.AddKey(actorGuid, lease.Value(), scoresField, keep));
+    const Array<uint8> newWire = U32Key(scene.allocator, NewKey);
+    REQUIRE(explicitOverrides.AddKey(actorGuid, lease.Value(), scoresField,
+                                     PathKey{ValueKind::UInt32, newWire.View()}));
+    const PathStep transformSteps[] = {{FieldOf<SceneComponent>("relativeTransform")}};
+    REQUIRE(explicitOverrides.Add(rootGuid, rootLease.Value(), transformSteps));
+    // 주소 표에 없는 NodeGuid의 명시 항목은 쓰지 않는다(인스턴스에 그 노드가 없다 — 진단 없음).
+    REQUIRE(explicitOverrides.Add(ChildNode, lease.Value(), valueSteps));
+    REQUIRE(explicitOverrides.Units(actorGuid) != nullptr);
+    CHECK(explicitOverrides.Units(actorGuid)->Count() == 3);
+    CHECK(explicitOverrides.Keys(actorGuid).Size() == 2);
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(
+        scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
+    REQUIRE(set.values.Size() == 3);
+    for (const PrefabValueOverride& value : set.values) {
+        CHECK(value.address == actorAddress);
+        CHECK(value.path[0] == valueField || value.path[0] == pointField);
+    }
+
+    const Guid scoresPath[] = {scoresField};
+    const PrefabKeyOverride* kept = FindKey(set, scoresPath, KeepKey);
+    REQUIRE(kept != nullptr);
+    CHECK(!kept->removed);
+    CHECK(ReadI32Value(kept->value) == KeepScore);
+    const PrefabKeyOverride* absent = FindKey(set, scoresPath, NewKey);
+    REQUIRE(absent != nullptr);
+    CHECK(absent->removed);
+    CHECK(set.keys.Size() == 2);
+    CHECK(set.typeVersions.Size() == 1);
+    REQUIRE(scene.issues.Size() == 1);
+    CHECK(scene.issues[0].code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(scene.issues[0].kind == PrefabOverrideEntryKind::Value);
+    CHECK(scene.issues[0].entry == PrefabOverrideBodyEntry);
+    CHECK(scene.issues[0].node == rootGuid);
+    // 원형을 바꿔도 명시 값이 남고, 원형이 더한 key는 지운 채다.
+    REQUIRE(scene.source
+                ->With<PrefabOverrideActor>(
+                    actor,
+                    [](PrefabOverrideActor& value) noexcept {
+                        value.value = OverrideValue;
+                        value.point.x = ChangedPointX;
+                        return value.scores.InsertOrAssign(KeepKey, ChangedScore) &&
+                               value.scores.InsertOrAssign(NewKey, NewScore);
+                    })
+                .Value());
+    auto changed = scene.Make(roots);
+    REQUIRE(changed);
+    Array<ObjectHandle> again(scene.allocator);
+    REQUIRE(scene.Spawn(changed, again, &set));
+    CHECK(scene.spawnIssues.IsEmpty());
+    auto read = scene.target->With<PrefabOverrideActor>(
+        again[actorAddress - 1], [](PrefabOverrideActor& value) noexcept {
+            const int32* score = value.scores.Find(KeepKey);
+            return value.value == ArchetypeValue && value.point.x == ArchetypePointX &&
+                   value.scores.Count() == 1 && score != nullptr && *score == KeepScore;
+        });
+    CHECK(read && read.Value());
+    // 지우기: 단위·key를 모두 지우면 노드 항목이 빠지고, Forget은 노드째 지운다.
+    REQUIRE(explicitOverrides.Remove(actorGuid, lease.Value(), pointSteps));
+    CHECK(explicitOverrides.Units(actorGuid)->Count() == 1);
+    REQUIRE(explicitOverrides.Remove(actorGuid, lease.Value(), valueSteps));
+    CHECK(explicitOverrides.Units(actorGuid) == nullptr);
+    explicitOverrides.RemoveKey(actorGuid, scoresField, keep);
+    CHECK(explicitOverrides.Keys(actorGuid).Size() == 1);
+    explicitOverrides.RemoveKey(actorGuid, scoresField, PathKey{ValueKind::UInt32, newWire.View()});
+    CHECK(explicitOverrides.Keys(actorGuid).IsEmpty());
+    explicitOverrides.Forget(rootGuid);
+    CHECK(!explicitOverrides.IsEmpty());
+    explicitOverrides.Forget(ChildNode);
+    CHECK(explicitOverrides.IsEmpty());
+}
+
+// 텍스트 대입 묶음 게시의 옛 값으로 Map·Set key 넣기·바꾸기·지우기를 명시 key로 뽑는다(13.8.1절).
+// key 단위가 아닌 단위는 무동작이고, 값을 원형과 같게 되돌린 뒤에도 명시 key로 기록한다.
+TEST(PrefabOverride_MapKeyAddChangeRemoveExtractedFromPublish) {
+    CollectScene scene(19);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    REQUIRE(scene.source
+                ->With<PrefabOverrideActor>(
+                    actor,
+                    [](PrefabOverrideActor& value) noexcept {
+                        value.value = ArchetypeValue;
+                        return value.markers.Add(KeepKey) &&
+                               value.scores.InsertOrAssign(DropKey, DropScore) &&
+                               value.scores.InsertOrAssign(KeepKey, KeepScore);
+                    })
+                .Value());
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle instance = nodes[0];
+    const Guid actorGuid = archetype->NodeInfo()[0].node;
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    {
+        ObjectRegistry& registry = scene.target->Objects();
+        const ObjectAccessContext access = scene.target->Access();
+        ObjectAccessScope scope(access);
+        const TextAssignment inputs[] = {{AssignmentKind::Set, "scores[3]", "30", 0},
+                                         {AssignmentKind::Set, "scores[2]", "25", 1},
+                                         {AssignmentKind::Erase, "scores[1]", "", 2},
+                                         {AssignmentKind::Set, "markers[3]", "", 3},
+                                         {AssignmentKind::Set, "value", "40", 4}};
+        TextCodecOptions options;
+        TextDiagnostics diagnostics(scene.allocator);
+        auto prepared = PrepareAssignments(AssignmentTarget::Live(registry, access, instance),
+                                           inputs, options, diagnostics);
+        REQUIRE(prepared);
+        auto published = prepared.Value().Publish();
+        REQUIRE(published);
+        CHECK(published.Value().UnitCount() == 3);
+        for (usize index = 0; index < published.Value().UnitCount(); ++index) {
+            REQUIRE(RecordPrefabKeyChanges(explicitOverrides, actorGuid, registry, access, instance,
+                                           published.Value().UnitPath(index),
+                                           published.Value().OldValue(index)));
+        }
+    }
+
+    CHECK(explicitOverrides.Units(actorGuid) == nullptr);
+    const Span<const PrefabExplicitKey> keys = explicitOverrides.Keys(actorGuid);
+    REQUIRE(keys.Size() == 4);
+    const Guid markersField = FieldOf<PrefabOverrideActor>("markers");
+    const Guid scoresField = FieldOf<PrefabOverrideActor>("scores");
+    usize markerKeys = 0;
+    usize scoreKeys = 0;
+    for (const PrefabExplicitKey& key : keys) {
+        CHECK(key.keyKind == static_cast<uint32>(ValueKind::UInt32));
+        const uint32 number = ReadU32(key.key);
+        if (key.field == markersField) {
+            ++markerKeys;
+            CHECK(number == NewKey);
+        } else {
+            REQUIRE(key.field == scoresField);
+            ++scoreKeys;
+            CHECK((number == DropKey || number == KeepKey || number == NewKey));
+        }
+    }
+
+    CHECK(markerKeys == 1);
+    CHECK(scoreKeys == 3);
+    // 바꾼 값을 원형과 같게 되돌려도 명시 key라 기록한다.
+    REQUIRE(scene.target
+                ->With<PrefabOverrideActor>(
+                    instance,
+                    [](PrefabOverrideActor& value) noexcept {
+                        return value.scores.InsertOrAssign(KeepKey, KeepScore).IsOk();
+                    })
+                .Value());
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(
+        scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
+    CHECK(scene.issues.IsEmpty());
+    REQUIRE(set.values.Size() == 1);
+    CHECK(set.values[0].path[0] == FieldOf<PrefabOverrideActor>("value"));
+    const Guid scoresPath[] = {scoresField};
+    const Guid markersPath[] = {markersField};
+    const PrefabKeyOverride* dropped = FindKey(set, scoresPath, DropKey);
+    const PrefabKeyOverride* kept = FindKey(set, scoresPath, KeepKey);
+    const PrefabKeyOverride* added = FindKey(set, scoresPath, NewKey);
+    const PrefabKeyOverride* marker = FindKey(set, markersPath, NewKey);
+    REQUIRE(dropped != nullptr);
+    REQUIRE(kept != nullptr);
+    REQUIRE(added != nullptr);
+    REQUIRE(marker != nullptr);
+    CHECK(dropped->removed);
+    CHECK(!kept->removed);
+    CHECK(ReadI32Value(kept->value) == KeepScore);
+    CHECK(!added->removed);
+    CHECK(ReadI32Value(added->value) == NewScore);
+    CHECK(!marker->removed);
+    CHECK(set.keys.Size() == 4);
+    // 명시 없이 수집하면 되돌린 key는 차이가 아니다.
+    PrefabOverrideSet plain(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), plain));
+    CHECK(FindKey(plain, scoresPath, KeepKey) == nullptr);
+    CHECK(plain.keys.Size() == 3);
+}
+
+// 문자열·Name key의 명시 key 왕복이다(13.8.1절 — 명시 key 정규형 byte가 저장 Record key byte와
+// 같아야 수집이 인스턴스 항목을 찾는다. 다르면 명시 key가 지움으로 기록되어 항목이 사라진다).
+// Name은 표시 문자열(번호 접미 `Silver_3`·None 포함), 직접 AddKey한 String key도 같다.
+TEST(PrefabOverride_StringAndNameExplicitKeysRoundTrip) {
+    CollectScene scene(20);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    const TextAssignment authored[] = {{AssignmentKind::Set, "words[\"alpha\"]", "", 0},
+                                       {AssignmentKind::Set, "words[\"gamma\"]", "", 1},
+                                       {AssignmentKind::Set, "nameScores[Gold]", "1", 2}};
+    REQUIRE(ApplyText(*scene.source, actor, authored, scene.allocator));
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const Guid actorGuid = archetype->NodeInfo()[0].node;
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    const TextAssignment edits[] = {{AssignmentKind::Erase, "words[\"alpha\"]", "", 0},
+                                    {AssignmentKind::Set, "words[\"beta\"]", "", 1},
+                                    {AssignmentKind::Set, "nameScores[Gold]", "2", 2},
+                                    {AssignmentKind::Set, "nameScores[Silver_3]", "5", 3},
+                                    {AssignmentKind::Set, "nameScores[None]", "7", 4}};
+    REQUIRE(
+        ApplyText(*scene.target, nodes[0], edits, scene.allocator, &explicitOverrides, actorGuid));
+    // 원형과 인스턴스 모두 가진 String key를 직접 명시한다.
+    auto lease = scene.types.Acquire(GeneratedType<PrefabOverrideActor>::Id());
+    REQUIRE(lease);
+    Array<uint8> gammaWire(scene.allocator);
+    PathKeyValue gamma;
+    gamma.kind = ValueKind::Utf8String;
+    gamma.text = "gamma";
+    REQUIRE(AppendPathKey(gamma, gammaWire));
+    const Guid wordsField = FieldOf<PrefabOverrideActor>("words");
+    const Guid nameScoresField = FieldOf<PrefabOverrideActor>("nameScores");
+    REQUIRE(explicitOverrides.AddKey(actorGuid, lease.Value(), wordsField,
+                                     PathKey{ValueKind::Utf8String, gammaWire.View()}));
+    CHECK(explicitOverrides.Keys(actorGuid).Size() == 6);
+    // Gold를 원형 값으로 되돌린다(명시 key라 계속 기록된다).
+    const TextAssignment revert[] = {{AssignmentKind::Set, "nameScores[Gold]", "1", 0}};
+    REQUIRE(ApplyText(*scene.target, nodes[0], revert, scene.allocator));
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(
+        scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
+    CHECK(scene.issues.IsEmpty());
+    CHECK(set.values.IsEmpty());
+    REQUIRE(set.keys.Size() == 6);
+    usize wordKeys = 0;
+    usize wordRemoved = 0;
+    usize nameKeys = 0;
+    for (const PrefabKeyOverride& key : set.keys) {
+        if (key.path[0] == wordsField) {
+            ++wordKeys;
+            wordRemoved += key.removed ? 1 : 0;
+            CHECK(key.keyKind == static_cast<uint32>(ValueKind::Utf8String));
+        } else {
+            REQUIRE(key.path[0] == nameScoresField);
+            ++nameKeys;
+            CHECK(!key.removed);
+            CHECK(key.keyKind == static_cast<uint32>(ValueKind::Name));
+        }
+    }
+
+    CHECK(wordKeys == 3);
+    CHECK(wordRemoved == 1);
+    CHECK(nameKeys == 3);
+    // 다시 spawn하면 인스턴스 상태가 되살아나고, 다시 수집하면 같은 key 항목이다.
+    Array<ObjectHandle> again(scene.allocator);
+    auto respawned = scene.Spawn(archetype, again, &set);
+    REQUIRE(respawned);
+    CHECK(scene.spawnIssues.IsEmpty());
+    auto counts =
+        scene.target->With<PrefabOverrideActor>(again[0], [](PrefabOverrideActor& value) noexcept {
+            return value.words.Count() == 2 && value.nameScores.Count() == 3;
+        });
+    CHECK(counts && counts.Value());
+    PrefabOverrideSet repeat(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, respawned.Value(), again.View(), repeat, nullptr,
+                          &explicitOverrides));
+    CHECK(SameKeyEntries(set, repeat));
+}
+
+// 수집 → override spawn → 수집이 같은 집합이다(13.7.2절): 원형 Actor에 더한 Component, 추가 Actor
+// 둘(선언 subobject 포함), 추가 Actor를 가리키는 참조·SoftEntityId. 추가 Actor의 entityGuid와
+// 복제 제외 필드는 기록하지 않고(spawn이 정한다), 다시 spawn한 추가 Actor의 entityGuid는 NodeGuid
+// 파생 ID다.
+TEST(PrefabOverride_CollectSpawnCollectSameBytes) {
+    CollectScene scene(21);
+    REQUIRE(scene.ready);
+    const ObjectHandle pointer = scene.Author<SaveActor>();
+    const ObjectHandle holder = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle roots[] = {pointer, holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    const uint32 pointerAddress = CollectScene::AddressOf(*archetype, scene.NodeOf(pointer));
+    const uint32 holderAddress = CollectScene::AddressOf(*archetype, scene.NodeOf(holder));
+    REQUIRE(pointerAddress != 0);
+    REQUIRE(holderAddress != 0);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle pointerInstance = nodes[pointerAddress - 1];
+    const ObjectHandle holderInstance = nodes[holderAddress - 1];
+    auto component = scene.target->AddComponent<PrefabEventComponent>(holderInstance);
+    REQUIRE(component);
+    REQUIRE(scene.target->With<PrefabEventComponent>(
+        component.Value(),
+        [](PrefabEventComponent& value) noexcept { value.total = OverrideValue; }));
+    const ObjectHandle mover = scene.Outside<PrefabOverrideActor>();
+    REQUIRE(scene.target->With<PrefabOverrideActor>(mover, [](PrefabOverrideActor& value) noexcept {
+        value.value = OverrideValue;
+        value.cached = CachedValue;
+    }));
+    const ObjectHandle builder = scene.Outside<SubobjectActor>();
+    const ObjectHandle builderPart =
+        scene.target
+            ->With<SubobjectActor>(builder,
+                                   [](SubobjectActor& value) noexcept { return value.Part(); })
+            .Value();
+    REQUIRE(scene.target->With<SubobjectSceneComponent>(
+        builderPart,
+        [](SubobjectSceneComponent& value) noexcept { value.setting = ChangedPointX; }));
+    auto moverEntity = scene.target->With<Actor>(
+        mover, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(moverEntity);
+    REQUIRE(scene.target->With<SaveActor>(pointerInstance, [&](SaveActor& value) noexcept {
+        value.target.entity = moverEntity.Value();
+    }));
+    REQUIRE(scene.target->With<PrefabOverrideActor>(
+        holderInstance, [&](PrefabOverrideActor& value) noexcept {
+            return scene.target->Objects().SetReference(scene.target->Access(), holderInstance,
+                                                        value.partner, mover);
+        }));
+    constexpr Guid ComponentNode{0x50434f45, 1};
+    constexpr Guid MoverNode{0x50434f45, 2};
+    constexpr Guid BuilderNode{0x50434f45, 3};
+    AddedGuids guids;
+    guids.Add(component.Value(), ComponentNode);
+    guids.Add(mover, MoverNode);
+    guids.Add(builder, BuilderNode);
+    const ObjectHandle addedRoots[] = {mover, builder};
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    input.addedRoots = addedRoots;
+    input.guids = guids.Guids();
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues));
+    CHECK(scene.issues.IsEmpty());
+    // 추가 노드: Component(원형 Actor 아래) → mover → builder → builder의 선언 subobject 셋.
+    const uint32 archetypeNodes = set.archetypeNodes;
+    REQUIRE(set.added.Size() == 6);
+    CHECK(set.added[0].kind == PrefabAddedNodeKind::Object);
+    CHECK(set.added[0].parent == holderAddress);
+    CHECK(set.added[0].type == GeneratedType<PrefabEventComponent>::Id());
+    CHECK(!(set.added[0].name == Name{}));
+    CHECK(set.addresses[archetypeNodes].node == ComponentNode);
+    CHECK(set.added[1].parent == 0);
+    CHECK(set.added[1].name == Name{});
+    CHECK(set.addresses[archetypeNodes + 1].node == MoverNode);
+    CHECK(set.added[2].parent == 0);
+    CHECK(set.addresses[archetypeNodes + 2].node == BuilderNode);
+    for (usize index = 3; index < set.added.Size(); ++index) {
+        CHECK(set.added[index].kind == PrefabAddedNodeKind::DeclaredSubobject);
+        CHECK(set.added[index].parent == archetypeNodes + 3);
+        CHECK(set.addresses[archetypeNodes + index].node ==
+              PrefabSubobjectNodeGuid(BuilderNode, set.added[index].subobject));
+    }
+
+    // spawn이 정하는 값은 Record에 없다(추가 Actor entityGuid·복제 제외 필드·추가 루트 root 배치).
+    CHECK(!RecordHas(scene.allocator, set.added[1].record,
+                     FieldOf<PrefabOverrideActor>("entityGuid")));
+    CHECK(!RecordHas(scene.allocator, set.added[1].record, FieldOf<PrefabOverrideActor>("cached")));
+    CHECK(RecordHas(scene.allocator, set.added[1].record, FieldOf<PrefabOverrideActor>("value")));
+    // 원형 노드 값이 추가 Actor를 가리킨다(참조 = 주소, SoftEntityId = NodeGuid).
+    const Guid partnerPath[] = {FieldOf<PrefabOverrideActor>("partner")};
+    const Guid targetField = FieldOf<SaveActor>("target");
+    bool partner = false;
+    bool target = false;
+    for (const PrefabValueOverride& value : set.values) {
+        if (value.address == holderAddress && SameGuids(value.path, partnerPath)) {
+            partner = true;
+            CHECK(ReadU32(value.payload) == archetypeNodes + 2);
+        }
+
+        target = target || (value.address == pointerAddress && value.path[0] == targetField);
+    }
+
+    CHECK(partner);
+    CHECK(target);
+    // 다시 spawn하고 added 대응으로 수집하면 같은 집합이다.
+    Array<ObjectHandle> again(scene.allocator);
+    Array<PrefabSpawnedNode> added(scene.allocator);
+    auto respawned = scene.Spawn(archetype, again, &set, {}, &added);
+    REQUIRE(respawned);
+    CHECK(scene.spawnIssues.IsEmpty());
+    REQUIRE(added.Size() == set.added.Size());
+    auto moved = scene.target->With<PrefabOverrideActor>(
+        added[1].handle, [](PrefabOverrideActor& value) noexcept {
+            return value.value == OverrideValue && value.cached == 0;
+        });
+    CHECK(moved && moved.Value());
+    auto respawnedEntity = scene.target->With<Actor>(
+        added[1].handle, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(respawnedEntity);
+    CHECK(respawnedEntity.Value() ==
+          DerivePrefabEntityId(respawned.Value().instanceGuid, MoverNode));
+    PrefabCollectInput repeatInput;
+    repeatInput.instanceGuid = respawned.Value().instanceGuid;
+    repeatInput.nodes = again.View();
+    repeatInput.added = added.View();
+    PrefabOverrideSet repeat(scene.allocator);
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, repeatInput, repeat, &scene.issues));
+    CHECK(scene.issues.IsEmpty());
+    CHECK(SameSets(set, repeat));
+}
+
+// 저장 불가 클래스 객체·같은 프레임 파괴 요청한 추가 Component·지운 대응 노드는 추가 노드가 아니다
+// (13.7.2절 — 지운 추가 노드는 기록에서 빠진다).
+TEST(PrefabOverride_TransientObjectsNotAdded) {
+    CollectScene scene(22);
+    REQUIRE(scene.ready);
+    const ObjectHandle holder = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle roots[] = {holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    auto kept = scene.target->AddComponent<PrefabEventComponent>(nodes[0]);
+    REQUIRE(kept);
+    constexpr Guid KeptNode{0x50434f46, 1};
+    AddedGuids guids;
+    guids.Add(kept.Value(), KeptNode);
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    input.guids = guids.Guids();
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues));
+    REQUIRE(set.added.Size() == 1);
+    Array<ObjectHandle> again(scene.allocator);
+    Array<PrefabSpawnedNode> added(scene.allocator);
+    auto respawned = scene.Spawn(archetype, again, &set, {}, &added);
+    REQUIRE(respawned);
+    REQUIRE(added.Size() == 1);
+    // 다시 spawn한 추가 Component를 지우고, 저장 불가 Component와 곧 지울 Component를 더한다.
+    REQUIRE(scene.target->DestroyComponent(added[0].handle));
+    REQUIRE(scene.target->AddComponent<PrefabTransientComponent>(again[0]));
+    auto doomed = scene.target->AddComponent<PrefabEventComponent>(again[0]);
+    REQUIRE(doomed);
+    REQUIRE(scene.target->DestroyComponent(doomed.Value()));
+    PrefabCollectInput repeatInput;
+    repeatInput.instanceGuid = respawned.Value().instanceGuid;
+    repeatInput.nodes = again.View();
+    repeatInput.added = added.View();
+    PrefabOverrideSet repeat(scene.allocator);
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, repeatInput, repeat, &scene.issues));
+    ExpectEmpty(repeat, *archetype);
+    CHECK(scene.issues.IsEmpty());
+}
+
+// 추가 노드의 Event 바인딩은 기록하지 않고 진단한다(P4-D11 — Record는 Event 없이 기록해 다시
+// spawn된다). 바인딩 없는 추가 Component는 진단이 없다.
+TEST(PrefabOverride_AddedNodeEventFieldReported) {
+    CollectScene scene(23);
+    REQUIRE(scene.ready);
+    const ObjectHandle holder = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle roots[] = {holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    auto bound = scene.target->AddComponent<PrefabEventComponent>(nodes[0]);
+    REQUIRE(bound);
+    auto quiet = scene.target->AddComponent<PrefabEventComponent>(nodes[0]);
+    REQUIRE(quiet);
+    auto add = scene.types.FindFunctionByName(GeneratedType<PrefabEventComponent>::Id(), "Add");
+    REQUIRE(add);
+    const Guid function = add.Value().Schema().id;
+    const ObjectHandle publisher = bound.Value();
+    REQUIRE(scene.target
+                ->With<PrefabEventComponent>(publisher,
+                                             [&](PrefabEventComponent& value) noexcept {
+                                                 return value.fired
+                                                     .TryBind(scene.target->Objects(),
+                                                              scene.target->Access(), publisher,
+                                                              function)
+                                                     .IsOk();
+                                             })
+                .Value());
+    constexpr Guid BoundNode{0x50434f47, 1};
+    constexpr Guid QuietNode{0x50434f47, 2};
+    AddedGuids guids;
+    guids.Add(bound.Value(), BoundNode);
+    guids.Add(quiet.Value(), QuietNode);
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    input.guids = guids.Guids();
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues));
+    REQUIRE(set.added.Size() == 2);
+    const usize boundIndex = set.addresses[set.archetypeNodes].node == BoundNode ? 0 : 1;
+    REQUIRE(scene.issues.Size() == 1);
+    CHECK(scene.issues[0].code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(scene.issues[0].kind == PrefabOverrideEntryKind::Added);
+    CHECK(scene.issues[0].entry == boundIndex);
+    CHECK(scene.issues[0].node == BoundNode);
+    const Guid firedField = FieldOf<PrefabEventComponent>("fired");
+    CHECK(!RecordHas(scene.allocator, set.added[boundIndex].record, firedField));
+    Array<ObjectHandle> again(scene.allocator);
+    REQUIRE(scene.Spawn(archetype, again, &set));
+    CHECK(scene.spawnIssues.IsEmpty());
 }
 
 } // namespace prefab_override_collect_tests_file

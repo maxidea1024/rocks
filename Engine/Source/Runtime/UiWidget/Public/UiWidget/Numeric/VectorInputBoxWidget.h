@@ -62,12 +62,16 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "unit") String unit_;
     ROCKS_PROPERTY(ReadOnly, Name = "displayUnit") String displayUnit_;
     ROCKS_PROPERTY(ReadOnly, Name = "bestFitUnit") bool bestFitUnit_ = false;
-    ROCKS_PROPERTY(Transient, Name = "componentChanged", Params = "component,value")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "componentChanged",
+                   Params = "component,value")
     Event<int32, float> changed_;
-    ROCKS_PROPERTY(Transient, Name = "componentCommitted", Params = "component,value,reason")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "componentCommitted",
+                   Params = "component,value,reason")
     Event<int32, float, WidgetSpinCommitReason> committed_;
-    ROCKS_PROPERTY(Transient, Name = "dragBegin", Params = "component") Event<int32> beginDrag_;
-    ROCKS_PROPERTY(Transient, Name = "dragEnd", Params = "component,value")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "beginSliderMovement", Params = "component")
+    Event<int32> beginDrag_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "endSliderMovement",
+                   Params = "component,value")
     Event<int32, float> endDrag_;
 };
 

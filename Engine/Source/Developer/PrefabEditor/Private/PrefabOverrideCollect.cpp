@@ -1,13 +1,17 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/OverrideSet.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ObjectSerialization/ObjectRecord.h>
+#include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
 #include <Platform/Fatal.h>
+#include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabOverrideCollect.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -15,8 +19,9 @@
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
 
-// 원형 노드 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1). 노드마다
-// 인스턴스·본문·기준 Record를 한 번씩 열고(RecordUnitIndex) override 단위마다 byte로 비교한다.
+// 프리팹 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1 원형
+// 노드, 13.7.2절 PF4e3 추가 노드, 명시 항목은 13.8.1절 PF4e2). 노드마다 인스턴스·본문·기준 Record를
+// 한 번씩 열고(RecordUnitIndex) override 단위마다 byte로 비교한다.
 namespace rocks {
 
 namespace {
@@ -93,7 +98,9 @@ public:
           archetype_(archetype), input_(input), out_(out), issues_(issues), table_(allocator),
           alive_(allocator), expected_(allocator), numbers_(allocator), entities_(allocator),
           topRoots_(allocator), instanceIndex_(allocator), bodyIndex_(allocator),
-          baseIndex_(allocator) {
+          baseIndex_(allocator), explicitUsed_(allocator), nodeGuids_(allocator),
+          excluded_(allocator), addedHandles_(allocator), addedLeases_(allocator),
+          addedRootComponents_(allocator) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         relativeTransformField_ =
             FindFieldId(GeneratedType<SceneComponent>::Schema().fields, "relativeTransform");
@@ -108,6 +115,19 @@ private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
     Result<void> BuildTables() noexcept;
+    // 추가 노드를 모아 주소 표·번호에 더한다(13.7.2절).
+    Result<void> CollectAdded(AssetDiagnosticCode& code) noexcept;
+    // handle을 추가 노드로 더한다. node가 0이면 NodeGuid를 정한다(선언 subobject는 파생 식, 그
+    // 밖은 guids 콜백).
+    Result<void> AddNode(ObjectHandle handle, Guid node, AssetDiagnosticCode& code) noexcept;
+    // handle이 살아 있고 World 파괴 요청이 아닌지다.
+    Result<bool> IsLive(ObjectHandle handle, const TypeLease& lease) noexcept;
+    // 실효 루트(살아 있는 원형 루트·추가 루트)가 하나 이상인지 본다.
+    Result<void> CheckRooted(AssetDiagnosticCode& code) noexcept;
+    // 최상위 root(원형 기준)를 정하고 원형 최상위 root를 노드에 붙인 변경을 진단한다.
+    Result<void> FindTopRoots() noexcept;
+    // 추가 노드 index의 Record를 만든다(Event 바인딩은 진단).
+    Result<void> CollectAddedRecord(usize index, AssetDiagnosticCode& code) noexcept;
     Result<void> CollectNode(usize node, AssetDiagnosticCode& code) noexcept;
     Result<void> CompareUnit(Span<const Guid> unit) noexcept;
     Result<void> CompareKeys(Span<const Guid> unit, const FieldSchema& field,
@@ -117,7 +137,16 @@ private:
     Result<void> ArchetypeAttachNull(usize node, bool& null) noexcept;
     // spawn이 원형 바인딩을 만들지 않는지다(대상 null·지운 노드·대상 타입에 함수 없음 — 13.6.2절).
     bool DroppedBySpawn(const RecordEventBinding& binding) noexcept;
-    Result<void> AddBodyIssue(usize node) noexcept;
+    Result<void>
+    AddBodyIssue(usize node,
+                 PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value) noexcept;
+    // unit이 지금 노드의 명시 단위면 쓴 것으로 표지하고 참이다.
+    bool MarkExplicit(Span<const Guid> unit) noexcept;
+    // 지금 노드의 명시 key를 기록하고 쓰지 못한 명시 단위·key를 진단한다(13.8.1절).
+    Result<void> CollectExplicit() noexcept;
+    // 같은 필드의 명시 key explicitKeys_[begin, end)를 기록한다(쓰지 못한 key 수는 unusableKeys에
+    // 더한다).
+    Result<void> CollectExplicitField(usize begin, usize end, usize& unusableKeys) noexcept;
     Result<void> ArchetypeUnit(Span<const Guid> path, RecordUnit& unit, bool& found) noexcept;
     Result<void> AddValue(Span<const Guid> path, const RecordUnit& unit) noexcept;
     Result<void> AddKey(Span<const Guid> path, uint32 keyKind, Span<const uint8> key, bool removed,
@@ -164,6 +193,23 @@ private:
     usize fieldCursor_ = 0;
     bool recorded_ = false;
     bool external_ = false;
+    // 지금 노드의 명시 항목(13.8.1절 — 없으면 null·빈 span)과 쓴 명시 단위 표지다.
+    const OverrideSet* explicitUnits_ = nullptr;
+    Span<const PrefabExplicitKey> explicitKeys_;
+    Array<uint8> explicitUsed_;
+    // 지금 노드가 기록을 시작한 값·key 항목 위치다.
+    usize valuesStart_ = 0;
+    usize keysStart_ = 0;
+    // 주소 표의 NodeGuid다(겹침 검사).
+    HashSet<Guid> nodeGuids_;
+    // 모으지 않는 객체(지운 원형 노드·저장 불가·파괴 요청·원형 노드 아래 선언 subobject — 자손도
+    // 뺀다)다.
+    HashSet<ObjectHandle> excluded_;
+    // 추가 노드 handle·타입이다(주소 순 — out_.added와 같은 위치).
+    Array<ObjectHandle> addedHandles_;
+    Array<TypeLease> addedLeases_;
+    // 추가 루트 Actor의 root component다(Record가 배치 필드를 빼야 한다 — P4-D10).
+    HashSet<ObjectHandle> addedRootComponents_;
 };
 
 Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
@@ -200,6 +246,18 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     out_.archetypeNodes = static_cast<uint32>(out_.addresses.Size());
+    if (auto added = CollectAdded(code); !added) {
+        return added;
+    }
+
+    if (auto rooted = CheckRooted(code); !rooted) {
+        return rooted;
+    }
+
+    if (auto found = FindTopRoots(); !found) {
+        return found;
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
         if (alive_[node] == 0) {
             continue;
@@ -207,6 +265,12 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
 
         if (auto collected = CollectNode(node, code); !collected) {
             return collected;
+        }
+    }
+
+    for (usize index = 0; index < out_.added.Size(); ++index) {
+        if (auto recorded = CollectAddedRecord(index, code); !recorded) {
+            return recorded;
         }
     }
 
@@ -350,9 +414,19 @@ Result<void> Collector::CollectRemoved(AssetDiagnosticCode& code) noexcept {
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> Collector::CheckRooted(AssetDiagnosticCode& code) noexcept {
+    // 실효 루트 = 살아 있는 원형 루트 + 추가 루트(13.6.3절 — 원형 루트를 다 지우고 추가 루트만
+    // 남겨도 된다).
     bool rooted = false;
     for (const uint32 root : archetype_.Roots()) {
         rooted = rooted || alive_[root] != 0;
+    }
+
+    for (const PrefabAddedNode& added : out_.added) {
+        rooted = rooted || (added.kind == PrefabAddedNodeKind::Object && added.parent == 0);
     }
 
     if (!rooted) {
@@ -377,7 +451,18 @@ Result<void> Collector::BuildTables() noexcept {
             }
         }
 
+        if (auto kept = nodeGuids_.Add(info[node].node); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
         if (alive_[node] == 0) {
+            // 지운 원형 노드 아래 객체는 추가 노드로 모으지 않는다(정리 전 같은 프레임).
+            if (!input_.nodes[node].IsNull()) {
+                if (auto kept = excluded_.Add(input_.nodes[node]); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+            }
+
             continue;
         }
 
@@ -394,6 +479,10 @@ Result<void> Collector::BuildTables() noexcept {
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> Collector::FindTopRoots() noexcept {
     // 최상위 root: 원형 Actor 노드의 root component 중 원형 attachParent가 null인 것(spawn
     // 13.6.1절이 값 항목 전 staged로 고정하는 집합과 같다 — 원형 기준, P4-D10). 인스턴스에서
     // 부착을 바꿔도 판정은 그대로다. 최상위 root를 인스턴스 노드에 붙인 변경은 기록하지 않고
@@ -453,6 +542,498 @@ Result<void> Collector::BuildTables() noexcept {
     return Result<void>::Success();
 }
 
+Result<bool> Collector::IsLive(ObjectHandle handle, const TypeLease& lease) noexcept {
+    // World 파괴 요청(프레임 끝 정리 전)도 지운 객체다(CheckNodes와 같은 판정).
+    if (lease.IsNativeA(NativeTypeKey<Actor>())) {
+        auto state = world_.GetActorState(handle);
+        if (!state) {
+            return Result<bool>::Failure(state.Error());
+        }
+
+        return Result<bool>::Success(state.Value() != ActorState::PendingDestroy);
+    }
+
+    if (lease.IsNativeA(NativeTypeKey<Component>())) {
+        auto state = world_.GetComponentState(handle);
+        if (!state) {
+            return Result<bool>::Failure(state.Error());
+        }
+
+        return Result<bool>::Success(state.Value() != ComponentState::PendingDestroy);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
+    // 1. spawn 대응(주소 순 — 앞 수집 순서 그대로라 왕복이 같은 주소다).
+    for (const PrefabSpawnedNode& entry : input_.added) {
+        if (entry.handle.IsNull()) {
+            continue;
+        }
+
+        if (entry.handle.registry != registry_.HandleDomain()) {
+            Log::Error(LogPrefabCollect, "Prefab collect added node belongs to another registry");
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        auto borrowed = registry_.Resolve<Object>(access_, entry.handle);
+        if (!borrowed) {
+            if (borrowed.Error() == ErrorCode::StaleHandle ||
+                borrowed.Error() == ErrorCode::Destroyed) {
+                continue;
+            }
+
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto outer = registry_.GetOuter(access_, entry.handle);
+        if (!outer) {
+            return Result<void>::Failure(outer.Error());
+        }
+
+        if (excluded_.Contains(outer.Value())) {
+            if (auto kept = excluded_.Add(entry.handle); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
+            continue;
+        }
+
+        auto lease = registry_.AcquireType(access_, entry.handle);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto live = IsLive(entry.handle, lease.Value());
+        if (!live) {
+            return Result<void>::Failure(live.Error());
+        }
+
+        if (!live.Value()) {
+            if (auto kept = excluded_.Add(entry.handle); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
+            continue;
+        }
+
+        if (numbers_.Contains(entry.handle)) {
+            Log::Error(LogPrefabCollect, "Prefab collect added node repeats another node handle");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto added = AddNode(entry.handle, entry.node, code); !added) {
+            return added;
+        }
+    }
+
+    // 2. 원형 Actor 노드·대응 Actor 노드·추가 루트 아래 새 객체(DepthFirst — Outer가 앞).
+    Array<ObjectHandle> roots(allocator_);
+    for (usize node = 0; node < table_.Size(); ++node) {
+        if (alive_[node] != 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
+            !roots.TryPushBack(input_.nodes[node])) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (usize index = 0; index < addedHandles_.Size(); ++index) {
+        if (addedLeases_[index].IsNativeA(NativeTypeKey<Actor>()) &&
+            !roots.TryPushBack(addedHandles_[index])) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const usize fixedRoots = roots.Size();
+    if (!roots.TryAppend(input_.addedRoots)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<ObjectHandle> inners(allocator_);
+    for (usize index = 0; index < roots.Size(); ++index) {
+        const ObjectHandle root = roots[index];
+        if (index >= fixedRoots) {
+            // 추가 루트: 원형 노드·Actor 아닌 객체는 호출 오류, 이미 모은 것은 건너뛴다.
+            if (root.IsNull() || root.registry != registry_.HandleDomain()) {
+                Log::Error(LogPrefabCollect,
+                           "Prefab collect added root is null or belongs to another registry");
+                return Result<void>::Failure(root.IsNull() ? ErrorCode::InvalidArgument
+                                                           : ErrorCode::WrongContext);
+            }
+
+            const uint32* number = numbers_.Find(root);
+            if (number != nullptr && *number <= out_.archetypeNodes) {
+                Log::Error(LogPrefabCollect, "Prefab collect added root is an archetype node");
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (number != nullptr || excluded_.Contains(root)) {
+                continue;
+            }
+
+            auto lease = registry_.AcquireType(access_, root);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (!lease.Value().IsNativeA(NativeTypeKey<Actor>())) {
+                Log::Error(LogPrefabCollect, "Prefab collect added root is not an actor");
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto live = IsLive(root, lease.Value());
+            if (!live) {
+                return Result<void>::Failure(live.Error());
+            }
+
+            if (!live.Value()) {
+                continue;
+            }
+
+            if (auto added = AddNode(root, Guid{}, code); !added) {
+                return added;
+            }
+        }
+
+        inners.Clear();
+        if (auto collected = registry_.CollectInners(access_, root, InnerOrder::DepthFirst, inners);
+            !collected) {
+            return collected;
+        }
+
+        for (const ObjectHandle inner : inners) {
+            if (numbers_.Contains(inner) || excluded_.Contains(inner)) {
+                continue;
+            }
+
+            auto outer = registry_.GetOuter(access_, inner);
+            if (!outer) {
+                return Result<void>::Failure(outer.Error());
+            }
+
+            const uint32* outerNumber = numbers_.Find(outer.Value());
+            auto lease = registry_.AcquireType(access_, inner);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            auto origin = registry_.GetOrigin(access_, inner);
+            if (!origin) {
+                return Result<void>::Failure(origin.Error());
+            }
+
+            auto live = IsLive(inner, lease.Value());
+            if (!live) {
+                return Result<void>::Failure(live.Error());
+            }
+
+            // 모으지 않는 객체: Outer를 뺐거나 표 밖, 원형 노드 아래 선언 subobject(클래스에 뒤에
+            // 더한 것 — graph 2a가 다시 만든다), 저장 불가 클래스, 파괴 요청. 자손도 뺀다.
+            const bool skip = outerNumber == nullptr ||
+                              (origin.Value() == ObjectOrigin::ClassSubobject &&
+                               *outerNumber <= out_.archetypeNodes) ||
+                              IsUnsaveableType(lease.Value()) || !live.Value();
+            if (skip) {
+                if (auto kept = excluded_.Add(inner); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+
+                continue;
+            }
+
+            if (auto added = AddNode(inner, Guid{}, code); !added) {
+                return added;
+            }
+        }
+    }
+
+    // 추가 루트 Actor의 root component(Record가 배치 필드를 뺀다 — spawn이 거부한다).
+    for (usize index = 0; index < out_.added.Size(); ++index) {
+        if (out_.added[index].kind != PrefabAddedNodeKind::Object ||
+            out_.added[index].parent != 0) {
+            continue;
+        }
+
+        auto actor = registry_.Resolve<Actor>(access_, addedHandles_[index]);
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto value = actor.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const ObjectHandle root = value.Value()->RootComponent();
+        if (!root.IsNull()) {
+            if (auto kept = addedRootComponents_.Add(root); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::AddNode(ObjectHandle handle, Guid node,
+                                AssetDiagnosticCode& code) noexcept {
+    auto lease = registry_.AcquireType(access_, handle);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto outer = registry_.GetOuter(access_, handle);
+    if (!outer) {
+        return Result<void>::Failure(outer.Error());
+    }
+
+    auto origin = registry_.GetOrigin(access_, handle);
+    if (!origin) {
+        return Result<void>::Failure(origin.Error());
+    }
+
+    const TypeSchema& schema = lease.Value().Schema();
+    const uint32* outerNumber = numbers_.Find(outer.Value());
+    const bool actor = lease.Value().IsNativeA(NativeTypeKey<Actor>());
+    const usize index = out_.added.Size();
+    PrefabAddedNode added(allocator_);
+    added.schemaVersion = schema.version;
+    if (origin.Value() == ObjectOrigin::ClassSubobject && outerNumber != nullptr &&
+        *outerNumber > out_.archetypeNodes) {
+        // 추가 노드의 선언 subobject: 소유 타입 표에서 이름 = 소유 필드 도구 이름인 항목이다(graph
+        // 저장과 같은 판정).
+        added.kind = PrefabAddedNodeKind::DeclaredSubobject;
+        added.parent = *outerNumber;
+        String name(allocator_);
+        if (auto named = registry_.GetName(access_, handle, name); !named) {
+            return named;
+        }
+
+        const TypeSchema& owner = addedLeases_[*outerNumber - out_.archetypeNodes - 1].Schema();
+        for (const SubobjectSchema& entry : owner.subobjects) {
+            const FieldSchema* field = FindField(owner, entry.id);
+            const Span<const char> effective =
+                field == nullptr ? Span<const char>()
+                                 : (field->toolName.IsEmpty() ? field->name : field->toolName);
+            if (field != nullptr && StringView(effective.Data(), effective.Size()) == name.View()) {
+                added.subobject = entry.id;
+                break;
+            }
+        }
+
+        if (added.subobject == Guid{}) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect added node {Index} is a class subobject missing from its "
+                       "owner type",
+                       index);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (node == Guid{}) {
+            node = PrefabSubobjectNodeGuid(out_.addresses[*outerNumber - 1].node, added.subobject);
+        }
+    } else {
+        // 추가 루트는 Actor(부모 0·이름 None), 부모가 있는 노드는 Actor가 아니고 이름이 있다
+        // (13.6.3절 모양 — 어기면 옮긴 노드).
+        if ((outerNumber == nullptr) != actor) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect added node {Index} has an invalid shape: a top-level added "
+                       "node must be an actor and a parented one a non-actor",
+                       index);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        added.type = schema.id;
+        if (outerNumber != nullptr) {
+            added.parent = *outerNumber;
+            String name(allocator_);
+            if (auto named = registry_.GetName(access_, handle, name); !named) {
+                return named;
+            }
+
+            NamePool* names = registry_.Names();
+            if (names == nullptr) {
+                platform::Fatal("Prefab collect: world without a name pool has a named node");
+            }
+
+            auto token = names->TryIntern(name.View());
+            if (!token) {
+                return Result<void>::Failure(token.Error());
+            }
+
+            added.name = token.Value();
+        }
+
+        if (node == Guid{} && input_.guids.nodeGuid != nullptr) {
+            auto asked = input_.guids.nodeGuid(handle, input_.guids.user);
+            if (!asked) {
+                return Result<void>::Failure(asked.Error());
+            }
+
+            node = asked.Value();
+        }
+    }
+
+    if (node == Guid{}) {
+        Log::Error(LogPrefabCollect, "Prefab collect added node {Index} has no node guid", index);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (nodeGuids_.Contains(node)) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect added node {Index} repeats node guid {Node} of another node",
+                   index, node);
+        code = AssetDiagnosticCode::PrefabDuplicateNodeGuid;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 추가 Actor를 가리키는 SoftEntityId: 지금 entityGuid(새로 더한 Actor)와 파생 ID(spawn이 만든
+    // 추가 Actor) 모두 NodeGuid로 되돌린다.
+    if (actor) {
+        auto borrowed = registry_.Resolve<Actor>(access_, handle);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (!entities_.InsertOrAssign(value.Value()->GetEntityGuid(), node) ||
+            !entities_.InsertOrAssign(DerivePrefabEntityId(input_.instanceGuid, node), node)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    PrefabNodeAddress address(allocator_);
+    address.node = node;
+    if (!nodeGuids_.Add(node) || !out_.addresses.TryPushBack(Move(address)) ||
+        !out_.added.TryPushBack(Move(added)) || !addedHandles_.TryPushBack(handle) ||
+        !addedLeases_.TryPushBack(Move(lease.Value())) ||
+        !numbers_.InsertOrAssign(handle, static_cast<uint32>(out_.addresses.Size()))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::CollectAddedRecord(usize index, AssetDiagnosticCode& code) noexcept {
+    const ObjectHandle handle = addedHandles_[index];
+    const TypeLease& lease = addedLeases_[index];
+    const TypeSchema& schema = lease.Schema();
+    Guid skipped[MaxSkippedFields];
+    usize skippedCount = 0;
+    if (!(schema.subobjectListField == Guid{})) {
+        skipped[skippedCount++] = schema.subobjectListField;
+    }
+
+    if (lease.IsNativeA(NativeTypeKey<Actor>())) {
+        skipped[skippedCount++] = entityGuidField_;
+    }
+
+    if (addedRootComponents_.Contains(handle)) {
+        skipped[skippedCount++] = relativeTransformField_;
+        skipped[skippedCount++] = attachParentField_;
+    }
+
+    ObjectRecordReferences references;
+    references.number = &Collector::Number;
+    references.user = this;
+    ObjectRecordOptions options;
+    options.limits = MakePrefabGraphLimits();
+    // spawn이 건너뛰는 필드는 쓰지 않는다(왕복이 같은 byte — P4-D10).
+    options.policy.excludedFlags = PrefabSpawnSkippedFlags;
+    options.skipFields = Span<const Guid>(skipped, skippedCount);
+    external_ = false;
+    auto encoded = EncodeObjectRecord(allocator_, registry_, access_, handle, references, options);
+    if (!encoded) {
+        if (external_) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect added node {Index} references an object outside the "
+                       "instance",
+                       index);
+            code = AssetDiagnosticCode::PrefabExternalReference;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Failure(encoded.Error());
+    }
+
+    Array<uint8>& record = encoded.Value();
+    if (auto rewritten = RewriteRecordGuids(allocator_, Span<uint8>(record.Data(), record.Size()),
+                                            GeneratedType<SoftEntityId>::Id(), softEntityField_,
+                                            &Collector::NormalizeEntity, this);
+        !rewritten) {
+        return Result<void>::Failure(rewritten.Error());
+    }
+
+    out_.added[index].record = Move(record);
+
+    // Event 바인딩은 기록하지 않는다(P4-D11 — spawn은 Event 필드를 거부한다). 바인딩이 있으면
+    // 진단한다(죽은 대상 — 번호 0 — 은 다시 spawn해도 생기지 않는다).
+    bool events = false;
+    for (const FieldSchema& field : schema.fields) {
+        events = events || IsEventField(field);
+    }
+
+    if (!events) {
+        return Result<void>::Success();
+    }
+
+    options.events = true;
+    auto withEvents =
+        EncodeObjectRecord(allocator_, registry_, access_, handle, references, options);
+    if (!withEvents) {
+        return Result<void>::Failure(withEvents.Error());
+    }
+
+    if (auto opened = instanceIndex_.Open(withEvents.Value().View()); !opened) {
+        return opened;
+    }
+
+    Array<RecordEventBinding> bindings(allocator_);
+    for (const FieldSchema& field : schema.fields) {
+        if (!IsEventField(field)) {
+            continue;
+        }
+
+        const Guid path[] = {field.id};
+        RecordUnit unit;
+        bool present = false;
+        if (auto found = instanceIndex_.Find(path, unit, present); !found) {
+            return found;
+        }
+
+        if (!present) {
+            continue;
+        }
+
+        bindings.Clear();
+        if (auto read = ReadRecordEventBindings(allocator_, unit.wireType, unit.payload, bindings);
+            !read) {
+            return read;
+        }
+
+        bool bound = false;
+        for (const RecordEventBinding& binding : bindings) {
+            bound = bound || binding.target != 0;
+        }
+
+        if (bound) {
+            PrefabOverrideIssue issue;
+            issue.code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+            issue.kind = PrefabOverrideEntryKind::Added;
+            issue.entry = static_cast<uint32>(index);
+            issue.node = out_.addresses[out_.archetypeNodes + index].node;
+            return issues_.TryPushBack(issue) ? Result<void>::Success()
+                                              : Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Collector::ArchetypeAttachNull(usize node, bool& null) noexcept {
     const Guid path[] = {attachParentField_};
     RecordUnit unit;
@@ -489,10 +1070,10 @@ Result<void> Collector::ArchetypeAttachNull(usize node, bool& null) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Collector::AddBodyIssue(usize node) noexcept {
+Result<void> Collector::AddBodyIssue(usize node, PrefabOverrideEntryKind kind) noexcept {
     PrefabOverrideIssue issue;
     issue.code = AssetDiagnosticCode::PrefabOverridePathInvalid;
-    issue.kind = PrefabOverrideEntryKind::Value;
+    issue.kind = kind;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = archetype_.NodeInfo()[node].node;
     return issues_.TryPushBack(issue) ? Result<void>::Success()
@@ -589,8 +1170,31 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
         return opened;
     }
 
+    explicitUnits_ = nullptr;
+    explicitKeys_ = {};
+    if (input_.explicitOverrides != nullptr) {
+        const Guid& guid = archetype_.NodeInfo()[node].node;
+        explicitUnits_ = input_.explicitOverrides->Units(guid);
+        explicitKeys_ = input_.explicitOverrides->Keys(guid);
+    }
+
+    const usize explicitCount = explicitUnits_ != nullptr ? explicitUnits_->Count() : 0;
+    if (auto sized = explicitUsed_.TryResize(explicitCount); !sized) {
+        return sized;
+    }
+
+    for (uint8& used : explicitUsed_) {
+        used = 0;
+    }
+
+    valuesStart_ = out_.values.Size();
+    keysStart_ = out_.keys.Size();
     if (auto compared = ForEachOverrideUnit(lease, &Collector::VisitUnit, this); !compared) {
         return compared;
+    }
+
+    if (auto explicitEntries = CollectExplicit(); !explicitEntries) {
+        return explicitEntries;
     }
 
     if (auto events = CompareEvents(); !events) {
@@ -652,13 +1256,15 @@ Result<void> Collector::CompareUnit(Span<const Guid> unit) noexcept {
         return found;
     }
 
+    // 명시 단위는 원형과 같아도 기록한다(13.8.1절 — key 단위 필드는 명시 key로만).
+    const bool keyed = unit.Size() == 1 && IsPrefabKeyField(field);
+    const bool forced = !keyed && explicitUnits_ != nullptr && MarkExplicit(unit);
     if (known && archetype.wireType == instance.wireType &&
         SameBytes(archetype.payload, instance.payload)) {
-        return Result<void>::Success();
+        return forced ? AddValue(unit, instance) : Result<void>::Success();
     }
 
-    if (unit.Size() == 1 && IsPrefabKeyField(field) &&
-        (!known || archetype.wireType == instance.wireType)) {
+    if (keyed && (!known || archetype.wireType == instance.wireType)) {
         return CompareKeys(unit, field, instance, known ? &archetype : nullptr);
     }
 
@@ -719,6 +1325,156 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
                     return added;
                 }
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool Collector::MarkExplicit(Span<const Guid> unit) noexcept {
+    usize index = 0;
+    if (!explicitUnits_->Find(unit, index)) {
+        return false;
+    }
+
+    explicitUsed_[index] = 1;
+    return true;
+}
+
+Result<void> Collector::CollectExplicit() noexcept {
+    // 쓰지 못한 명시 단위(건너뛰는 단위 — 최상위 root 배치 필드, 스키마가 바뀌어 없는 단위·key
+    // 단위가 된 필드)는 기록하지 않고 노드마다 진단 하나, 수는 로그로 남긴다.
+    usize unusedUnits = 0;
+    for (const uint8 used : explicitUsed_) {
+        unusedUnits += used == 0 ? 1 : 0;
+    }
+
+    if (unusedUnits != 0) {
+        Log::Warning(LogPrefabCollect,
+                     "Prefab collect node {Node} has {Count} explicit override units it cannot "
+                     "record",
+                     node_, unusedUnits);
+        if (auto reported = AddBodyIssue(node_); !reported) {
+            return reported;
+        }
+    }
+
+    // 명시 key는 (field, keyKind, key) 순이라 필드마다 한 묶음으로 병합한다.
+    usize unusableKeys = 0;
+    usize begin = 0;
+    while (begin < explicitKeys_.Size()) {
+        usize end = begin + 1;
+        while (end < explicitKeys_.Size() &&
+               explicitKeys_[end].field == explicitKeys_[begin].field) {
+            ++end;
+        }
+
+        if (auto run = CollectExplicitField(begin, end, unusableKeys); !run) {
+            return run;
+        }
+
+        begin = end;
+    }
+
+    if (unusableKeys == 0) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogPrefabCollect,
+                 "Prefab collect node {Node} has {Count} explicit override keys it cannot record",
+                 node_, unusableKeys);
+    return AddBodyIssue(node_, PrefabOverrideEntryKind::Key);
+}
+
+Result<void> Collector::CollectExplicitField(usize begin, usize end, usize& unusableKeys) noexcept {
+    const Guid fieldId = explicitKeys_[begin].field;
+    const FieldSchema* field = FindField(*schema_, fieldId);
+    bool skipped = false;
+    for (usize index = 0; index < skippedCount_; ++index) {
+        skipped = skipped || skipped_[index] == fieldId;
+    }
+
+    if (field == nullptr || skipped || !IsPrefabKeyField(*field) ||
+        (field->flags & (PrefabSpawnSkippedFlags | static_cast<uint32>(FieldFlags::Transient))) !=
+            0) {
+        unusableKeys += end - begin;
+        return Result<void>::Success();
+    }
+
+    // 원형과 wire가 달라 필드 통째 값으로 기록했으면 그 값이 key를 모두 덮는다.
+    const Guid path[] = {fieldId};
+    for (usize index = valuesStart_; index < out_.values.Size(); ++index) {
+        if (SamePath(out_.values[index].path.View(), path)) {
+            return Result<void>::Success();
+        }
+    }
+
+    const bool set = field->value.kind == ValueKind::Set;
+    const uint32 kind = static_cast<uint32>(set ? field->element.kind : field->key.kind);
+    // 차이로 이미 기록한 key(위치 — 아래 AddKey가 out_.keys 끝에 붙여도 그대로다)와 인스턴스
+    // 항목을 key byte 순으로 맞춰 걷는다(명시 key 수·항목 수에 선형 — 리뷰).
+    Array<usize> recorded(allocator_);
+    for (usize index = keysStart_; index < out_.keys.Size(); ++index) {
+        const PrefabKeyOverride& entry = out_.keys[index];
+        if (entry.keyKind == kind && SamePath(entry.path.View(), path) &&
+            !recorded.TryPushBack(index)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    recorded.Sort([&](usize left, usize right) noexcept {
+        return BytesLess(out_.keys[left].key.View(), out_.keys[right].key.View());
+    });
+    KeyedEntries entries(allocator_);
+    RecordUnit instance;
+    bool present = false;
+    if (auto found = instanceIndex_.Find(path, instance, present); !found) {
+        return found;
+    }
+
+    if (present) {
+        if (auto read = ReadKeyedEntries(instance.wireType, instance.payload, entries); !read) {
+            return read;
+        }
+    }
+
+    entries.entries.Sort([](const KeyedEntry& left, const KeyedEntry& right) noexcept {
+        return BytesLess(left.key, right.key);
+    });
+    const usize recordedCount = recorded.Size();
+    usize nextRecorded = 0;
+    usize nextEntry = 0;
+    for (usize index = begin; index < end; ++index) {
+        const PrefabExplicitKey& key = explicitKeys_[index];
+        if (key.keyKind != kind) {
+            ++unusableKeys;
+            continue;
+        }
+
+        const Span<const uint8> wire = key.key.View();
+        while (nextRecorded < recordedCount &&
+               BytesLess(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
+            ++nextRecorded;
+        }
+
+        if (nextRecorded < recordedCount &&
+            SameBytes(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
+            continue;
+        }
+
+        while (nextEntry < entries.entries.Size() &&
+               BytesLess(entries.entries[nextEntry].key, wire)) {
+            ++nextEntry;
+        }
+
+        // 인스턴스에 있으면 지금 값으로 넣기·쓰기, 없으면 지움이다(원형에 없어도 — 3.5절 D16).
+        const bool exists =
+            nextEntry < entries.entries.Size() && SameBytes(entries.entries[nextEntry].key, wire);
+        auto added = exists ? AddKey(path, kind, wire, false, set ? 0u : entries.valueWire,
+                                     entries.entries[nextEntry].value)
+                            : AddKey(path, kind, wire, true, 0, {});
+        if (!added) {
+            return added;
         }
     }
 
@@ -964,17 +1720,6 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
     if (archetype.Configuration() != ClassDefaultsConfiguration::Editor) {
         Log::Error(LogPrefabCollect, "Prefab collect needs an editor archetype");
         return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
-    }
-
-    // 추가 노드는 PF4e3, 명시 집합은 PF4e2다 — 조용히 빼지 않는다.
-    if (!input.added.IsEmpty() || !input.addedRoots.IsEmpty()) {
-        Log::Error(LogPrefabCollect, "Prefab collect of added nodes is not supported yet");
-        return fail(ErrorCode::Unsupported, AssetDiagnosticCode::None);
-    }
-
-    if (input.explicitOverrides != nullptr) {
-        Log::Error(LogPrefabCollect, "Prefab collect of explicit overrides is not supported yet");
-        return fail(ErrorCode::Unsupported, AssetDiagnosticCode::None);
     }
 
     if (input.nodes.Size() != archetype.NodeInfo().Size()) {

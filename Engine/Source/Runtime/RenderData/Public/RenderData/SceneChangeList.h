@@ -104,6 +104,10 @@ struct SceneChangeList {
     // 참이면 skyAtmosphere로 장면 대기 값을 바꾼다(present 거짓이면 없앰 — 28.5절).
     bool skyAtmosphereChanged = false;
     RenderSkyAtmosphereDesc skyAtmosphere;
+    // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
+    // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
+    // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
+    uint32 pendingLoads = 0;
     // 엔진 기본 머티리얼이다(Docs/Design/Renderer 21.4·23.6절 — 머티리얼 없음·Skip section을
     // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.
