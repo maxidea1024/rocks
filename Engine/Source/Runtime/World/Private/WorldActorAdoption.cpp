@@ -175,13 +175,27 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         return discardAll(collected.Error());
     }
 
-    // 앵커 표 용량은 목록에 붙이기 전에 확보한다(편입 뒤에는 실패할 곳이 없다).
-    if (!batch.anchored.IsEmpty()) {
-        if (auto reserved =
-                componentAnchors_.Reserve(componentAnchors_.Count() + batch.anchored.Size());
-            !reserved) {
-            return discardAll(reserved.Error());
+    // 앵커 표 항목은 목록에 붙이기 전(되돌릴 수 있는 단계)에 넣는다 — 새 키 삽입은 Reserve 뒤에도
+    // 삭제 칸 정리(rehash)로 할당할 수 있다. 뒤 단계가 실패하면 지운다(Erase는 할당하지 않는다).
+    // 객체 표지(anchored_)는 실패할 곳이 없는 값 쓰기 단계에서 세운다.
+    usize anchorsInserted = 0;
+    auto eraseAnchors = [&]() noexcept {
+        for (usize index = 0; index < anchorsInserted; ++index) {
+            (void)componentAnchors_.Erase(
+                batch.components[batch.anchored[index].component].handle.slot);
         }
+
+        anchorsInserted = 0;
+    };
+    for (const detail::BakedRoot& anchored : batch.anchored) {
+        const ObjectHandle component = batch.components[anchored.component].handle;
+        if (auto inserted = componentAnchors_.InsertOrAssign(component.slot, anchored.relative);
+            !inserted) {
+            eraseAnchors();
+            return discardAll(inserted.Error());
+        }
+
+        ++anchorsInserted;
     }
 
     // --- Level 목록 끝에 붙인다(실패하면 붙인 것을 뗀다) ---
@@ -218,12 +232,14 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     });
     if (!added) {
         detachAppended();
+        eraseAnchors();
         return discardAll(added.Error());
     }
 
     // --- 장부·타입 규칙(실패하면 되돌린다) ---
     if (auto recorded = RecordActorBatch(batch); !recorded) {
         detachAppended();
+        eraseAnchors();
         return discardAll(recorded.Error());
     }
 
@@ -260,10 +276,9 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
             [&baked](SceneComponent& value) noexcept { value.relative_ = baked.relative; });
     }
 
-    // 앵커(용량은 목록에 붙이기 전에 확보했다 — 새 키라 할당하지 않는다).
+    // 앵커 표지(표 항목은 목록에 붙이기 전에 넣었다).
     for (const detail::BakedRoot& anchored : batch.anchored) {
         const ObjectHandle component = batch.components[anchored.component].handle;
-        (void)componentAnchors_.InsertOrAssign(component.slot, anchored.relative);
         (void)With<SceneComponent>(component, [](SceneComponent& value) noexcept {
             value.anchored_ = true;
             value.worldDirty_ = true;
