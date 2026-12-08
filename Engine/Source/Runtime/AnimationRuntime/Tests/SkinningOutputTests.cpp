@@ -290,6 +290,52 @@ TEST(SkinningOutput_History) {
     CHECK(PreviousValue(history) == 9.0f);
 }
 
+// 이전 다시 쓰기(UE UpdatePrevious): 이어지지 않는 프레임(첫·건너뜀·본 수 바뀜)에도 쓴 값이
+// 이전으로 남는다, 무효 요청이 있으면 빈 Span이고 이전 = 현재, 다음 프레임은 다시 이어진다.
+TEST(SkinningOutput_HistoryRewritePrevious) {
+    SystemAllocator system;
+    SkinningMatrixHistory history(system);
+    REQUIRE(history.BeginFrame(2, LayoutA, 1));
+    Span<SkinningMatrix> previous = history.RewritePrevious();
+    REQUIRE(previous.Size() == 2);
+    for (SkinningMatrix& matrix : previous) {
+        matrix = Filled(-1.0f);
+    }
+
+    for (SkinningMatrix& matrix : history.Current()) {
+        matrix = Filled(1.0f);
+    }
+
+    history.EndFrame();
+    CHECK(PreviousValue(history) == -1.0f && history.Current()[0].columns[0][3] == 1.0f);
+    // 본 수가 바뀐 프레임도 다시 쓴 길이는 현재 길이다.
+    REQUIRE(history.BeginFrame(3, LayoutA, 5));
+    previous = history.RewritePrevious();
+    REQUIRE(previous.Size() == 3);
+    for (SkinningMatrix& matrix : previous) {
+        matrix = Filled(-2.0f);
+    }
+
+    for (SkinningMatrix& matrix : history.Current()) {
+        matrix = Filled(2.0f);
+    }
+
+    history.EndFrame();
+    CHECK(history.Previous().Size() == 3 && PreviousValue(history) == -2.0f);
+    // 무효 요청이 이긴다.
+    history.InvalidatePrevious();
+    REQUIRE(history.BeginFrame(3, LayoutA, 6));
+    CHECK(history.RewritePrevious().IsEmpty());
+    for (SkinningMatrix& matrix : history.Current()) {
+        matrix = Filled(3.0f);
+    }
+
+    history.EndFrame();
+    CHECK(PreviousValue(history) == 3.0f);
+    REQUIRE(RunFrame(history, 3, LayoutA, 7, 4.0f));
+    CHECK(PreviousValue(history) == 3.0f);
+}
+
 // 두 배열 각각의 할당 실패면 현재·이전·표지가 그대로다.
 TEST(SkinningOutput_HistoryFailure) {
     SystemAllocator system;
