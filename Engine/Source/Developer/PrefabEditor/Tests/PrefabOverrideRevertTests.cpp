@@ -258,12 +258,12 @@ TEST(PrefabOverride_RevertReferenceToRemovedNodeIsNull) {
     auto stale = revert.Run(doomedInstance, partnerSteps);
     REQUIRE(!stale);
     CHECK(stale.Error() == ErrorCode::StaleHandle);
-    // 지금 수집은 지운 노드를 가리키는 원형 값(참조 번호·NodeGuid)과 null·빈 값을 다르다고 본다 —
-    // 두 단위가 기록된다(PF5 14.3절에서 같음으로 고친다, 그때 이 기대를 0으로 바꾼다).
+    // 수집은 지운 노드를 가리키는 원형 값(참조 번호·NodeGuid)과 null·빈 값을 같다고 본다(PF5
+    // 14.3절) — 삭제만 남는다.
     PrefabOverrideSet set(scene.allocator);
     REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
     CHECK(set.removed.Size() == 1);
-    CHECK(set.values.Size() == 2);
+    CHECK(set.values.IsEmpty());
 }
 
 // setter 있는 ReadOnly 필드(Component enabled)는 setter로 되돌린다.

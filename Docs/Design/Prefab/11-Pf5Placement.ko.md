@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -41,9 +41,9 @@
 
 ### 14.3 PF4 시험 빈틈(PF5a와 함께)
 
-PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실패하면 그 단계 규칙대로 고친다).
+PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실패하면 그 단계 규칙대로 고친다). 시험은 PrefabEditor `Tests/PrefabOverrideRoundTripTests.cpp`다(개정 2 — 끝).
 
 - `PrefabOverride_CollectSpawnCollectThirdRoundTrip`: 수집 → spawn → 수집 → spawn → 수집이 같은 byte(추가 노드·key·값 섞임 — 두 번째 왕복이 첫 번째와 같으면 고정점).
-- `PrefabOverride_AddedDeepChainRoundTrip`: 추가 Actor 아래 추가 Component·그 아래 Object 노드 사슬(깊이 3 이상)의 수집 → spawn 왕복.
-- `PrefabOverride_SoftEntityIdToRemovedAddedActor`: 추가 Actor를 가리키는 SoftEntityId 값이 있는데 그 추가 Actor를 지운 뒤 수집 — 값은 원형 노드가 아니므로 표에 없고 기록 규칙(13.7.2절 SoftEntityId 표)대로 나온다.
-- 지운 원형 노드를 가리키는 원형 값의 수집 판정(PF4f 리뷰 4): 지금 수집은 원형 값의 참조 번호·NodeGuid가 지운 노드를 가리키면 인스턴스의 null·빈 값과 다르다고 보아 단위를 기록한다(`PrefabOverride_RevertReferenceToRemovedNodeIsNull`이 단위 둘로 고정). 되돌리기(지운 노드 → null·빈 값)와 맞춰 같음으로 본다 — 수집 비교에서 지운 노드 참조를 null로, 지운 Actor NodeGuid를 빈 Guid로 바꾼 뒤 비교하고 그 시험의 기대를 0으로 바꾼다.
+- `PrefabOverride_AddedDeepChainRoundTrip`: 추가 Actor 아래 추가 Component·그 아래 Object 노드·그 아래 Object 노드(깊이 4) 사슬의 수집(부모 주소 = 앞 노드 주소) → spawn 왕복(Outer·값 같음, 다시 수집하면 같은 집합).
+- `PrefabOverride_SoftEntityIdToRemovedAddedActor`: 추가 Actor를 가리키는 SoftEntityId 값이 있는데 그 추가 Actor를 지운 뒤 수집 — 값은 원형 노드가 아니므로 표에 없고 기록 규칙(13.7.2절 SoftEntityId 표)대로 나온다 — 지운 추가 Actor의 entityGuid가 그대로 기록되고(원형 밖 Entity 값과 같다) 다시 spawn해도 바뀌지 않는다. 있을 때는 NodeGuid로 기록한다.
+- 지운 원형 노드를 가리키는 원형 값의 수집 판정(PF4f 리뷰 4 — 동작을 바꾼다): 수집은 원형 값의 참조 번호·NodeGuid가 지운 노드를 가리키고 인스턴스 값이 null·빈 값이면 같다고 본다(되돌리기·spawn이 쓰는 값). `Collector::RemovedTargetCleared` — 단위 바이트가 다르고 wire가 같을 때만 본다: 단위 끝 필드(struct 멤버 단계는 그 struct 타입 표)가 단일 참조(강한·weak)이고 원형 번호가 지운 노드·인스턴스 번호 0, 또는 단위 끝이 `SoftEntityId::entity`이고 원형 값이 지운 Actor 노드의 NodeGuid·인스턴스 값이 빈 Guid. 참조 원소 컨테이너는 보지 않는다(되돌리기도 다루지 않는다 — PF4 한계). 명시 단위는 같아도 기록한다. 지운 노드를 아직 가리키는 인스턴스 참조(같은 프레임 파괴 요청)는 인코딩이 0으로 쓰고 `PrefabReferenceToRemovedNode`를 남기며 값은 같다. 시험 `PrefabOverride_RemovedTargetEqualsNull`(null로 바꿈·아직 가리킴·빈 SoftEntityId는 기록 안 함, 다른 살아 있는 노드·임의 Entity는 기록), `PrefabOverride_RevertReferenceToRemovedNodeIsNull`의 뒤 수집 기대 0(삭제만 남음). 참조 번호 읽기는 `PrefabNodeJudge.h` `ReadReferenceNumber`로 되돌리기와 공유한다.
