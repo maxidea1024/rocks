@@ -1,0 +1,143 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Object/InstancedStruct.h>
+#include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabPlacement.h>
+#include <Prefab/PrefabSpawn.h>
+
+// 레벨 배치 기록의 Prefab 몫이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2). World
+// Level의 PrefabPlacement 원소를 레벨 편입 뒤 추적 spawn하고(spawn hook), 저장 직전 동기화는
+// 편집기가 더한 sync 몫(PrefabEditor PrefabPlacementSync)에 넘긴다. UE 5.8 Level Instance 액터가
+// 로드 때 world asset을 펼치는 자리다.
+//
+// 사용 예(편집기 — 레벨 열기 전에 묶는다):
+//   PrefabEditorArchetypes source{&set, &cache, &types, &allocator};
+//   auto placements = PrefabLevelPlacements::Create(allocator, prefabs,
+//                                                   MakePrefabPlacementArchetypes(source));
+//   auto opened = OpenLevel(allocator, set, world, levelId);   // 배치를 펼친다
+//
+// 스레드: World 소유 스레드(Game) 전용이다.
+namespace rocks {
+
+// 배치 원형 공급이다(PrefabWorld와 같은 구성의 해석된 원형 — 편집기 형태). 게임 형태 lease 공급은
+// PF5e3이 더한다.
+struct PrefabPlacementArchetypes {
+    // asset 원형을 돌려준다(null 결과는 계약 위반 — spawn이 InvalidArgument로 센다). 오류는 그
+    // 배치의 실패다.
+    Result<SharedPtr<const PrefabArchetype>> (*resolve)(AssetId asset,
+                                                        void* user) noexcept = nullptr;
+    // resolve에 그대로 넘긴다. PrefabLevelPlacements보다 오래 산다.
+    void* user = nullptr;
+};
+
+class PrefabLevelPlacements;
+
+// 편집기가 더하는 배치 동기화 몫이다(Prefab은 override 수집을 모른다). level의 PrefabPlacement
+// 원소를 out 끝에 더한다(World 배치 sync hook 계약 — 다른 타입·빈 원소 금지).
+struct PrefabPlacementSyncHook {
+    Result<void> (*sync)(PrefabLevelPlacements& placements, ObjectHandle level,
+                         Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
+    // sync에 그대로 넘긴다. ClearSync까지 살아 있다.
+    void* user = nullptr;
+};
+
+// 누적 계수다(시험·진단).
+struct PrefabPlacementStats {
+    // 추적 spawn한 배치 수다.
+    uint64 spawned = 0;
+    // 펼치지 못한 배치 수다(spawn hook과 SpawnPrefabPlacement 실패).
+    uint64 failed = 0;
+    // 저장한 baseRevision과 지금 원형 revision이 달랐던 배치 수다(Warning
+    // PrefabPlacementRevisionChanged — 편집기의 레벨 dirty 표시는 ST 몫).
+    uint64 revisionChanged = 0;
+};
+
+// World 하나의 PrefabPlacement 원소 배치 hook이다(World::BindLevelPlacementHooks — 타입
+// GeneratedType<PrefabPlacement>::Id()). spawn과 sync를 함께 묶는다: sync 몫(SetSync)이 없으면
+// sync는 지금 PrefabPlacement 원소를 그대로 옮겨 적는다(게임 World — 배치 기록을 바꾸지 않는다).
+//
+// 수명: PrefabWorld·World보다 먼저 없앤다. 소멸이 묶음을 푼다 — 푸는 것이 실패하면(배치 hook 안
+// Busy, 남이 푼 NotFound) 해제된 객체가 hook 표에 남으므로 계약 위반이다(Error 로그 뒤
+// platform::Fatal).
+class ROCKS_PREFAB_API PrefabLevelPlacements {
+public:
+    // prefabs의 World에 PrefabPlacement hook을 묶는다. 오류: resolve null InvalidArgument,
+    // World::BindLevelPlacementHooks의 오류(이미 묶임 AlreadyExists, 종료 뒤 ShuttingDown, 배치
+    // hook 안 Busy, 한도 CapacityExceeded), 할당 실패.
+    static Result<UniquePtr<PrefabLevelPlacements>>
+    Create(Allocator& allocator, PrefabWorld& prefabs,
+           const PrefabPlacementArchetypes& archetypes) noexcept;
+
+    // UniquePtr::TryMake가 쓴다(Create로 만든다).
+    PrefabLevelPlacements(Allocator& allocator, PrefabWorld& prefabs,
+                          const PrefabPlacementArchetypes& archetypes) noexcept;
+    ~PrefabLevelPlacements();
+    PrefabLevelPlacements(const PrefabLevelPlacements&) = delete;
+    PrefabLevelPlacements& operator=(const PrefabLevelPlacements&) = delete;
+
+    PrefabWorld& Prefabs() const noexcept {
+        return *prefabs_;
+    }
+
+    // 배치 사본·임시 목록의 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    const PrefabPlacementArchetypes& Archetypes() const noexcept {
+        return archetypes_;
+    }
+
+    const PrefabPlacementStats& Stats() const noexcept {
+        return stats_;
+    }
+
+    // 편집기 sync 몫을 둔다(앞 몫을 바꾼다 — World 묶음은 그대로). 오류: sync null InvalidArgument,
+    // sync 몫 실행 중 Busy.
+    Result<void> SetSync(const PrefabPlacementSyncHook& hook) noexcept;
+
+    // sync 몫을 지운다(sync는 원소를 그대로 옮겨 적는다). sync 몫 실행 중에 부르면 계약 위반이다
+    // (Error 로그 뒤 platform::Fatal — 실행 중인 몫의 user가 사라진다).
+    void ClearSync() noexcept;
+
+private:
+    friend struct PrefabLevelPlacementsAccess;
+
+    static Result<uint32> OnSpawn(World& world, ObjectHandle level, Span<const uint32> elements,
+                                  void* user) noexcept;
+    static Result<void> OnSync(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
+                               void* user) noexcept;
+
+    Allocator& allocator_;
+    PrefabWorld* prefabs_ = nullptr;
+    PrefabPlacementArchetypes archetypes_;
+    PrefabPlacementSyncHook sync_;
+    PrefabPlacementStats stats_;
+    // sync 몫 실행 깊이다(0이 아니면 SetSync Busy·ClearSync Fatal).
+    uint32 syncing_ = 0;
+    bool bound_ = false;
+};
+
+// 배치 하나를 level에 추적 spawn한다(spawn hook과 편집 undo 공용 — 같은 기록이면 같은 파생 Entity
+// ID·값이다). 원형을 placements.Archetypes()로 공급받아 SpawnPrefabArchetype(tracked, instanceGuid,
+// transform, level, 비지 않은 overrides)한다. 원형 revision이 baseRevision과 다르면 Warning
+// (PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다. issues·failure는
+// SpawnPrefabArchetype과 같다. 성공·실패는 Stats에 센다.
+//
+// 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
+//   auto restored = SpawnPrefabPlacement(placements, level, captured);
+//
+// 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, resolve 오류 그대로,
+// SpawnPrefabArchetype의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists, Level StaleHandle·Destroyed
+// 등), 추적 id가 무효(인스턴스 hook 구간 실패) InvalidArgument.
+ROCKS_PREFAB_API Result<PrefabInstanceId>
+SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
+                     const PrefabPlacement& placement, Array<PrefabOverrideIssue>* issues = nullptr,
+                     AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

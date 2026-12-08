@@ -7,6 +7,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <RenderData/PostSettings.h>
+#include <RenderData/ViewDesc.h>
 
 // 화면 AO(UE SSAO — Docs/Design/Renderer 30.4절 RS7c)의 계획·패스 상수와 CPU 참조다. level·셰이더
 // 품질은 UE FSSAOHelper(PostProcessAmbientOcclusion.cpp:160–280), 패스 상수는
@@ -20,17 +21,21 @@
 // 사용 예(view 하나):
 //   render::AmbientOcclusionPlan plan;
 //   if (render::PlanAmbientOcclusion(view.post, view.bufferSize, view.viewRectMin,
-//                                    view.renderSize, plan)) {
+//                                    view.renderSize, view.renderPath, plan)) {
 //       const auto setup = render::ComputeAmbientOcclusionSetupParameters(
 //           view.post, plan.scene, plan.setup[0], plan.scene);
 //       const auto final = render::ComputeAmbientOcclusionPassParameters(
 //           view.post, viewInputs, plan.shaderQuality, plan.scene, plan.scene, &stepViewport,
-//           false, plan.depthBounds);
+//           false, plan.depthBounds, plan.normalFromDepth);
 //   }
 namespace rocks::render {
 
 // level 상한(UE Min(Ret, 3))과 품질 상한(UE r.AmbientOcclusionMaxQuality 100)이다.
 inline constexpr int32 AmbientOcclusionMaxLevels = 3;
+// Forward+ level 상한·자동 값(UE ComputeAmbientOcclusionPassCount — forward는 1 level, CVar < 0이면
+// 1 — 30.4절 RS7c2)이다.
+inline constexpr int32 AmbientOcclusionForwardMaxLevels = 1;
+inline constexpr int32 AmbientOcclusionForwardAutomaticLevels = 1;
 inline constexpr float AmbientOcclusionMaxQuality = 100.0f;
 // 반경 하한(UE AmbientOcclusionRadius ≥ 0.1)이다.
 inline constexpr float AmbientOcclusionMinRadius = 0.1f;
@@ -141,12 +146,17 @@ struct AmbientOcclusionPlan {
     // final이 깊이 경계 시험을 하는가(level 1 — 전체 해상도 ∧ upsample 없음, UE
     // bDepthBoundsTestEnabled)다.
     bool depthBounds = false;
+    // final이 법선을 깊이에서 재구성하는가(Forward+ — GBuffer가 없다, UE
+    // ReconstructNormalFromDepthBuffer)다.
+    bool normalFromDepth = false;
 };
 
-// 계획을 세운다. 꺼짐(IsAmbientOcclusionEnabled 거짓)이거나 크기가 0이면 거짓이다.
+// 계획을 세운다. 꺼짐(IsAmbientOcclusionEnabled 거짓)이거나 크기가 0이면 거짓이다. path가
+// ForwardPlus면 level은 min(칸 < 0이면 1, 1)이고(UE forward — 셰이더 품질은 같은 식) 법선은
+// 깊이에서 재구성한다(30.4절 RS7c2).
 ROCKS_RENDERER_API bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 bufferSize,
                                              IntVec2 viewRectMin, IntVec2 renderSize,
-                                             AmbientOcclusionPlan& out) noexcept;
+                                             RenderPath path, AmbientOcclusionPlan& out) noexcept;
 
 // setup pass 상수다(UE AddAmbientOcclusionSetupPass — PAO:547–600).
 struct AmbientOcclusionSetupParameters {
@@ -225,14 +235,17 @@ struct AmbientOcclusionPassParameters {
     bool setupAsInput = false;
     bool upsample = false;
     bool depthBounds = false;
+    // 법선을 깊이에서 재구성한다(final만 — Forward+, 30.4절 RS7c2).
+    bool normalFromDepth = false;
 };
 
 // step·final pass 상수를 만든다. viewport는 pass 입력이자 출력, downsampled는 upsample 원본(없으면
-// nullptr — upsample 아님)이다.
+// nullptr — upsample 아님)이다. normalFromDepth는 계획 값(Forward+ final)이다.
 ROCKS_RENDERER_API AmbientOcclusionPassParameters ComputeAmbientOcclusionPassParameters(
     const PostSettings& post, const AmbientOcclusionViewInputs& view, uint32 shaderQuality,
     const AmbientOcclusionViewport& viewport, const AmbientOcclusionViewport& scene,
-    const AmbientOcclusionViewport* downsampled, bool setupAsInput, bool depthBounds) noexcept;
+    const AmbientOcclusionViewport* downsampled, bool setupAsInput, bool depthBounds,
+    bool normalFromDepth) noexcept;
 
 // 무작위 기저 16개(UE 순서 — RG8 byte, (cos ww, sin ww) × l의 Quantize8SignedByte)를 만든다.
 ROCKS_RENDERER_API void
@@ -253,7 +266,7 @@ struct AmbientOcclusionImage {
 struct AmbientOcclusionReferenceInputs {
     // 장면 깊이(device Z — reversed-Z, channels 1, 장면 extent)다.
     AmbientOcclusionImage sceneDepth;
-    // GBuffer A(법선 × 0.5 + 0.5, channels ≥ 3, 장면 extent)다.
+    // GBuffer A(법선 × 0.5 + 0.5, channels ≥ 3, 장면 extent)다. normalFromDepth pass는 읽지 않는다.
     AmbientOcclusionImage gbufferA;
     // furthest HZB mip 사슬(channels 1)이다.
     Span<const AmbientOcclusionImage> hzb;
@@ -263,7 +276,22 @@ struct AmbientOcclusionReferenceInputs {
     Vec4 invDeviceZToWorldZ;
     // translated world → view 3×3(p·M 행 우선, 행 i의 열 j = m[i][j])이다.
     float translatedWorldToView[3][3] = {};
+    // 깊이 재구성 법선의 화면 → translated world 변환이다(View 상수 float 그대로 — clip →
+    // translated world 4×4(p·M 행 우선), invRenderSize, viewRectMin). normalFromDepth pass만 쓴다.
+    float clipToTranslatedWorld[4][4] = {};
+    Vec2 invRenderSize;
+    Vec2 viewRectMin;
 };
+
+// 픽셀 하나의 깊이 재구성 법선(translated world, 정규화 안 함)이다(UE
+// ReconstructNormalFromDepthBuffer — PAOC:76–95). 가운데와 ±x·±y 이웃 device Z(장면 extent로
+// 자름)에서 TakeSmallerAbsDelta로 고른 차분으로 Mid·Right·Down 점을 만들어 cross(Right − Mid, Down
+// − Mid)를 낸다. 점은 ndc =
+// ((sv − viewRectMin) × invRenderSize) × (2, −2) + (−1, 1), (ndc, z, 1) × clipToTranslatedWorld ÷
+// w다(sv = 픽셀 + 0.5).
+ROCKS_RENDERER_API void
+ReconstructAmbientOcclusionNormal(const AmbientOcclusionReferenceInputs& inputs, IntVec2 pixel,
+                                  float (&out)[3]) noexcept;
 
 // setup pass 하나를 계산한다(UE MainSetupPS). out은 출력 extent texel마다 RGBA(사각형 밖은 건드리지
 // 않음), uncertain은 texel마다 1(point 표본이 texel 경계 AmbientOcclusionTieTolerance 안 — 정확히

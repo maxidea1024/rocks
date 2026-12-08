@@ -144,6 +144,15 @@ public:
     // actor가 속한 추적 인스턴스 id다(추적 spawn의 Actor가 아니거나 World 레코드가 없으면 무효).
     PrefabInstanceId InstanceOf(ObjectHandle actor) const noexcept;
 
+    // level에 들어간 살아 있는 추적 인스턴스 id를 out에 담는다(out은 비운 뒤 채운다). 순서는 항목의
+    // 지역 instanceGuid의 GuidLess 순이다(배치 기록 저장 byte 결정성 — Docs/Design/Prefab 14.7절).
+    // 오류: 할당 실패 OutOfMemory(out은 빈다).
+    //
+    // 사용 예:
+    //   Array<PrefabInstanceId> ids(allocator);
+    //   if (auto listed = prefabs.CollectInstances(level, ids); !listed) { return listed; }
+    Result<void> CollectInstances(ObjectHandle level, Array<PrefabInstanceId>& out) const noexcept;
+
 private:
     friend struct PrefabSpawnAccess;
 

@@ -209,7 +209,7 @@ Result<void> BuildDetailsPanel(GalleryContext& context, EditorPartsPage& page,
     auto grid = SharedPtr<PropertyGrid>::TryMake(allocator, allocator, shaper, platform);
     auto multiple = SharedPtr<CheckBox>::TryMake(allocator, allocator);
     auto multipleLabel = MakeText(context, "Multiple objects");
-    auto goToError = MakeTextButton(context, "Go to error", DefaultButtonStyle());
+    auto goToError = MakeTextButton(context, "Go to error");
     auto controls = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     if (const ErrorCode error =

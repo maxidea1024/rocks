@@ -27,7 +27,6 @@ constexpr LinearColor RulerMajorColor{0.4f, 0.4f, 0.4f, 1};
 constexpr LinearColor RulerTextColor{0.8f, 0.8f, 0.8f, 1};
 constexpr LinearColor RulerInvalidTextColor{0.7f, 0.5f, 0.5f, 1};
 constexpr float RulerTickWidth = 1;
-// 글자 왼쪽 여백(UE EventX1 + 2)·가장자리(UE EventW − 2)다.
 // 세로 스크롤 한 칸(UE 16 × 3)·맞춤 여유다.
 constexpr float ScrollStep = 48;
 constexpr double FitMargin = 0.05;
@@ -412,6 +411,10 @@ usize FlameChart::EventCount() const noexcept {
 
 usize FlameChart::DrawnTextCount() const noexcept {
     return texts_.Size();
+}
+
+float FlameChart::DrawnTextX(usize index) const noexcept {
+    return index < texts_.Size() ? texts_[index].x : 0.0f;
 }
 
 Box2<float> FlameChart::PlotBounds() const noexcept {

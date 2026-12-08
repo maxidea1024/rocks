@@ -1,5 +1,7 @@
 #include "GallerySelfTest.h"
 
+#include "GallerySelfTestDensity.h"
+
 #include "DragDrop/GalleryDragOperation.h"
 #include "GameUi/GameUiMoreRows.h"
 #include "Outliner/OutlinerRow.h"
@@ -198,7 +200,8 @@ enum Failure : int {
     NotificationsFailed = 291,
     DialogsFailed = 292,
     UiMaterialRowsFailed = 293,
-    WebImagesStateFailed = 295
+    WebImagesStateFailed = 295,
+    DensityFailed = 296
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -3499,6 +3502,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyDialogs(app, *area, gallery.EditorParts(), *host.Value(), viewport)) {
         Log::Error(LogGallerySelfTest, "Dialogs open, buttons, keys or results failed");
         return DialogsFailed;
+    }
+
+    if (!VerifyGalleryDensity(allocator, app, *area, gallery, viewport)) {
+        return DensityFailed;
     }
 
     if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {

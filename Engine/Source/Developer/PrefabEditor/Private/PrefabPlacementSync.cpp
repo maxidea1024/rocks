@@ -1,0 +1,180 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
+#include <World/World.h>
+
+// 편집기 레벨 배치 동기화다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2).
+namespace rocks {
+
+namespace prefab_placement_sync {
+
+constexpr LogCategory LogPrefabPlacementSync{"Prefab"};
+
+} // namespace prefab_placement_sync
+
+Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                    const PrefabPlacementCaptureInput& input, PrefabPlacement& out,
+                                    Array<PrefabOverrideIssue>* issues,
+                                    AssetDiagnostic* failure) noexcept {
+    if (!instance.IsValid()) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab placement capture needs a tracked instance; an untracked spawn keeps no "
+                   "instance entry");
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const PrefabInstanceRecord* record = prefabs.FindInstance(instance);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!record->attachParent.IsNull()) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab {Prefab} instance {Instance} is attached to a parent; level placements "
+                   "cannot store an attachment yet",
+                   record->asset.value, record->instanceGuid);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.instanceGuid = record->instanceGuid;
+    if (auto assigned = out.prefab.TryAssign(record->asset, StringView()); !assigned) {
+        return assigned;
+    }
+
+    out.baseRevision = record->resolvedRevision;
+    out.transform = record->transform;
+
+    PrefabCollectInput collect;
+    collect.instanceGuid = record->instanceGuid;
+    collect.nodes = record->nodes.View();
+    collect.added = record->added.View();
+    collect.addedRoots = input.addedRoots;
+    collect.guids = input.guids;
+    collect.explicitOverrides = input.explicitOverrides;
+    return CollectPrefabOverrides(prefabs, *record->archetype, collect, out.overrides, issues,
+                                  failure);
+}
+
+Result<UniquePtr<PrefabPlacementSync>>
+PrefabPlacementSync::Create(Allocator& allocator, PrefabLevelPlacements& placements,
+                            const PrefabPlacementInputs& inputs) noexcept {
+    using Out = UniquePtr<PrefabPlacementSync>;
+    auto made = UniquePtr<PrefabPlacementSync>::TryMake(allocator, allocator, placements, inputs);
+    if (!made) {
+        return Result<Out>::Failure(made.Error());
+    }
+
+    PrefabPlacementSyncHook hook;
+    hook.sync = &PrefabPlacementSync::OnSync;
+    hook.user = made.Value().Get();
+    if (auto set = placements.SetSync(hook); !set) {
+        return Result<Out>::Failure(set.Error());
+    }
+
+    return made;
+}
+
+PrefabPlacementSync::PrefabPlacementSync(Allocator& allocator, PrefabLevelPlacements& placements,
+                                         const PrefabPlacementInputs& inputs) noexcept
+    : allocator_(allocator), placements_(&placements), inputs_(inputs), guids_(allocator) {
+}
+
+PrefabPlacementSync::~PrefabPlacementSync() {
+    placements_->ClearSync();
+}
+
+Result<Guid> PrefabPlacementSync::NodeGuid(ObjectHandle node) noexcept {
+    if (node.IsNull()) {
+        return Result<Guid>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (const Guid* found = guids_.Find(node)) {
+        return Result<Guid>::Success(*found);
+    }
+
+    auto issued = TryNewGuid();
+    if (!issued) {
+        return Result<Guid>::Failure(issued.Error());
+    }
+
+    if (auto inserted = guids_.Insert(node, issued.Value()); !inserted) {
+        return Result<Guid>::Failure(inserted.Error());
+    }
+
+    return issued;
+}
+
+PrefabNodeGuids PrefabPlacementSync::Guids() noexcept {
+    PrefabNodeGuids guids;
+    guids.nodeGuid = &PrefabPlacementSync::Lookup;
+    guids.user = this;
+    return guids;
+}
+
+Result<Guid> PrefabPlacementSync::Lookup(ObjectHandle node, void* user) noexcept {
+    return static_cast<PrefabPlacementSync*>(user)->NodeGuid(node);
+}
+
+Result<void> PrefabPlacementSync::OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
+                                         Array<InstancedStruct<>>& out, void* user) noexcept {
+    PrefabPlacementSync& self = *static_cast<PrefabPlacementSync*>(user);
+    PrefabWorld& prefabs = placements.Prefabs();
+    Array<PrefabInstanceId> ids(self.allocator_);
+    if (auto listed = prefabs.CollectInstances(level, ids); !listed) {
+        return listed;
+    }
+
+    // 모든 인스턴스를 먼저 기록한다(하나라도 실패하면 out을 바꾸지 않는다 — 추적 항목은 바꾸지
+    // 않는다, 14.7절 PF5e2).
+    TypeRegistry& types = prefabs.GetWorld().Objects().Types();
+    Array<InstancedStruct<>> made(self.allocator_);
+    if (!made.TryReserve(ids.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabInstanceId id : ids) {
+        const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+        if (record == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        PrefabPlacementCaptureInput input;
+        input.guids = self.Guids();
+        if (self.inputs_.fill != nullptr) {
+            if (auto filled = self.inputs_.fill(id, *record, input, self.inputs_.user); !filled) {
+                return filled;
+            }
+        }
+
+        InstancedStruct<> element;
+        if (auto emplaced = element.Emplace<PrefabPlacement>(types, self.allocator_); !emplaced) {
+            return emplaced;
+        }
+
+        if (auto captured =
+                CapturePrefabPlacement(prefabs, id, input, *element.Get<PrefabPlacement>());
+            !captured) {
+            return captured;
+        }
+
+        if (auto pushed = made.TryPushBack(Move(element)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (!out.TryReserve(out.Size() + made.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (InstancedStruct<>& element : made) {
+        if (auto pushed = out.TryPushBack(Move(element)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

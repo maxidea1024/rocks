@@ -6,6 +6,7 @@
 // 식 — 셰이더 컴파일 시간). 1 / extent는 CPU가 넘긴다(flags.yz — GPU 나눗셈 근사를 피한다). quad blur(UE ddx_fine·ddy_fine — GLES에 없음)는 8×8 group이 절대 짝수 좌표에 맞춘 2×2 quad의
 // 가로·세로 짝 값을 groupshared로 읽어 같은 식(짝 = 가운데 − 차이 × 부호)으로 한다. 사각형 밖 짝도 계산만 한다(UE helper
 // lane). level 1 final의 UE 깊이 경계 시험(PAO:1005–1059)은 device Z가 하한보다 작은(먼) 픽셀에 1을 쓰는 것으로 한다.
+// Forward+ final(flags.x bit 6)은 법선을 깊이에서 재구성한다(UE FORWARD_SHADING — upsample 없음, 30.4절 RS7c2).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionPassConstants.rsh"
 #include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
@@ -32,6 +33,7 @@ static const uint AoFlagQualityMask = 7u;
 static const uint AoFlagSetupAsInput = 1u << 3;
 static const uint AoFlagUpsample = 1u << 4;
 static const uint AoFlagDepthBounds = 1u << 5;
+static const uint AoFlagNormalFromDepth = 1u << 6;
 
 // 3점·6점 표본 집합(UE PAOS:118–143)이다.
 static const float2 AoSmallSamples[AoSmallSampleCount] = {float2(0.0, -1.0) * 0.43, float2(0.58, 0.814) * 0.7, float2(-0.58, 0.814)};
@@ -123,7 +125,12 @@ float4 AoCenterPixel(int2 pixel) {
         worldNormal = setupInput.Load(int3(AoPointTexel(frac(uv), size), 0)).xyz * 2.0 - 1.0;
     } else {
         sceneDepth = AoSceneDepth(uv);
-        worldNormal = AoGBufferNormal(uv);
+        // Forward+는 GBuffer가 없어 깊이에서 법선을 재구성한다(UE FORWARD_SHADING — 30.4절 RS7c2).
+        if ((flags & AoFlagNormalFromDepth) != 0u) {
+            worldNormal = AoReconstructNormalFromDepth(pixel);
+        } else {
+            worldNormal = AoGBufferNormal(uv);
+        }
     }
 
     const float3 viewNormal = normalize(mul(worldNormal, (float3x3)translatedWorldToView));

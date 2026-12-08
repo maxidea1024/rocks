@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class NamePool;
 class ObjectRegistry;
 class Package;
 class SkeletalMesh;
@@ -68,6 +69,9 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
     uint64 generation = 0;
+    // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
+    // (38.6절 — 그 pool이 사본보다 오래 산다).
+    NamePool* names = nullptr;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost

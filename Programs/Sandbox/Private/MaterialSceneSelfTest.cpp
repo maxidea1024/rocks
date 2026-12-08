@@ -1130,7 +1130,13 @@ struct SceneRun {
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator)},
-          ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator) {
+          ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator),
+          forwardAmbientOcclusion{
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator)},
+          forwardAmbientOcclusionBaseline(allocator),
+          forwardAmbientOcclusionOccludedBaseline(allocator) {
     }
 
     render::RenderView view;
@@ -1227,13 +1233,17 @@ struct SceneRun {
     AmbientOcclusionFrameReadback ambientOcclusion[AmbientOcclusionFrameCount];
     Array<uint8> ambientOcclusionBaseline;
     Array<uint8> ambientOcclusionOccludedBaseline;
+    // 같은 프레임의 장면 E Forward+ view 몫(30.4절 RS7c2)이다.
+    AmbientOcclusionFrameReadback forwardAmbientOcclusion[AmbientOcclusionFrameCount];
+    Array<uint8> forwardAmbientOcclusionBaseline;
+    Array<uint8> forwardAmbientOcclusionOccludedBaseline;
     bool ok = false;
 };
 
 // AO 프레임 export 자리(30.4절 RS7c1)다.
 constexpr uint32 AmbientOcclusionExportCount = 9;
 
-// 장면 E Deferred view 출력의 AO 단계를 export한다(없는 level은 null 그대로).
+// 장면 E view 출력의 AO 단계를 export한다(없는 level·Forward+의 GBuffer는 null 그대로).
 bool ExportAmbientOcclusion(
     render::RenderGraph& graph, const render::RendererSceneOutput& output,
     render::RenderHandle (&exported)[AmbientOcclusionExportCount]) noexcept {
@@ -1270,8 +1280,22 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
                           AmbientOcclusionFrameReadback& out) noexcept {
     const render::RenderView& view = out.view;
     out.present = render::PlanAmbientOcclusion(view.post, view.bufferSize, view.viewRectMin,
-                                               view.renderSize, out.plan);
+                                               view.renderSize, view.renderPath, out.plan);
     const usize pixels = static_cast<usize>(view.bufferSize.x) * view.bufferSize.y;
+    if (!out.screenExpected) {
+        // prepass 없는 Forward+ view는 화면 AO가 없어 장면 색만 읽는다(30.4절 RS7c2).
+        auto color = handles.Texture(exported[0]);
+        out.present = out.present && color && out.color.TryResize(pixels * 4 * sizeof(uint16)) &&
+                      device.ReadTexture(color.Value(), 0, 0, out.color.View()).IsOk();
+        if (!out.present) {
+            printf("    ambient occlusion scene color readback failed\n");
+        }
+
+        return;
+    }
+
+    // Forward+는 GBuffer가 없다(깊이 재구성 법선).
+    const usize gbufferPixels = out.plan.normalFromDepth ? 0 : pixels;
     struct Read {
         Array<uint8>* bytes;
         usize size;
@@ -1285,13 +1309,13 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     const Read reads[AmbientOcclusionExportCount] = {
         {&out.color, pixels * 4 * sizeof(uint16)},
         {&out.depth, pixels * sizeof(float)},
-        {&out.gbufferA, pixels * sizeof(uint32)},
+        {&out.gbufferA, gbufferPixels * sizeof(uint32)},
         {&out.screen, pixels * 4},
         {&out.setup[0], setupBytes(0) * 4 * sizeof(uint16)},
         {&out.setup[1], setupBytes(1) * 4 * sizeof(uint16)},
         {&out.step[0], setupBytes(0) * 4},
         {&out.step[1], setupBytes(1) * 4},
-        {&out.gbufferC, pixels * 4}};
+        {&out.gbufferC, gbufferPixels * 4}};
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
@@ -1606,13 +1630,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     view.bufferSize = IntVec2(SceneSize, SceneSize);
     // 정확 대조라 jitter가 없어야 한다(29.9절 — 기본 AA는 TAA).
     view.post.antiAliasing = render::AntiAliasingMethod::None;
+    // 대조 프레임은 화면 AO 없이 한다(두 경로의 AO 식이 다르다 — AO는 끝의 AO 프레임이 두 경로에
+    // 켠다, 30.4절 RS7c1·RS7c2).
+    view.post.ambientOcclusionIntensity = 0.0f;
     // 장면 D·E는 같은 카메라의 Deferred view도 그린다(25.5절 RS2c — 두 경로 대조, 출력은 Forward+
     // 다음).
     render::ViewDesc deferredView = view;
     deferredView.id = render::ViewId{SlotHandle{1, 1}};
     deferredView.renderPath = render::RenderPath::Deferred;
-    // 두 경로 대조는 화면 AO 없이 한다(Forward+는 화면 AO가 없다 — AO는 끝의 AO 프레임이 켠다).
-    deferredView.post.ambientOcclusionIntensity = 0.0f;
     const render::ViewDesc bothPaths[] = {view, deferredView};
     const render::RenderSceneId idD{3, 1, 0};
     const render::RenderSceneId idB{3, 2, 0};
@@ -1678,11 +1703,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
-    // 끝의 네 프레임은 장면 E Deferred view에 화면 AO를 켠다(30.4절 RS7c1·개정 121 — 품질 50의
-    // level 3·1, 품질 100, 품질 10). 장면은 그대로라 앞 프레임(AO 끔)의 Deferred 장면 색이 소비
-    // 대조 기준이다. 그 뒤 프레임은 장면 E 벽을 M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와
-    // emissive만) AO 없이 기준을 그리고, 마지막 프레임은 기본 설정(level 2) AO로 min(GBuffer AO,
-    // 화면 AO)를 본다.
+    // 끝의 네 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질 50의
+    // level 3·1, 품질 100, 품질 10. Forward+는 늘 1 level — RS7c2). 장면은 그대로라 앞 프레임(AO
+    // 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을 M_LitOccluded로
+    // 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막 프레임은 기본
+    // 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
     const uint64 occludedBaselineFrame = reflectionCaptureGrowFrame + AmbientOcclusionFrameCount;
     const uint64 ambientOcclusionFrames[AmbientOcclusionFrameCount] = {
         reflectionCaptureGrowFrame + 1, reflectionCaptureGrowFrame + 2,
@@ -1693,6 +1718,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         ambientOcclusionPaths[index][1] = deferredView;
         render::PostSettings& post = ambientOcclusionPaths[index][1].post;
         post = view.post;
+        post.ambientOcclusionIntensity = render::PostSettings{}.ambientOcclusionIntensity;
         post.ambientOcclusionLevels = index == 0 ? 3
                                       : index == 1
                                           ? 1
@@ -1700,6 +1726,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         post.ambientOcclusionQuality = index == 2   ? AmbientOcclusionHighQuality
                                        : index == 3 ? AmbientOcclusionLowQuality
                                                     : post.ambientOcclusionQuality;
+        ambientOcclusionPaths[index][0].post = post;
     }
 
     const render::RenderMaterialId occludedMaterial = MaterialIdOf(TestMaterial::LitOccluded);
@@ -1710,6 +1737,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     }
 
     render::RenderHandle exportedAoOccludedBaseline;
+    render::RenderHandle exportedForwardAoBaseline;
+    render::RenderHandle exportedForwardAoOccludedBaseline;
 
     render::RenderHandle exportedAoBaseline;
     render::RenderReflectionCaptureAdd secondCaptureAdd;
@@ -1751,6 +1780,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
         // AO 프레임 export(장면 색·깊이·GBufferA·화면 AO·setup 둘·step 둘)다.
         render::RenderHandle exportedAo[AmbientOcclusionExportCount] = {};
+        render::RenderHandle exportedForwardAo[AmbientOcclusionExportCount] = {};
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -2042,21 +2072,31 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
             if (ok && frame == reflectionCaptureGrowFrame) {
                 auto baseline = graph.ExportTexture(outputs[4].sceneColor);
-                ok = baseline.IsOk();
+                auto forwardBaseline = graph.ExportTexture(outputs[3].sceneColor);
+                ok = baseline.IsOk() && forwardBaseline.IsOk();
                 exportedAoBaseline = baseline ? baseline.Value() : render::RenderHandle{};
+                exportedForwardAoBaseline =
+                    forwardBaseline ? forwardBaseline.Value() : render::RenderHandle{};
             }
 
             if (ok && frame == occludedBaselineFrame) {
                 auto baseline = graph.ExportTexture(outputs[4].sceneColor);
-                ok = baseline.IsOk();
+                auto forwardBaseline = graph.ExportTexture(outputs[3].sceneColor);
+                ok = baseline.IsOk() && forwardBaseline.IsOk();
                 exportedAoOccludedBaseline = baseline ? baseline.Value() : render::RenderHandle{};
+                exportedForwardAoOccludedBaseline =
+                    forwardBaseline ? forwardBaseline.Value() : render::RenderHandle{};
             }
 
             if (ok && aoIndex < AmbientOcclusionFrameCount) {
                 ok = PacketViewCount(renderer) == 2;
                 if (ok) {
                     out.ambientOcclusion[aoIndex].view = renderer.Views()[1].view;
-                    ok = ExportAmbientOcclusion(graph, outputs[4], exportedAo);
+                    out.forwardAmbientOcclusion[aoIndex].view = renderer.Views()[0].view;
+                    // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2).
+                    out.forwardAmbientOcclusion[aoIndex].screenExpected = depthPrepass;
+                    ok = ExportAmbientOcclusion(graph, outputs[4], exportedAo) &&
+                         ExportAmbientOcclusion(graph, outputs[3], exportedForwardAo);
                 }
             }
 
@@ -2117,9 +2157,15 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             // 이 프레임의 HZB는 다음 프레임이 놓으므로 바로 읽는다.
             ReadAmbientOcclusion(device, handles, gpu, idE, exportedAo,
                                  out.ambientOcclusion[aoIndex]);
+            ReadAmbientOcclusion(device, handles, gpu, idE, exportedForwardAo,
+                                 out.forwardAmbientOcclusion[aoIndex]);
         }
 
         for (const render::RenderHandle handle : exportedAo) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : exportedForwardAo) {
             RetireHandle(device, handles, handle, removals);
         }
 
@@ -2151,6 +2197,24 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     }
 
     RetireHandle(device, handles, exportedAoOccludedBaseline, removals);
+    // Forward+ 기준 둘(30.4절 RS7c2)이다.
+    const struct {
+        render::RenderHandle handle;
+        Array<uint8>* bytes;
+    } forwardBaselines[] = {
+        {exportedForwardAoBaseline, &out.forwardAmbientOcclusionBaseline},
+        {exportedForwardAoOccludedBaseline, &out.forwardAmbientOcclusionOccludedBaseline}};
+    for (const auto& baseline : forwardBaselines) {
+        auto texture = handles.Texture(baseline.handle);
+        if (!texture ||
+            !baseline.bytes->TryResize(static_cast<usize>(SceneSize) * SceneSize * 4 *
+                                       sizeof(uint16)) ||
+            !device.ReadTexture(texture.Value(), 0, 0, baseline.bytes->View()).IsOk()) {
+            baseline.bytes->Clear();
+        }
+
+        RetireHandle(device, handles, baseline.handle, removals);
+    }
 
     Check(skyLightTranslucentBatches,
           "the sky light scene draws its translucent planes on both paths");
@@ -4593,13 +4657,25 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckSkyLight(label, run, allocator);
     CheckSkySceneCapture(run);
     CheckReflectionCapture(label, run);
+    char forwardLabel[64] = {};
+    snprintf(forwardLabel, sizeof(forwardLabel), "%s Forward+", label);
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         const bool occluded = index == AmbientOcclusionOccludedFrame;
         CheckAmbientOcclusionFrame(label, run.ambientOcclusion[index],
                                    occluded ? run.ambientOcclusionOccludedBaseline
                                             : run.ambientOcclusionBaseline,
-                                   occluded, allocator, &Check);
+                                   occluded, nullptr, allocator, &Check);
+        // Forward+(30.4절 RS7c2): 머티리얼 AO는 같은 카메라 Deferred 프레임의 GBuffer C에서 읽는다.
+        CheckAmbientOcclusionFrame(forwardLabel, run.forwardAmbientOcclusion[index],
+                                   occluded ? run.forwardAmbientOcclusionOccludedBaseline
+                                            : run.forwardAmbientOcclusionBaseline,
+                                   occluded, &run.ambientOcclusion[index].gbufferC, allocator,
+                                   &Check);
     }
+
+    // 두 경로 대조(level 1 프레임 — 품질 50, 셰이더 품질 2)다.
+    CheckAmbientOcclusionPaths(label, run.ambientOcclusion[1], run.forwardAmbientOcclusion[1],
+                               allocator, &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).

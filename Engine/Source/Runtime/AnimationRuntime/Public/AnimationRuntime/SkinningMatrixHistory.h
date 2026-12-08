@@ -42,6 +42,19 @@ public:
         previousValid_ = false;
     }
 
+    // 이번 프레임의 이전을 다시 쓸 Span이다(9.2.1절 — UE UpdatePrevious: 이전 pose로 이전 행렬을
+    // 다시 계산할 때). BeginFrame과 EndFrame 사이에서만 부른다(계약 — assert). 이전을 현재 길이로
+    // 맞추고(할당 없음) 쓸 수 있다고 표시해 EndFrame이 현재로 덮지 않는다. 무효 요청이 있으면 빈
+    // Span이다(이전 = 현재가 이긴다).
+    //
+    // 사용 예:
+    //   Span<SkinningMatrix> previous = history.RewritePrevious();
+    //   if (!previous.IsEmpty()) {
+    //       ComputeSkinningMatrices(skeleton, previousComponent, inverseBind, boneMap,
+    //                               previousVisibility, previous);
+    //   }
+    Span<SkinningMatrix> RewritePrevious() noexcept;
+
     Span<SkinningMatrix> Current() noexcept {
         return current_.View();
     }
@@ -62,6 +75,7 @@ private:
     bool previousValid_ = false;
     bool invalidateRequested_ = false;
     bool hasFrame_ = false;
+    bool inFrame_ = false;
 };
 
 } // namespace rocks

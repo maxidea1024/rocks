@@ -52,6 +52,7 @@ constexpr TextLiteral RenameOperationText = Loc("AssetBrowser.Operation.Rename",
 constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Move");
 constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
+constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -60,6 +61,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return DuplicateOperationText;
     case AssetOperationKind::Delete:
         return DeleteOperationText;
+    case AssetOperationKind::Import:
+        return ImportOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -166,8 +169,11 @@ Text AssetBrowserActions::HistoryLabel(Allocator& allocator, const AssetOperatio
             {{"Operation", OperationText(allocator, first)}, {"Count", record->steps.Size()}});
     }
 
-    auto before = ParseLogicalPath(allocator, first.before.View());
-    const StringView name = before ? before.Value().Name() : first.before.View();
+    // 이름은 원래 경로의 마지막 마디다(임포트는 before가 OS 경로라 만든 패키지 after — 23.3절 5).
+    const StringView named =
+        first.kind == AssetOperationKind::Import ? first.after.View() : first.before.View();
+    auto before = ParseLogicalPath(allocator, named);
+    const StringView name = before ? before.Value().Name() : named;
     return Text::Format(
         undo ? UndoOneText : RedoOneText,
         {{"Operation", OperationText(allocator, first)}, {"Name", Text::FromValue(name)}});
@@ -641,7 +647,8 @@ Result<void> AssetBrowserActions::CollectReplaySelect(bool undo) noexcept {
 
     for (const AssetOperationStep& step : record->steps) {
         StringView path;
-        if (undo && step.kind != AssetOperationKind::Duplicate) {
+        // 되돌린 복제·임포트는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
+        if (undo && !CreatesPackage(step.kind)) {
             path = step.before.View();
         } else if (!undo && step.kind != AssetOperationKind::Delete) {
             path = step.after.View();

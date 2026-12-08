@@ -23,7 +23,7 @@ enum class LevelCheckPoint : uint8 {
 // AssetDiagnosticCode의 같은 이름 값으로 옮겨 낸다.
 enum class LevelDiagnosticCode : uint16 {
     // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)로 가리킨다. 펼친 프리팹 소속
-    // 객체(ExpandedPrefab)는 강한 참조만 위반이다.
+    // 객체(ExpandedPrefab)의 강한 참조도 이 위반이다.
     CrossLevelReference,
     // LD5 — LevelScript 둘 이상(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
     DuplicateLevelScript,
@@ -40,6 +40,9 @@ enum class LevelDiagnosticCode : uint16 {
     // 소유 배열(Level actors·Actor components) 밖의 강한 참조가 EditorOnly 클래스(또는 그 아래)
     // 객체를 가리킨다. EditorOnly 필드(쿠킹에서 쓰지 않는다)의 참조는 위반이 아니다.
     EditorOnlyStrongReference,
+    // 펼친 프리팹 소속 객체(ExpandedPrefab)를 weak 참조로 가리킨다. 배치 참조 행(Prefab D22 — PF5f)
+    // 전까지는 저장하면 본문 인코더가 0으로 써 잃으므로 거부한다(Docs/Design/Prefab 14.7절 PF5e2).
+    ExpandedPrefabReference,
 };
 
 // 위반 하나다.

@@ -51,6 +51,38 @@ constexpr StyleMetrics DefaultStyleMetrics() noexcept {
     return {};
 }
 
+// 밀도 프리셋이다(Docs/Design/UiToolkit 42.6절 — 갤러리 View > Density). hairline·xxSmall과
+// 반경은 세 프리셋이 같다.
+enum class StyleDensity : uint8 {
+    Compact,
+    Default,
+    Comfortable
+};
+
+// 프리셋의 단계다(42.6절 표). 세 값 모두 IsValid다.
+//
+// 사용 예:
+//   auto registry = CreateStandardStyleRegistry(allocator,
+//                                               DensityStyleMetrics(StyleDensity::Compact));
+constexpr StyleMetrics DensityStyleMetrics(StyleDensity density) noexcept {
+    StyleMetrics metrics;
+    if (density == StyleDensity::Compact) {
+        metrics.spacing.xSmall = 2.0f;
+        metrics.spacing.small = 3.0f;
+        metrics.spacing.medium = 6.0f;
+        metrics.spacing.large = 8.0f;
+        metrics.spacing.xLarge = 12.0f;
+    } else if (density == StyleDensity::Comfortable) {
+        metrics.spacing.xSmall = 4.0f;
+        metrics.spacing.small = 6.0f;
+        metrics.spacing.medium = 10.0f;
+        metrics.spacing.large = 16.0f;
+        metrics.spacing.xLarge = 20.0f;
+    }
+
+    return metrics;
+}
+
 // 단계 수와 순번이다(스타일 집합 단계 항목 "Spacing.*"·"Radius.*"의 순서 — 간격 7개 다음
 // 반경 4개).
 inline constexpr usize StyleSpacingStepCount = 7;

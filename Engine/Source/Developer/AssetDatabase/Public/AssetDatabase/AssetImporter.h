@@ -234,6 +234,17 @@ public:
         return importers_.Size();
     }
 
+    // index번째 등록 임포터다(등록 순서 — 해제하면 뒤가 한 칸씩 당겨진다, Docs/Design/RocksStrata
+    // 23.3절 — 파일 열기 대화상자의 형식 필터). index는 Count()보다 작아야 한다.
+    //
+    // 사용 예:
+    //   for (usize at = 0; at < table.Count(); ++at) {
+    //       const AssetImporterInfo& info = table.ImporterAt(at).Info();
+    //   }
+    AssetImporter& ImporterAt(usize index) const noexcept {
+        return *importers_[index].importer;
+    }
+
 private:
     friend class AssetImporterRegistration;
 

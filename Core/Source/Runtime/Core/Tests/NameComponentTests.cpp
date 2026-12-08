@@ -222,4 +222,83 @@ TEST(NameComponentKey_NonAsciiUsesCaselessKeyAndKeepsOutputOnFailure) {
     failing.DisableFailure();
     CHECK(system.Stats().liveAllocations == 0);
 }
+
+TEST(NameComponentClean_RewritesToTheRules) {
+    // 파일 이름 줄기·다른 엔진 이름 → 이름 구성 요소(Docs/Design/RocksStrata 23.3절).
+    struct CleanCase {
+        const char* original;
+        const char* prefix;
+        const char* expected;
+        bool changed;
+    };
+
+    const CleanCase cases[] = {
+        // 이미 맞는 이름은 그대로(숫자 시작·'-'·'_' 가운데 포함).
+        {"Rock", "Asset", "Rock", false},
+        {"1st-Rock_2", "Asset", "1st-Rock_2", false},
+        // 공백·'.'·기호는 '_'.
+        {"My Rock.v2", "Asset", "My_Rock_v2", true},
+        {"a@b#c", "Asset", "a_b_c", true},
+        // 첫 문자가 L*·N*가 아니면 prefix.
+        {"_Shared", "U", "U_Shared", true},
+        {"-x", "Asset", "Asset-x", true},
+        {" x", "Asset", "Asset_x", true},
+        // Windows 예약 이름(대소문자 무시, 위첨자 숫자 포함)은 prefix.
+        {"CON", "Asset", "AssetCON", true},
+        {"aux", "U", "Uaux", true},
+        {"com\xC2\xB9", "Asset", "Assetcom\xC2\xB9", true},
+        // Default_Ignorable(ZWSP — Cf, CGJ — Mn이지만 보이지 않음)는 '_'.
+        {"A\xE2\x80\x8B"
+         "B",
+         "Asset", "A_B", true},
+        {"A\xCD\x8F"
+         "B",
+         "Asset", "A_B", true},
+        // 결합 문자로 시작하면 prefix와 합성된다(E + U+0301 → É).
+        {"\xCC\x81x", "E", "\xC3\x89x", true},
+        // NFC가 아닌 입력은 정규화만(바꾸기가 아니다).
+        {"e\xCC\x81", "Asset", "\xC3\xA9", false},
+        // 비ASCII 문자는 그대로(한글 L*).
+        {"\xEB\x8F\x8C 1", "Asset", "\xEB\x8F\x8C_1", true},
+        // 빈 입력은 prefix만.
+        {"", "Asset", "Asset", true},
+    };
+
+    SystemAllocator system;
+    for (const CleanCase& item : cases) {
+        StringBuilder<128> out(system);
+        auto cleaned = AppendCleanNameComponent(View(item.original), View(item.prefix), out);
+        CHECK(cleaned && cleaned.Value() == item.changed && out.View() == View(item.expected));
+        CHECK(ValidateNameComponent(out.View(), system));
+    }
+
+    // 64 byte를 넘는 결과는 자르지 않는다(호출자 몫).
+    char longName[MaxNameComponentBytes + 8];
+    for (char& character : longName) {
+        character = 'a';
+    }
+
+    StringBuilder<128> longOut(system);
+    auto longCleaned =
+        AppendCleanNameComponent(StringView(longName, sizeof(longName)), View("Asset"), longOut);
+    CHECK(longCleaned && !longCleaned.Value() && longOut.ByteCount() == sizeof(longName));
+
+    // 잘못된 prefix·UTF-8은 InvalidArgument이고 out은 그대로다.
+    StringBuilder<128> out(system);
+    REQUIRE(out.TryAppend(View("x:")));
+    const char* badPrefixes[] = {"", "a b", "_U", "CON"};
+    for (const char* prefix : badPrefixes) {
+        auto rejected = AppendCleanNameComponent(View("Rock"), View(prefix), out);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    }
+
+    auto invalid = AppendCleanNameComponent(View("\xFF"), View("Asset"), out);
+    CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+    CHECK(out.View() == View("x:"));
+
+    // 기존 내용 뒤에 붙인다.
+    REQUIRE(AppendCleanNameComponent(View("a b"), View("Asset"), out));
+    CHECK(out.View() == View("x:a_b"));
+    CHECK(system.Stats().liveAllocations == 0);
+}
 } // namespace name_component_tests_file
