@@ -146,9 +146,81 @@ UE는 additive 클립의 root 표본을 bake된 차이값으로 읽고, `useNorm
 - 적용 왕복: base pose에 `AccumulateAdditive`(전체 가중)하면 대상 pose.
 - root motion: additive 차이 이동, scale 정규화 끔이면 +1, 유효하지 않으면 6장과 같은 값.
 
-## 7.7 AR4c — 커브 묶음(예정)
+## 7.7 AR4c — 커브 묶음
 
-이름 → 값 묶음(UE `FBlendedCurve`)의 형식·섞기(`Override`·`Accumulate`·`Lerp`)·additive(`ConvertToAdditive`)·클립 커브에서 채우기.
+UE `TBaseBlendedCurve`(`E/Public/Animation/AnimCurveTypes.h:690–944`)·`FNamedValueArrayUtils::Union`(`NamedValueArray.h:255–470`)·`FAnimationRuntime::BlendCurves`(`AnimationRuntime.cpp:230`)·`FRawCurveTracks::EvaluateCurveData`(`AnimCurveTypes.cpp:428`)에 대응한다.
+
+### 7.7.1 형식
+
+```cpp
+struct CurveValue { Name name; float value = 0.0f; };
+
+class CurveSet {
+public:
+    explicit CurveSet(Allocator& allocator) noexcept;
+    Span<const CurveValue> Values() const noexcept;      // 이름 순(아래) 정렬, 이름 중복 없음
+    uint32 Size() const noexcept;
+    float Get(Name name, float fallback = 0.0f) const noexcept;  // 이분 탐색
+    bool Contains(Name name) const noexcept;
+    Result<void> TrySet(Name name, float value) noexcept;        // 있으면 바꾸고 없으면 끼운다
+    void Remove(Name name) noexcept;                              // UE InvalidateCurveWeight
+    void Clear() noexcept;
+    Result<void> TryReserve(uint32 count) noexcept;
+};
+```
+
+- 이름 순은 `Name`의 같음 판정과 맞는 순서다(일반 이름은 (domain, id, number), None 계열은 그 앞에 number 순). UE `FName::FastLess`처럼 실행마다 바뀔 수 있는 순서라 저장하지 않는다.
+- 머티리얼·morph 표시(UE `ECurveElementFlags`)는 값과 함께 들지 않는다. 쓰는 쪽(AR6 morph 가중)이 스켈레톤 커브 정보(`SkeletonCurveInfo`)로 이름마다 본다. UE는 섞을 때 표시를 OR로 합칠 뿐이라 이름마다 정해진 표시와 결과가 같다.
+- 커브 필터(UE `FCurveFilter` — LOD·끈 커브)는 AR6에서 출력 직전에 한다.
+- 할당: 합집합은 원소가 늘 수 있으므로 함수가 `Result<void>`를 돌려준다. 함수는 합집합 크기만큼 용량을 먼저 잡은 뒤 값을 쓰므로, 할당에 실패하면 대상은 바뀌지 않는다. 매 프레임 할당을 피하려면 부르는 쪽이 `TryReserve`로 커브 수만큼 잡아 둔다.
+
+### 7.7.2 클립에서 채우기
+
+```cpp
+Result<void> EvaluateClipCurveSet(const ClipPlayback& playback, double seconds, CurveSet& out) noexcept;
+```
+
+- out을 비우고 재생 데이터의 커브마다 (이름, `curve.Evaluate(seconds)`)를 넣은 뒤 이름 순으로 정렬한다(UE `FCurveUtils::BuildUnsorted` — 모든 float 커브).
+
+### 7.7.3 연산
+
+모두 UE 합집합 규칙이다: 한쪽에만 있는 이름은 다른 쪽 값을 0으로 본다. 결과는 두 묶음의 이름 합집합이다(`Override`만 합집합이 아니다 — out을 source로 바꾼다).
+
+| 함수 | UE | 동작 |
+|---|---|---|
+| `OverrideCurves(out, source, weight = 1)` | `Override` | out = source. weight가 1과 거의 같지 않으면(\|w − 1\| > 1e-8) 값마다 × weight |
+| `AccumulateCurves(target, additive, weight)` | `Accumulate` | weight가 의미 있으면(> 1e-5) target += additive · weight(합집합) |
+| `LerpCurves(out, a, b, alpha)` | `Lerp` | \|α\| ≤ 1e-5면 out = a, \|α − 1\| ≤ 1e-5면 out = b, 아니면 합집합 lerp(a, b, α) |
+| `LerpCurvesTo(target, other, alpha)` | `LerpTo` | \|α\| ≤ 1e-5면 그대로, \|α − 1\| ≤ 1e-5면 target = other, 아니면 합집합 lerp |
+| `LerpValidCurves(out, a, b, alpha)` | `LerpValid` | 둘 다 있으면 lerp, 한쪽만 있으면 그 값(합집합) |
+| `LerpValidCurvesTo(target, other, alpha)` | `LerpToValid` | 둘 다 있으면 lerp, other에만 있으면 other 값 |
+| `ConvertCurvesToAdditive(target, base)` | `ConvertToAdditive` | target −= base(합집합) |
+| `MaxCurves(target, other)`·`MinCurves(target, other)` | `UseMaxValue`·`UseMinValue` | 둘 다 있으면 max·min, other에만 있으면 other 값 |
+| `CombineCurves(target, other)` | `Combine` | other에 있는 이름은 other 값으로 덮는다 |
+| `CombinePreservedCurves(target, other)` | `CombinePreserved` | target에 없는 이름만 other 값으로 더한다 |
+| `BlendCurves(sources, weights, out)` | `FAnimationRuntime::BlendCurves` | 비어 있지 않으면 out = Override(sources[0], w0), 이어서 Accumulate(sources[i], wi) |
+
+- 출력 묶음은 입력 묶음과 같은 객체이면 안 된다(`ROCKS_ASSERT` — UE `check`). 제자리 연산은 `…To`·`Accumulate`·`Convert`·`Max`·`Min`·`Combine` 계열을 쓴다.
+- `BlendCurves`: `sources`와 `weights` 길이가 같다(`ROCKS_ASSERT`). 비어 있으면 out을 바꾸지 않는다(UE와 같다). 여러 연산을 이어 하므로 할당에 실패하면 out 내용은 정하지 않는다(그 오류를 돌려준다).
+
+### 7.7.4 additive 클립 커브
+
+```cpp
+Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback, double seconds,
+                                        const AdditiveClipInput& input, CurveSet& out,
+                                        CurveSet& baseScratch) noexcept;
+```
+
+- UE bake(`AnimCompressionTypes.cpp:303–324`)는 additive 클립의 커브를 `GetBonePose_Additive`의 `OutCurve.ConvertToAdditive(BaseCurve)`로 만든다. 기준 커브는 `Scaled`·`Frame`이면 기준 클립, `LocalFrame`이면 이 클립의 기준 시간(7.6.2절) 커브이고, `RefPose`면 비어 있다(대상 값 그대로).
+- 유효하지 않으면(`IsValidAdditive` 거짓) out을 비우고 성공이다(UE `ResetToAdditiveIdentity`는 커브를 건드리지 않고, 비어 있는 커브는 누적해도 바뀌지 않는다). pose와 같이 거짓 판정은 `IsValidAdditive`로 본다.
+- 한계(UE 기본 bake와 다른 점): UE 기본 경로(`a.Compression.UseHighFidelityAdditiveCurves = 0`, `AnimCompressionTypes.cpp:333–391`)는 차이를 프레임마다 표본으로 떠서 키로 저장하고(Linear 키, 건너뛴 프레임은 Constant), 모든 프레임에서 차이가 거의 0인 커브는 만들지 않는다. Rocks는 재생 때 연속 시간의 정확한 차이를 계산하고, 차이가 0인 이름도 값 0으로 남긴다. 값은 표본 프레임에서 같고 그 사이에서 키 보간만큼 다르다. 이름이 있느냐가 결과를 바꾸는 연산(`LerpValid`·`Max`·`Min`·`Combine` 계열)만 영향을 받는다. 기준에만 있는 이름은 −기준 값으로 들어간다(UE 기본 경로와 같다. 기본 off인 고충실도 경로는 이런 이름을 버린다).
+
+### 7.7.5 시험(AR4c)
+
+- `CurveSet`: 끼우기·바꾸기·지우기·이분 탐색·정렬 유지, None 계열(번호 없는 NoneDisplay = None, 번호 순)·구조가 틀린 이름(맨 뒤), 용량 실패(`TrySet`·`Accumulate`·`Lerp`·`Override`·클립 채우기 — 대상 그대로).
+- 연산마다 합집합(한쪽만 있는 이름 두 방향, 한쪽이 빈 묶음)·손 계산·α 경계(0·1·1e-5)·weight 1 근처·의미 없는 weight.
+- `BlendCurves` 셋 가중, 빈 입력.
+- 클립에서 채우기(정렬), additive 커브(`RefPose`·`Frame`·`LocalFrame`·유효하지 않음), 시간에 따라 바뀌는 커브의 기준 시간(`Frame`·`LocalFrame`·`Scaled` — `대상(t) − 기준(기준 시간)`).
 
 ## 7.8 AR4d — 가중 root motion 누적(예정)
 
