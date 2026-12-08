@@ -295,6 +295,75 @@ TEST(EditorPackageSave_DirtyFenceAndLookup) {
     CHECK(set.FindByPackage(reopened.Value()) == again && again->saves == 0);
 }
 
+namespace {
+
+// 닫기 guard 기록이다(fail이면 CheckClose가 그 오류를 돌려준다).
+class RecordingCloseGuard final : public EditorPackageCloseGuard {
+public:
+    Result<void> CheckClose(Span<const AssetId> ids) noexcept override {
+        ++checks;
+        checked = ids.Size();
+        return fail == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(fail);
+    }
+
+    void OnClosed(Span<const AssetId> ids) noexcept override {
+        ++notices;
+        closed = ids.Size();
+        last = ids.IsEmpty() ? AssetId{} : ids[0];
+    }
+
+    ErrorCode fail = ErrorCode::None;
+    uint32 checks = 0;
+    uint32 notices = 0;
+    usize checked = 0;
+    usize closed = 0;
+    AssetId last{};
+};
+
+} // namespace
+
+// 닫기 guard(7.1절 23 요청 4): 공개 Close·CloseOpened는 닫기 전에 묻고(거부하면 아무것도 닫지
+// 않는다) 닫은 뒤 닫은 id를 알린다. 떼면 묻지 않는다.
+TEST(EditorPackageSave_CloseGuard) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const usize opened = set.Count();
+    REQUIRE(opened >= 2);
+    RecordingCloseGuard guard;
+    CHECK(set.CloseGuard() == nullptr);
+    set.SetCloseGuard(&guard);
+    CHECK(set.CloseGuard() == &guard);
+
+    guard.fail = ErrorCode::Busy;
+    AssetDiagnostic failure;
+    CHECK(set.Close(FixedId(HeroId), &failure).Error() == ErrorCode::Busy);
+    CHECK(failure.code == AssetDiagnosticCode::None && set.Find(FixedId(HeroId)) != nullptr);
+    CHECK(guard.checks == 1 && guard.checked == 1 && guard.notices == 0);
+    CHECK(set.CloseOpened({}).Error() == ErrorCode::Busy);
+    CHECK(set.Count() == opened && guard.checks == 2 && guard.checked == opened);
+
+    guard.fail = ErrorCode::None;
+    REQUIRE(set.Close(FixedId(HeroId)));
+    CHECK(guard.notices == 1 && guard.closed == 1 && guard.last == FixedId(HeroId));
+    REQUIRE(set.CloseOpened({}));
+    CHECK(set.Count() == 0 && guard.notices == 2 && guard.closed == opened - 1);
+    // 닫을 것이 없으면 묻지 않는다.
+    const uint32 checks = guard.checks;
+    REQUIRE(set.CloseOpened({}));
+    CHECK(guard.checks == checks);
+
+    set.SetCloseGuard(nullptr);
+    REQUIRE(set.Open(FixedId(HeroId)));
+    REQUIRE(set.CloseOpened({}));
+    CHECK(guard.checks == checks && set.Count() == 0);
+}
+
 // 새 패키지(7.1절 15): Create는 dirty·세대 1·파일 없음·논리 경로를 가진 정보를 만들고, 저장하지
 // 않은 bulk와 열린 패키지 참조를 담아 저장하면 부모 디렉터리를 만들어 NFC 이름 파일을 쓰고 색인에
 // 넣는다. 다시 열면 값·bulk·참조가 그대로다. 만들기 거부: type 0·Initialize 전 InvalidArgument,

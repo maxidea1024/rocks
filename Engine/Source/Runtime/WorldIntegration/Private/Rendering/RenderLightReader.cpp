@@ -6,6 +6,15 @@
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/HeightFogSettings.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.h>
+#include <World/Environment/PlaneReflectionCaptureComponent.generated.h>
+#include <World/Environment/PlaneReflectionCaptureComponent.h>
+#include <World/Environment/ReflectionCaptureComponent.generated.h>
+#include <World/Environment/ReflectionCaptureComponent.h>
+#include <World/Environment/ReflectionSourceType.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
 #include <World/Environment/SkyAtmosphereComponent.h>
 #include <World/Environment/SkyAtmosphereSettings.generated.h>
@@ -150,6 +159,27 @@ bool TryRead(World& world, ObjectHandle component, Function&& function) noexcept
     return world.With<T>(component, function).IsOk();
 }
 
+// Sphere·Box 공통 capture 값이다(UE FReflectionCaptureProxy 생성자·SetTransform —
+// ReflectionCaptureComponent.cpp:1403–1470).
+void FillReflectionCapture(const ReflectionCaptureComponent& capture,
+                           render::RenderReflectionCaptureDesc& desc) noexcept {
+    const Mat4d localToWorld = capture.WorldMatrix();
+    desc.position = capture.WorldLocation();
+    desc.captureOffset = capture.CaptureOffset();
+    desc.influenceRadius = capture.InfluenceBoundingRadius();
+    desc.brightness = static_cast<double>(capture.Brightness());
+    desc.boxScales = capture.WorldScale3D();
+    // UE BoxTransform = LocalToRelativeWorld(이동 없음).Inverse()다.
+    Mat4d localToRelative = localToWorld;
+    localToRelative.SetRow(3, Vector4<double>(0.0, 0.0, 0.0, 1.0));
+    if (auto inverse = localToRelative.TryInverse(); inverse) {
+        desc.worldToBox = inverse.Value();
+    } else {
+        // 0 scale이다 — 반경 0으로 보내 렌더러가 거부하게 한다(계약 위반 Error 로그).
+        desc.influenceRadius = 0.0;
+    }
+}
+
 } // namespace
 
 RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
@@ -204,6 +234,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
                 sky.UsesRealTimeCapture() && sky.Mobility() != ComponentMobility::Static;
             read.sky.cubemapResolution =
                 sky.CubemapResolution() > 0 ? static_cast<uint32>(sky.CubemapResolution()) : 0u;
+            read.sky.skyDistanceThreshold = static_cast<double>(sky.SkyDistanceThreshold());
             read.sky.source = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap
                                   ? render::RenderSkyLightSource::SpecifiedCubemap
                                   : render::RenderSkyLightSource::CapturedScene;
@@ -214,6 +245,36 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent&) noexcept {
             read.role = RenderLightRole::Unsupported;
         })) {
+        return read;
+    }
+
+    // 반사 capture(Renderer 30.3절 RS7b — UE FReflectionCaptureProxy,
+    // ReflectionCaptureComponent.cpp: 1403–1470). Plane은 별도 평면 식이 필요해 RS-T18이다.
+    if (TryRead<PlaneReflectionCaptureComponent>(world, component,
+                                                 [&](PlaneReflectionCaptureComponent&) noexcept {
+                                                     read.role = RenderLightRole::Unsupported;
+                                                     read.planeReflectionCapture = true;
+                                                 })) {
+        return read;
+    }
+
+    if (TryRead<BoxReflectionCaptureComponent>(
+            world, component, [&](BoxReflectionCaptureComponent& capture) noexcept {
+                read.role = RenderLightRole::ReflectionCapture;
+                FillReflectionCapture(capture, read.capture);
+                read.capture.shape = render::RenderReflectionCaptureShape::Box;
+                read.capture.boxTransitionDistance =
+                    static_cast<double>(capture.BoxTransitionDistance());
+            })) {
+        return read;
+    }
+
+    if (TryRead<SphereReflectionCaptureComponent>(
+            world, component, [&](SphereReflectionCaptureComponent& capture) noexcept {
+                read.role = RenderLightRole::ReflectionCapture;
+                FillReflectionCapture(capture, read.capture);
+                read.capture.shape = render::RenderReflectionCaptureShape::Sphere;
+            })) {
         return read;
     }
 

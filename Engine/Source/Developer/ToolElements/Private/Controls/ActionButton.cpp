@@ -195,8 +195,8 @@ TextLabel* ActionButton::Label() const noexcept {
     return label_.Get();
 }
 
-StringView ActionButton::DefaultAccessibleText() const noexcept {
-    return GetText();
+Text ActionButton::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(GetText());
 }
 
 void ActionButton::OnActivated() noexcept {

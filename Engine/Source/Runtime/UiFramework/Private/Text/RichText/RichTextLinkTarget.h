@@ -41,7 +41,7 @@ public:
     // 없으면 id)이다. 소유자와 끊겼거나 말줄임으로 숨은 링크는 노드를 내지 않는다(접근성 Excluded —
     // 27.7절).
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 private:
     // 접근성 제외를 지금 소유자·보이기에 맞춘다(실패는 경고 — 노드가 남을 뿐이다).

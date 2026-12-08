@@ -100,7 +100,7 @@ public:
     bool SupportsKeyboardFocus() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 private:
     struct SeriesState;

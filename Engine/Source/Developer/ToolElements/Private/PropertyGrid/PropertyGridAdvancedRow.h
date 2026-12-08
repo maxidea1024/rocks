@@ -29,7 +29,7 @@ public:
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     // 범주 키다.
     uint64 CategoryKey() const noexcept;
 

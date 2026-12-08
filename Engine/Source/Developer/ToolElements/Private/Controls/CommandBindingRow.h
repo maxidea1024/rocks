@@ -18,7 +18,7 @@ public:
     Result<void> Initialize(StringView label, const SharedPtr<Element>& content) noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 

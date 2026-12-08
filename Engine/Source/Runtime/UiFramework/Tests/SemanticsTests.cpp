@@ -22,15 +22,17 @@ TEST(UiFramework_ToolTipDelayFadeAndAccessibleSummary) {
     auto label = SharedPtr<Frame>::TryMake(allocator, allocator);
     REQUIRE(owner && label);
     label.Value()->SetDesiredSize({20, 12});
-    REQUIRE(label.Value()->SetAccessibility("hint", "hint", AccessibleBehavior::Custom,
-                                            AccessibleBehavior::Custom, true));
+    REQUIRE(label.Value()->SetAccessibility(Text::FromValue("hint"), Text::FromValue("hint"),
+                                            AccessibleBehavior::Custom, AccessibleBehavior::Custom,
+                                            true));
     REQUIRE(owner.Value()->SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda([element = label.Value()]() noexcept {
             return Result<SharedPtr<Element>>::Success(element);
         }),
-        "Open inventory"));
-    REQUIRE(owner.Value()->SetAccessibility("Inventory", {}, AccessibleBehavior::Custom,
-                                            AccessibleBehavior::ToolTip, true));
+        Text::FromValue("Open inventory")));
+    REQUIRE(owner.Value()->SetAccessibility(Text::FromValue("Inventory"), {},
+                                            AccessibleBehavior::Custom, AccessibleBehavior::ToolTip,
+                                            true));
     app.SetRoot(owner.Value());
     tipClock = 0;
     app.SetClock(ClockFunction::CreateStatic(&ReadTipClock));

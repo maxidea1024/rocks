@@ -759,14 +759,14 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
             // 글자 툴팁은 공용 도우미(DefaultToolTipStyle)다.
             auto set = SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
-                                      "Plain text tool tip");
+                                      Text::FromValue("Plain text tool tip"));
             if (status.Take(set)) {
                 set = rich.Value()->SetToolTipFactory(
                     Element::ToolTipFactory::CreateLambda(
                         [target = &context]() noexcept -> Result<SharedPtr<Element>> {
                             return MakeContentToolTip(*target);
                         }),
-                    "Save Current Level");
+                    Text::FromValue("Save Current Level"));
             }
 
             if (status.Take(set)) {

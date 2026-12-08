@@ -1,16 +1,22 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/VectorUtility.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
+#include <Gameplay/Camera/Shakes/CameraShakeModifier.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <Platform/PlatformMath.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/World.h>
 
 // CameraDirector다(Docs/Design/EngineRuntime 20.6절·37장 — UE PlayerCameraManager.cpp).
 namespace rocks {
@@ -67,6 +73,11 @@ void CameraView::Blend(const CameraView& other, double weight) noexcept {
     fov = LerpValue(fov, other.fov, weight);
     orthoWidth = LerpValue(orthoWidth, other.orthoWidth, weight);
     aspectRatio = LerpValue(aspectRatio, other.aspectRatio, weight);
+    offCenterProjectionOffset =
+        Vec2d(LerpValue(offCenterProjectionOffset.x, other.offCenterProjectionOffset.x, weight),
+              LerpValue(offCenterProjectionOffset.y, other.offCenterProjectionOffset.y, weight));
+    perspectiveNearClipPlane =
+        LerpValue(perspectiveNearClipPlane, other.perspectiveNearClipPlane, weight);
     constrainAspectRatio = constrainAspectRatio || other.constrainAspectRatio;
 }
 
@@ -419,6 +430,9 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
         view.orthoWidth = info.orthoWidth;
         view.aspectRatio = info.aspectRatio;
         view.constrainAspectRatio = info.constrainAspectRatio;
+        view.offCenterProjectionOffset = info.offCenterProjectionOffset;
+        view.perspectiveNearClipPlane = info.perspectiveNearClipPlane;
+        view.lens = info.lens;
         auto pawn =
             info.usePawnControlRotation
                 ? world.With<Pawn>(target,
@@ -511,7 +525,9 @@ bool CameraDirector::RemoveCameraModifier(CameraModifier* modifier) noexcept {
         }
 
         // 순회 중이면 사본이 아직 가리킬 수 있어 파괴를 순회 뒤로 미룬다 — 자리를 먼저 잡는다.
-        if (busy_) {
+        // modifier 자신이 실행 중이어도 그것이 끝날 때까지 미룬다(37.8.4절).
+        const bool defer = busy_ || modifier->IsInUse();
+        if (defer) {
             if (auto reserved = doomed_.TryReserve(doomed_.Size() + 1); !reserved) {
                 Log::Error(LogGameplay,
                            "Camera director #{Slot} could not remove a camera modifier during "
@@ -521,9 +537,14 @@ bool CameraDirector::RemoveCameraModifier(CameraModifier* modifier) noexcept {
             }
         }
 
+        // shake modifier 캐시는 바로 비운다(파괴가 순회 뒤여도 — 37.8.4절).
+        if (modifier == shakeModifier_) {
+            shakeModifier_ = nullptr;
+        }
+
         UniquePtr<CameraModifier> removed = Move(modifiers_[i]);
         (void)modifiers_.TryRemoveAt(i);
-        if (busy_) {
+        if (defer) {
             (void)doomed_.TryPushBack(Move(removed));
         }
 
@@ -541,7 +562,17 @@ void CameraDirector::SnapshotModifiers() noexcept {
 }
 
 void CameraDirector::FlushDoomedModifiers() noexcept {
-    doomed_.Clear();
+    for (usize i = doomed_.Size(); i > 0; --i) {
+        if (!doomed_[i - 1]->IsInUse()) {
+            (void)doomed_.TryRemoveAt(i - 1);
+        }
+    }
+}
+
+void CameraDirector::FlushAfterShakeCall() noexcept {
+    if (!busy_) {
+        FlushDoomedModifiers();
+    }
 }
 
 void CameraDirector::ApplyCameraModifiers(double deltaSeconds, CameraView& view) noexcept {
@@ -717,7 +748,143 @@ void CameraDirector::UpdateFade(double deltaSeconds) noexcept {
     }
 }
 
+// --- camera shake ---
+
+Result<CameraShakeHandle>
+CameraDirector::StartCameraShake(const CameraShakeDefinition& definition,
+                                 const CameraShakeStartParams& params) noexcept {
+    if (shakeModifier_ == nullptr || ending_) {
+        return Result<CameraShakeHandle>::Failure(ErrorCode::WrongContext);
+    }
+
+    CameraShakeModifier* const shakes = shakeModifier_;
+    auto started = shakes->Start(definition, params);
+    FlushAfterShakeCall();
+    return started;
+}
+
+Result<CameraShakeHandle>
+CameraDirector::StartCameraShakePattern(UniquePtr<CameraShakePattern> root,
+                                        const CameraShakeStartParams& params) noexcept {
+    if (shakeModifier_ == nullptr || ending_) {
+        return Result<CameraShakeHandle>::Failure(ErrorCode::WrongContext);
+    }
+
+    CameraShakeModifier* const shakes = shakeModifier_;
+    auto started = shakes->StartPattern(Move(root), params);
+    FlushAfterShakeCall();
+    return started;
+}
+
+void CameraDirector::StopCameraShake(CameraShakeHandle handle, bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->Stop(handle, immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+void CameraDirector::StopAllInstancesOfCameraShake(const CameraShakeDefinition& definition,
+                                                   bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAllOf(definition, immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+void CameraDirector::StopAllCameraShakes(bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAll(immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+bool CameraDirector::IsCameraShakeActive(CameraShakeHandle handle) const noexcept {
+    return shakeModifier_ != nullptr && shakeModifier_->IsActive(handle);
+}
+
+Result<void> CameraDirector::SetCameraShakeScale(CameraShakeHandle handle, double scale) noexcept {
+    if (shakeModifier_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return shakeModifier_->SetScale(handle, scale);
+}
+
+double CameraDirector::CalcRadialShakeScale(const CameraDirector& director, const Vec3d& epicenter,
+                                            double innerRadius, double outerRadius,
+                                            double falloff) noexcept {
+    // UE CalcRadialShakeScale(PlayerCameraManager.cpp:1339–1356).
+    const double distance = (epicenter - director.View().location).Length();
+    if (innerRadius < outerRadius) {
+        const double fraction =
+            1.0 - math::Clamp((distance - innerRadius) / (outerRadius - innerRadius), 0.0, 1.0);
+        return platform::PlatformMath::Pow(fraction, falloff);
+    }
+
+    return distance * distance < innerRadius * innerRadius ? 1.0 : 0.0;
+}
+
+void CameraDirector::PlayWorldCameraShake(World& world, const CameraShakeDefinition& definition,
+                                          const Vec3d& epicenter, double innerRadius,
+                                          double outerRadius, double falloff,
+                                          bool orientTowardsEpicenter) noexcept {
+    // UE PlayWorldCameraShake(PlayerCameraManager.cpp:1359–1379).
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        ObjectHandle director;
+        ObjectHandle pawn;
+        const bool controller = world
+                                    .With<PlayerController>(actor,
+                                                            [&](PlayerController& value) noexcept {
+                                                                director =
+                                                                    value.CameraDirectorHandle();
+                                                                pawn = value.PawnHandle();
+                                                            })
+                                    .IsOk();
+        if (!controller || director.IsNull()) {
+            return;
+        }
+
+        (void)world.With<CameraDirector>(director, [&](CameraDirector& camera) noexcept {
+            CameraShakeStartParams params;
+            params.scale =
+                CalcRadialShakeScale(camera, epicenter, innerRadius, outerRadius, falloff);
+            if (orientTowardsEpicenter && !pawn.IsNull()) {
+                params.playSpace = CameraShakePlaySpace::UserDefined;
+                params.userPlaySpaceRotation =
+                    math::ToOrientationRotator(epicenter - camera.View().location);
+            }
+
+            auto started = camera.StartCameraShake(definition, params);
+            if (!started) {
+                Log::Warning(LogGameplay,
+                             "Camera director #{Slot} could not start a world camera shake: "
+                             "{Error}",
+                             director.slot, ErrorCodeName(started.Error()));
+            }
+        });
+    });
+}
+
 // --- 수명 ---
+
+Result<void> CameraDirector::OnFrameworkPostAwake() noexcept {
+    // UE PostInitializeComponents의 DefaultModifiers(PlayerCameraManager.cpp:74·666).
+    auto base = Actor::OnFrameworkPostAwake();
+    if (!base) {
+        return base;
+    }
+
+    auto shake = AddNewCameraModifier<CameraShakeModifier>(*modifierAllocator_);
+    if (!shake) {
+        Log::Error(LogGameplay,
+                   "Camera director #{Slot} could not create its shake modifier: {Error}",
+                   Handle().slot, ErrorCodeName(shake.Error()));
+        return Result<void>::Failure(shake.Error());
+    }
+
+    shakeModifier_ = shake.Value();
+    return Result<void>::Success();
+}
 
 void CameraDirector::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     // PlayerController 파괴·Logout이면 남은 대상에 End(짝 보장 — 37.3절). World·Level이 끝나면
@@ -732,6 +899,7 @@ void CameraDirector::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     notified_[0] = {};
     notified_[1] = {};
     // modifier는 hook 없이 파괴한다(ERD98). 순회 중일 수 없다(EndPlay는 정리 단계다).
+    shakeModifier_ = nullptr;
     modifiers_.Clear();
     snapshot_.Clear();
     doomed_.Clear();

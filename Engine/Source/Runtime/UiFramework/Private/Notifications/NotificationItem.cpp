@@ -269,7 +269,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built) {
-            built = SetTextToolTip(*copy.Value(), allocator_, shaper_, tip.View());
+            built = SetTextToolTip(*copy.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
         }
 
         if (built) {
@@ -305,7 +305,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built) {
-            built = SetTextToolTip(*link.Value(), allocator_, shaper_, linkText.View());
+            built = SetTextToolTip(*link.Value(), allocator_, shaper_,
+                                   Text::FromValue(linkText.View()));
         }
 
         if (built) {
@@ -333,7 +334,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built && !checkText.IsEmpty()) {
-            built = SetTextToolTip(*check.Value(), allocator_, shaper_, checkText.View());
+            built = SetTextToolTip(*check.Value(), allocator_, shaper_,
+                                   Text::FromValue(checkText.View()));
         }
 
         if (built) {
@@ -364,7 +366,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built && !tip.IsEmpty()) {
-            built = SetTextToolTip(*button.Value(), allocator_, shaper_, tip.View());
+            built =
+                SetTextToolTip(*button.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
         }
 
         if (built) {
@@ -471,7 +474,8 @@ Result<void> NotificationItem::SetHyperlink(Delegate<void()>&& onHyperlink,
         }
 
         if (changed) {
-            changed = SetTextToolTip(*hyperlink_, allocator_, shaper_, plain.View());
+            changed =
+                SetTextToolTip(*hyperlink_, allocator_, shaper_, Text::FromValue(plain.View()));
         }
 
         if (!changed) {

@@ -64,9 +64,10 @@ public:
     void Clear() noexcept;
 
 private:
-    friend Result<void> OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&,
-                                             ObjectHandle, PrefabEditSession&,
-                                             AssetDiagnostic*) noexcept;
+    // friend 선언이 첫 선언이라 export 속성을 같이 둔다(DLL 빌드의 재선언 속성 오류 방지).
+    friend ROCKS_PREFABEDITOR_API Result<void>
+    OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&, ObjectHandle,
+                         PrefabEditSession&, AssetDiagnostic*) noexcept;
 
     static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
 

@@ -70,7 +70,7 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                     return built ? Result<SharedPtr<Element>>::Success(tip.Value())
                                  : Result<SharedPtr<Element>>::Failure(built.Error());
                 }),
-            fallback.source, true);
+            Text::FromValue(fallback.source), true);
     }
 
     if (!text.IsValid()) {
@@ -119,7 +119,7 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                 return built ? Result<SharedPtr<Element>>::Success(tip.Value())
                              : Result<SharedPtr<Element>>::Failure(built.Error());
             }),
-        fallback.source, false);
+        Text::FromValue(fallback.source), false);
 }
 
 Result<void> Widget::SetToolTipText(ObjectRegistry& objects, const Text& text) noexcept {

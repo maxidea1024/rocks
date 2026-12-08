@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
+#include <World/Camera/Lens/CameraLensView.h>
 #include <World/SceneComponent.h>
 
 namespace rocks {
@@ -28,6 +30,15 @@ struct CameraViewInfo {
     // 소유 Pawn의 controlRotation으로 회전을 바꿀지다(판정은 CameraDirector가 한다 — World는 Pawn을
     // 모른다).
     bool usePawnControlRotation = false;
+    // off-center 투영 오프셋이다(UE OffCenterProjectionOffset — 시네마틱 카메라 센서
+    // 오프셋, 37.11.5절).
+    Vec2d offCenterProjectionOffset;
+    // 원근 near clip(cm)이다. 0 이하면 전역 값이다(UE PerspectiveNearClipPlane −1).
+    double perspectiveNearClipPlane = DefaultPerspectiveNearClipPlane;
+    // 렌즈(DOF) 값이다(시네마틱 카메라가 채운다 — 37.11.5절).
+    CameraLensView lens;
+
+    static constexpr double DefaultPerspectiveNearClipPlane = -1.0;
 };
 
 // 카메라 시점 Component다(UE UCameraComponent, 23.4절). Actor에 붙이면 그 Actor가 view target일 때

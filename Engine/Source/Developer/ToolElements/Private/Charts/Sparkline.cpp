@@ -186,8 +186,8 @@ AccessibleRole Sparkline::GetAccessibleRole() const noexcept {
     return AccessibleRole::Image;
 }
 
-StringView Sparkline::DefaultAccessibleText() const noexcept {
-    return summary_.View();
+Text Sparkline::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(summary_.View());
 }
 
 } // namespace rocks::ui

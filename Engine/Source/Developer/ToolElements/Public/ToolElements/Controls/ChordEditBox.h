@@ -68,7 +68,7 @@ public:
     // 지우기 버튼이다(시험 접근자).
     Button* ClearButton() const noexcept;
 
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            KeyChord chord) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;

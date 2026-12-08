@@ -5,7 +5,7 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
-// 명령 계층 공용 검사다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.6절 —
+// 명령 계층 공용 검사다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 —
 // EditCommands· WorldCommands가 같은 1–5·8단계와 범위 규칙을 쓴다). 모듈 내부 전용이다.
 namespace rocks::editor {
 

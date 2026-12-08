@@ -355,7 +355,7 @@ TEST(UiFramework_MarkdownViewKeepsPreviousOnFailure) {
     CHECK(bench.view->BlockCount() == count);
     CHECK(bench.view->HeadingSlug(0) == "kept");
     CHECK(bench.view->TryAddChild(SharedPtr<Element>{}).Error() == ErrorCode::Unsupported);
-    CHECK(bench.view->DefaultAccessibleText() == "Kept\ntext");
+    CHECK(bench.view->DefaultAccessibleText().SourcePattern() == "Kept\ntext");
 }
 
 } // namespace rocks::ui

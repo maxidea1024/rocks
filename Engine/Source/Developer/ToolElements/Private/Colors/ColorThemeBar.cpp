@@ -255,7 +255,7 @@ Result<void> ColorThemeBar::BuildCombo() noexcept {
         return padded;
     }
 
-    return SetTextToolTip(*combo_, allocator_, shaper_, ComboToolTipText);
+    return SetTextToolTip(*combo_, allocator_, shaper_, Text::FromValue(ComboToolTipText));
 }
 
 Result<void> ColorThemeBar::BuildAddButton() noexcept {
@@ -281,7 +281,7 @@ Result<void> ColorThemeBar::BuildAddButton() noexcept {
     addButton_->SetOnClicked(
         Delegate<void()>::CreateLambda([this]() noexcept { AddActiveColor(); }));
     ApplyButtonStyles();
-    return SetTextToolTip(*addButton_, allocator_, shaper_, AddToolTipText);
+    return SetTextToolTip(*addButton_, allocator_, shaper_, Text::FromValue(AddToolTipText));
 }
 
 void ColorThemeBar::ApplyButtonStyles() noexcept {

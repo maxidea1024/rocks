@@ -143,7 +143,8 @@ TEST(ToolElements_XYChartReadoutOverlay) {
     auto cache = bench.app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1);
     REQUIRE(cache);
     CHECK(cache.Value()->LastUpdate().paintCalls <= 2);
-    CHECK(bench.chart->DefaultAccessibleText().Contains("Linear", StringComparison::CaseSensitive));
+    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
+        "Linear", StringComparison::CaseSensitive));
     bench.app.ClearHover(0);
     CHECK(!bench.chart->ReadoutX());
 }
@@ -221,7 +222,8 @@ TEST(ToolElements_SparklineSummarizes) {
     app.SetRoot(spark.Value());
     REQUIRE(app.UpdatePaintCache(Geometry::Root(SparklineDefaultSize, {}), 1));
     CHECK(spark.Value()->ReducedPointCount() > 0);
-    CHECK(spark.Value()->DefaultAccessibleText() == "last 9.00, min 1.00, max 9.00");
+    CHECK(spark.Value()->DefaultAccessibleText().SourcePattern() ==
+          "last 9.00, min 1.00, max 9.00");
 }
 
 // 같은 x 표본이 여럿이어도 →는 다음 x로, ←는 앞 x로 넘어간다.
@@ -292,7 +294,8 @@ TEST(ToolElements_XYChartLegendFollowsSeriesAndSummary) {
     bench.chart->Refresh();
     REQUIRE(bench.Paint());
     CHECK(legend->IsDashed() && legend->SwatchColor() == LinearColor(0, 1, 0, 1));
-    CHECK(bench.chart->DefaultAccessibleText().Contains("; x 0", StringComparison::CaseSensitive));
+    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
+        "; x 0", StringComparison::CaseSensitive));
 }
 
 // 아주 큰 값(눈금 글자가 지수 표기)도 줄이기를 한다. SI 접두어는 시리즈 선택이다.
@@ -304,12 +307,13 @@ TEST(ToolElements_XYChartHugeValuesStillReduce) {
     REQUIRE(bench.Paint());
     CHECK(bench.chart->ReducedPointCount(0) == 3);
     bench.chart->SetReadoutX(1.0);
-    CHECK(
-        bench.chart->DefaultAccessibleText().Contains("3.00e+19", StringComparison::CaseSensitive));
+    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
+        "3.00e+19", StringComparison::CaseSensitive));
     // SI 접두어를 켜면 판독 값은 G 단위다(3e19 / 1e9).
     bench.chart->Series(0)->siPrefix = true;
     bench.chart->SetReadoutX(1.0);
-    CHECK(bench.chart->DefaultAccessibleText().Contains(" G", StringComparison::CaseSensitive));
+    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
+        " G", StringComparison::CaseSensitive));
 }
 
 // 줄인 점이 MaxPaintLinePoints를 넘는 넓은 차트는 선 기록을 끝점을 이어 나눈다(차트가 루트라

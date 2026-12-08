@@ -13,6 +13,8 @@
 
 namespace rocks {
 
+struct RenderLightRead;
+
 class RenderSceneConnection;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
@@ -162,6 +164,8 @@ private:
     Result<render::RenderLightId> AllocateLightId() noexcept;
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void ReportUnsupported(const RenderLightRead& read) noexcept;
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
@@ -186,6 +190,9 @@ private:
     Array<uint32> freeLightIds_;
     Array<render::RenderLightId> lightRemoves_;
     usize lightRemovesInFlight_ = 0;
+    // 반사 capture 제거다(Renderer 30.3절 RS7b — id는 광원 id 공간에서 받는다, 렌더러 표는 따로).
+    Array<render::RenderReflectionCaptureId> captureRemoves_;
+    usize captureRemovesInFlight_ = 0;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;
@@ -197,6 +204,7 @@ private:
     bool atmosphereDirty_ = false;
     bool atmosphereInFlight_ = false;
     bool rectReported_ = false;
+    bool planeCaptureReported_ = false;
     bool capsuleReported_ = false;
     bool multipleSkyReported_ = false;
 };

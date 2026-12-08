@@ -24,7 +24,7 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
 
 protected:
     ThemeSlot BackgroundSlot() const noexcept override;

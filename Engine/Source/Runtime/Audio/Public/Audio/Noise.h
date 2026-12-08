@@ -9,7 +9,7 @@
 // - WhiteNoise: 난수 [−1, 1)(UE FWhiteNoise — FRand × 2 − 1).
 // - PinkNoise: white를 CCRMA 1/f IIR(4 FF·3 FB)로 거른다(UE FPinkNoise — 정규화하지 않아 white보다
 //   약 21 dB 작다).
-// - PerlinNoise1D: UE 순열 256·기울기 ±k/8·5차 fade, 결과 (−1, 1). PerlinLayers는 층 평균.
+// - PerlinLayers: Core math::PerlinNoise1D(UE 순열 256·기울기 ±k/8·5차 fade)의 층 평균.
 //
 // 사용 예:
 //   PinkNoise pink(seed, stream);
@@ -46,9 +46,6 @@ private:
     float inputs_[3] = {};
     float outputs_[3] = {};
 };
-
-// 1D Perlin 잡음이다(UE FMath::PerlinNoise1D — 주기 256, (−1, 1)).
-ROCKS_AUDIO_API float PerlinNoise1D(float x) noexcept;
 
 // 층 n(1–8)의 Perlin 평균이다(UE PerlinValueNoise1D — Σ noise(x·2^k)/2^k ÷ Σ 2^−k).
 ROCKS_AUDIO_API float PerlinLayers(float x, uint32 layers) noexcept;

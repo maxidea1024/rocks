@@ -1062,6 +1062,10 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "MIDI Note Quantizer", CategoryMusic),
     RuntimeType("Sound.ScaleToNoteArray", "Sound.ScaleToNoteArray", NoSettings,
                 "Scale to Note Array", CategoryMusic),
+    // f7e BeatClock(3.57.44절 — ints[0] 시계 이름 번호, 없으면 −1)
+    WithProperties(RuntimeType("Sound.BeatClock", "Sound.BeatClock",
+                               DocumentSettings(NoModulationSlot, 0), "Beat Clock", CategoryMusic),
+                   SoundDocumentProperties::BeatClock),
     // f7a2 Debug Log(3.57.44절 — 에디터 전용)
     DebugLogType("Sound.DebugLog.Bool", SoundPinType::Bool, "Debug Log (Bool)"),
     DebugLogType("Sound.DebugLog.Float", SoundPinType::Float, "Debug Log (Float)"),

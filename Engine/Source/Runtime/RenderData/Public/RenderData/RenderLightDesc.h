@@ -180,6 +180,8 @@ enum class RenderSkyLightSource : uint8 {
 
 // sky light 기본 cube 크기(UE CubemapResolution 128)다.
 inline constexpr uint32 DefaultSkyLightCubemapResolution = 128;
+// sky light 기본 하늘 거리(cm — UE SkyDistanceThreshold 150000)다.
+inline constexpr double DefaultSkyLightDistanceThreshold = 150000.0;
 
 // 장면 sky light 값이다(24.2절, 30.2절 RS7a — capture·SH·셰이딩).
 struct RenderSkyLightDesc {
@@ -199,6 +201,9 @@ struct RenderSkyLightDesc {
     // 자른다)다.
     uint32 cubemapResolution = DefaultSkyLightCubemapResolution;
     RenderSkyLightSource source = RenderSkyLightSource::CapturedScene;
+    // 이보다 먼 장면은 하늘로 본다(cm, ≥ 0 — UE SkyDistanceThreshold). 반사 capture가 이 거리
+    // 근처에서 알파를 0으로 줄여 sky light가 채우게 한다(30.3절 RS7b).
+    double skyDistanceThreshold = DefaultSkyLightDistanceThreshold;
 };
 
 } // namespace rocks::render

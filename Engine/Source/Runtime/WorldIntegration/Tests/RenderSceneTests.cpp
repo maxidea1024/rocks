@@ -19,6 +19,14 @@
 #include <World/Lights/PointLightComponent.h>
 #include <World/Lights/RectLightComponent.generated.h>
 #include <World/Lights/RectLightComponent.h>
+#include <World/Environment/BoxReflectionCaptureComponent.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.h>
+#include <World/Environment/PlaneReflectionCaptureComponent.generated.h>
+#include <World/Environment/PlaneReflectionCaptureComponent.h>
+#include <World/Environment/ReflectionCaptureComponent.generated.h>
+#include <World/Environment/ReflectionSourceType.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.generated.h>
+#include <World/Environment/SphereReflectionCaptureComponent.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
@@ -994,6 +1002,85 @@ TEST(WorldIntegration_RenderSceneLightDescDetailsAndReattach) {
     CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
     rig.connection->Commit(true);
     CHECK(rig.scene->LiveLights() == 1);
+}
+
+// 반사 capture(Renderer 30.3절 RS7b1): Sphere·Box는 광원 목록이 아니라 capture 목록으로 UE
+// FReflectionCaptureProxy 값(위치·offset·영향 반경·밝기, Box는 이동 없는 변환의 역·scale·전환
+// 거리)을 보내고, 움직이면 값 교체(받아들여지지 않으면 다음 packet에 다시), 빼면 제거다. Plane은
+// 보내지 않는다(RS-T18).
+TEST(WorldIntegration_RenderSceneReflectionCaptures) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle sphere = rig.AddLight<SphereReflectionCaptureComponent>();
+    const ObjectHandle box = rig.AddLight<BoxReflectionCaptureComponent>();
+    const ObjectHandle plane = rig.AddLight<PlaneReflectionCaptureComponent>();
+    REQUIRE(!sphere.IsNull() && !box.IsNull() && !plane.IsNull());
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetRelativeLocation(Vec3d(100.0, 200.0, 300.0)).IsOk() &&
+                   value.SetCaptureOffset(Vec3d(0.0, 0.0, 50.0)).IsOk() &&
+                   value.SetBrightness(2.0f).IsOk();
+        }));
+    REQUIRE(rig.world->With<BoxReflectionCaptureComponent>(
+        box, [](BoxReflectionCaptureComponent& value) noexcept {
+            return value.SetRelativeScale(Vec3d(300.0, 100.0, 50.0)).IsOk() &&
+                   value.SetRelativeRotation(Rotator<double>(0.0, 30.0, 0.0).ToQuaternion()).IsOk();
+        }));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    CHECK(added.lightAdds.IsEmpty());
+    REQUIRE(added.reflectionCaptureAdds.Size() == 2);
+    const render::RenderReflectionCaptureDesc* sphereDesc = nullptr;
+    const render::RenderReflectionCaptureDesc* boxDesc = nullptr;
+    for (const render::RenderReflectionCaptureAdd& entry : added.reflectionCaptureAdds) {
+        (entry.desc.shape == render::RenderReflectionCaptureShape::Box ? boxDesc : sphereDesc) =
+            &entry.desc;
+    }
+
+    REQUIRE(sphereDesc != nullptr && boxDesc != nullptr);
+    CHECK(Near(sphereDesc->position.x, 100.0) && Near(sphereDesc->position.z, 300.0));
+    CHECK(Near(sphereDesc->captureOffset.z, 50.0) && Near(sphereDesc->brightness, 2.0));
+    CHECK(Near(sphereDesc->influenceRadius,
+               SphereReflectionCaptureComponent::DefaultInfluenceRadius));
+    CHECK(Near(boxDesc->influenceRadius, Vec3d(300.0, 100.0, 50.0).Length(), 1e-9));
+    CHECK(Near(boxDesc->boxScales.x, 300.0, 1e-9) && Near(boxDesc->boxScales.z, 50.0, 1e-9));
+    CHECK(Near(boxDesc->boxTransitionDistance,
+               BoxReflectionCaptureComponent::DefaultBoxTransitionDistance));
+    // 상자 공간 (1, 0, 0)의 world 변위(scale 300 × yaw 30°)를 worldToBox가 되돌린다.
+    const double yaw = math::DegreesToRadians(30.0);
+    const Vec3d edge(300.0 * math::Cos(yaw), 300.0 * math::Sin(yaw), 0.0);
+    const Vec3d local = boxDesc->worldToBox.TransformVector(edge);
+    CHECK(Near(local.x, 1.0, 1e-9) && Near(local.y, 0.0, 1e-9) && Near(local.z, 0.0, 1e-9));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds.IsEmpty() &&
+          frame.packets[0].changes.reflectionCaptureUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 움직이면 값 교체다(거부되면 다음 packet에 다시).
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetRelativeLocation(Vec3d(-50.0, 0.0, 10.0)).IsOk();
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureUpdates[0].desc.position.x, -50.0));
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    rig.connection->Commit(true);
+
+    // 빼면 capture 제거다(광원 제거 목록이 아니다).
+    REQUIRE(rig.world->DestroyComponent(sphere));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.lightRemoves.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureRemoves.IsEmpty());
+    rig.connection->Commit(true);
 }
 
 } // namespace render_scene_tests_file

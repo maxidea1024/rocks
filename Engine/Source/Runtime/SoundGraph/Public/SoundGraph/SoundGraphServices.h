@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Platform/Atomics.h>
+#include <SoundGraph/SoundGraphBeatClocks.h>
 #include <SoundGraph/SoundGraphTypes.h>
 
 // 그래프 인스턴스가 그래프 밖(엔진)과 나누는 칸 묶음이다(Docs/Design/AudioSystem 3.57.44절 f7a1b).
@@ -126,6 +127,11 @@ struct SoundGraphServices {
     // 신호 버스 patch 공급자다(없으면 null — Read 무음·Write 버림, f7d). 엔진은 인스턴스를 만들기
     // 전에 넣는다.
     SharedPtr<SoundGraphSignalPatcher> patcher;
+    // 장치 시계 표와 재생 scene이다(없으면 null — BeatClock 노드 출력 0, f7e). 인스턴스가 생성 때
+    // 프로그램 시계 이름을 이 scene에서 찾는다.
+    SharedPtr<SoundGraphBeatClocks> beatClocks;
+    uint32 beatScene = 0;
+    uint32 beatSceneEpoch = 0;
     // 로그 링이다(logWrite는 AudioRT, logRead는 제어 쪽이 올린다 — 누계).
     SoundGraphLogRecord logs[SoundGraphLogCapacity];
     uint64 logWrite = 0;

@@ -6,14 +6,21 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Gameplay/Camera/CameraModifier.h>
+#include <Gameplay/Camera/Shakes/CameraShakeDefinition.h>
+#include <Gameplay/Camera/Shakes/CameraShakeHandle.h>
+#include <Gameplay/Camera/Shakes/CameraShakePattern.h>
+#include <Gameplay/Camera/Shakes/CameraShakeStartParams.h>
 #include <World/Actor.h>
 #include <World/Camera/CameraComponent.h>
 
 namespace rocks {
 
+class CameraShakeModifier;
+class World;
+
 // 카메라 결과다(UE FMinimalViewInfo의 일부, Docs/Design/EngineRuntime 20.6절·37.2절). 위치는 cm,
 // 회전은 도, fov는 수평 도(UE DefaultFOV 90).
-struct CameraView {
+struct ROCKS_GAMEPLAY_API CameraView {
     static constexpr double DefaultFov = 90.0;
 
     Vec3d location;
@@ -27,10 +34,15 @@ struct CameraView {
     bool constrainAspectRatio = false;
     // 이 view가 이전 view와 이어지지 않는다(렌더러는 시간 누적을 버린다 — 37.6절).
     bool cameraCut = false;
+    // view target CameraComponent의 off-center 투영 오프셋·near clip(0 이하면 전역)·렌즈 값이다
+    // (37.11.5절).
+    Vec2d offCenterProjectionOffset;
+    double perspectiveNearClipPlane = CameraViewInfo::DefaultPerspectiveNearClipPlane;
+    CameraLensView lens;
 
-    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비는 선형,
-    // 회전은 성분마다 짧은 쪽(결과는 감지 않는다), constrainAspectRatio는 OR,
-    // projection·cameraCut은 그대로다.
+    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비·
+    // off-center 오프셋·near clip은 선형, 회전은 성분마다 짧은 쪽(결과는 감지 않는다),
+    // constrainAspectRatio는 OR, projection·cameraCut·lens는 그대로다(37.7절 26항).
     void Blend(const CameraView& other, double weight) noexcept;
 };
 
@@ -45,7 +57,7 @@ enum class ViewTargetBlendFunction : uint8 {
 };
 
 // view target 전환 인자다(UE FViewTargetTransitionParams — 37.3절).
-struct ViewTargetBlend {
+struct ROCKS_GAMEPLAY_API ViewTargetBlend {
     static constexpr double DefaultBlendExp = 2.0;
 
     // 초. 0 이하(비유한 포함)면 바로 바꾼다.
@@ -177,6 +189,58 @@ public:
         return *modifiers_[index];
     }
 
+    // --- camera shake(37.8절) ---
+
+    // 정의로 shake를 시작한다(UE StartCameraShake). singleInstance이고 같은 정의가 재생 중이면
+    // 그것을 재시작하고 그 handle을 돌려준다. 정의는 그 shake가 끝날 때까지 살아 있어야 한다(주소가
+    // 종류다 — ERD102). 오류: 빈 정의·비유한 값(InvalidArgument), shake modifier가 없거나(지워짐)
+    // 끝난 Director(WrongContext), 할당 실패.
+    //
+    // 사용 예(맞았을 때 짧게 흔들기):
+    //   auto shake = director.StartCameraShake(hitShake, {.scale = 0.5});
+    Result<CameraShakeHandle> StartCameraShake(const CameraShakeDefinition& definition,
+                                               const CameraShakeStartParams& params = {}) noexcept;
+
+    // 사용자 패턴으로 shake를 시작한다(single instance에 걸리지 않는다). 오류:
+    // null(InvalidArgument), 그 밖은 StartCameraShake와 같다.
+    Result<CameraShakeHandle>
+    StartCameraShakePattern(UniquePtr<CameraShakePattern> root,
+                            const CameraShakeStartParams& params = {}) noexcept;
+
+    // 멈춘다(UE StopCameraShake·StopAllInstancesOfCameraShake·StopAllCameraShakes — 기본 바로).
+    // immediately가 아니면 blend out한다. 낡은 handle·shake modifier 없음은 무시한다.
+    void StopCameraShake(CameraShakeHandle handle, bool immediately = true) noexcept;
+    void StopAllInstancesOfCameraShake(const CameraShakeDefinition& definition,
+                                       bool immediately = true) noexcept;
+    void StopAllCameraShakes(bool immediately = true) noexcept;
+
+    // 재생 중인지다(blend out 중은 참, 즉시 정지해 정리를 기다리면 거짓).
+    bool IsCameraShakeActive(CameraShakeHandle handle) const noexcept;
+
+    // 재생 중인 shake의 배율을 바꾼다(UE ShakeScale 쓰기). 오류: 낡은 handle(StaleHandle),
+    // 비유한(InvalidArgument), shake modifier 없음(WrongContext).
+    Result<void> SetCameraShakeScale(CameraShakeHandle handle, double scale) noexcept;
+
+    // 스스로 더한 shake modifier다(지워졌거나 끝났으면 null — UE CachedCameraShakeMod).
+    CameraShakeModifier* ShakeModifier() const noexcept {
+        return shakeModifier_;
+    }
+
+    // 거리 감쇠 배율이다(UE CalcRadialShakeScale — 37.8.5절). inner < outer면
+    // (1 − clamp((거리 − inner) / (outer − inner), 0, 1))^falloff, 아니면 거리 < inner일 때 1·
+    // 아니면 0. 거리는 director의 마지막 view 위치에서 잰다.
+    static double CalcRadialShakeScale(const CameraDirector& director, const Vec3d& epicenter,
+                                       double innerRadius, double outerRadius,
+                                       double falloff) noexcept;
+
+    // World의 PlayerController마다 CameraDirector에 거리 감쇠 배율로 shake를 시작한다(UE
+    // PlayWorldCameraShake — 배율 0도 시작한다). orientTowardsEpicenter이고 Pawn이 있으면
+    // UserDefined 공간(epicenter를 향한 회전)이다. 시작하지 못한 Director는 Warning이다.
+    static void PlayWorldCameraShake(World& world, const CameraShakeDefinition& definition,
+                                     const Vec3d& epicenter, double innerRadius, double outerRadius,
+                                     double falloff = 1.0,
+                                     bool orientTowardsEpicenter = false) noexcept;
+
     // --- 시점 제한(37.5절) ---
 
     // modifier ProcessViewRotation → rotation += deltaRotation(그 뒤 delta는 0) → 축마다
@@ -293,6 +357,7 @@ protected:
     virtual void OnUpdateView(CameraView&) noexcept {
     }
 
+    Result<void> OnFrameworkPostAwake() noexcept override;
     void OnFrameworkEndPlay(EndPlayReason reason) noexcept final;
 
 private:
@@ -311,11 +376,16 @@ private:
     void ApplyCameraModifiers(double deltaSeconds, CameraView& view) noexcept;
     // 순회 사본을 만든다(용량은 추가 때 확보했다).
     void SnapshotModifiers() noexcept;
+    // 미룬 modifier 중 실행 중이 아닌 것을 파괴한다(실행 중인 것은 다음 정리까지 남는다).
     void FlushDoomedModifiers() noexcept;
+    // shake API 호출 뒤 정리다(순회 중이 아닐 때만).
+    void FlushAfterShakeCall() noexcept;
     void UpdateFade(double deltaSeconds) noexcept;
     bool ActorAlive(ObjectHandle actor) noexcept;
 
     ROCKS_NATIVE() Allocator* modifierAllocator_ = nullptr;
+    // 스스로 더한 shake modifier다(modifiers_가 소유 — 지우면 null, UE CachedCameraShakeMod).
+    ROCKS_NATIVE() CameraShakeModifier* shakeModifier_ = nullptr;
     ROCKS_NATIVE() ViewTargetSlot current_;
     ROCKS_NATIVE() ViewTargetSlot pending_;
     ROCKS_NATIVE() ViewTargetBlend blend_;

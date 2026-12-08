@@ -1,6 +1,7 @@
 #include "SoundNodeHarness.h"
 
 #include <Audio/Noise.h>
+#include <Core/Math/PerlinNoise.h>
 #include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
 
@@ -91,8 +92,8 @@ TEST(SoundGraph_LfNoiseNode) {
 
 // Perlin: 정수 격자에서 0, 음수 X도 값이 있다(UE Float는 0 — 고침), 시각 변형은 흐른다.
 TEST(SoundGraph_PerlinNoiseNode) {
-    CHECK(audio::PerlinNoise1D(3.0f) == 0.0f);
-    CHECK(audio::PerlinNoise1D(-2.5f) != 0.0f);
+    CHECK(math::PerlinNoise1D(3.0f) == 0.0f);
+    CHECK(math::PerlinNoise1D(-2.5f) != 0.0f);
     NodeHarness perlin("Sound.PerlinNoise", Ints(0, 0));
     perlin.SetFloat(2, 0.0f);
     perlin.SetFloat(0, 7.0f);
