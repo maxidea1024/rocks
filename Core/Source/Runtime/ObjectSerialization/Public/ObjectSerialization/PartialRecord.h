@@ -91,4 +91,27 @@ ROCKS_OBJECTSERIALIZATION_API Result<UnitRecord>
 MakeUnitRecord(Allocator& allocator, const TypeLease& lease, Span<const Guid> path, uint32 wireType,
                Span<const uint8> payload, uint32 skippedFlags) noexcept;
 
+// objects(이 트랜잭션의 공개 전 객체 — null은 넘긴다)의 Required 실효 값을 graph 로드 2c와 같은
+// 검사 모드 encode로 본다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.3절 — 프리팹 spawn이 그래프
+// 밖에서 만든 추가 노드). null인 Required 위치마다 hooks->Report(RequiredMissing)가 한 번
+// 오고(진단의 objectIndex는 objects 위치) 거부는 hooks가 정한다(실패를 돌려주면 그 오류로 끝난다).
+// policy의 excludedFlags·skippedFlags(와 Transient) 필드는 보지 않는다. hooks가 null이면 아무것도
+// 하지 않는다. 검사 동안 트랜잭션에 검사 중 표시가 선다(그 트랜잭션의 쓰기·Commit Busy — 끝나면
+// 내린다). 객체 Registry 소유 스레드에서 부른다. allocator는 검사 writer 임시 메모리다.
+//
+// 사용 예(추가 노드를 만들고 값을 쓴 뒤):
+//   if (auto checked = CheckStagedRequired(allocator, transaction, added.View(), policy, &hooks);
+//       !checked) {
+//       return checked;   // hook이 RequiredMissing을 실패로 바꿨다
+//   }
+//
+// 오류: 객체 규칙(ConstructionContext::AcquireType — 이 트랜잭션의 공개 전·생존 객체가 아님
+// StaleHandle 등), hook 실패(그 오류), readStaged 없는 수동 Required 필드 Unsupported, 할당 실패,
+// encode 오류.
+ROCKS_OBJECTSERIALIZATION_API Result<void> CheckStagedRequired(Allocator& allocator,
+                                                               ConstructionContext& transaction,
+                                                               Span<const ObjectHandle> objects,
+                                                               const FieldDecodePolicy& policy,
+                                                               FieldCodecHooks* hooks) noexcept;
+
 } // namespace rocks

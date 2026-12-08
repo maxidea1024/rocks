@@ -66,13 +66,13 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
     }
 }
 
-// 인스턴스 하나의 다시 매기기 문맥이다(RemapEntities user — 13.6.2절). apply가 있으면 삭제 노드
-// (Stage 뒤 null인 원형 노드)의 NodeGuid를 지우기 대응으로 더하고, 지운 값마다 본문 진단을 남긴다.
+// 인스턴스 하나의 다시 매기기 문맥이다(RemapEntities user — 13.6.2·13.6.3절). apply가 있으면
+// 만들지 않은 실효 노드(삭제·만들지 않은 추가 노드 — null)의 NodeGuid를 지우기 대응으로 더하고,
+// 지운 값마다 본문 진단을 남긴다.
 struct InstanceRemap {
     Guid instance;
     prefab_override_apply::OverrideApply* apply = nullptr;
     Span<const ObjectHandle> nodes;
-    Span<const PrefabNodeInfo> info;
 };
 
 // RemapEntities의 새 값 콜백이다.
@@ -87,7 +87,7 @@ Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
     const auto& remap = *static_cast<const InstanceRemap*>(user);
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
         if (remap.nodes[node].IsNull() &&
-            !out.TryPushBack(EntityRemap{remap.info[node].node, Guid{}})) {
+            !out.TryPushBack(EntityRemap{remap.apply->NodeGuid(node), Guid{}})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -98,7 +98,7 @@ Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
 // 지운 SoftEntityId 값 하나의 본문 진단이다(node = 값을 담은 노드 — 지운 값 수만큼만 훑는다).
 Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
-    return remap.apply->AddBodyIssue(remap.info, node);
+    return remap.apply->AddBodyIssue(node);
 }
 
 } // namespace
@@ -154,7 +154,8 @@ struct PrefabSpawnAccess {
     static Result<void> SpawnChunk(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                                    const AssetLease* lease, Span<const SpawnPrefabParams> params,
                                    Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
-                                   bool failGroupIsError, bool placed, usize& chunkDone,
+                                   Array<PrefabSpawnedNode>* addedOut, bool failGroupIsError,
+                                   bool placed, usize& chunkDone,
                                    AssetDiagnostic* failure) noexcept {
         chunkDone = 0;
         // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
@@ -177,6 +178,22 @@ struct PrefabSpawnAccess {
         const usize rootCount = rootNodes.Size();
         if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+        }
+
+        // 묶음 노드 수(원형 노드 + 추가 노드 — 13.6.3절)는 MaxPrefabInstanceNodes 이하다.
+        usize chunkNodes = 0;
+        for (const SpawnPrefabParams& param : params) {
+            chunkNodes +=
+                nodeInfo.Size() + (param.overrides != nullptr ? param.overrides->added.Size() : 0);
+        }
+
+        if (chunkNodes > MaxPrefabInstanceNodes) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} instance has more nodes with its added nodes than an "
+                       "instance can hold",
+                       asset.value);
+            return SpawnFail<void>(failure, ErrorCode::CapacityExceeded, asset,
+                                   AssetDiagnosticCode::PrefabOverrideLimit);
         }
 
         // 0. override 대응(13.6절 1 — 같은 집합 포인터는 대응 하나). planOf[instance]는 plans 위치
@@ -208,7 +225,7 @@ struct PrefabSpawnAccess {
 
             AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
             if (auto built = prefab_override_apply::BuildOverridePlan(
-                    archetype, *set, *plans[plans.Size() - 1], rejection);
+                    archetype, world.Objects().Types(), *set, *plans[plans.Size() - 1], rejection);
                 !built) {
                 return SpawnFail<void>(failure, built.Error(), asset, rejection);
             }
@@ -219,9 +236,14 @@ struct PrefabSpawnAccess {
             }
         }
 
-        // 인스턴스 루트(집합이 있으면 그 대응의 실효 루트 — 13.6.2절)와 묶음 안 시작 위치다.
+        // 인스턴스 루트(실효 노드 번호 — 집합이 있으면 그 대응의 실효 루트, 13.6.2·13.6.3절)와
+        // 묶음 안 시작 위치다. root k의 NodeGuid는 rootGuidOf다.
         auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
+        };
+        auto rootGuidOf = [&](usize instance, usize k) noexcept -> Guid {
+            return planOf[instance] != 0 ? plans[planOf[instance] - 1]->rootGuids[k]
+                                         : nodeInfo[rootNodes[k]].node;
         };
         Array<usize> rootStart(allocator);
         if (!rootStart.TryReserve(count + 1)) {
@@ -250,11 +272,10 @@ struct PrefabSpawnAccess {
         }
 
         for (usize instance = 0; instance < count; ++instance) {
-            for (const uint32 root : rootsOf(instance)) {
+            for (usize k = 0; k < rootsOf(instance).Size(); ++k) {
+                const Guid node = rootGuidOf(instance, k);
                 (void)entityIds.TryPushBack(
-                    placed ? nodeInfo[root].node
-                           : DerivePrefabEntityId(results[instance].instanceGuid,
-                                                  nodeInfo[root].node));
+                    placed ? node : DerivePrefabEntityId(results[instance].instanceGuid, node));
             }
 
             if (!world.FindActorByEntityId(entityIds[rootStart[instance]]).IsNull()) {
@@ -352,7 +373,8 @@ struct PrefabSpawnAccess {
                 load.skipNodes = plans[planOf[instance] - 1]->skip.View();
                 auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
                     allocator, allocator, world.Objects(), world.Access(),
-                    *plans[planOf[instance] - 1], SpawnSkippedFlags, params[instance].issues);
+                    *plans[planOf[instance] - 1], nodeInfo, SpawnSkippedFlags, &requiredHooks,
+                    params[instance].issues);
                 if (!apply) {
                     return failBody(apply.Error());
                 }
@@ -378,10 +400,11 @@ struct PrefabSpawnAccess {
                 return failBody(staged.Error());
             }
 
-            const Span<const ObjectHandle> nodes = staged.Value();
+            // 실효 노드 = 원형 Stage 노드 + 추가 노드(13.6.3절).
+            const Span<const ObjectHandle> nodes =
+                current != nullptr ? current->EffectiveNodes() : staged.Value();
             if (current != nullptr && !load.skipNodes.IsEmpty()) {
-                if (auto reported = current->ReportBodyReferences(*stage.Value(), nodeInfo);
-                    !reported) {
+                if (auto reported = current->ReportBodyReferences(*stage.Value()); !reported) {
                     (void)transaction.Fail(reported.Error());
                     return failBody(reported.Error());
                 }
@@ -437,7 +460,8 @@ struct PrefabSpawnAccess {
             }
 
             const bool entries =
-                plan != nullptr && (!plan->set->values.IsEmpty() || !plan->set->keys.IsEmpty());
+                plan != nullptr && (!plan->set->values.IsEmpty() || !plan->set->keys.IsEmpty() ||
+                                    !plan->set->added.IsEmpty());
             if (!archetype.HoldsSoftEntityIds() && !entries) {
                 continue;
             }
@@ -445,21 +469,20 @@ struct PrefabSpawnAccess {
             {
                 InstanceRemap remap;
                 remap.instance = results[instance].instanceGuid;
-                remap.nodes = stages[instance]->Nodes();
-                remap.info = nodeInfo;
+                remap.nodes =
+                    apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueInstanceEntity;
                 callbacks.user = &remap;
-                if (plan != nullptr && !plan->skip.IsEmpty()) {
+                if (apply != nullptr) {
                     callbacks.deriveExpanded = &AddRemovedEntities;
                     callbacks.cleared = &ReportClearedEntity;
                 }
 
                 ObjectAccessScope scope(world.Access());
-                if (auto remapped =
-                        RemapEntities(world.Objects(), world.Objects().Types(), world.Access(),
-                                      stages[instance]->Nodes(), callbacks, issued);
+                if (auto remapped = RemapEntities(world.Objects(), world.Objects().Types(),
+                                                  world.Access(), remap.nodes, callbacks, issued);
                     !remapped) {
                     return discard(remapped.Error());
                 }
@@ -473,6 +496,11 @@ struct PrefabSpawnAccess {
                                                      rootCountOf(instance))) {
                 return discard(ErrorCode::OutOfMemory);
             }
+        }
+
+        if (addedOut != nullptr && !applies.IsEmpty() &&
+            !addedOut->TryReserve(addedOut->Size() + applies[0]->AddedNodes().Size())) {
+            return discard(ErrorCode::OutOfMemory);
         }
 
         // 5. 편입: 묶음 전체의 계수를 먼저 올린다(hook 안 spawn이 같은 원형으로 실패해도 이 항목이
@@ -541,6 +569,17 @@ struct PrefabSpawnAccess {
             }
         }
 
+        // 추가 노드 대응(set.added 순서 — 만들지 않은 노드는 null handle)은 용량을 편입 전에
+        // 확보했다.
+        if (addedOut != nullptr && !applies.IsEmpty()) {
+            const PrefabOverrideSet& set = *plans[planOf[0] - 1]->set;
+            const Span<const ObjectHandle> added = applies[0]->AddedNodes();
+            for (usize index = 0; index < added.Size(); ++index) {
+                (void)addedOut->TryPushBack(PrefabSpawnedNode{
+                    added[index], set.addresses[set.archetypeNodes + index].node});
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -567,13 +606,6 @@ struct PrefabSpawnAccess {
                 ValidatePrefabOverrideSet(allocator, *set, PrefabOverrideSource::Caller, failure);
             !valid) {
             return valid;
-        }
-
-        // PF4d2까지 원형 노드의 값·key 항목과 삭제를 적용한다(추가 노드는 d3).
-        if (!set->added.IsEmpty()) {
-            Log::Error(LogPrefabSpawn,
-                       "Prefab override sets with added nodes are not supported yet");
-            return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
         return Result<void>::Success();
@@ -692,16 +724,31 @@ struct PrefabSpawnAccess {
     static Result<void> Batch(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                               const AssetLease* lease, Span<const SpawnPrefabParams> params,
                               Array<PrefabSpawnResult>& out, AssetDiagnostic* failure) noexcept {
-        // out은 이미 인스턴스 수만큼 채워져 있다. 끝나면 만든 인스턴스까지만 남긴다.
-        const usize nodeCount = archetype.NodeInfo().Size() == 0 ? 1 : archetype.NodeInfo().Size();
-        const usize perChunk = MaxPrefabInstanceNodes / nodeCount;
+        // out은 이미 인스턴스 수만큼 채워져 있다. 끝나면 만든 인스턴스까지만 남긴다. 묶음은
+        // 인스턴스 노드 수(원형 노드 + 추가 노드 — 13.6.3절)의 합이 MaxPrefabInstanceNodes를 넘지
+        // 않게 앞에서 부터 나눈다.
+        auto nodesOf = [&](const SpawnPrefabParams& param) noexcept {
+            const usize added = param.overrides != nullptr ? param.overrides->added.Size() : 0;
+            const usize nodes = archetype.NodeInfo().Size() + added;
+            return nodes == 0 ? usize{1} : nodes;
+        };
         usize done = 0;
         while (done < params.Size()) {
-            const usize take = params.Size() - done < perChunk ? params.Size() - done : perChunk;
+            usize take = 0;
+            usize nodes = 0;
+            while (done + take < params.Size() &&
+                   nodes + nodesOf(params[done + take]) <= MaxPrefabInstanceNodes) {
+                nodes += nodesOf(params[done + take]);
+                ++take;
+            }
+
+            // 인스턴스 하나가 상한을 넘으면 그 하나로 묶어 SpawnChunk가 거부한다.
+            take = take == 0 ? 1 : take;
+
             usize chunkDone = 0;
-            auto made =
-                SpawnChunk(prefabs, archetype, lease, params.Slice(done, take),
-                           out.View().Slice(done, take), {}, false, false, chunkDone, failure);
+            auto made = SpawnChunk(prefabs, archetype, lease, params.Slice(done, take),
+                                   out.View().Slice(done, take), {}, nullptr, false, false,
+                                   chunkDone, failure);
             if (!made) {
                 const usize kept = done + chunkDone;
                 (void)out.TryRemoveAt(kept, out.Size() - kept);
@@ -897,8 +944,9 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
     }
 
     usize done = 0;
-    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, *archetype.Value(), &lease, one,
-                                                  results.View(), {}, true, false, done, failure);
+    if (auto made =
+            PrefabSpawnAccess::SpawnChunk(prefabs, *archetype.Value(), &lease, one, results.View(),
+                                          {}, nullptr, true, false, done, failure);
         !made) {
         return Out::Failure(made.Error());
     }
@@ -938,13 +986,16 @@ Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
     return PrefabSpawnAccess::Batch(prefabs, *archetype.Value(), &lease, params, out, failure);
 }
 
-Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld& prefabs,
-                                               const SharedPtr<const PrefabArchetype>& archetype,
-                                               const SpawnPrefabParams& params,
-                                               Span<ObjectHandle> nodes,
-                                               AssetDiagnostic* failure) noexcept {
+Result<PrefabSpawnResult>
+SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
+                     const SpawnPrefabParams& params, Span<ObjectHandle> nodes,
+                     Array<PrefabSpawnedNode>* added, AssetDiagnostic* failure) noexcept {
     using Out = Result<PrefabSpawnResult>;
     ClearFailure(failure);
+    if (added != nullptr) {
+        added->Clear();
+    }
+
     if (!archetype) {
         return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, AssetId{});
     }
@@ -973,7 +1024,7 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld& prefabs,
 
     usize done = 0;
     if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, value, nullptr, one, results.View(),
-                                                  nodes, true, false, done, failure);
+                                                  nodes, added, true, false, done, failure);
         !made) {
         return Out::Failure(made.Error());
     }
@@ -1018,7 +1069,7 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
     usize done = 0;
     const Span<const SpawnPrefabParams> one(&params, 1);
     if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, value, nullptr, one, results.View(),
-                                                  nodes, true, true, done, failure);
+                                                  nodes, nullptr, true, true, done, failure);
         !made) {
         return Out::Failure(made.Error());
     }
