@@ -20,4 +20,9 @@ Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
                                                Span<const AttributeEntry> entries,
                                                ShadingModelPreset fallback) noexcept;
 
+// shading model preset을 UInt 번호 상수로 만든다(Renderer 14.2절 번호). 번호표에 없는
+// preset(PreintegratedSkin·FromMaterialExpression)은 InvalidProperty "Shading model is not
+// supported: <이름>"을 노드 위치에 진단하고 NoIrValue다.
+Result<IrValueId> ShadingModelPresetConstant(LoweringContext& context, int64 preset) noexcept;
+
 } // namespace rocks::material::detail

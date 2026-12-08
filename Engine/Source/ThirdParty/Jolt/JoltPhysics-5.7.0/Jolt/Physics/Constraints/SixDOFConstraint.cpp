@@ -497,7 +497,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
 
 		// Use swing twist constraint part
 		if (IsRotationConstrained())
-			mSwingTwistConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, q, constraint_body1_to_world);
+			mSwingTwistConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, q, constraint_body1_to_world, inDeltaTime); // Rocks modification: delta time for the soft rotation limits
 		else
 			mSwingTwistConstraintPart.Deactivate();
 
@@ -835,6 +835,35 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
 	}
 
 	return impulse;
+}
+
+// Rocks modification: impulse sum of the last physics update, same parts and axes as SolveVelocityConstraint
+void SixDOFConstraint::GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const
+{
+	Vec3 linear = Vec3::sZero();
+	if (mTranslationMotorActive)
+		for (int i = 0; i < 3; ++i)
+			if (mMotorTranslationConstraintPart[i].IsActive())
+				linear += mMotorTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
+	if (IsTranslationFullyConstrained())
+		linear += mPointConstraintPart.GetTotalLambda();
+	else if (IsTranslationConstrained())
+		for (int i = 0; i < 3; ++i)
+			if (mTranslationConstraintPart[i].IsActive())
+				linear += mTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
+
+	Vec3 angular = Vec3::sZero();
+	if (mRotationMotorActive)
+		for (int i = 0; i < 3; ++i)
+			if (mMotorRotationConstraintPart[i].IsActive())
+				angular += mMotorRotationConstraintPart[i].GetTotalLambda() * mRotationAxis[i];
+	if (IsRotationFullyConstrained())
+		angular += mRotationConstraintPart.GetTotalLambda();
+	else if (IsRotationConstrained())
+		angular += mSwingTwistConstraintPart.GetTotalWorldSpaceImpulse();
+
+	outLinear = linear;
+	outAngular = angular;
 }
 
 #ifdef JPH_DEBUG_RENDERER

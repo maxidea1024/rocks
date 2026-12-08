@@ -135,12 +135,12 @@ AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noe
       planLinkOf_(allocator), planOrder_(allocator), planIndegree_(allocator), planDone_(allocator),
       planEffectStamp_(allocator), planKeyBufferOf_(allocator), sharedVoices_(allocator),
       sharedBuses_(allocator), controlSignalBuses_(allocator), sharedSignalBuses_(allocator),
-      controlFollowers_(allocator), sharedFollowers_(allocator), sharedEffects_(allocator),
-      busTailWords_(allocator), busMeterWords_(allocator), rtMeterPeak_(allocator),
-      rtMeterSquares_(allocator), rtMeterFrames_(allocator), plans_(allocator), voices_(allocator),
-      busInputs_(allocator), rtBuses_(allocator), rtSignalBuses_(allocator),
-      signalBuffers_(allocator), rtFollowers_(allocator), rtEffects_(allocator),
-      keyBuffers_(allocator) {
+      controlFollowers_(allocator), sharedFollowers_(allocator), controlPatches_(allocator),
+      sharedPatches_(allocator), sharedEffects_(allocator), busTailWords_(allocator),
+      busMeterWords_(allocator), rtMeterPeak_(allocator), rtMeterSquares_(allocator),
+      rtMeterFrames_(allocator), plans_(allocator), voices_(allocator), busInputs_(allocator),
+      rtBuses_(allocator), rtSignalBuses_(allocator), signalBuffers_(allocator),
+      rtFollowers_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -1393,6 +1393,8 @@ void AudioMixer::BeginPlayback(uint32 index, VoiceSlot& slot, uint64 frame) noex
         clip.fifoStart = 0;
         clip.fifoCount = 0;
         clip.generatorEnd = NoGeneratorEndFrame;
+        // 생성 frame을 믹스 시간에 맞추는 생성기에 시작 frame을 알린다(3.57.44절 f7e).
+        clip.generator->Started(frame, slot.sourceCursor);
     }
 
     slot.awaitingStream = clip.stream != nullptr && !clip.streamStartNow;
@@ -1661,6 +1663,8 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     RenderSegment(segmentStart, blockFrames - segmentStart);
     // envelope follower는 두 단계가 끝난 이번 블록 버퍼를 본다(3.54.3절).
     ProcessSignalFollowers();
+    // 그래프 patch 링(3.57.44절 f7d)도 이번 블록 버퍼를 본다.
+    ProcessSignalPatches();
     // plugin 블록 끝 hook(3.55.2절 — 모든 voice와 신호 버스 뒤, 믹스 버스 앞).
     if (spatializer_ != nullptr) {
         spatializer_->OnAllVoicesProcessed();

@@ -3,7 +3,8 @@
 namespace rocks::editor {
 
 Transaction::Transaction(Allocator& allocator, uint64 id) noexcept
-    : allocator_(allocator), id_(id), title_(allocator), context_(allocator), steps_(allocator) {
+    : allocator_(allocator), id_(id), title_(allocator), context_(allocator), steps_(allocator),
+      packages_(allocator) {
 }
 
 usize Transaction::TargetCount() const noexcept {

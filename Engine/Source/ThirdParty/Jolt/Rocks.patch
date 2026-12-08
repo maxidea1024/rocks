@@ -1,3 +1,280 @@
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
+index 1418435..4330660 100644
+--- a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
+@@ -65,6 +65,10 @@ public:
+ 		Vec4 swing_s, swing_c;
+ 		half_swing.SinCos(swing_s, swing_c);
+ 
++		// Rocks modification: store the twist limits for the soft limit spring
++		mTwistMinAngle = inTwistMinAngle;
++		mTwistMaxAngle = inTwistMaxAngle;
++
+ 		// Store half angles for pyramid limit
+ 		mSwingYHalfMinAngle = half_swing.GetX();
+ 		mSwingYHalfMaxAngle = half_swing.GetY();
+@@ -148,6 +152,39 @@ public:
+ 		}
+ 	}
+ 
++	/// Rocks modification: spring settings that turn the swing (Y and Z) and twist (X) limits into soft limits (no stiffness and no damping = hard limit, damping only = damper beyond the limit).
++	/// Locked axis stay hard. Only used when CalculateConstraintProperties gets a delta time, see IsSoftLimit for springs that are too stiff for the time step.
++	/// The oscillation frequency must not depend on the mass (FrequencyAndDamping or MassNormalizedStiffnessAndDamping).
++	void						SetLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings)
++	{
++		JPH_ASSERT(inSwingSpringSettings.mMode != ESpringMode::StiffnessAndDamping && inTwistSpringSettings.mMode != ESpringMode::StiffnessAndDamping);
++		mSwingLimitsSpringSettings = inSwingSpringSettings;
++		mTwistLimitsSpringSettings = inTwistSpringSettings;
++	}
++
++	/// Rocks modification: get the swing and twist limit spring settings
++	const SpringSettings &		GetSwingLimitsSpringSettings() const
++	{
++		return mSwingLimitsSpringSettings;
++	}
++
++	const SpringSettings &		GetTwistLimitsSpringSettings() const
++	{
++		return mTwistLimitsSpringSettings;
++	}
++
++	/// Rocks modification: if a limit with spring inSpringSettings is soft for the time step of the last CalculateConstraintProperties call.
++	/// It needs stiffness or damping and an oscillation that the time step can resolve (omega * dt < pi). A stiffer spring would oscillate faster than
++	/// the step, its velocity bias then over corrects when the Gauss-Seidel iterations don't converge (e.g. coupled with a point constraint far from
++	/// the center of mass) and it bounces, so it is solved as a hard limit (its static deflection, load acceleration / omega^2, is below load acceleration * dt^2 / pi^2).
++	inline bool					IsSoftLimit(const SpringSettings &inSpringSettings) const
++	{
++		if (mDeltaTime <= 0.0f || !inSpringSettings.HasStiffnessOrDamping())
++			return false;
++		float omega_squared = inSpringSettings.mMode == ESpringMode::FrequencyAndDamping? Square(2.0f * JPH_PI * inSpringSettings.mFrequency) : inSpringSettings.mStiffness;
++		return omega_squared * Square(mDeltaTime) < Square(JPH_PI);
++	}
++
+ 	/// Flags to indicate which axis got clamped by ClampSwingTwist
+ 	static constexpr uint		cClampedTwistMin = 1 << 0;
+ 	static constexpr uint		cClampedTwistMax = 1 << 1;
+@@ -334,8 +371,18 @@ public:
+ 	/// @param inBody2 The second body that this constraint is attached to
+ 	/// @param inConstraintRotation The current rotation of the constraint in constraint space
+ 	/// @param inConstraintToWorld Rotates from constraint space into world space
+-	inline void					CalculateConstraintProperties(const Body &inBody1, const Body &inBody2, QuatArg inConstraintRotation, QuatArg inConstraintToWorld)
++	/// @param inDeltaTime Rocks modification: time step for the soft limit springs (0 = all limits hard)
++	inline void					CalculateConstraintProperties(const Body &inBody1, const Body &inBody2, QuatArg inConstraintRotation, QuatArg inConstraintToWorld, float inDeltaTime = 0.0f)
+ 	{
++		// Rocks modification: soft limits need the angle beyond the limit (C), it is positive on the clamped side because the axis is flipped at the min limit.
++		// They use the motor setup because the limit setup turns a damping only spring into a hard limit.
++		mDeltaTime = inDeltaTime;
++		bool soft_swing = IsSoftLimit(mSwingLimitsSpringSettings);
++		bool soft_twist = IsSoftLimit(mTwistLimitsSpringSettings);
++		mSoftSwingY = false;
++		mSoftSwingZ = false;
++		mSoftTwist = false;
++
+ 		// Decompose into swing and twist
+ 		Quat q_swing, q_twist;
+ 		inConstraintRotation.GetSwingTwist(q_swing, q_twist);
+@@ -363,9 +410,14 @@ public:
+ 				mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
+ 				if ((clamped_axis & (cClampedSwingZMin | cClampedSwingZMax)) != 0)
+ 				{
+-					if ((clamped_axis & cClampedSwingZMin) != 0)
++					bool min_side = (clamped_axis & cClampedSwingZMin) != 0;
++					if (min_side)
+ 						mWorldSpaceSwingLimitZRotationAxis = -mWorldSpaceSwingLimitZRotationAxis; // Flip axis if hitting min limit because the impulse limit is going to be between [-FLT_MAX, 0]
+-					mSwingLimitZConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis);
++					mSoftSwingZ = soft_swing;
++					if (soft_swing) // Rocks modification: soft limit
++						mSwingLimitZConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetZ(), mSwingZHalfMinAngle, mSwingZHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
++					else
++						mSwingLimitZConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis);
+ 				}
+ 				else
+ 					mSwingLimitZConstraintPart.Deactivate();
+@@ -380,9 +432,14 @@ public:
+ 
+ 			if ((clamped_axis & (cClampedSwingYMin | cClampedSwingYMax)) != 0)
+ 			{
+-				if ((clamped_axis & cClampedSwingYMin) != 0)
++				bool min_side = (clamped_axis & cClampedSwingYMin) != 0;
++				if (min_side)
+ 					mWorldSpaceSwingLimitYRotationAxis = -mWorldSpaceSwingLimitYRotationAxis; // Flip axis if hitting min limit because the impulse limit is going to be between [-FLT_MAX, 0]
+-				mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
++				mSoftSwingY = soft_swing;
++				if (soft_swing) // Rocks modification: soft limit
++					mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetY(), mSwingYHalfMinAngle, mSwingYHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
++				else
++					mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
+ 			}
+ 			else
+ 				mSwingLimitYConstraintPart.Deactivate();
+@@ -401,7 +458,11 @@ public:
+ 				if (len != 0.0f)
+ 				{
+ 					mWorldSpaceSwingLimitYRotationAxis /= len;
+-					mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
++					mSoftSwingY = soft_swing;
++					if (soft_swing) // Rocks modification: soft limit, C is the angle between the clamped and the current twist axis
++						mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, ATan2(len, desired.Dot(current)), mSwingLimitsSpringSettings);
++					else
++						mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
+ 				}
+ 				else
+ 					mSwingLimitYConstraintPart.Deactivate();
+@@ -429,9 +490,19 @@ public:
+ 			if ((clamped_axis & (cClampedTwistMin | cClampedTwistMax)) != 0)
+ 			{
+ 				mWorldSpaceTwistLimitRotationAxis = (inConstraintToWorld * q_swing).RotateAxisX();
+-				if ((clamped_axis & cClampedTwistMin) != 0)
++				bool min_side = (clamped_axis & cClampedTwistMin) != 0;
++				if (min_side)
+ 					mWorldSpaceTwistLimitRotationAxis = -mWorldSpaceTwistLimitRotationAxis; // Flip axis if hitting min limit because the impulse limit is going to be between [-FLT_MAX, 0]
+-				mTwistLimitConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis);
++				mSoftTwist = soft_twist;
++				if (soft_twist) // Rocks modification: soft limit
++				{
++					Quat twist = q_twist.GetW() < 0.0f? -q_twist : q_twist;
++					float angle = 2.0f * ATan2(twist.GetX(), twist.GetW());
++					float beyond = CenterAngleAroundZero(min_side? mTwistMinAngle - angle : angle - mTwistMaxAngle);
++					mTwistLimitConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis, 0.0f, beyond, mTwistLimitsSpringSettings);
++				}
++				else
++					mTwistLimitConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis);
+ 			}
+ 			else
+ 				mTwistLimitConstraintPart.Deactivate();
+@@ -470,16 +541,18 @@ public:
+ 	{
+ 		bool impulse = false;
+ 
++		// Rocks modification: a soft limit can also pull while it is beyond the limit (spring and damper both ways, like the UE soft limit that doesn't clamp its lambda)
++
+ 		// Solve swing constraint
+ 		if (mSwingLimitYConstraintPart.IsActive())
+-			impulse |= mSwingLimitYConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceSwingLimitYRotationAxis, -FLT_MAX, mSinSwingYHalfMinAngle == mSinSwingYHalfMaxAngle? FLT_MAX : 0.0f);
++			impulse |= mSwingLimitYConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceSwingLimitYRotationAxis, -FLT_MAX, mSoftSwingY || mSinSwingYHalfMinAngle == mSinSwingYHalfMaxAngle? FLT_MAX : 0.0f);
+ 
+ 		if (mSwingLimitZConstraintPart.IsActive())
+-			impulse |= mSwingLimitZConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceSwingLimitZRotationAxis, -FLT_MAX, mSinSwingZHalfMinAngle == mSinSwingZHalfMaxAngle? FLT_MAX : 0.0f);
++			impulse |= mSwingLimitZConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceSwingLimitZRotationAxis, -FLT_MAX, mSoftSwingZ || mSinSwingZHalfMinAngle == mSinSwingZHalfMaxAngle? FLT_MAX : 0.0f);
+ 
+ 		// Solve twist constraint
+ 		if (mTwistLimitConstraintPart.IsActive())
+-			impulse |= mTwistLimitConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceTwistLimitRotationAxis, -FLT_MAX, mSinTwistHalfMinAngle == mSinTwistHalfMaxAngle? FLT_MAX : 0.0f);
++			impulse |= mTwistLimitConstraintPart.SolveVelocityConstraint(ioBody1, ioBody2, mWorldSpaceTwistLimitRotationAxis, -FLT_MAX, mSoftTwist || mSinTwistHalfMinAngle == mSinTwistHalfMaxAngle? FLT_MAX : 0.0f);
+ 
+ 		return impulse;
+ 	}
+@@ -496,8 +569,12 @@ public:
+ 		inConstraintRotation.GetSwingTwist(q_swing, q_twist);
+ 
+ 		uint clamped_axis;
++		Quat q_unclamped_swing = q_swing, q_unclamped_twist = q_twist;
+ 		ClampSwingTwist(q_swing, q_twist, clamped_axis);
+ 
++		// Rocks modification: soft limits are handled by their spring in the velocity step, don't correct them here
++		KeepSoftLimitAxis(q_unclamped_swing, q_unclamped_twist, q_swing, q_twist, clamped_axis);
++
+ 		// Solve rotation violations
+ 		if (clamped_axis != 0)
+ 		{
+@@ -510,6 +587,56 @@ public:
+ 		return false;
+ 	}
+ 
++	/// Rocks modification: angle (radians) by which a single axis swing is beyond its limit on the clamped side (inHalfAngleComponent is the y or z component of inSwing)
++	static JPH_INLINE float		sSwingAngleBeyondLimit(QuatArg inSwing, float inHalfAngleComponent, float inHalfMinAngle, float inHalfMaxAngle, bool inMinSide)
++	{
++		// The quaternion is a rotation around a single axis, so half the angle is atan2(component, w) (with w > 0)
++		float half_angle = inSwing.GetW() < 0.0f? ATan2(-inHalfAngleComponent, -inSwing.GetW()) : ATan2(inHalfAngleComponent, inSwing.GetW());
++		return CenterAngleAroundZero(2.0f * (inMinSide? inHalfMinAngle - half_angle : half_angle - inHalfMaxAngle));
++	}
++
++	/// Rocks modification: undo the clamping of ClampSwingTwist for axis that have a soft limit (locked axis stay clamped)
++	inline void					KeepSoftLimitAxis(QuatArg inSwing, QuatArg inTwist, Quat &ioClampedSwing, Quat &ioClampedTwist, uint &ioClampedAxis) const
++	{
++		constexpr uint clamped_twist = cClampedTwistMin | cClampedTwistMax;
++		constexpr uint clamped_swing_y = cClampedSwingYMin | cClampedSwingYMax;
++		constexpr uint clamped_swing_z = cClampedSwingZMin | cClampedSwingZMax;
++
++		if (IsSoftLimit(mTwistLimitsSpringSettings) && (mRotationFlags & TwistXLocked) == 0 && (ioClampedAxis & clamped_twist) != 0)
++		{
++			ioClampedTwist = inTwist;
++			ioClampedAxis &= ~clamped_twist;
++		}
++
++		if (!IsSoftLimit(mSwingLimitsSpringSettings))
++			return;
++
++		Quat swing = inSwing.GetW() < 0.0f? -inSwing : inSwing;
++		if ((mRotationFlags & (SwingYLocked | SwingZLocked)) == 0)
++		{
++			// Both swing axis limited or free
++			if ((ioClampedAxis & (clamped_swing_y | clamped_swing_z)) != 0)
++			{
++				ioClampedSwing = inSwing;
++				ioClampedAxis &= ~(clamped_swing_y | clamped_swing_z);
++			}
++		}
++		else if ((mRotationFlags & SwingZLocked) == 0 && (ioClampedAxis & clamped_swing_z) != 0)
++		{
++			// Y locked: keep the soft Z swing, Y stays clamped at 0
++			float z = swing.GetZ();
++			ioClampedSwing = Quat(0, 0, z, Sqrt(max(0.0f, 1.0f - Square(z))));
++			ioClampedAxis &= ~clamped_swing_z;
++		}
++		else if ((mRotationFlags & SwingYLocked) == 0 && (ioClampedAxis & clamped_swing_y) != 0)
++		{
++			// Z locked: keep the soft Y swing, Z stays clamped at 0
++			float y = swing.GetY();
++			ioClampedSwing = Quat(0, y, 0, Sqrt(max(0.0f, 1.0f - Square(y))));
++			ioClampedAxis &= ~clamped_swing_y;
++		}
++	}
++
+ 	/// Return lagrange multiplier for swing
+ 	inline float				GetTotalSwingYLambda() const
+ 	{
+@@ -527,6 +654,19 @@ public:
+ 		return mTwistLimitConstraintPart.GetTotalLambda();
+ 	}
+ 
++	/// Rocks modification: world space angular impulse applied to body 2 during the last physics update (sum of the active swing and twist limit parts, body 1 receives the opposite)
++	inline Vec3					GetTotalWorldSpaceImpulse() const
++	{
++		Vec3 impulse = Vec3::sZero();
++		if (mSwingLimitYConstraintPart.IsActive())
++			impulse += mSwingLimitYConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitYRotationAxis;
++		if (mSwingLimitZConstraintPart.IsActive())
++			impulse += mSwingLimitZConstraintPart.GetTotalLambda() * mWorldSpaceSwingLimitZRotationAxis;
++		if (mTwistLimitConstraintPart.IsActive())
++			impulse += mTwistLimitConstraintPart.GetTotalLambda() * mWorldSpaceTwistLimitRotationAxis;
++		return impulse;
++	}
++
+ 	/// Save state of this constraint part
+ 	void						SaveState(StateRecorder &inStream) const
+ 	{
+@@ -581,8 +721,20 @@ private:
+ 	float						mCosSwingZHalfMinAngle;
+ 	float						mCosSwingZHalfMaxAngle;
+ 
++	// Rocks modification: twist limits and the soft limit springs
++	float						mTwistMinAngle = 0.0f;
++	float						mTwistMaxAngle = 0.0f;
++	SpringSettings				mSwingLimitsSpringSettings;
++	SpringSettings				mTwistLimitsSpringSettings;
++
+ 	// RUN TIME PROPERTIES FOLLOW
+ 
++	/// Rocks modification: time step of the last CalculateConstraintProperties call (0 = hard limits) and which limit parts are soft this step
++	float						mDeltaTime = 0.0f;
++	bool						mSoftSwingY = false;
++	bool						mSoftSwingZ = false;
++	bool						mSoftTwist = false;
++
+ 	/// Rotation axis for the angle constraint parts
+ 	Vec3						mWorldSpaceSwingLimitYRotationAxis;
+ 	Vec3						mWorldSpaceSwingLimitZRotationAxis;
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 index 7bc01409..14671dbf 100644
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
@@ -135,7 +412,7 @@ index 25072a363..31659096a 100644
  
  JPH_NAMESPACE_END
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.cpp b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
-index 89b2490b9..e3900bdd0 100644
+index 89b2490..91adba5 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 @@ -16,6 +16,36 @@
@@ -185,6 +462,15 @@ index 89b2490b9..e3900bdd0 100644
  		}
  	}
  
+@@ -464,7 +497,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 
+ 		// Use swing twist constraint part
+ 		if (IsRotationConstrained())
+-			mSwingTwistConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, q, constraint_body1_to_world);
++			mSwingTwistConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, q, constraint_body1_to_world, inDeltaTime); // Rocks modification: delta time for the soft rotation limits
+ 		else
+ 			mSwingTwistConstraintPart.Deactivate();
+ 
 @@ -588,6 +621,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  						break;
  					}
@@ -213,11 +499,70 @@ index 89b2490b9..e3900bdd0 100644
  					break;
  				}
  		}
+@@ -801,6 +837,35 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+ 	return impulse;
+ }
+ 
++// Rocks modification: impulse sum of the last physics update, same parts and axes as SolveVelocityConstraint
++void SixDOFConstraint::GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const
++{
++	Vec3 linear = Vec3::sZero();
++	if (mTranslationMotorActive)
++		for (int i = 0; i < 3; ++i)
++			if (mMotorTranslationConstraintPart[i].IsActive())
++				linear += mMotorTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
++	if (IsTranslationFullyConstrained())
++		linear += mPointConstraintPart.GetTotalLambda();
++	else if (IsTranslationConstrained())
++		for (int i = 0; i < 3; ++i)
++			if (mTranslationConstraintPart[i].IsActive())
++				linear += mTranslationConstraintPart[i].GetTotalLambda() * mTranslationAxis[i];
++
++	Vec3 angular = Vec3::sZero();
++	if (mRotationMotorActive)
++		for (int i = 0; i < 3; ++i)
++			if (mMotorRotationConstraintPart[i].IsActive())
++				angular += mMotorRotationConstraintPart[i].GetTotalLambda() * mRotationAxis[i];
++	if (IsRotationFullyConstrained())
++		angular += mRotationConstraintPart.GetTotalLambda();
++	else if (IsRotationConstrained())
++		angular += mSwingTwistConstraintPart.GetTotalWorldSpaceImpulse();
++
++	outLinear = linear;
++	outAngular = angular;
++}
++
+ #ifdef JPH_DEBUG_RENDERER
+ void SixDOFConstraint::DrawConstraint(DebugRenderer *inRenderer) const
+ {
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.h b/Jolt/Physics/Constraints/SixDOFConstraint.h
-index 2ebb9856b..47a4fc768 100644
+index 2ebb985..3909c6f 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.h
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.h
-@@ -257,6 +257,9 @@ private:
+@@ -155,6 +155,12 @@ public:
+ 	const SpringSettings &		GetLimitsSpringSettings(EAxis inAxis) const					{ JPH_ASSERT(inAxis < EAxis::NumTranslation); return mLimitsSpringSettings[inAxis]; }
+ 	void						SetLimitsSpringSettings(EAxis inAxis, const SpringSettings& inLimitsSpringSettings) { JPH_ASSERT(inAxis < EAxis::NumTranslation); mLimitsSpringSettings[inAxis] = inLimitsSpringSettings; CacheHasSpringLimits(); }
+ 
++	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
++	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
++	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
++	const SpringSettings &		GetSwingLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetSwingLimitsSpringSettings(); }
++	const SpringSettings &		GetTwistLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetTwistLimitsSpringSettings(); }
++
+ 	/// Set the max friction for each axis
+ 	void						SetMaxFriction(EAxis inAxis, float inFriction);
+ 	float						GetMaxFriction(EAxis inAxis) const							{ return mMaxFriction[inAxis]; }
+@@ -198,6 +204,9 @@ public:
+ 	inline Vec3					GetTotalLambdaMotorTranslation() const						{ return Vec3(mMotorTranslationConstraintPart[0].GetTotalLambda(), mMotorTranslationConstraintPart[1].GetTotalLambda(), mMotorTranslationConstraintPart[2].GetTotalLambda()); }
+ 	inline Vec3					GetTotalLambdaMotorRotation() const							{ return Vec3(mMotorRotationConstraintPart[0].GetTotalLambda(), mMotorRotationConstraintPart[1].GetTotalLambda(), mMotorRotationConstraintPart[2].GetTotalLambda()); }
+ 
++	/// Rocks modification: world space linear and angular impulse the constraint applied to body 2 during the last physics update (sum of the active limit, motor and friction parts, body 1 receives the opposite)
++	void						GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const;
++
+ private:
+ 	// Calculate properties needed for the position constraint
+ 	inline void					GetPositionConstraintProperties(Vec3 &outR1PlusU, Vec3 &outR2, Vec3 &outU) const;
+@@ -257,6 +266,9 @@ private:
  	// Friction settings for each axis
  	float						mMaxFriction[EAxis::Num];
  

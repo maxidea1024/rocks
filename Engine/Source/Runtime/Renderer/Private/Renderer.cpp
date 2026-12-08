@@ -10,6 +10,7 @@
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
+#include <Renderer/SkyLightGpu.h>
 
 namespace rocks::render {
 
@@ -137,6 +138,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return built;
     }
 
+    BuildSkyLightFrame(scene);
     if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -365,6 +367,68 @@ bool Renderer::CheckView(const RendererFramePacket& packet, usize index) noexcep
     Log::Error(LogRenderer, "Render view {Index}:{Generation} ignored: {Reason}",
                desc.id.slot.index, desc.id.slot.generation, reason);
     return false;
+}
+
+namespace {
+
+// sky light capture 노출의 2 지수(UE r.EyeAdaptation.CachedLightingPreExposure 4 — real-time만)와
+// capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
+constexpr int32 SkyLightCaptureExposureLog2 = 4;
+constexpr double SkyLightCaptureNearPlane = 5.0;
+
+} // namespace
+
+void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
+    const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
+    skyLight_ = SkyLightFrame{};
+    if (!sky.present) {
+        return;
+    }
+
+    if (sky.source == RenderSkyLightSource::SpecifiedCubemap) {
+        if (!skyLightSpecifiedReported_) {
+            skyLightSpecifiedReported_ = true;
+            Log::Info(LogRenderer, "A specified-cubemap sky light is not supported yet (RS7b); the "
+                                   "sky light does not light the scene");
+        }
+
+        return;
+    }
+
+    skyLight_.present = true;
+    skyLight_.desc = sky;
+    bool clamped = false;
+    skyLight_.resolution = ResolveSkyLightCubemapResolution(sky.cubemapResolution, clamped);
+    if (clamped && skyLightClampedResolution_ != sky.cubemapResolution) {
+        Log::Warning(LogRenderer,
+                     "Sky light cubemap resolution {Requested} is outside 16 to 1024; it captures "
+                     "at {Used}",
+                     sky.cubemapResolution, skyLight_.resolution);
+    }
+
+    skyLightClampedResolution_ = clamped ? sky.cubemapResolution : 0u;
+    // real-time capture는 고정 노출 2⁻⁴로 찍고 셰이딩 색을 2⁴배 한다(UE CachedLightingPreExposure).
+    skyLight_.exposure =
+        sky.realTimeCapture ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2) : 1.0f;
+    skyLight_.colorScale = 1.0f / skyLight_.exposure;
+    const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
+    if (atmosphere.present) {
+        const SkyAtmosphereLight lights[RenderAtmosphereLightCount] = {
+            MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),
+            MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(1))};
+        const SkyAtmosphereViewData view = ComputeSkyAtmosphereViewData(
+            atmosphere, sky.capturePosition, Vec3d(1.0, 0.0, 0.0), SkyLightCaptureNearPlane);
+        skyLight_.atmosphere = true;
+        skyLight_.atmosphereConstants = ComputeSkyAtmosphereConstants(atmosphere, view, lights);
+    }
+
+    const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
+    if (fog.present) {
+        // 방향성 inscattering 광원은 대기 광원 0이다(UE AtmosphereLights[0]).
+        skyLight_.fog = true;
+        skyLight_.fogConstants = ComputeHeightFogConstants(fog, sky.capturePosition.z,
+                                                           scene.Lights().AtmosphereLight(0));
+    }
 }
 
 Result<RenderViewResult*> Renderer::NextViewResult() noexcept {

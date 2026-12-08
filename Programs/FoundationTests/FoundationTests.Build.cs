@@ -64,8 +64,10 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintBreakTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintDriveTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintSoftLimitTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCylinderTests.cpp",
@@ -152,7 +154,8 @@ public abstract class TestsModule : ModuleRules
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],
         // The structural edit tests build an editor world with the world fixture actors and components (Docs/Design/RocksStrata section 17.11).
-        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures"],
+        // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -275,6 +278,11 @@ public abstract class TestsModule : ModuleRules
         ["Core"] = ["PlatformBase"]
     };
 
+    // The asset test environment source (AssetEnv constructor) the editor runner compiles without the rest of the asset runtime tests.
+    private const string AssetTestSupportDirectory = "Engine/Source/Runtime/AssetRuntime/Tests";
+
+    private const string AssetTestSupportSource = AssetTestSupportDirectory + "/AssetTestSupport.cpp";
+
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
 
@@ -332,7 +340,10 @@ public abstract class TestsModule : ModuleRules
             }),
             // The test support code (crash and file probes) reads PlatformBase internals. Its group targets the runner, so it sees the runner's
             // three areas, the public and Tests areas of the modules the runner's compile environment sees, and the PlatformBase internals.
-            new SourceGroup(support, ExecutableName, [], ["PlatformBase"])];
+            new SourceGroup(support, ExecutableName, [], ["PlatformBase"]),
+            // The editor runner's single asset runtime test source (AssetTestSupportSource) sees the asset runtime tests area like the asset
+            // runtime test group.
+            .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -343,6 +354,12 @@ public abstract class TestsModule : ModuleRules
         {
             var skipped = GlobalStateDirectSources.Select(context.PathInRoot).ToHashSet(StringComparer.OrdinalIgnoreCase);
             sources.RemoveAll(skipped.Contains);
+        }
+
+        // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
+        if (editor)
+        {
+            sources.Add(context.PathInRoot(AssetTestSupportSource));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan
@@ -366,8 +383,9 @@ public abstract class TestsModule : ModuleRules
         {
             TestLayer.Core => [],
             TestLayer.Foundation => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
-            // The editor runner also builds an editor world for the structural edit tests (Docs/Design/RocksStrata section 17.11).
-            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures"],
+            // The editor runner also builds an editor world for the structural edit tests (Docs/Design/RocksStrata section 17.11) and test asset
+            // packages for the asset editing tests (section 19.10).
+            TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures"]
         };

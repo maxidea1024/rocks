@@ -20,6 +20,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SkyLight.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -57,6 +58,23 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
     names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
     return names;
+}
+
+// 두 sky light 값이 같은 capture를 내는가(30.2절 — real-time 아님은 desc가 바뀔 때만 다시
+// 찍는다)다.
+bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
+    // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지 않게).
+    return left.present == right.present &&
+           left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
+           left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
+           left.lowerHemisphereColor.y == right.lowerHemisphereColor.y &&
+           left.lowerHemisphereColor.z == right.lowerHemisphereColor.z &&
+           left.lowerHemisphereCoverage == right.lowerHemisphereCoverage &&
+           left.capturePosition.x == right.capturePosition.x &&
+           left.capturePosition.y == right.capturePosition.y &&
+           left.capturePosition.z == right.capturePosition.z &&
+           left.realTimeCapture == right.realTimeCapture &&
+           left.cubemapResolution == right.cubemapResolution && left.source == right.source;
 }
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
@@ -412,8 +430,8 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc), scenes_(allocator),
-      pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), preintegratedGf_(allocator),
+      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
       retiringMaterials_(allocator) {
 }
 
@@ -513,6 +531,21 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // sky light capture(30.2절 RS7a1)다.
+    SkyLightShaders skyLight;
+    if (auto opened = OpenSkyLight(*allocator_, shaders, slots, skyLight); !opened) {
+        return opened;
+    }
+
+    if (preintegratedGf_.IsEmpty()) {
+        if (auto sized =
+                preintegratedGf_.TryResize(usize{PreintegratedGfWidth} * PreintegratedGfHeight * 2);
+            !sized || !BuildPreintegratedGf(preintegratedGf_.View())) {
+            Log::Error(LogRenderer, "Renderer could not build the PreintegratedGF table");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion;
     if (auto opened = OpenDistortion(*allocator_, shaders, slots, distortion); !opened) {
@@ -523,6 +556,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     project_ = projectShaders;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
+    skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
@@ -602,6 +636,15 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    // sky light 상수 블록(30.2절 RS7a2)이다.
+    ConstantBlock* skyBlocks[] = {scene.skyLightConstants.Get(), scene.skyCaptureView.Get(),
+                                  scene.skyCaptureAtmosphere.Get(), scene.skyCaptureFog.Get()};
+    for (ConstantBlock* block : skyBlocks) {
+        if (block != nullptr) {
+            block->Release(device);
+        }
+    }
+
     if (auto pushed = retired.TryPushBack(scene.instanceData); !pushed) {
         Log::Error(LogRenderer,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
@@ -643,6 +686,23 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestTemporal.Clear();
     scene.previousTemporal.Clear();
+    // sky light capture 결과(30.2절 RS7a2)다.
+    const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
+    for (const RenderHandle handle : skyHandles) {
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = retired.TryPushBack(handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Sky light handle {Index} could not be handed back for retire: {Error}",
+                       handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.skyCube = RenderHandle{};
+    scene.skyIrradiance = RenderHandle{};
+    scene.skyCubeSize = 0;
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -731,6 +791,17 @@ RenderHandle RendererGpu::LatestExposure(RenderSceneId scene, ViewId view) const
     }
 
     return RenderHandle{};
+}
+
+RendererGpu::SkyLightHandles RendererGpu::LatestSkyLight(RenderSceneId scene) const noexcept {
+    SkyLightHandles out;
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        out.cube = buffers->skyCube;
+        out.irradiance = buffers->skyIrradiance;
+        out.size = buffers->skyCubeSize;
+    }
+
+    return out;
 }
 
 RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) const noexcept {
@@ -1461,6 +1532,246 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 
     buffers->uploadedFrame = renderer_->FrameNumber();
     return Result<void>::Success();
+}
+
+Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
+                                          RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                          SkyAtmosphereSceneLuts& luts, bool& lutsReady,
+                                          SkyLightGraphResources& out) noexcept {
+    const auto ensureBlock = [&](UniquePtr<ConstantBlock>& block,
+                                 const shader::ShaderParameterLayout& layout) noexcept {
+        if (block) {
+            return true;
+        }
+
+        auto made = UniquePtr<ConstantBlock>::TryMake(*allocator_, *allocator_, layout,
+                                                      ConstantBlockLifetime::PerFrame);
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        block = Move(made.Value());
+        return true;
+    };
+    if (!ensureBlock(buffers.skyLightConstants,
+                     shader::ShaderParameterLayoutOf<SkyLightConstants>())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // PreintegratedGF(Deferred EnvBRDF — 16 KB, 그래프 pool 텍스처)다.
+    graphics::TextureDesc gfDesc;
+    gfDesc.width = PreintegratedGfWidth;
+    gfDesc.height = PreintegratedGfHeight;
+    gfDesc.format = graphics::PixelFormat::RG16Unorm;
+    gfDesc.usage = graphics::TextureUsage::Sampled;
+    auto gf = graph.CreateTexture(gfDesc, "PreintegratedGF");
+    if (!gf) {
+        return Result<void>::Failure(gf.Error());
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            gf.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(preintegratedGf_.Data()),
+                              preintegratedGf_.Size() * sizeof(uint16)));
+        !uploaded) {
+        return uploaded;
+    }
+
+    out.preintegratedGf = gf.Value();
+    out.constants = buffers.skyLightConstants.Get();
+    const SkyLightFrame& frame = renderer_->SkyLight();
+    SkyLightConstants constants;
+    if (frame.present) {
+        const auto ready = [&](RenderHandle handle) noexcept {
+            auto state = handles.State(handle);
+            return state && state.Value() == RenderResourceState::Ready;
+        };
+        const bool recapture = frame.desc.realTimeCapture || buffers.skyCube.IsNull() ||
+                               buffers.skyIrradiance.IsNull() || !ready(buffers.skyCube) ||
+                               !ready(buffers.skyIrradiance) ||
+                               buffers.skyCubeSize != frame.resolution ||
+                               !SameSkyCapture(buffers.skyCaptured, frame.desc);
+        if (recapture) {
+            if (!ensureBlock(buffers.skyCaptureView,
+                             shader::ShaderParameterLayoutOf<ViewConstants>()) ||
+                !ensureBlock(buffers.skyCaptureAtmosphere,
+                             shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()) ||
+                !ensureBlock(buffers.skyCaptureFog,
+                             shader::ShaderParameterLayoutOf<HeightFogConstants>())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            const ViewConstants noView{};
+            const HeightFogConstants noFog{};
+            const SkyAtmosphereConstants noAtmosphere{};
+            if (auto set = buffers.skyCaptureView->SetStruct(noView); !set) {
+                return set;
+            }
+
+            if (auto set = buffers.skyCaptureAtmosphere->SetStruct(
+                    frame.atmosphere ? frame.atmosphereConstants : noAtmosphere);
+                !set) {
+                return set;
+            }
+
+            if (auto set = buffers.skyCaptureFog->SetStruct(frame.fog ? frame.fogConstants : noFog);
+                !set) {
+                return set;
+            }
+
+            ConstantBlock* blocks[] = {buffers.skyCaptureView.Get(),
+                                       buffers.skyCaptureAtmosphere.Get(),
+                                       buffers.skyCaptureFog.Get()};
+            for (ConstantBlock* block : blocks) {
+                if (auto committed = block->Commit(device); !committed) {
+                    return committed;
+                }
+            }
+
+            SharedConstantBindings bindings(*slots_);
+            if (!bindings.Bind("View", buffers.skyCaptureView.Get()) ||
+                !bindings.Bind("SkyAtmosphere", buffers.skyCaptureAtmosphere.Get()) ||
+                !bindings.Bind("Fog", buffers.skyCaptureFog.Get())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            SkyLightCaptureInputs inputs;
+            inputs.bindings = &bindings;
+            inputs.size = frame.resolution;
+            inputs.exposure = frame.exposure;
+            inputs.atmosphere = frame.atmosphere;
+            inputs.fog = frame.fog;
+            inputs.lowerHemisphere =
+                frame.desc.lowerHemisphereIsBlack
+                    ? Vec4(static_cast<float>(frame.desc.lowerHemisphereColor.x),
+                           static_cast<float>(frame.desc.lowerHemisphereColor.y),
+                           static_cast<float>(frame.desc.lowerHemisphereColor.z),
+                           static_cast<float>(frame.desc.lowerHemisphereCoverage))
+                    : Vec4(0.0f, 0.0f, 0.0f, -1.0f);
+            if (frame.atmosphere) {
+                // 장면 대기 LUT를 여기서 만들고 view 쪽은 다시 쓴다(LUT는 카메라와 무관하다).
+                if (!lutsReady) {
+                    auto made = AddSkyAtmosphereSceneLutPasses(graph, cache, *shaders_,
+                                                               skyAtmosphere_, bindings);
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    luts = made.Value();
+                    lutsReady = true;
+                }
+
+                inputs.transmittanceLut = luts.transmittance;
+                inputs.multiScatteringLut = luts.multiScattering;
+            }
+
+            auto captured = AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
+            if (!captured) {
+                return Result<void>::Failure(captured.Error());
+            }
+
+            auto cubeHandle = graph.ExportTexture(captured.Value().convolved);
+            auto irradianceHandle = graph.ExportTexture(captured.Value().irradiance);
+            if (!cubeHandle || !irradianceHandle) {
+                return Result<void>::Failure(!cubeHandle ? cubeHandle.Error()
+                                                         : irradianceHandle.Error());
+            }
+
+            const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
+            for (const RenderHandle handle : previous) {
+                if (!handle.IsNull()) {
+                    if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            buffers.skyCube = cubeHandle.Value();
+            buffers.skyIrradiance = irradianceHandle.Value();
+            buffers.skyCubeSize = frame.resolution;
+            buffers.skyCaptured = frame.desc;
+            out.cube = captured.Value().convolved;
+            out.irradiance = captured.Value().irradiance;
+        } else {
+            auto cube = graph.ImportTexture(buffers.skyCube, "SkyLightCube",
+                                            SkyLightCubeImportOptions(buffers.skyCubeSize));
+            auto irradiance = graph.ImportTexture(buffers.skyIrradiance, "SkyLightIrradiance");
+            if (!cube || !irradiance) {
+                return Result<void>::Failure(!cube ? cube.Error() : irradiance.Error());
+            }
+
+            out.cube = cube.Value();
+            out.irradiance = irradiance.Value();
+        }
+
+        constants.skyLightColor = {static_cast<float>(frame.desc.color.x * frame.colorScale),
+                                   static_cast<float>(frame.desc.color.y * frame.colorScale),
+                                   static_cast<float>(frame.desc.color.z * frame.colorScale), 1.0f};
+        constants.skyLightParameters = {
+            static_cast<float>(SkyLightCubeMipCount(frame.resolution) - 1), 0.0f, 0.0f, 0.0f};
+    } else {
+        // sky light가 없으면 capture를 놓고 검은 cube·0 버퍼를 묶는다(셰이딩 없음 상수).
+        const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
+        for (const RenderHandle handle : previous) {
+            if (!handle.IsNull()) {
+                if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        buffers.skyCube = RenderHandle{};
+        buffers.skyIrradiance = RenderHandle{};
+        buffers.skyCubeSize = 0;
+        buffers.skyCaptured = RenderSkyLightDesc{};
+        graphics::TextureDesc blackDesc;
+        blackDesc.dimension = graphics::TextureDimension::TextureCube;
+        blackDesc.width = 1;
+        blackDesc.height = 1;
+        blackDesc.format = SkyLightCubeFormat;
+        blackDesc.usage = graphics::TextureUsage::Sampled;
+        auto black = graph.CreateTexture(blackDesc, "SkyLightBlackCube");
+        if (!black) {
+            return Result<void>::Failure(black.Error());
+        }
+
+        const uint16 blackTexels[CubeFaceCount * 4] = {};
+        if (auto uploaded =
+                graph.UploadTexture(black.Value(), 0,
+                                    Span<const uint8>(reinterpret_cast<const uint8*>(blackTexels),
+                                                      sizeof(blackTexels)));
+            !uploaded) {
+            return uploaded;
+        }
+
+        graphics::TextureDesc zeroDesc;
+        zeroDesc.width = SkyIrradianceElementCount;
+        zeroDesc.height = 1;
+        zeroDesc.format = SkyIrradianceFormat;
+        zeroDesc.usage = graphics::TextureUsage::Sampled;
+        auto zero = graph.CreateTexture(zeroDesc, "SkyLightZeroIrradiance");
+        if (!zero) {
+            return Result<void>::Failure(zero.Error());
+        }
+
+        const shader::ShaderFloat4 zeros[SkyIrradianceElementCount] = {};
+        if (auto uploaded = graph.UploadTexture(
+                zero.Value(), 0,
+                Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
+            !uploaded) {
+            return uploaded;
+        }
+
+        out.cube = black.Value();
+        out.irradiance = zero.Value();
+    }
+
+    if (auto set = buffers.skyLightConstants->SetStruct(constants); !set) {
+        return set;
+    }
+
+    return buffers.skyLightConstants->Commit(device);
 }
 
 Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
@@ -2197,6 +2508,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 같은 텍스처를 읽는다)다.
     bool skySceneLutsReady = false;
     SkyAtmosphereSceneLuts skySceneLuts;
+    // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
+    // 상수다.
+    SkyLightGraphResources sky;
+    if (auto prepared = PrepareSkyLight(device, handles, graph, cache, buffers, retired,
+                                        skySceneLuts, skySceneLutsReady, sky);
+        !prepared) {
+        return prepared;
+    }
+
     for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
         const RenderViewResult& view = views[viewIndex];
         auto viewBlock = ViewConstantBlock(buffers, viewIndex);
@@ -2216,7 +2536,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         SharedConstantBindings bindings(*slots_);
         if (!bindings.Bind("View", viewBlock.Value()) ||
-            !bindings.Bind("Scene", buffers.sceneConstants.Get())) {
+            !bindings.Bind("Scene", buffers.sceneConstants.Get()) ||
+            !bindings.Bind("SkyLight", sky.constants)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -2858,6 +3179,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             baseParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            baseParameters->forwardLight.skyLightCube.texture = sky.cube;
+            baseParameters->forwardLight.skyLightCube.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            baseParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
+            baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics);
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -2984,6 +3311,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.lightData = lightGridOutput.lightDataView;
             lighting.lightGrid = lightGridOutput.gridView;
             lighting.shadowAtlas = sampledAtlas;
+            lighting.skyLightCube = sky.cube;
+            lighting.skyIrradiance = sky.irradiance;
+            lighting.preintegratedGf = sky.preintegratedGf;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -3136,6 +3466,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             translucentParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             translucentParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            translucentParameters->forwardLight.skyLightCube.texture = sky.cube;
+            translucentParameters->forwardLight.skyLightCube.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            translucentParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
@@ -3152,7 +3486,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics);
+                .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

@@ -17,6 +17,7 @@
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 
+#include "AggregateLayout.h"
 #include "AttributeEntry.h"
 #include "CustomOutputKind.h"
 #include <NodeGraph/GraphFlatten.h>
@@ -187,6 +188,38 @@ public:
     Result<IrValueId> AddAttributes(Span<const AttributeEntry> entries) noexcept;
     // 속성 집합 값의 칸을 out에 복사한다(아니면 false).
     Result<bool> CopyAttributes(IrValueId value, Array<AttributeEntry>& out) const noexcept;
+    // 사용자 aggregate 배치다(6.12절 개정 88). 해석한 asset의 배치 번호(없으면
+    // NoAggregateLayout)다.
+    uint32 FindAggregateLayout(Guid asset) const noexcept;
+    // 배치 하나를 더하고 그 번호를 돌려준다(slots는 번역기 칸 표 밖의 배열이어야 한다).
+    Result<uint32> AddAggregateLayout(Guid asset, StringView name,
+                                      Span<const AggregateSlot> slots) noexcept;
+    const AggregateLayout& AggregateLayoutAt(uint32 layout) const noexcept {
+        return aggregateLayouts_[layout];
+    }
+
+    // 배치의 칸 index번째다(index < slotCount).
+    const AggregateSlot& AggregateSlotAt(uint32 layout, uint32 index) const noexcept {
+        return aggregateSlots_[aggregateLayouts_[layout].firstSlot + index];
+    }
+
+    // aggregate 기록 하나를 더하고 그 값(IR AggregateRef)을 돌려준다. values는 칸마다 값이고 수가
+    // 배치 칸 수와 같아야 한다(아니면 InvalidArgument).
+    Result<IrValueId> AddAggregate(uint32 layout, Span<const IrValueId> values) noexcept;
+    // 사용자 aggregate 표면 칸의 기본 표면이다(번역마다 하나 — 6.12절 개정 88, 아직 없으면
+    // NoIrValue).
+    IrValueId AggregateDefaultSurface() const noexcept {
+        return aggregateDefaultSurface_;
+    }
+
+    void SetAggregateDefaultSurface(IrValueId value) noexcept {
+        aggregateDefaultSurface_ = value;
+    }
+
+    // aggregate 값의 배치와 칸 값이다(아니면 false — layout은 NoAggregateLayout).
+    Result<bool> CopyAggregate(IrValueId value, uint32& layout,
+                               Array<IrValueId>& out) const noexcept;
+
     // 속성 정의다(내장 → 등록 표 순, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     const MaterialAttributeDefinition* FindAttributeByName(StringView name) const noexcept;
@@ -585,6 +618,19 @@ private:
     Array<AttributeRange> attributeRanges_;
     // 출력 노드 속성 집합의 픽셀 칸이다(useMaterialAttributes — 표면·custom 출력이 읽는다).
     Array<AttributeEntry> attributeOutputs_;
+    // 사용자 aggregate 배치와 칸 표다(6.12절 개정 88).
+    Array<AggregateLayout> aggregateLayouts_;
+    Array<AggregateSlot> aggregateSlots_;
+    // aggregate 기록이다(AggregateRef 즉시값 [0]이 번호 — 칸 값은 aggregateValues_[first, first +
+    // 배치 칸 수)).
+    struct AggregateRecord {
+        uint32 layout = NoAggregateLayout;
+        uint32 first = 0;
+    };
+
+    Array<AggregateRecord> aggregateRecords_;
+    Array<IrValueId> aggregateValues_;
+    IrValueId aggregateDefaultSurface_ = NoIrValue;
     // 내보낸 shading model 집합 비트다(Renderer 14.2절 번호).
     uint32 shadingModels_ = 0;
     // 내보낸 뿌리 표면이다(추가 칸 — 표면이 주는 custom 출력, 6.11절 MS2d3).

@@ -180,6 +180,12 @@ SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) noexcept 
         return SoundGraphDiagnosticCode::UnconnectedValueOutput;
     case SoundGraphBuildCode::TooManyAddresses:
         return SoundGraphDiagnosticCode::TooManyAddresses;
+    case SoundGraphBuildCode::TooManyModulators:
+        return SoundGraphDiagnosticCode::TooManyModulators;
+    case SoundGraphBuildCode::TooManySignalBuses:
+        return SoundGraphDiagnosticCode::TooManySignalBuses;
+    case SoundGraphBuildCode::TooManyBeatClocks:
+        return SoundGraphDiagnosticCode::TooManyBeatClocks;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -209,6 +215,12 @@ StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "A graph value output is not connected";
     case SoundGraphBuildCode::TooManyAddresses:
         return "The sound graph has too many send/receive addresses";
+    case SoundGraphBuildCode::TooManyModulators:
+        return "The sound graph uses too many modulators or modulation parameters";
+    case SoundGraphBuildCode::TooManySignalBuses:
+        return "The sound graph uses too many signal buses";
+    case SoundGraphBuildCode::TooManyBeatClocks:
+        return "The sound graph uses too many beat clocks";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -271,6 +283,9 @@ private:
     Result<void> ConnectOutput(uint32 index) noexcept;
     Result<void> ConnectValueOutput(uint32 index) noexcept;
     Result<void> ReadTransmitAddress(uint32 index) noexcept;
+    Result<void> ReadModulation(uint32 index) noexcept;
+    Result<void> ReadSignalBus(uint32 index) noexcept;
+    Result<void> ReadBeatClock(uint32 index) noexcept;
     Result<void> ConnectPin(uint32 index, const nodegraph::GraphEdge& edge, uint32 toNode,
                             uint32 toPin, SoundPinType toType) noexcept;
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
@@ -1148,6 +1163,28 @@ Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
         }
     }
 
+    // 모듈레이션 노드의 에셋 id를 칸 번호로 바꾼다(3.57.44절 f7c).
+    if (node.document->properties == SoundDocumentProperties::Modulator ||
+        node.document->properties == SoundDocumentProperties::MixModulators) {
+        if (auto read = ReadModulation(index); !read) {
+            return read;
+        }
+    }
+
+    // 신호 버스 노드의 에셋 id를 칸 번호로 바꾼다(3.57.44절 f7d).
+    if (node.document->properties == SoundDocumentProperties::SignalBus) {
+        if (auto read = ReadSignalBus(index); !read) {
+            return read;
+        }
+    }
+
+    // BeatClock 노드의 시계 이름을 프로그램 이름 표 번호로 바꾼다(3.57.44절 f7e).
+    if (node.document->properties == SoundDocumentProperties::BeatClock) {
+        if (auto read = ReadBeatClock(index); !read) {
+            return read;
+        }
+    }
+
     auto added = AddBuilderNode(node.document->runtimeId, node.settings, index);
     if (!added) {
         return Result<void>::Failure(added.Error());
@@ -1822,6 +1859,142 @@ Result<void> SoundGraphCompilation::ReadTransmitAddress(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// 모듈레이션 노드 속성의 에셋 id를 프로그램 칸 번호로 바꿔 settings.ints에 둔다(3.57.44절 f7c —
+// Modulator Value ints[0], Mix ints[0]·ints[1]·매개변수 ints[2], id 0은 −1 = 없음). 표에 없는 id는
+// UnresolvedModulator다.
+Result<void> SoundGraphCompilation::ReadModulation(uint32 index) noexcept {
+    constexpr StringView MixFields[] = {"firstAsset", "secondAsset", "parameterAsset"};
+    constexpr uint32 MixParameterField = 2;
+    CompileNode& node = nodes_[index];
+    const bool mix = node.document->properties == SoundDocumentProperties::MixModulators;
+    const Span<const uint8> bytes = node.node->properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, bytes,
+        mix ? GeneratedType<SoundMixModulatorsProperties>::Schema()
+            : GeneratedType<SoundModulatorProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The modulation properties cannot be read");
+    }
+
+    const uint32 fields = mix ? static_cast<uint32>(sizeof(MixFields) / sizeof(MixFields[0])) : 1u;
+    for (uint32 field = 0; field < fields; ++field) {
+        auto asset =
+            reader.Value().ReadGuid(mix ? MixFields[field] : StringView("modulatorAsset"), Guid{});
+        if (!asset) {
+            return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                          "The modulation properties cannot be read");
+        }
+
+        node.settings.ints[field] = -1;
+        if (asset.Value() == Guid{}) {
+            continue;
+        }
+
+        const Span<const Guid> table =
+            mix && field == MixParameterField ? input_.modulationParameters : input_.modulators;
+        for (usize slot = 0; slot < table.Size(); ++slot) {
+            if (table[slot] == asset.Value()) {
+                node.settings.ints[field] = static_cast<int32>(slot);
+                break;
+            }
+        }
+
+        if (node.settings.ints[field] < 0) {
+            return Report(SoundGraphDiagnosticCode::UnresolvedModulator, index, Name(),
+                          "The modulation asset is not in the sound graph modulation tables");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 신호 버스 노드 속성의 에셋 id를 프로그램 칸 번호로 바꿔 settings.ints[1]에 둔다(3.57.44절 f7d —
+// id 0은 −1 = 없음). 표에 없는 id는 UnresolvedSignalBus다.
+Result<void> SoundGraphCompilation::ReadSignalBus(uint32 index) noexcept {
+    constexpr uint32 BusSetting = 1;
+    CompileNode& node = nodes_[index];
+    node.settings.ints[BusSetting] = -1;
+    const Span<const uint8> bytes = node.node->properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, bytes, GeneratedType<SoundSignalBusProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The signal bus properties cannot be read");
+    }
+
+    auto asset = reader.Value().ReadGuid("busAsset", Guid{});
+    if (!asset) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The signal bus properties cannot be read");
+    }
+
+    if (asset.Value() == Guid{}) {
+        return Result<void>::Success();
+    }
+
+    for (usize slot = 0; slot < input_.signalBuses.Size(); ++slot) {
+        if (input_.signalBuses[slot] == asset.Value()) {
+            node.settings.ints[BusSetting] = static_cast<int32>(slot);
+            return Result<void>::Success();
+        }
+    }
+
+    return Report(SoundGraphDiagnosticCode::UnresolvedSignalBus, index, Name(),
+                  "The signal bus asset is not in the sound graph signal bus table");
+}
+
+// BeatClock 노드 속성의 시계 이름을 프로그램 이름 표 번호로 바꿔 settings.ints[0]에 둔다(3.57.44절
+// f7e — 빈 이름은 −1 = 없음). 표가 한도를 넘으면 TooManyBeatClocks다.
+Result<void> SoundGraphCompilation::ReadBeatClock(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    node.settings.ints[0] = -1;
+    const Span<const uint8> bytes = node.node->properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, bytes, GeneratedType<SoundBeatClockProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The beat clock properties cannot be read");
+    }
+
+    auto clock = reader.Value().ReadText("clock");
+    if (!clock) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The beat clock properties cannot be read");
+    }
+
+    if (clock.Value().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto added = builder_.AddBeatClock(clock.Value());
+    if (!added) {
+        return added.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(added.Error())
+                                                       : ReportBuilderError(index);
+    }
+
+    node.settings.ints[0] = static_cast<int32>(added.Value());
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
     const SoundGraphBuildError& error = builder_.FirstError();
     const uint32 origin =
@@ -1847,6 +2020,42 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         if (auto added = builder_.AddClipSlot(); !added) {
             return Compiled::Failure(added.Error());
         }
+    }
+
+    // 모듈레이터·매개변수 칸도 입력 표 순서다(3.57.44절 f7c).
+    if (input_.modulators.Size() > MaxSoundGraphModulators ||
+        input_.modulationParameters.Size() > MaxSoundGraphModulationParameters) {
+        if (auto reported = Report(SoundGraphDiagnosticCode::TooManyModulators, NoSoundSlot, Name(),
+                                   BuildDiagnosticMessage(SoundGraphBuildCode::TooManyModulators));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize slot = 0; slot < input_.modulators.Size(); ++slot) {
+        (void)builder_.AddModulatorSlot();
+    }
+
+    for (usize slot = 0; slot < input_.modulationParameters.Size(); ++slot) {
+        (void)builder_.AddModulationParameterSlot();
+    }
+
+    // 신호 버스 칸도 입력 표 순서다(3.57.44절 f7d).
+    if (input_.signalBuses.Size() > MaxSoundGraphSignalBuses) {
+        if (auto reported =
+                Report(SoundGraphDiagnosticCode::TooManySignalBuses, NoSoundSlot, Name(),
+                       BuildDiagnosticMessage(SoundGraphBuildCode::TooManySignalBuses));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize slot = 0; slot < input_.signalBuses.Size(); ++slot) {
+        (void)builder_.AddSignalBusSlot();
     }
 
     auto prepared = Prepare();

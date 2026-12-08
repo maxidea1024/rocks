@@ -669,4 +669,14 @@ usize SubtreeRecord::SnapshotBytes() const noexcept {
     return bytes;
 }
 
+void SubtreeRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->owner.IsNull()) {
+            visitor.Visit(entry->owner);
+        }
+    }
+
+    attach_.VisitPackageAnchors(visitor);
+}
+
 } // namespace rocks::editor::detail

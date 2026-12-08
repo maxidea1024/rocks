@@ -592,9 +592,14 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
     nameCell.SetClipToBounds(true);
     auto built = AddLead(grid, data, item, nameCell);
     if (built) {
-        built = nameCell.TryAddSlot(name.Value(), {.rule = StackSizeRule::Fill,
-                                                   .before = PropertyGridNamePadding,
-                                                   .alignment = StackAlignment::Center});
+        // 확장이 있으면 이름은 왼쪽 정렬이다 — 남는 폭으로 늘지 않아(늘림 계수 0) 확장이 이름 바로
+        // 뒤에 오고, 좁으면 줄어 말줄임한다(UE NameWidget HAlign_Left, 35.11 27항).
+        const bool extended = static_cast<bool>(extension.Value());
+        built = nameCell.TryAddSlot(
+            name.Value(), {.rule = extended ? StackSizeRule::FillContent : StackSizeRule::Fill,
+                           .weight = extended ? 0.0f : 1.0f,
+                           .before = PropertyGridNamePadding,
+                           .alignment = StackAlignment::Center});
     }
 
     if (built && extension.Value()) {
@@ -617,6 +622,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         built = right.Value()->Construct(
             {.content = reset_,
              .brush = TransparentBrush(),
+             .padding = PropertyGridRightPadding,
              .desiredSize = Bindable<Vec2>(Delegate<Vec2()>::CreateLambda(
                  [columns]() noexcept { return Vec2{columns->RightWidth(), 0}; })),
              // 오른쪽 열 내용은 오른쪽 끝이다(UE SDetailSingleItemRow 773–786행 HAlign_Right).

@@ -119,6 +119,11 @@ AudioEngineSubsystem::CreateBeatClock(AudioSceneId scene,
     command.scene = owner.index;
     command.sceneEpoch = owner.epoch;
     command.runWhilePaused = settings.runWhilePaused;
+    command.nameBytes = static_cast<uint32>(settings.name.ByteCount());
+    if (command.nameBytes != 0) {
+        platform::MemoryCopy(command.name, settings.name.Data(), command.nameBytes);
+    }
+
     command.tempo = settings.tempo;
     command.signature = settings.signature;
     if (auto pushed = current_->beatCommands.TryPushBack(command); !pushed) {

@@ -175,4 +175,45 @@ struct SoundGrainDelayProperties {
     ROCKS_PROPERTY() float maxDelayTime = 2.0f;
 };
 
+// Modulator Value 노드(Sound.ModulatorValue)의 속성이다(ControlModulator 에셋 id — 0이면 없음,
+// 값 1, 3.57.44절 f7c).
+ROCKS_STRUCT()
+struct SoundModulatorProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid modulatorAsset;
+};
+
+// Mix Modulators 노드(Sound.MixModulators)의 속성이다(두 ControlModulator와 섞기 ControlParameter
+// 에셋 id — 0이면 없음, 매개변수가 없으면 곱, 3.57.44절 f7c).
+ROCKS_STRUCT()
+struct SoundMixModulatorsProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid firstAsset;
+    ROCKS_PROPERTY() Guid secondAsset;
+    ROCKS_PROPERTY() Guid parameterAsset;
+};
+
+// BeatClock 노드(Sound.BeatClock)의 속성이다(재생 scene의 시계 이름 — 비면 없음, 출력 0,
+// 3.57.44절 f7e).
+ROCKS_STRUCT()
+struct SoundBeatClockProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundBeatClockProperties(Allocator& allocator) noexcept : clock(allocator) {
+    }
+
+    ROCKS_PROPERTY() String clock;
+};
+
+// 신호 버스 Read·Write 노드(Sound.SignalBusRead.*·Sound.SignalBusWrite.*)의 속성이다(SignalBus
+// 에셋 id — 0이면 없음, Read 무음·Write 버림, 3.57.44절 f7d).
+ROCKS_STRUCT()
+struct SoundSignalBusProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Guid busAsset;
+};
+
 } // namespace rocks::soundgraph

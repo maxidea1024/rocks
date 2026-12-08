@@ -22,6 +22,7 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
+#include "AggregateLayout.h"
 #include "FunctionOverrideHit.h"
 #include "AttributeEntry.h"
 #include "SurfaceRecord.h"
@@ -134,6 +135,29 @@ public:
     // 칸에 넣을 값을 속성 형으로 맞춘다(5.3절 Coerce — UE ValidCast). 표면 칸은 표면 값만 받는다.
     Result<IrValueId> FitAttribute(IrValueId value, const MaterialAttributeDefinition& definition,
                                    StringView pin) noexcept;
+
+    // 사용자 aggregate(6.12절 개정 88). asset의 배치 번호다(처음이면 snapshot에서 중첩까지 해석하고
+    // 번역 의존 Aggregate로 기록한다). 해석하지 못하면 이 노드 위치에 진단하고
+    // NoAggregateLayout이다. 오류: 할당 실패.
+    Result<uint32> ResolveAggregate(Guid asset) noexcept;
+    const AggregateLayout& AggregateLayoutAt(uint32 layout) const noexcept;
+    const AggregateSlot& AggregateSlotAt(uint32 layout, uint32 index) const noexcept;
+    // aggregate 값을 만든다(values는 칸마다 값, 번역기 기록 밖의 배열이어야 한다).
+    Result<IrValueId> MakeAggregate(uint32 layout, Span<const IrValueId> values) noexcept;
+    // aggregate 값의 배치와 칸 값이다(aggregate 값이 아니면 false).
+    Result<bool> CopyAggregate(IrValueId value, uint32& layout,
+                               Array<IrValueId>& out) const noexcept;
+    // 배치의 기본값 기록이다(칸마다 AggregateSlotDefault).
+    Result<IrValueId> AggregateDefault(uint32 layout) noexcept;
+    // 칸 하나의 기본값이다(UE EmitAttributeDefaultValue).
+    Result<IrValueId> AggregateSlotDefault(const AggregateSlot& slot) noexcept;
+    // value를 칸 형으로 맞춘다(UE MIR Cast — 수 칸은 복제·0 채움·앞 성분·수 종류 변환, 다른 칸은
+    // 같은 형만). 맞지 않으면 pin 위치에 TypeMismatch를 진단하고 NoIrValue다.
+    Result<IrValueId> FitAggregateSlot(IrValueId value, const AggregateSlot& slot,
+                                       StringView pin) noexcept;
+    // 진단용 형 이름이다(aggregate 값이면 그 표시 이름).
+    StringView ValueTypeName(IrValueId value) const noexcept;
+    StringView SlotTypeName(const AggregateSlot& slot) const noexcept;
 
     // value가 결과에 닿을 때만 이 노드 위치에 낼 오류다(지연 진단 — UE처럼 쓰이는 출력의 검사만
     // 남긴다, 6.10절 MS2c4). message는 문자열 상수여야 한다(번역 끝까지 산다).
@@ -332,6 +356,12 @@ private:
     // 속성 집합 둘의 칸별 선택이다(Select·Branch — 6.12절 MS2e1).
     Result<IrValueId> SelectAttributes(IrValueId condition, IrValueId whenTrue, IrValueId whenFalse,
                                        bool branch) noexcept;
+    // aggregate 둘의 칸별 선택이다(Select·Branch — 6.12절 개정 88).
+    Result<IrValueId> SelectAggregates(IrValueId condition, IrValueId whenTrue, IrValueId whenFalse,
+                                       bool branch) noexcept;
+    Result<uint32> ResolveAggregateAt(Guid asset, Array<Guid>& path) noexcept;
+    // UE MIR CastToPrimitive다(수 값 → 수 형).
+    Result<IrValueId> ConstructCast(IrValueId value, IrType type) noexcept;
     // 텍스처 값이면 V1을 진단하고 rejected를 참으로 한다(돌려주는 값은 NoIrValue). 아니면 value다.
     Result<IrValueId> RejectTexture(IrValueId value, bool& rejected) noexcept;
 

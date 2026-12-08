@@ -155,6 +155,12 @@ public:
 	const SpringSettings &		GetLimitsSpringSettings(EAxis inAxis) const					{ JPH_ASSERT(inAxis < EAxis::NumTranslation); return mLimitsSpringSettings[inAxis]; }
 	void						SetLimitsSpringSettings(EAxis inAxis, const SpringSettings& inLimitsSpringSettings) { JPH_ASSERT(inAxis < EAxis::NumTranslation); mLimitsSpringSettings[inAxis] = inLimitsSpringSettings; CacheHasSpringLimits(); }
 
+	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
+	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
+	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
+	const SpringSettings &		GetSwingLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetSwingLimitsSpringSettings(); }
+	const SpringSettings &		GetTwistLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetTwistLimitsSpringSettings(); }
+
 	/// Set the max friction for each axis
 	void						SetMaxFriction(EAxis inAxis, float inFriction);
 	float						GetMaxFriction(EAxis inAxis) const							{ return mMaxFriction[inAxis]; }
@@ -197,6 +203,9 @@ public:
 	inline Vec3					GetTotalLambdaRotation() const								{ return IsRotationFullyConstrained()? mRotationConstraintPart.GetTotalLambda() : Vec3(mSwingTwistConstraintPart.GetTotalTwistLambda(), mSwingTwistConstraintPart.GetTotalSwingYLambda(), mSwingTwistConstraintPart.GetTotalSwingZLambda()); }
 	inline Vec3					GetTotalLambdaMotorTranslation() const						{ return Vec3(mMotorTranslationConstraintPart[0].GetTotalLambda(), mMotorTranslationConstraintPart[1].GetTotalLambda(), mMotorTranslationConstraintPart[2].GetTotalLambda()); }
 	inline Vec3					GetTotalLambdaMotorRotation() const							{ return Vec3(mMotorRotationConstraintPart[0].GetTotalLambda(), mMotorRotationConstraintPart[1].GetTotalLambda(), mMotorRotationConstraintPart[2].GetTotalLambda()); }
+
+	/// Rocks modification: world space linear and angular impulse the constraint applied to body 2 during the last physics update (sum of the active limit, motor and friction parts, body 1 receives the opposite)
+	void						GetTotalWorldSpaceImpulse(Vec3 &outLinear, Vec3 &outAngular) const;
 
 private:
 	// Calculate properties needed for the position constraint

@@ -43,6 +43,13 @@ public:
 
     // 처음 상태로 되돌린다(AudioRT — 무할당).
     virtual void Reset() noexcept = 0;
+    // 이 생성기를 읽는 voice가 mixFrame(믹스 frame)에 시작했고 그 frame에 생성 frame sourceFrame을
+    // 낸다(AudioRT — 재생 시작 블록, Reset 뒤·첫 Generate 앞). 생성 frame을 믹스 시간에 맞추는
+    // 생성기(SoundGraph BeatClock — 3.57.44절 f7e)가 쓴다. 기본은 아무것도 하지 않는다.
+    virtual void Started(uint64 mixFrame, uint64 sourceFrame) noexcept {
+        (void)mixFrame;
+        (void)sourceFrame;
+    }
 };
 
 // PCM 큐다(3.57.11절 — UE USoundWaveProcedural::QueueAudio). 게임 스레드 하나가 planar float를

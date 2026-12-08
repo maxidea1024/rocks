@@ -146,6 +146,22 @@ struct alignas(16) ForwardLightResources {
     // 장면 그림자 atlas(보통 Z 선형 깊이 — Gather로 읽는다, 26.7절)다. 그림자가 없으면 1×1 clear-1
     // atlas다. 그림자 view 데이터는 lightData 뒤에 붙는다(광원 그림자 칸이 그 위치를 가리킨다).
     GraphTextureParameter<shader::ShaderTexture2D<float>> shadowAtlas;
+    // sky light convolved cube(trilinear clamp)와 SH(8×1 RGBA32Float — Load)다(30.2절 RS7a2). sky
+    // light가 없으면 검은 cube·0 텍스처다.
+    GraphTextureParameter<shader::ShaderTextureCube<>> skyLightCube;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyIrradiance;
+    // PreintegratedGF(128×32 RG16Unorm — Deferred만 Load bilinear로 읽는다)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
+};
+
+// sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은
+// 멤버 이름 그대로).
+ROCKS_SHADER_PARAMETERS(Name = "SkyLight")
+struct alignas(16) SkyLightConstants {
+    // (색 × 세기 × capture 보정, 셰이딩 있음 1·0)이다.
+    shader::ShaderFloat4 skyLightColor;
+    // (cube 최대 mip log₂N — UE SkyLightParameters.x, 0, 0, 0)이다.
+    shader::ShaderFloat4 skyLightParameters;
 };
 
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
@@ -389,9 +405,10 @@ struct alignas(16) SkyLightParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         cubeTarget;
-    // sky irradiance(SH 7 float4 + 평균 밝기 — RGBA32Float typed buffer 원소 8)다.
-    GraphBufferUavParameter<
-        shader::ShaderRWBuffer<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+    // sky irradiance(SH 7 float4 + 평균 밝기 — 8×1 RGBA32Float, base pass 버퍼 view slot 한도 4를
+    // 피해 텍스처)다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
         irradianceTarget;
 };
 

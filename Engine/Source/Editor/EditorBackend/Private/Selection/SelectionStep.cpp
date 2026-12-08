@@ -17,12 +17,30 @@ Result<void> AssignHandles(Array<ObjectHandle>& to, Span<const ObjectHandle> fro
 } // namespace
 
 SelectionStep::SelectionStep(Allocator& allocator, SelectionSet& selection) noexcept
-    : selection_(selection), before_(allocator), after_(allocator) {
-    ++selection_.liveSteps_;
+    : selection_(&selection), before_(allocator), after_(allocator) {
+    ++selection_->liveSteps_;
 }
 
 SelectionStep::~SelectionStep() {
-    --selection_.liveSteps_;
+    if (selection_ != nullptr) {
+        --selection_->liveSteps_;
+    }
+}
+
+bool SelectionStep::DetachSelection(const SelectionSet& selection) noexcept {
+    if (selection_ != &selection) {
+        return false;
+    }
+
+    // 집합이 이 단계를 합치기 대상으로 기억하면 지운다(집합이 곧 사라지지만 순서와 관계없게).
+    if (selection_->lastStep_ == this) {
+        selection_->lastStep_ = nullptr;
+    }
+
+    --selection_->liveSteps_;
+    selection_ = nullptr;
+    changed_ = false;
+    return true;
 }
 
 Result<void> SelectionStep::Init(Span<const ObjectHandle> before,
@@ -44,12 +62,12 @@ Result<void> SelectionStep::CheckApply() const noexcept {
 
 Result<void> SelectionStep::Apply(bool toRedoSide) noexcept {
     changed_ = false;
-    if (redoSide_ == toRedoSide) {
+    if (selection_ == nullptr || redoSide_ == toRedoSide) {
         return Result<void>::Success();
     }
 
-    auto assigned = selection_.Assign(toRedoSide ? before_.View() : after_.View(),
-                                      toRedoSide ? SelectionCause::Undo : SelectionCause::Redo);
+    auto assigned = selection_->Assign(toRedoSide ? before_.View() : after_.View(),
+                                       toRedoSide ? SelectionCause::Undo : SelectionCause::Redo);
     if (!assigned) {
         return Result<void>::Failure(assigned.Error());
     }

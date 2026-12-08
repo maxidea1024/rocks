@@ -42,6 +42,10 @@ struct SoundGraphProgramAccess {
         return program.addresses_;
     }
 
+    static Array<String>& BeatClocks(SoundGraphProgram& program) noexcept {
+        return program.beatClocks_;
+    }
+
     static Array<SoundGraphClip>& Clips(SoundGraphProgram& program) noexcept {
         return program.clips_;
     }
@@ -52,6 +56,13 @@ struct SoundGraphProgramAccess {
 
     static Array<SoundGraphArray>& Arrays(SoundGraphProgram& program) noexcept {
         return program.arrays_;
+    }
+
+    static void SetModulationSlots(SoundGraphProgram& program, uint32 modulators, uint32 parameters,
+                                   uint32 signalBuses) noexcept {
+        program.modulatorSlots_ = modulators;
+        program.modulationParameterSlots_ = parameters;
+        program.signalBusSlots_ = signalBuses;
     }
 
     static void SetShape(SoundGraphProgram& program, audio::ChannelLayout format,
@@ -323,6 +334,10 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(program.FinishedSlot());
     writer.WriteU32LE(static_cast<uint32>(program.ValueOutputs().Size()));
     writer.WriteU32LE(static_cast<uint32>(program.Addresses().Size()));
+    writer.WriteU32LE(program.ModulatorSlots());
+    writer.WriteU32LE(program.ModulationParameterSlots());
+    writer.WriteU32LE(program.SignalBusSlots());
+    writer.WriteU32LE(static_cast<uint32>(program.BeatClocks().Size()));
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
@@ -402,6 +417,14 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
         writer.WriteU8(static_cast<uint8>(address.type));
     }
 
+    for (const String& clock : program.BeatClocks()) {
+        if (clock.View().ByteCount() > MaxProgramNameBytes) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        WriteProgramText(writer, clock.View());
+    }
+
     return writer.Status();
 }
 
@@ -456,11 +479,18 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     const uint32 finished = reader.ReadU32LE();
     const uint32 valueOutputCount = reader.ReadU32LE();
     const uint32 addressCount = reader.ReadU32LE();
+    const uint32 modulatorSlots = reader.ReadU32LE();
+    const uint32 parameterSlots = reader.ReadU32LE();
+    const uint32 signalBusSlots = reader.ReadU32LE();
+    const uint32 beatClockCount = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
-        valueOutputCount > MaxSoundGraphValueOutputs || addressCount > MaxSoundGraphAddresses ||
-        inputCount > MaxSoundGraphInputs || inputCount < SoundGraphBuiltinInputs ||
-        pinCount > nodeCount * 2 * MaxSoundNodePins || slotCount > pinCount + inputCount + 2 ||
-        stringCount > bytes.Size() / sizeof(uint32) || arrayCount > bytes.Size() / sizeof(uint32)) {
+        beatClockCount > MaxSoundGraphBeatClocks || valueOutputCount > MaxSoundGraphValueOutputs ||
+        addressCount > MaxSoundGraphAddresses || modulatorSlots > MaxSoundGraphModulators ||
+        parameterSlots > MaxSoundGraphModulationParameters ||
+        signalBusSlots > MaxSoundGraphSignalBuses || inputCount > MaxSoundGraphInputs ||
+        inputCount < SoundGraphBuiltinInputs || pinCount > nodeCount * 2 * MaxSoundNodePins ||
+        slotCount > pinCount + inputCount + 2 || stringCount > bytes.Size() / sizeof(uint32) ||
+        arrayCount > bytes.Size() / sizeof(uint32)) {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
@@ -683,6 +713,23 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         }
     }
 
+    Array<String>& beatClocks = SoundGraphProgramAccess::BeatClocks(program);
+    if (!beatClocks.TryReserve(beatClockCount)) {
+        return Read::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < beatClockCount; ++index) {
+        StringView name;
+        if (!ReadProgramText(reader, name) || name.IsEmpty()) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
+
+        String clock(allocator);
+        if (!clock.TryAssign(name) || !beatClocks.TryPushBack(Move(clock))) {
+            return Read::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     for (uint32 channel = 0; channel < audio::ChannelCount(layout); ++channel) {
         if (outputs[channel] >= slotCount || slots[outputs[channel]].type != SoundPinType::Audio) {
             return Read::Failure(ErrorCode::CorruptData);
@@ -695,6 +742,8 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         return Read::Failure(ErrorCode::CorruptData);
     }
 
+    SoundGraphProgramAccess::SetModulationSlots(program, modulatorSlots, parameterSlots,
+                                                signalBusSlots);
     SoundGraphProgramAccess::SetShape(program, layout, outputs, finished,
                                       static_cast<usize>(arenaBytes));
     return Read::Success(SharedPtr<const SoundGraphProgram>(Move(made.Value())));

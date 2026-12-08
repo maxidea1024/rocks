@@ -3,6 +3,237 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::CameraDirector::audioFadeChanged",
+      "id": "0395a8b0987044028aefb65354bd03d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::blendCompleted",
+      "id": "bcdc231242b64cca81ffd6c5d13e87d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultAspectRatio_",
+      "id": "3bba0c552e394a45b2f0b7c98322da1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultConstrainAspectRatio_",
+      "id": "06e3e2f56a6940a2871ed7709998f66e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultFov_",
+      "id": "c1b7270f356944aba1257d371e73da59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::defaultOrthoWidth_",
+      "id": "fb6b9ba85bca47db8da068a506396be6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::orthographic_",
+      "id": "be0ffdfbaf1a486697c8d94ebd0bd7e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewPitchMax_",
+      "id": "6056d3cf310f4636938c61c28d4507b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewPitchMin_",
+      "id": "66fdc1fd6f1248cba4965cb76a31a885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewRollMax_",
+      "id": "eab77f2a1b90482190ad68918316b709",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewRollMin_",
+      "id": "d45f3333b5c74077aeead6e1017b6808",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewYawMax_",
+      "id": "bde90dfe89ce4f369523b0862f711b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraDirector::viewYawMin_",
+      "id": "c04db2dd23bf4226bf53279b89cc0793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeDefinition::patterns",
+      "id": "c256998813dd45708d6ec27c02f5400e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeDefinition::singleInstance",
+      "id": "737e6151e78148218822772c7a21c77e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeOscillator::amplitude",
+      "id": "3ee32d31e29e4880956ddfe548c7f422",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeOscillator::frequency",
+      "id": "46f59a37063740be81bc5823ebb902b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeOscillator::initialOffset",
+      "id": "135ca73f9fb84b4eadab4f946b908da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::blendInTime",
+      "id": "a3627be4b220432196cb28563a2b3a13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::blendOutTime",
+      "id": "5b54b4151ef143d8a7556a873c99d0da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::duration",
+      "id": "4ec342fbe3af4340b004b35bbacfb25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::fov",
+      "id": "98565422d4ac4321974f4bb8fa2cc173",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::kind",
+      "id": "6f5bdb96e6ff4ad294e4923bfbd22223",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::locationAmplitudeMultiplier",
+      "id": "3836988638b04fbfa1a52f84870817a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::locationFrequencyMultiplier",
+      "id": "541c9a9ba8e2437882ed7cad2cf08e00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::pitch",
+      "id": "7bf8a15f493a437ab737803ba93e5e95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::roll",
+      "id": "b2a4dcc696fc4d0b9349bf947c57f431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::rotationAmplitudeMultiplier",
+      "id": "15fe07fd710a4984bf6499aaa7f26dab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::rotationFrequencyMultiplier",
+      "id": "5fc306213d84480fa7a0f4c591cdd49d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::x",
+      "id": "63bc6f825ce04472b5d798d5f6305559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::y",
+      "id": "0d1218696f8249ba9325a3a180ecd8ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::yaw",
+      "id": "cf4169a634f54a5da643d78c723bacf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakePatternSettings::z",
+      "id": "470c2064bda447be97ef1db1dd39da20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Character::crouchEnded",
       "id": "97b06a93a2d44a52b7869fd0fb821c11",
       "aliases": [],
@@ -703,6 +934,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerController::autoManageActiveCameraTarget_",
+      "id": "131d68934ae14f5f9b16a260dd37ed7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SpectatorPawnMovement::ignoreTimeDilation_",
       "id": "e62dbb1aa791456ab459b0b02f8366a3",
       "aliases": [],
@@ -740,6 +978,41 @@
       "kind": "type",
       "name": "rocks::CameraDirector",
       "id": "e6fb317d7637487aae72f552dd53f763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakeDefinition",
+      "id": "118f971d68f94f17acd80eeb701e99ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakeOscillator",
+      "id": "1f3bf53f05dd4543a5efa860afa71f85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakePatternKind",
+      "id": "1e6042462bf24347bd1db90ca546c8f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakePatternSettings",
+      "id": "d982d6a7a56245d99545d8696942a9c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakePlaySpace",
+      "id": "840982fe43ea442d96f70ead82b6e24e",
       "aliases": [],
       "retired": false
     },
@@ -859,6 +1132,13 @@
       "kind": "type",
       "name": "rocks::SpectatorPawnMovement",
       "id": "3900fa9456a34d34b20e71dc213cfafb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WaveOscillatorOffset",
+      "id": "d4da178a54844e1185102c4cac09c896",
       "aliases": [],
       "retired": false
     }

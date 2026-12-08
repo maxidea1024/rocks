@@ -300,8 +300,54 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             return;
         }
 
+        // 교체 재생의 신호 버스 patcher를 만든다(3.57.44절 f7d — 옛 인스턴스는 옛 patcher를 쥔다).
+        auto freshPatcher = MakeGraphPatcher(*command.sound.Get());
+        if (!freshPatcher) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph replacement signal buses could not be prepared ({Error}); "
+                         "the playback keeps its graph",
+                         ErrorCodeName(freshPatcher.Error()));
+            return;
+        }
+
+        // 교체 재생의 모듈레이터 칸을 새로 만든다(3.57.44절 f7c — 옛 인스턴스는 옛 칸을 쥐고,
+        // 내놓기를 받으면 옛 ModulationSystem 칸을 놓는다).
+        uint32 freshEntries[soundgraph::MaxSoundGraphModulators] = {};
+        uint32 freshCount = 0;
+        auto freshModulation =
+            AcquireGraphModulation(*command.sound.Get(), freshEntries, freshCount);
+        if (!freshModulation) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph replacement modulators could not be acquired ({Error}); the "
+                         "playback keeps its graph",
+                         ErrorCodeName(freshModulation.Error()));
+            return;
+        }
+
+        SharedPtr<soundgraph::SoundGraphModulation> previousModulation;
+        SharedPtr<soundgraph::SoundGraphSignalPatcher> previousPatcher;
+        if (entry.graphServices) {
+            previousModulation = entry.graphServices->modulation;
+            entry.graphServices->modulation = freshModulation.Value();
+            previousPatcher = entry.graphServices->patcher;
+            entry.graphServices->patcher = Move(freshPatcher.Value());
+        }
+
+        // 교체가 실패하면 옛 칸·patcher로 되돌린다.
+        auto restoreModulation = [&]() noexcept {
+            if (entry.graphServices) {
+                entry.graphServices->modulation = previousModulation;
+                entry.graphServices->patcher = previousPatcher;
+            }
+
+            ReleaseGraphModulators(freshEntries, freshCount);
+        };
+
         auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this);
         if (!made) {
+            restoreModulation();
             ++stats_.graphReplaceFailures;
             Log::Warning(LogAudioSoundGraph,
                          "Sound graph replacement instance could not be created ({Error}); the "
@@ -336,6 +382,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             static_cast<double>(command.seconds) * static_cast<double>(mixer_.Config().sampleRate));
         if (auto offered = entry.graphGenerator->OfferReplacement(Move(made.Value()), fadeFrames);
             !offered) {
+            restoreModulation();
             // 감시는 옛 프로그램으로 되돌린다.
             RemapGraphWatches(*record, to, from);
             if (entry.graphServices) {
@@ -348,6 +395,9 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             return;
         }
 
+        ReleaseGraphModulators(entry.graphModulatorEntries, entry.graphModulatorCount);
+        entry.graphModulatorCount = freshCount;
+        platform::MemoryCopy(entry.graphModulatorEntries, freshEntries, sizeof(freshEntries));
         entry.graph = fresh;
         record->graphInstance = fresh;
     } else {
@@ -358,6 +408,76 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
 
     record->graphReplacement = command.sound;
     ++stats_.graphReplacements;
+}
+
+Result<SharedPtr<soundgraph::SoundGraphModulation>>
+AudioDeviceContext::AcquireGraphModulation(const SoundPlayable& playable,
+                                           uint32 (&entries)[soundgraph::MaxSoundGraphModulators],
+                                           uint32& count) noexcept {
+    using Acquired = Result<SharedPtr<soundgraph::SoundGraphModulation>>;
+    count = 0;
+    const SoundGeneratorModulation* source = playable.generatorModulation.Get();
+    if (source == nullptr) {
+        return Acquired::Success(SharedPtr<soundgraph::SoundGraphModulation>{});
+    }
+
+    auto made = SharedPtr<soundgraph::SoundGraphModulation>::TryMake(allocator_);
+    if (!made) {
+        return Acquired::Failure(made.Error());
+    }
+
+    // 못 잡은 모듈레이터(표 가득 — ModulationSystem이 Dropped·Warning)는 값 1·기본 매개변수다(UE).
+    soundgraph::SoundGraphModulation& modulation = *made.Value();
+    for (uint32 index = 0; index < source->modulatorCount; ++index) {
+        const ControlModulatorRef& modulator = source->modulators[index];
+        const uint32 entry = modulation_.Acquire(modulator);
+        entries[index] = entry;
+        soundgraph::SoundGraphModulatorCell& cell = modulation.modulators[index];
+        cell.parameter = entry != engine_audio_detail::InvalidModulatorEntry
+                             ? modulator.Get()->parameter
+                             : audio::DefaultControlParameter(audio::ControlParameterKind::Linear);
+        const float value = modulation_.Settings().enabled && modulation_.Readable(entry)
+                                ? modulation_.ValueOf(entry)
+                                : 1.0f;
+        platform::MemoryCopy(&cell.valueBits, &value, sizeof(value));
+    }
+
+    modulation.modulatorCount = source->modulatorCount;
+    count = source->modulatorCount;
+    for (uint32 index = 0; index < source->parameterCount; ++index) {
+        modulation.parameters[index] = source->parameters[index];
+    }
+
+    modulation.parameterCount = source->parameterCount;
+    return Acquired::Success(Move(made.Value()));
+}
+
+void AudioDeviceContext::ReleaseGraphModulators(const uint32* entries, uint32 count) noexcept {
+    for (uint32 index = 0; index < count; ++index) {
+        modulation_.Release(entries[index]);
+    }
+}
+
+// 잡은 모듈레이터의 정규값을 칸에 쓴다(읽을 수 없거나 모듈레이션이 꺼졌으면 1 — 3.57.44절 f7c).
+void AudioDeviceContext::UpdateGraphModulation() noexcept {
+    const bool enabled = modulation_.Settings().enabled;
+    for (ClipEntry& entry : clips_) {
+        if (entry.graphModulatorCount == 0 || !entry.graphServices ||
+            !entry.graphServices->modulation) {
+            continue;
+        }
+
+        soundgraph::SoundGraphModulation& modulation = *entry.graphServices->modulation;
+        for (uint32 index = 0; index < entry.graphModulatorCount; ++index) {
+            const uint32 slot = entry.graphModulatorEntries[index];
+            const float value =
+                enabled && modulation_.Readable(slot) ? modulation_.ValueOf(slot) : 1.0f;
+            uint32 bits = 0;
+            platform::MemoryCopy(&bits, &value, sizeof(value));
+            platform::AtomicStore<platform::MemoryOrder::Release>(
+                &modulation.modulators[index].valueBits, bits);
+        }
+    }
 }
 
 void AudioDeviceContext::ApplyGraphWatchCommand(const ControlCommand& command) noexcept {

@@ -16,7 +16,7 @@
 // sky light capture의 그래프 쪽이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8
 // ReflectionEnvironmentRealTimeCapture.cpp). 장면마다 view 그리기 전에: capture CS(하늘·안개·아래
 // 반구 → capture cube mip 0) → 축소 CS(mip 1..) → 필터 CS(convolved cube 모든 mip) → SH
-// CS(convolved cube → irradiance 버퍼 원소 8). cube는 RGBA16Float, 버퍼는 RGBA32Float typed다.
+// CS(convolved cube → irradiance 8×1 텍스처). cube는 RGBA16Float, irradiance는 RGBA32Float다.
 // 셰이더는 /Engine/Private/Sky/SkyLightCapture.rsf, CPU 참조는 Renderer/SkyLight.h다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, capture하는 프레임마다):
@@ -39,6 +39,16 @@ inline constexpr graphics::PixelFormat SkyIrradianceFormat = graphics::PixelForm
 // 값이 범위 밖이었는지다(호출자가 Warning 한 번).
 ROCKS_RENDERER_API uint32 ResolveSkyLightCubemapResolution(uint32 requested,
                                                            bool& clamped) noexcept;
+
+// 셰이딩의 sky light cube 샘플러(UE SF_Trilinear clamp — 30.2절 RS7a2)다.
+ROCKS_RENDERER_API graphics::SamplerDesc SkyLightCubeSampler() noexcept;
+
+// 크기 size인 convolved cube의 설명(TextureCube, mip 사슬 전체, Storage)이다. 만들 때와 다음 프레임
+// import(GraphImportOptions의 mip·면 수 — SkyLightCubeImportOptions)가 같은 값을 쓴다.
+ROCKS_RENDERER_API graphics::TextureDesc SkyLightConvolvedCubeDesc(uint32 size) noexcept;
+
+// 이전 프레임에 export한 convolved cube를 import할 때의 선언(mip 사슬·6면)이다.
+ROCKS_RENDERER_API GraphImportOptions SkyLightCubeImportOptions(uint32 size) noexcept;
 
 // cube 크기 N의 mip 수(log₂N + 1 — UE CeilLogTwo(N) + 1)다.
 ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
@@ -69,11 +79,11 @@ struct SkyLightCaptureInputs {
 };
 
 // capture 결과다: capture cube(원본 + 축소 mip), convolved cube(필터 — 셰이딩이 읽는다),
-// irradiance 버퍼(SH 7 + 평균 밝기). 호출자가 export한다.
+// irradiance 텍스처(8×1 — SH 7 + 평균 밝기). 호출자가 export한다.
 struct SkyLightCaptureOutputs {
     GraphTexture capture;
     GraphTexture convolved;
-    GraphBuffer irradiance;
+    GraphTexture irradiance;
 };
 
 // 엔진 집합에서 CS 넷을 연다. 실패: 타입 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 지도 생성 실패 —
@@ -100,8 +110,8 @@ AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
                        const SkyLightShaders& opened, const SharedConstantBindings& bindings,
                        GraphTexture capture, uint32 size) noexcept;
 
-// convolved cube의 mip log₂N − 4에서 irradiance 버퍼를 만든다.
-ROCKS_RENDERER_API Result<GraphBuffer>
+// convolved cube의 mip log₂N − 4에서 irradiance 텍스처를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                      const SkyLightShaders& opened, const SharedConstantBindings& bindings,
                      GraphTexture convolved, uint32 size) noexcept;
