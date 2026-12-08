@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
 #include "TextContextTestSupport.h"
@@ -113,7 +114,8 @@ TEST(TextLocalizedDistinguishesMissingStaleAndMatchingTranslation) {
         const CatalogEntry correctEntry[] = {{GreetingId, 2, Korean}};
         auto correctCatalog = CatalogSnapshot::Create("ko", 11, {correctEntry, 1});
         REQUIRE(correctCatalog);
-        auto translated = ResolveText(text.Value(), test::localization::ContextOf(correctCatalog.Value()));
+        auto translated =
+            ResolveText(text.Value(), test::localization::ContextOf(correctCatalog.Value()));
         REQUIRE(translated);
         CHECK(translated.Value().value.View() == StringView(Korean));
         CHECK(translated.Value().diagnostics.missingTranslations == 0);
@@ -346,6 +348,21 @@ TEST(TextSourcePatternIsTheUnresolvedOuterSource) {
         Text::Format(Text::FromValue("<{Name}>"), {{"Name", Text::FromValue("Rocks")}});
     CHECK(formatted.SourcePattern() == StringView("<{Name}>"));
     CHECK(Text::Integer(42).SourcePattern().IsEmpty());
+}
+
+TEST(TextIsEmptyOnlyForTextsWithoutVisibleSource) {
+    CHECK(Text().IsEmpty());
+    CHECK(Text::FromValue("").IsEmpty());
+    CHECK(!Text::FromValue("x").IsEmpty());
+    CHECK(!Text(Invariant("X")).IsEmpty());
+    CHECK(!Text(Loc("Tests.IsEmpty", "Copy")).IsEmpty());
+    // 번역 대상은 원문이 비어도 번역이 있을 수 있다.
+    auto localized = Text::Localized(PatternTextId, PatternTextRevision, "");
+    REQUIRE(localized);
+    CHECK(!localized.Value().IsEmpty());
+    // Format·숫자 이력은 푼 결과를 모른다.
+    CHECK(!Text::Format(Text::FromValue("{Name}"), {{"Name", Text::FromValue("")}}).IsEmpty());
+    CHECK(!Text::Integer(0).IsEmpty());
 }
 
 } // namespace text_tests_file

@@ -1,0 +1,800 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/FieldNotifications.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/PropertyPath.h>
+#include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
+#include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptWorldModule.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <ScriptWorld/ScriptableComponent.generated.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+#include <stdio.h>
+#include <string.h>
+
+// ScriptWorld 시험이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1c): World 서비스가
+// 바깥 창의 session을 묶고 스크립트 자리 넷을 채우면, Sparks Actor·Sparks component
+// (ScriptableComponent 파생)의 hook이 World Spawn·Tick·파괴에서 돌고, 정지한 Start가 재개 단계 뒤
+// CompleteExternalStart로 Tick 보류를 푼다. pause 미룸·단일 스텝, 정지 중 재활성화(관찰자
+// 재진입), Start 보류 중 Shutdown, Sparks subobject 동시 파괴, 묶기·풀기 오류, 초기화 실패 뒤 다시
+// 묶기, 편집 World 제외, 수명 진입 안 모듈 더하기 거부, VM 프레임 수를 본다.
+using namespace rocks;
+using namespace rocks::test::script_runtime;
+namespace script_world_tests_file {
+
+namespace {
+
+constexpr usize SchemaBytes = 1024;
+constexpr double Frame = 1.0 / 60.0;
+
+constexpr StringView SchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
+] })";
+
+// Trace는 hook 순서의 십진 기록이다: Awake 1, Enable 2, Start 3(정지 뒤 4), Disable 5, Destroy 6.
+// Mover의 Start hook 자리는 정지할 수 있는 Hold로 바꾼다(SL Start는 준비 대기만 기다린다 — 모사).
+constexpr StringView Program = R"(open class Mover : Actor {
+    var Trace: int = 0;
+    var Ticks: int = 0;
+    var WaitStart = false;
+    var WaitFixed = false;
+    var WaitDelay = false;
+
+    on Awake() {
+        Trace = Trace * 10 + 1;
+    }
+
+    on Enable() {
+        Trace = Trace * 10 + 2;
+    }
+
+    on Start() {
+        Trace = Trace * 10 + 3;
+    }
+
+    async fn Hold() {
+        Trace = Trace * 10 + 3;
+        if (WaitStart) {
+            await NextTick();
+            Trace = Trace * 10 + 4;
+        }
+        if (WaitFixed) {
+            await NextFixedTick();
+            Trace = Trace * 10 + 4;
+        }
+        if (WaitDelay) {
+            await Delay(0.001, Clock.Game);
+            Trace = Trace * 10 + 4;
+        }
+    }
+
+    on Tick() {
+        Ticks = Ticks + 1;
+    }
+
+    on Disable() {
+        Trace = Trace * 10 + 5;
+    }
+
+    on Destroy() {
+        Trace = Trace * 10 + 6;
+    }
+}
+
+class Spinner : ScriptableComponent {
+    var Trace: int = 0;
+    var Ticks: int = 0;
+
+    on Awake() {
+        Trace = Trace * 10 + 1;
+    }
+
+    on Enable() {
+        Trace = Trace * 10 + 2;
+    }
+
+    on Start() {
+        Trace = Trace * 10 + 3;
+    }
+
+    on Tick() {
+        Ticks = Ticks + 1;
+    }
+
+    on Disable() {
+        Trace = Trace * 10 + 5;
+    }
+
+    on Destroy() {
+        Trace = Trace * 10 + 6;
+    }
+}
+
+class Rig : Actor {
+    let Part = Spinner();
+}
+
+class Pacer : ScriptableComponent {
+    @tick(Phase: PreRender)
+    on Tick() {
+    }
+}
+
+class PacedRig : Actor {
+    let Part = Pacer();
+    var Ticks: int = 0;
+
+    @tick(Phase: PostPhysics, Interval: 0.05, Priority: 3)
+    on Tick() {
+        Ticks = Ticks + 1;
+    }
+}
+)";
+
+constexpr TypeId MoverType{0, 0x701};
+constexpr TypeId SpinnerType{0, 0x702};
+constexpr TypeId RigType{0, 0x703};
+constexpr Guid TraceId{0, 0x711};
+constexpr Guid TicksId{0, 0x712};
+constexpr Guid WaitStartId{0, 0x713};
+constexpr Guid WaitFixedId{0, 0x714};
+constexpr Guid WaitDelayId{0, 0x715};
+constexpr Guid SpinnerTraceId{0, 0x721};
+constexpr Guid SpinnerTicksId{0, 0x722};
+constexpr Guid PartId{0, 0x731};
+constexpr TypeId PacedRigType{0, 0x705};
+constexpr Guid PacedTicksId{0, 0x741};
+constexpr Guid PacedPartId{0, 0x742};
+
+constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Mover", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Spinner", "id": "00000000000000000000000000000702", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Rig", "id": "00000000000000000000000000000703", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Trace", "id": "00000000000000000000000000000711", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.Ticks", "id": "00000000000000000000000000000712", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.WaitStart", "id": "00000000000000000000000000000713", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.WaitFixed", "id": "00000000000000000000000000000714", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Mover.WaitDelay", "id": "00000000000000000000000000000715", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Spinner.Trace", "id": "00000000000000000000000000000721", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Spinner.Ticks", "id": "00000000000000000000000000000722", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Part", "id": "00000000000000000000000000000731", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Pacer", "id": "00000000000000000000000000000704", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.PacedRig", "id": "00000000000000000000000000000705", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.PacedRig.Ticks", "id": "00000000000000000000000000000741", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.PacedRig.Part", "id": "00000000000000000000000000000742", "aliases": [], "retired": false }
+] })json";
+
+// Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
+// 시험마다 비워 쓴다.
+class WarningCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 32;
+    static constexpr usize TextBytes = 256;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level < LogLevel::Warning || count == MaxRecords) {
+            return Result<void>::Success();
+        }
+
+        char (&out)[TextBytes] = messages[count++];
+        const usize bytes =
+            event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
+        memcpy(out, event.message.Data(), bytes);
+        out[bytes] = 0;
+        return Result<void>::Success();
+    }
+
+    bool Contains(StringView fragment) const noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (StringView(messages[index]).Find(fragment, StringComparison::CaseSensitive) !=
+                StringView::NotFound) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    char messages[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+WarningCapture CapturedWarnings;
+
+// Manual 모드 LogSystem을 시작하고 CapturedWarnings를 붙인다(앞 시험이 버린 기록의 알림은 버리는
+// 설치 하나로 먼저 소비한다).
+struct StartedLogs {
+    StartedLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        CapturedWarnings.count = 0;
+        if (!logs.Start() || !logs.AddSink(CapturedWarnings)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    SystemAllocator allocator;
+    LogSystem logs;
+};
+
+// 시험 동안 StartedLogs를 설치한다. Pump 뒤에 본다.
+struct Logs : StartedLogs {
+    Logs() noexcept : installed(logs) {
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return CapturedWarnings.count;
+    }
+
+    bool Contains(StringView fragment) noexcept {
+        (void)logs.Pump();
+        return CapturedWarnings.Contains(fragment);
+    }
+
+    LogInstallScope installed;
+};
+
+// 바깥 계층 창: ScriptSession 키에 context(session)를 돌려준다.
+void* FindSession(const void* context, SubsystemKey key) noexcept {
+    return key == SubsystemKeyOf<ScriptSession>() ? const_cast<void*>(context) : nullptr;
+}
+
+// 초기화가 늘 실패하는 Subsystem이다(World 초기화 되돌리기).
+class FailingSubsystem final : public WorldSubsystem {
+public:
+    FailingSubsystem() noexcept = default;
+
+    Result<void> Initialize(World&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+};
+
+const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
+
+// 타입·컴파일·session과 World 한 벌이다. 소멸은 소유 순서(계약)를 따른다: Shutdown → EndWorld →
+// World 소멸 → session → 타입.
+struct Fixture {
+    Fixture() noexcept
+        : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
+          session(allocator), reason(allocator) {
+        prepared = Prepare();
+    }
+
+    ~Fixture() {
+        Retire(world);
+        Retire(other);
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    bool Prepare() noexcept {
+        if (!RegisterWorldTypes(modules) || !RegisterScriptWorldTypes(modules) ||
+            !ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema)) {
+            return false;
+        }
+
+        module = compiled.Build(schema.View(), Program, "Main.spark", Manifest);
+        if (module == nullptr) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        auto& hooks = const_cast<sparks::BytecodeModule*>(module)->hooks;
+        const sparks::BytecodeClass& mover = module->classes[ClassNamed(*module, "Mover")];
+        for (uint32 hook = mover.firstHook; hook < mover.firstHook + mover.hookCount; ++hook) {
+            if (hooks[hook].kind == sparks::BytecodeHookKind::Start) {
+                hooks[hook].function = FunctionNamed(*module, "Mover.Hold");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // World 하나를 만든다(창은 이 fixture의 session을 돌려준다 — withSession 거짓이면 창 없음).
+    UniquePtr<World> Make(uint64 context, Span<const WorldSubsystemType> subsystems = ScriptOnly,
+                          WorldKind kind = WorldKind::Game, bool withSession = true) noexcept {
+        WorldDesc desc;
+        desc.name = "Script";
+        desc.context = {0x53435257ull, context};
+        desc.timeStep = {Frame, 0.25, 8};
+        desc.subsystems = subsystems;
+        desc.kind = kind;
+        if (withSession) {
+            desc.outerSubsystems = {&FindSession, &session};
+        }
+
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        return created ? Move(created.Value()) : UniquePtr<World>();
+    }
+
+    // 모듈을 더하고 World를 만들어 시작한다.
+    bool Start() noexcept {
+        if (!session.AddModule(*module, reason)) {
+            return FailWith("module", reason.View());
+        }
+
+        world = Make(1);
+        return world && world->Initialize() && world->BeginPlay();
+    }
+
+    // 소유 순서대로 World를 끝낸다(Shutdown → EndWorld → 소멸).
+    void Retire(UniquePtr<World>& target) noexcept {
+        if (!target) {
+            return;
+        }
+
+        CHECK(target->Shutdown().IsOk());
+        if (session.BoundWorld() == target.Get()) {
+            CHECK(session.EndWorld(*target).IsOk());
+        }
+
+        target.Reset();
+    }
+
+    bool Tick() noexcept {
+        return world->Tick(Frame).IsOk();
+    }
+
+    Result<int64> ReadInt(ObjectHandle object, Guid id) noexcept {
+        FieldValue value(allocator);
+        const PathStep step{id};
+        if (auto read = PathRead(world->Objects(), world->Access(), object,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value);
+            !read) {
+            return Result<int64>::Failure(read.Error());
+        }
+
+        return Result<int64>::Success(value.signedInteger);
+    }
+
+    bool IntIs(ObjectHandle object, Guid id, int64 expected) noexcept {
+        auto read = ReadInt(object, id);
+        if (!read) {
+            return FailWith("read", ErrorCodeName(read.Error()));
+        }
+
+        if (read.Value() != expected) {
+            char text[64];
+            snprintf(text, sizeof(text), "actual %lld", static_cast<long long>(read.Value()));
+            return FailWith("value", StringView(text));
+        }
+
+        return true;
+    }
+
+    Result<void> WriteBool(ObjectHandle object, Guid id, bool flag) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Bool;
+        value.boolean = flag;
+        const PathStep step{id};
+        return PathWrite(world->Objects(), world->Access(), object,
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value);
+    }
+
+    // Start가 정지하는 Mover를 만든다(flag를 FinishSpawning 전에 켠다).
+    Result<ObjectHandle> SpawnWaiting(Guid flag) noexcept {
+        auto actor = world->SpawnActorDeferred(MoverType);
+        if (!actor) {
+            return actor;
+        }
+
+        if (auto written = WriteBool(actor.Value(), flag, true); !written) {
+            return Result<ObjectHandle>::Failure(written.Error());
+        }
+
+        if (auto finished = world->FinishSpawning(actor.Value()); !finished) {
+            return Result<ObjectHandle>::Failure(finished.Error());
+        }
+
+        return actor;
+    }
+
+    uint64 VmFrame() noexcept {
+        return session.Runtime() != nullptr ? session.Runtime()->Session().Frame() : 0;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    StringBuilder<SchemaBytes> schema;
+    Compiled compiled;
+    const sparks::BytecodeModule* module = nullptr;
+    ScriptSession session;
+    StringBuilder<256> reason;
+    UniquePtr<World> world;
+    UniquePtr<World> other;
+    bool prepared = false;
+};
+
+} // namespace
+
+// Sparks Actor와 Sparks component의 hook이 World Spawn·Tick·파괴에서 돈다. 묶기 전에 넣은 모듈은
+// 묶을 때 등록된다.
+TEST(ScriptWorld_HookOrder) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.session.AddModule(*fixture.module, fixture.reason));
+    CHECK(fixture.session.ModuleCount() == 1);
+    CHECK(fixture.session.Runtime() == nullptr);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(fixture.session.Runtime() != nullptr);
+    CHECK(fixture.session.BoundWorld() == &world);
+    CHECK(fixture.session.Runtime()->ClassCount() == 5);
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActor(MoverType);
+    REQUIRE(actor);
+    auto part = world.AddComponent(actor.Value(), SpinnerType);
+    REQUIRE(part);
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 12));
+    CHECK(fixture.IntIs(part.Value(), SpinnerTraceId, 12));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    CHECK(fixture.IntIs(part.Value(), SpinnerTraceId, 123));
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 1));
+    CHECK(fixture.IntIs(part.Value(), SpinnerTicksId, 1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 2));
+    CHECK(fixture.IntIs(part.Value(), SpinnerTicksId, 2));
+    REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(fixture.Tick());
+    // 파괴 뒤 instance가 떨어져 경로 읽기는 Destroyed다(hook이 돈 것은 경고 없음으로 본다).
+    CHECK(!fixture.ReadInt(actor.Value(), TraceId).IsOk());
+    CHECK(logs.Warnings() == 0);
+}
+
+// 정지하는 Start: Tick 보류 → ScriptResume 재개·Settle → 관찰자 → CompleteExternalStart → Tick.
+TEST(ScriptWorld_PendingStartHoldsTick) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto actor = fixture.SpawnWaiting(WaitStartId);
+    REQUIRE(actor);
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 12));
+    // Start의 NextTick은 같은 프레임 재개 단계에서 풀리지 않는다(다음 프레임 — SL 6.1절).
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 0));
+    // 다음 프레임 재개 단계(PostPhysics 시작)에서 끝나 보류가 풀린다 — 그 프레임 PrePhysics Tick은
+    // 지났으므로 Tick은 그다음 프레임부터다.
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 1234));
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 고정 step 대기의 Start는 같은 프레임 ScriptFixedResume의 FixedStep·Settle로 끝난다(Start 뒤 첫
+// 고정 tick이 "다음 고정 tick"이다). 그 프레임 PrePhysics Tick은 이미 지나 Tick은 다음
+// 프레임부터다.
+TEST(ScriptWorld_FixedStartResumesInFixedStage) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto actor = fixture.SpawnWaiting(WaitFixedId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 1234));
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 재개 단계 앞에서 등록한 짧은 양수 Delay도 같은 프레임에 풀리지 않는다(등록 프레임 뒤 첫 재개
+// 단계 — SL 6.1절, 프레임 dt가 기한보다 길어도).
+TEST(ScriptWorld_ShortDelayWaitsOneFrame) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto actor = fixture.SpawnWaiting(WaitDelayId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 1234));
+    CHECK(logs.Warnings() == 0);
+}
+
+// pause 중에는 프레임이 올라도 NextTick이 풀리지 않고 해제 다음 프레임에 풀린다. 미룬 Start
+// (ScriptInput)의 NextFixedTick은 그 프레임 첫 고정 step에서 풀린다.
+TEST(ScriptWorld_PausedWaitsAndDeferredFixedStart) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = fixture.SpawnWaiting(WaitStartId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    world.SetPaused(true);
+    const uint64 frame = fixture.VmFrame();
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.VmFrame() == frame + 2);
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    auto fixed = fixture.SpawnWaiting(WaitFixedId);
+    REQUIRE(fixed);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(fixed.Value(), TraceId, 12));
+    world.SetPaused(false);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 1234));
+    CHECK(fixture.IntIs(fixed.Value(), TraceId, 1234));
+    CHECK(logs.Warnings() == 0);
+}
+
+// pause 중 Spawn한 Start는 미뤄지고 pause를 풀면 다음 프레임 ScriptInput에서 돈다. pause 중 단일
+// 스텝 프레임은 그 프레임에 돈다.
+TEST(ScriptWorld_PausedStartDeferred) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    world.SetPaused(true);
+    auto actor = world.SpawnActor(MoverType);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 12));
+    world.SetPaused(false);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 1));
+
+    world.SetPaused(true);
+    auto stepped = world.SpawnActor(MoverType);
+    REQUIRE(stepped);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(stepped.Value(), TraceId, 12));
+    REQUIRE(world.Clock().RequestSingleStep());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(stepped.Value(), TraceId, 123));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 정지 중 비활성화 → 재활성화(Start가 바로 끝남): Enable 진입 끝 관찰자가 World EnableActor 안에서
+// CompleteExternalStart를 부르고 Tick이 돈다.
+TEST(ScriptWorld_ReenableCompletesStartInsideEnable) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = fixture.SpawnWaiting(WaitStartId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [](Actor& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 1235));
+    REQUIRE(fixture.WriteBool(actor.Value(), WaitStartId, false));
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [](Actor& value) noexcept { return value.SetEnabled(true); }));
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123523));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TicksId, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// Start 보류 중 Shutdown은 오류·경고 없이 끝나고 EndWorld가 성공한다.
+TEST(ScriptWorld_ShutdownWhileStartHeld) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    auto actor = fixture.SpawnWaiting(WaitStartId);
+    REQUIRE(actor);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(actor.Value(), TraceId, 123));
+    REQUIRE(fixture.world->Shutdown());
+    REQUIRE(fixture.session.EndWorld(*fixture.world));
+    CHECK(fixture.session.Runtime() == nullptr);
+    CHECK(fixture.session.BoundWorld() == nullptr);
+    fixture.world.Reset();
+    CHECK(logs.Warnings() == 0);
+}
+
+// Sparks Actor와 그 Sparks component subobject를 함께 파괴해도 Component 필드 비우기가 경고하지
+// 않는다(b1b 넘김 항목 — instance를 뗀 뒤의 Destroyed).
+TEST(ScriptWorld_SparksSubobjectDestroyedWithOwner) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto rig = world.SpawnActor(RigType);
+    REQUIRE(rig);
+    FieldValue part(fixture.allocator);
+    const PathStep step{PartId};
+    REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
+                     PropertyPath{Span<const PathStep>(&step, 1)}, part));
+    const ObjectHandle spinner = part.reference;
+    REQUIRE(!spinner.IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(spinner, SpinnerTraceId, 123));
+    CHECK(fixture.IntIs(spinner, SpinnerTicksId, 1));
+    REQUIRE(world.DestroyActor(rig.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!logs.Contains("Could not clear the actor fields"));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 묶기·풀기 오류: session 없는 World NotFound, 묶인 session 다시 묶기 InvalidArgument, Shutdown 전
+// EndWorld WrongContext, 다른 World EndWorld InvalidArgument.
+TEST(ScriptWorld_BindErrors) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    {
+        UniquePtr<World> lonely = fixture.Make(3, ScriptOnly, WorldKind::Game, false);
+        REQUIRE(lonely);
+        CHECK(lonely->Initialize().Error() == ErrorCode::NotFound);
+        CHECK(fixture.session.Runtime() == nullptr);
+    }
+
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    fixture.other = fixture.Make(2);
+    REQUIRE(fixture.other);
+    CHECK(fixture.other->Initialize().Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.session.BoundWorld() == &world);
+    CHECK(fixture.session.EndWorld(world).Error() == ErrorCode::WrongContext);
+    CHECK(fixture.session.EndWorld(*fixture.other).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.session.Runtime() != nullptr);
+    CHECK(logs.Contains("give no script session"));
+    CHECK(logs.Contains("already bound"));
+    CHECK(logs.Contains("before World"));
+}
+
+// 뒤 Subsystem 실패로 World 초기화가 실패해도 묶음이 남고, Shutdown → EndWorld 뒤 새 World에
+// 다시 묶인다.
+TEST(ScriptWorld_InitializeFailureRebinds) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.session.AddModule(*fixture.module, fixture.reason));
+    static const SubsystemKey needsScript[] = {SubsystemKeyOf<ScriptWorldSubsystem>()};
+    const WorldSubsystemType failing[] = {
+        ScriptWorldSubsystem::Type(),
+        MakeSubsystemType<WorldSubsystem, FailingSubsystem>("Failing", needsScript)};
+    UniquePtr<World> broken = fixture.Make(2, failing);
+    REQUIRE(broken);
+    CHECK(broken->Initialize().Error() == ErrorCode::Unsupported);
+    CHECK(fixture.session.BoundWorld() == broken.Get());
+    REQUIRE(broken->Shutdown());
+    REQUIRE(fixture.session.EndWorld(*broken));
+    broken.Reset();
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == fixture.world.Get());
+    CHECK(fixture.session.Runtime()->ClassCount() == 5);
+}
+
+// 편집 World에는 서비스가 없다(session을 묶지 않는다).
+TEST(ScriptWorld_EditorWorldHasNoService) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1, ScriptOnly, WorldKind::Editor);
+    REQUIRE(fixture.world);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.world->GetSubsystem<ScriptWorldSubsystem>() == nullptr);
+    CHECK(fixture.session.BoundWorld() == nullptr);
+}
+
+// 수명 진입 안(스크립트 필드 통지 handler — 진입 끝 통지)의 AddModule은 WrongContext다.
+TEST(ScriptWorld_AddModuleInsideEntryRefused) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor(MoverType);
+    REQUIRE(actor);
+    ErrorCode inner = ErrorCode::None;
+    uint32 calls = 0;
+    auto subscribed = world.Objects().TrySubscribe(
+        world.Access(), actor.Value(), NotifyTarget{TicksId},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            ++calls;
+            StringBuilder<128> reason(fixture.allocator);
+            auto added = fixture.session.AddModule(*fixture.module, reason);
+            inner = added ? ErrorCode::None : added.Error();
+        }));
+    REQUIRE(subscribed);
+    REQUIRE(fixture.Tick());
+    CHECK(calls == 1);
+    CHECK(inner == ErrorCode::WrongContext);
+    CHECK(fixture.session.ModuleCount() == 1);
+}
+
+// VM 프레임은 World 프레임마다 하나씩 오른다(보통·pause·Initialized 프레임 — Advance가 프레임마다
+// 정확히 한 번).
+TEST(ScriptWorld_VmFramePerWorldFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.session.AddModule(*fixture.module, fixture.reason));
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const uint64 start = fixture.VmFrame();
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.VmFrame() == start + 1);
+    REQUIRE(world.BeginPlay());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.VmFrame() == start + 2);
+    world.SetPaused(true);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.VmFrame() == start + 4);
+}
+
+// `@tick`(EI3b1d): Sparks Actor는 그 단계·간격·순서로 돌고, Sparks 소유 component(선언 subobject)도
+// 자기 클래스 기본값의 단계를 받는다.
+TEST(ScriptWorld_TickAttributeDefaults) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto rig = world.SpawnActor(PacedRigType);
+    REQUIRE(rig);
+    FieldValue part(fixture.allocator);
+    const PathStep step{PacedPartId};
+    REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
+                     PropertyPath{Span<const PathStep>(&step, 1)}, part));
+    REQUIRE(!part.reference.IsNull());
+    REQUIRE(fixture.Tick()); // Tick 등록은 Start 뒤다
+    auto rigPhase = world.GetTickEffectivePhase(TickPoint{rig.Value(), TickHook::Update});
+    REQUIRE(rigPhase);
+    CHECK(rigPhase.Value() == TickPhase::PostPhysics);
+    auto partPhase = world.GetTickEffectivePhase(TickPoint{part.reference, TickHook::Update});
+    REQUIRE(partPhase);
+    CHECK(partPhase.Value() == TickPhase::PreRender);
+    // 0.05초 간격은 1/60초 프레임 여섯 개(0.1초)에서 매 프레임보다 적게 돈다.
+    constexpr int frames = 6;
+    for (int frame = 0; frame < frames; ++frame) {
+        REQUIRE(fixture.Tick());
+    }
+
+    FieldValue ticks(fixture.allocator);
+    const PathStep ticksStep{PacedTicksId};
+    REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
+                     PropertyPath{Span<const PathStep>(&ticksStep, 1)}, ticks));
+    CHECK(ticks.signedInteger >= 1 && ticks.signedInteger < frames - 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+} // namespace script_world_tests_file

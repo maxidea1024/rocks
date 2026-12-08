@@ -243,9 +243,32 @@ struct BytecodeClass {
     BytecodeStableId baseId{};
 };
 
+// `@tick` Phase 값이다(형식 14 — 엔진 OnTick 단계와 같은 셋, `on Tick`만).
+enum class BytecodeTickPhase : uint8 {
+    PrePhysics,
+    PostPhysics,
+    PreRender,
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept;
+
+// hook 항목의 `@tick` 표지 비트다(형식 14 — 쓴 인자). Tick 계열 hook만 가질 수 있고 Phase는 Tick만
+// 가진다(ScriptRuntime 11장 14절 EI3b1d).
+inline constexpr uint8 BytecodeTickPhaseSet = 1u << 0;
+inline constexpr uint8 BytecodeTickIntervalSet = 1u << 1;
+inline constexpr uint8 BytecodeTickPrioritySet = 1u << 2;
+inline constexpr uint8 BytecodeTickFlagsMask =
+    BytecodeTickPhaseSet | BytecodeTickIntervalSet | BytecodeTickPrioritySet;
+
+// 클래스 hook 하나다. tick* 칸은 `@tick` 인자(형식 14)이고 표지가 없는 칸은 0이다.
 struct BytecodeHook {
     BytecodeHookKind kind = BytecodeHookKind::Awake;
     uint32 function = NoBytecodeIndex;
+    uint8 tickFlags = 0;
+    BytecodeTickPhase tickPhase = BytecodeTickPhase::PrePhysics;
+    double tickInterval = 0.0; // 초(유한한 0 이상)
+    int32 tickPriority = 0;
 };
 
 struct BytecodeHandler {

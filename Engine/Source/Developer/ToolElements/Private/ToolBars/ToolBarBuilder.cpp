@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Menus/MakeCommandAction.h>
 
@@ -126,9 +127,25 @@ void ToolBarBuilder::AddButton(StringView label, VectorImageKey icon, MenuAction
         return;
     }
 
+    // 툴바 블록 문구는 아직 String이다(Docs/Design/Localization 9.2b절 LZ2b3 — LZ2c에서 블록이
+    // Text를 쥔다). 그때까지 action의 툴팁 문구는 원문 문맥으로 풀어 복사한다.
+    String actionToolTip(allocator_);
+    if (toolTip.IsEmpty() && !action.toolTip.IsEmpty()) {
+        auto resolved = ResolveText(action.toolTip, TextContextSnapshot::Source());
+        if (!resolved) {
+            Log::Error(LogToolBarBuilder,
+                       "Toolbar button '{Label}' tool tip could not be resolved: {Error}", label,
+                       ErrorCodeName(resolved.Error()));
+            status_ = Result<void>::Failure(resolved.Error());
+            return;
+        }
+
+        actionToolTip = Move(resolved.Value().value);
+    }
+
     const bool toggle = action.check != MenuCheckKind::None;
     auto block = NewBlock(toggle ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button, label, icon,
-                          toolTip.IsEmpty() ? action.toolTip : toolTip);
+                          toolTip.IsEmpty() ? actionToolTip.View() : toolTip);
     if (!block) {
         return;
     }

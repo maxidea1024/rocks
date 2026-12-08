@@ -606,22 +606,58 @@ Result<Array<uint8>> EncodeObjectRecord(Allocator& allocator, ObjectRegistry& re
     return record.Build();
 }
 
-Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<const Guid> path,
-                            RecordUnit& unit, bool& found) noexcept {
-    found = false;
-    unit = {};
-    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+Result<void> RecordUnitIndex::Open(Span<const uint8> record) noexcept {
+    ready_ = false;
+    record_ = {};
+    for (usize level = 0; level < MaxPropertyPathSteps; ++level) {
+        readers_[level].Reset();
+        spans_[level] = {};
     }
 
-    Span<const uint8> current = record;
-    for (usize step = 0; step < path.Size(); ++step) {
-        auto opened = OpenWalk(scratch, current);
+    if (!record.IsEmpty()) {
+        auto opened = OpenWalk(scratch_, record);
         if (!opened) {
             return Result<void>::Failure(opened.Error());
         }
 
-        auto field = opened.Value().Find(path[step]);
+        readers_[0].Emplace(Move(opened.Value()));
+        spans_[0] = record;
+        ++opened_;
+    }
+
+    record_ = record;
+    ready_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> RecordUnitIndex::Find(Span<const Guid> path, RecordUnit& unit, bool& found) noexcept {
+    found = false;
+    unit = {};
+    if (!ready_ || path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Span<const uint8> current = record_;
+    for (usize step = 0; step < path.Size(); ++step) {
+        // 같은 범위를 이미 열었으면 다시 쓴다(범위는 원본 record 안이라 주소로 같음을 본다).
+        const bool same = readers_[step].HasValue() && spans_[step].Data() == current.Data() &&
+                          spans_[step].Size() == current.Size();
+        if (!same) {
+            auto opened = OpenWalk(scratch_, current);
+            if (!opened) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            readers_[step].Emplace(Move(opened.Value()));
+            spans_[step] = current;
+            ++opened_;
+        }
+
+        auto field = readers_[step]->Find(path[step]);
         if (!field) {
             if (field.Error() == ErrorCode::NotFound) {
                 return Result<void>::Success();
@@ -641,11 +677,32 @@ Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<c
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        // payload는 원본 record 안이라 reader를 버려도 유효하다.
+        // payload는 원본 record 안이다.
         current = field.Value().payload;
     }
 
     return Result<void>::Success();
+}
+
+Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<const Guid> path,
+                            RecordUnit& unit, bool& found) noexcept {
+    found = false;
+    unit = {};
+    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 빈 byte는 Record가 아니다(색인의 "기준 없음" 빈 record와 다르다).
+    if (record.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    RecordUnitIndex index(scratch);
+    if (auto opened = index.Open(record); !opened) {
+        return opened;
+    }
+
+    return index.Find(path, unit, found);
 }
 
 Result<void> ReadKeyedEntries(uint32 wireType, Span<const uint8> payload,

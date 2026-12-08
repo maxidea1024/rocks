@@ -36,8 +36,8 @@ struct ConstraintSoftLimit {
 //
 // 축은 constraint frame 기준이다: 선형 X·Y·Z, Twist = X축 회전, Swing1 = Z축 회전, Swing2 = Y축
 // 회전. linearLimit은 Limited 선형 축이 함께 쓰는 반지름(cm, frame scale을 곱한 값)이다 — Limited
-// 축이 하나면 평면, 둘 이상이면 UE는 원기둥·구다(PH8e2 전에는 축마다 상자 — Warning). 각 한계는
-// 대칭 각도(도, 0–180)다.
+// 축이 하나면 평면, 둘이면 나머지 축 둘레 원기둥, 셋이면 구다(UE와 같다 — 8.4절). 각 한계는 대칭
+// 각도(도, 0–180)다.
 //
 // 사용 예:
 //   ConstraintLimits limits;

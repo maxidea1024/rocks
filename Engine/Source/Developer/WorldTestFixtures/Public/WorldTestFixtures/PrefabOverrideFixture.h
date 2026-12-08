@@ -12,6 +12,7 @@
 #include <Object/ObjectRefMap.h>
 #include <Object/ObjectRefs.h>
 #include <World/Actor.h>
+#include <World/Component.h>
 
 // 프리팹 override spawn 시험 대상이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절 PF4d):
 // - PrefabOverridePoint: 비Atomic struct — 멤버가 단위다.
@@ -94,6 +95,40 @@ public:
     }
 
     ROCKS_PROPERTY() int32 note = 0;
+};
+
+ROCKS_STRUCT(Atomic)
+struct PrefabOverrideEditorAtom {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 a = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) int32 note = 0;
+#endif
+};
+
+ROCKS_CLASS()
+class PrefabOverrideEditorComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // clang-format off
+    explicit PrefabOverrideEditorComponent(Allocator& allocator) noexcept
+        : Component(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+        , editorMarkers(allocator)
+#endif
+    {
+    }
+    // clang-format on
+
+    ROCKS_PROPERTY() int32 value = 0;
+    ROCKS_PROPERTY() PrefabOverrideEditorAtom atom;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) int32 editorValue = 0;
+    // EditorOnly key 단위 Set이다(key 항목 걷어 냄).
+    ROCKS_PROPERTY(EditorOnly) OrderedSet<uint32> editorMarkers;
+#endif
 };
 
 } // namespace rocks::world_fixture

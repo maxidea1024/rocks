@@ -10,6 +10,7 @@
 #include <UiCore/Styles/LabelUnderline.h>
 #include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
+#include <UiFramework/Text/TextTransformPolicy.h>
 
 namespace rocks::ui {
 
@@ -191,6 +192,17 @@ public:
     Result<void> RefreshText(const TextContextSnapshot& context) noexcept;
     // BindText로 묶인 문구가 있으면 참이다.
     bool IsTextBound() const noexcept;
+    // 묶인 글자를 보일 때의 대소문자 변환이다(UE STextBlock::SetTransformPolicy — Docs/Design/
+    // Localization 9.2b절 LZ2b3). 묶인 Text를 풀 때마다 푼 결과에 적용하므로 언어가 바뀌어도
+    // 유지된다. 묶이지 않은 글자(SetShapedText로 직접 준 글자)에는 적용하지 않는다 — 다음
+    // BindText부터 적용된다. 묶여 있으면 BindText처럼 바로 다시 셰이핑한다(붙은 호스트에 문맥이
+    // 있으면 그 문맥, 아니면 잠정 — 트리 밖 레이블은 owner가 다시 RefreshText를 불러야 한다). 오류:
+    // BindText와 같다 — 셰이핑 실패면 이전 정책과 이전 글자를 그대로 둔다.
+    //
+    // 사용 예:
+    //   (void)heading->SetTransformPolicy(TextTransformPolicy::ToUpper);
+    Result<void> SetTransformPolicy(TextTransformPolicy policy) noexcept;
+    TextTransformPolicy GetTransformPolicy() const noexcept;
 
 protected:
     void ApplyTextContext(const UiHostServices& host) noexcept override;
@@ -200,6 +212,9 @@ private:
     // context로 푼 글자(또는 원문 패턴)를 보이게 되면 참이다 — 셰이핑 실패나 보일 패턴이 없는
     // 해석 실패면 거짓이고 레이블은 이전 글자를 가진다.
     Result<void> ShapeBound(const TextContextSnapshot& context, bool force, bool& shown) noexcept;
+    // 붙은 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로 잠정 셰이핑하고 보이게 되면
+    // 잠정 표시와 적용 기록을 맞춘다(BindText·SetTransformPolicy 공용).
+    Result<void> ShapeBoundForHost(bool force, bool& shown) noexcept;
 
     // 말줄임 표지 하나의 자리다(줄 번호와 x).
     struct MarkerPlace {
@@ -277,6 +292,8 @@ private:
     Text boundText_;
     SharedPtr<TextShaper> boundShaper_;
     FontStyle boundStyle_{};
+    // 묶인 글자를 보일 때의 대소문자 변환이다.
+    TextTransformPolicy transformPolicy_ = TextTransformPolicy::None;
     // 묶인 문구를 셰이핑하는 동안 참이다(그동안의 SetShapedText는 묶음을 풀지 않는다).
     bool shapingBound_ = false;
     // 원문 문맥으로 잠정 셰이핑한 뒤 아직 호스트(또는 owner) 문맥으로 풀지 않았으면 참이다(그

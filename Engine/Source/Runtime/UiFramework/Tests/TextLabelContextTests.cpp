@@ -13,6 +13,9 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -24,7 +27,8 @@
 // SetShapedText가 묶음을 풂, 트리 밖 레이블의 RefreshText, Application 공급자와 기본 공급자,
 // 부모 아래·다른 앱으로 옮긴 레이블, Application 소멸, 문맥 없는 호스트에서 묶인 레이블을 재거나
 // 잠정 글자를 그리면 Fatal. 같은 글자 다시 묶기·평문 레이블·ResolveDisplayText(9.2b절 — LZ2b1),
-// 접근성·툴팁 문구를 질의 때 그 창의 언어로 풂(LZ2b2).
+// 접근성·툴팁 문구를 질의 때 그 창의 언어로 풂(LZ2b2), 메뉴 글자가 창의 언어를 따름·변환
+// 정책(LZ2b3).
 
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
@@ -41,6 +45,9 @@ constexpr TextId GreetingId{0x4C5A3241544C4231ULL, 1};
 constexpr uint64 GreetingRevision = 3;
 constexpr char GreetingSource[] = "Hello";
 constexpr char GreetingGerman[] = "Hallo";
+constexpr char GreetingSourceUpper[] = "HELLO";
+constexpr char GreetingGermanUpper[] = "HALLO";
+constexpr char GreetingGermanLower[] = "hallo";
 constexpr float ClusterAdvance = 8.0f;
 constexpr Vec2 ContextViewport{200, 40};
 // 해석 깊이 한도를 넘기는 Format 겹침 수다(겹침마다 깊이가 적어도 1 는다).
@@ -100,12 +107,18 @@ public:
                              const FontStyle& style) noexcept override {
         ++styledShapes;
         lastStyle = style;
+        if (failStyled) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
         return ShapeFixed(allocator_, label, resolved, style.size);
     }
 
     uint32 plainShapes = 0;
     uint32 styledShapes = 0;
     FontStyle lastStyle{};
+    // 참이면 ShapeStyled가 실패한다(셰이핑 실패 복원 시험).
+    bool failStyled = false;
 
 private:
     Allocator& allocator_;
@@ -215,6 +228,21 @@ const UiHostServices& HostOf(const Element& element) noexcept {
     }
 
     return *host;
+}
+
+// element 아래(자신 포함) 첫 TextLabel이다(없으면 null).
+TextLabel* FindLabel(Element& element) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (TextLabel* found = FindLabel(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 constexpr char ContextProbeMode[] = "ui-text-label-context-fatal";
@@ -915,6 +943,108 @@ TEST(UiFramework_ResolveFailureShowsTheSourcePattern) {
     REQUIRE(!again);
     CHECK(again.Error() == ErrorCode::CapacityExceeded);
     CHECK(shaper.Value()->styledShapes == 1);
+}
+
+TEST(UiFramework_TransformPolicyAppliesToEveryResolution) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(label.Value()->GetTransformPolicy() == TextTransformPolicy::None);
+
+    // 묶인 뒤 바꾸면 바로 다시 셰이핑한다.
+    REQUIRE(label.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper));
+    CHECK(label.Value()->GetText() == StringView(GreetingSourceUpper));
+    CHECK(shaper.Value()->styledShapes == 2);
+    // 같은 정책은 아무것도 하지 않는다.
+    REQUIRE(label.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper));
+    CHECK(shaper.Value()->styledShapes == 2);
+
+    // 언어가 바뀌어 다시 풀어도 대문자다.
+    provider.Set(GermanContext());
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(label.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label.Value()->GetText() == StringView(GreetingGermanUpper));
+    REQUIRE(label.Value()->SetTransformPolicy(TextTransformPolicy::ToLower));
+    CHECK(label.Value()->GetText() == StringView(GreetingGermanLower));
+    // 같은 글자로 다시 묶어도 정책이 남는다(셰이핑 생략).
+    const uint32 shapes = shaper.Value()->styledShapes;
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    CHECK(label.Value()->GetText() == StringView(GreetingGermanLower));
+    CHECK(shaper.Value()->styledShapes == shapes);
+
+    // 셰이핑에 실패하면 이전 정책과 이전 글자를 둔다.
+    shaper.Value()->failStyled = true;
+    auto failed = label.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::Unsupported);
+    CHECK(label.Value()->GetTransformPolicy() == TextTransformPolicy::ToLower);
+    CHECK(label.Value()->GetText() == StringView(GreetingGermanLower));
+    shaper.Value()->failStyled = false;
+
+    // 묶이지 않은 글자에는 적용하지 않는다(다음 BindText부터).
+    auto plain = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(plain);
+    REQUIRE(shaper.Value()->Shape(*plain.Value(), Text::FromValue("Plain"), 10.0f));
+    REQUIRE(plain.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper));
+    CHECK(plain.Value()->GetText() == StringView("Plain"));
+}
+
+TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto widget = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && widget);
+    const SharedPtr<TextShaper> menuShaper = shaper.Value();
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    auto context = SharedPtr<MenuContext>::TryMake(
+        allocator, allocator, app,
+        MenuLabelFactory::CreateLambda(
+            [&allocator, menuShaper](const Text& text, const FontStyle& font) noexcept {
+                return MakeStyledLabel(allocator, menuShaper, text, font);
+            }));
+    REQUIRE(context);
+
+    // 묶음 제목 · 항목(툴팁) · 위젯 줄이다. 빈 제목은 두지 않는다.
+    MenuBuilder menu(context.Value(), nullptr);
+    menu.BeginSection(Text::FromValue(""));
+    menu.BeginSection(Greeting());
+    menu.AddEntry(Greeting(), {.toolTip = Greeting()});
+    menu.AddWidget(Greeting(), widget.Value());
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->ChildCount() == 3);
+    TextLabel* heading = FindLabel(*panel.Value()->ChildAt(0));
+    auto* row = StaticElementCast<MenuRow>(panel.Value()->ChildAt(1));
+    TextLabel* caption = FindLabel(*panel.Value()->ChildAt(2));
+    REQUIRE(heading && caption);
+    CHECK(heading->IsTextBound() && caption->IsTextBound());
+    CHECK(heading->GetText() == StringView(GreetingSourceUpper));
+
+    // 언어가 바뀌면 메뉴를 다시 짓지 않아도 다음 측정이 새 언어로 푼다(제목은 대문자 유지).
+    app.SetRoot(panel.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(heading->GetText() == StringView(GreetingGermanUpper));
+    CHECK(row->LabelText() == StringView(GreetingGerman));
+    CHECK(caption->GetText() == StringView(GreetingGerman));
+
+    // 항목 툴팁은 문구를 쥐고 열 때 묶는다.
+    REQUIRE(row->HasToolTip());
+    auto tip = row->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = FindLabel(*tip.Value());
+    REQUIRE(tipLabel);
+    CHECK(tipLabel->IsTextBound());
+    REQUIRE(tipLabel->RefreshText(GermanContext()));
+    CHECK(tipLabel->GetText() == StringView(GreetingGerman));
 }
 
 TEST(UiFramework_HostWithoutProviderKeepsUnboundLabels) {

@@ -1,6 +1,6 @@
 # Rocks 물리 어댑터 경계: Jolt 좌표·단위 변환 계약
 
-기준일: 2026-12-08, 개정 7. 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
+기준일: 2026-12-08, 개정 8. 개정 8: 반경 선형 한계·선형 soft 규칙 추적 수정(10.10절 — 물리 모듈 PH8e2). 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
 
 이 문서는 Rocks 물리 모듈이 Jolt Physics와 주고받는 값의 좌표·방향·단위 변환 계약과 Jolt 라이브러리 반입 방식을 정한다. 물리 모듈(CR16)과 어댑터는 구현되지 않았다. 상태 표기는 **설계**(이 문서가 정한 계약, 코드 없음), **확인**(고정 판 소스·문서로 확인함, 근거 경로·행은 8절), **미확인**(남은 검증 항목)이다. Jolt 경로는 `Jolt/`(원본 저장소의 라이브러리 폴더) 기준, UE 경로는 `Engine/Source/Runtime/` 기준이다.
 
@@ -301,6 +301,18 @@ UE soft 각 한계는 Limited swing·twist가 한계를 넘은 각에 거는 가
 - 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상과 무관).
 - 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `PhysicsConstraintSoftLimitTests.cpp` 7개 — 정적 처짐(twist max·min, swing 한 축 max·min·두 축, 한계 + τ / (I·k) 0.01 rad 안, 구속 토크 = spring 토크 3% 안, 근사 Warning 없음), 진동 반주기 π/√k(두 강성), 강성 경계 양쪽(ωdt ≈ 2.9 soft·3.3 hard), UE 기본 값은 멈춤(질량 중심·팔 50 cm 진자), 감쇠만 있는 damper. Jolt 연결 시험 4개도 그대로 통과했다.
 - 판을 올릴 때: upstream에 회전 한계 spring이 생기면 수정을 지우고 그 API로 바꾼다(λ 양쪽 규칙은 따로 확인).
+
+### 10.10 추적 가능한 수정: 반경 선형 한계·선형 soft 규칙(2026-12-08)
+
+UE는 Limited 선형 축이 셋이면 구, 둘이면 나머지 축 둘레 원기둥으로 한계를 건다(변위 방향 축 하나에 한계 — `CH/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:434–473, 640–705`). Jolt `SixDOFConstraint` 선형 한계는 축마다 상자라 반경 part를 더했고, 선형 한계 spring 규칙을 soft 각 한계(10.9절)와 맞췄다(물리 모듈 8.4절 PH8e2, `ThirdParty.json` `modifications` 2개 파일 + `Rocks.patch`).
+
+- `SixDOFConstraint::SetRadialTranslationLimit(mask)`: 2·3개 선형 축(bit 0 = X — 한계는 대칭이고 같은 값 L, 먼저 넣는다 — assert)이 반경 한계 하나다. 그 축들은 축별 한계 part를 쓰지 않고 `mRadialConstraintPart`를 쓴다: 변위 u를 그 축들에 사영한 p, 축 n = p/|p|, |p| ≥ L일 때 활성, C = |p| − L. hard는 λ ∈ [−∞, 0](body 2를 안으로 당기기만 — 축별 max 쪽과 같은 부호)이고 위치 단계에서 그때의 |p| − L을 그때의 n으로 보정한다. soft는 가장 낮은 축 spring, λ 양쪽, 위치 보정 없음. warm start(축이 바뀌어도 앞 step λ를 새 n에 준다 — Jolt 축별 part와 같은 방식)·`SaveState`·`ResetWarmStart`·`GetTotalWorldSpaceImpulse`(λ·n)에 들어간다. mask가 바뀌면 축별·반경 part를 끈다(warm start 초기화). motor·마찰은 축별 그대로다. Jolt settings 직렬화에는 넣지 않았다(장면은 만든 뒤와 한계를 바꿀 때 `SetTranslationLimits` 다음에 넣는다).
+- 선형 한계 spring(축별·반경): `IsSoftTranslationLimit` — 고정 축이 아니고 강성이나 감쇠가 있고 ωdt < π(ω² = 가속도 방식 강성, (2π·주파수)², `StiffnessAndDamping`은 강성 / 축 유효 질량)면 soft. soft는 motor setup(감쇠만 있는 spring은 damper — Jolt 원래 limit setup은 강성 0을 hard로 둔다), λ 양쪽(Jolt 원래는 한쪽), 위치 보정 없음(Jolt 원래는 강성 > 0 축만 뺐다). 판정은 `SetupVelocityConstraint`가 step마다 `mSoftTranslationLimits`·`mSoftRadialLimit`에 두고 속도·위치 단계가 같은 값을 쓴다. ωdt ≥ π는 hard다(정적 처짐이 하중 가속도 × dt²/π² 아래 — 10.9절과 같은 이유). 이 규칙으로 soft 강성은 π²/dt² 아래라 유효 질량을 곱해도 float가 넘치지 않고, 아주 큰 감쇠가 넘치면 softness 0 — 그 step 동안 축 속도를 묶는 구속이 된다(NaN 없음). `mHasSpringLimits`(점 구속을 쓸지)는 감쇠만 있는 spring도 센다.
+- Jolt 원래 거동이 바뀐다: 선형 soft 한계 λ가 양쪽, 감쇠만 있는 spring이 damper, 아주 단단한 spring과 고정 축 spring이 hard. Rocks만 이 판을 쓴다.
+- 디버그 그리기(`DrawConstraintLimits`)는 반경 한계도 축별 상자로 그린다. 반경 mask는 설정 값이라 `SaveState`에 넣지 않는다.
+- 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상과 무관).
+- 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `PhysicsConstraintRadialLimitTests.cpp` 9개 — 구(대각·X·XY 대각 하중이 반지름 L 0.05 cm 안, 구속 힘 = 하중 3% 안·반대 방향, 근사 Warning 없음), 원기둥(세 축 짝 × 나머지 축 Free — 등가속 거리 1% 안·Locked, 경우마다 장면), soft 반경 정적 거리 L + a/(1.5·k)(구·원기둥), 반경 몫 끊김(한계 위에서 하중 절반 문턱 끊김·두 배 견딤), 선형 감쇠만 있는 damper(축별·반경 — v/c 더 가고 멈춤), 선형 강성 경계 양쪽(축별·반경, ωdt ≈ 2.9 soft·3.4 hard), 실행 중 구 → 축별 → 모두 Locked → 원기둥, 원 궤도(반지름 0.1 cm 안, 빠르기 = cos(v·dt/L) 모델 2% 안, 구속 힘 = 구심력), 두 동적 body·팔(frame 점 거리 L + 0.5 cm 안, 질량 중심 속도 1% 안). 시험 고정 장치는 `PhysicsConstraintSoftScene.h`(PH8e1 시험과 같이 쓴다). Jolt 연결 시험 4개도 그대로 통과했다.
+- 판을 올릴 때: upstream에 반경 한계가 생기면 수정을 지우고 그 API로 바꾼다. 선형 spring 규칙은 upstream 거동과 따로 비교한다.
 
 ## 11. 다른 구현 대조: UnrealJolt
 

@@ -79,6 +79,67 @@ uint16 World::ExternalHooksOf(const Object& value) noexcept {
     return ops.lifecycle != nullptr ? static_cast<uint16>(ops.lifecycleHooks) : uint16{0};
 }
 
+void World::ApplyExternalTickDefaults(const Object& value, ObjectHandle object,
+                                      TickSettings& settings) noexcept {
+    // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다.
+    const TypeLease type = value.GetType();
+    const ExternalTickDefaults& defaults = type.Ops().externalInstance.tickDefaults;
+    if (defaults.set == 0) {
+        return;
+    }
+
+    TickSettings changed = settings;
+    if ((defaults.set & ExternalTickPhaseSet) != 0) {
+        switch (defaults.phase) {
+        case ExternalTickPhase::PrePhysics:
+            changed.phase = TickPhase::PrePhysics;
+            break;
+        case ExternalTickPhase::PostPhysics:
+            changed.phase = TickPhase::PostPhysics;
+            break;
+        case ExternalTickPhase::PreRender:
+            changed.phase = TickPhase::PreRender;
+            break;
+        case ExternalTickPhase::Count:
+            platform::Fatal("World read an out-of-range external tick phase");
+        }
+    }
+
+    if ((defaults.set & ExternalTickIntervalSet) != 0) {
+        changed.intervalSeconds = defaults.intervalSeconds;
+    }
+
+    if ((defaults.set & ExternalTickPrioritySet) != 0) {
+        changed.priority = defaults.priority;
+    }
+
+    if (!IsValidTickSettings(changed)) {
+        // 같은 타입은 생성마다 같은 결과라 경고는 타입마다 한 번이다(장부를 못 늘리면 다시 알린다).
+        const TypeId id = type.Schema().id;
+        for (const TypeId& warned : invalidTickDefaultTypes_) {
+            if (warned == id) {
+                return;
+            }
+        }
+
+        static_cast<void>(invalidTickDefaultTypes_.TryPushBack(id));
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Class tick defaults of {Type} (object #{Slot}) do not make valid tick "
+                     "settings (phase {Phase}, interval {Interval}); objects of this type keep "
+                     "their own (phase {OwnPhase}, interval {OwnInterval}) ({Code})",
+                     StringView(type.Schema().toolName.Data(), type.Schema().toolName.Size()),
+                     object.slot, TickPhaseName(changed.phase), changed.intervalSeconds,
+                     TickPhaseName(settings.phase), settings.intervalSeconds,
+                     DiagExternalTickDefaultsInvalid);
+        return;
+    }
+
+    // 직접 쓴다(setter·통지 없음): 생성 경로가 Tick 등록·관찰자보다 앞에서 부르기 때문이다 — 이
+    // 자리(RecordComponent·FinishSpawning 앞)를 지킨다.
+    settings = changed;
+}
+
 const RuntimeExternalInstanceOps* World::ExternalLifecycleOf(const Object& value,
                                                              ExternalLifecycleHook hook) noexcept {
     // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다(TypeRegistry가 객체가

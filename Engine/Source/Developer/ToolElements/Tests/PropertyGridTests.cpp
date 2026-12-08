@@ -89,6 +89,12 @@ public:
     explicit GridTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
     }
 
+    // 메뉴 레이블은 메뉴 양식(굵기·자간)으로 묶인다 — 시험 셰이퍼는 크기만 쓰고 양식은 무시한다.
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
     Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
         TextPersistentView view;
         auto got = text.TryGetPersistentForm(view);

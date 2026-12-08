@@ -561,6 +561,51 @@ TEST(ObjectRecord_FindNestedAndKeyedEntries) {
     CHECK(types.Shutdown());
 }
 
+// 단위 색인(13.7.1절): 한 번 연 Record에서 단위를 여러 번 찾고, 같은 중첩 Record의 형제 멤버는 연
+// reader를 다시 쓴다(연 수로 확인). 결과는 FindRecordUnit과 같다. 빈 record는 "모두 없음", Open
+// 전 찾기는 InvalidArgument다(FindRecordUnit의 빈 byte는 CorruptData).
+TEST(RecordUnitIndex_ReusesOpenedReaders) {
+    SystemAllocator allocator;
+    {
+        const Array<uint8> record = NestedRecord(allocator);
+        RecordUnitIndex index(allocator);
+        RecordUnit unit;
+        bool found = false;
+        const Guid first[] = {FieldRecord, EntityMember};
+        CHECK(index.Find(first, unit, found).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(index.Open(record.View()));
+        CHECK(index.OpenedReaders() == 1);
+        const Guid sibling[] = {FieldRecord, OtherMember};
+        const Guid deep[] = {FieldDeep, DeepMember, EntityMember};
+        const Guid missing[] = {FieldRecord, FieldSoft};
+        const Span<const Guid> paths[] = {first, sibling, deep, first};
+        const usize opened[] = {2, 2, 4, 5};
+        for (usize step = 0; step < 4; ++step) {
+            REQUIRE(index.Find(paths[step], unit, found));
+            CHECK(found);
+            CHECK(index.OpenedReaders() == opened[step]);
+            RecordUnit expected;
+            bool expectedFound = false;
+            REQUIRE(FindRecordUnit(allocator, record.View(), paths[step], expected, expectedFound));
+            CHECK(expectedFound);
+            CHECK(unit.wireType == expected.wireType);
+            CHECK(unit.payload.Data() == expected.payload.Data() &&
+                  unit.payload.Size() == expected.payload.Size());
+        }
+
+        REQUIRE(index.Find(missing, unit, found));
+        CHECK(!found);
+        const Guid notRecord[] = {FieldText, EntityMember};
+        CHECK(index.Find(notRecord, unit, found).Error() == ErrorCode::TypeMismatch);
+        REQUIRE(index.Open({}));
+        REQUIRE(index.Find(first, unit, found));
+        CHECK(!found);
+        CHECK(FindRecordUnit(allocator, {}, first, unit, found).Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // struct Guid 멤버 다시 쓰기: 필드 Record·Record 목록 항목·Optional 안·Map 값·InstancedStruct 배열
 // 원소·InstancedStruct 필드의 대상 struct만 바뀌고(다른 멤버·다른 struct는 그대로), 길이는 같다.
 // 같은 값을 돌려주면 바꾸지 않는다. 인자 오류 InvalidArgument, map 오류는 그대로, 손상 CorruptData.

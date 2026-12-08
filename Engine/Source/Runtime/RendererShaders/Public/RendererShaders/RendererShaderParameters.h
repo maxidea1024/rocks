@@ -157,6 +157,9 @@ struct alignas(16) ForwardLightResources {
     GraphTextureParameter<shader::ShaderTexture2D<>> skyIrradiance;
     // PreintegratedGF(128×32 RG16Unorm — Deferred만 Load bilinear로 읽는다)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
+    // 반사 capture cube array(trilinear clamp — 30.3절 RS7b3, 층 = slot × 6 + face)다. capture가
+    // 없는 장면·capture face view는 1층 검은 배열이다.
+    GraphTextureParameter<shader::ShaderTextureCubeArray<>> reflectionCubeArray;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은

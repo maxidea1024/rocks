@@ -554,24 +554,26 @@ Result<SharedPtr<Element>> OutlinerView::MakeContextMenu() noexcept {
     menu.BeginSection();
     if (!item || item->kind == OutlinerItemKind::World) {
         // World·빈 자리다.
-        menu.AddEntry("Create Folder", {.execute = createFolder()});
+        menu.AddEntry(Text::FromValue("Create Folder"), {.execute = createFolder()});
         if (item) {
             menu.AddSeparator();
-            menu.AddEntry("Expand All", {.execute = expandAll()});
-            menu.AddEntry("Collapse All", {.execute = collapseAll()});
+            menu.AddEntry(Text::FromValue("Expand All"), {.execute = expandAll()});
+            menu.AddEntry(Text::FromValue("Collapse All"), {.execute = collapseAll()});
         }
     } else if (item->kind == OutlinerItemKind::Folder) {
-        menu.AddEntry("Rename", {.execute = rename()}, KeyChord{input::Key::F2});
-        menu.AddEntry("Delete", {.execute = remove()}, KeyChord{input::Key::Delete});
+        menu.AddEntry(Text::FromValue("Rename"), {.execute = rename()}, KeyChord{input::Key::F2});
+        menu.AddEntry(Text::FromValue("Delete"), {.execute = remove()},
+                      KeyChord{input::Key::Delete});
         menu.AddSeparator();
-        menu.AddEntry("Create Sub Folder", {.execute = createFolder()});
-        menu.AddEntry("Expand All", {.execute = expandAll()});
-        menu.AddEntry("Collapse All", {.execute = collapseAll()});
+        menu.AddEntry(Text::FromValue("Create Sub Folder"), {.execute = createFolder()});
+        menu.AddEntry(Text::FromValue("Expand All"), {.execute = expandAll()});
+        menu.AddEntry(Text::FromValue("Collapse All"), {.execute = collapseAll()});
     } else {
-        menu.AddEntry("Rename", {.execute = rename()}, KeyChord{input::Key::F2});
-        menu.AddEntry("Delete", {.execute = remove()}, KeyChord{input::Key::Delete});
+        menu.AddEntry(Text::FromValue("Rename"), {.execute = rename()}, KeyChord{input::Key::F2});
+        menu.AddEntry(Text::FromValue("Delete"), {.execute = remove()},
+                      KeyChord{input::Key::Delete});
         menu.AddSeparator();
-        menu.AddEntry(model_.IsHidden(item->id) ? "Show" : "Hide",
+        menu.AddEntry(Text::FromValue(model_.IsHidden(item->id) ? "Show" : "Hide"),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, key]() noexcept { self->ToggleVisibility(key); })});
     }
@@ -593,13 +595,13 @@ Result<SharedPtr<Element>> OutlinerView::MakeSettingsMenu() noexcept {
     OutlinerView* self = this;
     MenuBuilder menu(context.Value(), settings_.Get());
     menu.BeginSection();
-    menu.AddEntry("Sort by Name", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                       self->SetSortByName(!self->model_.IsSorted());
-                                   }),
-                                   .isChecked = Delegate<bool()>::CreateLambda(
-                                       [self]() noexcept { return self->model_.IsSorted(); }),
-                                   .check = MenuCheckKind::Check});
-    menu.AddEntry("Show Type Column",
+    menu.AddEntry(Text::FromValue("Sort by Name"),
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [self]() noexcept { self->SetSortByName(!self->model_.IsSorted()); }),
+                   .isChecked = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return self->model_.IsSorted(); }),
+                   .check = MenuCheckKind::Check});
+    menu.AddEntry(Text::FromValue("Show Type Column"),
                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                        HeaderRow& header = *self->header_;
                        WarnOutlinerFailure(

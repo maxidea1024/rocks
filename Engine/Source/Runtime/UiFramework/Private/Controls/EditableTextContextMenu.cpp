@@ -278,34 +278,34 @@ Result<SharedPtr<Element>> EditableText::MakeContextMenu() noexcept {
 
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     const bool selected = anchor_ != caret_;
-    menu.BeginSection(ContextMenuHeading);
-    menu.AddEntry(UndoLabel,
+    menu.BeginSection(Text::FromValue(ContextMenuHeading));
+    menu.AddEntry(Text::FromValue(UndoLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::UndoEdit),
                    .canExecute = Enabled(!readOnly_ && !composing_)},
                   CommandChord(input::Key::Z, platform_.commandIsSuper));
     menu.BeginSection();
     menu.AddEntry(
-        CutLabel,
+        Text::FromValue(CutLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { CopySelection(true); }),
          .canExecute = Enabled(!readOnly_ && !password_ && selected)},
         CommandChord(input::Key::X, platform_.commandIsSuper));
     menu.AddEntry(
-        CopyLabel,
+        Text::FromValue(CopyLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { CopySelection(false); }),
          .canExecute = Enabled(!password_ && selected)},
         CommandChord(input::Key::C, platform_.commandIsSuper));
-    menu.AddEntry(PasteLabel,
+    menu.AddEntry(Text::FromValue(PasteLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::PasteClipboard),
                    .canExecute = Enabled(canPaste_)},
                   CommandChord(input::Key::V, platform_.commandIsSuper));
     KeyChord deleteChord;
     deleteChord.key = input::Key::Delete;
-    menu.AddEntry(DeleteLabel,
+    menu.AddEntry(Text::FromValue(DeleteLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::DeleteSelection),
                    .canExecute = Enabled(!readOnly_ && selected)},
                   deleteChord);
     menu.BeginSection();
-    menu.AddEntry(SelectAllLabel,
+    menu.AddEntry(Text::FromValue(SelectAllLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::SelectAllText)},
                   CommandChord(input::Key::A, platform_.commandIsSuper));
     auto panel = menu.MakePanel();

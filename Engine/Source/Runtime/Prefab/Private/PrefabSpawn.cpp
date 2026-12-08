@@ -27,10 +27,6 @@ namespace {
 
 constexpr LogCategory LogPrefabSpawn{"Prefab"};
 
-// spawn이 건너뛰는 필드 플래그다(복제 제외 — 3.3절 7항).
-constexpr uint32 SpawnSkippedFlags = static_cast<uint32>(FieldFlags::DuplicateTransient) |
-                                     static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
-
 template <class T>
 Result<T> SpawnFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
                     AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
@@ -102,6 +98,32 @@ Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noe
 }
 
 } // namespace
+
+void LogPrefabOverrideIssues(AssetId asset, Span<const PrefabOverrideIssue> issues) noexcept {
+    // 종류·코드마다 한 줄(개수와 첫 노드)이다. 진단 수는 항목 수 이하라 두 겹 훑기로 충분하다.
+    for (usize index = 0; index < issues.Size(); ++index) {
+        const PrefabOverrideIssue& issue = issues[index];
+        bool seen = false;
+        for (usize earlier = 0; earlier < index && !seen; ++earlier) {
+            seen = issues[earlier].code == issue.code && issues[earlier].kind == issue.kind;
+        }
+
+        if (seen) {
+            continue;
+        }
+
+        usize count = 0;
+        for (usize later = index; later < issues.Size(); ++later) {
+            count += issues[later].code == issue.code && issues[later].kind == issue.kind ? 1 : 0;
+        }
+
+        Log::Warning(LogPrefabSpawn,
+                     "Prefab {Prefab} override: {Count} entries of kind {Kind} reported {Code} "
+                     "(first node {NodeHigh}:{NodeLow})",
+                     asset.value, count, static_cast<uint32>(issue.kind),
+                     AssetDiagnosticName(issue.code), issue.node.high, issue.node.low);
+    }
+}
 
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
     // 주소 = 경로 원소 수(u32 LE — PF3은 0) + NodeGuid(12.4절).
@@ -225,7 +247,9 @@ struct PrefabSpawnAccess {
 
             AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
             if (auto built = prefab_override_apply::BuildOverridePlan(
-                    archetype, world.Objects().Types(), *set, *plans[plans.Size() - 1], rejection);
+                    archetype, world.Objects().Types(), *set,
+                    prefabs.Configuration() != ClassDefaultsConfiguration::Editor,
+                    *plans[plans.Size() - 1], rejection);
                 !built) {
                 return SpawnFail<void>(failure, built.Error(), asset, rejection);
             }
@@ -326,7 +350,7 @@ struct PrefabSpawnAccess {
         WorldBodyLoadOptions load;
         load.limits = MakePrefabGraphLimits();
         load.configuration = prefabs.Configuration();
-        load.skippedFlags = placed ? 0u : SpawnSkippedFlags;
+        load.skippedFlags = placed ? 0u : PrefabSpawnSkippedFlags;
         // 편집 열기는 로드다: 함수를 못 찾은 이벤트 바인딩을 버리지 않고 남겨 다시 저장해도 잃지
         // 않는다(ObjectGraph ED24 — 레벨·프리팹 편집기 열기와 같다).
         load.keepUnresolvedEventBindings = placed;
@@ -373,7 +397,8 @@ struct PrefabSpawnAccess {
                 load.skipNodes = plans[planOf[instance] - 1]->skip.View();
                 auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
                     allocator, allocator, world.Objects(), world.Access(),
-                    *plans[planOf[instance] - 1], nodeInfo, SpawnSkippedFlags, &requiredHooks,
+                    *plans[planOf[instance] - 1], nodeInfo, PrefabSpawnSkippedFlags,
+                    prefabs.Configuration() != ClassDefaultsConfiguration::Editor, &requiredHooks,
                     params[instance].issues);
                 if (!apply) {
                     return failBody(apply.Error());

@@ -2686,9 +2686,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     const usize packetViews = views.Size() - captureViews;
     GraphTexture captureScratch{};
+    GraphTexture blackCaptureArray{};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        // 셰이딩이 읽는 반사 capture 배열(30.3절 RS7b3)이다: capture face view·capture 없는 장면은
+        // 1층 검은 배열(셰이더는 capture 수 0이면 읽지 않는다 — 이번 프레임에 쓰는 배열과 묶이지
+        // 않게).
+        GraphTexture reflectionArray = captureArray.array;
+        if (view.reflectionCapture || reflectionArray.IsNull()) {
+            if (blackCaptureArray.IsNull()) {
+                auto black = CreateReflectionCaptureBlackArray(graph);
+                if (!black) {
+                    return Result<void>::Failure(black.Error());
+                }
+
+                blackCaptureArray = black.Value();
+            }
+
+            reflectionArray = blackCaptureArray;
+        }
+
         auto viewBlock = ViewConstantBlock(buffers, viewIndex);
         if (!viewBlock) {
             return Result<void>::Failure(viewBlock.Error());
@@ -3353,8 +3371,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.skyLightCube.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
+            baseParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
+            baseParameters->forwardLight.reflectionCubeArray.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
             baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics);
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics);
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -3484,6 +3506,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyLightCube = sky.cube;
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
+            lighting.reflectionCubeArray = reflectionArray;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -3640,6 +3663,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.skyLightCube.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
             translucentParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
+            translucentParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
+            translucentParameters->forwardLight.reflectionCubeArray.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
@@ -3658,7 +3684,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics);
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

@@ -13,9 +13,11 @@ class MenuAnchor;
 class MenuRow;
 class TextShaper;
 
-// 메뉴의 글자 레이블 factory다(글자를 그 글꼴로 shaping한 레이블 — UiFramework에는 글꼴 서비스가
-// 없어 호출자가 준다).
-using MenuLabelFactory = Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>;
+// 메뉴의 글자 레이블 factory다(표시 문구를 그 글꼴로 묶은 레이블 — UiFramework에는 글꼴 서비스가
+// 없어 호출자가 준다). 만드는 쪽은 레이블을 TextLabel::BindText로 묶어 언어가 바뀌면 다시 풀게
+// 한다(보통 MakeStyledLabel — Docs/Design/Localization 9.2b절 LZ2b3). 묶지 않은 레이블은 언어
+// 전환·묶음 제목 대문자를 따르지 않는다(LZ2c까지의 셸 다리만 예외 — 그 뒤 계약 위반은 Fatal).
+using MenuLabelFactory = Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)>;
 
 // 한 메뉴 묶음(막대 버튼 하나가 연 메뉴와 그 하위 메뉴들)이 함께 쓰는
 // 문맥이다(Docs/Design/UiToolkit 9.1절 UW7c). 항목을 실행하면 루트 anchor를 닫아 하위 메뉴까지 모두
@@ -42,7 +44,7 @@ public:
     Allocator& GetAllocator() const noexcept;
     Application& GetApplication() const noexcept;
     const MenuStyle& Style() const noexcept;
-    Result<SharedPtr<TextLabel>> MakeLabel(StringView text, const FontStyle& font) const noexcept;
+    Result<SharedPtr<TextLabel>> MakeLabel(const Text& text, const FontStyle& font) const noexcept;
 
     // 메뉴를 처음 연 anchor(막대 버튼)다. 항목 실행·바깥 누름이 이것을 닫는다.
     void SetRoot(MenuAnchor* root) noexcept;
