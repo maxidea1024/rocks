@@ -173,7 +173,7 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 30. **스크롤 막대 칸**의 숨김은 Hidden이다(Collapsed면 측정에서 빠져, 보이게 바꾼 첫 배치에서 폭 0으로 그려지지 않았다). 개정 6에서 막대는 트리 목록 막대로 옮겼다(35.13).
 31. **갤러리 견본**에 Collision 범주를 더했다: Body Setup(구조체) → Mass·Response(구조체) → Profile Name·Notify Hits(편집 조건)·Channels(배열) → 원소(깊이 4), Generate Overlaps. 중첩 구조체는 처음 펼침(저장값 흉내)이고 패널 높이는 펼친 행 전부가 한 화면에 드는 940이다.
 32. **위 줄 숨김**(PGM — 16.11): `Args::showFilterArea`(기본 참). 거짓이면 검색 상자·보기 설정 단추를 만들지 않고 호출자가 자기 검색 상자 글자를 `SetSearchText`로 넘긴다(UE `bCustomFilterAreaLocation` — 프로젝트 설정 창).
-33. **처음 펼침은 처음 보는 항목마다 묻는다**(PGM): 자식이 없어도 묻는다 — 처음엔 빈 범주(폴더를 고른 Content Browser Details의 셋째 범주)에 나중에 자식이 생겨도 처음 펼침을 따른다. 원본 키는 항목의 정체라 다른 대상의 같은 자리 속성에 같은 키를 다시 쓰지 않는다(Content Browser 견본은 속성 키에 자산 id를 넣는다 — 같은 키가 처음엔 잎, 나중엔 배열이면 이미 본 키라 펼침을 다시 묻지 않는다).
+33. **처음 펼침은 처음 보는 항목마다 묻는다**(PGM): 자식이 없어도 묻는다 — 처음엔 빈 범주(폴더를 고른 Content Browser Details의 셋째 범주)에 나중에 자식이 생겨도 처음 펼침을 따른다. 원본 키는 항목의 정체라 다른 대상의 같은 자리 속성에 같은 키를 다시 쓰지 않는다(속성 키에 대상 id를 넣는 원본이 그 예다 — 같은 키가 처음엔 잎, 나중엔 배열이면 이미 본 키라 펼침을 다시 묻지 않는다. 처음 이 규칙을 쓴 Content Browser 견본은 Rocks Strata ST8a6에서 지웠고, 동작은 `PropertyGridTests`가 덮는다).
 34. **배열 더하기는 펼친다**(PGM 리뷰): 머리의 더하기는 원본 `OnArrayAdd` 뒤 다시 읽고 그 머리와 조상을 펼쳐 새 원소를 보인다(UE `FPropertyEditor::OnAddItem` "Expand containers when an item is added to them" — `PropertyGrid::ArrayElementAdded`).
 35. **복사·붙여넣기는 원본이 켠다**(PGM 리뷰): `CanCopy`를 더하고 `CanCopy`·`CanPaste` 기본을 거짓으로 바꿨다 — 구현하지 않은 원본의 행 메뉴 Copy·Paste(범주 메뉴 포함)는 꺼지고 Shift 누름 단축은 맥박 없이 아무것도 하지 않는다(아무 일도 하지 않으면서 성공처럼 보이지 않게). 원소 메뉴 Insert는 `CanArrayInsert`(기본 참 — 원소 수 한도가 있는 원본이 끈다).
 36. **값 부품 콜백은 키로 다시 찾는다**(원본 쪽 규칙 — PGM 리뷰): 행은 다음 배치에서 풀리므로(초점 잃음 확정이 그때 온다) 값 콜백이 원본 저장소 포인터를 잡으면 자산이 바뀌거나 배열이 재할당된 뒤 옛 자리에 쓴다. 견본 원본은 콜백이 키를 잡고 부를 때 다시 찾으며, 없으면 경고하고 버린다.
