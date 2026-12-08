@@ -46,3 +46,4 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - `PrefabOverride_CollectSpawnCollectThirdRoundTrip`: 수집 → spawn → 수집 → spawn → 수집이 같은 byte(추가 노드·key·값 섞임 — 두 번째 왕복이 첫 번째와 같으면 고정점).
 - `PrefabOverride_AddedDeepChainRoundTrip`: 추가 Actor 아래 추가 Component·그 아래 Object 노드 사슬(깊이 3 이상)의 수집 → spawn 왕복.
 - `PrefabOverride_SoftEntityIdToRemovedAddedActor`: 추가 Actor를 가리키는 SoftEntityId 값이 있는데 그 추가 Actor를 지운 뒤 수집 — 값은 원형 노드가 아니므로 표에 없고 기록 규칙(13.7.2절 SoftEntityId 표)대로 나온다.
+- 지운 원형 노드를 가리키는 원형 값의 수집 판정(PF4f 리뷰 4): 지금 수집은 원형 값의 참조 번호·NodeGuid가 지운 노드를 가리키면 인스턴스의 null·빈 값과 다르다고 보아 단위를 기록한다(`PrefabOverride_RevertReferenceToRemovedNodeIsNull`이 단위 둘로 고정). 되돌리기(지운 노드 → null·빈 값)와 맞춰 같음으로 본다 — 수집 비교에서 지운 노드 참조를 null로, 지운 Actor NodeGuid를 빈 Guid로 바꾼 뒤 비교하고 그 시험의 기대를 0으로 바꾼다.

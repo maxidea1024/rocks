@@ -15,12 +15,15 @@ class PrefabExplicitOverrides;
 // path를 원형 값(본문 노드 Record → 노드 기준 Record)으로 되돌린다. path는 노드 스키마 경로다:
 // 필드 단계(비Atomic struct면 그 아래 단위 전부 — AddOverrideUnits 정규화), 또는 key 단위 필드
 // (Prefab IsPrefabKeyField) 한 단계 + key 단계(그 key 하나 — 원형에 있으면 원형 값으로 넣기·쓰기,
-// 없으면 지우기). 참조는 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null),
+// 없으면 지우기 — Name key는 컨테이너 동등 규칙(대소문자 무시)으로 찾고 원형 key 텍스트로 넣는다).
+// 참조는 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null — 지운 판정은 수집과 같다),
 // SoftEntityId는 원형 NodeGuid를 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는 빈 값). setter
-// 필드는 setter로 쓴다. 단위를 모두 계획한 뒤 쓴다 — 검사 실패면 아무것도 쓰지 않고, 쓰기 중 실패는
-// 연산마다 원자이고 전체는 원자가 아니다. explicitOverrides가 있으면 성공한 뒤 되돌린 단위·key의
-// 명시 표지를 지운다(key 단위 필드 통째면 그 필드의 명시 key도). 추가 노드 되돌리기·지운 노드
-// 되살리기는 PF5다. 소유 스레드에서 부른다.
+// 필드는 setter로 쓴다(같은 최상위 필드의 단위는 계획 하나 — setter 한 번). 단위를 모두 계획한 뒤
+// 쓴다 — 검사 실패면 아무것도 쓰지 않는다. 최상위 필드 하나의 쓰기는 원자다(setter 필드·컨테이너
+// 통째 재생은 상자에 모아 한 번에 넣는다, 그 밖은 연산마다). 단위가 여러 최상위 필드면 전체는
+// 원자가 아니다. explicitOverrides가 있으면 성공한 뒤 되돌린 단위·key의 명시 표지를 지운다(key 단위
+// 필드 통째면 그 필드의 명시 key도). 추가 노드 되돌리기·지운 노드 되살리기는 PF5다. 소유 스레드에서
+// 부른다.
 //
 // 사용 예(편집기 — 인스턴스의 point를 원형으로):
 //   PropertyPathBuffer path;   // ParsePropertyPath(lease, "point", path)
@@ -42,7 +45,9 @@ class PrefabExplicitOverrides;
 //                     attachParent·재생하지 못하는 값(정적 배열·struct 원소·참조 원소 컨테이너·비지
 //                     않은 InstancedStruct), failure.code PrefabOverridePathInvalid
 //   CorruptData     — 원형 본문에 단위가 없음·참조 번호 범위 밖
-//   그 밖           — 정규화(NotFound·TypeMismatch)·PlanRevertTo·경로 API 오류, 할당 실패
+//   그 밖           — 정규화(NotFound·TypeMismatch)·PlanRevertTo·경로 API 오류(원형 값이 지금
+//                     스키마의 쓰기 검증에 걸림 CapacityExceeded·InvalidArgument 포함 — 그 최상위
+//                     필드는 그대로다), 할당 실패
 ROCKS_PREFABEDITOR_API Result<void>
 RevertPrefabOverride(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                      const PrefabCollectInput& input, ObjectHandle node, PropertyPath path,
