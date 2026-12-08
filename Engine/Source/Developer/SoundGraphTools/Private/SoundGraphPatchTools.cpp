@@ -18,6 +18,7 @@
 #include <SoundGraph/SoundGraphPatch.h>
 #include <SoundGraph/SoundGraphRecords.generated.h>
 #include <SoundGraph/SoundGraphRecords.h>
+#include <SoundGraphTools/SoundDocumentNodeType.h>
 
 // SoundGraph Patch 도구다(Docs/Design/AudioSystem 3.57.46절).
 namespace rocks::soundgraph {
@@ -191,6 +192,15 @@ Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
         bool clash = false;
         for (usize earlier = 0; earlier < kept && !clash; ++earlier) {
             clash = pins[earlier].key == pins[index].key;
+        }
+
+        // 이름 붙은 핀은 그 쪽 채널 핀 이름(입력 `In i`·출력 `Out i`)을 쓰지 못한다 — 사본의 `Out
+        // 0`부터 이어지는 Audio 핀이 늘 채널 핀이어야 형식으로 읽힌다(3.57.46절 f9b2, 개정 155).
+        const StringView* reserved =
+            pins[index].output ? SoundOutputChannelPinNames : SoundInputChannelPinNames;
+        for (uint32 channel = 0; pins[index].named && channel < audio::MaxOutputChannels && !clash;
+             ++channel) {
+            clash = pins[index].name == reserved[channel];
         }
 
         if (clash) {

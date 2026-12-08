@@ -391,7 +391,16 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
     nodes_ = nodes;
     const PrefabOverrideSet& set = *plan_.set;
     // 1. 추가 노드 생성과 Record(13.6.3절) → 2. 값 항목 → 3. key 항목 → 4. 추가 노드 Required.
-    if (auto created = CreateAdded(transaction); !created) {
+    // 추가 노드는 InstanceAdded 출처이고(14.4절) 끝나면 앞 출처(PrefabNode)로 되돌린다 — 같은
+    // 트랜잭션의 다음 인스턴스 Stage가 PrefabNode를 받는다.
+    const ObjectOrigin previous = transaction.CreationOrigin();
+    if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::InstanceAdded); !origin) {
+        return origin;
+    }
+
+    auto created = CreateAdded(transaction);
+    (void)transaction.SetCreationOrigin(previous);
+    if (!created) {
         return created;
     }
 

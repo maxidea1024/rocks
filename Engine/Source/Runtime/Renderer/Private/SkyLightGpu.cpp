@@ -648,26 +648,47 @@ AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
         return Result<SkyLightCaptureOutputs>::Failure(capture.Error());
     }
 
-    if (auto downsampled = AddSkyCubeDownsamplePasses(
-            graph, cache, shaders, opened, *inputs.bindings, capture.Value(), inputs.size);
+    return AddSkyLightFilterPasses(graph, cache, shaders, opened, *inputs.bindings, capture.Value(),
+                                   inputs.size);
+}
+
+Result<GraphTexture> CreateSkyLightCaptureCube(RenderGraph& graph, uint32 size) noexcept {
+    if (!ValidSkyCubeSize(size, "sky light scene capture")) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto cube = CreateSkyCaptureCube(graph, size);
+    if (!cube) {
+        return SkyGraphFailure<GraphTexture>("sky light scene capture", cube.Error());
+    }
+
+    return cube;
+}
+
+Result<SkyLightCaptureOutputs> AddSkyLightFilterPasses(RenderGraph& graph, PipelineCache& cache,
+                                                       ShaderSet& shaders,
+                                                       const SkyLightShaders& opened,
+                                                       const SharedConstantBindings& bindings,
+                                                       GraphTexture capture, uint32 size) noexcept {
+    if (auto downsampled =
+            AddSkyCubeDownsamplePasses(graph, cache, shaders, opened, bindings, capture, size);
         !downsampled) {
         return Result<SkyLightCaptureOutputs>::Failure(downsampled.Error());
     }
 
-    auto convolved = AddSkyCubeFilterPasses(graph, cache, shaders, opened, *inputs.bindings,
-                                            capture.Value(), inputs.size);
+    auto convolved = AddSkyCubeFilterPasses(graph, cache, shaders, opened, bindings, capture, size);
     if (!convolved) {
         return Result<SkyLightCaptureOutputs>::Failure(convolved.Error());
     }
 
-    auto irradiance = AddSkyIrradiancePass(graph, cache, shaders, opened, *inputs.bindings,
-                                           convolved.Value(), inputs.size);
+    auto irradiance =
+        AddSkyIrradiancePass(graph, cache, shaders, opened, bindings, convolved.Value(), size);
     if (!irradiance) {
         return Result<SkyLightCaptureOutputs>::Failure(irradiance.Error());
     }
 
     return Result<SkyLightCaptureOutputs>::Success(
-        SkyLightCaptureOutputs{capture.Value(), convolved.Value(), irradiance.Value()});
+        SkyLightCaptureOutputs{capture, convolved.Value(), irradiance.Value()});
 }
 
 Result<GraphTexture> CreateReflectionCaptureBlackArray(RenderGraph& graph) noexcept {
@@ -768,6 +789,8 @@ Result<void> AddReflectionCaptureFacePass(RenderGraph& graph, PipelineCache& cac
     record.constants.reflection = {static_cast<float>(inputs.face), inputs.nearPlane,
                                    inputs.skyLightPresent ? 1.0f : 0.0f,
                                    inputs.skyDistanceThreshold};
+    record.constants.lowerHemisphere = {inputs.lowerHemisphere.x, inputs.lowerHemisphere.y,
+                                        inputs.lowerHemisphere.z, inputs.lowerHemisphere.w};
     record.groups = GroupCountFor(inputs.size, inputs.size, SkyLightGroupSide, SkyLightGroupSide);
     return AddSkyLightPass(graph, opened, ReflectionFaceIndex, pipeline.Value(), accesses,
                            parameters, record, ReflectionFacePassName);

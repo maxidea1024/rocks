@@ -37,7 +37,7 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
 8. **소켓 표.** 메시 `sockets`를 순서대로, 이어서 메시에 같은 이름이 없는 스켈레톤 `sockets`를 순서대로 넣는다(UE `GetActiveSocketList` — 메시 소켓이 이긴다). 소켓마다 이름·본 번호(본 표에서 이름으로 — 가상 본 가능)·local 변환(`relativeRotation`·`relativeLocation`·`relativeScale` — UE `GetSocketLocalTransform`)·`forceAlwaysAnimated`. 본이 없으면 본 번호 −1로 두고 경고 `SocketMissingBone`(index = 소켓 표 번호)을 더한다(UE는 본 −1 소켓을 돌려주고 component 변환을 쓴다 — 질의 규칙은 AR6).
 9. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
 
-질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
+질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
 
 `PoseSkeletonReport`는 경고 배열(`PoseSkeletonWarning { kind, index, related }`)이다. 연결을 만드는 쪽(CM7 컴포넌트)이 경고를 로그로 남긴다.
 

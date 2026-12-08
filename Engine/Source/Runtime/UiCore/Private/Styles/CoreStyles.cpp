@@ -744,6 +744,10 @@ DropTargetStyle MakeDropTargetStyle(const StyleMetrics& metrics) noexcept {
 OutputLogStyle MakeOutputLogStyle(const StyleMetrics& metrics) noexcept {
     OutputLogStyle log;
     log.background = StyleBrush::RoundedBox(ThemeSlot::Recessed, metrics.radius.control);
+    log.outerPadding = metrics.spacing.xSmall;
+    log.barGap = metrics.spacing.small;
+    log.textInset = metrics.spacing.small;
+    log.filterLabelGap = metrics.spacing.xxSmall;
     return log;
 }
 

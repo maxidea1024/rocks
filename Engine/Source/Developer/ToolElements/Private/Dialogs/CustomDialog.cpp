@@ -90,6 +90,7 @@ Result<void> CustomDialog::Initialize(Args&& args) noexcept {
     column_ = column.Value().Get();
     auto content = BuildContentRow(args);
     if (!content) {
+        ResetLayoutHandles();
         return Result<void>::Failure(content.Error());
     }
 

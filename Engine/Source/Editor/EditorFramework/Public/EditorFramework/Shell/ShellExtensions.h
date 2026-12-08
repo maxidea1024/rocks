@@ -73,8 +73,9 @@ public:
     // 셸 실행이 끝날 때 등록부와 끊는다(등록부보다 먼저).
     void Detach() noexcept;
 
-    // 셸 self-test: 확장 패널마다 앞으로 하고(내용을 만든다) 그 selfCheck를 부른다. 붙지 않았거나
-    // 패널이 열리지 않으면 Error와 거짓이다. 모두 통과하면 참이다.
+    // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
+    // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 붙지 않았거나 패널이 열리지 않았거나 자리가
+    // 다르면 Error와 거짓이다. 모두 통과하면 참이다.
     bool RunSelfChecks(ui::DockManager& area) noexcept;
 
 private:
@@ -83,6 +84,9 @@ private:
     struct Entry {
         uint64 handle = 0;
         PanelExtension extension;
+        // 패널 등록부에 이 확장으로 올라갔는지다(Attach에서 등록이 실패한 확장 — 셸 패널과 같은 id
+        // — 은 거짓이라 놓아도 등록부를 건드리지 않는다).
+        bool published = false;
     };
 
     void Release(uint64 handle) noexcept;

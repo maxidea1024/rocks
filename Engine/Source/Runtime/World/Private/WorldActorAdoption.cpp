@@ -371,6 +371,9 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
 }
 
 bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept {
+    // 묶음 하나가 한 활성 전환 범위다: hook이 낸 지연 변경은 묶음이 끝난 뒤 적용한다(아직 켜지 않은
+    // 형제의 생성 중 Enable이 일반 Enable로 앞당겨지지 않게 — ScriptRuntime 12장 15절 b2d).
+    ActivationScope activation(*this);
     // 실패하면 구간 전체를 정상 파괴 경로로 정리한다(공개된 객체 — 깨운 Actor는 OnDestroy를
     // 받는다).
     auto fail = [&]() noexcept {

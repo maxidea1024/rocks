@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/LogicalPath.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 
@@ -21,11 +22,23 @@ struct AssetBrowserFolder {
     String key;
     // 표시 이름 byte 범위(path 안 마지막 구성 요소)의 시작이다.
     usize nameOffset = 0;
+    // 목록 부품 키다(비교 키 해시 + 충돌 시 순번 — 0이 아니다, 22.5절). 다시 만들어도 같은 폴더는
+    // 같은 키라 트리 펼침·선택이 따라간다.
+    uint64 viewKey = 0;
     uint32 parent = AssetBrowserNoFolder;
+    // 들어 있는 마운트다(Show Engine Content가 /Engine 아래를 숨긴다).
+    AssetMount mount = AssetMount::Game;
+    // 마운트 뿌리의 표시 이름이다(/Game "Content", /Engine "Engine" — UE와 같다, 22.5절 ST8a4 7).
+    // 뿌리가 아니면 비어 있고 Name은 경로 마지막 구성 요소다.
+    StringView rootLabel{};
     // 자식 폴더 번호다(비교 키 byte 순).
     Array<uint32> children;
 
     StringView Name() const noexcept {
+        if (!rootLabel.IsEmpty()) {
+            return rootLabel;
+        }
+
         return path.View().SliceBytes(nameOffset, path.ByteCount() - nameOffset);
     }
 };

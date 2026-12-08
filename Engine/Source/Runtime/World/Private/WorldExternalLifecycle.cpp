@@ -223,6 +223,18 @@ TickSettings World::EffectiveTickSettings(uint16 hooks, const TickSettings& sett
     return effective;
 }
 
+uint16 World::LiveExternalHooks(uint16 hooks, bool ticksStopped) noexcept {
+    if (!ticksStopped) {
+        return hooks;
+    }
+
+    for (uint8 hook = 0; hook < detail::TickHookCount; ++hook) {
+        hooks = static_cast<uint16>(hooks & ~ExternalTickBit(hook));
+    }
+
+    return hooks;
+}
+
 bool World::TicksActive(const Component& component) noexcept {
     return component.enabledApplied_ && component.tickEnabled_ && !component.externalStartHeld_;
 }
@@ -306,6 +318,38 @@ Result<void> World::CompleteExternalStart(ObjectHandle object) noexcept {
     }
 
     return completed;
+}
+
+Result<void> World::StopExternalTicks(ObjectHandle object) noexcept {
+    ObjectAccessScope scope(Access());
+    if (ActorRecord* record = FindActorRecord(object)) {
+        if (!record->externalTicksStopped) {
+            record->externalTicksStopped = true;
+            RefreshTicks(object); // 시작 전이면 시작이 표지를 보고 등록한다
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto marked = With<Component>(object, [this](Component& value) noexcept {
+        if (value.world_ != this) {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
+        const bool changed = !value.externalTicksStopped_;
+        value.externalTicksStopped_ = true;
+        return Result<bool>::Success(changed);
+    });
+    if (!marked) {
+        return Result<void>::Failure(
+            marked.Error() == ErrorCode::Destroyed ? ErrorCode::Destroyed : ErrorCode::StaleHandle);
+    }
+
+    if (marked.Value()) {
+        RefreshTicks(object); // 시작 전이면 시작 등록이 표지를 본다
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

@@ -86,12 +86,21 @@ public:
         return rootToComponent_;
     }
 
+    // 본 bone의 AnimationScaled 길이 비(메시 기준 이동 길이 ÷ 리타깃 원본 이동 길이)다. 트랙과
+    // 상관없이 스켈레톤에 대응하는 AnimationScaled 본마다 두고, 나머지 본과 원본 길이가 1e-4 이하인
+    // 본은 1이다. additive 클립 재생이 차이 이동에 쓴다(7.6.3절 6 — UE 쿠킹 additive는 스켈레톤 본
+    // 전부의 트랙을 가진다). bone은 BoneCount() 미만이어야 한다.
+    float ScaledTranslationRatio(uint32 bone) const noexcept {
+        return scaledTranslationRatios_[bone];
+    }
+
 private:
     friend Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
                                          const ClipPlayback& playback, Name retargetSource,
                                          ClipBinding& out, ClipBindingReport& report) noexcept;
 
     Array<ClipTrackBinding> tracks_;
+    Array<float> scaledTranslationRatios_;
     Transform3f rootReference_;
     Transform3f rootToComponent_;
     int32 rootTrack_ = -1;

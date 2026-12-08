@@ -42,6 +42,19 @@ struct VmSessionBudgets {
 // instance 쓰기 bit 단어 하나의 bit 수다(SparksReload K5 — slot별 "spawn 뒤 쓰기 있음").
 inline constexpr usize VmWrittenWordBits = 64;
 
+// 상태 변화 기록(VmStateChanges)이 담는 instance 수다. 넘친 기록은 수만 남는다.
+inline constexpr uint32 VmSessionMaxStateChanges = 64;
+
+// 진입들이 Tick 중지·격리로 바꾼 instance 기록이다(ScriptRuntime 12장 15절 b2-D5 — host가 그
+// 객체의 외부 Tick 등록을 뺀다). handles는 instance handle(VM Ref 값 — attach 때 host가 준 값)이고
+// 앞 count개가 유효하다. overflowed는 배열이 차서 버린 기록 수다(0이 아니면 host가 StateOf로 붙은
+// instance를 모두 훑는다).
+struct VmStateChanges {
+    uint64 handles[VmSessionMaxStateChanges] = {};
+    uint32 count = 0;
+    uint64 overflowed = 0;
+};
+
 // 초기값 캡처의 component 초안 하나다(ScriptRuntime 12절 EI2f9 f9-D3 — 소유 component 필드
 // 초기값의 `NEWC`). host는 등록 때 이것으로 subobject 필드를 대조하고, subobject 기본값 hook에서
 // 쓰기(VmComponentWrite)를 재생한다.
@@ -194,6 +207,11 @@ public:
     // (기반 찾기가 섞이지 않게). 실패: 그 밖이면 InvalidArgument,
     // 할당 실패는 OutOfMemory.
     Result<void> AddModule(const VmLinkedModule& linked) noexcept;
+
+    // session 모듈 목록이다(더한 순 — 진단·시험).
+    Span<const VmLinkedModule* const> Modules() const noexcept {
+        return modules_.View();
+    }
 
     // handle에 module의 classIndex 클래스 instance를 붙이고 기반 먼저 `$init`을 부른다. 반환은
     // instance 번호, init은 초기화 실행 결과(fault면 instance를 만들지 않고 NoBytecodeIndex를
@@ -462,6 +480,26 @@ public:
     };
 
     InstanceState StateOf(uint32 instance) const noexcept;
+
+    // Tick 중지나 격리가 처음 선 instance 기록을 out에 옮기고 비운다(ScriptRuntime 12장 15절
+    // b2-D5). 기록은 Tick 계열 hook fault의 Tick 중지와 격리(재활성화 Enable·Start fault, 격리 창의
+    // 세 번째 fault)마다 한 번이다. Tick 중지가 풀리는 것(새 revision 링크)은 기록하지 않는다. 진입
+    // 경계는 기록을 비우지 않으므로 host는 바깥 진입이 끝날 때 꺼낸다(꺼내지 않으면 넘친 수만
+    // 는다). CloseSession이 비운다.
+    //
+    // 사용 예:
+    //   VmStateChanges changes;
+    //   session.TakeStateChanges(changes);
+    //   for (uint32 at = 0; at < changes.count; ++at) {
+    //       StopTicks(host.FromVm(changes.handles[at]));
+    //   }
+    void TakeStateChanges(VmStateChanges& out) noexcept;
+
+    // 꺼내지 않은 상태 변화 기록이 있는지다(바깥 진입 끝마다 부르는 빠른 길 — 기록 배열을 옮기지
+    // 않는다).
+    bool HasStateChanges() const noexcept {
+        return stateChanges_.count != 0 || stateChanges_.overflowed != 0;
+    }
 
     // fault 위치별 기록이다: (모듈과 그 링크 세대, 함수, 주소, 종류)마다 첫 상세(원문 위치·instance
     // handle)와 횟수(SL 8.3절 "보고" — 재링크한 새 revision은 새 위치다). CloseSession이 비운다.
@@ -977,6 +1015,9 @@ private:
     // 격리(SL 8.3절): Disable hook 없이 실행 취소 → 유지 자원 필드 → 연결·이벤트 대기 폐기. 값
     // 필드는 둔다.
     void Isolate(uint32 instance) noexcept;
+    // Tick 중지·격리가 처음 선 instance를 기록한다(넘치면 수만).
+    void NoteStateChange(uint32 instance) noexcept;
+    VmStateChanges stateChanges_;
     bool nested_ = false; // 적용 루프 안(진입 기록을 이어 모은다)
     // 수명 hook 하나를 적용 기록으로 돌린다(onlyModule이 있으면 사슬에서 그 hook 함수 하나만 —
     // reload의 Start 다시 부르기).

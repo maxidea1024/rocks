@@ -8,14 +8,14 @@
 namespace rocks::ui {
 
 class Button;
+class Frame;
 class TextLabel;
 class TextShaper;
 
 // 단축키 칸 값이다(Docs/Design/UiToolkit 34.6절 — UE SChordEditBox·SChordEditor).
-inline constexpr float ChordEditWidth = 200.0f;                  // SChordEditBox.cpp 69행
-inline constexpr float ChordHintOpacity = 0.25f;                 // SChordEditor.cpp 41–42행
-inline constexpr float ChordHintFontSize = 9.0f;                 // 같은 곳 Regular 9
-inline constexpr Vec4 ChordClearPadding{2.0f, 0.0f, 2.0f, 0.0f}; // SChordEditBox.cpp 84–97행
+inline constexpr float ChordEditWidth = 200.0f;  // SChordEditBox.cpp 69행
+inline constexpr float ChordHintOpacity = 0.25f; // SChordEditor.cpp 41–42행
+inline constexpr float ChordHintFontSize = 9.0f; // 같은 곳 Regular 9
 inline constexpr float ChordConflictWrapWidth =
     200.0f; // SChordEditBox.cpp OnGetContentForConflictPopup
 inline constexpr LinearColor ChordOverrideColor{0.0f, 0.7f, 0.0f, 0.75f};
@@ -67,6 +67,8 @@ public:
     Button* OverrideButton() const noexcept;
     // 지우기 버튼이다(시험 접근자).
     Button* ClearButton() const noexcept;
+    // 칸 바탕이다(시험 접근자 — 테마 여백·반경 확인).
+    Frame* BoxFrame() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
@@ -76,6 +78,9 @@ public:
 
 protected:
     void OnActivated() noexcept override;
+    // 칸 바탕 여백·반경과 지우기 단추 칸을 테마 키("ChordEditBox.*" — Docs/Design/UiToolkit 42.7절
+    // UWS3a2)로 다시 넣는다. 충돌 팝업은 열 때 키를 읽는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     const CommandInfo* Command() const noexcept;
@@ -94,6 +99,9 @@ private:
     float fontSize_ = 0;
     SharedPtr<TextLabel> label_;
     SharedPtr<Button> clear_;
+    // 칸 바탕이다(자식이 쥔다).
+    Frame* box_ = nullptr;
+    float cornerRadius_ = 0;
     SharedPtr<Button> override_;
     BindingManager* bindings_ = nullptr;
     const CommandSet* context_ = nullptr;

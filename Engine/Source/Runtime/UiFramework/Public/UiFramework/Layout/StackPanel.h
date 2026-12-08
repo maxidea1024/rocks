@@ -57,6 +57,9 @@ public:
     // 넣는 부품 — Docs/Design/UiToolkit 42.2절 재적용 패턴). 자식이 아니면 NotFound,
     // 음수·비유한이면 InvalidArgument다.
     Result<void> SetSlotPadding(const Element& child, float padding) noexcept;
+    // 자식 칸 앞(주축 before) 간격만 바꾼다(테마 간격을 다시 넣는 부품 — 42.2절 재적용 패턴, 앞
+    // 자식과의 간격). 자식이 아니면 NotFound, 음수·비유한이면 InvalidArgument다.
+    Result<void> SetSlotBefore(const Element& child, float before) noexcept;
     // 자식 칸의 지금 배치 값이다(자식이 아니면 nullptr — 한 변만 바꿔 SetSlotLayout으로 다시 넣는
     // 부품). 다음 칸 변경까지 유효하다.
     const StackSlot* FindSlotLayout(const Element& child) const noexcept;
@@ -65,6 +68,8 @@ public:
 
     // 접히지 않은 자식 사이에만 주축 간격을 넣는다.
     Result<void> SetSpacing(float spacing) noexcept;
+    // 지금 주축 간격이다(테마 간격을 넣은 부품의 시험 — 42.7절).
+    float GetSpacing() const noexcept;
     void SetDirection(StackDirection direction) noexcept;
     void SetFlowDirection(FlowDirection flow) noexcept;
 

@@ -27,14 +27,8 @@ constexpr StringView TokenContext = "context:";
 constexpr StringView TokenUnbound = "unbound";
 constexpr StringView OkLabel = "OK";
 constexpr StringView CancelLabel = "Cancel";
-// 행·머리 여백이다(디테일 행 높이에 맞춘 견본 값).
-constexpr Vec4 BindingRowPadding{4.0f, 1.0f, 4.0f, 1.0f};
-constexpr Vec4 BindingHeaderPadding{4.0f, 4.0f, 4.0f, 2.0f};
-constexpr float BindingBundleIndent = 12.0f;
-constexpr float BindingTopGap = 4.0f;
+// 범주 머리 화살표 크기다(모양 값 — 여백·간격은 테마 키 "CommandBindingTable.*").
 constexpr Vec2 BindingArrowSize{16.0f, 16.0f};
-constexpr Vec4 BindingConfirmPadding{8.0f, 6.0f, 8.0f, 6.0f};
-constexpr float BindingConfirmGap = 6.0f;
 
 // 앞뒤 따옴표를 떼고 정확 일치 여부를 돌려준다.
 StringView Unquote(StringView value, bool& exact) noexcept {
@@ -174,6 +168,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     }
 
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
+    spacing_ = ResolveSpacing(nullptr);
     auto resetAll = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
     auto resetLabel =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllLabel), fontSize);
@@ -215,7 +210,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
 
     StackPanel::SlotArgs topSlots[2] = {
         {.size = Fill(1.0f), .align = StackAlignment::Center, .content = search.Value()},
-        {.padding = BindingTopGap, .align = StackAlignment::Center, .content = resetAll.Value()}};
+        {.padding = spacing_.topGap, .align = StackAlignment::Center, .content = resetAll.Value()}};
     if (built) {
         built = top.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(topSlots, 2)});
     }
@@ -226,7 +221,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
 
     StackPanel::SlotArgs columnSlots[2] = {{.align = StackAlignment::Fill, .content = top.Value()},
                                            {.size = Fill(1.0f),
-                                            .padding = BindingTopGap,
+                                            .padding = spacing_.topGap,
                                             .align = StackAlignment::Fill,
                                             .content = scroll.Value()}};
     if (built) {
@@ -250,7 +245,70 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     resetAll_ = resetAll.Value();
     list_ = list.Value();
     column_ = column.Value();
+    top_ = top.Value().Get();
+    scroll_ = scroll.Value().Get();
     return Rebuild();
+}
+
+CommandBindingTable::Spacing
+CommandBindingTable::ResolveSpacing(const UiHostServices* host) const noexcept {
+    const auto margin = [this, host](const MetricKey<Vec4>& key) noexcept {
+        return host ? host->Metric(key) : FindMetric(key);
+    };
+    const auto length = [this, host](const MetricKey<float>& key) noexcept {
+        return host ? host->Metric(key) : FindMetric(key);
+    };
+    return {.row = margin(CommandBindingTableRowPaddingMetric),
+            .header = margin(CommandBindingTableHeaderPaddingMetric),
+            .chordGap = margin(CommandBindingTableChordGapMetric),
+            .bundleIndent = length(CommandBindingTableBundleIndentMetric),
+            .topGap = length(CommandBindingTableTopGapMetric)};
+}
+
+void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!list_ || !top_ || !scroll_ || !resetAll_) {
+        return;
+    }
+
+    const Spacing next = ResolveSpacing(&host);
+    if (next == spacing_) {
+        return;
+    }
+
+    // 위 줄 간격은 그 두 칸에 바로 넣는다(행은 다시 짓지 않는다 — 편집 중인 칸·열린 팝업을 지킨다).
+    Result<void> applied = Result<void>::Success();
+    if (next.topGap != spacing_.topGap) {
+        applied = top_->SetSlotPadding(*resetAll_, next.topGap);
+        if (applied) {
+            auto* column = static_cast<StackPanel*>(column_.Get());
+            applied = column->SetSlotPadding(*scroll_, next.topGap);
+        }
+    }
+
+    // 행 값이 바뀌면 행을 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에 —
+    // Application 트리에 없어 미룰 수 없으면 ScheduleRebuild가 바로 짓는다).
+    const bool rowsChanged = next.row != spacing_.row || next.header != spacing_.header ||
+                             next.chordGap != spacing_.chordGap ||
+                             next.bundleIndent != spacing_.bundleIndent;
+    if (applied && rowsChanged) {
+        // 다음 프레임의 재구성이 새 값을 읽는다.
+        const Spacing previous = spacing_;
+        spacing_ = next;
+        applied = ScheduleRebuild();
+        if (!applied) {
+            spacing_ = previous;
+        }
+    }
+
+    // 다 넣었을 때만 기억한다(실패하면 다음 revision에 다시 시도한다).
+    if (applied) {
+        spacing_ = next;
+    } else {
+        Log::Warning(LogBindingTable,
+                     "The shortcut table theme spacing could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 bool CommandBindingTable::IsCollapsed(StringView category) const noexcept {
@@ -433,7 +491,7 @@ Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
     }
 
     if (built) {
-        built = button.Value()->SetSlotPlacement({.padding = BindingHeaderPadding});
+        built = button.Value()->SetSlotPlacement({.padding = spacing_.header});
     }
 
     if (!built) {
@@ -451,7 +509,7 @@ Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
 
     label.Value()->SetColor(ColorRef::FromTheme(ThemeSlot::ForegroundHover));
     auto placed = label.Value()->SetSlotPlacement(
-        {.padding = {BindingBundleIndent, BindingRowPadding.y, 0, BindingRowPadding.w}});
+        {.padding = {spacing_.bundleIndent, spacing_.row.y, 0, spacing_.row.w}});
     if (!placed) {
         return placed;
     }
@@ -538,7 +596,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     if (built) {
-        built = primary.Value()->SetSlotPlacement({.padding = BindingChordGap});
+        built = primary.Value()->SetSlotPlacement({.padding = spacing_.chordGap});
     }
 
     if (built) {
@@ -574,7 +632,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     if (built) {
-        built = row.Value()->SetSlotPlacement({.padding = BindingRowPadding});
+        built = row.Value()->SetSlotPlacement({.padding = spacing_.row});
     }
 
     if (built) {
@@ -696,20 +754,27 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    StackPanel::SlotArgs buttonSlots[2] = {{.align = StackAlignment::Center, .content = ok.Value()},
-                                           {.padding = BindingConfirmGap * 0.5f,
-                                            .align = StackAlignment::Center,
-                                            .content = cancel.Value()}};
+    // 간격은 자식 사이에만 둔다(칸 네 변 여백이면 간격이 반으로 나뉘고 바깥에도 붙는다).
+    const float confirmGap = FindMetric(CommandBindingTableConfirmGapMetric);
+    StackPanel::SlotArgs buttonSlots[2] = {
+        {.align = StackAlignment::Center, .content = ok.Value()},
+        {.align = StackAlignment::Center, .content = cancel.Value()}};
     auto built =
         buttons.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(buttonSlots, 2)});
+    if (built) {
+        built = buttons.Value()->SetSpacing(confirmGap);
+    }
+
     StackPanel::SlotArgs columnSlots[2] = {
         {.align = StackAlignment::Start, .content = question.Value()},
-        {.padding = BindingConfirmGap * 0.5f,
-         .align = StackAlignment::End,
-         .content = buttons.Value()}};
+        {.align = StackAlignment::End, .content = buttons.Value()}};
     if (built) {
         built =
             column.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(columnSlots, 2)});
+    }
+
+    if (built) {
+        built = column.Value()->SetSpacing(confirmGap);
     }
 
     if (built) {
@@ -717,7 +782,7 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     }
 
     if (built) {
-        built = panel.Value()->SetPadding(BindingConfirmPadding);
+        built = panel.Value()->SetPadding(FindMetric(CommandBindingTableConfirmPaddingMetric));
     }
 
     if (built) {

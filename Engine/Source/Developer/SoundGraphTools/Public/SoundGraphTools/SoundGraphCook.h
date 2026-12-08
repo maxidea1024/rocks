@@ -17,10 +17,12 @@
 //   context.cookProcessors = {&RegisterSoundGraphCookProcessor, &graphCook};
 namespace rocks {
 
-// 처리기 정체성이다(버전 1: AU10f4a 첫 판, 2: AU10f9a Patch 펼치기 — 3.57.46절).
+// 처리기 정체성이다(버전 1: AU10f4a 첫 판, 2: AU10f9a Patch 펼치기, 3: AU10f9b1 공유 묶음·프로그램
+// 형식 판 8 — 3.57.46절). 컴파일 규칙이나 프로그램 형식 판이 바뀌면 올린다(옛 쿠킹 결과를 다시
+// 만든다).
 inline constexpr NuggetProcessorId SoundGraphCookProcessorId{
     Guid{0x524f434b534e4447ull, 0x0000000000000001ull},
-    Guid{0x524f434b534e4756ull, 0x0000000000000002ull}};
+    Guid{0x524f434b534e4756ull, 0x0000000000000003ull}};
 
 class ROCKS_SOUNDGRAPHTOOLS_API SoundGraphCookProcessor final : public CookProcessor {
 public:
