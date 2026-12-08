@@ -32,7 +32,7 @@ Result<void> SetTextToolTip(Element& target, Allocator& allocator,
     return target.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda([&allocator, shaper,
                                                copy]() noexcept -> Result<SharedPtr<Element>> {
-            auto label = MakePlainLabel(allocator, *shaper, copy->View(),
+            auto label = MakePlainLabel(allocator, shaper, Text::FromValue(copy->View()),
                                         DefaultToolTipStyle().text.font.size);
             auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
             if (!label || !tip) {

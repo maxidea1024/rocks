@@ -1227,7 +1227,7 @@ constexpr StringView StructSchemaText =
   { "name": "Y", "id": @{AssignPoint.y}, "type": "int32", "access": "readWrite" } ] },
 { "name": "Bundle", "id": @{AssignInner}, "kind": "struct", "fields": [
   { "name": "Value", "id": @{AssignInner.value}, "type": "int32", "access": "readWrite" },
-  { "name": "Fixed", "id": @{AssignInner.fixed}, "type": "int32", "access": "readWrite" },
+  { "name": "Fixed", "id": @{AssignInner.fixed}, "type": "int32", "access": "read" },
   { "name": "Spot", "id": @{AssignInner.point}, "type": "Pair", "access": "readWrite" } ] },
 { "name": "Inner", "id": @{ScriptInner}, "kind": "struct", "fields": [
   { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
@@ -1255,10 +1255,6 @@ constexpr StringView StructProgram = R"(open class Packed : CallTarget {
         }
 
         return -1;
-    }
-
-    fn SetFixed(f: int32) {
-        Pack.Fixed = f;
     }
 
     fn GValue(): int32 {
@@ -1402,13 +1398,6 @@ TEST(ScriptFieldTypes_StructFields) {
             REQUIRE(ReadPath(registry, handle, {PackId, fixedId}, read));
             CHECK(read.signedInteger == 9);
 
-            // VM 쓰기(스크립트가 쥔 ReadOnly 멤버) → 엔진 읽기.
-            const uint64 eleven[] = {11};
-            REQUIRE(call("SetFixed", eleven));
-            runtime.FlushFieldWrites();
-            REQUIRE(ReadPath(registry, handle, {PackId, fixedId}, read));
-            CHECK(read.signedInteger == 11);
-
             // 분리 상자: 중첩 멤버 경로로 읽고 쓴 뒤 붙인다.
             {
                 const PathStep step{PackId};
@@ -1477,7 +1466,7 @@ TEST(ScriptFieldTypes_StructFields) {
                 REQUIRE(ReadPath(registry, copy, {PackId, value}, read));
                 CHECK(read.signedInteger == 5);
                 REQUIRE(ReadPath(registry, copy, {PackId, fixedId}, read));
-                CHECK(read.signedInteger == 11);
+                CHECK(read.signedInteger == 9);
                 REQUIRE(ReadPath(registry, copy, {PackId, point, x}, read));
                 CHECK(read.signedInteger == 3);
                 REQUIRE(ReadPath(registry, copy, {LeafId, tag}, read));

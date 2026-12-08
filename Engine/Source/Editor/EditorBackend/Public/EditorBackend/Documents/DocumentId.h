@@ -16,7 +16,7 @@ struct DocumentId {
     bool operator==(const DocumentId&) const noexcept = default;
 };
 
-// 명령 머리의 "revision을 검사하지 않음"이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md
+// 명령 머리의 "revision을 검사하지 않음"이다(Docs/Design/RocksStrata/18-SelectionAndCommands/
 // 18.3절). 문서 revision은 FirstRevision부터 오른다.
 inline constexpr uint64 AnyRevision = 0;
 inline constexpr uint64 FirstRevision = 1;

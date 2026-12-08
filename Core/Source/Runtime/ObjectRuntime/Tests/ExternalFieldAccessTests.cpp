@@ -3,6 +3,7 @@
 #include <Object/FieldNotifications.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
@@ -355,6 +356,40 @@ TEST(ExternalFieldAccess_StagedWriteThenPublish) {
             FieldValue published(allocator);
             REQUIRE(world.bound->Read(registry, access, handle, published));
             CHECK(published.signedInteger == 7);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+}
+
+// 쓰기 검사(PathCheckWrite)는 staged 객체의 객체 밖 최상위 필드를 쓰지 않는다(dispatcher 쓰기로
+// 가지 않고 검증만 한다 — Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절). 값 종류가
+// 다르면 TypeMismatch다.
+TEST(ExternalFieldAccess_StagedCheckWriteDoesNotWrite) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        REQUIRE(world.Register());
+        ObjectRegistry registry(allocator, world.types, {0x584656, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            ConstructionContext construction(registry, access);
+            auto staged = construction.Create<Scripted>(ScriptedType);
+            REQUIRE(staged);
+            const ObjectHandle handle = staged.Value();
+            const PathStep steps[] = {{CountId}};
+            const PathTarget target = PathTarget::Staged(construction, handle);
+            CHECK(PathCheckWrite(registry, access, target, PropertyPath{steps},
+                                 IntValue(allocator, 9)));
+            FieldValue read(allocator);
+            REQUIRE(world.bound->ReadStaged(construction, handle, read));
+            CHECK(read.signedInteger == InitialCount);
+            FieldValue flag(allocator);
+            flag.kind = ValueKind::Bool;
+            flag.boolean = true;
+            auto mismatch = PathCheckWrite(registry, access, target, PropertyPath{steps}, flag);
+            CHECK(!mismatch && mismatch.Error() == ErrorCode::TypeMismatch);
+            REQUIRE(construction.Commit());
         }
 
         REQUIRE(registry.Shutdown(access));

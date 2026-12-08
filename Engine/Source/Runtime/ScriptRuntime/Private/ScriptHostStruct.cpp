@@ -163,6 +163,7 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
         member.value = field.value;
         member.element = field.element;
         member.readOnly = HasFlag(field.flags, FieldFlags::ReadOnly);
+        member.exposure = field.flags;
         member.offset = static_cast<uint16>(next[member.bank]);
         next[member.bank] += member.slots;
         static_cast<void>(structMembers_.TryPushBack(member)); // 예약했다

@@ -635,16 +635,10 @@ private:
     usize fieldWeak_ = 0;
 };
 
-// 노드 하나의 차이 쓰기 기준 byte다(opened 거짓이면 기준 없이 전부 쓴다).
-struct NodeBaseline {
-    bool opened = false;
-    Span<const uint8> bytes{};
-};
-
 // 노드의 차이 쓰기 기준을 고른다(Docs/Design/Prefab 10.6절 — 노드별 기준): 생성 출처가
-// ClassSubobject이고 Outer가 집합 안 소유 노드(종류 1로 쓰일 노드)면 소유 클래스의 subobject 기본값
-// 레코드(이름 = 소유 필드 도구 이름인 항목), 그 밖은 그 구체 클래스의 레코드다. 레코드가 없는
-// 타입(불완전 배치·손 함수표 — 소유 클래스·subobject 타입 포함)은 기준 없이 전부 쓴다.
+// ClassSubobject이고 Outer가 집합 안 소유 노드(종류 1로 쓰일 노드)면 소유 클래스 표에서 이름 = 소유
+// 필드 도구 이름인 항목의 SubobjectGuid로 AcquireNodeBaseline을 부르고, 그 밖은 구체 클래스
+// 기준이다. 표에 맞는 이름이 없으면 클래스 기준이다(선언 subobject 가리기가 뒤에서 거부한다).
 Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access, Array<SaveNode>& nodes,
                                         usize nodeIndex, GraphEncodeContext& context,
@@ -675,42 +669,22 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
 
             const TypeLease& ownerLease = nodes[owner - 1].lease;
             const TypeSchema& ownerSchema = ownerLease.Schema();
-            for (usize index = 0; index < ownerSchema.subobjects.Size(); ++index) {
-                const Guid id = ownerSchema.subobjects[index].id;
+            for (const SubobjectSchema& entry : ownerSchema.subobjects) {
                 for (const FieldSchema& field : ownerSchema.fields) {
                     const Span<const char> fieldName = EffectiveToolName(field);
-                    if (field.id != id || StringView(fieldName.Data(), fieldName.Size()) != name) {
+                    if (field.id != entry.id ||
+                        StringView(fieldName.Data(), fieldName.Size()) != name) {
                         continue;
                     }
 
-                    ClassDefaultsDiagnostic why;
-                    auto entries = AcquireSubobjectDefaults(ownerLease, allocator, &why);
-                    if (!entries) {
-                        if (IsClassWithoutDefaults(why.reason)) {
-                            return Out::Success({});
-                        }
-
-                        return Out::Failure(entries.Error());
-                    }
-
-                    return Out::Success({true, entries.Value()[index].Record(configuration)});
+                    return AcquireNodeBaseline(nodes[nodeIndex].lease, &ownerLease, entry.id,
+                                               configuration, allocator);
                 }
             }
         }
     }
 
-    ClassDefaultsDiagnostic why;
-    auto defaults = AcquireClassDefaults(nodes[nodeIndex].lease, allocator, &why);
-    if (defaults) {
-        return Out::Success({true, defaults.Value()->Record(configuration)});
-    }
-
-    // 레코드 없는 타입(불완전 레이아웃·손 함수표·객체 밖 필드 초기값 없음)은 전부 저장한다.
-    if (!IsClassWithoutDefaults(why.reason)) {
-        return Out::Failure(defaults.Error());
-    }
-
-    return Out::Success({});
+    return AcquireNodeBaseline(nodes[nodeIndex].lease, nullptr, Guid{}, configuration, allocator);
 }
 
 // 노드 하나의 필드를 encode해 Record를 만든다. fileBytes는 지금까지의 출력 byte 누계이고 이 노드의
@@ -774,9 +748,9 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
             return Result<void>::Failure(record.Error());
         }
 
-        if (record.Value().opened) {
+        if (record.Value().present) {
             if (auto opened =
-                    context.BeginBaseline(schema, record.Value().bytes,
+                    context.BeginBaseline(schema, record.Value().record,
                                           overrides != nullptr ? overrides->Find(handle) : nullptr);
                 !opened) {
                 return opened;
@@ -856,6 +830,51 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
 }
 
 } // namespace
+
+Result<NodeBaseline> AcquireNodeBaseline(const TypeLease& node, const TypeLease* owner,
+                                         Guid subobject, ClassDefaultsConfiguration configuration,
+                                         Allocator& scratch) noexcept {
+    using Out = Result<NodeBaseline>;
+    if (owner != nullptr) {
+        if (subobject == Guid{}) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const TypeSchema& ownerSchema = owner->Schema();
+        for (usize index = 0; index < ownerSchema.subobjects.Size(); ++index) {
+            if (ownerSchema.subobjects[index].id != subobject) {
+                continue;
+            }
+
+            ClassDefaultsDiagnostic why;
+            auto entries = AcquireSubobjectDefaults(*owner, scratch, &why);
+            if (!entries) {
+                if (IsClassWithoutDefaults(why.reason)) {
+                    return Out::Success({});
+                }
+
+                return Out::Failure(entries.Error());
+            }
+
+            return Out::Success({true, entries.Value()[index].Record(configuration)});
+        }
+
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClassDefaultsDiagnostic why;
+    auto defaults = AcquireClassDefaults(node, scratch, &why);
+    if (defaults) {
+        return Out::Success({true, defaults.Value()->Record(configuration)});
+    }
+
+    // 레코드 없는 타입(불완전 레이아웃·손 함수표·객체 밖 필드 초기값 없음)은 전부 저장한다.
+    if (!IsClassWithoutDefaults(why.reason)) {
+        return Out::Failure(defaults.Error());
+    }
+
+    return Out::Success({});
+}
 
 Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectRegistry& registry,
                                                  const ObjectAccessContext& access,

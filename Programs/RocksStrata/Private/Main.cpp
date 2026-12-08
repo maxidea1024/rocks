@@ -10,6 +10,7 @@
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <SplashScreen/SplashScreen.h>
@@ -154,6 +155,10 @@ void Configure(rocks::Span<const rocks::StringView> arguments,
 // 부트 순서만 쥔다(Docs/Design/RocksStrata 16.5절): 셰이더 호스트 1단계(붙이기·엔진 모듈 묶음 시작)
 // → 셸 모듈 적재(동적 폐포 모듈의 셰이더 타입 등록 자리) → Freeze → 셸 실행 → 종료.
 int Run(rocks::launch::ApplicationContext& context) noexcept {
+    // 공급자를 걸지 않은 UI 호스트가 쓰는 프로세스 기본 해석 문맥 공급자다(Docs/Design/Localization
+    // 9.2b절). LZ3에서 엔진 부트의 TextService로 바뀐다.
+    rocks::SourceTextContextProvider textSource;
+    const rocks::TextContextProviderScope textInstalled(&textSource);
     const rocks::Span<const rocks::StringView> arguments = context.Arguments();
     rocks::editor::EditorShellArgs args;
     args.allocator = &context.DefaultAllocator();

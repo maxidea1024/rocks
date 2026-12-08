@@ -17,6 +17,67 @@ constexpr usize VmLinkReasonBytes = 256;
 constexpr uint8 VmLinkRefBank = static_cast<uint8>(BytecodeBank::Ref);
 constexpr uint8 VmLinkBufBank = static_cast<uint8>(BytecodeBank::Buf);
 
+// 참조 쓰기 표지 비트다(ScriptRuntime 10장 g-D6 — 일반 쓰기·생성 쓰기).
+constexpr uint8 OrdinaryWrite = 1;
+constexpr uint8 InitializedWrite = 2;
+
+// 생성 쓰기 묶음의 종류다(NEWC 뒤는 객체 필드 SETF, NEWS 뒤는 struct 멤버 SETSF만 잇는다 — 결과
+// 레지스터의 bank가 다르다).
+enum class Construction : uint8 {
+    None,
+    Object,
+    Struct
+};
+
+constexpr usize TargetBits = 64;
+
+// function의 분기 대상(JMP·BRT·BRF·TRY 거리, switch 표의 대상)을 targets 비트에 표시한다 —
+// verifier가 모두 함수 안 명령 시작임을 봤다. 분기 대상에서는 생성 쓰기 묶음이 끊긴다(다른 경로로
+// 들어오면 그 레지스터가 이미 공개된 값일 수 있다).
+Result<void> MarkBranchTargets(const BytecodeModule& module, const BytecodeFunction& function,
+                               Array<uint64>& targets) noexcept {
+    const usize words = (function.wordCount + TargetBits - 1) / TargetBits;
+    if (auto resized = targets.TryResize(words); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < words; ++index) {
+        targets[index] = 0;
+    }
+
+    const auto mark = [&](int64 address) noexcept {
+        if (address >= 0 && address < static_cast<int64>(function.wordCount)) {
+            const usize at = static_cast<usize>(address);
+            targets[at / TargetBits] |= uint64(1) << (at % TargetBits);
+        }
+    };
+    for (uint32 address = 0; address < function.wordCount; ++address) {
+        const uint32 word = module.words[function.firstWord + address];
+        const Opcode op = DecodeOpcode(word);
+        if (op == Opcode::Jmp || op == Opcode::Brt || op == Opcode::Brf) {
+            mark(static_cast<int64>(address) + 1 + DecodeSBx(word));
+        } else if (op == Opcode::TryS || op == Opcode::TryB) {
+            mark(static_cast<int64>(address) + 2 +
+                 DecodeSAx(module.words[function.firstWord + address + 1]));
+        }
+
+        if (InfoOf(op).extra) {
+            ++address; // EXTRA 단어는 명령이 아니다
+        }
+    }
+
+    for (uint32 index = function.firstSwitch; index < function.firstSwitch + function.switchCount;
+         ++index) {
+        const BytecodeSwitchTable& table = module.switches[index];
+        mark(table.defaultTarget);
+        for (uint32 at = table.firstCase; at < table.firstCase + table.caseCount; ++at) {
+            mark(module.cases[at].target);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // host가 묶는 참조인지다(TYPE이 없는 Type·StructField — 엔진 타입·Sparks 클래스 — 포함, 6.5절).
 bool HostBound(const BytecodeRef& ref) noexcept {
     const BytecodeRefKind kind = ref.kind;
@@ -228,6 +289,63 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         out.keys_[ref].name = name;
     }
 
+    // 모듈이 쓰는 Field·StructField 참조(SETF·SETSF의 EXTRA)다 — host가 읽기 노출 선언의 쓰기를
+    // 링크 때 거부한다(ScriptRuntime 10장 g-D6). NEWC 바로 뒤 그 결과 Ref 레지스터에 잇는 SETF
+    // 묶음과 NEWS 바로 뒤 그 결과 Buf 레지스터에 잇는 SETSF 묶음은 생성 쓰기(막 만든 공개 전 값 —
+    // 컴파일러의 생성 인자 모양), 그 밖은 일반 쓰기다. 분기 대상인 명령에서 묶음이 끊긴다.
+    // verifier가 명령 길이·참조 번호·종류·분기 대상을 봤다. 도달하지 않는 코드의 쓰기도
+    // 표시한다(거부 쪽).
+    Array<uint8> writes(out.hosts_.GetAllocator());
+    if (auto resized = writes.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (usize ref = 0; ref < count; ++ref) {
+        writes[ref] = 0;
+    }
+
+    Array<uint64> targets(out.hosts_.GetAllocator());
+    for (const BytecodeFunction& function : module.functions) {
+        if (auto marked = MarkBranchTargets(module, function, targets); !marked) {
+            return marked;
+        }
+
+        Construction constructing = Construction::None; // 생성 쓰기 묶음의 종류
+        uint32 created = 0;                             // 그 묶음의 NEWC·NEWS 결과 레지스터
+        for (uint32 address = 0; address < function.wordCount; ++address) {
+            if ((targets[address / TargetBits] >> (address % TargetBits)) & 1) {
+                constructing = Construction::None;
+            }
+
+            const uint32 word = module.words[function.firstWord + address];
+            const Opcode op = DecodeOpcode(word);
+            const bool fieldSet = op >= Opcode::SetFS && op <= Opcode::SetFB;
+            const bool memberSet = op >= Opcode::SetSFS && op <= Opcode::SetSFB;
+            if (fieldSet || memberSet) {
+                const uint32 ref = DecodeAx(module.words[function.firstWord + address + 1]);
+                const bool initializer =
+                    constructing == (fieldSet ? Construction::Object : Construction::Struct) &&
+                    DecodeA(word) == created;
+                if (ref < count) {
+                    writes[ref] |= initializer ? InitializedWrite : OrdinaryWrite;
+                }
+
+                if (!initializer) {
+                    constructing = Construction::None;
+                }
+            } else {
+                constructing = op == Opcode::NewC   ? Construction::Object
+                               : op == Opcode::NewS ? Construction::Struct
+                                                    : Construction::None;
+                created = DecodeA(word);
+            }
+
+            if (InfoOf(op).extra) {
+                ++address; // EXTRA 단어는 명령이 아니다
+            }
+        }
+    }
+
     bool imports = false;
 
     for (usize ref = 0; ref < count; ++ref) {
@@ -364,6 +482,8 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         request.owner = entry.owner;
         request.getter = entry.getter;
         request.setter = entry.setter;
+        request.written = (writes[ref] & OrdinaryWrite) != 0;
+        request.initialized = (writes[ref] & InitializedWrite) != 0;
         if (entry.kind == BytecodeRefKind::Literal) {
             request.literal = TextOf(module, entry.detail);
             request.namedArguments = TextOf(module, entry.arguments);

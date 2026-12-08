@@ -155,7 +155,7 @@ Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept
 
 // 열린 Transaction 없이 World를 바꾸는 경로의 알림이다: 범위를 벗어날 때 바꾼 것이 있었으면
 // TransactionHistory::NoteUnrecorded로 알린다(기록이 없어도 문서 revision이 오르게 —
-// Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3절). 쓰기 직전에 켠다(실패해 바뀐 것이
+// Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3절). 쓰기 직전에 켠다(실패해 바뀐 것이
 // 없어도 알림 하나가 더 갈 뿐이다).
 struct UnrecordedChange {
     explicit UnrecordedChange(TransactionHistory& owner) noexcept : history(owner) {
@@ -463,6 +463,8 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
 
         auto failed = fail(recorded.Error());
         history.RefreshAllPins();
+        // 되살리기·되돌리기가 다 되지 않았을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        history.NoteUnrecorded();
         return failed;
     }
 
@@ -531,7 +533,15 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
                      "Re-attaching scene component #{Slot} could not be recorded ({Error}); it "
                      "is put back",
                      child.slot, ErrorCodeName(recorded.Error()));
-        (void)record.MoveAll(false);
+        if (auto restored = record.MoveAll(false); !restored) {
+            Log::Error(LogEditorBackend,
+                       "Scene component #{Slot} could not be put back ({Error}); its attachment "
+                       "stays changed and cannot be undone",
+                       child.slot, ErrorCodeName(restored.Error()));
+        }
+
+        // 되돌리기가 실패했을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        history.NoteUnrecorded();
         return recorded;
     }
 
@@ -589,7 +599,15 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         Log::Warning(LogEditorBackend,
                      "Spawning actor #{Slot} could not be recorded ({Error}); the actor is deleted",
                      actor.slot, ErrorCodeName(recorded.Error()));
-        (void)world.DestroyActor(actor);
+        if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+            Log::Error(LogEditorBackend,
+                       "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
+                       "world and cannot be undone",
+                       actor.slot, ErrorCodeName(destroyed.Error()));
+        }
+
+        // 지우기가 실패했거나 hook이 World를 바꿨을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        history.NoteUnrecorded();
         return Result<ObjectHandle>::Failure(recorded.Error());
     }
 
@@ -702,7 +720,15 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
                      "Adding component #{Slot} could not be recorded ({Error}); the component is "
                      "deleted",
                      component.slot, ErrorCodeName(recorded.Error()));
-        (void)world.DestroyComponent(component);
+        if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+            Log::Error(LogEditorBackend,
+                       "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on "
+                       "its actor and cannot be undone",
+                       component.slot, ErrorCodeName(destroyed.Error()));
+        }
+
+        // 지우기가 실패했거나 hook이 World를 바꿨을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        history.NoteUnrecorded();
         return Result<ObjectHandle>::Failure(recorded.Error());
     }
 

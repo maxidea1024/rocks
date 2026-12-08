@@ -2,7 +2,9 @@
 
 #include <EditorBackend/EditorBackendLog.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::editor {
 
@@ -11,10 +13,15 @@ EditDocument::EditDocument(Allocator& allocator, RegistryEditing& editing) noexc
 }
 
 EditDocument::~EditDocument() {
+    // 표에 해제된 포인터가 남으면 Find가 위험하다 — 계약 위반이다.
     if (id_.IsValid()) {
-        Log::Error(LogEditorBackend,
-                   "Edit document #{Id} is destroyed while still registered; unregister it first",
-                   id_.value);
+        platform::Fatal("An edit document is destroyed while still registered; unregister it "
+                        "first");
+    }
+
+    if (openDrags_ != 0) {
+        platform::Fatal("An edit document is destroyed while an interactive edit command on it "
+                        "is unfinished; commit or cancel it first");
     }
 
     Stop();
@@ -36,6 +43,16 @@ Result<void> EditDocument::Start() noexcept {
 
     started_ = true;
     return Result<void>::Success();
+}
+
+void EditDocument::AdjustOpenDrags(int32 delta) noexcept {
+    const int64 next = static_cast<int64>(openDrags_) + delta;
+    if (next < 0 || next > static_cast<int64>(NumericLimits<uint32>::Max())) {
+        platform::Fatal("An edit document's unfinished interactive edit count went out of range; "
+                        "drag begin and end calls are unbalanced");
+    }
+
+    openDrags_ = static_cast<uint32>(next);
 }
 
 void EditDocument::Stop() noexcept {
@@ -114,8 +131,9 @@ void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
         Bump();
     }
 
-    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체).
-    if (!event.removed.IsEmpty()) {
+    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체, 진입점이 바로 지운
+    // 객체(기록 시점·기록 없는 구조 변경)).
+    if (!event.removed.IsEmpty() || event.contentChanged) {
         (void)selection_.Prune();
     }
 }

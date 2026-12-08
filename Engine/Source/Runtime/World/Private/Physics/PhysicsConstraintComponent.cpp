@@ -9,6 +9,8 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Physics/ConstraintDrive.generated.h>
+#include <World/Physics/ConstraintDrives.generated.h>
 #include <World/Physics/ConstraintLimits.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
@@ -25,8 +27,7 @@ namespace rocks {
 
 namespace {
 
-// UE GetConstraintScale의 하한(UpdateConstraintFrames RefScale —
-// PhysicsConstraintComponent.cpp:637)이다.
+// UE 각 한계 상한(도 — FConeConstraint·FTwistConstraint ClampMax)이다.
 constexpr double MaxLimitDegrees = 180.0;
 constexpr uint32 ChildSlot = 0;
 constexpr uint32 ParentSlot = 1;
@@ -50,6 +51,23 @@ bool ValidLimits(const ConstraintLimits& limits) noexcept {
            ValidAngle(limits.swing1LimitDegrees) && ValidAngle(limits.swing2LimitDegrees) &&
            ValidAngle(limits.twistLimitDegrees) && ValidSoft(limits.swingSoft) &&
            ValidSoft(limits.twistSoft);
+}
+
+bool ValidDrive(const ConstraintDrive& drive) noexcept {
+    return component_checks::NonNegative(drive.stiffness) &&
+           component_checks::NonNegative(drive.damping) &&
+           component_checks::NonNegative(drive.maxForce);
+}
+
+bool ValidDrives(const ConstraintDrives& drives) noexcept {
+    return ValidDrive(drives.linearX) && ValidDrive(drives.linearY) && ValidDrive(drives.linearZ) &&
+           ValidDrive(drives.twist) && ValidDrive(drives.swing) && ValidDrive(drives.slerp) &&
+           component_checks::FiniteVector(drives.positionTarget) &&
+           component_checks::FiniteVector(drives.velocityTarget) &&
+           component_checks::FiniteVector(drives.angularVelocityTarget) &&
+           math::IsFinite(drives.orientationTarget.pitch) &&
+           math::IsFinite(drives.orientationTarget.yaw) &&
+           math::IsFinite(drives.orientationTarget.roll);
 }
 
 // body 원점 자세(scale 없음)의 역으로 월드 자세를 옮긴다.
@@ -290,6 +308,7 @@ void PhysicsConstraintComponent::TryCreate() noexcept {
         desc.limits.linearLimit *= constraintScale_;
     }
 
+    desc.drives = constraintDrives_;
     desc.disableCollision = disableCollision_;
     auto created = scene->CreateConstraint(desc);
     if (!created) {
@@ -477,6 +496,152 @@ PhysicsConstraintComponent::SetAngularRotationOffset(const Rotator<double>& offs
 
     angularRotationOffset_ = offset;
     return Result<void>::Success();
+}
+
+// --- drive ---
+
+Result<void> PhysicsConstraintComponent::ApplyDrives(const ConstraintDrives& drives) noexcept {
+    if (!ValidDrives(drives)) {
+        return component_checks::Invalid();
+    }
+
+    PhysicsScene* scene =
+        !constraint_.IsNull() && HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene != nullptr) {
+        auto applied = scene->SetConstraintDrives(constraint_, drives);
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    constraintDrives_ = drives;
+    return Result<void>::Success();
+}
+
+Result<void>
+PhysicsConstraintComponent::SetConstraintDrives(const ConstraintDrives& drives) noexcept {
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearPositionDrive(bool x, bool y, bool z) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearX.positionDrive = x;
+    drives.linearY.positionDrive = y;
+    drives.linearZ.positionDrive = z;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearVelocityDrive(bool x, bool y, bool z) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearX.velocityDrive = x;
+    drives.linearY.velocityDrive = y;
+    drives.linearZ.velocityDrive = z;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetOrientationDriveTwistAndSwing(bool twist,
+                                                                          bool swing) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.twist.positionDrive = twist;
+    drives.swing.positionDrive = swing;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetOrientationDriveSLERP(bool enable) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.slerp.positionDrive = enable;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularVelocityDriveTwistAndSwing(bool twist,
+                                                                              bool swing) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.twist.velocityDrive = twist;
+    drives.swing.velocityDrive = swing;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularVelocityDriveSLERP(bool enable) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.slerp.velocityDrive = enable;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularDriveMode(AngularDriveMode mode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularMode = mode;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetLinearDriveAccelerationMode(bool accelerationMode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.linearAccelerationMode = accelerationMode;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularDriveAccelerationMode(bool accelerationMode) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularAccelerationMode = accelerationMode;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearPositionTarget(const Vec3d& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.positionTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetLinearVelocityTarget(const Vec3d& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.velocityTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularOrientationTarget(const Rotator<double>& target) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.orientationTarget = target;
+    return ApplyDrives(drives);
+}
+
+Result<void>
+PhysicsConstraintComponent::SetAngularVelocityTarget(const Vec3d& revolutionsPerSecond) noexcept {
+    ConstraintDrives drives = constraintDrives_;
+    drives.angularVelocityTarget = revolutionsPerSecond;
+    return ApplyDrives(drives);
+}
+
+namespace {
+
+void SetDriveParams(ConstraintDrive& drive, double stiffness, double damping,
+                    double forceLimit) noexcept {
+    drive.stiffness = stiffness;
+    drive.damping = damping;
+    drive.maxForce = forceLimit;
+}
+
+} // namespace
+
+Result<void> PhysicsConstraintComponent::SetLinearDriveParams(double stiffness, double damping,
+                                                              double forceLimit) noexcept {
+    // UE FLinearDriveConstraint::SetDriveParams(ConstraintDrives.cpp:74–79).
+    ConstraintDrives drives = constraintDrives_;
+    SetDriveParams(drives.linearX, stiffness, damping, forceLimit);
+    SetDriveParams(drives.linearY, stiffness, damping, forceLimit);
+    SetDriveParams(drives.linearZ, stiffness, damping, forceLimit);
+    return ApplyDrives(drives);
+}
+
+Result<void> PhysicsConstraintComponent::SetAngularDriveParams(double stiffness, double damping,
+                                                               double forceLimit) noexcept {
+    // UE FAngularDriveConstraint::SetDriveParams(ConstraintDrives.cpp:118–123).
+    ConstraintDrives drives = constraintDrives_;
+    SetDriveParams(drives.twist, stiffness, damping, forceLimit);
+    SetDriveParams(drives.swing, stiffness, damping, forceLimit);
+    SetDriveParams(drives.slerp, stiffness, damping, forceLimit);
+    return ApplyDrives(drives);
 }
 
 // --- frame ---

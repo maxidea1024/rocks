@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Platform/Fatal.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/EditorBackendLog.h>
 
@@ -42,18 +43,28 @@ SelectionSet::SelectionSet(Allocator& allocator, EditDocument& document) noexcep
       listeners_(allocator) {
 }
 
-SelectionSet::~SelectionSet() = default;
+SelectionSet::~SelectionSet() {
+    // 남은 선택 단계가 해제된 집합을 가리키게 된다 — 계약 위반이다(18.4절 수명).
+    if (liveSteps_ != 0) {
+        platform::Fatal("A selection set is destroyed while selection steps that point at it are "
+                        "still recorded; reset the transaction history first");
+    }
+}
 
 Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept {
     TransactionHistory& history = document_.History();
-    if (history.IsApplying()) {
-        return Result<SelectionOutcome>::Failure(ErrorCode::Busy);
+    // 열린 Transaction이 없으면(NotFound) 기록하지 않고 바꾼다. 그 밖의 거부(적용 중·Registry undo
+    // 적용 중·기록 통지 중, 열린 Transaction이면 열린 편집·끌기)는 Busy 등이다(합치기 경로 포함).
+    if (auto entry = history.CheckStructuralEntry();
+        !entry && entry.Error() != ErrorCode::NotFound) {
+        return Result<SelectionOutcome>::Failure(entry.Error());
     }
 
     if (auto entry = document_.CheckSelectionEntry(); !entry) {
         return Result<SelectionOutcome>::Failure(entry.Error());
     }
 
+    // 검사를 통과한 뒤에 뺀다(거부하면 선택이 그대로다).
     (void)Prune();
     SelectionOutcome outcome;
     Array<ObjectHandle> next(allocator_);
@@ -297,8 +308,12 @@ void SelectionSet::Replace(Array<ObjectHandle>& next) noexcept {
 void SelectionSet::Changed(SelectionCause cause) noexcept {
     ++serial_;
     if (batchDepth_ > 0) {
+        // 섞이면 명령을 앞세운다(화면이 명령 변경을 놓치지 않게). 그 밖에는 마지막 것이다.
+        if (!pending_ || pendingCause_ != SelectionCause::Command) {
+            pendingCause_ = cause;
+        }
+
         pending_ = true;
-        pendingCause_ = cause;
         return;
     }
 

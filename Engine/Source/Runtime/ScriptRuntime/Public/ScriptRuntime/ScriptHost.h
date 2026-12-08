@@ -242,6 +242,9 @@ public:
         ValueType element{};
         // ReadOnly 멤버다(VM → 엔진 쓰기에서 건너뛴다 — 12절 EI2f5f).
         bool readOnly = false;
+        // 멤버의 Sparks 노출 표지(FieldFlags의 ScriptReadOnly·ScriptWritable 비트 — StructField
+        // 묶기가 본다, 10장 g-D4)다.
+        uint32 exposure = 0;
         uint8 bank = 0;
         uint8 slots = 0;
         uint16 offset = 0;

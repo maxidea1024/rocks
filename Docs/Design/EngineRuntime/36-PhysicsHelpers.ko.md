@@ -14,7 +14,7 @@ UE 기준은 5.8.4다. 경로 약어: `PT` = `Engine/Source/Runtime/Engine/Priva
 |---|---|---|
 | CM14a | `PhysicsThrusterComponent`·`PhysicsSpringComponent`·`RadialForceComponent`(World), 이동 컴포넌트의 `AddRadialForce`·`AddRadialImpulse`(기반 빈 virtual, `CharacterMovementComponent` 재정의 — 34.10절 5항) | 없음(기존 힘·trace·overlap API) |
 | CM14b1 | `PhysicsConstraintComponent` 골격: 대상 해석, frame, 한계, 충돌 끔, 끊기, body 재생성 따라가기(36.7절) | 물리 PH8b(constraint 생성·한계·frame·상태 — PhysicsModule 8장) |
-| CM14b2 | constraint drive, `PhysicsHandleComponent` | 물리 PH8c(drive·anchor body) |
+| CM14b2 | constraint drive(36.7절 drive API), `PhysicsHandleComponent`(36.10절) | 물리 PH8c(drive·anchor body) |
 | CM14b3 | 끊김 임계·`constraintBroken` 이벤트 | 물리 PH8d(끊김 통지) |
 | (뒤) | `PhysicalAnimationComponent` | CM7 skeletal ragdoll·CR19 |
 
@@ -69,6 +69,7 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 **데이터(편집, `World/Physics/PhysicsConstraintComponent.h`)**
 - `constraintActor1`·`constraintActor2`(`WeakObjectRef<Actor>`), `componentName1`·`componentName2`(`Name`): 묶을 대상(UE `ConstraintActor1/2`·`ComponentName1/2`). 1이 자식(UE body 1), 2가 부모(UE body 2)다.
 - `constraintLimits`(`ConstraintLimits` — 물리 8.1절 값 형식, 리플렉션 struct): 선형 X·Y·Z·각 Swing1·Swing2·Twist의 Free·Limited·Locked, 한계, soft limit. 기본값은 UE와 같다(선형 Locked, 각 Free 45°).
+- `constraintDrives`(`ConstraintDrives` — 물리 8.1·8.4절, 리플렉션 struct, CM14b2): 선형 X·Y·Z·twist·swing·slerp drive(stiffness·damping·maxForce·위치·속도 표지), 목표 위치·속도·자세(`Rotator`)·각속도(rev/s), 각 drive 방식(Slerp·TwistAndSwing), 가속도 방식 둘. 기본값은 UE(모든 drive 꺼짐, stiffness 50·damping 1, 가속도 방식, Slerp — UE `FConstraintProfileProperties`의 `LinearDrive`·`AngularDrive`)다. 생성 때 `PhysicsConstraintDesc::drives`로 넘긴다.
 - `disableCollision`(거짓 — `CI:190`), `scaleLinearLimits`(참 — `CI:351`), `angularRotationOffset`(`Rotator`, 0 — `CI:350`).
 - 실행 상태(영속하지 않음): 대상 덮어쓰기 handle 둘(UE `OverrideComponent1/2` — `SetConstrainedComponents`가 둔다), constraint handle, 계산한 frame 둘, 스스로 끊음 표지(UE `bIsBrokenLocal`), 대상 body의 물리 상태 구독 둘.
 
@@ -92,6 +93,14 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 - `SetLinearXLimit`·`SetLinearYLimit`·`SetLinearZLimit(motion, limit)`(세 축이 `linearLimit`를 함께 쓴다 — UE와 같다), `SetAngularSwing1Limit`·`SetAngularSwing2Limit`·`SetAngularTwistLimit(motion, 도)`, `SetConstraintLimits(묶음)`. 값을 검사하고(비유한·음수·각 0–180 밖·restitution 0–1 밖은 InvalidArgument) constraint가 있으면 장면에 넘긴 뒤 저장한다. 장면이 거부하면(범위 밖 — scale을 곱해 넘친 값 등) 그 오류를 돌려주고 값은 그대로다.
 - `SetConstraintReferenceFrame`·`SetConstraintReferencePosition`·`SetConstraintReferenceOrientation(frame, …)`(`ConstraintFrame::Child`·`Parent` — UE `EConstraintFrame::Frame1/2`): 계산한 frame을 바꾸고 장면에 넘긴다. 다음 `InitComponentConstraint`는 다시 계산한다(UE와 같다). frame 계산 전(대상 body 대기·묶기 전)에는 WrongContext다(36.8절 16항). `ConstraintReferenceFrame`은 계산 전이면 단위 transform이다.
 - `GetCurrentTwist`·`GetCurrentSwing1`·`GetCurrentSwing2`(도, constraint가 없거나 떨어졌으면 0).
+- drive(CM14b2 — UE `PC`의 drive setter, 값 계산은 UE `FLinearDriveConstraint`·`FAngularDriveConstraint` — `E/Private/PhysicsEngine/ConstraintDrives.cpp`):
+  - `SetLinearPositionDrive(x, y, z)`·`SetLinearVelocityDrive(x, y, z)`: 축마다 위치·속도 표지.
+  - `SetOrientationDriveTwistAndSwing(twist, swing)`·`SetOrientationDriveSLERP(enable)`: 위치 표지. `SetAngularVelocityDriveTwistAndSwing(twist, swing)`·`SetAngularVelocityDriveSLERP(enable)`: 속도 표지. UE의 옛 이름(`SetAngularOrientationDrive`·`SetAngularVelocityDrive` — 인자 순서 swing, twist)은 두지 않는다.
+  - `SetAngularDriveMode(mode)`, `SetLinearDriveAccelerationMode(b)`·`SetAngularDriveAccelerationMode(b)`.
+  - `SetLinearPositionTarget(cm)`·`SetLinearVelocityTarget(cm/s)`·`SetAngularOrientationTarget(Rotator)`·`SetAngularVelocityTarget(rev/s)`.
+  - `SetLinearDriveParams(stiffness, damping, forceLimit)`(X·Y·Z 셋에 같은 값), `SetAngularDriveParams(stiffness, damping, forceLimit)`(twist·swing·slerp 셋에 같은 값).
+  - `SetConstraintDrives(묶음)`, `Drives()`.
+  - 값을 검사하고(비유한·음수 stiffness·damping·forceLimit, 비유한 목표는 InvalidArgument) constraint가 있으면 장면에 넘긴 뒤 저장한다. 장면이 거부하면 그 오류이고 값은 그대로다. body를 깨우지 않는다(UE — 물리 PMU7 닫음). 잠든 body에 바로 걸려면 `WakeRigidBody`.
 
 **뒤 단계**: drive(UE `SetLinearPositionDrive` 등)·`PhysicsHandleComponent`는 CM14b2(PH8c), 끊김 임계·`constraintBroken`(UE `OnConstraintBroken`)·`IsBroken`의 물리 끊김은 CM14b3(PH8d)다. 소성(plasticity)·projection·`GetConstraintForce`·contact transfer는 물리 장면 API가 생길 때 더한다.
 
@@ -123,3 +132,35 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 - CharacterMovement `AddRadialForce`·`AddRadialImpulse`: 반경 밖 무시, Linear 감쇠, 원점이 위치와 같으면 0, velocityChange 거짓은 질량으로 나눔. RadialForceComponent `FireImpulse`(Linear)가 Character를 밀고 `ignoreRadialImpulse`면 밀지 않음, 켜진 컴포넌트의 지속 힘이 이동 컴포넌트로 가고 `ignoreRadialForce`면 가지 않음(36.8절 3항 — Tick 순서에 기대지 않게 두 프레임 사이 증가분을 잰다).
 - RadialForce `FireImpulse` velocityChange 거짓 대상은 감쇠 크기 / 질량.
 - Constraint(CM14b1): 월드에 고정한 시뮬레이션 상자는 떨어지지 않고 묶지 않은 상자는 떨어진다, 정적 상자에 매단 상자는 축까지 거리를 지키며 흔들린다(진자), 이름·소유 Actor·root 해석과 `SetConstrainedComponents` 덮어쓰기, `BreakConstraint`면 떨어지고 body 재생성에도 다시 묶지 않는다, 대상 body 재생성 뒤 다시 묶는다, `SetLinearZLimit(Free)`면 Z로만 떨어진다, constraint 컴포넌트 파괴면 (깨운 뒤) 떨어진다, 진자 부모 해석(떨어지고 돈 정적 anchor), 대상 body가 늦게 생기면(충돌 끔 → 켬) 그때 묶는다, `disableCollision`(겹친 두 상자 — 켜면 통과해 떨어지고 끄면 얹힌다, 살아 있는 constraint에서 바꾸기), `scaleLinearLimits`(scale 2 컴포넌트의 Limited 선형 한계는 두 배), `angularRotationOffset`·각도 읽기(각 Locked면 오프셋만큼 돌아 맞춰지고 twist가 0으로 돌아온다), `SpawnParams::At`으로 놓은 constraint Actor는 그 위치에서 묶는다, frame setter 계산 전 거부, setter 검사(비유한·음수·각 범위·restitution), constraint 없을 때 각도 0.
+- Constraint drive(CM14b2): 선형 Free·위치 drive면 목표 위치로 끌려가 머문다(묶은 뒤 바꾼 목표, 생성 전에 둔 목표 둘 다), 위치 drive가 꺼지면 떨어진다, twist Free·속도 drive면 목표 각속도로 돈다(rev/s), 묶음 setter·params setter가 세 축에 같은 값을 둔다, setter 검사(음수·비유한), 장면이 거부한 값은 그대로.
+- PhysicsHandle(CM14b2): UE 기본값, 잡은 상자가 목표 위치로 끌려가 머문다(보간 끔·켬), 잡은 지점 offset(상자 모서리를 잡으면 그 점이 목표로), 회전 잡기(`GrabComponentAtLocationWithRotation`)면 목표 회전을 따른다·`GrabComponentAtLocation`이면 회전은 자유, 놓으면 떨어진다(깨운다), 다시 잡으면 앞의 것을 놓는다, body 없는 컴포넌트·null은 잡지 않고 Static은 잡지만 끌리지 않는다, 돌려 둔 상자(잡은 body 공간 역회전), 회전 Locked 잡기(`softAngularConstraint` 거짓), 잡은 body가 사라지면 다음 tick에 놓는다, 컴포넌트 해제(Actor 파괴)면 놓는다, setter 검사.
+
+### 36.10 PhysicsHandleComponent(CM14b2)
+
+UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/PhysicsEngine/PhysicsHandleComponent.cpp`, 337줄 전체). 시뮬레이션 body 하나를 숨은 kinematic 끝점에 drive constraint로 묶어 목표 transform으로 끌고 다니는 컴포넌트다(물건 집기). `ActorComponent`(Scene이 아님 — UE와 같다)이고 `World/Physics/PhysicsHandleComponent.h`에 둔다.
+
+**데이터(편집, UE 기본값 — `PH:16–35`)**: `softLinearConstraint`(참), `softAngularConstraint`(참), `interpolateTarget`(참), `linearStiffness`(750), `linearDamping`(200), `angularStiffness`(1500), `angularDamping`(500), `interpolationSpeed`(50, 1/s). 실행 상태(영속하지 않음): 잡은 컴포넌트(`WeakObjectRef<PrimitiveComponent>`), 잡은 body, anchor body, constraint, 목표·현재·직전 transform, 잡은 body 공간의 constraint 위치·회전(UE `ConstraintLocalPosition`·`ConstraintLocalRotation`), 회전 잡기 표지(UE `bRotationConstrained`).
+
+**Tick**: PrePhysics(UE `TG_PrePhysics`), Tick 켜짐. 활성(`IsEnabled`)이 꺼지면 Tick이 돌지 않아 끝점이 멈춘다(UE도 비활성 컴포넌트는 Tick하지 않는다).
+
+**잡기**(UE `GrabComponentImp` — `PH:85–147`)
+- `GrabComponentAtLocation(component, location)`: 회전은 잡지 않는다(UE 회전 0). `GrabComponentAtLocationWithRotation(component, location, rotation)`: 회전도 잡는다. UE의 옛 `GrabComponent(…, bConstrainRotation)`(body 회전을 쓰는 하위호환)은 두지 않는다.
+- 이미 잡고 있으면 먼저 놓는다. 컴포넌트의 `PhysicsBody()`(weld면 weld 루트 — UE `WeldParent`)가 없으면 아무것도 하지 않는다(UE와 같다 — 실패 값 `false`를 돌려준다). Static body도 잡는다(참 — UE와 같다, 끌리지 않을 뿐이다). anchor·constraint를 만들지 못하면 Warning과 거짓이고 아무 상태도 남기지 않는다(앞서 잡던 것은 이미 놓았다).
+- anchor body를 (rotation, location)에 만든다(물리 `CreateAnchorBody`). 목표 = 현재 = 직전 = 그 transform이다.
+- constraint 위치·회전은 잡은 body 자세(body 원점)의 역으로 옮긴 location·rotation이다.
+- constraint를 바로 만든다(36.10 차이 1항): child = anchor(UE body 1), parent = 잡은 body, child frame = 단위, parent frame = (constraint 회전, constraint 위치), `disableCollision` 참.
+- 한계·drive(UE `UpdateDriveSettings` — `PH:149–190`): 선형은 `softLinearConstraint`면 Free·위치·속도 drive(X·Y·Z — stiffness `linearStiffness`·damping `linearDamping`), 아니면 Locked. 회전은 `softAngularConstraint`이거나 회전을 잡지 않으면 Free, 아니면 Locked. 회전을 잡고 Free면 slerp 위치·속도 drive(`angularStiffness`·`angularDamping`). drive 묶음은 `solverValues` 참(Chaos 값 그대로 — 물리 8.1절), 가속도 방식, Slerp, 목표 0이다. 최대 힘은 0(무제한)이다.
+
+**Tick**(UE `TickComponent` — `PH:250–305`): constraint가 있으면 `interpolateTarget`이면 현재 = Blend(현재, 목표, clamp(dt × interpolationSpeed, 0, 1)), 아니면 현재 = 목표다. Blend는 UE `FTransform::Blend`(위치 선형, 회전 `FQuat::FastLerp` 뒤 정규화)다. 현재가 직전과 다르면(UE `FTransform::Equals` 기본 허용 1e-4) anchor를 `SetBodyTransform(…, TeleportMode::None)`(kinematic 목표)으로 옮기고 직전 = 현재다. constraint가 떨어졌으면(잡은 body가 지워짐 — `ReadConstraint().attached` 거짓) 놓는다(36.10 차이 2항).
+
+**놓기**(UE `ReleaseComponent` — `PH:192–215`): constraint를 지우고, 잡은 컴포넌트를 깨우고(`WakeRigidBody`), anchor body를 지우고 상태를 비운다. `OnUnregister`에 잡고 있으면 놓는다.
+
+**API**: `SetTargetLocation`·`SetTargetRotation`(`Rotator`)·`SetTargetLocationAndRotation`·`GetTargetLocationAndRotation`, `GetGrabbedComponent`, `SetLinearStiffness`·`SetLinearDamping`·`SetAngularStiffness`·`SetAngularDamping`(음수·비유한 InvalidArgument — 잡고 있으면 drive를 다시 넘긴다), `SetInterpolationSpeed`(음수·비유한 거부), `SetSoftLinearConstraint`·`SetSoftAngularConstraint`(UE는 Blueprint 읽기 전용 편집 속성 — 잡고 있으면 한계·drive를 바로 다시 넘기고, 장면이 거부하면 그 오류와 함께 값을 되돌린다), `SetInterpolateTarget`(바로).
+
+**UE와 다른 점**
+1. constraint를 잡는 즉시 만든다. UE는 다음 Tick에 만들고(`bPendingConstraint` — Chaos 물리 스레드 proxy 생성 대기) 그 사이 한 Tick은 끝점을 옮기지 않는다. Rocks 장면은 게임 스레드에서 바로 만든다.
+2. 잡은 body가 지워지면(물리 상태 재생성·컴포넌트 파괴 — 물리 8.3절 `attached` 거짓) 다음 Tick에 놓는다(꺼져 있는 동안은 Tick이 없어 켜지거나 해제될 때까지 그대로다). UE는 지워진 body handle을 그대로 들고 있어 잡은 것이 남아 있는 것처럼 보인다.
+3. 잡기 함수는 잡았는지(`bool`)를 돌려준다. UE는 `void`라 실패를 알 수 없다.
+4. bone 이름 인자(UE `InBoneName`)는 없다(CM7 skeletal body 미도입 — 36.8절 11항과 같다).
+5. stiffness·damping·보간 속도 setter는 음수·비유한을 거부한다(UE는 그대로 넘긴다).
+

@@ -1,0 +1,545 @@
+#include <Renderer/SkyLightGpu.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <Platform/Atomics.h>
+#include <RenderBase/ComputeDispatch.h>
+#include <Renderer/RendererLog.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/SkyLight.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <RendererShaders/RendererShaderTypes.h>
+
+// sky light capture pass다(Docs/Design/Renderer 30.2절 RS7a1).
+namespace rocks::render {
+
+namespace {
+
+TraceScopeName SkyCapturePassName("Renderer.SkyLightCapture");
+TraceScopeName SkyDownsamplePassName("Renderer.SkyLightDownsample");
+TraceScopeName SkyFilterPassName("Renderer.SkyLightFilter");
+TraceScopeName SkyIrradiancePassName("Renderer.SkyLightIrradiance");
+
+// CS 번호(SkyLightShaders 배열 순)다.
+constexpr uint32 SkyCaptureIndex = 0;
+constexpr uint32 SkyDownsampleIndex = 1;
+constexpr uint32 SkyFilterIndex = 2;
+constexpr uint32 SkyIrradianceIndex = 3;
+
+constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
+    SkyCaptureComputeType, SkyCubeDownsampleComputeType, SkyCubeFilterComputeType,
+    SkyIrradianceComputeType};
+
+// CS마다 쓰기 대상 이름이다.
+constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
+    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName, SkyIrradianceTargetName};
+
+graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
+    graphics::PipelineBindingNames names;
+    if (index == SkyIrradianceIndex) {
+        names.writableBuffers[0] = SkyLightTargets[index];
+    } else {
+        names.writableTextures[0] = SkyLightTargets[index];
+    }
+
+    return names;
+}
+
+// point clamp 샘플러다(UE SF_Point — 축소·필터·SH 원본).
+graphics::SamplerDesc SkyPointSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Point;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+// pass 람다가 값으로 잡는 기록이다.
+struct SkyLightRecord {
+    explicit SkyLightRecord(const SharedConstantBindings& source) noexcept : bindings(source) {
+    }
+
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const void* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    ComputeGroupCount groups;
+    SkyLightPassConstants constants{};
+    // 원본이 mip 범위 view면 그 desc(기준 mip은 기록 때 장치 능력으로 정한다 —
+    // TextureViewBaseMip)다.
+    graphics::TextureViewDesc sourceDesc;
+    bool sourceRange = false;
+    const char* what = "";
+    uint32* failures = nullptr;
+};
+
+// 묶고 dispatch한다. 묶기 실패는 그래프마다 Error 한 번이고 그 pass는 아무것도 하지 않는다.
+void ExecuteSkyLight(GraphPassContext& pass, const SkyLightRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    SkyLightPassConstants constants = record.constants;
+    if (record.sourceRange) {
+        constants.mip.w =
+            graphics::TextureViewBaseMip(pass.Device().Caps().features, record.sourceDesc);
+    }
+
+    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
+                       pass.SetParameters(*record.resourceMap, record.parameters) &&
+                       commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
+    if (!bound) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer,
+                       "Renderer sky light {Pass} could not bind its constants or resources; the "
+                       "pass does nothing",
+                       record.what);
+        }
+
+        return;
+    }
+
+    commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
+}
+
+Result<graphics::PipelineHandle> SkyLightPipeline(PipelineCache& cache, ShaderSet& shaders,
+                                                  const SkyLightShaders& opened, uint32 index,
+                                                  const char* what) noexcept {
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.entries[index];
+    request.state.bindings = SkyLightBindingNames(index);
+    request.state.drawConstantBytes = sizeof(SkyLightPassConstants);
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer, "Renderer sky light {Pass} pipeline could not be created: {Error}",
+                   what, ErrorCodeName(pipeline.Error()));
+    }
+
+    return pipeline;
+}
+
+// cube 쓰기 view(mip 하나, 6면 — 2D 배열)다.
+Result<GraphTextureView> SkyCubeWriteView(RenderGraph& graph, GraphTexture cube,
+                                          uint32 mip) noexcept {
+    graphics::TextureViewDesc desc;
+    desc.firstMip = mip;
+    desc.mipCount = 1;
+    desc.access = graphics::ViewAccess::ReadWrite;
+    return graph.CreateTextureView(cube, desc);
+}
+
+// 한 pass의 기록·파라미터를 만들고 넣는다.
+Result<void> AddSkyLightPass(RenderGraph& graph, const SkyLightShaders& opened, uint32 index,
+                             graphics::PipelineHandle pipeline, GraphPassAccesses& accesses,
+                             SkyLightParameters* parameters, const SkyLightRecord& base,
+                             TraceScopeName& name) noexcept {
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return Result<void>::Failure(failures.Error());
+    }
+
+    SkyLightRecord record = base;
+    record.slotMap = opened.slotMaps[index];
+    record.resourceMap = opened.resources[index].Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline;
+    record.failures = failures.Value();
+    auto added =
+        graph.AddPass(name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+                      [record](GraphPassContext& pass) noexcept { ExecuteSkyLight(pass, record); });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+// 단계 입력 크기 검사다(2의 거듭제곱, [16, 1024]). 위반은 Log Error와 거짓이다.
+bool ValidSkyCubeSize(uint32 size, const char* what) noexcept {
+    if (size < MinSkyLightCubemapResolution || size > MaxSkyLightCubemapResolution ||
+        (size & (size - 1)) != 0) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light {Pass} got cube size {Size} (needs a power of two in 16 to "
+                   "1024); the sky light is not captured",
+                   what, size);
+        return false;
+    }
+
+    return true;
+}
+
+// 그래프 자원 실패를 남긴다(어느 단계의 무엇인지).
+template <typename T>
+Result<T> SkyGraphFailure(const char* what, ErrorCode error) noexcept {
+    Log::Error(LogRenderer,
+               "Renderer sky light {Pass} could not create its graph resources: {Error}", what,
+               ErrorCodeName(error));
+    return Result<T>::Failure(error);
+}
+
+// 1×1 검은 텍스처(대기가 없을 때 LUT 자리)다.
+Result<GraphTexture> SkyBlackTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "SkyLightBlackLut");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint16 black[4] = {0, 0, 0, 0};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(black), sizeof(black)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+} // namespace
+
+uint32 ResolveSkyLightCubemapResolution(uint32 requested, bool& clamped) noexcept {
+    clamped = false;
+    uint32 size = requested == 0 ? DefaultSkyLightCubemapResolution : requested;
+    uint32 power = 1;
+    while (power < size && power < MaxSkyLightCubemapResolution) {
+        power <<= 1;
+    }
+
+    if (size > MaxSkyLightCubemapResolution || power < MinSkyLightCubemapResolution) {
+        clamped = true;
+    }
+
+    if (power < MinSkyLightCubemapResolution) {
+        power = MinSkyLightCubemapResolution;
+    }
+
+    return power;
+}
+
+uint32 SkyLightCubeMipCount(uint32 size) noexcept {
+    uint32 count = 1;
+    while ((1u << (count - 1)) < size) {
+        ++count;
+    }
+
+    return count;
+}
+
+Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
+                          const SharedConstantSlotTable& slots, SkyLightShaders& out) noexcept {
+    const char* reason = nullptr;
+    for (uint32 index = 0; index < SkyLightShaders::Count; ++index) {
+        auto entry = shaders.FindEntry(SkyLightTypes[index].hash, shader::NoVertexInputType);
+        if (!entry) {
+            Log::Error(LogRenderer,
+                       "Renderer sky light needs {Type} in the engine shader set (recook the "
+                       "engine shaders): {Error}",
+                       SkyLightTypes[index].name, ErrorCodeName(entry.Error()));
+            return Result<void>::Failure(entry.Error());
+        }
+
+        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+        auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+        if (!slotMap) {
+            Log::Error(LogRenderer,
+                       "Renderer sky light {Type} shared constant map failed: {Reason}",
+                       SkyLightTypes[index].name, reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(slotMap.Error());
+        }
+
+        auto resourceMap = ShaderResourceMap::Build(
+            allocator, shader::ShaderParameterLayoutOf<SkyLightParameters>(), stages,
+            SkyLightBindingNames(index), &reason);
+        if (!resourceMap) {
+            Log::Error(LogRenderer, "Renderer sky light {Type} resource map failed: {Reason}",
+                       SkyLightTypes[index].name, reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(resourceMap.Error());
+        }
+
+        auto owned = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+        if (!owned) {
+            return Result<void>::Failure(owned.Error());
+        }
+
+        out.entries[index] = entry.Value();
+        out.slotMaps[index] = slotMap.Value();
+        out.resources[index] = Move(owned.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                       const SkyLightShaders& opened,
+                                       const SkyLightCaptureInputs& inputs) noexcept {
+    if (inputs.bindings == nullptr || inputs.size < MinSkyLightCubemapResolution ||
+        inputs.size > MaxSkyLightCubemapResolution || (inputs.size & (inputs.size - 1)) != 0 ||
+        !(inputs.exposure > 0.0f)) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light capture inputs are invalid (bindings, cube size {Size} or "
+                   "exposure); the sky light is not captured",
+                   inputs.size);
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyCaptureIndex, "capture");
+    if (!pipeline) {
+        return Result<GraphTexture>::Failure(pipeline.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = inputs.size;
+    desc.height = inputs.size;
+    desc.mipLevels = SkyLightCubeMipCount(inputs.size);
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto capture = graph.CreateTexture(desc, "SkyLightCaptureCube");
+    if (!capture) {
+        return capture;
+    }
+
+    GraphTexture transmittance = inputs.transmittanceLut;
+    GraphTexture multiScattering = inputs.multiScatteringLut;
+    if (transmittance.IsNull() || multiScattering.IsNull()) {
+        auto black = SkyBlackTexture(graph);
+        if (!black) {
+            return black;
+        }
+
+        transmittance = transmittance.IsNull() ? black.Value() : transmittance;
+        multiScattering = multiScattering.IsNull() ? black.Value() : multiScattering;
+    }
+
+    auto write = SkyCubeWriteView(graph, capture.Value(), 0);
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!write || parameters == nullptr) {
+        return Result<GraphTexture>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->transmittanceLut.texture = transmittance;
+    parameters->multiScatteringLut.texture = multiScattering;
+    parameters->captureTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(transmittance, graphics::ResourceAccess::SrvCompute);
+    if (!(multiScattering == transmittance)) {
+        accesses.Texture(multiScattering, graphics::ResourceAccess::SrvCompute);
+    }
+
+    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    SkyLightRecord record(*inputs.bindings);
+    record.what = "capture";
+    record.constants.capture = {static_cast<float>(inputs.size), inputs.exposure,
+                                inputs.fog ? 1.0f : 0.0f, inputs.atmosphere ? 1.0f : 0.0f};
+    record.constants.lowerHemisphere = {inputs.lowerHemisphere.x, inputs.lowerHemisphere.y,
+                                        inputs.lowerHemisphere.z, inputs.lowerHemisphere.w};
+    record.groups = GroupCountFor(inputs.size, inputs.size, SkyLightGroupSide, SkyLightGroupSide);
+    record.groups.z = CubeFaceCount;
+    if (auto added = AddSkyLightPass(graph, opened, SkyCaptureIndex, pipeline.Value(), accesses,
+                                     parameters, record, SkyCapturePassName);
+        !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return capture;
+}
+
+Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache,
+                                        ShaderSet& shaders, const SkyLightShaders& opened,
+                                        const SharedConstantBindings& bindings,
+                                        GraphTexture capture, uint32 size) noexcept {
+    if (!ValidSkyCubeSize(size, "downsample")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyDownsampleIndex, "downsample");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    const uint32 mipCount = SkyLightCubeMipCount(size);
+    for (uint32 mip = 1; mip < mipCount; ++mip) {
+        graphics::TextureViewDesc sourceDesc;
+        sourceDesc.firstMip = mip - 1;
+        sourceDesc.mipCount = 1;
+        auto source = graph.CreateTextureView(capture, sourceDesc);
+        auto write = SkyCubeWriteView(graph, capture, mip);
+        SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+        if (!source || !write || parameters == nullptr) {
+            return SkyGraphFailure<void>("downsample", !source  ? source.Error()
+                                                       : !write ? write.Error()
+                                                                : ErrorCode::OutOfMemory);
+        }
+
+        parameters->cubeSource.view = source.Value();
+        parameters->cubeSource.sampler = SamplerOverride::Of(SkyPointSampler());
+        parameters->cubeTarget.view = write.Value();
+        GraphPassAccesses accesses(graph);
+        accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        const uint32 mipSize = size >> mip;
+        SkyLightRecord record(bindings);
+        record.what = "downsample";
+        record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.sourceDesc = sourceDesc;
+        record.sourceRange = true;
+        record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
+        record.groups.z = CubeFaceCount;
+        if (auto added = AddSkyLightPass(graph, opened, SkyDownsampleIndex, pipeline.Value(),
+                                         accesses, parameters, record, SkyDownsamplePassName);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<GraphTexture> AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& cache,
+                                            ShaderSet& shaders, const SkyLightShaders& opened,
+                                            const SharedConstantBindings& bindings,
+                                            GraphTexture capture, uint32 size) noexcept {
+    if (!ValidSkyCubeSize(size, "filter")) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyFilterIndex, "filter");
+    if (!pipeline) {
+        return Result<GraphTexture>::Failure(pipeline.Error());
+    }
+
+    const uint32 mipCount = SkyLightCubeMipCount(size);
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = size;
+    desc.height = size;
+    desc.mipLevels = mipCount;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto convolved = graph.CreateTexture(desc, "SkyLightConvolvedCube");
+    auto source = graph.CreateTextureView(capture, graphics::TextureViewDesc{});
+    if (!convolved || !source) {
+        return SkyGraphFailure<GraphTexture>("filter",
+                                             !convolved ? convolved.Error() : source.Error());
+    }
+
+    for (uint32 mip = 0; mip < mipCount; ++mip) {
+        auto write = SkyCubeWriteView(graph, convolved.Value(), mip);
+        SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+        if (!write || parameters == nullptr) {
+            return SkyGraphFailure<GraphTexture>("filter",
+                                                 !write ? write.Error() : ErrorCode::OutOfMemory);
+        }
+
+        parameters->cubeSource.view = source.Value();
+        parameters->cubeSource.sampler = SamplerOverride::Of(SkyPointSampler());
+        parameters->cubeTarget.view = write.Value();
+        GraphPassAccesses accesses(graph);
+        accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+            .TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+        const uint32 mipSize = size >> mip;
+        SkyLightRecord record(bindings);
+        record.what = "filter";
+        record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
+        record.groups.z = CubeFaceCount;
+        if (auto added = AddSkyLightPass(graph, opened, SkyFilterIndex, pipeline.Value(), accesses,
+                                         parameters, record, SkyFilterPassName);
+            !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+    }
+
+    return convolved;
+}
+
+Result<GraphBuffer> AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache,
+                                         ShaderSet& shaders, const SkyLightShaders& opened,
+                                         const SharedConstantBindings& bindings,
+                                         GraphTexture convolved, uint32 size) noexcept {
+    if (!ValidSkyCubeSize(size, "irradiance")) {
+        return Result<GraphBuffer>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyIrradianceIndex, "irradiance");
+    if (!pipeline) {
+        return Result<GraphBuffer>::Failure(pipeline.Error());
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = SkyIrradianceElementCount * sizeof(float) * 4;
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
+    auto irradiance = graph.CreateBuffer(desc, "SkyLightIrradiance");
+    if (!irradiance) {
+        return SkyGraphFailure<GraphBuffer>("irradiance", irradiance.Error());
+    }
+
+    graphics::BufferViewDesc writeDesc;
+    writeDesc.format = SkyIrradianceFormat;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateBufferView(irradiance.Value(), writeDesc);
+    auto source = graph.CreateTextureView(convolved, graphics::TextureViewDesc{});
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!write || !source || parameters == nullptr) {
+        return SkyGraphFailure<GraphBuffer>("irradiance", !write    ? write.Error()
+                                                          : !source ? source.Error()
+                                                                    : ErrorCode::OutOfMemory);
+    }
+
+    parameters->cubeSource.view = source.Value();
+    parameters->cubeSource.sampler = SamplerOverride::Of(SkyPointSampler());
+    parameters->irradianceTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+        .BufferView(write.Value(), graphics::ResourceAccess::UavCompute);
+    SkyLightRecord record(bindings);
+    record.what = "irradiance";
+    // UE: 16×16 face mip(log₂N − 4)을 읽는다(RTC:1170).
+    const uint32 mipCount = SkyLightCubeMipCount(size);
+    record.constants.mip = {mipCount - 1 - SkyIrradianceSourceSizeLog2, mipCount, 0u, 0u};
+    record.groups = ComputeGroupCount{1, 1, 1};
+    if (auto added = AddSkyLightPass(graph, opened, SkyIrradianceIndex, pipeline.Value(), accesses,
+                                     parameters, record, SkyIrradiancePassName);
+        !added) {
+        return Result<GraphBuffer>::Failure(added.Error());
+    }
+
+    return irradiance;
+}
+
+Result<SkyLightCaptureOutputs>
+AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                         const SkyLightShaders& opened,
+                         const SkyLightCaptureInputs& inputs) noexcept {
+    auto capture = AddSkyCapturePass(graph, cache, shaders, opened, inputs);
+    if (!capture) {
+        return Result<SkyLightCaptureOutputs>::Failure(capture.Error());
+    }
+
+    if (auto downsampled = AddSkyCubeDownsamplePasses(
+            graph, cache, shaders, opened, *inputs.bindings, capture.Value(), inputs.size);
+        !downsampled) {
+        return Result<SkyLightCaptureOutputs>::Failure(downsampled.Error());
+    }
+
+    auto convolved = AddSkyCubeFilterPasses(graph, cache, shaders, opened, *inputs.bindings,
+                                            capture.Value(), inputs.size);
+    if (!convolved) {
+        return Result<SkyLightCaptureOutputs>::Failure(convolved.Error());
+    }
+
+    auto irradiance = AddSkyIrradiancePass(graph, cache, shaders, opened, *inputs.bindings,
+                                           convolved.Value(), inputs.size);
+    if (!irradiance) {
+        return Result<SkyLightCaptureOutputs>::Failure(irradiance.Error());
+    }
+
+    return Result<SkyLightCaptureOutputs>::Success(
+        SkyLightCaptureOutputs{capture.Value(), convolved.Value(), irradiance.Value()});
+}
+
+} // namespace rocks::render

@@ -82,10 +82,14 @@ TEST(FunctionCall_GeneratedTablesRegisterAndCall) {
         REQUIRE(functions.Size() == 13);
 #endif
         CHECK(View(functions[0].name) == StringView("Add"));
-        CHECK(functions[1].flags == (Flags(FunctionFlags::Const) | Flags(FunctionFlags::Pure)));
+        // 시험 fixture는 Sparks 노출 함수다(ScriptCallable — ScriptRuntime 10장 g-D1).
+        CHECK(functions[1].flags == (Flags(FunctionFlags::Const) | Flags(FunctionFlags::Pure) |
+                                     Flags(FunctionFlags::ScriptCallable)));
         CHECK(View(functions[2].toolName) == StringView("Rename"));
-        CHECK(functions[2].flags == Flags(FunctionFlags::ReturnsResult));
-        CHECK(functions[4].flags == Flags(FunctionFlags::Static));
+        CHECK(functions[2].flags ==
+              (Flags(FunctionFlags::ReturnsResult) | Flags(FunctionFlags::ScriptCallable)));
+        CHECK(functions[4].flags ==
+              (Flags(FunctionFlags::Static) | Flags(FunctionFlags::ScriptCallable)));
         CHECK(functions[3].parameters.Size() == 3);
         CHECK(functions[3].parameters[1].value.kind == ValueKind::Enum);
         CHECK(types.FindFunctionByName(TypeIdOf<CallTarget>(), "rename"));

@@ -30,6 +30,11 @@ public:
     // 시작 오류(OutOfMemory). 실패하면 아무것도 걸지 않는다.
     Result<void> Start() noexcept;
 
+    // Start가 성공했는지다.
+    bool IsStarted() const noexcept {
+        return attached_;
+    }
+
     EditObservers& Observers() noexcept {
         return observers_;
     }

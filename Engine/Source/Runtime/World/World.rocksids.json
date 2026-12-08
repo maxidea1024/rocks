@@ -1494,6 +1494,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintDrives_",
+      "id": "f0d9f60d50da49a9ac891df1a949ce16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::constraintLimits_",
       "id": "0eda818cc19a4b74aaff344f9cf76350",
       "aliases": [],
@@ -1510,6 +1517,62 @@
       "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::scaleLinearLimits_",
       "id": "8fb51e206d4a4c7cabd76a8c273bb43f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::angularDamping_",
+      "id": "0238d1ef3c744ae18b0a77f8b2df4bd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::angularStiffness_",
+      "id": "10822c53c051403ca62ac14a5dc2e488",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::interpolateTarget_",
+      "id": "48b826346be64c9bb145617aaaa517f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::interpolationSpeed_",
+      "id": "ad00fcf514494d2abde1b84b45bb6641",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::linearDamping_",
+      "id": "26a49b68c61a41dfb0cba22c3e2f3a99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::linearStiffness_",
+      "id": "db90c931751845e7a9dddd86f47b96e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::softAngularConstraint_",
+      "id": "da43600daf0b412a921bf08be5b9a3eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsHandleComponent::softLinearConstraint_",
+      "id": "6067c9f8a67141e285dd9497ddbe0b9d",
       "aliases": [],
       "retired": false
     },
@@ -4030,6 +4093,13 @@
       "kind": "type",
       "name": "rocks::PhysicsConstraintComponent",
       "id": "1c7a70b017c44655851514657ec58888",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsHandleComponent",
+      "id": "e504ee1c6e804455be1ce44acc79f941",
       "aliases": [],
       "retired": false
     },

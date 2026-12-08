@@ -10,6 +10,8 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Platform/PlatformMath.h>
+#include <World/Physics/ConstraintDrive.generated.h>
+#include <World/Physics/ConstraintDrives.generated.h>
 #include <World/Physics/ConstraintLimits.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
@@ -44,6 +46,21 @@ constexpr double LimitTolerance = 2.0;
 // angularRotationOffset roll(도)과 각도 허용 오차(도)다.
 constexpr double OffsetRollDegrees = 30.0;
 constexpr double AngleTolerance = 2.0;
+// 선형 위치 drive 값(가속도 방식 — 중력 처짐 g / (k × 1.5) ≈ 0.3 cm)과 목표 거리(cm)다.
+constexpr double DriveStiffness = 2000.0;
+constexpr double DriveDamping = 150.0;
+constexpr double DriveRise = 50.0;
+constexpr double DriveSide = 30.0;
+// 목표에 닿은 위치 허용 오차(cm)다.
+constexpr double DriveTolerance = 2.0;
+// 각속도 drive: 목표(rev/s), damping, 재는 구간(step)과 그 동안 돈 각(도) 허용 오차다.
+constexpr double SpinRevolutionsPerSecond = 0.5;
+constexpr double SpinDamping = 200.0;
+constexpr int SpinWindowSteps = 6;
+constexpr double SpinTolerance = 2.5;
+constexpr double DegreesPerRevolution = 360.0;
+// 장면이 거부하는 너무 큰 drive 값이다(장면 상한 1e30 위 — PhysicsModule 8.2절).
+constexpr double TooLargeDriveValue = 1.0e31;
 
 bool StartWorld(BodyWorldFixture& fixture) noexcept {
     return fixture.registered && fixture.world && fixture.world->Initialize() &&
@@ -113,6 +130,31 @@ bool HasConstraint(World& world, ObjectHandle constraint) noexcept {
         has = !value.ConstraintHandle().IsNull();
     });
     return has;
+}
+
+// [-180, 180]으로 감은 각 차(도)다.
+double WrappedDelta(double from, double to) noexcept {
+    double delta = to - from;
+    while (delta > DegreesPerRevolution * 0.5) {
+        delta -= DegreesPerRevolution;
+    }
+
+    while (delta < -DegreesPerRevolution * 0.5) {
+        delta += DegreesPerRevolution;
+    }
+
+    return delta;
+}
+
+// 선형 Free·각 Locked에 선형 위치·속도 drive를 켠 설정이다.
+void ConfigureLinearDrive(PhysicsConstraintComponent& value) noexcept {
+    ConstraintLimits limits;
+    limits.linearX = limits.linearY = limits.linearZ = ConstraintMotion::Free;
+    limits.swing1 = limits.swing2 = limits.twist = ConstraintMotion::Locked;
+    CHECK(value.SetConstraintLimits(limits));
+    CHECK(value.SetLinearPositionDrive(true, true, true));
+    CHECK(value.SetLinearVelocityDrive(true, true, true));
+    CHECK(value.SetLinearDriveParams(DriveStiffness, DriveDamping, 0.0));
 }
 
 } // namespace
@@ -541,6 +583,147 @@ TEST(PhysicsConstraint_SetterChecks) {
             value.SetDisableCollision(true);
             CHECK(value.IsCollisionDisabled());
         }));
+}
+
+// 36.7절 drive(CM14b2): 선형 Free·위치 drive면 목표 위치로 끌려가 머문다 — 묶은 뒤 바꾼 목표, 묶기
+// 전에 둔 목표 둘 다. 위치·속도 drive를 끄면 (깨운 뒤) 떨어진다.
+TEST(PhysicsConstraint_LinearPositionDrive) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d at(0.0, 0.0, HangHeight);
+    const Vec3d preset(SideOffset, 0.0, HangHeight);
+    const ObjectHandle lifted = SpawnBox(fixture, at);
+    const ObjectHandle shifted = SpawnBox(fixture, preset);
+    REQUIRE(!lifted.IsNull() && !shifted.IsNull());
+    const ObjectHandle liftConstraint =
+        SpawnConstraint(fixture, at, [&](PhysicsConstraintComponent& value) noexcept {
+            value.SetConstraintActor1(WeakObjectRef<Actor>(OwnerOf(world, lifted)));
+            ConfigureLinearDrive(value);
+        });
+    const ObjectHandle presetConstraint =
+        SpawnConstraint(fixture, preset, [&](PhysicsConstraintComponent& value) noexcept {
+            value.SetConstraintActor1(WeakObjectRef<Actor>(OwnerOf(world, shifted)));
+            // 목표는 부모 frame 축이다 — yaw 90° constraint의 +Y는 월드 −X다.
+            (void)value.SetRelativeRotation(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion());
+            ConfigureLinearDrive(value);
+            CHECK(value.SetLinearPositionTarget(Vec3d(0.0, DriveSide, 0.0)));
+        });
+    REQUIRE(HasConstraint(world, liftConstraint) && HasConstraint(world, presetConstraint));
+    CHECK(WithConstraint(world, liftConstraint, [](PhysicsConstraintComponent& value) noexcept {
+        CHECK(value.SetLinearPositionTarget(Vec3d(0.0, 0.0, DriveRise)));
+        CHECK(value.Drives().positionTarget.z == DriveRise);
+    }));
+    fixture.Step(HoldSteps * 2);
+    CHECK((LocationOf(fixture, lifted) - (at + Vec3d(0.0, 0.0, DriveRise))).Length() <
+          DriveTolerance);
+    CHECK((LocationOf(fixture, shifted) - (preset + Vec3d(-DriveSide, 0.0, 0.0))).Length() <
+          DriveTolerance);
+
+    CHECK(WithConstraint(world, liftConstraint, [](PhysicsConstraintComponent& value) noexcept {
+        CHECK(value.SetLinearPositionDrive(false, false, false));
+        CHECK(value.SetLinearVelocityDrive(false, false, false));
+    }));
+    CHECK(WakeBox(world, lifted));
+    fixture.Step(HoldSteps);
+    CHECK(LocationOf(fixture, lifted).z < HangHeight - FreeFallMin);
+}
+
+// 36.7절 drive(CM14b2): twist만 Free인 경첩에 TwistAndSwing 속도 drive를 걸면 목표 각속도(rev/s)로
+// 돈다.
+TEST(PhysicsConstraint_AngularVelocityDrive) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d at(0.0, 0.0, HangHeight);
+    const ObjectHandle box = SpawnBox(fixture, at);
+    REQUIRE(!box.IsNull());
+    const ObjectHandle constraint =
+        SpawnConstraint(fixture, at, [&](PhysicsConstraintComponent& value) noexcept {
+            value.SetConstraintActor1(WeakObjectRef<Actor>(OwnerOf(world, box)));
+            CHECK(value.SetAngularSwing1Limit(ConstraintMotion::Locked, 0.0));
+            CHECK(value.SetAngularSwing2Limit(ConstraintMotion::Locked, 0.0));
+            CHECK(value.SetAngularDriveMode(AngularDriveMode::TwistAndSwing));
+            CHECK(value.SetAngularVelocityDriveTwistAndSwing(true, false));
+            CHECK(value.SetAngularDriveParams(0.0, SpinDamping, 0.0));
+            CHECK(value.SetAngularVelocityTarget(Vec3d(SpinRevolutionsPerSecond, 0.0, 0.0)));
+        });
+    REQUIRE(HasConstraint(world, constraint));
+    fixture.Step(HoldSteps);
+    double before = 0.0;
+    double after = 0.0;
+    CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        before = value.GetCurrentTwist();
+    }));
+    fixture.Step(SpinWindowSteps);
+    CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        after = value.GetCurrentTwist();
+    }));
+    const double expected =
+        SpinRevolutionsPerSecond * DegreesPerRevolution * SpinWindowSteps * StepSeconds;
+    // twist는 목표 쪽(+X 둘레 양의 방향)으로 는다.
+    CHECK(Near(WrappedDelta(before, after), expected, SpinTolerance));
+    // 위치는 그대로다(선형 Locked).
+    CHECK((LocationOf(fixture, box) - at).Length() < HoldTolerance);
+}
+
+// 36.7절 drive(CM14b2): UE 기본값, params setter는 세 축(각은 twist·swing·slerp)에 같은 값, 표지
+// setter, 음수·비유한 거부, 장면이 거부한 값은 그대로다.
+TEST(PhysicsConstraint_DriveSetterChecks) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d at(0.0, 0.0, HangHeight);
+    const ObjectHandle box = SpawnBox(fixture, at);
+    REQUIRE(!box.IsNull());
+    const ObjectHandle constraint =
+        SpawnConstraint(fixture, at, [&](PhysicsConstraintComponent& value) noexcept {
+            value.SetConstraintActor1(WeakObjectRef<Actor>(OwnerOf(world, box)));
+        });
+    REQUIRE(HasConstraint(world, constraint));
+    CHECK(WithConstraint(world, constraint, [](PhysicsConstraintComponent& value) noexcept {
+        const ConstraintDrives& drives = value.Drives();
+        CHECK(drives.linearX.stiffness == DefaultConstraintDriveStiffness);
+        CHECK(drives.slerp.damping == DefaultConstraintDriveDamping);
+        CHECK(!drives.linearX.positionDrive && !drives.twist.velocityDrive);
+        CHECK(drives.angularMode == AngularDriveMode::Slerp);
+        CHECK(drives.linearAccelerationMode && drives.angularAccelerationMode);
+
+        CHECK(value.SetLinearDriveParams(10.0, 2.0, 3.0));
+        for (const ConstraintDrive* drive : {&drives.linearX, &drives.linearY, &drives.linearZ}) {
+            CHECK(drive->stiffness == 10.0 && drive->damping == 2.0 && drive->maxForce == 3.0);
+        }
+
+        CHECK(value.SetAngularDriveParams(20.0, 4.0, 6.0));
+        for (const ConstraintDrive* drive : {&drives.twist, &drives.swing, &drives.slerp}) {
+            CHECK(drive->stiffness == 20.0 && drive->damping == 4.0 && drive->maxForce == 6.0);
+        }
+
+        CHECK(value.SetOrientationDriveTwistAndSwing(true, false));
+        CHECK(drives.twist.positionDrive && !drives.swing.positionDrive);
+        CHECK(value.SetAngularVelocityDriveTwistAndSwing(false, true));
+        CHECK(!drives.twist.velocityDrive && drives.swing.velocityDrive);
+        CHECK(value.SetOrientationDriveSLERP(true) && value.SetAngularVelocityDriveSLERP(true));
+        CHECK(drives.slerp.positionDrive && drives.slerp.velocityDrive);
+        CHECK(value.SetLinearDriveAccelerationMode(false) &&
+              value.SetAngularDriveAccelerationMode(false));
+        CHECK(!drives.linearAccelerationMode && !drives.angularAccelerationMode);
+        CHECK(value.SetAngularOrientationTarget(Rotator<double>(0.0, 45.0, 0.0)));
+        CHECK(drives.orientationTarget.yaw == 45.0);
+        CHECK(value.SetLinearVelocityTarget(Vec3d(1.0, 2.0, 3.0)));
+        CHECK(drives.velocityTarget.y == 2.0);
+
+        const float nan = platform::PlatformMath::QuietNaN<float>();
+        CHECK(!value.SetLinearDriveParams(-1.0, 0.0, 0.0));
+        CHECK(!value.SetAngularDriveParams(0.0, nan, 0.0));
+        CHECK(!value.SetLinearPositionTarget(Vec3d(nan, 0.0, 0.0)));
+        CHECK(!value.SetAngularOrientationTarget(Rotator<double>(0.0, nan, 0.0)));
+        CHECK(!value.SetAngularVelocityTarget(Vec3d(0.0, 0.0, nan)));
+        CHECK(drives.linearX.stiffness == 10.0 && drives.twist.damping == 4.0);
+        // 장면 상한 위 값은 장면이 거부하고 값은 그대로다.
+        CHECK(!value.SetLinearDriveParams(TooLargeDriveValue, 0.0, 0.0));
+        CHECK(drives.linearX.stiffness == 10.0);
+    }));
 }
 
 } // namespace physics_constraint_component_tests_file

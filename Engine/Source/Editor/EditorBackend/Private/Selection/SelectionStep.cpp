@@ -18,6 +18,11 @@ Result<void> AssignHandles(Array<ObjectHandle>& to, Span<const ObjectHandle> fro
 
 SelectionStep::SelectionStep(Allocator& allocator, SelectionSet& selection) noexcept
     : selection_(selection), before_(allocator), after_(allocator) {
+    ++selection_.liveSteps_;
+}
+
+SelectionStep::~SelectionStep() {
+    --selection_.liveSteps_;
 }
 
 Result<void> SelectionStep::Init(Span<const ObjectHandle> before,

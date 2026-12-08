@@ -22,7 +22,7 @@ enum class TransactionEventKind : uint8 {
     // undo·redo 목록이 바뀌었다(Finalized·Canceled·적용·Reset 뒤 — 메뉴·기록 패널 갱신).
     HistoryChanged,
     // 열린 Transaction에 내용 구조 단계(StructuralStep::ChangesContent)를 기록했다 — World가 이미
-    // 바뀌었다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절, 문서 revision).
+    // 바뀌었다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절, 문서 revision).
     StepRecorded,
     // 열린 Transaction 없이 구조 진입점이 World를 바꿨다(기록 없음 — TransactionHistory::
     // NoteUnrecorded).

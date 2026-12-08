@@ -233,7 +233,7 @@ public abstract class TestsModule : ModuleRules
         ["RendererShaders"] = ["ShaderCompiler"],
         // The script runtime tests compile Sparks sources with the compiler (test only — ScriptRuntime does not depend on it, Docs/Design/
         // ScriptRuntime/README.ko.md SR-D1) and bind reflected fixture types and their generated binding schemas.
-        ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "ObjectSerialization", "CoreTypeBindings"],
+        ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "AssetTestFixtures", "AssetRuntime", "ObjectSerialization", "CoreTypeBindings"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],

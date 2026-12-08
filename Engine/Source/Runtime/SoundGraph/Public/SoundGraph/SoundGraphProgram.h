@@ -45,7 +45,9 @@ enum class SoundGraphBuildCode : uint8 {
     // 값 출력(3.57.44절 f7a1): 이름 중복·상한·연결 누락이다.
     DuplicateOutputName,
     TooManyOutputs,
-    MissingValueOutput
+    MissingValueOutput,
+    // Send·Receive 주소(3.57.44절 f7b): 상한이다.
+    TooManyAddresses
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -103,6 +105,15 @@ struct SoundGraphValueOutput {
     uint32 slot = NoSoundSlot;
 };
 
+// Send·Receive 주소다(3.57.44절 f7b — 이름과 형식이 주소, 같은 (이름, 형식)은 표에 하나).
+struct SoundGraphAddress {
+    explicit SoundGraphAddress(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    String name;
+    SoundPinType type = SoundPinType::Float;
+};
+
 class ROCKS_SOUNDGRAPH_API SoundGraphProgram {
 public:
     explicit SoundGraphProgram(Allocator& allocator) noexcept;
@@ -136,6 +147,11 @@ public:
 
     // 이름의 값 출력 번호다(없으면 NoSoundSlot).
     uint32 FindValueOutput(StringView name) const noexcept;
+
+    // Send·Receive 주소 표다(노드 설정 ints[1]이 이 번호 — 3.57.44절 f7b).
+    Span<const SoundGraphAddress> Addresses() const noexcept {
+        return Span<const SoundGraphAddress>(addresses_.Data(), addresses_.Size());
+    }
 
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
@@ -183,6 +199,7 @@ private:
     Array<SoundGraphConstant> constants_;
     Array<SoundGraphInput> inputs_;
     Array<SoundGraphValueOutput> valueOutputs_;
+    Array<SoundGraphAddress> addresses_;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
     Array<SoundGraphArray> arrays_;
@@ -251,6 +268,11 @@ public:
     Result<uint32> AddValueOutput(StringView name, SoundPinType type) noexcept;
     Result<void> ConnectValueOutput(uint32 output, uint32 fromNode, uint32 fromPin) noexcept;
 
+    // Send·Receive 주소의 표 번호다(3.57.44절 f7b — 같은 (이름, 형식)이면 있는 번호). 빈 이름·
+    // 보낼 수 없는 형식(Bool·Int·Float·Time·Trigger 밖)은 TypeMismatch, MaxSoundGraphAddresses를
+    // 넘으면 TooManyAddresses(CapacityExceeded)다.
+    Result<uint32> AddAddress(StringView name, SoundPinType type) noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -308,6 +330,7 @@ private:
     Array<SoundGraphValueOutput> valueOutputs_;
     Array<uint32> valueOutputNodes_;
     Array<uint32> valueOutputPins_;
+    Array<SoundGraphAddress> addresses_;
     Array<SoundGraphClip> clips_;
     Array<String> strings_;
     Array<PendingArray> arrays_;

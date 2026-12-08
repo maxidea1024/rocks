@@ -95,6 +95,33 @@ ROCKS_OBJECTSERIALIZATION_API Result<Span<const ClassDefaults>>
 AcquireSubobjectDefaults(const TypeLease& lease, Allocator& scratch,
                          ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
 
+// 그래프 노드 하나의 차이 쓰기 기준 Record다(AcquireNodeBaseline). present가 거짓이면 기준이 없는
+// 타입(레코드 없는 타입 — 그래프 저장은 그 노드를 전부 쓴다)이고 record는 비어 있다.
+struct NodeBaseline {
+    bool present = false;
+    // 레코드 byte다(기준 레코드를 지키는 lease가 사는 동안 유효).
+    Span<const uint8> record{};
+};
+
+// 그래프 저장이 노드 하나를 차이로 쓸 때의 기준 Record를 고른다(Docs/Design/Prefab 10.6절 — 노드별
+// 기준): owner가 있고 subobject가 0이 아니면(선언 subobject 노드 — NodeTable 종류 1) 소유 클래스
+// owner의 subobject 기본값 레코드 중 SubobjectGuid가 subobject인 항목, 그 밖은 node 구체 클래스의
+// 레코드다. 레코드 없는 타입(불완전 배치·손 함수표 — 소유 클래스·subobject 타입 포함)은 present
+// 거짓이다. 그래프 저장과 프리팹 override 수집·되돌리기가 같은 함수를 써서(Docs/Design/Prefab
+// 13.4절) 본문 Record가 이 기준 대비 차이라는 전제가 맞는다. 어느 스레드에서나 부른다.
+//
+// 사용 예(선언 subobject 노드):
+//   auto baseline = AcquireNodeBaseline(nodeLease, &ownerLease, subobjectId,
+//                                       ClassDefaultsConfiguration::Editor, allocator);
+//   if (baseline && baseline.Value().present) { /* baseline.Value().record와 비교 */ }
+//
+// 오류: owner가 있는데 subobject 0이거나 owner 표에 subobject가 없음 InvalidArgument, 레코드
+// 만들기의 기억되는 실패(레코드 없는 타입 말고 — AcquireClassDefaults·AcquireSubobjectDefaults의
+// 오류), 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<NodeBaseline>
+AcquireNodeBaseline(const TypeLease& node, const TypeLease* owner, Guid subobject,
+                    ClassDefaultsConfiguration configuration, Allocator& scratch) noexcept;
+
 // lease 클래스를 AcquireClassDefaults로 분류한다. 패키지 writer(Summary ClassDefaults 행)·
 // reader(지문 판정)·쿠커(cookKey 상태)·class-defaults-dump가 같은 분류를 쓴다.
 //

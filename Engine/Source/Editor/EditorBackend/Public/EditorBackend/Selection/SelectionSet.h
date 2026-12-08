@@ -15,17 +15,19 @@ namespace detail {
 class SelectionStep;
 } // namespace detail
 
-// 문서 하나의 선택이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.4절 — UE
+// 문서 하나의 선택이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절 — UE
 // UTypedElementSelectionSet). 원소는 문서 Registry 객체의 handle이고 고른 순서를 지키는 유일
 // 목록이다(마지막이 가장 최근 — gizmo 기준점). EditDocument가 소유한다. 소유 스레드 전용이다.
 //
 // 기록(STD21): 문서 기록부에 열린 Transaction이 있으면 바꾸면서 선택 단계를 기록한다(같은
 // Transaction의 마지막 단계가 이 집합의 선택 단계면 그 단계를 고친다). 기록할 수 없는 상태(적용 중·
-// 관찰자 콜백 안·끌기 중·구조 진입 도중)면 바꾸지 않고 Busy다. 열린 Transaction이 없으면 기록하지
-// 않는다(UE Modify와 같다). 선택은 문서 revision을 올리지 않는다.
+// 기록 통지 중·구조 진입 도중, 열린 Transaction이 있으면 관찰자 콜백 안·끌기 중)면 바꾸지 않고
+// Busy다. 열린 Transaction이 없으면 기록하지 않으므로 관찰자 콜백 안·끌기 중에도 바꾼다(UE Modify와
+// 같다). 선택은 문서 revision을 올리지 않는다.
 //
-// 수명: 이 집합을 가리키는 선택 단계가 기록부에 남아 있는 동안 살아야 한다. World 문서는 기록부를
-// 문서와 함께 부순다. 기록부를 나눠 쓰는 문서(ST4e 에셋 문서)는 닫을 때 기록부를 비운다.
+// 수명: 이 집합을 가리키는 선택 단계가 기록부에 남아 있는 동안 살아야 한다(남은 채 소멸하면 Fatal).
+// World 문서는 기록부를 문서와 함께 부순다. 기록부를 나눠 쓰는 문서(ST4e 에셋 문서)는 닫을 때
+// 기록부를 비운다.
 //
 // 사용 예(Outliner 클릭):
 //   TransactionScope scope(document.History(), "Select");
@@ -58,11 +60,13 @@ public:
     }
 
     // 선택을 바꾼다. 먼저 살아 있지 않은 원소를 기록 없이 뺀다(Prune). 바뀐 것이 없으면 기록·통지가
-    // 없다. 오류: 기록부 적용 중·문서의 선택 진입 거부(구조 진입 도중)·열린 Transaction의 구조 진입
-    // 검사 거부는 그 오류(Busy 등), 할당 실패 OutOfMemory. 실패하면 선택은 그대로다.
+    // 없다. 오류: 기록부 구조 진입 검사 거부(열린 Transaction 없음 제외 — Busy 등)·문서의 선택 진입
+    // 거부(구조 진입 도중)는 그 오류, 할당 실패 OutOfMemory. 검사에서 거부하면 선택은 그대로다
+    // (할당 실패면 살아 있지 않은 원소만 빠졌을 수 있다).
     Result<SelectionOutcome> Apply(const SelectionEdit& edit) noexcept;
 
     // 문서의 살아 있는 객체가 아닌 원소를 기록 없이 빼고 뺀 수를 낸다(뺐으면 cause Prune 통지).
+    // 기록부 적용 중에도 돈다(같은 Transaction의 선택 단계가 적용 결과를 덮어쓴다).
     usize Prune() noexcept;
 
     // 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지 살아야 한다.
@@ -70,6 +74,7 @@ public:
     void RemoveListener(SelectionListener& listener) noexcept;
 
     // 통지 묶음이다(SelectionBatch가 부른다). 가장 바깥 End에서 바뀐 것이 있었으면 한 번 알린다.
+    // cause는 묶음 안에 Command가 있었으면 Command, 아니면 마지막 것이다.
     void BeginBatch() noexcept;
     void EndBatch() noexcept;
 
@@ -94,6 +99,8 @@ private:
     // 마지막으로 기록한 선택 단계와 그 Transaction이다(같은 Transaction이면 합친다).
     detail::SelectionStep* lastStep_ = nullptr;
     uint64 lastTransaction_ = 0;
+    // 이 집합을 가리키는 살아 있는 선택 단계 수다(SelectionStep이 센다 — 소멸 때 0이어야 한다).
+    usize liveSteps_ = 0;
     uint64 serial_ = 0;
     uint32 emitting_ = 0;
     uint32 batchDepth_ = 0;
