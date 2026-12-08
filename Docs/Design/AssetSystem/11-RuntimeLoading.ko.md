@@ -115,6 +115,12 @@ A1d(`Engine/Source/Runtime/AssetRuntime` — `AssetManager.h`, 상태: 구현)�
    - 오류: AssetManager 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 회수(Revoke·Shutdown)·무효·다른 AssetManager의 lease StaleHandle, 할당 실패 OutOfMemory.
    - AssetLease는 lane 전달 가능(`ROCKS_LANE_TRANSFERABLE` — Meta/LaneTransfer.h)이다. 받는 lane에서는 이동·소멸만 한다(`IsValid`·`Object`와 `With`는 Game 스레드). 소멸은 아무 스레드에서 되고 해제 큐에 넣어 다음 Pump가 반영한다(`PostRelease`).
    - 시험: `AssetManager_DuplicateLease`(계수·원본을 놓아도 복제본이 붙잡음·scope Revoke 뒤 복제본 유지·복제본을 다른 스레드에서 소멸하면 다음 Pump에서 풀림·오류 다섯, `LaneTransferable<AssetLease>`).
+15. **Discard 통지(PF2d3, 2026-12-07 — [Prefab](../Prefab/08-Pf2ArchetypeData.ko.md) 11.6절)**: 에셋 lease를 쥐지 않는 파생 캐시(해석된 프리팹 원형 — 3.9절)가 상주가 끝난 에셋의 항목을 버리게 한다. UE에는 같은 통지가 없다(UE 캐시는 객체 GC·`FCoreUObjectDelegates`에 기대고 Rocks는 상주 단위를 AssetManager가 정한다).
+   - `AddDiscardObserver(AssetDiscardObserver observer, void* user) → Result<AssetDiscardObserverId>`, `RemoveDiscardObserver(AssetDiscardObserverId) → Result<void>`. `AssetDiscardObserver`는 `void (*)(Span<const AssetId> assets, void* user) noexcept`다. Game 스레드에서 Pump 밖에서 부른다.
+   - **언제**: Pump (7) Closing·Discarding에서 단위의 첫 패키지 Discard가 성공하고 로더에서 퇴출한 단위(Closing → Discarding)를 모았다가, (7)이 끝난 뒤 (8) 앞에서 단위마다 그 구성 AssetId 목록으로 관찰자마다 한 번, 등록 순서로 부른다(단위 표를 도는 중에 부르지 않는다 — 관찰자 안 요청이 표를 바꿀 수 있다). 모을 자리는 Pump가 (7) 전에 패키지·단위 표 크기로 잡는다(못 잡으면 그 Pump는 (7)을 건너뛴다 — 지금 규칙과 같다). 그 뒤 요청은 Discard된 패키지를 받지 않는다(새로 로드한다). Shutdown은 통지하지 않는다 — 관찰자는 Shutdown 전에 해제하고, Shutdown 뒤 `Remove`는 아무것도 하지 않고 성공한다.
+   - **계약**: 관찰자 실행은 callback 표지(`inCallback`)를 켠다 — 5 callback과 같은 문맥이다. 그 안에서 Pump·LoadBlocking·Shutdown과 관찰자 등록·해제는 `WrongContext`다. 요청(`RequestAsset` 등)은 callback처럼 된다(방금 Discard한 에셋이면 새로 로드한다). 목록 span은 관찰자 안에서만 유효하다.
+   - 오류: `Add` — 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤 ShuttingDown, null 관찰자 InvalidArgument, 상한 `MaxAssetDiscardObservers`(64) CapacityExceeded. `Remove` — 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, 없는(이미 해제한) id NotFound, Shutdown 뒤 성공(무동작).
+   - 시험: `AssetManager_DiscardObserverReportsUnitAssets`(구성 AssetId·등록 순서·관찰자 안 Pump와 등록·해제 WrongContext·관찰자 안 요청 성공·상한·없는 id·null·Shutdown 무통지·Shutdown 뒤 해제와 등록).
 
 ### 11.8 구현에서 정한 점(A1e — EngineAssets)
 

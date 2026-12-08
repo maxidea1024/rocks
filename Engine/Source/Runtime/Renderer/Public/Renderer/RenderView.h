@@ -4,6 +4,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
@@ -32,9 +33,15 @@ struct RenderView {
     Mat4d viewToTranslatedWorld;
     Mat4d viewToClip;
     Mat4d clipToView;
-    // jitter가 없으므로(RS0 — TAA는 RS6) jitter 포함·없음이 같다.
+    // viewToClip·clipToView·translatedWorldToClip·clipToTranslatedWorld는 TAA jitter 포함이다(UE
+    // GetViewToClip — 29.9절 RS6d). jitter 없는 넷(UE …NoAA)은 그림자 cascade·frustum·재투영이
+    // 쓴다.
     Mat4d translatedWorldToClip;
     Mat4d clipToTranslatedWorld;
+    Mat4d viewToClipNoJitter;
+    Mat4d clipToViewNoJitter;
+    Mat4d translatedWorldToClipNoJitter;
+    Mat4d clipToTranslatedWorldNoJitter;
     // 화각 전체 각(라디안 x·y — 직교면 0)과 반의 tan(x, y)·그 역수(z, w — 직교면 1)다.
     double fieldOfViewX = 0.0;
     double fieldOfViewY = 0.0;
@@ -47,11 +54,23 @@ struct RenderView {
     IntVec2 renderSize;
     IntVec2 bufferSize;
     IntVec2 viewRectMin;
+    // 표시 출력 사각형이다(29.8절 — ViewDesc::outputSize가 (0, 0)이면 render 사각형과 같다).
+    IntVec2 outputRectMin;
+    IntVec2 outputSize;
+    uint32 frameIndex = 0;
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
     float preExposure = 1.0f;
     RenderPath renderPath = RenderPath::ForwardPlus;
+    PostSettings post;
+    // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
+    // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
+    bool temporalAA = false;
+    bool temporalUpsampling = false;
+    Vec2 temporalJitter;
+    uint32 temporalSampleIndex = 0;
+    uint32 temporalSampleCount = 1;
 };
 
 // ViewDesc 계약 검사다(22.4절 개정 24 — 같은 packet 중복 id는 렌더러가 본다). 위반이면 영어 이유,
@@ -67,6 +86,10 @@ ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc) noexc
 // 프레임이면 current와 같은 값), frame은 렌더러 프레임 번호다.
 ROCKS_RENDERER_API void FillViewConstants(const RenderView& current, const RenderView& previous,
                                           uint64 frame, ViewConstants& out) noexcept;
+
+// double 행렬을 셰이더 float 행렬로 옮긴다(같은 행·열 — 행 벡터 p·M 규약 그대로). 예:
+// constants.clipToPrevClip = render::ToShaderMatrix(result.clipToPrevClip).
+ROCKS_RENDERER_API shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept;
 
 // double 값을 상위·하위 float로 나눈다(high = float(v), low = float(v − high) — UE FDFScalar).
 ROCKS_RENDERER_API void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,

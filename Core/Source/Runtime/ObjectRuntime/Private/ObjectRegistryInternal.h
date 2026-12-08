@@ -51,7 +51,11 @@ enum class SlotState : uint8 {
     DestroyRequested,
     Retired,
     Reclaiming,
-    Exhausted
+    Exhausted,
+    // 회수됐지만 슬롯 묶음(ObjectSlotHold — Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.4절)에 등록돼 같은 generation으로 붙잡힌 슬롯이다. 객체가 없고 빈 목록에 없다. 되살리기
+    // 생성이 Reserved로, 묶음 놓기가 Free(또는 Exhausted)로 바꾼다.
+    Held
 };
 
 // state 슬롯을 세는 통계 칸이다(Free·Exhausted는 세지 않아 null). Retired와 Reclaiming은 같이 센다.
@@ -66,6 +70,8 @@ inline uint32* StateTally(ObjectStats& tally, SlotState state) noexcept {
     case SlotState::Retired:
     case SlotState::Reclaiming:
         return &tally.retiredObjects;
+    case SlotState::Held:
+        return &tally.heldSlots;
     default:
         return nullptr;
     }
@@ -90,8 +96,9 @@ struct alignas(64) ObjectRegistry::Slot {
     // 이름 색인에 있다·부모 고리에 있다·변경 통지 상태가 있다(notifyStates_ — Docs/Design/
     // ChangeNotification.ko.md CN-D4)·회수 관찰 표지가 있다(Docs/Design/ReclaimObserver.ko.md
     // RO-D2)·객체 밖 필드 host 저장소가 붙었다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 —
-    // attach 성공 뒤 켜고 release 직전에 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
-    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유
+    // attach 성공 뒤 켜고 release 직전에 끈다)·슬롯 묶음에 등록됐다(ObjectSlotHold — 회수가 빈 목록
+    // 대신 Held로 둔다, 묶음 놓기가 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
+    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지·묶음)는 소유
     // 스레드에서만 한다 — bit field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는
     // processing_ 동안에만 돌고 이 byte를 쓰지 않는다).
     bool indexed : 1 = false;
@@ -99,7 +106,8 @@ struct alignas(64) ObjectRegistry::Slot {
     bool notified : 1 = false;
     bool reclaimWatched : 1 = false;
     bool externalAttached : 1 = false;
-    // (이 byte의 남은 여유는 세 bit다.)
+    bool held : 1 = false;
+    // (이 byte의 남은 여유는 두 bit다.)
     // 클러스터 장부의 inCount다(ClusterCell 주석 — 클러스터를 켠 Registry만 쓴다). 같은 클러스터 안
     // 간선(가장 흔한 쓰기)은 이 계수만 바꾸고, 참조 추가는 대상 슬롯을 검증으로 이미 읽었으므로
     // 장부 칸을 따로 읽지 않는다(GcScaleExperiment.ko.md 14절). 공개 전 가입
@@ -477,6 +485,23 @@ struct ObjectRegistry::GcType {
     bool hasArray = false;
     bool parallelTraceSafe = false;
     bool leaf = false;
+    // 런타임 참조 칸(Docs/Design/ExternalFieldStorage.ko.md XF-D34): 저장소 기준 시작과 수는 키의
+    // 일부이고(같은 trace는 같은 native 배치다), 객체 기준 시작은 첫 객체(PrepareReferenceLayout)가
+    // 기반 위치로 정한다. 표 경로는 표 끝에 칸을 Single로 덧붙이고, trace 경로는 trace 뒤 칸을
+    // 방문한다(TraceWithReferenceSlots).
+    usize referenceSlotStart = 0;
+    usize referenceSlotOffset = 0;
+    uint32 referenceSlotCount = 0;
+
+    // trace 뒤 런타임 참조 칸을 visitor로 방문한다(XF-D34 — 표 없는 GC 경로·클러스터 재계산).
+    void TraceWithReferenceSlots(const Object& object, TraceVisitor& visitor) const noexcept {
+        trace(object, visitor);
+        const auto* base = reinterpret_cast<const unsigned char*>(&object) + referenceSlotOffset;
+        for (uint32 slot = 0; slot < referenceSlotCount; ++slot) {
+            visitor.Visit(*reinterpret_cast<const ObjectHandle*>(
+                base + usize(slot) * detail::ReferenceSlotSize));
+        }
+    }
 };
 
 // 병렬 표식의 큐 블록이다(GC-S4). 참여자의 지역 큐는 블록 더미이고 공유 풀·소유 스레드 큐는 블록을

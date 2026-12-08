@@ -1,0 +1,173 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Object/ClassDefaults.h>
+#include <Object/TypeRegistry.h>
+#include <Prefab/PrefabAsset.h>
+#include <WorldBody/WorldBody.h>
+
+// 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d). spawn(PF3)이
+// 쓰는 불변 공유 값으로, 에셋 lease를 쥐지 않는다(3.9절 — 패키지가 Discard돼도 쥔 쪽은 그대로
+// 쓴다).
+//
+// 흐름(Game — GetPrefabArchetype이 묶는다):
+//   1. ComputePrefabResolvedRevision(키 — 본문 byte 없이) → 캐시 조회.
+//   2. 없으면 CopyPrefabArchetypeInput(Game — 패키지 bulk 복사).
+//   3. ResolvePrefabArchetype(어느 스레드 — 입력 byte와 TypeRegistry만) → 캐시에 넣는다.
+namespace rocks {
+
+// 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다).
+struct PrefabArchetypeInput {
+    explicit PrefabArchetypeInput(Allocator& allocator) noexcept
+        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator) {
+    }
+
+    AssetId asset{};
+    ContentHash contentRevision{};
+    // ComputePrefabResolvedRevision 결과(입력을 만든 쪽이 구한 키)다.
+    ContentHash resolvedRevision{};
+    Array<uint8> body;
+    Array<PrefabNodeInfo> nodeInfo;
+    Array<WorldBodyType> bodyTypes;
+    Array<WorldBodySubobject> bodySubobjects;
+    uint32 objectCount = 0;
+};
+
+class PrefabArchetype;
+
+// input을 해석된 원형으로 만든다(11.5절): 1. 표 판정(CheckWorldBodyTables — label "Prefab body",
+// 읽기 전용 열기 없음) 2. NodeTable과 objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease,
+// NodeGuid 색인, root 목록. 입력 byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올
+// 때 비우고, 진단 없는 실패도 failure.error에 담는다.
+//
+// 사용 예(캐시가 없을 때 — GetPrefabArchetype 안):
+//   auto made = ResolvePrefabArchetype(allocator, types, configuration, Move(input), &diagnostic);
+//
+// 오류(failure 진단): 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입 NotFound, 낮은 스키마
+// Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름 Unsupported·UnsupportedVersion,
+// Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은 Warning과 계속 —
+// ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도 CapacityExceeded·손상
+// CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름 CorruptData·
+// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의 타입이 bodyTypes에
+// 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
+                       ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
+                       AssetDiagnostic* failure = nullptr) noexcept;
+
+// 해석된 원형이다(불변 — SharedPtr<const PrefabArchetype>로 나눈다). 만든 뒤 바뀌지 않으므로
+// 어느 스레드에서나 읽는다. 본문 타입 TypeLease를 쥐므로 그 타입 등록 해제 전에 놓는다.
+//
+// 사용 예(PF3 spawn — 본문을 WorldBody로 해석한다):
+//   const PrefabArchetype& archetype = *shared;
+//   auto stage = BeginWorldBody(allocator, registry, types, access, archetype.Body(),
+//                               WorldBodyTables{archetype.BodyTypes(), archetype.BodySubobjects()},
+//                               load);
+class ROCKS_PREFAB_API PrefabArchetype {
+public:
+    explicit PrefabArchetype(Allocator& allocator) noexcept;
+
+    PrefabArchetype(const PrefabArchetype&) = delete;
+    PrefabArchetype& operator=(const PrefabArchetype&) = delete;
+
+    AssetId Asset() const noexcept {
+        return asset_;
+    }
+
+    ContentHash ResolvedRevision() const noexcept {
+        return resolvedRevision_;
+    }
+
+    ClassDefaultsConfiguration Configuration() const noexcept {
+        return configuration_;
+    }
+
+    // 부분 그래프(본문 graph byte)다. PF2는 하나다(기준 사슬·중첩은 PF6).
+    Span<const uint8> Body() const noexcept {
+        return body_.View();
+    }
+
+    // 본문 노드 순서의 노드 정보와 타입 표다(spawn이 WorldBody 해석에 넘긴다).
+    Span<const PrefabNodeInfo> NodeInfo() const noexcept {
+        return nodeInfo_.View();
+    }
+
+    Span<const WorldBodyType> BodyTypes() const noexcept {
+        return bodyTypes_.View();
+    }
+
+    Span<const WorldBodySubobject> BodySubobjects() const noexcept {
+        return bodySubobjects_.View();
+    }
+
+    // Outer 없는 노드(원형 root)의 노드 번호다(본문 순서 — NodeGuid 정렬).
+    Span<const uint32> Roots() const noexcept {
+        return roots_.View();
+    }
+
+    // 표 판정에서 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속).
+    bool ChangedDefaults() const noexcept {
+        return !judged_.changedDefaults.IsEmpty();
+    }
+
+    // 해석 때의 표 판정 결과다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다). spawn이
+    // WorldBodyLoadOptions::judged로 넘겨 spawn마다 기본값 지문을 다시 세지 않는다(Docs/Design/
+    // Prefab 12.3절). Configuration() 구성의 판정이다.
+    const WorldBodyTableCheck& Judged() const noexcept {
+        return judged_;
+    }
+
+    // 본문 타입 중 SoftEntityId 값을 가질 수 있는 타입이 있는지다(World MayHoldSoftEntityIds — 해석
+    // 때 한 번). 거짓이면 spawn이 원형 안 SoftEntityId 다시 매기기를 건너뛴다(12.4절).
+    bool HoldsSoftEntityIds() const noexcept {
+        return holdsSoftEntityIds_;
+    }
+
+    // node(NodeGuid)의 노드 번호다. 오류: 없는 NodeGuid NotFound.
+    Result<uint32> FindNode(const Guid& node) const noexcept;
+
+private:
+    friend ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+    ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
+                           ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
+                           AssetDiagnostic* failure) noexcept;
+
+    AssetId asset_{};
+    ContentHash resolvedRevision_{};
+    ClassDefaultsConfiguration configuration_ = ClassDefaultsConfiguration::Editor;
+    Array<uint8> body_;
+    Array<PrefabNodeInfo> nodeInfo_;
+    Array<WorldBodyType> bodyTypes_;
+    Array<WorldBodySubobject> bodySubobjects_;
+    HashMap<Guid, uint32> nodeIndex_;
+    Array<uint32> roots_;
+    // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
+    Array<TypeLease> types_;
+    WorldBodyTableCheck judged_;
+    bool holdsSoftEntityIds_ = false;
+};
+
+// asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·
+// contentRevision). resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드)
+// 전용이다.
+//
+// 사용 예:
+//   PrefabArchetypeInput input(allocator);
+//   if (auto copied = CopyPrefabArchetypeInput(package, asset, id, key, input, &diagnostic);
+//       !copied) { return copied; }
+//
+// 오류(failure 진단): Package::BulkBytes의 오류(편집기 패키지의 지연 읽기 — CorruptPackage·
+// ExternalModification 등 그 진단), 할당 실패.
+ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
+                                                       const PrefabAsset& asset, AssetId id,
+                                                       const ContentHash& resolvedRevision,
+                                                       PrefabArchetypeInput& out,
+                                                       AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

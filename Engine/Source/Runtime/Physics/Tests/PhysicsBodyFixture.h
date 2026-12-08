@@ -8,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -57,11 +58,13 @@ public:
 
 // 물리 World 고정 장치다. collisionLayer가 없으면 설정 문맥이 없어 충돌 profile 표가 비고, 형상은
 // 사용자 지정 값 QueryAndPhysics·WorldStatic으로 해석된다. collisionLayer는 엔진 층 JSON 텍스트다
-// (`{ "Collision": { "profiles": [...] } }` — profile 표를 만든다).
+// (`{ "Collision": { "profiles": [...] } }` — profile 표를 만든다). names는 World Registry의 이름
+// pool이다(null이면 없음 — 초기화된 pool이고 World보다 오래 산다).
 struct BodyWorldFixture {
     explicit BodyWorldFixture(bool withPhysics = true, WorldKind kind = WorldKind::Game,
                               const WorldSubsystemType* after = nullptr,
-                              const char* collisionLayer = nullptr) noexcept
+                              const char* collisionLayer = nullptr,
+                              NamePool* names = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         if (collisionLayer != nullptr) {
@@ -69,7 +72,7 @@ struct BodyWorldFixture {
                          RegisterCollisionTypes(settingsFixture.registration).IsOk() &&
                          settingsFixture.Context().RegisterSettings<CollisionSettings>().IsOk() &&
                          settingsFixture.Context()
-                             .AddLayerText(config::ConfigLayer::Engine, "Engine.json", "Engine",
+                             .AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                            "<engine>", StringView(collisionLayer))
                              .IsOk() &&
                          settingsFixture.Context().Sync().IsOk();
@@ -93,6 +96,7 @@ struct BodyWorldFixture {
         desc.timeStep = {StepSeconds, 0.25, 8};
         desc.kind = kind;
         desc.settings = collisionLayer != nullptr ? &settingsFixture.Context() : nullptr;
+        desc.objects.names = names;
         if (withPhysics) {
             desc.subsystems = Span<const WorldSubsystemType>(subsystems, subsystemCount);
         }

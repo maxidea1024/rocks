@@ -1,4 +1,5 @@
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -16,6 +17,83 @@ namespace {
 
 // Component 이름 번호(uint64 십진)의 최대 자릿수다.
 constexpr usize MaxComponentNameDigits = 20;
+
+// 타입 규칙 검사(23.2절)에 쓰는 Component 하나의 값이다.
+struct RuleCandidate {
+    TypeLease type;
+    ComponentTypeRules rules;
+    bool editorOnly = false;
+    bool pendingDestroy = false;
+};
+
+bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
+    return rules.unique || !rules.required.IsEmpty() || !rules.excluded.IsEmpty();
+}
+
+Result<RuleCandidate> ReadRuleCandidate(World& world, ObjectHandle component) noexcept {
+    return world.With<Component>(component, [](Component& value) noexcept {
+        RuleCandidate candidate;
+        candidate.type = value.GetType();
+        candidate.rules = value.TypeRules();
+        candidate.editorOnly = HasFlag(candidate.type.Schema().flags, TypeFlags::EditorOnly);
+        candidate.pendingDestroy = value.GetState() == ComponentState::PendingDestroy;
+        return candidate;
+    });
+}
+
+// added의 required 수가 상한 안인지다(missing 배열 크기).
+Result<void> CheckRequiredCount(const RuleCandidate& added) noexcept {
+    return added.rules.required.Size() > MaxRequiredComponentTypes
+               ? Result<void>::Failure(ErrorCode::InvalidArgument)
+               : Result<void>::Success();
+}
+
+// added를 같은 Actor의 existing과 대조한다(양쪽 규칙). unique는 같은 타입과 그 파생을 한 묶음으로
+// 본다(Unity DisallowMultipleComponent — 새 타입이 unique면 기존이 그 타입(파생)인지, 기존이
+// unique면 새 것이 기존 타입(파생)인지 — 기반 타입과는 겹치지 않는다): AlreadyExists. 어느 쪽
+// excluded든 걸리면 InvalidArgument. existing이 채우는 added.required 칸은 missing에서 지운다.
+Result<void> CheckRulePair(const RuleCandidate& added, const RuleCandidate& existing,
+                           bool* missing) noexcept {
+    const ComponentTypeRules& rules = added.rules;
+    if (rules.unique || existing.rules.unique) {
+        const bool newCovers = rules.unique && existing.type.IsA(added.type.Id());
+        const bool existingCovers = existing.rules.unique && added.type.IsA(existing.type.Id());
+        if (newCovers || existingCovers) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    for (usize index = 0; index < rules.required.Size(); ++index) {
+        if (existing.type.IsA(rules.required[index])) {
+            missing[index] = false;
+        }
+    }
+
+    for (const TypeId& forbidden : rules.excluded) {
+        if (existing.type.IsA(forbidden)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (const TypeId& forbidden : existing.rules.excluded) {
+        if (added.type.IsA(forbidden)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// required 칸이 하나라도 남았으면 DependencyFailed다.
+Result<void> CheckMissing(const bool* missing, usize count) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        if (missing[index]) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace
 
@@ -257,6 +335,49 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
         value.state_ = ComponentState::PendingDestroy;
         UnregisterTicks(value.ticks_);
     });
+}
+
+Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    // 빈 hold만 받는다(DestroyActor와 같다).
+    if (!hold.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(
+            state.Error() == ErrorCode::Destroyed ? ErrorCode::Destroyed : ErrorCode::StaleHandle);
+    }
+
+    // 소유 Actor의 파괴로 대기 중이어도 붙잡을 부분 트리는 Actor 쪽이 정한다.
+    if (state.Value() == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ObjectHandle> subtree(allocator_);
+    if (auto collected = CollectSubtree(component, subtree); !collected) {
+        return collected;
+    }
+
+    auto held = objects_.HoldSlots(Access(), subtree.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    if (auto destroyed = DestroyComponent(component); !destroyed) {
+        return destroyed;
+    }
+
+    componentRecords_.Find(component.slot)->discardOnDestroy = true;
+    hold = Move(held.Value());
+
+    return Result<void>::Success();
 }
 
 const char* SystemStateKindName(SystemStateKind kind) noexcept {
@@ -696,7 +817,33 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
     }
 
-    for (uint64 number = 0;; ++number) {
+    // 타입별 다음 번호다(Prefab 10.7절 — 번호가 올라가기만 해서 Component n개의 이름 짓기가 선형).
+    auto counters = componentNameCounters_.FindOrAddWith(actor.slot, [this]() noexcept {
+        return Result<Array<ComponentNameCounter>>::Success(
+            Array<ComponentNameCounter>(allocator_));
+    });
+    if (!counters) {
+        return Result<usize>::Failure(counters.Error());
+    }
+
+    Array<ComponentNameCounter>& list = *counters.Value().value;
+    ComponentNameCounter* counter = nullptr;
+    for (ComponentNameCounter& entry : list) {
+        if (entry.type == type) {
+            counter = &entry;
+            break;
+        }
+    }
+
+    if (counter == nullptr) {
+        if (!list.TryPushBack(ComponentNameCounter{type, 0})) {
+            return Result<usize>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        counter = &list[list.Size() - 1];
+    }
+
+    for (uint64 number = counter->next;; ++number) {
         char digits[MaxComponentNameDigits];
         usize digitCount = 0;
         uint64 rest = number;
@@ -724,39 +871,26 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
 
         if (!taken.Value()) {
+            counter->next = number + 1;
             return Result<usize>::Success(length);
         }
     }
 }
 
 Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept {
-    struct Candidate {
-        TypeId type;
-        ComponentTypeRules rules;
-        bool editorOnly = false;
-    };
-
-    auto read = With<Component>(component, [](Component& value) noexcept {
-        Candidate candidate;
-        const TypeLease type = value.GetType();
-        candidate.type = type.Id();
-        candidate.rules = value.TypeRules();
-        candidate.editorOnly = HasFlag(type.Schema().flags, TypeFlags::EditorOnly);
-        return candidate;
-    });
+    auto read = ReadRuleCandidate(*this, component);
     if (!read) {
         return Result<void>::Failure(read.Error());
     }
 
-    const Candidate added = read.Value();
+    const RuleCandidate& added = read.Value();
     // 편집 전용은 게임 World에 만들지 않는다(UE 게임 World에 EditorOnly Component가 없다).
     if (added.editorOnly && (Kind() == WorldKind::Game || Kind() == WorldKind::Tryout)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    const ComponentTypeRules& rules = added.rules;
-    if (rules.required.Size() > MaxRequiredComponentTypes) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (auto counted = CheckRequiredCount(added); !counted) {
+        return counted;
     }
 
     const ActorRecord* record = FindActorRecord(actor);
@@ -765,79 +899,91 @@ Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle compone
     }
 
     bool missing[MaxRequiredComponentTypes] = {};
-    const usize requiredCount = rules.required.Size();
+    const usize requiredCount = added.rules.required.Size();
     for (usize index = 0; index < requiredCount; ++index) {
         missing[index] = true;
     }
 
-    Result<void> verdict = Result<void>::Success();
-    for (ObjectHandle existing : record->components) {
-        if (existing == component || !verdict) {
+    for (const ObjectHandle existing : record->components) {
+        if (existing == component) {
             continue;
         }
 
-        auto checked = With<Component>(existing, [&](Component& value) noexcept -> Result<void> {
-            if (value.state_ == ComponentState::PendingDestroy) {
-                return Result<void>::Success();
-            }
+        auto other = ReadRuleCandidate(*this, existing);
+        if (!other) {
+            return Result<void>::Failure(other.Error());
+        }
 
-            // unique는 같은 타입과 그 파생을 한 묶음으로 본다(Unity DisallowMultipleComponent —
-            // 기존이 새 타입의 파생이거나 새 것이 기존 타입의 파생이면 겹친다). 기존 Component의
-            // unique도 본다.
-            const TypeLease type = value.GetType();
-            const TypeId existingType = type.Id();
-            const bool existingUnique = value.TypeRules().unique;
-            if (rules.unique || existingUnique) {
-                auto derived =
-                    With<Component>(component, [existingType](Component& candidate) noexcept {
-                        return candidate.GetType().IsA(existingType);
-                    });
-                // 새 타입이 unique면 기존이 그 타입(파생)인지, 기존이 unique면 새 것이 기존
-                // 타입(파생) 인지 본다 — 기반 타입과는 겹치지 않는다.
-                const bool newCovers = rules.unique && type.IsA(added.type);
-                const bool existingCovers = existingUnique && derived && derived.Value();
-                if (newCovers || existingCovers) {
-                    return Result<void>::Failure(ErrorCode::AlreadyExists);
-                }
-            }
+        if (other.Value().pendingDestroy) {
+            continue;
+        }
 
-            for (usize index = 0; index < requiredCount; ++index) {
-                if (type.IsA(rules.required[index])) {
-                    missing[index] = false;
-                }
-            }
-
-            for (const TypeId& forbidden : rules.excluded) {
-                if (type.IsA(forbidden)) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-            }
-
-            // 기존 Component의 excluded에 새 타입이 걸리는지는 새 객체의 타입으로 본다.
-            const ComponentTypeRules other = value.TypeRules();
-            for (const TypeId& forbidden : other.excluded) {
-                auto hit = With<Component>(component, [&](Component& candidate) noexcept {
-                    return candidate.GetType().IsA(forbidden);
-                });
-                if (hit && hit.Value()) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-            }
-
-            return Result<void>::Success();
-        });
-        if (!checked) {
-            verdict = Move(checked);
+        if (auto paired = CheckRulePair(added, other.Value(), missing); !paired) {
+            return paired;
         }
     }
 
-    if (!verdict) {
-        return verdict;
+    return CheckMissing(missing, requiredCount);
+}
+
+Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    for (usize index = 0; index < requiredCount; ++index) {
-        if (missing[index]) {
-            return Result<void>::Failure(ErrorCode::DependencyFailed);
+    // 후보를 한 번씩 읽는다(Component마다 Borrow·TypeLease 하나 — CheckComponentRules를
+    // Component마다 부르면 O(n^2)이다).
+    Array<RuleCandidate> candidates(allocator_);
+    if (!candidates.TryReserve(record->components.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<uint32> ruled(allocator_);
+    for (const ObjectHandle component : record->components) {
+        auto read = ReadRuleCandidate(*this, component);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        if (read.Value().editorOnly && (Kind() == WorldKind::Game || Kind() == WorldKind::Tryout)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (auto counted = CheckRequiredCount(read.Value()); !counted) {
+            return counted;
+        }
+
+        if (HasTypeRules(read.Value().rules) &&
+            !ruled.TryPushBack(static_cast<uint32>(candidates.Size()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)candidates.TryPushBack(Move(read.Value()));
+    }
+
+    // 규칙 없는 Component끼리는 대조할 것이 없다. 규칙 있는 Component마다 나머지 전부를 본다(쌍
+    // 대조가 양쪽 규칙을 보므로 규칙 없는 쪽에서 시작하는 방향도 덮인다).
+    for (const uint32 index : ruled) {
+        const RuleCandidate& added = candidates[index];
+        bool missing[MaxRequiredComponentTypes] = {};
+        const usize requiredCount = added.rules.required.Size();
+        for (usize at = 0; at < requiredCount; ++at) {
+            missing[at] = true;
+        }
+
+        for (usize other = 0; other < candidates.Size(); ++other) {
+            if (other == index || candidates[other].pendingDestroy) {
+                continue;
+            }
+
+            if (auto paired = CheckRulePair(added, candidates[other], missing); !paired) {
+                return paired;
+            }
+        }
+
+        if (auto present = CheckMissing(missing, requiredCount); !present) {
+            return present;
         }
     }
 

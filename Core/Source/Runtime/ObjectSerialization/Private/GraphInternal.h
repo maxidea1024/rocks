@@ -24,8 +24,8 @@ inline constexpr usize NodeEntryBytes = 29;
 // NodeTable 노드 종류다(graph 형식 3 — Docs/Design/Prefab 10.4절). 객체 항목은 {타입, outer, 이름},
 // 선언 subobject 항목은 {SubobjectGuid, 소유 노드, 빈 이름}이고 새 객체를 만들지 않고 소유 노드가
 // 만든 subobject에 묶인다.
-inline constexpr uint8 NodeKindObject = 0;
-inline constexpr uint8 NodeKindDeclaredSubobject = 1;
+inline constexpr uint8 NodeKindObject = GraphNodeKindObject;
+inline constexpr uint8 NodeKindDeclaredSubobject = GraphNodeKindDeclaredSubobject;
 // Record 하나를 감싼 Bytes의 길이 prefix(8)와 Record header(44)다(노드마다 최소 byte).
 inline constexpr usize RecordPrefixBytes = 8;
 inline constexpr usize RecordHeaderBytes = 44;

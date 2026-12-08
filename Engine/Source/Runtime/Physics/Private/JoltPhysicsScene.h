@@ -12,6 +12,7 @@
 #include <Physics/PhysicsSettings.h>
 #include <Platform/Sync.h>
 #include <World/Physics/PhysicsContactHit.h>
+#include <World/Physics/PhysicsConstraintDesc.h>
 #include <World/Physics/PhysicsScene.h>
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
@@ -23,7 +24,9 @@
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/SimShapeFilter.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeID.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 // clang-format on
 
@@ -95,6 +98,21 @@ public:
                                  Span<const BodyShapeElement> geometry) noexcept override;
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
+    Result<PhysicsConstraintHandle>
+    CreateConstraint(const PhysicsConstraintDesc& desc) noexcept override;
+    void DestroyConstraint(PhysicsConstraintHandle constraint) noexcept override;
+    Result<void> SetConstraintLimits(PhysicsConstraintHandle constraint,
+                                     const ConstraintLimits& limits) noexcept override;
+    Result<void> SetConstraintFrames(PhysicsConstraintHandle constraint,
+                                     const Transform& childFrame,
+                                     const Transform& parentFrame) noexcept override;
+    Result<void> SetConstraintDisableCollision(PhysicsConstraintHandle constraint,
+                                               bool disable) noexcept override;
+    Result<ConstraintState>
+    ReadConstraint(PhysicsConstraintHandle constraint) const noexcept override;
+    Result<void> SetConstraintDrives(PhysicsConstraintHandle constraint,
+                                     const ConstraintDrives& drives) noexcept override;
+    Result<PhysicsBodyHandle> CreateAnchorBody(const Transform& worldTransform) noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -273,6 +291,50 @@ private:
         JPH::Quat startRotation = JPH::Quat::sIdentity();
         JPH::RVec3 targetPosition = JPH::RVec3::sZero();
         JPH::Quat targetRotation = JPH::Quat::sIdentity();
+        // 이 body를 쓰는 붙은 constraint 수와 충돌 끔 쌍 수다(8.3·8.4절 — 0이면 찾지 않는다).
+        uint32 constraints = 0;
+        uint32 ignorePairs = 0;
+        // 붙은 constraint frame이 기준으로 삼은 질량 중심(Jolt body 공간 m)이다. 형상이 바뀌면
+        // 차이를 Jolt NotifyShapeChanged로 알린다(8.3절).
+        JPH::Vec3 constraintCenter = JPH::Vec3::sZero();
+    };
+
+    // constraint 칸이다(8.2·8.3절). 세대 0은 쓰지 않는다. child가 null이면 월드 고정 쪽은
+    // parent다(만들 때 바꿔 둔다 — child는 늘 body다). joint가 null이면 쓰던 body가 지워져
+    // 떨어졌다.
+    struct ConstraintSlot {
+        uint32 generation = 1;
+        bool live = false;
+        PhysicsBodyHandle child;
+        PhysicsBodyHandle parent;
+        Transform childFrame;
+        Transform parentFrame;
+        ConstraintLimits limits;
+        ConstraintDrives drives;
+        bool disableCollision = false;
+        // 충돌 끔 쌍을 장면 표에 넣었는지다.
+        bool ignoring = false;
+        // SLERP 각속도 drive가 켜졌는지다(목표가 부모 frame이라 스텝마다 자식 축으로 돌린다 —
+        // 8.4절). 켜진 칸 수는 slerpVelocityConstraints_다.
+        bool slerpVelocity = false;
+        JPH::Ref<JPH::SixDOFConstraint> joint;
+    };
+
+    // 충돌 끔 쌍 판정이다(8.4절 — Jolt GroupFilter, group ID = body 칸 번호). broadphase 쌍마다
+    // 접촉 cache 재사용 전에 불리고 step 동안 worker에서 표를 읽기만 한다(쓰기는 step 밖). 장면
+    // 멤버로 박혀 있어(SetEmbedded) body가 쥐는 참조가 지우지 않는다 — PhysicsSystem보다 먼저
+    // 생기고 늦게 사라진다.
+    class IgnorePairFilter final : public JPH::GroupFilter {
+    public:
+        explicit IgnorePairFilter(const JoltPhysicsScene& scene) noexcept : scene_(scene) {
+            SetEmbedded();
+        }
+
+        bool CanCollide(const JPH::CollisionGroup& first,
+                        const JPH::CollisionGroup& second) const override;
+
+    private:
+        const JoltPhysicsScene& scene_;
     };
 
     // 잠든 body를 모은다. Jolt가 활성 목록 잠금 아래(job thread 또는 RemoveBody를 부른 게임
@@ -568,6 +630,34 @@ private:
 
     void DetachDofConstraint(BodySlot& slot) noexcept;
 
+    // ---- constraint(8장) ----
+
+    const ConstraintSlot* FindConstraint(PhysicsConstraintHandle constraint) const noexcept;
+    // 칸 값으로 Jolt 구속을 만들어 장면에 넣는다(두 body가 살아 있어야 한다).
+    void AttachJoint(ConstraintSlot& slot) noexcept;
+    // Jolt 구속을 장면에서 뗀다(칸 값은 둔다).
+    void DetachJoint(ConstraintSlot& slot) noexcept;
+    // 지울 body를 쓰는 constraint를 떼고 충돌 끔 쌍을 뺀다(8.3절 — 칸 재사용 body에 남지 않게).
+    void DetachBodyConstraints(uint32 bodyIndex) noexcept;
+    // 형상을 바꾼 body의 질량 중심 이동을 붙은 constraint에 알린다(8.3절).
+    void SyncConstraintCenters(uint32 bodyIndex) noexcept;
+    // 칸의 충돌 끔 쌍을 장면 표에 넣거나 뺀다. 오류: 할당 실패.
+    Result<void> AddIgnorePair(ConstraintSlot& slot) noexcept;
+    void RemoveIgnorePair(ConstraintSlot& slot) noexcept;
+    bool IsIgnoredPair(uint32 first, uint32 second) const noexcept;
+    // body 칸의 충돌 끔 group을 켜거나 끈다.
+    void SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept;
+    // 칸 한계를 Jolt 구속에 넣는다(만든 뒤 바꿀 때).
+    void ApplyJointLimits(ConstraintSlot& slot) noexcept;
+    // 칸 drive·목표를 Jolt motor에 넣는다(한계 뒤 — 실효 Locked 축은 끈다, 목표 자세는 한계로
+    // 잘린다).
+    void ApplyJointMotors(ConstraintSlot& slot) noexcept;
+    // 칸의 SLERP 각속도 표지와 켜진 칸 수를 맞춘다.
+    void SetSlerpVelocity(ConstraintSlot& slot, bool enabled) noexcept;
+    // SLERP 각속도 목표(부모 frame)를 지금 상대 자세로 자식 축에 돌려 넣는다(고정 스텝마다
+    // Update 전 — 8.4절).
+    void UpdateSlerpVelocityTargets() noexcept;
+
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
     // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
     // 값(InvalidArgument), 할당 실패.
@@ -647,6 +737,11 @@ private:
     ActivationListener activations_;
     ContactCollector contacts_;
     ElementSimFilter simShapeFilter_{*this};
+    // body가 group으로 가리키므로 PhysicsSystem보다 먼저 생기고 늦게 사라진다(8.4절). 표는 (낮은
+    // 칸, 높은 칸) 키의 정렬 배열과 같은 쌍 constraint 수다(step 동안 읽기만 — 이진 탐색).
+    IgnorePairFilter ignoreFilter_{*this};
+    Array<uint64> ignoreKeys_;
+    Array<uint32> ignoreCounts_;
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;
@@ -654,6 +749,10 @@ private:
     Vec3d origin_ = Vec3d::Zero();
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
+    // constraint 칸과 빈 칸 목록이다(8.2절).
+    Array<ConstraintSlot> constraints_;
+    Array<uint32> freeConstraints_;
+    uint32 slerpVelocityConstraints_ = 0;
     // hull·삼각형 메시 안쪽 형상 공유(7.1.30절 — body 칸의 원소 형상이 키를 쥔다).
     SharedShapeCache sharedShapes_;
     // 결과 목록(handle — 칸 재사용을 세대로 거른다)·Kinematic 목표가 있는 칸·지난 step에 움직인

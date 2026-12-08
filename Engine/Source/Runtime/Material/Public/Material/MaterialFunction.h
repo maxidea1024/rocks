@@ -36,11 +36,12 @@ public:
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout layout;
     // 노드 팔레트에 보이는가와 범주(UE bExposeToLibrary·LibraryCategoriesText).
-    ROCKS_PROPERTY(EditorOnly) bool exposeToLibrary = false;
-    ROCKS_PROPERTY(EditorOnly) Array<String> libraryCategories;
-    ROCKS_PROPERTY(EditorOnly) String description;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function") bool exposeToLibrary = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function")
+    Array<String> libraryCategories;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function") String description;
     // 함수 호출 노드에 보일 이름이다(UE UserExposedCaption).
-    ROCKS_PROPERTY(EditorOnly) String userExposedCaption;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Material Function") String userExposedCaption;
 #endif
 
     ROCKS_PROPERTY()

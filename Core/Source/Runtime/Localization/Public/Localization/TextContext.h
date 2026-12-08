@@ -1,0 +1,161 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Localization/Catalog.h>
+#include <Localization/Text.h>
+
+// 해석 문맥이다(Docs/Design/Localization 5.6·8.3절): 언어 사슬의 catalog와 revision을 묶은 불변
+// snapshot, 그것을 주는 공급자 interface, 원문 언어 공급자.
+namespace rocks {
+
+namespace detail {
+struct TextContextData;
+class TextResolver;
+} // namespace detail
+
+// 언어 사슬의 최대 단계 수다(예 zh-Hant-TW → zh-Hant → 원문은 둘).
+inline constexpr usize MaxTextCultureChain = 8;
+
+// 원문 언어 문맥(TextContextSnapshot::Source)의 revision이다. 새로 만든 문맥은 2부터 받는다.
+inline constexpr uint64 SourceTextContextRevision = 1;
+
+// 해석에 쓸 상태 한 묶음이다: 언어 사슬 순서의 catalog와 revision. 불변 데이터의 공유 핸들이라
+// 복사가 싸고(원자 참조 계수 하나, 실패하지 않는다) 여러 스레드에서 같이 읽어도 된다. 같은 핸들
+// 객체를 여러 스레드가 동시에 바꾸지는 않는다(보통 값 타입처럼).
+//
+// 기본 생성은 무효다(IsValid 거짓, revision 0). 무효 문맥으로 ResolveText를 부르면
+// InvalidArgument다 — 원문이 필요하면 Source()를 쓴다.
+//
+// 사용 예:
+//   const CatalogSnapshot chain[] = {Move(koKr), Move(ko)};
+//   auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(chain));
+//   auto shown = ResolveText(label, context.Value());
+class ROCKS_LOCALIZATION_API TextContextSnapshot {
+public:
+    // 무효 문맥이다. explicit이라 {}로 넘기는 일(옛 ResolveText(text, {}))은 컴파일 오류다.
+    explicit TextContextSnapshot() noexcept = default;
+    TextContextSnapshot(const TextContextSnapshot& other) noexcept;
+    TextContextSnapshot& operator=(const TextContextSnapshot& other) noexcept;
+    TextContextSnapshot(TextContextSnapshot&& other) noexcept;
+    TextContextSnapshot& operator=(TextContextSnapshot&& other) noexcept;
+    ~TextContextSnapshot() noexcept;
+
+    // chain(앞이 먼저 보는 언어)을 붙잡은 새 문맥이다. 입력 snapshot은 이 호출 동안만 빌리고
+    // 문맥이 각각 Clone해 쥔다. revision은 프로세스 전역 계수에서 새로 받는다(게시마다 새 문맥을
+    // 만든다 — 같은 값이 두 번 나오지 않는다). 빈 chain은 원문 언어다. 오류: chain이
+    // MaxTextCultureChain보다 길거나 무효 catalog가 있음 InvalidArgument, catalog Clone 실패는 그
+    // 오류, 문구 allocator 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
+    static Result<TextContextSnapshot> Create(Span<const CatalogSnapshot> chain) noexcept;
+
+    // 원문 언어 문맥이다(빈 chain, revision SourceTextContextRevision). 정적 저장소의 프로세스 수명
+    // 객체라 할당하지 않고 늘 같은 문맥이다.
+    static TextContextSnapshot Source() noexcept;
+
+    // Create·Source로 만든 문맥이면 참이다(기본 생성·옮긴 뒤의 원본은 거짓).
+    bool IsValid() const noexcept;
+    // 언어 사슬 순서의 catalog다(원문 언어는 비어 있다). 이 문맥이 살아 있는 동안 유효하다.
+    Span<const CatalogSnapshot> Chain() const noexcept;
+    // 이 문맥의 revision이다(8.3절 — UI가 다시 풀지 정하는 기준). 무효면 0이다.
+    uint64 Revision() const noexcept;
+
+private:
+    explicit TextContextSnapshot(detail::TextContextData* data) noexcept : data_(data) {
+    }
+
+    detail::TextContextData* data_ = nullptr;
+    friend class detail::TextResolver;
+};
+
+// text를 context의 언어로 푼 문자열과 진단이다(5.6절).
+//
+// - 번역: Localized 노드마다 사슬 앞에서부터 보며 같은 TextId이고 sourceRevision이 맞는 첫 번역을
+//   쓴다. 맞는 번역이 없으면 원문이다. 어느 단계에 같은 TextId가 있었으면 staleTranslations, 없었으면
+//   missingTranslations를 방문 횟수대로 센다. 빈 사슬(원문 언어)은 찾지 않고 세지 않는다.
+// - 읽기: Localized(코드·에셋 문구)와 그 번역은 서식 문법(Localization/TextPattern.h)으로 읽는다 —
+//   인자가 없어도 그렇다('{' 는 { ). Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자와
+//   복수형은 임시 영어 규칙이다(묶음 , 3자리, 소수점 ., 실수는 소수 3자리까지 — 5.5절, LZ4가 언어별
+//   규칙으로 바꾼다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의
+//   문법이 틀리면 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로
+//   두고 missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다.
+// - 결과 String은 문구 allocator에 있고 입력·문맥과 독립 소유다. 실패는 부분 결과를 돌려주지
+//   않는다.
+// - 한도: maxDepth는 root=1, pattern·인자 방문마다 +1이다. work는 노드 방문·원문/패턴 byte 검사·
+//   출력 byte·catalog 항목/인자 후보 방문·인자 이름 비교 byte를 누적한다. output은 각 중간·최종
+//   String의 payload 한도다.
+//
+// 오류: 빈 text, 무효 context, maxDepth 64 초과는 InvalidArgument, 한도 초과는 CapacityExceeded,
+// 진단 계수 넘침은 Overflow, 문구 allocator 실패는 그 오류(기본 allocator면 Fatal).
+//
+// 사용 예:
+//   auto shown = ResolveText(label, provider.Acquire());
+//   if (shown) { Draw(shown.Value().value.View()); }
+ROCKS_LOCALIZATION_API Result<ResolvedText> ResolveText(const Text& text,
+                                                        const TextContextSnapshot& context,
+                                                        TextResolveLimits limits = {}) noexcept;
+
+// 해석 문맥을 주는 쪽이다(8.3절). UI(Application·창)는 이 interface만 받아 TextService(TextCatalog
+// 모듈)를 직접 알지 않는다. 구현: TextService(LZ3), 시험·도구는 SourceTextContextProvider나 자기
+// 구현.
+class ROCKS_LOCALIZATION_API TextContextProvider {
+public:
+    virtual ~TextContextProvider() noexcept;
+
+    // 해석에 쓸 현재 문맥이다. 늘 유효한 snapshot을 돌려준다. 여러 스레드에서 불러도 된다.
+    virtual TextContextSnapshot Acquire() const noexcept = 0;
+
+    // 문맥이 바뀌면(언어 전환, 같은 언어의 catalog 재게시) 게임 스레드에서 새 revision으로
+    // 부른다. 등록·제거도 게임 스레드에서 한다. delegate는 공급자가 소유하고 공급자와 함께
+    // 사라지므로 등록한 쪽은 공급자보다 먼저 Remove한다(공급자가 먼저 사라지면 handle을 버린다).
+    virtual MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept = 0;
+
+protected:
+    TextContextProvider() noexcept = default;
+    TextContextProvider(const TextContextProvider&) = delete;
+    TextContextProvider& operator=(const TextContextProvider&) = delete;
+};
+
+// 원문 언어 공급자다(시험·도구 — UiFramework 시험이 TextCatalog 없이 돈다). Acquire는
+// TextContextSnapshot::Source()이고 문맥이 바뀌지 않으므로 알림은 오지 않는다. 등록 delegate는
+// 기본 문구 allocator를 쓴다.
+//
+// 사용 예:
+//   SourceTextContextProvider source;
+//   application.SetTextContextProvider(&source);
+class ROCKS_LOCALIZATION_API SourceTextContextProvider final : public TextContextProvider {
+public:
+    SourceTextContextProvider() noexcept;
+    ~SourceTextContextProvider() noexcept override;
+
+    TextContextSnapshot Acquire() const noexcept override;
+    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override;
+
+private:
+    MulticastDelegate<void(uint64)> changed_;
+};
+
+// 공급자를 건 적 없는 호스트(ui::Application 등)가 쓰는 프로세스 기본 공급자를 설치한다
+// (Docs/Design/Localization 9.2a절 — LogInstallScope와 같은 꼴). 중첩하면 안쪽이 이기고, 끝나면 앞
+// 값으로 되돌린다. nullptr로 덮으면 "공급자 없음"이다(그 상태를 시험할 때). 범위는 안쪽부터 닫혀야
+// 한다(어기면 Fatal). provider는 범위보다 오래 살아야 한다. 설치·해제는 게임 스레드에서 한다.
+//
+// 사용 예(시험 실행기, 엔진 부트):
+//   SourceTextContextProvider source;
+//   TextContextProviderScope installed(&source);
+class ROCKS_LOCALIZATION_API TextContextProviderScope {
+public:
+    explicit TextContextProviderScope(TextContextProvider* provider) noexcept;
+    ~TextContextProviderScope() noexcept;
+    TextContextProviderScope(const TextContextProviderScope&) = delete;
+    TextContextProviderScope& operator=(const TextContextProviderScope&) = delete;
+
+private:
+    TextContextProvider* installed_;
+    TextContextProvider* previous_;
+};
+
+// 지금 설치된 기본 공급자다(없으면 nullptr). 게임 스레드에서 부른다. 돌려받은 포인터는 그것을
+// 설치한 범위가 닫힐 때까지만 유효하다 — 쥐어 두지 말고 쓸 때마다 다시 묻는다(Application은
+// 프레임마다 묻는다).
+ROCKS_LOCALIZATION_API TextContextProvider* DefaultTextContextProvider() noexcept;
+
+} // namespace rocks

@@ -23,9 +23,11 @@ struct LayerStackProperties {
 
     ROCKS_PROPERTY() LayerStackDefaults defaultLayers;
     // 기대 클래스는 MaterialFunctionBase다(19.4.3절).
-    ROCKS_PROPERTY() Array<MaterialAssetReference> availableLayers;
+    ROCKS_PROPERTY(Edit, Category = "Available Functions")
+    Array<MaterialAssetReference> availableLayers;
     // 기대 클래스는 MaterialFunctionBase다(19.4.3절).
-    ROCKS_PROPERTY() Array<MaterialAssetReference> availableBlends;
+    ROCKS_PROPERTY(Edit, Category = "Available Functions")
+    Array<MaterialAssetReference> availableBlends;
     // 레이어 함수 입력의 사본이다(UE LayerInputs). 레이어가 바뀌면 에디터가 다시 채운다.
     ROCKS_PROPERTY() Array<LayerStackInput> layerInputs;
 };

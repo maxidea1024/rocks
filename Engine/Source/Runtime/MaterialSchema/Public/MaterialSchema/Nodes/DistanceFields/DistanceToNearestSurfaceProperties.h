@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct DistanceToNearestSurfaceProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Distance to Nearest Surface")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
 };
 
 } // namespace rocks::material

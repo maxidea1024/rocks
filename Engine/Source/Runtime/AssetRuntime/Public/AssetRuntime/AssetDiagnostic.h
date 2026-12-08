@@ -255,7 +255,19 @@ enum class AssetDiagnosticCode : uint16 {
     // Error 진단 코드, SoundGraphDiagnosticCode 또는 GI 번호), oneShot인데 OnFinished가 이어지지
     // 않았다(SoundGraphNoFinish — 경고, UE OneShot interface 경고와 같은 뜻).
     SoundGraphCompileFailed,
-    SoundGraphNoFinish
+    SoundGraphNoFinish,
+    // 프리팹 원형(Docs/Design/Prefab 3.11·11.7절, 모두 오류): 노드 정보가 본문 NodeTable과 다르다,
+    // NodeGuid가 0이거나 겹친다, 원형에 저장할 수 없는 노드(Transient·Deprecated 클래스·Level
+    // 파생·Actor가 아닌 root·Outer 있는 root)다, 원형 밖 World 참조(강한·weak·이벤트 바인딩
+    // 대상·SoftEntityId)다, 노드 수가 MaxPrefabNodes를 넘는다.
+    PrefabNodeTableMismatch,
+    PrefabDuplicateNodeGuid,
+    PrefabUnsaveableNode,
+    PrefabExternalReference,
+    PrefabNodeLimit,
+    // 프리팹 spawn(Docs/Design/Prefab 3.11·12.8절, 오류): 인스턴스 Transform과 원형 root relative의
+    // 합성이 shear라 Transform으로 나타낼 수 없다(Unsupported).
+    PrefabTransformShear
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

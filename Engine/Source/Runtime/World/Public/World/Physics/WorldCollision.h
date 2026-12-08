@@ -128,4 +128,19 @@ ROCKS_WORLD_API Result<bool> ComponentOverlapAll(World& world, ObjectHandle comp
                                                  const QueryParams& params,
                                                  Array<OverlapResult>& overlaps) noexcept;
 
+// 컴포넌트 자기 형상의 채널 overlap이다(UE ComponentOverlapMultiByChannel — 응답 인자 기본값).
+// ComponentOverlapAll과 같되 질의 채널은 channel, 질의 응답은 모든 채널 Block(UE
+// FCollisionResponseParams::DefaultResponseParam)이라 결과는 상대의 channel 응답만으로 정해진다.
+// 자기 컴포넌트의 응답 묶음은 보지 않는다. 오류: overlaps 할당 실패.
+//
+// 사용 예(물리 볼륨 고르기 — Docs/Design/EngineRuntime 35.14절):
+//   QueryParams params;
+//   params.ignoreBlocks = true;
+//   auto found = ComponentOverlapAllByChannel(world, capsule, location, rotation,
+//                                             CollisionChannel::Pawn, params, overlaps);
+ROCKS_WORLD_API Result<bool>
+ComponentOverlapAllByChannel(World& world, ObjectHandle component, const Vec3d& position,
+                             const Quatd& rotation, CollisionChannel channel,
+                             const QueryParams& params, Array<OverlapResult>& overlaps) noexcept;
+
 } // namespace rocks

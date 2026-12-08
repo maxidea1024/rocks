@@ -1,0 +1,30 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ObjectSerialization/ObjectGraph.h>
+
+// 프리팹 원형 한도다(Docs/Design/Prefab 3.8절·11.4절).
+namespace rocks {
+
+// 원형 하나의 노드 수 상한이다(Actor·Component·선언 subobject 모두).
+inline constexpr uint32 MaxPrefabNodes = 4096;
+// 원형 본문(graph v2 byte) 상한이다.
+inline constexpr usize MaxPrefabBodyBytes = usize{64} * 1024 * 1024;
+// 원형 본문의 필드·원소 누계와 값 하나의 크기 상한이다.
+inline constexpr uint32 MaxPrefabTotalFields = 1u << 20;
+inline constexpr uint32 MaxPrefabTotalElements = 1u << 22;
+inline constexpr usize MaxPrefabValueBytes = usize{16} * 1024 * 1024;
+// 일괄 spawn이 한 transaction(Commit 하나 — GC 정지 구간)에 올리는 노드 합 상한이다(3.9절 — 넘으면
+// 묶음을 나눈다). 인스턴스 하나는 MaxPrefabNodes 이하라 묶음마다 인스턴스가 적어도 하나다.
+inline constexpr uint32 MaxPrefabInstanceNodes = 65536;
+static_assert(MaxPrefabInstanceNodes >= MaxPrefabNodes);
+
+// 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
+// 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.
+//
+// 사용 예:
+//   Array<GraphNodeTableEntry> nodes(allocator);
+//   auto read = ReadGraphNodeTable(allocator, body, MakePrefabGraphLimits(), nodes);
+ROCKS_PREFAB_API ObjectGraphLimits MakePrefabGraphLimits() noexcept;
+
+} // namespace rocks

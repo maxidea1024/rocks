@@ -1,0 +1,44 @@
+# UiDemo 갤러리 콘텐츠
+
+UiDemo Effects 탭 "UI Material" 묶음이 쓰는 UI 머티리얼 콘텐츠다([UiToolkit 41.15절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.15-B7Design.ko.md)). 원본(`Sources/`)과 임포트 결과(`Content/*.rasset`)는 저장소에 있고, 쿠킹 결과(`Saved/`)와 임포트 캐시(`Intermediate/`)는 gitignore다.
+
+| 에셋 | 원본 | 내용 |
+| --- | --- | --- |
+| `/Game/Textures/T_UiPlaceholder` | `Sources/Placeholder.png` | 4×4 흰색 자리표시 — `M_UiRetainerRipple` Surface 파라미터 기본값(텍스처 파라미터 노드는 기본 텍스처가 필요하다) |
+| `/Game/Materials/M_UiTimeGradient` | `Sources/Materials/M_UiTimeGradient.rmaterial` | Translucent, 머티리얼 시간으로 흐르는 가로 그라디언트 |
+| `/Game/Materials/M_UiProgress` | `Sources/Materials/M_UiProgress.rmaterial` | Translucent, `Progress`(기본 0.5)까지 `FillColor`로 채운 진행 막대 |
+| `/Game/Materials/M_UiRetainerRipple` | `Sources/Materials/M_UiRetainerRipple.rmaterial` | AlphaComposite, retainer 표면(`Surface`)을 `Strength`(기본 0.02) 사인 물결로 흔든다(Clamp sampler) |
+
+## 쿠킹
+
+UiDemo는 `Saved/Cooked/<프로파일>`에 `CookedManifest.rman`이 있으면 그 쿠킹의 셰이더를 붙이고 머티리얼을 읽는다(Release 제외). 셰이더나 머티리얼 형식을 바꾼 뒤에는 다시 쿠킹한다 — 낡은 쿠킹은 `--self-test`가 종료 코드 16으로 실패한다.
+
+```sh
+# 저장소 루트에서, Commandlet 대상을 빌드한 뒤
+cd Programs/UiDemo/GalleryContent
+../../../out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe asset-cook --profile=Windows --project=.
+```
+
+다른 쿠킹 루트는 `UiDemo --gallery-content=<루트>`로 넘긴다.
+
+## 다시 임포트
+
+원본을 고친 뒤 이 폴더에서 `asset-reimport`로 기록된 원본·번역기를 다시 돌린다(id·참조는 그대로). Git Bash는 `MSYS_NO_PATHCONV=1`로 `/Game` 경로 변환을 끈다.
+
+```sh
+cd Programs/UiDemo/GalleryContent
+export MSYS_NO_PATHCONV=1
+CMD=../../../out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe
+$CMD asset-reimport /Game/Materials/M_UiProgress
+```
+
+형식이 바뀌어 `.rasset`을 원본에서 새로 만들 때는 지운 뒤 같은 id로 임포트한다. 텍스처는 머티리얼이 id로 참조하므로 먼저 만든다.
+
+```sh
+$CMD asset-import /Game/Textures/T_UiPlaceholder Sources/Placeholder.png --asset-id=0b70a001-5c3e-4d21-9f6a-0000000000a1
+$CMD asset-import /Game/Materials/M_UiTimeGradient Sources/Materials/M_UiTimeGradient.rmaterial --asset-id=9c303723-b73b-436d-912a-a595d7d1820f
+$CMD asset-import /Game/Materials/M_UiProgress Sources/Materials/M_UiProgress.rmaterial --asset-id=85351bfd-33ca-4311-9dc3-acfb7bf0d8ee
+$CMD asset-import /Game/Materials/M_UiRetainerRipple Sources/Materials/M_UiRetainerRipple.rmaterial --asset-id=5f0f35d9-cb09-43c2-b3fd-c81a0f89f034
+```
+
+머티리얼 원본은 텍스트 그래프(`rocks.material-source`, MaterialSystem 4장)다. 노드·핀 이름은 그 장과 같다.

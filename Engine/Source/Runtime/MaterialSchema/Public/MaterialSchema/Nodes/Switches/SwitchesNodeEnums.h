@@ -12,8 +12,8 @@ namespace rocks::material {
 // RE/Public/Materials/MaterialExpressionDataDrivenShaderPlatformInfoSwitch.h).
 ROCKS_ENUM()
 enum class FormatFactCondition : uint8 {
-    True = 0,
-    False = 1
+    True ROCKS_ENUMERATOR(DisplayName = "Property must be true") = 0,
+    False ROCKS_ENUMERATOR(DisplayName = "Property must be false") = 1
 };
 
 } // namespace rocks::material

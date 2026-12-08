@@ -7,7 +7,7 @@
 #include <Meta/Annotations.h>
 
 // trace 수집 설정이다(Docs/Design/TraceSystem.ko.md 5·8절 — TR5). 채널 묶음은 설정 struct(branch
-// `Engine`, `Engine/Config/Engine.json` 섹션 `TracePresets`)이고, 세션 값은 CVar 핸들 `trace.*`다
+// `Engine`, `Engine/Config/Engine.json5` 섹션 `TracePresets`)이고, 세션 값은 CVar 핸들 `trace.*`다
 // (CVarSystem.ko.md CVR7). 모듈 등록: RegisterTraceControlTypes(리플렉션 타입) →
 // RegisterTraceSettings(설정 문맥).
 namespace rocks::trace_control {
@@ -15,9 +15,9 @@ namespace rocks::trace_control {
 // 채널 묶음이다(섹션 `TracePresets`). 필드 하나가 묶음 하나이고 값은 채널 이름 목록이다. 프로젝트는
 // 설정 계층의 배열 연산(`$append`·`$remove` 등)으로 고친다. 묶음 이름은 필드의 도구 이름이다.
 //
-// 예(Engine.json):
+// 예(Engine.json5):
 //   "TracePresets": { "default": ["cpu", "task", "gpu", "frame", "log", "mark", "counter"] }
-// 예(프로젝트 Engine.json):
+// 예(프로젝트 Engine.json5):
 //   "TracePresets": { "default": { "$append": ["stats"], "$remove": ["log"] } }
 ROCKS_STRUCT(Settings(Branch = "Engine", Section = "TracePresets"))
 struct TracePresetSettings {

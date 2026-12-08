@@ -1130,6 +1130,8 @@ void RunOcclusionChecks(graphics::Device& device, Allocator& allocator,
         views[index].nearPlane = 10.0;
         views[index].renderSize = IntVec2(256, 144);
         views[index].bufferSize = IntVec2(256, 144);
+        // 정확 대조라 jitter가 없어야 한다(29.9절 — 기본 AA는 TAA).
+        views[index].post.antiAliasing = render::AntiAliasingMethod::None;
     }
 
     views[1].bufferSize = IntVec2(300, 180);
@@ -1538,6 +1540,8 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
             views[index].renderSize = IntVec2(64, 64);
             views[index].bufferSize = IntVec2(64, 64);
+            // 정확 대조라 jitter가 없어야 한다(29.9절 — 기본 AA는 TAA).
+            views[index].post.antiAliasing = render::AntiAliasingMethod::None;
         }
 
         views[1].projection = render::ViewProjection::Orthographic;

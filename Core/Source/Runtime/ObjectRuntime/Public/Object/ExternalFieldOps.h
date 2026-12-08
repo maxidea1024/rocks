@@ -135,6 +135,10 @@ ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedOptional(PathCursor& cursor,
 // struct 레코드(structType — TypeKind::Struct lease)의 RuntimeStructOps로 상자 값 연산 out을
 // 채운다(크기·정렬·native 키·생성·소멸·복사·교환·validateTree). out의 포인터는 그 레코드를
 // 가리키므로 호출자는 lease를 out보다 오래 쥔다.
+// 함수표 ops의 값 연산 부분이다(등록 전 자기 참조 struct — ExternalFieldStorage XF-D27 — 처럼
+// lease가 아직 없을 때).
+ROCKS_OBJECTRUNTIME_API void StructValueOps(const RuntimeStructOps& ops,
+                                            RuntimeValueOps& out) noexcept;
 ROCKS_OBJECTRUNTIME_API void StructValueOps(const TypeLease& structType,
                                             RuntimeValueOps& out) noexcept;
 
@@ -541,14 +545,35 @@ ROCKS_OBJECTRUNTIME_API Result<void> CopyErasedSlot(const ErasedSlot& from,
 ROCKS_OBJECTRUNTIME_API Result<void> PathErasedSlotValue(PathCursor& cursor, const ValueType& type,
                                                          ErasedSlot& slot) noexcept;
 
-// ---- 런타임 struct(Docs/Design/ExternalFieldStorage.ko.md 21절 XF10 — XF10a) ----
+// 칸 자체가 상자인 값 연산이다(XF-D26 — 런타임 struct 단일 값 멤버의 분리 상자: 생성 = 빈 칸,
+// 복사 = 대상 allocator의 새 칸 뒤 교환, 교환 = 칸 이동 대입). 칸에는 형식이 없으므로 분리 상자
+// 진입(PathEnterErasedSlot)은 지금 프레임의 필드(상자가 담은 멤버 스키마)로 형식을 읽는다.
+ROCKS_OBJECTRUNTIME_API const RuntimeValueOps& ErasedSlotValueOps() noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedSlot(PathCursor& cursor, void* value) noexcept;
+
+// ---- 런타임 struct(Docs/Design/ExternalFieldStorage.ko.md 21절 XF10 — XF10a·24절 XF10b) ----
 
 // 런타임 struct 멤버 하나다: 안정 ID, 형식(단일 값 — 정수·실수·bool·String·Soft·weak·enum — 또는
 // struct), struct 멤버의 값 연산(inner — 런타임·엔진 struct, 수학 미러 포함 — 그 밖은 null).
+//
+// 컨테이너·Optional 멤버(XF10b — Docs/Design/ExternalFieldStorage.ko.md XF-D24)는 box에 객체 밖
+// 필드와 같은 상자 함수표를 준다(slot->value 값 연산·encodeValue·decodeValue·enter·inner — context·
+// load·store 칸은 멤버에서 부르지 않는다). 칸 structure가 상자 값, 칸 inner가 상자 값 연산이다.
+// valueNativeType·keyNativeType은 멤버 함수표 칸(객체 밖 필드 함수표와 같은 값)이다. shapeBox는
+// 형식 지움 상자(XF5·XF7·XF8·XF9 — 상자가 원소·내부 형식을 쥔다)의 형식을 채우는 함수다(Assign이
+// 기본 이미지 상자에 부른다 — 값은 기본 이미지의 복사라 형식을 물려받는다, 생성 템플릿 상자는
+// null). box와 inner는 함께 쓰지 않는다. 함수표·값 연산은 호출자가 배치보다 오래 쥔다.
 struct ErasedStructMember {
     Guid id{};
     ValueType type{};
     const RuntimeValueOps* inner = nullptr;
+    const RuntimeExternalFieldOps* box = nullptr;
+    const void* valueNativeType = nullptr;
+    const void* keyNativeType = nullptr;
+    void (*shapeBox)(const ErasedStructMember& member, void* box) noexcept = nullptr;
+    // 멤버가 담은 생성(C++) struct의 정적 깊이다(struct 멤버·struct 원소 — 런타임 struct 내용은
+    // 데이터를 따라 센다, 그 밖은 0). 데이터 깊이 불변식(XF-D31)이 쓴다.
+    uint32 depth = 0;
 };
 
 // 런타임 struct의 배치다(XF-D21·XF-D23): 멤버 목록과 기본 이미지(멤버 칸 한 벌 — 등록하는 쪽이
@@ -565,7 +590,10 @@ public:
     ErasedStructLayout(const ErasedStructLayout&) = delete;
     ErasedStructLayout& operator=(const ErasedStructLayout&) = delete;
 
-    // 멤버를 정하고 기본 이미지를 0 값 칸으로 만든다(struct 멤버는 inner 기본 값 — OutOfMemory).
+    // 멤버를 정하고 기본 이미지를 0 값 칸으로 만든다(struct 멤버는 inner 기본 값, 상자 멤버는 상자
+    // 기본 값 + shapeBox — OutOfMemory). box와 inner를 함께 준 멤버, slot·값 연산·enter·codec이
+    // 없는 상자 함수표는 InvalidArgument다. 실패하면 배치는 반쯤 채워져 쓸 수 없다(다시
+    // Assign하거나 버린다).
     Result<void> Assign(Span<const ErasedStructMember> members) noexcept;
 
     usize MemberCount() const noexcept {
@@ -607,11 +635,37 @@ ROCKS_OBJECTRUNTIME_API ErasedSlot* ErasedStructSlots(void* value) noexcept;
 ROCKS_OBJECTRUNTIME_API const ErasedSlot* ErasedStructSlots(const void* value) noexcept;
 ROCKS_OBJECTRUNTIME_API const ErasedStructLayout* ErasedStructLayoutOf(const void* value) noexcept;
 
+// kind 자리(필드·멤버의 값 종류)에 놓인 ops 형식 값 value의 struct 데이터 깊이다
+// (ExternalFieldStorage XF-D31): 런타임 struct 값과 런타임 struct를 담은 형식 지움 배열·Map·
+// Optional 상자는 데이터를 따라 struct 값 단계를 센다(컨테이너는 단계를 더하지 않는다). 그 밖(생성
+// struct·수·문자열)은 0이다 — 정적 깊이는 등록이 보장한다. limit을 넘으면 limit + 1을 돌려주고
+// 멈춘다(스택 깊이는 limit + 1까지).
+//
+// 사용 예:
+//   if (position + ErasedValueDataDepth(kind, ops, value, MaxStructDepth) > MaxStructDepth) { ... }
+ROCKS_OBJECTRUNTIME_API uint32 ErasedValueDataDepth(ValueKind kind, const RuntimeValueOps& ops,
+                                                    const void* value, uint32 limit) noexcept;
+
+// struct 함수표 ops 형식 값 value의 데이터 깊이다(런타임 struct면 데이터를 따라 센다 — 그 밖은
+// 0, 한도는 ErasedValueDataDepth와 같다). 독립 struct Record 저장이 쓴다(XF-D32).
+ROCKS_OBJECTRUNTIME_API uint32 ErasedStructDataDepth(const RuntimeStructOps& ops, const void* value,
+                                                     uint32 limit) noexcept;
+
+// inner(struct 값 연산)의 기본 값이 가질 데이터 깊이다(런타임 struct면 배치 기본 이미지를 따라
+// 센다 — 그 밖은 0). 원소 넣기·Map 항목 넣기·Optional Emplace가 쓴다(XF-D31).
+ROCKS_OBJECTRUNTIME_API uint32 ErasedDefaultDataDepth(const RuntimeValueOps& inner,
+                                                      uint32 limit) noexcept;
+
 // 런타임 struct의 함수표다(RegisterStruct에 넘긴다): size·alignment·nativeType(호출자 — 보통 배치
 // 주소)·construct(ConstructWithoutContext)·constructWith·constructContext(배치)·destroy·copy·swap·
 // validateTree. fields는 멤버 수만큼(멤버 순서)이고 호출자 소유다(등록이 깊게 복사한다) — 멤버마다
-// fieldId·encode·decode·path·valueNativeType(enum은 ErasedValueNativeType, struct는 inner native)을
-// 채운다. 등록 스키마의 필드는 같은 순서·ID여야 한다.
+// fieldId·encode·decode·path·context(배치)·valueNativeType(enum은 ErasedValueNativeType, struct는
+// inner native, 상자 멤버는 멤버의 값)·keyNativeType(상자 멤버)을 채운다. 등록 스키마의 필드는 같은
+// 순서·ID여야 한다.
+//
+// 멤버 경로의 끝 단계 Detach·Attach는 멤버 값 연산이다(생성 PathDetachedMember와 같다): 상자
+// 멤버는 상자 값 연산, struct 멤버는 inner, 단일 값 멤버는 칸 자체(ErasedSlotValueOps —
+// XF-D26). 붙이기는 분리해 온 바로 그 멤버(같은 FieldSchema)에만 된다(PathPrepareAttach 대조).
 ROCKS_OBJECTRUNTIME_API RuntimeStructOps
 MakeErasedStructOps(const ErasedStructLayout& layout, const void* nativeType,
                     Span<RuntimeStructFieldOps> fields) noexcept;

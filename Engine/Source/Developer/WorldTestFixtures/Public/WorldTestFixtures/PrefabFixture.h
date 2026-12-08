@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Meta/Annotations.h>
+#include <Object/Event.h>
+#include <Object/SoftObjectRef.h>
+#include <World/Actor.h>
+#include <World/Component.h>
+
+// 프리팹 원형 시험 대상이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4·11.8절):
+// - PrefabTransientComponent·PrefabDeprecatedActor: 원형에 저장할 수 없는 노드(Transient·Deprecated
+//   클래스) — 인코딩이 조용히 빼지 않고 거부한다.
+// - PrefabCacheActor: 복제 제외(DuplicateTransient) 필드 — 원형 본문에는 남고 spawn이 건너뛴다.
+// - PrefabSoftActor: 쓰임마다 다른 Soft 필드(plain·LazyLoad·EditorOnly·Required) — 저장 의존 분류.
+// - PrefabEventComponent: 이벤트 필드와 바인딩 대상 함수 — 원형 밖 이벤트 바인딩 거부.
+// - PrefabHookActor: 깨우기 hook을 시험이 조종한다(PF3 spawn — 건 함수를 깨울 때마다 먼저 부르고
+//   failAwake면 OnAwake 실패 — hook 안 spawn·인스턴스 하나만 실패,
+//   Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.9절).
+namespace rocks::world_fixture {
+
+ROCKS_CLASS(Transient)
+class PrefabTransientComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Component::Component;
+
+    ROCKS_PROPERTY() int32 value = 0;
+};
+
+ROCKS_CLASS(Deprecated)
+class PrefabDeprecatedActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+};
+
+ROCKS_CLASS()
+class PrefabCacheActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    // 복제(프리팹 spawn 포함)에서 원형 값을 쓰지 않는 필드다.
+    ROCKS_PROPERTY(DuplicateTransient) int32 cached = 0;
+    ROCKS_PROPERTY() int32 kept = 0;
+};
+
+ROCKS_CLASS()
+class PrefabSoftActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabSoftActor(Allocator& allocator) noexcept
+        : Actor(allocator), plain(allocator), lazy(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          editorOnly(allocator),
+#endif
+          required(allocator) {
+    }
+
+    // 함께 읽는 대상(Hard 의존)이다.
+    ROCKS_PROPERTY() SoftObjectRef<> plain;
+    // 함께 읽지 않는 대상(Soft 의존)이다.
+    ROCKS_PROPERTY(LazyLoad) SoftObjectRef<> lazy;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기만 쓰는 대상(EditorOnly 의존)이다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<> editorOnly;
+#endif
+    // 대상이 없으면 저장이 MissingDependency다.
+    ROCKS_PROPERTY(Required) SoftObjectRef<> required;
+};
+
+ROCKS_CLASS()
+class PrefabEventComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabEventComponent(Allocator& allocator) noexcept
+        : Component(allocator), fired(allocator) {
+    }
+
+    // total에 amount를 더한다(바인딩 대상 함수).
+    ROCKS_FUNCTION() void Add(int32 amount) noexcept {
+        total += amount;
+    }
+
+    ROCKS_PROPERTY(Params = "amount") Event<int32> fired;
+    ROCKS_PROPERTY() int32 total = 0;
+};
+
+ROCKS_CLASS()
+class PrefabHookActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    // 깨울 때마다 부르는 시험 함수다(user는 건 쪽 상태).
+    using AwakeHook = void (*)(PrefabHookActor& actor, void* user) noexcept;
+
+    // hook을 건다(null이면 푼다). 시험 스레드 전용이다(PrefabFixture.cpp).
+    ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
+
+    // 건 hook을 먼저 부르고(hook이 failAwake를 켤 수 있다) failAwake면 InvalidArgument, 아니면
+    // 성공한다.
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    // 참이면 OnAwake가 실패한다(원형에 저장해 spawn한 Actor가 실패하게 한다).
+    ROCKS_PROPERTY() bool failAwake = false;
+};
+
+} // namespace rocks::world_fixture

@@ -61,6 +61,7 @@ struct TypeRegistry::Record {
     bool containsName = false;
     bool containsWeakReference = false;
     bool containsInstancedStruct = false;
+    bool containsSelfReference = false;
     Record** fieldTypes = nullptr;
     Record** fieldKeyTypes = nullptr;
     uint32 generation = 0;

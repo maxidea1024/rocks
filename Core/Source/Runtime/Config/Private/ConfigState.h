@@ -392,7 +392,7 @@ struct ConfigState {
     Span<const QualityBudgetRule> qualityBudgets{};
     const DeviceTraits* qualityTraits = nullptr;
     Array<String> unmetQualityBudgets;
-    // 진단을 이미 낸 `Quality.json` 값 문제(입력 순번·묶음·등급·항목 키) — 같은 것에 한 번만 낸다.
+    // 진단을 이미 낸 `Quality.json5` 값 문제(입력 순번·묶음·등급·항목 키) — 같은 것에 한 번만 낸다.
     // Sync가 살아 있는 입력의 것만 남긴다(PruneQualityProblems).
     Array<String> reportedQualityProblems;
     // 진단을 이미 낸 코드 프리셋 값 문제(묶음·등급·항목 키 — 정의에 묶여 있어 늘지 않는다).
@@ -841,10 +841,10 @@ void RunPendingCommand(ConfigContext& context, ConfigState& state,
 Result<void> RejectQualityLayerWrite(ConfigState& state, ConfigLayer layer,
                                      StringView sourceName) noexcept;
 
-// 입력이 `Quality` branch 문서(`Quality.json` — 묶음 → 등급 → 항목 → 값)인지다.
+// 입력이 `Quality` branch 문서(`Quality.json5` — 묶음 → 등급 → 항목 → 값)인지다.
 bool IsQualityDocument(const ConfigState& state, const ConfigEntry& entry) noexcept;
 
-// `Quality.json` 문서의 모양과 층을 검사한다(묶음·항목 이름 문법, 등급 키는 10진 정수, 값은 JSON
+// `Quality.json5` 문서의 모양과 층을 검사한다(묶음·항목 이름 문법, 등급 키는 10진 정수, 값은 JSON
 // 값 하나, 파일 층만 — 등록 여부는 보지 않는다: 묶음은 늦게 등록될 수 있다). 반환: true면 문제없음.
 Result<bool> ValidateQualityDocument(ConfigState& state, const ConfigEntry& entry) noexcept;
 
@@ -885,7 +885,7 @@ Result<void> ResolveGroups(ConfigState& state, Span<ConfigEntry* const> order,
 void CommitGroups(ConfigState& state, QualityResolutionSet& resolutions,
                   Span<const int32> expanded) noexcept;
 
-// ReportUnresolved의 `Quality.json` 부분이다: 등록되지 않은 묶음(UnresolvedName), 정의되지 않은
+// ReportUnresolved의 `Quality.json5` 부분이다: 등록되지 않은 묶음(UnresolvedName), 정의되지 않은
 // 등급(UndefinedLevel), 그 등급의 코드 항목이 아닌 이름(InvalidSetting)을 Warning으로 한 번씩
 // 남기고 reported를 올린다. 오류: 할당 실패.
 Result<void> ReportQualityDocuments(ConfigState& state, usize& reported) noexcept;

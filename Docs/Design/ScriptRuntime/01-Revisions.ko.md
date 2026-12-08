@@ -3,6 +3,22 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 84(2026-12-08): EI3 계획(11장 14절, 교차 검토 반영) — 새 모듈 ScriptWorld, session은 World 위 `ScriptSession`이 소유, World 수명 dispatch의 일반 외부 instance 수명 통로(엔진 기반 무관), 하위 단계 EI3a 엔진 단계 경계·b1 통로·단계·b2 지연 적용·격리·종료·c Delegate C1–C4·d1 native 이벤트·d2 Sparks 이벤트 엔진 노출·e 엔진 변경 Changed(EI2f11 이동)·f 그 밖의 수명 타입·g 공유 등록·추적.
+- 개정 83(2026-12-08): EI2g 설계(10장 — 런타임 노출 표지 FieldFlags·FunctionFlags, Sparks 등록 타입 표지, host 링크 검사와 쓰기·생성 쓰기 참조 표지 — 교차 검토 반영).
+- 개정 82(2026-12-08): EI2f10 구현(09장 "구현에서 정한 점" — 참조 기대 전용 획득, 사전 거부 helper, 시험 위치·한계).
+- 개정 81(2026-12-08): EI2f10 설계(09장 — Core 참조 기대 판정 `SatisfiesReference`, 쓰기 검증의 interface 기대 칸, 스크립트 interface 대상 필드·원소).
+- 개정 80(2026-12-08): EI2f9d 구현(08장 "구현에서 정한 점" — Sparks component 클래스, 리뷰 반영: 쓰기 bit 강제·등록 때 모양 검사·시험 보강). EI2f9 끝.
+- 개정 79(2026-12-08): EI2f9d 설계(08장 f9-D8 등록 순서·순환 거부·Captured component, f9-D9 local 쓰기 재생).
+- 개정 78(2026-12-08): EI2f9c 구현(08장 "구현에서 정한 점" — host 소유 component 등록·hook, 소유 목록 원소 타입 검사, 레코드 없는 클래스의 탐침 대조 건너뜀).
+- 개정 77(2026-12-08): EI2f9b 구현(08장 "구현에서 정한 점" — VM 초안, 리뷰 반영: 초안 누출 방어).
+- 개정 76(2026-12-07): EI2f9a 구현(ExternalFieldStorage 개정 28 — XF11 런타임 참조 칸).
+- 개정 75(2026-12-07): EI2f9 component 필드 설계(08장 — f9a Core 런타임 참조 칸 ExternalFieldStorage XF11, f9b VM 초안, f9c host, f9d Sparks component).
+- 개정 74(2026-12-07): EI2f8e3e3 구현(자기 참조 struct — 12절 구현 기록).
+- 개정 73(2026-12-07): EI2f8e3e3 자기 참조 struct 설계(ExternalFieldStorage 26절 XF10c).
+- 개정 72(2026-12-07): EI2f8e3e2 구현(Sparks struct 상자 멤버 host·등록).
+- 개정 71(2026-12-07): EI2f8e3e1 구현(Core XF10b — ExternalFieldStorage 25절).
+- 개정 70(2026-12-07): EI2f8e3e 상세 설계(Sparks struct의 컨테이너·Optional 멤버 — e1 Core XF10b, e2 host, e3 자기 참조).
+- 개정 69(2026-12-07): EI2f8e3d 구현(host Sparks struct 등록 — 12절).
 - 개정 68(2026-12-05): EI2f8e3c 구현(Core XF10a — ExternalFieldStorage 23절).
 - 개정 67(2026-12-05): EI2f8e3b 구현(형식 13 struct 기본값 함수 — 12절).
 - 개정 66(2026-12-04): EI2f8e3a 구현(Core 생성 문맥 — ExternalFieldStorage 22절).

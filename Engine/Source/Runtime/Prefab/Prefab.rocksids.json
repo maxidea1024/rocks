@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::assetReferences",
+      "id": "ef3982e29e0a4ad69e2427dc00f1d9d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::body",
+      "id": "ba2f20ebf6bb46d892547964d14063c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::bodySubobjects",
+      "id": "74e058c1deb14e0ca5639bd148fee78a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::bodyTypes",
+      "id": "2e3fc6da635844aab1da9aa7a19484c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::contentRevision",
+      "id": "0b3326f0b9ba45c6b06bcb161739cae7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::editorAssetReferences",
+      "id": "34da6b1337ee4f8facc27e9945afa9d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::nodeInfo",
+      "id": "37ba1e8237bf4071af41ac6cf395dc0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::objectCount",
+      "id": "f87d47bbcda84b8cbb23bc5a87fcfac4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::softReferences",
+      "id": "62beb29d02a148eca185beb288b12780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabNodeInfo::kind",
+      "id": "18a05335d9c94ed280559f68a6a6c396",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabNodeInfo::node",
+      "id": "517ad10563564b75a077fa9e1f521e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabNodeInfo::subobject",
+      "id": "95e8c6cd6e5443c6b935885a94fffe9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabAsset",
+      "id": "45d2cb6416c943abab4d08a52a29d063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabNodeInfo",
+      "id": "075f041382ed45c59d536c024ff119d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabNodeKind",
+      "id": "2a45c033bc124ba2978daf66b987b1ff",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -16,9 +16,10 @@
 | PH5 | 힘·속도·질량·잠듦 API(2.6–2.7절), DOF·CCD·body 값 사상(6.5절), 기본 물리 재질·결합 방식(6.6절) | PH2 | PA04·PA05와 API 왕복, 잠듦 이벤트 |
 | PH6 | (하위 단계 PH6a–PH6e — 7.1.20절) weld(2.8절), 메시 단순 충돌·complex-as-simple(StaticMesh — D2b 뒤), 쿠킹 형상 너겟(계획 16.4절 cook — PC05) | PH2, StaticMesh 에셋(MA2b), 에셋 쿠킹 | weld 질량·질의 결과 컴포넌트, PC05 |
 | PH7 | 물리 재질 에셋(UE `UPhysicalMaterial` — 마찰·반발·밀도·결합 방식·표면 종류, 6.6절), 머티리얼 `physicalMaterial` 해석(MPQ-PhysicalMaterial), body 재질·override, 삼각형별 물리 재질(메시 섹션 머티리얼 — PH6e5에서 옮김), `HitResult::physicalMaterial` | PH6, Material 에셋 | 재질 값 사상·결합 시험, 삼각형 hit 재질 |
-| (후속) | 캐릭터 이동(CM13), constraint 등(CM14), 지형 heightfield(CM18), ragdoll(CM7), 큰 월드 PhysicsRegion(계획 16.5절 — PC07), 플랫폼 결정성(PC04·PC08) | | |
+| PH8 | (하위 단계 PH8a–PH8e — 8.6절) constraint API(UE `FConstraintInstance` — 한계·soft·drive·끊김·충돌 끔), PhysicsHandle anchor body | PH5, CM14b 요청 | 8.6절 |
+| (후속) | 캐릭터 이동(CM13), 지형 heightfield(CM18), ragdoll(CM7), 큰 월드 PhysicsRegion(계획 16.5절 — PC07), 플랫폼 결정성(PC04·PC08) | | |
 
-PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다.
+PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
 
 ## 7.2 시험 원칙
 
@@ -28,7 +29,11 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.3 미확인
 
-없다. PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어댑터 경계 10.6절), PMU3·PMU4는 개정 5(PMD18·PMD19)에서 닫았다.
+| ID | 내용 | 닫는 때 |
+|---|---|---|
+| PMU8 | UE `OnSyncBodies`에서 constraint 끊김 통지와 깨움·hit 통지의 순서 | PH8d |
+
+PMU1·PMU5·PMU6은 개정 1·2, PMU2는 개정 4(Jolt 수정과 시험 — 어댑터 경계 10.6절), PMU3·PMU4는 개정 5(PMD18·PMD19), PMU7은 개정 44(setter는 깨우지 않는다 — 8.3절)에서 닫았다.
 
 ## 7.4 다른 문서 개정 요청
 
@@ -65,10 +70,19 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 | PMD20 | job은 World가 빌려주는 worker pool(`GcScheduler`), 없으면 제출 thread 실행 | 엔진이 World에 주는 pool이 지금 그것뿐이다. 물리 전용 pool은 계획 16.1절이 금지한다(7.1.1절) |
 | PMD21 | Jolt 공유 자원은 장면마다 참조 수로 쥔다(모듈 수명 객체는 쥐지 않는다) | 장면이 없으면 Jolt 전역 상태가 비어 있고, 모듈 로더 없이 World를 만드는 시험·도구도 같은 경로를 쓴다(7.1.1절) |
 | PMD22 | `PhysicsScene` 접점은 단계마다 그 동작과 함께 넓힌다(PH1은 `Stats`만) | 구현 없는 순수 가상을 미리 두지 않는다(2.2절 목록이 목표) |
+| PMD23 | Jolt body 1 = UE 부모, body 2 = UE 자식, 월드 쪽은 `sFixedToWorld` | Jolt 목표가 "body 1에서 본 body 2"라 UE 목표 방향과 같고, `sFixedToWorld`는 body 1 자리로만 문서화됐다(8.4절) |
+| PMD24 | swing은 Jolt `Pyramid` | UE 기본 linear joint solver가 pyramid다. Jolt Cone은 타원 cone(UE 비선형 solver 모양) |
+| PMD25 | 장면 constraint API는 UE `FConstraintInstance` 값(cm·도·UE stiffness)을 받고 Chaos 배율·단위는 장면이 바꾼다 | 컴포넌트가 값만 복사한다. 배율(`ChaosConstraintSettings.cpp`)이 한곳에 있다 |
+| PMD26 | projection·shock propagation·mass conditioning·parent dominates·plasticity·contact transfer·limit violation·contact distance·violated 통지는 들이지 않는다 | Chaos solver 고유 조정이고 Jolt에 대응이 없다. 필요해지면 단계를 따로 둔다(8.7절) |
+| PMD27 | Jolt를 넓힌다: 가속도 방식 motor 한도(PH8c), 마지막 step 월드 공간 선형·각 충격량 합(PH8d — 끊김·힘 읽기), 각 soft limit·반경 선형 한계·한계 restitution(PH8e) — 어댑터 경계 10절 추적 수정 | UE 거동을 우회 없이 맞춘다. 앞의 둘은 작은 수정(유효 질량·축은 part에 이미 있다), 뒤의 셋은 constraint part 확장이라 API 뒤 단계로 둔다 |
+| PMD28 | 가속도 방식 drive 최대 힘은 Jolt motor 한도에 그 축의 hard 유효 질량(spring softness 없음)을 곱하는 표지(`MotorSettings::mMassNormalizedLimits`)로 푼다. `SixDOFConstraint`만 읽는다 | UE `SetMaxForce`가 `ConstraintHardIM`으로 나눈다(`JS:2995–3019`). 장면이 질량을 미리 곱하면 자세·관성에 따라 바뀌는 유효 질량을 스텝마다 다시 넣어야 하고, Jolt는 이미 같은 축 값을 계산한다 |
 | PMD19 | DOF 잠금은 `mAllowedDOFs`(월드 축, 속도 성분 제거), CustomPlane만 `SixDOFConstraint` | UE도 월드 축·생성 시점 기준이다(6.5절). 한계 둘: (1) UE는 joint라 잠긴 축으로 teleport하면 생성 시점 값으로 끌려 돌아가지만(joint frame을 갱신하지 않는다) Rocks는 teleport한 값을 유지한다 — UE의 부작용으로 보고 따르지 않는다. (2) UE `SixDOF`의 회전 잠금은 twist·swing 분해 각을 잠그고 Jolt는 월드 축 각속도 성분을 없앤다. 회전 축 하나만 잠그고 나머지 둘로 크게 돌면 결과 자세가 다를 수 있다(두 축 이상 잠금·평면 방식은 같다). 비스듬한 CustomPlane·모두 잠금의 구속도 teleport·형상 변경 때 새 자세로 다시 붙여 (1)과 같게 한다(7.1.16절) |
 
 ## 7.6 개정 이력
 
+- 개정 44(2026-12-08): PH8c 완료 — drive(위치·속도·자세, SLERP·TwistAndSwing, 가속도·힘 방식, 실효 Locked 축 끔, SLERP 각속도 스텝마다 자식 축 투영), `SetConstraintDrives`·`CreateAnchorBody`, 시험 12개(`PhysicsConstraintDriveTests.cpp` — 리뷰어 1명 반영: SLERP 각속도 스텝마다 투영·힘 방식 단위·팔 길이 유효 질량 시험, 자식 frame 구분, weld 문장 정정). 설계 세부 — drive 값 형식은 리플렉션 struct(CM14b), PMU7 닫음(setter는 UE처럼 깨우지 않는다), 가속도 방식 최대 힘은 Jolt `MotorSettings::mMassNormalizedLimits`로 hard 유효 질량을 곱한다(PMD28, 어댑터 경계 10.7절), SLERP 각속도 투영 시점, anchor body는 `NoCollision` Kinematic(QueryOnly 층).
+- 개정 43(2026-12-08): PH8b 완료 — constraint 생성·파괴·frame·한계·충돌 끔(GroupFilter)·상대 각도 읽기, body 삭제 떨어짐·질량 중심 이동 통지. 리뷰어 1명 반영(생성 깨움을 UE 그대로 — 월드·Static·Kinematic 상대면 깨움, frame scale 1·float 범위 검증, 시험 보강 — 칸 재사용 group·swing 읽기·실행 중 선형 한계·부모 쪽과 질량 덮어쓰기 질량 중심). setter 깨움은 PMU7(PH8c).
+- 개정 42(2026-12-08): PH8 constraint 설계(8장 — 컴포넌트 세션 CM14b 요청, UE `FConstraintInstance`·Chaos joint 대응, Jolt `SixDOFConstraint` 사상, 끊김 통지 함수 포인터, PhysicsHandle anchor body, PMD23–PMD27, PMU7·PMU8). 리뷰어 1명 반영(치명 1 — 목표는 constraint 공간이라 축 재배치 없음 / 중요 8 — 위치만 drive는 damping 0, Locked 축 motor·spring 끔, 충돌 끔은 Jolt `GroupFilter`(접촉 cache 앞), 목표 공간 확정, PhysicsHandle Chaos 값 그대로(`solverValues`), 끊김·힘은 Jolt 월드 충격량 합 확장, 질량 중심 이동은 `NotifyShapeChanged`·weld 자식은 재생성 길 / 경미 10).
 - 개정 41(2026-12-04): PH6e3c 쿠킹 물리 설정 전달(7.1.30절 — `asset-cook`이 프로젝트 `Config/Engine.json`을 프로세스 설정 문맥 Project 층으로 넣고, 정적 메시 처리기가 그 `PhysicsSettings`로 굽고 margin을 cookKey에 넣는다 — UE `GetGeometryDDCKey`).
 - 개정 40(2026-12-04): PH7 끝 — PH7b1a·PH7b1b·PH7b2a·PH7b2b·PH7b3. PH7b2를 런타임(PH7b2a)·쿠킹(PH7b2b)으로 나눴다. hit 재질은 에셋 id(World는 에셋 객체를 쥐지 않는다), 접촉 hit 재질은 UE처럼 상대 쪽이다.
 - 개정 39(2026-12-02): PH7a2 완료(19d637085). PH7b를 PH7b1a(Material 모듈 — 머티리얼 스펙의 "hard로 바꾸지 않는다"를 뒤집음, UE와 같고 메시와 함께 상주)·PH7b1b·PH7b2·PH7b3으로 나눔. 삼각형 재질은 Jolt 32개 한도라 압축 번호와 메시 나눔, manifold reduction은 끄지 않는다(UE constraint 재질 하나). 머티리얼 슬롯 변경은 질량을 다시 계산하지 않는다(UE `SetMaterial`).

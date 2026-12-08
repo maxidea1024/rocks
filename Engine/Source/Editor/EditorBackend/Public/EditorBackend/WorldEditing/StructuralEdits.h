@@ -1,0 +1,129 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <World/SceneComponent.h>
+#include <World/World.h>
+
+namespace rocks::editor {
+
+// 기록되는 World 구조 변경 진입점이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.9절·
+// 17.11절 ST4c3c — UE는 Modify된 Actor를 Transaction이 객체째 쥔다, Rocks는 같은 handle로 되살리는
+// 스냅샷 기록이다). 열린 Transaction에 구조 단계를 더해 undo·redo가 Actor·Component를 없애고 같은
+// handle로 되살리거나 부착을 바꾸게 한다(c3).
+//
+// 공통 규칙:
+// - history는 world의 Registry(world.Objects())를 기록해야 하고(아니면 InvalidArgument), world는
+//   편집 World여야 한다(아니면 Unsupported — Game·Tryout은 기록하지 않는다). World Tick·hook
+//   안이면 Busy다(World::CheckSettle — 구조 기록은 정리를 부른다).
+// - 열린 Transaction이 없으면 기록 없이 연산하고 Warning을 남긴다(15.4절 — 명령 계층은 늘 연다).
+//   적용 중·열린 편집·진행 중 InteractiveEdit는 Busy다(TransactionHistory::CheckStructuralEntry).
+// - 기록은 world를 가리킨다. 기록부(RegistryEditing)는 world보다 먼저 부순다.
+// - 되살린 객체에는 변경 통지 구독이 없다. TransactionEvent::revived로 다시 구독한다.
+
+// Actor를 Spawn하고 생성을 기록한다(undo는 없애고 redo는 같은 handle로 되살린다). 오류: 공통
+// 규칙의 오류, 기록 자리 확보 실패(Spawn 전 — TransactionHistory::ReserveStructural), Spawn
+// 오류(World::SpawnActor), 기록 할당 실패·Spawn 사이 hook이 Transaction을 닫음(RecordStructural의
+// 오류 — 그때 Actor는 파괴 요청된다).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Add Lamp");
+//   auto lamp = SpawnActorRecorded(editing.History(), world, LampTypeId);
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
+                   const SpawnParams& params = {}) noexcept;
+
+template <class T>
+Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world,
+                                        const SpawnParams& params = {}) noexcept {
+    return SpawnActorRecorded(history, world, ObjectTypeIdOf<T>(), params);
+}
+
+// Actor들을 지우고 기록한다(17.3절 생명 주기 — undo는 같은 handle·이름·Level 순서로 되살린다).
+// 순서: 바깥에서 부분 트리를 가리키는 강한 참조와 서로 다른 삭제 루트 사이의 강한 참조를 null로
+// 끊어 기록하고(TransactionHistory::CutStrongReferences — World 장부 간선과 같은 루트 안 참조는
+// 그대로), 모두 스냅샷을 찍은 뒤 모두 파괴하고, 정리(Settle)·회수(Collect)로 슬롯을 붙잡는다.
+//
+// 부착(17.11절 c3 — UE UWorld::DestroyActor): 파괴 전에 기록하며 뗀다(KeepWorld). 삭제 노드가
+// 같은 루트 밖 부모(바깥 또는 다른 삭제 루트)에 붙어 있으면 떼고, 삭제 집합 밖 자식을 뗀다. undo는
+// 되살린 뒤 원래 부모·socket·상대 Transform으로 다시 붙인다.
+//
+// 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 회수할 수 없는 때(Borrow·
+// 생성 트랜잭션 중 — ObjectRegistry::CheckCollectSafepoint) Busy, 이 World의 Actor가
+// 아님(GetActorState의 오류), 떼기 오류(SceneComponent::Detach — 끊기·떼기를 되돌린다), 끊기
+// 오류(끊을 수 없는 참조 모양·Required 필드 Unsupported 등 — 아무것도 바꾸지 않는다), 기록 자리
+// 확보·스냅샷 오류(아무것도 지우지 않고 끊기를 되돌린다 — TransactionHistory::RevertCut), 파괴 요청
+// 실패(그 Actor만 남고 나머지는 지워져 기록된다 — 남은 Actor로 가는 참조는 끊긴 채 기록에 남고
+// Error 로그, undo가 되돌린다), 삭제 사이 hook이 Transaction을 닫음(RecordStructural의 오류 — 지운
+// 것을 되살리고 끊기를 되돌린다, Error 로그). 증분 GC cycle이 진행 중이면 회수 전에 닫는다(Marking
+// 취소·Sweeping 끝냄).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Delete Actors");
+//   if (auto deleted = DestroyActorsRecorded(editing.History(), world, selection); !deleted) {
+//       ...   // 명령 계층은 scope를 Cancel한다
+//   }
+ROCKS_EDITORBACKEND_API Result<void>
+DestroyActorsRecorded(TransactionHistory& history, World& world,
+                      Span<const ObjectHandle> actors) noexcept;
+
+// actor에 type Component를 더하고 생성을 기록한다(World::AddComponent — undo는 없애고 redo는 같은
+// handle·이름·Components 위치로 되살린다). 오류: 공통 규칙의 오류, 기록 자리 확보 실패(추가 전),
+// AddComponent의 오류, 기록 할당 실패·추가 사이 hook이 Transaction을 닫음(그때 Component는 파괴
+// 요청된다).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Add Light");
+//   auto light = AddComponentRecorded<PointLightComponent>(editing.History(), world, actor);
+ROCKS_EDITORBACKEND_API Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history,
+                                                                  World& world, ObjectHandle actor,
+                                                                  TypeId type) noexcept;
+
+template <class T>
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor) noexcept {
+    return AddComponentRecorded(history, world, actor, ObjectTypeIdOf<T>());
+}
+
+// Component들을 지우고 기록한다(17.11절 c3 — UE 서브오브젝트 편집기의 삭제). 목록 순서대로
+// SceneComponent면 UE USceneComponent::DestroyComponent(true)의 비루트 경로를 기록하며 한다: 자신을
+// 부모에서 떼고(KeepWorld), EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그 부모의 자신이 있던 자리에
+// 붙이고, 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld, socket 없음). 부모가 없으면 승격하지
+// 않고 모든 자식을 뗀다(UE와 같다). 그 뒤 순서는 DestroyActorsRecorded와 같다(끊기·스냅샷·파괴·
+// 정리·회수). undo는 같은 handle·이름·Components 위치로 되살리고 원래 계층·자식 순서로 되붙인다.
+//
+// 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기(소유 Actor 포함) InvalidArgument, 루트
+// Component·선언 subobject(ObjectOrigin::ClassSubobject) Unsupported(UE도 Instance Component만
+// 지운다 — Warning), 이 World의 Component가 아님(GetComponentState의 오류), 그 밖은
+// DestroyActorsRecorded와 같다.
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Delete Components");
+//   (void)DestroyComponentsRecorded(editing.History(), world, selectedComponents);
+ROCKS_EDITORBACKEND_API Result<void>
+DestroyComponentsRecorded(TransactionHistory& history, World& world,
+                          Span<const ObjectHandle> components) noexcept;
+
+// child를 parent의 socket에 rules로 붙이고 기록한다(UE 편집 부착 — 기본 KeepWorldTransform).
+// undo·redo는 부모·socket·상대 Transform·부모 자식 목록 안 자리를 기록한 값으로 되쓴다
+// (SceneComponent::RestoreAttachment — 값 기록을 남기지 않는다). child나 기록한 부모가 그 사이 기록
+// 밖에서 없어졌으면 Warning 뒤 건너뛴다. 이미 그 상태면 기록 없이 성공이다. 오류: 공통 규칙의 오류,
+// child·parent가 이 World의 파괴 대기 아닌 SceneComponent가 아님(GetComponentState의 오류·파괴 대기
+// InvalidArgument·TypeMismatch), SceneComponent::AttachTo의 오류(바뀌지 않는다), 기록
+// 실패(되돌린다).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Attach");
+//   (void)AttachRecorded(editing.History(), world, lampRoot, tableRoot);
+ROCKS_EDITORBACKEND_API Result<void>
+AttachRecorded(TransactionHistory& history, World& world, ObjectHandle child, ObjectHandle parent,
+               const AttachmentRules& rules = AttachmentRules::KeepWorldTransform(),
+               StringView socket = {}) noexcept;
+
+// child를 부모에서 rule로 떼고 기록한다(UE 편집 떼기 — 기본 KeepWorld). 부모가 없으면 기록 없이
+// 성공이다. 오류는 AttachRecorded와 같다(SceneComponent::Detach의 오류).
+ROCKS_EDITORBACKEND_API Result<void>
+DetachRecorded(TransactionHistory& history, World& world, ObjectHandle child,
+               AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;
+
+} // namespace rocks::editor

@@ -13,7 +13,7 @@ struct DesaturationProperties {
     ROCKS_GENERATED_BODY()
 
     // UE 작업 색공간(기본 sRGB·Rec.709 선형)의 휘도 계수다(UE FColorSpace::GetLuminanceFactors).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Desaturation")
     LinearColor luminanceFactors = LinearColor(0.2126390f, 0.7151687f, 0.0721923f, 1.0f);
 };
 

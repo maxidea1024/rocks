@@ -18,9 +18,9 @@ struct FunctionOutputProperties {
     explicit FunctionOutputProperties(Allocator& allocator) noexcept : description(allocator) {
     }
 
-    ROCKS_PROPERTY() Name outputName;
-    ROCKS_PROPERTY() String description;
-    ROCKS_PROPERTY() int32 sortPriority {};
+    ROCKS_PROPERTY(Edit, Category = "Function Output") Name outputName;
+    ROCKS_PROPERTY(Edit, Category = "Function Output", MultiLine) String description;
+    ROCKS_PROPERTY(Edit, Category = "Material Expression") int32 sortPriority {};
     // 출력 id다(함수 호출 노드의 동적 핀 키 P_<id> — NodeGraph GD2).
     ROCKS_PROPERTY() Guid id {};
 };

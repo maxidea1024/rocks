@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct Constant3Properties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() LinearColor constant {};
+    ROCKS_PROPERTY(Edit, Category = "Constant 3Vector", NoAlpha) LinearColor constant {};
 };
 
 } // namespace rocks::material

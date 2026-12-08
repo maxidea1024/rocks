@@ -47,7 +47,8 @@ const void* StructThunkType(const void* context, Guid fieldId, bool key) noexcep
 Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
                                              const void* (*thunkType)(const void*, Guid, bool),
                                              const void* context, bool ownerWorldOnly,
-                                             Record** targets, Record** keyTargets) noexcept {
+                                             Record** targets, Record** keyTargets, TypeId self,
+                                             const void* selfNative) noexcept {
     // 필드 하나가 붙잡는 레코드는 값 대상과 키 대상 둘까지다(의존 계수 여유 판정).
     const usize maximumDependents = fields.Size() * 2;
     for (usize index = 0; index < fields.Size(); ++index) {
@@ -106,7 +107,8 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
 
             if (base->kind != TypeKind::Struct || base->containsStrongReference ||
                 base->containsReferenceArray || base->containsInstancedStruct ||
-                base->containsRequired || base->requiresWorldOnlyOwner) {
+                base->containsSelfReference || base->containsRequired ||
+                base->requiresWorldOnlyOwner) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -122,6 +124,22 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
         }
 
         if (!enumeration && value.kind != ValueKind::Struct) {
+            continue;
+        }
+
+        // 자기 대상(ExternalFieldStorage XF-D27): 상자 간선(원소 배열·Optional·Map 값)만 받는다 —
+        // 직접 멤버·정적 배열은 값이 무한하다. 형질 조건은 등록이 형질을 정한 뒤 본다.
+        if (!enumeration && self != TypeId{} && value.type == self) {
+            const ValueKind holder = field.value.kind;
+            if (holder != ValueKind::Array && holder != ValueKind::Optional &&
+                holder != ValueKind::Map) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (thunkType(context, field.id, false) != selfNative) {
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
             continue;
         }
 
@@ -222,6 +240,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     bool nameMember = false;
     bool weakMember = false;
     bool instancedMember = false;
+    bool selfMember = false;
     for (const FieldSchema& field : schema.fields) {
         // 강한 참조 멤버: 단일 참조·ObjectRefArray·ObjectRef 원소 정적 배열·ObjectRefMap(대상
         // 형식이 ObjectReference).
@@ -358,8 +377,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
 
         // struct는 WorldOnly 형질을 거부하지 않고 전파한다(그것을 필드로 둔 클래스가 판정한다).
         Span<const RuntimeStructFieldOps> thunks = ops.fields;
-        if (auto resolved =
-                ResolveValueTypes(schema.fields, &StructThunkType, &thunks, true, nullptr, nullptr);
+        if (auto resolved = ResolveValueTypes(schema.fields, &StructThunkType, &thunks, true,
+                                              nullptr, nullptr, schema.id, ops.nativeType);
             !resolved) {
             return Result<TypeRegistrationToken>::Failure(resolved.Error());
         }
@@ -386,7 +405,24 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
                 nameMember = nameMember || record->containsName;
                 weakMember = weakMember || record->containsWeakReference;
                 instancedMember = instancedMember || record->containsInstancedStruct;
+                selfMember = selfMember || record->containsSelfReference;
             }
+        }
+
+        // 자기 대상 자리(XF-D27)는 자기 형질로 비자기 대상과 같은 원소 자리 조건을 본다: Optional
+        // 내부·Map 값은 값 struct다. 원소 배열은 강한 참조를 담으면 자기 원소 배열이 참조 struct
+        // 원소 배열(Registry 컨테이너)이 되어 원소가 Registry 컨테이너를 담게 된다 — 같은 거부다.
+        for (const FieldSchema& field : schema.fields) {
+            const ValueType& value = FieldTargetType(field);
+            if (value.kind != ValueKind::Struct || value.type != schema.id) {
+                continue;
+            }
+
+            if (strongReference) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            selfMember = true;
         }
 
         // 수동 등록의 깊이 방어(MetaCompiler RMC2303이 먼저 막는다)와 Trace 계약.
@@ -437,8 +473,16 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
         platform::LockGuard lock(gate_);
         Span<const RuntimeStructFieldOps> thunks = ops.fields;
         if (!ResolveValueTypes(schema.fields, &StructThunkType, &thunks, true, fieldTypes,
-                               fieldKeyTypes)) {
+                               fieldKeyTypes, schema.id, ops.nativeType)) {
             platform::Fatal("TypeRegistry value type dependency vanished during registration");
+        }
+    }
+
+    // 자기 대상 칸은 새 레코드다(공개 전 — 의존 계수는 올리지 않는다, XF-D28).
+    for (usize index = 0; index < schema.fields.Size(); ++index) {
+        const ValueType& value = FieldTargetType(schema.fields[index]);
+        if (value.kind == ValueKind::Struct && value.type == schema.id) {
+            fieldTypes[index] = record;
         }
     }
 
@@ -490,6 +534,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     record->containsName = nameMember;
     record->containsWeakReference = weakMember;
     record->containsInstancedStruct = instancedMember;
+    record->containsSelfReference = selfMember;
     record->ops.size = ops.size;
     record->ops.alignment = ops.alignment;
     record->ops.nativeType = ops.nativeType;
@@ -517,7 +562,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     }
 
     for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
-        if (fieldTypes[fieldIndex]) {
+        if (fieldTypes[fieldIndex] && fieldTypes[fieldIndex] != record) {
             ++fieldTypes[fieldIndex]->dependents;
         }
 

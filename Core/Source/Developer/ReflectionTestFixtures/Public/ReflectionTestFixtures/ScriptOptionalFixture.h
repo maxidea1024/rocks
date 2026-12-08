@@ -11,19 +11,19 @@
 // Sparks host의 `T?` 대응). 모든 필드는 unset으로 시작한다.
 namespace rocks::reflection_fixture {
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class OptionalTarget : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_PROPERTY(Notify) Optional<int32> count;
-    ROCKS_PROPERTY(Notify) Optional<float> ratio;
-    ROCKS_PROPERTY(Notify) Optional<String> label;
-    ROCKS_PROPERTY(Notify) Optional<Vec3> offset;
-    ROCKS_PROPERTY(Notify) Optional<ScriptInner> inner;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Optional<int32> count;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Optional<float> ratio;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Optional<String> label;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Optional<Vec3> offset;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Optional<ScriptInner> inner;
 
     // value의 두 배다(없으면 없음). 부를 때마다 calls가 1 오른다(파괴 지연 건너뜀 시험).
-    ROCKS_FUNCTION() Optional<int32> Twice(Optional<int32> value) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) Optional<int32> Twice(Optional<int32> value) noexcept {
         ++calls;
         if (!value.HasValue()) {
             return Optional<int32>();

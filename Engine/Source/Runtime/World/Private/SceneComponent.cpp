@@ -4,6 +4,8 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/Physics/PhysicsVolume.generated.h>
+#include <World/Physics/PhysicsVolume.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
@@ -231,14 +233,105 @@ void SceneComponent::NotifyTransformUpdated() noexcept {
     UpdateOverlaps();
 }
 
+World* SceneComponent::PhysicsVolumeWorld() const noexcept {
+    if (!shouldUpdatePhysicsVolume_ || !HasWorld()) {
+        return nullptr;
+    }
+
+    World& world = GetWorld();
+    auto state = world.GetActorState(GetOwner());
+    return state && state.Value() == ActorState::Playing ? &world : nullptr;
+}
+
+Result<void> SceneComponent::SetPhysicsVolume(ObjectHandle volume, bool notify) noexcept {
+    // UE SetPhysicsVolume(SceneComponent.cpp:3224).
+    if (!volume.IsNull()) {
+        if (!HasWorld()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto isVolume = GetWorld().With<PhysicsVolume>(volume, [](PhysicsVolume&) noexcept {});
+        if (!isVolume) {
+            return Result<void>::Failure(isVolume.Error());
+        }
+    }
+
+    if (!notify || volume == physicsVolume_ || !HasWorld()) {
+        physicsVolume_ = volume;
+        return Result<void>::Success();
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle previous = physicsVolume_;
+    const ObjectHandle owner = GetOwner();
+    if (!previous.IsNull()) {
+        (void)world.With<PhysicsVolume>(
+            previous, [owner](PhysicsVolume& old) noexcept { old.OnActorLeavingVolume(owner); });
+    }
+
+    physicsVolumeChanged.Broadcast({world.Objects(), world.Access(), Handle()},
+                                   WeakObjectRef<Actor>(volume));
+    physicsVolume_ = volume;
+    if (!volume.IsNull()) {
+        (void)world.With<PhysicsVolume>(volume, [owner](PhysicsVolume& entered) noexcept {
+            entered.OnActorEnteredVolume(owner);
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+void SceneComponent::UpdatePhysicsVolume(bool notify) noexcept {
+    // UE USceneComponent::UpdatePhysicsVolume(SceneComponent.cpp:3142): Primitive가 아닌 컴포넌트는
+    // 위치의 반지름 0 구로 질의(채널 WorldDynamic — UE USceneComponent::GetCollisionObjectType,
+    // 자기 Actor 제외, 막음 무시)하고 겹친 볼륨을 모두 받는다 — 볼륨마다 같은 판정을 한다.
+    World* world = PhysicsVolumeWorld();
+    if (world == nullptr) {
+        return;
+    }
+
+    ObjectHandle best;
+    int32 bestPriority = DefaultPhysicsVolumePriority;
+    const Vec3d location = WorldLocation();
+    const ObjectHandle owner = GetOwner();
+    for (const ObjectHandle volume : world->PhysicsVolumes()) {
+        if (volume == owner) {
+            continue;
+        }
+
+        (void)world->With<PhysicsVolume>(volume, [&](PhysicsVolume& candidate) noexcept {
+            if (!candidate.IsLeavingWorld() && candidate.Priority() > bestPriority &&
+                candidate.OverlapsPointQuery(location, CollisionChannel::WorldDynamic)) {
+                best = volume;
+                bestPriority = candidate.Priority();
+            }
+        });
+    }
+
+    (void)SetPhysicsVolume(best, notify);
+}
+
 void SceneComponent::UpdateOverlaps() noexcept {
-    if (children_.Size() == 0 || !HasWorld()) {
+    // 자식도 볼륨 갱신도 없으면 Actor 상태를 볼 일이 없다(transform 갱신마다 불린다).
+    if ((children_.Size() == 0 && !shouldUpdatePhysicsVolume_) || !HasWorld()) {
         return;
     }
 
     World& world = GetWorld();
     auto state = world.GetActorState(GetOwner());
     if (!state || state.Value() != ActorState::Playing) {
+        return;
+    }
+
+    UpdateChildOverlaps(world);
+    // 자식 갱신 뒤 물리 볼륨을 고른다(UE UpdateOverlapsImpl 끝 — 35.14절).
+    if (shouldUpdatePhysicsVolume_) {
+        UpdatePhysicsVolume(true);
+    }
+}
+
+void SceneComponent::UpdateChildOverlaps(World& world) noexcept {
+    if (children_.Size() == 0) {
         return;
     }
 
@@ -890,6 +983,80 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
     worldDirty_ = false;
     MarkDirty();
     NotifyTransformUpdated();
+    return Result<void>::Success();
+}
+
+Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView socket,
+                                               const Transform& relative, usize index) noexcept {
+    if (!HasWorld() || parent == Handle() || !relative.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle self = Handle();
+    if (parent.IsNull()) {
+        if (!parent_.IsNull()) {
+            OnDetachingFromParent();
+            auto removed = GetWorld().With<SceneComponent>(
+                parent_,
+                [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
+            (void)removed;
+            GetWorld().UpdateAttachmentTicks(self, parent_, {});
+            parent_ = {};
+        }
+
+        attachParent_ = {};
+        attachSocket_.Clear();
+    } else {
+        // 검증·연결은 AttachTo와 같은 LinkParent다(실패하면 바뀌지 않는다). 자리 옮기기는 같은
+        // 목록 안이라 할당하지 않는다.
+        if (auto linked = LinkParent(parent, socket); !linked) {
+            return linked;
+        }
+
+        auto placed = GetWorld().With<SceneComponent>(
+            parent, [self, index](SceneComponent& component) noexcept {
+                return component.ReorderChild(self, index);
+            });
+        if (!placed) {
+            return placed;
+        }
+    }
+
+    relative_ = relative;
+    worldDirty_ = false;
+    MarkDirty();
+    NotifyTransformUpdated();
+    if (!parent.IsNull()) {
+        OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SceneComponent::ReorderChild(ObjectHandle child, usize index) noexcept {
+    usize from = children_.Size();
+    for (usize position = 0; position < children_.Size(); ++position) {
+        if (children_[position] == child) {
+            from = position;
+            break;
+        }
+    }
+
+    if (from == children_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize to = index < children_.Size() ? index : children_.Size() - 1;
+    // 같은 목록 안 회전이다(할당 없음).
+    for (; from < to; ++from) {
+        children_[from] = children_[from + 1];
+    }
+
+    for (; from > to; --from) {
+        children_[from] = children_[from - 1];
+    }
+
+    children_[to] = child;
     return Result<void>::Success();
 }
 

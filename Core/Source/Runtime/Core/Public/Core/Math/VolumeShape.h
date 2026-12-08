@@ -50,4 +50,25 @@ struct VolumeShape {
 ROCKS_CORE_API Result<double> TryDistanceToVolume(const VolumeShape& shape,
                                                   const Vec3d& point) noexcept;
 
+// 선분이 영역 형상에 처음 닿는 자리다(TrySegmentEntry). hit가 거짓이면 time은 0이다.
+struct VolumeSegmentEntry {
+    bool hit = false;
+    // start → end 길이에 대한 비율 [0, 1]이다.
+    double time = 0.0;
+};
+
+// start → end 선분이 형상에 처음 닿는 비율이다(Docs/Design/EngineRuntime 35.14절 — UE 볼록
+// brush의 LineTraceComponent 대응). start가 안(경계 포함)이면 time 0 hit다. 길이 0 선분은 start가
+// 안일 때만 hit다.
+//
+// 사용 예(물 볼륨에 잠긴 비율 — 캡슐 위에서 아래로):
+//   auto entry = TrySegmentEntry(water, top, bottom);
+//   if (entry) {
+//       const double depth = !entry.Value().hit ? 1.0 : 1.0 - entry.Value().time;
+//   }
+//
+// 오류(InvalidArgument): 비유한 끝점, 잘못된 형상(Try* 밖에서 고친 값).
+ROCKS_CORE_API Result<VolumeSegmentEntry>
+TrySegmentEntry(const VolumeShape& shape, const Vec3d& start, const Vec3d& end) noexcept;
+
 } // namespace rocks

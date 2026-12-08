@@ -24,6 +24,16 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
     const bool verticalEnd[QuadVertexCount] = {false, false, true, true};
 
     const Vec2 corners[] = {{0, 0}, {size.x, 0}, {size.x, size.y}, {0, size.y}};
+    // 머티리얼 칸이다: brush 전체 안의 로컬 uv와 brush 전체의 픽셀 크기(로컬 크기 x 누적 변환의 두
+    // 열 길이 — UE PixelSize).
+    const Vec2 whole = box.materialSize == Vec2{} ? size : box.materialSize;
+    if (!whole.IsFinite() || whole.x < 0 || whole.y < 0 || !box.materialOrigin.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const AffineTransform2D& render = box.geometry.render;
+    const Vec2 pixelSize{whole.x * math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10),
+                         whole.y * math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11)};
     Vec2 uvs[] = {
         box.uvStart, {box.uvEnd.x, box.uvStart.y}, box.uvEnd, {box.uvStart.x, box.uvEnd.y}};
     if ((box.operation == PaintOperation::BlurBackdrop ||
@@ -47,12 +57,19 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
         const bool end = (box.gradientAxis == GradientAxis::Horizontal && horizontalEnd[i]) ||
                          (box.gradientAxis == GradientAxis::Vertical && verticalEnd[i]);
-        const auto color = (box.operation == PaintOperation::BlurBackdrop ||
-                            box.operation == PaintOperation::BlurToBuffer)
-                               ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
-                           : end ? box.endColor
-                                 : box.color;
-        auto added = vertices.TryPushBack({position, uvs[i], color});
+        auto color = (box.operation == PaintOperation::BlurBackdrop ||
+                      box.operation == PaintOperation::BlurToBuffer)
+                         ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
+                     : end ? box.endColor
+                           : box.color;
+        if (box.premultiplyVertexColor) {
+            color = {color.r * color.a, color.g * color.a, color.b * color.a, color.a};
+        }
+
+        const Vec2 local{whole.x > 0 ? (box.materialOrigin.x + corners[i].x) / whole.x : 0.0f,
+                         whole.y > 0 ? (box.materialOrigin.y + corners[i].y) / whole.y : 0.0f};
+        auto added = vertices.TryPushBack(
+            {position, uvs[i], color, Vec4{local.x, local.y, pixelSize.x, pixelSize.y}});
         if (!added) {
             return added;
         }
@@ -196,15 +213,16 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             commands[commands.Size() - 1].operation == PaintOperation::Draw &&
             commands[commands.Size() - 1].hasClip == box.hasClip &&
             commands[commands.Size() - 1].resource == box.resource &&
+            commands[commands.Size() - 1].material == box.material &&
             (!box.hasClip || commands[commands.Size() - 1].clip == box.clip) &&
             sameRoundedBox(commands[commands.Size() - 1]) &&
             sameLine(commands[commands.Size() - 1])) {
             commands[commands.Size() - 1].indexCount += indexCount;
         } else {
-            auto added = commands.TryPushBack({firstIndex, indexCount, box.hasClip, box.clip,
-                                               box.resource, box.operation, box.cornerRadius,
-                                               box.roundedBox, box.roundedSize, box.outlineWidth,
-                                               box.outlineColor, line, insideFilterU});
+            auto added = commands.TryPushBack(
+                {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
+                 box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
+                 box.outlineColor, line, insideFilterU});
             if (!added) {
                 return added;
             }

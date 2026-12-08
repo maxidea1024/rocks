@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct CosineProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float period = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Cosine") float period = 1.0f;
 };
 
 } // namespace rocks::material

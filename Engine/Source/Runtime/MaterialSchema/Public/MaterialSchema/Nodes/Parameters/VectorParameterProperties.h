@@ -19,17 +19,19 @@ struct VectorParameterProperties {
     explicit VectorParameterProperties(Allocator& allocator) noexcept : channelNames(allocator) {
     }
 
-    ROCKS_PROPERTY() Name parameterName;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") Name parameterName;
     ROCKS_PROPERTY() Guid parameterId {};
     // 함수 안에서 호출 위치마다가 아니라 전역 scope 하나다(Docs/Design/MaterialSystem 9.2절 MD5
     // "공유" 표시 — 6.12절 MS2e2).
-    ROCKS_PROPERTY() bool shared = false;
-    ROCKS_PROPERTY() Name group;
-    ROCKS_PROPERTY() int32 sortPriority = 32;
-    ROCKS_PROPERTY() LinearColor defaultValue {};
-    ROCKS_PROPERTY() bool useCustomPrimitiveData = false;
-    ROCKS_PROPERTY() uint8 primitiveDataIndex = 0;
-    ROCKS_PROPERTY() ParameterChannelNames channelNames;
+    ROCKS_PROPERTY(Edit, Category = "Parameter",
+                   Help = "Shares one value across all call sites of the containing function.")
+    bool shared = false;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") Name group;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") int32 sortPriority = 32;
+    ROCKS_PROPERTY(Edit, Category = "Vector Parameter") LinearColor defaultValue {};
+    ROCKS_PROPERTY(Edit, Category = "Custom Primitive Data") bool useCustomPrimitiveData = false;
+    ROCKS_PROPERTY(Edit, Category = "Custom Primitive Data", Min = 0) uint8 primitiveDataIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Parameter Customization") ParameterChannelNames channelNames;
 };
 
 } // namespace rocks::material

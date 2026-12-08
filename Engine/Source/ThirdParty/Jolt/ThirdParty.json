@@ -810,8 +810,8 @@
     "Jolt/Physics/Constraints/GearConstraint.h": "1b47836948702199c97f2f0ad0682ff44c681d53807e323984291cfe87752d8f",
     "Jolt/Physics/Constraints/HingeConstraint.cpp": "754f74da26474beda4457e47573c22a43aa0e77024251e6b062379162ffb6be7",
     "Jolt/Physics/Constraints/HingeConstraint.h": "2fae7c0c98d389be2d1c187dbee291c7a8c53b975eaa72ae7e09bb3d30bf1cc3",
-    "Jolt/Physics/Constraints/MotorSettings.cpp": "855c82c84fed7d0483696ce4f913adee02251821665fcf2b29d9bb757d2a111c",
-    "Jolt/Physics/Constraints/MotorSettings.h": "afa6a1e868c054ea4a8410922986f7ca0329d2d3de146b9c6bb14f8db77f3f79",
+    "Jolt/Physics/Constraints/MotorSettings.cpp": "27783d6d459ffd6e3a92eae79151354021522c3df43012d219d0b4394b5f3514",
+    "Jolt/Physics/Constraints/MotorSettings.h": "23c20f04604217f812aa742d23a275407fd816021f19c02bb670a9451198fc2b",
     "Jolt/Physics/Constraints/PathConstraint.cpp": "6e5d9f36382d61af3a78a4c8717f4e501d58bedb52acbfb30322c6d0cfd97ba7",
     "Jolt/Physics/Constraints/PathConstraint.h": "4fa188fd9e75e52ae856be28edcec89123865fcbed6495e5d4d3aa064e81f898",
     "Jolt/Physics/Constraints/PathConstraintPath.cpp": "fd95dd9b05c1299392e37e3ec26f62569cc164b65641fba2009b97757a1e1e8f",
@@ -824,8 +824,8 @@
     "Jolt/Physics/Constraints/PulleyConstraint.h": "d0bf6f040aba911d19bea78802f3b7b124812eb91388266bf30eff4fc013ad52",
     "Jolt/Physics/Constraints/RackAndPinionConstraint.cpp": "aa7eb8282aab1d62c2e6a71a365d5d4f7ec200954dc6523048af723a212edd27",
     "Jolt/Physics/Constraints/RackAndPinionConstraint.h": "7a0df8c9467b55afd686880b64dadb8a412e4ce21047fc6be9a8de6f09a69fa7",
-    "Jolt/Physics/Constraints/SixDOFConstraint.cpp": "1c1705c53c97e6be863521143ce66a39c2fb90d2cd6a60a22bd361be1b824af0",
-    "Jolt/Physics/Constraints/SixDOFConstraint.h": "bdcf74c3e220e955004accb18bcd5cd8c7c2a52a59dffb709dc7be473f53244d",
+    "Jolt/Physics/Constraints/SixDOFConstraint.cpp": "8a86070108a11743d8b9dcf4392ac2bb2c5388b0a457a346412889338b5dc82f",
+    "Jolt/Physics/Constraints/SixDOFConstraint.h": "5b9f74d5f032d562eaf0f4a24ef2a95309ace938f9df0840d9d31193ed7e4d0f",
     "Jolt/Physics/Constraints/SliderConstraint.cpp": "5da674a5b91b09b932cc8e01f747124a7bdf777079171b10b9f2a262f5810aa7",
     "Jolt/Physics/Constraints/SliderConstraint.h": "3785dcb0e353e8c98d0cd04616ad69d851c773ac578074aeccf1625b10ddfcf8",
     "Jolt/Physics/Constraints/SpringSettings.cpp": "14d206fa85833e8ea839f5a4989742d19e26186951b068f75788f24150f1a41b",
@@ -974,6 +974,26 @@
       "file": "Jolt/Physics/Constraints/ContactConstraintManager.h",
       "upstreamSha256": "890cfc17f1d477f4718bb98882274be0c26a7478cdce2d670b5a6cd2b7cf1591",
       "reason": "Add GetAppliedContactImpulse (ContactConstraintManager and the PhysicsSystem forwarder that locks the body with the larger BodyID for its rotation): sums lambda * world contact normal over the manifolds of a body pair from the read contact cache after PhysicsSystem::Update, looked up the same way as WereBodiesInContact. GetContactsFromCache clears the copied impulses of a manifold that gets no constraint in the step (sensor or zero inverse mass scale from the listener, or the constraint buffer is full), as the new manifold path already does, so stale impulses are not reported; this also starts the warm start of such a manifold from zero. Upstream has no public way to read the impulse the solver applied; Rocks hit events report the solver impulse like UE (Docs/Design/PhysicsJoltAdapter.ko.md section 10.6, PhysicsModule section 6.4)."
+    },
+    {
+      "file": "Jolt/Physics/Constraints/MotorSettings.cpp",
+      "upstreamSha256": "855c82c84fed7d0483696ce4f913adee02251821665fcf2b29d9bb757d2a111c",
+      "reason": "Add MotorSettings::mMassNormalizedLimits (serialized like the other limits): when set, SixDOFConstraint multiplies the force and torque limits of a driving motor axis (Velocity, Position, PositionAndVelocity) by the effective mass or inertia of that axis without spring softness, calculated in SetupVelocityConstraint (mMotorLimitScale, 1 otherwise so other motors are unchanged). Upstream limits are absolute forces; UE acceleration mode drives scale MaxForce by the hard constraint mass (Docs/Design/PhysicsJoltAdapter.ko.md section 10.7, PhysicsModule section 8.4 PMD28)."
+    },
+    {
+      "file": "Jolt/Physics/Constraints/MotorSettings.h",
+      "upstreamSha256": "afa6a1e868c054ea4a8410922986f7ca0329d2d3de146b9c6bb14f8db77f3f79",
+      "reason": "Add MotorSettings::mMassNormalizedLimits (serialized like the other limits): when set, SixDOFConstraint multiplies the force and torque limits of a driving motor axis (Velocity, Position, PositionAndVelocity) by the effective mass or inertia of that axis without spring softness, calculated in SetupVelocityConstraint (mMotorLimitScale, 1 otherwise so other motors are unchanged). Upstream limits are absolute forces; UE acceleration mode drives scale MaxForce by the hard constraint mass (Docs/Design/PhysicsJoltAdapter.ko.md section 10.7, PhysicsModule section 8.4 PMD28)."
+    },
+    {
+      "file": "Jolt/Physics/Constraints/SixDOFConstraint.cpp",
+      "upstreamSha256": "1c1705c53c97e6be863521143ce66a39c2fb90d2cd6a60a22bd361be1b824af0",
+      "reason": "Add MotorSettings::mMassNormalizedLimits (serialized like the other limits): when set, SixDOFConstraint multiplies the force and torque limits of a driving motor axis (Velocity, Position, PositionAndVelocity) by the effective mass or inertia of that axis without spring softness, calculated in SetupVelocityConstraint (mMotorLimitScale, 1 otherwise so other motors are unchanged). Upstream limits are absolute forces; UE acceleration mode drives scale MaxForce by the hard constraint mass (Docs/Design/PhysicsJoltAdapter.ko.md section 10.7, PhysicsModule section 8.4 PMD28)."
+    },
+    {
+      "file": "Jolt/Physics/Constraints/SixDOFConstraint.h",
+      "upstreamSha256": "bdcf74c3e220e955004accb18bcd5cd8c7c2a52a59dffb709dc7be473f53244d",
+      "reason": "Add MotorSettings::mMassNormalizedLimits (serialized like the other limits): when set, SixDOFConstraint multiplies the force and torque limits of a driving motor axis (Velocity, Position, PositionAndVelocity) by the effective mass or inertia of that axis without spring softness, calculated in SetupVelocityConstraint (mMotorLimitScale, 1 otherwise so other motors are unchanged). Upstream limits are absolute forces; UE acceleration mode drives scale MaxForce by the hard constraint mass (Docs/Design/PhysicsJoltAdapter.ko.md section 10.7, PhysicsModule section 8.4 PMD28)."
     },
     {
       "file": "Jolt/Physics/PhysicsSystem.h",

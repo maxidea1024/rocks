@@ -2,6 +2,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -453,6 +454,41 @@ TEST(MaterialRuntime_RenderStateAndTextureReference) {
 
     artifact.traits[0] ^= 0xffu;
     CHECK(MakeMaterialRenderState(artifact, state).Error() == ErrorCode::CorruptData);
+}
+
+// artifact 고르기: (형식, 품질)이 같은 항목, 없으면 그 형식의 품질 None, 그것도 없으면 없음이다
+// (Renderer 23.4절 — UI 렌더러와 공유, UiToolkit 41.4절 b3).
+TEST(MaterialRuntime_SelectArtifact) {
+    SystemAllocator allocator;
+    Array<MaterialFormatArtifact> entries(allocator);
+    const auto add = [&](StringView format, MaterialQualityLevel quality,
+                         uint32 artifact) noexcept {
+        MaterialFormatArtifact entry(allocator);
+        REQUIRE(entry.formatId.TryAssign(format));
+        entry.quality = quality;
+        entry.artifact = artifact;
+        REQUIRE(entries.TryPushBack(Move(entry)));
+    };
+    add("D3D11_SM5", MaterialQualityLevel::None, 0);
+    add("D3D12_SM6", MaterialQualityLevel::High, 1);
+    add("D3D12_SM6", MaterialQualityLevel::None, 2);
+    add("D3D12_SM6", MaterialQualityLevel::Low, 3);
+
+    const auto pick = [&](StringView format, MaterialQualityLevel quality) noexcept {
+        const MaterialFormatArtifact* chosen =
+            SelectMaterialArtifact(entries.View(), format, quality);
+        return chosen != nullptr ? static_cast<int64>(chosen->artifact) : -1;
+    };
+    // 품질이 맞는 항목이 None보다 앞선다(표 순서와 무관 — Low는 None 뒤에 있다).
+    CHECK(pick("D3D12_SM6", MaterialQualityLevel::High) == 1);
+    CHECK(pick("D3D12_SM6", MaterialQualityLevel::Low) == 3);
+    // 그 품질이 없으면 None이다.
+    CHECK(pick("D3D12_SM6", MaterialQualityLevel::Medium) == 2);
+    CHECK(pick("D3D12_SM6", MaterialQualityLevel::None) == 2);
+    CHECK(pick("D3D11_SM5", MaterialQualityLevel::High) == 0);
+    // 형식 artifact가 없으면 없음이다(다른 형식의 None으로 넘어가지 않는다).
+    CHECK(pick("VULKAN_SM5", MaterialQualityLevel::None) == -1);
+    CHECK(SelectMaterialArtifact({}, "D3D12_SM6", MaterialQualityLevel::None) == nullptr);
 }
 
 } // namespace material_runtime_tests_file

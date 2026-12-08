@@ -196,6 +196,17 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.sky.color = ToVector(sky.LinearLightColor() * sky.Intensity());
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
+            read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;
+            // capture 위치·방식(30.2절 RS7a — UE CapturePosition, real-time은 Static이 아닐
+            // 때만)다.
+            read.sky.capturePosition = sky.WorldLocation();
+            read.sky.realTimeCapture =
+                sky.UsesRealTimeCapture() && sky.Mobility() != ComponentMobility::Static;
+            read.sky.cubemapResolution =
+                sky.CubemapResolution() > 0 ? static_cast<uint32>(sky.CubemapResolution()) : 0u;
+            read.sky.source = sky.SourceType() == SkyLightSourceType::SpecifiedCubemap
+                                  ? render::RenderSkyLightSource::SpecifiedCubemap
+                                  : render::RenderSkyLightSource::CapturedScene;
         })) {
         return read;
     }

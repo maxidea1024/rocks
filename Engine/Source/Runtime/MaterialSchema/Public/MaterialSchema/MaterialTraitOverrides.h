@@ -24,33 +24,60 @@ struct MaterialTraitOverrides {
         : addedVertexInputs(allocator), removedVertexInputs(allocator) {
     }
 
-    ROCKS_PROPERTY() Optional<float> opacityMaskClipValue;
-    ROCKS_PROPERTY() Optional<BlendMode> blendMode;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<float> opacityMaskClipValue;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<BlendMode> blendMode;
     // 고전 shading model 값이다. Rocks에서는 SurfaceFromShadingModel의 preset 값
     // override다(10.3절).
-    ROCKS_PROPERTY() Optional<ShadingModelPreset> shadingModel;
-    ROCKS_PROPERTY() Optional<bool> ditheredLodTransition;
-    ROCKS_PROPERTY() Optional<bool> castDynamicShadowAsMasked;
-    ROCKS_PROPERTY() Optional<bool> twoSided;
-    ROCKS_PROPERTY() Optional<bool> thinSurface;
-    ROCKS_PROPERTY() Optional<bool> outputTranslucentVelocity;
-    ROCKS_PROPERTY() Optional<bool> hasPixelAnimation;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<ShadingModelPreset> shadingModel;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Dithered LOD Transition")
+    Optional<bool> ditheredLodTransition;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> castDynamicShadowAsMasked;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides") Optional<bool> twoSided;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
+                   DisplayName = "Is Thin Surface")
+    Optional<bool> thinSurface;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> outputTranslucentVelocity;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> hasPixelAnimation;
     // TODO(MPQ-VirtualizedGeometry): 아래 여섯은 가상화 geometry·테셀레이션 pass가 읽는다.
-    ROCKS_PROPERTY() Optional<bool> enableTessellation;
-    ROCKS_PROPERTY() Optional<float> displacementMagnitude;
-    ROCKS_PROPERTY() Optional<float> displacementCenter;
-    ROCKS_PROPERTY() Optional<bool> enableDisplacementFade;
-    ROCKS_PROPERTY() Optional<float> displacementFadeStartSizePixels;
-    ROCKS_PROPERTY() Optional<float> displacementFadeEndSizePixels;
-    ROCKS_PROPERTY() Optional<float> maxWorldPositionOffset;
-    ROCKS_PROPERTY() Optional<bool> surfaceCacheSharing;
-    ROCKS_PROPERTY() Optional<BlendableLocation> blendableLocation;
-    ROCKS_PROPERTY() Optional<int32> blendablePriority;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> enableTessellation;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0)
+    Optional<float> displacementMagnitude;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0, Max = 1)
+    Optional<float> displacementCenter;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> enableDisplacementFade;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0.0001,
+                   DisplayName = "Start Fade Size (Pixels)")
+    Optional<float> displacementFadeStartSizePixels;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0.0001,
+                   DisplayName = "End Fade Size (Pixels)")
+    Optional<float> displacementFadeEndSizePixels;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0,
+                   DisplayName = "Max World Position Offset Displacement")
+    Optional<float> maxWorldPositionOffset;
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
+    Optional<bool> surfaceCacheSharing;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Overrides")
+    Optional<BlendableLocation> blendableLocation;
+    ROCKS_PROPERTY(Edit, Category = "Post Process Overrides")
+    Optional<int32> blendablePriority;
     // 사용 대상 override다(UE bOverride_UsageFlags — 플래그별로 덮는다,
     // MaterialInstance.cpp:2676–2680). 결과 = (부모 사용 대상 ∪ added) − removed다(4.6.1절). 두
     // 집합에 같은 이름이 있으면 removed가 이긴다.
-    ROCKS_PROPERTY() Array<Name> addedVertexInputs;
-    ROCKS_PROPERTY() Array<Name> removedVertexInputs;
+    ROCKS_PROPERTY(Edit, Category = "General|Usage Flag Overrides",
+                   Help = "Vertex input types added to the ones inherited from the parent.")
+    Array<Name> addedVertexInputs;
+    ROCKS_PROPERTY(Edit, Category = "General|Usage Flag Overrides",
+                   Help = "Vertex input types removed from the ones inherited from the parent.")
+    Array<Name> removedVertexInputs;
 
     // static 변형을 만드는 칸을 덮는가(UE HasOverridenBaseProperties의 11칸 —
     // MaterialInstance.cpp:5170–5191, 9.5절·12.8절 MS3d3). maxWorldPositionOffset·displacement·

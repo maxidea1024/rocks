@@ -105,7 +105,7 @@ usize CountEntries(ConfigFixture& fixture, ConfigDiagnosticCode code) noexcept {
 TEST(Config_UserSaveRoundTripWritesDifferenceOnly) {
     UserTree paths;
     REQUIRE(paths.Make());
-    REQUIRE(paths.tree.Write("Game/Config/Game.json",
+    REQUIRE(paths.tree.Write("Game/Config/Game.json5",
                              R"({"Display": {"frameCap": 30, "textureBudget": 1024}})"));
     // 옛 사용자 파일(이번 저장에서 값이 없다 — 지워진다).
     REQUIRE(paths.tree.Write("User/Game/Config/Render.json", R"({"$version": 1})"));
@@ -251,6 +251,15 @@ TEST(Config_OldUserFileDropsUnknownKeysWithWarnings) {
     CHECK(context.Diagnostics().ErrorCount() == 0);
     CHECK(HasEntry(fixture, ConfigSeverity::Warning, ConfigDiagnosticCode::JsonSyntax, {}));
     CHECK(!context.HasPendingChanges());
+
+    // 손으로 고친 사용자 파일도 JSON5로 읽는다(주석·따옴표 없는 키·끝 쉼표 — Config 4.1절).
+    context.Diagnostics().Clear();
+    REQUIRE(AddUserFileText(
+        context, "Game.json", "Game", "user/Game.json",
+        "// edited\n{ $version: 1, Settings: { 'game.input.sensitivity': 4.5, }, }"));
+    CHECK(!HasEntry(fixture, ConfigSeverity::Warning, ConfigDiagnosticCode::JsonSyntax, {}));
+    REQUIRE(context.Sync());
+    CHECK(fixture.Gameplay().sensitivity == 4.5f);
 
     // 엔진·프로젝트 파일의 모르는 키는 오류다.
     CHECK(fixture.Rejects(ConfigLayer::Project, "Game", R"({"Display": {"removedField": 3}})"));

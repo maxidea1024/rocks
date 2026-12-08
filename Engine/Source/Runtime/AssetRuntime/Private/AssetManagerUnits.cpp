@@ -606,6 +606,16 @@ uint32 AssetManager::Impl::ProcessClosing(uint32 maxDiscards) noexcept {
                 platform::Fatal("AssetManager could not retire a closing unit from the loader");
             }
 
+            // Discard 통지(11.7절 15)는 단위 표를 다 돈 뒤 NotifyDiscards가 한다(용량은 Pump가
+            // 패키지·단위 표 크기로 잡았다).
+            if (discardObserverCount != 0) {
+                for (const AssetId asset : scratchAssets) {
+                    (void)discardedAssets.TryPushBack(asset);
+                }
+
+                (void)discardedUnitEnds.TryPushBack(static_cast<uint32>(discardedAssets.Size()));
+            }
+
             unit.state = ResidentUnitState::Discarding;
             unit.discardNext = packages[unit.firstPackage].nextInUnit;
         }
@@ -636,6 +646,25 @@ uint32 AssetManager::Impl::ProcessClosing(uint32 maxDiscards) noexcept {
     }
 
     return discarded;
+}
+
+void AssetManager::Impl::NotifyDiscards() noexcept {
+    usize begin = 0;
+    for (const uint32 end : discardedUnitEnds) {
+        const Span<const AssetId> assets = discardedAssets.View().Slice(begin, end - begin);
+        // 관찰자 안 등록·해제는 WrongContext라 표가 바뀌지 않는다.
+        for (uint32 index = 0; index < discardObserverCount; ++index) {
+            const ManagerDiscardObserver entry = discardObservers[index];
+            inCallback = true;
+            entry.observer(assets, entry.user);
+            inCallback = false;
+        }
+
+        begin = end;
+    }
+
+    discardedAssets.Clear();
+    discardedUnitEnds.Clear();
 }
 
 void AssetManager::Impl::EndUnit(uint32 index) noexcept {

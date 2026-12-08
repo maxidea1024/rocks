@@ -19,11 +19,15 @@ struct AggregateProperties {
     explicit AggregateProperties(Allocator& allocator) noexcept : attributeNames(allocator) {
     }
 
-    ROCKS_PROPERTY() AggregateKind kind = AggregateKind::MaterialAttributes;
+    ROCKS_PROPERTY(Edit, Category = "Material Aggregate")
+    AggregateKind kind = AggregateKind::MaterialAttributes;
     // TODO(MPQ-MaterialAggregate): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
     // 기대 클래스는 MaterialAggregate다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference userAggregate;
-    ROCKS_PROPERTY() Array<Name> attributeNames;
+    ROCKS_PROPERTY(Edit, Category = "Material Aggregate",
+                   EnableIf = "kind == AggregateKind::UserDefined")
+    MaterialAssetReference userAggregate;
+    ROCKS_PROPERTY(Edit, Category = "Material Aggregate", DisplayName = "Attributes")
+    Array<Name> attributeNames;
 };
 
 } // namespace rocks::material

@@ -383,6 +383,42 @@ TEST(EventFieldGraph_PoliciesAndOutsideTargets) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 건너뛰는 이벤트(FieldDecodePolicy::skippedFlags — Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md
+// 11.3절): SaveGame 이벤트(pinged)의 바인딩 기록은 검증만 하고 적용하지 않는다(바인딩 없음),
+// 플래그 없는 이벤트(changed)는 다시 바인딩한다.
+TEST(EventFieldGraph_SkippedFlagsDropBindings) {
+    SystemAllocator allocator;
+    {
+        Registries registries(allocator);
+        ObjectRegistry& source = registries.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        RootRef<EventPublisher> publisher = New<EventPublisher>(source);
+        RootRef<CallTarget> inside = NewListener(source, publisher.Handle());
+        const Guid add = FunctionIdOf(registries.types, "Add");
+        const Guid bump = FunctionIdOf(registries.types, "Bump");
+        With<EventPublisher>(source, publisher.Handle(), [&](EventPublisher& value) noexcept {
+            REQUIRE(value.changed.TryBind(source, access, inside.Handle(), add));
+            REQUIRE(value.pinged.TryBind(source, access, inside.Handle(), bump));
+        });
+
+        auto saved = SaveSet(allocator, source, publisher.Handle(), inside.Handle());
+        REQUIRE(saved);
+        ObjectGraphLoadOptions options;
+        options.policy.skippedFlags = static_cast<uint32>(FieldFlags::SaveGame);
+        auto loaded =
+            LoadSet(allocator, registries.target, registries.types, saved.Value().View(), options);
+        REQUIRE(loaded);
+        CHECK(loaded.Value().bound == 1);
+        With<EventPublisher>(registries.target, loaded.Value().roots[0].Handle(),
+                             [](EventPublisher& value) noexcept {
+                                 CHECK(value.changed.BindingCount() == 1 &&
+                                       value.pinged.BindingCount() == 0);
+                             });
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 로드 뒤 바인딩을 만들지 못하면(함수 없음) 바인딩을 버리고 EventBindingDropped 진단을 낸다 —
 // 로드는 성공한다. 기록 schema가 다르면 CorruptData다.
 TEST(EventFieldGraph_DroppedBindingsAndCorruptRecords) {

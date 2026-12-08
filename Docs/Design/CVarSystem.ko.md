@@ -428,7 +428,7 @@ CVarGroup ShadowGroup = cvar::Group("quality.shadow", 2)
 - 등급을 바꾸면 Quality 층의 그 묶음 태그를 `Unset`하고 새 등급 항목을 쓴다. 출처는 `quality.shadow@2`다.
 - 구성원 표시는 자동이다: 어떤 묶음의 항목인 변수만 Quality 층 쓰기를 받는다(Config의 `QualityMember` 플래그를 없앤다). 구현은 Quality 층을 묶음 펼침 전용으로 둔다: 그 층에 직접 쓰는 입력(`AddLayerText`·`AddAssignment`·`Set`·`Unset`·`ClearLayer`)은 모두 거부하고(`LayerNotAllowed`), 펼침은 항목에만 쓰므로 항목이 아닌 변수는 Quality 층 값을 받을 길이 없다.
 - 같은 등급에 같은 변수 두 번, 같은 등급 두 번 정의, 기본 등급 미정의는 컴파일 오류다. 크기 한도는 이름 있는 상수 `MaxGroupLevels`(8)·`MaxEntriesPerLevel`(32)이다. consteval 안에서는 할당할 수 없으므로 `CVarGroup`은 이 고정 용량을 품는다(항목은 정의 주소 + `ScalarValue` 48 byte라 묶음 하나에 약 12 KiB의 정적 데이터). 묶음은 수십 개 이하라 받아들인다.
-- 프로젝트는 `Quality.json`(Config 6.1)에서 코드가 정의한 항목의 **값만** 바꿀 수 있다. 항목 추가는 코드에서 한다.
+- 프로젝트는 `Quality.json5`(Config 6.1)에서 코드가 정의한 항목의 **값만** 바꿀 수 있다. 항목 추가는 코드에서 한다.
 - Config 6.1의 나머지 규칙은 그대로다: 사용자가 고른 등급은 사용자 층에 저장한다(묶음 변수는 늘 `UserSetting()`). 등급 조합이 장치 능력(`DeviceCaps`)으로 불가능하면 정해진 순서로 낮추고 사유를 진단에 남긴다.
 - 낮춘 등급은 묶음 변수에 쓰지 않는다. 묶음 변수(`ShadowGroup.Get()`)는 사용자가 고른 등급 그대로이고, 낮춤은 펼칠 때 쓰는 등급에만 적용된다. 그래서 Quality 층 항목 값이 낮춘 등급의 것이 된다. 사용자 층보다 약한 Quality 층에 등급을 써서는 효력이 없고, 고른 값을 덮어쓰면 장치가 바뀐 뒤 원래 선택을 잃기 때문이다. 펼친 등급은 Explain·진단에 `quality.shadow@1 (requested 3, lowered: <사유>)`로 보인다.
 - `GroupBuilder`도 복사·이동 삭제와 `&&` 체인을 따른다.
@@ -541,7 +541,7 @@ public:
 
 ## 15. 입력 소스와 콘솔 도구
 
-- **파일**: Config 파일의 `Settings` 섹션(`"Settings": { "render.shadow.distance": 6000 }`)이다. 줄 주석 `//`을 쓸 수 있다(Config D1). 출처는 `파일:줄:열`이다.
+- **파일**: Config 파일의 `Settings` 섹션(`"Settings": { "render.shadow.distance": 6000 }`)이다. JSON5라 주석·끝 쉼표를 쓸 수 있다(Config D1·4.1절). 출처는 `파일:줄:열`이다.
 - **명령줄**: `--set=render.shadow.distance=3000`(세션 층, Config 5.4).
 - **콘솔 입력**:
 
@@ -574,7 +574,7 @@ public:
     global          Console   2000   console
                     Session   3000   --set
                     Quality   6000   quality.shadow@2
-                    Project   5000   Game/Config/Render.json:12:5
+                    Project   5000   Game/Config/Render.json5:12:5
                     Default   8000   code
   ```
 - **DumpOverrides()**: 기본값과 다른 유효값만 Config 파일 형식(`{"Settings": {...}}`)으로 내고, 값마다 출처를 `//` 주석으로 단다. `BootCVar`는 `// [boot]`를 붙인다. 구현은 `ConfigContext::DumpConsoleValues(out, overridesOnly)`다(CVar·독립 콘솔 설정·설정 struct 필드의 콘솔 이름 — 이름 순서, JSON 값은 `Settings` 값 모양: bool·수·문자열, enum은 이름 문자열). 형식은 Config 층 문서(줄 주석 JSON — Config D1, JSON5 2단계 전)와 같다. 개발 빌드의 `Cheat()` 값도 넣는다(개발 도구다 — 출시 규칙에서는 숨긴 설정이라 나오지 않고, 출시 쿠킹은 허용 목록이 뺀다). 이 출력을 빈 문맥의 **세션 층**(`--config`·`AddLayerText(ConfigLayer::Session, ...)`)으로 다시 읽으면 같은 유효값이 나온다. 세션 층은 품질·기기 프로필 층보다 강하므로 그 층에서 온 값도 그대로 재현된다. 범위 값은 dump에 넣지 않는다(범위는 실행 중 객체다).
@@ -610,7 +610,7 @@ public:
 | VD11 | enum 이름은 리플렉션 enum → ADL `CVarEnumNames` 순서 | 권장안 |
 | VD12 | 치트 명령: 지금은 `cvar::Command` 빌더, CU2 뒤 `CheatSet` 리플렉션 함수가 기본형 | 권장안 |
 | VD13 | ThreadSanitizer는 macOS CI 작업에서 돌린다(Windows Clang은 TSan이 없다). 짝 어긋남 0건 단언은 모든 플랫폼 시험이다 | 권장안 |
-| VD14 | 프리셋 구성원은 항목에서 자동. `Quality.json`은 값만 바꾼다 | 권장안 |
+| VD14 | 프리셋 구성원은 항목에서 자동. `Quality.json5`은 값만 바꾼다 | 권장안 |
 | VD15 | `RequiresRestart`를 두지 않고 `BootCVar` + `UserSetting()`(봉인 뒤 다음 실행용 사용자 값 저장)으로 대신한다 | 권장안(리뷰 반영) |
 | VD16 | 범위는 변수마다 값 하나. 층 스택은 Global에만 | 권장안(리뷰 반영) |
 | VD17 | `Register`는 새 칸만 더한 snapshot을 즉시 게시한다. 칸이 없는 snapshot의 `Get()`은 기본값 | 권장안(리뷰 반영) |
@@ -733,11 +733,11 @@ public:
 - 컴파일 오류: 항목 타입 불일치(`static_assert`), `BootCVar` 항목(4.3절 문구), 같은 등급 두 번(`CVarError_DuplicateLevel`), 한 등급에 같은 변수 두 번(`CVarError_DuplicateEntry`), 기본 등급 미정의(`CVarError_DefaultLevelUndefined`), 등급 9개 이상(`CVarError_TooManyLevels`), 항목 33개 이상(`static_assert`). 항목 변수 값의 범위·`Validate`는 항목이 다른 .cpp 변수를 가리킬 수 있어(상수로 읽을 수 없다) 컴파일 때 보지 않는다(아래 등록 검사). 자기 참조·순환·항목 겹침도 컴파일 때 보지 않고 `Register`가 거부한다(리뷰 반영).
 - 등록: 묶음 변수는 다른 변수처럼 칸·대기 값을 받고, 등급 표(항목 코드 값의 콘솔 표기)를 묶음 상태로 둔다. 펼침은 다음 Sync다(값은 sync 지점에서만 바뀐다 — 등록은 `dirty`만 켠다. 그래서 묶음 등록 직후 다음 Sync 전까지는 묶음 등급 칸과 항목 값이 어긋나 보인다). 묶음의 묶음 순환·자기 참조·항목 겹침은 거부하고 Error `GroupConflict`를 남긴다(이 거부만 진단을 남긴다). 묶음과 항목 변수가 둘 다 등록되면 코드 프리셋 값을 항목 변수의 규칙으로 검사한다(맞지 않으면 (묶음, 등급, 항목)마다 Error 한 번 — 펼치지 않는다).
 - Sync 2단계(`ResolveGroups` — 리뷰 반영으로 10절 2단계 그대로): 앞 Sync의 펼침을 빼고, 묶음을 위상 순서(부모 → 자식)로 펼친다. 묶음마다 그때까지의 펼침을 합친 입력으로 묶음 변수의 유효 등급(요청 등급)을 계산해 Quality 층 입력(Console 종류, 태그 = 묶음 이름, 출처 `quality.shadow@2`)을 만든다. 다 펼친 뒤 조합 검증(`ResolveQualityLevels`)이 낮추면 낮춘 등급으로 처음부터 다시 펼친다(앞 차례의 결과는 요청 등급이 같은 묶음에만 쓴다). 시작점은 늘 묶음 변수의 유효 등급이라 이력에 기대지 않는다. 규칙이 없으면 펼친 등급 = 요청 등급이고 한 번에 끝난다. `MaxGroupPasses`(8)번을 넘으면 마지막 결과와 Warning `GroupNoConverge`(같은 상태에 한 번 — 요청·펼친 등급의 서명으로 판정)다. 세대는 Sync 전 값과 비교하므로 반복 중 갔다 돌아온 칸은 오르지 않는다. 항목 변수가 아직 등록되지 않았으면 펼침이 그 이름의 대기 값이 된다(등록 때 받는다 — 보류). 펼침 입력은 등록 때 검사하지 않고(대기 값 이관의 일반 진단은 내지 않는다) 묶음 검사가 같은 키로 한 번 알린다.
-- `Quality.json`(branch `Quality`, `{"<묶음>": {"<등급>": {"<항목>": 값}}}`): 엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼 파일 층만 받고(그 밖은 `LayerNotAllowed`), 넣을 때는 모양만 본다(묶음은 늦게 등록될 수 있다). 등급 키는 정규 10진 표기만 받는다(`"+0"`·`"00"`은 넣을 때 `InvalidSetting`). 펼칠 때 가장 강한 파일의 값이 코드 값을 바꾼다. 항목 변수에 맞지 않는 값은 같은 (입력, 묶음, 등급, 항목)에 Error 한 번을 남기고 그 값만 건너뛴다(다음으로 강한 파일의 유효한 값, 없으면 코드 값 — 일반 층 규칙과 같다). 이 기록은 Sync가 살아 있는 입력의 것만 남긴다. 모르는 묶음(`UnresolvedName`)·정의되지 않은 등급(`UndefinedLevel`)·그 등급의 코드 항목이 아닌 이름(`InvalidSetting`)은 `ReportUnresolved`가 Warning으로 한 번씩 알린다.
+- `Quality.json5`(branch `Quality`, `{"<묶음>": {"<등급>": {"<항목>": 값}}}`): 엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼 파일 층만 받고(그 밖은 `LayerNotAllowed`), 넣을 때는 모양만 본다(묶음은 늦게 등록될 수 있다). 등급 키는 정규 10진 표기만 받는다(`"+0"`·`"00"`은 넣을 때 `InvalidSetting`). 펼칠 때 가장 강한 파일의 값이 코드 값을 바꾼다. 항목 변수에 맞지 않는 값은 같은 (입력, 묶음, 등급, 항목)에 Error 한 번을 남기고 그 값만 건너뛴다(다음으로 강한 파일의 유효한 값, 없으면 코드 값 — 일반 층 규칙과 같다). 이 기록은 Sync가 살아 있는 입력의 것만 남긴다. 모르는 묶음(`UnresolvedName`)·정의되지 않은 등급(`UndefinedLevel`)·그 등급의 코드 항목이 아닌 이름(`InvalidSetting`)은 `ReportUnresolved`가 Warning으로 한 번씩 알린다.
 - 조합 검증 연결: `ConfigContext::SetQualityValidation(규칙, 예산, 기기 특성)`(빌린다), `HostSettingsOptions::qualityRules`·`qualityBudgets`(호스트가 코드로 정한다 — `HostSettings`가 기기 특성과 함께 넘기고 `ApplyDeviceTraits` 때 프로필 적용과 무관하게 먼저 다시 넘긴다). 정의된 등급은 묶음 정의에서 오므로 `QualityGroupRule::levels`를 없애고 `QualityRequest::levels`(묶음 정의의 등급)로 옮겼다. 등록되지 않은 묶음의 규칙(`UnresolvedName`)·정의되지 않은 등급의 규칙(`UndefinedLevel`)은 `ReportUnresolved`가 Warning 한 번으로 알린다. 낮춘 등급은 묶음 변수에 쓰지 않고 펼칠 등급에만 쓴다. 결과는 `GetQualityLevels`(`QualityResolutionSet` — 요청·펼친 등급·사유·unmet·넘친 예산)와 낮춘 결과가 바뀔 때 Note `QualityLowered`(`quality.shadow@1 (requested 3, lowered: <사유>)`)다. Explain 표시는 CVR6이다.
 - 대체: Config `ConsoleSettingFlags::QualityMember`·`NotQualityMember`를 없앴다(하위 호환 경로 없음). CF2 독립 콘솔 설정은 묶음 항목이 될 수 없다(항목은 CVar 핸들) — CVR7에서 CVar로 옮기면 항목이 될 수 있다. 기기 프로필은 묶음 변수(`quality.shadow`)를 그대로 콘솔 이름으로 쓴다(층 7 > 6 — VD4 순서 그대로).
 - 등급 요구·비용을 어디서 정하는지(Config 6.1 CVR5 항목): 코드(호스트가 `QualityGroupRule`을 넘긴다)로 정했다. 기기 조건·예산은 기기 특성에 기대는 플랫폼별 조정이라 묶음 정의(consteval — 할당 없는 상수)에 넣기 어렵고, 데이터 파일 형식은 기기 프로필 조건과 함께 정할 일이라 미룬다(아래 후속).
-- 후속: 규칙의 데이터 파일 형식(`Quality.json`이나 기기 프로필에 둘지), `ScopedOverride`의 묶음 판(CVR3 범위와 함께), 묶음 Explain·`cvar.find` 표시(CVR6).
+- 후속: 규칙의 데이터 파일 형식(`Quality.json5`이나 기기 프로필에 둘지), `ScopedOverride`의 묶음 판(CVR3 범위와 함께), 묶음 Explain·`cvar.find` 표시(CVR6).
 
 **CVR6 구현(2026-11-19, `feature/cvar`)**
 - 명령: `Config/CVarCommand.h` — `cvar::Command<&Function>(name)` → `CommandBuilder`(`Help`·`Category`·`Cheat`) → `ConsoleCommand`(정의 `CommandDefinition` = 공통 머리 `VarDefinition`의 `HandleKind::Command` + 매개변수 표 + 호출 함수). `Register`가 받고 Policy `cvar-registration` 대상이다. 출시 빌드의 `Cheat()` 명령은 이름·호출 함수를 버리고 등록되지 않는다. 명령이 객체(제어기 등)를 다뤄야 하면 `ConfigContext::BindCommand(command, target)`로 대상을 묶고 함수는 `CommandContext::Target<T>()`로 받는다(핸들은 정적이고 대상은 실행 중 객체라 묶음이 따로다). 인자는 공백으로 나눈 토큰을 매개변수마다 ReflectionText 단일 값 표기로 읽고, 마지막 `StringView` 매개변수는 줄의 나머지(비어도 된다)를 받는다. 게임 lane 입력은 넣을 때 인자를 검사한다. CF2 `ConsoleCommandDefinition`·인자 struct `<경로>=<값>` 방식은 없앴다(TraceControl `trace.*` 명령을 옮겼다 — `trace.enable cpu,gpu`·`trace.file <경로>`).

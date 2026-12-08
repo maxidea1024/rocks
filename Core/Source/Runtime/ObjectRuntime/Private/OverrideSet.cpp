@@ -330,4 +330,27 @@ Result<void> RemoveOverrideUnits(const TypeLease& lease, Span<const PathStep> pa
     return VisitUnits(lease, path, remove);
 }
 
+Result<void> ForEachOverrideUnit(const TypeLease& lease, OverrideUnitVisit visit,
+                                 void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto forward = [&](Span<const Guid> unit) noexcept { return visit(unit, user); };
+    for (const FieldSchema& field : lease.Schema().fields) {
+        // 이벤트 필드는 재정의 단위가 아니고 Transient는 저장 값이 아니다(VisitUnits가 이벤트를
+        // 거부하므로 먼저 거른다).
+        if (IsEventField(field) || HasFlag(field.flags, FieldFlags::Transient)) {
+            continue;
+        }
+
+        const PathStep step{field.id};
+        if (auto visited = VisitUnits(lease, Span<const PathStep>(&step, 1), forward); !visited) {
+            return visited;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

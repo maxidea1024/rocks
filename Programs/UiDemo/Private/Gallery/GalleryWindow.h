@@ -9,6 +9,7 @@
 #include "GameUi/GameUiPage.h"
 #include "Lists/ListsPage.h"
 #include "RichText/GalleryRichTextSamples.h"
+#include "WebImages/PresenterWebImageLoader.h"
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
 
@@ -81,11 +82,13 @@ public:
         OutlinerTab, ContentBrowserTab, OutputLogTab, GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
-    // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
+    // 저장소다(없으면 테마 막대 없음). materials는 Effects 탭 UI Material 묶음의
+    // 머티리얼이다(없으면 안내 글자 — 41.15절 b7b1). 모두 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
                   SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
-                  RemoteImagePresenter* remoteImages = nullptr) noexcept;
+                  RemoteImagePresenter* remoteImages = nullptr,
+                  GalleryMaterials* materials = nullptr) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
     // (WebImageCatalog::Samples 또는 시험 견본). 문자열 파일이 없으면 NotFound다.
@@ -112,6 +115,11 @@ public:
     // 웹 이미지 결과를 화면에 올린다(프레임마다 — 원격 이미지 presenter가 없으면 거짓). 올린
     // 것이 있으면 참(다시 그린다).
     bool PumpRemoteImages() noexcept;
+    // 갤러리 견본 문맥이다(창 밖 견본 페이지를 만드는 self-test 접근자 — 16.12절 295).
+    GalleryContext& Context() noexcept {
+        return context_;
+    }
+
     // Web Images 탭 견본이다(self-test 접근자).
     WebImagesPage* WebImages() const noexcept {
         return webImages_.Get();
@@ -135,6 +143,8 @@ public:
     const ListsPage& Lists() const noexcept;
     // Game UI 탭 견본이다(39.3절 — self-test 접근자).
     const GameUiPage& GameUi() const noexcept;
+    // Effects 탭 견본이다(UI Material 묶음 — 41.15절 b7b1, self-test 접근자).
+    const EffectsPage& Effects() const noexcept;
     // 에디터 부품 탭 견본이다(Docs/Design/UiToolkit 32.5절 — self-test 접근자).
     EditorPartsPage& EditorParts() noexcept;
     const TextInputSamples& TextInput() const noexcept;
@@ -161,6 +171,8 @@ private:
     // Game UI 탭의 Widget 층 호스트다(39.3.1절 — 탭 내용보다 먼저 만들고 나중에 부순다).
     UniquePtr<GalleryWidgetHost> widgetHost_;
     WidgetsPage widgets_{};
+    // Web Images 탭의 이미지 경계다(공유 presenter — 페이지보다 먼저 만들고 나중에 부순다).
+    UniquePtr<PresenterWebImageLoader> webImageLoader_;
     SharedPtr<WebImagesPage> webImages_;
     ListsPage lists_{};
     StringView remoteCaption_;

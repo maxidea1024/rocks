@@ -6,6 +6,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
@@ -141,7 +142,7 @@ struct Fixture {
 
     // Engine 단계에 들어간 순간의 비율(= HostServices 몫)이다.
     double HostServicesShare(StartupProgress& progress) noexcept {
-        auto made = progress.MakeSplashSource(allocator, nullptr);
+        auto made = progress.MakeSplashSource(allocator, TextContextSnapshot::Source());
         if (!made) {
             return -1.0;
         }

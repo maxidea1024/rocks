@@ -8,7 +8,7 @@
 
 // 물리 설정이다(Docs/Design/PhysicsModule 6.8절 — UE UPhysicsSettings·UPhysicsSettingsCore). branch
 // Engine, 섹션 Physics. PH1은 장면 생성과 step에 쓰는 칸만 두고, 나머지 칸(속도 상한·반발 문턱·hit
-// 문턱·결합 방식 등)은 쓰는 단계에서 더한다(7.1.1절). 프로젝트는 자기 Config/Engine.json에서
+// 문턱·결합 방식 등)은 쓰는 단계에서 더한다(7.1.1절). 프로젝트는 자기 Config/Engine.json5에서
 // 바꾼다:
 //   "Physics": { "defaultGravityZ": -490.0, "maxBodies": 16384 }
 namespace rocks {

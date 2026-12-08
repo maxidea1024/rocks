@@ -13,6 +13,30 @@ Result<bool> UiRenderer::IsInitialUploadComplete(UiTextureId) const noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
 }
 
+Result<UiMaterialId> UiRenderer::CreateMaterial(const UiMaterialDesc&) noexcept {
+    return Result<UiMaterialId>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> UiRenderer::UpdateMaterial(UiMaterialId, Span<const material::MaterialParameterInfo>,
+                                        Span<const UiTextureId>) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+void UiRenderer::ReleaseMaterial(UiMaterialId) noexcept {
+}
+
+Result<void> UiRenderer::SetDefaultMaterial(UiMaterialId) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+bool UiRenderer::HasPendingMaterialUpdates() const noexcept {
+    return false;
+}
+
+WeakPtr<UiRendererLifetime> UiRenderer::LifetimeToken() const noexcept {
+    return {};
+}
+
 Result<UiTextureId> UiRenderer::CreateRenderTarget(uint32 width, uint32 height,
                                                    UiTextureSampling sampling) noexcept {
     UiTextureDesc desc;

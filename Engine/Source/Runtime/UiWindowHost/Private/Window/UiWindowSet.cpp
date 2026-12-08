@@ -6,7 +6,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Platform/Clock.h>
 #include <UiCore/OsFileDragOperation.h>
+#include <UiCore/TimeUnits.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -34,6 +36,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
       closed_(allocator), modals_(allocator), filtered_(allocator) {
+    materialOrigin_ = ReadMaterialClock();
 }
 
 UiWindowSet::~UiWindowSet() noexcept {
@@ -77,6 +80,16 @@ void UiWindowSet::SetMainMenu(MainMenuFactory&& makeMenu) noexcept {
 
 void UiWindowSet::SetAppStyle(StringView name) noexcept {
     appStyle_ = name;
+}
+
+void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept {
+    textProvider_ = provider;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull()) {
+            windows_[handle]->App().SetTextContextProvider(provider);
+        }
+    }
 }
 
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
@@ -314,6 +327,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
     }
 
     host.slot_ = slot.Value();
+    host.App().SetTextContextProvider(textProvider_);
     if (host.primary_) {
         primary_ = slot.Value();
     }
@@ -432,10 +446,35 @@ Result<void> UiWindowSet::UploadPaintResources() noexcept {
     return uploaded;
 }
 
+void UiWindowSet::SetMaterialClock(ClockFunction&& clock) noexcept {
+    materialClock_ = Move(clock);
+    materialOrigin_ = ReadMaterialClock();
+    lastMaterialTime_ = -1;
+}
+
+double UiWindowSet::ReadMaterialClock() const noexcept {
+    return materialClock_.IsBound()
+               ? materialClock_.Execute()
+               : static_cast<double>(platform::MonotonicNanoseconds()) * SecondsPerNanosecond;
+}
+
 Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     if (buffer.Targets().IsEmpty()) {
         return Result<void>::Success();
     }
+
+    // 머티리얼 시간은 프레임당 하나다 — 창들이 버퍼 하나를 함께 그린다(41.15절 개정 22 1항).
+    // time은 게임 시간 멈춤·배율이 생기면 realTime과 나뉜다(UE CreateDilated). delta는 UI 프레임
+    // 간격과 같은 상한으로 자른다(그리지 않은 유휴 구간 뒤 한꺼번에 뛰지 않게 — UE FApp DeltaTime).
+    const double now = ReadMaterialClock() - materialOrigin_;
+    double delta = lastMaterialTime_ < 0 ? 0.0 : now - lastMaterialTime_;
+    if (delta > MaxFrameDeltaSeconds) {
+        delta = MaxFrameDeltaSeconds;
+    }
+
+    lastMaterialTime_ = now;
+    buffer.SetMaterialTime({static_cast<float>(now), static_cast<float>(now),
+                            static_cast<float>(delta)});
 
     // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
     auto drawn = UploadPaintResources();
@@ -452,7 +491,10 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                  UiDrawBuffer& buffer) noexcept {
     uint32 width = 0, height = 0;
+    // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
+    // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
+    repaint = renderer_.HasPendingMaterialUpdates() || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {

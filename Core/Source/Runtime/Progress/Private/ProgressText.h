@@ -4,8 +4,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
 
-// 받는 쪽이 문구를 줄로 낼 때 쓰는 도우미다(Docs/Design/ProgressReporting 9.2절). 원문은 invalid
-// CatalogSnapshot으로 푼 fallback 원문이고, 지역화 id는 Invariant·Localized 형태에서만 있다.
+// 받는 쪽이 문구를 줄로 낼 때 쓰는 도우미다(Docs/Design/ProgressReporting 9.2절). 원문은 원문 언어
+// 문맥(TextContextSnapshot::Source)으로 푼 것이고, 지역화 id는 Invariant·Localized 형태에서만 있다.
 namespace rocks::detail {
 
 // text의 원문을 out에 담는다(유효하지 않은 Text면 비운다). 실패하면 out을 비우고 false다.

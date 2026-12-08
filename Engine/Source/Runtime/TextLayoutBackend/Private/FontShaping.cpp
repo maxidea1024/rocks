@@ -20,9 +20,24 @@ constexpr float Fixed16Dot16Scale = 65536.0f;
 constexpr unsigned int FeatureGlobalStart = HB_FEATURE_GLOBAL_START;
 constexpr unsigned int FeatureGlobalEnd = HB_FEATURE_GLOBAL_END;
 
+// 비트맵 strike 글꼴의 strike → 요청 크기 배율이다(ApplySize가 x_scale에 둔다 — scalable이면 1).
+// FreeType·hb-ft는 strike 글꼴의 advance를 strike 픽셀 그대로 돌려준다(UE FontCacheFreeType.cpp
+// 817–823행 advance·878–885행 kerning이 같은 배율을 곱한다 — Docs/Design/Font 6.4절). HarfBuzz
+// offset(GPOS)은 이미 hb 배율이 들어 있어 곱하지 않는다(UE SlateTextShaper.cpp 799행). kerning은
+// FT_KERNING_DEFAULT가 x_scale을 이미 곱해 배율이 두 번 들어가지만 UE와 같게 둔다(strike 글꼴에
+// kern 표는 드물다).
+float StrikeScale(FT_Face face) noexcept {
+    if (FT_IS_SCALABLE(face) || !FT_HAS_FIXED_SIZES(face) || face->size == nullptr) {
+        return 1.0f;
+    }
+
+    return static_cast<float>(face->size->metrics.x_scale) / Fixed16Dot16Scale;
+}
+
 Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
                               const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept {
     const usize first = out.Size();
+    const float strikeScale = StrikeScale(face);
     usize offset = 0;
     FT_UInt previous = 0;
     while (offset < request.text.ByteCount()) {
@@ -38,7 +53,8 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
         if (previous != 0 && glyph != 0 && FT_HAS_KERNING(face)) {
             FT_Vector kerning{};
             if (FT_Get_Kerning(face, previous, glyph, FT_KERNING_DEFAULT, &kerning) == FT_Err_Ok) {
-                out[out.Size() - 1].advance += static_cast<float>(kerning.x) / Fixed26Dot6Scale;
+                out[out.Size() - 1].advance +=
+                    static_cast<float>(kerning.x) / Fixed26Dot6Scale * strikeScale;
             }
         }
 
@@ -46,7 +62,7 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
         shaped.face = owner;
         shaped.glyphIndex = glyph;
         shaped.cluster = request.clusterBase + static_cast<uint32>(offset);
-        shaped.advance = static_cast<float>(advance) / Fixed16Dot16Scale;
+        shaped.advance = static_cast<float>(advance) / Fixed16Dot16Scale * strikeScale;
         if (auto added = out.TryPushBack(shaped); !added) {
             return added;
         }
@@ -71,10 +87,14 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
 } // namespace
 
 FT_Int32 LoadFlags(FontHinting hinting, bool antialiasing, bool scalable) noexcept {
-    FT_Int32 flags = FT_LOAD_COLOR;
-    if (scalable) {
-        flags |= FT_LOAD_NO_BITMAP;
+    // 비트맵 strike 글꼴은 hinting이 뜻이 없고, LIGHT·NO_HINTING이면 FT_Get_Advance가 hmtx 글꼴
+    // 단위 × x_scale(ApplySize의 strike 배율) 빠른 경로를 타 advance가 틀린다 — 글리프를 읽는
+    // NORMAL로 고정한다(Docs/Design/Font 6.4절).
+    if (!scalable) {
+        return FT_LOAD_COLOR | FT_LOAD_TARGET_NORMAL;
     }
+
+    const FT_Int32 flags = FT_LOAD_COLOR | FT_LOAD_NO_BITMAP;
 
     if (!antialiasing) {
         return flags | FT_LOAD_TARGET_MONO | FT_LOAD_FORCE_AUTOHINT;
@@ -155,12 +175,14 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
     const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
     const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);
     Result<void> result = out.TryReserve(out.Size() + count);
+    const float strikeScale = StrikeScale(face);
     for (unsigned int index = 0; result && index < count; ++index) {
         ShapedGlyph shaped;
         shaped.face = owner;
         shaped.glyphIndex = infos[index].codepoint;
         shaped.cluster = request.clusterBase + (infos[index].cluster - itemOffset);
-        shaped.advance = static_cast<float>(positions[index].x_advance) / Fixed26Dot6Scale;
+        shaped.advance =
+            static_cast<float>(positions[index].x_advance) / Fixed26Dot6Scale * strikeScale;
         shaped.offsetX = static_cast<float>(positions[index].x_offset) / Fixed26Dot6Scale;
         shaped.offsetY = static_cast<float>(positions[index].y_offset) / Fixed26Dot6Scale;
         result = out.TryPushBack(shaped);

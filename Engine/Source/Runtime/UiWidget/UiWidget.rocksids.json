@@ -1018,6 +1018,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::OffscreenLayerWidget::effectTextureParameter_",
+      "id": "9104b2527f6d412f876fc35c57139a81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::OffscreenLayerWidget::effectTint_",
       "id": "984858b5f9c44330b381ea5a8bfdde3f",
       "aliases": [
@@ -2636,6 +2643,13 @@
       "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::curve",
       "id": "8b4c413ccd264ee08e220212b7b2be72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::parameter",
+      "id": "51b61555a05141aaa6bf1618b6f6ae48",
       "aliases": [],
       "retired": false
     },

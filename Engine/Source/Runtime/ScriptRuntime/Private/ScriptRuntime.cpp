@@ -27,8 +27,8 @@ bool GoneOrDestroyed(ErrorCode error) noexcept {
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
-      classes_(allocator), enums_(allocator), instances_(allocator), dirty_(allocator),
-      session_(allocator, &host_) {
+      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
+      dirty_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
 }
 
@@ -42,6 +42,11 @@ ScriptRuntime::~ScriptRuntime() noexcept {
 
     if (!classes_.IsEmpty()) {
         platform::Fatal("ScriptRuntime destroyed while Sparks classes are registered");
+    }
+
+    // 런타임 struct 함수표는 기록의 배치를 가리킨다(12절 EI2f8e3d).
+    if (!structs_.IsEmpty()) {
+        platform::Fatal("ScriptRuntime destroyed while Sparks structs are registered");
     }
 
     // session(마지막 멤버)이 먼저 소멸하고 모듈은 그 뒤에 놓인다.
@@ -163,6 +168,22 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
 
     ObjectRegistry& registry = host_.Registry();
     const ObjectAccessContext& access = host_.Access();
+    // 클래스 기본값 레코드가 없는 클래스(소유 component — 선언 subobject 기본값 기록 모드는
+    // Unsupported, Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5)는 대조할 기준이 없다 — 원인을
+    // 남기고 건너뛴다.
+    if (auto lease = registry.Types().Acquire(record.id); lease && !record.owned.IsEmpty()) {
+        auto status = ClassifyClassDefaults(lease.Value(), *allocator_);
+        if (status && status.Value().availability == ClassDefaultsAvailability::WithoutRecord &&
+            status.Value().diagnostic.reason == ClassDefaultsReason::ManualFields) {
+            Log::Info(LogScriptRuntime,
+                      "Sparks class {Class}: class defaults check skipped, a class with owned "
+                      "components has no defaults record ({Reason})",
+                      record.name.View(),
+                      ClassDefaultsReasonName(status.Value().diagnostic.reason));
+            return Result<void>::Success();
+        }
+    }
+
     auto probe = registry.NewObject<Object>(access, record.id);
     if (!probe) {
         Log::Warning(LogScriptRuntime,

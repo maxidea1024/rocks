@@ -5,9 +5,11 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
+class Object;
 class TypeRegistry;
 class TypeLease;
 struct RuntimeTypeOps;
@@ -106,6 +108,10 @@ public:
     // 사용 예:
     //   if (lease.Struct().ContainsInstancedStruct()) { /* InstancedStruct에 담을 수 없다 */ }
     bool ContainsInstancedStruct() const noexcept;
+    // 자기 참조 struct(상자 멤버로 자신을 담는 struct — ExternalFieldStorage XF10c)를 (중첩 struct·
+    // 원소까지) 담는지다. 참이면 값의 struct 깊이가 데이터마다 달라 정적 깊이(Depth)로 놓인 자리를
+    // 정할 수 없으므로 InstancedStruct에 담을 수 없다(XF-D32).
+    bool ContainsSelfReference() const noexcept;
 
     // 선언된 struct 플래그 TypeFlags::Atomic(ROCKS_STRUCT(Atomic))이 있는지다 — 값이 통째
     // 단위다(Docs/Design/ReflectionExtensions.ko.md 3.1절: 차이 저장은 멤버 하나라도 기준과
@@ -177,6 +183,14 @@ public:
     // 같은지를 돌려준다(다르면 construct가 같은 타입에서 다른 기반 위치를 돌려준 함수표 오류다). 빈
     // lease는 Fatal이다.
     bool RecordObjectOffset(usize offset) const noexcept;
+
+    // 이 타입 객체 object의 런타임 참조 칸 slot 주소다(Docs/Design/ExternalFieldStorage.ko.md
+    // XF-D33 — 저장소 시작 = object − ObjectOffset(), 칸 = 저장소 시작 + detail::ReferenceSlotStart
+    // + slot × 칸 크기). object는 이 lease 타입의 객체여야 한다(칸 배치는 사슬 안에서 하나지만 기반
+    // 위치는 그 타입 레코드에 기록된다). slot이 Ops().referenceSlotCount 밖이거나 아직 이 타입의
+    // 객체를 만든 적이 없으면(기반 위치 기록 전) nullptr. 빈 lease는 Fatal이다.
+    ObjectHandle* ReferenceSlot(Object& object, uint32 slot) const noexcept;
+    const ObjectHandle* ReferenceSlot(const Object& object, uint32 slot) const noexcept;
 
     // 클래스 기본값 레코드다(Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드' — 만드는 쪽은
     // ObjectSerialization AcquireClassDefaults가 builder를 준다). 게시된 레코드가 있으면 그것을,
@@ -351,6 +365,15 @@ public:
     // FindInterface가 항목을 찾는지다. 빈 lease는 Fatal이다.
     bool Implements(TypeId interfaceType) const noexcept;
 
+    // 이 타입의 객체가 참조 기대 타입 expected를 만족하는지다(Docs/Design/ScriptRuntime/
+    // 09-EI2f10.ko.md f10-D1): expected가 클래스면 IsNativeA(expected의 native 키 — 별칭·파생
+    // 허용), interface면 Implements(expected.Id()), 그 밖의 종류(struct·enum)는 거짓이다. 그래프
+    // 저장·로드와 필드 쓰기 검증이 같은 규칙을 쓴다. 빈 lease(this·expected)는 Fatal이다.
+    //
+    // 사용 예:
+    //   if (!actual.SatisfiesReference(expected)) { return Failure(ErrorCode::TypeMismatch); }
+    bool SatisfiesReference(const TypeLease& expected) const noexcept;
+
     // 이 타입이 nativeType(NativeTypeKey<T>())의 C++ 타입이거나 그 파생인지다. nullptr(Object)는
     // 항상 참이다. Resolve<T>·SetReference·NewObject<T>가 이 규칙으로 기반 타입 접근을 허용한다.
     // 단일 비가상 상속만 등록되므로 참이면 Object*에서 T*로의 static_cast가 안전하다. 빈 lease는
@@ -372,5 +395,17 @@ private:
     TypeRegistry* owner_ = nullptr;
     void* record_ = nullptr;
 };
+
+class TraceVisitor;
+
+namespace detail {
+
+// type(object의 타입 lease)의 trace와 런타임 참조 칸을 visitor로 방문한다(Docs/Design/
+// ExternalFieldStorage.ko.md XF-D34 — lease로 trace하는 모든 자리가 쓴다: 칸 null도 Visit한다,
+// 간선마다 방문자와 같은 규칙).
+ROCKS_OBJECTRUNTIME_API void TraceObject(const TypeLease& type, const Object& object,
+                                         TraceVisitor& visitor) noexcept;
+
+} // namespace detail
 
 } // namespace rocks

@@ -31,12 +31,13 @@ GalleryWidgetHost::~GalleryWidgetHost() noexcept {
     objects_.Reset();
 }
 
-Result<void> GalleryWidgetHost::Initialize(FontText& text) noexcept {
+Result<void> GalleryWidgetHost::Initialize(FontText& text, NamePool* names) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto ready = names_.Initialize();
+    activeNames_ = names != nullptr ? names : &names_;
+    auto ready = names != nullptr ? Result<void>::Success() : names_.Initialize();
     if (ready) {
         ready = RegisterScreenTypes(modules_);
     }
@@ -46,7 +47,7 @@ Result<void> GalleryWidgetHost::Initialize(FontText& text) noexcept {
     }
 
     RegistryOptions options;
-    options.names = &names_;
+    options.names = activeNames_;
     auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, types_,
                                                       GalleryWidgetContext, options);
     auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, text);
@@ -85,7 +86,7 @@ Allocator& GalleryWidgetHost::GetAllocator() noexcept {
 }
 
 NamePool& GalleryWidgetHost::Names() noexcept {
-    return names_;
+    return *activeNames_;
 }
 
 const SharedPtr<TextShaper>& GalleryWidgetHost::Shaper() const noexcept {

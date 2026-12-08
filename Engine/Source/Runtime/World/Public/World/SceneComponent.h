@@ -6,6 +6,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
 #include <Object/EditChange.h>
+#include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
@@ -135,7 +136,8 @@ public:
     static constexpr uint32 MaxHierarchyDepth = 4096;
 
     explicit SceneComponent(Allocator& allocator) noexcept
-        : Component(allocator), children_(allocator), attachSocket_(allocator) {
+        : Component(allocator), physicsVolumeChanged(allocator), children_(allocator),
+          attachSocket_(allocator) {
     }
 
     const Transform& RelativeTransform() const noexcept {
@@ -217,6 +219,27 @@ public:
     // rule로 뗀다(KeepRelative는 상대 값을 월드 값으로 둔다 — 위 Detach와 같다, KeepWorld는 월드
     // Transform을 유지한다). SnapToTarget은 InvalidArgument다(UE EDetachmentRule에 없다).
     Result<void> Detach(AttachmentRule rule) noexcept;
+
+    // 기록한 부착 상태를 그대로 되쓴다(에디터 undo·redo와 그 되돌리기 — Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.7절). parent(null이면 뗀다)의 socket에 붙이고 상대 Transform을
+    // relative로, parent 자식 목록 안 자리를 index(끝을 넘으면 끝)로 둔다. 생성 setter를 지나지
+    // 않아 편집 통지(값 기록)가 없다 — UE 트랜잭션 직렬화가 AttachParent·AttachChildren·
+    // RelativeLocation을 되쓰는 것과 같다. Mobility 검사를 하지 않는다(기록한 상태다).
+    // 오류: World 장부 밖·자기 자신·순환·깊이 초과·무효 relative는 InvalidArgument, 부모가
+    // SceneComponent가 아니면 TypeMismatch, 파괴된 부모는 StaleHandle, 할당 실패 OutOfMemory(모두
+    // 바뀌지 않는다).
+    //
+    // 사용 예(부착 기록의 undo):
+    //   world.With<SceneComponent>(child, [&](SceneComponent& scene) noexcept {
+    //       return scene.RestoreAttachment(before.parent, before.socket, before.relative,
+    //                                      before.index);
+    //   });
+    Result<void> RestoreAttachment(ObjectHandle parent, StringView socket,
+                                   const Transform& relative, usize index) noexcept;
+
+    // 자식 목록 안 child를 index 자리로 옮긴다(끝을 넘으면 끝 — UE AttachChildren.Remove·Insert,
+    // Component 삭제의 승격). 자식이 아니면 InvalidArgument다(바뀌지 않는다).
+    Result<void> ReorderChild(ObjectHandle child, usize index) noexcept;
 
     // 부착한 socket 이름이다(없으면 빈 값).
     StringView AttachSocketName() const noexcept {
@@ -303,6 +326,47 @@ public:
 
     // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
+
+    // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE USceneComponent PhysicsVolume) ---
+
+    // 지금 물리 볼륨(PhysicsVolume Actor)이다. null이면 World 기본 볼륨이다(UE GetPhysicsVolume —
+    // 값은 ResolvePhysicsVolume으로 읽는다). shouldUpdatePhysicsVolume일 때 overlap 갱신이 고른다.
+    ObjectHandle PhysicsVolumeHandle() const noexcept {
+        return physicsVolume_;
+    }
+
+    bool ShouldUpdatePhysicsVolume() const noexcept {
+        return shouldUpdatePhysicsVolume_;
+    }
+
+    // 물리 볼륨을 추적할지다(UE SetShouldUpdatePhysicsVolume). 켜면 다음 overlap 갱신부터
+    // 고른다(바로 고르려면 UpdatePhysicsVolume). 이동 컴포넌트가 갱신 대상에 켠다(MovementComponent
+    // componentShouldUpdatePhysicsVolume).
+    void SetShouldUpdatePhysicsVolume(bool update) noexcept {
+        shouldUpdatePhysicsVolume_ = update;
+    }
+
+    // 물리 볼륨을 정한다(UE SetPhysicsVolume). notify이고 바뀌면 옛 볼륨 OnActorLeavingVolume(소유
+    // Actor) → physicsVolumeChanged → 값 → 새 볼륨 OnActorEnteredVolume 순이다. notify가 아니면
+    // 값만 바꾼다. 오류: volume이 null도 이 World의 PhysicsVolume Actor도 아님(TypeMismatch·
+    // StaleHandle), World 장부 밖 컴포넌트에 null 아닌 값(InvalidArgument).
+    Result<void> SetPhysicsVolume(ObjectHandle volume, bool notify) noexcept;
+
+    // 지금 자리에서 물리 볼륨을 다시 고른다(UE UpdatePhysicsVolume — SceneComponent.cpp:3142).
+    // shouldUpdatePhysicsVolume이고 소유 Actor가 Playing일 때만 한다. World 볼륨 목록에서 위치 점이
+    // 안에 든 것 가운데 priority가 가장 큰 볼륨이다(UE의 반지름 0 구 overlap과 같은 답 —
+    // PrimitiveComponent는 겹침 장부로 재정의한다). overlap 갱신 끝에 불리므로 직접 부를 일은
+    // 드물다.
+    virtual void UpdatePhysicsVolume(bool notify) noexcept;
+
+    // 물리 볼륨이 바뀌었다(UE PhysicsVolumeChangedDelegate — SetPhysicsVolume의 notify). 인자는 새
+    // 볼륨(PhysicsVolume Actor)이고 기본 볼륨이면 빈 참조다.
+    //
+    // 사용 예:
+    //   (void)capsule.physicsVolumeChanged.TryAddLambda(
+    //       [](WeakObjectRef<Actor> newVolume) noexcept { ... });
+    ROCKS_PROPERTY(Category = "PhysicsVolume", Params = "newVolume")
+    Event<WeakObjectRef<Actor>> physicsVolumeChanged;
 
 private:
     friend class World;
@@ -397,6 +461,10 @@ protected:
     // 부모의 변경을 전해 받는 중이다(IsTransformUpdateFromParent).
     ROCKS_NATIVE() bool transformFromParent_ = false;
 
+    // 물리 볼륨을 고를 수 있으면 World다(shouldUpdatePhysicsVolume, World 장부 안, 소유 Actor
+    // Playing). 아니면 nullptr다.
+    World* PhysicsVolumeWorld() const noexcept;
+
 private:
     // 자신과 자손에 OnTransformUpdated를 부르고 bounds를 표시한 뒤 overlap을 갱신한다(루트 통지 —
     // 7.1.11절). Render 상태는 다시 만들지 않는다(OnTransformUpdated가 변환만 보낸다).
@@ -410,6 +478,8 @@ private:
     void NotifyVisibilityChanged() noexcept;
 
     void MarkDirty() noexcept;
+    // 자식의 overlap을 갱신한다(UpdateOverlaps의 자식 몫).
+    void UpdateChildOverlaps(World& world) noexcept;
     // relativeTransform·절대 플래그·가시성 setter의 Apply다. 쓰기 borrow·통지 묶음 안에서
     // 불리므로 다른 객체·사용자 콜백을 건드리지 않고 미룬 편집 효과만 표시한다(WorldEditing 3.1절
     // 3항). relativeTransform 값이 Transform::IsValid가 아니면 경고 로그를 남긴다(편집 경로는
@@ -487,6 +557,12 @@ private:
     bool hiddenInGame_ = false;
     ROCKS_SETTER(AssignHiddenInGame, hiddenInGame_)
     ROCKS_NATIVE() Vec3d velocity_;
+    // 물리 볼륨 추적(35.14절)이다. 볼륨은 영속하지 않는다(UE Transient weak pointer).
+    ROCKS_PROPERTY(Name = "shouldUpdatePhysicsVolume", Edit, Advanced, Category = "Physics",
+                   Help = "Track the physics volume this component is in. Movement components "
+                          "use it for swimming and volume terminal velocity.")
+    bool shouldUpdatePhysicsVolume_ = false;
+    ROCKS_NATIVE() ObjectHandle physicsVolume_;
     ROCKS_NATIVE() mutable ComponentBounds bounds_;
     ROCKS_NATIVE() mutable bool boundsDirty_ = true;
 };

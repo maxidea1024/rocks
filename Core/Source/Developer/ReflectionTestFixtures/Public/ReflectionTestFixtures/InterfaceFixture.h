@@ -88,30 +88,30 @@ public:
 };
 
 // 리플렉션 함수를 가진 interface다(IF1c): 순수 가상·기본 본문 Pure const·Result 반환.
-ROCKS_INTERFACE()
+ROCKS_INTERFACE(ScriptType)
 class IFixtureScored {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_FUNCTION() virtual int32 Score(int32 bonus) noexcept = 0;
+    ROCKS_FUNCTION(ScriptCallable) virtual int32 Score(int32 bonus) noexcept = 0;
 
-    ROCKS_FUNCTION(Pure) virtual int32 Peek() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptCallable) virtual int32 Peek() const noexcept {
         return -1;
     }
 
-    ROCKS_FUNCTION() virtual Result<int32> Spend(int32 amount) noexcept = 0;
+    ROCKS_FUNCTION(ScriptCallable) virtual Result<int32> Spend(int32 amount) noexcept = 0;
 
 protected:
     ~IFixtureScored() = default;
 };
 
 // base interface의 slot 뒤에 자기 함수를 더한다.
-ROCKS_INTERFACE()
+ROCKS_INTERFACE(ScriptType)
 class IFixtureRanked : public IFixtureScored {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_FUNCTION(Pure) virtual int32 Rank() const noexcept = 0;
+    ROCKS_FUNCTION(Pure, ScriptCallable) virtual int32 Rank() const noexcept = 0;
 
 protected:
     ~IFixtureRanked() = default;

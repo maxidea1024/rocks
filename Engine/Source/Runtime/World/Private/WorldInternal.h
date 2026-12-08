@@ -1,10 +1,21 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
+#include <Core/Guid.h>
+#include <Core/Math/Transform.h>
+#include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistryOptions.h>
 
 // World 구현 파일들이 함께 쓰는 내부 helper다(공개 API 아님). 시험은
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
+namespace rocks {
+struct ActorAdoptGroup;
+} // namespace rocks
+
 namespace rocks::detail {
 
 // 진행 중인 증분 cycle을 끝까지 진행하는 Step 상한과 그 Step의 예산이다(종료 — GC 설계 17.3절).
@@ -23,5 +34,83 @@ inline const char* LevelDetachFailureMessage(ErrorCode error) noexcept {
 
     return "World could not detach an actor from its Level";
 }
+
+// Actor 묶음 편입의 Component 하나다(World::CollectActorBatch가 채운다).
+struct BatchComponent {
+    ObjectHandle handle;
+    ObjectHandle actor;
+    bool scene = false;
+    bool staticMobility = false;
+    // 저장된 부착 부모다(검증 뒤 — 끊으면 null).
+    ObjectHandle parent;
+    // 부모가 묶음 밖 이 World의 SceneComponent다(복원 — 끊지 않고 잇는다).
+    bool externalParent = false;
+    // 부모가 구간의 attachParent다(Actor 묶음 편입 — attachParent 필드도 쓴다, 12.6절).
+    bool groupParent = false;
+};
+
+// 구운 최상위 root 하나다(Actor 묶음 편입 — components 번호와 새 상대 Transform, 12.6절).
+struct BakedRoot {
+    usize component = 0;
+    Transform relative;
+};
+
+// Actor 묶음 편입의 Actor 하나다. components의 [firstComponent, firstComponent + componentCount)가
+// 이 Actor 것이다(검증이 Actor마다 연속으로 넣는다).
+struct BatchActor {
+    ObjectHandle handle;
+    usize firstComponent = 0;
+    usize componentCount = 0;
+    // components 배열에 null이 있었다(순서를 지키며 뺀다).
+    bool hasNull = false;
+    // rootComponent가 components 밖이다(비운다).
+    bool clearRoot = false;
+    // 저장된 영속 Entity ID와 World 안 Entity ID다(Docs/Design/WorldEditing.ko.md 2.3절).
+    Guid entityGuid;
+    Guid entityId;
+    // Actor의 rootComponent다(components 안이 아니면 정리가 비운다).
+    ObjectHandle root;
+};
+
+// 기존 Level에 Actor 묶음을 넣는 편입이다(Docs/Design/LevelPackage/06-World.ko.md 6.7절 LP-W12 —
+// 레벨 편입·구조 복원 공용, Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절). 단계:
+// CollectActorBatch(검증·용량 — 바꾸지 않음) → RecordActorBatch(장부·타입 규칙 — 실패하면
+// 되돌림) → FinishActorBatch(정리·부착·수명 — 실패하지 않음).
+struct ActorBatch {
+    explicit ActorBatch(Allocator& allocator) noexcept
+        : baked(allocator), actors(allocator), components(allocator), actorSlots(allocator),
+          componentIndex(allocator), createdSlots(allocator) {
+    }
+
+    ObjectHandle level;
+    // 레벨 인스턴스 Guid다(Entity ID 결합 — 빈 값이면 entityGuid 그대로).
+    Guid instanceGuid;
+    // Level이 클러스터 루트다(완전한 배치 Actor 레코드를 소속으로 적는다).
+    bool clustered = false;
+    // 구조 복원이다: 묶음 밖 부모가 이 World의 SceneComponent면 끊지 않고 잇는다.
+    bool restore = false;
+    // Actor 묶음 편입(AdoptActors — Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절)이다: Level의
+    // spawnedActors_에 넣는다(spawned), Entity ID는 entityIds(비면 entityGuid·instanceGuid 결합),
+    // 구간(groups)마다 구움·바깥 부착·원자 hook, 클러스터 소속은 실제 소속 질의로 적는다.
+    bool spawned = false;
+    bool inspectMembership = false;
+    Span<const Guid> entityIds;
+    Span<const ActorAdoptGroup> groups;
+    // 구간의 구운 최상위 root다(CollectActorBatch가 계산하고 편입이 쓴다).
+    Array<BakedRoot> baked;
+    // 구움 합성이 Transform으로 나타나지 않아 수집이 실패했다(ActorAdoptFailure 세부 원인).
+    bool bakeNotRepresentable = false;
+    // 첫 Actor의 Level 배열 위치다(다음 Actor는 하나씩 뒤).
+    uint32 firstPosition = 0;
+    // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).
+    uint32 droppedEntries = 0;
+    Array<BatchActor> actors;
+    Array<BatchComponent> components;
+    // slot → actors·components 색인이다(중복·부착 부모 조회).
+    HashMap<uint32, uint32> actorSlots;
+    HashMap<uint32, uint32> componentIndex;
+    // RecordActorBatch가 만든 Actor 레코드 자리다(되돌리기).
+    Array<SlotHandle> createdSlots;
+};
 
 } // namespace rocks::detail

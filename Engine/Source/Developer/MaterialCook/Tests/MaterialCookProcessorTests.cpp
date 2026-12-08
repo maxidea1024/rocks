@@ -58,6 +58,7 @@
 #include <NodeGraphTools/GraphText.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <UiRender/UiShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderLibraryCook.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
@@ -3456,7 +3457,7 @@ bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out
 
 // EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(Unlit 격자·one-sided·
 // Opaque·engineDefaultMaterial) 실제 형식(D3D12_SM6)·렌더러 pass 타입으로 쿠킹해 EC3 완결 검사를
-// 지난다. 고정 id 상수가 EngineContent.json의 첫 항목(path·id·type)과 같다.
+// 지난다. 고정 id 상수가 EngineContent.json5의 첫 항목(path·id·type)과 같다.
 TEST(MaterialCook_EngineDefaultMaterialAsset) {
     Allocator& allocator = manager_test::TestAllocator();
     ProcessorScene scene;
@@ -3511,9 +3512,9 @@ TEST(MaterialCook_EngineDefaultMaterialAsset) {
     CHECK(sink.reports == 0);
     CHECK(sink.bundles.Size() == 1);
 
-    // 고정 id 상수 = EngineContent.json 항목이다.
+    // 고정 id 상수 = EngineContent.json5 항목이다.
     Array<uint8> contentBytes(scene.env.allocator);
-    REQUIRE(ReadEngineFile("Config/EngineContent.json", scene.env.allocator, contentBytes));
+    REQUIRE(ReadEngineFile("Config/EngineContent.json5", scene.env.allocator, contentBytes));
     JsonDocument json(scene.env.allocator);
     REQUIRE(json.Parse(StringView(reinterpret_cast<const char*>(contentBytes.Data()),
                                   contentBytes.Size()))
@@ -4206,6 +4207,42 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
         REQUIRE(sink.inputs.Size() == 1);
         CHECK(sink.inputs[0] == render::StaticMeshVertexInputName.hash);
+    }
+
+    // UI 머티리얼 pass 두 타입(UiMaterialVertex·Pixel)도 머티리얼 셰이더 타입이라 완결 검사가
+    // 요구하고, 엔진 기본 머티리얼은 영역과 상관없이 그 둘을 컴파일하므로 완결이다
+    // (UiToolkit 41.4절 결정 2·b1 4항).
+    {
+        shader::ShaderTypeRegistry registry(allocator);
+        REQUIRE(registry.Register(render::RendererShaderTypes()));
+        REQUIRE(registry.Register(ui::UiShaderTypes()));
+        REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+        REQUIRE(registry.Freeze());
+        MaterialShaderBundles source;
+        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(formats)));
+        KeepBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, registry, sink));
+        source.Unbind();
+        CHECK(sink.reports == 0);
+        REQUIRE(sink.bundles.Size() == 1);
+        // 완결 검사가 센 조합에 UI pass가 있다: 정점 하나·픽셀 순열 둘(정점 입력 축 없음).
+        const shader::MaterialShaderBundle& bundle = sink.bundles[0];
+        Array<shader::ShaderLibraryCombination> plans(allocator);
+        REQUIRE(shader::EnumerateMaterialShaderCombinations(
+            registry.Types(), registry.VertexInputTypes(), facts, bundle.traits,
+            shader::MaterialShaderBundleId(bundle.shaderSetId), false, plans));
+        usize uiVertex = 0;
+        usize uiPixel = 0;
+        for (const shader::ShaderLibraryCombination& plan : plans) {
+            uiVertex += plan.type->nameHash == ui::UiMaterialVertexType.hash ? 1 : 0;
+            uiPixel += plan.type->nameHash == ui::UiMaterialPixelType.hash ? 1 : 0;
+            if (plan.type->nameHash == ui::UiMaterialPixelType.hash) {
+                CHECK(plan.vertexInputType == shader::NoVertexInputType);
+            }
+        }
+
+        CHECK(uiVertex == 1);
+        CHECK(uiPixel == ui::UiMaterialShapeCount);
     }
 
     // 불완전: 늘 거르는 머티리얼 타입이 있으면 묶음 대신 Report다.

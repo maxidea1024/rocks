@@ -2,6 +2,9 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/TemporalAA.h>
+#include <Renderer/ViewResolution.h>
 
 namespace rocks::render {
 
@@ -48,17 +51,6 @@ Result<ConvexVolume<double>> TryMakeFrustum(const Mat4d& translatedWorldToClip,
     return ConvexVolume<double>::TryMake(Span<const Plane<double>>(planes, count));
 }
 
-shader::ShaderFloat4x4 ToShader(const Mat4d& matrix) noexcept {
-    shader::ShaderFloat4x4 result;
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            result.m[row][column] = static_cast<float>(matrix.At(row, column));
-        }
-    }
-
-    return result;
-}
-
 shader::ShaderFloat4 TanAndInvTan(const RenderView& view) noexcept {
     return {static_cast<float>(view.tanHalfFov[0]), static_cast<float>(view.tanHalfFov[1]),
             static_cast<float>(view.invTanHalfFov[0]), static_cast<float>(view.invTanHalfFov[1])};
@@ -88,6 +80,16 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         static_cast<int64>(desc.viewRectMin.x) + desc.renderSize.x > desc.bufferSize.x ||
         static_cast<int64>(desc.viewRectMin.y) + desc.renderSize.y > desc.bufferSize.y) {
         return "view rectangle does not fit in the buffer";
+    }
+
+    if (desc.outputSize.x == 0 && desc.outputSize.y == 0) {
+        if (desc.outputRectMin.x != 0 || desc.outputRectMin.y != 0) {
+            return "output rectangle min is set without an output size";
+        }
+    } else if (desc.outputRectMin.x < 0 || desc.outputRectMin.y < 0 ||
+               !IsViewResolutionValid(desc.renderSize, desc.outputSize)) {
+        return "output rectangle min is negative or the render size is outside 1% to 400% of the "
+               "output size";
     }
 
     if (!desc.cameraLocation.IsFinite() || !IsFiniteRotator(desc.cameraRotation) ||
@@ -135,6 +137,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.post = desc.post;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
     const double width = static_cast<double>(desc.renderSize.x);
@@ -184,10 +187,19 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.viewToTranslatedWorld = viewInverse.Value();
     view.clipToView = projectionInverse.Value();
     view.clipToTranslatedWorld = clipInverse.Value();
+    // jitter는 렌더러가 ApplyTemporalJitter로 넣는다(29.9절) — 그 전에는 같다.
+    view.viewToClipNoJitter = view.viewToClip;
+    view.clipToViewNoJitter = view.clipToView;
+    view.translatedWorldToClipNoJitter = view.translatedWorldToClip;
+    view.clipToTranslatedWorldNoJitter = view.clipToTranslatedWorld;
     view.frustum = frustum.Value();
     view.renderSize = desc.renderSize;
     view.bufferSize = desc.bufferSize;
     view.viewRectMin = desc.viewRectMin;
+    const bool native = desc.outputSize.x == 0 && desc.outputSize.y == 0;
+    view.outputRectMin = native ? desc.viewRectMin : desc.outputRectMin;
+    view.outputSize = native ? desc.renderSize : desc.outputSize;
+    view.frameIndex = desc.frameIndex;
     view.time = desc.time;
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
@@ -203,34 +215,48 @@ void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
            static_cast<float>(value.z - static_cast<double>(high.z))};
 }
 
+shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
+    shader::ShaderFloat4x4 result;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            result.m[row][column] = static_cast<float>(matrix.At(row, column));
+        }
+    }
+
+    return result;
+}
+
 void FillViewConstants(const RenderView& current, const RenderView& previous, uint64 frame,
                        ViewConstants& out) noexcept {
-    out.translatedWorldToClip = ToShader(current.translatedWorldToClip);
-    out.translatedWorldToClipNoJitter = out.translatedWorldToClip;
-    out.clipToTranslatedWorld = ToShader(current.clipToTranslatedWorld);
-    out.translatedWorldToView = ToShader(current.translatedWorldToView);
-    out.viewToTranslatedWorld = ToShader(current.viewToTranslatedWorld);
+    out.translatedWorldToClip = ToShaderMatrix(current.translatedWorldToClip);
+    out.translatedWorldToClipNoJitter = ToShaderMatrix(current.translatedWorldToClipNoJitter);
+    out.clipToTranslatedWorld = ToShaderMatrix(current.clipToTranslatedWorld);
+    out.translatedWorldToView = ToShaderMatrix(current.translatedWorldToView);
+    out.viewToTranslatedWorld = ToShaderMatrix(current.viewToTranslatedWorld);
     out.translatedWorldToCameraView = out.translatedWorldToView;
     out.cameraViewToTranslatedWorld = out.viewToTranslatedWorld;
-    out.viewToClip = ToShader(current.viewToClip);
-    out.clipToView = ToShader(current.clipToView);
+    out.viewToClip = ToShaderMatrix(current.viewToClip);
+    out.clipToView = ToShaderMatrix(current.clipToView);
 
-    out.prevTranslatedWorldToClip = ToShader(previous.translatedWorldToClip);
-    out.prevTranslatedWorldToClipNoJitter = out.prevTranslatedWorldToClip;
-    out.prevClipToTranslatedWorld = ToShader(previous.clipToTranslatedWorld);
-    out.prevTranslatedWorldToView = ToShader(previous.translatedWorldToView);
-    out.prevViewToTranslatedWorld = ToShader(previous.viewToTranslatedWorld);
+    out.prevTranslatedWorldToClip = ToShaderMatrix(previous.translatedWorldToClip);
+    out.prevTranslatedWorldToClipNoJitter = ToShaderMatrix(previous.translatedWorldToClipNoJitter);
+    out.prevClipToTranslatedWorld = ToShaderMatrix(previous.clipToTranslatedWorld);
+    out.prevTranslatedWorldToView = ToShaderMatrix(previous.translatedWorldToView);
+    out.prevViewToTranslatedWorld = ToShaderMatrix(previous.viewToTranslatedWorld);
     out.prevTranslatedWorldToCameraView = out.prevTranslatedWorldToView;
     out.prevCameraViewToTranslatedWorld = out.prevViewToTranslatedWorld;
-    out.prevViewToClip = ToShader(previous.viewToClip);
-    out.prevClipToView = ToShader(previous.clipToView);
+    out.prevViewToClip = ToShaderMatrix(previous.viewToClip);
+    out.prevClipToView = ToShaderMatrix(previous.clipToView);
 
     out.tanAndInvTanHalfFov = TanAndInvTan(current);
     out.prevTanAndInvTanHalfFov = TanAndInvTan(previous);
     // 1인칭 기능 전에는 장면 값과 같다(UE GetFirstPersonTanAndInvTanHalfFOV 기본).
     out.firstPersonTanAndInvTanHalfFov = out.tanAndInvTanHalfFov;
     out.prevFirstPersonTanAndInvTanHalfFov = out.prevTanAndInvTanHalfFov;
-    out.temporalAaParams = {0.0f, 1.0f, 0.0f, 0.0f};
+    // UE TemporalAAParams(번호, 길이, jitter x·y 픽셀 — SceneRendering.cpp:1903)다.
+    out.temporalAaParams = {static_cast<float>(current.temporalSampleIndex),
+                            static_cast<float>(current.temporalSampleCount),
+                            current.temporalJitter.x, current.temporalJitter.y};
 
     SplitDoubleFloat(current.cameraLocation, out.cameraPositionHigh, out.cameraPositionLow);
     SplitDoubleFloat(previous.cameraLocation, out.prevCameraPositionHigh,
@@ -249,7 +275,10 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.prevFieldOfView = FieldOfView(previous);
     out.firstPersonFieldOfView = out.fieldOfView;
     out.prevFirstPersonFieldOfView = out.prevFieldOfView;
-    out.resolutionFraction = {1.0f, 1.0f};
+    // render ÷ 출력 크기다(UE ResolutionFractionAndInv의 비율 — 29.8·29.9절).
+    out.resolutionFraction = {
+        static_cast<float>(current.renderSize.x) / static_cast<float>(current.outputSize.x),
+        static_cast<float>(current.renderSize.y) / static_cast<float>(current.outputSize.y)};
 
     out.time = current.time;
     out.prevTime = previous.time;
@@ -262,8 +291,14 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.oneOverPreExposure = 1.0f / current.preExposure;
     out.firstPersonScale = 1.0f;
     out.prevFirstPersonScale = 1.0f;
-    out.materialTextureMipBias = 0.0f;
-    out.materialTextureDerivativeMultiply = 1.0f;
+    // 자동 view mip bias(UE TemporalUpscale일 때만 — 29.9절)와 미분 배율 2^bias다.
+    const double mipBias = current.temporalUpsampling
+                               ? TemporalMaterialMipBias(static_cast<double>(current.renderSize.x) /
+                                                         static_cast<double>(current.outputSize.x))
+                               : 0.0;
+    out.materialTextureMipBias = static_cast<float>(mipBias);
+    out.materialTextureDerivativeMultiply =
+        static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

@@ -16,8 +16,8 @@ struct CustomDefine {
         : defineName(allocator), defineValue(allocator) {
     }
 
-    ROCKS_PROPERTY() String defineName;
-    ROCKS_PROPERTY() String defineValue;
+    ROCKS_PROPERTY(Edit, Category = "Custom Input") String defineName;
+    ROCKS_PROPERTY(Edit, Category = "Custom Input") String defineValue;
 };
 
 } // namespace rocks::material

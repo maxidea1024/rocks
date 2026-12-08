@@ -82,6 +82,16 @@ public:
     // 포함)에 단다. 빈 delegate면 뗀다(팝업은 창 경계만 지킨다).
     Result<void> SetPopupWorkArea(Element::PopupWorkArea&& provider) noexcept;
 
+    // 이 Application의 문구를 풀 해석 문맥 공급자다(Docs/Design/Localization 9.2a절). 소유하지 않는다
+    // — 공급자는 이 Application보다 오래 산다. PrepareLayout이 프레임마다 Acquire해 revision이 바뀌면
+    // 루트 호스트의 문맥을 바꾸고, 그 아래 요소가 ApplyTextContext로 다시 푼다. nullptr이면
+    // TextContextProviderScope로 설치한 기본 공급자를 쓰고, 그것도 없으면 문맥이 없다(묶인 레이블이
+    // 있으면 Fatal — 공급자 없는 호스트는 없다, Localization 8.3절).
+    //
+    // 사용 예:
+    //   app.SetTextContextProvider(&textService);
+    void SetTextContextProvider(TextContextProvider* provider) noexcept;
+
     // 창의 텍스트 입력 서비스다(Docs/Design/UiToolkit 19.2절). 창 호스트가 한 번 부르고,
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
     // 표지 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
@@ -660,6 +670,9 @@ private:
                                    const SharedPtr<Element>& scope) noexcept;
     // 스타일이 바뀌었으면 테마 revision을 올리고 트리 전체 측정을 다시 하게 한다.
     void SyncStyleRevision() noexcept;
+    // 공급자(없으면 기본 공급자)의 문맥을 호스트에 옮긴다(revision이 바뀐 때만).
+    void SyncTextContext() noexcept;
+    TextContextProvider* textProvider_ = nullptr;
     SharedPtr<StyleRegistry> styles_;
     uint64 styleRevision_ = 0;
     ClockFunction clock_;

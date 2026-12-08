@@ -141,12 +141,12 @@ constexpr StringView Program = R"(class Driver : CallTarget {
 }
 
 fn Labelled(t: CallTarget): bool {
-    return t.Label == "hi" && t.Same(t, t);
+    return t.Label == "hi" && t.Total() >= 0;
 }
 
 fn IsChild(t: CallTarget): bool {
     if (let child = t as? CallTargetChild) {
-        return child.Same(child, child);
+        return child.Total() >= 0;
     }
 
     return false;

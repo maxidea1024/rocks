@@ -58,3 +58,5 @@
 - [26. RS3 설계(그림자)](26-RS3Design.ko.md)
 - [27. RS4 설계(2단계 occlusion·GPU 인스턴스 culling·간접 draw)](27-RS4Design.ko.md)
 - [28. RS5 설계(투명·하늘·안개)](28-RS5Design.ko.md)
+- [29. RS6 설계(후처리 사슬 1차)](29-RS6Design.ko.md)
+- [30. RS7 설계(G0 기준 조명)](30-RS7Design.ko.md)

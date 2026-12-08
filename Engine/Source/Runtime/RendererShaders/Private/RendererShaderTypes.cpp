@@ -1,6 +1,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -26,7 +27,17 @@ constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.r
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
+constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
+constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
+constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
+constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
+constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
+constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
+constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
+constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
+constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
+constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -396,6 +407,33 @@ constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
     MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
                                 "SkyAerialPerspectiveVolumeCompute");
 
+// sky light capture CS 넷(30.2절 RS7a1 — 정점 입력 축·퍼뮤테이션 없음, 모든 형식)이다. capture는
+// SkyAtmosphere·Fog 상수(capture 위치 값)와 대기 LUT를, 축소·필터·SH는 cube 원본과 대상을 쓴다.
+constexpr shader::ShaderParameterLayout SkyLightCaptureLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightPassConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyLightCaptureCompute(shader::ShaderTypeName name,
+                                                            StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SkyLightCaptureSource, entry, shader::ShaderStageCompute,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyLightCaptureLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyCaptureComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCaptureComputeType, "SkyCaptureCompute");
+constexpr shader::ShaderTypeDesc SkyCubeDownsampleComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
+constexpr shader::ShaderTypeDesc SkyCubeFilterComputeDesc =
+    MakeSkyLightCaptureCompute(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
+constexpr shader::ShaderTypeDesc SkyIrradianceComputeDesc =
+    MakeSkyLightCaptureCompute(SkyIrradianceComputeType, "SkyIrradianceCompute");
+
 constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -410,6 +448,65 @@ constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
+
+// 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
+constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
+    shader::ShaderParameterLayoutOf<EyeAdaptationConstants>()};
+constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
+    shader::ShaderParameterLayoutOf<CombineLutConstants>()};
+constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostTonemapConstants>()};
+constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>()};
+constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
+    shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
+constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
+constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
+constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
+    shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakePostChainType(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
+                  Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
+    MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
+                      shader::ShaderStageCompute, PostHistogramLayouts);
+constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
+    MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
+                      shader::ShaderStageCompute, EyeAdaptationLayouts);
+constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
+    MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
+                      shader::ShaderStageCompute, CombineLutLayouts);
+constexpr shader::ShaderTypeDesc PostTonemapPixelDesc =
+    MakePostChainType(PostTonemapPixelType, PostTonemapSource, "PostTonemapPixel",
+                      shader::ShaderStagePixel, PostTonemapLayouts);
+constexpr shader::ShaderTypeDesc BloomDownsampleComputeDesc =
+    MakePostChainType(BloomDownsampleComputeType, BloomDownsampleSource, "BloomDownsampleCompute",
+                      shader::ShaderStageCompute, BloomDownsampleLayouts);
+constexpr shader::ShaderTypeDesc BloomBlurComputeDesc =
+    MakePostChainType(BloomBlurComputeType, BloomBlurSource, "BloomBlurCompute",
+                      shader::ShaderStageCompute, BloomBlurLayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAAUpsampleComputeDesc = MakePostChainType(
+    PostTemporalAAUpsampleComputeType, PostTemporalAASource, "PostTemporalAAUpsampleCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAAMainComputeDesc = MakePostChainType(
+    PostTemporalAAMainComputeType, PostTemporalAASource, "PostTemporalAAMainCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
+constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
+    PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
+constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
+    MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
+                      shader::ShaderStagePixel, PostUpscaleLayouts);
 
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
@@ -437,6 +534,20 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &SkyCaptureComputeDesc,
+                                                   &SkyCubeDownsampleComputeDesc,
+                                                   &SkyCubeFilterComputeDesc,
+                                                   &SkyIrradianceComputeDesc,
+                                                   &PostHistogramComputeDesc,
+                                                   &EyeAdaptationComputeDesc,
+                                                   &CombineLutComputeDesc,
+                                                   &PostTonemapPixelDesc,
+                                                   &BloomDownsampleComputeDesc,
+                                                   &BloomBlurComputeDesc,
+                                                   &PostFxaaPixelDesc,
+                                                   &PostUpscalePixelDesc,
+                                                   &PostTemporalAAUpsampleComputeDesc,
+                                                   &PostTemporalAAMainComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -451,23 +562,6 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 } // namespace
 
-material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
-    switch (format.capabilityTier) {
-    case shader::ShaderCapabilityTier::Mobile:
-        return material::MaterialCapabilityTier::Mobile;
-    case shader::ShaderCapabilityTier::Sm5:
-        return material::MaterialCapabilityTier::Sm5;
-    case shader::ShaderCapabilityTier::Sm6:
-        return material::MaterialCapabilityTier::Sm6;
-    }
-
-    // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
-    Log::Error(LogRendererShaders, "Shader format {Format} has an unknown capability tier {Tier}",
-               format.FormatId(), static_cast<uint32>(format.capabilityTier));
-    return material::MaterialCapabilityTier::Mobile;
-}
-
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
@@ -481,7 +575,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(MaterialCapabilityTierOf(format)) >=
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
            static_cast<uint8>(traits.minimumTier);
 }
 

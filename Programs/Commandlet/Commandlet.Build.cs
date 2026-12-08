@@ -32,7 +32,7 @@ public sealed class CommandletHost : ModuleRules
         // (Docs/Design/AssetSystem section 12.12).
         // MeshTools and AnimationTools (Developer): the static mesh, skeletal mesh and animation clip cook processors and the animation
         // Build dependency hook (Docs/Design/MeshAnimationAssets section 13.1 item 1).
-        // Collision: owns the Engine.json Collision section (Docs/Design/CollisionData.ko.md section 3); a program that reads the engine config
+        // Collision: owns the Engine.json5 Collision section (Docs/Design/CollisionData.ko.md section 3); a program that reads the engine config
         // must register every section's settings struct (an unknown section is a config error), as Sandbox does.
         // Cooker module set (Docs/Design/BuildTargets section 3.10, BS10 item 1 and 4): the engine Runtime and ClientOnly modules that the engine
         // repository shipping target (Sandbox, Release) links, so their module lifetime objects register the same shader types in the cooker as in
@@ -41,7 +41,7 @@ public sealed class CommandletHost : ModuleRules
         // AudioAssets is an asset type module of asset commands and AudioTools registers the SoundClipImporter (Docs/Design/AudioSystem section
         // 3.36.3). SoundGraph is the SoundGraph asset type module and SoundGraphTools its cook processor (section 3.57.18). CurveAssets is an asset type module and CurveAssetTools registers the five curve asset importers and the curve table cook
         // processor (Docs/Design/CurveAssets sections 5.1 and 5.3); CurveAtlas is the color curve atlas texture class and CurveAtlasTools its type hooks
-        // (bake on asset-set, asset-new and package open — section 4.3). LevelAssets is the level package asset type module and LevelAssetsEditor its type hooks and cook processor (Docs/Design/LevelPackage sections 2.4 and 4.1). Audio, AudioMiniaudio, AudioOpus and EngineAudio come from the Sandbox audio modes (sections 3.34.5, 3.35.11 and 3.37.1);
+        // (bake on asset-set, asset-new and package open — section 4.3). LevelAssets is the level package asset type module and LevelAssetsEditor its type hooks and cook processor (Docs/Design/LevelPackage sections 2.4 and 4.1). Prefab is the prefab asset type module (its type hooks) and PrefabEditor its cook processor that rejects prefabs until the PF8 flattening (Docs/Design/Prefab section 11.4). Audio, AudioMiniaudio, AudioOpus and EngineAudio come from the Sandbox audio modes (sections 3.34.5, 3.35.11 and 3.37.1);
         // without the AudioOutputBackendRegistry and AudioDecoderRegistry host services their module lifetime objects stay idle in the cooker. WorldIntegration (with Mesh
         // and Material) comes from the Sandbox texture render cache (Docs/Design/RenderBase section 18.5 item 8).
         // SplashScreen comes from the Sandbox window mode (Docs/Design/SplashScreen); it registers no shader types and only shows a window when a
@@ -54,7 +54,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "WorldIntegration", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer"]
     };
 }

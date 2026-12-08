@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct SkyAtmosphereLightDiskLuminanceProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 lightIndex {};
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate", Min = 0, Max = 1) int32 lightIndex {};
 };
 
 } // namespace rocks::material

@@ -1,5 +1,6 @@
 #include "GraphInternal.h"
 #include <Core/Text/NamePool.h>
+#include <Object/ExternalFieldOps.h>
 #include <ObjectSerialization/StructRecord.h>
 
 // 독립 struct Record다(Docs/Design/ReflectionExtensions.ko.md 26절). 저장은 합성 struct 필드 하나의
@@ -26,14 +27,16 @@ FieldSchema ValueField(const TypeSchema& schema) noexcept {
     return field;
 }
 
-// 담을 수 있는 struct lease인지 본다(InstancedStruct 담기 조건과 위치 깊이 0의 깊이 합).
+// 담을 수 있는 struct lease인지 본다(InstancedStruct 담기 조건과 위치 깊이 0의 깊이 합). 자기
+// 참조 struct(XF10c)는 받는다 — 값 루트라 데이터 깊이 ≤ MaxStructDepth면 된다(저장은 값을 보고,
+// 읽기는 Record 스택 한도가 막는다).
 Result<void> CheckStandaloneStruct(const TypeLease& type) noexcept {
     if (!type.IsValid() || type.Kind() != TypeKind::Struct) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const StructView view = type.Struct();
-    if (auto allowed = detail::CheckInstancedStructContent(view); !allowed) {
+    if (auto allowed = detail::CheckInstancedStructContent(view, true); !allowed) {
         return allowed;
     }
 
@@ -127,12 +130,12 @@ protected:
         }
 
         if (expectation.schemaType != Guid{}) {
-            auto expected = registry_.AcquireRegisteredType(access_, expectation.schemaType);
+            auto expected = registry_.AcquireReferenceTargetType(access_, expectation.schemaType);
             if (!expected) {
                 return Result<void>::Failure(expected.Error());
             }
 
-            if (!actual.Value().IsNativeA(expected.Value().Ops().nativeType)) {
+            if (!actual.Value().SatisfiesReference(expected.Value())) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
         }
@@ -175,7 +178,7 @@ public:
         : FieldDecodeContext(options.decodePolicy, options.hooks, ReferenceWire),
           allocator_(allocator), types_(types), pool_(names), budget_(budget), options_(options),
           records_(records), validate_(validate), scratch_(allocator, budget),
-          observation_(allocator, budget, false) {
+          observation_(allocator, budget, false), skippedMigrations_(allocator) {
         SetObject(type, 0);
         SetRecording(validate);
     }
@@ -310,17 +313,19 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
+        // 건너뛰는 값(skippedFlags)의 결과는 2단계가 소비하지 않으므로 기록이 아니라 이 문맥 동안만
+        // 사는 보관에 둔다(검증 decode가 그 view를 읽는다).
+        Array<StoredStructMigration>& kept = Skipping() ? skippedMigrations_ : records_.migrations;
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
         stored.bytes = Move(migrated.Value());
-        if (!records_.migrations.TryPushBack(Move(stored))) {
+        if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
-        return Result<Span<const uint8>>::Success(
-            records_.migrations[records_.migrations.Size() - 1].bytes.View());
+        return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -409,10 +414,15 @@ public:
         return Result<TypeId>::Success(nulled ? TypeId{} : stored);
     }
 
-    // 1단계 Spend는 2단계 몫까지 두 배를 청구한다(그래프 1단계와 같다). 2단계는 청구하지 않는다.
+    // 1단계 Spend는 2단계 몫까지 두 배를 청구한다(그래프 1단계와 같다 — 건너뛰는 값은 한 배).
+    // 2단계는 청구하지 않는다.
     Result<void> Spend(uint64 work) noexcept override {
         if (!validate_) {
             return Result<void>::Success();
+        }
+
+        if (Skipping()) {
+            return Charge(work);
         }
 
         uint64 doubled = 0;
@@ -424,7 +434,7 @@ public:
     }
 
     Result<void> ReserveApply(uint64 work) noexcept override {
-        return validate_ ? Charge(work) : Result<void>::Success();
+        return validate_ && !Skipping() ? Charge(work) : Result<void>::Success();
     }
 
     Allocator& Scratch() noexcept override {
@@ -526,6 +536,8 @@ private:
     usize name_ = 0;
     usize class_ = 0;
     uint64 charged_ = 0;
+    // 건너뛰는 값의 struct 마이그레이션 결과다(2단계 기록이 아니다).
+    Array<StoredStructMigration> skippedMigrations_;
 };
 
 // 옵션 검사다. 한도는 값 하나라 노드·외부 참조 한도를 보지 않는다. 값을 바꾸거나 모르는 내용을
@@ -538,6 +550,11 @@ Result<void> CheckOptions(const StructRecordOptions& options, bool load) noexcep
     if (load && !options.hooks &&
         (options.decodePolicy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
          options.decodePolicy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 건너뛰기(skippedFlags)와 제외·포함 필터는 겹치지 않아야 한다(그래프 로드와 같다).
+    if (load && DecodeFlagsOverlap(options.decodePolicy)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -575,6 +592,13 @@ Result<Array<uint8>> SaveStructRecord(Allocator& allocator, ObjectRegistry& regi
 
     if (auto checked = CheckStandaloneStruct(type); !checked) {
         return Result<Array<uint8>>::Failure(checked.Error());
+    }
+
+    // 자기 참조 struct 값의 데이터 깊이(ExternalFieldStorage XF-D31·XF-D32 — 경로가 지킨 값이면
+    // 넘지 않는다, 함수표로 직접 만든 값은 여기서 CapacityExceeded다).
+    if (detail::ErasedStructDataDepth(type.Struct().StructOps(), value, MaxStructDepth) >
+        MaxStructDepth) {
+        return Result<Array<uint8>>::Failure(ErrorCode::CapacityExceeded);
     }
 
     if (auto checked = CheckOptions(options, false); !checked) {

@@ -1,0 +1,90 @@
+// 후처리 tone map이다(엔진 셰이더 타입 PostTonemapPixel — Docs/Design/Renderer 29.4절 RS6a·29.8절 RS6c, UE
+// PostProcessTonemap.usf TonemapCommonPS의 기본 경로). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다
+// SceneColor를 Load하고(sharpen이 있으면 이웃 넷으로 UE USE_SHARPEN 식) 선형 = max(장면 + bloom, 0) × (1 ÷ preExposure ×
+// 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다. 양자화 dither는 sRGB 부호화 값에 UE 삼각 grain ÷ 255를
+// 더한다. 출력은 LDR 중간(RGBA8Unorm)이면 부호화 값, 표시 대상(sRGB view)이면 선형 값이다. 알파는 1이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostTonemapConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> SceneColor;
+Texture2D<float4> Exposure;
+Texture3D<float4> CombinedLut;
+Texture2D<float4> Bloom;
+
+// UE GrainFromUV 해시 상수다.
+static const float PostGrainRowScale = 543.31;
+static const float PostGrainHashScale = 493013.0;
+
+float3 PostLoadScene(int2 texel, int2 rectMin, int2 rectMax) {
+    return SceneColor.Load(int3(clamp(texel, rectMin, rectMax), 0)).rgb;
+}
+
+// UE USE_SHARPEN: 색 += (이웃 합 − 4 × 색) × (−mask × sharpen ÷ 6), mask = saturate(1 − 노출 배율 × max|ΔY|).
+float3 PostSharpen(float3 center, int2 texel, int2 rectMin, int2 rectMax, float exposureScale) {
+    const float3 c1 = PostLoadScene(texel + int2(-1, 0), rectMin, rectMax);
+    const float3 c2 = PostLoadScene(texel + int2(1, 0), rectMin, rectMax);
+    const float3 c3 = PostLoadScene(texel + int2(0, -1), rectMin, rectMax);
+    const float3 c4 = PostLoadScene(texel + int2(0, 1), rectMin, rectMax);
+    const float a0 = dot(center, PostLuminanceWeights);
+    const float4 neighbors = float4(dot(c1, PostLuminanceWeights), dot(c2, PostLuminanceWeights),
+                                    dot(c3, PostLuminanceWeights), dot(c4, PostLuminanceWeights));
+    const float4 delta = abs(a0 - neighbors);
+    const float hdrEdge = exposureScale * max(max(delta.x, delta.y), max(delta.z, delta.w));
+    const float edgeMask = saturate(1.0 - hdrEdge);
+    const float lerpFactor = -edgeMask * PostTonemap.finish.x;
+    return center + ((c1 + c2 + c3 + c4) - center * 4.0) * lerpFactor;
+}
+
+// UE 삼각 grain([−1, 1]): g = frac(sin(u + v × 543.31) × 493013), s = sign(2g − 1), s − s × sqrt(saturate(1 − |2g − 1|)).
+float PostTriangularGrain(float2 grainUv) {
+    const float uniformGrain = frac(sin(grainUv.x + grainUv.y * PostGrainRowScale) * PostGrainHashScale);
+    const float signedGrain = uniformGrain * 2.0 - 1.0;
+    const float grainSign = sign(signedGrain);
+    return grainSign - grainSign * sqrt(saturate(1.0 - abs(signedGrain)));
+}
+
+float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 local = int2(position.xy) - PostTonemap.rect.zw;
+    const int2 rectMin = PostTonemap.rect.xy;
+    const int2 rectMax = rectMin + int2(PostTonemap.grain.zw) - 1;
+    const int2 texel = local + rectMin;
+    const float exposure = Exposure.Load(int3(0, 0, 0)).x;
+    const float exposureScale = PostTonemap.outputScale.w * exposure;
+    float3 scene = SceneColor.Load(int3(texel, 0)).rgb;
+    if (PostTonemap.finish.x > 0.0) {
+        scene = PostSharpen(scene, texel, rectMin, rectMax, exposureScale);
+    }
+
+    // UE ScreenPos([−1, 1]) → VignetteSpace(가로세로 비와 무관하게 모서리가 같은 원 위).
+    const float2 screen = (float2(local) + 0.5) * PostTonemap.outputScale.xy * 2.0 - 1.0;
+    const float vignette = PostVignetteMask(screen * PostTonemap.vignette.xy, PostTonemap.outputScale.z);
+    // bloom(29.7절 RS6b): view UV에서 안쪽 경계 clamp bilinear, 장면과 같은 노출·vignette(UE TonemapCommonPS).
+    float3 bloom = float3(0.0, 0.0, 0.0);
+    if (PostTonemap.bloom.z > 0.5) {
+        const float2 viewUv = (float2(local) + 0.5) * PostTonemap.outputScale.xy;
+        bloom = PostSampleClamped(Bloom, PostTonemap.bloom.xy, viewUv).rgb;
+    }
+
+    // 음수는 bloom을 더한 합에서 0으로 자른다(UE는 LinToLog saturate에서 0 — 29.8절).
+    const float3 linearColor = max(scene + bloom, 0.0) * (exposureScale * vignette);
+    const uint lutSize = (uint)PostTonemap.vignette.z;
+    const float3 encoded = PostLinToLog(linearColor + PostLogToLin(float3(0.0, 0.0, 0.0)));
+    const float3 uvw = encoded * ((float(lutSize) - 1.0) / float(lutSize)) + 0.5 / float(lutSize);
+    const float3 display = PostSampleLut3D(CombinedLut, lutSize, uvw).rgb;
+    const bool writeEncoded = PostTonemap.vignette.w > 0.5;
+    const float dither = PostTonemap.finish.y;
+    if (dither <= 0.0 && !writeEncoded) {
+        return float4(display, 1.0);
+    }
+
+    // 양자화 dither(29.8절): grain UV = SceneColor 텍스처 UV + GrainRandomFull(UE TonemapCommonVS GrainUV.zw).
+    float3 device = LinearToSrgb(display);
+    if (dither > 0.0) {
+        const float2 grainUv = (float2(texel) + 0.5) * PostTonemap.grain.xy + PostTonemap.finish.zw;
+        device += PostTriangularGrain(grainUv) * dither;
+    }
+
+    return float4(writeEncoded ? device : SrgbToLinear(saturate(device)), 1.0);
+}

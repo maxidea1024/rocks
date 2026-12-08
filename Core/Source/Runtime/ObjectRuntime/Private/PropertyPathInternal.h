@@ -68,6 +68,12 @@ struct PathRunner {
         cursor.fillFromGetter_ = false;
     }
 
+    // 기록 값의 되쓰기로 표시한다(undo 참조 기록 — 쓰기 검증이 ReadOnly를 막지 않는다,
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절).
+    static void AcceptRestoreWrites(PathCursor& cursor) noexcept {
+        cursor.restoreWrites_ = true;
+    }
+
     // PathPrepareReference의 출력 자리를 건다(리플렉션 B9i3c2).
     static void BindReference(PathCursor& cursor, PreparedReference& out) noexcept {
         cursor.reference_ = &out;
@@ -107,6 +113,11 @@ struct PathRunner {
     // (Docs/Design/CurveData/README.ko.md 9.1절 — 공개 경로 연산 진입점만 켠다).
     static void RedirectHooks(PathCursor& cursor) noexcept {
         cursor.redirectHooks_ = true;
+    }
+
+    // 검증(5·6단계)을 마치면 Borrow·쓰기 없이 돌아오게 한다(PathCheckWrite).
+    static void CheckOnly(PathCursor& cursor) noexcept {
+        cursor.checkOnly_ = true;
     }
 
     // Run의 끝 단계가 Set 원소(키 단계)였는지다.

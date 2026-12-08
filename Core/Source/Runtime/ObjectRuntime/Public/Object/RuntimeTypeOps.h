@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/PlacementNew.h>
 #include <Object/ReferenceLayout.h>
 #include <Base/TypeTraits.h>
@@ -18,6 +19,13 @@ namespace rocks {
 
 class ConstructionContext;
 class SubobjectDefaultsContext;
+
+// 런타임 참조 칸이 없다는 표지다(RuntimeFieldOps·RuntimeSubobjectOps::referenceSlot — Docs/Design/
+// ExternalFieldStorage.ko.md XF11).
+inline constexpr uint32 NoReferenceSlot = NumericLimits<uint32>::Max();
+// 손 함수표 타입 하나가 가질 수 있는 런타임 참조 칸 수의 상한이다(XF-D33 — 칸은 지금 선언
+// subobject 소유 필드만 쓴다, MaxClassSubobjects와 같다).
+inline constexpr uint32 MaxReferenceSlots = 256;
 class DelegateHandle;
 struct FrameLayout;
 class ArchiveWriter;
@@ -147,21 +155,28 @@ struct FieldWriteBinding {
 // 필드 쓰기의 실제 대상이다. actual은 대상 객체 스키마의 그 필드, effectiveFlags는 전파된 유효
 // 플래그(최상위 필드면 필드 플래그 — B6 경로 쓰기는 바깥 ReadOnly를 전파한다), actualEnum은 그
 // 필드의 등록된 enum 스키마(원소 모드면 원소 enum — TypeLease::FieldEnum이 돌려주는 값),
-// sourceExpectedNative·targetExpectedNative는 원본·대상 스키마의 참조 기대 타입 native 키(0이면
-// Object), referenced는 non-null 참조 값의 대상 타입 lease, element는 원소 모드다: 배열 필드의 원소
-// 하나나 Map 필드의 값 하나(Map은 리플렉션 B9f3)를 쓰며, actual은 Array·Map이어야 하고 binding을
-// actual->element와 대조한다. null 참조는 단일 참조·ObjectRefArray 원소 모두 받는다(B5 — 원소 null
-// 허용). null 판정은 ObjectHandle::IsNull이다(registry 0 또는 generation 0인 비정규 null도 null —
-// 쓰는 쪽이 ObjectHandle{}로 정규화한다, 7.1절). lease는 호출자가 얻어 쓰기 완료까지 쥔다.
+// sourceExpected·targetExpected는 원본·대상 스키마의 참조 기대 타입 lease(null이면 Object — 클래스
+// 또는 interface, ScriptRuntime 09-EI2f10 f10-D2), referenced는 non-null 참조 값의 대상 타입 lease,
+// element는 원소 모드다: 배열 필드의 원소 하나나 Map 필드의 값 하나(Map은 리플렉션 B9f3)를 쓰며,
+// actual은 Array·Map이어야 하고 binding을 actual->element와 대조한다. null 참조는 단일
+// 참조·ObjectRefArray 원소 모두 받는다(B5 — 원소 null 허용). null 판정은
+// ObjectHandle::IsNull이다(registry 0 또는 generation 0인 비정규 null도 null — 쓰는 쪽이
+// ObjectHandle{}로 정규화한다, 7.1절). lease는 호출자가 얻어 쓰기 완료까지 쥔다.
 struct FieldWriteTarget {
     const FieldSchema* actual = nullptr;
     uint32 effectiveFlags = 0;
     const EnumSchema* actualEnum = nullptr;
-    const void* sourceExpectedNative = nullptr;
-    const void* targetExpectedNative = nullptr;
+    const TypeLease* sourceExpected = nullptr;
+    const TypeLease* targetExpected = nullptr;
     const TypeLease* referenced = nullptr;
     bool element = false;
 };
+
+// 원본·대상 스키마의 참조 기대 타입 lease가 값과 무관하게 어긋나는지다(사전 거부 — ScriptRuntime
+// 09-EI2f10 f10-D2): 둘 다 클래스면 native 키가 다를 때, 둘 다 interface면 Id가 다를 때 참이다.
+// 한쪽이 null(Object)이거나 종류가 섞이면 거짓(값마다 SatisfiesReference로 본다).
+ROCKS_OBJECTRUNTIME_API bool ExpectedReferencesDiffer(const TypeLease* source,
+                                                      const TypeLease* target) noexcept;
 
 // 필드 쓰기 검증의 한 곳이다(Docs/Design/ReflectionFoundations.ko.md 3.6·5.6·6.4절).
 // FieldWriteOperation과 경로 쓰기(B6)가 같이 쓴다. lease를 얻지 않는 순수 검사이며 오류 순서는 값
@@ -505,6 +520,11 @@ struct RuntimeFieldOps {
     // 표와 그 context의 수명은 host가 이 함수표의 revision이 retire될 때까지 지킨다(module lease와
     // 같은 규칙 — 등록은 표를 복사하지 않는다).
     const RuntimeExternalFieldOps* external = nullptr;
+    // 런타임 참조 칸 번호다(Docs/Design/ExternalFieldStorage.ko.md XF-D35 — 칸 필드는
+    // MakeReferenceSlotFieldOps가 만든다, 그 밖 필드는 NoReferenceSlot). 칸 필드는 ObjectReference
+    // 단일 값이고 번호는 그 타입의 referenceSlotCount보다 작으며 칸마다 필드 하나다(등록
+    // InvalidArgument).
+    uint32 referenceSlot = NoReferenceSlot;
 
     // 칸을 이 함수표를 self로 넘겨 부른다(칸이 비었으면 InvalidArgument — 호출자 편의).
     Result<void> Read(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -567,6 +587,9 @@ struct RuntimeStructFieldOps {
     // Map 멤버의 키가 Enum일 때 키 enum의 NativeTypeKey다(리플렉션 B9f2 — RuntimeFieldOps::
     // keyNativeType과 같은 규칙, 그 밖은 nullptr). 생성 코드는 detail::StructFieldOps가 채운다.
     const void* keyNativeType = nullptr;
+    // thunk 문맥이다(Docs/Design/ExternalFieldStorage.ko.md XF-D25 — 런타임 struct 멤버는 배치
+    // 주소: 값이 없는 검증 decode가 멤버를 찾는다). 생성 코드는 null이다.
+    const void* context = nullptr;
 };
 
 // struct의 옛 버전 Record를 현재 버전으로 올린다(ObjectGraphMigration과 같은 계약 — 전달
@@ -993,9 +1016,12 @@ struct RuntimeEventOps {
 // 펼친 표). field는 소유 객체 안 소유 필드(ObjectRef<T>)의 주소를 돌려준다 — ObjectRuntime이 소유
 // 타입을 모른 채 배선하고(ConstructionContext::CreateDeclaredSubobjects), 기본값 덮기 문맥이 멤버
 // 포인터를 항목에 맞춘다(SubobjectDefaultsContext::With). owner는 이 타입 또는 파생 객체여야 한다.
+// 손 함수표 타입(Sparks 클래스)은 field 대신 referenceSlot에 소유 필드인 런타임 참조 칸 번호를 둔다
+// (Docs/Design/ExternalFieldStorage.ko.md XF-D36 — 둘 중 정확히 하나, 칸이면 field는 null).
 struct RuntimeSubobjectOps {
     Guid id;
     void* (*field)(Object& owner) noexcept = nullptr;
+    uint32 referenceSlot = NoReferenceSlot;
 };
 
 // 생성·추적·소멸 콜백은 noexcept이며 Registry 잠금 밖에서 실행된다.
@@ -1095,7 +1121,54 @@ struct RuntimeTypeOps {
     // 필드가 없는 클래스도 둘 수 있다(필드 없는 스크립트 클래스의 VM instance). 위반은 등록
     // InvalidArgument다.
     RuntimeExternalInstanceOps externalInstance{};
+    // 런타임 참조 칸 수다(Docs/Design/ExternalFieldStorage.ko.md XF-D33 — 기반 사슬 칸 포함, 기본
+    // 0). 손 함수표 타입(Sparks 클래스)이 native 크기 뒤에 강한 ObjectRef 칸을 붙인다: Registry가
+    // 칸을 저장소 꼬리(detail::ReferenceSlotStart)에 두고 native 생성자 직후 null로 채우며, trace·
+    // GC 표식·참조 위치 표가 ops.trace 뒤 칸을 방문한다. 칸이 있으면 hasStrongReferences가
+    // 참이어야 하고 MaxReferenceSlots 이하다. 칸이 있는 기반의 파생은 size·alignment를 바꾸지 않고
+    // 칸 수는 기반 이상이다(칸 k의 위치가 사슬 안에서 하나다). 위반은 등록 InvalidArgument
+    // (상한은 CapacityExceeded)다.
+    uint32 referenceSlotCount = 0;
 };
+
+namespace detail {
+
+// 런타임 참조 칸 하나의 저장 형식이다(handle 하나 — standard-layout ObjectRef<Object>).
+inline constexpr usize ReferenceSlotSize = sizeof(ObjectHandle);
+inline constexpr usize ReferenceSlotAlignment = alignof(ObjectHandle);
+
+// 저장소 시작에서 첫 런타임 참조 칸까지의 거리다(XF-D33 — native 크기를 칸 정렬로 올린다).
+inline usize ReferenceSlotStart(const RuntimeTypeOps& ops) noexcept {
+    return (ops.size + ReferenceSlotAlignment - 1) & ~(ReferenceSlotAlignment - 1);
+}
+
+// 객체 저장소의 크기다(native 크기 + 런타임 참조 칸). 할당과 소유자 저장소 범위 검사가 쓴다.
+inline usize ObjectStorageSize(const RuntimeTypeOps& ops) noexcept {
+    return ops.referenceSlotCount == 0
+               ? ops.size
+               : ReferenceSlotStart(ops) + usize(ops.referenceSlotCount) * ReferenceSlotSize;
+}
+
+// 객체 저장소의 정렬이다.
+inline usize ObjectStorageAlignment(const RuntimeTypeOps& ops) noexcept {
+    return ops.referenceSlotCount != 0 && ops.alignment < ReferenceSlotAlignment
+               ? ReferenceSlotAlignment
+               : ops.alignment;
+}
+
+} // namespace detail
+
+// 런타임 참조 칸 slot을 필드 fieldId로 내보이는 함수표다(Docs/Design/ExternalFieldStorage.ko.md
+// XF-D35). read(게시 객체 — 칸 handle을 FieldValue::reference로), write·writeStaged(Registry·
+// 트랜잭션 SetReference — 대상은 스키마 기대 타입의 파생이어야 한다, 아니면 TypeMismatch),
+// encode·decode(EncodeThroughFieldValue·DecodeThroughFieldValue)를 싣고 경로 thunk는 없다. 필드
+// 스키마는 ObjectReference 단일 값이어야 한다(등록이 본다). 반환값은 값 복사로 등록에 넘긴다.
+//
+// 사용 예(Sparks 클래스의 소유 component 필드 — 칸 0):
+//   ops.fields = ...; // 그 가운데 하나가 MakeReferenceSlotFieldOps(fieldId, 0)
+//   ops.referenceSlotCount = 1;
+ROCKS_OBJECTRUNTIME_API RuntimeFieldOps MakeReferenceSlotFieldOps(Guid fieldId,
+                                                                  uint32 slot) noexcept;
 
 // noexcept T(Allocator&)가 있으면 registry allocator를 주입하고, 없으면 noexcept T()를 사용한다.
 // Abstract 메타데이터는 생성 callback 없이 등록하고 생성 시도는 Unsupported로 거부한다.

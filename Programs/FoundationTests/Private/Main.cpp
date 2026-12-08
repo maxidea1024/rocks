@@ -3,6 +3,7 @@
 #include <Core/App/ProcessCommandLine.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -68,6 +69,7 @@ static int (*destroyRequestedNegativeControl)(bool) noexcept = nullptr;
 static int (*typeConvenienceNegativeControl)(uint32) noexcept = nullptr;
 static int (*objectObserverNegativeControl)(uint32) noexcept = nullptr;
 static int (*requiredCheckNegativeControl)(uint32) noexcept = nullptr;
+static int (*objectSlotHoldNegativeControl)(uint32) noexcept = nullptr;
 
 // 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
 // probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
@@ -113,6 +115,10 @@ void RegisterObjectObserverNegativeControl(int (*function)(uint32) noexcept) noe
 
 void RegisterRequiredCheckNegativeControl(int (*function)(uint32) noexcept) noexcept {
     requiredCheckNegativeControl = function;
+}
+
+void RegisterObjectSlotHoldNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    objectSlotHoldNegativeControl = function;
 }
 
 Registration::Registration(const char* name, void (*function)()) noexcept
@@ -280,6 +286,14 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
                 return test::requiredCheckNegativeControl(
                     strcmp(control, "required-check-rollback") == 0 ? 0u : 1u);
+            } else if (strcmp(control, "object-slot-hold-registry") == 0 ||
+                       strcmp(control, "object-slot-hold-thread") == 0) {
+                if (test::objectSlotHoldNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                return test::objectSlotHoldNegativeControl(
+                    strcmp(control, "object-slot-hold-registry") == 0 ? 0u : 1u);
             } else if (strcmp(control, "hash-map-foreach-erase") == 0 ||
                        strcmp(control, "hash-map-foreach-clear") == 0 ||
                        strcmp(control, "hash-map-foreach-reset") == 0 ||
@@ -633,6 +647,10 @@ int RunRunner(launch::ApplicationContext& context) noexcept {
     }
 
     rocks::test::processModules = &context.Modules();
+    // 공급자를 건 적 없는 UI 호스트가 원문 언어로 풀게 한다(Docs/Design/Localization 9.2a절 —
+    // 시험마다 공급자를 걸지 않는다). 기본 공급자가 없는 경우를 보는 시험은 nullptr로 덮는다.
+    rocks::SourceTextContextProvider sourceText;
+    const rocks::TextContextProviderScope textContext(&sourceText);
     const int exitCode = RunTestRunner(static_cast<int>(arguments.Size() + 1), argv);
     rocks::test::processModules = nullptr;
     return exitCode;

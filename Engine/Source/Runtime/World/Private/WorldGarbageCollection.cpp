@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
@@ -148,6 +149,17 @@ void World::RequestDestroyOwned(ObjectHandle object) noexcept {
     if (!requested && requested.Error() != ErrorCode::StaleHandle &&
         requested.Error() != ErrorCode::Destroyed && requested.Error() != ErrorCode::ShuttingDown) {
         platform::Fatal("World could not request destruction of an object it owns");
+    }
+}
+
+void World::DiscardOwnedNames(ObjectHandle object) noexcept {
+    auto discarded = objects_.Discard(Access(), object);
+    if (!discarded && discarded.Error() != ErrorCode::ShuttingDown) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Could not release the names of a destroyed subtree (slot {Slot}): {Error} "
+                     "({Code}); they stay taken until the objects are reclaimed",
+                     object.slot, ErrorCodeName(discarded.Error()), DiagDestroyNameReleaseFailed);
     }
 }
 

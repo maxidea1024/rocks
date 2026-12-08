@@ -10,7 +10,7 @@ ROCKS_STRUCT()
 struct IfProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float equalsThreshold = 0.00001f;
+    ROCKS_PROPERTY(Edit, Category = "If") float equalsThreshold = 0.00001f;
 };
 
 } // namespace rocks::material

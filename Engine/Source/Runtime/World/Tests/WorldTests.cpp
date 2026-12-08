@@ -1558,7 +1558,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        // 상속 필드 수다(Actor 9·Component 3·SceneComponent 12 — 태그 31.4절·Actor 이벤트 셋
+        // 상속 필드 수다(Actor 9·Component 3·SceneComponent 14 — 태그 31.4절·Actor 이벤트 셋
         // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(), 3},
         {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
@@ -1566,7 +1566,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
         {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
         {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
-        {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(), 12},
+        {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(), 14},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

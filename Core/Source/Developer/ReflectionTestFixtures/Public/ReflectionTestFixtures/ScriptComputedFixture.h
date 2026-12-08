@@ -18,7 +18,7 @@ namespace rocks::reflection_fixture {
 inline constexpr int32 ComputedWrongContextLevel = -100;
 inline constexpr int32 ComputedOutOfMemoryLevel = -200;
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ComputedTarget : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -27,11 +27,11 @@ public:
     }
 
     // 쓰기 가능한 정수 속성이다(음수는 InvalidArgument로 거부하고 값을 둔다).
-    ROCKS_FUNCTION(Pure) int32 GetLevel() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Level") int32 GetLevel() const noexcept {
         return level;
     }
 
-    ROCKS_FUNCTION() Result<void> SetLevel(int32 value) noexcept {
+    ROCKS_FUNCTION(ScriptSetter = "Level") Result<void> SetLevel(int32 value) noexcept {
         ++setterCalls;
         if (value == ComputedWrongContextLevel) {
             return Result<void>::Failure(ErrorCode::WrongContext);
@@ -50,39 +50,39 @@ public:
     }
 
     // 쓰기 가능한 수학 미러 속성이다(void setter).
-    ROCKS_FUNCTION(Pure) Vec3d GetSpot() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Spot") Vec3d GetSpot() const noexcept {
         return spot;
     }
 
-    ROCKS_FUNCTION() void SetSpot(const Vec3d& value) noexcept {
+    ROCKS_FUNCTION(ScriptSetter = "Spot") void SetSpot(const Vec3d& value) noexcept {
         ++setterCalls;
         spot = value;
     }
 
     // 읽기 전용 속성이다(level의 두 배).
-    ROCKS_FUNCTION(Pure) int32 Doubled() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Doubled") int32 Doubled() const noexcept {
         return level * 2;
     }
 
     // 엔진 struct 속성이다(depth는 innerDepth, tag는 "computed").
-    ROCKS_FUNCTION(Pure) ScriptInner GetInner() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Nested") ScriptInner GetInner() const noexcept {
         ScriptInner made(*allocator_);
         made.depth = innerDepth;
         static_cast<void>(made.tag.TryAssign("computed"));
         return made;
     }
 
-    ROCKS_FUNCTION() void SetInner(const ScriptInner& value) noexcept {
+    ROCKS_FUNCTION(ScriptSetter = "Nested") void SetInner(const ScriptInner& value) noexcept {
         ++setterCalls;
         innerDepth = value.depth;
     }
 
     // Optional 속성이다.
-    ROCKS_FUNCTION(Pure) Optional<int32> GetMaybe() const noexcept {
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Maybe") Optional<int32> GetMaybe() const noexcept {
         return maybe;
     }
 
-    ROCKS_FUNCTION() void SetMaybe(Optional<int32> value) noexcept {
+    ROCKS_FUNCTION(ScriptSetter = "Maybe") void SetMaybe(Optional<int32> value) noexcept {
         ++setterCalls;
         maybe = value;
     }

@@ -11,9 +11,10 @@ ROCKS_STRUCT()
 struct TimeProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool ignorePause {};
-    ROCKS_PROPERTY() bool override_Period = false;
-    ROCKS_PROPERTY() float period = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Time") bool ignorePause {};
+    ROCKS_PROPERTY(Edit, Category = "Time", InlineToggle) bool override_Period = false;
+    ROCKS_PROPERTY(Edit, Category = "Time", Min = 0.0, EnableIf = "override_Period")
+    float period = 0.0f;
 };
 
 } // namespace rocks::material

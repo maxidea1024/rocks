@@ -27,6 +27,7 @@ class ConfigContext;
 namespace rocks {
 
 class ConstructionContext;
+class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
 class BodyMaterialResolver;
@@ -197,6 +198,69 @@ struct SpawnParams {
     }
 };
 
+// Actor 묶음 편입(World::AdoptActors)의 구간 하나다 — 묶음 Actor의 연속 구간이고 prefab 인스턴스
+// 하나에 해당한다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절). hook은 구간 단위로 원자적이다.
+struct ActorAdoptGroup {
+    // 이 구간의 Actor 수다(0이면 InvalidArgument).
+    uint32 actorCount = 0;
+    // 참이면 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)의 상대 Transform에
+    // 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent). shear면
+    // 편입이 Unsupported다.
+    bool hasTransform = false;
+    Transform transform;
+    // 선택 — 최상위 root를 붙일 이 World의 파괴 대기 아닌 SceneComponent다(구운 relative는 그
+    // 기준이다).
+    ObjectHandle attachParent;
+    // 선택 — 구간의 모든 Actor의 owner·instigator다(SpawnParams와 같은 검사).
+    ObjectHandle owner;
+    ObjectHandle instigator;
+    // 구간 Actor의 외부 장부 칸이다(World::BindActorLedger — 0이면 없음).
+    uint32 ledgerEntry = 0;
+};
+
+// 편입한 Actor를 넣을 Level 목록이다.
+enum class ActorAdoptList : uint8 {
+    // Level::spawnedActors(Transient — 실행 중 생성, 저장하지 않는다).
+    Spawned,
+    // Level::actors(영속 — 편집 World의 프리팹 편집 열기만).
+    Placed
+};
+
+// World::AdoptActors 실패의 세부 원인이다(같은 ErrorCode를 여러 검사가 돌려줄 때 호출자가
+// 구분한다).
+enum class ActorAdoptFailure : uint8 {
+    // 세부 원인이 없다(ErrorCode로 안다).
+    None,
+    // 구움 합성(최상위 root relative x 구간 transform)을 Transform으로 나타낼 수 없다(shear —
+    // Unsupported).
+    BakeNotRepresentable
+};
+
+// World::AdoptActors 옵션이다.
+struct ActorAdoptOptions {
+    // 넣을 Level이다(null이면 영구 Level).
+    ObjectHandle level;
+    ActorAdoptList list = ActorAdoptList::Spawned;
+    // Actor마다(묶음 순서) World 안 Entity ID다. 0이 아니고 묶음과 World에서 유일해야 한다. Actor의
+    // 저장 값 entityGuid는 바꾸지 않는다.
+    Span<const Guid> entityIds;
+    // 구간들이다(actorCount 합 = Actor 수).
+    Span<const ActorAdoptGroup> groups;
+    // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
+    ActorAdoptFailure* failureCause = nullptr;
+};
+
+// World::AdoptActors 결과다.
+struct ActorAdoption {
+    // 장부에 넣은 Actor 수다(구간 실패로 파괴된 Actor 포함).
+    uint32 actors = 0;
+    // hook 실패로 통째 파괴된 구간 수다.
+    uint32 failedGroups = 0;
+};
+
+// Actor 레코드를 지울 때 부르는 외부 장부 통지다(World::BindActorLedger — entry는 0이 아니다).
+using ActorLedgerRelease = void (*)(ObjectHandle actor, uint32 entry, void* user) noexcept;
+
 // World 생성 설정이다.
 struct WorldDesc {
     // 진단용 이름이다. World가 복사해 보관한다.
@@ -231,6 +295,8 @@ struct WorldDesc {
 };
 
 namespace detail {
+
+struct ActorBatch;
 
 template <class R>
 struct WithResult {
@@ -385,8 +451,21 @@ public:
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
     // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
-    // override와 물리 볼륨은 아직 없다.
+    // override는 아직 없다. 물리 볼륨의 중력(PhysicsVolume::GravityZ)도 이 값이다(UE와 같다).
     double GravityZ() const noexcept;
+
+    // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE UWorld::AddPhysicsVolume·
+    // RemovePhysicsVolume·GetNonDefaultPhysicsVolumeIterator) ---
+
+    // 기본이 아닌 물리 볼륨(PhysicsVolume Actor) 목록이다. 비어 있으면 컴포넌트는 볼륨을 고르지
+    // 않고 기본 볼륨(null)이다.
+    Span<const ObjectHandle> PhysicsVolumes() const noexcept {
+        return physicsVolumes_.View();
+    }
+
+    // PhysicsVolume이 시작·끝에서 부른다. 이미 있으면 그대로다. 오류: 할당 실패(OutOfMemory).
+    Result<void> AddPhysicsVolume(ObjectHandle volume) noexcept;
+    void RemovePhysicsVolume(ObjectHandle volume) noexcept;
 
     // Physics 단계의 고정 스텝 루프 안인지다(사용자 Fixed hook·PhysicsSimulate — 엔진 런타임
     // 15.4절). 힘 API가 고정 스텝 하나에만 줄지(참) 프레임의 모든 고정 스텝에 줄지(거짓 — UE
@@ -499,6 +578,32 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 되살릴 수 있게 파괴를 요청한다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 —
+    // 에디터 삭제의 undo). 요청 때 CollectSubtree(actor) 목록을 빈 hold에 등록하고, 정리 단계의
+    // 회수 요청 뒤 부분 트리의 이름을 Discard로 놓는다(새 객체가 그 이름을 쓸 수 있고 되살리기가 옛
+    // 이름과 부딪히지 않는다). 회수가 끝나면 슬롯이 붙잡혀 같은 handle로 되살릴 수 있다
+    // (RestoreActor). hold는 Registry보다 먼저 놓아야 한다.
+    //
+    // 되살린 뒤에도 등록이 남으므로(17.4절) 기록은 되살린 뒤 hold를 놓는다(Release — 살아 있는
+    // 슬롯은 등록만 지운다). 그래야 같은 객체의 다음 삭제(redo·새 삭제)가 빈 hold에 다시 등록한다.
+    //
+    // 오류: hold가 비어 있지 않거나 Actor가 이미 파괴 대기면 InvalidArgument, 이 World의 Actor가
+    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots — 다른 hold가 아직 붙잡은 슬롯
+    // InvalidArgument 등)는 그 오류. 실패하면 아무것도 바꾸지 않는다.
+    //
+    // 사용 예(삭제 기록):
+    //   ObjectSlotHold hold;
+    //   if (auto destroyed = world.DestroyActor(actor, hold); !destroyed) {
+    //       return destroyed;
+    //   }
+    //   world.Settle(); // 정리·이름 놓기, 이어서 Collect하면 슬롯이 붙잡힌다
+    Result<void> DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+
+    // root 뒤에 그 Inner를 깊이 우선(같은 Outer 안 이름 순 — ObjectRegistry::CollectInners)으로
+    // out 끝에 붙인다. 구조 기록의 스냅샷 노드 목록과 hold 목록이 이 하나를 쓴다(17.4절 열쇠 없는
+    // 되살리기 순서). root는 살아 있어야 한다(아니면 그 오류). 실패하면 out은 호출 전 길이다.
+    Result<void> CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept;
+
     // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
     // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
     // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
@@ -518,14 +623,19 @@ public:
     // 비지 않으면 Error 로그 뒤 Busy(hook이 끝없이 다시 쌓는다).
     //
     // 사용 예(편집기 저장):
-    //   if (!world.IsSaveSettled()) { auto settled = world.SettleForSave(); ... }
-    Result<void> SettleForSave() noexcept;
+    //   if (!world.IsSettled()) { auto settled = world.Settle(); ... }
+    Result<void> Settle() noexcept;
+
+    // Settle을 지금 부를 수 있는지다(바꾸지 않는 검사 — 에디터 구조 기록의 적용 전 검사,
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절). 오류는 Settle의 진입 오류와
+    // 같다: Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown.
+    Result<void> CheckSettle() const noexcept;
 
     // Tick·hook 밖이고 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
     // 레벨 저장은 이것이 거짓이면 Busy다(저장은 World를 바꾸지 않는다 — 6.3절).
-    bool IsSaveSettled() const noexcept;
+    bool IsSettled() const noexcept;
 
-    // SettleForSave가 되풀이하는 최대 횟수다.
+    // Settle가 되풀이하는 최대 횟수다.
     static constexpr uint32 MaxSettlePasses = 8;
 
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
@@ -703,7 +813,8 @@ public:
     // 계층을 다시 만든 뒤 Actor마다 FinishSpawning한다. 실패한 Actor는 Spawn 실패처럼 정리되고
     // failedActors에 센다. 성공하면 loaded의 소유가 World로 넘어온다.
     // 오류: Created World(InvalidArgument)·종료 중(ShuttingDown)·hook 안(Busy), 루트가 Level이 아님
-    // (TypeMismatch), 이미 장부에 있는 Level(AlreadyExists), 검증 실패(InvalidArgument), 타입 규칙
+    // (TypeMismatch), 이미 장부에 있는 Level(AlreadyExists), 검증 실패(InvalidArgument — 실행 중
+    // 생성 목록 spawnedActors가 비어 있지 않음 포함), 타입 규칙
     // 위반(그 오류)·할당 실패(OutOfMemory). 오류면 만든 레코드를 되돌려 아무것도 바꾸지
     // 않는다(그래프 정리는 성공이 확정된 뒤에 한다).
     //
@@ -728,6 +839,120 @@ public:
     // 기록해 이후 AddComponent가 가입한다.
     Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded,
                                      LevelAdoptOptions&& options = {}) noexcept;
+
+    // Commit한 Actor root 묶음을 기존 Level에 넣는다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절 —
+    // 프리팹 spawn). actors는 바깥 생성 허가(BeginExternalCreation)의 문맥으로 이 World registry에
+    // 만든 장부 밖 Actor다(Outer 없음 — 그 Component는 Actor Outer). 검증(레벨 편입과 같은 규칙 +
+    // Entity ID·구간·owner·부착 부모·구움)을 통과하면 options.list 목록 끝에 붙이고, 레코드를
+    // 만들고, owner·instigator·장부 칸·구운 Transform·바깥 부착을 쓴 뒤 구간마다 hook을 원자적으로
+    // 진행한다: 구간 Actor를 모두 깨우고(등록 → PreAwake → OnAwake → Component → PostAwake)
+    // 하나라도 실패하면 구간의 나머지를 DestroyActor로 파괴 요청한다(깨운 Actor는 OnDestroy를
+    // 받는다). 모두 깨면 노드 순서로 켠다(OnEnable·시작 큐). 편집 World는 등록까지다. 구간 실패는
+    // 오류가 아니다 — failedGroups와 groupFailed(주면 길이 = 구간 수, 실패 1)에 남는다.
+    //
+    // actors는 늘 소비한다: 오류면 모두 파괴 요청해(장부에 넣지 않은 채) 아무것도 남기지 않는다.
+    // hook 안에서도 부를 수 있다(SpawnActor와 같다). Level 클러스터 가입은 Commit 전에 호출자가
+    // PrepareActorCluster로 하고, 레코드는 실제 소속을 질의해 적는다.
+    //
+    // 사용 예(프리팹 spawn — Prefab 모듈):
+    //   auto permit = world.BeginExternalCreation();
+    //   auto context = permit.Value().CreateContext(allocator);
+    //   ...  // 본문 Stage → 생성·적용 → prepare(PrepareActorCluster) → Commit(roots, held)
+    //   ActorAdoptGroup group;
+    //   group.actorCount = held.Size();
+    //   group.hasTransform = true;
+    //   group.transform = at;
+    //   ActorAdoptOptions options;
+    //   options.entityIds = ids.View();
+    //   options.groups = Span<const ActorAdoptGroup>(&group, 1);
+    //   auto adopted = world.AdoptActors(held, options);
+    //
+    // 오류(검사 순서): Created World InvalidArgument·종료 이후 ShuttingDown, 모르는 Level
+    // StaleHandle·파괴 대기 Level Destroyed, Placed인데 편집 World가 아님 Unsupported, 빈 actors·
+    // entityIds 길이 다름·구간 합 다름·빈 구간·groupFailed 길이 다름·장부를 묶지 않았는데 장부 칸·
+    // 잘못된 transform InvalidArgument, owner·instigator·attachParent가 이 World의 살아 있는 대상이
+    // 아님 StaleHandle(파괴 대기 owner·instigator는 Destroyed), Actor가 아닌 root TypeMismatch,
+    // Collect 규칙 위반(장부 밖이 아님·Outer·중복·부착 순환·깊이 InvalidArgument), Entity ID 0
+    // InvalidArgument·겹침 AlreadyExists, 구움 shear Unsupported(options.failureCause에
+    // BakeNotRepresentable), Static root를 Static 아닌 attachParent에 붙임 InvalidArgument, 타입
+    // 규칙 위반(그 오류), 할당 실패 OutOfMemory.
+    Result<ActorAdoption> AdoptActors(Span<RootRef<Object>> actors,
+                                      const ActorAdoptOptions& options,
+                                      Span<uint8> groupFailed = {}) noexcept;
+
+    // 열린 생성 문맥의 노드를 level 클러스터에 가입시킨다(Commit 전 prepare에서 부른다 — 12.2절).
+    // Outer 없는 Actor 노드(완전한 필드 배치 타입만 소속이 된다)와 소속이 된 Actor를 outermost로
+    // 가진 Component 노드가 가입한다(Component가 아닌 Inner는 실행 중 파괴가 놓지 않으므로 넣지
+    // 않는다 — SpawnActor·AddComponent 규칙). 노드는 Outer가 자손보다 앞서는 순서다(graph 노드
+    // 순서). Level이 클러스터가 아니면 아무것도 하지 않는다.
+    //
+    // 사용 예(WorldBodyPrepare 콜백 안):
+    //   return world.PrepareActorCluster(transaction, level, nodes);
+    //
+    // 오류: 모르는 Level StaleHandle, ConstructionContext의 DescribeOuter·AcquireType·JoinCluster
+    // 오류.
+    Result<void> PrepareActorCluster(ConstructionContext& transaction, ObjectHandle level,
+                                     Span<const ObjectHandle> nodes) const noexcept;
+
+    // 바깥 생성 허가(BeginExternalCreation)로 만들어 공개했지만 장부에 넣지 않은 root 묶음을
+    // 정리한다(AdoptActors 전에 실패한 spawn — Docs/Design/Prefab 12.5절). root마다 부분 트리의
+    // 노드를 안쪽부터 파괴 요청하고(클러스터 소속은 root가 살아 있으면 함께 살아 남으므로 root만
+    // 놓으면 Level이 내려갈 때까지 남는다) root를 비운다. 빈 root는 건너뛴다. 이미 장부에 든
+    // Actor·Component와 편입된 Level은 파괴하지 않고 Log Error와 함께 비우기만 한다(계약 위반 —
+    // DestroyActor·DestroyComponent·DestroyLevel을 쓴다).
+    // Game 스레드 전용이다. 오류는 없다(부분 트리 목록 실패는 root만 놓고 Log Error).
+    //
+    // 사용 예(이벤트 바인딩 실패 뒤):
+    //   if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
+    //       world.DiscardUnadopted(held);
+    //       return bound;
+    //   }
+    void DiscardUnadopted(Span<RootRef<Object>> roots) noexcept;
+
+    // --- 외부 장부 칸(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.3절) ---
+
+    // Actor마다 불투명 u32 칸(AdoptActors의 ActorAdoptGroup::ledgerEntry)을 쓰는 외부 장부를
+    // 묶는다. 칸이 0이 아닌 Actor의 레코드를 지울 때(정리 단계 — Spawn 실패·구간 실패·Shutdown의
+    // 전체 파괴 포함) release를 한 번 부른다. 통지 안에서는 World 구조를 바꾸지 않는다(계수·lease
+    // 반납만). 장부는 하나만 묶는다. user는 풀 때까지 살아야 한다.
+    //
+    // 사용 예(Prefab 모듈의 원형별 장부):
+    //   if (auto bound = world.BindActorLedger(&PrefabWorld::OnRelease, this); !bound) { ... }
+    //
+    // 오류: 종료 이후 ShuttingDown, hook 안 Busy, null release InvalidArgument, 이미 묶임
+    // AlreadyExists.
+    Result<void> BindActorLedger(ActorLedgerRelease release, void* user) noexcept;
+
+    // 장부를 푼다: 모든 레코드의 칸을 0으로 하고(통지 없음) 묶음을 지운다. 묶지 않았으면 아무것도
+    // 하지 않는다. hook 안·Shutdown 뒤(Subsystem Deinitialize 포함)에도 부를 수 있다. 통지 콜백
+    // 안에서만 부르지 않는다(호출자 계약 — 남은 통지가 사라진다).
+    void UnbindActorLedger() noexcept;
+
+    // actor의 장부 칸이다(없거나 모르는 Actor면 0).
+    uint32 GetActorLedgerEntry(ObjectHandle actor) const noexcept;
+
+    // 삭제한 Actor를 같은 handle로 되살린다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.7절 — 에디터 삭제 undo). snapshot은 CollectSubtree(actor) 목록을 SaveObjectGraphSet으로
+    // 찍은 graph(weak 외부 import 켬)이고, imports는 그 외부 대상 handle(slot 순 — 죽은 weak 대상
+    // 가능)이다. hold(DestroyActor(actor, hold)가 붙잡은 슬롯)에 로드해 Level 배열의 position에
+    // 넣고(범위 밖이면 끝 + Warning) 편입 규칙(레코드·Entity 색인·클러스터·부착
+    // 재구성·FinishSpawning — 편집 World는 등록까지)대로 진행한다. 묶음 밖 부모가 이 World의
+    // SceneComponent면 다시 붙인다.
+    //
+    // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
+    // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
+    // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 되살린 Actor가 hold에 없으면(빈
+    // hold·다른 객체의 hold — 새 handle로 조용히 만들지 않는다) InvalidArgument, 노드 1이 Actor가
+    // 아니면 TypeMismatch, 편입 검증 오류(Entity ID 겹침 AlreadyExists 등). 실패하면 World는
+    // 그대로이고 로드한 노드는 모두 파괴 요청된다 — 회수(Collect) 뒤 슬롯이 다시 붙잡혀 다시 시도할
+    // 수 있다.
+    //
+    // 사용 예(삭제 undo):
+    //   auto restored = world.RestoreActor(level, record.snapshot.View(), record.externals.View(),
+    //                                      record.hold, record.position);
+    Result<ObjectHandle> RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
+                                      Span<const ObjectHandle> imports, const ObjectSlotHold& hold,
+                                      uint32 position) noexcept;
 
     // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
     // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
@@ -770,9 +995,10 @@ public:
     // Component를 정리한다. 파괴 대기 Actor는 Destroyed다.
     //
     // Component의 Outer는 actor이고 이름은 `<타입 도구 이름>_<n>`이다(Docs/Design/Prefab 10.7절 —
-    // n은 그 Actor 아래 비어 있는 가장 작은 0 이상의 수, 파괴 요청한 Component의 이름은 회수 전까지
-    // 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를 넘지 않게 타입 이름을 자른다). 생성 출처는
-    // Default다(선언 subobject와 구분).
+    // n은 그 Actor·타입의 다음 번호에서 시작해 비어 있는 첫 수이고 번호는 올라가기만 한다(UE처럼
+    // 회수된 같은 타입 Component의 번호를 되쓰지 않고, 실패한 AddComponent도 번호 하나를 쓴다).
+    // 파괴 요청한 Component의 이름은 회수 전까지 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를
+    // 넘지 않게 타입 이름을 자른다). 생성 출처는 Default다(선언 subobject와 구분).
     //
     // 사용 예:
     //   auto light = world.AddComponent<PointLightComponent>(actor);   // "PointLightComponent_0"
@@ -788,6 +1014,28 @@ public:
     // StaleHandle, 이 World registry에 있지만 World 장부 밖(AddComponent 밖에서 만든) 객체면
     // InvalidArgument다.
     Result<void> DestroyComponent(ObjectHandle component) noexcept;
+
+    // 되살릴 수 있게 Component 파괴를 요청한다(DestroyActor(actor, hold)와 같은 규칙 —
+    // CollectSubtree(component) 등록, 정리 뒤 이름 놓기). 오류: hold가 비어 있지 않거나 이미 파괴
+    // 대기(소유 Actor의 파괴 포함)면 InvalidArgument, 이 World의 Component가 아니면 StaleHandle,
+    // 장부 밖 객체면 InvalidArgument, 등록 오류는 그 오류.
+    Result<void> DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept;
+
+    // 삭제한 Component를 같은 이름·handle로 되살린다(RestoreActor와 같은 규칙 — 17.7절). snapshot은
+    // CollectSubtree(component) graph이고 노드 1의 Outer가 actor다. Actor Component 목록의
+    // position에 넣고(범위 밖이면 끝 + Warning) AddComponent의 등록 경로(타입 규칙·클러스터·등록·
+    // 시스템 상태)를 탄다. 저장된 부착 부모가 이 World 장부의 파괴 대기 아닌 SceneComponent이고
+    // Mobility 규칙에 맞으면 다시 붙이고, 아니면 Warning(DiagRestoreParentDropped)과 함께 비운다.
+    //
+    // 오류: 편집 World가 아니면 Unsupported, 모르는 Actor StaleHandle, 파괴 대기 Actor Destroyed,
+    // 로드 오류(이름 점유 AlreadyExists 등), 되살린 Component가 hold에 없거나 노드 1이 Component가
+    // 아니거나 Outer가 actor가 아니거나 부모 사슬이 SceneComponent::MaxHierarchyDepth를 넘으면
+    // InvalidArgument, 타입 규칙 오류. 그때 World는 그대로이고 로드한 노드는 파괴 요청된다(회수 뒤
+    // 다시 시도). 등록 뒤 단계(AdvanceComponent — 등록 hook·시스템 상태)의 실패는 AddComponent와
+    // 같이 그 오류를 돌려주고 Component는 World에 남는다(원인은 로그에 있다).
+    Result<ObjectHandle> RestoreComponent(ObjectHandle actor, Span<const uint8> snapshot,
+                                          Span<const ObjectHandle> imports,
+                                          const ObjectSlotHold& hold, uint32 position) noexcept;
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
@@ -967,6 +1215,12 @@ private:
     friend class Component;
     friend class SceneComponent;
 
+    // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
+    struct ComponentNameCounter {
+        TypeId type;
+        uint64 next = 0;
+    };
+
     // World가 관리하는 Actor 수명 기록이다. Actor 저장소는 Level이, Component는 Actor가 소유한다.
     struct ActorRecord {
         explicit ActorRecord(Allocator& allocator) noexcept : components(allocator) {
@@ -1007,9 +1261,15 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
-        // Level의 actors_ 배열에서의 위치다(파괴가 끝 원소와 바꿔 O(1)로 뗀다 — Level 배열 순서는
-        // 정하지 않는다).
+        // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
+        bool discardOnDestroy = false;
+        // Level 배열에서의 위치다(파괴가 끝 원소와 바꿔 O(1)로 뗀다 — 게임 World의 Level 배열
+        // 순서는 정하지 않는다). spawnedList면 spawnedActors_, 아니면 actors_의 자리다.
         uint32 levelPosition = 0;
+        // Level의 spawnedActors_ 소속이다(AdoptActors Spawned — Docs/Design/Prefab 12.2절).
+        bool spawnedList = false;
+        // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
+        uint32 ledgerEntry = 0;
         TickHandle ticks[detail::TickHookCount];
     };
 
@@ -1023,6 +1283,8 @@ private:
         TickHandle ticks[detail::TickHookCount];
         // 우회 파괴 정리가 파괴 큐에 넣었다(Tick 실행과 복구가 같은 Component를 두 번 넣지 않게).
         bool bypassQueued = false;
+        // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyComponent(component, hold)).
+        bool discardOnDestroy = false;
     };
 
     // Level 루트다. World가 보유하는 유일한 객체 루트다.
@@ -1149,6 +1411,18 @@ private:
     // 남는다 — 13.3절). 이미 파괴됐거나 종료 중이면 무시하고, 그 밖의 실패는 불변식 위반으로
     // Fatal이다.
     void RequestDestroyOwned(ObjectHandle object) noexcept;
+    // 회수 요청한 부분 트리의 이름을 놓는다(실패는 Warning — 이름은 회수 때 풀린다).
+    void DiscardOwnedNames(ObjectHandle object) noexcept;
+    // hold가 handle을 붙잡았는지다(되살린 루트가 hold의 슬롯인지 — O(hold 크기)).
+    static bool HoldsHandle(const ObjectSlotHold& hold, ObjectHandle handle) noexcept;
+    // 장부에 넣기 전 실패한 구조 복원의 로드 결과를 정리한다: 부분 트리의 노드마다 안쪽부터 파괴
+    // 요청한다(클러스터 소속은 루트가 살아 있으면 함께 살아 남으므로 루트만 놓으면 고아로 남는다).
+    void DiscardRestored(ObjectHandle root) noexcept;
+    // 이 World 장부의 파괴 대기 아닌 SceneComponent인지다(구조 복원의 바깥 부모 — 17.7절).
+    bool IsLiveSceneComponent(ObjectHandle component) noexcept;
+    // start부터 부모 사슬을 따라 센 SceneComponent 수다(start 포함, null이면 0).
+    // MaxHierarchyDepth를 넘으면 MaxHierarchyDepth + 1에서 멈춘다.
+    uint32 SceneChainLength(ObjectHandle start) noexcept;
     // 우회 파괴된 Component를 파괴 큐에 한 번만 넣는다(Component 색인에 없거나 이미 넣었으면
     // 거짓).
     bool QueueBypassedComponent(ObjectHandle component) noexcept;
@@ -1163,6 +1437,9 @@ private:
     void FlushSystemStateUpdates() noexcept;
     // AddComponent의 타입 규칙·EditorOnly 검사다(등록 전).
     Result<void> CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept;
+    // 레코드에 든 actor의 모든 Component에 같은 검사를 한 번에 한다(묶음 편입 — Component마다
+    // 후보를 한 번 읽고 규칙 있는 Component만 나머지와 대조해 O(규칙 Component 수 x n)).
+    Result<void> CheckActorComponentRules(ObjectHandle actor) noexcept;
     // Commit한 component를 World 장부에 넣는다(world_·owner_, Component 색인, Actor 레코드 목록 —
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
@@ -1183,9 +1460,41 @@ private:
     // 공용). 자식 목록 용량은 호출자가 확보했다.
     void LinkAttachment(ObjectHandle child, ObjectHandle parent) noexcept;
     // AddComponent가 만들 Component 이름 `<타입 도구 이름>_<n>`을 out(MaxNameComponentBytes 이상)에
-    // 쓰고 길이를 돌려준다. n은 actor 아래 이름이 비어 있는 가장 작은 0 이상의 수다(Docs/Design/
-    // Prefab 10.7절 — UE MakeUniqueObjectName). 타입 조회·IsNameTaken 오류를 그대로 돌려준다.
+    // 쓰고 길이를 돌려준다. n은 그 Actor·타입의 다음 번호(componentNameCounters_)에서 시작해 actor
+    // 아래 이름이 비어 있는 첫 수이고, n + 1을 다음 번호로 남긴다(Docs/Design/Prefab 10.7절 — UE
+    // MakeUniqueObjectName의 Outer·클래스별 번호). 번호 칸을 늘리지 못하면 OutOfMemory, 타입 조회·
+    // IsNameTaken 오류는 그대로 돌려준다.
     Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out) noexcept;
+
+    // --- Actor 묶음 편입(WorldLevelAdoption.cpp — detail::ActorBatch 주석) ---
+
+    // 묶음 Actor(Level 배열 순서, null 없음)와 그 Component를 검증하고(장부 밖·Outer·중복·부착
+    // 순환·Entity ID) 뒤 단계가 할당 실패로 멈추지 않게 용량을 확보한다. 바꾸지 않는다.
+    Result<void> CollectActorBatch(detail::ActorBatch& batch,
+                                   Span<const ObjectHandle> actors) noexcept;
+    // 구간의 최상위 root 구움을 batch.baked에 계산하고 구간 부착 부모를 잇는다(Actor 묶음 편입 —
+    // 12.6절, CollectActorBatch 안). 바꾸지 않는다. shear Unsupported, Static root를 Static 아닌
+    // 부모에 붙임 InvalidArgument, 부모를 읽지 못함 StaleHandle, 할당 실패.
+    Result<void> CollectActorGroups(detail::ActorBatch& batch) noexcept;
+    // Actor·Component 레코드와 Entity 색인을 만들고 타입 규칙을 본다. 실패하면 ForgetActorBatch로
+    // 되돌린 뒤 그 오류다.
+    Result<void> RecordActorBatch(detail::ActorBatch& batch) noexcept;
+    void ForgetActorBatch(detail::ActorBatch& batch) noexcept;
+    // 손상 정리(null Component·밖 root·끊은 부착) → 부착 재구성 → 수명이다. 구간이 없으면 Actor마다
+    // FinishSpawning하고 실패한 Actor 수를, 구간이 있으면 구간마다 원자적으로 깨우고 켜서(12.2.2절)
+    // 실패한 구간 수를 돌려준다(groupFailed에 구간마다 1).
+    uint32 FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed = {}) noexcept;
+    // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
+    bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
+    // FinishSpawning의 깨우기 단계다(등록 → PreAwake → OnAwake → Component → Spawn Transform →
+    // PostAwake). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가
+    // 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
+    Result<bool> AwakenActor(ObjectHandle actor) noexcept;
+    // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
+    // 돌려준 Actor에만 부른다.
+    void ActivateActor(ObjectHandle actor) noexcept;
+    // 편집 World Level 배열의 at부터 끝까지 Actor 레코드 위치를 다시 적는다.
+    void RenumberLevelPositions(ObjectHandle level, usize at) noexcept;
 
     // --- Tick 의존 선언(WorldTickDependencies.cpp) ---
 
@@ -1284,6 +1593,9 @@ private:
     uint8 creationKeyTag_ = 0;
     // 살아 있는 바깥 생성 허가 수다(Shutdown이 0이어야 한다).
     uint32 externalPermits_ = 0;
+    // 외부 장부(BindActorLedger)다.
+    ActorLedgerRelease ledgerRelease_ = nullptr;
+    void* ledgerUser_ = nullptr;
     // WorldDesc::objects가 생성 키를 줬다(World 키로 덮였다 — Initialize가 거부한다).
     bool registryPolicyConflict_ = false;
     // 레코드의 RootRef보다 먼저 생성되고 나중에 파괴되어야 하므로 레코드보다 앞에 선언한다.
@@ -1320,6 +1632,10 @@ private:
     // Component 색인이다(슬롯 번호 → ComponentRecord). AddComponent가 넣고 World 정리가 회수 요청
     // 직전에 뺀다. 우회 파괴로 Borrow를 얻을 수 없는 Component의 소유 Actor·Tick 등록을 찾는다.
     HashMap<uint32, ComponentRecord> componentRecords_;
+    // AddComponent 이름의 Actor별 타입별 다음 번호다(Actor 슬롯 번호 → 타입마다 한 칸 — Prefab
+    // 10.7절). AddComponent를 쓴 Actor만 항목을 가진다(1M Actor 기록이 칸을 따로 지지 않게).
+    // Actor 기록을 뺄 때 같이 뺀다. 타입 수가 작아 칸 찾기는 선형 탐색이다.
+    HashMap<uint32, Array<ComponentNameCounter>> componentNameCounters_;
     ObjectHandle persistentLevel_;
     Array<ObjectHandle> pendingStart_;
     Array<ObjectHandle> pendingComponentStart_;
@@ -1371,6 +1687,8 @@ private:
     uint32 engineStageFailures_ = 0;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
+    // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).
+    Array<ObjectHandle> physicsVolumes_{allocator_};
     uint64 engineStageNanoseconds_[EngineStageCount] = {};
 };
 

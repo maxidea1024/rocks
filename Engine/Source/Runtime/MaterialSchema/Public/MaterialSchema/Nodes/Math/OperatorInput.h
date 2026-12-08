@@ -12,7 +12,7 @@ struct OperatorInput {
     ROCKS_GENERATED_BODY()
 
     // 연결이 없을 때의 값이다.
-    ROCKS_PROPERTY() float constValue = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Add Input") float constValue = 1.0f;
 };
 
 } // namespace rocks::material

@@ -2,7 +2,9 @@
 
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
 #include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -360,6 +362,39 @@ struct alignas(16) SkyAtmosphereLutParameters {
         volumeTarget;
 };
 
+// sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
+// SkyLightPass.<멤버>, 한 타입에 root 상수 표는 하나라 네 CS가 같은 표를 쓴다).
+ROCKS_SHADER_PARAMETERS(Name = "SkyLightPass", RootConstants)
+struct alignas(16) SkyLightPassConstants {
+    // capture: (cube 크기, capture 노출, 안개 있음 1·0, 대기 있음 1·0)다.
+    shader::ShaderFloat4 capture;
+    // capture: 아래 반구 색(rgb — 노출 전)과 덮는 비율(a — 음수면 덮지 않는다)이다.
+    shader::ShaderFloat4 lowerHemisphere;
+    // 축소·필터·SH: (쓰는 mip, cube mip 수, 쓰는 mip 크기, 원본 view의 기준 mip —
+    // TextureViewBaseMip)다. SH는 x가 읽는 mip이다.
+    shader::ShaderUint4 mip;
+};
+
+// sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만
+// 묶는다). 대기 LUT는 Load로 읽고, cube 원본은 point 샘플러(UE SF_Point)다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyLightResources")
+struct alignas(16) SkyLightParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    // capture cube mip 0(6면 — cube 쓰기 view는 2D 배열)이다(RGBA16Float).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        captureTarget;
+    GraphTextureSrvParameter<shader::ShaderTextureCube<>> cubeSource;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        cubeTarget;
+    // sky irradiance(SH 7 float4 + 평균 밝기 — RGBA32Float typed buffer 원소 8)다.
+    GraphBufferUavParameter<
+        shader::ShaderRWBuffer<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        irradianceTarget;
+};
+
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
 // 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "SkyAtmospherePass")
@@ -380,6 +415,135 @@ struct alignas(16) DistortionApplyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
     // 투명 뒤 SceneColor의 복사본이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+};
+
+// 후처리 histogram CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 생성 HLSL
+// /Engine/Generated/RendererShaders/PostHistogramConstants.rsh, 셰이더는 PostHistogram.<멤버>로
+// 읽는다). Renderer/PostChainGpu가 Renderer/PostExposure.h 파라미터로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "PostHistogram", RootConstants)
+struct alignas(16) PostHistogramConstants {
+    // view 사각형 min x·y와 끝 x·y(끝은 제외)다.
+    shader::ShaderInt4 rect;
+    // histogram scale·bias, LuminanceMin, 1 ÷ preExposure다.
+    shader::ShaderFloat4 histogram;
+    // 휘도 가중 rgb와 흑 bucket 가중이다.
+    shader::ShaderFloat4 weights;
+    // 1 ÷ view 넓이(나머지 0)다.
+    shader::ShaderFloat4 area;
+    // x 방향 group 수(나머지 0)다.
+    shader::ShaderUint4 groups;
+};
+
+// 노출 CS의 dispatch별 상수다(80 byte, Renderer 29.3절 RS6a — 셰이더는 EyeAdaptation.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "EyeAdaptation", RootConstants)
+struct alignas(16) EyeAdaptationConstants {
+    // histogram scale·bias, 낮은·높은 백분율(비율)이다.
+    shader::ShaderFloat4 histogram;
+    // 최소·최대 평균 휘도, 회색 보정, 프레임 간격(초)이다.
+    shader::ShaderFloat4 luminance;
+    // 올림·내림 속도와 지수 배율 M 둘이다.
+    shader::ShaderFloat4 speed;
+    // 지수 전환 거리, 강제 목표(0·1), 수동(0·1 — histogram 없이 최소 평균), 이력 있음(0·1)이다.
+    shader::ShaderFloat4 control;
+    // histogram 행 수(나머지 0)다.
+    shader::ShaderUint4 rows;
+};
+
+// CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
+struct alignas(16) CombineLutConstants {
+    // filmic 기울기·toe·shoulder·black clip이다.
+    shader::ShaderFloat4 film;
+    // white clip, blue correction, 색역 확장, 곡선 양이다.
+    shader::ShaderFloat4 filmWhite;
+    // LUT 한 변 크기, 1 ÷ (크기 − 1)(나머지 0)이다.
+    shader::ShaderFloat4 lut;
+};
+
+// 후처리 tone map PS의 그리기별 상수다(96 byte, Renderer 29.4절 RS6a·29.8절 RS6c — 셰이더는
+// PostTonemap.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
+struct alignas(16) PostTonemapConstants {
+    // SceneColor view 사각형 min x·y와 출력 사각형 min x·y다.
+    shader::ShaderInt4 rect;
+    // 1 ÷ 출력 폭·높이, vignette 강도, 1 ÷ preExposure다.
+    shader::ShaderFloat4 outputScale;
+    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
+    // LDR 중간, 0이면 sRGB 표시 대상에 선형 — 29.8절)이다.
+    shader::ShaderFloat4 vignette;
+    // bloom 텍스처 폭·높이, bloom 있음(0·1)(나머지 0)이다(29.7절 RS6b).
+    shader::ShaderFloat4 bloom;
+    // sharpen ÷ 6, 양자화 dither 폭(0이면 없음 — 1/255), grain UV 오프셋 x·y다(29.8절 RS6c).
+    shader::ShaderFloat4 finish;
+    // 1 ÷ SceneColor 텍스처 폭·높이(grain UV), view 사각형 폭·높이(sharpen 이웃 clamp)다.
+    shader::ShaderFloat4 grain;
+};
+
+// FXAA PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c — 셰이더는 PostFxaa.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostFxaa", RootConstants)
+struct alignas(16) PostFxaaConstants {
+    // 출력 사각형 min x·y(나머지 0)다. 입력은 원점 사각형이다.
+    shader::ShaderInt4 area;
+    // 입력 텍스처 폭·높이(= render 크기, 나머지 0)다.
+    shader::ShaderFloat4 extents;
+    // UE fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin, 선형으로 되돌림(0·1)이다.
+    shader::ShaderFloat4 quality;
+};
+
+// spatial upscale PS의 그리기별 상수다(32 byte, Renderer 29.8절 RS6c — 셰이더는
+// PostUpscale.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)
+struct alignas(16) PostUpscaleConstants {
+    // 출력 사각형 min x·y, 방식(UpscaleMethod 값), 선형으로 되돌림(0·1)이다.
+    shader::ShaderInt4 area;
+    // 입력 폭·높이(= render 크기), 출력 사각형 폭·높이다.
+    shader::ShaderFloat4 sizes;
+};
+
+// TAA MainUpsampling CS의 dispatch별 상수다(128 byte, Renderer 29.9절 RS6d1 — 셰이더는
+// PostTemporalAA.<멤버>). 출력은 원점 사각형 새 history(출력 크기)다.
+ROCKS_SHADER_PARAMETERS(Name = "PostTemporalAA", RootConstants)
+struct alignas(16) PostTemporalAAConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — reset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 입력 view 사각형 min x·y와 render 크기 x·y(texel)다.
+    shader::ShaderInt4 inputRect;
+    // 입력(장면 색·깊이·velocity) 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderInt4 extents;
+    // jitter x·y(render 픽셀), 프레임 번호 mod 8(양자화), 1 ÷ preExposure다.
+    shader::ShaderFloat4 jitterExposure;
+    // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 표지 bit(1 cut, 2 노출 있음, 4
+    // velocity 없음)다.
+    shader::ShaderFloat4 history;
+};
+
+// bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는
+// BloomDownsample.<멤버>). 1단은 SceneColor view 사각형에서 표본 하나(threshold 선택), 2단부터는 앞
+// 단에서 고품질 넷이다.
+ROCKS_SHADER_PARAMETERS(Name = "BloomDownsample", RootConstants)
+struct alignas(16) BloomDownsampleConstants {
+    // 입력 사각형 min x·y와 크기 x·y(texel)다.
+    shader::ShaderInt4 sourceRect;
+    // 입력 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderFloat4 extents;
+    // 고품질(0·1), threshold 있음(0·1), threshold, 1 ÷ preExposure다.
+    shader::ShaderFloat4 control;
+    // 휘도 가중 rgb(나머지 0)다.
+    shader::ShaderFloat4 luminance;
+};
+
+// bloom blur CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는 BloomBlur.<멤버>).
+// 출력 픽셀 중심 UV + 커널 위치 × offset에서 BloomFilter를 읽고 가중 × tint로 더한다.
+ROCKS_SHADER_PARAMETERS(Name = "BloomBlur", RootConstants)
+struct alignas(16) BloomBlurConstants {
+    // BloomFilter 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderFloat4 sizes;
+    // 커널 위치 1 texel의 UV 이동 x·y(축 ÷ 원래 단 크기), clamp 반경, 정수 반경이다.
+    shader::ShaderFloat4 kernel;
+    // 가중 배율 rgb(가로 pass 1, 세로 pass tint), additive 있음(0·1)이다.
+    shader::ShaderFloat4 tint;
+    // BloomAdditive 텍스처 폭·높이(나머지 0)다.
+    shader::ShaderFloat4 additive;
 };
 
 } // namespace rocks::render

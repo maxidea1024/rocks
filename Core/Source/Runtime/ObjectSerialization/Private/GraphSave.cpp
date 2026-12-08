@@ -89,7 +89,7 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
             return Result<void>::Failure(expected.Error());
         }
 
-        if (!actual->IsNativeA(expected.Value()->Ops().nativeType)) {
+        if (!actual->SatisfiesReference(*expected.Value())) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }
@@ -108,6 +108,36 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
     }
 
     if (slot != 0) {
+        // weak import로만 들어온 slot의 강한 출현은 hook 허락을 거친다(weak Import는 묻지
+        // 않았다 — GraphWeakExternalPolicy). Null이면 이번 값만 null이고 다음 출현에 다시 묻는다.
+        if (externals_[slot - 1].weakOnly) {
+            auto admitted =
+                AdmitExternalReference(target, actual->Id(), expectation.schemaType, slot);
+            if (!admitted) {
+                return Result<void>::Failure(admitted.Error());
+            }
+
+            if (admitted.Value() == ExternalAdmission::Reject) {
+                return RejectExternal();
+            }
+
+            if (admitted.Value() == ExternalAdmission::Null) {
+                if (auto reported = Report(FieldDiagnosticKind::ExternalReference, 1); !reported) {
+                    return reported;
+                }
+
+                if (auto required = CheckRequired(true); !required) {
+                    return required;
+                }
+
+                return out.WriteU32(0);
+            }
+
+            if (admitted.Value() != ExternalAdmission::Import) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
         return WriteImported(out, slot);
     }
 
@@ -130,11 +160,12 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
 }
 
 // weak 참조 하나다(Docs/Design/ReflectionExtensions.ko.md 5.1절): null·비정규 null·죽은 대상
-// (StaleHandle·Destroyed — 회수·재사용·논리 파괴·cutoff)은 진단 없이 0이다. 살아 있으면 강한 참조와
-// 같은 기대 형식 검사(TypeMismatch) 뒤 집합 안이면 local ID, 밖이면 WriteExternalWeak다. 다른
-// Registry의 handle은 WrongContext(정책·hook 질의 전)이고 접근·문맥·종료·재진입 오류는 그대로
-// 돌려준다 — weak 값이 잘못된 문맥을 가리키는 것은 정상 상태가 아니다. slot 캐시(강한 참조가
-// Import한 대상)는 보지 않는다.
+// (StaleHandle·Destroyed — 회수·재사용·논리 파괴·cutoff)은 진단 없이
+// 0이다(GraphWeakExternalPolicy:: Import면 집합 밖 죽은 대상은 타입 없는 import다 — ImportWeak).
+// 살아 있으면 강한 참조와 같은 기대 형식 검사(TypeMismatch) 뒤 집합 안이면 local ID, 밖이면
+// WriteExternalWeak다. 다른 Registry의 handle은 WrongContext(정책·hook 질의 전)이고
+// 접근·문맥·종료·재진입 오류는 그대로 돌려준다 — weak 값이 잘못된 문맥을 가리키는 것은 정상 상태가
+// 아니다. slot 캐시(강한 참조가 Import한 대상)는 보지 않는다.
 Result<void>
 GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle target,
                                            const ReferenceExpectation& expectation) noexcept {
@@ -175,8 +206,11 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
     } else {
         auto acquired = registry_.AcquireType(access_, target);
         if (!acquired) {
-            return dead(acquired.Error()) ? out.WriteU32(0)
-                                          : Result<void>::Failure(acquired.Error());
+            if (!dead(acquired.Error())) {
+                return Result<void>::Failure(acquired.Error());
+            }
+
+            return importWeak_ ? ImportWeak(out, target, TypeLease{}) : out.WriteU32(0);
         }
 
         discovered = Move(acquired.Value());
@@ -192,7 +226,7 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
             return Result<void>::Failure(expected.Error());
         }
 
-        if (!actual->IsNativeA(expected.Value()->Ops().nativeType)) {
+        if (!actual->SatisfiesReference(*expected.Value())) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }
@@ -204,6 +238,10 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
     auto unsaveable = WriteUnsaveable(out, target, *actual, false);
     if (!unsaveable || unsaveable.Value()) {
         return unsaveable ? Result<void>::Success() : Result<void>::Failure(unsaveable.Error());
+    }
+
+    if (importWeak_) {
+        return ImportWeak(out, target, Move(discovered));
     }
 
     return WriteExternalWeak(out, target, discovered, expectation);
@@ -273,7 +311,7 @@ Result<const TypeLease*> GraphEncodeContext::ExpectedLease(TypeId type) noexcept
         return Result<const TypeLease*>::Success(cached);
     }
 
-    auto acquired = registry_.AcquireRegisteredType(access_, type);
+    auto acquired = registry_.AcquireReferenceTargetType(access_, type);
     if (!acquired) {
         return Result<const TypeLease*>::Failure(acquired.Error());
     }
@@ -597,16 +635,10 @@ private:
     usize fieldWeak_ = 0;
 };
 
-// 노드 하나의 차이 쓰기 기준 byte다(opened 거짓이면 기준 없이 전부 쓴다).
-struct NodeBaseline {
-    bool opened = false;
-    Span<const uint8> bytes{};
-};
-
 // 노드의 차이 쓰기 기준을 고른다(Docs/Design/Prefab 10.6절 — 노드별 기준): 생성 출처가
-// ClassSubobject이고 Outer가 집합 안 소유 노드(종류 1로 쓰일 노드)면 소유 클래스의 subobject 기본값
-// 레코드(이름 = 소유 필드 도구 이름인 항목), 그 밖은 그 구체 클래스의 레코드다. 레코드가 없는
-// 타입(불완전 배치·손 함수표 — 소유 클래스·subobject 타입 포함)은 기준 없이 전부 쓴다.
+// ClassSubobject이고 Outer가 집합 안 소유 노드(종류 1로 쓰일 노드)면 소유 클래스 표에서 이름 = 소유
+// 필드 도구 이름인 항목의 SubobjectGuid로 AcquireNodeBaseline을 부르고, 그 밖은 구체 클래스
+// 기준이다. 표에 맞는 이름이 없으면 클래스 기준이다(선언 subobject 가리기가 뒤에서 거부한다).
 Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access, Array<SaveNode>& nodes,
                                         usize nodeIndex, GraphEncodeContext& context,
@@ -637,42 +669,22 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
 
             const TypeLease& ownerLease = nodes[owner - 1].lease;
             const TypeSchema& ownerSchema = ownerLease.Schema();
-            for (usize index = 0; index < ownerSchema.subobjects.Size(); ++index) {
-                const Guid id = ownerSchema.subobjects[index].id;
+            for (const SubobjectSchema& entry : ownerSchema.subobjects) {
                 for (const FieldSchema& field : ownerSchema.fields) {
                     const Span<const char> fieldName = EffectiveToolName(field);
-                    if (field.id != id || StringView(fieldName.Data(), fieldName.Size()) != name) {
+                    if (field.id != entry.id ||
+                        StringView(fieldName.Data(), fieldName.Size()) != name) {
                         continue;
                     }
 
-                    ClassDefaultsDiagnostic why;
-                    auto entries = AcquireSubobjectDefaults(ownerLease, allocator, &why);
-                    if (!entries) {
-                        if (IsClassWithoutDefaults(why.reason)) {
-                            return Out::Success({});
-                        }
-
-                        return Out::Failure(entries.Error());
-                    }
-
-                    return Out::Success({true, entries.Value()[index].Record(configuration)});
+                    return AcquireNodeBaseline(nodes[nodeIndex].lease, &ownerLease, entry.id,
+                                               configuration, allocator);
                 }
             }
         }
     }
 
-    ClassDefaultsDiagnostic why;
-    auto defaults = AcquireClassDefaults(nodes[nodeIndex].lease, allocator, &why);
-    if (defaults) {
-        return Out::Success({true, defaults.Value()->Record(configuration)});
-    }
-
-    // 레코드 없는 타입(불완전 레이아웃·손 함수표·객체 밖 필드 초기값 없음)은 전부 저장한다.
-    if (!IsClassWithoutDefaults(why.reason)) {
-        return Out::Failure(defaults.Error());
-    }
-
-    return Out::Success({});
+    return AcquireNodeBaseline(nodes[nodeIndex].lease, nullptr, Guid{}, configuration, allocator);
 }
 
 // 노드 하나의 필드를 encode해 Record를 만든다. fileBytes는 지금까지의 출력 byte 누계이고 이 노드의
@@ -736,9 +748,9 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
             return Result<void>::Failure(record.Error());
         }
 
-        if (record.Value().opened) {
+        if (record.Value().present) {
             if (auto opened =
-                    context.BeginBaseline(schema, record.Value().bytes,
+                    context.BeginBaseline(schema, record.Value().record,
                                           overrides != nullptr ? overrides->Find(handle) : nullptr);
                 !opened) {
                 return opened;
@@ -819,6 +831,51 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
 
 } // namespace
 
+Result<NodeBaseline> AcquireNodeBaseline(const TypeLease& node, const TypeLease* owner,
+                                         Guid subobject, ClassDefaultsConfiguration configuration,
+                                         Allocator& scratch) noexcept {
+    using Out = Result<NodeBaseline>;
+    if (owner != nullptr) {
+        if (subobject == Guid{}) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const TypeSchema& ownerSchema = owner->Schema();
+        for (usize index = 0; index < ownerSchema.subobjects.Size(); ++index) {
+            if (ownerSchema.subobjects[index].id != subobject) {
+                continue;
+            }
+
+            ClassDefaultsDiagnostic why;
+            auto entries = AcquireSubobjectDefaults(*owner, scratch, &why);
+            if (!entries) {
+                if (IsClassWithoutDefaults(why.reason)) {
+                    return Out::Success({});
+                }
+
+                return Out::Failure(entries.Error());
+            }
+
+            return Out::Success({true, entries.Value()[index].Record(configuration)});
+        }
+
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClassDefaultsDiagnostic why;
+    auto defaults = AcquireClassDefaults(node, scratch, &why);
+    if (defaults) {
+        return Out::Success({true, defaults.Value()->Record(configuration)});
+    }
+
+    // 레코드 없는 타입(불완전 레이아웃·손 함수표·객체 밖 필드 초기값 없음)은 전부 저장한다.
+    if (!IsClassWithoutDefaults(why.reason)) {
+        return Out::Failure(defaults.Error());
+    }
+
+    return Out::Success({});
+}
+
 Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectRegistry& registry,
                                                  const ObjectAccessContext& access,
                                                  Span<const ObjectHandle> set,
@@ -836,6 +893,12 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     // 참조만 저장(LP3f)은 byte 출력 형식(차이 쓰기·노드 표)과 함께 쓰지 않는다.
     if (options.referencesOnly &&
         (options.baseline != GraphBaseline::None || options.writeNodeTable)) {
+        return Output::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // weak 외부 import는 Include의 weak 지연 덮어쓰기와 겹치고 참조만 보는 검사에는 뜻이 없다.
+    if (options.weakExternals == GraphWeakExternalPolicy::Import &&
+        (options.externals == GraphExternalPolicy::Include || options.referencesOnly)) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -947,7 +1010,8 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     }
 
     // 마지막 output 할당 callback까지 포함하여 모든 노드와 외부 참조 대상의 논리 수명을 다시
-    // 확인한 뒤 게시한다(결과의 handle이 게시 시점에 모두 생존 객체다).
+    // 확인한 뒤 게시한다(결과의 handle이 게시 시점에 모두 생존 객체다). weak 전용 import는 죽은
+    // 대상을 그대로 쓰는 것이 계약이므로 보지 않는다(GraphWeakExternalPolicy::Import).
     auto alive = [&](ObjectHandle handle) noexcept -> Result<void> {
         auto lifecycle = registry.InspectLifecycle(access, handle);
         if (!lifecycle) {
@@ -977,6 +1041,10 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     }
 
     for (const GraphExternal& external : context.Externals()) {
+        if (external.weakOnly) {
+            continue;
+        }
+
         if (auto live = alive(external.target); !live) {
             return Output::Failure(live.Error());
         }

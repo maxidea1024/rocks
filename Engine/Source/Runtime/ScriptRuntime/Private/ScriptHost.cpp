@@ -6,8 +6,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
+#include <Object/ConstructionContext.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
@@ -326,7 +328,7 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
-      imageChildren_(allocator), imageStrings_(allocator) {
+      imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -410,6 +412,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     binding.name = request.name;
     sparks::VmHostBinding out;
     TypeRegistry& types = registry_->Types();
+    // 묶은 선언의 Sparks 노출 표지다(저장 필드·struct 멤버는 FieldFlags, 엔진 함수는
+    // FunctionFlags — 모양 검사 뒤 switch 끝에서 본다, 10장 g-D4).
+    uint32 exposure = 0;
     switch (request.kind) {
     case sparks::BytecodeRefKind::NativeFunction: {
         // 엔진 함수는 주인 TypeId·FunctionId로 찾는다(이름으로 대신 찾지 않는다 — ID가 없으면
@@ -528,6 +533,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.owner = GuidOf(request.owner);
         binding.member = GuidOf(request.id);
         binding.flags = schema.flags;
+        exposure = schema.flags;
         binding.functionOwner = Move(lease.Value());
         binding.function = &schema;
         binding.functionOps = &function.Value().Ops();
@@ -558,6 +564,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
+        exposure = field.flags;
         // 컨테이너 필드는 Buf 1(`A<원소>`·`M<키,값>`·`S<원소>` — 12절 EI2f6a).
         if (IsContainerKind(field.value.kind)) {
             const bool map = field.value.kind == ValueKind::Map;
@@ -807,6 +814,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.owner = GuidOf(request.owner);
         binding.member = GuidOf(request.id);
         binding.value = member->value;
+        exposure = member->exposure;
         out.bank = member->bank;
         out.slots = member->slots;
         out.offset = member->offset;
@@ -815,6 +823,29 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     default:
         return refuse(ErrorCode::Unsupported,
                       "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
+    }
+
+    // 노출 검사(10장 g-D4): 엔진 함수는 ScriptCallable, 저장 필드·struct 멤버는 읽기·쓰기 노출
+    // 표지가 있어야 하고, 일반 쓰기는 ScriptWritable이어야 한다 — 생성 쓰기(NEWC·NEWS 인자)는 읽기
+    // 노출로 충분하다(UE 생성 핀, SL 생성 인자). 계산 속성은 BindComputed가 접근자 표지로 봤다.
+    if (request.kind == sparks::BytecodeRefKind::NativeFunction &&
+        !HasFunctionFlag(exposure, FunctionFlags::ScriptCallable)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the engine function is not exposed to scripts (ScriptCallable)");
+    }
+
+    const bool member = (request.kind == sparks::BytecodeRefKind::Field && !binding.computed) ||
+                        request.kind == sparks::BytecodeRefKind::StructField;
+    if (member && !HasFlag(exposure, FieldFlags::ScriptReadOnly) &&
+        !HasFlag(exposure, FieldFlags::ScriptWritable)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the engine field is not exposed to scripts (ScriptReadOnly or "
+                      "ScriptWritable)");
+    }
+
+    if (member && request.written && !HasFlag(exposure, FieldFlags::ScriptWritable)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the module writes an engine field that is read-only to scripts");
     }
 
     if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
@@ -949,20 +980,91 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
         return SetComputedField(call, binding, handle);
     }
 
+    return WriteField(call, binding, PathTarget(handle));
+}
+
+TypeId ScriptHost::BoundType(uint64 binding) const noexcept {
+    if (binding >= bindings_.Size() || bindings_[binding].kind != sparks::BytecodeRefKind::Type) {
+        return TypeId{};
+    }
+
+    return bindings_[binding].owner;
+}
+
+Result<void> ScriptHost::CheckReplayableField(uint64 binding, TypeId component) const noexcept {
+    if (binding >= bindings_.Size() || bindings_[binding].kind != sparks::BytecodeRefKind::Field) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Binding& field = bindings_[binding];
+    if (field.computed) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto lease = registry_->Types().Acquire(component);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return lease.Value().IsA(field.owner) ? Result<void>::Success()
+                                          : Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
+uint64 ScriptHost::ComponentDraftHandle(uint32 index) noexcept {
+    // slot = index + 1, generation 0(null handle의 generation — Registry가 주지 않는다).
+    return (uint64(index) + 1) << SlotShift;
+}
+
+Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
+                                          ConstructionContext& transaction,
+                                          ObjectHandle object) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Binding& binding = bindings_[call.Binding()];
+    // 계산 속성은 엔진 함수(setter)를 부른다 — 공개 전 객체에는 부르지 않는다.
+    if (binding.computed) {
+        Log::Error(LogScriptHost,
+                   "Script component argument '{Member}' is a computed property; component "
+                   "construction arguments take stored fields only",
+                   binding.name);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    lastFault_ = ErrorCode::None;
+    const sparks::VmFaultKind fault =
+        WriteField(call, binding, PathTarget::Staged(transaction, object));
+    if (call.Error() != ErrorCode::None) {
+        return Result<void>::Failure(call.Error());
+    }
+
+    if (fault != sparks::VmFaultKind::None) {
+        // 원인은 Fault·변환 실패가 남겼다.
+        return Result<void>::Failure(lastFault_ != ErrorCode::None ? lastFault_
+                                                                   : ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Binding& binding,
+                                           const PathTarget& target) noexcept {
     if (IsContainerKind(binding.value.kind)) {
-        return SetContainerField(call, binding, handle);
+        return SetContainerField(call, binding, target);
     }
 
     if (binding.value.kind == ValueKind::Optional) {
-        return SetOptionalField(call, binding, handle);
+        return SetOptionalField(call, binding, target);
     }
 
     if (binding.mirror != nullptr) {
-        return WriteMathField(call, binding, handle);
+        return WriteMathField(call, binding, target);
     }
 
     if (binding.structLayout != NumericLimits<uint32>::Max()) {
-        return WriteStructField(call, binding, handle);
+        return WriteStructField(call, binding, target);
     }
 
     FieldValue value(*allocator_);
@@ -974,14 +1076,16 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // 쓰기는 경로 쓰기 규칙 그대로다(쓰기 검사·Busy·변경 통지·객체 밖 필드).
     const PathStep step{binding.member};
     auto written =
-        PathWrite(*registry_, access_, handle, PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        PathWrite(*registry_, access_, target, PropertyPath{Span<const PathStep>(&step, 1)}, value);
     if (written) {
         return sparks::VmFaultKind::None;
     }
 
     // 값 거부(setter·값 검증의 InvalidArgument — 정상 실행 중에 생긴다)는 원인 경고 뒤 값을 두고
     // 실행을 이어 간다(SparksBinding B33과 같다 — UE식). 대상·형식·접근 오류는 계약 위반이다.
-    if (written.Error() == ErrorCode::InvalidArgument) {
+    // 기본값 재생(staged — EI2f9)은 값 거부도 실패다.
+    if (written.Error() == ErrorCode::InvalidArgument &&
+        target.GetKind() != PathTarget::Kind::Staged) {
         Log::Warning(LogScriptHost,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",
@@ -1251,8 +1355,8 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         return refuse(getter.Error(), "no engine getter function with this stable ID");
     }
 
-    // 런타임 flag에 ScriptGetter가 없어 모양으로 본다(SparksBinding B31): Const·Pure, static·Result
-    // 아님, 매개변수 없음, 값 반환.
+    // 모양(SparksBinding B31): Const·Pure, static·Result 아님, 매개변수 없음, 값 반환. 노출 표지
+    // (ScriptGetter·ScriptSetter — 10장 g-D4)는 모양 검사 뒤 끝에서 본다.
     const FunctionSchema& get = getter.Value().Schema();
     if (!HasFunctionFlag(get.flags, FunctionFlags::Const) ||
         !HasFunctionFlag(get.flags, FunctionFlags::Pure) ||
@@ -1360,6 +1464,23 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
 
         set = &schema;
         setOps = &setter.Value().Ops();
+    }
+
+    // 노출 검사(10장 g-D4): getter는 ScriptGetter, setter는 ScriptSetter이고, 모듈이 쓰는
+    // 속성(일반· 생성 쓰기)은 setter가 있어야 한다.
+    if (!HasFunctionFlag(get.flags, FunctionFlags::ScriptGetter)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the getter is not exposed to scripts (ScriptGetter)");
+    }
+
+    if (set != nullptr && !HasFunctionFlag(set->flags, FunctionFlags::ScriptSetter)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the setter is not exposed to scripts (ScriptSetter)");
+    }
+
+    if (set == nullptr && (request.written || request.initialized)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the module writes a computed property that has no setter");
     }
 
     auto lease = getter.Value().Owner().Clone();
@@ -1850,6 +1971,7 @@ sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
 
 sparks::VmFaultKind ScriptHost::Fault(sparks::VmHostCall& call, const Binding& binding,
                                       const char* operation, ErrorCode error) noexcept {
+    lastFault_ = error;
     if (error == ErrorCode::OutOfMemory) {
         call.Fail(error);
         return sparks::VmFaultKind::None;

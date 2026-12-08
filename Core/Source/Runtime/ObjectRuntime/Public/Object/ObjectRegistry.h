@@ -13,6 +13,7 @@
 #include <Object/ObjectIdentity.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Object/ObjectSlotHold.h>
 #include <Object/ReclaimObserver.h>
 #include <Object/ReferenceObserver.h>
 #include <Object/StructRefArray.h>
@@ -38,6 +39,13 @@ Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
                                     ObjectHandle target) noexcept;
 
 } // namespace detail
+
+// 강한 간선으로 대상을 가리키는 객체 하나다(ObjectRegistry::FindStrongReferrers의 결과).
+// edgeCount는 그 객체의 Trace가 대상 집합의 handle을 방문한 횟수다(같은 대상을 두 번 가리키면 2).
+struct StrongReferrer {
+    ObjectHandle owner{};
+    uint32 edgeCount = 0;
+};
 
 // 비이동 객체 저장소와 GC를 소유한다. Allocator/TypeRegistry가 먼저 생성되고 나중에 파괴되어야
 // 한다. 객체 접근·변경·GC는 생성 스레드 전용이다. gate는 통계와 참조 계수를 보호할 뿐, 사용자 객체
@@ -264,6 +272,31 @@ public:
     //   }
     Result<void> CollectInners(const ObjectAccessContext&, ObjectHandle outer, InnerOrder,
                                Array<ObjectHandle>& out) noexcept;
+
+    // targets 중 하나를 강한 간선으로 가리키는 객체를 모두 찾아 슬롯 순서로 out 끝에 붙인다
+    // (Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c — 삭제 전 참조 끊기의
+    // 1단계, UE FReferenceFinder 대응). 공개된 Alive 객체(DestroyRequested·cutoff white 제외)마다
+    // GC 표식과 같은 강한 간선 방문(참조 위치 표 또는 Trace)으로 targets에 닿는 간선 수를 센다.
+    // Registry가 방문하는 신원 간선(inner → outer, 패키지 정책의 자식 고리)은 필드가 아니라 세지
+    // 않는다. targets는 중복이어도 되고 살아 있지 않은 handle이어도 된다(가리키는 간선이 없을
+    // 뿐이다). 대상 자신도 다른 대상을 가리키면 결과에 든다(같이 지우는 쪽을 거르는 일은 호출자
+    // 몫이다). 비용은 살아 있는 객체 수에 비례한다(전체 순회 — 편집 삭제 같은 드문 동작용).
+    //
+    // 처리: 처리 표시(그동안 Registry 변경 재진입은 Busy)를 세우고 잠금 밖에서 돈다. Trace는
+    // Registry를 부르지 않는다(GC와 같은 계약).
+    //
+    // 오류: 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리 중·생성 트랜잭션 진행 중 Busy
+    // (staged 객체의 참조는 순회에서 빠지므로 Collect처럼 막는다), null target InvalidArgument,
+    // 할당 실패(OutOfMemory 등 — out은 호출 전 길이로 돌아간다).
+    //
+    // 사용 예:
+    //   Array<StrongReferrer> referrers(allocator);
+    //   const ObjectHandle doomed[] = {actor};
+    //   if (auto found = registry.FindStrongReferrers(access, doomed, referrers); !found) {
+    //       return found;
+    //   }
+    Result<void> FindStrongReferrers(const ObjectAccessContext&, Span<const ObjectHandle> targets,
+                                     Array<StrongReferrer>& out) noexcept;
 
     template <class T = Object>
     Result<Borrow<T>> Resolve(const ObjectAccessContext& access, ObjectHandle handle) noexcept {
@@ -623,7 +656,8 @@ public:
     // 있으면 부분 트리에서 다른 패키지로 나가는 강한 간선 다중도를 Discard 원인의 음수 변화로 한 번
     // 기록한다(Outer가 있는 Alive 소유자만). 이미 Discard된 객체는 성공(무동작)이고,
     // RequestDestroy만 받은 객체도 받는다(이름을 이때 뗀다). 되돌릴 수 없다(handle은 다시 살지
-    // 않는다). GC 단계와 무관하게 부를 수 있다.
+    // 않는다 — 예외는 HoldSlots로 등록한 슬롯이다: 회수 뒤 같은 handle 값에 새 객체를 되살릴 수
+    // 있다). GC 단계와 무관하게 부를 수 있다.
     //
     // 순서와 오류: 접근(WrongThread·WrongContext) → 종료·재진입(ShuttingDown·Busy) → handle(무효·
     // 다른 Registry·공개 전 StaleHandle, 이미 Discard됨은 성공, GC cutoff white·Retired Destroyed)
@@ -642,6 +676,27 @@ public:
     //
     //   unit.roots.Clear(); // 모두 Discard한 뒤에만 RootRef를 놓는다
     Result<void> Discard(const ObjectAccessContext&, ObjectHandle) noexcept;
+
+    // handles의 슬롯을 묶음 하나에 등록한다(ObjectSlotHold — Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.4절). 등록한 객체가 회수되면 슬롯은 같은 generation으로 붙잡혀
+    // 되살리기(ConstructionContext::ReviveFrom)를 기다린다. 이름 비교 열쇠는 이때 읽으므로
+    // Discard 전후 어느 때나 부를 수 있다(Discard는 이름 기록을 회수까지 남긴다). 객체 수명은
+    // 늘리지 않는다.
+    //
+    // 순서와 오류: 접근(WrongThread·WrongContext) → 종료·재진입(ShuttingDown·Busy) → handle마다
+    // (무효·다른 Registry·회수 뒤 generation StaleHandle, 공개 전·이미 다른 묶음에 등록·붙잡힘·같은
+    // 호출 안의 중복 handle·같은 (Outer, 이름) 열쇠 둘 InvalidArgument) → 할당(OutOfMemory). 살아
+    // 있음·파괴 요청·Retired·GC cutoff white를 받는다. 실패하면 아무것도 등록하지 않는다. 빈 목록은
+    // 빈 묶음이다.
+    //
+    // 사용 예:
+    //   auto hold = registry.HoldSlots(access, subtree.View());
+    //   if (!hold) {
+    //       return Result<void>::Failure(hold.Error());
+    //   }
+    Result<ObjectSlotHold> HoldSlots(const ObjectAccessContext&,
+                                     Span<const ObjectHandle> handles) noexcept;
+
     // 조회는 수명을 연장하지 않으며 반환 후에도 상태가 바뀔 수 있다. 미공개 생성 슬롯,
     // 무효 handle·다른 registry·회수 후 generation은 StaleHandle이다. GC cutoff white는
     // Unreachable이다. 소유 스레드에서 콜백/GC 재진입은 Busy, 종료 시작 후에는 ShuttingDown이다.
@@ -847,6 +902,9 @@ public:
     // 참조 필드의 선언 타입을 이 저장소의 등록 타입에서 조회한다. 객체를 생성하거나 pin하지 않는다.
     // owner/context/종료/재진입 규약은 AcquireType과 같고 미등록 ID는 NotFound다.
     Result<TypeLease> AcquireRegisteredType(const ObjectAccessContext&, TypeId) noexcept;
+    // 참조 필드의 기대 타입(클래스 또는 interface — TypeRegistry::AcquireReferenceTarget)을 연다.
+    // 규약은 AcquireRegisteredType과 같고 클래스·interface가 아닌 레코드는 TypeMismatch다.
+    Result<TypeLease> AcquireReferenceTargetType(const ObjectAccessContext&, TypeId) noexcept;
     // 소유 스레드 full STW 수집. Borrow/생성 트랜잭션/재진입 중에는 Busy다.
     // 작업 큐 할당이나 Trace 간선 검증 실패 시 부분 표식으로 sweep하지 않는다.
     // scheduler를 주면 표식을 병렬로 한다(StepCollection의 scheduler 규칙과 같다 — 소유 스레드도
@@ -863,6 +921,15 @@ public:
     //   if (registry.HasPendingReclaim()) { registry.DrainRetired(access, frame); }
     Result<GcReport> Collect(const ObjectAccessContext&, WorkerScheduler* scheduler = nullptr,
                              GcReclaim reclaim = GcReclaim::Immediately) noexcept;
+    // 지금이 Collect의 safepoint인지다(접근 규칙 오류, 처리·생성 트랜잭션·Borrow 중 Busy —
+    // Collect의 진입 거부 중 증분 cycle만 빼고 같다). 증분 cycle(BeginCollection 뒤 Idle 전)은 보지
+    // 않는다 — 호출자가 Collect 전에 닫는다(Marking은 CancelCollection, Sweeping·Reclaiming은
+    // FinishCollectionDeferringReclaim — 둘 다 같은 safepoint 조건이다). 잠금만 잡고 할당하지
+    // 않으며 아무것도 바꾸지 않는다.
+    //
+    // 사용 예(구조 undo가 쓰기 전에 거부 — Docs/Design/RocksStrata 17.11절):
+    //   if (auto ready = registry.CheckCollectSafepoint(access); !ready) { return ready; }
+    Result<void> CheckCollectSafepoint(const ObjectAccessContext&) const noexcept;
     // Begin/Step은 Borrow=0·활성 생성=0인 소유 스레드 safepoint에서만 진행한다.
     // slice 사이에는 mutator를 재개하며 root/간선/신규 게시가 삽입 장벽을 거친다.
     Result<void> BeginCollection(const ObjectAccessContext&) noexcept;
@@ -950,6 +1017,7 @@ private:
     friend class PreparedStructElements;
     friend class FieldWriteOperation;
     friend class NotifyGroup;
+    friend class ObjectSlotHold;
 
     struct Slot;
     struct SlotCold;
@@ -1009,7 +1077,8 @@ private:
     // 큐에서 몇 칸 앞 객체의 배열 버퍼를 미리 읽는다(참조 위치 표의 배열 칸만).
     void PrefetchArrays(uint32 index) const noexcept;
     // 잠금 밖·처리 표시 아래: 새 객체로 그 타입의 참조 위치 표를 정한다(첫 객체에서 한 번).
-    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord) noexcept;
+    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord,
+                                usize objectOffset) noexcept;
     // ReplaceRevision의 변경 통지 구독 재매김이다(ObjectRegistryNotify.cpp — 소유 스레드, 할당을
     // 먼저 마치고 바꾼다). 새 revision에 없는 대상의 목록은 removed로 옮겨 지운 수를 돌려준다.
     Result<uint32> RemapNotifyTargets(
@@ -1339,10 +1408,19 @@ private:
     // 상태·저널 예약)는 ConstructionContext가 먼저 한다.
     // origin은 슬롯의 생성 출처다(Object/ObjectOrigin.h — 선언 subobject만 ClassSubobject).
     // creationKey는 생성이 낸 WorldOnly 생성 키다(RegistryPolicy::worldOnlyCreationKey 판정).
+    // revive가 있으면 (Outer, 이름 열쇠)가 그 묶음 항목과 같은 생성은 붙잡힌 그 슬롯에 같은
+    // handle로 만든다(슬롯이 Held가 아니면 InvalidArgument — Strata 17.4절).
     Result<ObjectHandle> CreatePending(const ObjectAccessContext&, TypeId, uint64, const void*,
                                        ObjectHandle outer, StringView name,
                                        ObjectOrigin origin = ObjectOrigin::Default,
-                                       const void* creationKey = nullptr) noexcept;
+                                       const void* creationKey = nullptr,
+                                       const ObjectSlotHold* revive = nullptr,
+                                       ObjectHandle reviveUnkeyed = {}) noexcept;
+    // ObjectSlotHold::Release의 본문이다(소유 스레드가 아니면 Fatal).
+    void ReleaseHold(ObjectSlotHold&) noexcept;
+    // 객체가 없는 슬롯을 다음 generation의 빈 슬롯(한도면 Exhausted)으로 돌린다(회수 끝·묶음 놓기 —
+    // 잠금 안).
+    void RecycleSlotLocked(Slot&) noexcept;
     Result<void*> GetPending(const ObjectAccessContext&, ObjectHandle, uint64,
                              const void*) noexcept;
     // ConstructionContext::AcquireType의 본문이다: 생존(Alive, cutoff 아님) 또는 transaction의 공개
@@ -1657,6 +1735,9 @@ private:
     uint32 reclaimWatched_ = 0;
     // 회수 관찰자다(RO-D1 — 소유 스레드에서만 바꾸고 읽는다).
     ReclaimObserver* reclaimObserver_ = nullptr;
+    // 살아 있는 슬롯 묶음(ObjectSlotHold) 수다. 소멸 때 0이 아니면 Fatal이다(소유 스레드에서만
+    // 바꾼다).
+    uint32 liveHolds_ = 0;
 };
 
 } // namespace rocks

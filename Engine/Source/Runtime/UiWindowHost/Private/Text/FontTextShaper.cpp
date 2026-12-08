@@ -1,6 +1,6 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 
-#include <Localization/Catalog.h>
+#include <Localization/TextContext.h>
 
 namespace rocks::ui {
 
@@ -8,15 +8,19 @@ FontTextShaper::FontTextShaper(Allocator&, FontText& text) noexcept : text_(text
 }
 
 Result<void> FontTextShaper::Shape(TextLabel& label, const Text& text, float fontSize) noexcept {
-    // 빈 스냅샷은 번역 없음이다 — 지역화 Text는 원문으로 풀린다.
-    const CatalogSnapshot catalog;
-    auto resolved = ResolveText(text, catalog);
+    // 원문 언어 문맥이다 — 지역화 Text는 원문으로 풀린다.
+    auto resolved = ResolveText(text, TextContextSnapshot::Source());
     if (!resolved) {
         return Result<void>::Failure(resolved.Error());
     }
 
     return text_.SetText(label, resolved.Value().value.View(),
                          FontStyle{Typeface::Regular, fontSize});
+}
+
+Result<void> FontTextShaper::ShapeStyled(TextLabel& label, StringView resolved,
+                                         const FontStyle& style) noexcept {
+    return text_.SetText(label, resolved, style);
 }
 
 Result<void> FontTextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plain,

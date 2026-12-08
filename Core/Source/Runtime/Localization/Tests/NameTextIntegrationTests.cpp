@@ -4,6 +4,7 @@
 #include <Core/Text/NamePool.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace name_text_integration_tests_file {
@@ -51,8 +52,8 @@ TEST(NameTextIdentitySurvivesLanguageSwitchAndReadersKeepTheirSnapshot) {
         korean.Value().Reset();
 
         // 게시 서비스와 원래 snapshot 래퍼를 없애도 프레임별 reader의 내용은 바뀌지 않는다.
-        auto oldLabel = ResolveText(title.Value(), oldFrame);
-        auto newLabel = ResolveText(title.Value(), newFrame);
+        auto oldLabel = ResolveText(title.Value(), test::localization::ContextOf(oldFrame));
+        auto newLabel = ResolveText(title.Value(), test::localization::ContextOf(newFrame));
         REQUIRE(oldLabel);
         REQUIRE(newLabel);
         CHECK(oldLabel.Value().value.View() == StringView("Inventory"));
@@ -108,7 +109,7 @@ TEST(NameTextRepeatedHeadlessSessionTeardownLeavesNoOwners) {
             const CatalogEntry entry{scoreId, 3, "obsolete {Other}"};
             auto snapshot = CatalogSnapshot::Create("ko-KR", session + 1, {&entry, 1});
             REQUIRE(snapshot);
-            auto rendered = ResolveText(formatted, snapshot.Value());
+            auto rendered = ResolveText(formatted, test::localization::ContextOf(snapshot.Value()));
             REQUIRE(rendered);
             CHECK(rendered.Value().value.View() == StringView("Score: -42"));
             CHECK(rendered.Value().diagnostics.staleTranslations == 1);

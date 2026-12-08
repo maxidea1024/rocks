@@ -58,6 +58,35 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 
 const char* ScreenBackendName(ScreenBackend backend) noexcept;
 
+// 시험용 장면 카메라 경로다(`--camera-path` — Docs/Design/Renderer 29.9절 RS6d3). 카메라는 제출
+// 프레임 번호로 정한다(시간과 무관). None은 플레이어 카메라 그대로다.
+enum class ScreenCameraPath : uint8 {
+    None,
+    // yaw += ScreenPathRotateDegrees·프레임이다.
+    Rotate,
+    // 위치 += (0, ScreenPathFastStep, 0)·프레임이다.
+    Fast,
+    // ScreenPathCutFrame 전에는 yaw + ScreenPathCutYaw, 그 뒤 플레이어 카메라이고 그 프레임 view가
+    // cut이다.
+    Cut,
+    // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
+    CutReference
+};
+
+// 카메라 경로 값이다(29.9절 RS6d3): rotate yaw 0.5°·프레임(60프레임 30° — 큰 카메라 이동 75°
+// 미만), fast 25 cm·프레임(UE +Y), cut 프레임 56과 그 전 yaw 차이 60°(큰 카메라 이동 75° 미만이라
+// ViewDesc::cut만 history를 버린다 — cut이 무시되면 잔상 시험이 실패한다)다. cut이 장면 view에
+// 들어가면 ScreenPathCutLog로 시작하는 Info 한 줄을 남긴다(월드 화면 시험이 그 줄을 요구한다 —
+// 장면 준비가 cut 프레임보다 늦으면 시험이 공허하게 통과하지 않고 실패한다).
+inline constexpr double ScreenPathRotateDegrees = 0.5;
+inline constexpr double ScreenPathFastStep = 25.0;
+inline constexpr uint64 ScreenPathCutFrame = 56;
+inline constexpr double ScreenPathCutYaw = 60.0;
+inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
+
+// --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
+bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
+
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
 Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
                                                        bool validation) noexcept;
@@ -164,6 +193,11 @@ public:
     // 프레임을 packet에 담는다. F1(HandleInspectorInput)이 보이기를 바꾼다.
     void EnableOverlay() noexcept {
         overlayEnabled_ = true;
+    }
+
+    // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
+    void SetCameraPath(ScreenCameraPath path) noexcept {
+        cameraPath_ = path;
     }
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
@@ -320,7 +354,12 @@ private:
     RenderSceneConnection* scenes_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
+    ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
+    bool sceneCut_ = false;
     bool scenesWarned_ = false;
+    // render.screen_percentage가 범위 밖이라 100%로 그렸다고 알렸다(값이 바뀌면 다시 알린다).
+    float screenPercentageWarned_ = 0.0f;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
     Array<InspectorEntry> inspectors_;

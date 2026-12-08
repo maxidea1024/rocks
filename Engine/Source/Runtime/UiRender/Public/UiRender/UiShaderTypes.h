@@ -41,6 +41,32 @@ ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVertexType, "UiWorldPlaneVertex");
 ROCKS_SHADER_TYPE_NAME(UiWorldPlanePixelType, "UiWorldPlanePixel");
 ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVelocityPixelType, "UiWorldPlaneVelocityPixel");
 
+// UiMaterial.rsf: UI 머티리얼 pass(Docs/Design/UiToolkit 41.4절 b1, UE FSlateMaterialShaderVS·PS).
+// 머티리얼 셰이더 타입(ShaderTypeMaterialShader — 정점 입력 축 없음)이라 머티리얼 쿠킹이
+// UserInterface 영역 머티리얼과 엔진 기본 머티리얼마다 컴파일하고, Project 셰이더 집합에서
+// FindMaterialEntry(묶음, 타입, NoVertexInputType, 순열)로 찾는다.
+ROCKS_SHADER_TYPE_NAME(UiMaterialVertexType, "UiMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(UiMaterialPixelType, "UiMaterialPixel");
+
+// UiMaterialPixel 순열 UI_MATERIAL_SHAPE다(UE ST_Default·ST_RoundedBox 머티리얼 순열).
+enum class UiMaterialShape : uint32 {
+    // 사각형(Image·Box·Border).
+    Default = 0,
+    // 둥근 상자 덮임률 × 머티리얼 색, 외곽선은 상수 색.
+    RoundedBox = 1
+};
+
+inline constexpr uint32 UiMaterialShapeCount = 2;
+
+// UI 머티리얼 pass 거르기다(41.4절 결정 2): UserInterface 영역 머티리얼 또는 엔진 기본 머티리얼이고
+// 형식 능력 등급 ≥ traits.minimumTier다. traits는 MaterialShaderTraits 정규 바이트이고 읽지 못하면
+// 계약 위반(Error 로그와 false — 쿠커가 넘기기 전에 검사한다)이다. 두 UI 머티리얼 타입 desc의
+// materialShouldCompile이다(정점 입력·순열과 무관 — 순열 둘 다 컴파일한다).
+ROCKS_UIRENDER_API bool UiMaterialPassShouldCompile(Span<const uint8> traits,
+                                                    shader::VertexInputTypeId vertexInputType,
+                                                    uint32 permutationId,
+                                                    const shader::ShaderFormatFacts& format) noexcept;
+
 // 셰이더의 텍스처 이름이다. slot은 셰이더 바인딩 layout에서 이 이름으로 찾는다(RenderBase 9.13절 —
 // UiPixelTextureSlot).
 inline constexpr char UiTextureName[] = "UiTexture";

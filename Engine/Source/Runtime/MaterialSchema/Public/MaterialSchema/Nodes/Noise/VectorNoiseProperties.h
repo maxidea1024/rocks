@@ -13,11 +13,16 @@ ROCKS_STRUCT()
 struct VectorNoiseProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
-    ROCKS_PROPERTY() VectorNoiseFunction noiseFunction = VectorNoiseFunction::CellnoiseALU;
-    ROCKS_PROPERTY() int32 quality = 1;
-    ROCKS_PROPERTY() bool tiling = false;
-    ROCKS_PROPERTY() uint32 tileSize = 300;
+    ROCKS_PROPERTY(Edit, Category = "Vector Noise")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Vector Noise", DisplayName = "Function")
+    VectorNoiseFunction noiseFunction = VectorNoiseFunction::CellnoiseALU;
+    ROCKS_PROPERTY(Edit, Category = "Vector Noise", SliderMin = 1, SliderMax = 4,
+                   EnableIf = "noiseFunction == VectorNoiseFunction::VoronoiALU")
+    int32 quality = 1;
+    ROCKS_PROPERTY(Edit, Category = "Vector Noise") bool tiling = false;
+    ROCKS_PROPERTY(Edit, Category = "Vector Noise", SliderMin = 4, EnableIf = "tiling")
+    uint32 tileSize = 300;
 };
 
 } // namespace rocks::material

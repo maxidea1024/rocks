@@ -169,13 +169,13 @@ bool ExactValue(const NumberParts& parts, uint64& value) noexcept {
 
 class TextResolver {
 public:
-    static Result<ResolvedText> Run(const Text& text, const CatalogSnapshot& catalog,
+    static Result<ResolvedText> Run(const Text& text, const TextContextSnapshot& context,
                                     TextResolveLimits limits) noexcept {
-        if (!text.node_ || limits.maxDepth > 64) {
+        if (!text.node_ || !context.data_ || limits.maxDepth > 64) {
             return Result<ResolvedText>::Failure(ErrorCode::InvalidArgument);
         }
         ResolvedText result;
-        TextResolver resolver(CurrentTextAllocator(), catalog.data_, limits, result.diagnostics);
+        TextResolver resolver(CurrentTextAllocator(), *context.data_, limits, result.diagnostics);
         auto resolved = resolver.Visit(text.node_, result.value, 1);
         if (!resolved) {
             return Result<ResolvedText>::Failure(resolved.Error());
@@ -348,9 +348,9 @@ private:
         ErrorCode error_ = ErrorCode::CapacityExceeded;
     };
 
-    TextResolver(Allocator& allocator, const CatalogData* catalog, TextResolveLimits limits,
+    TextResolver(Allocator& allocator, const TextContextData& context, TextResolveLimits limits,
                  TextResolveDiagnostics& diagnostics) noexcept
-        : allocator_(allocator), catalog_(catalog), limits_(limits), remaining_(limits.maxWork),
+        : allocator_(allocator), context_(context), limits_(limits), remaining_(limits.maxWork),
           diagnostics_(diagnostics) {
     }
 
@@ -412,31 +412,45 @@ private:
         return Append(output, StringView(storage, length));
     }
 
+    // 사슬 앞에서부터 보며 revision이 맞는 첫 번역을 고른다(Docs/Design/Localization 8.2절 — 앞
+    // 단계의 낡은 번역이 뒤 단계의 맞는 번역을 가리지 않는다). 빈 사슬(원문 언어)은 세지 않는다.
     Result<StringView> Translate(const TextNode& node, bool& translated) noexcept {
         translated = false;
-        if (catalog_) {
-            for (usize index = 0; index < catalog_->entries.Size(); ++index) {
+        if (context_.count == 0) {
+            return Result<StringView>::Success(node.source.View());
+        }
+
+        bool stale = false;
+        for (usize step = 0; step < context_.count; ++step) {
+            const CatalogData& catalog = *context_.chain[step].data_;
+            for (usize index = 0; index < catalog.entries.Size(); ++index) {
                 if (!Spend(1)) {
                     return Result<StringView>::Failure(ErrorCode::CapacityExceeded);
                 }
-                const auto& entry = catalog_->entries[index];
-                if (entry.id == node.id) {
-                    if (entry.sourceRevision == node.sourceRevision) {
-                        translated = true;
-                        return Result<StringView>::Success(entry.translation.View());
-                    }
-                    if (diagnostics_.staleTranslations == NumericLimits<uint64>::Max()) {
-                        return Result<StringView>::Failure(ErrorCode::Overflow);
-                    }
-                    ++diagnostics_.staleTranslations;
-                    return Result<StringView>::Success(node.source.View());
+
+                const auto& entry = catalog.entries[index];
+                if (entry.id != node.id) {
+                    continue;
                 }
+
+                if (entry.sourceRevision == node.sourceRevision) {
+                    translated = true;
+                    return Result<StringView>::Success(entry.translation.View());
+                }
+
+                // 한 catalog 안에서 TextId는 하나다(Create가 중복을 거부한다).
+                stale = true;
+                break;
             }
         }
-        if (diagnostics_.missingTranslations == NumericLimits<uint64>::Max()) {
+
+        uint64& counter =
+            stale ? diagnostics_.staleTranslations : diagnostics_.missingTranslations;
+        if (counter == NumericLimits<uint64>::Max()) {
             return Result<StringView>::Failure(ErrorCode::Overflow);
         }
-        ++diagnostics_.missingTranslations;
+
+        ++counter;
         return Result<StringView>::Success(node.source.View());
     }
 
@@ -555,7 +569,7 @@ private:
     }
 
     Allocator& allocator_;
-    const CatalogData* catalog_;
+    const TextContextData& context_;
     TextResolveLimits limits_;
     uint64 remaining_;
     TextResolveDiagnostics& diagnostics_;
@@ -568,9 +582,9 @@ namespace rocks {
 ResolvedText::ResolvedText() noexcept : value(detail::CurrentTextAllocator()) {
 }
 
-Result<ResolvedText> ResolveText(const Text& text, const CatalogSnapshot& catalog,
+Result<ResolvedText> ResolveText(const Text& text, const TextContextSnapshot& context,
                                  TextResolveLimits limits) noexcept {
-    return detail::TextResolver::Run(text, catalog, limits);
+    return detail::TextResolver::Run(text, context, limits);
 }
 
 } // namespace rocks

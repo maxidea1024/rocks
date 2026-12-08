@@ -22,3 +22,6 @@
 - [5.16 Animation — 클립·스켈레톤](5.16-Animation.ko.md)
 - [5.17 설정 struct — Physics·Collision](5.17-Settings.ko.md)
 - [5.18 PhysicsAssets — 물리 재질](5.18-PhysicsAssets.ko.md)
+- [5.19 Material — 에셋·traits·인스턴스·파라미터 컬렉션](5.19-Material.ko.md)
+- [5.20 MaterialSchema — 노드 속성](5.20-MaterialNodes.ko.md)
+- [5.21 NodeGraph — 문서·배치(주석 상자)](5.21-NodeGraph.ko.md)

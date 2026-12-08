@@ -10,6 +10,7 @@ namespace rocks::sparks {
 namespace {
 
 constexpr uint32 VmStructBufBank = static_cast<uint32>(BytecodeBank::Buf);
+constexpr uint32 VmStructRefBank = static_cast<uint32>(BytecodeBank::Ref);
 constexpr uint32 VmStructScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
 
 uint64* VmStructSlots(VmBuffer* buffer) noexcept {
@@ -205,6 +206,11 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         }
 
         const uint32 bank = VmFieldBank(op);
+        // 캡처의 component 초안은 struct 멤버로 담지 않는다(EI2f9 f9-D3).
+        if (bank == VmStructRefBank && DraftAmong(banks.r + bb, c)) {
+            return VmFaultKind::ContractViolation;
+        }
+
         uint64* target = VmStructSlots(slot) + field.offset;
         const uint64 previous = target[0]; // Buf 필드는 slot 하나다
         store(target, bank, bb, c);
@@ -218,6 +224,10 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         // A ← 값 B(EXTRA: 값 bank << 8 | slot 수)의 성공 Buf Result.
         const uint32 bank = (DecodeAx(extra) >> 8) & 0x3;
         const uint32 slots = DecodeAx(extra) & 0xFF;
+        if (bank == VmStructRefBank && DraftAmong(banks.r + bb, slots)) {
+            return VmFaultKind::ContractViolation; // 초안은 Result 값으로 담지 않는다(f9-D3)
+        }
+
         const Allocation allocation =
             AllocateBytes(VmBufferKind::Result, (uint64(slots) + 1) * sizeof(uint64), budget);
         error = allocation.error;

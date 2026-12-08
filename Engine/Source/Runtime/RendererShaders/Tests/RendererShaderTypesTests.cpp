@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -80,7 +81,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 34);
+    REQUIRE(types.Size() == 48);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -203,10 +204,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize DistortionApplyTypeCount = 1;
         // sky atmosphere LUT CS 넷과 하늘 pass PS 하나(28.5절 RS5d2)다.
         constexpr usize SkyAtmosphereTypeCount = 5;
+        // 후처리 사슬 CS 일곱(histogram·노출·CombineLUT·bloom 둘·TAA 둘)과 PS 셋(tone map·FXAA·
+        // spatial upscale)이다(29장 RS6a–d).
+        constexpr usize PostChainTypeCount = 10;
+        // sky light capture CS 넷(30.2절 RS7a1)이다.
+        constexpr usize SkyLightCaptureTypeCount = 4;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
         REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
                                            InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount);
+                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                                           PostChainTypeCount + SkyLightCaptureTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -216,7 +223,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             } else if (combination.type->stage == shader::ShaderStageCompute ||
                        combination.type == FindType("HeightFogPixel") ||
                        combination.type == FindType("DistortionApplyPixel") ||
-                       combination.type == FindType("SkyAtmospherePixel")) {
+                       combination.type == FindType("SkyAtmospherePixel") ||
+                       combination.type == FindType("PostTonemapPixel") ||
+                       combination.type == FindType("PostFxaaPixel") ||
+                       combination.type == FindType("PostUpscalePixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
@@ -245,7 +255,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
 TEST(RendererShaders_MaterialCapabilityTier) {
     // 실제 형식 정의의 등급이다(셰이더 시스템 12.1절 개정 73 — DXC 셰이더 모델과 따로다).
-    using render::MaterialCapabilityTierOf;
+    using material::MaterialCapabilityTierOf;
     CHECK(MaterialCapabilityTierOf(FormatFacts("D3D12_SM6")) == MaterialCapabilityTier::Sm6);
     CHECK(MaterialCapabilityTierOf(FormatFacts("D3D11_SM5")) == MaterialCapabilityTier::Sm5);
     // VULKAN_SM5·METAL_SM5는 DXC 6_0으로 컴파일하지만 UE처럼 SM5 등급이다.
@@ -296,7 +306,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint64 otherInput = shader::ShaderTypeNameHash("SkinnedMesh");
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
-        const MaterialCapabilityTier formatTier = render::MaterialCapabilityTierOf(facts);
+        const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
         for (const MaterialDomain domain : domains) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {

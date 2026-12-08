@@ -1,0 +1,151 @@
+#include <EditorBackend/Documents/EditDocument.h>
+
+#include <EditorBackend/EditorBackendLog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
+
+namespace rocks::editor {
+
+EditDocument::EditDocument(Allocator& allocator, RegistryEditing& editing) noexcept
+    : editing_(editing), selection_(allocator, *this), listeners_(allocator) {
+}
+
+EditDocument::~EditDocument() {
+    // 표에 해제된 포인터가 남으면 Find가 위험하다 — 계약 위반이다.
+    if (id_.IsValid()) {
+        platform::Fatal("An edit document is destroyed while still registered; unregister it "
+                        "first");
+    }
+
+    if (openDrags_ != 0) {
+        platform::Fatal("An edit document is destroyed while an interactive edit command on it "
+                        "is unfinished; commit or cancel it first");
+    }
+
+    Stop();
+}
+
+Result<void> EditDocument::Start() noexcept {
+    if (started_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto added = editing_.Observers().Add(*this); !added) {
+        return added;
+    }
+
+    if (auto listened = editing_.History().AddListener(*this); !listened) {
+        editing_.Observers().Remove(*this);
+        return listened;
+    }
+
+    started_ = true;
+    return Result<void>::Success();
+}
+
+void EditDocument::Stop() noexcept {
+    if (!started_) {
+        return;
+    }
+
+    editing_.History().RemoveListener(*this);
+    editing_.Observers().Remove(*this);
+    started_ = false;
+}
+
+Result<void> EditDocument::AddListener(DocumentListener& listener) noexcept {
+    for (const DocumentListener* each : listeners_) {
+        if (each == &listener) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return listeners_.TryPushBack(&listener);
+}
+
+void EditDocument::RemoveListener(DocumentListener& listener) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (listeners_[index] != &listener) {
+            continue;
+        }
+
+        // 발행 중이면 자리를 비워 두고 발행이 끝난 뒤 지운다(뒤 구독자의 색인이 밀리지 않게).
+        if (emitting_ > 0) {
+            listeners_[index] = nullptr;
+            listenerRemoved_ = true;
+        } else {
+            (void)listeners_.TryRemoveAt(index, 1);
+        }
+
+        return;
+    }
+}
+
+void EditDocument::OnBeforeEdit(const EditBatch& batch) noexcept {
+    (void)batch;
+}
+
+void EditDocument::OnAfterEdit(const EditBatch& batch) noexcept {
+    for (const EditObjectResult& result : batch.results) {
+        if (result.changed && Contains(result.object)) {
+            Bump();
+            return;
+        }
+    }
+}
+
+void EditDocument::OnEditCancelled(const EditBatch& batch) noexcept {
+    // 끌기 취소는 시작 값을 되쓴다. BeforeEdit 실패의 취소는 쓰지 않았지만 둘을 가르지 않는다(한
+    // 번 더 오를 뿐이다).
+    for (const ObjectHandle object : batch.objects) {
+        if (Contains(object)) {
+            Bump();
+            return;
+        }
+    }
+}
+
+void EditDocument::OnUndoApplied(const EditBatch& batch) noexcept {
+    for (const EditObjectResult& result : batch.results) {
+        if (result.write != EditWriteState::NotWritten && Contains(result.object)) {
+            Bump();
+            return;
+        }
+    }
+}
+
+void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
+    if (event.contentChanged) {
+        Bump();
+    }
+
+    // 기록 없이 사라진 객체를 선택에서 뺀다(18.4절 Prune — 적용이 없앤 객체, 진입점이 바로 지운
+    // 객체(기록 시점·기록 없는 구조 변경)).
+    if (!event.removed.IsEmpty() || event.contentChanged) {
+        (void)selection_.Prune();
+    }
+}
+
+void EditDocument::Bump() noexcept {
+    ++revision_;
+    // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
+    const usize count = listeners_.Size();
+    ++emitting_;
+    for (usize index = 0; index < count; ++index) {
+        if (DocumentListener* listener = listeners_[index]) {
+            listener->OnRevisionChanged(*this, revision_);
+        }
+    }
+
+    if (--emitting_ == 0 && listenerRemoved_) {
+        listenerRemoved_ = false;
+        for (usize index = listeners_.Size(); index > 0; --index) {
+            if (listeners_[index - 1] == nullptr) {
+                (void)listeners_.TryRemoveAt(index - 1, 1);
+            }
+        }
+    }
+}
+
+} // namespace rocks::editor

@@ -64,6 +64,16 @@ struct PaintBox {
     bool lineAntialias = false;
     float dashLength = 0.0f;
     float dashOffset = 0.0f;
+    // 머티리얼이다(41.4절 b2 — 있으면 resource 대신 쓴다). materialOrigin은 이 조각이 brush 전체
+    // 안에서 시작하는 로컬 위치, materialSize는 brush 전체의 로컬 크기다(정점 material 칸의 로컬
+    // uv· 픽셀 크기 — UE MaterialTexCoords·PixelSize). materialSize가 0이면 상자 자신이 전체다.
+    SlotHandle material{};
+    Vec2 materialOrigin{};
+    Vec2 materialSize{};
+    // 정점 색을 (rgb x a, a)로 쓴다(상속 불투명도를 곱한 뒤 — Docs/Design/UiToolkit 41.14절 5항).
+    // premultiplied 보관 표면을 머티리얼로 합성할 때 정점 색도 premultiplied여야 효과 없는 합성과
+    // 같은 값이다. 머티리얼 상자 전용이다(블러 상자의 인코딩 칸에 켜면 그 값도 곱한다).
+    bool premultiplyVertexColor = false;
     bool operator==(const PaintBox&) const noexcept = default;
 };
 

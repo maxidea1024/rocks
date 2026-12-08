@@ -1,0 +1,447 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Object/ClassDefaults.h>
+#include <Object/SoftObjectRef.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <WorldBody/WorldBodyTypes.h>
+
+// World 데이터를 값으로 담는 본문(graph v2 byte)의 표 만들기·인코딩·해석이다
+// (Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.2절, Docs/Design/LevelPackage 2·3장). 레벨
+// 패키지(LevelAssets)와 프리팹(Prefab)이 같은 함수를 쓴다. World에 기대지 않는다 — 본문 종류마다
+// 다른 것(graph 한도, root, Level·Actor 규칙)은 호출자가 인자와 hook으로 준다.
+//
+// 해석은 세 단계다(graph Stage 스레드 규칙 — ObjectGraph.h ObjectGraphStage):
+//   1. BeginWorldBody(소유 스레드): 표 판정(CheckWorldBodyTables), Stage 생성.
+//   2. ValidateWorldBody(어느 스레드): graph Validate와 노드·표 대조.
+//   3. CommitWorldBody(소유 스레드): 생성·적용·Required·prepare·Commit(root 목록)·이벤트 바인딩.
+//      여러 본문을 한 transaction에 올리려면 3을 StageWorldBodyObjects(본문마다)·호출자의
+//      prepare·transaction.Commit·FinishWorldBodyCommit(본문마다)으로 나눠 부른다(프리팹 일괄
+//      spawn — Docs/Design/Prefab 12.3절).
+//
+// 사용 예(레벨 로더는 LevelAssets의 BeginLevelBody·CommitLevelBody가 한도와 root를 채운다):
+//   WorldBodyTables tables{asset.bodyTypes.View(), asset.bodySubobjects.View()};
+//   WorldBodyLoadOptions options;
+//   options.limits = limits;
+//   auto stage = BeginWorldBody(allocator, registry, types, access, bytes, tables, options);
+//   if (!stage) { return stage.Error(); }
+//   if (auto valid = ValidateWorldBody(*stage.Value()); !valid) { return valid; }   // worker
+//   const uint32 roots[] = {0};
+//   RootRef<Object> held[1];
+//   auto committed = CommitWorldBody(*stage.Value(), transaction, roots, held, {});  // Game
+namespace rocks {
+
+// 본문의 지문 표 view다(정렬·중복 없음이어야 한다 — 아니면 CorruptData).
+struct WorldBodyTables {
+    Span<const WorldBodyType> types;
+    Span<const WorldBodySubobject> subobjects;
+};
+
+// 본문 byte에서 만든 표다(저장이 대표 에셋 필드에 쓴다).
+struct WorldBodyDescription {
+    explicit WorldBodyDescription(Allocator& allocator) noexcept
+        : types(allocator), subobjects(allocator) {
+    }
+
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
+    uint32 objectCount = 0;
+};
+
+// bytes(NodeTable 있는 graph v2 — 저장 인코딩 결과)를 registry 정책과 limits로 검증하고 타입 표를
+// 만든다(노드마다 타입·스키마 버전, configuration 구성의 클래스 기본값 지문, 선언 subobject 노드의
+// (소유 타입, SubobjectGuid)와 subobject 기본값 지문). 객체를 만들지 않는다. 소유 스레드 전용이다.
+//
+// 오류: graph Validate의 오류(같은 타입 노드의 버전이 다르면 CorruptData), 클래스·subobject 기본값
+// 레코드 실패(타입 계약 위반 — 그 진단 오류), 할당 실패 OutOfMemory.
+ROCKS_WORLDBODY_API Result<void>
+DescribeWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+                  const ObjectAccessContext& access, Span<const uint8> bytes,
+                  ClassDefaultsConfiguration configuration, const ObjectGraphLimits& limits,
+                  WorldBodyDescription& out) noexcept;
+
+// 저장된 본문 byte(stored — body bulk의 byte)를 graph v2 byte로 푼다(본문 codec). None이면 stored를
+// 그대로(rawBytes는 0이어야 한다), Zstd면 scratch에 풀어 그 view를 돌려준다(scratch는 비운 뒤
+// 쓴다 — 반환 view는 scratch가 바뀌기 전까지 유효하다). 오류(손상 — CorruptData): None인데
+// rawBytes가 0이 아님, Zstd인데 rawBytes가 0이거나 maxRawBytes 초과, frame 손상·잘림, 푼 크기가
+// rawBytes와 다름, 모르는 codec 값. 할당 실패 OutOfMemory.
+//
+// 사용 예(레벨 로더):
+//   Array<uint8> scratch(allocator);
+//   auto bytes = DecodeWorldBodyBytes(asset->bodyCodec, asset->bodyRawBytes, MaxLevelBodyBytes,
+//                                     stored, scratch);
+ROCKS_WORLDBODY_API Result<Span<const uint8>>
+DecodeWorldBodyBytes(WorldBodyCodec codec, uint64 rawBytes, usize maxRawBytes,
+                     Span<const uint8> stored, Array<uint8>& scratch) noexcept;
+
+// raw(graph v2 본문)를 기본 Zstd frame 하나로 out에 압축한다(out은 비운 뒤 쓴다 — 쿠커, 결정적
+// byte). 오류: raw가 비었거나 maxRawBytes 초과 InvalidArgument, 압축 오류, 할당 실패.
+ROCKS_WORLDBODY_API Result<void> CompressWorldBodyBytes(Span<const uint8> raw, usize maxRawBytes,
+                                                        Array<uint8>& out) noexcept;
+
+// 타입 하나의 현재 등록 지문이다(WorldTypeFingerprints 결과 — 쿠커 키·프리팹 resolvedRevision
+// 입력).
+struct WorldTypeFingerprint {
+    explicit WorldTypeFingerprint(Allocator& allocator) noexcept : subobjects(allocator) {
+    }
+
+    uint32 schemaVersion = 0;
+    // configuration 구성의 클래스 기본값 지문이다(레코드 없는 타입은 0).
+    ContentHash classDefaults{};
+    // 선언 subobject 기본값 지문이다(소유 타입 subobject 표 순). 기본값 레코드를 만들 수 없는 소유
+    // 타입(추상·불완전 배치 등 — 그 노드는 전부 저장한다)은 비어 있다.
+    Array<ContentHash> subobjects;
+};
+
+// type의 현재 등록 스키마 버전·클래스 기본값 지문·선언 subobject 기본값 지문을 out에 둔다(본문 표의
+// 지문과 같은 계산 — 본문을 열지 않고 기본값 변화에 반응한다). 오류: 미등록 NotFound 등
+// TypeRegistry Acquire의 오류, 클래스·subobject 기본값 레코드 실패(그 진단 오류), 할당 실패.
+ROCKS_WORLDBODY_API Result<void> WorldTypeFingerprints(Allocator& allocator, TypeRegistry& types,
+                                                       TypeId type,
+                                                       ClassDefaultsConfiguration configuration,
+                                                       WorldTypeFingerprint& out) noexcept;
+
+// 본문 Soft 값 하나의 쓰임 표지다(의존 분류의 입력 — 같은 (asset, 경로)의 쓰임을 합친다).
+struct WorldBodySoftUse {
+    explicit WorldBodySoftUse(Allocator& allocator) noexcept : value(allocator) {
+    }
+
+    SoftObjectRef<> value;
+    // EditorOnly도 LazyLoad도 아닌 쓰임이 있다(Hard 후보).
+    bool plain = false;
+    // EditorOnly가 아닌 LazyLoad 쓰임이 있다(Soft 후보).
+    bool lazy = false;
+    // EditorOnly 쓰임이 있다.
+    bool editorOnly = false;
+    // Required 위치의 쓰임이 있다.
+    bool required = false;
+};
+
+// 인코딩이 쓰는 Soft 값의 AssetId 바꾸기다(복제 — 원본 자신을 가리키는 값을 사본 id로). from이
+// 비면 바꾸지 않는다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+struct WorldBodySoftRewrite {
+    AssetId from{};
+    AssetId to{};
+};
+
+// 인코딩의 노드 집합 정책이다.
+enum class WorldBodyNodePolicy : uint8 {
+    // roots에서 graph Include 발견(너비 우선·필드 순·Outer 조상 먼저 — 레벨, LP 6.2절).
+    Include,
+    // roots가 곧 노드 집합이다(graph externals = Admit — 집합 밖 참조는 hooks의
+    // AdmitExternalReference가 판정한다, 프리팹 11.4절).
+    Fixed
+};
+
+// 인코딩 옵션이다.
+struct WorldBodyEncodeOptions {
+    // 차이 쓰기 기준 구성이다. Cooked면 EditorOnly 필드를 쓰지 않는다.
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
+    // 본문 graph 한도다(본문 종류마다 다르다 — 호출자가 준다).
+    ObjectGraphLimits limits;
+    WorldBodyNodePolicy nodes = WorldBodyNodePolicy::Include;
+    // 저장 불가 객체 정책과 더할 저장 불가 타입 플래그다(graph 기본값에 OR — 쿠킹은 EditorOnly).
+    UnsaveablePolicy unsaveable = UnsaveablePolicy::Exclude;
+    uint32 unsaveableTypeFlags = 0;
+    WorldBodySoftRewrite rewrite;
+    // 호출자 hook이다. 공통 hook(Soft 쓰임 수집·바꾸기)이 먼저 받고 나머지 호출을 이 hook으로
+    // 넘긴다. Soft 바꾸기(SubstituteSoftReference)는 rewrite만 하고 넘기지 않는다. null이면 graph
+    // 기본 동작이다(Fixed의 집합 밖 참조는 Reject).
+    FieldCodecHooks* hooks = nullptr;
+};
+
+// EncodeWorldBody의 결과다.
+struct WorldBodyEncodeResult {
+    explicit WorldBodyEncodeResult(Allocator& allocator) noexcept
+        : bytes(allocator), description(allocator), softUses(allocator) {
+    }
+
+    // graph v2 본문(NodeTable 있음, BaseOuter 없음).
+    Array<uint8> bytes;
+    // 본문 byte에서 만든 타입 표·노드 수(DescribeWorldBody와 같다).
+    WorldBodyDescription description;
+    // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나).
+    Array<WorldBodySoftUse> softUses;
+};
+
+// roots를 options대로 인코딩한다(Required null 거부, NodeTable 있음). 소유 스레드 전용이다. 같은
+// 값이면 같은 byte다.
+//
+// 사용 예(레벨 — Level 하나에서 Include 발견):
+//   WorldBodyEncodeOptions options;
+//   options.limits = MakeLevelGraphLimits();
+//   options.nodes = WorldBodyNodePolicy::Include;
+//   const ObjectHandle roots[] = {level};
+//   WorldBodyEncodeResult encoded(allocator);
+//   auto done = EncodeWorldBody(allocator, objects, types, access, roots, options, encoded);
+//
+// 오류: graph 저장의 오류(외부 참조 — Include의 본문 밖 강한 참조는 graph 정책대로, Fixed의 Admit
+// 거부, 한도 CapacityExceeded, Required InvalidArgument), DescribeWorldBody의 오류, 할당 실패.
+ROCKS_WORLDBODY_API Result<void>
+EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                const ObjectAccessContext& access, Span<const ObjectHandle> roots,
+                const WorldBodyEncodeOptions& options, WorldBodyEncodeResult& out) noexcept;
+
+// 표 판정 옵션이다.
+struct WorldBodyTableOptions {
+    // Editor는 기본값 지문이 다르면 진단하고 계속하고, Cooked는 정확히 일치해야 한다.
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
+    // 참이면 미등록 타입 행을 판정하지 않고 Warning을 남긴다(LP9 — 건너뛰기 해석).
+    bool skipUnknownTypes = false;
+    // Editor에서 스키마가 지금보다 새면 읽기 전용으로 계속할지다(거짓이면
+    // Unsupported·NewerVersion).
+    bool allowNewerReadOnly = false;
+    // 로그에 쓰는 본문 종류 이름이다(예: "Level body", "Prefab body").
+    StringView label = "World body";
+    // null이 아니면 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
+    // NewerVersion — 그 밖의 실패는 None).
+    AssetDiagnosticCode* diagnostic = nullptr;
+};
+
+// 표 판정 결과다.
+struct WorldBodyTableCheck {
+    explicit WorldBodyTableCheck(Allocator& allocator) noexcept : changedDefaults(allocator) {
+    }
+
+    // 판정한 구성이다(WorldBodyLoadOptions::judged가 해석 구성과 대조한다).
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
+    // Editor에서 스키마가 지금보다 새다(allowNewerReadOnly일 때만 참).
+    bool readOnly = false;
+    // Editor에서 기본값 지문이 저장 때와 다른 타입이다(클래스 기본값은 그 타입, subobject 기본값은
+    // 소유 타입 — TypeId 정렬).
+    Array<TypeId> changedDefaults;
+};
+
+// tables를 지금 등록과 대조한다(registry 없이 TypeRegistry만 — 어느 스레드나). 오류(진단 코드는
+// options.diagnostic):
+// - 표 정렬·중복 위반, subobject 행의 소유 타입이 그 subobject를 선언하지 않음: CorruptData
+//   (CorruptPackage).
+// - 표의 타입이 등록되지 않음: NotFound(그 TypeId를 Log Error로 남긴다).
+// - 저장 스키마가 지금보다 낮음: Unsupported(UnsupportedVersion — 클래스 마이그레이션이 없다).
+// - 저장 스키마가 지금보다 높음: Cooked는 Unsupported(UnsupportedVersion), Editor는
+//   allowNewerReadOnly면 읽기 전용으로 계속, 아니면 Unsupported(NewerVersion).
+// - 기본값 지문이 다름: Cooked는 Unsupported(UnsupportedVersion), Editor는 계속(changedDefaults와
+//   Log Warning).
+// - 기본값 레코드 실패(타입 계약 위반): 그 진단 오류. 할당 실패 OutOfMemory.
+//
+// 사용 예(본문을 읽지 않고 표만 판정 — 프리팹 해석 키):
+//   WorldBodyTableOptions options;
+//   options.configuration = ClassDefaultsConfiguration::Cooked;
+//   options.label = "Prefab body";
+//   WorldBodyTableCheck check(allocator);
+//   if (auto done = CheckWorldBodyTables(allocator, types, tables, options, check); !done) {
+//       return done;
+//   }
+ROCKS_WORLDBODY_API Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
+                                                      const WorldBodyTables& tables,
+                                                      const WorldBodyTableOptions& options,
+                                                      WorldBodyTableCheck& out) noexcept;
+
+// 해석 옵션이다.
+struct WorldBodyLoadOptions {
+    // 본문 graph 한도다(본문 종류마다 다르다).
+    ObjectGraphLimits limits;
+    // 지문 판정 구성이다: Editor는 기본값 지문이 다르면 진단하고 열고, 스키마가 더 새면 읽기
+    // 전용(hooks 필요)이다. Cooked는 정확히 일치해야 한다(다르면 UnsupportedVersion — 다시 쿠킹).
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
+    // 함수 없는 이벤트 바인딩을 보존할지다(편집기 true, 게임 false — ObjectGraph.h).
+    bool keepUnresolvedEventBindings = false;
+    // graph 진단·Soft 수집을 받는다. Editor 읽기 전용(새 스키마) 해석에는 있어야 한다.
+    FieldCodecHooks* hooks = nullptr;
+    // 참이면 등록되지 않은 노드 타입의 객체(와 그 Outer 자손·그것을 Required 단일 참조로 가리키는
+    // 객체)를 건너뛰고 연다(LP9 — graph skipUnknownNodeTypes). 미등록 타입 표 행은 판정하지 않고
+    // Warning을 남긴다(거짓이면 미등록 타입은 NotFound).
+    bool skipUnknownTypes = false;
+    // 로그에 쓰는 본문 종류 이름이다.
+    StringView label = "World body";
+    // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
+    // NewerVersion — 그 밖의 실패는 None).
+    AssetDiagnosticCode* diagnostic = nullptr;
+    // 검증만 하고 적용하지 않는 필드 플래그다(graph decode 정책 skippedFlags — 프리팹 spawn은
+    // DuplicateTransient | NonTryoutDuplicateTransient, Docs/Design/Prefab 11.3절). 그 필드는
+    // 생성자 값을 지킨다. EditorOnly 제외(Cooked)와 겹치면 Begin이 진단 없이 InvalidArgument다.
+    uint32 skippedFlags = 0;
+    // null이 아니면 Begin이 CheckWorldBodyTables를 부르지 않고 이 판정(같은 tables·configuration의
+    // 앞선 결과 — 프리팹 원형의 해석 때 판정)을 쓴다(Docs/Design/Prefab 12.3절). 판정이 tables와
+    // 같은 표의 것인지는 호출자 계약이다(타입 등록이 그 사이 바뀌지 않게 TypeLease를 쥔다).
+    // readOnly인 판정, configuration이 다른 판정, skipUnknownTypes와 함께 주면 InvalidArgument다.
+    // Begin이 끝나면 더 쓰지 않는다.
+    const WorldBodyTableCheck* judged = nullptr;
+};
+
+// CommitWorldBody가 Commit 전에 부르는 콜백이다(LP 6.9절 — 클러스터 가입). null이면 부르지 않는다.
+// nodes의 건너뛴 노드(skipUnknownTypes) 자리는 null handle이다.
+struct WorldBodyPrepare {
+    Result<void> (*prepare)(ConstructionContext&, Span<const ObjectHandle> nodes,
+                            void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
+// 해석 중인 본문 하나다. BeginWorldBody가 만들고 단계 함수가 쓴다. 입력 byte와 registry·types는
+// Stage보다 오래 살아야 한다.
+class ROCKS_WORLDBODY_API WorldBodyStage {
+public:
+    // skipUnknownTypes면 graph 옵션의 hooks 자리에 건너뛰기 hook을 두고(호출자 hook은 그 안으로
+    // 넘긴다) skipUnknownNodeTypes를 켠다.
+    WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+                   const ObjectAccessContext& access, Span<const uint8> bytes,
+                   const ObjectGraphLoadOptions& options, bool skipUnknownTypes,
+                   StringView label) noexcept;
+    WorldBodyStage(const WorldBodyStage&) = delete;
+    WorldBodyStage& operator=(const WorldBodyStage&) = delete;
+
+    // Editor 해석에서 본문 스키마가 지금 등록보다 새면 참이다(열기만 — 저장은 NewerVersion 거부).
+    bool ReadOnly() const noexcept {
+        return readOnly_;
+    }
+
+    // Editor 해석에서 기본값 지문이 저장 때와 다른 타입이다(진단용, TypeId 정렬).
+    Span<const TypeId> ChangedDefaultTypes() const noexcept {
+        return changedDefaults_.View();
+    }
+
+    // 본문 노드 수다(Validate 전 0).
+    usize NodeCount() const noexcept {
+        return graph_.NodeCount();
+    }
+
+    // Commit 뒤의 노드 handle이다(local ID − 1 위치 — 건너뛴 노드 자리는 null, Stage가 살아 있는
+    // 동안 유효하다).
+    Span<const ObjectHandle> Nodes() const noexcept {
+        return graph_.Nodes();
+    }
+
+    // Validate가 건너뛴 노드 수다(skipUnknownTypes — LP9).
+    uint32 SkippedNodes() const noexcept {
+        return skipHooks_.skipped;
+    }
+
+private:
+    friend struct WorldBodyAccess;
+
+    // 건너뛰기 때 graph에 주는 hook이다: UnknownNodeSkipped를 세고 모든 호출을 호출자 hook(없으면
+    // 기본 동작)으로 넘긴다. Validate 스레드 하나가 쓴다.
+    class SkipHooks final : public FieldCodecHooks {
+    public:
+        Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+            if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped) {
+                ++skipped;
+            }
+
+            return user != nullptr ? user->Report(diagnostic) : Result<void>::Success();
+        }
+
+        Result<void> NotePresent(const PresentInfo& info) noexcept override {
+            return user != nullptr ? user->NotePresent(info) : Result<void>::Success();
+        }
+
+        bool WantsPresent() const noexcept override {
+            return user != nullptr && user->WantsPresent();
+        }
+
+        Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->CollectSoftReference(info) : Result<void>::Success();
+        }
+
+        Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->SubstituteSoftReference(info)
+                                   : Result<AssetId>::Success(info.asset);
+        }
+
+        Span<const TypeId> ObservedStructs() noexcept override {
+            return user != nullptr ? user->ObservedStructs() : Span<const TypeId>();
+        }
+
+        Result<void> ObserveStruct(const FieldCodecFrame& frame, TypeId type, const void* nativeKey,
+                                   const void* value) noexcept override {
+            return user != nullptr ? user->ObserveStruct(frame, type, nativeKey, value)
+                                   : Result<void>::Success();
+        }
+
+        Result<const void*> SubstituteStruct(const FieldCodecFrame& frame, TypeId type,
+                                             const void* nativeKey,
+                                             const void* in) noexcept override {
+            return user != nullptr ? user->SubstituteStruct(frame, type, nativeKey, in)
+                                   : Result<const void*>::Success(in);
+        }
+
+        Result<ExternalAdmission>
+        AdmitExternalReference(const ExternalReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->AdmitExternalReference(info)
+                                   : Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+        }
+
+        FieldCodecHooks* user = nullptr;
+        uint32 skipped = 0;
+    };
+
+    Allocator& allocator_;
+    Span<const uint8> bytes_;
+    StringView label_;
+    // graph_보다 먼저 만든다(graph 옵션이 가리킨다).
+    SkipHooks skipHooks_;
+    ObjectGraphStage graph_;
+    Array<WorldBodyType> types_;
+    Array<WorldBodySubobject> subobjects_;
+    Array<TypeId> changedDefaults_;
+    AssetDiagnosticCode* diagnostic_ = nullptr;
+    bool readOnly_ = false;
+    bool validated_ = false;
+    // StageWorldBodyObjects·FinishWorldBodyCommit을 지났는지다(두 번 부르기 거부).
+    bool staged_ = false;
+    bool finished_ = false;
+};
+
+// 1단계(소유 스레드): CheckWorldBodyTables로 표를 판정하고(allowNewerReadOnly = hooks 있음 —
+// options.judged가 있으면 그 판정을 쓴다) Stage를 만든다. 오류는 CheckWorldBodyTables와 같다.
+// readOnly인 judged는 InvalidArgument다.
+ROCKS_WORLDBODY_API Result<UniquePtr<WorldBodyStage>>
+BeginWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+               const ObjectAccessContext& access, Span<const uint8> bytes,
+               const WorldBodyTables& tables, const WorldBodyLoadOptions& options) noexcept;
+
+// 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
+// 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
+// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다).
+ROCKS_WORLDBODY_API Result<void> ValidateWorldBody(WorldBodyStage& stage) noexcept;
+
+// 3단계(소유 스레드): transaction에 본문 객체를 만들고 rootNodes(노드 번호 — 0부터)를 root로
+// 공개한다 — 생성·적용·Required 검사·prepare·Commit(roots, out)·이벤트 바인딩. WorldOnly 생성 키는
+// transaction의 것이다. 실패하면 transaction은 그 오류로 고정되고 호출자가 Rollback한다(공개하지
+// 않는다). 오류: Validate 전, out 길이가 rootNodes와 다름, root 번호가 비었거나 범위 밖·중복·Outer
+// 있는 노드·건너뛴 노드 InvalidArgument, graph 단계·prepare·Commit의 오류.
+ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
+                                                 ConstructionContext& transaction,
+                                                 Span<const uint32> rootNodes,
+                                                 Span<RootRef<Object>> out,
+                                                 const WorldBodyPrepare& prepare) noexcept;
+
+// 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고 Required를 본다
+// (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의 Nodes()와 같다 — 건너뛴 노드 자리는
+// null)이며 호출자가 prepare와 root 고르기에 쓴다. 한 transaction에 Stage 여럿을 올릴 수 있다.
+// 실패하면 transaction은 그 오류로 고정되고(다른 본문도 공개되지 않는다) 호출자가 Rollback한다.
+// 실패한 Stage는 다시 쓰지 않는다(새 Stage를 만든다).
+//
+// 사용 예(인스턴스 둘을 한 번에 공개):
+//   auto first = StageWorldBodyObjects(*a, transaction);    // a·b는 Validate한 Stage
+//   auto second = StageWorldBodyObjects(*b, transaction);
+//   const ObjectHandle roots[] = {first.Value()[0], second.Value()[0]};
+//   RootRef<Object> held[2];
+//   if (auto committed = transaction.Commit(roots, held); !committed) { ... }
+//   (void)FinishWorldBodyCommit(*a);
+//   (void)FinishWorldBodyCommit(*b);
+//
+// 오류: Validate 전·두 번째 호출 InvalidArgument(transaction 고정), graph 생성·적용·Required의
+// 오류.
+ROCKS_WORLDBODY_API Result<Span<const ObjectHandle>>
+StageWorldBodyObjects(WorldBodyStage& stage, ConstructionContext& transaction) noexcept;
+
+// 3단계 나누기 2(소유 스레드, transaction.Commit 성공 뒤): 이벤트 바인딩을 연결하고 건너뛴 노드
+// Warning을 남긴다. 오류: Stage 전·성공한 뒤 다시 부름 InvalidArgument, 이벤트 바인딩의 오류(Commit
+// 전이면 InvalidArgument — 객체가 공개됐으면 정리는 호출자 몫, World::DiscardUnadopted).
+ROCKS_WORLDBODY_API Result<void> FinishWorldBodyCommit(WorldBodyStage& stage) noexcept;
+
+} // namespace rocks

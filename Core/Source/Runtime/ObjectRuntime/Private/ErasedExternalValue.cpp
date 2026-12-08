@@ -478,6 +478,11 @@ Result<void> PathEnterErasedOptionalStruct(PathCursor& cursor, void* value) noex
             return cursor.Fail(ErrorCode::InvalidArgument);
         }
 
+        if (auto fits = cursor.CheckDataDepth(ErasedDefaultDataDepth(*box.Inner(), MaxStructDepth));
+            !fits) {
+            return fits;
+        }
+
         if (auto pinned = cursor.Pin(); !pinned) {
             return pinned;
         }
@@ -532,7 +537,10 @@ Result<void> PathEnterErasedOptionalStruct(PathCursor& cursor, void* value) noex
 }
 
 void StructValueOps(const TypeLease& structType, RuntimeValueOps& out) noexcept {
-    const RuntimeStructOps& ops = structType.Struct().StructOps();
+    StructValueOps(structType.Struct().StructOps(), out);
+}
+
+void StructValueOps(const RuntimeStructOps& ops, RuntimeValueOps& out) noexcept {
     out = RuntimeValueOps{};
     out.size = ops.size;
     out.alignment = ops.alignment;

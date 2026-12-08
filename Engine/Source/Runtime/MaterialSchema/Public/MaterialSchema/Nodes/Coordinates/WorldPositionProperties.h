@@ -12,7 +12,7 @@ ROCKS_STRUCT()
 struct WorldPositionProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "World Position", DisplayName = "Shader Offsets")
     WorldPositionIncludedOffsets worldPositionShaderOffset = WorldPositionIncludedOffsets::Default;
 };
 

@@ -273,6 +273,20 @@ internal static class NativeTests
                 });
             }
 
+            foreach ((string control, string diagnostic) in new[]
+            {
+                ("object-slot-hold-registry", "ObjectRegistry destroyed while an ObjectSlotHold is still alive"),
+                ("object-slot-hold-thread", "ObjectSlotHold released off the registry owner thread")
+            })
+            {
+                suite.Add("Native.Fatal." + control, async () =>
+                {
+                    var result = await Run("--negative-control", control);
+                    Verify.That(result.ExitCode != 0, "object slot hold contract violation did not fail");
+                    Verify.Contains(diagnostic, result.StdErr, "object slot hold fatal diagnostic");
+                });
+            }
+
             suite.Add("Native.Fatal.empty-type-isa", async () =>
             {
                 var result = await Run("--negative-control", "empty-type-isa");

@@ -11,6 +11,7 @@
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 #include <TestSupport/Test.h>
@@ -206,14 +207,17 @@ TEST(ScriptClass_RegistersAndAttachesInstances) {
             REQUIRE(scratch);
             REQUIRE(friendField);
             REQUIRE(fixed);
-            CHECK(points->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::SaveGame)));
+            // Sparks 노출 표지: `var`는 ScriptWritable, `let`은 ScriptReadOnly(10장 g-D3).
+            CHECK(points->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::SaveGame) |
+                                    Flag(FieldFlags::ScriptWritable)));
             CHECK(points->value.kind == ValueKind::Int64);
-            CHECK(title->flags == Flag(FieldFlags::Notify));
+            CHECK(title->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::ScriptWritable)));
             CHECK(title->value.kind == ValueKind::Utf8String);
-            CHECK(scratch->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::Transient)));
+            CHECK(scratch->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::Transient) |
+                                     Flag(FieldFlags::ScriptWritable)));
             CHECK(scratch->value.kind == ValueKind::Int32);
             CHECK(fixed->flags == (Flag(FieldFlags::Notify) | Flag(FieldFlags::Transient) |
-                                   Flag(FieldFlags::ReadOnly)));
+                                   Flag(FieldFlags::ReadOnly) | Flag(FieldFlags::ScriptReadOnly)));
             CHECK(friendField->value.kind == ValueKind::WeakObjectReference);
             CHECK(friendField->value.type == TypeIdOf<CallTarget>());
             CHECK(FieldOf(bonus.Value(), PointsId) != nullptr);
@@ -227,6 +231,46 @@ TEST(ScriptClass_RegistersAndAttachesInstances) {
             CHECK(FieldOf(chain.Value(), NextId)->value.type == ChainType);
             CHECK(FieldOf(chain.Value(), PeerId)->value.type == LaterType);
             CHECK(FieldOf(later.Value(), BackId)->value.type == ChainType);
+        }
+
+        // 다른 모듈이 등록된 Sparks class 필드를 묶는 경우(10장 g-D4): `let`은 생성 쓰기만 받고
+        // 일반 쓰기는 거부, `var`는 쓰기를 받는다.
+        {
+            ScriptHost host(allocator, registry, access);
+            struct Case {
+                Guid field;
+                StringView descriptor;
+                bool written;
+                bool initialized;
+                bool accepted;
+            };
+            const Case cases[] = {
+                {FixedId, ">i64", false, false, true},
+                {FixedId, ">i64", false, true, true},
+                {FixedId, ">i64", true, false, false},
+                {ScratchId, ">i32", true, false, true},
+            };
+            for (const Case& entry : cases) {
+                sparks::VmBindRequest request;
+                request.kind = sparks::BytecodeRefKind::Field;
+                request.owner = sparks::BytecodeStableId{ScoreType.high, ScoreType.low};
+                request.name = "Score.Member";
+                request.descriptor = entry.descriptor;
+                request.id = sparks::BytecodeStableId{entry.field.high, entry.field.low};
+                request.written = entry.written;
+                request.initialized = entry.initialized;
+                StringBuilder<256> why(allocator);
+                auto bound = host.Bind(request, why);
+                if (bound.IsOk() != entry.accepted) {
+                    FailWith("bind", why.View());
+                }
+
+                CHECK(bound.IsOk() == entry.accepted);
+                if (!entry.accepted) {
+                    CHECK(why.View().Find("read-only to scripts",
+                                          StringComparison::CaseSensitive) != StringView::NotFound);
+                }
+            }
         }
 
         {
@@ -557,19 +601,11 @@ TEST(ScriptClass_RefusesAndRollsBack) {
              ErrorCode::Unsupported, "nested containers have no engine field type"},
             {"Pending.spark", "class Pending : CallTarget {\n    var A = 1;\n}\n", StringView(),
              ErrorCode::InvalidArgument, "has no stable TypeId"},
-            // interface 대상 객체 필드는 엔진 참조 검사가 interface를 받을 때까지(EI2f) 거부한다.
-            {"Iface.spark", "class Iface : CallTarget {\n    var R: IFixtureRanked?;\n}\n",
-             R"json({ "schema": 1, "entries": [
-{ "kind": "type", "name": "Game/Iface.Iface", "id": "00000000000000000000000000000305", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Iface.Iface.R", "id": "00000000000000000000000000000306", "aliases": [], "retired": false }
-] })json",
-             ErrorCode::Unsupported, "interface-typed object fields"},
         };
         // 모듈은 runtime보다 오래 산다(AddModule 계약) — 컴파일 결과를 반복 밖에서 쥔다.
         Compiled mixed(allocator);
         Compiled pending(allocator);
-        Compiled iface(allocator);
-        Compiled* compilers[] = {&mixed, &pending, &iface};
+        Compiled* compilers[] = {&mixed, &pending};
         for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
             const Case& entry = cases[index];
             Compiled& compiled = *compilers[index];

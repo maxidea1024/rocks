@@ -30,10 +30,10 @@ struct LevelCookValues {
     }
 
     BulkDataRef body{};
-    LevelBodyCodec codec = LevelBodyCodec::None;
+    WorldBodyCodec codec = WorldBodyCodec::None;
     uint64 rawBytes = 0;
-    Array<LevelBodyType> types;
-    Array<LevelBodySubobject> subobjects;
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
     Array<SoftObjectRef<>> soft;
     Array<LevelEntityLevel> entities;
     // assetReferences 대상이다(맞바꾼 뒤에는 에디터 원소).
@@ -152,7 +152,7 @@ Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, Error
 // EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects — 버릴 임시 Registry) Cooked 구성으로
 // 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
 Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
-                        Span<const uint8> editorBytes, const LevelBodyTables& tables,
+                        Span<const uint8> editorBytes, const WorldBodyTables& tables,
                         LevelBodyEncodeResult& out, AssetDiagnosticCode& code,
                         uint64& violations) noexcept {
     RegistryOptions options;
@@ -161,14 +161,14 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId 
     const ObjectAccessContext access = temporary.OwnerAccess();
     ErrorCode error = ErrorCode::None;
     {
-        LevelBodyLoadOptions load;
+        WorldBodyLoadOptions load;
         load.configuration = ClassDefaultsConfiguration::Editor;
         load.diagnostic = &code;
         auto stage = BeginLevelBody(allocator, temporary, registry.Types(), access, editorBytes,
                                     tables, load);
         if (!stage) {
             error = stage.Error();
-        } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+        } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
             error = valid.Error();
         } else {
             ConstructionContext transaction(temporary, access);
@@ -255,7 +255,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     LevelCookValues values(allocator);
     Array<LevelEntityLevel> editorEntities(allocator);
     BulkDataRef editorBody{};
-    LevelBodyCodec editorCodec = LevelBodyCodec::None;
+    WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
     usize editorReferences = 0;
     {
@@ -278,13 +278,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorCodec = level.bodyCodec;
         editorRawBytes = level.bodyRawBytes;
         editorReferences = level.assetReferences.Size();
-        for (const LevelBodyType& row : level.bodyTypes) {
+        for (const WorldBodyType& row : level.bodyTypes) {
             if (auto pushed = values.types.TryPushBack(row); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
         }
 
-        for (const LevelBodySubobject& row : level.bodySubobjects) {
+        for (const WorldBodySubobject& row : level.bodySubobjects) {
             if (auto pushed = values.subobjects.TryPushBack(row); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
@@ -309,8 +309,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     Array<uint8> editorScratch(allocator);
-    auto editorBytes =
-        DecodeLevelBodyBytes(editorCodec, editorRawBytes, editorStored.Value(), editorScratch);
+    auto editorBytes = DecodeWorldBodyBytes(editorCodec, editorRawBytes, MaxLevelBodyBytes,
+                                            editorStored.Value(), editorScratch);
     if (!editorBytes) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorBytes.Error());
     }
@@ -321,7 +321,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         uint64 violations = 0;
         auto recoded = RecodeBody(allocator, registry, context.entry->id, editorBytes.Value(),
-                                  LevelBodyTables{values.types.View(), values.subobjects.View()},
+                                  WorldBodyTables{values.types.View(), values.subobjects.View()},
                                   cooked, code, violations);
         if (!recoded) {
             auto failed = LevelCookFail(context, code, recoded.Error());
@@ -333,19 +333,20 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장·쓰기 검사와 같은 hook 표).
-    Array<LevelReferenceRow> rows(allocator);
+    // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장과 같은 규칙).
+    Array<WorldBodyReferenceRow> rows(allocator);
     {
         AssetDiagnostic classified;
-        if (auto done = ClassifyLevelReferences(allocator, *context.index, *context.hooks,
-                                                cooked.softUses.View(), rows, &classified);
+        if (auto done =
+                ClassifyWorldBodyReferences(allocator, *context.index, cooked.softUses.View(),
+                                            LevelReferenceRules(), rows, &classified);
             !done) {
             return LevelCookFail(context, classified.code, done.Error(), classified.related);
         }
     }
 
-    for (const LevelReferenceRow& row : rows) {
-        if (row.issue == LevelReferenceIssue::Missing) {
+    for (const WorldBodyReferenceRow& row : rows) {
+        if (row.issue == WorldBodyReferenceIssue::Missing) {
             if (context.warnings != nullptr) {
                 CookDiagnostic warning;
                 warning.code = AssetDiagnosticCode::MissingDependency;
@@ -360,13 +361,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             continue;
         }
 
-        if (row.kind != LevelReferenceKind::Hard && row.kind != LevelReferenceKind::Soft) {
+        if (row.kind != WorldBodyReferenceKind::Hard && row.kind != WorldBodyReferenceKind::Soft) {
             continue;
         }
 
         // 쿠킹 의존은 저장한 의존의 부분집합이다(LP4d — 쿠커 걷기·cookKey는 색인만 본다).
         if (!HasEditorDependency(*context.entry, row.value.asset,
-                                 row.kind == LevelReferenceKind::Soft)) {
+                                 row.kind == WorldBodyReferenceKind::Soft)) {
             Log::Error(LogLevelCook,
                        "Level {Level} uses asset {Target} that its saved dependency list does not "
                        "contain; resave the level to refresh its dependencies before cooking",
@@ -375,7 +376,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
                                  ErrorCode::NotFound, row.value.asset);
         }
 
-        if (row.kind == LevelReferenceKind::Soft) {
+        if (row.kind == WorldBodyReferenceKind::Soft) {
             SoftObjectRef<> value(allocator);
             if (auto assigned = value.TryAssign(row.value); !assigned) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, assigned.Error());
@@ -425,12 +426,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     Span<const uint8> stored = cooked.bytes.View();
     if (context.sidecar != nullptr && context.profile != nullptr &&
         context.profile->bulkCodec == CookBulkCodec::Zstd) {
-        if (auto compressed = CompressLevelBodyBytes(cooked.bytes.View(), packed); !compressed) {
+        if (auto compressed =
+                CompressWorldBodyBytes(cooked.bytes.View(), MaxLevelBodyBytes, packed);
+            !compressed) {
             return LevelCookFail(context, AssetDiagnosticCode::None, compressed.Error());
         }
 
         stored = packed.View();
-        values.codec = LevelBodyCodec::Zstd;
+        values.codec = WorldBodyCodec::Zstd;
         values.rawBytes = cooked.bytes.Size();
     }
 
@@ -530,7 +533,7 @@ LevelCookProcessor::Fingerprint(TypeId type) const noexcept {
     if (low == fingerprints_.Size() || fingerprints_[low].type != type) {
         CachedFingerprint row(*allocator_);
         row.type = type;
-        auto made = LevelTypeFingerprints(*allocator_, *types_, type,
+        auto made = WorldTypeFingerprints(*allocator_, *types_, type,
                                           ClassDefaultsConfiguration::Cooked, row.value);
         if (!made) {
             if (made.Error() == ErrorCode::OutOfMemory) {

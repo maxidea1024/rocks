@@ -7,6 +7,7 @@
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
 #include <MaterialRuntime/MaterialRuntime.h>
+#include <MaterialSchema/MaterialBindingNames.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
@@ -58,17 +59,10 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     return names;
 }
 
-// 머티리얼 생성 원문의 자원 이름이다(MaterialCompiler MaterialSourceWriter.cpp —
-// MaterialSystem 7.4절 9항): 상수 블록, 텍스처 MaterialTexture<k>와 짝 샘플러
-// MaterialTexture<k>Sampler, 공유 샘플러.
-constexpr char MaterialConstantsName[] = "MaterialConstants";
-constexpr char MaterialTexturePrefix[] = "MaterialTexture";
-constexpr char SharedWrapSamplerName[] = "SharedWrapSampler";
-constexpr char SharedClampSamplerName[] = "SharedClampSampler";
+// 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
+// 공유 — MaterialSystem 7.4절 9항).
 // 머티리얼 자원 자리의 "없음" 표지다.
 constexpr uint32 NoMaterialBindingSlot = 0xFFFF'FFFFu;
-// 텍스처 slot 이름 버퍼 byte 수다(접두 + 10진 번호 + NUL).
-constexpr usize MaterialTextureNameBytes = 32;
 // 머티리얼 자원을 묶는 단계 수(정점·픽셀)다.
 constexpr uint32 MaterialStageCount = 2;
 constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {graphics::ShaderStage::Vertex,
@@ -82,11 +76,11 @@ constexpr uint32 MinDefaultStreamVertices = 1024;
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    const StringView prefix(MaterialTexturePrefix);
+    const StringView prefix = material::MaterialTexturePrefix;
     const bool texture = name.ByteCount() >= prefix.ByteCount() &&
                          StringView(name.Data(), prefix.ByteCount()) == prefix;
-    return texture || name == StringView(SharedWrapSamplerName) ||
-           name == StringView(SharedClampSamplerName);
+    return texture || name == material::SharedWrapSamplerName ||
+           name == material::SharedClampSamplerName;
 }
 
 // 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
@@ -98,29 +92,6 @@ graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept 
     desc.addressW = address;
     desc.maxAnisotropy = 1;
     return desc;
-}
-
-// "MaterialTexture<k>"를 out에 쓴다(NUL 종료).
-StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
-    const StringView prefix(MaterialTexturePrefix);
-    usize length = prefix.ByteCount();
-    for (usize index = 0; index < length; ++index) {
-        out[index] = prefix.Data()[index];
-    }
-
-    char digits[16] = {};
-    usize count = 0;
-    do {
-        digits[count++] = static_cast<char>('0' + slot % 10);
-        slot /= 10;
-    } while (slot != 0);
-
-    while (count > 0) {
-        out[length++] = digits[--count];
-    }
-
-    out[length] = '\0';
-    return StringView(out, length);
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
@@ -177,17 +148,6 @@ Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture
     }
 
     return texture;
-}
-
-shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept {
-    shader::ShaderFloat4x4 result;
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            result.m[row][column] = static_cast<float>(matrix.At(row, column));
-        }
-    }
-
-    return result;
 }
 
 // 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
@@ -661,6 +621,28 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestHzb.Clear();
     scene.previousHzb.Clear();
+    for (const ExposureEntry& entry : scene.latestExposure) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Exposure handle {Index} could not be handed back for retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestExposure.Clear();
+    scene.previousExposure.Clear();
+    scene.temporalExposure.Clear();
+    for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Temporal history handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestTemporal.Clear();
+    scene.previousTemporal.Clear();
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -700,6 +682,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
+    post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
@@ -736,6 +719,18 @@ RendererHzbHandles RendererGpu::PreviousHzb(RenderSceneId scene, ViewId view) co
     }
 
     return RendererHzbHandles{};
+}
+
+RenderHandle RendererGpu::LatestExposure(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const ExposureEntry& entry : buffers->latestExposure) {
+            if (entry.view == view) {
+                return entry.handle;
+            }
+        }
+    }
+
+    return RenderHandle{};
 }
 
 RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) const noexcept {
@@ -1089,15 +1084,15 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         const shader::ShaderBindingLayout& layout = *stages[stage];
         out.constantSlots[stage] =
-            SlotOrNone(graphics::FindConstantBufferSlot(layout, MaterialConstantsName));
+            SlotOrNone(graphics::FindConstantBufferSlot(layout, material::MaterialConstantsName));
         out.sharedWrapSlots[stage] =
-            SlotOrNone(graphics::FindSamplerSlot(layout, SharedWrapSamplerName));
+            SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         out.sharedClampSlots[stage] =
-            SlotOrNone(graphics::FindSamplerSlot(layout, SharedClampSamplerName));
+            SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         for (uint32 slot = 0; slot < textureCount; ++slot) {
-            char name[MaterialTextureNameBytes];
-            out.textureSlots[slot * MaterialStageCount + stage] =
-                SlotOrNone(graphics::FindTextureSlot(layout, MaterialTextureName(slot, name)));
+            char name[material::MaterialTextureNameBytes];
+            out.textureSlots[slot * MaterialStageCount + stage] = SlotOrNone(
+                graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
         }
     }
 
@@ -1471,7 +1466,8 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                          RenderGraph& graph, PipelineCache& cache,
                                          RenderSceneId scene, Array<RendererSceneOutput>& outputs,
-                                         Array<RenderHandle>& retired) noexcept {
+                                         Array<RenderHandle>& retired,
+                                         RendererDisplayTarget* display) noexcept {
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -1524,6 +1520,68 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestHzb.Clear();
+    // 직전 노출(29.3절): 이번 프레임에도 있고 이어지며 handle이 Ready인 view만. 담겨 있던 handle은
+    // 모두 retired로 넘긴다(HZB와 같다).
+    buffers.previousExposure.Clear();
+    buffers.temporalExposure.Clear();
+    // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
+    // 다시 retire되거나 import된다.
+    if (auto reserved = retired.TryReserve(retired.Size() + buffers.latestExposure.Size() +
+                                           buffers.latestTemporal.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (const ExposureEntry& entry : buffers.latestExposure) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousExposure.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Exposure history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+
+            // TAA 노출 lookup은 cut에도 직전 노출이다(29.9절 — UE 노출 버퍼는 cut에 남는다).
+            if (ready && view.view.id == entry.view && view.view.temporalAA) {
+                if (auto pushed = buffers.temporalExposure.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Temporal exposure lookup of view {Index} dropped (the list could "
+                               "not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestExposure.Clear();
+    // 직전 TAA history(29.9절): 이번 프레임에도 TAA이고 이어지며(historyReset 아님) handle이
+    // Ready인 view만. 크기가 바뀌어도 이어 쓴다.
+    buffers.previousTemporal.Clear();
+    for (const TemporalHistoryEntry& entry : buffers.latestTemporal) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset && view.view.temporalAA) {
+                if (auto pushed = buffers.previousTemporal.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Temporal history of view {Index} dropped (the list could not "
+                               "grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestTemporal.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -3170,6 +3228,148 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return added;
             }
+        }
+
+        // 후처리 사슬(29장 RS6a–c): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인의 출력
+        // 사각형에, 없으면 view 버퍼와 출력 사각형을 덮는 표시 색 텍스처에 쓴다. 노출 텍스처는 다음
+        // 프레임 이력으로 export한다.
+        if (!output.sceneColor.IsNull()) {
+            if (!post_.ready) {
+                if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
+                    return opened;
+                }
+            }
+
+            PostChainInputs post;
+            post.sceneColor = output.sceneColor;
+            post.sceneColorExtent =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
+            post.viewRectMin = view.view.viewRectMin;
+            post.renderSize = view.view.renderSize;
+            post.settings = &view.view.post;
+            post.preExposure = view.view.preExposure;
+            post.deltaTime = view.view.deltaTime;
+            post.forceTarget = view.historyReset;
+            post.outputRectMin = view.view.outputRectMin;
+            post.outputSize = view.view.outputSize;
+            post.frameIndex = view.view.frameIndex;
+            for (const ExposureEntry& entry : buffers.previousExposure) {
+                if (entry.view == view.view.id) {
+                    auto previous = graph.ImportTexture(entry.handle, "PostExposurePrevious");
+                    if (!previous) {
+                        return Result<void>::Failure(previous.Error());
+                    }
+
+                    post.previousExposure = previous.Value();
+                }
+            }
+
+            // TAA 입력(29.9절 RS6d1)이다.
+            if (view.view.temporalAA) {
+                post.temporal.depth = output.depth;
+                post.temporal.velocity = output.velocity;
+                post.temporal.clipToPrevClip = view.clipToPrevClip;
+                post.temporal.jitter = view.view.temporalJitter;
+                post.temporal.reset = view.historyReset;
+                // 노출 이력과 같은 항목이면(이어지는 프레임) 이미 import한 텍스처를 쓴다.
+                post.temporal.exposure = post.previousExposure;
+                for (const ExposureEntry& entry : buffers.temporalExposure) {
+                    if (entry.view == view.view.id && post.temporal.exposure.IsNull()) {
+                        auto exposure = graph.ImportTexture(entry.handle, "PostTemporalExposure");
+                        if (!exposure) {
+                            return Result<void>::Failure(exposure.Error());
+                        }
+
+                        post.temporal.exposure = exposure.Value();
+                    }
+                }
+
+                for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+                    if (entry.view == view.view.id) {
+                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        post.temporal.history = history.Value();
+                        post.temporal.historySize = entry.size;
+                        post.temporal.historyPreExposure = entry.preExposure;
+                    }
+                }
+            }
+
+            if (display != nullptr && !display->swapChain.IsNull()) {
+                if (display->format != RendererDisplayFormat) {
+                    Log::Error(LogRenderer,
+                               "Renderer display target format {Format} is not the "
+                               "post chain output format; the view is not displayed",
+                               graphics::PixelFormatName(display->format));
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                post.swapChain = display->swapChain;
+                post.clearOutput = !display->written;
+                post.clear = display->clear;
+                display->written = true;
+                output.displayed = true;
+            } else {
+                graphics::TextureDesc displayDesc;
+                const uint32 outputRight =
+                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
+                const uint32 outputBottom =
+                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
+                displayDesc.width = depthDesc.width > outputRight ? depthDesc.width : outputRight;
+                displayDesc.height =
+                    depthDesc.height > outputBottom ? depthDesc.height : outputBottom;
+                displayDesc.format = RendererDisplayFormat;
+                displayDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto displayColor = graph.CreateTexture(displayDesc, "DisplayColor");
+                if (!displayColor) {
+                    return Result<void>::Failure(displayColor.Error());
+                }
+
+                post.outputTexture = displayColor.Value();
+                output.displayColor = displayColor.Value();
+            }
+
+            auto chain = AddPostChainPasses(graph, cache, post_, post);
+            if (!chain) {
+                return Result<void>::Failure(chain.Error());
+            }
+
+            auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
+            if (!exposureHandle) {
+                return Result<void>::Failure(exposureHandle.Error());
+            }
+
+            if (auto pushed = buffers.latestExposure.TryPushBack(
+                    ExposureEntry{view.view.id, exposureHandle.Value()});
+                !pushed) {
+                (void)retired.TryPushBack(exposureHandle.Value());
+                return pushed;
+            }
+
+            if (!chain.Value().temporalHistory.IsNull()) {
+                auto historyHandle = graph.ExportTexture(chain.Value().temporalHistory);
+                if (!historyHandle) {
+                    return Result<void>::Failure(historyHandle.Error());
+                }
+
+                if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
+                        view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
+                        view.view.preExposure});
+                    !pushed) {
+                    (void)retired.TryPushBack(historyHandle.Value());
+                    return pushed;
+                }
+            }
+
+            output.postTemporalHistory = chain.Value().temporalHistory;
+            output.postHistogram = chain.Value().histogram;
+            output.postHistogramRows = chain.Value().histogramRows;
+            output.postExposure = chain.Value().exposure;
+            output.postLut = chain.Value().lut;
+            output.postBloom = chain.Value().bloom;
         }
 
         auto finalHzb = buildHzb("HzbFurthest", "HzbClosest");

@@ -117,8 +117,10 @@ public:
         return root_ == PathTarget::Kind::Object;
     }
 
-    // 쓰기 검증이 ReadOnly를 보지 않는 시작 위치인지다: staged 객체와 staged 객체에서 분리한 상자다
-    // (리플렉션 B9i3c1 — Docs/Design/ReflectionExtensions.ko.md 10.2절).
+    // 쓰기 검증이 ReadOnly를 보지 않는지다: staged 객체와 staged 객체에서 분리한 상자(리플렉션
+    // B9i3c1 — Docs/Design/ReflectionExtensions.ko.md 10.2절), 그리고 기록 값의 되쓰기(undo 참조
+    // 기록 — PathRunner::AcceptRestoreWrites, Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.11절)다.
     bool AcceptsReadOnlyWrites() const noexcept;
 
     // 시작 위치가 분리된 값(struct 값·상자)인지다(강한 참조 쓰기가 없다).
@@ -319,6 +321,12 @@ public:
     // index < size(아니면 InvalidArgument(IndexOutOfRange)). 선택자가 Index가 아니어도
     // InvalidArgument(IndexOutOfRange)다.
     Result<void> CheckIndex(usize size) noexcept;
+    // 지금 단계 값이 놓인 위치 깊이다(그 값을 감싼 struct 단계 수 — 시작 struct 값은 1, 분리 상자는
+    // 원래 자리 깊이부터). InstancedStruct 깊이 규칙과 같은 식이다.
+    uint32 PositionDepth() const noexcept;
+    // 지금 자리에 데이터 깊이 depth인 값을 놓을 수 있는지다(ExternalFieldStorage XF-D31 — 위치 깊이
+    // + depth ≤ MaxStructDepth, depth 0은 정적 보장). 넘으면 CapacityExceeded(TooDeep)다.
+    Result<void> CheckDataDepth(uint32 depth) noexcept;
 
     // 지금 단계의 컨테이너 필드(Array·Map·Set)에 newLength개를 둘 수 있는지다(MaxElements —
     // CapacityExceeded(TooManyElements)).
@@ -455,6 +463,8 @@ private:
     bool validateHooks_ = true;
     // PathPrepareReference의 출력 자리다(리플렉션 B9i3c2).
     PreparedReference* reference_ = nullptr;
+    // 기록 값의 되쓰기다(undo 참조 기록 — ReadOnly를 막지 않는다).
+    bool restoreWrites_ = false;
     // 시작 위치에 건 Registry 컨테이너 준비 사본이다(리플렉션 B9i3c3).
     PreparedReferences* stage_;
     // 시작 위치가 원소 추가 준비물의 게시 전 원소 블록이면 그 준비물이다(리플렉션 B9i5).
@@ -508,6 +518,8 @@ private:
     // FieldWriteOperation이 알리므로(값 같음 포함) 경로 진입점이 최상위 필드를 다시 알리지 않는다
     // (Docs/Design/ChangeNotification.ko.md CN-D10).
     bool topValue_ = false;
+    // 쓰기 검사(PathCheckWrite)다: 검증(5·6단계)을 마치면 Borrow·쓰기 없이 돌아온다.
+    bool checkOnly_ = false;
     // 게시된 객체 시작 위치의 변경 연산이 setter 있는 최상위 필드(RuntimeFieldOps::setter)를 지나면
     // 연산하지 않고 그 setter를 남기고 돌아온다(redirectHooks_를 켠 공개 진입점만 —
     // Docs/Design/ChangeNotification.ko.md CN-D14). 진입점이 최상위 값을 상자로 분리해 연산하고

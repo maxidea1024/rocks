@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderGraph/RenderGraph.h>
+
+// sky light capture의 그래프 쪽이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8
+// ReflectionEnvironmentRealTimeCapture.cpp). 장면마다 view 그리기 전에: capture CS(하늘·안개·아래
+// 반구 → capture cube mip 0) → 축소 CS(mip 1..) → 필터 CS(convolved cube 모든 mip) → SH
+// CS(convolved cube → irradiance 버퍼 원소 8). cube는 RGBA16Float, 버퍼는 RGBA32Float typed다.
+// 셰이더는 /Engine/Private/Sky/SkyLightCapture.rsf, CPU 참조는 Renderer/SkyLight.h다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, capture하는 프레임마다):
+//   render::SkyLightShaders shaders;
+//   render::OpenSkyLight(allocator, engineSet, slots, shaders);
+//   render::SkyLightCaptureInputs in;  in.bindings = &captureBindings;  in.size = 128;  ...
+//   auto captured = render::AddSkyLightCapturePasses(graph, cache, engineSet, shaders, in);
+namespace rocks::render {
+
+// sky light capture cube 크기 범위(30.2절 — SH mip log₂N − 4 ≥ 0, 상한은 Rocks 선택)와 SH가 읽는
+// face 크기(UE 16×16 — log₂ 4)다.
+inline constexpr uint32 MinSkyLightCubemapResolution = 16;
+inline constexpr uint32 MaxSkyLightCubemapResolution = 1024;
+inline constexpr uint32 SkyIrradianceSourceSizeLog2 = 4;
+// sky light cube·irradiance 형식이다.
+inline constexpr graphics::PixelFormat SkyLightCubeFormat = graphics::PixelFormat::RGBA16Float;
+inline constexpr graphics::PixelFormat SkyIrradianceFormat = graphics::PixelFormat::RGBA32Float;
+
+// capture cube 크기다: 2의 거듭제곱으로 올리고 [16, 1024]로 자른다(0은 기본 128). clamped는 원래
+// 값이 범위 밖이었는지다(호출자가 Warning 한 번).
+ROCKS_RENDERER_API uint32 ResolveSkyLightCubemapResolution(uint32 requested,
+                                                           bool& clamped) noexcept;
+
+// cube 크기 N의 mip 수(log₂N + 1 — UE CeilLogTwo(N) + 1)다.
+ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
+
+// 열린 sky light capture 셰이더다(CS 넷 — capture·축소·필터·SH 순).
+struct SkyLightShaders {
+    static constexpr uint32 Count = 4;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                             NoShaderSetEntry};
+    SharedConstantSlotMap slotMaps[Count];
+    UniquePtr<ShaderResourceMap> resources[Count];
+};
+
+// capture 입력이다(그래프 자원 — 같은 그래프의 것).
+struct SkyLightCaptureInputs {
+    // View·SkyAtmosphere·Fog 상수(capture 위치 값 — 대기·안개가 없으면 0 상수)가 묶인 묶음이다.
+    const SharedConstantBindings* bindings = nullptr;
+    // 대기 LUT 둘(대기가 없으면 null — 1×1 검은 텍스처를 대신 묶는다)이다.
+    GraphTexture transmittanceLut{};
+    GraphTexture multiScatteringLut{};
+    // cube 크기(ResolveSkyLightCubemapResolution 결과)와 capture 노출(30.2절 — real-time 2⁻⁴)이다.
+    uint32 size = 0;
+    float exposure = 1.0f;
+    bool atmosphere = false;
+    bool fog = false;
+    // 아래 반구 색(rgb — 노출 전)과 덮는 비율(w — 음수면 덮지 않음)이다.
+    Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
+};
+
+// capture 결과다: capture cube(원본 + 축소 mip), convolved cube(필터 — 셰이딩이 읽는다),
+// irradiance 버퍼(SH 7 + 평균 밝기). 호출자가 export한다.
+struct SkyLightCaptureOutputs {
+    GraphTexture capture;
+    GraphTexture convolved;
+    GraphBuffer irradiance;
+};
+
+// 엔진 집합에서 CS 넷을 연다. 실패: 타입 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 지도 생성 실패 —
+// 모두 Log Error와 그 오류.
+ROCKS_RENDERER_API Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
+                                             const SharedConstantSlotTable& slots,
+                                             SkyLightShaders& out) noexcept;
+
+// capture CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다). 실패: bindings null·크기 범위 밖
+// InvalidArgument(Log Error), 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                  const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
+
+// capture cube의 mip 1..을 앞 mip에서 만든다(mip 0은 채워져 있어야 한다). size는 cube 크기다.
+ROCKS_RENDERER_API Result<void>
+AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                           const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                           GraphTexture capture, uint32 size) noexcept;
+
+// capture cube에서 convolved cube(모든 mip)를 만든다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddSkyCubeFilterPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                       const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                       GraphTexture capture, uint32 size) noexcept;
+
+// convolved cube의 mip log₂N − 4에서 irradiance 버퍼를 만든다.
+ROCKS_RENDERER_API Result<GraphBuffer>
+AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                     const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                     GraphTexture convolved, uint32 size) noexcept;
+
+// 네 단계를 차례로 넣는다.
+ROCKS_RENDERER_API Result<SkyLightCaptureOutputs>
+AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                         const SkyLightShaders& opened,
+                         const SkyLightCaptureInputs& inputs) noexcept;
+
+} // namespace rocks::render

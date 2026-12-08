@@ -25,31 +25,31 @@ namespace rocks::reflection_fixture {
 // float quiet NaN의 비트다(MathTarget::Broken).
 ROCKS_CONSTANT inline constexpr uint32 QuietNaNBits = 0x7FC00000u;
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_REFLECTIONTESTFIXTURES_API MathTarget : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_PROPERTY(Notify) Vec2 flat;
-    ROCKS_PROPERTY(Notify) Vec2d flatPrecise;
-    ROCKS_PROPERTY(Notify) Vec3 offset;
-    ROCKS_PROPERTY(Notify) Vec3d offsetPrecise;
-    ROCKS_PROPERTY(Notify) Vec4 weights;
-    ROCKS_PROPERTY(Notify) Vec4d weightsPrecise;
-    ROCKS_PROPERTY(Notify) Quat turn;
-    ROCKS_PROPERTY(Notify) Quatd turnPrecise;
-    ROCKS_PROPERTY(Notify) Rotator<float> heading;
-    ROCKS_PROPERTY(Notify) Rotator<double> headingPrecise;
-    ROCKS_PROPERTY(Notify) LinearColor tint;
-    ROCKS_PROPERTY(Notify) Transform placement;
-    ROCKS_PROPERTY(Notify) Transform3f pose;
-    ROCKS_PROPERTY(Notify) Transform3d posePrecise;
-    ROCKS_PROPERTY(Notify, Apply = "OnAimed") Vec3 aimed;
-    ROCKS_PROPERTY(Notify, Getter = "ViewedOffset") Vec3 viewed;
-    ROCKS_PROPERTY(ReadOnly) Vec3 fixed;
-    ROCKS_PROPERTY(Notify) float ratio = 0.0f;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec2 flat;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec2d flatPrecise;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec3 offset;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec3d offsetPrecise;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec4 weights;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Vec4d weightsPrecise;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Quat turn;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Quatd turnPrecise;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Rotator<float> heading;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Rotator<double> headingPrecise;
+    ROCKS_PROPERTY(Notify, ScriptWritable) LinearColor tint;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Transform placement;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Transform3f pose;
+    ROCKS_PROPERTY(Notify, ScriptWritable) Transform3d posePrecise;
+    ROCKS_PROPERTY(Notify, Apply = "OnAimed", ScriptWritable) Vec3 aimed;
+    ROCKS_PROPERTY(Notify, Getter = "ViewedOffset", ScriptWritable) Vec3 viewed;
+    ROCKS_PROPERTY(ReadOnly, ScriptReadOnly) Vec3 fixed;
+    ROCKS_PROPERTY(Notify, ScriptWritable) float ratio = 0.0f;
     ROCKS_PROPERTY() IntVec3 cell;
-    ROCKS_PROPERTY() Optional<Vec3> maybe;
+    ROCKS_PROPERTY(ScriptWritable) Optional<Vec3> maybe;
 
     ROCKS_SETTER(SetAimed, aimed)
 
@@ -64,13 +64,14 @@ public:
     }
 
     // value에 (1, 2, 3)을 더한 double 벡터다. 부를 때마다 calls가 1 오른다(파괴 지연 건너뜀 시험).
-    ROCKS_FUNCTION() Vec3d Shift(const Vec3& value) noexcept {
+    ROCKS_FUNCTION(ScriptCallable) Vec3d Shift(const Vec3& value) noexcept {
         ++calls;
         return Vec3d(value.x + 1.0, value.y + 2.0, value.z + 3.0);
     }
 
     // rotation과 이동 (1, 2, 3)·크기 2의 TRS다. fail이면 NotFound다.
-    ROCKS_FUNCTION() Result<Transform> Compose(const Quat& rotation, bool fail) noexcept {
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<Transform> Compose(const Quat& rotation, bool fail) noexcept {
         ++calls;
         if (fail) {
             return Result<Transform>::Failure(ErrorCode::NotFound);
@@ -84,13 +85,14 @@ public:
     }
 
     // value의 각 성분을 float로 줄인 회전이다.
-    ROCKS_FUNCTION() Rotator<float> Narrow(const Rotator<double>& value) const noexcept {
+    ROCKS_FUNCTION(ScriptCallable)
+    Rotator<float> Narrow(const Rotator<double>& value) const noexcept {
         return Rotator<float>(static_cast<float>(value.pitch), static_cast<float>(value.yaw),
                               static_cast<float>(value.roll));
     }
 
     // NaN 성분이 든 벡터다(엔진 → VM 유한성 거부 시험).
-    ROCKS_FUNCTION() Vec3 Broken() const noexcept {
+    ROCKS_FUNCTION(ScriptCallable) Vec3 Broken() const noexcept {
         return Vec3(platform::BitCast<float>(QuietNaNBits), 0.0f, 0.0f);
     }
 

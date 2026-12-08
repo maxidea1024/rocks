@@ -57,6 +57,61 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
+// histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
+// 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
+// RGBA32Float 1×1), CombineLUT CS(CombineLutConstants, 쓰기 slot 0 LutTarget RGBA16Float 3D), tone
+// map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는
+// FullscreenTriangleVertex).
+ROCKS_SHADER_TYPE_NAME(PostHistogramComputeType, "PostHistogramCompute");
+ROCKS_SHADER_TYPE_NAME(EyeAdaptationComputeType, "EyeAdaptationCompute");
+ROCKS_SHADER_TYPE_NAME(CombineLutComputeType, "CombineLutCompute");
+ROCKS_SHADER_TYPE_NAME(PostTonemapPixelType, "PostTonemapPixel");
+inline constexpr char PostSceneColorName[] = "SceneColor";
+inline constexpr char PostHistogramTargetName[] = "HistogramTarget";
+inline constexpr char EyeAdaptationHistogramName[] = "Histogram";
+inline constexpr char EyeAdaptationPreviousName[] = "PreviousExposure";
+inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
+inline constexpr char CombineLutTargetName[] = "LutTarget";
+inline constexpr char PostExposureName[] = "Exposure";
+inline constexpr char PostCombinedLutName[] = "CombinedLut";
+// bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
+// BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
+// BloomTarget). tone map PS는 Bloom을 더 읽는다.
+ROCKS_SHADER_TYPE_NAME(BloomDownsampleComputeType, "BloomDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(BloomBlurComputeType, "BloomBlurCompute");
+inline constexpr char BloomTargetName[] = "BloomTarget";
+inline constexpr char BloomInputName[] = "BloomInput";
+inline constexpr char BloomFilterName[] = "BloomFilter";
+inline constexpr char BloomAdditiveName[] = "BloomAdditive";
+inline constexpr char PostBloomName[] = "Bloom";
+// FXAA PS(29.8절 RS6c — PostFxaaConstants, 읽기 LdrColor)·spatial upscale PS(PostUpscaleConstants,
+// 읽기 LdrColor). VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
+ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
+inline constexpr char PostLdrColorName[] = "LdrColor";
+// TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
+// SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
+// GTemporalAATileSize 8)이다.
+ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
+// TAA Main CS(29.9절 RS6d2 — 같은 소스·상수·slot, 출력 = render 크기)다.
+ROCKS_SHADER_TYPE_NAME(PostTemporalAAMainComputeType, "PostTemporalAAMainCompute");
+inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
+inline constexpr char PostSceneDepthName[] = "SceneDepth";
+inline constexpr char PostSceneVelocityName[] = "SceneVelocity";
+inline constexpr char PostHistoryName[] = "History";
+inline constexpr uint32 PostTemporalAAGroupSide = 8;
+// bloom CS group 한 변이다.
+inline constexpr uint32 BloomGroupSide = 8;
+// histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
+// 하나가 64×32 texel을 맡는다.
+inline constexpr uint32 PostHistogramGroupSizeX = 8;
+inline constexpr uint32 PostHistogramGroupSizeY = 4;
+inline constexpr uint32 PostHistogramLoopSize = 8;
+// 노출 CS group(bucket마다 thread 하나)과 CombineLUT CS group(8×8×1), LUT 한 변(UE 32)이다.
+inline constexpr uint32 EyeAdaptationGroupSize = 64;
+inline constexpr uint32 CombineLutGroupSide = 8;
+inline constexpr uint32 CombineLutSize = 32;
 // sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
 // — 엔진 타입, 퍼뮤테이션 없음): LUT CS 넷(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
 // slot 0은 lutTarget 또는 volumeTarget)과 하늘 pass PS(View·SkyAtmosphere·SkyAtmospherePass, VS는
@@ -82,6 +137,17 @@ ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel
 // HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
 // closest), dispatch별 상수는 HzbBuildConstants다.
 ROCKS_SHADER_TYPE_NAME(HzbBuildComputeType, "HzbBuildCompute");
+// sky light capture CS 넷(30.2절 RS7a1 — SkyLightCapture.rsf, 쓰기 대상 captureTarget·cubeTarget·
+// irradianceTarget, group 한 변 8)이다.
+ROCKS_SHADER_TYPE_NAME(SkyCaptureComputeType, "SkyCaptureCompute");
+ROCKS_SHADER_TYPE_NAME(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
+ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
+inline constexpr char SkyCaptureTargetName[] = "captureTarget";
+inline constexpr char SkyCubeTargetName[] = "cubeTarget";
+inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";
+inline constexpr char SkyCubeSourceName[] = "cubeSource";
+inline constexpr uint32 SkyLightGroupSide = 8;
 
 inline constexpr char HzbFurthestSourceName[] = "HzbFurthestSource";
 inline constexpr char HzbClosestSourceName[] = "HzbClosestSource";
@@ -167,11 +233,6 @@ ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 inline constexpr uint32 RendererSupportedShadingModels =
     (1u << static_cast<uint32>(ShadingModel::Unlit)) |
     (1u << static_cast<uint32>(ShadingModel::DefaultLit));
-
-// 형식의 머티리얼 능력 등급이다(21.4절): 형식 정의 capabilityTier(셰이더 시스템 12.1절 개정 73 —
-// DXC 셰이더 모델과 따로다. VULKAN_SM5·METAL_SM5는 셰이더 모델 6_0이지만 Sm5다).
-ROCKS_RENDERERSHADERS_API material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept;
 
 // 머티리얼 단위 지원 판정이다(21.4절): Surface, Opaque 또는 Masked, shading model이 0이 아니고
 // RendererSupportedShadingModels의 부분집합, 형식 등급 ≥ minimumTier. 엔진 기본 머티리얼도 이

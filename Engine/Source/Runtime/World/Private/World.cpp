@@ -141,9 +141,10 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
       timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
       levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
-      pendingStart_(allocator), pendingComponentStart_(allocator), destroyActors_(allocator),
-      destroyComponents_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
-      settings_(desc.settings), collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      componentNameCounters_(allocator), pendingStart_(allocator),
+      pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
+      gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler), settings_(desc.settings),
+      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
@@ -154,6 +155,21 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
 
 double World::GravityZ() const noexcept {
     return physicsScene_ != nullptr ? physicsScene_->GravityZ() : DefaultGravityZ;
+}
+
+Result<void> World::AddPhysicsVolume(ObjectHandle volume) noexcept {
+    if (volume.IsNull() || physicsVolumes_.Contains(volume)) {
+        return Result<void>::Success();
+    }
+
+    return physicsVolumes_.TryPushBack(volume);
+}
+
+void World::RemovePhysicsVolume(ObjectHandle volume) noexcept {
+    const usize index = physicsVolumes_.Find(volume);
+    if (index < physicsVolumes_.Size()) {
+        (void)physicsVolumes_.TryRemoveAtSwap(index);
+    }
 }
 
 Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {

@@ -50,7 +50,7 @@ Result<const TypeLease*> ExpectedLease(TypeRegistry& types, HashMap<TypeId, Type
         return Result<const TypeLease*>::Failure(spent.Error());
     }
 
-    auto acquired = types.Acquire(type);
+    auto acquired = types.AcquireReferenceTarget(type);
     if (!acquired) {
         return Result<const TypeLease*>::Failure(acquired.Error());
     }
@@ -74,7 +74,9 @@ Result<void> CheckExternalToken(TypeRegistry& types, StageData& data, uint32 ext
                                 HashMap<ImportKey, bool, ImportKeyHash>& recorded) noexcept {
     Budget& budget = data.budget;
     const TypeLease& declared = data.importLeases[externalIndex - 1];
-    if (expectation.schemaType != Guid{}) {
+    // 타입 없는 import(죽은 weak 대상)는 양립을 볼 선언 타입이 없다 — 쌍만 기록해 대상이 살아
+    // 있으면 2b가 실제 타입으로 판정한다.
+    if (expectation.schemaType != Guid{} && declared.IsValid()) {
         if (auto spent = budget.Spend(1); !spent) {
             return spent;
         }
@@ -94,8 +96,13 @@ Result<void> CheckExternalToken(TypeRegistry& types, StageData& data, uint32 ext
                 return Result<void>::Failure(expected.Error());
             }
 
-            accepted = declared.IsNativeA(expected.Value()->Ops().nativeType) ||
-                       expected.Value()->IsNativeA(declared.Ops().nativeType);
+            // interface 기대는 선언 타입이 구현해야 한다(f10-D1 — weak 전용 import의 죽은·hold
+            // 대상은 2b 판정이 없어 이 검사가 유일하다, 선언 타입은 저장 때 실제 클래스다).
+            const TypeLease& wanted = *expected.Value();
+            accepted = wanted.Kind() == TypeKind::Interface
+                           ? declared.SatisfiesReference(wanted)
+                           : declared.IsNativeA(wanted.Ops().nativeType) ||
+                                 wanted.IsNativeA(declared.Ops().nativeType);
             if (auto spent = budget.Spend(1); !spent) {
                 return spent;
             }
@@ -157,6 +164,15 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
             return spent;
         }
 
+        // 빈 TypeId는 타입 없는 import다(빈 lease — 강한 값이 쓰면 아래 token 검사가 거부한다).
+        if (type == TypeId{}) {
+            if (!data.importLeases.TryPushBack(TypeLease{})) {
+                platform::Fatal("Object graph import lease reservation failed");
+            }
+
+            continue;
+        }
+
         auto lease = types.Acquire(type);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
@@ -180,6 +196,12 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
             const ReferenceToken& token = node.tokens[tokenIndex];
             const ReferenceExpectation& expectation = node.expectations[token.expectation];
             if (const uint32 external = ExternalIndexOf(token); external != 0) {
+                // 타입 없는 import는 죽은 대상이라 강한 값의 대상이 될 수 없다(강한 import는 생존
+                // 객체여야 한다 — 편의 복원의 죽은 import와 같은 StaleHandle).
+                if (!token.weak && !data.importLeases[external - 1].IsValid()) {
+                    return Result<void>::Failure(ErrorCode::StaleHandle);
+                }
+
                 if (auto checked = CheckExternalToken(types, data, external, expectation,
                                                       compatible, recorded);
                     !checked) {
@@ -226,7 +248,7 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
                     return Result<void>::Failure(expected.Error());
                 }
 
-                accepted = target.lease.IsNativeA(expected.Value()->Ops().nativeType);
+                accepted = target.lease.SatisfiesReference(*expected.Value());
                 spent = budget.Spend(1);
                 if (!spent) {
                     return spent;

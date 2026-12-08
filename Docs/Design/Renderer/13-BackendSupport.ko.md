@@ -4,7 +4,7 @@
 
 ## 13. backend 지원표
 
-**근거 종류.** "형식 정의"는 `Engine/Config/ShaderFormats/<id>.json`의 값(셰이더 시스템 12.1절), "사양"은 API 사양 최소 보장, "PixelFormat"은 [픽셀 형식](../PixelFormat/08-BackendMapping.ko.md)의 backend 표다. 표의 ○는 그 근거로 가능, △는 장치 능력(GX1)에 따라, ×는 불가, "미확인"은 확인하지 못함이다. 지원하지 않는 칸은 13.2절 처리 규칙을 따른다.
+**근거 종류.** "형식 정의"는 `Engine/Config/ShaderFormats/<id>.json5`의 값(셰이더 시스템 12.1절), "사양"은 API 사양 최소 보장, "PixelFormat"은 [픽셀 형식](../PixelFormat/08-BackendMapping.ko.md)의 backend 표다. 표의 ○는 그 근거로 가능, △는 장치 능력(GX1)에 따라, ×는 불가, "미확인"은 확인하지 못함이다. 지원하지 않는 칸은 13.2절 처리 규칙을 따른다.
 
 ### 13.1 기능별 표
 

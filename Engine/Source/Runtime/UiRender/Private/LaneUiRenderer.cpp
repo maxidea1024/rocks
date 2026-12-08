@@ -214,13 +214,16 @@ Result<Span<const T>> CopySpan(FrameArena& arena, Span<const T> source) noexcept
 LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
                                UiLaneRenderer& laneRenderer) noexcept
     : UiRenderer(allocator), allocator_(allocator), lane_(lane), laneRenderer_(laneRenderer),
-      textures_(allocator), windows_(allocator), captures_(allocator) {
+      textures_(allocator), windows_(allocator), materials_(allocator), captures_(allocator) {
     if (auto queue = SharedPtr<UiUploadQueue>::TryMake(allocator, allocator); queue) {
         uploadQueue_ = Move(queue.Value());
     }
 }
 
 LaneUiRenderer::~LaneUiRenderer() noexcept {
+    // 렌더러보다 오래 사는 MaterialBrush가 더는 해제를 부르지 않게 표지를 먼저 놓는다.
+    lifetime_.Reset();
+    ClearMaterials();
     // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
     // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
     PostUploadSubmit();
@@ -443,19 +446,30 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
     // 이미 넘긴 프레임은 옛 handle로 기록되고, Retire는 그 프레임 뒤에 처리된다. 대기 중인 추적
     // 업로드를 Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막 사용은 그때까지 제출한
     // fence다, Device.h Retire 계약).
-    PostUploadSubmit();
-    (void)lane_.Retire(entry->handle);
+    const render::RenderHandle old = entry->handle;
     entry->handle = handle.Value();
     entry->desc = desc;
+    // 머티리얼 칸 갱신(새 handle·크기)을 옛 handle Retire보다 먼저 낸다(41.11절 4항).
+    PostMaterialTextureUpdates(texture);
+    PostUploadSubmit();
+    (void)lane_.Retire(old);
     return Result<void>::Success();
 }
 
 void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     if (const TextureEntry* entry = textures_.Find(texture)) {
+        const render::RenderHandle handle = entry->handle;
+        (void)textures_.TryRemove(texture);
+        // 이 텍스처를 쓰던 머티리얼의 보류 갱신을 먼저 보낸다 — 해제 직전에 칸을 비운 갱신
+        // (OffscreenLayer 표면 해제 — SurfaceRecorder가 칸을 비운 뒤 ReleaseTexture를 부른다)이
+        // 해제보다 늦게 가면 그 사이 머티리얼이 해제된 텍스처로 실패 판정된다(Docs/Design/UiToolkit
+        // 41.15절 b7b1 7항).
+        FlushMaterialUpdatesUsing(texture);
+        // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
+        PostMaterialTextureUpdates(texture);
         // 대기 중인 추적 업로드를 Retire보다 먼저 제출한다(ResizeRenderTarget과 같은 이유).
         PostUploadSubmit();
-        (void)lane_.Retire(entry->handle);
-        (void)textures_.TryRemove(texture);
+        (void)lane_.Retire(handle);
     }
 }
 
@@ -554,6 +568,8 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
 Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
                                                     UiDrawBuffer& buffer) noexcept {
     using ResultType = Result<UiFramePacket>;
+    // 보류한 머티리얼 갱신을 프레임보다 먼저 보낸다(lane FIFO — 41.12절 4항).
+    FlushMaterialUpdates();
     // 프레임마다 대기 중인 추적 업로드의 완료 지점을 정한다(완료를 묻지 않는 호스트도 한 프레임
     // 안에 정해진다).
     PostUploadSubmit();
@@ -591,6 +607,7 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         target.width = source.width;
         target.height = source.height;
         target.clear = source.clear;
+        target.materialTime = buffer.MaterialTime();
         auto batch = CopyBatch(arena, *source.batch);
         auto passes = arena.TryNewArray<UiFramePass>(source.passCount);
         if (!batch || !passes) {

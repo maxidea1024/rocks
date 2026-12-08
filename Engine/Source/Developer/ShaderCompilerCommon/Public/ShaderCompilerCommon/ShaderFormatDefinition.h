@@ -10,13 +10,13 @@
 
 // 셰이더 형식 정의다(Docs/Design/ShaderSystem 12.1절, P6a).
 //
-// 형식 정의(Engine/Config/ShaderFormats/<id>.json)는 한 셰이더 형식(D3D12_SM6 등)을 만드는 데
-// 필요한 모든 값의 단일 출처다: 쓰는 도구 목록(job 키 3항의 정적 목록), HLSL 2021 기본값(결정 2),
-// 컴파일 경로와 셰이더 모델·target env·ESSL·MSL 버전(결정 3), 바인딩 규약 버전, ShaderFormat 처리기
-// 버전, 상한(7.2절 4항)·지원 기능·장치 요구, 플랫폼 분류(16.5절 SSD89), 생산 호스트 규칙(결정 5).
-// 파일 byte의 SHA-256이 job 키 3항에 들어가므로(10절) 파일의 어떤 byte가 바뀌어도 그 형식의 키가
-// 바뀐다(.gitattributes가
-// *.json을 LF로 고정한다).
+// 형식 정의(Engine/Config/ShaderFormats/<id>.json5 — 사람이 고치는 JSON5 파일)는 한 셰이더
+// 형식(D3D12_SM6 등)을 만드는 데 필요한 모든 값의 단일 출처다: 쓰는 도구 목록(job 키 3항의 정적
+// 목록), HLSL 2021 기본값(결정 2), 컴파일 경로와 셰이더 모델·target env·ESSL·MSL 버전(결정 3),
+// 바인딩 규약 버전, ShaderFormat 처리기 버전, 상한(7.2절 4항)·지원 기능·장치 요구, 플랫폼
+// 분류(16.5절 SSD89), 생산 호스트 규칙(결정 5). 파일 byte의 SHA-256이 job 키 3항에 들어가므로(10절)
+// 파일의 어떤 byte가 바뀌어도 그 형식의 키가 바뀐다(.gitattributes가
+// *.json5를 LF로 고정한다).
 //
 // 형식 목록과 순서는 TargetProfile이 정한다(엔진 컴파일 프로필은 개정 32에서 없앴다 — 12.3.1절
 // SSD24). 공용 어휘(단계·기능·상한·backend)는 ShaderCore(ShaderCore/ShaderFormatTypes.h)에 있다.
@@ -232,7 +232,10 @@ ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatStatus ParseShaderFormatDefinition(
     Span<const uint8> bytes, StringView expectedId, ShaderFormatDefinition& out,
     Span<const ShaderTool> tools = ShaderTools()) noexcept;
 
-// directory(UTF-8, NUL 종료)/<id>.json을 읽어 ParseShaderFormatDefinition한다.
+// 형식 정의 파일의 확장자다(Docs/Design/ConfigSystem.ko.md 4.1절 — 사람이 고치는 JSON5 파일).
+inline constexpr StringView ShaderFormatFileExtension = ".json5";
+
+// directory(UTF-8, NUL 종료)/<id>.json5를 읽어 ParseShaderFormatDefinition한다.
 ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatStatus LoadShaderFormatDefinition(
     const char* directory, StringView id, ShaderFormatDefinition& out) noexcept;
 

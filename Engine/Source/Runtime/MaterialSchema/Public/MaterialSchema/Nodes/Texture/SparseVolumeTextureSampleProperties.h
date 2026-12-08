@@ -16,10 +16,16 @@ struct SparseVolumeTextureSampleProperties {
 
     // TODO(MPQ-SparseVolumeTexture): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
     // 기대 클래스는 SparseVolumeTexture다(19.4.3절).
-    ROCKS_PROPERTY() MaterialAssetReference sparseVolumeTexture;
-    ROCKS_PROPERTY() TextureMipValueMode mipValueMode = TextureMipValueMode::None;
-    ROCKS_PROPERTY() SamplerSourceMode samplerSource = SamplerSourceMode::FromTextureAsset;
-    ROCKS_PROPERTY() int32 constMipValue {};
+    ROCKS_PROPERTY(Edit, Category = "Sparse Volume Texture")
+    MaterialAssetReference sparseVolumeTexture;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample", DisplayName = "MipValueMode")
+    TextureMipValueMode mipValueMode = TextureMipValueMode::None;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample")
+    SamplerSourceMode samplerSource = SamplerSourceMode::FromTextureAsset;
+    ROCKS_PROPERTY(Edit, Category = "Texture Sample",
+                   EnableIf = "mipValueMode == TextureMipValueMode::MipLevel || mipValueMode == "
+                              "TextureMipValueMode::MipBias")
+    int32 constMipValue {};
 };
 
 } // namespace rocks::material

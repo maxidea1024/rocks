@@ -86,6 +86,14 @@ public:
         return false;
     }
 
+    // alwaysRepaint면 기본 창처럼 매 프레임 그리기를 요청한다. 끄면 repaintRequested를 한 번
+    // 소비한다.
+    bool ConsumeRepaint() noexcept override {
+        const bool requested = alwaysRepaint || repaintRequested;
+        repaintRequested = false;
+        return requested;
+    }
+
     platform::NativeWindowHandle NativeHandle() const noexcept override {
         return {};
     }
@@ -116,9 +124,16 @@ public:
         return Result<void>::Success();
     }
 
+    // 창 테두리 끄기 동안 OS가 부르는 즉시 그리기다 — 시험이 liveResize.Execute()로 부른다.
+    void SetLiveResizeHandler(LiveResizeHandler&& handler) noexcept override {
+        liveResize = Move(handler);
+    }
+
     bool Add(const input::InputEvent& event) noexcept {
         return static_cast<bool>(pending.TryPushBack(event));
     }
+
+    LiveResizeHandler liveResize;
 
     bool Click(float x, float y) noexcept {
         return Add(input::InputEvent::MouseMove(x, y)) &&
@@ -130,6 +145,8 @@ public:
     uint32 width = ModalFakeWidth;
     uint32 height = ModalFakeHeight;
     bool resized = false;
+    bool alwaysRepaint = true;
+    bool repaintRequested = false;
     bool closeRequested = false;
     bool visible = true;
     bool active = true;
@@ -296,6 +313,95 @@ struct ModalBench {
 };
 
 } // namespace
+
+// 보류한 머티리얼 갱신은 batch가 같아도 그 프레임을 그린다(41.12절 5항 — 창은 바뀐 프레임만
+// 그린다). 보류가 비면 다시 멈추고, Release는 보류를 버린다. 모달 bench의 가짜 창에 움직이는 것이
+// 없는 내용(빈 Frame)을 둔다.
+TEST(UiWindowHost_PendingMaterialUpdateRepaints) {
+    ModalBench bench;
+    auto native = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                      platform::WindowFrame::System);
+    auto root = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(native && root);
+    // OS 다시 그리기 요청이 없는 창이다(기본 창은 매 프레임 요청한다).
+    native.Value()->alwaysRepaint = false;
+    REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+                              "Plain"));
+    // 첫 프레임들(배치·크기 맞춤)이 끝나 그리기가 멈출 때까지 돈다(프레임 수로 — 시간 대기 없음).
+    constexpr uint32 SettleFrames = 8;
+    uint64 drawn = bench.renderer.Statistics().drawCalls;
+    bool idle = false;
+    for (uint32 frame = 0; frame < SettleFrames && !idle; ++frame) {
+        REQUIRE(bench.Step());
+        idle = bench.renderer.Statistics().drawCalls == drawn;
+        drawn = bench.renderer.Statistics().drawCalls;
+    }
+
+    REQUIRE(idle);
+
+    auto material = bench.renderer.CreateMaterial(UiMaterialDesc{});
+    REQUIRE(material);
+    REQUIRE(bench.renderer.UpdateMaterial(material.Value(), {}, {}));
+    CHECK(bench.renderer.HasPendingMaterialUpdates());
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.Statistics().drawCalls == drawn + 1);
+    CHECK(!bench.renderer.HasPendingMaterialUpdates());
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.Statistics().drawCalls == drawn + 1);
+
+    REQUIRE(bench.renderer.UpdateMaterial(material.Value(), {}, {}));
+    bench.renderer.ReleaseMaterial(material.Value());
+    CHECK(!bench.renderer.HasPendingMaterialUpdates());
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.Statistics().drawCalls == drawn + 1);
+}
+
+// 머티리얼 시간은 프레임당 하나이고(창 둘이 버퍼 하나를 그린다) 시계를 바꾼 때가 원점이다(41.15절
+// 개정 22 1항 — float 정밀도). 고정 시계라 시간에 기대지 않는다.
+TEST(UiWindowHost_MaterialTimePerFrame) {
+    ModalBench bench;
+    double now = 1000.0;
+    bench.windows.SetMaterialClock(ClockFunction::CreateLambda([&now]() noexcept { return now; }));
+    REQUIRE(bench.Build());
+    CHECK(bench.renderer.LastMaterialTime().time == 0.0f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == 0.0f);
+    auto native = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                      platform::WindowFrame::System);
+    auto root = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(native && root);
+    REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+                              "Second"));
+    now = 1001.5;
+    const uint64 drawn = bench.renderer.Statistics().drawCalls;
+    REQUIRE(bench.Step());
+    // 창 둘을 한 번에 그린다 — 시간 값은 하나다. 긴 간격의 delta는 UI 프레임 상한으로 자른다.
+    CHECK(bench.renderer.Statistics().drawCalls == drawn + 1);
+    CHECK(bench.renderer.LastMaterialTime().time == 1.5f);
+    CHECK(bench.renderer.LastMaterialTime().realTime == 1.5f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime ==
+          static_cast<float>(MaxFrameDeltaSeconds));
+    now = 1001.5625;
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.LastMaterialTime().time == 1.5625f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == 0.0625f);
+    // live resize 즉시 그리기(지역 버퍼)도 같은 시계로 시간을 넣는다.
+    REQUIRE(bench.primaryFake->liveResize.IsBound());
+    now = 1001.625;
+    bench.primaryFake->liveResize.Execute();
+    CHECK(bench.renderer.LastMaterialTime().time == 1.625f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == 0.0625f);
+    // 시계를 바꾸면 원점을 다시 잡고 첫 프레임 delta는 0이다.
+    double other = 50.0;
+    bench.windows.SetMaterialClock(
+        ClockFunction::CreateLambda([&other]() noexcept { return other; }));
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.LastMaterialTime().time == 0.0f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == 0.0f);
+    other = 50.0625;
+    REQUIRE(bench.Step());
+    CHECK(bench.renderer.LastMaterialTime().time == 0.0625f);
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == 0.0625f);
+}
 
 TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     ModalBench bench;

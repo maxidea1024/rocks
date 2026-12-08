@@ -153,7 +153,9 @@ Result<void> DecodeInstancedStructContent(ConstructionContext* construction, Obj
                 return reported;
             }
 
-            return context.CollectInstancedStruct(content.schema, TypeLease{});
+            // 건너뛰는 값(skippedFlags)은 2단계가 방문하지 않으므로 판정을 기록하지 않는다.
+            return context.Skipping() ? Result<void>::Success()
+                                      : context.CollectInstancedStruct(content.schema, TypeLease{});
         }
 
         const StructView view = acquired.Value().Struct();
@@ -177,9 +179,12 @@ Result<void> DecodeInstancedStructContent(ConstructionContext* construction, Obj
 
         // 기록이 lease를 넘겨받아도 레코드는 그대로이므로(lease가 그 레코드를 붙잡는다) view는 이
         // 함수 동안 유효하다.
-        if (auto collected = context.CollectInstancedStruct(content.schema, Move(acquired.Value()));
-            !collected) {
-            return collected;
+        if (!context.Skipping()) {
+            if (auto collected =
+                    context.CollectInstancedStruct(content.schema, Move(acquired.Value()));
+                !collected) {
+                return collected;
+            }
         }
 
         InstancedContentScope scope(context, view);

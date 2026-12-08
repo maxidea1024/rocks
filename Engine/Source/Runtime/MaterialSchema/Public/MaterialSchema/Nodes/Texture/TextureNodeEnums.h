@@ -20,19 +20,19 @@ enum class ExposedTextureProperty : uint8 {
 // RE/Public/Materials/MaterialExpressionPathTracingBufferTexture.h).
 ROCKS_ENUM()
 enum class PathTracingBufferTextureId : uint8 {
-    Radiance = 0,
-    DenoisedRadiance = 1,
-    Albedo = 2,
-    Normal = 3,
-    Variance = 4
+    Radiance ROCKS_ENUMERATOR(DisplayName = "Radiance (Path Tracing)") = 0,
+    DenoisedRadiance ROCKS_ENUMERATOR(DisplayName = "Denoised radiance (Path Tracing)") = 1,
+    Albedo ROCKS_ENUMERATOR(DisplayName = "Albedo (Path Tracing)") = 2,
+    Normal ROCKS_ENUMERATOR(DisplayName = "Normal (Path Tracing)") = 3,
+    Variance ROCKS_ENUMERATOR(DisplayName = "Variance (Path Tracing)") = 4
 };
 
 // SamplerSourceMode 값이다(UE ESamplerSourceMode — RE/Classes/Engine/EngineTypes.h).
 ROCKS_ENUM()
 enum class SamplerSourceMode : uint8 {
-    FromTextureAsset = 0,
-    WrapWorldGroupSettings = 1,
-    ClampWorldGroupSettings = 2
+    FromTextureAsset ROCKS_ENUMERATOR(DisplayName = "From texture asset") = 0,
+    WrapWorldGroupSettings ROCKS_ENUMERATOR(DisplayName = "Shared: Wrap") = 1,
+    ClampWorldGroupSettings ROCKS_ENUMERATOR(DisplayName = "Shared: Clamp") = 2
 };
 
 // SamplerType 값이다(UE EMaterialSamplerType — RE/Classes/Engine/EngineTypes.h).
@@ -52,7 +52,7 @@ enum class SamplerType : uint8 {
     VirtualGrayscale = 11,
     VirtualAlpha = 12,
     VirtualNormal = 13,
-    VirtualMasks = 14,
+    VirtualMasks ROCKS_ENUMERATOR(DisplayName = "Virtual Mask") = 14,
     VirtualLinearColor = 15,
     VirtualLinearGrayscale = 16
 };
@@ -68,38 +68,38 @@ enum class SceneAttributeInputMode : uint8 {
 // SceneTextureId 값이다(UE ESceneTextureId — RE/Public/MaterialSceneTextureId.h).
 ROCKS_ENUM()
 enum class SceneTextureId : uint8 {
-    SceneColor = 0,
-    SceneDepth = 1,
-    DiffuseColor = 2,
-    SpecularColor = 3,
-    SubsurfaceColor = 4,
-    BaseColor = 5,
-    Specular = 6,
+    SceneColor ROCKS_ENUMERATOR(DisplayName = "SceneColor") = 0,
+    SceneDepth ROCKS_ENUMERATOR(DisplayName = "SceneDepth") = 1,
+    DiffuseColor ROCKS_ENUMERATOR(DisplayName = "DiffuseColor") = 2,
+    SpecularColor ROCKS_ENUMERATOR(DisplayName = "SpecularColor") = 3,
+    SubsurfaceColor ROCKS_ENUMERATOR(DisplayName = "SubsurfaceColor") = 4,
+    BaseColor ROCKS_ENUMERATOR(DisplayName = "BaseColor (for lighting)") = 5,
+    Specular ROCKS_ENUMERATOR(DisplayName = "Specular (for lighting)") = 6,
     Metallic = 7,
-    WorldNormal = 8,
-    SeparateTranslucency = 9,
+    WorldNormal ROCKS_ENUMERATOR(DisplayName = "WorldNormal") = 8,
+    SeparateTranslucency ROCKS_ENUMERATOR(DisplayName = "SeparateTranslucency") = 9,
     Opacity = 10,
     Roughness = 11,
-    MaterialAO = 12,
-    CustomDepth = 13,
-    PostProcessInput0 = 14,
-    PostProcessInput1 = 15,
-    PostProcessInput2 = 16,
-    PostProcessInput3 = 17,
-    PostProcessInput4 = 18,
-    PostProcessInput5 = 19,
-    PostProcessInput6 = 20,
+    MaterialAO ROCKS_ENUMERATOR(DisplayName = "MaterialAO") = 12,
+    CustomDepth ROCKS_ENUMERATOR(DisplayName = "CustomDepth") = 13,
+    PostProcessInput0 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput0") = 14,
+    PostProcessInput1 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput1") = 15,
+    PostProcessInput2 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput2") = 16,
+    PostProcessInput3 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput3") = 17,
+    PostProcessInput4 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput4") = 18,
+    PostProcessInput5 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput5") = 19,
+    PostProcessInput6 ROCKS_ENUMERATOR(DisplayName = "PostProcessInput6") = 20,
     DecalMask = 21,
     ShadingModelColor = 22,
     ShadingModelID = 23,
     AmbientOcclusion = 24,
-    CustomStencil = 25,
-    StoredBaseColor = 26,
-    StoredSpecular = 27,
+    CustomStencil ROCKS_ENUMERATOR(DisplayName = "CustomStencil") = 25,
+    StoredBaseColor ROCKS_ENUMERATOR(DisplayName = "BaseColor (as stored in GBuffer)") = 26,
+    StoredSpecular ROCKS_ENUMERATOR(DisplayName = "Specular (as stored in GBuffer)") = 27,
     Velocity = 28,
-    WorldTangent = 29,
+    WorldTangent ROCKS_ENUMERATOR(DisplayName = "WorldTangent") = 29,
     Anisotropy = 30,
-    IsFirstPerson = 31
+    IsFirstPerson ROCKS_ENUMERATOR(DisplayName = "IsFirstPerson") = 31
 };
 
 // TextureCollectionMemberType 값이다(UE ETextureCollectionMemberType —
@@ -108,7 +108,7 @@ ROCKS_ENUM()
 enum class TextureCollectionMemberType : uint8 {
     Texture2D = 0,
     TextureCube = 1,
-    Texture2DArray = 2,
+    Texture2DArray ROCKS_ENUMERATOR(DisplayName = "Texture 2D Array") = 2,
     TextureCubeArray = 3,
     Texture3D = 4
 };
@@ -137,10 +137,11 @@ enum class TextureGatherMode : uint8 {
 // TextureMipValueMode 값이다(UE ETextureMipValueMode — RE/Classes/Engine/EngineTypes.h).
 ROCKS_ENUM()
 enum class TextureMipValueMode : uint8 {
-    None = 0,
-    MipLevel = 1,
-    MipBias = 2,
-    Derivative = 3
+    None ROCKS_ENUMERATOR(DisplayName = "None (use computed mip level)") = 0,
+    MipLevel ROCKS_ENUMERATOR(DisplayName = "MipLevel (absolute, 0 is full resolution)") = 1,
+    MipBias ROCKS_ENUMERATOR(DisplayName = "MipBias (relative to the computed mip level)") = 2,
+    Derivative
+    ROCKS_ENUMERATOR(DisplayName = "Derivative (explicit derivative to compute mip level)") = 3
 };
 
 } // namespace rocks::material

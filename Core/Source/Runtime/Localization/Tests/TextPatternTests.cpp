@@ -2,6 +2,7 @@
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
 #include <Localization/TextPattern.h>
+#include "TextContextTestSupport.h"
 #include <Platform/PlatformMath.h>
 
 // 서식 문법(Docs/Design/Localization 5.2·5.3절)과 해석(5.6절, 임시 영어 규칙 5.5절 — LZ1c).
@@ -83,8 +84,9 @@ Text Plain(StringView text) noexcept {
     return Text::FromValue(text);
 }
 
-StringView Show(const Text& text, ResolvedText& storage, const CatalogSnapshot& catalog = {}) {
-    auto resolved = ResolveText(text, catalog);
+StringView Show(const Text& text, ResolvedText& storage,
+                const TextContextSnapshot& context = TextContextSnapshot::Source()) {
+    auto resolved = ResolveText(text, context);
     CHECK(resolved);
     if (!resolved) {
         return "(resolve failed)";
@@ -175,7 +177,7 @@ TEST(TextPattern_LocalizedSourcesReadAsPatternsAndInvariantsVerbatim) {
 
     // Format 없이 쓴 서식 문구의 인자 자리는 원문대로 보이고 진단에 센다.
     auto bare =
-        ResolveText(Loc("PatternTest.Bare", "Hello {Name}, {Count, plural, other {#}}"), {});
+        ResolveText(Loc("PatternTest.Bare", "Hello {Name}, {Count, plural, other {#}}"), TextContextSnapshot::Source());
     REQUIRE(bare);
     CHECK(bare.Value().value.View() == StringView("Hello {Name}, {Count, plural, other {#}}"));
     CHECK(bare.Value().diagnostics.missingArguments == 2);
@@ -193,13 +195,13 @@ TEST(TextPattern_TranslationsAreRenderedAndInvalidOnesFallBack) {
     auto catalog = CatalogSnapshot::Create("de", 1, {good, 1});
     REQUIRE(catalog);
     ResolvedText out;
-    CHECK(Show(text, out, catalog.Value()) == StringView("3 Stueck"));
+    CHECK(Show(text, out, test::localization::ContextOf(catalog.Value())) == StringView("3 Stueck"));
 
     // 문법이 틀린 번역은 원문으로 대신하고 센다(들어오는 문을 거치지 않은 번역).
     const CatalogEntry bad[] = {{id, revision, "{Count, plural, one {#}}"}};
     auto broken = CatalogSnapshot::Create("de", 2, {bad, 1});
     REQUIRE(broken);
-    auto resolved = ResolveText(text, broken.Value());
+    auto resolved = ResolveText(text, test::localization::ContextOf(broken.Value()));
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == StringView("3 items"));
     CHECK(resolved.Value().diagnostics.invalidTranslations == 1);
@@ -259,7 +261,7 @@ TEST(TextPattern_TranslationArgumentsAndSingleCountedDiagnostics) {
     const CatalogEntry renamed[] = {{id, revision, "{Other}?"}};
     auto catalog = CatalogSnapshot::Create("de", 1, {renamed, 1});
     REQUIRE(catalog);
-    auto shown = ResolveText(text, catalog.Value());
+    auto shown = ResolveText(text, test::localization::ContextOf(catalog.Value()));
     REQUIRE(shown);
     CHECK(shown.Value().value.View() == StringView("{Other}?"));
     CHECK(shown.Value().diagnostics.missingArguments == 1);
@@ -268,7 +270,7 @@ TEST(TextPattern_TranslationArgumentsAndSingleCountedDiagnostics) {
     const CatalogEntry broken[] = {{id, revision, "{Item} {"}};
     auto bad = CatalogSnapshot::Create("de", 2, {broken, 1});
     REQUIRE(bad);
-    auto fallback = ResolveText(text, bad.Value());
+    auto fallback = ResolveText(text, test::localization::ContextOf(bad.Value()));
     REQUIRE(fallback);
     CHECK(fallback.Value().value.View() == StringView("inner!"));
     CHECK(fallback.Value().diagnostics.invalidTranslations == 1);
