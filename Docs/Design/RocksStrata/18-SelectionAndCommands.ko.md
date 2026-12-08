@@ -8,7 +8,7 @@
 
 15장(값 Transaction)과 17장(구조 변경)의 기록부 위에 얹는다.
 
-상태: 개정 5(2026-12-08 — ST4d2 리뷰 반영 18.4절, ST4d3 설계 보강 18.3·18.7절).
+상태: 개정 6(2026-12-08 — ST4d3 구현 반영 18.5·18.6·18.9절).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/TypedElementRuntime/Public/Elements/Framework/TypedElementSelectionSet.h` — 선택 집합이다.
@@ -194,9 +194,12 @@ struct CommandResult {
     uint32 targetIndex = NoTargetIndex;          // 거부한 대상의 색인
     uint64 transactionId = 0;                    // BeginTransaction·BeginInteractive가 준 번호
     EditOutcome outcome{};
+    SelectionOutcome selection{};                // Select의 결과
     bool clamped = false;                        // 사용자 출처 값을 범위 안으로 잘랐다
 };
 ```
+
+명령은 `EditCommands` 클래스(`EditorBackend/Commands/EditCommands.h`)의 멤버 함수다. 문서 표(`EditDocuments`)로 `DocumentId`를 찾는다. 형식은 `CommandTypes.h`에 둔다.
 
 **상태**
 - **`Success`**: 모두 적용했다.
@@ -269,7 +272,7 @@ struct CommandResult {
 
 | 명령 | 하는 일 | revision 검사 |
 |---|---|---|
-| `BeginTransaction(header, title)`·`EndTransaction(header)`·`CancelTransaction(header)` | 여러 명령을 undo 하나로 묶는다. Begin이 `transactionId`를 준다. End·Cancel에는 열린 Transaction의 번호를 줘야 한다 | Begin만 |
+| `BeginTransaction(header, title)`·`EndTransaction(header)`·`CancelTransaction(header)` | 여러 명령을 undo 하나로 묶는다. Begin이 `transactionId`를 준다. End·Cancel에는 열린 Transaction의 번호를 줘야 한다. Cancel은 바깥 Transaction 전체를 취소하므로 깊이 1일 때만 받는다(다른 쪽이 연 묶음 안이면 `TransactionMismatch`) | Begin만 |
 | `SetProperty(header, targets, path, value, conflictValues*)` | `EditField`(kind Committed). 자기 범위 이름은 "Set Property" | 한다 |
 | `BeginInteractive(header, targets, path)` → 번호 | 기록부 토큰(15.7절)을 열고 `InteractiveEdit::Begin`을 부른다. 끝날 때까지 그 Registry는 `Busy`다 | Begin만 |
 | `UpdateInteractive(id, value)`·`CommitInteractive(id, value)` | 끌기 중 값과 마지막 값(undo 하나). 값마다 6단계의 값 종류·범위를 다시 본다. `User`는 자른다. 거부된 갱신은 `Rejected`이고 끌기는 계속된다 | 없다 |
@@ -381,7 +384,7 @@ struct CommandResult {
 |---|---|---|
 | ST4d1 | 18.7절 기록부 추가(`ChangesContent`·`TouchesObjects`·통지 종류·`NoteUnrecorded`·`LastOpenStep`), `EditDocument`·`EditDocuments`·`DocumentListener`·revision, `WorldDocument` | revision 시험 — 완료: `WorldDocument_RevisionTracksContent`·`_NonContentStepKeepsRevision`·`_RegistryAndContains`. 구조 진입의 기록 없는 경로는 범위 객체 `UnrecordedChange`가 쓰기 직전에 켜 두고 범위를 벗어날 때 알린다 |
 | ST4d2 | `SelectionSet`·`SelectionStep`·`SelectionBatch`·`SelectionListener`·Prune | 선택 시험 — 완료: `Selection_ModesAndOrder`·`_RecordsInOpenTransaction`·`_BatchAndPrune`·`_BusyStates`·`_DeleteUndoRestoresSelection`. 문서 머리는 클래스마다 파일로 나눴다(`DocumentId.h`·`DocumentListener.h`·`EditDocuments.h`). 구조 진입 hook 안 선택 거부 시험은 ST4d5(SpawnActor 명령)와 함께 |
-| ST4d3 | 코어 `CanEditTargets`, `EditCommands`(머리·결과·검증, Transaction 명령, `SetProperty`, undo·redo, `Select`) | 검증·`Conflict`·묶음 시험 |
+| ST4d3 | 코어 `CanEditTargets`·`ResolvePathFields`·`PathCheckWrite`, `EditCommands`(머리·결과·검증, Transaction 명령, `SetProperty`, undo·redo, `Select`) | 검증·`Conflict`·묶음 시험 — 완료: EditorTests `EditCommand_SetPropertyUndoRedo`·`_ConflictReturnsCurrentValues`·`_DocumentAndStateRejections`·`_TargetRejections`·`_FieldRejections`·`_RangeAndDocumentRule`·`_TransactionGrouping`·`_SelectKeepsRevision`, FoundationTests `EditObjects_PreWriteQueries`. fixture `CommandProbeComponent`(WorldTestFixtures). setter 있는 `ReadOnly` 양성 시험은 `absoluteLocation`으로 한다(`relativeTransform`은 struct 값이라 `FieldValue` 하나로 통째 쓰지 못한다 — 끌기 단계에서 멤버 경로로). 아직 없는 시험: `WrongThread`(다른 스레드 호출), Registry를 나눠 쓰는 다른 문서의 Busy(ST4e) |
 | ST4d4 | 끌기 명령 | 끌기 시험 |
 | ST4d5 | `WorldCommands`: Spawn·Destroy·AddComponent·Attach·Detach와 선택 | 삭제와 선택 시험 |
 
@@ -426,6 +429,7 @@ struct CommandResult {
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-08 | ST4d3 구현 반영: `CommandResult::selection`, `EditCommands` 클래스, `CancelTransaction` 깊이 1 규칙, 단계 표 |
 | 5 | 2026-12-08 | ST4d2 리뷰 반영(18.4절): 합치기 경로 진입 검사·검사 뒤 Prune, Prune 시점에 `contentChanged`, 묶음 cause 규칙, 선택 단계 수 검사(`Fatal`) |
 | 4 | 2026-12-08 | ST4d3 설계 보강: 코어 질의 `ResolvePathFields`·`PathCheckWrite`·`NoTargetIndex`(18.7절), `CheckEdit` 시그니처(18.3절) |
 | 3 | 2026-12-08 | ST4d1 리뷰 반영(18.7절): `StepRecorded` 통지 중 Busy, 기록 실패 뒤 `Unrecorded`, 적용 통지에서 값 쓰기 제외, `Finalized` 예외, 적용 중 구조 진입 Busy |

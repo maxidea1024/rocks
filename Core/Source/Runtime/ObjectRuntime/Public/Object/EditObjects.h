@@ -125,6 +125,9 @@ private:
     bool removed_ = false;
 };
 
+// 대상 색인이 없다는 표지다(CanEditTargets — 모두 받음).
+inline constexpr uint32 NoTargetIndex = ~0u;
+
 // 편집 결과다(EditObjects — 부분 실패는 여기서 알린다).
 struct EditOutcome {
     // 쓰인 객체(Written)·일부 쓰인 객체(Partial)·쓰기 실패 객체(NotWritten + 오류)·같은 값으로 빠진
@@ -165,6 +168,19 @@ using EditDiffersFunction = bool (*)(void* user, ObjectHandle object, uint32 obj
 ROCKS_OBJECTRUNTIME_API Result<EditOutcome>
 EditObjects(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
             EditWriteFunction write, void* user, EditDiffersFunction differs = nullptr) noexcept;
+
+// EditObjects의 (1)단계(타입 hook canEdit — UE CanEditChange)만 한다(Docs/Design/RocksStrata/
+// 18-SelectionAndCommands.ko.md 18.7절 — 명령 계층의 쓰기 전 검증). 아무것도 쓰지 않고 관찰자에게
+// 알리지 않는다. 처음 거부한 대상의 objects 색인을 내고, 모두 받으면 NoTargetIndex다. 오류: 빈
+// objects·path InvalidArgument, 타입 조회·Resolve 오류(StaleHandle·WrongThread 등).
+//
+// 사용 예:
+//   auto refused = CanEditTargets(registry, access, selected, path.View());
+//   if (refused && refused.Value() != NoTargetIndex) { /* NotEditable — selected[refused] */ }
+ROCKS_OBJECTRUNTIME_API Result<uint32> CanEditTargets(ObjectRegistry& registry,
+                                                      const ObjectAccessContext& access,
+                                                      Span<const ObjectHandle> objects,
+                                                      PropertyPath path) noexcept;
 
 // 항목 하나(path)를 value로 쓰는 편집이다(PathWrite — setter 경유, CN-D14). 지금 값이 value와 같은
 // 객체는 뺀다(EditValueDiffers — getter 필드는 getter 값과 메모리 값 둘 다). 오류·결과는

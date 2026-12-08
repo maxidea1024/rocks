@@ -3,6 +3,90 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::archetypeOnly",
+      "id": "028bd00553e140f681c83ca87073fa57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::count",
+      "id": "7864b5b4f5a24146ac51b26570edc56f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::fixed",
+      "id": "3e7e30ba530e43dcb517e648cf689e21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::hidden",
+      "id": "4a13c0bdd15d40f6a528e24218582e73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::instanceOnly",
+      "id": "4a320697f8aa4b7ba49dbac1b51092f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::intensity",
+      "id": "dd8de1dbfa0a46cfa8bca824c78950fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::limit",
+      "id": "2c4dd73e48774b27be2f474569ae3173",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::settings",
+      "id": "93863e43c0ca48b499bdc636b0fcbbfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::shownOnly",
+      "id": "eaec0cfcefec4fb18ca28b503363fe83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::useLimit",
+      "id": "77cf29eebb8b467a8c45e6b36bb955d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeSettings::hidden",
+      "id": "da3af3c773ba4ccf85a6dbc1bba84177",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeSettings::shown",
+      "id": "a5d95888f93b4672b886ebedbc32c52c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EntityLinksComponent::byKey",
       "id": "a65de724a94646788ee1420167c9e405",
       "aliases": [],
@@ -259,6 +343,20 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::TunableActor::logic",
       "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandProbeComponent",
+      "id": "d491ac71f02d44bfbfcc6a782b23f6c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandProbeSettings",
+      "id": "927c45d6970e43bd956b594ecf02d2c2",
       "aliases": [],
       "retired": false
     },

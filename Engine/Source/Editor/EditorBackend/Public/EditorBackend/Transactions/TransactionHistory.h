@@ -200,6 +200,16 @@ public:
         return registry_;
     }
 
+    // 기록부의 접근 문맥이다(명령 계층이 같은 문맥으로 검증·편집한다).
+    const ObjectAccessContext& Access() const noexcept {
+        return access_;
+    }
+
+    // 열린 범위 깊이다(0이면 열린 Transaction이 없다 — 명령 범위 규칙, 18.6절).
+    uint32 Depth() const noexcept {
+        return depth_;
+    }
+
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
     // InteractiveEdit Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
