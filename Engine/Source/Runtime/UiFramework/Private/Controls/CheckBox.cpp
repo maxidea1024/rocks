@@ -44,16 +44,23 @@ Result<void> CheckBox::SetThemeCheckBoxStyle(StringView name,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 이름을 먼저 복사해 둔다(넣기가 값 검사를 겸하므로 실패하면 아무것도 바꾸지 않는다).
+    // 이름을 먼저 복사해 둔다(넣기가 값 검사를 겸하므로 실패하면 아무것도 바꾸지 않는다). 같은
+    // 이름이면 복사하지 않는다.
+    const bool sameName = checkThemeFallback_ && checkThemeName_.View() == name;
     String copied(checkThemeAllocator_);
-    if (auto assigned = copied.TryAssign(name); !assigned) {
-        return assigned;
+    if (!sameName) {
+        if (auto assigned = copied.TryAssign(name); !assigned) {
+            return assigned;
+        }
     }
 
     auto applied = ApplyCheckBoxStyle(FindStyle<CheckBoxStyle>(name, fallback()));
     if (applied) {
         checkStyleExplicit_ = false;
-        checkThemeName_ = Move(copied);
+        if (!sameName) {
+            checkThemeName_ = Move(copied);
+        }
+
         checkThemeFallback_ = fallback;
     }
 
