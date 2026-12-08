@@ -265,10 +265,15 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
            const PropertyPathBuffer& path, Allocator& scratch, RevertPlan& out,
            ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
 
-// 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 연산마다
-// 원자적이지만 계획 전체는 원자적이지 않다
-// (중간 실패면 앞 연산은 이미 적용됐다 — 사전 단계가 ReadOnly·범위·값 판정을 끝냈으므로 남는
-// 실패는 경로 API의 수명·고정·할당 오류다). failure가 있으면 실패한 연산의 사유를 채운다.
+// 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 최상위 setter
+// 필드 계획은 그 필드를 상자 하나에 재생한 뒤 setter를 한 번 불러 원자적이다. setter 없는 계획의
+// 컨테이너 묶음(Clear 또는 EraseKey 뒤로 같은 컨테이너 자리 연산이 이어지는 것 — 통째 재생·Name
+// key 대소문자 변형)은 그 컨테이너 자리만 상자에 재생한 뒤 한 번 게시해 원자적이다(상자 위 실패면
+// 그 컨테이너는 그대로 — struct의 다른 멤버는 복사하지 않는다). 그 밖은 연산마다 원자적이고 계획
+// 전체는 원자적이지 않다(중간 실패면 앞 연산은 이미 적용됐다). 남는
+// 실패는 경로 API의 수명·고정·할당 오류와, PlanRevertTo 계획이면 원형 값의 쓰기 검증
+// (CapacityExceeded·InvalidArgument — 계획이 지금 스키마로 검증하지 않는다)이다. failure가 있으면
+// 실패한 연산의 사유를 채운다.
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
 ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access, const RevertPlan& plan,
             PropertyPathFailure* failure = nullptr) noexcept;
@@ -333,9 +338,12 @@ struct RevertBaseline {
 // 수 있다(그 필드가 Map·Set이고 path.keys 하나). 재생: 단일 값·struct·Optional·InstancedStruct는
 // PlanRevert와 같고(InstancedStruct는 기준이 비어 있어야 한다), 단일 값 원소 배열은 Clear +
 // 원소마다 InsertElement, Set은 Clear + 원소마다 InsertKey, 단일 값 Map은 Clear + 항목마다
-// Write(key), key 단계는 기준 컨테이너에 그 key가 있으면 InsertKey(Set)·Write(Map), 없으면
-// EraseKey다. ReadOnly·setter 규칙은 PlanRevert와 같다(최상위 setter 필드면 throughSetter). object
-// 값은 바꾸지 않는다.
+// Write(key), key 단계는 기준 컨테이너에 그 key가 있으면(컨테이너 동등 규칙 SamePathKey — Name은
+// 대소문자 무시) 기준 key byte로 InsertKey(Set)·Write(Map), 없으면 EraseKey다. Name key는 대소문자
+// 변형 항목이 남지 않게 EraseKey 뒤 넣는다(그 항목은 컨테이너 끝으로 간다). ReadOnly·setter
+// 규칙은 PlanRevert와 같다(최상위 setter 필드면 throughSetter). object 값은 바꾸지 않는다. 계획은
+// 원형 값을 지금 스키마로 검증하지 않는다(원소 수 MaxElements·값 규칙은 쓰기 때 경로 API가 본다 —
+// 클래스 기본값과 달리 기준이 지금 스키마를 통과한다는 보장이 없다).
 //
 // 오류(실패하면 out.operations는 비어 있다): 빈 경로·단계 수 초과·Key가 마지막이 아님·Map·Set이
 // 아닌 필드의 Key·keys 수 불일치 InvalidArgument, 없는 필드 NotFound, struct가 아닌 값 뒤의 단계

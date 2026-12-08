@@ -668,6 +668,82 @@ TEST(ObjectSlotHold_RevivesUnkeyedObjectsInHoldOrder) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 되살리기는 옛 생성 출처를 되살린다(Docs/Design/Prefab 14.2절 PF5a): PrefabNode로 만든 객체를
+// Default 트랜잭션에서 되살려도 PrefabNode, 되살린 생성을 Rollback한 뒤 다시 되살려도 같고, 열쇠
+// 없는 객체도 같다. 묶음에 없는 새 생성은 트랜잭션 출처다.
+TEST(ObjectSlotHold_ReviveRestoresCreationOrigin) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        ObjectRegistry registry(allocator, types, {0x484f01, 12});
+        const auto access = registry.OwnerAccess();
+        auto origin = [&](ObjectHandle handle) noexcept {
+            auto read = registry.GetOrigin(access, handle);
+            CHECK(read);
+            return read ? read.Value() : ObjectOrigin::ClassSubobject;
+        };
+        RootRef<Object> levelRoot;
+        auto level = NewNode(registry, {}, "Level", &levelRoot);
+        REQUIRE(level);
+        ObjectHandle made[2];
+        {
+            ConstructionContext transaction(registry, access);
+            REQUIRE(transaction.SetCreationOrigin(ObjectOrigin::PrefabNode));
+            auto chair = transaction.Create<Object>(HoldNodeType, level.Value(), "Chair");
+            REQUIRE(chair);
+            auto actor = transaction.Create<Object>(HoldNodeType, ObjectHandle{}, "");
+            REQUIRE(actor);
+            made[0] = chair.Value();
+            made[1] = actor.Value();
+            RootRef<Object> roots[2];
+            REQUIRE(transaction.Commit(Span<const ObjectHandle>(made, 2),
+                                       Span<RootRef<Object>>(roots, 2)));
+            CHECK(origin(made[0]) == ObjectOrigin::PrefabNode);
+            auto hold = registry.HoldSlots(access, Span<const ObjectHandle>(made, 2));
+            REQUIRE(hold);
+            roots[0].Reset();
+            roots[1].Reset();
+            REQUIRE(registry.Discard(access, made[0]));
+            REQUIRE(registry.Discard(access, made[1]));
+            REQUIRE(Collect(registry));
+
+            // 되살린 생성을 Rollback해도 슬롯은 옛 출처로 다시 붙잡힌다.
+            {
+                ConstructionContext revive(registry, access);
+                REQUIRE(revive.ReviveFrom(hold.Value()));
+                auto again = revive.Create<Object>(HoldNodeType, level.Value(), "Chair");
+                REQUIRE(again);
+                CHECK(again.Value() == made[0]);
+                revive.Rollback();
+            }
+
+            REQUIRE(Collect(registry));
+            ConstructionContext revive(registry, access);
+            REQUIRE(revive.ReviveFrom(hold.Value()));
+            auto chairAgain = revive.Create<Object>(HoldNodeType, level.Value(), "Chair");
+            REQUIRE(chairAgain);
+            auto actorAgain = revive.Create<Object>(HoldNodeType, ObjectHandle{}, "");
+            REQUIRE(actorAgain);
+            auto fresh = revive.Create<Object>(HoldNodeType, level.Value(), "Table");
+            REQUIRE(fresh);
+            CHECK(chairAgain.Value() == made[0]);
+            CHECK(actorAgain.Value() == made[1]);
+            const ObjectHandle revived[] = {chairAgain.Value(), actorAgain.Value(), fresh.Value()};
+            RootRef<Object> revivedRoots[3];
+            REQUIRE(revive.Commit(Span<const ObjectHandle>(revived, 3),
+                                  Span<RootRef<Object>>(revivedRoots, 3)));
+            // 출처는 게시된 객체에서 읽는다(Rollback한 앞 되살리기가 슬롯 출처를 바꾸지 않았다).
+            CHECK(origin(revived[0]) == ObjectOrigin::PrefabNode);
+            CHECK(origin(revived[1]) == ObjectOrigin::PrefabNode);
+            CHECK(origin(revived[2]) == ObjectOrigin::Default);
+            hold.Value().Release();
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace object_slot_hold_tests_file
 
 namespace rocks::test {

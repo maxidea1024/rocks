@@ -11,6 +11,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -74,7 +75,10 @@ Result<void> NumericEntryBox::Initialize(float fontSize, bool allowSpin) noexcep
 
         spin_ = Move(spin.Value());
         // UE SNumericEntryBox는 "NumericEntrySpinBox" 스타일이다(명시 값이 아니라 테마를 따른다).
-        spin_->SetSpinBoxStyleName(NumericEntrySpinBoxStyleName);
+        if (auto named = spin_->SetSpinBoxStyleName(NumericEntrySpinBoxStyleName); !named) {
+            return named;
+        }
+
         spin_->SetOnChanged(Delegate<void(double)>::CreateLambda([this](double value) noexcept {
             value_ = value;
             changed_.ExecuteIfBound(value);
@@ -602,7 +606,7 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), content, DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), content, ToolTipTextSize(*this));
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

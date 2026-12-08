@@ -365,7 +365,8 @@ TEST(ToolElements_DragDecoratorShowsIconAndText) {
     REQUIRE(decorator.Prepass(1));
     const Vec2 withIcon = decorator.GetDesiredSize();
     // 글자 4자(8 px) + 아이콘 16 + 간격 3 + 테두리 여백이다.
-    CHECK(withIcon.x >= 4 * 8 + DragDecoratorIconSize.x + DragDecoratorIconGap);
+    CHECK(withIcon.x >=
+          4 * 8 + DragDecoratorIconSize.x + DefaultMetricValue(DragDecoratorIconGapMetric));
     REQUIRE(decorator.SetText("Copy!"));
     REQUIRE(decorator.SetIcon({}));
     CHECK(decorator.GetText() == "Copy!" && !decorator.GetIcon());

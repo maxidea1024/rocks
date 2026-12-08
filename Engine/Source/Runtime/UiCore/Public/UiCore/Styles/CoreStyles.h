@@ -17,6 +17,7 @@
 #include <UiCore/Styles/OutputLogStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
+#include <UiCore/Styles/SearchBoxStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
 #include <UiCore/Styles/SplitterStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
@@ -26,6 +27,12 @@
 #include <UiCore/Styles/WindowStyle.h>
 
 namespace rocks::ui {
+
+// 부품이 활성 앱 스타일에서 찾는 등록 이름이다(UE 키 — 등록은 AddCoreStyles).
+inline constexpr StringView ToolTipStyleName = "ToolTip";
+inline constexpr StringView ComboButtonStyleName = "ComboButton";
+inline constexpr StringView SimpleButtonStyleName = "SimpleButton";
+inline constexpr StringView SearchBoxStyleName = "SearchBox";
 
 // UE 5.8 에디터 핵심 스타일(14장)의 상수와 기본 스타일이다. 위젯은 스타일을 따로 받지 않으면 이
 // 값을 쓴다. 여백·반경 상수는 기본 단계(DefaultStyleMetrics — 42장)에서의 값(UE 값)이다. 등록된
@@ -223,7 +230,7 @@ ROCKS_UICORE_API const EditableTextStyle& DefaultEditableTextStyle() noexcept;
 ROCKS_UICORE_API const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept;
 // 검색 상자다(UE "SearchBox" 1383–1389행 — 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기
 // 전용 Header·InputOutline, 나머지는 편집 상자와 같다 — 26.6절).
-ROCKS_UICORE_API const EditableTextBoxStyle& DefaultSearchBoxStyle() noexcept;
+ROCKS_UICORE_API const SearchBoxStyle& DefaultSearchBoxStyle() noexcept;
 // 경로 표시 조각 버튼이다(UE "BreadcrumbButton" 680–686행 — 보통 없음, 올림 선택색
 // 18A0FB(sRGB)·눌림 (0.701, 0.225, 0.003)(선형), 반경 4 — 26.7절).
 ROCKS_UICORE_API const ButtonStyle& DefaultBreadcrumbButtonStyle() noexcept;

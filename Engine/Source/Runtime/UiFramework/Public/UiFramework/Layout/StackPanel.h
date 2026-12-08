@@ -57,6 +57,9 @@ public:
     // 넣는 부품 — Docs/Design/UiToolkit 42.2절 재적용 패턴). 자식이 아니면 NotFound,
     // 음수·비유한이면 InvalidArgument다.
     Result<void> SetSlotPadding(const Element& child, float padding) noexcept;
+    // 자식 칸의 지금 배치 값이다(자식이 아니면 nullptr — 한 변만 바꿔 SetSlotLayout으로 다시 넣는
+    // 부품). 다음 칸 변경까지 유효하다.
+    const StackSlot* FindSlotLayout(const Element& child) const noexcept;
 
     bool RemoveSlot(Element& child) noexcept;
 

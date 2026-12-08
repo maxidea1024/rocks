@@ -82,7 +82,16 @@ Vec2 SectionHeader::ComputeDesiredSize(float) const noexcept {
     const Vec2 content =
         content_->GetVisibility() == Visibility::Collapsed ? Vec2{} : content_->SlotDesiredSize();
     const float line = leading_ ? leading_->Thickness() : 0;
-    return {content.x + SectionHeaderContentPadding * 2, math::Max(content.y, line)};
+    return {content.x + contentPadding_ * 2, math::Max(content.y, line)};
+}
+
+void SectionHeader::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const float padding = host.Metric(SectionHeaderContentPaddingMetric);
+    if (padding != contentPadding_) {
+        contentPadding_ = padding;
+        InvalidateLayout();
+    }
 }
 
 Result<void> SectionHeader::Arrange(const Geometry& geometry) noexcept {
@@ -93,8 +102,7 @@ Result<void> SectionHeader::Arrange(const Geometry& geometry) noexcept {
 
     const Vec2 content =
         content_->GetVisibility() == Visibility::Collapsed ? Vec2{} : content_->SlotDesiredSize();
-    const float free =
-        math::Max(0.0f, geometry.size.x - content.x - SectionHeaderContentPadding * 2);
+    const float free = math::Max(0.0f, geometry.size.x - content.x - contentPadding_ * 2);
     float before = free * 0.5f;
     if (alignment_ == SectionHeaderAlignment::Left) {
         before = 0;
@@ -105,7 +113,7 @@ Result<void> SectionHeader::Arrange(const Geometry& geometry) noexcept {
     const float after = free - before;
     const float line = leading_->Thickness();
     const float lineY = (geometry.size.y - line) * 0.5f;
-    const float contentX = before + SectionHeaderContentPadding;
+    const float contentX = before + contentPadding_;
     auto arranged = leading_->ArrangeInSlot(
         GetGeometry().MakeChild({before, line}, {1, 0, 0, 1, 0, lineY}, {}, {}));
     if (arranged) {
@@ -115,8 +123,7 @@ Result<void> SectionHeader::Arrange(const Geometry& geometry) noexcept {
 
     if (arranged) {
         arranged = trailing_->ArrangeInSlot(GetGeometry().MakeChild(
-            {after, line}, {1, 0, 0, 1, contentX + content.x + SectionHeaderContentPadding, lineY},
-            {}, {}));
+            {after, line}, {1, 0, 0, 1, contentX + content.x + contentPadding_, lineY}, {}, {}));
     }
 
     return arranged;

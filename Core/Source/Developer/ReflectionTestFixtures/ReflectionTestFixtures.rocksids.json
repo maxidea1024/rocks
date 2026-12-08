@@ -1217,6 +1217,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::DefaultsBag::anchor",
+      "id": "f89064c873c0471685c1b53564dc6e18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::DefaultsBag::items",
       "id": "850a4358d8e94554bbac14924dfbab35",
       "aliases": [],

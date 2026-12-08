@@ -644,9 +644,14 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
     // 고른다). 그때 slice 범위·차원을 고를 수단은 없으므로 일부 slice view와 차원 바꾸기는
     // Unsupported다. 쓰기 view는 level 하나를 묶고, 배열·cube는 layered(모든 층, 셰이더
     // image2DArray·imageCube의 층 번호가 view 기준)이거나 층 하나(layered 아님, 셰이더 image2D)다.
+    // 층 일부(둘 이상 — cube 배열의 cube 하나 등)를 쓰는 view는 확장이 있으면 그 층만 가진 진짜
+    // view 텍스처(level 하나)를 만들어 layered로 묶고, 확장이 없으면 Unsupported다.
     const bool writable = desc.access == ViewAccess::ReadWrite;
     const TextureDimension viewDimension = TextureViewDimensionOf(source->dimension, desc);
-    const bool ownView = !writable && textureView_ != nullptr && source->sampleCount == 1;
+    const bool partialLayers =
+        range.Value().sliceCount != source->slices && range.Value().sliceCount != 1;
+    const bool ownView =
+        textureView_ != nullptr && source->sampleCount == 1 && (!writable || partialLayers);
     if (!writable && !ownView && viewDimension != source->dimension) {
         Diagnostic message;
         message.Text("texture view dimension changes need GL_OES_texture_view or "

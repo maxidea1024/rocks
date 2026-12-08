@@ -235,6 +235,8 @@ struct DefaultsBits {
 };
 
 // 배열 멤버를 품은 struct다(1차 범위 밖 — struct 통째 되돌리기는 Unsupported, 단일 값 멤버는 된다).
+// anchor는 강한 참조 멤버다(PlanRevertTo 통째 되돌리기가 items 자리만 상자에 담는지 —
+// Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 개정 24).
 ROCKS_STRUCT()
 struct DefaultsBag {
     ROCKS_GENERATED_BODY()
@@ -244,6 +246,7 @@ struct DefaultsBag {
 
     ROCKS_PROPERTY() int32 size = 1;
     ROCKS_PROPERTY() Array<int32> items;
+    ROCKS_PROPERTY() ObjectRef<Object> anchor;
 };
 
 // quiet는 payload가 있는 NaN 기본값(텍스트 왕복이면 잃는다), negative는 -0.0, preview는 set인

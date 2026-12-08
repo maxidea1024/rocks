@@ -7,12 +7,13 @@
 namespace rocks::ui {
 
 class Image;
+class StackPanel;
 class TextLabel;
 class TextShaper;
 
-// 끌기 장식 아이콘 크기와 아이콘·글자 사이 간격이다(UE FDecoratedDragDropOp — 아이콘 16, 간격 3).
+// 끌기 장식 아이콘 크기다(UE FDecoratedDragDropOp — 아이콘 16). 아이콘 칸 여백 3은 테마 키
+// "DragDecorator.IconGap"이다(Docs/Design/UiToolkit 42.7절).
 inline constexpr Vec2 DragDecoratorIconSize{16, 16};
-inline constexpr float DragDecoratorIconGap = 3.0f;
 
 // 기본 끌기 장식이다(Docs/Design/UiToolkit 29.4절 — UE FDecoratedDragDropOp의 기본 모양): 메뉴
 // 테두리 바탕 위에 아이콘 + 글자다. 장식은 판정을 스스로 알지 못한다 — 끌기 연산이 MakeDecorator로
@@ -46,11 +47,16 @@ public:
     Result<void> SetIcon(Optional<VectorImageKey> icon) noexcept;
     Optional<VectorImageKey> GetIcon() const noexcept;
 
+protected:
+    // 바탕(활성 "ComboButton" 메뉴 테두리)과 아이콘 칸 여백을 다시 넣는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     float fontSize_ = 0;
     SharedPtr<Image> icon_;
+    SharedPtr<StackPanel> row_;
     SharedPtr<TextLabel> label_;
     Optional<VectorImageKey> iconKey_{};
 };

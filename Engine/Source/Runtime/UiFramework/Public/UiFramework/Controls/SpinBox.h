@@ -102,9 +102,9 @@ public:
     // DefaultSpinBoxStyle)을 따른다.
     void SetSpinBoxStyle(const SpinBoxStyle& style) noexcept;
     // 따를 앱 스타일 이름이다(UE SNumericEntryBox의 "NumericEntrySpinBox"처럼 — 명시 스타일이
-    // 아니라 테마를 따른다). name은 정적 수명이어야 한다(이름 상수). 빈 이름은
-    // SpinBoxStyleName이다.
-    void SetSpinBoxStyleName(StringView name) noexcept;
+    // 아니라 테마를 따른다). 이름은 복사해 쥔다. 빈 이름은 SpinBoxStyleName이다. 다음 측정에서 새
+    // 이름으로 찾는다(명시 스타일이 있으면 그것이 이긴다). 할당 실패는 OutOfMemory다.
+    Result<void> SetSpinBoxStyleName(StringView name) noexcept;
     const SpinBoxStyle& GetSpinBoxStyle() const noexcept;
 
     void SetOnChanged(Delegate<void(double)>&& callback) noexcept;
@@ -197,7 +197,8 @@ private:
     SharedPtr<EditableText> editor_;
     SpinBoxStyle style_ = DefaultSpinBoxStyle();
     bool styleExplicit_ = false;
-    StringView styleName_ = SpinBoxStyleName;
+    // 비면 SpinBoxStyleName이다.
+    String styleName_;
 
     NumericKind kind_ = NumericKind::Double;
     double value_ = 0;

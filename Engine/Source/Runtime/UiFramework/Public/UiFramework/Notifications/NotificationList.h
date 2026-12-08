@@ -10,10 +10,6 @@ namespace rocks::ui {
 class NotificationItem;
 class TextShaper;
 
-// 알림 쌓기 여백이다(UE NotificationManagerConstants::NotificationOffset — 오른쪽 15, 아래 20, 알림
-// 사이 20).
-inline constexpr Vec2 NotificationListOffset{15.0f, 20.0f};
-
 // 창 하나의 알림 목록이다(Docs/Design/UiToolkit 41.2절 — UE FSlateNotificationManager·
 // SNotificationList). 앱이 창 루트 Overlay 맨 위에 두고 Application::SetNotificationList로 단다.
 // 알림은 창 오른쪽 아래에서 위로 쌓이고 새 알림이 맨 아래다. 목록 자신은 입력을 받지 않는다(알림
@@ -54,12 +50,19 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    // 쌓기 여백(테마 키 "NotificationList.RightOffset"·"NotificationList.BottomOffset" — UE
+    // NotificationManagerConstants::NotificationOffset 오른쪽 15, 아래·알림 사이 20)을 받는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     friend class NotificationItem;
     // 사라짐이 끝난 알림을 뺀다(알림이 부른다).
     void Remove(NotificationItem& item) noexcept;
 
     Allocator& allocator_;
+    float rightOffset_ = DefaultMetricValue(NotificationListRightOffsetMetric);
+    float bottomOffset_ = DefaultMetricValue(NotificationListBottomOffsetMetric);
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
     Array<SharedPtr<NotificationItem>> items_;
