@@ -56,7 +56,8 @@ public:
         return repairCount_;
     }
 
-    // 전달하지 못하고 버린 엔진 발행 수다(인자 복사·변환·VM 상한 — 누적, 진단).
+    // host가 전달하지 못하고 버린 엔진 발행 수다(인자 복사·변환 실패 — 누적, 진단. VM 상한으로
+    // 버린 것은 VmSession::DroppedNativeEvents).
     uint64 DroppedDeliveries() const noexcept {
         return droppedDeliveries_;
     }
@@ -114,7 +115,8 @@ private:
     ErrorCode Subscribe(uint32 index) noexcept;
     void Repair(bool dropLost) noexcept;
     void Deliver(uint64 key, const void* frame, ErrorCode error) noexcept;
-    void NoteDrop(const char* what, ErrorCode error) noexcept;
+    // count면 이 표의 버림 수에 더한다(VM이 버린 것은 VM이 센다).
+    void NoteDrop(const char* what, ErrorCode error, bool count = true) noexcept;
 
     Allocator* allocator_;
     ScriptRuntime* owner_; // 닫히면 null
@@ -126,6 +128,7 @@ private:
     usize outstanding_ = 0; // release를 기다리는 엔진 항목(넘긴 구독자) 수
     bool warnedInStage_ = false;
     uint64 droppedDeliveries_ = 0;
+    uint64 vmDroppedSeen_ = 0; // 마지막으로 알린 VM 버림 수
     // 전달 변환 작업 칸(재진입 없음 — deliver는 VM을 실행하지 않는다)과 수리의 정리 목록이다.
     Array<uint64> scalars_;
     Array<uint64> refs_;

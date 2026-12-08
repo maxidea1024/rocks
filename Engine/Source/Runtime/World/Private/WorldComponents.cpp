@@ -751,8 +751,7 @@ const Transform* World::FindComponentAnchor(ObjectHandle component) const noexce
     return componentAnchors_.Find(component.slot);
 }
 
-Result<void> World::AssignComponentAnchor(ObjectHandle component,
-                                          const Transform* anchor) noexcept {
+Result<void> World::CheckComponentAnchorRecord(ObjectHandle component) const noexcept {
     const ComponentRecord* entry = componentRecords_.Find(component.slot);
     if (entry == nullptr || entry->component != component) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -762,52 +761,115 @@ Result<void> World::AssignComponentAnchor(ObjectHandle component,
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    auto assigned =
-        With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
-            if (anchor == nullptr && !scene.anchored_) {
-                return Result<void>::Success();
-            }
-
-            // 앵커는 월드 Transform을 바꾸므로 이동과 같은 Mobility 검사다.
-            if (auto movable = scene.CheckMovable("move anchor"); !movable) {
-                return movable;
-            }
-
-            // 표를 먼저 바꾼다 — 새 키 삽입은 할당할 수 있어(삭제 칸 정리 포함) 실패하면 객체를
-            // 바꾸지 않는다. 지우기는 할당하지 않는다.
-            if (anchor != nullptr) {
-                if (auto inserted = componentAnchors_.InsertOrAssign(component.slot, *anchor);
-                    !inserted) {
-                    return Result<void>::Failure(inserted.Error());
-                }
-
-                scene.anchored_ = true;
-            } else {
-                (void)componentAnchors_.Erase(component.slot);
-                scene.anchored_ = false;
-            }
-
-            // 상대 Transform 변경과 같은 효과(자손까지 dirty·Transform 통지)다.
-            scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
-            return Result<void>::Success();
-        });
-    if (!assigned && assigned.Error() == ErrorCode::TypeMismatch) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return assigned;
+    return Result<void>::Success();
 }
 
 Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept {
+    return SetComponentAnchors(Span<const ObjectHandle>(&component, 1), anchor);
+}
+
+Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
+                                        const Transform& anchor) noexcept {
     if (!anchor.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return AssignComponentAnchor(component, &anchor);
+    // 1) 모두 검사한다(레코드·파괴 대기·SceneComponent·Mobility) — 실패하면 아무것도 바꾸지
+    // 않고 통지도 없다. 앵커는 월드 Transform을 바꾸므로 이동과 같은 Mobility 검사다.
+    for (const ObjectHandle component : components) {
+        if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
+            return recorded;
+        }
+
+        auto movable = With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+            return scene.CheckMovable("move anchor");
+        });
+        if (!movable) {
+            const ErrorCode error = movable.Error() == ErrorCode::TypeMismatch
+                                        ? ErrorCode::InvalidArgument
+                                        : movable.Error();
+            return Result<void>::Failure(error);
+        }
+    }
+
+    // 2) 표를 바꾼다 — 새 키 삽입은 Reserve 뒤에도 삭제 칸 정리로 할당할 수 있어 실패하면 앞
+    // 항목을 거꾸로 되돌린다(같은 handle이 두 번 있어도 처음 값으로 돌아간다). 이미 있는 키
+    // 덮어쓰기·지우기는 할당하지 않는다.
+    struct PreviousAnchor {
+        Transform value;
+        bool present = false;
+    };
+
+    Array<PreviousAnchor> previous(allocator_);
+    if (!previous.TryReserve(components.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < components.Size(); ++index) {
+        const uint32 slot = components[index].slot;
+        const Transform* existing = componentAnchors_.Find(slot);
+        PreviousAnchor before;
+        if (existing != nullptr) {
+            before.value = *existing;
+            before.present = true;
+        }
+
+        (void)previous.TryPushBack(before);
+        if (auto inserted = componentAnchors_.InsertOrAssign(slot, anchor); !inserted) {
+            for (usize undo = index; undo-- > 0;) {
+                const uint32 undoSlot = components[undo].slot;
+                if (previous[undo].present) {
+                    (void)componentAnchors_.InsertOrAssign(undoSlot, previous[undo].value);
+                } else {
+                    (void)componentAnchors_.Erase(undoSlot);
+                }
+            }
+
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    // 3) 표지·효과(상대 Transform 변경과 같다 — 자손까지 dirty·Transform 통지). 통지가 부른
+    // 코드가 뒤 component의 앵커를 지웠으면(부착 변경) 표지를 세우지 않는다.
+    for (const ObjectHandle component : components) {
+        (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+            if (componentAnchors_.Find(component.slot) == nullptr) {
+                return;
+            }
+
+            scene.anchored_ = true;
+            scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+        });
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> World::ClearComponentAnchor(ObjectHandle component) noexcept {
-    return AssignComponentAnchor(component, nullptr);
+    if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
+        return recorded;
+    }
+
+    auto cleared =
+        With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
+            if (!scene.anchored_) {
+                return Result<void>::Success();
+            }
+
+            if (auto movable = scene.CheckMovable("move anchor"); !movable) {
+                return movable;
+            }
+
+            (void)componentAnchors_.Erase(component.slot);
+            scene.anchored_ = false;
+            scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+            return Result<void>::Success();
+        });
+    if (!cleared && cleared.Error() == ErrorCode::TypeMismatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return cleared;
 }
 
 Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexcept {

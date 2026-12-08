@@ -157,6 +157,13 @@ Result<WaveTableBankRef> DecodeWaveTableBankTables(Allocator& allocator, Span<co
             return Made::Failure(pushed.Error());
         }
 
+        // 정렬 padding은 encode가 0으로 쓴다.
+        for (usize at = offset + sampleBytes; at < offset + AlignTable(sampleBytes); ++at) {
+            if (bytes[at] != 0) {
+                return Made::Failure(ErrorCode::CorruptData);
+            }
+        }
+
         offset += AlignTable(sampleBytes);
     }
 

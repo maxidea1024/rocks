@@ -2,6 +2,8 @@
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiCore/Styles/ActionButtonStyle.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <UiCore/StyleRegistry.h>
@@ -176,6 +178,43 @@ TEST(ToolElements_ActionButtonReappliesLookOnText) {
          .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
              []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); })}));
     CHECK(combo.Value()->GetStyle() == DefaultSimpleComboButtonStyle().button);
+}
+
+// 동작 버튼은 활성 종류 항목(EditorStyle)을 따른다(Docs/Design/UiToolkit 42.7절 UWS3c3a): 항목을
+// 바꾸면 단추·내용 여백·맞춤이 다음 프레임에 바뀐다.
+TEST(ToolElements_ActionButtonFollowsRegisteredKindStyle) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto positive = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && registry && positive);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor && editor->Find<ActionButtonStyle>(PositiveActionButtonStyleName));
+    REQUIRE(positive.Value()->Initialize(
+        {.kind = ActionButtonKind::Positive,
+         .text = "Add",
+         .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(EditorStyleName));
+    app.SetRoot(positive.Value());
+    const Geometry viewport = Geometry::Root({200, 40}, {});
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    const ActionButtonStyle& registered =
+        *editor->Find<ActionButtonStyle>(PositiveActionButtonStyleName);
+    CHECK(positive.Value()->GetStyle() == registered.iconButton);
+    CHECK(positive.Value()->ContentPadding() == registered.contentPadding);
+
+    ActionButtonStyle changed = registered;
+    changed.iconButton = PrimaryButtonStyle();
+    changed.contentPadding = {7, 2, 7, 2};
+    REQUIRE(editor->Set<ActionButtonStyle>(PositiveActionButtonStyleName, changed));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(positive.Value()->GetStyle() == PrimaryButtonStyle());
+    CHECK(positive.Value()->ContentPadding() == Vec4(7, 2, 7, 2));
+    app.SetRoot({});
 }
 
 } // namespace rocks::ui

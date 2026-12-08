@@ -143,8 +143,7 @@ VmFaultKind VmSession::Enqueue(uint64 publisher, const VmEventKey& key,
         // 같은 루트의 미전달 항목을 폐기한다(SL 5.4절).
         for (usize at = queueHead_; at < queue_.Size(); ++at) {
             if (queue_[at].root == root) {
-                ReleaseItem(queue_[at]);
-                queue_[at].publisher = 0; // 전달하지 않는다
+                DiscardQueued(queue_[at]); // 전달하지 않는다
             }
         }
 
@@ -185,6 +184,36 @@ VmFaultKind VmSession::Enqueue(uint64 publisher, const VmEventKey& key,
 
     nativeQueued_ += native ? 1 : 0;
     return VmFaultKind::None;
+}
+
+bool VmSession::AddNativePending(uint64 publisher) noexcept {
+    auto slot = nativePending_.FindOrAdd(publisher, uint32{0});
+    if (!slot) {
+        return false;
+    }
+
+    ++*slot.Value().value;
+    return true;
+}
+
+void VmSession::DropNativePending(uint64 publisher) noexcept {
+    uint32* count = nativePending_.Find(publisher);
+    if (count == nullptr) {
+        platform::Fatal("Sparks native pending count underflow");
+    }
+
+    if (--*count == 0) {
+        static_cast<void>(nativePending_.Erase(publisher));
+    }
+}
+
+void VmSession::DiscardQueued(Item& item) noexcept {
+    ReleaseItem(item);
+    if (item.native && item.publisher != 0) {
+        DropNativePending(item.publisher);
+    }
+
+    item.publisher = 0;
 }
 
 void VmSession::NoteConnectionRemoved(const Connection& connection) noexcept {
@@ -670,14 +699,15 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
     return Result<void>::Success();
 }
 
-void VmSession::Disconnect(uint32 instance, bool isolating) noexcept {
-    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다(SL 5.5절). 격리면 다른 구독자의
-    // 엔진 Event 연결은 남긴다(C++가 계속 발행한다 — d1-D3).
+void VmSession::Disconnect(uint32 instance) noexcept {
+    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다(SL 5.5절). 다른 구독자의 엔진
+    // Event 연결은 남긴다(격리 — C++가 계속 발행한다, 파괴 — host 수리가 이월 항목 뒤에 지운다,
+    // d1-D3).
     const uint64 handle = instances_[instance].handle;
     usize kept = 0;
     for (usize at = 0; at < connections_.Size(); ++at) {
         const Connection connection = connections_[at];
-        const bool keepPublished = isolating && connection.binding != 0;
+        const bool keepPublished = connection.binding != 0;
         if (connection.subscriber != instance &&
             (connection.publisher != handle || keepPublished)) {
             connections_[kept++] = connection;
@@ -705,6 +735,16 @@ Result<void> VmSession::DisconnectPublisher(uint64 publisher, uint64 binding) no
     }
 
     static_cast<void>(connections_.TryResize(kept));
+    // 그 발행자·묶음의 끝나지 않은 대기는 실패한다(발행자 파괴 — d1b1). FailWait가 실행을 취소하며
+    // 대기를 돌려받아도 표 크기는 그대로다(번호로 다시 읽는다).
+    for (uint32 index = 0; binding != 0 && index < waits_.Size(); ++index) {
+        const Wait& wait = waits_[index];
+        if (wait.used && wait.kind == WaitKind::Event && wait.publisher == publisher &&
+            wait.binding == binding && !wait.done && !wait.cancelled) {
+            FailWait(index);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -727,6 +767,10 @@ Result<void> VmSession::Drain() noexcept {
         nativeQueued_ -= item.native ? 1 : 0;
         if (item.publisher == 0) {
             continue; // 폐기된 항목(연쇄 상한)
+        }
+
+        if (item.native) {
+            DropNativePending(item.publisher); // 전달을 시작한 항목은 더 이월되지 않는다
         }
 
         ++deliveredInPhase_;
@@ -965,6 +1009,11 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 
+        if (!AddNativePending(publisher)) {
+            ++droppedNativeEvents_;
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         ErrorCode error = ErrorCode::None;
         const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
         currentRoot_ = root;
@@ -972,10 +1021,12 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
             Enqueue(publisher, key, nullptr, NoBytecodeIndex, currentDepth_ + 1, root, scalars,
                     refs, buffers, error, true);
         if (error != ErrorCode::None) {
+            DropNativePending(publisher);
             return Result<void>::Failure(error);
         }
 
         if (fault != VmFaultKind::None) {
+            DropNativePending(publisher);
             ++droppedNativeEvents_;
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
@@ -986,6 +1037,11 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
     if (inbox_.Size() >= MaxNativeInboxItems) {
         ++droppedNativeEvents_;
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (!AddNativePending(publisher)) {
+        ++droppedNativeEvents_;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     Item item;
@@ -1003,6 +1059,7 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
         !inboxBuffers_.TryAppend(buffers) || !inbox_.TryPushBack(item)) {
         static_cast<void>(inboxValues_.TryResize(item.firstScalar));
         static_cast<void>(inboxBuffers_.TryResize(item.firstBuffer));
+        DropNativePending(publisher);
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1016,6 +1073,15 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
 Result<void> VmSession::MoveInbox() noexcept {
     Result<void> status = Result<void>::Success();
     for (Item& entry : inbox_) {
+        // 큐의 native 항목도 같은 상한이다(전달 상한보다 많이 발행이 이어져도 쌓이지 않게 — 리뷰
+        // M2): 넘치면 버리고 센다.
+        if (status && nativeQueued_ >= MaxNativeInboxItems) {
+            ++droppedNativeEvents_;
+            DropNativePending(entry.publisher);
+            continue;
+        }
+
+        bool moved = false;
         if (status) {
             ErrorCode error = ErrorCode::None;
             const VmFaultKind fault = Enqueue(
@@ -1028,11 +1094,16 @@ Result<void> VmSession::MoveInbox() noexcept {
                 status = Result<void>::Failure(error);
             } else if (fault == VmFaultKind::None) {
                 queue_[queue_.Size() - 1].sequence = entry.sequence;
+                moved = true; // 발행자별 수는 inbox에서 큐로 그대로 옮긴다
             }
         }
 
         if (!status) {
             ++droppedNativeEvents_; // 옮기지 못한 항목(할당 실패)
+        }
+
+        if (!moved) {
+            DropNativePending(entry.publisher);
         }
     }
 

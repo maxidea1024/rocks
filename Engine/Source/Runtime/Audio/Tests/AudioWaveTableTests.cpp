@@ -1,6 +1,7 @@
 #include <Audio/WaveTable.h>
 #include <Audio/WaveTableBuild.h>
 #include <Audio/WaveTableSampler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
@@ -439,6 +440,14 @@ TEST(AudioWaveTable_BuildFile) {
     CHECK(WaveTableRatioToIndex(0.0f, 8) == 0);
     // UE처럼 float 곱: (1 − 0.3f)·10 = 7(double 곱이면 6).
     CHECK(WaveTableRatioToIndex(1.0f - 0.3f, 10) == 7);
+    // 2^24를 넘는 count: float(count − 1)이 올림돼도 상한은 정수 count − 1이다.
+    constexpr uint32 Large = (1u << 26) + 6;
+    CHECK(WaveTableRatioToIndex(1.0f, Large) == Large - 1);
+    CHECK(WaveTableRatioToIndex(1.0f, (1u << 25) + 4) == (1u << 25) + 3);
+    CHECK(WaveTableRatioToIndex(1.0f, NumericLimits<uint32>::Max()) ==
+          NumericLimits<uint32>::Max() - 1);
+    const WaveTableSourceRange largeRange = WaveTableFileSourceRange(Large, 1.0f, 0.0f);
+    CHECK(largeRange.offset == Large - 1 && largeRange.count == 1);
     const WaveTableSourceRange range = WaveTableFileSourceRange(8, 0.25f, 0.25f);
     CHECK(range.offset == 2 && range.count == 4);
     CHECK(WaveTableFileSourceRange(8, 0.5f, 0.5f).count == 0);

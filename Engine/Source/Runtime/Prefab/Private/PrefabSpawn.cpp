@@ -723,8 +723,8 @@ struct PrefabSpawnAccess {
         return Out::Success(Move(made.Value()));
     }
 
-    // 추적 인스턴스의 앵커를 옮긴다(14.6절 — 앵커 있는 root만, 실패하면 앞에서 바꾼 root를 되돌려
-    // 아무것도 바뀌지 않는다).
+    // 추적 인스턴스의 앵커를 옮긴다(14.6절 — 앵커 있는 root만, World::SetComponentAnchors가 모두
+    // 검사한 뒤 바꾸므로 실패하면 아무것도 바뀌지 않는다).
     static Result<void> MoveInstance(PrefabWorld& prefabs, PrefabInstanceId instance,
                                      const Transform& transform) noexcept {
         if (prefabs.FindInstance(instance) == nullptr) {
@@ -734,9 +734,7 @@ struct PrefabSpawnAccess {
         PrefabInstanceRecord& record = *prefabs.instances_[instance.slot - 1].record;
         World& world = prefabs.GetWorld();
         Array<ObjectHandle> anchoredRoots(prefabs.allocator_);
-        Array<Transform> previous(prefabs.allocator_);
-        if (!anchoredRoots.TryReserve(record.actors.Size()) ||
-            !previous.TryReserve(record.actors.Size())) {
+        if (!anchoredRoots.TryReserve(record.actors.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -747,34 +745,28 @@ struct PrefabSpawnAccess {
 
             auto rootComponent = world.With<Actor>(
                 actor, [](Actor& value) noexcept { return value.RootComponent(); });
-            if (!rootComponent || rootComponent.Value().IsNull()) {
+            // 파괴 대기 root component(Actor는 살아 있음)는 Actor처럼 건너뛴다.
+            if (!rootComponent || rootComponent.Value().IsNull() ||
+                world.IsPendingDestroy(rootComponent.Value())) {
                 continue;
             }
 
             // 앵커 없는 root(부착을 바꿔 앵커가 지워짐 등)는 옮기지 않는다.
-            auto anchor = world.GetComponentAnchor(rootComponent.Value());
-            if (!anchor) {
+            if (!world.GetComponentAnchor(rootComponent.Value())) {
                 continue;
             }
 
             (void)anchoredRoots.TryPushBack(rootComponent.Value());
-            (void)previous.TryPushBack(anchor.Value());
         }
 
-        for (usize index = 0; index < anchoredRoots.Size(); ++index) {
-            if (auto moved = world.SetComponentAnchor(anchoredRoots[index], transform); !moved) {
-                // 앞 root를 되돌린다(이미 있는 항목 덮어쓰기라 할당하지 않고 Mobility 검사는
-                // 통과했다).
-                for (usize undo = 0; undo < index; ++undo) {
-                    (void)world.SetComponentAnchor(anchoredRoots[undo], previous[undo]);
-                }
-
-                Log::Error(LogPrefabSpawn,
-                           "Prefab {Prefab} tracked instance could not move its root {Root}; no "
-                           "root was moved",
-                           record.asset.value, index);
-                return moved;
-            }
+        if (auto moved = world.SetComponentAnchors(
+                Span<const ObjectHandle>(anchoredRoots.Data(), anchoredRoots.Size()), transform);
+            !moved) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} tracked instance could not move its roots; no root was "
+                       "moved",
+                       record.asset.value);
+            return moved;
         }
 
         record.transform = transform;

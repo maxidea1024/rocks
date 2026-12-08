@@ -126,7 +126,8 @@ TEST(PrefabOverride_UnmodifiedInstanceCollectsEmpty) {
 }
 
 // spawn이 정하는 단위는 수집하지 않는다(P4-D10): Actor entityGuid(파생 ID), 복제 제외 필드,
-// SoftEntityId(파생 ID → NodeGuid 되돌림), 최상위 root Transform·원형 밖 부착 부모.
+// SoftEntityId(파생 ID → NodeGuid 되돌림), 앵커 없는(추적하지 않은 spawn) 최상위 root
+// Transform·원형 밖 부착 부모.
 TEST(PrefabOverride_SpawnAssignedUnitsNotCollected) {
     CollectScene scene(2);
     REQUIRE(scene.ready);
@@ -600,9 +601,10 @@ TEST(PrefabOverride_KeyedFieldsCollectedAsKeys) {
     CHECK(repeat.keys.Size() == set.keys.Size());
 }
 
-// 최상위 root는 원형 기준으로 판정한다(spawn 13.6.1절과 같은 집합): 원형에서 붙어 있던 root를 뗀
-// 변경은 attachParent·relativeTransform 값으로 기록되고 왕복하며, 원형 최상위 root를 인스턴스
-// 노드에 붙인 변경은 기록하지 않고 진단한다(PF5 앵커).
+// 최상위 root는 원형 기준으로 판정한다(spawn 13.6.1절과 같은 집합): 원형 최상위 root를 인스턴스
+// 노드에 붙인 변경은 기록하지 않고 진단한다. 원형에서 붙어 있던 root를 뗀 변경은 앵커가 없으면
+// 기록하지 않고 진단하고(월드 값 — Prefab 14.6절 PF5d3), 인스턴스 앵커를 두면 attachParent·
+// relativeTransform 값으로 기록되어 왕복한다(구움 spawn은 앵커 × 인스턴스 Transform 그대로).
 TEST(PrefabOverride_TopRootAttachJudgedFromArchetype) {
     CollectScene scene(12);
     REQUIRE(scene.ready);
@@ -659,10 +661,35 @@ TEST(PrefabOverride_TopRootAttachJudgedFromArchetype) {
         scene.target->With<SceneComponent>(spawnedFreeRoot, [&](SceneComponent& value) noexcept {
             return value.AttachTo(spawnedPart);
         }));
-    PrefabOverrideSet set(scene.allocator);
-    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
     const Guid attachField = FieldOf<SceneComponent>("attachParent");
     const Guid transformField = FieldOf<SceneComponent>("relativeTransform");
+    // 앵커 없이 뗀 root: 기록하지 않고 진단한다.
+    {
+        PrefabOverrideSet unanchored(scene.allocator);
+        REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), unanchored));
+        for (const PrefabValueOverride& value : unanchored.values) {
+            CHECK(value.address != freeAddress);
+            CHECK(value.address != hungAddress);
+        }
+
+        CHECK(scene.issues.Size() == 2);
+        bool hungReported = false;
+        for (const PrefabOverrideIssue& issue : scene.issues) {
+            CHECK(issue.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+            hungReported =
+                hungReported || issue.node == archetype->NodeInfo()[hungAddress - 1].node;
+        }
+
+        CHECK(hungReported);
+        scene.issues.Clear();
+    }
+
+    // 편집기처럼 인스턴스 원점을 앵커로 두면(relative는 prefab 공간 값) 기록한다.
+    Transform origin;
+    origin.translation = Vec3d(SpawnX, SpawnY, 0.0);
+    REQUIRE(scene.target->SetComponentAnchor(spawnedHungRoot, origin));
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
     bool hungAttach = false;
     bool hungMoved = false;
     for (const PrefabValueOverride& value : set.values) {
@@ -680,14 +707,16 @@ TEST(PrefabOverride_TopRootAttachJudgedFromArchetype) {
     CHECK(scene.issues[0].entry == PrefabOverrideBodyEntry);
     CHECK(scene.issues[0].node == archetype->NodeInfo()[freeAddress - 1].node);
 
-    // 왕복: 뗀 root는 부모 없이 옮긴 자리다(attachParent 항목이 relativeTransform보다 먼저 와도
-    // 최상위 root 판정은 원형 기준이라 거부되지 않는다).
+    // 왕복: 뗀 root는 부모 없이 같은 월드 자리다 — 구움 spawn이 prefab 공간 값 × 인스턴스
+    // Transform을 굽는다(attachParent 항목이 relativeTransform보다 먼저 와도 최상위 root 판정은
+    // 원형 기준이라 거부되지 않는다).
     Array<ObjectHandle> again(scene.allocator);
     REQUIRE(scene.Spawn(archetype, again, &set));
     auto read = scene.target->With<SceneComponent>(
         again[hungAddress - 1], [](SceneComponent& value) noexcept {
-            return value.Parent().IsNull() &&
-                   value.RelativeTransform().translation.z == OverrideHeight;
+            const Vec3d at = value.RelativeTransform().translation;
+            return value.Parent().IsNull() && at.x == SpawnX && at.y == SpawnY &&
+                   at.z == OverrideHeight;
         });
     CHECK(read && read.Value());
 }
@@ -1426,7 +1455,8 @@ TEST(PrefabOverride_CollectSpawnCollectSameBytes) {
     REQUIRE(respawnedEntity);
     CHECK(respawnedEntity.Value() ==
           DerivePrefabEntityId(respawned.Value().instanceGuid, MoverNode));
-    // 추가 루트 builder의 root component Record에는 배치 필드가 없다(spawn이 거부한다 — P4-D10).
+    // 추가 루트 builder의 root component Record에는 배치 필드가 없다(부착은 spawn이 거부한다 —
+    // P4-D10, relativeTransform은 앵커 없는 추적하지 않은 spawn이라 빠진다 — 14.6절).
     const ObjectHandle builderRoot = scene.RootOf(*scene.target, added[2].handle);
     usize rootIndex = added.Size();
     for (usize index = 0; index < added.Size(); ++index) {

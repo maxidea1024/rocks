@@ -1042,6 +1042,17 @@ public:
     // 실패 OutOfMemory(바뀌지 않음).
     Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept;
 
+    // components 모두에 같은 앵커 anchor를 둔다(추적 프리팹 인스턴스 배치 이동 — Docs/Design/
+    // Prefab 14.6절). 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 표를 바꾼 뒤
+    // 통지한다 — 실패하면 아무 component도 바뀌지 않고 통지도 없다. 오류는 SetComponentAnchor와
+    // 같다(첫 실패 component의 오류).
+    //
+    // 사용 예:
+    //   const ObjectHandle roots[] = {first, second};
+    //   if (auto moved = world.SetComponentAnchors(roots, at); !moved) { return moved; }
+    Result<void> SetComponentAnchors(Span<const ObjectHandle> components,
+                                     const Transform& anchor) noexcept;
+
     // component의 앵커를 지운다(없으면 그대로 성공). 오류는 SetComponentAnchor와 같다(Transform
     // 검사·할당 실패 없음).
     Result<void> ClearComponentAnchor(ObjectHandle component) noexcept;
@@ -1412,8 +1423,8 @@ private:
 
     // component 앵커다(없으면 null — SceneComponent 월드 행렬 계산이 anchored_일 때 부른다).
     const Transform* FindComponentAnchor(ObjectHandle component) const noexcept;
-    // 앵커 검사·쓰기의 공통 몫이다(anchor가 null이면 지운다).
-    Result<void> AssignComponentAnchor(ObjectHandle component, const Transform* anchor) noexcept;
+    // 앵커 대상의 레코드 검사다(레코드 없음 InvalidArgument, 파괴 대기 Destroyed).
+    Result<void> CheckComponentAnchorRecord(ObjectHandle component) const noexcept;
 
     // World가 만든 Component의 레코드다(componentRecords_). Component 객체가 World API 밖에서
     // 파괴되면 객체를 읽을 수 없으므로 정리에 필요한 것을 World 쪽에 둔다.

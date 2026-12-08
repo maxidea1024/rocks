@@ -41,9 +41,10 @@ class PrefabExplicitOverrides;
 //                     Transient·Event
 //   WrongContext    — node가 다른 Registry
 //   StaleHandle     — 죽었거나 파괴 요청한 node
-//   Unsupported     — 구조 필드(setter 없는 ReadOnly)·최상위 root의 relativeTransform·
-//                     attachParent·재생하지 못하는 값(정적 배열·struct 원소·참조 원소 컨테이너·비지
-//                     않은 InstancedStruct), failure.code PrefabOverridePathInvalid
+//   Unsupported     — 구조 필드(setter 없는 ReadOnly)·최상위 root의 attachParent·앵커 없는
+//                     최상위 root의 relativeTransform(Docs/Design/Prefab 14.6절)·재생하지 못하는
+//                     값(정적 배열·struct 원소·참조 원소 컨테이너·비지 않은 InstancedStruct),
+//                     failure.code PrefabOverridePathInvalid
 //   CorruptData     — 원형 본문에 단위가 없음·참조 번호 범위 밖
 //   그 밖           — 정규화(NotFound·TypeMismatch)·PlanRevertTo·경로 API 오류(원형 값이 지금
 //                     스키마의 쓰기 검증에 걸림 CapacityExceeded·InvalidArgument 포함 — 그 최상위

@@ -22,7 +22,8 @@
 // 값으로 온다. 같은 발행자의 구독자 둘은 엔진 구독을 이벤트마다 하나만 쓰고, 마지막 구독자가
 // 사라지면 구독이 0이다. 살아 있는 발행자의 Clear는 다음 경계에 다시 구독하고, 발행자 파괴는 이월
 // 항목을 먼저 전달한 뒤 연결을 지운다. 발행자가 Busy인 동안 생긴 연결은 수리 대기였다가 다음 경계에
-// 구독한다.
+// 구독한다. 엔진 Event 대기(`await Source.Pinged` — d1b1)는 연결과 같은 엔진 구독을 쓰고, C++
+// 발행이 다음 단계에 대기를 깨우며, 발행자 정리·파괴는 기다리는 실행을 취소한다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::BeaconMood;
@@ -65,6 +66,28 @@ constexpr StringView Program = R"(class Listener : Actor {
         if (other == null) { LinkedNull = LinkedNull + 1; } else { LinkedSeen = LinkedSeen + 1; }
     }
 }
+
+class Waiter : Actor {
+    var Source: EventBeacon?;
+    var Woke: int32 = 0;
+    var Pings: int32 = 0;
+
+    on Source.Pinged() { Pings = Pings + 1; }
+
+    on Start() {
+    }
+
+    async fn Listen() {
+        while (Woke < 100) {
+            if (let s = Source) {
+                await s.Pinged;
+                Woke = Woke + 1;
+            } else {
+                return;
+            }
+        }
+    }
+}
 )";
 
 constexpr TypeId ListenerType{0, 0x801};
@@ -75,6 +98,10 @@ constexpr Guid LabeledId{0, 0x814};
 constexpr Guid PingsId{0, 0x815};
 constexpr Guid LinkedNullId{0, 0x816};
 constexpr Guid LinkedSeenId{0, 0x817};
+constexpr TypeId WaiterType{0, 0x802};
+constexpr Guid WaiterSourceId{0, 0x821};
+constexpr Guid WokeId{0, 0x822};
+constexpr Guid WaiterPingsId{0, 0x823};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Listener", "id": "00000000000000000000000000000801", "aliases": [], "retired": false },
@@ -84,7 +111,11 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Listener.Labeled", "id": "00000000000000000000000000000814", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Pings", "id": "00000000000000000000000000000815", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.LinkedNull", "id": "00000000000000000000000000000816", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Listener.LinkedSeen", "id": "00000000000000000000000000000817", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Listener.LinkedSeen", "id": "00000000000000000000000000000817", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Waiter", "id": "00000000000000000000000000000802", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Waiter.Source", "id": "00000000000000000000000000000821", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Waiter.Woke", "id": "00000000000000000000000000000822", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Waiter.Pings", "id": "00000000000000000000000000000823", "aliases": [], "retired": false }
 ] })json";
 
 void* FindSession(const void* context, SubsystemKey key) noexcept {
@@ -130,6 +161,21 @@ struct Fixture {
         module = compiled.Build(schema.View(), Program, "Main.spark", Manifest);
         if (module == nullptr) {
             return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        // Waiter의 Start hook 자리는 정지할 수 있는 Listen으로 바꾼다(엔진 Event 대기 — 모사).
+        auto& hooks = const_cast<sparks::BytecodeModule*>(module)->hooks;
+        const sparks::BytecodeClass& waiter = module->classes[ClassNamed(*module, "Waiter")];
+        bool replaced = false;
+        for (uint32 hook = waiter.firstHook; hook < waiter.firstHook + waiter.hookCount; ++hook) {
+            if (hooks[hook].kind == sparks::BytecodeHookKind::Start) {
+                hooks[hook].function = FunctionNamed(*module, "Waiter.Listen");
+                replaced = true;
+            }
+        }
+
+        if (!replaced) {
+            return FailWith("hook", "Waiter.Start");
         }
 
         if (!session.AddModule(*module, reason)) {
@@ -186,16 +232,26 @@ struct Fixture {
     }
 
     // Source를 beacon으로 둔 Listener를 Spawn한다(Enable이 연결한다).
-    Result<ObjectHandle> SpawnListener() noexcept {
-        auto actor = world->SpawnActorDeferred(ListenerType);
+    // linkBeacon이면 Source를 Beacon으로 두고 만든다(거짓이면 연결 없는 listener — 수명 진입만).
+    Result<ObjectHandle> SpawnListener(bool linkBeacon = true,
+                                       TypeId type = ListenerType) noexcept {
+        auto actor = world->SpawnActorDeferred(type);
         if (!actor) {
+            return actor;
+        }
+
+        if (!linkBeacon) {
+            if (auto finished = world->FinishSpawning(actor.Value()); !finished) {
+                return Result<ObjectHandle>::Failure(finished.Error());
+            }
+
             return actor;
         }
 
         FieldValue value(allocator);
         value.kind = ValueKind::WeakObjectReference;
         value.reference = Beacon();
-        const PathStep step{SourceId};
+        const PathStep step{type == WaiterType ? WaiterSourceId : SourceId};
         if (auto written = PathWrite(world->Objects(), world->Access(), actor.Value(),
                                      PropertyPath{Span<const PathStep>(&step, 1)}, value);
             !written) {
@@ -333,6 +389,11 @@ TEST(ScriptWorldEvents_PublisherClearAndDestroy) {
     beacon->linked.Clear();
     REQUIRE(fixture.world->Objects().RequestDestroy(fixture.world->Access(), fixture.Beacon()));
     CHECK(fixture.Runtime().EngineEventRepairs() == ListenerEvents);
+    // 단계가 아닌 수명 진입(Spawn)이 끝나도 이월 항목이 남은 발행자의 연결은 지우지 않는다(리뷰
+    // M1).
+    auto late = fixture.SpawnListener(false);
+    REQUIRE(late);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == ListenerEvents);
     REQUIRE(fixture.Tick());
     CHECK(fixture.IntIs(listener.Value(), TotalId, 7));
     CHECK(fixture.Runtime().EngineEventSubscriptions() == 0);
@@ -363,6 +424,71 @@ TEST(ScriptWorldEvents_BusyPublisherRepairs) {
     beacon->scored.Broadcast(fixture.Context(), 6);
     REQUIRE(fixture.Tick());
     CHECK(fixture.IntIs(listener, TotalId, 6));
+}
+
+// 엔진 Event 대기(d1b1): Start에서 `await Source.Pinged`로 정지한 실행은 연결(`on Source.Pinged`)과
+// 같은 엔진 구독을 쓰고, C++ 발행이 다음 단계에 연결과 대기를 함께 깨운다. 발행자 정리·파괴는
+// 기다리는 실행을 취소하고 구독이 0이 된다.
+TEST(ScriptWorldEvents_AwaitEngineEvent) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    auto waiter = fixture.SpawnListener(true, WaiterType);
+    REQUIRE(waiter);
+    REQUIRE(fixture.Tick()); // Start(Listen)가 정지한다
+    sparks::VmSession& vm = fixture.Runtime().Session();
+    CHECK(vm.SuspendedCount() == 1);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
+
+    EventBeacon* beacon = fixture.Raw();
+    REQUIRE(beacon != nullptr);
+    beacon->pinged.Broadcast(fixture.Context());
+    CHECK(fixture.IntIs(waiter.Value(), WokeId, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(waiter.Value(), WokeId, 1));
+    CHECK(fixture.IntIs(waiter.Value(), WaiterPingsId, 1));
+    CHECK(vm.SuspendedCount() == 1); // 다시 기다린다
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
+
+    // 발행자 정리·파괴: 대기가 실패해 실행이 취소되고 구독이 없다.
+    beacon->scored.Clear();
+    beacon->tagged.Clear();
+    beacon->pinged.Clear();
+    beacon->linked.Clear();
+    REQUIRE(fixture.world->Objects().RequestDestroy(fixture.world->Access(), fixture.Beacon()));
+    REQUIRE(fixture.Tick());
+    CHECK(vm.SuspendedCount() == 0);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == 0);
+    CHECK(fixture.Runtime().EngineEventRepairs() == 0);
+    CHECK(fixture.IntIs(waiter.Value(), WokeId, 1));
+}
+
+// 발행자가 Busy인 동안 등록한 대기는 수리 대기였다가 다음 경계에 구독하고, 그 뒤 발행이 깨운다.
+TEST(ScriptWorldEvents_AwaitBusyPublisher) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    ObjectHandle waiter;
+    {
+        auto held =
+            fixture.world->Objects().PinForEncode(fixture.world->Access(), fixture.Beacon());
+        REQUIRE(held);
+        auto spawned = fixture.SpawnListener(true, WaiterType);
+        REQUIRE(spawned);
+        waiter = spawned.Value();
+        // Start의 대기 등록이 Busy인 같은 칸(연결의 수리 대기)을 함께 쓴다 — 수리 경계에서도
+        // 아직 Busy다.
+        REQUIRE(fixture.Tick());
+        CHECK(fixture.Runtime().EngineEventRepairs() == 1);
+        CHECK(fixture.Runtime().Session().SuspendedCount() == 1);
+    }
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.Runtime().EngineEventRepairs() == 0);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == 1);
+    EventBeacon* beacon = fixture.Raw();
+    REQUIRE(beacon != nullptr);
+    beacon->pinged.Broadcast(fixture.Context());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(waiter, WokeId, 1));
 }
 
 } // namespace script_world_event_tests_file

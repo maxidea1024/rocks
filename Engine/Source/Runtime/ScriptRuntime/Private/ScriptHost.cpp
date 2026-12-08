@@ -909,7 +909,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         const Guid fieldId = GuidOf(request.id);
         for (usize at = 0; at < eventBindings_.Size(); ++at) {
             const EventBinding& known = *eventBindings_[at];
-            if (known.ownerId == ownerId && known.field == fieldId) {
+            if (known.field == fieldId) { // FieldId는 전역 유일 — owner가 파생 타입이어도 하나
                 out.id = at + 1;
                 out.eventKey = EventKeyOf(known);
                 return Out::Success(out);

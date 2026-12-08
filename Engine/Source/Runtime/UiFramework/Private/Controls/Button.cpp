@@ -144,16 +144,22 @@ Result<void> Button::SetThemeStyle(StringView name, ButtonStyleSource fallback,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 이름을 먼저 복사해 둔다(실패하면 아무것도 바꾸지 않는다).
+    // 이름을 먼저 복사해 둔다(실패하면 아무것도 바꾸지 않는다). 같은 이름이면 복사하지 않는다.
+    const bool sameName = themeFallback_ && themeName_.View() == name;
     String copied(themeAllocator_);
-    if (auto assigned = copied.TryAssign(name); !assigned) {
-        return assigned;
+    if (!sameName) {
+        if (auto assigned = copied.TryAssign(name); !assigned) {
+            return assigned;
+        }
     }
 
     auto applied = ApplyStyle(style);
     if (applied) {
         styleExplicit_ = false;
-        themeName_ = Move(copied);
+        if (!sameName) {
+            themeName_ = Move(copied);
+        }
+
         themeFallback_ = fallback;
         themePadding_ = padding;
     }
