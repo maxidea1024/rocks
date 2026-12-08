@@ -10,6 +10,7 @@
 // 손으로 만든 schema·연산표(detail::MakeEventOps)로 등록 규칙(깊은 복사·거부 표), TypeLease 조회,
 // 연산표 thunk(bind·unbind·unbindAll·clear·compact·broadcastFromFrame·frame construct·destroy)와
 // 상속 필드 대조를 본다. 값 경로(저장·클래스 기본값·텍스트)는 생성 fixture로 EV2b가 본다.
+// 형식 지움 구독(subscribe·unsubscribe — ScriptRuntime 13장 d1-D1)의 release 한 번 계약도 본다.
 using namespace rocks;
 using reflection_fixture::CallTarget;
 
@@ -29,6 +30,30 @@ public:
     Event<const String&, int32> named;
 };
 
+// 형식 지움 구독자다(d1-D1): deliver가 int32 칸 하나(changed)를 읽어 더하고 release 수를 센다.
+struct SubscriberLog {
+    bool alive = true;
+    uint32 deliveries = 0;
+    int64 total = 0;
+    uint32 releases = 0;
+    uint64 lastKey = 0;
+    ErrorCode lastError = ErrorCode::None;
+};
+
+bool LogAlive(const void* state, uint64) noexcept {
+    return static_cast<const SubscriberLog*>(state)->alive;
+}
+
+void LogDeliver(void* state, uint64 key, const void* frame, ErrorCode error) noexcept;
+
+void LogRelease(void* state, uint64 key) noexcept {
+    auto* log = static_cast<SubscriberLog*>(state);
+    ++log->releases;
+    log->lastKey = key;
+}
+
+constexpr EventSubscriberOps SubscriberLogOps{&LogAlive, &LogDeliver, &LogRelease};
+
 // 이벤트 필드 하나를 더한 파생이다(상속 필드 대조).
 class EventCarrierChild : public EventCarrier {
 public:
@@ -43,6 +68,20 @@ constexpr Guid NamedId{0x45564603, 1};
 
 using NamedShape = detail::EventFrameShape<decltype(EventCarrier::named)>;
 using ChangedShape = detail::EventFrameShape<decltype(EventCarrier::changed)>;
+
+void LogDeliver(void* state, uint64 key, const void* frame, ErrorCode error) noexcept {
+    auto* log = static_cast<SubscriberLog*>(state);
+    ++log->deliveries;
+    log->lastKey = key;
+    log->lastError = error;
+    if (frame != nullptr) {
+        int32 amount = 0;
+        platform::MemoryCopy(
+            &amount, static_cast<const unsigned char*>(frame) + ChangedShape::Value.offsets[0],
+            sizeof(amount));
+        log->total += amount;
+    }
+}
 
 Span<const char> Text(const char* text) noexcept {
     return Span<const char>(text, StringView(text).ByteCount());
@@ -231,6 +270,12 @@ TEST(EventField_RejectsBadSchemas) {
             {"missing bindings",
              [](CarrierTables& t, RuntimeTypeOps&) noexcept { t.events[1].bindings = nullptr; },
              ErrorCode::InvalidArgument},
+            {"missing subscribe",
+             [](CarrierTables& t, RuntimeTypeOps&) noexcept { t.events[0].subscribe = nullptr; },
+             ErrorCode::InvalidArgument},
+            {"missing unsubscribe",
+             [](CarrierTables& t, RuntimeTypeOps&) noexcept { t.events[1].unsubscribe = nullptr; },
+             ErrorCode::InvalidArgument},
             {"missing keepUnresolved",
              [](CarrierTables& t, RuntimeTypeOps&) noexcept {
                  t.events[2].keepUnresolved = nullptr;
@@ -343,6 +388,116 @@ TEST(EventField_RejectsBadSchemas) {
         editorSchema.editorOnlyFieldIds = Span<const Guid>(editorOnly, 1);
         CHECK(RegisterError(editorTypes, editorSchema, editorTables.Ops()) == ErrorCode::None);
     }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 형식 지움 구독(ScriptRuntime 13장 d1-D1): subscribe가 C1 대상을 넣고 발행마다 frame과 함께
+// deliver를 부른다. release는 넘긴 구독자마다 정확히 한 번이다 — alive 거짓 뒤 정리, unsubscribe,
+// clear, 발행 중 앞쪽 구독자의 Remove, 발행자 해석 실패·이미 죽은 구독자(돌아오기 전), Event 소멸.
+// ops가 비면 InvalidArgument이고 release가 없다.
+TEST(EventField_OpsSubscribeReleasesOnce) {
+    SystemAllocator allocator;
+    SubscriberLog log;
+    SubscriberLog kept;
+    {
+        TypeRegistry types(allocator);
+        CarrierTables tables;
+        REQUIRE(types.Register(tables.Schema(), tables.Ops()));
+        REQUIRE(GeneratedType<CallTarget>::Register(types));
+        ObjectRegistry registry(allocator, types, {0x45564654, 2});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto carrier = registry.NewObject<EventCarrier>(access, CarrierType, {}, {});
+        REQUIRE(carrier);
+        const ObjectHandle publisher = carrier.Value().Handle();
+        auto lease = types.Acquire(CarrierType);
+        REQUIRE(lease);
+        const RuntimeEventOps& changed =
+            *lease.Value().EventOps(lease.Value().FieldIndex(ChangedId));
+        FrameStorage frame;
+        REQUIRE(changed.construct(frame.bytes, allocator));
+        FieldValue amount(allocator);
+        amount.kind = ValueKind::Int32;
+        amount.signedInteger = 7;
+        REQUIRE(changed.parameters[0].write(
+            registry, access, frame.bytes + tables.changedParameters[0].offset, amount, allocator));
+
+        // 발행마다 deliver(인자 복사 frame), 저장·이동을 거쳐도 release는 아직 없다.
+        auto subscribed =
+            changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 41});
+        REQUIRE(subscribed);
+        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        CHECK(log.deliveries == 2 && log.total == 14 && log.lastKey == 41);
+        CHECK(log.lastError == ErrorCode::None && log.releases == 0);
+
+        // alive가 거짓이면 불리지 않고 발행 끝 정리가 해제한다(release 한 번).
+        log.alive = false;
+        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        CHECK(log.deliveries == 2 && log.releases == 1);
+        CHECK(ErrorOf(changed.unsubscribe(registry, access, publisher, subscribed.Value())) ==
+              ErrorCode::NotFound);
+
+        // 이미 죽은 구독자는 InvalidArgument이고 돌아오기 전에 release한다.
+        CHECK(ErrorOf(
+                  changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 42})) ==
+              ErrorCode::InvalidArgument);
+        CHECK(log.releases == 2);
+        log.alive = true;
+
+        // unsubscribe·clear가 각각 한 번 release한다.
+        auto again = changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 43});
+        REQUIRE(again);
+        REQUIRE(changed.unsubscribe(registry, access, publisher, again.Value()));
+        CHECK(log.releases == 3 && log.lastKey == 43);
+        CHECK(ErrorOf(changed.unsubscribe(registry, access, publisher, again.Value())) ==
+              ErrorCode::NotFound);
+        REQUIRE(changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 44}));
+        REQUIRE(changed.clear(registry, access, publisher));
+        CHECK(log.releases == 4 && log.lastKey == 44);
+
+        // 발행 중 앞쪽 C++ 구독자가 우리 항목을 지우면 deliver 없이 release 한 번이다.
+        auto borrow = registry.ResolveForWrite<EventCarrier>(access, publisher);
+        REQUIRE(borrow);
+        auto object = borrow.Value().Get();
+        REQUIRE(object);
+        EventCarrier* raw = object.Value();
+        DelegateHandle victim;
+        REQUIRE(raw->changed.TryAddLambda([&](int32) noexcept { raw->changed.Remove(victim); }));
+        borrow.Value().Reset();
+        auto removedInside =
+            changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 45});
+        REQUIRE(removedInside);
+        victim = removedInside.Value();
+        const uint32 before = log.deliveries;
+        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        CHECK(log.deliveries == before && log.releases == 5 && log.lastKey == 45);
+        REQUIRE(changed.clear(registry, access, publisher));
+
+        // 발행자 해석 실패도 돌아오기 전에 release한다(다른 타입·다른 문맥).
+        auto other = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
+        REQUIRE(other);
+        CHECK(ErrorOf(changed.subscribe(registry, access, other.Value().Handle(),
+                                        {&SubscriberLogOps, &log, 46})) == ErrorCode::TypeMismatch);
+        CHECK(log.releases == 6);
+        CHECK(ErrorOf(changed.subscribe(registry, ObjectAccessContext{{0x9999, 1}}, publisher,
+                                        {&SubscriberLogOps, &log, 47})) == ErrorCode::WrongContext);
+        CHECK(log.releases == 7);
+
+        // ops가 비면 InvalidArgument이고 release가 없다.
+        constexpr EventSubscriberOps missing{&LogAlive, nullptr, &LogRelease};
+        CHECK(ErrorOf(changed.subscribe(registry, access, publisher, {nullptr, &log, 48})) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(changed.subscribe(registry, access, publisher, {&missing, &log, 49})) ==
+              ErrorCode::InvalidArgument);
+        CHECK(log.releases == 7);
+
+        // 남은 구독은 Event 소멸(Registry 종료)이 release한다.
+        REQUIRE(changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &kept, 50}));
+        changed.destroy(frame.bytes);
+        CHECK(kept.releases == 0);
+    }
+    CHECK(kept.releases == 1 && kept.lastKey == 50);
+    CHECK(log.releases == 7);
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 

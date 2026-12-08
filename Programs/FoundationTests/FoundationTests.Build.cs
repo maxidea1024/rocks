@@ -241,8 +241,9 @@ public abstract class TestsModule : ModuleRules
         // ScriptRuntime/README.ko.md SR-D1) and bind reflected fixture types and their generated binding schemas.
         ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "AssetTestFixtures", "AssetRuntime", "ObjectSerialization", "CoreTypeBindings"],
         // The script world tests compile Sparks sources (test only, SR-D1) and reuse the script runtime test support (ScriptRuntimeTestSupport.h —
-        // Tests header, Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md section 14 EI3b1c).
-        ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization"],
+        // Tests header, Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md section 14 EI3b1c); the engine event tests publish from a reflected fixture
+        // (EventBeacon — section 13 EI3d1a).
+        ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],

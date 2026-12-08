@@ -11,12 +11,6 @@
 
 namespace rocks::ui {
 
-namespace {
-
-constexpr StringView EntryMenuStyleKey = "Menu";
-
-} // namespace
-
 TextEntryPopup::TextEntryPopup(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
@@ -120,7 +114,7 @@ void TextEntryPopup::ShowError(StringView message) noexcept {
 }
 
 void TextEntryPopup::ApplyStyles(const UiHostServices& host) noexcept {
-    const MenuStyle* style = host.FindStyle<MenuStyle>(EntryMenuStyleKey);
+    const MenuStyle* style = host.FindStyle<MenuStyle>(MenuStyleName);
     const MenuStyle& next = style ? *style : DefaultMenuStyle();
     if (!(next == style_)) {
         style_ = next;

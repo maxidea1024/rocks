@@ -22,8 +22,6 @@ constexpr StringView CopyLabel = "Copy";
 constexpr StringView PasteLabel = "Paste";
 constexpr StringView DeleteLabel = "Delete";
 constexpr StringView SelectAllLabel = "Select All";
-// 메뉴 스타일 키다(StyleSet "Menu").
-
 // 명령 단축키 표시다(Cmd인지는 호스트가 Platform으로 알린다 — 키 처리의 command 규칙).
 KeyChord CommandChord(input::Key key, bool super) noexcept {
     KeyChord chord;

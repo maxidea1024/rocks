@@ -742,10 +742,86 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
     return Result<void>::Success();
 }
 
+const Transform* World::FindComponentAnchor(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return nullptr;
+    }
+
+    return componentAnchors_.Find(component.slot);
+}
+
+Result<void> World::AssignComponentAnchor(ObjectHandle component,
+                                          const Transform* anchor) noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsPendingDestroy(component)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    auto assigned =
+        With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
+            if (anchor == nullptr && !scene.anchored_) {
+                return Result<void>::Success();
+            }
+
+            // 앵커는 월드 Transform을 바꾸므로 이동과 같은 Mobility 검사다.
+            if (auto movable = scene.CheckMovable("move anchor"); !movable) {
+                return movable;
+            }
+
+            // 표를 먼저 바꾼다 — 새 키 삽입은 할당할 수 있어(삭제 칸 정리 포함) 실패하면 객체를
+            // 바꾸지 않는다. 지우기는 할당하지 않는다.
+            if (anchor != nullptr) {
+                if (auto inserted = componentAnchors_.InsertOrAssign(component.slot, *anchor);
+                    !inserted) {
+                    return Result<void>::Failure(inserted.Error());
+                }
+
+                scene.anchored_ = true;
+            } else {
+                (void)componentAnchors_.Erase(component.slot);
+                scene.anchored_ = false;
+            }
+
+            // 상대 Transform 변경과 같은 효과(자손까지 dirty·Transform 통지)다.
+            scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+            return Result<void>::Success();
+        });
+    if (!assigned && assigned.Error() == ErrorCode::TypeMismatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return assigned;
+}
+
+Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept {
+    if (!anchor.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return AssignComponentAnchor(component, &anchor);
+}
+
+Result<void> World::ClearComponentAnchor(ObjectHandle component) noexcept {
+    return AssignComponentAnchor(component, nullptr);
+}
+
+Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexcept {
+    const Transform* anchor = FindComponentAnchor(component);
+    return anchor != nullptr ? Result<Transform>::Success(*anchor)
+                             : Result<Transform>::Failure(ErrorCode::NotFound);
+}
+
 void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
     if (!componentRecords_.Erase(component.slot)) {
         return;
     }
+
+    (void)componentAnchors_.Erase(component.slot);
 
     --componentCount_;
     if (ActorRecord* record = FindActorRecord(actor)) {

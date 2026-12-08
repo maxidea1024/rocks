@@ -1,0 +1,55 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Graphics/Device.h>
+#include <Renderer/AmbientOcclusion.h>
+#include <Renderer/RenderView.h>
+
+// 머티리얼 장면 self-test의 화면 AO 몫이다(Docs/Design/Renderer 30.4절 RS7c1). 장면 E Deferred
+// view에 AO를 켠 프레임을 읽어 단계마다(setup·step·final) 앞 단계의 GPU 결과를 입력으로 CPU 참조와
+// 대조하고, AO를 끈 앞 프레임 장면 색과 비교해 Deferred 조명이 AO를 쓰는지 본다.
+namespace sandbox {
+
+// AO 프레임 하나의 readback이다(view bufferSize·계획 extent 그대로).
+struct AmbientOcclusionFrameReadback {
+    explicit AmbientOcclusionFrameReadback(rocks::Allocator& allocator) noexcept
+        : depth(allocator), gbufferA(allocator), color(allocator), screen(allocator),
+          hzb(allocator),
+          setup{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          step{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+    }
+
+    // 읽기를 모두 마쳤는가다.
+    bool present = false;
+    // Deferred view(설정·투영·사각형)와 계획이다.
+    rocks::render::RenderView view;
+    rocks::render::AmbientOcclusionPlan plan;
+    // 깊이(D32Float), GBuffer A(RGB10A2Unorm), 장면 색(RGBA16Float), 화면 AO(RGBA8Unorm)다.
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> gbufferA;
+    rocks::Array<rocks::uint8> color;
+    rocks::Array<rocks::uint8> screen;
+    // furthest HZB mip 사슬(mip 0부터 이어 붙인 float)과 mip 0 크기다.
+    rocks::Array<float> hzb;
+    rocks::IntVec2 hzbSize;
+    // setup(RGBA16Float)과 step(RGBA8Unorm) — [0] ½, [1] ¼(없는 level은 비어 있음)이다.
+    rocks::Array<rocks::uint8> setup[2];
+    rocks::Array<rocks::uint8> step[2];
+};
+
+// HZB mip 사슬(R16Float·R32Float)을 float로 읽는다. 실패하면 거짓이다.
+bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
+                             rocks::graphics::TextureHandle texture,
+                             rocks::graphics::PixelFormat format, rocks::IntVec2 size,
+                             rocks::Array<float>& out) noexcept;
+
+using AmbientOcclusionCheck = void (*)(bool condition, const char* what) noexcept;
+
+// AO 프레임 하나를 대조한다. baselineColor는 AO를 끈 같은 장면 Deferred 장면 색(RGBA16Float)이다.
+void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameReadback& frame,
+                                const rocks::Array<rocks::uint8>& baselineColor,
+                                rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept;
+
+} // namespace sandbox

@@ -115,6 +115,8 @@ constexpr uint32 MaxBatch = 4;
 // 장부 밖 정리 뒤 전체 수집이 회수를 마칠 때까지 돌리는 프레임 수다(기본 예산으로 몇 개 객체).
 constexpr uint32 DiscardReclaimFrames = 8;
 constexpr uint32 MaxBatchNodes = 64;
+// 앵커 월드 행렬 비교 허용 오차다.
+constexpr double MatrixTolerance = 1.0e-9;
 
 struct AdoptWorld {
     explicit AdoptWorld(uint64 context, WorldKind kind = WorldKind::Game) noexcept
@@ -422,7 +424,7 @@ TEST(World_AdoptActorsRejectsWithoutChange) {
         }));
         const Guid ids[] = {Guid{0xD2, 1}};
         ActorAdoptGroup group = Group(1);
-        group.hasTransform = true;
+        group.transformMode = ActorAdoptTransform::Bake;
         group.transform.scale = Vec3d(1.0, 3.0, 1.0);
         const ActorAdoptGroup groups[] = {group};
         auto adopted = world.AdoptActors(held, Options(ids, groups));
@@ -467,11 +469,11 @@ TEST(World_AdoptActorsBakesTransformAndAttaches) {
     const ObjectHandle attached = held[1].Handle();
     const Guid ids[] = {Guid{0xE1, 1}, Guid{0xE1, 2}};
     ActorAdoptGroup first = Group(1);
-    first.hasTransform = true;
+    first.transformMode = ActorAdoptTransform::Bake;
     first.transform.translation = Vec3d(100.0, -20.0, 5.0);
     first.owner = anchor.Value();
     ActorAdoptGroup second = Group(1);
-    second.hasTransform = true;
+    second.transformMode = ActorAdoptTransform::Bake;
     second.transform.translation = Vec3d(0.0, 0.0, 30.0);
     second.attachParent = anchorRoot;
     second.instigator = anchor.Value();
@@ -496,6 +498,77 @@ TEST(World_AdoptActorsBakesTransformAndAttaches) {
     auto instigators =
         world.With<Actor>(attached, [](Actor& value) noexcept { return value.Instigator(); });
     CHECK(instigators && instigators.Value() == anchor.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// 앵커 편입(Docs/Design/Prefab 14.6절): 최상위 root relative는 그대로이고 앵커 = 구간
+// transform이다. 회전한 root를 비균일 scale로 놓아도(구움은 shear Unsupported) 월드 행렬 = 상대 ×
+// 앵커 행렬이다. attachParent가 있으면 앵커는 그 부모 frame 앞이다. Actor를 파괴하면 앵커 항목도
+// 사라진다.
+TEST(World_AdoptActorsAnchorsTopRoots) {
+    AdoptWorld env(9);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto parentActor = world.SpawnActor<SubobjectActor>();
+    REQUIRE(parentActor);
+    const ObjectHandle parentRoot = env.RootOf(parentActor.Value());
+    REQUIRE(world.With<SceneComponent>(parentRoot, [](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(0.0, 0.0, 30.0));
+    }));
+    RootRef<Object> held[2];
+    REQUIRE(env.Build(ObjectTypeIdOf<SubobjectActor>(), 2, held));
+    const ObjectHandle tilted = held[0].Handle();
+    const ObjectHandle attached = held[1].Handle();
+    Transform tilt;
+    tilt.rotation = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.7).Value();
+    tilt.translation = Vec3d(10.0, 0.0, 0.0);
+    REQUIRE(world.With<SceneComponent>(env.RootOf(tilted), [&](SceneComponent& value) noexcept {
+        return value.SetRelativeTransform(tilt);
+    }));
+    const Guid ids[] = {Guid{0xE3, 1}, Guid{0xE3, 2}};
+    ActorAdoptGroup first = Group(1);
+    first.transformMode = ActorAdoptTransform::Anchor;
+    first.transform.translation = Vec3d(100.0, 0.0, 0.0);
+    first.transform.scale = Vec3d(1.0, 3.0, 1.0);
+    ActorAdoptGroup second = Group(1);
+    second.transformMode = ActorAdoptTransform::Anchor;
+    second.transform.translation = Vec3d(0.0, 5.0, 0.0);
+    second.attachParent = parentRoot;
+    const ActorAdoptGroup groups[] = {first, second};
+    REQUIRE(world.AdoptActors(held, Options(ids, groups)));
+
+    const ObjectHandle tiltedRoot = env.RootOf(tilted);
+    auto anchor = world.GetComponentAnchor(tiltedRoot);
+    REQUIRE(anchor);
+    CHECK(anchor.Value().scale == first.transform.scale);
+    CHECK(anchor.Value().translation == first.transform.translation);
+    auto exact = world.With<SceneComponent>(tiltedRoot, [&](SceneComponent& value) noexcept {
+        const Mat4d expected = tilt.ToMatrix() * first.transform.ToMatrix();
+        const Mat4d actual = value.WorldMatrix();
+        bool same = value.RelativeTransform().translation == tilt.translation &&
+                    value.RelativeTransform().rotation == tilt.rotation;
+        for (usize index = 0; index < 16; ++index) {
+            const double delta = actual.m[index] - expected.m[index];
+            same = same && delta < MatrixTolerance && delta > -MatrixTolerance;
+        }
+
+        return same;
+    });
+    REQUIRE(exact);
+    CHECK(exact.Value());
+    const ObjectHandle attachedRoot = env.RootOf(attached);
+    auto placed = world.With<SceneComponent>(attachedRoot, [&](SceneComponent& value) noexcept {
+        const Vec3d at = value.WorldLocation();
+        return value.Parent() == parentRoot && value.RelativeTransform().translation == Vec3d() &&
+               at.x == 0.0 && at.y == 5.0 && at.z == 30.0;
+    });
+    REQUIRE(placed);
+    CHECK(placed.Value());
+
+    REQUIRE(world.DestroyActor(tilted));
+    REQUIRE(env.Frame());
+    CHECK(world.GetComponentAnchor(tiltedRoot).Error() == ErrorCode::NotFound);
+    CHECK(world.GetComponentAnchor(attachedRoot));
     REQUIRE(world.Shutdown());
 }
 

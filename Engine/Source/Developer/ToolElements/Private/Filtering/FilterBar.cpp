@@ -210,12 +210,14 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
     }
 
     if (built) {
-        // 칩 바탕은 보통 버튼 모양이고 여백은 칩 여백만이다(UE 칩 바탕 SBorder Padding 1).
-        ButtonStyle style = DefaultButtonStyle();
-        style.normalPadding = {};
-        style.pressedPadding = {};
-        built = chip.Value()->Construct(
-            {.content = content.Value(), .style = style, .contentPadding = chipPadding_});
+        built =
+            chip.Value()->Construct({.content = content.Value(), .contentPadding = chipPadding_});
+    }
+
+    if (built) {
+        // 칩 바탕은 활성 "Button" 모양이고 여백은 칩 여백만이다(UE 칩 바탕 SBorder Padding 1).
+        built = chip.Value()->SetThemeStyle(ButtonStyleName, DefaultButtonStyle,
+                                            ButtonThemePadding::Zero);
     }
 
     if (!built) {

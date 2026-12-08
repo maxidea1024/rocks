@@ -93,7 +93,7 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
 
 Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
                                          StringView text, float fontSize, StringView styleName,
-                                         const ButtonStyle& fallback,
+                                         ButtonStyleSource fallback,
                                          Delegate<void()>&& onClicked) noexcept {
     auto label = MakePlainLabel(allocator, shaper, Text::FromValue(text), fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
@@ -210,7 +210,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     }
 
     if (built) {
-        built = resetAll.Value()->SetThemeStyle(ButtonStyleName, DefaultButtonStyle());
+        built = resetAll.Value()->SetThemeStyle(ButtonStyleName, DefaultButtonStyle);
     }
 
     StackPanel::SlotArgs topSlots[2] = {
@@ -723,14 +723,13 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
     auto question =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllQuestion), fontSize_);
-    auto ok =
-        MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyleName,
-                       PrimaryButtonStyle(), Delegate<void()>::CreateLambda([this]() noexcept {
-                           ResetAll();
-                           resetAll_->Close();
-                       }));
+    auto ok = MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyleName,
+                             PrimaryButtonStyle, Delegate<void()>::CreateLambda([this]() noexcept {
+                                 ResetAll();
+                                 resetAll_->Close();
+                             }));
     auto cancel = MakeTextButton(
-        allocator_, shaper_, CancelLabel, fontSize_, ButtonStyleName, DefaultButtonStyle(),
+        allocator_, shaper_, CancelLabel, fontSize_, ButtonStyleName, DefaultButtonStyle,
         Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
     auto buttons = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);

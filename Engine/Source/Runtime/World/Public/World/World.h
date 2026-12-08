@@ -200,16 +200,27 @@ struct SpawnParams {
 
 // Actor 묶음 편입(World::AdoptActors)의 구간 하나다 — 묶음 Actor의 연속 구간이고 prefab 인스턴스
 // 하나에 해당한다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절). hook은 구간 단위로 원자적이다.
+// 편입 구간의 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)에 쓰는 방식이다
+// (Docs/Design/Prefab 14.6절).
+enum class ActorAdoptTransform : uint8 {
+    // 쓰지 않는다(원형 relative 그대로).
+    None,
+    // relative에 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent).
+    // shear면 편입이 Unsupported다.
+    Bake,
+    // relative는 그대로 두고 앵커 = transform을 둔다(World::SetComponentAnchor와 같은 앵커 —
+    // 월드 행렬 = 상대 × 앵커 × 부모 frame, shear 실패 없음).
+    Anchor
+};
+
 struct ActorAdoptGroup {
     // 이 구간의 Actor 수다(0이면 InvalidArgument).
     uint32 actorCount = 0;
-    // 참이면 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)의 상대 Transform에
-    // 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent). shear면
-    // 편입이 Unsupported다.
-    bool hasTransform = false;
+    // transform을 최상위 root에 쓰는 방식이다(None이면 transform을 보지 않는다).
+    ActorAdoptTransform transformMode = ActorAdoptTransform::None;
     Transform transform;
-    // 선택 — 최상위 root를 붙일 이 World의 파괴 대기 아닌 SceneComponent다(구운 relative는 그
-    // 기준이다).
+    // 선택 — 최상위 root를 붙일 이 World의 파괴 대기 아닌 SceneComponent다(구운 relative·앵커는
+    // 그 부모 frame 기준이다).
     ObjectHandle attachParent;
     // 선택 — 구간의 모든 Actor의 owner·instigator다(SpawnParams와 같은 검사).
     ObjectHandle owner;
@@ -924,10 +935,11 @@ public:
     // 만든 장부 밖 Actor다(Outer 없음 — 그 Component는 Actor Outer). 검증(레벨 편입과 같은 규칙 +
     // Entity ID·구간·owner·부착 부모·구움)을 통과하면 options.list 목록 끝에 붙이고, 레코드를
     // 만들고, owner·instigator·장부 칸·구운 Transform·바깥 부착을 쓴 뒤 구간마다 hook을 원자적으로
-    // 진행한다: 구간 Actor를 모두 깨우고(등록 → PreAwake → OnAwake → Component → PostAwake)
-    // 하나라도 실패하면 구간의 나머지를 DestroyActor로 파괴 요청한다(깨운 Actor는 OnDestroy를
-    // 받는다). 모두 깨면 노드 순서로 켠다(OnEnable·시작 큐). 편집 World는 등록까지다. 구간 실패는
-    // 오류가 아니다 — failedGroups와 groupFailed(주면 길이 = 구간 수, 실패 1)에 남는다.
+    // 진행한다(앵커 방식이면 구움 대신 최상위 root에 앵커를 둔다): 구간 Actor를 모두 깨우고(등록 →
+    // PreAwake → OnAwake → Component → PostAwake) 하나라도 실패하면 구간의 나머지를 DestroyActor로
+    // 파괴 요청한다(깨운 Actor는 OnDestroy를 받는다). 모두 깨면 노드 순서로 켠다(OnEnable·시작 큐).
+    // 편집 World는 등록까지다. 구간 실패는 오류가 아니다 — failedGroups와 groupFailed(주면 길이 =
+    // 구간 수, 실패 1)에 남는다.
     //
     // actors는 늘 소비한다: 오류면 모두 파괴 요청해(장부에 넣지 않은 채) 아무것도 남기지 않는다.
     // hook 안에서도 부를 수 있다(SpawnActor와 같다). Level 클러스터 가입은 Commit 전에 호출자가
@@ -939,7 +951,7 @@ public:
     //   ...  // 본문 Stage → 생성·적용 → prepare(PrepareActorCluster) → Commit(roots, held)
     //   ActorAdoptGroup group;
     //   group.actorCount = held.Size();
-    //   group.hasTransform = true;
+    //   group.transformMode = ActorAdoptTransform::Bake;
     //   group.transform = at;
     //   ActorAdoptOptions options;
     //   options.entityIds = ids.View();
@@ -1012,6 +1024,30 @@ public:
 
     // actor의 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 없거나 모르는 Actor면 0).
     uint32 GetActorLedgerInstance(ObjectHandle actor) const noexcept;
+
+    // component(이 World 레코드의 SceneComponent)에 앵커를 두거나 바꾼다(Docs/Design/Prefab
+    // 14.6절 — 추적 프리팹 인스턴스의 최상위 root 원점). 월드 행렬 = 상대 TRS × 앵커 TRS × 부모
+    // frame이다(행렬 곱이라 비균일 scale 아래 회전도 shear 그대로 정확하다). 절대 성분은 앵커도
+    // 무시한다. 월드 행렬 dirty·Transform 통지는 상대 Transform 변경과 같다. 앵커는 저장하지 않고,
+    // AttachTo·부모 있는 Detach가 지운다(앵커는 그때의 부모 frame 앞 값이다 — RestoreAttachment는
+    // 건드리지 않는다). Game 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   Transform at;
+    //   at.translation = Vec3d(100, 0, 0);
+    //   if (auto anchored = world.SetComponentAnchor(root, at); !anchored) { return anchored; }
+    //
+    // 오류: 무효 Transform·레코드 없음·SceneComponent 아님 InvalidArgument, 파괴 대기 Destroyed,
+    // Mobility 위반(시작한 게임 World의 Static·Stationary — 이동과 같다) InvalidArgument, 할당
+    // 실패 OutOfMemory(바뀌지 않음).
+    Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept;
+
+    // component의 앵커를 지운다(없으면 그대로 성공). 오류는 SetComponentAnchor와 같다(Transform
+    // 검사·할당 실패 없음).
+    Result<void> ClearComponentAnchor(ObjectHandle component) noexcept;
+
+    // component의 앵커다. 오류: 앵커 없음·레코드 없음 NotFound.
+    Result<Transform> GetComponentAnchor(ObjectHandle component) const noexcept;
 
     // 삭제한 Actor를 같은 handle로 되살린다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
     // 17.7절 — 에디터 삭제 undo). snapshot은 CollectSubtree(actor) 목록을 SaveObjectGraphSet으로
@@ -1373,6 +1409,11 @@ private:
         bool externalTicksStopped = false;
         TickHandle ticks[detail::TickHookCount];
     };
+
+    // component 앵커다(없으면 null — SceneComponent 월드 행렬 계산이 anchored_일 때 부른다).
+    const Transform* FindComponentAnchor(ObjectHandle component) const noexcept;
+    // 앵커 검사·쓰기의 공통 몫이다(anchor가 null이면 지운다).
+    Result<void> AssignComponentAnchor(ObjectHandle component, const Transform* anchor) noexcept;
 
     // World가 만든 Component의 레코드다(componentRecords_). Component 객체가 World API 밖에서
     // 파괴되면 객체를 읽을 수 없으므로 정리에 필요한 것을 World 쪽에 둔다.
@@ -1927,6 +1968,9 @@ private:
     // Component 색인이다(슬롯 번호 → ComponentRecord). AddComponent가 넣고 World 정리가 회수 요청
     // 직전에 뺀다. 우회 파괴로 Borrow를 얻을 수 없는 Component의 소유 Actor·Tick 등록을 찾는다.
     HashMap<uint32, ComponentRecord> componentRecords_;
+    // Component 앵커다(슬롯 번호 → 앵커 Transform — SetComponentAnchor, Docs/Design/Prefab 14.6절).
+    // 앵커를 가진 Component만 항목이 있고, Component 레코드를 뺄 때 같이 뺀다.
+    HashMap<uint32, Transform> componentAnchors_;
     // AddComponent 이름의 Actor별 타입별 다음 번호다(Actor 슬롯 번호 → 타입마다 한 칸 — Prefab
     // 10.7절). AddComponent를 쓴 Actor만 항목을 가진다(1M Actor 기록이 칸을 따로 지지 않게).
     // Actor 기록을 뺄 때 같이 뺀다. 타입 수가 작아 칸 찾기는 선형 탐색이다.

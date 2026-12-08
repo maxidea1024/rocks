@@ -250,6 +250,91 @@ Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback, double sec
 - `NormalizeRotation`: 회전만 정규화, 가중·이동 그대로.
 - `Consume(α)`: 부분 = 손 계산, `MultiplyDiscardShear(남은 것, 부분)` = 원래 누적(차례 합성과 `MakeUpToFullWeight` 뒤 가중 합 둘 다), α = 0·1 경계, 결과 가중 1, 빈 누적기(결과는 항등 조각, 남은 쪽은 조각 없음 그대로), 보간이 `CurveSlerp`와 같음(반각 0.02 rad — 0.9995와 0.9999 사이). `ScaleTranslation`. `Reset` 뒤 항등.
 
-## 7.9 AR4e — 가지 마스크(예정)
+## 7.9 AR4e — 가지 마스크
 
-가지 필터(본 이름·깊이)에서 본별 가중과 pose 번호를 만들고(UE `FAnimationRuntime::CreateMaskWeights`·`UpdateDesiredBoneWeight`), 여러 pose를 본별로 섞는다(UE `BlendPosesPerBoneFilter` — mesh 공간 회전·scale 섞기 선택, 커브 섞기 방식). AR4a의 `BlendTwoPosesPerBone`은 이미 만든 본별 가중을 받는 바탕이다.
+UE `FAnimNode_LayeredBoneBlend`가 쓰는 런타임 함수들이다. 마스크 가중은 스켈레톤 본 위에서 한 번 만들고(`CreateMaskWeights`), 필요한 본이 바뀔 때 pose 본으로 옮기고(`UpdateCachedBoneData`), 매 프레임 가지 가중을 곱해(`UpdateDesiredBoneWeight`) 여러 pose를 본별로 섞는다(`BlendPosesPerBoneFilter`). 노드(그래프)와 attribute 섞기는 그래프 단계에서 한다.
+
+### 7.9.1 형식
+
+```cpp
+struct BoneMaskWeight { int32 sourceIndex = 0; float weight = 0.0f; };   // UE FPerBoneBlendWeight
+struct BranchFilter { Name boneName; int32 blendDepth = 0; };            // UE FBranchFilter
+struct BlendMaskEntry { Name boneName; float scale = 0.0f; };            // UE FBlendProfileBoneEntry(BlendMask 방식)
+enum class PerBoneBlendFlags : uint32 { None = 0, MeshSpaceRotation = 1, MeshSpaceScale = 2, RootSpaceRotation = 4 };
+enum class CurveBlendOption : uint8 { Override, DoNotOverride, NormalizeByWeight, BlendByWeight, UseBasePose, UseMaxValue, UseMinValue };
+```
+
+- `sourceIndex`는 섞을 pose 번호(`blendPoses` 번호)다. 가중 0인 본도 번호는 0이다(UE `AddZeroed`).
+
+### 7.9.2 스켈레톤 본 표·마스크 가중
+
+```cpp
+class SkeletonBoneTable;   // BoneCount·RawBoneCount·ParentIndex·BoneName·FindBone
+Result<void> BuildSkeletonBoneTable(const Skeleton& skeleton, SkeletonBoneTable& out) noexcept;
+Result<void> CreateBranchMaskWeights(const SkeletonBoneTable& table, Span<const Span<const BranchFilter>> poses, Array<BoneMaskWeight>& out) noexcept;
+Result<void> CreateBlendMaskWeights(const SkeletonBoneTable& table, Span<const Span<const BlendMaskEntry>> masks, Array<BoneMaskWeight>& out) noexcept;
+```
+
+- `SkeletonBoneTable`: UE `USkeleton`의 최종 본 표(`FReferenceSkeleton` — 가상 본 포함)다. 스켈레톤 원본 본 다음에 가상 본을 `virtualBones` 순서대로 잇는다. 가상 본은 원본·대상 이름을 지금까지의 표(원본 본 + 앞 가상 본)에서 찾고, 둘 다 있을 때만 들어가며 부모는 원본이다(3.3절 3과 같은 규칙, UE `RebuildRefSkeleton`). 원본 본 번호는 스켈레톤 본 번호와 같다. 스켈레톤마다 한 번 만들어 두고 마스크 함수가 읽는다(마스크 함수가 매번 표를 만들며 할당하지 않게). `FindBone`은 앞에서부터 첫 같은 이름(Name 비교)이고 없으면 −1이다. 할당 실패면 그 오류이고 out은 그대로다.
+- 마스크 가중 out 길이가 표 길이다. 처음에 모두 {0, 0}으로 채운다.
+- `CreateBranchMaskWeights`(UE `CreateMaskWeights(FInputBlendPose)` — `AnimationRuntime.cpp:2421–2466`): pose 번호 p 순서, 그 안의 필터 순서로 다음을 한다.
+  - 마스크 본 m = 이름으로 찾은 표 번호다(없으면 그 필터를 건너뛴다).
+  - 깊이당 증가 = blendDepth ≠ 0이면 1 / blendDepth, 아니면 1이다.
+  - m부터 끝까지 본 b마다 깊이 d = b에서 부모를 따라 m까지 간 단계 수다(m 자신은 0, m의 자손이 아니면 건너뛴다 — UE `GetDepthBetweenBones`).
+  - 그 본은 sourceIndex = p, weight = clamp(weight + 증가 · (d + 1), 0, 1)이다.
+  - 음수 blendDepth는 앞 필터가 준 가중을 깎는다(UE와 같다 — 가지 빼기).
+- `CreateBlendMaskWeights`(UE `CreateMaskWeights(UBlendProfile)` — `:2468–2500`): 마스크 번호 k 순서, 항목 순서로 이름을 표에서 찾아 있으면 {k, scale}로 덮는다(clamp하지 않는다). UE의 스켈레톤 재대응(`FSkeletonRemapping`)과 방식 검사(`EBlendProfileMode::BlendMask`)는 부르는 쪽 몫이다(BlendProfile 에셋이 생길 때).
+- 할당 실패면 그 오류이고 out 내용은 정하지 않는다.
+
+### 7.9.3 pose 본으로 옮기기·가지 가중 곱하기
+
+```cpp
+void MapMaskWeightsToPose(const SkeletonBoneTable& table, const PoseSkeleton& poseSkeleton, Span<const BoneMaskWeight> skeletonWeights, Span<BoneMaskWeight> out) noexcept;
+void UpdateDesiredBoneWeights(Span<const BoneMaskWeight> desired, Span<const float> poseWeights, Span<BoneMaskWeight> out) noexcept;
+```
+
+- `MapMaskWeightsToPose`(UE `UpdateCachedBoneData`의 `DesiredBoneBlendWeights` — `AnimNode_LayeredBoneBlend.cpp:72–96`): out[b](pose 본 수 길이)는 pose 본 b의 스켈레톤 본 표 번호 가중이다. 메시 본은 `MeshToSkeleton(b)`, 가상 본은 같은 이름의 표 가상 본이다. 대응이 없으면 {0, 0}이다(UE는 `ensure` 뒤 0). 계약(`ROCKS_ASSERT`): skeletonWeights 길이는 표 길이, out 길이는 pose 본 수, table과 poseSkeleton은 같은 스켈레톤에서 만들었다.
+- `UpdateDesiredBoneWeights`(UE `UpdateDesiredBoneWeight` — `AnimationRuntime.cpp:1821–1841`): out을 {0, 0}으로 채우고, 본마다 w = poseWeights[desired.sourceIndex] · desired.weight가 의미 있으면(> 1e-5) out = {sourceIndex, w}다. 계약: 길이가 같고 sourceIndex < poseWeights 길이(`ROCKS_ASSERT`).
+
+### 7.9.4 본별 pose 섞기
+
+```cpp
+Result<void> BlendPosesPerBoneFilter(const PoseSkeleton& skeleton, Span<const Transform3f> base, Span<const Span<const Transform3f>> blendPoses, Span<const BoneMaskWeight> weights, PerBoneBlendFlags flags, Span<const uint16> bones, Span<Transform3f> out, Span<float> maxPoseWeights, PerBoneBlendScratch& scratch) noexcept;
+```
+
+UE `BlendPosesPerBoneFilter`(`AnimationRuntime.cpp:1870–2400`)의 pose 부분이다. `bones` 오름차순(부모 먼저)으로 돈다.
+
+- blendPoses가 비면 out = base(목록 본)이고 maxPoseWeights는 건드리지 않는다(UE 조기 반환).
+- 본마다 p = weights[b].sourceIndex, w = clamp(weights[b].weight, 0, 1), maxPoseWeights[p] = max(maxPoseWeights[p], w)(처음에 0으로 채운다).
+- local 결과 = w가 의미 없으면 base[b], 전체면 blendPoses[p][b], 아니면 `BlendWith`(UE `FTransform::BlendWith`: 이동·scale lerp, 회전 = 정규화(b · w + a · (내적 ≥ 0 ? 1 : −1) · (1 − w)) — UE `VectorLerpQuat`, 정규화는 길이² < 1e-8이면 항등).
+- 회전 방식: `RootSpaceRotation`이 있으면 root 공간(`MeshSpaceRotation`은 무시), 아니면 `MeshSpaceRotation`이면 mesh 공간, 아니면 local이다. scale은 `MeshSpaceScale`이면 mesh 공간이다(UE 분기 순서와 같은 결과).
+  - mesh 공간 회전: 원본[b] = 원본[부모] × base[b].회전, 대상[b] = 대상[부모] × blendPoses[p][b].회전(부모 없으면 항등 × — root 공간이면 부모 없는 본의 원본·대상이 항등). 섞인[b] = 의미 없으면 원본, 전체면 대상, 아니면 정규화(FastLerp(원본, 대상, w))(UE `FQuat::FastLerp`: b · w + a · (내적 ≥ 0 ? 1 : −1) · (1 − w)). 부모가 있으면 결과 회전 = 정규화(섞인[부모]⁻¹ × 섞인[b])(UE `FQuat::Normalize` — 길이² < 1e-8이면 항등).
+  - mesh 공간 scale: 원본[b] = 원본[부모] · base[b].scale(부모 없으면 1 ·), 대상도 같다. 섞인[b] = 의미 없으면 원본, 전체면 대상, 아니면 lerp. 부모가 있으면 결과 scale = SafeReciprocal(섞인[부모], 1e-8) · 섞인[b](UE `GetSafeScaleReciprocal`).
+- `scratch`(`PerBoneBlendScratch`)는 원본·대상·섞인 회전·scale 배열(본 수 길이)이다. 처음 쓸 때(쓰기 전에) 크기를 잡으므로 할당 실패면 그 오류이고 out·maxPoseWeights는 그대로다. mesh·root 공간이 아니면 할당하지 않는다.
+- 계약(`ROCKS_ASSERT`): base·out·각 blendPoses·weights 길이는 본 수, maxPoseWeights 길이는 blendPoses 수, sourceIndex < blendPoses 수, out은 base·blendPoses와 다른 버퍼다(UE도 따로다).
+
+### 7.9.5 커브
+
+```cpp
+Result<void> BlendCurvesWithOption(Span<const CurveSet* const> sources, Span<const float> weights, CurveBlendOption option, CurveSet& out) noexcept;
+Result<void> BlendCurvesPerBoneFilter(const CurveSet& base, Span<const CurveSet* const> blendCurves, Span<const float> maxPoseWeights, CurveBlendOption option, CurveSet& out) noexcept;
+```
+
+- `BlendCurvesWithOption`(UE `BlendCurves(…, ECurveBlendOption)` — `AnimationRuntime.cpp:276–345`): 비면 out을 바꾸지 않는다. `BlendByWeight`면 `BlendCurves`, `NormalizeByWeight`면 가중 합이 의미 있을 때(> 1e-5) 가중 / 합으로 `BlendCurves`(아니면 그대로 `BlendCurves`), 나머지는 out = Override(sources[0], weights[0]) 뒤 sources[1…]마다 `UseMaxValue`→`MaxCurves`, `UseMinValue`→`MinCurves`, `DoNotOverride`→`CombinePreservedCurves`, `Override`→`CombineCurves`, `UseBasePose`→없음이다(뒤 묶음의 가중은 쓰지 않는다 — UE와 같다). 정규화 가중은 따로 배열을 만들지 않고 곱하면서 쓴다.
+- `BlendCurvesPerBoneFilter`(UE `BlendPosesPerBoneFilter`의 커브 부분): sources = [base, blendCurves…], weights = [1, maxPoseWeights…]로 `BlendCurvesWithOption`이다. blendCurves가 비면 out을 바꾸지 않는다(UE 조기 반환에서 커브를 쓰지 않는다). 계약: blendCurves와 maxPoseWeights 길이가 같다. [base, …] 목록은 만들지 않고 번호로 읽는다(할당·상한 없음 — UE도 상한이 없다).
+
+### 7.9.6 그래프 단계 몫(노드 `LayeredBoneBlend` 때)
+
+- 뼈에 붙은 커브(`CurvePoseSourceIndices`).
+- `RootSpaceRotation`은 노드에서 mesh 공간 회전이 켜졌을 때만 넘긴다(UE `AnimNode_LayeredBoneBlend.cpp:300–311` — 함수 수준에서는 단독도 유효하다).
+- 가중이 의미 없는 자식은 평가하지 않고 기준 pose·빈 커브를 쓴다. 의미 있는 자식이 없으면(`bHasRelevantPoses` 거짓) base만 쓴다.
+
+### 7.9.7 시험(AR4e)
+
+- 표: 가상 본 부모·없는 원본 제외, 할당 실패(out 그대로).
+- 가지 가중: blendDepth 0(가지 전체 1), 2(자식 0.5·손자 1), 음수(앞 필터 가중 깎기), 없는 이름 건너뜀, 자손 아닌 본 0, 여러 pose(뒤 pose가 sourceIndex를 덮음), 가상 본(부모 = 원본 깊이 + 1), 원본·대상 없는 가상 본은 표에 없음.
+- 마스크 가중: 덮기·clamp 안 함·없는 이름.
+- pose 옮기기: 메시 본·가상 본(이름)·스켈레톤에 없는 메시 본 0·표에 없는 pose 가상 본(메시에만 있는 본이 원본) 0. (메시가 스켈레톤 중간 본을 빼면 호환 판정이 부모 사슬 불일치로 거부하므로 깊이 차이는 생기지 않는다.)
+- 가지 가중 곱: 의미 없는 곱은 {0, 0}.
+- pose 섞기: local(0·부분·1), mesh 회전(부모가 돌아도 자식 mesh 회전 유지 — 손 계산), root 공간(root 회전 제외), mesh scale(부모 scale 상쇄·부분 가중), 조합(root 공간 + mesh scale, mesh 회전 + mesh scale), root 본 부분 가중(mesh·root 모드), 부분 본 목록(목록 밖 out 그대로·maxPoseWeights는 목록 본만), 빈 blendPoses, 할당 실패(out 그대로).
+- 커브: 방식 일곱(손 계산), 정규화 합이 의미 없을 때(누적 건너뛴 이름 없음), per-bone(최대 가중), 빈 입력.

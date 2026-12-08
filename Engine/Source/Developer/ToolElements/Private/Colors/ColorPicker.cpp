@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorPicker.h>
@@ -122,12 +123,15 @@ Result<SharedPtr<Button>> ColorPicker::MakeTextButton(StringView value, bool pri
         return button;
     }
 
-    // 대화 상자 버튼 글자는 가운데다(25.6절 — UE SButton HAlign·VAlign Center).
-    auto built =
-        button.Value()->Construct({.content = label.Value(),
-                                   .style = primary ? PrimaryButtonStyle() : DefaultButtonStyle(),
-                                   .horizontalAlignment = StackAlignment::Center,
-                                   .verticalAlignment = StackAlignment::Center});
+    // 대화 상자 버튼 글자는 가운데다(25.6절 — UE SButton HAlign·VAlign Center). 주 단추는 활성
+    // "PrimaryButton", 나머지는 기본 "Button" 규칙이다.
+    auto built = button.Value()->Construct({.content = label.Value(),
+                                            .horizontalAlignment = StackAlignment::Center,
+                                            .verticalAlignment = StackAlignment::Center});
+    if (built && primary) {
+        built = button.Value()->SetThemeStyle(PrimaryButtonStyleName, PrimaryButtonStyle);
+    }
+
     if (!built) {
         return Result<SharedPtr<Button>>::Failure(built.Error());
     }
@@ -153,8 +157,8 @@ Result<SharedPtr<Button>> ColorPicker::MakeIconButton(VectorImageKey icon,
         return button;
     }
 
-    auto built =
-        button.Value()->Construct({.content = image.Value(), .style = DefaultButtonStyle()});
+    // 모양은 기본 "Button" 규칙이다(활성 테마를 따른다).
+    auto built = button.Value()->Construct({.content = image.Value()});
     if (!built) {
         return Result<SharedPtr<Button>>::Failure(built.Error());
     }
@@ -459,7 +463,6 @@ Result<void> ColorPicker::BuildHexRow() noexcept {
     }
 
     auto built = button.Value()->Construct({.content = hexModeLabel_,
-                                            .style = DefaultButtonStyle(),
                                             .horizontalAlignment = StackAlignment::Center,
                                             .verticalAlignment = StackAlignment::Center});
     if (!built) {
@@ -595,8 +598,7 @@ Result<SharedPtr<Button>> ColorPicker::MakePreviewAddButton(bool old) noexcept {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
                 }
 
-                auto shaped =
-                    shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
+                auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
                 if (shaped) {
                     shaped = tip.Value()->Construct({.text = label.Value()});
                 }
@@ -1350,7 +1352,7 @@ void ColorPicker::ApplyStyles(const UiHostServices& host) noexcept {
         InvalidatePaint();
     }
 
-    const WindowStyle* window = host.FindStyle<WindowStyle>("Window");
+    const WindowStyle* window = host.FindStyle<WindowStyle>(WindowStyleName);
     const WindowStyle& nextWindow = window ? *window : DefaultWindowStyle();
     if (!(nextWindow == windowStyle_)) {
         windowStyle_ = nextWindow;

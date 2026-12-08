@@ -55,6 +55,10 @@ struct AssetOperationReport {
         closedPackage = false;
         discardedEdits = false;
         unsavedEdits = false;
+        recorded = false;
+        staleRecord = false;
+        droppedStep = false;
+        droppedRecord = false;
     }
 
     // 서비스·집합의 실패 진단이다(성공이면 code None).
@@ -79,6 +83,17 @@ struct AssetOperationReport {
     bool discardedEdits = false;
     // Normal·Force 삭제가 열린 dirty 패키지라 거부했다(Busy — 화면은 버리기를 묻는다).
     bool unsavedEdits = false;
+    // 성공한 조작의 단계를 되돌리기 기록부에 남겼다(22.5절 ST8a5a 2 — 휴지통 파일이 없는 삭제·기록
+    // 할당 실패면 거짓, 되돌리기·다시 하기 자체는 늘 거짓. 묶음 안이면 대기 기록에 붙었다는
+    // 뜻이다).
+    bool recorded = false;
+    // 되돌리기·다시 하기 단계가 영구히 실패했다: 손댈 경로의 에셋이 기록과 다름(StaleHandle — 그
+    // 사이 다른 에셋이 그 자리를 차지했거나 비었다) 또는 되살릴 휴지통 파일이 없음(NotFound).
+    bool staleRecord = false;
+    // 영구 실패한 단계를 기록에서 뺐다(다른 단계는 남는다 — 22.5절 ST8a5a 4).
+    bool droppedStep = false;
+    // 되돌리기·다시 하기가 기록을 버렸다(다시 할 수 있는 단계가 남지 않음).
+    bool droppedRecord = false;
 };
 
 } // namespace rocks::editor

@@ -118,6 +118,8 @@ TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld
 //   NewRelativeTransform * ParentToWorld — Engine/Private/Components/SceneComponent.cpp:732).
 //   비균일 scale 부모 아래 회전한 자식도 정확히 표현한다(TRS로 분해할 수 없는 shear 포함 — UE
 //   FTransform 곱은 shear를 버린다). TRS가 필요하면 TryWorldTransform을 쓴다.
+// - 앵커(World::SetComponentAnchor — 추적 프리팹 인스턴스의 최상위 root 원점, Docs/Design/
+//   Prefab 14.6절)가 있으면 월드 행렬 = 상대 TRS × 앵커 TRS × 부모 frame이다.
 // - 상대 Transform이 바뀌거나 부모가 바뀌면 자신과 모든 자손의 월드 행렬을 dirty로 표시한다.
 // - 같은 World의 SceneComponent끼리만 붙일 수 있다. 자기 자신이나 자손을 부모로 지정하면 순환으로
 //   거부한다. 부모가 파괴되면 자식은 루트가 된다(상대 Transform 유지).
@@ -496,8 +498,20 @@ private:
     // 같은 규칙).
     Result<void> BeforeEdit(const EditChange& change) noexcept;
 #endif
-    // 부모 frame(부모 기준 socket Transform × 부모 월드) 행렬이다. 부모가 없으면 단위다.
+    // 부모 frame(앵커 × 부모 기준 socket Transform × 부모 월드) 행렬이다. 부모·앵커가 없으면
+    // 단위다.
     Mat4d ParentFrameMatrix() const noexcept;
+    // 앵커다(anchored_가 아니거나 World 밖이면 단위).
+    Transform AnchorTransform() const noexcept;
+    // 부모 frame이 단위가 아닐 수 있다(부모 또는 앵커가 있고 World 장부 안).
+    bool HasParentFrame() const noexcept {
+        return (!parent_.IsNull() || anchored_) && HasWorld();
+    }
+
+    // 앵커를 지운다(부착이 바뀔 때 — 앵커는 그때의 부모 frame 앞 값이다).
+    void DropAnchor() noexcept;
+    // 부모 frame 회전(부모 회전 × socket 회전 × 앵커 회전)이다. 부모·앵커가 없으면 단위다.
+    Quatd FrameQuaternion() const noexcept;
     Result<void> AddChild(ObjectHandle child) noexcept;
     void RemoveChild(ObjectHandle child) noexcept;
 
@@ -514,6 +528,8 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
+    // World 앵커 표에 항목이 있다(World::SetComponentAnchor — 월드 행렬 계산이 표를 볼지).
+    ROCKS_NATIVE() bool anchored_ = false;
     ROCKS_NATIVE() ObjectHandle parent_;
     // parent_에서 유도되는 값이다(UE AttachChildren처럼 Transient — 편입이 다시 만든다).
     ROCKS_NATIVE() Array<ObjectHandle> children_;

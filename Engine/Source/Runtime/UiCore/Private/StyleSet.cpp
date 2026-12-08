@@ -372,9 +372,10 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     const TextStyle small{{Typeface::Regular, SmallFontSize}, {ColorSource::Foreground}};
     const TextStyle primaryButton{{Typeface::Bold, NormalFontSize}, {ColorSource::Foreground}};
     const TextStyle large{{Typeface::Regular, LargeFontSize}, {ColorSource::Foreground}};
-    Result<void> added = styles.Set<ButtonStyle>("Button", detail::MakeButtonStyle(metrics));
+    Result<void> added = styles.Set<ButtonStyle>(ButtonStyleName, detail::MakeButtonStyle(metrics));
     if (added) {
-        added = styles.Set<ButtonStyle>("PrimaryButton", detail::MakePrimaryButtonStyle(metrics));
+        added = styles.Set<ButtonStyle>(PrimaryButtonStyleName,
+                                        detail::MakePrimaryButtonStyle(metrics));
     }
 
     if (added) {
@@ -406,7 +407,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     // Window, Rocks 이름: ToolTip·Menu·MenuBar — UE에는 ToolTip.Font·ToolTip.Background 같은 낱개
     // 키만 있다).
     if (added) {
-        added = styles.Set<CheckBoxStyle>("Checkbox", detail::MakeCheckBoxStyle(metrics));
+        added = styles.Set<CheckBoxStyle>(CheckBoxStyleName, detail::MakeCheckBoxStyle(metrics));
     }
 
     if (added) {
@@ -420,7 +421,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("TransparentCheckBox",
+        added = styles.Set<CheckBoxStyle>(TransparentCheckBoxStyleName,
                                           detail::MakeTransparentCheckBoxStyle(metrics));
     }
 
@@ -429,7 +430,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<DockTabStyle>("Docking.Tab", detail::MakeDockTabStyle(metrics));
+        added = styles.Set<DockTabStyle>(DockTabStyleName, detail::MakeDockTabStyle(metrics));
     }
 
     if (added) {
@@ -483,7 +484,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ComboButtonStyle>("SimpleComboButton",
+        added = styles.Set<ComboButtonStyle>(SimpleComboButtonStyleName,
                                              detail::MakeSimpleComboButtonStyle(metrics));
     }
 
@@ -561,11 +562,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<WindowStyle>("Window", detail::MakeWindowStyle(metrics));
+        added = styles.Set<WindowStyle>(WindowStyleName, detail::MakeWindowStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<MenuStyle>("Menu", detail::MakeMenuStyle(metrics));
+        added = styles.Set<MenuStyle>(MenuStyleName, detail::MakeMenuStyle(metrics));
     }
 
     if (added) {
@@ -599,7 +600,7 @@ Result<void> AddGameWidgetStyles(StyleSet& styles) noexcept {
     // UMGCoreStyle.cpp: Button 427행, NoBorder 323행, NormalText·SmallText 596·599행, Slider 731행.
     Result<void> added = styles.SetParentName({});
     if (added) {
-        added = styles.Set<ButtonStyle>("Button", GameButtonStyle());
+        added = styles.Set<ButtonStyle>(ButtonStyleName, GameButtonStyle());
     }
 
     if (added) {

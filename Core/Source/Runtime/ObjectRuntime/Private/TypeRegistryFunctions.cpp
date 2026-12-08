@@ -258,6 +258,7 @@ Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,
         if (event.fieldId != field.id || event.bind == nullptr || event.unbind == nullptr ||
             event.unbindFunction == nullptr || event.unbindAll == nullptr ||
             event.clear == nullptr || event.compact == nullptr || event.bindings == nullptr ||
+            event.subscribe == nullptr || event.unsubscribe == nullptr ||
             event.keepUnresolved == nullptr || event.broadcastFromFrame == nullptr ||
             event.construct == nullptr || event.destroy == nullptr || event.frameSize == 0 ||
             !IsPowerOfTwo(event.frameAlignment) || count > MaxFunctionParameters ||

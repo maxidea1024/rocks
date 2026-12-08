@@ -66,7 +66,8 @@ struct PrefabInstanceRecord {
     SharedPtr<const PrefabArchetype> archetype;
     // 인스턴스가 들어간 Level이다.
     ObjectHandle level;
-    // 인스턴스 원점이다(spawn 인자 — attachParent가 있으면 그 기준).
+    // 인스턴스 원점이다(최상위 root 앵커 값 — attachParent가 있으면 그 기준,
+    // SetPrefabInstanceTransform이 바꾼다).
     Transform transform;
     ObjectHandle attachParent;
     // spawn에 준 override 집합의 사본이다(없었으면 빈 집합).
@@ -86,11 +87,28 @@ struct PrefabInstanceRecord {
 //
 // 오류: 추적하지 않은 spawn의 id(무효) Unsupported(PrefabNodeLookupUntracked 로그), 낡은 id
 // StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됨 StaleHandle,
-// 파괴됨·파괴 대기 Destroyed.
+// 파괴됨 Destroyed, 파괴 대기 Actor·Component Destroyed(World 상태 — Actor·Component가 아닌 Inner
+// 객체의 파괴 요청·소유 Actor 파괴 대기는 보지 않는다, 수집 IsLive와 같다).
 //
 // 사용 예:
 //   auto node = FindPrefabNode(prefabs, id, archetype->NodeInfo()[2].node);
 //   if (node) { use(node.Value()); }
+// 추적 인스턴스 instance를 transform으로 옮긴다(배치 이동 — Docs/Design/Prefab 14.6절). 살아 있는
+// 인스턴스 Actor의 앵커 있는 root component마다 앵커를 바꾸고(자손은 dirty 전파로 따라온다) 항목
+// transform을 갱신한다. 부착을 바꿔 앵커가 지워진 root는 옮기지 않는다. Game 스레드에서 부른다.
+//
+// 오류: 무효 Transform InvalidArgument, 추적하지 않은 spawn의 id Unsupported, 낡은 id StaleHandle,
+// root의 Mobility 위반(시작한 게임 World의 Static) InvalidArgument — 실패하면 아무 root도 바뀌지
+// 않는다, 할당 실패 OutOfMemory.
+//
+// 사용 예:
+//   Transform at = record->transform;
+//   at.translation.x += 50.0;
+//   if (auto moved = SetPrefabInstanceTransform(prefabs, id, at); !moved) { return moved; }
+ROCKS_PREFAB_API Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs,
+                                                         PrefabInstanceId instance,
+                                                         const Transform& transform) noexcept;
+
 ROCKS_PREFAB_API Result<ObjectHandle>
 FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance, const Guid& node) noexcept;
 
