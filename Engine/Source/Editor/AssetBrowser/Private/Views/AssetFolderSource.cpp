@@ -14,16 +14,17 @@ uint32 AssetFolderSource::RootCount() const noexcept {
 }
 
 uint64 AssetFolderSource::RootKey(uint32 index) const noexcept {
-    return FolderKey(model_.RootAt(index));
+    return model_.Folder(model_.RootAt(index))->viewKey;
 }
 
 uint32 AssetFolderSource::ChildCount(uint64 parent) const noexcept {
-    const AssetBrowserFolder* folder = model_.Folder(FolderFromKey(parent));
+    const AssetBrowserFolder* folder = model_.Folder(model_.FindFolderByViewKey(parent));
     return folder != nullptr ? static_cast<uint32>(folder->children.Size()) : 0u;
 }
 
 uint64 AssetFolderSource::ChildKey(uint64 parent, uint32 index) const noexcept {
-    return FolderKey(model_.Folder(FolderFromKey(parent))->children[index]);
+    const AssetBrowserFolder* folder = model_.Folder(model_.FindFolderByViewKey(parent));
+    return model_.Folder(folder->children[index])->viewKey;
 }
 
 Result<SharedPtr<ui::Element>> AssetFolderSource::CreateRow(Allocator& allocator) noexcept {
@@ -41,7 +42,7 @@ Result<SharedPtr<ui::Element>> AssetFolderSource::CreateRow(Allocator& allocator
 }
 
 Result<void> AssetFolderSource::BindRow(ui::Element& row, ui::TableItem item) noexcept {
-    const AssetBrowserFolder* folder = model_.Folder(FolderFromKey(item.key));
+    const AssetBrowserFolder* folder = model_.Folder(model_.FindFolderByViewKey(item.key));
     if (folder == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }

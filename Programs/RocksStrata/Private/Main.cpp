@@ -34,9 +34,9 @@ constexpr rocks::usize EngineDirectoryBytes = 4096;
 // 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
 // Docs/Design/RocksStrata 16.12절).
 constexpr rocks::StringView GraphicsArgument = "--graphics=";
-// 플랫폼 기본 backend다(Windows D3D11, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
+// 플랫폼 기본 backend다(Windows D3D12, 그 밖 Vulkan — 전처리기 분기는 native backend 폴더만 쓴다).
 constexpr rocks::graphics::Backend DefaultGraphicsBackend =
-    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D11 : rocks::graphics::Backend::Vulkan;
+    ROCKS_PLATFORM_WINDOWS ? rocks::graphics::Backend::D3D12 : rocks::graphics::Backend::Vulkan;
 
 // Output Log 패널이 쥐는 최근 로그 건수다(Docs/Design/RocksStrata 21장 STD38 — 가장 오래된 것부터
 // 덮는다).
@@ -49,8 +49,6 @@ constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
 constexpr int ArgumentsInvalid = 24;
 constexpr int FeatureLoadFailed = 25;
-// 준 프로젝트를 풀지 못했다(셸 종료 코드 ProjectOpenFailed와 같은 값 — 22장 STD43).
-constexpr int ProjectOpenFailed = 12;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
@@ -267,7 +265,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                               "The project '{Project}' could not be opened ({Error}); give a "
                               "folder that holds a .rocksproject file or the file itself",
                               projectArgument.Value(), rocks::ErrorCodeName(resolved.Error()));
-            return ProjectOpenFailed;
+            return rocks::editor::ShellProjectOpenFailedExitCode;
         }
 
         args.projectDirectory = projectDirectory.View();

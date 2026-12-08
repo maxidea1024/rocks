@@ -5,6 +5,7 @@
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Controls/Button.h>
@@ -315,9 +316,11 @@ TEST(ToolElements_CustomDialogSpacingFollowsTheme) {
     bench.shaper = MakeShaper(bench.allocator);
     auto registry = CreateStandardStyleRegistry(bench.allocator);
     REQUIRE(bench.shaper && registry);
-    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
-    REQUIRE(core);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
     bench.app.SetStyleRegistry(registry.Value());
+    // ToolElements 앱처럼 EditorStyle을 활성 집합으로 쓴다(키는 EditorStyle 몫).
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
     Allocator& allocator = bench.allocator;
     auto dialog = SharedPtr<CustomDialog>::TryMake(allocator, allocator, bench.shaper);
     auto fixed = SharedPtr<CustomDialog>::TryMake(allocator, allocator, bench.shaper);
@@ -327,10 +330,14 @@ TEST(ToolElements_CustomDialogSpacingFollowsTheme) {
     REQUIRE(box.Value()->SetHeightOverride(DialogContentSize.y));
     REQUIRE(fixedBox.Value()->SetHeightOverride(DialogContentSize.y));
     CustomDialogButton buttons[] = {{.text = Loc("Test.Ok", "OK")}, {.text = Loc("Test.No", "No")}};
-    REQUIRE(dialog.Value()->Initialize({.content = box.Value(), .buttons = buttons}));
+    REQUIRE(dialog.Value()->Initialize(
+        {.content = box.Value(), .buttons = buttons, .icon = icons::MenuCheck}));
     CustomDialogButton fixedButtons[] = {{.text = Loc("Test.Ok", "OK")}};
-    REQUIRE(fixed.Value()->Initialize(
-        {.content = fixedBox.Value(), .buttons = fixedButtons, .rootPadding = Vec4(1, 1, 1, 1)}));
+    REQUIRE(fixed.Value()->Initialize({.content = fixedBox.Value(),
+                                       .buttons = fixedButtons,
+                                       .rootPadding = Vec4(1, 1, 1, 1),
+                                       .buttonAreaPadding = Vec4(0, 2, 0, 0),
+                                       .contentAreaPadding = Vec4(3, 0, 0, 0)}));
     REQUIRE(bench.Make(dialog.Value()));
     REQUIRE(bench.host->TryAddChild(fixed.Value()));
     REQUIRE(bench.Frame());
@@ -344,21 +351,27 @@ TEST(ToolElements_CustomDialogSpacingFollowsTheme) {
         return left(*dialog.Value()->ButtonAt(1)) - left(first) - first.GetGeometry().size.x;
     };
     CHECK(gap() == DefaultMetricValue(CustomDialogButtonGapMetric));
-    // 바탕 여백 +2는 높이 +4, 단추 줄 위 +3은 높이 +3, 내용 앞 +5는 내용 왼쪽 +7(바탕 +2와 합)이다.
+    const float fixedHeight = fixed.Value()->GetDesiredSize().y;
+    // 바탕 여백 +2는 높이 +4, 단추 줄 위 +3은 높이 +3, 내용 앞 +5·아이콘 뒤 +3은 내용 왼쪽
+    // +10(바탕 +2와 합)이다.
     const float boxLeft = left(*box.Value());
     const Vec4 area = DefaultMetricValue(CustomDialogButtonAreaPaddingMetric);
-    REQUIRE(core->Set<Vec4>(CustomDialogRootPaddingMetric.name, Vec4(6, 6, 6, 6)));
-    REQUIRE(core->Set<Vec4>(CustomDialogButtonAreaPaddingMetric.name,
-                            Vec4(area.x, area.y + 3, area.z, area.w)));
-    REQUIRE(core->Set<Vec4>(CustomDialogContentAreaPaddingMetric.name, Vec4(5, 0, 0, 0)));
-    REQUIRE(core->Set<float>(CustomDialogButtonGapMetric.name, 11.0f));
+    REQUIRE(editor->Set<Vec4>(CustomDialogRootPaddingMetric.name, Vec4(6, 6, 6, 6)));
+    REQUIRE(editor->Set<Vec4>(CustomDialogButtonAreaPaddingMetric.name,
+                              Vec4(area.x, area.y + 3, area.z, area.w)));
+    REQUIRE(editor->Set<Vec4>(CustomDialogContentAreaPaddingMetric.name, Vec4(5, 0, 0, 0)));
+    REQUIRE(editor->Set<float>(CustomDialogButtonGapMetric.name, 11.0f));
+    REQUIRE(editor->Set<float>(CustomDialogIconGapMetric.name,
+                               DefaultMetricValue(CustomDialogIconGapMetric) + 3));
     REQUIRE(bench.Frame());
     CHECK(dialog.Value()->GetPadding() == Vec4(6, 6, 6, 6));
     CHECK(dialog.Value()->GetDesiredSize().y == height + 4 + 3);
-    CHECK(left(*box.Value()) == boxLeft + 7);
+    CHECK(left(*box.Value()) == boxLeft + 10);
     CHECK(gap() == 11.0f);
-    // 준 여백은 테마가 덮지 않는다.
+    // 준 여백 셋은 테마가 덮지 않는다(바탕 1 + 내용 앞 3, 높이 그대로).
     CHECK(fixed.Value()->GetPadding() == Vec4(1, 1, 1, 1));
+    CHECK(left(*fixedBox.Value()) - left(*fixed.Value()) == 4);
+    CHECK(fixed.Value()->GetDesiredSize().y == fixedHeight);
 }
 
 } // namespace rocks::ui

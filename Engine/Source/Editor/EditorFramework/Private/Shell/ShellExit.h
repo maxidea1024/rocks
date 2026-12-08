@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Base/Types.h>
+#include <EditorShellApi/EditorShell.h>
 
 namespace rocks::editor {
 
@@ -19,7 +19,7 @@ enum class ShellExit : int32 {
     LayoutSaveFailed = 11,
     // 준 프로젝트(또는 엔진 전용 배치)를 열지 못했다(Docs/Design/RocksStrata 22.2절 STD43 — 원인은
     // 로그, 엔진 전용으로 조용히 넘어가지 않는다).
-    ProjectOpenFailed = 12
+    ProjectOpenFailed = ShellProjectOpenFailedExitCode
 };
 
 inline int32 ExitCode(ShellExit exit) noexcept {

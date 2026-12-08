@@ -33,9 +33,10 @@ public:
     // AlreadyExists(모델 만들기 실패는 Error 로그 — 빈 패널로 남고 다음 revision에 다시 한다).
     Result<void> Initialize() noexcept;
 
-    // 셸 self-test 검사다(22.4절 6): `/Engine` 폴더가 트리 뿌리로 있고, 폴더마다 보이는 에셋 수가
-    // 색인 ListUnder(그 폴더, 바로 아래)와 같고, 모든 색인 항목이 한 폴더에 보인다. 실패한 검사마다
-    // Error 로그다. 끝나면 원래 고른 폴더로 돌아간다.
+    // 셸 self-test 검사다(22.4절 6): `/Engine` 폴더가 트리 뿌리로 있고, 모두 펼치면 폴더마다 트리
+    // 줄이 있고, 트리에서 폴더를 고르면(선택 통지 경로) 모델이 그 폴더를 고르고 목록 줄이 모델
+    // 에셋과 하나씩 맞고, 모든 색인 항목의 디렉터리가 폴더로 있다(보인 수 = 색인 수, 0 아님).
+    // 실패한 검사마다 Error 로그다. 끝나면 뿌리만 펼치고 원래 고른 폴더로 돌아간다.
     bool SelfCheck() noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -46,6 +47,8 @@ private:
     void Rebuild() noexcept;
     // 트리 선택을 모델의 고른 폴더에 맞춘다(선택 알림을 다시 타지 않는다).
     void SyncSelection() noexcept;
+    // folder를 펼친다(실패는 Warning).
+    void Expand(uint32 folder) noexcept;
     void OnFolderSelectionChanged() noexcept;
 
     Allocator& allocator_;

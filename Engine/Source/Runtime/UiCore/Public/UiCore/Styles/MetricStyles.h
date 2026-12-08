@@ -268,6 +268,65 @@ inline constexpr MetricKey<Vec4> MessageDialogContentAreaPaddingMetric{
     "MessageDialog.ContentAreaPadding", 15, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return Vec4{m.spacing.xLarge, 0.0f, 0.0f, 0.0f}; }};
 
+// UWS3a2 단축키 칸·단축키 표다(Docs/Design/UiToolkit 42.7절 UWS3a2 — EditorStyle 몫).
+// - ChordEditBox: 칸 바탕 반경 4·여백 (4, 2, 2, 2)(입력 상자 모양 — UE는 SEditableTextBox 안에
+//   그린다), 지우기 단추 칸 (2, 0, 2, 0)(UE SChordEditBox.cpp 84–97행), 충돌 팝업 판 (8, 6, 8, 6)·
+//   줄 간격 4(Rocks 견본 값).
+// - CommandBindingTable: 행 (4, 1, 4, 1)·범주 머리 (4, 4, 4, 2)·묶음 들여쓰기 12·위 줄
+//   간격 4(디테일 행 높이에 맞춘 Rocks 견본 값), chord 칸 사이 (1, 0, 9, 0)(UE
+//   InputBindingEditorModule 402–449행), 확인 팝업 판 (8, 6, 8, 6)·줄 간격 6.
+inline constexpr float PopupPanelPaddingY = 6.0f;
+inline constexpr float BindingChordGapRight = 9.0f;
+inline constexpr float BindingConfirmGap = 6.0f;
+inline constexpr MetricKey<float> ChordEditBoxCornerRadiusMetric{
+    "ChordEditBox.CornerRadius", 39, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.radius.control; }};
+inline constexpr MetricKey<float> ChordEditBoxConflictGapMetric{
+    "ChordEditBox.ConflictGap", 40, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> CommandBindingTableBundleIndentMetric{
+    "CommandBindingTable.BundleIndent", 41, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.large; }};
+inline constexpr MetricKey<float> CommandBindingTableTopGapMetric{
+    "CommandBindingTable.TopGap", 42, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> CommandBindingTableConfirmGapMetric{
+    "CommandBindingTable.ConfirmGap", 43, MetricOwner::EditorStyle,
+    [](const StyleMetrics&) noexcept { return BindingConfirmGap; }};
+inline constexpr MetricKey<Vec4> ChordEditBoxPaddingMetric{
+    "ChordEditBox.Padding", 16, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, m.spacing.xxSmall, m.spacing.xxSmall, m.spacing.xxSmall};
+    }};
+inline constexpr MetricKey<Vec4> ChordEditBoxClearPaddingMetric{
+    "ChordEditBox.ClearPadding", 17, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xxSmall, 0.0f, m.spacing.xxSmall, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> ChordEditBoxConflictPaddingMetric{
+    "ChordEditBox.ConflictPadding", 18, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.medium, PopupPanelPaddingY, m.spacing.medium, PopupPanelPaddingY};
+    }};
+inline constexpr MetricKey<Vec4> CommandBindingTableRowPaddingMetric{
+    "CommandBindingTable.RowPadding", 19, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
+    }};
+inline constexpr MetricKey<Vec4> CommandBindingTableHeaderPaddingMetric{
+    "CommandBindingTable.HeaderPadding", 20, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.small, m.spacing.small, m.spacing.small, m.spacing.xxSmall};
+    }};
+inline constexpr MetricKey<Vec4> CommandBindingTableChordGapMetric{
+    "CommandBindingTable.ChordGap", 21, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.hairline, 0.0f, BindingChordGapRight, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> CommandBindingTableConfirmPaddingMetric{
+    "CommandBindingTable.ConfirmPadding", 22, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.medium, PopupPanelPaddingY, m.spacing.medium, PopupPanelPaddingY};
+    }};
+
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &SpacingHairlineMetric,
@@ -313,6 +372,12 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &CustomDialogButtonGapMetric,
     &MessageDialogCopyButtonPaddingMetric,
     &MessageDialogApplyToAllGapMetric,
+    // UWS3a2 단축키 칸·단축키 표.
+    &ChordEditBoxCornerRadiusMetric,
+    &ChordEditBoxConflictGapMetric,
+    &CommandBindingTableBundleIndentMetric,
+    &CommandBindingTableTopGapMetric,
+    &CommandBindingTableConfirmGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -334,6 +399,14 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MessageDialogPaddingMetric,
     &MessageDialogButtonAreaPaddingMetric,
     &MessageDialogContentAreaPaddingMetric,
+    // UWS3a2 단축키 칸·단축키 표.
+    &ChordEditBoxPaddingMetric,
+    &ChordEditBoxClearPaddingMetric,
+    &ChordEditBoxConflictPaddingMetric,
+    &CommandBindingTableRowPaddingMetric,
+    &CommandBindingTableHeaderPaddingMetric,
+    &CommandBindingTableChordGapMetric,
+    &CommandBindingTableConfirmPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =
