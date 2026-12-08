@@ -14,6 +14,8 @@
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
+#include <Renderer/ReflectionCapture.h>
+#include <Renderer/SkyLight.h>
 #include <Renderer/Distortion.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/SkyAtmosphere.h>
@@ -221,6 +223,9 @@ const SceneInstance SceneD[] = {
 constexpr uint32 SceneDCount = sizeof(SceneD) / sizeof(SceneD[0]);
 constexpr uint32 SceneDHiddenMasked = SceneDCount - 2;
 constexpr uint32 SceneDHiddenWpo = SceneDCount - 1;
+
+// 반사 capture 시험(30.3절 RS7b2)의 영향 반경(cm — 장면을 덮는다)이다.
+constexpr double ReflectionCaptureTestRadius = 100000.0;
 
 // 장면 B(둘째 장면 — 같은 그래프에 기록)다: 텍스처 머티리얼 plane 하나. 둘째 프레임에서 이 장면의
 // packet이 M_UnlitTexture의 텍스처를 바꾼다.
@@ -1060,9 +1065,9 @@ struct SceneRun {
           distortedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
           skyAerialPerspective(allocator), skyLightLit(allocator), skyLightDeferredLit(allocator),
-          skyLightCube(allocator), skyLightIrradiance(allocator), skyFoggedLit(allocator),
-          skyFoggedDeferredLit(allocator), skyTranslucentLit(allocator),
-          skyTranslucentDeferredLit(allocator) {
+          skyLightCube(allocator), skyLightIrradiance(allocator), captureViewColor(allocator),
+          captureFaces(allocator), skyFoggedLit(allocator), skyFoggedDeferredLit(allocator),
+          skyTranslucentLit(allocator), skyTranslucentDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -1112,6 +1117,13 @@ struct SceneRun {
     Array<uint8> skyLightDeferredLit;
     Array<uint8> skyLightCube;
     Array<uint8> skyLightIrradiance;
+    // 반사 capture 프레임(30.3절 RS7b2): 장면 B view(capture 위치 = 카메라)의 장면 색·view와 장면
+    // cube array의 capture slot 0 mip 0 여섯 면(RGBA16Float), cube 크기, capture job이 있었는가다.
+    Array<uint8> captureViewColor;
+    render::RenderView captureView;
+    Array<uint8> captureFaces;
+    uint32 captureSize = 0;
+    bool captureJob = false;
     uint32 skyLightCubeSize = 0;
     bool skyLightViews = false;
     Array<uint8> skyFoggedLit;
@@ -1479,13 +1491,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 열한째 프레임은 sky light 장면에 투명 판을 되돌린다(투명 pass가 sky 자원을 선언해 흰 텍스처
     // 대체가 없는지 — 아래 NullTextureBindings 단언).
     const uint64 skyLightTranslucentFrame = skyLightFrame + 1;
+    // 열두째 프레임은 장면 B에 반사 capture 하나(카메라 위치 — 30.3절 RS7b2)를 더한다. 그 프레임에
+    // 찍고 장면 B view 색과 방향으로 대조한다.
+    const uint64 reflectionCaptureFrame = skyLightTranslucentFrame + 1;
+    render::RenderHandle exportedCaptureView;
+    render::RenderReflectionCaptureAdd captureAdd;
+    captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
+    captureAdd.desc.position = view.cameraLocation;
+    captureAdd.desc.influenceRadius = ReflectionCaptureTestRadius;
     bool skyLightTranslucentBatches = false;
     // 열째 프레임이 지운 판을 다음 세대로 되돌린다(같은 세대 재추가는 계약 위반 — RenderScene).
     render::RenderInstanceAdd readdsSkyLight[TranslucentPlaneCount];
     for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
         readdsSkyLight[index] = addsSkyT[index];
-        readdsSkyLight[index].id = render::RenderInstanceId{
-            SlotHandle{SceneECount + index, SceneERemovedGeneration + 2}};
+        readdsSkyLight[index].id =
+            render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration + 2}};
     }
     const render::RenderSkyLightDesc sceneESkyLight = SceneESkyLight();
     render::RenderInstanceId removesSkyLight[TranslucentPlaneCount];
@@ -1495,7 +1515,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // RenderBase 경로는 흰 텍스처 대체가 없어야 한다(Device.h — 선언하지 않은 자원 읽기).
     const uint64 nullBindingsBefore = device.NullTextureBindings();
-    for (uint64 frame = FirstFrame; frame <= skyLightTranslucentFrame; ++frame) {
+    for (uint64 frame = FirstFrame; frame <= reflectionCaptureFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1515,6 +1535,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetB.changes.adds = Span<const render::RenderInstanceAdd>(&addB, 1);
         } else if (frame == swapFrame) {
             packetB.changes.materialUpdates = Span<const render::RenderMaterialUpdate>(&update, 1);
+        } else if (frame == reflectionCaptureFrame) {
+            packetB.changes.reflectionCaptureAdds =
+                Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
         } else if (frame == fogFrame) {
             packetE.changes.fogChanged = true;
             packetE.changes.fog = sceneEFog;
@@ -1607,6 +1630,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                      .IsOk() &&
                  outputs.Size() == 3;
             Check(ok, "scene B applies and draws into the same graph");
+            if (ok && frame == reflectionCaptureFrame) {
+                // 장면 B는 capture 하나를 이 프레임에 찍는다(packet view 1 + face view 6, 출력은
+                // packet view만).
+                out.captureJob =
+                    renderer.ReflectionCaptures().jobs.Size() == 1 &&
+                    renderer.Views().Size() == 1 + render::ReflectionCaptureFaceCount &&
+                    renderer.Views()[1].reflectionCapture;
+                out.captureView = renderer.Views()[0].view;
+                auto color = graph.ExportTexture(outputs[2].sceneColor);
+                ok = color.IsOk();
+                exportedCaptureView = color ? color.Value() : render::RenderHandle{};
+            }
+
             // 장면 E(광원 장면 — 24.5절)도 같은 그래프에 그린다.
             ok = ok && renderer.ApplyFrame(packetE, frame).IsOk() &&
                  gpu.UploadScene(device, handles, idE).IsOk() &&
@@ -1791,7 +1827,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
     }
 
-    Check(skyLightTranslucentBatches, "the sky light scene draws its translucent planes on both paths");
+    Check(skyLightTranslucentBatches,
+          "the sky light scene draws its translucent planes on both paths");
     Check(device.NullTextureBindings() == nullBindingsBefore,
           "the material scene binds no fallback texture (every pass declares what it reads)");
     // 둘째 프레임 장면 D의 깊이(D32Float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을 읽는다.
@@ -1957,6 +1994,33 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedSkyLight[path], removals);
+    }
+
+    // 반사 capture(30.3절 RS7b2): 장면 B view 색과 cube array slot 0 mip 0 여섯 면이다.
+    {
+        const render::RendererGpu::ReflectionCaptureHandles captures =
+            gpu.LatestReflectionCaptures(idB);
+        auto captureView = handles.Texture(exportedCaptureView);
+        auto cubeArray = handles.Texture(captures.cubeArray);
+        out.captureSize = captures.size;
+        const usize faceBytes = usize{captures.size} * captures.size * 4 * sizeof(uint16);
+        bool read =
+            captureView && cubeArray && captures.size != 0 && captures.cubes >= 1 &&
+            out.captureViewColor.TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(captureView.Value(), 0, 0, out.captureViewColor.View()).IsOk() &&
+            out.captureFaces.TryResize(faceBytes * render::ReflectionCaptureFaceCount *
+                                       captures.cubes);
+        // mip 0의 모든 층(cube × 6면 — 층 = slot × 6 + face)을 한 번에 읽는다(plane 0).
+        read = read && device.ReadTexture(cubeArray.Value(), 0, 0, out.captureFaces.View()).IsOk();
+
+        if (!read) {
+            printf("    reflection capture readback failed: view %d, array %d, size %u, cubes %u\n",
+                   captureView ? 1 : 0, cubeArray ? 1 : 0, captures.size, captures.cubes);
+            out.captureViewColor.Clear();
+            out.captureFaces.Clear();
+        }
+
+        RetireHandle(device, handles, exportedCaptureView, removals);
     }
 
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
@@ -3418,8 +3482,19 @@ constexpr double SkyLightAbsoluteTolerance = 2.0e-3;
 constexpr double SkyLightFaceEdgeTexels = 1.5;
 constexpr double SkyLightFaceTieWidth = 1.0e-3;
 // sky 기여가 눈에 띄어야 하는 픽셀 비율과 그 기준(공허한 통과 방지 — sky 항 > 장면 색 1%), specular
-// 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지 않게)이다.
+// 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지
+// 않게)이다.
 constexpr double SkyLightMinimumChangedRatio = 0.5;
+// 반사 capture 시험(30.3절 RS7b2)의 view 픽셀 이웃이 균일하다고 보는
+// 허용(장면 색 RGBA16Float), 대조 허용(상대·절대 — half 반올림 두 번), +X face에서 대조해야 하는
+// 최소 texel 비율(공허한 통과 방지)이다.
+constexpr double ReflectionCaptureUniformTolerance = 1.0e-3;
+constexpr double ReflectionCaptureRelativeTolerance = 2.0e-3;
+constexpr double ReflectionCaptureAbsoluteTolerance = 1.0e-4;
+constexpr double ReflectionCaptureMinimumComparedRatio = 0.2;
+// mip 0 GGX 필터의 번짐 반경(texel — roughness 0.056, 표본 E.y ≤ 0.995의 최대 반각 약 2.5°, 128
+// texel face에서 약 3.5 texel)이다.
+constexpr int32 ReflectionCaptureFilterRadius = 4;
 constexpr double SkyLightVisibleFraction = 0.01;
 constexpr double SkyLightMinimumSpecularRatio = 0.1;
 // UE 유전체 F0 배율(0.08 × specular)과 EnvBRDF F90 배율(saturate(50 F0.g))이다.
@@ -3577,6 +3652,124 @@ Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, do
 // sky 항(Forward: SH·AOMultiBounce + EnvBRDFApprox 반사, Deferred: GBuffer 양자화 표면의 SH +
 // off-specular 반사 × GetSpecularOcclusion × PreintegratedGF EnvBRDF — UE 두 경로 식). SH·cube는
 // RendererGpu가 찍은 capture readback이다(한 단계 대조). 인스턴스 경계·cube 면 경계 픽셀은 뺀다.
+// 반사 capture 대조(30.3절 RS7b2)다. capture 위치 = 장면 B 카메라라 cube texel 방향(UE
+// GetCubemapVector)을 view 투영으로 옮긴 픽셀의 색과 같아야 한다(Unlit 체커 — fully-rough와 무관,
+// sky light 없음 → α 1, 미리 곱하기 그대로). 체커 사분면 경계·평면 가장자리는 view 픽셀 3×3과
+// capture texel 반경 4(mip 0 GGX 번짐) 이웃이 균일한 곳만 본다. −X face(카메라 뒤 — 평면 없음)는
+// 검정·α 1이다.
+void CheckReflectionCapture(const char* label, const SceneRun& run) noexcept {
+    Check(run.captureJob, "scene B captures its reflection capture in the capture frame");
+    if (run.captureFaces.IsEmpty() || run.captureViewColor.IsEmpty() || run.captureSize == 0) {
+        Check(false, "the reflection capture cube array and scene B view read back");
+        return;
+    }
+
+    const uint32 size = run.captureSize;
+    const uint16* faces = reinterpret_cast<const uint16*>(run.captureFaces.Data());
+    const uint16* viewColor = reinterpret_cast<const uint16*>(run.captureViewColor.Data());
+    const auto texel = [&](uint32 face, uint32 x, uint32 y, uint32 channel) noexcept {
+        return static_cast<double>(
+            Float16{faces[((usize{face} * size + y) * size + x) * 4 + channel]}.ToFloat());
+    };
+    const auto pixel = [&](int32 x, int32 y, uint32 channel) noexcept {
+        return static_cast<double>(Float16{
+            viewColor[(static_cast<usize>(y) * SceneSize + static_cast<usize>(x)) * 4 + channel]}
+                                       .ToFloat());
+    };
+    const double preExposure = run.captureView.preExposure;
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    for (uint32 y = 0; y < size; ++y) {
+        for (uint32 x = 0; x < size; ++x) {
+            const Vec2d scaled(2.0 * (x + 0.5) / size - 1.0, 2.0 * (y + 0.5) / size - 1.0);
+            const Vec3d direction = render::CubemapVector(scaled, 0);
+            const Vector4<double> clip = run.captureView.translatedWorldToClip.TransformVector4(
+                Vector4<double>(direction.x, direction.y, direction.z, 1.0));
+            if (!(clip.w > 0.0)) {
+                continue;
+            }
+
+            const double ndcX = clip.x / clip.w;
+            const double ndcY = clip.y / clip.w;
+            const int32 px = static_cast<int32>(math::Floor((ndcX + 1.0) * 0.5 * SceneSize));
+            const int32 py = static_cast<int32>(math::Floor((1.0 - ndcY) * 0.5 * SceneSize));
+            if (px < 1 || py < 1 || px > static_cast<int32>(SceneSize) - 2 ||
+                py > static_cast<int32>(SceneSize) - 2) {
+                continue;
+            }
+
+            bool uniform = true;
+            for (int32 dy = -1; dy <= 1 && uniform; ++dy) {
+                for (int32 dx = -1; dx <= 1 && uniform; ++dx) {
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        uniform = uniform && math::Abs(pixel(px + dx, py + dy, channel) -
+                                                       pixel(px, py, channel)) <=
+                                                 ReflectionCaptureUniformTolerance;
+                    }
+                }
+            }
+
+            // capture 쪽은 반경 ReflectionCaptureFilterRadius texel 이웃이 균일한 곳만이다(UE mip
+            // 0도 roughness ≈ 0.056의 GGX 필터라 경계에서 몇 texel까지 아주 약하게 번진다).
+            constexpr int32 Radius = ReflectionCaptureFilterRadius;
+            for (int32 dy = -Radius; dy <= Radius && uniform; ++dy) {
+                for (int32 dx = -Radius; dx <= Radius && uniform; ++dx) {
+                    const int32 nx = static_cast<int32>(x) + dx;
+                    const int32 ny = static_cast<int32>(y) + dy;
+                    if (nx < 0 || ny < 0 || nx >= static_cast<int32>(size) ||
+                        ny >= static_cast<int32>(size)) {
+                        uniform = false;
+                        break;
+                    }
+
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        uniform = uniform && math::Abs(texel(0, static_cast<uint32>(nx),
+                                                             static_cast<uint32>(ny), channel) -
+                                                       texel(0, x, y, channel)) <=
+                                                 ReflectionCaptureUniformTolerance;
+                    }
+                }
+            }
+
+            if (!uniform) {
+                continue;
+            }
+
+            ++compared;
+            bool same = math::Abs(texel(0, x, y, 3) - 1.0) <= ReflectionCaptureAbsoluteTolerance;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double expected = pixel(px, py, channel);
+                const double actual = preExposure * texel(0, x, y, channel);
+                same = same && math::Abs(actual - expected) <=
+                                   ReflectionCaptureAbsoluteTolerance +
+                                       ReflectionCaptureRelativeTolerance * math::Abs(expected);
+            }
+
+            if (!same && mismatches++ < 4) {
+                printf(
+                    "    %s reflection capture +X texel (%u, %u) = (%.5f, %.5f, %.5f, %.5f), view "
+                    "pixel (%d, %d) = (%.5f, %.5f, %.5f)\n",
+                    label, x, y, texel(0, x, y, 0), texel(0, x, y, 1), texel(0, x, y, 2),
+                    texel(0, x, y, 3), px, py, pixel(px, py, 0), pixel(px, py, 1),
+                    pixel(px, py, 2));
+            }
+        }
+    }
+
+    Check(compared >= static_cast<uint32>(ReflectionCaptureMinimumComparedRatio * size * size),
+          "the reflection capture +X face is compared over a large region");
+    Check(mismatches == 0, "the reflection capture +X face matches the scene B view by direction");
+    bool behind = true;
+    for (uint32 y = 0; y < size && behind; ++y) {
+        for (uint32 x = 0; x < size && behind; ++x) {
+            behind = texel(1, x, y, 0) == 0.0 && texel(1, x, y, 1) == 0.0 &&
+                     texel(1, x, y, 2) == 0.0 && texel(1, x, y, 3) == 1.0;
+        }
+    }
+
+    Check(behind, "the reflection capture -X face (behind the camera) is black with alpha one");
+}
+
 void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixelCount = static_cast<usize>(SceneSize) * SceneSize;
     const bool ready = run.skyLightViews && run.skyLightLit.Size() == pixelCount * 8 &&
@@ -3722,9 +3915,9 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     const Vec3d cube = SampleSkyCube(
                         run.skyLightCube.View(), run.skyLightCubeSize, reflection,
                         render::ReflectionCaptureMipFromRoughness(roughness, cubeMaxMip), valid);
-                    specularTerm = Multiply(Multiply(Multiply(cube, skyColor),
-                                                     SkyEnvBrdfApprox(f0, roughness, noV)),
-                                            SkyAoMultiBounce(f0, ao));
+                    specularTerm = Multiply(
+                        Multiply(Multiply(cube, skyColor), SkyEnvBrdfApprox(f0, roughness, noV)),
+                        SkyAoMultiBounce(f0, ao));
                     term = Multiply(Multiply(Multiply(sh, skyColor), diffuseColor),
                                     SkyAoMultiBounce(base, ao)) +
                            specularTerm;
@@ -3739,8 +3932,8 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                         platform::PlatformMath::Pow(noV + ao, roughness * roughness) - 1.0 + ao,
                         0.0, 1.0);
                     specularTerm = Multiply(Multiply(cube, skyColor),
-                                    SkyEnvBrdf(gf.View(), f0, roughness, noV)) *
-                               occlusion;
+                                            SkyEnvBrdf(gf.View(), f0, roughness, noV)) *
+                                   occlusion;
                     term = Multiply(Multiply(sh, skyColor), diffuseColor) * ao + specularTerm;
                 }
 
@@ -3764,16 +3957,19 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     same = same && math::Abs(actual - expected) <=
                                        SkyLightAbsoluteTolerance +
                                            SkyLightRelativeTolerance * math::Abs(expected);
-                    visible = visible || preExposure * skyValue > SkyLightVisibleFraction * baseline;
+                    visible =
+                        visible || preExposure * skyValue > SkyLightVisibleFraction * baseline;
                 }
 
                 ++compared[path];
                 changed[path] += visible ? 1u : 0u;
                 const double specularLargest =
-                    preExposure * (specularTerm.x > specularTerm.y
-                                       ? (specularTerm.x > specularTerm.z ? specularTerm.x : specularTerm.z)
-                                       : (specularTerm.y > specularTerm.z ? specularTerm.y : specularTerm.z));
-                specularVisible[path] += specularLargest > 2.0 * SkyLightAbsoluteTolerance ? 1u : 0u;
+                    preExposure *
+                    (specularTerm.x > specularTerm.y
+                         ? (specularTerm.x > specularTerm.z ? specularTerm.x : specularTerm.z)
+                         : (specularTerm.y > specularTerm.z ? specularTerm.y : specularTerm.z));
+                specularVisible[path] +=
+                    specularLargest > 2.0 * SkyLightAbsoluteTolerance ? 1u : 0u;
                 if (!same) {
                     if (mismatches[path] == 0) {
                         printf("    %s sky light path %u pixel (%d, %d) differs from the CPU sky "
@@ -3827,6 +4023,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckDistortion(label, run, allocator);
     CheckSkyAtmosphere(label, run, allocator);
     CheckSkyLight(label, run, allocator);
+    CheckReflectionCapture(label, run);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

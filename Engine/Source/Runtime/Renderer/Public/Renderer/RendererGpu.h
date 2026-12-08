@@ -56,6 +56,7 @@ class Device;
 namespace rocks::render {
 
 class Renderer;
+struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
 class ShaderSet;
@@ -277,6 +278,15 @@ public:
     };
     SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
 
+    // 장면의 반사 capture cube array(30.3절 RS7b2 — handle, cube 수, cube 크기, 시험 readback)다.
+    // 아직 없으면 null·0이다. 층 = slot × 6 + face(Renderer::ReflectionCaptures의 slot)다.
+    struct ReflectionCaptureHandles {
+        RenderHandle cubeArray;
+        uint32 cubes = 0;
+        uint32 size = 0;
+    };
+    ReflectionCaptureHandles LatestReflectionCaptures(RenderSceneId scene) const noexcept;
+
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
     // 프레임에 그 view가 없었거나 historyReset이거나 HZB 크기가 바뀌었거나 handle이 Ready가
@@ -362,6 +372,10 @@ private:
         RenderHandle skyCube;
         RenderHandle skyIrradiance;
         uint32 skyCubeSize = 0;
+        // 반사 capture cube array(30.3절 RS7b2 — 장면 수명, 키울 때 새 배열에 옛 층 복사)다.
+        RenderHandle reflectionArray;
+        uint32 reflectionArrayCubes = 0;
+        uint32 reflectionArraySize = 0;
         RenderSkyLightDesc skyCaptured;
     };
 
@@ -375,6 +389,28 @@ private:
 
     // 장면 sky light를 준비한다: 필요하면 capture하고(장면 대기 LUT를 먼저 만들어 luts에 둔다)
     // 셰이딩 자원·상수를 out에 둔다. sky light가 없으면 검은 cube·0 버퍼·셰이딩 없음 상수다.
+    // 프레임의 반사 capture cube array다(새로 만들었으면 export할 것, 옛 배열 복사가 남았으면 첫
+    // capture view가 한다).
+    struct ReflectionArrayFrame {
+        GraphTexture array;
+        GraphTexture previous;
+        uint32 previousCubes = 0;
+        uint32 cubes = 0;
+        bool created = false;
+        bool copyPending = false;
+        // 이번 그래프의 pass가 새 배열에 썼는가(쓴 배열만 export한다)다.
+        bool written = false;
+    };
+    Result<void> PrepareReflectionCaptureArray(RenderHandleTable& handles, RenderGraph& graph,
+                                               SceneBuffers& buffers,
+                                               ReflectionArrayFrame& out) noexcept;
+    // capture face view 하나의 장면 색을 capture cube에 옮기고 마지막 face면 축소·필터로 배열
+    // slot에 쓴다(30.3절 RS7b2).
+    Result<void> AddReflectionCaptureFace(RenderGraph& graph, PipelineCache& cache,
+                                          const SharedConstantBindings& bindings,
+                                          const RenderViewResult& view, GraphTexture sceneColor,
+                                          GraphTexture sceneDepth, ReflectionArrayFrame& array,
+                                          GraphTexture& scratch) noexcept;
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
                                  Array<RenderHandle>& retired, SkyAtmosphereSceneLuts& luts,
@@ -539,6 +575,8 @@ private:
     // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(RG16Unorm 128×32 — 시작 때 한
     // 번 만들고 프레임마다 그래프로 올린다)다.
     SkyLightShaders skyLight_;
+    // 머티리얼 pass 없이 반사 capture를 찍지 못함을 알렸는가(Error 한 번)다.
+    bool captureWithoutMaterialsReported_ = false;
     Array<uint16> preintegratedGf_;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;

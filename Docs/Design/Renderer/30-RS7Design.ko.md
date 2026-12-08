@@ -74,7 +74,7 @@ UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::A
   - capture 재사용 비교에서 색(색 × 세기)을 뺀다 — 셰이딩 상수에만 들어가므로 세기 애니메이션이 다시 찍지 않는다.
   - 시험 보강: specular 항만으로 허용의 두 배를 넘는 픽셀이 10% 이상이어야 한다(cube·off-specular·EnvBRDF 오류가 diffuse에 묻히지 않게), 시험 수치(유전체 F0 0.08, F90 50, 가시 1%)는 이름 있는 상수다.
 
-### 30.3 RS7b — 반사 capture(개정 106–108)
+### 30.3 RS7b — 반사 capture(개정 106–109)
 
 UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/ReflectionEnvironment.cpp`, `SH/ReflectionEnvironmentComposite.ush` — 이하 RCO, `SH/ReflectionEnvironmentShared.ush` — 이하 RES, `R/RendererScene.cpp:5035–5195` `UpdateReflectionSceneData`, `EN/Private/Components/ReflectionCaptureComponent.cpp:1364–1470` — 이하 RCC)를 옮긴다. UE는 편집기가 구운 cube를 적재하고, 실행 중 capture는 `runtimeCapture` 켬일 때만이다. Rocks는 bake가 없으므로(RS7e·계획 14.10절) **모든 CapturedScene capture를 실행 중에 찍는다** — 장면에 들어오거나 값이 바뀌면 찍고, 결과는 다음 변경까지 이어 쓴다. 나눔: **RS7b1** 데이터·변환·CPU 참조, **RS7b2** capture 파이프라인(capture view·cube array), **RS7b3** 셰이딩(grid 배정·두 경로·투명 합성), **RS7b4** 시험·월드 화면, **RS7b5** SpecifiedCubemap(sky light·capture)과 CapturedScene sky light의 장면 몫.
 
@@ -116,3 +116,9 @@ UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/Reflec
   - Renderer: 장면마다 `ReflectionCaptureTable`(RenderScene 소유 — 광원 뒤 Apply, 계약 위반 Error·계수, 등록 순서·내용 판, `BuildSortedRows` 등록 순 상한 뒤 반경 오름차순), CPU 참조 `Renderer/ReflectionCapture.h`(face 기저, 하늘 α, fully-rough, sphere·box 투영, 맨해튼 상자 거리, 합성 template).
   - 시험: Renderer 단위 8(표 적용·위반 6건 로그, 정렬·상한, face 기저 = UE `GetCubemapVector`, 하늘 α·fully-rough, sphere 투영·offset·교점 없음, 회전 + 비균일 scale box를 독립 계산과 대조·전환 경계, 합성 under·sky 나머지·알파 하한), WorldIntegration 1(변환 값·이동 교체·거부 재전송·제거 목록·Plane 미전송).
   - origin 빌드 막힘 둘을 만났다: PrefabEditor `OpenPrefabForEditing`의 friend 첫 선언에 export 속성이 없어 DLL 빌드가 깨짐(별도 커밋으로 friend 선언에 속성), EngineModularTests 링크(오디오·게임플레이 시험이 비공개 클래스를 씀 — 담당 세션 몫, 이 단계 시험은 정적 링크 EngineTests로 돌렸다).
+- **구현 기록(RS7b2, 개정 109).** 장치 결과: D3D12·D3D12 WARP·D3D11·D3D11 WARP·Vulkan·Vulkan software 모두 머티리얼 장면 열두째 프레임(capture) 통과, GLES는 머티리얼 장면이 원래 NOT RUN.
+  - CPU: `ReflectionCaptureTable::PlanCaptures`(대기 = 찍은 판 ≠ 내용 판, 내용 판 오름차순, slot은 가장 낮은 빈 번호, 한도 밖은 slot 놓음, sky light 있음·문턱 바뀜은 모든 내용 판을 올림 — 다시 찍힐 때까지 옛 cube로 셰이딩), `Renderer::PlanReflectionCaptures`·`ReflectionCaptureFrame`(셰이딩 desc·slot, job, slot 수, cube 크기 — `ResolveSkyLightCubemapResolution` 규칙), `AddReflectionCaptureViews`(ViewId 예약 범위 `RenderIdIndexLimit` 위, face 회전은 `MakeRenderView(desc, rotation)` 새 overload로 UE 기저 그대로, 이력·TAA 없음). view 처리 본문은 `AddViewResult`로 빼 packet view와 같이 쓴다.
+  - 셰이더: `ViewConstants::reflectionCaptureParameters`(x = capture face view — 이번 단계에 씀, y·z·w는 RS7b3), `ForwardShadingParameters`(fully-rough — 직접광·sky 공용), 하늘 pass 원반 배율 0. capture CS 둘(`ReflectionCaptureFaceCompute`·`ReflectionCaptureCopyCompute`)은 `SkyLightCapture.rsf`의 같은 상수 표·자원 구조체에 더했다(타입 50). 거리 = near ÷ device z × |(ndc, 1)|(90° face).
+  - GPU: 축소·필터 CS를 다시 쓴다(축소 `sourceFilter` 인자 — capture는 bilinear, 필터는 trilinear로 cube array의 slot 층 6개 2D 배열 view에 바로 쓴다 — 따로 복사하지 않는다). `RendererGpu`는 capture face view(views 끝)를 **먼저** 돌려 같은 프레임 packet view보다 앞에 찍고(상수 블록 번호는 그대로), capture view는 후처리·HZB·출력 없이 끝난다. cube array는 capture가 있을 때만 만들고, 새 배열은 그 그래프가 썼을 때만 export한다(쓰지 않은 export는 그래프 오류). 키울 때 1.5^k와 복사 CS(첫 capture view가 한다). 머티리얼 pass가 없으면 Error 한 번 뒤 빈 cube다.
+  - 시험: 장면 B(체커 Unlit 평면) 열두째 프레임에 카메라 위치 capture 하나 — job 하나·view 1 + 6, cube array +X face mip 0 texel 방향을 view 투영으로 옮긴 픽셀과 같음(view 3×3과 capture 반경 4 texel 이웃이 균일한 곳 — UE mip 0도 roughness ≈ 0.056 GGX라 경계에서 번진다, 대조 texel ≥ 20%), −X face는 검정·α 1. 장치 readback은 mip 하나의 모든 층을 한 번에 읽는다(`Device::ReadTexture` — 층 인자 없음).
+  - 월드 화면은 이번 동기화로 들어온 다른 변경 때문에 카메라 구도가 바뀌어 기준과 10.4% 다르다(조명 변화 없음 — 카메라 세션이 원인을 찾는 중, 기준 영상은 그 뒤에 다시 찍는다).
