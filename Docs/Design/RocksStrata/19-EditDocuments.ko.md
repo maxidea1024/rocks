@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 7(2026-12-08 — ST4e2b2 시험 범위와 staged external 음성 미룸, `WouldChange`). 개정 6(ST4e2b1 리뷰 반영).
+상태: 개정 8(2026-12-08 — ST4e3 설계: `CheckFile` 판정, `MarkMissing`은 `missing` 표지, `overwriteExternal`). 개정 7(ST4e2b2).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -139,7 +139,7 @@ protected:
    - 바꾸기 전에 모두 본다. 어느 끌기라도 자기 갱신·취소의 hook·관찰자 안이면 `Busy`, 그 문서 기록부의 명령 진입 검사(`CheckCommandEntry(true)` — 적용 중·추적기 콜백·기록 통지 중)가 거부하면 그 오류이고 아무것도 바꾸지 않는다. 토큰을 소모한 뒤 `End`가 거부되면 열린 Transaction이 영구히 남기 때문이다(`CancelInteractive`는 진입 검사가 같은 것을 본다).
    - 회차마다 그 문서의 마지막 끌기를 다시 찾고 포인터로 지운다. 취소의 hook·관찰자가 다른 끌기를 끝내 목록 칸이 당겨질 수 있다.
    - 되돌리기가 실패한 끌기도 지운다(Warning — 값은 끌기 중 값으로 남을 수 있다). 문서를 닫으려는 셸에 남은 끌기를 돌려주지 않기 위해서다.
-2. 기록부의 그 문서 선택 단계를 뗀다: `TransactionHistory::DetachSelection(const SelectionSet&)` — 단계마다 새 가상 `StructuralStep::DetachSelection(selection)`(기본 거짓 — `SelectionStep`만 자기 집합이면 포인터를 null로 두고 참)과 `HasEffect()`(기본 참 — 뗀 선택 단계는 거짓)를 쓴다. `SelectionStep`의 `SelectionSet&`는 포인터로 바꾼다. 뗀 단계의 적용은 아무것도 하지 않는다. 닫힌 Transaction·redo 목록·열린 Transaction(열린 동안 떼어 둔 목록 포함) 모두에 적용한다. 열린 Transaction이 없으면 그 결과 효과 있는 단계·대상이 하나도 없는 닫힌 Transaction을 목록에서 뺀다(Ctrl+Z가 아무것도 하지 않는 기록이 남지 않게 — 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내린다, redo 목록의 것은 redo 수만 줄인다). 열려 있으면 떼기만 한다(열린 동안 떼어 둔 목록·되살릴 장벽과 섞이지 않게). 그 Transaction이 효과 없이 닫히면 `End`가 빈 것처럼 버린다(빈 End 규칙 — 패키지 dirty 되돌림·redo 되살림). 그 버리기나 `Cancel`이 되살린 redo·옛 기록 중 열린 동안 뗀 선택 단계만 남은 것도 같은 규칙으로 뺀다(공용 `DropNoEffect`). 적용된 것을 뺄 때 그 패키지 기록(dirty fence)은 뒤의 적용된 Transaction 중 같은 패키지를 기록한 첫 것에 넘긴다(그 기록의 기록 때 dirty·저장 수를 앞 것으로, 앞 것의 되돌리지 못한 변경 표지도 — 둘을 차례로 undo한 것과 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로). 적용·통지 중이면 `Busy`(아무것도 바꾸지 않는다).
+2. 기록부의 그 문서 선택 단계를 뗀다: `TransactionHistory::DetachSelection(const SelectionSet&)` — 단계마다 새 가상 `StructuralStep::DetachSelection(selection)`(기본 거짓 — `SelectionStep`만 자기 집합이면 포인터를 null로 두고 참)과 `HasEffect()`(기본 참 — 뗀 선택 단계는 거짓)를 쓴다. `SelectionStep`의 `SelectionSet&`는 포인터로 바꾼다. 뗀 단계의 적용은 아무것도 하지 않는다. 닫힌 Transaction·redo 목록·열린 Transaction(열린 동안 떼어 둔 목록 포함) 모두에 적용한다. 열린 Transaction이 없으면 그 결과 효과 있는 단계·대상이 하나도 없는 닫힌 Transaction을 목록에서 뺀다(Ctrl+Z가 아무것도 하지 않는 기록이 남지 않게 — 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내린다, redo 목록의 것은 redo 수만 줄인다). 열려 있으면 떼기만 한다(열린 동안 떼어 둔 목록·되살릴 장벽과 섞이지 않게). 그 Transaction이 효과 없이 닫히면 `End`가 빈 것처럼 버린다(빈 End 규칙 — 패키지 dirty 되돌림·redo 되살림). End·Cancel이 깊이 0으로 돌아오는 모든 경로(버리기·확정·구조 되돌리기 실패 보존)에서 열린 동안 뗀 기록(앞의 닫힌 것, 되살린 redo·옛 기록)도 같은 규칙으로 뺀다(공용 `DropNoEffect`). 적용된 것을 뺄 때 그 패키지 기록(dirty fence)은 뒤의 적용된 Transaction 중 같은 패키지를 기록한 첫 것에 넘긴다(그 기록의 기록 때 dirty·저장 수를 앞 것으로, 앞 것의 되돌리지 못한 변경 표지도 — 둘을 차례로 undo한 것과 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로). 적용·통지 중이면 `Busy`(아무것도 바꾸지 않는다).
 3. `EditDocuments::Unregister` → 소멸.
 
 **패키지 닫기**(`AssetEditing::ClosePackage(id, discard)`) — 앞검사를 모두 끝낸 뒤 바꾼다.
@@ -167,9 +167,19 @@ protected:
 ### 19.6 외부 변경
 
 - **저장 때:** `EditorPackageSet::Save`가 지문으로 막는다(`ExternalModification`).
-- **대조:** `EditorPackageSet::CheckFile(id) → {Same, Modified, Missing, NotSaved}`(19.9절). 헤더 + 섹션 표 지문만 읽는다(열 때와 같은 비교 — 5.5절 1). 새 패키지는 `NotSaved`다.
+- **대조:** `EditorPackageSet::CheckFile(id) → {Same, Modified, Missing, NotSaved}`(19.9절). 헤더 + 섹션 표 지문만 읽는다(열 때와 같은 비교 — 5.5절 1). 저장의 외부 변경 판정과 같은 내부 함수를 쓴다.
+  - 새 패키지(unsaved)는 `NotSaved`다(파일이 없다 — 디스크를 보지 않는다).
+  - 파일이 없으면 `Missing`, 지문이 열 때(마지막 저장 때)와 같으면 `Same`, 다르거나 헤더·섹션 표가 깨졌으면 `Modified`(저장이 `ExternalModification`으로 보는 것과 같다). `missing` 표지(아래)가 있는 패키지는 파일이 있으면 `Modified`다(지운 뒤 다른 쪽이 다시 만들었다).
+  - 오류: 열리지 않음 `NotFound`, 대상 열기·읽기의 IO 실패는 그 오류(사용 중 `Busy` 등 — 판정하지 않는다), 할당 실패 `OutOfMemory`. 집합·파일을 바꾸지 않는다.
+- **`MarkMissing(id)`:** 파일이 사라진 패키지를 "다음 저장이 같은 파일 이름으로 새로 쓴다"로 둔다. `missing` 표지를 켜고 dirty로 둔다(세대를 올린다). unsaved로 바꾸지 않는다: 새 패키지 저장 경로(`PlanNewTarget`)는 색인에 남은 같은 경로 행을 `DuplicatePath`로 거부하고, 파일 이름이 같아야 색인·참조 표가 그대로 이어진다.
+  - `missing` 패키지는 늘 dirty다(`SetDirty(id, false)`는 무시 — unsaved와 같다). 기록부가 undo로 저장 때 깨끗함을 되살려도 파일 없는 패키지가 깨끗해 보이지 않게 한다.
+  - 저장: 대상이 없으면 그대로 쓴다(교체는 이름 바꾸기). 대상이 다시 생겼으면 `ExternalModification`이다(`overwriteExternal`이면 덮어쓴다). 성공하면 표지를 끈다.
+  - `Reload`: 다시 읽을 파일이 없으므로 id가 `missing`이면 `InvalidArgument`, 닫을 집합의 다른 `missing` 패키지는 `discard`로 버리고 다시 열지 않는다(새 패키지와 같다).
+  - 한계: 지운 파일에서 아직 읽지 않은 bulk 내용은 되살릴 수 없다. 저장이 그 읽기 오류로 실패한다(진단은 저장의 것).
+  - 오류: 열리지 않음 `NotFound`, 새 패키지 `InvalidArgument`(파일이 원래 없다).
+- **`EditorSaveOptions::overwriteExternal`:** 외부 변경 판정(`Modified`·`Missing`)을 건너뛰고 쓴다("내 것 덮어쓰기"). 대상 열기·읽기의 IO 실패는 덮어쓰기에서도 판정 전이라 그 오류다(사용 중인 파일을 덮지 않는다).
 - **부르는 때(STD30):** 셸이 주 창이 다시 활성화될 때와 저장 앞에 열린 패키지를 대조한다. 디렉터리 감시는 에셋 서비스의 감시가 생길 때 잇는다(13장 열린 항목).
-- **결과 처리:** 깨끗한 패키지가 바뀌었으면 `Reload` 후보, dirty 패키지가 바뀌었으면 "디스크 것 다시 열기 / 내 것 덮어쓰기 / 둘 다 두기"를 화면이 묻는다(ST8). 사라졌으면 `MarkMissing(id)`(19.9절 — unsaved·dirty로 두고 지문을 지운다)로 다음 저장이 새로 만든다.
+- **결과 처리:** 깨끗한 패키지가 바뀌었으면 `Reload` 후보, dirty 패키지가 바뀌었으면 "디스크 것 다시 열기 / 내 것 덮어쓰기 / 둘 다 두기"를 화면이 묻는다(ST8). 사라졌으면 `MarkMissing(id)`(위 — `missing` 표지·dirty)로 다음 저장이 같은 이름으로 새로 만든다.
 
 ### 19.7 자동 저장과 복구
 
@@ -216,7 +226,7 @@ protected:
 2. `SetDirty(id, bool)` — 세대를 올린다. unsaved 패키지에 거짓은 무시한다(늘 dirty). 오류: 열리지 않음 `NotFound`.
 3. `FindByPackage(ObjectHandle package) → const EditorPackageInfo*` — handle 표(HashMap).
 4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(19.5절 — 한 호출 안의 되돌리기 닫기는 묻지 않는다).
-5. `CheckFile(id) → Result<EditorFileCheck{Same, Modified, Missing, NotSaved}>`, `MarkMissing(id)`.
+5. `CheckFile(id) → Result<EditorFileCheck{Same, Modified, Missing, NotSaved}>`, `MarkMissing(id)`, `EditorPackageInfo::missing`(19.6절 — unsaved가 아니라 표지, `SetDirty` 거짓 무시).
 6. `WriteCopy(id, absolutePath, const SaveFieldWriter* fields, warnings, failure)` — 같은 id 사본(임시 → 교체, 재검증). `fields`가 있으면 저장 필드를 사본 직렬화에만 쓰고 집합의 객체는 바꾸지 않는다(구현: 쓰고 직렬화한 뒤 이전 값으로 되돌리며 기록·통지·dirty 없음). 세대·dirty·saves·정보·색인 불변.
 7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 색인의 원래 파일(없으면 unsaved), dirty.
 8. `EditorSaveOptions::overwriteExternal`.
@@ -246,6 +256,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-08 | ST4e2b2 리뷰 반영: End 확정·Cancel 보존 경로에서도 `DropNoEffect`(19.5절), 18장 개정 11. ST4e3 설계(19.6절): `CheckFile`의 판정·오류(저장 판정과 같은 내부 함수, 깨진 헤더는 `Modified`, IO 실패는 오류), `MarkMissing`은 unsaved가 아니라 `missing` 표지(새 패키지 저장 경로가 색인의 같은 경로 행을 거부 — 같은 이름으로 다시 쓴다), `missing`은 늘 dirty·Reload 거부, `overwriteExternal`은 판정만 건너뛰고 IO 실패는 그대로 |
 | 7 | 2026-12-08 | ST4e2b2 행: 미룬 시험의 장면(부분 실패는 실패 allocator를 쓰는 String 필드, 경로 모양·파생 다중 대상 fixture), 선택 무변경은 `SelectionSet::WouldChange`(18장 개정 10), staged external `ReadOnly` 음성은 host 등록이 필요해 EI 단계로 미룸 |
 | 6 | 2026-12-08 | ST4e2b1 리뷰 반영(권장 2·참고 3): `CancelDocumentDrags`가 바꾸기 전에 모든 끌기의 stepping과 그 문서 기록부 명령 진입 검사를 보고, 회차마다 다시 찾아 포인터로 지운다. `End` 버리기·`Cancel`이 되살린 효과 없는 기록도 뺀다(`DropNoEffect`). Reload의 discard 판별은 `dirty || unsaved`. Reload 부분 닫기 실패는 한계로 적었다(순환 참조 때문에 참조자 먼저 순서를 늘 정할 수 없다) |
 | 5 | 2026-12-08 | ST4e2b를 b1·b2로 나눔. ST4e2a 리뷰 반영: 효과 없는 기록을 뺄 때 패키지 기록 넘기기, 효과 없는 열린 Transaction은 End가 버림, 읽기 전용 동적 조회, 문서 닫기 통지 안 재진입(문서·패키지 연산 `Busy`, 구독 바꾸기·소멸 `Fatal`), 소멸자 떼기 실패 `Fatal`. ST4e2b 설계: `Reload`의 닫을 집합(요청 9 `Referencers`)·새 패키지 처리·`CloseOpened`로 함께 닫기·다시 열기 실패 규칙, `CancelDocumentDrags` 모양 |

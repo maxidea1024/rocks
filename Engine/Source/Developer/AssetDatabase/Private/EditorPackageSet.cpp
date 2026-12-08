@@ -1507,9 +1507,82 @@ Result<void> EditorPackageSet::SetDirty(AssetId id, bool dirty) noexcept {
 
     EditorPackageInfo& info = open_[at];
     ++info.generation;
-    // 새 패키지는 파일이 없어 디스크와 같아질 수 없다.
-    info.dirty = dirty || info.unsaved;
+    // 새 패키지·사라진 파일의 패키지는 디스크와 같아질 수 없다.
+    info.dirty = dirty || info.unsaved || info.missing;
     return Result<void>::Success();
+}
+
+Result<EditorFileCheck> EditorPackageSet::CheckFile(AssetId id) const noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<EditorFileCheck>::Failure(ErrorCode::NotFound);
+    }
+
+    const EditorPackageInfo& info = open_[at];
+    if (info.unsaved) {
+        return Result<EditorFileCheck>::Success(EditorFileCheck::NotSaved);
+    }
+
+    String target(*allocator_);
+    return ProbeFile(info, target);
+}
+
+Result<void> EditorPackageSet::MarkMissing(AssetId id) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    EditorPackageInfo& info = open_[at];
+    if (info.unsaved) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ++info.generation;
+    info.missing = true;
+    info.dirty = true;
+    return Result<void>::Success();
+}
+
+Result<EditorFileCheck> EditorPackageSet::ProbeFile(const EditorPackageInfo& info,
+                                                    String& target) const noexcept {
+    const StringView content = config_.layout->ContentDirectory(info.mount);
+    Result<void> step = target.TryAssign(content);
+    if (step) {
+        step = target.TryAppend("/");
+    }
+
+    if (step) {
+        step = target.TryAppend(info.fileName.View());
+    }
+
+    if (!step) {
+        return Result<EditorFileCheck>::Failure(step.Error());
+    }
+
+    FilePackageRangeReader reader;
+    if (auto opened = reader.Open(*config_.files, target.View()); !opened) {
+        return opened.Error() == ErrorCode::NotFound
+                   ? Result<EditorFileCheck>::Success(EditorFileCheck::Missing)
+                   : Result<EditorFileCheck>::Failure(opened.Error());
+    }
+
+    // 지운 뒤 다른 쪽이 다시 만든 파일이다(표시 뒤의 내용은 이 집합이 모른다).
+    if (info.missing) {
+        return Result<EditorFileCheck>::Success(EditorFileCheck::Modified);
+    }
+
+    AssetDiagnostic read;
+    auto fingerprint = ReadPackageFingerprint(*allocator_, reader, &read);
+    if (!fingerprint &&
+        (fingerprint.Error() == ErrorCode::OutOfMemory || read.code == AssetDiagnosticCode::None)) {
+        return Result<EditorFileCheck>::Failure(fingerprint.Error());
+    }
+
+    // 헤더·섹션 표가 깨졌으면(진단 있는 실패) 바뀐 것이다.
+    return Result<EditorFileCheck>::Success(fingerprint && fingerprint.Value() == info.fingerprint
+                                                ? EditorFileCheck::Same
+                                                : EditorFileCheck::Modified);
 }
 
 Result<void> EditorPackageSet::MarkReadOnly(AssetId id) noexcept {
@@ -2052,8 +2125,6 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
 
     plan.startGeneration = info.generation;
     plan.mount = info.mount;
-    platform::FileSystem& files = *config_.files;
-    const StringView content = config_.layout->ContentDirectory(plan.mount);
     if (info.unsaved) {
         // 새 패키지: 논리 경로의 NFC 이름(경로 상한은 Create가 판정했다).
         auto path = ParseLogicalPath(allocator, info.logicalPath.View());
@@ -2065,39 +2136,21 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
             return planned;
         }
     } else {
-        // 기존 패키지: 대상이 열 때의 파일인지 지문으로 본다(5.5절 1).
-        Result<void> step = plan.fileName.TryAssign(info.fileName.View());
-        if (step) {
-            step = plan.target.TryAssign(content);
+        // 기존 패키지: 대상이 열 때(마지막 저장 때)의 파일인지 지문으로 본다(5.5절 1). missing
+        // 표지면 대상이 없어야 한다. overwriteExternal은 판정만 건너뛴다(19.6절).
+        if (auto assigned = plan.fileName.TryAssign(info.fileName.View()); !assigned) {
+            return fail(AssetDiagnosticCode::None, assigned.Error());
         }
 
-        if (step) {
-            step = plan.target.TryAppend("/");
+        auto checked = ProbeFile(info, plan.target);
+        if (!checked) {
+            return fail(AssetDiagnosticCode::None, checked.Error());
         }
 
-        if (step) {
-            step = plan.target.TryAppend(info.fileName.View());
-        }
-
-        if (!step) {
-            return fail(AssetDiagnosticCode::None, step.Error());
-        }
-
-        FilePackageRangeReader reader;
-        if (auto opened = reader.Open(files, plan.target.View()); !opened) {
-            return opened.Error() == ErrorCode::NotFound
-                       ? fail(AssetDiagnosticCode::ExternalModification, ErrorCode::StaleHandle)
-                       : fail(AssetDiagnosticCode::None, opened.Error());
-        }
-
-        AssetDiagnostic read;
-        auto fingerprint = ReadPackageFingerprint(allocator, reader, &read);
-        if (!fingerprint && (fingerprint.Error() == ErrorCode::OutOfMemory ||
-                             read.code == AssetDiagnosticCode::None)) {
-            return fail(AssetDiagnosticCode::None, fingerprint.Error());
-        }
-
-        if (!fingerprint || !(fingerprint.Value() == info.fingerprint)) {
+        const EditorFileCheck state = checked.Value();
+        const bool expected =
+            info.missing ? state == EditorFileCheck::Missing : state == EditorFileCheck::Same;
+        if (!expected && !options.overwriteExternal) {
             return fail(AssetDiagnosticCode::ExternalModification, ErrorCode::StaleHandle);
         }
     }
@@ -2916,6 +2969,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     info.fileName = Move(plan.fileName);
     info.mount = plan.mount;
     info.unsaved = false;
+    info.missing = false;
     info.logicalPath.Clear();
     if (warnings != nullptr) {
         if (notDurable) {

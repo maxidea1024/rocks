@@ -711,6 +711,54 @@ TEST(AssetEditing_DetachHandsOverDirtyFence) {
     CHECK(history.RedoCount() == 0 && history.UndoCount() == base + 1);
 }
 
+// 외부 변경 반영(19.6절 — ST4e3): 저장한 파일을 밖에서 옛 byte로 되돌리면 대조 Modified이고
+// Reload가 디스크 값을 연다. 지운 파일은 Missing → MarkMissing(늘 dirty) → Reload 거부
+// (InvalidArgument), 저장이 같은 이름으로 다시 쓴다.
+TEST(AssetEditing_ReloadAfterExternalChange) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorPackageSet& set = *scene.set;
+    MemoryFileSystem& files = scene.project.files;
+    AssetDocument* hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    // 디스크로 되돌릴 값이다(EditedLevel과 달라야 한다).
+    constexpr int32 DiskLevel = EditedLevel + 2;
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, DiskLevel).IsSuccess());
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    String fileName(env.allocator);
+    REQUIRE(fileName.TryAssign(scene.Info(HeroEditId).fileName.View()));
+    Array<uint8> older(env.allocator);
+    REQUIRE(older.TryAppend(files.Bytes(fileName.View())));
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+
+    // 밖에서 옛 byte로 되돌렸다.
+    files.Remove(fileName.View());
+    REQUIRE(files.AddFile(fileName.View(), older.View()));
+    auto modified = set.CheckFile(FixedId(HeroEditId));
+    REQUIRE(modified);
+    CHECK(modified.Value() == EditorFileCheck::Modified);
+    REQUIRE(scene.editing->Reload(FixedId(HeroEditId), false));
+    CHECK(scene.Level(HeroEditId) == DiskLevel);
+    auto same = set.CheckFile(FixedId(HeroEditId));
+    CHECK(same && same.Value() == EditorFileCheck::Same);
+
+    // 지운 파일.
+    files.Remove(fileName.View());
+    auto missing = set.CheckFile(FixedId(HeroEditId));
+    CHECK(missing && missing.Value() == EditorFileCheck::Missing);
+    REQUIRE(set.MarkMissing(FixedId(HeroEditId)));
+    CHECK(scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).missing);
+    AssetDiagnostic failure;
+    auto refused = scene.editing->Reload(FixedId(HeroEditId), true, nullptr, &failure);
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(files.Has(fileName.View()) && !scene.Info(HeroEditId).missing);
+    CHECK(!scene.Info(HeroEditId).dirty);
+}
+
 } // namespace asset_editing_tests_file
 
 #endif
