@@ -15,6 +15,10 @@ inline constexpr float ColorPickerToolButtonGap = 10.0f;
 // 단계 밖 Rocks 팔레트 값이다(25.9·25.11절 — 묶음 사이 6, 콤보 견본·이름·화살표 사이 6).
 inline constexpr float ColorPaletteSectionGap = 6.0f;
 inline constexpr float ColorPaletteComboGap = 6.0f;
+// 단계 밖 값이다(25.7절 테마 콤보 왼쪽 여백 6 — 아이콘·화살표를 칸 가운데쯤에, 25.8절 UE
+// SEyeDropperButton 세로 여백 2.5).
+inline constexpr float ColorThemeComboLeadingPadding = 6.0f;
+inline constexpr float EyeDropperVerticalPadding = 2.5f;
 
 // 색 선택 부품 모양이다(Docs/Design/UiToolkit 25.2절 — UE StarshipCoreStyle SetupColorPickerStyles
 // 2040–2159행의 "ColorPicker.*"·"ColorSlider.SpinBox" 키를 한 묶음으로).
@@ -78,6 +82,21 @@ struct ColorPickerStyle {
     // 콤보 버튼 안 견본·이름·화살표 사이(6)와 격자·콤보 견본 반경(2)이다.
     float paletteComboGap = ColorPaletteComboGap;
     float paletteSwatchRadius = 2.0f;
+    // 테마 막대다(42.7절 UWS4b2 — UE SThemeColorBlocksBar·SThemeColorBlock). 칸 사이(2 — 칸 간격 =
+    // 칸 24 + 사이)·견본 반경(4 — 끌기 장식 견본도)·"+" 안 여백(4)·콤보 안 여백(6, 4, 4, 4)이다.
+    float themeSwatchGap = 2.0f;
+    float themeSwatchRadius = 4.0f;
+    float themeAddButtonPadding = 4.0f;
+    Vec4 themeComboPadding{ColorThemeComboLeadingPadding, 4.0f, 4.0f, 4.0f};
+    // 테마 견본 툴팁 칸 여백(2)과 수치 줄 여백(3)이다(UE 툴팁 Padding 2·3).
+    float themeToolTipPadding = 2.0f;
+    float themeToolTipLinePadding = 3.0f;
+    // 색 선택기 버튼 테두리 안 여백(2 — 테두리 1 + 입력 바탕 띠 1)과 바깥 반경(4)이다(UE
+    // ColorStructCustomization). 견본 반경은 동심(max(0, 반경 − 여백))이다.
+    float pickerButtonPadding = 2.0f;
+    float pickerButtonRadius = 4.0f;
+    // 스포이드 버튼 내용 여백이다(UE SEyeDropperButton (2, 2.5)).
+    Vec4 eyeDropperPadding{2.0f, EyeDropperVerticalPadding, 2.0f, EyeDropperVerticalPadding};
     bool operator==(const ColorPickerStyle&) const noexcept = default;
 };
 

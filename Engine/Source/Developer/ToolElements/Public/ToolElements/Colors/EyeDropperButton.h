@@ -11,9 +11,9 @@ class Image;
 class TextShaper;
 class UiTimer;
 
-// 스포이드 버튼 배치·모양 값이다(Docs/Design/UiToolkit 25.8절 — UE SEyeDropperButton: 여백
-// (2, 2.5), 아이콘 20, 켜진 동안 아이콘 색 (0.3, 0.3, 0.3)).
-inline constexpr Vec4 EyeDropperPadding{2.0f, 2.5f, 2.0f, 2.5f};
+// 스포이드 버튼 모양 값이다(Docs/Design/UiToolkit 25.8절 — UE SEyeDropperButton: 아이콘 20, 켜진
+// 동안 아이콘 색 (0.3, 0.3, 0.3)). 내용 여백은 활성 "ColorPicker" 항목의 eyeDropperPadding이다
+// (42.7절 UWS4b2 — 기본 (2, 2.5)).
 inline constexpr Vec2 EyeDropperIconSize{20.0f, 20.0f};
 inline constexpr LinearColor EyeDropperActiveTint{0.3f, 0.3f, 0.3f, 1.0f};
 

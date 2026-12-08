@@ -57,13 +57,14 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
 
     // 시험: 칸 수("More..." 포함 — 마지막 칸), 칸 이름·고름 결과·자리(로컬), 키보드 강조 칸, 묶음
-    // 수.
+    // 수, 묶음의 첫 칸 번호(범위 밖이면 CellCount()).
     usize CellCount() const noexcept;
     StringView CellName(usize index) const noexcept;
     ColorPaletteChoice CellChoice(usize index) const noexcept;
     Box2<float> CellBounds(usize index) const noexcept;
     usize Highlighted() const noexcept;
     usize SectionCount() const noexcept;
+    usize SectionFirst(usize section) const noexcept;
 
     bool SupportsKeyboardFocus() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
