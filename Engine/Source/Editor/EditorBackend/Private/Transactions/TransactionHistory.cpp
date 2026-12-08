@@ -1619,6 +1619,8 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
     }
 
     ReleaseRemoved();
+    // 열린 동안 뗀 앞의 닫힌 기록도 뺀다(ST4e2b2 리뷰 권장 1 — HistoryChanged는 아래에서 낸다).
+    (void)DropNoEffect();
     Emit(TransactionEventKind::Finalized, id, transaction.Title());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<void>::Success();
@@ -1699,6 +1701,7 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         const uint64 kept = transaction->Id();
         (void)transactions_.TryPushBack(Move(transaction));
         ReleaseRemoved();
+        (void)DropNoEffect();
         Transaction& closed = *transactions_[transactions_.Size() - 1];
         Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
              contentApplied_, {}, closed.packages_.View());

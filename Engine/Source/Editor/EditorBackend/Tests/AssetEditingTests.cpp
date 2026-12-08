@@ -671,6 +671,44 @@ TEST(AssetEditing_DetachHandsOverDirtyFence) {
     }
 
     CHECK(history.UndoCount() == 1 && StringView(history.NextUndoTitle()) != "Select Then Close");
+
+    // 확정 경로: 선택만 든 닫힌 기록 T1 뒤 열린 T2 동안 문서를 닫으면, T2의 End(효과 있음)가 뗀
+    // T1을 뺀다(ST4e2b2 리뷰 권장 1).
+    hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    const usize base = history.UndoCount();
+    {
+        TransactionScope scope(history, "Select Only");
+        REQUIRE(hero->Selection().Apply({SelectionMode::Replace, pick}));
+    }
+
+    CHECK(history.UndoCount() == base + 1);
+    {
+        TransactionScope scope(history, "Edit While Closing");
+        REQUIRE(scene.editing->CloseDocument(*hero));
+        REQUIRE(scene.SetLevel(*other, OtherEditId, EditedLevel + 1).IsSuccess());
+    }
+
+    CHECK(history.UndoCount() == base + 1 &&
+          StringView(history.NextUndoTitle()) == "Edit While Closing");
+
+    // 버리기 경로: redo 쪽의 선택만 든 기록은, 빈 Transaction 동안 문서를 닫으면 End가 되살린 뒤
+    // 뺀다(ST4e2b1 리뷰 참고 2).
+    hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    {
+        TransactionScope scope(history, "Select For Redo");
+        REQUIRE(hero->Selection().Apply({SelectionMode::Replace, pick}));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(history.RedoCount() == 1);
+    {
+        TransactionScope scope(history, "Empty While Closing");
+        REQUIRE(scene.editing->CloseDocument(*hero));
+    }
+
+    CHECK(history.RedoCount() == 0 && history.UndoCount() == base + 1);
 }
 
 } // namespace asset_editing_tests_file

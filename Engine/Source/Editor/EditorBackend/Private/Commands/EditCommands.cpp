@@ -827,7 +827,9 @@ CommandResult EditCommands::CommitInteractive(const CommandHeader& header,
 CommandResult EditCommands::CancelInteractive(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
-    if (!CheckDocument(documents_, header, true, document, result, true)) {
+    // 시작 값으로 되돌리기라 끌기 중 읽기 전용이 된 문서에서도 받는다(CancelDocumentDrags와 같다 —
+    // ST4e2b2 리뷰 참고 3).
+    if (!CheckDocument(documents_, header, false, document, result, true)) {
         return result;
     }
 
