@@ -5,9 +5,11 @@
 
 // WaveTable bank File entry 원본 임포터다(Docs/Design/AudioSystem 3.57.47절 f10c — UE 5.8
 // WaveTableEditor FileUtilities::LoadPCMChannel 대응). 원본 소리(WAV·AIFF·FLAC·Ogg Vorbis·Ogg
-// Opus·MP3)를 SoundClip 임포터와 같은 디코더로 풀어 entry의 channelIndex 채널(파일 채널 순서 —
-// 채널 수로 감는다)을 float32 LE bulk로 file.source에 쓰고 sourceSampleRate·sourcePath를 채운다.
-// 줄이지 않는다(UE는 16비트 PCM). 표는 다시 만들지 않는다(에디터 RebuildTables·쿠킹 처리기 몫).
+// Opus·MP3)를 SoundClip 임포터와 같은 디코더로 풀어 모든 채널(파일 채널 순서)을 planar float32 LE
+// bulk로 file.source에 쓰고 sourceChannels·sourceSampleRate를 채운다. 줄이지 않는다(UE는 고른 채널
+// 하나를 16비트 PCM으로). 채널 고르기(channelIndex mod sourceChannels)와 표는 표 만들기(에디터
+// RebuildTables·쿠킹 처리기) 몫이라 Channel Index 편집이 재임포트 없이 반영된다. 원본 경로는 임포트
+// 기록이 가진다(에셋에 쓰지 않는다).
 //
 // 원본 역할은 `entry:<n>`(n = entry 색인, 10진·앞 0 없음·< MaxWaveTableBankEntries)이고 원본마다
 // 하나다. 색인이 entries 수 이상이면 entry를 더한다(사이 entry는 기본값). 새로 더한 entry 중

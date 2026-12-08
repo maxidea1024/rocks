@@ -59,7 +59,19 @@ bool IsRatio(float value) noexcept {
     return platform::PlatformMath::IsFinite(value) && value >= 0.0f && value <= 1.0f;
 }
 
-// File 원본 bulk(float32 LE)를 읽어 out에 올린다.
+// File 원본 bulk 한 채널의 frame 수다(byte 수가 4·sourceChannels의 배수가 아니거나 채널 0이면
+// CorruptData).
+Result<uint64> FileSourceFrames(const WaveTableFileSource& file, uint64 bytes) noexcept {
+    const uint64 frameBytes =
+        static_cast<uint64>(WaveTableSourceSampleBytes) * static_cast<uint64>(file.sourceChannels);
+    if (file.sourceChannels == 0 || bytes % frameBytes != 0) {
+        return Result<uint64>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<uint64>::Success(bytes / frameBytes);
+}
+
+// File 원본 bulk(planar float32 LE)에서 channelIndex mod sourceChannels 채널을 읽어 out에 올린다.
 Result<void> ReadFileSource(const WaveTableFileSource& file, SoundBulkReader reader, void* context,
                             Array<float>& out) noexcept {
     if (reader == nullptr || file.source.IsEmpty()) {
@@ -72,17 +84,21 @@ Result<void> ReadFileSource(const WaveTableFileSource& file, SoundBulkReader rea
     }
 
     const Span<const uint8> bytes = read.Value();
-    if (bytes.Size() % WaveTableSourceSampleBytes != 0) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
+    auto frames = FileSourceFrames(file, bytes.Size());
+    if (!frames) {
+        return Result<void>::Failure(frames.Error());
     }
 
-    const usize count = bytes.Size() / WaveTableSourceSampleBytes;
+    const auto count = static_cast<usize>(frames.Value());
     if (auto resized = out.TryResize(count); !resized) {
         return resized;
     }
 
     if (count > 0) {
-        platform::MemoryCopy(out.Data(), bytes.Data(), bytes.Size());
+        const usize channel = file.channelIndex % file.sourceChannels;
+        platform::MemoryCopy(out.Data(),
+                             bytes.Data() + channel * count * WaveTableSourceSampleBytes,
+                             count * WaveTableSourceSampleBytes);
     }
 
     for (usize i = 0; i < count; ++i) {
@@ -101,12 +117,12 @@ Result<uint32> FileRangeSamples(const WaveTableFileSource& file) noexcept {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
-    const uint64 bytes = file.source.rawBytes;
-    if (bytes % WaveTableSourceSampleBytes != 0) {
-        return Result<uint32>::Failure(ErrorCode::CorruptData);
+    auto frames = FileSourceFrames(file, file.source.rawBytes);
+    if (!frames) {
+        return Result<uint32>::Failure(frames.Error());
     }
 
-    const uint64 count = bytes / WaveTableSourceSampleBytes;
+    const uint64 count = frames.Value();
     if (count > NumericLimits<uint32>::Max()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }

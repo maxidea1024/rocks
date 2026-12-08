@@ -189,6 +189,14 @@ public:
     // 다시 한다. 원본이 호출 전에 열려 있지 않았으면 끝난 뒤 닫는다. 오류: 경로 규칙 InvalidPath,
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
+    // path부터 복제 이름 규칙(DuplicateNameSequence) 후보 중 비었고(색인·별칭·집합·디스크 — 복제와
+    // 같은 판정) reserved 비교 키(LogicalPath::Key — 부르는 쪽이 곧 쓸 경로)와 다른 첫 경로를 out에
+    // 쓴다(정규화한 텍스트 — path 자체가 비었으면 path). 쓰기 구간을 열지 않는다(그 사이 생긴
+    // 점유는 뒤 연산이 AlreadyExists로 거부한다). Asset Browser 임포트의 Keep Both·색인 밖 점유가
+    // 쓴다(23장 23.4절 세부 3). 오류: 열리지 않음 InvalidArgument, 경로 규칙 InvalidPath /
+    // InvalidArgument, MaxDuplicateNameAttempts를 넘음 AlreadyExists, 색인·별칭·디스크 조회의 오류.
+    Result<void> FindFreePath(StringView path, Span<const StringView> reserved, String& out,
+                              AssetOperationReport& report) noexcept;
 
     // 임포트를 할 수 있는지다(열렸고, `/Game`이 있고(엔진 전용 아님), 임포터 표가 있다 — 23장
     // STD51·STD52).
@@ -239,6 +247,13 @@ public:
     // 조작 묶음을 연다(AssetOperationGroup 설명 — 열린 동안의 단계가 기록 하나로 모인다). 오류:
     // 열리지 않음 InvalidArgument.
     Result<AssetOperationGroup> BeginGroup() noexcept;
+
+    // 열린 묶음 대기 기록의 마지막 단계를 되돌리고(Undo의 단계 하나와 같다 — Normal, peers 없음)
+    // 기록에서 뺀다. Asset Browser Replace가 새 임포트에 실패하면 지운 옛 에셋을 휴지통에서
+    // 되살린다 (23장 STD53 — 옛 에셋만 사라지지 않게). 되돌리기가 실패하면 단계는 대기 기록에
+    // 남는다(묶음이 끝나면 기록된다). 오류: 열리지 않음 InvalidArgument, 묶음이 없음 NotReady, 대기
+    // 단계가 없음 NotFound, 단계 되돌리기의 오류(Undo와 같다 — report.staleRecord 포함).
+    Result<void> RevertGroupStep(AssetOperationReport& report) noexcept;
 
     // 열린 묶음 수다(0이면 단계마다 기록 하나다).
     uint32 GroupDepth() const noexcept {
