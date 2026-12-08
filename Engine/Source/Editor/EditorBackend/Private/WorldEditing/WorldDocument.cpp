@@ -14,8 +14,11 @@ WorldDocument::~WorldDocument() {
 }
 
 Result<void> WorldDocument::Start() noexcept {
-    if (auto started = editing_.Start(); !started) {
-        return started;
+    // 앞선 Start가 문서 구독에서 실패했으면 editing_은 이미 시작했다 — 다시 부를 수 있게 건너뛴다.
+    if (!editing_.IsStarted()) {
+        if (auto started = editing_.Start(); !started) {
+            return started;
+        }
     }
 
     return EditDocument::Start();

@@ -400,6 +400,8 @@ private:
     RewriteHandler rewrite_;
     Array<TransactionListener*> listeners_;
     uint32 emitting_ = 0;
+    // StepRecorded 통지 깊이다(통지 동안 Begin·End·Cancel·구조 진입이 Busy — 18.7절).
+    uint32 recordNotifying_ = 0;
     bool listenerRemoved_ = false;
 };
 

@@ -38,8 +38,9 @@ public:
     EditDocument& operator=(const EditDocument&) = delete;
 
     // 관찰자·기록부 구독을 건다(Editing()은 시작된 뒤여야 한다). 오류: 이미 시작했으면
-    // InvalidArgument, 관찰자·구독 추가 실패(OutOfMemory). 실패하면 아무것도 걸지 않는다.
-    Result<void> Start() noexcept;
+    // InvalidArgument, 관찰자·구독 추가 실패(OutOfMemory). 실패하면 아무것도 걸지 않는다. 파생
+    // 문서가 RegistryEditing을 소유하면 그것을 먼저 시작하도록 재정의한다.
+    virtual Result<void> Start() noexcept;
 
     // 구독을 뗀다(시작하지 않았으면 아무것도 하지 않는다).
     void Stop() noexcept;

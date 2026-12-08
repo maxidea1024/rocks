@@ -13,6 +13,7 @@ namespace rocks::editor::detail {
 class SelectionStep final : public StructuralStep {
 public:
     SelectionStep(Allocator& allocator, SelectionSet& selection) noexcept;
+    ~SelectionStep() override;
 
     // 앞·뒤 목록을 둔다. 오류: 할당 실패 OutOfMemory.
     Result<void> Init(Span<const ObjectHandle> before, Span<const ObjectHandle> after) noexcept;

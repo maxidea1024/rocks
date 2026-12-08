@@ -185,12 +185,18 @@ TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
 }
 
 Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
+    // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
+    // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 열린 편집 중이면 봉인이 잠정 기록을 가른다(17.11절 ST4c3b).
-    if (applying_ || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+    if (openEditCount_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -250,10 +256,10 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
         if (auto entered = CheckStructuralEntry(); !entered) {
             return entered;
         }
+    } else if (applying_ || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
     } else if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
-    } else if (applying_) {
-        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     Transaction& transaction = *Open();
@@ -289,9 +295,13 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
 
     added.Finish();
     // World는 이미 바뀌었다 — Transaction이 끝나기 전에 문서 revision이 오르게 알린다(18.7절).
+    // 진입점이 돌아가기 전이므로 통지 동안 Begin·End·Cancel·구조 진입은 Busy다(구독자가 방금 한
+    // 변경을 되돌려 진입점이 거짓 성공을 내지 않게).
     if (added.ChangesContent()) {
+        ++recordNotifying_;
         Emit(TransactionEventKind::StepRecorded, transaction.Id(), transaction.Title(), {}, {},
              true);
+        --recordNotifying_;
     }
 
     return Result<void>::Success();
@@ -1150,7 +1160,7 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (applying_ || registry_.IsApplyingUndo()) {
+    if (applying_ || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -1296,7 +1306,7 @@ void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
 }
 
 Result<void> TransactionHistory::End(uint64 id) noexcept {
-    if (applying_) {
+    if (applying_ || recordNotifying_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1340,7 +1350,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
 }
 
 Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
-    if (applying_) {
+    if (applying_ || recordNotifying_ > 0) {
         return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
@@ -1734,8 +1744,9 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
         }
 
         const bool valuesWritten = result.Value().written + result.Value().partial > 0;
+        // 값 쓰기는 contentChanged에 넣지 않는다 — 문서가 OnUndoApplied에서 자기 대상만 세어
+        // 올린다(18.7절 — 대상 없는 통지가 Registry를 나눠 쓰는 모든 문서를 올리지 않게).
         wrote = wrote || valuesWritten;
-        contentApplied_ = contentApplied_ || valuesWritten;
         Merge(applied.objects, result.Value());
         // 기록기가 대상별 결과를 받지 못하면 어느 대상이 쓰였는지 모른다 — 교환 상태가 어긋나므로
         // 계약 위반이다(관찰자 목록은 진입에서 확인했다).

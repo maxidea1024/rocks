@@ -34,8 +34,12 @@ using namespace rocks;
 
 namespace world_document_tests_file {
 
+using editor::AddComponentRecorded;
 using editor::AnyRevision;
+using editor::AttachRecorded;
 using editor::DestroyActorsRecorded;
+using editor::DestroyComponentsRecorded;
+using editor::DetachRecorded;
 using editor::DocumentId;
 using editor::DocumentListener;
 using editor::EditDocument;
@@ -261,6 +265,72 @@ public:
 
     SelectionSet* selection = nullptr;
     ErrorCode result = ErrorCode::None;
+};
+
+// StepRecorded를 받는 동안 기록부를 바꿔 본다(진입점이 돌아가기 전 — 모두 Busy여야 한다).
+class RecordedMutator final : public TransactionListener {
+public:
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override {
+        if (event.kind != TransactionEventKind::StepRecorded || history == nullptr) {
+            return;
+        }
+
+        TransactionHistory& owner = *history;
+        history = nullptr;
+        auto canceled = owner.Cancel(event.id);
+        cancel = canceled ? ErrorCode::None : canceled.Error();
+        auto ended = owner.End(event.id);
+        end = ended ? ErrorCode::None : ended.Error();
+        auto begun = owner.Begin("Nested", {});
+        begin = begun ? ErrorCode::None : begun.Error();
+        auto spawned = SpawnActorRecorded<DocActor>(owner, *world);
+        spawn = spawned ? ErrorCode::None : spawned.Error();
+    }
+
+    TransactionHistory* history = nullptr;
+    World* world = nullptr;
+    ErrorCode cancel = ErrorCode::None;
+    ErrorCode end = ErrorCode::None;
+    ErrorCode begin = ErrorCode::None;
+    ErrorCode spawn = ErrorCode::None;
+};
+
+// revision 통지 안에서 구조 진입점을 불러 본다(undo 적용 중이면 Busy여야 한다).
+class RevisionSpawner final : public DocumentListener {
+public:
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override {
+        (void)document;
+        (void)revision;
+        if (history == nullptr) {
+            return;
+        }
+
+        TransactionHistory& owner = *history;
+        history = nullptr;
+        auto spawned = SpawnActorRecorded<DocActor>(owner, *world);
+        spawn = spawned ? ErrorCode::None : spawned.Error();
+    }
+
+    TransactionHistory* history = nullptr;
+    World* world = nullptr;
+    ErrorCode spawn = ErrorCode::None;
+};
+
+// revision 통지 안에서 자신과 다음 구독자를 뗀다.
+class RevisionRemover final : public DocumentListener {
+public:
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override {
+        (void)revision;
+        ++count;
+        EditDocument& owner = const_cast<EditDocument&>(document);
+        owner.RemoveListener(*this);
+        if (next != nullptr) {
+            owner.RemoveListener(*next);
+        }
+    }
+
+    usize count = 0;
+    DocumentListener* next = nullptr;
 };
 
 bool SelectionIs(const SelectionSet& selection,
@@ -682,6 +752,312 @@ TEST(Selection_DeleteUndoRestoresSelection) {
         CHECK(!fixture.document->Contains(a.Value()));
         CHECK(SelectionIs(selection, {c.Value()}));
     }
+}
+
+// Cancel은 내용 단계를 되돌렸을 때만 contentChanged가 참이고 revision이 오른다(구조 단계 기록과
+// Cancel 모두). 내용이 아닌 단계만 담은 Cancel·확정 기록 없는 End는 거짓이다. 값 단계와 내용이 아닌
+// 단계가 섞인 Transaction의 undo는 통지가 거짓이어도(값 쓰기는 문서가 OnUndoApplied로 센다)
+// revision이 한 번 오른다.
+TEST(WorldDocument_CancelAndEmptyEnd) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    WorldDocument& document = *fixture.document;
+    TransactionHistory& history = fixture.History();
+    ContentProbe events;
+    REQUIRE(history.AddListener(events));
+    RevisionProbe probe;
+    REQUIRE(document.AddListener(probe));
+
+    // 내용이 아닌 단계만 담은 Cancel.
+    uint64 seen = document.Revision();
+    {
+        TransactionScope scope(history, "Select");
+        auto made = UniquePtr<MarkerStep>::TryMake(fixture.allocator);
+        REQUIRE(made);
+        UniquePtr<StructuralStep> step = Move(made.Value());
+        REQUIRE(history.RecordStructural(step));
+        REQUIRE(scope.Cancel());
+    }
+
+    CHECK(events.kind == TransactionEventKind::Canceled && !events.content);
+    CHECK(document.Revision() == seen);
+
+    // 구조 생성 Cancel — 기록 때 한 번, Cancel 때 한 번 오른다.
+    ObjectHandle actor{};
+    {
+        TransactionScope scope(history, "Spawn");
+        auto spawned = SpawnActorRecorded<DocActor>(history, world);
+        REQUIRE(spawned);
+        actor = spawned.Value();
+        CHECK(document.Revision() == seen + 1);
+        REQUIRE(scope.Cancel());
+    }
+
+    CHECK(events.kind == TransactionEventKind::Canceled && events.content);
+    CHECK(document.Revision() == seen + 2);
+    CHECK(!document.Contains(actor));
+    CHECK(history.UndoCount() == 0);
+
+    // 확정 기록 없는 End.
+    seen = document.Revision();
+    {
+        TransactionScope scope(history, "Nothing");
+    }
+
+    CHECK(events.kind == TransactionEventKind::Canceled && !events.content);
+    CHECK(document.Revision() == seen);
+
+    // 값 단계 + 내용이 아닌 단계 undo.
+    auto target = world.SpawnActor<DocActor>();
+    REQUIRE(target);
+    auto added = world.AddComponent<ReferenceProbeComponent>(target.Value());
+    REQUIRE(added);
+    {
+        TransactionScope scope(history, "Mixed");
+        REQUIRE(fixture.EditPoint(added.Value(), target.Value()));
+        auto made = UniquePtr<MarkerStep>::TryMake(fixture.allocator);
+        REQUIRE(made);
+        UniquePtr<StructuralStep> step = Move(made.Value());
+        REQUIRE(history.RecordStructural(step));
+    }
+
+    seen = document.Revision();
+    const usize notified = probe.count;
+    REQUIRE(history.Undo());
+    CHECK(events.kind == TransactionEventKind::UndoApplied && !events.content);
+    CHECK(document.Revision() == seen + 1);
+    CHECK(probe.count == notified + 1);
+    document.RemoveListener(probe);
+    history.RemoveListener(events);
+}
+
+// 열린 Transaction 없는 구조 진입점은 모두 revision을 올린다(Unrecorded — AddComponent·Attach·
+// Detach·Component 삭제·Actor 삭제). 이미 그 상태인 Attach·부모 없는 Detach는 올리지 않는다.
+TEST(WorldDocument_UnrecordedEntryPoints) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    WorldDocument& document = *fixture.document;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<DocActor>();
+    REQUIRE(actor);
+    auto parent = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(parent);
+
+    uint64 seen = document.Revision();
+    auto child = AddComponentRecorded<SceneComponent>(history, world, actor.Value());
+    REQUIRE(child);
+    CHECK(document.Revision() == seen + 1);
+
+    seen = document.Revision();
+    REQUIRE(AttachRecorded(history, world, child.Value(), parent.Value()));
+    CHECK(document.Revision() == seen + 1);
+    seen = document.Revision();
+    REQUIRE(AttachRecorded(history, world, child.Value(), parent.Value()));
+    CHECK(document.Revision() == seen);
+
+    REQUIRE(DetachRecorded(history, world, child.Value()));
+    CHECK(document.Revision() == seen + 1);
+    seen = document.Revision();
+    REQUIRE(DetachRecorded(history, world, child.Value()));
+    CHECK(document.Revision() == seen);
+
+    const ObjectHandle components[] = {child.Value()};
+    REQUIRE(DestroyComponentsRecorded(history, world, components));
+    CHECK(document.Revision() == seen + 1);
+
+    seen = document.Revision();
+    const ObjectHandle actors[] = {actor.Value()};
+    REQUIRE(DestroyActorsRecorded(history, world, actors));
+    CHECK(document.Revision() == seen + 1);
+    CHECK(history.UndoCount() == 0);
+}
+
+// StepRecorded 통지 동안 Begin·End·Cancel·구조 진입은 Busy다(구독자가 방금 기록한 변경을 되돌리지
+// 못한다 — 진입점의 성공이 참이다). undo 적용 도중 부른 구조 진입점은 열린 Transaction이 없어도
+// Busy다(기록 없이 World를 바꾸지 않는다).
+TEST(WorldDocument_EntryBusyWhileNotifyingOrApplying) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    WorldDocument& document = *fixture.document;
+    TransactionHistory& history = fixture.History();
+    RecordedMutator mutator;
+    mutator.history = &history;
+    mutator.world = &world;
+    REQUIRE(history.AddListener(mutator));
+    ObjectHandle actor{};
+    {
+        TransactionScope scope(history, "Spawn");
+        auto spawned = SpawnActorRecorded<DocActor>(history, world);
+        REQUIRE(spawned);
+        actor = spawned.Value();
+    }
+
+    CHECK(mutator.history == nullptr);
+    CHECK(mutator.cancel == ErrorCode::Busy);
+    CHECK(mutator.end == ErrorCode::Busy);
+    CHECK(mutator.begin == ErrorCode::Busy);
+    CHECK(mutator.spawn == ErrorCode::Busy);
+    CHECK(document.Contains(actor));
+    CHECK(history.UndoCount() == 1);
+    history.RemoveListener(mutator);
+
+    // 값 undo 적용 중(OnUndoApplied → revision 통지) 구조 진입.
+    auto added = world.AddComponent<ReferenceProbeComponent>(actor);
+    REQUIRE(added);
+    {
+        TransactionScope scope(history, "Point");
+        REQUIRE(fixture.EditPoint(added.Value(), actor));
+    }
+
+    RevisionSpawner spawner;
+    spawner.history = &history;
+    spawner.world = &world;
+    REQUIRE(document.AddListener(spawner));
+    REQUIRE(history.Undo());
+    CHECK(spawner.history == nullptr);
+    CHECK(spawner.spawn == ErrorCode::Busy);
+    document.RemoveListener(spawner);
+}
+
+// revision 통지 안에서 구독자를 떼면 이번 발행에서 뗀 뒤 구독자는 받지 않고 다음 발행부터 빠진다.
+TEST(WorldDocument_ListenerRemovedDuringNotify) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    WorldDocument& document = *fixture.document;
+    TransactionHistory& history = fixture.History();
+    RevisionRemover remover;
+    RevisionProbe after;
+    remover.next = &after;
+    REQUIRE(document.AddListener(remover));
+    REQUIRE(document.AddListener(after));
+    REQUIRE(SpawnActorRecorded<DocActor>(history, *fixture.world));
+    CHECK(remover.count == 1);
+    CHECK(after.count == 0);
+    REQUIRE(SpawnActorRecorded<DocActor>(history, *fixture.world));
+    CHECK(remover.count == 1);
+    CHECK(after.count == 0);
+    REQUIRE(document.AddListener(after));
+    REQUIRE(SpawnActorRecorded<DocActor>(history, *fixture.world));
+    CHECK(after.count == 1);
+    document.RemoveListener(after);
+}
+
+// Cancel은 합친 선택 단계를 앞 목록으로 되돌리고 cause Undo로 한 번 알린다. 합친 뒤 앞·뒤 목록이
+// 같아지면 선택은 그대로이고 기록은 남되 적용해도 통지가 없다. redo의 뒤 목록에 살아 있지 않은
+// handle이 있으면 건너뛴다.
+TEST(Selection_CancelAndMergedNoop) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto b = world.SpawnActor<DocActor>();
+    REQUIRE(a && b);
+    const ObjectHandle pickA[] = {a.Value()};
+    const ObjectHandle pickB[] = {b.Value()};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pickA}));
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+
+    // 합친 단계의 Cancel.
+    {
+        TransactionScope scope(history, "Select");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+        REQUIRE(selection.Apply({SelectionMode::Add, pickA}));
+        CHECK(SelectionIs(selection, {b.Value(), a.Value()}));
+        const usize before = probe.count;
+        REQUIRE(scope.Cancel());
+        CHECK(probe.count == before + 1);
+        CHECK(probe.last.cause == SelectionCause::Undo);
+    }
+
+    CHECK(SelectionIs(selection, {a.Value()}));
+    CHECK(history.UndoCount() == 0);
+
+    // 합친 뒤 같아진 단계.
+    {
+        TransactionScope scope(history, "Select Back");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickA}));
+    }
+
+    CHECK(SelectionIs(selection, {a.Value()}));
+    CHECK(history.UndoCount() == 1);
+    usize notified = probe.count;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(probe.count == notified);
+    REQUIRE(history.Redo());
+    CHECK(probe.count == notified);
+
+    // redo의 뒤 목록에 사라진 handle.
+    {
+        TransactionScope scope(history, "Select B");
+        REQUIRE(selection.Apply({SelectionMode::Replace, pickB}));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(SelectionIs(selection, {a.Value()}));
+    REQUIRE(world.DestroyActor(b.Value()));
+    REQUIRE(history.Redo());
+    CHECK(selection.Count() == 0);
+    selection.RemoveListener(probe);
+}
+
+// 살아 있지 않은 handle은 넣는 경우만 skipped로 센다(Remove·Toggle의 빼는 쪽은 세지 않는다).
+// 진입점을 직접 불러 지운 객체(기록 없는 삭제)와 undo가 없앤 객체는 cause Prune으로 선택에서
+// 빠진다.
+TEST(Selection_SkippedAndPruneFromHistory) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    SelectionSet& selection = fixture.document->Selection();
+    auto a = world.SpawnActor<DocActor>();
+    auto dead = world.SpawnActor<DocActor>();
+    REQUIRE(a && dead);
+    REQUIRE(world.DestroyActor(dead.Value()));
+    const ObjectHandle withDead[] = {a.Value(), dead.Value()};
+    auto added = selection.Apply({SelectionMode::Add, withDead});
+    REQUIRE(added);
+    CHECK(added.Value().added == 1 && added.Value().skipped == 1);
+    const ObjectHandle onlyDead[] = {dead.Value()};
+    auto removed = selection.Apply({SelectionMode::Remove, onlyDead});
+    REQUIRE(removed);
+    CHECK(removed.Value().removed == 0 && removed.Value().skipped == 0);
+    auto toggled = selection.Apply({SelectionMode::Toggle, onlyDead});
+    REQUIRE(toggled);
+    CHECK(toggled.Value().added == 0 && toggled.Value().skipped == 1);
+    CHECK(SelectionIs(selection, {a.Value()}));
+
+    // 기록 없는 삭제(Unrecorded).
+    SelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+    const ObjectHandle actors[] = {a.Value()};
+    REQUIRE(DestroyActorsRecorded(history, world, actors));
+    CHECK(selection.Count() == 0);
+    CHECK(probe.count == 1 && probe.last.cause == SelectionCause::Prune);
+
+    // undo가 없앤 생성.
+    ObjectHandle spawned{};
+    {
+        TransactionScope scope(history, "Spawn");
+        auto made = SpawnActorRecorded<DocActor>(history, world);
+        REQUIRE(made);
+        spawned = made.Value();
+    }
+
+    const ObjectHandle pickSpawned[] = {spawned};
+    REQUIRE(selection.Apply({SelectionMode::Replace, pickSpawned}));
+    const usize before = probe.count;
+    REQUIRE(history.Undo());
+    CHECK(selection.Count() == 0);
+    CHECK(probe.count == before + 1 && probe.last.cause == SelectionCause::Prune);
+    selection.RemoveListener(probe);
 }
 
 } // namespace world_document_tests_file

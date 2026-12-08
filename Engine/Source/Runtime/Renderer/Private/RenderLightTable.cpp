@@ -266,6 +266,12 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||
             !IsNonNegative(sky.color) || !IsNonNegative(sky.lowerHemisphereColor)) {
             Violation("sky light", RenderLightId{}, "sky light color is not finite or negative");
+        } else if (!IsFinite(sky.capturePosition) ||
+                   !(sky.lowerHemisphereCoverage == sky.lowerHemisphereCoverage) ||
+                   sky.cubemapResolution == 0) {
+            Violation("sky light", RenderLightId{},
+                      "sky light capture position, lower hemisphere coverage or cubemap "
+                      "resolution is invalid");
         } else {
             skyLight_ = sky;
         }

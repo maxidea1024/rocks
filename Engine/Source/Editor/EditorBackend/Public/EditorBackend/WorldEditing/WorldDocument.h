@@ -19,8 +19,9 @@ public:
     ~WorldDocument() override;
 
     // RegistryEditing을 시작하고(관찰자 목록을 World Registry에 건다) 문서 구독을 건다. 오류:
-    // RegistryEditing::Start·EditDocument::Start의 오류.
-    Result<void> Start() noexcept;
+    // RegistryEditing::Start·EditDocument::Start의 오류. 문서 구독에서 실패했으면 다시 부를 수
+    // 있다(RegistryEditing은 시작된 채 둔다).
+    Result<void> Start() noexcept override;
 
     World& GetWorld() const noexcept {
         return world_;
