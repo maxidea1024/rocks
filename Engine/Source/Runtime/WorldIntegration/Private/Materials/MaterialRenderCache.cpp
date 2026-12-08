@@ -171,6 +171,7 @@ uint32 MaterialRenderCache::Update() noexcept {
         if (entry.info.state == MaterialRenderState::WaitingTextures && TexturesSettled(entry)) {
             entry.info.state = MaterialRenderState::Ready;
             entry.info.desc = &entry.storage->desc;
+            entry.info.textureAssets = entry.storage->textureAssets.View();
             ++changed;
         }
     });
@@ -327,6 +328,7 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.state = MaterialRenderState::Failed;
     entry.info.error = error;
     entry.info.desc = nullptr;
+    entry.info.textureAssets = {};
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",

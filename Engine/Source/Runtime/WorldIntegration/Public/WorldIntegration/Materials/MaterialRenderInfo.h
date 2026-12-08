@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
@@ -27,6 +29,10 @@ struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
+    // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은
+    // 수명이다(Ready일 때만). UI 에셋 brush가 칸마다 자기 텍스처 기록을 잇는 데 쓴다(Docs/Design/
+    // UiToolkit 41.16절 6항).
+    Span<const AssetId> textureAssets;
 };
 
 } // namespace rocks
