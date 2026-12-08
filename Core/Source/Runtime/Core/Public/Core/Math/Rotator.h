@@ -90,6 +90,26 @@ struct Rotator {
         return Rotator(NormalizeAxis(pitch), NormalizeAxis(yaw), NormalizeAxis(roll));
     }
 
+    // 각을 [min, max] 각 구간으로 자른다(UE FMath::ClampAngle, Rotator.h:945-963). 구간은 min에서
+    // 양의 방향으로 max까지이고(감김 허용 — min 170, max -170이면 180 근처 20도), 밖의 각은 구간
+    // 가운데에서 짧은 쪽으로 잰 편차의 가까운 끝으로 간다. 결과는 (-180, 180]이다.
+    //   Rotator<double>::ClampAngle(100.0, -89.9, 89.9);  // 89.9
+    //   Rotator<double>::ClampAngle(200.0, 170.0, -170.0); // -170
+    static T ClampAngle(T angleDegrees, T minDegrees, T maxDegrees) noexcept {
+        const T maxDelta = ClampAxis(maxDegrees - minDegrees) * static_cast<T>(0.5);
+        const T rangeCenter = ClampAxis(minDegrees + maxDelta);
+        const T deltaFromCenter = NormalizeAxis(angleDegrees - rangeCenter);
+        if (deltaFromCenter > maxDelta) {
+            return NormalizeAxis(rangeCenter + maxDelta);
+        }
+
+        if (deltaFromCenter < -maxDelta) {
+            return NormalizeAxis(rangeCenter - maxDelta);
+        }
+
+        return NormalizeAxis(angleDegrees);
+    }
+
     // 각 성분을 [0, 360)으로 감은 복사본이다(UE GetDenormalized·Clamp). 회전은 바뀌지 않는다.
     Rotator GetDenormalized() const noexcept {
         return Rotator(ClampAxis(pitch), ClampAxis(yaw), ClampAxis(roll));

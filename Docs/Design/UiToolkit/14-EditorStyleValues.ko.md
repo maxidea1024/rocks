@@ -301,7 +301,7 @@ Variants: `SimpleTableView.Row` even/odd None, selected text ForegroundInverted 
 
 ### 4.12 ToolTip (SCS:508-515; Slate/Private/Widgets/SToolTip.cpp, Public/Widgets/SToolTip.h)
 
-Background RB(Dropdown, 0, DropdownOutline, 1) (square); font Regular 9; default TextMargin 8 (SToolTip.h:30); `ToolTip.BrightBackground` BOX "Old/ToolTip_BrightBackground" 8/64 used for rich tooltips with padding 11 (SToolTip.cpp:75-76).
+Background RB(Dropdown, 0, DropdownOutline, 1) (square); font Regular 9; default TextMargin 8 (SToolTip.h:30); `ToolTip.BrightBackground` BOX "Old/ToolTip_BrightBackground" 8/64 used for rich tooltips with padding 11 (SToolTip.cpp:75-76). Rocks: one tooltip look for every tooltip — RB(Dropdown, 4, DropdownOutline, 1), padding 8, Foreground text; no bright background (user decision 2026-12-08, 9.1 UW4t).
 
 ### 4.13 Docking tabs (SCS:1844-2038)
 

@@ -404,6 +404,10 @@ Result<void> TextLabel::SetLayoutOptions(float width, text::TextAlignment alignm
     return Result<void>::Success();
 }
 
+text::TextWrapPolicy TextLabel::GetWrapPolicy() const noexcept {
+    return policy_;
+}
+
 Result<void> TextLabel::ArrangeForWidth(float width) noexcept {
     if (!math::IsFinite(width) || width < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

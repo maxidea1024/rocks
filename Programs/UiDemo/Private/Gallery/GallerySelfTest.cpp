@@ -4441,7 +4441,7 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return FocusOutlineNotCleared;
     }
 
-    // Tool Tip 행의 첫 버튼("Hover me")에 올리면 지연 뒤 밝은 글자 툴팁이 열린다(UW4t).
+    // Tool Tip 행의 첫 버튼("Hover me")에 올리면 지연 뒤 테마색 둥근 툴팁이 열린다(UW4t 정정).
     Element* tipOwner = nullptr;
     for (usize row = 0; row < widgets->RowCount() && !tipOwner; ++row) {
         const SharedPtr<Element> content = widgets->RowContent(row);
@@ -4474,16 +4474,20 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         cache = app.UpdatePaintCache(viewport, 1);
     }
 
-    bool bright = false;
+    const Vec4 tipRadius{ToolTipCornerRadius, ToolTipCornerRadius, ToolTipCornerRadius,
+                         ToolTipCornerRadius};
+    bool themedTip = false;
     if (cache) {
         for (const PaintBox& box : cache.Value()->List().Boxes()) {
-            bright = bright || (box.roundedBox && box.color == BrightToolTipFill);
+            themedTip =
+                themedTip || (box.roundedBox && box.color == theme.Get(ThemeSlot::Dropdown) &&
+                              box.cornerRadius == tipRadius);
         }
     }
 
     const bool tipOpen = app.IsToolTipOpen(0);
     app.CloseToolTip(0);
-    if (!tipOpen || !bright) {
+    if (!tipOpen || !themedTip) {
         return ToolTipMissing;
     }
 

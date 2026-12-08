@@ -2,7 +2,8 @@
 // 진자(정적 body에 매단 body), 대상 해석(Actor root·소유 Actor·이름·SetConstrainedComponents
 // 덮어쓰기), BreakConstraint, 대상 body 재생성 뒤 다시 묶기, 선형 축 풀기, constraint 컴포넌트
 // 파괴, 늦게 생기는 body, 충돌 끔, 선형 한계 scale, 각 오프셋·각도 읽기, Spawn Transform 순서,
-// frame·setter 검사. World·컴포넌트 공개 API만 쓰므로 Modular 시험에서도 돈다.
+// frame·setter 검사, 끊김 문턱·constraintBroken·GetConstraintForce(CM14b3). World·컴포넌트 공개
+// API만 쓰므로 Modular 시험에서도 돈다.
 #include "PhysicsBodyFixture.h"
 
 #include <Base/InitializerList.h>
@@ -10,6 +11,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Platform/PlatformMath.h>
+#include <World/Physics/ConstraintBreakSettings.generated.h>
 #include <World/Physics/ConstraintDrive.generated.h>
 #include <World/Physics/ConstraintDrives.generated.h>
 #include <World/Physics/ConstraintLimits.generated.h>
@@ -61,6 +63,13 @@ constexpr double SpinTolerance = 2.5;
 constexpr double DegreesPerRevolution = 360.0;
 // 장면이 거부하는 너무 큰 drive 값이다(장면 상한 1e30 위 — PhysicsModule 8.2절).
 constexpr double TooLargeDriveValue = 1.0e31;
+// 매단 상자 무게에 곱한 끊김 문턱이다: 낮은 쪽은 무게로 끊기고 높은 쪽은 견딘다.
+constexpr double WeakBreakFactor = 0.5;
+constexpr double StrongBreakFactor = 3.0;
+// 매단 상자 구속 힘의 무게 대비 허용 오차(비율)와 각 토크 상한(kg·cm²/s²)이다.
+constexpr double ForceRelativeTolerance = 0.05;
+constexpr double TorqueTolerance = 1.0;
+constexpr double GravityAcceleration = 980.0; // cm/s²
 
 bool StartWorld(BodyWorldFixture& fixture) noexcept {
     return fixture.registered && fixture.world && fixture.world->Initialize() &&
@@ -155,6 +164,47 @@ void ConfigureLinearDrive(PhysicsConstraintComponent& value) noexcept {
     CHECK(value.SetLinearPositionDrive(true, true, true));
     CHECK(value.SetLinearVelocityDrive(true, true, true));
     CHECK(value.SetLinearDriveParams(DriveStiffness, DriveDamping, 0.0));
+}
+
+// box 상자를 월드에 묶는 constraint다(상자 중심 — 선형 Locked 기본). configure는 묶기 전에 부른다.
+template <class Configure>
+ObjectHandle HangBox(BodyWorldFixture& fixture, ObjectHandle box, const Vec3d& at,
+                     Configure&& configure) noexcept {
+    World& world = *fixture.world;
+    return SpawnConstraint(fixture, at, [&](PhysicsConstraintComponent& value) noexcept {
+        value.SetConstraintActor1(WeakObjectRef<Actor>(OwnerOf(world, box)));
+        configure(value);
+    });
+}
+
+// 매단 상자의 무게(kg·cm/s²)다.
+double WeightOf(World& world, ObjectHandle box) noexcept {
+    auto mass = world.With<PrimitiveComponent>(
+        box, [](PrimitiveComponent& value) noexcept { return value.GetMass(); });
+    return mass ? static_cast<double>(mass.Value()) * GravityAcceleration : 0.0;
+}
+
+// constraintBroken을 세는 구독이다(인자가 그 컴포넌트인지도 본다).
+bool CountBreaks(World& world, ObjectHandle constraint, int* count) noexcept {
+    bool added = false;
+    (void)WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        added = value.constraintBroken
+                    .TryAddLambda([constraint, count](
+                                      WeakObjectRef<PhysicsConstraintComponent> broken) noexcept {
+                        CHECK(broken.Handle() == constraint);
+                        ++*count;
+                    })
+                    .IsOk();
+    });
+    return added;
+}
+
+bool IsBroken(World& world, ObjectHandle constraint) noexcept {
+    bool broken = false;
+    (void)WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        broken = value.IsBroken();
+    });
+    return broken;
 }
 
 } // namespace
@@ -724,6 +774,289 @@ TEST(PhysicsConstraint_DriveSetterChecks) {
         CHECK(!value.SetLinearDriveParams(TooLargeDriveValue, 0.0, 0.0));
         CHECK(drives.linearX.stiffness == 10.0);
     }));
+}
+
+// 36.7절(CM14b3): UE 기본 끊김 값, 매단 상자의 구속 힘은 위쪽 무게다. 무게보다 낮은 문턱이면
+// 끊겨 떨어지고 constraintBroken이 한 번 나며, 높은 문턱이면 매달린 채다가 문턱을 낮추면 끊긴다.
+// BreakConstraint는 이벤트를 내지 않는다.
+TEST(PhysicsConstraint_BreakThresholdAndForce) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    ObjectHandle boxes[3];
+    Vec3d at[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        at[index] = Vec3d(static_cast<double>(index) * SideOffset, 0.0, HangHeight);
+        boxes[index] = SpawnBox(fixture, at[index]);
+        REQUIRE(!boxes[index].IsNull());
+    }
+
+    const double weight = WeightOf(world, boxes[0]);
+    REQUIRE(weight > 0.0);
+    const ObjectHandle plain =
+        HangBox(fixture, boxes[0], at[0], [](PhysicsConstraintComponent& value) noexcept {
+            const ConstraintBreakSettings& breaking = value.BreakSettings();
+            CHECK(!breaking.linearBreakable && !breaking.angularBreakable);
+            CHECK(breaking.linearThreshold == DefaultConstraintLinearBreakThreshold &&
+                  breaking.angularThreshold == DefaultConstraintAngularBreakThreshold);
+        });
+    // 묶기 전에 둔 문턱은 생성 때 넘어간다.
+    const ObjectHandle weak =
+        HangBox(fixture, boxes[1], at[1], [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetLinearBreakable(true, weight * WeakBreakFactor));
+        });
+    const ObjectHandle strong =
+        HangBox(fixture, boxes[2], at[2], [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetLinearBreakable(true, weight * StrongBreakFactor));
+        });
+    REQUIRE(HasConstraint(world, plain) && HasConstraint(world, weak) &&
+            HasConstraint(world, strong));
+    int breaks[3] = {0, 0, 0};
+    const ObjectHandle constraints[3] = {plain, weak, strong};
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(CountBreaks(world, constraints[index], &breaks[index]));
+    }
+
+    fixture.Step(HoldSteps);
+    CHECK(breaks[0] == 0 && breaks[1] == 1 && breaks[2] == 0);
+    CHECK(!IsBroken(world, plain) && IsBroken(world, weak) && !IsBroken(world, strong));
+    CHECK((LocationOf(fixture, boxes[0]) - at[0]).Length() < HoldTolerance);
+    CHECK(LocationOf(fixture, boxes[1]).z < HangHeight - FreeFallMin);
+    CHECK((LocationOf(fixture, boxes[2]) - at[2]).Length() < HoldTolerance);
+    CHECK(WithConstraint(world, plain, [&](PhysicsConstraintComponent& value) noexcept {
+        Vec3d linear;
+        Vec3d angular;
+        value.GetConstraintForce(linear, angular);
+        CHECK(Near(linear.z, weight, weight * ForceRelativeTolerance));
+        CHECK(Vec3d(linear.x, linear.y, 0.0).Length() < weight * ForceRelativeTolerance);
+        CHECK(angular.Length() < TorqueTolerance);
+    }));
+    // 끊긴 constraint handle은 남고 힘은 끊긴 스텝 값이다.
+    CHECK(WithConstraint(world, weak, [&](PhysicsConstraintComponent& value) noexcept {
+        CHECK(!value.ConstraintHandle().IsNull());
+        Vec3d linear;
+        Vec3d angular;
+        value.GetConstraintForce(linear, angular);
+        CHECK(linear.Length() > weight * WeakBreakFactor);
+    }));
+
+    // 묶은 뒤 문턱을 낮추면(다음 스텝부터, body는 깨우지 않는다) 끊긴다.
+    CHECK(WithConstraint(world, strong, [&](PhysicsConstraintComponent& value) noexcept {
+        CHECK(value.SetLinearBreakable(true, weight * WeakBreakFactor));
+    }));
+    CHECK(WakeBox(world, boxes[2]));
+    fixture.Step(HoldSteps);
+    CHECK(breaks[2] == 1 && IsBroken(world, strong));
+    CHECK(LocationOf(fixture, boxes[2]).z < HangHeight - FreeFallMin);
+
+    // BreakConstraint는 이벤트를 내지 않고, constraint가 없으면 힘은 0이다.
+    CHECK(WithConstraint(world, plain, [&](PhysicsConstraintComponent& value) noexcept {
+        value.BreakConstraint();
+        CHECK(value.IsBroken());
+        Vec3d linear(1.0, 1.0, 1.0);
+        Vec3d angular(1.0, 1.0, 1.0);
+        value.GetConstraintForce(linear, angular);
+        CHECK(linear.Length() == 0.0 && angular.Length() == 0.0);
+    }));
+    fixture.Step(1);
+    CHECK(breaks[0] == 0 && breaks[1] == 1 && breaks[2] == 1);
+}
+
+// 36.7절·36.8절 17항(CM14b3): 물리가 끊은 뒤 setter는 값만 저장하고 성공한다. 대상 body가 다시
+// 만들어져도 다시 묶지 않고, InitComponentConstraint면 끊김을 지우고 다시 묶는다(문턱이 그대로라
+// 다시 끊긴다). 문턱 검사.
+TEST(PhysicsConstraint_BrokenSettersAndRebind) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d at(0.0, 0.0, HangHeight);
+    const ObjectHandle box = SpawnBox(fixture, at);
+    REQUIRE(!box.IsNull());
+    const double weight = WeightOf(world, box);
+    const ObjectHandle constraint =
+        HangBox(fixture, box, at, [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetLinearBreakable(true, weight * WeakBreakFactor));
+        });
+    REQUIRE(HasConstraint(world, constraint));
+    int breaks = 0;
+    REQUIRE(CountBreaks(world, constraint, &breaks));
+    fixture.Step(1);
+    REQUIRE(breaks == 1);
+    CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        CHECK(value.SetLinearZLimit(ConstraintMotion::Limited, LinearLimit));
+        CHECK(value.Limits().linearZ == ConstraintMotion::Limited);
+        CHECK(value.SetLinearDriveParams(10.0, 2.0, 0.0));
+        CHECK(value.Drives().linearX.stiffness == 10.0);
+        CHECK(value.SetAngularBreakable(true, 1.0));
+        CHECK(value.BreakSettings().angularBreakable);
+        value.SetDisableCollision(true);
+        CHECK(value.IsCollisionDisabled());
+        CHECK(value.SetConstraintReferencePosition(ConstraintFrame::Child, Vec3d()));
+        // 문턱 검사: 음수·비유한은 거부하고 값은 그대로다.
+        const double infinity = platform::PlatformMath::Infinity<double>();
+        const float nan = platform::PlatformMath::QuietNaN<float>();
+        CHECK(!value.SetLinearBreakable(true, -1.0));
+        CHECK(!value.SetAngularBreakable(true, infinity));
+        CHECK(!value.SetLinearBreakable(false, nan));
+        CHECK(value.BreakSettings().linearThreshold == weight * WeakBreakFactor);
+        CHECK(value.BreakSettings().angularThreshold == 1.0);
+        // 원래 문턱으로 돌린다(각은 끔).
+        CHECK(value.SetAngularBreakable(false, 1.0));
+        CHECK(value.SetLinearZLimit(ConstraintMotion::Locked, LinearLimit));
+    }));
+
+    CHECK(world.With<PrimitiveComponent>(box, [](PrimitiveComponent& value) noexcept {
+        return value.RecreateSystemStateNow(SystemStateKind::Physics);
+    }));
+    CHECK(!HasConstraint(world, constraint) && IsBroken(world, constraint));
+    fixture.Step(1);
+    CHECK(breaks == 1);
+
+    CHECK(WithConstraint(world, constraint, [](PhysicsConstraintComponent& value) noexcept {
+        value.InitComponentConstraint();
+        CHECK(!value.IsBroken());
+        CHECK(!value.ConstraintHandle().IsNull());
+    }));
+    fixture.Step(1);
+    CHECK(breaks == 2 && IsBroken(world, constraint));
+
+    // Term 뒤에도 물리 끊김은 남는다(36.8절 17항). 끊긴 동안 높인 문턱은 다시 묶을 때 쓰인다 —
+    // SetConstrainedComponents도 끊김을 지운다.
+    CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        value.TermComponentConstraint();
+        CHECK(value.IsBroken() && value.ConstraintHandle().IsNull());
+        CHECK(value.SetLinearBreakable(true, weight * StrongBreakFactor));
+        value.SetConstrainedComponents(box, ObjectHandle{});
+        CHECK(!value.IsBroken() && !value.ConstraintHandle().IsNull());
+    }));
+    CHECK(WakeBox(world, box));
+    fixture.Step(HoldSteps);
+    CHECK(breaks == 2 && !IsBroken(world, constraint));
+}
+
+// 36.7절(CM14b3): constraintBroken을 받는 쪽이 constraint Actor를 지워도 된다.
+TEST(PhysicsConstraint_DestroyInBreakEvent) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d at(0.0, 0.0, HangHeight);
+    const ObjectHandle box = SpawnBox(fixture, at);
+    REQUIRE(!box.IsNull());
+    const double weight = WeightOf(world, box);
+    const ObjectHandle constraint =
+        HangBox(fixture, box, at, [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetLinearBreakable(true, weight * WeakBreakFactor));
+        });
+    REQUIRE(HasConstraint(world, constraint));
+    const ObjectHandle owner = OwnerOf(world, constraint);
+    World* target = &world;
+    int destroyed = 0;
+    CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
+        CHECK(value.constraintBroken
+                  .TryAddLambda([target, owner,
+                                 &destroyed](WeakObjectRef<PhysicsConstraintComponent>) noexcept {
+                      if (target->DestroyActor(owner)) {
+                          ++destroyed;
+                      }
+                  })
+                  .IsOk());
+    }));
+    fixture.Step(HoldSteps);
+    CHECK(destroyed == 1);
+    CHECK(!WithConstraint(world, constraint, [](PhysicsConstraintComponent&) noexcept {}));
+    CHECK(LocationOf(fixture, box).z < HangHeight - FreeFallMin);
+}
+
+// 36.7절(CM14b3): 같은 스텝에 끊긴 두 constraint — 먼저 통지받은 처리기가 아직 통지 전인 다른
+// 컴포넌트의 setter를 불러도 장면 상태로 끊김을 보고 값만 저장해 성공한다.
+TEST(PhysicsConstraint_SetterBeforeBreakNotice) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    ObjectHandle constraints[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        const Vec3d at(static_cast<double>(index) * SideOffset, 0.0, HangHeight);
+        const ObjectHandle box = SpawnBox(fixture, at);
+        REQUIRE(!box.IsNull());
+        const double weight = WeightOf(world, box);
+        constraints[index] =
+            HangBox(fixture, box, at, [&](PhysicsConstraintComponent& value) noexcept {
+                CHECK(value.SetLinearBreakable(true, weight * WeakBreakFactor));
+            });
+        REQUIRE(HasConstraint(world, constraints[index]));
+    }
+
+    World* target = &world;
+    int notices = 0;
+    int stored = 0;
+    for (uint32 index = 0; index < 2; ++index) {
+        const ObjectHandle other = constraints[1 - index];
+        CHECK(WithConstraint(
+            world, constraints[index], [&](PhysicsConstraintComponent& value) noexcept {
+                CHECK(value.constraintBroken
+                          .TryAddLambda([target, other, &notices, &stored](
+                                            WeakObjectRef<PhysicsConstraintComponent>) noexcept {
+                              ++notices;
+                              (void)WithConstraint(
+                                  *target, other, [&](PhysicsConstraintComponent& peer) noexcept {
+                                      CHECK(peer.IsBroken());
+                                      if (peer.SetLinearDriveParams(10.0, 2.0, 0.0) &&
+                                          peer.Drives().linearX.stiffness == 10.0) {
+                                          ++stored;
+                                      }
+                                  });
+                          })
+                          .IsOk());
+            }));
+    }
+
+    fixture.Step(1);
+    CHECK(notices == 2 && stored == 2);
+}
+
+// 36.7절(CM14b3): 각 문턱 — 팔 끝에 매단 상자(각 Locked)의 각 구속 토크는 m·g·팔이고, 그보다 낮은
+// 각 문턱이면 끊긴다.
+TEST(PhysicsConstraint_AngularBreak) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const Vec3d pivot(0.0, 0.0, HangHeight);
+    ObjectHandle boxes[2];
+    ObjectHandle constraints[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        const Vec3d at = pivot + Vec3d(0.0, static_cast<double>(index) * SideOffset, 0.0);
+        boxes[index] = SpawnBox(fixture, at + Vec3d(ArmLength, 0.0, 0.0));
+        REQUIRE(!boxes[index].IsNull());
+        const double torque = WeightOf(world, boxes[index]) * ArmLength;
+        constraints[index] =
+            HangBox(fixture, boxes[index], at, [&](PhysicsConstraintComponent& value) noexcept {
+                ConstraintLimits limits = value.Limits();
+                limits.swing1 = ConstraintMotion::Locked;
+                limits.swing2 = ConstraintMotion::Locked;
+                limits.twist = ConstraintMotion::Locked;
+                CHECK(value.SetConstraintLimits(limits));
+                if (index == 1) {
+                    CHECK(value.SetAngularBreakable(true, torque * WeakBreakFactor));
+                }
+            });
+        REQUIRE(HasConstraint(world, constraints[index]));
+    }
+
+    int breaks[2] = {0, 0};
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(CountBreaks(world, constraints[index], &breaks[index]));
+    }
+
+    fixture.Step(HoldSteps);
+    CHECK(breaks[0] == 0 && breaks[1] == 1);
+    CHECK(WithConstraint(world, constraints[0], [&](PhysicsConstraintComponent& value) noexcept {
+        Vec3d linear;
+        Vec3d angular;
+        value.GetConstraintForce(linear, angular);
+        const double torque = WeightOf(world, boxes[0]) * ArmLength;
+        CHECK(Near(angular.Length(), torque, torque * ForceRelativeTolerance));
+    }));
+    CHECK(LocationOf(fixture, boxes[1]).z < HangHeight - SwingDropMin);
 }
 
 } // namespace physics_constraint_component_tests_file

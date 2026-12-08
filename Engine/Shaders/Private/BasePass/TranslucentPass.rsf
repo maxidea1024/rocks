@@ -21,7 +21,8 @@ float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
-    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface);
+    const float3 surfaceColor =
+        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface);
     const float3 color = surfaceColor * preExposure;
     // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
     float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);

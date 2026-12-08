@@ -86,6 +86,26 @@ public:
         return ignoreMoveInput_ > 0;
     }
 
+    // 시점 입력 무시를 센다(UE SetIgnoreLookInput — Docs/Design/EngineRuntime 37.5절, 이동 입력
+    // 무시와 같은 셈). PlayerController는 Possess할 때 0으로 되돌린다.
+    void SetIgnoreLookInput(bool ignore) noexcept {
+        if (ignore) {
+            ignoreLookInput_ =
+                ignoreLookInput_ < MaxIgnoreLookInput ? ignoreLookInput_ + 1 : ignoreLookInput_;
+        } else if (ignoreLookInput_ > 0) {
+            --ignoreLookInput_;
+        }
+    }
+
+    void ResetIgnoreLookInput() noexcept {
+        ignoreLookInput_ = 0;
+    }
+
+    // 시점 입력 무시 수가 0보다 크다(UE IsLookInputIgnored).
+    virtual bool IsLookInputIgnored() const noexcept {
+        return ignoreLookInput_ > 0;
+    }
+
     // 이 프로세스가 조종하는지다(UE IsLocalController — 네트워크 단계 전에는 늘 참, ERD86).
     virtual bool IsLocalController() const noexcept {
         return true;
@@ -157,6 +177,9 @@ private:
     // 이동 입력 무시 수다(UE IgnoreMoveInput — uint8, 영속하지 않음).
     static constexpr uint8 MaxIgnoreMoveInput = 255;
     ROCKS_NATIVE() uint8 ignoreMoveInput_ = 0;
+    // 시점 입력 무시 수다(UE IgnoreLookInput — uint8, 영속하지 않음).
+    static constexpr uint8 MaxIgnoreLookInput = 255;
+    ROCKS_NATIVE() uint8 ignoreLookInput_ = 0;
 };
 
 // AI용 Controller다(UE AAIController 최소 범위, 20.7절). 기본은 PlayerState를 만들지 않는다(파생

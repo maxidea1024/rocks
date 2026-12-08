@@ -434,6 +434,68 @@ TEST(DefaultSubobject_NewClassSubobjectAppearsOnLoad) {
     CHECK(after.parts == 3 && after.root == after.body);
 }
 
+// 노드 삭제 표지(Docs/Design/Prefab 13.5절 PF4b): 실행 중 더한 부품 노드를 표지하면 소유 목록에
+// null로 남지 않고(선언 subobject 셋만), 선언 subobject 노드를 직접 표지하면 InvalidArgument다.
+TEST(DefaultSubobject_SkipNodesDropsListElement) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<Object> owner = fixture.SpawnOwner();
+    REQUIRE(!owner.Handle().IsNull());
+    auto extra = fixture.registry.NewObject<SubobjectPart>(
+        fixture.access, TypeIdOf<SubobjectPart>(), owner.Handle(), "extra");
+    REQUIRE(extra);
+    {
+        auto view =
+            fixture.registry.ResolveForWrite<SubobjectOwner>(fixture.access, owner.Handle());
+        REQUIRE(view);
+        REQUIRE(fixture.registry.AddReference(fixture.access, owner.Handle(),
+                                              view.Value().Get().Value()->parts,
+                                              extra.Value().Handle()));
+    }
+
+    auto bytes = SaveObjectGraph(allocator, fixture.registry, fixture.access, owner.Handle());
+    REQUIRE(bytes);
+    // 노드 요약으로 더한 부품과 선언 subobject 노드 번호를 찾는다.
+    usize count = 0;
+    usize extraNode = MaxSize;
+    usize declaredNode = MaxSize;
+    {
+        ObjectGraphStage stage(allocator, fixture.registry, fixture.types, fixture.access);
+        ObjectGraphInput input;
+        input.bytes = bytes.Value().View();
+        REQUIRE(stage.Validate(input));
+        count = stage.NodeCount();
+        for (usize node = 1; node < count; ++node) {
+            auto summary = stage.NodeSummary(node);
+            REQUIRE(summary);
+            if (summary.Value().declaredSubobject) {
+                declaredNode = node;
+            } else {
+                extraNode = node;
+            }
+        }
+    }
+
+    REQUIRE(extraNode != MaxSize && declaredNode != MaxSize);
+    Array<uint8> skip(allocator);
+    REQUIRE(skip.TryResize(count));
+    skip[declaredNode] = 1;
+    ObjectGraphLoadOptions options;
+    options.skipNodes = skip.View();
+    CHECK(LoadObjectGraph(allocator, fixture.registry, fixture.types, fixture.access,
+                          bytes.Value().View(), options)
+              .Error() == ErrorCode::InvalidArgument);
+    skip[declaredNode] = 0;
+    skip[extraNode] = 1;
+    auto loaded = LoadObjectGraph(allocator, fixture.registry, fixture.types, fixture.access,
+                                  bytes.Value().View(), options);
+    REQUIRE(loaded);
+    const Fixture::View after = fixture.Read(loaded.Value().Handle());
+    CHECK(after.parts == 3 && fixture.IsClassSubobject(after.lastPart));
+    CHECK(!fixture.registry.FindChild(fixture.access, loaded.Value().Handle(), "extra"));
+}
+
 TEST(DefaultSubobject_CookedBaselineRoundTrip) {
     SystemAllocator allocator;
     Fixture fixture(allocator);

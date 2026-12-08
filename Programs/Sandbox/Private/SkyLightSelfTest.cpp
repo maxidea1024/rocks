@@ -325,8 +325,8 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                 graph.ExportTexture(captured.Value().capture, graphics::ResourceAccess::SrvCompute);
             auto convolved = graph.ExportTexture(captured.Value().convolved,
                                                  graphics::ResourceAccess::SrvCompute);
-            auto irradiance = graph.ExportBuffer(captured.Value().irradiance,
-                                                 graphics::ResourceAccess::SrvCompute);
+            auto irradiance = graph.ExportTexture(captured.Value().irradiance,
+                                                  graphics::ResourceAccess::SrvCompute);
             ok = capture && convolved && irradiance;
             captureHandle = capture ? capture.Value() : render::RenderHandle{};
             convolvedHandle = convolved ? convolved.Value() : render::RenderHandle{};
@@ -350,11 +350,11 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
         ok = ReadCube(rig, captureHandle, desc.size, desc.readMips, out.capture) &&
              ReadCube(rig, convolvedHandle, desc.size, desc.readMips, out.convolved);
         float values[render::SkyIrradianceElementCount * 4];
-        auto buffer = rig.handles.Buffer(irradianceHandle);
-        ok = ok && buffer &&
+        auto irradianceTexture = rig.handles.Texture(irradianceHandle);
+        ok = ok && irradianceTexture &&
              rig.device
-                 .ReadBuffer(buffer.Value(), 0,
-                             Span<uint8>(reinterpret_cast<uint8*>(values), sizeof(values)))
+                 .ReadTexture(irradianceTexture.Value(), 0, 0,
+                              Span<uint8>(reinterpret_cast<uint8*>(values), sizeof(values)))
                  .IsOk();
         for (uint32 index = 0; ok && index < render::SkyIrradianceElementCount; ++index) {
             out.irradiance[index] = Vec4d(values[index * 4], values[index * 4 + 1],

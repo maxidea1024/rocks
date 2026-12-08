@@ -723,7 +723,8 @@ TEST(MaterialDynamicPins_AttributeNodes) {
     CHECK(IsPin(env, aggregatePins.View()[3], "MetallicOut", Out, MaterialPinType::Float1,
                 "Metallic"));
 
-    // 사용자 aggregate(TODO MPQ-MaterialAggregate)의 속성은 타입을 모른다(Any).
+    // 사용자 aggregate의 속성은 스키마가 타입을 모른다(Any — 번역이 칸 형으로 맞춘다, 6.12절 개정
+    // 88).
     aggregate.kind = AggregateKind::UserDefined;
     nodegraph::PinList user(env.allocator);
     REQUIRE(CollectDynamicPins(env, "Material.Aggregate", env.Save(aggregate), fixture, user));

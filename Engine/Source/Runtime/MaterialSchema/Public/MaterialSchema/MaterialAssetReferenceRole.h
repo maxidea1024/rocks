@@ -18,7 +18,9 @@ enum class MaterialAssetReferenceRole : uint8 {
     // 색 커브 atlas(ColorCurveAtlas — Build 의존 행 목록이자 텍스처).
     CurveAtlas = 4,
     // 파라미터 컬렉션(ParameterCollection — Hard, layout).
-    Collection = 5
+    Collection = 5,
+    // 사용자 aggregate(MaterialAggregate — Build 의존, 번역이 칸 배치를 읽는다, 6.12절 개정 88).
+    Aggregate = 6
 };
 
 } // namespace rocks::material

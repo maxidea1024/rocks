@@ -317,7 +317,8 @@ void SearchBox::ApplyBoxStyle() noexcept {
         return;
     }
 
-    // 왼쪽 아이콘 칸(여백 4 + 아이콘 14)과 결과 표시 칸(보일 때)만큼 글자 여백을 넓힌다.
+    // 왼쪽 아이콘 칸(여백 4 + 아이콘 14)과 결과 표시 칸(보일 때)만큼 글자 여백을 넓힌다. 아이콘은
+    // 상자 왼쪽 끝에 붙으므로 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(UE SSearchBox).
     EditableTextBoxStyle style = style_;
     style.padding.x += SearchBoxIconPadding + SearchBoxIconSize;
     if (result_ && resultLabel_) {
@@ -351,10 +352,10 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
         return child.ArrangeIfNeeded(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
     };
     Result<void> arranged = place(*box_, {}, geometry.size);
-    // 돋보기·X는 같은 자리(상자 왼쪽 여백 + 4, 세로 가운데)다.
+    // 돋보기·X는 같은 자리(상자 왼쪽 끝 + 4, 세로 가운데 — 글자 여백 앞 칸, 26.6절)다.
     const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
     const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
-    const Vec2 left{style_.padding.x + SearchBoxIconPadding, top};
+    const Vec2 left{SearchBoxIconPadding, top};
     if (arranged) {
         arranged = place(*glass_, left, icon);
     }

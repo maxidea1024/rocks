@@ -256,6 +256,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     const uint32 readOnly = static_cast<uint32>(FieldFlags::ReadOnly);
     const uint32 required = static_cast<uint32>(FieldFlags::Required);
     const uint32 notify = static_cast<uint32>(FieldFlags::Notify);
+    // 스크립트 읽기 노출 표지다(ScriptRuntime 10장 EI2g — 필드 flags에 실린다).
+    const uint32 scriptRead = static_cast<uint32>(FieldFlags::ScriptReadOnly);
     struct Expected {
         TypeId id;
         TypeId base;
@@ -316,12 +318,13 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(components != nullptr && root != nullptr && enabled != nullptr);
         CHECK(components->value.kind == ValueKind::Array);
         CHECK(components->element.type == ObjectTypeIdOf<Component>());
-        CHECK(components->flags == (readOnly | required));
+        CHECK(components->flags == (readOnly | required | scriptRead));
         CHECK(root->kind == FieldKind::ObjectReference);
         CHECK(root->value.kind == ValueKind::ObjectReference);
         CHECK(root->value.type == ObjectTypeIdOf<SceneComponent>());
-        CHECK(root->flags == readOnly);
-        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == (readOnly | notify));
+        CHECK(root->flags == (readOnly | scriptRead));
+        CHECK(enabled->value.kind == ValueKind::Bool &&
+              enabled->flags == (readOnly | notify | scriptRead));
         componentsId = components->id;
     }
 
@@ -331,7 +334,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(component);
         const FieldSchema* enabled = FindField(component.Value().Schema(), "enabled");
         REQUIRE(enabled != nullptr);
-        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == (readOnly | notify));
+        CHECK(enabled->value.kind == ValueKind::Bool &&
+              enabled->flags == (readOnly | notify | scriptRead));
         enabledId = enabled->id;
     }
 
@@ -344,7 +348,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         CHECK(relative->value.kind == ValueKind::Struct);
         CHECK(relative->value.type == GeneratedType<Transform>::Id());
         // ReadOnly 통지 필드다(setter가 쓰기를 받는다 — WorldEditing 3.1절).
-        CHECK(relative->flags == (readOnly | static_cast<uint32>(FieldFlags::Notify)));
+        CHECK(relative->flags == (readOnly | notify | scriptRead));
         CHECK(enabled->id == enabledId);
     }
 

@@ -118,6 +118,11 @@ StringView LoweringTypeName(IrType type) noexcept {
         return "Substrate";
     }
 
+    // 사용자 aggregate의 이름은 값마다 다르다(쓰는 곳이 AggregateTypeName으로 그 이름을 쓴다).
+    if (type.scalar == IrScalar::Aggregate) {
+        return "Aggregate";
+    }
+
     if (type.components < 1 || type.components > MaxIrComponents) {
         return "unknown";
     }
@@ -127,6 +132,7 @@ StringView LoweringTypeName(IrType type) noexcept {
     case IrScalar::Texture:
     case IrScalar::Surface:
     case IrScalar::Attributes:
+    case IrScalar::Aggregate:
         // 위에서 돌려준다.
         break;
     case IrScalar::Float:
@@ -1314,6 +1320,7 @@ Result<IrValueId> LoweringFilled(IrBuilder& builder, IrType type, int32 value) n
     case IrScalar::Texture:
     case IrScalar::Surface:
     case IrScalar::Attributes:
+    case IrScalar::Aggregate:
         // 텍스처는 수 값이 아니다(6.10절 MS2c3 — 이 경로에 오지 않는다).
         break;
     case IrScalar::Float: {
@@ -1360,11 +1367,14 @@ Result<IrValueId> LoweringContext::RejectTexture(IrValueId value, bool& rejected
         return Result<IrValueId>::Success(value);
     }
 
-    if (auto reported = TypeError(TypeOf(value).IsSurface()
-                                      ? StringView("Surface values are not accepted here")
-                                      : StringView("Texture values are not accepted here"),
-                                  TypeOf(value), TypeOf(value));
-        !reported) {
+    StringView message = "Texture values are not accepted here";
+    if (TypeOf(value).IsSurface()) {
+        message = "Surface values are not accepted here";
+    } else if (TypeOf(value).IsAggregate()) {
+        message = "Material aggregate value cannot be used here";
+    }
+
+    if (auto reported = TypeError(message, TypeOf(value), TypeOf(value)); !reported) {
         return Result<IrValueId>::Failure(reported.Error());
     }
 
@@ -1552,6 +1562,8 @@ Result<IrValueId> LoweringContext::CoerceTo(IrValueId value, IrType target,
 
         problem = source.IsSurface() || target.IsSurface()
                       ? StringView("Surface value cannot be used here")
+                  : source.IsAggregate() || target.IsAggregate()
+                      ? StringView("Material aggregate value cannot be used here")
                       : StringView("Texture value cannot be used here");
     } else if (source.IsMatrix() || target.IsMatrix()) {
         problem = "Matrix value cannot be used here";
@@ -1816,6 +1828,10 @@ Result<IrValueId> LoweringContext::Select(IrValueId condition, IrValueId whenTru
         return SelectAttributes(condition, whenTrue, whenFalse, false);
     }
 
+    if (TypeOf(whenTrue).IsAggregate() || TypeOf(whenFalse).IsAggregate()) {
+        return SelectAggregates(condition, whenTrue, whenFalse, false);
+    }
+
     const IrValueId branches[] = {whenTrue, whenFalse};
     auto common = CommonType(Span<const IrValueId>(branches, 2), NumberRule::Equality);
     if (!common || !common.Value()) {
@@ -1862,6 +1878,10 @@ Result<IrValueId> LoweringContext::Branch(IrValueId condition, IrValueId whenTru
 
     if (TypeOf(whenTrue).IsAttributes() && TypeOf(whenFalse).IsAttributes()) {
         return SelectAttributes(condition, whenTrue, whenFalse, true);
+    }
+
+    if (TypeOf(whenTrue).IsAggregate() || TypeOf(whenFalse).IsAggregate()) {
+        return SelectAggregates(condition, whenTrue, whenFalse, true);
     }
 
     const IrType conditionType = TypeOf(condition);

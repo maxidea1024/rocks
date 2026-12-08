@@ -1440,6 +1440,10 @@ constexpr LoweringEntry SurfaceEntries[] = {
 
 } // namespace
 
+Result<IrValueId> ShadingModelPresetConstant(LoweringContext& context, int64 preset) noexcept {
+    return PresetConstant(context, preset);
+}
+
 Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
                                                Span<const AttributeEntry> entries,
                                                ShadingModelPreset fallback) noexcept {
