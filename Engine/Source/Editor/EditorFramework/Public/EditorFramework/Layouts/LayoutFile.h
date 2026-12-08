@@ -28,7 +28,7 @@ enum class LayoutRestoreState : uint8 {
     // 저장 배치의 판·형식이 다르다(Info — 다음 저장이 덮어쓴다).
     VersionChanged,
     // 손상이거나 모르는 패널 ID라 거부했다(Warning — 다음 저장 전에 원본을 <name>.rejected.json으로
-    // 남긴다).
+    // 남긴다). 저장 배치가 여는 패널을 만들지 못한 실패도 거부다.
     Rejected,
     // 있던 파일을 읽지 못했다(Error — 이 객체는 그 파일을 덮어쓰지 않는다).
     Unreadable
@@ -61,15 +61,23 @@ public:
     static bool IsValidName(StringView name) noexcept;
 
     // 저장 배치를 읽어 area에 적용한다(먼저 area에 패널을 등록하고 기본 배치를 연다). 결과 상태는
-    // LayoutRestoreState다. 두 번 부르면 앞의 판정(거부 원본·읽기 실패)을 버리고 다시 판정한다.
-    // 오류: 빈 directory·이름 규칙 위반 InvalidArgument(계약 위반 — Error), 독 영역이 탭을 만드는
-    // 중이면 Busy, 할당 실패 OutOfMemory.
+    // LayoutRestoreState다(그 밖의 복원 실패는 모두 Rejected — 저장 파일이 시작을 막지 않는다). 두
+    // 번 부르면 앞의 판정(거부 원본·읽기 실패)을 버리고 다시 판정한다. 오류: 빈 directory·이름 규칙
+    // 위반 InvalidArgument(계약 위반 — Error), 독 영역이 탭을 만드는 중이면 Busy, 할당 실패
+    // OutOfMemory.
     Result<LayoutRestoreState> Restore(ui::DockManager& area) noexcept;
 
-    // area의 배치를 원자적으로 쓴다. 거부한 원본이 있으면 먼저 <name>.rejected.json으로 남긴다.
+    // area의 배치를 원자적으로 쓴다. 거부한 원본이 있으면 먼저 <name>.rejected.json으로 남긴다(거부
+    // 원본은 하나만 둔다 — 앞서 남긴 것을 덮는다).
     // 오류: 빈 directory·이름 규칙 위반 InvalidArgument, 읽지 못한 파일이면 Unsupported(처음 한 번
     // Error), 거부 원본을 남기지 못하면 그 오류(저장하지 않는다), 배치 직렬화·쓰기 오류는 그 오류.
     Result<void> Save(const ui::DockManager& area) noexcept;
+
+    // 있던 파일을 읽지 못해 저장이 막혔는지다(Restore가 Unreadable — 종료 저장은 건너뛰고 메뉴는
+    // 끈다, Docs/Design/RocksStrata 20.4절).
+    bool IsSaveBlocked() const noexcept {
+        return unreadable_;
+    }
 
     StringView Name() const noexcept {
         return name_;

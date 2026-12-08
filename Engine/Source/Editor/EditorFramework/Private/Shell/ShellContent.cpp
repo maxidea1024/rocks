@@ -261,7 +261,7 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
                          }
                      }),
                      .canExecute = Delegate<bool()>::CreateLambda(
-                         [layouts]() noexcept { return layouts->IsPersistent(); }),
+                         [layouts]() noexcept { return layouts->CanSave(); }),
                      .toolTip = Text::FromValue(strings->Get(ShellText::WindowSaveLayoutToolTip))});
                 menu.AddEntry(Text::FromValue(strings->Get(ShellText::WindowResetLayout)),
                               {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {

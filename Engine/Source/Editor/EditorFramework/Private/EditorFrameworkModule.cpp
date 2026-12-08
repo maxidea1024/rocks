@@ -316,8 +316,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     }
 
     // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
-    // 실패 원인은 LayoutFile이 남긴다.
-    if (layout.IsPersistent()) {
+    // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
+    // 의도다 — 원인은 복원 때 Error로 남았다).
+    if (layout.CanSave()) {
         if (auto saved = layout.Save(); !saved) {
             return ExitCode(ShellExit::LayoutSaveFailed);
         }

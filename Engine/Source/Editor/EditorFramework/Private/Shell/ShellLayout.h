@@ -34,11 +34,17 @@ public:
     // 사용자 폴더(UserDataDirectory + /RocksStrata/Config/Layouts)로 저장을 켠다. 뿌리를 얻지
     // 못하면 Error를 남기고 꺼진 채 둔다(창은 기본 배치로 연다). 오류: 할당 실패.
     Result<void> EnableUserFile() noexcept;
-    // 저장을 directory(시험용)로 켠다. 오류: 할당 실패.
+    // 저장을 directory(시험용)로 켠다. 한 번만 부른다(이미 켰으면 InvalidArgument — 쥔 파일이 폴더
+    // 문자열을 가리킨다). 오류: 할당 실패.
     Result<void> EnableFile(StringView directory) noexcept;
 
     bool IsPersistent() const noexcept {
         return file_ != nullptr;
+    }
+
+    // 저장할 수 있는지다(켜져 있고 읽지 못한 파일로 막히지 않음 — Save Layout 메뉴·종료 저장).
+    bool CanSave() const noexcept {
+        return file_ != nullptr && !file_->IsSaveBlocked();
     }
 
     // 지금 배치를 기본 배치 사본으로 떠 둔다(기본 패널을 연 뒤 — Reset이 쓴다). 오류: 직렬화 오류.

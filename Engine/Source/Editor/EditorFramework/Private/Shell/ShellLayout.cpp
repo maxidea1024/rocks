@@ -41,6 +41,11 @@ Result<void> ShellLayout::EnableUserFile() noexcept {
 }
 
 Result<void> ShellLayout::EnableFile(StringView directory) noexcept {
+    if (file_) {
+        Log::Error(LogEditorFramework, "The shell layout file was enabled twice");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto assigned = directory_.TryAssign(directory); !assigned) {
         return assigned;
     }
