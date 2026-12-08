@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 10(2026-12-08 — ST4e4 a·b·c 분할, `WriteCopy`·`OpenFromCopy` 상세). 개정 9(ST4e3 리뷰).
+상태: 개정 11(2026-12-08 — ST4e4a 리뷰 반영, ST4e4b `AutosaveService` 구현 세부). 개정 10(ST4e4 a·b·c 분할).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -202,12 +202,38 @@ protected:
 - 사본을 쓰거나 지울 때마다 임시 파일 → 교체로 다시 쓴다. 정상 종료(`Shutdown(clean)`)는 `restoreEnabled: false`로 쓴다.
 - 패키지를 저장하거나 버리고 닫으면 그 항목과 사본을 지운다.
 
+**ST4e4b 구현 세부**
+- 파일: `EditorBackend/Documents/AutosaveSettings.h`(설정·기본값 상수), `AutosaveParticipant.h`(참여자 인터페이스), `AutosaveService.h`. 시각은 `DateTime`(UTC)이고 셸이 `Tick(now)`·`NoteInteraction(now)`에 넘긴다(시계 주입 — 시험은 시각을 넘긴다).
+- 생성: `AutosaveService(allocator, set, files, layout, settings)`. 사본 디렉터리는 `layout.SavedDirectory()/Autosaves`, 표는 그 안 `PackageRestoreData.json`이다. `Start(now)`가 첫 마감을 `now + intervalSeconds`로 둔다(표는 쓰지 않는다 — 시작 복구는 ST4e4c가 먼저 읽는다).
+- 참여자 `AutosaveParticipant`: `AutosaveBlocked()`(열린 Transaction·끝나지 않은 끌기·기록부 적용·통지 중이면 참), `OwnsLevel(id)`·`WriteLevelCopy(id, path, failure)`(World 문서가 레벨 패키지를 `SaveLevel` 사본 모드로 쓴다 — ST4e5). `AssetEditing`이 참여자다(`AutosaveParticipant& Autosave()` — 기록부 `CheckIdle` 실패 또는 문서 끌기). `AddParticipant`·`RemoveParticipant`(중복 `InvalidArgument`, 없는 것 무시).
+- 대상 고르기(Tick의 쓰기 단계): 집합의 열린 패키지 중 dirty이고 마지막 사본 뒤 세대가 다른 것. 읽기 전용·미해결 import 패키지는 빼고 패키지마다 처음 한 번만 Info 로그(주기마다 같은 경고 없음). 어느 참여자가 `OwnsLevel`이면 레벨(`levels` 설정, 그 참여자가 쓴다), 아니면 에셋(`assets` 설정, `EditorPackageSet::WriteCopy`).
+- 사본 경로: `<Saved>/Autosaves<논리 경로>.rasset`(저장된 패키지는 `layout.TryMakeLogicalPath(mount, fileName)`, 새 패키지는 `logicalPath` — `/Game/Hero` → `Autosaves/Game/Hero.rasset`). 같은 패키지의 경로가 바뀌었으면(Relocate) 새 사본을 쓴 뒤 옛 사본을 지운다.
+- 항목(메모리 표, id 순): id, 사본 세대, 논리 경로, 사본 상대 경로(`Autosaves/...`), 원래 파일 지문(새 패키지는 없음 — `OpenFromCopy`의 original), `savedAt`(Tick의 now). 이어받은 항목(`carried` — ST4e4c가 지난 세션 표에서 남긴 것)은 열린 패키지와 묶지 않는다.
+- `Tick(now) → Result<AutosaveTickResult>`(`state`·`written`·`failed`):
+  1. 정리(늘 — 미룸과 관계없다): 이어받지 않은 항목 중 패키지가 닫혔거나 dirty가 아니면(저장·깨끗한 상태로 undo) 사본을 지우고 항목을 뺀다. 바뀌었으면 표를 다시 쓴다.
+  2. `enabled` 거짓 `Disabled`, 마감 전 `NotDue`.
+  3. 미룸(마감은 그대로 — 다음 Tick에 다시 본다): 셸 표시(`SetShellBusy(true)` — 느린 작업·모달) 또는 참여자 `AutosaveBlocked` `DeferredBusy`, 경고를 띄우지 않았고 `now - 마지막 조작 < interactionDelaySeconds`면 `DeferredInteraction`(`NoteWarningShown()` 뒤에는 조작을 보지 않는다 — UE).
+  4. 쓰기: 대상마다 사본을 쓴다. 성공은 항목 갱신, 실패는 Warning 로그와 `LastFailure`(그 패키지는 다음 주기에 다시 — 항목 그대로). 하나라도 바뀌었으면 표를 다시 쓴다. 다음 마감 = now + interval, 경고 표시를 지운다. 결과 `Ran`.
+- `IsWarningDue(now)`: 켜져 있고 마감 `warningSeconds` 안이다(화면 알림용).
+- `ForgetPackage(id)`: 셸이 저장·버리고 닫기 뒤 바로 부른다(정리 단계를 기다리지 않는다 — 그 항목·사본을 지우고 표를 쓴다, 없으면 아무것도 않는다).
+- 표 쓰기: `JsonWriter`(들여쓰기 2칸) → `WriteFileAtomically`(임시 → 교체). 모양: `{"restoreEnabled": bool, "items": [{"asset": "<guid>", "logicalPath": "/Game/Hero", "autosaveFile": "Autosaves/Game/Hero.rasset", "originalFingerprint": "<64자 hex>"|"", "savedAt": "<ISO 8601 UTC>"}]}`(항목 id 순). 항목이 하나도 없고 표 파일도 없으면 쓰지 않는다. 쓰기 실패는 Warning 로그와 `LastFailure`이고 다음 변경 때 다시 쓴다(`tableDirty`).
+- `Shutdown(clean)`: 정상 종료는 `restoreEnabled: false`로 쓴다(사본은 남긴다 — 다음 시작이 복구를 묻지 않는다). 비정상(clean 거짓)은 지금 표를 그대로 다시 쓴다. 그 뒤 Tick은 `NotReady`다.
+- 오류: 시작 전 `Tick`·`ForgetPackage`·`Shutdown` `NotReady`, 두 번째 `Start` `InvalidArgument`, 할당 실패 `OutOfMemory`(그때 그 Tick은 아무것도 바꾸지 않았거나 항목 갱신 전이다). 사본·표·지우기 IO 실패는 Tick의 오류가 아니라 `failed`·`LastFailure`·Warning 로그다(다음 주기에 다시).
+
 **복구**(`AutosaveService::LoadRestoreTable` → `Restore(items)`)
 - 시작할 때 표가 있고 `restoreEnabled`가 참이면 항목을 셸에 알린다(고르기는 화면 몫 — ST8).
 - 고른 항목마다:
   1. 그 패키지가 열려 있으면 닫는다(패키지 닫기 규칙 — dirty면 화면이 확인한 `discard`).
   2. `EditorPackageSet::OpenFromCopy(id, autosaveFile, logicalPath, originalFingerprint)`(19.9절 7)로 연다. 원래 파일 상태가 자동 저장 때와 다르면(그 뒤 다른 경로로 저장됨·지워짐·새 패키지가 저장됨) 진단 `StaleAutosave`로 거부하고 항목을 남긴다(새 파일을 낡은 사본으로 덮지 않는다). 내용은 사본, 파일 이름·지문은 원래 파일(없으면 새 패키지 — 논리 경로로 unsaved), dirty다. 원래 파일은 바꾸지 않는다. 저장하면 원래 파일에 쓰고, 버리면 원래 파일이 그대로다.
 - 성공한 항목은 표와 사본에서 지운다. 실패한 항목은 진단과 함께 돌려주고 표·사본에 남긴다. 사용자가 "버리기"를 고른 항목만 지운다.
+
+**한계와 전제**(ST4e4a 리뷰 반영)
+- 원래 파일이 사라진(missing) 동안 쓴 사본은 원래 지문이 그 전 파일의 것이라 늘 `StaleAutosave`다(복구하지 못한다 — 파일이 돌아오면 지문이 같아 복구된다). 바깥에서 지운 패키지를 고친 사본은 화면이 원래 경로로 다시 만들기를 안내한다(ST8).
+- 여러 항목 복구는 의존 순서(다른 항목을 import하는 패키지는 그 뒤)로 연다. import 대상이 색인에 있는 패키지면 순서와 관계없이 해석된다. 색인에 없는 새 패키지끼리 서로 import하는 순환은 먼저 여는 쪽이 상대를 미해결 import로 본다 — 순환의 동시 열기는 하지 않는다(한계, ST4e4c가 순서를 정한다).
+- `WriteCopy`의 Content 밖 판정은 byte 비교다(정규화·대소문자·symlink를 풀지 않는다). 셸이 사본 경로를 `layout.SavedDirectory()`에서 만드는 것이 전제다.
+- 새 패키지 사본을 열 때도 첫 저장이 만들 파일 경로의 OS 상한을 본다(`TryMakeFilePath` — 넘으면 `InvalidPath`, `Create`와 같다).
+- `Duplicate`도 `WriteCopy`와 같이 원본에 읽지 않은 bulk가 있고 원본 파일이 열 때와 다르면 `LostBulk`다(19.6절 결정적 규칙 — 공용 `CheckUnloadedBulk`).
+- 저장 byte 재사용의 CRC가 틀리면(캐시된 핸들이 제자리에서 다시 쓴 파일을 보는 경우 등) 그 byte를 옮기지 않고 Warning 로그 뒤 raw(SHA-256 검증)로 다시 부호화한다(AssetSystem 5.5절 3·12.12절 — 결과가 핸들 캐시 상태에 기대지 않는다).
 
 ### 19.8 결정
 
@@ -267,6 +293,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 11 | 2026-12-08 | ST4e4a 리뷰 반영(19.7절 한계와 전제: missing 동안 사본은 늘 stale, 복구 의존 순서·순환 한계, Content 밖 byte 비교 전제, 새 패키지 사본 경로 상한, `Duplicate` LostBulk, 저장 byte CRC 틀림은 raw 재부호화). ST4e4b 구현 세부(19.7절): 파일·생성·참여자(`AutosaveParticipant` — `AssetEditing`·World 문서), 대상 고르기·사본 경로·항목, `Tick` 4단계(정리 → 꺼짐·마감 → 미룸 → 쓰기), `ForgetPackage`, 표 JSON 모양·원자 교체, `Shutdown`, 오류 규칙 |
 | 10 | 2026-12-08 | ST4e4를 a(`WriteCopy`·`OpenFromCopy`)·b(`AutosaveService` 쓰기·복구 표)·c(복구)로 나눔. 19.9절 6·7 상세: 사본 쓰기는 저장과 같은 쓰기·재검증 길이고 교체 뒤 일이 없다, `EditorCopyFields`(`Write`·실패 없는 `Restore`), Content 아래 경로 거부, 읽지 않은 bulk의 `LostBulk` 규칙. 원래 파일 대조(`StaleAutosave`)는 `OpenFromCopy`가 한다(복구 1단계를 집합으로 — 대조와 열기 사이 경쟁 없음), 루트 저장소는 공개 전에 사본에서 뗀다 |
 | 9 | 2026-12-08 | ST4e3 리뷰 반영(권장 3·참고 3, 19.6절): 대상이 `Same`이 아닌 저장의 읽지 않은 bulk는 캐시와 관계없이 `LostBulk`(새 진단 — AssetSystem 4.6절), `missing` 저장은 지워진 부모 디렉터리를 다시 만든다, `missing` 패키지 경로도 점유, `DetachUnder`는 `missing`을 건너뛴다 |
 | 8 | 2026-12-08 | ST4e2b2 리뷰 반영: End 확정·Cancel 보존 경로에서도 `DropNoEffect`(19.5절), 18장 개정 11. ST4e3 설계(19.6절): `CheckFile`의 판정·오류(저장 판정과 같은 내부 함수, 깨진 헤더는 `Modified`, IO 실패는 오류), `MarkMissing`은 unsaved가 아니라 `missing` 표지(새 패키지 저장 경로가 색인의 같은 경로 행을 거부 — 같은 이름으로 다시 쓴다), `missing`은 늘 dirty·Reload 거부, `overwriteExternal`은 판정만 건너뛰고 IO 실패는 그대로 |

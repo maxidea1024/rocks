@@ -9,6 +9,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Hash/Crc32.h>
 #include <AssetRuntime/PackageReader.h>
@@ -23,6 +24,7 @@ namespace {
 
 using namespace package_detail;
 
+constexpr LogCategory LogPackageWriter{"PackageWriter"};
 constexpr uint32 PackageWriterEditorOnlyFlag = static_cast<uint32>(FieldFlags::EditorOnly);
 constexpr uint32 PackageWriterRequiredFlag = static_cast<uint32>(FieldFlags::Required);
 // 복제가 쓰지 않는 필드 플래그다(A2e3b).
@@ -997,16 +999,22 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         }
 
         const BulkCodec wanted = draft.original.rawBytes == 0 ? BulkCodec::None : options.bulkCodec;
-        if (stored && stored.Value().codec == wanted &&
-            stored.Value().rawBytes == draft.original.rawBytes &&
-            stored.Value().hash == draft.original.hash) {
-            const PackageStoredBulk& copy = stored.Value();
-            if (Crc32(copy.stored) != copy.crc32) {
-                return FailAsset<void>(
-                    failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
-                    static_cast<uint32>(PackageSectionKind::Bulk), draft.original.bulkId);
-            }
+        bool reuse = stored && stored.Value().codec == wanted &&
+                     stored.Value().rawBytes == draft.original.rawBytes &&
+                     stored.Value().hash == draft.original.hash;
+        if (reuse && Crc32(stored.Value().stored) != stored.Value().crc32) {
+            // 저장 byte의 CRC가 틀리면(캐시된 reader가 제자리에서 다시 쓴 파일을 본다 등)
+            // 재사용하지 않고 아래 원본 경로로 읽는다 — 그 경로는 hash로 검증하므로 결과가 캐시
+            // 상태에 기대지 않는다.
+            Log::Warning(LogPackageWriter,
+                         "Stored bytes of bulk {BulkId} failed their CRC check; re-encoding from "
+                         "the raw payload instead of reusing them",
+                         draft.original.bulkId);
+            reuse = false;
+        }
 
+        if (reuse) {
+            const PackageStoredBulk& copy = stored.Value();
             if (!first) {
                 if (auto padded = out.Pad(alignment); !padded) {
                     return padded;
