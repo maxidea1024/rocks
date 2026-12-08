@@ -742,6 +742,15 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
         auto state = handles.State(buffers.reflectionArray);
         usable = state && state.Value() == RenderResourceState::Ready &&
                  buffers.reflectionArraySize == size;
+        if (!usable) {
+            Log::Warning(
+                LogRenderer,
+                "Reflection capture array handle {Index} is not usable (state {State}, size "
+                "{Size} for {Wanted}); a new array is made",
+                buffers.reflectionArray.slot.index,
+                state ? static_cast<uint32>(state.Value()) : 0xFFu, buffers.reflectionArraySize,
+                size);
+        }
     }
 
     if (usable) {
@@ -2120,6 +2129,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 위치 전용 pass(depth·velocity)의 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다)
     // 파이프라인을 고른다. 메시 값은 그래프 arena에 복사한다.
+    // 반사 capture face view를 기록하는 중인가와 그 job이 아직 올라오지 않은(Pending) 메시를
+    // 건너뛰었는가다 (30.3절 RS7b4 — 건너뛰었으면 그 capture를 다시 찍게 렌더러에 되돌린다).
+    bool recordingCaptureView = false;
+    bool captureDrawsPending = false;
+    const auto notePending = [&](RenderResourceState state) noexcept {
+        if (recordingCaptureView && state == RenderResourceState::Pending) {
+            captureDrawsPending = true;
+        }
+    };
     const auto recordDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches,
             GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
@@ -2149,6 +2167,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                     : indexState.Value();
             ReportMeshState(batch.mesh, state);
             if (state != RenderResourceState::Ready) {
+                notePending(state);
                 continue;
             }
 
@@ -2283,6 +2302,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             ReportMeshState(batch.mesh, state);
             if (!streamsReady || state != RenderResourceState::Ready) {
+                notePending(state);
                 continue;
             }
 
@@ -2690,6 +2710,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        recordingCaptureView = view.reflectionCapture;
+        if (view.reflectionCapture && view.captureFace == 0) {
+            captureDrawsPending = false;
+        }
+
         // 셰이딩이 읽는 반사 capture 배열(30.3절 RS7b3)이다: capture face view·capture 없는 장면은
         // 1층 검은 배열(셰이더는 capture 수 0이면 읽지 않는다 — 이번 프레임에 쓰는 배열과 묶이지
         // 않게).
@@ -3771,6 +3796,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                              output.depth, captureArray, captureScratch);
                 !captured) {
                 return captured;
+            }
+
+            // 마지막 face까지 준비 안 된 메시를 건너뛰었으면 다음 프레임에 다시 찍는다.
+            if (view.captureFace + 1 == ReflectionCaptureFaceCount && captureDrawsPending) {
+                renderer_->RetryReflectionCapture(
+                    scene, renderer_->ReflectionCaptures().jobs[view.captureJob].row);
             }
 
             continue;

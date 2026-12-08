@@ -497,6 +497,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
+    // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
+    out.pendingInstances = PendingPrimitives();
     return BuildLightChanges(arena, out);
 }
 

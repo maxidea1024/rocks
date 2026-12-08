@@ -74,7 +74,7 @@ UE real-time sky capture(`R/ReflectionEnvironmentRealTimeCapture.cpp` `FScene::A
   - capture 재사용 비교에서 색(색 × 세기)을 뺀다 — 셰이딩 상수에만 들어가므로 세기 애니메이션이 다시 찍지 않는다.
   - 시험 보강: specular 항만으로 허용의 두 배를 넘는 픽셀이 10% 이상이어야 한다(cube·off-specular·EnvBRDF 오류가 diffuse에 묻히지 않게), 시험 수치(유전체 F0 0.08, F90 50, 가시 1%)는 이름 있는 상수다.
 
-### 30.3 RS7b — 반사 capture(개정 106–111)
+### 30.3 RS7b — 반사 capture(개정 106–112)
 
 UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/ReflectionEnvironment.cpp`, `SH/ReflectionEnvironmentComposite.ush` — 이하 RCO, `SH/ReflectionEnvironmentShared.ush` — 이하 RES, `R/RendererScene.cpp:5035–5195` `UpdateReflectionSceneData`, `EN/Private/Components/ReflectionCaptureComponent.cpp:1364–1470` — 이하 RCC)를 옮긴다. UE는 편집기가 구운 cube를 적재하고, 실행 중 capture는 `runtimeCapture` 켬일 때만이다. Rocks는 bake가 없으므로(RS7e·계획 14.10절) **모든 CapturedScene capture를 실행 중에 찍는다** — 장면에 들어오거나 값이 바뀌면 찍고, 결과는 다음 변경까지 이어 쓴다. 나눔: **RS7b1** 데이터·변환·CPU 참조, **RS7b2** capture 파이프라인(capture view·cube array), **RS7b3** 셰이딩(grid 배정·두 경로·투명 합성), **RS7b4** 시험·월드 화면, **RS7b5** SpecifiedCubemap(sky light·capture)과 CapturedScene sky light의 장면 몫.
 
@@ -133,3 +133,8 @@ UE 반사 capture(`R/ReflectionEnvironmentCapture.cpp` — 이하 REC, `R/Reflec
   - D3D12 SRV·UAV 원본(CPU) descriptor 힙이 장치 전체 1024칸이라 장면 셋 + capture face view 12개 프레임에서 바닥났다(그래프 "could not create a view" DependencyFailed). 65536칸(약 2 MB)으로 올렸다(UE는 offline heap을 늘린다 — Rocks는 고정 상한).
   - capture face view는 찍는 프레임에 장면 그림자 atlas를 같이 써서 그 프레임 packet view의 그림자가 강등될 수 있다(설계대로 Warning). UE는 capture를 별도 장면 렌더로 해 영향이 없다 — capture 그림자 분리는 RS-T19 후속이다.
   - 시험: 장면 E sky light 프레임에 sphere(반경 250, 밝기 1.5)·회전 box(yaw 20°, 비균일 scale, 전환 60, offset)를 더하고 **다음 프레임**(capture view 없음 — 그림자 정상)에서 두 경로 lit = 둘째 프레임 색 + preExposure × CPU 항(30.2절 식의 sky 표본 자리를 CPU 합성 `CompositeReflectionCaptures`로 — cube array 전체 mip readback을 CPU trilinear RGBA로 표본)과 대조한다. capture가 sky만의 반사를 0.01 넘게 바꾼 픽셀이 5% 이상이어야 한다.
+- **구현 기록(RS7b4 — 찍는 시점 보강·시험·월드 화면, 개정 112).**
+  - 찍는 시점 정정: 장면이 적재 중이면 찍지 않는다(UE는 적재가 끝난 레벨을 찍는다). 게임 lane이 packet마다 아직 보내지 않은 인스턴스 수(`SceneChangeList::pendingInstances` — `RenderSceneSubsystem::PendingPrimitives`)를 보내고, 렌더러는 그 수와 머티리얼 Wait section 수(`RenderScene::WaitingSections`)가 0일 때만 대기 capture를 고른다(`PlanCaptures`의 `allowCapture` — 셰이딩 목록은 그대로, 미룸은 Info 한 번). capture face view가 Pending 메시를 건너뛰었으면 RendererGpu가 `Renderer::RetryReflectionCapture`로 그 행을 되돌려 다음 프레임에 다시 찍는다(Info). 엔진 호스트 첫 프레임은 인스턴스가 아직 없어 빈 장면(하늘만 — α 0)이 찍혀 기여가 0이던 것을 진단 로그로 찾았다.
+  - 시험: 단위(계획 — 예산 1의 순서·slot, 값 교체 재찍기, sky 있음·문턱 변화, 제거 slot 재사용, 한도 밀림·복귀, 미루기·되돌리기), WorldIntegration(capture 액터 spawn — 기본 Static, 기다리는 인스턴스 수 전송), 머티리얼 장면 열다섯째 프레임(장면 B 둘째 capture — 배열 1 → 2 cube, 커진 배열의 slot 0으로 방향 대조가 그대로 통과 = GPU 복사 검증).
+  - 월드 화면: 기본 맵에 sphere capture 하나(카메라 앞 200 cm, 바닥 위 40 cm, 기본 반경 3000)를 두고 기준 영상을 다시 찍었다(그림자 영역의 하늘 반사가 찍힌 바닥 반사로 바뀜 — 8 넘는 차이 약 3,800 px). 상자·바닥만으로는 반사가 잘 드러나지 않아 반사를 받는 구를 두는 것이 낫다(사용자 의견) — 시험 콘텐츠에 구 메시가 없어(교환 묶음은 Cube·Plane뿐) RS-T20으로 둔다. GI 시험용 장면(Sponza)은 GI 단계에서 메시 원본 경로와 함께 다룬다.
+  - 남은 시험(RS-T20): capture face 영상의 fully-rough·광원 세기 대조, 하드웨어 bilinear·trilinear 축소·필터의 CPU 대조(면 경계 표본 흉내가 필요), 넘친 capture 셀 대조.
