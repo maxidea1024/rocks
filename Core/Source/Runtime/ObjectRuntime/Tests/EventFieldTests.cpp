@@ -414,7 +414,7 @@ TEST(EventField_OpsSubscribeReleasesOnce) {
         const RuntimeEventOps& changed =
             *lease.Value().EventOps(lease.Value().FieldIndex(ChangedId));
         FrameStorage frame;
-        REQUIRE(changed.construct(frame.bytes, allocator));
+        REQUIRE(changed.construct(changed, frame.bytes, allocator));
         FieldValue amount(allocator);
         amount.kind = ValueKind::Int32;
         amount.signedInteger = 7;
@@ -423,36 +423,38 @@ TEST(EventField_OpsSubscribeReleasesOnce) {
 
         // 발행마다 deliver(인자 복사 frame), 저장·이동을 거쳐도 release는 아직 없다.
         auto subscribed =
-            changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 41});
+            changed.subscribe(changed, registry, access, publisher, {&SubscriberLogOps, &log, 41});
         REQUIRE(subscribed);
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
         CHECK(log.deliveries == 2 && log.total == 14 && log.lastKey == 41);
         CHECK(log.lastError == ErrorCode::None && log.releases == 0);
 
         // alive가 거짓이면 불리지 않고 발행 끝 정리가 해제한다(release 한 번).
         log.alive = false;
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
         CHECK(log.deliveries == 2 && log.releases == 1);
-        CHECK(ErrorOf(changed.unsubscribe(registry, access, publisher, subscribed.Value())) ==
-              ErrorCode::NotFound);
+        CHECK(ErrorOf(changed.unsubscribe(changed, registry, access, publisher,
+                                          subscribed.Value())) == ErrorCode::NotFound);
 
         // 이미 죽은 구독자는 InvalidArgument이고 돌아오기 전에 release한다.
-        CHECK(ErrorOf(
-                  changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 42})) ==
+        CHECK(ErrorOf(changed.subscribe(changed, registry, access, publisher,
+                                        {&SubscriberLogOps, &log, 42})) ==
               ErrorCode::InvalidArgument);
         CHECK(log.releases == 2);
         log.alive = true;
 
         // unsubscribe·clear가 각각 한 번 release한다.
-        auto again = changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 43});
+        auto again =
+            changed.subscribe(changed, registry, access, publisher, {&SubscriberLogOps, &log, 43});
         REQUIRE(again);
-        REQUIRE(changed.unsubscribe(registry, access, publisher, again.Value()));
+        REQUIRE(changed.unsubscribe(changed, registry, access, publisher, again.Value()));
         CHECK(log.releases == 3 && log.lastKey == 43);
-        CHECK(ErrorOf(changed.unsubscribe(registry, access, publisher, again.Value())) ==
+        CHECK(ErrorOf(changed.unsubscribe(changed, registry, access, publisher, again.Value())) ==
               ErrorCode::NotFound);
-        REQUIRE(changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 44}));
-        REQUIRE(changed.clear(registry, access, publisher));
+        REQUIRE(
+            changed.subscribe(changed, registry, access, publisher, {&SubscriberLogOps, &log, 44}));
+        REQUIRE(changed.clear(changed, registry, access, publisher));
         CHECK(log.releases == 4 && log.lastKey == 44);
 
         // 발행 중 앞쪽 C++ 구독자가 우리 항목을 지우면 deliver 없이 release 한 번이다.
@@ -465,35 +467,37 @@ TEST(EventField_OpsSubscribeReleasesOnce) {
         REQUIRE(raw->changed.TryAddLambda([&](int32) noexcept { raw->changed.Remove(victim); }));
         borrow.Value().Reset();
         auto removedInside =
-            changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &log, 45});
+            changed.subscribe(changed, registry, access, publisher, {&SubscriberLogOps, &log, 45});
         REQUIRE(removedInside);
         victim = removedInside.Value();
         const uint32 before = log.deliveries;
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
         CHECK(log.deliveries == before && log.releases == 5 && log.lastKey == 45);
-        REQUIRE(changed.clear(registry, access, publisher));
+        REQUIRE(changed.clear(changed, registry, access, publisher));
 
         // 발행자 해석 실패도 돌아오기 전에 release한다(다른 타입·다른 문맥).
         auto other = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
         REQUIRE(other);
-        CHECK(ErrorOf(changed.subscribe(registry, access, other.Value().Handle(),
+        CHECK(ErrorOf(changed.subscribe(changed, registry, access, other.Value().Handle(),
                                         {&SubscriberLogOps, &log, 46})) == ErrorCode::TypeMismatch);
         CHECK(log.releases == 6);
-        CHECK(ErrorOf(changed.subscribe(registry, ObjectAccessContext{{0x9999, 1}}, publisher,
-                                        {&SubscriberLogOps, &log, 47})) == ErrorCode::WrongContext);
+        CHECK(ErrorOf(changed.subscribe(changed, registry, ObjectAccessContext{{0x9999, 1}},
+                                        publisher, {&SubscriberLogOps, &log, 47})) ==
+              ErrorCode::WrongContext);
         CHECK(log.releases == 7);
 
         // ops가 비면 InvalidArgument이고 release가 없다.
         constexpr EventSubscriberOps missing{&LogAlive, nullptr, &LogRelease};
-        CHECK(ErrorOf(changed.subscribe(registry, access, publisher, {nullptr, &log, 48})) ==
-              ErrorCode::InvalidArgument);
-        CHECK(ErrorOf(changed.subscribe(registry, access, publisher, {&missing, &log, 49})) ==
-              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(changed.subscribe(changed, registry, access, publisher,
+                                        {nullptr, &log, 48})) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(changed.subscribe(changed, registry, access, publisher,
+                                        {&missing, &log, 49})) == ErrorCode::InvalidArgument);
         CHECK(log.releases == 7);
 
         // 남은 구독은 Event 소멸(Registry 종료)이 release한다.
-        REQUIRE(changed.subscribe(registry, access, publisher, {&SubscriberLogOps, &kept, 50}));
-        changed.destroy(frame.bytes);
+        REQUIRE(changed.subscribe(changed, registry, access, publisher,
+                                  {&SubscriberLogOps, &kept, 50}));
+        changed.destroy(changed, frame.bytes);
         CHECK(kept.releases == 0);
     }
     CHECK(kept.releases == 1 && kept.lastKey == 50);
@@ -525,31 +529,32 @@ TEST(EventField_OpsBindBroadcastAndUnbind) {
         const RuntimeEventOps& pinged = *lease.Value().EventOps(lease.Value().FieldIndex(PingedId));
 
         // int32 인자: frame을 만들고 매개변수 연산으로 값을 쓴 뒤 발행한다.
-        auto bound = changed.bind(registry, access, publisher, target, FunctionIdOf(types, "Add"));
+        auto bound =
+            changed.bind(changed, registry, access, publisher, target, FunctionIdOf(types, "Add"));
         REQUIRE(bound);
-        CHECK(ErrorOf(changed.bind(registry, access, publisher, target,
+        CHECK(ErrorOf(changed.bind(changed, registry, access, publisher, target,
                                    FunctionIdOf(types, "Add"))) == ErrorCode::AlreadyExists);
-        CHECK(ErrorOf(changed.bind(registry, access, publisher, target,
+        CHECK(ErrorOf(changed.bind(changed, registry, access, publisher, target,
                                    FunctionIdOf(types, "Bump"))) == ErrorCode::TypeMismatch);
         FrameStorage frame;
         REQUIRE(changed.frameSize <= sizeof(frame.bytes));
-        REQUIRE(changed.construct(frame.bytes, allocator));
+        REQUIRE(changed.construct(changed, frame.bytes, allocator));
         FieldValue amount(allocator);
         amount.kind = ValueKind::Int32;
         amount.signedInteger = 7;
         REQUIRE(changed.parameters[0].write(
             registry, access, frame.bytes + tables.changedParameters[0].offset, amount, allocator));
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
         CHECK(TotalOf(registry, target) == 14);
-        changed.destroy(frame.bytes);
+        changed.destroy(changed, frame.bytes);
 
         // const String&·int32 인자(값 연산으로 String 칸을 채운다).
         usize received = 0;
         // Note는 (const String&)라 (const String&, int32)와 서명이 다르다.
-        CHECK(ErrorOf(named.bind(registry, access, publisher, target,
+        CHECK(ErrorOf(named.bind(named, registry, access, publisher, target,
                                  FunctionIdOf(types, "Note"))) == ErrorCode::TypeMismatch);
-        REQUIRE(named.construct(frame.bytes, allocator));
+        REQUIRE(named.construct(named, frame.bytes, allocator));
         FieldValue label(allocator);
         label.kind = ValueKind::Utf8String;
         REQUIRE(label.string.TryAssign("four"));
@@ -571,24 +576,25 @@ TEST(EventField_OpsBindBroadcastAndUnbind) {
                     received = text.View().ByteCount() * 10 + static_cast<usize>(times);
                 }));
         }
-        REQUIRE(named.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(named.broadcastFromFrame(named, registry, access, publisher, frame.bytes));
         CHECK(received == 43);
-        named.destroy(frame.bytes);
+        named.destroy(named, frame.bytes);
 
         // 인자 없는 이벤트와 해제 연산.
-        auto bump = pinged.bind(registry, access, publisher, target, FunctionIdOf(types, "Bump"));
+        auto bump =
+            pinged.bind(pinged, registry, access, publisher, target, FunctionIdOf(types, "Bump"));
         REQUIRE(bump);
-        REQUIRE(pinged.construct(frame.bytes, allocator));
-        REQUIRE(pinged.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(pinged.construct(pinged, frame.bytes, allocator));
+        REQUIRE(pinged.broadcastFromFrame(pinged, registry, access, publisher, frame.bytes));
         CHECK(TotalOf(registry, target) == 114);
-        REQUIRE(pinged.unbind(registry, access, publisher, bump.Value()));
-        CHECK(ErrorOf(pinged.unbind(registry, access, publisher, bump.Value())) ==
+        REQUIRE(pinged.unbind(pinged, registry, access, publisher, bump.Value()));
+        CHECK(ErrorOf(pinged.unbind(pinged, registry, access, publisher, bump.Value())) ==
               ErrorCode::NotFound);
-        REQUIRE(pinged.broadcastFromFrame(registry, access, publisher, frame.bytes));
+        REQUIRE(pinged.broadcastFromFrame(pinged, registry, access, publisher, frame.bytes));
         CHECK(TotalOf(registry, target) == 114);
-        CHECK(ErrorOf(pinged.broadcastFromFrame(registry, access, publisher, nullptr)) ==
+        CHECK(ErrorOf(pinged.broadcastFromFrame(pinged, registry, access, publisher, nullptr)) ==
               ErrorCode::InvalidArgument);
-        pinged.destroy(frame.bytes);
+        pinged.destroy(pinged, frame.bytes);
 
         // 연산표 unbind는 리플렉션 바인딩만 지운다(native 구독 handle은 NotFound).
         auto borrow = registry.ResolveForWrite<EventCarrier>(access, publisher);
@@ -600,45 +606,48 @@ TEST(EventField_OpsBindBroadcastAndUnbind) {
             carrierObject.Value()->changed.TryAddLambda([&](int32) noexcept { ++natives; });
         REQUIRE(native);
         borrow.Value().Reset();
-        CHECK(ErrorOf(changed.unbind(registry, access, publisher, native.Value())) ==
+        CHECK(ErrorOf(changed.unbind(changed, registry, access, publisher, native.Value())) ==
               ErrorCode::NotFound);
-        REQUIRE(changed.construct(frame.bytes, allocator));
-        REQUIRE(changed.broadcastFromFrame(registry, access, publisher, frame.bytes));
-        changed.destroy(frame.bytes);
+        REQUIRE(changed.construct(changed, frame.bytes, allocator));
+        REQUIRE(changed.broadcastFromFrame(changed, registry, access, publisher, frame.bytes));
+        changed.destroy(changed, frame.bytes);
         CHECK(natives == 1);
 
         // (대상, 함수)로 지운다.
-        REQUIRE(changed.unbindFunction(registry, access, publisher, target,
+        REQUIRE(changed.unbindFunction(changed, registry, access, publisher, target,
                                        FunctionIdOf(types, "Add")));
-        CHECK(ErrorOf(changed.unbindFunction(registry, access, publisher, target,
+        CHECK(ErrorOf(changed.unbindFunction(changed, registry, access, publisher, target,
                                              FunctionIdOf(types, "Add"))) == ErrorCode::NotFound);
-        REQUIRE(changed.bind(registry, access, publisher, target, FunctionIdOf(types, "Add")));
+        REQUIRE(
+            changed.bind(changed, registry, access, publisher, target, FunctionIdOf(types, "Add")));
 
-        auto removed = changed.unbindAll(registry, access, publisher, target);
+        auto removed = changed.unbindAll(changed, registry, access, publisher, target);
         REQUIRE(removed);
         CHECK(removed.Value() == 1);
-        REQUIRE(changed.bind(registry, access, publisher, target, FunctionIdOf(types, "Add")));
-        REQUIRE(changed.clear(registry, access, publisher));
-        auto none = changed.unbindAll(registry, access, publisher, target);
+        REQUIRE(
+            changed.bind(changed, registry, access, publisher, target, FunctionIdOf(types, "Add")));
+        REQUIRE(changed.clear(changed, registry, access, publisher));
+        auto none = changed.unbindAll(changed, registry, access, publisher, target);
         REQUIRE(none);
         CHECK(none.Value() == 0);
 
         // 대상이 사라지면 compact가 지운다.
-        REQUIRE(changed.bind(registry, access, publisher, target, FunctionIdOf(types, "Add")));
+        REQUIRE(
+            changed.bind(changed, registry, access, publisher, target, FunctionIdOf(types, "Add")));
         REQUIRE(registry.RequestDestroy(access, target));
-        auto compacted = changed.compact(registry, access, publisher);
+        auto compacted = changed.compact(changed, registry, access, publisher);
         REQUIRE(compacted);
         CHECK(compacted.Value() == 1);
 
         // 발행자 해석 오류: 다른 타입 handle·다른 문맥·파괴 요청된 발행자.
         auto other = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
         REQUIRE(other);
-        CHECK(ErrorOf(changed.clear(registry, access, other.Value().Handle())) ==
+        CHECK(ErrorOf(changed.clear(changed, registry, access, other.Value().Handle())) ==
               ErrorCode::TypeMismatch);
-        CHECK(ErrorOf(changed.clear(registry, ObjectAccessContext{{0x9999, 1}}, publisher)) ==
-              ErrorCode::WrongContext);
+        CHECK(ErrorOf(changed.clear(changed, registry, ObjectAccessContext{{0x9999, 1}},
+                                    publisher)) == ErrorCode::WrongContext);
         REQUIRE(registry.RequestDestroy(access, publisher));
-        CHECK(ErrorOf(changed.clear(registry, access, publisher)) == ErrorCode::Destroyed);
+        CHECK(ErrorOf(changed.clear(changed, registry, access, publisher)) == ErrorCode::Destroyed);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -688,7 +697,7 @@ TEST(EventField_InheritedEventsMustMatch) {
         REQUIRE(lease);
         const RuntimeEventOps* ops = lease.Value().EventOps(lease.Value().FieldIndex(PingedId));
         REQUIRE(ops != nullptr);
-        CHECK(ops->clear(registry, access, object.Value().Handle()));
+        CHECK(ops->clear(*ops, registry, access, object.Value().Handle()));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
