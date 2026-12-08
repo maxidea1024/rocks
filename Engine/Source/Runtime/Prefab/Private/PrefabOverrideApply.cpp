@@ -126,16 +126,63 @@ Result<void> ReadMapValue(const ValueType& type, Span<const uint8> payload,
 } // namespace
 
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, const PrefabOverrideSet& set,
-                               OverridePlan& out) noexcept {
+                               OverridePlan& out, AssetDiagnosticCode& rejection) noexcept {
+    rejection = AssetDiagnosticCode::None;
     out.set = &set;
     out.nodes.Clear();
-    if (!out.nodes.TryReserve(set.archetypeNodes)) {
+    out.skip.Clear();
+    out.roots.Clear();
+    const Span<const PrefabNodeInfo> info = archetype.NodeInfo();
+    const Span<const uint32> roots = archetype.Roots();
+    if (!out.nodes.TryReserve(set.archetypeNodes) || !out.roots.TryReserve(roots.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (uint32 index = 0; index < set.archetypeNodes; ++index) {
         auto found = archetype.FindNode(set.addresses[index].node);
         (void)out.nodes.TryPushBack(found ? found.Value() : MissingNode);
+    }
+
+    // 삭제 표지: 사라진 노드 삭제는 목적 달성이라 넘긴다. 선언 subobject는 소유 객체가 늘 만든다.
+    if (!set.removed.IsEmpty()) {
+        if (!out.skip.TryReserve(info.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < info.Size(); ++index) {
+            (void)out.skip.TryPushBack(0);
+        }
+
+        for (const uint32 address : set.removed) {
+            const uint32 node = out.nodes[address - 1];
+            if (node == MissingNode) {
+                continue;
+            }
+
+            if (info[node].kind == PrefabNodeKind::ClassSubobject) {
+                Log::Error(LogPrefabOverride,
+                           "Prefab override removes declared subobject node {Address}; remove its "
+                           "owner instead",
+                           address);
+                rejection = AssetDiagnosticCode::PrefabRemoveNotAllowed;
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            out.skip[node] = 1;
+        }
+    }
+
+    // 실효 루트: 루트는 Outer가 그래프 밖이라 직접 표지로만 지워진다.
+    for (const uint32 root : roots) {
+        if (out.skip.IsEmpty() || out.skip[root] == 0) {
+            (void)out.roots.TryPushBack(root);
+        }
+    }
+
+    if (out.roots.IsEmpty()) {
+        Log::Error(LogPrefabOverride, "Prefab override removes every root of the instance");
+        rejection = AssetDiagnosticCode::PrefabRemoveNotAllowed;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();
@@ -146,7 +193,7 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
                              uint32 skippedFlags, Array<PrefabOverrideIssue>* issues) noexcept
     : allocator_(allocator), registry_(registry), access_(access), plan_(plan),
       skippedFlags_(skippedFlags), sink_(issues), local_(allocator), pending_(allocator),
-      roots_(allocator) {
+      roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -186,6 +233,63 @@ void OverrideApply::LogLocalIssues(AssetId asset) const noexcept {
                      asset.value, count, static_cast<uint32>(issue.kind),
                      AssetDiagnosticName(issue.code), issue.node.high, issue.node.low);
     }
+}
+
+Result<void> OverrideApply::AddBodyIssue(Span<const PrefabNodeInfo> nodeInfo, usize node) noexcept {
+    if (node >= nodeInfo.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (bodyReported_.IsEmpty()) {
+        if (auto resized = bodyReported_.TryResize(nodeInfo.Size()); !resized) {
+            return resized;
+        }
+    }
+
+    if (bodyReported_.Size() != nodeInfo.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (bodyReported_[node] != 0) {
+        return Result<void>::Success();
+    }
+
+    PrefabOverrideIssue issue;
+    issue.code = AssetDiagnosticCode::PrefabReferenceToRemovedNode;
+    issue.kind = PrefabOverrideEntryKind::Removed;
+    issue.entry = PrefabOverrideBodyEntry;
+    issue.node = nodeInfo[node].node;
+    if (!sink_->TryPushBack(issue)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    bodyReported_[node] = 1;
+    return Result<void>::Success();
+}
+
+Result<void> OverrideApply::ReportBodyReferences(const WorldBodyStage& stage,
+                                                 Span<const PrefabNodeInfo> nodeInfo) noexcept {
+    // 원형 본문 노드 수 = 노드 정보 수다(원형 계약 — 다르면 호출자 잘못이다).
+    if (stage.NodeCount() != nodeInfo.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize node = 0; node < nodeInfo.Size(); ++node) {
+        auto summary = stage.NodeSummary(node);
+        if (!summary) {
+            return Result<void>::Failure(summary.Error());
+        }
+
+        if (summary.Value().removedReferences == 0) {
+            continue;
+        }
+
+        if (auto added = AddBodyIssue(nodeInfo, node); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> OverrideApply::AfterApply(ConstructionContext& transaction,

@@ -1034,8 +1034,8 @@ private:
     void CollectGraphPatches() noexcept;
     void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
     // SoundGraph Wave Writer(3.57.44절 f7f — AudioGraphWaveWriters.cpp): 떼어 내고 열린 파일을
-    // 닫는다(종료), 쓰기 칸을 잡는다·놓는다(놓은 칸은 다음 묶음에 남은 표본을 쓰고 지운다), 묶음마다
-    // 사건·표본을 파일에 쓴다, 계수를 채운다.
+    // 닫는다(종료), 쓰기 칸을 잡는다·놓는다(놓은 칸은 다음 묶음에 남은 표본을 쓰고 지운다),
+    // 묶음마다 사건·표본을 파일에 쓴다, 계수를 채운다.
     void DetachGraphWaveWriters() noexcept;
     Result<soundgraph::SoundGraphWaveWriterLink*>
     AcquireGraphWaveWriter(uint32 channels, uint32 sampleRate) noexcept;

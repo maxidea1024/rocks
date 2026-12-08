@@ -614,6 +614,84 @@ TEST(SpawnPrefabBatch_HookFailureEmptiesThatInstance) {
 
 namespace {
 
+// archetype의 원형 루트 중 removed(Roots() 위치)를 지우는 삭제만 있는 집합이다.
+bool MakeRemovalSet(const PrefabArchetype& archetype, Span<const usize> removed,
+                    PrefabOverrideSet& out) noexcept {
+    for (const PrefabNodeInfo& info : archetype.NodeInfo()) {
+        PrefabNodeAddress address(out.addresses.GetAllocator());
+        address.node = info.node;
+        if (!out.addresses.TryPushBack(Move(address))) {
+            return false;
+        }
+    }
+
+    out.archetypeNodes = static_cast<uint32>(out.addresses.Size());
+    for (const usize root : removed) {
+        if (!out.removed.TryPushBack(archetype.Roots()[root] + 1)) {
+            return false;
+        }
+    }
+
+    out.removed.Sort([](uint32 left, uint32 right) noexcept { return left < right; });
+    return true;
+}
+
+} // namespace
+
+// 일괄 spawn의 인스턴스마다 삭제 집합이 달라 실효 루트 수가 다르다(13.6.2절 — 2·1·3개). 둘째
+// 인스턴스의 hook 구간이 실패해도 결과·Entity ID·장부 계수는 인스턴스마다 자기 루트로 센다.
+TEST(PrefabOverride_BatchPerInstanceRemovals) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Hook, BatchCount));
+    auto archetype = scene.Resolve();
+    REQUIRE(archetype);
+    REQUIRE(archetype->Roots().Size() == BatchCount);
+    const usize firstRemoved[] = {0};
+    const usize twoRemoved[] = {1, 2};
+    PrefabOverrideSet first(env.allocator);
+    PrefabOverrideSet second(env.allocator);
+    REQUIRE(MakeRemovalSet(*archetype, firstRemoved, first));
+    REQUIRE(MakeRemovalSet(*archetype, twoRemoved, second));
+    const PrefabOverrideSet* const sets[BatchCount] = {&first, &second, nullptr};
+    const usize expected[BatchCount] = {BatchCount - 1, 0, BatchCount};
+    SpawnPrefabParams params[BatchCount];
+    for (usize index = 0; index < BatchCount; ++index) {
+        params[index] = scene.Params();
+        params[index].overrides = sets[index];
+    }
+
+    // 깨우기 순서는 인스턴스 순서다 — 첫 인스턴스의 Actor 둘 다음이 둘째 인스턴스의 Actor다.
+    FailOne state;
+    state.failing = BatchCount - 1;
+    PrefabHookActor::SetAwakeHook(&FailOneAwake, &state);
+    Array<PrefabSpawnResult> out(env.allocator);
+    const bool spawned = SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out).IsOk();
+    PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(spawned);
+    REQUIRE(out.Size() == BatchCount);
+    for (usize index = 0; index < BatchCount; ++index) {
+        REQUIRE(out[index].actors.Size() == expected[index]);
+        usize position = 0;
+        for (usize root = 0; root < BatchCount && expected[index] != 0; ++root) {
+            if (index == 0 && root == 0) {
+                continue;
+            }
+
+            const Guid node = archetype->NodeInfo()[archetype->Roots()[root]].node;
+            CHECK(scene.target->GetEntityId(out[index].actors[position]) ==
+                  DerivePrefabEntityId(out[index].instanceGuid, node));
+            ++position;
+        }
+    }
+
+    REQUIRE(scene.Frame());
+    CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == BatchCount - 1 + BatchCount);
+}
+
+namespace {
+
 // 넓은 원형 일괄 spawn의 hook 관찰이다: 첫 묶음·둘째 묶음의 첫 깨우기에서 장부 계수를 적고,
 // destroyAt번째(1부터) 깨우기에서 owner를 파괴 요청한다(0이면 안 한다).
 struct ChunkWatch {

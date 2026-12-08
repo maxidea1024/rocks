@@ -25,6 +25,7 @@ constexpr usize NodeR = 0;
 constexpr usize NodeX = 1;
 constexpr usize NodeC = 2;
 constexpr usize NodeH1 = 3;
+constexpr usize NodeH2 = 4;
 constexpr usize NodeCount = 5;
 
 // 건너뛰기·Required 진단을 센다.
@@ -303,10 +304,43 @@ TEST(ObjectGraph_SkipFirstNodeStaged) {
     const ObjectHandle roots[] = {stage.Nodes()[2]};
     RootRef<Object> held[1];
     REQUIRE(transaction.Commit(roots, held));
+    // 이벤트 바인딩은 노드 1이 null이어도 된다(처음 만든 노드로 게시 여부를 본다).
+    CHECK(stage.BindEvents());
     const Scene::Links survivor = scene.Read(held[0].Handle());
     REQUIRE(survivor.ok);
     CHECK(survivor.strong.IsNull());
     CHECK(survivor.needed == held[0].Handle());
+}
+
+// 노드 요약의 removedReferences는 남은 노드 값 중 삭제 노드(표지와 Outer 자손)를 가리키는 참조
+// 수다: X 표지면 H1(needed) 하나, H2(strong·weak) 둘, R(H2·H1만 가리킨다)과 삭제된 X·C는 0이다.
+TEST(ObjectGraph_SkipNodesCountsRemovedReferences) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(scene.Save(bytes));
+    const ObjectAccessContext access = scene.registry.OwnerAccess();
+    uint8 skip[NodeCount] = {};
+    skip[NodeX] = 1;
+    ObjectGraphLoadOptions options;
+    options.skipNodes = skip;
+    ObjectGraphStage stage(scene.allocator, scene.registry, scene.types, access, options);
+    ObjectGraphInput input;
+    input.bytes = bytes.View();
+    REQUIRE(stage.Validate(input));
+    const uint32 expected[NodeCount] = {0, 0, 0, 1, 2};
+    for (usize node = 0; node < NodeCount; ++node) {
+        auto summary = stage.NodeSummary(node);
+        REQUIRE(summary);
+        CHECK(summary.Value().removedReferences == expected[node]);
+    }
+
+    // 표지가 없으면 모두 0이다.
+    ObjectGraphStage plain(scene.allocator, scene.registry, scene.types, access, {});
+    REQUIRE(plain.Validate(input));
+    auto h2 = plain.NodeSummary(NodeH2);
+    REQUIRE(h2);
+    CHECK(h2.Value().removedReferences == 0);
 }
 
 } // namespace skip_nodes_graph_tests_file

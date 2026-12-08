@@ -62,13 +62,15 @@ class SoftEntityRewriter {
 public:
     SoftEntityRewriter(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access, Span<const EntityRemap> table,
-                       TypeId softEntityType, Guid entityField) noexcept
+                       TypeId softEntityType, Guid entityField,
+                       const EntityRemapCallbacks& callbacks) noexcept
         : allocator_(allocator), registry_(registry), access_(access), table_(table),
-          softEntityType_(softEntityType), entityField_(entityField), keyWires_(allocator),
-          keys_(allocator) {
+          softEntityType_(softEntityType), entityField_(entityField), callbacks_(callbacks),
+          keyWires_(allocator), keys_(allocator) {
     }
 
-    Result<void> Rewrite(ObjectHandle object, const TypeLease& lease) noexcept {
+    Result<void> Rewrite(usize node, ObjectHandle object, const TypeLease& lease) noexcept {
+        node_ = node;
         object_ = object;
         keyWires_.Clear();
         keys_.Clear();
@@ -265,6 +267,10 @@ private:
         }
 
         ++rewritten_;
+        if (remap->to == Guid{} && callbacks_.cleared != nullptr) {
+            return callbacks_.cleared(callbacks_.user, node_, object_, remap->from);
+        }
+
         return Result<void>::Success();
     }
 
@@ -278,6 +284,8 @@ private:
     Span<const EntityRemap> table_;
     TypeId softEntityType_;
     Guid entityField_;
+    const EntityRemapCallbacks& callbacks_;
+    usize node_ = 0;
     ObjectHandle object_{};
     PathStep steps_[MaxPropertyPathSteps];
     // Key 단계의 키 wire(앞 단계부터 — PathKey가 빌린다)다.
@@ -343,6 +351,10 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     // 1. Actor entityGuid의 새 값(바꾸기 전에 모두 정하고 검사한다).
     Array<ObjectHandle> actors(allocator);
     for (const ObjectHandle node : nodes) {
+        if (node.IsNull()) {
+            continue;
+        }
+
         auto actor = registry.Resolve<Actor>(access, node);
         if (!actor) {
             if (actor.Error() == ErrorCode::TypeMismatch) {
@@ -390,7 +402,7 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
         }
     }
 
-    // 3. 대응표 정렬과 겹침 검사(from·to 모두 유일).
+    // 3. 대응표 정렬과 겹침 검사(from 유일, to는 빈 Guid(지우기)를 빼고 유일).
     algo::Sort(issued.View(), [](const EntityRemap& left, const EntityRemap& right) noexcept {
         return RemapGuidLess(left.from, right.from);
     });
@@ -405,7 +417,9 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        (void)targets.TryPushBack(issued[index].to);
+        if (issued[index].to != Guid{}) {
+            (void)targets.TryPushBack(issued[index].to);
+        }
     }
 
     algo::Sort(targets.View(), &RemapGuidLess);
@@ -454,14 +468,19 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     }
 
     SoftEntityRewriter rewriter(allocator, registry, access, issued.View(),
-                                GeneratedType<SoftEntityId>::Id(), entityField);
-    for (const ObjectHandle node : nodes) {
+                                GeneratedType<SoftEntityId>::Id(), entityField, callbacks);
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        const ObjectHandle node = nodes[index];
+        if (node.IsNull()) {
+            continue;
+        }
+
         auto lease = registry.AcquireType(access, node);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
         }
 
-        if (auto rewritten = rewriter.Rewrite(node, lease.Value()); !rewritten) {
+        if (auto rewritten = rewriter.Rewrite(index, node, lease.Value()); !rewritten) {
             return rewritten;
         }
     }

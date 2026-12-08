@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Transform.h>
@@ -152,10 +153,14 @@ enum class PrefabOverrideEntryKind : uint8 {
     Removed
 };
 
+// PrefabOverrideIssue::entry의 "항목이 아니라 원형 본문 값" 표지다(13.6.2절 — 삭제 노드를 가리키던
+// 본문 참조·SoftEntityId 값을 null로 쓴 진단, kind는 Removed).
+inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();
+
 // override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
 // PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
-// kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목), node는 대상 노드의 NodeGuid(주소 표
-// 값)다.
+// kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목 — 원형 본문 값이면 Removed와
+// PrefabOverrideBodyEntry), node는 항목 대상 노드(참조 진단은 참조를 담은 노드)의 NodeGuid다.
 struct PrefabOverrideIssue {
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
     PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
@@ -181,7 +186,7 @@ struct SpawnPrefabParams {
     bool tracked = false;
     // override 집합이다(13.6절 — null이면 원형 그대로). 인스턴스마다 다를 수 있고 같은 집합
     // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.
-    // PF4d1은 원형 노드의 값·key 항목만 적용한다(added·removed가 있으면 Unsupported).
+    // PF4d2까지 원형 노드의 값·key 항목과 노드 삭제를 적용한다(added가 있으면 Unsupported).
     const PrefabOverrideSet* overrides = nullptr;
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
@@ -209,9 +214,10 @@ struct PrefabSpawnResult {
 // 바꾼다(Required 값이 null이면 InvalidArgument).
 //
 // 오류(failure 진단): tracked Unsupported, overrides 검증(ValidatePrefabOverrideSet Caller — 그
-// 진단)·added·removed가 있음 Unsupported(PF4d1), 항목 대상 타입이 typeVersions에 없음·소유
-// 목록·Event·Transient·spawn이 정하는 단위·key 항목 규칙 위반 InvalidArgument·
-// PrefabOverridePathInvalid, payload 안 참조 번호가 주소 수 밖 CorruptData, 그 밖의 항목 적용
+// 진단)·added가 있음 Unsupported(PF4d3 전), 선언 subobject 노드 삭제·실효 루트가 0개가 되는
+// 삭제 InvalidArgument·PrefabRemoveNotAllowed, 소유 목록·Event·Transient·spawn이 정하는 단위·key
+// 항목 규칙 위반 InvalidArgument·PrefabOverridePathInvalid, 삭제 노드를 Required로 가리키던 값
+// InvalidArgument, payload 안 참조 번호가 주소 수 밖 CorruptData, 그 밖의 항목 적용
 // 오류(그 오류), transform 무효 InvalidArgument, 편집기 형태
 // Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
 // 원형 조회의 오류(GetPrefabArchetype — 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument,
@@ -236,8 +242,8 @@ ROCKS_PREFAB_API Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const Asset
 
 // lease 없이 해석된 원형으로 spawn한다(편집 World로 열기·시험 — 12.5·12.7절). 장부 항목은 원형
 // AssetId로 같은 규칙이고 lease를 쥐지 않는다. nodes를 주면(길이 = 원형 노드 수) 노드 번호마다 만든
-// handle을 쓴다(편집 세션의 노드 대응표). 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 그
-// 밖은 SpawnPrefab과 같다(lease 오류 없음).
+// handle을 쓴다(편집 세션의 노드 대응표 — override로 지운 노드와 그 Outer 자손의 자리는 null).
+// 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 그 밖은 SpawnPrefab과 같다(lease 오류 없음).
 ROCKS_PREFAB_API Result<PrefabSpawnResult>
 SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
                      const SpawnPrefabParams& params, Span<ObjectHandle> nodes = {},
