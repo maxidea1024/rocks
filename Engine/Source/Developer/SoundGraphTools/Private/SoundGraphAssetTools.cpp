@@ -8,6 +8,7 @@
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
 #include <SoundGraph/SoundGraph.generated.h>
+#include <SoundGraph/SoundGraphAssetHooks.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 #include <SoundGraph/SoundGraphRecords.generated.h>
 #include <SoundGraph/SoundGraphRecords.h>
@@ -143,11 +144,67 @@ Result<void> TableIds(const ObjectRefArray<T>& table, ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
+// document와 patches가 주는 그 Patch 문서들(중첩 포함, 같은 에셋은 한 번, 찾지 못한 Patch는
+// 건너뜀)마다 visit을 부른다(3.57.46절).
+template <typename Visit>
+Result<void> ForEachSoundDocument(const nodegraph::GraphDocument& document,
+                                  const SoundGraphPatchProvider* patches, Allocator& allocator,
+                                  Visit&& visit) noexcept {
+    if (auto visited = visit(document); !visited) {
+        return visited;
+    }
+
+    if (patches == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<Guid> pending(allocator);
+    Array<Guid> seen(allocator);
+    Array<Guid> nested(allocator);
+    if (auto collected = CollectSoundGraphPatchIds(document, allocator, pending); !collected) {
+        return collected;
+    }
+
+    while (!pending.IsEmpty()) {
+        const Guid id = pending[pending.Size() - 1];
+        (void)pending.TryPopBack();
+        bool done = false;
+        for (const Guid& earlier : seen) {
+            done = done || earlier == id;
+        }
+
+        const SoundGraphPatchSource* source = done ? nullptr : patches->Find(id);
+        if (source == nullptr || source->document == nullptr) {
+            continue;
+        }
+
+        if (auto pushed = seen.TryPushBack(id); !pushed) {
+            return pushed;
+        }
+
+        if (auto visited = visit(*source->document); !visited) {
+            return visited;
+        }
+
+        if (auto collected = CollectSoundGraphPatchIds(*source->document, allocator, nested);
+            !collected) {
+            return collected;
+        }
+
+        if (auto appended = pending.TryAppend(nested.View()); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
-Result<void> CollectSoundGraphModulationIds(const nodegraph::GraphDocument& document,
+Result<void> CollectSoundGraphModulationIds(const nodegraph::GraphDocument& root,
                                             Allocator& allocator, Array<Guid>& modulators,
-                                            Array<Guid>& parameters) noexcept {
+                                            Array<Guid>& parameters,
+                                            const SoundGraphPatchProvider* patches) noexcept {
     constexpr StringView ModulatorFields[] = {"modulatorAsset"};
     constexpr StringView MixFields[] = {"firstAsset", "secondAsset"};
     constexpr StringView ParameterFields[] = {"parameterAsset"};
@@ -155,28 +212,39 @@ Result<void> CollectSoundGraphModulationIds(const nodegraph::GraphDocument& docu
     parameters.Clear();
     const TypeSchema& single = GeneratedType<SoundModulatorProperties>::Schema();
     const TypeSchema& mix = GeneratedType<SoundMixModulatorsProperties>::Schema();
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            const Span<const uint8> bytes = node.properties.bytes.View();
-            if (auto added =
-                    AppendRecordIds(bytes, single, Span<const StringView>(ModulatorFields, 1),
-                                    allocator, modulators);
-                !added) {
-                return added;
+    auto collected = ForEachSoundDocument(
+        root, patches, allocator,
+        [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    const Span<const uint8> bytes = node.properties.bytes.View();
+                    if (auto added = AppendRecordIds(bytes, single,
+                                                     Span<const StringView>(ModulatorFields, 1),
+                                                     allocator, modulators);
+                        !added) {
+                        return added;
+                    }
+
+                    if (auto added =
+                            AppendRecordIds(bytes, mix, Span<const StringView>(MixFields, 2),
+                                            allocator, modulators);
+                        !added) {
+                        return added;
+                    }
+
+                    if (auto added =
+                            AppendRecordIds(bytes, mix, Span<const StringView>(ParameterFields, 1),
+                                            allocator, parameters);
+                        !added) {
+                        return added;
+                    }
+                }
             }
 
-            if (auto added = AppendRecordIds(bytes, mix, Span<const StringView>(MixFields, 2),
-                                             allocator, modulators);
-                !added) {
-                return added;
-            }
-
-            if (auto added = AppendRecordIds(bytes, mix, Span<const StringView>(ParameterFields, 1),
-                                             allocator, parameters);
-                !added) {
-                return added;
-            }
-        }
+            return Result<void>::Success();
+        });
+    if (!collected) {
+        return collected;
     }
 
     SortUniqueIds(modulators);
@@ -195,19 +263,30 @@ Result<void> SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistr
     return TableIds(asset.modulationParameters, registry, access, parameters);
 }
 
-Result<void> CollectSoundGraphSignalBusIds(const nodegraph::GraphDocument& document,
-                                           Allocator& allocator, Array<Guid>& out) noexcept {
+Result<void> CollectSoundGraphSignalBusIds(const nodegraph::GraphDocument& root,
+                                           Allocator& allocator, Array<Guid>& out,
+                                           const SoundGraphPatchProvider* patches) noexcept {
     constexpr StringView BusFields[] = {"busAsset"};
     out.Clear();
     const TypeSchema& schema = GeneratedType<SoundSignalBusProperties>::Schema();
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (auto added = AppendRecordIds(node.properties.bytes.View(), schema,
-                                             Span<const StringView>(BusFields, 1), allocator, out);
-                !added) {
-                return added;
+    auto collected = ForEachSoundDocument(
+        root, patches, allocator,
+        [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    if (auto added =
+                            AppendRecordIds(node.properties.bytes.View(), schema,
+                                            Span<const StringView>(BusFields, 1), allocator, out);
+                        !added) {
+                        return added;
+                    }
+                }
             }
-        }
+
+            return Result<void>::Success();
+        });
+    if (!collected) {
+        return collected;
     }
 
     SortUniqueIds(out);
@@ -220,41 +299,51 @@ Result<void> SoundGraphSignalBusTableIds(const SoundGraph& asset, ObjectRegistry
     return TableIds(asset.signalBuses, registry, access, out);
 }
 
-Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
-                                      Allocator& allocator, Array<Guid>& out) noexcept {
+Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& root, Allocator& allocator,
+                                      Array<Guid>& out,
+                                      const SoundGraphPatchProvider* patches) noexcept {
     out.Clear();
     const TypeSchema& pinValue = GeneratedType<SoundPinValue>::Schema();
     const TypeSchema& inputProperties = GeneratedType<SoundGraphInputProperties>::Schema();
     const TypeSchema& variableProperties = GeneratedType<SoundVariableProperties>::Schema();
     const TypeSchema& constantProperties = GeneratedType<SoundConstantProperties>::Schema();
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (auto added = AppendRecordClip(node.properties.bytes.View(), constantProperties,
-                                              allocator, out);
-                !added) {
-                return added;
-            }
+    auto collected = ForEachSoundDocument(
+        root, patches, allocator,
+        [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    if (auto added = AppendRecordClip(node.properties.bytes.View(),
+                                                      constantProperties, allocator, out);
+                        !added) {
+                        return added;
+                    }
 
-            if (auto added =
-                    AppendRecordClip(node.properties.bytes.View(), inputProperties, allocator, out);
-                !added) {
-                return added;
-            }
+                    if (auto added = AppendRecordClip(node.properties.bytes.View(), inputProperties,
+                                                      allocator, out);
+                        !added) {
+                        return added;
+                    }
 
-            if (auto added = AppendRecordClip(node.properties.bytes.View(), variableProperties,
-                                              allocator, out);
-                !added) {
-                return added;
-            }
+                    if (auto added = AppendRecordClip(node.properties.bytes.View(),
+                                                      variableProperties, allocator, out);
+                        !added) {
+                        return added;
+                    }
 
-            for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
-                if (auto added =
-                        AppendRecordClip(entry.value.bytes.View(), pinValue, allocator, out);
-                    !added) {
-                    return added;
+                    for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
+                        if (auto added = AppendRecordClip(entry.value.bytes.View(), pinValue,
+                                                          allocator, out);
+                            !added) {
+                            return added;
+                        }
+                    }
                 }
             }
-        }
+
+            return Result<void>::Success();
+        });
+    if (!collected) {
+        return collected;
     }
 
     SortUniqueIds(out);
@@ -272,7 +361,8 @@ Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
                        const ObjectAccessContext& access, const SoundGraphNodeRegistry& nodes,
                        Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& bytes, bool stripEditorOnly) noexcept {
+                       Array<uint8>& bytes, bool stripEditorOnly,
+                       const SoundGraphPatchProvider* patches) noexcept {
     using Compiled = Result<SharedPtr<const SoundGraphProgram>>;
     bytes.Clear();
     Array<Guid> clipIds(allocator);
@@ -293,10 +383,10 @@ CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
         return Compiled::Failure(table.Error());
     }
 
-    const SoundGraphCompileInput input{asset.document,  nodes.Registry(),    nodes.Catalog(),
-                                       nodes.Names(),   clipIds.View(),      asset.Id().value,
-                                       stripEditorOnly, modulatorIds.View(), parameterIds.View(),
-                                       busIds.View()};
+    const SoundGraphCompileInput input{
+        asset.document,      nodes.Registry(), nodes.Catalog(), nodes.Names(),
+        clipIds.View(),      asset.Id().value, stripEditorOnly, modulatorIds.View(),
+        parameterIds.View(), busIds.View(),    patches};
     auto compiled = CompileSoundGraph(input, allocator, diagnostics);
     if (!compiled) {
         return compiled;

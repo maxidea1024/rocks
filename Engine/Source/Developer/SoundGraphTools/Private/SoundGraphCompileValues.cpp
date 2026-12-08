@@ -262,14 +262,19 @@ Result<void> SoundGraphCompilation::ReadVariable(uint32 index) noexcept {
         return Result<void>::Failure(name.Error());
     }
 
+    // 변수는 (범위, 이름)으로 묶는다(Patch 안 변수는 그 호출 사본 안에서만 보인다 — 3.57.46절).
     uint32 found = NoSoundSlot;
     for (uint32 variable = 0; variable < variables_.Size(); ++variable) {
-        found = variables_[variable].name == name.Value() ? variable : found;
+        found =
+            variables_[variable].name == name.Value() && variables_[variable].scope == node.scope
+                ? variable
+                : found;
     }
 
     if (found == NoSoundSlot) {
         CompileVariable added;
         added.name = name.Value();
+        added.scope = node.scope;
         added.type = type;
         added.initial = initial;
         if (!variables_.TryPushBack(added)) {
@@ -319,6 +324,14 @@ Result<bool> SoundGraphCompilation::ReadClip(uint32 index, Name pin, Guid asset,
 // 입력 기본값 Record를 읽는다(true = 값 있음, false = 기본값 없음 또는 진단함).
 Result<bool> SoundGraphCompilation::ReadPinDefault(uint32 index, Name key, SoundPinType type,
                                                    SoundValue& out) noexcept {
+    return ReadPinDefaultAs(index, key, type, out, SoundGraphDiagnosticCode::InvalidPinValue,
+                            "The input value cannot be read or the pin takes no value");
+}
+
+// key 입력 기본값을 type으로 읽는다(없으면 false). 읽지 못하면 code·message로 진단하고 false다.
+Result<bool> SoundGraphCompilation::ReadPinDefaultAs(uint32 index, Name key, SoundPinType type,
+                                                     SoundValue& out, SoundGraphDiagnosticCode code,
+                                                     StringView message) noexcept {
     const nodegraph::PinValueEntry* entry = nullptr;
     for (const nodegraph::PinValueEntry& value : nodes_[index].node->inputDefaults) {
         entry = value.pin == key ? &value : entry;
@@ -350,8 +363,7 @@ Result<bool> SoundGraphCompilation::ReadPinDefault(uint32 index, Name key, Sound
 
     if (read == ValueRead::Invalid) {
         // Audio·Trigger(값 없음)와 아직 없는 값 타입이다.
-        return Diagnosed(Report(SoundGraphDiagnosticCode::InvalidPinValue, index, key,
-                                "The input value cannot be read or the pin takes no value"));
+        return Diagnosed(Report(code, index, key, message));
     }
 
     return Result<bool>::Success(true);

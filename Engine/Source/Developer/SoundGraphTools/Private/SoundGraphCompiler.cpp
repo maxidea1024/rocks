@@ -18,8 +18,13 @@ Result<void> SoundGraphCompilation::ReportAt(SoundGraphDiagnosticCode code,
 
 Result<void> SoundGraphCompilation::Report(SoundGraphDiagnosticCode code, uint32 node, Name pin,
                                            StringView message) noexcept {
-    const Guid id = node < nodes_.Size() ? nodes_[node].node->id : Guid{};
-    return ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error, id, pin, message);
+    if (node >= nodes_.Size()) {
+        return ReportAt(code, nodegraph::GraphDiagnosticSeverity::Error, Guid{}, pin, message);
+    }
+
+    const CompileNode& entry = nodes_[node];
+    return ReportIn(code, nodegraph::GraphDiagnosticSeverity::Error, entry.scope, entry.node->id,
+                    entry.node->type, pin, message);
 }
 
 Result<Name> SoundGraphCompilation::PinKey(StringView name) const noexcept {
@@ -94,14 +99,20 @@ Result<bool> SoundGraphCompilation::Prepare() noexcept {
 }
 
 Result<void> SoundGraphCompilation::IndexNodes() noexcept {
-    const usize count = graph_->nodes.Size();
+    const usize mainCount = graph_->nodes.Size();
+    const usize count = mainCount + copies_.nodes.Size();
     if (!nodes_.TryResize(count) || !order_.TryResize(count)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (usize index = 0; index < count; ++index) {
-        nodes_[index].node = &graph_->nodes[index];
+        nodes_[index].node = &NodeAt(static_cast<uint32>(index));
+        nodes_[index].scope = index < mainCount ? NoCompileNode : copyScopes_[index - mainCount];
         order_[index] = static_cast<uint32>(index);
+    }
+
+    for (uint32 call = 0; call < calls_.Size(); ++call) {
+        nodes_[calls_[call].node].call = call;
     }
 
     algo::Sort(order_.View(), [&](uint32 left, uint32 right) noexcept {
@@ -109,14 +120,17 @@ Result<void> SoundGraphCompilation::IndexNodes() noexcept {
     });
 
     // 들어오는 간선을 받는 노드 색인 순으로 모은다(계수 정렬 — 같은 노드 안은 간선 순서).
-    for (const nodegraph::GraphEdge& edge : graph_->edges) {
-        const uint32 to = IndexOf(edge.toNode);
-        if (to == NoCompileNode) {
-            // GI1이 막는다.
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    const nodegraph::Graph* const edgeSets[] = {graph_, &copies_};
+    for (const nodegraph::Graph* set : edgeSets) {
+        for (const nodegraph::GraphEdge& edge : set->edges) {
+            const uint32 to = IndexOf(edge.toNode);
+            if (to == NoCompileNode) {
+                // GI1이 막는다(사본 간선은 같은 Patch 문서 안에서 옮겼다).
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
 
-        ++nodes_[to].edgeCount;
+            ++nodes_[to].edgeCount;
+        }
     }
 
     uint32 first = 0;
@@ -126,13 +140,15 @@ Result<void> SoundGraphCompilation::IndexNodes() noexcept {
         node.edgeCount = 0;
     }
 
-    if (!incoming_.TryResize(graph_->edges.Size())) {
+    if (!incoming_.TryResize(graph_->edges.Size() + copies_.edges.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (const nodegraph::GraphEdge& edge : graph_->edges) {
-        CompileNode& node = nodes_[IndexOf(edge.toNode)];
-        incoming_[node.firstEdge + node.edgeCount++] = &edge;
+    for (const nodegraph::Graph* set : edgeSets) {
+        for (const nodegraph::GraphEdge& edge : set->edges) {
+            CompileNode& node = nodes_[IndexOf(edge.toNode)];
+            incoming_[node.firstEdge + node.edgeCount++] = &edge;
+        }
     }
 
     return Result<void>::Success();
@@ -202,6 +218,66 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
         }
 
         const SoundDocumentRole role = node.document->role;
+        // Patch 범위: 사본 안이거나 Patch 검사(3.57.46절).
+        const bool patchScope = node.scope != NoCompileNode || patchMode_;
+        if (role == SoundDocumentRole::Patch || role == SoundDocumentRole::InputFormat) {
+            // 호출 노드는 펼쳤고 입력 형식은 경계 노드다.
+            if (!patchScope && node.document->patchOnly) {
+                if (auto reported = Report(SoundGraphDiagnosticCode::PatchOnlyNode, index, Name(),
+                                           "The node can only be used in a sound graph patch");
+                    !reported) {
+                    return reported;
+                }
+            }
+
+            continue;
+        }
+
+        if (!patchScope && node.document->patchOnly) {
+            if (auto reported = Report(SoundGraphDiagnosticCode::PatchOnlyNode, index, Name(),
+                                       "The node can only be used in a sound graph patch");
+                !reported) {
+                return reported;
+            }
+
+            continue;
+        }
+
+        if (patchScope &&
+            (role == SoundDocumentRole::OnPlay || role == SoundDocumentRole::StartTime)) {
+            if (auto reported =
+                    Report(SoundGraphDiagnosticCode::SourceOnlyNode, index, Name(),
+                           "The node can only be used in a sound graph source, not in a patch");
+                !reported) {
+                return reported;
+            }
+
+            continue;
+        }
+
+        if (role == SoundDocumentRole::Output && patchScope) {
+            auto finished = PinKey(SoundOutputFinishedPinName);
+            if (!finished) {
+                return Result<void>::Failure(finished.Error());
+            }
+
+            if (FindIncoming(index, finished.Value()) != nullptr) {
+                if (auto reported =
+                        Report(SoundGraphDiagnosticCode::SourceOnlyNode, index, finished.Value(),
+                               "On Finished can only be connected in a sound graph source");
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
+        // 사본 안 출력·값 출력·입력은 경계 노드다(프로그램 interface가 아니다).
+        if (node.scope != NoCompileNode &&
+            (role == SoundDocumentRole::Output || role == SoundDocumentRole::ValueOutput ||
+             role == SoundDocumentRole::Input)) {
+            continue;
+        }
+
         if (role == SoundDocumentRole::Output) {
             if (++outputs > 1) {
                 if (auto reported = Report(SoundGraphDiagnosticCode::DuplicateOutput, index, Name(),
@@ -292,7 +368,8 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
         }
     }
 
-    if (outputNode_ == NoCompileNode) {
+    // Patch는 출력 노드가 선택이다(3.57.46절).
+    if (outputNode_ == NoCompileNode && !patchMode_) {
         return ReportAt(SoundGraphDiagnosticCode::MissingOutput,
                         nodegraph::GraphDiagnosticSeverity::Error, Guid{}, Name(),
                         "The sound graph has no output node");
@@ -334,8 +411,17 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
             continue;
         }
 
+        // Patch 호출 노드는 연결 목록에 넣지 않고 키 단위로 건너뛰어 잇는다(3.57.46절).
+        if (nodes_[index].call != NoCompileNode) {
+            if (auto linked = LinkCallInputs(index); !linked) {
+                return linked;
+            }
+
+            continue;
+        }
+
         for (uint32 edge = 0; edge < nodes_[index].edgeCount; ++edge) {
-            const PinSource source = Trace(*incoming_[nodes_[index].firstEdge + edge]);
+            const PinSource source = LinkSource(Trace(*incoming_[nodes_[index].firstEdge + edge]));
             if (source.node != NoCompileNode &&
                 !links_.TryPushBack(CompileLink{source.node, index})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -360,9 +446,10 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
         return marked;
     }
 
+    // 사본 노드의 NodePruned는 내지 않는다(Patch 검사가 낸다).
     for (uint32 position = 0; position < order_.Size(); ++position) {
         const CompileNode& node = nodes_[order_[position]];
-        if (node.reroute || node.kept) {
+        if (node.reroute || node.kept || node.scope != NoCompileNode) {
             continue;
         }
 
@@ -410,10 +497,12 @@ Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
         return Result<void>::Success();
     };
 
-    // 그래프 입력에서 앞으로.
+    // 그래프 입력(주 범위 — Patch 검사면 입력 형식 포함)에서 앞으로.
     for (uint32 index = 0; index < nodes_.Size(); ++index) {
         const SoundDocumentNodeType* document = nodes_[index].document;
-        if (document != nullptr && IsInterfaceInput(document->role)) {
+        if (document != nullptr && nodes_[index].scope == NoCompileNode &&
+            (IsInterfaceInput(document->role) ||
+             document->role == SoundDocumentRole::InputFormat)) {
             nodes_[index].kept = true;
             if (!stack.TryPushBack(index)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -426,7 +515,10 @@ Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
     }
 
     // 출력(값 출력·효과 노드 포함)과 남은 노드 모두에서 뒤로(남은 노드의 출처도 남긴다).
-    nodes_[outputNode_].kept = true;
+    if (outputNode_ != NoCompileNode) {
+        nodes_[outputNode_].kept = true;
+    }
+
     for (const uint32 output : valueOutputs_) {
         nodes_[output].kept = true;
     }
@@ -444,7 +536,18 @@ Result<void> SoundGraphCompilation::MarkKept(bool strip) noexcept {
         }
     }
 
-    return visit(false);
+    if (auto backward = visit(false); !backward) {
+        return backward;
+    }
+
+    // 남은 사본이 있는 호출 노드도 남긴다(사본은 그 호출 노드 뒤 색인이라 거꾸로 한 번이면 된다).
+    for (uint32 index = static_cast<uint32>(nodes_.Size()); index-- > 0;) {
+        if (nodes_[index].kept && nodes_[index].scope != NoCompileNode) {
+            nodes_[calls_[nodes_[index].scope].node].kept = true;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
@@ -519,8 +622,18 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         return Compiled::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto expanded = ExpandPatches(); !expanded) {
+        return Compiled::Failure(expanded.Error());
+    }
+
     if (auto indexed = IndexNodes(); !indexed) {
         return Compiled::Failure(indexed.Error());
+    }
+
+    if (patchMode_) {
+        if (auto boundaries = AddRootBoundaries(); !boundaries) {
+            return Compiled::Failure(boundaries.Error());
+        }
     }
 
     if (auto classified = ClassifyNodes(); !classified) {
@@ -546,7 +659,12 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         const SoundDocumentRole role = node.document->role;
         Result<void> added = Result<void>::Success();
         if (IsInterfaceInput(role)) {
-            added = AddGraphInput(index);
+            // 주 범위 입력만 프로그램 그래프 입력이다(Patch 입력은 경계 — 3.57.46절).
+            if (node.scope == NoCompileNode && !patchMode_) {
+                added = AddGraphInput(index);
+            }
+        } else if (node.call != NoCompileNode) {
+            added = CheckCallPins(index);
         } else if (role == SoundDocumentRole::Runtime) {
             added = AddRuntimeNode(index);
         } else if (role == SoundDocumentRole::VariableGetDelayed) {
@@ -575,17 +693,46 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         return Compiled::Failure(variables.Error());
     }
 
-    if (auto output = ConnectOutput(outputNode_); !output) {
-        return Compiled::Failure(output.Error());
-    }
+    if (patchMode_) {
+        if (auto outputs = ConnectPatchOutputs(); !outputs) {
+            return Compiled::Failure(outputs.Error());
+        }
+    } else {
+        if (auto output = ConnectOutput(outputNode_); !output) {
+            return Compiled::Failure(output.Error());
+        }
 
-    for (const uint32 output : valueOutputs_) {
-        if (auto connected = ConnectValueOutput(output); !connected) {
-            return Compiled::Failure(connected.Error());
+        for (const uint32 output : valueOutputs_) {
+            if (auto connected = ConnectValueOutput(output); !connected) {
+                return Compiled::Failure(connected.Error());
+            }
         }
     }
 
     if (errors_ != 0) {
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Patch 검사는 순환·첫 오류만 보고 프로그램을 만들지 않는다.
+    if (patchMode_) {
+        SoundGraphBuildError error;
+        auto checked = builder_.Check(error);
+        if (checked) {
+            return Compiled::Success(SharedPtr<const SoundGraphProgram>());
+        }
+
+        if (checked.Error() == ErrorCode::OutOfMemory) {
+            return Compiled::Failure(checked.Error());
+        }
+
+        const uint32 origin =
+            error.node < builderOrigins_.Size() ? builderOrigins_[error.node] : NoCompileNode;
+        if (auto reported = Report(BuildDiagnosticCode(error.code), origin, Name(),
+                                   BuildDiagnosticMessage(error.code));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
         return Compiled::Failure(ErrorCode::InvalidArgument);
     }
 

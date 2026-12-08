@@ -150,6 +150,15 @@ Result<bool> SoundGraphCompilation::SourceOf(const PinSource& source, ValueSourc
         return Result<bool>::Success(false);
     }
 
+    // Patch 경계: 호출 노드 출력·Patch 입력 노드(3.57.46절 — 변수 Get과 같은 별칭 해석).
+    if (from.call != NoCompileNode) {
+        return ResolveCallOutput(source.node, source.pin, out);
+    }
+
+    if (IsPatchInput(source.node)) {
+        return ResolvePatchInput(source.node, source.pin, out);
+    }
+
     if (from.document->role == SoundDocumentRole::VariableGet) {
         if (from.variable == NoSoundSlot) {
             return Result<bool>::Success(false);

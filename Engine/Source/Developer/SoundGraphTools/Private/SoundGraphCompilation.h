@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Algorithms.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphFlatten.h>
 #include <NodeGraph/GraphValidation.h>
@@ -11,7 +12,8 @@
 
 // SoundGraph 문서 컴파일러 내부다(Docs/Design/AudioSystem 3.57.17절). 컴파일 단계는 기능별 파일에
 // 나뉜다: SoundGraphCompiler.cpp(준비·분류·가지치기·실행), SoundGraphCompileValues.cpp(속성·값
-// 읽기), SoundGraphCompileConnect.cpp(빌더 노드·출처·연결).
+// 읽기), SoundGraphCompileConnect.cpp(빌더 노드·출처·연결), SoundGraphCompilePatch.cpp(Patch
+// 펼치기·경계 해석·진단 위치 — 3.57.46절).
 namespace rocks::soundgraph::compile {
 
 inline constexpr uint32 NoCompileNode = NumericLimits<uint32>::Max();
@@ -41,6 +43,10 @@ struct CompileNode {
     // 들어오는 간선 구간(incoming_ 안)이다.
     uint32 firstEdge = 0;
     uint32 edgeCount = 0;
+    // 이 노드를 담은 Patch 호출(calls_ 안 — 주 그래프면 NoCompileNode)이다.
+    uint32 scope = NoCompileNode;
+    // Patch 호출 노드면 그 호출(calls_ 안)이다.
+    uint32 call = NoCompileNode;
 };
 
 // 핀 출처다(Reroute를 지난 노드 출력). node가 NoCompileNode이면 연결 없음이다.
@@ -82,6 +88,8 @@ enum class VariableResolve : uint8 {
 // 이름으로 묶은 변수 하나다(3.57.28절).
 struct CompileVariable {
     Name name;
+    // 변수 범위(Patch 호출 — 주 그래프면 NoCompileNode, 3.57.46절)다.
+    uint32 scope = NoCompileNode;
     SoundPinType type = SoundPinType::Float;
     SoundValue initial;
     uint32 setNode = NoCompileNode;
@@ -100,6 +108,62 @@ enum class ValueRead : uint8 {
     Invalid,
     // Clip이 clip 표에 없어 진단을 남겼다.
     Reported
+};
+
+// Patch 문서 하나(검사·평탄화·interface — Patch 에셋마다 한 번, 3.57.46절)다.
+struct PatchDocument {
+    explicit PatchDocument(Allocator& allocator) noexcept
+        : flat(allocator), pins(allocator), problems(allocator) {
+    }
+
+    const nodegraph::Graph& View() const noexcept {
+        return flattened ? flat : *main;
+    }
+
+    const SoundGraphPatchSource* source = nullptr;
+    const nodegraph::Graph* main = nullptr;
+    nodegraph::Graph flat;
+    bool flattened = false;
+    // 검사·평탄화를 지났다(거짓이면 PatchDocumentInvalid).
+    bool valid = false;
+    Array<SoundPatchInterfacePin> pins;
+    Array<SoundPatchInterfaceProblem> problems;
+};
+
+// 펼친 Patch 호출 하나다.
+struct PatchCall {
+    // 호출 노드 색인·id·종류와 둘러싼 호출(calls_ 안 — 주 그래프면 NoCompileNode)이다.
+    uint32 node = NoCompileNode;
+    Guid id{};
+    Name type;
+    uint32 parent = NoCompileNode;
+    uint32 depth = 0;
+    // 펼친 Patch 문서다(펼치지 못했으면 null — 진단했다).
+    const PatchDocument* document = nullptr;
+    // 경계(boundaries_ 안 구간)다.
+    uint32 firstBoundary = 0;
+    uint32 boundaryCount = 0;
+};
+
+// Patch interface 경계 하나(호출의 입력·출력 키 — 사본 interface 노드 핀)다. 해석은 한 번이다.
+struct PatchBoundary {
+    Name key;
+    SoundPinType type = SoundPinType::Float;
+    bool output = false;
+    uint32 node = NoCompileNode;
+    Name pin;
+    VariableResolve resolve = VariableResolve::Pending;
+    ValueSource source;
+};
+
+// 사본 진단 하나(같은 위치·코드·문구는 한 번)다.
+struct CopyDiagnostic {
+    explicit CopyDiagnostic(Allocator& allocator) noexcept : message(allocator) {
+    }
+
+    Guid node{};
+    uint32 code = 0;
+    String message;
 };
 
 inline bool IsVariableRole(SoundDocumentRole role) noexcept {
@@ -230,12 +294,16 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
 
 class SoundGraphCompilation {
 public:
+    // patchMode면 문서를 Patch로 검사한다(CheckSoundGraphPatch — 프로그램을 만들지 않는다).
     SoundGraphCompilation(const SoundGraphCompileInput& input, Allocator& allocator,
-                          nodegraph::GraphDiagnosticList& diagnostics) noexcept
+                          nodegraph::GraphDiagnosticList& diagnostics,
+                          bool patchMode = false) noexcept
         : input_(input), allocator_(allocator), diagnostics_(diagnostics), flat_(allocator),
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
           links_(allocator), variables_(allocator), builder_(allocator), builderOrigins_(allocator),
-          valueOutputs_(allocator) {
+          valueOutputs_(allocator), copies_(allocator), copyScopes_(allocator),
+          patchDocuments_(allocator), calls_(allocator), boundaries_(allocator),
+          copyDiagnostics_(allocator), patchMode_(patchMode) {
     }
 
     Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
@@ -248,6 +316,31 @@ private:
                           StringView message) noexcept;
     Result<void> Report(SoundGraphDiagnosticCode code, uint32 node, Name pin,
                         StringView message) noexcept;
+    // scope 안 노드(id·종류)의 진단이다. 사본이면 가장 바깥 호출 노드 위치에 접두를 붙여 낸다.
+    Result<void> ReportIn(SoundGraphDiagnosticCode code,
+                          nodegraph::GraphDiagnosticSeverity severity, uint32 scope, Guid node,
+                          Name type, Name pin, StringView message) noexcept;
+    // --- Patch(SoundGraphCompilePatch.cpp) ---
+    const nodegraph::GraphNode& NodeAt(uint32 index) const noexcept;
+    Result<void> ExpandPatches() noexcept;
+    Result<void> ExpandCall(uint32 index, uint32 parent, Array<Guid>& path) noexcept;
+    Result<const PatchDocument*> LoadPatch(uint32 index, uint32 parent,
+                                           const SoundGraphPatchSource& source) noexcept;
+    Result<void> AddRootBoundaries() noexcept;
+    Result<void> ReportPatchProblems(uint32 scope, Span<const SoundPatchInterfaceProblem> problems,
+                                     const nodegraph::Graph& graph) noexcept;
+    bool IsPatchInput(uint32 index) const noexcept;
+    uint32 FindBoundary(uint32 scope, uint32 node, Name pin) const noexcept;
+    uint32 FindCallBoundary(uint32 call, Name key, bool output) const noexcept;
+    Result<bool> ResolvePatchInput(uint32 index, Name pin, ValueSource& out) noexcept;
+    Result<bool> ResolveCallOutput(uint32 index, Name pin, ValueSource& out) noexcept;
+    Result<bool> ReportCallPin(uint32 index, Name key, bool edge) noexcept;
+    Result<void> CheckCallPins(uint32 index) noexcept;
+    PinSource LinkSource(PinSource source) const noexcept;
+    Result<void> LinkCallInputs(uint32 index) noexcept;
+    Result<void> ConnectPatchOutputs() noexcept;
+    Result<bool> ReadPinDefaultAs(uint32 index, Name key, SoundPinType type, SoundValue& out,
+                                  SoundGraphDiagnosticCode code, StringView message) noexcept;
     Result<bool> Prepare() noexcept;
     Result<void> IndexNodes() noexcept;
     uint32 IndexOf(Guid id) const noexcept;
@@ -322,6 +415,17 @@ private:
     uint32 outputNode_ = NoCompileNode;
     uint32 errors_ = 0;
     Name rerouteIn_;
+    // Patch 사본 노드·간선과 사본마다 호출(calls_ 안)이다(색인 = 주 그래프 노드 수 + 사본 위치).
+    nodegraph::Graph copies_;
+    Array<uint32> copyScopes_;
+    Array<UniquePtr<PatchDocument>> patchDocuments_;
+    Array<PatchCall> calls_;
+    Array<PatchBoundary> boundaries_;
+    Array<CopyDiagnostic> copyDiagnostics_;
+    // Patch 모드 주 그래프의 interface 경계(boundaries_ 안 구간)다.
+    uint32 rootFirst_ = 0;
+    uint32 rootCount_ = 0;
+    bool patchMode_ = false;
 };
 
 } // namespace rocks::soundgraph::compile
