@@ -164,8 +164,8 @@ struct alignas(16) ForwardLightResources {
     // 없는 장면·capture face view는 1층 검은 배열이다.
     GraphTextureParameter<shader::ShaderTextureCubeArray<>> reflectionCubeArray;
     // Forward+ 화면 AO(R — UE OpaqueBasePass.IndirectOcclusionTexture, 30.4절 RS7c2)다.
-    // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view·투명 pass·Deferred 조명은 흰
-    // 1×1이다.
+    // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
+    // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
 };
 

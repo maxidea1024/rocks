@@ -117,6 +117,12 @@ Result<void> RebuildStandardStyles(Allocator& allocator, StyleRegistry& registry
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 두 이름이 이미 있어야 Register가 자리만 바꾼다(할당 없음 — 둘째 교체가 실패해 반만 바뀌는
+    // 일이 없다).
+    if (!registry.FindSetRaw(CoreStyleName) || !registry.FindSetRaw(EditorStyleName)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     auto core = SharedPtr<StyleSet>::TryMake(allocator, allocator);
     auto editor = SharedPtr<StyleSet>::TryMake(allocator, allocator);
     if (!core || !editor) {

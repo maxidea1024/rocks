@@ -14,7 +14,6 @@ namespace {
 
 // 스타일 키다(StyleSet).
 constexpr LogCategory LogComboBox{"UiFramework.ComboBox"};
-constexpr StringView ComboBoxStyleKey = "ComboBox";
 constexpr StringView ComboBoxRowStyleKey = "ComboBox.Row";
 
 bool IsValidPadding(Vec4 padding) noexcept {
@@ -25,7 +24,7 @@ bool IsValidPadding(Vec4 padding) noexcept {
 } // namespace
 
 ComboBox::ComboBox(Allocator& allocator) noexcept
-    : MenuAnchor(allocator), allocator_(allocator), rows_(allocator) {
+    : MenuAnchor(allocator), allocator_(allocator), rows_(allocator), comboThemeName_(allocator) {
     // 내용은 세로 가운데다(UE SComboButton 기본 VAlign_Center — SComboButton.h 45행).
     SetContentAlignment(StackAlignment::Fill, StackAlignment::Center);
     SetPlacement(MenuPlacement::ComboBox);
@@ -41,6 +40,36 @@ Result<void> ComboBox::SetComboStyle(const ComboBoxStyle& style) noexcept {
     auto applied = ApplyComboStyle(style);
     if (applied) {
         comboStyleExplicit_ = true;
+        comboThemeName_.Clear();
+        comboThemeFallback_ = nullptr;
+    }
+
+    return applied;
+}
+
+Result<void> ComboBox::SetThemeComboStyle(StringView name, ComboBoxStyleSource fallback) noexcept {
+    if (name.IsEmpty() || !fallback) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이름을 먼저 복사해 둔다(넣기가 값 검사를 겸하므로 실패하면 아무것도 바꾸지 않는다). 같은
+    // 이름이면 복사하지 않는다.
+    const bool sameName = comboThemeFallback_ && comboThemeName_.View() == name;
+    String copied(allocator_);
+    if (!sameName) {
+        if (auto assigned = copied.TryAssign(name); !assigned) {
+            return assigned;
+        }
+    }
+
+    auto applied = ApplyComboStyle(FindStyle<ComboBoxStyle>(name, fallback()));
+    if (applied) {
+        comboStyleExplicit_ = false;
+        if (!sameName) {
+            comboThemeName_ = Move(copied);
+        }
+
+        comboThemeFallback_ = fallback;
     }
 
     return applied;
@@ -60,9 +89,15 @@ const TableRowStyle& ComboBox::GetRowStyle() const noexcept {
 }
 
 void ComboBox::ApplyStyles(const UiHostServices& host) noexcept {
-    // 활성 집합에 키가 없으면 내장 기본값이다(20.11절).
-    if (!comboStyleExplicit_) {
-        const ComboBoxStyle* style = host.FindStyle<ComboBoxStyle>(ComboBoxStyleKey);
+    if (comboThemeFallback_) {
+        const ComboBoxStyle* style = host.FindStyle<ComboBoxStyle>(comboThemeName_.View());
+        if (auto applied = ApplyComboStyle(style ? *style : comboThemeFallback_()); !applied) {
+            Log::Warning(LogComboBox, "The '{Name}' combo box style could not be applied: {Error}",
+                         comboThemeName_.View(), ErrorCodeName(applied.Error()));
+        }
+    } else if (!comboStyleExplicit_) {
+        // 활성 집합에 키가 없으면 내장 기본값이다(20.11절).
+        const ComboBoxStyle* style = host.FindStyle<ComboBoxStyle>(ComboBoxStyleName);
         (void)ApplyComboStyle(style ? *style : DefaultComboBoxStyle());
     }
 

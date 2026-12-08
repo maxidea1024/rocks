@@ -8,7 +8,8 @@
 #include <SoundGraph/SoundGraphServices.h>
 
 // WaveTable 노드다(Docs/Design/AudioSystem 3.57.47절 f10e — UE 5.8 MetaSound WaveTable 노드,
-// 결함 고침). f10e1: Evaluate WaveTable·Evaluate WaveTableBank·Get WaveTable From Bank(블록 값·표).
+// 결함 고침). f10e1: Evaluate WaveTable·Evaluate WaveTableBank·Get WaveTable From Bank(블록 값·표),
+// f10e2: WaveTable Envelope.
 namespace rocks::soundgraph::nodes {
 
 namespace {
@@ -31,6 +32,21 @@ constexpr uint32 BankEvaluateInterpolationPin = 3;
 // Get 입력 핀이다.
 constexpr uint32 GetBankPin = 0;
 constexpr uint32 GetIndexPin = 1;
+// Envelope 핀·Mode 범위·기본 Duration이다(UE EnumWaveTableEnvelopeMode — Zero·Unit·Hold·Loop).
+constexpr uint32 EnvelopeTablePin = 0;
+constexpr uint32 EnvelopePlayPin = 1;
+constexpr uint32 EnvelopeStopPin = 2;
+constexpr uint32 EnvelopePausePin = 3;
+constexpr uint32 EnvelopeDurationPin = 4;
+constexpr uint32 EnvelopeModePin = 5;
+constexpr uint32 EnvelopeInterpolationPin = 6;
+constexpr uint32 EnvelopeFinishedPin = 0;
+constexpr uint32 EnvelopeOutPin = 1;
+constexpr int32 LastWaveTableMode = static_cast<int32>(audio::WaveTableSingleSampleModeCount) - 1;
+constexpr double DefaultEnvelopeSeconds = 1.0;
+// 서 있는 envelope의 경과 표지, 블록에 trigger가 없는 frame 표지다.
+constexpr double WaveTableEnvelopeIdle = -1.0;
+constexpr int32 NoTriggerFrame = -1;
 
 audio::WaveTableInterpolation InterpolationIn(const SoundNodeContext& context,
                                               uint32 pin) noexcept {
@@ -39,9 +55,15 @@ audio::WaveTableInterpolation InterpolationIn(const SoundNodeContext& context,
     return static_cast<audio::WaveTableInterpolation>(mode);
 }
 
-// 유한하지 않은 입력은 0으로 읽는다(표 값은 늘 유한하다 — 3.57.47절 f10e1).
+// 색인 입력(Index·TableIndex)의 유한하지 않은 값은 0으로 읽는다(3.57.47절 f10e1 — UE는 정의되지
+// 않은 int 변환).
 float FiniteOrZero(float value) noexcept {
     return platform::PlatformMath::IsFinite(value) ? value : 0.0f;
+}
+
+// 자르는 입력(Input)의 NaN은 0으로 읽는다(±inf는 자르기에 맡긴다 — UE Clamp와 같다).
+float NanToZero(float value) noexcept {
+    return platform::PlatformMath::IsNaN(value) ? 0.0f : value;
 }
 
 float ClampTo(float value, float minimum, float maximum) noexcept {
@@ -56,13 +78,19 @@ double WrapEntryIndex(float index, uint32 count) noexcept {
     return value < entries ? value : 0.0;
 }
 
-// 표의 phase 위치 단일 표본(Hold)이다(UE 노드는 블록마다 Reset한 sampler — 상태 없음).
-float EvaluateHold(const audio::WaveTableView& table, float phase,
-                   audio::WaveTableInterpolation interpolation) noexcept {
+// 표의 phase 위치 단일 표본이다(UE 노드는 블록마다 Reset한 sampler — 상태 없음).
+float EvaluateSingle(const audio::WaveTableView& table, float phase,
+                     audio::WaveTableInterpolation interpolation,
+                     audio::WaveTableSingleSampleMode mode) noexcept {
     audio::WaveTableSampler sampler;
     sampler.settings.phase = phase;
     sampler.settings.interpolation = interpolation;
-    return sampler.ProcessSingle(table, audio::WaveTableSingleSampleMode::Hold);
+    return sampler.ProcessSingle(table, mode);
+}
+
+float EvaluateHold(const audio::WaveTableView& table, float phase,
+                   audio::WaveTableInterpolation interpolation) noexcept {
+    return EvaluateSingle(table, phase, interpolation, audio::WaveTableSingleSampleMode::Hold);
 }
 
 usize NoWaveTableState(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
@@ -84,7 +112,7 @@ Result<void> DescribeWaveTableEvaluate(const SoundNodeSettings&, SoundNodeLayout
 }
 
 void ExecuteWaveTableEvaluate(void*, const SoundNodeContext& context) noexcept {
-    const float input = ClampTo(FiniteOrZero(context.FloatIn(EvaluateInputPin)), 0.0f, 1.0f);
+    const float input = ClampTo(NanToZero(context.FloatIn(EvaluateInputPin)), 0.0f, 1.0f);
     context.FloatOut(0) = EvaluateHold(context.WaveTableIn(EvaluateTablePin).View(), input,
                                        InterpolationIn(context, EvaluateInterpolationPin));
 }
@@ -130,7 +158,7 @@ void ExecuteWaveTableBankEvaluate(void* state, const SoundNodeContext& context) 
     }
 
     const float minimum = bank->bipolar ? -1.0f : 0.0f;
-    const float input = ClampTo(FiniteOrZero(context.FloatIn(BankEvaluateInputPin)), minimum, 1.0f);
+    const float input = ClampTo(NanToZero(context.FloatIn(BankEvaluateInputPin)), minimum, 1.0f);
     const float index = FiniteOrZero(context.FloatIn(BankEvaluateIndexPin));
     const audio::WaveTableInterpolation interpolation =
         InterpolationIn(context, BankEvaluateInterpolationPin);
@@ -306,6 +334,137 @@ void ExecuteWaveTableGet(void* state, const SoundNodeContext& context) noexcept 
     context.WaveTableOut(0) = get.out;
 }
 
+// --- WaveTable Envelope ---
+
+// 블록마다 마지막 trigger frame이다(없으면 NoTriggerFrame).
+int32 LastTriggerFrame(const TriggerBuffer& trigger) noexcept {
+    return trigger.count != 0 ? static_cast<int32>(trigger.frames[trigger.count - 1])
+                              : NoTriggerFrame;
+}
+
+audio::WaveTableSingleSampleMode EnvelopeModeIn(const SoundNodeContext& context) noexcept {
+    int32 mode = context.IntIn(EnvelopeModePin);
+    mode = mode < 0 ? 0 : (mode > LastWaveTableMode ? LastWaveTableMode : mode);
+    return static_cast<audio::WaveTableSingleSampleMode>(mode);
+}
+
+// 서 있는 envelope 값이다(UE GetStopValue — Unit 1, Hold finalValue, 그 밖 0).
+float EnvelopeStopValue(audio::WaveTableSingleSampleMode mode,
+                        const audio::WaveTableView& table) noexcept {
+    switch (mode) {
+    case audio::WaveTableSingleSampleMode::Unit:
+        return 1.0f;
+    case audio::WaveTableSingleSampleMode::Hold:
+        return table.finalValue;
+    default:
+        return 0.0f;
+    }
+}
+
+// 넘친 시간 over(초)가 끝난 지점 frame이다(블록 끝에서 over만큼 앞 — UE는 거울상, 고침).
+uint32 EnvelopeFinishFrame(double over, double rate, uint32 frames) noexcept {
+    const double frame = static_cast<double>(frames) - platform::PlatformMath::Ceil(over * rate);
+    const auto last = static_cast<double>(frames - 1);
+    return frame <= 0.0 ? 0u : static_cast<uint32>(frame < last ? frame : last);
+}
+
+struct EnvelopeState {
+    double elapsed = WaveTableEnvelopeIdle;
+    bool paused = false;
+    float held = 0.0f;
+    float last = 0.0f;
+};
+
+Result<void> DescribeWaveTableEnvelope(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
+    layout.AddInput("WaveTable", SoundPinType::WaveTable);
+    layout.AddInput("Play", SoundPinType::Trigger);
+    layout.AddInput("Stop", SoundPinType::Trigger);
+    layout.AddInput("Pause", SoundPinType::Trigger);
+    layout.AddInput("Duration", SoundPinType::Time, SoundValue::Time(DefaultEnvelopeSeconds));
+    layout.AddInput("Mode", SoundPinType::Int,
+                    SoundValue::Int(static_cast<int32>(audio::WaveTableSingleSampleMode::Zero)));
+    layout.AddInput("Interpolation", SoundPinType::Int,
+                    SoundValue::Int(DefaultWaveTableInterpolation));
+    layout.AddOutput("OnFinished", SoundPinType::Trigger);
+    layout.AddOutput("Out", SoundPinType::Float);
+    return Result<void>::Success();
+}
+
+usize EnvelopeStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+    return sizeof(EnvelopeState);
+}
+
+void InitEnvelope(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+    (void)ConstructAt<EnvelopeState>(state);
+}
+
+void ExecuteWaveTableEnvelope(void* state, const SoundNodeContext& context) noexcept {
+    EnvelopeState& envelope = *static_cast<EnvelopeState*>(state);
+    TriggerBuffer& finished = context.TriggerOut(EnvelopeFinishedPin);
+    finished.Clear();
+    const auto rate = static_cast<double>(context.environment->mixRate);
+    const double block = static_cast<double>(context.frames) / rate;
+    double duration = context.TimeIn(EnvelopeDurationPin);
+    duration = duration >= block ? duration : block;
+    const audio::WaveTableSingleSampleMode mode = EnvelopeModeIn(context);
+    const audio::WaveTableInterpolation interpolation =
+        InterpolationIn(context, EnvelopeInterpolationPin);
+    const audio::WaveTableView table = context.WaveTableIn(EnvelopeTablePin).View();
+    const int32 play = LastTriggerFrame(context.TriggerIn(EnvelopePlayPin));
+    const int32 stop = LastTriggerFrame(context.TriggerIn(EnvelopeStopPin));
+    const int32 pause = LastTriggerFrame(context.TriggerIn(EnvelopePausePin));
+    // 같은 frame이면 Stop이 이긴다(UE).
+    if (play > stop) {
+        envelope.elapsed = 0.0;
+        envelope.paused = pause > play;
+        envelope.held = EvaluateSingle(table, 0.0f, interpolation, mode);
+    } else if (stop != NoTriggerFrame) {
+        if (envelope.elapsed >= 0.0) {
+            envelope.elapsed = WaveTableEnvelopeIdle;
+            finished.Add(static_cast<uint32>(stop));
+        }
+
+        envelope.paused = false;
+    } else if (pause != NoTriggerFrame && envelope.elapsed >= 0.0) {
+        envelope.paused = !envelope.paused;
+        envelope.held = envelope.last;
+    }
+
+    if (table.IsEmpty() && envelope.elapsed >= 0.0) {
+        envelope.elapsed = WaveTableEnvelopeIdle;
+        envelope.paused = false;
+        finished.Add(0);
+    }
+
+    float value = 0.0f;
+    if (envelope.elapsed < 0.0) {
+        value = EnvelopeStopValue(mode, table);
+    } else if (envelope.paused) {
+        value = envelope.held;
+    } else {
+        const double phase = envelope.elapsed / duration;
+        value = EvaluateSingle(table, static_cast<float>(phase < 1.0 ? phase : 1.0), interpolation,
+                               mode);
+        envelope.elapsed += block;
+        // 끝 판정은 ≥다(UE >는 정수배 Duration에서 한 블록 늦다 — 고침).
+        if (envelope.elapsed >= duration) {
+            double over = envelope.elapsed - duration;
+            if (mode == audio::WaveTableSingleSampleMode::Loop) {
+                envelope.elapsed -=
+                    platform::PlatformMath::Floor(envelope.elapsed / duration) * duration;
+                over = envelope.elapsed;
+            } else {
+                envelope.elapsed = WaveTableEnvelopeIdle;
+            }
+
+            finished.Add(EnvelopeFinishFrame(over, rate, context.frames));
+        }
+    }
+
+    envelope.last = value;
+    context.FloatOut(EnvelopeOutPin) = value;
+}
+
 } // namespace
 
 const SoundNodeType WaveTableEvaluateNode{"Sound.WaveTableEvaluate",  1,
@@ -330,5 +489,9 @@ const SoundNodeType WaveTableGetNode{"Sound.WaveTableGet",
                                      &WaveTableGetResourceBytes,
                                      &CreateWaveTableGetResource,
                                      &DestroyWaveTableGetResource};
+
+const SoundNodeType WaveTableEnvelopeNode{
+    "Sound.WaveTableEnvelope", 1, &DescribeWaveTableEnvelope, &EnvelopeStateBytes, &InitEnvelope,
+    &ExecuteWaveTableEnvelope};
 
 } // namespace rocks::soundgraph::nodes

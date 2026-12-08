@@ -1,5 +1,6 @@
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
+#include <Config/ConfigContext.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Math/Rotator.h>
@@ -21,8 +22,10 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <math.h>
+#include <string.h>
 
 // skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.10절 1·2): 기본값, setter
 // 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼.
@@ -223,6 +226,49 @@ struct SkinnedAssets {
         return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
     }
 
+    // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
+    // {root, arm}, morph target (LOD 번호 + 1)개, noDataMask 비트 LOD는 데이터 없음, inverse bind는
+    // 항등이다.
+    rocks::SharedPtr<const rocks::SkinnedMeshShared>
+    ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0) noexcept {
+        auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (!made) {
+            return {};
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr ||
+            !rocks::ReadSkinnedMeshShared(*mesh, skeleton, nullptr, &registry, *made.Value())) {
+            return {};
+        }
+
+        rocks::SkinnedMeshShared& shared = *made.Value();
+        for (uint32 lod = 0; lod < lodCount; ++lod) {
+            rocks::SkinnedMeshLodInfo info(allocator);
+            const uint16 bones[] = {0, 1};
+            if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.requiredBones.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
+                return {};
+            }
+
+            info.hasData = ((noDataMask >> lod) & 1u) == 0;
+            if (!shared.lods.TryPushBack(rocks::Move(info))) {
+                return {};
+            }
+        }
+
+        const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (!shared.inverseBindMatrices.TryResize(2 * sizeof(identity))) {
+            return {};
+        }
+
+        memcpy(shared.inverseBindMatrices.Data(), identity, sizeof(identity));
+        memcpy(shared.inverseBindMatrices.Data() + sizeof(identity), identity, sizeof(identity));
+        return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
     rocks::NamePool names;
     rocks::ObjectRegistry registry;
     rocks::Skeleton skeleton;
@@ -230,6 +276,46 @@ struct SkinnedAssets {
     rocks::RootRef<rocks::SkeletalMesh> root;
     bool ready = false;
 };
+
+// 설정 문맥(CVar 읽기 — 이 스레드에 묶인다)과 WorldIntegration CVar 등록이다.
+struct SettingsFixture {
+    explicit SettingsFixture(Fixture& fixture) noexcept
+        : names(fixture.allocator),
+          objects(fixture.allocator, fixture.types, {0x534b4346ull, 1}, NamedRegistry(names)) {
+        ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
+        rocks::config::ConfigContextOptions options;
+        options.releaseRules = false;
+        auto made = rocks::UniquePtr<rocks::config::ConfigContext>::TryMake(
+            fixture.allocator, fixture.allocator, objects, options);
+        ready = ready && made.IsOk();
+        if (made) {
+            context = rocks::Move(made.Value());
+            ready = context->Initialize().IsOk() &&
+                    rocks::RegisterWorldIntegrationSettings(*context).IsOk() &&
+                    context->Sync().IsOk();
+        }
+    }
+
+    ~SettingsFixture() noexcept {
+        context.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    bool Assign(rocks::StringView target, rocks::StringView value) noexcept {
+        return context->AddAssignment(rocks::config::ConfigLayer::Session, "test", target, value)
+                   .IsOk() &&
+               context->Sync().IsOk();
+    }
+
+    rocks::NamePool names;
+    rocks::ObjectRegistry objects;
+    rocks::UniquePtr<rocks::config::ConfigContext> context;
+    bool ready = false;
+};
+
+bool SameMatrix(const rocks::SkinningMatrix& left, const rocks::SkinningMatrix& right) noexcept {
+    return memcmp(&left, &right, sizeof(left)) == 0;
+}
 
 } // namespace
 
@@ -801,6 +887,174 @@ TEST(SkinnedMesh_HideBones) {
               c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
         CHECK(c.ComponentSpaceTransforms().Size() == 2);
     }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.7절 LOD: 최소 LOD(메시 최소 1, override는 낮아지지 않음, 데이터 없는 LOD 건너뜀), 강제 LOD,
+// 렌더 값 + bias(CVar), 렌더 값 없음은 옛 값, 부착 부모 동기화, LodSync 자리, 렌더 몫 없음은 0.
+TEST(SkinnedMesh_LodSelection) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto three = assets.ReadWithLods(fixture.allocator, 3);
+    auto gap = assets.ReadWithLods(fixture.allocator, 3, 0b010);
+    auto poseOnly = assets.Read(fixture.allocator);
+    REQUIRE(three && gap && poseOnly);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    const ObjectHandle child = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull() && !child.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    auto apply = [&](SkeletalMeshComponent& c,
+                     const rocks::SharedPtr<const rocks::SkinnedMeshShared>& shared) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
+    };
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.NumLods() == 0 && c.PredictedLod() == 0 && c.DesiredSyncLod() == -1);
+        apply(c, poseOnly);
+        CHECK(c.NumLods() == 0 && c.ComputeMinLod() == 0 && !c.UpdateLodStatus());
+        apply(c, three);
+        // 메시 최소 1: 옛 값 0은 1로 올라간다.
+        CHECK(c.NumLods() == 3 && c.ComputeMinLod() == 1 && c.PredictedLod() == 1);
+        REQUIRE(c.SetForcedLodModel(3));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(c.SetForcedLodModel(1));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1);
+        REQUIRE(c.SetForcedLodModel(9));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(c.SetForcedLodModel(0));
+        // 렌더 값 0 → 최소 1, 2 → 2, bias −1 → 1.
+        c.SetDesiredLodFromRender(0);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 0);
+        c.SetDesiredLodFromRender(2);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+        REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "-1"));
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == 1);
+        REQUIRE(settings.Assign("render.skeletal_mesh.lod_bias", "0"));
+        // override는 메시 최소보다 낮아지지 않는다, 높으면 그 값이다.
+        c.SetOverrideMinLod(true);
+        REQUIRE(c.SetMinLodModel(0));
+        CHECK(c.ComputeMinLod() == 1);
+        REQUIRE(c.SetMinLodModel(2));
+        CHECK(c.ComputeMinLod() == 2);
+        REQUIRE(c.SetMinLodModel(7));
+        CHECK(c.ComputeMinLod() == 2);
+        c.SetOverrideMinLod(false);
+        // 렌더 값이 없으면 옛 값(1)을 [최소, 최대]로 자른다.
+        c.SetDesiredLodFromRender(-1);
+        CHECK(!c.UpdateLodStatus() && c.PredictedLod() == 1 && c.DesiredSyncLod() == -1);
+        // LodSync: forcedLodModel = clamp(lod + 1, 0, 3).
+        c.SetSyncLod(5);
+        CHECK(c.ForcedLodModel() == 3 && c.ForceRenderedSyncLod() == 2 && c.NumSyncLods() == 3);
+        c.SetSyncLod(-4);
+        CHECK(c.ForcedLodModel() == 0);
+        // 데이터 없는 LOD 1은 건너뛴다(최소 2).
+        apply(c, gap);
+        CHECK(c.ComputeMinLod() == 2 && c.PredictedLod() == 2);
+        apply(c, three);
+        c.SetDesiredLodFromRender(0);
+        CHECK(!c.UpdateLodStatus() && c.PredictedLod() == 1);
+    }));
+
+    // 부착 부모 동기화: 부모 예측 LOD 그대로(최대로 자름), 끄면 자기 렌더 값.
+    CHECK(world.With<SkeletalMeshComponent>(child, [&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.AttachTo(mesh));
+        apply(c, three);
+        c.SetDesiredLodFromRender(2);
+        CHECK(c.SyncsAttachParentLod() && c.PredictedLod() == 1);
+        c.SetSyncAttachParentLod(false);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
+// 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
+// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
+// 없는 메시로 바꾸면 이력이 빈다.
+TEST(SkinnedMesh_Skinning) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    auto two = assets.ReadWithLods(fixture.allocator, 3);
+    auto poseOnly = assets.Read(fixture.allocator);
+    REQUIRE(two && poseOnly);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    rocks::Allocator& allocator = fixture.allocator;
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.GetTickSettings().tick &&
+              c.GetTickSettings().phase == rocks::TickPhase::PrePhysics);
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, poseOnly));
+        REQUIRE(c.RefreshSkinning(1));
+        CHECK(c.SkinningHistory().Current().IsEmpty() && c.MorphWeights().IsEmpty());
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, two));
+        CHECK(c.PredictedLod() == 1 && c.MorphWeights().Size() == 2 &&
+              c.MorphWeights()[1] == 0.0f && c.IsSkinningRefreshPending());
+        // Tick: 대기 두 번(바뀐 frame + 이전 맞춤).
+        rocks::TickContext tick;
+        tick.frameIndex = 10;
+        c.OnTick(tick);
+        const auto& history = c.SkinningHistory();
+        REQUIRE(history.Current().Size() == 2 && history.Previous().Size() == 2);
+        CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
+        const rocks::SkinningMatrix reference = history.Current()[1];
+        // 첫 frame 두 번째 갱신: 숨긴 arm은 접히고 이전(현재 복사)도 다시 쓴 현재다.
+        REQUIRE(c.HideBone(1));
+        REQUIRE(c.RefreshSkinning(10));
+        const rocks::SkinningMatrix hidden = history.Current()[1];
+        CHECK(!SameMatrix(hidden, reference) && SameMatrix(history.Previous()[1], hidden));
+        tick.frameIndex = 11;
+        c.OnTick(tick);
+        CHECK(SameMatrix(history.Previous()[1], hidden) &&
+              SameMatrix(history.Current()[1], hidden));
+        // 이어진 frame 두 번째 갱신: 이전(지난 frame 값)은 그대로다.
+        REQUIRE(c.UnHideBone(1));
+        REQUIRE(c.RefreshSkinning(11));
+        CHECK(SameMatrix(history.Current()[1], reference) &&
+              SameMatrix(history.Previous()[1], hidden));
+        tick.frameIndex = 12;
+        c.OnTick(tick);
+        tick.frameIndex = 13;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending());
+        // renderStatic: 참조 pose(숨김 무시).
+        REQUIRE(c.HideBone(1));
+        c.SetRenderStatic(true);
+        CHECK(c.IsSkinningRefreshPending());
+        tick.frameIndex = 14;
+        c.OnTick(tick);
+        CHECK(SameMatrix(history.Current()[1], reference) &&
+              SameMatrix(history.Previous()[1], reference));
+        // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
+        REQUIRE(c.SetForcedLodModel(3));
+        tick.frameIndex = 15;
+        c.OnTick(tick);
+        CHECK(c.PredictedLod() == 2 && c.MorphWeights().Size() == 3);
+        CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
+        CHECK(c.MaxMorphBlendWeight() == 5.0f);
+        // 렌더 몫 없는 메시로 바꾸면 옛 행렬이 남지 않는다.
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, poseOnly));
+        CHECK(history.Current().IsEmpty() && history.Previous().IsEmpty() &&
+              c.MorphWeights().IsEmpty());
+    }));
+    REQUIRE(settings.Assign("render.morph_target.max_blend_weight", "2.5"));
+    CHECK(SkeletalMeshComponent::MaxMorphBlendWeight() == 2.5f);
     REQUIRE(world.Shutdown());
 }
 

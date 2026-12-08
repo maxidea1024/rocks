@@ -169,6 +169,11 @@ public:
         }
     }
 
+    // 노드를 다시 초기화한다(인스턴스 Reset처럼 — 같은 자원으로 init만 다시 부른다).
+    void Reinit() noexcept {
+        type_->init(state_.Data()->bytes, settings_, environment_);
+    }
+
     // 한 블록을 실행한다(뒤에 입력 trigger를 비운다).
     void Run() noexcept {
         SoundNodeContext context;
