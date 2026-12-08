@@ -17,6 +17,10 @@ class ModuleLoader;
 
 namespace rocks::editor {
 
+// 프로젝트를 열지 못한 종료 코드다(Docs/Design/RocksStrata 22.2절 STD43 — 호스트가 위치 인자를 풀지
+// 못할 때와 셸이 세션을 열지 못할 때 같은 값을 쓴다).
+inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
+
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
 // hideSplash로 닫는다.

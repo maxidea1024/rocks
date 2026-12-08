@@ -331,6 +331,25 @@ TEST(HostSettings_ProjectDirectoryAndUserData) {
           ErrorCode::NotFound);
     CHECK(ResolveProjectArgument(StringView(), resolved, resolvedName).Error() ==
           ErrorCode::InvalidArgument);
+    // 구분자 없는 상대 기술자 파일은 지금 폴더(".")다.
+    char relativeText[256];
+    FixedStringBuilder relative{Span<char>(relativeText)};
+    REQUIRE(relative.TryAppendFormat("{}.rocksproject", StringView(tree.root, tree.rootBytes)));
+    REQUIRE(relative.TryAppend(StringView("\0", 1)));
+    {
+        platform::File file;
+        REQUIRE(file.Open(relative.View().Data(), platform::FileOpenMode::CreateAlways) &&
+                file.Close());
+    }
+
+    const StringView relativeFile =
+        relative.View().TryLeftBytes(relative.View().ByteCount() - 1).Value();
+    const bool resolvedRelative =
+        ResolveProjectArgument(relativeFile, resolved, resolvedName).IsOk();
+    (void)platform::PhysicalFileSystem().Delete(relativeFile.Data(), relativeFile.ByteCount());
+    CHECK(resolvedRelative);
+    CHECK(resolved.View() == StringView("."));
+    CHECK(resolvedName.View() == StringView(tree.root, tree.rootBytes));
 
     String user(allocator);
     REQUIRE(UserDataDirectory(user));

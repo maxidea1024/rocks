@@ -1,7 +1,17 @@
 #include <SoundGraphTools/SoundGraphEditTools.h>
 
 #include <Audio/AudioFormat.h>
+#include <Core/Optional.h>
+#include <Core/Math/MathUtility.h>
+#include <Meta/GeneratedType.h>
+#include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
+#include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <Platform/Memory.h>
+#include <SoundGraph/SoundGraphRecords.generated.h>
+#include <SoundGraph/SoundGraphRecords.h>
 #include <SoundGraphTools/SoundDocumentNodeType.h>
 
 namespace rocks::soundgraph {
@@ -94,6 +104,165 @@ Result<bool> ReadFormatSide(const nodegraph::GraphReadView& view, const nodegrap
     return Result<bool>::Success(LayoutOfCount(count, side.layout));
 }
 
+// 호출 노드가 부르는 Patch id다(속성을 읽을 수 없으면 0 — OOM은 오류).
+Result<Guid> ReadPatchId(const nodegraph::GraphNode& node, Allocator& allocator) noexcept {
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, node.properties.bytes.View(), GeneratedType<SoundPatchProperties>::Schema());
+    auto patch =
+        reader ? reader.Value().ReadGuid("patch", Guid{}) : Result<Guid>::Failure(reader.Error());
+    if (!patch) {
+        return patch.Error() == ErrorCode::OutOfMemory ? Result<Guid>::Failure(patch.Error())
+                                                       : Result<Guid>::Success(Guid{});
+    }
+
+    return patch;
+}
+
+// interface 핀 목록에서 사본 속성(patch, inputs·outputs — interface 순서)을 채운다.
+Result<void> FillPatchProperties(Span<const SoundPatchInterfacePin> pins, Allocator& objects,
+                                 SoundPatchProperties& properties) noexcept {
+    for (const SoundPatchInterfacePin& pin : pins) {
+        SoundPatchPin copy(objects);
+        copy.type = static_cast<int32>(pin.type);
+        if (auto assigned = copy.name.TryAssign(pin.name); !assigned) {
+            return assigned;
+        }
+
+        Array<SoundPatchPin>& out = pin.output ? properties.outputs : properties.inputs;
+        if (auto pushed = out.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Randomizer 배치(UE MetaSoundRandomizerTemplate.cpp 234–244)와 출력 노드 자리다.
+constexpr float RandomizerOnPlayX = -500.0f;
+constexpr float RandomizerSoundsX = -500.0f;
+constexpr float RandomizerSoundsY = 250.0f;
+constexpr float RandomizerPitchX = 250.0f;
+constexpr float RandomizerPitchY = 400.0f;
+constexpr float RandomizerPlayerX = 500.0f;
+constexpr float RandomizerOutputX = 1000.0f;
+
+// Randomizer 명령을 쓰는 도우미다(속성 Record·노드 id·schema 버전).
+class RandomizerWriter {
+public:
+    RandomizerWriter(const nodegraph::GraphReadView& view, Guid graph, NamePool& names,
+                     ObjectRegistry& registry, const ObjectAccessContext& access,
+                     nodegraph::GraphIdSource& ids, Allocator& allocator,
+                     nodegraph::GraphCommandList& list) noexcept
+        : view_(view), graph_(graph), names_(names), registry_(registry), access_(access),
+          ids_(ids), allocator_(allocator), list_(list) {
+    }
+
+    template <class S>
+    Result<Array<uint8>> Save(const S& value) noexcept {
+        auto lease = registry_.Types().AcquireValueType(GeneratedType<S>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return Result<Array<uint8>>::Failure(lease.Error());
+        }
+
+        return SaveStructRecord(allocator_, registry_, access_, lease.Value(), &value);
+    }
+
+    // type 노드를 (x, y)에 더하고 id를 돌려준다(properties는 Record byte — 속성 없는 종류는 빈다).
+    Result<Guid> Add(StringView type, Span<const uint8> properties, float x, float y) noexcept {
+        auto key = names_.TryIntern(type);
+        if (!key) {
+            return Result<Guid>::Failure(key.Error());
+        }
+
+        const nodegraph::RegisteredNodeType* registered =
+            view_.Registry().FindNodeType(view_.Document().domain, key.Value());
+        if (registered == nullptr) {
+            return Result<Guid>::Failure(ErrorCode::NotFound);
+        }
+
+        auto id = ids_.Next();
+        if (!id) {
+            return id;
+        }
+
+        nodegraph::GraphNode node(allocator_);
+        node.id = id.Value();
+        node.type = key.Value();
+        node.typeSchemaVersion = registered->descriptor.schemaVersion;
+        if (auto copied = node.properties.bytes.TryAppend(properties); !copied) {
+            return Result<Guid>::Failure(copied.Error());
+        }
+
+        nodegraph::NodeLayout layout(allocator_);
+        layout.node = node.id;
+        layout.position = Vec2(x, y);
+        if (auto added = list_.AddNode(graph_, node, layout); !added) {
+            return Result<Guid>::Failure(added.Error());
+        }
+
+        return id;
+    }
+
+    Result<void> Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        auto fromKey = names_.TryIntern(fromPin);
+        auto toKey = names_.TryIntern(toPin);
+        if (!fromKey || !toKey) {
+            return Result<void>::Failure(!fromKey ? fromKey.Error() : toKey.Error());
+        }
+
+        nodegraph::GraphEdge edge;
+        edge.fromNode = from;
+        edge.fromPin = fromKey.Value();
+        edge.toNode = to;
+        edge.toPin = toKey.Value();
+        return list_.Connect(graph_, edge);
+    }
+
+    Result<void> SetDefault(Guid node, StringView pin, const SoundPinValue& value) noexcept {
+        auto key = names_.TryIntern(pin);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        auto saved = Save(value);
+        if (!saved) {
+            return Result<void>::Failure(saved.Error());
+        }
+
+        return list_.SetInputDefault(graph_, node, key.Value(), saved.Value().View());
+    }
+
+    Allocator& ObjectAllocator() const noexcept {
+        return registry_.ObjectAllocator();
+    }
+
+private:
+    const nodegraph::GraphReadView& view_;
+    Guid graph_;
+    NamePool& names_;
+    ObjectRegistry& registry_;
+    const ObjectAccessContext& access_;
+    nodegraph::GraphIdSource& ids_;
+    Allocator& allocator_;
+    nodegraph::GraphCommandList& list_;
+};
+
+// 채널 수의 Clip Player·출력 노드 종류 접미다.
+StringView LayoutSuffix(audio::ChannelLayout layout) noexcept {
+    switch (layout) {
+    case audio::ChannelLayout::Stereo:
+        return "Stereo";
+    case audio::ChannelLayout::Quad:
+        return "Quad";
+    case audio::ChannelLayout::Surround51:
+        return "Surround51";
+    case audio::ChannelLayout::Surround71:
+        return "Surround71";
+    default:
+        return "Mono";
+    }
+}
+
 } // namespace
 
 Result<uint32> ConnectSoundGraphFormats(const nodegraph::GraphReadView& view, Guid graph, Guid from,
@@ -161,6 +330,250 @@ Result<uint32> ConnectSoundGraphFormats(const nodegraph::GraphReadView& view, Gu
     }
 
     return Result<uint32>::Success(added);
+}
+
+Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
+                                         const SoundGraphPatchProvider& provider,
+                                         const SoundGraphCatalog& catalog, NamePool& names,
+                                         ObjectRegistry& registry,
+                                         const ObjectAccessContext& access, Allocator& allocator,
+                                         nodegraph::GraphCommandList& list,
+                                         SoundPatchRefreshResult& result) noexcept {
+    result = SoundPatchRefreshResult{};
+    auto patchName = names.TryIntern(SoundPatchNodeTypeName);
+    if (!patchName) {
+        return Result<void>::Failure(patchName.Error());
+    }
+
+    Optional<TypeLease> lease;
+    Array<SoundPatchInterfacePin> pins(allocator);
+    Array<SoundPatchInterfaceProblem> problems(allocator);
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type != patchName.Value()) {
+                continue;
+            }
+
+            auto patch = ReadPatchId(node, allocator);
+            if (!patch) {
+                return Result<void>::Failure(patch.Error());
+            }
+
+            const SoundGraphPatchSource* source =
+                patch.Value() != Guid{} ? provider.Find(patch.Value()) : nullptr;
+            if (source == nullptr || source->document == nullptr) {
+                ++result.missing;
+                continue;
+            }
+
+            auto collected = CollectSoundGraphPatchInterface(*source->document, catalog, names,
+                                                             allocator, pins, problems);
+            if (!collected && collected.Error() != ErrorCode::InvalidArgument) {
+                return collected;
+            }
+
+            if (!collected || !problems.IsEmpty()) {
+                ++result.skipped;
+                continue;
+            }
+
+            if (!lease.HasValue()) {
+                auto acquired = registry.Types().AcquireValueType(
+                    GeneratedType<SoundPatchProperties>::Id(), TypeKind::Struct);
+                if (!acquired) {
+                    return Result<void>::Failure(acquired.Error());
+                }
+
+                lease.Emplace(Move(acquired.Value()));
+            }
+
+            SoundPatchProperties properties(registry.ObjectAllocator());
+            properties.patch = patch.Value();
+            if (auto filled =
+                    FillPatchProperties(pins.View(), registry.ObjectAllocator(), properties);
+                !filled) {
+                return filled;
+            }
+
+            auto saved = SaveStructRecord(allocator, registry, access, *lease, &properties);
+            if (!saved) {
+                return Result<void>::Failure(saved.Error());
+            }
+
+            const Span<const uint8> current = node.properties.bytes.View();
+            const Span<const uint8> next = saved.Value().View();
+            bool same = current.Size() == next.Size();
+            for (usize index = 0; same && index < next.Size(); ++index) {
+                same = current[index] == next[index];
+            }
+
+            if (same) {
+                ++result.unchanged;
+                continue;
+            }
+
+            if (auto set = list.SetNodeProperties(graph.id, node.id, next); !set) {
+                return set;
+            }
+
+            ++result.updated;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view, Guid graph,
+                                           const SoundRandomizerOptions& options, NamePool& names,
+                                           ObjectRegistry& registry,
+                                           const ObjectAccessContext& access,
+                                           nodegraph::GraphIdSource& ids, Allocator& allocator,
+                                           nodegraph::GraphCommandList& list,
+                                           SoundRandomizerResult& result) noexcept {
+    result = SoundRandomizerResult{};
+    const nodegraph::Graph* found = view.FindGraph(graph);
+    if (found == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 지금 노드를 모두 뺀다(template은 문서 전체를 만든다).
+    if (!found->nodes.IsEmpty()) {
+        Array<Guid> existing(allocator);
+        for (const nodegraph::GraphNode& node : found->nodes) {
+            if (auto pushed = existing.TryPushBack(node.id); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto removed = list.RemoveNodes(graph, existing.View()); !removed) {
+            return removed;
+        }
+    }
+
+    // 출력 형식은 clip 최대 채널 수다(형식이 아니면 Mono + Warning — UE GetPlayerClassName).
+    uint32 maxChannels = 0;
+    for (const SoundRandomizerClip& clip : options.clips) {
+        maxChannels = clip.channels > maxChannels ? clip.channels : maxChannels;
+    }
+
+    audio::ChannelLayout layout = audio::ChannelLayout::Mono;
+    if (maxChannels > 0 && !LayoutOfCount(maxChannels, layout)) {
+        layout = audio::ChannelLayout::Mono;
+        result.unknownChannels = true;
+    }
+
+    result.channels = audio::ChannelCount(layout);
+    char typeBuffer[64] = {};
+    const auto typeName = [&](StringView prefix) noexcept {
+        const StringView suffix = LayoutSuffix(layout);
+        const usize length = prefix.ByteCount() + suffix.ByteCount();
+        platform::MemoryCopy(typeBuffer, prefix.Data(), prefix.ByteCount());
+        platform::MemoryCopy(typeBuffer + prefix.ByteCount(), suffix.Data(), suffix.ByteCount());
+        return StringView(typeBuffer, length);
+    };
+
+    RandomizerWriter writer(view, graph, names, registry, access, ids, allocator, list);
+    auto onPlay = writer.Add("Sound.OnPlay", {}, RandomizerOnPlayX, 0.0f);
+    if (!onPlay) {
+        return Result<void>::Failure(onPlay.Error());
+    }
+
+    auto output = writer.Add(typeName("Sound.Output."), {}, RandomizerOutputX, 0.0f);
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    if (options.clips.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 입력 Sounds(ClipArray — 기본값 clips).
+    SoundGraphInputProperties sounds(writer.ObjectAllocator());
+    if (auto named = sounds.name.TryAssign("Sounds"); !named) {
+        return named;
+    }
+
+    for (const SoundRandomizerClip& clip : options.clips) {
+        SoundArrayElementValue element(writer.ObjectAllocator());
+        element.clipAsset = clip.clip;
+        if (auto pushed = sounds.arrayValue.TryPushBack(Move(element)); !pushed) {
+            return pushed;
+        }
+    }
+
+    auto soundsRecord = writer.Save(sounds);
+    auto randomRecord = writer.Save(SoundArrayRandomProperties{});
+    if (!soundsRecord || !randomRecord) {
+        return Result<void>::Failure(!soundsRecord ? soundsRecord.Error() : randomRecord.Error());
+    }
+
+    auto input = writer.Add("Sound.Input.ClipArray", soundsRecord.Value().View(), RandomizerSoundsX,
+                            RandomizerSoundsY);
+    auto random =
+        input ? writer.Add("Sound.ArrayRandomGet.Clip", randomRecord.Value().View(), 0.0f, 0.0f)
+              : Result<Guid>::Failure(input.Error());
+    auto pitch = random ? writer.Add("Sound.Random.Float", {}, RandomizerPitchX, RandomizerPitchY)
+                        : Result<Guid>::Failure(random.Error());
+    auto player = pitch ? writer.Add(typeName("Sound.ClipPlayer."), {}, RandomizerPlayerX, 0.0f)
+                        : Result<Guid>::Failure(pitch.Error());
+    if (!player) {
+        return Result<void>::Failure(player.Error());
+    }
+
+    // pitch 범위(UE 속성 한도로 자르고 순서를 바로잡는다 — FMath::Min·Max).
+    const float low =
+        math::Clamp(options.pitchMin, MinSoundRandomizerPitch, MaxSoundRandomizerPitch);
+    const float high =
+        math::Clamp(options.pitchMax, MinSoundRandomizerPitch, MaxSoundRandomizerPitch);
+    SoundPinValue minimum(writer.ObjectAllocator());
+    SoundPinValue maximum(writer.ObjectAllocator());
+    minimum.floatValue = low < high ? low : high;
+    maximum.floatValue = low < high ? high : low;
+    if (auto set = writer.SetDefault(pitch.Value(), "Min", minimum); !set) {
+        return set;
+    }
+
+    if (auto set = writer.SetDefault(pitch.Value(), "Max", maximum); !set) {
+        return set;
+    }
+
+    struct Link {
+        Guid from;
+        StringView fromPin;
+        Guid to;
+        StringView toPin;
+    };
+
+    const Link links[] = {
+        {input.Value(), SoundInputValuePinName, random.Value(), "In Array"},
+        {onPlay.Value(), SoundOnPlayPinName, random.Value(), "Next"},
+        {random.Value(), "On Next", player.Value(), "Play"},
+        {random.Value(), "Value", player.Value(), "Clip"},
+        {pitch.Value(), "Value", player.Value(), "Pitch Shift"},
+    };
+    for (const Link& link : links) {
+        if (auto connected = writer.Connect(link.from, link.fromPin, link.to, link.toPin);
+            !connected) {
+            return connected;
+        }
+    }
+
+    for (uint32 channel = 0; channel < result.channels; ++channel) {
+        if (auto connected = writer.Connect(player.Value(), SoundOutputChannelPinNames[channel],
+                                            output.Value(), SoundOutputChannelPinNames[channel]);
+            !connected) {
+            return connected;
+        }
+    }
+
+    if (options.oneShot) {
+        return writer.Connect(player.Value(), SoundOutputFinishedPinName, output.Value(),
+                              SoundOutputFinishedPinName);
+    }
+
+    SoundPinValue loop(writer.ObjectAllocator());
+    loop.boolValue = true;
+    return writer.SetDefault(player.Value(), "Loop", loop);
 }
 
 } // namespace rocks::soundgraph

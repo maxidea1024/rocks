@@ -47,6 +47,9 @@ public:
     // 논리 경로(대소문자 무시 — 비교 키)로 폴더 번호를 찾는다(없으면 AssetBrowserNoFolder).
     uint32 FindFolderByPath(StringView path) const noexcept;
 
+    // 목록 부품 키(AssetBrowserFolder::viewKey)로 폴더 번호를 찾는다(없으면 AssetBrowserNoFolder).
+    uint32 FindFolderByViewKey(uint64 viewKey) const noexcept;
+
     uint32 SelectedFolder() const noexcept {
         return selected_;
     }
@@ -71,6 +74,8 @@ private:
     Array<uint32> roots_;
     // 비교 키 → 폴더 번호다(키 view는 folders_ 항목의 문자열 — UniquePtr라 주소가 바뀌지 않는다).
     HashMap<StringView, uint32> folderIndex_;
+    // 목록 부품 키 → 폴더 번호다.
+    HashMap<uint64, uint32> viewKeyIndex_;
     Array<UniquePtr<AssetBrowserItem>> items_;
     uint32 selected_ = AssetBrowserNoFolder;
 };

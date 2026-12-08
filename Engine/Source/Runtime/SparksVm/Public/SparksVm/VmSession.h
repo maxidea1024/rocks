@@ -208,6 +208,11 @@ public:
     // 할당 실패는 OutOfMemory.
     Result<void> AddModule(const VmLinkedModule& linked) noexcept;
 
+    // session 모듈 목록이다(더한 순 — 진단·시험).
+    Span<const VmLinkedModule* const> Modules() const noexcept {
+        return modules_.View();
+    }
+
     // handle에 module의 classIndex 클래스 instance를 붙이고 기반 먼저 `$init`을 부른다. 반환은
     // instance 번호, init은 초기화 실행 결과(fault면 instance를 만들지 않고 NoBytecodeIndex를
     // 돌려준다). 실패: 모듈이 session에 없거나 클래스 번호가 범위 밖이거나 handle에 이미 instance가

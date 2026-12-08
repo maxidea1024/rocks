@@ -49,8 +49,6 @@ constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
 constexpr int ArgumentsInvalid = 24;
 constexpr int FeatureLoadFailed = 25;
-// 준 프로젝트를 풀지 못했다(셸 종료 코드 ProjectOpenFailed와 같은 값 — 22장 STD43).
-constexpr int ProjectOpenFailed = 12;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
@@ -267,7 +265,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                               "The project '{Project}' could not be opened ({Error}); give a "
                               "folder that holds a .rocksproject file or the file itself",
                               projectArgument.Value(), rocks::ErrorCodeName(resolved.Error()));
-            return ProjectOpenFailed;
+            return rocks::editor::ShellProjectOpenFailedExitCode;
         }
 
         args.projectDirectory = projectDirectory.View();
