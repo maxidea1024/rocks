@@ -8,7 +8,7 @@ namespace rocks::ui {
 // 선택이 바뀐 까닭이다(UE ESelectInfo). Widget 이벤트·속성용 리플렉션
 // enum이다(Docs/Design/UiToolkit 21.5a절 — UE UMG ESlateVisibility처럼 Element 층 형식에 대응하는
 // Widget 층 형식). Element 층 SelectionCause와 값 번호가 같다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class WidgetSelectionCause : uint8 {
     Key = 0,
     Navigation = 1,

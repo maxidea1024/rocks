@@ -78,7 +78,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "alwaysShowTrack") bool alwaysShowTrack_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "backPadScrolling") bool padBefore_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "frontPadScrolling") bool padAfter_ = false;
-    ROCKS_PROPERTY(Transient, Name = "userScrolled", Params = "offset") Event<float> scrolled_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "userScrolled", Params = "offset")
+    Event<float> scrolled_;
     ROCKS_NATIVE() bool endRequested_ = false;
     ROCKS_PROPERTY(Name = "initialOffset") float initialOffset_ = 0;
 };

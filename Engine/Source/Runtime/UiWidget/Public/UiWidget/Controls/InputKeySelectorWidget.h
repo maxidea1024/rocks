@@ -33,7 +33,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "super") bool super_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "allowModifiers") bool allowModifiers_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "allowGamepad") bool allowGamepad_ = false;
-    ROCKS_PROPERTY(Transient, Name = "selected", Params = "chord")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "keySelected", Params = "chord")
     Event<const InputChordValue&> selected_;
 };
 
