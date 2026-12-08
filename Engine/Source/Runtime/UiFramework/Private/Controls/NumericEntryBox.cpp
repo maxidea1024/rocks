@@ -1,6 +1,7 @@
 #include "NumericColorBar.h"
 #include "NumericEntryLabel.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/Styles/ToolTipStyle.h>
@@ -16,6 +17,8 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogNumericEntryBox{"UiFramework.NumericEntryBox"};
 
 bool IsValidPadding(Vec4 padding) noexcept {
     return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
@@ -41,8 +44,7 @@ Result<void> Place(Element& child, const Geometry& parent, float x, float y, flo
 NumericEntryBox::NumericEntryBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                  Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      undetermined_(allocator), toolTipPrefix_(allocator) {
-    (void)undetermined_.TryAssign(NumericUndeterminedText);
+      undetermined_(NumericUndeterminedText) {
 }
 
 NumericEntryBox::~NumericEntryBox() noexcept = default;
@@ -158,12 +160,17 @@ Optional<double> NumericEntryBox::Value() const noexcept {
     return value_;
 }
 
-Result<void> NumericEntryBox::SetUndeterminedText(StringView text) noexcept {
-    auto assigned = undetermined_.TryAssign(text);
-    if (!assigned) {
-        return assigned;
+Result<void> NumericEntryBox::SetUndeterminedText(const Text& text) noexcept {
+    if (!text.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    Text copy = text.Clone();
+    if (!copy.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    undetermined_ = Move(copy);
     return RefreshText();
 }
 
@@ -284,8 +291,14 @@ void NumericEntryBox::SetOnToggleChanged(Delegate<void(bool)>&& callback) noexce
     toggled_ = Move(callback);
 }
 
-Result<void> NumericEntryBox::SetToolTipPrefix(StringView prefix) noexcept {
-    return toolTipPrefix_.TryAssign(prefix);
+Result<void> NumericEntryBox::SetToolTipPrefix(const Text& prefix) noexcept {
+    Text copy = prefix.IsEmpty() ? Text() : prefix.Clone();
+    if (!prefix.IsEmpty() && !copy.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    toolTipPrefix_ = Move(copy);
+    return Result<void>::Success();
 }
 
 Result<void> NumericEntryBox::SetNumericKind(NumericKind kind) noexcept {
@@ -381,8 +394,34 @@ void NumericEntryBox::SetOnDynamicSliderRangeChanged(
     }
 }
 
-StringView NumericEntryBox::ToolTipPrefix() const noexcept {
-    return toolTipPrefix_.View();
+const Text& NumericEntryBox::ToolTipPrefix() const noexcept {
+    return toolTipPrefix_;
+}
+
+void NumericEntryBox::ApplyTextContext(const UiHostServices&) noexcept {
+    if (value_) {
+        return;
+    }
+
+    if (auto refreshed = RefreshText(); !refreshed) {
+        Log::Error(LogNumericEntryBox,
+                   "The undetermined text could not be shown in its window language: {Error}",
+                   ErrorCodeName(refreshed.Error()));
+    }
+}
+
+Result<void> NumericEntryBox::ResolveShownText(const Text& text, String& out) const noexcept {
+    out.Clear();
+    if (!text.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    auto resolved = ResolveDisplayText(text, out);
+    if (!resolved && resolved.Error() != ErrorCode::OutOfMemory) {
+        return Result<void>::Success();
+    }
+
+    return resolved;
 }
 
 Result<void> NumericEntryBox::SetAllowSpin(bool allow) noexcept {
@@ -478,9 +517,9 @@ Result<void> NumericEntryBox::RefreshText() noexcept {
             return formatted;
         }
     } else {
-        auto assigned = text.TryAssign(undetermined_.View());
-        if (!assigned) {
-            return assigned;
+        auto resolved = ResolveShownText(undetermined_, text);
+        if (!resolved) {
+            return resolved;
         }
     }
 
@@ -528,7 +567,7 @@ void NumericEntryBox::HandleTextCommitted(StringView text, TextCommitReason reas
     filling_ = true;
     String shown(allocator_);
     if (value_ ? FormatNumberWithUnit(value_.Value(), FormatOptions(), units_, shown).IsOk()
-               : shown.TryAssign(undetermined_.View()).IsOk()) {
+               : ResolveShownText(undetermined_, shown).IsOk()) {
         (void)text_->Editor().SetText(shown.View());
     }
 
@@ -548,13 +587,18 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
     if (value_) {
         written = FormatNumberWithUnit(value_.Value(), options, units_, value);
     } else {
-        written = value.TryAssign(undetermined_.View());
+        written = ResolveShownText(undetermined_, value);
     }
 
     // 거의 정수 표시("...")면 정확한 값을 보인다(UE NearZeroWarning_ToolTip).
     const bool nearly = value_ && value.View().Contains("...");
+    String prefix(allocator_);
     if (written) {
-        written = line.TryAppend(toolTipPrefix_.View());
+        written = ResolveShownText(toolTipPrefix_, prefix);
+    }
+
+    if (written) {
+        written = line.TryAppend(prefix.View());
     }
 
     if (written && nearly) {

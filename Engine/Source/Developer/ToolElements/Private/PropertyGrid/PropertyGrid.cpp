@@ -192,7 +192,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     badge_ = badge.Value();
     PropertyGrid* self = this;
     auto built =
-        search_->Initialize({.hint = PropertyGridSearchHint,
+        search_->Initialize({.hint = Text::FromValue(PropertyGridSearchHint),
                              .fontSize = PropertyGridFontSize,
                              .onTextChanged = Delegate<void(StringView)>::CreateLambda(
                                  [self](StringView text) noexcept { self->SearchChanged(text); })});

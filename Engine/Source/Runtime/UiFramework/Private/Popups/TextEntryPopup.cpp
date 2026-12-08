@@ -5,6 +5,7 @@
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -36,18 +37,17 @@ Result<void> TextEntryPopup::Initialize(Args&& args) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto box =
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
-    Text labelText = Text::FromValue(args.label);
     if (!label || !box) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = shaper_->Shape(*label.Value(), labelText, args.fontSize);
+    auto ready = BindPlainLabel(*label.Value(), shaper_, BlankIfEmpty(args.label), args.fontSize);
     if (ready) {
         ready = box.Value()->Initialize(args.text, args.fontSize);
     }
 
     if (ready && !args.hint.IsEmpty()) {
-        ready = box.Value()->Editor().SetHintText(Text::FromValue(args.hint));
+        ready = box.Value()->Editor().SetHintText(args.hint);
     }
 
     if (ready) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/SpinBox.h>
 
 namespace rocks::ui {
@@ -17,7 +18,7 @@ enum class NumericLabelLocation : uint8 {
 
 // 레이블 여백 기본값(UE LabelPadding (3, 0))과 토글 여백(UE TogglePadding (1, 0, 1, 0))이다.
 // 미정 값 글자다(UE DefaultUndeterminedString "---").
-inline constexpr StringView NumericUndeterminedText = "---";
+inline constexpr TextLiteral NumericUndeterminedText = Invariant("---");
 
 // 숫자 입력 칸이다(UE SNumericEntryBox — Docs/Design/UiToolkit 24.6절). 값은 Optional이고, 비어
 // 있으면 편집 텍스트 상자에 미정 글자("---")를 보인다. AllowSpin이면 값이 있을 때 스핀
@@ -43,7 +44,8 @@ public:
     // 값(비어 있으면 미정)이다. 형식으로 반올림하고 값 범위로 자른다. 비유한이면 InvalidArgument다.
     Result<void> SetValue(Optional<double> value) noexcept;
     Optional<double> Value() const noexcept;
-    Result<void> SetUndeterminedText(StringView text) noexcept;
+    // 값이 없을 때 상자에 보이는 문구다(창의 언어로 풀어 채운다). 무효 Text면 InvalidArgument다.
+    Result<void> SetUndeterminedText(const Text& text) noexcept;
     // 레이블(빈 포인터면 뗀다)이다. 여백을 주지 않으면 테마 키 "NumericEntry.LabelPadding"(UE
     // (3, 0) — Docs/Design/UiToolkit 42장)을 따른다. 여백이 음수·비유한이면 InvalidArgument다.
     Result<void> SetLabel(const SharedPtr<Element>& label, NumericLabelLocation location,
@@ -54,9 +56,10 @@ public:
     Result<void> SetToggle(bool display, bool checked) noexcept;
     bool IsToggleChecked() const noexcept;
     void SetOnToggleChanged(Delegate<void(bool)>&& callback) noexcept;
-    // 툴팁 앞말이다("X: " — UE ToolTipTextFormat). 빈 글자면 값만 보인다.
-    Result<void> SetToolTipPrefix(StringView prefix) noexcept;
-    StringView ToolTipPrefix() const noexcept;
+    // 툴팁 앞말이다("X: " — UE ToolTipTextFormat, 툴팁을 만들 때 창의 언어로 푼다). 빈 문구면
+    // 값만 보인다.
+    Result<void> SetToolTipPrefix(const Text& prefix) noexcept;
+    const Text& ToolTipPrefix() const noexcept;
 
     // 스핀·상자에 함께 넘기는 설정이다(24.6절).
     // 숫자 형식이다. 값 범위와 실효 범위가 뒤집히면 InvalidArgument이고 그대로다(SpinBox와 같다).
@@ -108,6 +111,11 @@ public:
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 값이 없으면 미정 문구를 그 창의 언어로 다시 채운다(Docs/Design/Localization 9.2b절).
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+    // text를 그 창의 언어로 out에 푼다(무효면 빈 글자). 해석 실패는 ResolveDisplayText가 로그와
+    // 원문 패턴을 남기므로 성공이다 — 메모리 부족만 오류다.
+    Result<void> ResolveShownText(const Text& text, String& out) const noexcept;
 
 private:
     void SyncFieldVisibility() noexcept;
@@ -131,8 +139,8 @@ private:
     Optional<Vec4> labelPaddingExplicit_{};
     Vec4 togglePadding_ = DefaultMetricValue(NumericEntryTogglePaddingMetric);
     Optional<double> value_{};
-    String undetermined_;
-    String toolTipPrefix_;
+    Text undetermined_;
+    Text toolTipPrefix_;
     NumericKind kind_ = NumericKind::Double;
     Optional<double> minValue_{};
     Optional<double> maxValue_{};

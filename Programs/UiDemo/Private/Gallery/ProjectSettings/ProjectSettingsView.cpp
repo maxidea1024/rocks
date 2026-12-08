@@ -99,7 +99,7 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
     PropertyGrid* gridPointer = grid_.Get();
     if (ready) {
         ready = search_->Initialize(
-            {.hint = "Search",
+            {.hint = Text::FromValue("Search"),
              .fontSize = NormalFontSize,
              .onTextChanged =
                  Delegate<void(StringView)>::CreateLambda([gridPointer](StringView query) noexcept {

@@ -124,14 +124,13 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
     auto glass = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto result = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    Text hint = Text::FromValue(args.hint);
-    if (!box || !glass || !result || !hint.IsValid()) {
+    if (!box || !glass || !result) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     auto ready = box.Value()->Initialize(args.text, fontSize_);
     if (ready) {
-        ready = box.Value()->Editor().SetHintText(hint);
+        ready = box.Value()->Editor().SetHintText(args.hint);
     }
 
     if (ready) {

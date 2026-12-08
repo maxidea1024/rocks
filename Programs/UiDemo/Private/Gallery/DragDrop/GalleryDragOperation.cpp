@@ -107,7 +107,7 @@ void GalleryDragOperation::UpdateDecorator() noexcept {
     }
 
     if (updated) {
-        updated = decorator_->SetText(caption_.View());
+        updated = decorator_->SetText(Text::FromValue(caption_.View()));
     }
 
     if (updated) {

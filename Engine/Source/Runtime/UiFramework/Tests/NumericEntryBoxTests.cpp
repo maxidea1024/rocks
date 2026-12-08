@@ -132,7 +132,7 @@ TEST(UiFramework_NumericEntryBoxShowsUndeterminedValuesInTheTextBox) {
     CHECK(!bench.entry->Value());
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Collapsed);
     CHECK(bench.entry->TextBox()->GetVisibility() == Visibility::Visible);
-    CHECK(bench.BoxText() == NumericUndeterminedText);
+    CHECK(bench.BoxText() == NumericUndeterminedText.Source());
     // 값이 있으면 스핀이 보인다. 스핀 칸의 슬라이더 범위 기본은 0–100이다(UE).
     REQUIRE(bench.entry->SetValue(25.0));
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Visible);
@@ -143,7 +143,8 @@ TEST(UiFramework_NumericEntryBoxShowsUndeterminedValuesInTheTextBox) {
     // 다시 미정.
     REQUIRE(bench.entry->SetValue({}));
     CHECK(bench.entry->Spin()->GetVisibility() == Visibility::Collapsed);
-    REQUIRE(bench.entry->SetUndeterminedText("Multiple Values"));
+    REQUIRE(bench.entry->SetUndeterminedText(Text::FromValue("Multiple Values")));
+    CHECK(bench.entry->SetUndeterminedText(Text()).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.BoxText() == "Multiple Values");
     bench.app.Shutdown();
 }
@@ -288,7 +289,7 @@ TEST(UiFramework_NumericEntryBoxToolTipShowsPrefixValueAndRange) {
     REQUIRE(bench.Build(allocator, true));
     REQUIRE(bench.entry->SetValueRange(0.0, 10.0));
     REQUIRE(bench.entry->SetValue(2.5));
-    REQUIRE(bench.entry->SetToolTipPrefix("X: "));
+    REQUIRE(bench.entry->SetToolTipPrefix(Text::FromValue("X: ")));
     REQUIRE(bench.entry->HasToolTip());
     auto tip = bench.entry->MakeToolTip();
     REQUIRE(tip);
