@@ -18,6 +18,9 @@
 
 namespace rocks::ui {
 
+// UI 에셋 해석기(UiFramework — Docs/Design/UiToolkit 41.16절 2항)다. UiCore는 포인터로만 든다.
+class UiAssetResolver;
+
 // 창 호스트가 UI에 주는 서비스 묶음이다(Docs/Design/UiToolkit 20.2절). Application마다 하나이고
 // Application이 루트(툴팁 임시 호스트 포함)에 단다. Element는 Element::FindUiHostServices로
 // 루트까지 올라가 찾는다. 트리에 붙기 전에는 못 찾는다(시각 0, 서비스 없음).
@@ -62,6 +65,16 @@ public:
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
+
+    // UI 에셋 해석기다(41.16절 2·4항 — Application::SetAssetResolver가 넣는다). 소유하지 않는다.
+    // 대상이 바뀌면 StyleRevision이 오른다(이미 붙은 Image가 다음 측정의 ApplyStyles에서 lease를
+    // 다시 얻는다). 없으면 null이다.
+    void SetAssetResolver(UiAssetResolver* resolver) noexcept;
+    UiAssetResolver* AssetResolver() const noexcept;
+    // 해석기 revision이다(41.16절 3항 — Application이 PrepareLayout 앞에서 넣는다). StyleRevision에
+    // 더해져 에셋이 Ready·Failed가 되면 전체를 다시 측정한다. 해석기를 바꾸면 0부터 다시 센다(합은
+    // 줄지 않는다).
+    void SetAssetRevision(uint64 revision) noexcept;
 
     // 스타일 등록부와 활성 앱 스타일 집합 이름이다(20.11절 — UE FAppStyle). 집합은 찾을 때마다
     // 이름으로 푼다(같은 이름으로 다시 등록한 집합을 본다). 바꾸면 StyleRevision이 오른다. 이름을
@@ -166,6 +179,8 @@ private:
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
     FrameTime time_{};
+    UiAssetResolver* assetResolver_ = nullptr;
+    uint64 assetRevision_ = 0;
     SharedPtr<StyleRegistry> registry_;
     String appStyle_;
     Array<Delegate<void()>> teardown_;

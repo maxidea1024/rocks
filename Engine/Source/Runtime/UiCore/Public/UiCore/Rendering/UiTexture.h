@@ -61,9 +61,11 @@ inline constexpr uint32 UiTextureBytesPerPixel(UiTextureFormat format) noexcept 
     case UiTextureFormat::Rgba8Srgb:
     case UiTextureFormat::Bgra8Srgb:
     case UiTextureFormat::Rgba8:
-    default:
         return 4u;
     }
+
+    // 범위 밖 값은 형식이 아니다(byte 수 없음).
+    return 0u;
 }
 
 } // namespace rocks::ui

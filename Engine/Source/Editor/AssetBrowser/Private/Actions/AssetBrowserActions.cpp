@@ -35,6 +35,10 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "redo";
     case AssetBrowserActionKind::Move:
         return "move";
+    case AssetBrowserActionKind::Import:
+        return "import";
+    case AssetBrowserActionKind::Reimport:
+        return "reimport";
     }
 
     return "change";
@@ -88,7 +92,8 @@ bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
 AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSession& session,
                                          AssetBrowserPrompter& prompter) noexcept
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
-      result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator) {
+      result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
+      imports_(allocator), importFailures_(allocator), reimportFile_(allocator) {
 }
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
@@ -206,6 +211,12 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     paths_.Clear();
     ids_.Clear();
     referencers_.Clear();
+    imports_.Clear();
+    importFailures_.Clear();
+    reimportFile_.Clear();
+    allSet_ = false;
+    allOverwrite_ = false;
+    discardAsked_ = false;
     report_.Clear();
     return Result<void>::Success();
 }

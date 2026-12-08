@@ -251,6 +251,7 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
     - **수명**: PrefabSubsystem의 PrefabWorld는 lease를 쥐므로 AssetManager(EngineAssetsSubsystem)가 World보다 오래 산다는 전제다(LevelLoader와 같다). `BindManager`의 manager도 World Deinitialize까지 산다.
     - **시험 추가**: `AssetManager_AcquireResidentLease`에 Discard 관찰자 안 호출(같은 Pump에 Discarding이 된 에셋 NotReady). `PrefabPlacement_GameSupplyHoldsLease`에 `GetLeasedPrefabArchetype` 오류(프리팹 아닌 lease TypeMismatch·빈 lease StaleHandle·편집기 형태 Unsupported). `PrefabSubsystem_LoadsTwoLevelInstances`에 Cooked 구성은 `baseRevision`이 달라도 `revisionChanged` 0, 인스턴스 하나만 내리면 prefab 단위가 남고 둘 다 내리면 Discard, Subsystem 순서 LevelLoader → PrefabSubsystem. `PrefabSubsystem_BindsInsideSubsystemInitialize`: PrefabSubsystem에 의존하는 시험 Subsystem의 Initialize 안에서 `BindManager`(EngineAssetsSubsystem이 있을 때 Initialize가 붙는 것과 같은 HookScope 경로)가 성공한다. World `World_SubsystemInitializeBindsActorLedger`(Initialize 깊이 허용·더 깊은 hook Busy).
   - **시험 지원 이동**: PF5e2 시험의 장면(`PlacementScene`·`EditorSide`)은 e3b 시험과 함께 쓰므로 PrefabEditor 시험 지원 헤더로 옮긴다(이동 커밋).
+  - **PF5e3 구현**: e3a(31727d589)는 `AssetManager::AcquireResidentLease`, `GetLeasedPrefabArchetype`, `MakeResidentPrefabArchetypes`, World `subsystemInitHookDepth_`다. e3b는 Prefab `PrefabSubsystem`(Prefab이 EngineAssets를 private 의존으로 둔다)과 시험 `PrefabSubsystemTests.cpp`(`PrefabSubsystem_LoadsTwoLevelInstances`·`PrefabSubsystem_GameWorldOnly`)다. 시험 장면은 `PrefabPlacementTestScene.h`로 옮겼다(fd1207a90). 저장 값 `entityGuid`는 두 인스턴스 모두 지역 값이고, World 안 ID(`World::GetEntityId`)만 다르다.
 - **나누기**:
 
 | 단계 | 내용 |

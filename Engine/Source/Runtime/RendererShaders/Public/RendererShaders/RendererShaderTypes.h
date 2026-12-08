@@ -47,6 +47,17 @@ ROCKS_SHADER_TYPE_NAME(AmbientOcclusionComputeType, "AmbientOcclusionCompute");
 inline constexpr char AmbientOcclusionSetupTargetName[] = "setupTarget";
 inline constexpr char AmbientOcclusionTargetName[] = "aoTarget";
 inline constexpr uint32 AmbientOcclusionGroupSide = 8;
+// Deferred GTAO CS 셋이다(30.4절 RS7c3, 원문
+// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). Combined·공간 필터·upsample 모두 GroundTruthOcclusionConstants와
+// AmbientOcclusionParameters(쓰기 slot 0 aoTarget RGBA8Unorm)를 쓴다. group은 Combined·upsample
+// 8×8, 공간 필터 16×8이다.
+ROCKS_SHADER_TYPE_NAME(GtaoCombinedComputeType, "GtaoCombinedCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoSpatialFilterComputeType, "GtaoSpatialFilterCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoUpsampleComputeType, "GtaoUpsampleCompute");
+inline constexpr uint32 GtaoGroupSide = 8;
+inline constexpr uint32 GtaoFilterGroupWidth = 16;
+inline constexpr uint32 GtaoFilterGroupHeight = 8;
 // height fog pass PS다(28.2절 RS5a, 원문 /Engine/Private/Fog/HeightFogPass.rsf — 엔진 타입, 두 렌더
 // 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
 // (One·SrcAlpha 블렌드)다.

@@ -26,6 +26,7 @@ namespace rocks::ui {
 inline constexpr uint32 ExternalDragPointerId = NumericLimits<uint32>::Max() - 1;
 
 class NotificationList;
+class UiAssetResolver;
 
 // BuildWindowRegionMap의 작업량이다(Docs/Design/UiToolkit 19.5절 — 선형 상한 시험·진단용).
 struct WindowRegionMapStats {
@@ -143,6 +144,17 @@ public:
     // atlas를 비워 Revision이 바뀌면 다음 그리기 갱신이 테마 revision을 올려 캐시를 모두 다시
     // 만든다.
     void SetVectorImageResolver(VectorImageResolver* resolver) noexcept;
+
+    // UI 에셋 해석기를 단다(Docs/Design/UiToolkit 41.16절 4항 — Image::SetAssetBrush가 lease를
+    // 얻는다). 소유하지 않는다. 대상이 바뀌면 스타일 revision이 올라 이미 붙은 Image가 다음
+    // 측정에서 다시 얻는다. 해석기 Revision이 바뀌면 다음 PrepareLayout 앞에서 전체를 다시
+    // 측정한다(3항). 호스트는 해석기를 부수기 전에 null로 뗀다. 오류: 호스트 묶음 할당 실패
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   (void)app.SetAssetResolver(&assetBrushes);   // 종료: app.SetAssetResolver(nullptr)
+    Result<void> SetAssetResolver(UiAssetResolver* resolver) noexcept;
+    UiAssetResolver* GetAssetResolver() const noexcept;
 
     // 변경된 배치를 반영하고 목록을 새로 기록한다. 지역 CachePanel의 기록은 재사용한다.
     Result<void> BuildPaintList(const Geometry& geometry, float layoutScale,
