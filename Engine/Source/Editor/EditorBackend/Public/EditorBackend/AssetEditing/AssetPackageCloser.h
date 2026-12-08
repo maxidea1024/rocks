@@ -17,6 +17,9 @@
 //       }
 //   };
 //   session.SetPackageCloser(&closer);
+//
+// 계약: ClosePackage 안에서 세션 조작(Rename·Move·Delete·Duplicate·Undo·Redo·BeginGroup)을 부르지
+// 않는다(되돌리기 중 기록부 포인터가 무효가 된다 — ST8a5a 리뷰).
 namespace rocks::editor {
 
 class AssetPackageCloser {

@@ -171,6 +171,18 @@ void AssetOperationHistory::MoveRedoTopToUndo() noexcept {
     (void)redo_.TryPopBack();
 }
 
+void AssetOperationHistory::RemoveStep(AssetOperationRecord& record, usize index) noexcept {
+    if (index >= record.steps.Size()) {
+        return;
+    }
+
+    RemoveTrashFiles(record, index, index + 1);
+    (void)record.steps.TryRemoveAt(index);
+    if (index < record.applied) {
+        --record.applied;
+    }
+}
+
 void AssetOperationHistory::Drop(const AssetOperationRecord& record) noexcept {
     for (Array<AssetOperationRecord>* list : {&undo_, &redo_}) {
         for (usize at = 0; at < list->Size(); ++at) {

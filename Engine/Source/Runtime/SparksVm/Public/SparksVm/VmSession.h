@@ -413,6 +413,10 @@ public:
         return static_cast<uint32>(inbox_.Size());
     }
 
+    // publisher의 native 발행 항목이 아직 전달 전(inbox나 큐)인지다(host가 죽은 발행자의 연결
+    // 정리를 그 뒤로 미룬다 — ScriptRuntime 13장 d1-D4, 리뷰 M1). inbox·큐 길이에 비례한다.
+    bool HasNativeItems(uint64 publisher) const noexcept;
+
     // publisher의 host 묶음 binding 이벤트 연결을 모두 지운다(각각 OnEventDisconnected — 발행자가
     // 죽어 구독이 없어진 칸의 정리, ScriptRuntime 13장 d1-D4). 실행 중이면 InvalidArgument다.
     Result<void> DisconnectPublisher(uint64 publisher, uint64 binding) noexcept;
@@ -438,6 +442,11 @@ public:
 
     // 큐에 남은(이월) 항목 수다.
     uint32 QueuedCount() const noexcept;
+
+    // 큐에 남은 항목 중 native 발행 항목 수다(MaxNativeInboxItems가 상한 — 진단·시험).
+    uint32 NativeQueuedCount() const noexcept {
+        return nativeQueued_;
+    }
 
     // ---- async(SparksRuntime 2.4절 — LC6c) ----
 
@@ -906,9 +915,11 @@ private:
     // 경로를 풀어 발행자 handle들을 publishers에 둔다(배열이면 fromArray).
     Result<void> ResolvePath(uint32 instance, const VmLinkedModule& module, uint32 firstPath,
                              uint32 pathCount, Array<uint64>& publishers, bool& fromArray) noexcept;
-    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다. isolating이면 발행자 쪽 host
-    // 이벤트 연결(다른 구독자의 — C++가 계속 발행한다)은 남긴다(d1-D3).
-    void Disconnect(uint32 instance, bool isolating = false) noexcept;
+    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다. 발행자 쪽 host 이벤트 연결(다른
+    // 구독자의 — C++ Event는 엔진 객체의 것이다)은 남긴다: 격리면 C++가 계속 발행하고, 파괴면
+    // 발행자 정리(Clear)의 release가 host 수리로 그 연결을 지운다 — 이월 native 항목을 먼저
+    // 전달한 뒤(ScriptRuntime 13장 d1-D3·리뷰 M1).
+    void Disconnect(uint32 instance) noexcept;
     void ReleaseItem(Item& item) noexcept;
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
     void BeginEntry() noexcept;

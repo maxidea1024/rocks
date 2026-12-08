@@ -410,6 +410,21 @@ TEST(ScriptSession_EngineEventInboxLimit) {
         CHECK(!over && over.Error() == ErrorCode::CapacityExceeded);
         CHECK(scene.session.DroppedNativeEvents() == 1);
         CHECK(scene.session.InboxCount() == VmSession::MaxNativeInboxItems);
+
+        // 단계마다 전달 상한보다 많이 발행이 이어져도 큐의 native 항목은 같은 상한이다(리뷰 M2):
+        // 남은 이월 항목 위로 옮기지 못한 inbox 항목은 버리고 센다. (handler가 쓴 필드의 항목도
+        // 큐에 들므로 native 항목 수로 본다.)
+        REQUIRE(scene.session.OpenPhase());
+        const uint32 carried = scene.session.NativeQueuedCount();
+        CHECK(carried == VmSession::MaxNativeInboxItems - VmSession::MaxDeliveriesPerPhase);
+        for (uint32 at = 0; at < VmSession::MaxNativeInboxItems; ++at) {
+            REQUIRE(scene.Post(PingedKey, 0));
+        }
+
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.session.NativeQueuedCount() ==
+              VmSession::MaxNativeInboxItems - VmSession::MaxDeliveriesPerPhase);
+        CHECK(scene.session.DroppedNativeEvents() == 1 + uint64{carried});
         REQUIRE(scene.session.CloseSession());
         CHECK(scene.session.InboxCount() == 0);
     }

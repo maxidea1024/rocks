@@ -5,7 +5,9 @@
 
 // 도킹 탭 머리다(UE SDockTab의 탭 부분, Docs/Design/UiToolkit 9.1절 UW4). 사용자가 준 머리 내용을
 // 탭 여백 안에 두고, 선택·올림 상태에 따라 탭 brush를 그리며 자식 전경색을 정한다. 내용이 탭 밖에
-// 그리지 않게 자른다. DockManager만 만든다.
+// 그리지 않게 자른다. DockManager만 만든다. 탭 스타일은 값으로 들고 ApplyStyles가 활성
+// "Docking.Tab"을 따른다(머리는 다른 관리자로 옮겨질 수 있어 관리자를 가리키지 않는다 — 42.7절
+// UWS3c2).
 namespace rocks::ui {
 
 class Button;
@@ -37,6 +39,7 @@ public:
 
 protected:
     ColorRef PaintForegroundColor(bool disabled) const noexcept override;
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     // 선택되었거나 포인터가 올라온 탭에만 닫기 버튼을 표시한다.
@@ -46,7 +49,7 @@ private:
     Vec4 Padding() const noexcept;
 
     Allocator& allocator_;
-    const DockTabStyle& style_;
+    DockTabStyle style_;
     SharedPtr<Button> closeButton_;
     uint32 hoverCount_ = 0;
     bool foreground_ = false;

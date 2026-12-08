@@ -1,6 +1,7 @@
 #include <Audio/WaveTable.h>
 #include <Audio/WaveTableBuild.h>
 #include <Audio/WaveTableSampler.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
@@ -50,6 +51,10 @@ float EvaluateDouble(const void*, float x) noexcept {
     return 2.0f * x;
 }
 
+float EvaluateNan(const void*, float) noexcept {
+    return platform::PlatformMath::Sqrt(-1.0f);
+}
+
 } // namespace
 
 // 표 데이터: Pcm16 변환(자르기·0 쪽 버림·NaN 0), byte 왕복, 잘못된 byte 수·finalValue.
@@ -85,6 +90,14 @@ TEST(AudioWaveTable_DataAndView) {
                       platform::PlatformMath::Sqrt(-1.0f))
               .Error() == ErrorCode::InvalidArgument);
     CHECK(copy.Count() == 5 && copy.BitDepth() == WaveTableBitDepth::Pcm16);
+    const float bad[] = {0.0f, platform::PlatformMath::Sqrt(-1.0f)};
+    CHECK(copy.Assign(WaveTableBitDepth::Pcm16, Span<const float>(bad), 0.0f).Error() ==
+          ErrorCode::InvalidArgument);
+    // 표본 수 상한을 넘으면 InvalidArgument다.
+    Array<float> large(allocator);
+    REQUIRE(large.TryResize(MaxWaveTableEntrySamples + 1));
+    CHECK(copy.Assign(WaveTableBitDepth::Float, large.View(), 0.0f).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 보간: None·Linear·Catmull-Rom, 음수·큰 색인 감기, Pcm16도 같은 Cubic 값, 빈 표·NaN 색인 0.
@@ -163,6 +176,33 @@ TEST(AudioWaveTable_SamplerFrequencyPhase) {
     out[0] = 9.0f;
     CHECK(sampler.Process(WaveTableView{}, {}, {}, Span<float>(out)) == -1);
     CHECK(out[0] == 0.0f);
+
+    // Pcm16 표도 같은 값이다.
+    const int16 pcm[] = {0, 32767, 0, -32767};
+    WaveTableView pcmView;
+    pcmView.data = pcm;
+    pcmView.count = 4;
+    pcmView.bitDepth = WaveTableBitDepth::Pcm16;
+    sampler.Reset();
+    sampler.settings = WaveTableSamplerSettings{};
+    sampler.settings.freq = 0.5f;
+    (void)sampler.Process(pcmView, {}, {}, Span<float>(out));
+    CHECK(Matches(out, {0.0f, 0.5f, 1.0f, 0.5f}));
+
+    // 블록 길이 1: step = freq·N.
+    float one[1] = {};
+    sampler.Reset();
+    sampler.settings.freq = 0.25f;
+    (void)sampler.Process(view, {}, {}, Span<float>(one));
+    CHECK(one[0] == 0.0f && sampler.LastIndex() == 1.0);
+    (void)sampler.Process(view, {}, {}, Span<float>(one));
+    CHECK(one[0] == 1.0f);
+
+    // 유한하지 않은 freq는 무음이고 누적 색인은 0이다.
+    sampler.settings.freq = platform::PlatformMath::Sqrt(-1.0f);
+    out[0] = 9.0f;
+    CHECK(sampler.Process(view, {}, {}, Span<float>(out)) == -1);
+    CHECK(Matches(out, {0.0f, 0.0f, 0.0f, 0.0f}) && sampler.LastIndex() == 0.0);
 }
 
 // sync: sync frame부터 누적 색인을 0부터 세고, 블록 끝 색인은 step·(길이 − 마지막 sync frame)이라
@@ -184,6 +224,13 @@ TEST(AudioWaveTable_SamplerSync) {
     (void)sampler.Process(view, {}, Span<const float>(first), Span<float>(out));
     CHECK(Matches(out, {0.0f, 0.5f, 1.0f, 0.5f}));
     CHECK(sampler.LastIndex() == 2.0);
+
+    // sync와 phaseMod를 함께: 누적 0, .5, 0(sync), .5에 phaseMod 0.25(색인 1)를 더한다.
+    sampler.Reset();
+    const float quarter[] = {0.25f, 0.25f, 0.25f, 0.25f};
+    (void)sampler.Process(view, Span<const float>(quarter), Span<const float>(sync),
+                          Span<float>(out));
+    CHECK(Matches(out, {1.0f, 0.5f, 1.0f, 0.5f}));
 }
 
 // one-shot: 누적 색인 |a| ≥ N인 첫 표본부터 0, 다음 블록도 0(−1), Reset으로 다시 시작. phase는
@@ -240,6 +287,24 @@ TEST(AudioWaveTable_SamplerOneShot) {
     sampler.Reset();
     sampler.settings.freq = -1.5f;
     CHECK(sampler.Process(view, {}, {}, Span<float>(out)) == 3);
+
+    // 끝난 one-shot은 sync로 다시 시작하지 않는다.
+    const float restart[] = {1.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(sampler.Process(view, {}, Span<const float>(restart), Span<float>(out)) == -1);
+    CHECK(sampler.Finished() && Matches(out, {0.0f, 0.0f, 0.0f, 0.0f}));
+
+    // oneShot을 끄면 끝 표지를 지우고 낸다.
+    sampler.settings.oneShot = false;
+    sampler.settings.freq = 1.0f;
+    (void)sampler.Process(view, {}, Span<const float>(restart), Span<float>(out));
+    CHECK(!sampler.Finished() && Matches(out, {0.0f, 1.0f, 0.0f, -1.0f}));
+
+    // 유한하지 않은 freq의 one-shot은 첫 표본에서 끝난다(끝 통지).
+    sampler.Reset();
+    sampler.settings.oneShot = true;
+    sampler.settings.freq = static_cast<float>(platform::PlatformMath::Exp(1000.0));
+    CHECK(sampler.Process(view, {}, {}, Span<float>(out)) == 0);
+    CHECK(sampler.Finished());
 }
 
 // 단일 표본: 색인 frac(phase)·N, 끝 구간은 [마지막, mode 값] 보간, phase 1은 mode 값, Loop는 감음,
@@ -257,6 +322,12 @@ TEST(AudioWaveTable_ProcessSingle) {
     CHECK(Near(sampler.ProcessSingle(view, WaveTableSingleSampleMode::Loop), -0.5));
     sampler.settings.interpolation = WaveTableInterpolation::None;
     CHECK(sampler.ProcessSingle(view, WaveTableSingleSampleMode::Unit) == -1.0f);
+    // Cubic: 두 표본 표의 접선은 0이라 −1 + (3t² − 2t³)·(mode + 1)이다.
+    sampler.settings.interpolation = WaveTableInterpolation::Cubic;
+    CHECK(Near(sampler.ProcessSingle(view, WaveTableSingleSampleMode::Zero), -0.5));
+    sampler.settings.phase = 0.9375f;
+    CHECK(Near(sampler.ProcessSingle(view, WaveTableSingleSampleMode::Unit), 0.6875));
+    sampler.settings.phase = 0.875f;
     sampler.settings.interpolation = WaveTableInterpolation::Linear;
 
     sampler.settings.phase = 1.0f;
@@ -313,6 +384,11 @@ TEST(AudioWaveTable_CurvesBipolar) {
     CHECK(Matches(out, {0.0f, 0.5f, 1.0f, 1.0f}) && finalValue == 1.0f);
     REQUIRE(BuildWaveTableCurve(WaveTableCurve::Shared, WaveTableDefaultScalar, true, twice,
                                 Span<float>(out), finalValue));
+    WaveTableCurveEvaluator broken;
+    broken.evaluate = EvaluateNan;
+    CHECK(BuildWaveTableCurve(WaveTableCurve::Custom, WaveTableDefaultScalar, true, broken,
+                              Span<float>(out), finalValue)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 // 단극 곡선: ApplyControlCurve(대응표) 뒤 [0, 1] 자르기, Log 0 하한, finalValue, 오류.
@@ -361,6 +437,8 @@ TEST(AudioWaveTable_BuildFile) {
     CHECK(WaveTableRatioToIndex(1.0f, 8) == 7);
     CHECK(WaveTableRatioToIndex(0.25f, 8) == 2);
     CHECK(WaveTableRatioToIndex(0.0f, 8) == 0);
+    // UE처럼 float 곱: (1 − 0.3f)·10 = 7(double 곱이면 6).
+    CHECK(WaveTableRatioToIndex(1.0f - 0.3f, 10) == 7);
     const WaveTableSourceRange range = WaveTableFileSourceRange(8, 0.25f, 0.25f);
     CHECK(range.offset == 2 && range.count == 4);
     CHECK(WaveTableFileSourceRange(8, 0.5f, 0.5f).count == 0);
@@ -444,6 +522,11 @@ TEST(AudioWaveTable_EntrySamples) {
     rate.sampleRate = 1000;
     rate.duration = 0.5f;
     CHECK(WaveTableEntrySamples(rate).Value() == 500);
+    // UE (int32)(48000 · 0.7f) = 33600(double 곱이면 33599).
+    rate.sampleRate = 48000;
+    rate.duration = 0.7f;
+    CHECK(WaveTableEntrySamples(rate).Value() == 33600);
+    rate.sampleRate = 1000;
     rate.duration = 0.0001f;
     CHECK(WaveTableEntrySamples(rate).Error() == ErrorCode::InvalidArgument);
     rate.duration = 1e9f;

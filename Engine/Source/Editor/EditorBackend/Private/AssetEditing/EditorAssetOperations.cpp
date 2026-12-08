@@ -762,6 +762,28 @@ Result<void> EditorAssetSession::CheckStepId(StringView path, AssetId expected,
     return Result<void>::Failure(ErrorCode::StaleHandle);
 }
 
+Result<void> EditorAssetSession::RestoreStep(StringView trashFile, StringView path,
+                                             AssetOperationReport& report) noexcept {
+    // 휴지통 파일이 정말 없으면 영구 실패다(다시 해도 같다 — staleRecord). 확인 자체의 IO 오류는
+    // 그대로 돌려준다(기록은 남는다).
+    bool exists = false;
+    if (auto checked = files_->FileExists(trashFile.Data(), trashFile.ByteCount(), exists);
+        !checked) {
+        report.Clear();
+        (void)report.path.TryAssign(path);
+        return Result<void>::Failure(FileErrorCode(checked));
+    }
+
+    if (!exists) {
+        report.Clear();
+        report.staleRecord = true;
+        (void)report.path.TryAssign(path);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return RestoreCore(trashFile, path, report);
+}
+
 Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteMode mode,
                                           Span<const AssetId> peers,
                                           AssetOperationReport& report) noexcept {
@@ -785,7 +807,7 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
         return deleted;
     }
     case AssetOperationKind::Delete: {
-        auto restored = RestoreCore(step.trashFile.View(), step.before.View(), report);
+        auto restored = RestoreStep(step.trashFile.View(), step.before.View(), report);
         if (restored) {
             step.trashFile.Clear();
         }
@@ -808,7 +830,7 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
 
         return MoveCore(step.before.View(), step.after.View(), report);
     case AssetOperationKind::Duplicate: {
-        auto restored = RestoreCore(step.trashFile.View(), step.after.View(), report);
+        auto restored = RestoreStep(step.trashFile.View(), step.after.View(), report);
         if (restored) {
             step.trashFile.Clear();
         }
@@ -848,12 +870,54 @@ Result<void> CollectPeers(const AssetOperationRecord& record, AssetOperationKind
     return Result<void>::Success();
 }
 
-// 되돌리기·다시 하기 단계의 영구 실패다(다시 해도 같은 실패 — 기록을 버린다).
-bool IsPermanentReplayFailure(ErrorCode error) noexcept {
-    return error == ErrorCode::StaleHandle || error == ErrorCode::NotFound;
+// 되돌리기·다시 하기 단계가 손대는 경로다(undo는 이동·복제 after·삭제 before, redo는 복제 after·
+// 이동·삭제 before — 실패 보고).
+StringView TouchedPath(const AssetOperationStep& step, bool undo) noexcept {
+    if (undo) {
+        return step.kind == AssetOperationKind::Delete ? step.before.View() : step.after.View();
+    }
+
+    return step.kind == AssetOperationKind::Duplicate ? step.after.View() : step.before.View();
 }
 
 } // namespace
+
+void EditorAssetSession::FinishFailedReplay(AssetOperationRecord& record, usize index,
+                                            const Result<void>& failed, bool undo, bool inOpposite,
+                                            AssetOperationReport& report) noexcept {
+    // 실패한 단계를 알린다(Core가 경로를 비웠으면 그 단계가 손대는 경로).
+    if (report.path.IsEmpty()) {
+        (void)report.path.TryAssign(TouchedPath(record.steps[index], undo));
+    }
+
+    // 영구 실패(id 불일치·휴지통 파일 없음 — staleRecord)는 그 단계만 기록에서 뺀다. 다른 단계와
+    // 그 휴지통 파일은 남는다(ST8a5a 리뷰 필수 1).
+    if (!report.staleRecord) {
+        return;
+    }
+
+    Log::Warning(LogEditorBackend,
+                 "The asset operation on '{Path}' can no longer be {Action} ({Error}); the step is "
+                 "removed from its record",
+                 report.path.View(), undo ? StringView("undone") : StringView("redone"),
+                 ErrorCodeName(failed.Error()));
+    history_.RemoveStep(record, index);
+    report.droppedStep = true;
+    if (!record.steps.IsEmpty()) {
+        // 단계를 빼서 기록이 끝까지 되돌려졌거나(undo) 다시 해졌으면(redo) 반대 목록으로 옮긴다 —
+        // 다음 Ctrl+Z·Ctrl+Y가 할 일 없이 옮기기만 하지 않게(자리는 Reserve가 잡았다).
+        if (!inOpposite && undo && record.applied == 0) {
+            history_.MoveUndoTopToRedo();
+        } else if (!inOpposite && !undo && record.IsApplied()) {
+            history_.MoveRedoTopToUndo();
+        }
+
+        return;
+    }
+
+    history_.Drop(record);
+    report.droppedRecord = true;
+}
 
 Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteMode mode) noexcept {
     report.Clear();
@@ -888,18 +952,12 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
-    Result<void> done = Result<void>::Success();
     while (record->applied != 0) {
         const usize index = record->applied - 1;
         AssetOperationStep& step = record->steps[index];
-        done = UndoStep(step, mode, peers.View(), report);
-        if (!done) {
-            // 실패한 단계를 알린다(Core가 경로를 비웠으면 그 단계의 원래 경로).
-            if (report.path.IsEmpty()) {
-                (void)report.path.TryAssign(step.before.View());
-            }
-
-            break;
+        if (auto done = UndoStep(step, mode, peers.View(), report); !done) {
+            FinishFailedReplay(*record, index, done, true, inRedo, report);
+            return done;
         }
 
         record->applied = index;
@@ -909,21 +967,8 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
                          "The duplicate '{Path}' was undone without a trash file; it cannot be "
                          "redone",
                          report.path.View());
-            (void)record->steps.TryRemoveAt(index);
+            history_.RemoveStep(*record, index);
         }
-    }
-
-    if (!done) {
-        if (IsPermanentReplayFailure(done.Error())) {
-            Log::Warning(LogEditorBackend,
-                         "The asset operation on '{Path}' can no longer be undone ({Error}); its "
-                         "record is dropped",
-                         report.path.View(), ErrorCodeName(done.Error()));
-            history_.Drop(*record);
-            report.droppedRecord = true;
-        }
-
-        return done;
     }
 
     if (record->steps.IsEmpty()) {
@@ -968,18 +1013,12 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
-    Result<void> done = Result<void>::Success();
     while (record->applied < record->steps.Size()) {
         const usize index = record->applied;
         AssetOperationStep& step = record->steps[index];
-        done = RedoStep(step, mode, peers.View(), report);
-        if (!done) {
-            // 실패한 단계를 알린다(Core가 경로를 비웠으면 그 단계의 원래 경로).
-            if (report.path.IsEmpty()) {
-                (void)report.path.TryAssign(step.before.View());
-            }
-
-            break;
+        if (auto done = RedoStep(step, mode, peers.View(), report); !done) {
+            FinishFailedReplay(*record, index, done, false, inUndo, report);
+            return done;
         }
 
         // 지운 파일이 휴지통에 들어가지 않았으면(이미 디스크에 없던 파일) 되돌릴 수 없다.
@@ -988,23 +1027,10 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
                          "The delete of '{Path}' was redone without a trash file; it cannot be "
                          "undone",
                          report.path.View());
-            (void)record->steps.TryRemoveAt(index);
+            history_.RemoveStep(*record, index);
         } else {
             record->applied = index + 1;
         }
-    }
-
-    if (!done) {
-        if (IsPermanentReplayFailure(done.Error())) {
-            Log::Warning(LogEditorBackend,
-                         "The asset operation on '{Path}' can no longer be redone ({Error}); its "
-                         "record is dropped",
-                         report.path.View(), ErrorCodeName(done.Error()));
-            history_.Drop(*record);
-            report.droppedRecord = true;
-        }
-
-        return done;
     }
 
     if (record->steps.IsEmpty()) {

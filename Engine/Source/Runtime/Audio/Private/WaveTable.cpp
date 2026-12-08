@@ -38,6 +38,12 @@ Result<void> WaveTableData::Assign(WaveTableBitDepth bitDepth, Span<const float>
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    for (usize i = 0; i < samples.Size(); ++i) {
+        if (!platform::PlatformMath::IsFinite(samples[i])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     const uint32 count = static_cast<uint32>(samples.Size());
     Array<float> next(storage_.GetAllocator());
     if (auto resized = next.TryResize(StorageUnits(count, bitDepth)); !resized) {

@@ -230,7 +230,8 @@ public:
     usize EngineEventSubscriptions() const noexcept;
     // 그중 수리 대기(엔진 항목 없음 — 다음 스크립트 단계 경계에 다시 구독하거나 정리) 칸 수다.
     uint32 EngineEventRepairs() const noexcept;
-    // 전달하지 못하고 버린 엔진 Event 발행 수다(누적 — 인자 변환 실패·VM 상한, 13장 d1-D5).
+    // 전달하지 못하고 버린 엔진 Event 발행 수다(누적 — 인자 변환 실패와 VM 상한·inbox 옮기기
+    // 실패, 13장 d1-D5).
     uint64 DroppedEngineEvents() const noexcept;
 
 private:

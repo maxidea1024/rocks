@@ -4,6 +4,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AudioTools/SoundClipCook.h>
+#include <AudioTools/WaveTableBankCook.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -49,6 +50,8 @@ struct ProductCookProcessors {
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
+    // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
+    WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
