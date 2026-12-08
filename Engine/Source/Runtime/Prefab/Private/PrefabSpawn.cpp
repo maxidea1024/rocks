@@ -66,9 +66,39 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
     }
 }
 
-// RemapEntities의 새 값 콜백이다(user = 인스턴스 Guid).
+// 인스턴스 하나의 다시 매기기 문맥이다(RemapEntities user — 13.6.2절). apply가 있으면 삭제 노드
+// (Stage 뒤 null인 원형 노드)의 NodeGuid를 지우기 대응으로 더하고, 지운 값마다 본문 진단을 남긴다.
+struct InstanceRemap {
+    Guid instance;
+    prefab_override_apply::OverrideApply* apply = nullptr;
+    Span<const ObjectHandle> nodes;
+    Span<const PrefabNodeInfo> info;
+};
+
+// RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
-    return Result<Guid>::Success(DerivePrefabEntityId(*static_cast<const Guid*>(user), old));
+    return Result<Guid>::Success(
+        DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
+}
+
+// 삭제 노드의 NodeGuid → 빈 Guid(그 SoftEntityId 값을 지운다)다.
+Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
+                                Array<EntityRemap>& out) noexcept {
+    const auto& remap = *static_cast<const InstanceRemap*>(user);
+    for (usize node = 0; node < remap.nodes.Size(); ++node) {
+        if (remap.nodes[node].IsNull() &&
+            !out.TryPushBack(EntityRemap{remap.info[node].node, Guid{}})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 지운 SoftEntityId 값 하나의 본문 진단이다(node = 값을 담은 노드 — 지운 값 수만큼만 훑는다).
+Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noexcept {
+    const auto& remap = *static_cast<const InstanceRemap*>(user);
+    return remap.apply->AddBodyIssue(remap.info, node);
 }
 
 } // namespace
@@ -172,10 +202,15 @@ struct PrefabSpawnAccess {
 
             auto made =
                 UniquePtr<prefab_override_apply::OverridePlan>::TryMake(allocator, allocator);
-            if (!made || !plans.TryPushBack(Move(made.Value())) ||
-                !prefab_override_apply::BuildOverridePlan(archetype, *set,
-                                                          *plans[plans.Size() - 1])) {
+            if (!made || !plans.TryPushBack(Move(made.Value()))) {
                 return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+            if (auto built = prefab_override_apply::BuildOverridePlan(
+                    archetype, *set, *plans[plans.Size() - 1], rejection);
+                !built) {
+                return SpawnFail<void>(failure, built.Error(), asset, rejection);
             }
 
             planOf[instance] = static_cast<uint32>(plans.Size());
@@ -184,21 +219,45 @@ struct PrefabSpawnAccess {
             }
         }
 
+        // 인스턴스 루트(집합이 있으면 그 대응의 실효 루트 — 13.6.2절)와 묶음 안 시작 위치다.
+        auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
+            return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
+        };
+        Array<usize> rootStart(allocator);
+        if (!rootStart.TryReserve(count + 1)) {
+            return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+        }
+
+        usize totalRoots = 0;
+        for (usize instance = 0; instance < count; ++instance) {
+            (void)rootStart.TryPushBack(totalRoots);
+            totalRoots += rootsOf(instance).Size();
+        }
+
+        (void)rootStart.TryPushBack(totalRoots);
+        if (totalRoots > NumericLimits<uint32>::Max()) {
+            return SpawnFail<void>(failure, ErrorCode::CapacityExceeded, asset);
+        }
+
+        auto rootCountOf = [&](usize instance) noexcept {
+            return rootStart[instance + 1] - rootStart[instance];
+        };
+
         // 1. 파생 Entity ID(root 순서)와 이미 있는 인스턴스(첫 ID) 확인.
         Array<Guid> entityIds(allocator);
-        if (!entityIds.TryReserve(count * rootCount)) {
+        if (!entityIds.TryReserve(totalRoots)) {
             return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
         }
 
         for (usize instance = 0; instance < count; ++instance) {
-            for (const uint32 root : rootNodes) {
+            for (const uint32 root : rootsOf(instance)) {
                 (void)entityIds.TryPushBack(
                     placed ? nodeInfo[root].node
                            : DerivePrefabEntityId(results[instance].instanceGuid,
                                                   nodeInfo[root].node));
             }
 
-            if (!world.FindActorByEntityId(entityIds[instance * rootCount]).IsNull()) {
+            if (!world.FindActorByEntityId(entityIds[rootStart[instance]]).IsNull()) {
                 if (placed) {
                     Log::Error(LogPrefabSpawn,
                                "Prefab {Prefab} cannot be opened: an actor with the same entity "
@@ -260,7 +319,7 @@ struct PrefabSpawnAccess {
         Array<UniquePtr<WorldBodyStage>> stages(allocator);
         Array<ObjectHandle> roots(allocator);
         Array<UniquePtr<prefab_override_apply::OverrideApply>> applies(allocator);
-        if (!stages.TryReserve(count) || !roots.TryReserve(count * rootCount) ||
+        if (!stages.TryReserve(count) || !roots.TryReserve(totalRoots) ||
             !applies.TryReserve(count)) {
             return failIdle(ErrorCode::OutOfMemory);
         }
@@ -287,8 +346,10 @@ struct PrefabSpawnAccess {
         for (usize instance = 0; instance < count; ++instance) {
             load.afterApply = nullptr;
             load.afterApplyUser = nullptr;
+            load.skipNodes = {};
             current = nullptr;
             if (planOf[instance] != 0) {
+                load.skipNodes = plans[planOf[instance] - 1]->skip.View();
                 auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
                     allocator, allocator, world.Objects(), world.Access(),
                     *plans[planOf[instance] - 1], SpawnSkippedFlags, params[instance].issues);
@@ -318,13 +379,21 @@ struct PrefabSpawnAccess {
             }
 
             const Span<const ObjectHandle> nodes = staged.Value();
+            if (current != nullptr && !load.skipNodes.IsEmpty()) {
+                if (auto reported = current->ReportBodyReferences(*stage.Value(), nodeInfo);
+                    !reported) {
+                    (void)transaction.Fail(reported.Error());
+                    return failBody(reported.Error());
+                }
+            }
+
             if (auto joined = world.PrepareActorCluster(transaction, params[instance].level, nodes);
                 !joined) {
                 (void)transaction.Fail(joined.Error());
                 return failBody(joined.Error());
             }
 
-            for (const uint32 root : rootNodes) {
+            for (const uint32 root : rootsOf(instance)) {
                 (void)roots.TryPushBack(nodes[root]);
             }
 
@@ -355,12 +424,38 @@ struct PrefabSpawnAccess {
             }
         }
 
-        if (!placed && archetype.HoldsSoftEntityIds()) {
-            Array<EntityRemap> issued(allocator);
-            for (usize instance = 0; instance < count; ++instance) {
+        // 다시 매기기: 원형이 SoftEntityId를 담을 수 있거나 집합에 값·key 항목이 있으면(payload 안
+        // 값을 미리 모른다) 인스턴스마다 한다. 삭제가 있으면 삭제 노드 값을 지운다(13.6.2절).
+        Array<EntityRemap> issued(allocator);
+        usize applyIndex = 0;
+        for (usize instance = 0; instance < count && !placed; ++instance) {
+            prefab_override_apply::OverrideApply* apply = nullptr;
+            const prefab_override_apply::OverridePlan* plan = nullptr;
+            if (planOf[instance] != 0) {
+                plan = plans[planOf[instance] - 1].Get();
+                apply = applies[applyIndex++].Get();
+            }
+
+            const bool entries =
+                plan != nullptr && (!plan->set->values.IsEmpty() || !plan->set->keys.IsEmpty());
+            if (!archetype.HoldsSoftEntityIds() && !entries) {
+                continue;
+            }
+
+            {
+                InstanceRemap remap;
+                remap.instance = results[instance].instanceGuid;
+                remap.nodes = stages[instance]->Nodes();
+                remap.info = nodeInfo;
+                remap.apply = apply;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueInstanceEntity;
-                callbacks.user = &results[instance].instanceGuid;
+                callbacks.user = &remap;
+                if (plan != nullptr && !plan->skip.IsEmpty()) {
+                    callbacks.deriveExpanded = &AddRemovedEntities;
+                    callbacks.cleared = &ReportClearedEntity;
+                }
+
                 ObjectAccessScope scope(world.Access());
                 if (auto remapped =
                         RemapEntities(world.Objects(), world.Objects().Types(), world.Access(),
@@ -374,19 +469,22 @@ struct PrefabSpawnAccess {
         // 결과 목록 용량을 편입 전에 확보한다(편입 뒤에는 실패할 곳이 없어야 한다 — 계수를 묶음
         // 전체만큼 올린 뒤 일찍 나가면 남은 인스턴스가 장부 밖에 남는다).
         for (usize instance = 0; instance < count; ++instance) {
-            if (!results[instance].actors.TryReserve(results[instance].actors.Size() + rootCount)) {
+            if (!results[instance].actors.TryReserve(results[instance].actors.Size() +
+                                                     rootCountOf(instance))) {
                 return discard(ErrorCode::OutOfMemory);
             }
         }
 
         // 5. 편입: 묶음 전체의 계수를 먼저 올린다(hook 안 spawn이 같은 원형으로 실패해도 이 항목이
         // 지워지지 않게 — 12.5절). 편입하지 못한 인스턴스만큼 내린다.
-        const uint32 perInstance = static_cast<uint32>(rootCount);
-        AddLive(prefabs, slot.Value(), perInstance * static_cast<uint32>(count));
+        // 계수는 인스턴스 실효 루트 수의 합이다(13.6.2절).
+        AddLive(prefabs, slot.Value(), static_cast<uint32>(totalRoots));
         for (usize instance = 0; instance < count; ++instance) {
             const SpawnPrefabParams& param = params[instance];
+            const usize first = rootStart[instance];
+            const usize instanceRoots = rootCountOf(instance);
             ActorAdoptGroup group;
-            group.actorCount = perInstance;
+            group.actorCount = static_cast<uint32>(instanceRoots);
             group.hasTransform = !placed;
             group.transform = param.transform;
             group.attachParent = param.attachParent;
@@ -398,16 +496,16 @@ struct PrefabSpawnAccess {
             options.failureCause = &cause;
             options.level = param.level;
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
-            options.entityIds = entityIds.View().Slice(instance * rootCount, rootCount);
+            options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
             uint8 groupFailed = 0;
-            const Span<RootRef<Object>> actors = held.View().Slice(instance * rootCount, rootCount);
+            const Span<RootRef<Object>> actors = held.View().Slice(first, instanceRoots);
             auto adopted = world.AdoptActors(actors, options, Span<uint8>(&groupFailed, 1));
             if (!adopted) {
                 // 이 인스턴스와 뒤 인스턴스는 장부에 없다(편입이 이 인스턴스를 소비했다).
-                const usize rest = count - instance;
-                world.DiscardUnadopted(held.View().Slice(instance * rootCount, rest * rootCount));
-                Release(prefabs, slot.Value(), perInstance * static_cast<uint32>(rest));
+                const usize rest = totalRoots - first;
+                world.DiscardUnadopted(held.View().Slice(first, rest));
+                Release(prefabs, slot.Value(), static_cast<uint32>(rest));
                 const AssetDiagnosticCode shear = cause == ActorAdoptFailure::BakeNotRepresentable
                                                       ? AssetDiagnosticCode::PrefabTransformShear
                                                       : AssetDiagnosticCode::None;
@@ -429,7 +527,7 @@ struct PrefabSpawnAccess {
             } else {
                 // 용량은 편입 전에 확보했다.
                 (void)results[instance].actors.TryAppend(
-                    Span<const ObjectHandle>(roots.View().Slice(instance * rootCount, rootCount)));
+                    Span<const ObjectHandle>(roots.View().Slice(first, instanceRoots)));
             }
 
             chunkDone = instance + 1;
@@ -471,10 +569,10 @@ struct PrefabSpawnAccess {
             return valid;
         }
 
-        // PF4d1은 원형 노드의 값·key 항목만 적용한다(삭제는 d2, 추가 노드는 d3).
-        if (!set->added.IsEmpty() || !set->removed.IsEmpty()) {
+        // PF4d2까지 원형 노드의 값·key 항목과 삭제를 적용한다(추가 노드는 d3).
+        if (!set->added.IsEmpty()) {
             Log::Error(LogPrefabSpawn,
-                       "Prefab override sets with added or removed nodes are not supported yet");
+                       "Prefab override sets with added nodes are not supported yet");
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
