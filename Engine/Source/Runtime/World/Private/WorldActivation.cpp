@@ -8,7 +8,7 @@ namespace rocks {
 
 // --- 활성 ---
 
-void World::EnableActor(ObjectHandle actor, bool enabled) noexcept {
+void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || record->transitioning || record->enabledApplied == enabled ||
         !record->awake) {
@@ -29,9 +29,39 @@ void World::EnableActor(ObjectHandle actor, bool enabled) noexcept {
 
         auto tickEnabled =
             With<Actor>(actor, [](Actor& value) noexcept { return value.tickEnabled_; });
-        SetTicksEnabled(record->ticks, tickEnabled && tickEnabled.Value());
-        auto called = With<Actor>(actor, [](Actor& value) noexcept { value.OnEnable(); });
+        SetTicksEnabled(record->ticks, TicksActive(*record, tickEnabled && tickEnabled.Value()));
+        const RuntimeExternalInstanceOps* ops = nullptr;
+        auto called = With<Actor>(actor, [&](Actor& value) noexcept {
+            value.OnEnable();
+            ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Enable);
+        });
         (void)called;
+        // 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났을 때만이다(EI3b1a 짝).
+        record = FindActorRecord(actor);
+        if (record != nullptr && record->externalAwake && record->enabledApplied &&
+            !record->externalEnabled) {
+            ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+            if (ops != nullptr) {
+                ExternalLifecycleCall call;
+                call.hook = ExternalLifecycleHook::Enable;
+                call.spawning = spawning;
+                outcome = RunExternalLifecycle(actor, *ops, call);
+            }
+
+            record = FindActorRecord(actor);
+            if (record != nullptr) {
+                if (outcome == ExternalLifecycleOutcome::Faulted) {
+                    // 생성 중 Enable fault: ActivateActor가 Spawn 실패로 정리한다(Component는
+                    // 켜지 않는다).
+                    record->spawnFaulted = true;
+                    record->transitioning = false;
+                    return;
+                }
+
+                record->externalEnabled = record->enabledApplied;
+            }
+        }
+
         for (usize index = 0;; ++index) {
             const ComponentSlot slot = ComponentSlotAt(actor, index);
             if (index >= slot.count) {
@@ -47,8 +77,15 @@ void World::EnableActor(ObjectHandle actor, bool enabled) noexcept {
                 return value.awake_ && value.enabled_ &&
                        value.state_ != ComponentState::PendingDestroy;
             });
-            if (wants && wants.Value()) {
-                EnableComponent(component, true);
+            // spawn 묶음이면 Component의 spawning Enable fault도 Spawn 실패다(SL 5.1절 SD43). 레벨
+            // 배치 객체는 그 Component만 제거된다(EnableComponent).
+            if (wants && wants.Value() && !EnableComponent(component, true, spawning)) {
+                record = FindActorRecord(actor);
+                if (record != nullptr && InSpawnBundle(*record)) {
+                    record->spawnFaulted = true;
+                    record->transitioning = false;
+                    return;
+                }
             }
         }
     } else {
@@ -61,9 +98,25 @@ void World::EnableActor(ObjectHandle actor, bool enabled) noexcept {
         }
 
         record = FindActorRecord(actor);
+        bool externalDisable = false;
         if (record != nullptr) {
             record->enabledApplied = false;
             SetTicksEnabled(record->ticks, false);
+            externalDisable = record->externalEnabled;
+            record->externalEnabled = false;
+        }
+
+        // 외부 통로 Disable은 C++ 앞, 통로 Enable이 전달된 경우만이다(EI3b1a 짝).
+        if (externalDisable) {
+            const RuntimeExternalInstanceOps* ops = nullptr;
+            auto read = With<Actor>(actor, [&](Actor& value) noexcept {
+                ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Disable);
+            });
+            if (read && ops != nullptr) {
+                ExternalLifecycleCall call;
+                call.hook = ExternalLifecycleHook::Disable;
+                (void)RunExternalLifecycle(actor, *ops, call);
+            }
         }
 
         auto called = With<Actor>(actor, [](Actor& value) noexcept { value.OnDisable(); });
@@ -76,19 +129,32 @@ void World::EnableActor(ObjectHandle actor, bool enabled) noexcept {
     }
 }
 
-void World::EnableComponent(ObjectHandle component, bool enabled) noexcept {
+bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning) noexcept {
     // 기록을 먼저 바꾸고 hook을 부른다(hook이 다시 활성 상태를 바꿔도 같은 hook이 중복되지 않는다).
-    auto changed = With<Component>(component, [this, enabled](Component& value) noexcept {
+    // 끌 때는 외부 통로 Enable이 전달된 경우에만 통로 Disable을 C++ 앞에 부른다(EI3b1a 짝).
+    const RuntimeExternalInstanceOps* disableOps = nullptr;
+    auto changed = With<Component>(component, [&](Component& value) noexcept {
         if (value.enabledApplied_ == enabled || !value.awake_) {
             return false;
         }
 
         value.enabledApplied_ = enabled;
-        SetTicksEnabled(value.ticks_, enabled && value.tickEnabled_);
+        SetTicksEnabled(value.ticks_, TicksActive(value));
+        if (!enabled && value.externalEnabled_) {
+            value.externalEnabled_ = false;
+            disableOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Disable);
+        }
+
         return true;
     });
     if (!changed || !changed.Value()) {
-        return;
+        return true;
+    }
+
+    if (disableOps != nullptr) {
+        ExternalLifecycleCall call;
+        call.hook = ExternalLifecycleHook::Disable;
+        (void)RunExternalLifecycle(component, *disableOps, call);
     }
 
     auto called = With<Component>(component, [enabled](Component& value) noexcept {
@@ -100,6 +166,42 @@ void World::EnableComponent(ObjectHandle component, bool enabled) noexcept {
     });
     (void)called;
 
+    // 켤 때 외부 통로 Enable은 C++ 뒤, 그때도 활성이고 통로 Awake가 끝났을 때만이다.
+    if (enabled) {
+        const RuntimeExternalInstanceOps* enableOps = nullptr;
+        auto eligible = With<Component>(component, [&](Component& value) noexcept {
+            if (!value.externalAwake_ || !value.enabledApplied_ || value.externalEnabled_ ||
+                value.state_ == ComponentState::PendingDestroy) {
+                return false;
+            }
+
+            enableOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Enable);
+            return true;
+        });
+        if (eligible && eligible.Value()) {
+            ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+            if (enableOps != nullptr) {
+                ExternalLifecycleCall call;
+                call.hook = ExternalLifecycleHook::Enable;
+                call.spawning = spawning;
+                outcome = RunExternalLifecycle(component, *enableOps, call);
+            }
+
+            if (outcome == ExternalLifecycleOutcome::Faulted) {
+                // 생성 중 Enable fault: 그 Component를 제거한다(C++ OnAwake 실패 규칙 — 통로
+                // Enable이 끝나지 않았으므로 Disable은 없다).
+                auto destroyed = DestroyComponent(component);
+                (void)destroyed;
+                return false;
+            }
+
+            auto marked = With<Component>(component, [](Component& value) noexcept {
+                value.externalEnabled_ = value.enabledApplied_;
+            });
+            (void)marked;
+        }
+    }
+
     // 비활성이라 시작을 미뤘던 Component는 소유 Actor가 Playing이면 다음 프레임 시작에 시작한다.
     if (enabled) {
         auto owner = With<Component>(component, [](Component& value) noexcept {
@@ -110,6 +212,8 @@ void World::EnableComponent(ObjectHandle component, bool enabled) noexcept {
             QueueComponentStart(component);
         }
     }
+
+    return true;
 }
 
 Result<void> World::SetActorEnabled(ObjectHandle actor, bool enabled) noexcept {
@@ -174,13 +278,16 @@ Result<void> World::SetActorTickEnabled(ObjectHandle actor, bool enabled) noexce
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    SetTicksEnabled(record->ticks, enabled && record->enabledApplied);
+    // Start 보류 중이면 켜지 않는다(EI3b1a — CompleteExternalStart가 켠다).
+    SetTicksEnabled(record->ticks, TicksActive(*record, enabled));
     return Result<void>::Success();
 }
 
+// 호출자(Component::SetTickEnabled)가 tickEnabled_를 먼저 저장한다 — TicksActive가 그 값을 읽는다.
 Result<void> World::SetComponentTickEnabled(ObjectHandle component, bool enabled) noexcept {
     return With<Component>(component, [this, enabled](Component& value) noexcept {
-        SetTicksEnabled(value.ticks_, enabled && value.enabledApplied_);
+        // Start 보류 중이면 켜지 않는다(EI3b1a — CompleteExternalStart가 켠다).
+        SetTicksEnabled(value.ticks_, enabled && TicksActive(value));
     });
 }
 

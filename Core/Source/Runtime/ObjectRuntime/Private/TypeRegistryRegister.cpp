@@ -587,6 +587,14 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 수명 통로(ScriptRuntime 11장 14절 EI3b1a): 비트는 통로 함수·instance hook과 함께이고, 범위 밖
+    // 비트와 비트 없는 통로 함수는 거부한다.
+    const bool lifecycleBits = instance.lifecycleHooks != 0;
+    if ((instance.lifecycleHooks & ~ExternalLifecycleAllHooks) != 0 ||
+        lifecycleBits != (instance.lifecycle != nullptr) || (lifecycleBits && !instanceHooks)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // descriptor와 함수표 자체도 한 블록에 복사한다. 입력 배열/scratch 수명을 빌리지 않는다.
     constexpr usize fieldOffset =
         (sizeof(Record) + alignof(FieldSchema) - 1) & ~(alignof(FieldSchema) - 1);
