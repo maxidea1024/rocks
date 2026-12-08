@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 21(2026-12-08 — ST8a6 견본 삭제). 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 22(2026-12-08 — ST8a6 리뷰 반영). 개정 21(ST8a6 견본 삭제), 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -181,6 +181,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 ### 22.8 한계와 후속
 
+- 목록 보기 행 교대 바탕(UiDemo 견본 self-test 274가 보던 것)은 기계 확인이 없다 — 사람 확인 항목이다(ST8a6 리뷰).
 - 빈 폴더는 보이지 않고 새 폴더 만들기가 없다(색인은 패키지만 안다 — 폴더 경로 캐시는 ST8d와 함께).
 - 폴더 삭제, 삭제 대화상자의 Replace References(참조 대체 — UE `SDeleteAssetsDialog`)는 뒤로 미룬다(STD48). 여러 패키지 삭제의 고른 것끼리 참조는 세션 `Delete`의 `peers`로 판정한다(개정 14).
 - 이동·이름 바꾸기가 남기는 별칭은 쌓인다(UE Fix Up Redirectors에 해당하는 별칭 정리 화면은 후속 — 같은 에셋으로 되돌아오는 이동은 서비스가 별칭을 지운다).
@@ -218,6 +219,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 22 | 2026-12-08 | ST8a6 리뷰 반영: 열 머리 두 번 누르기 맞춤의 폭 질의 연결을 `HeaderRowTests`에 더함(견본 검사가 덮던 것), 보기 전환 뒤 선택 유지를 `CheckViewFeatures`로 옮김(견본 273), 행 교대 바탕은 사람 확인(22.8절), UI 툴킷 16·26·35·36·39장의 지운 견본 서술 정리 |
 | 21 | 2026-12-08 | ST8a6: UiDemo 견본 Content Browser 삭제(UI 세션 조율 — Strata 쪽에서 지움). 갤러리 탭·Main 배치 파일(`ContentBrowserLayout.json`)·`--snapshot-asset`·View 메뉴 항목·self-test Browser 검사 제거, 갤러리 배치 판 6, 견본 아이콘은 Project Settings가 쓰는 `UiDemo/Level`만 남김. 옮길 확인은 없었다(일반 부품은 EngineTests·다른 갤러리 검사가 덮는다 — UI 툴킷 26.12절 머리), OS 파일 놓기 실행 창 확인은 ST8c 임포트 self-test로 |
 | 20 | 2026-12-08 | ST8a5c 리뷰 반영(권장 3): ListView 미룬 누름·클릭 누름을 capture 잃음에서 버림, 끄는 폴더 아래 항목은 싣지 않음, 시험 보강(`UiFramework_ListRowDragDeferredPressEnds` — Cancel·capture 잃음·거절한 끌기·Single, `AssetBrowserActions_MoveTo` 점유 실패), Force redo가 새 참조자도 끊는다는 문장 |
 | 19 | 2026-12-08 | ST8a5c 구현: 연산 `AssetBrowserDragOperation`(경로 복사·장식 판정 아이콘), 본체 `BeginAssetDrag`·`DragOverFolder`·`LeaveFolder`·`DropOnFolder`(`AssetBrowserViewDrag.cpp`), 행 놓기 표시 `AssetBrowserDropHint`(후보 등록 없음), self-test 끌기 판정 |

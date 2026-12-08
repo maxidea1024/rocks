@@ -2,6 +2,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::ui {
@@ -9,9 +11,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogChartLegend{"UiFramework.Charts"};
-// 색 견본 크기·견본과 이름 사이 간격·숨김 흐림(px·알파)이다.
+// 색 견본 크기·숨김 흐림(px·알파)이다.
 constexpr Vec2 LegendSwatchSize{12, 3};
-constexpr float LegendGap = 4;
 constexpr float LegendHiddenOpacity = 0.35f;
 // 점선 견본은 세 토막이다.
 constexpr int32 LegendDashPieces = 3;
@@ -76,9 +77,18 @@ LinearColor ChartLegendItem::SwatchColor() const noexcept {
     return color_;
 }
 
+void ChartLegendItem::ApplyStyles(const UiHostServices& host) noexcept {
+    const ChartStyle* style = host.FindStyle<ChartStyle>(ChartStyleName);
+    const float gap = (style ? *style : DefaultChartStyle()).legendSwatchGap;
+    if (gap != swatchGap_) {
+        swatchGap_ = gap;
+        InvalidateLayout();
+    }
+}
+
 Vec2 ChartLegendItem::ComputeDesiredSize(float) const noexcept {
     const Vec2 text = label_ ? label_->GetDesiredSize() : Vec2{};
-    return {LegendSwatchSize.x + LegendGap + text.x, math::Max(text.y, LegendSwatchSize.y)};
+    return {LegendSwatchSize.x + swatchGap_ + text.x, math::Max(text.y, LegendSwatchSize.y)};
 }
 
 Result<void> ChartLegendItem::Arrange(const Geometry& geometry) noexcept {
@@ -89,7 +99,7 @@ Result<void> ChartLegendItem::Arrange(const Geometry& geometry) noexcept {
 
     const Vec2 text = label_->GetDesiredSize();
     return label_->ArrangeIfNeeded(geometry.MakeChild(
-        text, {1, 0, 0, 1, LegendSwatchSize.x + LegendGap, (geometry.size.y - text.y) * 0.5f}, {},
+        text, {1, 0, 0, 1, LegendSwatchSize.x + swatchGap_, (geometry.size.y - text.y) * 0.5f}, {},
         {}));
 }
 

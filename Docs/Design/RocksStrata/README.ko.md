@@ -46,3 +46,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)](20-ShellLayout.ko.md)
 - [21. 로그 패널(ST5b 상세 설계)](21-OutputLogPanel.ko.md)
 - [22. Asset Browser(ST8a 상세 설계)](22-AssetBrowser.ko.md)
+- [23. 임포트·재임포트(ST8c 상세 설계)](23-AssetImport.ko.md)

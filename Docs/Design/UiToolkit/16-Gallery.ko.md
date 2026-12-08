@@ -259,7 +259,7 @@ UE Project Settings 창(`SSettingsEditor`·`SSettingsEditorCategoryTree`·`SSett
 
 ### 16.14 견본 자산 형식 이름(UE 대응)
 
-Content Browser·Details·프로젝트 설정 견본은 Rocks 이름만 보인다(16장 머리 — 화면에 UE 이름을 적지 않는다). 이름의 근거는 각 설계 문서이고, 아직 Rocks 설계가 없는 것은 여기서 정한다.
+Rocks 화면(에디터 패널·견본)은 Rocks 이름만 보인다(16장 머리 — 화면에 UE 이름을 적지 않는다). 이름의 근거는 각 설계 문서이고, 아직 Rocks 설계가 없는 것은 여기서 정한다. 이 표를 처음 쓴 Content Browser 견본(`browser_types`)은 Rocks Strata ST8a6에서 지웠고, 지금은 Strata Asset Browser 형식 표(`AssetBrowserType`)와 Details·프로젝트 설정 견본의 이름 기준이다.
 
 | UE | Rocks | 근거 |
 |---|---|---|

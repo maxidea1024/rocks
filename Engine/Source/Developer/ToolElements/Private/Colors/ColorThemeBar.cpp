@@ -49,12 +49,12 @@ constexpr StringView ThemeMoveToFrontLabel = "Move to Front";
 constexpr StringView ThemeNamePrompt = "Theme Name";
 constexpr StringView ColorLabelPrompt = "Color Label";
 constexpr StringView EmptyNameError = "A theme name cannot be empty";
+constexpr StringView LongNameError = "A theme name can be at most 128 characters";
 
 // 네 변(모서리)이 같은 값이다.
 Vec4 Uniform(float value) noexcept {
     return {value, value, value, value};
 }
-constexpr StringView LongNameError = "A theme name can be at most 128 characters";
 
 Delegate<bool()> ThemeMenuEnabled(bool enabled) noexcept {
     return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });

@@ -345,7 +345,9 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             ReleaseGraphModulators(freshEntries, freshCount);
         };
 
-        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this);
+        // 교체 재생 스냅숏의 WaveTable bank 표로 만든다(3.57.47절 f10d3).
+        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this,
+                                          command.sound.Get()->generatorWaveTableBanks);
         if (!made) {
             restoreModulation();
             ++stats_.graphReplaceFailures;
