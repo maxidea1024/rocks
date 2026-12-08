@@ -4,7 +4,7 @@
 
 ## 14. PF5 구현 명세
 
-기준일 2026-12-08(개정 9 — 14.6절 PF5d3 리뷰 반영: 원형에서 붙어 있던 root를 떼고 앵커가 없으면 기록하지 않고 진단, DropAnchor는 표지 전 항목도 지움. 개정 8 — 14.6절 PF5d3 세부(P4-D10 해제: spawn 적용·수집·되돌리기·명시 집합). 개정 7 — 14.6절 PF5d2 리뷰 반영: `SetComponentAnchors` 검사 뒤 바꾸기, 같은 부모 AttachTo는 UE처럼 아무것도 하지 않음, 파괴 대기 root 건너뜀. 개정 6 — 14.6절 PF5d2 배치 이동·PF5d1 리뷰 반영(앵커 표 삽입 순서, 한계). 개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
+기준일 2026-12-08(개정 10 — 14.7절 PF5e 레벨 배치 기록 설계(e1–e3 나누기). 개정 9 — 14.6절 PF5d3 리뷰 반영: 원형에서 붙어 있던 root를 떼고 앵커가 없으면 기록하지 않고 진단, DropAnchor는 표지 전 항목도 지움. 개정 8 — 14.6절 PF5d3 세부(P4-D10 해제: spawn 적용·수집·되돌리기·명시 집합). 개정 7 — 14.6절 PF5d2 리뷰 반영: `SetComponentAnchors` 검사 뒤 바꾸기, 같은 부모 AttachTo는 UE처럼 아무것도 하지 않음, 파괴 대기 root 건너뜀. 개정 6 — 14.6절 PF5d2 배치 이동·PF5d1 리뷰 반영(앵커 표 삽입 순서, 한계). 개정 5 — 14.6절 PF5d 앵커(d1–d3 나누기). 개정 4 — 14.5절 PF5c 추적 인스턴스 장부. 개정 3 — 14.4절 PF5b 생성 출처 InstanceAdded·Runtime. 개정 2 — 14.3절 시험 빈틈 끝, 지운 노드를 가리키는 원형 값의 수집 판정. 개정 1 — 단계 나누기·PF5a 세부). 5.2절 PF5 행과 3.3절 10항(생성 출처)·3.6절(배치 기록·펼친 노드 참조)·3.9절(추적 인스턴스 장부)·3.10절(앵커)을 구현 단위로 내린다. 3장·4장과 다르면 이 장이 정본이다. 근거 코드는 2026-12-08 `feature/engine-runtime`(0ea9b20e0)이다. 단계마다 세부는 착수 때 이 장에 먼저 쓴다(스펙 먼저).
 
 ### 14.1 범위와 단계
 
@@ -144,3 +144,36 @@ PF4e3·PF4f 리뷰가 넘긴 시험이다(동작은 바꾸지 않는다 — 실�
 - PF5d1 World(`WorldComponentAnchorTests` 새 파일): 앵커만 있는 root·부모와 앵커가 함께인 root의 월드 행렬(상대 × 앵커 × 부모 frame), 자식이 따라옴(dirty 전파), `WorldQuaternion`·`WorldScale3D`, 절대 성분은 앵커 무시, `SetWorldLocationAndRotation` 왕복, Clear 뒤 원래 행렬, Static Mobility 거부, Component 파괴 뒤 표 항목 없음, 편입 Anchor(구움 없음·shear 없음·구간 실패 정리)·Bake 그대로.
 - PF5d3 PrefabEditor(`PrefabAnchorOverrideTests` 새 파일): `PrefabAnchor_TopRootRelativeOverrideRoundTrip`(추적 spawn 뒤 최상위 root relative 이동 → 수집이 `relativeTransform` 멤버 값 항목 → 다른 Transform으로 추적 다시 spawn하면 relative가 같은 값·앵커는 새 Transform, 추적하지 않은 spawn은 바뀐 값을 굽는다), `PrefabAnchor_UnanchoredTopRootSkipped`(추적하지 않은 spawn·부착을 바꿔 앵커가 지워진 root는 수집하지 않고 되돌리기 Unsupported), `PrefabAnchor_TopRootRelativeRevert`(앵커 있는 root는 원형 값으로 되돌아가고 앵커는 그대로, `attachParent`는 Unsupported), `PrefabAnchor_AddedRootRelativeRoundTrip`(추가 루트 Actor root의 relative가 Record로 왕복), `PrefabOverride_TopRootAttachJudgedFromArchetype`(앵커 없이 뗀 root는 진단·기록 안 함, 앵커를 두고 뗀 root는 기록·추적 왕복). Prefab: `PrefabOverride_EntryRulesRejected`에서 최상위 root relativeTransform 사례를 받기로 옮기고 `attachParent`만 거부, `PrefabOverride_AddedRootPlacementInRecordRejected`는 Record의 `attachParent`만 거부.
 - PF5d2 Prefab: `PrefabAnchor_RootRelativeStaysByteEqual`(추적 spawn 뒤 최상위 root `relativeTransform`이 원형 byte 그대로, 월드 위치는 인스턴스 Transform 반영, 이동 뒤 자손 월드 위치 갱신), `PrefabAnchor_NonUniformScaleWithRotatedRoots`(추적은 성공·월드 행렬 = 상대 × TRS 행렬, 추적하지 않으면 PrefabTransformShear), `PrefabAnchor_SetTransformErrorsAndRollback`(`SetPrefabInstanceTransform` 오류 — 둘째 root Static이면 첫 root도 되돌아감, 항목이 사라진 id StaleHandle). World: `ComponentAnchor_ParentAbsoluteAndAttachment`에 같은 부모 다시 붙이기(앵커 유지).
+
+### 14.7 PF5e 레벨 배치 기록
+
+**문제**: 추적 인스턴스(14.5절)는 World 안에만 있다. 펼친 Actor는 `spawnedActors`(Transient)라 레벨 저장에 들어가지 않으므로(12.2.1절) 지금은 레벨에 놓은 prefab이 저장·로드에서 사라진다. 3.6절의 배치 기록 `PrefabPlacement{instanceGuid, prefab, baseRevision, transform, overrides}`를 Level에 두고, 저장은 추적 인스턴스에서 기록을 만들고 로드는 기록에서 추적 spawn한다.
+
+**결정**:
+
+- **형식(Prefab)**: `ROCKS_STRUCT PrefabPlacement { Guid instanceGuid; SoftObjectRef<PrefabAsset> prefab(Required); PrefabResolvedRevision baseRevision; Transform transform; PrefabOverrideSet overrides; }`. `baseRevision`은 저장 때 인스턴스 항목의 `resolvedRevision`이다(PF7 전파 전까지는 비교만 한다 — 로드 때 다르면 지금 원형으로 spawn하고 Warning `PrefabPlacementRevisionChanged` 로그, 편집기는 그 레벨을 dirty로 둔다). 배치의 `attachParent`는 1차에 없다(레벨 배치는 Level 루트 — 부착 부모가 있는 추적 인스턴스는 동기화가 거부한다, 아래).
+- **저장 위치(World)**: Level의 영속 필드 `placements`(`Array<InstancedStruct<>>`, ReadOnly, `MaxElements = MaxLevelPlacements`(65536 — 3.8절 `MaxPrefabPlacementsPerLevel`과 같은 값)). World는 Prefab 타입을 모르므로 원소는 InstancedStruct다 — 원소 타입은 Prefab이 본다(`PrefabPlacement`가 아닌 원소는 로드 때 Warning 로그 뒤 건너뛰고 동기화가 그대로 둔다 — 다른 배치 종류의 자리). 순서는 `instanceGuid` byte 순이다(같은 상태면 같은 저장 byte).
+  - **의존**: `prefab`은 본문 Soft 값이라 본문 Soft 쓰임 → Hard 의존(`assetReferences` — LevelPackage 2.4절 1행)이 되어 레벨보다 먼저 상주한다.
+  - **한계**: override payload 안의 Soft 값·`SoftEntityId`는 byte라 의존 수집·Entity 다시 매기기(LP7)에 보이지 않는다 — PF7(마이그레이션)·PF8(쿠킹)이 payload를 풀어 다룬다. 그 전까지 배치 override로 바꾼 Soft 값의 대상은 의존 표에 없을 수 있다(로드 뒤 요청으로 읽힌다 — LevelLoader의 바깥 Soft 경고).
+- **World API**(Game 스레드):
+  - `Level::Placements() → Span<const InstancedStruct<>>`.
+  - `SetLevelPlacements(ObjectHandle level, Array<InstancedStruct<>>&& placements) → Result<void>`: 통째로 바꾼다(동기화 전용 — 편집 Transaction 밖, undo 대상이 아니다: 배치 기록은 추적 인스턴스 상태의 사본이고 저장 직전마다 다시 만든다). 오류: 편입하지 않은 Level·Level 아님 InvalidArgument, 파괴 대기 Destroyed, 수가 `MaxLevelPlacements` 초과 CapacityExceeded·`PrefabPlacementLimit` 뜻(World 진단 없이 오류만).
+  - `LevelPlacementHooks{spawn, sync, user}` — `BindLevelPlacementHooks(hooks)`(이미 묶임 AlreadyExists — World마다 하나, 장부 칸 `BindActorLedger`와 같은 꼴)·`UnbindLevelPlacementHooks()`. `spawn(World&, ObjectHandle level, void* user) → Result<uint32>`(펼치지 못한 배치 수), `sync(World&, ObjectHandle level, void* user) → Result<void>`(null 가능 — 게임 World).
+  - `SpawnLevelPlacements(ObjectHandle level) → Result<uint32>`: placements가 비면 0, hook이 없으면 Warning(`Level {Level} has {Count} prefab placements but no placement hook is bound; they are not expanded`) 뒤 placements 수, 있으면 hook 결과. `SyncLevelPlacements(ObjectHandle level) → Result<void>`: sync hook이 없으면 아무것도 하지 않는다(그대로 성공 — 배치 기록은 로드한 값 그대로 남는다).
+- **부르는 곳(LevelAssets·LevelAssetsEditor)**: `AdoptLevelBody`가 편입(허가를 놓은 뒤) 다음에 `SpawnLevelPlacements`를 부르고 결과를 `LevelAdoption::failedPlacements`(새 칸)에 둔다 — 배치 하나의 실패는 레벨 편입 실패가 아니다(Actor `failedActors`와 같다). 편집기 열기는 `failedPlacements`가 0이 아니면 패키지를 읽기 전용으로 둔다(LP-W9 — 저장이 펼치지 못한 배치를 지우지 않게). `SaveLevel`·`SaveLevelCopy`가 안전 지점 검사 뒤·저장 검증 앞에 `SyncLevelPlacements`를 부른다(실패하면 저장 실패 — 그 오류).
+- **Prefab 배치 서비스**: `PrefabLevelPlacements`(Prefab — 게임·편집 공용 뼈대)가 `PrefabWorld`와 원형 공급 콜백 `PrefabPlacementArchetypes{resolve(AssetId, PrefabResolvedRevision, user) → Result<PrefabPlacementSource>}`(`SharedPtr<const PrefabArchetype>`와 선택 lease)을 받아 hook을 묶는다(소멸이 푼다).
+  - spawn: 원소마다 `PrefabPlacement`를 읽어 원형을 공급받고 추적 spawn(`instanceGuid`, `transform`, `overrides`, `level`, `tracked = true` — 앵커, 14.6절)한다. 실패한 배치는 `{Prefab, Instance, Error}` Error 로그 뒤 센다(진단 `PrefabPlacementSpawnFailed` — 고아 override 등 spawn 진단은 그대로 `issues`). 파생 Entity ID는 `DerivePrefabEntityId(instanceGuid, NodeGuid)`라 저장·로드 사이에 같다.
+  - sync(편집기 — PrefabEditor `BindPrefabPlacementSync`가 spawn 뼈대에 더한다): `record.level == level`인 추적 인스턴스마다 override를 수집하고(`CollectPrefabOverrides` — 인스턴스의 `nodes`·`added`, 편집 세션 입력 콜백이 `addedRoots`·`guids`·`explicitOverrides`를 준다) `PrefabPlacement{instanceGuid, record.asset, record.resolvedRevision, record.transform, 수집 집합}`을 만들어 `instanceGuid` 순으로 `SetLevelPlacements`한다. 그 Level의 `PrefabPlacement`가 아닌 원소는 앞 순서 그대로 뒤에 둔다. 부착 부모가 있는 추적 인스턴스는 InvalidArgument(`Prefab {Prefab} instance {Instance} is attached to a parent; level placements cannot store an attachment yet`)로 저장 실패다. 수집 실패는 그 오류로 저장 실패다(집합을 조용히 비우지 않는다).
+  - 항목 `overrides`도 수집 집합으로 바꾼다(다음 sync의 기준 — 되돌리기·명시 집합과 같은 수명).
+- **나누기**:
+
+| 단계 | 내용 |
+|---|---|
+| PF5e1 | World: Level `placements`, `SetLevelPlacements`, 배치 hook·`SpawnLevelPlacements`·`SyncLevelPlacements`, `LevelAdoption::failedPlacements`. LevelAssets: `AdoptLevelBody`가 spawn, LevelAssetsEditor: 저장이 sync·열기 읽기 전용. Prefab: `PrefabPlacement` 형식 |
+| PF5e2 | Prefab `PrefabLevelPlacements`(spawn), PrefabEditor sync·편집 세션 입력, 편집기 저장·열기 왕복 시험 |
+| PF5e3 | 게임 로드: 쿠킹 레벨의 배치 원형 공급(레벨 lease의 Hard 의존 lease — AssetRuntime에 상주 의존 lease 조회가 필요하다, 세부는 착수 때 이 절에 쓴다)와 `PrefabWorld` 게임 형태를 만드는 World Subsystem |
+
+**시험**:
+
+- PF5e1 World·LevelAssets: placements 필드가 레벨 본문 인코딩·열기로 왕복(InstancedStruct 원소 타입 그대로), `SetLevelPlacements` 오류(편입 안 함·파괴 대기·한도), hook 없음 Warning·수, hook 결과가 `failedPlacements`, 저장 전 sync 호출·실패면 저장 실패, `failedPlacements`면 읽기 전용.
+- PF5e2 PrefabEditor: `PrefabPlacement_LevelSavesPlacementNotExpandedObjects`(저장 본문에 펼친 Actor 없음·배치 기록 있음), `PrefabPlacement_LevelSaveSucceedsWithExpandedActors`(펼친 Actor가 있어도 저장 검증 통과), `PrefabPlacement_DerivedIdsStableAcrossSaveLoad`(저장 → 새 편집 World로 열기 → 펼친 Actor Entity ID·앵커·override 값 같음), 부착 부모 인스턴스 저장 거부, `baseRevision` 다름 Warning, 원형 공급 실패 배치 하나는 건너뛰고 나머지는 펼침.
