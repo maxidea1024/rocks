@@ -30,6 +30,12 @@ struct CameraViewInfo {
     // 소유 Pawn의 controlRotation으로 회전을 바꿀지다(판정은 CameraDirector가 한다 — World는 Pawn을
     // 모른다).
     bool usePawnControlRotation = false;
+    // 입력: view target Pawn의 control rotation이다(CameraDirector가 GetCameraView 전에 넣는다 —
+    // 37.13.1절). usePawnControlRotation이고 hasControlRotation이면 기본 GetCameraView가 rotation을
+    // 이 값으로 한다(UE GetCameraView의 SetWorldRotation(PawnViewRotation) — Component는 돌리지
+    // 않는다).
+    bool hasControlRotation = false;
+    Quatd controlRotation = Quatd::Identity();
     // off-center 투영 오프셋이다(UE OffCenterProjectionOffset — 시네마틱 카메라 센서
     // 오프셋, 37.11.5절).
     Vec2d offCenterProjectionOffset;
@@ -73,8 +79,9 @@ public:
         return fieldOfView_;
     }
 
-    // 오류: [MinFieldOfView, MaxFieldOfView] 밖·비유한 값은 InvalidArgument(값 유지).
-    Result<void> SetFieldOfView(double degrees) noexcept;
+    // 오류: [MinFieldOfView, MaxFieldOfView] 밖·비유한 값은 InvalidArgument(값 유지). 파생이
+    // 재정의할 수 있다(시네마틱 카메라는 초점 거리를 맞춘다 — UE virtual SetFieldOfView).
+    virtual Result<void> SetFieldOfView(double degrees) noexcept;
 
     CameraProjection Projection() const noexcept {
         return projection_;
@@ -115,8 +122,15 @@ public:
     }
 
     // view 값을 채운다(UE GetCameraView — CameraComponent.cpp:418). 파생은 재정의해 흔들림 등을
-    // 더할 수 있다(기본: 월드 Transform·필드 값).
-    virtual void GetCameraView(double deltaSeconds, CameraViewInfo& out) const noexcept;
+    // 더할 수 있다(기본: 월드 Transform·필드 값, out.hasControlRotation 입력은 위 설명). 파생이
+    // 상태(초점 보간 등)를 고칠 수 있어 const가 아니다.
+    virtual void GetCameraView(double deltaSeconds, CameraViewInfo& out) noexcept;
+
+    // camera cut을 알린다(UE NotifyCameraCut — 이 view가 이전 view와 이어지지 않는다). 기본은
+    // 아무것도 하지 않고, 시네마틱 카메라는 초점 보간을 재설정한다. 부르는 쪽은 Sequencer camera
+    // cut 트랙(아직 없음)이나 사용자 코드다.
+    virtual void NotifyCameraCut() noexcept {
+    }
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "fieldOfView", Edit, Category = "Camera Settings", Min = 5,

@@ -443,6 +443,8 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.spawnOrder = ++spawnedTotal_;
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
+        // 디코드로 만든 Actor다 — 외부 통로 Awake의 fresh는 거짓이다(EI3b1a).
+        record.decoded = true;
         // 되돌리기(ForgetActorBatch)는 레코드가 있는 Actor마다 하나씩 뺀다.
         FindLevelRecord(level)->actorCount += 1;
         // Actor 묶음 편입은 호출자가 Commit 전에 가입시켰으므로(PrepareActorCluster) 실제 소속을
@@ -483,6 +485,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             (void)With<Component>(component.handle, [this, &actor](Component& value) noexcept {
                 value.world_ = this;
                 value.owner_ = actor.handle;
+                value.externalDecoded_ = true;
             });
         }
     }

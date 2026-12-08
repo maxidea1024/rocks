@@ -128,5 +128,6 @@ extern const SoundNodeType MixModulatorsNode;
 extern const SoundNodeType SignalBusReadNode;
 extern const SoundNodeType SignalBusWriteNode;
 extern const SoundNodeType BeatClockNode;
+extern const SoundNodeType WaveWriterNode;
 
 } // namespace rocks::soundgraph::nodes

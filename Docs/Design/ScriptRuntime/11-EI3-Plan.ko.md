@@ -102,3 +102,86 @@
     - 진단 시간: 네 자리의 시간이 `engineStageNanoseconds`에 쌓인다.
     - `ScriptInput`에서 Spawn한 Actor는 같은 프레임 시작 처리에서 OnStart를 받는다.
     - 구현 확인 항목: `EngineStage::Count`가 늘면 `EngineStageName` 이름 표, Count 크기 배열(콜백 표·진단)을 함께 고친다.
+
+- **EI3b1 나눔과 b1a 설계(개정 86):**
+  - **나눔(의존 순):**
+
+    | 단계 | 내용 |
+    |---|---|
+    | b1a World 수명 통로 | Core `RuntimeExternalInstanceOps`에 수명 칸(선언 hook 표지·통로 함수)을 둔다. World 수명 dispatch가 그 칸을 부르고, 선언한 Tick 계열만 Tick에 등록한다. Start 미완료(Pending)면 Tick을 보류하고 `World::CompleteExternalStart`로 푼다. Sparks 없이 World 시험(손으로 채운 함수표)으로 닫는다 |
+    | b1b ScriptRuntime 통로 구현 | ScriptRuntime이 Sparks 클래스 등록 때 수명 칸을 채운다: 진입마다 OpenPhase → hook(`RunHook`) → 전달 → ApplyRequests → FlushFieldWrites, Destroy 뒤 Detach(SL 5.1절), 새 spawn Awake 앞 `Initialize`, Start 정지 → Pending과 완료 관찰자, 비활성화로 취소된 Start의 재시작. ReflectionTestFixtures 시험(함수표를 직접 부른다) |
+    | b1c ScriptWorld | 새 모듈: `ScriptSession`(ScriptRuntime 소유, World 위 계층), World별 서비스(EI3a 자리에 OpenPhase·`FixedStep`·`Advance`·`EndFrame` 연결, Start 완료 → `CompleteExternalStart`), `ScriptableComponent`. World + SparksCompiler 시험 |
+    | b1d `@tick` | 컴파일러가 `@tick(Phase:, Interval:, Priority:)`를 bytecode hook 표에 싣고(형식 올림), 수명 칸의 hook별 Tick 설정으로 엔진 `TickSettings`에 대응한다. 지금 bytecode hook 표는 종류·함수뿐이다 |
+
+  - **Core 수명 칸(b1a):**
+    - `ExternalLifecycleHook` 열거: Awake·Enable·Start·Tick·FixedTick·LateTick·Disable·Destroy. `RuntimeExternalInstanceOps::lifecycleHooks`는 그 비트 합(선언한 hook — 기반 사슬 누적)이고 `lifecycle`은 통로 함수다.
+    - 호출 인자 `ExternalLifecycleCall`:
+      - hook, `deltaSeconds`(Tick 계열).
+      - `endReason`(Destroy): Core 의미 열거 `ExternalEndReason`(Destroyed·LevelTransition·RemovedFromWorld·Quit·TryoutEnded)다. World가 `EndPlayReason`을 switch로 옮긴다(값 동기에 기대지 않는다). ScriptRuntime은 World를 몰라도 뜻을 안다.
+      - `fresh`(Awake): 값을 decode하지 않은 새 객체면 참이다(ScriptRuntime이 `Initialize`를 부를지 정한다). 실패 정책은 이 표지가 아니라 World의 경로별 규칙이 정한다(아래 표).
+      - `spawning`(Awake·Enable): 그 객체를 처음 활성화하는 생성·편입 묶음 안이면 참이다(재활성화면 거짓).
+    - 결과 `Result<ExternalLifecycleOutcome>`:
+      - `Done`.
+      - `Pending`: Start만이다(정지한 Start). 다른 hook의 Pending은 계약 위반이다. World가 Error 로그를 남기고 Done으로 다룬다.
+      - `Faulted`: Awake와 `spawning` Enable만이다(SL 5.1절 SD43 — spawn 묶음의 Awake·Enable fault·`try` 실패는 spawn 실패). World가 그 경로의 Awake 실패 규칙으로 다룬다. 그 밖의 hook의 fault는 통로가 스스로 처리하고(격리·보고 — SL 8.3절) `Done`을 돌려준다.
+      - Result 오류는 기반 오류(할당 등)다.
+    - 등록 검사: hook 비트가 있으면 `lifecycle`과 attach·release가 함께여야 한다. 범위 밖 비트, 비트 없는 `lifecycle`은 `InvalidArgument`다.
+    - 부르는 조건: 소유 스레드, Borrow 밖, 그 객체의 attach가 성공한 뒤. 통로 안에서 Registry·World API를 부를 수 있다(엔진 hook과 같은 규칙).
+  - **World dispatch(b1a):**
+    - 순서: 준비 hook(Awake·Enable·Start·Tick 계열)은 C++ 가상 함수 → 수명 통로, 정리 hook(Disable·Destroy)은 수명 통로 → C++ 가상 함수다. 스크립트 클래스는 C++ 타입의 파생이라 기반 먼저 준비하고 파생 먼저 정리한다(C++ 생성·소멸 순서, SL 5.1절 "기반 hook 먼저"와 같은 방향).
+    - UE와 다른 점: UE BP 이벤트는 기반 C++ 함수(`UActorComponent::BeginPlay`·`EndPlay`) 안에서 불린다. 그래서 파생 C++가 `Super`를 어디서 부르느냐에 따라 순서가 바뀐다. Rocks는 World가 순서를 고정한다.
+    - **재확인과 짝(리뷰 must 2):**
+      - C++ 가상 함수는 Borrow(`With`) 안에서 부르고, 통로는 그 밖에서 부른다. 그래서 C++ hook이 끝난 뒤 상태를 다시 읽고 통로를 부른다.
+      - 객체마다 통로 표지 둘을 둔다(Component 멤버·Actor 레코드): `externalAwake`(통로 Awake가 Done), `externalEnabled`(통로 Enable이 Done).
+      - Enable은 그 시점에도 `enabledApplied`이고 `externalAwake`일 때만 부른다. Disable은 `externalEnabled`일 때만 부른다. Destroy는 `externalAwake`일 때만 부른다. C++ 쪽 표지(`awake_`)와 따로다.
+      - 그래서 C++ `OnEnable` 안에서 자기를 끄면 전환이 다시 들어와 C++ `OnDisable`만 돌고, 통로 Enable·Disable은 둘 다 없다. C++ `OnAwake` 성공·통로 Awake 실패면 정리에서 C++ `OnDestroy`만 돈다.
+      - Tick의 통로는 C++ hook 뒤 다시 Playing·활성인지 보고 부른다(C++ `OnTick`이 자기를 파괴·비활성화했으면 없다).
+    - **편집 World(리뷰 must 3):** `RunsGameplayHooks()`가 거짓이면 C++ 게임 hook과 같이 통로도 부르지 않는다. 편집기 `on Validate`는 따로다(EI6).
+    - **경로별 표(리뷰 rec 1):** dispatch는 World의 Awake·Enable 공통 함수에 두므로 모든 경로가 지난다.
+
+      | 경로 | `fresh` | 실패(Awake·spawning Enable의 Faulted) |
+      |---|---|---|
+      | `SpawnActor`·`FinishSpawning` | 참 | Spawn 실패(그 Actor 정리 — C++ `OnAwake` 실패와 같다). 묶음 안 Component(선언 subobject·Spawn 전 추가·Actor `OnAwake` 안 추가)의 fault도 Spawn 실패다(SL 5.1절 SD43 — spawn 묶음 graph 전체) |
+      | 실행 중 `AddComponent`(Actor가 깨어난 뒤) | 참 | 그 Component 제거(C++ `OnAwake` 실패와 같다) |
+      | 레벨 편입 `AdoptLevel` | 거짓 | 그 Component·Actor만 제거하고 보고(엔진 편입 규칙 — SL 5.1절 배치 객체). Component fault는 Actor를 실패시키지 않는다 |
+      | Actor 편입 `AdoptActors`(prefab instantiate 포함) | 거짓(값은 템플릿에서 decode) | 그 묶음 실패(편입의 group 실패 규칙). 묶음 안 Component fault도 같다 |
+      | 구조 복원 `RestoreActor`·`RestoreComponent`(undo) | 거짓 | 복원의 Awake 실패 규칙 |
+      | 복제 spawn | EI7 | EI7 |
+
+    - 묶음 판정(리뷰 must 1): Actor 레코드가 decode되지 않았거나(`SpawnActor`) 실행 중 생성 목록(`spawnedList` — 게임 World `AdoptActors`)이면 spawn 묶음이다. 레벨 배치 객체(decode·배치 목록)는 아니다.
+    - Awake: `OnAwake` 성공 뒤 통로 Awake다. Faulted·오류는 위 표의 실패다.
+    - Enable·Disable: `OnEnable` 뒤, `OnDisable` 앞이다. `spawning` Enable의 Faulted는 위 표의 실패다(그 객체는 Disable 없이 Destroy만 받는다 — 통로 Enable이 Done이 아니므로).
+    - **Start 보류(리뷰 rec 3·4·5):**
+      - `OnStart` 뒤 통로 Start가 Pending이면 `startHeld` 표지를 둔다(Actor 레코드·Component 멤버).
+      - Tick을 켜는 판단은 술어 하나 `TicksActive` = 활성 적용 && 원하는 Tick 켜짐 && !startHeld로 모은다. 쓰는 지점: 활성 전환(`EnableActor`·`EnableComponent`), `SetActorTickEnabled`·`SetComponentTickEnabled`, 시작 등록(Actor·Component `RegisterTicks`), Tick 설정 다시 맞추기(편집 효과 포함).
+      - 원하는 Tick 값은 Actor `tickEnabled_`·Component `tickEnabled_`가 이미 저장한다(`SetTickEnabled`가 쓰고 World에 알린다 — 레코드에 더할 것 없음).
+      - 등록 하나를 C++와 통로가 같이 쓰므로 보류 중에는 C++ 기반 `OnTick` 계열도 멈춘다(리뷰 rec 4 — 스크립트 클래스의 Tick은 Start 완료 뒤부터라는 SL 5.1절 규칙이 C++ 기반에도 걸린다).
+      - `World::CompleteExternalStart(handle)`가 표지를 지우고 `TicksActive`면 켠다. TickScheduler의 활성 전환은 즉시 반영되므로 완료 뒤 같은 프레임의 다음 해당 단계부터 돈다(SL 5.1절 "완료한 뒤의 첫 해당 tick phase").
+      - 계약: 표지가 없는 객체(보류하지 않았거나 이미 완료)는 `InvalidArgument`다(호출자 버그 — 조용히 넘기지 않는다). 파괴 대기·없는 객체는 할 일이 없다(성공).
+      - 비활성화로 스크립트 Start가 취소돼도 표지는 남는다. 다시 활성화되면 통로가 Start를 처음부터 다시 돌리고(b1b), 그 완료가 표지를 푼다.
+    - **Tick 등록(리뷰 rec 6):**
+      - 등록은 C++ 설정과 선언 hook의 합이다(`tick`·`fixedTick`·`lateTick`에 Tick·FixedTick·LateTick 비트를 더한 실효 설정 — 의존 선언의 `InvalidArgument` 판정도 실효 설정). 등록 하나를 C++와 통로가 같이 쓰고, 의존 선언도 그 등록에 걸린다.
+      - 판정 비트는 Awake 직전(C++ `OnAwake` 앞) 객체에 담은 값 하나다(리뷰 rec 1 — 실효 설정·Tick 실행·의존 판정이 같은 출처). 타입 revision 교체(reload) 뒤 담은 비트를 갱신하고 Tick을 다시 맞추는 일은 EI3e다.
+      - 비트만 있는 hook의 등록은 `tickWhenPaused` 거짓이다. 둘 다 있는 hook은 C++ 설정(phase·interval·priority·`tickWhenPaused`)을 쓰고, 통로는 pause면 부르지 않는다(SL 5.1절 — 스크립트 Tick은 pause 중 없음).
+      - 실행에서 C++ 가상 함수는 C++ 설정이 원한 hook일 때만 부른다.
+      - b1d에서 `@tick` 설정이 C++ 설정과 다르면 등록을 나눌지 그때 정한다(지금은 같은 설정을 쓴다 — 시험으로 고정).
+    - 종료 경로(리뷰 rec 8): Level unload·EndPlay·Shutdown의 정리도 같은 통로 순서다. 우회 파괴는 C++ hook처럼 통로도 없고 release만 있다. LevelScript를 먼저 정리하는 순서는 EI3f다.
+    - 다른 엔진 수명 타입(리뷰 rec 7): b1a는 World Actor·Component다. `WorldService`·`LevelScript`는 EI3f, widget controller는 UI 단계다.
+    - 통로의 Result 오류(기반 오류)는 Warning(`ExternalLifecycleFailed` — 객체·hook·오류)과 `WorldStats::externalLifecycleFailures`다. Awake·spawning Enable의 오류는 세고 나서 Faulted처럼 위 표의 실패이고, 그 밖의 hook은 Done으로 다룬다(리뷰 rec 2).
+  - **시험(b1a, World):** 손으로 채운 수명 칸을 가진 시험 Component·Actor 타입.
+    - 순서: Awake·Enable·Start·Tick·FixedTick·LateTick이 C++ 뒤, Disable·Destroy가 C++ 앞. Level unload·EndPlay에서도 같다.
+    - 선언하지 않은 Tick 계열은 등록하지 않는다(C++ 설정도 없으면 Tick 항목 0). C++ 설정만 있는 hook은 통로를, 비트만 있는 hook은 C++ 가상 함수를 부르지 않는다. 함께 쓰는 등록의 interval·priority가 C++ 설정과 같다.
+    - pause 중 통로 Tick 없음(C++ `tickWhenPaused`여도), 비트만 있는 등록은 pause 중 돌지 않는다.
+    - 짝: C++ `OnEnable` 안 자기 비활성화(통로 Enable·Disable 없음), C++ `OnTick` 안 자기 파괴(통로 Tick 없음), C++ 성공·통로 Awake Faulted 뒤 정리(C++ `OnDestroy`만).
+    - 경로: Spawn Awake Faulted → Spawn 실패, spawning Enable Faulted → Spawn 실패(Disable 없음), 실행 중 AddComponent Faulted → 제거, 레벨 편입·Actor 편입·복원의 `fresh` 거짓, 재활성화 Enable의 `spawning` 거짓.
+    - 편집 World에서 통로 없음.
+    - Start Pending: Tick 보류, 활성 전환·`SetActorTickEnabled(true)`·`SetComponentTickEnabled(true)`·편집 효과 Tick 다시 맞추기를 거쳐도 보류, `CompleteExternalStart` 뒤 같은 프레임 다음 단계부터, 표지 없는 객체·중복 완료는 `InvalidArgument`, 보류 중 파괴 뒤 완료는 성공(할 일 없음).
+    - Destroy의 `endReason` 옮김(Destroyed·RemovedFromWorld·LevelTransition).
+    - 다른 hook의 Pending은 Error 로그와 Done, 통로 오류는 Warning·계수.
+    - 등록 검사 거부.
+  - **b1a 구현 기록:**
+    - 통로 표지는 Actor 레코드(`externalAwake`·`externalEnabled`·`startHeld`·`decoded`·`spawnFaulted`·`externalHooks`)와 Component 멤버(`externalAwake_`·`externalEnabled_`·`externalStartHeld_`·`externalDecoded_`·`externalHooks_`)다. hook 비트는 Awake 때 객체에 담아 Tick 실행이 타입 lease를 잡지 않는다.
+    - `decoded`는 `RecordActorBatch`(레벨 편입·Actor 편입·복원 공통)가 Actor와 그 Component에 둔다. 구조 복원(`RestoreActor`·`RestoreComponent`)은 편집 World 전용이라 통로를 부르지 않는다 — 표의 복원 행은 게임 World 복원이 생길 때 그 경로가 같은 표지를 쓴다.
+    - `ActivateActor`는 `Result<void>`를 돌려준다(spawning Enable Faulted → 그 Actor 정리와 `DependencyFailed`). `FinishSpawning`이 그 결과를 돌려주고, Actor 편입 구간은 켜기 실패도 깨우기 실패처럼 구간 전체를 정리한다.
+    - `EnableComponent`는 spawning Enable Faulted로 그 Component를 제거했을 때만 거짓을 돌려준다(`AdvanceComponent`가 `DependencyFailed`로 옮긴다).
+    - Awake·spawning Enable의 Faulted 오류 코드는 `DependencyFailed`다.

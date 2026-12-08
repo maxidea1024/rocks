@@ -134,6 +134,9 @@ private:
     // 신호 버스 patch 공급자다(3.57.44절 f7d — Read·Write 노드 자원이 소멸 때 링을 놓으므로
     // 자원보다 오래 산다, 없으면 null).
     SharedPtr<SoundGraphSignalPatcher> patcher_;
+    // Wave Writer 쓰기 칸 공급자다(3.57.44절 f7f — 노드 자원이 소멸 때 칸을 놓으므로 자원보다 오래
+    // 산다, 없으면 null).
+    SharedPtr<SoundGraphWaveWriterHost> waveWriters_;
     // 장치 시계 표와 프로그램 시계 이름마다 푼 시계다(3.57.44절 f7e — 생성 때, 없으면 null·빔).
     SharedPtr<SoundGraphBeatClocks> beatClocks_;
     Array<SoundGraphBeatClockRef> beatClockRefs_;

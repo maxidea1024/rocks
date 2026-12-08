@@ -132,3 +132,5 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST4e 설계 | 19장 개정 2(교차 검증 반영) — 결정 STD26–STD31, 단계 ST4e1–ST4e5(World 문서 포함 — 레벨 패키지 `OpenLevel`·`SaveLevel` 있음) | 19장 |
 | ST4e1 | 완료 — 기록부 패키지 dirty(패키지 기록·fence·적용 3단계·빈 Transaction 되돌림·기록 밖 표시·추적기 콜백 Busy), `TransactionEvent::packages`·`ConcernsPackages`, `EditorPackageSet` `saves`·`SetDirty`·`FindByPackage`(19장 개정 3, 리뷰 반영) | 19장 |
 | ST4e2a | 완료 — `AssetEditing`·`AssetDocument`(문서 하나·레벨·읽기 전용 거부), override 기록, 저장 앞검사(`CheckIdle`·끌기), 문서 닫기(`DetachSelection` — 효과 없는 기록 빼기·장벽 보정), `ClosePackage`, 집합 닫기 guard `EditorPackageCloseGuard`(19장 개정 4) | 19장 |
+| ST4e2b1 | 완료 — `Reload`(참조자 함께 닫고 다시 엶), `EditCommands::CancelDocumentDrags`, `EditorPackageSet::Referencers`(요청 9), ST4e2a 리뷰 반영(패키지 기록 넘기기·효과 없는 End 버림·읽기 전용 동적·통지 재진입)(19장 개정 5) | 19장 |
+| ST4e2b2 | 완료 — 18장 미룬 시험(부분 실패 `Failed`·경로 모양·파생 다중 대상·WrongThread·선택 무변경 통지), `SelectionSet::WouldChange`(바뀌지 않는 `Select`는 범위 없음), ST4e2b1 리뷰 반영(끌기 취소 앞검사·포인터 지우기·되살린 효과 없는 기록 빼기). staged external `ReadOnly` 음성은 EI 단계로(19장 개정 7) | 19장 |

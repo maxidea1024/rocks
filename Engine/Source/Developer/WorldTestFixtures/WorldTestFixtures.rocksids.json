@@ -45,8 +45,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::label",
+      "id": "34073f3270fa45808f8784c254010582",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandProbeComponent::limit",
       "id": "2c4dd73e48774b27be2f474569ae3173",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::maybe",
+      "id": "6bd4e7fd75194bca9c896f948344a2de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::payload",
+      "id": "5b93e4898dfd45698c441f51e52ae221",
       "aliases": [],
       "retired": false
     },
@@ -68,6 +89,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::CommandProbeComponent::useLimit",
       "id": "77cf29eebb8b467a8c45e6b36bb955d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeComponent::values",
+      "id": "40ca9d4b921c4d07b8582f5f75675575",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandProbeExtraComponent::extra",
+      "id": "62c9b855855a4e3fb1509bbd7b216f49",
       "aliases": [],
       "retired": false
     },
@@ -511,6 +546,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandProbeComponent",
       "id": "d491ac71f02d44bfbfcc6a782b23f6c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandProbeExtraComponent",
+      "id": "82db1cb0ea674e369667f4beea11d39a",
       "aliases": [],
       "retired": false
     },

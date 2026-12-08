@@ -115,6 +115,12 @@ struct AudioControlStats {
     uint64 graphBusUnderruns = 0;
     uint64 graphBusDropped = 0;
     uint64 graphBusRejected = 0;
+    // 그래프 Wave Writer(3.57.44절 f7f): 열린 파일 수(현재값), 파일에 쓴 frame·쓰기 링이 가득 차
+    // 버린 frame·파일 열기·쓰기 실패 수(누계)다.
+    uint32 graphWaveFiles = 0;
+    uint64 graphWaveFrames = 0;
+    uint64 graphWaveDropped = 0;
+    uint64 graphWaveFailures = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

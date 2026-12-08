@@ -8,9 +8,12 @@
 #include <Audio/AudioSignalPatchRing.h>
 #include <Audio/AudioOutputDevice.h>
 #include <Audio/AudioStreamService.h>
+#include <Audio/WavFloatWriter.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <SoundGraph/SoundGraphInstance.h>
@@ -40,8 +43,21 @@ struct GraphSignalHub {
     AudioDeviceContext* device = nullptr;
 };
 
+// 그래프 Wave Writer 쓰기 칸 공급자다(3.57.44절 f7f — AudioGraphWaveWriters.cpp, 장치에 하나).
+// 장치 문맥이 사라지면(Abandon·소멸) device가 null이 되고, 더 잡지 않고 놓기는 건너뛴다(칸은
+// 장치 문맥이 소유해 함께 사라진다).
+class GraphWaveWriterHost final : public soundgraph::SoundGraphWaveWriterHost {
+public:
+    Result<soundgraph::SoundGraphWaveWriterLink*> Acquire(uint32 channels,
+                                                          uint32 sampleRate) noexcept override;
+    void Release(soundgraph::SoundGraphWaveWriterLink* link) noexcept override;
+
+    AudioDeviceContext* device = nullptr;
+};
+
 class AudioDeviceContext {
     friend class GraphSignalPatcher;
+    friend class GraphWaveWriterHost;
 
 public:
     // 보내기 전 Stop이 없다는 표지다.
@@ -102,6 +118,9 @@ public:
     Result<void> Initialize(
         uint32 maxActiveVoices,
         audio::ReverbQuadBehavior reverbQuad = audio::ReverbQuadBehavior::QuadMatched) noexcept;
+    // SoundGraph Wave Writer 공급자와 파일 폴더(비면 Saved/AudioCaptures — 복사한다)를
+    // 둔다(3.57.44절 f7f, Initialize 앞).
+    Result<void> InitializeGraphWaveWriters(StringView directory) noexcept;
 
     // 묶음 하나를 처리한다(3.41.4절 순서): 미룬 Play 재시도 → 시작·terminal 수거·회수 → 명령 →
     // 공간·추정 갱신 → voice 배정 → 마스터 gain·파라미터 게시.
@@ -1014,6 +1033,15 @@ private:
     void ReleaseGraphPatch(audio::AudioSignalPatchRing* ring) noexcept;
     void CollectGraphPatches() noexcept;
     void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
+    // SoundGraph Wave Writer(3.57.44절 f7f — AudioGraphWaveWriters.cpp): 떼어 내고 열린 파일을
+    // 닫는다(종료), 쓰기 칸을 잡는다·놓는다(놓은 칸은 다음 묶음에 남은 표본을 쓰고 지운다),
+    // 묶음마다 사건·표본을 파일에 쓴다, 계수를 채운다.
+    void DetachGraphWaveWriters() noexcept;
+    Result<soundgraph::SoundGraphWaveWriterLink*>
+    AcquireGraphWaveWriter(uint32 channels, uint32 sampleRate) noexcept;
+    void ReleaseGraphWaveWriter(soundgraph::SoundGraphWaveWriterLink* link) noexcept;
+    void CollectGraphWaveWriters() noexcept;
+    void FillGraphWaveStats(AudioControlStats& stats) const noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
@@ -1239,6 +1267,42 @@ private:
     // 그래프 BeatClock 노드가 읽는 장치 시계 표다(3.57.44절 f7e — 인스턴스도 쥔다).
     SharedPtr<soundgraph::SoundGraphBeatClocks> graphBeatClocks_;
     Array<GraphPatchEntry> graphPatches_;
+    // 그래프 Wave Writer 장부(3.57.44절 f7f): 칸마다 표본 링·사건 링(link)·파일·채널·rate·꺼낸
+    // frame 누계·놓은 표지·실패 Warning 표지다. prefix 번호 캐시(대문자 무시)·저장 폴더·꺼낼 때
+    // 쓰는 scratch·계수가 뒤따른다.
+    struct GraphWaveEntry {
+        UniquePtr<audio::AudioSignalPatchRing> ring;
+        UniquePtr<soundgraph::SoundGraphWaveWriterLink> link;
+        UniquePtr<audio::WavFloatFileWriter> file;
+        uint32 channels = 0;
+        uint32 sampleRate = 0;
+        uint64 framesRead = 0;
+        bool released = false;
+        bool warned = false;
+    };
+
+    struct GraphWaveCounter {
+        explicit GraphWaveCounter(Allocator& allocator) noexcept : prefix(allocator) {
+        }
+
+        String prefix;
+        uint32 next = 1;
+    };
+
+    void DrainGraphWave(GraphWaveEntry& entry, uint64 frames) noexcept;
+    void ApplyGraphWaveEvent(GraphWaveEntry& entry,
+                             const soundgraph::SoundGraphWaveEvent& event) noexcept;
+    void FailGraphWave(GraphWaveEntry& entry, StringView what, ErrorCode error) noexcept;
+    Result<uint32> NextGraphWaveNumber(StringView prefix) noexcept;
+
+    SharedPtr<GraphWaveWriterHost> graphWaveHost_;
+    Array<GraphWaveEntry> graphWaves_;
+    Array<GraphWaveCounter> graphWaveCounters_;
+    Array<float> graphWaveScratch_;
+    String graphCaptureDirectory_;
+    uint64 graphWaveFrames_ = 0;
+    uint64 graphWaveDroppedRetired_ = 0;
+    uint64 graphWaveFailures_ = 0;
     uint64 graphBusUnderrunsRetired_ = 0;
     uint64 graphBusDroppedRetired_ = 0;
     uint64 graphPatchRejected_ = 0;

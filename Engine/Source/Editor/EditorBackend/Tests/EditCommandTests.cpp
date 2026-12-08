@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -13,11 +14,14 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
+#include <Platform/Thread.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/CommandExtraFixture.generated.h>
 #include <WorldTestFixtures/CommandFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -43,11 +47,15 @@ using editor::EditDocument;
 using editor::EditDocuments;
 using editor::RegistryEditing;
 using editor::SelectionMode;
+using editor::TransactionEvent;
 using editor::TransactionHistory;
+using editor::TransactionListener;
 using editor::TransactionScope;
 using editor::WorldCommands;
 using editor::WorldDocument;
 using world_fixture::CommandProbeComponent;
+using world_fixture::CommandProbeExtraComponent;
+using world_fixture::CommandProbeSettings;
 
 namespace {
 
@@ -195,6 +203,18 @@ struct Fixture {
         return added ? added.Value() : ObjectHandle{};
     }
 
+    // 파생 probe component(CommandProbeExtraComponent) 하나를 단 Actor를 만든다.
+    ObjectHandle MakeExtraProbe() noexcept {
+        auto actor = world->SpawnActor<CommandActor>();
+        if (!actor) {
+            return {};
+        }
+
+        lastActor = actor.Value();
+        auto added = world->AddComponent<CommandProbeExtraComponent>(actor.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
     bool Path(ObjectHandle target, StringView text, PropertyPathBuffer& out) noexcept {
         return ParsePropertyPath(world->Objects(), world->Access(), target, text, out).IsOk();
     }
@@ -319,6 +339,81 @@ public:
     CommandResult committed{};
     CommandResult canceled{};
 };
+
+// armed일 때 받은 첫 편집 통지에서 한 번, 명령 표의 다른 끌기를 끝내거나(cancelDrag) 다른 문서의
+// 끌기를 취소해 본다(ST4e2b1 리뷰 권장 1·2).
+class DragCrossCaller final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    EditCommands* commands = nullptr;
+    bool armed = false;
+    bool cancelDrag = false;
+    CommandHeader drag{};
+    DocumentId document{};
+    CommandResult dragResult{};
+    ErrorCode documentError = ErrorCode::None;
+
+private:
+    void Fire() noexcept {
+        if (!armed || commands == nullptr) {
+            return;
+        }
+
+        armed = false;
+        if (cancelDrag) {
+            dragResult = commands->CancelInteractive(drag);
+            return;
+        }
+
+        auto canceled = commands->CancelDocumentDrags(document);
+        documentError = canceled ? ErrorCode::None : canceled.Error();
+    }
+};
+
+// 받은 Transaction 통지 수를 센다(바뀌지 않는 Select의 무통지 — ST4e2b2).
+class TransactionCounter final : public TransactionListener {
+public:
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override {
+        (void)event;
+        ++events;
+    }
+
+    usize events = 0;
+};
+
+// 다른 스레드에서 부르는 명령과 그 결과다(WrongThread — ST4e2b2).
+struct ForeignCall {
+    Fixture* fixture = nullptr;
+    ObjectHandle probe{};
+    PropertyPath path{};
+    CommandResult set{};
+    CommandResult selected{};
+    CommandResult undone{};
+};
+
+void CallFromWorker(void* raw) noexcept {
+    auto& call = *static_cast<ForeignCall*>(raw);
+    Fixture& fixture = *call.fixture;
+    const ObjectHandle targets[] = {call.probe};
+    call.set = fixture.commands.SetProperty(fixture.Header(), targets, call.path,
+                                            Int32Value(fixture.allocator, 9));
+    call.selected = fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, targets});
+    call.undone = fixture.commands.Undo(fixture.Header());
+}
 
 ObjectHandle ParentOf(Fixture& fixture, ObjectHandle scene) noexcept {
     auto parent = fixture.world->With<SceneComponent>(
@@ -1022,6 +1117,275 @@ TEST(EditCommand_InteractiveReentryAndImmediateEnd) {
 
 // SpawnActor: 생성과 선택이 undo 하나다(선택 단계가 생성 뒤 — undo는 선택을 되돌리고 없앤다). World
 // 문서가 아니면 UnsupportedDocument, 기대 revision이 다르면 Conflict다.
+// 한 명령 표가 두 Registry 문서의 끌기를 쥔다. 다른 문서 끌기의 갱신 관찰자 안에서 부른
+// CancelDocumentDrags는 Busy이고 아무것도 바꾸지 않는다. 취소의 관찰자가 앞 칸의 다른 끌기를
+// 끝내도 지금 끌기를 포인터로 지운다(ST4e2b1 리뷰 권장 1·2).
+TEST(EditCommand_CancelDocumentDragsAcrossDocuments) {
+    Fixture first("DragsFirst", 1);
+    Fixture second("DragsSecond", 2);
+    REQUIRE(first.Start());
+    REQUIRE(second.Start());
+    // 두 번째 문서를 첫 명령 표로 옮긴다.
+    second.documents.Unregister(*second.document);
+    REQUIRE(first.documents.Register(*second.document).IsOk());
+    const ObjectHandle one = first.MakeProbe();
+    const ObjectHandle two = second.MakeProbe();
+    REQUIRE(!one.IsNull() && !two.IsNull());
+    PropertyPathBuffer onePath;
+    PropertyPathBuffer twoPath;
+    REQUIRE(first.Path(one, "intensity", onePath));
+    REQUIRE(second.Path(two, "intensity", twoPath));
+    const ObjectHandle oneTargets[] = {one};
+    const ObjectHandle twoTargets[] = {two};
+    const float oneInitial = Intensity(first, one);
+    const float twoInitial = Intensity(second, two);
+    auto headerOf = [&first](EditDocument& document, uint64 transaction) noexcept {
+        CommandHeader header = first.Header();
+        header.document = document.Id();
+        header.transactionId = transaction;
+        return header;
+    };
+
+    // 관찰자는 끌기 시작 전에 건다(Before를 받은 관찰자만 갱신·취소 통지를 받는다).
+    DragCrossCaller onFirst;
+    onFirst.commands = &first.commands;
+    onFirst.document = second.document->Id();
+    DragCrossCaller onSecond;
+    onSecond.commands = &first.commands;
+    onSecond.cancelDrag = true;
+    REQUIRE(first.document->Editing().Observers().Add(onFirst));
+    REQUIRE(second.document->Editing().Observers().Add(onSecond));
+    auto oneBegun =
+        first.commands.BeginInteractive(headerOf(*first.document, 0), oneTargets, onePath.View());
+    REQUIRE(oneBegun.IsSuccess());
+    auto twoBegun =
+        first.commands.BeginInteractive(headerOf(*second.document, 0), twoTargets, twoPath.View());
+    REQUIRE(twoBegun.IsSuccess());
+    const CommandHeader oneDrag = headerOf(*first.document, oneBegun.transactionId);
+    const CommandHeader twoDrag = headerOf(*second.document, twoBegun.transactionId);
+    REQUIRE(
+        first.commands.UpdateInteractive(twoDrag, FloatValue(first.allocator, 30.0f)).IsSuccess());
+
+    // 첫 문서 끌기의 갱신 관찰자 안: 다른 문서의 끌기 취소도 Busy다.
+    onFirst.armed = true;
+    REQUIRE(
+        first.commands.UpdateInteractive(oneDrag, FloatValue(first.allocator, 20.0f)).IsSuccess());
+    CHECK(onFirst.documentError == ErrorCode::Busy);
+    CHECK(second.document->OpenDrags() == 1 && Intensity(second, two) == 30.0f);
+
+    // 두 번째 문서 끌기 취소의 관찰자가 앞 칸(첫 문서)의 끌기를 끝낸다.
+    onSecond.drag = oneDrag;
+    onSecond.armed = true;
+    auto canceled = first.commands.CancelDocumentDrags(second.document->Id());
+    first.document->Editing().Observers().Remove(onFirst);
+    second.document->Editing().Observers().Remove(onSecond);
+    REQUIRE(canceled);
+    CHECK(canceled.Value() == 1);
+    CHECK(onSecond.dragResult.IsSuccess());
+    CHECK(first.document->OpenDrags() == 0 && second.document->OpenDrags() == 0);
+    CHECK(Intensity(first, one) == oneInitial && Intensity(second, two) == twoInitial);
+    CHECK(!first.History().IsOpen() && !second.History().IsOpen());
+    CHECK(RejectedWith(first.commands.CommitInteractive(twoDrag, FloatValue(first.allocator, 5.0f)),
+                       CommandIssue::TransactionMismatch));
+    first.documents.Unregister(*second.document);
+}
+
+// 대상 하나의 String 필드만 실패 allocator를 쓰면 다른 대상은 쓰이고 결과는 Failed다(쓰인 수·실패
+// 수·첫 오류). 쓴 것은 기록에 남아 undo가 되돌린다(18.6절 범위 규칙 — ST4e2b2).
+TEST(EditCommand_PartialFailureKeepsWritten) {
+    // 실패 allocator는 그 String을 담은 World보다 오래 산다.
+    SystemAllocator parent;
+    test::NFailAllocator refusing(parent);
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle good = fixture.MakeProbe();
+    const ObjectHandle bad = fixture.MakeProbe();
+    REQUIRE(!good.IsNull() && !bad.IsNull());
+    fixture.WithProbe(bad, [&](CommandProbeComponent& component) noexcept {
+        component.label = String(refusing);
+    });
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(good, "label", path));
+    FieldValue value(fixture.allocator);
+    value.kind = ValueKind::Utf8String;
+    const StringView Text = "a label long enough to allocate";
+    REQUIRE(value.string.TryAssign(Text));
+    auto label = [&fixture](ObjectHandle probe) noexcept {
+        String copy(fixture.allocator);
+        fixture.WithProbe(probe, [&](CommandProbeComponent& component) noexcept {
+            (void)copy.TryAssign(component.label.View());
+        });
+        return copy;
+    };
+
+    refusing.FailOnAttempt(1);
+    const ObjectHandle targets[] = {good, bad};
+    auto set = fixture.commands.SetProperty(fixture.Header(), targets, path.View(), value);
+    refusing.DisableFailure();
+    CHECK(set.status == CommandStatus::Failed && set.error == ErrorCode::OutOfMemory);
+    CHECK(set.outcome.written == 1 && set.outcome.failed == 1 &&
+          set.outcome.firstError == ErrorCode::OutOfMemory);
+    CHECK(label(good).View() == Text && label(bad).IsEmpty());
+    CHECK(fixture.History().UndoCount() == 1);
+    REQUIRE(fixture.History().Undo());
+    CHECK(label(good).IsEmpty() && label(bad).IsEmpty());
+}
+
+// 경로 모양: 배열 원소(범위 밖은 쓸 때만 알아 Failed — 쓴 것·기록 없음, PathCheckWrite 계약), 단일
+// 값 Optional 넣기·비우기, InstancedStruct 멤버 쓰기와 노출 없는 멤버 NotEditable(ST4e2b2).
+TEST(EditCommand_PathShapes) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    constexpr int32 ElementCount = 3;
+    bool prepared = true;
+    fixture.WithProbe(probe, [&](CommandProbeComponent& component) noexcept {
+        for (int32 index = 0; index < ElementCount; ++index) {
+            prepared = prepared && component.values.TryPushBack(0).IsOk();
+        }
+
+        prepared = prepared &&
+                   component.payload.Emplace<CommandProbeSettings>(fixture.types, fixture.allocator)
+                       .IsOk();
+    });
+    REQUIRE(prepared);
+    const ObjectHandle targets[] = {probe};
+    auto set = [&](StringView text, const FieldValue& value) noexcept {
+        PropertyPathBuffer path;
+        if (!fixture.Path(probe, text, path)) {
+            CommandResult failed;
+            failed.status = CommandStatus::Failed;
+            return failed;
+        }
+
+        return fixture.commands.SetProperty(fixture.Header(), targets, path.View(), value);
+    };
+
+    int32 element = -1;
+    bool hasMaybe = false;
+    int32 maybe = -1;
+    int32 shown = -1;
+    auto read = [&]() noexcept {
+        fixture.WithProbe(probe, [&](CommandProbeComponent& component) noexcept {
+            element = component.values[1];
+            hasMaybe = component.maybe.HasValue();
+            maybe = hasMaybe ? component.maybe.Value() : -1;
+            const CommandProbeSettings* settings = component.payload.Get<CommandProbeSettings>();
+            shown = settings != nullptr ? settings->shown : -1;
+        });
+    };
+
+    CHECK(set("values[1]", Int32Value(fixture.allocator, 7)).IsSuccess());
+    auto outside = set("values[5]", Int32Value(fixture.allocator, 1));
+    CHECK(outside.status == CommandStatus::Failed && outside.outcome.failed == 1 &&
+          outside.outcome.written == 0 && outside.error == ErrorCode::InvalidArgument);
+    CHECK(set("maybe", Int32Value(fixture.allocator, 4)).IsSuccess());
+    CHECK(set("payload.shown", Int32Value(fixture.allocator, 3)).IsSuccess());
+    CHECK(RejectedWith(set("payload.hidden", Int32Value(fixture.allocator, 1)),
+                       CommandIssue::NotEditable, 0));
+    read();
+    CHECK(element == 7 && hasMaybe && maybe == 4 && shown == 3);
+
+    FieldValue unset = Int32Value(fixture.allocator, 0);
+    unset.present = false;
+    CHECK(set("maybe", unset).IsSuccess());
+    read();
+    CHECK(!hasMaybe);
+    CHECK(fixture.History().UndoCount() == 4);
+    REQUIRE(fixture.History().Undo());
+    read();
+    CHECK(hasMaybe && maybe == 4);
+    REQUIRE(fixture.History().Undo());
+    REQUIRE(fixture.History().Undo());
+    REQUIRE(fixture.History().Undo());
+    read();
+    CHECK(element == 0 && !hasMaybe && shown == 0);
+}
+
+// 파생 타입이 섞인 다중 대상: 기반 필드는 둘 다 쓰이고, 파생 필드는 기반 대상의 색인으로
+// UnknownField다(대상마다 자기 스키마로 푼다 — 18.6절 6단계, ST4e2b2).
+TEST(EditCommand_MixedDerivedTargets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle base = fixture.MakeProbe();
+    const ObjectHandle derived = fixture.MakeExtraProbe();
+    REQUIRE(!base.IsNull() && !derived.IsNull());
+    PropertyPathBuffer count;
+    PropertyPathBuffer extra;
+    REQUIRE(fixture.Path(derived, "count", count));
+    REQUIRE(fixture.Path(derived, "extra", extra));
+    const ObjectHandle both[] = {base, derived};
+    const ObjectHandle reversed[] = {derived, base};
+    auto set = fixture.commands.SetProperty(fixture.Header(), both, count.View(),
+                                            Int32Value(fixture.allocator, 5));
+    CHECK(set.IsSuccess() && set.outcome.written == 2);
+    CHECK(fixture.Count(base) == 5 && fixture.Count(derived) == 5);
+    CHECK(RejectedWith(fixture.commands.SetProperty(fixture.Header(), both, extra.View(),
+                                                    Int32Value(fixture.allocator, 1)),
+                       CommandIssue::UnknownField, 0));
+    CHECK(RejectedWith(fixture.commands.SetProperty(fixture.Header(), reversed, extra.View(),
+                                                    Int32Value(fixture.allocator, 1)),
+                       CommandIssue::UnknownField, 1));
+    CHECK(fixture.History().UndoCount() == 1);
+}
+
+// 소유 스레드가 아닌 곳의 명령은 WrongThread이고 아무것도 바꾸지 않는다(18.6절 1단계 — ST4e2b2).
+// Join이 순서를 정한다.
+TEST(EditCommand_WrongThread) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    PropertyPathBuffer count;
+    REQUIRE(fixture.Path(probe, "count", count));
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(
+        fixture.commands
+            .SetProperty(fixture.Header(), targets, count.View(), Int32Value(fixture.allocator, 2))
+            .IsSuccess());
+    const uint64 revision = fixture.document->Revision();
+
+    ForeignCall call;
+    call.fixture = &fixture;
+    call.probe = probe;
+    call.path = count.View();
+    platform::Thread thread;
+    REQUIRE(thread.Start(&CallFromWorker, &call) == platform::ThreadStatus::Success);
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    CHECK(RejectedWith(call.set, CommandIssue::WrongThread));
+    CHECK(RejectedWith(call.selected, CommandIssue::WrongThread));
+    CHECK(RejectedWith(call.undone, CommandIssue::WrongThread));
+    CHECK(fixture.Count(probe) == 2 && fixture.document->Selection().Count() == 0);
+    CHECK(fixture.History().UndoCount() == 1 && fixture.document->Revision() == revision);
+}
+
+// 바뀌지 않는 Select는 범위를 열지 않아 Transaction 통지가 없다(WouldChange — ST4e2b2). 바뀌는
+// Select는 통지가 나간다.
+TEST(EditCommand_SelectUnchangedIsSilent) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    const ObjectHandle other = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull() && !other.IsNull());
+    const ObjectHandle pick[] = {probe};
+    const ObjectHandle absent[] = {other};
+    REQUIRE(fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick}).IsSuccess());
+    TransactionCounter counter;
+    REQUIRE(fixture.History().AddListener(counter));
+    auto same = fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, pick});
+    auto added = fixture.commands.Select(fixture.Header(), {SelectionMode::Add, pick});
+    auto removed = fixture.commands.Select(fixture.Header(), {SelectionMode::Remove, absent});
+    const usize silent = counter.events;
+    auto toggled = fixture.commands.Select(fixture.Header(), {SelectionMode::Toggle, pick});
+    fixture.History().RemoveListener(counter);
+    CHECK(same.IsSuccess() && same.selection.added == 0 && same.selection.removed == 0);
+    CHECK(added.IsSuccess() && removed.IsSuccess());
+    CHECK(silent == 0);
+    CHECK(toggled.IsSuccess() && toggled.selection.removed == 1 && counter.events > 0);
+    CHECK(fixture.document->Selection().Count() == 0 && fixture.History().UndoCount() == 2);
+}
+
 TEST(WorldCommand_SpawnSelectUndo) {
     Fixture fixture;
     REQUIRE(fixture.Start());

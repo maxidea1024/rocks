@@ -404,6 +404,15 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
     // 켜진 첫 CameraComponent(UE CalcCamera의 bFindCameraComponentWhenViewTarget — Actor.cpp:3688).
     bool fromCamera = false;
     CameraViewInfo info;
+    // view target이 Pawn이면 control rotation을 먼저 풀어 Camera에 입력으로 준다(37.13.1절 —
+    // 시네마틱 카메라의 추적 초점이 view 회전 기준이다).
+    auto pawn =
+        world.With<Pawn>(target, [](Pawn& value) noexcept { return value.GetControlRotation(); });
+    if (pawn) {
+        info.hasControlRotation = true;
+        info.controlRotation = pawn.Value().ToQuaternion();
+    }
+
     auto searched = world.With<Actor>(target, [&](Actor& actor) noexcept {
         for (ObjectHandle component : actor.Components()) {
             auto used =
@@ -433,12 +442,7 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
         view.offCenterProjectionOffset = info.offCenterProjectionOffset;
         view.perspectiveNearClipPlane = info.perspectiveNearClipPlane;
         view.lens = info.lens;
-        auto pawn =
-            info.usePawnControlRotation
-                ? world.With<Pawn>(target,
-                                   [](Pawn& value) noexcept { return value.GetControlRotation(); })
-                : Result<Rotator<double>>::Failure(ErrorCode::NotFound);
-        if (pawn) {
+        if (info.usePawnControlRotation && pawn) {
             view.rotation = pawn.Value();
         } else if (auto rotator = Rotator<double>::TryFromQuaternion(info.rotation)) {
             view.rotation = rotator.Value();
@@ -457,8 +461,7 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
             });
         if (controller) {
             view.rotation = controller.Value();
-        } else if (auto pawn = world.With<Pawn>(
-                       target, [](Pawn& value) noexcept { return value.GetControlRotation(); })) {
+        } else if (pawn) {
             view.rotation = pawn.Value();
         } else if (transform) {
             auto rotator = Rotator<double>::TryFromQuaternion(transform.Value().rotation);
@@ -794,6 +797,21 @@ void CameraDirector::StopAllInstancesOfCameraShake(const CameraShakeDefinition& 
 void CameraDirector::StopAllCameraShakes(bool immediately) noexcept {
     if (shakeModifier_ != nullptr) {
         shakeModifier_->StopAll(immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+void CameraDirector::StopAllInstancesOfCameraShakeFromSource(
+    const CameraShakeDefinition& definition, ObjectHandle source, bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAllFromSource(&definition, source, immediately);
+        FlushAfterShakeCall();
+    }
+}
+
+void CameraDirector::StopAllCameraShakesFromSource(ObjectHandle source, bool immediately) noexcept {
+    if (shakeModifier_ != nullptr) {
+        shakeModifier_->StopAllFromSource(nullptr, source, immediately);
         FlushAfterShakeCall();
     }
 }
