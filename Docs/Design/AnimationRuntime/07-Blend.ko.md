@@ -222,9 +222,33 @@ Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback, double sec
 - `BlendCurves` 셋 가중, 빈 입력.
 - 클립에서 채우기(정렬), additive 커브(`RefPose`·`Frame`·`LocalFrame`·유효하지 않음), 시간에 따라 바뀌는 커브의 기준 시간(`Frame`·`LocalFrame`·`Scaled` — `대상(t) − 기준(기준 시간)`).
 
-## 7.8 AR4d — 가중 root motion 누적(예정)
+## 7.8 AR4d — 가중 root motion 누적
 
-UE `FRootMotionMovementParams::AccumulateWithBlend`·`MakeUpToFullWeight`.
+`RootMotionAccumulator`(6.3절)에 UE `FRootMotionMovementParams`의 나머지 연산을 더한다. 쓰는 곳은 UE와 같다: 섞기 공간·그래프가 표본 root motion을 가중으로 모으고(`BlendSpace.cpp:890`·`AnimSync.cpp:99–103`), 인스턴스가 montage 가중 root motion을 더한 뒤 모자란 가중을 항등으로 채운다(`AnimInstance.cpp:904–925`). 이동 쪽은 일부만 꺼내 쓴다(`ConsumeRootMotion`).
+
+| 함수 | UE | 동작 |
+|---|---|---|
+| `BlendWeight()` | `BlendWeight` | 가중 합이다. `Accumulate`가 처음이면 1, 이어지는 `Accumulate`는 바꾸지 않는다. `Reset()`이면 0 |
+| `AccumulateWithBlend(piece, weight)` | `AccumulateWithBlend(FTransform, float)` | 처음이면 누적 = piece · weight(회전 4성분·이동을 곱한다 — 정규화하지 않는다), 가중 = weight. 이어지면 회전 += ±piece.rotation · weight(내적 ≥ 0이면 +, 아니면 − — UE `VectorAccumulateQuaternionShortestPath`), 이동 += piece.translation · weight, 가중 += weight. 매번 scale = 1 |
+| `AccumulateWithBlend(other, weight)` | 같은 이름(params) | other에 조각이 있을 때만 위와 같다 |
+| `Accumulate(other)` | `Accumulate(params)` | other에 조각이 있을 때만 `Accumulate(other.Transform())` |
+| `MakeUpToFullWeight()` | `MakeUpToFullWeight` | 남은 가중 = max(1 − 가중, 0)이 1e-4(UE `UE_KINDA_SMALL_NUMBER`)보다 크면 `AccumulateWithBlend(항등, 남은 가중)`. 그 뒤 회전을 정규화한다(길이² < 1e-8이면 항등 — UE `NormalizeRotation`의 `VectorNormalizeSafe`). 조각이 없어도 UE처럼 동작한다(항등이 들어가 조각이 생긴다) — 조건은 부르는 쪽이 본다 |
+| `NormalizeRotation()` | `FTransform::NormalizeRotation` | 회전만 정규화한다(위와 같은 기준). 가중 합을 채우지 않고 넘기는 경로가 쓴다(UE `AnimInstance.cpp:904–910` — proxy가 모은 root motion을 정규화만 해 `Accumulate`) |
+| `Consume(alpha)` | `ConsumeRootMotion` | 부분 = (`CurveSlerp`(항등, 회전, α), 이동 · α, scale 1). 누적 = 누적.`RelativeToDiscardShear`(부분)(UE `GetRelativeTransform`), 결과는 부분 하나를 받은 누적기(가중 1). 계약: 회전이 정규화돼 있다(`ROCKS_ASSERT` — UE `check`). 조각 유무는 보지 않는다(UE와 같다) |
+| `ScaleTranslation(scale)` | `ScaleRootMotionTranslation` | 이동 × scale |
+
+- 가중 합 사이의 회전은 정규화하지 않은 성분 합이다(UE와 같다). `Transform()`을 그대로 쓰는 쪽은 `MakeUpToFullWeight`나 `NormalizeRotation` 뒤에 읽는다.
+- `Consume`의 보간은 Core `CurveSlerp`다(UE `FQuat::Slerp`와 같은 식 — 0.9999 전환, 길이² < 1e-8이면 항등).
+- 구현: 함수가 늘어 `Private/RootMotionAccumulator.cpp`로 옮기고 클래스를 모듈 API로 내보낸다.
+
+### 7.8.1 시험(AR4d)
+
+- 첫 가중 조각(정규화하지 않은 회전·이동 × w, 가중 w), 두 조각 0.3·0.7 손 계산(회전 정규화(0.3 q1 + 0.7 q2), 이동 합), 반대 부호 quaternion(최단 경로 — q와 같은 결과).
+- `MakeUpToFullWeight`: 부분 가중(항등 × 남은 가중), 남은 가중 ≤ 1e-4와 가중 > 1(항등 없음, 정규화만), 빈 누적기(항등·가중 1·조각 생김).
+- 조각 없는 other는 아무것도 바꾸지 않음(`Accumulate`·`AccumulateWithBlend`), scale은 늘 1, `Accumulate`는 가중을 바꾸지 않음, `Reset`은 가중 0.
+- 부호 경계: 내적 = 0(항등과 (0, 0, 1, 0))은 더한다.
+- `NormalizeRotation`: 회전만 정규화, 가중·이동 그대로.
+- `Consume(α)`: 부분 = 손 계산, `MultiplyDiscardShear(남은 것, 부분)` = 원래 누적(차례 합성과 `MakeUpToFullWeight` 뒤 가중 합 둘 다), α = 0·1 경계, 결과 가중 1, 빈 누적기(결과는 항등 조각, 남은 쪽은 조각 없음 그대로), 보간이 `CurveSlerp`와 같음(반각 0.02 rad — 0.9995와 0.9999 사이). `ScaleTranslation`. `Reset` 뒤 항등.
 
 ## 7.9 AR4e — 가지 마스크(예정)
 
