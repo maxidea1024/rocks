@@ -5,7 +5,6 @@
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>

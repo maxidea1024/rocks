@@ -34,6 +34,8 @@ private:
     SharedPtr<ExpanderArrow> arrow_;
     SharedPtr<TextLabel> name_;
     bool expanded_ = false;
+    // 행 아래 여백이다(묶을 때 격자 여백 묶음에서 — 측정·배치가 읽는다).
+    float bottomPadding_ = 0;
 };
 
 } // namespace rocks::ui

@@ -1,6 +1,5 @@
 #include "EditorFrameworkModule.h"
 
-#include "Shell/EditorImages.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -36,6 +35,10 @@
 namespace rocks::editor {
 
 namespace {
+
+// 엔진 폴더 기준 에디터 그림 폴더다(UE Engine/Content/Editor/Slate — 엔진 UI 그림
+// Content/Ui/Icons와 나눈다, 22.5절 ST8a4 6).
+constexpr StringView EditorIconDirectory = "Content/Editor/Icons";
 
 // 주 창 제목과 기본 크기(논리 픽셀)다.
 constexpr StringView ShellTitle = "Rocks Strata";
@@ -169,9 +172,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 에디터 그림(Asset Browser 형식 아이콘 등 — 22.5절 ST8a4 5)이다. 실패는 Warning(아이콘 없이
-    // 연다 — RegisterEditorImages가 원인을 남긴다).
-    (void)RegisterEditorImages(icons);
+    // 에디터 그림(Asset Browser 형식 아이콘 등 — 22.5절 ST8a4 6)이다. 실패는 Warning(아이콘 없이
+    // 연다 — RegisterEngineImageDirectory가 원인을 남긴다).
+    (void)ui::RegisterEngineImageDirectory(icons, EditorIconDirectory);
 
     // 창 아이콘(Rocks 로고)과 스포이드 커서 그림이다(UI 툴킷 19.6·25.2절). 읽지 못하면 원인을
     // 남기고 OS 기본 아이콘·Crosshair로 연다.

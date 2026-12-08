@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <ToolElements/PropertyGrid/PropertyGridColumns.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
+#include <ToolElements/PropertyGrid/PropertyGridSpacing.h>
 #include <ToolElements/PropertyGrid/PropertyGridViewOptions.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -180,12 +181,17 @@ public:
     void ArrayElementAdded(uint64 headerKey) noexcept;
     // 복사·붙여넣기 맥박의 남은 비율(1 → 0, 없으면 0)이다.
     float PulseAmount(uint64 key) const noexcept;
+    // 테마 키에서 푼 여백 묶음이다(행은 묶을 때 읽는다 — 42.7절 UWS3b2).
+    const PropertyGridSpacing& Spacing() const noexcept;
 
 private:
     class RowSource;
 
     // 앱 스타일 "Scrollbar" 두께의 막대를 16 칸 가운데에 둔다(35.13 — UE SBox WidthOverride 16).
+    // 여백 키가 바뀌면 검색 줄·표·빈 결과 칸에 다시 넣고 보이는 행을 다시 묶는다(42.7절 UWS3b2).
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 검색 줄·표·빈 결과 칸에 spacing을 넣는다(행은 다시 묶을 때 읽는다).
+    Result<void> ApplySpacing(const PropertyGridSpacing& spacing) noexcept;
 
     Result<void> BuildTopBar() noexcept;
     Result<void> BuildBody() noexcept;
@@ -238,6 +244,11 @@ private:
     // 목록 칸(검색 테두리 자리 — 트리 칸과 빈 결과 문구를 겹친다)이다. 스크롤 막대는 트리 목록
     // 막대다(38장).
     SharedPtr<Overlay> body_;
+    // 검색 줄(없을 수 있다)·트리 칸·빈 결과 칸이다(여백을 다시 넣는다).
+    SharedPtr<Element> bar_;
+    SharedPtr<Frame> treeFrame_;
+    SharedPtr<Frame> emptyFrame_;
+    PropertyGridSpacing spacing_;
     HashMap<uint64, Node> nodes_;
     Array<uint64> roots_;
     Array<uint64> visibleRoots_;

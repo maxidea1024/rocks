@@ -76,6 +76,12 @@ public:
     // 명시 스타일이다. 부르지 않으면 활성 앱 스타일의 "Button"(없으면
     // DefaultButtonStyle)다(20.11절).
     Result<void> SetStyle(const ButtonStyle& style) noexcept;
+    // 활성 앱 스타일의 name 항목을 따르게 한다(Docs/Design/UiToolkit 42.7절 UWS3c1 — 예:
+    // SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle())). 붙지 않았거나 활성 집합에 없으면
+    // fallback이다. 붙은 뒤 테마가 바뀌면 다시 찾는다. name은 등록 이름 상수, fallback은 내장 기본
+    // 스타일처럼 버튼보다 오래 사는 값이어야 한다(둘 다 가리키기만 한다). SetStyle을 부르면 이
+    // 이름을 지운다. fallback이 그릴 수 없는 값이거나 name이 비면 InvalidArgument다.
+    Result<void> SetThemeStyle(StringView name, const ButtonStyle& fallback) noexcept;
     static bool IsValidStyle(const ButtonStyle& style) noexcept;
     const ButtonStyle& GetStyle() const noexcept;
     // 호출자 내용 여백이다(스타일 여백·파생 형식 여백에 더한다 — Construct의 contentPadding도
@@ -136,6 +142,9 @@ private:
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
     Result<void> ApplyStyle(const ButtonStyle& style) noexcept;
     bool styleExplicit_ = false;
+    // SetThemeStyle 이름과 대체 스타일이다(이름이 비면 "Button"·명시 스타일 규칙).
+    StringView themeName_{};
+    const ButtonStyle* themeFallback_ = nullptr;
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 파생 형식 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;

@@ -183,6 +183,7 @@ TEST(ToolElements_FilterBarSpacingFollowsTheme) {
                                                  : -1.0f;
     };
     CHECK(labelGap(0) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
+    CHECK(labelGap(1) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
     CHECK(labelGap(2) == DefaultMetricValue(FilterBarChipLabelGapMetric) + 3);
 }
 
