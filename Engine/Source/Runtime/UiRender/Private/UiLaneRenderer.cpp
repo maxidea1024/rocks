@@ -360,6 +360,30 @@ const UiLaneRenderer::Stats& UiLaneRenderer::Statistics() const noexcept {
     return stats_;
 }
 
+UiMaterialDiagnostics UiLaneRenderer::MaterialDiagnostics() const noexcept {
+    UiMaterialDiagnostics diagnostics;
+    diagnostics.projectSet = project_ != nullptr;
+    if (!materialGpu_) {
+        return diagnostics;
+    }
+
+    const detail::UiMaterialGpuCache& cache = *materialGpu_;
+    diagnostics.gpuStates = cache.states.Size();
+    diagnostics.pipelines = cache.pipelines.Size();
+    for (const detail::UiMaterialPipeline& pipeline : cache.pipelines) {
+        diagnostics.failedPipelines += pipeline.failed ? 1u : 0u;
+    }
+
+    for (const detail::UiMaterialReport& report : cache.reports) {
+        diagnostics.unknownReports += report.unknown ? 1u : 0u;
+        diagnostics.tintReports += report.tint ? 1u : 0u;
+        diagnostics.unresolvedReports += report.unresolved ? 1u : 0u;
+    }
+
+    diagnostics.noProjectReported = cache.noProjectReported;
+    return diagnostics;
+}
+
 UiLaneRenderer::WindowSurface* UiLaneRenderer::FindWindow(UiWindowSurfaceId id) noexcept {
     for (WindowSurface& window : windows_) {
         if (window.id == id) {

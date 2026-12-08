@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabHookActor::failAwake",
+      "id": "0298eeab0aba41848da50aafce2b9131",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabSoftActor::editorOnly",
       "id": "71efbae348594670b8ed2bd1efcfc74a",
       "aliases": [],
@@ -315,6 +322,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabEventComponent",
       "id": "63849704e3c74358863f1eff31f9dc32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabHookActor",
+      "id": "1eae732f85dd4eccbcfc834949d9f65b",
       "aliases": [],
       "retired": false
     },

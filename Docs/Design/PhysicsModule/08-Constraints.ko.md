@@ -96,7 +96,7 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 
 ## 8.3 수명
 
-- **생성.** 두 body 중 하나가 깨어 있으면 둘 다 깨우고, 둘 다 자면 그대로 둔다(UE 생성 깨움과 같은 결과). 충돌 끔이면 ignore 쌍을 더한다.
+- **생성.** 둘 다 잠든 Dynamic body면 그대로 두고, 아니면 Static이 아닌 쪽을 깨운다(UE는 생성이 두 body를 깨우고 둘 다 잠들어 있었을 때만 다시 재운다 — `AreAllSleeping`은 월드·Static·Kinematic에 거짓이라 그 상대와 묶인 body는 깨어난다, `CI:631–663`). 충돌 끔이면 ignore 쌍을 더한다. frame은 scale 1이어야 한다(호출자가 곱하지 않은 scale을 조용히 버리지 않는다 — InvalidArgument).
 - **body가 사라질 때.** `DestroyBody`는 그 body를 쓰는 Jolt constraint를 먼저 떼고 칸은 남긴다(`attached` 거짓 — 통지 없음). 다시 붙이지 않는다: body 재생성(2.3.1절)은 handle이 바뀌므로 소유자가 물리 상태 변경 통지(`ComponentPhysicsStateChange`)에서 지우고 다시 만든다(UE `OnConstrainedComponentTerm`·`InitComponentConstraint`). weld된 자식은 자기 body가 없으므로(weld 때 body를 지운다) 같은 길로 떨어지고, 소유자가 weld 루트 body와 합성한 frame으로 다시 만든다(UE `WeldParent` 기준 frame). setter는 떨어진 constraint에서도 값을 저장하고 성공한다.
 - **질량 중심이 옮겨질 때.** Jolt frame은 질량 중심 기준이라 `SetBodyGeometry`·weld·unweld(루트)·질량 중심 이동 덮어쓰기 뒤에 Jolt `Constraint::NotifyShapeChanged(body, Δ질량 중심)`을 부른다(`J/Constraints/Constraint.h:162–166`, `SixDOFConstraint.cpp:206–212` — warm start·motor·끊김 상태가 그대로다). 장면은 body 원점 frame을 저장해 두고 이 통지로 Jolt frame만 옮긴다. teleport는 할 일이 없다(frame은 body 공간).
 - **운동 종류.** Static·Kinematic body와도 그대로 둔다(Jolt가 무한 질량으로 푼다).
@@ -127,7 +127,7 @@ setter가 부분 setter 대신 묶음 값을 받는 것은 UE가 setter마다 jo
 | 단계 | 내용 | 선행 | 완료 기준 |
 |---|---|---|---|
 | PH8a | 이 장 | CM14b 요청 | 리뷰어 1명 반영 |
-| PH8b | handle·desc 형식, 생성·파괴·frame·한계(hard·선형 soft)·월드 고정·충돌 끔·`ReadConstraint`(각도), body 삭제·질량 중심 이동 통지, 깨움 | PH8a | 축마다 Locked·Limited·Free 거동, Swing1·Swing2·Twist 축 대응(UE 축 정의), 한계 강등·승격 순서, Locked 축에 spring 없음, 월드 고정·자식 null frame 교환, 충돌 끔 쌍 수·쉬고 있는 접촉에서 켜고 끄기, body 삭제 뒤 `attached` 거짓, 질량 중심 이동 뒤 같은 월드 frame(월드 고정 포함), 오류 표 |
+| PH8b(완료) | handle·desc 형식, 생성·파괴·frame·한계(hard·선형 soft)·월드 고정·충돌 끔·`ReadConstraint`(각도), body 삭제·질량 중심 이동 통지, 깨움 | PH8a | 축마다 Locked·Limited·Free 거동, Swing1·Swing2·Twist 축 대응(UE 축 정의), 한계 강등·승격 순서, Locked 축에 spring 없음, 월드 고정·자식 null frame 교환, 충돌 끔 쌍 수·쉬고 있는 접촉에서 켜고 끄기, body 삭제 뒤 `attached` 거짓, 질량 중심 이동 뒤 같은 월드 frame(월드 고정 포함), 오류 표 |
 | PH8c | drive(선형·각, 위치·속도, SLERP·TwistAndSwing, 가속도·힘 방식), Jolt 질량 정규화 한도, 목표 변경 깨움, `CreateAnchorBody` | PH8b | 위치 drive 수렴·속도 drive 정상 속도(가속도 방식은 질량 무관), 목표 공간(선형 부모 frame, SLERP·TwistAndSwing 각속도), Locked 축 drive 꺼짐, 최대 힘 한도, `solverValues`, anchor로 끄는 body(PhysicsHandle 기본값) |
 | PH8d | Jolt 월드 충격량 합 함수, 끊김 문턱·통지, `ReadConstraint` 힘·토크 | PH8c | 문턱 넘는 하중에서 끊김·한 번 통지·통지 안 지우기·앞 통지가 지운 것 건너뛰기, 끊긴 뒤 setter WrongContext·충돌 끔 유지, 끊기지 않는 하중, 힘 공간·부호(매단 무게 = 중력) |
 | PH8e | Jolt 확장: 각 soft limit(twist·swing spring), 반경 선형 한계(원기둥·구), 한계 restitution | PH8d | UE 모양 시험(구·원기둥 반지름, soft 각 진동), Warning 없어짐 |

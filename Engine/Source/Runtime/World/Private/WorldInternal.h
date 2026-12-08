@@ -98,6 +98,8 @@ struct ActorBatch {
     Span<const ActorAdoptGroup> groups;
     // 구간의 구운 최상위 root다(CollectActorBatch가 계산하고 편입이 쓴다).
     Array<BakedRoot> baked;
+    // 구움 합성이 Transform으로 나타나지 않아 수집이 실패했다(ActorAdoptFailure 세부 원인).
+    bool bakeNotRepresentable = false;
     // 첫 Actor의 Level 배열 위치다(다음 Actor는 하나씩 뒤).
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).

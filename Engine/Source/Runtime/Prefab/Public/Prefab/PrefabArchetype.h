@@ -123,6 +123,12 @@ public:
         return judged_;
     }
 
+    // 본문 타입 중 SoftEntityId 값을 가질 수 있는 타입이 있는지다(World MayHoldSoftEntityIds — 해석
+    // 때 한 번). 거짓이면 spawn이 원형 안 SoftEntityId 다시 매기기를 건너뛴다(12.4절).
+    bool HoldsSoftEntityIds() const noexcept {
+        return holdsSoftEntityIds_;
+    }
+
     // node(NodeGuid)의 노드 번호다. 오류: 없는 NodeGuid NotFound.
     Result<uint32> FindNode(const Guid& node) const noexcept;
 
@@ -144,6 +150,7 @@ private:
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
     WorldBodyTableCheck judged_;
+    bool holdsSoftEntityIds_ = false;
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·

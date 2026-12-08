@@ -263,7 +263,10 @@ TEST(UiRender_MaterialTableVerdictOrder) {
         UiMaterialTable table(allocator);
         REQUIRE(Is(CreateOne(table, allocator, {}), UiMaterialVerdict::Wait,
                    UiMaterialReason::NoContext));
+        CHECK(table.Format().FormatId().IsEmpty());
         table.SetContext(&context.context);
+        // 판정 형식은 문맥 형식이다(코드로 만든 desc가 장치 형식 artifact를 고른다 — 41.15절 b7b2).
+        CHECK(table.Format().FormatId() == TestFormatId);
         CHECK(Is(table.Find(MaterialA), UiMaterialVerdict::Draw, UiMaterialReason::None));
         const UiMaterialRow* row = table.Find(MaterialA);
         REQUIRE(row->artifact != nullptr && row->constants.Size() == 4);

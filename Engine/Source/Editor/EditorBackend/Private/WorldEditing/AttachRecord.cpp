@@ -3,6 +3,8 @@
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
+#include <World/Component.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -20,9 +22,23 @@ bool SameTransform(const Transform& left, const Transform& right) noexcept {
            left.scale == right.scale;
 }
 
+// 부모가 없으면 색인은 뜻이 없다(17.11절 c3 리뷰 — 형제 순서).
 bool SameState(const AttachState& left, const AttachState& right) noexcept {
     return left.parent == right.parent && SocketOf(left) == SocketOf(right) &&
-           SameTransform(left.relative, right.relative);
+           SameTransform(left.relative, right.relative) &&
+           (left.parent.IsNull() || left.index == right.index);
+}
+
+// 부착 항목이 다룰 수 있는 객체인지다(lifecycle이 Alive이고 Component 파괴 대기가 아님 — 17.11절
+// c3 리뷰 중 3).
+bool IsLive(World& world, ObjectHandle handle) noexcept {
+    auto state = world.Objects().InspectLifecycle(world.Access(), handle);
+    if (!state || state.Value() != ObjectLifecycle::Alive) {
+        return false;
+    }
+
+    auto component = world.GetComponentState(handle);
+    return component && component.Value() != ComponentState::PendingDestroy;
 }
 
 } // namespace
@@ -31,11 +47,26 @@ AttachRecord::AttachRecord(Allocator& allocator, World& world) noexcept
     : allocator_(allocator), world_(world), entries_(allocator) {
 }
 
+Result<usize> AttachRecord::IndexIn(ObjectHandle parent, ObjectHandle child) noexcept {
+    return world_.With<SceneComponent>(parent, [child](SceneComponent& scene) noexcept {
+        const Span<const ObjectHandle> children = scene.Children();
+        for (usize index = 0; index < children.Size(); ++index) {
+            if (children[index] == child) {
+                return Result<usize>::Success(index);
+            }
+        }
+
+        // 부모 목록에 없는 자식은 World 계층이 어긋났다.
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    });
+}
+
 Result<void> AttachRecord::Read(ObjectHandle child, AttachState& out) noexcept {
     // socket은 확보한 자리 안이면 할당하지 않는다(바꾼 뒤 읽기).
-    return world_.With<SceneComponent>(child, [&out](SceneComponent& scene) noexcept {
+    auto read = world_.With<SceneComponent>(child, [&out](SceneComponent& scene) noexcept {
         out.parent = scene.Parent();
         out.relative = scene.RelativeTransform();
+        out.index = 0;
         out.socket.Clear();
         const StringView socket = scene.AttachSocketName();
         if (auto appended =
@@ -46,6 +77,17 @@ Result<void> AttachRecord::Read(ObjectHandle child, AttachState& out) noexcept {
 
         return Result<void>::Success();
     });
+    if (!read || out.parent.IsNull()) {
+        return read;
+    }
+
+    auto index = IndexIn(out.parent, child);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    out.index = index.Value();
+    return Result<void>::Success();
 }
 
 template <class Change>
@@ -71,8 +113,7 @@ Result<bool> AttachRecord::Record(ObjectHandle child, StringView afterSocket,
         return Result<bool>::Failure(room.Error());
     }
 
-    auto changed = world_.With<SceneComponent>(child, change);
-    if (!changed) {
+    if (auto changed = change(); !changed) {
         return Result<bool>::Failure(changed.Error());
     }
 
@@ -91,9 +132,21 @@ Result<bool> AttachRecord::Record(ObjectHandle child, StringView afterSocket,
 }
 
 Result<bool> AttachRecord::Attach(ObjectHandle child, ObjectHandle parent,
-                                  const AttachmentRules& rules, StringView socket) noexcept {
-    return Record(child, socket, [&](SceneComponent& scene) noexcept {
-        return scene.AttachTo(parent, rules, socket);
+                                  const AttachmentRules& rules, StringView socket,
+                                  usize index) noexcept {
+    return Record(child, socket, [&]() noexcept {
+        auto attached = world_.With<SceneComponent>(child, [&](SceneComponent& scene) noexcept {
+            return scene.AttachTo(parent, rules, socket);
+        });
+        if (!attached || index == AttachAtEnd) {
+            return attached;
+        }
+
+        // 붙은 뒤 자리를 옮긴다(UE 승격의 AttachChildren.Insert). 같은 목록 안이라 실패는 계약
+        // 위반뿐이다 — 떼어 되돌리지 않고 알린다(Record가 바꾼 상태를 기록하지 않는다).
+        return world_.With<SceneComponent>(parent, [&](SceneComponent& scene) noexcept {
+            return scene.ReorderChild(child, index);
+        });
     });
 }
 
@@ -108,38 +161,46 @@ Result<bool> AttachRecord::Detach(ObjectHandle child, AttachmentRule rule) noexc
         return Result<bool>::Success(false);
     }
 
-    return Record(child, StringView(),
-                  [rule](SceneComponent& scene) noexcept { return scene.Detach(rule); });
+    return Record(child, StringView(), [&]() noexcept {
+        return world_.With<SceneComponent>(
+            child, [rule](SceneComponent& scene) noexcept { return scene.Detach(rule); });
+    });
 }
 
 Result<bool> AttachRecord::MoveTo(ObjectHandle child, const AttachState& state) noexcept {
-    return world_.With<SceneComponent>(child, [&state](SceneComponent& scene) noexcept {
-        const bool sameParent =
-            scene.Parent() == state.parent && scene.AttachSocketName() == SocketOf(state);
-        if (sameParent && SameTransform(scene.RelativeTransform(), state.relative)) {
+    // 지금 상태가 목표와 같으면 건너뛴다. 색인은 부모 목록을 본다.
+    auto current = world_.With<SceneComponent>(child, [&state](SceneComponent& scene) noexcept {
+        return scene.Parent() == state.parent && scene.AttachSocketName() == SocketOf(state) &&
+               SameTransform(scene.RelativeTransform(), state.relative);
+    });
+    if (!current) {
+        return Result<bool>::Failure(current.Error());
+    }
+
+    if (current.Value()) {
+        if (state.parent.IsNull()) {
             return Result<bool>::Success(false);
         }
 
-        // 부모를 바꿀 때는 상대 값을 유지하고, 상대 Transform은 기록한 값으로 따로 되쓴다.
-        if (!sameParent) {
-            const Result<void> parented =
-                state.parent.IsNull()
-                    ? scene.Detach(AttachmentRule::KeepRelative)
-                    : scene.AttachTo(state.parent, AttachmentRules::KeepRelativeTransform(),
-                                     SocketOf(state));
-            if (!parented) {
-                return Result<bool>::Failure(parented.Error());
-            }
+        auto index = IndexIn(state.parent, child);
+        if (!index) {
+            return Result<bool>::Failure(index.Error());
         }
 
-        if (!SameTransform(scene.RelativeTransform(), state.relative)) {
-            if (auto set = scene.SetRelativeTransform(state.relative); !set) {
-                return Result<bool>::Failure(set.Error());
-            }
+        if (index.Value() == state.index) {
+            return Result<bool>::Success(false);
         }
+    }
 
-        return Result<bool>::Success(true);
+    // 기록한 상태를 통지 없이 되쓴다(값 기록을 남기지 않는다 — 17.11절 c3 리뷰 중 1).
+    auto restored = world_.With<SceneComponent>(child, [&state](SceneComponent& scene) noexcept {
+        return scene.RestoreAttachment(state.parent, SocketOf(state), state.relative, state.index);
     });
+    if (!restored) {
+        return Result<bool>::Failure(restored.Error());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<void> AttachRecord::MoveAll(bool toAfter) noexcept {
@@ -149,7 +210,19 @@ Result<void> AttachRecord::MoveAll(bool toAfter) noexcept {
     for (usize order = 0; order < count; ++order) {
         // 뒤 상태는 앞에서부터, 전 상태는 뒤에서부터다(같은 child의 여러 항목이 순서대로 거친다).
         const AttachEntry& entry = *entries_[toAfter ? order : count - 1 - order];
-        auto moved = MoveTo(entry.child, toAfter ? entry.after : entry.before);
+        const AttachState& target = toAfter ? entry.after : entry.before;
+        // 기록 밖에서 없어진 child·부모는 이 기록이 다룰 수 없다 — 그 항목만 건너뛴다(표시를
+        // 남기지 않는다 — 되살리기가 나중에 성공하면 다시 옮긴다).
+        if (!IsLive(world_, entry.child) ||
+            (!target.parent.IsNull() && !IsLive(world_, target.parent))) {
+            Log::Warning(LogEditorBackend,
+                         "Scene component #{Slot} or its recorded parent is not alive; its "
+                         "recorded attachment is skipped",
+                         entry.child.slot);
+            continue;
+        }
+
+        auto moved = MoveTo(entry.child, target);
         if (!moved) {
             Log::Warning(LogEditorBackend,
                          "Scene component #{Slot} could not be re-attached ({Error})",

@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 17(2026-12-07 — ST4c3d 1M 객체 삭제 비용 측정, 17.11절).
+상태: 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -155,6 +155,7 @@ StructuralRecord {
 | `AdoptActors` 추출 | 레벨 패키지 [6.7절](../LevelPackage/06-World.ko.md)의 `AdoptActors`(LP-W12)는 아직 코드가 없다. `AdoptLevel` 내부에서 Actor 묶음 편입을 함수로 뺀다. 차이는 셋이다: 묶음 밖 부모를 foreign으로 끊지 않는다(복원 때는 바깥 부착이 이미 기록으로 떨어져 있다), 클러스터 가입을 생성 Transaction 안 Commit 전에 한다(`record.clustered` — 6.9절), Entity 색인 키를 레벨 인스턴스면 `DeriveGuid(instanceGuid, entityGuid)`로 계산한다 |
 | 복원 실패 | 로드 뒤 장부에 넣기 전 실패(되살린 루트가 hold에 없음 — 빈 hold·다른 hold로 생긴 보통 생성, 편입 검증, 타입 규칙)는 로드한 노드를 모두 파괴 요청한다. 클러스터 소속은 루트만 놓으면 Level이 끝날 때까지 고아로 남기 때문이다. 회수 뒤 슬롯이 다시 붙잡혀 재시도할 수 있다. 바깥 부모는 이 World 장부의 파괴 대기 아닌 SceneComponent일 때만 다시 붙이고, 부모 사슬 깊이는 바깥 사슬까지 세어 `MaxHierarchyDepth`를 넘으면 `InvalidArgument`다. Component 복원에서 부모를 붙이지 못하면 Warning(`RestoreParentDropped`)이다 |
 | `World::RestoreActor(level, 스냅샷, imports, hold, position)` | 스냅샷을 hold 슬롯에 로드하고 `AdoptActors` 내부로 넣는다. `levelPosition` 재번호를 포함해 기록 위치에 넣고, 편집 World 모드면 등록까지만 한다 |
+| 부착 되쓰기(개정 18) | `SceneComponent::RestoreAttachment(parent, socket, relative, index)`: 기록한 부착 상태(부모 — null이면 뗌, socket, 상대 Transform, 부모 자식 목록 안 색인 — 끝을 넘으면 끝)를 그대로 되쓴다. 생성 setter를 지나지 않아 편집 통지가 없고, Mobility 검사를 하지 않는다(기록한 상태다). 순환·깊이·World 밖은 `InvalidArgument`다. `SceneComponent::ReorderChild(child, index)`: 자식 목록 안 child를 index 자리로 옮긴다(끝을 넘으면 끝, 자식이 아니면 `InvalidArgument`) |
 | `World::RestoreComponent(actor, 스냅샷, imports, hold, position)` | Component 부분 트리를 같은 이름·handle로 되살려 기록 위치에 넣는다. 등록과 시스템 상태(render·physics)는 `AddComponent`의 등록 경로를 그대로 쓴다. [World 편집](../WorldEditing.ko.md) 2.4절 `RestoreComponent(actor, type, name)` 서명을 이것으로 바꾼다 |
 
 - 위치가 범위 밖이면 끝에 넣고 Warning을 남긴다. 순서는 저장 byte에 영향을 주므로 왕복 byte 같음이 완료 조건이다.
@@ -415,10 +416,29 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 - **부분 트리 기록의 Component 항목:** 항목의 루트가 Actor면 owner는 Level·위치는 Level actors 색인이고, Component면 owner는 소유 Actor·위치는 `Actor::Components()` 색인이다. 없애기는 `DestroyComponent(root, hold)`, 되살리기는 `RestoreComponent(owner, snapshot, imports, hold, position)`이다. (owner, 위치) 오름차순·같은 owner 뒤 항목 건너뜀·잃은 루트 규칙은 Actor 항목과 같다. 한 기록은 한 종류의 루트만 담는다.
 - **부분 트리 기록이 부착을 함께 쥔다:** 삭제 기록은 안에 부착 기록 하나를 둔다(단계 하나 — 확보 1, 기록 실패의 되돌리기 하나). 없애기는 부착 항목을 뒤 상태로 옮긴 뒤(redo 다시 적용 — 처음 삭제 때는 이미 그 상태라 건너뛴다) 루트를 없앤다. 되살리기는 루트를 되살린 뒤 부착 항목을 전 상태로 옮긴다. 스냅샷은 떼어 낸 뒤 찍으므로 되살린 루트는 바깥 부모 없이 돌아오고 부착 기록이 원래 부모·socket·상대 Transform으로 다시 붙인다.
 - **Actor 삭제의 떼기(c2의 부착 검사를 대신):** 파괴 전에 기록하며 뗀다(KeepWorld). (1) 삭제 노드인 SceneComponent의 부모가 같은 루트의 부분 트리 밖이면(바깥 또는 다른 삭제 루트) 뗀다. (2) 삭제 노드에 붙은 자식이 삭제 집합 밖이면 뗀다(다른 삭제 루트의 자식은 (1)이 그쪽에서 뗀다). 같은 루트 안 부착은 스냅샷이 담는다.
-- **Component 삭제(UE 승격):** 받는 것은 이 World의 파괴 대기 아닌 Component다(소유 Actor도 파괴 대기가 아니어야 한다). 루트 Component(`Actor::RootComponent()`)와 선언 subobject(`ObjectRegistry::GetOrigin`이 `ClassSubobject` — UE Native 생성 Component)는 `Unsupported`다(되살리기가 `rootComponent`·subobject 필드를 되돌리지 않는다 — UE도 Instance Component만 지운다). 목록 순서대로 하나씩 SceneComponent면 UE `DestroyComponent(true)`의 비루트 경로를 기록하며 한다: 자신을 부모에서 떼고(KeepWorld — 부모가 없으면 건너뜀), 지금 자식 중 EditorOnly 타입(`TypeFlags::EditorOnly`) 아닌 첫 자식(없으면 첫 자식)을 그 부모에 붙이고(KeepWorld, socket 없음 — UE와 같다. 부모가 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld). 다른 Actor의 자식도 같다(UE 비루트 경로는 owner를 거르지 않는다). 뒤 Component의 자식 목록은 앞 Component 처리 뒤의 것이다. UE와 다른 점: 부모 자식 목록 안 순서는 Rocks에서 영속하지 않아(부모에서 유도) 승격한 자식을 옛 자리에 끼우지 않는다.
+- **Component 삭제(UE 승격):** 받는 것은 이 World의 파괴 대기 아닌 Component다(소유 Actor도 파괴 대기가 아니어야 한다). 루트 Component(`Actor::RootComponent()`)와 선언 subobject(`ObjectRegistry::GetOrigin`이 `ClassSubobject` — UE Native 생성 Component)는 `Unsupported`다(되살리기가 `rootComponent`·subobject 필드를 되돌리지 않는다 — UE도 Instance Component만 지운다). 목록 순서대로 하나씩 SceneComponent면 UE `DestroyComponent(true)`의 비루트 경로를 기록하며 한다: 자신을 부모에서 떼고(KeepWorld — 부모가 없으면 건너뜀), 지금 자식 중 EditorOnly 타입(`TypeFlags::EditorOnly`) 아닌 첫 자식(없으면 첫 자식)을 그 부모에 붙이고(KeepWorld, socket 없음 — UE와 같다. 부모가 없으면 뗀다), 나머지 자식을 승격한 자식 아래에 붙인다(KeepWorld). 다른 Actor의 자식도 같다(UE 비루트 경로는 owner를 거르지 않는다). 뒤 Component의 자식 목록은 앞 Component 처리 뒤의 것이다. 승격한 자식은 지운 Component의 옛 색인에 넣는다(개정 18).
 - **삭제 순서(Actor·Component 같다):** 진입 검사·`CheckCollectSafepoint` → 검증 → 삭제 집합 → 1단계 끊기(영수증) → `ReserveStructural(1)` → 기록 만들기 → 기록하며 떼기·승격 → 없애기(`Detach` — 스냅샷·파괴·정리) → `RecordStructural`(회수). 끊기 뒤 실패는 부착 기록을 전 상태로 되돌리고(`Apply` undo 쪽) `RevertCut` 뒤 오류다. 없애기가 아무것도 지우지 못하면 같다. 기록 실패면 되살리기(`RestoreAll`) 뒤 부착을 되돌리고 `RevertCut`이다(c2 재검토와 같은 길).
 - **통지:** 부착 변경은 SceneComponent의 부착 통지(기존 경로)로 알린다. TransactionEvent의 revived·removed는 부분 트리 노드만이다.
 - 시험: AttachRecorded·DetachRecorded undo·redo 왕복(부모·socket·상대 Transform 정확히), 같은 상태 기록 없음, 바깥 Actor가 붙은 Actor 삭제 undo가 다시 붙임(월드 위치 유지 확인), 바깥 부모에 붙은 Actor 삭제·undo, 서로 붙은 두 루트 함께 삭제·undo, AddComponentRecorded undo·redo(같은 handle·이름·Components 순서), DestroyComponentsRecorded 승격(EditorOnly 아닌 첫 자식이 부모로, 나머지는 그 아래 — KeepWorld 월드 위치 유지)·undo가 원래 계층·순서로, 부모와 자식 Component 함께 삭제, 루트·선언 subobject `Unsupported`, 잃은 Component 루트 건너뜀.
+
+**ST4c3c c3 리뷰 반영(개정 18)**
+
+- **되돌리기 쓰기는 값 기록이 아니다(중 1):** 리뷰는 부착 옮기기의 `SetRelativeTransform`이 생성 setter의 통지를 지나 `Apply` 밖의 되돌리기(삭제 실패의 `fail`, 기록 실패의 되살리기, `ChangeAttachment`·`Record`의 되돌려 놓기)가 열린 Transaction에 상대 Transform 값 단계를 남긴다고 보았다. 확인 결과 생성 setter의 `Notify`는 구독자 통지(CN-D9)이고, 기록부의 값 기록은 편집 경로(`EditField` 등 `EditBatch` — `RecordBefore`)에서만 생긴다. 그래서 그 기록은 생기지 않는다(시험 `RestoreAttachmentIsNotRecorded`가 직접 setter도 확인한다). 그래도 옮기기는 World에 더하는 `SceneComponent::RestoreAttachment(parent, socket, relative, index)` 하나로 바꾼다(17.7절). 기록한 부착 상태(형제 색인 포함)를 그대로 되쓰고 Mobility 검사를 하지 않는다(UE 트랜잭션 직렬화가 `AttachParent`·`AttachChildren`·`RelativeLocation`을 되쓰는 것과 같다). 생성 setter를 지나지 않으므로 앞으로 setter가 기록에 이어져도 되돌리기가 값 기록을 남기지 않는다.
+- **형제 순서(중 2):** 부착 상태에 부모 자식 목록 안 색인을 더한다(부모 없으면 0). 같은 부모·socket·상대 값이어도 색인이 다르면 다른 상태다. 옮기기는 그 색인 자리에 넣는다(끝을 넘으면 끝). 항목은 기록 순서대로 상태를 남기므로, 뒤에서부터 전 상태로 옮기면 원래 목록이 돌아온다. Component 삭제의 승격은 UE처럼 승격한 자식을 지운 Component가 있던 색인에 넣는다(UE SceneComponent.cpp:1411·1445 `AttachChildren.Insert(ChildToPromote, Index)`). 넣기는 World에 더하는 `SceneComponent::ReorderChild(child, index)`다(UE `AttachChildren.Remove`·`Insert`). 개정 16의 "승격한 자식을 옛 자리에 끼우지 않는다"를 지운다.
+- **부분 트리 안 순서:** 되살리기는 노드 순서(`CollectSubtree`)로 자식 목록을 다시 링크한다. 그래서 스냅샷 때 자식이 둘 이상인 노드마다 자식 순서를 항목에 남기고, 되살린 뒤 부착 기록보다 먼저 `ReorderChild`로 맞춘다. 실패는 Warning이다(순서만 다르다). 저장·로드는 지금처럼 순서를 영속하지 않는다(부모에서 유도 — UE도 `AttachChildren`은 Transient다).
+- **살아 있지 않은 대상(중 3):** 부착 항목의 child나 목표 부모가 살아 있지 않으면(lifecycle이 Alive가 아님 또는 Component 파괴 대기) Warning 뒤 그 항목을 건너뛰고 성공이다. 잃은 루트(c2 재검토)의 노드, 되살리기에 실패한 항목의 노드, `AttachRecorded` 뒤 기록 밖에서 지운 child가 여기에 든다. 표시를 남기지 않는다 — 되살리기가 나중에 성공하면 다음 적용이 다시 옮긴다.
+- **스냅샷 실패는 아무것도 바꾸지 않는다(하 4):** `Detach`가 노드 목록·스냅샷에 실패하면 먼저 옮긴 부착을 전 상태로 되돌린 뒤 오류다.
+- **부모 없는 비루트 Component(하 5):** UE는 부모 없는 비루트 Component 삭제를 ensure 실패로 보고 승격하지 않는다(`ChildToPromote`가 null — 모든 자식을 `KeepWorld`로 떼기만 한다). Rocks도 그렇게 한다.
+- 시험: `RestoreAttachment`·직접 setter는 열린 Transaction에 기록을 남기지 않음, Component 삭제 승격의 형제 순서(부모 [a, X, b] → [a, c1, b], undo → [a, X, b]·X [c1, c2, c3], redo), 바깥 부모 목록 가운데 붙은 Actor 삭제 undo의 순서, 되살린 부분 트리 안 자식 순서, 잃은 Actor의 부착 항목을 건너뛰는 redo·undo, 기록 밖에서 지운 child의 `AttachRecorded` undo, 부모 없는 비루트 Component 삭제의 떼기만.
+
+**ST4c3c c3 재확인 반영(개정 19)**
+
+- **되돌린 실패는 쓴 것이 아니다:** `Detach`가 노드 목록·스냅샷 실패로 부착을 되돌린 뒤 옮긴 수를 0으로 둔다(`AttachRecord::ResetMoved`). 순변경이 없는데 `AppendChanged`가 0보다 커 쓴 뒤 실패로 세던 문제다(c2 재검토 "바꾼 것 없는 결과는 쓴 것이 아님").
+- **승격 자리를 못 찾으면 실패다:** 지울 Component가 부모 자식 목록에 없으면 World 계층이 어긋난 것이다. 끝에 붙이지 않고 `Log::Error` 뒤 `InvalidArgument`다(조용한 대체 금지).
+- **알려진 한계 — 건너뛴 항목 뒤 형제 순서:** 부착 항목이 살아 있지 않은 대상으로 건너뛰면(되살리기 실패 등), 같은 부모 목록을 쓰는 뒤 항목의 색인은 건너뛴 항목의 효과를 전제로 기록된 것이라 한 칸씩 어긋날 수 있다. `ReorderChild`가 범위를 고정하므로 계층은 맞고 순서만 다르다. 실패 경로에서만 생긴다.
+- 시험: World `SceneFoundation_RestoreAttachmentAndReorderChild`(socket만 바뀜·떼기·부모 바꾸기 뒤 자리·순환·자기 자신·무효 relative 거부·게임 World Static 루트 되쓰기·ReorderChild 끝 고정과 자식 아님).
+
+**15.4절 대상 순서(개정 19):** 값 단계 하나의 대상을 적용 전에 Outer 사슬이 깊은 것부터 둔다(같은 깊이는 기록 순 — 안정). 하위 객체·Component가 owner보다 먼저 `AfterUndo`를 받는다(UE `ChangedObjects.KeyStableSort`가 Component를 먼저 두는 것과 같은 효과 — EditorBackend는 World를 모르므로 Outer 깊이로 정한다). 깊이는 `ObjectRegistry::GetOuter`로 세고 상한 `MaxOuterDepth`(1024)다. 정렬 작업 배열은 다른 작업 배열과 함께 첫 단계를 쓰기 전에 확보한다. 시험: `Transaction_TargetsApplyDeepestOuterFirst`.
 
 **ST4c3d — 비용 측정**
 
@@ -451,6 +471,8 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |
+| 18 | 2026-12-08 | ST4c3c c3 리뷰(17.11절): 부착 옮기기는 World `SceneComponent::RestoreAttachment`(생성 setter를 지나지 않는 되쓰기 — 직접 setter도 값 기록을 남기지 않음을 확인), 부착 상태의 형제 색인·`ReorderChild`·UE 승격 색인 넣기, 부분 트리 안 자식 순서 기록, 살아 있지 않은 대상 항목 건너뜀, `Detach` 스냅샷 실패 때 부착 되돌림, 부모 없는 비루트 Component는 떼기만 |
 | 17 | 2026-12-07 | ST4c3d 측정(17.11절): 1M 객체 편집 World에서 기록 삭제 33–40 ms(거의 모두 `CollectStrongReferrers` 선형 훑기), 회수 0.2 ms 아래라 부분 트리 회수 후속은 열지 않음, undo·redo 1 ms 아래, 가득 찬 기록부의 `RefreshAllPins` 비용 보이지 않음, 측정 도구 `Programs/StrataBench` |
 | 16 | 2026-12-07 | ST4c3c c3 설계(17.11절): `AddComponentRecorded`·`DestroyComponentsRecorded`·`AttachRecorded`·`DetachRecorded`, `AttachRecord`(항목별 전·뒤 부착 상태), 부분 트리 기록의 Component 항목·안에 쥔 부착 기록, Actor 삭제의 기록된 떼기(UE `UWorld::DestroyActor`), Component 삭제의 UE 승격(`DestroyComponent(true)` 비루트 경로), 루트·선언 subobject `Unsupported`, c2 부착 검사 없앰 |
 | 15 | 2026-12-07 | ST4c3c c2 재검토(17.11절): `ReserveStructural(steps)` 확보 풀·확보 기록의 진입 검사 생략·`CancelReservation`, hook이 닫은 Transaction의 `RevertCut`, 확보 기록 실패 Fatal 없앰(Spawn 파괴·삭제 되살리기와 `RevertCut`), 같은 Level 뒤 항목 건너뜀, 잃은 루트 `lost`, 코어 `CheckCollectSafepoint`(이름 바꿈)·증분 cycle 닫기, 끊기 뒤 hook 편집 Warning, `RefreshAllPins`·`StructuralStep::RefreshPins`, 바꾼 것 없는 성공은 쓴 것이 아님 |

@@ -123,8 +123,9 @@ bool GalleryMaterials::FindCookedRoot(StringView override, String& root) noexcep
 Result<void> GalleryMaterials::Load(ModuleLoader& modules, StringView root,
                                     UiRenderer& renderer) noexcept {
     auto fail = [this](StringView step, ErrorCode error) noexcept {
-        Log::Error(LogUiDemo, "Gallery UI materials could not load ({Step}: {Error}); re-cook "
-                              "Programs/UiDemo/GalleryContent",
+        Log::Error(LogUiDemo,
+                   "Gallery UI materials could not load ({Step}: {Error}); re-cook "
+                   "Programs/UiDemo/GalleryContent",
                    step, ErrorCodeName(error));
         Release();
         return Result<void>::Failure(error);
@@ -288,6 +289,11 @@ Result<SharedPtr<MaterialBrush>> GalleryMaterials::MakeBrush(GalleryMaterial whi
     }
 
     return MaterialBrush::TryCreate(*renderer_, desc, allocator_);
+}
+
+const Material* GalleryMaterials::Find(GalleryMaterial which) const noexcept {
+    return loaded_ && which < GalleryMaterial::Count ? materials_[static_cast<uint32>(which)]
+                                                     : nullptr;
 }
 
 NamePool* GalleryMaterials::Names() noexcept {

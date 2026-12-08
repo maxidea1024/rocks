@@ -24,6 +24,7 @@
 namespace rocks {
 
 class ObjectRegistry;
+class TypeLease;
 class TypeRegistry;
 struct ObjectAccessContext;
 
@@ -54,6 +55,16 @@ struct EntityRemapCallbacks {
 // 값이 빈 Guid·대응표 안 from 또는 to 겹침 InvalidArgument(그때는 아무것도 바꾸지 않는다), 경로
 // 읽기·쓰기 오류(ReadOnly SoftEntityId 필드 Unsupported 등 — 그때까지 바꾼 값은 되돌리지 않는다:
 // 호출자는 버릴 사본에서 부른다), callback 오류, 할당 실패.
+// type(클래스) 값 안에 SoftEntityId 값이 있을 수 있는지다(RemapEntities가 고치는 위치와 같은 범위 —
+// 필드·struct 멤버·배열·StaticArray·Map 값·Optional 안, 경로 깊이 한도까지). InstancedStruct 필드는
+// 내용 타입이 값마다 달라 참이다. 거짓이면 그 타입 객체에 RemapEntities가 고칠 값이 없다 —
+// 프리팹 원형이 해석 때 한 번 판정해 spawn마다 다시 매기기를 건너뛴다(Docs/Design/Prefab 12.4절).
+// 할당하지 않는다. 어느 스레드에서나 부른다(lease가 사는 동안).
+//
+// 사용 예:
+//   const bool remap = MayHoldSoftEntityIds(lease);
+ROCKS_WORLD_API bool MayHoldSoftEntityIds(const TypeLease& type) noexcept;
+
 ROCKS_WORLD_API Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
                                            const ObjectAccessContext& access,
                                            Span<const ObjectHandle> nodes,

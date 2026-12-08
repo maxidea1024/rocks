@@ -220,6 +220,27 @@ public:
     // Transform을 유지한다). SnapToTarget은 InvalidArgument다(UE EDetachmentRule에 없다).
     Result<void> Detach(AttachmentRule rule) noexcept;
 
+    // 기록한 부착 상태를 그대로 되쓴다(에디터 undo·redo와 그 되돌리기 — Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.7절). parent(null이면 뗀다)의 socket에 붙이고 상대 Transform을
+    // relative로, parent 자식 목록 안 자리를 index(끝을 넘으면 끝)로 둔다. 생성 setter를 지나지
+    // 않아 편집 통지(값 기록)가 없다 — UE 트랜잭션 직렬화가 AttachParent·AttachChildren·
+    // RelativeLocation을 되쓰는 것과 같다. Mobility 검사를 하지 않는다(기록한 상태다).
+    // 오류: World 장부 밖·자기 자신·순환·깊이 초과·무효 relative는 InvalidArgument, 부모가
+    // SceneComponent가 아니면 TypeMismatch, 파괴된 부모는 StaleHandle, 할당 실패 OutOfMemory(모두
+    // 바뀌지 않는다).
+    //
+    // 사용 예(부착 기록의 undo):
+    //   world.With<SceneComponent>(child, [&](SceneComponent& scene) noexcept {
+    //       return scene.RestoreAttachment(before.parent, before.socket, before.relative,
+    //                                      before.index);
+    //   });
+    Result<void> RestoreAttachment(ObjectHandle parent, StringView socket,
+                                   const Transform& relative, usize index) noexcept;
+
+    // 자식 목록 안 child를 index 자리로 옮긴다(끝을 넘으면 끝 — UE AttachChildren.Remove·Insert,
+    // Component 삭제의 승격). 자식이 아니면 InvalidArgument다(바뀌지 않는다).
+    Result<void> ReorderChild(ObjectHandle child, usize index) noexcept;
+
     // 부착한 socket 이름이다(없으면 빈 값).
     StringView AttachSocketName() const noexcept {
         return attachSocket_.View();

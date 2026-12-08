@@ -4,7 +4,7 @@
 
 ## 12. PF3 구현 명세
 
-기준일 2026-12-07(개정 3, PF3b 리뷰 반영 — 12.10절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
+기준일 2026-12-08(개정 5, PF3d 편집 열기 — 12.10절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
 
 ### 12.1 범위
 
@@ -40,6 +40,7 @@ struct ActorAdoptOptions {
     ActorAdoptList list = ActorAdoptList::Spawned;
     Span<const Guid> entityIds;         // Actor마다 Entity ID(0이 아님·유일 — 저장 값 entityGuid도 이 값)
     Span<const ActorAdoptGroup> groups; // 구간 합 = Actor 수
+    ActorAdoptFailure* failureCause = nullptr;  // 선택 — 실패 세부 원인(BakeNotRepresentable = 구움 shear)
 };
 
 struct ActorAdoption {
@@ -165,7 +166,7 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
   4. 편입: Entity ID(12.4절)를 root 순서로 만들고 장부 계수를 미리 올린 뒤 `world.AdoptActors(held, {level, Spawned, entityIds, group{transform, attachParent, owner, instigator, ledgerEntry}})`. 장부 항목은 2와 3 사이에 확보하고(새 항목이면 lease 사본) 편입 실패면 미리 올린 계수를 내린다.
   5. 결과: 구간 실패면 `InvalidArgument`(SpawnActor의 OnAwake 실패처럼 원인은 hook 로그에 있다). 성공이면 `PrefabSpawnResult`.
 - root는 원형 `Roots()`(Outer 없는 노드 — 모두 Actor다. Actor가 아닌 root가 있으면 편입이 `TypeMismatch` — 원형은 저장이 Actor root만 받으므로 손상이다).
-- **SpawnPrefabBatch**: 인스턴스마다 Stage 하나(같은 원형 byte)를 한 transaction에 올린다(인스턴스마다 Validate한다 — 같은 byte의 재검증 비용은 PF3e에서 재고 크면 묶음당 한 번 검증을 검토한다). 노드 합이 `MaxPrefabInstanceNodes`(65536 — PF3c에서 `PrefabLimits.h`에 정의)를 넘지 않게 묶음을 나눠 묶음마다 Commit·편입 한 번이다(GC 정지 구간 상한 — 3.9절). `out`은 비운 뒤 인스턴스 순서로 채운다. 한 묶음의 Validate·Commit 실패는 그 묶음까지 만든 앞 묶음을 남기고 오류를 돌려준다(앞 묶음은 이미 공개됐다 — `out`에 남는다). 구간 실패는 오류가 아니라 그 인스턴스의 결과가 빈 `actors`다(일괄 생성 하나의 OnAwake 실패가 나머지를 지우지 않게). 인자 검사(1)는 모든 인스턴스를 먼저 본다(params 안 instanceGuid 중복도 `InvalidArgument`). 앞 묶음의 hook이 뒤 묶음의 전제(Level·owner·attachParent)를 파괴할 수 있다 — 그러면 뒤 묶음의 편입이 `StaleHandle`·`Destroyed`로 실패하고 앞 묶음 결과를 `out`에 둔 채 그 오류를 돌려준다(부분 성공 — 호출자는 `out` 크기로 안다). `params`가 비면 성공·빈 `out`.
+- **SpawnPrefabBatch**: 인스턴스마다 Stage 하나(같은 원형 byte)를 한 transaction에 올린다(인스턴스마다 Validate한다 — 같은 byte의 재검증 비용은 PF3e에서 재고 크면 묶음당 한 번 검증을 검토한다). 노드 합이 `MaxPrefabInstanceNodes`(65536 — PF3c에서 `PrefabLimits.h`에 정의)를 넘지 않게 묶음을 나눠 묶음마다 Commit 한 번이다(GC 정지 구간 상한 — 3.9절). 편입(`AdoptActors`)은 인스턴스마다 한 번이다(인스턴스 하나가 hook 구간 하나 — 장부 계수는 묶음 전체를 편입 전에 올린다). `out`은 비운 뒤 인스턴스 순서로 채운다. 한 묶음의 Validate·Commit 실패는 그 묶음까지 만든 앞 묶음을 남기고 오류를 돌려준다(앞 묶음은 이미 공개됐다 — `out`에 남는다). 구간 실패는 오류가 아니라 그 인스턴스의 결과가 빈 `actors`다(일괄 생성 하나의 OnAwake 실패가 나머지를 지우지 않게). 인자 검사(1)는 모든 인스턴스를 먼저 본다(params 안 instanceGuid 중복도 `InvalidArgument`). 앞 인스턴스의 hook이 뒤 인스턴스(같은 묶음이든 뒤 묶음이든)의 전제(Level·owner·attachParent)를 파괴할 수 있다 — 그러면 그 인스턴스의 편입이 `StaleHandle`·`Destroyed`로 실패하고, 그 인스턴스와 같은 묶음의 남은 인스턴스는 편입 전 정리(`DiscardUnadopted`)·계수 되돌리기를 거쳐, 앞 인스턴스 결과를 `out`에 둔 채 그 오류를 돌려준다(부분 성공 — 호출자는 `out` 크기로 안다). `params`가 비면 성공·빈 `out`.
 
 ### 12.6 Transform·부착(구움 — 추적하지 않는 spawn)
 
@@ -178,9 +179,32 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
 
 ### 12.7 편집 World로 열기(PF3d)
 
-- `OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&, ObjectHandle level, PrefabEditSession& out)`(PrefabEditor 모듈): 편집 World(`WorldKind::Editor`)에 `SpawnPrefabArchetype`과 같은 길로 펼치되 `ActorAdoptList::Placed`·Transform 없음·instanceGuid 빈 값 대신 **Entity ID = 저장 값 `entityGuid`**(편집 World의 프리팹 열기는 원형 하나만 담으므로 겹치지 않고, 저장이 entityGuid를 NodeGuid로 다시 쓴다 — 11.4절). 편집 World는 게임 hook을 부르지 않는다(지금 `FinishSpawning`의 편집 World 모드 — 3.13절).
-- `PrefabEditSession`: 노드 대응표(handle → NodeGuid — Actor·선언 subobject가 아닌 노드만, 열 때 `nodes`와 원형 `NodeInfo()`로 채움)와 `Guids()`(`PrefabNodeGuids` — `SavePrefab`에 넘긴다). 대응표에 없는 노드(편집 중 더한 Component)는 처음 물을 때 무작위 NodeGuid를 발급해 기억한다(결정적 — 같은 노드에 같은 값, 11.4절 콜백 계약). `Forget(handle)`은 지운 노드를 뺀다(필수는 아니다 — handle은 재사용될 때 generation이 다르다). undo할 수 있는 삭제에서는 부르지 않는다(구조 복원이 같은 handle로 되살리므로 지우면 undo 뒤 새 NodeGuid가 붙는다).
-- 장부: 편집 World도 `PrefabWorld`(편집기 형태)를 쓴다. 장부 항목은 lease가 비었다.
+```cpp
+// Prefab 모듈 — 편집 열기 길(SpawnPrefabArchetype과 같은 해석·편입, 아래 차이).
+Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld&, const SharedPtr<const PrefabArchetype>&,
+                                               ObjectHandle level, Span<ObjectHandle> nodes,
+                                               AssetDiagnostic* failure = nullptr) noexcept;
+
+// PrefabEditor 모듈.
+class PrefabEditSession {
+public:
+    explicit PrefabEditSession(Allocator&) noexcept;
+    AssetId Asset() const noexcept;
+    Span<const ObjectHandle> Actors() const noexcept;      // 연 Actor(원형 root 순서) — SavePrefab의 roots
+    Result<Guid> NodeGuid(ObjectHandle node) noexcept;     // 대응표 조회, 없으면 발급해 기억
+    PrefabNodeGuids Guids() noexcept;                      // SavePrefab에 넘긴다(NodeGuid 콜백)
+    void Forget(ObjectHandle node) noexcept;
+    usize NodeCount() const noexcept;                      // 대응표 항목 수
+    void Clear() noexcept;                                 // 비운다(열기 전 상태)
+};
+Result<void> OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&,
+                                  ObjectHandle level, PrefabEditSession& out,
+                                  AssetDiagnostic* failure = nullptr) noexcept;
+```
+
+- `PlacePrefabArchetype`(Prefab 모듈 — 편입 옵션이 World 쪽이라 Prefab이 연다): 편집 World(`WorldKind::Editor`)에 `SpawnPrefabArchetype`과 같은 길로 펼치되 다음이 다르다. 목록 `ActorAdoptList::Placed`(영속 actors — 저장되는 편집 대상), Transform·부착·owner 없음, **Entity ID = 저장 값 `entityGuid`**(= Actor NodeGuid — 편집 World의 프리팹 열기는 원형 하나만 담으므로 겹치지 않고, 저장이 entityGuid를 NodeGuid로 다시 쓴다 — 11.4절), 원형 안 `SoftEntityId`를 다시 매기지 않는다(이미 NodeGuid = entityGuid라 그대로 맞다), `skippedFlags` 0(열기는 복제가 아니라 로드다 — 복제 제외 필드도 저장 값을 되살려 다시 저장해도 잃지 않는다), `keepUnresolvedEventBindings` 켬(함수를 못 찾은 이벤트 바인딩을 남겨 다시 저장해도 잃지 않는다 — ObjectGraph ED24, 레벨·프리팹 편집기 열기와 같다), 결과 instanceGuid는 비었다. 편집 World 하나에 프리팹 하나를 연다는 전제다(Entity ID가 원형 NodeGuid라 같은 원형이나 NodeGuid를 복사한 원형을 함께 열 수 없다 — 둘째는 `AlreadyExists`). 생성 출처는 `PrefabNode`(12.3절). 장부는 편집기 형태 `PrefabWorld`의 원형 항목이다(lease 빈 칸). 편집 World는 게임 hook을 부르지 않는다(`AdoptActors`의 편집 World 모드 — 3.13절). 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 편집 World가 아니거나 `PrefabWorld` 구성이 Editor가 아님 Unsupported(해석 전 — Cooked 해석은 EditorOnly 필드를 빼서 다시 저장하면 잃는다), 같은 Entity ID가 이미 World에 있음 AlreadyExists, 그 밖은 `SpawnPrefabArchetype`과 같다. 한계: 저장 스키마가 지금보다 새 원형은 해석이 읽기 전용을 거부하므로 열 수 없다(레벨 편집 열기의 읽기 전용 열기와 다르다 — 필요해지면 해석 없는 열기 길을 따로 정한다).
+- `OpenPrefabForEditing`(PrefabEditor): `out`을 비우고 `PlacePrefabArchetype`(nodes = 원형 노드 수)으로 연 뒤, 선언 subobject가 아니고 root가 아닌 노드(`PrefabNodeKind::Object`이고 원형 root가 아님 — World 본문에서 root ⇔ Actor라 저장이 NodeGuid를 묻는 노드와 같다)의 handle → 원형 `NodeInfo()[i].node`를 대응표에 넣고 Actor handle(원형 root 순서)과 AssetId를 기억한다. 대응표·Actor 목록 용량은 펼치기 전에 확보한다(편입 뒤 실패 경로가 없다). 실패하면 `out`은 빈 채고 World에 남는 것이 없다. `Actors()`는 열 때 값으로 고정된다(PF3d 한계 — 편집 중 Actor를 더하거나 지웠으면 저장할 때 Level 영속 actors에서 roots를 다시 모은다).
+- `PrefabEditSession`: 노드 대응표(handle → NodeGuid — Actor·선언 subobject는 넣지 않는다: Actor는 entityGuid, 선언 subobject는 소유 노드에서 파생되므로 저장이 묻지 않는다). 대응표에 없는 노드(편집 중 더한 Component)는 처음 물을 때 무작위 NodeGuid를 발급해 기억한다(결정적 — 같은 노드에 같은 값, 11.4절 콜백 계약). `Forget(handle)`은 지운 노드를 뺀다(필수는 아니다 — handle은 재사용될 때 generation이 다르다). undo할 수 있는 삭제에서는 부르지 않는다(구조 복원이 같은 handle로 되살리므로 지우면 undo 뒤 새 NodeGuid가 붙는다). 세션은 World·PrefabWorld와 수명이 묶이지 않는다(handle만 쥔다 — 닫기는 호출자가 Actor를 파괴하고 세션을 버린다).
 
 ### 12.8 오류·진단
 
@@ -188,7 +212,7 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
 |---|---|---|
 | `tracked = true` | Unsupported | 없음(PF5 전 — `PrefabNodeLookupUntracked`는 3.11절대로 추적하지 않는 인스턴스의 노드 조회 몫이다) |
 | `overrides` null 아님 | Unsupported | 없음(PF4 전) |
-| 구움 shear | Unsupported | `PrefabTransformShear` |
+| 구움 shear | Unsupported | `PrefabTransformShear`(편입의 세부 원인 `ActorAdoptFailure::BakeNotRepresentable`로만 — 같은 `Unsupported`인 EditorOnly Component 거부 등은 진단 없음) |
 | 같은 instanceGuid 두 번 | AlreadyExists | 없음 |
 | 원형 조회 실패 | 그 오류 | 그 진단(11.5절) |
 | 본문 해석·Commit 실패 | 그 오류 | `CorruptPackage`(본문 손상)·없음 |
@@ -202,7 +226,7 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
 | lease 사본·장부 할당 실패 | 그 오류(OutOfMemory 등) | 없음 |
 
 - 새 진단 코드는 `AssetDiagnosticCode`에 `PrefabTransformShear`를 더한다(이름은 3.11절 그대로 — `PrefabNodeLookupUntracked`는 PF5).
-- 로그는 영어다. spawn 실패의 Error 로그는 남기지 않는다(오류를 돌려주는 API — 호출자가 판단). 장부 묶기 해제 실패 같은 계약 위반만 Fatal이다.
+- 로그는 영어다. spawn 실패는 오류를 돌려주는 API라 호출자가 판단하지만, 오류 코드만으로 원인을 찾기 어려운 실패(같은 instanceGuid 두 번, 원형 구성 ≠ `PrefabWorld` 구성, 구움 shear)는 Error 로그를 하나 남긴다(조용한 실패 금지). 장부 계약 위반(센 것보다 많이 내림·세지 않는 칸 통지)은 Error 로그, 장부 묶기 해제 실패와 spawn 중(hook 안 포함) `PrefabWorld` 소멸은 Fatal이다.
 
 ### 12.9 단계·시험
 
@@ -211,17 +235,20 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
 | PF3a | Level `spawnedActors`, `ActorRecord::spawnedList`·장부 칸, `AdoptActors`·`ActorAdoptGroup`·구간 hook·구움·외부 부착, `PrepareActorCluster`, 장부 묶기·통지, `FinishSpawning` 두 단계, `DestroyLevel`·`ReleaseLevel`·`LevelMembershipMap`·`AdoptLevel` 검사 | `World_AdoptActorsIntoSpawnedList`(목록·위치·떼기·저장 값 entityGuid·`MakeEntityRef` 왕복), `World_AdoptActorsCrossGroupAttachRejected`, `World_LevelMembershipClassifiesExpandedPrefab`, `World_ActorLedgerUnbindClearsEntries`, `World_AdoptActorsGroupAwakeFailureDestroysGroup`, `World_AdoptActorsInsideHook`, `World_AdoptActorsRejectsWithoutChange`(Entity ID 겹침·0, 장부 미묶음, 잘못된 부모·owner, shear, Static 부모 규칙), `World_AdoptActorsBakesTransformAndAttaches`, `World_AdoptActorsJoinsLevelCluster`, `World_ActorLedgerReleasedOnRecordRemoval`(Spawn 실패·구간 실패·Shutdown 포함), `World_DestroyLevelDestroysSpawnedActors`, `World_AdoptActorsPlacedOnlyInEditor` |
 | PF3b | `skippedFlags`·`judged`(원형의 판정 사본 `Judged()`), CommitWorldBody 나누기, `ObjectOrigin::PrefabNode`·`SetCreationOrigin`, `World::DiscardUnadopted` | `WorldBody_StagesSeveralBodiesInOneCommit`, `WorldBody_JudgedSkipsTableCheck`, `WorldBody_SkippedFlagsKeepConstructorValues`, `ConstructionContext_CreationOriginMarksCreatedObjects` |
 | PF3c | `PrefabWorld`·`PrefabUsage`, `SpawnPrefab`·`SpawnPrefabBatch`·`SpawnPrefabArchetype`, `DerivePrefabEntityId`, 진단 둘 | 5.3절 PF3 목록(아래 대응) |
-| PF3d | `OpenPrefabForEditing`·`PrefabEditSession` | `PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids`(열고 Component 하나 더해 저장 — Actor·Component NodeGuid 유지, 새 Component만 새 NodeGuid, 다시 열면 같은 대응), `PrefabEditSession_NoGameHooks` |
+| PF3d | `OpenPrefabForEditing`·`PrefabEditSession` | `PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids`(열고 Component 하나 더해 저장 — Actor·Component NodeGuid 유지, 새 Component만 새 NodeGuid, 다시 열면 같은 대응), `PrefabEditSession_NoGameHooks`(두 번 열기 `AlreadyExists`·게임 World `Unsupported` 포함), `PrefabEditSession_KeepsDuplicateTransientValues`(열기는 로드 — `PrefabEditor/Tests/PrefabEditingTests.cpp`) |
 | PF3e | 벤치(3.9절 비용 목표) | `PrefabBench`(Programs — 노드 16개 1만 회, 노드 4096개 1회, 같은 수 직접 SpawnActor·AddComponent 대조, 1M 객체 누적 뒤 증분 GC 한 cycle 표식 시간) |
 
-5.3절 PF3 시험 대응(PF3c — `Engine/Source/Runtime/Prefab/Tests/PrefabSpawnTests.cpp`):
+5.3절 PF3 시험 대응(PF3c — lease 없는 길 `Engine/Source/Runtime/Prefab/Tests/PrefabSpawnTests.cpp`, lease 길 `Engine/Source/Developer/PrefabEditor/Tests/PrefabSpawnLeaseTests.cpp`. 프리팹 쿠킹은 PF8 전까지 `Unsupported`라 lease 길 시험은 PrefabAsset 쿠킹 패키지를 직접 쓴다 — `LoaderNode.cookedPackage`, 편집기 구성):
 
-- `SpawnPrefab_GraphMatchesArchetype`(노드 타입·값·Outer·이름·선언 subobject), `SpawnPrefab_InternalReferencesPointToNewObjects`, `SpawnPrefab_TwiceHasNoNameConflict`, `SpawnPrefab_TwoInstancesShareNoObjects`, `SpawnPrefab_ExpandedActorsInTransientList`(`actors` 아님·Level 저장에 안 나옴), `SpawnPrefab_BakedRootTransformChildTimesParent`, `SpawnPrefab_ShearFailsWithoutLeftovers`, `SpawnPrefab_AttachParentComposition`, `SpawnPrefab_AwakeFailureDestroysWholeBatch`, `SpawnPrefab_LeaseReleasedWhenLastActorDies`, `SpawnPrefab_CacheHoldsNoLeaseAndDropsOnDiscard`(spawn이 쥔 lease가 상주를 붙잡고, 마지막 Actor가 사라진 뒤 Discard 통지가 캐시 항목을 버림), `SpawnPrefab_UntrackedLeavesNoInstanceRecord`(장부 항목 하나·Actor 칸만), `SpawnPrefab_JoinsLevelCluster`, `SpawnPrefabBatch_OneCommitPerBatch`(묶음 나누기 포함).
-- 5.3절에 없던 것: `SpawnPrefab_DuplicateTransientFieldsKeepConstructorValues`(3.3절 7항), `SpawnPrefab_DerivedEntityIdsAreDeterministic`(같은 instanceGuid는 다른 World에서 같은 ID, 같은 World 두 번 `AlreadyExists`), `SpawnPrefab_InternalSoftEntityIdResolves`, `SpawnPrefab_MakeEntityRefRoundTrip`, `SpawnPrefab_NestedSameArchetypeFailureKeepsLedger`, `SpawnPrefab_ConfigurationMismatchRejected`, `SpawnPrefab_FailureLeavesNoClusterMembers`(GC 뒤), `PrefabWorld_DestroyedBeforeActorsReleasesLeases`(뒤 레코드 제거에 통지 없음), `PrefabWorld_OwnedBySubsystemShutsDown`, `SpawnPrefabBatch_HookInvalidatesLaterChunk`, `SpawnPrefab_RejectsTrackedAndOverrides`, `SpawnPrefab_InsideHook`.
+- `SpawnPrefab_GraphMatchesArchetype`(노드 수·생성 출처·Outer·선언 subobject·내부 참조 — 5.3절 `SpawnPrefab_InternalReferencesPointToNewObjects`를 합쳤다), `SpawnPrefab_TwoInstancesShareNoObjects`(`SpawnPrefab_TwiceHasNoNameConflict`를 합쳤다 — 같은 Level에 두 번), `SpawnPrefab_ExpandedActorsInTransientList`(`actors` 아님), `SpawnPrefab_BakedRootTransformChildTimesParent`, `SpawnPrefab_ShearFailsWithoutLeftovers`(장부 항목·Level 목록·World 장부·노드 대응표가 비어 있음 — 5.3절 밖 `SpawnPrefab_FailureLeavesNoClusterMembers`를 대신한다: 편입 전 정리 `DiscardUnadopted`가 만든 객체를 회수함은 `World_DiscardUnadoptedReleasesSubtree`가 본다), `SpawnPrefab_EditorOnlyRejectionIsNotShear`(같은 `Unsupported`인 EditorOnly 거부는 shear 진단 아님), `SpawnPrefab_AttachParentComposition`, `SpawnPrefab_AwakeFailureDestroysWholeBatch`, `SpawnPrefab_LeaseReleasedWhenLastActorDies`(`SpawnPrefab_CacheHoldsNoLeaseAndDropsOnDiscard`를 합쳤다 — 호출자 lease를 놓아도 장부 lease가 상주를 붙잡고, 마지막 Actor가 사라진 뒤 Pump가 Discard하며 통지가 캐시 항목을 버림), `SpawnPrefab_UntrackedLeavesNoInstanceRecord`(장부 항목 하나·Actor 칸만), `SpawnPrefab_JoinsLevelCluster`, `SpawnPrefabBatch_HookInvalidatesLaterChunk`(5.3절 `SpawnPrefabBatch_OneCommitPerBatch`를 합쳤다 — 노드 4096개 원형 17개가 묶음 둘(16+1)로 나뉨을 첫 깨우기의 장부 계수로 확인하고, 첫 묶음 마지막 hook이 owner를 파괴하면 앞 묶음 결과 16개를 둔 채 실패).
+- 5.3절에 없던 것: `SpawnPrefab_DuplicateTransientFieldsKeepConstructorValues`(3.3절 7항), `SpawnPrefab_DerivedEntityIdsAreDeterministic`(결정적 값·저장 값 entityGuid, 같은 World 두 번 `AlreadyExists`, 빈 instanceGuid 발급), `SpawnPrefab_InternalSoftEntityIdResolves`(`MakeEntityRef` 왕복을 합쳤다), `SpawnPrefab_NestedSameArchetypeFailureKeepsLedger`, `SpawnPrefab_ConfigurationMismatchRejected`, `SpawnPrefab_RejectsTrackedAndOverrides`(무효 Transform·빈 원형·nodes 길이·편집기 형태 lease spawn·두 번째 `PrefabWorld::Create` 포함), `SpawnPrefab_InsideHook`, `PrefabWorld_DestroyedBeforeActorsReleasesLedger`(lease 없는 길 — 뒤 레코드 제거에 통지 없음), `PrefabWorld_DestroyedBeforeActorsReleasesLeases`(lease 길 — 단위 Discard), `PrefabWorld_DestroyedAfterWorldShutdown`(WorldSubsystem 소유 순서 — 5.3절 밖 `PrefabWorld_OwnedBySubsystemShutsDown`을 대신한다: Subsystem은 Deinitialize에서 없애므로 같은 순서다), `SpawnPrefab_NonPrefabLeaseTypeMismatch`, `SpawnPrefabBatch_SpawnsEachInstance`, `SpawnPrefabBatch_HookFailureEmptiesThatInstance`, `SpawnPrefab_FillsLeaseOfArchetypeEntry`(lease 없는 spawn이 만든 항목에 lease 사본을 채움).
+- 시험 대상 `PrefabHookActor`(WorldTestFixtures): 건 hook을 OnAwake마다 먼저 부르고 `failAwake`면 실패한다(hook 안 spawn·인스턴스 하나만 실패).
 - `SpawnPrefab_CrossGraphStrongAndWeakReferences`는 그래프 사이 참조(PF6)라 PF6으로 옮긴다(PF3 원형은 부분 그래프 하나다).
 
 ### 12.10 개정 기록
 
+- 개정 5(2026-12-08): PF3d 구현 단위 — 편집 열기 길 `PlacePrefabArchetype`(Prefab 모듈 — Placed·Entity ID = 저장 값 entityGuid·다시 매기기 없음·`skippedFlags` 0), `PrefabEditSession` API(`Actors`·`NodeGuid`·`Guids`·`Forget`·`NodeCount`·`Clear`), `OpenPrefabForEditing`의 대응표 규칙(Object 종류이고 root가 아닌 노드 — root ⇔ Actor). 리뷰 반영: `keepUnresolvedEventBindings`, 편집 World·Editor 구성 검사를 해석 전에, 용량을 편입 전에 확보, 중립 로그 문구, `Actors()` 고정 한계, 읽기 전용 한계.
+- 개정 4(2026-12-08): PF3c 구현 반영과 코드 리뷰 반영(결과 목록 용량을 편입 전에 확보해 편입 뒤 실패 경로 없앰, lease 없는 spawn이 만든 장부 항목에 뒤 lease spawn이 사본을 채움, shear 진단은 `ActorAdoptOptions::failureCause`로만, 노드 대응표는 편입 성공 뒤, spawn 중 소멸 Fatal, 로그 규칙 12.8절) — 일괄 spawn은 묶음마다 Commit 한 번·인스턴스마다 편입(부분 성공은 같은 묶음 안 뒤 인스턴스에도 적용), 시험 대응표(합친 시험·lease 길 파일·손으로 쓴 쿠킹 패키지), 묶음 편입의 Component 타입 규칙 검사를 Actor마다 한 번으로(World `CheckActorComponentRules` — Component마다 `CheckComponentRules`를 부르던 O(n^2)가 Component 4096개 Actor 편입에 인스턴스당 약 10초였다, 측정 뒤 수 ms).
 - 개정 3(2026-12-07): PF3b 코드 리뷰 반영 — Stage·prepare 실패의 transaction 고정, `skippedFlags` 겹침은 Begin `InvalidArgument`, 판정 구성 대조·건너뛰기와 함께 거부, Finish 표지 순서, `DiscardUnadopted` 방어, 출처 한계와 해소 단계(PF5).
 - 개정 2(2026-12-07): 명세 리뷰 반영 — 저장 값 `entityGuid` = 파생 ID와 원형 안 `SoftEntityId` 다시 매기기, 장부 계수 미리 올리기·되돌리기 무통지, 깨우기·켜기 사이 `finishing` 유지·구간 실패 정의, 장부 풀기는 hook 안·Shutdown 뒤 허용, 소비 규칙은 부분 트리 파괴 요청, 클러스터는 Actor·Component만 가입하고 실제 소속을 적음(계약 검사 없음), 목록 붙이기 시점·되돌리기·`ReleaseLevel`, 다른 구간 부착 거부, `LevelMembershipMap`의 `ExpandedPrefab`, `AdoptLevel`의 빈 `spawnedActors` 검사, 원형 판정 사본·구성 일치, 생성 출처는 `ConstructionContext::SetCreationOrigin`, 일괄 spawn 부분 성공 의미·instanceGuid 중복, `DeriveGuid` 입력 경계·BLAKE3, 오류표 보강, P3-D1 근거 정정(WorldSubsystem 소유도 된다), `tracked` 진단 없음.
 - 개정 1(2026-12-07): 첫 작성. 결정 P3-D1(World 밖 `PrefabWorld`), P3-D2(`AdoptActors` — 구간 원자 hook·spawn 목록·장부 칸), owner·instigator는 인스턴스의 모든 Actor(3.3절의 "최상위 Actor"를 고친다 — prefab 인스턴스는 한 게임플레이 단위라 안쪽 Actor만 owner가 비면 피해 귀속·관련성 판정이 갈린다), `PrefabSpawnResult.actors`는 모든 Actor(노드 순서), 원형 판정 결과 재사용(`judged`), 여러 본문 한 Commit, `ObjectOrigin::PrefabNode`, `SpawnPrefab_CrossGraphStrongAndWeakReferences`는 PF6으로.
