@@ -86,6 +86,7 @@ private:
     static void OnEntryBegin(void* user) noexcept;
     static void OnEntryEnd(void* user) noexcept;
     static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
+    static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
     // runtime에 module을 링크하고 클래스를 등록한다.
     Result<void> Register(const sparks::BytecodeModule& module, StringBuilderBase& reason) noexcept;
 

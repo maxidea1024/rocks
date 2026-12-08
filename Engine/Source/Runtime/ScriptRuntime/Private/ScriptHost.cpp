@@ -864,15 +864,49 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
 
     // Registry에서 Alive인 객체만 살아 있다: 파괴 요청·Discard·cutoff(Unreachable)·회수·재사용·다른
     // Registry는 죽었다(Registry 접근도 Destroyed — FunctionReflection FD8). World의 파괴 지연은
-    // Registry로는 Alive라 살아 있다(B12 — IsPendingDestroy). lease를 쥐지 않는 조회다(필드 접근·
-    // ISSOME마다 불린다). 적용 시점 뒤 스크립트 관찰 참조의 null(SL 4.3절)은 EI3b2 b2b2가 대기·전달
-    // 장부와 판정을 나눠 더한다.
+    // Registry로는 Alive라 살아 있다(VM 장부가 쓴다 — 스크립트 관찰은 IsVisible). lease를 쥐지 않는
+    // 조회다.
     auto lifecycle = registry_->InspectLifecycle(access_, FromVm(handle));
     return lifecycle && lifecycle.Value() == ObjectLifecycle::Alive;
 }
 
+bool ScriptHost::IsPendingDestroy(uint64 handle) noexcept {
+    return handle != 0 && IsPendingDestroy(FromVm(handle));
+}
+
+bool ScriptHost::IsVisible(uint64 handle, uint64 viewer) noexcept {
+    // 스크립트 관찰(SL 4.3절 — ScriptRuntime 12장 15절 b2-D7): 파괴 대기는 null이고, 파괴 대기인
+    // viewer(정리 hook의 self)와 같은 수명 묶음만 보인다. 필드 접근·ISSOME마다 불린다(World 조회는
+    // 파괴 대기가 없으면 레코드를 보지 않는다).
+    if (!IsAlive(handle)) {
+        return false;
+    }
+
+    const ObjectHandle object = FromVm(handle);
+    return !IsPendingDestroy(object) || SharesPendingBundle(object, viewer);
+}
+
 bool ScriptHost::IsPendingDestroy(ObjectHandle object) const noexcept {
     return pendingQuery_ != nullptr && pendingQuery_(pendingContext_, object);
+}
+
+bool ScriptHost::SharesPendingBundle(ObjectHandle object, uint64 other) noexcept {
+    if (other == 0) {
+        return false;
+    }
+
+    const ObjectHandle peer = FromVm(other);
+    if (peer == object) {
+        return true; // 파괴 대기인 자기 자신
+    }
+
+    if (bundleQuery_ == nullptr || !IsPendingDestroy(peer)) {
+        return false;
+    }
+
+    // 묶음이 null인 객체(World 밖)는 자기 자신만 같은 묶음이다(null끼리 같다고 보지 않는다).
+    const ObjectHandle bundle = bundleQuery_(bundleContext_, object);
+    return !bundle.IsNull() && bundle == bundleQuery_(bundleContext_, peer);
 }
 
 void ScriptHost::ReleaseHeld(uint64) noexcept {
@@ -966,6 +1000,7 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 }
 
 sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object) noexcept {
+    ObserveScope observe(*this, call);
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
         return sparks::VmFaultKind::ContractViolation;
@@ -1099,6 +1134,7 @@ sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Bindi
 }
 
 sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
+    ObserveScope observe(*this, call);
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeFunction) {
         return sparks::VmFaultKind::ContractViolation;
@@ -1738,11 +1774,11 @@ bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, W
             return false;
         }
 
-        // 죽은 handle은 null로 읽힌다(VM 계약 — 생존은 쓸 때 판정, SparksVm 6.2절). non-null을
-        // 요구하는 대상(Required)만 엔진이 거부한다.
+        // 죽은·숨은 handle은 null로 읽힌다(VM 계약 — 생존은 쓸 때 관찰 문맥으로 판정, SparksVm
+        // 6.2절·b2-D7). non-null을 요구하는 대상(Required)만 엔진이 거부한다.
         {
             const uint64 value = call.Refs()[cursor.ref++];
-            out.reference = value != 0 && IsAlive(value) ? FromVm(value) : ObjectHandle{};
+            out.reference = value != 0 && Observable(value) ? FromVm(value) : ObjectHandle{};
         }
         return true;
     case BufBank: {

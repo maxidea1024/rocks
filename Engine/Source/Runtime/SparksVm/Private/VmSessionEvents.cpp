@@ -667,7 +667,7 @@ Result<void> VmSession::Drain() noexcept {
                 // 한 handler에만(경로 원천 — SL 5.3절): 그 instance가 그대로 활성일 때 한 번.
                 if (targetDone || item.target >= instances_.Size() ||
                     !instances_[item.target].attached || !instances_[item.target].enabled ||
-                    instances_[item.target].pendingDestroy ||
+                    InstancePending(item.target) ||
                     instances_[item.target].serial != item.targetSerial) {
                     break;
                 }
@@ -693,11 +693,12 @@ Result<void> VmSession::Drain() noexcept {
                 uint32 waitChosen = NoBytecodeIndex;
                 for (uint32 at = 0; at < waits_.Size(); ++at) {
                     const Wait& wait = waits_[at];
-                    const bool pending = wait.instance < instances_.Size() &&
-                                         instances_[wait.instance].pendingDestroy;
+                    // 대기 주인이 파괴 대기면 받지 않는다(host 판정은 일치한 대기에만 묻는다 —
+                    // b2-D7).
                     if (wait.used && wait.kind == WaitKind::Event && !wait.done &&
-                        !wait.cancelled && !pending && wait.publisher == item.publisher &&
+                        !wait.cancelled && wait.publisher == item.publisher &&
                         wait.key == item.key && wait.afterSequence < item.sequence &&
+                        !(wait.instance < instances_.Size() && InstancePending(wait.instance)) &&
                         wait.connectionOrder > lastOrder &&
                         (chosen == connections_.Size() ||
                          wait.connectionOrder < connections_[chosen].order) &&
@@ -731,7 +732,7 @@ Result<void> VmSession::Drain() noexcept {
 
                 connection = connections_[chosen];
                 lastOrder = connection.order;
-                if (instances_[connection.subscriber].pendingDestroy ||
+                if (InstancePending(connection.subscriber) ||
                     instances_[connection.subscriber].isolated) {
                     continue; // 파괴 적용됨: 새 전달 없음(SparksRuntime 2.6절)
                 }
