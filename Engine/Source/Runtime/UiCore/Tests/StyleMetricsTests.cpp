@@ -160,7 +160,19 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<ComboBoxStyle>("ComboBox") == DefaultComboBoxStyle());
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
           DefaultDarkNumericEntrySpinBoxStyle());
-    CHECK(*core.Find<ColorPickerStyle>("ColorPicker") == DefaultColorPickerStyle());
+    CHECK(*core.Find<ColorPickerStyle>(ColorPickerStyleName) == DefaultColorPickerStyle());
+    // 선택기 배치 여백은 UE 값 그대로다(42.7절 UWS4a).
+    CHECK(DefaultColorPickerStyle().padding == 16.0f && DefaultColorPickerStyle().rowGap == 16.0f);
+    CHECK(DefaultColorPickerStyle().columnGap == 20.0f &&
+          DefaultColorPickerStyle().toolButtonGap == 10.0f);
+    CHECK(DefaultColorPickerStyle().previewGap == 2.0f &&
+          DefaultColorPickerStyle().itemGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().sliderGap == 8.0f &&
+          DefaultColorPickerStyle().inlineGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().themePadding == 8.0f &&
+          DefaultColorPickerStyle().sliderLabelGap == 8.0f);
+    CHECK(DefaultColorPickerStyle().previewRadius == 4.0f &&
+          DefaultColorPickerStyle().sliderBarRadius == 4.0f);
     CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
     CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
     CHECK(*core.Find<SegmentedControlStyle>(SegmentedControlStyleName) ==
@@ -351,6 +363,16 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const ActionButtonStyle* simpleAction = editor.Find<ActionButtonStyle>(SimpleButtonStyleName);
     REQUIRE(simpleAction && simpleAction->textlessButton);
     CHECK(*simpleAction->textlessButton == *core.Find<ButtonStyle>(SimpleButtonStyleName));
+
+    // 선택기 배치 여백(42.7절 UWS4a): 단계 칸은 따르고 단계 밖 20·10은 그대로다.
+    const ColorPickerStyle* picker = core.Find<ColorPickerStyle>(ColorPickerStyleName);
+    REQUIRE(picker);
+    CHECK(picker->padding == 20.0f && picker->rowGap == 20.0f && picker->previewGap == 3.0f);
+    CHECK(picker->itemGap == 10.0f && picker->sliderGap == 10.0f && picker->inlineGap == 10.0f);
+    CHECK(picker->themePadding == 10.0f && picker->sliderLabelGap == 10.0f);
+    CHECK(picker->columnGap == ColorPickerColumnGap &&
+          picker->toolButtonGap == ColorPickerToolButtonGap);
+    CHECK(picker->previewRadius == 6.0f && picker->sliderBarRadius == 6.0f);
 
     CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
     CHECK(*core.Find<float>("Radius.Control") == 6.0f);

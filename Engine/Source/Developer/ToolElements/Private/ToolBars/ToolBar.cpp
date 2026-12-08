@@ -17,6 +17,8 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogToolBar{"ToolElements.ToolBar"};
+// 스타일을 다시 지을 때 초점을 옮겨 줄 사용자다(ClippingRow 정리와 같은 사용자 0).
+constexpr uint32 ToolBarFocusUser = 0;
 // 넘침 버튼 접근 이름이다(Docs/Design/UiToolkit 32.4절).
 constexpr StringView OverflowAccessibleName = "More";
 
@@ -306,32 +308,61 @@ Result<void> ToolBar::MakeOverflowButton() noexcept {
     return set;
 }
 
-Result<void> ToolBar::RestyleBlocks() noexcept {
-    // 블록마다 온전하다 — 다시 짓지 못한 블록은 옛 요소로 남기고 다음 블록으로 간다.
-    Result<void> status = Result<void>::Success();
-    const auto note = [&status](const Result<void>& step) noexcept {
-        if (!step && status) {
-            status = Result<void>::Failure(step.Error());
-        }
-    };
-
+void ToolBar::RestyleBlocks() noexcept {
+    // 열린 메뉴(콤보·넘침)를 먼저 닫는다 — 닫기가 초점을 앵커로 돌리므로 그 뒤에 초점을 읽어 같은
+    // 자리의 새 요소로 옮긴다.
     for (usize i = 0; i < blocks_.Size(); ++i) {
-        if (blocks_[i]->kind == ToolBarBlockKind::Widget) {
-            note(RestyleWidgetCell(i));
-            continue;
-        }
-
-        // 바뀔 콤보의 열린 메뉴는 먼저 닫는다(떼어진 앵커에 메뉴가 남지 않게).
         CloseClipped(i);
-        BlockCell cell{.noIndent = cells_[i].noIndent};
-        auto element = MakeBlockElement(blocks_[i], cell);
-        note(element ? row_->ReplaceItem(i, element.Value())
-                     : Result<void>::Failure(element.Error()));
     }
 
     CloseClipped(IndexNone);
-    note(MakeOverflowButton());
-    return status;
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> focus = app ? app->GetFocus(ToolBarFocusUser) : SharedPtr<Element>{};
+    const FocusCause cause = app ? app->GetFocusCause(ToolBarFocusUser) : FocusCause{};
+    const auto keepFocus = [&](bool focused, Element& target) noexcept {
+        if (focused && app) {
+            (void)app->SetFocus(ToolBarFocusUser, target, cause);
+        }
+    };
+
+    // 블록마다 온전하다 — 다시 짓지 못한 블록은 옛 요소로 남기고 다음 블록으로 간다.
+    for (usize i = 0; i < blocks_.Size(); ++i) {
+        if (blocks_[i]->kind == ToolBarBlockKind::Widget) {
+            if (auto restyled = RestyleWidgetCell(i); !restyled) {
+                Log::Warning(LogToolBar,
+                             "Toolbar widget block {Index} could not take the new style: {Error}",
+                             i, ErrorCodeName(restyled.Error()));
+            }
+
+            continue;
+        }
+
+        Element* old = BlockElement(i);
+        const bool focused = focus && old && focus->IsWithin(*old);
+        BlockCell cell{.noIndent = cells_[i].noIndent};
+        auto element = MakeBlockElement(blocks_[i], cell);
+        auto replaced = element ? row_->ReplaceItem(i, element.Value())
+                                : Result<void>::Failure(element.Error());
+        if (!replaced) {
+            Log::Warning(LogToolBar,
+                         "Toolbar block {Index} could not be rebuilt with the new style and keeps "
+                         "its old look: {Error}",
+                         i, ErrorCodeName(replaced.Error()));
+            continue;
+        }
+
+        keepFocus(focused, *element.Value());
+    }
+
+    const bool overflowFocused = focus && overflowSlot_ && focus->IsWithin(*overflowSlot_);
+    if (auto made = MakeOverflowButton(); !made) {
+        Log::Warning(LogToolBar,
+                     "The toolbar overflow button could not be rebuilt with the new style and "
+                     "keeps its old look: {Error}",
+                     ErrorCodeName(made.Error()));
+    } else if (overflow_) {
+        keepFocus(overflowFocused, *overflow_);
+    }
 }
 
 Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
@@ -363,19 +394,59 @@ void ToolBar::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
+    // 배치 중에는 블록·메뉴·초점을 바꾸지 않는다 — 메뉴를 닫거나 블록을 떼면 지금 자식을 순회 중인
+    // 조상(팝업 층을 든 Overlay)의 자식 배열이 바뀐다. 값만 적고 다음 프레임 시작에 다시 짓는다.
     const ToolBarStyle& next =
         FindStyle<ToolBarStyle>(KindStyleName(kind_), KindDefaultStyle(kind_));
+    const bool scheduled = pendingStyle_ && restyle_;
+    if (scheduled ? next == *pendingStyle_ : next == style_) {
+        return;
+    }
+
+    pendingStyle_ = next;
+    ScheduleRestyle();
+}
+
+void ToolBar::ScheduleRestyle() noexcept {
+    if (restyle_) {
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = !app       ? SharedPtr<Element>{}
+                                    : Parent() ? Parent()->FindChild(this)
+                                               : app->GetRoot();
+    if (!app || self.Get() != this) {
+        Log::Warning(LogToolBar, "The toolbar style change could not be scheduled because the "
+                                 "toolbar is not in an application tree");
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { RunRestyle(); }));
+    if (!timer) {
+        Log::Warning(LogToolBar, "The toolbar style change could not be scheduled: {Error}",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    restyle_ = Move(timer.Value());
+}
+
+void ToolBar::RunRestyle() noexcept {
+    restyle_.Reset();
+    if (!pendingStyle_) {
+        return;
+    }
+
+    ToolBarStyle next = *pendingStyle_;
+    pendingStyle_.Reset();
     if (next == style_) {
         return;
     }
 
     style_ = next;
-    if (auto restyled = RestyleBlocks(); !restyled) {
-        Log::Warning(LogToolBar,
-                     "The toolbar theme style could not be applied to every block: {Error}",
-                     ErrorCodeName(restyled.Error()));
-    }
-
+    RestyleBlocks();
     InvalidateLayout();
     InvalidatePaint();
 }

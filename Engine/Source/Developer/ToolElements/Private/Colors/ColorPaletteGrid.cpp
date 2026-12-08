@@ -18,7 +18,6 @@ namespace rocks::ui {
 namespace {
 
 constexpr StringView PaletteComboStyleKey = "ComboBox";
-constexpr StringView PalettePickerStyleKey = "ColorPicker";
 // 글자(영어 — 실행 메시지)다.
 constexpr StringView PaletteMoreText = "More...";
 constexpr StringView PaletteRecentHeading = "Recent";
@@ -337,7 +336,7 @@ bool ColorPaletteGrid::SupportsKeyboardFocus() const noexcept {
 void ColorPaletteGrid::ApplyStyles(const UiHostServices& host) noexcept {
     const ComboBoxStyle* combo = host.FindStyle<ComboBoxStyle>(PaletteComboStyleKey);
     const ComboBoxStyle& nextCombo = combo ? *combo : DefaultComboBoxStyle();
-    const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(PalettePickerStyleKey);
+    const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& nextPicker = picker ? *picker : DefaultColorPickerStyle();
     if (!(nextCombo == comboStyle_) || !(nextPicker == style_)) {
         comboStyle_ = nextCombo;

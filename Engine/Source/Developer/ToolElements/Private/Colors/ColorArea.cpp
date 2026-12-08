@@ -36,6 +36,8 @@ void ColorArea::SetShowSelector(bool show) noexcept {
 void ColorArea::SetColorPickerStyle(const ColorPickerStyle& style) noexcept {
     styleExplicit_ = true;
     style_ = style;
+    // 사각형 모드 막대 간격(columnGap)도 이 스타일이다.
+    InvalidateLayout();
     InvalidatePaint();
 }
 
@@ -44,10 +46,11 @@ void ColorArea::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>("ColorPicker");
+    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& next = style ? *style : DefaultColorPickerStyle();
     if (!(next == style_)) {
         style_ = next;
+        InvalidateLayout();
         InvalidatePaint();
     }
 }
