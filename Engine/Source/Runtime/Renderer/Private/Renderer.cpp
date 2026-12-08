@@ -145,6 +145,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     sceneConstants_.instanceCount = gpuScene.InstanceCount();
+    // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
+    // 반사 capture view 앞에 덧붙는다)이다.
+    BuildSkyLightFrame(scene);
     // 반사 capture 계획(30.3절 RS7b2 — capture view가 BuildViews에서 덧붙는다)이다.
     if (auto planned = PlanReflectionCaptures(scene); !planned) {
         viewCount_ = 0;
@@ -161,7 +164,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return built;
     }
 
-    BuildSkyLightFrame(scene);
     if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -401,10 +403,31 @@ constexpr double SkyLightCaptureNearPlane = 5.0;
 
 } // namespace
 
-void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
+bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
+    const bool positioned = left.source != RenderSkyLightSource::SpecifiedCubemap;
+    // 문턱은 장면 capture view의 near에만 쓴다(지정 cube·실시간은 비교하지 않는다 — 리뷰 반영).
+    const bool sceneViews = positioned && !left.realTimeCapture;
+    return left.present == right.present &&
+           left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
+           left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
+           left.lowerHemisphereColor.y == right.lowerHemisphereColor.y &&
+           left.lowerHemisphereColor.z == right.lowerHemisphereColor.z &&
+           left.lowerHemisphereCoverage == right.lowerHemisphereCoverage &&
+           (!positioned || (left.capturePosition.x == right.capturePosition.x &&
+                            left.capturePosition.y == right.capturePosition.y &&
+                            left.capturePosition.z == right.capturePosition.z)) &&
+           left.realTimeCapture == right.realTimeCapture &&
+           left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
+           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle &&
+           (!sceneViews || left.skyDistanceThreshold == right.skyDistanceThreshold);
+}
+
+void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
+    SkySceneCaptureState& planned = scene.SkySceneCapture();
     skyLight_ = SkyLightFrame{};
     if (!sky.present) {
+        planned = SkySceneCaptureState{};
         return;
     }
 
@@ -412,6 +435,7 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
     if (specified && sky.cubemap.IsNull()) {
         // 쓸 수 있는 cube가 없으면 sky light 없음이다(게임 lane이 원인을 Warning으로 남겼다 —
         // 30.3절 RS7b5a).
+        planned = SkySceneCaptureState{};
         return;
     }
 
@@ -437,8 +461,55 @@ void Renderer::BuildSkyLightFrame(const RenderScene& scene) noexcept {
                              ? 1.0f / static_cast<float>(1 << SkyLightCaptureExposureLog2)
                              : 1.0f;
     skyLight_.colorScale = 1.0f / skyLight_.exposure;
+    skyLight_.sceneCapture = !specified && !skyLight_.desc.realTimeCapture;
+    if (!skyLight_.sceneCapture) {
+        planned = SkySceneCaptureState{};
+    }
+
     if (specified) {
         // 원본이 cube라 capture 위치의 대기·안개 상수를 쓰지 않는다.
+        return;
+    }
+
+    if (skyLight_.sceneCapture) {
+        // 장면 capture sky(30.3절 RS7b5c2)는 capture view가 장면·하늘·안개를 찍으므로 capture 위치
+        // 대기·안개 상수를 만들지 않는다. 마지막으로 찍게 한 값과 다를 때 장면이 준비되면(반사
+        // capture와 같은 적재 대기 조건 — 30.3절 RS7b4) 이번 프레임에 face view 6개로 찍는다.
+        const bool changed = !planned.captured || planned.resolution != skyLight_.resolution ||
+                             !SameSkyLightCapture(planned.desc, skyLight_.desc);
+        const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+        if (changed && !sceneReady && !planned.deferredReported) {
+            planned.deferredReported = true;
+            Log::Info(LogRenderer,
+                      "The sky light scene capture waits for the scene to load: {Sections} "
+                      "sections wait for materials and {Loads} instances or cubemaps are still "
+                      "loading",
+                      scene.WaitingSections(), scene.PendingLoads());
+        }
+
+        planned.deferredReported = planned.deferredReported && changed && !sceneReady;
+        if (changed && sceneReady) {
+            // near는 문턱 거리다(문턱 안 메시는 잘린다 — UE SkyLightNearPlane). 컴포넌트는 0을
+            // 허용하지만 투영이 퇴화하므로 capture 근평면보다 작으면 근평면으로 찍는다(장면마다
+            // Warning 한 번).
+            const double threshold = skyLight_.desc.skyDistanceThreshold;
+            const bool nearClamped = !(threshold >= SkyLightCaptureNearPlane);
+            if (nearClamped && !planned.nearClampReported) {
+                Log::Warning(LogRenderer,
+                             "Sky light distance threshold {Threshold} cm is below the capture "
+                             "near plane of {Near} cm; the sky light scene capture uses the near "
+                             "plane",
+                             threshold, SkyLightCaptureNearPlane);
+            }
+
+            planned.nearClampReported = nearClamped;
+            skyLight_.captureNearPlane = nearClamped ? SkyLightCaptureNearPlane : threshold;
+            skyLight_.captureViews = true;
+            planned.captured = true;
+            planned.desc = skyLight_.desc;
+            planned.resolution = skyLight_.resolution;
+        }
+
         return;
     }
 
@@ -543,8 +614,13 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
     }
 
-    // 반사 capture face view(30.3절 RS7b2 — packet view 뒤, 이력 없음)다.
+    // 장면 capture sky face view(30.3절 RS7b5c2)와 반사 capture face view(30.3절 RS7b2)다(packet
+    // view 뒤, 이력 없음 — sky가 먼저라 같은 프레임 반사 capture가 새 sky로 셰이딩된다).
     const usize packetViews = viewCount_;
+    if (auto sky = AddSkyLightCaptureViews(scene, gpuScene, frame, skipped); !sky) {
+        return sky;
+    }
+
     if (auto captures = AddReflectionCaptureViews(scene, gpuScene, frame, skipped); !captures) {
         return captures;
     }
@@ -590,6 +666,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.view = view;
     result.historyReset = historyReset;
     result.reflectionCapture = false;
+    result.skyLightCapture = false;
     result.clipToPrevClip =
         result.historyReset ? Mat4d::Identity() : ComputeClipToPrevClip(result.view, previous);
     // occlusion 허용의 CPU 몫(27.5절): 직전 HZB는 직전 renderSize의 것이라 크기가 같아야 한다.
@@ -752,6 +829,20 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     return Result<void>::Success();
 }
 
+void Renderer::RetrySkyLightCapture(RenderSceneId scene, SkyLightCaptureRetry reason) noexcept {
+    for (UniquePtr<RenderScene>& entry : scenes_) {
+        if (entry->Id() == scene) {
+            entry->SkySceneCapture().captured = false;
+            if (reason == SkyLightCaptureRetry::SkippedMeshes) {
+                Log::Info(LogRenderer, "The sky light scene capture is captured again: its views "
+                                       "skipped meshes that were not uploaded yet");
+            }
+
+            return;
+        }
+    }
+}
+
 void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
                                       ReflectionCaptureRetry reason) noexcept {
     for (UniquePtr<RenderScene>& entry : scenes_) {
@@ -846,6 +937,51 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
+                                               uint64 frame, uint32& skipped) noexcept {
+    skyLight_.firstCaptureView = static_cast<uint32>(viewCount_);
+    if (!skyLight_.captureViews) {
+        return Result<void>::Success();
+    }
+
+    const double nearPlane = skyLight_.captureNearPlane;
+    const int32 size = static_cast<int32>(skyLight_.resolution);
+    for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
+        // UE CaptureSceneIntoScratchCubemap(bCapturingForSkyLight) view다: 반사 capture view와
+        // 같고(fully-rough·노출 1) near가 문턱 거리다.
+        ViewDesc desc;
+        desc.id = ViewId{SlotHandle{RenderIdIndexLimit + face, 1}};
+        desc.cameraLocation = skyLight_.desc.capturePosition;
+        desc.horizontalFov = math::HalfPi<double>;
+        desc.nearPlane = nearPlane;
+        desc.renderSize = IntVec2(size, size);
+        desc.bufferSize = IntVec2(size, size);
+        desc.outputSize = IntVec2(size, size);
+        desc.preExposure = 1.0f;
+        desc.renderPath = RenderPath::ForwardPlus;
+        desc.post.antiAliasing = AntiAliasingMethod::None;
+        auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto added = AddViewResult(scene, gpuScene, frame, made.Value(), true, made.Value(),
+                                       true, skipped);
+            !added) {
+            return added;
+        }
+
+        RenderViewResult& result = views_[viewCount_ - 1];
+        result.reflectionCapture = true;
+        result.skyLightCapture = true;
+        result.captureJob = 0;
+        result.captureFace = face;
+        result.occlusionFromHistory = false;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                                  uint64 frame, uint32& skipped) noexcept {
     const int32 size = static_cast<int32>(reflectionCaptureResolution_);
@@ -860,8 +996,9 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
         for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
             // UE CaptureSceneIntoScratchCubemap view(90° 정사각, near 5 cm, 후처리 없음, 노출 1)다.
             ViewDesc desc;
-            desc.id = ViewId{
-                SlotHandle{RenderIdIndexLimit + jobIndex * ReflectionCaptureFaceCount + face, 1}};
+            desc.id = ViewId{SlotHandle{RenderIdIndexLimit + ReflectionCaptureFaceCount +
+                                            jobIndex * ReflectionCaptureFaceCount + face,
+                                        1}};
             desc.cameraLocation = job.capturePosition;
             desc.horizontalFov = math::HalfPi<double>;
             desc.nearPlane = ReflectionCaptureNearPlane;
@@ -884,6 +1021,7 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
 
             RenderViewResult& result = views_[viewCount_ - 1];
             result.reflectionCapture = true;
+            result.skyLightCapture = false;
             result.captureJob = jobIndex;
             result.captureFace = face;
             result.occlusionFromHistory = false;

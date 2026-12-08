@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellLayout.h"
@@ -136,8 +137,8 @@ Result<void> ShowAfterSplash(const EditorShellArgs& args, ui::UiWindowSet& windo
 }
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
-int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
-                 ui::FontText& font) noexcept {
+int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
+                 ShellExtensions& extensions) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
     // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
@@ -185,6 +186,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
                      ErrorCodeName(loaded.Error()));
     }
 
+    // 셸 에셋 재료다(22.4절 2): 패널 내용이 세션·알림을 날 포인터로 쥐므로 독
+    // 영역(content)·등록부·창 집합보다 먼저 만들어 나중에 부순다. 사람 없는 실행은 프로젝트를 열지
+    // 않는다(엔진 전용 — 검사가 사용자 프로젝트에 기대지 않는다).
+    const bool headless = args.selfTest || args.snapshot;
+    StringView projectDirectory = args.projectDirectory;
+    if (headless && !projectDirectory.IsEmpty()) {
+        Log::Info(LogEditorFramework,
+                  "The project argument is ignored by --self-test and --snapshot: {Path}",
+                  projectDirectory);
+        projectDirectory = {};
+    }
+
+    ShellAssets assets(allocator, *args.modules);
+    if (auto opened = assets.Open(projectDirectory); !opened) {
+        return ExitCode(ShellExit::ProjectOpenFailed);
+    }
+
     auto content = BuildShellContent(allocator, makeLabel, resources);
     if (!content) {
         Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
@@ -192,17 +210,30 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
+    auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
+    if (!shaper) {
+        Log::Error(LogEditorFramework, "The panel text shaper could not be made ({Error})",
+                   ErrorCodeName(shaper.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
-    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셰이퍼는 뒤에서). 패널 내용 함수가 날
-    // 포인터로 쥐므로 등록부·창 집합보다 먼저 만들어 나중에 부순다.
-    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
+    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리). 패널 내용 함수가 날 포인터로 쥐므로
+    // 등록부·창 집합보다 먼저 만들어 나중에 부순다.
+    ShellOutputLog outputLog{.sink = args.logSink,
+                             .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
+                                                    : SharedPtr<ui::TextShaper>(),
+                             .view = {}};
     PanelRegistry panels(allocator, *content.Value().area, textContext,
-                         MakeLabelFactory(allocator, font));
+                         MakeLabelFactory(allocator, font),
+                         PanelServices{.shaper = shaper.Value(),
+                                       .assets = &assets.Session(),
+                                       .assetEvents = &assets.Events()});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
-    const bool headless = args.selfTest || args.snapshot;
     ShellLayout layout(allocator, *content.Value().area);
     if (!headless) {
         if (auto enabled = layout.EnableUserFile(); !enabled) {
@@ -222,6 +253,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
     }
 
     windows.SetAppStyle(StrataStyleName);
+    // 에셋 세션 감시는 프레임 맨 앞에서 돈다(22.4절 2 — 디스크 변경을 색인에 반영하고 revision이
+    // 바뀌면 패널에 알린다). 감시가 일을 미뤄 두지 않으므로 대기 시간을 줄이지 않는다.
+    ShellAssets* shellAssets = &assets;
+    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda([shellAssets]() noexcept {
+        shellAssets->Tick();
+        return false;
+    }));
     windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                             ui::EyeDropperCursorHotspot);
     // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
@@ -280,22 +318,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // Output Log 패널 셰이퍼(셸 글꼴)를 채운다(재료는 등록부 앞에 만들었다 — 21.3절).
-    if (outputLog.sink) {
-        auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
-        if (!shaper) {
-            Log::Error(LogEditorFramework, "The Output Log text shaper could not be made ({Error})",
-                       ErrorCodeName(shaper.Error()));
-            return ExitCode(ShellExit::WindowFailed);
-        }
-
-        outputLog.shaper = shaper.Value();
-    }
-
     if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
+    // 먼저 끊는다.
+    extensions.Attach(panels);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions.Detach();
+    };
 
     // 기본 배치를 떠 두고(Reset Layout) 저장 배치를 적용한다. 없거나 거부면 기본 배치가
     // 남는다(원인은 LayoutFile이 남긴다).
@@ -313,7 +346,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
 
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, outputLog, args.logs, menu.Get());
+                                layout, outputLog, args.logs, menu.Get(), extensions, assets);
     }
 
     if (args.snapshot) {
@@ -462,7 +495,10 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    return RunWindows(args, renderer, font);
+    return RunWindows(args, renderer, font, extensions_);
+}
+
+EditorFrameworkModule::EditorFrameworkModule() noexcept : extensions_(allocator_) {
 }
 
 } // namespace rocks::editor

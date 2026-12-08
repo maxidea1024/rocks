@@ -807,6 +807,17 @@ public:
     // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
     Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
 
+    // 외부 통로의 Tick 계열(Tick·FixedTick·LateTick 전체)을 이 object(Actor·Component)에서 멈춘다
+    // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 표지(저장하지
+    // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
+    // 원하면 등록은 남고 통로 호출만 없다. 저장된 Tick 설정은 그대로이고
+    // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 새 revision
+    // 링크 — EI6). 스크립트 bridge가 VM의 Tick 중지·격리를 보고 부른다.
+    //   world.StopExternalTicks(actor);
+    // 이미 멈췄으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된 Component
+    // Destroyed.
+    Result<void> StopExternalTicks(ObjectHandle object) noexcept;
+
     // 엔진 단계 자리에 콜백을 둔다(자리마다 하나 — 이미 있으면 AlreadyExists, null·범위 밖은
     // InvalidArgument). 물리·애니메이션·Gameplay 모듈이 World를 만든 뒤 등록한다.
     Result<void> SetEngineStage(EngineStage stage, EngineStageFunction function,
@@ -1348,6 +1359,8 @@ private:
         bool spawnFaulted = false;
         // 타입이 선언한 통로 hook 비트의 사본이다(Awake 때 — Tick 실행이 타입을 다시 읽지 않게).
         uint16 externalHooks = 0;
+        // 통로 Tick 계열을 멈췄다(StopExternalTicks — 저장하지 않는다).
+        bool externalTicksStopped = false;
         TickHandle ticks[detail::TickHookCount];
     };
 
@@ -1518,6 +1531,9 @@ private:
     // externalOnly는 통로만 원한 hook 비트(1 << TickHook — 그 등록은 tickWhenPaused 거짓)다.
     static TickSettings EffectiveTickSettings(uint16 hooks, const TickSettings& settings,
                                               uint8& externalOnly) noexcept;
+    // Tick 등록·실효 설정·dispatch가 보는 통로 hook 비트다: Tick을 멈춘 객체(StopExternalTicks)는
+    // Tick 계열 비트가 없다(비트 사본은 지우지 않는다 — 재등록이 되살리지 않게, EI3b2 D5).
+    static uint16 LiveExternalHooks(uint16 hooks, bool ticksStopped) noexcept;
     // 이 Actor 레코드가 spawn 묶음(SpawnActor — decode 안 함, 또는 실행 중 생성 목록의 편입)인지다.
     // 레벨 배치 객체는 아니다(그 Component fault는 Component만 제거 — SL 5.1절).
     static bool InSpawnBundle(const ActorRecord& record) noexcept {
@@ -1562,6 +1578,26 @@ private:
     bool DefersChanges() const noexcept {
         return scriptEntryDepth_ != 0 || changeApplying_;
     }
+
+    // 활성 전환(EnableActor·EnableComponent·ApplyActorEnabled)의 범위다: 그 안의 경계 적용은 미루고
+    // 가장 바깥 전환이 끝날 때 적용한다(전환 중인 대상의 큐 항목을 버리지 않게 — ScriptRuntime 12장
+    // 15절 b2d의 b2a 정정).
+    struct ActivationScope {
+        explicit ActivationScope(World& owner) noexcept : world(owner) {
+            ++world.activationDepth_;
+        }
+
+        ~ActivationScope() noexcept {
+            if (--world.activationDepth_ == 0) {
+                world.ApplyDeferredChangesAtBoundary();
+            }
+        }
+
+        ActivationScope(const ActivationScope&) = delete;
+        ActivationScope& operator=(const ActivationScope&) = delete;
+
+        World& world;
+    };
 
     // 검사를 통과한 요청을 큐에 넣는다(같은 대상·같은 종류는 하나). 오류: 할당 실패.
     Result<void> DeferChange(ObjectHandle object, DeferredChangeKind kind, bool actor) noexcept;
@@ -1756,9 +1792,18 @@ private:
     static uint64 TickPointKey(const TickPoint& point) noexcept;
     bool IsTickPointAlive(const TickPoint& point) const noexcept;
     TickHandle RegisteredTick(const TickPoint& point) const noexcept;
-    // 이 World의 Actor·Component의 Tick 설정을 읽는다(아니면 StaleHandle).
+    // 이 World의 Actor·Component의 Tick 설정을 읽는다(아니면 StaleHandle). 판정용 실효
+    // 설정이다(통로 hook 비트가 켠 hook 포함).
     Result<TickSettings> ReadTickSettings(ObjectHandle object) noexcept;
-    Result<void> WriteTickSettings(ObjectHandle object, const TickSettings& settings) noexcept;
+    // 실행 중 setter가 바꾼 필드 하나만 저장된 Tick 설정에 쓴다(실효 설정을 통째로 쓰면 통로만 원한
+    // hook이 저장 값에 켜진다 — ScriptRuntime 12장 15절 b2d 정정).
+    enum class TickSettingField : uint8 {
+        Phase,
+        Priority,
+        Interval
+    };
+    Result<void> WriteTickSetting(ObjectHandle object, TickSettingField field,
+                                  const TickSettings& source) noexcept;
     void PruneTickDeclarations(TickDeclarations& node) noexcept;
     Result<bool> TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept;
     void WarnTickCycle(const TickPoint& before, const TickPoint& after, bool automatic) noexcept;
@@ -1931,6 +1976,8 @@ private:
     Array<DeferredChange> applyingChanges_{allocator_};
     uint32 scriptEntryDepth_ = 0;
     uint32 changeWindowDepth_ = 0;
+    // 활성 전환 깊이(ActivationScope)다.
+    uint32 activationDepth_ = 0;
     uint32 changeTerminationDepth_ = 0;
     bool changeApplying_ = false;
     // 적용이 round 상한을 다 써 남긴 누적 횟수와 지금 이어지는 넘김 횟수다(0이면 넘김 없음).

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EditorFramework/Panels/PanelContext.h>
+
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -12,8 +14,9 @@
 
 namespace rocks::editor {
 
-// 패널 내용을 만든다(탭을 처음 열 때 — 닫았다 다시 열면 다시 만든다).
-using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>;
+// 패널 내용을 만든다(탭을 처음 열 때 — 닫았다 다시 열면 다시 만든다). context는 셸 재료다(그
+// 호출 동안 — Docs/Design/RocksStrata 22.2절 STD46).
+using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(const PanelContext&)>;
 // 탭 머리 글자 레이블을 만든다(셸의 글꼴 shaper — 16.3절).
 using PanelLabelFactory =
     Delegate<Result<SharedPtr<ui::TextLabel>>(StringView, const ui::FontStyle&)>;
@@ -30,11 +33,19 @@ struct PanelDesc {
     PanelContentFactory makeContent{};
 };
 
+// 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
+// assetEvents — 22.4절 2). 모두 등록부보다 오래 산다.
+struct PanelServices {
+    SharedPtr<ui::TextShaper> shaper;
+    EditorAssetSession* assets = nullptr;
+    ShellAssetEvents* assetEvents = nullptr;
+};
+
 // 셸의 패널 등록부다(Docs/Design/RocksStrata 16.3절 5 — ST5c MenuRegistry 전의 최소판, UE
 // FGlobalTabmanager::RegisterNomadTabSpawner 대응). 등록하면 주 독 영역에 spawner로 올라가고 Window
-// 메뉴가 등록 목록으로 패널을 연다. 소유 모듈이 내려가면 CloseOwner가 그 패널을 닫는다(독 영역에는
-// 등록 해제가 없어 spawner 항목은 남는다 — ST5c에서 등록 해제와 함께 바꾼다). 소유 스레드에서만
-// 쓴다.
+// 메뉴가 등록 목록으로 패널을 연다. 독 영역 spawner는 등록부 중계다(등록 번호로 항목을 찾아 그
+// 내용 함수를 부른다 — 22.2절 STD46): Unregister로 뺀 패널은 남은 spawner로 다시 열어도
+// NotFound이고 뺀 쪽 코드를 부르지 않는다. 소유 스레드에서만 쓴다.
 //
 // 사용 예:
 //   (void)panels.Register({.id = "Outliner",
@@ -45,9 +56,9 @@ struct PanelDesc {
 class ROCKS_EDITORFRAMEWORK_API PanelRegistry {
 public:
     // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다). context는 표시 이름을 푸는 셸
-    // 문맥이다(사본을 쥔다).
+    // 문맥이다(사본을 쥔다). services는 패널 내용 함수에 넘길 셸 재료다.
     PanelRegistry(Allocator& allocator, ui::DockManager& area, const TextContextSnapshot& context,
-                  PanelLabelFactory&& makeLabel) noexcept;
+                  PanelLabelFactory&& makeLabel, PanelServices services = {}) noexcept;
 
     PanelRegistry(const PanelRegistry&) = delete;
     PanelRegistry& operator=(const PanelRegistry&) = delete;
@@ -56,11 +67,17 @@ public:
     // id AlreadyExists, 할당 실패 OutOfMemory, 독 영역 등록 오류는 그 오류.
     Result<void> Register(PanelDesc&& desc) noexcept;
 
+    // 패널을 뺀다: 주 독 영역에 열려 있으면 닫고 등록·Window 메뉴 목록에서 뺀다. 창 밖으로 띄운
+    // 패널은 닫을 수 없어 Warning을 남긴다(그 창을 닫을 때까지 남는다 — 실행 중 모듈 내리기는 아직
+    // 없다). 모르는 id는 NotFound다.
+    Result<void> Unregister(StringView id) noexcept;
+
     // 패널을 연다(이미 열렸으면 앞으로). 모르는 id는 NotFound다.
     Result<void> Open(StringView id) noexcept;
 
-    // 패널을 relativeTo 패널 옆(side)에 열어 붙인다(기본 배치 만들기 — share는 새 패널의 비율).
-    // 모르는 id는 NotFound, 그 밖은 독 영역 Dock의 오류다(relativeTo가 열려 있지 않으면 그 오류).
+    // 패널을 relativeTo 패널 옆(side)에 열어 붙인다(기본 배치 만들기 — share는 새 패널의 비율,
+    // Center는 같은 탭 묶음). 모르는 id는 NotFound, 그 밖은 독 영역 Dock의 오류다(relativeTo가 열려
+    // 있지 않으면 그 오류).
     Result<void> Dock(StringView id, StringView relativeTo, ui::DockSide side,
                       float share = 0.5f) noexcept;
 
@@ -70,6 +87,10 @@ public:
 
     // owner 모듈이 등록한 열린 패널을 모두 닫는다.
     void CloseOwner(StringView owner) noexcept;
+
+    // id 패널이 마지막으로 만든 내용이다(탭을 닫아 부서졌거나 아직 만들지 않았으면 null —
+    // self-test가 읽는다).
+    SharedPtr<ui::Element> Content(StringView id) const noexcept;
 
     usize Count() const noexcept {
         return entries_.Size();
@@ -89,13 +110,24 @@ private:
         String displayName;
         String owner;
         PanelContentFactory makeContent;
+        // 마지막으로 만든 내용의 약한 참조다.
+        WeakPtr<ui::Element> content;
     };
+
+    Entry* Find(StringView id) noexcept;
+    const Entry* Find(StringView id) const noexcept;
+    // spawner 중계: id 항목의 머리와 내용을 만든다(빠졌으면 NotFound).
+    Result<ui::DockTabViews> Spawn(StringView id, Allocator& allocator) noexcept;
 
     Allocator& allocator_;
     ui::DockManager& area_;
     TextContextSnapshot context_;
     PanelLabelFactory makeLabel_;
+    PanelServices services_;
     Array<UniquePtr<Entry>> entries_;
+    // 독 영역에 spawner를 올린 id다(독 영역에는 등록 해제가 없어 빼지 않는다 — 같은 id를 다시
+    // 등록하면 있는 spawner를 그대로 쓴다). spawner 중계가 이 문자열을 가리킨다.
+    Array<UniquePtr<String>> spawned_;
 };
 
 } // namespace rocks::editor

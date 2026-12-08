@@ -55,12 +55,17 @@ public:
     // 오류와 reason, 할당 실패 OutOfMemory.
     Result<void> BindWorld(World& world, StringBuilderBase& reason) noexcept;
 
-    // 묶음을 푼다: 클래스 등록을 풀고 runtime을 소멸한다(SR-D2 종료 순서). 소유 계층이 그 World의
-    // Shutdown이 성공한 뒤, World 소멸 전에 부른다 — Shutdown은 정리 hook(통로 Disable·Destroy —
-    // runtime이 살아 있어야 한다) 뒤 GC 회수(release가 Detach)와 Registry 닫기를 하므로 World
-    // 서비스 정리 안에서는 할 수 없다. 실패(모두 원인 로그 — 상태는 그대로라 다시 부를 수 있다):
-    // 묶인 World가 아님 InvalidArgument, World가 Destroyed가 아님(Shutdown 전·중간 실패 —
-    // Registry가 열려 있다) WrongContext, 등록 해제 Busy.
+    // // 묶음을 푼다: runtime의 VM session을 닫고(남은 instance가 있으면 Error 로그 뒤 hook 없이
+    // 뗀다 — World가 끝났으니 버그 신호, EI3b2 D6) 클래스 등록을 풀고 runtime을 소멸한다(SR-D2 종료
+    // 순서). 클래스 해제가 Busy로 실패하면 반쯤 닫힌 상태로 남는다: VM은 닫혔고 클래스는 등록된
+    // 채라 그 사이 그 Sparks 클래스 객체를 만들면 attach가 실패한다 — 쥔 쪽을 놓은 뒤 다시 부르면
+    // 닫기(0)를 지나 해제를 잇는다. World를 넘는 유지(travel — EI3g)는 이 경로를 쓰지
+    // 않는다(session을 끝낸다). 소유 계층이 그 World의 Shutdown이 성공한 뒤, World 소멸 전에 부른다
+    // — Shutdown은 정리 hook(통로 Disable·Destroy — runtime이 살아 있어야 한다) 뒤 GC
+    // 회수(release가 Detach)와 Registry 닫기를 하므로 World 서비스 정리 안에서는 할 수 없다.
+    // 실패(모두 원인 로그 — 상태는 그대로라 다시 부를 수 있다): 묶인 World가 아님 InvalidArgument,
+    // World가 Destroyed가 아님(Shutdown 전·중간 실패 — Registry가 열려 있다) WrongContext, 등록
+    // 해제 Busy.
     Result<void> EndWorld(World& world) noexcept;
 
     // 묶인 runtime이다(묶이지 않았으면 nullptr).
@@ -81,6 +86,8 @@ public:
 private:
     // Start 완료 관찰자다(user는 묶인 World).
     static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
+    // Tick 중지 관찰자다(EI3b2 D5 — user는 묶인 World, 외부 Tick 등록을 뺀다).
+    static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
     // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
     // World).
     static void OnEntryBegin(void* user) noexcept;

@@ -18,6 +18,11 @@ public sealed class EditorFramework : EngineModuleRules
     // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets.
     protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore"];
 
+    // EditorBackend, ProductAssetHooks and AssetRuntime: the shell opens the asset type session, product type hooks and the editor asset session
+    // that panels read (section 22.4).
     protected override string[] PrivateDependencies =>
-        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig"];
+        [
+            "ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
+            "EditorBackend", "ProductAssetHooks", "AssetRuntime",
+        ];
 }

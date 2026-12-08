@@ -3,6 +3,9 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 96(2026-12-08): EI3c 확인(13장 16절) — Core C1–C4는 CU3 EV0·EV1b가 먼저 구현했다. SL 5.5절·SE-C2의 C2 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다.
+- 개정 95(2026-12-08): EI3b2e 종료 경로(12장 15절 b2-D6) — ScriptRuntime `CloseSession`·EndWorld 남은 instance 진단, 자기 Awake 중 파괴의 Spawn 결과 결정(World 계약 유지 — Spawn 성공·파괴 대기 handle, 스크립트에는 null — UE 5.8 `SpawnActor` null과 같은 관찰, SL 5.1절), 정리 단계 필드 변경 통지 없음은 의도(SR-D7). EI3b2 끝.
+- 개정 94(2026-12-08): EI3b2d 구현·정정(12장 15절 b2-D5) — VM 상태 변화 기록(`TakeStateChanges` — 고정 64, 넘치면 instance 표 훑기)·ScriptRuntime Tick 중지 관찰자·World `StopExternalTicks`(격리도 Tick 중지로 알림). 시험이 찾은 b2a 정정: 활성 전환 안의 경계 적용이 전환 중 대상의 큐 항목을 버리고 최종 값 맞추기가 상한에서 원하는 값과 적용 값을 어긋나게 두던 것 → `ActivationScope`(전환·Spawn·편입 묶음 동안 경계 적용 보류)와 큐 차례 맡기기. Tick setter 정정: 실효 설정을 통째로 저장 값에 쓰던 것 → 바꾼 필드만(`WriteTickSetting`).
 - 개정 93(2026-12-08): EI3b2c 설계 정정(12장 15절 b2-D3) — World에는 선언 subobject·root 파괴를 막는 규칙이 없다(선언 root 파괴는 된다 — `WorldDeclaredSubobjectTests`). `RequestDestroy`의 Warning 사례는 World 밖 객체(InvalidArgument)와 그 밖의 예상하지 못한 실패다. 함수 메타 `ScriptStageDeferred`는 SparksBinding B11·schema `deferred`(SL 10.2절 표). 구현 b2c.
 - 개정 92(2026-12-08): EI3b2b2 설계·구현(12장 15절 b2-D7) — 적용 뒤 null 읽기: VmHost 판정 셋(`IsAlive` 장부·`IsPendingDestroy` VM admission·`IsVisible` 스크립트 관찰), 정리 hook의 같은 수명 묶음 예외, host marshal의 관찰 규칙, 파괴 대기 hook 건너뜀.
 - 개정 91(2026-12-08): EI3b2 설계(12장 15절, 교차검증 반영) — World 변경 지연: 미루는 것은 스크립트 진입 안 요청(`BeginScriptEntry`·`EndScriptEntry`)과 적용 중 요청, 적용은 스크립트 단계(World phase·시작 처리·엔진 단계 콜백·정리 round) 끝, 활성 전환 먼저·파괴 나중·64 round·재귀 없음(`applying`), 같은 대상은 하나(원하는 값 기준), 용량 선확보, 넘김은 파괴 정리 앞 고정 지점, 종료 경로는 남은 요청 버림, 창 안 API 표. ScriptRuntime 진입 경계 hook, `RequestDestroy`·`SetEnabled` ScriptCallable(`ScriptStageDeferred` 메타), PendingDestroy 조회(소유 Actor 포함), 격리 bridge는 World 런타임 표지 `externalTicksStopped`(SL 8.3절 개정), EndWorld의 CloseSession, 하위 단계 b2a–b2e. SL 4.3·5.1절 문구.

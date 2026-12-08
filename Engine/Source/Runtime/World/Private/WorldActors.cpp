@@ -467,6 +467,8 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    // 깨우기·켜기가 한 활성 전환 범위다(hook이 낸 지연 변경은 Spawn이 끝난 뒤 적용 — b2d).
+    ActivationScope activation(*this);
     auto awoke = AwakenActor(actor);
     if (!awoke) {
         return Result<void>::Failure(awoke.Error());

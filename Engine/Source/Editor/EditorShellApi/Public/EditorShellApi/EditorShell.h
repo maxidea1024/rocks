@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Module/ModuleImplementation.h>
+#include <Core/Text/StringView.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 
 namespace rocks {
@@ -15,6 +16,10 @@ class ModuleLoader;
 } // namespace rocks
 
 namespace rocks::editor {
+
+// 프로젝트를 열지 못한 종료 코드다(Docs/Design/RocksStrata 22.2절 STD43 — 호스트가 위치 인자를 풀지
+// 못할 때와 셸이 세션을 열지 못할 때 같은 값을 쓴다).
+inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
 
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
@@ -43,7 +48,14 @@ struct EditorShellArgs {
     // InvalidArguments). 없으면 셸은 Warning을 남기고 Output Log 패널을 안내 글자로 연다(STD40).
     LogSystem* logs = nullptr;
     SharedPtr<RingLogSink> logSink{};
+    // 열 프로젝트 폴더(`*.rocksproject`가 있는 곳 — 호스트가 위치 인자를 푼다, Docs/Design/
+    // RocksStrata 22.4절 1)다. 비면 엔진 전용(`/Engine`만). 사람 없는 실행(self-test·snapshot)은
+    // 이 값을 쓰지 않고 엔진 전용으로 연다(사용자 프로젝트를 바꾸지 않는다). 문자열은 RunShell이
+    // 끝날 때까지 산다.
+    StringView projectDirectory{};
 };
+
+class ShellExtensions;
 
 // Rocks Strata 셸의 공개 interface다(Docs/Design/RocksStrata 16.2절 — UE IMainFrameModule 대응). 셸
 // 모듈 EditorFramework의 수명 객체가 구현한다. 호스트는 그 모듈을 DynamicModules로 두어 헤더를 볼
@@ -61,6 +73,11 @@ public:
     // 셸을 조립하고 주 창이 닫힐 때까지 주 루프를 돈다(self-test는 검사 뒤 끝난다). 종료 코드다(0
     // 정상). 호스트는 셰이더 등록을 닫은 뒤(16.5절 5) 부른다.
     virtual int32 RunShell(const EditorShellArgs& args) noexcept = 0;
+
+    // 기능 모듈이 패널을 등록하는 셸 확장 등록부다(Docs/Design/RocksStrata 22.2절 STD46 — 정의는
+    // EditorFramework/Shell/ShellExtensions.h, 그 모듈에 의존하는 기능 모듈만 쓴다). 셸 모듈이 살아
+    // 있는 동안 유효하다.
+    virtual ShellExtensions& Extensions() noexcept = 0;
 };
 
 } // namespace rocks::editor

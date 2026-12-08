@@ -16,14 +16,9 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogChordEdit{"ToolElements.ChordEditBox"};
-// 칸 바탕(입력 상자 모양 — UE SChordEditBox는 SEditableTextBox 안에 그린다)이다.
-constexpr float ChordBoxCornerRadius = 4.0f;
+// 칸 바탕 외곽선 두께·아이콘 크기다(모양 값 — 여백·반경은 테마 키 "ChordEditBox.*").
 constexpr float ChordBoxOutline = 1.0f;
-constexpr Vec4 ChordBoxPadding{4.0f, 2.0f, 2.0f, 2.0f};
 constexpr Vec2 ChordIconSize{16.0f, 16.0f};
-// 충돌 팝업 안쪽 여백·줄 간격이다.
-constexpr Vec4 ChordConflictPadding{8.0f, 6.0f, 8.0f, 6.0f};
-constexpr float ChordConflictGap = 4.0f;
 
 bool IsModifierKey(input::Key key) noexcept {
     return KeyModifierBit(key) != 0;
@@ -108,7 +103,8 @@ Result<void> ChordEditBox::Initialize(float fontSize) noexcept {
     }
 
     if (built) {
-        built = clear.Value()->SetSlotPlacement({.padding = ChordClearPadding});
+        built = clear.Value()->SetSlotPlacement(
+            {.padding = FindMetric(ChordEditBoxClearPaddingMetric)});
     }
 
     StackPanel::SlotArgs slots[2] = {
@@ -118,13 +114,19 @@ Result<void> ChordEditBox::Initialize(float fontSize) noexcept {
         built = row.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 2)});
     }
 
+    const float radius = FindMetric(ChordEditBoxCornerRadiusMetric);
     if (built) {
         built = box.Value()->SetStyleBrush(StyleBrush::RoundedBox(
-            ThemeSlot::Input, ChordBoxCornerRadius, ThemeSlot::InputOutline, ChordBoxOutline));
+            ThemeSlot::Input, radius, ThemeSlot::InputOutline, ChordBoxOutline));
     }
 
     if (built) {
-        built = box.Value()->SetPadding(ChordBoxPadding);
+        built = box.Value()->SetPadding(FindMetric(ChordEditBoxPaddingMetric));
+    }
+
+    if (built) {
+        box_ = box.Value().Get();
+        cornerRadius_ = radius;
     }
 
     if (built) {
@@ -211,6 +213,10 @@ Optional<KeyChord> ChordEditBox::PendingChord() const noexcept {
 
 Button* ChordEditBox::ClearButton() const noexcept {
     return clear_.Get();
+}
+
+Frame* ChordEditBox::BoxFrame() const noexcept {
+    return box_;
 }
 
 Button* ChordEditBox::OverrideButton() const noexcept {
@@ -454,6 +460,41 @@ Result<void> ChordEditBox::ConfirmOverride() noexcept {
     return assigned;
 }
 
+void ChordEditBox::ApplyStyles(const UiHostServices& host) noexcept {
+    MenuAnchor::ApplyStyles(host);
+    if (!box_ || !clear_) {
+        return;
+    }
+
+    Result<void> applied = Result<void>::Success();
+    const Vec4 padding = host.Metric(ChordEditBoxPaddingMetric);
+    if (box_->GetPadding() != padding) {
+        applied = box_->SetPadding(padding);
+    }
+
+    const float radius = host.Metric(ChordEditBoxCornerRadiusMetric);
+    if (applied && radius != cornerRadius_) {
+        applied = box_->SetStyleBrush(StyleBrush::RoundedBox(
+            ThemeSlot::Input, radius, ThemeSlot::InputOutline, ChordBoxOutline));
+        if (applied) {
+            cornerRadius_ = radius;
+        }
+    }
+
+    const Vec4 clearPadding = host.Metric(ChordEditBoxClearPaddingMetric);
+    const SlotPlacement* placement = clear_->GetSlotPlacement();
+    if (applied && (!placement || placement->padding != clearPadding)) {
+        SlotPlacement next = placement ? *placement : SlotPlacement{};
+        next.padding = clearPadding;
+        applied = clear_->SetSlotPlacement(next);
+    }
+
+    if (!applied) {
+        Log::Warning(LogChordEdit, "The shortcut box theme values could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
 Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     if (!pending_ || !clash_) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
@@ -499,7 +540,7 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     buttonRow.Value()->SetVisibility(Visibility::HitTestInvisible);
     StackPanel::SlotArgs buttonSlots[2] = {
         {.align = StackAlignment::Center, .content = check.Value()},
-        {.padding = ChordConflictGap * 0.5f,
+        {.padding = FindMetric(ChordEditBoxConflictGapMetric) * 0.5f,
          .align = StackAlignment::Center,
          .content = overrideText.Value()}};
     if (built) {
@@ -520,7 +561,7 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
 
     StackPanel::SlotArgs columnSlots[2] = {
         {.align = StackAlignment::Start, .content = warning.Value()},
-        {.padding = ChordConflictGap * 0.5f,
+        {.padding = FindMetric(ChordEditBoxConflictGapMetric) * 0.5f,
          .align = StackAlignment::End,
          .content = overrideButton.Value()}};
     if (built) {
@@ -533,7 +574,7 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     }
 
     if (built) {
-        built = panel.Value()->SetPadding(ChordConflictPadding);
+        built = panel.Value()->SetPadding(FindMetric(ChordEditBoxConflictPaddingMetric));
     }
 
     if (built) {

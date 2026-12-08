@@ -57,6 +57,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
 4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
+   - 그 뒤 기능 모듈 `StrataFeatureModules`(지금은 `AssetBrowser`)를 적재한다. 각 모듈이 Startup에서 셸 확장을 등록한다(22장 STD46). 실패는 Error와 호스트 종료 코드 25다. 위치 인자 프로젝트(22.4절 1)는 시작 화면 앞에서 푼다(실패 `ProjectOpenFailed` 12, 인자 둘 24).
 5. 셰이더 호스트 2단계: Freeze.
 6. `Find<EditorShell>` → `RunShell`(셸이 주 창 첫 프레임 뒤 `CanHide`를 지켜 시작 화면을 닫는다).
 7. 종료: 셸이 창·lane을 닫고 돌아오면 호스트가 `ShutdownEngineGroup`과 셰이더 호스트 떼기를 하고 결과 코드를 돌려준다. 동적으로 적재한 모듈의 Shutdown은 로더 종료가 역순으로 한다.
@@ -107,7 +108,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 - **등록부:** `graphics::GraphicsBackendRegistry`(Graphics 모듈 `Graphics/GraphicsBackendRegistry.h`, 호스트 서비스 `ROCKS_DECLARE_HOST_SERVICE`). backend(`graphics::Backend`)마다 장치 생성 함수(`Result<UniquePtr<Device>>(*)(Allocator&, const DeviceDesc&, DeviceCreateReport*)`) 칸 하나: `SetFactory(backend, factory)`·`Factory(backend)`. backend 구현 모듈 이름 `BackendModuleName(backend)`("D3D12Graphics"·"D3D11Graphics"·"OpenGLGraphics"·"VulkanGraphics", Metal은 빈 값)도 여기 둔다.
 - **backend 모듈:** D3D12·D3D11·OpenGL·Vulkan 모듈의 수명 객체가 Startup에서 서비스가 있으면 자기 칸에 factory를 넣고(이미 다른 것이 있으면 Info 로그 뒤 그대로), Shutdown에서 자기 것일 때만 뺀다(오디오와 같다). 서비스가 없는 호스트(게임·Sandbox — 지금처럼 직접 링크)에는 영향이 없다.
-- **호스트(`RocksStrata`):** 등록부를 만들어 서비스로 올린다(셰이더 호스트 1단계 앞). 명령줄 `--graphics=<이름>`(`BackendName` 철자 — `D3D11`·`D3D12`·`Vulkan`)으로 고르고, 없으면 플랫폼 기본(Windows D3D11, 그 밖 Vulkan)이다. `Load(BackendModuleName(backend))` → factory 확인(없으면 Error와 종료 코드) → `Load("EditorFramework")` 순서다. 고른 backend를 `EditorShellArgs::graphicsBackend`로 넘긴다. `DynamicModules = [EditorFramework, D3D11Graphics, D3D12Graphics, VulkanGraphics]`(데스크톱 OpenGL은 제외 — GL ES만 남긴다는 결정).
+- **호스트(`RocksStrata`):** 등록부를 만들어 서비스로 올린다(셰이더 호스트 1단계 앞). 명령줄 `--graphics=<이름>`(`BackendName` 철자 — `D3D11`·`D3D12`·`Vulkan`)으로 고르고, 없으면 플랫폼 기본(Windows D3D12, 그 밖 Vulkan — 2026-12-08 사용자 결정으로 D3D11에서 바꿈)이다. `Load(BackendModuleName(backend))` → factory 확인(없으면 Error와 종료 코드) → `Load("EditorFramework")` 순서다. 고른 backend를 `EditorShellArgs::graphicsBackend`로 넘긴다. `DynamicModules = [EditorFramework, AssetBrowser, D3D11Graphics, D3D12Graphics, VulkanGraphics]`(AssetBrowser는 22장 기능 모듈)(데스크톱 OpenGL은 제외 — GL ES만 남긴다는 결정).
 - **셸:** D3D11 링크를 지우고 `args.modules`의 서비스에서 등록부를 찾아 그 backend의 factory로 장치를 만든다(self-test·snapshot은 `preferSoftware`). 장치 생성 실패는 backend 이름과 함께 Error다.
 - **확인(2026-12-04):** `--graphics=D3D11`·`D3D12`·`Vulkan` 셋 다 self-test 통과(D3D11 WARP, D3D12 WARP, Vulkan은 소프트웨어 ICD lavapipe — `VK_ADD_DRIVER_FILES`로 지정해야 한다, 없으면 소프트웨어 장치가 없어 Unsupported), 창 모드 세 backend 모두 셸이 그려짐(화면 캡처 확인 — Vulkan은 GTX 1060 하드웨어). 창 UI가 D3D12·Vulkan에서 도는 첫 확인이다.
 
