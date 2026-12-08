@@ -21,7 +21,7 @@ public:
 
     virtual ~AssetBrowserPrompter() noexcept = default;
 
-    // 삭제를 확인한다(참조자가 있으면 Force Delete·Cancel, 없으면 Delete·Cancel).
+    // 삭제를 확인한다(prompt.RequiresForce()면 Force Delete·Cancel, 아니면 Delete·Cancel).
     virtual void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
                                DeleteCallback&& onAnswer) noexcept = 0;
     // 저장하지 않은 편집 dirtyCount개를 버리고 계속할지 묻는다(예면 참).

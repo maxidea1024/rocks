@@ -134,31 +134,6 @@ bool IsEngineStruct(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr;
 }
 
-// d1a가 받는 엔진 Event 인자 형식이다(13장 d1-D2 — 수·bool·enum·문자열·객체 참조. struct·수학
-// 값·Optional·Soft·컨테이너는 EI3d1b).
-bool IsBasicEventParameter(const ValueType& type) noexcept {
-    switch (type.kind) {
-    case ValueKind::Bool:
-    case ValueKind::Int8:
-    case ValueKind::Int16:
-    case ValueKind::Int32:
-    case ValueKind::Int64:
-    case ValueKind::UInt8:
-    case ValueKind::UInt16:
-    case ValueKind::UInt32:
-    case ValueKind::UInt64:
-    case ValueKind::Float32:
-    case ValueKind::Float64:
-    case ValueKind::Enum:
-    case ValueKind::ObjectReference:
-    case ValueKind::WeakObjectReference:
-    case ValueKind::Utf8String:
-        return true;
-    default:
-        return false;
-    }
-}
-
 // Optional 내부가 Buf(문자열·엔진 struct — null이 없음)인지다(12절 EI2f5e).
 bool IsBufInner(const ValueType& element) noexcept {
     return element.kind == ValueKind::Utf8String || IsEngineStruct(element);
@@ -469,44 +444,11 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         for (const ParameterSchema& parameter : schema.parameters) {
-            // Optional 매개변수는 단일 값 내부만이다(12절 EI2f5e — aggregate Optional 칸 API 없음).
-            if (parameter.value.kind == ValueKind::Optional) {
-                if (!IsOptionalInner(parameter.element) || IsEngineStruct(parameter.element) ||
-                    script_math::FindMathMirror(parameter.element.type) != nullptr) {
-                    return refuse(ErrorCode::Unsupported,
-                                  "an Optional parameter must hold a number, enum or string");
-                }
-
-                expected.Append(first ? "?<" : ",?<")
-                    .Append(LetterOf(parameter.element))
-                    .Append(">");
-                first = false;
-                continue;
+            const char* why = nullptr;
+            if (!AppendParameterLetter(parameter, first, expected, why)) {
+                return refuse(ErrorCode::Unsupported, why);
             }
 
-            const char* letter = LetterOf(parameter.value);
-            if (letter == nullptr) {
-                return refuse(ErrorCode::Unsupported,
-                              "a parameter type has no script value mapping yet (containers: "
-                              "EI2f6c)");
-            }
-
-            if (IsEngineStruct(parameter.value)) {
-                auto layout = StructLayoutIndex(parameter.value.type);
-                if (!layout) {
-                    return refuse(ErrorCode::Unsupported,
-                                  "a struct parameter has no script layout");
-                }
-
-                // frame 칸 경로는 강한 참조 쓰기를 막는다(12절 EI2f5f — 참조 struct 매개변수는
-                // 뒤로).
-                if (LayoutHasStrongReference(layout.Value())) {
-                    return refuse(ErrorCode::Unsupported,
-                                  "a struct parameter holding object references is not supported");
-                }
-            }
-
-            expected.Append(first ? "" : ",").Append(letter);
             first = false;
         }
 
@@ -877,21 +819,12 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         StringBuilder<DescriptorBytes> expected(*allocator_);
         expected.Append("x");
+        // 인자 형식 표는 함수 매개변수와 같다(13장 d1b2).
         for (const ParameterSchema& parameter : field.eventParameters) {
-            const char* letter = LetterOf(parameter.value);
-            if (letter == nullptr) {
-                return refuse(ErrorCode::Unsupported,
-                              "an event parameter type has no script value mapping");
+            const char* why = nullptr;
+            if (!AppendParameterLetter(parameter, false, expected, why)) {
+                return refuse(ErrorCode::Unsupported, why);
             }
-
-            if (!IsBasicEventParameter(parameter.value)) {
-                reason.AppendFormat("'{}': event parameter type '{}' is not supported yet "
-                                    "(EI3d1b)",
-                                    request.name, letter);
-                return Out::Failure(ErrorCode::Unsupported);
-            }
-
-            expected.Append(",").Append(letter);
         }
 
         expected.Append(">void"); // 이벤트는 결과가 없다(컴파일러 서술자와 같은 모양)
@@ -931,10 +864,32 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         event.field = fieldId;
         event.schema = &field;
         event.ops = ops;
-        event.owner = Move(owner.Value());
         if (!event.name.TryAssign(request.name)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
+
+        for (const ParameterSchema& parameter : field.eventParameters) {
+            TypeLease structType;
+            usize layout = 0;
+            if (IsEngineStruct(parameter.value)) {
+                auto found = StructLayoutIndex(parameter.value.type);
+                auto lease = types.AcquireValueType(parameter.value.type, TypeKind::Struct);
+                if (!found || !lease) {
+                    return refuse(ErrorCode::TypeMismatch,
+                                  "an event struct parameter has no value type");
+                }
+
+                structType = Move(lease.Value());
+                layout = found.Value();
+            }
+
+            if (!event.structTypes.TryPushBack(Move(structType)) ||
+                !event.structLayouts.TryPushBack(layout)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        event.owner = Move(owner.Value());
 
         if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
             return Out::Failure(pushed.Error());
@@ -997,18 +952,142 @@ void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept 
     }
 }
 
+bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool first,
+                                       StringBuilderBase& expected, const char*& why) noexcept {
+    // Optional 매개변수는 단일 값 내부만이다(12절 EI2f5e — aggregate Optional 칸 API 없음).
+    if (parameter.value.kind == ValueKind::Optional) {
+        if (!IsOptionalInner(parameter.element) || IsEngineStruct(parameter.element) ||
+            script_math::FindMathMirror(parameter.element.type) != nullptr) {
+            why = "an Optional parameter must hold a number, enum or string";
+            return false;
+        }
+
+        expected.Append(first ? "?<" : ",?<").Append(LetterOf(parameter.element)).Append(">");
+        return true;
+    }
+
+    const char* letter = LetterOf(parameter.value);
+    if (letter == nullptr) {
+        why = "a parameter type has no script value mapping yet (containers: EI2f6c)";
+        return false;
+    }
+
+    if (IsEngineStruct(parameter.value)) {
+        auto layout = StructLayoutIndex(parameter.value.type);
+        if (!layout) {
+            why = "a struct parameter has no script layout";
+            return false;
+        }
+
+        // frame 칸 경로는 강한 참조 쓰기를 막는다(12절 EI2f5f — 참조 struct 매개변수는 뒤로).
+        if (LayoutHasStrongReference(layout.Value())) {
+            why = "a struct parameter holding object references is not supported";
+            return false;
+        }
+    }
+
+    expected.Append(first ? "" : ",").Append(letter);
+    return true;
+}
+
 Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const void* frame,
                                             sparks::VmExecution& execution, Array<uint64>& scalars,
                                             Array<uint64>& refs,
                                             Array<sparks::VmBuffer*>& buffers) noexcept {
     const auto* bytes = static_cast<const unsigned char*>(frame);
     const Span<const ParameterSchema> parameters = binding.schema->eventParameters;
+    const auto pushBuffer = [&](sparks::VmBuffer* buffer) noexcept {
+        if (!buffers.TryPushBack(buffer)) {
+            execution.Release(buffer);
+            return false;
+        }
+
+        return true;
+    };
+
     for (usize index = 0; index < parameters.Size(); ++index) {
         const ParameterSchema& parameter = parameters[index];
+        const unsigned char* slot = bytes + parameter.offset;
+        // 수학 값은 frame 칸의 C++ 값에서 성분을 읽는다(함수 결과·필드와 같은 미러 — 13장 d1b2).
+        if (const script_math::MathMirror* mirror = MirrorOf(parameter.value)) {
+            double values[script_math::MaxMathSlots] = {};
+            mirror->fromBox(slot, values);
+            uint64 slots[MaxValueSlots] = {};
+            if (!script_math::SlotsFromValues(*mirror, values, slots)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument); // 원인 로그는 위에서
+            }
+
+            for (usize at = 0; at < mirror->slots; ++at) {
+                if (!scalars.TryPushBack(slots[at])) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+
+            continue;
+        }
+
+        // 엔진 struct는 frame 칸을 값 경로 대상으로 struct 버퍼를 만든다(함수 struct 결과와 같은
+        // image 길 — 칸은 읽기만 한다).
+        if (IsEngineStruct(parameter.value)) {
+            const TypeLease& lease = binding.structTypes[index];
+            auto made =
+                StructBufferOf(execution,
+                               PathTarget::Value(lease, lease.Struct(),
+                                                 const_cast<unsigned char*>(slot), *allocator_),
+                               binding.structLayouts[index]);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (!pushBuffer(made.Value())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
         FieldValue value(*allocator_);
-        if (auto read = binding.ops->parameters[index].read(bytes + parameter.offset, value);
-            !read) {
+        if (auto read = binding.ops->parameters[index].read(slot, value); !read) {
             return read;
+        }
+
+        // Optional(단일 값 내부)은 함수 Optional 결과와 같은 모양이다: 문자열은 Buf(없으면 null),
+        // 그 밖은 Scalar [있음, 값].
+        if (parameter.value.kind == ValueKind::Optional) {
+            if (parameter.element.kind == ValueKind::Utf8String) {
+                sparks::VmBuffer* text = nullptr;
+                if (value.present) {
+                    auto made = execution.NewString(value.string.View());
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    text = made.Value();
+                }
+
+                if (!pushBuffer(text)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                continue;
+            }
+
+            uint64 slots[MaxValueSlots] = {};
+            if (value.present && !ScalarsOf(parameter.element, value, slots)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument); // 원인은 ScalarsOf가
+            }
+
+            if (!scalars.TryPushBack(value.present ? 1 : 0)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (usize at = 0; at < SlotsOf(parameter.element); ++at) {
+                if (!scalars.TryPushBack(slots[at])) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+
+            continue;
         }
 
         switch (BankOf(parameter.value)) {
@@ -1044,15 +1123,14 @@ Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const v
                 return Result<void>::Failure(buffer.Error());
             }
 
-            if (!buffers.TryPushBack(buffer.Value())) {
-                execution.Release(buffer.Value());
+            if (!pushBuffer(buffer.Value())) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             break;
         }
         default:
-            return Result<void>::Failure(ErrorCode::Unsupported); // 묶기가 막는다(d1b 형식)
+            return Result<void>::Failure(ErrorCode::Unsupported); // 묶기가 막는다(형식 표)
         }
     }
 

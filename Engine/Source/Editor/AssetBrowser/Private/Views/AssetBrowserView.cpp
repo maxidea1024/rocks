@@ -125,8 +125,8 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), texts_(texts), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), unknownTypeLabel_(allocator), folderTypeName_(allocator),
-      model_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
-      query_(allocator), typeFilter_(allocator) {
+      model_(allocator), commitName_(allocator), currentKey_(allocator), history_(allocator),
+      shown_(allocator), query_(allocator), typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -1412,11 +1412,22 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    arranging_ = true;
     auto arranged =
         stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     if (arranged && contextMenu_) {
         arranged =
             contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    arranging_ = false;
+    // 배치 중 확정된 이름은 목록 배치가 끝난 뒤 바꾼다(목록 배치 안에서 모델을 바꾸지 않는다 —
+    // 22.5절 ST8a5b 7).
+    if (commitKey_ != 0) {
+        const uint64 key = commitKey_;
+        commitKey_ = 0;
+        StartRename(key, commitName_.View());
+        commitName_.Clear();
     }
 
     // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7).
