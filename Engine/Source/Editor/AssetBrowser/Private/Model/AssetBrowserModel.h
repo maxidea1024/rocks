@@ -20,6 +20,9 @@ namespace rocks::editor {
 
 class EditorAssetSession;
 
+// 모델을 만든 적 없음을 뜻하는 revision이다(AssetBrowserModel::Revision).
+inline constexpr uint64 AssetBrowserNoRevision = ~uint64{0};
+
 // Asset Browser 화면 모델이다(Docs/Design/RocksStrata 22.5절): 세션 색인에서 만든 폴더 표(마운트
 // 뿌리와 에셋이 있는 논리 디렉터리)와 에셋 표(모든 색인 항목), 형식 칸 캐시다. 자산 보기 목록은
 // Collect가 메모리에서 모은다. 번호(폴더·에셋)는 Rebuild 사이에서만 유효하고, 보기는 키(폴더 비교
@@ -76,6 +79,17 @@ public:
 
     // 목록 부품 키(폴더·에셋)가 가리키는 항목이다(모르는 키·All 키는 무효 항목).
     AssetBrowserViewEntry FindEntryByViewKey(uint64 viewKey) const noexcept;
+    // 비교 키("game/props/rock")로 에셋 번호를 찾는다(없으면 AssetBrowserNoItem).
+    uint32 FindItemByKey(StringView key) const noexcept;
+    // 논리 경로(대소문자 무시)의 목록 부품 키다(폴더·에셋 — 조작 뒤 고르기, 22.5절 ST8a5b 7).
+    // 없거나 경로 규칙 위반이면 0이다.
+    uint64 FindViewKeyByPath(StringView path) const noexcept;
+
+    // 마지막 Rebuild가 읽은 색인 revision이다(조작 뒤 바로 다시 만든 모델과 같은 revision 알림은
+    // 건너뛴다 — 22.5절 ST8a5b 7). 만든 적 없으면 AssetBrowserNoRevision이다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
 
     // 형식 칸 수·칸이다(캐시 — 지금 색인에 없는 형식도 남는다, count로 거른다).
     usize TypeCount() const noexcept {
@@ -122,6 +136,9 @@ private:
     Array<UniquePtr<AssetBrowserItem>> items_;
     // 목록 부품 키(폴더·에셋) → 항목이다.
     HashMap<uint64, AssetBrowserViewEntry> viewKeyIndex_;
+    // 비교 키 → 에셋 번호다(키 view는 items_ 항목의 문자열).
+    HashMap<StringView, uint32> itemIndex_;
+    uint64 revision_ = AssetBrowserNoRevision;
     // 형식 칸 캐시다(Rebuild가 지우지 않는다).
     Array<UniquePtr<AssetBrowserType>> types_;
     HashMap<TypeId, uint32> typeIndex_;

@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 15(2026-12-08 — ST8a5a 리뷰 반영). 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 16(2026-12-08 — ST8a5b 구현). 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -218,6 +218,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-08 | ST8a5b 구현: 메뉴 문구는 흐름 `AssetBrowserActions::HistoryLabel`(시험이 본다), 메뉴 켜짐은 `AssetBrowserMenuState`(메뉴·self-test 공용), prompter는 대화상자 하나 — 열린 채 새로 물으면 앞 것을 Cancel로 닫고 Warning, 열지 못하면 Warning과 Cancel·아니오(편집은 버리지 않는다). Show in Folder는 검색을 비우고 그 항목을 숨기는 형식 필터도 끈다(UE `SyncToItems`). 빈 자리 오른쪽 단추는 선택을 비운다. self-test는 배치 전이면 시험 크기로 배치해 F2 행 편집을 본다. 글자 부품 클립보드는 `AssetBrowserClipboard` 하나 |
 | 15 | 2026-12-08 | ST8a5a 리뷰 반영(필수 1·권장 3): 영구 실패는 그 단계만 뺌(`droppedStep` — 다른 단계 휴지통 보존), 영구 판정을 `staleRecord`(id 불일치·휴지통 파일 없음 확인)로 좁힘, 삭제 순서 참조자 먼저(ST8a5b 4), 시험 `_PartialAndPermanent`. 참고: 실패 보고 경로는 손댄 경로, `AssetPackageCloser` 재진입 금지 계약 |
 | 14 | 2026-12-08 | ST8a5 설계 교차검증 반영(필수 2·권장 9): 필수 — 여러 개 삭제의 고른 것끼리 참조는 세션 `Delete` `peers`(디스크 참조자가 모두 peers면 같은 쓰기 구간에서 force), 사용자 동작 하나 = 기록 하나(단계 목록·적용 수·`AssetOperationGroup`, 상한은 기록 수, 중간 실패 기록은 그 자리에 남아 이어서). 권장 — 단계 전 id 검사(`StaleHandle`), 영구 실패(id 불일치·`NotFound`) 기록 버림(`droppedRecord`), `Undo`·`Redo` mode, 반대 목록 자리 먼저, 공개 조작 = Core + 기록(재진입 깃발 없앰), prompter 수명 표지·동작 하나씩, 편집 버리기 한 번 묻기, 묻기 전·끝 갱신, 이름 비교 키, 프레임 타이머 대신 Arrange 끝 대기 동작, 22.6절 휴지통 문구 정정, 성공해도 빼는 단계 목록, "Rename" 문구 규칙. 22.8절 한계 여섯 |
 | 13 | 2026-12-08 | ST8a4 리뷰 반영(권장 4): revision 뒤 지금 폴더가 바뀌면 이력 칸·힌트·맨 위·선택을 Navigate와 같게, 모델 실패 때 위치 보존, "Unknown" 현지화(`TypeText`·`TypeLabel`, 공용 문구 `AssetBrowserTexts.h`), 모델 시험 `_TypesAndEngine`(형식 등록부 이름·Type 정렬·같은 이름 2차 키·필터 모드 엔진 숨김). 참고 반영: 에디터 그림 등록을 UiWindowHost `RegisterEngineImageDirectory`로(중복 제거), 폴더 자식 수 한 번 훑기, 앞 이력 자르기 한 번 |

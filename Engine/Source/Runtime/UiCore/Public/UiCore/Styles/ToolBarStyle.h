@@ -17,10 +17,19 @@ inline constexpr float ToolBarWrapIconSize = 16.0f;
 // 0.225, 0.003)(선형), StarshipCoreStyle.cpp 60–63행).
 inline constexpr uint32 ToolBarSelectionRgba = 0x18A0FBFFu;
 inline constexpr LinearColor ToolBarSelectionPressedColor{0.701f, 0.225f, 0.003f, 1.0f};
-// 툴바 선택 강조 반경이다(UE "Common/RoundedSelection_16x" 9분할 4/16 → 4).
-inline constexpr float ToolBarSelectionCornerRadius = 4.0f;
 // 구분선 두께 기본값이다(UE FToolBarStyle SeparatorThickness 2 — ToolBarStyle.cpp 51행).
 inline constexpr float ToolBarSeparatorThickness = 2.0f;
+// 등록 이름이다(UE "ToolBar"·"SlimToolBar" — StarshipCoreStyle.cpp 2362·2460행, CoreStyle 집합).
+inline constexpr StringView ToolBarStyleName = "ToolBar";
+inline constexpr StringView SlimToolBarStyleName = "SlimToolBar";
+// 단계 밖 UE 여백 값이다(나머지 여백은 단계 — Docs/Design/UiToolkit 42.7절 UWS3c3a): 들여 쓴 위젯
+// 칸 왼쪽 18(2329행), Slim 바탕 세로 6(2366행), Slim 구분선 세로 -5(2381행), Slim 넘침 칸
+// (0, -6, -4, -6)(2393행), Slim 넘침 단추 가로 6(2404–2405행).
+inline constexpr float ToolBarIndentedBlockLeft = 18.0f;
+inline constexpr float SlimToolBarBackgroundPaddingY = 6.0f;
+inline constexpr float SlimToolBarSeparatorPaddingY = -5.0f;
+inline constexpr Vec4 SlimToolBarWrapPadding{0.0f, -6.0f, -4.0f, -6.0f};
+inline constexpr float SlimToolBarWrapButtonPaddingX = 6.0f;
 
 // 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit
 // 32.2절). 칸 여백: 버튼·토글은 buttonPadding 좌우(UE SToolBarButtonBlock 508행), 콤보는

@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 
 namespace rocks {
@@ -35,22 +36,37 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class AssetBrowserActions;
+class AssetBrowserAssetRow;
 class AssetBrowserAssetSource;
+class AssetBrowserDialogPrompter;
 class AssetBrowserFolderSource;
 class AssetBrowserScrollPanel;
 class EditorAssetSession;
 class ShellAssetEvents;
+struct AssetBrowserActionResult;
 
 // 목록 보기 열 머리의 열 번호다(Name, Type, Path).
 inline constexpr usize AssetBrowserNameColumn = 0;
 inline constexpr usize AssetBrowserTypeColumn = 1;
 inline constexpr usize AssetBrowserPathColumn = 2;
+// 보일 항목·이름 편집 대기 동작을 행이 생길 때까지 다시 보는 배치 수다(넘으면 버린다 — 22.5절
+// ST8a5b 7).
+inline constexpr uint32 AssetBrowserRevealMaxArranges = 3;
+
+// 항목 문맥 메뉴 항목의 켜짐이다(22.5절 ST8a5b 8 — 메뉴와 self-test가 같이 본다).
+struct AssetBrowserMenuState {
+    bool rename = false;
+    bool duplicate = false;
+    bool remove = false;
+};
 
 // Asset Browser 본체다(Docs/Design/RocksStrata 22.5절 ST8a4 — 견본 BrowserView를 옮김, UE
 // SContentBrowser): 도구 막대(뒤로·앞으로·경로·Settings), 분할 막대 왼쪽 폴더 트리(가상 뿌리
 // All 아래 마운트 뿌리) | 오른쪽 자산 보기(Filters·검색, 타일 또는 목록 + 열 머리, 바닥 줄)다.
-// 읽기만 한다(이름 바꾸기·삭제·끌기는 ST8a5). 셸 에셋 알림을 구독해 revision이 바뀌면 모델을 다시
-// 만들고 키로 상태를 되찾는다(22.5절 ST8a4 3·10).
+// 조작(이름 바꾸기·복제·삭제·되돌리기 — ST8a5b)은 AssetBrowserActions 흐름이 한다(끌기는 ST8a5c).
+// 셸 에셋 알림을 구독해 revision이 바뀌면 모델을 다시 만들고 키로 상태를 되찾는다(22.5절 ST8a4
+// 3·10).
 //
 // 수명: session·events·types는 이 본체보다 오래 산다(셸이 독 영역·등록부·창 집합보다 먼저 만든다
 // — PanelContext). 소멸자가 구독을 푼다. UI 스레드 전용이다.
@@ -137,10 +153,46 @@ public:
     void SetShowEngineContent(bool show) noexcept;
     void ApplySort(usize column, ui::ColumnSortMode mode) noexcept;
 
+    // 조작이다(22.5절 ST8a5b — 흐름은 AssetBrowserActions). 진행 중인 동작이 있으면 무시한다.
+    // BeginRename은 하나만 골랐을 때 그 행의 이름 편집을 시작한다(행이 없으면 대기 동작).
+    void BeginRename(uint32 user) noexcept;
+    void DuplicateSelection(uint32 user) noexcept;
+    void DeleteSelection() noexcept;
+    void UndoChange() noexcept;
+    void RedoChange() noexcept;
+    // 이름 편집 검사·확정이다(행 InlineEditableText가 부른다 — key는 그 행의 목록 부품 키).
+    bool ValidateName(uint64 key, StringView name, Text& error) const noexcept;
+    void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept;
+    // 지금 고른 것에 대한 항목 문맥 메뉴 켜짐이다.
+    AssetBrowserMenuState MenuState() const noexcept;
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
+    Result<void> BuildActions() noexcept;
+    Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
+    AssetBrowserAssetRow* AssetRowFor(uint64 key) const noexcept;
+    // 창 좌표 아래 항목 키다(없으면 0).
+    uint64 AssetKeyAt(Vec2 window) const noexcept;
+    // 목록 부품 키의 논리 경로다(폴더 카드는 폴더 경로, 모르면 빈 값).
+    StringView PathOfKey(uint64 key) const noexcept;
+    // 고른 에셋 경로들이다(폴더 카드가 섞였거나 고른 것이 없으면 거짓).
+    bool SelectedAssetPaths(Array<StringView>& out) const noexcept;
+    // 동작 시작 전에 모델이 세션보다 뒤졌으면 다시 만든다(대화상자가 최신 색인을 보게).
+    void RebuildIfStale() noexcept;
+    void OnActionDone(const AssetBrowserActionResult& result) noexcept;
+    // key를 보이게 하고(rename이면 이름 편집도) 행이 생긴 배치 끝에서 마친다.
+    void RequestReveal(uint64 key, bool rename, uint32 user) noexcept;
+    // 배치 끝 대기 동작이다(22.5절 ST8a5b 7).
+    void RunPending() noexcept;
+    void ShowInFolder(uint64 key) noexcept;
+    void CopyPath(uint64 key) noexcept;
+    bool CheckActions() noexcept;
+
     Result<void> BuildToolbar() noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
@@ -198,6 +250,19 @@ private:
     SharedPtr<ui::HeaderRow> header_;
     SharedPtr<ui::ListView> list_;
     SharedPtr<ui::TextLabel> footer_;
+    SharedPtr<ui::MenuAnchor> contextMenu_;
+    SharedPtr<AssetBrowserDialogPrompter> prompter_;
+    SharedPtr<AssetBrowserActions> actions_;
+    // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
+    uint64 menuKey_ = 0;
+    uint32 menuUser_ = 0;
+    // 진행 중 동작을 시작한 사용자다(복제 뒤 이름 편집 초점).
+    uint32 actionUser_ = 0;
+    // 배치 끝 대기 동작이다(키 0이면 없음).
+    uint64 pendingKey_ = 0;
+    uint32 pendingUser_ = 0;
+    uint32 pendingArranges_ = 0;
+    bool pendingRename_ = false;
     // 지금 폴더 비교 키다(빈 값은 All — 22.5절 ST8a4 3).
     String currentKey_;
     Array<String> history_;
