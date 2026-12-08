@@ -92,6 +92,25 @@ void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept
     }
 }
 
+Result<void> UiWindowSet::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    assetResolver_ = resolver;
+    ErrorCode first = ErrorCode::None;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        // 한 창이 실패해도 나머지 창에는 단다(첫 오류를 돌려준다).
+        if (auto attached = windows_[handle]->App().SetAssetResolver(resolver);
+            !attached && first == ErrorCode::None) {
+            first = attached.Error();
+        }
+    }
+
+    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
+}
+
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
     if (!windows_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -321,6 +340,10 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
+    if (auto attached = host.App().SetAssetResolver(assetResolver_); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
     auto slot = windows_.TryAdd(Move(created.Value()));
     if (!slot) {
         return Result<UiWindow*>::Failure(slot.Error());
@@ -473,8 +496,8 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     }
 
     lastMaterialTime_ = now;
-    buffer.SetMaterialTime({static_cast<float>(now), static_cast<float>(now),
-                            static_cast<float>(delta)});
+    buffer.SetMaterialTime(
+        {static_cast<float>(now), static_cast<float>(now), static_cast<float>(delta)});
 
     // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
     auto drawn = UploadPaintResources();
