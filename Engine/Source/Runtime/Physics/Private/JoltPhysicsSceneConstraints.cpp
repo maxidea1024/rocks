@@ -11,7 +11,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
-#include <Platform/Atomics.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyShapeElement.h>
 
@@ -45,6 +44,11 @@ constexpr double ConstraintFrameRotationTolerance = 1.0e-4;
 constexpr double ConstraintFrameScaleTolerance = 1.0e-6;
 // 값 상한이다: Chaos 배율(최대 ×1.5)·cm → m를 거쳐 Jolt float에 넣어도 유한하게 남는다.
 constexpr double ConstraintMaxValue = 1.0e30;
+// 한계 restitution을 적용하는 접근 속도 문턱이다(UE Chaos_Joint_LinearVelocityThresholdToApplyRestitution
+// 0.01 cm/s·Chaos_Joint_AngularVelocityThresholdToApplyRestitution 0.01 rad/s —
+// CH/Private/Chaos/Joint/JointConstraintsCVars.cpp:22–25).
+constexpr double LinearRestitutionVelocityThreshold = 0.01; // cm/s
+constexpr double AngularRestitutionVelocityThreshold = 0.01; // rad/s
 // UE는 Limited 선형 축이 이 수 이상이면 반지름 한계(원기둥·구)다(8.1절 — Jolt 반경 한계 mask, 8.4절
 // PH8e2).
 constexpr int RadialLinearMinAxes = 2;
@@ -63,30 +67,6 @@ constexpr int JointAxes = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis:
 constexpr int JointTwistAxis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationX);
 constexpr int JointSwing2Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationY);
 constexpr int JointSwing1Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationZ);
-
-// UE 모양과 다른 근사의 종류다(8.4절 PH8e3 전 — 종류마다 프로세스에서 한 번 Warning).
-enum class LimitApproximation : uint32 {
-    Restitution,
-    Count
-};
-
-void WarnApproximation(LimitApproximation kind) noexcept {
-    static uint32 reported[static_cast<usize>(LimitApproximation::Count)] = {};
-    if (platform::AtomicExchange(&reported[static_cast<usize>(kind)], 1u) != 0) {
-        return;
-    }
-
-    switch (kind) {
-    case LimitApproximation::Restitution:
-        Log::Warning(LogPhysics,
-                     "Constraint limit restitution is not supported yet and is ignored ({Code}, "
-                     "reported once)",
-                     DiagConstraintLimitApproximated);
-        break;
-    case LimitApproximation::Count:
-        break;
-    }
-}
 
 // 0 이상이고 Jolt float로 넘쳐도(배율 포함) 무한이 되지 않는 값이다.
 bool IsNonNegativeFinite(double value) noexcept {
@@ -197,7 +177,16 @@ struct JointLimits {
     // Limited 선형 축이 둘 이상이면 그 축들(bit 0 = X)이 반경 한계 하나다(UE 원기둥·구 — Jolt
     // SixDOFConstraint::SetRadialTranslationLimit, 0이면 축별).
     uint32 radialAxes = 0;
+    // hard 한계의 restitution이다(UE — soft 한계는 되튀지 않는다, 8.4절 PH8e3).
+    float linearRestitution = 0.0f;
+    float swingRestitution = 0.0f;
+    float twistRestitution = 0.0f;
 };
+
+// soft 한계는 restitution을 쓰지 않는다(UE 속도 단계가 soft 축을 건너뛴다 — 8.4절).
+float HardLimitRestitution(const ConstraintSoftLimit& soft) noexcept {
+    return soft.soft ? 0.0f : static_cast<float>(soft.restitution);
+}
 
 // soft 각 한계 spring이다(UE 가속도 방식 — PBDJointCachedSolverGaussSeidel.cpp:1290–1297).
 JPH::SpringSettings MakeAngularLimitSpring(const ConstraintSoftLimit& soft) noexcept {
@@ -220,7 +209,6 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
     const float linearMeters = ToJoltLength(limits.linearLimit);
     int limitedLinear = 0;
     uint32 limitedLinearAxes = 0;
-    bool restitution = false;
     for (int axis = 0; axis < JointTranslationAxes; ++axis) {
         switch (linear[axis]) {
         case ConstraintMotion::Free:
@@ -232,7 +220,6 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
             SetFree(out, axis, linearMeters);
             ++limitedLinear;
             limitedLinearAxes |= 1u << axis;
-            restitution = restitution || limits.linearSoft.restitution > 0.0;
             // spring은 Limited 축에만 둔다(Jolt는 고정 축에도 spring을 걸고 점 구속을 끈다 —
             // SixDOFConstraint.cpp:389–412). 가속도 방식(UE soft 한계 —
             // PBDJointConstraints.cpp:369–370). 반경 한계는 가장 낮은 축 spring을 쓴다(축마다 같은
@@ -250,6 +237,11 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
     if (limitedLinear >= RadialLinearMinAxes) {
         out.radialAxes = limitedLinearAxes;
     }
+
+    // Locked·Free 축은 Jolt가 되튀기지 않으므로 값을 그대로 넘긴다.
+    out.linearRestitution = HardLimitRestitution(limits.linearSoft);
+    out.swingRestitution = HardLimitRestitution(limits.swingSoft);
+    out.twistRestitution = HardLimitRestitution(limits.twistSoft);
 
     struct AngularInput {
         int axis;
@@ -281,16 +273,19 @@ JointLimits MakeJointLimits(const ConstraintLimits& limits) noexcept {
                 *input.spring = MakeAngularLimitSpring(*input.soft);
             }
 
-            restitution = restitution || input.soft->restitution > 0.0;
             break;
         }
     }
 
-    if (restitution) {
-        WarnApproximation(LimitApproximation::Restitution);
-    }
-
     return out;
+}
+
+// 한계 restitution과 문턱(cm/s → m/s)을 넣는다(Jolt 수정 — settings에 칸이 없다, 8.4절 PH8e3).
+void SetJointRestitution(JPH::SixDOFConstraint& joint, const JointLimits& limits) noexcept {
+    joint.SetLimitsRestitution(limits.linearRestitution, limits.swingRestitution,
+                               limits.twistRestitution,
+                               ToJoltLength(LinearRestitutionVelocityThreshold),
+                               static_cast<float>(AngularRestitutionVelocityThreshold));
 }
 
 // ---- drive(8.4절 PH8c) ----
@@ -834,6 +829,7 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
     // 회전 한계 spring·반경 한계 mask는 Jolt settings에 칸이 없어 만든 뒤 넣는다(Rocks 수정).
     slot.joint->SetRotationLimitsSpringSettings(limits.swingSpring, limits.twistSpring);
     slot.joint->SetRadialTranslationLimit(limits.radialAxes);
+    SetJointRestitution(*slot.joint, limits);
     system_.AddConstraint(created);
     ApplyJointMotors(slot);
 }
@@ -980,6 +976,7 @@ void JoltPhysicsScene::ApplyJointLimits(ConstraintSlot& slot) noexcept {
                                             limits.max[JointSwing1Axis]));
     // 반경 mask는 새 한계 뒤에 넣는다(Jolt가 그 축들의 한계가 대칭·같은 값인지 본다).
     slot.joint->SetRadialTranslationLimit(limits.radialAxes);
+    SetJointRestitution(*slot.joint, limits);
     for (int axis = 0; axis < JointTranslationAxes; ++axis) {
         slot.joint->SetLimitsSpringSettings(static_cast<JPH::SixDOFConstraintSettings::EAxis>(axis),
                                             limits.springs[axis]);

@@ -50,9 +50,9 @@ private:
                                           bool display) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "selectedIndex", Notify) int32 selectedIndex_ = -1;
     ROCKS_PROPERTY(ReadOnly, Name = "maxListHeight") float maxListHeight_ = 450;
-    ROCKS_PROPERTY(Transient, Name = "opening") Event<> opening_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "opening") Event<> opening_;
     ROCKS_NATIVE() ComboBox::MakeOption factory_;
-    ROCKS_PROPERTY(Transient, Name = "selectionChanged", Params = "index,cause")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "selectionChanged", Params = "index,cause")
     Event<int32, WidgetSelectionCause> selectionChanged_;
     ROCKS_NATIVE() bool generating_ = false;
 };

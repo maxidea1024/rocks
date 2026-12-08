@@ -83,9 +83,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
     Vec4 scrollbarPadding_{ListScrollBarDefaultPadding, ListScrollBarDefaultPadding,
                            ListScrollBarDefaultPadding, ListScrollBarDefaultPadding};
-    ROCKS_PROPERTY(Transient, Name = "itemClicked", Params = "key") Event<uint64> itemClicked_;
-    ROCKS_PROPERTY(Transient, Name = "selectionChanged") Event<> selectionChanged_;
-    ROCKS_PROPERTY(Transient, Name = "itemScrolledIntoView", Params = "key")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "itemClicked", Params = "key")
+    Event<uint64> itemClicked_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "selectionChanged")
+    Event<> selectionChanged_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "itemScrolledIntoView", Params = "key")
     Event<uint64> itemScrolled_;
     ROCKS_NATIVE() SharedPtr<TableRowSource> source_;
 };

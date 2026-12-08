@@ -208,6 +208,27 @@ EventCheck CheckWithEvents(Allocator& allocator, StringView source) noexcept {
     return checked;
 }
 
+// UI 위젯 schema(UiWidget·UiScreens)로 Sparks 원본 하나를 검사한다(UiToolkit 21.5b절 — 네 모듈을
+// 함께 읽어 패키지 안 타입 이름 겹침도 reader가 본다).
+EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
+    EventCheck checked{ExitFailure, String(allocator)};
+    TempFolder temp(allocator);
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "UiWidget", "UiScreens"};
+    if (!CopySchemas(allocator, temp, Modules) ||
+        !temp.Write("Pkg/SparksPackage.json5", Manifest) ||
+        !temp.Write("Pkg/Screen.spark", source)) {
+        return checked;
+    }
+
+    const String schemas = temp.PathOf("Schemas");
+    const String package = temp.PathOf("Pkg");
+    BufferOutput result(allocator);
+    const StringView arguments[] = {"check", "--schema", schemas.View(), package.View()};
+    checked.exit = RunCommand(allocator, platform::PhysicalFileSystem(), arguments, result);
+    (void)checked.output.TryAssign(result.output.View());
+    return checked;
+}
+
 } // namespace
 
 // 빌드 출력 배치 `<출력>/bin/<실행 파일>` → `<출력>/Metadata/`에
@@ -330,6 +351,83 @@ TEST(SparksBinding_EngineEventsCompile) {
                        "}\n");
         CHECK(emitted.exit == ExitFailure);
         CHECK(emitted.output.View().Contains("S0811", StringComparison::CaseSensitive));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 위젯 이벤트는 스크립트에 노출된다(UiToolkit 21.5b절 UW9h — SparksBinding B28): 필드 원천
+// handler(인자 없음·float·string + enum·struct 필드 읽기·기반 클래스 이벤트)와 await가 통과하고,
+// 인자 타입이 다르면 S0810, 노출하지 않은 이벤트(Name 인자 TabSelected)는 연결할 수 없다.
+TEST(SparksBinding_WidgetEventsCompile) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithWidgets(
+            allocator,
+            "class MenuDriver : Actor {\n"
+            "    @edit var Ok: ButtonWidget?;\n"
+            "    @edit var Volume: SliderWidget?;\n"
+            "    @edit var Entry: EditableTextWidget?;\n"
+            "    @edit var Agree: CheckBoxWidget?;\n"
+            "    @edit var Keys: InputKeySelectorWidget?;\n"
+            "    @edit var Popup: MenuAnchorWidget?;\n"
+            "    @edit var Choice: ComboBoxStringWidget?;\n"
+            "    @edit var Amount: SpinBoxWidget?;\n"
+            "    var Total: int32 = 0;\n"
+            "\n"
+            "    on Ok.Clicked() { Total = Total + 1; }\n"
+            "    on Volume.ValueChanged(value: float32) { _ = value; }\n"
+            "    on Entry.TextCommitted(text: string, reason: WidgetTextCommitReason) {\n"
+            "        if (reason == WidgetTextCommitReason.Enter) { Total = Total + 1; }\n"
+            "        _ = text;\n"
+            "    }\n"
+            "    on Agree.StateChanged(state: WidgetCheckState) {\n"
+            "        if (state == WidgetCheckState.Indeterminate) { Total = 0; }\n"
+            "    }\n"
+            "    on Keys.KeySelected(chord: InputChordValue) {\n"
+            "        if (chord.Control && !chord.Shift) { Total = Total + 1; }\n"
+            "        _ = chord.KeyName;\n"
+            "    }\n"
+            "    on Popup.MenuOpenChanged(isOpen: bool) { _ = isOpen; }\n"
+            "    on Choice.SelectionChanged(index: int32, cause: WidgetSelectionCause) {\n"
+            "        if (cause == WidgetSelectionCause.Pointer) { Total = index; }\n"
+            "    }\n"
+            "    on Amount.ValueCommitted(value: float32, reason: WidgetSpinCommitReason) {\n"
+            "        if (reason == WidgetSpinCommitReason.ArrowKey) { Total = Total + 1; }\n"
+            "        _ = value;\n"
+            "    }\n"
+            "    on Amount.BeginSliderMovement() { Total = Total + 1; }\n"
+            "\n"
+            "    async fn Wait(button: ButtonWidget) { await button.Clicked; }\n"
+            "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+
+        const EventCheck mismatched =
+            CheckWithWidgets(allocator, "class MenuDriver : Actor {\n"
+                                        "    @edit var Volume: SliderWidget?;\n"
+                                        "\n"
+                                        "    on Volume.ValueChanged(value: string) { _ = value; }\n"
+                                        "}\n");
+        CHECK(mismatched.exit == ExitFailure);
+        CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
+
+        const EventCheck hidden =
+            CheckWithWidgets(allocator, "class MenuDriver : Actor {\n"
+                                        "    @edit var Tabs: ScreenTabListWidget?;\n"
+                                        "\n"
+                                        "    on Tabs.TabSelected() { }\n"
+                                        "}\n");
+        CHECK(hidden.exit == ExitFailure);
+        CHECK(hidden.output.View().Contains("S0808", StringComparison::CaseSensitive));
+        CHECK(hidden.output.View().Contains("TabSelected", StringComparison::CaseSensitive));
+
+        // 타입은 보인다 — 빠진 것은 이벤트뿐이다(위 실패가 타입 해석 실패가 아님).
+        const EventCheck visible =
+            CheckWithWidgets(allocator, "class MenuDriver : Actor {\n"
+                                        "    @edit var Tabs: ScreenTabListWidget?;\n"
+                                        "}\n");
+        CHECK(visible.exit == ExitSuccess);
+        CHECK(visible.output.View() == "0 errors in 1 modules\n");
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

@@ -31,6 +31,9 @@ public:
     Result<void> AcquireMaterial(AssetId material) noexcept override;
     void ReleaseMaterial(AssetId material) noexcept override;
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override;
+    Result<void> AcquireTexture(AssetId texture) noexcept override;
+    void ReleaseTexture(AssetId texture) noexcept override;
+    bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept override;
 
     // 메시 버퍼 통지를 넘긴다(바뀐 항목 수).
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
@@ -50,6 +53,8 @@ public:
 private:
     StaticMeshRenderCache meshes_;
     MaterialRenderCache materials_;
+    // 텍스처 캐시는 호스트가 갖는다(머티리얼 캐시와 공유 — Update·통지도 호스트 몫).
+    TextureRenderCache& textures_;
 };
 
 } // namespace rocks

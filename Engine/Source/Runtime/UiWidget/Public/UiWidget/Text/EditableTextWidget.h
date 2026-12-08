@@ -67,8 +67,9 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
     ROCKS_PROPERTY(Name = "readOnly", Notify) bool readOnly_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "password", Notify) bool password_ = false;
-    ROCKS_PROPERTY(Transient, Name = "textChanged", Params = "text") Event<const String&> changed_;
-    ROCKS_PROPERTY(Transient, Name = "textCommitted", Params = "text,reason")
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "textChanged", Params = "text")
+    Event<const String&> changed_;
+    ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "textCommitted", Params = "text,reason")
     Event<const String&, WidgetTextCommitReason> committed_;
 };
 

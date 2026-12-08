@@ -183,6 +183,13 @@ public:
 		return mEffectiveMass != 0.0f;
 	}
 
+	/// Rocks modification: replace the velocity bias b (lambda = -K^-1 (J v + b), target J v = -b) of an active part without spring, e.g. -restitution * approach velocity for a limit
+	inline void					SetVelocityBias(float inBias)
+	{
+		JPH_ASSERT(IsActive() && !mSpringPart.IsActive());
+		mSpringPart.CalculateSpringPropertiesWithBias(inBias);
+	}
+
 	/// Must be called from the WarmStartVelocityConstraint call to apply the previous frame's impulses
 	/// @param ioBody1 The first body that this constraint is attached to
 	/// @param ioBody2 The second body that this constraint is attached to

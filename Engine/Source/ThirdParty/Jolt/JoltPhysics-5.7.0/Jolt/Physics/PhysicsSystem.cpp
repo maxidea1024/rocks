@@ -351,18 +351,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				mIslandBuilder.PrepareContactConstraints(mContactManager.GetMaxConstraints(), context.mTempAllocator);
 			}
 
-			// This job applies gravity to all active bodies
-			step.mApplyGravity.resize(num_apply_gravity_jobs);
-			inJobSystem->CreateJobs("ApplyGravity", cColorApplyGravity, [&context, &step]()
-				{
-					context.mPhysicsSystem->JobApplyGravity(&context, &step);
-
-					JobHandle::sRemoveDependencies(step.mFindCollisions);
-				},
-				step.mApplyGravity.data(), num_apply_gravity_jobs,
-				num_step_listener_jobs > 0? num_step_listener_jobs : previous_step_dependency_count); // depends on: step listeners (or previous step if no step listeners)
-
 			// This job will setup velocity constraints for non-collision constraints
+			// Rocks modification: created before the apply gravity jobs and waits for them, so constraints can read the velocities after gravity and forces (limit restitution)
 			step.mSetupVelocityConstraints.resize(num_setup_velocity_constraints_jobs);
 			inJobSystem->CreateJobs("SetupVelocityConstraints", cColorSetupVelocityConstraints, [&context, &step]()
 				{
@@ -371,7 +361,19 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 					JobHandle::sRemoveDependencies(step.mSolveVelocityConstraints);
 				},
 				step.mSetupVelocityConstraints.data(), num_setup_velocity_constraints_jobs,
-				num_determine_active_constraints_jobs + 1); // depends on: determine active constraints, finish building jobs
+				num_determine_active_constraints_jobs + num_apply_gravity_jobs + 1); // depends on: determine active constraints, apply gravity (Rocks modification), finish building jobs
+
+			// This job applies gravity to all active bodies
+			step.mApplyGravity.resize(num_apply_gravity_jobs);
+			inJobSystem->CreateJobs("ApplyGravity", cColorApplyGravity, [&context, &step]()
+				{
+					context.mPhysicsSystem->JobApplyGravity(&context, &step);
+
+					JobHandle::sRemoveDependencies(step.mFindCollisions);
+					JobHandle::sRemoveDependencies(step.mSetupVelocityConstraints); // Rocks modification: setup velocity constraints waits for gravity
+				},
+				step.mApplyGravity.data(), num_apply_gravity_jobs,
+				num_step_listener_jobs > 0? num_step_listener_jobs : previous_step_dependency_count); // depends on: step listeners (or previous step if no step listeners)
 
 			// This job will build islands from constraints
 			step.mBuildIslandsFromConstraints = inJobSystem->CreateJob("BuildIslandsFromConstraints", cColorBuildIslandsFromConstraints, [&context, &step]()
@@ -808,7 +810,8 @@ void PhysicsSystem::JobSetupVelocityConstraints(float inDeltaTime, PhysicsUpdate
 {
 #ifdef JPH_ENABLE_ASSERTS
 	// We only read positions
-	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::Read);
+	// Rocks modification: and velocities (limit restitution, this job runs after the apply gravity jobs)
+	BodyAccess::Grant grant(BodyAccess::EAccess::Read, BodyAccess::EAccess::Read);
 #endif
 
 	uint32 num_constraints = ioStep->mNumActiveConstraints;

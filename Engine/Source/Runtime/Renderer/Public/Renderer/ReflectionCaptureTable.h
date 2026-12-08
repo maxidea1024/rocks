@@ -152,6 +152,8 @@ private:
     double skyThreshold_ = 0.0;
     uint64 nextOrder_ = 0;
     uint64 nextVersion_ = 0;
+    // 지정 cube capture를 아직 처리하지 않음을 알렸다(30.3절 RS7b5c 전 — 한 번).
+    bool specifiedReported_ = false;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };
