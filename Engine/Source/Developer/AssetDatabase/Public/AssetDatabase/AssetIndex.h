@@ -318,6 +318,17 @@ public:
         return *layout_;
     }
 
+    // 게시 세대다(Docs/Design/RocksStrata 22장 STD45 — 화면이 "바뀌었으면 다시 모으기"에 쓴다).
+    // 0은 아직 게시가 없음이고, 항목·진단을 바꾸는 확정(Rebuild·RebuildMount·Refresh·RefreshPaths·
+    // CommitRefresh·MarkRootLost)마다, 그리고 Rebuild가 색인을 비울 때(실패해 빈 채 남아도) 오른다.
+    // 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
+    //
+    // 사용 예:
+    //   if (index.Revision() != seen) { seen = index.Revision(); Rebuild list; }
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     // 항목 수와 index번째 항목(경로 키 → 파일 이름 순)이다.
     usize Count() const noexcept {
         return entries_.Size();

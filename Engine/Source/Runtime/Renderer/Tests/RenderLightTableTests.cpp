@@ -636,4 +636,53 @@ TEST(RenderLightTable_OrthographicAndEqualPriority) {
     CHECK(visible.droppedDirectional == 1);
 }
 
+// 시험 12: 지정 cube sky light는 cube가 있을 때만 있고 실시간 갱신·capture 노출·capture 위치의
+// 대기·안개 상수가 없다(같은 장면의 CapturedScene sky는 둘 다 있다 — 대조). cube가 null이면 sky
+// light 없음이다(게임 lane이 원인을 Warning으로 남겼다 — 30.3절 RS7b5b).
+TEST(RenderLightTable_RendererSpecifiedSkyCubemap) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.changes.skyLightChanged = true;
+    packet.changes.skyLight.present = true;
+    packet.changes.skyLight.realTimeCapture = true;
+    packet.changes.skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    packet.changes.skyLight.cubemap = render::RenderTextureRef{SlotHandle{3, 1}};
+    packet.changes.skyLight.cubemapMips = 4;
+    packet.changes.skyLight.sourceCubemapAngle = 30.0;
+    packet.changes.fogChanged = true;
+    packet.changes.fog.present = true;
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::SkyLightFrame& specified = renderer.SkyLight();
+    CHECK(specified.present);
+    CHECK(!specified.desc.realTimeCapture);
+    CHECK(specified.exposure == 1.0f && specified.colorScale == 1.0f);
+    CHECK(specified.desc.cubemap.slot == (SlotHandle{3, 1}));
+    CHECK(specified.desc.cubemapMips == 4);
+    CHECK(specified.desc.sourceCubemapAngle == 30.0);
+    CHECK(!specified.atmosphere && !specified.fog);
+
+    RendererFramePacket captured;
+    captured.scene = Scene;
+    captured.changes.skyLightChanged = true;
+    captured.changes.skyLight.present = true;
+    captured.changes.skyLight.realTimeCapture = true;
+    REQUIRE(renderer.ApplyFrame(captured, renderer.FrameNumber() + 1));
+    CHECK(renderer.SkyLight().present && renderer.SkyLight().desc.realTimeCapture);
+    CHECK(renderer.SkyLight().exposure < 1.0f);
+    CHECK(renderer.SkyLight().atmosphere && renderer.SkyLight().fog);
+
+    RendererFramePacket missing;
+    missing.scene = Scene;
+    missing.changes.skyLightChanged = true;
+    missing.changes.skyLight.present = true;
+    missing.changes.skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    REQUIRE(renderer.ApplyFrame(missing, renderer.FrameNumber() + 1));
+    CHECK(!renderer.SkyLight().present);
+}
+
 } // namespace render_light_table_tests_file

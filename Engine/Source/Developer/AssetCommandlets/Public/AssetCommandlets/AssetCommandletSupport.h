@@ -4,15 +4,13 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
-#include <Object/ModuleTypeRegistrations.h>
-#include <Object/TypeRegistry.h>
 #include <ReflectionText/TextDiagnostics.h>
 #include <Task/WorkerScheduler.h>
 
@@ -95,9 +93,8 @@ struct AssetImporterSetup {
 
 // 세션의 에셋 타입 hook 등록이다(Docs/Design/AssetSystem 12.12절 — 설정 정규화 hook 등, 임포터
 // 등록과 같은 때): table(세션 hook 표)에 hook을 등록하고 토큰을 tokens에 둔다(세션이 표보다 먼저
-// 해제한다). 실패하면 그 오류로 명령이 실패한다. 제품은 텍스처·애니메이션 hook 묶음
-// RegisterProductTypeHooks를 건다(Programs/Commandlet ProductAssetSetup —
-// MeshAnimationAssets 13.1절).
+// 해제한다). 실패하면 그 오류로 명령이 실패한다. 제품은 제품 hook 묶음 RegisterProductTypeHooks를
+// 건다(ProductAssetHooks 모듈 — 에디터 셸과 같은 묶음, Docs/Design/RocksStrata 22장 STD42).
 struct AssetTypeHookSetup {
     Result<void> (*registerHooks)(void* state, AssetTypeHookTable& table,
                                   Array<AssetTypeHookRegistration>& tokens) noexcept = nullptr;
@@ -135,58 +132,6 @@ struct AssetCommandContext {
     // 한다(10.3.1절 A4f4 4번).
     StringView engineDirectory{};
 };
-
-// 에셋 타입 등록이다(명령 하나 동안 — Docs/Design/AssetSystem 7.1절 15 A2c3b, ModuleLoader
-// 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그 의존)을 시작하고 이 TypeRegistry의
-// 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고 Registry·pool을 닫는다.
-class ROCKS_ASSETCOMMANDLETS_API AssetCommandTypes {
-public:
-    // module은 시작할 에셋 타입 모듈이다(비면 AssetTypeModules 전부).
-    AssetCommandTypes(Allocator& allocator, ModuleLoader& modules, StringView module = {}) noexcept;
-    ~AssetCommandTypes() noexcept;
-    AssetCommandTypes(const AssetCommandTypes&) = delete;
-    AssetCommandTypes& operator=(const AssetCommandTypes&) = delete;
-
-    // 모듈을 시작하고 등록기를 붙인 뒤 pool을 연다. 실패하면 오류(모듈 시작 실패는 그 report의
-    // 오류 — 없으면 Unsupported)다.
-    Result<void> Start() noexcept;
-
-    TypeRegistry& Types() noexcept {
-        return types_;
-    }
-
-    NamePool& Names() noexcept {
-        return names_;
-    }
-
-    // 시작하는 에셋 타입 모듈 이름이다(실패 줄이 쓴다 — 목록이면 Start가 실패한 모듈, 시작 전이나
-    // 성공 뒤에는 첫 모듈).
-    StringView Module() const noexcept {
-        return module_;
-    }
-
-private:
-    ModuleLoader* modules_;
-    StringView module_;
-    // module이 비어 AssetTypeModules 전부를 시작하는지다.
-    bool defaultModules_ = false;
-    TypeRegistry types_;
-    ModuleTypeRegistrations registrations_;
-    NamePool names_;
-    bool attached_ = false;
-    bool namesReady_ = false;
-};
-
-// 에셋 명령이 시작하는 에셋 타입 모듈들이다(차례로 시작 — 각 의존 폐포의 타입이 등록된다,
-// Docs/Design/AssetSystem 12.8절). 시험은 AssetCommandContext::typeModule로 모듈 하나를 준다.
-// AudioAssets는 사운드 에셋(Docs/Design/AudioSystem 3.36.1절 — World 없이 등록되도록
-// EngineAudio에서 뗐다). 이 목록을 쓰는 호스트(기본 typeModule)는 목록의 모든 모듈을 링크해야
-// 한다(없으면 Start가 실패한다). CurveAssets는 커브 에셋이다(Docs/Design/CurveAssets 5.1절 — 커브
-// 임포터 등록이 출력 타입을 찾으므로, 빠지면 asset-import가 임포터 등록 NotFound로 실패한다).
-// CurveAtlas는 색 커브 atlas(Texture2D 파생 — CurveAssets 4장)다. 그 hook 등록은 타입을 보지
-// 않으므로 빠지면 시작은 되지만 atlas 패키지 열기·asset-new가 모르는 타입으로 실패한다.
-inline constexpr StringView AssetTypeModules[] = {
-    "Animation", "Mesh", "Texture", "AudioAssets", "SoundGraph", "CurveAssets", "CurveAtlas"};
 
 // 대입 진단 줄의 진단 이름이다(AS 13절 `<command>: <진단>: <경로>: <설명>`). 숨김 열거자 입력
 // (HiddenEnumerator — 저장 값으로만 유효한 값)은 에셋 설정 진단 InvalidSetting으로 낸다
@@ -281,7 +226,7 @@ struct EditSession {
     ProjectLayout layout;
     // 서비스(색인)보다 먼저 만들고 나중에 없앤다(서비스가 빌린다).
     ScanScheduler scan;
-    AssetCommandTypes types;
+    AssetTypeSession types;
     AssetTypeHookTable hooks;
     // hook 등록 토큰이다(표보다 먼저 사라진다 — 선언 순서).
     Array<AssetTypeHookRegistration> hookTokens;

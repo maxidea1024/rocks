@@ -12,6 +12,7 @@
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
 #include "ProductAssetSetup.h"
+#include <ProductAssetHooks/ProductAssetHooks.h>
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>

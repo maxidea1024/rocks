@@ -785,8 +785,9 @@ void RenderSceneSubsystem::PrepareCubemaps() noexcept {
 
 RenderSceneSubsystem::CubemapState
 RenderSceneSubsystem::ResolveCubemap(Light& light, const RenderLightRead& read,
-                                     render::RenderTextureRef& out) noexcept {
+                                     render::RenderTextureRef& out, uint32& outMips) noexcept {
     out = render::RenderTextureRef{};
+    outMips = 0;
     if (!read.specifiedCubemap) {
         return CubemapState::NotUsed;
     }
@@ -820,22 +821,25 @@ RenderSceneSubsystem::ResolveCubemap(Light& light, const RenderLightRead& read,
     }
 
     if (info.state != TextureRenderState::Ready ||
-        info.dimension != graphics::TextureDimension::TextureCube) {
+        info.dimension != graphics::TextureDimension::TextureCube || info.mips <= info.baseMip) {
         if (!light.cubemapReported) {
             light.cubemapReported = true;
             Log::Warning(
                 LogRenderScene,
                 "Cubemap {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
-                "texture dimension {Dimension}; a ready cube texture is required); it "
-                "does not contribute",
+                "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready cube "
+                "texture with GPU mips is required); it does not contribute",
                 light.cubemap, kind, TextureRenderStateName(info.state), ErrorCodeName(info.error),
-                static_cast<uint32>(info.dimension));
+                static_cast<uint32>(info.dimension), info.mips, info.baseMip);
         }
 
         return CubemapState::Missing;
     }
 
     out = render::RenderTextureRef{info.handle.slot};
+    // GPU mip i는 논리 mip baseMip + i다(렌더러 import 선언 — 30.3절 RS7b5b, 위에서 mips >
+    // baseMip).
+    outMips = info.mips - info.baseMip;
     return CubemapState::Ready;
 }
 
@@ -931,7 +935,7 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 
         // 지정 cube가 올라오는 중이면 아직 보내지 않는다(30.3절 RS7b5a — 표지를 그대로 둔다).
         render::RenderReflectionCaptureDesc desc = read.capture;
-        const CubemapState cubemap = ResolveCubemap(light, read, desc.cubemap);
+        const CubemapState cubemap = ResolveCubemap(light, read, desc.cubemap, desc.cubemapMips);
         if (cubemap == CubemapState::Loading) {
             ++pendingCubemaps_;
             continue;
@@ -1075,7 +1079,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
                 sky = read.sky;
-                cubemap = ResolveCubemap(*active, read, sky.cubemap);
+                cubemap = ResolveCubemap(*active, read, sky.cubemap, sky.cubemapMips);
             }
         }
 

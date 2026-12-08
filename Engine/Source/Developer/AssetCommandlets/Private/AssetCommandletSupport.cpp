@@ -159,51 +159,6 @@ CookWorkScheduler::~CookWorkScheduler() noexcept {
     }
 }
 
-AssetCommandTypes::AssetCommandTypes(Allocator& allocator, ModuleLoader& modules,
-                                     StringView module) noexcept
-    : modules_(&modules), module_(module.IsEmpty() ? AssetTypeModules[0] : module),
-      defaultModules_(module.IsEmpty()), types_(allocator), registrations_(types_, allocator),
-      names_(allocator) {
-}
-
-AssetCommandTypes::~AssetCommandTypes() noexcept {
-    if (attached_) {
-        modules_->DetachTypeRegistrar(registrations_);
-    }
-
-    if (namesReady_) {
-        (void)names_.Shutdown();
-    }
-
-    (void)types_.Shutdown();
-}
-
-Result<void> AssetCommandTypes::Start() noexcept {
-    // 기본은 타입 모듈 목록 전부다(실패하면 그 모듈 이름을 남긴다).
-    const Span<const StringView> list = defaultModules_ ? Span<const StringView>(AssetTypeModules)
-                                                        : Span<const StringView>(&module_, 1);
-    for (StringView name : list) {
-        if (auto loaded = modules_->Load(name); !loaded.IsOk()) {
-            module_ = name;
-            return Result<void>::Failure(loaded.error != ErrorCode::None ? loaded.error
-                                                                         : ErrorCode::Unsupported);
-        }
-    }
-
-    if (auto attached = modules_->AttachTypeRegistrar(registrations_); !attached.IsOk()) {
-        return Result<void>::Failure(attached.error != ErrorCode::None ? attached.error
-                                                                       : ErrorCode::Unsupported);
-    }
-
-    attached_ = true;
-    if (auto ready = names_.Initialize(); !ready) {
-        return ready;
-    }
-
-    namesReady_ = true;
-    return Result<void>::Success();
-}
-
 StringView AssetTextDiagnosticName(reflection_text::TextDiagnosticCode code) noexcept {
     return code == reflection_text::TextDiagnosticCode::HiddenEnumerator
                ? StringView(AssetDiagnosticName(AssetDiagnosticCode::InvalidSetting))

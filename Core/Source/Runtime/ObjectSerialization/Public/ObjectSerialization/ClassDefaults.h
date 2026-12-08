@@ -171,34 +171,58 @@ using ClassDefaultsVisitor = Result<void> (*)(void* user, TypeId type,
 ForEachClassDefaults(TypeRegistry& types, Allocator& scratch, ClassDefaultsVisitor visitor,
                      void* user) noexcept;
 
-// 되돌리기 계획의 경로 쓰기 연산 하나다(RuntimeClassMetadata 'A5b2 decode 명세'). kind에 따라
-// 기존 경로 API 하나로 재생한다: Write = PathWrite(value), ResetOptional = PathResetOptional,
+// 되돌리기 계획의 경로 쓰기 연산 하나다(RuntimeClassMetadata 'A5b2 decode 명세', 컨테이너·key는
+// Docs/Design/Prefab 13.8.2절). kind에 따라 기존 경로 API 하나로 재생한다: Write = PathWrite(value
+// — 마지막 단계가 Key면 단일 값 Map 항목 넣기·쓰기), ResetOptional = PathResetOptional,
 // EmplaceOptional = PathEmplaceOptional(이어지는 멤버 Write가 값을 채운다), ClearInstanced =
-// PathClearInstanced. 경로는 필드 단계만이다(원소·key 단계 없음). 이동 전용이다.
+// PathClearInstanced, Clear = PathClear(컨테이너 비우기), InsertElement = PathInsertElement(마지막
+// 단계 Index — 단일 값 원소), InsertKey = PathInsertKey(마지막 단계 Key — Set 원소), EraseKey =
+// PathEraseKey(마지막 단계 Key — 이미 없으면 성공). key 단계의 key는 연산이 소유한다(keyWire —
+// PathKey 정규형 byte). 이동 전용이다.
 struct RevertOperation {
     enum class Kind : uint8 {
         Write,
         ResetOptional,
         EmplaceOptional,
-        ClearInstanced
+        ClearInstanced,
+        Clear,
+        InsertElement,
+        InsertKey,
+        EraseKey
     };
 
-    explicit RevertOperation(Allocator& allocator) noexcept : value(allocator) {
+    explicit RevertOperation(Allocator& allocator) noexcept : value(allocator), keyWire(allocator) {
     }
 
     RevertOperation(RevertOperation&&) noexcept = default;
     RevertOperation& operator=(RevertOperation&&) noexcept = default;
 
-    // 연산의 경로 view다(이 연산이 사는 동안 유효).
+    // 연산의 경로 view다(이 연산이 사는 동안, 다음 Path() 호출까지 유효 — key 단계면 keys가 이
+    // 연산의 key를 가리킨다).
     PropertyPath Path() const noexcept {
-        return PropertyPath{Span<const PathStep>(steps, stepCount)};
+        if (!keyed) {
+            return PropertyPath{Span<const PathStep>(steps, stepCount)};
+        }
+
+        keyView_ = PathKey{keyKind, keyWire.View()};
+        return PropertyPath{Span<const PathStep>(steps, stepCount),
+                            Span<const PathKey>(&keyView_, 1)};
     }
 
     Kind kind = Kind::Write;
     PathStep steps[MaxPropertyPathSteps]{};
     usize stepCount = 0;
-    // Write의 값이다(그 밖의 kind는 비어 있다).
+    // Write·InsertElement의 값이다(그 밖의 kind는 비어 있다).
     FieldValue value;
+    // 마지막 단계가 Key인지와 그 key(종류·정규형 byte)다.
+    bool keyed = false;
+    ValueKind keyKind = ValueKind::Opaque;
+    Array<uint8> keyWire;
+
+private:
+    // Path()가 내는 key view다(keyWire를 가리킨다 — 이동해도 버퍼가 따라가므로 Path()마다 다시
+    // 만든다).
+    mutable PathKey keyView_{};
 };
 
 // 되돌리기 계획이다: 대상 객체와 순서대로 재생할 연산들. PlanRevert가 채우고 ApplyRevert가 쓴다.
@@ -241,7 +265,8 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
            const PropertyPathBuffer& path, Allocator& scratch, RevertPlan& out,
            ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
 
-// 계획의 연산을 순서대로 경로 API로 재생한다. 연산마다 원자적이지만 계획 전체는 원자적이지 않다
+// 계획의 연산을 순서대로 경로 API로 재생한다(EraseKey는 key가 이미 없으면 성공). 연산마다
+// 원자적이지만 계획 전체는 원자적이지 않다
 // (중간 실패면 앞 연산은 이미 적용됐다 — 사전 단계가 ReadOnly·범위·값 판정을 끝냈으므로 남는
 // 실패는 경로 API의 수명·고정·할당 오류다). failure가 있으면 실패한 연산의 사유를 채운다.
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
@@ -277,8 +302,9 @@ ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessContext& access, 
 #if ROCKS_WITH_EDITOR_DATA
 // plan을 object에 재생하면 값이 바뀌는지다(계획 연산과 지금 값 비교 — Write는
 // EditValueDiffers(getter 필드는 getter 값과 메모리 값 둘 다), ResetOptional은 지금 set,
-// EmplaceOptional은 지금 unset, ClearInstanced는 지금 비어 있지 않음). 읽기 실패는 참이다(판정할 수
-// 없으면 바뀐다고 본다).
+// EmplaceOptional은 지금 unset, ClearInstanced는 지금 비어 있지 않음). 읽기 실패와 컨테이너·key
+// 연산(Clear·InsertElement·InsertKey·EraseKey — 클래스 기본값 계획은 만들지 않는다)은 참이다(판정할
+// 수 없으면 바뀐다고 본다).
 ROCKS_OBJECTSERIALIZATION_API bool RevertWouldChange(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,
                                                      ObjectHandle object,
@@ -286,6 +312,51 @@ ROCKS_OBJECTSERIALIZATION_API bool RevertWouldChange(ObjectRegistry& registry,
 #endif
 
 } // namespace detail
+
+// 기준 값의 참조 번호(0 아님)를 handle로 바꾼다(PlanRevertTo). null handle을 돌려주면 null로 쓴다
+// (지운 대상). 실패를 돌려주면 계획이 그 오류로 멈춘다.
+using RevertReferenceResolver = Result<ObjectHandle> (*)(void* user, uint32 local) noexcept;
+
+// PlanRevertTo의 기준 값이다: 경로 위치(마지막 단계가 Key면 그 컨테이너 필드)의 저장 wire와
+// payload(EncodeObjectRecord·그래프 Record 안 그 필드 값 — 호출자가 기준 Record를 고른다, 수명은
+// 계획 동안). 참조 번호는 resolve로 푼다(null이면 0 아닌 번호는 InvalidArgument — 클래스 기본값
+// 레코드처럼 참조가 늘 null인 기준).
+struct RevertBaseline {
+    uint32 wire = 0;
+    Span<const uint8> payload{};
+    RevertReferenceResolver resolve = nullptr;
+    void* user = nullptr;
+};
+
+// object의 path를 baseline 값으로 되돌리는 계획을 만든다(Docs/Design/Prefab 13.8.2절 — PlanRevert의
+// 기준 일반화, Prefab 인스턴스를 원형 값으로 되돌리기). path는 필드 단계이고 마지막 단계만 Key일
+// 수 있다(그 필드가 Map·Set이고 path.keys 하나). 재생: 단일 값·struct·Optional·InstancedStruct는
+// PlanRevert와 같고(InstancedStruct는 기준이 비어 있어야 한다), 단일 값 원소 배열은 Clear +
+// 원소마다 InsertElement, Set은 Clear + 원소마다 InsertKey, 단일 값 Map은 Clear + 항목마다
+// Write(key), key 단계는 기준 컨테이너에 그 key가 있으면 InsertKey(Set)·Write(Map), 없으면
+// EraseKey다. ReadOnly·setter 규칙은 PlanRevert와 같다(최상위 setter 필드면 throughSetter). object
+// 값은 바꾸지 않는다.
+//
+// 오류(실패하면 out.operations는 비어 있다): 빈 경로·단계 수 초과·Key가 마지막이 아님·Map·Set이
+// 아닌 필드의 Key·keys 수 불일치 InvalidArgument, 없는 필드 NotFound, struct가 아닌 값 뒤의 단계
+// TypeMismatch, ReadOnly 위치·정적 배열·struct 원소 배열·참조 원소·struct 값 Map·ObjectRefMap·비지
+// 않은 InstancedStruct 기준 Unsupported, resolver 없는 0 아닌 참조 번호 InvalidArgument, resolver의
+// 오류, 기준 wire 불일치 TypeMismatch·payload 손상 CorruptData, Name intern·ClassRef 재판정 실패,
+// 할당 실패. scratch는 연산 목록·값 복사에 쓴다(out도 그 allocator여야 한다).
+//
+// 사용 예(원형 노드 Record의 값으로 되돌리기):
+//   RevertBaseline baseline{unit.wireType, unit.payload, &ResolveNode, &nodes};
+//   RevertPlan plan(allocator);
+//   if (auto planned = PlanRevertTo(registry, access, node, path, baseline, allocator, plan);
+//       !planned) {
+//       return planned;
+//   }
+//
+//   auto applied = ApplyRevert(registry, access, plan);
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
+PlanRevertTo(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+             PropertyPath path, const RevertBaseline& baseline, Allocator& scratch,
+             RevertPlan& out) noexcept;
 
 // PlanRevert 뒤 ApplyRevert다(경로 하나를 바로 되돌릴 때).
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>

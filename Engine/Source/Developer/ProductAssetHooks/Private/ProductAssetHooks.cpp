@@ -1,0 +1,58 @@
+#include <ProductAssetHooks/ProductAssetHooks.h>
+
+#include <AnimationTools/AnimationTypeHooks.h>
+#include <Core/Module/ModuleEntry.h>
+#include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Material/MaterialAssetHooks.h>
+#include <MeshTools/MeshTypeHooks.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
+#include <TextureTools/TextureImport.h>
+
+// 제품 에셋 타입 hook 묶음이다(Docs/Design/RocksStrata 22장 STD42 — Programs/Commandlet에서 옮김).
+namespace rocks {
+
+Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
+                                      Array<AssetTypeHookRegistration>& tokens) noexcept {
+    if (auto registered = RegisterTextureTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAnimationTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterMeshTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 머티리얼 빌드 의존·static 변형 색인 태그(MaterialSystem 12.11절 MS7c).
+    if (auto registered = RegisterMaterialAssetHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    auto level = RegisterLevelAssetHooks(table);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(level.Value())); !pushed) {
+        return pushed;
+    }
+
+    auto prefab = RegisterPrefabAssetHooks(table);
+    if (!prefab) {
+        return Result<void>::Failure(prefab.Error());
+    }
+
+    return tokens.TryPushBack(Move(prefab.Value()));
+}
+
+} // namespace rocks
+
+// ProductAssetHooks 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). 시작할 일이 없다.
+ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, ProductAssetHooks)

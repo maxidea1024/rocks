@@ -64,16 +64,19 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
 // 찍는다)다.
 bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
     // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지
+    // 않게). 지정 cube는 위치를 쓰지 않으므로 위치를 비교하지 않는다(UE도 sky light transform
+    // 변경은 capture를 dirty로 만들지 않는다 — 30.3절 RS7b5b, 움직이는 sky가 매 프레임 다시 찍지
     // 않게).
+    const bool positioned = left.source != RenderSkyLightSource::SpecifiedCubemap;
     return left.present == right.present &&
            left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
            left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
            left.lowerHemisphereColor.y == right.lowerHemisphereColor.y &&
            left.lowerHemisphereColor.z == right.lowerHemisphereColor.z &&
            left.lowerHemisphereCoverage == right.lowerHemisphereCoverage &&
-           left.capturePosition.x == right.capturePosition.x &&
-           left.capturePosition.y == right.capturePosition.y &&
-           left.capturePosition.z == right.capturePosition.z &&
+           (!positioned || (left.capturePosition.x == right.capturePosition.x &&
+                            left.capturePosition.y == right.capturePosition.y &&
+                            left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
            left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle;
@@ -1745,16 +1748,49 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     out.constants = buffers.skyLightConstants.Get();
     const SkyLightFrame& frame = renderer_->SkyLight();
     SkyLightConstants constants;
-    if (frame.present) {
-        const auto ready = [&](RenderHandle handle) noexcept {
-            auto state = handles.State(handle);
-            return state && state.Value() == RenderResourceState::Ready;
-        };
-        const bool recapture = frame.desc.realTimeCapture || buffers.skyCube.IsNull() ||
-                               buffers.skyIrradiance.IsNull() || !ready(buffers.skyCube) ||
-                               !ready(buffers.skyIrradiance) ||
-                               buffers.skyCubeSize != frame.resolution ||
-                               !SameSkyCapture(buffers.skyCaptured, frame.desc);
+    const auto ready = [&](RenderHandle handle) noexcept {
+        auto state = handles.State(handle);
+        return state && state.Value() == RenderResourceState::Ready;
+    };
+    const bool recapture =
+        frame.present &&
+        (frame.desc.realTimeCapture || buffers.skyCube.IsNull() || buffers.skyIrradiance.IsNull() ||
+         !ready(buffers.skyCube) || !ready(buffers.skyIrradiance) ||
+         buffers.skyCubeSize != frame.resolution ||
+         !SameSkyCapture(buffers.skyCaptured, frame.desc));
+    // 지정 cube(30.3절 RS7b5b)는 게임 lane이 Ready만 보낸다 — 아니면 계약 밖이라 그 handle에
+    // Warning 한 번 뒤 sky light 없음으로 둔다. 다시 찍을 때만 import한다.
+    const bool specified =
+        frame.present && frame.desc.source == RenderSkyLightSource::SpecifiedCubemap;
+    bool present = frame.present;
+    GraphTexture specifiedCube{};
+    if (specified && recapture) {
+        if (frame.desc.cubemap == skyCubemapRejected_) {
+            // import가 거부한 cube다(Error는 그때 남겼다) — 다른 cube가 올 때까지 다시 하지 않는다.
+            present = false;
+        } else if (!ready(RenderHandle{frame.desc.cubemap.slot})) {
+            if (!(skyCubemapReported_ == frame.desc.cubemap)) {
+                skyCubemapReported_ = frame.desc.cubemap;
+                Log::Warning(LogRenderer, "The specified sky light cubemap is not a ready "
+                                          "texture; the sky light does not light the scene");
+            }
+
+            present = false;
+        } else if (auto imported = ImportSkyLightSpecifiedCubemap(graph, frame.desc.cubemap,
+                                                                  frame.desc.cubemapMips);
+                   !imported) {
+            // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
+            // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
+            // 않음).
+            skyCubemapRejected_ = frame.desc.cubemap;
+            present = false;
+        } else {
+            skyCubemapReported_ = RenderTextureRef{};
+            specifiedCube = imported.Value();
+        }
+    }
+
+    if (present) {
         if (recapture) {
             if (!ensureBlock(buffers.skyCaptureView,
                              shader::ShaderParameterLayoutOf<ViewConstants>()) ||
@@ -1812,6 +1848,11 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                            static_cast<float>(frame.desc.lowerHemisphereColor.z),
                            static_cast<float>(frame.desc.lowerHemisphereCoverage))
                     : Vec4(0.0f, 0.0f, 0.0f, -1.0f);
+            if (specified) {
+                inputs.specifiedCubemap = specifiedCube;
+                inputs.sourceCubemapAngle = static_cast<float>(frame.desc.sourceCubemapAngle);
+            }
+
             if (frame.atmosphere) {
                 // 장면 대기 LUT를 여기서 만들고 view 쪽은 다시 쓴다(LUT는 카메라와 무관하다).
                 if (!lutsReady) {

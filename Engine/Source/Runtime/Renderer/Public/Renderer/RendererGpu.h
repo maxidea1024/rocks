@@ -577,6 +577,10 @@ private:
     SkyLightShaders skyLight_;
     // 머티리얼 pass 없이 반사 capture를 찍지 못함을 알렸는가(Error 한 번)다.
     bool captureWithoutMaterialsReported_ = false;
+    // Ready가 아님을 알린 지정 sky cube(그 handle에 Warning 한 번 — capture가 성공하면 지운다)와
+    // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
+    RenderTextureRef skyCubemapReported_;
+    RenderTextureRef skyCubemapRejected_;
     Array<uint16> preintegratedGf_;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;
