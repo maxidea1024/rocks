@@ -1393,6 +1393,8 @@ void AudioMixer::BeginPlayback(uint32 index, VoiceSlot& slot, uint64 frame) noex
         clip.fifoStart = 0;
         clip.fifoCount = 0;
         clip.generatorEnd = NoGeneratorEndFrame;
+        // 생성 frame을 믹스 시간에 맞추는 생성기에 시작 frame을 알린다(3.57.44절 f7e).
+        clip.generator->Started(frame, slot.sourceCursor);
     }
 
     slot.awaitingStream = clip.stream != nullptr && !clip.streamStartNow;

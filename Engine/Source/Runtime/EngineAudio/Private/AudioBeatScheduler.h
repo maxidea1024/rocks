@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Audio/BeatClockMath.h>
+#include <Audio/BeatTimeline.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -15,8 +16,8 @@
 namespace rocks::engine_audio_detail {
 
 // 시계 하나의 tempo 구간 상한(지금 구간 + 확정된 미래 tempo 변경)과 박자표 구간 상한이다.
-inline constexpr uint32 MaxBeatTempoSegments = 8;
-inline constexpr uint32 MaxBeatSignatureSections = 4;
+inline constexpr uint32 MaxBeatTempoSegments = audio::MaxBeatTimelineSegments;
+inline constexpr uint32 MaxBeatSignatureSections = audio::MaxBeatTimelineSections;
 // 일정 기준 여유 블록의 최소·상한이다(3.52.2절).
 inline constexpr uint32 MinBeatScheduleLeadBlocks = 2;
 inline constexpr uint32 MaxBeatScheduleLeadBlocks = 8;
@@ -72,9 +73,11 @@ struct BeatPlayHooks {
 struct BeatControlCommand {
     BeatControlCommandType type = BeatControlCommandType::Create;
     BeatClockId clock;
-    // Create: 소유 scene과 설정.
+    // Create: 소유 scene과 설정, 이름(그래프 BeatClock 노드가 찾는다 — 3.57.44절 f7e).
     uint32 scene = 0;
     uint32 sceneEpoch = 0;
+    char name[MaxBeatClockNameBytes] = {};
+    uint32 nameBytes = 0;
     bool runWhilePaused = false;
     audio::BeatTempo tempo;
     audio::BeatTimeSignature signature;
@@ -111,6 +114,17 @@ struct BeatEventRecord {
     bool metronome = false;
     BeatCommandEvent command;
     BeatMetronomeEvent tick;
+};
+
+// 시계 하나의 출판용 보기다(3.57.44절 f7e — 엔진이 그래프 시계 칸에 낸다). timeline은 다음
+// 스케줄러 호출까지 산다.
+struct BeatClockView {
+    BeatClockId id;
+    uint32 scene = 0;
+    uint32 sceneEpoch = 0;
+    StringView name;
+    bool running = false;
+    const audio::BeatTimeline* timeline = nullptr;
 };
 
 struct BeatClockSnapshot {
@@ -150,6 +164,9 @@ public:
     // 않는다).
     void CancelPlay(uint32 playSlot, Array<BeatEventRecord>& events) noexcept;
 
+    // slot 시계의 보기다(산 시계가 아니면 거짓).
+    bool ViewClock(uint32 slot, BeatClockView& out) const noexcept;
+
     // 진단(3.52.5절)이다.
     uint32 ClockCount() const noexcept;
     uint64 Reschedules() const noexcept {
@@ -175,38 +192,25 @@ public:
     }
 
 private:
-    // 시간축 구간이다. framesPerTick 0은 멈춤(hold — 일시정지: tick 고정)이다.
-    struct Segment {
-        uint64 startFrame = 0;
-        double startTicks = 0.0;
-        double framesPerTick = 0.0;
-        // transport 시작(Start·TransportReset)으로 연 구간이다(그 frame에서 transport 0).
-        bool transportStart = false;
-        // 구간 시작까지의 실행 frame 누계(초 계산)다.
-        uint64 elapsedFrames = 0;
-    };
-
-    struct Section {
-        uint64 startFrame = 0;
-        audio::BeatSignatureInfo info;
-        audio::BeatTimeSignature signature;
-    };
+    // 시간축 구간·박자표 구간이다(Audio 공용 — 3.57.44절 f7e, 그래프 노드가 같은 계산을 쓴다).
+    using Segment = audio::BeatTimelineSegment;
+    using Section = audio::BeatTimelineSection;
 
     struct Clock {
         bool live = false;
         uint32 generation = 0;
         uint32 scene = 0;
         uint32 sceneEpoch = 0;
+        char name[MaxBeatClockNameBytes] = {};
+        uint32 nameBytes = 0;
         bool runWhilePaused = false;
         BeatClockRunState state = BeatClockRunState::Stopped;
         bool userPaused = false;
         bool scenePaused = false;
         // 정지 중 시작할 때 쓰는 tempo(만든 때 값 → 마지막으로 효력이 난 tempo)다.
         double restFramesPerTick = 0.0;
-        Segment segments[MaxBeatTempoSegments];
-        uint32 segmentCount = 0;
-        Section sections[MaxBeatSignatureSections];
-        uint32 sectionCount = 0;
+        // tempo 구간·박자표 구간이다.
+        audio::BeatTimeline timeline;
         // 일시정지 중 바꾼 박자표(재개 때 기준 tick이 닿는 frame에 연다)다.
         bool deferredSection = false;
         Section deferred;

@@ -161,8 +161,8 @@ AccessibleRole ErrorHint::GetAccessibleRole() const noexcept {
     return AccessibleRole::Image;
 }
 
-StringView ErrorHint::DefaultAccessibleText() const noexcept {
-    return error_.View();
+Text ErrorHint::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(error_.View());
 }
 
 } // namespace rocks::ui

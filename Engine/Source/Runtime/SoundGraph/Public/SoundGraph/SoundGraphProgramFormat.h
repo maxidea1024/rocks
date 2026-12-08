@@ -15,7 +15,7 @@
 // clip 상수는 번호로 적고, 읽을 때 호출자가 같은 순서의 clip 표를 준다(에셋 의존 — 3.57.7절).
 namespace rocks::soundgraph {
 
-inline constexpr uint16 SoundGraphProgramFormatVersion = 6;
+inline constexpr uint16 SoundGraphProgramFormatVersion = 7;
 
 // 프로그램을 쓴다. 오류: 할당 실패 OutOfMemory.
 ROCKS_SOUNDGRAPH_API Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program,

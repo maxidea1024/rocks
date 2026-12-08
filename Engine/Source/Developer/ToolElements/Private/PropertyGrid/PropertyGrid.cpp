@@ -236,7 +236,8 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     }
 
     if (built) {
-        built = SetTextToolTip(*viewButton_, allocator_, shaper_, ViewOptionsToolTip);
+        built =
+            SetTextToolTip(*viewButton_, allocator_, shaper_, Text::FromValue(ViewOptionsToolTip));
     }
 
     if (built) {

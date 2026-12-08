@@ -80,7 +80,7 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     REQUIRE(native.OnPaint(shortLine, 0));
     REQUIRE(shortLine.Boxes().Size() == 1);
     CHECK(shortLine.Boxes()[0].geometry.size.x == 12);
-    CHECK(native.DefaultAccessibleText() == "A");
+    CHECK(native.DefaultAccessibleText().SourcePattern() == "A");
     REQUIRE(label->SetText({}));
     CHECK(native.GetText().IsEmpty());
 }

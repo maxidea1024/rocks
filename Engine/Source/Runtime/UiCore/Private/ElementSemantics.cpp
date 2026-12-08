@@ -8,13 +8,13 @@ namespace rocks::ui {
 
 class ElementSemantics {
 public:
-    explicit ElementSemantics(Allocator& allocator) noexcept
-        : name(allocator), summary(allocator), tipText(allocator) {
+    explicit ElementSemantics(Allocator&) noexcept {
     }
 
     NavigationBoundary rules[NavigationDirectionCount]{};
     SharedPtr<NavigationHandler> navigation;
-    String name, summary, tipText;
+    // 화면 판독기 이름·요약·툴팁 설명 문구다(질의 때 푼다 — Localization 9.2b절).
+    Text name, summary, tipText;
     AccessibleBehavior behavior = AccessibleBehavior::Auto;
     AccessibleBehavior summaryBehavior = AccessibleBehavior::Auto;
     bool allowChildren = true;
@@ -317,7 +317,7 @@ Guid Element::ResolveCustomNavigation(uint32 user, FocusDirection direction) noe
     return handler && handler->IsBound() ? handler->Execute(user, direction) : Guid{};
 }
 
-Result<void> Element::SetAccessibility(StringView name, StringView summary,
+Result<void> Element::SetAccessibility(const Text& name, const Text& summary,
                                        AccessibleBehavior behavior,
                                        AccessibleBehavior summaryBehavior,
                                        bool allowChildren) noexcept {
@@ -325,7 +325,7 @@ Result<void> Element::SetAccessibility(StringView name, StringView summary,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!semantics_ && name.IsEmpty() && summary.IsEmpty() &&
+    if (!semantics_ && !name.IsValid() && !summary.IsValid() &&
         behavior == AccessibleBehavior::Auto && summaryBehavior == AccessibleBehavior::Auto &&
         allowChildren) {
         return Result<void>::Success();
@@ -336,19 +336,8 @@ Result<void> Element::SetAccessibility(StringView name, StringView summary,
         return ready;
     }
 
-    String copiedName(children_.GetAllocator()), copiedSummary(children_.GetAllocator());
-    auto n = copiedName.TryAssign(name);
-    if (!n) {
-        return n;
-    }
-
-    auto s = copiedSummary.TryAssign(summary);
-    if (!s) {
-        return s;
-    }
-
-    semantics_->name = Move(copiedName);
-    semantics_->summary = Move(copiedSummary);
+    semantics_->name = name.Clone();
+    semantics_->summary = summary.Clone();
     semantics_->behavior = behavior;
     semantics_->summaryBehavior = summaryBehavior;
     semantics_->allowChildren = allowChildren;
@@ -372,8 +361,20 @@ AccessibleState Element::GetAccessibleState() const noexcept {
     return {};
 }
 
-StringView Element::DefaultAccessibleText() const noexcept {
-    return {};
+Text Element::DefaultAccessibleText() const noexcept {
+    return Text();
+}
+
+Result<void> Element::ResolveAccessibleText(const Text& text, String& output) const noexcept {
+    // 해석 실패(한도 초과)는 ResolveDisplayText가 Error를 남기고 원문 패턴을 담았다 — 요소 하나
+    // 때문에 접근성 트리 전체가 끊기지 않게 질의는 성공으로 둔다(Docs/Design/Localization 9.2b절).
+    // 할당 실패만 돌려준다.
+    auto resolved = ResolveDisplayText(text, output);
+    if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+        return resolved;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Element::GetAccessibleText(String& output, bool summary) const noexcept {
@@ -384,16 +385,27 @@ Result<void> Element::GetAccessibleText(String& output, bool summary) const noex
         return Result<void>::Success();
     }
 
-    if (behavior == AccessibleBehavior::ToolTip) {
-        return output.TryAssign(semantics_->tipText.View());
+    if (behavior == AccessibleBehavior::ToolTip || behavior == AccessibleBehavior::Custom) {
+        const Text& held = behavior == AccessibleBehavior::ToolTip
+                               ? semantics_->tipText
+                               : (summary ? semantics_->summary : semantics_->name);
+        if (!held.IsValid()) {
+            output.Clear();
+            return Result<void>::Success();
+        }
+
+        return ResolveAccessibleText(held, output);
     }
 
-    if (behavior == AccessibleBehavior::Custom) {
-        return output.TryAssign(summary ? semantics_->summary.View() : semantics_->name.View());
-    }
-
-    if (behavior == AccessibleBehavior::Auto && !DefaultAccessibleText().IsEmpty()) {
-        return output.TryAssign(DefaultAccessibleText());
+    if (behavior == AccessibleBehavior::Auto) {
+        // 기본 텍스트가 있으면 그 창의 언어로 푼다. 비었으면 자식 글자를 잇는다.
+        const Text shown = DefaultAccessibleText();
+        if (shown.IsValid()) {
+            auto resolved = ResolveAccessibleText(shown, output);
+            if (!resolved || !output.IsEmpty()) {
+                return resolved;
+            }
+        }
     }
 
     String combined(output.GetAllocator());
@@ -427,9 +439,9 @@ Result<void> Element::GetAccessibleText(String& output, bool summary) const noex
     return Result<void>::Success();
 }
 
-Result<void> Element::SetToolTipFactory(ToolTipFactory&& factory, StringView description,
+Result<void> Element::SetToolTipFactory(ToolTipFactory&& factory, const Text& description,
                                         bool interactive) noexcept {
-    if (!semantics_ && !factory && description.IsEmpty()) {
+    if (!semantics_ && !factory && !description.IsValid()) {
         return Result<void>::Success();
     }
 
@@ -448,11 +460,7 @@ Result<void> Element::SetToolTipFactory(ToolTipFactory&& factory, StringView des
         retained = Move(made.Value());
     }
 
-    auto set = semantics_->tipText.TryAssign(description);
-    if (!set) {
-        return set;
-    }
-
+    semantics_->tipText = description.Clone();
     semantics_->interactive = interactive;
     semantics_->tip = Move(retained);
     ++semantics_->tipRevision;

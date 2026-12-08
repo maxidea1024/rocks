@@ -1001,6 +1001,9 @@ private:
     // 떼어 낸다(종료), 재생 스냅숏의 버스 표로 patcher를 만든다(표가 없으면 null), 버스 칸 참조·링·
     // 믹서 patch를 잡는다, 놓는다(링은 믹서가 알린 frame 뒤 놓는 목록), 묶음마다 놓을 링을 놓는다,
     // 계수를 채운다.
+    // 그래프 BeatClock 노드가 읽는 장치 시계 표에 스케줄러 시계를 낸다(3.57.44절 f7e — 박자 묶음
+    // 앞 명령 적용 뒤와 묶음 끝).
+    void PublishGraphBeatClocks() noexcept;
     Result<void> InitializeGraphPatches() noexcept;
     void DetachGraphPatches() noexcept;
     Result<SharedPtr<soundgraph::SoundGraphSignalPatcher>>
@@ -1233,6 +1236,8 @@ private:
     };
 
     SharedPtr<GraphSignalHub> graphSignalHub_;
+    // 그래프 BeatClock 노드가 읽는 장치 시계 표다(3.57.44절 f7e — 인스턴스도 쥔다).
+    SharedPtr<soundgraph::SoundGraphBeatClocks> graphBeatClocks_;
     Array<GraphPatchEntry> graphPatches_;
     uint64 graphBusUnderrunsRetired_ = 0;
     uint64 graphBusDroppedRetired_ = 0;

@@ -149,16 +149,16 @@ AccessibleState ToolBarComboButton::GetAccessibleState() const noexcept {
     return state;
 }
 
-StringView ToolBarComboButton::DefaultAccessibleText() const noexcept {
+Text ToolBarComboButton::DefaultAccessibleText() const noexcept {
     if (!accessibleName_.IsEmpty()) {
-        return accessibleName_.View();
+        return Text::FromValue(accessibleName_.View());
     }
 
     if (!block_) {
-        return {};
+        return Text();
     }
 
-    return block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View();
+    return Text::FromValue(block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View());
 }
 
 } // namespace rocks::ui

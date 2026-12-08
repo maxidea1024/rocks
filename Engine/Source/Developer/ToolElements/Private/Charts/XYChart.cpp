@@ -1114,8 +1114,8 @@ AccessibleRole XYChart::GetAccessibleRole() const noexcept {
     return AccessibleRole::Group;
 }
 
-StringView XYChart::DefaultAccessibleText() const noexcept {
-    return summary_.View();
+Text XYChart::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(summary_.View());
 }
 
 } // namespace rocks::ui

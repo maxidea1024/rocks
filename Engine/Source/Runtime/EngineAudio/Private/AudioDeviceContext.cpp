@@ -135,6 +135,13 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         return patches;
     }
 
+    auto beatClocks = SharedPtr<soundgraph::SoundGraphBeatClocks>::TryMake(allocator_);
+    if (!beatClocks) {
+        return Result<void>::Failure(beatClocks.Error());
+    }
+
+    graphBeatClocks_ = Move(beatClocks.Value());
+
     reverbQuad_ = reverbQuad;
     // 엔진 리버브 버스(3.48.3절 — 칸은 설정 수와 따로 하나 더 잡혀 있다).
     if (auto reverb = RegisterReverbReturn(); !reverb) {
@@ -413,11 +420,36 @@ void AudioDeviceContext::BeginBeats(ControlBatch& batch) noexcept {
     beats_.BeginBatch(Span<const engine_audio_detail::BeatControlCommand>(
                           batch.beatCommands.Data(), batch.beatCommands.Size()),
                       BeatFrames(), hooks, batch.beatEvents);
+    // 이 묶음에 만든 시계를 이 묶음의 재생 그래프가 찾게 한다(3.57.44절 f7e).
+    PublishGraphBeatClocks();
 }
 
 void AudioDeviceContext::EndBeats(ControlBatch& batch) noexcept {
     beats_.EndBatch(BeatFrames(), batch.beatEvents, batch.beatClocks);
+    PublishGraphBeatClocks();
     beatBatch_ = nullptr;
+}
+
+void AudioDeviceContext::PublishGraphBeatClocks() noexcept {
+    static_assert(soundgraph::SoundGraphBeatClockSlots == MaxBeatClocks);
+    static_assert(soundgraph::SoundGraphBeatClockNameBytes == MaxBeatClockNameBytes);
+    if (!graphBeatClocks_) {
+        return;
+    }
+
+    for (uint32 slot = 0; slot < MaxBeatClocks; ++slot) {
+        engine_audio_detail::BeatClockView view;
+        if (!beats_.ViewClock(slot, view)) {
+            graphBeatClocks_->Clear(slot);
+            continue;
+        }
+
+        soundgraph::SoundGraphBeatClockState state;
+        state.generation = view.id.generation;
+        state.running = view.running;
+        state.timeline = *view.timeline;
+        graphBeatClocks_->Publish(slot, view.scene, view.sceneEpoch, view.name, state);
+    }
 }
 
 engine_audio_detail::BeatPlayDecision AudioDeviceContext::CommitBeatPlay(uint32 slot, uint64 frame,
@@ -1680,6 +1712,12 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         }
 
         services.Value()->patcher = Move(patcher.Value());
+        // BeatClock 시계는 재생 scene에서 찾는다(scene이 없으면 엔진 scene — 게임 쪽 시계 소유
+        // 규칙과 같다, 3.57.44절 f7e).
+        services.Value()->beatClocks = graphBeatClocks_;
+        services.Value()->beatScene = record.sceneEpoch != 0 ? record.scene : EngineSceneIndex;
+        services.Value()->beatSceneEpoch =
+            record.sceneEpoch != 0 ? record.sceneEpoch : EngineSceneEpoch;
         environment.services = services.Value().Get();
         auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {

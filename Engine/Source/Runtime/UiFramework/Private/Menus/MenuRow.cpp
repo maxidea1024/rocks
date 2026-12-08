@@ -81,7 +81,7 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
 
                     return Result<SharedPtr<Element>>::Success(Move(tip.Value()));
                 }),
-                args.toolTip);
+                Text::FromValue(args.toolTip));
         }
 
         if (!copied) {

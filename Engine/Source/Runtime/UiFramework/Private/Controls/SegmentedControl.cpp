@@ -504,9 +504,10 @@ Result<void> SegmentedControl::OnPaint(PaintList& list, int32 layer) const noexc
                             LinearColor(1, 1, 1, 1), layer + 1);
 }
 
-StringView SegmentedControl::DefaultAccessibleText() const noexcept {
+Text SegmentedControl::DefaultAccessibleText() const noexcept {
     // 키보드 자리 칸의 툴팁(없으면 비움)을 이름으로 알린다(칸은 초점을 받지 않는다).
-    return focus_ < entries_.Size() ? entries_[focus_].toolTip.View() : StringView{};
+    return Text::FromValue(focus_ < entries_.Size() ? entries_[focus_].toolTip.View()
+                                                    : StringView{});
 }
 
 AccessibleRole SegmentedControl::GetAccessibleRole() const noexcept {

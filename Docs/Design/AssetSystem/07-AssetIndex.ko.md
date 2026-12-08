@@ -429,7 +429,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
       1. `EditorPackageInfo::saves` — `Save` 성공마다 1 오른다(dirty fence). `Relocate`(파일 이동)·`FixDuplicateId`·`Duplicate`·`WriteCopy`는 올리지 않는다. — ST4e1
       2. `SetDirty(id, bool)` — 세대를 올린다. unsaved 패키지는 늘 dirty(거짓 무시). 오류: 열리지 않음 NotFound. — ST4e1
       3. `FindByPackage(ObjectHandle package)` — Package handle → 열린 패키지 정보(handle 표). — ST4e1
-      4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — Close·CloseOpened·FixDuplicateId·Relocate가 닫기 전에 묻고 닫은 뒤 알린다. — ST4e2
+      4. 닫기 guard `EditorPackageCloseGuard`(`CheckClose`·`OnClosed`)와 `SetCloseGuard` — 공개 `Close`·`CloseOpened`가 닫기 전에 묻고 닫은 뒤 알린다(한 호출 안에서 연 패키지의 되돌리기 닫기 — 열기 실패·`FixDuplicateId` — 는 묻지 않는다). — ST4e2a 완료
       5. `CheckFile(id) → {Same, Modified, Missing, NotSaved}`, `MarkMissing(id)`. — ST4e3
       6. `WriteCopy(id, absolutePath, fields, warnings, failure)` — 같은 id 사본(세대·dirty·saves·정보·색인 불변). — ST4e4
       7. `OpenFromCopy(id, copyPath)` — 내용은 사본, 파일 이름·지문은 원래 파일, dirty. — ST4e4

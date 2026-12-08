@@ -48,7 +48,7 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
-    StringView DefaultAccessibleText() const noexcept override;
+    Text DefaultAccessibleText() const noexcept override;
     // 명시 스타일이다(앱 스타일보다 앞선다). 길이가 음수·비유한이면 InvalidArgument다.
     Result<void> SetStyle(const NoticeBoxStyle& style) noexcept;
     const NoticeBoxStyle& GetStyle() const noexcept;

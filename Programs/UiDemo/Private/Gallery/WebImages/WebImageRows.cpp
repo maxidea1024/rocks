@@ -130,7 +130,7 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
                     return made ? Result<SharedPtr<Element>>::Success(tip.Value())
                                 : Result<SharedPtr<Element>>::Failure(made.Error());
                 }),
-            catalog[index].title);
+            Text::FromValue(catalog[index].title));
     }
 
     if (built) {

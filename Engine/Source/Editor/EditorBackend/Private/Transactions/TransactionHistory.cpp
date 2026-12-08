@@ -2159,6 +2159,80 @@ Result<void> TransactionHistory::Reset() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {
+    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 람다는 이 멤버의 접근 권한으로 Transaction 내부를 본다.
+    const auto detachIn = [&selection](Array<UniquePtr<Transaction>>& transactions) noexcept {
+        for (UniquePtr<Transaction>& transaction : transactions) {
+            for (UniquePtr<TransactionStep>& step : transaction->steps_) {
+                if (step->IsStructural()) {
+                    (void)step->structural->DetachSelection(selection);
+                }
+            }
+        }
+    };
+    // 단계가 있고 그 모두가 효과 없는지다(뗀 선택 단계·대상 없는 값 단계 — 단계가 없는 것은
+    // 판정하지 않는다).
+    const auto hasNoEffect = [](const Transaction& transaction) noexcept {
+        if (transaction.steps_.IsEmpty()) {
+            return false;
+        }
+
+        for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+            if (step->IsStructural() ? step->structural->HasEffect() : !step->targets.IsEmpty()) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    detachIn(transactions_);
+    detachIn(removedRedo_);
+    detachIn(removedOld_);
+    if (depth_ > 0) {
+        return Result<void>::Success();
+    }
+
+    // 뒤에서부터 뺀다. 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내리고, redo 목록의 것을 빼면
+    // redo 수를 줄인다(장벽은 적용된 수 이하라 그대로다).
+    usize removed = 0;
+    for (usize index = transactions_.Size(); index > 0; --index) {
+        const usize at = index - 1;
+        if (!hasNoEffect(*transactions_[at])) {
+            continue;
+        }
+
+        if (at >= transactions_.Size() - undone_) {
+            --undone_;
+        } else {
+            for (usize& barrier : barriers_) {
+                barrier = barrier > at ? barrier - 1 : barrier;
+            }
+        }
+
+        (void)transactions_.TryRemoveAt(at, 1);
+        ++removed;
+    }
+
+    if (removed > 0) {
+        Emit(TransactionEventKind::HistoryChanged, 0, {});
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::CheckIdle() const noexcept {
+    if (Reentered() || depth_ > 0 || applying_ || registry_.IsApplyingUndo() || emitting_ > 0 ||
+        recordNotifying_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> TransactionHistory::PushUndoBarrier() noexcept {
     if (Reentered() || depth_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);

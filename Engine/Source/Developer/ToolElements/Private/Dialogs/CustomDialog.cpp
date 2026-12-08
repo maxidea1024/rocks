@@ -218,7 +218,7 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
              }
          })});
     if (built && !tip.IsEmpty()) {
-        built = SetTextToolTip(*button.Value(), allocator_, shaper_, tip.View());
+        built = SetTextToolTip(*button.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
     }
 
     if (!built) {

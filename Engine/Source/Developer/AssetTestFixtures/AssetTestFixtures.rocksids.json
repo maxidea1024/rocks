@@ -2446,6 +2446,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditableAsset::level",
+      "id": "b1be57bafba24763be27a7ef9f8c010a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditorNote::value",
       "id": "f3bc1d0a47ef43b3a1d7dd83afc43268",
       "aliases": [],
@@ -3687,6 +3694,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::DuplicableSlot",
       "id": "b2e9b6bbab2b49fd971b542ae7cffd1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableAsset",
+      "id": "867c51a4bf0b4fdc9754db2e27464a45",
       "aliases": [],
       "retired": false
     },

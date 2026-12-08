@@ -9,7 +9,8 @@ namespace rocks::editor::detail {
 // 선택 변경 기록이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절): 앞·뒤 목록
 // 전체(순서 복원)를 갖고 적용 방향의 목록으로 선택을 바꾼다. 내용이 아니고(ChangesContent 거짓 —
 // revision을 올리지 않는다) 객체를 붙잡지 않는다(TouchesObjects·Covers 거짓). 선택이 바뀌었으면
-// 바꾼 수 1을 내 기록부의 쓴 것 판정에 든다.
+// 바꾼 수 1을 내 기록부의 쓴 것 판정에 든다. 문서를 닫으면 집합을 뗀다(DetachSelection — 19장
+// 19.5절): 그 뒤 적용은 아무것도 하지 않고 HasEffect가 거짓이다.
 class SelectionStep final : public StructuralStep {
 public:
     SelectionStep(Allocator& allocator, SelectionSet& selection) noexcept;
@@ -36,6 +37,12 @@ public:
         return false;
     }
 
+    bool DetachSelection(const SelectionSet& selection) noexcept override;
+
+    bool HasEffect() const noexcept override {
+        return selection_ != nullptr;
+    }
+
     usize BoxCount() const noexcept override {
         return 1;
     }
@@ -43,7 +50,8 @@ public:
     usize SnapshotBytes() const noexcept override;
 
 private:
-    SelectionSet& selection_;
+    // 바꿀 선택 집합이다(뗐으면 null).
+    SelectionSet* selection_;
     Array<ObjectHandle> before_;
     Array<ObjectHandle> after_;
     // 지금 앞 목록 쪽인지다(undo 방향 적용 뒤 참 — 기록 직후는 뒤 목록 쪽).
