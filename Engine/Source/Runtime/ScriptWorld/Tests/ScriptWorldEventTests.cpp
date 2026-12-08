@@ -186,9 +186,18 @@ struct Fixture {
     }
 
     // Source를 beacon으로 둔 Listener를 Spawn한다(Enable이 연결한다).
-    Result<ObjectHandle> SpawnListener() noexcept {
+    // linkBeacon이면 Source를 Beacon으로 두고 만든다(거짓이면 연결 없는 listener — 수명 진입만).
+    Result<ObjectHandle> SpawnListener(bool linkBeacon = true) noexcept {
         auto actor = world->SpawnActorDeferred(ListenerType);
         if (!actor) {
+            return actor;
+        }
+
+        if (!linkBeacon) {
+            if (auto finished = world->FinishSpawning(actor.Value()); !finished) {
+                return Result<ObjectHandle>::Failure(finished.Error());
+            }
+
             return actor;
         }
 
@@ -333,6 +342,11 @@ TEST(ScriptWorldEvents_PublisherClearAndDestroy) {
     beacon->linked.Clear();
     REQUIRE(fixture.world->Objects().RequestDestroy(fixture.world->Access(), fixture.Beacon()));
     CHECK(fixture.Runtime().EngineEventRepairs() == ListenerEvents);
+    // 단계가 아닌 수명 진입(Spawn)이 끝나도 이월 항목이 남은 발행자의 연결은 지우지 않는다(리뷰
+    // M1).
+    auto late = fixture.SpawnListener(false);
+    REQUIRE(late);
+    CHECK(fixture.Runtime().EngineEventSubscriptions() == ListenerEvents);
     REQUIRE(fixture.Tick());
     CHECK(fixture.IntIs(listener.Value(), TotalId, 7));
     CHECK(fixture.Runtime().EngineEventSubscriptions() == 0);

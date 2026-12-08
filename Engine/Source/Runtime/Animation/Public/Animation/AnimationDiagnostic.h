@@ -102,6 +102,7 @@ enum class ClipIssue : uint8 {
     EventTime,              // 이벤트 시간이 비유한이거나 [0, 길이] 밖
     EventDuration,          // duration이 비유한·음수이거나 끝이 길이를 넘음
     EventChance,            // triggerChance가 [0, 1] 밖
+    EventFilter,            // triggerWeightThreshold가 비유한이거나 filterLod가 음수
     EventTrack,             // track이 음수이거나 eventTracks 범위 밖
     EventOrder,             // 이벤트가 (시간, track) 순이 아님
     InvalidSyncMarker,      // 동기 마커 이름이 None

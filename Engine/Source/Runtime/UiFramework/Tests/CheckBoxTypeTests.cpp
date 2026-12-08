@@ -200,6 +200,18 @@ TEST(UiFramework_CheckBoxThemeStyleFollowsNamedStyle) {
     REQUIRE(app.UpdatePaintCache(viewport, 1));
     CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
 
+    // 테마 항목이 그릴 수 없게 되면 옛 스타일을 지킨다(Warning). 그 값으로 다시 붙이기도
+    // InvalidArgument이고 그대로다.
+    CheckBoxStyle broken = DefaultRadioButtonStyle();
+    broken.padding = {-1, 0, 0, 0};
+    REQUIRE(core->Set<CheckBoxStyle>(TransparentCheckBoxStyleName, broken));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
+    CHECK(check.SetThemeCheckBoxStyle(TransparentCheckBoxStyleName, DefaultTransparentCheckBoxStyle)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(check.GetCheckBoxStyle() == DefaultRadioButtonStyle());
+
     // 명시 스타일은 이름을 지운다.
     REQUIRE(check.SetCheckBoxStyle(DefaultToggleButtonCheckBoxStyle()));
     REQUIRE(core->Set<CheckBoxStyle>(TransparentCheckBoxStyleName, DefaultCheckBoxStyle()));

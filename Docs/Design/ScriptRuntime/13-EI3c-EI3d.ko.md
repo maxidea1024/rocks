@@ -28,7 +28,7 @@
     - 더하기: 배열 용량을 먼저 확보한 뒤 통지하고, 통지가 성공하면 push한다(push는 실패하지 않는다). `OnEventConnected`는 할당 실패만 실패로 돌려준다(그 밖의 상황은 host가 수리 대기로 받는다 — D4). 할당 실패는 `Connect`의 실패다.
     - 지우기: 모든 제거 자리가 한 helper를 지난다 — `Connect`의 사라진 발행자, `Disconnect`(Detach·격리), reload의 handler 삭제·재구성, `CloseSession`, 새 `DisconnectPublisher`(D4). 비활성 표시(Disable)는 항목을 지우지 않으므로 통지가 없다(SL 5.5절).
     - reload: reload 동안 제거 통지는 미뤄 두고(목록), 확정 때 낸다. 더하기 통지는 바로 낸다(실패할 수 있다). 되돌리기는 미룬 제거 목록을 버리고 이번 reload에서 더한 host 연결만 해제 통지한다 — 사본 복원 뒤 host 수와 구독이 reload 전과 같다.
-    - 격리: 격리된 Sparks instance가 엔진 Event의 발행자여도 그 연결(묶음 `id`가 있는 것 — 다른 구독자의 연결)은 지우지 않는다(C++가 계속 발행한다 — 격리는 그 instance의 코드만 멈춘다). `Connect`가 격리된 발행자를 건너뛰는 규칙도 Sparks 이벤트에만 쓴다. Detach(파괴)는 그대로 모두 지운다.
+    - 격리: 격리된 Sparks instance가 엔진 Event의 발행자여도 그 연결(묶음 `id`가 있는 것 — 다른 구독자의 연결)은 지우지 않는다(C++가 계속 발행한다 — 격리는 그 instance의 코드만 멈춘다). `Connect`가 격리된 발행자를 건너뛰는 규칙도 Sparks 이벤트에만 쓴다. Detach(파괴)도 발행자 쪽 엔진 Event 연결은 남긴다 — 그 C++ Event는 엔진 객체의 것이고, 발행자 정리(`Clear`)의 `release`가 host 수리로 연결을 지운다(이월 native 항목을 먼저 전달한 뒤 — d1a 리뷰 M1). 구독자 쪽 연결은 Detach가 지운다.
     - host 훅은 VM을 다시 부르지 않는다(연결 갱신은 VM 진입 중이다).
   - **d1-D4 host 구독 표·수리(ScriptRuntime):**
     - (발행자, 묶음)마다 구독 하나다(B27의 두 방식 중 "session마다 이벤트별 native 구독 하나" — 발행 1회가 항목 하나라는 SL 5.4절 규칙이 구조로 지켜진다). 칸: 발행자 handle·묶음·연결 수·`DelegateHandle`·generation·상태(구독 중·수리 대기·없음). 빈 칸은 재사용하고 generation을 올린다. `HashMap<(발행자, 묶음), 칸>`으로 찾는다. 칸 배열은 `subscribe` 전에 늘려 둔다(재진입한 `release`가 칸을 읽는 동안 옮겨지지 않게).
@@ -64,4 +64,24 @@
   - 확인한 계약: 발행자의 `RequestDestroy`만으로는 `release`가 오지 않는다 — 논리 파괴의 정리가 `Clear`를 불러야 한다(EventReflection ED8 — World Actor·Component 파괴 정리). 정리 없이 파괴 요청만 받은 일반 객체의 구독은 저장소 회수(Event 소멸자)의 `release`까지 남는다.
   - 시험: ObjectRuntime `EventField_OpsSubscribeReleasesOnce`. ScriptRuntime `ScriptSession_EngineEvent*`(통지 짝·같은 발행자 다시 풀기·Detach·`DisconnectPublisher`·CloseSession, 통지 할당 실패, 정규 key 대조, 실행 밖·실행 중 발행, inbox 상한, reload의 handler 삭제 통지, `await` 링크 거부)·`ScriptEventBind_RefusesAndShares`(ReflectionTestFixtures `EventBeacon`에 엔진 struct 인자 이벤트 `paired`를 더했다 — d1b 형식 거부). ScriptWorld `ScriptWorldEvents_*`(다음 단계 전달·C++ 구독자 먼저·인자 넷·구독 공유·구독자 파괴, 발행자 Clear 뒤 재구독·파괴 전 이월 전달 뒤 정리, Busy 발행자 — encode 고정 — 의 수리).
   - 덜 본 것: 조각 안 발행의 ScriptWorld 통합(VM 시험이 실행 중 길을 본다 — fixture에 발행하는 ScriptCallable이 없다), 비활성 구독자의 전달 없음은 기존 연결 규칙(SL 5.5절) 시험에 기댄다.
+  - **리뷰 반영:**
+    - M1: 죽었거나 파괴 대기인 발행자의 연결은 그 발행자의 native 항목이 inbox·큐에 남아 있으면 지우지 않는다(`VmSession::HasNativeItems` — inbox·큐 길이에 비례). 단계가 아닌 수명 진입(Spawn 등)의 끝 수리도 이월 항목을 잃지 않는다. VM `Disconnect`는 isolating 인자를 지우고 언제나 발행자 쪽 host 연결을 남긴다(위 격리 항목).
+    - M2: `MoveInbox`도 큐의 native 항목을 `MaxNativeInboxItems`로 제한한다 — 단계마다 전달 상한(`MaxDeliveriesPerPhase`)보다 많이 발행이 이어지면 넘친 inbox 항목은 버리고 센다(`NativeQueuedCount` 진단).
+    - VM이 버린 native 항목(상한·옮기기 실패)도 `DroppedEngineEvents`에 더하고 진입 끝에 한 번 경고한다. 묶음 중복 검사는 `FieldId`만 본다(전역 유일 — 파생 타입 owner도 하나). `RuntimeEventOps::subscribe` 주석에 구독자 계약(호출 동안 `alive` 참)을 적는다.
+    - 시험: ScriptWorld 발행자 Clear·파괴 뒤 Spawn(단계 아닌 진입)에서 연결 유지 → 다음 Tick 전달 뒤 정리, VM 두 단계 연속 범람에서 native 큐 상한·버림 수.
+    - 남긴 것(rec): ObjectRuntime TryAdd OOM·Busy의 release 시험, VM 되돌리기 주입·범람 중 EMIT·통지 부분 실패 시험, World `DestroyActor` 발행자 시험, 수리 칸 목록·묶음 중복 검사 HashMap(지금은 선형 — 묶음 수가 작다).
   - **다음:** EI3d1b(native 이벤트 `await`·나머지 인자 형식).
+
+- **EI3d1b 설계(개정 99):** d1a가 링크에서 거부한 둘 — 엔진 Event의 `await`와 나머지 인자 형식 — 을 연다. 둘로 나눈다.
+  - **d1b1 엔진 Event 대기(VM):**
+    - 대기는 연결과 같은 host 구독을 쓴다(d1-D4 — (발행자, 묶음)마다 하나). `Wait`에 묶음 `id`(0이면 Sparks 이벤트)와 통지 표지를 둔다. `NewEventWait(publisher, key, binding)`은 대기를 만든 뒤 `OnEventConnected(publisher, binding, key)`를 부르고, 실패(할당)면 대기를 돌려놓고 실패한다(`WAITEV`의 할당 실패 — 기존 길).
+    - 해제 통지는 대기마다 한 번이다(표지): 끝남(`CompleteWait`), 취소 표시(`CancelWaitTree`), 돌려받음(`FreeWaitTree` — 모든 대기가 결국 지나는 곳, 실패·Detach·CloseSession·reload 취소 포함). 끝나거나 취소된 대기는 더 받지 않으므로 그 자리에서 구독을 놓는다.
+    - `DisconnectPublisher(publisher, binding)`는 그 발행자·묶음의 끝나지 않은 엔진 Event 대기도 실패시킨다(`FailWait` — 발행자 Advance 판정과 같은 결과: 기다리는 실행이 취소된다). 발행자 정리(`Clear`) 뒤 수리가 죽은 발행자를 정리할 때 연결과 대기가 함께 끝난다.
+    - 대조는 그대로다: 대기 key는 host 정규 key(링크가 바꾼 `keys_`), "등록 뒤 항목"은 `afterSequence`(inbox 항목은 넣을 때 번호 — d1-D5). 링크의 `WAITEV` 거부를 지운다(`EMIT` 거부는 남는다 — 엔진 Event 발행은 엔진만).
+    - 시험(VM — ScriptRuntime 시험 host): 대기 통지 짝(끝남·취소(Race 진 쪽)·Detach·CloseSession), 대기만 있는 발행자도 host 구독 하나, inbox 항목이 다음 단계에 대기를 깨움, 등록 전 항목은 깨우지 않음, `DisconnectPublisher`가 대기를 실패시킴, 통지 할당 실패. ScriptWorld: `await Source.Pinged` 뒤 C++ 발행 → 다음 단계 재개, 발행자 Clear·파괴 → 대기 취소.
+  - **d1b2 나머지 인자 형식(ScriptHost):**
+    - 대상: 엔진 struct(`st` — struct 버퍼), 수학 값(미러 — Scalar 여러 칸), `Soft<T>?`(Scalar 3칸), `Optional<T>`, `Array<T>`. frame 칸(`ParameterSchema::offset` — `BindingFrame` 배치)을 값 경로 대상(`PathTarget::Value` — struct 결과 읽기 `StructResultBuffer`와 같은 길)이나 `RuntimeParameterOps::read`(`FieldValue`)로 읽어 함수 결과 변환 규칙과 같은 VM 값을 만든다. 형식별 길은 구현 전에 함수 결과 경로(`WriteOutcome`·`StructResultBuffer`·`ReadMathResult`·`WriteOptionalResult`·컨테이너 결과)에서 frame 칸을 받는 helper로 뽑아 공유한다(이벤트 전용 변환을 따로 두지 않는다).
+    - 묶기의 d1b 거부(`IsBasicEventParameter`)를 지우고, 함수 매개변수가 받는 형식 표(서술자 글자가 있는 것)와 같게 한다.
+    - 시험: ReflectionTestFixtures `EventBeacon.paired`(struct)로 묶기·전달, 수학·Soft·Optional·Array 인자 이벤트는 fixture를 더해 본다.
+  - 순서: d1b1 → d1b2.
+

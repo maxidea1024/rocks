@@ -102,7 +102,8 @@ uint32 ScriptRuntime::EngineEventRepairs() const noexcept {
 }
 
 uint64 ScriptRuntime::DroppedEngineEvents() const noexcept {
-    return eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries();
+    return session_.DroppedNativeEvents() +
+           (eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries());
 }
 
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,

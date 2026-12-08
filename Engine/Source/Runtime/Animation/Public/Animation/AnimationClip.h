@@ -56,6 +56,17 @@ enum class AdditiveBasePose : uint8 {
     LocalFrame ROCKS_ENUMERATOR(DisplayName = "Frame from this animation") = 4
 };
 
+// 이벤트 triggerWeightThreshold의 기본값이다(UE ZERO_ANIMWEIGHT_THRESH).
+inline constexpr float ClipEventDefaultTriggerWeightThreshold = 1.0e-5f;
+
+// 이벤트 거르기 방식이다(UE ENotifyFilterType — 7.3절).
+ROCKS_ENUM()
+enum class ClipEventFilterType : uint8 {
+    NoFiltering = 0,
+    // 예측 LOD가 filterLod 이상이면 거른다.
+    Lod ROCKS_ENUMERATOR(DisplayName = "LOD") = 1
+};
+
 // 클립 이벤트 하나다(UE FAnimNotifyEvent — 7.3절). duration > 0이면 구간 이벤트다. 시간은 클립 시작
 // 기준 초다. type은 이벤트 종류 이름(처리기 연결은 게임플레이 단계)이다.
 ROCKS_STRUCT()
@@ -77,6 +88,16 @@ struct ClipEvent {
     ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings")
     bool triggerOnDedicatedServer = true;
     ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings") bool triggerOnFollower = false;
+    // 이 이벤트를 내는 인스턴스 weight의 하한이다(유한, UE TriggerWeightThreshold).
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Event")
+    float triggerWeightThreshold = ClipEventDefaultTriggerWeightThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings",
+                   DisplayName = "Notify Filter Type")
+    ClipEventFilterType filterType = ClipEventFilterType::NoFiltering;
+    // 거르기 시작 LOD다(0 이상, UE NotifyFilterLOD).
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings", Min = 0,
+                   DisplayName = "Notify Filter LOD")
+    int32 filterLod = 0;
 };
 
 // 동기 마커 하나다(UE FAnimSyncMarker).

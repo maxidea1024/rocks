@@ -1,7 +1,11 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -259,4 +263,51 @@ TEST(ToolElements_DockJsonValidatesBeforeReplacingAndImportsLegacy) {
     REQUIRE(manager.RestoreLayout(
         3, {reinterpret_cast<const uint8*>(empty.Data()), empty.ByteCount()}));
     CHECK(!manager.IsOpen("A"));
+}
+
+// 탭 머리는 활성 "Docking.Tab"을 따르고, 만든 관리자가 없어져도 옮겨 간 관리자에서 그대로
+// 그린다(Docs/Design/UiToolkit 42.7절 UWS3c2 — 머리는 관리자를 가리키지 않는다).
+TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto main = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto floating = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto panel = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto other = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto otherPanel = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(registry && main && floating && title && panel && other && otherPanel);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<DockTabStyle>(DockTabStyleName));
+    title.Value()->SetDesiredSize({40, 10});
+    // 머리는 떠 있는 관리자가 만든다.
+    REQUIRE(main.Value()->RegisterTab({"Scene", other.Value(), otherPanel.Value()}));
+    REQUIRE(main.Value()->OpenTab("Scene"));
+    REQUIRE(floating.Value()->RegisterTab({"Inspector", title.Value(), panel.Value()}));
+    REQUIRE(floating.Value()->OpenTab("Inspector"));
+    REQUIRE(floating.Value()->TransferTabTo("Inspector", *main.Value(), "Scene"));
+    // 머리를 만든 관리자를 놓는다(머리가 그 값을 가리켰다면 해제된 값을 읽는다).
+    floating.Value() = SharedPtr<DockManager>{};
+
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(CoreStyleName));
+    app.SetRoot(main.Value());
+    const Geometry viewport = Geometry::Root({300, 200}, {});
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    Element* header = title.Value()->Parent()->Parent();
+    REQUIRE(header);
+    const float before = header->GetDesiredSize().y;
+
+    DockTabStyle taller = *core->Find<DockTabStyle>(DockTabStyleName);
+    taller.tabPadding.y += 5;
+    taller.tabPadding.w += 5;
+    REQUIRE(core->Set<DockTabStyle>(DockTabStyleName, taller));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    // 위·아래 +5에 세로 배율을 곱한 만큼 커진다(float 곱이라 근사 비교).
+    CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + 10 * taller.verticalPaddingScale,
+                              math::KindaSmallNumber<float>));
+    app.SetRoot({});
 }

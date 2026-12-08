@@ -209,6 +209,19 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
                             {1, 1, 1, 1}, layer);
 }
 
+void DockTabHeader::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const DockTabStyle* style = host.FindStyle<DockTabStyle>(DockTabStyleName);
+    const DockTabStyle& next = style ? *style : DefaultDockTabStyle();
+    if (style_ == next) {
+        return;
+    }
+
+    style_ = next;
+    InvalidateLayout();
+    InvalidatePaint();
+}
+
 ColorRef DockTabHeader::PaintForegroundColor(bool) const noexcept {
     // 사용자가 정한 전경색이 있으면 그것이다(UE SDockTab ForegroundColor 인자).
     const ColorRef assigned = GetForegroundColor();
