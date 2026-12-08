@@ -864,10 +864,32 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         event.field = fieldId;
         event.schema = &field;
         event.ops = ops;
-        event.owner = Move(owner.Value());
         if (!event.name.TryAssign(request.name)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
+
+        for (const ParameterSchema& parameter : field.eventParameters) {
+            TypeLease structType;
+            usize layout = 0;
+            if (IsEngineStruct(parameter.value)) {
+                auto found = StructLayoutIndex(parameter.value.type);
+                auto lease = types.AcquireValueType(parameter.value.type, TypeKind::Struct);
+                if (!found || !lease) {
+                    return refuse(ErrorCode::TypeMismatch,
+                                  "an event struct parameter has no value type");
+                }
+
+                structType = Move(lease.Value());
+                layout = found.Value();
+            }
+
+            if (!event.structTypes.TryPushBack(Move(structType)) ||
+                !event.structLayouts.TryPushBack(layout)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        event.owner = Move(owner.Value());
 
         if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
             return Out::Failure(pushed.Error());
@@ -1007,18 +1029,12 @@ Result<void> ScriptHost::EventArgumentsToVm(const EventBinding& binding, const v
         // 엔진 struct는 frame 칸을 값 경로 대상으로 struct 버퍼를 만든다(함수 struct 결과와 같은
         // image 길 — 칸은 읽기만 한다).
         if (IsEngineStruct(parameter.value)) {
-            auto layout = StructLayoutIndex(parameter.value.type);
-            auto lease =
-                registry_->Types().AcquireValueType(parameter.value.type, TypeKind::Struct);
-            if (!layout || !lease) {
-                return Result<void>::Failure(ErrorCode::TypeMismatch);
-            }
-
+            const TypeLease& lease = binding.structTypes[index];
             auto made =
                 StructBufferOf(execution,
-                               PathTarget::Value(lease.Value(), lease.Value().Struct(),
+                               PathTarget::Value(lease, lease.Struct(),
                                                  const_cast<unsigned char*>(slot), *allocator_),
-                               layout.Value());
+                               binding.structLayouts[index]);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }

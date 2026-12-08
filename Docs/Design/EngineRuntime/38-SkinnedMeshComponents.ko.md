@@ -1,0 +1,173 @@
+# 엔진 런타임 — 38. skinned 메시 컴포넌트(CM7)
+
+[목차](README.ko.md)
+
+## 38. skinned 메시 컴포넌트(CM7)
+
+설계일 2026-12-08. 컴포넌트 카탈로그 CM7([3장](../ComponentCatalog/03-RequiredComponents.ko.md) — `SkinnedMeshComponent`·`SkeletalMeshComponent`·`PoseableMeshComponent`·`LodSyncComponent`)이다. 선행인 애니메이션 런타임 CR19(AR1–AR6 — [애니메이션 런타임](../AnimationRuntime/README.ko.md))가 끝났다. 기준은 30장과 같다: UE 5.8 속성·기본값·단위를 리플렉션 영속 필드로 넣고(`ROCKS_PROPERTY(ReadOnly)`, 변경은 setter), 메시 로드는 33장 계약을 쓴다. 렌더 proxy(GPU skinning·morph 적용)는 렌더 세션 RS12 몫이고, 이 장은 RS12가 읽을 값(skinning 행렬 현재·이전, morph 가중치, LOD)을 컴포넌트에 둔다. physics asset·ragdoll은 CR16(물리 세션) 뒤이고 `PhysicalAnimationComponent`(CM14)는 그다음이다.
+
+### 38.1 모듈과 배치
+
+- 모듈은 `WorldIntegration`이다(30.1절 — UE도 같은 Engine 모듈). 공개 의존에 `Animation`(Skeleton·클립)과 `AnimationRuntime`(PoseSkeleton·skinning 출력)을 더한다. AnimationRuntime은 World를 모르므로 방향이 맞다.
+- 파일: `Public/WorldIntegration/Components/`(`SkinnedMeshComponent.h`·`SkinnedMeshShared.h`·`SkeletalMeshComponent.h`·…), 열거형은 한 파일씩(`SkinCacheUsage.h`·`VisibilityBasedPoseTick.h`), `Actors/SkeletalMeshActor.h`. 시험 `Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두) 등.
+- 메시 참조는 `SoftObjectRef<SkinnedAsset>`다(UE `TObjectPtr<USkinnedAsset> SkinnedAsset` — 30.1절 ERD60과 같은 까닭). 쿠킹된 skinned 에셋은 지금 `SkeletalMesh` 하나다. 로드 통지가 다른 `SkinnedAsset` 파생을 받으면 Warning을 남기고 사본 없이 둔다(조용한 대체 금지).
+- 스켈레톤은 메시의 hard 참조(`SkeletalMesh::skeleton` — `ObjectRef`)라 메시와 함께 상주한다. 따로 요청하지 않는다(33.4절의 메시 슬롯 머티리얼과 같다).
+
+### 38.2 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| CM7a | `SkinnedMeshComponent`(Abstract) 데이터(38.3절 표)·setter·기본값, 들이지 않은 속성(38.4절). 구체 타입 `SkeletalMeshComponent`를 빈 파생으로 함께 둔다(시험·편집 생성 — 필드는 CM7d) | — |
+| CM7b | 메시 로드: 공유 값 `SkinnedMeshShared`(PoseSkeleton·LOD별 본 목록·inverse bind·morph·소켓), 메시 교체 초기화, bounds·슬롯 수·렌더 머티리얼 해석, 시작 준비(38.5절) | CM7a, 33장 |
+| CM7c1 | pose 상태: component 공간 본 변환(참조 pose로 시작), 본·소켓 이름 질의(소켓 없으면 같은 이름 본 — UE), 월드 변환, 본 숨기기(38.6절) | CM7b |
+| CM7c2 | Tick(PrePhysics — LOD 갱신), LOD 선택(UE 우선순위 — 38.7절), CVar `r.SkeletalMeshLODBias`, skinning 출력(현재·이전 행렬), morph 가중치 자리·`disableMorphTarget`·CVar `r.MorphTarget.MaxBlendWeight`. LodSync 자리(UE `ILODSyncInterface`) | CM7c1, AnimationRuntime 이전 칸 쓰기(38.7절 — AR 쪽 작은 단계) |
+| CM7c3 | leader pose(가장 위 leader로 연결, 이름 본 표, 표 밖 본, 숨김·LOD·morph·bounds 따르기)(38.8절) | CM7c2 |
+| CM7d | `SkeletalMeshComponent` 필드(UE 85 속성 — 그 단계에서 표)·`SkeletalMeshActor`, morph override API(UE `SetMorphTarget` — `USkeletalMeshComponent` 것) | CM7c3 |
+| CM7e | 단일 클립 재생(UE `AnimationSingleNode` — 시간 진행·loop·AR5 이벤트·root motion), 커브 → morph 가중치, 보이기 기반 Tick 선택, 숨은 본을 평가에서 빼기(UE `ExcludeHiddenBones`) | CM7d |
+| CM7f | `PoseableMeshComponent`(본 변환 직접 쓰기) | CM7c3 |
+| CM7g | `LodSyncComponent`(컴포넌트 묶음 LOD 맞추기) | CM7c2 |
+| (뒤) | physics asset override·body 기반 bounds·capsule 그림자·ragdoll(CR16), 애니메이션 그래프 모드, mesh deformer | 각 기능 |
+
+렌더 RS12는 CM7c2 뒤에 붙을 수 있다(렌더 세션에 CM7c2 끝을 알린다). 그 전 CM7b가 렌더 머티리얼 해석과 bounds를 낸다.
+
+### 38.3 SkinnedMeshComponent 데이터(CM7a)
+
+`SkinnedMeshComponent`(Abstract) : `MeshComponent`(UE `USkinnedMeshComponent` — `E/Classes/Components/SkinnedMeshComponent.h:266` `abstract`·`config=Engine`, 생성자 `E/Private/Components/SkinnedMeshComponent.cpp:463`). 생성자 차이:
+- 기본 충돌 profile "NoCollision"(`:476` — `DefaultCollisionProfileName` 재정의, 상수 `SkinnedMeshCollisionProfileName`).
+- `canCharacterStepUpOn` = Owner(`:480`). `bCanEverAffectNavigation = false`는 내비게이션 체계 몫이다(24.3.8절).
+- UE `bCanEverTick = true`·`TG_PrePhysics`·`bAutoActivate = true`: Tick은 할 일(LOD 갱신·follower 갱신 — UE `TickComponent` `:1848–1892`)이 생기는 CM7c2가 켠다(PrePhysics). 활성(`enabled`)은 기본 참이다.
+
+| 필드 | 타입 | 기본 | 뜻·범위 |
+|---|---|---|---|
+| `skinnedAsset` | `SoftObjectRef<SkinnedAsset>` | null | 메시(UE `SkinnedAsset`). 경로 없는 대표 에셋만 요청한다(33.6절) |
+| `skinCacheUsage` | `Array<SkinCacheUsage>` | 빈 배열 | LOD별 GPU skin cache 사용(`Auto` 0·`Disabled` 255·`Enabled` 1, UE `ESkinCacheUsage` 값 그대로). 짧으면 `Auto` |
+| `forcedLodModel` | int32 | 0 | 0 = 자동, n ≥ 1 = LOD n − 1 고정(UE 1부터 세는 값 그대로 — 30.3절과 같다) |
+| `minLodModel` | int32 | 0 | `overrideMinLod`일 때의 최소 LOD 요청(≥ 0 — 메시 최소보다 낮아지지 않는다, 38.7절) |
+| `overrideMinLod` | bool | 거짓 | |
+| `streamingDistanceMultiplier` | float | 1 | 텍스처 스트리밍 거리 배율(≥ 0) |
+| `nanitePixelProgrammableDistance` | float | 0 (cm) | 0 = 끄지 않음 |
+| `worldPositionOffsetDisableDistance` | int32 | 0 (cm) | 0 = 끄지 않음 |
+| `evaluateWorldPositionOffset` | bool | 참 | |
+| `disallowNanite`·`forceDisableNanite` | bool | 거짓 | `forceDisableNanite`는 편집 노출 없음(UE `UPROPERTY()`) |
+| `visibilityBasedPoseTick` | `VisibilityBasedPoseTick` | `AlwaysTickPoseAndRefreshBones` | 안 보일 때 Tick·본 갱신(UE `EVisibilityBasedAnimTickOption` 다섯 값 그대로: `AlwaysTickPoseAndRefreshBones`·`AlwaysTickPose`·`OnlyTickMontagesAndRefreshBonesWhenPlayingMontages`·`OnlyTickMontagesWhenNotRendered`·`OnlyTickPoseWhenRendered`). UE는 `Config` 속성이라 ini가 클래스 기본값을 바꿀 수 있다 — Rocks는 클래스 기본값 레코드(편집 Archetype)로 바꾼다. 적용은 CM7e |
+| `skinWeightProfileOnRenderThread` | bool | 거짓 | skin weight profile 관리를 렌더 lane에서만(RS12) |
+| `useBoundsFromLeaderPoseComponent` | bool | 거짓 | follower가 leader bounds를 쓴다(CM7c3) |
+| `includeComponentLocationIntoBounds` | bool | 거짓 | bounds에 컴포넌트 위치를 넣는다(CM7b) |
+| `forceWireframe` | bool | 거짓 | 편집 노출 없음(UE `UPROPERTY()`) |
+| `displayBones` | bool | 거짓 | 본 디버그 표시. UE `WITH_EDITORONLY_DATA`(`.h:854–858`) — `#if ROCKS_WITH_EDITOR_DATA` 안 |
+| `disableMorphTarget` | bool | 거짓 | morph 가중치를 모두 0으로(CM7c2) |
+| `hideSkin` | bool | 거짓 | 스킨을 그리지 않는다(편집 노출 없음) |
+| `perBoneMotionBlur` | bool | 참 | 이전 프레임 행렬로 본별 속도(RS12) |
+| `componentUseFixedSkeletonBounds` | bool | 거짓 | 고정 bounds — UE `bComponentUseFixedSkelBounds` |
+| `considerAllBodiesForBounds` | bool | 거짓 | physics asset 모든 body로 bounds(`SkeletalMeshComponent` 몫 — CR16 뒤) |
+| `syncAttachParentLod` | bool | 참 | 부착 부모 skinned 메시의 LOD를 쓴다(CM7c2) |
+| `castCapsuleDirectShadow`·`castCapsuleIndirectShadow` | bool | 거짓 | capsule 그림자(physics asset 형상 — 렌더·CR16 뒤) |
+| `capsuleIndirectShadowMinVisibility` | float | 0.1 | [0, 1] |
+| `useScreenRenderStateForUpdate`·`enableUpdateRateOptimizations`·`displayDebugUpdateRateOptimizations` | bool | 거짓 | 갱신 빈도 최적화(URO — 애니메이션 예산 단계) |
+| `renderStatic` | bool | 거짓 | 참조 pose로만 그린다(skinning 갱신 없음 — CM7c2) |
+| `ignoreLeaderPoseComponentLod` | bool | 거짓 | follower가 leader LOD를 따르지 않는다(CM7c3) |
+| `sortTriangles` | bool | 거짓 | (편집기 전용 아님 — UE `#if`는 `:953`에서 닫힘) |
+
+bool 이름은 b 접두 없이 쓴다(UE `bComponentUseFixedSkelBounds` → `componentUseFixedSkeletonBounds`, `bSyncAttachParentLOD` → `syncAttachParentLod`).
+
+setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바뀌면 Render 다시 보내기를 표시한다. Mobility는 보지 않는다 — UE `SetSkinnedAsset`에 `AreDynamicDataChangesAllowed`가 없다, `SkinnedMeshComponent.cpp:2759`):
+- `SetSkinnedAsset(asset)`: 같은 값이면 무동작. 검증은 `SoftObjectRef::Validate`. 로드는 CM7b가 붙인다.
+- `SetForcedLodModel(n)`·`SetMinLodModel(n)`: 음수 거부. UE `SetForcedLOD`·`GetValidMinLOD`는 메시 LOD 수로 자른다. Rocks는 값을 그대로 두고 LOD를 고를 때 자른다(로드 전 편집 값 보존 — ERD105).
+- `SetSkinCacheUsage(lod, usage)`: lod < 0 또는 ≥ `SkeletalMeshMaxLods`(8 — Mesh `SkeletalMesh.h`. Rocks 쿠킹 LOD 상한이고 UE 배열에는 상한이 없다) 거부. 짧으면 `Auto`로 늘린다(UE 편집 배열과 같다). `SkinCacheUsageAt(lod)`는 범위 밖이면 `Auto`.
+- `SetStreamingDistanceMultiplier`·`SetNanitePixelProgrammableDistance`: 음수·비유한 거부. `SetWorldPositionOffsetDisableDistance`: 음수 거부. `SetCapsuleIndirectShadowMinVisibility`: [0, 1] 밖·비유한 거부(UE는 UIMin·UIMax).
+- 나머지 bool·열거형은 `Change`(같은 값이면 무동작).
+
+### 38.4 들이지 않은 속성(CM7a)
+
+| UE 속성 | 까닭 |
+|---|---|
+| `SkeletalMesh_DEPRECATED`·`WireframeColor_DEPRECATED` | 폐기 |
+| `LeaderPoseComponent` | UE는 약한 참조 `UPROPERTY(BlueprintReadOnly)`라 저장되지만 세우는 길은 실행 중 `SetLeaderPoseComponent`뿐이고 편집 노출이 없다. Rocks는 CM7c3의 native 상태로 두고 저장하지 않는다(ERD108 — 저장할 길은 그 연결을 세우는 Actor 쪽 데이터·스크립트다) |
+| `bSetMeshDeformer`·`MeshDeformer`·`bAlwaysUseMeshDeformer`·`MeshDeformerInstanceSettings`·`MeshDeformerInstance`·`MeshDeformerInstances` | mesh deformer(Deformer Graph 플러그인 체계)가 없다. 들일 때 함께 |
+| `PhysicsAssetOverride` | physics asset 타입이 없다(CR16 — 물리 세션). 들일 때 함께 |
+| `LODInfo`(transient — LOD별 숨은 머티리얼·override 정점 색·skin weight) | 런타임 override API 단계(RS12와 함께) |
+| `bCanHighlightSelectedSections`·`bRecentlyRendered`·`bCPUSkinning`·`bCachedLocalBoundsUpToDate`·`bCachedWorldSpaceBoundsUpToDate`·`bForceMeshObjectUpdate`·`bFollowerShouldTickPose`·`CachedWorldOrLocalSpaceBounds`·`CachedWorldToLocalTransform` | transient 상태(필요한 것은 해당 단계의 native 상태 — `bFollowerShouldTickPose`는 CM7c3) |
+| 중첩 구조체 속성(`Bones`·`Weights`·`HiddenMaterials`·`Usage`·`DeformerInstances`) | 컴포넌트 속성이 아니다(헤더 안 다른 struct 멤버) |
+
+### 38.5 메시 로드(CM7b)
+
+33장 계약 그대로다. slot은 `ComponentMeshAssetSlot`(0), 기대 타입은 `SkinnedAsset`.
+
+**공유 값** `SkinnedMeshShared` : `ComponentAssetShared`(33.5절 — 같은 메시 객체를 읽은 컴포넌트들이 하나를 나눈다, 만든 뒤 바꾸지 않는다). 두 몫으로 나눈다:
+- **pose 몫**(늘 있다): `bones`(`PoseSkeleton` — AR1 `BuildPoseSkeleton(mesh, *mesh.skeleton)`. 실패면 Warning, 공유 값 없음. 보고 경고는 Warning 로그 — AnimationRuntime 3장), 확장 bounds(`renderData.box`·`sphereRadius` + `positiveBoundsExtension`·`negativeBoundsExtension`), 메시 최소 LOD(`minLod` 기본 플랫폼 값), 머티리얼 슬롯 수와 슬롯 머티리얼 AssetId(30.3절 `StaticMeshLoadInfo`와 같은 형식 — 공용 도우미로 뽑는다), morph 커브 이름(스켈레톤 커브 정보 `isMorphTarget`과 메시 커브 정보의 합집합 — AnimationRuntime 9.3절).
+- **렌더 몫**(쿠킹 데이터가 있을 때): LOD별(`SkinnedRenderLod` 순) `requiredBones`·`boneMap` 복사, morph target 이름·driven 표(`MarkMorphDrivenTargets`), 데이터가 있는 LOD 표지(UE `GetFirstValidLODIdx`), `inverseBindMatrices` byte 복사. 쿠킹은 inverse bind와 LOD bulk를 패키지 안 bulk로 싣는다(`SkeletalMeshCook.cpp:762·777` — 기본 배치) — 33.5절 패키지 bulk 복사다. 편집기 패키지(쿠킹 전)는 LOD가 없고 inverse bind가 빈 참조다(MeshAnimationAssets 6.7.1절 7): 렌더 몫만 비우고 pose 몫은 둔다(편집기·Tryout에서도 본·소켓 질의가 된다). LOD 수가 0이면 skinning 출력이 없다.
+- `generation`: 만들 때마다 늘어나는 프로세스 단위 번호(skinning 이력 키 — 38.7절, 주소 재사용에 안전하다).
+
+컴포넌트는 `SharedPtr<const SkinnedMeshShared>`를 쥔다(ERD106 — 메시 하나에 컴포넌트 수백(군중)이어도 PoseSkeleton·LOD 표는 하나다). 넣기·지우기(`ApplyLoadedSkinnedMesh`·`ClearLoadedSkinnedMesh`)는 30.3절 `ApplyLoadedMeshInfo`와 같은 순서다: 요청 참조 대조(ERD64), 그리고 메시 교체 초기화(UE `SetSkinnedAssetAndUpdate` — `SkinnedMeshComponent.cpp:2759–2818`):
+1. 예측 LOD를 0으로, component 공간 변환을 다시 잡고(참조 pose — CM7c1), 본 숨김 상태를 새 본 수의 Visible로(CM7c1), skinning 이력 무효(CM7c2), morph 가중치 비움(CM7c2).
+2. 이 컴포넌트를 leader로 쓰는 follower의 본 표를 다시 만들고, 자기가 follower면 자기 표도(CM7c3).
+3. bounds 무효화, Render 갱신, Physics 다시 만들기(지금은 body 형상이 없다 — profile NoCollision), LOD 갱신(CM7c2).
+skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항목은 그 상태를 들이는 단계에서 이 순서에 더한다.
+
+**bounds**(UE `USkinnedMeshComponent::CalcBounds` — `SkinnedMeshComponent.cpp:2169`, `CalcMeshBound(…, UsePhysicsAsset = false)`: Skinned 단계에는 physics asset 경로가 없다): 확장 bounds × `boundsScale`, `includeComponentLocationIntoBounds`면 컴포넌트 위치를 더한다. 사본이 없으면 위치의 점이다. leader bounds는 CM7c3, body 기반 bounds는 `SkeletalMeshComponent`(CR16 뒤)다.
+
+`NumMaterials`·`SlotOverlayLimit`·`RenderMaterialAsset(slot)`은 30.3절 StaticMesh와 같은 규칙이다(override → 메시 슬롯 머티리얼 → null).
+
+### 38.6 pose 상태(CM7c1)
+
+- `componentSpace_`: `Array<Transform3f>`(PoseSkeleton 본 수 — 가상 본 포함). 사본을 넣으면 참조 pose의 component 공간 변환으로 채운다(AR1 `ResetToReferencePose`·`FillComponentSpace`). 사본이 없으면 비운다.
+- 질의(본 번호는 PoseSkeleton 번호):
+  - `BoneIndex(Name)`(없으면 −1, UE `GetBoneIndex`), `BoneName(index)`, `NumBones()`.
+  - `BoneComponentTransform(index)`·`BoneWorldTransform(index)`(UE `GetBoneTransform` — 월드 = component 공간 × 컴포넌트 월드 변환, `Transform3f`→`Transform` 정밀도 변환은 World 규칙).
+  - `SocketTransform(Name, space)`(space = World·Actor·Component·ParentBoneSpace — UE `ERelativeTransformSpace` 네 값): 같은 이름 소켓이 있으면 AR6 `SocketComponentTransform`, 없고 같은 이름 본이 있으면 그 본, 둘 다 없으면 SceneComponent 규칙(컴포넌트 변환 — UE `SkinnedMeshComponent.cpp:3551–3556`). `DoesSocketExist(Name)`는 소켓 또는 본. SceneComponent 소켓 hook(`HasAnySockets`·`GetSocketTransform` — 부착이 쓴다)을 재정의한다.
+- 본 숨기기(UE `HideBone`·`UnHideBone`·`IsBoneHidden`·`IsBoneHiddenByName`): `boneVisibility_`(AR6 `BoneVisibility` — 메시 본 수).
+  - 숨기기: 그 본을 `ExplicitlyHidden`으로 두고 배열 전체를 다시 계산한다.
+  - 풀기: 그 본을 `Visible`로 두고 배열 전체를 다시 계산한다(UE `RebuildVisibilityArray` — `:2124–2163`).
+  - 다시 계산: 부모 순(본 번호 순)으로 `ExplicitlyHidden`은 그대로, 나머지는 부모가 Visible이 아니면 `HiddenByParent`, 아니면 `Visible`. 그래서 숨은 부모 아래에서 푼 본은 `HiddenByParent`이고 `ExplicitlyHidden` 자손은 그대로다.
+  - follower(CM7c3)는 자기 숨김을 쓰지 않는다(UE `ShouldUpdateBoneVisibility` = leader 없음 — `:2119`): `HideBone`·`UnHideBone`은 무동작(UE `:4424–4447` — Rocks는 Warning 한 번), `IsBoneHidden`은 leader에게 묻는다(`:4451–4466`).
+  - 본 번호 밖은 `InvalidArgument`. 숨김은 skinning 행렬(CM7c2)이 읽는다. UE `PhysBodyOption`(물리 body 끄기)은 CR16 뒤, 필요 본 다시 계산(UE `USkeletalMeshComponent::HideBone`)은 CM7e다.
+
+### 38.7 Tick·LOD·skinning·morph(CM7c2)
+
+- **Tick**(UE `TickComponent` — `:1848–1892`): PrePhysics에서 LOD를 갱신하고, follower면 leader 값을 끌어온다(CM7c3). follower Tick은 leader Tick 뒤다(Tick 선행 — UE `SetLeaderPoseComponent` `:3252`). `SkeletalMeshComponent`(CM7e)는 같은 Tick에서 pose를 평가한 뒤 skinning을 갱신한다.
+- **최소 LOD**(UE `ComputeMinLOD`·`GetValidMinLOD` — `Public/SkinnedMeshComponentHelper.h:83–105`): `overrideMinLod ? max(minLodModel, 메시 minLod) : 메시 minLod`(override는 메시 최소보다 낮아지지 않는다) → 데이터가 있는 첫 LOD로 올림 → [0, LOD 수 − 1]로 자름. 최대 LOD = max(LOD 수 − 1, 최소).
+- **예측 LOD**(UE `UpdateLODStatus_Internal` — `:4740–4787`), 앞에서부터 처음 맞는 것:
+  1. `forcedLodModel > 0`(CVar 강제 LOD가 있으면 그것 — 강제 CVar는 디버그 단계): clamp(forced − 1, 최소, 최대). 끝(아래 최소 자르기 없음).
+  2. leader가 있고 `ignoreLeaderPoseComponentLod`가 거짓: clamp(leader LOD, 0, 최대)(CM7c3).
+  3. `syncAttachParentLod`이고 부착 부모가 skinned 메시: min(max(부모 LOD, 부착 트리의 첫 LOD 최대값), 최대)(UE `MaxFirstLODIdxInAttachmentTree` — 부모 LOD를 그대로 쓴다).
+  4. 렌더가 넣은 화면 크기 LOD(`SetDesiredLodFromRender(lod)` — RS12, UE `MeshObject->MinDesiredLODLevel`): clamp(그 값 + LOD bias, 0, 최대). LOD bias는 CVar `r.SkeletalMeshLODBias`(기본 0, 등록 여기 — UE `:87–93`).
+  5. 렌더 값이 없으면 clamp(옛 예측 LOD, 최소, 최대).
+  2–5 뒤 최소 > 0이면 최소 ≤ 최대일 때 clamp(값, 최소, 최대), 아니면 최대. 결과는 `PredictedLod()`. LodSync(CM7g)가 쓸 자리(UE `ILODSyncInterface` — `.h:267`: 바라는 LOD 읽기·강제 LOD 쓰기)를 함께 둔다.
+- **skinning**: pose를 갱신한 쪽(CM7e Tick·CM7f·follower Tick)이 `RefreshSkinning(frame)`을 부른다. 렌더 몫이 있으면 LOD의 `boneMap`으로 AR6 `ComputeSkinningMatrices`를 부르고 `SkinningMatrixHistory`(layoutKey = (공유 값 `generation` << 8) | LOD — ERD109)에 쓴다. `renderStatic`이면 참조 pose 그대로다.
+- **이전 행렬 다시 쓰기**(AnimationRuntime 9.2.1절이 남긴 UE `UpdatePrevious`): 렌더 상태를 다시 만들거나 한 프레임에 두 번 갱신하면 UE는 이전 component 변환·visibility로 이전 행렬을 다시 계산한다(`SkinnedMeshComponent.cpp:1166·1343`). 컴포넌트는 이전 프레임 component 변환·visibility를 쥔다. 이력에 이전 칸 쓰기를 더하는 일은 AnimationRuntime 몫이라 CM7c2 앞에 그 작은 단계를 둔다(9.2.1절을 함께 고친다).
+- **morph 가중치**: `MorphWeights()`(LOD `morphTargets` 순)를 둔다. 채우는 쪽은 `SkeletalMeshComponent`다(CM7e — 커브 → AR6 `ComputeMorphTargetWeights` → override 덮기, CM7d override API). `disableMorphTarget`면 모두 0. 상한은 CVar `r.MorphTarget.MaxBlendWeight`(기본 5 — 등록 여기). 메시 교체·LOD 바뀜이면 비운다.
+
+### 38.8 leader pose(CM7c3)
+
+UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`LeaderBoneMap`:
+- **연결**: 주어진 leader가 follower면 그 위로 올라가 가장 위 leader에 연결한다. 고리(자기 자신에게 돌아옴)면 UE는 ensure 뒤 null로 둔다(`:3194–3215`) — Rocks는 `InvalidArgument`·연결 없음(계약 위반은 크게). leader Tick을 follower Tick 선행으로 건다. `followerShouldTickPose`(UE `bFollowerShouldTickPose`)는 follower도 자기 pose Tick을 돌리는지다(native 상태 — CM7e가 읽는다).
+- **본 표**: follower 본 → leader 본(이름). 두 공유 값이 정해지거나 어느 쪽 메시가 바뀌면(38.5절 2) 다시 만든다.
+- **pose**: follower는 자기 pose를 평가하지 않고 leader의 component 공간 변환을 표로 읽는다. 표에 없는 본:
+  - skinning은 자기 참조 지역 pose × 부모의 결과 변환(UE `SkeletalRender.cpp` leader else 분기 — 부모에 이어 붙임).
+  - 질의(`BoneComponentTransform`)는 표에 있는 가장 가까운 조상 기준 상대 변환(UE `MissingLeaderBoneMap` — `:2436–2455`).
+- **숨김**: skinning은 leader의 숨김 상태를 leader 본 번호로 읽는다(UE `SkeletalRender.cpp` leader 분기). AR6 `ComputeSkinningMatrices`는 visibility를 메시 본 번호로 받으므로 follower는 표로 옮긴 visibility 배열을 만들어 넘긴다.
+- **LOD**: 38.7절 2. **bounds**: `useBoundsFromLeaderPoseComponent`면 leader bounds.
+- **morph**: follower 가중치 = leader 애니메이션 커브 → leader override → 자기 override 순서로 덮는다(UE `SkeletalMeshComponent.cpp:2486–2515` — 채우기는 CM7e).
+- leader가 사라지면(handle 무효) 참조 pose로 돌아가고 Warning은 한 번.
+
+### 38.9 시스템 연결
+
+- 렌더(RS12 — 렌더 세션): 렌더 상태 생성·갱신 시 `SkinningHistory()`의 현재·이전, `MorphWeights()`, `PredictedLod()`, 렌더 머티리얼 해석, LOD 단위 `skinCacheUsage`. 화면 크기 LOD를 `SetDesiredLodFromRender`로 돌려준다.
+- 물리(CR16): physics asset override·body bounds·capsule 그림자·`PhysBodyOption`·ragdoll(`PhysicalAnimationComponent` — CM14).
+- 부착(SceneComponent 소켓): 38.6절 소켓 hook.
+- 애니메이션 그래프(뒤): CM7e 단일 클립 모드 옆에 붙는다.
+
+### 38.10 결정·시험
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| ERD105 | LOD 값 자르기 | setter는 음수만 거부, 메시 LOD 수로 자르기는 LOD를 고를 때 | 로드 전 편집 값 보존(ERD62와 같은 까닭) |
+| ERD106 | 로드 사본 | 메시 객체당 공유 값 `SkinnedMeshShared`(pose 몫 + 렌더 몫), 컴포넌트는 SharedPtr | 군중 메모리, 33.5절 공유 값, 편집기 패키지에서도 pose 몫 |
+| ERD107 | Tick | UE처럼 SkinnedMeshComponent가 PrePhysics Tick(LOD·follower)을 CM7c2부터 켠다 | UE `TickComponent`, LOD 재계산 주체 |
+| ERD108 | leader 연결 저장 | 저장하지 않는다(native) | UE도 실행 중 API로만 세운다, 편집 노출 없음 |
+| ERD109 | skinning 이력 키 | 공유 값 세대 번호 + LOD | 주소 재사용(ABA)·XOR 충돌 회피 |
+
+시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
+1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
+2. CM7b: 로드 사본(에셋 Registry SkeletalMesh·Skeleton), 같은 메시 두 컴포넌트가 공유 값 하나, 렌더 몫 없는 메시(pose 몫만), 요청 참조 불일치 거부, 다른 SkinnedAsset 파생 Warning, 교체 초기화, bounds(확장·scale·위치 포함), 슬롯 수·렌더 머티리얼 해석, 시작 준비 대기·해제.
+3. CM7c: 이름 질의·소켓 대체·공간 넷, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent), LOD 우선순위 다섯 갈래·최소 자르기·override가 메시 최소보다 낮음·bias, skinning 이력 이어짐·LOD·메시 바뀜, morph disable·CVar 상한, leader 가장 위 연결·고리 거부·표 밖 본·숨김·LOD 따르기·leader 소멸.
