@@ -2,15 +2,13 @@
 
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::ui {
 
 namespace {
 
-// 판독 판 안 여백과 커서에서 떨어진 거리(px)다.
-constexpr Vec2 ReadoutPadding{6, 4};
-constexpr float ReadoutGap = 8;
 constexpr float CursorThickness = 1;
 
 Brush Solid() noexcept {
@@ -49,6 +47,17 @@ Optional<float> ChartOverlay::Cursor() const noexcept {
     return cursor_;
 }
 
+void ChartOverlay::ApplyStyles(const UiHostServices& host) noexcept {
+    const ChartStyle* style = host.FindStyle<ChartStyle>(ChartStyleName);
+    const ChartStyle& look = style ? *style : DefaultChartStyle();
+    if (look.readoutPadding != readoutPadding_ || look.readoutGap != readoutGap_) {
+        readoutPadding_ = look.readoutPadding;
+        readoutGap_ = look.readoutGap;
+        InvalidateArrangement();
+        InvalidatePaint();
+    }
+}
+
 Vec2 ChartOverlay::ComputeDesiredSize(float) const noexcept {
     return {};
 }
@@ -56,15 +65,16 @@ Vec2 ChartOverlay::ComputeDesiredSize(float) const noexcept {
 Box2<float> ChartOverlay::PanelBounds() const noexcept {
     // 트리 밖 레이블이라 Prepass가 없다 — 원하는 크기를 직접 잰다.
     const Vec2 text = label_ ? label_->ComputeDesiredSize(1) : Vec2{};
-    const Vec2 size{text.x + ReadoutPadding.x * 2, text.y + ReadoutPadding.y * 2};
+    const Vec2 size{text.x + readoutPadding_.x + readoutPadding_.z,
+                    text.y + readoutPadding_.y + readoutPadding_.w};
     const float cursor = plot_.min.x + (cursor_ ? *cursor_ : 0.0f);
     // 커서 오른쪽, 넘치면 왼쪽에 둔다.
-    float x = cursor + ReadoutGap;
+    float x = cursor + readoutGap_;
     if (x + size.x > plot_.max.x) {
-        x = cursor - ReadoutGap - size.x;
+        x = cursor - readoutGap_ - size.x;
     }
 
-    const float y = plot_.min.y + ReadoutGap;
+    const float y = plot_.min.y + readoutGap_;
     return {{x, y}, {x + size.x, y + size.y}};
 }
 
@@ -77,7 +87,7 @@ Result<void> ChartOverlay::Arrange(const Geometry& geometry) noexcept {
     const Box2<float> panel = PanelBounds();
     return label_->Arrange(geometry.MakeChild(
         label_->ComputeDesiredSize(1),
-        {1, 0, 0, 1, panel.min.x + ReadoutPadding.x, panel.min.y + ReadoutPadding.y}, {}, {}));
+        {1, 0, 0, 1, panel.min.x + readoutPadding_.x, panel.min.y + readoutPadding_.y}, {}, {}));
 }
 
 Result<void> ChartOverlay::OnPaint(PaintList& list, int32 layer) const noexcept {

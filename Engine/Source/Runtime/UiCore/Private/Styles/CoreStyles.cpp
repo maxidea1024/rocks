@@ -553,6 +553,18 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept {
     return picker;
 }
 
+ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept {
+    // 4 small, 8 medium, 2 xxSmall. 바깥 칸·범례 사이 10·판독 가로 6은 단계 밖 값이다.
+    ChartStyle chart;
+    chart.axisLabelGap = metrics.spacing.small;
+    chart.legendSwatchGap = metrics.spacing.small;
+    chart.readoutPadding = {ChartReadoutPaddingX, metrics.spacing.small, ChartReadoutPaddingX,
+                            metrics.spacing.small};
+    chart.readoutGap = metrics.spacing.medium;
+    chart.flameTextIndent = metrics.spacing.xxSmall;
+    return chart;
+}
+
 SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexcept {
     const float radius = metrics.radius.control;
     SpinBoxStyle spin = MakeSpinBoxStyle(metrics);
@@ -639,6 +651,11 @@ const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
 
 const ColorPickerStyle& DefaultColorPickerStyle() noexcept {
     static const ColorPickerStyle style = detail::MakeColorPickerStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const ChartStyle& DefaultChartStyle() noexcept {
+    static const ChartStyle style = detail::MakeChartStyle(DefaultStyleMetrics());
     return style;
 }
 

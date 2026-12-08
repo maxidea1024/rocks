@@ -20,6 +20,7 @@
 #include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/DragDecorator.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -503,6 +504,23 @@ TEST(ToolElements_ColorThemeBarAndButtonsFollowTheme) {
 
         return nullptr;
     };
+    // 툴팁은 칸이 깊다 — 끝까지 찾는다.
+    const auto findDeep = [](Element& root) noexcept -> ColorBlock* {
+        Element* stack[16] = {&root};
+        usize count = 1;
+        while (count > 0) {
+            Element* element = stack[--count];
+            if (auto* block = ElementCast<ColorBlock>(element)) {
+                return block;
+            }
+
+            for (usize i = 0; i < element->ChildCount() && count < 16; ++i) {
+                stack[count++] = element->ChildAt(i);
+            }
+        }
+
+        return nullptr;
+    };
     ColorBlock* pickerSwatch = findSwatch(*picker.Value());
     REQUIRE(pickerSwatch);
     CHECK(bar.Pitch() == ThemeBarCellSize + look.themeSwatchGap);
@@ -538,6 +556,36 @@ TEST(ToolElements_ColorThemeBarAndButtonsFollowTheme) {
                                                   ColorPickerButtonOutlineWidth));
     CHECK(pickerSwatch->GetCornerRadius() == Vec4(4, 4, 4, 4));
     CHECK(dropper.Value()->GetContentPadding() == Vec4(4, 4, 4, 4));
+
+    // 테마 견본 툴팁: 칸 여백(themeToolTipPadding)과 수치 줄 여백(themeToolTipLinePadding)이다.
+    wide.themeToolTipPadding = 5;
+    wide.themeToolTipLinePadding = 6;
+    REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
+    REQUIRE(bench.Layout());
+    auto tip = bar.Swatch(0)->MakeToolTip();
+    REQUIRE(tip);
+    ColorBlock* tipSwatch = findDeep(*tip.Value());
+    REQUIRE(tipSwatch && tipSwatch->Parent());
+    auto* column = ElementCast<StackPanel>(tipSwatch->Parent());
+    REQUIRE(column && column->ChildCount() >= 2);
+    REQUIRE(column->FindSlotLayout(*tipSwatch));
+    CHECK(column->FindSlotLayout(*tipSwatch)->before == 5.0f);
+    Element* values = column->ChildAt(1);
+    REQUIRE(values && values->ChildCount() > 0);
+    auto* left = ElementCast<StackPanel>(values->ChildAt(0));
+    REQUIRE(left && left->ChildCount() > 0);
+    REQUIRE(left->FindSlotLayout(*left->ChildAt(0)));
+    CHECK(left->FindSlotLayout(*left->ChildAt(0))->before == 6.0f);
+
+    // 막대에서 시작한 끌기의 장식은 막대의 테마 값(견본 반경 5)을 쓴다.
+    REQUIRE(bench.StartDrag(0));
+    auto* active = DragOperationCast<ColorDragOperation>(bench.app.ActiveDrag(0));
+    REQUIRE(active);
+    auto barDecorator = active->MakeDecorator(allocator);
+    REQUIRE(barDecorator);
+    ColorBlock* barDragSwatch = findSwatch(*barDecorator.Value());
+    REQUIRE(barDragSwatch);
+    CHECK(barDragSwatch->GetCornerRadius() == Vec4(5, 5, 5, 5));
 
     // 끌기 장식은 넘긴 스타일의 견본 반경을 쓴다(null이면 기본 4).
     auto drag = SharedPtr<ColorDragOperation>::TryMake(allocator, allocator);

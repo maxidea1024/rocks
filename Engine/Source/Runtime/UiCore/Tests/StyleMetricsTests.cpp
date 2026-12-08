@@ -198,6 +198,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
     CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
+    CHECK(*core.Find<ChartStyle>(ChartStyleName) == DefaultChartStyle());
     CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
     CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
     CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
@@ -209,6 +210,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultNoticeBoxStyle() == NoticeBoxStyle{});
     CHECK(DefaultDropTargetStyle() == DropTargetStyle{});
     CHECK(DefaultOutputLogStyle() == OutputLogStyle{});
+    CHECK(DefaultChartStyle() == ChartStyle{});
     CHECK(DefaultMarkdownStyle() == MarkdownStyle{});
     CHECK(DefaultCheckBoxStyle().padding == CheckBoxStyle{}.padding);
     CHECK(DefaultTransparentCheckBoxStyle().padding == CheckBoxStyle{}.padding);
@@ -321,6 +323,12 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     REQUIRE(log);
     CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f && log->textInset == 5.0f &&
           log->filterLabelGap == 3.0f);
+    const ChartStyle* chart = core.Find<ChartStyle>(ChartStyleName);
+    REQUIRE(chart);
+    CHECK(chart->plotMargin == ChartPlotMargin && chart->legendSpacing == ChartLegendSpacing);
+    CHECK(chart->axisLabelGap == 5.0f && chart->legendSwatchGap == 5.0f);
+    CHECK(chart->readoutPadding == Vec4(ChartReadoutPaddingX, 5, ChartReadoutPaddingX, 5));
+    CHECK(chart->readoutGap == 10.0f && chart->flameTextIndent == 3.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 
