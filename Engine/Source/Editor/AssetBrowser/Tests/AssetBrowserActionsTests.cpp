@@ -324,6 +324,68 @@ TEST(AssetBrowserActions_FailuresAndLifetime) {
     CHECK(done.calls == 0 && scene.Entry("/Game/Leaf") != nullptr);
 }
 
+// 끌어 옮기기 흐름이다(22.5절 ST8a5c 2·3·4).
+TEST(AssetBrowserActions_MoveTo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ActionsScene fixture(env, "actions-move", "actions-move-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    const editor::AssetOperationHistory& history = scene.session.History();
+
+    // 하위 폴더 /Game/Props/Deep을 만든다(Leaf를 그 안으로 옮긴다).
+    AssetOperationReport report(env.allocator);
+    REQUIRE(scene.session.Move("/Game/Leaf", "/Game/Props/Deep/Leaf", report));
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.FindFolderByPath("/Game");
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    const uint32 deep = model.FindFolderByPath("/Game/Props/Deep");
+    const uint32 engine = model.FindFolderByPath("/Engine");
+    REQUIRE(game != editor::AssetBrowserNoFolder && props != editor::AssetBrowserNoFolder &&
+            deep != editor::AssetBrowserNoFolder);
+
+    // 놓을 곳 판정: All·제자리·자기 자신·자기 아래·마운트 뿌리·다른 마운트는 거부한다.
+    const StringView base[] = {"/Game/Base"};
+    const StringView propsFolder[] = {"/Game/Props"};
+    const StringView leaf[] = {"/Game/Props/Deep/Leaf"};
+    const StringView root[] = {"/Game"};
+    const StringView missing[] = {"/Game/Missing"};
+    CHECK(AssetBrowserActions::CanMoveTo(model, base, props));
+    CHECK(AssetBrowserActions::CanMoveTo(model, leaf, game));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, base, editor::AssetBrowserNoFolder));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, base, game));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, leaf, deep));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, props));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, propsFolder, deep));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, root, props));
+    CHECK(!AssetBrowserActions::CanMoveTo(model, missing, props));
+    CHECK(engine == editor::AssetBrowserNoFolder ||
+          !AssetBrowserActions::CanMoveTo(model, base, engine));
+
+    // 여러 개 이동은 기록 하나이고 옮긴 경로를 고른다.
+    const usize before = history.UndoCount();
+    const StringView pair[] = {"/Game/Base", "/Game/Hero"};
+    REQUIRE(fixture.actions.MoveTo(pair, "/Game/Props", fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.done.select.Size() == 2 &&
+          fixture.done.Selected(0, "/Game/Props/Base") &&
+          fixture.done.Selected(1, "/Game/Props/Hero"));
+    CHECK(scene.Entry("/Game/Props/Base") != nullptr && scene.Entry("/Game/Base") == nullptr);
+    REQUIRE(history.UndoCount() == before + 1 && history.PeekUndo()->steps.Size() == 2);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Move 2 Items"));
+
+    // 중간 실패에서 멈춘다(앞의 것은 남고 기록은 하나), undo는 그것을 되돌린다.
+    const StringView partial[] = {"/Game/Villain", "/Game/Missing"};
+    REQUIRE(fixture.actions.MoveTo(partial, "/Game/Props", fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/Props/Villain") != nullptr && history.UndoCount() == before + 2 &&
+          history.PeekUndo()->steps.Size() == 1);
+    REQUIRE(!fixture.prompter.failures.IsEmpty());
+    CHECK(fixture.prompter.failurePaths.Last().View() == "/Game/Missing");
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/Villain") != nullptr && fixture.done.Selected(0, "/Game/Villain"));
+}
+
 } // namespace asset_browser_actions_tests_file
 
 #endif

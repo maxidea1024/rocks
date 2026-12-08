@@ -303,6 +303,96 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     return Result<void>::Success();
 }
 
+bool AssetBrowserActions::CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
+                                    uint32 targetFolder) noexcept {
+    const AssetBrowserFolder* target = model.Folder(targetFolder);
+    if (target == nullptr || paths.IsEmpty()) {
+        return false;
+    }
+
+    const StringView targetKey = target->key.View();
+    for (const StringView path : paths) {
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
+        if (!entry.IsValid()) {
+            return false;
+        }
+
+        StringView key;
+        uint32 parent = AssetBrowserNoFolder;
+        if (entry.folder) {
+            const AssetBrowserFolder& folder = *model.Folder(entry.index);
+            key = folder.key.View();
+            parent = folder.parent;
+            // 마운트 뿌리는 옮기지 않는다.
+            if (parent == AssetBrowserNoFolder) {
+                return false;
+            }
+        } else {
+            const AssetBrowserItem& item = model.ItemAt(entry.index);
+            key = item.key.View();
+            parent = item.folder;
+        }
+
+        // 다른 마운트·제자리·자기 자신은 거부한다.
+        if (model.Folder(parent)->mount != target->mount || parent == targetFolder ||
+            key == targetKey) {
+            return false;
+        }
+
+        // 폴더를 자기 아래로 옮기지 않는다.
+        const usize length = key.ByteCount();
+        if (entry.folder && targetKey.ByteCount() > length &&
+            targetKey.SliceBytes(0, length) == key && targetKey.Data()[length] == '/') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringView targetFolder,
+                                         DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Move, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    auto group = session_.BeginGroup();
+    if (!group) {
+        Fail(group.Error(), paths.IsEmpty() ? StringView() : paths[0]);
+        return Result<void>::Success();
+    }
+
+    group_ = rocks::Move(group.Value());
+    String target(allocator_);
+    for (const StringView path : paths) {
+        // 같은 이름으로 대상 폴더 안에 둔다(경로 마지막 구성 요소).
+        usize slash = path.ByteCount();
+        while (slash > 0 && path.Data()[slash - 1] != '/') {
+            --slash;
+        }
+
+        const StringView name = path.SliceBytes(slash, path.ByteCount() - slash);
+        if (!target.TryAssign(targetFolder) || !target.TryAppend("/") || !target.TryAppend(name)) {
+            Fail(ErrorCode::OutOfMemory, path);
+            return Result<void>::Success();
+        }
+
+        if (auto moved = session_.Move(path, target.View(), report_); !moved) {
+            Fail(moved.Error(), path);
+            return Result<void>::Success();
+        }
+
+        result_.changed = true;
+        if (!AddSelect(report_.path.View())) {
+            Log::Warning(LogAssetBrowser, "The moved asset '{Path}' could not be selected",
+                         report_.path.View());
+        }
+    }
+
+    Finish();
+    return Result<void>::Success();
+}
+
 Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
     const usize count = paths_.Size();
     if (auto reserved = ids_.TryReserve(count); !reserved) {

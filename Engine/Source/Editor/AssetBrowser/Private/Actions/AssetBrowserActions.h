@@ -73,6 +73,15 @@ public:
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
     Result<void> Delete(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // paths(에셋·폴더 카드 논리 경로)를 targetFolder 안으로 옮길 수 있는지다(22.5절 ST8a5c 2 — 끌기
+    // 놓을 곳 판정): 대상이 모르는 폴더(All 포함)·다른 마운트이거나, 항목이 마운트 뿌리·대상 자신·
+    // 대상의 조상(폴더)·이미 대상 안이면 거짓이다. 비교는 비교 키다.
+    static bool CanMoveTo(const AssetBrowserModel& model, Span<const StringView> paths,
+                          uint32 targetFolder) noexcept;
+    // paths를 targetFolder(논리 경로) 안 같은 이름으로 하나씩 옮긴다(22.5절 ST8a5c 3 — 묶음 하나,
+    // 실패하면 멈춤). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
+    Result<void> MoveTo(Span<const StringView> paths, StringView targetFolder,
+                        DoneCallback&& onDone) noexcept;
     // 세션 Undo·Redo다(삭제 단계가 열린 dirty로 멈추면 편집 버리기를 묻고 다시 한다). 결과 select는
     // 되돌린 뒤 있는 경로다(undo: 이동 before·삭제 before, redo: 이동·복제 after). 할 것이 없으면
     // 조용히 끝난다(changed 거짓). 오류는 Rename과 같다.
