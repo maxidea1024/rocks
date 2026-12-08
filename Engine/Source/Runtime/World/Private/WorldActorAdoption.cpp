@@ -165,6 +165,8 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.spawned = spawned;
     batch.inspectMembership = true;
     batch.entityIds = options.entityIds;
+    // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
+    batch.instanceGuid = levelRecord->instanceGuid;
     batch.groups = options.groups;
     batch.firstPosition = static_cast<uint32>(listSize);
     if (auto collected = CollectActorBatch(batch, handles.View()); !collected) {
@@ -253,9 +255,11 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
                 record->ledgerInstance = group.ledgerInstance;
             }
 
-            // 저장 값 entityGuid도 World 안 Entity ID로 둔다(SpawnActorDeferred의 불변식 —
-            // MakeEntityRef·Resolve가 같은 Level에서 저장 값을 쓴다, Prefab 12.4절).
-            const Guid entityId = batch.actors[index].entityId;
+            // 저장 값 entityGuid는 레벨 지역 Entity ID다(본문 편입과 같다 — MakeEntityRef·Resolve가
+            // 같은 Level에서 저장 값을 쓰고 레벨 인스턴스면 World가 유도한다,
+            // Prefab 12.4절·14.7절). 레벨 인스턴스가 아닌 Level은 World 안 ID와
+            // 같다(SpawnActorDeferred의 불변식).
+            const Guid entityId = options.entityIds[index];
             (void)With<Actor>(handle,
                               [entityId](Actor& value) noexcept { value.entityGuid_ = entityId; });
 

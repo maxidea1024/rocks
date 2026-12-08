@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Model/AssetBrowserQuery.h"
+#include "AssetBrowserDropHint.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
@@ -22,6 +23,7 @@ class AssetBrowserView;
 // SAssetTileItem·SAssetListItem). 타일은 [썸네일 자리 아이콘 / 이름 / 형식], 목록은 열 머리 열
 // 배치를 따라 [아이콘 + 이름 | 형식 | 경로]다. 폴더 카드는 폴더 아이콘·"Folder"·폴더 경로다. 이름은
 // InlineEditableText다(평소 읽기 전용 — 이름 바꾸기 때만 그 행을 편집 상태로, 22.5절 ST8a5b 2).
+// 폴더 카드는 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — 에셋 위는 처리하지 않는다).
 class AssetBrowserAssetRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserAssetRow, ui::Element)
 
@@ -52,6 +54,15 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
+    // 놓을 곳이다(22.5절 ST8a5c 2 — 판정은 본체, 표시는 hint_).
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+
+protected:
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+
 private:
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
@@ -59,6 +70,7 @@ private:
     Allocator& allocator_;
     AssetBrowserView& view_;
     AssetBrowserViewMode mode_;
+    AssetBrowserDropHint hint_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::InlineEditableText> label_;
     SharedPtr<ui::TextLabel> type_;

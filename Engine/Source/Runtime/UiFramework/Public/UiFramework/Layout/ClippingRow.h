@@ -40,10 +40,15 @@ public:
     // 폭 − 오른 여백에 줄 높이로 놓이며 음수 여백만 경계를 밖으로 넓힌다(Slim (0, −6, −4, −6) —
     // 위·아래·오른쪽으로 늘어남). null이면 넘침 버튼을 없앤다(잘린 항목은 그냥 숨는다).
     // focusTarget은 잘린 항목의 초점을 옮길 요소다(넘침 칸이 구분선 + 버튼 묶음이면 그 버튼 —
-    // 비우면 button 자체).
+    // 비우면 button 자체). 새 버튼을 먼저 넣고 옛 버튼을 떼므로 넣기가 실패하면(메모리 부족)
+    // 아무것도 바뀌지 않는다.
     Result<void> SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding = {},
                                    const SharedPtr<Element>& focusTarget = {}) noexcept;
     bool RemoveChild(Element& child) noexcept override;
+    // index 항목을 item으로 바꾼다(같은 자리 — 옛 항목은 뗀다). 항목 수·잘림 경계·넘침 버튼은
+    // 그대로이고 다음 배치가 다시 판정한다. 범위 밖·null·이미 붙은 item이면 InvalidArgument이고
+    // 아무것도 바꾸지 않는다. 옛 항목이 초점을 들었으면 초점은 일반 떼기 규칙을 따른다.
+    Result<void> ReplaceItem(usize index, const SharedPtr<Element>& item) noexcept;
 
     usize ItemCount() const noexcept;
     Element* ItemAt(usize index) const noexcept;

@@ -4,9 +4,9 @@
 
 namespace rocks::ui {
 
-// 사각형·색상 막대 크기와 간격이다(25.4절 — 200×200 사각형 + 20 + 28×200 막대).
+// 사각형·색상 막대 크기다(25.4절 — 200×200 사각형 + 간격 + 28×200 막대). 간격은 선택기 열 간격
+// 테마 칸이다(`ColorPickerStyle::columnGap` 기본 20 — 42.7절 UWS4a).
 inline constexpr float ColorSquareSide = 200.0f;
-inline constexpr float ColorSquareBarGap = 20.0f;
 inline constexpr float ColorSquareBarWidth = 28.0f;
 
 // 채도·명도 사각형과 세로 색상 막대다(Docs/Design/UiToolkit 25.4절 — Rocks 추가, 포토샵식). 사각형

@@ -7,6 +7,7 @@
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiCore/DragEvent.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -205,6 +206,7 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     }
 
     item_ = item;
+    hint_.Reset(*this);
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
     const Vec2 iconSize = tile ? TileIconSize : ListIconSize;
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
@@ -402,6 +404,28 @@ Result<void> AssetBrowserAssetRow::OnPaint(ui::PaintList& list, int32 layer) con
     background.opacity = selected_ ? 1.0f : AlternateRowOpacity;
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+ui::DragOverReply AssetBrowserAssetRow::OnDragOver(const ui::DragEvent& event) noexcept {
+    return hint_.Set(*this, view_.DragOverFolder(item_.key, event));
+}
+
+void AssetBrowserAssetRow::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    view_.LeaveFolder(event);
+}
+
+bool AssetBrowserAssetRow::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    return view_.DropOnFolder(item_.key, event);
+}
+
+Result<void> AssetBrowserAssetRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
+}
+
+void AssetBrowserAssetRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
 }
 
 } // namespace rocks::editor

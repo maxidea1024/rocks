@@ -9,9 +9,9 @@
 #include "ScriptRuntimeTestSupport.h"
 
 // 엔진 Event 참조의 host 묶기 시험이다(Docs/Design/ScriptRuntime/13-EI3c-EI3d.ko.md d1-D2 —
-// EI3d1a): ScriptAssignable 없는 이벤트·서술자 불일치·이벤트가 아닌 필드·d1b 인자 형식(엔진
-// struct)은 거부하고, 같은 이벤트는 묶음 하나(같은 id·정규 key 글자)를 같이 쓰며 정규 key는 빈
-// 경로와 처음 묶은 이름이다.
+// EI3d1a·d1b2): ScriptAssignable 없는 이벤트·서술자 불일치·이벤트가 아닌 필드는 거부하고, 같은
+// 이벤트는 묶음 하나(같은 id·정규 key 글자)를 같이 쓰며 정규 key는 빈 경로와 처음 묶은 이름이다.
+// 인자 형식 표는 함수 매개변수와 같다(엔진 struct `st`, 수학 값, 단일 값 Optional).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::EventBeacon;
@@ -112,18 +112,39 @@ TEST(ScriptEventBind_RefusesAndShares) {
         }
 
         CHECK(linked);
+
+        // 함수 매개변수와 같은 형식 표(d1b2): 엔진 struct, 수학 값, Optional 수·문자열.
+        const struct {
+            StringView field;
+            StringView name;
+            StringView descriptor;
+        } wide[] = {{"paired", "EventBeacon.Paired", "x,st>void"},
+                    {"moved", "EventBeacon.Moved", "x,v3>void"},
+                    {"limited", "EventBeacon.Limited", "x,?<i32>>void"},
+                    {"noted", "EventBeacon.Noted", "x,?<s>>void"}};
+        for (const auto& entry : wide) {
+            auto bound =
+                host.Bind(EventRequest(types, entry.field, entry.name, entry.descriptor), reason);
+            if (!bound) {
+                FailWith("bind", reason.View());
+            }
+
+            CHECK(bound && bound.Value().id != 0);
+        }
+
         CHECK(host.EventBindingOf(0) == nullptr);
         CHECK(host.EventBindingOf(1000) == nullptr);
 
-        // 거부: 노출 표지 없음, 서술자 불일치, d1b 형식(엔진 struct 인자), 이벤트가 아닌 필드.
+        // 거부: 노출 표지 없음, 서술자 불일치(엔진 struct를 수로), 이벤트가 아닌 필드.
         ExpectRefused(host, EventRequest(types, "hidden", "EventBeacon.Hidden", "x,i32>void"),
                       ErrorCode::InvalidArgument,
                       "the event is not exposed to scripts (ScriptAssignable)", allocator);
         ExpectRefused(host, EventRequest(types, "scored", "EventBeacon.Scored", "x,s>void"),
                       ErrorCode::InvalidArgument, "differs from the engine event 'x,i32>void'",
                       allocator);
-        ExpectRefused(host, EventRequest(types, "paired", "EventBeacon.Paired", "x,st>void"),
-                      ErrorCode::Unsupported, "is not supported yet (EI3d1b)", allocator);
+        ExpectRefused(host, EventRequest(types, "paired", "EventBeacon.Paired", "x,i32>void"),
+                      ErrorCode::InvalidArgument, "differs from the engine event 'x,st>void'",
+                      allocator);
         sparks::VmBindRequest missing =
             EventRequest(types, "scored", "EventBeacon.Scored", "x,i32>void");
         missing.id = sparks::BytecodeStableId{};

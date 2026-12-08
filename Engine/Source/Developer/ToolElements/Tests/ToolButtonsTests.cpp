@@ -10,6 +10,7 @@
 #include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Tests/BasicsBench.h>
 
 // 동작 버튼·알림 상자 시험이다(Docs/Design/UiToolkit 31장 UW4c1·UW4c2 — RocksStrata 5장으로
@@ -214,6 +215,72 @@ TEST(ToolElements_ActionButtonFollowsRegisteredKindStyle) {
     REQUIRE(app.UpdatePaintCache(viewport, 1));
     CHECK(positive.Value()->GetStyle() == PrimaryButtonStyle());
     CHECK(positive.Value()->ContentPadding() == Vec4(7, 2, 7, 2));
+    app.SetRoot({});
+}
+
+// Simple 종류와 글자 크기도 활성 종류 항목을 따른다(42.7절 UWS3c3a 리뷰 반영): 글자 없는 Simple은
+// textlessButton과 그 세로 여백, Simple 콤보는 comboContentPadding과 내림 화살표, 글자 크기를
+// 인자로 주지 않은 단추는 항목 글자 크기로 다시 묶인다(원본 묶음 유지).
+TEST(ToolElements_ActionButtonSimpleKindsAndTextSizeFollowTheme) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto root = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    auto icon = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    auto combo = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    auto plain = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && registry && root && icon && combo && plain);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    REQUIRE(
+        icon.Value()->Initialize({.kind = ActionButtonKind::Simple,
+                                  .icon = icons::Search,
+                                  .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    REQUIRE(combo.Value()->Initialize(
+        {.kind = ActionButtonKind::Simple,
+         .text = "Options",
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
+             []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); }),
+         .hasDownArrow = true}));
+    REQUIRE(plain.Value()->Initialize(
+        {.text = "Go", .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    REQUIRE(combo.Value()->DownArrow());
+    REQUIRE(root.Value()->TryAddChild(icon.Value()));
+    REQUIRE(root.Value()->TryAddChild(combo.Value()));
+    REQUIRE(root.Value()->TryAddChild(plain.Value()));
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(EditorStyleName));
+    app.SetRoot(root.Value());
+    const Geometry viewport = Geometry::Root({300, 200}, {});
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    const float plainHeight = plain.Value()->Label()->GetDesiredSize().y;
+
+    ActionButtonStyle simple = *editor->Find<ActionButtonStyle>(SimpleButtonStyleName);
+    ButtonStyle textless = PrimaryButtonStyle();
+    textless.normalPadding = {9, 6, 9, 6};
+    simple.textlessButton = textless;
+    simple.contentPadding = {4, 1, 4, 1};
+    REQUIRE(editor->Set<ActionButtonStyle>(SimpleButtonStyleName, simple));
+    ActionButtonStyle simpleCombo = *editor->Find<ActionButtonStyle>(SimpleComboButtonStyleName);
+    simpleCombo.comboContentPadding = {5, 2, 5, 2};
+    simpleCombo.comboButton.downArrow = StyleBrush::Color(ThemeSlot::Error);
+    REQUIRE(editor->Set<ActionButtonStyle>(SimpleComboButtonStyleName, simpleCombo));
+    ActionButtonStyle bigger = *editor->Find<ActionButtonStyle>(ActionButtonStyleName);
+    bigger.text.font.size += 6;
+    REQUIRE(editor->Set<ActionButtonStyle>(ActionButtonStyleName, bigger));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+
+    CHECK(icon.Value()->GetStyle() == textless);
+    CHECK(icon.Value()->ContentPadding() == Vec4(4, 6, 4, 6));
+    CHECK(combo.Value()->ContentPadding() == Vec4(5, 2, 5, 2));
+    REQUIRE(combo.Value()->DownArrow()->GetStyleBrush());
+    CHECK(*combo.Value()->DownArrow()->GetStyleBrush() == StyleBrush::Color(ThemeSlot::Error));
+    CHECK(plain.Value()->Label()->GetDesiredSize().y > plainHeight);
+    CHECK(plain.Value()->Label()->IsTextBound());
+    CHECK(plain.Value()->GetText() == "Go");
     app.SetRoot({});
 }
 

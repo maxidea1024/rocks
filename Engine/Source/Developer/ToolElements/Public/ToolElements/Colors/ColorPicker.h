@@ -25,27 +25,17 @@ class Image;
 class TextLabel;
 class TextShaper;
 
-// 선택기 배치 값이다(Docs/Design/UiToolkit 25.6절 — UE SColorPicker 129–478행: 바탕 여백 16, 행
-// 간격 16, 색 영역 304×200, 오른쪽 열 여백 20, 견본 106×32 간격 2, 버튼 48×28, 16진 상자 최소 폭
-// 109). 전체 폭 462는 UE DEFAULT_WINDOW_SIZE와 같다.
-inline constexpr float ColorPickerPadding = 16.0f;
-inline constexpr float ColorPickerRowGap = 16.0f;
+// 선택기 크기 값이다(Docs/Design/UiToolkit 25.6절 — UE SColorPicker 129–478행: 색 영역 304×200,
+// 견본 106×32, 버튼 48×28, 16진 상자 최소 폭 109). 여백·간격은 테마 칸이다(`ColorPickerStyle` —
+// 42.7절 UWS4a). 기본 단계에서 전체 폭 462는 UE DEFAULT_WINDOW_SIZE와 같다.
 inline constexpr Vec2 ColorPickerAreaSize{304.0f, 200.0f};
-inline constexpr float ColorPickerColumnGap = 20.0f;
 inline constexpr Vec2 ColorPickerPreviewSize{106.0f, 32.0f};
-inline constexpr float ColorPickerPreviewGap = 2.0f;
-inline constexpr float ColorPickerItemGap = 8.0f;
 inline constexpr Vec2 ColorPickerToolButtonSize{48.0f, 28.0f};
-inline constexpr float ColorPickerToolButtonGap = 10.0f;
 inline constexpr float ColorPickerCheckBoxSize = 16.0f;
 inline constexpr float ColorPickerHdrLabelHeight = 14.0f;
-inline constexpr float ColorPickerSliderGap = 8.0f;
 inline constexpr float ColorPickerHexModeWidth = 82.0f;
 inline constexpr float ColorPickerHexBoxWidth = 109.0f;
 inline constexpr Vec2 ColorPickerDialogButtonSize{80.0f, 24.0f};
-inline constexpr float ColorPickerInlineGap = 8.0f;
-// 테마 막대 바탕(Recessed) 여백이다(UE SBorder Padding 8).
-inline constexpr float ColorPickerThemePadding = 8.0f;
 // 한 번 반영이 이 시간을 넘으면 그 뒤 비강제 갱신을 다음 반영까지 건너뛴다(UE
 // MAX_ALLOWED_UPDATE_TIME).
 inline constexpr double MaxAllowedUpdateSeconds = 0.1;

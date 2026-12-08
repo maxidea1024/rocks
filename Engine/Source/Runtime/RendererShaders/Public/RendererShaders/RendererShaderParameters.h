@@ -469,7 +469,7 @@ struct alignas(16) AmbientOcclusionSetupConstants {
     shader::ShaderInt4 outputRect;
     // (1 / 입력 extent x·y, ThresholdInverse, 0)이다.
     shader::ShaderFloat4 extents;
-    // (BufferBilinearUVMinMax.zw — 장면 사각형 끝 UV, 0, 0)이다.
+    // (BufferBilinearUVMinMax.zw — 장면 사각형 끝 UV, 입력 크기 ÷ 출력 크기 x·y)다.
     shader::ShaderFloat4 bufferUv;
 };
 
@@ -491,7 +491,8 @@ struct alignas(16) AmbientOcclusionPassConstants {
     // pass 사각형(min x·y, 크기 x·y)과 upsample 원본 사각형(min x·y, max x·y)이다.
     shader::ShaderInt4 rect;
     shader::ShaderInt4 downsampledRect;
-    // (셰이더 품질 0–4, setup 입력 1·0, upsample 1·0, 깊이 경계 시험 1·0)이다.
+    // (bit 묶음 — 0–2 셰이더 품질, 3 setup 입력, 4 upsample, 5 깊이 경계 시험, asuint(1 / extent
+    // x·y), 0)이다(30.4절 개정 121).
     shader::ShaderUint4 flags;
 };
 

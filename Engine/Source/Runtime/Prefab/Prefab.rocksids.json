@@ -248,6 +248,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabPlacement::baseRevision",
+      "id": "a8cc4c050f7e49feb6430b627e12aced",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPlacement::instanceGuid",
+      "id": "c85235b4192d4d5096cb8bbd7aeba2aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPlacement::overrides",
+      "id": "af278f33cbb44b66814de5edfa87d013",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPlacement::prefab",
+      "id": "27449975799040dca52487ddf1c630d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPlacement::transform",
+      "id": "1c30ea8821904899b3ce697c611de0ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabTypeVersion::type",
       "id": "bb51ff6ea9cb46b7803b8b597f5c100a",
       "aliases": [],
@@ -341,6 +376,13 @@
       "kind": "type",
       "name": "rocks::PrefabOverrideSet",
       "id": "107c3b37fae74455be6dfc98aee344bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabPlacement",
+      "id": "2767c09177524a1699a32aa4a5d0517d",
       "aliases": [],
       "retired": false
     },

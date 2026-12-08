@@ -81,7 +81,8 @@
     - 시험(VM — ScriptRuntime 시험 host): 대기 통지 짝(끝남·취소(Race 진 쪽)·Detach·CloseSession), 대기만 있는 발행자도 host 구독 하나, inbox 항목이 다음 단계에 대기를 깨움, 등록 전 항목은 깨우지 않음, `DisconnectPublisher`가 대기를 실패시킴, 통지 할당 실패. ScriptWorld: `await Source.Pinged` 뒤 C++ 발행 → 다음 단계 재개, 발행자 Clear·파괴 → 대기 취소.
   - **d1b2 나머지 인자 형식(ScriptHost):**
     - 대상: 엔진 struct(`st` — struct 버퍼), 수학 값(미러 — Scalar 여러 칸), `Soft<T>?`(Scalar 3칸), `Optional<T>`, `Array<T>`. frame 칸(`ParameterSchema::offset` — `BindingFrame` 배치)을 값 경로 대상(`PathTarget::Value` — struct 결과 읽기 `StructResultBuffer`와 같은 길)이나 `RuntimeParameterOps::read`(`FieldValue`)로 읽어 함수 결과 변환 규칙과 같은 VM 값을 만든다. 형식별 길은 구현 전에 함수 결과 경로(`WriteOutcome`·`StructResultBuffer`·`ReadMathResult`·`WriteOptionalResult`·컨테이너 결과)에서 frame 칸을 받는 helper로 뽑아 공유한다(이벤트 전용 변환을 따로 두지 않는다).
-    - 묶기의 d1b 거부(`IsBasicEventParameter`)를 지우고, 함수 매개변수가 받는 형식 표(서술자 글자가 있는 것)와 같게 한다.
+    - 묶기의 d1b 거부(`IsBasicEventParameter`)를 지우고, 함수 매개변수가 받는 형식 표와 같게 한다 — 표는 한 함수(`AppendParameterLetter`)를 함수 묶기와 이벤트 묶기가 같이 쓴다(갈라지지 않게 — d1b 설계 리뷰). 그래서 `Optional<T>`는 단일 값 내부(수·enum·문자열)뿐이고, 강한 참조 멤버가 있는 struct와 컨테이너(`Array<T>` 등)는 함수 매개변수처럼 거부한다(컨테이너는 EI2f6c — 함수 매개변수와 함께 연다. 그때 발행마다 깊은 복사 두 번(BindingFrame·VM 배열)의 비용을 측정 항목으로 둔다).
+    - 변환: 수학 값은 frame 칸의 C++ 값에서 성분을 읽고(`MathMirror::fromBox`), 엔진 struct는 frame 칸을 값 경로 대상(`PathTarget::Value`)으로 struct 버퍼를 만들며(`StructBufferOf` — 함수 struct 결과와 같은 image 길), `Optional`은 Scalar [있음, 값] 또는 문자열 Buf(없으면 null), `Soft<T>?`는 Scalar 3칸(`ScalarsOf`)이다.
     - 시험: ReflectionTestFixtures `EventBeacon.paired`(struct)로 묶기·전달, 수학·Soft·Optional·Array 인자 이벤트는 fixture를 더해 본다.
   - 순서: d1b1 → d1b2.
 - **EI3d1b1 구현(개정 100):**
@@ -91,4 +92,38 @@
   - 덜 본 것: 이미 죽은 발행자에 await(스크립트의 `let s = Source`가 파괴 대기 객체를 null로 보아 대기가 생기지 않는다 — VM `DisconnectPublisher` 시험이 실패 경로를 본다). 끝난 대기의 해제를 진입 끝에 모으는 최적화는 하지 않는다(같은 단계 다시 await의 subscribe·unsubscribe 반복 — 비용 작음).
   - 리뷰 반영: `EndEventWaits`는 `binding != 0` 대기를 건너뛴다(Sparks 발행자의 Detach·격리가 이월 항목 전에 대기를 실패시키지 않게). `DisconnectPublisher`는 `FailWait`가 그대로 둔 대기(기다리기 전·부모가 이미 끝남)를 취소 표시하고 구독을 놓는다. 진단 `NativePendingPublishers`(다 전달하면 0). 시험: Sparks instance 발행자 Detach 뒤 이월 항목이 대기를 깨움, 범람 뒤 다 전달하면 수 표가 빔. 남긴 것: reload 확정 뒤 취소 순서를 엔진 Event 대기의 host 수로 고정하는 시험.
   - **다음:** EI3d1b2(나머지 인자 형식 — 형식 표를 함수 매개변수와 한 함수로 공유, 컴파일러 양성·음성·golden 시험, `Array<T>` 인자 복사 비용은 한계로 적는다).
+- **EI3d1b2 구현(개정 101):**
+  - ScriptHost: `AppendParameterLetter`(함수 묶기·이벤트 묶기가 같이 쓰는 형식 표 — `IsBasicEventParameter` 삭제), `EventArgumentsToVm`이 수학 값(`fromBox` → `SlotsFromValues`), 엔진 struct(`StructBufferOf` + `PathTarget::Value`), Optional(문자열 Buf·null, 수 [있음, 값]), Soft(`ScalarsOf` 3칸)를 바꾼다.
+  - fixture: EventBeacon에 `moved`(Vec3d)·`limited`(`Optional<int32>`)·`noted`(`Optional<String>`) — `paired`(struct)는 d1a부터 있었다. Soft 인자 이벤트는 두지 않는다 — fixture 모듈(Core)에 에셋 타입이 없어 메타 컴파일러가 `Soft<T>`를 거부한다(RMC2602). Soft 변환은 필드·함수와 같은 `ScalarsOf` 길이라 그쪽 시험에 기댄다(덜 본 것).
+  - 시험: ScriptRuntime `ScriptEventBind_RefusesAndShares`(struct·수학·Optional 묶임, struct를 수로 쓴 서술자 불일치), ScriptWorld `ScriptWorldEvents_WideArguments`(struct 노출 멤버만, vec3 성분, Optional 있음·없음 — 수·문자열), 컴파일러 `SparksRules_WideEventHandlerTypes`(양성 넷, 음성 넷 — S0810이 schema 타입 `Pair`·`vec3`·`int32?`·`string?`을 알려 준다).
+  - 리뷰 반영: struct 인자의 값 형식 lease·host 배치 번호는 묶을 때 한 번 받아 `EventBinding`에 둔다(발행마다 찾지 않는다). 덜 본 것: Soft 인자 전달(위), 컨테이너 인자 거부의 음성 시험(fixture에 컨테이너 인자 이벤트가 없다 — EI2f6c 때 함께), 이월된 struct 인자 안의 약한 참조는 null로 바꾸지 않는다(Ref bank만 — 스크립트가 읽을 때 생존 관찰(`IsVisible`)이 죽은 객체를 null로 본다).
+  - **다음:** EI3d2.
+
+## 17. 설계(EI3d2 — Sparks 이벤트의 엔진 노출, 개정 102)
+
+목표: Sparks 클래스의 `event`를 엔진 `FieldKind::Event`(`ScriptAssignable`)로 등록한다. C++ 엔진 코드가 연산표(`RuntimeEventOps::subscribe`)로 구독하고 도구·UI가 리플렉션 바인딩(`bind` — 대상 + FunctionId)을 걸 수 있으며, Sparks `emit`이 그 구독자에게도 전달된다. UE의 Blueprint `Event Dispatcher`(BlueprintAssignable 멀티캐스트 delegate 변수)에 대응한다.
+
+- **d2-D1 정체성:** Sparks 이벤트도 FieldId를 받는다. 패키지 manifest의 `field` 종류이고 이름 키는 필드와 같은 `<패키지>/<모듈>.<클래스>.<이벤트>`다(엔진 이벤트 필드가 FieldId 공간이다 — 같은 클래스의 필드·이벤트 이름은 이미 겹칠 수 없다). 컴파일러의 안정 ID 맞춤(`CheckStableIds`)이 클래스 이벤트를 필드와 같은 규칙(S1005–S1008, 발급 대기, `@formerly`)으로 맞추고, bytecode `BytecodeEvent`에 `id`(발급 대기면 0)를 둔다(형식 버전을 올린다). 확장 이벤트(`event Actor.Pushed(...)` — 다른 타입에 붙인 이벤트)는 노출하지 않는다(주인 클래스의 schema가 아니다 — 지금 그대로 VM 이벤트). 클래스 이벤트에 `@formerly`를 둘 수 있다(필드와 같은 rename 규칙). 발급 대기(id 0) 이벤트는 발급 대기 필드와 같이 처리한다(d2c에서 필드 규칙을 그대로 따른다).
+- **d2-D2 연산표 문맥(Core):** `RuntimeEventOps`의 thunk는 필드 문맥이 없어 런타임 타입이 이벤트마다 다른 함수를 만들 수 없다. 객체 밖 필드(ExternalFieldStorage XF-D4)와 같은 방법으로 thunk마다 첫 인자 `const RuntimeEventOps& self`를 더하고 `const void* context`를 둔다. 생성 thunk(`detail::MakeEventOps`)는 무시한다. 하위호환은 두지 않는다(생성 템플릿·호출자를 같은 커밋에서 바꾼다).
+- **d2-D2b frame 배치 함수(Core, 리뷰 M2):** 리플렉션 바인딩은 `FrameLayout` digest가 같아야 부른다(ED5). 배치 규칙(칸 정렬, 뒤의 `ErrorCode` 칸, 전체 정렬 — 지금은 constexpr `BindingFrameShape::Compute`뿐)을 런타임 함수 `ComputeFrameLayout(칸 크기·정렬 목록)`로도 두고 constexpr 판과 같은 규칙 하나를 공유한다(두 벌 계산 금지). 시험: 같은 형식 목록에서 `FrameLayoutOf<Args...>()`와 digest가 같다.
+- **d2-D3 형식 지운 이벤트 상태(Core):** `Object/FrameEvent.h`의 `FrameEvent`. `Event<Args...>`와 같은 의미(ED2·ED4·ED6–ED8·ED24)를 발행 frame 위에서 형식 없이 한다.
+  - 항목: native 구독(`EventSubscriber` — d1의 형식 지운 구독자), 리플렉션 바인딩(`FunctionBinding::CreateWithLayout` + frame 호출), 미해결 레코드. 호출 순서는 섞인 등록 순서이고, 같은 (대상, 함수) 쌍은 `AlreadyExists`, 죽은 대상의 바인딩은 죽음 표시, 발행 중 추가·제거는 Core 규칙이다. 상태는 첫 구독에 할당한다(구독 없는 객체 비용 없음 — ED13).
+  - 발행 `TryBroadcast(registry, access, publisher, frame)`: 발행자를 붙잡고(파괴 요청·생성 중이면 발행 안 함), native 구독은 `deliver(frame)`, 리플렉션 바인딩은 frame으로 부른다. frame 배치는 상태를 만들 때 받은 `RuntimeEventOps`(construct·destroy·parameters·frameLayout)다.
+  - `Event<Args...>`를 이 위로 옮기지 않는다(생성 이벤트의 typed delegate 비용을 바꾸지 않는다). 같은 시험 표를 두 구현에 돌린다.
+- **d2-D4 등록 규칙(Core):** XF-D5의 Event 거부를 "`context`가 없는 Event"로 좁힌다(ExternalFieldStorage·EventReflection 문서에도 같은 문구 — 이벤트 필드에 `RuntimeFieldOps`가 없다는 ED15 규칙과 순서 규칙(상속 포함)은 객체 밖 이벤트에도 그대로다). 객체 밖 Event 필드는 `RuntimeEventOps::context`가 있는(host 연산표) 이벤트다 — 그 타입은 instance hook이 있어야 하고(객체 밖 필드와 같은 조건), 연산표 수·순서 규칙(ED15 — 상속 이벤트 포함)은 그대로다. 등록은 그 이벤트의 `eventParameters`·`parameters`·`frameLayout`을 다른 이벤트처럼 깊게 복사한다(지금 Core 등록이 `frameLayout`까지 복사하는지 d2b에서 확인한다). host thunk의 발행자 해석은 ED16과 같다(바꾸는 연산은 쓰기 Borrow, 발행은 읽기 Borrow를 쥔 채).
+- **d2-D5 host 저장(ScriptRuntime):** Sparks 클래스 등록(`ScriptClasses`)이 자기 이벤트마다 schema 이벤트 필드(`ScriptAssignable`, `Params` = Sparks 매개변수 이름)와 `RuntimeEventOps`(context = 클래스 레코드의 이벤트 항목)를 기반 이벤트 뒤에 붙인다.
+  - 발행 frame 배치는 host가 매개변수 형식마다 칸 크기·정렬(`RuntimeParameterOps::value`의 size·alignment — `FrameSlot<T>`는 T와 같은 크기·정렬)을 모아 d2-D2b의 Core 함수로 계산한다. 값 연산(ValueType → `RuntimeParameterOps`)은 객체 밖 필드가 쓰는 형식별 표(`MakeExternalFieldOps<T>`와 같은 분기)를 재사용하고, 엔진 struct는 struct 레코드의 값 연산(read·write null — RuntimeTypeOps 규칙)이다. 형식 표는 d1b2의 `AppendParameterLetter`와 같다(엔진에서 나타낼 수 없는 Sparks 형식 — Sparks struct·enum·컨테이너 — 의 이벤트는 노출하지 않고 VM 이벤트로 남긴다, 원인 로그 없이 문서 규칙).
+  - instance 레코드에는 포인터 하나만 두고, 이벤트 상태 배열(`FrameEvent` — 클래스 이벤트 수만큼)은 첫 subscribe·bind 때 만든다(구독 없는 1M instance에 할당 없음 — ED13과 같은 이유, 리뷰 rec). 논리 파괴(Sparks `Destroy` hook 뒤 — Detach 경로)에서 `Clear`하고(ED8), release에서 해제한다.
+- **d2-D6 전달 시점(VM·host, 리뷰 M1로 고침):** C++ 구독자는 `EMIT` 실행 때 **동기로** 부르고, Sparks handler 몫만 지금처럼 큐에 넣는다. 엔진 이벤트의 "C++ 구독자는 발행 때 바로, Sparks handler는 큐로"(ED6·ED11·B27)와 같은 대칭이다. (Drain 때 부르면 이월 사이 발행자가 파괴 요청되어 C++ 쪽만 died류 이벤트를 잃고, 구독자 안의 흔한 반응인 Sparks Actor Spawn이 재진입 거부에 걸린다.)
+  - VM은 링크 때 클래스 이벤트마다 host 노출 여부(host 묶음 번호)를 받아 두고, 노출된 이벤트의 `EMIT`에서 host 훅 `OnScriptEventEmitted(publisher, 이벤트 번호, 인자 레지스터)`를 큐에 넣기 **전에** 부른다. host는 instance의 상태 포인터가 null이거나 그 이벤트 구독이 없으면 바로 돌아간다(frame 없음). 있으면 frame을 만들어(construct → VM 값을 엔진 값으로 — 함수 인자 변환 `ReadArgument`와 같은 길 → 칸 쓰기) `FrameEvent::TryBroadcast` 뒤 destroy한다.
+  - 재진입: 이 호출은 Sparks의 native 함수 호출(`ScriptCallable`)과 같은 자리이고 같은 재진입 규칙이다 — 그 안의 Spawn·Destroy·엔진 이벤트 발행·Sparks 호출은 native 호출 안과 같이 동작한다(b2 지연, d1의 실행 중 길). 비용은 발행한 조각의 예산에 들어가고, 연쇄(구독자 → Sparks 호출 → emit → 구독자) 깊이는 native 호출 중첩 상한을 그대로 따른다.
+  - Sparks 쪽 연결(`on Source.Fired`)은 지금처럼 VM 연결이다(엔진 구독을 거치지 않는다). 다른 모듈의 `on Other.Fired`는 key 경로가 비지 않은 VM 이벤트라 d1 엔진 Event 묶기(`path.IsEmpty()`)를 거치지 않으므로 두 번 전달되지 않는다.
+- **d2-D6b 엔진 쪽 발행(리뷰 M3):** 엔진 코드·도구가 연산표 `broadcastFromFrame`으로 Sparks 이벤트를 발행하면 C++ 구독자를 바로 부르고, Sparks handler에도 VM `PostNative`(발행자, 그 이벤트의 Sparks 정규 key — 값은 d1 엔진 Event와 같은 frame → VM 변환)로 전달한다(UE Event Dispatcher의 `Call`에 대응 — 어느 쪽이 발행해도 받는 쪽이 갈라지지 않는다).
+- **d2-D7 저장·도구:** 리플렉션 바인딩 저장(ED19–ED21)·에디터 보존(ED24)은 연산표 `bindings`·`keepUnresolved`로 이미 형식 없이 돈다. `FrameEvent`가 이를 구현하므로 Sparks 이벤트의 바인딩도 같은 길로 저장된다(시험은 한 번 왕복).
+- **단계:**
+  - d2a 정체성: 컴파일러 안정 ID(클래스 이벤트), bytecode `BytecodeEvent.id`(형식 버전), VM 읽기. 시험: 컴파일러 양성·음성(S1005·S1007·S1008)·golden, bytecode 왕복.
+  - d2b Core: `RuntimeEventOps` self·context, 런타임 frame 배치 함수, `FrameEvent`, 등록 규칙(객체 밖 이벤트). 시험: 배치 digest가 constexpr 판과 같음, FrameEvent를 Event 시험 표로(구독·바인딩·중복·죽은 대상·발행 중 변경·Clear·Compact·미해결·release 한 번), 등록 거부(hook 없음·순서).
+  - d2c ScriptRuntime 등록·저장: 이벤트 필드·연산표·frame 배치, instance 상태, 논리 파괴 Clear. 시험: 연산표 subscribe·bind·bindings·저장 왕복, 노출하지 않는 형식.
+  - d2d 전달: VM `EMIT` 훅·변환·엔진 쪽 발행. 시험: emit 때 C++ 구독자가 바로(인자 형식별, Sparks handler보다 먼저), 리플렉션 바인딩 호출, 구독 없으면 frame 없음, 구독자 안의 Sparks Actor Spawn이 동작, 연쇄 상한, `broadcastFromFrame`이 Sparks handler에도 전달, 상속한 Sparks 기반 클래스의 이벤트 순서(기반 먼저).
+  - 리뷰 반영(교차검증): M1 전달 시점(Drain → `EMIT` 동기), M2 Core 배치 함수 하나, M3 엔진 쪽 발행이 Sparks handler에도. rec: 상태 배열 지연 할당, XF-D5 문구, 발급 대기 이벤트, 재쿠킹은 필요 없음(Sandbox TestContent에 Sparks bytecode가 없다 — 형식을 올리면 golden·fixture manifest만 같은 커밋에서).
 
