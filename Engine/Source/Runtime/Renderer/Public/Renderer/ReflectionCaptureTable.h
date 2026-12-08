@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -9,6 +10,33 @@
 #include <RenderData/SceneChangeList.h>
 
 namespace rocks::render {
+
+// slot이 없음을 뜻하는 값이다.
+inline constexpr uint32 ReflectionCaptureNoSlot = NumericLimits<uint32>::Max();
+
+// 이번 프레임에 찍을 capture 하나다(행과 cube array slot).
+struct ReflectionCaptureJob {
+    uint32 row = 0;
+    uint32 slot = ReflectionCaptureNoSlot;
+};
+
+// 프레임 capture 계획이다(30.3절 RS7b2 — ReflectionCaptureTable::PlanCaptures).
+struct ReflectionCapturePlan {
+    explicit ReflectionCapturePlan(Allocator& allocator) noexcept
+        : shadingRows(allocator), captures(allocator) {
+    }
+
+    // 셰이딩 순서(정렬 — 먼저가 위) 행이다. 이번 프레임에 찍는 것과 이미 찍힌 것만(slot 있음 — 다시
+    // 찍기 대기 중인 행은 옛 cube로 남는다).
+    Array<uint32> shadingRows;
+    // 이번 프레임에 찍을 capture(대기 순서 — 내용 판 오름차순)다.
+    Array<ReflectionCaptureJob> captures;
+    // 필요한 cube 수(가장 큰 slot + 1, 없으면 0)다.
+    uint32 slotCount = 0;
+    // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
+    uint32 dropped = 0;
+    bool recaptureAll = false;
+};
 
 // 장면 반사 capture 표다(Docs/Design/Renderer 30.3절 RS7b — UE FReflectionEnvironmentSceneData의
 // 등록 목록 몫). 광원 표(RenderLightTable)와 같은 slot handle 규칙으로 SceneChangeList의 capture
@@ -80,18 +108,40 @@ public:
     // capture가 먼저(위)다. 반환은 한도 때문에 뺀 수다. 실패는 out의 OutOfMemory뿐이다.
     Result<uint32> BuildSortedRows(uint32 limit, Array<uint32>& out) const noexcept;
 
+    // 프레임 capture 계획을 세우고 찍을 capture를 찍은 것으로 표시한다(30.3절 찍는 시점·예산). sky
+    // light가 생기거나 없어지거나 문턱이 바뀌면 모두 다시 찍는다(capture α가 달라진다). 한도 밖으로
+    // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다.
+    // 실패는 out의 OutOfMemory뿐이다(그때 표의 capture 상태는 바뀌지 않는다).
+    Result<void> PlanCaptures(bool skyLightPresent, double skyDistanceThreshold, uint32 limit,
+                              uint32 capturesPerFrame, ReflectionCapturePlan& out) noexcept;
+
+    // 행의 cube array slot(없으면 ReflectionCaptureNoSlot)이다.
+    uint32 Slot(uint32 row) const noexcept {
+        return slots_[row];
+    }
+
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수).
     static const char* ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept;
 
 private:
     bool IsLive(RenderReflectionCaptureId id) const noexcept;
     void Violation(const char* command, RenderReflectionCaptureId id, const char* reason) noexcept;
+    void ReleaseSlot(uint32 row) noexcept;
+    Result<uint32> AcquireSlot() noexcept;
 
     Array<uint32> generations_;
     Array<bool> alive_;
     Array<RenderReflectionCaptureDesc> descs_;
     Array<uint64> orders_;
     Array<uint64> versions_;
+    // 찍은 내용 판(0이면 아직 — 셰이딩에서 빠진다)과 cube array slot이다.
+    Array<uint64> capturedVersions_;
+    Array<uint32> slots_;
+    // slot 사용 표지(index = slot)다.
+    Array<bool> slotUsed_;
+    bool skyKnown_ = false;
+    bool skyPresent_ = false;
+    double skyThreshold_ = 0.0;
     uint64 nextOrder_ = 0;
     uint64 nextVersion_ = 0;
     uint32 liveCount_ = 0;

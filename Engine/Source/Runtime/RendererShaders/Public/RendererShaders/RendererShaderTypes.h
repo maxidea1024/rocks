@@ -143,6 +143,11 @@ ROCKS_SHADER_TYPE_NAME(SkyCaptureComputeType, "SkyCaptureCompute");
 ROCKS_SHADER_TYPE_NAME(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
 ROCKS_SHADER_TYPE_NAME(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
 ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
+// 반사 capture CS 둘(30.3절 RS7b2 — 같은 원문·같은 상수 표·자원 구조체): face view 장면 색을
+// capture cube face mip 0에 옮기고(captureTarget — α·미리 곱하기), cube array를 키울 때 옛 층을
+// 복사한다 (cubeTarget).
+ROCKS_SHADER_TYPE_NAME(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
+ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
 inline constexpr char SkyCaptureTargetName[] = "captureTarget";
 inline constexpr char SkyCubeTargetName[] = "cubeTarget";
 inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";

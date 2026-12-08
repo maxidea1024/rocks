@@ -63,7 +63,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
 // 두 sky light 값이 같은 capture를 내는가(30.2절 — real-time 아님은 desc가 바뀔 때만 다시
 // 찍는다)다.
 bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
-    // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지 않게).
+    // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지
+    // 않게).
     return left.present == right.present &&
            left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
            left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
@@ -703,6 +704,158 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.skyCube = RenderHandle{};
     scene.skyIrradiance = RenderHandle{};
     scene.skyCubeSize = 0;
+    // 반사 capture cube array(30.3절 RS7b2)다.
+    if (!scene.reflectionArray.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
+            Log::Error(LogRenderer,
+                       "Reflection capture handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.reflectionArray.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.reflectionArray = RenderHandle{};
+    scene.reflectionArrayCubes = 0;
+    scene.reflectionArraySize = 0;
+}
+
+RendererGpu::ReflectionCaptureHandles
+RendererGpu::LatestReflectionCaptures(RenderSceneId scene) const noexcept {
+    ReflectionCaptureHandles out;
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        out.cubeArray = buffers->reflectionArray;
+        out.cubes = buffers->reflectionArrayCubes;
+        out.size = buffers->reflectionArraySize;
+    }
+
+    return out;
+}
+
+Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handles,
+                                                        RenderGraph& graph, SceneBuffers& buffers,
+                                                        ReflectionArrayFrame& out) noexcept {
+    const ReflectionCaptureFrame& frame = renderer_->ReflectionCaptures();
+    const uint32 size = frame.resolution;
+    const uint32 required = frame.slotCount;
+    bool usable = false;
+    if (!buffers.reflectionArray.IsNull()) {
+        auto state = handles.State(buffers.reflectionArray);
+        usable = state && state.Value() == RenderResourceState::Ready &&
+                 buffers.reflectionArraySize == size;
+    }
+
+    if (usable) {
+        auto imported = graph.ImportTexture(
+            buffers.reflectionArray, "ReflectionCaptureArray",
+            ReflectionCaptureArrayImportOptions(size, buffers.reflectionArrayCubes));
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        if (buffers.reflectionArrayCubes >= required) {
+            out.array = imported.Value();
+            out.cubes = buffers.reflectionArrayCubes;
+            return Result<void>::Success();
+        }
+
+        out.previous = imported.Value();
+        out.previousCubes = buffers.reflectionArrayCubes;
+        out.copyPending = true;
+    }
+
+    // capture가 없으면 배열을 만들지 않는다(셰이딩 묶음은 RS7b3).
+    if (required == 0) {
+        return Result<void>::Success();
+    }
+
+    // 키운다(UE 1.5^k 여유 — ReflectionEnvironmentCapture.cpp:1668)다.
+    uint32 cubes = usable ? buffers.reflectionArrayCubes : required;
+    while (cubes < required) {
+        cubes += (cubes + 1) / 2;
+    }
+
+    auto created =
+        graph.CreateTexture(ReflectionCaptureArrayDesc(size, cubes), "ReflectionCaptureArray");
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    out.array = created.Value();
+    out.cubes = cubes;
+    out.created = true;
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineCache& cache,
+                                                   const SharedConstantBindings& bindings,
+                                                   const RenderViewResult& view,
+                                                   GraphTexture sceneColor, GraphTexture sceneDepth,
+                                                   ReflectionArrayFrame& array,
+                                                   GraphTexture& scratch) noexcept {
+    const ReflectionCaptureFrame& frame = renderer_->ReflectionCaptures();
+    if (sceneColor.IsNull()) {
+        if (!captureWithoutMaterialsReported_) {
+            captureWithoutMaterialsReported_ = true;
+            Log::Error(LogRenderer, "Reflection captures cannot be rendered without the material "
+                                    "passes (no project shader set); their cubes stay empty");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (array.copyPending) {
+        if (auto copied = AddReflectionCaptureArrayCopyPasses(
+                graph, cache, *shaders_, skyLight_, bindings, array.previous, array.array,
+                array.previousCubes, frame.resolution);
+            !copied) {
+            return copied;
+        }
+
+        array.copyPending = false;
+        array.written = true;
+    }
+
+    if (view.captureFace == 0 || scratch.IsNull()) {
+        auto created = CreateReflectionCaptureScratch(graph, frame.resolution);
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        scratch = created.Value();
+    }
+
+    ReflectionCaptureFaceInputs inputs;
+    inputs.bindings = &bindings;
+    inputs.sceneColor = sceneColor;
+    inputs.sceneDepth = sceneDepth;
+    inputs.scratch = scratch;
+    inputs.face = view.captureFace;
+    inputs.size = frame.resolution;
+    inputs.nearPlane = static_cast<float>(view.view.nearPlane);
+    inputs.skyLightPresent = frame.skyLightPresent;
+    inputs.skyDistanceThreshold = static_cast<float>(frame.skyDistanceThreshold);
+    if (auto added = AddReflectionCaptureFacePass(graph, cache, *shaders_, skyLight_, inputs);
+        !added) {
+        return added;
+    }
+
+    if (view.captureFace + 1 < ReflectionCaptureFaceCount) {
+        return Result<void>::Success();
+    }
+
+    // 마지막 face다: bilinear 축소(UE CreateCubeMips) 뒤 trilinear 필터(UE FilterCubeMap)를 slot
+    // 층에 쓴다.
+    if (auto downsampled =
+            AddSkyCubeDownsamplePasses(graph, cache, *shaders_, skyLight_, bindings, scratch,
+                                       frame.resolution, graphics::Filter::Bilinear);
+        !downsampled) {
+        return downsampled;
+    }
+
+    array.written = true;
+    return AddReflectionCaptureFilterPasses(graph, cache, *shaders_, skyLight_, bindings, scratch,
+                                            frame.resolution, array.array,
+                                            frame.jobs[view.captureJob].slot);
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -2517,7 +2670,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
-    for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+    // 반사 capture cube array(30.3절 RS7b2)다.
+    ReflectionArrayFrame captureArray;
+    if (auto prepared = PrepareReflectionCaptureArray(handles, graph, buffers, captureArray);
+        !prepared) {
+        return prepared;
+    }
+
+    // 반사 capture face view(views 끝)를 먼저 그린다 — 이번 프레임에 찍은 capture를 같은 프레임
+    // packet view가 읽는다(30.3절 찍는 시점). 상수 블록 번호는 views 번호 그대로다.
+    usize captureViews = 0;
+    for (const RenderViewResult& entry : views) {
+        captureViews += entry.reflectionCapture ? 1u : 0u;
+    }
+
+    const usize packetViews = views.Size() - captureViews;
+    GraphTexture captureScratch{};
+    for (usize order = 0; order < views.Size(); ++order) {
+        const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
         auto viewBlock = ViewConstantBlock(buffers, viewIndex);
         if (!viewBlock) {
@@ -3566,6 +3736,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 반사 capture face view(30.3절 RS7b2)는 장면 색을 capture cube로 옮기고
+        // 끝난다(후처리·이력·출력 없음).
+        if (view.reflectionCapture) {
+            if (auto captured =
+                    AddReflectionCaptureFace(graph, cache, bindings, view, output.sceneColor,
+                                             output.depth, captureArray, captureScratch);
+                !captured) {
+                return captured;
+            }
+
+            continue;
+        }
+
         // 후처리 사슬(29장 RS6a–c): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인의 출력
         // 사각형에, 없으면 view 버퍼와 출력 사각형을 덮는 표시 색 텍스처에 쓴다. 노출 텍스처는 다음
         // 프레임 이력으로 export한다.
@@ -3736,6 +3919,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
         }
+    }
+
+    // 새로 만든 cube array는 다음 프레임에 이어 쓴다(옛 handle은 회수 — 30.3절 RS7b2).
+    if (captureArray.created && captureArray.written) {
+        auto exported = graph.ExportTexture(captureArray.array);
+        if (!exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+
+        if (!buffers.reflectionArray.IsNull()) {
+            if (auto pushed = retired.TryPushBack(buffers.reflectionArray); !pushed) {
+                (void)retired.TryPushBack(exported.Value());
+                return pushed;
+            }
+        }
+
+        buffers.reflectionArray = exported.Value();
+        buffers.reflectionArrayCubes = captureArray.cubes;
+        buffers.reflectionArraySize = renderer_->ReflectionCaptures().resolution;
     }
 
     return Result<void>::Success();
