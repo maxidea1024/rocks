@@ -6,6 +6,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
+#include <initializer_list>
 #include <Platform/File.h>
 
 // 열린 패키지의 같은 id 사본 쓰기(WriteCopy)와 사본으로 열기(OpenFromCopy) 시험이다
@@ -455,6 +456,42 @@ TEST(EditorPackageSet_CopyAfterInPlaceRewrite) {
     auto resaved = info->store->ReadBulk(hero->pixels);
     REQUIRE(resaved);
     CHECK(SameBytes(resaved.Value(), expected.View()));
+}
+
+// 복제 원본에 읽지 않은 bulk가 있고 원본 파일이 사라졌거나 바뀌었으면 LostBulk다(WriteCopy·저장과
+// 같은 결정적 규칙 — 19.7절 한계와 전제).
+TEST(EditorPackageSet_DuplicateLostBulk) {
+    for (bool removed : {true, false}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        Sources sources(env.allocator);
+        REQUIRE(MakeSources(env, sources));
+        SaveScene scene(env, sources);
+        REQUIRE(scene.ready);
+        MemoryFileSystem& files = scene.project.files;
+        EditorPackageSet& set = scene.set;
+        REQUIRE(set.Open(FixedId(HeroId)));
+        const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        REQUIRE(info->store->UnloadedCount() == 1);
+        files.Remove(HeroFile);
+        if (removed) {
+            REQUIRE(set.MarkMissing(FixedId(HeroId)));
+        } else {
+            REQUIRE(files.AddFile(HeroFile, sources.villain.View()));
+        }
+
+        auto target = ParseLogicalPath(env.allocator, "/Game/Copied");
+        REQUIRE(target);
+        AssetDiagnostic failure;
+        auto duplicated = set.Duplicate(FixedId(HeroId), target.Value(), FixedId(OtherId),
+                                        scene.lock, nullptr, &failure);
+        CHECK(!duplicated && duplicated.Error() == ErrorCode::StaleHandle);
+        CHECK(failure.code == AssetDiagnosticCode::LostBulk && failure.detail == 1 &&
+              failure.section == static_cast<uint32>(PackageSectionKind::Bulk));
+        CHECK(set.Find(FixedId(OtherId)) == nullptr && !files.Has("Copied.rasset") &&
+              !HasTemporary(files));
+    }
 }
 
 // 새 패키지 사본: 첫 저장이 만들 파일 경로가 OS 상한을 넘으면 InvalidPath / CapacityExceeded다
