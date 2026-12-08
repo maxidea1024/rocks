@@ -255,7 +255,9 @@ public:
     // 구독자 동기 전달 — d2-D6). call의 창은 인자만이다: Scalar·Buf는 `EMIT` 창, Ref는 발행자(창
     // Ref 0번)를 뺀 나머지다. publisher는 발행자 Ref 값(0 아님)이고 key는 정규 key다. 결과는 native
     // 호출과 같다: fault면 그 조각의 fault, call.Fail이면 실행 실패다. 재진입 규칙도 native 호출과
-    // 같다(VM 실행 중 — 수명 통로·Call은 거부, PostNative는 실행 중 길).
+    // 같다(VM 실행 중 — 수명 통로·Call은 거부, PostNative는 실행 중 길). 돌아온 뒤 VM은 같은
+    // register 창으로 큐에 넣으므로, 이 안에서 register bank를 늘리는 VM 경로(Sparks 함수 실행)를
+    // 부르지 않는다 — 위 거부가 막는다.
     virtual VmFaultKind OnScriptEventEmitted(VmHostCall& call, uint64 publisher,
                                              const VmEventKey& key) noexcept;
 };

@@ -111,8 +111,10 @@ struct ScriptEventRecord {
     Guid id{};
     // 이벤트 이름과 매개변수 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)이다.
     StringView name;
-    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열), 이름은 `선언클래스.이벤트`
-    // (runtime 수명 저장소 — PostNative 항목이 클래스 등록 해제 뒤에도 빌린다).
+    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열 — PostNative 항목이 빌린다,
+    // runtime의 모듈 표는 runtime 끝까지 지우지 않는다: reload가 모듈을 내리게 되면 이 글자도
+    // runtime 저장소로 옮긴다), 이름은 `선언클래스.이벤트`(runtime 수명 저장소 — 클래스 등록 해제
+    // 뒤에도 빌린다).
     StringView keyPath;
     StringView keyName;
     Array<ParameterSchema> parameters;

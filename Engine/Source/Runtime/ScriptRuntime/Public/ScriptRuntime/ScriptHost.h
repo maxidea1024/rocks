@@ -226,15 +226,14 @@ public:
                        Array<uint64>& refs, Array<sparks::VmBuffer*>& buffers) noexcept;
 
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
-    // 17.6절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
+    // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
-    // 결과: 담을 수 없는 값(float 범위 밖 성분 등)·창 모양 불일치는 원인 로그 뒤 ContractViolation,
-    // 할당 실패는 call.Fail(OutOfMemory) 뒤 None이다. 실패해도 frame은 construct된 상태라 호출자가
-    // destroy한다.
-    sparks::VmFaultKind EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
-                                             Span<const ParameterSchema> parameters,
-                                             Span<const RuntimeParameterOps> ops,
-                                             void* frame) noexcept;
+    // 실패(원인 로그 뒤): 엔진 값으로 담을 수 없는 값(float 범위 밖 성분 등)은 InvalidArgument,
+    // 창이 매개변수 목록과 맞지 않으면(남는 칸 — 손상) CorruptData, 할당 실패는 OutOfMemory다.
+    // 실패해도 frame은 construct된 상태라 호출자가 destroy한다.
+    Result<void> EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                      Span<const ParameterSchema> parameters,
+                                      Span<const RuntimeParameterOps> ops, void* frame) noexcept;
 
     // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
     // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).

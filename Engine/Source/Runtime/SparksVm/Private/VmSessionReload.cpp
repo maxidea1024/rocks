@@ -1524,6 +1524,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         reloadAdds_.Clear();
         connections_.Clear();
         static_cast<void>(connections_.TryAppend(savedConnections.View()));
+        RecountListeners(); // 이번 reload가 내리고 올린 청취 수를 사본 기준으로 되돌린다
         droppedConnections_ = dropped;
         nextOrder_ = order;
         for (usize pair = 0; pair < pairs; ++pair) {
