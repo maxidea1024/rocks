@@ -821,6 +821,17 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 펼친 prefab 인스턴스의 Actor는 되살리기가 영속 목록에 넣어 저장 본문에 섞이므로 인스턴스
+    // 단위로 지운다(Docs/Design/Prefab 14.7절).
+    if (record->spawnedList) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "Actor {Actor} belongs to an expanded prefab instance; delete the instance "
+                   "instead ({Code})",
+                   actor.slot, DiagExpandedActorHoldRejected);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     ObjectAccessScope scope(Access());
     Array<ObjectHandle> subtree(allocator_);
     if (auto collected = CollectSubtree(actor, subtree); !collected) {
