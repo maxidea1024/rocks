@@ -373,7 +373,8 @@ protected:
     void OnSkinnedMeshChanged() noexcept override;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
-    // 메시 참조가 바뀌면 morph override를 비우고 단일 노드를 저장 값으로 다시 시작한다.
+    // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
+    // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
 
 private:
