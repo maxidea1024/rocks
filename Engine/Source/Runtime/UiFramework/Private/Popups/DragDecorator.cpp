@@ -113,12 +113,8 @@ Result<void> DragDecorator::SetText(const Text& text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto shaped = BindPlainLabel(*label_, shaper_, BlankIfEmpty(text), fontSize_);
-    if (shaped) {
-        InvalidateLayout();
-    }
-
-    return shaped;
+    // 같은 문구면 레이블이 다시 셰이핑하지 않고, 바뀌면 레이블이 배치를 무효화한다.
+    return BindPlainLabel(*label_, shaper_, BlankIfEmpty(text), fontSize_);
 }
 
 StringView DragDecorator::GetText() const noexcept {

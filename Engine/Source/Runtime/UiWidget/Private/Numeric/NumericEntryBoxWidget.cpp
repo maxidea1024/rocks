@@ -253,10 +253,10 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
 
     // 글자 레이블은 셰이퍼가 있어야 만든다(전경 Foreground·바탕 Input — 24.8절).
     if (initialized && !label_.IsEmpty()) {
-        auto label = shaper ? NumericEntryBox::MakeLabel(allocator, *shaper, label_.View(),
-                                                         DefaultWidgetFontSize,
-                                                         ColorRef::FromTheme(ThemeSlot::Foreground),
-                                                         ColorRef::FromTheme(ThemeSlot::Input))
+        auto label = shaper ? NumericEntryBox::MakeLabel(
+                                  allocator, shaper, Text::FromValue(label_.View()),
+                                  DefaultWidgetFontSize, ColorRef::FromTheme(ThemeSlot::Foreground),
+                                  ColorRef::FromTheme(ThemeSlot::Input))
                             : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
         initialized = label ? entry.SetLabel(label.Value(), NumericLabelLocation::Outside)
                             : Result<void>::Failure(label.Error());

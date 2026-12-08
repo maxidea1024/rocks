@@ -98,9 +98,11 @@ public:
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
 
-    // 글자 레이블이다: 둥근 바탕 위 글자, 여백 (1, 0, 6, 0), hit 투명(UE BuildLabel).
-    static Result<SharedPtr<Element>> MakeLabel(Allocator& allocator, TextShaper& shaper,
-                                                StringView text, float fontSize,
+    // 글자 레이블이다: 둥근 바탕 위 글자(창의 언어를 따른다), 여백 (1, 0, 6, 0), hit 투명(UE
+    // BuildLabel). 셰이퍼가 없거나 text가 무효면 InvalidArgument다.
+    static Result<SharedPtr<Element>> MakeLabel(Allocator& allocator,
+                                                const SharedPtr<TextShaper>& shaper,
+                                                const Text& text, float fontSize,
                                                 ColorRef foreground, ColorRef background) noexcept;
     // 폭 2 세로 색 막대다(UE BuildNarrowColorLabel).
     static Result<SharedPtr<Element>> MakeNarrowColorLabel(Allocator& allocator,
@@ -113,11 +115,12 @@ protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
     // 값이 없으면 미정 문구를 그 창의 언어로 다시 채운다(Docs/Design/Localization 9.2b절).
     void ApplyTextContext(const UiHostServices& host) noexcept override;
+
+private:
     // text를 그 창의 언어로 out에 푼다(무효면 빈 글자). 해석 실패는 ResolveDisplayText가 로그와
     // 원문 패턴을 남기므로 성공이다 — 메모리 부족만 오류다.
     Result<void> ResolveShownText(const Text& text, String& out) const noexcept;
 
-private:
     void SyncFieldVisibility() noexcept;
     Result<void> RefreshText() noexcept;
     void HandleTextChanged(StringView text) noexcept;

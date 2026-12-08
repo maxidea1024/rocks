@@ -68,10 +68,8 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
             return Result<void>::Failure(label.Error());
         }
 
-        if (built) {
-            label.Value()->SetVisibility(Visibility::HitTestInvisible);
-            built = headerSlot.Value()->TryAddChild(label.Value());
-        }
+        label.Value()->SetVisibility(Visibility::HitTestInvisible);
+        built = headerSlot.Value()->TryAddChild(label.Value());
     } else if (args.header) {
         built = headerSlot.Value()->TryAddChild(args.header);
     }

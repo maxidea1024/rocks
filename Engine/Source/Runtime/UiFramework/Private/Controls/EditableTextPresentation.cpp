@@ -1,4 +1,5 @@
 #include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui {
 
@@ -17,7 +18,8 @@ Result<SharedPtr<TextLabel>> EditableText::AddHint(const Text& value, float size
         return label;
     }
 
-    auto ready = shaper_->Shape(*label.Value(), value, size);
+    // 묶어 둔다 — 힌트 레이블은 상자의 자식이라 언어가 바뀌면 스스로 다시 푼다.
+    auto ready = BindPlainLabel(*label.Value(), shaper_, value, size);
     if (!ready) {
         return Result<SharedPtr<TextLabel>>::Failure(ready.Error());
     }

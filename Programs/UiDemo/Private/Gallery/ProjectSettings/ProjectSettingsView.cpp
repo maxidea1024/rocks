@@ -99,8 +99,7 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
     PropertyGrid* gridPointer = grid_.Get();
     if (ready) {
         ready = search_->Initialize(
-            {.hint = Text::FromValue("Search"),
-             .fontSize = NormalFontSize,
+            {.fontSize = NormalFontSize,
              .onTextChanged =
                  Delegate<void(StringView)>::CreateLambda([gridPointer](StringView query) noexcept {
                      WarnSettings(gridPointer->SetSearchText(query), "filter the settings");

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Application/Platform.h>

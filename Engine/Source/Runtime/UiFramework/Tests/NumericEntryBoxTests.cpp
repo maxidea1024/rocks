@@ -244,8 +244,8 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     REQUIRE(bench.Build(allocator, true));
     REQUIRE(bench.entry->SetValue(1.0));
     // 바깥 글자 레이블은 칸 왼쪽 별도 칸이다(여백 3).
-    auto label = NumericEntryBox::MakeLabel(allocator, *bench.shaper, "X", EntryFontSize,
-                                            ColorRef::FromTheme(ThemeSlot::White),
+    auto label = NumericEntryBox::MakeLabel(allocator, bench.shaper, Text::FromValue("X"),
+                                            EntryFontSize, ColorRef::FromTheme(ThemeSlot::White),
                                             ColorRef::FromTheme(ThemeSlot::Primary));
     REQUIRE(label && bench.entry->SetLabel(label.Value(), NumericLabelLocation::Outside));
     REQUIRE(bench.Layout());

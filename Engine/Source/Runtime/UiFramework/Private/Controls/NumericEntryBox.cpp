@@ -11,6 +11,7 @@
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -663,18 +664,22 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
     return Result<SharedPtr<Element>>::Success(tip.Value());
 }
 
-Result<SharedPtr<Element>> NumericEntryBox::MakeLabel(Allocator& allocator, TextShaper& shaper,
-                                                      StringView text, float fontSize,
+Result<SharedPtr<Element>> NumericEntryBox::MakeLabel(Allocator& allocator,
+                                                      const SharedPtr<TextShaper>& shaper,
+                                                      const Text& text, float fontSize,
                                                       ColorRef foreground,
                                                       ColorRef background) noexcept {
+    if (!shaper || !text.IsValid()) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto label = SharedPtr<NumericEntryLabel>::TryMake(allocator, allocator, background);
     auto glyphs = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    Text content = Text::FromValue(text);
-    if (!label || !glyphs || !content.IsValid()) {
+    if (!label || !glyphs) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = shaper.Shape(*glyphs.Value(), content, fontSize);
+    auto ready = BindPlainLabel(*glyphs.Value(), shaper, BlankIfEmpty(text), fontSize);
     if (ready) {
         ready = label.Value()->TryAddChild(glyphs.Value());
     }

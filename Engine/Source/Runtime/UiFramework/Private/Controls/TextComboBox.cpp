@@ -93,6 +93,9 @@ Result<SharedPtr<Element>> TextComboBox::MakeOption(usize index) noexcept {
         }
     } else {
         text = Text::FromValue(options_[index].View());
+        if (!text.IsValid()) {
+            return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
     auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(text), fontSize_);

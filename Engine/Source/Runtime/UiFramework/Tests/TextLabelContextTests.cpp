@@ -219,6 +219,22 @@ const UiHostServices& HostOf(const Element& element) noexcept {
     return *host;
 }
 
+// element 아래(자신 포함, 접힌 자식 포함)에 글자가 text인 TextLabel이 있는지다.
+bool ContainsLabelText(Element& element, StringView text) noexcept {
+    if (const TextLabel* label = ElementCast<TextLabel>(&element);
+        label && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (ContainsLabelText(*element.ChildAt(i), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // element 아래(자신 포함) 첫 TextLabel이다(없으면 null).
 TextLabel* FindLabel(Element& element) noexcept {
     if (TextLabel* label = ElementCast<TextLabel>(&element)) {
@@ -1143,6 +1159,15 @@ TEST(UiFramework_InputTextsFollowTheHostLanguage) {
     REQUIRE(decorator.Value()->Initialize({.text = Greeting(), .fontSize = PlainFontSize}));
     REQUIRE(entry.Value()->Initialize(PlainFontSize, false));
     REQUIRE(entry.Value()->SetUndeterminedText(Greeting()));
+    auto entryLabel = NumericEntryBox::MakeLabel(allocator, inputShaper, Greeting(), PlainFontSize,
+                                                 ColorRef::FromTheme(ThemeSlot::White),
+                                                 ColorRef::FromTheme(ThemeSlot::Primary));
+    REQUIRE(entryLabel);
+    REQUIRE(entry.Value()->SetLabel(entryLabel.Value(), NumericLabelLocation::Outside));
+    CHECK(NumericEntryBox::MakeLabel(allocator, inputShaper, Text(), PlainFontSize,
+                                     ColorRef::FromTheme(ThemeSlot::White),
+                                     ColorRef::FromTheme(ThemeSlot::Primary))
+              .Error() == ErrorCode::InvalidArgument);
     REQUIRE(vector.Value()->Initialize(PlainFontSize, {}));
     REQUIRE(vector.Value()->SetComponentName(0, Greeting()));
     const SharedPtr<Element> parts[] = {combo.Value(), search.Value(),    popup.Value(),
@@ -1174,20 +1199,31 @@ TEST(UiFramework_InputTextsFollowTheHostLanguage) {
     CHECK(areaLabel->GetText() == StringView(GreetingGerman));
     CHECK(decorator.Value()->GetText() == StringView(GreetingGerman));
     CHECK(entry.Value()->TextBox()->Editor().GetText() == StringView(GreetingGerman));
+    TextLabel* entryGlyphs = FindLabel(*entryLabel.Value());
+    REQUIRE(entryGlyphs);
+    CHECK(entryGlyphs->GetText() == StringView(GreetingGerman));
+    // 편집 상자 힌트 레이블도 다시 푼다.
+    CHECK(ContainsLabelText(*search.Value()->Box(), GreetingGerman));
+    CHECK(ContainsLabelText(*popup.Value()->Box(), GreetingGerman));
     // 성분 이름은 툴팁 앞말 문구가 된다("{Name}: " — 툴팁을 만들 때 그 창의 언어로 푼다).
     NumericEntryBox* first = vector.Value()->Entry(0);
     REQUIRE(first);
-    auto prefix = ResolveText(first->ToolTipPrefix(), GermanContext());
-    REQUIRE(prefix);
-    CHECK(prefix.Value().value.View() == "Hallo: ");
+    auto tip = first->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = FindLabel(*tip.Value());
+    REQUIRE(tipLabel);
+    CHECK(tipLabel->GetText().Contains("Hallo: "));
     // 빈 이름은 앞말이 없다.
     REQUIRE(vector.Value()->SetComponentName(0, Text()));
     CHECK(first->ToolTipPrefix().IsEmpty());
     // 값이 생기면 미정 문구 대신 값이다(언어 전환이 값을 덮지 않는다).
     REQUIRE(entry.Value()->SetValue(2.0));
+    String valueText(allocator);
+    REQUIRE(valueText.TryAssign(entry.Value()->TextBox()->Editor().GetText()));
+    CHECK(valueText.View() != StringView(GreetingGerman));
     provider.Set(TextContextSnapshot::Source());
     REQUIRE(app.PrepareLayout(Viewport(), 1));
-    CHECK(entry.Value()->TextBox()->Editor().GetText() != StringView(GreetingSource));
+    CHECK(entry.Value()->TextBox()->Editor().GetText() == valueText.View());
     // 콤보 표시 문구가 무효면 그 칸을 만들지 못한다.
     auto broken = SharedPtr<TextComboBox>::TryMake(allocator, allocator, inputShaper);
     REQUIRE(broken);

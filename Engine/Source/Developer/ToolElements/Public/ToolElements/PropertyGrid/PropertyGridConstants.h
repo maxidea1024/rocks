@@ -56,7 +56,6 @@ inline constexpr float PropertyGridIndexGap = 3.0f;
 inline constexpr float PropertyGridFontSize = 8.0f;
 
 // 문구다(UE 그대로).
-inline constexpr StringView PropertyGridSearchHint = "Search";
 inline constexpr StringView PropertyGridAdvancedLabel = "Advanced";
 inline constexpr StringView PropertyGridShowAdvancedToolTip = "Show Advanced";
 inline constexpr StringView PropertyGridHideAdvancedToolTip = "Hide Advanced";

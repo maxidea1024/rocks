@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/VectorInputOptions.h>
 
