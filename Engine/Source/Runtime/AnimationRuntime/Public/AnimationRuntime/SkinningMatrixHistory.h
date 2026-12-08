@@ -1,0 +1,67 @@
+#pragma once
+
+#include <AnimationRuntime/SkinningMatrix.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+// skinning 행렬의 현재·이전 프레임이다(Docs/Design/AnimationRuntime 9.2.1절, UE
+// FSkeletalMeshObjectGPUSkin 이전 bone buffer·revision·CopyPreviousTransforms). 렌더러는 velocity에
+// 이전을 쓴다(RenderBase R18 — 같은 버퍼의 다른 구간). 이전은 바로 앞 프레임(frame − 1)에 같은
+// 배치(layoutKey — 메시·LOD bone map 식별)와 같은 본 수로 만든 현재일 때만 쓰고, 아니면 이번 현재로
+// 채운다.
+//
+// 사용 예(프레임마다):
+//   if (auto begun = history.BeginFrame(lod.boneMap.Size(), layoutKey, frame); !begun) {
+//       return begun;
+//   }
+//   ComputeSkinningMatrices(skeleton, component, inverseBind, lod.boneMap.View(), {},
+//                           history.Current());
+//   history.EndFrame();
+//
+// 수명: allocator는 이 객체보다 오래 산다. 스레드: 한 스레드에서만 쓴다.
+class ROCKS_ANIMATIONRUNTIME_API SkinningMatrixHistory {
+public:
+    explicit SkinningMatrixHistory(Allocator& allocator) noexcept;
+
+    // 지난 현재를 이전으로 돌리고 현재를 boneCount 칸으로 둔다. 첫 프레임, 본 수·layoutKey가 지난
+    // 프레임과 다름, frame이 지난 frame + 1이 아님(건너뛴 프레임 — UE revision 차이), 무효 요청 중
+    // 하나면 이전은 EndFrame에서 현재로 채운다. 할당 실패면 그 오류이고 현재·이전·표지는 그대로다.
+    Result<void> BeginFrame(uint32 boneCount, uint64 layoutKey, uint64 frame) noexcept;
+
+    // 이전이 쓸 수 없으면 현재를 이전으로 복사하고 무효 요청을 지운다(할당하지 않는다 —
+    // BeginFrame이 용량을 잡았다).
+    void EndFrame() noexcept;
+
+    // 다음 EndFrame까지의 이전을 현재로 한다(순간 이동·재생 시작 — UE bForceRefPose 등).
+    // BeginFrame 전·뒤 어느 때 불러도 그 프레임에 적용된다.
+    void InvalidatePrevious() noexcept {
+        invalidateRequested_ = true;
+        previousValid_ = false;
+    }
+
+    Span<SkinningMatrix> Current() noexcept {
+        return current_.View();
+    }
+
+    Span<const SkinningMatrix> Current() const noexcept {
+        return current_.View();
+    }
+
+    Span<const SkinningMatrix> Previous() const noexcept {
+        return previous_.View();
+    }
+
+private:
+    Array<SkinningMatrix> current_;
+    Array<SkinningMatrix> previous_;
+    uint64 layoutKey_ = 0;
+    uint64 frame_ = 0;
+    bool previousValid_ = false;
+    bool invalidateRequested_ = false;
+    bool hasFrame_ = false;
+};
+
+} // namespace rocks
