@@ -5,6 +5,7 @@
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
@@ -580,6 +581,100 @@ TEST(LevelEditing_DuplicateRemapsEntities) {
     for (const EditorWarning& warning : staleWarnings) {
         CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
     }
+}
+
+// 레벨 사본 저장(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절 ST4e5b): 저장한 레벨에
+// Actor를 더하고 SaveLevelCopy로 사본을 쓰면 집합 정보(dirty·세대·저장 수·지문)와 LevelAsset 저장
+// 필드(Actor 수)는 그대로이고 본문 bulk가 저장소에 남지 않는다. 사본을 다른 집합이 OpenFromCopy로
+// 열어 편입하면 새 Actor까지 있다. 열리지 않은 레벨은 NotFound, 안전 지점 밖은 Busy다.
+TEST(LevelEditing_SaveLevelCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-save-copy");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Main");
+    REQUIRE(mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(MainId)));
+    String copyPath(env.allocator);
+    REQUIRE(copyPath.TryAssign(project.layout.SavedDirectory()) &&
+            copyPath.TryAppend("/Autosaves/Game/Maps/Main.rasset"));
+
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 7);
+        REQUIRE(world.Get() != nullptr);
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        REQUIRE(main);
+        const ObjectHandle mainLevel = main.Value().level;
+        SpawnParams inMain;
+        inMain.level = mainLevel;
+        REQUIRE(world->SpawnActor<SaveActor>(inMain));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+        auto doomed = world->SpawnActor<SaveActor>(inMain);
+        REQUIRE(doomed);
+        REQUIRE(world->SpawnActor<SaveActor>(inMain));
+        REQUIRE(set.SetDirty(FixedId(MainId), true));
+
+        const EditorPackageInfo* info = set.Find(FixedId(MainId));
+        REQUIRE(info != nullptr);
+        const uint64 generation = info->generation;
+        const uint64 saves = info->saves;
+        const PackageFingerprint fingerprint = info->fingerprint;
+        REQUIRE(info->store != nullptr);
+        const usize bulkCount = info->store->Count();
+
+        CHECK(
+            SaveLevelCopy(env.allocator, set, *world, mainLevel, FixedId(OtherId), copyPath.View())
+                .Error() == ErrorCode::NotFound);
+        // 안전 지점 밖(파괴 대기)은 Busy다.
+        REQUIRE(world->DestroyActor(doomed.Value()));
+        CHECK(SaveLevelCopy(env.allocator, set, *world, mainLevel, FixedId(MainId), copyPath.View())
+                  .Error() == ErrorCode::Busy);
+        REQUIRE(world->Settle());
+
+        AssetDiagnostic failure;
+        auto copied = SaveLevelCopy(env.allocator, set, *world, mainLevel, FixedId(MainId),
+                                    copyPath.View(), &failure);
+        REQUIRE(copied);
+        CHECK(copied.Value().actors == 2);
+        info = set.Find(FixedId(MainId));
+        REQUIRE(info != nullptr);
+        CHECK(info->dirty && info->generation == generation && info->saves == saves &&
+              info->fingerprint.digest == fingerprint.digest);
+        CHECK(info->store->Count() == bulkCount);
+        uint32 actorCount = 0;
+        (void)WithBorrow<LevelAsset>(set.Registry(), RepresentativeOf(set, MainId),
+                                     [&](LevelAsset& asset) noexcept {
+                                         actorCount = asset.actorCount;
+                                         return true;
+                                     });
+        CHECK(actorCount == 1);
+        CHECK(project.files.Has(copyPath.View()));
+    }
+
+    // 사본을 다른 집합이 열어 편입하면 새 Actor까지 있다.
+    EditorPackageSet other(env.allocator, config);
+    REQUIRE(other.Initialize());
+    const PackageFingerprint original = set.Find(FixedId(MainId))->fingerprint;
+    REQUIRE(other.OpenFromCopy(FixedId(MainId), copyPath.View(), mainPath.Value(), &original));
+    UniquePtr<World> second = MakeEditorWorld(env, 8);
+    REQUIRE(second.Get() != nullptr);
+    auto reopened = OpenLevel(env.allocator, other, *second, FixedId(MainId));
+    REQUIRE(reopened);
+    CHECK(reopened.Value().actors == 2);
 }
 
 } // namespace level_editing_tests_file

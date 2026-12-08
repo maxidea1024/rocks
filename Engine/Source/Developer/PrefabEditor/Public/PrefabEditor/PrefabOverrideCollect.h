@@ -1,0 +1,88 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabOverride.h>
+#include <Prefab/PrefabSpawn.h>
+
+// 편집기 프리팹 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7절·13.7.1절 PF4e —
+// UE 인스턴스 property override 기록 대응). spawn한 인스턴스 노드의 값을 원형 값과 단위마다 byte로
+// 비교해 override 집합(PrefabOverrideSet)을 만든다. 같은 집합으로 다시 spawn하면 같은 인스턴스
+// 상태가 된다(spawn 13.6절과 짝).
+//
+// 스레드: World 소유 스레드(편집기 게임 스레드) 전용이다.
+namespace rocks {
+
+// 명시 override 집합이다(13.8.1절 PF4e2 — 같은 값이어도 기록할 단위·key,
+// PrefabExplicitOverrides.h).
+class PrefabExplicitOverrides;
+
+// 수집 입력이다(인스턴스 하나).
+struct PrefabCollectInput {
+    // 인스턴스 Guid다(spawn 결과 instanceGuid — 파생 Entity ID를 NodeGuid로 되돌린다).
+    Guid instanceGuid;
+    // 원형 노드 순서의 인스턴스 handle이다(spawn의 nodes 출력 — 길이 = 원형 노드 수). null·죽은
+    // handle·World 파괴 요청(정리 전) 노드와 지운 노드의 Outer 자손은 지운 노드다.
+    Span<const ObjectHandle> nodes{};
+    // spawn이 만든 추가 노드 대응이다(spawn의 added 출력 — PF4e3 전에는 비어 있어야 한다).
+    Span<const PrefabSpawnedNode> added{};
+    // 편집 중 더한 최상위 Actor다(PF4e3 전에는 비어 있어야 한다).
+    Span<const ObjectHandle> addedRoots{};
+    // 편집 중 더한 노드의 NodeGuid를 묻는 콜백이다(편집 세션이 기억한다 — PF4e3이 쓴다).
+    PrefabNodeGuids guids;
+    // 명시 override다(null 가능 — 노드는 NodeGuid로 찾는다, 수집 동안 바꾸지 않는다).
+    const PrefabExplicitOverrides* explicitOverrides = nullptr;
+};
+
+// prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은
+// 들어올 때 비우고 실패하면 빈다. issues는 진단을 끝에 붙인다(null이면 코드마다 Warning 로그 한
+// 줄). failure는 들어올 때 비우고 실패하면 진단(없으면 None)과 오류를 담는다.
+//
+// 기록: 살아 있는 원형 노드마다 인스턴스 Record(참조 = 주소 번호, SoftEntityId = NodeGuid로
+// 되돌림)와 원형 값(본문 노드 Record → 노드 기준 Record)을 override 단위마다 비교해 다르면 값
+// 항목(Set·key 단위 Map 필드는 key 항목), 지운 노드는 부분 트리 꼭대기만 removed, 기록한 노드
+// 타입의 버전은 typeVersions다. 건너뛰는 단위: 소유 목록 필드, spawn이 정하는 단위(Actor
+// entityGuid, 복제 제외 필드, 최상위 root의 relativeTransform·attachParent), Transient.
+// explicitOverrides가 있으면 그 노드의 명시 단위는 원형과 같아도 값 항목, 명시 key는 이미 기록한
+// key·필드 통째 값이 아니면 인스턴스에 있을 때 지금 값의 넣기·쓰기, 없을 때 지움으로 기록한다
+// (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은 쓰지 않는다.
+//
+// 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
+// 노드 대상·사라진 함수 — 는 차이가 아니다)와 원형 최상위 root를 인스턴스 노드에 붙인 변경은
+// {PrefabOverridePathInvalid, Value, PrefabOverrideBodyEntry, 노드}(기록하지 않는다 — PF5),
+// EditScope = Archetype 필드의 항목은 {PrefabEditScopeViolation, Value|Key, 정렬 뒤 항목 위치,
+// 노드}(값은 기록한다), 쓰지 못한 명시 단위·key(건너뛰는 단위·스키마가 바뀐 필드)는 노드마다
+// {PrefabOverridePathInvalid, Value|Key, PrefabOverrideBodyEntry, 노드}(기록하지 않는다). 최상위
+// root는 원형 기준(원형 attachParent가 null인 Actor root)이다.
+//
+// 사용 예(편집기 — spawn한 인스턴스를 고친 뒤):
+//   PrefabCollectInput input;
+//   input.instanceGuid = spawned.instanceGuid;
+//   input.nodes = nodes;
+//   PrefabOverrideSet set(allocator);
+//   AssetDiagnostic failure;
+//   if (auto collected = CollectPrefabOverrides(prefabs, *archetype, input, set, &issues,
+//                                               &failure);
+//       !collected) {
+//       return collected;
+//   }
+//
+// 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
+// InvalidArgument, 같은 handle이 두 노드 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 —
+// PF5) InvalidArgument, added·addedRoots가 비지 않음 Unsupported(PF4e3 전), 살아 있는 노드가 다른
+// Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름 InvalidArgument, 선언 subobject
+// 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖 대상을 가리키는 참조
+// InvalidArgument·PrefabExternalReference, 원형 본문 읽기·기준 Record·인코딩 오류(그대로), 집합
+// 검증 실패(ValidatePrefabOverrideSet — 한도 CapacityExceeded· PrefabOverrideLimit), 할당 실패
+// OutOfMemory.
+ROCKS_PREFABEDITOR_API Result<void>
+CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype& archetype,
+                       const PrefabCollectInput& input, PrefabOverrideSet& out,
+                       Array<PrefabOverrideIssue>* issues = nullptr,
+                       AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

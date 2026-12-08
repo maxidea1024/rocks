@@ -45,6 +45,9 @@ public:
     // 필드·멤버 위치).
     bool Contains(Span<const Guid> unit) const noexcept;
     bool Contains(Span<const PathStep> path) const noexcept;
+    // 단위의 정렬 순 위치를 index에 쓰고 참이다(없으면 거짓 — index는 그대로). 단위마다 표지를 두는
+    // 호출자(프리팹 수집의 쓴 명시 단위)가 쓴다.
+    bool Find(Span<const Guid> unit, usize& index) const noexcept;
 
     usize Count() const noexcept {
         return starts_.Size();

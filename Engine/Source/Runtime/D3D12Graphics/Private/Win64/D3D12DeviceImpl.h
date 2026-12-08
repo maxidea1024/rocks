@@ -61,7 +61,11 @@ constexpr uint32 MaxCommandAllocators = 8;
 constexpr uint32 SwapChainBufferCount = 2;
 constexpr uint32 RtvCapacity = 128;
 constexpr uint32 DsvCapacity = 64;
-constexpr uint32 SrvCapacity = 1024;
+// SRV·UAV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 모든 텍스처·버퍼 view와 그래프 프레임 view가
+// 같이 쓴다(장면 여럿 + 반사 capture face view 12개 프레임이 1024를 넘었다 — Renderer 30.3절
+// RS7b3). 칸당 약 32 byte라 65536칸은 2 MB다(UE는 offline heap을 256칸씩 늘린다 — 고정 상한으로
+// 둔다).
+constexpr uint32 SrvCapacity = 65536;
 // 서로 다른 SamplerDesc 조합 수의 상한이다(필터 4 × 주소 9 × 이방성 16을 넘지 않는다).
 constexpr uint32 SamplerCapacity = 256;
 constexpr uint32 MaxMipLevels = 16;

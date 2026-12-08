@@ -1585,6 +1585,15 @@ Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) 
     return open_[at].store->AddUnsaved(rocks::Move(raw));
 }
 
+Result<void> EditorPackageSet::UnstageBulk(AssetId id, const BulkDataRef& ref) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id) || open_[at].store == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return open_[at].store->RemoveUnsaved(ref);
+}
+
 Result<void>
 EditorPackageSet::WriteSaveFields(AssetId id,
                                   Result<void> (*write)(ObjectRegistry&, const ObjectAccessContext&,
@@ -1703,6 +1712,14 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     if (!info.unresolved.IsEmpty()) {
         return fail(AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument,
                     info.unresolved[0].target);
+    }
+
+    // 원본의 읽지 않은 bulk는 원본 파일에서 읽는다(사라졌거나 바뀌었으면 LostBulk — 19.6절).
+    {
+        AssetDiagnostic lost;
+        if (auto checked = CheckUnloadedBulk(info, lost); !checked) {
+            return editor_package_detail::EditorFail<void>(failure, lost);
+        }
     }
 
     // 대상: 저장하지 않은 새 패키지 경로·missing 패키지 파일(같은 키)도 점유다(첫 저장·다음 저장이

@@ -27,6 +27,9 @@
 #include <World/Environment/ReflectionSourceType.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.generated.h>
 #include <World/Environment/SphereReflectionCaptureComponent.h>
+#include <World/Environment/ReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
@@ -321,13 +324,15 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     // 메시는 준비돼 있어 첫 packet에 추가된다(인스턴스는 머티리얼을 기다린다).
     REQUIRE(first.meshAdds.Size() == 1);
     const render::RenderMeshId meshId = first.meshAdds[0].id;
+    // 기다리는 인스턴스 수를 렌더러에 알린다(30.3절 RS7b4 — 반사 capture 미루기).
+    CHECK(first.pendingInstances == 1);
     rig.connection->Commit(true);
     CHECK(rig.scene->PendingPrimitives() == 1 && rig.scene->LivePrimitives() == 0);
 
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& second = frame.packets[0].changes;
-    CHECK(second.engineDefaultMaterial.IsNull());
+    CHECK(second.engineDefaultMaterial.IsNull() && second.pendingInstances == 0);
     REQUIRE(second.adds.Size() == 1 && second.meshAdds.IsEmpty() &&
             second.materialAdds.Size() == 1);
     CHECK(second.adds[0].desc.mesh == meshId);
@@ -1080,6 +1085,24 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.reflectionCaptureRemoves.IsEmpty());
+    rig.connection->Commit(true);
+}
+
+// 반사 capture 액터(UE ASphereReflectionCapture — 컴포넌트 기본 Static)를 spawn하면 capture 하나가
+// 간다 (Renderer 30.3절 RS7b4 — 기본 맵 경로).
+TEST(WorldIntegration_RenderSceneReflectionCaptureActor) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    Transform at = Transform::Identity();
+    at.translation = Vec3d(200.0, 0.0, 40.0);
+    auto spawned = rig.world->SpawnActor<SphereReflectionCapture>(SpawnParams::At(at));
+    REQUIRE(spawned.IsOk());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureAdds.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureAdds[0].desc.position.x, 200.0));
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureAdds[0].desc.influenceRadius,
+               SphereReflectionCaptureComponent::DefaultInfluenceRadius));
     rig.connection->Commit(true);
 }
 

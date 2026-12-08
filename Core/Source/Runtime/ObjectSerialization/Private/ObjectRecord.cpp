@@ -1,3 +1,4 @@
+#include "GraphEvents.h"
 #include "GraphSaveInternal.h"
 
 #include <ObjectSerialization/ObjectRecord.h>
@@ -606,22 +607,58 @@ Result<Array<uint8>> EncodeObjectRecord(Allocator& allocator, ObjectRegistry& re
     return record.Build();
 }
 
-Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<const Guid> path,
-                            RecordUnit& unit, bool& found) noexcept {
-    found = false;
-    unit = {};
-    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+Result<void> RecordUnitIndex::Open(Span<const uint8> record) noexcept {
+    ready_ = false;
+    record_ = {};
+    for (usize level = 0; level < MaxPropertyPathSteps; ++level) {
+        readers_[level].Reset();
+        spans_[level] = {};
     }
 
-    Span<const uint8> current = record;
-    for (usize step = 0; step < path.Size(); ++step) {
-        auto opened = OpenWalk(scratch, current);
+    if (!record.IsEmpty()) {
+        auto opened = OpenWalk(scratch_, record);
         if (!opened) {
             return Result<void>::Failure(opened.Error());
         }
 
-        auto field = opened.Value().Find(path[step]);
+        readers_[0].Emplace(Move(opened.Value()));
+        spans_[0] = record;
+        ++opened_;
+    }
+
+    record_ = record;
+    ready_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> RecordUnitIndex::Find(Span<const Guid> path, RecordUnit& unit, bool& found) noexcept {
+    found = false;
+    unit = {};
+    if (!ready_ || path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Span<const uint8> current = record_;
+    for (usize step = 0; step < path.Size(); ++step) {
+        // 같은 범위를 이미 열었으면 다시 쓴다(범위는 원본 record 안이라 주소로 같음을 본다).
+        const bool same = readers_[step].HasValue() && spans_[step].Data() == current.Data() &&
+                          spans_[step].Size() == current.Size();
+        if (!same) {
+            auto opened = OpenWalk(scratch_, current);
+            if (!opened) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            readers_[step].Emplace(Move(opened.Value()));
+            spans_[step] = current;
+            ++opened_;
+        }
+
+        auto field = readers_[step]->Find(path[step]);
         if (!field) {
             if (field.Error() == ErrorCode::NotFound) {
                 return Result<void>::Success();
@@ -641,11 +678,32 @@ Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<c
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        // payload는 원본 record 안이라 reader를 버려도 유효하다.
+        // payload는 원본 record 안이다.
         current = field.Value().payload;
     }
 
     return Result<void>::Success();
+}
+
+Result<void> FindRecordUnit(Allocator& scratch, Span<const uint8> record, Span<const Guid> path,
+                            RecordUnit& unit, bool& found) noexcept {
+    found = false;
+    unit = {};
+    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 빈 byte는 Record가 아니다(색인의 "기준 없음" 빈 record와 다르다).
+    if (record.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    RecordUnitIndex index(scratch);
+    if (auto opened = index.Open(record); !opened) {
+        return opened;
+    }
+
+    return index.Find(path, unit, found);
 }
 
 Result<void> ReadKeyedEntries(uint32 wireType, Span<const uint8> payload,
@@ -745,6 +803,105 @@ Result<usize> RewriteRecordGuids(Allocator& scratch, Span<uint8> record, TypeId 
     }
 
     return Result<usize>::Success(state.changed);
+}
+
+Result<void> ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                                     Array<RecordEventBinding>& out) noexcept {
+    out.Clear();
+    if (wireType != Wire(WireType::RecordList)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto created = ArchiveReader::Create(payload, WalkLimits(payload.Size()));
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    // 형식 위반은 모두 손상이다(바인딩 기록은 그래프 저장이 쓴 고정 형식이다).
+    auto fail = [&](ErrorCode code) noexcept {
+        out.Clear();
+        return Result<void>::Failure(code == ErrorCode::OutOfMemory ? code
+                                                                    : ErrorCode::CorruptData);
+    };
+    ArchiveReader& reader = created.Value();
+    auto count = reader.ReadU32();
+    if (!count) {
+        return fail(count.Error());
+    }
+
+    for (uint32 index = 0; index < count.Value(); ++index) {
+        auto item = SliceSlotValue(reader, payload, Wire(WireType::Record));
+        if (!item) {
+            return fail(item.Error());
+        }
+
+        auto header = ReadRecordHeader(item.Value());
+        if (!header || !(header.Value().schema == EventBindingRecordType) ||
+            header.Value().schemaVersion != EventBindingRecordVersion) {
+            return fail(ErrorCode::CorruptData);
+        }
+
+        auto record = OpenWalk(scratch, item.Value());
+        if (!record) {
+            return fail(record.Error());
+        }
+
+        RecordEventBinding binding;
+        bool hasTarget = false;
+        bool hasFunction = false;
+        for (usize stored = 0; stored < record.Value().FieldCount(); ++stored) {
+            auto member = record.Value().Next();
+            if (!member) {
+                return fail(member.Error());
+            }
+
+            const FieldView& view = member.Value();
+            auto value = ArchiveReader::Create(view.payload, WalkLimits(view.payload.Size()));
+            if (!value) {
+                return fail(value.Error());
+            }
+
+            if (view.id == EventBindingTargetMember && !hasTarget &&
+                view.wireType == Wire(WireType::U32)) {
+                auto target = value.Value().ReadU32();
+                if (!target) {
+                    return fail(target.Error());
+                }
+
+                binding.target = target.Value();
+                hasTarget = true;
+            } else if (view.id == EventBindingFunctionMember && !hasFunction &&
+                       view.wireType == Wire(WireType::Guid)) {
+                auto function = value.Value().ReadGuid();
+                if (!function) {
+                    return fail(function.Error());
+                }
+
+                binding.function = function.Value();
+                hasFunction = true;
+            } else {
+                return fail(ErrorCode::CorruptData);
+            }
+
+            if (!value.Value().AtEnd()) {
+                return fail(ErrorCode::CorruptData);
+            }
+        }
+
+        if (!hasTarget || !hasFunction || binding.function == Guid{}) {
+            return fail(ErrorCode::CorruptData);
+        }
+
+        if (!out.TryPushBack(binding)) {
+            return fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!reader.AtEnd()) {
+        return fail(ErrorCode::CorruptData);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

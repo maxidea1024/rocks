@@ -99,21 +99,10 @@ Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
 
     // 읽지 않은 bulk는 원래 파일에서 읽는다: 파일이 열 때와 다르면 옛 내용이 없다(19.6절과 같은
     // 결정적 규칙 — 읽지 않은 bulk가 있을 때만 대조한다).
-    if (!info.unsaved && info.store != nullptr) {
-        if (const usize unloaded = info.store->UnloadedCount(); unloaded != 0) {
-            String original(*allocator_);
-            auto checked = ProbeFile(info, original);
-            if (!checked) {
-                return fail(AssetDiagnosticCode::None, checked.Error());
-            }
-
-            if (checked.Value() != EditorFileCheck::Same) {
-                AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
-                    AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle, id,
-                    static_cast<uint32>(PackageSectionKind::Bulk));
-                diagnostic.detail = unloaded;
-                return editor_package_detail::EditorFail<void>(failure, diagnostic);
-            }
+    {
+        AssetDiagnostic lost;
+        if (auto checked = CheckUnloadedBulk(info, lost); !checked) {
+            return editor_package_detail::EditorFail<void>(failure, lost);
         }
     }
 
@@ -284,12 +273,50 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
             return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
         }
 
+        // 첫 저장이 만들 파일 경로가 OS 상한 안이어야 한다(Create와 같다 — InvalidPath).
+        String file(*allocator_);
+        if (auto made = config_.layout->TryMakeFilePath(path, file); !made) {
+            return fail(made.Error() == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None
+                                                               : AssetDiagnosticCode::InvalidPath,
+                        made.Error());
+        }
+
         copy.mount = path.GetMount();
         copy.logicalPath = path.Text();
         copy.unsaved = true;
     }
 
     return OpenEntry(id, warnings, failure, StringView(), &copy);
+}
+
+Result<void> EditorPackageSet::CheckUnloadedBulk(const EditorPackageInfo& info,
+                                                 AssetDiagnostic& diagnostic) const noexcept {
+    if (info.unsaved || info.store == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const usize unloaded = info.store->UnloadedCount();
+    if (unloaded == 0) {
+        return Result<void>::Success();
+    }
+
+    String original(*allocator_);
+    auto checked = ProbeFile(info, original);
+    if (!checked) {
+        diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                             checked.Error(), info.id);
+        return Result<void>::Failure(checked.Error());
+    }
+
+    if (checked.Value() == EditorFileCheck::Same) {
+        return Result<void>::Success();
+    }
+
+    diagnostic = editor_package_detail::EditorDiagnostic(
+        AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle, info.id,
+        static_cast<uint32>(PackageSectionKind::Bulk));
+    diagnostic.detail = unloaded;
+    return Result<void>::Failure(ErrorCode::StaleHandle);
 }
 
 } // namespace rocks

@@ -1,6 +1,11 @@
 #pragma once
 
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <LevelAssetsEditor/LevelEditing.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -9,11 +14,21 @@ namespace rocks::editor {
 // 빌리고(문서보다 오래 산다) 그 Registry의 RegistryEditing을 소유한다. 대상은 World Registry의 살아
 // 있는 객체다(Actor·Component는 파괴 대기가 아니어야 한다). 모든 대상은 배치 인스턴스다.
 //
+// 레벨 패키지(19-EditDocuments.ko.md 19.5절 "ST4e5 구현 세부"): TrackLevels로 편집 집합을 걸면
+// 기록부가 편입한 Level의 레벨 패키지 dirty를 추적하고 SaveLevel로 저장한다. 걸지 않은 World(시험·
+// 런타임 편집)는 dirty를 추적하지 않는다. 자동 저장 참여자다(Autosave() — 편입한 레벨 패키지의
+// 사본을 SaveLevelCopy로 쓴다, 19.7절).
+//
 // 사용 예:
 //   WorldDocument document(allocator, world);
+//   if (auto tracked = document.TrackLevels(set); !tracked) { return tracked; }
 //   if (auto started = document.Start(); !started) { return started; }
 //   (void)SpawnActorRecorded(document.History(), world, params);
-class ROCKS_EDITORBACKEND_API WorldDocument final : public EditDocument {
+//   auto saved = document.SaveLevel(levelId, lock, &failure);
+//   (void)autosave.AddParticipant(document.Autosave());
+class ROCKS_EDITORBACKEND_API WorldDocument final : public EditDocument,
+                                                    private PackageDirtyTracker,
+                                                    private AutosaveParticipant {
 public:
     WorldDocument(Allocator& allocator, World& world, TransactionLimits limits = {}) noexcept;
     ~WorldDocument() override;
@@ -25,6 +40,33 @@ public:
 
     World& GetWorld() const noexcept {
         return world_;
+    }
+
+    // set을 레벨 패키지 집합으로 걸어 기록부의 패키지 dirty 추적을 켠다(편입한 Level의 레벨 패키지
+    // — GetLevelAsset). set은 문서보다 오래 산다. 오류: Start 뒤·두 번째 호출 InvalidArgument.
+    Result<void> TrackLevels(EditorPackageSet& set) noexcept;
+
+    // level id를 편입한 Level을 그 레벨 패키지로 저장한다(LevelAssetsEditor SaveLevel — 성공하면
+    // 집합이 dirty를 지우고 저장 수를 올린다, 기록부는 그대로라 저장 뒤에도 undo한다). lock은 쥔
+    // 에셋 DB 잠금이다. 오류(진단은 failure): TrackLevels 전 NotReady, 기록부가 쉬지 않음(열린
+    // Transaction·적용 중)·이 문서의 끌기·안전 지점 밖(World::IsSettled 거짓) Busy, 그 id를 편입한
+    // Level이 없음 NotFound, 그 밖은 SaveLevel의 오류.
+    //
+    // 사용 예:
+    //   AssetDiagnostic failure;
+    //   auto saved = document.SaveLevel(levelId, lock, &failure);
+    //   if (!saved) { ... failure.code ... }
+    Result<LevelSaveResult> SaveLevel(AssetId level, AssetDatabaseLock& lock,
+                                      AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 자동 저장 참여자다(19.7절 — AutosaveService::AddParticipant에 건다, RemoveParticipant 전에
+    // 문서를 부수지 않는다). 막힘 = 기록부가 쉬지 않음·끌기·안전 지점 밖, 레벨 = TrackLevels 뒤 그
+    // id를 편입한 Level이 있음, 사본 = SaveLevelCopy.
+    //
+    // 사용 예:
+    //   (void)autosave.AddParticipant(document.Autosave());
+    AutosaveParticipant& Autosave() noexcept {
+        return *this;
     }
 
     bool Contains(ObjectHandle object) const noexcept override;
@@ -40,8 +82,25 @@ public:
     }
 
 private:
+    // PackageDirtyTracker(19.5절): object부터 Outer(Actor는 소속 Level)를 따라 처음 만나는 이 World
+    // Level의 레벨 패키지다. 빈 AssetId(패키지 없는 Level)·Level 밖 객체는 거짓.
+    bool PackageOf(ObjectHandle object, AssetId& package) const noexcept override;
+    bool State(AssetId package, PackageDirtyState& state) const noexcept override;
+    void SetDirty(AssetId package, bool dirty) noexcept override;
+
+    // AutosaveParticipant(19.7절).
+    bool AutosaveBlocked() noexcept override;
+    bool OwnsLevel(AssetId id) const noexcept override;
+    Result<void> WriteLevelCopy(AssetId id, StringView path,
+                                AssetDiagnostic* failure) noexcept override;
+
+    // id를 편입한 Level을 level에 두고 참이다.
+    bool FindLevel(AssetId id, ObjectHandle& level) const noexcept;
+
+    Allocator& allocator_;
     World& world_;
     RegistryEditing editing_;
+    EditorPackageSet* levels_ = nullptr;
 };
 
 } // namespace rocks::editor

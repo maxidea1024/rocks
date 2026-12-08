@@ -14,7 +14,7 @@ constexpr float IconColumnExtra = 2.0f;
 } // namespace
 
 MenuRow::MenuRow(Allocator& allocator, const SharedPtr<MenuContext>& context) noexcept
-    : MenuAnchor(allocator), context_(context), toolTip_(allocator) {
+    : MenuAnchor(allocator), context_(context) {
     const MenuStyle& style = context_->Style();
     // 기본 메뉴 스타일 값은 늘 유효하다(IsValidStyle 실패는 호출자 스타일 오류뿐).
     (void)SetStyle(style.row);
@@ -57,33 +57,30 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     }
 
     if (!args.toolTip.IsEmpty()) {
-        auto copied = toolTip_.TryAssign(args.toolTip);
-        if (copied) {
-            copied = SetToolTipFactory(
-                ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
-                    auto text = context_->MakeLabel(
-                        toolTip_.View(),
-                        FindStyle<ToolTipStyle>("ToolTip", DefaultToolTipStyle()).text.font);
-                    if (!text) {
-                        return Result<SharedPtr<Element>>::Failure(text.Error());
-                    }
+        // 항목이 문구를 쥐고 툴팁을 열 때 묶는다(그 창의 언어 — 툴팁 설명도 질의 때 푼다).
+        toolTip_ = Move(args.toolTip);
+        auto copied = SetToolTipFactory(
+            ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
+                auto text = context_->MakeLabel(
+                    toolTip_, FindStyle<ToolTipStyle>("ToolTip", DefaultToolTipStyle()).text.font);
+                if (!text) {
+                    return Result<SharedPtr<Element>>::Failure(text.Error());
+                }
 
-                    Allocator& allocator = context_->GetAllocator();
-                    auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
-                    if (!tip) {
-                        return Result<SharedPtr<Element>>::Failure(tip.Error());
-                    }
+                Allocator& allocator = context_->GetAllocator();
+                auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
+                if (!tip) {
+                    return Result<SharedPtr<Element>>::Failure(tip.Error());
+                }
 
-                    auto built = tip.Value()->Construct({.text = Move(text.Value())});
-                    if (!built) {
-                        return Result<SharedPtr<Element>>::Failure(built.Error());
-                    }
+                auto built = tip.Value()->Construct({.text = Move(text.Value())});
+                if (!built) {
+                    return Result<SharedPtr<Element>>::Failure(built.Error());
+                }
 
-                    return Result<SharedPtr<Element>>::Success(Move(tip.Value()));
-                }),
-                Text::FromValue(args.toolTip));
-        }
-
+                return Result<SharedPtr<Element>>::Success(Move(tip.Value()));
+            }),
+            toolTip_);
         if (!copied) {
             return copied;
         }

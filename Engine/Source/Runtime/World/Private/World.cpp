@@ -520,6 +520,11 @@ Result<void> World::SetBeginPlayDispatcher(BeginPlayDispatcher* dispatcher) noex
 }
 
 Result<void> World::EndPlay(EndPlayReason reason) noexcept {
+    if (scriptEntryDepth_ != 0) {
+        platform::Fatal("World::EndPlay was called inside a script entry; a script stage cannot "
+                        "end the World");
+    }
+
     if (state_ != WorldState::Playing) {
         return Result<void>::Success();
     }
@@ -529,6 +534,8 @@ Result<void> World::EndPlay(EndPlayReason reason) noexcept {
     }
 
     ObjectAccessScope scope(Access());
+    // 정리 hook이 낸 지연 변경은 끝에 버린다(7.4절 ERD104 — 대상이 모두 정리된다).
+    ChangeTermination termination(*this);
     state_ = WorldState::EndingPlay;
     // 모든 Actor를 그 이유로 정리 대기에 넣고 바로 정리한다(프레임 밖이므로 안전 지점을 기다리지
     // 않는다). LevelScript가 생기면 Level마다 LevelScript를 먼저 넣는다(LD8 — DestroyLevel과 같은
@@ -659,6 +666,11 @@ Result<uint32> World::GetComponents(ObjectHandle actor, Span<ObjectHandle> out) 
 }
 
 Result<void> World::Shutdown(EndPlayReason reason) noexcept {
+    if (scriptEntryDepth_ != 0) {
+        platform::Fatal("World::Shutdown was called inside a script entry; a script stage cannot "
+                        "end the World");
+    }
+
     if (state_ == WorldState::Destroyed) {
         return Result<void>::Success();
     }
@@ -675,6 +687,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
     }
 
     ObjectAccessScope scope(Access());
+    ChangeTermination termination(*this);
     // 게임 진행 중이면 먼저 끝낸다(OnWorldEndPlay는 EndPlay가 부른다).
     if (state_ == WorldState::Playing) {
         auto ended = EndPlay(reason);
@@ -795,6 +808,7 @@ WorldStats World::Stats() const noexcept {
     stats.skippedTicks = skippedTicks_;
     stats.repairedBypasses = repairedBypasses_;
     stats.deferredDestroyFrames = deferredDestroyFrames_;
+    stats.deferredChangeApplies = deferredChangeApplies_;
     stats.externalLifecycleFailures = externalLifecycleFailures_;
     stats.externalBorrows = objects_.Stats().borrows;
     return stats;

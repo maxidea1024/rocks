@@ -286,7 +286,7 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
             ++repairedBypasses_;
             auto removed = ticks_.Unregister(context.handle);
             (void)removed;
-            auto destroyed = DestroyActor(target.object);
+            auto destroyed = DestroyActorFor(target.object, EndPlayReason::Destroyed);
             (void)destroyed;
         }
 
@@ -424,9 +424,14 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                     outcome = Move(resumed);
                 }
 
-                auto ran = ticks_.RunPhase(phase, fixed, *this);
-                if (!ran && outcome) {
-                    outcome = Move(ran);
+                // phase dispatch가 스크립트 단계다(7.4절 ERD104 — 그 안의 스크립트 요청은 끝에
+                // 적용한다). Physics는 고정 스텝마다다.
+                {
+                    ChangeWindow window(*this);
+                    auto ran = ticks_.RunPhase(phase, fixed, *this);
+                    if (!ran && outcome) {
+                        outcome = Move(ran);
+                    }
                 }
 
                 // 그 스텝의 사용자 Fixed hook 뒤 물리 진행(15.4절 — 고정 스텝마다).
@@ -480,9 +485,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 }
             }
 
-            auto ran = ticks_.RunPhase(phase, frame, *this);
-            if (!ran && outcome) {
-                outcome = Move(ran);
+            {
+                ChangeWindow window(*this);
+                auto ran = ticks_.RunPhase(phase, frame, *this);
+                if (!ran && outcome) {
+                    outcome = Move(ran);
+                }
             }
         }
 
@@ -494,6 +502,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // MaxFrameDestroyRounds를 나눠 쓰고, 남은 항목은 다음 프레임으로 넘긴다. 우회 파괴 복구는 매
     // 프레임 한다(cycle 시작 전에만 보면 다른 World 파괴가 없을 때 GC가 돌지 않아 영영 정리하지
     // 않는다). 복구 자체는 예산과 무관하게 대상을 큐에 넣는다.
+    // 넘긴 지연 변경의 고정 지점이다(7.4절 ERD104 — 스크립트 진입이 다시 없어도 남지 않는다).
+    ApplyDeferredChangesAtBoundary();
     FlushSystemStateUpdates();
     uint32 rounds = MaxFrameDestroyRounds;
     bool emptied = FlushDestroys(rounds);

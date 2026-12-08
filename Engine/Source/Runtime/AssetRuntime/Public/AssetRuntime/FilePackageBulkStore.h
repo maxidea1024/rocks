@@ -139,6 +139,17 @@ public:
     // id 소진 CapacityExceeded, 할당 실패(raw는 실패해도 소비된다).
     Result<BulkDataRef> AddUnsaved(Array<uint8>&& raw) noexcept;
 
+    // 저장하지 않은 bulk(AddUnsaved·CopyFrom이 둔 것)를 표에서 빼고 raw를 놓는다(레벨 사본 모드가
+    // 사본에만 쓴 본문 — Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.9절 8). 그 ref로 받은
+    // Read span은 무효가 된다. 오류: 없는 id NotFound, 파일 entry(저장된 bulk·Rebind로 파일에 이은
+    // 것) NotFound, 크기·SHA-256이 다른 ref TypeMismatch, 빈 ref InvalidArgument.
+    //
+    // 사용 예:
+    //   auto staged = store.AddUnsaved(Move(bytes));
+    //   ... 사본 쓰기 ...
+    //   (void)store.RemoveUnsaved(staged.Value());
+    Result<void> RemoveUnsaved(const BulkDataRef& ref) noexcept;
+
     // 다른 패키지 저장소의 bulk를 이 저장소의 저장하지 않은 bulk로 복사한다(패키지 사이 bulk 이동의
     // 유일한 길 — 7.1절 15 (b)). 오류: source.Read의 오류, AddUnsaved의 오류.
     Result<BulkDataRef> CopyFrom(PackageBulkStore& source, const BulkDataRef& ref,

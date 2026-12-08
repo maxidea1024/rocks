@@ -206,7 +206,7 @@ bool World::RepairBypassedObjects() noexcept {
 
             ++repairedBypasses_;
             repaired = true;
-            auto destroyed = DestroyActor(batch[at]);
+            auto destroyed = DestroyActorFor(batch[at], EndPlayReason::Destroyed);
             (void)destroyed;
         }
     }

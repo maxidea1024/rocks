@@ -3000,6 +3000,112 @@ struct ScriptClassOps {
         return record.runtime->RunLifecycle(handle, call);
     }
 
+    // 클래스 Tick 기본값이다(14절 EI3b1d): hook 종류(Tick·FixedTick·LateTick)마다 기반 사슬부터
+    // 값마다 파생 지정이 이기고, Phase는 on Tick의 것이다. 엔진 Tick 설정은 객체 하나에 하나라
+    // Interval· Priority를 준 hook들은 같은 값이어야 한다(다르면 reason과 InvalidArgument — 같은
+    // 클래스 안은 컴파일러가 S0623으로 먼저 거부한다).
+    static Result<void> ResolveTickDefaults(ScriptClassRecord& record,
+                                            const sparks::BytecodeModule& bytecode,
+                                            const sparks::BytecodeClass& entry,
+                                            StringView className,
+                                            StringBuilderBase& reason) noexcept {
+        constexpr const char* HookNames[ScriptTickHookKinds] = {"on Tick", "on FixedTick",
+                                                                "on LateTick"};
+        for (usize kind = 0; kind < ScriptTickHookKinds; ++kind) {
+            record.tickHooks[kind] =
+                record.base != nullptr ? record.base->tickHooks[kind] : sparks::BytecodeHook{};
+        }
+
+        for (uint32 hook = entry.firstHook; hook < entry.firstHook + entry.hookCount; ++hook) {
+            const sparks::BytecodeHook& declared = bytecode.hooks[hook];
+            const usize kind = declared.kind == sparks::BytecodeHookKind::Tick        ? 0
+                               : declared.kind == sparks::BytecodeHookKind::FixedTick ? 1
+                               : declared.kind == sparks::BytecodeHookKind::LateTick
+                                   ? 2
+                                   : ScriptTickHookKinds;
+            if (kind == ScriptTickHookKinds) {
+                continue;
+            }
+
+            sparks::BytecodeHook& merged = record.tickHooks[kind];
+            if ((declared.tickFlags & sparks::BytecodeTickPhaseSet) != 0) {
+                merged.tickFlags |= sparks::BytecodeTickPhaseSet;
+                merged.tickPhase = declared.tickPhase;
+            }
+
+            if ((declared.tickFlags & sparks::BytecodeTickIntervalSet) != 0) {
+                merged.tickFlags |= sparks::BytecodeTickIntervalSet;
+                merged.tickInterval = declared.tickInterval;
+            }
+
+            if ((declared.tickFlags & sparks::BytecodeTickPrioritySet) != 0) {
+                merged.tickFlags |= sparks::BytecodeTickPrioritySet;
+                merged.tickPriority = declared.tickPriority;
+            }
+        }
+
+        ExternalTickDefaults defaults;
+        usize intervalFrom = ScriptTickHookKinds;
+        usize priorityFrom = ScriptTickHookKinds;
+        for (usize kind = 0; kind < ScriptTickHookKinds; ++kind) {
+            const sparks::BytecodeHook& merged = record.tickHooks[kind];
+            if ((merged.tickFlags & sparks::BytecodeTickPhaseSet) != 0) {
+                defaults.set |= ExternalTickPhaseSet;
+                switch (merged.tickPhase) {
+                case sparks::BytecodeTickPhase::PostPhysics:
+                    defaults.phase = ExternalTickPhase::PostPhysics;
+                    break;
+                case sparks::BytecodeTickPhase::PreRender:
+                    defaults.phase = ExternalTickPhase::PreRender;
+                    break;
+                case sparks::BytecodeTickPhase::PrePhysics:
+                    defaults.phase = ExternalTickPhase::PrePhysics;
+                    break;
+                case sparks::BytecodeTickPhase::Count:
+                    // 읽기가 범위 밖 phase를 거부한다 — 여기 오면 계약 위반이다.
+                    platform::Fatal("Sparks class tick phase is out of range after loading");
+                }
+            }
+
+            if ((merged.tickFlags & sparks::BytecodeTickIntervalSet) != 0) {
+                if (intervalFrom != ScriptTickHookKinds &&
+                    record.tickHooks[intervalFrom].tickInterval != merged.tickInterval) {
+                    reason.AppendFormat("Sparks class '{}': '{}' and '{}' give different tick "
+                                        "Interval values ({} and {}); an object has one tick "
+                                        "setting",
+                                        className, HookNames[intervalFrom], HookNames[kind],
+                                        record.tickHooks[intervalFrom].tickInterval,
+                                        merged.tickInterval);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                intervalFrom = kind;
+                defaults.set |= ExternalTickIntervalSet;
+                defaults.intervalSeconds = merged.tickInterval;
+            }
+
+            if ((merged.tickFlags & sparks::BytecodeTickPrioritySet) != 0) {
+                if (priorityFrom != ScriptTickHookKinds &&
+                    record.tickHooks[priorityFrom].tickPriority != merged.tickPriority) {
+                    reason.AppendFormat("Sparks class '{}': '{}' and '{}' give different tick "
+                                        "Priority values ({} and {}); an object has one tick "
+                                        "setting",
+                                        className, HookNames[priorityFrom], HookNames[kind],
+                                        record.tickHooks[priorityFrom].tickPriority,
+                                        merged.tickPriority);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                priorityFrom = kind;
+                defaults.set |= ExternalTickPrioritySet;
+                defaults.priority = merged.tickPriority;
+            }
+        }
+
+        record.tickDefaults = defaults;
+        return Result<void>::Success();
+    }
+
     // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
     // Disable·Destroy)에 자기가 선언한 Start·Tick 계열을 더한다. 물리 hook·Validate는 수명 칸이
     // 아니다(EI3f·EI6).
@@ -4918,6 +5024,12 @@ struct ScriptClassOps {
         record.lifecycleHooks = LifecycleHooks(record, bytecode, entry);
         ops.externalInstance.lifecycleHooks = record.lifecycleHooks;
         ops.externalInstance.lifecycle = &Lifecycle;
+        if (auto ticks = ResolveTickDefaults(record, bytecode, entry, className, reason); !ticks) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return ticks;
+        }
+
+        ops.externalInstance.tickDefaults = record.tickDefaults;
         auto registered = types.Register(schema, Move(ops));
         if (!registered) {
             runtime.session_.ReleaseInitialValues(record.initial);

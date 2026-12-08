@@ -13,6 +13,7 @@
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
+#include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 
 // mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2)이다.
 static const float SkyLightingRoughestMip = 1.0;
@@ -70,18 +71,22 @@ float3 SkyLightingOffSpecularPeak(float3 normal, float3 reflection, float roughn
     return lerp(normal, reflection, (1.0 - a) * (sqrt(1.0 - a) + a));
 }
 
-// Forward(불투명·투명 — UE forward base pass) sky 기여다. ao는 재질 AO, baseColor는 재질 색이다.
+// Forward(불투명·투명 — UE forward base pass) 간접광이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
+// 반사) × EnvBRDFApprox × AOMultiBounce(30.3절 RS7b3 — UE GetImageBasedReflectionLighting, 시작 알파 1). ao는 재질
+// AO, baseColor는 재질 색, P는 translated world 셰이딩 위치, svPosition·viewDepth는 grid 셀이다. sky light도
+// capture도 없으면 0이다.
 float3 ForwardSkyLighting(float3 normal, float3 cameraVector, float3 diffuseColor, float3 specularColor,
-                          float3 baseColor, float roughness, float ao) {
-    if (!SkyLightingPresent()) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float3 diffuse = SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor *
-                           AmbientOcclusionMultiBounce(baseColor, ao);
+                          float3 baseColor, float roughness, float ao, float3 P, float4 svPosition,
+                          float viewDepth) {
+    const bool sky = SkyLightingPresent();
+    const float3 diffuse = sky ? SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor *
+                                     AmbientOcclusionMultiBounce(baseColor, ao)
+                               : float3(0.0, 0.0, 0.0);
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     const float noV = saturate(dot(normal, cameraVector));
-    const float3 specular = SkyLightingReflection(reflection, roughness) *
+    const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
+    const float3 specular = ReflectionCaptureComposite(P, reflection, roughness, 1.0, skyReflection, svPosition,
+                                                       viewDepth) *
                             SkyLightingEnvBrdfApprox(specularColor, roughness, noV) *
                             AmbientOcclusionMultiBounce(specularColor, ao);
     return diffuse + specular;
@@ -106,19 +111,21 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 }
 
 // Deferred(UE movable sky light 경로) sky 기여다. ao는 GBuffer AO(화면 AO는 RS7c — 지금 1)다.
+// P·svPosition·viewDepth는 반사 capture 합성 입력이다(30.3절 RS7b3 — UE ReflectionEnvironmentPixelShader:
+// 시작 알파 = specular occlusion, off-specular 방향, 결과 × EnvBRDF).
 float3 DeferredSkyLighting(float3 normal, float3 cameraVector, float3 diffuseColor, float3 specularColor,
-                           float roughness, float ao) {
-    if (!SkyLightingPresent()) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float3 diffuse = ao * SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor;
+                           float roughness, float ao, float3 P, float4 svPosition, float viewDepth) {
+    const bool sky = SkyLightingPresent();
+    const float3 diffuse =
+        sky ? ao * SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor : float3(0.0, 0.0, 0.0);
     const float noV = saturate(dot(normal, cameraVector));
     const float3 reflection = SkyLightingOffSpecularPeak(
         normal, 2.0 * dot(cameraVector, normal) * normal - cameraVector, roughness);
-    const float3 specular = SkyLightingReflection(reflection, roughness) *
-                            SkyLightingSpecularOcclusion(noV, roughness * roughness, ao) *
-                            SkyLightingEnvBrdf(specularColor, roughness, noV);
+    const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
+    const float occlusion = SkyLightingSpecularOcclusion(noV, roughness * roughness, ao);
+    const float3 specular =
+        ReflectionCaptureComposite(P, reflection, roughness, occlusion, skyReflection, svPosition, viewDepth) *
+        SkyLightingEnvBrdf(specularColor, roughness, noV);
     return diffuse + specular;
 }
 #endif

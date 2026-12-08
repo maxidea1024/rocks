@@ -1,6 +1,8 @@
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioSignalPatchRing.h>
+#include <Core/Assert.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 
 // 신호 버스 patch 링이다(Docs/Design/AudioSystem 3.57.44절 f7d).
 namespace rocks::audio {
@@ -62,6 +64,28 @@ bool AudioSignalPatchRing::Write(const float* const* sources, uint32 sourceChann
     return true;
 }
 
+bool AudioSignalPatchRing::WriteInterleaved(const float* data, uint32 channels,
+                                            uint32 frames) noexcept {
+    ROCKS_ASSERT(channels == channels_ && (data != nullptr || frames == 0));
+    uint64 write = 0;
+    if (!Reserve(frames, write)) {
+        return false;
+    }
+
+    // 링 저장도 interleaved라 frame 단위로 끊어 연속 구간 둘(끝까지·앞부터)로 복사한다.
+    const uint32 start = static_cast<uint32>(write % capacity_);
+    const uint32 first = frames < capacity_ - start ? frames : capacity_ - start;
+    platform::MemoryCopy(samples_.Data() + static_cast<usize>(start) * channels_, data,
+                         static_cast<usize>(first) * channels_ * sizeof(float));
+    if (first < frames) {
+        platform::MemoryCopy(samples_.Data(), data + static_cast<usize>(first) * channels_,
+                             static_cast<usize>(frames - first) * channels_ * sizeof(float));
+    }
+
+    platform::AtomicStore<platform::MemoryOrder::Release>(&written_, write + frames);
+    return true;
+}
+
 bool AudioSignalPatchRing::WriteSilence(uint32 frames) noexcept {
     return Write(nullptr, 0, frames);
 }
@@ -95,8 +119,11 @@ void AudioSignalPatchRing::NoteUnderrun() noexcept {
 }
 
 uint32 AudioSignalPatchRing::AvailableFrames() const noexcept {
-    return static_cast<uint32>(platform::AtomicLoad<platform::MemoryOrder::Acquire>(&written_) -
-                               platform::AtomicLoad<platform::MemoryOrder::Acquire>(&read_));
+    // 읽기 위치를 먼저 읽는다. 쓰기 위치를 먼저 읽으면 그 사이 읽는 쪽이 더 나중에 쓴 frame까지
+    // 진행해 차가 음수(uint32 넘침)가 될 수 있다. 이 순서면 written ≥ read이고 차는 용량 이하다.
+    const uint64 read = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&read_);
+    const uint64 written = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&written_);
+    return static_cast<uint32>(written - read);
 }
 
 uint64 AudioSignalPatchRing::Dropped() const noexcept {

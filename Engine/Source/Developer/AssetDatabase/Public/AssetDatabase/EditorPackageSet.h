@@ -419,6 +419,17 @@ public:
     //   auto body = set.StageBulk(levelId, Move(encoded.bytes));
     Result<BulkDataRef> StageBulk(AssetId id, Array<uint8>&& raw) noexcept;
 
+    // id 패키지 저장소에서 저장하지 않은 bulk ref를 뗀다(Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.9절 8 — 레벨 사본 모드가 StageBulk로 둔 본문을 사본에만 쓰고 뗀다,
+    // 자동 저장마다 메모리가 쌓이지 않게). dirty·세대는 그대로다. 오류: 열리지 않음·저장소 없음
+    // NotFound, FilePackageBulkStore::RemoveUnsaved의 오류(파일 entry·없는 ref NotFound).
+    //
+    // 사용 예:
+    //   auto body = set.StageBulk(levelId, Move(encoded.bytes));
+    //   ... set.WriteCopy(levelId, path, &fields) ...
+    //   (void)set.UnstageBulk(levelId, body.Value());
+    Result<void> UnstageBulk(AssetId id, const BulkDataRef& ref) noexcept;
+
     // 열린 패키지 id의 대표 에셋에 저장 산출물 필드(ReadOnly — 레벨 본문 ref·지문 표·의존 표)를
     // 쓴다(3.2절 6). write는 Registry·소유 문맥·대표 에셋 handle을 받아 값은 ResolveForWrite로,
     // 참조 필드는 Registry 참조 API(AssignReferences 등)로 쓴다. 편집 기록·변경 통지를 만들지
@@ -777,6 +788,12 @@ private:
     // 깨졌으면 Modified(out 그대로), 읽었으면 Same. 오류: 열기·읽기의 IO 실패, 할당 실패.
     Result<EditorFileCheck> ReadFileFingerprint(StringView path,
                                                 PackageFingerprint& out) const noexcept;
+    // 파일이 있는 패키지에 아직 읽지 않은 bulk가 있고 파일이 열 때와 다르면(사라짐·바뀜) LostBulk /
+    // StaleHandle(칸 Bulk, detail = 읽지 않은 수)다 — 사본·복제가 옛 내용을 읽을 길이 없다(19.6절
+    // 결정적 규칙, 읽지 않은 bulk가 없으면 대조하지 않는다). 실패는 diagnostic에 둔다(IO·할당
+    // 실패는 code None).
+    Result<void> CheckUnloadedBulk(const EditorPackageInfo& info,
+                                   AssetDiagnostic& diagnostic) const noexcept;
     // path(같은 경로 키)를 점유한 열린 패키지 id다(저장하지 않은 새 패키지의 논리 경로, missing
     // 패키지 파일 이름의 논리 경로 — self는 보지 않는다, 없으면 null id). 오류: 경로 해석 실패.
     Result<AssetId> FindPathOwner(const LogicalPath& path, AssetId self) const noexcept;

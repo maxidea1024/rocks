@@ -378,6 +378,34 @@ bool HasZeroOrDuplicateNode(Span<const Guid> values) noexcept {
 
 } // namespace
 
+bool IsPrefabKeyedMapValueKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::Enum:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Guid:
+    case ValueKind::AssetId:
+    case ValueKind::Utf8String:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsPrefabKeyField(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Set ||
+           (field.value.kind == ValueKind::Map && IsPrefabKeyedMapValueKind(field.element.kind));
+}
+
 Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrideSet& set,
                                        PrefabOverrideSource source,
                                        AssetDiagnostic* failure) noexcept {

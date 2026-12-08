@@ -46,6 +46,9 @@ struct LevelSaveFields {
     Span<const ObjectHandle> editorOnly;
     Span<const SoftObjectRef<>> soft;
     Span<const LevelEntityLevel> entities;
+    // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
+    Array<ObjectHandle>* previousHard = nullptr;
+    Array<ObjectHandle>* previousEditorOnly = nullptr;
 };
 
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -94,7 +97,9 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 
     // 참조 배열은 옛 원소를 받아 두고 바꾼다 — 실패하면 옛 원소로 되돌린다(값 필드는 아직 그대로라
     // 객체가 옛 본문과 새 의존 표를 함께 갖지 않게 — EditorPackageSet WriteSaveFields 계약).
-    Array<ObjectHandle> oldHard(types.GetAllocator());
+    Array<ObjectHandle> localHard(types.GetAllocator());
+    Array<ObjectHandle>& oldHard =
+        fields.previousHard != nullptr ? *fields.previousHard : localHard;
     if (auto replaced = ReplaceReferenceArray(registry, access, asset, level.assetReferences,
                                               fields.hard, oldHard);
         !replaced) {
@@ -102,7 +107,9 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    Array<ObjectHandle> oldEditorOnly(types.GetAllocator());
+    Array<ObjectHandle> localEditorOnly(types.GetAllocator());
+    Array<ObjectHandle>& oldEditorOnly =
+        fields.previousEditorOnly != nullptr ? *fields.previousEditorOnly : localEditorOnly;
     if (auto replaced = ReplaceReferenceArray(registry, access, asset, level.editorAssetReferences,
                                               fields.editorOnly, oldEditorOnly);
         !replaced) {
@@ -126,12 +133,160 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 // 열기 해석에 주는 hook이다(새 스키마 읽기 전용 해석에 hook이 있어야 한다 — 진단은 버린다).
 class LevelOpenHooks final : public FieldCodecHooks {};
 
-} // namespace
+// 저장·사본 저장이 함께 쓰는 준비 결과다(안전 지점·검증·본문·의존 표·entityLevels — 1–5단계).
+struct PreparedLevelSave {
+    explicit PreparedLevelSave(Allocator& allocator) noexcept
+        : encoded(allocator), dependencies(allocator), entities(allocator) {
+    }
 
-Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
-                                  AssetDatabaseLock& lock, World& world, ObjectHandle level,
-                                  AssetId asset, AssetDiagnostic* failure) noexcept {
-    using Out = LevelSaveResult;
+    // body로 LevelAsset 저장 필드 입력을 만든다.
+    LevelSaveFields Fields(BulkDataRef body) const noexcept {
+        LevelSaveFields fields;
+        fields.body = body;
+        fields.encoded = &encoded;
+        fields.hard = dependencies.hard.View();
+        fields.editorOnly = dependencies.editorOnly.View();
+        fields.soft = dependencies.soft.View();
+        fields.entities = entities.View();
+        return fields;
+    }
+
+    LevelBodyEncodeResult encoded;
+    WorldBodyDependencies dependencies;
+    Array<LevelEntityLevel> entities;
+    LevelSaveResult result;
+};
+
+// 사본 모드의 저장 필드다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절 ST4e5b): Write가 옛
+// 값을 받아 두고 새 값을 쓰며, Restore가 옛 값으로 되돌린다(WriteCopy 계약 — 집합을 바꾸지 않는다).
+class LevelCopyFields final : public EditorCopyFields {
+public:
+    LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
+        : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
+          entities_(allocator), hard_(allocator), editorOnly_(allocator) {
+        fields_.previousHard = &hard_;
+        fields_.previousEditorOnly = &editorOnly_;
+    }
+
+    Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle asset) noexcept override {
+        // 옛 값을 먼저 받아 둔다(할당 실패면 아무것도 바꾸지 않는다).
+        {
+            auto borrowed = registry.Resolve<LevelAsset>(access, asset);
+            if (!borrowed) {
+                return Result<void>::Failure(borrowed.Error());
+            }
+
+            auto pointer = borrowed.Value().Get();
+            if (!pointer) {
+                return Result<void>::Failure(pointer.Error());
+            }
+
+            const LevelAsset& level = *pointer.Value();
+            Array<WorldBodyType> types(level.bodyTypes.GetAllocator());
+            Array<WorldBodySubobject> subobjects(level.bodySubobjects.GetAllocator());
+            Array<SoftObjectRef<>> soft(level.softReferences.GetAllocator());
+            Array<LevelEntityLevel> entities(level.entityLevels.GetAllocator());
+            if (!types.TryAppend(level.bodyTypes.View()) ||
+                !subobjects.TryAppend(level.bodySubobjects.View()) ||
+                !soft.TryReserve(level.softReferences.Size()) ||
+                !entities.TryReserve(level.entityLevels.Size())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (const SoftObjectRef<>& value : level.softReferences) {
+                SoftObjectRef<> copy(soft.GetAllocator());
+                if (auto assigned = copy.TryAssign(value); !assigned) {
+                    return assigned;
+                }
+
+                (void)soft.TryPushBack(Move(copy));
+            }
+
+            for (const LevelEntityLevel& row : level.entityLevels) {
+                LevelEntityLevel copy(entities.GetAllocator());
+                copy.entity = row.entity;
+                if (auto assigned = copy.level.TryAssign(row.level); !assigned) {
+                    return assigned;
+                }
+
+                (void)entities.TryPushBack(Move(copy));
+            }
+
+            types_ = Move(types);
+            subobjects_ = Move(subobjects);
+            soft_ = Move(soft);
+            entities_ = Move(entities);
+            body_ = level.body;
+            codec_ = level.bodyCodec;
+            rawBytes_ = level.bodyRawBytes;
+            objectCount_ = level.objectCount;
+            actorCount_ = level.actorCount;
+        }
+
+        auto written = WriteLevelSaveFields(registry, access, asset, &fields_);
+        written_ = written.IsOk();
+        return written;
+    }
+
+    void Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
+                 ObjectHandle asset) noexcept override {
+        if (!written_) {
+            return;
+        }
+
+        written_ = false;
+        auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
+        auto pointer =
+            borrowed ? borrowed.Value().Get() : Result<LevelAsset*>::Failure(borrowed.Error());
+        if (!pointer) {
+            Log::Error(LogLevelEditing,
+                       "The level fields written for a level copy could not be restored ({Error}); "
+                       "reopen the level package",
+                       ErrorCodeName(pointer.Error()));
+            return;
+        }
+
+        LevelAsset& level = *pointer.Value();
+        level.body = body_;
+        level.bodyCodec = codec_;
+        level.bodyRawBytes = rawBytes_;
+        level.bodyTypes = Move(types_);
+        level.bodySubobjects = Move(subobjects_);
+        level.softReferences = Move(soft_);
+        level.entityLevels = Move(entities_);
+        level.objectCount = objectCount_;
+        level.actorCount = actorCount_;
+        // 실패는 RestoreReferenceArray가 Error 로그로 알린다(패키지를 다시 열어야 한다).
+        (void)RestoreReferenceArray(registry, access, asset, level.assetReferences, hard_.View());
+#if ROCKS_WITH_EDITOR_DATA
+        (void)RestoreReferenceArray(registry, access, asset, level.editorAssetReferences,
+                                    editorOnly_.View());
+#endif
+    }
+
+private:
+    LevelSaveFields fields_;
+    Array<WorldBodyType> types_;
+    Array<WorldBodySubobject> subobjects_;
+    Array<SoftObjectRef<>> soft_;
+    Array<LevelEntityLevel> entities_;
+    Array<ObjectHandle> hard_;
+    Array<ObjectHandle> editorOnly_;
+    BulkDataRef body_{};
+    WorldBodyCodec codec_ = WorldBodyCodec::None;
+    uint64 rawBytes_ = 0;
+    uint32 objectCount_ = 0;
+    uint32 actorCount_ = 0;
+    bool written_ = false;
+};
+
+// 저장 1–5단계다(SaveLevel·SaveLevelCopy 공용 — 오류는 SaveLevel과 같다).
+Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World& world,
+                              ObjectHandle level, AssetId asset, AssetDiagnostic* failure,
+                              PreparedLevelSave& out) noexcept {
+    using Out = void;
+
     if (set.Index() == nullptr || set.Hooks() == nullptr || asset.IsNull()) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                   asset);
@@ -235,7 +390,7 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     }
 
     // 3·4. 본문(Editor 구성).
-    LevelBodyEncodeResult encoded(allocator);
+    LevelBodyEncodeResult& encoded = out.encoded;
     if (auto made = EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(),
                                     world.Access(), level, LevelSaveConfig::Editor, encoded);
         !made) {
@@ -243,7 +398,7 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     }
 
     // 5. 의존 표(2.4절 — 공용 분류, 다른 레벨은 Soft).
-    WorldBodyDependencies dependencies(allocator);
+    WorldBodyDependencies& dependencies = out.dependencies;
     if (auto classified =
             ClassifyWorldBodyDependencies(allocator, set, asset, encoded.softUses.View(),
                                           LevelReferenceRules(), dependencies, failure);
@@ -251,12 +406,12 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         return Result<Out>::Failure(classified.Error());
     }
 
-    LevelSaveResult result;
+    LevelSaveResult& result = out.result;
     result.missingReferences = dependencies.missing;
 
     // entityLevels(4.4절): 다른 Level 값마다 그 Actor가 속한 Level의 레벨 패키지, 상주하지 않으면
     // 이전 행, 둘 다 없으면 경고.
-    Array<LevelEntityLevel> entities(allocator);
+    Array<LevelEntityLevel>& entities = out.entities;
     for (const Guid& entity : encoded.crossLevelEntities) {
         AssetId owner{};
         const ObjectHandle actor = world.FindActorByEntityId(entity);
@@ -332,20 +487,30 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         }
     }
 
-    // 6. LevelAsset에 쓰고 7. 저장한다.
     result.objects = encoded.description.objectCount;
     result.actors = encoded.actorCount;
-    auto body = set.StageBulk(asset, Move(encoded.bytes));
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
+                                  AssetDatabaseLock& lock, World& world, ObjectHandle level,
+                                  AssetId asset, AssetDiagnostic* failure) noexcept {
+    using Out = LevelSaveResult;
+    PreparedLevelSave prepared(allocator);
+    if (auto made = PrepareLevelSave(allocator, set, world, level, asset, failure, prepared);
+        !made) {
+        return Result<Out>::Failure(made.Error());
+    }
+
+    // 6. LevelAsset에 쓰고 7. 저장한다.
+    auto body = set.StageBulk(asset, Move(prepared.encoded.bytes));
     if (!body) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
     }
 
-    LevelSaveFields fields{body.Value(),
-                           &encoded,
-                           dependencies.hard.View(),
-                           dependencies.editorOnly.View(),
-                           dependencies.soft.View(),
-                           entities.View()};
+    LevelSaveFields fields = prepared.Fields(body.Value());
     if (auto written = set.WriteSaveFields(asset, &WriteLevelSaveFields, &fields); !written) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
@@ -354,7 +519,44 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         return Result<Out>::Failure(saved.Error());
     }
 
-    return Result<Out>::Success(result);
+    return Result<Out>::Success(prepared.result);
+}
+
+Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& set, World& world,
+                                      ObjectHandle level, AssetId asset, StringView absolutePath,
+                                      AssetDiagnostic* failure) noexcept {
+    using Out = LevelSaveResult;
+    if (set.Find(asset) == nullptr) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::NotFound, asset);
+    }
+
+    PreparedLevelSave prepared(allocator);
+    if (auto made = PrepareLevelSave(allocator, set, world, level, asset, failure, prepared);
+        !made) {
+        return Result<Out>::Failure(made.Error());
+    }
+
+    // 6. 본문을 저장소에 두고 저장 필드를 사본 쓰기 동안만 쓴다(WriteCopy가 Restore로 되돌린다).
+    auto body = set.StageBulk(asset, Move(prepared.encoded.bytes));
+    if (!body) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
+    }
+
+    LevelCopyFields fields(allocator, prepared.Fields(body.Value()));
+    const Result<void> written = set.WriteCopy(asset, absolutePath, &fields, nullptr, failure);
+    // 본문 bulk는 사본에만 있다 — 떼어 자동 저장마다 메모리가 쌓이지 않게 한다.
+    if (auto removed = set.UnstageBulk(asset, body.Value()); !removed) {
+        Log::Error(LogLevelEditing,
+                   "The staged body of level {Level} could not be removed after its copy was "
+                   "written ({Error})",
+                   asset.value, ErrorCodeName(removed.Error()));
+    }
+
+    if (!written) {
+        return Result<Out>::Failure(written.Error());
+    }
+
+    return Result<Out>::Success(prepared.result);
 }
 
 Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,

@@ -20,6 +20,9 @@ class ScriptRuntime;
 
 namespace detail {
 
+// Tick 계열 hook 종류 수다(Tick·FixedTick·LateTick — 14절 EI3b1d).
+inline constexpr usize ScriptTickHookKinds = 3;
+
 struct ScriptClassRecord;
 
 // 스크립트 필드 하나의 객체 밖 함수표와 그 context다(SR-D9).
@@ -124,6 +127,11 @@ struct ScriptClassRecord {
     // 수명 통로 hook 비트(14절 EI3b1b — 기반 Sparks 사슬 누적): Awake·Enable·Disable·Destroy는 늘,
     // Start·Tick 계열은 사슬이 선언했을 때만.
     uint32 lifecycleHooks = 0;
+    // `@tick` 값(14절 EI3b1d)이다: Tick·FixedTick·LateTick 순으로 hook 종류마다 기반 사슬부터
+    // 값마다 파생 지정이 이긴 것(kind·function은 쓰지 않는다)과, 그것을 모은 클래스 Tick
+    // 기본값이다.
+    sparks::BytecodeHook tickHooks[ScriptTickHookKinds] = {};
+    ExternalTickDefaults tickDefaults{};
     String name;
     String toolName;
     Array<FieldSchema> fields;

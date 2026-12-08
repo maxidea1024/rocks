@@ -460,6 +460,38 @@ TEST(ObjectRecord_WeakReferenceNumbers) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 바인딩 기록 읽기: RecordList가 아닌 wire는 InvalidArgument, 빈 목록은 항목 0개, 잘린 목록·바인딩
+// 기록 schema가 아닌 항목은 CorruptData다(항목을 읽는 경우는 PrefabEditor 수집 Event 시험이 본다).
+TEST(ObjectRecord_ReadEventBindingsRejectsMalformed) {
+    SystemAllocator allocator;
+    {
+        Array<RecordEventBinding> bindings(allocator);
+        const uint8 empty[] = {0, 0, 0, 0};
+        auto wrongWire = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::U32),
+                                                 Span<const uint8>(empty), bindings);
+        REQUIRE(!wrongWire);
+        CHECK(wrongWire.Error() == ErrorCode::InvalidArgument);
+        REQUIRE(ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                        Span<const uint8>(empty), bindings));
+        CHECK(bindings.IsEmpty());
+        // 항목 하나라면서 내용이 없다.
+        const uint8 truncated[] = {1, 0, 0, 0};
+        auto cut = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                           Span<const uint8>(truncated), bindings);
+        REQUIRE(!cut);
+        CHECK(cut.Error() == ErrorCode::CorruptData);
+        // 남는 byte가 있는 빈 목록이다.
+        const uint8 trailing[] = {0, 0, 0, 0, 7};
+        auto extra = ReadRecordEventBindings(allocator, static_cast<uint32>(WireType::RecordList),
+                                             Span<const uint8>(trailing), bindings);
+        REQUIRE(!extra);
+        CHECK(extra.Error() == ErrorCode::CorruptData);
+        CHECK(bindings.IsEmpty());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 단위 조회: 최상위·struct 멤버(중첩 Record)를 찾고, 없는 단계는 found 거짓, 중간이 Record가 아니면
 // TypeMismatch, 빈 경로 InvalidArgument. Set·Map payload는 삽입 순서 항목으로 잘리고(key byte =
 // PathKey 정규형), struct 값 Map은 Unsupported, Set·Map이 아닌 wire는 InvalidArgument, 잘린
@@ -559,6 +591,51 @@ TEST(ObjectRecord_FindNestedAndKeyedEntries) {
     }
 
     CHECK(types.Shutdown());
+}
+
+// 단위 색인(13.7.1절): 한 번 연 Record에서 단위를 여러 번 찾고, 같은 중첩 Record의 형제 멤버는 연
+// reader를 다시 쓴다(연 수로 확인). 결과는 FindRecordUnit과 같다. 빈 record는 "모두 없음", Open
+// 전 찾기는 InvalidArgument다(FindRecordUnit의 빈 byte는 CorruptData).
+TEST(RecordUnitIndex_ReusesOpenedReaders) {
+    SystemAllocator allocator;
+    {
+        const Array<uint8> record = NestedRecord(allocator);
+        RecordUnitIndex index(allocator);
+        RecordUnit unit;
+        bool found = false;
+        const Guid first[] = {FieldRecord, EntityMember};
+        CHECK(index.Find(first, unit, found).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(index.Open(record.View()));
+        CHECK(index.OpenedReaders() == 1);
+        const Guid sibling[] = {FieldRecord, OtherMember};
+        const Guid deep[] = {FieldDeep, DeepMember, EntityMember};
+        const Guid missing[] = {FieldRecord, FieldSoft};
+        const Span<const Guid> paths[] = {first, sibling, deep, first};
+        const usize opened[] = {2, 2, 4, 5};
+        for (usize step = 0; step < 4; ++step) {
+            REQUIRE(index.Find(paths[step], unit, found));
+            CHECK(found);
+            CHECK(index.OpenedReaders() == opened[step]);
+            RecordUnit expected;
+            bool expectedFound = false;
+            REQUIRE(FindRecordUnit(allocator, record.View(), paths[step], expected, expectedFound));
+            CHECK(expectedFound);
+            CHECK(unit.wireType == expected.wireType);
+            CHECK(unit.payload.Data() == expected.payload.Data() &&
+                  unit.payload.Size() == expected.payload.Size());
+        }
+
+        REQUIRE(index.Find(missing, unit, found));
+        CHECK(!found);
+        const Guid notRecord[] = {FieldText, EntityMember};
+        CHECK(index.Find(notRecord, unit, found).Error() == ErrorCode::TypeMismatch);
+        REQUIRE(index.Open({}));
+        REQUIRE(index.Find(first, unit, found));
+        CHECK(!found);
+        CHECK(FindRecordUnit(allocator, {}, first, unit, found).Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
 }
 
 // struct Guid 멤버 다시 쓰기: 필드 Record·Record 목록 항목·Optional 안·Map 값·InstancedStruct 배열

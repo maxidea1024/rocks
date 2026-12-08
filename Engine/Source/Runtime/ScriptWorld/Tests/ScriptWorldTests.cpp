@@ -123,6 +123,22 @@ class Spinner : ScriptableComponent {
 class Rig : Actor {
     let Part = Spinner();
 }
+
+class Pacer : ScriptableComponent {
+    @tick(Phase: PreRender)
+    on Tick() {
+    }
+}
+
+class PacedRig : Actor {
+    let Part = Pacer();
+    var Ticks: int = 0;
+
+    @tick(Phase: PostPhysics, Interval: 0.05, Priority: 3)
+    on Tick() {
+        Ticks = Ticks + 1;
+    }
+}
 )";
 
 constexpr TypeId MoverType{0, 0x701};
@@ -136,6 +152,9 @@ constexpr Guid WaitDelayId{0, 0x715};
 constexpr Guid SpinnerTraceId{0, 0x721};
 constexpr Guid SpinnerTicksId{0, 0x722};
 constexpr Guid PartId{0, 0x731};
+constexpr TypeId PacedRigType{0, 0x705};
+constexpr Guid PacedTicksId{0, 0x741};
+constexpr Guid PacedPartId{0, 0x742};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Mover", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
@@ -148,7 +167,11 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Mover.WaitDelay", "id": "00000000000000000000000000000715", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Trace", "id": "00000000000000000000000000000721", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Spinner.Ticks", "id": "00000000000000000000000000000722", "aliases": [], "retired": false },
-{ "kind": "subobject", "name": "Game/Main.Rig.Part", "id": "00000000000000000000000000000731", "aliases": [], "retired": false }
+{ "kind": "subobject", "name": "Game/Main.Rig.Part", "id": "00000000000000000000000000000731", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Pacer", "id": "00000000000000000000000000000704", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.PacedRig", "id": "00000000000000000000000000000705", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.PacedRig.Ticks", "id": "00000000000000000000000000000741", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.PacedRig.Part", "id": "00000000000000000000000000000742", "aliases": [], "retired": false }
 ] })json";
 
 // Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
@@ -421,7 +444,7 @@ TEST(ScriptWorld_HookOrder) {
     REQUIRE(world.Initialize());
     REQUIRE(fixture.session.Runtime() != nullptr);
     CHECK(fixture.session.BoundWorld() == &world);
-    CHECK(fixture.session.Runtime()->ClassCount() == 3);
+    CHECK(fixture.session.Runtime()->ClassCount() == 5);
     REQUIRE(world.BeginPlay());
     auto actor = world.SpawnActor(MoverType);
     REQUIRE(actor);
@@ -676,7 +699,7 @@ TEST(ScriptWorld_InitializeFailureRebinds) {
     REQUIRE(fixture.world);
     REQUIRE(fixture.world->Initialize());
     CHECK(fixture.session.BoundWorld() == fixture.world.Get());
-    CHECK(fixture.session.Runtime()->ClassCount() == 3);
+    CHECK(fixture.session.Runtime()->ClassCount() == 5);
 }
 
 // 편집 World에는 서비스가 없다(session을 묶지 않는다).
@@ -736,6 +759,42 @@ TEST(ScriptWorld_VmFramePerWorldFrame) {
     REQUIRE(fixture.Tick());
     REQUIRE(fixture.Tick());
     CHECK(fixture.VmFrame() == start + 4);
+}
+
+// `@tick`(EI3b1d): Sparks Actor는 그 단계·간격·순서로 돌고, Sparks 소유 component(선언 subobject)도
+// 자기 클래스 기본값의 단계를 받는다.
+TEST(ScriptWorld_TickAttributeDefaults) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto rig = world.SpawnActor(PacedRigType);
+    REQUIRE(rig);
+    FieldValue part(fixture.allocator);
+    const PathStep step{PacedPartId};
+    REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
+                     PropertyPath{Span<const PathStep>(&step, 1)}, part));
+    REQUIRE(!part.reference.IsNull());
+    REQUIRE(fixture.Tick()); // Tick 등록은 Start 뒤다
+    auto rigPhase = world.GetTickEffectivePhase(TickPoint{rig.Value(), TickHook::Update});
+    REQUIRE(rigPhase);
+    CHECK(rigPhase.Value() == TickPhase::PostPhysics);
+    auto partPhase = world.GetTickEffectivePhase(TickPoint{part.reference, TickHook::Update});
+    REQUIRE(partPhase);
+    CHECK(partPhase.Value() == TickPhase::PreRender);
+    // 0.05초 간격은 1/60초 프레임 여섯 개(0.1초)에서 매 프레임보다 적게 돈다.
+    constexpr int frames = 6;
+    for (int frame = 0; frame < frames; ++frame) {
+        REQUIRE(fixture.Tick());
+    }
+
+    FieldValue ticks(fixture.allocator);
+    const PathStep ticksStep{PacedTicksId};
+    REQUIRE(PathRead(world.Objects(), world.Access(), rig.Value(),
+                     PropertyPath{Span<const PathStep>(&ticksStep, 1)}, ticks));
+    CHECK(ticks.signedInteger >= 1 && ticks.signedInteger < frames - 1);
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_world_tests_file

@@ -1,0 +1,124 @@
+// 반사 capture 합성이다(Docs/Design/Renderer 30.3절 RS7b3 — UE 5.8 ReflectionEnvironmentComposite.ush
+// CompositeReflectionCapturesAndSkylightTWS의 동적 sky light·정적 조명 없음 갈래, ReflectionEnvironmentShared.ush
+// GetLookupVectorForSphereCapture·GetLookupVectorForBoxCapture, Common.ush ComputeDistanceFromBoxToPoint). CPU 참조는
+// Renderer/ReflectionCapture.h다. DirectLighting.rsh 뒤에 include한다(광원 데이터·grid·셀 번호를 같이 쓴다). 자원
+// 이름은 include 앞 매크로다:
+//   REFLECTION_CAPTURES_CUBE_ARRAY·REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER(capture cube array — trilinear clamp).
+// capture 데이터는 광원 데이터 버퍼의 reflectionCaptureParameters.z부터 capture마다 float4 7개, 셀 목록은 grid의 두째
+// 머리 벌(가상 셀 셀 수 + 셀)이다.
+#ifndef ROCKS_REFLECTION_CAPTURES_RSH
+#define ROCKS_REFLECTION_CAPTURES_RSH
+
+#if !defined(REFLECTION_CAPTURES_CUBE_ARRAY) || !defined(REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER)
+#error "ReflectionCaptures.rsh needs REFLECTION_CAPTURES_CUBE_ARRAY and REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER"
+#endif
+
+// capture 데이터 float4 수와 합성을 끝내는 남은 알파(UE 0.001)다.
+static const uint ReflectionCaptureDataFloat4s = 7u;
+static const float ReflectionCaptureMinAlpha = 0.001;
+// sphere fade(x = saturate(2.5 d − 1.5))와 box fade(smoothstep(0, 0.7 t, 거리), 상자를 ½t 줄임)의 계수다.
+static const float ReflectionCaptureSphereFadeScale = 2.5;
+static const float ReflectionCaptureSphereFadeBias = 1.5;
+static const float ReflectionCaptureBoxFadeScale = 0.7;
+static const float ReflectionCaptureBoxShrinkScale = 0.5;
+// mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2 — SkyLighting.rsh와 같다)이다.
+static const float ReflectionCaptureRoughestMip = 1.0;
+static const float ReflectionCaptureRoughnessMipScale = 1.2;
+static const float ReflectionCaptureMinRoughness = 0.001;
+
+// UE ComputeDistanceFromBoxToPoint다(맨해튼 거리 — UE 그대로).
+float ReflectionCaptureBoxDistance(float3 mins, float3 maxs, float3 position) {
+    // 성분마다 범위 밖 거리(안이면 0 — UE select(InPoint < Mins, abs(InPoint − Mins), 0)과 같은 값)다.
+    const float3 toMin = max(mins - position, float3(0.0, 0.0, 0.0));
+    const float3 toMax = max(position - maxs, float3(0.0, 0.0, 0.0));
+    return dot(toMin, float3(1.0, 1.0, 1.0)) + dot(toMax, float3(1.0, 1.0, 1.0));
+}
+
+// capture 하나의 합성 기여(rgb)와 남은 알파 갱신이다. P·captureCenter는 translated world다.
+void ReflectionCaptureAccumulate(uint captureIndex, float3 P, float3 R, float mip, inout float3 result,
+                                 inout float alpha) {
+    const uint base = reflectionCaptureParameters.z + captureIndex * ReflectionCaptureDataFloat4s;
+    const float4 centerAndRadius = DIRECT_LIGHTING_LIGHT_DATA[base];
+    const float4 properties = DIRECT_LIGHTING_LIGHT_DATA[base + 1u];
+    const float3 toPoint = P - centerAndRadius.xyz;
+    const float pointDistance = length(toPoint);
+    const float radius = centerAndRadius.w;
+    if (!(pointDistance < radius)) {
+        return;
+    }
+
+    const float3 captureOffset = DIRECT_LIGHTING_LIGHT_DATA[base + 6u].xyz;
+    float distanceAlpha = 0.0;
+    float3 lookup = R;
+    if (properties.z > 0.5) {
+        // UE GetLookupVectorForBoxCapture(NormalAdjust 0)다.
+        const float3 row0 = DIRECT_LIGHTING_LIGHT_DATA[base + 2u].xyz;
+        const float3 row1 = DIRECT_LIGHTING_LIGHT_DATA[base + 3u].xyz;
+        const float3 row2 = DIRECT_LIGHTING_LIGHT_DATA[base + 4u].xyz;
+        const float4 scales = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
+        const float3 localStart = toPoint.x * row0 + toPoint.y * row1 + toPoint.z * row2;
+        const float3 localRay = R.x * row0 + R.y * row1 + R.z * row2;
+        const float3 inverse = rcp(localRay);
+        const float3 first = inverse * (-1.0 - localStart);
+        const float3 second = inverse * (1.0 - localStart);
+        const float3 furthest = max(first, second);
+        const float intersection = min(furthest.x, min(furthest.y, furthest.z));
+        lookup = P + intersection * R - (centerAndRadius.xyz + captureOffset);
+        const float3 extent = scales.xyz - ReflectionCaptureBoxShrinkScale * scales.w;
+        const float boxDistance = ReflectionCaptureBoxDistance(-extent, extent, localStart * scales.xyz);
+        const float width = ReflectionCaptureBoxFadeScale * scales.w;
+        distanceAlpha = width > 0.0 ? 1.0 - smoothstep(0.0, width, boxDistance) : (boxDistance > 0.0 ? 0.0 : 1.0);
+    } else {
+        // UE GetLookupVectorForSphereCapture다.
+        const float b = dot(R, toPoint);
+        const float c = dot(toPoint, toPoint) - radius * radius;
+        const float determinant = b * b - c;
+        if (determinant >= 0.0) {
+            const float farIntersection = sqrt(determinant) - b;
+            lookup = toPoint + farIntersection * R - captureOffset;
+            const float x = saturate(ReflectionCaptureSphereFadeScale * saturate(pointDistance / radius) -
+                                     ReflectionCaptureSphereFadeBias);
+            distanceAlpha = 1.0 - x * x * (3.0 - 2.0 * x);
+        }
+    }
+
+    const float4 captured = REFLECTION_CAPTURES_CUBE_ARRAY.SampleLevel(
+        REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER, float4(lookup, properties.y), mip);
+    result += captured.rgb * (distanceAlpha * properties.x * alpha);
+    alpha *= 1.0 - captured.a * distanceAlpha;
+}
+
+// capture 합성 + 남은 알파 × sky 반사다(UE CompositeReflectionCapturesAndSkylightTWS — capture 몫의
+// PrecomputedIndirectSpecularColorScale은 1). P는 translated world, R은 반사 방향, startAlpha는 시작 알파(Forward 1,
+// Deferred specular occlusion), skyReflection은 sky light 반사(× skyLightColor — 없으면 0)다. capture가 없는 view
+// (capture face view 포함)는 startAlpha × skyReflection이다.
+float3 ReflectionCaptureComposite(float3 P, float3 R, float roughness, float startAlpha, float3 skyReflection,
+                                  float4 svPosition, float viewDepth) {
+    float3 result = float3(0.0, 0.0, 0.0);
+    float alpha = startAlpha;
+    const uint captureCount = reflectionCaptureParameters.y;
+    if (captureCount > 0u) {
+        const float levelFrom1x1 = ReflectionCaptureRoughestMip -
+                                   ReflectionCaptureRoughnessMipScale * log2(max(roughness, ReflectionCaptureMinRoughness));
+        const float mip = float(reflectionCaptureParameters.w) - 1.0 - levelFrom1x1;
+        const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
+        const uint headerCell = cellCount + ForwardLightGridCell(svPosition, viewDepth);
+        const uint start = DIRECT_LIGHTING_LIGHT_GRID[headerCell * ForwardLightGridHeaderUints];
+        const uint packed = DIRECT_LIGHTING_LIGHT_GRID[headerCell * ForwardLightGridHeaderUints + 1u];
+        if ((packed & ForwardLightGridOverflowBit) != 0u) {
+            // 넘친 셀은 capture 전체를 정렬 순서로 본다(광원과 같은 보수 대체).
+            for (uint capture = 0u; capture < captureCount && alpha >= ReflectionCaptureMinAlpha; ++capture) {
+                ReflectionCaptureAccumulate(capture, P, R, mip, result, alpha);
+            }
+        } else {
+            const uint listBase = 2u * cellCount * ForwardLightGridHeaderUints + start;
+            for (uint entry = 0u; entry < packed && alpha >= ReflectionCaptureMinAlpha; ++entry) {
+                ReflectionCaptureAccumulate(DIRECT_LIGHTING_LIGHT_GRID[listBase + entry], P, R, mip, result, alpha);
+            }
+        }
+    }
+
+    return result + alpha * skyReflection;
+}
+
+#endif

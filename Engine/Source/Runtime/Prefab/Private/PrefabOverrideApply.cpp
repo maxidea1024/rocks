@@ -65,31 +65,8 @@ bool FindTypeVersion(Span<const PrefabTypeVersion> versions, const Guid& type,
     return true;
 }
 
-// key 단위 Map의 값 종류인지다(13.6.1절 — Registry 없이 wire에서 FieldValue를 만든다).
-bool KeyedMapValueKind(ValueKind kind) noexcept {
-    switch (kind) {
-    case ValueKind::Bool:
-    case ValueKind::UInt8:
-    case ValueKind::UInt16:
-    case ValueKind::UInt32:
-    case ValueKind::UInt64:
-    case ValueKind::Int8:
-    case ValueKind::Int16:
-    case ValueKind::Int32:
-    case ValueKind::Int64:
-    case ValueKind::Enum:
-    case ValueKind::Float32:
-    case ValueKind::Float64:
-    case ValueKind::Guid:
-    case ValueKind::AssetId:
-    case ValueKind::Utf8String:
-        return true;
-    default:
-        return false;
-    }
-}
-
-// Map 값 payload(KeyedMapValueKind 종류의 정규형)를 out으로 읽는다. 정규형이 아니면 CorruptData.
+// Map 값 payload(IsPrefabKeyedMapValueKind 종류의 정규형)를 out으로 읽는다. 정규형이 아니면
+// CorruptData.
 Result<void> ReadMapValue(const ValueType& type, Span<const uint8> payload,
                           FieldValue& out) noexcept {
     out.kind = type.kind;
@@ -340,29 +317,7 @@ void OverrideApply::LogLocalIssues(AssetId asset) const noexcept {
         return;
     }
 
-    // 종류·코드마다 한 줄(개수와 첫 노드)이다. 진단 수는 항목 수 이하라 두 겹 훑기로 충분하다.
-    for (usize index = 0; index < local_.Size(); ++index) {
-        const PrefabOverrideIssue& issue = local_[index];
-        bool seen = false;
-        for (usize earlier = 0; earlier < index && !seen; ++earlier) {
-            seen = local_[earlier].code == issue.code && local_[earlier].kind == issue.kind;
-        }
-
-        if (seen) {
-            continue;
-        }
-
-        usize count = 0;
-        for (usize later = index; later < local_.Size(); ++later) {
-            count += local_[later].code == issue.code && local_[later].kind == issue.kind ? 1 : 0;
-        }
-
-        Log::Warning(LogPrefabOverride,
-                     "Prefab {Prefab} override: {Count} entries of kind {Kind} reported {Code} "
-                     "(first node {NodeHigh}:{NodeLow})",
-                     asset.value, count, static_cast<uint32>(issue.kind),
-                     AssetDiagnosticName(issue.code), issue.node.high, issue.node.low);
-    }
+    LogPrefabOverrideIssues(asset, local_.View());
 }
 
 Guid OverrideApply::NodeGuid(usize node) const noexcept {
@@ -442,6 +397,12 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
 
     if (auto recorded = ApplyAddedRecords(transaction); !recorded) {
         return recorded;
+    }
+
+    if (!set.values.IsEmpty()) {
+        if (auto collected = CollectTopRoots(transaction); !collected) {
+            return collected;
+        }
     }
 
     for (uint32 index = 0; index < set.values.Size(); ++index) {
@@ -889,55 +850,55 @@ Result<ObjectHandle> OverrideApply::Target(ConstructionContext& transaction, uin
     return Result<ObjectHandle>::Success(target);
 }
 
-Result<bool> OverrideApply::SpawnOwnedUnit(ConstructionContext& transaction, ObjectHandle node,
-                                           Span<const Guid> path) noexcept {
+bool OverrideApply::SpawnOwnedUnit(ObjectHandle node, Span<const Guid> path) const noexcept {
     if (path[0] == entityGuidField_) {
-        return Result<bool>::Success(true);
+        return true;
     }
 
     if (!(path[0] == relativeTransformField_) && !(path[0] == attachParentField_)) {
-        return Result<bool>::Success(false);
+        return false;
     }
 
-    // 최상위 root = 인스턴스 Actor의 root component 중 부착 부모가 없는 것(Prefab 12.6절 — 원형
-    // 안 부착은 원형 안 부모라 부모가 없으면 구간 밖이다). Actor root 모음은 인스턴스마다 처음
-    // 필요할 때 한 번 만든다(항목 수와 노드 수의 곱이 되지 않게).
-    // 추가 노드도 본다(추가 루트 Actor의 root도 spawn이 배치한다 — P4-D10).
-    if (!rootsReady_) {
-        const Span<const ObjectHandle> groups[] = {nodes_, added_.View()};
-        for (const Span<const ObjectHandle> group : groups) {
-            for (const ObjectHandle candidate : group) {
-                if (candidate.IsNull()) {
-                    continue;
-                }
+    return roots_.Contains(node);
+}
 
-                auto actor = transaction.Get<Actor>(candidate);
-                if (!actor || actor.Value()->RootComponent().IsNull()) {
-                    continue;
-                }
+Result<void> OverrideApply::CollectTopRoots(ConstructionContext& transaction) noexcept {
+    // 최상위 root = 인스턴스 Actor의 root component 중 원형 상태(값 항목 적용 전 staged)에서 부착
+    // 부모가 없는 것(Prefab 12.6절·13.6.1절 — 원형 안 부착은 원형 안 부모라 부모가 없으면 구간
+    // 밖이다). 항목이 부착을 바꿔도 판정은 그대로다(수집 13.7.1절과 같은 원형 기준 — 항목 순서와
+    // 무관). 추가 노드도 본다(추가 루트 Actor의 root도 spawn이 배치한다 — P4-D10).
+    const Span<const ObjectHandle> groups[] = {nodes_, added_.View()};
+    for (const Span<const ObjectHandle> group : groups) {
+        for (const ObjectHandle candidate : group) {
+            if (candidate.IsNull()) {
+                continue;
+            }
 
-                if (auto added = roots_.Add(actor.Value()->RootComponent()); !added) {
-                    return Result<bool>::Failure(added.Error());
-                }
+            auto actor = transaction.Get<Actor>(candidate);
+            if (!actor || actor.Value()->RootComponent().IsNull()) {
+                continue;
+            }
+
+            const ObjectHandle root = actor.Value()->RootComponent();
+            const PathStep step{attachParentField_};
+            FieldValue parent(allocator_);
+            if (auto read = PathRead(registry_, access_, PathTarget::Staged(transaction, root),
+                                     PropertyPath{Span<const PathStep>(&step, 1)}, parent);
+                !read) {
+                return read;
+            }
+
+            if (!parent.reference.IsNull()) {
+                continue;
+            }
+
+            if (auto added = roots_.Add(root); !added) {
+                return Result<void>::Failure(added.Error());
             }
         }
-
-        rootsReady_ = true;
     }
 
-    if (!roots_.Contains(node)) {
-        return Result<bool>::Success(false);
-    }
-
-    const PathStep step{attachParentField_};
-    FieldValue parent(allocator_);
-    if (auto read = PathRead(registry_, access_, PathTarget::Staged(transaction, node),
-                             PropertyPath{Span<const PathStep>(&step, 1)}, parent);
-        !read) {
-        return Result<bool>::Failure(read.Error());
-    }
-
-    return Result<bool>::Success(parent.reference.IsNull());
+    return Result<void>::Success();
 }
 
 Result<ObjectHandle> OverrideApply::ResolveReference(uint32 wire, bool, void* user) noexcept {
@@ -974,12 +935,7 @@ Result<void> OverrideApply::ApplyValue(ConstructionContext& transaction, uint32 
         return Result<void>::Success();
     }
 
-    auto owned = SpawnOwnedUnit(transaction, target.Value(), value.path.View());
-    if (!owned) {
-        return Result<void>::Failure(owned.Error());
-    }
-
-    if (owned.Value()) {
+    if (SpawnOwnedUnit(target.Value(), value.path.View())) {
         Log::Error(LogPrefabOverride,
                    "Prefab override value entry {Entry} writes a unit that spawn decides", index);
         return Reject(ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabOverridePathInvalid);
@@ -1104,8 +1060,7 @@ Result<void> OverrideApply::ApplyKey(ConstructionContext& transaction, uint32 in
 
     const FieldSchema& field = *chain.fields[chain.count - 1];
     const bool set = field.value.kind == ValueKind::Set;
-    const bool map = field.value.kind == ValueKind::Map && KeyedMapValueKind(field.element.kind);
-    if (!set && !map) {
+    if (!IsPrefabKeyField(field)) {
         return rejectKey();
     }
 

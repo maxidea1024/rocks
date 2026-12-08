@@ -290,3 +290,25 @@
     - 관찰자의 비-`InvalidArgument` 오류 로그(다른 World handle — `StaleHandle`).
     - 자리 콜백 수: 보통·pause·Initialized 프레임마다 VM 프레임이 하나씩 오른다. 고정 step 대기의 Start는 그 프레임 `ScriptFixedResume`에서 끝난다.
     - VM 프레임 경계: Start의 `NextTick`은 같은 프레임 재개 단계에서 풀리지 않고 다음 프레임에 풀린다, 짧은 양수 `Delay`도 같다, pause 중에는 프레임이 올라도 `NextTick`이 풀리지 않고 해제 다음 프레임에 풀린다, 미룬 Start(`ScriptInput`)의 `NextFixedTick`은 같은 프레임 첫 고정 step에서 풀린다(World 시험). `BeginFrame` 뒤 같은 프레임 `Advance`는 대기를 풀지 않고 다음 `BeginFrame`·`Advance`에서 푼다(ScriptRuntime 시험). Sparks hook(Awake·Tick 계열)은 대기할 수 없어 그 자리 등록 경로는 Start 손 bytecode로만 닿는다.
+- **EI3b1d 설계(개정 90 — 교차검증 반영):** full의 `@tick(Phase:, Interval:, Priority:)`를 bytecode hook 표에 싣고, 그 클래스의 Tick 설정 기본값으로 엔진 `TickSettings`(phase·`intervalSeconds`·`priority`)에 대응한다(SL 5.1절 표).
+  - **의미 — 클래스 기본값(UE BP 클래스 기본값의 PrimaryActorTick과 같다):** 우선순위는 C++ 생성자 값 < `@tick` < 지연 Spawn 중 호출자가 바꾼 값·C++ `OnAwake` 안 `SetTick*` < 실행 중 `SetTick*`이고, 저장·편집 값(decode)이 `@tick`을 이긴다. 그래서 잠금·충돌 규칙이 없고, 등록·의존 판정·`SetTick*`·`RefreshTicks`가 모두 객체의 `tickSettings` 하나를 출처로 쓴다(hook 비트와 값 출처가 갈리지 않는다).
+  - **언어(SL 3.13절 표 개정):**
+    - `Phase:`는 `on Tick`에만 쓰고 값은 엔진 OnTick 단계와 같은 `PrePhysics`·`PostPhysics`·`PreRender`다. LateUpdate는 `on LateTick`, Physics는 `on FixedTick`이 맡는다. `on FixedTick`·`on LateTick`의 `Phase:`와 다른 값은 S0623이다.
+    - `Interval:`(0 이상)·`Priority:`(int32 범위)는 셋 모두에 쓴다. 단, 엔진 Tick 설정은 객체 하나에 하나라(priority·interval이 모든 hook 공통) **한 객체의 Tick 등록 값은 하나이고 사슬 안에서는 파생이 이긴다**. 한 클래스 사슬의 Tick 계열 hook들이 같은 값(Interval 또는 Priority)에 서로 다른 값을 주면 오류다: 같은 클래스 안이면 컴파일러 S0623(두 번째 attribute 인자), 사슬을 지나면(기반은 다른 모듈일 수 있다) ScriptRuntime 등록이 `InvalidArgument`와 reason이다.
+    - 사슬 규칙: 값마다 기반부터 훑어 나중(파생) 지정이 이긴다(파생이 Interval만 정하면 기반의 Phase는 남는다). 기반의 `on Tick`도 등록이 하나라 파생이 정한 값으로 돈다(UE 상속 기본값과 같다).
+  - **bytecode(형식 13 → 14):** `BytecodeHook`에 `tickFlags`(bit0 Phase·bit1 Interval·bit2 Priority — 쓴 인자), `tickPhase`(`BytecodeTickPhase` PrePhysics 0·PostPhysics 1·PreRender 2), `tickInterval`(double), `tickPriority`(int32)를 더한다. 표지가 0이면 값 칸은 0이어야 한다. 읽기 검증(`BadTable`): Tick 계열 밖 hook의 표지, Tick 밖 hook의 Phase 표지, 정의 밖 표지 비트·phase 값, 유한한 0 이상이 아닌 interval, 표지 없는 값 칸이 0이 아님. 쿡된 Sparks bytecode 산출물은 저장소에 없다(형식 올림에 다시 만들 콘텐츠 없음 — 확인함).
+  - **컴파일러:** hook 항목을 만들 때 그 handler의 `@tick` 인자를 값으로 바꿔 싣는다. 인자 값은 검사와 같은 해석이다(정수·실수 리터럴, 앞의 `-`, 모듈 최상위·import const, 별칭 멤버 const — `TypeChecker::AttributeNumber`가 검사와 값을 함께 낸다). 같은 클래스의 hook 사이 Interval·Priority 다름은 검사가 S0623으로 알린다.
+  - **Core 수명 칸:** `ExternalTickPhase`(PrePhysics·PostPhysics·PreRender)와 `ExternalTickDefaults`(지정 표지 `set` — 비트는 bytecode와 같은 뜻, phase, `intervalSeconds`, priority)를 `RuntimeExternalInstanceOps::tickDefaults`에 싣는다(사슬과 hook을 모은 클래스 하나의 값 — 표지 0이면 지금과 같다).
+  - **ScriptRuntime 등록:** 위 사슬 규칙으로 `tickDefaults`를 만든다. hook 사이 다름은 reason(클래스·값·두 hook)과 `InvalidArgument`로 등록 실패다.
+  - **World(적용 지점):** World 생성 경로가 객체를 공개한 직후, 호출자에게 돌려주기 전·hook 앞에 칸의 지정 값을 객체 `tickSettings`에 쓴다 — `SpawnActorDeferred`(Actor와 선언 subobject), `AddComponent`. Tick의 Phase는 `phase`, Interval·Priority는 `intervalSeconds`·`priority`다. 쓴 결과가 `IsValidTickSettings`를 통과하지 않으면(C++ 설정이 OnTick을 쓰지 않는 객체의 Phase는 그대로 기록되고 판정은 실효 설정이 한다) 그 값을 쓰지 않고 Warning이다. decode로 만드는 경로(Level 로드·그래프 로드·편입)는 쓰지 않는다 — 저장된 값이 이긴다. 편집 World도 같은 생성 경로라 배치할 때 기본값이 들어가 저장된다.
+    - 선언 subobject의 C++ 기본값(`InitSubobjectDefaults`)보다 뒤에 쓴다: 지금 C++ 소유자가 Sparks component를 선언 subobject로 둘 수 없고, Sparks 소유 component의 생성 인자는 ReadOnly인 `tickSettings`를 줄 수 없어 겹치지 않는다.
+    - 함께 쓰는 등록이라 C++ 기반 `OnTick` 계열도 파생이 정한 phase·interval로 돈다(UE BP 기본값과 같은 방향). 엔진 C++ Component가 특정 단계를 전제해 고정하고 싶을 때의 수단(클래스 메타 "Tick 단계 고정")은 필요해질 때 정한다(메모).
+    - 기본값은 생성 시점에 객체 값으로 들어간다(C++ 생성자 값과 같다): 편집 배치·프리팹 template을 저장하면 그때 값이 저장 값이 되고, 뒤에 클래스 `@tick`을 바꿔도 이미 저장된 인스턴스에는 퍼지지 않는다(고치지 않은 인스턴스에 CDO 변경이 퍼지는 UE와 다르다 — 인스턴스별 차이 저장이 생길 때 다시 본다).
+    - 무효 결과 경고는 World·타입마다 한 번이다(같은 타입은 생성마다 같은 결과 — 경고에 기본값과 객체 값의 phase·interval). 쓰기는 setter·통지를 거치지 않는 직접 쓰기다(Tick 등록·관찰자보다 앞인 생성 경로 자리라서).
+    - interval의 첫 실행은 C++ 설정과 같은 TickScheduler 규칙이다(따로 다루지 않는다). reload의 기본값 변경은 이미 만든 객체를 바꾸지 않는다(EI3e가 정한다 — SL 12.3절의 Tick 설정 재등록).
+  - **시험:**
+    - 컴파일러(conformance `Attributes`·Codegen golden): 양성 — 세 인자·const·import const·음수 Priority가 hook 항목에 실린다(golden 덤프). 음성 — `Phase: LateUpdate`, `on FixedTick`·`on LateTick`의 Phase, int32 밖 Priority, 같은 클래스 hook 사이 Interval 다름 S0623(인자 없음·두 번 쓰기·음수 Interval은 기존 음성 유지).
+    - bytecode: 왕복(값 보존), 읽기 거부(Tick 밖 hook 표지, Tick 밖 Phase, 음수·비유한 interval, 정의 밖 비트·phase, 표지 없는 값).
+    - ScriptRuntime: 사슬 파생 우선(기반 Phase + 파생 Interval), 기반만 지정해도 파생 클래스 칸에 실림, 사슬 hook 사이 다름 등록 거부(reason).
+    - World(손 함수표 칸): Spawn·AddComponent·선언 subobject에 기본값이 쓰임, 지연 Spawn 중 호출자 `SetTick*`가 이김(쓰기는 공개 직후 — 호출자 앞), decode한 객체는 저장 값 유지, 무효 결과는 Warning·안 씀, 덮은 phase로 의존 선언 판정·`GetTickEffectivePhase`, 실행 중 `SetTick*` 뒤 `RefreshTicks`에도 값 유지.
+    - ScriptWorld 통합: Sparks `@tick(Phase: PostPhysics, Interval: …) on Tick`이 그 단계·간격으로 돈다.
