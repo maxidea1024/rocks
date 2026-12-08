@@ -5,7 +5,8 @@
 #include <World/WorldLog.h>
 
 // 레벨 배치 기록(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절)이다: Level::placements의 원소
-// 타입별 hook 표, 편입 뒤 펼치기, 저장 직전 다시 만들기.
+// 타입별 hook 표, 편입 뒤 펼치기, 저장 직전 다시 만들기. 배치 hook이 도는 동안에는 배치 API를
+// 모두 Busy로 막는다(표·원소 위치·hook 수명이 호출 사이에 바뀌지 않게).
 namespace rocks {
 
 namespace level_placements {
@@ -35,6 +36,22 @@ Result<void> InsertSorted(Array<TypeId>& types, const TypeId& type) noexcept {
     return types.TryInsert(type, at);
 }
 
+// 배치 hook 실행 구간 표지다(깊이가 0이 아니면 배치 API가 Busy).
+struct HookDepthScope {
+    explicit HookDepthScope(uint32& value) noexcept : depth(value) {
+        ++depth;
+    }
+
+    ~HookDepthScope() {
+        --depth;
+    }
+
+    HookDepthScope(const HookDepthScope&) = delete;
+    HookDepthScope& operator=(const HookDepthScope&) = delete;
+
+    uint32& depth;
+};
+
 } // namespace level_placements
 
 Result<Guid> World::GetLevelInstanceGuid(ObjectHandle level) const noexcept {
@@ -61,6 +78,15 @@ Result<void> World::CheckPlacementLevel(ObjectHandle level) const noexcept {
 
 Result<void> World::SetLevelPlacements(ObjectHandle level,
                                        Array<InstancedStruct<>>&& placements) noexcept {
+    if (placementHookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return AssignLevelPlacements(level, Move(placements));
+}
+
+Result<void> World::AssignLevelPlacements(ObjectHandle level,
+                                          Array<InstancedStruct<>>&& placements) noexcept {
     if (auto checked = CheckPlacementLevel(level); !checked) {
         return checked;
     }
@@ -69,20 +95,52 @@ Result<void> World::SetLevelPlacements(ObjectHandle level,
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 원소는 참조를 담지 않는다: 직접 대입은 Registry 참조 기록(GC 간선·클러스터)을 지나지 않는다.
     for (const InstancedStruct<>& element : placements) {
-        if (element.IsEmpty()) {
+        if (element.IsEmpty() || element.View().ContainsStrongReference() ||
+            element.View().ContainsWeakReference()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    // 변경 통지·dirty 없이 바꾼다(배치 기록은 펼친 인스턴스 상태의 사본 — 14.7절).
-    return With<Level>(level, [&](Level& owner) noexcept { owner.placements_ = Move(placements); });
+    // Level 배열의 allocator(Registry 객체 allocator)로 복제해 바꾼다 — 호출자 allocator가 Level
+    // 수명과 GC 메모리 집계에 끼지 않게. 변경 통지·dirty는 내지 않는다(배치 기록은 펼친 인스턴스
+    // 상태의 사본 — 14.7절). 복제 실패면 Level은 그대로다.
+    auto replaced = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+        Allocator& target = owner.placements_.GetAllocator();
+        Array<InstancedStruct<>> copy(target);
+        if (auto reserved = copy.TryReserve(placements.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const InstancedStruct<>& element : placements) {
+            auto cloned = element.TryClone(target);
+            if (!cloned) {
+                return Result<void>::Failure(cloned.Error());
+            }
+
+            (void)copy.TryPushBack(Move(cloned.Value()));
+        }
+
+        owner.placements_ = Move(copy);
+        return Result<void>::Success();
+    });
+    if (!replaced) {
+        return replaced;
+    }
+
+    placements.Clear();
+    return Result<void>::Success();
 }
 
 Result<void> World::BindLevelPlacementHooks(TypeId elementType,
                                             const LevelPlacementHooks& hooks) noexcept {
     if (state_ == WorldState::TearingDown || state_ == WorldState::Destroyed) {
         return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (placementHookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     if (elementType == TypeId{} || hooks.spawn == nullptr) {
@@ -103,6 +161,10 @@ Result<void> World::BindLevelPlacementHooks(TypeId elementType,
 }
 
 Result<void> World::UnbindLevelPlacementHooks(TypeId elementType) noexcept {
+    if (placementHookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     for (usize index = 0; index < placementHooks_.Size(); ++index) {
         if (placementHooks_[index].type == elementType) {
             return placementHooks_.TryRemoveAt(index);
@@ -113,11 +175,16 @@ Result<void> World::UnbindLevelPlacementHooks(TypeId elementType) noexcept {
 }
 
 Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
+    if (placementHookDepth_ != 0) {
+        return Result<uint32>::Failure(ErrorCode::Busy);
+    }
+
     if (auto checked = CheckPlacementLevel(level); !checked) {
         return Result<uint32>::Failure(checked.Error());
     }
 
-    // 원소 타입을 먼저 읽는다(hook이 Level을 빌리고 World 구조를 바꾼다).
+    // 원소 타입을 먼저 읽는다(hook이 Level을 빌리고 World 구조를 바꾼다 — 배치 기록은 hook 동안
+    // 바뀌지 않는다).
     Array<TypeId> types(allocator_);
     auto read = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
         if (auto reserved = types.TryReserve(owner.placements_.Size()); !reserved) {
@@ -138,54 +205,61 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
         return Result<uint32>::Success(0);
     }
 
-    // hook이 묶음을 풀 수 있으므로 표 사본으로 돈다.
-    Array<PlacementHookEntry> hooks(allocator_);
     Array<uint8> handled(allocator_);
     Array<uint32> elements(allocator_);
-    if (!hooks.TryReserve(placementHooks_.Size()) || !handled.TryResize(types.Size()) ||
-        !elements.TryReserve(types.Size())) {
+    if (!handled.TryResize(types.Size()) || !elements.TryReserve(types.Size())) {
         return Result<uint32>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (const PlacementHookEntry& entry : placementHooks_) {
-        (void)hooks.TryPushBack(entry);
     }
 
     LogContextScope context("World", Name());
     usize failed = 0;
-    for (const PlacementHookEntry& entry : hooks) {
-        elements.Clear();
-        for (usize index = 0; index < types.Size(); ++index) {
-            if (types[index] == entry.type) {
-                (void)elements.TryPushBack(static_cast<uint32>(index));
-                handled[index] = 1;
+    {
+        // 표는 hook 동안 바뀌지 않는다(Bind·Unbind가 Busy).
+        level_placements::HookDepthScope depth(placementHookDepth_);
+        for (const PlacementHookEntry& entry : placementHooks_) {
+            elements.Clear();
+            for (usize index = 0; index < types.Size(); ++index) {
+                if (types[index] == entry.type) {
+                    (void)elements.TryPushBack(static_cast<uint32>(index));
+                    handled[index] = 1;
+                }
             }
-        }
 
-        if (elements.IsEmpty()) {
-            continue;
-        }
+            if (elements.IsEmpty()) {
+                continue;
+            }
 
-        auto spawned = entry.hooks.spawn(*this, level, elements.View(), entry.hooks.user);
-        if (!spawned) {
-            Log::Error(LogWorld,
-                       "Level slot {Level} placements of type {Type} could not be expanded "
-                       "({Count} placements): {Error}",
-                       level.slot, entry.type, elements.Size(), spawned.Error());
-            failed += elements.Size();
-            continue;
-        }
+            // 앞 hook이 Level을 파괴 요청했으면 남은 원소를 펼치지 않는다.
+            if (auto alive = CheckPlacementLevel(level); !alive) {
+                Log::Warning(LogWorld,
+                             "Level slot {Level} went away while its placements were expanded; "
+                             "{Count} placements of type {Type} are not expanded ({Error})",
+                             level.slot, elements.Size(), entry.type, alive.Error());
+                failed += elements.Size();
+                continue;
+            }
 
-        if (spawned.Value() > elements.Size()) {
-            Log::Error(LogWorld,
-                       "Level placement hook for type {Type} reported {Failed} failures for "
-                       "{Count} placements; counting all as failed",
-                       entry.type, spawned.Value(), elements.Size());
-            failed += elements.Size();
-            continue;
-        }
+            auto spawned = entry.hooks.spawn(*this, level, elements.View(), entry.hooks.user);
+            if (!spawned) {
+                Log::Error(LogWorld,
+                           "Level slot {Level} placements of type {Type} could not be expanded "
+                           "({Count} placements): {Error}",
+                           level.slot, entry.type, elements.Size(), spawned.Error());
+                failed += elements.Size();
+                continue;
+            }
 
-        failed += spawned.Value();
+            if (spawned.Value() > elements.Size()) {
+                Log::Error(LogWorld,
+                           "Level placement hook for type {Type} reported {Failed} failures for "
+                           "{Count} placements; counting all as failed",
+                           entry.type, spawned.Value(), elements.Size());
+                failed += elements.Size();
+                continue;
+            }
+
+            failed += spawned.Value();
+        }
     }
 
     // 묶인 hook이 없는 타입(빈 원소 포함)은 타입마다 경고 하나로 알리고 실패로 센다.
@@ -221,19 +295,21 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
 }
 
 Result<void> World::SyncLevelPlacements(ObjectHandle level) noexcept {
+    if (placementHookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (auto checked = CheckPlacementLevel(level); !checked) {
         return checked;
     }
 
     // sync가 묶인 타입이 없으면 배치 기록은 로드한 값 그대로다.
-    Array<PlacementHookEntry> hooks(allocator_);
+    bool anySync = false;
     for (const PlacementHookEntry& entry : placementHooks_) {
-        if (entry.hooks.sync != nullptr && !hooks.TryPushBack(entry)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
+        anySync = anySync || entry.hooks.sync != nullptr;
     }
 
-    if (hooks.IsEmpty()) {
+    if (!anySync) {
         return Result<void>::Success();
     }
 
@@ -259,7 +335,11 @@ Result<void> World::SyncLevelPlacements(ObjectHandle level) noexcept {
         return listed;
     }
 
-    for (const PlacementHookEntry& entry : hooks) {
+    for (const PlacementHookEntry& entry : placementHooks_) {
+        if (entry.hooks.sync == nullptr) {
+            continue;
+        }
+
         if (auto inserted = level_placements::InsertSorted(types, entry.type); !inserted) {
             return inserted;
         }
@@ -271,63 +351,71 @@ Result<void> World::SyncLevelPlacements(ObjectHandle level) noexcept {
         Log::Warning(LogWorld,
                      "Level slot {Level} has {Count} empty placements; dropping them on sync "
                      "({Code})",
-                     level.slot, emptyElements, DiagLevelPlacementHookMissing);
+                     level.slot, emptyElements, DiagLevelPlacementEmptyDropped);
     }
 
     Array<InstancedStruct<>> out(allocator_);
-    for (const TypeId& type : types) {
-        const PlacementHookEntry* hook = nullptr;
-        for (const PlacementHookEntry& entry : hooks) {
-            if (entry.type == type) {
-                hook = &entry;
-                break;
-            }
-        }
-
-        if (hook != nullptr) {
-            const usize before = out.Size();
-            if (auto synced = hook->hooks.sync(*this, level, out, hook->hooks.user); !synced) {
-                return synced;
-            }
-
-            for (usize index = before; index < out.Size(); ++index) {
-                if (level_placements::ElementType(out[index]) != type) {
-                    Log::Error(LogWorld,
-                               "Level placement sync hook for type {Type} produced an element "
-                               "of another type or an empty element",
-                               type);
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+    {
+        level_placements::HookDepthScope depth(placementHookDepth_);
+        for (const TypeId& type : types) {
+            const PlacementHookEntry* hook = nullptr;
+            for (const PlacementHookEntry& entry : placementHooks_) {
+                if (entry.type == type && entry.hooks.sync != nullptr) {
+                    hook = &entry;
+                    break;
                 }
             }
 
-            continue;
-        }
-
-        // sync 없는 타입은 앞 원소를 그 순서 그대로 옮겨 적는다.
-        auto copied = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
-            for (const InstancedStruct<>& element : owner.placements_) {
-                if (level_placements::ElementType(element) != type) {
-                    continue;
+            if (hook != nullptr) {
+                // 앞 hook이 Level을 파괴 요청했으면 저장할 Level이 없다.
+                if (auto alive = CheckPlacementLevel(level); !alive) {
+                    return alive;
                 }
 
-                auto copy = element.TryClone(*element.GetAllocator());
-                if (!copy) {
-                    return Result<void>::Failure(copy.Error());
+                const usize before = out.Size();
+                if (auto synced = hook->hooks.sync(*this, level, out, hook->hooks.user); !synced) {
+                    return synced;
                 }
 
-                if (auto pushed = out.TryPushBack(Move(copy.Value())); !pushed) {
-                    return pushed;
+                for (usize index = before; index < out.Size(); ++index) {
+                    if (level_placements::ElementType(out[index]) != type) {
+                        Log::Error(LogWorld,
+                                   "Level placement sync hook for type {Type} produced an element "
+                                   "of another type or an empty element",
+                                   type);
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
                 }
+
+                continue;
             }
 
-            return Result<void>::Success();
-        });
-        if (!copied) {
-            return copied;
+            // sync 없는 타입은 앞 원소를 그 순서 그대로 옮겨 적는다.
+            auto copied = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+                for (const InstancedStruct<>& element : owner.placements_) {
+                    if (level_placements::ElementType(element) != type) {
+                        continue;
+                    }
+
+                    auto copy = element.TryClone(allocator_);
+                    if (!copy) {
+                        return Result<void>::Failure(copy.Error());
+                    }
+
+                    if (auto pushed = out.TryPushBack(Move(copy.Value())); !pushed) {
+                        return pushed;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+            if (!copied) {
+                return copied;
+            }
         }
     }
 
-    return SetLevelPlacements(level, Move(out));
+    return AssignLevelPlacements(level, Move(out));
 }
 
 } // namespace rocks
