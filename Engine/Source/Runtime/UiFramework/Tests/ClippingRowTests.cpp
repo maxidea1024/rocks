@@ -165,4 +165,29 @@ TEST(UiFramework_ClippingRowReplacesItemInPlace) {
     CHECK(row.ItemCount() == 4 && spare->Parent() == nullptr);
 }
 
+// 잘린 칸을 바꾸면 새 항목은 활성 자식에 들지 않고 잘린 채로 재어진다. 넘침 버튼을 바꾸면 새
+// 버튼이 마지막 자식이고 옛 버튼은 떨어진다(42.7절 UWS3c3b 리뷰 반영).
+TEST(UiFramework_ClippingRowReplacesClippedItemAndOverflowButton) {
+    RowFixture fixture;
+    REQUIRE(fixture.Make());
+    REQUIRE(fixture.bench.Frame());
+    ClippingRow& row = *fixture.row;
+    REQUIRE(row.IsClipped(3));
+    auto clipped = MakeBlock(fixture.bench.allocator, {30, 10});
+    auto overflow = MakeBlock(fixture.bench.allocator, {20, 10});
+    REQUIRE(clipped && overflow);
+    REQUIRE(row.ReplaceItem(3, clipped));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(row.ItemAt(3) == clipped.Get() && row.IsClipped(3));
+    CHECK(!IsActive(row, *clipped));
+    CHECK(clipped->GetDesiredSize().x == 30.0f);
+
+    REQUIRE(row.SetOverflowButton(overflow, {}));
+    CHECK(row.OverflowButton() == overflow.Get());
+    CHECK(row.ChildAt(row.ChildCount() - 1) == overflow.Get());
+    CHECK(fixture.overflow->Parent() == nullptr && row.ItemCount() == 4);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(IsActive(row, *overflow) && row.IsClipped(3));
+}
+
 } // namespace rocks::ui

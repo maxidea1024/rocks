@@ -17,8 +17,8 @@ namespace rocks::sparks {
 
 // `.sparkc`·bytecode 형식 버전이다(opcode 번호·명령 모양·표 배치가 바뀌면 올린다).
 // 2: TYPE 구역(LC5b3), 3: CLASS 구역(LC6a), 4: 함수 held 구간·CLASS 필드 표지(LC6d1), 14: hook
-// 항목의 `@tick` 표지·값(EI3b1d).
-inline constexpr uint32 BytecodeFormatVersion = 14;
+// 항목의 `@tick` 표지·값(EI3b1d), 15: CLASS 이벤트의 FieldId(EI3d2).
+inline constexpr uint32 BytecodeFormatVersion = 15;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;

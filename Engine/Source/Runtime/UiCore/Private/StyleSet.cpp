@@ -532,7 +532,8 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
 
     // 색 선택 부품 묶음이다(UE "ColorPicker.*" 키들 — 25.2절).
     if (added) {
-        added = styles.Set<ColorPickerStyle>("ColorPicker", detail::MakeColorPickerStyle(metrics));
+        added = styles.Set<ColorPickerStyle>(ColorPickerStyleName,
+                                             detail::MakeColorPickerStyle(metrics));
     }
 
     if (added) {

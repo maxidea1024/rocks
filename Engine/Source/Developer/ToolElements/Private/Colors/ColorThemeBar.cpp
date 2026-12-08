@@ -30,7 +30,6 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogColorThemeBar{"UiFramework.ColorThemes"};
-constexpr StringView ThemeBarPickerStyleKey = "ColorPicker";
 // 견본 모서리 반경이다(UE SThemeColorBlock CornerRadius 4).
 constexpr Vec4 ThemeSwatchRadius{4, 4, 4, 4};
 // "+" 버튼 안 여백이다(UE ContentPadding 4 — 4 + 16 + 4 = 칸 24).
@@ -306,7 +305,7 @@ void ColorThemeBar::ApplyButtonStyles() noexcept {
 }
 
 void ColorThemeBar::ApplyStyles(const UiHostServices& host) noexcept {
-    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ThemeBarPickerStyleKey);
+    const ColorPickerStyle* style = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& next = style ? *style : DefaultColorPickerStyle();
     if (!(next == style_)) {
         style_ = next;

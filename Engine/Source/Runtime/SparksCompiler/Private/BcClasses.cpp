@@ -433,6 +433,9 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             BytecodeEvent event;
             event.name = AddString(c_.symbols_[memberSymbol].name);
             event.arguments = first ? NoBytecodeIndex : AddString(arguments.View());
+            // 형식 15(ScriptRuntime 13장 d2-D1): 엔진 이벤트 필드의 FieldId(발급 대기면 0).
+            event.id = memberSymbol < c_.symbolIds_.Size() ? c_.symbolIds_[memberSymbol]
+                                                           : BytecodeStableId{};
             if (!out_.events.TryPushBack(event)) {
                 Fail(ErrorCode::OutOfMemory);
                 return NoBytecodeIndex;

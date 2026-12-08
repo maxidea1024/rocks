@@ -516,6 +516,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SavePlacement::asset",
+      "id": "e918e6e4b60a43f6a127cac7f27279f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SavePlacement::value",
+      "id": "f3313b2cdecc41e5a5e203a7362c3732",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectLogicComponent::level",
       "id": "28d8a168f3bd4366b741d53769ba9437",
       "aliases": [],
@@ -777,6 +791,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SaveComponent",
       "id": "274f35a0692c4e8bbdcf0ef8653c4034",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SavePlacement",
+      "id": "7afd4fccece1429fbca829bbe2342db0",
       "aliases": [],
       "retired": false
     },

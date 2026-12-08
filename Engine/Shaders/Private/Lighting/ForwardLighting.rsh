@@ -49,6 +49,8 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     lit.cameraVector = inputs.cameraVector;
     lit.svPosition = inputs.svPosition;
     lit.shading = ForwardShadingParameters(surface);
+    // UE forward는 직접광에 AO 1을 넘긴다(ForwardLightingCommon.ush:357).
+    lit.ambientOcclusion = 1.0;
     return EvaluateDirectLighting(lit);
 }
 

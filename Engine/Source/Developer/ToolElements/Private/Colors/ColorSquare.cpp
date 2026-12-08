@@ -26,19 +26,19 @@ ColorSquare::ColorSquare(Allocator& allocator) noexcept : ColorArea(allocator) {
 }
 
 Vec2 ColorSquare::ComputeDesiredSize(float) const noexcept {
-    return {ColorSquareSide + ColorSquareBarGap + ColorSquareBarWidth, ColorSquareSide};
+    return {ColorSquareSide + Style().columnGap + ColorSquareBarWidth, ColorSquareSide};
 }
 
 Box2<float> ColorSquare::SquareBounds() const noexcept {
     const Vec2 size = GetGeometry().size;
     const float side =
-        math::Max(0.0f, math::Min(size.y, size.x - ColorSquareBarGap - ColorSquareBarWidth));
+        math::Max(0.0f, math::Min(size.y, size.x - Style().columnGap - ColorSquareBarWidth));
     return {{0, 0}, {side, side}};
 }
 
 Box2<float> ColorSquare::BarBounds() const noexcept {
     const Box2<float> square = SquareBounds();
-    const float left = square.max.x + ColorSquareBarGap;
+    const float left = square.max.x + Style().columnGap;
     return {{left, 0}, {left + ColorSquareBarWidth, square.max.y}};
 }
 

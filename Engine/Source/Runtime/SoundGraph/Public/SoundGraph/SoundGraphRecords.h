@@ -25,10 +25,12 @@ struct SoundArrayElementValue {
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
     ROCKS_PROPERTY() Guid clipAsset;
+    ROCKS_PROPERTY() Guid waveTableBankAsset;
     ROCKS_PROPERTY() String stringValue;
 };
 
-// 입력 핀 하나의 값이다(핀 타입이 쓰는 칸만 의미 — Clip은 SoundClip 에셋 id, 배열은 arrayValue).
+// 입력 핀 하나의 값이다(핀 타입이 쓰는 칸만 의미 — Clip은 SoundClip 에셋 id, WaveTableBank는
+// WaveTableBank 에셋 id, 배열·WaveTable(Float 표본)은 arrayValue — 3.57.47절).
 ROCKS_STRUCT()
 struct SoundPinValue {
     ROCKS_GENERATED_BODY()
@@ -42,6 +44,7 @@ struct SoundPinValue {
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
     ROCKS_PROPERTY() Guid clipAsset;
+    ROCKS_PROPERTY() Guid waveTableBankAsset;
     ROCKS_PROPERTY() String stringValue;
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
@@ -61,6 +64,7 @@ struct SoundConstantProperties {
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
     ROCKS_PROPERTY() Guid clipAsset;
+    ROCKS_PROPERTY() Guid waveTableBankAsset;
     ROCKS_PROPERTY() String stringValue;
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
@@ -104,6 +108,7 @@ struct SoundGraphInputProperties {
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
     ROCKS_PROPERTY() Guid clipAsset;
+    ROCKS_PROPERTY() Guid waveTableBankAsset;
     ROCKS_PROPERTY() String stringValue;
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
@@ -125,6 +130,7 @@ struct SoundVariableProperties {
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
     ROCKS_PROPERTY() Guid clipAsset;
+    ROCKS_PROPERTY() Guid waveTableBankAsset;
     ROCKS_PROPERTY() String stringValue;
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
