@@ -557,19 +557,11 @@ TEST(ScriptClass_RefusesAndRollsBack) {
              ErrorCode::Unsupported, "nested containers have no engine field type"},
             {"Pending.spark", "class Pending : CallTarget {\n    var A = 1;\n}\n", StringView(),
              ErrorCode::InvalidArgument, "has no stable TypeId"},
-            // interface 대상 객체 필드는 엔진 참조 검사가 interface를 받을 때까지(EI2f) 거부한다.
-            {"Iface.spark", "class Iface : CallTarget {\n    var R: IFixtureRanked?;\n}\n",
-             R"json({ "schema": 1, "entries": [
-{ "kind": "type", "name": "Game/Iface.Iface", "id": "00000000000000000000000000000305", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Iface.Iface.R", "id": "00000000000000000000000000000306", "aliases": [], "retired": false }
-] })json",
-             ErrorCode::Unsupported, "interface-typed object fields"},
         };
         // 모듈은 runtime보다 오래 산다(AddModule 계약) — 컴파일 결과를 반복 밖에서 쥔다.
         Compiled mixed(allocator);
         Compiled pending(allocator);
-        Compiled iface(allocator);
-        Compiled* compilers[] = {&mixed, &pending, &iface};
+        Compiled* compilers[] = {&mixed, &pending};
         for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
             const Case& entry = cases[index];
             Compiled& compiled = *compilers[index];

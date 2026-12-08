@@ -186,6 +186,15 @@ public:
     //   }
     Result<TypeLease> AcquireValueType(TypeId, TypeKind kind) noexcept;
 
+    // 참조 필드의 기대 타입 레코드를 연다(Docs/Design/ScriptRuntime/09-EI2f10.ko.md f10-D1):
+    // 클래스나 interface(interface 대상 참조 — 대상은 그 interface를 구현한 클래스 객체). 다른
+    // 종류의 레코드면 TypeMismatch, 없으면 NotFound다. 판정은 TypeLease::SatisfiesReference로 한다.
+    //
+    // 사용 예:
+    //   auto expected = types.AcquireReferenceTarget(field.value.type);
+    //   if (expected && !actual.SatisfiesReference(expected.Value())) { /* TypeMismatch */ }
+    Result<TypeLease> AcquireReferenceTarget(TypeId) noexcept;
+
     // 리플렉션 struct 레코드를 native 키(NativeTypeKey<S>() — StructRefArray 원소를 지우는 호출자가
     // 넘기는 키)로 연다. 등록 규칙이 struct native 키를 유일하게
     // 하므로(같은 nativeType의 두 번째 struct는 AlreadyExists) 결과는 하나다. 관찰자 Registry가

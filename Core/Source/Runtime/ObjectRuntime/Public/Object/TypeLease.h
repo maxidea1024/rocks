@@ -365,6 +365,15 @@ public:
     // FindInterface가 항목을 찾는지다. 빈 lease는 Fatal이다.
     bool Implements(TypeId interfaceType) const noexcept;
 
+    // 이 타입의 객체가 참조 기대 타입 expected를 만족하는지다(Docs/Design/ScriptRuntime/
+    // 09-EI2f10.ko.md f10-D1): expected가 클래스면 IsNativeA(expected의 native 키 — 별칭·파생
+    // 허용), interface면 Implements(expected.Id()), 그 밖의 종류(struct·enum)는 거짓이다. 그래프
+    // 저장·로드와 필드 쓰기 검증이 같은 규칙을 쓴다. 빈 lease(this·expected)는 Fatal이다.
+    //
+    // 사용 예:
+    //   if (!actual.SatisfiesReference(expected)) { return Failure(ErrorCode::TypeMismatch); }
+    bool SatisfiesReference(const TypeLease& expected) const noexcept;
+
     // 이 타입이 nativeType(NativeTypeKey<T>())의 C++ 타입이거나 그 파생인지다. nullptr(Object)는
     // 항상 참이다. Resolve<T>·SetReference·NewObject<T>가 이 규칙으로 기반 타입 접근을 허용한다.
     // 단일 비가상 상속만 등록되므로 참이면 Object*에서 T*로의 static_cast가 안전하다. 빈 lease는

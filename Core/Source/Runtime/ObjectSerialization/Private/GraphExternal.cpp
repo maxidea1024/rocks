@@ -392,7 +392,7 @@ Result<void> CheckImportTargets(const StageData& data, Span<const TypeLease> act
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (!target.IsNativeA(expected->Ops().nativeType)) {
+        if (!target.SatisfiesReference(*expected)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }

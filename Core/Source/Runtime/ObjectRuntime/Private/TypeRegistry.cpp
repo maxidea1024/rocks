@@ -192,6 +192,24 @@ Result<TypeLease> TypeRegistry::Acquire(TypeId type) noexcept {
     return LeaseLocked(record);
 }
 
+Result<TypeLease> TypeRegistry::AcquireReferenceTarget(TypeId type) noexcept {
+    platform::LockGuard lock(gate_);
+    if (closed_) {
+        return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    Record* record = FindLocked(type);
+    if (record == nullptr) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
+    }
+
+    if (record->kind != TypeKind::Class && record->kind != TypeKind::Interface) {
+        return Result<TypeLease>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return LeaseLocked(record);
+}
+
 Result<TypeLease> TypeRegistry::AcquireValueType(TypeId type, TypeKind kind) noexcept {
     if (kind == TypeKind::Class) {
         return Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
