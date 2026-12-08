@@ -320,6 +320,50 @@ public:
     CommandResult canceled{};
 };
 
+// armed일 때 받은 첫 편집 통지에서 한 번, 명령 표의 다른 끌기를 끝내거나(cancelDrag) 다른 문서의
+// 끌기를 취소해 본다(ST4e2b1 리뷰 권장 1·2).
+class DragCrossCaller final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+        Fire();
+    }
+
+    EditCommands* commands = nullptr;
+    bool armed = false;
+    bool cancelDrag = false;
+    CommandHeader drag{};
+    DocumentId document{};
+    CommandResult dragResult{};
+    ErrorCode documentError = ErrorCode::None;
+
+private:
+    void Fire() noexcept {
+        if (!armed || commands == nullptr) {
+            return;
+        }
+
+        armed = false;
+        if (cancelDrag) {
+            dragResult = commands->CancelInteractive(drag);
+            return;
+        }
+
+        auto canceled = commands->CancelDocumentDrags(document);
+        documentError = canceled ? ErrorCode::None : canceled.Error();
+    }
+};
+
 ObjectHandle ParentOf(Fixture& fixture, ObjectHandle scene) noexcept {
     auto parent = fixture.world->With<SceneComponent>(
         scene, [](SceneComponent& value) noexcept { return value.Parent(); });
@@ -1022,6 +1066,79 @@ TEST(EditCommand_InteractiveReentryAndImmediateEnd) {
 
 // SpawnActor: 생성과 선택이 undo 하나다(선택 단계가 생성 뒤 — undo는 선택을 되돌리고 없앤다). World
 // 문서가 아니면 UnsupportedDocument, 기대 revision이 다르면 Conflict다.
+// 한 명령 표가 두 Registry 문서의 끌기를 쥔다. 다른 문서 끌기의 갱신 관찰자 안에서 부른
+// CancelDocumentDrags는 Busy이고 아무것도 바꾸지 않는다. 취소의 관찰자가 앞 칸의 다른 끌기를
+// 끝내도 지금 끌기를 포인터로 지운다(ST4e2b1 리뷰 권장 1·2).
+TEST(EditCommand_CancelDocumentDragsAcrossDocuments) {
+    Fixture first("DragsFirst", 1);
+    Fixture second("DragsSecond", 2);
+    REQUIRE(first.Start());
+    REQUIRE(second.Start());
+    // 두 번째 문서를 첫 명령 표로 옮긴다.
+    second.documents.Unregister(*second.document);
+    REQUIRE(first.documents.Register(*second.document).IsOk());
+    const ObjectHandle one = first.MakeProbe();
+    const ObjectHandle two = second.MakeProbe();
+    REQUIRE(!one.IsNull() && !two.IsNull());
+    PropertyPathBuffer onePath;
+    PropertyPathBuffer twoPath;
+    REQUIRE(first.Path(one, "intensity", onePath));
+    REQUIRE(second.Path(two, "intensity", twoPath));
+    const ObjectHandle oneTargets[] = {one};
+    const ObjectHandle twoTargets[] = {two};
+    const float oneInitial = Intensity(first, one);
+    const float twoInitial = Intensity(second, two);
+    auto headerOf = [&first](EditDocument& document, uint64 transaction) noexcept {
+        CommandHeader header = first.Header();
+        header.document = document.Id();
+        header.transactionId = transaction;
+        return header;
+    };
+
+    // 관찰자는 끌기 시작 전에 건다(Before를 받은 관찰자만 갱신·취소 통지를 받는다).
+    DragCrossCaller onFirst;
+    onFirst.commands = &first.commands;
+    onFirst.document = second.document->Id();
+    DragCrossCaller onSecond;
+    onSecond.commands = &first.commands;
+    onSecond.cancelDrag = true;
+    REQUIRE(first.document->Editing().Observers().Add(onFirst));
+    REQUIRE(second.document->Editing().Observers().Add(onSecond));
+    auto oneBegun =
+        first.commands.BeginInteractive(headerOf(*first.document, 0), oneTargets, onePath.View());
+    REQUIRE(oneBegun.IsSuccess());
+    auto twoBegun =
+        first.commands.BeginInteractive(headerOf(*second.document, 0), twoTargets, twoPath.View());
+    REQUIRE(twoBegun.IsSuccess());
+    const CommandHeader oneDrag = headerOf(*first.document, oneBegun.transactionId);
+    const CommandHeader twoDrag = headerOf(*second.document, twoBegun.transactionId);
+    REQUIRE(
+        first.commands.UpdateInteractive(twoDrag, FloatValue(first.allocator, 30.0f)).IsSuccess());
+
+    // 첫 문서 끌기의 갱신 관찰자 안: 다른 문서의 끌기 취소도 Busy다.
+    onFirst.armed = true;
+    REQUIRE(
+        first.commands.UpdateInteractive(oneDrag, FloatValue(first.allocator, 20.0f)).IsSuccess());
+    CHECK(onFirst.documentError == ErrorCode::Busy);
+    CHECK(second.document->OpenDrags() == 1 && Intensity(second, two) == 30.0f);
+
+    // 두 번째 문서 끌기 취소의 관찰자가 앞 칸(첫 문서)의 끌기를 끝낸다.
+    onSecond.drag = oneDrag;
+    onSecond.armed = true;
+    auto canceled = first.commands.CancelDocumentDrags(second.document->Id());
+    first.document->Editing().Observers().Remove(onFirst);
+    second.document->Editing().Observers().Remove(onSecond);
+    REQUIRE(canceled);
+    CHECK(canceled.Value() == 1);
+    CHECK(onSecond.dragResult.IsSuccess());
+    CHECK(first.document->OpenDrags() == 0 && second.document->OpenDrags() == 0);
+    CHECK(Intensity(first, one) == oneInitial && Intensity(second, two) == twoInitial);
+    CHECK(!first.History().IsOpen() && !second.History().IsOpen());
+    CHECK(RejectedWith(first.commands.CommitInteractive(twoDrag, FloatValue(first.allocator, 5.0f)),
+                       CommandIssue::TransactionMismatch));
+    first.documents.Unregister(*second.document);
+}
+
 TEST(WorldCommand_SpawnSelectUndo) {
     Fixture fixture;
     REQUIRE(fixture.Start());

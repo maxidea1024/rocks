@@ -588,19 +588,38 @@ EditCommands::Drag* EditCommands::FindDrag(const CommandHeader& header,
 }
 
 Result<usize> EditCommands::CancelDocumentDrags(DocumentId document) noexcept {
+    // 바꾸기 전에 모두 본다: 어느 끌기라도 hook·관찰자 안이거나 그 문서 기록부가 End를 받을 수 없는
+    // 자리(적용 중·추적기 콜백·기록 통지 — CancelInteractive의 진입 검사와 같다)면 Busy다. 그렇지
+    // 않으면 토큰을 소모한 뒤 End가 실패해 열린 Transaction이 남는다(ST4e2b1 리뷰 권장 2).
     for (const UniquePtr<Drag>& drag : drags_) {
-        if (drag->documentId == document && drag->stepping) {
+        if (drag->stepping) {
             return Result<usize>::Failure(ErrorCode::Busy);
+        }
+
+        if (drag->documentId == document) {
+            if (auto entered = drag->document->History().CheckCommandEntry(true); !entered) {
+                return Result<usize>::Failure(entered.Error());
+            }
         }
     }
 
     usize canceled = 0;
-    for (usize index = drags_.Size(); index > 0; --index) {
-        Drag& drag = *drags_[index - 1];
-        if (drag.documentId != document) {
-            continue;
+    // 회차마다 그 문서의 마지막 끌기를 다시 찾고 포인터로 지운다(취소의 hook·관찰자가 다른 끌기를
+    // 지워 칸이 당겨질 수 있다 — ST4e2b1 리뷰 권장 1).
+    for (;;) {
+        Drag* found = nullptr;
+        for (usize index = drags_.Size(); index > 0; --index) {
+            if (drags_[index - 1]->documentId == document) {
+                found = drags_[index - 1].Get();
+                break;
+            }
         }
 
+        if (found == nullptr) {
+            break;
+        }
+
+        Drag& drag = *found;
         drag.stepping = true;
         auto reverted = drag.edit.Cancel();
         drag.stepping = false;
@@ -617,7 +636,7 @@ Result<usize> EditCommands::CancelDocumentDrags(DocumentId document) noexcept {
                          ErrorCodeName(ended.Error()));
         }
 
-        (void)drags_.TryRemoveAt(index - 1, 1);
+        RemoveDrag(&drag);
         ++canceled;
     }
 

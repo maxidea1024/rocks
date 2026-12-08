@@ -85,8 +85,9 @@ public:
     // document의 끝나지 않은 끌기를 모두 취소한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
     // 19.5절 문서 닫기 1 — 셸이 문서를 닫기 전에 부른다). 시작 반대 순서로 시작 값으로
     // 되돌리고(기록 없음) 범위를 End로 닫고 지운다. 되돌리기가 실패한 끌기도 지운다(Warning — 값은
-    // 끌기 중 값으로 남을 수 있다). 낸 값은 취소한 수다(없으면 0). 오류: 그 문서 끌기 하나라도 자기
-    // 갱신·취소의 hook·관찰자 안이면 Busy(아무것도 바꾸지 않는다).
+    // 끌기 중 값으로 남을 수 있다). 낸 값은 취소한 수다(없으면 0). 오류: 어느 끌기라도 자기
+    // 갱신·취소의 hook·관찰자 안이거나 그 문서 기록부의 명령 진입 검사(CheckCommandEntry — 적용
+    // 중·추적기 콜백·기록 통지 중)가 거부하면 그 오류(Busy 등 — 아무것도 바꾸지 않는다).
     //
     // 사용 예(문서 닫기):
     //   if (auto canceled = commands.CancelDocumentDrags(document.Id()); !canceled) { return ...; }

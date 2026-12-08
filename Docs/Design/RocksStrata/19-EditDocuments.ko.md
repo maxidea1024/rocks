@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 5(2026-12-08 — ST4e2b 설계: `Reload` 닫을 집합·다시 열기 규칙, `CancelDocumentDrags` 모양, 요청 9 `Referencers`). 개정 4(ST4e2a).
+상태: 개정 6(2026-12-08 — ST4e2b1 리뷰 반영: `CancelDocumentDrags` 앞검사·포인터 지우기, 되살린 효과 없는 기록 빼기, Reload 부분 닫기 한계). 개정 5(ST4e2b 설계).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -136,9 +136,10 @@ protected:
 **문서 닫기**(`AssetEditing::CloseDocument(document)` — 패키지는 열린 채)
 1. 그 문서의 끝나지 않은 명령 끌기가 있으면 `Busy`다. 셸이 각 `EditCommands`의 `CancelDocumentDrags(DocumentId) → Result<usize>`를 먼저 부른다. 문서 기반이 명령 계층을 부르지 않는다.
    - `CancelDocumentDrags`: 그 문서의 끌기를 시작 반대 순서로 모두 시작 값으로 되돌리고(`InteractiveEdit::Cancel`, 기록 없음) 범위를 `End`로 닫고 지운다. 낸 값은 취소한 수다(없으면 0).
-   - 그 문서 끌기 하나라도 자기 갱신·취소의 hook·관찰자 안이면 `Busy`이고 아무것도 바꾸지 않는다.
+   - 바꾸기 전에 모두 본다. 어느 끌기라도 자기 갱신·취소의 hook·관찰자 안이면 `Busy`, 그 문서 기록부의 명령 진입 검사(`CheckCommandEntry(true)` — 적용 중·추적기 콜백·기록 통지 중)가 거부하면 그 오류이고 아무것도 바꾸지 않는다. 토큰을 소모한 뒤 `End`가 거부되면 열린 Transaction이 영구히 남기 때문이다(`CancelInteractive`는 진입 검사가 같은 것을 본다).
+   - 회차마다 그 문서의 마지막 끌기를 다시 찾고 포인터로 지운다. 취소의 hook·관찰자가 다른 끌기를 끝내 목록 칸이 당겨질 수 있다.
    - 되돌리기가 실패한 끌기도 지운다(Warning — 값은 끌기 중 값으로 남을 수 있다). 문서를 닫으려는 셸에 남은 끌기를 돌려주지 않기 위해서다.
-2. 기록부의 그 문서 선택 단계를 뗀다: `TransactionHistory::DetachSelection(const SelectionSet&)` — 단계마다 새 가상 `StructuralStep::DetachSelection(selection)`(기본 거짓 — `SelectionStep`만 자기 집합이면 포인터를 null로 두고 참)과 `HasEffect()`(기본 참 — 뗀 선택 단계는 거짓)를 쓴다. `SelectionStep`의 `SelectionSet&`는 포인터로 바꾼다. 뗀 단계의 적용은 아무것도 하지 않는다. 닫힌 Transaction·redo 목록·열린 Transaction(열린 동안 떼어 둔 목록 포함) 모두에 적용한다. 열린 Transaction이 없으면 그 결과 효과 있는 단계·대상이 하나도 없는 닫힌 Transaction을 목록에서 뺀다(Ctrl+Z가 아무것도 하지 않는 기록이 남지 않게 — 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내린다, redo 목록의 것은 redo 수만 줄인다). 열려 있으면 떼기만 한다(열린 동안 떼어 둔 목록·되살릴 장벽과 섞이지 않게). 그 Transaction이 효과 없이 닫히면 `End`가 빈 것처럼 버린다(빈 End 규칙 — 패키지 dirty 되돌림·redo 되살림). 적용된 것을 뺄 때 그 패키지 기록(dirty fence)은 뒤의 적용된 Transaction 중 같은 패키지를 기록한 첫 것에 넘긴다(그 기록의 기록 때 dirty·저장 수를 앞 것으로, 앞 것의 되돌리지 못한 변경 표지도 — 둘을 차례로 undo한 것과 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로). 적용·통지 중이면 `Busy`(아무것도 바꾸지 않는다).
+2. 기록부의 그 문서 선택 단계를 뗀다: `TransactionHistory::DetachSelection(const SelectionSet&)` — 단계마다 새 가상 `StructuralStep::DetachSelection(selection)`(기본 거짓 — `SelectionStep`만 자기 집합이면 포인터를 null로 두고 참)과 `HasEffect()`(기본 참 — 뗀 선택 단계는 거짓)를 쓴다. `SelectionStep`의 `SelectionSet&`는 포인터로 바꾼다. 뗀 단계의 적용은 아무것도 하지 않는다. 닫힌 Transaction·redo 목록·열린 Transaction(열린 동안 떼어 둔 목록 포함) 모두에 적용한다. 열린 Transaction이 없으면 그 결과 효과 있는 단계·대상이 하나도 없는 닫힌 Transaction을 목록에서 뺀다(Ctrl+Z가 아무것도 하지 않는 기록이 남지 않게 — 적용된 것을 빼면 그 위치보다 위의 장벽을 하나 내린다, redo 목록의 것은 redo 수만 줄인다). 열려 있으면 떼기만 한다(열린 동안 떼어 둔 목록·되살릴 장벽과 섞이지 않게). 그 Transaction이 효과 없이 닫히면 `End`가 빈 것처럼 버린다(빈 End 규칙 — 패키지 dirty 되돌림·redo 되살림). 그 버리기나 `Cancel`이 되살린 redo·옛 기록 중 열린 동안 뗀 선택 단계만 남은 것도 같은 규칙으로 뺀다(공용 `DropNoEffect`). 적용된 것을 뺄 때 그 패키지 기록(dirty fence)은 뒤의 적용된 Transaction 중 같은 패키지를 기록한 첫 것에 넘긴다(그 기록의 기록 때 dirty·저장 수를 앞 것으로, 앞 것의 되돌리지 못한 변경 표지도 — 둘을 차례로 undo한 것과 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로). 적용·통지 중이면 `Busy`(아무것도 바꾸지 않는다).
 3. `EditDocuments::Unregister` → 소멸.
 
 **패키지 닫기**(`AssetEditing::ClosePackage(id, discard)`) — 앞검사를 모두 끝낸 뒤 바꾼다.
@@ -153,7 +154,9 @@ protected:
 - 닫을 집합 = id와 그것을 (전이적으로) 참조하는 열린 패키지들(요청 9 `Referencers`로 넓혀 간다). 그중 dirty가 있으면 `discard`가 참일 때만 진행한다(아니면 `InvalidArgument`, 진단 asset = id, related = 첫 dirty — id 순).
 - id가 저장하지 않은 새 패키지면 다시 읽을 파일이 없다(`InvalidArgument`). 닫을 집합의 다른 새 패키지는 `discard`로 버리고 다시 열지 않는다.
 - 앞검사(위와 같다 — 기록부 `CheckIdle`, 닫을 집합 문서의 끌기) → `set.CloseOpened(닫을 집합 밖의 열린 id)`(guard가 기록부 `Reset`·문서 닫기를 한다 — 닫을 집합 안에서는 서로 참조해도 함께 닫으므로 참조 순서를 따지지 않는다) → 닫을 집합 중 파일이 있던 것을 id 순으로 다시 연다(이미 다른 것의 의존으로 열렸으면 건너뛴다).
-- 다시 열기가 실패하면 그 오류를 돌려주고 멈춘다(닫힌 것은 닫힌 채 — 집합 열기 진단은 failure). 새 handle이 생기므로 화면은 문서를 다시 연다(UE의 제자리 고치기와 다르다 — 19.2절).
+- 다시 열기가 실패하면 그 오류를 돌려주고 멈춘다(닫힌 것은 닫힌 채 — 집합 열기 진단은 failure).
+- 닫을 집합의 판별: dirty이거나 저장하지 않은 것(`dirty || unsaved` — `ClosePackage`와 같은 식)이면 `discard`가 필요하다.
+- 한계: `CloseOpened`는 참조 순서가 아니라 id 역순으로 버린다. 버리기가 중간에 실패하면(지금은 `CheckIdle`이 거르는 Registry undo 적용 중 말고는 경로가 드물다) 먼저 버린 패키지를 참조하는 다른 멤버가 낡은 handle을 쥔 채 열려 남는다. 집합 안 순환 참조가 있어 참조자 먼저의 순서를 늘 정할 수 없으므로 순서를 바꾸지 않고, 그 상태에서는 Reload를 다시 부르거나 패키지를 닫아 정리한다. 오류는 그대로 돌려준다. 새 handle이 생기므로 화면은 문서를 다시 연다(UE의 제자리 고치기와 다르다 — 19.2절).
 - 오류: 시작 전 `NotReady`, 열리지 않음 `NotFound`, 위 `InvalidArgument`, 앞검사 `Busy`, `Referencers`·닫기·열기의 오류.
 
 **World 문서**(ST4e5)
@@ -243,6 +246,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-08 | ST4e2b1 리뷰 반영(권장 2·참고 3): `CancelDocumentDrags`가 바꾸기 전에 모든 끌기의 stepping과 그 문서 기록부 명령 진입 검사를 보고, 회차마다 다시 찾아 포인터로 지운다. `End` 버리기·`Cancel`이 되살린 효과 없는 기록도 뺀다(`DropNoEffect`). Reload의 discard 판별은 `dirty || unsaved`. Reload 부분 닫기 실패는 한계로 적었다(순환 참조 때문에 참조자 먼저 순서를 늘 정할 수 없다) |
 | 5 | 2026-12-08 | ST4e2b를 b1·b2로 나눔. ST4e2a 리뷰 반영: 효과 없는 기록을 뺄 때 패키지 기록 넘기기, 효과 없는 열린 Transaction은 End가 버림, 읽기 전용 동적 조회, 문서 닫기 통지 안 재진입(문서·패키지 연산 `Busy`, 구독 바꾸기·소멸 `Fatal`), 소멸자 떼기 실패 `Fatal`. ST4e2b 설계: `Reload`의 닫을 집합(요청 9 `Referencers`)·새 패키지 처리·`CloseOpened`로 함께 닫기·다시 열기 실패 규칙, `CancelDocumentDrags` 모양 |
 | 4 | 2026-12-08 | ST4e2를 a(문서·저장·닫기·guard)·b(Reload·끌기 취소·미룬 시험)로 나눔. 닫기 guard는 공개 `Close`·`CloseOpened`만(한 호출 안 되돌리기 닫기 제외, `Relocate`는 닫지 않음), `OnClosed`는 늘 Reset(Registry `Discard`는 남은 RootRef와 관계없이 되므로 Reset은 닫은 뒤). `DetachSelection`은 `StructuralStep` 가상(`DetachSelection`·`HasEffect`), 열린 Transaction이 있으면 떼기만. `CheckIdle`·`OpenDrags`. `AssetEditing` 생성 인자와 모듈 의존. ST4e2a 시험 장면: 시험 에셋 `EditableAsset`(Edit 필드 `level` — AssetTestFixtures), EditorTests가 AssetTestFixtures와 `AssetTestSupport.cpp`(AssetRuntime 시험 묶음)를 쓴다 |
 | 3 | 2026-12-08 | ST4e1 구현 반영: `AppendPackageAnchors` → 할당 없는 `VisitPackageAnchors`(구조 단계 확보 없음), 기록 없는 구조 경로의 `MarkPackages`·`MarkStepPackages`, fence 단계부터 `Busy`·쓰기 전 실패 되돌림, 확정 기록 없는 `Cancel`도 빈 Transaction 되돌림, `saves`는 Save만(요청 1). 구현 리뷰(권장 6·참고 6): 기록 밖 변경 표지·incomplete 적용 dirty, 구조 단계 성공 경로의 기록 없는 기준 객체, 기록 밖 삭제의 부착 이웃·승격 표시, 추적기 콜백 깊이 Busy, 끊기 기록 순서 문구 |
