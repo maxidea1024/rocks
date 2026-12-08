@@ -25,11 +25,18 @@ public:
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     bool RemoveChild(Element& child) noexcept override;
 
+protected:
+    // 바탕 반경("Timeline.CornerRadius")·표지 간격("Timeline.MarkGap" — Docs/Design/UiToolkit
+    // 42.7절 UWS3a3)을 테마 키로 받는다(바뀌면 다시 그린다).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     class Ruler;
     Result<void> EnsureRuler() noexcept;
     Allocator& allocator_;
     Ruler* ruler_ = nullptr;
+    float cornerRadius_ = 0;
+    float markGap_ = 0;
 };
 
 } // namespace rocks::ui

@@ -1,0 +1,98 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+#include <Prefab/PrefabOverride.h>
+
+// 추적 프리팹 인스턴스 장부다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.5절 PF5c). tracked
+// spawn은 인스턴스마다 항목 하나(PrefabInstanceRecord)를 PrefabWorld에 남겨 "이 Actor가 어느
+// 인스턴스인가", "인스턴스의 노드 g는 어느 객체인가", "그 인스턴스의 override 집합·원점은
+// 무엇인가"에 답한다. 추적하지 않는 spawn은 아무것도 남기지 않는다.
+//
+// 사용 예(편집기 — 추적 spawn 뒤 노드 조회):
+//   SpawnPrefabParams params;
+//   params.level = world.PersistentLevel();
+//   params.tracked = true;
+//   auto spawned = SpawnPrefabArchetype(prefabs, archetype, params);
+//   auto light = FindPrefabNode(prefabs, spawned.Value().instance, lightNodeGuid);
+namespace rocks {
+
+class PrefabArchetype;
+class PrefabWorld;
+
+// 추적 인스턴스 id다. slot = 인스턴스 표 자리 + 1(0 = 없음), generation은 자리를 다시 쓸 때마다
+// 오른다(낡은 id는 찾지 못한다). 값 형식이다.
+struct PrefabInstanceId {
+    uint32 slot = 0;
+    uint32 generation = 0;
+
+    // 추적 spawn이 준 id인지다(낡았을 수는 있다 — PrefabWorld::FindInstance로 본다).
+    bool IsValid() const noexcept {
+        return slot != 0;
+    }
+
+    friend bool operator==(const PrefabInstanceId&, const PrefabInstanceId&) = default;
+};
+
+// 추가 노드 하나의 spawn 대응이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.3절 — 수집 입력).
+// handle은 만들지 않았으면(부모 없음·고아) null이다.
+struct PrefabSpawnedNode {
+    ObjectHandle handle;
+    Guid node;
+};
+
+// 추적 인스턴스 하나의 항목이다(읽기 전용 — PrefabWorld::FindInstance). spawn이 채우고 마지막
+// Actor가 World 레코드에서 지워지면 사라진다.
+struct PrefabInstanceRecord {
+    explicit PrefabInstanceRecord(Allocator& allocator) noexcept
+        : overrides(allocator), nodes(allocator), added(allocator), actors(allocator) {
+    }
+
+    PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
+    PrefabInstanceRecord& operator=(const PrefabInstanceRecord&) = delete;
+
+    // 인스턴스 Guid다(파생 Entity ID의 입력 — PrefabWorld 안에서 하나).
+    Guid instanceGuid;
+    // 원형 에셋과 해석 키다.
+    AssetId asset{};
+    ContentHash resolvedRevision{};
+    // 해석된 원형이다(노드 표 조회 — 불변이고 캐시와 공유한다).
+    SharedPtr<const PrefabArchetype> archetype;
+    // 인스턴스가 들어간 Level이다.
+    ObjectHandle level;
+    // 인스턴스 원점이다(spawn 인자 — attachParent가 있으면 그 기준).
+    Transform transform;
+    ObjectHandle attachParent;
+    // spawn에 준 override 집합의 사본이다(없었으면 빈 집합).
+    PrefabOverrideSet overrides;
+    // 원형 노드 순서의 handle이다(지운 노드·그 Outer 자손·만들지 않은 노드는 null).
+    Array<ObjectHandle> nodes;
+    // 추가 노드 대응이다(overrides.added 순서 — 만들지 않은 노드는 null handle).
+    Array<PrefabSpawnedNode> added;
+    // 인스턴스의 Actor다(실효 루트 — PrefabSpawnResult::actors와 같다).
+    Array<ObjectHandle> actors;
+    // 아직 World 레코드에 있는 Actor 수다(0이 되면 항목이 사라진다).
+    uint32 liveActors = 0;
+};
+
+// 추적 인스턴스 instance의 노드 node(NodeGuid — 원형 노드 또는 추가 노드)가 World 안에서 갖는
+// 객체다. Game 스레드에서 부른다. 할당하지 않는다.
+//
+// 오류: 추적하지 않은 spawn의 id(무효) Unsupported(PrefabNodeLookupUntracked 로그), 낡은 id
+// StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됨 StaleHandle,
+// 파괴됨 Destroyed, 파괴 대기 Actor·Component Destroyed(World 상태 — Actor·Component가 아닌 Inner
+// 객체의 파괴 요청·소유 Actor 파괴 대기는 보지 않는다, 수집 IsLive와 같다).
+//
+// 사용 예:
+//   auto node = FindPrefabNode(prefabs, id, archetype->NodeInfo()[2].node);
+//   if (node) { use(node.Value()); }
+ROCKS_PREFAB_API Result<ObjectHandle>
+FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance, const Guid& node) noexcept;
+
+} // namespace rocks

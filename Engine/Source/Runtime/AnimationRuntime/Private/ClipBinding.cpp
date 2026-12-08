@@ -117,7 +117,8 @@ const char* ClipBindingWarningName(ClipBindingWarningKind kind) noexcept {
     return "Unknown";
 }
 
-ClipBinding::ClipBinding(Allocator& allocator) noexcept : tracks_(allocator) {
+ClipBinding::ClipBinding(Allocator& allocator) noexcept
+    : tracks_(allocator), scaledTranslationRatios_(allocator) {
 }
 
 Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
@@ -189,6 +190,27 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleto
 
         // 용량을 미리 잡았으므로 실패하지 않는다.
         (void)built.tracks_.TryPushBack(entry);
+    }
+
+    if (auto resized = built.scaledTranslationRatios_.TryResize(bones.BoneCount()); !resized) {
+        return resized;
+    }
+
+    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
+        built.scaledTranslationRatios_[bone] = 1.0f;
+        const int32 skeletonBone = bones.MeshToSkeleton(bone);
+        if (skeletonBone < 0 ||
+            bones.RetargetMode(bone) != BoneTranslationRetarget::AnimationScaled ||
+            static_cast<usize>(skeletonBone) >= sourcePose.Size()) {
+            continue;
+        }
+
+        ClipTrackBinding scaled;
+        scaled.mode = BoneTranslationRetarget::AnimationScaled;
+        PrepareRetarget(sourcePose[skeletonBone], reference[bone], scaled);
+        if (scaled.retarget) {
+            built.scaledTranslationRatios_[bone] = scaled.translationScale;
+        }
     }
 
     built.boneCount_ = bones.BoneCount();

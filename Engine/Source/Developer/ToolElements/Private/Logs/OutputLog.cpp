@@ -32,15 +32,8 @@ namespace rocks::ui {
 
 namespace {
 
-// 부품 바깥 여백이다(UE SOutputLog ChildSlot Padding(3)).
-constexpr float OutputLogOuterPadding = 3.0f;
-// 위 줄·입력 줄과 목록 사이 간격이다(UE SOutputLog 1336행 Padding(0, 4)).
-constexpr float OutputLogBarGap = 4.0f;
-// 목록 글자의 왼쪽 안 여백이다(UE "Log.TextBox" 상자 여백 4).
-constexpr float OutputLogTextInset = 4.0f;
-// Filters 단추 아이콘 크기와 글자 앞 간격이다(UE "Icons.Filter" 16, Padding(2, 0)).
+// Filters 단추 아이콘 크기다(UE "Icons.Filter" 16 — 여백은 OutputLogStyle).
 constexpr Vec2 OutputLogFilterIconSize{16, 16};
-constexpr float OutputLogFilterLabelGap = 2.0f;
 // 끝에서 이 픽셀 안이면 끝에 있다고 본다(줄 높이 반올림 여유).
 constexpr float OutputLogTailTolerance = 2.0f;
 // 줄 키 = 순서 번호 << 이 값 | 메시지 안 줄 번호다(메시지 하나에 이보다 많은 줄은 앞만 보인다 —
@@ -174,8 +167,8 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     auto built = UpdateRowHeight();
     if (built) {
         step = "list";
-        built = body.Value()->TryAddSlot(
-            list_, {.rule = StackSizeRule::Fill, .before = OutputLogTextInset});
+        built = body.Value()->TryAddSlot(list_,
+                                         {.rule = StackSizeRule::Fill, .before = style_.textInset});
     }
 
     if (built) {
@@ -184,7 +177,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     }
 
     if (built) {
-        built = stack_->TryAddSlot(body_, {.rule = StackSizeRule::Fill, .before = OutputLogBarGap});
+        built = stack_->TryAddSlot(body_, {.rule = StackSizeRule::Fill, .before = style_.barGap});
     }
 
     if (built) {
@@ -259,7 +252,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     filters_ = button.Value();
     OutputLog* self = this;
     auto built = search_->Initialize(
-        {.hint = OutputLogSearchHint,
+        {.hint = Text::FromValue(OutputLogSearchHint),
          .onTextChanged =
              Delegate<void(StringView)>::CreateLambda([self](StringView text) noexcept {
                  if (auto set = self->SetSearchText(text); !set) {
@@ -280,8 +273,8 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = content.Value()->TryAddSlot(label.Value(), {.before = OutputLogFilterLabelGap,
-                                                            .alignment = StackAlignment::Center});
+        built = content.Value()->TryAddSlot(
+            label.Value(), {.before = style_.filterLabelGap, .alignment = StackAlignment::Center});
     }
 
     if (built) {
@@ -291,7 +284,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = filters_->SetStyle(SimpleButtonStyle());
+        built = filters_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
     }
 
     if (built) {
@@ -306,11 +299,17 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
 
     if (built) {
         built = bar.Value()->TryAddSlot(
-            filters_, {.before = OutputLogBarGap, .alignment = StackAlignment::Center});
+            filters_, {.before = style_.barGap, .alignment = StackAlignment::Center});
     }
 
     if (built) {
         built = stack.TryAddSlot(bar.Value(), {});
+    }
+
+    if (built) {
+        bar_ = bar.Value();
+        filterContent_ = content.Value();
+        filterLabel_ = label.Value();
     }
 
     return built;
@@ -359,7 +358,7 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
     }
 
     if (built) {
-        built = stack.TryAddSlot(input.Value(), {.before = OutputLogBarGap});
+        built = stack.TryAddSlot(input.Value(), {.before = style_.barGap});
     }
 
     if (built) {
@@ -837,6 +836,23 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
         return;
     }
 
+    // 스타일은 통째로 바뀐다 — 여백·글꼴 중 하나라도 실패하면 옛 스타일로 돌린다(다음 revision에
+    // 다시 시도). 여백을 먼저 넣고, 글꼴 행 높이가 실패하면 옛 여백을 다시 넣는다.
+    if (initialized_) {
+        if (auto spaced = ApplySpacing(style); !spaced) {
+            Log::Warning(LogToolElements,
+                         "The output log style spacing could not be applied: {Error}",
+                         ErrorCodeName(spaced.Error()));
+            if (auto restored = ApplySpacing(style_); !restored) {
+                Log::Warning(LogToolElements,
+                             "The output log spacing could not be restored: {Error}",
+                             ErrorCodeName(restored.Error()));
+            }
+
+            return;
+        }
+    }
+
     const OutputLogStyle previous = style_;
     style_ = style;
     if (initialized_ && !(previous.text.font == style.text.font)) {
@@ -844,6 +860,12 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
             Log::Warning(LogToolElements, "The output log style could not be applied: {Error}",
                          ErrorCodeName(measured.Error()));
             style_ = previous;
+            if (auto restored = ApplySpacing(previous); !restored) {
+                Log::Warning(LogToolElements,
+                             "The output log spacing could not be restored: {Error}",
+                             ErrorCodeName(restored.Error()));
+            }
+
             return;
         }
     }
@@ -853,6 +875,37 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
     }
 
     InvalidateLayout();
+}
+
+Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
+    if (!stack_ || !body_ || !list_ || !bar_ || !filters_ || !filterContent_ || !filterLabel_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 바깥 여백은 측정·배치가 바로 쓴다 — 칸 간격과 같은 규칙으로 거른다.
+    if (!math::IsFinite(style.outerPadding) || style.outerPadding < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto applied = stack_->SetSlotBefore(*body_, style.barGap);
+    if (applied) {
+        applied = static_cast<StackPanel&>(*body_).SetSlotBefore(*list_, style.textInset);
+    }
+
+    if (applied) {
+        applied = static_cast<StackPanel&>(*bar_).SetSlotBefore(*filters_, style.barGap);
+    }
+
+    if (applied) {
+        applied = static_cast<StackPanel&>(*filterContent_)
+                      .SetSlotBefore(*filterLabel_, style.filterLabelGap);
+    }
+
+    if (applied && input_) {
+        applied = stack_->SetSlotBefore(*input_, style.barGap);
+    }
+
+    return applied;
 }
 
 void OutputLog::SetStyle(const OutputLogStyle& style) noexcept {
@@ -1053,7 +1106,7 @@ Vec2 OutputLog::ComputeDesiredSize(float) const noexcept {
     }
 
     const Vec2 inner = stack_->GetDesiredSize();
-    return {inner.x + OutputLogOuterPadding * 2, inner.y + OutputLogOuterPadding * 2};
+    return {inner.x + style_.outerPadding * 2, inner.y + style_.outerPadding * 2};
 }
 
 Result<void> OutputLog::Arrange(const Geometry& geometry) noexcept {
@@ -1062,10 +1115,11 @@ Result<void> OutputLog::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    const Vec2 inner{math::Max(0.0f, geometry.size.x - OutputLogOuterPadding * 2),
-                     math::Max(0.0f, geometry.size.y - OutputLogOuterPadding * 2)};
-    auto arranged = stack_->ArrangeIfNeeded(geometry.MakeChild(
-        inner, {1, 0, 0, 1, OutputLogOuterPadding, OutputLogOuterPadding}, {}, {}));
+    const float outer = style_.outerPadding;
+    const Vec2 inner{math::Max(0.0f, geometry.size.x - outer * 2),
+                     math::Max(0.0f, geometry.size.y - outer * 2)};
+    auto arranged =
+        stack_->ArrangeIfNeeded(geometry.MakeChild(inner, {1, 0, 0, 1, outer, outer}, {}, {}));
     if (arranged) {
         arranged = rowMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
     }

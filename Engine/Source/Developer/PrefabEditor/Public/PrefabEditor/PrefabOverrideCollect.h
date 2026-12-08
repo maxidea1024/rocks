@@ -89,14 +89,16 @@ struct PrefabCollectInput {
 // PF5) InvalidArgument, 추가 노드 모양 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor —
 // 옮긴 노드, 부모 있는 노드의 빈 이름, 소유 타입 표에 없는 선언 subobject, 추가 선언 subobject
 // 아래 선언 subobject)·added의 handle 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌
-// 객체·NodeGuid 0 InvalidArgument, NodeGuid
-// 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아
-// 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름
-// InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed,
-// 주소 표 밖의 살아 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형
-// rootComponent 번호 범위 밖 CorruptData, 원형 본문 읽기·기준
-// Record·인코딩 오류(그대로), 집합 검증 실패(ValidatePrefabOverrideSet — 한도 CapacityExceeded·
-// PrefabOverrideLimit), 할당 실패 OutOfMemory.
+// 객체·NodeGuid 0 InvalidArgument, 이 인스턴스 표에 없는 PrefabNode 출처 객체(다른 인스턴스의
+// 노드)가 대응 항목·추가 루트이거나 노드 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 —
+// Runtime 출처 객체는 저장 불가 클래스처럼 부분 트리째 모으지 않는다), NodeGuid 겹침
+// InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아 있는
+// 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름 InvalidArgument,
+// 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖의 살아
+// 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형 rootComponent 번호 범위
+// 밖 CorruptData, 원형 본문 읽기·기준 Record·인코딩 오류(그대로), 집합 검증 실패
+// (ValidatePrefabOverrideSet — 한도 CapacityExceeded·PrefabOverrideLimit), 할당 실패
+// OutOfMemory.
 ROCKS_PREFABEDITOR_API Result<void>
 CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                        const PrefabCollectInput& input, PrefabOverrideSet& out,

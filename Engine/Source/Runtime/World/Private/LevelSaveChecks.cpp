@@ -175,7 +175,19 @@ Result<void> AddSubtree(ObjectRegistry& registry, const ObjectAccessContext& acc
             underEditorOnly = nodes.editorOnly.Contains(outer.Value());
         }
 
-        if (underUnsaveable || IsUnsaveableType(type.Value())) {
+        // 저장 불가 클래스·Runtime 출처(게임 실행 중 만든 Actor·component — Docs/Design/Prefab
+        // 14.4절)와 그 아래를 뺀다.
+        bool excluded = underUnsaveable;
+        if (!excluded) {
+            auto unsaveableObject = IsUnsaveableObject(registry, access, object, type.Value());
+            if (!unsaveableObject) {
+                return Result<void>::Failure(unsaveableObject.Error());
+            }
+
+            excluded = unsaveableObject.Value();
+        }
+
+        if (excluded) {
             if (auto marked = unsaveable.Add(object); !marked) {
                 return Result<void>::Failure(marked.Error());
             }

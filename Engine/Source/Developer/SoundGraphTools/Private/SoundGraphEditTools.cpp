@@ -137,6 +137,86 @@ Result<void> FillPatchProperties(Span<const SoundPatchInterfacePin> pins, Alloca
     return Result<void>::Success();
 }
 
+// interface 핀의 호출 노드 핀 방향이다.
+nodegraph::PinDirection PatchPinDirection(const SoundPatchInterfacePin& pin) noexcept {
+    return pin.output ? nodegraph::PinDirection::Output : nodegraph::PinDirection::Input;
+}
+
+// 지금 핀 목록(사본 순서)이 interface와 키·방향·타입이 차례로 같은가.
+bool SamePatchPins(const nodegraph::PinList& current,
+                   Span<const SoundPatchInterfacePin> pins) noexcept {
+    if (current.Size() != pins.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < pins.Size(); ++index) {
+        const nodegraph::PinDescriptor& pin = current.View()[index];
+        if (!(pin.key == pins[index].key) || pin.direction != PatchPinDirection(pins[index]) ||
+            pin.type != static_cast<nodegraph::PinTypeId>(pins[index].type)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Refresh 정리 명령(개정 155): 키는 같고 방향·타입이 바뀐 지금 핀의 간선(입력이면 기본값도)과, 새
+// 핀과 방향·마지막 타입이 다른 같은 키 고아 핀을 뺀다 — Reconcile이 list를 거부하거나 다른 타입
+// 기본값이 남지 않게.
+Result<void> AddRefreshCleanup(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+                               const nodegraph::GraphNode& node, const nodegraph::PinList& current,
+                               Span<const SoundPatchInterfacePin> pins, Allocator& allocator,
+                               nodegraph::GraphCommandList& list) noexcept {
+    Array<nodegraph::GraphEdge> outgoing(allocator);
+    for (const SoundPatchInterfacePin& next : pins) {
+        const nodegraph::PinDirection direction = PatchPinDirection(next);
+        const auto type = static_cast<nodegraph::PinTypeId>(next.type);
+        const nodegraph::PinDescriptor* pin = current.Find(next.key);
+        if (pin != nullptr && (pin->direction != direction || pin->type != type)) {
+            if (pin->direction == nodegraph::PinDirection::Input) {
+                for (const nodegraph::GraphEdge& edge : view.EdgesInto(graph, node.id)) {
+                    if (edge.toPin == next.key) {
+                        if (auto cut = list.Disconnect(graph.id, edge); !cut) {
+                            return cut;
+                        }
+                    }
+                }
+
+                for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
+                    if (entry.pin == next.key) {
+                        if (auto reset = list.ResetInputDefault(graph.id, node.id, next.key);
+                            !reset) {
+                            return reset;
+                        }
+                    }
+                }
+            } else {
+                if (auto collected = view.CollectEdgesFrom(graph, node.id, next.key, outgoing);
+                    !collected) {
+                    return collected;
+                }
+
+                for (const nodegraph::GraphEdge& edge : outgoing) {
+                    if (auto cut = list.Disconnect(graph.id, edge); !cut) {
+                        return cut;
+                    }
+                }
+            }
+        }
+
+        for (const nodegraph::RetainedPin& retained : node.retainedPins) {
+            if (retained.key == next.key &&
+                (retained.direction != direction || retained.lastType != type)) {
+                if (auto removed = list.RemoveRetainedPin(graph.id, node.id, next.key); !removed) {
+                    return removed;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // Randomizer 배치(UE MetaSoundRandomizerTemplate.cpp 234–244)와 출력 노드 자리다.
 constexpr float RandomizerOnPlayX = -500.0f;
 constexpr float RandomizerSoundsX = -500.0f;
@@ -348,6 +428,7 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
     Optional<TypeLease> lease;
     Array<SoundPatchInterfacePin> pins(allocator);
     Array<SoundPatchInterfaceProblem> problems(allocator);
+    nodegraph::PinList current(allocator);
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if (node.type != patchName.Value()) {
@@ -377,6 +458,27 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                 continue;
             }
 
+            // 같음은 뜻으로 본다: 지금 핀(사본 순서)이 interface와 같으면 그대로다(다른 writer의
+            // byte 차이로 갱신·undo 항목을 만들지 않는다). 핀을 만들 수 없는 사본은 다르다.
+            current.Clear();
+            auto listed = view.CollectPins(graph, node, current);
+            if (!listed && listed.Error() == ErrorCode::OutOfMemory) {
+                return listed;
+            }
+
+            if (!listed) {
+                current.Clear();
+            } else if (SamePatchPins(current, pins.View())) {
+                ++result.unchanged;
+                continue;
+            }
+
+            if (auto cleaned =
+                    AddRefreshCleanup(view, graph, node, current, pins.View(), allocator, list);
+                !cleaned) {
+                return cleaned;
+            }
+
             if (!lease.HasValue()) {
                 auto acquired = registry.Types().AcquireValueType(
                     GeneratedType<SoundPatchProperties>::Id(), TypeKind::Struct);
@@ -400,19 +502,7 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                 return Result<void>::Failure(saved.Error());
             }
 
-            const Span<const uint8> current = node.properties.bytes.View();
-            const Span<const uint8> next = saved.Value().View();
-            bool same = current.Size() == next.Size();
-            for (usize index = 0; same && index < next.Size(); ++index) {
-                same = current[index] == next[index];
-            }
-
-            if (same) {
-                ++result.unchanged;
-                continue;
-            }
-
-            if (auto set = list.SetNodeProperties(graph.id, node.id, next); !set) {
+            if (auto set = list.SetNodeProperties(graph.id, node.id, saved.Value().View()); !set) {
                 return set;
             }
 
@@ -436,7 +526,12 @@ Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 지금 노드를 모두 뺀다(template은 문서 전체를 만든다).
+    if (found->role != nodegraph::GraphRole::Main) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 지금 노드를 모두 뺀다(template은 문서 전체를 만든다 — 접힌 하위 그래프는 주인 노드와 함께
+    // 연쇄로 빠진다).
     if (!found->nodes.IsEmpty()) {
         Array<Guid> existing(allocator);
         for (const nodegraph::GraphNode& node : found->nodes) {
@@ -447,6 +542,25 @@ Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view,
 
         if (auto removed = list.RemoveNodes(graph, existing.View()); !removed) {
             return removed;
+        }
+    }
+
+    // 주인 노드가 없는 다른 그래프(DomainDefined·주인 없는 Collapsed)는 따로 뺀다.
+    for (const nodegraph::Graph& other : view.Document().graphs) {
+        if (other.id == graph) {
+            continue;
+        }
+
+        bool owned = false;
+        for (const nodegraph::Graph& candidate : view.Document().graphs) {
+            owned = owned || (other.ownerNode != Guid{} &&
+                              view.FindNode(candidate, other.ownerNode) != nullptr);
+        }
+
+        if (!owned) {
+            if (auto removed = list.RemoveGraph(other.id); !removed) {
+                return removed;
+            }
         }
     }
 
@@ -483,7 +597,9 @@ Result<void> ConfigureSoundGraphRandomizer(const nodegraph::GraphReadView& view,
         return Result<void>::Failure(output.Error());
     }
 
-    if (options.clips.IsEmpty()) {
+    // clip이 없거나 채널 수를 알 수 없으면(모두 0 — 로드되지 않은 clip) interface만 둔다(UE
+    // MaxNumChannels <= 0).
+    if (options.clips.IsEmpty() || maxChannels == 0) {
         return Result<void>::Success();
     }
 

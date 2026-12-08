@@ -4,6 +4,7 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -153,8 +154,8 @@ Result<SharedPtr<Element>> ToolBarButton::MakeToolTipElement() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()),
-                                DefaultToolTipStyle().text.font.size);
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

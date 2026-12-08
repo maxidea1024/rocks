@@ -13,6 +13,7 @@
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -91,7 +92,8 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
 }
 
 Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
-                                         StringView text, float fontSize, const ButtonStyle& style,
+                                         StringView text, float fontSize, StringView styleName,
+                                         const ButtonStyle& fallback,
                                          Delegate<void()>&& onClicked) noexcept {
     auto label = MakePlainLabel(allocator, shaper, Text::FromValue(text), fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
@@ -101,10 +103,13 @@ Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<T
 
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = button.Value()->Construct({.content = label.Value(),
-                                            .style = style,
                                             .horizontalAlignment = StackAlignment::Center,
                                             .verticalAlignment = StackAlignment::Center,
                                             .onClicked = Move(onClicked)});
+    if (built) {
+        built = button.Value()->SetThemeStyle(styleName, fallback);
+    }
+
     if (!built) {
         return Result<SharedPtr<Button>>::Failure(built.Error());
     }
@@ -205,7 +210,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     }
 
     if (built) {
-        built = resetAll.Value()->SetStyle(DefaultButtonStyle());
+        built = resetAll.Value()->SetThemeStyle(ButtonStyleName, DefaultButtonStyle());
     }
 
     StackPanel::SlotArgs topSlots[2] = {
@@ -276,19 +281,35 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    spacing_ = next;
-    auto applied = top_->SetSlotPadding(*resetAll_, next.topGap);
-    if (applied) {
-        auto* column = static_cast<StackPanel*>(column_.Get());
-        applied = column->SetSlotPadding(*scroll_, next.topGap);
+    // 위 줄 간격은 그 두 칸에 바로 넣는다(행은 다시 짓지 않는다 — 편집 중인 칸·열린 팝업을 지킨다).
+    Result<void> applied = Result<void>::Success();
+    if (next.topGap != spacing_.topGap) {
+        applied = top_->SetSlotPadding(*resetAll_, next.topGap);
+        if (applied) {
+            auto* column = static_cast<StackPanel*>(column_.Get());
+            applied = column->SetSlotPadding(*scroll_, next.topGap);
+        }
     }
 
-    // 행은 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에).
-    if (applied) {
+    // 행 값이 바뀌면 행을 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에 —
+    // Application 트리에 없어 미룰 수 없으면 ScheduleRebuild가 바로 짓는다).
+    const bool rowsChanged = next.row != spacing_.row || next.header != spacing_.header ||
+                             next.chordGap != spacing_.chordGap ||
+                             next.bundleIndent != spacing_.bundleIndent;
+    if (applied && rowsChanged) {
+        // 다음 프레임의 재구성이 새 값을 읽는다.
+        const Spacing previous = spacing_;
+        spacing_ = next;
         applied = ScheduleRebuild();
+        if (!applied) {
+            spacing_ = previous;
+        }
     }
 
-    if (!applied) {
+    // 다 넣었을 때만 기억한다(실패하면 다음 revision에 다시 시도한다).
+    if (applied) {
+        spacing_ = next;
+    } else {
         Log::Warning(LogBindingTable,
                      "The shortcut table theme spacing could not be applied: {Error}",
                      ErrorCodeName(applied.Error()));
@@ -538,28 +559,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     if (built) {
-        SharedPtr<TextShaper> shaper = shaper_;
-        Allocator* allocator = &allocator_;
-        // 공유 shaper·글자를 쥐어 inline 저장을 넘으므로 allocator에 만든다.
-        auto factory = Element::ToolTipFactory::TryCreateLambda(
-            allocator_,
-            [shaper, allocator, tip = Move(tip)]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = MakePlainLabel(*allocator, shaper, Text::FromValue(tip.View()),
-                                            DefaultToolTipStyle().text.font.size);
-                auto box = SharedPtr<ToolTip>::TryMake(*allocator, *allocator);
-                if (!label || !box) {
-                    return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                auto constructed = box.Value()->Construct({.text = label.Value()});
-                if (!constructed) {
-                    return Result<SharedPtr<Element>>::Failure(constructed.Error());
-                }
-
-                return Result<SharedPtr<Element>>::Success(box.Value());
-            });
-        built = factory ? name.Value()->SetToolTipFactory(Move(factory.Value()))
-                        : Result<void>::Failure(factory.Error());
+        built = SetTextToolTip(*name.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
     }
 
     if (built) {
@@ -723,14 +723,15 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
     auto question =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllQuestion), fontSize_);
-    auto ok = MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyle(),
-                             Delegate<void()>::CreateLambda([this]() noexcept {
-                                 ResetAll();
-                                 resetAll_->Close();
-                             }));
-    auto cancel =
-        MakeTextButton(allocator_, shaper_, CancelLabel, fontSize_, DefaultButtonStyle(),
-                       Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
+    auto ok =
+        MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyleName,
+                       PrimaryButtonStyle(), Delegate<void()>::CreateLambda([this]() noexcept {
+                           ResetAll();
+                           resetAll_->Close();
+                       }));
+    auto cancel = MakeTextButton(
+        allocator_, shaper_, CancelLabel, fontSize_, ButtonStyleName, DefaultButtonStyle(),
+        Delegate<void()>::CreateLambda([this]() noexcept { resetAll_->Close(); }));
     auto buttons = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto panel = SharedPtr<Frame>::TryMake(allocator_, allocator_);
@@ -738,22 +739,32 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 간격은 자식 사이에만 둔다(칸 네 변 여백이면 간격이 반으로 나뉘고 바깥에도 붙는다).
     const float confirmGap = FindMetric(CommandBindingTableConfirmGapMetric);
     StackPanel::SlotArgs buttonSlots[2] = {
         {.align = StackAlignment::Center, .content = ok.Value()},
-        {.padding = confirmGap * 0.5f, .align = StackAlignment::Center, .content = cancel.Value()}};
+        {.align = StackAlignment::Center, .content = cancel.Value()}};
     auto built =
         buttons.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(buttonSlots, 2)});
+    if (built) {
+        built = buttons.Value()->SetSpacing(confirmGap);
+    }
+
     StackPanel::SlotArgs columnSlots[2] = {
         {.align = StackAlignment::Start, .content = question.Value()},
-        {.padding = confirmGap * 0.5f, .align = StackAlignment::End, .content = buttons.Value()}};
+        {.align = StackAlignment::End, .content = buttons.Value()}};
     if (built) {
         built =
             column.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(columnSlots, 2)});
     }
 
     if (built) {
-        built = panel.Value()->SetStyleBrush(DefaultMenuStyle().background);
+        built = column.Value()->SetSpacing(confirmGap);
+    }
+
+    if (built) {
+        built = panel.Value()->SetStyleBrush(
+            FindStyle<MenuStyle>(MenuStyleName, DefaultMenuStyle()).background);
     }
 
     if (built) {

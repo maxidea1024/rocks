@@ -32,6 +32,9 @@ namespace rocks::ui {
 inline constexpr StringView ToolTipStyleName = "ToolTip";
 inline constexpr StringView ComboButtonStyleName = "ComboButton";
 inline constexpr StringView SimpleButtonStyleName = "SimpleButton";
+inline constexpr StringView ButtonStyleName = "Button";
+inline constexpr StringView PrimaryButtonStyleName = "PrimaryButton";
+inline constexpr StringView MenuStyleName = "Menu";
 inline constexpr StringView SearchBoxStyleName = "SearchBox";
 inline constexpr StringView SegmentedControlStyleName = "SegmentedControl";
 

@@ -136,6 +136,13 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access(), CreationKey());
+        // 게임 실행 중 생성은 Runtime 출처다(Docs/Design/Prefab 14.4절).
+        if (CreatesRuntimeObjects()) {
+            if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !origin) {
+                return Result<ObjectHandle>::Failure(origin.Error());
+            }
+        }
+
         auto pending = transaction.Create<Component>(type, actor, StringView(name, named.Value()));
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());
@@ -735,10 +742,87 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
     return Result<void>::Success();
 }
 
+const Transform* World::FindComponentAnchor(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return nullptr;
+    }
+
+    return componentAnchors_.Find(component.slot);
+}
+
+Result<void> World::AssignComponentAnchor(ObjectHandle component,
+                                          const Transform* anchor) noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsPendingDestroy(component)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 새 항목의 용량은 객체를 바꾸기 전에 확보한다(실패하면 바뀌지 않는다).
+    if (anchor != nullptr && componentAnchors_.Find(component.slot) == nullptr) {
+        if (auto reserved = componentAnchors_.Reserve(componentAnchors_.Count() + 1); !reserved) {
+            return reserved;
+        }
+    }
+
+    auto assigned =
+        With<SceneComponent>(component, [&](SceneComponent& scene) noexcept -> Result<void> {
+            if (anchor == nullptr && !scene.anchored_) {
+                return Result<void>::Success();
+            }
+
+            // 앵커는 월드 Transform을 바꾸므로 이동과 같은 Mobility 검사다.
+            if (auto movable = scene.CheckMovable("move anchor"); !movable) {
+                return movable;
+            }
+
+            if (anchor != nullptr) {
+                (void)componentAnchors_.InsertOrAssign(component.slot, *anchor);
+                scene.anchored_ = true;
+            } else {
+                (void)componentAnchors_.Erase(component.slot);
+                scene.anchored_ = false;
+            }
+
+            // 상대 Transform 변경과 같은 효과(자손까지 dirty·Transform 통지)다.
+            scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+            return Result<void>::Success();
+        });
+    if (!assigned && assigned.Error() == ErrorCode::TypeMismatch) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return assigned;
+}
+
+Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept {
+    if (!anchor.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return AssignComponentAnchor(component, &anchor);
+}
+
+Result<void> World::ClearComponentAnchor(ObjectHandle component) noexcept {
+    return AssignComponentAnchor(component, nullptr);
+}
+
+Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexcept {
+    const Transform* anchor = FindComponentAnchor(component);
+    return anchor != nullptr ? Result<Transform>::Success(*anchor)
+                             : Result<Transform>::Failure(ErrorCode::NotFound);
+}
+
 void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
     if (!componentRecords_.Erase(component.slot)) {
         return;
     }
+
+    (void)componentAnchors_.Erase(component.slot);
 
     --componentCount_;
     if (ActorRecord* record = FindActorRecord(actor)) {

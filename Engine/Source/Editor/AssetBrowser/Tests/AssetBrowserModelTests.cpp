@@ -1,14 +1,20 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
+#include <AssetTestFixtures/ValueAssets.generated.h>
+#include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <TestSupport/Test.h>
 
-// Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.7절 ST8a3):
-// 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트 뿌리
-// 순서(게임 위), 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(비교 키 순), 고른 폴더 바로 아래
-// 에셋, 목록 부품 키(0 아님·서로 다름·역조회), 모르는 번호 거부, revision 뒤 다시 만들기(고른
-// 폴더와 목록 부품 키 유지), 고른 폴더가 사라지면 가장 가까운 남은 부모.
+#include <initializer_list>
+
+// Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a3·
+// ST8a4): 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트
+// 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(비교 키 순), 두 키
+// 공간(폴더·에셋 — 0·All 아님·서로 다름·역조회), 폴더 목록(하위 폴더 먼저 + 바로 아래 에셋), 검색
+// (대소문자 무시·아래 전부·에셋만), 형식 필터(이름 OR), 정렬(Name 내림은 묶음마다 역순·Path),
+// Show Engine Content, 조상·경로, 모르는 번호 거부, 형식 등록부 이름·Type 정렬·같은 이름 2차
+// 키·필터 모드 엔진 숨김, revision 뒤 다시 만들기(키 유지·사라진 폴더).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -16,11 +22,18 @@ using namespace rocks;
 namespace asset_browser_model_tests_file {
 
 using namespace rocks::editor_session_test;
+using asset_fixture::SimpleAsset;
+using editor::AssetBrowserAllViewKey;
 using editor::AssetBrowserFolder;
 using editor::AssetBrowserModel;
 using editor::AssetBrowserNoFolder;
+using editor::AssetBrowserQuery;
+using editor::AssetBrowserSortColumn;
+using editor::AssetBrowserType;
+using editor::AssetBrowserViewEntry;
 using editor::AssetDeleteMode;
 using editor::AssetOperationReport;
+using editor::UnknownAssetTypeName;
 
 namespace {
 
@@ -30,14 +43,42 @@ constexpr uint64 ZetaId = 3302;
 constexpr uint64 AlphaId = 3303;
 constexpr uint64 SubEId = 3304;
 constexpr uint64 SubFId = 3305;
+constexpr uint64 RockAId = 3306;
+constexpr uint64 StoneId = 3307;
+constexpr uint64 RockBId = 3308;
+constexpr uint64 EngineRockId = 3309;
+
+// type 패키지를 text에 만들어 저장한다(SessionScene::CreateSaved의 형식 지정판).
+bool CreateTyped(SessionScene& scene, StringView text, TypeId type, uint64 id) noexcept {
+    auto path = ParseLogicalPath(scene.allocator, text);
+    auto scope = scene.session.BeginWrite();
+    return path && scope && scene.session.Packages().Create(path.Value(), type, FixedId(id)) &&
+           scene.session.Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
+}
 
 StringView PathOf(const AssetBrowserModel& model, uint32 folder) noexcept {
     const AssetBrowserFolder* found = model.Folder(folder);
     return found != nullptr ? found->path.View() : StringView();
 }
 
-StringView SelectedPath(const AssetBrowserModel& model) noexcept {
-    return PathOf(model, model.SelectedFolder());
+// 목록 키의 표시 이름이다(폴더면 폴더 이름, 에셋이면 에셋 이름, 모르면 빈 값).
+StringView NameOf(const AssetBrowserModel& model, uint64 key) noexcept {
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(key);
+    if (!entry.IsValid()) {
+        return StringView();
+    }
+
+    return entry.folder ? model.Folder(entry.index)->Name() : model.ItemAt(entry.index).Name();
+}
+
+// 장면: /Game/Props/A, /Game/props/B(같은 폴더), /Game/Zeta/C, /Game/Alpha/D, /Game/Props/Sub/E.
+bool PrepareScene(AssetEnv& env, SessionScene& scene) noexcept {
+    return scene.Prepare(env, nullptr) && scene.Open(env) &&
+           scene.CreateSaved("/Game/Props/A", PropAId) &&
+           scene.CreateSaved("/Game/props/B", PropBId) &&
+           scene.CreateSaved("/Game/Zeta/C", ZetaId) &&
+           scene.CreateSaved("/Game/Alpha/D", AlphaId) &&
+           scene.CreateSaved("/Game/Props/Sub/E", SubEId);
 }
 
 } // namespace
@@ -46,26 +87,23 @@ TEST(AssetBrowserModel_BuildsFolders) {
     AssetEnv env;
     REQUIRE(env.Ready());
     SessionScene scene(env, "browser-model", "browser-model-engine");
-    REQUIRE(scene.Prepare(env, nullptr));
-    REQUIRE(scene.Open(env));
-    REQUIRE(scene.CreateSaved("/Game/Props/A", PropAId));
-    REQUIRE(scene.CreateSaved("/Game/props/B", PropBId));
-    REQUIRE(scene.CreateSaved("/Game/Zeta/C", ZetaId));
-    REQUIRE(scene.CreateSaved("/Game/Alpha/D", AlphaId));
-    REQUIRE(scene.CreateSaved("/Game/Props/Sub/E", SubEId));
+    REQUIRE(PrepareScene(env, scene));
 
     AssetBrowserModel model(env.allocator);
-    REQUIRE(model.Rebuild(scene.session));
-    // 뿌리: 게임이 위, 엔진은 에셋이 없어도 배치의 마운트라 있다. 처음에는 첫 뿌리를 고른다.
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    // 뿌리: 게임이 위, 엔진은 에셋이 없어도 배치의 마운트라 있다. 뿌리 이름은 Content·Engine이다.
     REQUIRE(model.RootCount() == 2);
     CHECK(PathOf(model, model.RootAt(0)) == "/Game" && PathOf(model, model.RootAt(1)) == "/Engine");
-    CHECK(model.SelectedFolder() == model.RootAt(0) && model.ItemCount() == 0);
+    CHECK(model.Folder(model.RootAt(0))->Name() == "Content" &&
+          model.Folder(model.RootAt(1))->Name() == "Engine");
+    CHECK(model.ItemCount() == 5);
 
     // 대소문자만 다른 Props·props는 한 폴더다(Game·Engine·Alpha·Props·Sub·Zeta).
     CHECK(model.FolderCount() == 6);
     const uint32 props = model.FindFolderByPath("/Game/Props");
     REQUIRE(props != AssetBrowserNoFolder);
     CHECK(model.FindFolderByPath("/game/PROPS") == props);
+    CHECK(model.FindFolderByKey(model.Folder(props)->key.View()) == props);
     CHECK(model.FindFolderByPath("/Game/Missing") == AssetBrowserNoFolder);
     CHECK(model.FindFolderByPath("/Engine") == model.RootAt(1));
 
@@ -76,35 +114,189 @@ TEST(AssetBrowserModel_BuildsFolders) {
           model.Folder(game->children[2])->Name() == "Zeta");
     const AssetBrowserFolder* propsFolder = model.Folder(props);
     REQUIRE(propsFolder != nullptr && propsFolder->children.Size() == 1);
-    CHECK(PathOf(model, propsFolder->children[0]) == "/Game/Props/Sub" &&
-          propsFolder->parent == model.RootAt(0));
+    const uint32 sub = propsFolder->children[0];
+    CHECK(PathOf(model, sub) == "/Game/Props/Sub" && propsFolder->parent == model.RootAt(0));
 
-    // 고른 폴더 바로 아래 에셋만 목록에 있다(Sub/E는 없다).
-    REQUIRE(model.SelectFolder(scene.session, props));
-    REQUIRE(model.ItemCount() == 2);
-    bool sawA = false;
-    bool sawB = false;
-    for (usize at = 0; at < model.ItemCount(); ++at) {
-        sawA = sawA || model.ItemAt(at).Name() == "A";
-        sawB = sawB || model.ItemAt(at).Name() == "B";
-    }
+    // 폴더 목록: 하위 폴더가 먼저, 바로 아래 에셋이 이름 순으로 뒤다(Sub/E는 없다).
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = props}, shown));
+    REQUIRE(shown.Size() == 3);
+    CHECK(NameOf(model, shown[0]) == "Sub" && NameOf(model, shown[1]) == "A" &&
+          NameOf(model, shown[2]) == "B");
+    // All은 보이는 뿌리만이다.
+    REQUIRE(model.Collect({}, shown));
+    CHECK(shown.Size() == 2 && shown[0] == game->viewKey);
 
-    CHECK(sawA && sawB);
-
-    // 목록 부품 키는 0이 아니고 서로 다르며 역조회된다.
+    // 두 키 공간: 0·All이 아니고 서로 다르며 역조회된다.
+    Array<uint64> keys(env.allocator);
     for (uint32 folder = 0; folder < model.FolderCount(); ++folder) {
         const uint64 viewKey = model.Folder(folder)->viewKey;
-        CHECK(viewKey != 0 && model.FindFolderByViewKey(viewKey) == folder);
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(viewKey);
+        CHECK(viewKey != 0 && viewKey != AssetBrowserAllViewKey &&
+              model.FindFolderByViewKey(viewKey) == folder && entry.folder &&
+              entry.index == folder);
+        REQUIRE(keys.TryPushBack(viewKey));
     }
 
+    for (usize item = 0; item < model.ItemCount(); ++item) {
+        const uint64 viewKey = model.ItemAt(item).viewKey;
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(viewKey);
+        CHECK(viewKey != 0 && viewKey != AssetBrowserAllViewKey && entry.IsValid() &&
+              !entry.folder && entry.index == item &&
+              model.FindFolderByViewKey(viewKey) == AssetBrowserNoFolder);
+        REQUIRE(keys.TryPushBack(viewKey));
+    }
+
+    bool distinct = true;
+    for (usize i = 0; i < keys.Size(); ++i) {
+        for (usize j = i + 1; j < keys.Size(); ++j) {
+            distinct = distinct && keys[i] != keys[j];
+        }
+    }
+
+    CHECK(distinct);
+    CHECK(!model.FindEntryByViewKey(0).IsValid() &&
+          !model.FindEntryByViewKey(AssetBrowserAllViewKey).IsValid());
+
+    // 형식 등록부가 없으면 모두 Unknown 형식 하나다.
+    REQUIRE(model.TypeCount() == 1);
+    CHECK(model.Type(0).name.View() == UnknownAssetTypeName && model.Type(0).count == 5);
+
+    // 조상·경로다.
+    CHECK(model.IsBelow(sub, props) && model.IsBelow(sub, sub) &&
+          model.IsBelow(sub, AssetBrowserNoFolder) && !model.IsBelow(props, sub));
+    Array<uint32> path(env.allocator);
+    REQUIRE(model.PathTo(sub, path));
+    CHECK(path.Size() == 3 && path[0] == model.RootAt(0) && path[1] == props && path[2] == sub);
+
+    // 모르는 번호는 거부한다.
+    const auto unknownFolder = static_cast<uint32>(model.FolderCount());
+    const Result<void> unknown = model.Collect({.folder = unknownFolder}, shown);
+    CHECK(!unknown && unknown.Error() == ErrorCode::InvalidArgument && shown.IsEmpty());
+    CHECK(!model.PathTo(unknownFolder, path));
+    CHECK(model.Folder(unknownFolder) == nullptr);
     CHECK(model.FindFolderByViewKey(0) == AssetBrowserNoFolder);
-    const Result<void> unknown =
-        model.SelectFolder(scene.session, static_cast<uint32>(model.FolderCount()));
-    CHECK(!unknown && unknown.Error() == ErrorCode::InvalidArgument);
-    CHECK(model.Folder(static_cast<uint32>(model.FolderCount())) == nullptr);
 }
 
-TEST(AssetBrowserModel_RebuildKeepsSelection) {
+TEST(AssetBrowserModel_CollectQueries) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-query", "browser-query-engine");
+    REQUIRE(PrepareScene(env, scene));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    REQUIRE(props != AssetBrowserNoFolder);
+    Array<uint64> shown(env.allocator);
+
+    // 검색: 대소문자 무시 부분 일치, 그 폴더 아래 전부, 에셋만이다.
+    REQUIRE(model.Collect({.search = "e"}, shown));
+    CHECK(shown.Size() == 1 && NameOf(model, shown[0]) == "E");
+    REQUIRE(model.Collect({.folder = props, .search = "b"}, shown));
+    CHECK(shown.Size() == 1 && NameOf(model, shown[0]) == "B");
+    REQUIRE(model.Collect({.folder = props, .search = "C"}, shown));
+    CHECK(shown.IsEmpty());
+    // 폴더 이름은 검색되지 않는다(Props 아래 Sub — 에셋만).
+    REQUIRE(model.Collect({.search = "Sub"}, shown));
+    CHECK(shown.IsEmpty());
+
+    // 형식 필터: 이름 OR이다. 없는 형식 이름은 아무것도 보이지 않는다.
+    const StringView unknown[] = {UnknownAssetTypeName};
+    REQUIRE(model.Collect({.folder = props, .types = unknown}, shown));
+    CHECK(shown.Size() == 3);
+    const StringView missing[] = {"Material"};
+    REQUIRE(model.Collect({.types = missing}, shown));
+    CHECK(shown.IsEmpty());
+    const StringView either[] = {"Material", UnknownAssetTypeName};
+    REQUIRE(model.Collect({.types = either}, shown));
+    CHECK(shown.Size() == 5);
+
+    // Name 내림은 폴더 묶음·에셋 묶음 안에서 각각 오름의 역순이다(폴더가 늘 먼저).
+    Array<uint64> ascending(env.allocator);
+    REQUIRE(model.Collect({.folder = props}, ascending));
+    REQUIRE(model.Collect({.folder = props, .ascending = false}, shown));
+    REQUIRE(shown.Size() == 3);
+    CHECK(shown[0] == ascending[0] && shown[1] == ascending[2] && shown[2] == ascending[1]);
+
+    // Path 정렬: 아래 전부를 경로 순으로(Props/A, props/B, Props/Sub/E — 비교 키 순).
+    REQUIRE(model.Collect(
+        {.folder = props, .search = "", .types = unknown, .sort = AssetBrowserSortColumn::Path},
+        shown));
+    REQUIRE(shown.Size() == 3);
+    CHECK(NameOf(model, shown[0]) == "A" && NameOf(model, shown[1]) == "B" &&
+          NameOf(model, shown[2]) == "E");
+
+    // Show Engine Content를 끄면 /Engine 뿌리가 All에서 빠진다.
+    REQUIRE(model.Collect({.showEngine = false}, shown));
+    CHECK(shown.Size() == 1 && shown[0] == model.Folder(model.RootAt(0))->viewKey);
+}
+
+TEST(AssetBrowserModel_TypesAndEngine) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-types", "browser-types-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    // 같은 이름 Rock이 세 폴더(엔진 하나)에, 형식은 EditableAsset·SimpleAsset 둘이다.
+    REQUIRE(CreateTyped(scene, "/Game/A/Rock", GeneratedType<EditableAsset>::Id(), RockAId));
+    REQUIRE(CreateTyped(scene, "/Game/A/Stone", GeneratedType<SimpleAsset>::Id(), StoneId));
+    REQUIRE(CreateTyped(scene, "/Game/B/Rock", GeneratedType<SimpleAsset>::Id(), RockBId));
+    REQUIRE(
+        CreateTyped(scene, "/Engine/Base/Rock", GeneratedType<EditableAsset>::Id(), EngineRockId));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, &env.types));
+    // 형식 등록부로 이름을 푼다(Unknown 아님 — 엔진 표에 없는 시험 형식이라 일반 아이콘).
+    REQUIRE(model.TypeCount() == 2);
+    for (uint32 at = 0; at < 2; ++at) {
+        const AssetBrowserType& type = model.Type(at);
+        CHECK(type.name.View() != UnknownAssetTypeName && !type.name.IsEmpty() &&
+              type.icon == &editor::UnknownAssetTypeIcon && type.count == 2);
+        CHECK(type.id == GeneratedType<EditableAsset>::Id() ||
+              type.id == GeneratedType<SimpleAsset>::Id());
+    }
+
+    // 검색 결과의 같은 이름은 경로 비교 키 오름이다(방향과 무관 — 2차 키).
+    Array<uint64> shown(env.allocator);
+    const auto pathOf = [&model](uint64 key) noexcept {
+        const AssetBrowserViewEntry entry = model.FindEntryByViewKey(key);
+        return entry.IsValid() && !entry.folder ? model.ItemAt(entry.index).path.View()
+                                                : StringView();
+    };
+    for (const bool ascending : {true, false}) {
+        REQUIRE(model.Collect({.search = "rock", .ascending = ascending}, shown));
+        REQUIRE(shown.Size() == 3);
+        CHECK(pathOf(shown[0]) == "/Engine/Base/Rock" && pathOf(shown[1]) == "/Game/A/Rock" &&
+              pathOf(shown[2]) == "/Game/B/Rock");
+    }
+
+    // 필터 모드의 Show Engine Content 끔은 엔진 에셋을 뺀다.
+    REQUIRE(model.Collect({.search = "rock", .showEngine = false}, shown));
+    CHECK(shown.Size() == 2 && pathOf(shown[0]) == "/Game/A/Rock");
+    const uint32 editable = model.Type(0).id == GeneratedType<EditableAsset>::Id() ? 0 : 1;
+    const StringView editableName[] = {model.Type(editable).name.View()};
+    REQUIRE(model.Collect({.types = editableName, .showEngine = false}, shown));
+    CHECK(shown.Size() == 1 && pathOf(shown[0]) == "/Game/A/Rock");
+    REQUIRE(model.Collect({.types = editableName}, shown));
+    CHECK(shown.Size() == 2);
+
+    // Type 정렬: 형식 이름(대소문자 무시) 순, 내림은 역순이다.
+    const uint32 folderA = model.FindFolderByPath("/Game/A");
+    REQUIRE(folderA != AssetBrowserNoFolder);
+    REQUIRE(model.Collect({.folder = folderA, .sort = AssetBrowserSortColumn::Type}, shown));
+    REQUIRE(shown.Size() == 2);
+    const auto typeOf = [&model](uint64 key) noexcept {
+        return model.Type(model.ItemAt(model.FindEntryByViewKey(key).index).type).name.View();
+    };
+    CHECK(CompareIgnoringAsciiCase(typeOf(shown[0]), typeOf(shown[1])) < 0);
+    const uint64 first = shown[0];
+    REQUIRE(model.Collect(
+        {.folder = folderA, .sort = AssetBrowserSortColumn::Type, .ascending = false}, shown));
+    CHECK(shown.Size() == 2 && shown[1] == first);
+}
+
+TEST(AssetBrowserModel_RebuildKeepsKeys) {
     AssetEnv env;
     REQUIRE(env.Ready());
     SessionScene scene(env, "browser-rebuild", "browser-rebuild-engine");
@@ -115,36 +307,42 @@ TEST(AssetBrowserModel_RebuildKeepsSelection) {
     REQUIRE(scene.CreateSaved("/Game/Props/Sub/E", SubEId));
 
     AssetBrowserModel model(env.allocator);
-    REQUIRE(model.Rebuild(session));
+    REQUIRE(model.Rebuild(session, nullptr));
     const uint32 sub = model.FindFolderByPath("/Game/Props/Sub");
     REQUIRE(sub != AssetBrowserNoFolder);
-    REQUIRE(model.SelectFolder(session, sub));
-    CHECK(model.ItemCount() == 1);
     const uint64 subKey = model.Folder(sub)->viewKey;
     const uint64 propsKey = model.Folder(model.FindFolderByPath("/Game/Props"))->viewKey;
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = sub}, shown));
+    REQUIRE(shown.Size() == 1);
+    const uint64 eKey = shown[0];
 
-    // 새 에셋: revision이 오르고 다시 만들어도 고른 폴더와 목록 부품 키가 그대로다.
+    // 새 에셋: revision이 오르고 다시 만들어도 폴더·에셋 키가 그대로다.
     const uint64 revision = session.Revision();
     REQUIRE(scene.CreateSaved("/Game/Props/Sub/F", SubFId));
     CHECK(session.Revision() > revision);
-    REQUIRE(model.Rebuild(session));
-    CHECK(SelectedPath(model) == "/Game/Props/Sub" && model.ItemCount() == 2);
-    CHECK(model.FindFolderByViewKey(subKey) == model.SelectedFolder());
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.FindFolderByViewKey(subKey) == model.FindFolderByPath("/Game/Props/Sub"));
     CHECK(model.FindFolderByViewKey(propsKey) == model.FindFolderByPath("/Game/Props"));
+    REQUIRE(model.Collect({.folder = model.FindFolderByViewKey(subKey)}, shown));
+    CHECK(shown.Size() == 2 && shown[0] == eKey && NameOf(model, shown[1]) == "F");
+    CHECK(model.TypeCount() == 1 && model.Type(0).count == 3);
 
-    // 고른 폴더가 사라지면 가장 가까운 남은 부모다.
+    // 폴더가 사라지면 그 키는 더 찾지 못한다(본체는 남은 가장 가까운 부모로 간다).
     AssetOperationReport report(env.allocator);
     REQUIRE(session.Delete("/Game/Props/Sub/E", AssetDeleteMode::Normal, report));
     REQUIRE(session.Delete("/Game/Props/Sub/F", AssetDeleteMode::Normal, report));
-    REQUIRE(model.Rebuild(session));
+    REQUIRE(model.Rebuild(session, nullptr));
     CHECK(model.FindFolderByPath("/Game/Props/Sub") == AssetBrowserNoFolder);
     CHECK(model.FindFolderByViewKey(subKey) == AssetBrowserNoFolder);
-    CHECK(SelectedPath(model) == "/Game/Props" && model.ItemCount() == 1);
+    CHECK(!model.FindEntryByViewKey(eKey).IsValid());
+    CHECK(model.FindFolderByViewKey(propsKey) == model.FindFolderByPath("/Game/Props"));
+    CHECK(model.Type(0).count == 1);
 
-    // 부모도 사라지면 뿌리까지 올라간다.
+    // 모두 지우면 뿌리 둘만 남는다.
     REQUIRE(session.Delete("/Game/Props/A", AssetDeleteMode::Normal, report));
-    REQUIRE(model.Rebuild(session));
-    CHECK(SelectedPath(model) == "/Game" && model.ItemCount() == 0 && model.FolderCount() == 2);
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.FolderCount() == 2 && model.ItemCount() == 0);
 }
 
 } // namespace asset_browser_model_tests_file

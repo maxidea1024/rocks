@@ -614,6 +614,43 @@ TEST(SpawnPrefabBatch_HookFailureEmptiesThatInstance) {
     CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == BatchCount - 1);
 }
 
+// 일괄 spawn의 추적·비추적 섞임(Docs/Design/Prefab 14.5절): 추적 인스턴스만 항목을 남기고, hook
+// 구간이 실패한 추적 인스턴스는 결과 id가 무효이며 Actor 정리가 항목을 지운다.
+TEST(PrefabInstance_BatchTrackedAndHookFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Hook));
+    FailOne state;
+    state.failing = FailingInstance;
+    PrefabHookActor::SetAwakeHook(&FailOneAwake, &state);
+    SpawnPrefabParams params[BatchCount] = {scene.Params(), scene.Params(), scene.Params()};
+    for (usize index = 1; index < BatchCount; ++index) {
+        params[index].tracked = true;
+    }
+
+    Array<PrefabSpawnResult> out(env.allocator);
+    REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
+    PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(out.Size() == BatchCount);
+    CHECK(!out[0].instance.IsValid());
+    CHECK(!out[FailingInstance].instance.IsValid());
+    const PrefabInstanceId kept = out[BatchCount - 1].instance;
+    CHECK(kept.IsValid());
+    REQUIRE(scene.Frame());
+    CHECK(scene.prefabs->InstanceCount() == 1);
+    CHECK(!scene.prefabs->FindInstanceByGuid(out[FailingInstance].instanceGuid).IsValid());
+    CHECK(!scene.prefabs->FindInstanceByGuid(out[0].instanceGuid).IsValid());
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(kept);
+    REQUIRE(record != nullptr);
+    CHECK(record->instanceGuid == out[BatchCount - 1].instanceGuid);
+    CHECK(record->liveActors == 1);
+    REQUIRE(record->actors.Size() == 1);
+    CHECK(record->actors[0] == out[BatchCount - 1].actors[0]);
+    CHECK(scene.prefabs->InstanceOf(out[BatchCount - 1].actors[0]) == kept);
+    CHECK(!scene.prefabs->InstanceOf(out[0].actors[0]).IsValid());
+}
+
 namespace {
 
 // archetype의 원형 루트 중 removed(Roots() 위치)를 지우는 삭제만 있는 집합이다.
@@ -724,7 +761,8 @@ void WatchChunks(PrefabHookActor&, void* user) noexcept {
 
 // 묶음 나누기는 인스턴스 노드 수(원형 노드 + 추가 노드 — 13.6.3절)로 센다: 넓은 원형(노드 상한)
 // 인스턴스마다 추가 루트 하나를 더하면 한 묶음에 WidePerChunk − 1개만 들어간다(첫 깨우기의 장부
-// 계수 = 첫 묶음의 실효 루트 수).
+// 계수 = 첫 묶음의 실효 루트 수). 생성 출처(14.4절): 추가 루트는 InstanceAdded, 원형 루트는 같은
+// 트랜잭션에서 앞 인스턴스의 추가 노드 뒤에 만들어도 PrefabNode다.
 TEST(PrefabOverride_BatchChunksCountAddedNodes) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -764,8 +802,16 @@ TEST(PrefabOverride_BatchChunksCountAddedNodes) {
     REQUIRE(out.Size() == WidePerChunk);
     CHECK(watch.calls == WidePerChunk * 2);
     CHECK(watch.liveAtFirst == (WidePerChunk - 1) * 2);
+    World& world = scene.prefabs->GetWorld();
+    auto origin = [&](ObjectHandle handle) noexcept {
+        auto read = world.Objects().GetOrigin(world.Access(), handle);
+        CHECK(read);
+        return read ? read.Value() : ObjectOrigin::Default;
+    };
     for (const PrefabSpawnResult& result : out) {
-        CHECK(result.actors.Size() == 2);
+        REQUIRE(result.actors.Size() == 2);
+        CHECK(origin(result.actors[0]) == ObjectOrigin::PrefabNode);
+        CHECK(origin(result.actors[1]) == ObjectOrigin::InstanceAdded);
     }
 }
 

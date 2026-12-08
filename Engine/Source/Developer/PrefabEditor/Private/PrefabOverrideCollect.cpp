@@ -139,6 +139,9 @@ private:
     // handle을 추가 노드로 더한다. node가 0이면 NodeGuid를 정한다(선언 subobject는 파생 식, 그
     // 밖은 guids 콜백).
     Result<void> AddNode(ObjectHandle handle, Guid node, AssetDiagnosticCode& code) noexcept;
+    // 대응 항목·추가 루트 handle이 PrefabNode 출처(이 인스턴스 표에 없는 원형 노드 — 다른
+    // 인스턴스)면 InvalidArgument다(14.4절).
+    Result<void> RejectForeignPrefabNode(ObjectHandle handle) noexcept;
     // handle이 살아 있고 World 파괴 요청이 아닌지다.
     Result<bool> IsLive(ObjectHandle handle, const TypeLease& lease) noexcept;
     // 실효 루트(살아 있는 원형 루트·추가 루트)가 하나 이상인지 본다.
@@ -572,8 +575,13 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
             return Result<void>::Failure(live.Error());
         }
 
-        // 앞 수집 뒤 클래스가 저장 불가가 됐으면 2단계와 같이 뺀다.
-        if (!live.Value() || IsUnsaveableType(lease.Value())) {
+        auto unsaveable = IsUnsaveableObject(registry_, access_, entry.handle, lease.Value());
+        if (!unsaveable) {
+            return Result<void>::Failure(unsaveable.Error());
+        }
+
+        // 앞 수집 뒤 클래스가 저장 불가가 됐으면 2단계와 같이 뺀다(Runtime 출처도 — 14.4절).
+        if (!live.Value() || unsaveable.Value()) {
             if (auto kept = excluded_.Add(entry.handle); !kept) {
                 return Result<void>::Failure(kept.Error());
             }
@@ -584,6 +592,12 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
         if (numbers_.Contains(entry.handle)) {
             Log::Error(LogPrefabCollect, "Prefab collect added node repeats another node handle");
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // spawn 대응은 InstanceAdded·선언 subobject다 — 원형 노드 출처는 다른 인스턴스의 노드다
+        // (14.4절).
+        if (auto foreign = RejectForeignPrefabNode(entry.handle); !foreign) {
+            return foreign;
         }
 
         if (auto added = AddNode(entry.handle, entry.node, code); !added) {
@@ -671,6 +685,25 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
                 continue;
             }
 
+            // 저장 불가 클래스·Runtime 출처 루트는 부분 트리째 뺀다(14.4절).
+            auto unsaveable = IsUnsaveableObject(registry_, access_, root, lease.Value());
+            if (!unsaveable) {
+                return Result<void>::Failure(unsaveable.Error());
+            }
+
+            if (unsaveable.Value()) {
+                if (auto kept = excluded_.Add(root); !kept) {
+                    return Result<void>::Failure(kept.Error());
+                }
+
+                continue;
+            }
+
+            // 이 인스턴스 표에 없는 원형 노드 출처는 다른 인스턴스의 노드다(14.4절).
+            if (auto foreign = RejectForeignPrefabNode(root); !foreign) {
+                return foreign;
+            }
+
             if (auto added = AddNode(root, Guid{}, code); !added) {
                 return added;
             }
@@ -708,18 +741,31 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
                 return Result<void>::Failure(live.Error());
             }
 
+            auto unsaveable = IsUnsaveableObject(registry_, access_, inner, lease.Value());
+            if (!unsaveable) {
+                return Result<void>::Failure(unsaveable.Error());
+            }
+
             // 모으지 않는 객체: Outer를 뺐거나 표 밖, 원형 노드 아래 선언 subobject(클래스에 뒤에
-            // 더한 것 — graph 2a가 다시 만든다), 저장 불가 클래스, 파괴 요청. 자손도 뺀다.
+            // 더한 것 — graph 2a가 다시 만든다), 저장 불가 클래스·Runtime 출처(14.4절), 파괴 요청.
+            // 자손도 뺀다.
             const bool skip = outerNumber == nullptr ||
                               (origin.Value() == ObjectOrigin::ClassSubobject &&
                                *outerNumber <= out_.archetypeNodes) ||
-                              IsUnsaveableType(lease.Value()) || !live.Value();
+                              unsaveable.Value() || !live.Value();
             if (skip) {
                 if (auto kept = excluded_.Add(inner); !kept) {
                     return Result<void>::Failure(kept.Error());
                 }
 
                 continue;
+            }
+
+            // 이 인스턴스 표에 없는 원형 노드 출처는 다른 인스턴스의 노드다(14.4절).
+            if (origin.Value() == ObjectOrigin::PrefabNode) {
+                Log::Error(LogPrefabCollect, "Prefab collect found a prefab node of another "
+                                             "instance under this instance");
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             if (auto added = AddNode(inner, Guid{}, code); !added) {
@@ -776,6 +822,21 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> Collector::RejectForeignPrefabNode(ObjectHandle handle) noexcept {
+    auto origin = registry_.GetOrigin(access_, handle);
+    if (!origin) {
+        return Result<void>::Failure(origin.Error());
+    }
+
+    if (origin.Value() != ObjectOrigin::PrefabNode) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogPrefabCollect,
+               "Prefab collect added node or root is a prefab node of another instance");
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<void> Collector::AddNode(ObjectHandle handle, Guid node,

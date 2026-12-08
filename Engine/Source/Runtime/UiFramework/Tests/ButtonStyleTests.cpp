@@ -1,6 +1,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
 
 // 버튼 스타일 적용 시험이다(Docs/Design/UiToolkit 9.1절 UW3c — UE SButton). 상태별 brush·여백·
@@ -165,6 +168,47 @@ TEST(UiFramework_ButtonContentInheritsForegroundThroughCache) {
     CHECK(cache.LastUpdate().rebuilt);
     CHECK(labelColor() == theme.Get(ThemeSlot::ForegroundHover));
     CHECK(labelColor() != Theme(ThemeSlot::ForegroundHover));
+}
+
+// SetThemeStyle은 활성 앱 스타일의 이름 항목을 따른다(Docs/Design/UiToolkit 42.7절 UWS3c1): 붙기
+// 전에는 대체 스타일, 붙은 뒤 테마가 바뀌면 다시 찾고, SetStyle을 부르면 이름을 지운다.
+TEST(UiFramework_ButtonThemeStyleFollowsNamedStyle) {
+    SystemAllocator allocator;
+    auto made = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(made && registry);
+    Button& button = *made.Value();
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    CHECK(button.SetThemeStyle({}, SimpleButtonStyle()).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(button.SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle()));
+    CHECK(button.GetStyle() == SimpleButtonStyle());
+
+    Application application(allocator);
+    application.SetStyleRegistry(registry.Value());
+    REQUIRE(application.SetAppStyle(CoreStyleName));
+    application.SetRoot(made.Value());
+    const Geometry viewport = Geometry::Root({100, 40}, {});
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == *core->Find<ButtonStyle>(SimpleButtonStyleName));
+
+    // 테마 항목이 바뀌면 다음 프레임에 따른다.
+    ButtonStyle wide = *core->Find<ButtonStyle>(SimpleButtonStyleName);
+    wide.normalPadding = {9, 2, 9, 2};
+    REQUIRE(core->Set<ButtonStyle>(SimpleButtonStyleName, wide));
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == wide);
+
+    // 명시 스타일은 이름을 지운다(테마가 다시 바뀌어도 그대로).
+    REQUIRE(button.SetStyle(PrimaryButtonStyle()));
+    wide.normalPadding = {11, 2, 11, 2};
+    REQUIRE(core->Set<ButtonStyle>(SimpleButtonStyleName, wide));
+    application.BeginFrame();
+    REQUIRE(application.UpdatePaintCache(viewport, 1));
+    CHECK(button.GetStyle() == PrimaryButtonStyle());
+    application.Shutdown();
 }
 
 } // namespace rocks::ui

@@ -8,7 +8,10 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
 
 // 단축키 칸·표 시험이다(Docs/Design/UiToolkit 34.6·34.7절 — UE SChordEditBox·단축키 편집기): 누르는
@@ -353,6 +356,23 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
           DefaultMetricValue(ChordEditBoxClearPaddingMetric));
     const float chordHeight = save->primary->GetDesiredSize().y;
     const Vec4 box = DefaultMetricValue(ChordEditBoxPaddingMetric);
+    // 위 줄 간격만 바뀌면 행은 그대로(다시 짓지 않음)이고 두 칸 간격만 바뀐다.
+    MenuAnchor& resetAll = *table.Value()->ResetAllButton();
+    const auto topGap = [&resetAll]() noexcept {
+        return static_cast<StackPanel*>(resetAll.Parent())->FindSlotLayout(resetAll)->before;
+    };
+    CHECK(topGap() == DefaultMetricValue(CommandBindingTableTopGapMetric));
+    // 소유 참조를 쥐어 다시 지어져도 옛 칸 주소가 새 칸에 다시 쓰이지 않게 한다.
+    const SharedPtr<ChordEditBox> firstPrimary = save->primary;
+    REQUIRE(editor->Set<float>(CommandBindingTableTopGapMetric.name, 7.0f));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(topGap() == 7.0f);
+    save = table.Value()->FindRow(SaveCommand);
+    REQUIRE(save);
+    CHECK(save->primary.Get() == firstPrimary.Get());
+    REQUIRE(editor->Set<Vec4>(CommandBindingTableHeaderPaddingMetric.name, Vec4(6, 5, 6, 3)));
+    REQUIRE(editor->Set<float>(CommandBindingTableBundleIndentMetric.name, 15.0f));
     REQUIRE(editor->Set<Vec4>(CommandBindingTableRowPaddingMetric.name, Vec4(5, 2, 5, 2)));
     REQUIRE(editor->Set<Vec4>(CommandBindingTableChordGapMetric.name, Vec4(2, 0, 10, 0)));
     REQUIRE(editor->Set<Vec4>(ChordEditBoxClearPaddingMetric.name, Vec4(3, 0, 3, 0)));
@@ -367,6 +387,105 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     CHECK(save->primary->ClearButton()->GetSlotPlacement()->padding == Vec4(3, 0, 3, 0));
     // 칸 바탕 위·아래 여백 +1씩은 칸 높이 +2다.
     CHECK(save->primary->GetDesiredSize().y == chordHeight + 2);
+    // 첫 목록 행은 범주 머리, 묶음 행은 들여쓰기와 행 위·아래 여백을 받는다(묶음 "File" 하나).
+    const Element& list = *save->line->Parent();
+    REQUIRE(list.ChildCount() > 0);
+    CHECK(list.ChildAt(0)->GetSlotPlacement()->padding == Vec4(6, 5, 6, 3));
+    usize bundles = 0;
+    for (usize i = 0; i < list.ChildCount(); ++i) {
+        const SlotPlacement* placement = list.ChildAt(i)->GetSlotPlacement();
+        bundles += placement && placement->padding == Vec4(15, 2, 0, 2) ? 1 : 0;
+    }
+
+    CHECK(bundles == 1);
+
+    // 확인 팝업 판·줄 간격은 열 때 읽는다.
+    REQUIRE(editor->Set<Vec4>(CommandBindingTableConfirmPaddingMetric.name, Vec4(9, 7, 9, 7)));
+    REQUIRE(editor->Set<float>(CommandBindingTableConfirmGapMetric.name, 10.0f));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(resetAll));
+    REQUIRE(bench.Frame());
+    auto* confirm = static_cast<Frame*>(resetAll.MenuContent());
+    REQUIRE(confirm && confirm->ChildCount() == 1);
+    CHECK(confirm->GetPadding() == Vec4(9, 7, 9, 7));
+    // 간격은 자식 사이에만 키 값 그대로다(칸 여백은 없다).
+    const auto* confirmColumn = static_cast<const StackPanel*>(confirm->ChildAt(0));
+    REQUIRE(confirmColumn->ChildCount() == 2);
+    CHECK(confirmColumn->GetSpacing() == 10.0f);
+    CHECK(confirmColumn->FindSlotLayout(*confirmColumn->ChildAt(1))->before == 0.0f);
+    const auto* confirmButtons = static_cast<const StackPanel*>(confirmColumn->ChildAt(1));
+    CHECK(confirmButtons->GetSpacing() == 10.0f);
+    const StackSlot* cancelSlot = confirmButtons->FindSlotLayout(*confirmButtons->ChildAt(1));
+    CHECK(cancelSlot->before == 0.0f && cancelSlot->after == 0.0f &&
+          cancelSlot->crossBefore == 0.0f && cancelSlot->crossAfter == 0.0f);
+    bench.app.Shutdown();
+}
+
+// 혼자 쓰는 단축키 칸은 살아 있는 칸에 테마 값을 다시 넣는다(Docs/Design/UiToolkit 42.7절 UWS3a2 —
+// 표 안 칸은 다시 지어지므로 이 재적용 경로를 따로 본다). 충돌 팝업 판·줄 간격은 열 때 읽는다.
+TEST(ToolElements_ChordEditBoxSpacingFollowsTheme) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto chord = SharedPtr<ChordEditBox>::TryMake(allocator, allocator, shaper);
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(shaper && chord && registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    ChordBench bench(allocator);
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(chord.Value()->Initialize(ChordTestFontSize));
+    REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
+    REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, OpenCommand, CommandPrimarySlot));
+    REQUIRE(bench.Frame());
+    Frame& box = *chord.Value()->BoxFrame();
+    const Vec4 padding = DefaultMetricValue(ChordEditBoxPaddingMetric);
+    const float radius = DefaultMetricValue(ChordEditBoxCornerRadiusMetric);
+    CHECK(box.GetPadding() == padding);
+    REQUIRE(box.GetStyleBrush());
+    CHECK(box.GetStyleBrush()->cornerRadii == Vec4(radius, radius, radius, radius));
+    CHECK(chord.Value()->ClearButton()->GetSlotPlacement()->padding ==
+          DefaultMetricValue(ChordEditBoxClearPaddingMetric));
+    const float height = chord.Value()->GetDesiredSize().y;
+    REQUIRE(editor->Set<Vec4>(ChordEditBoxPaddingMetric.name,
+                              Vec4(padding.x, padding.y + 1, padding.z, padding.w + 1)));
+    REQUIRE(editor->Set<float>(ChordEditBoxCornerRadiusMetric.name, radius + 2));
+    REQUIRE(editor->Set<Vec4>(ChordEditBoxClearPaddingMetric.name, Vec4(3, 0, 3, 0)));
+    REQUIRE(editor->Set<Vec4>(ChordEditBoxConflictPaddingMetric.name, Vec4(9, 7, 9, 7)));
+    REQUIRE(editor->Set<float>(ChordEditBoxConflictGapMetric.name, 10.0f));
+    REQUIRE(bench.Frame());
+    // 같은 칸(다시 만들지 않음)에 새 값이 들어간다.
+    CHECK(chord.Value()->BoxFrame() == &box);
+    CHECK(box.GetPadding() == Vec4(padding.x, padding.y + 1, padding.z, padding.w + 1));
+    CHECK(box.GetStyleBrush()->cornerRadii == Vec4(radius + 2, radius + 2, radius + 2, radius + 2));
+    CHECK(chord.Value()->ClearButton()->GetSlotPlacement()->padding == Vec4(3, 0, 3, 0));
+    CHECK(chord.Value()->GetDesiredSize().y == height + 2);
+
+    // 충돌(Ctrl+S는 Save 몫)이면 팝업을 연다 — 판 여백·줄 간격이 새 값이다.
+    REQUIRE(bench.Click(*chord.Value()));
+    bench.Press(input::Key::LeftControl);
+    bench.Press(input::Key::S);
+    bench.Release(input::Key::LeftControl);
+    REQUIRE(bench.Frame());
+    REQUIRE(chord.Value()->IsOpen());
+    auto* panel = static_cast<Frame*>(chord.Value()->MenuContent());
+    REQUIRE(panel && panel->ChildCount() == 1);
+    CHECK(panel->GetPadding() == Vec4(9, 7, 9, 7));
+    const auto* column = static_cast<const StackPanel*>(panel->ChildAt(0));
+    REQUIRE(column->ChildCount() == 2);
+    CHECK(column->GetSpacing() == 10.0f);
+    CHECK(column->FindSlotLayout(*column->ChildAt(1))->before == 0.0f);
+    // Override 단추 안 가로 줄(체크·글자)도 자식 사이에만 키 값이다.
+    const Element* overrideRow = column->ChildAt(1);
+    while (overrideRow && overrideRow->ChildCount() == 1) {
+        overrideRow = overrideRow->ChildAt(0);
+    }
+
+    REQUIRE(overrideRow && overrideRow->ChildCount() == 2);
+    CHECK(static_cast<const StackPanel*>(overrideRow)->GetSpacing() == 10.0f);
+    bench.Press(input::Key::Escape);
+    REQUIRE(bench.Frame());
+    bench.app.Shutdown();
 }
 
 } // namespace rocks::ui

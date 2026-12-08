@@ -3,6 +3,7 @@
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <Localization/Loc.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/SearchBoxStyle.h>
 #include <UiFramework/Application/Platform.h>
@@ -23,7 +24,7 @@ class UiTimer;
 // ("SearchBox.ResultTextPadding"·"SearchBox.ResultButtonPadding" — 42장)다.
 inline constexpr float SearchBoxIconSize = 14.0f;
 inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
-inline constexpr StringView SearchBoxDefaultHint = "Search";
+inline constexpr TextLiteral SearchBoxDefaultHint = Loc("UiFramework.SearchBox.Hint", "Search");
 
 // 모든 패널의 검색 칸이다(Docs/Design/UiToolkit 26.6절 — UE SSearchBox). 한 줄 편집 상자 왼쪽에
 // 돋보기(글자가 비었을 때)와 지우기 X 버튼(글자가 있을 때 — 누르면 비우고 바뀜·확정을 알린다)을
@@ -35,7 +36,7 @@ inline constexpr StringView SearchBoxDefaultHint = "Search";
 //
 // 사용 예(Outliner):
 //   auto search = SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, platform);
-//   (void)search.Value()->Initialize({.hint = "Search...", .fontSize = 13,
+//   (void)search.Value()->Initialize({.hint = Loc("Outliner.Search", "Search..."), .fontSize = 13,
 //       .onTextChanged = Delegate<void(StringView)>::CreateLambda(
 //           [&](StringView text) noexcept { outliner.SetFilter(text); })});
 class ROCKS_UIFRAMEWORK_API SearchBox final : public Element {
@@ -43,7 +44,8 @@ class ROCKS_UIFRAMEWORK_API SearchBox final : public Element {
 
 public:
     struct Args {
-        StringView hint = SearchBoxDefaultHint;
+        // 비우면 힌트가 없다.
+        Text hint = SearchBoxDefaultHint;
         StringView text{};
         // 0이면 NormalFontSize다.
         float fontSize = 0;

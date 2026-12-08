@@ -59,6 +59,9 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 protected:
+    // 활성 "Slider" 스타일을 따른다(명시 스타일이면 건드리지 않는다). 파생(Timeline)은 먼저 이것을
+    // 부른다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
     // 포인터 캡처·단계 맞춤·이벤트 발송은 공유하고 트랙 모양에 따라 좌표 해석만 바꾼다.
     virtual void UpdateFromPointer(Vec2 position, bool firstPoint) noexcept;
     void SetInteractiveRatio(float ratio) noexcept;
@@ -83,7 +86,6 @@ protected:
 private:
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
     Result<void> ApplyStyle(const SliderStyle& style) noexcept;
-    void ApplyStyles(const UiHostServices& host) noexcept override;
     bool styleExplicit_ = false;
     // 패드 버튼 처리다(조종 잠금 South·East, D-pad 값 증감). 처리했으면 true다.
     bool HandleGamepadButton(uint32 user, input::GamepadButton button) noexcept;

@@ -9,6 +9,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
@@ -329,6 +330,68 @@ TEST(ToolElements_OutputLogShowsLostEntries) {
     bench.log->Refresh();
     REQUIRE(bench.log->VisibleLineCount() == 1);
     CHECK(bench.log->VisibleLineText(0).EndsWith(OutputLogLostMessage));
+}
+
+// 바깥 여백·줄 사이·글자 안 여백·Filters 아이콘과 글자 사이는 OutputLogStyle 칸이다(Docs/Design/
+// UiToolkit 42.7절 UWS3b1). 앱 스타일이 바뀌면 만든 칸에 다시 넣는다.
+TEST(ToolElements_OutputLogSpacingFollowsStyle) {
+    OutputLogBench bench;
+    auto registry = CreateStandardStyleRegistry(bench.bench.allocator);
+    REQUIRE(registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    bench.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(bench.Make());
+    ListView& list = *bench.log->List();
+    auto& body = static_cast<StackPanel&>(*list.Parent());
+    auto& stack = static_cast<StackPanel&>(*body.Parent());
+    MenuAnchor& filters = *bench.log->FiltersButton();
+    auto& bar = static_cast<StackPanel&>(*filters.Parent());
+    const auto before = [](const Element& child) noexcept {
+        return static_cast<const StackPanel*>(child.Parent())->FindSlotLayout(child)->before;
+    };
+    const auto origin = [&stack]() noexcept { return stack.GetGeometry().render.Apply({}); };
+    const OutputLogStyle& initial = DefaultOutputLogStyle();
+    CHECK(before(body) == initial.barGap);
+    CHECK(before(list) == initial.textInset);
+    CHECK(before(filters) == initial.barGap);
+    CHECK(origin() == Vec2(initial.outerPadding, initial.outerPadding));
+    REQUIRE(stack.ChildCount() == 3);
+    const Element& input = *stack.ChildAt(2);
+    CHECK(before(input) == initial.barGap);
+
+    OutputLogStyle spaced = initial;
+    spaced.outerPadding = 5;
+    spaced.barGap = 7;
+    spaced.textInset = 6;
+    spaced.filterLabelGap = 3;
+    REQUIRE(editor->Set<OutputLogStyle>("OutputLog", spaced));
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.log->GetStyle() == spaced);
+    CHECK(before(body) == 7.0f);
+    CHECK(before(list) == 6.0f);
+    CHECK(before(filters) == 7.0f);
+    CHECK(before(input) == 7.0f);
+    CHECK(origin() == Vec2(5, 5));
+    // Filters 단추 안 글자는 아이콘 뒤 둘째 칸이다.
+    CHECK(bar.ChildCount() == 2);
+    const Element* label = filters.ChildCount() > 0 ? filters.ChildAt(0) : nullptr;
+    while (label && label->ChildCount() == 1) {
+        label = label->ChildAt(0);
+    }
+
+    REQUIRE(label && label->ChildCount() == 2);
+    CHECK(before(*label->ChildAt(1)) == 3.0f);
+    // 잘못된 바깥 여백이면 스타일 전체가 옛 것으로 남는다(Warning — 칸 간격도 그대로).
+    OutputLogStyle broken = spaced;
+    broken.outerPadding = -1;
+    broken.barGap = 9;
+    REQUIRE(editor->Set<OutputLogStyle>("OutputLog", broken));
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.log->GetStyle() == spaced);
+    CHECK(before(body) == 7.0f && before(input) == 7.0f);
+    bench.bench.app.Shutdown();
 }
 
 // 명시하지 않으면 앱 스타일 "OutputLog"를 받고, 글꼴이 바뀌면 행 높이를 다시 잰다.

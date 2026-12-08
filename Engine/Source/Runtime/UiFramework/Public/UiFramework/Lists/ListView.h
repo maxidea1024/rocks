@@ -103,6 +103,10 @@ public:
     // 막대가 지금 보이는지(넘침·정책 반영)와 행 영역 폭이다(시험·쓰는 쪽 배치).
     bool IsScrollbarVisible() const noexcept;
     float RowAreaWidth() const noexcept;
+    // 지금 행 영역 폭(RowAreaWidth)으로 한 줄에 놓는 항목 수다(목록 1, 타일은 폭에 맞춘 수 — 1
+    // 이상). 고정 높이 줄의 스크롤 위치를 항목 번호로 바꾸는 쓰는 쪽용이다(Asset Browser 스크롤
+    // 되찾기).
+    uint32 ItemsPerLine() const noexcept;
     // 모든 항목을 고른다(Multi 모드만 — Ctrl+A와 같다, 선택 바뀜 알림은 한 번). 다른 모드면
     // InvalidArgument, 할당 실패는 그 오류다. 항목이 없으면 아무것도 하지 않는다.
     Result<void> SelectAll() noexcept;

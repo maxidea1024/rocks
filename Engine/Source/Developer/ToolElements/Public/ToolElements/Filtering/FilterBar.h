@@ -78,6 +78,11 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    // 칩·줄 사이, 띠·글자 사이, 칩 안 여백을 테마 키로 다시 넣는다(Docs/Design/UiToolkit 42.7절
+    // UWS3b1 — 있는 칩마다, 다 넣었을 때만 기억한다).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : name(allocator), category(allocator) {
@@ -87,6 +92,8 @@ private:
         String category;
         ThemeSlot color = ThemeSlot::Primary;
         SharedPtr<FilterChip> chip;
+        // 칩 안 이름 글자다(띠와의 간격을 다시 넣는다 — 부모는 칩 안 가로 줄).
+        SharedPtr<Element> label;
         bool enabled = false;
     };
 
@@ -105,6 +112,10 @@ private:
     SharedPtr<TextShaper> shaper_;
     Array<Entry> entries_;
     float fontSize_ = 0;
+    // 테마 키에서 푼 여백이다(만들 때 기본 단계 값 — Construct·ApplyStyles가 읽는다).
+    float spacing_;
+    float chipLabelGap_;
+    Vec4 chipPadding_;
     Delegate<void()> changed_;
     SharedPtr<WrapStack> row_;
     SharedPtr<MenuAnchor> addButton_;

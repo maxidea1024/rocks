@@ -1,3 +1,4 @@
+#include "ClipEvaluationMode.h"
 #include "PoseMath.h"
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/ClipBinding.h>
@@ -43,11 +44,16 @@ void ApplyRetarget(const ClipTrackBinding& entry, Transform3f& value) noexcept {
 
 // UE FRootMotionReset::ResetRootBoneForRootMotion(non-additive).
 Transform3f LockedRoot(const PoseSkeleton& bones, const ClipBinding& binding,
-                       const ClipPlayback& playback, const ClipPoseContext& context) noexcept {
+                       const ClipPlayback& playback, const ClipPoseContext& context,
+                       animation_runtime_detail::ClipEvaluationMode mode) noexcept {
+    const Transform3f& reference =
+        mode == animation_runtime_detail::ClipEvaluationMode::AdditiveBake
+            ? bones.SkeletonReferenceLocal()[0]
+            : bones.ReferenceLocal()[0];
     switch (context.rootMotion.rootLock) {
     case RootMotionRootLock::FirstFrame:
         if (binding.RootTrack() < 0) {
-            return bones.ReferenceLocal()[0];
+            return reference;
         }
 
         return SampleClipPlayback(playback, static_cast<uint32>(binding.RootTrack()), 0.0,
@@ -58,20 +64,30 @@ Transform3f LockedRoot(const PoseSkeleton& bones, const ClipBinding& binding,
         break;
     }
 
-    return bones.ReferenceLocal()[0];
+    return reference;
 }
 
 } // namespace
 
-void EvaluateClipPose(const PoseSkeleton& bones, const ClipBinding& binding,
-                      const ClipPlayback& playback, const RequiredBones& required,
-                      const ClipPoseContext& context, Span<Transform3f> local,
-                      Span<Transform3f> component) noexcept {
+namespace animation_runtime_detail {
+
+void EvaluateClipPoseWithMode(const PoseSkeleton& bones, const ClipBinding& binding,
+                              const ClipPlayback& playback, const RequiredBones& required,
+                              const ClipPoseContext& context, ClipEvaluationMode mode,
+                              Span<Transform3f> local, Span<Transform3f> component) noexcept {
     ROCKS_ASSERT(local.Size() == bones.BoneCount() && component.Size() == bones.BoneCount() &&
                  binding.BoneCount() == bones.BoneCount() &&
                  binding.TrackCount() == playback.tracks.Size());
+    const bool additiveBake = mode == ClipEvaluationMode::AdditiveBake;
     const Span<const uint16> evaluate = required.Evaluate();
-    ResetToReferencePose(bones, evaluate, local);
+    if (additiveBake) {
+        const Span<const Transform3f> reference = bones.SkeletonReferenceLocal();
+        for (const uint16 bone : evaluate) {
+            local[bone] = reference[bone];
+        }
+    } else {
+        ResetToReferencePose(bones, evaluate, local);
+    }
 
     for (uint32 track = 0; track < binding.TrackCount(); ++track) {
         const ClipTrackBinding& entry = binding.Track(track);
@@ -89,15 +105,19 @@ void EvaluateClipPose(const PoseSkeleton& bones, const ClipBinding& binding,
             value.translation = sampled.translation;
         }
 
-        if (entry.retarget) {
+        // additive bake는 리타깃하지 않는다(7.6.3절 — UE 쿠킹 데이터의 additive는 재생 때
+        // AnimationScaled만 차이값에 적용한다).
+        if (entry.retarget && !additiveBake) {
             ApplyRetarget(entry, value);
         }
     }
 
-    const bool lockRoot = (context.extractRootMotion && context.rootMotion.enable) ||
-                          context.rootMotion.forceRootLock;
+    // additive bake는 bake처럼 root motion을 뽑지 않는 평가다(forceRootLock만 고정한다).
+    const bool lockRoot =
+        (!additiveBake && context.extractRootMotion && context.rootMotion.enable) ||
+        context.rootMotion.forceRootLock;
     if (lockRoot && required.Contains(0)) {
-        local[0] = LockedRoot(bones, binding, playback, context);
+        local[0] = LockedRoot(bones, binding, playback, context, mode);
     }
 
     // 애니메이션된 가상 본: 평가 목록의 원본 본 component를 채운 뒤 가상 본을 순서대로.
@@ -128,6 +148,17 @@ void EvaluateClipPose(const PoseSkeleton& bones, const ClipBinding& binding,
         component[virtualBone.bone] =
             Transform3f::MultiplyDiscardShear(local[virtualBone.bone], source);
     }
+}
+
+} // namespace animation_runtime_detail
+
+void EvaluateClipPose(const PoseSkeleton& bones, const ClipBinding& binding,
+                      const ClipPlayback& playback, const RequiredBones& required,
+                      const ClipPoseContext& context, Span<Transform3f> local,
+                      Span<Transform3f> component) noexcept {
+    animation_runtime_detail::EvaluateClipPoseWithMode(
+        bones, binding, playback, required, context,
+        animation_runtime_detail::ClipEvaluationMode::Playback, local, component);
 }
 
 void EvaluateClipCurves(const ClipPlayback& playback, double seconds, Span<float> values) noexcept {
