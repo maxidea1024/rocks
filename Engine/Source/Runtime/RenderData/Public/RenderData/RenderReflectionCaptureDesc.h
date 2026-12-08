@@ -46,6 +46,9 @@ struct RenderReflectionCaptureDesc {
     // 지정 cube와 그 Z축 회전(도)이다(RenderSkyLightDesc::cubemap과 같은 규칙 — null이면
     // SpecifiedCubemap capture는 기여하지 않는다, 30.3절 RS7b5a).
     RenderTextureRef cubemap;
+    // 지정 cube GPU 텍스처의 mip 수(렌더 그래프 import 선언 — 쿠킹 mip 수 − 건너뛴 선택 mip 수,
+    // 30.3절 RS7b5b)다. cubemap이 null이면 0이다.
+    uint32 cubemapMips = 0;
     double sourceCubemapAngle = 0.0;
 };
 

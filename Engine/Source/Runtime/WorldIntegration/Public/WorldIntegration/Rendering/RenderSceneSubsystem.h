@@ -197,7 +197,7 @@ private:
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareCubemaps() noexcept;
     CubemapState ResolveCubemap(Light& light, const RenderLightRead& read,
-                                render::RenderTextureRef& out) noexcept;
+                                render::RenderTextureRef& out, uint32& outMips) noexcept;
     void ReleaseCubemaps(Light& light) noexcept;
     void ReplaceSentCubemap(AssetId& sent, AssetId next) noexcept;
     void CommitLights(bool accepted) noexcept;
