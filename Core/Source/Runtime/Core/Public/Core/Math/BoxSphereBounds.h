@@ -67,4 +67,27 @@ TransformBoxSphereBounds(const BoxSphereBounds<T>& local, const Matrix4<T>& matr
     return result;
 }
 
+// 두 bounds를 합친다(UE TBoxSphereBounds::operator+ — BoxSphereBounds.h:454와 같은 식). 상자는 두
+// 상자를 감싸는 상자이고, 구 반지름은 min(|새 extent|, max(|a.origin − 새 origin| + a.반지름,
+// |b.origin − 새 origin| + b.반지름))이다. 입력 검사는 없다.
+template <typename T>
+BoxSphereBounds<T> UnionBoxSphereBounds(const BoxSphereBounds<T>& a,
+                                        const BoxSphereBounds<T>& b) noexcept {
+    const Vector3<T> aMin = a.origin - a.boxExtent;
+    const Vector3<T> aMax = a.origin + a.boxExtent;
+    const Vector3<T> bMin = b.origin - b.boxExtent;
+    const Vector3<T> bMax = b.origin + b.boxExtent;
+    const Vector3<T> low(math::Min(aMin.x, bMin.x), math::Min(aMin.y, bMin.y),
+                         math::Min(aMin.z, bMin.z));
+    const Vector3<T> high(math::Max(aMax.x, bMax.x), math::Max(aMax.y, bMax.y),
+                          math::Max(aMax.z, bMax.z));
+    BoxSphereBounds<T> result;
+    result.origin = (low + high) * static_cast<T>(0.5);
+    result.boxExtent = (high - low) * static_cast<T>(0.5);
+    result.sphereRadius = math::Min(
+        result.boxExtent.Length(), math::Max((a.origin - result.origin).Length() + a.sphereRadius,
+                                             (b.origin - result.origin).Length() + b.sphereRadius));
+    return result;
+}
+
 } // namespace rocks

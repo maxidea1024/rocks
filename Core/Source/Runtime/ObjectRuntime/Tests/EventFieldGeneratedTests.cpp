@@ -164,11 +164,11 @@ TEST(EventFieldGenerated_OpsBindAndBroadcast) {
         CHECK(lease.Value().FieldOps(changedIndex) == nullptr);
 
         const Guid add = FunctionIdOf(types, "Add");
-        REQUIRE(changed->bind(registry, access, publisher, target, add));
-        REQUIRE(extra->bind(registry, access, publisher, target, add));
+        REQUIRE(changed->bind(*changed, registry, access, publisher, target, add));
+        REQUIRE(extra->bind(*extra, registry, access, publisher, target, add));
         alignas(16) unsigned char frame[64];
         REQUIRE(changed->frameSize <= sizeof(frame));
-        REQUIRE(changed->construct(frame, allocator));
+        REQUIRE(changed->construct(*changed, frame, allocator));
         FieldValue amount(allocator);
         amount.kind = ValueKind::Int32;
         amount.signedInteger = 5;
@@ -176,9 +176,9 @@ TEST(EventFieldGenerated_OpsBindAndBroadcast) {
             registry, access,
             frame + FieldNamed(lease.Value().Schema(), "changed")->eventParameters[0].offset,
             amount, allocator));
-        REQUIRE(changed->broadcastFromFrame(registry, access, publisher, frame));
-        REQUIRE(extra->broadcastFromFrame(registry, access, publisher, frame));
-        changed->destroy(frame);
+        REQUIRE(changed->broadcastFromFrame(*changed, registry, access, publisher, frame));
+        REQUIRE(extra->broadcastFromFrame(*extra, registry, access, publisher, frame));
+        changed->destroy(*changed, frame);
         CHECK(TotalOf(registry, target) == 10);
 
         // C++에서 발행해도 같은 바인딩이 불린다.
@@ -196,11 +196,11 @@ TEST(EventFieldGenerated_OpsBindAndBroadcast) {
         {
             auto pin = registry.PinForEncode(access, publisher);
             REQUIRE(pin);
-            auto busy = changed->clear(registry, access, publisher);
+            auto busy = changed->clear(*changed, registry, access, publisher);
             CHECK(!busy && busy.Error() == ErrorCode::Busy);
-            REQUIRE(changed->construct(frame, allocator));
-            CHECK(changed->broadcastFromFrame(registry, access, publisher, frame));
-            changed->destroy(frame);
+            REQUIRE(changed->construct(*changed, frame, allocator));
+            CHECK(changed->broadcastFromFrame(*changed, registry, access, publisher, frame));
+            changed->destroy(*changed, frame);
         }
     }
     CHECK(allocator.Stats().liveAllocations == 0);

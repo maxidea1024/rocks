@@ -1,14 +1,19 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <Core/Memory/SharedPtr.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinCacheUsage.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.h>
 
 namespace rocks {
+
+struct ComponentAssetReady;
 
 // 본으로 변형하는 메시 컴포넌트의 기반이다(UE USkinnedMeshComponent — Docs/Design/EngineRuntime
 // 38장). 메시 참조는 SoftObjectRef<SkinnedAsset>다. 이 단계(CM7a)는 영속 데이터와 setter다. 메시
@@ -49,8 +54,46 @@ public:
         return skinnedAsset_;
     }
 
-    // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 오류: 잘못된 soft 참조 값, 할당 실패.
+    // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 바뀌면 로드 사본을 지우고, 등록된 동안이면
+    // 옛 요청을 놓고 새 메시를 요청한다(33.3절 — null이면 놓기만). 오류: 잘못된 soft 참조 값, 할당
+    // 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절).
     Result<void> SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) noexcept;
+
+    // 로드 사본(공유 값)을 넣는다(38.5절). 로드 통지가 요청한 에셋(requested)과 함께 부른다.
+    // 공유 값을 쥐기만 하고 복사하지 않는다(ERD106). 넣으면 메시 교체 초기화(38.5절)를 한다.
+    // 오류: requested가 null이거나 지금 skinnedAsset(경로 없는 대표 에셋)과 다름, shared가 null
+    // (InvalidArgument — 값 유지).
+    Result<void> ApplyLoadedSkinnedMesh(AssetId requested,
+                                        SharedPtr<const SkinnedMeshShared> shared) noexcept;
+
+    // 로드 사본을 놓는다(메시 교체 초기화 — 38.5절).
+    void ClearLoadedSkinnedMesh() noexcept;
+
+    // 로드 사본이다(없으면 nullptr).
+    const SkinnedMeshShared* LoadedSkinnedMesh() const noexcept {
+        return loaded_.Get();
+    }
+
+    // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — 33.4절). World 밖·등록 전·loader
+    // 없음이면 거짓이다.
+    bool IsMeshLoadPending() const noexcept;
+
+    // 메시 요청이 대기 중이면 거짓이다(17.4절 — 소유 Actor 시작을 미룬다).
+    bool IsReadyToStart() const noexcept override {
+        return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();
+    }
+
+    // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
+    usize NumMaterials() const noexcept override;
+
+    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(30.3절 StaticMesh와 같은 순서): 비어 있지 않은
+    // override, 아니면 로드 사본의 메시 슬롯 머티리얼, 둘 다 없으면 null.
+    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
+
+    // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
+    // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
+    // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점이다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
     // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
     rocks::SkinCacheUsage SkinCacheUsageAt(int32 lod) const noexcept;
@@ -156,7 +199,7 @@ public:
         return streamingDistanceMultiplier_;
     }
 
-    // 오류: 음수·비유한(UE ClampMin 0).
+    // 오류: 음수·비유한(Rocks 결정 — UE는 검증이 없고 음수도 받는다, StaticMesh와 같은 규칙).
     Result<void> SetStreamingDistanceMultiplier(float multiplier) noexcept;
 
     // --- 최적화 ---
@@ -309,10 +352,32 @@ public:
         Change(sortTriangles_, sort);
     }
 
+protected:
+    // 로드 사본이 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
+    usize SlotOverlayLimit() const noexcept override;
+
+    // 사본의 확장 bounds × boundsScale이다. 사본이 없거나 includeComponentLocationIntoBounds면
+    // 거짓(CalcBounds가 계산한다).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
+    // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
+    Result<void> OnRegister() noexcept override;
+    // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
+    void OnUnregister() noexcept override;
+
 private:
+    // 메시 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
+    static void OnMeshReady(const ComponentAssetReady& ready) noexcept;
+    // skinnedAsset을 요청한다(null이면 요청 없음). 실패는 Warning이고 대기하지 않는다(33.4절).
+    void RequestMeshLoad() noexcept;
+    // 메시 요청을 놓는다(대기 해제·lease 놓기).
+    void ReleaseMeshLoad() noexcept;
+    // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — bounds·렌더·물리).
+    void OnLoadedMeshChanged() noexcept;
+
     ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
     SoftObjectRef<SkinnedAsset> skinnedAsset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "skinCacheUsage", Edit, Advanced, Category = "Mesh",
+    ROCKS_PROPERTY(ReadOnly, Name = "skinCacheUsage", Edit, Category = "Mesh",
                    Help = "GPU skin cache use per LOD. Missing entries mean Auto.")
     Array<rocks::SkinCacheUsage> skinCacheUsage_;
     ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
@@ -359,7 +424,8 @@ private:
     bool includeComponentLocationIntoBounds_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "forceWireframe") bool forceWireframe_ = false;
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly, Name = "displayBones", Edit, Advanced, Category = "Rendering")
+    ROCKS_PROPERTY(ReadOnly, EditorOnly, Name = "displayBones", Edit, Advanced,
+                   Category = "Rendering")
     bool displayBones_ = false;
 #endif
     ROCKS_PROPERTY(ReadOnly, Name = "disableMorphTarget", Edit, Advanced,
@@ -405,6 +471,9 @@ private:
     bool ignoreLeaderPoseComponentLod_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
     bool sortTriangles_ = false;
+
+    // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
+    ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
 };
 
 } // namespace rocks

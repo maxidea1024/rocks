@@ -126,8 +126,13 @@ void ColorPaletteCombo::ApplyStyles(const UiHostServices& host) noexcept {
     // 견본 반경·칸 사이는 색 선택 스타일이다(42.7절 UWS4b1).
     const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
     const ColorPickerStyle& look = picker ? *picker : DefaultColorPickerStyle();
-    if (row_ && row_->GetSpacing() != look.paletteComboGap) {
-        (void)row_->SetSpacing(look.paletteComboGap);
+    // 같은 값이면 SetSpacing이 아무것도 하지 않는다.
+    if (row_) {
+        if (auto spaced = row_->SetSpacing(look.paletteComboGap); !spaced) {
+            Log::Warning(LogColorPaletteCombo,
+                         "The palette combo row could not take the theme gap: {Error}",
+                         ErrorCodeName(spaced.Error()));
+        }
     }
 
     if (swatch_) {

@@ -20,6 +20,8 @@ class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshCompo
 public:
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept
         : SkinnedMeshComponent(allocator) {
+        // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
+        generateOverlapEvents_ = false;
     }
 };
 

@@ -250,6 +250,9 @@ TEST(ToolElements_ColorPaletteLayoutFollowsTheme) {
     const ColorPickerStyle& look = DefaultColorPickerStyle();
     const Vec2 gridBefore = g.ComputeDesiredSize(1);
     const Box2<float> secondRow = g.CellBounds(8);
+    REQUIRE(g.SectionCount() >= 2);
+    const usize secondSection = g.SectionFirst(1);
+    const float secondSectionY = g.CellBounds(secondSection).min.y;
     const float comboBefore = combo.Value()->GetDesiredSize().x;
 
     ColorPickerStyle wide = *core->Find<ColorPickerStyle>(ColorPickerStyleName);
@@ -267,6 +270,10 @@ TEST(ToolElements_ColorPaletteLayoutFollowsTheme) {
     CHECK(g.CellBounds(8).min.x == wide.palettePadding);
     CHECK(g.CellBounds(8).min.y == secondRow.min.y + 2 + 3 + 2);
     CHECK(g.ComputeDesiredSize(1).y > gridBefore.y);
+    // 둘째 묶음 첫 칸: 여백 +2, 머리글 아래 둘 +3 × 2, 첫 묶음 줄 사이 +2 × (줄 − 1), 묶음 사이 +1.
+    const usize firstRows = (secondSection + 7) / 8;
+    CHECK(g.CellBounds(secondSection).min.y ==
+          secondSectionY + 2 + 3 * 2 + 2 * static_cast<float>(firstRows - 1) + 1);
     CHECK(combo.Value()->GetDesiredSize().x == comboBefore + 4 * 2);
     CHECK(look.paletteSectionGap == ColorPaletteSectionGap);
     app.SetRoot({});

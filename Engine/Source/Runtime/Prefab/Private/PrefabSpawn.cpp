@@ -847,6 +847,8 @@ struct PrefabSpawnAccess {
                 continue;
             }
 
+            // 일괄 spawn 안 지정 Guid는 Level과 무관하게 하나다(추적 열쇠가 레벨 인스턴스로 달라도
+            // 같은 Guid는 거부 — 배치 spawn은 Level마다 따로 부른다, 14.7절).
             auto added = givenGuids.Add(param.instanceGuid);
             if (!added) {
                 return Result<void>::Failure(added.Error());

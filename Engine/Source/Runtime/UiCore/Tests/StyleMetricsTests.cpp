@@ -179,6 +179,15 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
           DefaultColorPickerStyle().paletteSectionGap == 6.0f);
     CHECK(DefaultColorPickerStyle().paletteComboGap == 6.0f &&
           DefaultColorPickerStyle().paletteSwatchRadius == 2.0f);
+    CHECK(DefaultColorPickerStyle().themeSwatchGap == 2.0f &&
+          DefaultColorPickerStyle().themeSwatchRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().themeAddButtonPadding == 4.0f &&
+          DefaultColorPickerStyle().themeComboPadding == Vec4(6, 4, 4, 4));
+    CHECK(DefaultColorPickerStyle().themeToolTipPadding == 2.0f &&
+          DefaultColorPickerStyle().themeToolTipLinePadding == 3.0f);
+    CHECK(DefaultColorPickerStyle().pickerButtonPadding == 2.0f &&
+          DefaultColorPickerStyle().pickerButtonRadius == 4.0f);
+    CHECK(DefaultColorPickerStyle().eyeDropperPadding == Vec4(2, 2.5f, 2, 2.5f));
     CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
     CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
     CHECK(*core.Find<SegmentedControlStyle>(SegmentedControlStyleName) ==
@@ -383,6 +392,13 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(picker->paletteHeaderGap == 5.0f && picker->paletteSwatchRadius == 2.5f);
     CHECK(picker->paletteSectionGap == ColorPaletteSectionGap &&
           picker->paletteComboGap == ColorPaletteComboGap);
+    CHECK(picker->themeSwatchGap == 3.0f && picker->themeSwatchRadius == 6.0f);
+    CHECK(picker->themeAddButtonPadding == 5.0f &&
+          picker->themeComboPadding == Vec4(ColorThemeComboLeadingPadding, 5, 5, 5));
+    CHECK(picker->themeToolTipPadding == 3.0f && picker->themeToolTipLinePadding == 4.5f);
+    CHECK(picker->pickerButtonPadding == 3.0f && picker->pickerButtonRadius == 6.0f);
+    CHECK(picker->eyeDropperPadding ==
+          Vec4(3, EyeDropperVerticalPadding, 3, EyeDropperVerticalPadding));
 
     CHECK(*core.Find<float>("Spacing.Medium") == 10.0f);
     CHECK(*core.Find<float>("Radius.Control") == 6.0f);

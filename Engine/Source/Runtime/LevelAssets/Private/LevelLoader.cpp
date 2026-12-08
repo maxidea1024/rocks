@@ -769,7 +769,9 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.asset_ = request.asset;
     loaded.actors_ = adopted.Value().actors;
     loaded.failedActors_ = adopted.Value().failedActors;
+    loaded.failedPlacements_ = adopted.Value().failedPlacements;
     loaded.skippedObjects_ = skipped;
+    stats_.failedPlacements += adopted.Value().failedPlacements;
     stats_.skippedObjects += skipped;
     stats_.outsideSoftReferences += request.softCounter.outside;
     if (request.softCounter.outside != 0) {

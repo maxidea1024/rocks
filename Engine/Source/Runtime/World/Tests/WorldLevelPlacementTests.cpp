@@ -13,6 +13,7 @@
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -23,6 +24,7 @@ namespace rocks::world_level_placement_tests_file {
 
 using world_fixture::PrefabOverridePoint;
 using world_fixture::PrefabOverrideTag;
+using world_fixture::SaveWeakPlacement;
 using world_fixture::SubobjectActor;
 
 namespace {
@@ -155,8 +157,9 @@ struct PlacementWorld {
             .IsOk();
     }
 
-    // Actor 하나를 local Entity ID로 level의 실행 중 생성 목록에 편입한다.
-    Result<ObjectHandle> AdoptOne(ObjectHandle level, Guid local) noexcept {
+    // Actor 하나를 local Entity ID로 level의 실행 중 생성 목록에 편입한다(ledger가 0이 아니면 그
+    // 장부 칸 — 펼친 prefab 인스턴스처럼).
+    Result<ObjectHandle> AdoptOne(ObjectHandle level, Guid local, uint32 ledger = 0) noexcept {
         RootRef<Object> held;
         if (!Build(held)) {
             return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
@@ -165,6 +168,7 @@ struct PlacementWorld {
         const ObjectHandle actor = held.Handle();
         ActorAdoptGroup group;
         group.actorCount = 1;
+        group.ledgerEntry = ledger;
         ActorAdoptOptions options;
         options.level = level;
         options.entityIds = Span<const Guid>(&local, 1);
@@ -230,6 +234,73 @@ Result<void> RecordSync(World&, ObjectHandle, Array<InstancedStruct<>>& out, voi
     }
 
     return Result<void>::Success();
+}
+
+// 배치 hook 안에서 부른 배치 API 결과다(재진입 시험).
+struct ReentryLog {
+    World* world = nullptr;
+    PlacementWorld* env = nullptr;
+    ObjectHandle level;
+    bool destroyLevel = false;
+    uint32 calls = 0;
+    ErrorCode bind = ErrorCode::None;
+    ErrorCode unbind = ErrorCode::None;
+    ErrorCode set = ErrorCode::None;
+    ErrorCode spawn = ErrorCode::None;
+    ErrorCode sync = ErrorCode::None;
+};
+
+ErrorCode ErrorOf(const Result<void>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>,
+                            void* user) noexcept;
+
+// hook 안에서 배치 API를 모두 불러 결과를 log에 적는다(destroyLevel이면 Level 파괴 요청만).
+void Reenter(World& world, ObjectHandle level, ReentryLog& log) noexcept {
+    ++log.calls;
+    if (log.destroyLevel) {
+        (void)world.DestroyLevel(level);
+        return;
+    }
+
+    LevelPlacementHooks hooks;
+    hooks.spawn = &ReenterSpawn;
+    log.bind = ErrorOf(world.BindLevelPlacementHooks(Guid{SyntheticTypeHigh, 99}, hooks));
+    log.unbind = ErrorOf(world.UnbindLevelPlacementHooks(GeneratedType<PrefabOverrideTag>::Id()));
+    Array<InstancedStruct<>> other(log.env->allocator);
+    (void)other.TryPushBack(log.env->Point(9));
+    log.set = ErrorOf(world.SetLevelPlacements(level, Move(other)));
+    auto nested = world.SpawnLevelPlacements(level);
+    log.spawn = nested ? ErrorCode::None : nested.Error();
+    log.sync = ErrorOf(world.SyncLevelPlacements(level));
+}
+
+Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>,
+                            void* user) noexcept {
+    Reenter(world, level, *static_cast<ReentryLog*>(user));
+    return Result<uint32>::Success(0);
+}
+
+// 원소를 내지 않는 sync hook이다(그 타입 원소는 동기화 뒤 사라진다).
+Result<void> ReenterSync(World& world, ObjectHandle level, Array<InstancedStruct<>>&,
+                         void* user) noexcept {
+    Reenter(world, level, *static_cast<ReentryLog*>(user));
+    return Result<void>::Success();
+}
+
+bool AllBusy(const ReentryLog& log) noexcept {
+    return log.bind == ErrorCode::Busy && log.unbind == ErrorCode::Busy &&
+           log.set == ErrorCode::Busy && log.spawn == ErrorCode::Busy &&
+           log.sync == ErrorCode::Busy;
+}
+
+Result<void> NoSync(World&, ObjectHandle, Array<InstancedStruct<>>&, void*) noexcept {
+    return Result<void>::Success();
+}
+
+void IgnoreRelease(ObjectHandle, uint32, uint32, void*) noexcept {
 }
 
 LevelPlacementHooks Hooks(HookLog& log, bool sync) noexcept {
@@ -492,13 +563,137 @@ TEST(LevelPlacement_ExpandedActorHoldDestroyRejected) {
     PlacementWorld env(7);
     REQUIRE(env.Ready());
     World& world = *env.world;
-    auto expanded = env.AdoptOne(world.PersistentLevel(), Guid{0xE2, 1});
+    REQUIRE(world.BindActorLedger(&IgnoreRelease, nullptr));
+    auto expanded = env.AdoptOne(world.PersistentLevel(), Guid{0xE2, 1}, 1);
     REQUIRE(expanded);
     ObjectSlotHold hold;
     CHECK(world.DestroyActor(expanded.Value(), hold).Error() == ErrorCode::Unsupported);
     CHECK(hold.IsEmpty());
     CHECK(world.GetActorState(expanded.Value()).Value() == ActorState::Initialized);
 
+    // 장부 칸 없는 실행 중 spawn Actor는 막지 않는다(펼친 prefab 인스턴스가 아니다).
+    auto loose = env.AdoptOne(world.PersistentLevel(), Guid{0xE2, 2});
+    REQUIRE(loose);
+    CHECK(world.DestroyActor(loose.Value(), hold));
+    CHECK(!hold.IsEmpty());
+    REQUIRE(world.Settle());
+    hold.Release();
+
+    REQUIRE(world.Shutdown());
+}
+
+// 배치 hook 안에서는 배치 API가 Busy다(표·원소 위치·hook 수명이 바뀌지 않는다). hook이 Level을
+// 파괴 요청하면 남은 타입은 부르지 않고 실패로 센다.
+TEST(LevelPlacement_HookReentryIsBusy) {
+    PlacementWorld env(8);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto level = world.CreateLevel("Reentry");
+    REQUIRE(level);
+    Array<InstancedStruct<>> placements(env.allocator);
+    REQUIRE(placements.TryPushBack(env.Point(1)));
+    REQUIRE(placements.TryPushBack(env.Tag(2)));
+    REQUIRE(placements.TryPushBack(env.Tag(3)));
+    REQUIRE(world.SetLevelPlacements(level.Value(), Move(placements)));
+
+    ReentryLog first;
+    first.world = &world;
+    first.env = &env;
+    ReentryLog second = first;
+    LevelPlacementHooks pointHooks;
+    pointHooks.spawn = &ReenterSpawn;
+    pointHooks.sync = &NoSync;
+    pointHooks.user = &first;
+    LevelPlacementHooks tagHooks;
+    tagHooks.spawn = &ReenterSpawn;
+    tagHooks.user = &second;
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabOverridePoint>::Id(), pointHooks));
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabOverrideTag>::Id(), tagHooks));
+    auto spawned = world.SpawnLevelPlacements(level.Value());
+    REQUIRE(spawned);
+    CHECK(spawned.Value() == 0);
+    CHECK(first.calls == 1 && second.calls == 1);
+    CHECK(AllBusy(first));
+    Array<int32> values(env.allocator);
+    REQUIRE(env.Values(level.Value(), values));
+    CHECK(Same(values, {1, 1002, 1003}));
+
+    // 앞 hook(Point — 먼저 묶음)이 Level을 파괴 요청하면 Tag 원소 둘은 실패다.
+    first.destroyLevel = true;
+    first.calls = 0;
+    second.calls = 0;
+    auto destroyed = world.SpawnLevelPlacements(level.Value());
+    REQUIRE(destroyed);
+    CHECK(destroyed.Value() == 2);
+    CHECK(first.calls == 1 && second.calls == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// SetLevelPlacements는 원소를 Level 배열의 allocator로 복제하고 넘긴 배열을 비운다. weak 참조를
+// 담은 원소는 InvalidArgument다(직접 대입은 Registry 참조 기록을 지나지 않는다).
+TEST(LevelPlacement_SetClonesIntoLevelAllocator) {
+    PlacementWorld env(9);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const ObjectHandle level = world.PersistentLevel();
+    SystemAllocator caller;
+    Array<InstancedStruct<>> placements(caller);
+    InstancedStruct<> point;
+    REQUIRE(point.Emplace<PrefabOverridePoint>(env.types, caller));
+    point.Get<PrefabOverridePoint>()->x = 6;
+    REQUIRE(placements.TryPushBack(Move(point)));
+    REQUIRE(world.SetLevelPlacements(level, Move(placements)));
+    CHECK(placements.IsEmpty());
+    auto owned = world.With<Level>(level, [&](Level& value) noexcept {
+        return value.Placements().Size() == 1 && value.Placements()[0].GetAllocator() != &caller &&
+               value.Placements()[0].Get<PrefabOverridePoint>()->x == 6;
+    });
+    REQUIRE(owned);
+    CHECK(owned.Value());
+
+    Array<InstancedStruct<>> weak(env.allocator);
+    InstancedStruct<> holder;
+    REQUIRE(holder.Emplace<SaveWeakPlacement>(env.types, env.allocator));
+    REQUIRE(weak.TryPushBack(Move(holder)));
+    CHECK(world.SetLevelPlacements(level, Move(weak)).Error() == ErrorCode::InvalidArgument);
+    CHECK(weak.Size() == 1);
+    Array<int32> values(env.allocator);
+    REQUIRE(env.Values(level, values));
+    CHECK(Same(values, {6}));
+    REQUIRE(world.Shutdown());
+}
+
+// sync hook 안에서도 배치 API가 Busy다. sync hook이 Level을 파괴 요청하면 동기화는 Destroyed다.
+TEST(LevelPlacement_SyncHookReentryIsBusy) {
+    PlacementWorld env(10);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto level = world.CreateLevel("SyncReentry");
+    REQUIRE(level);
+    Array<InstancedStruct<>> placements(env.allocator);
+    REQUIRE(placements.TryPushBack(env.Point(1)));
+    REQUIRE(placements.TryPushBack(env.Tag(2)));
+    REQUIRE(world.SetLevelPlacements(level.Value(), Move(placements)));
+
+    ReentryLog log;
+    log.world = &world;
+    log.env = &env;
+    LevelPlacementHooks hooks;
+    hooks.spawn = &ReenterSpawn;
+    hooks.sync = &ReenterSync;
+    hooks.user = &log;
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabOverridePoint>::Id(), hooks));
+    REQUIRE(world.SyncLevelPlacements(level.Value()));
+    CHECK(log.calls == 1);
+    CHECK(AllBusy(log));
+    // Point는 sync가 아무것도 내지 않아 사라지고 sync 없는 Tag는 그대로다.
+    Array<int32> values(env.allocator);
+    REQUIRE(env.Values(level.Value(), values));
+    CHECK(Same(values, {1002}));
+
+    log.destroyLevel = true;
+    CHECK(world.SyncLevelPlacements(level.Value()).Error() == ErrorCode::Destroyed);
+    CHECK(log.calls == 2);
     REQUIRE(world.Shutdown());
 }
 
