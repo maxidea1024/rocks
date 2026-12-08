@@ -50,12 +50,14 @@ struct PrefabCollectInput {
 // 항목(Set·key 단위 Map 필드는 key 항목), 지운 노드는 부분 트리 꼭대기만 removed, 기록한 노드
 // 타입의 버전은 typeVersions다. 추가 노드(13.7.2절 — 대응 → 원형 Actor·대응 Actor·추가 루트
 // 아래 새 객체 순, 부모가 늘 앞)는 종류·부모·타입·이름·버전과 전부 저장 Record(소유 목록·Actor
-// entityGuid·추가 루트 root 배치·복제 제외 필드·Event 빼고)다. 모으지 않는 객체: 원형 노드 아래
-// 선언 subobject, 저장 불가 클래스, 파괴 요청(자손도). 건너뛰는 단위: 소유 목록 필드, spawn이
-// 정하는 단위(Actor entityGuid, 복제 제외 필드, 최상위 root의 relativeTransform·attachParent),
-// Transient. explicitOverrides가 있으면 그 노드의 명시 단위는 원형과 같아도 값 항목, 명시 key는
-// 이미 기록한 key·필드 통째 값이 아니면 인스턴스에 있을 때 지금 값의 넣기·쓰기, 없을 때 지움으로
-// 기록한다 (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은 쓰지 않는다.
+// entityGuid·추가 루트 root 부착(앵커 없으면 relativeTransform도)·복제 제외 필드·Event 빼고)다.
+// 모으지 않는 객체: 원형 노드 아래 선언 subobject, 저장 불가 클래스, 파괴 요청(자손도). 건너뛰는
+// 단위: 소유 목록 필드, spawn이 정하는 단위(Actor entityGuid, 복제 제외 필드, 최상위 root의
+// attachParent — relativeTransform은 인스턴스 root에 앵커가 있을 때만 비교한다,
+// Docs/Design/Prefab 14.6절 PF5d3), Transient. explicitOverrides가 있으면 그 노드의 명시 단위는
+// 원형과 같아도 값 항목, 명시 key는 이미 기록한 key·필드 통째 값이 아니면 인스턴스에 있을 때 지금
+// 값의 넣기·쓰기, 없을 때 지움으로 기록한다 (13.8.1절). 지운 노드·주소 표 밖 NodeGuid의 명시 항목은
+// 쓰지 않는다.
 //
 // 진단(issues — 수집은 계속한다): Event 필드 바인딩 차이(spawn이 만들지 않는 원형 바인딩 — 지운
 // 노드 대상·사라진 함수 — 는 차이가 아니다), 원형 최상위 root를 인스턴스 노드에 붙인 변경, 원형

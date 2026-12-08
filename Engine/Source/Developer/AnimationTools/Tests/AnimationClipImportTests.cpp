@@ -185,7 +185,18 @@ struct SpecData {
         transform[0] = ClipImportTransformCurve{"Layer", true, false, true,
                                                 Span<const TangentCurve>(channels)};
         events[0] = ClipImportEvent{0.75f, 0.0f, 1, "Late", "Notify", 1.0f, true, false, 0};
-        events[1] = ClipImportEvent{0.25f, 0.5f, 0, "Early", "NotifyState", 0.5f, false, true, 2};
+        events[1] = ClipImportEvent{0.25f,
+                                    0.5f,
+                                    0,
+                                    "Early",
+                                    "NotifyState",
+                                    0.5f,
+                                    false,
+                                    true,
+                                    2,
+                                    0.25f,
+                                    ClipEventFilterType::Lod,
+                                    3};
         markers[0] = ClipImportSyncMarker{"Right", 0.6f, 0};
         markers[1] = ClipImportSyncMarker{"Left", 0.1f, 0};
         rates[0] = ClipImportRate{"Mobile", FrameRate::TryCreate(15, 1).Value()};
@@ -289,6 +300,9 @@ TEST(AnimationClipImport_FillsFields) {
     REQUIRE(clip->events.Size() == 2 && clip->syncMarkers.Size() == 2);
     CHECK(clip->events[0].name == Intern(scene.env.names, "Early") &&
           clip->events[0].duration == 0.5f && !clip->events[0].triggerOnDedicatedServer &&
+          clip->events[0].triggerWeightThreshold == 0.25f &&
+          clip->events[0].filterType == ClipEventFilterType::Lod &&
+          clip->events[0].filterLod == 3 &&
           clip->syncMarkers[0].name == Intern(scene.env.names, "Left"));
     CHECK(clip->eventTracks.Size() == 2 && clip->interpolation == ClipInterpolation::Step &&
           clip->rateScale == 1.5f && clip->loop && clip->rootMotion.enable &&

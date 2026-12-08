@@ -183,6 +183,9 @@ inline bool FillClipSettings(NamePool& names, AnimationClip& clip) noexcept {
     window.triggerChance = 0.5f;
     window.triggerOnDedicatedServer = false;
     window.triggerOnFollower = true;
+    window.triggerWeightThreshold = 0.25f;
+    window.filterType = ClipEventFilterType::Lod;
+    window.filterLod = 2;
     ClipSyncMarker left;
     left.name = Intern(names, "LeftFoot");
     left.time = 0.1f;

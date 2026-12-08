@@ -12,7 +12,9 @@ AnimationClip : AnimationAsset
     eventTracks      : Array<Name>                                   // 이벤트 트랙 이름(UE AnimNotifyTracks)
   저장:
     events           : Array<ClipEvent { time float, duration float, track int32, name Name, type Name,
-                                         triggerChance float, triggerOnDedicatedServer bool, triggerOnFollower bool }>
+                                         triggerChance float, triggerOnDedicatedServer bool, triggerOnFollower bool,
+                                         triggerWeightThreshold float(기본 1e-5), filterType { NoFiltering, Lod },
+                                         filterLod int32 }>
     syncMarkers      : Array<ClipSyncMarker { name Name, time float, track int32(EditorOnly) }>
     interpolation    : ClipInterpolation { Linear, Step }
     rateScale        : float
@@ -59,6 +61,7 @@ ClipSourceData {
 - 이벤트 `type`은 이벤트 종류의 이름이다(UE에서는 `UAnimNotify`·`UAnimNotifyState` 클래스 경로). 게임플레이 단계에서 이 이름을 처리기에 연결한다. 등록되지 않은 종류는 보존하고 무시한다.
 - 종류별 속성(UE notify 객체의 UPROPERTY)은 v1에서 받지 않는다. 임포터가 버리고 `EventPropertiesDropped` 경고(개수)를 낸다. 게임플레이 단계에서 `InstancedStruct` 필드로 더한다.
 - `duration > 0`이면 구간 이벤트(UE NotifyState)다.
+- 거르기 필드(개정 31 — AnimationRuntime 8.2절 AR5b): `triggerWeightThreshold`(UE `TriggerWeightThreshold` — 인스턴스 weight 하한, 유한), `filterType`·`filterLod`(UE `NotifyFilterType`·`NotifyFilterLOD` — `Lod`면 예측 LOD < filterLod일 때만 낸다, filterLod ≥ 0). 위반은 `ClipIssue::EventFilter`다. 교환은 UnrealExchange 7.2절 3이 싣는다(옛 묶음은 기본값 + 경고 로그).
 - 시간은 클립 시작 기준 초다. UE의 link 방식(`LinkMethod`·`SegmentBeginTime` — AnimLinkableElement.h:142-165)은 montage용이라 클립에서는 계산한 절대 시간만 저장한다.
 
 ### 7.4 쿠킹 데이터 v1

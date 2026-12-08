@@ -251,6 +251,12 @@ bool FRocksAnimSequenceExtractor::Extract(UAnimSequence& Sequence, FRocksBundleW
 		Data.Bool(Event.bTriggerOnDedicatedServer);
 		Data.Key(TEXT("triggerOnFollower"));
 		Data.Bool(Event.bTriggerOnFollower);
+		Data.Key(TEXT("triggerWeightThreshold"));
+		Data.Float(Event.TriggerWeightThreshold);
+		Data.Key(TEXT("filterType"));
+		Data.String(Event.NotifyFilterType == ENotifyFilterType::LOD ? TEXT("LOD") : TEXT("NoFiltering"));
+		Data.Key(TEXT("filterLod"));
+		Data.Int(Event.NotifyFilterLOD);
 		Data.Key(TEXT("properties"));
 		if (Notify != nullptr)
 		{

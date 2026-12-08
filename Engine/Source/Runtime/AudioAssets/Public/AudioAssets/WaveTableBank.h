@@ -62,8 +62,8 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "WaveTable",
                    ShowIf = "sampleMode == WaveTableBankSampleMode::FixedResolution")
     WaveTableBankResolution resolution = WaveTableBankResolution::R256;
-    // 최대 MaxWaveTableBankEntries다.
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "WaveTable")
+    // 최대 MaxWaveTableBankEntries(256)다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "WaveTable", MaxElements = 256)
     StructRefArray<WaveTableBankEntry> entries;
 #endif
 
@@ -106,7 +106,8 @@ private:
 // 표본 수(audio::WaveTableEntrySamples)만큼 곡선(audio::BuildWaveTableCurve) 또는 원본
 // 소리(audio::BuildWaveTableFile)로 표를 만들고 entry bitDepth로 담는다.
 // - Shared는 shared 곡선 에셋, Custom은 custom(FloatCurveSource — 곡선 에셋 참조가 있으면 그
-//   곡선)을 평가한다. Custom 곡선에 키가 없으면 직선 y = x다(UE 기본 키 (0, 0)·(1, 1)).
+//   곡선)을 평가한다. 곡선은 결정적 평가(EvaluateDeterministic — 쿠킹 byte)다. 키 없는 인라인
+//   Custom 곡선은 직선 y = x다(UE 기본 키 (0, 0)·(1, 1)).
 // - File은 reader로 file.source bulk(float32 LE)를 읽는다.
 // 오류: 재생 설정·해상도·entry 값 범위 밖·entry > MaxWaveTableBankEntries·Shared 참조 없음·표본 수
 // 0 또는 상한 초과 InvalidArgument, File entry가 있는데 reader null·source 없음 NotReady, source가

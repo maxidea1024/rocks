@@ -306,8 +306,6 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
     }
 
     entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
-    relativeTransformField_ =
-        FindFieldId(GeneratedType<SceneComponent>::Schema().fields, "relativeTransform");
     attachParentField_ =
         FindFieldId(GeneratedType<SceneComponent>::Schema().fields, "attachParent");
 }
@@ -710,28 +708,26 @@ Result<void> OverrideApply::ApplyAddedRecords(ConstructionContext& transaction) 
             continue;
         }
 
-        // 추가 루트 배치는 spawn이 정한다(P4-D10): 추가 루트 root component의 Record에
-        // relativeTransform·부착 부모가 있으면 값 항목과 같이 규칙 위반이다. 추가 루트 Actor는
+        // 추가 루트 부착은 spawn이 정한다(P4-D10): 추가 루트 root component의 Record에 부착
+        // 부모가 있으면 값 항목과 같이 규칙 위반이다. relativeTransform은 prefab 공간 값이라 받는다
+        // (PF5d3 — 편입이 그 뒤 굽거나 앵커를 둔다, Docs/Design/Prefab 14.6절). 추가 루트 Actor는
         // 그 Component보다 앞 주소라 Record(rootComponent)를 이미 썼다.
         if (!node.record.IsEmpty() && rootComponents.Contains(object)) {
-            const Guid fields[] = {relativeTransformField_, attachParentField_};
-            for (const Guid& field : fields) {
-                RecordUnit unit;
-                bool found = false;
-                if (auto read = FindRecordUnit(allocator_, node.record.View(),
-                                               Span<const Guid>(&field, 1), unit, found);
-                    !read) {
-                    return read;
-                }
+            RecordUnit unit;
+            bool found = false;
+            if (auto read = FindRecordUnit(allocator_, node.record.View(),
+                                           Span<const Guid>(&attachParentField_, 1), unit, found);
+                !read) {
+                return read;
+            }
 
-                if (found) {
-                    Log::Error(LogPrefabOverride,
-                               "Prefab override added node {Index} record places the root of an "
-                               "added root actor, which spawn decides",
-                               index);
-                    return Reject(ErrorCode::InvalidArgument,
-                                  AssetDiagnosticCode::PrefabOverridePathInvalid);
-                }
+            if (found) {
+                Log::Error(LogPrefabOverride,
+                           "Prefab override added node {Index} record attaches the root of an "
+                           "added root actor, which spawn decides",
+                           index);
+                return Reject(ErrorCode::InvalidArgument,
+                              AssetDiagnosticCode::PrefabOverridePathInvalid);
             }
         }
 
@@ -864,7 +860,9 @@ bool OverrideApply::SpawnOwnedUnit(ObjectHandle node, Span<const Guid> path) con
         return true;
     }
 
-    if (!(path[0] == relativeTransformField_) && !(path[0] == attachParentField_)) {
+    // 최상위 root의 부착 부모는 spawn이 정한다(P4-D10). relativeTransform은 prefab 공간 값이라
+    // override 단위다(PF5d3 — 편입이 그 뒤 굽거나 앵커를 둔다, Docs/Design/Prefab 14.6절).
+    if (!(path[0] == attachParentField_)) {
         return false;
     }
 

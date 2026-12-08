@@ -273,6 +273,13 @@ void ScriptEventLinks::BeginStage() noexcept {
 
 void ScriptEventLinks::EndEntry() noexcept {
     Repair(true);
+    // VM이 상한·할당 실패로 버린 native 항목(inbox 옮기기 포함)도 단계마다 한 번 알린다.
+    const uint64 vmDropped = owner_->Session().DroppedNativeEvents();
+    if (vmDropped != vmDroppedSeen_) {
+        vmDroppedSeen_ = vmDropped;
+        NoteDrop("the VM native event limit or an allocation failure", ErrorCode::CapacityExceeded,
+                 false);
+    }
 }
 
 void ScriptEventLinks::Repair(bool dropLost) noexcept {
@@ -297,7 +304,12 @@ void ScriptEventLinks::Repair(bool dropLost) noexcept {
             }
         }
 
-        // 죽었거나 파괴 대기다: 진입의 전달이 끝난 뒤에만 연결을 지운다(이월된 마지막 항목 먼저).
+        // 죽었거나 파괴 대기다: 진입의 전달이 끝난 뒤에만, 그 발행자의 native 항목이 모두 전달된
+        // 뒤에 연결을 지운다(이월 마지막 항목 먼저 — 단계가 아닌 진입의 끝에서도, 리뷰 M1).
+        if (dropLost && owner_->Session().HasNativeItems(publisher)) {
+            continue;
+        }
+
         if (dropLost && !lost_.TryPushBack(LostLink{publisher, slots_[index].binding})) {
             break; // 할당 실패 — 남은 칸은 다음 경계가 지운다
         }
@@ -376,7 +388,8 @@ void ScriptEventLinks::Deliver(uint64 key, const void* frame, ErrorCode error) n
         posted = session.PostNative(publisher, ScriptHost::EventKeyOf(*event), scalars_.View(),
                                     refs_.View(), buffers_.View());
         if (!posted) {
-            NoteDrop("the VM did not accept the event", posted.Error());
+            // VM이 센다(DroppedNativeEvents) — 여기서는 알리기만 한다.
+            NoteDrop("the VM did not accept the event", posted.Error(), false);
         }
     } else {
         NoteDrop("the event arguments could not be converted", posted.Error());
@@ -389,8 +402,8 @@ void ScriptEventLinks::Deliver(uint64 key, const void* frame, ErrorCode error) n
     buffers_.Clear();
 }
 
-void ScriptEventLinks::NoteDrop(const char* what, ErrorCode error) noexcept {
-    ++droppedDeliveries_;
+void ScriptEventLinks::NoteDrop(const char* what, ErrorCode error, bool count) noexcept {
+    droppedDeliveries_ += count ? 1 : 0;
     if (warnedInStage_) {
         return;
     }
@@ -399,7 +412,8 @@ void ScriptEventLinks::NoteDrop(const char* what, ErrorCode error) noexcept {
     Log::Warning(LogScriptEventLinks,
                  "A native engine event for Sparks handlers was dropped: {What} ({Error}); "
                  "{Count} dropped so far, further drops in this script stage are not logged",
-                 what, ErrorCodeName(error), droppedDeliveries_);
+                 what, ErrorCodeName(error),
+                 droppedDeliveries_ + owner_->Session().DroppedNativeEvents());
 }
 
 } // namespace rocks::detail
