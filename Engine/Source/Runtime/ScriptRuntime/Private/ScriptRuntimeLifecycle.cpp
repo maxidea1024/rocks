@@ -48,7 +48,12 @@ bool IsFault(const sparks::VmCallResult& result) noexcept {
 // 바깥 진입 하나의 범위다: 끝에서 필드 통지와 관찰자 대기열을 비운다(VM 실행 밖).
 struct ScriptLifecycleEntry {
     explicit ScriptLifecycleEntry(ScriptRuntime& owner) noexcept : runtime(owner) {
-        ++runtime.lifecycleDepth_;
+        // 가장 바깥 진입이 host 경계를 연다(EI3b2 D2 — World는 그 안의 파괴·활성 전환을 미룬다).
+        if (runtime.lifecycleDepth_++ == 0 && runtime.entryBegin_ != nullptr) {
+            runtime.openEntryEnd_ = runtime.entryEnd_;
+            runtime.openEntryContext_ = runtime.entryContext_;
+            runtime.entryBegin_(runtime.entryContext_);
+        }
     }
 
     ~ScriptLifecycleEntry() noexcept {
@@ -384,6 +389,15 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
     }
 
     lifecycleDepth_ = 0;
+    // 진입 표지를 내린 뒤 경계를 닫는다: World가 여기서 지연 변경을 적용할 수 있고(창 밖 진입),
+    // 그 hook이 다시 부르는 수명 통로는 새 바깥 진입이다.
+    if (openEntryEnd_ != nullptr) {
+        const EntryBoundary end = openEntryEnd_;
+        void* const context = openEntryContext_;
+        openEntryEnd_ = nullptr;
+        openEntryContext_ = nullptr;
+        end(context);
+    }
 }
 
 Result<void> ScriptRuntime::BeginFrame() noexcept {

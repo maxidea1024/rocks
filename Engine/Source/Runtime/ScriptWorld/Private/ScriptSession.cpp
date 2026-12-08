@@ -102,6 +102,10 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     runtime_->SetStartObserver(&OnStartCompleted, &world);
+    // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
+    // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
+    runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, &world);
+    runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, &world);
     world_ = &world;
     return Result<void>::Success();
 }
@@ -130,6 +134,10 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
         return unregistered;
     }
 
+    // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
+    runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
+    runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
+    runtime_->SetStartObserver(nullptr, nullptr);
     runtime_.Reset();
     world_ = nullptr;
     return Result<void>::Success();
@@ -144,6 +152,18 @@ void ScriptSession::OnStartCompleted(void* user, ObjectHandle handle) noexcept {
                    "World {World} refused the completed script Start of slot {Slot}: {Error}",
                    world.Name(), handle.slot, ErrorCodeName(completed.Error()));
     }
+}
+
+void ScriptSession::OnEntryBegin(void* user) noexcept {
+    static_cast<World*>(user)->BeginScriptEntry();
+}
+
+void ScriptSession::OnEntryEnd(void* user) noexcept {
+    static_cast<World*>(user)->EndScriptEntry();
+}
+
+bool ScriptSession::QueryPendingDestroy(void* user, ObjectHandle object) noexcept {
+    return static_cast<const World*>(user)->IsPendingDestroy(object);
 }
 
 } // namespace rocks
