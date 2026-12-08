@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 6(2026-12-08 — ST8a2 리뷰 반영). 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 9(2026-12-08 — ST8a3 리뷰 반영). 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -26,7 +26,7 @@ ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 
 | STD43 | **프로젝트는 위치 인자, 없으면 엔진 전용.** `RocksStrata [<프로젝트 폴더 또는 .rocksproject>]`(06장 6.3절 명령줄). 호스트가 폴더로 풀어 `EditorShellArgs::projectDirectory`로 넘긴다. 비면 엔진 전용 배치(`/Engine`만)로 열고 Info를 남긴다. 준 프로젝트를 열지 못하면 Error와 종료 코드 `ProjectOpenFailed`(12) — 엔진 전용으로 조용히 넘어가지 않는다. 프로젝트 선택 화면·최근 프로젝트는 ST7c다 | 프로젝트 없으면 Asset Browser를 닫음 — `/Engine`을 볼 길이 없다 | 확정(권장안) |
 | STD44 | **잠금은 조작마다 잡고, 프로세스 안 잠금 객체는 하나.** 세션이 `AssetDatabaseLock` 하나를 쥐고 쓰기 구간 `EditorAssetSession::BeginWrite() → AssetWriteScope`(깊이 계수 RAII — 바깥 구간이 `Acquire(layout, 0)`로 잡고 마지막 구간이 놓는다)를 준다. 조작·되돌리기·뒤에 붙을 에셋 문서 저장이 모두 이 구간으로 잠금을 얻는다(같은 프로세스에서 다른 잠금 객체로 잡지 않는다). 기다리지 않는다 — 못 잡으면 `Busy`, 화면은 "다른 프로세스(쿠킹·명령)가 프로젝트를 잠갔다" 오류를 보인다. 바깥 구간을 열 때 감시를 한 번 `Pump`해 쌓인 변경을 반영하고, 닫을 때 `FlushCache`(실패는 경고) | 세션 동안 계속 쥠 — 에디터를 켜 둔 동안 쿠킹·명령이 못 돈다. 기다림 시간 — 시간에 기대는 동작 | 확정(권장안) |
 | STD45 | **색인 revision.** `AssetIndex::Revision()`으로 게시 세대를 공개한다(0은 아직 게시 없음). 오르는 곳은 확정 함수 `CommitPublish` 하나다 — Rebuild·RebuildMount·Refresh·RefreshPaths·CommitRefresh·MarkRootLost와 서비스 조작의 색인 갱신이 모두 그것을 지난다. `Rebuild`가 색인을 비울 때도 올린다(실패해 빈 채 남는 것도 바뀜이다). 실패한 준비는 올리지 않는다. 감시는 `EditorAssetSession::Tick`이 셸 프레임마다 돌고, 화면 모델은 revision이 바뀌면 목록을 다시 모은다(항목 포인터를 프레임 너머로 쥐지 않는다) | 통지 구독자 — 색인 확정 경로에 hook을 넣어야 하고, 화면은 어차피 프레임마다 그린다 | 확정(권장안) |
-| STD46 | **기능 패널은 셸 확장으로 등록.** EditorFramework 공개 `ShellExtensions`(`EditorShell::Extensions()`): 기능 모듈이 `Startup`에서 패널 확장(`PanelDesc` + 그 모듈 lease 사본)을 등록하고 `Shutdown`에서 토큰을 놓는다. 셸은 실행할 때 확장을 `PanelRegistry`에 올린다. 등록부 항목은 lease 사본을 쥐고, 독 영역 spawner는 셸 쪽 중계(id로 등록부 항목을 찾아 그 내용 함수를 부름)다 — 토큰을 놓으면 항목을 등록부·Window 메뉴에서 빼고 열린 패널을 닫으므로, 남은 spawner로 다시 열어도 `NotFound`이고 내려간 모듈 코드를 부르지 않는다. 패널 내용 함수는 `PanelContext`(allocator, 셸 셰이퍼, 셸 글꼴 문맥, 에셋 세션 — 없을 수 있음)를 받는다. 호스트는 기능 모듈 목록 `StrataFeatureModules`(지금은 `AssetBrowser`)을 셸 전에 적재한다 | 셸이 기능 모듈을 직접 링크 — 모듈 경계가 무너진다(06장 6.3절 4: 각 모듈이 Startup에서 등록) | 확정(권장안) |
+| STD46 | **기능 패널은 셸 확장으로 등록.** EditorFramework 공개 `ShellExtensions`(`EditorShell::Extensions()`): 기능 모듈이 `Startup`에서 패널 확장(`PanelDesc` + 그 모듈 lease 사본)을 등록하고 `Shutdown`에서 토큰을 놓는다. 셸은 실행할 때 확장을 `PanelRegistry`에 올린다. 등록부 항목은 lease 사본을 쥐고, 독 영역 spawner는 셸 쪽 중계(id로 등록부 항목을 찾아 그 내용 함수를 부름)다 — 토큰을 놓으면 항목을 등록부·Window 메뉴에서 빼고 열린 패널을 닫으므로, 남은 spawner로 다시 열어도 `NotFound`이고 내려간 모듈 코드를 부르지 않는다. 패널 내용 함수는 `PanelContext`(allocator, 셸 셰이퍼, 셸 글꼴 문맥, 에셋 세션 — 없을 수 있음)를 받는다. 호스트는 기능 모듈 목록 `StrataFeatureModules`(지금은 `AssetBrowser`)을 셸 모듈 뒤·셰이더 호스트 `Freeze` 앞에 적재한다(기능 모듈은 셸 모듈에 의존해 어느 순서든 셸이 먼저 서지만, 셸 적재 실패를 따로 알리려고 뒤에 둔다) | 셸이 기능 모듈을 직접 링크 — 모듈 경계가 무너진다(06장 6.3절 4: 각 모듈이 Startup에서 등록) | 확정(권장안) |
 | STD47 | **화면은 견본을 옮겨 실제 모델에 붙인다.** `Engine/Source/Editor/AssetBrowser` 모듈, 패널 ID `AssetBrowser`, 표시 이름 "Asset Browser"(02장 용어). 구조는 견본과 같다: 도구 막대(뒤로·앞으로·경로·Settings) / 왼쪽 폴더 트리 | 오른쪽 자산 보기(Filters·검색, 타일 또는 목록 + 열 머리 Name·Type·Path, 바닥 줄). 폴더는 색인 항목 경로에서 만든다(마운트 뿌리 `/Game`·`/Engine` + 에셋이 하나라도 있는 논리 디렉터리). 형식 필터는 색인에 있는 대표 타입에서 만든다(고정 목록 없음). 프로젝트가 열려 있으면 `/Engine`은 Settings의 Show Engine Content(기본 꺼짐 — UE와 같다)일 때만 보인다 | 새로 그림 — 견본에서 이미 다듬은 동작(이력·이름 편집 미룸·열 정렬)을 다시 만든다 | 확정(권장안) |
 | STD48 | **조작 네 가지.** 이름 바꾸기(F2·문맥 메뉴 — 같은 폴더 안 `Move`, 이름 검사는 논리 경로 규칙), 이동(자산·폴더를 폴더 트리·폴더 카드에 끌어 놓기 — `Move`, 마운트를 넘는 이동은 거부), 삭제(Delete·문맥 메뉴 — 확인 대화상자에 색인의 디스크 참조자 목록, 참조되면 Force Delete 단추, 대상을 가리키는 별칭이 지워져 옛 경로 참조는 되돌린 뒤에도 끊긴다는 경고), 복제(Ctrl+D·문맥 메뉴 — 같은 폴더에 UE 이름 규칙의 새 이름, 만든 뒤 이름 편집). 여러 개 고르면 이동·삭제·복제는 하나씩 차례로 하고 실패하면 거기서 멈춘다(앞의 것은 남는다 — 되돌리기 항목도 하나씩). 폴더 이름 바꾸기·이동은 논리 디렉터리 `Move`이고, 폴더 삭제는 ST8a에 없다. 열린 패키지의 처리는 22.3절 | UE처럼 폴더 삭제 포함 — 여러 패키지의 참조 판정·부분 실패를 한 번에 정해야 한다(뒤로 미룸) | 확정(권장안) |
 | STD49 | **되돌리기는 에셋 조작 기록부 `AssetOperationHistory`.** 객체 Transaction 기록부와 따로 둔다(파일 조작은 문서 하나에 속하지 않고, 문서 undo가 디스크를 건드리면 안 된다). 역연산: 이동 ↔ 되돌아오는 `Move`(별칭이 지워진다), 복제 ↔ 사본 `Delete`(force 없이 — 그 사이 참조가 생겼으면 실패), 삭제 ↔ 휴지통에서 되살리기. 삭제는 파일을 지우지 않고 그 마운트 뿌리의 실행별 휴지통으로 옮기고(`AssetService::Delete`의 휴지통 선택 — AssetDatabase에 더함, 22.6절), 되살리기는 `AssetService::Restore`다. 되살리는 것은 디스크 파일뿐이다 — 지운 별칭과 삭제 때 버린 저장하지 않은 편집은 돌아오지 않는다(확인 대화상자가 알린다). 기록 상한 `AssetOperationHistoryLimit` 100, 밀려난 삭제 항목의 휴지통 파일은 지운다. 세션을 닫을 때 기록과 그 실행의 휴지통을 비운다(다음 실행에는 되돌릴 수 없다). 실패한 undo·redo는 항목을 제자리에 둔다(원인을 고치고 다시 할 수 있다). 단축키는 Asset Browser에 초점이 있을 때 Ctrl+Z·Ctrl+Y이고, Edit 메뉴 전역 경로는 ST5d다 | UE처럼 되돌리지 않음 — 09장 완료 기준 위반. 객체 기록부에 구조 단계로 넣음 — 문서 기록과 섞인다 | 확정(권장안) |
@@ -98,20 +98,35 @@ public:
 
 ### 22.4 셸 연결
 
-1. `EditorShellArgs`에 `StringView projectDirectory`(빈 값 = 엔진 전용). 호스트가 위치 인자를 푼다: `.rocksproject` 파일이면 그 폴더, 폴더면 그 폴더(그 안에 `*.rocksproject`가 있어야 함 — 없으면 `ProjectOpenFailed`).
-2. `RunShell`: 타입 세션(`AssetTypeSession` — 에셋 타입 모듈 시작)·hook 표(`RegisterProductTypeHooks`)·`EditorAssetSession::Open`을 패널 등록 앞에서 한다. 실패하면 Error와 `ProjectOpenFailed`. 세 객체는 셸 지역 변수 중 창 집합·패널 등록부보다 먼저 선언한다(패널 내용이 세션을 쥔다 — 나중에 부서져야 한다, ST5b `outputLog`와 같은 규칙).
-3. 셸 루프 프레임마다 `EditorAssetSession::Tick`(UI 갱신 앞).
-4. 패널 확장(STD46): `ShellExtensions::RegisterPanel(PanelExtension&&) → Result<ShellExtensionToken>`. 확장은 셸 실행 전에 등록하고, 셸이 실행 중이면 바로 `PanelRegistry`에도 올린다. 토큰을 놓으면 그 패널을 닫고 등록부·확장 목록에서 뺀다.
-5. 기본 배치: Asset Browser를 Output Log 탭 묶음에 더한다(UE 기본 배치처럼 아래 탭 — Content Browser와 Output Log가 같은 묶음). 셸 배치 판을 3으로 올린다(20장 STD32).
-6. self-test: 엔진 전용으로 열고(사람 없는 실행 — 사용자 프로젝트를 찾지 않는다) Asset Browser 패널이 열린다, `/Engine` 폴더가 트리에 있다, 보이는 자산 수가 색인 `ListUnder("/Engine", 바로 아래)`와 같다, 색인 revision이 0이 아니다, 셸 타입 세션 `TypeRegistry`에 레벨·프리팹 패키지 타입이 있다(STD42 확인 — EditorTests는 시험 Registry라 못 본다). 조작은 하지 않는다(엔진 콘텐츠를 바꾸지 않는다 — 조작은 EditorTests가 시험 프로젝트로 본다).
+1. `EditorShellArgs`에 `StringView projectDirectory`(빈 값 = 엔진 전용). 호스트가 위치 인자(`--`로 시작하지 않는 인자 — 둘 이상이면 Error와 호스트 종료 코드 24)를 HostConfig `ResolveProjectArgument`로 푼다: `.rocksproject` 파일이면 그 폴더, 폴더면 그 폴더(그 안에 `*.rocksproject`가 있어야 함 — 위로 올라가지 않는다). 풀지 못하면 Error와 `ProjectOpenFailed`(12 — EditorShellApi `ShellProjectOpenFailedExitCode`, 셸과 호스트가 같이 쓴다)다. 기술자 확장자 비교는 대소문자를 가린다(`.RocksProject`는 기술자가 아니다 — Windows 탐색기 이름과 다를 수 있다, 22.8절). Mac Finder가 붙이는 `-psn_` 인자는 위치 인자가 아니어야 한다 — Mac 단계에서 거른다(22.8절).
+2. `RunShell`: `ShellAssets`(셸 비공개 — 타입 세션 `AssetTypeSession`·hook 표 `RegisterProductTypeHooks`·`EditorAssetSession`·`ShellAssetEvents`)를 독 영역(셸 내용)·패널 등록부·창 집합보다 먼저 만들고 연다(패널 내용이 세션·알림을 쥐고, 독 영역이 탭 내용을 쥔다 — 나중에 부서져야 한다). 실패하면 Error와 `ProjectOpenFailed`. 사람 없는 실행(`--self-test`·`--snapshot`)은 프로젝트 인자를 Info와 함께 무시하고 엔진 전용으로 연다.
+3. 창 집합 background update(`UiWindowSet::SetBackgroundUpdate` — Step 맨 앞, 창 갱신 앞)가 `EditorAssetSession::Tick` 뒤 revision이 바뀌었으면 `ShellAssetEvents::Publish`한다. 패널은 만들 때 `Subscribe`하고 부서질 때 `Unsubscribe`한다(알리는 중 구독은 끝난 뒤 더한다).
+4. 패널 확장(STD46): `ShellExtensions::RegisterPanel(PanelExtension&&) → Result<ShellExtensionToken>`. `PanelExtension`은 `PanelDesc`·기본 배치 `PanelPlacement{relativeTo, side, share}`·등록 모듈 lease·self-test 검사 `PanelSelfCheck`(없어도 됨)다. 확장은 셸 실행 전에 등록하고, 셸은 셸 패널을 연 뒤 `Attach`로 `PanelRegistry`에 올려 배치 자리에 연다(자리가 열려 있지 않으면 Warning과 따로 연다). 실행 중 등록은 바로 올린다. 토큰을 놓으면 그 패널을 닫고(띄운 창에 있으면 Warning — 그 창이 닫힐 때까지 남는다) 등록부·확장 목록에서 뺀다. 같은 id를 다시 등록하면 독 영역의 spawner를 그대로 쓴다(독 영역에는 spawner 해제가 없다). 등록부에 이 확장으로 올라간 항목만 표지(`published`)를 달고, 놓을 때 표지가 있는 것만 등록부에서 뺀다 — `Attach`에서 셸 패널과 id가 겹쳐 빠진 확장의 토큰을 놓아도 그 셸 패널은 그대로다(ST8a3 리뷰). 표지가 없는 확장은 self-test 실패다.
+5. 패널 내용 함수는 `PanelContext{allocator, shaper(셸 글꼴 셰이퍼 — Output Log와 같이 쓴다), texts, assets, assetEvents}`를 받는다. 셸 수명 재료는 등록부 생성 인자 `PanelServices`로 넘긴다.
+6. 기본 배치: Asset Browser를 Output Log 탭 묶음에 더한다(UE 기본 배치처럼 아래 탭 — Content Browser와 Output Log가 같은 묶음). 셸 배치 판을 3으로 올린다(20장 STD32).
+7. 호스트 종료 코드: 위치 인자 둘 이상 24, 기능 모듈 적재 실패 25(Error — 기능 없이 조용히 열지 않는다).
+8. self-test: 엔진 전용으로 열고(사람 없는 실행 — 사용자 프로젝트를 찾지 않는다) 세션이 열렸고 엔진 전용이며 색인 revision이 0이 아니다, 셸 타입 세션 `TypeRegistry`에 레벨·프리팹 패키지 타입이 있다(STD42 확인 — EditorTests는 시험 Registry라 못 본다), 확장 패널이 하나 이상 등록됐고 확장마다 탭을 앞으로 해 내용을 만든 뒤 그 `PanelSelfCheck`가 통과한다. Asset Browser 검사: `/Engine` 폴더가 트리 뿌리로 있고 트리에 보인다, 모두 펼치면 폴더마다 트리 줄이 있다, 트리에서 폴더마다 골라(목록 부품 선택 → 선택 통지 — 사람 클릭과 같은 경로) 모델이 그 폴더를 고르고 목록 줄이 모델 에셋과 하나씩 맞는다(줄 수 = 에셋 수), 모든 색인 항목의 디렉터리가 폴더로 있다(보인 수 = 색인 수), 엔진 콘텐츠에 에셋이 하나 이상 있다. 끝나면 뿌리만 펼치고 원래 고른 폴더로 돌아간다. 확장 자리는 `relativeTo`를 앞으로 했을 때 확장이 뒤로 가는지(같은 탭 묶음)로 본다. 조작은 하지 않는다(엔진 콘텐츠를 바꾸지 않는다 — 조작은 EditorTests가 시험 프로젝트로 본다).
 
 ### 22.5 화면 모델 `AssetBrowserModel`(AssetBrowser 비공개)
 
 - 입력: 세션 색인(`ListUnder`)과 revision. revision이 바뀌면 폴더 표·지금 보기를 다시 만들고, 고른 항목·지금 폴더는 논리 경로로 다시 찾는다(사라졌으면 가장 가까운 남은 부모 폴더).
-- 항목 키: 논리 경로 키(`LogicalPath::Key`)의 64비트 해시 + 충돌 시 순번. 목록 부품의 key로 쓴다(포인터를 프레임 너머로 쥐지 않는다).
+- 항목 키: 논리 경로 키(`LogicalPath::Key`)의 64비트 해시(`HashStringBytes`) + 충돌 시 순번(0은 쓰지 않는다). 목록 부품의 key로 쓴다(포인터를 프레임 너머로 쥐지 않는다). 폴더 키(`AssetBrowserFolder::viewKey`)는 ST8a3 리뷰에서 먼저 넣었다 — 모델 `FindFolderByViewKey`로 역조회하고 다시 만들어도 같은 폴더는 같은 키다(트리 펼침·선택 유지).
+- 색인 계약: 항목의 첫 구성 요소가 배치의 마운트 뿌리가 아니면 새 뿌리를 만들지 않고 그 항목을 빼고 Error다(조용히 다른 뿌리로 보이지 않는다).
 - 폴더: 마운트 뿌리와 에셋이 있는 논리 디렉터리(빈 폴더는 보이지 않는다 — 22.8절 한계).
 - 형식 이름: 대표 타입 id를 `TypeRegistry`에서 이름으로 푼다(못 풀면 "Unknown" 표시와 형식 필터 "Unknown" 묶음). 아이콘은 형식별 표(ST8d 종류별 동작 등록 전까지 AssetBrowser 안 표 — 모르는 형식은 일반 아이콘).
 - 검색: 이름 부분 일치(대소문자 무시) — 지금 폴더 아래 전부(견본과 같다).
+
+**ST8a4 화면(견본 이전)** — UiDemo 견본(`Programs/UiDemo/Private/Gallery/ContentBrowser`, UI 툴킷 26.12절)의 보기 부분을 AssetBrowser 비공개로 옮긴다. 견본은 ST8a6까지 그대로 둔다(UI 세션 갤러리가 쓴다 — 옮긴 쪽만 고친다).
+
+1. 옮기는 것: 본체 `AssetBrowserView`(견본 `BrowserView` — 도구 막대·분할 막대·폴더 트리·자산 보기), 타일·목록 행(`BrowserAssetRow`), 폴더 행(`BrowserFolderRow`), 행 원본, 스크롤 판(`BrowserScrollPanel`), 보기 방식·정렬 열 열거. 도구 막대는 뒤로·앞으로·경로(Breadcrumb)·Settings(Tiles·List, Show Engine Content), 자산 보기 위는 Filters·검색, 아래는 바닥 줄("N items", 고르면 "(M selected)")이다. ST8a3 뼈대 행·원본(`AssetBrowserRow`·`AssetFolderSource`·`AssetListSource`)은 옮긴 것으로 바꾼다.
+2. 옮기지 않는 것(그 단계에서 붙인다): Add·Import·Save All 단추(ST8d·ST8c·저장 명령 — 자리도 두지 않는다, 안 되는 단추를 보이지 않는다), 이름 편집·F2·Delete·문맥 메뉴·끌기(ST8a5), OS 파일 놓기(ST8c), 견본 Details 패널(견본 전용 — Strata 상세 패널은 별도 단계).
+3. 모델(`AssetBrowserModel` 확장): 자산 보기 목록은 지금 폴더의 하위 폴더(먼저)와 바로 아래 에셋이다. 검색어나 형식 필터가 있으면 지금 폴더 아래 모든 에셋 중 맞는 것만이다(견본과 같다 — 폴더는 빠진다). 정렬은 Name·Type·Path(오름·내림, 폴더 먼저 유지). 항목 키는 비교 키의 64비트 해시(공용 해시 — 자체 구현 금지) + 충돌 시 순번이다. 항목 값은 표시에 쓰는 값만 복사한다(이름·경로·형식 이름·아이콘 — 색인 포인터를 쥐지 않는다).
+4. 형식: `PanelContext`·`PanelServices`에 `TypeRegistry* types`(셸 타입 세션)를 더한다. 형식 이름은 대표 타입 id를 `Acquire`해 도구 이름으로 푼다(못 풀면 "Unknown" — 형식 필터 "Unknown" 묶음, 원인은 Warning 한 번). 아이콘은 도구 이름 → 아이콘·색 표(AssetBrowser 비공개 `AssetTypeIcons` — ST8d 종류별 동작 등록 전까지)이고 모르는 형식은 일반 아이콘이다. Filters 메뉴는 지금 색인에 있는 형식 이름만 보인다(견본의 고정 목록 대신).
+5. 아이콘 자리: 견본 아이콘(30개)을 `Engine/Content/Editor/Icons/AssetBrowser/`로 복사한다(키 `AssetBrowser/<이름>`). 에디터 그림은 엔진 UI 그림(`Content/Ui/Icons` — 게임도 쓴다)과 나눈다(UE `Engine/Content/Editor/Slate`). 셸이 `RegisterEngineUiImages` 뒤에 `Content/Editor/Icons`를 `VectorImageAtlas::RegisterDirectory`로 더한다(못 찾으면 Warning — 아이콘 없이 연다). 견본 사본은 ST8a6에서 지운다.
+6. 문구: 패널 문구는 `LocalizedTextDesc` 표(namespace `Strata.AssetBrowser`)로 두고 `PanelContext::texts`로 푼다(현지화 6.2절 — 원문 + 안정 키).
+7. Show Engine Content: 프로젝트가 열려 있으면 기본은 끔이다(UE와 같다 — `/Engine` 뿌리를 숨긴다). 엔진 전용이면 늘 켬이고 메뉴 항목은 체크된 채 비활성이다. 설정 저장은 셸 설정 문맥이 붙을 때(지금은 실행마다 기본값).
+8. revision 갱신: 지금 폴더는 비교 키로 다시 찾고(사라졌으면 남은 가장 가까운 부모), 고른 항목은 키로 다시 고르고(사라진 것은 빠진다), 이력은 사라진 폴더를 빼고 이웃한 같은 폴더를 합친다(견본 `PruneHistory`). 스크롤 위치는 목록 부품이 키로 유지한다.
+9. self-test(엔진 전용 콘텐츠로): 뷰 전환(Tiles·List) 뒤 보이는 수가 같다, `/Engine/Materials`로 가면 `M_DefaultSurface`가 보이고 형식 이름이 "Unknown"이 아니다, 검색어 "DefaultSurface"는 `/Engine`에서 1개·없는 이름은 0개, 형식 필터 하나를 켜면 그 형식만, Name 내림 정렬이 순서를 뒤집는다, 뒤로·앞으로가 폴더를 되돌린다, 바닥 줄이 보이는 수를 말한다. 끝나면 처음 상태로 돌린다.
 
 ### 22.6 되돌리기 `AssetOperationHistory`와 휴지통
 
@@ -129,7 +144,8 @@ public:
 - EngineTests(AssetDatabase): `AssetIndex_Revision`(Rebuild·RebuildMount·Refresh·RefreshPaths·RootLost·Rebuild 비우기마다 오름, 실패한 준비는 그대로), `AssetService_DeleteToTrash`·`_Restore`(점유 거부 — 색인·별칭·열린 패키지·새 패키지·디스크, 같은 id 거부, `/Engine` 엔진 잠금, 별칭 경고) — ST8a1.
 - EngineTests(AssetCommandlets): 기존 명령 시험이 `AssetTypeSession`으로 그대로 통과 — ST8a1.
 - EditorTests(EditorBackend): 시험 에셋으로 만든 임시 프로젝트에서 `EditorAssetSession` 열기(프로젝트·엔진 전용), 감시 가짜 원천 이벤트 → `Tick` → revision 오름, 조작 넷의 성공·실패(다른 잠금 객체가 쥠 → `Busy`, 겹친 쓰기 구간은 잠금 하나, 참조된 삭제 거부·force), 열린 패키지(22.3절 시험 셋 + 복제 원본 닫기 + 이동 경로), 복제 이름 규칙(`Rock`→`Rock1`, `Rock9`→`Rock10`, `Rock007`→`Rock008`, `123`→`123_2`, 디스크에만 있는 후보 건너뜀), 휴지통 실행 폴더(다른 실행의 잠긴 폴더를 지우지 않음) — ST8a2(EditorTests `EditorAssetSession_Opens`·`_TickAppliesChanges`·`_WriteScopes`·`_Operations`·`_OpenPackages`·`_DuplicateNames`·`_TrashRuns`·`_DeleteChecks`·`_TrashFailures`, 디스크 임시 프로젝트 — 휴지통 잠금이 OS 파일 잠금이라. 리뷰 보강: 복제 후보 별칭·새 패키지·missing 자리와 `Rock0`→`Rock1`·`Rock99`→`Rock100`, 잠금 파일 없는 옛 폴더 보존, 닫기 전 거부(참조된 dirty 패키지 — 열린 채 dirty, 휴지통 자리 점유, `/Engine` Force), 닫는 쪽 계약 위반, missing 둘(파일 없음 → 닫기만, 색인 항목 있음 → 휴지통), 휴지통 준비 실패(엔진 Warning·게임 열기 실패 뒤 다시 열기), `/Engine` 삭제는 엔진 휴지통, 디렉터리 이름 바꾸기 id 없음, 닫고 다시 연 세션의 옛 쓰기 구간. 검사와 쓰기 사이 외부 점유의 재시도·시도 상한·원본 경로 키 둘·`Pump` 오류 한 번 경고는 장면을 만들 수 없어 코드 검토로만 본다). 되돌리기 왕복(이동·복제·삭제 undo → redo, 실패한 undo가 항목을 남김, 상한에서 휴지통 정리) — ST8a5.
-- `RocksStrata --self-test`: 22.4절 6 — ST8a3·ST8a4.
+- EditorTests(EditorFramework·AssetBrowser — ST8a3 리뷰): `ShellAssetEvents_PublishesOnChange`·`_ChangesDuringPublish`(알리는 중 구독 빼기·더하기, 대기 구독 빼기, 다시 들어온 `Publish` 무시), `ShellExtensions_AttachAndRelease`(잘못된 등록·같은 id, 실행 전 등록부에 없음, `Attach` 뒤 같은 탭 묶음, self-test 통과·실패, 놓으면 닫고 빼며 남은 spawner로 열어도 내용 함수를 부르지 않음, 실행 중 재등록), `_AttachFailures`(셸 패널과 겹친 id는 빠지고 self-test 실패·놓아도 셸 패널 그대로, 배치 자리 없음 따로 열기), `AssetBrowserModel_BuildsFolders`(뿌리 순서, 대소문자만 다른 폴더 하나, 자식 정렬, 바로 아래 에셋, 목록 부품 키, 모르는 번호)·`_RebuildKeepsSelection`(revision 뒤 고른 폴더·키 유지, 고른 폴더가 사라지면 가장 가까운 부모, 뿌리까지). 세션 장면은 `EditorBackend/Tests/EditorAssetSessionTestSupport.h`로 나눠 같이 쓴다.
+- `RocksStrata --self-test`: 22.4절 8 — ST8a3·ST8a4. FoundationTests `HostSettings_ProjectDirectoryAndUserData`가 `ResolveProjectArgument`(파일·끝 '/' 폴더·기술자 없는 하위 폴더 `NotFound`·없는 기술자·다른 파일·빈 인자·구분자 없는 상대 기술자 → ".")를 본다 — ST8a3.
 - 화면: `--snapshot`으로 Asset Browser 모양 확인(push 전). 조작 화면 흐름은 사람 확인 목록에 둔다.
 
 ### 22.8 한계와 후속
@@ -142,6 +158,10 @@ public:
 - 조작 직전 `Pump`로도 아직 오지 않은 외부 변경(이벤트 지연)은 서비스 자체 검사(디스크 점유 확인)에 맡긴다. 다른 프로세스가 막 만든 참조자는 삭제 확인 목록에 없을 수 있다.
 - 감시 `Start`는 마운트마다 `RebuildMount`라 `Initialize`의 열거·Stat을 한 번 더 한다(바뀌지 않은 파일은 Open이 쓴 캐시로 다시 읽지 않는다). 지금 색인을 지문 원천으로 쓰는 감시 시작(디스크 캐시 없이)은 큰 프로젝트에서 열기 시간을 재고 정한다(ST8a2 리뷰 권장 5).
 - 닫은 뒤 서비스가 실패하는 `/Engine` 엔진 잠금 `Busy`는 세션이 미리 볼 수 없다(잠금을 잡아야 안다) — 보고 `closedPackage`로만 알린다.
+- 확장 lease는 `ShellExtensions` 항목이 쥔다. 실행 중 기능 모듈 내리기를 더하면 패널 내용 Element(띄운 창에 남을 수 있다)도 lease 사본을 쥐어야 한다(ST8a3 리뷰 — 지금은 모듈을 셸이 끝난 뒤에만 내린다).
+- 의존 방향: EditorShellApi `EditorShell::Extensions()`가 EditorFramework 형식(`ShellExtensions`)을 앞 선언으로 돌려준다(STD46 — 기능 모듈은 두 모듈에 모두 의존한다). 확장 등록 면을 EditorShellApi 쪽 인터페이스로 옮길지는 두 번째 기능 모듈 때 정한다.
+- 띄운 창에 있던 확장 패널을 놓으면 그 창이 닫힐 때까지 남고, 같은 id를 다시 등록하면 독 영역 spawner의 옛 표시 이름이 남는다(독 영역에 spawner 해제·이름 바꾸기가 없다 — 독 영역 보강 때).
+- `ResolveProjectArgument`의 `.rocksproject` 비교는 대소문자를 가린다(UE는 `.uproject`를 가리지 않는다 — 사람 확인 때 다시 본다). Mac `-psn_` 인자 거르기는 Mac 단계 몫이다.
 
 ### 22.9 단계
 
@@ -158,6 +178,9 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-08 | ST8a3 리뷰 반영: 폴더 목록 부품 키를 모델 `viewKey`(해시 + 순번, 역조회)로, 마운트 밖 색인 항목은 Error와 뺌, 확장 `published` 표지(빠진 확장 토큰이 같은 id 셸 패널을 빼던 결함), self-test가 선택 통지 경로·목록 줄·확장 자리를 실제로 봄, `ShellProjectOpenFailedExitCode` 공유, 시험(22.7절 — 셸 알림·확장·모델, 세션 장면 공용 헤더), 한계(22.8절 — lease 자리·의존 방향·띄운 창·확장자 대소문자·Mac `-psn_`) |
+| 8 | 2026-12-08 | ST8a4 설계(22.5절): 견본 보기 이전 범위·미루는 것, 모델 목록 규칙·해시 키, `PanelContext::types`와 형식 이름·아이콘 표·Filters는 색인 형식만, 에디터 아이콘 `Engine/Content/Editor/Icons`, 문구 표, Show Engine Content 기본, revision 갱신 규칙, self-test 항목 |
+| 7 | 2026-12-08 | ST8a3 구현: 호스트 위치 인자를 HostConfig `ResolveProjectArgument`로(위로 올라가지 않음), 호스트 종료 코드 24·25, 기능 모듈은 셸 뒤·`Freeze` 앞 적재, `ShellAssets`를 독 영역보다 먼저(탭 내용이 세션을 쥔다), 사람 없는 실행은 프로젝트 인자 무시, Tick은 창 집합 background update와 `ShellAssetEvents`, `PanelPlacement`·`PanelSelfCheck`·`PanelServices`, 같은 id 재등록은 spawner 재사용, AssetBrowser 뼈대 검사(폴더마다 `ListUnder` 수) |
 | 6 | 2026-12-08 | ST8a2 리뷰 반영(필수 1·권장 6·참고 8): 색인 항목이 있는 missing 패키지는 서비스로 지움, `/Engine` 휴지통 실패는 Warning과 그 마운트 삭제 `NotReady`(`HasTrash`), 옛 실행 폴더 정리는 잠금 파일이 있는 것만·자기 잠금 Busy면 다시, 닫기 전 거부 넓힘(`/Engine` Force·메모리 참조·휴지통 자리)과 보고 `closedPackage`, 결과 문자열을 바꾸기 전에 담거나 할당 없이 옮김, Open이 감시 전에 색인 캐시를 씀(잠금을 잡을 수 있을 때), 쓰기 구간 세대·`FlushCache` revision 건너뛰기, 설정 `files` 칸 제거(실제 파일 시스템만), 원본 중복 검사를 구간 뒤로·재시도 때 원본 다시 확인, `FindByPath`의 다른 오류는 실패로, 시험 보강 |
 | 5 | 2026-12-08 | ST8a2 구현: `EditorAssetSession`·`AssetWriteScope`·`AssetPackageCloser`·`AssetOperationReport`(클래스마다 헤더), hook 표 필수, 마운트별 원천 배열·엔진 버전 설정, 휴지통 준비를 감시 앞에(실패는 열기 실패), 삭제 전 디스크 참조자 선검사·파일 없는 패키지는 닫기로 끝·닫는 쪽 계약 위반 처리, 복제 원본 경로 키 둘 즉시 거부, `AssetTypeModules`에 LevelAssets·Prefab |
 | 4 | 2026-12-08 | ST8a1 리뷰 반영: `Restore`·`Move` 대상 점유에 missing 패키지(`FindPathOwner` 공개, 그 아래 선택), 휴지통 계약(빈 `trashFile`·id 이름·옮기기 실패 상태)·의존 방향 명시, 시험 보강(옮기기 실패·낡은 색인·missing·감시 revision — 할당 실패 시험은 AssetDatabase 시험에 실패 주입 allocator가 없어 뒤로) |

@@ -15,6 +15,7 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
         return;
     }
 
+    ActivationScope activation(*this);
     // 전환 중에는 hook이 활성 상태를 다시 바꿔도 중간 상태를 노출하지 않는다(끝난 뒤 맞춘다).
     record->transitioning = true;
     if (enabled) {
@@ -133,6 +134,7 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
 }
 
 bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning) noexcept {
+    ActivationScope activation(*this);
     // 기록을 먼저 바꾸고 hook을 부른다(hook이 다시 활성 상태를 바꿔도 같은 hook이 중복되지 않는다).
     // 끌 때는 외부 통로 Enable이 전달된 경우에만 통로 Disable을 C++ 앞에 부른다(EI3b1a 짝).
     const RuntimeExternalInstanceOps* disableOps = nullptr;
@@ -252,10 +254,15 @@ Result<void> World::ApplyActorEnabled(ObjectHandle actor) noexcept {
 
     ObjectAccessScope scope(Access());
     HookScope hooks(*this);
+    ActivationScope activation(*this);
     // Actor::enabled_가 원하는 상태다. 전환 hook이 다시 바꾸면 끝난 뒤 최종 값에 맞춘다(반복 상한).
+    // 그 바꿈이 지연 큐에 있으면(스크립트 진입·적용 중 요청) 큐 차례에 맡긴다 — 적용 중 요청은 다음
+    // round다(b2a).
     for (uint32 attempt = 0; attempt < 4; ++attempt) {
         record = FindActorRecord(actor);
-        if (record == nullptr || record->transitioning) {
+        if (record == nullptr || record->transitioning ||
+            (attempt != 0 &&
+             (record->changeQueued & ChangeQueuedBit(DeferredChangeKind::Enable)) != 0)) {
             break;
         }
 
@@ -294,6 +301,9 @@ Result<void> World::SetComponentEnabled(ObjectHandle component, bool enabled) no
     return DeferChange(component, DeferredChangeKind::Enable, false);
 }
 
+// Actor와 달리 최종 값 맞추기 반복이 없다: EnableComponent가 기록을 먼저 바꾸고 자기
+// ActivationScope를 가지므로 hook이 낸 다음 전환은 큐 차례(전환이 끝난 뒤)에 적용된다(의도한 비대칭
+// — b2d).
 Result<void> World::ApplyComponentEnabled(ObjectHandle component) noexcept {
     ObjectAccessScope scope(Access());
     bool enabled = false;

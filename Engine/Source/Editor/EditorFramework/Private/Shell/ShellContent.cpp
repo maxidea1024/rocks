@@ -73,8 +73,9 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hin
                               Vec4 padding) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
     return PanelContentFactory::CreateLambda(
-        [labels, hint, padding](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto frame = MakeFramedLabel(allocator, *labels, hint, NoBrush(), padding);
+        [labels, hint,
+         padding](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto frame = MakeFramedLabel(context.allocator, *labels, hint, NoBrush(), padding);
             if (!frame) {
                 return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
             }
@@ -88,7 +89,8 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hin
 PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
     ShellOutputLog* source = &log;
     return PanelContentFactory::CreateLambda(
-        [source](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
+        [source](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            Allocator& allocator = context.allocator;
             const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
                                          .writeClipboardText = &platform::WriteClipboardText};
             auto view =

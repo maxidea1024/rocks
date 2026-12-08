@@ -72,9 +72,10 @@ bool World::ReserveDeferredChanges(usize objects) noexcept {
 
 void World::ApplyDeferredChangesAtBoundary() noexcept {
     // 적용 중이면 적용 루프가 다음 round로 처리한다(재귀 없음). 스크립트 진입 안이면 그 진입이
-    // 끝날 때, 종료 정리 중이면 끝에 버린다.
+    // 끝날 때, 활성 전환 중이면 가장 바깥 전환이 끝날 때(ActivationScope), 종료 정리 중이면 끝에
+    // 버린다.
     if (changeApplying_ || changeTerminationDepth_ != 0 || scriptEntryDepth_ != 0 ||
-        changeWindowDepth_ != 0 || deferredChanges_.IsEmpty()) {
+        changeWindowDepth_ != 0 || activationDepth_ != 0 || deferredChanges_.IsEmpty()) {
         return;
     }
 

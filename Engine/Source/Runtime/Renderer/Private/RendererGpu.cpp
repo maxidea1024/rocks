@@ -60,26 +60,58 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     return names;
 }
 
-// 두 sky light 값이 같은 capture를 내는가(30.2절 — real-time 아님은 desc가 바뀔 때만 다시
-// 찍는다)다.
-bool SameSkyCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
-    // color(색 × 세기)는 셰이딩 상수에만 들어가므로 비교하지 않는다(세기 애니메이션이 다시 찍지
-    // 않게). 지정 cube는 위치를 쓰지 않으므로 위치를 비교하지 않는다(UE도 sky light transform
-    // 변경은 capture를 dirty로 만들지 않는다 — 30.3절 RS7b5b, 움직이는 sky가 매 프레임 다시 찍지
-    // 않게).
-    const bool positioned = left.source != RenderSkyLightSource::SpecifiedCubemap;
-    return left.present == right.present &&
-           left.lowerHemisphereIsBlack == right.lowerHemisphereIsBlack &&
-           left.lowerHemisphereColor.x == right.lowerHemisphereColor.x &&
-           left.lowerHemisphereColor.y == right.lowerHemisphereColor.y &&
-           left.lowerHemisphereColor.z == right.lowerHemisphereColor.z &&
-           left.lowerHemisphereCoverage == right.lowerHemisphereCoverage &&
-           (!positioned || (left.capturePosition.x == right.capturePosition.x &&
-                            left.capturePosition.y == right.capturePosition.y &&
-                            left.capturePosition.z == right.capturePosition.z)) &&
-           left.realTimeCapture == right.realTimeCapture &&
-           left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
-           left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle;
+// sky light 아래 반구 덮기 값이다(rgb 색, w 비율 — 덮지 않으면 −1, 30.2절).
+Vec4 SkyLowerHemisphere(const RenderSkyLightDesc& desc) noexcept {
+    return desc.lowerHemisphereIsBlack ? Vec4(static_cast<float>(desc.lowerHemisphereColor.x),
+                                              static_cast<float>(desc.lowerHemisphereColor.y),
+                                              static_cast<float>(desc.lowerHemisphereColor.z),
+                                              static_cast<float>(desc.lowerHemisphereCoverage))
+                                       : Vec4(0.0f, 0.0f, 0.0f, -1.0f);
+}
+
+// sky light 기여가 없는 셰이딩 자원(1×1 검은 cube, 0 irradiance)을 만든다.
+Result<void> CreateSkyLightBlackResources(RenderGraph& graph, GraphTexture& cube,
+                                          GraphTexture& irradiance) noexcept {
+    graphics::TextureDesc blackDesc;
+    blackDesc.dimension = graphics::TextureDimension::TextureCube;
+    blackDesc.width = 1;
+    blackDesc.height = 1;
+    blackDesc.format = SkyLightCubeFormat;
+    blackDesc.usage = graphics::TextureUsage::Sampled;
+    auto black = graph.CreateTexture(blackDesc, "SkyLightBlackCube");
+    if (!black) {
+        return Result<void>::Failure(black.Error());
+    }
+
+    const uint16 blackTexels[CubeFaceCount * 4] = {};
+    if (auto uploaded = graph.UploadTexture(
+            black.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(blackTexels), sizeof(blackTexels)));
+        !uploaded) {
+        return uploaded;
+    }
+
+    graphics::TextureDesc zeroDesc;
+    zeroDesc.width = SkyIrradianceElementCount;
+    zeroDesc.height = 1;
+    zeroDesc.format = SkyIrradianceFormat;
+    zeroDesc.usage = graphics::TextureUsage::Sampled;
+    auto zero = graph.CreateTexture(zeroDesc, "SkyLightZeroIrradiance");
+    if (!zero) {
+        return Result<void>::Failure(zero.Error());
+    }
+
+    const shader::ShaderFloat4 zeros[SkyIrradianceElementCount] = {};
+    if (auto uploaded = graph.UploadTexture(
+            zero.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
+        !uploaded) {
+        return uploaded;
+    }
+
+    cube = black.Value();
+    irradiance = zero.Value();
+    return Result<void>::Success();
 }
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
@@ -956,6 +988,81 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
                                             frame.jobs[view.captureJob].slot);
 }
 
+Result<void> RendererGpu::AddSkyLightCaptureFace(
+    RenderGraph& graph, PipelineCache& cache, const SharedConstantBindings& bindings,
+    const RenderViewResult& view, GraphTexture sceneColor, GraphTexture sceneDepth,
+    SceneBuffers& buffers, Array<RenderHandle>& retired, SkyLightGraphResources& sky) noexcept {
+    if (sky.sceneCapture.IsNull()) {
+        // 이번 프레임에 찍지 않는다(장면 색이 없는 렌더러 — Error는 그때 남겼다).
+        return Result<void>::Success();
+    }
+
+    if (sceneColor.IsNull()) {
+        if (!skySceneCaptureUnrenderable_) {
+            skySceneCaptureUnrenderable_ = true;
+            Log::Error(LogRenderer,
+                       "The sky light scene capture cannot be rendered without the material "
+                       "passes (no project shader set or no cooked Forward+ path); the sky light "
+                       "does not light the scene");
+        }
+
+        sky.sceneCapture = GraphTexture{};
+        return Result<void>::Success();
+    }
+
+    const SkyLightFrame& frame = renderer_->SkyLight();
+    ReflectionCaptureFaceInputs inputs;
+    inputs.bindings = &bindings;
+    inputs.sceneColor = sceneColor;
+    inputs.sceneDepth = sceneDepth;
+    inputs.scratch = sky.sceneCapture;
+    inputs.face = view.captureFace;
+    inputs.size = frame.resolution;
+    inputs.nearPlane = static_cast<float>(view.view.nearPlane);
+    // α 1(거리 fade 없음)·아래 반구 덮기다(UE CopySceneColorToCubeFaceColorPS의 sky light 몫).
+    inputs.skyLightPresent = false;
+    inputs.lowerHemisphere = SkyLowerHemisphere(frame.desc);
+    if (auto added = AddReflectionCaptureFacePass(graph, cache, *shaders_, skyLight_, inputs);
+        !added) {
+        return added;
+    }
+
+    if (view.captureFace + 1 < ReflectionCaptureFaceCount) {
+        return Result<void>::Success();
+    }
+
+    // 마지막 face다: 30.2절 축소·필터·SH 뒤 export하고 뒤에 기록하는 view가 새 cube를 읽는다.
+    auto filtered = AddSkyLightFilterPasses(graph, cache, *shaders_, skyLight_, bindings,
+                                            sky.sceneCapture, frame.resolution);
+    if (!filtered) {
+        return Result<void>::Failure(filtered.Error());
+    }
+
+    auto cubeHandle = graph.ExportTexture(filtered.Value().convolved);
+    auto irradianceHandle = graph.ExportTexture(filtered.Value().irradiance);
+    if (!cubeHandle || !irradianceHandle) {
+        return Result<void>::Failure(!cubeHandle ? cubeHandle.Error() : irradianceHandle.Error());
+    }
+
+    const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
+    for (const RenderHandle handle : previous) {
+        if (!handle.IsNull()) {
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    buffers.skyCube = cubeHandle.Value();
+    buffers.skyIrradiance = irradianceHandle.Value();
+    buffers.skyCubeSize = frame.resolution;
+    buffers.skyCaptured = frame.desc;
+    sky.cube = filtered.Value().convolved;
+    sky.irradiance = filtered.Value().irradiance;
+    sky.sceneCapture = GraphTexture{};
+    return Result<void>::Success();
+}
+
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
     for (UniquePtr<SceneBuffers>& scene : scenes_) {
         ReleaseScene(device, *scene, retired);
@@ -1787,7 +1894,8 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 
 Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                           RenderGraph& graph, PipelineCache& cache,
-                                          SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                          RenderSceneId scene, SceneBuffers& buffers,
+                                          Array<RenderHandle>& retired,
                                           SkyAtmosphereSceneLuts& luts, bool& lutsReady,
                                           SkyLightGraphResources& out) noexcept {
     const auto ensureBlock = [&](UniquePtr<ConstantBlock>& block,
@@ -1837,12 +1945,15 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         auto state = handles.State(handle);
         return state && state.Value() == RenderResourceState::Ready;
     };
-    const bool recapture =
-        frame.present &&
-        (frame.desc.realTimeCapture || buffers.skyCube.IsNull() || buffers.skyIrradiance.IsNull() ||
-         !ready(buffers.skyCube) || !ready(buffers.skyIrradiance) ||
-         buffers.skyCubeSize != frame.resolution ||
-         !SameSkyCapture(buffers.skyCaptured, frame.desc));
+    // 장면 capture sky(30.3절 RS7b5c2)는 Renderer가 찍을 프레임을 정하고 sky face view가 찍는다
+    // (capture CS 없음). 그 밖의 sky는 여기서 다시 찍을지 정한다.
+    const bool sceneCapture = frame.present && frame.sceneCapture;
+    const bool cubeReady = !buffers.skyCube.IsNull() && !buffers.skyIrradiance.IsNull() &&
+                           ready(buffers.skyCube) && ready(buffers.skyIrradiance) &&
+                           buffers.skyCubeSize == frame.resolution;
+    const bool recapture = frame.present && !sceneCapture &&
+                           (frame.desc.realTimeCapture || !cubeReady ||
+                            !SameSkyLightCapture(buffers.skyCaptured, frame.desc));
     // 지정 cube(30.3절 RS7b5b)는 게임 lane이 Ready만 보낸다 — 아니면 계약 밖이라 그 handle에
     // Warning 한 번 뒤 sky light 없음으로 둔다. 다시 찍을 때만 import한다.
     const bool specified =
@@ -1876,7 +1987,50 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     if (present) {
-        if (recapture) {
+        if (sceneCapture) {
+            if (frame.captureViews && !skySceneCaptureUnrenderable_) {
+                // 이번 프레임 sky face view가 채울 cube다. 그 view들은 sky lighting을 끄므로(UE
+                // ShowFlags.SkyLighting) 검은 자원을 읽고, 마지막 face가 새 cube로 바꾼다.
+                auto cube = CreateSkyLightCaptureCube(graph, frame.resolution);
+                if (!cube) {
+                    return Result<void>::Failure(cube.Error());
+                }
+
+                out.sceneCapture = cube.Value();
+                if (auto black = CreateSkyLightBlackResources(graph, out.cube, out.irradiance);
+                    !black) {
+                    return black;
+                }
+            } else if (!frame.captureViews && cubeReady) {
+                auto cube = graph.ImportTexture(buffers.skyCube, "SkyLightCube",
+                                                SkyLightCubeImportOptions(buffers.skyCubeSize));
+                auto irradiance = graph.ImportTexture(buffers.skyIrradiance, "SkyLightIrradiance");
+                if (!cube || !irradiance) {
+                    return Result<void>::Failure(!cube ? cube.Error() : irradiance.Error());
+                }
+
+                out.cube = cube.Value();
+                out.irradiance = irradiance.Value();
+                // 찍게 한 값과 찍힌 cube가 다르면(그 프레임이 기록 전에 실패했다 — 리뷰 반영)
+                // 옛 cube로 그리고 다시 찍게 한다(적재 대기 중에는 무해하다).
+                if (!SameSkyLightCapture(buffers.skyCaptured, frame.desc) &&
+                    !skySceneCaptureUnrenderable_) {
+                    renderer_->RetrySkyLightCapture(scene, SkyLightCaptureRetry::CubeMissing);
+                }
+            } else {
+                // 찍은 cube가 아직 없다(장면 적재 대기·GPU가 놓음·크기가 바뀜) — 이번 프레임은 sky
+                // 기여 없이 그리고 다음 준비된 프레임에 찍게 한다(장면 색이 없는 렌더러는 청하지
+                // 않는다 — Error는 그때 남겼다).
+                if (auto black = CreateSkyLightBlackResources(graph, out.cube, out.irradiance);
+                    !black) {
+                    return black;
+                }
+
+                if (!frame.captureViews && !skySceneCaptureUnrenderable_) {
+                    renderer_->RetrySkyLightCapture(scene, SkyLightCaptureRetry::CubeMissing);
+                }
+            }
+        } else if (recapture) {
             if (!ensureBlock(buffers.skyCaptureView,
                              shader::ShaderParameterLayoutOf<ViewConstants>()) ||
                 !ensureBlock(buffers.skyCaptureAtmosphere,
@@ -1926,13 +2080,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             inputs.exposure = frame.exposure;
             inputs.atmosphere = frame.atmosphere;
             inputs.fog = frame.fog;
-            inputs.lowerHemisphere =
-                frame.desc.lowerHemisphereIsBlack
-                    ? Vec4(static_cast<float>(frame.desc.lowerHemisphereColor.x),
-                           static_cast<float>(frame.desc.lowerHemisphereColor.y),
-                           static_cast<float>(frame.desc.lowerHemisphereColor.z),
-                           static_cast<float>(frame.desc.lowerHemisphereCoverage))
-                    : Vec4(0.0f, 0.0f, 0.0f, -1.0f);
+            inputs.lowerHemisphere = SkyLowerHemisphere(frame.desc);
             if (specified) {
                 inputs.specifiedCubemap = specifiedCube;
                 inputs.sourceCubemapAngle = static_cast<float>(frame.desc.sourceCubemapAngle);
@@ -2014,46 +2162,9 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         buffers.skyIrradiance = RenderHandle{};
         buffers.skyCubeSize = 0;
         buffers.skyCaptured = RenderSkyLightDesc{};
-        graphics::TextureDesc blackDesc;
-        blackDesc.dimension = graphics::TextureDimension::TextureCube;
-        blackDesc.width = 1;
-        blackDesc.height = 1;
-        blackDesc.format = SkyLightCubeFormat;
-        blackDesc.usage = graphics::TextureUsage::Sampled;
-        auto black = graph.CreateTexture(blackDesc, "SkyLightBlackCube");
-        if (!black) {
-            return Result<void>::Failure(black.Error());
+        if (auto black = CreateSkyLightBlackResources(graph, out.cube, out.irradiance); !black) {
+            return black;
         }
-
-        const uint16 blackTexels[CubeFaceCount * 4] = {};
-        if (auto uploaded =
-                graph.UploadTexture(black.Value(), 0,
-                                    Span<const uint8>(reinterpret_cast<const uint8*>(blackTexels),
-                                                      sizeof(blackTexels)));
-            !uploaded) {
-            return uploaded;
-        }
-
-        graphics::TextureDesc zeroDesc;
-        zeroDesc.width = SkyIrradianceElementCount;
-        zeroDesc.height = 1;
-        zeroDesc.format = SkyIrradianceFormat;
-        zeroDesc.usage = graphics::TextureUsage::Sampled;
-        auto zero = graph.CreateTexture(zeroDesc, "SkyLightZeroIrradiance");
-        if (!zero) {
-            return Result<void>::Failure(zero.Error());
-        }
-
-        const shader::ShaderFloat4 zeros[SkyIrradianceElementCount] = {};
-        if (auto uploaded = graph.UploadTexture(
-                zero.Value(), 0,
-                Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
-            !uploaded) {
-            return uploaded;
-        }
-
-        out.cube = black.Value();
-        out.irradiance = zero.Value();
     }
 
     if (auto set = buffers.skyLightConstants->SetStruct(constants); !set) {
@@ -2811,7 +2922,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
     // 상수다.
     SkyLightGraphResources sky;
-    if (auto prepared = PrepareSkyLight(device, handles, graph, cache, buffers, retired,
+    if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, sky);
         !prepared) {
         return prepared;
@@ -3927,6 +4038,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return added;
             }
+        }
+
+        // 장면 capture sky face view(30.3절 RS7b5c2)는 장면 색을 sky capture cube로 옮기고
+        // 끝난다(마지막 face가 뒤 view의 sky 자원을 바꾼다).
+        if (view.skyLightCapture) {
+            if (auto captured =
+                    AddSkyLightCaptureFace(graph, cache, bindings, view, output.sceneColor,
+                                           output.depth, buffers, retired, sky);
+                !captured) {
+                return captured;
+            }
+
+            if (view.captureFace + 1 == ReflectionCaptureFaceCount && captureDrawsPending) {
+                renderer_->RetrySkyLightCapture(scene, SkyLightCaptureRetry::SkippedMeshes);
+            }
+
+            continue;
         }
 
         // 반사 capture face view(30.3절 RS7b2)는 장면 색을 capture cube로 옮기고

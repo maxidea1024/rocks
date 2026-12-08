@@ -279,10 +279,13 @@ TEST(UiFramework_SegmentedControlFollowsThemeUnlessExplicit) {
         Vec4(cell.x + 1, cell.y, cell.z + 1, cell.w);
     wide.uniformPadding = {2, 2, 2, 2};
     wide.background = StyleBrush::RoundedBox(ThemeSlot::Input, 7.0f);
+    // 가운데 칸만 다른 체크 모양이다(첫·끝 칸과 가려낸다).
+    wide.control.checkedImage = StyleBrush::RoundedBox(ThemeSlot::Dropdown, 9.0f);
     REQUIRE(theme.core->Set<SegmentedControlStyle>(SegmentedControlStyleName, wide));
     REQUIRE(theme.core->Set<float>(SegmentedControlIconTextSpacingMetric.name,
                                    DefaultMetricValue(SegmentedControlIconTextSpacingMetric) + 3));
     REQUIRE(theme.bench.Frame());
+    CHECK(themed.Value()->Segment(0)->GetCheckBoxStyle() == wide.first);
     CHECK(themed.Value()->Segment(1)->GetCheckBoxStyle() == wide.control);
     CHECK(themed.Value()->Segment(2)->GetCheckBoxStyle() == wide.last);
     CHECK(themed.Value()->GetDesiredSize() == Vec2(themedSize.x + 6 + 4 + 9, themedSize.y + 2));

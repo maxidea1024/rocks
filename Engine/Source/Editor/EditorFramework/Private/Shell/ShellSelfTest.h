@@ -1,6 +1,9 @@
 #pragma once
 
+#include "ShellAssets.h"
 #include "ShellContent.h"
+
+#include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <UiWindowHost/Window/UiWindowSet.h>
 
@@ -16,11 +19,13 @@ namespace rocks::editor {
 // 둘·배치 관계·상태 표시줄 스타일)와 픽셀 표본 검사(주 창 캡처 — 영역마다 그렸는지, 글자를
 // 그렸는지), 배치 왕복 검사(20.5절 — 메모리 안, 사용자 파일 없음)를 한다. 실패한 검사마다 Error
 // 로그를 남기고 종료 코드(ShellExit)를 돌려준다.
-// Output Log 검사(21.4절)는 호스트가 준 고리와 로그 시스템(logs — 없을 수 있다)으로 한다.
+// Output Log 검사(21.4절)는 호스트가 준 고리와 로그 시스템(logs — 없을 수 있다)으로 한다. 에셋
+// 검사(22.4절 6)는 엔진 전용 세션(revision·레벨·프리팹 타입)과 확장 패널 selfCheck다.
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       const ui::MenuBar* menu) noexcept;
+                       const ui::MenuBar* menu, ShellExtensions& extensions,
+                       ShellAssets& assets) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.
