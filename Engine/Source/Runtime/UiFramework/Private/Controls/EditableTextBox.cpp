@@ -240,14 +240,8 @@ Result<SharedPtr<Element>> EditableTextBox::MakeErrorPopup() noexcept {
 }
 
 Result<void> EditableTextBox::SetError(const Text& message) noexcept {
-    Text copy = message.Clone();
-
-    // 빈 원문의 불변 글자는 지우기와 같다.
-    TextPersistentView view;
-    if (copy.TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
-        view.source.IsEmpty()) {
-        copy = {};
-    }
+    // 빈 문구(Text::IsEmpty — 빈 원문 Invariant 포함)는 지우기와 같다.
+    Text copy = message.IsEmpty() ? Text() : message.Clone();
 
     const bool hasError = copy.IsValid();
     // 외부 reporter가 있으면 그것에 알리고 내장 표지·팝업은 쓰지 않는다.

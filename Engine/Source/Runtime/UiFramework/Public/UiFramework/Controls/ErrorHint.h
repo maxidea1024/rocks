@@ -21,22 +21,24 @@ inline constexpr Vec4 ErrorHintPadding{3, 0, 3, 0};
 // 사용 예:
 //   auto hint = SharedPtr<ErrorHint>::TryMake(allocator, allocator, shaper);
 //   (void)hint.Value()->Initialize();
-//   (void)hint.Value()->SetErrorText("Invalid name");
+//   (void)hint.Value()->SetError(Loc("Asset.InvalidName", "Invalid name"));
 class ROCKS_UIFRAMEWORK_API ErrorHint final : public Element, public ErrorReporter {
     ROCKS_UI_ELEMENT(ErrorHint, Element)
 
 public:
-    // shaper는 툴팁 글자와 Text 풀기에 쓴다.
+    // shaper는 툴팁 글자에 쓴다.
     ErrorHint(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~ErrorHint() noexcept override;
 
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없으면 InvalidArgument다.
     Result<void> Initialize() noexcept;
-    // ErrorReporter: Text를 지금 culture로 풀어 툴팁 글자로 둔다. Initialize 전이면 NotReady다.
+    // ErrorReporter: 오류 문구를 쥔다(Docs/Design/Localization 9.2b절 LZ2b4a). 툴팁은 열 때 그 창의
+    // 언어로 묶고, 접근성 글자도 질의 때 푼다. 빈 문구(Text::IsEmpty)는 오류를 지운다. Initialize
+    // 전이면 NotReady다.
     Result<void> SetError(const Text& message) noexcept override;
     bool HasError() const noexcept override;
-    Result<void> SetErrorText(StringView message) noexcept;
-    StringView Error() const noexcept;
+    // 지금 오류 문구다(없으면 빈 Text).
+    const Text& Error() const noexcept;
     RolloutBox* Rollout() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
@@ -45,14 +47,13 @@ public:
     Text DefaultAccessibleText() const noexcept override;
 
 private:
-    Result<void> ApplyError(StringView message) noexcept;
     Result<SharedPtr<Element>> MakeErrorToolTip() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<RolloutBox> rollout_;
     SharedPtr<Frame> icon_;
-    String error_;
+    Text error_;
 };
 
 } // namespace rocks::ui

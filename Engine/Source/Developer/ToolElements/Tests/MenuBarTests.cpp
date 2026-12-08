@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Application/Application.h>
@@ -34,29 +35,6 @@ constexpr char ToolsMenuGerman[] = "Werkzeuge";
 // Tools 메뉴의 막대 순서다(File · Edit · View 뒤).
 constexpr usize ToolsMenuIndex = 3;
 
-// 정해 둔 문맥 하나를 주는 공급자다(언어 전환 흉내 — Application은 프레임마다 revision을 본다).
-class FixedContextProvider final : public TextContextProvider {
-public:
-    explicit FixedContextProvider(Allocator& allocator) noexcept
-        : changed_(allocator), current_(TextContextSnapshot::Source()) {
-    }
-
-    void Set(const TextContextSnapshot& context) noexcept {
-        current_ = context;
-    }
-
-    TextContextSnapshot Acquire() const noexcept override {
-        return current_;
-    }
-
-    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override {
-        return changed_;
-    }
-
-private:
-    MulticastDelegate<void(uint64)> changed_;
-    TextContextSnapshot current_;
-};
 double ReadMenuClock() noexcept {
     return menuClock;
 }
@@ -336,7 +314,7 @@ TEST(ToolElements_MenuBarLabelsAreBoundToTheirText) {
 
 TEST(ToolElements_MenuBarLabelsFollowTheHostLanguage) {
     MenuBench bench;
-    FixedContextProvider provider(bench.allocator);
+    SwitchingTextContextProvider provider(bench.allocator);
     bench.app.SetTextContextProvider(&provider);
     REQUIRE(bench.Build());
     auto tools = Text::Localized(ToolsMenuId, ToolsMenuRevision, ToolsMenuSource);

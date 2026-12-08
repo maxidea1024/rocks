@@ -28,7 +28,7 @@ inline constexpr double ErrorRolloutSeconds = 0.15;
 // 사용 예:
 //   auto error = SharedPtr<InlineErrorText>::TryMake(allocator, allocator, shaper);
 //   (void)error.Value()->Initialize();
-//   (void)error.Value()->SetErrorText("Name is required");
+//   (void)error.Value()->SetError(Loc("Asset.NameRequired", "Name is required"));
 class ROCKS_UIFRAMEWORK_API InlineErrorText final : public Element, public ErrorReporter {
     ROCKS_UI_ELEMENT(InlineErrorText, Element)
 
@@ -39,13 +39,13 @@ public:
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이면 InvalidArgument다.
     // fontSize 0은 NormalFontSize다.
     Result<void> Initialize(float fontSize = 0) noexcept;
-    // ErrorReporter: Text를 지금 culture로 풀어 보인다(빈 글자면 지운다). Initialize 전이면
-    // NotReady다.
+    // ErrorReporter: 오류 문구를 레이블에 묶어 보인다(언어가 바뀌면 다시 푼다 — Docs/Design/
+    // Localization 9.2b절 LZ2b4a). 빈 문구(Text::IsEmpty)는 오류를 지운다. Initialize 전이면
+    // NotReady, 셰이핑 실패는 그 오류다(앞 오류를 둔다).
     Result<void> SetError(const Text& message) noexcept override;
     bool HasError() const noexcept override;
-    // 평문 판이다.
-    Result<void> SetErrorText(StringView message) noexcept;
-    StringView Error() const noexcept;
+    // 지금 오류 문구다(없으면 빈 Text).
+    const Text& Error() const noexcept;
     // 오류가 있을 때의 보이기다(UE CustomVisibility — 기본 Visible). Collapsed를 주면 오류가 있어도
     // 숨는다.
     void SetShownVisibility(Visibility visibility) noexcept;
@@ -61,13 +61,12 @@ public:
     Text DefaultAccessibleText() const noexcept override;
 
 private:
-    Result<void> ApplyError(StringView message) noexcept;
-
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<RolloutBox> rollout_;
     SharedPtr<Frame> frame_;
     SharedPtr<TextLabel> label_;
+    Text error_;
     float fontSize_ = 0;
     Visibility shown_ = Visibility::Visible;
 };

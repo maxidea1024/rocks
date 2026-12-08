@@ -175,20 +175,10 @@ Result<SharedPtr<Element>> CustomDialog::BuildContentRow(Args& args) noexcept {
 
 Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
                                                    usize index) noexcept {
-    String text(allocator_);
-    String tip(allocator_);
-    auto resolved =
-        source.text.IsValid() ? shaper_->Resolve(source.text, text) : Result<void>::Success();
-    if (resolved && source.toolTip.IsValid()) {
-        resolved = shaper_->Resolve(source.toolTip, tip);
-    }
-
-    if (!resolved) {
-        return Result<SharedPtr<Button>>::Failure(resolved.Error());
-    }
-
+    // 단추 글자는 묶인 레이블, 툴팁은 열 때 묶는다(언어가 바뀌면 다시 푼다 — Docs/Design/
+    // Localization 9.2b절 LZ2b4a).
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), NormalFontSize);
+    auto label = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(source.text), NormalFontSize);
     if (!button || !label) {
         return Result<SharedPtr<Button>>::Failure(!label ? label.Error() : button.Error());
     }
@@ -217,8 +207,8 @@ Result<SharedPtr<Button>> CustomDialog::MakeButton(CustomDialogButton& source,
                  }
              }
          })});
-    if (built && !tip.IsEmpty()) {
-        built = SetTextToolTip(*button.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
+    if (built && !source.toolTip.IsEmpty()) {
+        built = SetTextToolTip(*button.Value(), allocator_, shaper_, source.toolTip);
     }
 
     if (!built) {
@@ -338,9 +328,13 @@ Result<void> CustomDialog::Show(const Element& from, ClosedCallback&& onClosed) 
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 창 제목은 연 요소의 창 언어로 풀어 넘긴다(열린 뒤 언어가 바뀌면 다시 푸는 일은 LZ2b5 —
+    // Docs/Design/Localization 9.2b절). 해석 실패는 ResolveDisplayText가 Error 로그를 남기고 원문
+    // 패턴을 담으므로 그 제목으로 연다(메모리 부족만 돌려준다).
     String title(allocator_);
-    if (title_.IsValid()) {
-        if (auto resolved = shaper_->Resolve(title_, title); !resolved) {
+    if (!title_.IsEmpty()) {
+        auto resolved = from.ResolveDisplayText(title_, title);
+        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
             return resolved;
         }
     }
