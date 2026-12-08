@@ -190,13 +190,16 @@ struct SoundDocument {
     // 정규 순서로 맞추고 컴파일한다(stripEditorOnly는 쿠킹 컴파일 — 3.57.44절 f7a2).
     Result<SharedPtr<const SoundGraphProgram>> Compile(nodegraph::GraphDiagnosticList& diagnostics,
                                                        Span<const Guid> clips,
-                                                       bool stripEditorOnly = false) noexcept {
+                                                       bool stripEditorOnly = false,
+                                                       Span<const Guid> modulators = {},
+                                                       Span<const Guid> parameters = {}) noexcept {
         if (!nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)) {
             platform::Fatal("Sound graph tools test document was not canonicalized");
         }
 
-        const SoundGraphCompileInput input{document, env.registry,     env.catalog,    env.names,
-                                           clips,    SoundTestAssetId, stripEditorOnly};
+        const SoundGraphCompileInput input{document,        env.registry, env.catalog,
+                                           env.names,       clips,        SoundTestAssetId,
+                                           stripEditorOnly, modulators,   parameters};
         return CompileSoundGraph(input, env.allocator, diagnostics);
     }
 

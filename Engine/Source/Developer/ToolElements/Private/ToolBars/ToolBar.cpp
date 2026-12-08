@@ -158,8 +158,8 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
         // 라벨이 있으면 위젯 왼쪽에 툴바 글자 스타일로 둔다(UE SWidgetBlock 41–80행).
         SharedPtr<Element> cell = widget.Value();
         if (!block->label.IsEmpty()) {
-            auto label =
-                MakePlainLabel(allocator_, *shaper_, block->label.View(), style_.label.font.size);
+            auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(block->label.View()),
+                                        style_.label.font.size);
             auto padded = SharedPtr<Frame>::TryMake(allocator_, allocator_);
             auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
             if (!label || !padded || !row) {

@@ -24,7 +24,7 @@
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 편집 문서·선택 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.3·18.4·18.7절
+// 편집 문서·선택 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.3·18.4·18.7절
 // ST4d1·ST4d2): 문서 revision이 내용 변경(값 편집·끌기 취소·undo·redo·구조 단계 기록·기록 없는 구조
 // 진입)에서만 오르고 내용이 아닌 구조 단계(선택)에서는 오르지 않는다, 문서 표 번호, World 문서의
 // 대상 판정, 선택 방식·순서·기록·합치기·통지·묶음·정리·Busy, 삭제 undo와 선택.

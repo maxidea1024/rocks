@@ -24,6 +24,8 @@ inline constexpr float PropertyGridNamePadding = 2.0f;
 inline constexpr Vec4 PropertyGridValuePadding{12, 0, 2, 0};
 // 이름 뒤 확장(변환 배율 잠금 등) 왼쪽 여백이다(UE ComponentTransformDetails 253행).
 inline constexpr float PropertyGridNameExtensionPadding = 4.0f;
+// 오른쪽(되돌리기) 열 단추 여백이다(UE DetailsView.ExtensionToolBar.Button NormalPadding 2).
+inline constexpr Vec4 PropertyGridRightPadding{2, 0, 2, 0};
 // 분할선 손잡이 두께·판정 폭이다(보통·올림 모두 Recessed).
 inline constexpr float PropertyGridSplitterThickness = 1.0f;
 inline constexpr float PropertyGridSplitterHitSize = 5.0f;

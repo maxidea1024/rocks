@@ -363,7 +363,7 @@ TEST(ExternalFieldAccess_StagedWriteThenPublish) {
 }
 
 // 쓰기 검사(PathCheckWrite)는 staged 객체의 객체 밖 최상위 필드를 쓰지 않는다(dispatcher 쓰기로
-// 가지 않고 검증만 한다 — Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절). 값 종류가
+// 가지 않고 검증만 한다 — Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절). 값 종류가
 // 다르면 TypeMismatch다.
 TEST(ExternalFieldAccess_StagedCheckWriteDoesNotWrite) {
     SystemAllocator allocator;

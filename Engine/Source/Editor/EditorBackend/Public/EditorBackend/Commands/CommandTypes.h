@@ -7,7 +7,7 @@
 
 namespace rocks::editor {
 
-// 명령 출처다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5절). User는 코어
+// 명령 출처다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5절). User는 코어
 // EditOrigin::User(범위를 자른다), Script·Remote는 EditOrigin::Tool(그대로 쓴다 — EditorMetadata
 // 규칙 6)이 된다. Remote는 문서가 AcceptsRemote일 때만 받는다.
 enum class CommandOrigin : uint8 {

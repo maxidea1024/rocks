@@ -23,7 +23,8 @@ struct ToolBarContentArgs {
     Optional<float> iconSize{};
 };
 
-Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& shaper,
+Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
+                                              const SharedPtr<TextShaper>& shaper,
                                               const ToolBarStyle& style,
                                               const ToolBarContentArgs& args) noexcept;
 

@@ -421,7 +421,7 @@ TEST(EditObjects_CanEditRejectsWholeEdit) {
     CHECK(fixture.Get(objects[0])->level == 1 && fixture.Get(objects[1])->level == 2);
 }
 
-// 쓰기 전 검증 질의(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절): CanEditTargets는
+// 쓰기 전 검증 질의(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절): CanEditTargets는
 // 처음 거부한 대상의 색인을 내고 hook·관찰자를 부르지 않는다(BeforeEdit 없음). PathCheckWrite는
 // PathWrite와 같은 검증(ReadOnly는 Unsupported·ReadOnly, 값 종류 TypeMismatch — setter 있는 필드는
 // 받는다)을 하고 쓰지 않는다. ResolvePathFields는 마디의 필드·선언 타입·유효 플래그·setter 유무를
@@ -1099,7 +1099,7 @@ void StepInsideAfter(void* user) noexcept {
 } // namespace
 
 // 재진입: 갱신이 부른 관찰자 안에서 같은 편집의 Update·Commit·Cancel은 Busy이고 편집은 계속된다
-// (Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.12절 — ST4d4 리뷰).
+// (Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.12절 — ST4d4 리뷰).
 TEST(InteractiveEdit_ReentryIsBusy) {
     SystemAllocator allocator;
     Fixture fixture(allocator);

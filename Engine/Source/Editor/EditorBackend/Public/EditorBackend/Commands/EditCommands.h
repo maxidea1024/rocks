@@ -9,7 +9,7 @@
 
 namespace rocks::editor {
 
-// 편집 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.5·18.6절 — 전체
+// 편집 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5·18.6절 — 전체
 // 계획 22.1절 "같은 validator"). 화면(Inspector·Outliner)과 자동화(스크립트·원격)가 같은 함수를
 // 부른다. 모든 검증을 쓰기 전에 끝내고(STD23 — 가장 앞의 이유 하나, revision은 마지막) 아무것도
 // 하지 않은 거부는 Rejected·Conflict, 적용을 시작한 뒤의 실패는 Failed다. 소유 스레드 전용이다.

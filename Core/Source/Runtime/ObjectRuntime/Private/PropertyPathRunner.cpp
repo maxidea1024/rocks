@@ -1050,7 +1050,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 최상위 단일 값은 등록된 read·write 한 경로다(수동 함수표·동적 필드도 같다). 쓰기는 위
     // 검증(5·6단계)을 previous read·할당보다 먼저 거친다 — 오류 순서상 ValidateFieldWrite가
     // OutOfMemory보다 먼저다(등록된 write는 같은 검증을 다시 한다).
-    // 쓰기 검사(PathCheckWrite — Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.7절)는
+    // 쓰기 검사(PathCheckWrite — Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.7절)는
     // 검증 뒤 Borrow·쓰기 앞에서 멈춘다(setter 경유도 ReadOnly를 이미 풀었다).
     if (cursor.checkOnly_) {
         cursor.current_ = 0;

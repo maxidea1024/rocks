@@ -93,6 +93,8 @@ public:
     Result<void>
     SetLayoutOptions(float width, text::TextAlignment alignment, bool autoWrap,
                      text::TextWrapPolicy policy = text::TextWrapPolicy::WordOrCluster) noexcept;
+    // SetLayoutOptions로 정한 줄바꿈 방식이다(사본을 같은 방식으로 지을 때 — 27.9절).
+    text::TextWrapPolicy GetWrapPolicy() const noexcept;
     // 편집 컨트롤은 자식의 최종 위치를 정하기 전 이 폭으로 줄을 배치해 커서 좌표를 얻는다.
     Result<void> ArrangeForWidth(float width) noexcept;
     // ArrangeForWidth처럼 그 폭으로 줄을 다시 나누고(배치 폭 기록도 바뀐다) 크기를 돌려준다. 실제로
@@ -162,7 +164,8 @@ public:
 
     // text를 이 레이블에 묶는다(Docs/Design/Localization 9.2a절). 레이블이 Text·shaper·글꼴 양식을
     // 쥐고, 호스트의 해석 문맥이 바뀌면(언어 전환) 다음 측정 전에 스스로 다시 풀어 셰이핑한다. 바로
-    // 한 번 셰이핑한다: 트리에 붙어 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로
+    // 한 번 셰이핑한다(같은 shaper·양식으로 다시 묶었고 푼 글자가 지금 글자와 같으면 건너뛴다):
+    // 트리에 붙어 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로
     // 잠정 셰이핑하고 첫 측정(그리기 전)에 호스트 문맥으로 다시 푼다. 묶인 채 문맥 없는 호스트에서
     // 측정되면 Fatal이다(공급자 없는 호스트는 없다 — Localization 8.3절). 잠정 글자는 그려지면 안
     // 된다: 트리 밖 레이블은 owner가 그리기 전에 RefreshText를 불러야 하고, 안 부른 채 OnPaint가

@@ -119,7 +119,8 @@ bool TransformInputBox::IsMultipleTargets() const noexcept {
 Result<void> TransformInputBox::BuildRow(TransformRow row,
                                          const TransformInputOptions& options) noexcept {
     RowParts& parts = rows_[static_cast<uint32>(row)];
-    auto name = MakePlainLabel(allocator_, *shaper_, TransformRowNames[static_cast<uint32>(row)],
+    auto name = MakePlainLabel(allocator_, shaper_,
+                               Text::FromValue(TransformRowNames[static_cast<uint32>(row)]),
                                options.fontSize);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto value = SharedPtr<TransformRowValue>::TryMake(allocator_, allocator_, shaper_, platform_);

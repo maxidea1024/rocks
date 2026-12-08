@@ -582,8 +582,10 @@ Result<SharedPtr<Element>> DetailsPanelSample::MakeTextValue(String* value,
 
 Result<SharedPtr<Element>> DetailsPanelSample::MakeNotesValue(Allocator& allocator) noexcept {
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
-    auto first = MakePlainLabel(allocator, *shaper_, NotesFirstLine, DetailsFontSize);
-    auto second = MakePlainLabel(allocator, *shaper_, NotesSecondLine, DetailsFontSize);
+    auto first =
+        MakePlainLabel(allocator, shaper_, Text::FromValue(NotesFirstLine), DetailsFontSize);
+    auto second =
+        MakePlainLabel(allocator, shaper_, Text::FromValue(NotesSecondLine), DetailsFontSize);
     if (!column || !first || !second) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
@@ -638,7 +640,8 @@ Result<SharedPtr<Element>> DetailsPanelSample::MakeValueElement(const PropertyGr
     case DetailsGlowKey:
         return MakeSpinValue(&data_.glow, 0.0, GlowMaximum, false, allocator);
     case DetailsObjectIdKey: {
-        auto label = MakePlainLabel(allocator, *shaper_, ObjectIdText, DetailsFontSize);
+        auto label =
+            MakePlainLabel(allocator, shaper_, Text::FromValue(ObjectIdText), DetailsFontSize);
         if (!label) {
             return Result<SharedPtr<Element>>::Failure(label.Error());
         }

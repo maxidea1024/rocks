@@ -318,8 +318,7 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
     const StringView href =
         linkToolTips_ && hoveredLink_ < links_.Size() ? Link(hoveredLink_).Href() : StringView{};
     if (href.IsEmpty() || !shaper_) {
-        return label_ ? label_->MakeFullTextToolTip()
-                      : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+        return MakeFullTextToolTip();
     }
 
     Text text = Text::FromValue(href);
@@ -332,6 +331,55 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
     auto made = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (made) {
         made = tip.Value()->Construct({.text = Move(label.Value())});
+    }
+
+    if (!made) {
+        return Result<SharedPtr<Element>>::Failure(made.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(Move(tip.Value()));
+}
+
+Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
+    if (!label_ || !shaper_ || !label_->IsTruncated()) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    // 레이블 글리프 복사는 인라인 객체 자리가 비므로 같은 마크업을 새 RichText로 다시 짓는다 —
+    // 아이콘·Element·run 색·바탕이 그대로다. 글자색은 툴팁 글자색, 줄바꿈은 툴팁 폭·원본 방식이다.
+    // 스타일 집합은 원본과 똑같이 둔다(Initialize가 단 기본 집합을 비운다 — 원본이 기본을 지웠으면
+    // 사본에도 없다).
+    const ToolTipStyle& tipStyle = DefaultToolTipStyle();
+    auto copy = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+    if (!copy || !tip) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    RichText& full = *copy.Value();
+    TextStyle style = style_;
+    style.color = tipStyle.text.color;
+    auto made = full.Initialize(style);
+    if (made) {
+        full.Styles().Clear();
+        made = full.Styles().AddAll(styles_);
+    }
+
+    for (usize index = 0; made && index < decorators_.Size(); ++index) {
+        made = full.AddDecorator(decorators_[index]);
+    }
+
+    if (made) {
+        made = full.SetLayoutOptions(tipStyle.wrapWidth, text::TextAlignment::Left, true,
+                                     label_->GetWrapPolicy());
+    }
+
+    if (made) {
+        made = full.SetText(text_);
+    }
+
+    if (made) {
+        made = tip.Value()->Construct({.content = Move(copy.Value()), .style = &tipStyle});
     }
 
     if (!made) {

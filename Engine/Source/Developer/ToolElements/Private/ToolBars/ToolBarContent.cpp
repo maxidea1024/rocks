@@ -17,11 +17,13 @@ bool ResolveToolBarLabelVisibility(Optional<bool> override, const ToolBarStyle& 
     return override ? *override : style.showLabels;
 }
 
-Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& shaper,
+Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
+                                              const SharedPtr<TextShaper>& shaper,
                                               const ToolBarStyle& style,
                                               const ToolBarContentArgs& args) noexcept {
     const bool showLabel = args.showLabel && !args.label.IsEmpty();
-    auto label = MakePlainLabel(allocator, shaper, args.label, style.label.font.size);
+    auto label =
+        MakePlainLabel(allocator, shaper, Text::FromValue(args.label), style.label.font.size);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }

@@ -6,7 +6,7 @@
 
 namespace rocks::editor::detail {
 
-// 선택 변경 기록이다(Docs/Design/RocksStrata/18-SelectionAndCommands.ko.md 18.4절): 앞·뒤 목록
+// 선택 변경 기록이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절): 앞·뒤 목록
 // 전체(순서 복원)를 갖고 적용 방향의 목록으로 선택을 바꾼다. 내용이 아니고(ChangesContent 거짓 —
 // revision을 올리지 않는다) 객체를 붙잡지 않는다(TouchesObjects·Covers 거짓). 선택이 바뀌었으면
 // 바꾼 수 1을 내 기록부의 쓴 것 판정에 든다.

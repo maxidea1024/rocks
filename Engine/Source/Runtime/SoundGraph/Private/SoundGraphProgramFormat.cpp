@@ -54,6 +54,12 @@ struct SoundGraphProgramAccess {
         return program.arrays_;
     }
 
+    static void SetModulationSlots(SoundGraphProgram& program, uint32 modulators,
+                                   uint32 parameters) noexcept {
+        program.modulatorSlots_ = modulators;
+        program.modulationParameterSlots_ = parameters;
+    }
+
     static void SetShape(SoundGraphProgram& program, audio::ChannelLayout format,
                          const uint32 (&outputs)[audio::MaxOutputChannels], uint32 finished,
                          usize arenaBytes) noexcept {
@@ -323,6 +329,8 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(program.FinishedSlot());
     writer.WriteU32LE(static_cast<uint32>(program.ValueOutputs().Size()));
     writer.WriteU32LE(static_cast<uint32>(program.Addresses().Size()));
+    writer.WriteU32LE(program.ModulatorSlots());
+    writer.WriteU32LE(program.ModulationParameterSlots());
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
@@ -456,11 +464,15 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     const uint32 finished = reader.ReadU32LE();
     const uint32 valueOutputCount = reader.ReadU32LE();
     const uint32 addressCount = reader.ReadU32LE();
+    const uint32 modulatorSlots = reader.ReadU32LE();
+    const uint32 parameterSlots = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
         valueOutputCount > MaxSoundGraphValueOutputs || addressCount > MaxSoundGraphAddresses ||
-        inputCount > MaxSoundGraphInputs || inputCount < SoundGraphBuiltinInputs ||
-        pinCount > nodeCount * 2 * MaxSoundNodePins || slotCount > pinCount + inputCount + 2 ||
-        stringCount > bytes.Size() / sizeof(uint32) || arrayCount > bytes.Size() / sizeof(uint32)) {
+        modulatorSlots > MaxSoundGraphModulators ||
+        parameterSlots > MaxSoundGraphModulationParameters || inputCount > MaxSoundGraphInputs ||
+        inputCount < SoundGraphBuiltinInputs || pinCount > nodeCount * 2 * MaxSoundNodePins ||
+        slotCount > pinCount + inputCount + 2 || stringCount > bytes.Size() / sizeof(uint32) ||
+        arrayCount > bytes.Size() / sizeof(uint32)) {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
@@ -695,6 +707,7 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         return Read::Failure(ErrorCode::CorruptData);
     }
 
+    SoundGraphProgramAccess::SetModulationSlots(program, modulatorSlots, parameterSlots);
     SoundGraphProgramAccess::SetShape(program, layout, outputs, finished,
                                       static_cast<usize>(arenaBytes));
     return Read::Success(SharedPtr<const SoundGraphProgram>(Move(made.Value())));

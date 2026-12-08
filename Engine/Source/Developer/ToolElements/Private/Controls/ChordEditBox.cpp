@@ -86,7 +86,7 @@ Result<void> ChordEditBox::Initialize(float fontSize) noexcept {
     }
 
     fontSize_ = fontSize;
-    auto label = MakePlainLabel(allocator_, *shaper_, {}, fontSize);
+    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), fontSize);
     auto clear = SharedPtr<Button>::TryMake(allocator_, allocator_);
     auto clearIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
@@ -222,8 +222,8 @@ void ChordEditBox::ShowText(StringView text, bool hint) noexcept {
         return;
     }
 
-    if (auto shaped = ShapePlainLabel(allocator_, *shaper_, *label_, text,
-                                      hint ? ChordHintFontSize : fontSize_);
+    if (auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(text),
+                                     hint ? ChordHintFontSize : fontSize_);
         !shaped) {
         Log::Warning(LogChordEdit, "The shortcut text could not be shaped: {Error}",
                      ErrorCodeName(shaped.Error()));
@@ -470,9 +470,11 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
         written = message.TryAppend(other ? other->label.View() : StringView{});
     }
 
-    auto warning = written ? MakePlainLabel(allocator_, *shaper_, message.View(), fontSize_)
-                           : Result<SharedPtr<TextLabel>>::Failure(written.Error());
-    auto overrideText = MakePlainLabel(allocator_, *shaper_, ChordOverrideLabel, fontSize_);
+    auto warning =
+        written ? MakePlainLabel(allocator_, shaper_, Text::FromValue(message.View()), fontSize_)
+                : Result<SharedPtr<TextLabel>>::Failure(written.Error());
+    auto overrideText =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(ChordOverrideLabel), fontSize_);
     auto check = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto buttonRow = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto overrideButton = SharedPtr<Button>::TryMake(allocator_, allocator_);

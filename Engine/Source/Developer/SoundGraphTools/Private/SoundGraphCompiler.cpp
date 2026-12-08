@@ -180,6 +180,8 @@ SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) noexcept 
         return SoundGraphDiagnosticCode::UnconnectedValueOutput;
     case SoundGraphBuildCode::TooManyAddresses:
         return SoundGraphDiagnosticCode::TooManyAddresses;
+    case SoundGraphBuildCode::TooManyModulators:
+        return SoundGraphDiagnosticCode::TooManyModulators;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -209,6 +211,8 @@ StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "A graph value output is not connected";
     case SoundGraphBuildCode::TooManyAddresses:
         return "The sound graph has too many send/receive addresses";
+    case SoundGraphBuildCode::TooManyModulators:
+        return "The sound graph uses too many modulators or modulation parameters";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -271,6 +275,7 @@ private:
     Result<void> ConnectOutput(uint32 index) noexcept;
     Result<void> ConnectValueOutput(uint32 index) noexcept;
     Result<void> ReadTransmitAddress(uint32 index) noexcept;
+    Result<void> ReadModulation(uint32 index) noexcept;
     Result<void> ConnectPin(uint32 index, const nodegraph::GraphEdge& edge, uint32 toNode,
                             uint32 toPin, SoundPinType toType) noexcept;
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
@@ -1148,6 +1153,14 @@ Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
         }
     }
 
+    // 모듈레이션 노드의 에셋 id를 칸 번호로 바꾼다(3.57.44절 f7c).
+    if (node.document->properties == SoundDocumentProperties::Modulator ||
+        node.document->properties == SoundDocumentProperties::MixModulators) {
+        if (auto read = ReadModulation(index); !read) {
+            return read;
+        }
+    }
+
     auto added = AddBuilderNode(node.document->runtimeId, node.settings, index);
     if (!added) {
         return Result<void>::Failure(added.Error());
@@ -1822,6 +1835,62 @@ Result<void> SoundGraphCompilation::ReadTransmitAddress(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// 모듈레이션 노드 속성의 에셋 id를 프로그램 칸 번호로 바꿔 settings.ints에 둔다(3.57.44절 f7c —
+// Modulator Value ints[0], Mix ints[0]·ints[1]·매개변수 ints[2], id 0은 −1 = 없음). 표에 없는 id는
+// UnresolvedModulator다.
+Result<void> SoundGraphCompilation::ReadModulation(uint32 index) noexcept {
+    constexpr StringView MixFields[] = {"firstAsset", "secondAsset", "parameterAsset"};
+    constexpr uint32 MixParameterField = 2;
+    CompileNode& node = nodes_[index];
+    const bool mix = node.document->properties == SoundDocumentProperties::MixModulators;
+    const Span<const uint8> bytes = node.node->properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, bytes,
+        mix ? GeneratedType<SoundMixModulatorsProperties>::Schema()
+            : GeneratedType<SoundModulatorProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The modulation properties cannot be read");
+    }
+
+    const uint32 fields = mix ? static_cast<uint32>(sizeof(MixFields) / sizeof(MixFields[0])) : 1u;
+    for (uint32 field = 0; field < fields; ++field) {
+        auto asset =
+            reader.Value().ReadGuid(mix ? MixFields[field] : StringView("modulatorAsset"), Guid{});
+        if (!asset) {
+            return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                          "The modulation properties cannot be read");
+        }
+
+        node.settings.ints[field] = -1;
+        if (asset.Value() == Guid{}) {
+            continue;
+        }
+
+        const Span<const Guid> table =
+            mix && field == MixParameterField ? input_.modulationParameters : input_.modulators;
+        for (usize slot = 0; slot < table.Size(); ++slot) {
+            if (table[slot] == asset.Value()) {
+                node.settings.ints[field] = static_cast<int32>(slot);
+                break;
+            }
+        }
+
+        if (node.settings.ints[field] < 0) {
+            return Report(SoundGraphDiagnosticCode::UnresolvedModulator, index, Name(),
+                          "The modulation asset is not in the sound graph modulation tables");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
     const SoundGraphBuildError& error = builder_.FirstError();
     const uint32 origin =
@@ -1847,6 +1916,26 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         if (auto added = builder_.AddClipSlot(); !added) {
             return Compiled::Failure(added.Error());
         }
+    }
+
+    // 모듈레이터·매개변수 칸도 입력 표 순서다(3.57.44절 f7c).
+    if (input_.modulators.Size() > MaxSoundGraphModulators ||
+        input_.modulationParameters.Size() > MaxSoundGraphModulationParameters) {
+        if (auto reported = Report(SoundGraphDiagnosticCode::TooManyModulators, NoSoundSlot, Name(),
+                                   BuildDiagnosticMessage(SoundGraphBuildCode::TooManyModulators));
+            !reported) {
+            return Compiled::Failure(reported.Error());
+        }
+
+        return Compiled::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize slot = 0; slot < input_.modulators.Size(); ++slot) {
+        (void)builder_.AddModulatorSlot();
+    }
+
+    for (usize slot = 0; slot < input_.modulationParameters.Size(); ++slot) {
+        (void)builder_.AddModulationParameterSlot();
     }
 
     auto prepared = Prepare();
