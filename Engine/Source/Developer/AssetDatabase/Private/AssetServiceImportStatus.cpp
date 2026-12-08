@@ -6,6 +6,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 
 // 임포트 상태다(Docs/Design/AssetSystem 7.1절 18 A2f2b — asset-info --import). 패키지를
@@ -39,8 +40,8 @@ Result<void> FailLookup(AssetDiagnostic* failure, ErrorCode error, bool byId,
 } // namespace
 
 Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& out,
-                                        Array<EditorWarning>* warnings,
-                                        AssetDiagnostic* failure) noexcept {
+                                        Array<EditorWarning>* warnings, AssetDiagnostic* failure,
+                                        AssetImportSourceCheck check) noexcept {
     Allocator& allocator = *allocator_;
     if (!initialized_) {
         return FailStatus<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
@@ -233,6 +234,16 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
                                ? AssetDiagnosticCode::MissingSource
                                : AssetDiagnosticCode::InvalidSource;
             status.error = resolved.Error();
+        } else if (check == AssetImportSourceCheck::Presence) {
+            bool exists = false;
+            if (const platform::FileStatus checked =
+                    files_->FileExists(path.View().Data(), path.View().ByteCount(), exists);
+                !checked) {
+                status.state = AssetDiagnosticCode::InvalidSource;
+                status.error = FileErrorCode(checked);
+            } else if (!exists) {
+                status.state = AssetDiagnosticCode::MissingSource;
+            }
         } else {
             status.state = CheckImportSource(*files_, path.View(), source.bytes, source.hash,
                                              buffer.View(), status.error);

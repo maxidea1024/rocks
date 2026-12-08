@@ -31,6 +31,202 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshActor::shouldDoAnimNotifies_",
+      "id": "9586817e699644e38f8b672e0ee6f87e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::allowAnimCurveEvaluation_",
+      "id": "e3ae2163fd6547a8a750aa59a69c941d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::animationMode_",
+      "id": "b134d7f8d9bb45bc94e40e64f7c60763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::animationToPlay_",
+      "id": "0b8323c2978c4371be9fed9db942ce8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::deferKinematicBoneUpdate_",
+      "id": "8372f4d02be94c1fbad8452c7487dc13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::disableAnimDynamicsAnimNode_",
+      "id": "569e82152d604c3d96296c39bf66f036",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::disableRigidBodyAnimNode_",
+      "id": "60202a5a6a7d46e7a85c67a121dbf59d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::enableAnimation_",
+      "id": "9325bc7a2d8a44d895231b43ba0285c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::enablePerPolyCollision_",
+      "id": "f106597b677f44d5a575f54f0f1b153d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::enablePhysicsOnDedicatedServer_",
+      "id": "43dd929436334166970e9d22a54a6637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::forceRefPose_",
+      "id": "760437bde1754f119058eba1f974c4c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::globalAnimRateScale_",
+      "id": "a76fcc4bfca74905bfa792b809fa8572",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialPosition_",
+      "id": "462f88f7bc9649ac9a5504b7f096f93f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::kinematicBonesUpdateType_",
+      "id": "ce719489f0db4f90a4e518cb5798d486",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::looping_",
+      "id": "43db74509bd34b348f88491a3dfef957",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::noSkeletonUpdate_",
+      "id": "d77388d5d8e84f09b9de1d06e9fb994b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::pauseAnims_",
+      "id": "ec89b1ffac0d4af19e09976b96579cc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::physicsTransformUpdateMode_",
+      "id": "50ba2e1a6cb9491bb5a8a3f4c64c687e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::playRate_",
+      "id": "1ebb7655f34c4d0190b7f15af7331908",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::playing_",
+      "id": "d127ec16dc7d403bb78203c560bd7fa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::propagateCurvesToFollowers_",
+      "id": "6632131a2b2a4c758ad62fe1a0255859",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::skipBoundsUpdateWhenInterpolating_",
+      "id": "3548bf274fa1477a9adf125e1fbc1e7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::skipKinematicUpdateWhenInterpolating_",
+      "id": "2d6240c45ba249e5a11459d784de6bfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::suppressNotifyEventDispatch_",
+      "id": "a4eb4e9805474872b4875d2ac57ae592",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::updateJointsFromAnimation_",
+      "id": "a32e3a0034d742b09ed9b56cca22f0d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::updateMeshWhenKinematic_",
+      "id": "ff575c5f307944889477c4b4418f252e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::updateOverlapsOnAnimationFinalize_",
+      "id": "56c832f74b8f45d5b5cf9a558c423c11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::useRefPoseOnInitAnim_",
+      "id": "bd77dc97058e4a2cbd56b1255d1a2b24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkinnedMeshComponent::capsuleIndirectShadowMinVisibility_",
       "id": "1d0f8d9b58704a758232e9972646b906",
       "aliases": [],
@@ -647,6 +843,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::SkeletalMeshActor::skeletalMeshComponent",
+      "id": "eb747d216b2d441cb82c737cea391a59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::StaticMeshActor::staticMeshComponent",
       "id": "c5ad09bc20c64113b18e9ebf5f74c86b",
       "aliases": [],
@@ -654,8 +857,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationMode",
+      "id": "050663a1a1314d4db3ab722c4d0e15f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::KinematicBonesUpdateToPhysics",
+      "id": "b11b94542d5d44e4afd5b02bb54825b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MeshComponent",
       "id": "70d6a4d821104096959861418e8dbe11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsTransformUpdateMode",
+      "id": "b72c7d90ac5742cfb851db78eb4aeb99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshActor",
+      "id": "e49cf3eac7bb43fe89ff12351ea2e118",
       "aliases": [],
       "retired": false
     },

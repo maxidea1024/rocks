@@ -216,7 +216,52 @@ void VmSession::DiscardQueued(Item& item) noexcept {
     item.publisher = 0;
 }
 
+bool VmSession::AddListener(uint64 publisher) noexcept {
+    auto slot = listeners_.FindOrAdd(publisher, uint32{0});
+    if (!slot) {
+        return false;
+    }
+
+    ++*slot.Value().value;
+    return true;
+}
+
+void VmSession::DropListener(uint64 publisher) noexcept {
+    uint32* count = listeners_.Find(publisher);
+    if (count == nullptr) {
+        if (listenersExact_) {
+            platform::Fatal("Sparks listener count underflow");
+        }
+
+        return; // 색인을 버린 뒤다(HasListeners가 늘 참)
+    }
+
+    if (--*count == 0) {
+        static_cast<void>(listeners_.Erase(publisher));
+    }
+}
+
+void VmSession::RecountListeners() noexcept {
+    listeners_.Clear();
+    listenersExact_ = true;
+    bool counted = true;
+    for (const Connection& connection : connections_) {
+        counted = counted && AddListener(connection.publisher);
+    }
+
+    for (const Wait& wait : waits_) {
+        counted = counted && (!wait.listening || AddListener(wait.publisher));
+    }
+
+    if (!counted) {
+        // 할당 실패: 색인을 버린다 — HasListeners가 늘 참이라 host가 거르지 않을 뿐이다.
+        listeners_.Clear();
+        listenersExact_ = false;
+    }
+}
+
 void VmSession::NoteConnectionRemoved(const Connection& connection) noexcept {
+    DropListener(connection.publisher);
     if (connection.binding == 0 || host_ == nullptr) {
         return;
     }
@@ -667,17 +712,20 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
                 connection.fromArray = fromArray;
                 connection.binding = binding;
                 // 용량을 먼저 확보하고 통지가 성공한 뒤 넣는다(통지 짝 — d1-D3).
-                if (!connections_.TryEnsureCapacity(connections_.Size() + 1)) {
+                if (!connections_.TryEnsureCapacity(connections_.Size() + 1) ||
+                    !AddListener(publisher)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
 
                 if (binding != 0 && host_ != nullptr) {
                     if (deferEventRemovals_ &&
                         !reloadAdds_.TryEnsureCapacity(reloadAdds_.Size() + 1)) {
+                        DropListener(publisher);
                         return Result<void>::Failure(ErrorCode::OutOfMemory);
                     }
 
                     if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+                        DropListener(publisher);
                         return noticed;
                     }
 

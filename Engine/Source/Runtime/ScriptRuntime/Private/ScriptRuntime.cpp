@@ -29,11 +29,13 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
       classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      dirty_(allocator), flushing_(allocator), notifying_(allocator), starts_(allocator),
-      startsDone_(allocator), session_(allocator, &host_) {
+      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+      eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
+      starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
     host_.SetEventLinkSink(ScriptHost::EventLinkSink{&ScriptRuntime::EventLinkConnected,
                                                      &ScriptRuntime::EventLinkDisconnected, this});
+    host_.SetEventEmitSink(&detail::EmitScriptEvent, this);
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {

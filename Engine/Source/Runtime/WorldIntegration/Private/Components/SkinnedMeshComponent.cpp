@@ -305,7 +305,8 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
     : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
       componentSpace_(allocator), boneVisibility_(allocator), skinningHistory_(allocator),
-      morphWeights_(allocator) {
+      morphWeights_(allocator), followers_(allocator), leaderBoneMap_(allocator),
+      followerVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
     // UE TG_PrePhysics·bCanEverTick(SkinnedMeshComponent.cpp:463–537 — ERD107): LOD 갱신.
@@ -363,8 +364,7 @@ void SkinnedMeshComponent::ClearLoadedSkinnedMesh() noexcept {
 }
 
 Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
-    // UE SetSkinnedAssetAndUpdate(SkinnedMeshComponent.cpp:2759–2818)의 순서다. LOD·skinning·
-    // morph·follower 초기화는 그 상태를 들이는 단계(CM7c2–c3)가 여기에 더한다.
+    // UE SetSkinnedAssetAndUpdate(SkinnedMeshComponent.cpp:2759–2818)의 순서다.
     Result<void> reset = ResetPoseState();
     if (!reset) {
         // pose 상태 없이 사본만 두지 않는다(질의·skinning이 본 수를 믿는다).
@@ -380,6 +380,22 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     morphWeights_.Clear();
     (void)UpdateLodStatus();
     RemapMorphWeights(-1);
+    // leader pose: 자기가 follower면 새 메시로 본 표를 다시 만들어 leader를 따르고, follower들도
+    // 새 본 표를 만든다(38.8절 — UE SetSkinnedAssetAndUpdate :2796 UpdateLeaderBoneMap).
+    if (!leader_.IsNull()) {
+        SyncWithLeaderHandle();
+    }
+
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(follower,
+                                                    [&](SkinnedMeshComponent& component) noexcept {
+                                                        component.SyncWithLeader(*this);
+                                                        component.MarkSkinningDirty();
+                                                        component.InvalidateBounds();
+                                                        component.MarkRenderStateDirtyIfPresent();
+                                                    });
+    }
+
     MarkSkinningDirty();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
@@ -454,7 +470,17 @@ int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
 }
 
 bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
-    // UE UpdateLODStatus_Internal(:4699–4855)다. leader(2번 갈래)는 CM7c3이 더한다.
+    return UpdateLodStatusInternal(NoLeaderLod, false);
+}
+
+bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
+                                                   bool requestedByLeader) noexcept {
+    // UE UpdateLODStatus_Internal(:4699–4855)다. follower는 leader가 부를 때만 고른다(따로 고르면
+    // leader와 어긋난다 — UE :4701–4707).
+    if (!leader_.IsNull() && !ignoreLeaderPoseComponentLod_ && !requestedByLeader) {
+        return false;
+    }
+
     const int32 old = predictedLod_;
     int32 next = 0;
     const int32 count = NumLods();
@@ -467,7 +493,9 @@ bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
             // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
             constexpr int32 maxFirstLodInAttachmentTree = 0;
             const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
-            if (parentLod >= 0) {
+            if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
+                next = ClampLodIndex(leaderLod, 0, maxLod);
+            } else if (parentLod >= 0) {
                 next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
             } else if (desiredLodFromRender_ != NoRenderLod) {
                 next = ClampLodIndex(
@@ -483,13 +511,22 @@ bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
     }
 
     predictedLod_ = next;
-    if (next == old) {
-        return false;
+    bool changed = next != old;
+    if (changed) {
+        RemapMorphWeights(old);
+        MarkSkinningDirty();
     }
 
-    RemapMorphWeights(old);
-    MarkSkinningDirty();
-    return true;
+    // follower도 이 값으로 다시 고른다(UE :4846–4852).
+    for (const ObjectHandle follower : followers_) {
+        auto followed = GetWorld().With<SkinnedMeshComponent>(
+            follower, [next](SkinnedMeshComponent& component) noexcept {
+                return component.UpdateLodStatusInternal(next, true);
+            });
+        changed = (followed && followed.Value()) || changed;
+    }
+
+    return changed;
 }
 
 int32 SkinnedMeshComponent::AttachParentPredictedLod() const noexcept {
@@ -594,7 +631,7 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     const Span<const Transform3f> pose =
         renderStatic_ ? bones.ReferenceComponent() : componentSpace_.View();
     const Span<const BoneVisibility> visibility =
-        renderStatic_ ? Span<const BoneVisibility>{} : boneVisibility_.View();
+        renderStatic_ ? Span<const BoneVisibility>{} : BoneVisibilityStates();
     ComputeSkinningMatrices(bones, pose, loaded_->inverseBindMatrices.View(), info.boneMap.View(),
                             visibility, skinningHistory_.Current());
     skinningHistory_.EndFrame();
@@ -607,8 +644,27 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
 
 void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     MeshComponent::OnTick(context);
-    // UE TickComponent: LOD를 먼저 갱신한다(pose 평가 전).
+    // follower는 leader Tick 뒤라(Tick 간선) 이번 프레임 leader pose를 옮긴다(38.8절).
+    if (!leader_.IsNull()) {
+        RefreshFollowerPose();
+    }
+
+    // UE TickComponent: LOD를 먼저 갱신한다(pose 평가 전). follower LOD는 leader가 정한다.
     (void)UpdateLodStatus();
+    if (!leader_.IsNull()) {
+        // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
+        // bounds 갈래를 따라가게 bounds를 무효로 한다.
+        skinningRefreshes_ = 0;
+        InvalidateBounds();
+        if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                         skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+        }
+
+        return;
+    }
+
     if (skinningRefreshes_ == 0) {
         return;
     }
@@ -767,6 +823,18 @@ Name SkinnedMeshComponent::FindPoseName(StringView text) const noexcept {
 }
 
 Result<void> SkinnedMeshComponent::HideBone(uint32 bone) noexcept {
+    if (!leader_.IsNull()) {
+        // follower는 자기 숨김을 쓰지 않는다(UE ShouldUpdateBoneVisibility — :2119, :4424).
+        if (!followerHideWarned_) {
+            followerHideWarned_ = true;
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Asset} follows a leader pose; hide bones on the leader",
+                         skinnedAsset_.asset);
+        }
+
+        return Result<void>::Success();
+    }
+
     if (!loaded_ || bone >= boneVisibility_.Size()) {
         return component_checks::Invalid();
     }
@@ -779,6 +847,11 @@ Result<void> SkinnedMeshComponent::HideBone(uint32 bone) noexcept {
 }
 
 Result<void> SkinnedMeshComponent::UnHideBone(uint32 bone) noexcept {
+    if (!leader_.IsNull()) {
+        // HideBone과 같다(무동작·Warning 한 번).
+        return HideBone(bone);
+    }
+
     if (!loaded_ || bone >= boneVisibility_.Size()) {
         return component_checks::Invalid();
     }
@@ -790,6 +863,21 @@ Result<void> SkinnedMeshComponent::UnHideBone(uint32 bone) noexcept {
 }
 
 bool SkinnedMeshComponent::IsBoneHidden(uint32 bone) const noexcept {
+    if (!leader_.IsNull()) {
+        // UE :4451–4466은 follower 본 번호를 그대로 넘긴다. Rocks는 본 표로 옮겨 묻는다(skinning이
+        // 읽는 숨김과 같은 대응 — UE SkeletalRender.cpp:477–483, 38.8절). 표 밖이면 거짓이다.
+        if (!HasWorld() || bone >= leaderBoneMap_.Size() || leaderBoneMap_[bone] < 0) {
+            return false;
+        }
+
+        const uint32 mapped = static_cast<uint32>(leaderBoneMap_[bone]);
+        auto hidden = GetWorld().With<SkinnedMeshComponent>(
+            leader_, [mapped](SkinnedMeshComponent& leader) noexcept {
+                return leader.IsBoneHidden(mapped);
+            });
+        return hidden && hidden.Value();
+    }
+
     return loaded_ && bone < boneVisibility_.Size() &&
            boneVisibility_[bone] != BoneVisibility::Visible;
 }
@@ -846,7 +934,8 @@ AssetId SkinnedMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
 }
 
 bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    if (!loaded_ || includeComponentLocationIntoBounds_) {
+    // follower는 leader 갈래가 월드 변환으로 계산하므로 CalcBounds로 넘긴다.
+    if (!loaded_ || includeComponentLocationIntoBounds_ || !leader_.IsNull()) {
         return false;
     }
 
@@ -862,7 +951,12 @@ bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept
 ComponentBounds SkinnedMeshComponent::CalcBounds(const Transform& world) const noexcept {
     // 사본이 없으면 위치의 점이다(UE CalcMeshBound 끝 — 그 뒤 위치 상자 합치기는 같다).
     ComponentBounds mesh = MeshComponent::CalcBounds(world);
-    if (loaded_) {
+    if (TryLeaderBounds(world, mesh)) {
+        // UE CalcMeshBound 끝의 BoundsScale은 leader 갈래에도 곱한다.
+        const double scale = static_cast<double>(boundsScale_);
+        mesh.boxExtent = mesh.boxExtent * scale;
+        mesh.sphereRadius = mesh.sphereRadius * scale;
+    } else if (loaded_) {
         const double scale = static_cast<double>(boundsScale_);
         ComponentBounds local = loaded_->bounds;
         local.boxExtent = local.boxExtent * scale;
@@ -891,6 +985,8 @@ Result<void> SkinnedMeshComponent::OnRegister() noexcept {
 }
 
 void SkinnedMeshComponent::OnUnregister() noexcept {
+    // follower는 사본을 놓기 전에 연결을 끊는다(사본 변경이 follower를 다시 맞추지 않게).
+    ReleaseLeaderLinks();
     ReleaseMeshLoad();
     ClearLoadedSkinnedMesh();
     MeshComponent::OnUnregister();

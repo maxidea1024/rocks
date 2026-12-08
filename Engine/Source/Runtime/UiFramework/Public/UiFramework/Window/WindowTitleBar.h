@@ -38,9 +38,10 @@ public:
         // 창이 최소화·최대화를 허용하는지다(UE HasMinimizeBox·HasMaximizeBox). 아니면 버튼을 끈다.
         bool canMinimize = true;
         bool canMaximize = true;
-        // 창 버튼 툴팁 글자를 shaping한다("Minimize"·"Maximize"/"Restore Down"·"Close" — UE
-        // SWindowTitleBar.cpp 149·165·181행). 비우면 툴팁이 없다.
-        Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)> makeLabel{};
+        // 창 버튼 툴팁 레이블을 만든다("Minimize"·"Maximize"/"Restore Down"·"Close" — UE
+        // SWindowTitleBar.cpp 149·165·181행). 레이블을 묶어야 언어 전환을 따른다(보통
+        // MakeStyledLabel — Docs/Design/Localization 9.2b절 LZ2b5). 비우면 툴팁이 없다.
+        Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)> makeLabel{};
         Delegate<void()> onMinimize{};
         Delegate<void()> onToggleMaximize{};
         Delegate<void()> onClose{};
@@ -103,7 +104,7 @@ private:
     SharedPtr<Element> left_;
     SharedPtr<TextLabel> title_;
     SharedPtr<WindowControlButton> buttons_[3];
-    Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)> makeLabel_;
+    Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)> makeLabel_;
     Delegate<void()> toggleFullscreen_;
     bool active_ = true;
     bool fullscreen_ = false;

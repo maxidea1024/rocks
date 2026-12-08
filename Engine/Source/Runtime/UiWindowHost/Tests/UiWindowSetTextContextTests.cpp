@@ -1,11 +1,16 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <Localization/Catalog.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Window/WindowTitleBar.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
@@ -13,7 +18,8 @@
 
 // 창 집합의 해석 문맥 공급자다(Docs/Design/Localization 9.2a절): 건 공급자가 지금 창과 나중에
 // 더한 창의 Application에 걸리고, 문맥이 바뀌면 다음 Step에서 창마다 묶인 레이블이 다시 풀린다.
-// OS 창 대신 가짜 창을 쓴다.
+// 창 제목(9.2b절 LZ2b5)도 OS 제목·제목 막대·모달 창이 언어 전환을 따른다. OS 창 대신 가짜 창을
+// 쓴다.
 
 namespace rocks::ui {
 
@@ -27,10 +33,27 @@ constexpr TextId GreetingId{0x4C5A3241554957ULL, 1};
 constexpr uint64 GreetingRevision = 2;
 constexpr char GreetingSource[] = "Hello";
 constexpr char GreetingGerman[] = "Hallo";
+// 창 닫기 단추 툴팁의 독일어 번역이다(키는 WindowTitleBar.cpp의 CloseToolTip과 같다).
+constexpr char CloseToolTipGerman[] = "Schliessen";
 constexpr float ClusterAdvance = 8.0f;
+// 직접 그린 제목 막대가 그리는 창 버튼·앱 아이콘 경로다(UiCore/Styles/CoreIcons.h와 같다). 시험
+// atlas에는 이 경로에 작은 사각형을 등록한다(엔진 아이콘 폴더에 기대지 않는다).
+constexpr StringView TitleBarIconPaths[] = {
+    "CoreWidgets/Window/Minimize",       "CoreWidgets/Window/Maximize",
+    "CoreWidgets/Window/Restore",        "CoreWidgets/Window/Close",
+    "CoreWidgets/Window/ExitFullscreen", "Common/RocksLogo"};
+constexpr StringView TitleBarIconSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">"
+    "<rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"#FFFFFF\"/></svg>";
 
+// 받은 OS 제목과 횟수를 남기는 가짜 창이다.
 class FakeTextWindow final : public platform::Window {
 public:
+    explicit FakeTextWindow(Allocator& allocator,
+                            platform::WindowFrame frame = platform::WindowFrame::System) noexcept
+        : title(allocator), frame_(frame) {
+    }
+
     void TakeEvents(input::InputQueue&) noexcept override {
     }
 
@@ -58,15 +81,24 @@ public:
     }
 
     bool IsMinimized() const noexcept override {
-        return false;
+        return minimized;
+    }
+
+    platform::WindowFrame Frame() const noexcept override {
+        return frame_;
     }
 
     platform::NativeWindowHandle NativeHandle() const noexcept override {
         return {};
     }
 
-    Result<void> SetTitle(StringView) noexcept override {
-        return Result<void>::Success();
+    Result<void> SetTitle(StringView value) noexcept override {
+        ++titleSets;
+        if (titleError != ErrorCode::None) {
+            return Result<void>::Failure(titleError);
+        }
+
+        return title.TryAssign(value);
     }
 
     Result<void> SetOsFileDropHandler(OsFileDropHandler&&) noexcept override {
@@ -76,6 +108,15 @@ public:
     Result<void> SetOsFileDragHandler(OsFileDragHandler&&) noexcept override {
         return Result<void>::Success();
     }
+
+    String title;
+    int32 titleSets = 0;
+    bool minimized = false;
+    // None이 아니면 SetTitle이 이 오류로 실패한다(제목은 그대로).
+    ErrorCode titleError = ErrorCode::None;
+
+private:
+    platform::WindowFrame frame_;
 };
 
 // 코드 포인트마다 ClusterAdvance 폭 클러스터 하나로 셰이핑한다.
@@ -162,7 +203,15 @@ Text Greeting() noexcept {
 }
 
 TextContextSnapshot GermanContext() noexcept {
-    const CatalogEntry entries[] = {{GreetingId, GreetingRevision, GreetingGerman}};
+    // 창 닫기 단추 툴팁 문구의 id·revision이다(같은 키·원문의 Loc은 같은 문구다).
+    const Text close = Loc("UiFramework.WindowTitleBar.Close", "Close");
+    TextPersistentView closeView;
+    if (!close.TryGetPersistentForm(closeView)) {
+        platform::Fatal("The test close tool tip text could not be read");
+    }
+
+    const CatalogEntry entries[] = {{GreetingId, GreetingRevision, GreetingGerman},
+                                    {closeView.id, closeView.sourceRevision, CloseToolTipGerman}};
     auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
     if (!catalog) {
         platform::Fatal("The test German catalog could not be created");
@@ -174,6 +223,83 @@ TextContextSnapshot GermanContext() noexcept {
     }
 
     return Move(context.Value());
+}
+
+// element 아래(자신 포함)에 글자가 text인 TextLabel이 있는지다.
+bool ContainsLabelText(Element& element, StringView text) noexcept {
+    if (const TextLabel* label = ElementCast<TextLabel>(&element);
+        label && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (ContainsLabelText(*element.ChildAt(i), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// element 아래(자신 포함) TextLabel 수다.
+usize CountLabels(Element& element) noexcept {
+    usize count = ElementCast<TextLabel>(&element) != nullptr ? 1 : 0;
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        count += CountLabels(*element.ChildAt(i));
+    }
+
+    return count;
+}
+
+// element 아래(자신 포함) 첫 제목 막대다(없으면 null).
+WindowTitleBar* FindTitleBar(Element& element) noexcept {
+    if (WindowTitleBar* bar = ElementCast<WindowTitleBar>(&element)) {
+        return bar;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (WindowTitleBar* found = FindTitleBar(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// element 아래(자신 포함) 첫 TextLabel이다(없으면 null).
+TextLabel* FindLabel(Element& element) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (TextLabel* found = FindLabel(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 직접 그린 제목 막대의 아이콘을 atlas에 등록한다.
+bool RegisterTitleBarIcons(VectorImageAtlas& icons) noexcept {
+    for (const StringView path : TitleBarIconPaths) {
+        if (!icons.Register(path, {reinterpret_cast<const uint8*>(TitleBarIconSvg.Data()),
+                                   TitleBarIconSvg.ByteCount()})) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 제목 레이블을 묶어 만드는 창 집합 factory다(제품과 같은 MakeStyledLabel 경로).
+UiWindowSet::TitleFactory BoundTitles(Allocator& allocator,
+                                      const SharedPtr<TextShaper>& shaper) noexcept {
+    return UiWindowSet::TitleFactory::CreateLambda(
+        [&allocator, shaper](const Text& text, const FontStyle& style) noexcept {
+            return MakeStyledLabel(allocator, shaper, text, style);
+        });
 }
 
 } // namespace
@@ -189,15 +315,15 @@ TEST(UiWindowHost_TextContextProviderReachesEveryWindow) {
     auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
     auto first = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto second = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    auto firstNative = UniquePtr<FakeTextWindow>::TryMake(allocator);
-    auto secondNative = UniquePtr<FakeTextWindow>::TryMake(allocator);
+    auto firstNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    auto secondNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
     REQUIRE(shaper && first && second && firstNative && secondNative);
     REQUIRE(first.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
     REQUIRE(second.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
 
     // 이미 있는 창에 건다.
     auto firstWindow = windows.Add(UniquePtr<platform::Window>(Move(firstNative.Value())),
-                                   first.Value(), "First");
+                                   first.Value(), Invariant("First"));
     REQUIRE(firstWindow);
     windows.SetTextContextProvider(&provider);
     REQUIRE(windows.Step());
@@ -205,7 +331,7 @@ TEST(UiWindowHost_TextContextProviderReachesEveryWindow) {
 
     // 나중에 더한 창도 같은 공급자를 받는다.
     auto secondWindow = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
-                                    second.Value(), "Second");
+                                    second.Value(), Invariant("Second"));
     REQUIRE(secondWindow);
     REQUIRE(windows.Step());
     CHECK(second.Value()->GetText() == StringView(GreetingGerman));
@@ -215,6 +341,186 @@ TEST(UiWindowHost_TextContextProviderReachesEveryWindow) {
     REQUIRE(windows.Step());
     CHECK(first.Value()->GetText() == StringView(GreetingSource));
     CHECK(second.Value()->GetText() == StringView(GreetingSource));
+}
+
+TEST(UiWindowHost_WindowTitleFollowsTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    UiWindowSet windows(allocator, renderer, {}, icons, BoundTitles(allocator, shaper.Value()));
+    windows.SetTextContextProvider(&provider);
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto native =
+        UniquePtr<FakeTextWindow>::TryMake(allocator, allocator, platform::WindowFrame::Custom);
+    REQUIRE(content && native && RegisterTitleBarIcons(icons));
+    FakeTextWindow& fake = *native.Value();
+    auto added =
+        windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.Value(), Greeting());
+    REQUIRE(added);
+    CHECK(added.Value()->Title().IsIdentical(Greeting()));
+
+    // 첫 Step이 OS 제목을 그 창의 언어로 넘기고, 직접 그린 제목 막대에도 같은 글자가 있다.
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == StringView(GreetingSource));
+    CHECK(fake.titleSets == 1);
+    Element& root = *added.Value()->App().GetRoot();
+    CHECK(ContainsLabelText(root, GreetingSource));
+    // 같은 revision이면 다시 넘기지 않는다.
+    REQUIRE(windows.Step());
+    CHECK(fake.titleSets == 1);
+
+    // 언어를 바꾸면 OS 제목과 제목 막대 레이블이 함께 바뀐다.
+    provider.Set(GermanContext());
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == StringView(GreetingGerman));
+    CHECK(fake.titleSets == 2);
+    CHECK(ContainsLabelText(root, GreetingGerman));
+    CHECK(!ContainsLabelText(root, GreetingSource));
+    // 창 단추 툴팁도 묶인 레이블이다(열 때 만든다 — 그 언어로 다시 풀린다).
+    WindowTitleBar* bar = FindTitleBar(root);
+    REQUIRE(bar != nullptr);
+    auto tip = bar->ControlButton(WindowButtonRole::Close)->MakeToolTip();
+    REQUIRE(tip && tip.Value());
+    TextLabel* tipLabel = FindLabel(*tip.Value());
+    REQUIRE(tipLabel != nullptr);
+    REQUIRE(tipLabel->RefreshText(GermanContext()));
+    CHECK(tipLabel->GetText() == StringView(CloseToolTipGerman));
+
+    // 최소화한 창도 OS 제목을 맞춘다(작업 표시줄 제목 — 배치는 건너뛴다).
+    fake.minimized = true;
+    provider.Set(TextContextSnapshot::Source());
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == StringView(GreetingSource));
+    CHECK(fake.titleSets == 3);
+    // 다시 보이면 제목 막대 레이블도 원문이다.
+    fake.minimized = false;
+    REQUIRE(windows.Step());
+    CHECK(fake.titleSets == 3);
+    CHECK(ContainsLabelText(root, GreetingSource));
+}
+
+TEST(UiWindowHost_InvalidWindowTitleLeavesTheOsTitle) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    UiWindowSet windows(allocator, renderer, {}, icons, BoundTitles(allocator, shaper.Value()));
+    windows.SetTextContextProvider(&provider);
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto native =
+        UniquePtr<FakeTextWindow>::TryMake(allocator, allocator, platform::WindowFrame::Custom);
+    REQUIRE(content && native && RegisterTitleBarIcons(icons));
+    FakeTextWindow& fake = *native.Value();
+    auto added =
+        windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.Value(), Text());
+    REQUIRE(added);
+    REQUIRE(windows.Step());
+    provider.Set(GermanContext());
+    REQUIRE(windows.Step());
+    // 무효 제목은 OS 제목을 건드리지 않고 제목 막대에도 제목 레이블이 없다(내용과 창 단추에는
+    // 레이블이 없다).
+    CHECK(fake.titleSets == 0);
+    Element& root = *added.Value()->App().GetRoot();
+    CHECK(FindTitleBar(root) != nullptr);
+    CHECK(CountLabels(root) == 0);
+}
+
+TEST(UiWindowHost_WindowTitleFailureRetriesOnTheNextLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetTextContextProvider(&provider);
+    auto firstContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto secondContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto failing = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    auto unsupported = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(firstContent && secondContent && failing && unsupported);
+    FakeTextWindow& failingFake = *failing.Value();
+    FakeTextWindow& unsupportedFake = *unsupported.Value();
+    failingFake.titleError = ErrorCode::DependencyFailed;
+    unsupportedFake.titleError = ErrorCode::Unsupported;
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(failing.Value())), firstContent.Value(),
+                        Greeting()));
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(unsupported.Value())),
+                        secondContent.Value(), Greeting()));
+
+    // OS 실패는 Error 로그만 남기고 Step은 이어진다. 같은 revision으로는 다시 넘기지 않는다.
+    REQUIRE(windows.Step());
+    REQUIRE(windows.Step());
+    CHECK(failingFake.titleSets == 1 && failingFake.title.IsEmpty());
+    CHECK(unsupportedFake.titleSets == 1);
+
+    // 다음 언어 전환에 다시 넘긴다. OS 제목이 없는 플랫폼(Unsupported)은 다시 넘기지 않는다.
+    failingFake.titleError = ErrorCode::None;
+    provider.Set(GermanContext());
+    REQUIRE(windows.Step());
+    CHECK(failingFake.titleSets == 2);
+    CHECK(failingFake.title.View() == StringView(GreetingGerman));
+    CHECK(unsupportedFake.titleSets == 1);
+}
+
+TEST(UiWindowHost_ModalWindowTitleFollowsTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    provider.Set(GermanContext());
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    UiWindowSet windows(allocator, renderer, {}, icons, BoundTitles(allocator, shaper.Value()));
+    windows.SetTextContextProvider(&provider);
+    // 모달 창 공장은 가짜 창을 만들고 만들 때의 제목을 남긴다.
+    String createdTitle(allocator);
+    FakeTextWindow* modalFake = nullptr;
+    windows.SetWindowFactory(UiWindowSet::WindowFactory::CreateLambda(
+        [&allocator, &createdTitle, &modalFake](
+            const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+            auto window = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator, desc.frame);
+            if (!window) {
+                return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+            }
+
+            if (auto copied = createdTitle.TryAssign(desc.title); !copied) {
+                return Result<UniquePtr<platform::Window>>::Failure(copied.Error());
+            }
+
+            modalFake = window.Value().Get();
+            return Result<UniquePtr<platform::Window>>::Success(
+                UniquePtr<platform::Window>(Move(window.Value())));
+        }));
+    auto ownerContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto modalContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(ownerContent && modalContent && native);
+    FakeTextWindow& ownerFake = *native.Value();
+    auto owner = windows.Add(UniquePtr<platform::Window>(Move(native.Value())),
+                             ownerContent.Value(), Invariant("Owner"));
+    REQUIRE(owner);
+    REQUIRE(windows.Step());
+    CHECK(ownerFake.titleSets == 1);
+
+    // OS 창은 owner 창의 언어로 푼 제목으로 만들고, 첫 Step은 같은 글자를 다시 넘기지 않는다.
+    auto opened = windows.AddModalWindow({.title = Greeting(), .size = {160, 100}},
+                                         modalContent.Value(), *owner.Value());
+    REQUIRE(opened && modalFake != nullptr);
+    CHECK(createdTitle.View() == StringView(GreetingGerman));
+    REQUIRE(windows.Step());
+    CHECK(modalFake->titleSets == 0);
+
+    // 열린 뒤 언어가 바뀌면 모달 창 제목도 다시 푼다. 번역하지 않는 owner 제목은 같은 글자라 다시
+    // 넘기지 않는다.
+    provider.Set(TextContextSnapshot::Source());
+    REQUIRE(windows.Step());
+    CHECK(modalFake->titleSets == 1);
+    CHECK(modalFake->title.View() == StringView(GreetingSource));
+    CHECK(ownerFake.titleSets == 1);
 }
 
 } // namespace window_text_context_tests_file

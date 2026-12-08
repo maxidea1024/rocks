@@ -152,6 +152,14 @@ struct AssetImportSourceStatus {
     ErrorCode error = ErrorCode::None;
 };
 
+// ImportStatus의 원본 검사 깊이다. Content는 크기·SHA-256을 기록과 비교하고(SourceChanged까지),
+// Presence는 파일이 있는지만 본다(바뀜을 보지 않는다 — 에디터 재임포트가 닫기 전에 원본이 있는지만
+// 확인할 때, Docs/Design/RocksStrata/23-AssetImport.ko.md STD51 개정 5).
+enum class AssetImportSourceCheck : uint8 {
+    Content,
+    Presence,
+};
+
 // asset-info --import 결과다(7.1절 18 A2f2b). 참조 기록(출력 패키지)이면 owner·ownerPath만 채운다.
 struct AssetImportStatus {
     explicit AssetImportStatus(Allocator& allocator) noexcept
@@ -527,7 +535,8 @@ public:
     // 임포트 상태를 out에 쓴다. 패키지를 열지 않는다(파일의 ImportRecord 칸만 부분 읽기 — 상태는
     // 디스크 기준이고 열린 패키지를 남기지 않는다). 잠금을 잡지 않는다. 대상 경로는 별칭으로도
     // 푼다(경고 AliasResolved). 원본마다 크기를 먼저 보고 같으면 고정 버퍼로 흘려 읽어 SHA-256을
-    // 비교한다. 원본의 상태(없음·바뀜·읽기 오류)는 실패가 아니라 out의 상태다.
+    // 비교한다(check가 Presence면 있는지만 본다 — 상태는 None·MissingSource·InvalidSource뿐).
+    // 원본의 상태(없음·바뀜·읽기 오류)는 실패가 아니라 out의 상태다.
     //
     // 오류(failure 진단): Initialize 전 InvalidArgument, 대상 텍스트 형식 InvalidPath /
     // InvalidArgument, 없음 NotFound(진단 None), 같은 경로 키 둘 DuplicatePath / AlreadyExists,
@@ -544,9 +553,10 @@ public:
     //           if (source.state == AssetDiagnosticCode::SourceChanged) { /* 재임포트 권장 */ }
     //       }
     //   }
-    Result<void> ImportStatus(StringView target, AssetImportStatus& out,
-                              Array<EditorWarning>* warnings = nullptr,
-                              AssetDiagnostic* failure = nullptr) noexcept;
+    Result<void>
+    ImportStatus(StringView target, AssetImportStatus& out,
+                 Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
+                 AssetImportSourceCheck check = AssetImportSourceCheck::Content) noexcept;
 
     // asset-fix-duplicate-id <path>: 같은 id 파일 둘 이상 가운데 path의 파일을 새 id로 다시 쓴다
     // (7.1절 17 A2e4b — EditorPackageSet::FixDuplicateId). 경로는 지금 이름이다(별칭으로 풀지

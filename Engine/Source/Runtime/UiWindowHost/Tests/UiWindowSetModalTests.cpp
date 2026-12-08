@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
@@ -293,7 +294,7 @@ struct ModalBench {
 
         primaryFake = native.Value().Get();
         auto added = windows.Add(UniquePtr<platform::Window>(Move(native.Value())),
-                                 primaryContent.root, "Primary");
+                                 primaryContent.root, Invariant("Primary"));
         if (!added) {
             return false;
         }
@@ -326,7 +327,7 @@ TEST(UiWindowHost_PendingMaterialUpdateRepaints) {
     // OS 다시 그리기 요청이 없는 창이다(기본 창은 매 프레임 요청한다).
     native.Value()->alwaysRepaint = false;
     REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
-                              "Plain"));
+                              Invariant("Plain")));
     // 첫 프레임들(배치·크기 맞춤)이 끝나 그리기가 멈출 때까지 돈다(프레임 수로 — 시간 대기 없음).
     constexpr uint32 SettleFrames = 8;
     uint64 drawn = bench.renderer.Statistics().drawCalls;
@@ -370,7 +371,7 @@ TEST(UiWindowHost_MaterialTimePerFrame) {
     auto root = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(native && root);
     REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
-                              "Second"));
+                              Invariant("Second")));
     now = 1001.5;
     const uint64 drawn = bench.renderer.Statistics().drawCalls;
     REQUIRE(bench.Step());
@@ -378,8 +379,7 @@ TEST(UiWindowHost_MaterialTimePerFrame) {
     CHECK(bench.renderer.Statistics().drawCalls == drawn + 1);
     CHECK(bench.renderer.LastMaterialTime().time == 1.5f);
     CHECK(bench.renderer.LastMaterialTime().realTime == 1.5f);
-    CHECK(bench.renderer.LastMaterialTime().deltaTime ==
-          static_cast<float>(MaxFrameDeltaSeconds));
+    CHECK(bench.renderer.LastMaterialTime().deltaTime == static_cast<float>(MaxFrameDeltaSeconds));
     now = 1001.5625;
     REQUIRE(bench.Step());
     CHECK(bench.renderer.LastMaterialTime().time == 1.5625f);
@@ -419,7 +419,8 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     // 그리고 보인다. owner 초점은 풀린다(기억한다).
     ModalContent first;
     REQUIRE(first.Build(bench.allocator));
-    auto opened = bench.windows.AddModalWindow({.title = "First"}, first.root, *bench.primary);
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("First")}, first.root, *bench.primary);
     REQUIRE(opened);
     REQUIRE(bench.made.Size() == 1);
     FakeModalWindow& firstFake = *bench.made[0];
@@ -465,7 +466,7 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     REQUIRE(second.Build(bench.allocator));
     int closeRequests = 0;
     auto stacked =
-        bench.windows.AddModalWindow({.title = "Second",
+        bench.windows.AddModalWindow({.title = Invariant("Second"),
                                       .size = {200, 120},
                                       .onCloseRequested = Delegate<void()>::CreateLambda(
                                           [&closeRequests]() noexcept { ++closeRequests; })},
@@ -516,8 +517,9 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     ModalWindowId id = 0;
     ModalBench* b = &bench;
     bench.primaryContent.onClick = Delegate<void()>::CreateLambda([b, &dialog, &id]() noexcept {
-        auto opened = OpenModalWindow(*b->primaryContent.button,
-                                      {.title = "Quit?", .size = {160, 100}}, dialog.root);
+        auto opened =
+            OpenModalWindow(*b->primaryContent.button,
+                            {.title = Invariant("Quit?"), .size = {160, 100}}, dialog.root);
         id = opened ? opened.Value() : 0;
     });
     REQUIRE(bench.primaryFake->Click(10, 10));
@@ -541,7 +543,7 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     REQUIRE(closing.Build(bench.allocator));
     ModalWindowId closingId = 0;
     auto made = bench.windows.AddModalWindow(
-        {.title = "Close",
+        {.title = Invariant("Close"),
          .size = {100, 60},
          .onCloseRequested = Delegate<void()>::CreateLambda(
              [b, &closingId]() noexcept { CHECK(b->windows.CloseModalWindow(closingId)); })},
@@ -558,7 +560,7 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     REQUIRE(wide.Build(bench.allocator, {500, 20}));
     int32 clampedRemoved = 0;
     auto clamped =
-        bench.windows.AddModalWindow({.title = "Clamp",
+        bench.windows.AddModalWindow({.title = Invariant("Clamp"),
                                       .minSize = {120, 80},
                                       .maxSize = {300, 0},
                                       .onRemoved = Delegate<void()>::CreateLambda(
@@ -576,7 +578,8 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     // 원하는 크기가 0인 내용은 첫 크기로 보인다(숨은 채 owner만 막지 않는다).
     auto empty = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(empty);
-    auto shown = bench.windows.AddModalWindow({.title = "Empty"}, empty.Value(), *bench.primary);
+    auto shown =
+        bench.windows.AddModalWindow({.title = Invariant("Empty")}, empty.Value(), *bench.primary);
     REQUIRE(shown);
     FakeModalWindow& emptyFake = *bench.made[bench.made.Size() - 1];
     REQUIRE(bench.Settle());
@@ -587,15 +590,16 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     ModalContent failed;
     REQUIRE(failed.Build(bench.allocator));
     bench.failNext = true;
-    CHECK(bench.windows.AddModalWindow({.title = "Fail"}, failed.root, *bench.primary).Error() ==
-          ErrorCode::DependencyFailed);
+    CHECK(bench.windows.AddModalWindow({.title = Invariant("Fail")}, failed.root, *bench.primary)
+              .Error() == ErrorCode::DependencyFailed);
     CHECK(bench.windows
-              .AddModalWindow({.title = "Huge", .size = {1e9f, 10}}, failed.root, *bench.primary)
+              .AddModalWindow({.title = Invariant("Huge"), .size = {1e9f, 10}}, failed.root,
+                              *bench.primary)
               .Error() == ErrorCode::InvalidArgument);
     auto parent = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(parent && parent.Value()->TryAddChild(failed.root));
-    CHECK(bench.windows.AddModalWindow({.title = "Parent"}, failed.root, *bench.primary).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(bench.windows.AddModalWindow({.title = Invariant("Parent")}, failed.root, *bench.primary)
+              .Error() == ErrorCode::InvalidArgument);
     // owner(비주 창)를 빼면 그 모달이 먼저 빠진다(OS가 owned 창을 함께 부순다).
     ModalContent ownerContent;
     REQUIRE(ownerContent.Build(bench.allocator));
@@ -603,13 +607,13 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
                                                            platform::WindowFrame::System);
     REQUIRE(ownerNative);
     auto ownerWindow = bench.windows.Add(UniquePtr<platform::Window>(Move(ownerNative.Value())),
-                                         ownerContent.root, "Owner");
+                                         ownerContent.root, Invariant("Owner"));
     REQUIRE(ownerWindow);
     ModalContent owned;
     REQUIRE(owned.Build(bench.allocator));
     int32 ownedRemoved = 0;
     auto ownedId =
-        bench.windows.AddModalWindow({.title = "Owned",
+        bench.windows.AddModalWindow({.title = Invariant("Owned"),
                                       .size = {100, 60},
                                       .onRemoved = Delegate<void()>::CreateLambda(
                                           [&ownedRemoved]() noexcept { ++ownedRemoved; })},
@@ -634,8 +638,8 @@ TEST(UiWindowHost_ModalWindowFlashesCustomTitleBar) {
     REQUIRE(bench.Build());
     ModalContent content;
     REQUIRE(content.Build(bench.allocator));
-    auto opened = bench.windows.AddModalWindow({.title = "Flash", .size = {200, 120}}, content.root,
-                                               *bench.primary);
+    auto opened = bench.windows.AddModalWindow({.title = Invariant("Flash"), .size = {200, 120}},
+                                               content.root, *bench.primary);
     REQUIRE(opened);
     REQUIRE(bench.Step());
     UiWindow* modal = bench.windows.FindModalWindow(opened.Value());
@@ -662,22 +666,23 @@ TEST(UiWindowHost_ModalWindowServiceOpensFromElements) {
     // 창 요소에서 서비스로 연다(owner는 그 요소의 창).
     ModalContent content;
     REQUIRE(content.Build(bench.allocator));
-    auto opened = OpenModalWindow(*bench.primaryContent.button,
-                                  {.title = "Service", .size = {180, 100}}, content.root);
+    auto opened =
+        OpenModalWindow(*bench.primaryContent.button,
+                        {.title = Invariant("Service"), .size = {180, 100}}, content.root);
     REQUIRE(opened);
     CHECK(bench.lastDesc.owner == bench.primaryFake);
     REQUIRE(bench.Step());
     CHECK(bench.windows.ActiveModalWindow() == bench.windows.FindModalWindow(opened.Value()));
     // 이미 창에 있는 내용(다른 창의 루트)은 InvalidArgument다.
-    CHECK(OpenModalWindow(*bench.primaryContent.button, {.title = "Again"}, content.root).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(OpenModalWindow(*bench.primaryContent.button, {.title = Invariant("Again")}, content.root)
+              .Error() == ErrorCode::InvalidArgument);
     REQUIRE(CloseModalWindow(*content.button, opened.Value()));
     REQUIRE(bench.Step());
     CHECK(bench.windows.ActiveModalWindow() == nullptr);
     // 창 밖 요소는 서비스가 없다(NotReady).
     ModalContent loose;
     REQUIRE(loose.Build(bench.allocator));
-    CHECK(OpenModalWindow(*loose.button, {.title = "Loose"}, loose.root).Error() ==
+    CHECK(OpenModalWindow(*loose.button, {.title = Invariant("Loose")}, loose.root).Error() ==
           ErrorCode::NotReady);
     CHECK(CloseModalWindow(*loose.button, opened.Value()).Error() == ErrorCode::NotReady);
 }

@@ -4,6 +4,8 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <PlatformWindow/Window.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/DrawBatch.h>
@@ -63,6 +65,11 @@ public:
         return content_;
     }
 
+    // 창 제목이다(UiWindowSet::Add — 무효면 OS 제목을 건드리지 않는다).
+    const Text& Title() const noexcept {
+        return title_;
+    }
+
     // 집합의 첫 창(주 창)이다. 주 창이 닫히면 UiWindowSet::Run이 끝난다.
     bool IsPrimary() const noexcept {
         return primary_;
@@ -92,6 +99,14 @@ private:
     uint64 presentedIconsRevision_ = 0;
     bool presented_ = false;
     bool primary_ = false;
+    // 창 제목과 그것을 마지막으로 푼 호스트 문맥 revision이다(다르면 Step이 다시 풀어 OS에 넘긴다 —
+    // Docs/Design/Localization 9.2b절 LZ2b5). 마지막으로 OS에 넘긴 글자와 같으면 다시 넘기지 않는다
+    // (모달 창은 만들 때의 제목으로 미리 채운다). 플랫폼이 OS 제목이 없다고 답하면(Unsupported)
+    // 다시 넘기지 않는다.
+    Text title_;
+    uint64 titleRevision_ = NotAppliedTextRevision;
+    String shownTitle_;
+    bool titleUnsupported_ = false;
     // 집합 안 자리다(UiWindowSet::Remove).
     SlotHandle slot_{};
     // 창에 마지막으로 게시한 영역 지도다(바뀐 때만 다시 게시한다).

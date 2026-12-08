@@ -19,8 +19,8 @@ namespace rocks {
 struct ComponentAssetReady;
 
 // 본으로 변형하는 메시 컴포넌트의 기반이다(UE USkinnedMeshComponent — Docs/Design/EngineRuntime
-// 38장). 메시 참조는 SoftObjectRef<SkinnedAsset>다. 이 단계(CM7a)는 영속 데이터와 setter다. 메시
-// 로드·pose·LOD·skinning·leader pose는 CM7b–c3이 붙이고, 렌더 proxy는 RS12다.
+// 38장). 메시 참조는 SoftObjectRef<SkinnedAsset>다. 영속 데이터·setter(CM7a), 메시 로드(CM7b),
+// pose·소켓·숨김(CM7c1), LOD·skinning·morph 자리(CM7c2), leader pose(CM7c3)다. 렌더 proxy는 RS12다.
 //
 // 규약: setter는 값 검증 실패면 InvalidArgument이고 값을 바꾸지 않는다. Mobility는 보지 않는다(UE
 // SetSkinnedAsset에 AreDynamicDataChangesAllowed가 없다). 바뀌면 Render 다시 보내기를 표시한다.
@@ -206,22 +206,63 @@ public:
 
     // --- 본 숨기기(38.6절 — UE HideBone·UnHideBone) ---
 
-    // 메시 본 bone을 숨긴다(자손은 HiddenByParent). 오류: 사본 없음, 메시 본 범위 밖(가상 본 포함 —
+    // 메시 본 bone을 숨긴다(자손은 HiddenByParent). follower면 아무것도 하지 않고 성공한다(Warning
+    // 한 번 — 숨김은 leader를 따른다, UE). 오류: 사본 없음, 메시 본 범위 밖(가상 본 포함 —
     // InvalidArgument).
     Result<void> HideBone(uint32 bone) noexcept;
 
-    // 숨김을 푼다(숨은 부모 아래면 HiddenByParent로 남는다). 오류: HideBone과 같다.
+    // 숨김을 푼다(숨은 부모 아래면 HiddenByParent로 남는다). follower·오류는 HideBone과 같다.
     Result<void> UnHideBone(uint32 bone) noexcept;
 
-    // 본이 Visible이 아닌지다(범위 밖이면 거짓 — UE IsBoneHidden).
+    // 본이 Visible이 아닌지다(범위 밖이면 거짓 — UE IsBoneHidden). follower면 본 표로 leader에게
+    // 묻는다(표 밖이면 거짓).
     bool IsBoneHidden(uint32 bone) const noexcept;
 
     bool IsBoneHiddenByName(Name bone) const noexcept;
 
-    // 메시 본 수 길이의 보이기 상태다(사본이 없으면 빈다 — skinning이 읽는다). 숨김은 사본을
-    // 놓아도 남고, 다시 넣을 때 메시 본 수가 같으면 그대로 쓴다(UE).
+    // 메시 본 수 길이의 보이기 상태다(사본이 없으면 빈다 — skinning이 읽는다). follower면 leader
+    // 상태를 본 표로 옮긴 값이다(표 밖 본은 부모를 따른다). 자기 숨김은 사본을 놓아도 남고, 다시
+    // 넣을 때 메시 본 수가 같으면 그대로 쓴다(UE).
     Span<const BoneVisibility> BoneVisibilityStates() const noexcept {
-        return loaded_ ? boneVisibility_.View() : Span<const BoneVisibility>{};
+        if (!loaded_) {
+            return {};
+        }
+
+        return leader_.IsNull() ? boneVisibility_.View() : followerVisibility_.View();
+    }
+
+    // --- leader pose(38.8절 — UE SetLeaderPoseComponent) ---
+
+    // leader의 pose를 따른다(null이면 끊는다). leader가 follower면 그 leader에 붙는다(가장 위
+    // leader). 이 컴포넌트의 follower는 새 leader로 옮긴다. leader Tick이 이 Tick의 선행이 된다.
+    // 같은 leader·forceUpdate 거짓이면 아무것도 하지 않는다. followerShouldTickPose는 follower도
+    // 자기 pose Tick을 돌리는지다(CM7e가 읽는다). 오류: World 밖, leader가 이 World의 skinned
+    // 메시가 아님·자기 자신·고리(InvalidArgument — 상태 그대로), leader 목록 할당 실패.
+    //
+    // 사용 예(몸 메시를 따르는 옷 메시):
+    //   world.With<SkeletalMeshComponent>(cloth, [&](SkeletalMeshComponent& c) noexcept {
+    //       return c.SetLeaderPoseComponent(body);
+    //   });
+    Result<void> SetLeaderPoseComponent(ObjectHandle leader, bool forceUpdate = false,
+                                        bool followerShouldTickPose = false) noexcept;
+
+    ObjectHandle LeaderPoseComponent() const noexcept {
+        return leader_;
+    }
+
+    // 이 컴포넌트를 따르는 컴포넌트다(사라진 항목은 다음 변경 때 정리된다).
+    Span<const ObjectHandle> FollowerPoseComponents() const noexcept {
+        return followers_.View();
+    }
+
+    bool FollowerShouldTickPose() const noexcept {
+        return followerShouldTickPose_;
+    }
+
+    // 본 → leader 본 번호 표다(본 수 길이, 없는 본은 −1 — UE LeaderBoneMap). follower가 아니면
+    // 빈다.
+    Span<const int32> LeaderBoneMap() const noexcept {
+        return leaderBoneMap_.View();
     }
 
     // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
@@ -493,6 +534,10 @@ public:
 
     // 렌더 값 없음 표지다.
     static constexpr int32 NoRenderLod = -1;
+    // leader LOD 없음 표지다(UE INDEX_NONE).
+    static constexpr int32 NoLeaderLod = -1;
+    // 가장 위 leader를 찾는 걸음 상한이다(follower는 늘 가장 위 leader에 붙어 보통 한 걸음이다).
+    static constexpr uint32 MaxLeaderPoseChain = 8;
     // 바뀐 뒤 Tick이 skinning을 다시 계산하는 횟수다(바뀐 프레임 + 다음 프레임에 이전을 맞춘다).
     static constexpr uint8 SkinningRefreshesPerChange = 2;
 
@@ -548,6 +593,36 @@ private:
     void RemapMorphWeights(int32 fromLod) noexcept;
     // 부착 부모가 skinned 메시면 그 예측 LOD, 아니면 −1이다.
     int32 AttachParentPredictedLod() const noexcept;
+    // UE UpdateLODStatus_Internal이다: follower는 leader가 부를 때(requestedByLeader)만 고르고,
+    // 고른 뒤 follower마다 그 값으로 다시 고르게 한다(결과를 OR).
+    bool UpdateLodStatusInternal(int32 leaderLod, bool requestedByLeader) noexcept;
+
+    // leader pose 도우미(SkinnedMeshLeaderPose.cpp)다.
+    // 가장 위 leader를 찾는다. 오류: 자기 자신·고리·skinned 메시가 아님(InvalidArgument).
+    Result<ObjectHandle> FindTopLeader(ObjectHandle leader) const noexcept;
+    // follower 목록에 더한다(있으면 그대로, 사라진 항목은 정리). 오류: 할당 실패.
+    Result<void> AddFollower(ObjectHandle follower) noexcept;
+    void RemoveFollower(ObjectHandle follower) noexcept;
+    // leader_를 바꾼 뒤 Tick 간선·본 표·pose·LOD·skinning·bounds를 맞춘다.
+    void ApplyLeaderChange() noexcept;
+    // leader로 본 표를 다시 만들고 pose·LOD를 따른다.
+    void SyncWithLeader(const SkinnedMeshComponent& leader) noexcept;
+    // leader_를 빌려 SyncWithLeader를 부른다. leader가 사라졌으면 끊고(Warning) 거짓이다.
+    bool SyncWithLeaderHandle() noexcept;
+    // leader 바뀜 뒤 물리 상태를 다시 만든다(실패는 Warning — UE RecreatePhysicsState).
+    void RecreateLeaderPhysics() noexcept;
+    // 본 표와 follower visibility 배열을 다시 만든다(같은 공유 값이면 항등, 아니면 이름).
+    void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
+    // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).
+    void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
+    // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
+    void RefreshFollowerPose() noexcept;
+    // leader 연결을 끊고 참조 pose·자기 숨김·자기 LOD로 돌아간다(vanished면 Warning).
+    void DetachFromLeader(bool vanished) noexcept;
+    // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).
+    void ReleaseLeaderLinks() noexcept;
+    // follower의 leader bounds 갈래(UE CalcMeshBound — 38.8절)면 out에 쓰고 참이다(boundsScale 전).
+    bool TryLeaderBounds(const Transform& world, ComponentBounds& out) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
     SoftObjectRef<SkinnedAsset> skinnedAsset_;
@@ -663,6 +738,14 @@ private:
     ROCKS_NATIVE() uint8 skinningRefreshes_ = 0;
     // 예측 LOD morph 가중치다.
     ROCKS_NATIVE() Array<float> morphWeights_;
+    // leader pose(38.8절): leader(가장 위), 이 컴포넌트를 따르는 것, 본 → leader 본 표, leader
+    // 숨김을 옮긴 보이기 상태(메시 본 수), follower pose Tick 여부, follower 숨김 Warning 표지다.
+    ROCKS_NATIVE() ObjectHandle leader_;
+    ROCKS_NATIVE() Array<ObjectHandle> followers_;
+    ROCKS_NATIVE() Array<int32> leaderBoneMap_;
+    ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
+    ROCKS_NATIVE() bool followerShouldTickPose_ = false;
+    ROCKS_NATIVE() bool followerHideWarned_ = false;
 };
 
 } // namespace rocks

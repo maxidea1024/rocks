@@ -1,3 +1,4 @@
+#include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Actions/AssetBrowserActions.h"
 #include "../Private/Model/AssetBrowserModel.h"
@@ -15,7 +16,8 @@
 // 바꾸기· 점유 실패 알림, 여러 개 복제(고를 경로·기록 하나·하나면 이름 편집), 삭제 확인
 // 취소·Delete·참조되면 Force만·고른 것끼리 참조는 Delete로 지워짐(참조자 먼저 순서), 편집 버리기 한
 // 번 묻기·아니오면 취소, 중간 실패에서 멈춤, undo·redo 고를 경로와 편집 버리기, 실패 갈래, 수명
-// 표지가 죽은 뒤 답한 콜백 무시를 본다.
+// 표지가 죽은 뒤 답한 콜백 무시를 본다. 임포트 단계(23장 23.3절 5): 되돌리기 문구는 만든 패키지
+// 이름("Undo Import 'Rock'"·여러 출력이면 개수), undo는 고를 것 없음, redo는 만든 패키지를 고른다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -464,6 +466,40 @@ TEST(AssetBrowserActions_MoveTo) {
     REQUIRE(fixture.prompter.failures.Size() == failures + 1);
     CHECK(fixture.prompter.failures.Last() == AssetBrowserFailureKind::Occupied &&
           fixture.prompter.failurePaths.Last().View() == "/Game/Base1");
+}
+
+TEST(AssetBrowserActions_ImportHistory) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    editor_import_test::ImportSessionScene fixture(env, "actions-import", "actions-import-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    FakePrompter prompter(env.allocator);
+    AssetBrowserActions actions(env.allocator, scene.session, prompter);
+    DoneProbe done(env.allocator);
+    const editor::AssetOperationHistory& history = scene.session.History();
+    AssetOperationReport report(env.allocator);
+
+    REQUIRE(fixture.PutSource("Rock.trock", "value=1\n"));
+    const String rock = fixture.SourcePath("Rock.trock");
+    REQUIRE(scene.session.Import(rock.View(), "/Game/Rock", report));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Import 'Rock'"));
+
+    // undo는 만든 패키지를 지운다(고를 것 없음), redo는 그것을 고른다.
+    REQUIRE(actions.Undo(done.Callback()));
+    CHECK(done.changed && done.select.IsEmpty() && scene.Entry("/Game/Rock") == nullptr);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekRedo(), false),
+                  "Redo Import 'Rock'"));
+    REQUIRE(actions.Redo(done.Callback()));
+    CHECK(done.Selected(0, "/Game/Rock") && scene.Entry("/Game/Rock") != nullptr);
+
+    // 추가 출력이 있으면 만든 패키지 수다.
+    REQUIRE(fixture.PutSource("Cliff.trock", "value=1\noutputs=extra\n"));
+    const String cliff = fixture.SourcePath("Cliff.trock");
+    REQUIRE(scene.session.Import(cliff.View(), "/Game/Cliff", report));
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Import 2 Items"));
 }
 
 } // namespace asset_browser_actions_tests_file
