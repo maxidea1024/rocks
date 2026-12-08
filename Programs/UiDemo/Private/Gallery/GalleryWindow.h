@@ -9,6 +9,7 @@
 #include "GameUi/GameUiPage.h"
 #include "Lists/ListsPage.h"
 #include "RichText/GalleryRichTextSamples.h"
+#include "WebImages/PresenterWebImageLoader.h"
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
 
@@ -114,6 +115,11 @@ public:
     // 웹 이미지 결과를 화면에 올린다(프레임마다 — 원격 이미지 presenter가 없으면 거짓). 올린
     // 것이 있으면 참(다시 그린다).
     bool PumpRemoteImages() noexcept;
+    // 갤러리 견본 문맥이다(창 밖 견본 페이지를 만드는 self-test 접근자 — 16.12절 295).
+    GalleryContext& Context() noexcept {
+        return context_;
+    }
+
     // Web Images 탭 견본이다(self-test 접근자).
     WebImagesPage* WebImages() const noexcept {
         return webImages_.Get();
@@ -165,6 +171,8 @@ private:
     // Game UI 탭의 Widget 층 호스트다(39.3.1절 — 탭 내용보다 먼저 만들고 나중에 부순다).
     UniquePtr<GalleryWidgetHost> widgetHost_;
     WidgetsPage widgets_{};
+    // Web Images 탭의 이미지 경계다(공유 presenter — 페이지보다 먼저 만들고 나중에 부순다).
+    UniquePtr<PresenterWebImageLoader> webImageLoader_;
     SharedPtr<WebImagesPage> webImages_;
     ListsPage lists_{};
     StringView remoteCaption_;
