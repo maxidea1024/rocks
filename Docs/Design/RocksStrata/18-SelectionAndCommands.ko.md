@@ -8,7 +8,7 @@
 
 15장(값 Transaction)과 17장(구조 변경)의 기록부 위에 얹는다.
 
-상태: 개정 2(2026-12-08 — 교차 검증 반영, 18.10절).
+상태: 개정 3(2026-12-08 — ST4d1 리뷰 반영, 18.7절).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/TypedElementRuntime/Public/Elements/Framework/TypedElementSelectionSet.h` — 선택 집합이다.
@@ -304,9 +304,15 @@ struct CommandResult {
 **`TransactionEvent` 추가**
 - 새 필드 `contentChanged`, 새 종류 `StepRecorded`·`Unrecorded`.
 - `StepRecorded`: `RecordStructural`이 `ChangesContent` 단계를 더할 때 낸다. `contentChanged`는 참이다.
+  - 진입점이 돌아가기 전에 내므로, 이 통지 동안에는 `Begin`·`End`·`Cancel`·구조 진입이 `Busy`다. 구독자가 방금 기록한 변경을 되돌려 진입점이 거짓 성공을 내지 않게 하기 위해서다.
 - `Unrecorded`: 구조 진입점이 열린 Transaction 없이 World를 바꿀 때 낸다. 기록부의 `NoteUnrecorded()`를 부른다. `contentChanged`는 참이다.
+  - 기록이 실패해 진입점이 변경을 되돌린 경우에도 낸다. 되돌리기가 실패했거나 hook이 World를 바꿨을 수 있기 때문이다.
 - `UndoApplied`·`RedoApplied`·`Canceled`: 단계마다 본다. `ChangesContent` 단계 중 바꾼 것이 있으면(`AppendChanged` > 0) 참이다.
+  - 값 쓰기는 넣지 않는다. 대상 없는 통지가 Registry를 나눠 쓰는 모든 문서의 revision을 올리지 않게, 값 쓰기는 문서가 `OnUndoApplied`에서 자기 대상만 세어 올린다.
 - `Finalized`: 거짓이다. 값과 구조 변경은 이미 앞에서 알렸다.
+  - 예외: `Cancel`이 구조 단계를 되돌리지 못해 Transaction을 남길 때의 `Finalized`는 `Cancel`의 적용 결과를 싣는다(바꾼 내용 단계가 있으면 참).
+
+**적용 중 구조 진입** — 구조 진입 검사는 적용 중(`applying`·Registry undo 적용)을 열린 Transaction 유무보다 먼저 보고 `Busy`를 낸다. 적용 도중 hook·구독자가 부른 진입점이 "Transaction 없음"으로 받아 기록 없이 World를 바꾸지 않게 하기 위해서다.
 
 **선택 단계 합치기** — `TransactionHistory::LastOpenStep()`을 더한다. 열린 Transaction의 마지막 단계가 구조 단계면 그것을 돌려준다. 값 단계가 뒤에 있으면 null이다.
 
@@ -409,5 +415,6 @@ struct CommandResult {
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2026-12-08 | ST4d1 리뷰 반영(18.7절): `StepRecorded` 통지 중 Busy, 기록 실패 뒤 `Unrecorded`, 적용 통지에서 값 쓰기 제외, `Finalized` 예외, 적용 중 구조 진입 Busy |
 | 2 | 2026-12-08 | 교차 검증 반영(18.10절): revision 원천(기록 시점·기록 없는 구조 진입·한계), 편집 가능 판정(ReadOnly·EnableIf·canEdit·하위 경로), 범위 규칙 6, 중첩 범위 취소, 선택 Busy·구조 진입 중 금지·`TouchesObjects`, `DestroyObjects` 규칙, 검증 순서(revision 마지막) |
 | 1 | 2026-12-08 | 초안 |
