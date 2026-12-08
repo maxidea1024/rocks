@@ -372,13 +372,14 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
         (void)ResetPoseState();
     }
 
-    // 예측 LOD 0에서 다시 고르고(UE PredictedLODLevel = 0 뒤 UpdateLODStatus), 이력은 이전 = 현재,
-    // morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
+    // 예측 LOD 0에서 다시 고르고(UE PredictedLODLevel = 0 뒤 UpdateLODStatus), 이력은 비우고(옛
+    // 메시 행렬을 남기지 않는다), morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
     predictedLod_ = 0;
-    skinningHistory_.InvalidatePrevious();
+    skinningHistory_.Clear();
     hasSkinningFrame_ = false;
+    morphWeights_.Clear();
     (void)UpdateLodStatus();
-    ResetMorphWeights();
+    RemapMorphWeights(-1);
     MarkSkinningDirty();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
@@ -486,7 +487,7 @@ bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
         return false;
     }
 
-    ResetMorphWeights();
+    RemapMorphWeights(old);
     MarkSkinningDirty();
     return true;
 }
@@ -519,26 +520,51 @@ float SkinnedMeshComponent::MaxMorphBlendWeight() noexcept {
     return skinned_mesh_settings::MorphTargetMaxBlendWeightVar.Get();
 }
 
-void SkinnedMeshComponent::ResetMorphWeights() noexcept {
-    morphWeights_.Clear();
+void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
     const int32 count = NumLods();
     if (count == 0) {
+        morphWeights_.Clear();
         return;
     }
 
-    const usize targets =
+    // 지금 가중치가 fromLod 순서일 때만 옮긴다(아니면 모두 0 — 메시 교체).
+    const Span<const SkinnedMorphTarget> to =
         loaded_->lods[static_cast<usize>(ClampLodIndex(predictedLod_, 0, count - 1))]
-            .morphTargets.Size();
-    if (auto resized = morphWeights_.TryResize(targets); !resized) {
+            .morphTargets.View();
+    Span<const SkinnedMorphTarget> from;
+    if (fromLod >= 0 && fromLod < count) {
+        const Span<const SkinnedMorphTarget> candidate =
+            loaded_->lods[static_cast<usize>(fromLod)].morphTargets.View();
+        if (candidate.Size() == morphWeights_.Size()) {
+            from = candidate;
+        }
+    }
+
+    Array<float> next(morphWeights_.GetAllocator());
+    if (auto resized = next.TryResize(to.Size()); !resized) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Asset} morph weights could not be allocated: {Error}",
                      skinnedAsset_.asset, ErrorCodeName(resized.Error()));
+        morphWeights_.Clear();
         return;
     }
 
-    for (float& weight : morphWeights_) {
-        weight = 0.0f;
+    // 같은 이름 target의 값을 옮긴다(UE 가중치는 메시 단위라 LOD가 바뀌어도 남는다).
+    for (usize index = 0; index < to.Size(); ++index) {
+        next[index] = 0.0f;
+        if (to[index].name.IsNone()) {
+            continue;
+        }
+
+        for (usize source = 0; source < from.Size(); ++source) {
+            if (from[source].name == to[index].name) {
+                next[index] = morphWeights_[source];
+                break;
+            }
+        }
     }
+
+    morphWeights_ = Move(next);
 }
 
 Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
@@ -555,12 +581,13 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     const bool sameFrame = hasSkinningFrame_ && frame == skinningFrame_ &&
                            layout == skinningLayout_ &&
                            skinningHistory_.Current().Size() == info.boneMap.Size();
-    if (!sameFrame) {
-        if (auto begun = skinningHistory_.BeginFrame(static_cast<uint32>(info.boneMap.Size()),
-                                                     layout, frame);
-            !begun) {
-            return begun;
-        }
+    if (sameFrame) {
+        // 이전이 이번 현재 복사였으면 EndFrame이 다시 쓴 현재로 다시 채운다(9.2.1절).
+        skinningHistory_.ReopenFrame();
+    } else if (auto begun = skinningHistory_.BeginFrame(static_cast<uint32>(info.boneMap.Size()),
+                                                        layout, frame);
+               !begun) {
+        return begun;
     }
 
     const PoseSkeleton& bones = loaded_->bones;
@@ -570,9 +597,7 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
         renderStatic_ ? Span<const BoneVisibility>{} : boneVisibility_.View();
     ComputeSkinningMatrices(bones, pose, loaded_->inverseBindMatrices.View(), info.boneMap.View(),
                             visibility, skinningHistory_.Current());
-    if (!sameFrame) {
-        skinningHistory_.EndFrame();
-    }
+    skinningHistory_.EndFrame();
 
     skinningFrame_ = frame;
     skinningLayout_ = layout;

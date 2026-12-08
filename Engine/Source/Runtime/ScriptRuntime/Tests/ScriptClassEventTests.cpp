@@ -12,6 +12,7 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
@@ -59,6 +60,7 @@ class Other : CallTarget {
 constexpr TypeId BellType{0, 0x301};
 constexpr TypeId ChimeType{0, 0x302};
 constexpr TypeId OtherType{0, 0x303};
+constexpr TypeId ClashType{0, 0x311};
 constexpr Guid RangId{0, 0x402};
 constexpr Guid NamedId{0, 0x403};
 constexpr Guid PingedId{0, 0x404};
@@ -139,6 +141,20 @@ struct Frame {
     alignas(16) unsigned char bytes[FrameBytes] = {};
 };
 
+// 인자 없는 이벤트의 발행이다(Pinged).
+Result<void> BroadcastEmpty(const RuntimeEventOps& ops, ObjectRegistry& registry,
+                            ObjectHandle publisher) noexcept {
+    Frame frame;
+    if (auto made = ops.construct(ops, frame.bytes, registry.ObjectAllocator()); !made) {
+        return made;
+    }
+
+    auto sent =
+        ops.broadcastFromFrame(ops, registry, registry.OwnerAccess(), publisher, frame.bytes);
+    ops.destroy(ops, frame.bytes);
+    return sent;
+}
+
 // 형식 지움 구독자다: 전달·release 수와 마지막 int32 첫 칸을 센다. destroyOnDeliver가 있으면 첫
 // 전달에서 발행자의 수명 통로 Destroy를 부른다(발행 중 논리 파괴).
 struct Probe {
@@ -147,6 +163,9 @@ struct Probe {
     int32 last = 0;
     const RuntimeExternalInstanceOps* destroyOnDeliver = nullptr;
     ObjectHandle publisher;
+    // 첫 전달에서 같은 발행자의 이 이벤트(인자 없음)를 중첩 발행한다.
+    const RuntimeEventOps* nested = nullptr;
+    ObjectRegistry* registry = nullptr;
 
     static bool Alive(const void*, uint64) noexcept {
         return true;
@@ -157,6 +176,12 @@ struct Probe {
         ++probe.delivered;
         if (frame != nullptr && error == ErrorCode::None) {
             probe.last = *static_cast<const int32*>(frame);
+        }
+
+        if (probe.nested != nullptr) {
+            const RuntimeEventOps& inner = *probe.nested;
+            probe.nested = nullptr;
+            static_cast<void>(BroadcastEmpty(inner, *probe.registry, probe.publisher));
         }
 
         if (probe.destroyOnDeliver != nullptr) {
@@ -220,6 +245,7 @@ struct Scene {
     StringBuilder<4096> manifest;
     Compiled compiled;
     const sparks::BytecodeModule* module = nullptr;
+    StringView program = Program;
 
     bool Prepare(bool pendingPinged = false) noexcept {
         if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration) ||
@@ -237,7 +263,7 @@ struct Scene {
         }
 
         manifest.Append(ManifestTail);
-        module = compiled.Build(schema.View(), Program, "Main.spark", manifest.View());
+        module = compiled.Build(schema.View(), program, "Main.spark", manifest.View());
         return module != nullptr || FailWith("compile", compiled.FirstDiagnostic());
     }
 };
@@ -539,6 +565,234 @@ TEST(ScriptClassEvent_HostOps) {
 
         REQUIRE(registry.Shutdown(access));
         CHECK(runtime.Session().AttachedCount() == 0);
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+namespace {
+
+// 이름의 모듈 이벤트 번호다.
+uint32 EventNamed(const sparks::BytecodeModule& module, StringView name) noexcept {
+    for (uint32 index = 0; index < module.events.Size(); ++index) {
+        if (module.String(module.events[index].name) == name) {
+            return index;
+        }
+    }
+
+    return sparks::NoBytecodeIndex;
+}
+
+// scene 모듈을 새 runtime에 등록해 본다(reason에 거부 사유).
+Result<void> TryRegister(Allocator& allocator, Scene& scene, StringBuilderBase& reason) noexcept {
+    ObjectRegistry registry(allocator, scene.types, {0x5348, 1});
+    ScriptRuntime runtime(allocator, registry, registry.OwnerAccess());
+    auto linked = runtime.AddModule(*scene.module, reason);
+    if (!linked) {
+        return Result<void>::Failure(linked.Error());
+    }
+
+    return runtime.RegisterClasses(*linked.Value(), reason);
+}
+
+bool Says(StringView text, StringView fragment) noexcept {
+    return text.Find(fragment, StringComparison::CaseSensitive) != StringView::NotFound ||
+           FailWith("reason", text);
+}
+
+} // namespace
+
+// 매개변수 이름과 인자 수가 다른 bytecode는 손상이다: 노출을 조용히 빼지 않고 클래스를 거부한다
+// (17.5절 — d2c2 리뷰 R1).
+TEST(ScriptClassEvent_CorruptNamesRefuseClass) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    auto& module = const_cast<sparks::BytecodeModule&>(*scene.module);
+    const uint32 rang = EventNamed(module, "Rang");
+    const uint32 moved = EventNamed(module, "Moved");
+    REQUIRE(rang != sparks::NoBytecodeIndex && moved != sparks::NoBytecodeIndex);
+    const uint32 one = module.events[rang].parameters;
+    const uint32 two = module.events[moved].parameters;
+    {
+        StringBuilder<256> reason(allocator);
+        module.events[moved].parameters = one; // 인자 둘, 이름 하나
+        CHECK(TryRegister(allocator, scene, reason).Error() == ErrorCode::CorruptData);
+        CHECK(Says(reason.View(), "event 'Moved' has fewer parameter names than arguments"));
+    }
+
+    {
+        StringBuilder<256> reason(allocator);
+        module.events[moved].parameters = two;
+        module.events[rang].parameters = two; // 인자 하나, 이름 둘
+        CHECK(TryRegister(allocator, scene, reason).Error() == ErrorCode::CorruptData);
+        CHECK(Says(reason.View(), "event 'Rang' has more parameter names than arguments"));
+    }
+
+    module.events[rang].parameters = one;
+    CHECK(!scene.types.Acquire(BellType));
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 상속한 엔진 필드와 (대소문자 무시로) 이름이 겹치는 이벤트는 TypeRegistry가 거부하고 사유가
+// 남는다(컴파일러는 엔진 필드 schema 없이 이 이름을 모른다).
+TEST(ScriptClassEvent_NameClashRefusesClass) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.program = R"(class Clash : CallTarget {
+    event Total(count: int32);
+}
+)";
+    if (!generated::ReflectionTestFixtures::RegisterModuleTypes(scene.registration) ||
+        !ExpandSchema(scene.types, Span<const NamedTypeId>(), SchemaText, scene.schema)) {
+        REQUIRE(false);
+    }
+
+    scene.module = scene.compiled.Build(scene.schema.View(), scene.program, "Main.spark",
+                                        R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Clash", "id": "00000000000000000000000000000311", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Clash.Total", "id": "00000000000000000000000000000412", "aliases": [], "retired": false }
+] })json");
+    if (scene.module == nullptr) {
+        FailWith("compile", scene.compiled.FirstDiagnostic());
+    }
+
+    REQUIRE(scene.module);
+    StringBuilder<256> reason(allocator);
+    CHECK(!TryRegister(allocator, scene, reason));
+    CHECK(Says(reason.View(), "Sparks class 'Clash': the type registry refused it"));
+    CHECK(!scene.types.Acquire(ClashType));
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 블록 할당 실패: subscribe는 OutOfMemory이고 release는 한 번이며, 다음 subscribe가 블록을 다시
+// 만든다(17.5절 — R5).
+TEST(ScriptClassEvent_BlockAllocationFailure) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x5349, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(failing, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            auto lease = scene.types.Acquire(BellType);
+            REQUIRE(lease);
+            const RuntimeEventOps& rang = *EventOf(lease.Value(), RangId);
+            auto bell = registry.NewObject<CallTarget>(access, BellType, {}, {});
+            REQUIRE(bell);
+            const ObjectHandle handle = bell.Value().Handle();
+            Probe refused;
+            failing.FailOnAttempt(1);
+            CHECK(rang.subscribe(rang, registry, access, handle, refused.Subscriber()).Error() ==
+                  ErrorCode::OutOfMemory);
+            CHECK(refused.released == 1);
+            failing.DisableFailure();
+            Probe probe;
+            REQUIRE(rang.subscribe(rang, registry, access, handle, probe.Subscriber()));
+            REQUIRE(BroadcastInt(rang, registry, handle, 8));
+            CHECK(probe.delivered == 1 && probe.last == 8 && refused.delivered == 0);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 같은 블록의 중첩 발행(Rang 전달 안에서 Pinged 발행) 안쪽에서 발행자가 논리 파괴되면 해제는
+// 바깥 발행이 끝날 때다(broadcasting 2 → 0). 구독마다 release는 한 번이다(17.5절 — R5).
+TEST(ScriptClassEvent_NestedBroadcastDestroy) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534a, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            auto lease = scene.types.Acquire(BellType);
+            REQUIRE(lease);
+            const RuntimeEventOps& rang = *EventOf(lease.Value(), RangId);
+            const RuntimeEventOps& pinged = *EventOf(lease.Value(), PingedId);
+            auto bell = registry.NewObject<CallTarget>(access, BellType, {}, {});
+            REQUIRE(bell);
+            const ObjectHandle handle = bell.Value().Handle();
+            Probe outer;
+            outer.nested = &pinged;
+            outer.registry = &registry;
+            outer.publisher = handle;
+            Probe inner;
+            inner.destroyOnDeliver = &lease.Value().Ops().externalInstance;
+            inner.publisher = handle;
+            Probe after;
+            REQUIRE(rang.subscribe(rang, registry, access, handle, outer.Subscriber()));
+            REQUIRE(pinged.subscribe(pinged, registry, access, handle, inner.Subscriber()));
+            REQUIRE(rang.subscribe(rang, registry, access, handle, after.Subscriber()));
+            REQUIRE(BroadcastInt(rang, registry, handle, 1));
+            CHECK(outer.delivered == 1 && inner.delivered == 1);
+            // 파괴 뒤 Clear가 아직 불리지 않은 구독(after)을 지웠다.
+            CHECK(after.delivered == 0);
+            CHECK(outer.released == 1 && inner.released == 1 && after.released == 1);
+            Probe late;
+            CHECK(pinged.subscribe(pinged, registry, access, handle, late.Subscriber()).Error() ==
+                  ErrorCode::Destroyed);
+            CHECK(late.released == 1);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 구독이 살아 있는 채 CloseSession: instance 표를 비우며 블록을 Clear·해제한다(release 한 번).
+TEST(ScriptClassEvent_CloseSessionReleases) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534b, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        Probe probe;
+        {
+            auto lease = scene.types.Acquire(BellType);
+            REQUIRE(lease);
+            const RuntimeEventOps& rang = *EventOf(lease.Value(), RangId);
+            auto bell = registry.NewObject<CallTarget>(access, BellType, {}, {});
+            REQUIRE(bell);
+            REQUIRE(
+                rang.subscribe(rang, registry, access, bell.Value().Handle(), probe.Subscriber()));
+            REQUIRE(runtime.CloseSession());
+            CHECK(probe.released == 1);
+            CHECK(rang.subscribe(rang, registry, access, bell.Value().Handle(), probe.Subscriber())
+                      .Error() == ErrorCode::Destroyed);
+            CHECK(probe.released == 2);
+        }
+
+        REQUIRE(registry.Shutdown(access));
         REQUIRE(runtime.UnregisterClasses());
     }
 

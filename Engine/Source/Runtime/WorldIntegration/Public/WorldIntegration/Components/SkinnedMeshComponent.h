@@ -177,11 +177,12 @@ public:
     // --- skinning·morph(38.7절) ---
 
     // 예측 LOD의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
-    // frame·같은 배치의 두 번째 부름은 현재만 다시 쓴다(이전은 지난 프레임 값). renderStatic이면
-    // 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
+    // frame·같은 배치의 두 번째 부름은 그 frame을 다시 연다(이어진 이전은 지난 프레임 값, 아니면
+    // 이전 = 다시 쓴 현재). renderStatic이면 참조 pose다. 오류: 이력 할당 실패(이력 그대로).
     Result<void> RefreshSkinning(uint64 frame) noexcept;
 
-    // skinning 현재·이전 행렬이다(렌더 RS12가 읽는다 — 같은 길이).
+    // skinning 현재·이전 행렬이다(렌더 RS12가 읽는다 — 같은 길이, 메시 교체 뒤 첫 갱신 전·렌더 몫
+    // 없음이면 빈다).
     const SkinningMatrixHistory& SkinningHistory() const noexcept {
         return skinningHistory_;
     }
@@ -191,7 +192,8 @@ public:
         return skinningRefreshes_ != 0;
     }
 
-    // 예측 LOD morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e).
+    // 예측 LOD morph target 순서의 가중치다(채우는 쪽은 SkeletalMeshComponent — CM7e). LOD가
+    // 바뀌면 같은 이름 target 값을 옮긴다.
     Span<const float> MorphWeights() const noexcept {
         return morphWeights_.View();
     }
@@ -541,8 +543,9 @@ private:
     bool TryOwnerRootTransform(Transform& out) const noexcept;
     // 이름 원문을 사본의 이름 pool에서 찾는다(없으면 None — intern하지 않는다).
     Name FindPoseName(StringView text) const noexcept;
-    // 예측 LOD의 morph target 수만큼 0으로 다시 잡는다. 할당 실패면 Warning 뒤 비운다.
-    void ResetMorphWeights() noexcept;
+    // 예측 LOD의 morph target 순서로 다시 잡는다. 지금 가중치가 fromLod 순서면 같은 이름 값을
+    // 옮기고 나머지는 0이다(fromLod < 0이면 모두 0). 할당 실패면 Warning 뒤 비운다.
+    void RemapMorphWeights(int32 fromLod) noexcept;
     // 부착 부모가 skinned 메시면 그 예측 LOD, 아니면 −1이다.
     int32 AttachParentPredictedLod() const noexcept;
 

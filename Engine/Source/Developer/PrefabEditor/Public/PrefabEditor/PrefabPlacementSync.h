@@ -70,7 +70,8 @@ struct PrefabPlacementInputs {
 // 수명: PrefabLevelPlacements보다 먼저 없앤다. sync 몫 실행 중에 없애지 않는다(ClearSync Fatal).
 class ROCKS_PREFABEDITOR_API PrefabPlacementSync {
 public:
-    // placements에 sync 몫을 둔다. 오류: 할당 실패.
+    // placements에 sync 몫을 둔다. 오류: sync 몫 실행 중 Busy, 이미 다른 몫이 있음 AlreadyExists
+    // (PrefabLevelPlacements::SetSync), 할당 실패. 실패하면 placements의 몫은 그대로다.
     static Result<UniquePtr<PrefabPlacementSync>>
     Create(Allocator& allocator, PrefabLevelPlacements& placements,
            const PrefabPlacementInputs& inputs = {}) noexcept;
@@ -98,6 +99,8 @@ private:
     PrefabLevelPlacements* placements_ = nullptr;
     PrefabPlacementInputs inputs_;
     HashMap<ObjectHandle, Guid> guids_;
+    // SetSync가 성공했는지다(소멸은 자기 몫만 지운다).
+    bool set_ = false;
 };
 
 } // namespace rocks

@@ -975,9 +975,10 @@ TEST(SkinnedMesh_LodSelection) {
     REQUIRE(world.Shutdown());
 }
 
-// 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 같은 frame 두 번째
-// 갱신은 현재만 다시 씀(이전 유지), 다음 frame은 이어짐, renderStatic은 참조 pose·숨김 무시, LOD
-// 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0.
+// 38.7절 skinning: 렌더 몫 없음은 아무것도 안 함, 첫 갱신은 이전 = 현재, 첫 frame 두 번째 갱신은
+// 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, renderStatic은 참조 pose·숨김 무시,
+// LOD 바뀜은 이전 = 현재, Tick이 대기 표지를 두 번 쓴다, morph 가중치는 LOD target 수의 0, 렌더 몫
+// 없는 메시로 바꾸면 이력이 빈다.
 TEST(SkinnedMesh_Skinning) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -1013,33 +1014,44 @@ TEST(SkinnedMesh_Skinning) {
         REQUIRE(history.Current().Size() == 2 && history.Previous().Size() == 2);
         CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
         const rocks::SkinningMatrix reference = history.Current()[1];
-        // 같은 frame 두 번째 갱신: 숨긴 arm은 접히고 이전은 그대로다.
+        // 첫 frame 두 번째 갱신: 숨긴 arm은 접히고 이전(현재 복사)도 다시 쓴 현재다.
         REQUIRE(c.HideBone(1));
         REQUIRE(c.RefreshSkinning(10));
-        CHECK(!SameMatrix(history.Current()[1], reference) &&
-              SameMatrix(history.Previous()[1], reference));
         const rocks::SkinningMatrix hidden = history.Current()[1];
+        CHECK(!SameMatrix(hidden, reference) && SameMatrix(history.Previous()[1], hidden));
         tick.frameIndex = 11;
         c.OnTick(tick);
         CHECK(SameMatrix(history.Previous()[1], hidden) &&
               SameMatrix(history.Current()[1], hidden));
+        // 이어진 frame 두 번째 갱신: 이전(지난 frame 값)은 그대로다.
+        REQUIRE(c.UnHideBone(1));
+        REQUIRE(c.RefreshSkinning(11));
+        CHECK(SameMatrix(history.Current()[1], reference) &&
+              SameMatrix(history.Previous()[1], hidden));
         tick.frameIndex = 12;
+        c.OnTick(tick);
+        tick.frameIndex = 13;
         c.OnTick(tick);
         CHECK(!c.IsSkinningRefreshPending());
         // renderStatic: 참조 pose(숨김 무시).
+        REQUIRE(c.HideBone(1));
         c.SetRenderStatic(true);
         CHECK(c.IsSkinningRefreshPending());
-        tick.frameIndex = 13;
+        tick.frameIndex = 14;
         c.OnTick(tick);
         CHECK(SameMatrix(history.Current()[1], reference) &&
-              SameMatrix(history.Previous()[1], hidden));
+              SameMatrix(history.Previous()[1], reference));
         // LOD 바뀜: 배치가 달라 이전 = 현재, morph는 새 LOD target 수.
         REQUIRE(c.SetForcedLodModel(3));
-        tick.frameIndex = 14;
+        tick.frameIndex = 15;
         c.OnTick(tick);
         CHECK(c.PredictedLod() == 2 && c.MorphWeights().Size() == 3);
         CHECK(SameMatrix(history.Previous()[1], history.Current()[1]));
         CHECK(c.MaxMorphBlendWeight() == 5.0f);
+        // 렌더 몫 없는 메시로 바꾸면 옛 행렬이 남지 않는다.
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, poseOnly));
+        CHECK(history.Current().IsEmpty() && history.Previous().IsEmpty() &&
+              c.MorphWeights().IsEmpty());
     }));
     REQUIRE(settings.Assign("render.morph_target.max_blend_weight", "2.5"));
     CHECK(SkeletalMeshComponent::MaxMorphBlendWeight() == 2.5f);

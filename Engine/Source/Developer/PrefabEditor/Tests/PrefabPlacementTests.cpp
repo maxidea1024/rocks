@@ -16,6 +16,7 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
+#include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -50,6 +51,9 @@ constexpr const char* LevelPath = "/Game/Maps/Placed";
 // 배치 인스턴스 Guid다(FirstInstance가 GuidLess 앞).
 constexpr Guid FirstInstance{0x504c4143ull, 1};
 constexpr Guid SecondInstance{0x504c4143ull, 2};
+constexpr Guid ThirdInstance{0x504c4143ull, 3};
+// 세션 표가 추가 노드에 주는 NodeGuid다.
+constexpr Guid SessionNode{0x53455353ull, 1};
 // 인스턴스에서 바꾼 part 값과 원형을 다시 저장할 때의 part 값이다.
 constexpr int32 ChangedSetting = 42;
 constexpr int32 RevisedSetting = 3;
@@ -313,7 +317,7 @@ struct EditorSide {
     // asset 원형의 지금 revision이다.
     ContentHash Revision(uint64 asset = PrefabId) noexcept {
         const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(source);
-        auto archetype = archetypes.resolve(FixedId(asset), archetypes.user);
+        auto archetype = archetypes.resolve(FixedId(asset), nullptr, archetypes.user);
         CHECK(archetype);
         return archetype ? archetype.Value()->ResolvedRevision() : ContentHash{};
     }
@@ -365,6 +369,7 @@ struct EditorSide {
 struct SyncProbe {
     uint32 calls = 0;
     ErrorCode setInside = ErrorCode::None;
+    ErrorCode createInside = ErrorCode::None;
     ErrorCode fail = ErrorCode::None;
 };
 
@@ -376,10 +381,61 @@ Result<void> ProbeSync(PrefabLevelPlacements& placements, ObjectHandle, Array<In
     again.sync = &ProbeSync;
     again.user = user;
     probe.setInside = ErrorOf(placements.SetSync(again));
+    // sync 몫 안 Create는 Busy이고 실패 경로의 소멸은 남의 몫을 지우지 않는다(Fatal 없음).
+    auto created = PrefabPlacementSync::Create(placements.GetAllocator(), placements);
+    probe.createInside = created ? ErrorCode::None : created.Error();
     if (probe.fail != ErrorCode::None) {
         return Result<void>::Failure(probe.fail);
     }
 
+    return Result<void>::Success();
+}
+
+bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+template <class T>
+Guid FieldOf(StringView name) noexcept {
+    for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
+        const Span<const char> effective = field.toolName.IsEmpty() ? field.name : field.toolName;
+        if (StringView(effective.Data(), effective.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 편집 세션 입력이다(fill이 guids를 세션 표로 바꾸고 명시 override를 준다).
+struct SessionInputs {
+    PrefabExplicitOverrides* explicitOverrides = nullptr;
+    uint32 fills = 0;
+    uint32 lookups = 0;
+};
+
+Result<Guid> SessionGuid(ObjectHandle, void* user) noexcept {
+    ++static_cast<SessionInputs*>(user)->lookups;
+    return Result<Guid>::Success(SessionNode);
+}
+
+Result<void> FillSession(PrefabInstanceId, const PrefabInstanceRecord&,
+                         PrefabPlacementCaptureInput& input, void* user) noexcept {
+    SessionInputs& session = *static_cast<SessionInputs*>(user);
+    ++session.fills;
+    input.guids.nodeGuid = &SessionGuid;
+    input.guids.user = user;
+    input.explicitOverrides = session.explicitOverrides;
     return Result<void>::Success();
 }
 
@@ -399,6 +455,7 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
     REQUIRE(scene.ready);
     Guid firstEntity;
     Guid extraNode;
+    Array<uint8> once(scene.env.allocator);
     {
         EditorSide side(scene);
         REQUIRE(side.Start(2));
@@ -440,18 +497,11 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
         CHECK(shape.Value());
 
         // 같은 상태로 다시 저장하면 같은 본문이다(결정성).
-        Array<uint8> once(scene.env.allocator);
         REQUIRE(scene.Body(once));
         REQUIRE(side.Save());
         Array<uint8> twice(scene.env.allocator);
         REQUIRE(scene.Body(twice));
-        CHECK(once.Size() == twice.Size());
-        bool same = once.Size() == twice.Size();
-        for (usize index = 0; same && index < once.Size(); ++index) {
-            same = once[index] == twice[index];
-        }
-
-        CHECK(same);
+        CHECK(SameBytes(once, twice));
         CHECK(side.placements->Stats().spawned == 2);
     }
 
@@ -482,6 +532,12 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
             side.level, [](Level& value) noexcept { return value.Actors().Size(); });
         REQUIRE(persistent);
         CHECK(persistent.Value() == 0);
+        // 다시 연 레벨을 그대로 저장하면 첫 본문과 같다(추가 노드 NodeGuid는 record.added에서
+        // 온다).
+        REQUIRE(side.Save());
+        Array<uint8> reopened(scene.env.allocator);
+        REQUIRE(scene.Body(reopened));
+        CHECK(SameBytes(once, reopened));
     }
 }
 
@@ -505,7 +561,7 @@ TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
     CHECK(side.Save());
 
     const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side.source);
-    auto archetype = archetypes.resolve(FixedId(PrefabId), archetypes.user);
+    auto archetype = archetypes.resolve(FixedId(PrefabId), nullptr, archetypes.user);
     REQUIRE(archetype);
     SpawnPrefabParams attached;
     attached.level = side.level;
@@ -544,7 +600,8 @@ TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
 }
 
 // 저장한 baseRevision과 지금 원형이 다르면 Warning 뒤 지금 원형으로 펼친다. 원형 공급이 실패한
-// 배치(없는 prefab)는 건너뛰고 나머지는 펼친다 — 열기는 읽기 전용이다.
+// 배치(없는 prefab·대표 객체가 PrefabAsset이 아닌 에셋 TypeMismatch)는 건너뛰고 나머지는
+// 펼친다 — 열기는 읽기 전용이다.
 TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
     PlacementScene scene("prefab-placement-revision");
     REQUIRE(scene.ready);
@@ -554,9 +611,9 @@ TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
         REQUIRE(side.Start(5, false));
         REQUIRE(side.Open());
         Array<InstancedStruct<>> placements(scene.env.allocator);
-        const Guid instances[] = {FirstInstance, SecondInstance};
-        const uint64 assets[] = {PrefabId, MissingPrefabId};
-        for (usize index = 0; index < 2; ++index) {
+        const Guid instances[] = {FirstInstance, SecondInstance, ThirdInstance};
+        const uint64 assets[] = {PrefabId, MissingPrefabId, LevelId};
+        for (usize index = 0; index < 3; ++index) {
             InstancedStruct<> element;
             REQUIRE(element.Emplace<PrefabPlacement>(scene.env.types, scene.env.allocator));
             REQUIRE(side.Placement(instances[index], assets[index], At(FirstX, 0.0, 0.0),
@@ -566,7 +623,7 @@ TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
 
         REQUIRE(side.world->SetLevelPlacements(side.level, Move(placements)));
         REQUIRE(side.Save());
-        CHECK(PlacementCount(*side.world, side.level) == 2);
+        CHECK(PlacementCount(*side.world, side.level) == 3);
     }
 
     REQUIRE(SetPartSetting(*scene.author, scene.authored, RevisedSetting));
@@ -576,9 +633,9 @@ TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
     REQUIRE(side.Start(6));
     auto opened = side.Open();
     REQUIRE(opened);
-    CHECK(opened.Value().failedPlacements == 1 && opened.Value().readOnly);
+    CHECK(opened.Value().failedPlacements == 2 && opened.Value().readOnly);
     CHECK(side.placements->Stats().spawned == 1);
-    CHECK(side.placements->Stats().failed == 1);
+    CHECK(side.placements->Stats().failed == 2);
     CHECK(side.placements->Stats().revisionChanged == 1);
     REQUIRE(side.prefabs->InstanceCount() == 1);
     const ObjectHandle actor = side.ActorOf(side.prefabs->FindInstanceByGuid(FirstInstance));
@@ -660,8 +717,17 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
     CHECK(side.placements->SetSync(PrefabPlacementSyncHook{}).Error() ==
           ErrorCode::InvalidArgument);
     REQUIRE(side.placements->SetSync(hook));
+    // 몫은 하나다: 두 번째 SetSync·Create는 AlreadyExists이고 실패한 Create의 소멸은 몫을 지우지
+    // 않는다.
+    CHECK(side.placements->SetSync(hook).Error() == ErrorCode::AlreadyExists);
+    {
+        auto second = PrefabPlacementSync::Create(scene.env.allocator, *side.placements);
+        CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+    }
+
     REQUIRE(side.world->SyncLevelPlacements(side.level));
-    CHECK(probe.calls == 1 && probe.setInside == ErrorCode::Busy);
+    CHECK(probe.calls == 1 && probe.setInside == ErrorCode::Busy &&
+          probe.createInside == ErrorCode::Busy);
     // 아무것도 내지 않는 sync 몫이라 기록이 비었다.
     CHECK(PlacementCount(*side.world, side.level) == 0);
 
@@ -675,7 +741,7 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
     REQUIRE(side.world->SetLevelPlacements(side.level, Move(again)));
     CHECK(side.world->SyncLevelPlacements(side.level).Error() == ErrorCode::InvalidArgument);
     CHECK(PlacementCount(*side.world, side.level) == 1);
-    side.placements->ClearSync();
+    side.placements->ClearSync(&probe);
 
     // 소멸이 묶음을 푼다(다시 묶을 수 있다). World 종료 뒤 소멸도 묶음을 푼다.
     side.placements.Reset();
@@ -689,6 +755,145 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
     side.shutDown = true;
     side.placements.Reset();
     CHECK(side.world->UnbindLevelPlacementHooks(type).Error() == ErrorCode::NotFound);
+}
+
+// 편집 세션 입력(fill): guids를 세션 표로 바꾸면 추가 노드 NodeGuid가 세션 값이고, 명시 override는
+// 원형과 같은 값이어도 배치 기록에 남는다.
+TEST(PrefabPlacement_SyncFillSessionInputs) {
+    PlacementScene scene("prefab-placement-fill");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(9, false));
+    REQUIRE(side.Open());
+    PrefabExplicitOverrides explicitOverrides(scene.env.allocator);
+    SessionInputs session;
+    session.explicitOverrides = &explicitOverrides;
+    PrefabPlacementInputs inputs;
+    inputs.fill = &FillSession;
+    inputs.user = &session;
+    auto synced = PrefabPlacementSync::Create(scene.env.allocator, *side.placements, inputs);
+    REQUIRE(synced);
+    side.sync = Move(synced.Value());
+
+    auto placed = side.Place(FirstInstance, At(0.0, 0.0, 0.0));
+    REQUIRE(placed);
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    REQUIRE(side.world->AddComponent<SaveComponent>(actor));
+    auto part = side.world->With<SubobjectActor>(
+        actor, [](SubobjectActor& owner) noexcept { return owner.Part(); });
+    REQUIRE(part);
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(placed.Value());
+    REQUIRE(record != nullptr);
+    Guid partNode;
+    for (usize index = 0; index < record->nodes.Size(); ++index) {
+        if (record->nodes[index] == part.Value()) {
+            partNode = record->archetype->NodeInfo()[index].node;
+        }
+    }
+
+    REQUIRE(partNode != Guid{});
+    auto lease = [&]() noexcept {
+        ObjectAccessScope scope(side.world->Access());
+        return side.world->Objects().AcquireType(side.world->Access(), part.Value());
+    }();
+    REQUIRE(lease);
+    const Guid settingField = FieldOf<SubobjectSceneComponent>("setting");
+    REQUIRE(settingField != Guid{});
+    const PathStep steps[] = {{settingField}};
+    REQUIRE(explicitOverrides.Add(partNode, lease.Value(), steps));
+    REQUIRE(side.Save());
+    CHECK(session.fills == 1 && session.lookups != 0);
+
+    auto shape = side.world->With<Level>(side.level, [&](Level& value) noexcept {
+        if (value.Placements().Size() != 1) {
+            return false;
+        }
+
+        const PrefabPlacement* placement = value.Placements()[0].Get<PrefabPlacement>();
+        if (placement == nullptr || placement->overrides.values.IsEmpty() ||
+            placement->overrides.added.Size() != 1) {
+            return false;
+        }
+
+        bool found = false;
+        for (const PrefabNodeAddress& address : placement->overrides.addresses) {
+            found = found || address.node == SessionNode;
+        }
+
+        return found;
+    });
+    REQUIRE(shape);
+    CHECK(shape.Value());
+}
+
+// 편집기 sync는 전부 아니면 무다: 앞 인스턴스를 기록한 뒤 두 번째(부착 부모 있음)가 실패하면 저장
+// 실패이고 Level 배치 기록은 앞 저장 그대로다.
+TEST(PrefabPlacement_SyncAllOrNothing) {
+    PlacementScene scene("prefab-placement-atomic");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(10));
+    REQUIRE(side.Open());
+    auto first = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(first);
+    REQUIRE(side.Save());
+    REQUIRE(PlacementCount(*side.world, side.level) == 1);
+
+    SpawnParams params;
+    params.level = side.level;
+    auto holder = side.world->SpawnActor<SaveActor>(params);
+    REQUIRE(holder);
+    auto attachable = side.world->AddComponent<SaveComponent>(holder.Value());
+    REQUIRE(attachable);
+    // 앞 인스턴스를 바꾼다(sync가 성공했다면 기록됐을 값).
+    REQUIRE(SetPartSetting(*side.world, side.ActorOf(first.Value()), ChangedSetting));
+    const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side.source);
+    auto archetype = archetypes.resolve(FixedId(PrefabId), nullptr, archetypes.user);
+    REQUIRE(archetype);
+    SpawnPrefabParams attached;
+    attached.level = side.level;
+    attached.instanceGuid = SecondInstance;
+    attached.tracked = true;
+    attached.attachParent = attachable.Value();
+    REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached));
+    CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
+
+    auto kept = side.world->With<Level>(side.level, [](Level& value) noexcept {
+        if (value.Placements().Size() != 1) {
+            return false;
+        }
+
+        const PrefabPlacement* placement = value.Placements()[0].Get<PrefabPlacement>();
+        return placement != nullptr && placement->instanceGuid == FirstInstance &&
+               placement->overrides.values.IsEmpty();
+    });
+    REQUIRE(kept);
+    CHECK(kept.Value());
+}
+
+// 편집기 원형 공급은 닫힌 prefab 패키지를 연다. 레벨 열기는 저장된 배치의 prefab(Hard 의존)을 함께
+// 열므로 이 길은 아직 레벨이 참조하지 않는 prefab의 배치(편집 undo·새 배치)에서 탄다. 저장한
+// revision이 없는 기록은 Warning 뒤 지금 원형으로 펼친다.
+TEST(PrefabPlacement_SpawnOpensClosedPrefab) {
+    PlacementScene scene("prefab-placement-closed");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(11));
+    REQUIRE(side.Open());
+    REQUIRE(scene.set->Close(FixedId(PrefabId)));
+    CHECK(scene.set->Find(FixedId(PrefabId)) == nullptr);
+    PrefabPlacement placement(scene.env.allocator);
+    placement.instanceGuid = FirstInstance;
+    placement.transform = At(FirstX, 0.0, 0.0);
+    REQUIRE(placement.prefab.TryAssign(FixedId(PrefabId), StringView()));
+    auto spawned = SpawnPrefabPlacement(*side.placements, side.level, placement);
+    REQUIRE(spawned);
+    CHECK(scene.set->Find(FixedId(PrefabId)) != nullptr);
+    CHECK(side.prefabs->InstanceCount() == 1);
+    CHECK(side.placements->Stats().revisionChanged == 1);
+    // 다시 연 prefab으로 저장한다(레벨이 이제 prefab을 참조한다 — 닫기는 ReferencedBy·Busy).
+    REQUIRE(side.Save());
+    CHECK(scene.set->Close(FixedId(PrefabId)).Error() == ErrorCode::Busy);
 }
 
 } // namespace rocks::prefab_placement_tests_file

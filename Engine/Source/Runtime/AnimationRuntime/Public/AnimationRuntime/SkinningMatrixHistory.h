@@ -55,6 +55,21 @@ public:
     //   }
     Span<SkinningMatrix> RewritePrevious() noexcept;
 
+    // 끝낸 프레임을 같은 프레임에 다시 연다(9.2.1절 — 한 프레임 두 번째 갱신). 호출자는 Current()를
+    // 다시 채우고 EndFrame을 부른다. 이번 이전이 현재 복사였거나(이어지지 않은 프레임) 그 뒤 무효
+    // 요청이 왔으면 EndFrame이 다시 쓴 현재로 이전을 채운다(UE DuplicateCurrentToPrevious). 이어진
+    // 이전은 그대로다. EndFrame 뒤·다음 BeginFrame 전에만 부른다(계약 — assert).
+    //
+    // 사용 예:
+    //   history.ReopenFrame();
+    //   ComputeSkinningMatrices(skeleton, component, inverseBind, boneMap, {}, history.Current());
+    //   history.EndFrame();
+    void ReopenFrame() noexcept;
+
+    // 현재·이전을 비우고 첫 프레임 전으로 돌린다(메시 교체 — 옛 메시 행렬을 남기지 않는다).
+    // BeginFrame과 EndFrame 사이에서는 부르지 않는다(계약 — assert).
+    void Clear() noexcept;
+
     Span<SkinningMatrix> Current() noexcept {
         return current_.View();
     }
@@ -76,6 +91,8 @@ private:
     bool invalidateRequested_ = false;
     bool hasFrame_ = false;
     bool inFrame_ = false;
+    // 마지막 EndFrame이 이전을 현재로 채웠는지다(ReopenFrame이 다시 채울지 정한다).
+    bool previousCopied_ = false;
 };
 
 } // namespace rocks

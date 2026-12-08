@@ -137,6 +137,7 @@ Span<SkinningMatrix> SkinningMatrixHistory::RewritePrevious() noexcept {
 }
 
 void SkinningMatrixHistory::EndFrame() noexcept {
+    previousCopied_ = !previousValid_;
     if (!previousValid_) {
         const bool resized = previous_.TryResize(current_.Size()).IsOk();
         ROCKS_ASSERT(resized);
@@ -149,6 +150,25 @@ void SkinningMatrixHistory::EndFrame() noexcept {
     invalidateRequested_ = false;
     hasFrame_ = true;
     inFrame_ = false;
+}
+
+void SkinningMatrixHistory::ReopenFrame() noexcept {
+    ROCKS_ASSERT(hasFrame_ && !inFrame_);
+    // 이전이 이번 현재의 복사였거나 끝낸 뒤 무효 요청이 왔으면 EndFrame이 다시 채운다.
+    previousValid_ = !previousCopied_ && !invalidateRequested_;
+    inFrame_ = true;
+}
+
+void SkinningMatrixHistory::Clear() noexcept {
+    ROCKS_ASSERT(!inFrame_);
+    current_.Clear();
+    previous_.Clear();
+    layoutKey_ = 0;
+    frame_ = 0;
+    previousValid_ = false;
+    invalidateRequested_ = false;
+    hasFrame_ = false;
+    previousCopied_ = false;
 }
 
 void MarkMorphDrivenTargets(Span<const SkinnedMorphTarget> targets, Span<const Name> morphCurves,
