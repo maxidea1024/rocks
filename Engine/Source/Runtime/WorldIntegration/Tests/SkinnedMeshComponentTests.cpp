@@ -790,12 +790,16 @@ TEST(SkinnedMesh_HideBones) {
         CHECK(!c.IsBoneHidden(1) && !c.IsBoneHidden(7) &&
               !c.IsBoneHiddenByName(assets.Intern("nope")));
         CHECK(ErrorOf(c.HideBone(2)) == ErrorCode::InvalidArgument);
-        // 메시 교체(지우고 다시 넣기)는 모두 Visible로 다시 잡는다.
+        // 사본을 놓아도 숨김은 남고 본 수가 같은 사본을 다시 넣으면 그대로다(UE
+        // AllocateTransformData). 사본이 없으면 숨기기를 거부하고 질의는 비어 있다.
         REQUIRE(c.HideBone(0));
         c.ClearLoadedSkinnedMesh();
         CHECK(c.BoneVisibilityStates().IsEmpty() && c.ComponentSpaceTransforms().IsEmpty());
+        CHECK(ErrorOf(c.HideBone(0)) == ErrorCode::InvalidArgument && !c.IsBoneHidden(0));
         REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, shared));
-        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::Visible);
+        CHECK(c.BoneVisibilityStates()[0] == BoneVisibility::ExplicitlyHidden &&
+              c.BoneVisibilityStates()[1] == BoneVisibility::HiddenByParent);
+        CHECK(c.ComponentSpaceTransforms().Size() == 2);
     }));
     REQUIRE(world.Shutdown());
 }

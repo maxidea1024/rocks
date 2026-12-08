@@ -139,7 +139,7 @@ public:
 
     // --- 본 숨기기(38.6절 — UE HideBone·UnHideBone) ---
 
-    // 메시 본 bone을 숨긴다(자손은 HiddenByParent). 오류: 메시 본 범위 밖(가상 본 포함 —
+    // 메시 본 bone을 숨긴다(자손은 HiddenByParent). 오류: 사본 없음, 메시 본 범위 밖(가상 본 포함 —
     // InvalidArgument).
     Result<void> HideBone(uint32 bone) noexcept;
 
@@ -151,9 +151,10 @@ public:
 
     bool IsBoneHiddenByName(Name bone) const noexcept;
 
-    // 메시 본 수 길이의 보이기 상태다(사본이 없으면 빈다 — skinning이 읽는다).
+    // 메시 본 수 길이의 보이기 상태다(사본이 없으면 빈다 — skinning이 읽는다). 숨김은 사본을
+    // 놓아도 남고, 다시 넣을 때 메시 본 수가 같으면 그대로 쓴다(UE).
     Span<const BoneVisibility> BoneVisibilityStates() const noexcept {
-        return boneVisibility_.View();
+        return loaded_ ? boneVisibility_.View() : Span<const BoneVisibility>{};
     }
 
     // LOD lod의 skin cache 사용이다(배열 밖이면 Auto).
@@ -446,6 +447,9 @@ private:
     Result<void> ResetPoseState() noexcept;
     // 숨김 배열을 본 번호(부모 먼저) 순으로 다시 계산한다(UE RebuildVisibilityArray).
     void RebuildBoneVisibility() noexcept;
+    // 본의 월드 변환이다(component 공간 × componentWorld — UE GetBoneTransform 성분별 합성).
+    // bone은 componentSpace_ 범위 안이다.
+    Transform3d BoneWorld(uint32 bone, const Transform3d& componentWorld) const noexcept;
     // UE GetComponentTransform이다(월드 회전·위치·scale을 따로 — 행렬 분해 없음).
     Transform ComponentWorldTransform() const noexcept;
     // 소유 Actor root의 월드 변환을 out에 쓴다. 소유자·root가 없으면 거짓이다.

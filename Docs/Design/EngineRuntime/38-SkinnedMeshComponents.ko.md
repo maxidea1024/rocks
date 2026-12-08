@@ -103,7 +103,7 @@ setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바
 - 읽기 함수는 `ReadSkinnedMeshShared(mesh, skeleton, package, registry, out)`(공개 — 시험·도구도 쓴다)다. 통지 안에서는 메시의 `skeleton` hard 참조와 outermost Package를 Registry에서 푼다.
 
 컴포넌트는 `SharedPtr<const SkinnedMeshShared>`를 쥔다(ERD106 — 메시 하나에 컴포넌트 수백(군중)이어도 PoseSkeleton·LOD 표는 하나다). 넣기·지우기(`ApplyLoadedSkinnedMesh`·`ClearLoadedSkinnedMesh`)는 30.3절 `ApplyLoadedMeshInfo`와 같은 순서다: 요청 참조 대조(ERD64), 그리고 메시 교체 초기화(UE `SetSkinnedAssetAndUpdate` — `SkinnedMeshComponent.cpp:2759–2818`):
-1. 예측 LOD를 0으로, component 공간 변환을 다시 잡고(참조 pose — CM7c1), 본 숨김 상태를 새 본 수의 Visible로(CM7c1), skinning 이력 무효(CM7c2), morph 가중치 비움(CM7c2).
+1. 예측 LOD를 0으로, component 공간 변환을 다시 잡고(참조 pose — CM7c1), 메시 본 수가 바뀌었으면 본 숨김 상태를 새 본 수의 Visible로(CM7c1 — UE `AllocateTransformData` `:3116–3136`은 본 수가 같으면 숨김을 둔다. 사본을 놓을 때도 숨김은 남는다 — 재등록·같은 메시 다시 로드에 숨김 유지), skinning 이력 무효(CM7c2), morph 가중치 비움(CM7c2).
 2. 이 컴포넌트를 leader로 쓰는 follower의 본 표를 다시 만들고, 자기가 follower면 자기 표도(CM7c3).
 3. bounds 무효화, Render 갱신, Physics 다시 만들기(지금은 body 형상이 없다 — profile NoCollision), LOD 갱신(CM7c2).
 skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항목은 그 상태를 들이는 단계에서 이 순서에 더한다.
@@ -122,17 +122,17 @@ skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항�
     - 같은 이름 소켓: ParentBone이면 소켓 local 그대로. 아니면 AR6 `SocketComponentTransform`(붙은 본이 없으면 항등 — 컴포넌트 변환, UE도 소켓 local을 곱하지 않는다).
     - 소켓이 없고 같은 이름 본: 그 본. ParentBone이면 부모 본 기준 상대(루트면 component 공간 값).
     - 둘 다 없음: 컴포넌트 변환. 이때 ParentBone은 World와 같다(UE `switch`가 Actor·Component만 다룬다 — 그대로 따른다).
-    - 공간 바꾸기: Component는 component 공간 값, World는 그 값 × 컴포넌트 월드 변환, Actor는 World 값을 소유 Actor root의 월드 변환 기준 상대로(소유자·root가 없으면 World 값 — UE).
+    - 순서(UE 그대로): 월드 값을 먼저 만든다 — 본 = component 공간 × 컴포넌트 월드, 소켓 = local × 본 월드(성분별 합성은 회전·비균일 scale에서 결합법칙이 없어 순서가 값을 바꾼다). Component는 월드 값의 컴포넌트 월드 기준 상대, Actor는 소유 Actor root 월드 기준 상대(소유자·root가 없으면 World 값), 본의 ParentBone은 부모 본 월드(루트면 컴포넌트 월드) 기준 상대다.
     - 합성·상대는 UE `FTransform`처럼 성분별이다(Core `MultiplyDiscardShear`·`RelativeToDiscardShear` — shear를 버리고 실패하지 않는다). 컴포넌트·root 월드 변환도 UE `GetComponentTransform`처럼 월드 회전·위치·scale을 따로 읽는다(행렬 분해 아님 — Primitive body 변환과 같다).
     - `DoesSocketExist(Name)`는 소켓 또는 본.
   - SceneComponent 소켓 hook(`HasSocket`·`GetSocketTransform(StringView, TransformSpace)` — 부착이 쓴다)을 재정의한다. 이름 원문은 공유 값 `names`(메시를 읽은 Registry의 이름 pool — 38.5절)에서 `TryFind`로 찾는다(intern하지 않는다 — 없는 이름은 그 pool에 없으면 소켓·본도 없다). pool이 없으면 원문 hook은 소켓이 없다(Name API는 그대로 된다).
   - 사본이 바뀌면(넣기·지우기) 자식에게 소켓 변환이 바뀌었다고 알린다(SceneComponent `NotifyChildSocketsChanged` — 소켓에 붙은 자식이 새 참조 pose를 따른다).
-- 본 숨기기(UE `HideBone`·`UnHideBone`·`IsBoneHidden`·`IsBoneHiddenByName`): `boneVisibility_`(AR6 `BoneVisibility` — 메시 본 수, 가상 본은 숨기지 않는다 — AR6 visibility 길이 계약).
+- 본 숨기기(UE `HideBone`·`UnHideBone`·`IsBoneHidden`·`IsBoneHiddenByName`): `boneVisibility_`(AR6 `BoneVisibility` — 메시 본 수). UE 배열은 가상 본도 담지만 Rocks는 메시 본만이다(차이 — AR6 visibility 길이 계약이고, 가상 본은 skinning bone map에 없고 자식도 가상 본뿐이라 그리는 결과가 같다). 사본이 없으면 숨기기는 `InvalidArgument`, 질의는 숨지 않음이다(남은 상태는 다시 넣을 때 쓴다).
   - 숨기기: 그 본을 `ExplicitlyHidden`으로 두고 배열 전체를 다시 계산한다.
   - 풀기: 그 본을 `Visible`로 두고 배열 전체를 다시 계산한다(UE `RebuildVisibilityArray` — `:2124–2163`).
   - 다시 계산: 부모 순(본 번호 순)으로 `ExplicitlyHidden`은 그대로, 나머지는 부모가 Visible이 아니면 `HiddenByParent`, 아니면 `Visible`. 그래서 숨은 부모 아래에서 푼 본은 `HiddenByParent`이고 `ExplicitlyHidden` 자손은 그대로다.
   - follower(CM7c3)는 자기 숨김을 쓰지 않는다(UE `ShouldUpdateBoneVisibility` = leader 없음 — `:2119`): `HideBone`·`UnHideBone`은 무동작(UE `:4424–4447` — Rocks는 Warning 한 번), `IsBoneHidden`은 leader에게 묻는다(`:4451–4466`).
-  - 본 번호 밖은 `InvalidArgument`. 숨김은 skinning 행렬(CM7c2)이 읽는다. UE `PhysBodyOption`(물리 body 끄기)은 CR16 뒤, 필요 본 다시 계산(UE `USkeletalMeshComponent::HideBone`)은 CM7e다.
+  - 본 번호 밖은 `InvalidArgument`. 숨김은 skinning 행렬(CM7c2)이 읽는다. 숨김을 바꾸면 UE는 `bBoneVisibilityDirty`로 다음 갱신에 다시 보낸다(`:2163`) — CM7c2가 skinning 갱신 표시를 단다. UE `PhysBodyOption`(물리 body 끄기)은 CR16 뒤, 필요 본 다시 계산(UE `USkeletalMeshComponent::HideBone`)은 CM7e다.
 
 ### 38.7 Tick·LOD·skinning·morph(CM7c2)
 
