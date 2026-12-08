@@ -29,23 +29,42 @@ double ClampLikeUnreal(double value, double minimum, double maximum) noexcept {
 } // namespace
 
 Result<void> CinematicLens::Validate(const CinematicLensSetup& setup) noexcept {
-    const CameraFilmbackSettings& filmback = setup.filmback;
-    const CameraLensSettings& lens = setup.lens;
-    const CameraFocusSettings& focus = setup.focus;
+    const bool valid = ValidateFilmback(setup.filmback) && ValidateLensSettings(setup.lens) &&
+                       ValidateFocusSettings(setup.focus) && ValidateCrop(setup.crop) &&
+                       math::IsFinite(setup.focalLength) && math::IsFinite(setup.aperture);
+    return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> CinematicLens::ValidateFilmback(const CameraFilmbackSettings& filmback) noexcept {
+    const bool valid = IsPositiveFinite(filmback.sensorWidth) &&
+                       IsPositiveFinite(filmback.sensorHeight) &&
+                       math::IsFinite(filmback.sensorHorizontalOffset) &&
+                       math::IsFinite(filmback.sensorVerticalOffset);
+    return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> CinematicLens::ValidateLensSettings(const CameraLensSettings& lens) noexcept {
+    const bool valid = IsPositiveFinite(lens.minFocalLength) &&
+                       IsPositiveFinite(lens.maxFocalLength) && math::IsFinite(lens.minFStop) &&
+                       math::IsFinite(lens.maxFStop) && math::IsFinite(lens.minimumFocusDistance) &&
+                       lens.squeezeFactor >= MinSqueezeFactor &&
+                       lens.squeezeFactor <= MaxSqueezeFactor &&
+                       lens.diaphragmBladeCount >= MinDiaphragmBladeCount &&
+                       lens.diaphragmBladeCount <= MaxDiaphragmBladeCount;
+    return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> CinematicLens::ValidateFocusSettings(const CameraFocusSettings& focus) noexcept {
     const Vec3d offset = focus.trackingFocusSettings.relativeOffset;
-    const bool valid =
-        IsPositiveFinite(filmback.sensorWidth) && IsPositiveFinite(filmback.sensorHeight) &&
-        math::IsFinite(filmback.sensorHorizontalOffset) &&
-        math::IsFinite(filmback.sensorVerticalOffset) && IsPositiveFinite(lens.minFocalLength) &&
-        IsPositiveFinite(lens.maxFocalLength) && math::IsFinite(lens.minFStop) &&
-        math::IsFinite(lens.maxFStop) && math::IsFinite(lens.minimumFocusDistance) &&
-        lens.squeezeFactor >= MinSqueezeFactor && lens.squeezeFactor <= MaxSqueezeFactor &&
-        lens.diaphragmBladeCount >= MinDiaphragmBladeCount &&
-        lens.diaphragmBladeCount <= MaxDiaphragmBladeCount && setup.crop.aspectRatio >= 0.0 &&
-        math::IsFinite(setup.crop.aspectRatio) && math::IsFinite(setup.focalLength) &&
-        math::IsFinite(setup.aperture) && math::IsFinite(focus.manualFocusDistance) &&
-        math::IsFinite(focus.focusSmoothingInterpSpeed) && math::IsFinite(focus.focusOffset) &&
-        math::IsFinite(offset.x) && math::IsFinite(offset.y) && math::IsFinite(offset.z);
+    const bool valid = math::IsFinite(focus.manualFocusDistance) &&
+                       math::IsFinite(focus.focusSmoothingInterpSpeed) &&
+                       math::IsFinite(focus.focusOffset) && math::IsFinite(offset.x) &&
+                       math::IsFinite(offset.y) && math::IsFinite(offset.z);
+    return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> CinematicLens::ValidateCrop(const PlateCropSettings& crop) noexcept {
+    const bool valid = crop.aspectRatio >= 0.0 && math::IsFinite(crop.aspectRatio);
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 

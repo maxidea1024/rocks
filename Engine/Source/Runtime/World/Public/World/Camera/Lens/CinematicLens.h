@@ -33,6 +33,13 @@ public:
     // 오프셋·보간 속도가 비유한. 아래 계산 함수는 이 검사를 통과한 setup을 전제한다.
     static Result<void> Validate(const CinematicLensSetup& setup) noexcept;
 
+    // Validate의 조각이다(Component setter가 바꾸는 칸만 본다 — 37.13.3절). 각 조건은 Validate와
+    // 같다. 오류: InvalidArgument.
+    static Result<void> ValidateFilmback(const CameraFilmbackSettings& filmback) noexcept;
+    static Result<void> ValidateLensSettings(const CameraLensSettings& lens) noexcept;
+    static Result<void> ValidateFocusSettings(const CameraFocusSettings& focus) noexcept;
+    static Result<void> ValidateCrop(const PlateCropSettings& crop) noexcept;
+
     // 크롭을 반영한 센서 폭이다(squeeze 포함 — 크롭이 펼친 종횡비보다 좁으면 줄인다).
     static double CroppedSensorWidth(const CinematicLensSetup& setup) noexcept;
     // 크롭을 반영한 센서 높이다(크롭이 펼친 종횡비보다 넓으면 줄인다).

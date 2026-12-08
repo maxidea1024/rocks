@@ -35,7 +35,7 @@ Result<void> CameraComponent::SetAspectRatio(double ratio) noexcept {
     return Result<void>::Success();
 }
 
-void CameraComponent::GetCameraView(double, CameraViewInfo& out) const noexcept {
+void CameraComponent::GetCameraView(double, CameraViewInfo& out) noexcept {
     // 위치·회전은 Component 월드 Transform이다(분해할 수 없으면 위치만 — 회전은 그대로 둔다).
     auto world = TryWorldTransform();
     if (world) {
@@ -51,6 +51,9 @@ void CameraComponent::GetCameraView(double, CameraViewInfo& out) const noexcept 
     out.aspectRatio = aspectRatio_;
     out.constrainAspectRatio = constrainAspectRatio_;
     out.usePawnControlRotation = usePawnControlRotation_;
+    if (usePawnControlRotation_ && out.hasControlRotation) {
+        out.rotation = out.controlRotation;
+    }
 }
 
 } // namespace rocks
