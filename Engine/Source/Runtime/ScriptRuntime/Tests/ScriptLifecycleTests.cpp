@@ -539,6 +539,41 @@ TEST(ScriptLifecycle_BeginFrameDefersNextTick) {
     CHECK(bench.runtime.Session().Frame() == frame + 3);
 }
 
+// pause 중 미룬 Start는 객체가 파괴 대기가 되면 pause를 풀어도 돌지 않는다(b2-D7). 원함으로 남아
+// 파괴 적용의 Detach가 지운다 — 파괴 대기가 풀리는 경로는 없지만 남은 것을 보이려 조회를 끈다.
+TEST(ScriptLifecycle_WantedStartSkipsPendingDestroy) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start());
+    Observed observed;
+    bench.runtime.SetStartObserver(&Observe, &observed);
+    auto created = bench.registry.NewObject<MathTarget>(bench.access, ProbeType, {}, {});
+    REQUIRE(created);
+    ObjectHandle object = created.Value().Handle();
+    REQUIRE(Spawn(bench, ProbeType, object));
+    ExternalLifecycleCall pausedStart = Call(ExternalLifecycleHook::Start);
+    pausedStart.paused = true;
+    CHECK(Outcome(bench.Run(ProbeType, object, pausedStart), ExternalLifecycleOutcome::Pending));
+    CHECK(TraceIs(bench, object, 12));
+
+    bench.runtime.Host().SetPendingDestroyQuery(
+        [](void* context, ObjectHandle candidate) noexcept {
+            return candidate == *static_cast<const ObjectHandle*>(context);
+        },
+        &object);
+    REQUIRE(bench.runtime.RunWantedStarts(false));
+    CHECK(TraceIs(bench, object, 12));
+    CHECK(bench.runtime.PendingDestroyHookSkips() == 1);
+    CHECK(observed.count == 0);
+
+    bench.runtime.Host().SetPendingDestroyQuery(nullptr, nullptr);
+    REQUIRE(bench.runtime.RunWantedStarts(false));
+    CHECK(TraceIs(bench, object, 123));
+    CHECK(observed.count == 1);
+}
+
 TEST(ScriptLifecycle_StartStates) {
     SystemAllocator allocator;
     Scene scene(allocator);

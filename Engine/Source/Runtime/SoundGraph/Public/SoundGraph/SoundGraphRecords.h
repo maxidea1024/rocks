@@ -227,4 +227,34 @@ struct SoundSignalBusProperties {
     ROCKS_PROPERTY() Guid busAsset;
 };
 
+// Patch 호출 노드(Sound.Patch)가 저장한 interface 핀 사본 하나다(3.57.46절). name이 핀 키이고
+// type은 SoundPinType 값이다. 사본은 편집 화면 핀과 문서 검사만 정한다 — 컴파일은 Patch 문서의
+// 실제 interface를 쓴다.
+ROCKS_STRUCT()
+struct SoundPatchPin {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundPatchPin(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY() int32 type = 0;
+};
+
+// Patch 호출 노드(Sound.Patch)의 속성이다(3.57.46절): 부르는 SoundGraphPatch 에셋 id(0이면 없음 —
+// 컴파일 오류 MissingPatch)와 그 interface 사본(입력·출력, Patch interface 순서). Build 의존 hook과
+// 컴파일러가 patch를 읽는다.
+ROCKS_STRUCT()
+struct SoundPatchProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundPatchProperties(Allocator& allocator) noexcept
+        : inputs(allocator), outputs(allocator) {
+    }
+
+    ROCKS_PROPERTY() Guid patch;
+    ROCKS_PROPERTY() Array<SoundPatchPin> inputs;
+    ROCKS_PROPERTY() Array<SoundPatchPin> outputs;
+};
+
 } // namespace rocks::soundgraph

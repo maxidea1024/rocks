@@ -1650,7 +1650,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     for (const Restart& restart : restarts) {
         const Instance& entry = instances_[restart.instance];
         if (!entry.attached || entry.serial != restart.serial || entry.isolated ||
-            entry.pendingDestroy) {
+            InstancePending(restart.instance)) {
             continue;
         }
 

@@ -1,7 +1,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
@@ -327,6 +330,32 @@ TEST(UiFramework_ToolTipFlipsAboveNearBottomEdge) {
     REQUIRE(bench.Elapse());
     REQUIRE(bench.app.IsToolTipOpen(0));
     CHECK(bench.ContentBounds().min.y == 45 && bench.ContentBounds().min.x == 17);
+}
+
+// 커서 기준 위치와 소유자 간격은 테마 키다(Docs/Design/UiToolkit 42.7절 UWS2c1).
+TEST(UiFramework_ToolTipPlacementFollowsTheme) {
+    TipBench bench;
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    REQUIRE(core->Set<float>(ToolTipCursorOffsetXMetric.name, 3.0f));
+    REQUIRE(core->Set<float>(ToolTipCursorOffsetYMetric.name, 4.0f));
+    REQUIRE(core->Set<float>(ToolTipOwnerGapMetric.name, 5.0f));
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.Build({0, 0, 20, 10}));
+    // 키보드 툴팁: 소유자(0..10) 아래 간격 5다.
+    REQUIRE(bench.app.SetFocus(0, bench.owner, FocusCause::Navigation));
+    REQUIRE(bench.Elapse());
+    REQUIRE(bench.app.IsToolTipOpen(0));
+    CHECK(bench.ContentBounds().min.x == 0 && bench.ContentBounds().min.y == 15);
+    bench.app.CloseToolTip(0);
+    REQUIRE(bench.app.SetFocus(0, {}));
+    // hover 툴팁: 커서(5, 5) + (3, 4)다.
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {5, 5}}));
+    REQUIRE(bench.Elapse());
+    REQUIRE(bench.app.IsToolTipOpen(0));
+    CHECK(bench.ContentBounds().min.x == 8 && bench.ContentBounds().min.y == 9);
 }
 
 TEST(UiFramework_ToolTipWrapsToWindowWidthInSameFrame) {

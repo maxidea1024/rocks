@@ -752,14 +752,18 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     return Result<void>::Success();
 }
 
-void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row) noexcept {
+void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
+                                      ReflectionCaptureRetry reason) noexcept {
     for (UniquePtr<RenderScene>& entry : scenes_) {
         if (entry->Id() == scene) {
             entry->ReflectionCaptures().MarkNotCaptured(row);
-            Log::Info(LogRenderer,
-                      "Reflection capture {Row} is captured again: its view skipped meshes that "
-                      "were not uploaded yet",
-                      row);
+            if (reason == ReflectionCaptureRetry::SkippedMeshes) {
+                Log::Info(LogRenderer,
+                          "Reflection capture {Row} is captured again: its view skipped meshes "
+                          "that were not uploaded yet",
+                          row);
+            }
+
             return;
         }
     }
@@ -813,6 +817,10 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
         frameJob.row = job.row;
         frameJob.slot = job.slot;
         frameJob.capturePosition = desc.position + desc.captureOffset;
+        frameJob.specified = desc.source == RenderReflectionCaptureSource::SpecifiedCubemap;
+        frameJob.cubemap = desc.cubemap;
+        frameJob.cubemapMips = desc.cubemapMips;
+        frameJob.sourceCubemapAngle = desc.sourceCubemapAngle;
         (void)out.jobs.TryPushBack(frameJob);
     }
 
@@ -844,6 +852,11 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
     for (uint32 jobIndex = 0; jobIndex < reflectionCaptures_.jobs.Size(); ++jobIndex) {
         ReflectionCaptureFrameJob& job = reflectionCaptures_.jobs[jobIndex];
         job.firstView = static_cast<uint32>(viewCount_);
+        if (job.specified) {
+            // 지정 cube는 장면을 찍지 않는다(30.3절 RS7b5c).
+            continue;
+        }
+
         for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
             // UE CaptureSceneIntoScratchCubemap view(90° 정사각, near 5 cm, 후처리 없음, 노출 1)다.
             ViewDesc desc;

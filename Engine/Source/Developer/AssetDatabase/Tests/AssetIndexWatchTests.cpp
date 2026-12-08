@@ -303,6 +303,27 @@ TEST(AssetIndex_Revision) {
     CHECK(index.Revision() > seen && index.Count() == 3);
     seen = index.Revision();
 
+    // 감시: 시작(RebuildMount)과 이벤트 적용은 올리고, 이벤트 없는 Pump는 그대로다(화면이 가장 많이
+    // 받는 길).
+    {
+        FakeChangeSource source(env.allocator);
+        ManualAssetClock clock(StartTicks);
+        AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                              source, clock);
+        REQUIRE(watch.Start());
+        CHECK(index.Revision() > seen);
+        seen = index.Revision();
+        REQUIRE(watch.Pump());
+        CHECK(index.Revision() == seen);
+        REQUIRE(scene.Put("Content/Event.rasset", sources.villain.View()));
+        REQUIRE(source.Push(DirectoryChangeKind::Added, DirectoryEntryKind::File, "Event.rasset"));
+        REQUIRE(watch.Pump());
+        CHECK(index.Revision() > seen && index.Count() == 4);
+        seen = index.Revision();
+        watch.Stop();
+        scene.files.Remove("Content/Event.rasset");
+    }
+
     // Content 열거가 실패한 Rebuild는 빈 색인을 남기고 세대를 올린다(화면이 다시 모은다).
     scene.files.Remove("Content");
     REQUIRE(scene.files.AddDirectory("Content", false, MemoryFault::Enumerate));

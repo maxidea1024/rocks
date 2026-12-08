@@ -15,6 +15,8 @@
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
 
+#include "PrefabNodeJudge.h"
+
 // 원형 값으로 되돌리기다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 PF4f): 단위마다 원형
 // 값(본문 노드 Record → 노드 기준 Record)을 기준으로 PlanRevertTo 계획을 모두 만든 뒤 게시된 노드에
 // 쓴다.
@@ -52,20 +54,6 @@ const FieldSchema* FindRevertField(const TypeSchema& schema, const Guid& id) noe
     return nullptr;
 }
 
-// 참조 wire(U32 little-endian 번호)를 읽는다.
-Result<uint32> ReadReferenceNumber(Span<const uint8> payload) noexcept {
-    if (payload.Size() != sizeof(uint32)) {
-        return Result<uint32>::Failure(ErrorCode::CorruptData);
-    }
-
-    uint32 number = 0;
-    for (usize index = 0; index < sizeof(uint32); ++index) {
-        number |= static_cast<uint32>(payload[index]) << (index * 8);
-    }
-
-    return Result<uint32>::Success(number);
-}
-
 // 되돌리기 한 번의 문맥이다.
 class Reverter {
 public:
@@ -73,7 +61,7 @@ public:
              const PrefabCollectInput& input) noexcept
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
           archetype_(archetype), input_(input), table_(allocator), expected_(allocator),
-          plans_(allocator), nodeIndex_(allocator) {
+          alive_(allocator), plans_(allocator), nodeIndex_(allocator) {
         entityGuidField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
         relativeTransformField_ =
@@ -88,18 +76,18 @@ public:
                      AssetDiagnosticCode& code) noexcept;
 
 private:
-    // 원형 노드 node의 타입 lease를 expected_에 정한다(선언 subobject는 소유 노드 타입 표 — Outer가
-    // 앞 노드라 앞에서부터 정한다).
-    Result<void> ResolveTypes(usize last) noexcept;
     // 원형 노드 node의 단위 path 원형 값이다(본문 Record → 노드 기준 Record).
     Result<void> ArchetypeUnit(usize node, Span<const Guid> path, RecordUnit& unit,
                                bool& found) noexcept;
     // node가 최상위 root(원형 Actor의 원형 rootComponent이고 원형 attachParent가 null)인지다.
     Result<bool> IsTopRoot(usize node) noexcept;
-    // 원형 노드 index의 인스턴스 노드가 살아 있고 파괴 요청이 아닌지다.
-    bool IsLiveNode(usize index) noexcept;
-    // 계획의 SoftEntityId 값(원형 NodeGuid)을 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는 빈 값).
+    // 계획의 SoftEntityId 값(원형 Actor 노드 NodeGuid)을 이 인스턴스의 파생 ID로 바꾼다(지운
+    // Actor는 빈 값 — spawn 다시 매기기와 같다, Actor 아닌 노드의 NodeGuid는 그대로).
     Result<void> RemapEntities(RevertPlan& plan) noexcept;
+    // plan을 plans_에 넣는다: 앞 계획과 최상위 필드가 같으면 그 계획에 연산을 잇는다(비Atomic
+    // struct 단위들이 setter를 한 번 부르고 중간 상태를 거치지 않게 — 단위 정렬이라 같은 필드는
+    // 붙어 있다).
+    Result<void> AddPlan(RevertPlan&& plan) noexcept;
 
     static Result<ObjectHandle> ResolveNode(void* user, uint32 local) noexcept;
 
@@ -111,6 +99,8 @@ private:
     const PrefabCollectInput& input_;
     Array<GraphNodeTableEntry> table_;
     Array<TypeLease> expected_;
+    // 원형 노드마다 인스턴스 노드가 살아 있는지다(수집과 같은 판정 — PrefabNodeJudge).
+    Array<uint8> alive_;
     Array<RevertPlan> plans_;
     // 원형 NodeGuid → 노드 위치다(SoftEntityId 값이 있을 때만 만든다).
     HashMap<Guid, usize> nodeIndex_;
@@ -120,41 +110,6 @@ private:
     Guid attachParentField_;
     Guid softEntityField_;
 };
-
-Result<void> Reverter::ResolveTypes(usize last) noexcept {
-    if (auto sized = expected_.TryResize(last + 1); !sized) {
-        return sized;
-    }
-
-    for (usize node = 0; node <= last; ++node) {
-        const GraphNodeTableEntry& entry = table_[node];
-        TypeId type = entry.type;
-        if (entry.kind == GraphNodeKindDeclaredSubobject) {
-            type = TypeId{};
-            for (const SubobjectSchema& subobject :
-                 expected_[entry.outer - 1].Schema().subobjects) {
-                if (subobject.id == entry.subobject) {
-                    type = subobject.type;
-                    break;
-                }
-            }
-
-            // 원형은 해석 때 소유 타입 표를 판정했다 — 없으면 계약 위반이다.
-            if (type == TypeId{}) {
-                platform::Fatal("Prefab revert: declared subobject missing from owner type");
-            }
-        }
-
-        auto lease = registry_.AcquireRegisteredType(access_, type);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        expected_[node] = Move(lease.Value());
-    }
-
-    return Result<void>::Success();
-}
 
 Result<void> Reverter::ArchetypeUnit(usize node, Span<const Guid> path, RecordUnit& unit,
                                      bool& found) noexcept {
@@ -199,7 +154,7 @@ Result<bool> Reverter::IsTopRoot(usize node) noexcept {
         return Result<bool>::Success(false);
     }
 
-    auto root = ReadReferenceNumber(unit.payload);
+    auto root = prefab_editor_detail::ReadReferenceNumber(unit.payload);
     if (!root) {
         return Result<bool>::Failure(root.Error());
     }
@@ -218,7 +173,7 @@ Result<bool> Reverter::IsTopRoot(usize node) noexcept {
         return Result<bool>::Success(true);
     }
 
-    auto parent = ReadReferenceNumber(unit.payload);
+    auto parent = prefab_editor_detail::ReadReferenceNumber(unit.payload);
     if (!parent) {
         return Result<bool>::Failure(parent.Error());
     }
@@ -226,41 +181,17 @@ Result<bool> Reverter::IsTopRoot(usize node) noexcept {
     return Result<bool>::Success(parent.Value() == 0);
 }
 
-bool Reverter::IsLiveNode(usize index) noexcept {
-    const ObjectHandle handle = input_.nodes[index];
-    if (handle.IsNull() || handle.registry != registry_.HandleDomain()) {
-        return false;
-    }
-
-    auto lease = registry_.AcquireType(access_, handle);
-    if (!lease) {
-        return false;
-    }
-
-    if (lease.Value().IsNativeA(NativeTypeKey<Actor>())) {
-        auto state = world_.GetActorState(handle);
-        return state && state.Value() != ActorState::PendingDestroy;
-    }
-
-    if (lease.Value().IsNativeA(NativeTypeKey<Component>())) {
-        auto state = world_.GetComponentState(handle);
-        return state && state.Value() != ComponentState::PendingDestroy;
-    }
-
-    return true;
-}
-
 Result<ObjectHandle> Reverter::ResolveNode(void* user, uint32 local) noexcept {
     auto& self = *static_cast<Reverter*>(user);
-    if (local > self.input_.nodes.Size()) {
+    if (local == 0 || local > self.input_.nodes.Size()) {
         Log::Error(LogPrefabRevert, "Prefab revert archetype reference {Local} is out of range",
                    local);
         return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
     }
 
     // 지운 노드는 null이다(spawn이 지운 노드 참조를 null로 두는 것과 같다).
-    return Result<ObjectHandle>::Success(self.IsLiveNode(local - 1) ? self.input_.nodes[local - 1]
-                                                                    : ObjectHandle{});
+    return Result<ObjectHandle>::Success(self.alive_[local - 1] != 0 ? self.input_.nodes[local - 1]
+                                                                     : ObjectHandle{});
 }
 
 Result<void> Reverter::RemapEntities(RevertPlan& plan) noexcept {
@@ -282,11 +213,11 @@ Result<void> Reverter::RemapEntities(RevertPlan& plan) noexcept {
         }
 
         const usize* index = nodeIndex_.Find(operation.value.guid);
-        if (index == nullptr) {
+        if (index == nullptr || !expected_[*index].IsNativeA(NativeTypeKey<Actor>())) {
             continue;
         }
 
-        operation.value.guid = IsLiveNode(*index)
+        operation.value.guid = alive_[*index] != 0
                                    ? DerivePrefabEntityId(input_.instanceGuid, operation.value.guid)
                                    : Guid{};
     }
@@ -294,11 +225,38 @@ Result<void> Reverter::RemapEntities(RevertPlan& plan) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Reverter::AddPlan(RevertPlan&& plan) noexcept {
+    if (plan.operations.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const Guid top = plan.operations[0].steps[0].fieldId;
+    if (!plans_.IsEmpty() && !plans_.Last().operations.IsEmpty() &&
+        plans_.Last().operations[0].steps[0].fieldId == top) {
+        RevertPlan& previous = plans_.Last();
+        if (auto reserved =
+                previous.operations.TryReserve(previous.operations.Size() + plan.operations.Size());
+            !reserved) {
+            return reserved;
+        }
+
+        for (RevertOperation& operation : plan.operations) {
+            // 예약했으므로 실패하지 않는다.
+            (void)previous.operations.TryPushBack(Move(operation));
+        }
+
+        return Result<void>::Success();
+    }
+
+    return plans_.TryPushBack(Move(plan));
+}
+
 Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
                            PrefabExplicitOverrides* explicitOverrides,
                            AssetDiagnosticCode& code) noexcept {
     // 1. 입력: node는 nodes 안의 살아 있는 원형 노드다.
     if (node.IsNull()) {
+        Log::Error(LogPrefabRevert, "Prefab revert got a null node");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -318,11 +276,6 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!IsLiveNode(index)) {
-        Log::Error(LogPrefabRevert, "Prefab revert node {Node} is destroyed", index);
-        return Result<void>::Failure(ErrorCode::StaleHandle);
-    }
-
     if (auto read =
             ReadGraphNodeTable(allocator_, archetype_.Body(), MakePrefabGraphLimits(), table_);
         !read) {
@@ -334,26 +287,31 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
         platform::Fatal("Prefab revert: archetype node table differs from node info");
     }
 
-    if (auto resolved = ResolveTypes(index); !resolved) {
-        return resolved;
+    // 노드 타입·생존은 수집과 같은 판정이다(지운 노드의 자손·같은 프레임 파괴 요청도 지운 노드,
+    // 타입이 다르거나 옮긴 노드는 InvalidArgument).
+    if (auto judged = prefab_editor_detail::JudgePrefabNodes(world_, access_, table_.View(),
+                                                             input_.nodes, expected_, alive_);
+        !judged) {
+        return judged;
     }
 
-    auto lease = registry_.AcquireType(access_, node);
-    if (!lease) {
-        return Result<void>::Failure(lease.Error());
+    if (alive_[index] == 0) {
+        Log::Error(LogPrefabRevert, "Prefab revert node {Node} is destroyed", index);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (!(lease.Value().Schema().id == expected_[index].Schema().id)) {
-        Log::Error(LogPrefabRevert, "Prefab revert node {Node} type differs from the archetype",
-                   index);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+    // 살아 있는 노드의 타입은 원형 노드 타입과 같다(판정이 대조했다).
+    const TypeLease& lease = expected_[index];
 
     // 2. 경로 모양: 필드 단계, 또는 key 단위 필드 한 단계 + key.
-    const TypeSchema& schema = lease.Value().Schema();
+    const TypeSchema& schema = lease.Schema();
     const usize count = path.steps.Size();
     const bool keyed = count != 0 && path.steps[count - 1].selector == PathSelector::Key;
     if (count == 0 || path.keys.Size() != (keyed ? 1u : 0u)) {
+        Log::Error(
+            LogPrefabRevert,
+            "Prefab revert path has {Steps} steps and {Keys} keys (a key step needs one key)",
+            count, path.keys.Size());
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -366,6 +324,8 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
 
     const FieldSchema* top = FindRevertField(schema, path.steps[0].fieldId);
     if (top == nullptr) {
+        Log::Error(LogPrefabRevert, "Prefab revert path field is not a field of node {Node}",
+                   index);
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -378,11 +338,11 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
     OverrideSet units(allocator_);
     const PathStep fieldStep{path.steps[0].fieldId};
     const Span<const PathStep> unitPath = keyed ? Span<const PathStep>(&fieldStep, 1) : path.steps;
-    if (auto added = AddOverrideUnits(lease.Value(), unitPath, units); !added) {
+    if (auto added = AddOverrideUnits(lease, unitPath, units); !added) {
         return added;
     }
 
-    const bool actor = lease.Value().IsNativeA(NativeTypeKey<Actor>());
+    const bool actor = lease.IsNativeA(NativeTypeKey<Actor>());
     bool topRootChecked = false;
     bool topRoot = false;
     for (usize unit = 0; unit < units.Count(); ++unit) {
@@ -422,10 +382,6 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
     }
 
     // 4. 계획: 단위마다 원형 값으로 PlanRevertTo(모두 만든 뒤 쓴다).
-    if (auto reserved = plans_.TryReserve(units.Count()); !reserved) {
-        return reserved;
-    }
-
     for (usize unit = 0; unit < units.Count(); ++unit) {
         const Span<const Guid> chain = units.At(unit);
         RecordUnit value;
@@ -476,11 +432,13 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
             return remapped;
         }
 
-        // 예약했으므로 실패하지 않는다.
-        (void)plans_.TryPushBack(Move(plan));
+        if (auto kept = AddPlan(Move(plan)); !kept) {
+            return kept;
+        }
     }
 
-    // 5. 쓰기(연산마다 원자 — 전체는 원자가 아니다).
+    // 5. 쓰기: 최상위 필드마다 계획 하나(setter 필드·컨테이너 재생은 그 필드째 원자 — ApplyRevert),
+    // 필드 사이는 원자가 아니다(뒤 필드의 쓰기 검증 실패면 앞 필드는 이미 되돌렸다).
     for (const RevertPlan& plan : plans_) {
         if (auto applied = ApplyRevert(registry_, access_, node, plan); !applied) {
             return applied;
@@ -493,23 +451,25 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
     }
 
     const Guid& guid = archetype_.NodeInfo()[index].node;
-    if (keyed) {
-        explicitOverrides->RemoveKey(guid, top->id, path.keys[0]);
-        return Result<void>::Success();
+    if (!keyed) {
+        // 같은 lease·경로의 정규화(AddOverrideUnits)를 이미 통과했다 — 실패하면 계약 위반이다(값은
+        // 이미 되돌렸으므로 실패로 돌려주지 않는다).
+        if (auto removed = explicitOverrides->Remove(guid, lease, path.steps); !removed) {
+            platform::Fatal("Prefab revert: explicit unit removal failed after normalization");
+        }
     }
 
-    if (auto removed = explicitOverrides->Remove(guid, lease.Value(), path.steps); !removed) {
-        return removed;
-    }
-
-    // key 단위 필드 통째면 그 필드의 명시 key도 지운다(지우면 목록이 바뀌므로 매번 다시 찾는다 —
+    // key 하나면 컨테이너 동등 규칙(SamePathKey — Name은 대소문자 무시)으로 같은 명시 key를, key
+    // 단위 필드 통째면 그 필드의 명시 key를 모두 지운다(지우면 목록이 바뀌므로 매번 다시 찾는다 —
     // RemoveKey는 key byte를 찾기에만 쓰므로 목록 안 byte를 넘겨도 된다).
-    if (count == 1 && IsPrefabKeyField(*top)) {
+    if (keyed || (count == 1 && IsPrefabKeyField(*top))) {
         for (;;) {
             const Span<const PrefabExplicitKey> keys = explicitOverrides->Keys(guid);
             const PrefabExplicitKey* match = nullptr;
             for (const PrefabExplicitKey& entry : keys) {
-                if (entry.field == top->id) {
+                const PathKey candidate{static_cast<ValueKind>(entry.keyKind), entry.key.View()};
+                if (entry.field == top->id &&
+                    (!keyed || detail::SamePathKey(candidate, path.keys[0]))) {
                     match = &entry;
                     break;
                 }

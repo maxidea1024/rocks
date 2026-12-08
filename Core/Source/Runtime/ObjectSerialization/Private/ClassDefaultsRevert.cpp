@@ -600,16 +600,26 @@ Result<void> RevertEmitter::Key(const RevertSteps& path, const RevertPosition& a
         return read;
     }
 
+    // key는 컨테이너와 같은 동등 규칙으로 찾는다(SamePathKey — Name은 대소문자 무시). 기준에 있으면
+    // 기준 key byte로 넣는다: Name key는 대소문자 변형 항목이 남지 않게 먼저 지우고 넣는다(있는
+    // key 교체는 key 텍스트를 바꾸지 않는다 — 그 항목은 Map·Set 끝으로 간다, key 단위라 순서는
+    // override가 아니다).
     const PathStep last{field.id, 0, PathSelector::Key};
     for (const KeyedEntry& entry : entries.entries) {
-        if (entry.key.Size() != key.wire.Size() ||
-            (!key.wire.IsEmpty() &&
-             platform::MemoryCompare(entry.key.Data(), key.wire.Data(), key.wire.Size()) != 0)) {
+        const PathKey baseline{key.kind, entry.key};
+        if (!detail::SamePathKey(baseline, key)) {
             continue;
         }
 
+        if (key.kind == ValueKind::Name) {
+            if (auto erased = Append(RevertOperation::Kind::EraseKey, path, nullptr, &last, &key);
+                !erased) {
+                return erased;
+            }
+        }
+
         if (!map) {
-            return Append(RevertOperation::Kind::InsertKey, path, nullptr, &last, &key);
+            return Append(RevertOperation::Kind::InsertKey, path, nullptr, &last, &baseline);
         }
 
         FieldValue value(allocator_);
@@ -617,7 +627,7 @@ Result<void> RevertEmitter::Key(const RevertSteps& path, const RevertPosition& a
             return parsed;
         }
 
-        return Append(RevertOperation::Kind::Write, path, &value, &last, &key);
+        return Append(RevertOperation::Kind::Write, path, &value, &last, &baseline);
     }
 
     // 기준에 없는 key는 지운다.
@@ -797,56 +807,192 @@ Result<void> PlanDefaultValues(TypeRegistry& types, NamePool* names, const TypeL
 
 namespace {
 
+// 되돌리기 연산 하나를 target의 path에 적용한다(path는 연산 경로 — 상자 위면 상자 필드에서 시작하는
+// 뒤 부분).
+Result<void> ApplyRevertOperation(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const PathTarget& target, const RevertOperation& operation,
+                                  PropertyPath path, PropertyPathFailure* failure) noexcept {
+    Result<void> step = Result<void>::Success();
+    switch (operation.kind) {
+    case RevertOperation::Kind::Write:
+        step = PathWrite(registry, access, target, path, operation.value, nullptr, failure);
+        break;
+    case RevertOperation::Kind::ResetOptional:
+        step = PathResetOptional(registry, access, target, path, failure);
+        break;
+    case RevertOperation::Kind::EmplaceOptional:
+        step = PathEmplaceOptional(registry, access, target, path, failure);
+        break;
+    case RevertOperation::Kind::ClearInstanced:
+        step = PathClearInstanced(registry, access, target, path, failure);
+        break;
+    case RevertOperation::Kind::Clear:
+        step = PathClear(registry, access, target, path, failure);
+        break;
+    case RevertOperation::Kind::InsertElement:
+        step = PathInsertElement(registry, access, target, path, &operation.value, failure);
+        break;
+    case RevertOperation::Kind::InsertKey: {
+        auto inserted = PathInsertKey(registry, access, target, path, failure);
+        step = inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+        break;
+    }
+    case RevertOperation::Kind::EraseKey:
+        // 이미 없으면 되돌린 것과 같다.
+        step = PathEraseKey(registry, access, target, path, nullptr, failure);
+        if (!step && step.Error() == ErrorCode::NotFound) {
+            step = Result<void>::Success();
+            if (failure != nullptr) {
+                *failure = PropertyPathFailure{};
+            }
+        }
+
+        break;
+    }
+
+    return step;
+}
+
 // 되돌리기 연산들을 target에 차례로 적용한다(첫 실패에서 멈춘다 — applied는 성공한 연산 수).
 Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessContext& access,
                                    const PathTarget& target, const RevertPlan& plan,
                                    PropertyPathFailure* failure, usize& applied) noexcept {
     applied = 0;
     for (const RevertOperation& operation : plan.operations) {
-        const PropertyPath path = operation.Path();
-        Result<void> step = Result<void>::Success();
-        switch (operation.kind) {
-        case RevertOperation::Kind::Write:
-            step = PathWrite(registry, access, target, path, operation.value, nullptr, failure);
-            break;
-        case RevertOperation::Kind::ResetOptional:
-            step = PathResetOptional(registry, access, target, path, failure);
-            break;
-        case RevertOperation::Kind::EmplaceOptional:
-            step = PathEmplaceOptional(registry, access, target, path, failure);
-            break;
-        case RevertOperation::Kind::ClearInstanced:
-            step = PathClearInstanced(registry, access, target, path, failure);
-            break;
-        case RevertOperation::Kind::Clear:
-            step = PathClear(registry, access, target, path, failure);
-            break;
-        case RevertOperation::Kind::InsertElement:
-            step = PathInsertElement(registry, access, target, path, &operation.value, failure);
-            break;
-        case RevertOperation::Kind::InsertKey: {
-            auto inserted = PathInsertKey(registry, access, target, path, failure);
-            step = inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
-            break;
-        }
-        case RevertOperation::Kind::EraseKey:
-            // 이미 없으면 되돌린 것과 같다.
-            step = PathEraseKey(registry, access, target, path, nullptr, failure);
-            if (!step && step.Error() == ErrorCode::NotFound) {
-                step = Result<void>::Success();
-                if (failure != nullptr) {
-                    *failure = PropertyPathFailure{};
-                }
-            }
-
-            break;
-        }
-
-        if (!step) {
+        if (auto step = ApplyRevertOperation(registry, access, target, operation, operation.Path(),
+                                             failure);
+            !step) {
             return step;
         }
 
         ++applied;
+    }
+
+    return Result<void>::Success();
+}
+
+// first에서 시작하는 컨테이너 묶음의 끝(제외)이다: 비우기(Clear) 또는 key 지우기(EraseKey — Name
+// key 대소문자 변형 뒤 원형 key 넣기) 뒤로 같은 컨테이너 자리(단계 수와 필드 ID가 같음 — 끝 단계
+// 선택자만 다르다)의 연산이 이어지는 동안이다. 묶음이 아니면 first + 1이다.
+usize RevertGroupEnd(const RevertPlan& plan, usize first) noexcept {
+    const RevertOperation& head = plan.operations[first];
+    usize end = first + 1;
+    if (head.kind != RevertOperation::Kind::Clear && head.kind != RevertOperation::Kind::EraseKey) {
+        return end;
+    }
+
+    const PropertyPath container = head.Path();
+    while (end < plan.operations.Size()) {
+        const PropertyPath next = plan.operations[end].Path();
+        if (next.steps.Size() != container.steps.Size()) {
+            break;
+        }
+
+        bool same = true;
+        for (usize step = 0; step < next.steps.Size(); ++step) {
+            same = same && next.steps[step].fieldId == container.steps[step].fieldId;
+        }
+
+        if (!same) {
+            break;
+        }
+
+        ++end;
+    }
+
+    return end;
+}
+
+// 컨테이너 묶음(plan.operations[first, end) — RevertGroupEnd)을 그 컨테이너 자리 상자에 재생한 뒤
+// 묶음 게시 구간에서 원래 자리와 맞바꾸고 최상위 필드를 알린다(원자 — 원형 값이 지금 스키마 검증에
+// 걸려도 비우기·지우기만 게시되지 않는다). 상자는 컨테이너 자리 하나라 그 struct의 다른 멤버(강한
+// 참조 등)는 복사하지 않는다. 재생 원소는 단일 값이라 간선 변경이 없다(참조 원소 컨테이너는 계획이
+// Unsupported). 분리 전 변경 표지를 읽어 게시 구간이 대조한다(분리 뒤 변경은 Busy).
+Result<void> ApplyRevertGroup(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle object, const RevertPlan& plan, usize first, usize end,
+                              PropertyPathFailure* failure) noexcept {
+    const PropertyPath head = plan.operations[first].Path();
+    const usize depth = head.steps.Size();
+    PathStep steps[MaxPropertyPathSteps]{};
+    for (usize step = 0; step < depth; ++step) {
+        steps[step] = PathStep{head.steps[step].fieldId, 0, PathSelector::None};
+    }
+
+    const PropertyPath container{Span<const PathStep>(steps, depth), {}};
+    auto stamp = registry.MutationStamp(access, object);
+    if (!stamp) {
+        return Result<void>::Failure(stamp.Error());
+    }
+
+    DetachedValue box(registry.ObjectAllocator());
+    if (auto detached = PathDetach(registry, access, object, container, box, failure); !detached) {
+        return detached;
+    }
+
+    // 상자 위 경로는 상자 필드(컨테이너 단계)에서 시작한다.
+    for (usize index = first; index < end; ++index) {
+        const RevertOperation& operation = plan.operations[index];
+        const PropertyPath path = operation.Path();
+        const PropertyPath relative{path.steps.Slice(depth - 1, 1), path.keys};
+        if (auto step = ApplyRevertOperation(registry, access, PathTarget::Value(box), operation,
+                                             relative, failure);
+            !step) {
+            return step;
+        }
+    }
+
+    PreparedAttach prepared;
+    if (auto located =
+            PathPrepareAttach(registry, access, object, container, box, prepared, failure);
+        !located) {
+        return located;
+    }
+
+    {
+        // 묶음 게시는 호출자가 owner Borrow를 쥐어야 한다(구간을 닫은 뒤 놓는다).
+        auto owner = registry.Resolve(access, object);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        auto batch = registry.BeginBatchPublish(access, object, stamp.Value(), {}, {});
+        if (!batch) {
+            return Result<void>::Failure(batch.Error());
+        }
+
+        prepared.Publish(batch.Value());
+        batch.Value().End();
+    }
+
+    // 옛 값은 상자에 있다 — 구간을 닫은 뒤 반환한다.
+    box.Reset();
+    (void)registry.NotifyIfTarget(access, object, steps[0].fieldId);
+    return Result<void>::Success();
+}
+
+// setter 없는 계획이다(ApplyRevertCounted): 컨테이너 묶음은 상자 게시로(원자), 그 밖의 연산은
+// 하나씩 적용한다.
+Result<void> ApplyRevertDirect(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle object, const RevertPlan& plan,
+                               PropertyPathFailure* failure, usize& applied) noexcept {
+    applied = 0;
+    usize index = 0;
+    while (index < plan.operations.Size()) {
+        const usize end = RevertGroupEnd(plan, index);
+        if (end - index > 1) {
+            if (auto group = ApplyRevertGroup(registry, access, object, plan, index, end, failure);
+                !group) {
+                return group;
+            }
+        } else if (auto step =
+                       ApplyRevertOperation(registry, access, object, plan.operations[index],
+                                            plan.operations[index].Path(), failure);
+                   !step) {
+            return step;
+        }
+
+        applied += end - index;
+        index = end;
     }
 
     return Result<void>::Success();
@@ -873,8 +1019,15 @@ Result<void> ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessCont
                                 ObjectHandle object, const RevertPlan& plan,
                                 PropertyPathFailure* failure, usize& applied) noexcept {
     applied = 0;
-    if (!plan.throughSetter || plan.operations.IsEmpty()) {
-        return ApplyRevertOperations(registry, access, object, plan, failure, applied);
+    if (plan.operations.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (!plan.throughSetter) {
+        // 컨테이너 묶음(Clear·EraseKey 뒤 넣기 — PlanRevertTo)은 그 자리 상자에 재생한 뒤 한 번에
+        // 게시한다: 원형 값이 지금 스키마 검증(MaxElements·값 규칙)에 걸려도 비우기·지우기만
+        // 게시되지 않게(원자).
+        return ApplyRevertDirect(registry, access, object, plan, failure, applied);
     }
 
     // 최상위 setter 필드(CN-D14 — CN2b2): 연산 전부를 그 필드의 상자 하나에 적용하고 setter를 한 번

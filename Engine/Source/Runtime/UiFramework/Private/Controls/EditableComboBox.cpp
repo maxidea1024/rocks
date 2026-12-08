@@ -13,6 +13,7 @@
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -20,6 +21,10 @@
 namespace rocks::ui {
 
 namespace {
+
+Vec4 UniformPadding(float value) noexcept {
+    return {value, value, value, value};
+}
 
 constexpr LogCategory LogEditableComboBox{"UiFramework.EditableComboBox"};
 constexpr Vec2 ConfirmIconSize{16, 16};
@@ -49,8 +54,7 @@ Result<SharedPtr<Button>> EditableComboBox::MakeIconButton(VectorImageKey icon, 
         built = button.Value()->Construct(
             {.content = image.Value(),
              .style = NoBorderButtonStyle(),
-             .contentPadding = {EditableComboButtonPadding, EditableComboButtonPadding,
-                                EditableComboButtonPadding, EditableComboButtonPadding}});
+             .contentPadding = UniformPadding(FindMetric(EditableComboButtonPaddingMetric))});
     }
 
     if (built && !toolTip.IsEmpty()) {
@@ -58,7 +62,7 @@ Result<SharedPtr<Button>> EditableComboBox::MakeIconButton(VectorImageKey icon, 
         built = button.Value()->SetToolTipFactory(
             ToolTipFactory::CreateLambda([this, tip]() noexcept -> Result<SharedPtr<Element>> {
                 auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(tip->View()),
-                                            DefaultToolTipStyle().text.font.size);
+                                            ToolTipTextSize(*this));
                 auto made = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
                 if (!label || !made) {
                     return Result<SharedPtr<Element>>::Failure(!label ? label.Error()
@@ -131,20 +135,22 @@ Result<void> EditableComboBox::Initialize(Args&& args) noexcept {
         built = Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 콤보·편집 상자가 같은 자리(채움 칸)를 번갈아 쓴다.
+    // 콤보·편집 상자가 같은 자리(채움 칸)를 번갈아 쓴다. 칸 여백은 지금 테마 값(붙기 전이면 기본
+    // 단계 값)으로 만들고 이후 바뀌면 ApplyStyles가 맞춘다.
+    const float slotPadding = FindMetric(EditableComboSlotPaddingMetric);
     const StackPanel::SlotArgs slots[] = {
-        {.size = Fill(1), .padding = EditableComboSlotPadding, .content = combo.Value()},
-        {.size = Fill(1), .padding = EditableComboSlotPadding, .content = box.Value()},
-        {.padding = EditableComboSlotPadding,
+        {.size = Fill(1), .padding = slotPadding, .content = combo.Value()},
+        {.size = Fill(1), .padding = slotPadding, .content = box.Value()},
+        {.padding = slotPadding,
          .align = StackAlignment::Center,
          .content = confirm ? confirm.Value() : SharedPtr<Button>{}},
-        {.padding = EditableComboSlotPadding,
+        {.padding = slotPadding,
          .align = StackAlignment::Center,
          .content = rename ? rename.Value() : SharedPtr<Button>{}},
-        {.padding = EditableComboSlotPadding,
+        {.padding = slotPadding,
          .align = StackAlignment::Center,
          .content = add ? add.Value() : SharedPtr<Button>{}},
-        {.padding = EditableComboSlotPadding,
+        {.padding = slotPadding,
          .align = StackAlignment::Center,
          .content = remove ? remove.Value() : SharedPtr<Button>{}}};
     if (built) {
@@ -310,6 +316,30 @@ Result<void> EditableComboBox::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     return row_ ? row_->ArrangeInSlot(GetGeometry().MakeChild(geometry.size, {}, {}, {}))
                 : Result<void>::Success();
+}
+
+void EditableComboBox::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!row_) {
+        return;
+    }
+
+    const float slot = host.Metric(EditableComboSlotPaddingMetric);
+    const Vec4 button = UniformPadding(host.Metric(EditableComboButtonPaddingMetric));
+    const Element* cells[] = {combo_.Get(),  box_.Get(), confirm_.Get(),
+                              rename_.Get(), add_.Get(), remove_.Get()};
+    for (const Element* cell : cells) {
+        if (cell) {
+            (void)row_->SetSlotPadding(*cell, slot);
+        }
+    }
+
+    Button* buttons[] = {confirm_.Get(), rename_.Get(), add_.Get(), remove_.Get()};
+    for (Button* each : buttons) {
+        if (each) {
+            (void)each->SetContentPadding(button);
+        }
+    }
 }
 
 } // namespace rocks::ui

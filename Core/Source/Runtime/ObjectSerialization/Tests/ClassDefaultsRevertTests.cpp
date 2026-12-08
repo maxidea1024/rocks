@@ -472,6 +472,49 @@ TEST(ClassDefaults_PlanRevertToBaselineRecord) {
     }
 }
 
+// 강한 참조 멤버(anchor)와 배열 멤버(items)를 함께 담은 비Atomic struct를 기준 Record로 통째
+// 되돌린다: 컨테이너 재생은 items 자리만 상자에 담아 게시하므로 강한 참조가 상자 복사를 막지 않는다
+// (Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 개정 24). 기준의 null 참조는 null로 쓴다.
+TEST(ClassDefaults_PlanRevertToStructWithReferenceAndArray) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 10});
+        const TypeId type = TypeIdOf<DefaultsRevert>();
+        auto source = objects.NewObject<DefaultsRevert>(objects.OwnerAccess(), type);
+        REQUIRE(source);
+        auto target = objects.NewObject<DefaultsRevert>(objects.OwnerAccess(), type);
+        REQUIRE(target);
+        const ObjectHandle sourceHandle = source.Value().Handle();
+        const ObjectHandle targetHandle = target.Value().Handle();
+        EditNative<DefaultsRevert>(objects, sourceHandle, [](DefaultsRevert& value) noexcept {
+            value.bag.size = 4;
+            CHECK(value.bag.items.TryPushBack(8));
+            CHECK(value.bag.items.TryPushBack(9));
+        });
+        EditNative<DefaultsRevert>(objects, targetHandle, [&](DefaultsRevert& value) noexcept {
+            value.bag.size = 5;
+            CHECK(value.bag.items.TryPushBack(1));
+            CHECK(objects.SetReference(objects.OwnerAccess(), targetHandle, value.bag.anchor,
+                                       sourceHandle));
+        });
+        const Array<uint8> graph = SaveAll(allocator, objects, sourceHandle);
+        const Span<const uint8> record = NodeRecord(graph.View());
+        const PropertyPathBuffer bagPath = fixture.Path(type, "bag");
+        const Guid bag[] = {bagPath.steps[0].fieldId};
+        CHECK(RevertTo(allocator, objects, targetHandle, record, bag));
+        EditNative<DefaultsRevert>(objects, targetHandle, [](DefaultsRevert& value) noexcept {
+            CHECK(value.bag.size == 4);
+            REQUIRE(value.bag.items.Size() == 2);
+            CHECK(value.bag.items[0] == 8 && value.bag.items[1] == 9);
+            CHECK(value.bag.anchor.Handle().IsNull());
+        });
+        source.Value().Reset();
+        target.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
 // non-null ClassRef 기본값은 지금 등록에서 다시 판정해 돌아온다.
 TEST(ClassDefaultsRevert_NonNullClassReference) {
     SystemAllocator allocator;

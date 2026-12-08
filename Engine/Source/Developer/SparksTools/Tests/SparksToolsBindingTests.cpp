@@ -280,9 +280,41 @@ TEST(SparksBinding_EngineSchemasCompile) {
                            "    on Start() {\n"
                            "        if (let root = RootComponent) {\n"
                            "            _ = Move(root);\n"
+                           "            _ = root.SetEnabled(false);\n"
+                           "            root.RequestDestroy();\n"
                            "        }\n"
+                           "        _ = SetEnabled(true);\n"
+                           "        RequestDestroy();\n"
                            "    }\n"
                            "}\n"));
+        // 스크립트 단계 끝 적용 요청(ScriptRuntime 12장 15절 b2-D3)은 schema `deferred`로 보인다.
+        {
+            Array<uint8> world(allocator);
+            REQUIRE(ReadText(temp.PathOf("Schemas/World.sparkbind.json").View(), world));
+            const StringView text = TextOf(world);
+            const StringView names[] = {"\"SetEnabled\"", "\"RequestDestroy\""};
+            for (const StringView name : names) {
+                usize at = text.Find(name, StringComparison::CaseSensitive);
+                uint32 found = 0;
+                while (at != StringView::NotFound) {
+                    // 함수 객체(자기 "id" 뒤 ~ 다음 멤버·타입의 "id" 앞 — 매개변수에는 id가 없다)에
+                    // deferred가 있다.
+                    const usize own = text.Find("\"id\"", StringComparison::CaseSensitive,
+                                                StringSearchDirection::FromStart, at);
+                    const usize next = own == StringView::NotFound
+                                           ? StringView::NotFound
+                                           : text.Find("\"id\"", StringComparison::CaseSensitive,
+                                                       StringSearchDirection::FromStart, own + 1);
+                    const usize end = next == StringView::NotFound ? text.ByteCount() : next;
+                    found += text.SliceBytes(at, end - at).Contains("\"deferred\"") ? 1 : 0;
+                    at = text.Find(name, StringComparison::CaseSensitive,
+                                   StringSearchDirection::FromStart, at + name.ByteCount());
+                }
+
+                CHECK(found == 2); // Actor·Component
+            }
+        }
+
         const String schemas = temp.PathOf("Schemas");
         const String package = temp.PathOf("Pkg");
         BufferOutput result(allocator);

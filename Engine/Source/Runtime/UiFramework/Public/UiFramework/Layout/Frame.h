@@ -56,6 +56,7 @@ public:
 
     // x/y/z/w는 각각 왼쪽·위·오른쪽·아래 여백이다.
     Result<void> SetPadding(Vec4 padding) noexcept;
+    Vec4 GetPadding() const noexcept;
 
     // 여백 안에서 내용을 놓는 정렬이다(UE SBorder HAlign·VAlign). 기본은 가로·세로 모두 Fill이다.
     // Fill이 아닌 축은 내용의 원하는 크기(여백 안 크기를 넘지 않게)로 놓는다. 예: 버튼이 글자

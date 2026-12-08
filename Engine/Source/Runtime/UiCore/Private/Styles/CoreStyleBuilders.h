@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/SegmentedControlStyle.h>
 #include <UiCore/Styles/StyleMetrics.h>
 
 // 단계(StyleMetrics)로 핵심 스타일을 만드는 함수다(Docs/Design/UiToolkit 42.2절). Default*Style()은
@@ -29,7 +30,8 @@ SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexc
 ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
-EditableTextBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
+SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
+SegmentedControlStyle MakeSegmentedControlStyle(const StyleMetrics& metrics) noexcept;
 ButtonStyle MakeBreadcrumbButtonStyle(const StyleMetrics& metrics) noexcept;
 HeaderRowStyle MakeHeaderRowStyle(const StyleMetrics& metrics) noexcept;
 ScrollBarStyle MakeScrollBarStyle(const StyleMetrics& metrics) noexcept;

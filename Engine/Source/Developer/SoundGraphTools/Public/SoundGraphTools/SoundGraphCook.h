@@ -9,17 +9,18 @@
 // 표로 다시 컴파일해 program bulk를 쿠킹 패키지에 싣는다(쿠킹 값은 지역에 만든 뒤 교환·쓰기·교환).
 // 컴파일 실패는 실패 진단 SoundGraphCompileFailed(detail = 첫 Error 진단 코드), oneShot인데
 // OnFinished가 이어지지 않으면 경고 SoundGraphNoFinish다. 컴파일은 빠르고 결정적이라 너겟을 쓰지
-// 않는다 — 노드 종류 버전·컴파일 규칙이 바뀌면 처리기 버전 Guid를 바꾼다.
+// 않는다 — 노드 종류 버전·컴파일 규칙이 바뀌면 처리기 버전 Guid를 바꾼다. 문서가 부르는 Patch는
+// 의존 열기(CookContext.dependencies)로 모은다(3.57.46절 — Patch는 Build 의존이다).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   SoundGraphCookProcessor graphCook(allocator);
 //   context.cookProcessors = {&RegisterSoundGraphCookProcessor, &graphCook};
 namespace rocks {
 
-// 처리기 정체성이다(버전 1: AU10f4a 첫 판).
+// 처리기 정체성이다(버전 1: AU10f4a 첫 판, 2: AU10f9a Patch 펼치기 — 3.57.46절).
 inline constexpr NuggetProcessorId SoundGraphCookProcessorId{
     Guid{0x524f434b534e4447ull, 0x0000000000000001ull},
-    Guid{0x524f434b534e4756ull, 0x0000000000000001ull}};
+    Guid{0x524f434b534e4756ull, 0x0000000000000002ull}};
 
 class ROCKS_SOUNDGRAPHTOOLS_API SoundGraphCookProcessor final : public CookProcessor {
 public:

@@ -122,7 +122,12 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
           DefaultDarkNumericEntrySpinBoxStyle());
     CHECK(*core.Find<ColorPickerStyle>("ColorPicker") == DefaultColorPickerStyle());
-    CHECK(*core.Find<EditableTextBoxStyle>("SearchBox") == DefaultSearchBoxStyle());
+    CHECK(*core.Find<SearchBoxStyle>(SearchBoxStyleName) == DefaultSearchBoxStyle());
+    CHECK(DefaultSearchBoxStyle().imagePadding == Vec4(4, 0, 0, 0));
+    CHECK(*core.Find<SegmentedControlStyle>(SegmentedControlStyleName) ==
+          DefaultSegmentedControlStyle());
+    CHECK(DefaultSegmentedControlStyle().control.padding == Vec4(8, 3, 8, 3));
+    CHECK(DefaultSegmentedControlStyle().uniformPadding == Vec4(1, 1, 1, 1));
     CHECK(*core.Find<ExpandableAreaStyle>("ExpandableArea") == DefaultExpandableAreaStyle());
     CHECK(*core.Find<NoticeBoxStyle>("NoticeBox") == DefaultNoticeBoxStyle());
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
@@ -228,7 +233,17 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<ColorPickerStyle>("ColorPicker")->recessedBackground.cornerRadii == Radii(9));
     CHECK(core.Find<EditableTextBoxStyle>("NormalEditableTextBox")->padding ==
           Vec4(10, 4.5f, 10, 5));
-    CHECK(core.Find<EditableTextBoxStyle>("SearchBox")->normal.cornerRadii == Radii(6));
+    CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->textBox.normal.cornerRadii == Radii(6));
+    CHECK(core.Find<SearchBoxStyle>(SearchBoxStyleName)->imagePadding == Vec4(5, 0, 0, 0));
+    const SegmentedControlStyle* segmented =
+        core.Find<SegmentedControlStyle>(SegmentedControlStyleName);
+    REQUIRE(segmented);
+    CHECK(segmented->control.padding == Vec4(10, 4.5f, 10, 4.5f));
+    CHECK(segmented->first.padding == segmented->control.padding &&
+          segmented->last.padding == segmented->control.padding);
+    CHECK(segmented->uniformPadding == Radii(1.5f));
+    CHECK(segmented->background.cornerRadii == Radii(6));
+    CHECK(segmented->control.checkedImage.cornerRadii == Radii(6));
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->headerPadding == Vec4(5, 3, 5, 3));
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->arrowGap == 4.5f);
     CHECK(core.Find<ExpandableAreaStyle>("ExpandableArea")->bodyPadding ==

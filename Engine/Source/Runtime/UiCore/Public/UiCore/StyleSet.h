@@ -20,6 +20,8 @@
 #include <UiCore/Styles/OutputLogStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
+#include <UiCore/Styles/SearchBoxStyle.h>
+#include <UiCore/Styles/SegmentedControlStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
@@ -88,6 +90,11 @@ public:
     Result<void> SetValue(StringView name, const EditableTextBoxStyle& value) noexcept;
     const EditableTextBoxStyle* FindValue(StringView name,
                                           const EditableTextBoxStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const SearchBoxStyle& value) noexcept;
+    const SearchBoxStyle* FindValue(StringView name, const SearchBoxStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const SegmentedControlStyle& value) noexcept;
+    const SegmentedControlStyle* FindValue(StringView name,
+                                           const SegmentedControlStyle*) const noexcept;
     Result<void> SetValue(StringView name, const MenuBarStyle& value) noexcept;
     const MenuBarStyle* FindValue(StringView name, const MenuBarStyle*) const noexcept;
     Result<void> SetValue(StringView name, const MenuStyle& value) noexcept;
@@ -158,6 +165,8 @@ private:
     Array<Entry<DockTabStyle>> dockTabs_;
     Array<Entry<EditableTextStyle>> editableTexts_;
     Array<Entry<EditableTextBoxStyle>> editableTextBoxes_;
+    Array<Entry<SearchBoxStyle>> searchBoxes_;
+    Array<Entry<SegmentedControlStyle>> segmentedControls_;
     Array<Entry<MenuBarStyle>> menuBars_;
     Array<Entry<MenuStyle>> menus_;
     Array<Entry<ProgressBarStyle>> progressBars_;

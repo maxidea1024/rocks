@@ -192,6 +192,24 @@ AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache& cache, Shade
                                  const SharedConstantBindings& bindings, GraphTexture scratch,
                                  uint32 size, GraphTexture cubeArray, uint32 slot) noexcept;
 
+// 지정 cube 반사 capture(30.3절 RS7b5c)다. 원본(ImportSkyLightSpecifiedCubemap으로 들인 cube)을
+// Z축으로 angleDegrees(도) 돌려 capture cube mip 0에 복사하고(AddSkyCubemapCopyPass — 아래 반구
+// 없음, UE capture 복사는 bIsSkyLight 거짓), bilinear 축소 뒤 trilinear 필터 결과를 cubeArray의
+// slot 층에 쓴다(face 찍기 경로와 같은 뒤 단계). 복사·축소·필터는 공유 상수를 읽지 않는다. 실패는
+// AddSkyCubemapCopyPass·필터 단계와 같다.
+ROCKS_RENDERER_API Result<void> AddReflectionCaptureCubemapPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, const SkyLightShaders& opened,
+    const SharedConstantBindings& bindings, GraphTexture cubemap, float angleDegrees, uint32 size,
+    GraphTexture cubeArray, uint32 slot) noexcept;
+
+// cubeArray의 slot 층(모든 mip)을 검고 투명하게(0) 쓴다 — 셰이딩이 읽는 slot을 채우지 못했을 때
+// 기여하지 않게(α 0, 30.3절 RS7b5c). 1×1 검은 cube를 필터 단계로 쓴다. 실패는 필터 단계와 같다.
+ROCKS_RENDERER_API Result<void>
+AddReflectionCaptureClearPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                const SkyLightShaders& opened,
+                                const SharedConstantBindings& bindings, uint32 size,
+                                GraphTexture cubeArray, uint32 slot) noexcept;
+
 ROCKS_RENDERER_API Result<void>
 AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                     const SkyLightShaders& opened,

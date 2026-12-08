@@ -233,8 +233,8 @@ TEST(PrefabOverride_RevertReferenceToRemovedNodeIsNull) {
     REQUIRE(scene.target->With<world_fixture::SaveActor>(
         lostInstance,
         [](world_fixture::SaveActor& value) noexcept { value.target.entity = RevertStrayEntity; }));
+    // 같은 프레임 파괴 요청(정리 전)도 지운 노드다(수집과 같은 판정).
     REQUIRE(scene.target->DestroyActor(doomedInstance));
-    REQUIRE(scene.target->Tick(FrameSeconds));
 
     Reverting revert;
     revert.scene = &scene;
@@ -258,6 +258,12 @@ TEST(PrefabOverride_RevertReferenceToRemovedNodeIsNull) {
     auto stale = revert.Run(doomedInstance, partnerSteps);
     REQUIRE(!stale);
     CHECK(stale.Error() == ErrorCode::StaleHandle);
+    // 수집은 지운 노드를 가리키는 원형 값(참조 번호·NodeGuid)과 null·빈 값을 같다고 본다(PF5
+    // 14.3절) — 삭제만 남는다.
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    CHECK(set.removed.Size() == 1);
+    CHECK(set.values.IsEmpty());
 }
 
 // setter 있는 ReadOnly 필드(Component enabled)는 setter로 되돌린다.
@@ -287,6 +293,21 @@ TEST(PrefabOverride_RevertSetterReadOnlyField) {
     REQUIRE(enabled);
     CHECK(enabled.Value());
     (void)NodeIndex(nodes.View(), root);
+    // setter 필드의 비Atomic struct 통째(멤버 단위 둘)는 계획 하나로 setter를 한 번 부른다.
+    const reflection_text::TextAssignment edits[] = {
+        {reflection_text::AssignmentKind::Set, "tickSettings.priority", "3", 0},
+        {reflection_text::AssignmentKind::Set, "tickSettings.lateTick", "true", 1}};
+    REQUIRE(ApplyText(*scene.target, root, edits, scene.allocator));
+    const PathStep tickSteps[] = {{FieldOf<Component>("tickSettings")}};
+    REQUIRE(revert.Run(root, tickSteps));
+    auto settings = scene.target->With<Component>(root, [](Component& value) noexcept {
+        return value.GetTickSettings().priority == 0 && !value.GetTickSettings().lateTick;
+    });
+    REQUIRE(settings);
+    CHECK(settings.Value());
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    ExpectEmpty(set, *archetype);
 }
 
 // 구조·spawn 단위와 잘못된 입력은 거부하고 아무것도 쓰지 않는다: 최상위 root의
@@ -387,6 +408,147 @@ TEST(PrefabOverride_RevertStructureFieldUnsupported) {
     });
     REQUIRE(height);
     CHECK(height.Value() == RevertInstanceHeight);
+}
+
+// Name key는 컨테이너 동등 규칙(대소문자 무시)으로 찾고 원형 key 텍스트로 되돌린다: 인스턴스가
+// Gold를 gold로 바꿨으면 GOLD 되돌리기가 gold를 지우고 Gold를 원형 값으로 넣는다. 같은 규칙의 명시
+// key도 지운다. 되돌린 뒤 수집은 비어 있다.
+TEST(PrefabOverride_RevertNameKeyCaseVariant) {
+    CollectScene scene(105);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<world_fixture::PrefabOverrideActor>();
+    const reflection_text::TextAssignment authored[] = {
+        {reflection_text::AssignmentKind::Set, "nameScores[Gold]", "1", 0}};
+    REQUIRE(ApplyText(*scene.source, actor, authored, scene.allocator));
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const Guid actorGuid = archetype->NodeInfo()[0].node;
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    // 같은 key(대소문자 무시)의 지우기·넣기는 대입 묶음 하나에 둘 수 없다 — 호출 둘로 나눈다.
+    const reflection_text::TextAssignment erased[] = {
+        {reflection_text::AssignmentKind::Erase, "nameScores[Gold]", "", 0}};
+    REQUIRE(
+        ApplyText(*scene.target, nodes[0], erased, scene.allocator, &explicitOverrides, actorGuid));
+    const reflection_text::TextAssignment lowered[] = {
+        {reflection_text::AssignmentKind::Set, "nameScores[gold]", "2", 0}};
+    REQUIRE(ApplyText(*scene.target, nodes[0], lowered, scene.allocator, &explicitOverrides,
+                      actorGuid));
+    CHECK(!explicitOverrides.Keys(actorGuid).IsEmpty());
+    PathKeyValue upper;
+    upper.kind = ValueKind::Name;
+    upper.text = "GOLD";
+    Array<uint8> upperWire(scene.allocator);
+    REQUIRE(AppendPathKey(upper, upperWire));
+    const PathKey key{ValueKind::Name, upperWire.View()};
+    Reverting revert;
+    revert.scene = &scene;
+    revert.archetype = archetype.Get();
+    revert.instance = spawned.Value().instanceGuid;
+    revert.nodes = nodes.View();
+    revert.explicitOverrides = &explicitOverrides;
+    const PathStep keySteps[] = {
+        {FieldOf<world_fixture::PrefabOverrideActor>("nameScores"), 0, PathSelector::Key}};
+    REQUIRE(revert.Run(nodes[0], keySteps, Span<const PathKey>(&key, 1)));
+    CHECK(explicitOverrides.Keys(actorGuid).IsEmpty());
+    auto count = scene.target->With<world_fixture::PrefabOverrideActor>(
+        nodes[0], [](world_fixture::PrefabOverrideActor& value) noexcept {
+            return value.nameScores.Count();
+        });
+    REQUIRE(count);
+    CHECK(count.Value() == 1);
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(
+        scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
+    ExpectEmpty(set, *archetype);
+}
+
+// 컨테이너 통째(Set·key 단위 Map)·Optional(set → 원형 unset, unset → 원형 set)을 되돌리고, key 단위
+// 필드 통째 되돌리기는 그 필드의 명시 key를 모두 지운다. 되돌린 뒤 수집은 비어 있다.
+TEST(PrefabOverride_RevertContainersAndOptional) {
+    CollectScene scene(106);
+    REQUIRE(scene.ready);
+    const ObjectHandle limited = scene.Author<world_fixture::PrefabOverrideActor>();
+    const ObjectHandle open = scene.Author<world_fixture::PrefabOverrideActor>();
+    REQUIRE(scene.source->With<world_fixture::PrefabOverrideActor>(
+        limited, [](world_fixture::PrefabOverrideActor& value) noexcept {
+            value.limit = Optional<int32>(RevertArchetypeValue);
+            if (!value.markers.Add(RevertKeptKey) ||
+                !value.scores.InsertOrAssign(RevertKeptKey, RevertArchetypeScore)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<void>::Success();
+        }));
+    const ObjectHandle roots[] = {limited, open};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const usize limitedIndex = IndexOf(*archetype, scene.NodeOf(limited));
+    const usize openIndex = IndexOf(*archetype, scene.NodeOf(open));
+    const ObjectHandle limitedInstance = nodes[limitedIndex];
+    const ObjectHandle openInstance = nodes[openIndex];
+    REQUIRE(scene.target->With<world_fixture::PrefabOverrideActor>(
+        limitedInstance, [](world_fixture::PrefabOverrideActor& value) noexcept {
+            value.limit.Reset();
+            if (!value.markers.Add(RevertAddedKey) ||
+                !value.scores.InsertOrAssign(RevertKeptKey, RevertInstanceScore) ||
+                !value.scores.InsertOrAssign(RevertAddedKey, RevertAddedScore)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<void>::Success();
+        }));
+    REQUIRE(scene.target->With<world_fixture::PrefabOverrideActor>(
+        openInstance, [](world_fixture::PrefabOverrideActor& value) noexcept {
+            value.limit = Optional<int32>(RevertInstanceValue);
+        }));
+    auto lease = scene.types.Acquire(GeneratedType<world_fixture::PrefabOverrideActor>::Id());
+    REQUIRE(lease);
+    const Guid limitedGuid = archetype->NodeInfo()[limitedIndex].node;
+    const Guid scoresField = FieldOf<world_fixture::PrefabOverrideActor>("scores");
+    const Array<uint8> keptWire = U32Key(scene.allocator, RevertKeptKey);
+    const Array<uint8> addedWire = U32Key(scene.allocator, RevertAddedKey);
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    REQUIRE(explicitOverrides.AddKey(limitedGuid, lease.Value(), scoresField,
+                                     PathKey{ValueKind::UInt32, keptWire.View()}));
+    REQUIRE(explicitOverrides.AddKey(limitedGuid, lease.Value(), scoresField,
+                                     PathKey{ValueKind::UInt32, addedWire.View()}));
+    Reverting revert;
+    revert.scene = &scene;
+    revert.archetype = archetype.Get();
+    revert.instance = spawned.Value().instanceGuid;
+    revert.nodes = nodes.View();
+    revert.explicitOverrides = &explicitOverrides;
+    const PathStep markersSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("markers")}};
+    const PathStep scoresSteps[] = {{scoresField}};
+    const PathStep limitSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("limit")}};
+    REQUIRE(revert.Run(limitedInstance, markersSteps));
+    REQUIRE(revert.Run(limitedInstance, scoresSteps));
+    CHECK(explicitOverrides.Keys(limitedGuid).IsEmpty());
+    REQUIRE(revert.Run(limitedInstance, limitSteps));
+    REQUIRE(revert.Run(openInstance, limitSteps));
+    auto restored = scene.target->With<world_fixture::PrefabOverrideActor>(
+        limitedInstance, [](world_fixture::PrefabOverrideActor& value) noexcept {
+            const int32* kept = value.scores.Find(RevertKeptKey);
+            return value.limit.HasValue() && value.limit.Value() == RevertArchetypeValue &&
+                   value.markers.Count() == 1 && value.markers.Contains(RevertKeptKey) &&
+                   value.scores.Count() == 1 && kept != nullptr && *kept == RevertArchetypeScore;
+        });
+    CHECK(restored && restored.Value());
+    auto unset = scene.target->With<world_fixture::PrefabOverrideActor>(
+        openInstance,
+        [](world_fixture::PrefabOverrideActor& value) noexcept { return !value.limit.HasValue(); });
+    CHECK(unset && unset.Value());
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(
+        scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
+    ExpectEmpty(set, *archetype);
 }
 
 } // namespace rocks::prefab_override_test::revert_file

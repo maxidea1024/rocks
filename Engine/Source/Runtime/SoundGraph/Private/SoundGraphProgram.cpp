@@ -535,6 +535,21 @@ Result<uint32> SoundGraphBuilder::AddBeatClock(StringView name) noexcept {
     return Result<uint32>::Success(index);
 }
 
+Result<void> SoundGraphBuilder::SetSharedKey(uint32 node, const Guid& key) noexcept {
+    if (node >= nodes_.Size()) {
+        return Fail(SoundGraphBuildCode::PinOutOfRange, ErrorCode::InvalidArgument, node,
+                    NoSoundSlot);
+    }
+
+    if (nodes_[node].type->sharedBytes == nullptr && key != Guid{}) {
+        return Fail(SoundGraphBuildCode::SharedKeyMismatch, ErrorCode::InvalidArgument, node,
+                    NoSoundSlot);
+    }
+
+    nodes_[node].sharedKey = key;
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
                                                    uint32 fromPin) noexcept {
     if (output >= valueOutputs_.Size()) {
@@ -555,6 +570,159 @@ Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNod
     valueOutputNodes_[output] = fromNode;
     valueOutputPins_[output] = fromPin;
     return Result<void>::Success();
+}
+
+// 노드를 위상 정렬한다(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드
+// → 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다. order는 실행 순서, position은
+// 노드의 실행 위치다. 오류: 순환(error에 위치) InvalidArgument, 할당 실패.
+Result<void> SoundGraphBuilder::SortNodes(Array<uint32>& order, Array<uint32>& position,
+                                          SoundGraphBuildError& error) const noexcept {
+    const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
+    Array<uint32> indegree(allocator_);
+    Array<uint8> placed(allocator_);
+    Array<uint32> level(allocator_);
+    order.Clear();
+    if (!indegree.TryResize(nodeCount) || !order.TryReserve(nodeCount) ||
+        !position.TryResize(nodeCount) || !placed.TryResize(nodeCount) ||
+        !level.TryReserve(nodeCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 node = 0; node < nodeCount; ++node) {
+        indegree[node] = 0;
+        placed[node] = 0;
+    }
+
+    for (uint32 node = 0; node < nodeCount; ++node) {
+        const PendingNode& pending = nodes_[node];
+        for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
+            const InputSource& source = sources_[pending.firstInput + pin];
+            if (source.fromNode == NoSoundSlot) {
+                continue;
+            }
+
+            if (!source.delayed) {
+                ++indegree[node];
+            } else if (source.fromNode != node) {
+                ++indegree[source.fromNode];
+            }
+        }
+    }
+
+    while (order.Size() < nodeCount) {
+        level.Clear();
+        for (uint32 node = 0; node < nodeCount; ++node) {
+            if (placed[node] == 0 && indegree[node] == 0) {
+                (void)level.TryPushBack(node);
+            }
+        }
+
+        if (level.IsEmpty()) {
+            uint32 first = 0;
+            while (placed[first] != 0) {
+                ++first;
+            }
+
+            error = SoundGraphBuildError{SoundGraphBuildCode::Cycle, first, NoSoundSlot};
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const uint32 node : level) {
+            placed[node] = 1;
+            position[node] = static_cast<uint32>(order.Size());
+            (void)order.TryPushBack(node);
+        }
+
+        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 원천 → 받는 노드, 지연은 받는
+        // 노드 → 원천).
+        const usize levelStart = order.Size() - level.Size();
+        const auto inLevel = [&](uint32 node) noexcept {
+            return placed[node] != 0 && position[node] >= levelStart;
+        };
+
+        for (uint32 node = 0; node < nodeCount; ++node) {
+            const PendingNode& pending = nodes_[node];
+            for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
+                const InputSource& source = sources_[pending.firstInput + pin];
+                const uint32 from = source.fromNode;
+                if (from == NoSoundSlot) {
+                    continue;
+                }
+
+                if (!source.delayed) {
+                    if (inLevel(from) && placed[node] == 0) {
+                        --indegree[node];
+                    }
+                } else if (from != node && inLevel(node) && placed[from] == 0) {
+                    --indegree[from];
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 실행 순서로 공유 묶음 번호를 매긴다(3.57.46절 f9b1): 키 없는 공유 노드는 저마다 새 번호, 같은
+// 키는 처음 나온 번호다. 같은 키 노드는 종류·설정이 같아야 한다.
+Result<uint32> SoundGraphBuilder::AssignSharedGroups(Span<const uint32> order,
+                                                     Array<uint32>& groups,
+                                                     SoundGraphBuildError& error) const noexcept {
+    if (!groups.TryResize(nodes_.Size())) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 묶음마다 첫 노드다(키 비교·종류 확인).
+    Array<uint32> firsts(allocator_);
+    for (const uint32 node : order) {
+        const PendingNode& pending = nodes_[node];
+        groups[node] = NoSoundSlot;
+        if (pending.type->sharedBytes == nullptr) {
+            continue;
+        }
+
+        uint32 group = NoSoundSlot;
+        for (uint32 at = 0; pending.sharedKey != Guid{} && at < firsts.Size(); ++at) {
+            group = nodes_[firsts[at]].sharedKey == pending.sharedKey ? at : group;
+        }
+
+        if (group != NoSoundSlot) {
+            const PendingNode& first = nodes_[firsts[group]];
+            if (first.type != pending.type ||
+                !SameSoundNodeSettings(first.settings, pending.settings)) {
+                error =
+                    SoundGraphBuildError{SoundGraphBuildCode::SharedKeyMismatch, node, NoSoundSlot};
+                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            groups[node] = group;
+            continue;
+        }
+
+        groups[node] = static_cast<uint32>(firsts.Size());
+        if (!firsts.TryPushBack(node)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(firsts.Size()));
+}
+
+Result<void> SoundGraphBuilder::Check(SoundGraphBuildError& error) const noexcept {
+    error = firstError_;
+    if (firstError_.code != SoundGraphBuildCode::None) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint32> order(allocator_);
+    Array<uint32> position(allocator_);
+    if (auto sorted = SortNodes(order, position, error); !sorted) {
+        return sorted;
+    }
+
+    Array<uint32> groups(allocator_);
+    auto assigned = AssignSharedGroups(order.View(), groups, error);
+    return assigned ? Result<void>::Success() : Result<void>::Failure(assigned.Error());
 }
 
 Result<SharedPtr<const SoundGraphProgram>>
@@ -594,90 +762,20 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     SoundGraphProgram& program = *made.Value().Get();
     const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
 
-    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드 →
-    // 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다.
-    Array<uint32> indegree(allocator_);
+    // 1. 위상 정렬(SortNodes).
     Array<uint32> order(allocator_);
     Array<uint32> position(allocator_);
-    Array<uint8> placed(allocator_);
-    Array<uint32> level(allocator_);
-    if (!indegree.TryResize(nodeCount) || !order.TryReserve(nodeCount) ||
-        !position.TryResize(nodeCount) || !placed.TryResize(nodeCount) ||
-        !level.TryReserve(nodeCount)) {
-        return Built::Failure(ErrorCode::OutOfMemory);
+    if (auto sorted = SortNodes(order, position, error); !sorted) {
+        return Built::Failure(sorted.Error());
     }
 
-    for (uint32 node = 0; node < nodeCount; ++node) {
-        indegree[node] = 0;
-        placed[node] = 0;
+    Array<uint32> sharedGroups(allocator_);
+    auto groupCount = AssignSharedGroups(order.View(), sharedGroups, error);
+    if (!groupCount) {
+        return Built::Failure(groupCount.Error());
     }
 
-    for (uint32 node = 0; node < nodeCount; ++node) {
-        const PendingNode& pending = nodes_[node];
-        for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-            const InputSource& source = sources_[pending.firstInput + pin];
-            if (source.fromNode == NoSoundSlot) {
-                continue;
-            }
-
-            if (!source.delayed) {
-                ++indegree[node];
-            } else if (source.fromNode != node) {
-                ++indegree[source.fromNode];
-            }
-        }
-    }
-
-    while (order.Size() < nodeCount) {
-        level.Clear();
-        for (uint32 node = 0; node < nodeCount; ++node) {
-            if (placed[node] == 0 && indegree[node] == 0) {
-                (void)level.TryPushBack(node);
-            }
-        }
-
-        if (level.IsEmpty()) {
-            uint32 first = 0;
-            while (placed[first] != 0) {
-                ++first;
-            }
-
-            error = SoundGraphBuildError{SoundGraphBuildCode::Cycle, first, NoSoundSlot};
-            return Built::Failure(ErrorCode::InvalidArgument);
-        }
-
-        for (const uint32 node : level) {
-            placed[node] = 1;
-            position[node] = static_cast<uint32>(order.Size());
-            (void)order.TryPushBack(node);
-        }
-
-        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 원천 → 받는 노드, 지연은 받는
-        // 노드 → 원천).
-        const usize levelStart = order.Size() - level.Size();
-        const auto inLevel = [&](uint32 node) noexcept {
-            return placed[node] != 0 && position[node] >= levelStart;
-        };
-
-        for (uint32 node = 0; node < nodeCount; ++node) {
-            const PendingNode& pending = nodes_[node];
-            for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-                const InputSource& source = sources_[pending.firstInput + pin];
-                const uint32 from = source.fromNode;
-                if (from == NoSoundSlot) {
-                    continue;
-                }
-
-                if (!source.delayed) {
-                    if (inLevel(from) && placed[node] == 0) {
-                        --indegree[node];
-                    }
-                } else if (from != node && inLevel(node) && placed[from] == 0) {
-                    --indegree[from];
-                }
-            }
-        }
-    }
+    program.sharedGroupCount_ = groupCount.Value();
 
     // 2. 출력 칸의 마지막 사용(실행 위치)이다.
     Array<uint32> lastUse(allocator_);
@@ -846,6 +944,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         record.inputCount = pending.inputCount;
         record.outputCount = pending.outputCount;
         record.sourceNode = node;
+        record.sharedGroup = sharedGroups[node];
         for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
             const InputSource& source = sources_[pending.firstInput + pin];
             uint32 slot = NoSoundSlot;

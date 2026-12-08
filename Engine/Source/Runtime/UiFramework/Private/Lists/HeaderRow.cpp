@@ -7,11 +7,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 

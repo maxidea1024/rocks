@@ -259,6 +259,10 @@ KeyReply SuggestionTextBox::PreviewKey(const KeyEvent& key) noexcept {
 }
 
 Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
+    // 목록은 열 때마다 만들므로 만들 때 테마 값을 읽는다(행 내용 "SuggestionTextBox.RowPadding"·판
+    // 여백 "SuggestionTextBox.PopupPadding" — Docs/Design/UiToolkit 42장).
+    const Vec4 rowPadding = FindMetric(SuggestionRowPaddingMetric);
+    const float popupPadding = FindMetric(SuggestionPopupPaddingMetric);
     auto border = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto cap = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
@@ -304,7 +308,7 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
         label.Value()->SetVisibility(Visibility::HitTestInvisible);
         auto built = button.Value()->Construct({.content = label.Value(),
                                                 .style = NoBorderButtonStyle(),
-                                                .contentPadding = SuggestionRowPadding,
+                                                .contentPadding = rowPadding,
                                                 .focusable = false});
         if (built) {
             built = row.Value()->Construct({.content = button.Value()});
@@ -349,12 +353,13 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     if (built) {
         built = border.Value()->Construct(
             {.content = cap.Value(),
-             .padding = {SuggestionPopupPadding, SuggestionPopupPadding, SuggestionPopupPadding,
-                         SuggestionPopupPadding}});
+             .padding = {popupPadding, popupPadding, popupPadding, popupPadding}});
     }
 
     if (built) {
-        built = border.Value()->SetStyleBrush(DefaultComboButtonStyle().menuBorder);
+        built = border.Value()->SetStyleBrush(
+            FindStyle<ComboButtonStyle>(ComboButtonStyleName, DefaultComboButtonStyle())
+                .menuBorder);
     }
 
     if (!built) {

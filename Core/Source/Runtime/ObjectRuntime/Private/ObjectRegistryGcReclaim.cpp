@@ -267,6 +267,7 @@ void ObjectRegistry::ResetReclaimedLocked(ReclaimWork& work) noexcept {
     ColdOf(slot).discarded = false;
     // 슬롯 묶음에 등록된 슬롯은 같은 generation으로 붙잡아 되살리기를 기다린다(Docs/Design/
     // RocksStrata/17-StructuralChanges.ko.md 17.4절 — 되살린 생성의 Rollback도 여기로 온다).
+    // 생성 출처(origin)는 지우지 않는다 — 되살리기가 옛 출처를 되살린다(Docs/Design/Prefab 14.2절).
     if (slot.held) {
         slot.SetState(tally_, SlotState::Held);
         return;

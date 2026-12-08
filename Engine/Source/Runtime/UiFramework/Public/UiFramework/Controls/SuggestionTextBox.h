@@ -17,8 +17,6 @@ class TextShaper;
 
 // 제안 상자 값이다(UE SSuggestionTextBox: 목록 최대 높이 250, 팝업 여백 2).
 inline constexpr float SuggestionListMaxHeight = 250;
-inline constexpr float SuggestionPopupPadding = 2;
-inline constexpr Vec4 SuggestionRowPadding{4, 1, 4, 1};
 
 // 제안 상자다(Docs/Design/UiToolkit 31.7절 — UE SSuggestionTextBox 199–419행): 편집 상자 + 아래
 // 제안 팝업(초점은 상자에 남는다). 글자가 바뀌면 onShowingSuggestions로 목록을 채우고(비면 닫는다 —

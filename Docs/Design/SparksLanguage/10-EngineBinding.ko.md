@@ -109,6 +109,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 함수 | `effects` | 아니오 | 효과 문자열 배열(`spawn`·`acquire`·`readiness`·`io`·`wallClock`, 중복 불가 — §3.13, LC3b) |
 | 함수 | `pure` | 아니오 | bool(기본 false). 관찰 가능한 상태를 바꾸지 않는 함수(§3.13) |
 | 함수 | `oneShot` | 아니오 | bool(기본 false). handle 없는 일회성 효과(§3.13·§7.1) |
+| 함수 | `deferred` | 아니오 | bool(기본 false). 요청이 현재 스크립트 단계 끝에 적용된다(§4.3 — `RequestDestroy`·`SetEnabled`). 표지이며 컴파일러 검사는 없다. `pure`와 함께 쓸 수 없다 |
 | 이벤트 | `name` | 예 | 이벤트 이름(영문 대문자로 시작) |
 | 이벤트 | `id` | 예 | FieldId(`FieldKind::Event`) |
 | 이벤트 | `parameters` | 아니오 | `{ "name": lowerCamel 이름(키워드 아님), "type": 타입 표기 }` 배열. 이름 중복 불가 |

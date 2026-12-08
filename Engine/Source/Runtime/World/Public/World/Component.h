@@ -84,11 +84,18 @@ public:
         return enabled_;
     }
 
+    // 활성을 바꾼다(Actor::SetEnabled와 같은 규칙 — 스크립트에 노출하고, 스크립트 진입 안이면
+    // hook은 스크립트 단계 끝에 적용한다).
+    ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred)
     Result<void> SetEnabled(bool enabled) noexcept;
 
     // 이 Component를 파괴 대기 상태로 만든다(World::DestroyComponent와 같다). Object::Destroy를
     // 가린다. World 장부 밖 객체는 InvalidArgument다.
     Result<void> Destroy() noexcept;
+
+    // 스크립트의 파괴 요청이다(Actor::RequestDestroy와 같은 규칙 — 스크립트 단계 끝 적용, 반복 호출
+    // 안전, 그 밖의 실패는 Warning). 사용 예(Sparks): `Shield.RequestDestroy();`
+    ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred) void RequestDestroy() noexcept;
 
     const TickSettings& GetTickSettings() const noexcept {
         return tickSettings_;

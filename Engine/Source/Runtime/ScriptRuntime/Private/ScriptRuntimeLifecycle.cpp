@@ -88,6 +88,15 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
         return Out::Success(ExternalLifecycleOutcome::Done);
     }
 
+    // 파괴 대기 객체에는 Enable·Start·Tick 계열 hook이 없다(SL 4.3절 — 12장 15절 b2-D7). World가 연
+    // 진입이라도(C++ OnEnable이 자기 Actor를 즉시 파괴한 뒤 등) VM을 부르지 않는다. Awake는 생성
+    // 초기화(`$init`)와 한 묶음이라 돌린다(뒤 정리 hook이 초기화된 필드를 본다).
+    if (call.hook != ExternalLifecycleHook::Awake && call.hook != ExternalLifecycleHook::Disable &&
+        call.hook != ExternalLifecycleHook::Destroy && host_.IsPendingDestroy(vm)) {
+        ++pendingHookSkips_;
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
     ScriptLifecycleEntry entry(*this);
     const sparks::BytecodeHookKind kind = VmHookKind(call.hook);
     switch (call.hook) {
@@ -453,7 +462,11 @@ Result<void> ScriptRuntime::RunWantedStarts(bool paused) noexcept {
     for (usize at = 0; at < starts_.Size();) {
         const uint64 vm = starts_[at];
         InstanceState* state = instances_.Find(vm);
-        if (state != nullptr && state->start == StartState::Wanted && state->enabled) {
+        // 파괴 대기 객체는 Start가 없다(b2-D7): 원함으로 남기고 파괴 적용의 Detach가 지운다.
+        if (state != nullptr && state->start == StartState::Wanted && state->enabled &&
+            host_.IsPendingDestroy(vm)) {
+            ++pendingHookSkips_;
+        } else if (state != nullptr && state->start == StartState::Wanted && state->enabled) {
             if (auto started = RunStart(vm, session_.Find(vm), *state);
                 !started && firstError == ErrorCode::None) {
                 firstError = started.Error(); // 남은 instance는 다음 호출이 잇는다
