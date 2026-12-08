@@ -1,4 +1,5 @@
 #include "AssetDatabaseInternal.h"
+#include "EditorPackageSetInternal.h"
 
 #include <AssetDatabase/AssetBundleTags.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -29,42 +30,6 @@ using asset_database_detail::EditorIsOrphanTempName;
 using asset_database_detail::EditorTempSuffix;
 using asset_database_detail::IsSameOrUnder;
 using asset_database_detail::LogicalComponents;
-
-// 진단 하나를 채운다(Open 실패·경고 공통).
-AssetDiagnostic EditorDiagnostic(AssetDiagnosticCode code, ErrorCode error, AssetId asset,
-                                 uint32 section = 0) noexcept {
-    AssetDiagnostic diagnostic;
-    diagnostic.code = code;
-    diagnostic.error = error;
-    diagnostic.asset = asset;
-    diagnostic.section = section;
-    return diagnostic;
-}
-
-// 진단을 받는 호출이 실패했을 때 진단을 마저 채운다: 호출이 진단을 채우지 않은 실패(sink·할당·IO —
-// 진단 None)도 그 오류를 남기고, 에셋이 비었으면 이 패키지로 둔다.
-Result<void> EditorComplete(AssetDiagnostic& diagnostic, ErrorCode error, AssetId asset) noexcept {
-    if (diagnostic.error == ErrorCode::None) {
-        diagnostic.code = AssetDiagnosticCode::None;
-        diagnostic.error = error;
-    }
-
-    if (diagnostic.asset.IsNull()) {
-        diagnostic.asset = asset;
-    }
-
-    return Result<void>::Failure(error);
-}
-
-// 실패를 out에 적고 error로 돌려준다.
-template <class T>
-Result<T> EditorFail(AssetDiagnostic* out, const AssetDiagnostic& diagnostic) noexcept {
-    if (out != nullptr) {
-        *out = diagnostic;
-    }
-
-    return Result<T>::Failure(diagnostic.error);
-}
 
 // object import를 만드는 의존 종류인지다(5.7절 5 — 닫힘을 넓히는 종류).
 bool OpensWith(PackageDependencyKind kind) noexcept {
@@ -98,30 +63,6 @@ bool EditorCollectOrphan(const platform::DirectoryEntry& entry, void* raw) noexc
 
     return true;
 }
-
-// 저장 대상 절대 경로(언제나 Content 아래 — '/'가 있다)의 부모 디렉터리 길이다(마지막 '/' 앞까지).
-usize EditorParentBytes(StringView path) noexcept {
-    usize slash = path.ByteCount();
-    while (path.Data()[slash - 1] != '/') {
-        --slash;
-    }
-
-    return slash - 1;
-}
-
-// 열린 패키지의 override 집합을 그래프 저장에 보이는 어댑터다(A5b — 저장 동안만 산다).
-class PackageOverrides final : public GraphOverrides {
-public:
-    explicit PackageOverrides(const HashMap<ObjectHandle, OverrideSet>& map) noexcept : map_(map) {
-    }
-
-    const OverrideSet* Find(ObjectHandle object) const noexcept override {
-        return map_.Find(object);
-    }
-
-private:
-    const HashMap<ObjectHandle, OverrideSet>& map_;
-};
 
 // 경고 text 칸에 NUL로 끝나는 ASCII 문자열을 복사한다(칸보다 길면 자른다).
 void CopyWarningText(const char* text, char* out, usize capacity) noexcept {
@@ -739,8 +680,9 @@ Result<ObjectHandle> EditorPackageSet::FindPackage(AssetId asset) noexcept {
 Result<ObjectHandle> EditorPackageSet::Open(AssetId id, Array<EditorWarning>* warnings,
                                             AssetDiagnostic* failure) noexcept {
     if (registry_.Get() == nullptr || id.IsNull()) {
-        return EditorFail<ObjectHandle>(
-            failure, EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, id));
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                             ErrorCode::InvalidArgument, id));
     }
 
     return OpenEntry(id, warnings, failure);
@@ -749,8 +691,9 @@ Result<ObjectHandle> EditorPackageSet::Open(AssetId id, Array<EditorWarning>* wa
 Result<ObjectHandle> EditorPackageSet::Open(const LogicalPath& path, Array<EditorWarning>* warnings,
                                             AssetDiagnostic* failure) noexcept {
     if (registry_.Get() == nullptr) {
-        return EditorFail<ObjectHandle>(
-            failure, EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::InvalidArgument, {}));
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                             ErrorCode::InvalidArgument, {}));
     }
 
     auto found = config_.index->FindByPath(path);
@@ -758,7 +701,8 @@ Result<ObjectHandle> EditorPackageSet::Open(const LogicalPath& path, Array<Edito
         const AssetDiagnosticCode code = found.Error() == ErrorCode::AlreadyExists
                                              ? AssetDiagnosticCode::DuplicatePath
                                              : AssetDiagnosticCode::None;
-        return EditorFail<ObjectHandle>(failure, EditorDiagnostic(code, found.Error(), {}));
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(code, found.Error(), {}));
     }
 
     return OpenEntry(found.Value()->id, warnings, failure);
@@ -769,7 +713,7 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
     Allocator& allocator = *allocator_;
     const AssetId id = pending.id;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, uint32 section = 0) noexcept {
-        diagnostic = EditorDiagnostic(code, error, id, section);
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id, section);
         return Result<void>::Failure(error);
     };
 
@@ -836,7 +780,7 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
     pending.state = Move(state.Value());
     PackageLoadState& loaded = *pending.state;
     if (auto prepared = loaded.Prepare(reader, &diagnostic); !prepared) {
-        return EditorComplete(diagnostic, prepared.Error(), id);
+        return editor_package_detail::EditorComplete(diagnostic, prepared.Error(), id);
     }
 
     // 색인 뒤 파일이 바뀌어 다른 패키지가 그 자리에 있다.
@@ -914,8 +858,8 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
     Allocator& allocator = *allocator_;
     auto oom = [&](ErrorCode error) noexcept {
-        return EditorFail<ObjectHandle>(failure,
-                                        EditorDiagnostic(AssetDiagnosticCode::None, error, id));
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None, error, id));
     };
     // 쌓인 간선 변화를 먼저 적용한다(편집이 관찰자 키 상한에 닿지 않게 — 7.1절 17 A2e3a, 실패하면
     // 아무것도 열지 않는다).
@@ -946,10 +890,11 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         if (auto prepared = PreparePending(pending[index], diagnostic); !prepared) {
             if (index == 0 || prepared.Error() == ErrorCode::OutOfMemory) {
                 if (index != 0) {
-                    diagnostic = EditorDiagnostic(AssetDiagnosticCode::None, prepared.Error(), id);
+                    diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                         prepared.Error(), id);
                 }
 
-                return EditorFail<ObjectHandle>(failure, diagnostic);
+                return editor_package_detail::EditorFail<ObjectHandle>(failure, diagnostic);
             }
 
             pending[index].excluded = true;
@@ -1036,7 +981,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
     if (auto made =
             InstantiatePackages(transaction, states.View(), options, handles.View(), &diagnostic);
         !made) {
-        return EditorFail<ObjectHandle>(failure, diagnostic);
+        return editor_package_detail::EditorFail<ObjectHandle>(failure, diagnostic);
     }
 
     // 공개 뒤에는 실패할 수 없게 표·경고 자리를 먼저 마련한다(공개한 패키지를 놓치지 않게).
@@ -1122,9 +1067,9 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
                 EditorWarning warning;
                 warning.kind = EditorWarningKind::ClassDefaultsChanged;
-                warning.diagnostic =
-                    EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::None, package,
-                                     static_cast<uint32>(PackageSectionKind::Summary));
+                warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                    AssetDiagnosticCode::None, ErrorCode::None, package,
+                    static_cast<uint32>(PackageSectionKind::Summary));
                 warning.diagnostic.related = AssetId{type};
                 warning.diagnostic.detail = exports;
                 FormatDecimalText(exports, warning.text, EditorWarningTextBytes);
@@ -1136,9 +1081,9 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
             for (const PackageUnavailableDefaults& one : contents.unavailableDefaults) {
                 EditorWarning warning;
                 warning.kind = EditorWarningKind::ClassDefaultsUnavailable;
-                warning.diagnostic =
-                    EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::None, package,
-                                     static_cast<uint32>(PackageSectionKind::Summary));
+                warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                    AssetDiagnosticCode::None, ErrorCode::None, package,
+                    static_cast<uint32>(PackageSectionKind::Summary));
                 warning.diagnostic.related = AssetId{one.type};
                 CopyWarningText(ClassDefaultsReasonName(one.reason), warning.text,
                                 EditorWarningTextBytes);
@@ -1196,8 +1141,8 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
         EditorWarning warning;
         warning.kind = kind;
-        warning.diagnostic =
-            EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::None, infos[slot].id);
+        warning.diagnostic = editor_package_detail::EditorDiagnostic(
+            AssetDiagnosticCode::None, ErrorCode::None, infos[slot].id);
         warning.diagnostic.detail = total;
         (void)warnings->TryPushBack(warning);
     };
@@ -1223,9 +1168,9 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         for (const PackageUnresolvedImport& one : unresolved) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::UnresolvedImport;
-            warning.diagnostic =
-                EditorDiagnostic(one.code, one.error, one.package,
-                                 static_cast<uint32>(PackageSectionKind::ObjectImports));
+            warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                one.code, one.error, one.package,
+                static_cast<uint32>(PackageSectionKind::ObjectImports));
             warning.diagnostic.related = one.target;
             warning.diagnostic.detail = one.import;
             (void)warnings->TryPushBack(warning);
@@ -1251,10 +1196,11 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
             }
 
             if (rebuildFailure.code == AssetDiagnosticCode::None) {
-                rebuildFailure = EditorDiagnostic(AssetDiagnosticCode::None, rebuilt.Error(), id);
+                rebuildFailure = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                         rebuilt.Error(), id);
             }
 
-            return EditorFail<ObjectHandle>(failure, rebuildFailure);
+            return editor_package_detail::EditorFail<ObjectHandle>(failure, rebuildFailure);
         }
     }
 
@@ -1312,7 +1258,8 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
                                               EditorAssetInitializer* initializer) noexcept {
     using Out = Result<ObjectHandle>;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        return EditorFail<ObjectHandle>(failure, EditorDiagnostic(code, error, id));
+        return editor_package_detail::EditorFail<ObjectHandle>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
     };
     if (registry_.Get() == nullptr || type == TypeId{}) {
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
@@ -1638,7 +1585,8 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
                                     Array<EditorWarning>* warnings,
                                     AssetDiagnostic* failure) noexcept {
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        return EditorFail<void>(failure, EditorDiagnostic(code, error, id));
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
     };
     // hook 표는 필수다(Tags를 저장마다 다시 만든다 — 모르는 host가 태그를 지우지 않게). 잠금은 이
     // 프로젝트의 것이어야 한다.
@@ -1672,11 +1620,11 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
     SavePlan plan(*allocator_);
     AssetDiagnostic diagnostic;
     if (auto planned = PlanSave(info, options, plan, diagnostic); !planned) {
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     if (auto replaced = WriteAndReplace(info, plan, warnings, diagnostic); !replaced) {
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     return Result<void>::Success();
@@ -1688,9 +1636,9 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
                                          AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, AssetId related = {}) noexcept {
-        AssetDiagnostic diagnostic = EditorDiagnostic(code, error, source);
+        AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(code, error, source);
         diagnostic.related = related;
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     };
     if (registry_.Get() == nullptr || config_.hooks == nullptr ||
         !lock.IsHeldFor(*config_.layout) || newId.IsNull()) {
@@ -1750,7 +1698,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     AssetDiagnostic diagnostic;
     plan.startGeneration = info.generation;
     if (auto planned = PlanNewTarget(target, source, plan, diagnostic); !planned) {
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     // ImportRecord: 소유 기록은 원본 자신의 출력 하나만 새 id로 남겨 다시 쓰고(형제 출력은 원본
@@ -1823,7 +1771,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
 
     if (auto planned = PlanHookOutputs(info, newId, {}, record.View(), plan, diagnostic);
         !planned) {
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     // 경고 자리(버린 기록 하나 — 쓰기의 경고는 WriteAndReplace가 잡는다).
@@ -1835,13 +1783,14 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
 
     const DuplicateWrite duplicate{newId, record.View()};
     if (auto written = WriteAndReplace(info, plan, warnings, diagnostic, &duplicate); !written) {
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     if (warnings != nullptr && !droppedOwner.IsNull()) {
         EditorWarning warning;
         warning.kind = EditorWarningKind::ImportRecordDropped;
-        warning.diagnostic = EditorDiagnostic(AssetDiagnosticCode::None, ErrorCode::None, newId);
+        warning.diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                     ErrorCode::None, newId);
         warning.diagnostic.related = droppedOwner;
         (void)warnings->TryPushBack(warning);
     }
@@ -1856,9 +1805,9 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     Allocator& allocator = *allocator_;
     AssetId oldId{};
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, AssetId related = {}) noexcept {
-        AssetDiagnostic diagnostic = EditorDiagnostic(code, error, oldId);
+        AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(code, error, oldId);
         diagnostic.related = related;
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     };
     if (registry_.Get() == nullptr || config_.hooks == nullptr ||
         !lock.IsHeldFor(*config_.layout) || newId.IsNull()) {
@@ -2033,7 +1982,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
             PlanHookOutputs(info, newId, info.importOwner.View(), recordBytes, plan, diagnostic);
         !planned) {
         (void)CloseNotIn(before.View(), false);
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     // 판정할 항목: 고친 파일(새 id 하나)과 형제 id의 항목(쓰기는 이 파일 항목만 바꾼다 — 형제
@@ -2071,7 +2020,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
         // 닫기 전 실패면 아직 열려 있다(닫는다), 닫은 뒤의 실패면 이미 닫혔다. 진단 asset은
         // WriteAndReplace가 채운다(옛 id).
         (void)CloseNotIn(before.View(), false);
-        return EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
 
     // 고아가 된 출력(고친 파일이 참조 기록이면 소유자가 옛 id를 적는다, 형제는 남는 같은 id 파일이
@@ -2090,8 +2039,8 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
 
             EditorWarning warning;
             warning.kind = EditorWarningKind::OrphanedOutput;
-            warning.diagnostic =
-                EditorDiagnostic(AssetDiagnosticCode::OrphanedOutput, ErrorCode::None, entry.id);
+            warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                AssetDiagnosticCode::OrphanedOutput, ErrorCode::None, entry.id);
             warning.diagnostic.related = entry.importRecord.owner;
             warning.diagnostic.detail = static_cast<uint64>(reason);
             (void)warnings->TryPushBack(warning);
@@ -2106,7 +2055,7 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
     Allocator& allocator = *allocator_;
     const AssetId id = info.id;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, uint32 section = 0) noexcept {
-        diagnostic = EditorDiagnostic(code, error, id, section);
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id, section);
         return Result<void>::Failure(error);
     };
     if (info.readOnly) {
@@ -2114,8 +2063,8 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
     }
 
     if (!info.unresolved.IsEmpty() && !options.dropUnresolved) {
-        diagnostic = EditorDiagnostic(AssetDiagnosticCode::MissingDependency,
-                                      ErrorCode::InvalidArgument, id);
+        diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::MissingDependency,
+                                                             ErrorCode::InvalidArgument, id);
         diagnostic.related = info.unresolved[0].target;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -2155,8 +2104,9 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         // 없다. 캐시에 옛 핸들이 남았는지에 기대지 않고 늘 거부한다(19.6절 — 결정성).
         if (state != EditorFileCheck::Same && info.store != nullptr) {
             if (const usize unloaded = info.store->UnloadedCount(); unloaded != 0) {
-                diagnostic = EditorDiagnostic(AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle,
-                                              id, static_cast<uint32>(PackageSectionKind::Bulk));
+                diagnostic = editor_package_detail::EditorDiagnostic(
+                    AssetDiagnosticCode::LostBulk, ErrorCode::StaleHandle, id,
+                    static_cast<uint32>(PackageSectionKind::Bulk));
                 diagnostic.detail = unloaded;
                 return Result<void>::Failure(ErrorCode::StaleHandle);
             }
@@ -2171,7 +2121,7 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
 Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id, SavePlan& plan,
                                              AssetDiagnostic& diagnostic) noexcept {
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        diagnostic = EditorDiagnostic(code, error, id);
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
         return Result<void>::Failure(error);
     };
     // 대상이 이미 있거나 색인에 같은 경로 키가 있으면 거부한다(Linux에서 대소문자만 다른 두 파일이
@@ -2251,7 +2201,7 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
     Allocator& allocator = *allocator_;
     const AssetId id = info.id;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        diagnostic = EditorDiagnostic(code, error, id);
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
         return Result<void>::Failure(error);
     };
     // Tags·Build 의존은 대표 에셋 타입의 hook으로 만든다(Tags는 저장마다 다시 — 7.1절 15). 대표
@@ -2738,7 +2688,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     platform::FileSystem& files = *config_.files;
     const AssetId id = info.id;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        diagnostic = EditorDiagnostic(code, error, id);
+        diagnostic = editor_package_detail::EditorDiagnostic(code, error, id);
         return Result<void>::Failure(error);
     };
 
@@ -2785,8 +2735,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 있으면 그대로). ID 수정은 방금 연 같은 파일이다.
     const StringView target = plan.target.View();
     if (duplicate == nullptr || !duplicate->closeSource) {
-        if (auto made =
-                platform::MakeDirectoryTree(files, target.Data(), EditorParentBytes(target));
+        if (auto made = platform::MakeDirectoryTree(
+                files, target.Data(), editor_package_detail::EditorParentBytes(target));
             !made) {
             return fail(AssetDiagnosticCode::None, FileErrorCode(made));
         }
@@ -2846,7 +2796,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     write.duplicateId = duplicate != nullptr ? duplicate->id : AssetId{};
     // 차이 형식(A5b): 이 패키지(복제·ID 수정은 원본) 객체들의 override 집합 단위는 기준과 같아도
     // 쓴다.
-    PackageOverrides overrides(info.overrides);
+    editor_package_detail::PackageOverrides overrides(info.overrides);
     write.overrides = &overrides;
     PackageWriteResult result(allocator);
     {
@@ -2863,7 +2813,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (!written) {
             (void)file.Close();
             discard();
-            return EditorComplete(diagnostic, written.Error(), id);
+            return editor_package_detail::EditorComplete(diagnostic, written.Error(), id);
         }
 
         result = Move(written.Value());
@@ -2899,13 +2849,13 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (auto verified = VerifyPackageFile(allocator, reader, scratch.View(), &diagnostic);
             !verified) {
             discard();
-            return EditorComplete(diagnostic, verified.Error(), id);
+            return editor_package_detail::EditorComplete(diagnostic, verified.Error(), id);
         }
 
         auto read = ReadPackageForEdit(allocator, reader, edit, &diagnostic);
         if (!read) {
             discard();
-            return EditorComplete(diagnostic, read.Error(), id);
+            return editor_package_detail::EditorComplete(diagnostic, read.Error(), id);
         }
 
         reread = Move(read.Value());
@@ -2933,8 +2883,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
             if (target == AssetMount::Game) {
                 discard();
-                diagnostic = EditorDiagnostic(AssetDiagnosticCode::CrossMountReference,
-                                              ErrorCode::InvalidArgument, id);
+                diagnostic = editor_package_detail::EditorDiagnostic(
+                    AssetDiagnosticCode::CrossMountReference, ErrorCode::InvalidArgument, id);
                 diagnostic.related = dependency.asset;
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
@@ -2996,8 +2946,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (warnings != nullptr && notDurable) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::NotDurable;
-            warning.diagnostic = EditorDiagnostic(AssetDiagnosticCode::NotDurable,
-                                                  FileErrorCode(replaced), duplicate->id);
+            warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), duplicate->id);
             (void)warnings->TryPushBack(warning);
         }
 
@@ -3018,15 +2968,15 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (notDurable) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::NotDurable;
-            warning.diagnostic =
-                EditorDiagnostic(AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), id);
+            warning.diagnostic = editor_package_detail::EditorDiagnostic(
+                AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), id);
             (void)warnings->TryPushBack(warning);
         }
 
         for (const PackageUnresolvedImport& one : info.unresolved) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::DroppedUnresolvedImport;
-            warning.diagnostic = EditorDiagnostic(
+            warning.diagnostic = editor_package_detail::EditorDiagnostic(
                 one.code, one.error, id, static_cast<uint32>(PackageSectionKind::ObjectImports));
             warning.diagnostic.related = one.target;
             warning.diagnostic.detail = one.import;
@@ -3057,7 +3007,8 @@ void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
         if (warnings != nullptr) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::OrphanNotDeleted;
-            warning.diagnostic = EditorDiagnostic(AssetDiagnosticCode::None, error, id);
+            warning.diagnostic =
+                editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None, error, id);
             (void)warnings->TryPushBack(warning);
         }
     };
@@ -3065,7 +3016,7 @@ void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
     // 같은 디렉터리의 고아 임시 파일(정확한 모양만 — 5.5절 8)을 지운다. 정리는 저장의 일부가 아니라
     // 실패는 경고다(첫 실패 하나 — 자리는 WriteAndReplace가 잡았다). 지우기 실패 뒤에도 나머지를
     // 지운다.
-    const usize parentBytes = EditorParentBytes(target);
+    const usize parentBytes = editor_package_detail::EditorParentBytes(target);
     Array<String> names(*allocator_);
     EditorOrphanContext context{&names};
     if (auto listed =
