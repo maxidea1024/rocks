@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiCore/Styles/ActionButtonKind.h>
+#include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
@@ -14,7 +15,8 @@ class TextShaper;
 // SNegativeActionButton·SSimpleButton·SActionButton): 종류별 버튼 스타일 + 아이콘(16 — 없으면 0×16
 // 빈칸으로 높이를 지킨다) · 간격 3 · 글자(빈 글자는 Collapsed). onClicked가 있으면 누름 버튼이고,
 // 없으면 메뉴 팩토리로 여는 콤보 버튼이다(UE SActionButton 100행). 아래 화살표는 기본 없음(UE
-// SetHasDownArrow(false)).
+// SetHasDownArrow(false)). 모양은 활성 앱 스타일의 종류 항목(ActionButtonStyleKey — EditorStyle)을
+// 따른다(Docs/Design/UiToolkit 42.7절 UWS3c3a).
 //
 // 사용 예:
 //   auto add = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
@@ -57,22 +59,27 @@ public:
 
 protected:
     void OnActivated() noexcept override;
-    // Simple 콤보·글자 없는 Simple의 테마 단추 스타일과 내림 화살표를 다시 고른다(Docs/Design/
-    // UiToolkit 42.7절 UWS3c2).
+    // 활성 종류 항목에서 단추·여백·맞춤·화살표·아이콘·글자 크기를 다시 고른다(42.7절 UWS3c3a).
     void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
-    // 글자 유무·아이콘·콤보에 맞춰 버튼 스타일·여백·간격을 고른다(UE MakeButtonContent는 여백을
-    // 람다로 매번 다시 평가한다).
+    // 글자 유무·아이콘·콤보에 맞춰 버튼 스타일·여백·간격·맞춤·화살표·아이콘을 활성 종류 항목에서
+    // 고른다(UE MakeButtonContent는 여백을 람다로 매번 다시 평가한다).
     Result<void> ApplyLook() noexcept;
+    // 활성 종류 항목이다(붙지 않았거나 없으면 내장 기본값).
+    const ActionButtonStyle& LookStyle() const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<Frame> icon_;
     SharedPtr<TextLabel> label_;
     SharedPtr<Element> gap_;
-    // 콤보 내림 화살표다(없을 수 있다 — 활성 "ComboButton" 화살표 brush).
+    // 콤보 내림 화살표다(없을 수 있다 — 종류 항목의 콤보 화살표 brush).
     SharedPtr<Frame> arrow_;
+    // 인자로 준 아이콘이다(비우면 종류 항목 아이콘).
+    Optional<VectorImageKey> argIcon_{};
+    // 글자 크기를 인자로 주었는지다(아니면 종류 항목 글자 크기를 따른다).
+    bool fontSizeFromArgs_ = false;
     Vec4 padding_{};
     Delegate<void()> onClicked_;
     ActionButtonKind kind_ = ActionButtonKind::Default;

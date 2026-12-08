@@ -47,9 +47,12 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const ActionButtonStyle& style = DefaultActionButtonStyle(args.kind);
+    const bool combo = !args.onClicked.IsBound();
+    const ActionButtonStyle& style = FindStyle<ActionButtonStyle>(
+        ActionButtonStyleKey(args.kind, combo), DefaultActionButtonStyle(args.kind, combo));
     const Optional<VectorImageKey> icon = args.icon ? args.icon : style.icon;
-    fontSize_ = args.fontSize > 0 ? args.fontSize : style.text.font.size;
+    fontSizeFromArgs_ = args.fontSize > 0;
+    fontSize_ = fontSizeFromArgs_ ? args.fontSize : style.text.font.size;
     auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(args.text), fontSize_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!label || !row) {
@@ -125,42 +128,46 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     icon_ = iconFrame;
     gap_ = gap.Value();
     arrow_ = arrow;
+    argIcon_ = args.icon;
     onClicked_ = Move(args.onClicked);
     kind_ = args.kind;
     return ApplyLook();
 }
 
+const ActionButtonStyle& ActionButton::LookStyle() const noexcept {
+    const bool combo = IsCombo();
+    return FindStyle<ActionButtonStyle>(ActionButtonStyleKey(kind_, combo),
+                                        DefaultActionButtonStyle(kind_, combo));
+}
+
 Result<void> ActionButton::ApplyLook() noexcept {
-    const ActionButtonStyle& style = DefaultActionButtonStyle(kind_);
+    const ActionButtonStyle& style = LookStyle();
     const bool text = !GetText().IsEmpty();
     gap_->SetVisibility(icon_ && text ? Visibility::HitTestInvisible : Visibility::Collapsed);
     label_->SetVisibility(text ? Visibility::HitTestInvisible : Visibility::Collapsed);
-    padding_ = style.contentPadding;
-    // Simple 콤보·글자 없는 Simple은 활성 테마 항목을 따른다(다른 종류의 ActionButtonStyle은 아직
-    // 등록되지 않았다 — UWS3c3).
-    Result<void> applied = Result<void>::Success();
-    if (kind_ == ActionButtonKind::Simple && (IsCombo() || !text)) {
-        if (IsCombo()) {
-            // Simple 콤보는 SimpleComboButton 스타일이다(UE SActionButton
-            // 18행·ModifyContentPadding).
-            applied = SetStyle(FindStyle<ComboButtonStyle>(SimpleComboButtonStyleName,
-                                                           DefaultSimpleComboButtonStyle())
-                                   .button);
-        } else {
-            // 글자 없는 Simple은 아이콘 전용 스타일이다(UE SSimpleButton 34행).
-            applied = SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
-        }
-
-        const float paddingY = GetStyle().normalPadding.y;
-        padding_ = {ActionButtonHorizontalPadding, paddingY, ActionButtonHorizontalPadding,
-                    paddingY};
-    } else {
-        applied = SetStyle(icon_ ? style.iconButton : style.button);
+    // 글자 없는 Simple은 아이콘 전용 단추이고 세로 여백은 그 단추에서 읽는다(UE SSimpleButton
+    // 34행·ModifyContentPadding). Simple 콤보는 "SimpleComboButton" 항목이다(UE SActionButton
+    // 18행).
+    const bool textless = !text && style.textlessButton;
+    const ButtonStyle& button = textless ? *style.textlessButton
+                                : icon_  ? style.iconButton
+                                         : style.button;
+    padding_ = IsCombo() ? style.comboContentPadding : style.contentPadding;
+    if (textless) {
+        padding_.y = button.normalPadding.y;
+        padding_.w = button.normalPadding.y;
     }
 
+    SetContentAlignment(style.horizontalAlignment, StackAlignment::Center);
+    auto applied = SetStyle(button);
     if (applied && arrow_) {
-        applied = arrow_->SetStyleBrush(
-            FindStyle<ComboButtonStyle>(ComboButtonStyleName, DefaultComboButtonStyle()).downArrow);
+        applied = arrow_->SetStyleBrush(style.comboButton.downArrow);
+    }
+
+    // 인자 아이콘이 없으면 종류 항목 아이콘이다(tint는 항목 값).
+    const Optional<VectorImageKey> icon = argIcon_ ? argIcon_ : style.icon;
+    if (applied && icon_ && icon) {
+        applied = icon_->SetStyleBrush(IconBrush(*icon, style.iconTint));
     }
 
     if (applied) {
@@ -215,6 +222,18 @@ void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {
     MenuAnchor::ApplyStyles(host);
     if (!label_) {
         return;
+    }
+
+    // 글자 크기를 인자로 주지 않았으면 종류 항목 크기를 따른다(바뀔 때만 다시 모양을 잡는다).
+    const float size = LookStyle().text.font.size;
+    if (!fontSizeFromArgs_ && size != fontSize_) {
+        Text text = Text::FromValue(GetText());
+        if (auto shaped = BindPlainLabel(*label_, shaper_, text, size); shaped) {
+            fontSize_ = size;
+        } else {
+            Log::Warning(LogActionButton, "The action button text could not be reshaped: {Error}",
+                         ErrorCodeName(shaped.Error()));
+        }
     }
 
     if (auto looked = ApplyLook(); !looked) {
