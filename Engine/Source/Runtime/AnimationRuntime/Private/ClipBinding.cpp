@@ -1,0 +1,185 @@
+#include <Animation/ClipSource.h>
+#include <AnimationRuntime/ClipBinding.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <Core/Math/VectorUtility.h>
+
+namespace rocks {
+
+namespace {
+
+// AnimationScaled 원본 이동 길이 하한이다(UE UE_KINDA_SMALL_NUMBER — AnimationDecompression.cpp).
+constexpr double ScaledMinSourceLength = 1.0e-4;
+// OrientAndScale 같은 이동 판정 허용 오차다(UE BONE_TRANS_RT_ORIENT_AND_SCALE_PRECISION).
+constexpr double OrientAndScalePrecision = 0.001;
+// OrientAndScale 길이 곱 0 판정이다(UE FMath::IsNearlyZero 기본 UE_SMALL_NUMBER).
+constexpr double OrientAndScaleMinLengthProduct = 1.0e-8;
+// AnimationRelative scale 역수 하한이다(UE GetSafeScaleReciprocal 기본 UE_SMALL_NUMBER).
+constexpr double RelativeScaleSmallNumber = 1.0e-8;
+
+double SafeReciprocal(double value) noexcept {
+    return math::Abs(value) <= RelativeScaleSmallNumber ? 0.0 : 1.0 / value;
+}
+
+bool NearlyEqual(const Vec3d& a, const Vec3d& b, double tolerance) noexcept {
+    return math::Abs(a.x - b.x) <= tolerance && math::Abs(a.y - b.y) <= tolerance &&
+           math::Abs(a.z - b.z) <= tolerance;
+}
+
+Vec3d ToDouble(const Vec3& value) noexcept {
+    return Vec3d(value.x, value.y, value.z);
+}
+
+Vec3 ToFloat(const Vec3d& value) noexcept {
+    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
+                static_cast<float>(value.z));
+}
+
+// mode의 미리 계산 값을 entry에 쓴다(Docs/Design/AnimationRuntime 5.1절).
+void PrepareRetarget(const Transform& source, const Transform3f& target,
+                     ClipTrackBinding& entry) noexcept {
+    const Vec3d targetTranslation = ToDouble(target.translation);
+    switch (entry.mode) {
+    case BoneTranslationRetarget::AnimationScaled: {
+        const double sourceLength = source.translation.Length();
+        if (sourceLength > ScaledMinSourceLength) {
+            entry.retarget = true;
+            entry.translationScale = static_cast<float>(targetTranslation.Length() / sourceLength);
+        }
+
+        break;
+    }
+    case BoneTranslationRetarget::AnimationRelative: {
+        const Quatd targetRotation(target.rotation);
+        entry.retarget = true;
+        entry.rotationDelta = Quat(source.rotation.Conjugate() * targetRotation);
+        entry.translationDelta = ToFloat(targetTranslation - source.translation);
+        const Vec3d targetScale = ToDouble(target.scale);
+        entry.scaleFactor = ToFloat(Vec3d(targetScale.x * SafeReciprocal(source.scale.x),
+                                          targetScale.y * SafeReciprocal(source.scale.y),
+                                          targetScale.z * SafeReciprocal(source.scale.z)));
+        break;
+    }
+    case BoneTranslationRetarget::OrientAndScale: {
+        if (NearlyEqual(source.translation, targetTranslation, OrientAndScalePrecision)) {
+            break;
+        }
+
+        const double sourceLength = source.translation.Length();
+        const double targetLength = targetTranslation.Length();
+        if (math::Abs(sourceLength * targetLength) <= OrientAndScaleMinLengthProduct) {
+            break;
+        }
+
+        entry.retarget = true;
+        entry.orientRotation = Quat(math::FindBetweenNormals(source.translation / sourceLength,
+                                                             targetTranslation / targetLength));
+        entry.translationScale = static_cast<float>(targetLength / sourceLength);
+        entry.sourceTranslation = ToFloat(source.translation);
+        entry.targetTranslation = target.translation;
+        break;
+    }
+    case BoneTranslationRetarget::Animation:
+    case BoneTranslationRetarget::Skeleton:
+        break;
+    }
+}
+
+bool NeedsSourcePose(BoneTranslationRetarget mode) noexcept {
+    return mode == BoneTranslationRetarget::AnimationScaled ||
+           mode == BoneTranslationRetarget::AnimationRelative ||
+           mode == BoneTranslationRetarget::OrientAndScale;
+}
+
+} // namespace
+
+const char* ClipBindingWarningName(ClipBindingWarningKind kind) noexcept {
+    switch (kind) {
+    case ClipBindingWarningKind::RetargetSourceMissing:
+        return "RetargetSourceMissing";
+    case ClipBindingWarningKind::RetargetPoseMissingBone:
+        return "RetargetPoseMissingBone";
+    }
+
+    return "Unknown";
+}
+
+ClipBinding::ClipBinding(Allocator& allocator) noexcept : tracks_(allocator) {
+}
+
+Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
+                              const ClipPlayback& playback, Name retargetSource, ClipBinding& out,
+                              ClipBindingReport& report) noexcept {
+    report.warnings.Clear();
+    const usize skeletonCount = skeleton.bones.bones.Size();
+    if (skeletonCount != bones.SkeletonBoneCount() ||
+        playback.trackToBone.Size() != playback.tracks.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const uint16 skeletonBone : playback.trackToBone) {
+        if (skeletonBone >= skeletonCount) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 리타깃 원본 pose(UE USkeleton::GetRefLocalPoses(RetargetSource)).
+    Span<const Transform> sourcePose = skeleton.bones.referencePose.View();
+    if (!retargetSource.IsNone()) {
+        bool found = false;
+        for (const NamedReferencePose& named : skeleton.retargetSources) {
+            if (named.name == retargetSource) {
+                sourcePose = named.pose.View();
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            ClipBindingWarning warning;
+            warning.kind = ClipBindingWarningKind::RetargetSourceMissing;
+            if (auto warned = report.warnings.TryPushBack(warning); !warned) {
+                return warned;
+            }
+        }
+    }
+
+    ClipBinding built(out.tracks_.GetAllocator());
+    if (auto reserved = built.tracks_.TryReserve(playback.tracks.Size()); !reserved) {
+        return reserved;
+    }
+
+    const Span<const Transform3f> reference = bones.ReferenceLocal();
+    for (usize track = 0; track < playback.trackToBone.Size(); ++track) {
+        const uint16 skeletonBone = playback.trackToBone[track];
+        if (skeletonBone == 0) {
+            built.rootTrack_ = static_cast<int32>(track);
+        }
+
+        ClipTrackBinding entry;
+        entry.bone = bones.SkeletonToMesh(skeletonBone);
+        if (entry.bone >= 0) {
+            entry.mode = bones.RetargetMode(static_cast<uint32>(entry.bone));
+            if (NeedsSourcePose(entry.mode)) {
+                if (skeletonBone < sourcePose.Size()) {
+                    PrepareRetarget(sourcePose[skeletonBone], reference[entry.bone], entry);
+                } else {
+                    ClipBindingWarning warning;
+                    warning.kind = ClipBindingWarningKind::RetargetPoseMissingBone;
+                    warning.index = skeletonBone;
+                    if (auto warned = report.warnings.TryPushBack(warning); !warned) {
+                        return warned;
+                    }
+                }
+            }
+        }
+
+        // 용량을 미리 잡았으므로 실패하지 않는다.
+        (void)built.tracks_.TryPushBack(entry);
+    }
+
+    built.boneCount_ = bones.BoneCount();
+    out = Move(built);
+    return Result<void>::Success();
+}
+
+} // namespace rocks

@@ -10,8 +10,8 @@
 #include <initializer_list>
 
 // AR1 시험이다(Docs/Design/AnimationRuntime 3.6절): 연결·가상 본·소켓·필요 본·pose.
-using namespace rocks;
 
+namespace rocks::test {
 namespace pose_skeleton_tests_file {
 
 // 상한 시험이 쓰는 pool entry 상한이다(기본 65536보다 많은 이름을 만든다).
@@ -564,3 +564,4 @@ TEST(Pose_ComponentSpaceNonUniformScale) {
 }
 
 } // namespace pose_skeleton_tests_file
+} // namespace rocks::test

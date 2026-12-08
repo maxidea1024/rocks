@@ -11,6 +11,7 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <Platform/Fatal.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
@@ -116,8 +117,8 @@ public:
           alive_(allocator), expected_(allocator), numbers_(allocator), entities_(allocator),
           topRoots_(allocator), instanceIndex_(allocator), bodyIndex_(allocator),
           baseIndex_(allocator), explicitUsed_(allocator), nodeGuids_(allocator),
-          excluded_(allocator), addedHandles_(allocator), addedLeases_(allocator),
-          addedRootComponents_(allocator), removedArchetype_(allocator) {
+          removedActors_(allocator), excluded_(allocator), addedHandles_(allocator),
+          addedLeases_(allocator), addedRootComponents_(allocator), removedArchetype_(allocator) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
         relativeTransformField_ =
@@ -233,6 +234,8 @@ private:
     usize keysStart_ = 0;
     // 주소 표의 NodeGuid다(겹침 검사).
     HashSet<Guid> nodeGuids_;
+    // 지운 원형 Actor 노드의 NodeGuid다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
+    HashSet<Guid> removedActors_;
     // 모으지 않는 객체(지운 원형 노드·저장 불가·파괴 요청·원형 노드 아래 선언 subobject — 자손도
     // 뺀다)다.
     HashSet<ObjectHandle> excluded_;
@@ -259,6 +262,13 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
 
     if (auto checked = CheckNodes(code); !checked) {
         return checked;
+    }
+
+    for (usize node = 0; node < table_.Size(); ++node) {
+        if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
+            !removedActors_.Add(archetype_.NodeInfo()[node].node)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
     if (auto removed = CollectRemoved(code); !removed) {
@@ -1354,21 +1364,22 @@ Result<bool> Collector::RemovedTargetCleared(Span<const Guid> unit, const FieldS
     // 빈 Guid면 같다(spawn·되돌리기가 지운 Actor를 빈 값으로 쓴다).
     if (unit.Size() > 1 && unit[unit.Size() - 1] == softEntityField_ &&
         archetype.wireType == static_cast<uint32>(WireType::Guid)) {
-        if (archetype.payload.Size() != sizeof(Guid) || !AllZero(instance.payload) ||
-            instance.payload.Size() != sizeof(Guid)) {
+        if (removedActors_.IsEmpty() || instance.payload.Size() != sizeof(Guid) ||
+            !AllZero(instance.payload)) {
             return Result<bool>::Success(false);
         }
 
-        for (usize node = 0; node < table_.Size(); ++node) {
-            const Guid& guid = archetype_.NodeInfo()[node].node;
-            if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
-                SameBytes(Span<const uint8>(reinterpret_cast<const uint8*>(&guid), sizeof(Guid)),
-                          archetype.payload)) {
-                return Result<bool>::Success(true);
-            }
+        auto reader = ArchiveReader::Create(archetype.payload);
+        if (!reader) {
+            return Result<bool>::Failure(reader.Error());
         }
 
-        return Result<bool>::Success(false);
+        auto guid = reader.Value().ReadGuid();
+        if (!guid) {
+            return Result<bool>::Failure(guid.Error());
+        }
+
+        return Result<bool>::Success(removedActors_.Contains(guid.Value()));
     }
 
     if (archetype.wireType != static_cast<uint32>(WireType::U32)) {
