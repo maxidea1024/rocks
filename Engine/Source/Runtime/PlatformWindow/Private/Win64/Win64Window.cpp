@@ -1587,6 +1587,12 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> SetInputEnabled(bool enabled) noexcept override {
+        // 반환값은 호출 전 꺼짐 상태일 뿐 실패를 뜻하지 않는다(UE FWindowsWindow::Enable).
+        (void)EnableWindow(window_, enabled ? TRUE : FALSE);
+        return Result<void>::Success();
+    }
+
 private:
     // 실패한 OS 호출과 오류를 기억하고 DependencyFailed를 돌려준다(Window::Create가 report로
     // 옮긴다).

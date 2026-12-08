@@ -559,6 +559,29 @@ protected:
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
+    // skinnedAsset 참조가 다른 값으로 바뀐 뒤(SetSkinnedAsset — 옛 사본을 놓고 새 요청 뒤) 부른다.
+    // 파생이 메시에 딸린 실행 상태를 비운다(SkeletalMeshComponent morph override·단일 노드 재시작 —
+    // UE SetSkeletalMesh). 기본은 무동작.
+    virtual void OnSkinnedAssetReferenceChanged() noexcept {
+    }
+
+    // Tick에서 LOD를 고른 뒤·skinning 전에 부른다(follower가 아닐 때만 — follower는 leader pose).
+    // 파생이 pose를 평가해 MutableComponentSpace에 쓴다(단일 클립 — 38.10절). 기본은 무동작.
+    virtual void OnPoseTick(const TickContext& context) noexcept {
+        (void)context;
+    }
+
+    // pose를 쓰는 쪽(OnPoseTick)이 쓴다. 길이는 메시 본 수다(사본이 없으면 빈 칸). 쓴 뒤
+    // MarkSkinningDirty·InvalidateBounds를 부른다.
+    Span<Transform3f> MutableComponentSpace() noexcept {
+        return componentSpace_.View();
+    }
+
+    // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
+    // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
+    virtual void OnSkinnedMeshChanged() noexcept {
+    }
+
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).

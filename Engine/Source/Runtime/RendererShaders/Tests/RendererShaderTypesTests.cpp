@@ -81,7 +81,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 51);
+    REQUIRE(types.Size() == 56);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -107,14 +107,40 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->renderPaths == expected.renderPaths);
     }
 
-    // 엔진 타입은 Deferred 조명 PS(25.4절 RS2b)만 경로 조건이 있다.
+    // 엔진 타입은 Deferred 조명 PS(25.4절 RS2b)와 화면 AO CS(30.4절 RS7c1 SSAO 둘·RS7c3 GTAO 셋 —
+    // View·pass 상수·AO 자원, 퍼뮤테이션 없음)만 경로 조건이 있다.
     const shader::ShaderTypeDesc* deferredLighting = FindType("DeferredLightingPixel");
     REQUIRE(deferredLighting != nullptr);
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     CHECK(deferredLighting->parameterLayouts.Size() == 3);
+    const StringView ambientOcclusionTypes[] = {"AmbientOcclusionSetupCompute",
+                                                "AmbientOcclusionCompute", "GtaoCombinedCompute",
+                                                "GtaoSpatialFilterCompute", "GtaoUpsampleCompute"};
+    const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
+        if (type == deferredLighting) {
+            return true;
+        }
+
+        for (const StringView name : ambientOcclusionTypes) {
+            if (type->name == name) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (const StringView name : ambientOcclusionTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->renderPaths == shader::ShaderRenderPathDeferred);
+        CHECK(type->stage == shader::ShaderStageCompute && type->flags == 0);
+        CHECK(type->permutation.dimensions.Size() == 0);
+        CHECK(type->parameterLayouts.Size() == 3);
+    }
+
     for (const shader::ShaderTypeDesc* type : types) {
-        if ((type->flags & shader::ShaderTypeMaterialShader) == 0 && type != deferredLighting) {
+        if ((type->flags & shader::ShaderTypeMaterialShader) == 0 && !deferredOnly(type)) {
             CHECK(type->renderPaths == 0);
         }
     }
@@ -235,14 +261,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         }
 
         CHECK(hzbCombinations == expected.hzbPermutations);
-        // 두 경로를 쿠킹하면 Deferred 조명 PS 하나가 더해진다(정점 입력 축 없음).
+        // 두 경로를 쿠킹하면 Deferred 조명 PS 하나와 화면 AO CS 다섯이 더해진다(정점 입력 축
+        // 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        CHECK(withDeferred.Size() == combinations.Size() + 1);
+        constexpr usize DeferredOnlyTypeCount = 6;
+        CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
     // 다른 정점 입력 타입은 엔진 타입 거르기에서 빠진다.

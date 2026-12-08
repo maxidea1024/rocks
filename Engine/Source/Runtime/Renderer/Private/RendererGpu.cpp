@@ -3668,13 +3668,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Success();
             }
 
-            if (deferred && view.view.post.ambientOcclusionMethod == AmbientOcclusionMethod::Gtao &&
-                !ambientOcclusionGtaoReported_) {
-                // GTAO는 RS7c3이다 — 그 전에는 SSAO로 그린다(30.4절 개정 121). Forward+는 UE처럼
-                // GTAO가 없어 알리지 않는다(CL:530).
+            if (aoPlan.gtao && !ambientOcclusionGtaoReported_) {
+                // GTAO 시간 필터는 RS7c3b다 — 그 전에는 공간 필터까지만 그린다(30.4절 RS7c3a, UE
+                // r.GTAO.TemporalFilter 0과 같은 결과). Forward+는 UE처럼 GTAO가 없다(CL:530).
                 Log::Warning(LogRenderer,
-                             "A Deferred view asks for GTAO ambient occlusion, which is not "
-                             "implemented yet; it is drawn with SSAO");
+                             "GTAO ambient occlusion is drawn without its temporal filter, which "
+                             "is not implemented yet; the occlusion is noisier than intended");
                 ambientOcclusionGtaoReported_ = true;
             }
 
@@ -3702,6 +3701,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ao.view.viewToClip = view.view.viewToClip;
             ao.view.hzbSize = finalHzb.size;
             ao.post = &view.view.post;
+            ao.frameIndex = view.view.frameIndex;
             ao.bindings = &bindings;
             ao.bindFailures = &ambientOcclusionBindFailures_;
             auto passes = AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
@@ -3714,6 +3714,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.ambientOcclusionSetup[1] = passes.Value().setup[1];
             output.ambientOcclusionStep[0] = passes.Value().step[0];
             output.ambientOcclusionStep[1] = passes.Value().step[1];
+            output.ambientOcclusionGtaoCombined = passes.Value().gtaoCombined;
+            output.ambientOcclusionGtaoFiltered = passes.Value().gtaoFiltered;
             return Result<void>::Success();
         };
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
