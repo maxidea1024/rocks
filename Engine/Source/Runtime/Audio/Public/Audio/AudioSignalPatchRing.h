@@ -41,6 +41,10 @@ public:
     // 거짓이다.
     bool Write(const float* const* sources, uint32 sourceChannels, uint32 frames) noexcept;
 
+    // interleaved data(frames × channels — channels는 링 채널과 같아야 한다)를 모두 넣는다. 자리가
+    // 모자라면 Write와 같다(아무것도 넣지 않고 거짓). 마이크 입력(3.57.45절)이 쓴다.
+    bool WriteInterleaved(const float* data, uint32 channels, uint32 frames) noexcept;
+
     // 무음 frames를 넣는다(자리가 모자라면 Write와 같다).
     bool WriteSilence(uint32 frames) noexcept;
 
@@ -54,7 +58,8 @@ public:
     // 읽는 쪽이 모자랐음을 센다.
     void NoteUnderrun() noexcept;
 
-    // 읽을 수 있는 frame 수다.
+    // 읽을 수 있는 frame 수다. 어느 스레드에서든 읽을 수 있다(읽는 사이 쓰는 쪽·읽는 쪽이 진행해도
+    // 용량 이하다 — 읽기 위치를 먼저 읽는다).
     uint32 AvailableFrames() const noexcept;
 
     // 넣지 못한 Write 수·모자란 읽기 수다(누계).
