@@ -1079,6 +1079,8 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
     byId_.Clear();
     byOwner_.Clear();
     diagnostics_.Clear();
+    // 비운 것도 바뀜이다(실패하면 빈 채 남는다 — 화면이 다시 모아야 한다, Revision 계약).
+    ++revision_;
     Array<AssetIndexEntry> found(*allocator_);
     Array<AssetIndexDiagnostic> diagnostics(*allocator_);
     PackageReadOptions editor = options;
