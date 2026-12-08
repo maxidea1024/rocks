@@ -52,3 +52,53 @@
     - 시험 안에서 SparksCompiler로 컴파일한 모듈의 수명 hook·이벤트·단계 순서를 관찰한다. hook이 기록을 남기는 엔진 fixture native와, 실행 기록(`Deliveries`)으로 본다.
     - 시간 의존 없이 `World::Tick` 호출 수로 결정적으로 단언한다.
   - **각 하위 단계는** 시작할 때 이 장에 자기 설계를 적고(교차 검토), 구현 뒤 "구현에서 정한 점"을 더한다.
+
+- **EI3a 설계(개정 85):**
+  - **엔진 단계 값 넷(World `EngineStage` — `Count` 앞에 더한다):**
+
+    | 값 | 자리(World::Tick) | 문맥 `phase` | SL 5.4절 |
+    |---|---|---|---|
+    | `ScriptInput` | 시계 진행 뒤, 시작 처리(`ProcessStarts`) 앞 | PrePhysics | 1 입력 batch |
+    | `ScriptFixedResume` | 고정 step마다, 그 step의 Physics tick(`RunPhase`) 앞 | Physics(그 step 문맥 — `fixedStepIndex`·고정 step 길이, `PhysicsSimulate`와 같다) | 4 고정 재개 |
+    | `ScriptResume` | PostPhysics 단계 시작, PostPhysics tick 앞(Physics 끝 엔진 단계 `PhysicsResults`·`SkeletalPhysicsFinalize` 뒤) | PostPhysics | 5 물리 이벤트 batch → 재개 |
+    | `ScriptFrameEnd` | 파괴 정리와 우회 파괴 복구 정리 뒤, GC 조각 앞 | PreRender | 7 프레임 끝(reload 경계) |
+
+    - 물리 이벤트 batch(EI3f)는 따로 자리를 두지 않는다. `ScriptResume` 콜백 안에서 재개보다 먼저 전달한다(SL 5.4절 5행이 한 스크립트 단계 안의 순서다).
+    - 2 Start·3 Tick·6 LateTick은 엔진 단계가 아니다. World의 시작 처리와 tick이 부르는 수명 통로(EI3b1)로 돈다.
+    - 7의 Disable·Destroy도 마찬가지로 `FlushDestroys`의 수명 통로로 돈다. `ScriptFrameEnd`는 session `EndFrame`(남은 지연 요청)과 reload 경계 자리다.
+    - **우회 복구 정리를 프레임 끝 자리 앞으로 옮긴다(리뷰 must 1).** 지금 Tick은 `FlushDestroys` → `StepGarbageCollection`이고, GC 조각이 우회 파괴 복구(`RepairBypassedObjects`)가 참이면 `FlushDestroys`를 다시 부른다. 그대로 두면 `ScriptFrameEnd`(reload 경계) 뒤 같은 프레임에 Destroy hook이 또 돈다. 복구와 그 정리를 GC 조각에서 떼어 Tick의 PreRender 끝으로 옮긴다: 시스템 상태 갱신 → 파괴 정리 → 우회 복구 → (복구가 있었으면) 정리 → `ScriptFrameEnd` → GC 조각. Settle과 같은 모양이다. 그래서 `ScriptFrameEnd` 뒤에는 그 프레임에 수명 hook이 돌지 않는다.
+    - **SL 5.4절과의 차이:** `ScriptFrameEnd`(7행) 안에서 요청한 비활성화는 곧바로 적용되지만 파괴의 Disable·Destroy hook은 다음 프레임 끝 정리에서 돈다(그 프레임 정리는 끝났다). SL 5.4절에 한 줄 적는다.
+  - **일시 정지:**
+    - 네 값은 pause 중에도 부르고 `context.paused`를 넘긴다. 콜백이 판단한다(SL 5.4절 — 입력 batch와 UI 시계 재개만 진행).
+    - 고정 step이 0번인 프레임과 pause 중에는 고정 step이 없으므로 `ScriptFixedResume`이 돌지 않는다. 디버그 단일 스텝 프레임은 한 번 돈다(15.4절 `PhysicsSimulate`와 같다).
+    - World의 시작 처리는 pause 중에도 돈다(지금 규칙 그대로). 스크립트 Start를 pause 동안 미루는 일은 bridge(EI3b1)가 한다.
+  - **World 상태:** Initialized(BeginPlay 전) 프레임에도 네 값을 부른다. 시작 처리가 Playing에서만 도는 것과 같이 판단은 콜백 몫이다.
+  - **`ScriptInput`의 Spawn:** 시작 처리 앞이므로 그 안에서 Spawn한 Actor(BeginPlay 뒤)는 같은 프레임 시작 처리에서 OnStart를 받는다. ER 7.2절 "다음 프레임 시작"은 Spawn 뒤 첫 시작 처리라는 뜻이고 목적은 다른 hook 실행 중 OnStart 재진입을 막는 것이다. `ScriptInput` 콜백이 끝난 뒤 도는 시작 처리는 그 목적에 맞는다(규칙의 예외가 아니라 첫 시작 처리다). 15.4절에 적는다.
+  - **콜백 계약:** 기존 엔진 단계와 같다.
+    - 자리마다 하나이고, 실패는 그 프레임 Tick 실패로 집계한다(첫 실패를 돌려준다). 실패해도 뒤 자리와 나머지 Tick은 그대로 돈다 — `ScriptFrameEnd`를 건너뛰는 일은 없다(지금 `RunEngineStage` 규칙).
+    - 진단 시간은 `engineStageNanoseconds`에 쌓는다.
+    - Spawn·Destroy·활성 전환 같은 World API를 부를 수 있다. 다만 `ScriptFrameEnd`에서 요청한 파괴는 다음 프레임 정리 몫이다(그 프레임 정리는 끝났다).
+  - **프레임 끝 정리 반복 상한(SE-W3):**
+    - 지금 `FlushDestroys`는 정리 hook이 낸 새 파괴를 큐가 빌 때까지 같은 정리에서 처리한다. 스크립트 Destroy hook이 파괴를 계속 내면 프레임이 끝나지 않는다.
+    - Tick 안의 정리는 프레임마다 round 64회까지로 한다(SL 5.4절 적용 루프 64회와 같은 수 — 이름 있는 상수 `MaxFrameDestroyRounds`). Tick 안 정리는 둘이다: PreRender 끝 파괴 정리와 우회 파괴 복구 뒤 정리(위에서 GC 조각 밖으로 옮긴 것). 둘이 한 프레임 예산을 나눠 쓴다(첫 정리가 60 round를 쓰면 둘째는 4 round).
+    - round 하나는 그 round 시작 때 두 큐(Component·Actor)에 있던 항목만큼이다. 처리 중 더해진 항목은 다음 round로 넘긴다(요청 순서는 그대로다). 지금은 Component 큐를 처리하는 중 더해진 항목도 같은 회차에 처리한다 — round 경계만 바뀌고 처리 순서(Component 큐 → Actor 큐, 각 요청 순서)는 같다.
+    - 예산을 다 쓰고 남은 항목은 큐에 둔 채 다음 프레임 정리로 넘긴다. 넘긴 프레임마다 `WorldStats::deferredDestroyFrames`를 하나 센다. Warning은 넘김이 시작된 프레임에 한 번(남은 Component·Actor 수), 넘김 없이 정리가 끝난 첫 프레임에 한 번(넘긴 프레임 수 요약) 남긴다 — 끝없는 사슬이 프레임마다 경고를 쌓지 않는다.
+    - **남은 항목의 안전(리뷰 must 2):** 파괴 요청과 정리 사이 상태는 지금도 한 프레임 안에 있다. 넘김은 그 상태를 프레임 너머로 늘릴 뿐 새 상태를 만들지 않는다.
+      - Actor: 레코드가 PendingDestroy다. Tick 등록을 요청 때 뗐고, 시작 처리는 Initialized만 시작한다. 활성 전환(`SetActorEnabled`)은 지금처럼 효과 없이 성공하고 Component 추가는 `Destroyed`로 거부한다.
+      - Component(Actor는 살아 있음): 상태가 PendingDestroy(`DestroyComponent`가 바로 바꾼다)이고 Tick 등록을 그때 뗐다. 시작 처리는 Initialized Component만 시작하고(`StartComponent`), `SetComponentEnabled`는 효과 없이 성공한다(지금 규칙). 엔진 이벤트 발행 대상에서 빼는 것은 스크립트 bridge 몫이다(EI3b2 PendingDestroyQuery — 스크립트 hook·handler는 PendingDestroy 대상에 돌지 않는다).
+      - GC: 남은 항목은 World 간선(World 루트·Level 배열·Actor `components`)이 붙잡아 회수되지 않는다. 회수는 World 정리가 간선을 끊은 뒤다(7.4절). 우회 파괴 복구 자체는 상한 없이 매 프레임 돌아 대상을 큐에 넣는다(넘기는 것은 큐의 정리뿐이다). 그래서 Level 클러스터 소속이 고아로 남는 일도 없다 — 소속을 떼는 것도 정리이고, 떼지 않은 동안에는 간선이 살아 있다.
+    - Settle·EndPlay·`DestroyAllActors`·Shutdown의 정리는 지금처럼 빌 때까지 한다. 종료 경로의 스크립트 hook은 Teardown 예산(SL 9.3절, EI3b2)이 끊는다.
+  - **EngineRuntime 문서:** 15.4절 표에 네 자리를 더하고, 7.4절에 정리 상한을 적는다. 22.4절에 이 요청을 기록한다(요청 문서 ScriptRuntime 14절).
+  - **시험(World 모듈 시험):**
+    - 자리 순서: 입력 → 시작 처리 → PrePhysics tick → (고정 재개 → Physics tick → PhysicsSimulate) × n → PhysicsResults → PostPhysics 시작 자리 → PostPhysics tick → … → 파괴 정리 → 프레임 끝 자리 → GC. 콜백과 component tick이 남기는 기록 순서로 본다.
+    - 고정 step 문맥(step 번호·길이), 0번 step 프레임에 고정 재개 없음.
+    - pause 중 입력·재개·프레임 끝은 돌고 `paused` 참, 고정 재개 없음, 단일 스텝 한 번.
+    - Initialized 프레임에서도 부름, 실패 집계.
+    - 정리 상한: OnDestroy hook이 매번 새 Actor를 Spawn·파괴 요청하는 사슬이면 64 round 뒤 다음 프레임으로 넘어가고 계수가 남으며, 다음 프레임에 이어서 처리한다. 사슬이 64 round 안에 끝나면 계수가 없다. 경고는 시작·끝에 한 번씩이다. 끝없는 사슬에서 프레임마다 계수만 는다.
+    - 예산 공유: 첫 정리가 60 round를 쓰면 우회 복구 정리는 4 round만 쓰고 넘긴다.
+    - 남은 항목: 넘긴 Component(살아 있는 Actor 소속)는 다음 프레임 Tick·시작 처리를 받지 않고 `SetComponentEnabled`는 Enable hook을 부르지 않는다. 넘긴 Actor도 Tick·시작 처리를 받지 않는다. 넘긴 상태에서 전체 GC(`RequestFullCollection`)를 돌려도 회수되지 않고, 다음 프레임 정리 뒤 회수된다. 우회 파괴한 Component·Actor가 예산 부족으로 남은 경우도 같다.
+    - 프레임 끝 뒤: `ScriptFrameEnd` 콜백 뒤에는 그 프레임에 OnDestroy가 없다(우회 파괴 복구 정리 포함). 콜백이 요청한 파괴는 다음 프레임 정리에서 처리한다.
+    - Settle·Shutdown은 64 round를 넘는 사슬을 끝까지 비운다.
+    - 진단 시간: 네 자리의 시간이 `engineStageNanoseconds`에 쌓인다.
+    - `ScriptInput`에서 Spawn한 Actor는 같은 프레임 시작 처리에서 OnStart를 받는다.
+    - 구현 확인 항목: `EngineStage::Count`가 늘면 `EngineStageName` 이름 표, Count 크기 배열(콜백 표·진단)을 함께 고친다.
