@@ -20,12 +20,12 @@ constexpr usize VmSessionMaxRefArguments = 256;
 
 VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
     : allocator_(&allocator), host_(host), execution_(allocator), modules_(allocator),
-      instances_(allocator), byHandle_(allocator), connections_(allocator), queue_(allocator),
-      itemValues_(allocator), itemBuffers_(allocator), writes_(allocator), writeValues_(allocator),
-      writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
-      freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
-      resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
-      inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
+      instances_(allocator), byHandle_(allocator), connections_(allocator), listeners_(allocator),
+      queue_(allocator), itemValues_(allocator), itemBuffers_(allocator), writes_(allocator),
+      writeValues_(allocator), writeBuffers_(allocator), deliveries_(allocator),
+      suspended_(allocator), waits_(allocator), freeWaits_(allocator), fragmentWaits_(allocator),
+      resumeOrder_(allocator), resumeWaits_(allocator), requests_(allocator), applying_(allocator),
+      destroys_(allocator), inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
       faults_(allocator), retired_(allocator) {
     execution_.session_ = this;
@@ -1212,12 +1212,15 @@ Result<void> VmSession::CloseSession() noexcept {
 
     connections_.Clear();
     // 남은 엔진 Event 대기(안전장치 — 정지 실행 취소가 돌려받았다)도 통지 짝을 맞춘다.
+    // EndWaitNotice가 청취 수도 내린다 — 아래에서 색인을 비운다.
     for (Wait& wait : waits_) {
         EndWaitNotice(wait);
     }
 
     waits_.Clear();
     freeWaits_.Clear();
+    listeners_.Clear();
+    listenersExact_ = true;
     fragmentWaits_.Clear();
     requests_.Clear();
     destroys_.Clear();

@@ -111,6 +111,12 @@ struct ScriptEventRecord {
     Guid id{};
     // 이벤트 이름과 매개변수 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)이다.
     StringView name;
+    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열 — PostNative 항목이 빌린다,
+    // runtime의 모듈 표는 runtime 끝까지 지우지 않는다: reload가 모듈을 내리게 되면 이 글자도
+    // runtime 저장소로 옮긴다), 이름은 `선언클래스.이벤트`(runtime 수명 저장소 — 클래스 등록 해제
+    // 뒤에도 빌린다).
+    StringView keyPath;
+    StringView keyName;
     Array<ParameterSchema> parameters;
     Array<RuntimeParameterOps> parameterOps;
     FrameLayout layout{};
@@ -187,6 +193,10 @@ struct ScriptEventOps;
 // chainEvents·eventOps를 채우고 schema 필드를 record.fields 끝에 붙인다(base는 Sparks 기반 기록 —
 // 엔진 기반이면 null, baseEvents는 기반 연산표). 노출하지 않는 이벤트는 원인을 Info 로그로 남긴다.
 // 실패: 발급 대기(id 0) 이벤트는 reason과 InvalidArgument, 할당 실패.
+// Sparks 이벤트 `EMIT` 통지(ScriptHost sink — context는 ScriptRuntime)다(17.6절 d2d).
+sparks::VmFaultKind EmitScriptEvent(void* context, sparks::VmHostCall& call, uint64 publisher,
+                                    const sparks::VmEventKey& key) noexcept;
+
 Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
                                const sparks::BytecodeClass& entry,
                                Span<const RuntimeEventOps> baseEvents,

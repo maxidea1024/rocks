@@ -235,13 +235,21 @@ TEST(UiFramework_WindowTitleBarStatesAndToolTips) {
         {.title = title.Value(),
          .canMaximize = false,
          .makeLabel =
-             Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>::CreateLambda(
-                 [&allocator](StringView text,
+             Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)>::CreateLambda(
+                 [&allocator](const Text& source,
                               const FontStyle& font) noexcept -> Result<SharedPtr<TextLabel>> {
                      auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
                      if (!label) {
                          return label;
                      }
+
+                     // 시험은 원문 그대로 레이블로 만든다(언어 전환은 UiWindowHost 시험 몫).
+                     TextPersistentView persistent;
+                     if (auto got = source.TryGetPersistentForm(persistent); !got) {
+                         return Result<SharedPtr<TextLabel>>::Failure(got.Error());
+                     }
+
+                     const StringView text = persistent.source;
 
                      text::TextCluster clusters[16];
                      const usize count = text.ByteCount() < 16 ? text.ByteCount() : 16;

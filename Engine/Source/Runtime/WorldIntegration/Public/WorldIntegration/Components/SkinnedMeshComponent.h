@@ -607,6 +607,10 @@ private:
     void ApplyLeaderChange() noexcept;
     // leader로 본 표를 다시 만들고 pose·LOD를 따른다.
     void SyncWithLeader(const SkinnedMeshComponent& leader) noexcept;
+    // leader_를 빌려 SyncWithLeader를 부른다. leader가 사라졌으면 끊고(Warning) 거짓이다.
+    bool SyncWithLeaderHandle() noexcept;
+    // leader 바뀜 뒤 물리 상태를 다시 만든다(실패는 Warning — UE RecreatePhysicsState).
+    void RecreateLeaderPhysics() noexcept;
     // 본 표와 follower visibility 배열을 다시 만든다(같은 공유 값이면 항등, 아니면 이름).
     void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
     // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).

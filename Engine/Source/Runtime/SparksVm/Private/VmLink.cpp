@@ -654,6 +654,10 @@ Result<void> VmHost::OnEventConnected(uint64, uint64, const VmEventKey&) noexcep
 void VmHost::OnEventDisconnected(uint64, uint64) noexcept {
 }
 
+VmFaultKind VmHost::OnScriptEventEmitted(VmHostCall&, uint64, const VmEventKey&) noexcept {
+    return VmFaultKind::None;
+}
+
 uint64 VmHost::ComponentDraftHandle(uint32) noexcept {
     return 0;
 }

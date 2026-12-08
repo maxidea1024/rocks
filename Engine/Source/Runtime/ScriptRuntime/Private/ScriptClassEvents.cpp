@@ -20,7 +20,9 @@
 
 // Sparks 클래스 이벤트의 엔진 이벤트 필드 노출이다(Docs/Design/ScriptRuntime/13-EI3c-EI3d.ko.md
 // 17.4절 — d2-D5): 등록(노출 형식 표·schema 필드·host 연산표), instance 이벤트 블록(지연 할당 —
-// ForgetInstance가 Clear·해제), host 연산표 thunk(context = ScriptEventRecord).
+// ForgetInstance가 Clear·해제), host 연산표 thunk(context = ScriptEventRecord). 17.6절(d2d):
+// Sparks `emit`의 C++ 구독자 동기 전달(VM EMIT 훅)과 엔진 쪽 발행의 Sparks handler 전달
+// (PostNative).
 namespace rocks {
 
 namespace detail {
@@ -28,6 +30,11 @@ namespace detail {
 namespace {
 
 constexpr LogCategory LogScriptEvent{"ScriptRuntime"};
+// EMIT 훅의 발행 frame을 스택에 둘 수 있는 크기·정렬이다(넘으면 runtime allocator — 17.6절).
+constexpr usize EmitFrameBytes = 512;
+constexpr usize EmitFrameAlignment = 16;
+// 정규 key 이름(`선언클래스.이벤트`)을 만드는 builder의 처음 크기다(넘으면 늘린다).
+constexpr usize EventKeyNameBytes = 128;
 
 // 노출할 수 있는 인자 하나의 엔진 칸(서술 + 값 연산)이다.
 struct EventSlot {
@@ -239,6 +246,14 @@ struct ScriptEventOps {
         script.moduleEvent = index;
         script.id = Guid{event.id.high, event.id.low};
         script.name = name;
+        script.keyPath = bytecode.path == sparks::NoBytecodeIndex ? StringView()
+                                                                  : bytecode.String(bytecode.path);
+        auto keyName = InternKeyName(*record.runtime, record.name.View(), name);
+        if (!keyName) {
+            return Result<void>::Failure(keyName.Error());
+        }
+
+        script.keyName = keyName.Value();
         FrameSlotLayout slots[MaxFunctionParameters];
         usize count = 0;
         if (event.arguments != sparks::NoBytecodeIndex) {
@@ -342,6 +357,35 @@ struct ScriptEventOps {
         static_cast<void>(record.fields.TryPushBack(field));
         static_cast<void>(record.events.TryPushBack(Move(made.Value())));
         return Result<void>::Success();
+    }
+
+    // 정규 key 이름(`owner.event`)을 runtime 저장소에서 찾거나 더한다(같은 글자는 하나 — 17.6절).
+    // 등록 때만 부른다(선형 탐색).
+    static Result<StringView> InternKeyName(ScriptRuntime& runtime, StringView owner,
+                                            StringView event) noexcept {
+        StringBuilder<EventKeyNameBytes> name(*runtime.allocator_);
+        name.Append(owner).Append(".").Append(event);
+        if (name.HasFailed()) {
+            return Result<StringView>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const UniquePtr<String>& kept : runtime.eventKeys_) {
+            if (kept->View() == name.View()) {
+                return Result<StringView>::Success(kept->View());
+            }
+        }
+
+        auto made = UniquePtr<String>::TryMake(*runtime.allocator_, *runtime.allocator_);
+        if (!made || !made.Value()->TryAssign(name.View())) {
+            return Result<StringView>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        const StringView kept = made.Value()->View();
+        if (!runtime.eventKeys_.TryPushBack(Move(made.Value()))) {
+            return Result<StringView>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<StringView>::Success(kept);
     }
 
     // ---- host 연산표(17.4절) ----
@@ -540,7 +584,66 @@ struct ScriptEventOps {
                                              });
     }
 
-    // 엔진 쪽 발행이다(d2-D6b). d2c2는 C++ 구독자만 부른다 — Sparks handler 전달은 d2d다.
+    // 블록의 chainIndex 이벤트를 발행한다 — 블록으로 발행하는 모든 길(엔진 쪽 발행·EMIT 훅)이
+    // 이것을 쓴다(17.5절 R2): 구독자가 발행자를 파괴하면 ForgetInstance가 블록을 떼어 내고, 해제는
+    // 가장 바깥 발행 끝이다. 돌아온 뒤 block을 쓰지 않는다.
+    static Result<void> BroadcastBlock(ScriptEventBlock* block, uint32 chainIndex,
+                                       const EventContext& context, const void* frame) noexcept {
+        ++block->broadcasting;
+        auto sent = block->Events()[chainIndex].TryBroadcast(context, frame);
+        --block->broadcasting;
+        if (block->orphaned && block->broadcasting == 0) {
+            FreeBlock(block);
+        }
+
+        return sent;
+    }
+
+    // frame 인자를 VM 값으로 바꿔 Sparks handler로 넘긴다(17.6절 — PostNative: 실행 밖이면 inbox,
+    // 실행 중이면 지금 진입이 전달한다). 듣는 이(연결·이벤트 대기)가 없는 발행자이거나 C++
+    // 구독자가 발행자를 논리 파괴했으면(instance가 떨어짐) 넘기지 않는다(17.7절 — 인자 변환·inbox
+    // 항목 없음). 넘기지 못하면 Warning 로그다(VM이 상한 버림을 센다).
+    static void PostToScript(ScriptRuntime& runtime, const ScriptEventRecord& event,
+                             ObjectHandle publisher, const void* frame) noexcept {
+        auto vm = runtime.host_.ToVm(publisher);
+        if (!vm || !runtime.session_.HasListeners(vm.Value()) ||
+            runtime.instances_.Find(vm.Value()) == nullptr) {
+            return;
+        }
+
+        sparks::VmExecution& execution = runtime.session_.Execution();
+        Array<uint64>& scalars = runtime.eventScalars_;
+        Array<uint64>& refs = runtime.eventRefs_;
+        Array<sparks::VmBuffer*>& buffers = runtime.eventBuffers_;
+        scalars.Clear();
+        refs.Clear();
+        buffers.Clear();
+        Result<void> posted = runtime.host_.FrameArgumentsToVm(
+            event.parameters.View(), event.parameterOps.View(), Span<const TypeLease>(),
+            Span<const usize>(), frame, execution, scalars, refs, buffers);
+        if (posted) {
+            // 항목이 버퍼 참조를 더한다 — 아래에서 이 쪽 참조를 놓는다.
+            posted = runtime.session_.PostNative(vm.Value(),
+                                                 sparks::VmEventKey{event.keyPath, event.keyName},
+                                                 scalars.View(), refs.View(), buffers.View());
+        }
+
+        if (!posted) {
+            Log::Warning(LogScriptEvent,
+                         "Sparks event '{Class}.{Event}' raised from the engine did not reach "
+                         "Sparks handlers ({Error})",
+                         event.owner->name.View(), event.name, ErrorCodeName(posted.Error()));
+        }
+
+        for (sparks::VmBuffer* buffer : buffers) {
+            execution.Release(buffer);
+        }
+
+        buffers.Clear();
+    }
+
+    // 엔진 쪽 발행이다(d2-D6b): C++ 구독자(블록이 있으면) 뒤에 Sparks handler로 넘긴다(17.6절).
+    // 결과는 C++ 구독자 발행의 결과다.
     static Result<void> BroadcastFromFrame(const RuntimeEventOps& self, ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            ObjectHandle publisher, void* frame) noexcept {
@@ -548,29 +651,102 @@ struct ScriptEventOps {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        const ScriptEventRecord& event = RecordOf(self);
         return WithEvent<Result<void>, false>(
             self, registry, access, publisher, false,
-            [&](FrameEvent* event, ScriptEventBlock* block) noexcept {
-                if (event == nullptr) {
-                    return Result<void>::Success(); // 구독이 없다
+            [&](FrameEvent* native, ScriptEventBlock* block) noexcept {
+                Result<void> sent = Result<void>::Success();
+                if (native != nullptr) {
+                    sent = BroadcastBlock(block, event.chainIndex,
+                                          EventContext{registry, access, publisher}, frame);
                 }
 
-                // 구독자가 발행자를 파괴하면 ForgetInstance가 블록을 떼어 낸다 — 해제는 이 발행
-                // 끝이다.
-                ++block->broadcasting;
-                auto sent = event->TryBroadcast(EventContext{registry, access, publisher}, frame);
-                --block->broadcasting;
-                if (block->orphaned && block->broadcasting == 0) {
-                    FreeBlock(block);
-                }
-
+                PostToScript(*event.owner->runtime, event, publisher, frame);
                 return sent;
             });
     }
 
-    static Result<void> Construct(const RuntimeEventOps& self, void* frame,
-                                  Allocator& allocator) noexcept {
-        const ScriptEventRecord& event = RecordOf(self);
+    // VM EMIT 훅이다(17.6절): 발행자 instance의 블록에 구독이 있는 노출 이벤트면 창 인자로 frame을
+    // 만들어 C++ 구독자를 부른다. 구독이 없으면 frame을 만들지 않는다.
+    static sparks::VmFaultKind OnEmitted(ScriptRuntime& runtime, sparks::VmHostCall& call,
+                                         uint64 publisher, const sparks::VmEventKey& key) noexcept {
+        ScriptRuntime::InstanceState* state = runtime.instances_.Find(publisher);
+        if (state == nullptr || state->events == nullptr) {
+            return sparks::VmFaultKind::None;
+        }
+
+        const ScriptEventRecord* event = nullptr;
+        for (const ScriptEventRecord* candidate : state->record->chainEvents) {
+            if (candidate->keyName == key.name && candidate->keyPath == key.path) {
+                event = candidate;
+                break;
+            }
+        }
+
+        ScriptEventBlock* block = state->events;
+        if (event == nullptr || !block->Events()[event->chainIndex].IsBound()) {
+            return sparks::VmFaultKind::None;
+        }
+
+        Allocator& allocator = *runtime.allocator_;
+        alignas(EmitFrameAlignment) unsigned char local[EmitFrameBytes];
+        void* frame = local;
+        void* allocated = nullptr;
+        if (event->layout.size > EmitFrameBytes || event->layout.alignment > EmitFrameAlignment) {
+            auto memory = allocator.Allocate(event->layout.size, event->layout.alignment);
+            if (!memory) {
+                call.Fail(memory.Error());
+                return sparks::VmFaultKind::None;
+            }
+
+            allocated = memory.Value();
+            frame = allocated;
+        }
+
+        ConstructFrame(*event, frame, allocator);
+        // 엔진 값으로 담을 수 없는 인자(InvalidArgument)는 C++ 전달만 건너뛴다 — 조각의 결과가 C++
+        // 구독 유무로 달라지지 않게 fault를 내지 않는다(Sparks handler 큐는 그대로, 17.7절 R1). 창
+        // 불일치(손상)는 계약 위반, 할당 실패는 실행 실패다.
+        sparks::VmFaultKind fault = sparks::VmFaultKind::None;
+        auto filled = runtime.host_.EventArgumentsFromVm(
+            call, event->name, event->parameters.View(), event->parameterOps.View(), frame);
+        if (!filled && filled.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(ErrorCode::OutOfMemory);
+        } else if (!filled && filled.Error() == ErrorCode::CorruptData) {
+            fault = sparks::VmFaultKind::ContractViolation;
+        } else if (!filled) {
+            Log::Error(LogScriptEvent,
+                       "Sparks event '{Class}.{Event}' skipped its C++ subscribers: an argument "
+                       "has no engine value",
+                       event->owner->name.View(), event->name);
+        } else {
+            ScriptHost& host = runtime.host_;
+            auto sent = BroadcastBlock(
+                block, event->chainIndex,
+                EventContext{host.Registry(), host.Access(), host.FromVm(publisher)}, frame);
+            // 파괴 요청·회수된 발행자(ED8)는 건너뛴다. C++ 구독자의 실패는 조각의 fault가
+            // 아니다(엔진 Broadcast와 같다).
+            if (!sent && sent.Error() != ErrorCode::Destroyed &&
+                sent.Error() != ErrorCode::StaleHandle) {
+                Log::Warning(LogScriptEvent,
+                             "Sparks event '{Class}.{Event}' C++ subscribers failed ({Error})",
+                             event->owner->name.View(), event->name, ErrorCodeName(sent.Error()));
+            }
+        }
+
+        DestroyFrame(*event, frame);
+        if (allocated != nullptr) {
+            if (auto freed = allocator.Deallocate(allocated); !freed) {
+                Log::Error(LogScriptEvent, "Sparks event frame could not be freed ({Error})",
+                           ErrorCodeName(freed.Error()));
+            }
+        }
+
+        return fault;
+    }
+
+    static void ConstructFrame(const ScriptEventRecord& event, void* frame,
+                               Allocator& allocator) noexcept {
         auto* bytes = static_cast<unsigned char*>(frame);
         for (usize at = 0; at < event.parameterOps.Size(); ++at) {
             event.parameterOps[at].value->construct(bytes + event.layout.slots[at].offset,
@@ -578,17 +754,30 @@ struct ScriptEventOps {
         }
 
         ::new (static_cast<void*>(bytes + event.layout.errorOffset)) ErrorCode(ErrorCode::None);
-        return Result<void>::Success();
     }
 
-    static void Destroy(const RuntimeEventOps& self, void* frame) noexcept {
-        const ScriptEventRecord& event = RecordOf(self);
+    static void DestroyFrame(const ScriptEventRecord& event, void* frame) noexcept {
         auto* bytes = static_cast<unsigned char*>(frame);
         for (usize at = 0; at < event.parameterOps.Size(); ++at) {
             event.parameterOps[at].value->destroy(bytes + event.layout.slots[at].offset);
         }
     }
+
+    static Result<void> Construct(const RuntimeEventOps& self, void* frame,
+                                  Allocator& allocator) noexcept {
+        ConstructFrame(RecordOf(self), frame, allocator);
+        return Result<void>::Success();
+    }
+
+    static void Destroy(const RuntimeEventOps& self, void* frame) noexcept {
+        DestroyFrame(RecordOf(self), frame);
+    }
 };
+
+sparks::VmFaultKind EmitScriptEvent(void* context, sparks::VmHostCall& call, uint64 publisher,
+                                    const sparks::VmEventKey& key) noexcept {
+    return ScriptEventOps::OnEmitted(*static_cast<ScriptRuntime*>(context), call, publisher, key);
+}
 
 Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
                                const sparks::BytecodeClass& entry,
