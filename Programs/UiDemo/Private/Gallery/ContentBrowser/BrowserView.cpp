@@ -1330,12 +1330,13 @@ Result<SharedPtr<Element>> BrowserView::MakeAddMenu() noexcept {
     menu.BeginSection();
     // 메뉴를 연 사용자가 새 항목의 이름 편집 초점을 받는다(Add 버튼을 누른 사용자).
     const uint32 user = add_->ActivatingUser();
-    menu.AddEntry("New Folder", {.execute = Delegate<void()>::CreateLambda([self, user]() noexcept {
-                                     self->CreateItem(browser_types::Folder, user);
-                                 })});
-    menu.BeginSection("Create Basic Asset");
+    menu.AddEntry(Text::FromValue("New Folder"),
+                  {.execute = Delegate<void()>::CreateLambda([self, user]() noexcept {
+                       self->CreateItem(browser_types::Folder, user);
+                   })});
+    menu.BeginSection(Text::FromValue("Create Basic Asset"));
     for (const BrowserAssetType* type : browser_types::Creatable) {
-        menu.AddEntry(type->name,
+        menu.AddEntry(Text::FromValue(type->name),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, type, user]() noexcept { self->CreateItem(*type, user); }),
                        .icon = type->icon});
@@ -1354,9 +1355,9 @@ Result<SharedPtr<Element>> BrowserView::MakeFiltersMenu() noexcept {
 
     BrowserView* self = this;
     MenuBuilder menu(context.Value(), filters_.Get());
-    menu.BeginSection("Filters");
+    menu.BeginSection(Text::FromValue("Filters"));
     for (usize i = 0; i < browser_types::FilterableCount; ++i) {
-        menu.AddEntry(browser_types::Filterable[i]->name,
+        menu.AddEntry(Text::FromValue(browser_types::Filterable[i]->name),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, i]() noexcept { self->SetFilter(i, !self->IsFilterEnabled(i)); }),
                        .isChecked = Delegate<bool()>::CreateLambda(
@@ -1377,7 +1378,7 @@ Result<SharedPtr<Element>> BrowserView::MakeSettingsMenu() noexcept {
 
     BrowserView* self = this;
     MenuBuilder menu(context.Value(), settings_.Get());
-    menu.BeginSection("View Type");
+    menu.BeginSection(Text::FromValue("View Type"));
     const auto mode = [self](BrowserViewMode value) noexcept -> MenuAction {
         return {.execute = Delegate<void()>::CreateLambda(
                     [self, value]() noexcept { self->SetViewMode(value); }),
@@ -1385,10 +1386,10 @@ Result<SharedPtr<Element>> BrowserView::MakeSettingsMenu() noexcept {
                     [self, value]() noexcept { return self->mode_ == value; }),
                 .check = MenuCheckKind::Radio};
     };
-    menu.AddEntry("Tiles", mode(BrowserViewMode::Tiles));
-    menu.AddEntry("List", mode(BrowserViewMode::List));
-    menu.BeginSection("Panels");
-    menu.AddEntry("Details",
+    menu.AddEntry(Text::FromValue("Tiles"), mode(BrowserViewMode::Tiles));
+    menu.AddEntry(Text::FromValue("List"), mode(BrowserViewMode::List));
+    menu.BeginSection(Text::FromValue("Panels"));
+    menu.AddEntry(Text::FromValue("Details"),
                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                        if (!self->detailsDock_) {
                            return;
@@ -1429,13 +1430,13 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
     menu.BeginSection();
     if (!item) {
         // 빈 자리: 새 폴더와 Add 메뉴의 자산 항목이다.
-        menu.AddEntry("New Folder",
+        menu.AddEntry(Text::FromValue("New Folder"),
                       {.execute = Delegate<void()>::CreateLambda([self, user]() noexcept {
                            self->CreateItem(browser_types::Folder, user);
                        })});
         menu.AddSeparator();
         for (const BrowserAssetType* type : browser_types::Creatable) {
-            menu.AddEntry(type->name,
+            menu.AddEntry(Text::FromValue(type->name),
                           {.execute = Delegate<void()>::CreateLambda(
                                [self, type, user]() noexcept { self->CreateItem(*type, user); }),
                            .icon = type->icon});
@@ -1446,23 +1447,24 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
         const auto editable = [fixed]() noexcept {
             return Delegate<bool()>::CreateLambda([fixed]() noexcept { return !fixed; });
         };
-        menu.AddEntry("Rename",
+        menu.AddEntry(Text::FromValue("Rename"),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, user]() noexcept { self->BeginRename(user, true); }),
                        .canExecute = editable()},
                       KeyChord{input::Key::F2});
-        menu.AddEntry("Delete",
+        menu.AddEntry(Text::FromValue("Delete"),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->DeleteSelection(); }),
                        .canExecute = editable()},
                       KeyChord{input::Key::Delete});
         menu.AddSeparator();
         if (item->folder) {
-            menu.AddEntry("Save All", {.execute = Delegate<void()>::CreateLambda(
-                                           [self]() noexcept { self->SaveAll(); })});
+            menu.AddEntry(Text::FromValue("Save All"),
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [self]() noexcept { self->SaveAll(); })});
         } else {
             const uint32 id = item->id;
-            menu.AddEntry("Show in Folder View",
+            menu.AddEntry(Text::FromValue("Show in Folder View"),
                           {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept {
                                self->Navigate(self->model_.ParentOf(id), true);
                                ListView* view = self->AssetView();
@@ -1471,7 +1473,7 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
                                self->RevealAsset(id);
                            })});
             menu.AddEntry(
-                "Copy Reference",
+                Text::FromValue("Copy Reference"),
                 {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept {
                      // Material'/Game/StarterContent/Materials/M_Brick.M_Brick' 꼴이다.
                      const BrowserItem* asset = self->model_.Find(id);
@@ -1483,7 +1485,7 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
                      }
                  })});
             menu.AddEntry(
-                "Copy File Path",
+                Text::FromValue("Copy File Path"),
                 {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept {
                      // 프로젝트 기준 Content/.../이름.rasset이다.
                      Array<uint32> path(self->allocator_);

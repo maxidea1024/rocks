@@ -7,7 +7,11 @@
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiFramework/Menus/MenuHeading.h>
+#include <Localization/Catalog.h>
+#include <Localization/TextContext.h>
 #include <UiFramework/Menus/MenuSeparator.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Window/WindowChrome.h>
 
@@ -22,19 +26,55 @@ double menuClock = 0;
 // 창 높이(300)를 넘는 메뉴 항목 수다.
 constexpr usize LongMenuRows = 40;
 constexpr VectorImageKey SaveIcon = VectorImageKey::FromPath("Common/Save");
+// 번역되는 막대 메뉴 하나(원문 Tools, 독일어 Werkzeuge)다 — 가속키는 원문 첫 글자 T다.
+constexpr TextId ToolsMenuId{0x4C5A32423342524DULL, 1};
+constexpr uint64 ToolsMenuRevision = 1;
+constexpr char ToolsMenuSource[] = "Tools";
+constexpr char ToolsMenuGerman[] = "Werkzeuge";
+// Tools 메뉴의 막대 순서다(File · Edit · View 뒤).
+constexpr usize ToolsMenuIndex = 3;
+
+// 정해 둔 문맥 하나를 주는 공급자다(언어 전환 흉내 — Application은 프레임마다 revision을 본다).
+class FixedContextProvider final : public TextContextProvider {
+public:
+    explicit FixedContextProvider(Allocator& allocator) noexcept
+        : changed_(allocator), current_(TextContextSnapshot::Source()) {
+    }
+
+    void Set(const TextContextSnapshot& context) noexcept {
+        current_ = context;
+    }
+
+    TextContextSnapshot Acquire() const noexcept override {
+        return current_;
+    }
+
+    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override {
+        return changed_;
+    }
+
+private:
+    MulticastDelegate<void(uint64)> changed_;
+    TextContextSnapshot current_;
+};
 double ReadMenuClock() noexcept {
     return menuClock;
 }
 
-// 코드 포인트마다 폭 6인 레이블을 만드는 시험 factory다(UTF-8 여러 byte 글자 — 넘침 표시 » — 는
-// 한 클러스터).
-Result<SharedPtr<TextLabel>> MakeMenuLabel(Allocator& allocator, StringView text,
-                                           const FontStyle& font) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    if (!label) {
-        return label;
+// 코드 포인트마다 폭 6으로 셰이핑하는 시험 셰이퍼다(UTF-8 여러 byte 글자 — 넘침 표시 » — 는 한
+// 클러스터). 메뉴 레이블 factory가 이것으로 레이블을 묶는다(MakeStyledLabel).
+class FixedWidthShaper final : public TextShaper {
+public:
+    Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override {
+        return ShapeStyled(label, text.SourcePattern(), FontStyle{.size = fontSize});
     }
 
+    Result<void> ShapeStyled(TextLabel& label, StringView text,
+                             const FontStyle& font) noexcept override;
+};
+
+Result<void> FixedWidthShaper::ShapeStyled(TextLabel& label, StringView text,
+                                           const FontStyle& font) noexcept {
     constexpr usize MaxClusters = 48;
     text::TextCluster clusters[MaxClusters];
     usize count = 0;
@@ -51,9 +91,8 @@ Result<SharedPtr<TextLabel>> MakeMenuLabel(Allocator& allocator, StringView text
         bytes = end;
     }
 
-    auto shaped = label.Value()->SetShapedText(text.SliceBytes(0, bytes), {clusters, count}, {},
-                                               font.size + 4, false);
-    return shaped ? Move(label) : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
+    return label.SetShapedText(text.SliceBytes(0, bytes), {clusters, count}, {}, font.size + 4,
+                               false);
 }
 
 struct MenuBench {
@@ -63,6 +102,7 @@ struct MenuBench {
     SharedPtr<AnchorCanvas> canvas;
     SharedPtr<MenuContext> context;
     SharedPtr<MenuBar> bar;
+    SharedPtr<TextShaper> shaper;
     // 메뉴 밖의 초점 받는 요소(입력 상자 자리)다 — 초점 복원 시험용.
     SharedPtr<Button> editor;
     uint32 saved = 0;
@@ -79,11 +119,18 @@ struct MenuBench {
         }
 
         editor = Move(madeEditor.Value());
+        auto madeShaper = SharedPtr<FixedWidthShaper>::TryMake(allocator);
+        if (!madeShaper) {
+            return false;
+        }
+
+        shaper = madeShaper.Value();
         auto madeContext = SharedPtr<MenuContext>::TryMake(
             allocator, allocator, app,
-            MenuLabelFactory::CreateLambda([this](StringView text, const FontStyle& font) noexcept {
-                return MakeMenuLabel(allocator, text, font);
-            }));
+            MenuLabelFactory::CreateLambda(
+                [this](const Text& text, const FontStyle& font) noexcept {
+                    return MakeStyledLabel(allocator, shaper, text, font);
+                }));
         if (!madeRoot || !madeCanvas || !madeContext) {
             return false;
         }
@@ -98,44 +145,50 @@ struct MenuBench {
 
         bar = Move(madeBar.Value());
         auto added = bar->AddMenu(
-            "File", MenuFill::CreateLambda([this](MenuBuilder& menu) noexcept {
+            Text::FromValue("File"), MenuFill::CreateLambda([this](MenuBuilder& menu) noexcept {
                 menu.AddEntry(
-                    "Save",
+                    Text::FromValue("Save"),
                     {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ++saved; }),
                      .icon = SaveIcon,
-                     .toolTip = "Saves the level"},
+                     .toolTip = Text::FromValue("Saves the level")},
                     {.key = input::Key::S, .control = true});
-                menu.AddEntry("Disabled", {.canExecute = Delegate<bool()>::CreateLambda(
-                                               [this]() noexcept { return enabled; })});
+                menu.AddEntry(Text::FromValue("Disabled"),
+                              {.canExecute = Delegate<bool()>::CreateLambda(
+                                   [this]() noexcept { return enabled; })});
                 menu.AddSeparator();
-                menu.AddSubMenu("Recent", MenuFill::CreateLambda([this](MenuBuilder& sub) noexcept {
-                                    sub.AddEntry("Level",
+                menu.AddSubMenu(Text::FromValue("Recent"),
+                                MenuFill::CreateLambda([this](MenuBuilder& sub) noexcept {
+                                    sub.AddEntry(Text::FromValue("Level"),
                                                  {.execute = Delegate<void()>::CreateLambda(
                                                       [this]() noexcept { ++recent; })});
                                     return Result<void>::Success();
                                 }));
-                menu.AddSubMenu("Other", MenuFill::CreateLambda([](MenuBuilder& sub) noexcept {
-                                    sub.AddEntry("Item", {});
+                menu.AddSubMenu(Text::FromValue("Other"),
+                                MenuFill::CreateLambda([](MenuBuilder& sub) noexcept {
+                                    sub.AddEntry(Text::FromValue("Item"), {});
                                     return Result<void>::Success();
                                 }));
-                menu.BeginSection("Section");
-                menu.AddEntry("Toggle", {.isChecked = Delegate<bool()>::CreateLambda(
-                                             [this]() noexcept { return checked; }),
-                                         .check = MenuCheckKind::Check});
+                menu.BeginSection(Text::FromValue("Section"));
+                menu.AddEntry(Text::FromValue("Toggle"),
+                              {.isChecked = Delegate<bool()>::CreateLambda(
+                                   [this]() noexcept { return checked; }),
+                               .check = MenuCheckKind::Check});
                 return Result<void>::Success();
             }));
         if (added) {
-            added = bar->AddMenu("Edit", MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
-                                     menu.AddEntry("Undo", {});
+            added = bar->AddMenu(Text::FromValue("Edit"),
+                                 MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+                                     menu.AddEntry(Text::FromValue("Undo"), {});
                                      return Result<void>::Success();
                                  }));
         }
 
         // 창(300)보다 긴 메뉴다(스크롤 시험).
         if (added) {
-            added = bar->AddMenu("View", MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+            added = bar->AddMenu(Text::FromValue("View"),
+                                 MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
                                      for (usize i = 0; i < LongMenuRows; ++i) {
-                                         menu.AddEntry("Row", {});
+                                         menu.AddEntry(Text::FromValue("Row"), {});
                                      }
 
                                      return Result<void>::Success();
@@ -261,6 +314,68 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     String empty(bench.allocator);
     REQUIRE(FormatKeyChord({}, empty));
     CHECK(empty.IsEmpty());
+}
+
+TEST(ToolElements_MenuBarLabelsAreBoundToTheirText) {
+    MenuBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Frame());
+    // 막대 버튼과 넘침 버튼 글자는 문구에 묶인다(언어가 바뀌면 다시 푼다 — Docs/Design/
+    // Localization 9.2b절 LZ2b3).
+    auto* file = StaticElementCast<TextLabel>(bench.bar->Button(0)->ChildAt(0));
+    CHECK(file->IsTextBound() && file->GetText() == "File");
+    auto* overflow = StaticElementCast<TextLabel>(bench.bar->OverflowButton()->ChildAt(0));
+    CHECK(overflow->IsTextBound() && overflow->GetText() == "\xC2\xBB");
+
+    // 빈 label은 받지 않는다.
+    const usize count = bench.bar->MenuCount();
+    CHECK(bench.bar->AddMenu(Text(), {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.bar->AddMenu(Text::FromValue(""), {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.bar->MenuCount() == count);
+}
+
+TEST(ToolElements_MenuBarLabelsFollowTheHostLanguage) {
+    MenuBench bench;
+    FixedContextProvider provider(bench.allocator);
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Build());
+    auto tools = Text::Localized(ToolsMenuId, ToolsMenuRevision, ToolsMenuSource);
+    REQUIRE(tools);
+    REQUIRE(
+        bench.bar->AddMenu(tools.Value(), MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+                               menu.AddEntry(Text::FromValue("Options"), {});
+                               return Result<void>::Success();
+                           })));
+    REQUIRE(bench.Frame());
+    auto* label = StaticElementCast<TextLabel>(bench.bar->Button(ToolsMenuIndex)->ChildAt(0));
+    CHECK(label->GetText() == StringView(ToolsMenuSource));
+
+    // 언어가 바뀌면 막대를 다시 짓지 않아도 버튼 글자가 새 언어로 풀린다.
+    const CatalogEntry entries[] = {{ToolsMenuId, ToolsMenuRevision, ToolsMenuGerman}};
+    auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
+    REQUIRE(catalog);
+    auto german = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    REQUIRE(german);
+    provider.Set(german.Value());
+    REQUIRE(bench.Frame());
+    CHECK(label->GetText() == StringView(ToolsMenuGerman));
+
+    // Alt+글자는 번역 글자(W)가 아니라 원문 첫 글자(T)다 — 언어가 바뀌어도 같은 키. 독일어 글자가
+    // 막대 폭(200)을 넘으면 Tools는 넘쳐 숨고 Alt+T는 넘침 메뉴를 연다.
+    REQUIRE(bench.bar->RegisterAccelerators());
+    REQUIRE(bench.app.SetFocus(0, bench.editor, FocusCause::Pointer));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt)));
+    REQUIRE(bench.Frame());
+    CHECK(bench.bar->OpenIndex() == IndexNone);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::T)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt)));
+    REQUIRE(bench.Frame());
+    const usize expected =
+        bench.bar->IsMenuHidden(ToolsMenuIndex) ? bench.bar->MenuCount() : ToolsMenuIndex;
+    CHECK(bench.bar->OpenIndex() == expected);
 }
 
 TEST(ToolElements_MenuBarOpensSwitchesAndClosesOnExecute) {

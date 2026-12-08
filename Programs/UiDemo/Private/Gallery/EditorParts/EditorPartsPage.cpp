@@ -183,14 +183,15 @@ Result<SharedPtr<ToolBar>> MakeSampleToolBar(EditorPartsData& data, Allocator& a
                       Delegate<void(bool)>::CreateLambda(
                           [state](bool value) noexcept { state->playing = value; }),
                       "Start or stop the preview");
-    builder.AddComboButton(
-        "Options", OptionsIcon, MenuFill::CreateLambda([state](MenuBuilder& menu) noexcept {
-            menu.AddEntry("Reset Layout", {.execute = Delegate<void()>::CreateLambda(
-                                               [state]() noexcept { ++state->options; })});
-            menu.AddEntry("Show Labels", {});
-            return Result<void>::Success();
-        }),
-        "Toolbar options");
+    builder.AddComboButton("Options", OptionsIcon,
+                           MenuFill::CreateLambda([state](MenuBuilder& menu) noexcept {
+                               menu.AddEntry(Text::FromValue("Reset Layout"),
+                                             {.execute = Delegate<void()>::CreateLambda(
+                                                  [state]() noexcept { ++state->options; })});
+                               menu.AddEntry(Text::FromValue("Show Labels"), {});
+                               return Result<void>::Success();
+                           }),
+                           "Toolbar options");
     builder.AddSeparator();
     builder.AddWidget(
         "Search", ToolBarWidgetFactory::CreateLambda([shaper](Allocator& widgetAllocator) noexcept {

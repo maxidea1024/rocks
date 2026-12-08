@@ -13,12 +13,18 @@ Result<void> BindPlainLabel(TextLabel& label, const SharedPtr<TextShaper>& shape
 Result<SharedPtr<TextLabel>> MakePlainLabel(Allocator& allocator,
                                             const SharedPtr<TextShaper>& shaper, const Text& text,
                                             float fontSize) noexcept {
+    return MakeStyledLabel(allocator, shaper, text, FontStyle{.size = fontSize});
+}
+
+Result<SharedPtr<TextLabel>> MakeStyledLabel(Allocator& allocator,
+                                             const SharedPtr<TextShaper>& shaper, const Text& text,
+                                             const FontStyle& style) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     if (!label) {
         return label;
     }
 
-    auto bound = BindPlainLabel(*label.Value(), shaper, text, fontSize);
+    auto bound = label.Value()->BindText(text, shaper, style);
     if (!bound) {
         return Result<SharedPtr<TextLabel>>::Failure(bound.Error());
     }

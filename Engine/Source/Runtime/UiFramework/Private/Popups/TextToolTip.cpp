@@ -9,10 +9,9 @@ namespace rocks::ui {
 
 Result<void> SetTextToolTip(Element& target, Allocator& allocator,
                             const SharedPtr<TextShaper>& shaper, const Text& text) noexcept {
-    // 빈 Text와 원문이 빈 값(FromValue(""))은 툴팁을 뗀다. 원문 형태가 없는 Text(Format·숫자
-    // 이력)는 풀어 봐야 알므로 단다.
-    TextPersistentView view;
-    if (!text.IsValid() || (text.TryGetPersistentForm(view) && view.source.IsEmpty())) {
+    // 보일 글자가 없는 Text(빈 Text·원문이 빈 Invariant — Text::IsEmpty)는 툴팁을 뗀다. 번역
+    // 대상·Format·숫자 이력은 풀어 봐야 알므로 단다.
+    if (text.IsEmpty()) {
         return target.SetToolTipFactory({});
     }
 

@@ -955,10 +955,6 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 붙은 트리에 문맥이 있으면 그것으로 풀고 기록한다. 아니면 원문 문맥으로 잠정 셰이핑하고
-    // 기록을 비워 첫 측정에서 호스트 문맥으로 다시 풀게 한다(잠정 글자는 그려지지 않는다).
-    const UiHostServices* host = FindUiHostServices();
-    const bool hostContext = host != nullptr && host->TextContext().IsValid();
     // 새 글자를 보이지 못하면 이전 묶음으로 되돌린다(레이블은 이전 글자를 그대로 가진다).
     Text previousText = Move(boundText_);
     SharedPtr<TextShaper> previousShaper = Move(boundShaper_);
@@ -972,18 +968,54 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
     boundShaper_ = Move(shaper);
     boundStyle_ = style;
     bool shown = false;
-    auto shaped = ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(),
-                             reshape, shown);
+    auto shaped = ShapeBoundForHost(reshape, shown);
     if (!shown) {
         boundText_ = Move(previousText);
         boundShaper_ = Move(previousShaper);
         boundStyle_ = previousStyle;
-        return shaped;
     }
 
-    provisional_ = !hostContext;
-    SetAppliedTextRevision(hostContext ? host->TextRevision() : NotAppliedTextRevision);
     return shaped;
+}
+
+Result<void> TextLabel::ShapeBoundForHost(bool force, bool& shown) noexcept {
+    // 붙은 트리에 문맥이 있으면 그것으로 풀고 기록한다. 아니면 원문 문맥으로 잠정 셰이핑하고
+    // 기록을 비워 첫 측정에서 호스트 문맥으로 다시 풀게 한다(잠정 글자는 그려지지 않는다).
+    const UiHostServices* host = FindUiHostServices();
+    const bool hostContext = host != nullptr && host->TextContext().IsValid();
+    auto shaped =
+        ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(), force, shown);
+    if (shown) {
+        provisional_ = !hostContext;
+        SetAppliedTextRevision(hostContext ? host->TextRevision() : NotAppliedTextRevision);
+    }
+
+    return shaped;
+}
+
+Result<void> TextLabel::SetTransformPolicy(TextTransformPolicy policy) noexcept {
+    if (policy == transformPolicy_) {
+        return Result<void>::Success();
+    }
+
+    const TextTransformPolicy previous = transformPolicy_;
+    transformPolicy_ = policy;
+    if (!boundText_.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    // 바뀐 글자는 지금 글자와 비교해 셰이핑한다(같으면 — 대소문자가 없는 글자 — 건너뛴다).
+    bool shown = false;
+    auto shaped = ShapeBoundForHost(false, shown);
+    if (!shown) {
+        transformPolicy_ = previous;
+    }
+
+    return shaped;
+}
+
+TextTransformPolicy TextLabel::GetTransformPolicy() const noexcept {
+    return transformPolicy_;
 }
 
 Result<void> TextLabel::RefreshText(const TextContextSnapshot& context) noexcept {
@@ -1041,6 +1073,24 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
         if (text.IsEmpty()) {
             return Result<void>::Failure(resolved.Error());
         }
+    }
+
+    // 대소문자 변환은 푼 결과에 적용한다(언어가 바뀌어도 유지 — TextTransformPolicy).
+    String transformed(allocator_);
+    if (transformPolicy_ != TextTransformPolicy::None) {
+        if (auto copied = transformed.TryAssign(text); !copied) {
+            Log::Error(LogTextLabel, "A bound text label could not be transformed: {Error}",
+                       ErrorCodeName(copied.Error()));
+            return copied;
+        }
+
+        if (transformPolicy_ == TextTransformPolicy::ToUpper) {
+            transformed.ToUpperAscii();
+        } else {
+            transformed.ToLowerAscii();
+        }
+
+        text = transformed.View();
     }
 
     if (force || text != source_.View()) {

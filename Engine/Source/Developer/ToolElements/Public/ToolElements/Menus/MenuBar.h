@@ -23,10 +23,11 @@ namespace rocks::ui {
 //
 // 사용 예:
 //   auto bar = SharedPtr<MenuBar>::TryMake(allocator, allocator, context);
-//   bar.Value()->AddMenu("File", MenuFill::CreateLambda([&](MenuBuilder& menu) noexcept {
+//   auto fill = MenuFill::CreateLambda([&](MenuBuilder& menu) noexcept {
 //       menu.AddCommand(NewId, commands);
 //       return Result<void>::Success();
-//   }));
+//   });
+//   bar.Value()->AddMenu(Loc("Menu.File", "File"), Move(fill));
 //   bar.Value()->RegisterAccelerators();
 class ROCKS_TOOLELEMENTS_API MenuBar final : public Element {
     ROCKS_UI_ELEMENT(MenuBar, Element)
@@ -36,8 +37,9 @@ public:
             const MenuBarStyle& style = DefaultMenuBarStyle()) noexcept;
     ~MenuBar() noexcept override;
 
-    // 막대 끝에 메뉴 하나를 더한다(label은 막대 글자, fill은 열 때마다 메뉴를 채운다).
-    Result<void> AddMenu(StringView label, MenuFill fill) noexcept;
+    // 막대 끝에 메뉴 하나를 더한다(label은 막대 글자 — 언어가 바뀌면 다시 푼다, fill은 열 때마다
+    // 메뉴를 채운다). 빈 label은 InvalidArgument다.
+    Result<void> AddMenu(const Text& label, MenuFill fill) noexcept;
     // 메뉴 수다(넘침 버튼은 세지 않는다).
     usize MenuCount() const noexcept;
     MenuBarButton* Button(usize index) const noexcept;
@@ -96,7 +98,7 @@ private:
     SharedPtr<ClippingRow> row_;
     // 메뉴 버튼들이고, 메뉴가 있으면 마지막이 넘침 버튼이다.
     Array<SharedPtr<MenuBarButton>> buttons_;
-    Array<String> labels_;
+    Array<Text> labels_;
     Array<SharedPtr<MenuFill>> fills_;
     WeakPtr<Application*> app_;
     uint64 pressObserver_ = 0;

@@ -445,11 +445,11 @@ Result<SharedPtr<Element>> FilterBar::MakeAddMenu() noexcept {
     // 맨 위는 Reset Filters다(UE PopulateCommonFilterSections — 칩이 없으면 쓸 수 없다).
     menu.BeginSection();
     menu.AddEntry(
-        FilterResetLabel,
+        Text::FromValue(FilterResetLabel),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveAll(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->HasAnyFilters(); }),
-         .toolTip = FilterResetToolTip});
+         .toolTip = Text::FromValue(FilterResetToolTip)});
     // 범주마다 묶음이다(처음 나온 순서). 체크는 칩이 있는지다.
     for (usize first = 0; first < entries_.Size(); ++first) {
         bool seen = false;
@@ -461,13 +461,13 @@ Result<SharedPtr<Element>> FilterBar::MakeAddMenu() noexcept {
             continue;
         }
 
-        menu.BeginSection(entries_[first].category.View());
+        menu.BeginSection(Text::FromValue(entries_[first].category.View()));
         for (usize i = first; i < entries_.Size(); ++i) {
             if (entries_[i].category.View() != entries_[first].category.View()) {
                 continue;
             }
 
-            menu.AddEntry(entries_[i].name.View(),
+            menu.AddEntry(Text::FromValue(entries_[i].name.View()),
                           {.execute = Delegate<void()>::CreateLambda([self, i]() noexcept {
                                auto toggled =
                                    self->IsAdded(i) ? self->RemoveFilter(i) : self->AddFilter(i);
@@ -516,29 +516,32 @@ Result<SharedPtr<Element>> FilterBar::MakeChipMenu() noexcept {
         }
     };
     MenuBuilder menu(context.Value(), chipMenu_.Get());
-    menu.BeginSection(FilterOptionsHeading);
-    menu.AddEntry(remove.Value().View(),
+    menu.BeginSection(Text::FromValue(FilterOptionsHeading));
+    menu.AddEntry(Text::FromValue(remove.Value().View()),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->RemoveFilter(index)); }),
-                   .toolTip = FilterRemoveToolTip});
-    menu.AddEntry(only.Value().View(),
+                   .toolTip = Text::FromValue(FilterRemoveToolTip)});
+    menu.AddEntry(Text::FromValue(only.Value().View()),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->EnableOnly(index)); }),
-                   .toolTip = FilterEnableOnlyToolTip});
-    menu.BeginSection(FilterBulkHeading);
-    menu.AddEntry(FilterEnableAllLabel, {.execute = Delegate<void()>::CreateLambda(
-                                             [self]() noexcept { self->EnableAll(); }),
-                                         .toolTip = FilterEnableAllToolTip});
-    menu.AddEntry(FilterDisableAllLabel, {.execute = Delegate<void()>::CreateLambda(
-                                              [self]() noexcept { self->DisableAll(); }),
-                                          .toolTip = FilterDisableAllToolTip});
-    menu.AddEntry(FilterRemoveAllLabel, {.execute = Delegate<void()>::CreateLambda(
-                                             [self]() noexcept { self->RemoveAll(); }),
-                                         .toolTip = FilterRemoveAllToolTip});
-    menu.AddEntry(allBut.Value().View(),
+                   .toolTip = Text::FromValue(FilterEnableOnlyToolTip)});
+    menu.BeginSection(Text::FromValue(FilterBulkHeading));
+    menu.AddEntry(
+        Text::FromValue(FilterEnableAllLabel),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->EnableAll(); }),
+         .toolTip = Text::FromValue(FilterEnableAllToolTip)});
+    menu.AddEntry(
+        Text::FromValue(FilterDisableAllLabel),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DisableAll(); }),
+         .toolTip = Text::FromValue(FilterDisableAllToolTip)});
+    menu.AddEntry(
+        Text::FromValue(FilterRemoveAllLabel),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveAll(); }),
+         .toolTip = Text::FromValue(FilterRemoveAllToolTip)});
+    menu.AddEntry(Text::FromValue(allBut.Value().View()),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->RemoveAllBut(index)); }),
-                   .toolTip = FilterRemoveAllButToolTip});
+                   .toolTip = Text::FromValue(FilterRemoveAllButToolTip)});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

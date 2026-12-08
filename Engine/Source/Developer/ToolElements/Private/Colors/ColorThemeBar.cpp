@@ -941,15 +941,15 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeThemeMenu() noexcept {
     MenuBuilder menu(context.Value(), combo_.Get());
     const Optional<usize> current = store_->CurrentTheme();
     menu.BeginSection();
-    menu.AddEntry(ThemeRecentsLabel, {.execute = Delegate<void()>::CreateLambda(
-                                          [this]() noexcept { SelectTheme({}); }),
-                                      .isChecked = ThemeMenuChecked(!current),
-                                      .check = MenuCheckKind::Radio,
-                                      .icon = icons::Recent});
-    menu.BeginSection(SavedThemesHeading);
+    menu.AddEntry(Text::FromValue(ThemeRecentsLabel), {.execute = Delegate<void()>::CreateLambda(
+                                                           [this]() noexcept { SelectTheme({}); }),
+                                                       .isChecked = ThemeMenuChecked(!current),
+                                                       .check = MenuCheckKind::Radio,
+                                                       .icon = icons::Recent});
+    menu.BeginSection(Text::FromValue(SavedThemesHeading));
     for (usize i = 0; i < store_->ThemeCount(); ++i) {
         menu.AddEntry(
-            store_->Theme(i).name.View(),
+            Text::FromValue(store_->Theme(i).name.View()),
             {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept { SelectTheme(i); }),
              .isChecked = ThemeMenuChecked(current && current.Value() == i),
              .check = MenuCheckKind::Radio,
@@ -957,22 +957,23 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeThemeMenu() noexcept {
     }
 
     menu.BeginSection();
-    menu.AddEntry(CreateThemeLabel,
+    menu.AddEntry(Text::FromValue(CreateThemeLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::CreateTheme),
                    .icon = icons::Plus});
-    menu.BeginSection(EditThemeHeading);
+    menu.BeginSection(Text::FromValue(EditThemeHeading));
     const bool theme = current.HasValue();
-    menu.AddEntry(ThemeRenameLabel, {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
-                                         auto opened = BeginRenameTheme();
-                                         if (!opened) {
-                                             Report("rename the theme", opened.Error());
-                                         }
-                                     }),
-                                     .canExecute = ThemeMenuEnabled(theme)});
-    menu.AddEntry(ThemeDuplicateLabel,
+    menu.AddEntry(Text::FromValue(ThemeRenameLabel),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       auto opened = BeginRenameTheme();
+                       if (!opened) {
+                           Report("rename the theme", opened.Error());
+                       }
+                   }),
+                   .canExecute = ThemeMenuEnabled(theme)});
+    menu.AddEntry(Text::FromValue(ThemeDuplicateLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::DuplicateTheme),
                    .canExecute = ThemeMenuEnabled(theme)});
-    menu.AddEntry(ThemeDeleteLabel,
+    menu.AddEntry(Text::FromValue(ThemeDeleteLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::DeleteTheme),
                    .canExecute = ThemeMenuEnabled(theme),
                    .icon = icons::Delete});
@@ -1016,14 +1017,14 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     const usize index = menuSwatch_;
     const usize themeIndex = theme.Value();
-    menu.AddEntry(ThemeSetLabelLabel,
+    menu.AddEntry(Text::FromValue(ThemeSetLabelLabel),
                   {.execute = Delegate<void()>::CreateLambda([this, index]() noexcept {
                        auto opened = BeginSetLabel(index);
                        if (!opened) {
                            Report("edit the color label", opened.Error());
                        }
                    })});
-    menu.AddEntry(ThemeMoveToFrontLabel,
+    menu.AddEntry(Text::FromValue(ThemeMoveToFrontLabel),
                   {.execute = Delegate<void()>::CreateLambda([this, themeIndex, index]() noexcept {
                        auto moved = store_->MoveColorToFront(themeIndex, index);
                        if (!moved) {
@@ -1031,7 +1032,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
                        }
                    }),
                    .canExecute = ThemeMenuEnabled(index > 0)});
-    menu.AddEntry(ThemeDeleteLabel,
+    menu.AddEntry(Text::FromValue(ThemeDeleteLabel),
                   {.execute = Delegate<void()>::CreateLambda([this, themeIndex, index]() noexcept {
                        auto removed = store_->RemoveColor(themeIndex, index);
                        if (!removed) {

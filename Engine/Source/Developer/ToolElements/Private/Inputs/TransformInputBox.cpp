@@ -417,10 +417,10 @@ Result<SharedPtr<Element>> TransformInputBox::MakeRowMenu(TransformRow row) noex
                          ErrorCodeName(done.Error()));
         }
     };
-    menu.AddEntry(CopyLabel,
+    menu.AddEntry(Text::FromValue(CopyLabel),
                   {.execute = Delegate<void()>::CreateLambda(
                        [this, row, report]() noexcept { report(CopyLabel, CopyRow(row)); })});
-    menu.AddEntry(PasteLabel,
+    menu.AddEntry(Text::FromValue(PasteLabel),
                   {.execute = Delegate<void()>::CreateLambda(
                        [this, row, report]() noexcept { report(PasteLabel, PasteRow(row)); }),
                    .canExecute = Delegate<bool()>::CreateLambda(

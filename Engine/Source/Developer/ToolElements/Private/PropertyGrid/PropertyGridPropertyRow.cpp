@@ -301,20 +301,21 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
                  MenuBuilder menu(context.Value(), owner);
                  menu.BeginSection();
                  menu.AddEntry(
-                     "Insert",
+                     Text::FromValue("Insert"),
                      {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
                           gridPointer->Source().OnArrayInsert(key);
                           RefreshStructure(*gridPointer);
                       }),
                       .canExecute = Delegate<bool()>::CreateLambda(
                           [source, key]() noexcept { return source->CanArrayInsert(key); })});
-                 menu.AddEntry("Delete", {.execute = Delegate<void()>::CreateLambda(
-                                              [gridPointer, key]() noexcept {
-                                                  gridPointer->Source().OnArrayDelete(key);
-                                                  RefreshStructure(*gridPointer);
-                                              })});
                  menu.AddEntry(
-                     "Duplicate",
+                     Text::FromValue("Delete"),
+                     {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
+                          gridPointer->Source().OnArrayDelete(key);
+                          RefreshStructure(*gridPointer);
+                      })});
+                 menu.AddEntry(
+                     Text::FromValue("Duplicate"),
                      {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
                           gridPointer->Source().OnArrayDuplicate(key);
                           RefreshStructure(*gridPointer);
