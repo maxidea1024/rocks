@@ -81,6 +81,8 @@ public:
 private:
     // Start 완료 관찰자다(user는 묶인 World).
     static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
+    // Tick 중지 관찰자다(EI3b2 D5 — user는 묶인 World, 외부 Tick 등록을 뺀다).
+    static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
     // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
     // World).
     static void OnEntryBegin(void* user) noexcept;
