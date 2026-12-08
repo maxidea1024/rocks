@@ -225,7 +225,9 @@ struct PrefabSpawnAccess {
 
             AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
             if (auto built = prefab_override_apply::BuildOverridePlan(
-                    archetype, world.Objects().Types(), *set, *plans[plans.Size() - 1], rejection);
+                    archetype, world.Objects().Types(), *set,
+                    prefabs.Configuration() != ClassDefaultsConfiguration::Editor,
+                    *plans[plans.Size() - 1], rejection);
                 !built) {
                 return SpawnFail<void>(failure, built.Error(), asset, rejection);
             }
@@ -373,7 +375,8 @@ struct PrefabSpawnAccess {
                 load.skipNodes = plans[planOf[instance] - 1]->skip.View();
                 auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
                     allocator, allocator, world.Objects(), world.Access(),
-                    *plans[planOf[instance] - 1], nodeInfo, SpawnSkippedFlags, &requiredHooks,
+                    *plans[planOf[instance] - 1], nodeInfo, SpawnSkippedFlags,
+                    prefabs.Configuration() != ClassDefaultsConfiguration::Editor, &requiredHooks,
                     params[instance].issues);
                 if (!apply) {
                     return failBody(apply.Error());

@@ -825,6 +825,7 @@ Result<UnitRecord> MakeUnitRecord(Allocator& allocator, const TypeLease& lease,
             if (IsEditorOnlyFieldId(owner, path[step])) {
                 UnitRecord skipped(allocator);
                 skipped.skipped = true;
+                skipped.flags = flags | static_cast<uint32>(FieldFlags::EditorOnly);
                 return Out::Success(Move(skipped));
             }
 
@@ -843,6 +844,7 @@ Result<UnitRecord> MakeUnitRecord(Allocator& allocator, const TypeLease& lease,
         if ((flags & skippedFlags) != 0) {
             UnitRecord skipped(allocator);
             skipped.skipped = true;
+            skipped.flags = flags;
             return Out::Success(Move(skipped));
         }
 
@@ -900,6 +902,7 @@ Result<UnitRecord> MakeUnitRecord(Allocator& allocator, const TypeLease& lease,
     }
 
     UnitRecord unit(allocator);
+    unit.flags = flags;
     unit.record = Move(inner);
     return Out::Success(Move(unit));
 }

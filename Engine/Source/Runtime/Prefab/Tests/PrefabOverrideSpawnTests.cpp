@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -7,6 +8,7 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabModule.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabRevision.h>
@@ -39,6 +41,8 @@ using world_fixture::PrefabCacheActor;
 using world_fixture::PrefabEventComponent;
 using world_fixture::PrefabOverrideActor;
 using world_fixture::PrefabOverrideAtom;
+using world_fixture::PrefabOverrideEditorAtom;
+using world_fixture::PrefabOverrideEditorComponent;
 using world_fixture::PrefabOverrideNote;
 using world_fixture::PrefabOverridePoint;
 using world_fixture::PrefabOverrideTag;
@@ -375,7 +379,9 @@ struct OverrideScene {
         return made ? Move(made.Value()) : UniquePtr<World>();
     }
 
-    bool Ready() noexcept {
+    // configuration은 PrefabWorld와 Make가 만드는 원형의 구성이다.
+    bool Ready(ClassDefaultsConfiguration wanted = ClassDefaultsConfiguration::Editor) noexcept {
+        configuration = wanted;
         if (!registered || source.Get() == nullptr || target.Get() == nullptr) {
             return false;
         }
@@ -392,7 +398,7 @@ struct OverrideScene {
         PrefabWorldDesc desc;
         desc.world = target.Get();
         desc.cache = &cache;
-        desc.configuration = ClassDefaultsConfiguration::Editor;
+        desc.configuration = configuration;
         auto made = PrefabWorld::Create(allocator, desc);
         if (!made) {
             return false;
@@ -425,20 +431,32 @@ struct OverrideScene {
             return {};
         }
 
+        // Cooked면 타입 표를 Cooked 구성으로 다시 센다(쿠킹 본문의 표와 같다).
+        WorldBodyDescription description(allocator);
+        if (configuration == ClassDefaultsConfiguration::Cooked) {
+            if (!DescribeWorldBody(allocator, source->Objects(), types, source->Access(),
+                                   encoded.bytes.View(), configuration, MakePrefabGraphLimits(),
+                                   description)) {
+                return {};
+            }
+        } else {
+            description = Move(encoded.description);
+        }
+
         PrefabArchetypeInput input(allocator);
         input.asset = OverrideAsset;
         input.contentRevision =
             ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
-        input.objectCount = encoded.description.objectCount;
+        input.objectCount = description.objectCount;
         if (!input.body.TryAppend(encoded.bytes.View()) ||
             !input.nodeInfo.TryAppend(encoded.nodeInfo.View()) ||
-            !input.bodyTypes.TryAppend(encoded.description.types.View()) ||
-            !input.bodySubobjects.TryAppend(encoded.description.subobjects.View())) {
+            !input.bodyTypes.TryAppend(description.types.View()) ||
+            !input.bodySubobjects.TryAppend(description.subobjects.View())) {
             return {};
         }
 
         auto key = ComputePrefabResolvedRevision(
-            allocator, types, ClassDefaultsConfiguration::Editor,
+            allocator, types, configuration,
             PrefabResolveKeyInput{input.contentRevision, input.objectCount, input.bodyTypes.View(),
                                   input.bodySubobjects.View()});
         if (!key) {
@@ -446,8 +464,7 @@ struct OverrideScene {
         }
 
         input.resolvedRevision = key.Value();
-        auto made = ResolvePrefabArchetype(allocator, types, ClassDefaultsConfiguration::Editor,
-                                           Move(input));
+        auto made = ResolvePrefabArchetype(allocator, types, configuration, Move(input));
         return made ? Move(made.Value()) : SharedPtr<const PrefabArchetype>();
     }
 
@@ -512,6 +529,7 @@ struct OverrideScene {
     ModuleRegistration modules;
     NamePool names;
     PrefabArchetypeCache cache;
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
     bool registered = false;
     bool sourceReady = false;
     bool targetReady = false;
@@ -2027,5 +2045,166 @@ TEST(PrefabOverride_AddedRootPlacementInRecordRejected) {
     CHECK(added.IsEmpty());
     CHECK(scene.SpawnedCount() == 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// Cooked 규칙(P4-D12·13.6.4절): EditorOnly 경로 값·key 항목과 EditorOnly 타입 추가 노드(자손·추가
+// 루트 포함, 그 노드를 겨눈 항목)는 진단 없이 걷어 내고, 추가 노드 Record와 Atomic struct payload
+// 안 EditorOnly 멤버는 건너뛴다(편집기 구성은 쓴다). 고아·검토 항목은 Cooked에서 InvalidArgument다.
+TEST(PrefabOverride_CookedRulesAndEditorOnly) {
+    using Config = ClassDefaultsConfiguration;
+    constexpr int32 AtomA = 3;
+    constexpr int32 AtomNote = 9;
+    constexpr int32 EditorValue = 5;
+    constexpr uint32 RecordMarker = 1;
+    constexpr uint32 KeyMarker = 2;
+    // 읽은 결과다.
+    struct Seen {
+        int32 value = 0;
+        int32 a = 0;
+        int32 note = 0;
+        int32 editorValue = 0;
+        usize markers = 0;
+    };
+    // configuration 구성으로 같은 집합을 spawn한다(editorTypes면 EditorOnly 타입 추가 노드도
+    // 넣는다).
+    auto run = [&](uint64 context, Config configuration, bool editorTypes, Seen& seen,
+                   Array<PrefabOverrideIssue>& issues, Array<PrefabSpawnedNode>& added,
+                   usize& actors) noexcept {
+        OverrideScene scene(context);
+        REQUIRE(scene.Ready(configuration));
+        const ObjectHandle anchor = scene.Author<SaveActor>();
+        const ObjectHandle donorActor = scene.Author<SaveActor>();
+        auto donor = scene.source->AddComponent<PrefabOverrideEditorComponent>(donorActor);
+        REQUIRE(donor);
+        REQUIRE(scene.source->With<PrefabOverrideEditorComponent>(
+            donor.Value(), [&](PrefabOverrideEditorComponent& value) noexcept {
+                value.value = OverrideValue;
+                value.atom.a = AtomA;
+                value.atom.note = AtomNote;
+                value.editorValue = EditorValue;
+                return value.editorMarkers.Add(RecordMarker).IsOk();
+            }));
+        auto record = scene.Record(donor.Value(), NumberTable{});
+        REQUIRE(record);
+        const ObjectHandle roots[] = {anchor};
+        auto archetype = scene.Make(roots);
+        REQUIRE(archetype);
+        OverrideBuilder builder(scene.allocator);
+        REQUIRE(builder.Begin(*archetype));
+        const uint32 anchorAddress = builder.NumberOf(scene.NodeOf(anchor));
+        using Kind = PrefabAddedNodeKind;
+        const uint32 component = builder.Add(
+            Kind::Object, anchorAddress, GeneratedType<PrefabOverrideEditorComponent>::Id(),
+            scene.Intern("Editable"), Guid{0x504f5641, 41}, Guid{}, record.Value().View(),
+            GeneratedType<PrefabOverrideEditorComponent>::Schema().version);
+        REQUIRE(component != 0);
+        uint32 marker = 0;
+        if (editorTypes) {
+            marker = builder.Add(Kind::Object, anchorAddress,
+                                 GeneratedType<world_fixture::EditorMarkerComponent>::Id(),
+                                 scene.Intern("Marker"), Guid{0x504f5641, 42});
+            const uint32 below =
+                builder.Add(Kind::Object, marker, GeneratedType<SubobjectLogicComponent>::Id(),
+                            scene.Intern("Below"), Guid{0x504f5641, 43});
+            const uint32 editorActor =
+                builder.Add(Kind::Object, 0, GeneratedType<world_fixture::EditorMarkerActor>::Id(),
+                            Name{}, Guid{0x504f5641, 44});
+            REQUIRE(marker != 0 && below != 0 && editorActor != 0);
+            // 걷어 낸 노드를 겨눈 항목은 경로를 보지 않고 넘긴다.
+            Array<uint8> value(scene.allocator);
+            REQUIRE(PutI64(value, OverrideValue));
+            const Guid vanished[] = {VanishedField};
+            REQUIRE(builder.Value(marker, vanished, I64Wire, value.View()));
+        }
+
+        const Guid atomPath[] = {FieldOf<PrefabOverrideEditorComponent>("atom")};
+        const Guid editorPath[] = {FieldOf<PrefabOverrideEditorComponent>("editorValue")};
+        const Guid markersPath[] = {FieldOf<PrefabOverrideEditorComponent>("editorMarkers")};
+        REQUIRE(builder.ValueFrom(record.Value().View(), component, atomPath));
+        REQUIRE(builder.ValueFrom(record.Value().View(), component, editorPath));
+        REQUIRE(builder.Key(component, markersPath, KeyMarker, false));
+        REQUIRE(builder.Version(VersionOf<PrefabOverrideEditorComponent>()));
+        builder.Sort();
+        auto spawned = scene.SpawnAdded(archetype, &builder.set, &issues, added);
+        REQUIRE(spawned);
+        actors = spawned.Value().actors.Size();
+        REQUIRE(added.Size() > 0);
+        auto read = scene.target->With<PrefabOverrideEditorComponent>(
+            added[0].handle, [&](PrefabOverrideEditorComponent& value) noexcept {
+                seen.value = value.value;
+                seen.a = value.atom.a;
+                seen.note = value.atom.note;
+                seen.editorValue = value.editorValue;
+                seen.markers = value.editorMarkers.Count();
+            });
+        CHECK(read);
+    };
+
+    {
+        Seen seen;
+        SystemAllocator local;
+        Array<PrefabOverrideIssue> issues(local);
+        Array<PrefabSpawnedNode> added(local);
+        usize actors = 0;
+        run(24, Config::Cooked, true, seen, issues, added, actors);
+        CHECK(issues.IsEmpty());
+        CHECK(actors == 1);
+        REQUIRE(added.Size() == 4);
+        for (usize index = 1; index < added.Size(); ++index) {
+            CHECK(added[index].handle.IsNull());
+        }
+
+        CHECK(seen.value == OverrideValue);
+        CHECK(seen.a == AtomA);
+        CHECK(seen.note == 0);
+        CHECK(seen.editorValue == 0);
+        CHECK(seen.markers == 0);
+    }
+
+    {
+        Seen seen;
+        SystemAllocator local;
+        Array<PrefabOverrideIssue> issues(local);
+        Array<PrefabSpawnedNode> added(local);
+        usize actors = 0;
+        run(25, Config::Editor, false, seen, issues, added, actors);
+        CHECK(issues.IsEmpty());
+        CHECK(seen.value == OverrideValue);
+        CHECK(seen.a == AtomA);
+        CHECK(seen.note == AtomNote);
+        CHECK(seen.editorValue == EditorValue);
+        CHECK(seen.markers == 2);
+    }
+
+    // 고아(없는 필드)·검토(타입 버전 다름)는 Cooked에서 spawn 실패다(진단은 남는다).
+    OverrideScene scene(26);
+    REQUIRE(scene.Ready(Config::Cooked));
+    const ObjectHandle anchor = scene.Author<SaveActor>();
+    const ObjectHandle roots[] = {anchor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    const int32 deltas[] = {0, 1};
+    const AssetDiagnosticCode expected[] = {AssetDiagnosticCode::PrefabOverrideOrphaned,
+                                            AssetDiagnosticCode::PrefabOverrideNeedsReview};
+    for (usize index = 0; index < 2; ++index) {
+        OverrideBuilder builder(scene.allocator);
+        REQUIRE(builder.Begin(*archetype));
+        Array<uint8> value(scene.allocator);
+        REQUIRE(PutI64(value, OverrideValue));
+        const Guid path[] = {index == 0 ? VanishedField : FieldOf<SaveActor>("score")};
+        REQUIRE(builder.Value(builder.NumberOf(scene.NodeOf(anchor)), path, I64Wire, value.View()));
+        REQUIRE(builder.Version(VersionOf<SaveActor>(deltas[index])));
+        builder.Sort();
+        Array<PrefabOverrideIssue> issues(scene.allocator);
+        AssetDiagnostic failure;
+        auto spawned = scene.Spawn(archetype, &builder.set, &issues, {}, &failure);
+        CHECK(!spawned && spawned.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == expected[index]);
+        CHECK(issues.Size() == 1 && issues[0].code == expected[index]);
+    }
+
+    CHECK(scene.SpawnedCount() == 0);
+}
+#endif
 
 } // namespace prefab_override_spawn_tests_file

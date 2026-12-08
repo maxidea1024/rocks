@@ -30,6 +30,9 @@ struct AddedNodePlan {
     bool known = false;
     // Object 타입이 Actor다(추가 루트·Component 판정).
     bool actor = false;
+    // Cooked에서 걷어 낸 노드다(EditorOnly 타입이거나 부모를 걷어 냄 — 13.6.4절). 만들지 않고
+    // 진단도 없으며 루트가 아니다.
+    bool stripped = false;
 };
 
 // 집합 하나의 원형 대응이다(묶음 안 같은 집합 포인터는 대응 하나를 나눈다). 실효 노드 번호는
@@ -56,23 +59,25 @@ struct OverridePlan {
 };
 
 // set(검증한 집합)의 원형 노드 주소를 archetype 노드 번호로 풀고 삭제 표지·추가 노드 타입·실효
-// 루트를 만든다(13.6절 1·13.6.2·13.6.3절). types는 추가 노드 타입을 연다. 오류: 선언 subobject 노드
+// 루트를 만든다(13.6절 1·13.6.2·13.6.3절). types는 추가 노드 타입을 연다. cooked면 EditorOnly 타입
+// 추가 노드와 그 자손을 걷어 낸다(13.6.4절). 오류: 선언 subobject 노드
 // 삭제·실효 루트 0개 InvalidArgument(rejection = PrefabRemoveNotAllowed), 추가 노드 모양 위반(부모
 // 0인 Actor 아닌 타입·이름 있는 루트·부모 있는 Actor·이름 없는 Component·클래스가 아닌 타입 ID)
 // InvalidArgument(rejection = PrefabOverridePathInvalid) — 모두 로그를 남긴다, 타입 조회의 그 밖의
 // 오류, 할당 실패.
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
-                               const PrefabOverrideSet& set, OverridePlan& out,
+                               const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
                                AssetDiagnosticCode& rejection) noexcept;
 
 // 인스턴스 하나의 적용 문맥이다(afterApply user). issues가 null이면 진단을 자기 목록에 모으고
 // LogLocalIssues가 로그로 남긴다. nodeInfo는 원형 노드 정보, requiredHooks는 추가 노드 Required
-// 검사 hooks다(13.6.3절 — spawn의 것).
+// 검사 hooks다(13.6.3절 — spawn의 것). cooked면 EditorOnly 경로·멤버를 걷어 내고 고아·검토 항목을
+// InvalidArgument로 거부한다(13.6.4절).
 class OverrideApply {
 public:
     OverrideApply(Allocator& allocator, ObjectRegistry& registry, ObjectAccessContext access,
                   const OverridePlan& plan, Span<const PrefabNodeInfo> nodeInfo,
-                  uint32 skippedFlags, FieldCodecHooks* requiredHooks,
+                  uint32 skippedFlags, bool cooked, FieldCodecHooks* requiredHooks,
                   Array<PrefabOverrideIssue>* issues) noexcept;
 
     // 실패 진단 코드다(PathInvalid 등 — 진단 없는 실패는 None).
@@ -151,6 +156,9 @@ private:
     const OverridePlan& plan_;
     Span<const PrefabNodeInfo> info_;
     uint32 skippedFlags_ = 0;
+    // Cooked 구성이다. editorFlags_는 걷어 내는 필드 플래그(Cooked면 EditorOnly, 아니면 0)다.
+    bool cooked_ = false;
+    uint32 editorFlags_ = 0;
     FieldCodecHooks* requiredHooks_ = nullptr;
     Array<PrefabOverrideIssue>* sink_ = nullptr;
     Array<PrefabOverrideIssue> local_;
