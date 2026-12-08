@@ -273,11 +273,11 @@ bool ReadProgramValue(ByteReader& reader, SoundGraphProgram& program, SoundValue
 
         break;
     case SoundPinType::WaveTable: {
-        // 리터럴은 Float 배열 상수다.
+        // 리터럴은 유한한 Float 배열 상수다.
         const SoundGraphArray* array = nullptr;
         if (!ProgramTableEntry(SoundGraphProgramAccess::Arrays(program), reader.ReadU32LE(),
                                array) ||
-            (array != nullptr && array->type != SoundPinType::FloatArray)) {
+            (array != nullptr && !IsFiniteFloatArray(*array))) {
             return false;
         }
 

@@ -11,7 +11,8 @@
 // 안정 ID 시험이다(Docs/Design/SparksBytecode.ko.md 6.1절, LC4d): 선언의 이름 키와 발급 대기 목록,
 // manifest와 맞춘 S1005(사라진 데이터 연결 ID)·`@formerly`·은퇴 항목, manifest 형식 오류 S1006,
 // 진단이 난 모듈의 제외, 맞춤 순서(alias·은퇴 이름 S1007, 이중 사용 S1008), type rename의 멤버
-// 승계, 전체 키 `@formerly`(모듈 이동), interface 구현 함수, subobject 판정, 할당 실패.
+// 승계, 전체 키 `@formerly`(모듈 이동), interface 구현 함수, subobject 판정, class 이벤트의
+// FieldId(형식 15), 할당 실패.
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_stable_id_tests_file {
@@ -1172,6 +1173,233 @@ TEST(SparksStableIds_AllocationFailureEverywhere) {
     }
 
     CHECK(failures > 0);
+}
+
+namespace {
+
+// class 이벤트(ScriptRuntime 13장 d2-D1)를 담은 원문이다. 확장 이벤트는 ID를 받지 않는다.
+constexpr StringView EventProgram = R"(class Door : ScriptableComponent {
+    var Open = false;
+    event Rang(count: int);
+    @formerly("Knocked") event Tapped();
+}
+
+event Actor.Pushed();
+)";
+
+constexpr StringView EventManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Door", "id": "00000000000000000000000000000001", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Open", "id": "00000000000000000000000000000002", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Rang", "id": "00000000000000000000000000000003", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Knocked", "id": "00000000000000000000000000000004", "aliases": [], "retired": false }
+] })json";
+
+bool HasText(StringView text, StringView part) noexcept {
+    for (usize at = 0; at + part.ByteCount() <= text.ByteCount(); ++at) {
+        if (StringView(text.Data() + at, part.ByteCount()) == part) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// class 이벤트는 엔진 이벤트 필드로 노출되므로 필드와 같은 `field` 키를 받는다(형식 15 —
+// BytecodeEvent.id). `@formerly`로 rename을 잇고, 사라지면 S1005, 은퇴 이름이면 S1007, 이미 이은
+// 항목이면 S1008이다. 확장 이벤트는 ID가 없고 `@formerly`를 둘 수 없다.
+TEST(SparksStableIds_ClassEventsAreFields) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(EventProgram));
+        CHECK(fixture.diagnostics.Count() == 0);
+        StringBuilder<1024> pending(allocator);
+        fixture.Pending(pending);
+        CHECK(pending.View() == StringView("type Game/Doors/Door.Door\n"
+                                           "field Game/Doors/Door.Door.Open\n"
+                                           "field Game/Doors/Door.Door.Rang\n"
+                                           "field Game/Doors/Door.Door.Tapped\n"));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 1);
+        REQUIRE(module->classes[0].eventCount == 2);
+        CHECK(module->events[module->classes[0].firstEvent].id.IsZero());
+        CHECK(module->events[module->classes[0].firstEvent + 1].id.IsZero());
+
+        // 발급 대기(0) ID 둘은 서로 겹친다고 보지 않는다.
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule copy(allocator);
+        BytecodeRejection rejection;
+        CHECK(ReadBytecodeFile(bytes.View(), copy, rejection));
+    }
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(EventProgram, EventManifest));
+        if (fixture.diagnostics.Count() != 0) {
+            fixture.Print();
+        }
+
+        CHECK(fixture.diagnostics.Count() == 0);
+        StringBuilder<1024> pending(allocator);
+        fixture.Pending(pending);
+        CHECK(pending.View() ==
+              StringView("field Game/Doors/Door.Door.Tapped <- Game/Doors/Door.Door.Knocked\n"));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        const BytecodeClass& door = module->classes[0];
+        REQUIRE(door.eventCount == 2);
+        CHECK(module->events[door.firstEvent].id.high == 0);
+        CHECK(module->events[door.firstEvent].id.low == 3);
+        CHECK(module->events[door.firstEvent + 1].id.low == 4);
+
+        StringBuilder<4096> dump(allocator);
+        REQUIRE(AppendBytecodeDump(dump, *module));
+        CHECK(HasText(dump.View(), "  event Tapped id 00000000000000000000000000000004\n"));
+        CHECK(HasText(dump.View(), " id 00000000000000000000000000000003\n"));
+
+        // 파일 왕복이 ID를 그대로 싣는다.
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule copy(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), copy, rejection));
+        REQUIRE(copy.events.Size() == module->events.Size());
+        CHECK(copy.events[door.firstEvent].id.low == 3);
+        CHECK(copy.events[door.firstEvent + 1].id.low == 4);
+
+        // 이벤트 ID가 클래스·필드·다른 이벤트와 겹치면 verifier가 거부한다.
+        auto rejects = [&](auto&& change) noexcept {
+            BytecodeModule changed(allocator);
+            BytecodeRejection ignored;
+            if (!ReadBytecodeFile(bytes.View(), changed, ignored)) {
+                return false;
+            }
+
+            change(changed);
+            Array<uint8> written(allocator);
+            if (!WriteBytecodeFile(changed, written)) {
+                return false;
+            }
+
+            BytecodeModule read(allocator);
+            return ReadBytecodeFile(written.View(), read, ignored).Error() ==
+                   ErrorCode::CorruptData;
+        };
+        const uint32 first = door.firstEvent;
+        CHECK(rejects([&](BytecodeModule& m) noexcept { m.events[first].id = m.classes[0].id; }));
+        CHECK(rejects([&](BytecodeModule& m) noexcept {
+            m.events[first].id = m.classFields[m.classes[0].firstField].id;
+        }));
+        CHECK(rejects(
+            [&](BytecodeModule& m) noexcept { m.events[first + 1].id = m.events[first].id; }));
+        CHECK(!rejects([&](BytecodeModule& m) noexcept { m.events[first].id.low = 9; }));
+        // 같은 클래스 안에서 앞선 쪽이 필드여도(필드에 이벤트 ID) 거부한다.
+        CHECK(rejects([&](BytecodeModule& m) noexcept {
+            m.classFields[m.classes[0].firstField].id = m.events[first + 1].id;
+        }));
+    }
+    {
+        // 클래스 둘: 뒤 클래스 이벤트의 ID가 앞 클래스의 클래스·필드·이벤트 ID와 겹치면 거부한다.
+        constexpr StringView Two = R"(class Door : ScriptableComponent {
+    var Open = false;
+    event Rang(count: int);
+}
+
+class Gate : ScriptableComponent {
+    event Swung();
+}
+)";
+        constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Door", "id": "00000000000000000000000000000001", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Open", "id": "00000000000000000000000000000002", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Rang", "id": "00000000000000000000000000000003", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Doors/Door.Gate", "id": "00000000000000000000000000000004", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gate.Swung", "id": "00000000000000000000000000000005", "aliases": [], "retired": false }
+] })json";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Two, Manifest));
+        CHECK(fixture.diagnostics.Count() == 0);
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 2);
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        auto rejects = [&](BytecodeStableId id) noexcept {
+            BytecodeModule changed(allocator);
+            BytecodeRejection ignored;
+            if (!ReadBytecodeFile(bytes.View(), changed, ignored)) {
+                return false;
+            }
+
+            changed.events[changed.classes[1].firstEvent].id = id;
+            Array<uint8> written(allocator);
+            if (!WriteBytecodeFile(changed, written)) {
+                return false;
+            }
+
+            BytecodeModule read(allocator);
+            return ReadBytecodeFile(written.View(), read, ignored).Error() ==
+                   ErrorCode::CorruptData;
+        };
+        const BytecodeClass& door = module->classes[0];
+        CHECK(rejects(door.id));
+        CHECK(rejects(module->classFields[door.firstField].id));
+        CHECK(rejects(module->events[door.firstEvent].id));
+        CHECK(!rejects(BytecodeStableId{0, 6}));
+    }
+    {
+        // 이벤트를 지우면 manifest 항목이 사라진다(S1005).
+        constexpr StringView Removed = R"(class Door : ScriptableComponent {
+    var Open = false;
+    @formerly("Knocked") event Tapped();
+}
+)";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Removed, EventManifest));
+        REQUIRE(fixture.diagnostics.Count() == 1);
+        CHECK(fixture.diagnostics[0].Code() == DiagnosticCode::DataIdLost);
+        CHECK(fixture.diagnostics[0].Message() ==
+              StringView("field 'Game/Doors/Door.Door.Rang' is in the ID manifest but is no longer "
+                         "declared."));
+    }
+    {
+        // 은퇴한 이름의 이벤트는 S1007이다.
+        constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "field", "name": "Game/Doors/Door.Door.Rang", "id": "00000000000000000000000000000003", "aliases": [], "retired": true }
+] })json";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(EventProgram, Manifest));
+        CHECK(CountCode(fixture, DiagnosticCode::IdNameReserved) == 1);
+        CHECK(fixture.diagnostics.Count() == 1);
+        CHECK(LocationOf(fixture, 0).line == 3);
+        CHECK(LocationOf(fixture, 0).column == 11);
+    }
+    {
+        // 아직 선언된 필드의 이름을 `@formerly`로 이으면 S1008이다.
+        constexpr StringView Claimed = R"(class Door : ScriptableComponent {
+    var Open = false;
+    @formerly("Open") event Bell(count: int);
+    event Rang(count: int);
+    @formerly("Knocked") event Tapped();
+}
+)";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Claimed, EventManifest));
+        CHECK(CountCode(fixture, DiagnosticCode::IdClaimedTwice) == 1);
+        CHECK(fixture.diagnostics.Count() == 1);
+    }
+    {
+        // 확장 이벤트에는 `@formerly`를 둘 수 없다.
+        constexpr StringView Extension = R"(@formerly("Shoved") event Actor.Pushed();
+)";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Extension));
+        REQUIRE(fixture.diagnostics.Count() == 1);
+        CHECK(fixture.diagnostics[0].Code() == DiagnosticCode::AttributeNotAllowed);
+    }
 }
 
 } // namespace sparks_stable_id_tests_file

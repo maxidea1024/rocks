@@ -3,6 +3,7 @@
 #include "SoundGraphBankSlots.h"
 
 #include <Core/Move.h>
+#include <Platform/PlatformMath.h>
 
 // SoundGraph 프로그램과 빌더다(Docs/Design/AudioSystem 3.57.4절).
 namespace rocks::soundgraph {
@@ -293,11 +294,24 @@ bool SoundGraphBuilder::ValidTableValue(const SoundValue& value) const noexcept 
         return inTable(strings_.Size());
     }
 
-    // WaveTable 리터럴은 Float 배열 상수다(3.57.47절 f10d1).
+    // WaveTable 리터럴은 유한한 Float 배열 상수다(3.57.47절 f10d1 — 표는 늘 유한하다).
     if (value.type == SoundPinType::WaveTable) {
-        return value.intValue == NoSoundArray ||
-               (inTable(arrays_.Size()) &&
-                arrays_[static_cast<usize>(value.intValue)].type == SoundPinType::FloatArray);
+        if (value.intValue == NoSoundArray) {
+            return true;
+        }
+
+        if (!inTable(arrays_.Size()) ||
+            arrays_[static_cast<usize>(value.intValue)].type != SoundPinType::FloatArray) {
+            return false;
+        }
+
+        for (const SoundValue& sample : arrays_[static_cast<usize>(value.intValue)].elements) {
+            if (!platform::PlatformMath::IsFinite(sample.floatValue)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     if (value.type == SoundPinType::WaveTableBank) {

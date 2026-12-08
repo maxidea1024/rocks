@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundGraph::waveTableBanks",
+      "id": "3cbf40d9878646dbb4843eb451fae2f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundGraphPatch::document",
       "id": "205ba35539c54abb8d2ae1bbc7d3ae52",
       "aliases": [],
@@ -110,6 +117,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundArrayElementValue::timeValue",
       "id": "bc1c599d54a54c9eb2fb53f2057bf18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::waveTableBankAsset",
+      "id": "ff5d7b670b9d43c08447f9cff1341ce9",
       "aliases": [],
       "retired": false
     },
@@ -173,6 +187,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundConstantProperties::timeValue",
       "id": "6fd88778634344aca4203c179acf63d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::waveTableBankAsset",
+      "id": "d8976d70366f4b72b78e86a1a3a63719",
       "aliases": [],
       "retired": false
     },
@@ -243,6 +264,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundGraphInputProperties::timeValue",
       "id": "af87bcaef07944b28cd7c38a35b35fca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::waveTableBankAsset",
+      "id": "a55c8c4152264c06987dae34ceeaaa81",
       "aliases": [],
       "retired": false
     },
@@ -367,6 +395,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::waveTableBankAsset",
+      "id": "cce93f3e994645be9e7992b8204f86b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundSignalBusProperties::busAsset",
       "id": "691fe837ab524fc7a3ba47e3e558443a",
       "aliases": [],
@@ -453,6 +488,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundVariableProperties::timeValue",
       "id": "ad4d4f07da644718ae0720701e1b99ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::waveTableBankAsset",
+      "id": "d9f503cf35104486bd3c6e1b16d465e0",
       "aliases": [],
       "retired": false
     },

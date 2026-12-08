@@ -462,14 +462,15 @@ SoundValue SoundGraphInstance::ResolveTableValue(SoundValue value) const noexcep
     if (value.type == SoundPinType::WaveTableBank) {
         value.waveTableBankValue = BankAt(value.intValue);
     } else if (value.type == SoundPinType::WaveTableBankArray && value.arrayValue != nullptr) {
+        // 상수는 프로그램 배열 표 안을 가리킨다 — 그 위치로 사본을 찾는다.
         const Span<const SoundGraphArray> arrays = program_->Arrays();
-        for (usize index = 0; index < arrays.Size(); ++index) {
-            if (&arrays[index] == value.arrayValue) {
-                value.arrayValue = bankArrayIndex_[index] != NoSoundSlot
-                                       ? &bankArrays_[bankArrayIndex_[index]]
-                                       : nullptr;
-                break;
-            }
+        const auto first = reinterpret_cast<uptr>(arrays.Data());
+        const auto at = reinterpret_cast<uptr>(value.arrayValue);
+        const usize index = (at - first) / sizeof(SoundGraphArray);
+        if (at >= first && index < arrays.Size() && &arrays[index] == value.arrayValue) {
+            value.arrayValue = bankArrayIndex_[index] != NoSoundSlot
+                                   ? &bankArrays_[bankArrayIndex_[index]]
+                                   : nullptr;
         }
     }
 
@@ -481,7 +482,7 @@ Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value)
     if (input >= inputs.Size() || inputs[input].type != value.type ||
         !IsSoundValueType(value.type) ||
         (value.type == SoundPinType::WaveTable && value.arrayValue != nullptr &&
-         value.arrayValue->type != SoundPinType::FloatArray)) {
+         !IsFiniteFloatArray(*value.arrayValue))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

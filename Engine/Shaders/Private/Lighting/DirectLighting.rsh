@@ -71,6 +71,8 @@ struct ForwardLight {
     float sourceLength;
     float specularScale;
     float diffuseScale;
+    // 동적 그림자 광원인가(UE ShadowedBits — 아니면 그림자 항이 표면 AO다, 30.4절 개정 121)다.
+    bool castsShadows;
     // 그림자(26.7절): 첫 그림자 view 데이터의 광원 데이터 안 float4 위치·그림자 view 수(0이면 그림자
     // 없음)·해상도 fade alpha·sharpen 배율이다.
     uint shadowFirst;
@@ -105,6 +107,7 @@ ForwardLight LoadForwardLight(uint index) {
     light.sourceLength = d4.w;
     light.specularScale = d5.x;
     light.diffuseScale = d5.y;
+    light.castsShadows = d5.z > 0.5;
     const float4 d6 = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
     light.shadowFirst = (uint)(d6.x + 0.5);
     light.shadowCount = (uint)(d6.y + 0.5);
@@ -406,9 +409,10 @@ float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float No
 }
 
 // 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × 그림자 × (확산·diffuseScale + 반사·
-// specularScale)).
+// specularScale)). 그림자 없는 광원의 그림자 항은 ambientOcclusion이다(UE SurfaceShadow 시작값 — Deferred는 화면
+// AO, Forward는 1).
 float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
-                                float viewDepth) {
+                                float viewDepth, float ambientOcclusion) {
     if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -441,7 +445,9 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
     float3 diffuse;
     float3 specular;
     ForwardDefaultLitBxDF(shading, N, V, area, diffuse, specular);
-    const float shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))));
+    const float shadow = light.castsShadows
+                             ? ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))))
+                             : ambientOcclusion;
     return light.color * (mask * shadow) * (diffuse * light.diffuseScale + specular * light.specularScale);
 }
 
@@ -470,6 +476,8 @@ struct DirectLightingSurface {
     // 픽셀 좌표(xy — light grid 셀)다.
     float4 svPosition;
     ShadingParameters shading;
+    // 그림자 없는 광원의 그림자 항(UE ScreenSpaceData.AmbientOcclusion — Deferred는 화면 AO, Forward는 1)이다.
+    float ambientOcclusion;
 };
 
 // DefaultLit 표면의 직접광 합이다(Unlit 등 다른 모델은 0 — emissive는 호출자가 더한다).
@@ -487,7 +495,8 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
     const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
     const uint directionalCount = forwardLightCounts.x;
     for (uint index = 0u; index < directionalCount; ++index) {
-        lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V, viewDepth);
+        lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V, viewDepth,
+                                             surface.ambientOcclusion);
     }
 
     const uint localCount = forwardLightCounts.y;
@@ -500,7 +509,7 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
             // 넘친 셀은 가시 local 전체다(8.1절 보수 대체).
             for (uint local = 0u; local < localCount; ++local) {
                 lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth);
+                                                     viewDepth, surface.ambientOcclusion);
             }
         } else {
             // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
@@ -509,7 +518,7 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
             for (uint entry = 0u; entry < packed; ++entry) {
                 const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
                 lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth);
+                                                     viewDepth, surface.ambientOcclusion);
             }
         }
     }

@@ -1380,6 +1380,18 @@ void ListView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 po
     if (source == PointerSource::Touch && panning_ && user == panUser_ && pointer == panPointer_) {
         panning_ = false;
     }
+
+    // 놓지 못한 누름은 버린다(미룬 선택·클릭 알림이 다음 누름에 섞이지 않게 — ST8a5c 리뷰 권장 1).
+    if (dragPress_ && dragPress_->user == user && dragPress_->pointer == pointer) {
+        dragPress_.Reset();
+    }
+
+    for (usize i = presses_.Size(); i > 0; --i) {
+        if (presses_[i - 1].user == user && presses_[i - 1].pointer == pointer &&
+            presses_[i - 1].source == source) {
+            (void)presses_.TryRemoveAt(i - 1);
+        }
+    }
 }
 
 bool ListView::PressRow(const PointerEvent& event) noexcept {

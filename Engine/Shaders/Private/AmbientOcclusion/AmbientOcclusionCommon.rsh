@@ -7,8 +7,9 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionParameters.rsh"
 
-// setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)과 0 나눗셈 방지 초기값(UE 0.0001)이다.
+// setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32)·역수와 0 나눗셈 방지 초기값(UE 0.0001)이다.
 static const float AoDepthScale = 131072.0;
+static const float AoInverseDepthScale = 1.0 / 131072.0;
 static const float AoWeightEpsilon = 0.0001;
 // group 한 변(8×8 — quad 2×2를 groupshared로 맞춘다)이다.
 #define AO_GROUP_SIDE 8

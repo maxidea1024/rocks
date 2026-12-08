@@ -14,9 +14,9 @@ namespace {
 // 대조 허용 오차다: setup(half 저장)은 절대 + 상대, step·final(RGBA8Unorm)은 byte 단위다.
 constexpr float SetupAbsoluteTolerance = 2.0e-3f;
 constexpr float SetupRelativeTolerance = 1.0f / 1024.0f;
-// half 최대 유한값이다.
-constexpr float HalfMax = 65504.0f;
 constexpr float PassByteTolerance = 2.0f;
+// min(GBuffer AO, 화면 AO)가 GBuffer AO인 머티리얼 AO 픽셀의 하한이다(30.4절 개정 121).
+constexpr rocks::uint32 MinMaterialOccludedPixels = 32;
 // 비공허 하한이다: final 사각형에서 가려진(AO < 0.95) 픽셀과 AO로 어두워진 장면 색 픽셀 수.
 constexpr float OccludedThreshold = 0.95f;
 constexpr rocks::uint32 MinOccludedPixels = 64;
@@ -115,18 +115,7 @@ StageResult CompareSetup(const rocks::render::AmbientOcclusionViewport& viewport
                                      expected[index].w};
             for (rocks::uint32 channel = 0; channel < 4; ++channel) {
                 const float gpu = actual[index * 4 + channel];
-                // half 범위 밖(하늘 깊이 ÷ 131072)은 backend에 따라 최댓값이나 inf로 저장된다(UE
-                // setup 대상도 half).
-                if (rocks::math::Abs(values[channel]) > HalfMax) {
-                    if (!(rocks::math::Abs(gpu) >= HalfMax) ||
-                        (gpu < 0.0f) != (values[channel] < 0.0f)) {
-                        Note(result, x, y, values[channel], gpu);
-                        break;
-                    }
-
-                    continue;
-                }
-
+                // 하늘 깊이도 셰이더가 half 최대 유한값으로 잘라 같은 식으로 비교한다(개정 121).
                 const float tolerance = SetupAbsoluteTolerance +
                                         SetupRelativeTolerance * rocks::math::Abs(values[channel]);
                 if (!(rocks::math::Abs(gpu - values[channel]) <= tolerance)) {
@@ -213,7 +202,8 @@ bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
 
 void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameReadback& frame,
                                 const rocks::Array<rocks::uint8>& baselineColor,
-                                rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept {
+                                bool materialOcclusion, rocks::Allocator& allocator,
+                                AmbientOcclusionCheck check) noexcept {
     using namespace rocks;
     check(frame.present, "the ambient occlusion frame reads back its stages and scene color");
     if (!frame.present) {
@@ -227,6 +217,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     const int32 levels = plan.config.levels;
     bool sized = frame.depth.Size() == scenePixels * sizeof(float) &&
                  frame.gbufferA.Size() == scenePixels * sizeof(uint32) &&
+                 frame.gbufferC.Size() == scenePixels * 4 &&
                  frame.color.Size() == scenePixels * 4 * sizeof(uint16) &&
                  baselineColor.Size() == frame.color.Size() &&
                  frame.screen.Size() == scenePixels * 4;
@@ -423,17 +414,24 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
           "the screen ambient occlusion matches the CPU reference");
 
     // 소비: AO 1인 픽셀은 AO를 끈 기준 색과 bit 단위로 같고, 가려진 픽셀은 밝아지지 않으며 sky
-    // light를 받는 가려진 픽셀은 어두워진다(UE sky diffuse min(GBuffer AO, 화면 AO)·반사 곱).
+    // light를 받는 가려진 픽셀은 어두워진다(UE sky diffuse min(GBuffer AO, 화면 AO)·반사 곱, 그림자
+    // 없는 광원 × 화면 AO). 머티리얼 AO 장면(광원 없음, specular 0)은 화면 AO ≥ GBuffer AO인 픽셀도
+    // 같다(min).
     uint32 occluded = 0;
     uint32 darkened = 0;
     uint32 unchangedMismatches = 0;
     uint32 brighter = 0;
+    uint32 materialOccluded = 0;
     for (int32 y = plan.scene.rectMin.y; y < plan.scene.rectMax.y; ++y) {
         for (int32 x = plan.scene.rectMin.x; x < plan.scene.rectMax.x; ++x) {
             const usize pixel =
                 static_cast<usize>(y) * static_cast<usize>(sceneExtent.x) + static_cast<usize>(x);
             const uint8 ao = frame.screen[pixel * 4];
-            if (ao == 255) {
+            const uint8 materialAo = frame.gbufferC[pixel * 4 + 3];
+            const bool minHolds =
+                materialOcclusion && materialAo < 255 && ao < 255 && ao >= materialAo;
+            materialOccluded += minHolds ? 1u : 0u;
+            if (ao == 255 || minHolds) {
                 for (usize byte = 0; byte < 6; ++byte) {
                     if (frame.color[pixel * 8 + byte] != baselineColor[pixel * 8 + byte]) {
                         ++unchangedMismatches;
@@ -459,17 +457,24 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
         }
     }
 
-    if (unchangedMismatches != 0 || brighter != 0 || occluded < MinOccludedPixels ||
-        darkened < MinDarkenedPixels) {
+    const bool materialEnough = !materialOcclusion || materialOccluded >= MinMaterialOccludedPixels;
+    // 머티리얼 AO 프레임은 가려진 픽셀 대부분이 min 대조로 빠지므로 가려짐 하한을 두지 않고, 남은
+    // 픽셀의 어두워짐 하한만 요구한다(30.4절 개정 121).
+    const bool occludedEnough = materialOcclusion || occluded >= MinOccludedPixels;
+    if (unchangedMismatches != 0 || brighter != 0 || !occludedEnough ||
+        darkened < MinDarkenedPixels || !materialEnough) {
         printf("    %s AO (levels %d): unoccluded changed %u, brighter %u, occluded %u, darkened "
-               "%u\n",
-               label, levels, unchangedMismatches, brighter, occluded, darkened);
+               "%u, material occluded %u\n",
+               label, levels, unchangedMismatches, brighter, occluded, darkened, materialOccluded);
     }
 
     check(unchangedMismatches == 0,
-          "pixels without screen ambient occlusion keep the scene color drawn without it");
+          "pixels without screen ambient occlusion (or with screen AO at or above the material AO) "
+          "keep the scene color drawn without it");
+    check(materialEnough, "the material occlusion frame has enough pixels where min(GBuffer AO, "
+                          "screen AO) is the material AO");
     check(brighter == 0, "screen ambient occlusion never brightens the Deferred scene color");
-    check(occluded >= MinOccludedPixels && darkened >= MinDarkenedPixels,
+    check(occludedEnough && darkened >= MinDarkenedPixels,
           "screen ambient occlusion occludes and darkens enough sky lit pixels");
 }
 

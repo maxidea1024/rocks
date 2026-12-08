@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
@@ -26,8 +27,11 @@ constexpr const char* AmbientOcclusionTargets[AmbientOcclusionShaders::Count] = 
     AmbientOcclusionSetupTargetName, AmbientOcclusionTargetName};
 constexpr uint32 AmbientOcclusionConstantBytes[AmbientOcclusionShaders::Count] = {
     sizeof(AmbientOcclusionSetupConstants), sizeof(AmbientOcclusionPassConstants)};
-// 무작위 텍스처 texel byte(RG8)다.
-constexpr usize RandomTexelBytes = 2;
+// pass 상수 flags.x bit 묶음이다(셰이더 AmbientOcclusion.rsf와 같다 — 30.4절 개정 121).
+constexpr uint32 FlagQualityMask = 7u;
+constexpr uint32 FlagSetupAsInput = 1u << 3;
+constexpr uint32 FlagUpsample = 1u << 4;
+constexpr uint32 FlagDepthBounds = 1u << 5;
 
 graphics::PipelineBindingNames AmbientOcclusionBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
@@ -50,10 +54,12 @@ struct AmbientOcclusionRecord {
     AmbientOcclusionSetupConstants setup{};
     AmbientOcclusionPassConstants pass{};
     bool setupPass = false;
+    // 렌더러의 묶기 실패 수(AmbientOcclusionInputs::bindFailures)다.
     uint32* failures = nullptr;
 };
 
-// 묶고 dispatch한다. 묶기 실패는 그래프마다 Error 한 번이고 그 pass는 아무것도 하지 않는다.
+// 묶고 dispatch한다. 묶기 실패는 렌더러마다 Error 한 번이고 그 pass는 아무것도 하지 않는다(그
+// 프레임 AO 내용은 정의되지 않고, 렌더러는 다음 프레임부터 AO를 넣지 않는다 — 30.4절 개정 121).
 void ExecuteAmbientOcclusion(GraphPassContext& pass,
                              const AmbientOcclusionRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
@@ -68,7 +74,8 @@ void ExecuteAmbientOcclusion(GraphPassContext& pass,
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer,
                        "Renderer ambient occlusion {Pass} could not bind its constants or "
-                       "resources; the pass does nothing",
+                       "resources; this frame's screen AO is undefined and later frames draw "
+                       "without screen AO",
                        record.setupPass ? "setup" : "step");
         }
 
@@ -136,9 +143,8 @@ Result<void> AddAmbientOcclusionPass(RenderGraph& graph, const AmbientOcclusionS
     writeDesc.mipCount = 1;
     writeDesc.access = graphics::ViewAccess::ReadWrite;
     auto write = graph.CreateTextureView(target, writeDesc);
-    auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!write || !failures) {
-        return Result<void>::Failure(!write ? write.Error() : failures.Error());
+    if (!write) {
+        return Result<void>::Failure(write.Error());
     }
 
     if (index == SetupIndex) {
@@ -158,7 +164,6 @@ Result<void> AddAmbientOcclusionPass(RenderGraph& graph, const AmbientOcclusionS
     record.resourceMap = opened.resources[index].Get();
     record.parameters = parameters;
     record.pipeline = pipeline;
-    record.failures = failures.Value();
     auto added = graph.AddPass(
         index == SetupIndex ? AmbientOcclusionSetupPassName : AmbientOcclusionPassName,
         GraphPassKind::Compute, GraphPassFlags::None, accesses,
@@ -175,7 +180,8 @@ ToShader(const AmbientOcclusionSetupParameters& parameters) noexcept {
                             parameters.outputRectSize.x, parameters.outputRectSize.y};
     constants.extents = {parameters.inputExtentInverse.x, parameters.inputExtentInverse.y,
                          parameters.thresholdInverse, 0.0f};
-    constants.bufferUv = {parameters.bufferUvMax.x, parameters.bufferUvMax.y, 0.0f, 0.0f};
+    constants.bufferUv = {parameters.bufferUvMax.x, parameters.bufferUvMax.y, parameters.ratio.x,
+                          parameters.ratio.y};
     return constants;
 }
 
@@ -195,8 +201,12 @@ AmbientOcclusionPassConstants ToShader(const AmbientOcclusionPassParameters& par
                       parameters.rectSize.y};
     constants.downsampledRect = {parameters.downsampledMin.x, parameters.downsampledMin.y,
                                  parameters.downsampledMax.x, parameters.downsampledMax.y};
-    constants.flags = {parameters.shaderQuality, parameters.setupAsInput ? 1u : 0u,
-                       parameters.upsample ? 1u : 0u, parameters.depthBounds ? 1u : 0u};
+    const uint32 bits = (parameters.shaderQuality & FlagQualityMask) |
+                        (parameters.setupAsInput ? FlagSetupAsInput : 0u) |
+                        (parameters.upsample ? FlagUpsample : 0u) |
+                        (parameters.depthBounds ? FlagDepthBounds : 0u);
+    constants.flags = {bits, platform::BitCast<uint32>(parameters.extentInverse.x),
+                       platform::BitCast<uint32>(parameters.extentInverse.y), 0u};
     return constants;
 }
 
@@ -267,7 +277,7 @@ Result<void> OpenAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
 Result<GraphTexture> CreateAmbientOcclusionRandomTexture(RenderGraph& graph,
                                                          Span<const uint8> data) noexcept {
     constexpr usize Bytes = static_cast<usize>(AmbientOcclusionRandomSize) *
-                            AmbientOcclusionRandomSize * RandomTexelBytes;
+                            AmbientOcclusionRandomSize * AmbientOcclusionRandomTexelBytes;
     if (data.Size() < Bytes) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
@@ -316,11 +326,12 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                           const AmbientOcclusionShaders& opened,
                           const AmbientOcclusionInputs& inputs) noexcept {
     const AmbientOcclusionPlan& plan = inputs.plan;
-    if (inputs.bindings == nullptr || inputs.post == nullptr || plan.config.levels <= 0 ||
-        plan.config.levels > AmbientOcclusionMaxLevels || inputs.white.IsNull() ||
-        inputs.randomNormals.IsNull()) {
+    if (inputs.bindings == nullptr || inputs.post == nullptr || inputs.bindFailures == nullptr ||
+        plan.config.levels <= 0 || plan.config.levels > AmbientOcclusionMaxLevels ||
+        inputs.white.IsNull() || inputs.randomNormals.IsNull()) {
         Log::Error(LogRenderer, "Renderer ambient occlusion inputs are invalid (bindings, post "
-                                "settings, plan levels or fallback textures); no AO is drawn");
+                                "settings, failure counter, plan levels or fallback textures); no "
+                                "AO is drawn");
         return Result<AmbientOcclusionOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -352,6 +363,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         reads.Add(inputs.depth);
         reads.Add(inputs.gbufferA);
         AmbientOcclusionRecord record(*inputs.bindings);
+        record.failures = inputs.bindFailures;
         record.setupPass = true;
         const AmbientOcclusionSetupParameters values =
             ComputeAmbientOcclusionSetupParameters(post, input, output, plan.scene);
@@ -402,6 +414,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         reads.Add(downsampledBound);
         reads.Add(inputs.randomNormals);
         AmbientOcclusionRecord record(*inputs.bindings);
+        record.failures = inputs.bindFailures;
         const AmbientOcclusionPassParameters values = ComputeAmbientOcclusionPassParameters(
             post, inputs.view, quality, viewport, plan.scene, downsampledViewport, setupAsInput,
             !setupAsInput && plan.depthBounds);

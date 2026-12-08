@@ -1,5 +1,7 @@
 #include "SoundGraphCompilation.h"
 
+#include <Platform/PlatformMath.h>
+
 // SoundGraph 컴파일 — 노드 속성·핀 값·표 번호 읽기(Docs/Design/AudioSystem 3.57.17절).
 namespace rocks::soundgraph::compile {
 
@@ -89,9 +91,10 @@ Result<bool> SoundGraphCompilation::Diagnosed(Result<void> reported) noexcept {
     return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
 }
 
-// 값 칸(floatValue·intValue·boolValue·timeValue·clipAsset — SoundPinValue·
-// SoundGraphInputProperties·SoundVariableProperties 공통)을 type대로 읽는다. Audio·Trigger는 값이
-// 없다(Read), String·배열은 아직 없다(Invalid).
+// 값 칸(floatValue·intValue·boolValue·timeValue·clipAsset·waveTableBankAsset·stringValue·
+// arrayValue — SoundPinValue·SoundGraphInputProperties·SoundVariableProperties·
+// SoundConstantProperties 공통)을 type대로 읽는다. Audio·Trigger는 값이 없다(Read). WaveTable은
+// arrayValue의 유한한 floatValue 표본이다(3.57.47절 f10d2).
 Result<ValueRead> SoundGraphCompilation::ReadValueFields(nodegraph::NodePropertyReader& reader,
                                                          SoundPinType type, uint32 index, Name pin,
                                                          SoundValue& out) noexcept {
@@ -139,6 +142,33 @@ Result<ValueRead> SoundGraphCompilation::ReadValueFields(nodegraph::NodeProperty
 
         break;
     }
+    case SoundPinType::WaveTableBank: {
+        auto read = reader.ReadGuid("waveTableBankAsset", Guid{});
+        ok = static_cast<bool>(read);
+        if (ok) {
+            auto bank = ReadWaveTableBank(index, pin, read.Value(), out);
+            if (!bank) {
+                return Result<ValueRead>::Failure(bank.Error());
+            }
+
+            if (!bank.Value()) {
+                return Result<ValueRead>::Success(ValueRead::Reported);
+            }
+        }
+
+        break;
+    }
+    case SoundPinType::WaveTable: {
+        // 리터럴은 Float 배열 상수다(빈 배열은 빈 표).
+        SoundValue samples = SoundValue::Of(SoundPinType::FloatArray);
+        auto read = ReadArrayValue(reader, SoundPinType::FloatArray, index, pin, samples, true);
+        if (!read || read.Value() != ValueRead::Read) {
+            return read;
+        }
+
+        out.intValue = samples.intValue;
+        break;
+    }
     case SoundPinType::String: {
         auto read = reader.ReadText("stringValue");
         ok = static_cast<bool>(read);
@@ -162,16 +192,17 @@ Result<ValueRead> SoundGraphCompilation::ReadValueFields(nodegraph::NodeProperty
             break;
         }
 
-        return ReadArrayValue(reader, type, index, pin, out);
+        return ReadArrayValue(reader, type, index, pin, out, false);
     }
 
     return Result<ValueRead>::Success(ok ? ValueRead::Read : ValueRead::Invalid);
 }
 
 // 배열 값(arrayValue 원소 struct 배열)을 읽어 빌더 배열 표에 더한다(빈 배열은 NoSoundArray).
+// finiteOnly면 유한하지 않은 Float 원소를 받지 않는다(Invalid — WaveTable 표).
 Result<ValueRead> SoundGraphCompilation::ReadArrayValue(nodegraph::NodePropertyReader& reader,
                                                         SoundPinType type, uint32 index, Name pin,
-                                                        SoundValue& out) noexcept {
+                                                        SoundValue& out, bool finiteOnly) noexcept {
     auto list =
         reader.OpenStructArray("arrayValue", GeneratedType<SoundArrayElementValue>::Schema());
     if (!list) {
@@ -206,6 +237,10 @@ Result<ValueRead> SoundGraphCompilation::ReadArrayValue(nodegraph::NodePropertyR
             ReadValueFields(element.Value(), SoundArrayElementType(type), index, pin, value);
         if (!read || read.Value() != ValueRead::Read) {
             return read;
+        }
+
+        if (finiteOnly && !platform::PlatformMath::IsFinite(value.floatValue)) {
+            return Result<ValueRead>::Success(ValueRead::Invalid);
         }
 
         (void)elements.TryPushBack(value);
@@ -318,6 +353,26 @@ Result<bool> SoundGraphCompilation::ReadClip(uint32 index, Name pin, Guid asset,
 
     auto reported = Report(SoundGraphDiagnosticCode::UnresolvedClip, index, pin,
                            "The clip asset is not in the sound graph clip table");
+    return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+}
+
+Result<bool> SoundGraphCompilation::ReadWaveTableBank(uint32 index, Name pin, Guid asset,
+                                                      SoundValue& out) noexcept {
+    out = SoundValue::Of(SoundPinType::WaveTableBank);
+    if (asset == Guid{}) {
+        return Result<bool>::Success(true);
+    }
+
+    // 프로그램 bank 칸은 입력 bank 표와 같은 순서라 번호가 그대로다(3.57.47절 f10d2).
+    for (usize slot = 0; slot < input_.waveTableBanks.Size(); ++slot) {
+        if (input_.waveTableBanks[slot] == asset) {
+            out.intValue = static_cast<int32>(slot);
+            return Result<bool>::Success(true);
+        }
+    }
+
+    auto reported = Report(SoundGraphDiagnosticCode::UnresolvedWaveTableBank, index, pin,
+                           "The wave table bank asset is not in the sound graph bank table");
     return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
 }
 
