@@ -22,7 +22,7 @@
 | CM7c1 | pose 상태: component 공간 본 변환(참조 pose로 시작), 본·소켓 이름 질의(소켓 없으면 같은 이름 본 — UE), 월드 변환, 본 숨기기(38.6절) | CM7b |
 | CM7c2 | Tick(PrePhysics — LOD 갱신), LOD 선택(UE 우선순위 — 38.7절), CVar `r.SkeletalMeshLODBias`, skinning 출력(현재·이전 행렬), morph 가중치 자리·`disableMorphTarget`·CVar `r.MorphTarget.MaxBlendWeight`. LodSync 자리(UE `ILODSyncInterface`) | CM7c1, AnimationRuntime 이전 칸 쓰기(38.7절 — AR 쪽 작은 단계) |
 | CM7c3 | leader pose(가장 위 leader로 연결, 이름 본 표, 표 밖 본, 숨김·LOD·morph·bounds 따르기)(38.8절) | CM7c2 |
-| CM7d | `SkeletalMeshComponent` 필드(UE 85 속성 — 그 단계에서 표)·`SkeletalMeshActor`, morph override API(UE `SetMorphTarget` — `USkeletalMeshComponent` 것) | CM7c3 |
+| CM7d | `SkeletalMeshComponent` 필드(38.9절 표)·`SkeletalMeshActor`, morph override API(UE `SetMorphTarget` — `USkeletalMeshComponent` 것) | CM7c3 |
 | CM7e | 단일 클립 재생(UE `AnimationSingleNode` — 시간 진행·loop·AR5 이벤트·root motion), 커브 → morph 가중치, 보이기 기반 Tick 선택, 숨은 본을 평가에서 빼기(UE `ExcludeHiddenBones`) | CM7d |
 | CM7f | `PoseableMeshComponent`(본 변환 직접 쓰기) | CM7c3 |
 | CM7g | `LodSyncComponent`(컴포넌트 묶음 LOD 맞추기) | CM7c2 |
@@ -177,14 +177,68 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 - bounds(UE `CalcMeshBound` `:2249–2265` 순서, physics asset 갈래는 CR16): 자기 `componentUseFixedSkeletonBounds`면 자기 메시, leader가 고정 bounds면 leader 메시 bounds × 자기 변환, `useBoundsFromLeaderPoseComponent`·균일 scale(UE `IsUniform` 허용 오차 1e-4)이면 leader `CalcBounds(자기 변환)`, 아니면 자기 메시. 끝에 자기 `boundsScale`을 곱한다(UE `CalcMeshBound` 끝). follower Tick마다 bounds를 무효로 한다(leader 메시·설정 변경을 따라간다).
 - 해제: 등록 해제되는 leader는 follower마다 연결을 끊고(참조 pose — Warning 없음, 정상 경로), 해제되는 follower는 leader 목록에서 빠진다. 해제 통지 없이 handle이 무효가 되면 follower가 다음 갱신에서 알아채 끊는다(Warning 한 번).
 
-### 38.9 시스템 연결
+### 38.9 SkeletalMeshComponent 데이터·morph override·SkeletalMeshActor(CM7d)
+
+`SkeletalMeshComponent` : `SkinnedMeshComponent`(UE `USkeletalMeshComponent` — `E/Classes/Components/SkeletalMeshComponent.h`, 생성자 `E/Private/Components/SkeletalMeshComponent.cpp:435`). 생성자 차이: overlap 이벤트 꺼짐(`:449` — CM7a), PrePhysics Tick(기반과 같다). `bHasCustomNavigableGeometry = Yes`는 내비게이션 체계 몫이다(24.3.8절).
+
+**애니메이션 필드**(적용은 CM7e — 단일 클립 재생):
+
+| 필드 | 타입 | 기본 | 뜻·범위 |
+|---|---|---|---|
+| `animationMode` | `AnimationMode` | `AnimationBlueprint` | UE `EAnimationMode` 세 값 그대로(`AnimationBlueprint` 0·`AnimationSingleNode` 1·`AnimationCustomMode` 2). 애니메이션 그래프(`AnimationBlueprint`)는 뒤 단계라 그때까지 pose를 평가하지 않는다 |
+| `animationToPlay` | `SoftObjectRef<AnimationAsset>` | null | UE `AnimationData.AnimToPlay`(`FSingleAnimationPlayData` — 편집기는 `ShowOnlyInnerProperties`로 펼쳐 보인다. Rocks는 구조체 없이 펼친 필드로 둔다) |
+| `looping`·`playing` | bool | 참 | UE `bSavedLooping`·`bSavedPlaying`(시작 값 — 지금 상태가 아니다) |
+| `initialPosition` | float | 0 (초) | UE `SavedPosition`. 비유한 거부(길이로 자르기는 재생 시작 — UE `ValidatePosition`) |
+| `playRate` | float | 1 | UE `SavedPlayRate`. 비유한 거부(음수는 거꾸로 재생 — UE 허용) |
+| `globalAnimRateScale` | float | 1 | 모든 애니메이션 속도 배율. 음수·비유한 거부(Rocks 결정 — UE는 검증 없음, 배율 필드 규칙) |
+| `pauseAnims` | bool | 거짓 | |
+| `enableAnimation` | bool | 참 | 거짓이면 내장 애니메이션을 돌리지 않는다(외부 체계가 움직인다) |
+| `useRefPoseOnInitAnim` | bool | 거짓 | 애니메이션 초기화 때 참조 pose |
+| `allowAnimCurveEvaluation` | bool | 참 | |
+| `propagateCurvesToFollowers` | bool | 거짓 | 커브를 follower에 전한다(CM7e) |
+| `suppressNotifyEventDispatch` | bool | 거짓 | 애니메이션 이벤트를 보내지 않는다(AR5 이벤트 — CM7e) |
+| `noSkeletonUpdate` | bool | 거짓 | Tick·본 갱신을 건너뛴다 |
+| `forceRefPose` | bool | 거짓 | 참조 pose 강제(UE `bForceRefpose` — `UPROPERTY()`, 편집 노출 없음) |
+
+**물리 필드**(데이터만 — 적용은 CR16 physics asset·ragdoll):
+
+| 필드 | 타입 | 기본 | 뜻 |
+|---|---|---|---|
+| `kinematicBonesUpdateType` | `KinematicBonesUpdateToPhysics` | `SkipSimulatingBones` | UE `EKinematicBonesUpdateToPhysics`(`SkipSimulatingBones` 0·`SkipAllBones` 1) |
+| `physicsTransformUpdateMode` | `PhysicsTransformUpdateMode` | `SimulationUpdatesComponentTransform` | UE `EPhysicsTransformUpdateMode`(0·`ComponentTransformIsKinematic` 1 — UE 철자 `Upates`는 고친다) |
+| `updateOverlapsOnAnimationFinalize` | bool | 참 | |
+| `enablePhysicsOnDedicatedServer` | bool | 참 | UE 기본은 `UPhysicsSettings::bSimulateSkeletalMeshOnDedicatedServer`(기본 참) — Rocks는 클래스 기본값 레코드로 바꾼다 |
+| `updateMeshWhenKinematic`·`updateJointsFromAnimation`·`disableRigidBodyAnimNode`·`disableAnimDynamicsAnimNode`·`deferKinematicBoneUpdate`·`enablePerPolyCollision`·`skipKinematicUpdateWhenInterpolating`·`skipBoundsUpdateWhenInterpolating` | bool | 거짓 | UE 같은 이름 |
+
+**들이지 않은 속성**:
+
+| UE 속성 | 까닭 |
+|---|---|
+| `SkeletalMeshAsset` | `skinnedAsset`의 편집 표시용 거울(transient) |
+| `AnimClass`·`AnimScriptInstance`·`SubInstances`·`LinkedInstances`·`OverridePostProcessAnimBP`·`PostProcessAnimInstance`·`bDisablePostProcessBlueprint`·`PostProcessAnimBPLODThreshold`·`AnimBlueprintGeneratedClass` | anim instance·애니메이션 그래프 체계가 없다(그 단계에서) |
+| cloth(`bAllowClothActors`·`bDisableClothSimulation`·`bCollideWithEnvironment`·`bForceCollisionUpdate`·`ClothVelocityScale`·`bResetAfterTeleport`·`ClothBlendWeight`·`bWaitForParallelClothTask`·`ClothMaxDistanceScale`·`ClothGeometryScale`·`TeleportDistanceThreshold`·`TeleportRotationThreshold`·`ClothTeleportMode`·`ClothingSimulationInstances`·`ClothingSimulationFactory`) | cloth 체계가 없다. 들일 때 함께 |
+| `bOverrideDefaultAnimatingRig`·`DefaultAnimatingRigOverride` | Control Rig 플러그인 체계 |
+| `LineCheckBoundsScale`·`bEnableLineCheckWithBounds` | UE 옛 선 검사(LineCheck) 경로 — Rocks 충돌 질의는 body 기준 |
+| `bUpdateAnimationInEditor`·`bUpdateClothInEditor`·`bShowPrePhysBones` | 편집기 미리보기·디버그 표시(Strata) |
+| `OnConstraintBroken`·`OnPlasticDeformation`·`OnAnimInitialized` | 이벤트 delegate(물리·애니메이션 단계의 이벤트 API) |
+| transient 상태(`RootBoneTranslation`·`CachedBoneSpaceTransforms`·`CachedComponentSpaceTransforms`·`bHasValidBodies`·`bBlendPhysics`·`bOnlyAllowAutonomousTickPose`·`bIsAutonomousTickPose`·`bRequiredBonesUpToDate`·`bAnimTreeInitialised`·`bNeedsQueuedAnimEventsDispatched`·`CachedAnimCurveUidVersion`·`bFilteredAnimCurvesIsAllowList`·`CachedMeshCurveMetaDataVersion`·`FilteredAnimCurves`·`BodySetup`·`LastPoseTickFrame`·`bOldForceRefPose`·`MorphTargetCurves`) | 실행 상태(`MorphTargetCurves`는 아래 native override 목록) |
+| `*_DEPRECATED`·`bCollideWithAttachedChildren` | 폐기 |
+
+**morph override**(UE `SetMorphTarget`·`GetMorphTarget`·`ClearMorphTargets` — `:4011–4049`): native 목록(이름·값 — 저장하지 않는다, UE transient `MorphTargetCurves`).
+- `SetMorphTarget(name, value, removeZeroWeight = true)`: `removeZeroWeight`이고 |값| ≤ `MorphOverrideZeroWeight`(1e-5 — UE `ZERO_ANIMWEIGHT_THRESH`)면 빼고, 아니면 넣거나 바꾼다. 오류: None 이름·비유한 값(`InvalidArgument` — Rocks 결정), 할당 실패. `MorphTarget(name)`은 없으면 0. `ClearMorphTargets()`. 이름은 메시를 읽은 Registry 이름 pool(38.5절 `names`)의 Name이다 — 본·소켓 Name API와 같은 계약(UE는 전역 FName이라 없는 조건). `Name` 비교는 pool을 구별하므로 다른 pool의 같은 원문은 맞지 않는다.
+- 적용(UE `RefreshMorphTargets`·`ResetMorphTargetCurves` 뒤 `AppendActiveMorphTargets`): `RefreshMorphTargets()`가 가중치를 0으로 하고(커브 갈래는 CM7e가 그 사이에 넣는다) override마다 예측 LOD의 같은 이름 target에 |값| > `MorphTargetMinBlendWeight`면 clamp(값, ±`MaxMorphBlendWeight()`), 아니면 0을 쓴다. follower면 leader(`SkeletalMeshComponent`일 때) override를 먼저, 자기 override를 다음에 덮는다(UE `UpdateFollowerComponent` `:2486–2515`). `disableMorphTarget`면 모두 0. override가 없으면 상한 CVar를 읽지 않는다.
+- 시점: `SkeletalMeshComponent` Tick이 기반 Tick(LOD·follower pose·skinning) 뒤에 부른다(UE `RefreshBoneTransforms` 순서). setter는 바로 적용하지 않는다(UE와 같다 — 다음 Tick).
+
+**SkeletalMeshActor**(UE `ASkeletalMeshActor` — `E/Classes/Animation/SkeletalMeshActor.h`, 생성자 `E/Private/Animation/SkeletalMeshActor.cpp`): 선언 root `skeletalMeshComponent`(Subobject·Root — 30.4절 `StaticMeshActor`와 같은 방식). `InitSubobjectDefaults`: `visibilityBasedPoseTick = AlwaysTickPose`, 충돌 profile "PhysicsActor"(UE `UCollisionProfile::PhysicsActor_ProfileName`). 필드 `shouldDoAnimNotifies`(bool, 참 — Animation·Advanced, 적용은 CM7e). 들이지 않음: `ReplicatedMesh`·`ReplicatedPhysAsset`·`ReplicatedMaterial0`·`ReplicatedMaterial1`(복제 — 네트워크 단계), `bWakeOnLevelStart_DEPRECATED`.
+
+### 38.10 시스템 연결
 
 - 렌더(RS12 — 렌더 세션): 렌더 상태 생성·갱신 시 `SkinningHistory()`의 현재·이전, `MorphWeights()`, `PredictedLod()`, 렌더 머티리얼 해석, LOD 단위 `skinCacheUsage`. 화면 크기 LOD를 `SetDesiredLodFromRender`로 돌려준다.
 - 물리(CR16): physics asset override·body bounds·capsule 그림자·`PhysBodyOption`·ragdoll(`PhysicalAnimationComponent` — CM14).
 - 부착(SceneComponent 소켓): 38.6절 소켓 hook.
 - 애니메이션 그래프(뒤): CM7e 단일 클립 모드 옆에 붙는다.
 
-### 38.10 결정·시험
+### 38.11 결정·시험
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
@@ -197,4 +251,5 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 시험 `WorldIntegration/Tests/SkinnedMeshComponentTests.cpp`(`SkinnedMesh_` 접두):
 1. CM7a: 기본값(38.3절 표, Abstract, profile "NoCollision", stepUp Owner), setter 검증(음수·비유한·[0, 1]·skin cache lod 범위·늘리기 `Auto` 채움), 같은 값 무동작, 리플렉션 형태·저장 왕복(soft 참조·skin cache 배열·열거형) — 구체 타입은 `SkeletalMeshComponent`.
 2. CM7b(구현): 공유 사본(본·소켓·bounds·최소 LOD·슬롯·morph 커브·세대 번호), 렌더 몫 없는 메시(pose 몫만), 패키지 없는 렌더 몫(Warning·pose 몫 유지), 요청 참조 불일치·null 거부, 같은 사본을 두 컴포넌트가 나눔, 슬롯 수·overlay 상한·렌더 머티리얼 해석, 메시 교체가 사본을 지움, loader 없는 World는 대기 없음, bounds(사본 없음과 위치 포함·scale·위치 상자가 메시 상자를 넓힘·회전과 비균일 scale — 반지름은 새 상자 크기로 자른다)와 합치기 식, 로드 검증(렌더 몫 손상은 렌더 몫만 버림·본 계층 손상은 공유 값 없음), `includeComponentLocationIntoBounds` 바꾸면 bounds 다시 계산. 남은 시험: 쿠킹 패키지 bulk를 읽는 렌더 몫과 loader 통지 경로(대기·교체·늦은 통지 — StaticMesh `MeshLoad_` 시험 장치를 skeletal 쿠킹 패키지로 넓히는 일, CM7c2 렌더 출력과 함께)·다른 SkinnedAsset 파생(지금 파생이 없다).
-3. CM7c1(구현): 이름 질의·소켓 대체·공간 넷(없는 이름 ParentBone = World, 붙은 본 없는 소켓, 루트 본 ParentBone, Actor root 기준)·원문 hook·사본 없음, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent, 명시 숨은 자손 유지, 가상 본·범위 밖 거부), 메시 교체가 숨김·pose를 다시 잡음. CM7c2(구현): LOD(렌더 몫 없음 0, 메시 최소·override·데이터 없는 LOD 건너뜀, 강제·범위 밖 강제, 렌더 값 + bias CVar, 렌더 값 없음 옛 값, 부착 부모 동기화·끄기, LodSync 자리), skinning(렌더 몫 없음 무동작, 렌더 몫 없는 메시로 바꾸면 이력 빔, 첫 갱신 이전 = 현재, 첫 frame 두 번째 갱신은 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, 이어지는 frame, 숨김 접힘, renderStatic 참조 pose, LOD 바뀜 이전 = 현재, Tick 대기 두 번), morph 가중치 크기·CVar 상한, PrePhysics Tick. LOD 바뀜 morph 이름 옮기기 시험은 값을 넣는 API(CM7d override)와 함께다. CM7c3(구현): 자기 자신·skinned 메시 아님·고리 거부(상태 그대로), 이름 본 표(표 밖 본 = 참조 local × leader 결과), follower 숨김 무동작·leader 숨김 질의·옮긴 보이기 상태(표 밖 본 HiddenByParent), 가장 위 leader 연결·follower 옮기기, 같은 공유 값 항등 표, LOD 따르기·따로 고르지 않음·무시, follower Tick skinning, follower 메시 교체(본 수 다름 — 본 표·보이기 상태 길이), bounds 갈래(leader CalcBounds·비균일 scale·leader 고정), 끊기 = 자기 참조 pose·숨김, leader 파괴 = follower 끊김. 남은 시험: 해제 통지 없는 leader 소멸(Warning 경로)·morph 따르기(CM7e).
+3. CM7c1(구현): 이름 질의·소켓 대체·공간 넷(없는 이름 ParentBone = World, 붙은 본 없는 소켓, 루트 본 ParentBone, Actor root 기준)·원문 hook·사본 없음, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent, 명시 숨은 자손 유지, 가상 본·범위 밖 거부), 메시 교체가 숨김·pose를 다시 잡음. CM7c2(구현): LOD(렌더 몫 없음 0, 메시 최소·override·데이터 없는 LOD 건너뜀, 강제·범위 밖 강제, 렌더 값 + bias CVar, 렌더 값 없음 옛 값, 부착 부모 동기화·끄기, LodSync 자리), skinning(렌더 몫 없음 무동작, 렌더 몫 없는 메시로 바꾸면 이력 빔, 첫 갱신 이전 = 현재, 첫 frame 두 번째 갱신은 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, 이어지는 frame, 숨김 접힘, renderStatic 참조 pose, LOD 바뀜 이전 = 현재, Tick 대기 두 번), morph 가중치 크기·CVar 상한, PrePhysics Tick. LOD 바뀜 morph 이름 옮기기 시험은 값을 넣는 API(CM7d override)와 함께다. CM7c3(구현): 자기 자신·skinned 메시 아님·고리 거부(상태 그대로), 이름 본 표(표 밖 본 = 참조 local × leader 결과), follower 숨김 무동작·leader 숨김 질의·옮긴 보이기 상태(표 밖 본 HiddenByParent), 가장 위 leader 연결·follower 옮기기, 같은 공유 값 항등 표, LOD 따르기·따로 고르지 않음·무시, follower Tick skinning, follower 메시 교체(본 수 다름 — 본 표·보이기 상태 길이), bounds 갈래(leader CalcBounds·비균일 scale·leader 고정), 끊기 = 자기 참조 pose·숨김, leader 파괴 = follower 끊김. 남은 시험: 해제 통지 없는 leader 소멸(Warning 경로)·커브 morph 따르기(CM7e).
+4. CM7d(구현): 기본값(UE 생성자·헤더·`FSingleAnimationPlayData`), setter 검증(비유한·음수 배율), 리플렉션 필드 수·저장 왕복(soft 애니메이션 참조·열거형·bool), morph override(넣기·바꾸기·0 빼기·`removeZeroWeight` 거짓이면 0 유지·None·비유한 거부·Clear), 적용(LOD target 이름·없는 이름 무시·상한 clamp·하한 0·`disableMorphTarget`·LOD 바뀜 이름 옮기기), follower 적용 순서(leader 뒤 자기), `SkeletalMeshActor`(root 선언·profile·pose Tick 선택·`shouldDoAnimNotifies`).

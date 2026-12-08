@@ -34,15 +34,16 @@ namespace rocks::ui {
 // 사용 예:
 //   UiWindowSet windows(allocator, renderer, commands, icons, makeTitle);
 //   windows.SetMainMenu(makeMenu);
-//   auto primary = windows.Add(Move(window), content, "Rocks Strata");
+//   auto primary = windows.Add(Move(window), content, Invariant("Rocks Strata"));
 //   if (!primary) { return primary.Error(); }
 //   DockWindowController docks(allocator, windows);     // 확장 지점(ToolElements)
 //   (void)docks.Attach(*primary.Value(), area);
 //   auto ran = windows.Run();                           // 주 창이 닫힐 때까지
 class ROCKS_UIWINDOWHOST_API UiWindowSet {
 public:
-    // 글자 레이블을 font로 shaping해 만든다(직접 그린 창 테두리의 제목과 창 버튼 툴팁).
-    using TitleFactory = Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>;
+    // 글자 레이블을 font 양식으로 묶어 만든다(직접 그린 창 테두리의 제목과 창 버튼 툴팁 — 묶어야
+    // 언어 전환을 따른다, 보통 MakeStyledLabel — Docs/Design/Localization 9.2b절 LZ2b5).
+    using TitleFactory = Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)>;
     // 주 창 제목 막대 왼쪽(OS 테두리면 내용 위 줄)에 둘 주 메뉴를 만든다(그 창의 Application과 창
     // — UiToolkit 9.1절 UW7c).
     using MainMenuFactory = Delegate<Result<SharedPtr<Element>>(Application&, platform::Window&)>;
@@ -115,11 +116,16 @@ public:
     void RemoveListener(UiWindowSetListener& listener) noexcept;
 
     // window를 창으로 더한다. 첫 창이 주 창이다. window·content가 비면 InvalidArgument다. title은
-    // 직접 그린 테두리(WindowFrame::Custom)의 제목이다. 창 표면 생성은 lane 작업이 끝날 때까지
+    // 창이 복제해 쥐는 제목이다 — 직접 그린 테두리(WindowFrame::Custom)의 제목 막대에 묶고, Step이
+    // 호스트 문맥 revision이 바뀔 때마다(첫 Step 포함, 최소화한 창도) 그 창의 언어로 풀어
+    // platform::Window::SetTitle에 넘긴다(마지막으로 넘긴 글자와 같으면 넘기지 않는다, 무효 Text면
+    // OS 제목을 건드리지 않는다 — Docs/Design/Localization 9.2b절 LZ2b5). 유효한 제목을 풀려면 해석
+    // 문맥 공급자(SetTextContextProvider 또는 TextContextProviderScope)가 있어야 한다(없으면 첫
+    // Step이 Fatal — 공급자 없는 호스트는 없다). 창 표면 생성은 lane 작업이 끝날 때까지
     // 기다리므로 실패를 바로 안다. 실패하면 만든 것을 거꾸로 풀고 원인을 돌려준다(OutOfMemory,
     // 렌더러 오류 등).
     Result<UiWindow*> Add(UniquePtr<platform::Window> window, const SharedPtr<Element>& content,
-                          StringView title) noexcept;
+                          const Text& title) noexcept;
 
     // 주 창이 아닌 window를 바로 뺀다(listener OnWindowRemoved 뒤 — 주 창이면 Error 로그만). 그
     // 창의 프레임이 제출 버퍼에 쌓인 동안(Step의 창 갱신과 제출 사이)에는 부르지 않는다 — 입력 콜백
@@ -163,7 +169,7 @@ public:
     // InvalidArgument, owner가 이 집합의 창이 아니면 NotFound, 창 공장·Add 오류는 그 오류다.
     //
     // 사용 예(보통은 창 요소의 OpenModalWindow — 서비스 경로):
-    //   auto id = windows.AddModalWindow({.title = "Confirm"}, content, *primary);
+    //   auto id = windows.AddModalWindow({.title = ConfirmTitle}, content, *primary);
     Result<ModalWindowId> AddModalWindow(ModalWindowRequest&& request,
                                          const SharedPtr<Element>& content,
                                          UiWindow& owner) noexcept;
@@ -180,7 +186,7 @@ public:
     bool IsInputBlocked(const UiWindow& window) const noexcept;
 
     // 창 제목 글자 레이블을 만든다(TitleFactory — 없으면 빈 레이블 없이 nullptr 성공).
-    Result<SharedPtr<TextLabel>> MakeTitle(StringView text, const FontStyle& font) noexcept;
+    Result<SharedPtr<TextLabel>> MakeTitle(const Text& text, const FontStyle& font) noexcept;
 
     Span<const platform::WindowIconImage> WindowIcons() const noexcept {
         return windowIcons_;
@@ -212,10 +218,15 @@ private:
     // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
     // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
     // modal이면 제목 막대의 최소화·최대화 단추를 끈다(41.3절 — UE SWindowTitleBar IsEnabled).
-    Result<void> AttachChrome(UiWindow& window, StringView title, bool modal) noexcept;
+    Result<void> AttachChrome(UiWindow& window, bool modal) noexcept;
     Result<UiWindow*> AddWindow(UniquePtr<platform::Window> window,
-                                const SharedPtr<Element>& content, StringView title,
+                                const SharedPtr<Element>& content, const Text& title,
                                 bool modal) noexcept;
+    // 호스트 revision이 마지막으로 제목을 푼 때와 다르면 제목을 풀어, 마지막으로 넘긴 글자와 다를
+    // 때만 OS 창에 넘긴다(호스트 문맥은 부르는 쪽이 맞춘다). 해석 실패는 ResolveDisplayText가
+    // 로그를 남기고 원문 패턴으로, SetTitle 실패는 Error 로그(Unsupported는 Info 한 번 뒤 다시
+    // 넘기지 않음) — 메모리 부족만 오류다.
+    Result<void> SyncTitle(UiWindow& window) noexcept;
     Result<void> AttachMenuRow(UiWindow& window) noexcept;
     Result<bool> Update(UiWindow& window, UiDrawBuffer& buffer) noexcept;
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).

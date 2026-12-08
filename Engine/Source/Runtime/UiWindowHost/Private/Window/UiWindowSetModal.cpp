@@ -1,4 +1,6 @@
 #include <UiWindowHost/Window/UiWindowSet.h>
+
+#include <Core/Text/String.h>
 #include <UiWindowHost/WindowHostLog.h>
 
 #include "UiWindowModalService.h"
@@ -109,7 +111,17 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
         return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const platform::WindowDesc desc{.title = request.title,
+    // OS 창은 owner 창의 언어로 푼 제목으로 만든다(그 뒤 언어가 바뀌면 SyncTitle이 다시 푼다).
+    // 해석 실패는 ResolveDisplayText가 로그를 남기고 원문 패턴을 담는다(메모리 부족만 오류).
+    String title(allocator_);
+    if (request.title.IsValid() && owner.app_.GetRoot()) {
+        auto resolved = owner.app_.GetRoot()->ResolveDisplayText(request.title, title);
+        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+            return Result<ModalWindowId>::Failure(resolved.Error());
+        }
+    }
+
+    const platform::WindowDesc desc{.title = title.View(),
                                     .width = static_cast<uint32>(math::Ceil(first.x)),
                                     .height = static_cast<uint32>(math::Ceil(first.y)),
                                     .resizable = request.resizable,
@@ -142,6 +154,9 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
     if (!added) {
         return Result<ModalWindowId>::Failure(added.Error());
     }
+
+    // OS 창은 이미 이 제목이다(첫 Step이 같은 글자를 다시 넘기지 않는다).
+    added.Value()->shownTitle_ = Move(title);
 
     UiWindow& modal = *added.Value();
     const ModalWindowId id = nextModalId_++;

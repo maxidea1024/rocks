@@ -6,9 +6,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/String.h>
 #include <Platform/Clock.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/TimeUnits.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -124,7 +126,7 @@ UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
 }
 
-Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(StringView text,
+Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
                                                     const FontStyle& font) noexcept {
     if (!makeTitle_.IsBound()) {
         return Result<SharedPtr<TextLabel>>::Success(SharedPtr<TextLabel>{});
@@ -164,7 +166,7 @@ Result<void> UiWindowSet::AttachMenuRow(UiWindow& host) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title, bool modal) noexcept {
+Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
     const bool main = host.primary_;
     if (host.window_->Frame() != platform::WindowFrame::Custom) {
         return main && makeMenu_.IsBound() ? AttachMenuRow(host) : Result<void>::Success();
@@ -176,9 +178,15 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title, bool mo
         return Result<void>::Failure(!bar ? bar.Error() : chrome.Error());
     }
 
-    auto label = MakeTitle(title, DefaultWindowStyle().title.font);
-    if (!label) {
-        return Result<void>::Failure(label.Error());
+    // 무효 제목이면 제목 막대에 제목이 없다.
+    SharedPtr<TextLabel> titleLabel;
+    if (host.title_.IsValid()) {
+        auto label = MakeTitle(host.title_, DefaultWindowStyle().title.font);
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        titleLabel = Move(label.Value());
     }
 
     // 주 창은 제목 막대 왼쪽에 주 메뉴를 둔다(UE 에디터 메인 프레임).
@@ -196,14 +204,14 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title, bool mo
     // 않으므로 창 포인터를 그대로 잡는다. 전체 화면이면 최대화 자리 버튼이 전체 화면을 끈다.
     platform::Window* window = host.window_.Get();
     auto built = bar.Value()->Construct(
-        {.title = Move(label.Value()),
+        {.title = Move(titleLabel),
          .leftContent = Move(menu),
          // 모달 창은 최소화·최대화 단추를 끈다(41.3절 — UE
          // SupportsMinimize·SupportsMaximize(false)).
          .canMinimize = !modal,
          .canMaximize = !modal && window->IsResizable(),
          .makeLabel =
-             TitleFactory::CreateLambda([this](StringView text, const FontStyle& font) noexcept {
+             TitleFactory::CreateLambda([this](const Text& text, const FontStyle& font) noexcept {
                  return MakeTitle(text, font);
              }),
          .onMinimize = Delegate<void()>::CreateLambda([window]() noexcept { window->Minimize(); }),
@@ -237,12 +245,12 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title, bool mo
 }
 
 Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
-                                   const SharedPtr<Element>& content, StringView title) noexcept {
+                                   const SharedPtr<Element>& content, const Text& title) noexcept {
     return AddWindow(Move(window), content, title, false);
 }
 
 Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
-                                         const SharedPtr<Element>& content, StringView title,
+                                         const SharedPtr<Element>& content, const Text& title,
                                          bool modal) noexcept {
     if (!window || !content) {
         return Result<UiWindow*>::Failure(ErrorCode::InvalidArgument);
@@ -282,7 +290,9 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(styled.Error());
     }
 
-    if (auto chromed = AttachChrome(host, title, modal); !chromed) {
+    // 복제는 할당하지 않는다(같은 노드를 공유한다).
+    host.title_ = title.Clone();
+    if (auto chromed = AttachChrome(host, modal); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
     }
 
@@ -473,8 +483,8 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     }
 
     lastMaterialTime_ = now;
-    buffer.SetMaterialTime({static_cast<float>(now), static_cast<float>(now),
-                            static_cast<float>(delta)});
+    buffer.SetMaterialTime(
+        {static_cast<float>(now), static_cast<float>(now), static_cast<float>(delta)});
 
     // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
     auto drawn = UploadPaintResources();
@@ -486,6 +496,46 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     // 한도를 넘었으면 atlas를 비운다. revision이 올라 다음 그리기가 목록을 다시 만든다.
     (void)icons_.AdvanceFrame();
     return drawn;
+}
+
+Result<void> UiWindowSet::SyncTitle(UiWindow& host) noexcept {
+    const SharedPtr<Element>& root = host.app_.GetRoot();
+    const UiHostServices* services = root ? root->FindUiHostServices() : nullptr;
+    if (!host.title_.IsValid() || host.titleUnsupported_ || services == nullptr ||
+        services->TextRevision() == host.titleRevision_) {
+        return Result<void>::Success();
+    }
+
+    // 해석 실패는 ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담는다(메모리 부족만 오류).
+    String shown(allocator_);
+    if (auto resolved = root->ResolveDisplayText(host.title_, shown);
+        !resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+        return resolved;
+    }
+
+    // 같은 글자면 넘기지 않는다(번역하지 않는 제목·같은 번역). OS 실패는 다음 언어 전환에 다시
+    // 시도한다(같은 revision으로는 다시 넘기지 않는다).
+    host.titleRevision_ = services->TextRevision();
+    if (shown.View() == host.shownTitle_.View()) {
+        return Result<void>::Success();
+    }
+
+    if (auto set = host.window_->SetTitle(shown.View()); !set) {
+        if (set.Error() == ErrorCode::Unsupported) {
+            // OS 제목이 없는 플랫폼(Android·iOS)이다. 한 번 알리고 다시 넘기지 않는다.
+            host.titleUnsupported_ = true;
+            Log::Info(LogUiWindowHost,
+                      "This platform shows no OS window title; the window title is not passed on");
+        } else {
+            Log::Error(LogUiWindowHost, "The window title could not be set: {Error}",
+                       ErrorCodeName(set.Error()));
+        }
+
+        return Result<void>::Success();
+    }
+
+    host.shownTitle_ = Move(shown);
+    return Result<void>::Success();
 }
 
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
@@ -506,6 +556,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
 
     if (host.window_->IsMinimized() || !host.window_->Width() || !host.window_->Height() ||
         host.window_->IsCloseRequested()) {
+        // 배치를 건너뛰어도 제목은 맞춘다(최소화한 창의 작업 표시줄 제목 — Docs/Design/
+        // Localization 9.2b절 LZ2b5). 호스트 문맥은 배치(PrepareLayout)가 맞추므로 여기서 맞춘다.
+        host.app_.SyncTextContext();
+        if (auto titled = SyncTitle(host); !titled) {
+            return Result<bool>::Failure(titled.Error());
+        }
+
         NotifyFrame(host, false);
         return Result<bool>::Success(false);
     }
@@ -528,6 +585,11 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
         host.app_.PrepareLayout(Geometry::Root(viewport, {.m00 = scale, .m11 = scale}), scale);
     if (!arranged) {
         return Result<bool>::Failure(arranged.Error());
+    }
+
+    // 배치가 맞춘 호스트 문맥으로 제목을 맞춘다.
+    if (auto titled = SyncTitle(host); !titled) {
+        return Result<bool>::Failure(titled.Error());
     }
 
     host.stats_.Mark(FrameStage::Layout);

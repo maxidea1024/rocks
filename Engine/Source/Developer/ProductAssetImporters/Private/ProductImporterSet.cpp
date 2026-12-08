@@ -25,6 +25,10 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return impulse;
     }
 
+    if (auto bank = RegisterWaveTableBankImporter(&importers.waveTableBank, table, tokens); !bank) {
+        return bank;
+    }
+
     if (auto curves = RegisterCurveAssetImporters(&importers.curves, table, tokens); !curves) {
         return curves;
     }

@@ -449,23 +449,13 @@ Result<void> CustomDialog::Show(const Element& from, ClosedCallback&& onClosed) 
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 창 제목은 연 요소의 창 언어로 풀어 넘긴다(열린 뒤 언어가 바뀌면 다시 푸는 일은 LZ2b5 —
-    // Docs/Design/Localization 9.2b절). 해석 실패는 ResolveDisplayText가 Error 로그를 남기고 원문
-    // 패턴을 담으므로 그 제목으로 연다(메모리 부족만 돌려준다).
-    String title(allocator_);
-    if (!title_.IsEmpty()) {
-        auto resolved = from.ResolveDisplayText(title_, title);
-        if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
-            return resolved;
-        }
-    }
-
     // 창 X·Alt+F4는 단추 없이 닫는다(UE OnClosed — LastPressedButton -1).
     // 창이 대화상자보다 오래 갈 수 있어 약하게 잡는다. 호스트가 창을 그냥 빼도(owner 창이 빠짐)
     // 결과를 알린다(UE 창 닫힘 OnClosed — 사유와 무관).
     WeakPtr<CustomDialog> weak = self;
     ModalWindowRequest request{
-        .title = title.View(),
+        // 창 호스트가 owner 창의 언어로 풀고 언어가 바뀌면 다시 푼다(복제는 할당하지 않는다).
+        .title = title_.Clone(),
         .size = clientSize_,
         .onCloseRequested = Delegate<void()>::CreateLambda([weak]() noexcept {
             const SharedPtr<CustomDialog> dialog = weak.Lock();
