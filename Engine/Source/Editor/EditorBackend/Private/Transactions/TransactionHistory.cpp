@@ -281,10 +281,38 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
     slot->structural = Move(step);
     StructuralStep& added = *slot->structural;
     (void)transaction.steps_.TryPushBack(Move(slot));
-    // 기록부 전체에서 덮인 고정을 놓아야 회수가 된다(17.11절 c2 리뷰).
-    ReleaseCoveredPins(added);
+    // 기록부 전체에서 덮인 고정을 놓아야 회수가 된다(17.11절 c2 리뷰). 객체를 건드리지 않는
+    // 단계(선택)는 덮개가 없다 — 기록부 전체를 훑지 않는다(18.7절).
+    if (added.TouchesObjects()) {
+        ReleaseCoveredPins(added);
+    }
+
     added.Finish();
+    // World는 이미 바뀌었다 — Transaction이 끝나기 전에 문서 revision이 오르게 알린다(18.7절).
+    if (added.ChangesContent()) {
+        Emit(TransactionEventKind::StepRecorded, transaction.Id(), transaction.Title(), {}, {},
+             true);
+    }
+
     return Result<void>::Success();
+}
+
+StructuralStep* TransactionHistory::LastOpenStep() const noexcept {
+    if (depth_ == 0 || transactions_.IsEmpty()) {
+        return nullptr;
+    }
+
+    const Transaction& transaction = *transactions_[transactions_.Size() - 1];
+    if (transaction.steps_.IsEmpty()) {
+        return nullptr;
+    }
+
+    const TransactionStep& last = *transaction.steps_[transaction.steps_.Size() - 1];
+    return last.IsStructural() ? last.structural.Get() : nullptr;
+}
+
+void TransactionHistory::NoteUnrecorded() noexcept {
+    Emit(TransactionEventKind::Unrecorded, 0, {}, {}, {}, true);
 }
 
 void TransactionHistory::RefreshAllPins() noexcept {
@@ -1346,6 +1374,8 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
     const uint32 depth = depth_;
     depth_ = 0;
     DropProvisional(*transaction);
+    // 적용하지 않으면(확정된 기록 없음) 바뀐 내용도 없다.
+    contentApplied_ = false;
     TransactionOutcome applied;
     if (transaction->ConfirmedCount() > 0) {
         auto result = Apply(*transaction, false);
@@ -1382,13 +1412,15 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         (void)transactions_.TryPushBack(Move(transaction));
         ReleaseRemoved();
         Transaction& closed = *transactions_[transactions_.Size() - 1];
-        Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View());
+        Emit(TransactionEventKind::Finalized, kept, closed.Title(), revived.View(), removed.View(),
+             contentApplied_);
         Emit(TransactionEventKind::HistoryChanged, 0, {});
         return Result<TransactionOutcome>::Success(applied);
     }
 
     RestoreRemoved();
-    Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View());
+    Emit(TransactionEventKind::Canceled, id, transaction->Title(), revived.View(), removed.View(),
+         contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     const bool refresh = transaction->HasStructural();
     transaction.Reset();
@@ -1627,6 +1659,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
     }
 
     applying_ = true;
+    contentApplied_ = false;
     // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값
     // 단계는 쓴 것이 아니다.
     bool wrote = false;
@@ -1641,8 +1674,12 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             // 기록부 전체에서 놓은 뒤 단계가 마무리(회수)한다.
             const usize changed = structuralStep.AppendChanged(revived_, removed_);
             if (changed > 0) {
-                ReleaseCoveredPins(structuralStep);
+                if (structuralStep.TouchesObjects()) {
+                    ReleaseCoveredPins(structuralStep);
+                }
+
                 structuralStep.Finish();
+                contentApplied_ = contentApplied_ || structuralStep.ChangesContent();
             }
 
             // 바꾼 것이 있어야 쓴 것이다(이미 목표 쪽이던 단계의 성공은 쓴 것이 아니다 — 17.11절 c2
@@ -1696,7 +1733,9 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             continue;
         }
 
-        wrote = wrote || result.Value().written + result.Value().partial > 0;
+        const bool valuesWritten = result.Value().written + result.Value().partial > 0;
+        wrote = wrote || valuesWritten;
+        contentApplied_ = contentApplied_ || valuesWritten;
         Merge(applied.objects, result.Value());
         // 기록기가 대상별 결과를 받지 못하면 어느 대상이 쓰였는지 모른다 — 교환 상태가 어긋나므로
         // 계약 위반이다(관찰자 목록은 진입에서 확인했다).
@@ -1802,7 +1841,7 @@ Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View());
+         removed.View(), contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -1823,7 +1862,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
     const Array<ObjectHandle> revived = Move(revived_);
     const Array<ObjectHandle> removed = Move(removed_);
     Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title(), revived.View(),
-         removed.View());
+         removed.View(), contentApplied_);
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     return Result<TransactionOutcome>::Success(applied.Value());
 }
@@ -2105,8 +2144,8 @@ void TransactionHistory::RemoveListener(TransactionListener& listener) noexcept 
 }
 
 void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title,
-                              Span<const ObjectHandle> revived,
-                              Span<const ObjectHandle> removed) noexcept {
+                              Span<const ObjectHandle> revived, Span<const ObjectHandle> removed,
+                              bool contentChanged) noexcept {
     // 구독자가 기록부를 바꿔도(Undo·End) 뒤 구독자가 받는 title이 사라지지 않게 복사해 둔다.
     String copy(allocator_);
     if (auto copied = copy.TryAssign(title); !copied) {
@@ -2114,7 +2153,7 @@ void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView t
                      ErrorCodeName(copied.Error()));
     }
 
-    const TransactionEvent event{kind, id, copy.View(), revived, removed};
+    const TransactionEvent event{kind, id, copy.View(), revived, removed, contentChanged};
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
     const usize count = listeners_.Size();
     ++emitting_;

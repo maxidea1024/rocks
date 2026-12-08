@@ -110,6 +110,9 @@ public:
                                                bool disable) noexcept override;
     Result<ConstraintState>
     ReadConstraint(PhysicsConstraintHandle constraint) const noexcept override;
+    Result<void> SetConstraintDrives(PhysicsConstraintHandle constraint,
+                                     const ConstraintDrives& drives) noexcept override;
+    Result<PhysicsBodyHandle> CreateAnchorBody(const Transform& worldTransform) noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -307,9 +310,13 @@ private:
         Transform childFrame;
         Transform parentFrame;
         ConstraintLimits limits;
+        ConstraintDrives drives;
         bool disableCollision = false;
         // 충돌 끔 쌍을 장면 표에 넣었는지다.
         bool ignoring = false;
+        // SLERP 각속도 drive가 켜졌는지다(목표가 부모 frame이라 스텝마다 자식 축으로 돌린다 —
+        // 8.4절). 켜진 칸 수는 slerpVelocityConstraints_다.
+        bool slerpVelocity = false;
         JPH::Ref<JPH::SixDOFConstraint> joint;
     };
 
@@ -642,6 +649,14 @@ private:
     void SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept;
     // 칸 한계를 Jolt 구속에 넣는다(만든 뒤 바꿀 때).
     void ApplyJointLimits(ConstraintSlot& slot) noexcept;
+    // 칸 drive·목표를 Jolt motor에 넣는다(한계 뒤 — 실효 Locked 축은 끈다, 목표 자세는 한계로
+    // 잘린다).
+    void ApplyJointMotors(ConstraintSlot& slot) noexcept;
+    // 칸의 SLERP 각속도 표지와 켜진 칸 수를 맞춘다.
+    void SetSlerpVelocity(ConstraintSlot& slot, bool enabled) noexcept;
+    // SLERP 각속도 목표(부모 frame)를 지금 상대 자세로 자식 축에 돌려 넣는다(고정 스텝마다
+    // Update 전 — 8.4절).
+    void UpdateSlerpVelocityTargets() noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
     // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
@@ -737,6 +752,7 @@ private:
     // constraint 칸과 빈 칸 목록이다(8.2절).
     Array<ConstraintSlot> constraints_;
     Array<uint32> freeConstraints_;
+    uint32 slerpVelocityConstraints_ = 0;
     // hull·삼각형 메시 안쪽 형상 공유(7.1.30절 — body 칸의 원소 형상이 키를 쥔다).
     SharedShapeCache sharedShapes_;
     // 결과 목록(handle — 칸 재사용을 세대로 거른다)·Kinematic 목표가 있는 칸·지난 step에 움직인

@@ -159,6 +159,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(이름·값 격자 — 35.7절) | 268 PropertyGridLayoutFailed, 269 PropertyGridSearchFailed, 270 PropertyGridResetFailed, 271 PropertyGridAdvancedFailed, 272 PropertyGridArrayFailed(UW4d3d) | Editor Parts 탭 |
 | `--self-test`(사용자 브랜치 병합분 — UWM) | 273 BrowserViewSelectionFailed(보기 전환이 선택 유지), 274 BrowserRowBackgroundFailed(목록 행 교대·hover 바탕), 275 BrowserColumnResizeFailed(열 머리 끌기), 276 BrowserScrollFailed(타일·목록 스크롤 막대), 277 BrowserDetailsFailed(Details 행 종류·배열 펼침·추가), 278 BrowserDetailsDockFailed(Details 탭 닫기·다시 열기), 279 ProjectSettingsFailed(16.11절), 280 SpectrumEdgeFailed(색 스펙트럼 가장자리 끌기), 281 OutputLogFailed(16.13절), 282 TabCloseFailed(탭 닫기 버튼 — 다음 프레임 닫힘, 6.1절), 283 OutlinerHoverFailed(Outliner 행 hover 바탕), 284 BrowserOsDropFailed(OS 파일 놓기 → 자산), 285 DropCandidateFailed(끌기 후보 강조 — 36장), 286 WindowFlashFailed(Window Flash·Request Attention — 39.1절), 287 ListsFailed(39.2절), 288 GameUiFailed(39.3.3절), 289 GameUiMoreFailed(39.7절) | Content Browser·Outliner·Output Log·Colors 탭, 프로젝트 설정 창 |
 | `--self-test`(도구 글꼴 — 33.14절) | 294 ToolFontFallbackFailed(CJK 한자·가나·박스 그리기·한글·라틴 글자마다 고른 face — `ToolFontSelfTest.cpp`) | 시작 직후 |
+| `--self-test`(웹 이미지 상태 — 16.12절) | 295 WebImagesStateFailed(가짜 loader로 Start·Stop·Reset·캐시 삭제 중 버튼 — `WebImagesStateSelfTest.cpp`) | Web Images 탭 페이지(창 밖) |
 | `--web-image-test=<URL>` | 12 RemoteImagePixelsFailed | 내려받은 이미지를 그린 픽셀 확인(`RemoteImageSelfTest.cpp` — ToolTests `Native.RemoteImage.pixels`가 회색 JPEG을 내준다) |
 | `--web-images-gallery-test=<URL>` | 13 | Web Images 탭 일괄 로드·멈춤·캐시 삭제·다시 로드(`WebImagesGalleryTest.cpp` — ToolTests `Native.RemoteImage.gallery` 시험 서버가 단계별 요청 수를 검사) |
 | `--web-images-gallery-test=<URL> --web-images-priority-test` | 14 | 화면 안 칸이 화면 밖 느린 요청보다 먼저 오는지(ToolTests `Native.RemoteImage.gallery-priority`) |
@@ -235,7 +236,14 @@ UE Project Settings 창(`SSettingsEditor`·`SSettingsEditorCategoryTree`·`SSett
 - **목록**: `Programs/UiDemo/Content/WebImages.json5`(`WebImageCatalog` — `{ version: 1, images: [ { title, url, credit } ] }`, 주소 384개는 모두 다르다 — 같은 주소는 캐시에서 한 이미지가 된다). 파일이 없거나 형식이 틀리면 Error 로그와 시작 실패 15다(조용히 빈 탭으로 넘기지 않는다).
 - **격자**: `TileView` + 세로 스크롤 막대(`WebImageGrid` — 보이는 칸만 배치). 칸은 둥근 카드(그림 상자·제목·상태 글 Queued·Loading·Refreshing·Ready·오류 이름)이고 툴팁은 제목과 출처다. 카드 바탕·상태 색은 테마 자리 색이라 테마를 바꾸면 따라간다.
 - **동작**: Load All은 모든 칸을 대기로 두고 화면 안 칸부터 동시에 `WebImagesMaxActive`(4)개씩 내려받는다. 화면 밖 느린 요청이 슬롯을 막으면 내려놓고 다시 대기시킨다. Stop은 진행 중 요청을 내려놓는다(받은 이미지는 남는다). Clear Cache는 디스크 캐시를 지우고 모든 칸을 비운다(지우는 동안 버튼을 끈다). 다시 읽는 동안에는 새 요청이 끝날 때까지 이전 이미지를 보인다. Widgets 탭의 Web Image 행(주소 입력·Load·Clear)도 같은 presenter를 쓴다.
-- **확인**: ToolTests `Native.RemoteImage.gallery`·`gallery-priority`·`pixels`(16.8절). 기본 `--self-test`는 presenter 없이 이 탭의 상태 기계를 거치지 않는다 — 가짜 presenter로 Start·Stop·Reset을 결정적으로 시험하는 것은 원격 이미지 완료 알림(병합 검증 H 단계 — 완료 대기 이벤트로 sleep 폴링 제거)과 함께 넣는다.
+- **이미지 경계**: 탭은 presenter를 직접 부르지 않고 `WebImageLoader`(SetUrl·State·Error — 뷰 하나의 요청과 상태)를 거친다. 갤러리는 `PresenterWebImageLoader`(공유 `RemoteImagePresenter`를 감쌈 — 상태는 뷰 그대로)를 넘기고, self-test는 가짜를 넘겨 네트워크 없이 상태를 직접 넘긴다. 페이지보다 loader가 오래 산다.
+- **확인**: ToolTests `Native.RemoteImage.gallery`·`gallery-priority`·`pixels`(16.8절 — 실제 서버, 화면 안 우선·내려놓기 포함). 기본 `--self-test` 295 WebImagesStateFailed(`WebImagesStateSelfTest.cpp`)는 가짜 loader와 견본 6칸으로 상태 기계를 결정적으로 본다(창에 붙이지 않은 페이지라 보이는 칸이 없어 목록 순서로 고른다 — 화면 안 우선·내려놓기는 ToolTests 몫).
+  1. 처음: 대기 6·멈춤, Load All·Clear Cache 켜짐, Stop 꺼짐.
+  2. Start → Pump: 앞 4칸 요청(동시 상한 `WebImagesMaxActive`), 대기 2·진행 4, Load All 꺼짐·Stop 켜짐. 다시 Start는 아무것도 안 한다.
+  3. 0번 Ready·1번 Failed(NotFound) → Pump: 완료 1·실패 1(칸 상태 글·오류 이름), 남은 2칸 요청.
+  4. Stop: 진행 중 요청을 모두 놓고(SetUrl 빈 주소) 완료 1·실패 1·대기 4, 멈춤. 멈춘 뒤 Pump는 거짓.
+  5. 다시 Start: 받은 칸도 대기로 다시 요청한다. 즉시 끝나는 요청(캐시 적중 — SetUrl 안에서 Ready)은 진행 슬롯을 쓰지 않고 바로 완료, 거절(SetUrl Busy)은 그 칸 실패 Busy — 둘 다 한 Pump의 제출 수(상한 `WebImagesMaxActive`)에는 든다. 나머지를 끝내면 대기·진행 0·멈춤, 완료+실패 = 6.
+  6. 캐시 삭제 중(SetCacheStatus 참): 세 버튼이 꺼지고 Start는 무시. Reset: 모든 칸의 요청·이미지를 놓고 대기 6. 삭제 끝(거짓·빈 글): Load All 다시 켜짐.
 
 ### 16.13 Output Log 탭
 
