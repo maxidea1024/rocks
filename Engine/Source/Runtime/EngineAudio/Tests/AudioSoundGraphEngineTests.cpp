@@ -1,6 +1,7 @@
 #include "AudioEngineTestSupport.h"
 
 #include <AudioAssets/SoundPcm.h>
+#include <AudioAssets/WaveTableBank.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <EngineAudio/AudioEngineSettings.h>
 #include <Core/Math/MathUtility.h>
@@ -11,7 +12,7 @@
 // AU10f4b SoundGraph 엔진 재생 시험이다(Docs/Design/AudioSystem 3.57.6·3.57.18절): 그래프 팩토리
 // 재생(생성기 원본), 파라미터(시작 전 값은 첫 블록 전에, 재생 중 값은 다음 블록부터), 모르는 이름·
 // 다른 타입은 무시하고 계수, 그래프는 시작 위치를 StartTime으로 받는다. mono 원본의 Direct 패닝은
-// 양쪽 0.5다.
+// 양쪽 0.5다. WaveTable·bank 파라미터(3.57.47절 f10d3)는 bank 배열 수로 확인한다.
 using namespace rocks;
 namespace audio_sound_graph_engine_tests_file {
 
@@ -25,6 +26,8 @@ constexpr float GraphDirectGain = 0.5f;
 constexpr float DefaultLevel = 0.5f;
 constexpr float FirstLevel = 0.25f;
 constexpr float SecondLevel = 0.75f;
+// bank 수 그래프 clip 값이다(원소 둘이어도 master limiter에 닿지 않는다).
+constexpr float BankClipLevel = 0.25f;
 constexpr uint32 GraphClipSeconds = 4;
 // Gain은 블록 ramp라 값이 바뀐 뒤 몇 블록 지나 잰다.
 constexpr uint32 SettleFrames = 8;
@@ -154,6 +157,75 @@ SoundSourceRef ArrayLevelGraphSound(Allocator& allocator) noexcept {
                     builder.ConnectInput(levels.Value(), get.Value(), 1).IsOk() &&
                     builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
                     builder.Connect(get.Value(), 0, gain.Value(), 1).IsOk() &&
+                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                    builder.ConnectOutput(0, gain.Value(), 0).IsOk();
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    if (!ok || !built) {
+        return SoundSourceRef{};
+    }
+
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, allocator,
+                                                                  Move(built.Value()), TestRate);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
+// OnPlay → Clip Player(BankClipLevel 상수 clip — master limiter 아래) → Gain(Level = bank 배열 입력
+// Banks의 원소 수 — Num → Int To Float) → mono 출력이다. 입력
+// Bank(WaveTableBank)·Table(WaveTable)은 파라미터 받기만 본다.
+SoundSourceRef BankCountGraphSound(Allocator& allocator) noexcept {
+    const uint32 frames = TestRate * GraphClipSeconds;
+    auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
+    if (!pcm) {
+        return SoundSourceRef{};
+    }
+
+    Span<float> samples = pcm.Value()->MutableChannel(0);
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        samples[frame] = BankClipLevel;
+    }
+
+    SoundGraphBuilder builder(allocator);
+    SoundNodeSettings mono;
+    mono.ints[0] = 1;
+    SoundNodeSettings bankArray;
+    bankArray.ints[0] = static_cast<int32>(SoundPinType::WaveTableBankArray);
+    SoundNodeSettings intToFloat;
+    intToFloat.ints[0] = static_cast<int32>(SoundPinType::Int);
+    intToFloat.ints[1] = static_cast<int32>(SoundPinType::Float);
+    auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto count = builder.AddNode("Sound.ArrayNum", bankArray);
+    auto convert = builder.AddNode("Sound.Convert", intToFloat);
+    auto gain = builder.AddNode("Sound.Gain", {});
+    auto clip = builder.AddClip(SharedPtr<const SoundPcm>(Move(pcm.Value())));
+    auto banks = builder.AddInput("Banks", SoundPinType::WaveTableBankArray,
+                                  SoundValue::Of(SoundPinType::WaveTableBankArray));
+    const bool inputs =
+        builder
+            .AddInput("Bank", SoundPinType::WaveTableBank,
+                      SoundValue::Of(SoundPinType::WaveTableBank))
+            .IsOk() &&
+        builder.AddInput("Table", SoundPinType::WaveTable, SoundValue::Of(SoundPinType::WaveTable))
+            .IsOk();
+    if (!player || !count || !convert || !gain || !clip || !banks || !inputs) {
+        return SoundSourceRef{};
+    }
+
+    SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
+    clipValue.intValue = static_cast<int32>(clip.Value());
+    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+                    builder.ConnectInput(banks.Value(), count.Value(), 0).IsOk() &&
+                    builder.Connect(count.Value(), 0, convert.Value(), 0).IsOk() &&
+                    builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
+                    builder.Connect(convert.Value(), 0, gain.Value(), 1).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain.Value(), 0).IsOk();
     SoundGraphBuildError error;
@@ -380,6 +452,63 @@ TEST(EngineAudio_SoundGraphArrayParameters) {
     CHECK(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(notFinite))
               .Error() == ErrorCode::InvalidArgument);
     CHECK(fixture.audio->SetClipParameter(handle, "Levels", nullptr));
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().generatorVoices == 0);
+}
+
+// WaveTable·bank 파라미터(3.57.47절 f10d3): bank 배열 값은 그래프가 원소 수로 읽고(null bank도
+// 원소다), WaveTable·bank 값도 받는다(모르는 이름 계수 없음). 표가 없는 bank NotReady, 비유한 표본·
+// 상한 초과 InvalidArgument다.
+TEST(EngineAudio_SoundGraphWaveTableParameters) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = BankCountGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    WaveTableBank loaded(fixture.allocator);
+    auto data = SharedPtr<WaveTableBankData>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(data);
+    loaded.SetData(WaveTableBankRef(Move(data.Value())));
+    const WaveTableBank empty(fixture.allocator);
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    const WaveTableBank* one[] = {&loaded};
+    REQUIRE(fixture.audio->SetWaveTableBankArrayParameter(handle, "Banks",
+                                                          Span<const WaveTableBank* const>(one)));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), BankClipLevel * GraphDirectGain));
+    const WaveTableBank* two[] = {&loaded, nullptr};
+    REQUIRE(fixture.audio->SetWaveTableBankArrayParameter(handle, "Banks",
+                                                          Span<const WaveTableBank* const>(two)));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), 2.0f * BankClipLevel * GraphDirectGain));
+
+    const float ramp[] = {0.0f, 0.5f, 1.0f};
+    REQUIRE(fixture.audio->SetWaveTableParameter(handle, "Table", Span<const float>(ramp)));
+    REQUIRE(fixture.audio->SetWaveTableBankParameter(handle, "Bank", &loaded));
+    REQUIRE(fixture.audio->SetWaveTableBankParameter(handle, "Bank", nullptr));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().graphParameterUnknown == 0);
+
+    CHECK(fixture.audio->SetWaveTableBankParameter(handle, "Bank", &empty).Error() ==
+          ErrorCode::NotReady);
+    const WaveTableBank* notLoaded[] = {&loaded, &empty};
+    CHECK(fixture.audio
+              ->SetWaveTableBankArrayParameter(handle, "Banks",
+                                               Span<const WaveTableBank* const>(notLoaded))
+              .Error() == ErrorCode::NotReady);
+    const float largest = NumericLimits<float>::Max();
+    const float notFinite[] = {largest * 2.0f};
+    CHECK(fixture.audio->SetWaveTableParameter(handle, "Table", Span<const float>(notFinite))
+              .Error() == ErrorCode::InvalidArgument);
+    float tooMany[MaxSoundGraphArray + 1] = {};
+    CHECK(
+        fixture.audio->SetWaveTableParameter(handle, "Table", Span<const float>(tooMany)).Error() ==
+        ErrorCode::InvalidArgument);
+    const WaveTableBank* manyBanks[MaxSoundGraphArray + 1] = {};
+    CHECK(fixture.audio
+              ->SetWaveTableBankArrayParameter(handle, "Banks",
+                                               Span<const WaveTableBank* const>(manyBanks))
+              .Error() == ErrorCode::InvalidArgument);
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().generatorVoices == 0);

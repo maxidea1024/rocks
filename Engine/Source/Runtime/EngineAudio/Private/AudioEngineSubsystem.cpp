@@ -9,6 +9,7 @@
 #include "ValueRange.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <AudioAssets/WaveTableBank.h>
 #include <Config/ConfigContext.h>
 #include <Object/ObjectAccessContext.h>
 #include <AssetRuntime/Package.h>
@@ -1419,6 +1420,59 @@ AudioEngineSubsystem::SetClipArrayParameter(PlaybackHandle handle, StringView na
         handle, name,
         soundgraph::SoundGraphParameterValue::MakeClipArray(
             allocator_, Span<const soundgraph::SoundGraphClip>(graphClips.View())));
+}
+
+Result<void> AudioEngineSubsystem::SetWaveTableParameter(PlaybackHandle handle, StringView name,
+                                                         Span<const float> samples) noexcept {
+    return SendGraphHolder(
+        handle, name, soundgraph::SoundGraphParameterValue::MakeWaveTable(allocator_, samples));
+}
+
+namespace {
+
+// bank의 그래프 참조다(null은 bank 없음, 표가 없으면 NotReady).
+Result<WaveTableBankRef> GraphBankOf(const WaveTableBank* bank) noexcept {
+    return bank != nullptr ? bank->MakeRef()
+                           : Result<WaveTableBankRef>::Success(WaveTableBankRef());
+}
+
+} // namespace
+
+Result<void> AudioEngineSubsystem::SetWaveTableBankParameter(PlaybackHandle handle, StringView name,
+                                                             const WaveTableBank* bank) noexcept {
+    auto ref = GraphBankOf(bank);
+    if (!ref) {
+        return Result<void>::Failure(ref.Error());
+    }
+
+    return SendGraphHolder(
+        handle, name,
+        soundgraph::SoundGraphParameterValue::MakeWaveTableBank(allocator_, ref.Value()));
+}
+
+Result<void> AudioEngineSubsystem::SetWaveTableBankArrayParameter(
+    PlaybackHandle handle, StringView name, Span<const WaveTableBank* const> banks) noexcept {
+    if (banks.Size() > soundgraph::MaxSoundGraphArray) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<WaveTableBankRef> refs(allocator_);
+    if (!refs.TryReserve(banks.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const WaveTableBank* bank : banks) {
+        auto ref = GraphBankOf(bank);
+        if (!ref) {
+            return Result<void>::Failure(ref.Error());
+        }
+
+        (void)refs.TryPushBack(Move(ref.Value()));
+    }
+
+    return SendGraphHolder(handle, name,
+                           soundgraph::SoundGraphParameterValue::MakeWaveTableBankArray(
+                               allocator_, Span<const WaveTableBankRef>(refs.View())));
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,

@@ -193,6 +193,37 @@ void InputDocument(SoundDocument& document, Guid bank) noexcept {
     SineOutput(document);
 }
 
+Array<uint8> BankConstant(SoundToolsEnv& env, Guid bank) noexcept {
+    SoundConstantProperties properties(env.objects.ObjectAllocator());
+    properties.waveTableBankAsset = bank;
+    return env.Save(properties);
+}
+
+// value 노드의 pin(WaveTableBank) → Set(bank 배열 상수 [FirstBank]의 Value) → Num → 출력이다. Set이
+// 남아 받는 핀 기본값이 프로그램 상수가 된다.
+void BankValueDocument(SoundDocument& document, Guid value, StringView pin) noexcept {
+    const Guid banks[] = {FirstBank};
+    const Guid array = document.Add("Sound.Constant.WaveTableBankArray",
+                                    BankArrayConstant(document.env, Span<const Guid>(banks)));
+    const Guid set = document.Add("Sound.ArraySet.WaveTableBank");
+    const Guid count = document.Add("Sound.ArrayNum.WaveTableBank");
+    document.Connect(array, "Value", set, "Init Array");
+    document.Connect(value, pin, set, "Value");
+    document.Connect(set, "Array", count, "Array");
+    ValueOutput(document, count, "Num");
+}
+
+// 프로그램 상수 중 WaveTableBank 값의 칸 번호다(없으면 −2).
+int32 BankConstantSlot(const SoundGraphProgram& program) noexcept {
+    constexpr int32 Missing = -2;
+    int32 slot = Missing;
+    for (const SoundGraphConstant& constant : program.Constants()) {
+        slot = constant.value.type == SoundPinType::WaveTableBank ? constant.value.intValue : slot;
+    }
+
+    return slot;
+}
+
 } // namespace
 
 // 입력 기본값의 bank id → 칸 번호(배열 원소도 — 0 id는 없음), WaveTable 리터럴은 Float 배열이고
@@ -430,6 +461,50 @@ TEST(SoundGraphTools_WaveTableBankPatch) {
     REQUIRE(instance);
     instance.Value()->RenderBlock();
     CHECK(instance.Value()->Output(0)[0] == 2.0f);
+}
+
+// bank 단일 상수·bank 변수 처음 값도 칸 번호가 되고, 같은 변수의 처음 bank가 다르면
+// VariableMismatch다.
+TEST(SoundGraphTools_WaveTableBankConstantAndVariable) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    const Guid table[] = {FirstBank, SecondBank};
+    {
+        SoundDocument document(env);
+        const Guid constant =
+            document.Add("Sound.Constant.WaveTableBank", BankConstant(env, SecondBank));
+        BankValueDocument(document, constant, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        auto compiled = CompileWith(document, Span<const Guid>(table), diagnostics);
+        REQUIRE(compiled);
+        CHECK(BankConstantSlot(*compiled.Value()) == 1);
+    }
+
+    {
+        SoundDocument document(env);
+        const Guid get =
+            document.Add("Sound.VariableGet.WaveTableBank", BankVariable(env, "Chosen", FirstBank));
+        BankValueDocument(document, get, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        auto compiled = CompileWith(document, Span<const Guid>(table), diagnostics);
+        REQUIRE(compiled);
+        CHECK(BankConstantSlot(*compiled.Value()) == 0);
+    }
+
+    {
+        SoundDocument document(env);
+        const Guid get =
+            document.Add("Sound.VariableGet.WaveTableBank", BankVariable(env, "Chosen", FirstBank));
+        (void)document.Add("Sound.VariableSet.WaveTableBank",
+                           BankVariable(env, "Chosen", SecondBank));
+        BankValueDocument(document, get, "Value");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(!CompileWith(document, Span<const Guid>(table), diagnostics));
+        CHECK(HasDiagnostic(diagnostics, SoundGraphDiagnosticCode::VariableMismatch));
+    }
 }
 
 } // namespace sound_graph_wave_table_compile_tests_file
