@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderReflectionCaptureDesc.h>
 
 namespace rocks {
 
@@ -20,7 +21,9 @@ enum class RenderLightRole : uint8 {
     Fog,
     // sky atmosphere(장면에 하나 — 가장 최근 것, Renderer 28.5절).
     SkyAtmosphere,
-    // RS9까지 보내지 않는다(rect).
+    // Sphere·Box 반사 capture(Renderer 30.3절 RS7b — RenderReflectionCaptureDesc로 보낸다).
+    ReflectionCapture,
+    // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
     Missing
@@ -33,6 +36,9 @@ struct RenderLightRead {
     render::RenderSkyLightDesc sky;
     render::RenderHeightFogDesc fog;
     render::RenderSkyAtmosphereDesc atmosphere;
+    render::RenderReflectionCaptureDesc capture;
+    // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
+    bool planeReflectionCapture = false;
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source
