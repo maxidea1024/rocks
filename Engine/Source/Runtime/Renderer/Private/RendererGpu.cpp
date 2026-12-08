@@ -467,9 +467,9 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc), preintegratedGf_(allocator),
-      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
-      retiringMaterials_(allocator) {
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), aoRandom_(allocator),
+      preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
+      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -556,6 +556,29 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 화면 AO CS(30.4절 RS7c1): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛 쿠킹) AO를 켠
+    // Deferred view를 만날 때 Error 한 번이다.
+    AmbientOcclusionShaders ambientOcclusion;
+    bool ambientOcclusionOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenAmbientOcclusion(*allocator_, shaders, slots, ambientOcclusion);
+            opened) {
+            ambientOcclusionOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
+    if (aoRandom_.IsEmpty()) {
+        if (auto sized = aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
+                                             AmbientOcclusionRandomSize * 2);
+            !sized || !FillAmbientOcclusionRandomTexture(aoRandom_.View())) {
+            Log::Error(LogRenderer,
+                       "Renderer could not build the ambient occlusion random texture");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     // height fog pass(28.2절 RS5a): 두 경로 모두 쓰는 엔진 타입이다.
     HeightFogShaders fog;
     if (auto opened = OpenHeightFog(*allocator_, shaders, slots, fog); !opened) {
@@ -597,6 +620,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     distortion_ = Move(distortion);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
+    ambientOcclusion_ = Move(ambientOcclusion);
+    ambientOcclusionOpen_ = ambientOcclusionOpen;
+    ambientOcclusionMissingReported_ = false;
     renderPathMissingReported_[0] = false;
     renderPathMissingReported_[1] = false;
     deferredBlendMissingReported_ = false;
@@ -1098,6 +1124,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
+    ambientOcclusion_ = AmbientOcclusionShaders{};
+    ambientOcclusionOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     post_ = PostChainShaders{};
@@ -2959,6 +2987,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const usize packetViews = views.Size() - captureViews;
     GraphTexture captureScratch{};
     GraphTexture blackCaptureArray{};
+    // 화면 AO 공용 텍스처(30.4절 RS7c1 — 처음 쓰는 view가 그래프에 만든다): 1×1 흰(꺼진 view의 화면
+    // AO·쓰지 않는 자원 자리)과 무작위 기저다.
+    GraphTexture aoWhite{};
+    GraphTexture aoRandom{};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -3769,9 +3801,94 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB 앞)이다.
+        // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 이 자리에서
+        // 만든다(뒤 pass는 깊이를 쓰지 않는다): Deferred 화면 AO가 읽는다(30.4절 RS7c1 — UE도 AO
+        // 앞에 HZB). capture face view(sky·반사)는 HZB를 쓰지 않는다(아래에서 먼저 끝난다).
+        const bool captureFaceView = view.skyLightCapture || view.reflectionCapture;
+        HzbPyramid finalHzb{};
+        if (!captureFaceView) {
+            auto built = buildHzb("HzbFurthest", "HzbClosest");
+            if (!built) {
+                return Result<void>::Failure(built.Error());
+            }
+
+            finalHzb = built.Value();
+        }
+
+        // Deferred 화면 AO(30.4절 RS7c1 — UE ProcessAfterBasePass: base pass·HZB 뒤, 조명 앞)다.
+        // 꺼졌거나 AO 셰이더가 없으면 1×1 흰 텍스처다(UE GetScreenSpaceAOFallback).
+        GraphTexture screenAo{};
+        if (drawMaterials && deferred) {
+            if (aoWhite.IsNull()) {
+                auto white = CreateAmbientOcclusionWhiteTexture(graph);
+                if (!white) {
+                    return Result<void>::Failure(white.Error());
+                }
+
+                aoWhite = white.Value();
+            }
+
+            screenAo = aoWhite;
+            AmbientOcclusionPlan aoPlan;
+            if (!captureFaceView &&
+                PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
+                                     view.view.renderSize, aoPlan)) {
+                if (!ambientOcclusionOpen_) {
+                    if (!ambientOcclusionMissingReported_) {
+                        Log::Error(LogRenderer,
+                                   "A Deferred view enables ambient occlusion, but the engine "
+                                   "shader set has no ambient occlusion shaders (recook the "
+                                   "engine shaders); the view is drawn without screen AO");
+                        ambientOcclusionMissingReported_ = true;
+                    }
+                } else {
+                    if (aoRandom.IsNull()) {
+                        auto random = CreateAmbientOcclusionRandomTexture(graph, aoRandom_.View());
+                        if (!random) {
+                            return Result<void>::Failure(random.Error());
+                        }
+
+                        aoRandom = random.Value();
+                    }
+
+                    AmbientOcclusionInputs ao;
+                    ao.depth = depth.Value();
+                    ao.gbufferA = output.gbufferA;
+                    ao.hzbFurthest = finalHzb.furthest;
+                    ao.randomNormals = aoRandom;
+                    ao.white = aoWhite;
+                    ao.plan = aoPlan;
+                    ao.view.viewRectMin = view.view.viewRectMin;
+                    ao.view.renderSize = view.view.renderSize;
+                    ao.view.unscaledSize = view.view.outputSize;
+                    ao.view.invTanHalfFov = view.view.invTanHalfFov[0];
+                    ao.view.temporalSampleIndex =
+                        view.view.temporalAA ? view.view.temporalSampleIndex : 0u;
+                    ao.view.viewToClip = view.view.viewToClip;
+                    ao.view.hzbSize = finalHzb.size;
+                    ao.post = &view.view.post;
+                    ao.bindings = &bindings;
+                    auto passes =
+                        AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
+                    if (!passes) {
+                        return Result<void>::Failure(passes.Error());
+                    }
+
+                    screenAo = passes.Value().screen;
+                    output.ambientOcclusionSetup[0] = passes.Value().setup[0];
+                    output.ambientOcclusionSetup[1] = passes.Value().setup[1];
+                    output.ambientOcclusionStep[0] = passes.Value().step[0];
+                    output.ambientOcclusionStep[1] = passes.Value().step[1];
+                }
+            }
+
+            output.screenAmbientOcclusion = screenAo;
+        }
+
+        // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다.
         if (drawMaterials && deferred) {
             DeferredLightingInputs lighting;
+            lighting.screenAmbientOcclusion = screenAo;
             lighting.sceneColor = output.sceneColor;
             lighting.depth = depth.Value();
             lighting.gbufferA = output.gbufferA;
@@ -4219,14 +4336,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.postBloom = chain.Value().bloom;
         }
 
-        auto finalHzb = buildHzb("HzbFurthest", "HzbClosest");
-        if (!finalHzb) {
-            return Result<void>::Failure(finalHzb.Error());
-        }
-
-        const IntVec2 hzbSize = finalHzb.Value().size;
-        auto furthestHandle = graph.ExportTexture(finalHzb.Value().furthest);
-        auto closestHandle = graph.ExportTexture(finalHzb.Value().closest);
+        const IntVec2 hzbSize = finalHzb.size;
+        auto furthestHandle = graph.ExportTexture(finalHzb.furthest);
+        auto closestHandle = graph.ExportTexture(finalHzb.closest);
         if (!furthestHandle || !closestHandle) {
             return Result<void>::Failure(!furthestHandle ? furthestHandle.Error()
                                                          : closestHandle.Error());
@@ -4242,8 +4354,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return pushed;
         }
 
-        output.hzbFurthest = finalHzb.Value().furthest;
-        output.hzbClosest = finalHzb.Value().closest;
+        output.hzbFurthest = finalHzb.furthest;
+        output.hzbClosest = finalHzb.closest;
         if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
         }

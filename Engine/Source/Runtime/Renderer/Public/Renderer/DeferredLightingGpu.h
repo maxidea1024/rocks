@@ -41,6 +41,8 @@ struct DeferredLightingInputs {
     GraphTexture gbufferA;
     GraphTexture gbufferB;
     GraphTexture gbufferC;
+    // 화면 AO(30.4절 RS7c1 — 장면 크기 R, 꺼지면 1×1 흰 텍스처)다.
+    GraphTexture screenAmbientOcclusion;
     GraphBufferView lightData;
     GraphBufferView lightGrid;
     // 장면 그림자 atlas(26.7절)다.
