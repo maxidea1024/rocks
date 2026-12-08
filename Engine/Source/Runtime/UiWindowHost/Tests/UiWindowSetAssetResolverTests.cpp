@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
@@ -118,8 +119,8 @@ TEST(UiWindowHost_AssetResolverReachesEveryWindow) {
     REQUIRE(first && second && firstNative && secondNative);
 
     // 이미 있는 창에 건다.
-    auto firstWindow =
-        windows.Add(UniquePtr<platform::Window>(Move(firstNative.Value())), first.Value(), "First");
+    auto firstWindow = windows.Add(UniquePtr<platform::Window>(Move(firstNative.Value())),
+                                   first.Value(), Invariant("First"));
     REQUIRE(firstWindow);
     CHECK(firstWindow.Value()->App().GetAssetResolver() == nullptr);
     REQUIRE(windows.SetAssetResolver(&resolver));
@@ -127,7 +128,7 @@ TEST(UiWindowHost_AssetResolverReachesEveryWindow) {
 
     // 나중에 더한 창도 같은 해석기를 받는다.
     auto secondWindow = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
-                                    second.Value(), "Second");
+                                    second.Value(), Invariant("Second"));
     REQUIRE(secondWindow);
     CHECK(secondWindow.Value()->App().GetAssetResolver() == &resolver);
     REQUIRE(windows.Step());
