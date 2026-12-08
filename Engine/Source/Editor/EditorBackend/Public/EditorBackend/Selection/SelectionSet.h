@@ -65,6 +65,17 @@ public:
     // (할당 실패면 살아 있지 않은 원소만 빠졌을 수 있다).
     Result<SelectionOutcome> Apply(const SelectionEdit& edit) noexcept;
 
+    // edit을 Apply하면 선택이 바뀌는지를 바꾸지 않고 본다(18.4절 — Select 명령이 범위를 열기 전에
+    // 부른다). Apply와 같은 계산이고, 먼저 살아 있지 않은 원소를 기록 없이 뺀다(Prune — Apply와
+    // 같은 결과가 나오게). outcome이 있으면 Apply가 낼 결과를 채운다. 진입 검사는 하지
+    // 않는다(질의다). 오류: 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto changes = selection.WouldChange({SelectionMode::Add, picked});
+    //   if (changes && !changes.Value()) { return; }   // 이미 골라져 있다
+    Result<bool> WouldChange(const SelectionEdit& edit,
+                             SelectionOutcome* outcome = nullptr) noexcept;
+
     // 문서의 살아 있는 객체가 아닌 원소를 기록 없이 빼고 뺀 수를 낸다(뺐으면 cause Prune 통지).
     // 기록부 적용 중에도 돈다(같은 Transaction의 선택 단계가 적용 결과를 덮어쓴다).
     usize Prune() noexcept;
@@ -84,6 +95,11 @@ private:
     // list로 바꾼다(선택 단계 적용 — 살아 있지 않은 handle은 건너뛰고 경고). 바꿨으면 참이다.
     // 오류: 할당 실패 OutOfMemory(선택은 그대로다).
     Result<bool> Assign(Span<const ObjectHandle> list, SelectionCause cause) noexcept;
+
+    // edit을 적용한 다음 목록을 next에 만들고 결과를 낸다(바꾸지 않는다 — Apply·WouldChange 공용).
+    // 오류: 할당 실패 OutOfMemory.
+    Result<SelectionOutcome> BuildNext(const SelectionEdit& edit,
+                                       Array<ObjectHandle>& next) const noexcept;
 
     // next로 바꾸고 색인을 다시 만든다(index_는 next 크기만큼 확보돼 있어야 한다).
     void Replace(Array<ObjectHandle>& next) noexcept;

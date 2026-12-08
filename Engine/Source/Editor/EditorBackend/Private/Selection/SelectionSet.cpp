@@ -51,23 +51,9 @@ SelectionSet::~SelectionSet() {
     }
 }
 
-Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept {
-    TransactionHistory& history = document_.History();
-    // 열린 Transaction이 없으면(NotFound) 기록하지 않고 바꾼다. 그 밖의 거부(적용 중·Registry undo
-    // 적용 중·기록 통지 중, 열린 Transaction이면 열린 편집·끌기)는 Busy 등이다(합치기 경로 포함).
-    if (auto entry = history.CheckStructuralEntry();
-        !entry && entry.Error() != ErrorCode::NotFound) {
-        return Result<SelectionOutcome>::Failure(entry.Error());
-    }
-
-    if (auto entry = document_.CheckSelectionEntry(); !entry) {
-        return Result<SelectionOutcome>::Failure(entry.Error());
-    }
-
-    // 검사를 통과한 뒤에 뺀다(거부하면 선택이 그대로다).
-    (void)Prune();
+Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
+                                                 Array<ObjectHandle>& next) const noexcept {
     SelectionOutcome outcome;
-    Array<ObjectHandle> next(allocator_);
     // edit.handles 안의 중복을 거른다(처음 것만 쓴다).
     HashSet<ObjectHandle> seen(allocator_);
     if (auto reserved = seen.Reserve(edit.handles.Size()); !reserved) {
@@ -185,6 +171,47 @@ Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept
         break;
     }
 
+    return Result<SelectionOutcome>::Success(outcome);
+}
+
+Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
+                                       SelectionOutcome* outcome) noexcept {
+    (void)Prune();
+    Array<ObjectHandle> next(allocator_);
+    auto built = BuildNext(edit, next);
+    if (!built) {
+        return Result<bool>::Failure(built.Error());
+    }
+
+    if (outcome != nullptr) {
+        *outcome = built.Value();
+    }
+
+    return Result<bool>::Success(!SameSequence(next.View(), elements_.View()));
+}
+
+Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept {
+    TransactionHistory& history = document_.History();
+    // 열린 Transaction이 없으면(NotFound) 기록하지 않고 바꾼다. 그 밖의 거부(적용 중·Registry undo
+    // 적용 중·기록 통지 중, 열린 Transaction이면 열린 편집·끌기)는 Busy 등이다(합치기 경로 포함).
+    if (auto entry = history.CheckStructuralEntry();
+        !entry && entry.Error() != ErrorCode::NotFound) {
+        return Result<SelectionOutcome>::Failure(entry.Error());
+    }
+
+    if (auto entry = document_.CheckSelectionEntry(); !entry) {
+        return Result<SelectionOutcome>::Failure(entry.Error());
+    }
+
+    // 검사를 통과한 뒤에 뺀다(거부하면 선택이 그대로다).
+    (void)Prune();
+    Array<ObjectHandle> next(allocator_);
+    auto built = BuildNext(edit, next);
+    if (!built) {
+        return built;
+    }
+
+    const SelectionOutcome outcome = built.Value();
     if (SameSequence(next.View(), elements_.View())) {
         return Result<SelectionOutcome>::Success(outcome);
     }

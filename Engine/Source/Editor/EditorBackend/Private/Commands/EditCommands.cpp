@@ -552,6 +552,21 @@ CommandResult EditCommands::Select(const CommandHeader& header,
         return result;
     }
 
+    // 바뀌지 않는 선택은 범위를 열지 않는다(Transaction 통지 없음 — 18.6절 명령 표).
+    SelectionOutcome unchanged;
+    auto changes = document->Selection().WouldChange(edit, &unchanged);
+    if (!changes) {
+        Fail(result, changes.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
+    if (!changes.Value()) {
+        result.selection = unchanged;
+        result.revision = document->Revision();
+        return result;
+    }
+
     TransactionHistory& history = document->History();
     auto begun = history.Begin(SelectTitle);
     if (!begun) {
