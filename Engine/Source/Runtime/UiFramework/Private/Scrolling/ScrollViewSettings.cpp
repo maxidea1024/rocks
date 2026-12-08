@@ -81,11 +81,14 @@ ScrollBarPlacement ScrollView::GetScrollBarPlacement() const noexcept {
                                                        : ScrollBarPlacement::Reserve;
 }
 
-Result<void> ScrollView::SetScrollbarPadding(Vec4 value) noexcept {
-    if (!value.IsFinite() || value.x < 0 || value.y < 0 || value.z < 0 || value.w < 0) {
+Result<void> ScrollView::SetScrollbarPadding(Optional<Vec4> padding) noexcept {
+    if (padding && !IsValidMetricPadding(*padding)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    barPaddingExplicit_ = static_cast<bool>(padding);
+    const Vec4 value =
+        padding ? *padding : UniformMetricPadding(FindMetric(ScrollBarPaddingMetric));
     if (barPadding_ != value) {
         barPadding_ = value;
         InvalidateLayout();

@@ -651,7 +651,11 @@ TEST(SoundGraphPatch_AliasCycle) {
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
     auto compiled = CompileWith(document, &patches, diagnostics);
     CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    CHECK(HasDiagnostic(diagnostics, SoundGraphDiagnosticCode::Cycle));
+    // 고리 하나에 Cycle 하나(호출 노드 위치)다.
+    REQUIRE(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::Cycle) == 1);
+    const nodegraph::GraphDiagnostic* cycle =
+        FindDiagnostic(diagnostics, SoundGraphDiagnosticCode::Cycle);
+    CHECK(cycle->node == first || cycle->node == second);
 }
 
 // 경계 변환은 사본 입력마다 한 번이다(소비자 둘이어도 Float → Int 변환 노드 하나).
@@ -1125,6 +1129,202 @@ TEST(SoundGraphPatch_DynamicPins) {
     nodegraph::PinList none(env.allocator);
     REQUIRE(env.registry.CollectPins(document.document, graph, *document.Find(bare), none));
     CHECK(none.Size() == 0);
+}
+
+// 없는 핀(리뷰 반영): 낡은 출력 키를 두 노드가 받아도, 낡은 입력 키에 간선이 있어도
+// PatchPinMissing은 키마다 하나다. 키가 노드의 고아 핀이면 RetainedPinConnected 하나이고
+// PatchPinMissing은 없다.
+TEST(SoundGraphPatch_PinMissingOncePerKey) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    BuildPassPatch(patch);
+    AddPatch(patches, PatchId(30), "Pass", patch);
+
+    {
+        constexpr PinSpec outputs[] = {{"Old", SoundPinType::Float}, {"Y", SoundPinType::Float}};
+        SoundDocument document(env);
+        const Guid call = document.Add("Sound.Patch",
+                                       CallRecord(env, PatchId(30), Span<const PinSpec>(PassInputs),
+                                                  Span<const PinSpec>(outputs)));
+        const Guid sum = document.Add("Sound.Add.Float");
+        document.Connect(call, "Old", sum, "A");
+        document.Connect(call, "Old", sum, "B");
+        OutputValue(document, sum, "Out");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(!CompileWith(document, &patches, diagnostics));
+        CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing) == 1);
+        const nodegraph::GraphDiagnostic* found =
+            FindDiagnostic(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing);
+        REQUIRE(found != nullptr);
+        CHECK(found->node == call && found->pin == env.Intern("Old"));
+    }
+
+    {
+        constexpr PinSpec inputs[] = {{"Old", SoundPinType::Float}, {"X", SoundPinType::Float}};
+        SoundDocument document(env);
+        const Guid call =
+            document.Add("Sound.Patch", CallRecord(env, PatchId(30), Span<const PinSpec>(inputs),
+                                                   Span<const PinSpec>(PassOutputs)));
+        const Guid source = document.AddInput("Sound.Input.Float", "F", 1.0f);
+        document.Connect(source, "Value", call, "Old");
+        OutputValue(document, call, "Y");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(!CompileWith(document, &patches, diagnostics));
+        CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing) == 1);
+        CHECK(DiagnosedAt(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing, call, ""));
+    }
+
+    {
+        SoundDocument document(env);
+        const Guid call = CallPass(document, PatchId(30));
+        const Guid source = document.AddInput("Sound.Input.Float", "F", 1.0f);
+        nodegraph::RetainedPin retained(env.allocator);
+        retained.key = env.Intern("Old");
+        retained.direction = nodegraph::PinDirection::Input;
+        retained.lastType = static_cast<uint32>(SoundPinType::Float);
+        REQUIRE(document.Find(call)->retainedPins.TryPushBack(Move(retained)));
+        document.Connect(source, "Value", call, "Old");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        CHECK(!CompileWith(document, &patches, diagnostics));
+        CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::RetainedPinConnected) == 1);
+        CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing) == 0);
+    }
+}
+
+// Patch 출력이 핀 기본값뿐이어도(간선 없음) 호출 노드에 NodePruned가 없고 값은 그 기본값이다.
+TEST(SoundGraphPatch_DefaultOnlyOutput) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    constexpr float Value = 4.0f;
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    const Guid y = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+    patch.SetValue(y, "Value", FloatValue(env, Value));
+    AddPatch(patches, PatchId(31), "Constant", patch);
+
+    SoundDocument document(env);
+    const Guid call = document.Add(
+        "Sound.Patch", CallRecord(env, PatchId(31), Empty(), Span<const PinSpec>(PassOutputs)));
+    OutputValue(document, call, "Y");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, &patches, diagnostics);
+    REQUIRE(compiled);
+    CHECK(diagnostics.items.IsEmpty());
+    CHECK(FirstSample(compiled.Value(), env.allocator) == Value);
+}
+
+// Patch 검사의 재귀는 자기 에셋에서 시작한다: 자기를 부르는 Patch를 검사하면 그 호출 노드 위치(접두
+// 없음)의 RecursivePatch 하나다.
+TEST(SoundGraphPatch_CheckSelfRecursion) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    const Guid call = patch.Add("Sound.Patch", CallRecord(env, SoundTestAssetId, Empty(), Empty()));
+    AddPatch(patches, SoundTestAssetId, "Self", patch);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    CHECK(!CheckPatch(patch, &patches, diagnostics));
+    CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::RecursivePatch) == 1);
+    CHECK(DiagnosedAt(diagnostics, SoundGraphDiagnosticCode::RecursivePatch, call,
+                      "The patch calls itself"));
+}
+
+// 공유 묶음(AU10f9b1): 같은 Patch "Rand"(Random Get → Y)를 부른 두 호출 노드의 출력 합 → 출력인
+// 문서를 컴파일해 공유 묶음 수를 센다. nested면 바깥이 Patch "A"·"B"를 부르고 둘이 저마다 Rand를
+// 부른다.
+namespace {
+
+uint32 SharedGroupsOf(int32 behavior, bool nested) noexcept {
+    SoundToolsEnv env;
+    if (!env.ready) {
+        platform::Fatal("Sound graph shared group test environment was not ready");
+    }
+
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument rand(env);
+    SoundArrayRandomProperties properties;
+    properties.sharedStateBehavior = behavior;
+    const Guid get = rand.Add("Sound.ArrayRandomGet.Float", env.Save(properties));
+    const Guid y = rand.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+    rand.Connect(get, "Value", y, "Value");
+    AddPatch(patches, PatchId(40), "Rand", rand);
+    const auto call = [&](SoundDocument& document, Guid patch) noexcept {
+        return document.Add("Sound.Patch",
+                            CallRecord(env, patch, Empty(), Span<const PinSpec>(PassOutputs)));
+    };
+
+    Guid first = PatchId(40);
+    Guid second = PatchId(40);
+    if (nested) {
+        SoundDocument outerA(env);
+        SoundDocument outerB(env);
+        SoundDocument* outers[] = {&outerA, &outerB};
+        for (SoundDocument* outer : outers) {
+            const Guid inner = call(*outer, PatchId(40));
+            const Guid out = outer->Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+            outer->Connect(inner, "Y", out, "Value");
+        }
+
+        AddPatch(patches, PatchId(41), "A", outerA);
+        AddPatch(patches, PatchId(42), "B", outerB);
+        first = PatchId(41);
+        second = PatchId(42);
+    }
+
+    SoundDocument document(env);
+    const Guid left = call(document, first);
+    const Guid right = call(document, second);
+    const Guid sum = document.Add("Sound.Add.Float");
+    document.Connect(left, "Y", sum, "A");
+    document.Connect(right, "Y", sum, "B");
+    OutputValue(document, sum, "Out");
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, &patches, diagnostics);
+    if (!compiled || CountRuntimeNodes(*compiled.Value(), "Sound.ArrayRandomGet") != 2) {
+        platform::Fatal("Sound graph shared group test document was not compiled");
+    }
+
+    return compiled.Value()->SharedGroupCount();
+}
+
+} // namespace
+
+// 공유 묶음 키(AU10f9b1 — 3.57.46절): 같은 Patch를 두 번 부르면 SameNode·SameNodeInComposition은
+// 한 칸, SameData는 노드마다다. 다른 Patch(A·B)에서 부른 같은 Patch는 SameNodeInComposition이면
+// 바깥 사슬이 달라 따로, SameNode면 같은 가장 안쪽 Patch라 같이다. 주 그래프의 Random Get 둘은 원래
+// 노드가 달라 따로다.
+TEST(SoundGraphPatch_SharedGroups) {
+    constexpr int32 SameNode = 0;
+    constexpr int32 Composition = 1;
+    constexpr int32 SameData = 2;
+    CHECK(SharedGroupsOf(SameNode, false) == 1);
+    CHECK(SharedGroupsOf(Composition, false) == 1);
+    CHECK(SharedGroupsOf(SameData, false) == 2);
+    CHECK(SharedGroupsOf(SameNode, true) == 1);
+    CHECK(SharedGroupsOf(Composition, true) == 2);
+    CHECK(SharedGroupsOf(SameData, true) == 2);
+
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    SoundArrayRandomProperties properties;
+    properties.sharedStateBehavior = SameNode;
+    const Guid left = document.Add("Sound.ArrayRandomGet.Float", env.Save(properties));
+    const Guid right = document.Add("Sound.ArrayRandomGet.Float", env.Save(properties));
+    const Guid sum = document.Add("Sound.Add.Float");
+    document.Connect(left, "Value", sum, "A");
+    document.Connect(right, "Value", sum, "B");
+    OutputValue(document, sum, "Out");
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, nullptr, diagnostics);
+    REQUIRE(compiled);
+    CHECK(compiled.Value()->SharedGroupCount() == 2);
 }
 
 } // namespace sound_graph_patch_compile_tests_file

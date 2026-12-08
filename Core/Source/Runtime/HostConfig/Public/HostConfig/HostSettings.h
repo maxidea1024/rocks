@@ -90,6 +90,20 @@ Result<void> CollectPlatformDeviceTraits(StringView platform,
 ROCKS_HOSTCONFIG_API Result<void> FindProjectFrom(StringView start, String& directory,
                                                   String& name) noexcept;
 
+// 호스트의 프로젝트 인자를 푼다(위로 올라가지 않는다 — 사람이 준 경로 그대로). argument가
+// `<이름>.rocksproject` 파일이면 그 폴더와 이름, 폴더면 그 폴더와 그 안 기술자 이름(여럿이면 이름
+// byte 순서로 첫 것)이다. directory는 구분자 '/'이고 끝 '/'가 없다(루트·드라이브 루트는 그대로).
+//
+// 사용 예(Rocks Strata 위치 인자 — Docs/Design/RocksStrata 22.4절 1):
+//   String directory(allocator), name(allocator);
+//   if (auto resolved = ResolveProjectArgument("D:/Games/Scene", directory, name); !resolved) { ...
+//   }
+//
+// 오류: 빈 인자 InvalidArgument, 기술자 파일·폴더가 없거나 폴더에 기술자가 없으면 NotFound, 파일
+// 시스템 오류(FileErrorCode), 할당 실패.
+ROCKS_HOSTCONFIG_API Result<void> ResolveProjectArgument(StringView argument, String& directory,
+                                                         String& name) noexcept;
+
 // 실행 파일 폴더부터 FindProjectFrom을 한다(게임·에디터 실행 파일). 오류: 실행 파일 경로를 얻지
 // 못하면 그 오류, 그 밖은 FindProjectFrom과 같다.
 Result<void> FindProjectDirectory(String& directory, String& name) noexcept;

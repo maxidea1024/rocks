@@ -17,10 +17,30 @@ constexpr bool PanelClosable = true;
 } // namespace
 
 PanelRegistry::PanelRegistry(Allocator& allocator, ui::DockManager& area,
-                             const TextContextSnapshot& context,
-                             PanelLabelFactory&& makeLabel) noexcept
+                             const TextContextSnapshot& context, PanelLabelFactory&& makeLabel,
+                             PanelServices services) noexcept
     : allocator_(allocator), area_(area), context_(context), makeLabel_(Move(makeLabel)),
-      entries_(allocator) {
+      services_(Move(services)), entries_(allocator), spawned_(allocator) {
+}
+
+PanelRegistry::Entry* PanelRegistry::Find(StringView id) noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == id) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+const PanelRegistry::Entry* PanelRegistry::Find(StringView id) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == id) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
 }
 
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
@@ -28,10 +48,8 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->id.View() == desc.id) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
-        }
+    if (Find(desc.id) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
@@ -61,69 +79,144 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     }
 
     entry.makeContent = Move(desc.makeContent);
-    if (auto stored = entries_.TryPushBack(Move(made.Value())); !stored) {
-        return stored;
+    // 이 id의 spawner가 이미 독 영역에 있으면(뺐다가 다시 등록) 그대로 쓴다.
+    const String* spawnedId = nullptr;
+    for (const UniquePtr<String>& spawned : spawned_) {
+        if (spawned->View() == desc.id) {
+            spawnedId = spawned.Get();
+            break;
+        }
     }
 
-    // 탭을 처음 열 때 머리 글자와 내용을 만든다(Entry는 UniquePtr라 주소가 바뀌지 않는다).
-    Entry* source = &entry;
-    PanelLabelFactory* labels = &makeLabel_;
-    auto registered = area_.RegisterSpawner(
-        entry.id.View(), entry.displayName.View(), PanelGroup, ui::DockRole::Panel, PanelListed,
-        PanelClosable,
-        ui::DockTabSpawner::CreateLambda(
-            [source, labels](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-                auto header = labels->IsBound()
-                                  ? labels->Execute(source->displayName.View(), ui::FontStyle{})
-                                  : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
-                auto content = source->makeContent.Execute(allocator);
-                if (!header || !content) {
-                    const ErrorCode error = !header ? header.Error() : content.Error();
-                    Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})",
-                               source->id.View(), ErrorCodeName(error));
-                    return Result<ui::DockTabViews>::Failure(error);
-                }
+    if (spawnedId == nullptr) {
+        auto text = UniquePtr<String>::TryMake(allocator_, allocator_);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
 
-                return Result<ui::DockTabViews>::Success(
-                    ui::DockTabViews{header.Value(), content.Value()});
-            }));
-    if (!registered) {
-        (void)entries_.TryPopBack();
-        return registered;
+        if (auto assigned = text.Value()->TryAssign(desc.id); !assigned) {
+            return assigned;
+        }
+
+        // spawner는 등록부 중계다(id로 항목을 찾는다 — 뺀 패널은 NotFound). 문자열은 UniquePtr라
+        // 주소가 바뀌지 않는다.
+        const String* id = text.Value().Get();
+        PanelRegistry* registry = this;
+        auto registered = area_.RegisterSpawner(
+            entry.id.View(), entry.displayName.View(), PanelGroup, ui::DockRole::Panel, PanelListed,
+            PanelClosable,
+            ui::DockTabSpawner::CreateLambda(
+                [registry, id](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+                    return registry->Spawn(id->View(), allocator);
+                }));
+        if (!registered) {
+            return registered;
+        }
+
+        if (auto stored = spawned_.TryPushBack(Move(text.Value())); !stored) {
+            // 독 영역은 이미 이 id를 안다 — 다음 등록이 spawner를 다시 올리려다 AlreadyExists가
+            // 된다(원인을 남긴다).
+            Log::Error(LogEditorFramework,
+                       "Panel '{Panel}' spawner could not be recorded ({Error}); registering it "
+                       "again fails",
+                       desc.id, ErrorCodeName(stored.Error()));
+            return stored;
+        }
     }
 
+    return entries_.TryPushBack(Move(made.Value()));
+}
+
+Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocator) noexcept {
+    Entry* entry = Find(id);
+    if (entry == nullptr) {
+        Log::Warning(LogEditorFramework, "Panel '{Panel}' is no longer registered", id);
+        return Result<ui::DockTabViews>::Failure(ErrorCode::NotFound);
+    }
+
+    auto header = makeLabel_.IsBound()
+                      ? makeLabel_.Execute(entry->displayName.View(), ui::FontStyle{})
+                      : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
+    const PanelContext context{.allocator = allocator,
+                               .shaper = services_.shaper,
+                               .texts = context_,
+                               .assets = services_.assets,
+                               .assetEvents = services_.assetEvents};
+    auto content = entry->makeContent.Execute(context);
+    if (!header || !content) {
+        const ErrorCode error = !header ? header.Error() : content.Error();
+        Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})", id,
+                   ErrorCodeName(error));
+        return Result<ui::DockTabViews>::Failure(error);
+    }
+
+    entry->content = WeakPtr<ui::Element>(content.Value());
+    return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
+}
+
+SharedPtr<ui::Element> PanelRegistry::Content(StringView id) const noexcept {
+    const Entry* entry = Find(id);
+    return entry != nullptr ? entry->content.Lock() : SharedPtr<ui::Element>();
+}
+
+Result<void> PanelRegistry::Unregister(StringView id) noexcept {
+    usize index = entries_.Size();
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        if (entries_[at]->id.View() == id) {
+            index = at;
+            break;
+        }
+    }
+
+    if (index == entries_.Size()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 띄운 패널은 등록이 그 창 영역으로 옮겨 가 주 영역 목록에 없다.
+    bool inMainArea = false;
+    for (usize at = 0; at < area_.RegisteredCount(); ++at) {
+        auto info = area_.TabInfo(at);
+        if (info && info.Value().id == id) {
+            inMainArea = true;
+            break;
+        }
+    }
+
+    if (!inMainArea) {
+        Log::Warning(LogEditorFramework,
+                     "Panel '{Panel}' is in a floating window and stays open until that window "
+                     "closes",
+                     id);
+    } else if (area_.IsOpen(id)) {
+        if (auto closed = area_.CloseTab(id); !closed) {
+            Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be closed ({Error})", id,
+                         ErrorCodeName(closed.Error()));
+        }
+    }
+
+    (void)entries_.TryRemoveAt(index);
     return Result<void>::Success();
 }
 
 Result<void> PanelRegistry::Open(StringView id) noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->id.View() == id) {
-            return area_.OpenTab(id);
-        }
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<void>::Failure(ErrorCode::NotFound);
+    return area_.OpenTab(id);
 }
 
 Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockSide side,
                                  float share) noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->id.View() == id) {
-            return area_.Dock(id, relativeTo, side, share);
-        }
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<void>::Failure(ErrorCode::NotFound);
+    return area_.Dock(id, relativeTo, side, share);
 }
 
 bool PanelRegistry::IsOpen(StringView id) const noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->id.View() == id) {
-            return area_.IsOpen(id);
-        }
-    }
-
-    return false;
+    return Find(id) != nullptr && area_.IsOpen(id);
 }
 
 void PanelRegistry::CloseOwner(StringView owner) noexcept {

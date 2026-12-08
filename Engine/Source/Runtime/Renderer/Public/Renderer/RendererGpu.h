@@ -385,6 +385,9 @@ private:
         GraphTexture irradiance;
         GraphTexture preintegratedGf;
         ConstantBlock* constants = nullptr;
+        // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
+        // irradiance는 검은 자원이고, 마지막 face가 필터 결과로 바꾼 뒤 null로 둔다).
+        GraphTexture sceneCapture;
     };
 
     // 장면 sky light를 준비한다: 필요하면 capture하고(장면 대기 LUT를 먼저 만들어 luts에 둔다)
@@ -423,9 +426,18 @@ private:
                                           GraphTexture sceneDepth, ReflectionArrayFrame& array,
                                           GraphTexture& scratch) noexcept;
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
-                                 RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
-                                 Array<RenderHandle>& retired, SkyAtmosphereSceneLuts& luts,
-                                 bool& lutsReady, SkyLightGraphResources& out) noexcept;
+                                 RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
+                                 SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                 SkyAtmosphereSceneLuts& luts, bool& lutsReady,
+                                 SkyLightGraphResources& out) noexcept;
+    // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
+    // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
+    Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
+                                        const SharedConstantBindings& bindings,
+                                        const RenderViewResult& view, GraphTexture sceneColor,
+                                        GraphTexture sceneDepth, SceneBuffers& buffers,
+                                        Array<RenderHandle>& retired,
+                                        SkyLightGraphResources& sky) noexcept;
 
     // HZB 생성 파이프라인이다(첫 AddScenePasses가 장치 형식 능력으로 형식을 고른다 — 22.9.1절).
     struct HzbPipeline {
@@ -588,6 +600,9 @@ private:
     SkyLightShaders skyLight_;
     // 머티리얼 pass 없이 반사 capture를 찍지 못함을 알렸는가(Error 한 번)다.
     bool captureWithoutMaterialsReported_ = false;
+    // 장면 색이 없어 sky light 장면 capture를 찍지 못함을 알렸는가(Error 한 번 — project 설정은
+    // 렌더러 수명 동안 같으므로 그 뒤로 다시 찍기를 청하지 않는다, 30.3절 RS7b5c2)다.
+    bool skySceneCaptureUnrenderable_ = false;
     // Ready가 아님을 알린 지정 sky cube(그 handle에 Warning 한 번 — capture가 성공하면 지운다)와
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;

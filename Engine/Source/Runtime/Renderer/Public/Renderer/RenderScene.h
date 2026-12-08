@@ -40,6 +40,19 @@ namespace rocks::render {
 
 class RenderMeshTable;
 
+// 장면 capture sky light(실시간이 아닌 CapturedScene — Docs/Design/Renderer 30.3절 RS7b5c2)를
+// 마지막으로 찍게 한 값이다. Renderer가 다시 찍을지 정하는 데 쓴다(captured가 거짓이면 다음 준비된
+// 프레임에 찍는다).
+struct SkySceneCaptureState {
+    bool captured = false;
+    RenderSkyLightDesc desc;
+    uint32 resolution = 0;
+    // 장면 준비 전이라 찍기를 미뤘음(Info)과 문턱을 근평면으로 올렸음(Warning)을
+    // 알렸는가다(장면마다 한 번 — 미루기가 끝나거나 문턱이 다시 커지면 지운다).
+    bool deferredReported = false;
+    bool nearClampReported = false;
+};
+
 class ROCKS_RENDERER_API RenderScene {
 public:
     RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
@@ -223,6 +236,15 @@ public:
         return captures_;
     }
 
+    // 장면 capture sky light의 계획 값이다(30.3절 RS7b5c2 — Renderer가 쓴다).
+    SkySceneCaptureState& SkySceneCapture() noexcept {
+        return skySceneCapture_;
+    }
+
+    const SkySceneCaptureState& SkySceneCapture() const noexcept {
+        return skySceneCapture_;
+    }
+
     // 지금까지 그리기 항목 키를 다시 만든 행 수다(캐시 관찰 — 시험).
     uint64 DrawItemRebuilds() const noexcept {
         return drawItemRebuilds_;
@@ -279,6 +301,7 @@ private:
     Array<uint32> movedLastFrame_;
     RenderLightTable lights_;
     ReflectionCaptureTable captures_;
+    SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 applyCount_ = 0;

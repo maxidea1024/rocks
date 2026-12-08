@@ -1020,6 +1020,8 @@ render::RenderSkyAtmosphereDesc SceneEAtmosphere() noexcept {
 // 열째 프레임의 sky light다(30.2절 RS7a2): 대기·안개 없이(위 반구 검정) 아래 반구 단색만
 // capture하는 알려진 환경이다(real-time 아님 — 노출 1, 작은 cube).
 constexpr uint32 SceneESkyLightResolution = 32;
+// 장면 capture sky(30.3절 RS7b5c2)의 줄인 문턱이다(벽 400 cm보다 가깝다 — 벽이 찍힌다).
+constexpr double SkyLightNearThreshold = 20.0;
 // 장면 E 반사 capture(30.3절 RS7b3)다: 벽·cube 앞 sphere(반경 250 — 벽에 fade 띠)와 겹치는 회전
 // box(yaw 20°, 비균일 scale, 전환 60 cm, offset). 반경 오름차순이라 sphere가 위다.
 constexpr double SceneEBoxCaptureYawDegrees = 20.0;
@@ -1109,7 +1111,7 @@ struct SceneRun {
           skyLightCube(allocator), skyLightIrradiance(allocator), sceneECaptureArray(allocator),
           captureViewColor(allocator), captureFaces(allocator), skyFoggedLit(allocator),
           skyFoggedDeferredLit(allocator), skyTranslucentLit(allocator),
-          skyTranslucentDeferredLit(allocator) {
+          skyTranslucentDeferredLit(allocator), skyNearCube(allocator) {
     }
 
     render::RenderView view;
@@ -1182,6 +1184,11 @@ struct SceneRun {
     Array<uint8> skyFoggedDeferredLit;
     Array<uint8> skyTranslucentLit;
     Array<uint8> skyTranslucentDeferredLit;
+    // 문턱을 줄인 프레임의 장면 capture sky cube mip 0(30.3절 RS7b5c2 — 문턱 밖 메시가 찍힌다)과 그
+    // 프레임이 sky face view를 가졌는가다.
+    Array<uint8> skyNearCube;
+    uint32 skyNearCubeSize = 0;
+    bool skyNearViews = false;
     render::HeightFogConstants skyFogConstants[2];
     bool skyFogViews = false;
     uint32 skyTranslucentBatches[2] = {};
@@ -1548,7 +1555,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 찍는 프레임에만 있고 장면 그림자 atlas를 나눠 써 그 프레임 packet view 그림자가 강등될 수
     // 있다 — 대조는 다음 프레임이다.
     const uint64 skyLightSettledFrame = skyLightFrame + 1;
-    const uint64 skyLightTranslucentFrame = skyLightSettledFrame + 1;
+    // 다음 프레임은 장면 E sky light의 문턱을 줄여(30.3절 RS7b5c2) 장면 capture가 문턱 밖 메시를
+    // 찍게 하고 cube를 읽는다. 그다음 프레임은 되돌린다(같은 값으로 sky와 장면 E 반사 capture를
+    // 다시 찍는다 — 투명 판을 되돌리기 전이라 끝의 readback과 셰이딩 대조는 그대로다).
+    const uint64 skyNearFrame = skyLightSettledFrame + 1;
+    const uint64 skyNearRestoreFrame = skyNearFrame + 1;
+    const uint64 skyLightTranslucentFrame = skyNearRestoreFrame + 1;
     // 열두째 프레임은 장면 B에 반사 capture 하나(카메라 위치 — 30.3절 RS7b2)를 더한다. 그 프레임에
     // 찍고 장면 B view 색과 방향으로 대조한다.
     const uint64 reflectionCaptureFrame = skyLightTranslucentFrame + 1;
@@ -1584,6 +1596,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // RenderBase 경로는 흰 텍스처 대체가 없어야 한다(Device.h — 선언하지 않은 자원 읽기).
     const uint64 nullBindingsBefore = device.NullTextureBindings();
+    render::RenderSkyLightDesc sceneENearSky = sceneESkyLight;
+    sceneENearSky.skyDistanceThreshold = SkyLightNearThreshold;
     for (uint64 frame = FirstFrame; frame <= reflectionCaptureGrowFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
@@ -1643,6 +1657,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.reflectionCaptureAdds = sceneECaptureAdds;
         } else if (frame == skyLightTranslucentFrame) {
             packetE.changes.adds = readdsSkyLight;
+        } else if (frame == skyNearFrame || frame == skyNearRestoreFrame) {
+            packetE.changes.skyLightChanged = true;
+            packetE.changes.skyLight = frame == skyNearFrame ? sceneENearSky : sceneESkyLight;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1836,6 +1853,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 }
             }
 
+            if (ok && frame == skyNearFrame) {
+                out.skyNearViews = renderer.SkyLight().captureViews;
+            }
+
             if (ok && frame == skyLightTranslucentFrame) {
                 skyLightTranslucentBatches = PacketViewCount(renderer) == 2 &&
                                              !renderer.Views()[0].translucentBatches.IsEmpty() &&
@@ -1899,6 +1920,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the frame");
+        if (ok && frame == skyNearFrame) {
+            // 문턱을 줄여 찍은 sky cube의 mip 0이다(되돌리는 다음 프레임이 놓기 전에 읽는다).
+            const render::RendererGpu::SkyLightHandles nearHandles = gpu.LatestSkyLight(idE);
+            auto nearCube = handles.Texture(nearHandles.cube);
+            const usize bytes = usize{render::CubeFaceCount} * nearHandles.size * nearHandles.size *
+                                4 * sizeof(uint16);
+            out.skyNearCubeSize = nearHandles.size;
+            if (!nearCube || nearHandles.size == 0 || !out.skyNearCube.TryResize(bytes) ||
+                !device.ReadTexture(nearCube.Value(), 0, 0, out.skyNearCube.View()).IsOk()) {
+                out.skyNearCube.Clear();
+            }
+        }
+
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
         }
@@ -3599,6 +3633,16 @@ constexpr double SkyLightFaceTieWidth = 1.0e-3;
 // 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지
 // 않게)이다.
 constexpr double SkyLightMinimumChangedRatio = 0.5;
+// 장면 capture sky(30.3절 RS7b5c2) 시험 값이다: 위 반구로 보는 texel 방향 z 하한, 단색과 대조하는
+// 아래 반구 z 상한(지평선에서 먼 texel — 필터 번짐 제외), 위 반구가 넘으면 안 되는 밝기(아래 색
+// 최대 채널 대비 — 필터가 섞는 몫은 1% 미만, 직접광 받은 메시는 그보다 훨씬 밝다), 아래 반구 단색
+// 대조 허용(상대), 메시가 찍혔다고 보는 texel 변화(절대)와 그런 위 반구 texel 비율이다.
+constexpr double SkySceneCaptureUpperZ = 0.2;
+constexpr double SkySceneCaptureLowerZ = 0.7;
+constexpr double SkySceneCaptureLeakRatio = 0.05;
+constexpr double SkySceneCaptureLowerTolerance = 0.05;
+constexpr double SkySceneCaptureMeshChange = 0.01;
+constexpr double SkySceneCaptureMinimumMeshRatio = 0.02;
 // 반사 capture 시험(30.3절 RS7b2)의 view 픽셀 이웃이 균일하다고 보는
 // 허용(장면 색 RGBA16Float), 대조 허용(상대·절대 — half 반올림 두 번), +X face에서 대조해야 하는
 // 최소 texel 비율(공허한 통과 방지)이다.
@@ -3898,6 +3942,129 @@ void CheckReflectionCapture(const char* label, const SceneRun& run) noexcept {
     Check(behind, "the reflection capture -X face (behind the camera) is black with alpha one");
     Check(run.captureCubes == 2,
           "the cube array grows for the second capture (slot 0 is copied — compared above)");
+}
+
+// 장면 capture sky cube mip 0의 위·아래 반구 texel을 센다(30.3절 RS7b5c2). 셰이딩이 읽는 convolved
+// cube라 mip 0도 GGX 필터(작은 cube에서 roughness 약 0.18)가 거친 mip 표본을 섞어 반구 사이로 조금
+// 샌다 — 정확한 0·단색 대신 비율로 본다. reference가 있으면 위 반구에서 그와 뚜렷이 다른 texel을
+// 센다.
+struct SkyHemisphereCounts {
+    uint32 upper = 0;
+    double upperBrightest = 0.0;
+    uint32 upperChanged = 0;
+    uint32 lower = 0;
+    uint32 lowerMismatch = 0;
+    // 첫 어긋난 아래 반구 texel의 face·방향·색이다(실패 진단).
+    uint32 sampleFace = 0;
+    Vec3d sampleDirection;
+    Vec3d sampleColor;
+    bool sampled = false;
+};
+
+Vec3d SkyCubeTexel(const uint8* texels, uint32 size, uint32 face, uint32 x, uint32 y) noexcept {
+    uint16 halves[4];
+    platform::MemoryCopy(halves, texels + ((usize{face} * size + y) * size + x) * sizeof(halves),
+                         sizeof(halves));
+    return Vec3d(platform::PlatformMath::HalfToFloat(halves[0]),
+                 platform::PlatformMath::HalfToFloat(halves[1]),
+                 platform::PlatformMath::HalfToFloat(halves[2]));
+}
+
+double LargestChannel(const Vec3d& value) noexcept {
+    return math::Max(math::Abs(value.x), math::Max(math::Abs(value.y), math::Abs(value.z)));
+}
+
+SkyHemisphereCounts CountSkyHemispheres(const uint8* texels, const uint8* reference, uint32 size,
+                                        const Vec3d& lowerColor) noexcept {
+    SkyHemisphereCounts counts;
+    for (uint32 face = 0; face < render::CubeFaceCount; ++face) {
+        for (uint32 y = 0; y < size; ++y) {
+            for (uint32 x = 0; x < size; ++x) {
+                const Vec2d scaledUv((x + 0.5) / size * 2.0 - 1.0, (y + 0.5) / size * 2.0 - 1.0);
+                const Vec3d direction =
+                    render::CubemapVector(scaledUv, face).TryNormalize().Value();
+                const Vec3d color = SkyCubeTexel(texels, size, face, x, y);
+                if (direction.z > SkySceneCaptureUpperZ) {
+                    ++counts.upper;
+                    counts.upperBrightest = math::Max(counts.upperBrightest, LargestChannel(color));
+                    if (reference != nullptr) {
+                        const Vec3d before = SkyCubeTexel(reference, size, face, x, y);
+                        counts.upperChanged +=
+                            LargestChannel(color - before) > SkySceneCaptureMeshChange ? 1u : 0u;
+                    }
+                } else if (direction.z < -SkySceneCaptureLowerZ) {
+                    ++counts.lower;
+                    const bool mismatch =
+                        LargestChannel(color - lowerColor) >
+                        SkySceneCaptureLowerTolerance * LargestChannel(lowerColor);
+                    counts.lowerMismatch += mismatch ? 1u : 0u;
+                    if (mismatch && !counts.sampled) {
+                        counts.sampled = true;
+                        counts.sampleFace = face;
+                        counts.sampleDirection = direction;
+                        counts.sampleColor = color;
+                    }
+                }
+            }
+        }
+    }
+
+    return counts;
+}
+
+void PrintSkyHemispheres(const char* what, const SkyHemisphereCounts& counts) noexcept {
+    printf("    %s: upper %u (brightest %.5f, changed %u), lower %u (mismatch %u)", what,
+           counts.upper, counts.upperBrightest, counts.upperChanged, counts.lower,
+           counts.lowerMismatch);
+    if (counts.sampled) {
+        printf(", first face %u dir (%.3f, %.3f, %.3f) color (%.5f, %.5f, %.5f)", counts.sampleFace,
+               counts.sampleDirection.x, counts.sampleDirection.y, counts.sampleDirection.z,
+               counts.sampleColor.x, counts.sampleColor.y, counts.sampleColor.z);
+    }
+
+    printf("\n");
+}
+
+void CheckSkySceneCapture(const SceneRun& run) noexcept {
+    // 기본 문턱(1500 m)은 장면 메시가 모두 near 안이라 찍히지 않는다: 위 반구는 하늘(대기 없음 —
+    // 0에 필터가 섞은 아래 반구 몫만), 아래 반구는 단색(비율 1)이다. 메시가 찍혔다면 위 반구에
+    // 직접광 받은 면(0.1 이상)이 있다.
+    const Vec3d lowerColor = SceneESkyLight().lowerHemisphereColor;
+    const bool ready = !run.skyLightCube.IsEmpty() && run.skyLightCubeSize != 0;
+    Check(ready, "the scene E sky light scene capture reads back");
+    if (!ready) {
+        return;
+    }
+
+    const SkyHemisphereCounts counts =
+        CountSkyHemispheres(run.skyLightCube.Data(), nullptr, run.skyLightCubeSize, lowerColor);
+    const bool upperDark =
+        counts.upper > 0 &&
+        counts.upperBrightest < SkySceneCaptureLeakRatio * LargestChannel(lowerColor);
+    Check(upperDark, "the sky light scene capture leaves out meshes inside the distance threshold");
+    const bool lowerCovered = counts.lower > 0 && counts.lowerMismatch == 0;
+    Check(lowerCovered, "the sky light scene capture covers the lower hemisphere with its color");
+    if (!upperDark || !lowerCovered) {
+        PrintSkyHemispheres("default threshold sky cube", counts);
+    }
+
+    // 줄인 문턱(20 cm)은 벽(400 cm)이 찍힌다: 같은 필터를 거친 기본 cube와 위 반구가 뚜렷이 다르다.
+    const bool nearReady = run.skyNearViews && !run.skyNearCube.IsEmpty() &&
+                           run.skyNearCubeSize == run.skyLightCubeSize;
+    Check(nearReady, "the sky light recaptures with a smaller distance threshold");
+    if (!nearReady) {
+        return;
+    }
+
+    const SkyHemisphereCounts near = CountSkyHemispheres(
+        run.skyNearCube.Data(), run.skyLightCube.Data(), run.skyNearCubeSize, lowerColor);
+    const bool meshes =
+        near.upper > 0 && near.upperChanged >= near.upper * SkySceneCaptureMinimumMeshRatio;
+    Check(meshes, "the sky light scene capture contains meshes beyond the distance threshold");
+    Check(near.lowerMismatch == 0, "the lower hemisphere stays covered when meshes are captured");
+    if (!meshes || near.lowerMismatch != 0) {
+        PrintSkyHemispheres("near threshold sky cube", near);
+    }
 }
 
 void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
@@ -4214,6 +4381,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckDistortion(label, run, allocator);
     CheckSkyAtmosphere(label, run, allocator);
     CheckSkyLight(label, run, allocator);
+    CheckSkySceneCapture(run);
     CheckReflectionCapture(label, run);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).

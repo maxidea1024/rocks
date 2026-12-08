@@ -46,6 +46,10 @@ struct SoundGraphProgramAccess {
         return program.beatClocks_;
     }
 
+    static uint32& SharedGroupCount(SoundGraphProgram& program) noexcept {
+        return program.sharedGroupCount_;
+    }
+
     static Array<SoundGraphClip>& Clips(SoundGraphProgram& program) noexcept {
         return program.clips_;
     }
@@ -381,6 +385,7 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
         writer.WriteU32LE(node.inputCount);
         writer.WriteU32LE(node.outputCount);
         writer.WriteU32LE(node.sourceNode);
+        writer.WriteU32LE(node.sharedGroup);
     }
 
     for (const SoundGraphConstant& constant : program.Constants()) {
@@ -588,6 +593,8 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         }
     }
 
+    // 공유 묶음 번호 정규형 검사(3.57.46절 f9b1): 묶음마다 첫 노드다.
+    Array<uint32> sharedFirsts(allocator);
     for (SoundGraphNodeRecord& node : nodes) {
         StringView id;
         if (!ReadProgramText(reader, id)) {
@@ -608,6 +615,7 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         node.inputCount = reader.ReadU32LE();
         node.outputCount = reader.ReadU32LE();
         node.sourceNode = reader.ReadU32LE();
+        node.sharedGroup = reader.ReadU32LE();
         if (reader.Failed()) {
             return Read::Failure(ErrorCode::CorruptData);
         }
@@ -633,7 +641,28 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
                 return Read::Failure(ErrorCode::CorruptData);
             }
         }
+
+        // 공유 칸 없는 종류는 묶음 없음, 있는 종류는 처음 나올 때 차례 번호이고 같은 번호는 같은
+        // 종류·설정이다.
+        const bool shared = node.type->sharedBytes != nullptr;
+        const auto position = static_cast<usize>(&node - nodes.Data());
+        if (!shared) {
+            if (node.sharedGroup != NoSoundSlot) {
+                return Read::Failure(ErrorCode::CorruptData);
+            }
+        } else if (node.sharedGroup == sharedFirsts.Size()) {
+            if (!sharedFirsts.TryPushBack(static_cast<uint32>(position))) {
+                return Read::Failure(ErrorCode::OutOfMemory);
+            }
+        } else if (node.sharedGroup > sharedFirsts.Size() ||
+                   nodes[sharedFirsts[node.sharedGroup]].type != node.type ||
+                   !SameSoundNodeSettings(nodes[sharedFirsts[node.sharedGroup]].settings,
+                                          node.settings)) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
     }
+
+    SoundGraphProgramAccess::SharedGroupCount(program) = static_cast<uint32>(sharedFirsts.Size());
 
     for (SoundGraphConstant& constant : constants) {
         constant.slot = reader.ReadU32LE();

@@ -47,14 +47,32 @@ const TableItem& ExpanderArrow::Item() const noexcept {
     return item_;
 }
 
-Result<void> ExpanderArrow::SetIndentAmount(float indent) noexcept {
-    if (!math::IsFinite(indent) || indent < 0) {
+Result<void> ExpanderArrow::SetIndentAmount(Optional<float> indent) noexcept {
+    if (indent && (!math::IsFinite(*indent) || *indent < 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    indent_ = indent;
-    InvalidateLayout();
+    indentExplicit_ = static_cast<bool>(indent);
+    const float value = indent ? *indent : FindMetric(ExpanderArrowIndentMetric);
+    if (value != indent_) {
+        indent_ = value;
+        InvalidateLayout();
+    }
+
     return Result<void>::Success();
+}
+
+void ExpanderArrow::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (indentExplicit_) {
+        return;
+    }
+
+    const float indent = host.Metric(ExpanderArrowIndentMetric);
+    if (indent != indent_) {
+        indent_ = indent;
+        InvalidateLayout();
+    }
 }
 
 float ExpanderArrow::IndentAmount() const noexcept {

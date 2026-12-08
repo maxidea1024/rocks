@@ -535,8 +535,33 @@ TEST(UiFramework_NotificationSpacingFollowsTheme) {
                         NotificationBench::Bounds(*note.ButtonAt(0)).min.x,
                     box.max.x};
     };
+    // 세로 값: 바탕 위 → 글자, 보조 글자 아래 → 단추 줄, 바탕 아래 끝이다.
+    const auto measureRows = [&]() noexcept {
+        const Box2<float> box = NotificationBench::Bounds(note);
+        return Vec3{NotificationBench::Bounds(*note.TextElement()).min.y - box.min.y,
+                    NotificationBench::Bounds(*note.ButtonAt(0)).min.y -
+                        NotificationBench::Bounds(*note.SubTextLabel()).max.y,
+                    box.max.y};
+    };
+    // 그린 바탕 상자 중 반경이 radius인 것이 있는지 본다.
+    const auto paintsRadius = [&](float radius) noexcept {
+        auto cache = bench.app.UpdatePaintCache(Geometry::Root(bench.area, {}), 1);
+        if (!cache) {
+            return false;
+        }
+
+        for (const PaintBox& box : cache.Value()->List().Boxes()) {
+            if (box.roundedBox && box.cornerRadius == Vec4(radius, radius, radius, radius)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     const Vec4 before = measure();
+    const Vec3 rowsBefore = measureRows();
     CHECK(NearlyEqual(before.w, 800 - NotificationListRightOffset) && before.z > 0);
+    CHECK(paintsRadius(NotificationCornerRadius));
     CHECK(note.CopyButton()->GetStyle() == SimpleButtonStyle());
     const Vec4 padding = DefaultMetricValue(NotificationPaddingMetric);
     REQUIRE(core->Set<Vec4>(NotificationPaddingMetric.name,
@@ -546,8 +571,20 @@ TEST(UiFramework_NotificationSpacingFollowsTheme) {
     REQUIRE(core->Set<float>(NotificationButtonGapMetric.name,
                              DefaultMetricValue(NotificationButtonGapMetric) + 2));
     REQUIRE(core->Set<float>(NotificationListRightOffsetMetric.name, 25.0f));
+    REQUIRE(core->Set<float>(NotificationRowBottomPaddingMetric.name,
+                             DefaultMetricValue(NotificationRowBottomPaddingMetric) + 1));
+    REQUIRE(core->Set<float>(NotificationButtonRowGapMetric.name, NotificationButtonRowGap + 2));
+    REQUIRE(core->Set<float>(NotificationListBottomOffsetMetric.name,
+                             NotificationListBottomOffset + 10));
+    REQUIRE(core->Set<float>(NotificationCornerRadiusMetric.name, 9.0f));
     REQUIRE(bench.Frame(0));
     const Vec4 after = measure();
+    const Vec3 rowsAfter = measureRows();
+    // 바탕 위 여백 +1, 보조 글자 아래 여백 +1·단추 줄 앞 간격 +2, 목록 아래 띄움 +10이다.
+    CHECK(NearlyEqual(rowsAfter.x, rowsBefore.x + 1));
+    CHECK(NearlyEqual(rowsAfter.y, rowsBefore.y + 3));
+    CHECK(NearlyEqual(rowsAfter.z, rowsBefore.z - 10));
+    CHECK(paintsRadius(9.0f));
     // 글자 칸 = 바탕 왼쪽 여백 + 아이콘 칸 + 칸 간격이라 +4 +3이다.
     CHECK(NearlyEqual(after.x, before.x + 7));
     CHECK(NearlyEqual(after.y, before.y + 2));

@@ -11,6 +11,8 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Serialization/Archive.h>
+#include <Serialization/Record.h>
 #include <Platform/Fatal.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <PrefabEditor/PrefabOverrideCollect.h>
@@ -71,6 +73,16 @@ bool BytesLess(Span<const uint8> left, Span<const uint8> right) noexcept {
     return left.Size() < right.Size();
 }
 
+bool AllZero(Span<const uint8> payload) noexcept {
+    for (const uint8 byte : payload) {
+        if (byte != 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return !BytesLess(left, right) && !BytesLess(right, left);
 }
@@ -105,8 +117,8 @@ public:
           alive_(allocator), expected_(allocator), numbers_(allocator), entities_(allocator),
           topRoots_(allocator), instanceIndex_(allocator), bodyIndex_(allocator),
           baseIndex_(allocator), explicitUsed_(allocator), nodeGuids_(allocator),
-          excluded_(allocator), addedHandles_(allocator), addedLeases_(allocator),
-          addedRootComponents_(allocator), removedArchetype_(allocator) {
+          removedActors_(allocator), excluded_(allocator), addedHandles_(allocator),
+          addedLeases_(allocator), addedRootComponents_(allocator), removedArchetype_(allocator) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
         relativeTransformField_ =
@@ -137,6 +149,12 @@ private:
     Result<void> CollectAddedRecord(usize index, AssetDiagnosticCode& code) noexcept;
     Result<void> CollectNode(usize node, AssetDiagnosticCode& code) noexcept;
     Result<void> CompareUnit(Span<const Guid> unit) noexcept;
+    // 원형 값이 지운 노드를 가리키고 인스턴스 값이 null·빈 값인지다(PF5 14.3절 — 되돌리기가 쓰는
+    // 값과 같다고 본다). 단일 참조(강한·weak — 번호)와 SoftEntityId(지운 Actor 노드의 NodeGuid)만
+    // 본다(참조 원소 컨테이너는 되돌리기도 다루지 않는다).
+    Result<bool> RemovedTargetCleared(Span<const Guid> unit, const FieldSchema& top,
+                                      const RecordUnit& archetype,
+                                      const RecordUnit& instance) noexcept;
     Result<void> CompareKeys(Span<const Guid> unit, const FieldSchema& field,
                              const RecordUnit& instance, const RecordUnit* archetype) noexcept;
     Result<void> CompareEvents() noexcept;
@@ -216,6 +234,8 @@ private:
     usize keysStart_ = 0;
     // 주소 표의 NodeGuid다(겹침 검사).
     HashSet<Guid> nodeGuids_;
+    // 지운 원형 Actor 노드의 NodeGuid다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
+    HashSet<Guid> removedActors_;
     // 모으지 않는 객체(지운 원형 노드·저장 불가·파괴 요청·원형 노드 아래 선언 subobject — 자손도
     // 뺀다)다.
     HashSet<ObjectHandle> excluded_;
@@ -242,6 +262,13 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
 
     if (auto checked = CheckNodes(code); !checked) {
         return checked;
+    }
+
+    for (usize node = 0; node < table_.Size(); ++node) {
+        if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
+            !removedActors_.Add(archetype_.NodeInfo()[node].node)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
     if (auto removed = CollectRemoved(code); !removed) {
@@ -1312,11 +1339,88 @@ Result<void> Collector::CompareUnit(Span<const Guid> unit) noexcept {
         return forced ? AddValue(unit, instance) : Result<void>::Success();
     }
 
+    if (known && archetype.wireType == instance.wireType) {
+        auto cleared = RemovedTargetCleared(unit, field, archetype, instance);
+        if (!cleared) {
+            return Result<void>::Failure(cleared.Error());
+        }
+
+        if (cleared.Value()) {
+            return forced ? AddValue(unit, instance) : Result<void>::Success();
+        }
+    }
+
     if (keyed && (!known || archetype.wireType == instance.wireType)) {
         return CompareKeys(unit, field, instance, known ? &archetype : nullptr);
     }
 
     return AddValue(unit, instance);
+}
+
+Result<bool> Collector::RemovedTargetCleared(Span<const Guid> unit, const FieldSchema& top,
+                                             const RecordUnit& archetype,
+                                             const RecordUnit& instance) noexcept {
+    // SoftEntityId 멤버(entity — wire Guid): 원형 값이 지운 Actor 노드의 NodeGuid이고 인스턴스가
+    // 빈 Guid면 같다(spawn·되돌리기가 지운 Actor를 빈 값으로 쓴다).
+    if (unit.Size() > 1 && unit[unit.Size() - 1] == softEntityField_ &&
+        archetype.wireType == static_cast<uint32>(WireType::Guid)) {
+        if (removedActors_.IsEmpty() || instance.payload.Size() != sizeof(Guid) ||
+            !AllZero(instance.payload)) {
+            return Result<bool>::Success(false);
+        }
+
+        auto reader = ArchiveReader::Create(archetype.payload);
+        if (!reader) {
+            return Result<bool>::Failure(reader.Error());
+        }
+
+        auto guid = reader.Value().ReadGuid();
+        if (!guid) {
+            return Result<bool>::Failure(guid.Error());
+        }
+
+        return Result<bool>::Success(removedActors_.Contains(guid.Value()));
+    }
+
+    if (archetype.wireType != static_cast<uint32>(WireType::U32)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 단위 끝 필드(struct 멤버 단계는 그 struct 타입 표)가 단일 참조인지 본다.
+    const FieldSchema* leaf = &top;
+    TypeLease holder;
+    for (usize step = 1; step < unit.Size(); ++step) {
+        if (leaf->value.kind != ValueKind::Struct) {
+            return Result<bool>::Success(false);
+        }
+
+        auto lease = registry_.AcquireRegisteredType(access_, leaf->value.type);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        holder = Move(lease.Value());
+        leaf = FindField(holder.Schema(), unit[step]);
+        if (leaf == nullptr) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    const bool reference = leaf->kind == FieldKind::ObjectReference ||
+                           leaf->value.kind == ValueKind::ObjectReference ||
+                           leaf->value.kind == ValueKind::WeakObjectReference;
+    if (!reference) {
+        return Result<bool>::Success(false);
+    }
+
+    auto before = prefab_editor_detail::ReadReferenceNumber(archetype.payload);
+    auto now = prefab_editor_detail::ReadReferenceNumber(instance.payload);
+    if (!before || !now || now.Value() != 0 || before.Value() == 0 ||
+        before.Value() > table_.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(alive_[before.Value() - 1] == 0);
 }
 
 Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& field,

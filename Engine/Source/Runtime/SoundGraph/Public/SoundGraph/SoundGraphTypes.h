@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Platform/Memory.h>
 
 // SoundGraph 값 타입과 노드 종류 표다(Docs/Design/AudioSystem 3.57.3·3.57.9절 — UE MetaSound
 // 데이터 타입·FTrigger·노드 등록 대응).
@@ -368,6 +369,19 @@ struct SoundNodeSettings {
     int32 ints[SoundNodeSettingCount] = {};
     float floats[SoundNodeSettingCount] = {};
 };
+
+// 두 설정이 같은가(float는 bit 비교 — 공유 묶음·형식 읽기 검사, 3.57.46절 f9b1).
+inline bool SameSoundNodeSettings(const SoundNodeSettings& left,
+                                  const SoundNodeSettings& right) noexcept {
+    bool same = true;
+    for (uint32 index = 0; index < SoundNodeSettingCount; ++index) {
+        same = same && left.ints[index] == right.ints[index] &&
+               platform::BitCast<uint32>(left.floats[index]) ==
+                   platform::BitCast<uint32>(right.floats[index]);
+    }
+
+    return same;
+}
 
 // 핀 설명이다(이름은 노드 안에서 유일 — 정적 수명 문자열).
 struct SoundPinDesc {

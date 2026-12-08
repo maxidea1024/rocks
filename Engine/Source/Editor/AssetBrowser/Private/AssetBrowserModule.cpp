@@ -1,0 +1,97 @@
+#include "AssetBrowserLog.h"
+#include "Views/AssetBrowserPanel.h"
+
+#include <AssetBrowser/AssetBrowserIds.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Module/ModuleEntry.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorShellApi/EditorShell.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <ModuleLoader/ModuleStartContext.h>
+
+// AssetBrowser 모듈의 수명 객체다(Docs/Design/RocksStrata 22장 STD46): Startup이 셸 확장 등록부에
+// Asset Browser 패널을 등록하고(Output Log 탭 묶음 — 22.4절 5) Shutdown이 토큰을 놓는다.
+namespace rocks::editor {
+
+namespace {
+
+// 패널 표시 이름이다(지역화 문구 — 이 모듈 namespace).
+constexpr LocalizedTextDesc AssetBrowserName{"Strata.AssetBrowser", "Panel.Name", "Asset Browser"};
+// 기본 배치에서 붙는 패널이다(Output Log와 같은 탭 묶음 — UE 기본 배치처럼 아래 탭).
+constexpr StringView OutputLogPanelId = "OutputLog";
+
+Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context) noexcept {
+    if (context.assets == nullptr || context.assetEvents == nullptr || !context.shaper) {
+        Log::Error(LogAssetBrowser,
+                   "The Asset Browser panel needs the shell asset session, asset events and text "
+                   "shaper");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto panel =
+        SharedPtr<AssetBrowserPanel>::TryMake(context.allocator, context.allocator, *context.assets,
+                                              *context.assetEvents, context.shaper);
+    if (!panel) {
+        return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+    }
+
+    if (auto ready = panel.Value()->Initialize(); !ready) {
+        Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
+                   ErrorCodeName(ready.Error()));
+        return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+}
+
+bool CheckAssetBrowserPanel(ui::Element& content) noexcept {
+    if (&content.GetType() != &AssetBrowserPanel::StaticType()) {
+        Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
+                                    "AssetBrowserPanel");
+        return false;
+    }
+
+    return ui::StaticElementCast<AssetBrowserPanel>(content).SelfCheck();
+}
+
+class AssetBrowserModule final : public ModuleImplementation {
+public:
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
+        if (shell == nullptr) {
+            Log::Error(LogAssetBrowser, "The Asset Browser needs the shell module {Module}",
+                       StringView(EditorShell::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto token = shell->Extensions().RegisterPanel(
+            {.panel = {.id = AssetBrowserPanelId,
+                       .displayName = AssetBrowserName,
+                       .owner = AssetBrowserModuleName,
+                       .makeContent = PanelContentFactory::CreateStatic(&MakeAssetBrowserPanel)},
+             .placement = {.relativeTo = OutputLogPanelId, .side = ui::DockSide::Center},
+             .lease = context.Lease(),
+             .selfCheck = PanelSelfCheck::CreateStatic(&CheckAssetBrowserPanel)});
+        if (!token) {
+            Log::Error(LogAssetBrowser, "The Asset Browser panel could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        token_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    void Shutdown() noexcept override {
+        token_.Reset();
+    }
+
+private:
+    ShellExtensionToken token_;
+};
+
+} // namespace
+
+} // namespace rocks::editor
+
+ROCKS_IMPLEMENT_MODULE(rocks::editor::AssetBrowserModule, AssetBrowser)

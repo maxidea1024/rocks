@@ -11,8 +11,6 @@ namespace rocks::ui {
 
 class UiTimer;
 
-// 스크롤 막대 둘레 여백 기본값(UI 단위)이다(UE SScrollBox ScrollBarPadding 2).
-inline constexpr float ScrollBarPaddingDefault = 2.0f;
 // 아직 상호작용이 없을 때의 마지막 상호작용 시각이다(흐려짐 지연·시간을 한참 지난 아주 오래전 —
 // UE LastInteractionTime 0).
 inline constexpr double ScrollBarNeverInteracted = -1.0e9;
@@ -70,7 +68,9 @@ public:
     ScrollBarPlacement GetScrollBarPlacement() const noexcept;
     // 지금 손잡이 불투명도(0–1)다(프레임 시각 기준 — 시험·진단). 손잡이를 그리지 않으면 0이다.
     float GetThumbOpacity() const noexcept;
-    Result<void> SetScrollbarPadding(Vec4 padding) noexcept;
+    // 막대 둘레 여백(왼·위·오른·아래)이다. 비우면 테마 키 "ScrollBar.Padding"(사방 — UE
+    // ScrollBarPadding 기본 2)을 따른다. 음수·유한하지 않은 값은 InvalidArgument다.
+    Result<void> SetScrollbarPadding(Optional<Vec4> padding) noexcept;
     void SetAlwaysShowTrack(bool show) noexcept;
     void SetScrollPadding(bool before, bool after) noexcept;
     void SetTouchScrolling(bool enabled) noexcept;
@@ -122,9 +122,10 @@ private:
     // 막대 두께다(UE "Scrollbar" 두께 8 — DefaultScrollBarStyle).
     float thickness_ = DefaultScrollBarStyle().thickness;
     bool showBar_ = true;
-    // 막대 둘레 여백이다(UE SScrollBox ScrollBarPadding 기본 2, SScrollBox.h 164행).
-    Vec4 barPadding_{ScrollBarPaddingDefault, ScrollBarPaddingDefault, ScrollBarPaddingDefault,
-                     ScrollBarPaddingDefault};
+    // 막대 둘레 여백이다(UE SScrollBox ScrollBarPadding 기본 2, SScrollBox.h 164행). 명시 값이
+    // 없으면 테마 키 값이다.
+    Vec4 barPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
+    bool barPaddingExplicit_ = false;
     bool alwaysShowTrack_ = false;
     bool padBefore_ = false;
     bool padAfter_ = false;

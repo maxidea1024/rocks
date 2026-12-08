@@ -67,6 +67,11 @@ public:
 
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 
+protected:
+    // 복사 단추 내용 여백·Apply to All 앞 간격을 테마 키로 다시 넣는다(여백은 CustomDialog가
+    // "MessageDialog.*" 키로 넣는다).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     Result<SharedPtr<Element>> BuildBeforeButtons(AppMessageType type) noexcept;
     AppReturnType MapResult(int32 pressed) const noexcept;
@@ -78,6 +83,8 @@ private:
     Array<AppReturnType> values_;
     SharedPtr<CheckBox> applyToAll_;
     SharedPtr<Button> copy_;
+    // 복사 단추·Apply to All 줄이다(자식이 쥔다).
+    StackPanel* beforeRow_ = nullptr;
     ResultCallback onResult_{};
     bool initialized_ = false;
 };

@@ -18,5 +18,6 @@ public sealed class EditorBackend : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor"];
 
     // LevelAssets: asset documents refuse level packages, which only the World document edits (section 19.4).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets"];
+    // HostConfig: the asset session finds the engine folder when the host gives none (section 22.3).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig"];
 }

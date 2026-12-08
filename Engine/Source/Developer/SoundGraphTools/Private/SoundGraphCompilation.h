@@ -17,7 +17,9 @@
 namespace rocks::soundgraph::compile {
 
 inline constexpr uint32 NoCompileNode = NumericLimits<uint32>::Max();
-// Random Get 공유 범위의 마지막 값(SameData)이다.
+// Random Get 공유 범위 값이다(속성 sharedStateBehavior — 0 SameNode, 1 SameNodeInComposition,
+// 2 SameData가 마지막).
+inline constexpr int32 ArrayRandomSameNode = 0;
 inline constexpr int64 ArrayRandomLastBehavior = 2;
 // Super Oscillator voice 상한·마지막 모양(Square)이다.
 inline constexpr int64 SuperOscillatorMaxVoices = 16;
@@ -138,6 +140,8 @@ struct PatchCall {
     Name type;
     uint32 parent = NoCompileNode;
     uint32 depth = 0;
+    // 부르는 Patch 에셋이다(공유 묶음 키 — 3.57.46절 f9b1).
+    Guid asset{};
     // 펼친 Patch 문서다(펼치지 못했으면 null — 진단했다).
     const PatchDocument* document = nullptr;
     // 경계(boundaries_ 안 구간)다.
@@ -164,6 +168,13 @@ struct CopyDiagnostic {
     Guid node{};
     uint32 code = 0;
     String message;
+};
+
+// 이미 낸 호출 노드 핀 진단(PatchPinMissing·RetainedPinConnected — 한 키에 하나)이다.
+struct ReportedCallPin {
+    uint32 node = 0;
+    Name key;
+    bool output = false;
 };
 
 inline bool IsVariableRole(SoundDocumentRole role) noexcept {
@@ -287,6 +298,8 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph uses too many signal buses";
     case SoundGraphBuildCode::TooManyBeatClocks:
         return "The sound graph uses too many beat clocks";
+    case SoundGraphBuildCode::SharedKeyMismatch:
+        return "Nodes that share state have different types or settings";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -302,8 +315,9 @@ public:
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
           links_(allocator), variables_(allocator), builder_(allocator), builderOrigins_(allocator),
           valueOutputs_(allocator), copies_(allocator), copyScopes_(allocator),
-          patchDocuments_(allocator), calls_(allocator), boundaries_(allocator),
-          copyDiagnostics_(allocator), patchMode_(patchMode) {
+          copyOrigins_(allocator), patchDocuments_(allocator), calls_(allocator),
+          boundaries_(allocator), copyDiagnostics_(allocator), reportedPins_(allocator),
+          patchMode_(patchMode) {
     }
 
     Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
@@ -337,6 +351,7 @@ private:
     Result<bool> ReportCallPin(uint32 index, Name key, bool edge) noexcept;
     Result<void> CheckCallPins(uint32 index) noexcept;
     PinSource LinkSource(PinSource source) const noexcept;
+    Guid SharedKeyOf(uint32 index) const noexcept;
     Result<void> LinkCallInputs(uint32 index) noexcept;
     Result<void> ConnectPatchOutputs() noexcept;
     Result<bool> ReadPinDefaultAs(uint32 index, Name key, SoundPinType type, SoundValue& out,
@@ -418,10 +433,13 @@ private:
     // Patch 사본 노드·간선과 사본마다 호출(calls_ 안)이다(색인 = 주 그래프 노드 수 + 사본 위치).
     nodegraph::Graph copies_;
     Array<uint32> copyScopes_;
+    // 사본 노드의 원래 노드 id(Patch 문서 안)다(공유 묶음 키 — 3.57.46절 f9b1).
+    Array<Guid> copyOrigins_;
     Array<UniquePtr<PatchDocument>> patchDocuments_;
     Array<PatchCall> calls_;
     Array<PatchBoundary> boundaries_;
     Array<CopyDiagnostic> copyDiagnostics_;
+    Array<ReportedCallPin> reportedPins_;
     // Patch 모드 주 그래프의 interface 경계(boundaries_ 안 구간)다.
     uint32 rootFirst_ = 0;
     uint32 rootCount_ = 0;
