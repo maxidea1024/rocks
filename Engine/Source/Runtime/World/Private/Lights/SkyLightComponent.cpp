@@ -25,6 +25,28 @@ Result<void> SkyLightComponent::SetSourceType(SkyLightSourceType type) noexcept 
     return ChangeLightData(sourceType_, type, "sourceType");
 }
 
+Result<void> SkyLightComponent::SetCubemap(const SoftObjectRef<Object>& cubemap) noexcept {
+    if (auto valid = cubemap.Validate(); !valid) {
+        return valid;
+    }
+
+    // UE SetCubemap: AreDynamicDataChangesAllowed() 뒤 다를 때만 바꾼다.
+    if (auto allowed = CheckDynamicDataChange("cubemap", false); !allowed) {
+        return allowed;
+    }
+
+    if (cubemap_ == cubemap) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = cubemap_.TryAssign(cubemap); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
 Result<void> SkyLightComponent::SetSourceCubemapAngle(float degrees) noexcept {
     // UE는 범위를 자르지 않는다(UIMin 0·UIMax 360은 편집기 슬라이더 범위).
     if (!math::IsFinite(degrees)) {

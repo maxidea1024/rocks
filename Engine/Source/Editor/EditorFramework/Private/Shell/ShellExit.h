@@ -14,7 +14,9 @@ enum class ShellExit : int32 {
     LoopFailed = 6,
     FontsFailed = 8,
     SelfTestFailed = 9,
-    SnapshotFailed = 10
+    SnapshotFailed = 10,
+    // 종료 때 배치를 저장하지 못했다(Docs/Design/RocksStrata 20.2절 STD35 — 원인은 로그).
+    LayoutSaveFailed = 11
 };
 
 inline int32 ExitCode(ShellExit exit) noexcept {

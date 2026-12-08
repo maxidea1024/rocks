@@ -17,7 +17,8 @@ constexpr bool PanelClosable = true;
 } // namespace
 
 PanelRegistry::PanelRegistry(Allocator& allocator, ui::DockManager& area,
-                             const TextContextSnapshot& context, PanelLabelFactory&& makeLabel) noexcept
+                             const TextContextSnapshot& context,
+                             PanelLabelFactory&& makeLabel) noexcept
     : allocator_(allocator), area_(area), context_(context), makeLabel_(Move(makeLabel)),
       entries_(allocator) {
 }
@@ -102,6 +103,27 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockSide side,
+                                 float share) noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == id) {
+            return area_.Dock(id, relativeTo, side, share);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool PanelRegistry::IsOpen(StringView id) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == id) {
+            return area_.IsOpen(id);
+        }
+    }
+
+    return false;
 }
 
 void PanelRegistry::CloseOwner(StringView owner) noexcept {

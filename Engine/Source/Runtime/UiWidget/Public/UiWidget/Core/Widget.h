@@ -17,7 +17,7 @@ class PanelWidget;
 class WidgetSlot;
 
 // 게임 스레드의 Borrow 범위에서 사용한다. TakeElement는 화면에 붙일 트리를 만들거나 재사용한다.
-ROCKS_CLASS(Abstract)
+ROCKS_CLASS(Abstract, ScriptType)
 class ROCKS_UIWIDGET_API Widget : public Object {
     ROCKS_GENERATED_BODY()
 

@@ -364,6 +364,43 @@ void SixDOFConstraint::SetRadialTranslationLimit(uint inAxisMask)
 	}
 }
 
+// Rocks modification: limit restitution
+void SixDOFConstraint::SetLimitsRestitution(float inTranslationRestitution, float inSwingRestitution, float inTwistRestitution, float inLinearVelocityThreshold, float inAngularVelocityThreshold)
+{
+	JPH_ASSERT(inTranslationRestitution >= 0.0f && inLinearVelocityThreshold >= 0.0f);
+	mTranslationRestitution = inTranslationRestitution;
+	mLinearRestitutionThreshold = inLinearVelocityThreshold;
+	mSwingTwistConstraintPart.SetLimitsRestitution(inSwingRestitution, inTwistRestitution, inAngularVelocityThreshold);
+}
+
+// Rocks modification: the approach velocity is read at the end of SetupVelocityConstraint, after gravity and forces (PhysicsSystem makes the setup jobs wait for the apply gravity jobs) and before any warm start impulse of this step (UE computes the initial velocities of all joints before solving)
+void SixDOFConstraint::ApplyLimitsRestitution()
+{
+	if (mTranslationRestitution > 0.0f && IsTranslationConstrained() && !IsTranslationFullyConstrained())
+	{
+		for (int i = 0; i < 3; ++i)
+			if (mTranslationConstraintPart[i].IsActive() && !IsFixedAxis(EAxis(EAxis::TranslationX + i)) && (mSoftTranslationLimits & (1 << i)) == 0)
+			{
+				// The axis points to the max limit, at the min limit moving beyond is a negative J v (same side test as SetupVelocityConstraint)
+				float jv = mTranslationConstraintPart[i].GetRelativeVelocity(*mBody1, *mBody2, mTranslationAxis[i]);
+				float approach = mDisplacement[i] <= mLimitMin[i]? -jv : jv;
+				if (approach > mLinearRestitutionThreshold)
+					mTranslationConstraintPart[i].SetVelocityBias(mTranslationRestitution * jv);
+			}
+
+		if (mRadialConstraintPart.IsActive() && !mSoftRadialLimit)
+		{
+			// The radial axis points outward
+			float jv = mRadialConstraintPart.GetRelativeVelocity(*mBody1, *mBody2, mRadialAxis);
+			if (jv > mLinearRestitutionThreshold)
+				mRadialConstraintPart.SetVelocityBias(mTranslationRestitution * jv);
+		}
+	}
+
+	if (IsRotationConstrained() && !IsRotationFullyConstrained())
+		mSwingTwistConstraintPart.ApplyLimitsRestitution(*mBody1, *mBody2);
+}
+
 // Rocks modification: same rule as SwingTwistConstraintPart::IsSoftLimit, the effective mass is only needed for StiffnessAndDamping
 bool SixDOFConstraint::IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const
 {
@@ -731,6 +768,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
 			}
 		}
 	}
+
+	// Rocks modification: limit restitution
+	ApplyLimitsRestitution();
 }
 
 void SixDOFConstraint::ResetWarmStart()

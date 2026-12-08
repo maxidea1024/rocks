@@ -22,6 +22,23 @@ Result<void> ReflectionCaptureComponent::SetSourceType(ReflectionSourceType type
     return Result<void>::Success();
 }
 
+Result<void> ReflectionCaptureComponent::SetCubemap(const SoftObjectRef<Object>& cubemap) noexcept {
+    if (auto valid = cubemap.Validate(); !valid) {
+        return valid;
+    }
+
+    if (cubemap_ == cubemap) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = cubemap_.TryAssign(cubemap); !assigned) {
+        return assigned;
+    }
+
+    MarkRenderStateDirtyIfPresent();
+    return Result<void>::Success();
+}
+
 Result<void> ReflectionCaptureComponent::SetSourceCubemapAngle(float degrees) noexcept {
     if (!math::IsFinite(degrees)) {
         return component_checks::Invalid();

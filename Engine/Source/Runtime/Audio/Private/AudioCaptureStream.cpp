@@ -186,6 +186,8 @@ AudioCaptureStream::TryOpen(const AudioCaptureRequest& request,
     }
 
     AudioCaptureStream& stream = *made.Value();
+    auto opened = backend->Open(request, stream);
+    // 이름은 Open 뒤에 복사한다(miniaudio backend는 Open 뒤에야 실제 OS backend 이름을 안다).
     const char* name = backend->Name();
     usize length = 0;
     for (; name != nullptr && name[length] != '\0' && length + 1 < sizeof(stream.backendName_);
@@ -193,7 +195,6 @@ AudioCaptureStream::TryOpen(const AudioCaptureRequest& request,
         stream.backendName_[length] = name[length];
     }
 
-    auto opened = backend->Open(request, stream);
     if (!opened) {
         if (opened.Error() == ErrorCode::PermissionDenied) {
             Log::Warning(
@@ -201,6 +202,12 @@ AudioCaptureStream::TryOpen(const AudioCaptureRequest& request,
                 "Audio capture was not opened: the OS denied microphone access ({Backend}, "
                 "native {Native}) — check the system privacy settings",
                 stream.backendName_, backend->LastNativeError());
+        } else {
+            Log::Warning(LogAudio,
+                         "Audio capture was not opened: {Backend} could not open the device "
+                         "({Error}, native {Native})",
+                         stream.backendName_, ErrorCodeName(opened.Error()),
+                         backend->LastNativeError());
         }
 
         return Made::Failure(opened.Error());

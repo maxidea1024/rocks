@@ -37,6 +37,8 @@
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
+#include <UiFramework/Window/WindowChrome.h>
+#include <UiFramework/Window/WindowTitleBar.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
@@ -124,6 +126,36 @@ constexpr uint32 MaxSnapshotHeight = 8192;
 // POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
 // UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
 constexpr int MaxProcessExitCode = 255;
+
+// 스냅샷용 직접 그린 창 테두리다(제목 막대 + content — 모달 창처럼 최소화·최대화 단추 없음). 실제
+// 창의 UiWindowSet::AttachChrome과 같은 부품·스타일이다(Docs/Design/UiToolkit 19.6절 — 아이콘 칸
+// 확인).
+Result<SharedPtr<Element>> MakeSnapshotChrome(Allocator& allocator, FontText& font,
+                                              const SharedPtr<Element>& content,
+                                              StringView title) noexcept {
+    auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator, allocator);
+    auto chrome = SharedPtr<WindowChrome>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    if (!bar || !chrome || !label) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto built = font.SetText(*label.Value(), title, DefaultWindowStyle().title.font);
+    if (built) {
+        built = bar.Value()->Construct(
+            {.title = label.Value(), .canMinimize = false, .canMaximize = false});
+    }
+
+    if (built) {
+        built = chrome.Value()->Construct({.titleBar = bar.Value(), .content = content});
+    }
+
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(chrome.Value());
+}
 
 int SelfTestExitCode(int code) noexcept {
     if (code == 0) {
@@ -598,6 +630,21 @@ int Run(launch::ApplicationContext& context) noexcept {
                                ErrorCodeName(captured.Error()));
                     return 7;
                 }
+            }
+
+            // 직접 그린 창 테두리(제목 막대 — 앱 아이콘·제목·닫기)도 찍는다
+            // (Gallery-Window-Message.ppm — 19.6절 아이콘 칸 여백 확인).
+            auto dialog = dialogs->MakeSnapshotDialog(gallery::DialogsSnapshots[0]);
+            auto chrome = dialog ? MakeSnapshotChrome(allocator, font, dialog.Value(), "Message")
+                                 : Result<SharedPtr<Element>>::Failure(dialog.Error());
+            auto captured = chrome
+                                ? gallery::CaptureElement(allocator, renderer, chrome.Value(),
+                                                          icons, font, "Gallery-Window-Message.ppm")
+                                : Result<void>::Failure(chrome.Error());
+            if (!captured) {
+                Log::Error(LogUiDemo, "The window chrome snapshot failed: {Error}",
+                           ErrorCodeName(captured.Error()));
+                return 7;
             }
         }
 

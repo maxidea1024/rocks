@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Types.h>
 
 // Android 액티비티 층이다(Docs/Design/AndroidPlatform.ko.md 3·4절). APK 프로그램(빌드 규칙
 // AndroidPackage — define ROCKS_ANDROID_APK=1)에서 Launch가 ANativeActivity_onCreate를 정의하고
@@ -48,5 +49,25 @@ ROCKS_LAUNCH_API void SetActivityListener(ActivityListener* listener) noexcept;
 
 // 지금 액티비티다(APK가 아니면 nullptr). 수명은 프로세스와 같다(onDestroy 뒤 프로세스가 끝난다).
 ROCKS_LAUNCH_API ANativeActivity* CurrentActivity() noexcept;
+
+// 액티비티 수명 표지다(Docs/Design/AudioSystem 3.57.45.7절 — 마이크 권한 판정). 앱 수명 큐(오디오
+// AU9e)와 별개인 최소 표지다. 어느 스레드에서든 읽는다. APK가 아니면 0·false다.
+// - PauseCount·ResumeCount: onPause·onResume마다 하나씩 오른다.
+// - IsResumed: 마지막 수명 콜백이 onResume이다(onPause 뒤 거짓).
+ROCKS_LAUNCH_API uint64 PauseCount() noexcept;
+ROCKS_LAUNCH_API uint64 ResumeCount() noexcept;
+ROCKS_LAUNCH_API bool IsResumed() noexcept;
+
+// UI 스레드에서 실행할 일이다. context는 그대로 넘긴다. JNIEnv는 CurrentActivity()->env를 쓴다(UI
+// 스레드의 env).
+using UiThreadTask = void (*)(void* context) noexcept;
+
+// task를 UI 스레드 looper에서 실행하도록 넣는다(onCreate에서 잡은 looper에 붙인 pipe). 어느
+// 스레드에서든 부른다. 실행은 비동기다(돌아온 뒤 언제든). 넣었으면 true, APK가 아니거나 pipe 쓰기가
+// 실패하면 false다. context는 task가 실행될 때까지 살아 있어야 한다.
+//
+// 사용 예(마이크 권한 창 — Activity.requestPermissions는 UI 스레드에서 부른다):
+//   launch::android::PostToUiThread(&RequestOnUiThread, nullptr);
+ROCKS_LAUNCH_API bool PostToUiThread(UiThreadTask task, void* context) noexcept;
 
 } // namespace rocks::launch::android

@@ -8,7 +8,7 @@ namespace rocks::ui {
 // 체크 상자 상태다(UE ECheckBoxState). Widget 이벤트·속성용 리플렉션
 // enum이다(Docs/Design/UiToolkit 21.5a절 — UE UMG ESlateVisibility처럼 Element 층 형식에 대응하는
 // Widget 층 형식). Element 층 CheckState와 값 번호가 같다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class WidgetCheckState : uint8 {
     Unchecked = 0,
     Checked = 1,

@@ -1,5 +1,58 @@
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
+index 77461f3..494c5d9 100644
+--- a/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
+@@ -183,6 +183,13 @@ public:
+ 		return mEffectiveMass != 0.0f;
+ 	}
+ 
++	/// Rocks modification: replace the velocity bias b (lambda = -K^-1 (J v + b), target J v = -b) of an active part without spring, e.g. -restitution * approach velocity for a limit
++	inline void					SetVelocityBias(float inBias)
++	{
++		JPH_ASSERT(IsActive() && !mSpringPart.IsActive());
++		mSpringPart.CalculateSpringPropertiesWithBias(inBias);
++	}
++
+ 	/// Must be called from the WarmStartVelocityConstraint call to apply the previous frame's impulses
+ 	/// @param ioBody1 The first body that this constraint is attached to
+ 	/// @param ioBody2 The second body that this constraint is attached to
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h
+index 5f113ff..ec46cdb 100644
+--- a/Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h
+@@ -252,6 +252,30 @@ public:
+ 		return mEffectiveMass != 0.0f;
+ 	}
+ 
++	/// Rocks modification: relative velocity J v along the axis (positive when body 2 moves along the axis relative to body 1), uses the arms of the last CalculateConstraintProperties call
++	inline float				GetRelativeVelocity(const Body &inBody1, const Body &inBody2, Vec3Arg inWorldSpaceAxis) const
++	{
++		float jv = 0.0f;
++		if (!inBody1.IsStatic())
++		{
++			const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
++			jv -= inWorldSpaceAxis.Dot(mp1->GetLinearVelocity()) + Vec3::sLoadFloat3Unsafe(mR1PlusUxAxis).Dot(mp1->GetAngularVelocity());
++		}
++		if (!inBody2.IsStatic())
++		{
++			const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
++			jv += inWorldSpaceAxis.Dot(mp2->GetLinearVelocity()) + Vec3::sLoadFloat3Unsafe(mR2xAxis).Dot(mp2->GetAngularVelocity());
++		}
++		return jv;
++	}
++
++	/// Rocks modification: replace the velocity bias b (lambda = -K^-1 (J v + b), target J v = -b) of an active part without spring, e.g. -restitution * approach velocity for a limit
++	inline void					SetVelocityBias(float inBias)
++	{
++		JPH_ASSERT(IsActive() && !mSpringPart.IsActive());
++		mSpringPart.CalculateSpringPropertiesWithBias(inBias);
++	}
++
+ 	/// Must be called from the WarmStartVelocityConstraint call to apply the previous frame's impulses
+ 	/// @param ioBody1 The first body that this constraint is attached to
+ 	/// @param ioBody2 The second body that this constraint is attached to
 diff --git a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
-index 1418435..4330660 100644
+index 1418435..4284e19 100644
 --- a/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
 +++ b/Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h
 @@ -65,6 +65,10 @@ public:
@@ -13,7 +66,7 @@ index 1418435..4330660 100644
  		// Store half angles for pyramid limit
  		mSwingYHalfMinAngle = half_swing.GetX();
  		mSwingYHalfMaxAngle = half_swing.GetY();
-@@ -148,6 +152,39 @@ public:
+@@ -148,6 +152,67 @@ public:
  		}
  	}
  
@@ -25,6 +78,34 @@ index 1418435..4330660 100644
 +		JPH_ASSERT(inSwingSpringSettings.mMode != ESpringMode::StiffnessAndDamping && inTwistSpringSettings.mMode != ESpringMode::StiffnessAndDamping);
 +		mSwingLimitsSpringSettings = inSwingSpringSettings;
 +		mTwistLimitsSpringSettings = inTwistSpringSettings;
++	}
++
++	/// Rocks modification: restitution of the hard (not locked, not soft) swing and twist limits and the angular velocity threshold (rad/s), see ApplyLimitsRestitution
++	void						SetLimitsRestitution(float inSwingRestitution, float inTwistRestitution, float inVelocityThreshold)
++	{
++		JPH_ASSERT(inSwingRestitution >= 0.0f && inTwistRestitution >= 0.0f && inVelocityThreshold >= 0.0f);
++		mSwingRestitution = inSwingRestitution;
++		mTwistRestitution = inTwistRestitution;
++		mRestitutionVelocityThreshold = inVelocityThreshold;
++	}
++
++	float						GetSwingRestitution() const									{ return mSwingRestitution; }
++	float						GetTwistRestitution() const									{ return mTwistRestitution; }
++
++	/// Rocks modification: give the active hard limit parts the target velocity -restitution * approach velocity when the bodies move beyond the limit faster than the threshold (UE joint limit restitution).
++	/// Call it after CalculateConstraintProperties and before WarmStart, the velocities must include this step's gravity and forces.
++	inline void					ApplyLimitsRestitution(const Body &inBody1, const Body &inBody2)
++	{
++		if (mSwingRestitution <= 0.0f && mTwistRestitution <= 0.0f)
++			return;
++
++		Vec3 relative_velocity = inBody2.GetAngularVelocity() - inBody1.GetAngularVelocity();
++		if (mHardSwingY)
++			sApplyRestitution(mSwingLimitYConstraintPart, mWorldSpaceSwingLimitYRotationAxis.Dot(relative_velocity), mSwingRestitution, mRestitutionVelocityThreshold);
++		if (mHardSwingZ)
++			sApplyRestitution(mSwingLimitZConstraintPart, mWorldSpaceSwingLimitZRotationAxis.Dot(relative_velocity), mSwingRestitution, mRestitutionVelocityThreshold);
++		if (mHardTwist)
++			sApplyRestitution(mTwistLimitConstraintPart, mWorldSpaceTwistLimitRotationAxis.Dot(relative_velocity), mTwistRestitution, mRestitutionVelocityThreshold);
 +	}
 +
 +	/// Rocks modification: get the swing and twist limit spring settings
@@ -53,7 +134,7 @@ index 1418435..4330660 100644
  	/// Flags to indicate which axis got clamped by ClampSwingTwist
  	static constexpr uint		cClampedTwistMin = 1 << 0;
  	static constexpr uint		cClampedTwistMax = 1 << 1;
-@@ -334,8 +371,18 @@ public:
+@@ -334,8 +399,21 @@ public:
  	/// @param inBody2 The second body that this constraint is attached to
  	/// @param inConstraintRotation The current rotation of the constraint in constraint space
  	/// @param inConstraintToWorld Rotates from constraint space into world space
@@ -69,11 +150,14 @@ index 1418435..4330660 100644
 +		mSoftSwingY = false;
 +		mSoftSwingZ = false;
 +		mSoftTwist = false;
++		mHardSwingY = false;
++		mHardSwingZ = false;
++		mHardTwist = false;
 +
  		// Decompose into swing and twist
  		Quat q_swing, q_twist;
  		inConstraintRotation.GetSwingTwist(q_swing, q_twist);
-@@ -363,9 +410,14 @@ public:
+@@ -363,9 +441,17 @@ public:
  				mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
  				if ((clamped_axis & (cClampedSwingZMin | cClampedSwingZMax)) != 0)
  				{
@@ -86,11 +170,14 @@ index 1418435..4330660 100644
 +					if (soft_swing) // Rocks modification: soft limit
 +						mSwingLimitZConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetZ(), mSwingZHalfMinAngle, mSwingZHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
 +					else
++					{
 +						mSwingLimitZConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitZRotationAxis);
++						mHardSwingZ = mSwingLimitZConstraintPart.IsActive(); // Rocks modification: restitution
++					}
  				}
  				else
  					mSwingLimitZConstraintPart.Deactivate();
-@@ -380,9 +432,14 @@ public:
+@@ -380,9 +466,17 @@ public:
  
  			if ((clamped_axis & (cClampedSwingYMin | cClampedSwingYMax)) != 0)
  			{
@@ -103,11 +190,14 @@ index 1418435..4330660 100644
 +				if (soft_swing) // Rocks modification: soft limit
 +					mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, sSwingAngleBeyondLimit(q_swing, q_swing.GetY(), mSwingYHalfMinAngle, mSwingYHalfMaxAngle, min_side), mSwingLimitsSpringSettings);
 +				else
++				{
 +					mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
++					mHardSwingY = mSwingLimitYConstraintPart.IsActive(); // Rocks modification: restitution
++				}
  			}
  			else
  				mSwingLimitYConstraintPart.Deactivate();
-@@ -401,7 +458,11 @@ public:
+@@ -401,7 +495,14 @@ public:
  				if (len != 0.0f)
  				{
  					mWorldSpaceSwingLimitYRotationAxis /= len;
@@ -116,11 +206,14 @@ index 1418435..4330660 100644
 +					if (soft_swing) // Rocks modification: soft limit, C is the angle between the clamped and the current twist axis
 +						mSwingLimitYConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis, 0.0f, ATan2(len, desired.Dot(current)), mSwingLimitsSpringSettings);
 +					else
++					{
 +						mSwingLimitYConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceSwingLimitYRotationAxis);
++						mHardSwingY = mSwingLimitYConstraintPart.IsActive(); // Rocks modification: restitution
++					}
  				}
  				else
  					mSwingLimitYConstraintPart.Deactivate();
-@@ -429,9 +490,19 @@ public:
+@@ -429,9 +530,22 @@ public:
  			if ((clamped_axis & (cClampedTwistMin | cClampedTwistMax)) != 0)
  			{
  				mWorldSpaceTwistLimitRotationAxis = (inConstraintToWorld * q_swing).RotateAxisX();
@@ -138,11 +231,14 @@ index 1418435..4330660 100644
 +					mTwistLimitConstraintPart.CalculateConstraintPropertiesWithSettingsForMotor(inDeltaTime, inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis, 0.0f, beyond, mTwistLimitsSpringSettings);
 +				}
 +				else
++				{
 +					mTwistLimitConstraintPart.CalculateConstraintProperties(inBody1, inBody2, mWorldSpaceTwistLimitRotationAxis);
++					mHardTwist = mTwistLimitConstraintPart.IsActive(); // Rocks modification: restitution
++				}
  			}
  			else
  				mTwistLimitConstraintPart.Deactivate();
-@@ -470,16 +541,18 @@ public:
+@@ -470,16 +584,18 @@ public:
  	{
  		bool impulse = false;
  
@@ -164,7 +260,7 @@ index 1418435..4330660 100644
  
  		return impulse;
  	}
-@@ -496,8 +569,12 @@ public:
+@@ -496,8 +612,12 @@ public:
  		inConstraintRotation.GetSwingTwist(q_swing, q_twist);
  
  		uint clamped_axis;
@@ -177,10 +273,17 @@ index 1418435..4330660 100644
  		// Solve rotation violations
  		if (clamped_axis != 0)
  		{
-@@ -510,6 +587,56 @@ public:
+@@ -510,6 +630,63 @@ public:
  		return false;
  	}
  
++	/// Rocks modification: target velocity -restitution * approach velocity for a hard limit part (the axis points beyond the limit, so a positive J v moves further beyond)
++	static inline void			sApplyRestitution(AngleConstraintPart &ioPart, float inApproachVelocity, float inRestitution, float inVelocityThreshold)
++	{
++		if (inRestitution > 0.0f && inApproachVelocity > inVelocityThreshold)
++			ioPart.SetVelocityBias(inRestitution * inApproachVelocity);
++	}
++
 +	/// Rocks modification: angle (radians) by which a single axis swing is beyond its limit on the clamped side (inHalfAngleComponent is the y or z component of inSwing)
 +	static JPH_INLINE float		sSwingAngleBeyondLimit(QuatArg inSwing, float inHalfAngleComponent, float inHalfMinAngle, float inHalfMaxAngle, bool inMinSide)
 +	{
@@ -234,7 +337,7 @@ index 1418435..4330660 100644
  	/// Return lagrange multiplier for swing
  	inline float				GetTotalSwingYLambda() const
  	{
-@@ -527,6 +654,19 @@ public:
+@@ -527,6 +704,19 @@ public:
  		return mTwistLimitConstraintPart.GetTotalLambda();
  	}
  
@@ -254,7 +357,7 @@ index 1418435..4330660 100644
  	/// Save state of this constraint part
  	void						SaveState(StateRecorder &inStream) const
  	{
-@@ -581,8 +721,20 @@ private:
+@@ -581,8 +771,30 @@ private:
  	float						mCosSwingZHalfMinAngle;
  	float						mCosSwingZHalfMaxAngle;
  
@@ -264,6 +367,11 @@ index 1418435..4330660 100644
 +	SpringSettings				mSwingLimitsSpringSettings;
 +	SpringSettings				mTwistLimitsSpringSettings;
 +
++	// Rocks modification: restitution of the hard limits and the angular velocity threshold (rad/s)
++	float						mSwingRestitution = 0.0f;
++	float						mTwistRestitution = 0.0f;
++	float						mRestitutionVelocityThreshold = 0.0f;
++
  	// RUN TIME PROPERTIES FOLLOW
  
 +	/// Rocks modification: time step of the last CalculateConstraintProperties call (0 = hard limits) and which limit parts are soft this step
@@ -271,6 +379,11 @@ index 1418435..4330660 100644
 +	bool						mSoftSwingY = false;
 +	bool						mSoftSwingZ = false;
 +	bool						mSoftTwist = false;
++
++	/// Rocks modification: which limit parts are active hard limits (not locked, not soft) this step, they can bounce
++	bool						mHardSwingY = false;
++	bool						mHardSwingZ = false;
++	bool						mHardTwist = false;
 +
  	/// Rotation axis for the angle constraint parts
  	Vec3						mWorldSpaceSwingLimitYRotationAxis;
@@ -412,7 +525,7 @@ index 25072a363..31659096a 100644
  
  JPH_NAMESPACE_END
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.cpp b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
-index 89b2490..53d73e8 100644
+index 89b2490..c545b64 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.cpp
 @@ -16,6 +16,36 @@
@@ -460,7 +573,7 @@ index 89b2490..53d73e8 100644
  		mSwingTwistConstraintPart.Deactivate();
  		mRotationConstraintPart.Deactivate();
  		for (AxisConstraintPart &c : mMotorTranslationConstraintPart)
-@@ -302,9 +333,74 @@ void SixDOFConstraint::CacheRotationPositionMotorActive()
+@@ -302,9 +333,111 @@ void SixDOFConstraint::CacheRotationPositionMotorActive()
  
  void SixDOFConstraint::CacheHasSpringLimits()
  {
@@ -496,6 +609,43 @@ index 89b2490..53d73e8 100644
 +			c.Deactivate();
 +		mRadialConstraintPart.Deactivate();
 +	}
++}
++
++// Rocks modification: limit restitution
++void SixDOFConstraint::SetLimitsRestitution(float inTranslationRestitution, float inSwingRestitution, float inTwistRestitution, float inLinearVelocityThreshold, float inAngularVelocityThreshold)
++{
++	JPH_ASSERT(inTranslationRestitution >= 0.0f && inLinearVelocityThreshold >= 0.0f);
++	mTranslationRestitution = inTranslationRestitution;
++	mLinearRestitutionThreshold = inLinearVelocityThreshold;
++	mSwingTwistConstraintPart.SetLimitsRestitution(inSwingRestitution, inTwistRestitution, inAngularVelocityThreshold);
++}
++
++// Rocks modification: the approach velocity is read at the end of SetupVelocityConstraint, after gravity and forces (PhysicsSystem makes the setup jobs wait for the apply gravity jobs) and before any warm start impulse of this step (UE computes the initial velocities of all joints before solving)
++void SixDOFConstraint::ApplyLimitsRestitution()
++{
++	if (mTranslationRestitution > 0.0f && IsTranslationConstrained() && !IsTranslationFullyConstrained())
++	{
++		for (int i = 0; i < 3; ++i)
++			if (mTranslationConstraintPart[i].IsActive() && !IsFixedAxis(EAxis(EAxis::TranslationX + i)) && (mSoftTranslationLimits & (1 << i)) == 0)
++			{
++				// The axis points to the max limit, at the min limit moving beyond is a negative J v (same side test as SetupVelocityConstraint)
++				float jv = mTranslationConstraintPart[i].GetRelativeVelocity(*mBody1, *mBody2, mTranslationAxis[i]);
++				float approach = mDisplacement[i] <= mLimitMin[i]? -jv : jv;
++				if (approach > mLinearRestitutionThreshold)
++					mTranslationConstraintPart[i].SetVelocityBias(mTranslationRestitution * jv);
++			}
++
++		if (mRadialConstraintPart.IsActive() && !mSoftRadialLimit)
++		{
++			// The radial axis points outward
++			float jv = mRadialConstraintPart.GetRelativeVelocity(*mBody1, *mBody2, mRadialAxis);
++			if (jv > mLinearRestitutionThreshold)
++				mRadialConstraintPart.SetVelocityBias(mTranslationRestitution * jv);
++		}
++	}
++
++	if (IsRotationConstrained() && !IsRotationFullyConstrained())
++		mSwingTwistConstraintPart.ApplyLimitsRestitution(*mBody1, *mBody2);
 +}
 +
 +// Rocks modification: same rule as SwingTwistConstraintPart::IsSoftLimit, the effective mass is only needed for StiffnessAndDamping
@@ -538,7 +688,7 @@ index 89b2490..53d73e8 100644
  }
  
  void SixDOFConstraint::SetMotorState(EAxis inAxis, EMotorState inState)
-@@ -373,6 +469,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -373,6 +506,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  		Vec3 r1_plus_u, r2, u;
  		GetPositionConstraintProperties(r1_plus_u, r2, u);
  
@@ -548,7 +698,7 @@ index 89b2490..53d73e8 100644
  		// Setup axis constraint parts
  		for (int i = 0; i < 3; ++i)
  		{
-@@ -393,7 +492,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -393,7 +529,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  				constraint_value = d - mLimitMin[i];
  				constraint_active = true;
  			}
@@ -557,7 +707,7 @@ index 89b2490..53d73e8 100644
  			{
  				// When constraint is limited, it is only active when outside of the allowed range
  				if (d <= mLimitMin[i])
-@@ -408,10 +507,15 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -408,10 +544,15 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  				}
  			}
  
@@ -576,7 +726,7 @@ index 89b2490..53d73e8 100644
  
  			// Setup motor constraint
  			switch (mMotorState[i])
-@@ -447,6 +551,39 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -447,6 +588,39 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  					break;
  				}
  			}
@@ -616,7 +766,7 @@ index 89b2490..53d73e8 100644
  		}
  	}
  
-@@ -464,7 +601,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -464,7 +638,7 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  
  		// Use swing twist constraint part
  		if (IsRotationConstrained())
@@ -625,7 +775,7 @@ index 89b2490..53d73e8 100644
  		else
  			mSwingTwistConstraintPart.Deactivate();
  
-@@ -588,6 +725,9 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -588,9 +762,15 @@ void SixDOFConstraint::SetupVelocityConstraint(float inDeltaTime)
  						break;
  					}
  				}
@@ -635,7 +785,13 @@ index 89b2490..53d73e8 100644
  			}
  		}
  	}
-@@ -604,6 +744,7 @@ void SixDOFConstraint::ResetWarmStart()
++
++	// Rocks modification: limit restitution
++	ApplyLimitsRestitution();
+ }
+ 
+ void SixDOFConstraint::ResetWarmStart()
+@@ -604,6 +784,7 @@ void SixDOFConstraint::ResetWarmStart()
  	mPointConstraintPart.Deactivate();
  	for (AxisConstraintPart &c : mTranslationConstraintPart)
  		c.Deactivate();
@@ -643,7 +799,7 @@ index 89b2490..53d73e8 100644
  }
  
  void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio)
-@@ -633,6 +774,9 @@ void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio
+@@ -633,6 +814,9 @@ void SixDOFConstraint::WarmStartVelocityConstraint(float inWarmStartImpulseRatio
  		for (int i = 0; i < 3; ++i)
  			if (mTranslationConstraintPart[i].IsActive())
  				mTranslationConstraintPart[i].WarmStart(*mBody1, *mBody2, mTranslationAxis[i], inWarmStartImpulseRatio);
@@ -653,7 +809,7 @@ index 89b2490..53d73e8 100644
  }
  
  bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
-@@ -657,7 +801,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -657,7 +841,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				case EMotorState::Position:
  				case EMotorState::PositionAndVelocity:
  					// Drive motor
@@ -662,7 +818,7 @@ index 89b2490..53d73e8 100644
  					break;
  				}
  
-@@ -681,7 +825,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -681,7 +865,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				case EMotorState::Position:
  				case EMotorState::PositionAndVelocity:
  					// Drive motor
@@ -671,7 +827,7 @@ index 89b2490..53d73e8 100644
  					break;
  				}
  		}
-@@ -702,7 +846,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -702,7 +886,7 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				// If the axis is not fixed it must be limited (or else the constraint would not be active)
  				// Calculate the min and max constraint force based on on which side we're limited
  				float limit_min = -FLT_MAX, limit_max = FLT_MAX;
@@ -680,7 +836,7 @@ index 89b2490..53d73e8 100644
  				{
  					JPH_ASSERT(!IsFreeAxis(EAxis(EAxis::TranslationX + i)));
  					if (mDisplacement[i] <= mLimitMin[i])
-@@ -714,6 +858,10 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -714,6 +898,10 @@ bool SixDOFConstraint::SolveVelocityConstraint(float inDeltaTime)
  				impulse |= mTranslationConstraintPart[i].SolveVelocityConstraint(*mBody1, *mBody2, mTranslationAxis[i], limit_min, limit_max);
  			}
  
@@ -691,7 +847,7 @@ index 89b2490..53d73e8 100644
  	return impulse;
  }
  
-@@ -757,7 +905,7 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+@@ -757,7 +945,7 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
  	{
  		// Translation partially locked: Solve per axis
  		for (int i = 0; i < 3; ++i)
@@ -700,7 +856,7 @@ index 89b2490..53d73e8 100644
  			{
  				// Update world space positions (the bodies may have moved)
  				Vec3 r1_plus_u, r2, u;
-@@ -796,11 +944,58 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
+@@ -796,11 +984,58 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
  					impulse |= mTranslationConstraintPart[i].SolvePositionConstraint(*mBody1, *mBody2, translation_axis, error, inBaumgarte);
  				}
  			}
@@ -759,7 +915,7 @@ index 89b2490..53d73e8 100644
  #ifdef JPH_DEBUG_RENDERER
  void SixDOFConstraint::DrawConstraint(DebugRenderer *inRenderer) const
  {
-@@ -860,6 +1055,7 @@ void SixDOFConstraint::SaveState(StateRecorder &inStream) const
+@@ -860,6 +1095,7 @@ void SixDOFConstraint::SaveState(StateRecorder &inStream) const
  	for (const AxisConstraintPart &c : mTranslationConstraintPart)
  		c.SaveState(inStream);
  	mPointConstraintPart.SaveState(inStream);
@@ -767,7 +923,7 @@ index 89b2490..53d73e8 100644
  	mSwingTwistConstraintPart.SaveState(inStream);
  	mRotationConstraintPart.SaveState(inStream);
  	for (const AxisConstraintPart &c : mMotorTranslationConstraintPart)
-@@ -881,6 +1077,7 @@ void SixDOFConstraint::RestoreState(StateRecorder &inStream)
+@@ -881,6 +1117,7 @@ void SixDOFConstraint::RestoreState(StateRecorder &inStream)
  	for (AxisConstraintPart &c : mTranslationConstraintPart)
  		c.RestoreState(inStream);
  	mPointConstraintPart.RestoreState(inStream);
@@ -776,7 +932,7 @@ index 89b2490..53d73e8 100644
  	mRotationConstraintPart.RestoreState(inStream);
  	for (AxisConstraintPart &c : mMotorTranslationConstraintPart)
 diff --git a/Jolt/Physics/Constraints/SixDOFConstraint.h b/Jolt/Physics/Constraints/SixDOFConstraint.h
-index 2ebb985..61989a8 100644
+index 2ebb985..cef08e9 100644
 --- a/Jolt/Physics/Constraints/SixDOFConstraint.h
 +++ b/Jolt/Physics/Constraints/SixDOFConstraint.h
 @@ -80,6 +80,7 @@ public:
@@ -787,7 +943,7 @@ index 2ebb985..61989a8 100644
  	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
  
  	/// Make axis free (unconstrained)
-@@ -152,9 +153,24 @@ public:
+@@ -152,9 +153,32 @@ public:
  	inline bool					IsFreeAxis(EAxis inAxis) const								{ return (mFreeAxis & (1 << inAxis)) != 0; }
  
  	/// Update the limits spring settings
@@ -803,6 +959,14 @@ index 2ebb985..61989a8 100644
 +	void						SetRadialTranslationLimit(uint inAxisMask);
 +	uint						GetRadialTranslationLimit() const							{ return mRadialAxes; }
 +
++	/// Rocks modification: restitution of the hard limits (translation per axis and radial, swing, twist — fixed axes and soft limits don't bounce) and the velocity thresholds (m/s, rad/s).
++	/// When an active hard limit sees the bodies move beyond it faster than the threshold at the start of the velocity step (after gravity and forces), its target velocity is -restitution * that velocity (UE joint limit restitution).
++	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return it).
++	void						SetLimitsRestitution(float inTranslationRestitution, float inSwingRestitution, float inTwistRestitution, float inLinearVelocityThreshold, float inAngularVelocityThreshold);
++	float						GetTranslationLimitsRestitution() const						{ return mTranslationRestitution; }
++	float						GetSwingLimitsRestitution() const							{ return mSwingTwistConstraintPart.GetSwingRestitution(); }
++	float						GetTwistLimitsRestitution() const							{ return mSwingTwistConstraintPart.GetTwistRestitution(); }
++
 +	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
 +	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
 +	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
@@ -812,7 +976,7 @@ index 2ebb985..61989a8 100644
  	/// Set the max friction for each axis
  	void						SetMaxFriction(EAxis inAxis, float inFriction);
  	float						GetMaxFriction(EAxis inAxis) const							{ return mMaxFriction[inAxis]; }
-@@ -198,6 +214,9 @@ public:
+@@ -198,6 +222,9 @@ public:
  	inline Vec3					GetTotalLambdaMotorTranslation() const						{ return Vec3(mMotorTranslationConstraintPart[0].GetTotalLambda(), mMotorTranslationConstraintPart[1].GetTotalLambda(), mMotorTranslationConstraintPart[2].GetTotalLambda()); }
  	inline Vec3					GetTotalLambdaMotorRotation() const							{ return Vec3(mMotorRotationConstraintPart[0].GetTotalLambda(), mMotorRotationConstraintPart[1].GetTotalLambda(), mMotorRotationConstraintPart[2].GetTotalLambda()); }
  
@@ -822,12 +986,15 @@ index 2ebb985..61989a8 100644
  private:
  	// Calculate properties needed for the position constraint
  	inline void					GetPositionConstraintProperties(Vec3 &outR1PlusU, Vec3 &outR2, Vec3 &outU) const;
-@@ -223,6 +242,12 @@ private:
+@@ -223,6 +250,15 @@ private:
  	/// Cache the state of mHasSpringLimits
  	void						CacheHasSpringLimits();
  
 +	// Rocks modification: if a translation limit spring is solved soft this step (stiffness or damping and omega * dt < pi, omega^2 = stiffness / effective mass for StiffnessAndDamping)
 +	bool						IsSoftTranslationLimit(const SpringSettings &inSpringSettings, float inDeltaTime, Vec3Arg inR1PlusU, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis) const;
++
++	// Rocks modification: give the active hard limit parts their restitution bias (called at the end of SetupVelocityConstraint, the velocities then include gravity and forces but no warm start impulse)
++	void						ApplyLimitsRestitution();
 +
 +	// Rocks modification: displacement u projected on the radial axes (world space)
 +	Vec3						GetRadialDisplacement(Vec3Arg inU, QuatArg inConstraintBody1ToWorld) const;
@@ -835,17 +1002,19 @@ index 2ebb985..61989a8 100644
  	// Constraint settings helper functions
  	inline bool					IsTranslationConstrained() const							{ return (mFreeAxis & 0b111) != 0b111; }
  	inline bool					IsTranslationFullyConstrained() const						{ return (mFixedAxis & 0b111) == 0b111 && !mHasSpringLimits; }
-@@ -246,7 +271,8 @@ private:
+@@ -246,7 +282,10 @@ private:
  	bool						mTranslationMotorActive = false;							// If any of the translational frictions / motors are active
  	bool						mRotationMotorActive = false;								// If any of the rotational frictions / motors are active
  	uint8						mRotationPositionMotorActive = 0;							// Bitmask of axis that have position motor active (bit 0 = RotationX)
 -	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness
 +	bool						mHasSpringLimits = false;									// If any of the limit springs have a non-zero frequency/stiffness or damping (Rocks modification: damping)
 +	uint8						mRadialAxes = 0;											// Rocks modification: bitmask of translation axis that form the radial limit (see SetRadialTranslationLimit)
++	float						mTranslationRestitution = 0.0f;								// Rocks modification: restitution of the hard translation limits (see SetLimitsRestitution)
++	float						mLinearRestitutionThreshold = 0.0f;							// Rocks modification: approach velocity (m/s) above which the translation limits bounce
  	float						mLimitMin[EAxis::Num];
  	float						mLimitMax[EAxis::Num];
  	SpringSettings				mLimitsSpringSettings[EAxis::NumTranslation];
-@@ -257,6 +283,9 @@ private:
+@@ -257,6 +296,9 @@ private:
  	// Friction settings for each axis
  	float						mMaxFriction[EAxis::Num];
  
@@ -855,7 +1024,7 @@ index 2ebb985..61989a8 100644
  	// Motor controls
  	EMotorState					mMotorState[EAxis::Num] = { EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off, EMotorState::Off };
  	Vec3						mTargetVelocity = Vec3::sZero();
-@@ -273,9 +302,15 @@ private:
+@@ -273,9 +315,15 @@ private:
  	// Translation displacement (valid when translation axis has a range limit)
  	float						mDisplacement[3];
  
@@ -871,6 +1040,62 @@ index 2ebb985..61989a8 100644
  
  	// Individual constraint parts for rotation or a combined constraint part if rotation is fixed
  	SwingTwistConstraintPart	mSwingTwistConstraintPart;
+diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
+index 6cf2b07..10cb9ee 100644
+--- a/Jolt/Physics/PhysicsSystem.cpp
++++ b/Jolt/Physics/PhysicsSystem.cpp
+@@ -351,6 +351,18 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
+ 				mIslandBuilder.PrepareContactConstraints(mContactManager.GetMaxConstraints(), context.mTempAllocator);
+ 			}
+ 
++			// This job will setup velocity constraints for non-collision constraints
++			// Rocks modification: created before the apply gravity jobs and waits for them, so constraints can read the velocities after gravity and forces (limit restitution)
++			step.mSetupVelocityConstraints.resize(num_setup_velocity_constraints_jobs);
++			inJobSystem->CreateJobs("SetupVelocityConstraints", cColorSetupVelocityConstraints, [&context, &step]()
++				{
++					context.mPhysicsSystem->JobSetupVelocityConstraints(context.mStepDeltaTime, &step);
++
++					JobHandle::sRemoveDependencies(step.mSolveVelocityConstraints);
++				},
++				step.mSetupVelocityConstraints.data(), num_setup_velocity_constraints_jobs,
++				num_determine_active_constraints_jobs + num_apply_gravity_jobs + 1); // depends on: determine active constraints, apply gravity (Rocks modification), finish building jobs
++
+ 			// This job applies gravity to all active bodies
+ 			step.mApplyGravity.resize(num_apply_gravity_jobs);
+ 			inJobSystem->CreateJobs("ApplyGravity", cColorApplyGravity, [&context, &step]()
+@@ -358,21 +370,11 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
+ 					context.mPhysicsSystem->JobApplyGravity(&context, &step);
+ 
+ 					JobHandle::sRemoveDependencies(step.mFindCollisions);
++					JobHandle::sRemoveDependencies(step.mSetupVelocityConstraints); // Rocks modification: setup velocity constraints waits for gravity
+ 				},
+ 				step.mApplyGravity.data(), num_apply_gravity_jobs,
+ 				num_step_listener_jobs > 0? num_step_listener_jobs : previous_step_dependency_count); // depends on: step listeners (or previous step if no step listeners)
+ 
+-			// This job will setup velocity constraints for non-collision constraints
+-			step.mSetupVelocityConstraints.resize(num_setup_velocity_constraints_jobs);
+-			inJobSystem->CreateJobs("SetupVelocityConstraints", cColorSetupVelocityConstraints, [&context, &step]()
+-				{
+-					context.mPhysicsSystem->JobSetupVelocityConstraints(context.mStepDeltaTime, &step);
+-
+-					JobHandle::sRemoveDependencies(step.mSolveVelocityConstraints);
+-				},
+-				step.mSetupVelocityConstraints.data(), num_setup_velocity_constraints_jobs,
+-				num_determine_active_constraints_jobs + 1); // depends on: determine active constraints, finish building jobs
+-
+ 			// This job will build islands from constraints
+ 			step.mBuildIslandsFromConstraints = inJobSystem->CreateJob("BuildIslandsFromConstraints", cColorBuildIslandsFromConstraints, [&context, &step]()
+ 				{
+@@ -808,7 +810,8 @@ void PhysicsSystem::JobSetupVelocityConstraints(float inDeltaTime, PhysicsUpdate
+ {
+ #ifdef JPH_ENABLE_ASSERTS
+ 	// We only read positions
+-	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::Read);
++	// Rocks modification: and velocities (limit restitution, this job runs after the apply gravity jobs)
++	BodyAccess::Grant grant(BodyAccess::EAccess::Read, BodyAccess::EAccess::Read);
+ #endif
+ 
+ 	uint32 num_constraints = ioStep->mNumActiveConstraints;
 diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
 index b244a516..b805e035 100644
 --- a/Jolt/Physics/PhysicsSystem.h
