@@ -92,9 +92,20 @@ const RuntimeExternalInstanceOps* World::ExternalLifecycleOf(const Object& value
     return &ops;
 }
 
+ExternalLifecycleCall World::ExternalCall(ExternalLifecycleHook hook) const noexcept {
+    ExternalLifecycleCall call;
+    call.hook = hook;
+    // Tick 프레임(WorldTicks.cpp)과 같은 판정이다: 디버그 단일 스텝 프레임은 pause가 아니다.
+    call.paused = clock_.IsPaused() && !lastStep_.singleStep;
+    call.phase = static_cast<uint8>(TickPhase::PrePhysics);
+    call.frameIndex = lastStep_.frameIndex;
+    return call;
+}
+
 ExternalLifecycleOutcome World::RunExternalLifecycle(ObjectHandle object,
                                                      const RuntimeExternalInstanceOps& ops,
-                                                     const ExternalLifecycleCall& call) noexcept {
+                                                     const ExternalLifecycleCall& call,
+                                                     bool* failed) noexcept {
     // 생성의 실패가 되는 hook이다(SL 5.1절 SD43 — Awake와 생성 중 Enable).
     const bool creation = call.hook == ExternalLifecycleHook::Awake ||
                           (call.hook == ExternalLifecycleHook::Enable && call.spawning);
@@ -107,6 +118,10 @@ ExternalLifecycleOutcome World::RunExternalLifecycle(ObjectHandle object,
                      ExternalHookName(call.hook), object.slot, ErrorCodeName(result.Error()),
                      DiagExternalLifecycleFailed);
         ++externalLifecycleFailures_;
+        if (failed != nullptr) {
+            *failed = true;
+        }
+
         return creation ? ExternalLifecycleOutcome::Faulted : ExternalLifecycleOutcome::Done;
     }
 
@@ -171,8 +186,7 @@ void World::RunComponentDestroyHooks(ObjectHandle component) noexcept {
 
     // 정리 hook은 통로(파생) → C++(기반) 순이다.
     if (ops != nullptr) {
-        ExternalLifecycleCall call;
-        call.hook = ExternalLifecycleHook::Destroy;
+        ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Destroy);
         call.endReason = ToExternalEndReason(reason);
         (void)RunExternalLifecycle(component, *ops, call);
     }

@@ -623,8 +623,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     if (read && record->externalHooks != 0) {
         ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
         if (awakeOps != nullptr) {
-            ExternalLifecycleCall call;
-            call.hook = ExternalLifecycleHook::Awake;
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Awake);
             call.fresh = !record->decoded;
             call.spawning = true;
             outcome = RunExternalLifecycle(actor, *awakeOps, call);

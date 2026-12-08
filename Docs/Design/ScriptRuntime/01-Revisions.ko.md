@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 88(2026-12-08): EI3b1b 구현(11장 14절) — `RunWantedStarts(paused)`(Start 다시 돌리기는 단계를 열지 않아 프레임 번호가 필요 없다), 통로 진입·단계 진입이 모두 바깥 진입 범위(끝에 필드 통지·관찰자), Start 작업 목록·관찰자 대기열은 attach가 instance마다 자리를 잡는다, 시험은 손 bytecode 모사로 정지하는 Start를 만든다(SL Start는 준비 대기만 기다린다). 구현 리뷰 반영: `FlushFieldWrites`는 묶음을 꺼내 빌 때까지 돌고(통지 안 재진입의 쓰기도 같은 바깥 진입에서 — 반복 상한 64), 생성 hook의 기반 오류도 Detach, Detach 실패·Disable 실패는 Error 로그, 작업 목록·관찰자 대기열을 못 넣으면 보류를 푸는 대체 동작, VM Start 실행 판정은 실행 중 표지로 O(1).
 - 개정 87(2026-12-08): EI3b1b 설계(11장 14절, 교차 검토 반영) — ScriptRuntime 수명 칸(hook 비트·통로 동작·spawn 실패 Detach·Detach 뒤 접근 Destroyed), 스크립트 단계는 (프레임, phase, hook 종류) 첫 진입이 연다(SL 5.1절 "엔진이 연 진입" 개정), Start 상태 기계(pause 미룸·비활성화 취소 뒤 재시작·작업 목록·완료 관찰자 대기열), VM `RunLifecycleHook`(spawning 문맥)·hook 인자 맞춤·Start 실행 수, 중첩 진입 WrongContext, b1a 보강(호출 인자 frameIndex·phase·paused, Enable 오류는 전달 안 됨).
 - 개정 86(2026-12-08): EI3b1을 b1a(World 수명 통로)·b1b(ScriptRuntime 통로 구현)·b1c(ScriptWorld)·b1d(`@tick`)로 나누고 b1a 설계(11장 14절) — Core `RuntimeExternalInstanceOps` 수명 칸, 준비 hook은 C++ 뒤·정리 hook은 C++ 앞, 선언 Tick만 등록, Start Pending의 Tick 보류와 `CompleteExternalStart`.
 - 개정 85(2026-12-08): EI3a 설계(11장 14절) — World 엔진 단계 자리 넷(`ScriptInput`·`ScriptFixedResume`·`ScriptResume`·`ScriptFrameEnd`)의 위치·문맥·pause 규칙, Tick 안 파괴 정리 반복 상한(프레임마다 64 round, 우회 파괴 복구 정리와 공유), EngineRuntime 7.4·15.4절·ERD102 요청.

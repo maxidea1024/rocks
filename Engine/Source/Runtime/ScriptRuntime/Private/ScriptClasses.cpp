@@ -287,9 +287,11 @@ struct ScriptClassOps {
 
         storage.instance = runtime.session_.Find(encoded.Value());
         const sparks::VmInstanceStorage slots = runtime.session_.InstanceStorage(storage.instance);
-        // 붙지 않은 instance다(bank 저장소는 빌 수 있다 — Ref 필드만 있는 클래스).
+        // 붙지 않은 instance다(bank 저장소는 빌 수 있다 — Ref 필드만 있는 클래스). attach가 성공한
+        // 객체에서 instance가 없는 것은 수명 통로가 뗀 뒤뿐이다(Destroy·spawn 실패 — 회수 전, 14절
+        // EI3b1b).
         if (storage.instance == sparks::NoBytecodeIndex) {
-            return Result<Storage>::Failure(ErrorCode::NotFound);
+            return Result<Storage>::Failure(ErrorCode::Destroyed);
         }
 
         storage.scalars = slots.scalars;
@@ -2936,11 +2938,27 @@ struct ScriptClassOps {
         // 않는다.
         ScriptRuntime::InstanceState state(*runtime.allocator_);
         state.record = &record;
+        state.object = handle;
         if (auto reserved = state.dirty.TryReserve(record.chainFields); !reserved) {
             return reserved;
         }
 
-        if (auto reserved = runtime.dirty_.TryReserve(runtime.instances_.Count() + 1); !reserved) {
+        // 바뀐 필드 대기열·Start 작업 목록·완료 관찰자 대기열은 instance마다 한 자리다(hook 안에서
+        // 할당하지 않는다 — 14절 EI3b1b).
+        const usize capacity = runtime.instances_.Count() + 1;
+        if (auto reserved = runtime.dirty_.TryReserve(capacity); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = runtime.flushing_.TryReserve(capacity); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = runtime.starts_.TryReserve(capacity); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = runtime.startsDone_.TryReserve(capacity); !reserved) {
             return reserved;
         }
 
@@ -2968,16 +2986,52 @@ struct ScriptClassOps {
             return;
         }
 
-        // 대기열에서 빼고(Flush가 사라진 instance를 보지 않게) instance를 뗀다.
-        for (usize at = 0; at < runtime.dirty_.Size(); ++at) {
-            if (runtime.dirty_[at] == encoded.Value()) {
-                static_cast<void>(runtime.dirty_.TryRemoveAtSwap(at));
+        // host 상태(대기열·Start 작업 목록)를 지우고 instance를 뗀다(수명 통로가 이미 뗐으면 할
+        // 일이 없다).
+        runtime.ForgetInstance(encoded.Value());
+    }
+
+    // 수명 통로(14절 EI3b1b): World 수명 dispatch가 부른다.
+    static Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps& self,
+                                                      ObjectHandle handle,
+                                                      const ExternalLifecycleCall& call) noexcept {
+        ScriptClassRecord& record =
+            *static_cast<ScriptClassRecord*>(const_cast<void*>(self.context));
+        return record.runtime->RunLifecycle(handle, call);
+    }
+
+    // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
+    // Disable·Destroy)에 자기가 선언한 Start·Tick 계열을 더한다. 물리 hook·Validate는 수명 칸이
+    // 아니다(EI3f·EI6).
+    static uint32 LifecycleHooks(const ScriptClassRecord& record,
+                                 const sparks::BytecodeModule& bytecode,
+                                 const sparks::BytecodeClass& entry) noexcept {
+        uint32 hooks = record.base != nullptr
+                           ? record.base->lifecycleHooks
+                           : ExternalLifecycleHookBit(ExternalLifecycleHook::Awake) |
+                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Enable) |
+                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Disable) |
+                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Destroy);
+        for (uint32 hook = entry.firstHook; hook < entry.firstHook + entry.hookCount; ++hook) {
+            switch (bytecode.hooks[hook].kind) {
+            case sparks::BytecodeHookKind::Start:
+                hooks |= ExternalLifecycleHookBit(ExternalLifecycleHook::Start);
+                break;
+            case sparks::BytecodeHookKind::Tick:
+                hooks |= ExternalLifecycleHookBit(ExternalLifecycleHook::Tick);
+                break;
+            case sparks::BytecodeHookKind::FixedTick:
+                hooks |= ExternalLifecycleHookBit(ExternalLifecycleHook::FixedTick);
+                break;
+            case sparks::BytecodeHookKind::LateTick:
+                hooks |= ExternalLifecycleHookBit(ExternalLifecycleHook::LateTick);
+                break;
+            default:
                 break;
             }
         }
 
-        static_cast<void>(runtime.instances_.Erase(encoded.Value()));
-        static_cast<void>(runtime.session_.Detach(runtime.session_.Find(encoded.Value())));
+        return hooks;
     }
 
     // CLAS 필드·TYPE struct 멤버의 값 형식 분류다(12절 EI2f8d·f8e3d — 같은 표기 규칙): Set 원소·
@@ -4861,6 +4915,9 @@ struct ScriptClassOps {
         ops.externalInstance.context = &record;
         ops.externalInstance.attach = &Attach;
         ops.externalInstance.release = &Release;
+        record.lifecycleHooks = LifecycleHooks(record, bytecode, entry);
+        ops.externalInstance.lifecycleHooks = record.lifecycleHooks;
+        ops.externalInstance.lifecycle = &Lifecycle;
         auto registered = types.Register(schema, Move(ops));
         if (!registered) {
             runtime.session_.ReleaseInitialValues(record.initial);

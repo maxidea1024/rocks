@@ -216,14 +216,14 @@
       - FixedTick은 열지 않는다. 고정 재개·FixedTick·고정 물리가 한 단계이고(SL 5.4절 4행) `FixedStep`이 연다.
       - Awake·Enable·Disable·Destroy와 Start 다시 돌리기(Enable·`RunWantedStarts` 안)는 단계를 열지 않는다 — 바깥 단계에 속하고 그 진입의 발행은 진입 안에서 전달된다(지금 `RunHook` 규칙).
       - SL 5.1절 "엔진이 연 진입" 문장을 이 규칙으로 고친다(spec first).
-    - 진입 끝에 `FlushFieldWrites`(VM 쓰기의 엔진 통지 — EI2d2b)를 부르고, 그다음 완료 관찰자 대기열을 비운다(아래).
+    - 진입 끝에 `FlushFieldWrites`(VM 쓰기의 엔진 통지 — EI2d2b)를 부르고, 그다음 완료 관찰자 대기열을 비운다(아래). 통로 진입과 ScriptRuntime 단계 진입(`OpenStage`·`Advance`·`FixedStep`·`RunWantedStarts`·`SettleStarts`)이 모두 바깥 진입이다(구현 — 개정 88). Start 작업 목록·관찰자 대기열은 attach가 instance마다 한 자리를 잡는다(hook 안 할당 없음).
     - `ApplyRequests`는 b1b에서 부르지 않는다. 요청을 내는 native가 없고, 요청을 World에 잇는 일과 시점(단계 끝)은 EI3b2다. VM 자체 정리 경로(`RequestDestroy`·`EndFrame`의 Disable → Destroy → Detach)는 World 통로 Destroy와 겹치면 Destroy가 두 번 돌 수 있다 — b1c가 `EndFrame`을 부르더라도 그 경로는 비어 있어야 하고, EI3b2가 요청을 World 경로로 바꾼다(리뷰 rec 7).
   - **Start 상태 기계(instance별):**
     - 상태: 없음 → `Wanted`(돌려야 함) → `Running`(Start에서 시작한 정지 실행이 남음) → `Done`.
     - World Start 진입: `paused`면 `Wanted`·`Pending`(SL 5.4절 — pause 중 Start 없음). 아니면 `RunLifecycleHook(Start)` 뒤 Start 실행 수가 0이면 `Done`·`Done` 결과, 아니면 `Running`·`Pending`.
     - Disable 진입: `Running`이면 `Wanted`(VM이 실행을 취소했다 — SL "완료 전에 비활성화되면 취소되고 다시 활성화될 때 처음부터"). 이전 실행이 바꾼 필드는 되돌리지 않는다(SD24).
     - Enable 진입(재활성화): `Wanted`이고 `paused`가 아니면 Start를 다시 돈다(위와 같은 판정). Enable 진입의 `paused`는 Start 진입과 같이 World가 채운다.
-    - **`RunWantedStarts(frameIndex, paused)`(리뷰 rec 4):** b1c가 `ScriptInput`(시작 처리 앞 — SL 5.4절 Start 행 자리)에서 부른다. pause가 아니면 `Wanted`이고 활성인 instance의 Start를 돈다. pause가 풀린 뒤 첫 프레임의 Start 자리에서 미룬 Start가 돈다.
+    - **`RunWantedStarts(paused)`(리뷰 rec 4):** b1c가 `ScriptInput`(시작 처리 앞 — SL 5.4절 Start 행 자리)에서 부른다. pause가 아니면 `Wanted`이고 활성인 instance의 Start를 돈다. pause가 풀린 뒤 첫 프레임의 Start 자리에서 미룬 Start가 돈다.
     - **`SettleStarts()`:** `Running` instance 중 Start 실행 수가 0이 된 것을 `Done`으로 둔다. b1c는 VM 재개 진입(`Advance`·`FixedStep`·`OpenStage`) 뒤에 부른다.
     - 작업 목록(리뷰 rec 5): `Wanted`·`Running` instance만 담은 목록을 두고 그것만 훑는다(1M+ 객체 — 전체 instance를 훑지 않는다). Detach가 목록에서 뺀다.
     - **완료 관찰자(리뷰 rec 6):** World가 `Pending`을 받은 instance가 `Done`이 되면(재개로 끝남, fault로 격리, 다시 돌린 Start가 바로 끝남) handle을 관찰자 대기열에 넣는다. 대기열은 바깥 진입(통로 진입·`RunWantedStarts`·`SettleStarts`)의 끝, VM 실행 밖에서 `SetStartObserver(fn, user)`로 받은 콜백에 넘긴다. b1c는 그 콜백에서 `World::CompleteExternalStart`를 부른다 — Enable 진입 끝이면 World `EnableActor`·`EnableComponent` 안이므로 b1c가 그 재진입을 World 시험으로 확인한다. World Start 진입이 바로 `Done`이면 넣지 않는다(보류가 없다).
@@ -234,7 +234,7 @@
     - hook 인자 맞춤: 사슬의 hook 함수마다 선언한 Scalar 매개변수 수만큼만 앞에서 넘긴다(`on Tick()`과 `on Tick(dt: float)`가 한 사슬에 섞일 수 있다). 넘긴 인자가 선언보다 적으면 지금처럼 거부한다.
     - Start 실행 수: 맨 아래 frame이 그 instance 클래스 사슬의 Start hook 함수인 정지 실행(하위 실행 제외)을 instance마다 센다(정지 때 +1, 끝·fault·취소로 놓을 때 -1 — 재개 뒤 다시 정지하면 같은 실행). `StartExecutions(instance)`로 읽는다(O(1)). reload가 쓰는 판정(`VmHookOf(…, Start) == bottom.function`)과 같다.
     - 실행 중 조회 `Running()`.
-  - **시험(ReflectionTestFixtures — 통로 함수를 직접 부른다):**
+  - **시험(ReflectionTestFixtures — 통로 함수를 직접 부른다, 구현 `ScriptLifecycleTests`):** SL Start는 준비 대기만 기다릴 수 있어(SD12) 정지하는 Start는 Start hook 자리를 `async fn`으로 바꾼 손 bytecode로 모사하고, NeedsInit은 `$init` 자리를 로그를 남기는 메서드로 바꾼다. 중첩은 스크립트의 엔진 Notify 필드 쓰기 통지(VM 실행 중) 안에서 진입한다.
     - 비트: hook 없는 클래스는 Awake·Enable·Disable·Destroy만, 선언한 Start·Tick 계열이 더해짐, Sparks 기반 사슬 누적.
     - Awake: NeedsInit 클래스의 `fresh`면 `RunInit`이 Awake hook 앞, `fresh` 거짓이면 없음, Awake fault → `Faulted`·instance 없음(그 진입 발행 없음), 뒤 Destroy 통로는 hook 없음.
     - Enable: `spawning` fault → `Faulted`·Detach·뒤 Destroy hook 없음, 첫 Enable이지만 `spawning` 거짓(꺼진 채 Spawn 뒤 켜기) fault → `Done`·격리.
@@ -246,4 +246,6 @@
     - 진입 끝 `FlushFieldWrites`: Tick의 SETF가 엔진 통지로 나감.
     - 중첩: native 호출 안에서 통로 진입 → `WrongContext`.
     - World(b1a 보강): Enable 통로가 오류면 뒤 Disable 통로 없음, 호출 인자 `frameIndex`·`phase`·`paused`(단일 스텝 포함).
+    - 진입 끝 통지 재진입(구현 리뷰): 통지 handler 안의 수명 진입이 쓴 스크립트 필드가 같은 바깥 진입에서 통지된다. Start 실행 수: `All`(하위 실행)로 정지한 Start는 1, 재개 뒤 다시 정지해도 1.
+    - b1c 몫(World 결합): Sparks Actor와 Sparks Component subobject를 함께 파괴할 때 Component 필드 비우기가 `Destroyed`(instance를 뗀 뒤)를 경고하지 않는다(WorldDestroys `ClearComponentFields`).
     - VM: `RunLifecycleHook` spawning 판정, hook 인자 맞춤, Start 실행 수(정지·재개 뒤 재정지·끝·취소·fault).

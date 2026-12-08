@@ -291,6 +291,31 @@ public:
                                  Span<const uint64> refs,
                                  Span<VmBuffer* const> buffers = Span<VmBuffer* const>()) noexcept;
 
+    // host 수명 통로(World 수명 칸 — ScriptRuntime 11장 14절 EI3b1b)의 RunHook이다. 두 가지가
+    // RunHook과 다르다:
+    // - fault의 spawn 경로 판정이 VM의 첫 Enable 판정 대신 spawning이다(host가 판단한다 — 꺼진 채
+    //   Spawn한 객체를 나중에 켜는 Enable은 재활성화로 격리). spawning fault면 그 진입의 발행을
+    //   버리고, host가 Detach한다.
+    // - 사슬의 hook 함수마다 선언한 Scalar 매개변수 수만큼만 scalars 앞에서 넘긴다(`on Tick()`과
+    //   `on Tick(dt: float)`가 한 사슬에 섞일 수 있다).
+    // 사용 예:
+    //   const uint64 dt = platform::BitCast<uint64>(deltaSeconds);
+    //   auto ticked = session.RunLifecycleHook(instance, BytecodeHookKind::Tick, false,
+    //                                          Span<const uint64>(&dt, 1));
+    // 결과·실패는 RunHook과 같다. 넘긴 scalars가 어떤 hook의 선언보다 적으면 InvalidArgument다.
+    Result<VmCallResult> RunLifecycleHook(uint32 instance, BytecodeHookKind kind, bool spawning,
+                                          Span<const uint64> scalars) noexcept;
+
+    // instance의 Start 실행 수다: 맨 아래 frame이 Start hook 함수인 정지 루트 실행(하위 실행
+    // 제외)이다. 재개 뒤 다시 정지하면 같은 실행이고, 끝·fault·취소로 0이 된다(O(1)). host가
+    // Start의 완료를 판정한다(ScriptRuntime 11장 14절 EI3b1b). 붙지 않은 instance는 0이다.
+    uint32 StartExecutions(uint32 instance) const noexcept;
+
+    // 진입을 실행 중(native 호출 안)인지다. host가 수명 통로 진입을 거른다(중첩 거부).
+    bool Running() const noexcept {
+        return execution_.running_;
+    }
+
     // instance를 this로 module의 function을 부른다(refs는 this 뒤 Ref 인자).
     Result<VmCallResult> Call(uint32 instance, const VmLinkedModule& module, uint32 function,
                               Span<const uint64> scalars, Span<const uint64> refs,
@@ -614,6 +639,7 @@ private:
         const VmLinkedModule* handlerModule = nullptr;
         uint32 handler = NoBytecodeIndex;
         bool live = false;
+        bool start = false; // Start 실행(맨 아래 frame이 Start hook 함수인 루트 실행)
     };
 
     enum class WaitKind : uint8 {
@@ -811,6 +837,7 @@ private:
         uint64 tickStopGeneration = 0;                  // 그 모듈의 링크 세대(새로 링크되면 푼다)
         bool destroyRan = false;   // Destroy hook을 돌렸다(격리 instance는 1회만)
         uint32 suspendedCount = 0; // 이 instance의 정지 실행 수(동시 실행 상한 — O(1))
+        uint32 startCount = 0;     // 그중 Start 실행 수(StartExecutions — O(1))
         bool enabledOnce = false;  // 첫 Enable(spawn)이 끝났다 — 뒤 Enable은 재활성화
         uint64 faultFrames[IsolationFaults] = {};
         uint32 faultCount = 0;
@@ -868,7 +895,9 @@ private:
     Array<uint32> resumeOrder_;   // 재개 단계의 순서(임시)
     Array<uint64> resumeWaits_;   // resumeOrder_ 항목이 기다리던 대기(재개 전 대조)
     uint64 currentChildWait_ = 0; // 재개 중인 하위 실행의 하위 대기(다시 정지하면 잇는다)
-    uint64 itemSequence_ = 0;     // 큐 항목 일련번호(이벤트 대기 대조)
+    // 실행 중인 조각이 Start 실행(Start hook 호출·그 재개)이다(정지하면 Suspended::start — O(1)).
+    bool currentStart_ = false;
+    uint64 itemSequence_ = 0; // 큐 항목 일련번호(이벤트 대기 대조)
     double gameTime_ = 0.0;
     double uiTime_ = 0.0;
     uint64 frame_ = 0;
@@ -935,11 +964,22 @@ private:
     Result<void> ApplyHook(uint32 instance, BytecodeHookKind kind,
                            const VmLinkedModule* onlyModule = nullptr,
                            uint32 onlyFunction = NoBytecodeIndex) noexcept;
+    // spawn 경로 판정의 출처다(Infer는 VM의 첫 Enable 판정 — RunHook·적용 루프, 나머지는 host가
+    // 넘긴 판정 — RunLifecycleHook이고 hook마다 Scalar 인자를 선언 수로 맞춘다).
+    enum class HookSpawn : uint8 {
+        Infer,
+        Spawning,
+        Live
+    };
     Result<VmCallResult> RunHookImpl(uint32 instance, BytecodeHookKind kind,
                                      Span<const uint64> scalars, Span<const uint64> refs,
                                      Span<VmBuffer* const> buffers,
-                                     const VmLinkedModule* onlyModule,
-                                     uint32 onlyFunction) noexcept;
+                                     const VmLinkedModule* onlyModule, uint32 onlyFunction,
+                                     HookSpawn spawn = HookSpawn::Infer) noexcept;
+    // 정지 실행 항목이 살아날 때·놓일 때 instance의 정지·Start 실행 수를 맞춘다(Start 여부는
+    // 항목의 start — 살리는 쪽이 정한다).
+    void CountSuspended(Suspended& entry) noexcept;
+    void UncountSuspended(Suspended& entry) noexcept;
     // hot reload(LC7). 이전 revision(link)의 필드 번역표다: successor는 다음 revision.
     struct Retired {
         explicit Retired(Allocator& allocator) noexcept : classMap(allocator), fieldMap(allocator) {

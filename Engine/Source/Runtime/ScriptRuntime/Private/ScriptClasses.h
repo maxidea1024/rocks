@@ -121,6 +121,9 @@ struct ScriptClassRecord {
     uint32 chainFields = 0;
     // 기반이 이 runtime의 Sparks 클래스면 그 기록(엔진 기반이면 null).
     ScriptClassRecord* base = nullptr;
+    // 수명 통로 hook 비트(14절 EI3b1b — 기반 Sparks 사슬 누적): Awake·Enable·Disable·Destroy는 늘,
+    // Start·Tick 계열은 사슬이 선언했을 때만.
+    uint32 lifecycleHooks = 0;
     String name;
     String toolName;
     Array<FieldSchema> fields;

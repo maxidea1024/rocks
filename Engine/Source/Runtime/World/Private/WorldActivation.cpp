@@ -41,11 +41,11 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
         if (record != nullptr && record->externalAwake && record->enabledApplied &&
             !record->externalEnabled) {
             ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+            bool failed = false;
             if (ops != nullptr) {
-                ExternalLifecycleCall call;
-                call.hook = ExternalLifecycleHook::Enable;
+                ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Enable);
                 call.spawning = spawning;
-                outcome = RunExternalLifecycle(actor, *ops, call);
+                outcome = RunExternalLifecycle(actor, *ops, call, &failed);
             }
 
             record = FindActorRecord(actor);
@@ -58,7 +58,9 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
                     return;
                 }
 
-                record->externalEnabled = record->enabledApplied;
+                // 통로가 오류를 돌려줬으면 Enable이 전달되지 않았다 — 짝 없는 Disable이 없게
+                // 표지를 세우지 않는다(ScriptRuntime 11장 14절 EI3b1b).
+                record->externalEnabled = record->enabledApplied && !failed;
             }
         }
 
@@ -113,8 +115,7 @@ void World::EnableActor(ObjectHandle actor, bool enabled, bool spawning) noexcep
                 ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Disable);
             });
             if (read && ops != nullptr) {
-                ExternalLifecycleCall call;
-                call.hook = ExternalLifecycleHook::Disable;
+                ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Disable);
                 (void)RunExternalLifecycle(actor, *ops, call);
             }
         }
@@ -152,8 +153,7 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
     }
 
     if (disableOps != nullptr) {
-        ExternalLifecycleCall call;
-        call.hook = ExternalLifecycleHook::Disable;
+        ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Disable);
         (void)RunExternalLifecycle(component, *disableOps, call);
     }
 
@@ -180,11 +180,11 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
         });
         if (eligible && eligible.Value()) {
             ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+            bool failed = false;
             if (enableOps != nullptr) {
-                ExternalLifecycleCall call;
-                call.hook = ExternalLifecycleHook::Enable;
+                ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Enable);
                 call.spawning = spawning;
-                outcome = RunExternalLifecycle(component, *enableOps, call);
+                outcome = RunExternalLifecycle(component, *enableOps, call, &failed);
             }
 
             if (outcome == ExternalLifecycleOutcome::Faulted) {
@@ -195,8 +195,8 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
                 return false;
             }
 
-            auto marked = With<Component>(component, [](Component& value) noexcept {
-                value.externalEnabled_ = value.enabledApplied_;
+            auto marked = With<Component>(component, [failed](Component& value) noexcept {
+                value.externalEnabled_ = value.enabledApplied_ && !failed;
             });
             (void)marked;
         }
