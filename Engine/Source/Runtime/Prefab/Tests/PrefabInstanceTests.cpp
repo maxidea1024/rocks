@@ -1,3 +1,4 @@
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Prefab/PrefabArchetype.h>
@@ -10,17 +11,21 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 추적 프리팹 인스턴스 장부 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.5절 PF5c): 추적
 // spawn의 항목·노드 조회·Actor 소속, 마지막 Actor와 함께 사라지는 항목·낡은 id, hook 구간 실패,
-// override 집합 깊은 사본. 일괄 spawn의 추적은 PrefabEditor 시험(PrefabSpawnLeaseTests)이다.
+// override 집합 깊은 사본, 앵커(14.6절 PF5d2 — 최상위 root relative 보존·비균일 scale·배치 이동).
+// 일괄 spawn의 추적은 PrefabEditor 시험(PrefabSpawnLeaseTests)이다.
 using namespace rocks;
 using world_fixture::PrefabHookActor;
 using world_fixture::SaveActor;
+using world_fixture::SubobjectActor;
 
 namespace prefab_instance_tests_file {
 
@@ -37,6 +42,11 @@ constexpr Guid AddedNode{0x50494e4e, 1};
 constexpr Guid UnknownNode{0x50494e4e, 2};
 // spawn 원점 x(cm)다.
 constexpr double SpawnX = 100.0;
+// 앵커 시험의 원형 root 위치(cm)·이동 뒤 높이(cm)다.
+constexpr double RootX = 10.0;
+constexpr double MovedZ = 50.0;
+// 위치·행렬 비교 허용 오차다.
+constexpr double Tolerance = 1.0e-9;
 
 // 원형을 만드는 World(source)와 spawn 대상 World(target), 편집기 구성 PrefabWorld다.
 struct InstanceScene {
@@ -167,6 +177,43 @@ struct InstanceScene {
     UniquePtr<PrefabWorld> prefabs;
     ObjectHandle sourceLevel;
 };
+
+bool Near(double left, double right) noexcept {
+    const double delta = left - right;
+    return delta < Tolerance && delta > -Tolerance;
+}
+
+ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
+Transform RelativeOf(World& world, ObjectHandle scene) noexcept {
+    auto relative = world.With<SceneComponent>(
+        scene, [](SceneComponent& value) noexcept { return value.RelativeTransform(); });
+    return relative ? relative.Value() : Transform::Identity();
+}
+
+Mat4d WorldMatrixOf(World& world, ObjectHandle scene) noexcept {
+    auto matrix = world.With<SceneComponent>(
+        scene, [](SceneComponent& value) noexcept { return value.WorldMatrix(); });
+    return matrix ? matrix.Value() : Mat4d();
+}
+
+bool SameTransform(const Transform& left, const Transform& right) noexcept {
+    return left.translation == right.translation && left.rotation == right.rotation &&
+           left.scale == right.scale;
+}
+
+// source Actor의 root relative를 relative로 둔다(원형에 들어간다).
+bool PlaceSourceRoot(InstanceScene& scene, ObjectHandle actor, const Transform& relative) noexcept {
+    return scene.source
+        ->With<SceneComponent>(
+            RootOf(*scene.source, actor),
+            [&](SceneComponent& value) noexcept { return value.SetRelativeTransform(relative); })
+        .IsOk();
+}
 
 // archetype 원형 루트 k의 NodeGuid다.
 Guid RootNode(const PrefabArchetype& archetype, usize k) noexcept {
@@ -426,6 +473,138 @@ TEST(PrefabInstance_CopyOverrideSetIsDeep) {
     CHECK(copy.added[0].record[0] == 11);
     CHECK(copy.addresses[0].node == AddedNode);
     CHECK(CopyPrefabOverrideSet(copy, copy).Error() == ErrorCode::InvalidArgument);
+}
+
+// 앵커(14.6절): 추적 spawn의 최상위 root relative는 원형 값 그대로(byte)이고 원점은 앵커다. 월드
+// 위치는 인스턴스 Transform을 반영하고, 배치 이동(SetPrefabInstanceTransform)은 앵커와 항목을
+// 바꾼다. 추적하지 않는 spawn은 relative에 굽고 앵커가 없다.
+TEST(PrefabAnchor_RootRelativeStaysByteEqual) {
+    InstanceScene scene(5);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Author<SubobjectActor>();
+    Transform relative;
+    relative.translation = Vec3d(RootX, 0, 0);
+    REQUIRE(PlaceSourceRoot(scene, actor, relative));
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    SpawnPrefabParams params = scene.Tracked(FirstInstance);
+    params.transform.translation = Vec3d(SpawnX, 0, 0);
+    params.transform.rotation = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+    auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params);
+    REQUIRE(spawned);
+    const ObjectHandle root = RootOf(*scene.target, spawned.Value().actors[0]);
+    REQUIRE(!root.IsNull());
+    CHECK(SameTransform(RelativeOf(*scene.target, root), relative));
+    auto anchor = scene.target->GetComponentAnchor(root);
+    REQUIRE(anchor);
+    CHECK(SameTransform(anchor.Value(), params.transform));
+    // (10, 0, 0) → yaw 90 (0, 10, 0) → + (100, 0, 0).
+    const Vec3d placed = WorldMatrixOf(*scene.target, root).GetTranslation();
+    CHECK((Near(placed.x, SpawnX) && Near(placed.y, RootX) && Near(placed.z, 0)));
+
+    Transform moved;
+    moved.translation = Vec3d(0, 0, MovedZ);
+    REQUIRE(SetPrefabInstanceTransform(*scene.prefabs, spawned.Value().instance, moved));
+    const Vec3d after = WorldMatrixOf(*scene.target, root).GetTranslation();
+    CHECK((Near(after.x, RootX) && Near(after.y, 0) && Near(after.z, MovedZ)));
+    CHECK(SameTransform(RelativeOf(*scene.target, root), relative));
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(spawned.Value().instance);
+    REQUIRE(record != nullptr);
+    CHECK(SameTransform(record->transform, moved));
+
+    SpawnPrefabParams untracked = scene.Tracked(SecondInstance);
+    untracked.tracked = false;
+    untracked.transform = params.transform;
+    auto baked = SpawnPrefabArchetype(*scene.prefabs, archetype, untracked);
+    REQUIRE(baked);
+    const ObjectHandle bakedRoot = RootOf(*scene.target, baked.Value().actors[0]);
+    CHECK(!SameTransform(RelativeOf(*scene.target, bakedRoot), relative));
+    CHECK(scene.target->GetComponentAnchor(bakedRoot).Error() == ErrorCode::NotFound);
+}
+
+// 회전한 최상위 root를 비균일 scale로 놓기: 추적(앵커)은 성공하고 월드 행렬 = 상대 × 인스턴스 TRS
+// 행렬이다(shear 그대로). 추적하지 않으면 구움 shear라 Unsupported·PrefabTransformShear다.
+TEST(PrefabAnchor_NonUniformScaleWithRotatedRoots) {
+    InstanceScene scene(6);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Author<SubobjectActor>();
+    Transform relative;
+    relative.translation = Vec3d(RootX, 0, 0);
+    relative.rotation = Rotator<double>(0.0, 45.0, 0.0).ToQuaternion();
+    REQUIRE(PlaceSourceRoot(scene, actor, relative));
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    SpawnPrefabParams params = scene.Tracked(FirstInstance);
+    params.transform.scale = Vec3d(1.0, 3.0, 1.0);
+    auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params);
+    REQUIRE(spawned);
+    const ObjectHandle root = RootOf(*scene.target, spawned.Value().actors[0]);
+    const Mat4d expected = relative.ToMatrix() * params.transform.ToMatrix();
+    const Mat4d actual = WorldMatrixOf(*scene.target, root);
+    bool same = true;
+    for (usize index = 0; index < 16; ++index) {
+        same = same && Near(actual.m[index], expected.m[index]);
+    }
+
+    CHECK(same);
+    CHECK(SameTransform(RelativeOf(*scene.target, root), relative));
+
+    SpawnPrefabParams untracked = params;
+    untracked.tracked = false;
+    untracked.instanceGuid = SecondInstance;
+    AssetDiagnostic failure;
+    CHECK(
+        SpawnPrefabArchetype(*scene.prefabs, archetype, untracked, {}, nullptr, &failure).Error() ==
+        ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabTransformShear);
+}
+
+// SetPrefabInstanceTransform 오류: 무효 Transform InvalidArgument, 추적하지 않은 id Unsupported,
+// root 하나의 Mobility 위반 InvalidArgument(앞 root도 되돌아가 아무것도 바뀌지 않음), 항목이 사라진
+// id StaleHandle.
+TEST(PrefabAnchor_SetTransformErrorsAndRollback) {
+    InstanceScene scene(7);
+    REQUIRE(scene.Ready());
+    const ObjectHandle roots[] = {scene.Author<SubobjectActor>(), scene.Author<SubobjectActor>()};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    SpawnPrefabParams params = scene.Tracked(FirstInstance);
+    params.transform.translation = Vec3d(SpawnX, 0, 0);
+    auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params);
+    REQUIRE(spawned);
+    REQUIRE(spawned.Value().actors.Size() == 2);
+    const PrefabInstanceId id = spawned.Value().instance;
+    const ObjectHandle first = RootOf(*scene.target, spawned.Value().actors[0]);
+    const ObjectHandle second = RootOf(*scene.target, spawned.Value().actors[1]);
+    Transform invalid;
+    invalid.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    CHECK(SetPrefabInstanceTransform(*scene.prefabs, id, invalid).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        SetPrefabInstanceTransform(*scene.prefabs, PrefabInstanceId{}, params.transform).Error() ==
+        ErrorCode::Unsupported);
+
+    // 둘째 root가 Static이면(시작한 게임 World) 옮기지 못하고 첫 root도 되돌아간다.
+    REQUIRE(scene.target->With<SceneComponent>(second, [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    Transform moved;
+    moved.translation = Vec3d(0, 0, MovedZ);
+    CHECK(SetPrefabInstanceTransform(*scene.prefabs, id, moved).Error() ==
+          ErrorCode::InvalidArgument);
+    auto kept = scene.target->GetComponentAnchor(first);
+    REQUIRE(kept);
+    CHECK(SameTransform(kept.Value(), params.transform));
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(id);
+    REQUIRE(record != nullptr);
+    CHECK(SameTransform(record->transform, params.transform));
+
+    REQUIRE(scene.target->DestroyActor(spawned.Value().actors[0]));
+    REQUIRE(scene.target->DestroyActor(spawned.Value().actors[1]));
+    REQUIRE(scene.Frame());
+    CHECK(SetPrefabInstanceTransform(*scene.prefabs, id, moved).Error() == ErrorCode::StaleHandle);
 }
 
 } // namespace prefab_instance_tests_file

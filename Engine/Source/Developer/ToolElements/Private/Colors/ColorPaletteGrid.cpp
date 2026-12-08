@@ -3,6 +3,7 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorPaletteGrid.h>
@@ -642,7 +643,7 @@ Result<SharedPtr<Element>> ColorPaletteGrid::MakeCellToolTip(usize index) noexce
 
     Text text = Text::FromValue(line.View());
 
-    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

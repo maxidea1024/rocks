@@ -1,0 +1,44 @@
+// 화면 AO setup CS다(엔진 셰이더 타입 AmbientOcclusionSetupCompute — Docs/Design/Renderer 30.4절 RS7c1, UE
+// PostProcessAmbientOcclusion.usf MainSetupPS를 compute로). 출력 픽셀 p(출력 사각형 기준)의 입력 UV는 UE 화면 pass 보간과
+// 같은 (입력 min + (p + 0.5) × 입력 크기 ÷ 출력 크기) ÷ 입력 extent다. ± ½ 입력 texel 넷(뒤 셋은 장면 사각형 끝으로
+// 자름)에서 GBuffer A 법선(정규화)·깊이를 장면 텍스처에서 읽고(둘째 setup도 장면 텍스처 — UE와 같다), 최대 깊이와 깊이
+// 비슷함 가중 평균 법선을 RGBA16Float(법선 × 0.5 + 0.5, 최대 깊이 ÷ 131072)에 쓴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/AmbientOcclusionSetupConstants.rsh"
+#include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
+
+[numthreads(AO_GROUP_SIDE, AO_GROUP_SIDE, 1)]
+void AmbientOcclusionSetupCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 p = int2(id.xy);
+    const int4 inputRect = AmbientOcclusionSetup.inputRect;
+    const int4 outputRect = AmbientOcclusionSetup.outputRect;
+    if (any(p >= outputRect.zw)) {
+        return;
+    }
+
+    const float2 extentInverse = AmbientOcclusionSetup.extents.xy;
+    const float2 ratio = float2(inputRect.zw) / float2(outputRect.zw);
+    const float2 uv = (float2(inputRect.xy) + (float2(p) + 0.5) * ratio) * extentInverse;
+    const float2 uvMax = AmbientOcclusionSetup.bufferUv.xy;
+    float2 taps[4];
+    taps[0] = uv + float2(-0.5, -0.5) * extentInverse;
+    taps[1] = min(uv + float2(0.5, -0.5) * extentInverse, uvMax);
+    taps[2] = min(uv + float2(-0.5, 0.5) * extentInverse, uvMax);
+    taps[3] = min(uv + float2(0.5, 0.5) * extentInverse, uvMax);
+
+    float4 samples[4];
+    [unroll] for (uint i = 0u; i < 4u; ++i) {
+        samples[i].rgb = normalize(AoGBufferNormal(taps[i])) * 0.5 + 0.5;
+        samples[i].a = AoSceneDepth(taps[i]);
+    }
+
+    const float maxZ = max(max(samples[0].a, samples[1].a), max(samples[2].a, samples[3].a));
+    float4 average = AoWeightEpsilon;
+    [unroll] for (uint j = 0u; j < 4u; ++j) {
+        average += float4(samples[j].rgb, 1.0) *
+                   saturate(1.0 - abs(samples[j].a - maxZ) * AmbientOcclusionSetup.extents.z);
+    }
+
+    average.rgb /= average.w;
+    setupTarget[outputRect.xy + p] = float4(average.rgb, maxZ / AoDepthScale);
+}

@@ -6,6 +6,8 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Build/EngineVersion.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/AssetEditing/AssetOperationGroup.h>
+#include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/AssetPackageCloser.h>
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
@@ -148,7 +150,8 @@ public:
     }
 
     // 조작 넷(STD48)이다. 순서: 쓰기 구간 → 열린 패키지 처리 → 서비스 → 구간 닫기. report는 처음에
-    // 비우고 결과·진단·경고를 담는다.
+    // 비우고 결과·진단·경고를 담는다. 성공하면 되돌리기 단계 하나를 남긴다(report.recorded — 묶음
+    // 안이면 묶음 기록에 붙는다).
     //
     // Rename: path(패키지 또는 논리 디렉터리)를 같은 폴더 안 newName으로 옮긴다(Move). 오류:
     // newName이 비었거나 '/'를 담음·새 경로 규칙 위반 InvalidPath / InvalidArgument, Move의 오류.
@@ -167,8 +170,11 @@ public:
     // 버리기 아님 Busy(report.unsavedEdits), 휴지통 자리 점유 AlreadyExists, closer·집합 Close의
     // 오류, BeginWrite·서비스의 오류(참조자가 있고 Force 아님 ReferencedBy / InvalidArgument —
     // report.referencerPaths).
-    Result<void> Delete(StringView path, AssetDeleteMode mode,
-                        AssetOperationReport& report) noexcept;
+    //
+    // peers는 같은 동작에서 함께 지우는 에셋 id다(여러 개 삭제 — 22.5절 ST8a5b 4): 디스크 참조자가
+    // 모두 peers면 같은 쓰기 구간에서 force로 지운다(`/Engine`은 늘 Force가 있어야 한다).
+    Result<void> Delete(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
+                        Span<const AssetId> peers = {}) noexcept;
     // Duplicate: source를 같은 폴더의 새 이름(UE CreateUniqueAssetName 규칙 — 원래 이름부터, 끝
     // 숫자를 올리며 자릿수 0 채움, 숫자만인 이름은 `_2`부터)으로 복제한다. 후보는 색인·별칭·집합
     // 경로(새 패키지·missing)·디스크 어디에도 없어야 하고, 서비스가 DuplicatePath면 다음 후보로
@@ -176,12 +182,47 @@ public:
     // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·서비스의 오류.
     Result<void> Duplicate(StringView source, AssetOperationReport& report) noexcept;
 
+    // 되돌리기 기록부다(22.5절 ST8a5a — 조작 넷이 성공하면 단계를 남긴다, report.recorded).
+    const AssetOperationHistory& History() const noexcept {
+        return history_;
+    }
+
+    // 조작 묶음을 연다(AssetOperationGroup 설명 — 열린 동안의 단계가 기록 하나로 모인다). 오류:
+    // 열리지 않음 InvalidArgument.
+    Result<AssetOperationGroup> BeginGroup() noexcept;
+
+    // 열린 묶음 수다(0이면 단계마다 기록 하나다).
+    uint32 GroupDepth() const noexcept {
+        return groupDepth_;
+    }
+
+    // undo 대상 기록(History 대상 규칙)의 적용된 단계를 뒤에서부터 하나씩 되돌린다(새 단계를 남기지
+    // 않는다): 이동은 되돌아오는 Move, 복제는 사본을 mode로 휴지통 삭제(force는 mode가 줄 때만 —
+    // 그 사이 참조됐거나 열린 dirty면 실패, peers는 같은 기록의 복제 단계 id), 삭제는 휴지통에서
+    // 되살리기(AssetService::Restore). 단계 전에 손댈 경로의 id가 단계 id와 다르면 하지 않는다
+    // (StaleHandle, report.staleRecord). 단계가 실패하면 멈추고 기록은 그 자리에 남는다(다시 하면
+    // 남은 단계부터). 영구 실패(id 불일치·단계 오류 NotFound)는 기록을
+    // 버린다(report.droppedRecord). 모두 되돌리면 기록을 redo 목록으로 옮긴다. 휴지통 파일 없이
+    // 끝난 복제 단계(이미 디스크에 없던 사본)는 다시 할 수 없어 기록에서 뺀다(Warning — 남은 단계가
+    // 없으면 기록을 버린다). report.path는 마지막으로 다룬 단계의 에셋이 지금 있는 경로다(실패하면
+    // 실패한 단계 경로). 되돌린 복제 단계의 휴지통 경로는 기록이 가져간다(report.trashFile은 빈다).
+    // 오류: 할 것이 없음 NotFound, 열리지 않음 InvalidArgument, 묶음이 열림 NotReady, 반대 목록
+    // 자리 할당 실패, Move·Delete·Restore의 오류.
+    Result<void> Undo(AssetOperationReport& report,
+                      AssetDeleteMode mode = AssetDeleteMode::Normal) noexcept;
+    // redo 대상 기록의 남은 단계를 앞에서부터 다시 한다: 이동은 Move, 복제는 휴지통의 사본을
+    // 되살림, 삭제는 mode로 휴지통 삭제(새 휴지통 파일 — peers는 같은 기록의 삭제 단계 id). 휴지통
+    // 파일 없이 끝난 삭제 단계는 되돌릴 수 없어 기록에서 뺀다. 나머지 규칙·오류는 Undo와 같다.
+    Result<void> Redo(AssetOperationReport& report,
+                      AssetDeleteMode mode = AssetDeleteMode::Normal) noexcept;
+
     // 감시를 멈추고 서비스(집합)를 닫고 이 실행 휴지통을 지운다(되돌릴 수 없게 된다). 열리지
     // 않았으면 아무것도 하지 않는다. 열린 쓰기 구간이 있으면 Error를 남기고 잠금을 놓는다.
     void Close() noexcept;
 
 private:
     friend class AssetWriteScope;
+    friend class AssetOperationGroup;
 
     // 마운트 하나의 실행 휴지통이다.
     struct TrashRun {
@@ -207,6 +248,33 @@ private:
                                 AssetOperationReport& report, bool& closedAll) noexcept;
     // 복제 후보 candidate가 비어 있는지다(색인·별칭·집합·디스크).
     Result<bool> IsPathFree(const LogicalPath& candidate) noexcept;
+    // 조작 넷의 본체다(기록하지 않는다 — 공개 조작 = Core + Record, 되돌리기는 Core만 부른다).
+    Result<void> MoveCore(StringView source, StringView target,
+                          AssetOperationReport& report) noexcept;
+    Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
+                            Span<const AssetId> peers) noexcept;
+    Result<void> DuplicateCore(StringView source, AssetOperationReport& report) noexcept;
+    // 휴지통 파일을 path로 되살린다(되돌리기 — 쓰기 구간 안 AssetService::Restore).
+    Result<void> RestoreCore(StringView trashFile, StringView path,
+                             AssetOperationReport& report) noexcept;
+    // 디스크 참조자가 모두 peers인지 보고 그러면 mode에 Force를 더한다(그 밖에는 mode 그대로).
+    Result<AssetDeleteMode> ResolvePeers(const LogicalPath& target, AssetDeleteMode mode,
+                                         Span<const AssetId> peers) noexcept;
+    // 성공한 조작의 단계를 남긴다(묶음 안이면 대기 기록에, 아니면 단계 하나짜리 기록을 기록부에).
+    // before는 원래 경로 텍스트(여기서 정규화한다)이고 after·id·휴지통 파일은 report에서 읽는다.
+    // 실패는 Warning이다(조작은 성공 그대로).
+    void Record(AssetOperationKind kind, StringView before, AssetOperationReport& report) noexcept;
+    // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
+    void EndGroup(uint64 generation) noexcept;
+    // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에 넘긴다.
+    Result<void> UndoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
+                          AssetOperationReport& report) noexcept;
+    Result<void> RedoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
+                          AssetOperationReport& report) noexcept;
+    // path의 에셋 id(색인 또는 집합 경로 표)가 expected와 같은지 본다(expected가 null이면 보지
+    // 않는다). 다르면 report를 비우고 path·staleRecord를 담아 StaleHandle이다.
+    Result<void> CheckStepId(StringView path, AssetId expected,
+                             AssetOperationReport& report) noexcept;
 
     Allocator* allocator_;
     ProjectLayout layout_;
@@ -222,6 +290,10 @@ private:
     PackageReadOptions read_;
     AssetDatabaseLock lock_;
     AssetPackageCloser* closer_ = nullptr;
+    AssetOperationHistory history_;
+    // 열린 묶음의 단계를 모으는 대기 기록이다(가장 바깥 묶음이 끝날 때 기록부에 들어간다).
+    AssetOperationRecord pending_;
+    uint32 groupDepth_ = 0;
     uint32 writeDepth_ = 0;
     // 열기마다 오르는 세대다(쓰기 구간이 쥔다).
     uint64 generation_ = 0;

@@ -89,7 +89,8 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     SharedPtr<Frame> arrow;
     if (args.hasDownArrow) {
         auto made = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-        if (!made || !made.Value()->SetStyleBrush(DefaultComboButtonStyle().downArrow)) {
+        // 화살표 brush는 ApplyLook이 활성 "ComboButton"에서 넣는다.
+        if (!made) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -123,6 +124,7 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     label_ = label.Value();
     icon_ = iconFrame;
     gap_ = gap.Value();
+    arrow_ = arrow;
     onClicked_ = Move(args.onClicked);
     kind_ = args.kind;
     return ApplyLook();
@@ -133,24 +135,34 @@ Result<void> ActionButton::ApplyLook() noexcept {
     const bool text = !GetText().IsEmpty();
     gap_->SetVisibility(icon_ && text ? Visibility::HitTestInvisible : Visibility::Collapsed);
     label_->SetVisibility(text ? Visibility::HitTestInvisible : Visibility::Collapsed);
-    ButtonStyle button = icon_ ? style.iconButton : style.button;
     padding_ = style.contentPadding;
-    if (kind_ == ActionButtonKind::Simple) {
+    // Simple 콤보·글자 없는 Simple은 활성 테마 항목을 따른다(다른 종류의 ActionButtonStyle은 아직
+    // 등록되지 않았다 — UWS3c3).
+    Result<void> applied = Result<void>::Success();
+    if (kind_ == ActionButtonKind::Simple && (IsCombo() || !text)) {
         if (IsCombo()) {
             // Simple 콤보는 SimpleComboButton 스타일이다(UE SActionButton
             // 18행·ModifyContentPadding).
-            button = DefaultSimpleComboButtonStyle().button;
-            padding_ = {ActionButtonHorizontalPadding, button.normalPadding.y,
-                        ActionButtonHorizontalPadding, button.normalPadding.y};
-        } else if (!text) {
+            applied = SetStyle(FindStyle<ComboButtonStyle>(SimpleComboButtonStyleName,
+                                                           DefaultSimpleComboButtonStyle())
+                                   .button);
+        } else {
             // 글자 없는 Simple은 아이콘 전용 스타일이다(UE SSimpleButton 34행).
-            button = SimpleButtonStyle();
-            padding_ = {ActionButtonHorizontalPadding, button.normalPadding.y,
-                        ActionButtonHorizontalPadding, button.normalPadding.y};
+            applied = SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
         }
+
+        const float paddingY = GetStyle().normalPadding.y;
+        padding_ = {ActionButtonHorizontalPadding, paddingY, ActionButtonHorizontalPadding,
+                    paddingY};
+    } else {
+        applied = SetStyle(icon_ ? style.iconButton : style.button);
     }
 
-    auto applied = SetStyle(button);
+    if (applied && arrow_) {
+        applied = arrow_->SetStyleBrush(
+            FindStyle<ComboButtonStyle>(ComboButtonStyleName, DefaultComboButtonStyle()).downArrow);
+    }
+
     if (applied) {
         applied = SetContentPadding(padding_);
     }
@@ -197,6 +209,18 @@ TextLabel* ActionButton::Label() const noexcept {
 
 Text ActionButton::DefaultAccessibleText() const noexcept {
     return Text::FromValue(GetText());
+}
+
+void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {
+    MenuAnchor::ApplyStyles(host);
+    if (!label_) {
+        return;
+    }
+
+    if (auto looked = ApplyLook(); !looked) {
+        Log::Warning(LogActionButton, "The action button theme style could not be applied: {Error}",
+                     ErrorCodeName(looked.Error()));
+    }
 }
 
 void ActionButton::OnActivated() noexcept {

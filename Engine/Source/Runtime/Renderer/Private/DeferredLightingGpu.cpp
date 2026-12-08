@@ -127,6 +127,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferA.texture = inputs.gbufferA;
     parameters->gbufferB.texture = inputs.gbufferB;
     parameters->gbufferC.texture = inputs.gbufferC;
+    parameters->screenAmbientOcclusion.texture = inputs.screenAmbientOcclusion;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
@@ -147,6 +148,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferA, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics)

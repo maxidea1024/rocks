@@ -1,5 +1,6 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -7,13 +8,6 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
-
-namespace {
-
-// 요소 안 메뉴가 찾는 앱 스타일 키다(UE "Menu").
-constexpr StringView ElementMenuStyleKey = "Menu";
-
-} // namespace
 
 Result<SharedPtr<MenuContext>> MenuContext::ForElement(Allocator& allocator, const Element& element,
                                                        const SharedPtr<TextShaper>& shaper,
@@ -24,7 +18,7 @@ Result<SharedPtr<MenuContext>> MenuContext::ForElement(Allocator& allocator, con
     }
 
     const UiHostServices* host = element.FindUiHostServices();
-    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(ElementMenuStyleKey) : nullptr;
+    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(MenuStyleName) : nullptr;
     auto context = SharedPtr<MenuContext>::TryMake(
         allocator, allocator, *app,
         MenuLabelFactory::CreateLambda(

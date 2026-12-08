@@ -38,6 +38,15 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
+// Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
+// setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget
+// RGBA8Unorm)이고 자원은 AmbientOcclusionParameters, group은 8×8이다.
+ROCKS_SHADER_TYPE_NAME(AmbientOcclusionSetupComputeType, "AmbientOcclusionSetupCompute");
+ROCKS_SHADER_TYPE_NAME(AmbientOcclusionComputeType, "AmbientOcclusionCompute");
+inline constexpr char AmbientOcclusionSetupTargetName[] = "setupTarget";
+inline constexpr char AmbientOcclusionTargetName[] = "aoTarget";
+inline constexpr uint32 AmbientOcclusionGroupSide = 8;
 // height fog pass PS다(28.2절 RS5a, 원문 /Engine/Private/Fog/HeightFogPass.rsf — 엔진 타입, 두 렌더
 // 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
 // (One·SrcAlpha 블렌드)다.

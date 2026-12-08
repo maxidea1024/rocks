@@ -4,6 +4,7 @@
 #include <Core/Error.h>
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
+#include "ScriptEventLinks.h"
 
 // 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b): World 수명 dispatch가
 // Sparks 클래스의 lifecycle 칸으로 부르는 hook을 VM hook으로 옮기고, Start 상태 기계·스크립트 단계
@@ -329,6 +330,7 @@ Result<void> ScriptRuntime::OpenLifecycleStage(const ExternalLifecycleCall& call
         return Result<void>::Success();
     }
 
+    BeginEventStage();
     if (auto opened = session_.OpenPhase(); !opened) {
         return opened;
     }
@@ -397,6 +399,12 @@ void ScriptRuntime::EndLifecycleEntry() noexcept {
         startsDone_.Clear();
     }
 
+    // 엔진 Event 구독 수리(13장 d1-D4): 진입의 전달이 끝난 뒤 다시 구독하거나 죽은 발행자의
+    // 연결을 지운다(VM 연결 정리 — 실행은 없다).
+    if (eventLinks_ != nullptr) {
+        eventLinks_->EndEntry();
+    }
+
     // 위 순회 안의 중첩 진입이 낸 기록까지 한 번에 알린다(관찰자는 VM을 부르지 않는다).
     NotifyTickStops();
     lifecycleDepth_ = 0;
@@ -428,6 +436,13 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
 
     if (auto closed = session_.CloseSession(); !closed) {
         return Result<uint32>::Failure(closed.Error());
+    }
+
+    // VM 닫기가 모든 연결을 통지와 함께 지웠다 — 남은 구독 칸은 통지 짝이 어긋난 버그다(d1-D4).
+    if (eventLinks_ != nullptr && eventLinks_->LiveSlots() != 0) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks runtime closed with {Count} engine event subscriptions still open",
+                   eventLinks_->LiveSlots());
     }
 
     // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게).
@@ -488,6 +503,7 @@ Result<void> ScriptRuntime::OpenStage() noexcept {
 
     ScriptLifecycleEntry entry(*this);
     stage_.open = false; // 단계 밖이 연 단계 — 뒤의 Tick·LateTick 진입이 다시 연다
+    BeginEventStage();
     return session_.OpenPhase();
 }
 
@@ -498,6 +514,7 @@ Result<void> ScriptRuntime::Advance(double gameDelta, double uiDelta, bool pause
 
     ScriptLifecycleEntry entry(*this);
     stage_.open = false;
+    BeginEventStage();
     return session_.Advance(gameDelta, uiDelta, paused);
 }
 
@@ -508,6 +525,7 @@ Result<void> ScriptRuntime::FixedStep() noexcept {
 
     ScriptLifecycleEntry entry(*this);
     stage_.open = false;
+    BeginEventStage();
     return session_.FixedStep();
 }
 

@@ -8,6 +8,7 @@
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
+#include "ScriptEventLinks.h"
 
 // Sparks 실행 묶음(host·모듈·session·등록한 클래스)이다(Docs/Design/ScriptRuntime/README.ko.md
 // SR-D2·4절 EI2b·10절 EI2d2).
@@ -31,6 +32,8 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
       dirty_(allocator), flushing_(allocator), notifying_(allocator), starts_(allocator),
       startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
+    host_.SetEventLinkSink(ScriptHost::EventLinkSink{&ScriptRuntime::EventLinkConnected,
+                                                     &ScriptRuntime::EventLinkDisconnected, this});
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
@@ -50,7 +53,56 @@ ScriptRuntime::~ScriptRuntime() noexcept {
         platform::Fatal("ScriptRuntime destroyed while Sparks structs are registered");
     }
 
+    // 엔진 Event 구독 표를 닫는다(남은 엔진 항목이 있으면 마지막 release가 해제한다). 통지를 먼저
+    // 끊는다 — session 소멸이 표를 부르지 않는다.
+    host_.SetEventLinkSink(ScriptHost::EventLinkSink{});
+    if (eventLinks_ != nullptr) {
+        eventLinks_->Close();
+        eventLinks_ = nullptr;
+    }
+
     // session(마지막 멤버)이 먼저 소멸하고 모듈은 그 뒤에 놓인다.
+}
+
+Result<void> ScriptRuntime::EventLinkConnected(void* context, uint64 publisher,
+                                               uint64 binding) noexcept {
+    auto* runtime = static_cast<ScriptRuntime*>(context);
+    if (runtime->eventLinks_ == nullptr) {
+        auto made = detail::ScriptEventLinks::Create(*runtime->allocator_, *runtime);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        runtime->eventLinks_ = made.Value();
+    }
+
+    return runtime->eventLinks_->Connected(publisher, binding);
+}
+
+void ScriptRuntime::EventLinkDisconnected(void* context, uint64 publisher,
+                                          uint64 binding) noexcept {
+    auto* runtime = static_cast<ScriptRuntime*>(context);
+    if (runtime->eventLinks_ != nullptr) {
+        runtime->eventLinks_->Disconnected(publisher, binding);
+    }
+}
+
+void ScriptRuntime::BeginEventStage() noexcept {
+    if (eventLinks_ != nullptr) {
+        eventLinks_->BeginStage();
+    }
+}
+
+usize ScriptRuntime::EngineEventSubscriptions() const noexcept {
+    return eventLinks_ == nullptr ? 0 : eventLinks_->LiveSlots();
+}
+
+uint32 ScriptRuntime::EngineEventRepairs() const noexcept {
+    return eventLinks_ == nullptr ? 0 : eventLinks_->RepairSlots();
+}
+
+uint64 ScriptRuntime::DroppedEngineEvents() const noexcept {
+    return eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries();
 }
 
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,

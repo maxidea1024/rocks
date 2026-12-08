@@ -235,7 +235,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     }
 
     if (built) {
-        built = viewButton_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle());
+        built = viewButton_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (built) {

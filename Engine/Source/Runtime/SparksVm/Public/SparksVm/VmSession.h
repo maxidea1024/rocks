@@ -389,6 +389,34 @@ public:
     Result<void> Emit(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                       Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
+    // native 발행 inbox의 상한이다(ScriptRuntime 13장 d1-D5 — 엔진발 항목, 스크립트 큐 상한과
+    // 따로).
+    static constexpr uint32 MaxNativeInboxItems = 262144;
+
+    // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
+    // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
+    // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
+    // 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다. 인자는 Emit과 같다(Buf는
+    // 빌려 준다). 실패: 닫힌 session은 InvalidArgument, 상한(inbox·연쇄)으로 버리면
+    // CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님), 할당 실패. key 글자는 항목이
+    // 전달될 때까지 살아 있어야 한다(host 정규 key).
+    Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
+                            Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
+
+    // 상한으로 버린 native 발행 수다(누적).
+    uint64 DroppedNativeEvents() const noexcept {
+        return droppedNativeEvents_;
+    }
+
+    // inbox에서 다음 OpenPhase를 기다리는 native 항목 수다.
+    uint32 InboxCount() const noexcept {
+        return static_cast<uint32>(inbox_.Size());
+    }
+
+    // publisher의 host 묶음 binding 이벤트 연결을 모두 지운다(각각 OnEventDisconnected — 발행자가
+    // 죽어 구독이 없어진 칸의 정리, ScriptRuntime 13장 d1-D4). 실행 중이면 InvalidArgument다.
+    Result<void> DisconnectPublisher(uint64 publisher, uint64 binding) noexcept;
+
     // 마지막 진입(RunHook·Call·Emit·OpenPhase)에서 실행된 handler 기록이다(다음 진입이 지운다).
     struct Delivery {
         uint64 subscriber = 0;
@@ -790,6 +818,14 @@ private:
         bool fromArray = false;           // 배열 원천: 첫 인자가 발행한 원소
         bool active = true;
         uint64 order = 0; // 추가 순번(전달 순서)
+        // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
+        uint64 binding = 0;
+    };
+
+    // host 연결 통지 하나다(reload의 미룬 제거·이번 reload의 더하기 — d1-D3).
+    struct EventNotice {
+        uint64 publisher = 0;
+        uint64 binding = 0;
     };
 
     // 발행 큐 항목이다(인자는 values_·buffers_ 저장소의 구간).
@@ -815,6 +851,7 @@ private:
         uint64 sequence = 0; // 넣은 순 일련번호(이벤트 대기는 등록 뒤 항목만 받는다)
         const VmLinkedModule* targetModule = nullptr;
         uint32 targetHandler = NoBytecodeIndex;
+        bool native = false; // host 엔진 Event 발행(스크립트 큐 상한에 세지 않는다 — d1-D5)
     };
 
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다.
@@ -838,8 +875,14 @@ private:
                                   Span<VmBuffer* const> buffers, ErrorCode& error) noexcept;
     VmFaultKind Enqueue(uint64 publisher, const VmEventKey& key, const VmLinkedModule* module,
                         uint32 eventRef, uint32 depth, uint64 root, Span<const uint64> scalars,
-                        Span<const uint64> refs, Span<VmBuffer* const> buffers,
-                        ErrorCode& error) noexcept;
+                        Span<const uint64> refs, Span<VmBuffer* const> buffers, ErrorCode& error,
+                        bool native = false) noexcept;
+    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다).
+    void NoteConnectionRemoved(const Connection& connection) noexcept;
+    // inbox를 큐로 옮긴다(OpenPhase — 이월 항목). 실패는 할당 실패(남은 inbox는 버리고 센다).
+    Result<void> MoveInbox() noexcept;
+    // inbox 항목의 버퍼를 놓고 비운다.
+    void ClearInbox() noexcept;
     // 로컬 필드 쓰기를 기록한다(조각에서 처음이면 시작 값 보관과 Changed 자리 확보). 반환은 쓰기
     // 명령의 fault(Changed 자리의 BudgetExceeded·CascadeLimit), 할당 실패는 error.
     VmFaultKind NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
@@ -863,7 +906,9 @@ private:
     // 경로를 풀어 발행자 handle들을 publishers에 둔다(배열이면 fromArray).
     Result<void> ResolvePath(uint32 instance, const VmLinkedModule& module, uint32 firstPath,
                              uint32 pathCount, Array<uint64>& publishers, bool& fromArray) noexcept;
-    void Disconnect(uint32 instance) noexcept;
+    // 구독자가 instance이거나 발행자가 그 handle인 항목을 지운다. isolating이면 발행자 쪽 host
+    // 이벤트 연결(다른 구독자의 — C++가 계속 발행한다)은 남긴다(d1-D3).
+    void Disconnect(uint32 instance, bool isolating = false) noexcept;
     void ReleaseItem(Item& item) noexcept;
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
     void BeginEntry() noexcept;
@@ -1000,6 +1045,16 @@ private:
     VmSessionBudgets budgets_;
     uint64 droppedConnections_ = 0;
     uint64 skippedExecutions_ = 0;
+    // native 발행(d1-D5).
+    Array<Item> inbox_;
+    Array<uint64> inboxValues_;
+    Array<VmBuffer*> inboxBuffers_;
+    uint64 droppedNativeEvents_ = 0;
+    uint32 nativeQueued_ = 0; // 큐에 든 native 항목 수(스크립트 큐 상한에서 뺀다)
+    // reload 동안의 host 연결 통지(d1-D3): 제거는 확정 때, 되돌리기는 이번 더하기를 해제.
+    bool deferEventRemovals_ = false;
+    Array<EventNotice> deferredRemovals_;
+    Array<EventNotice> reloadAdds_;
     // 조각 하나의 예산이다(Teardown이면 작은 명령 예산).
     VmLimits FragmentLimits(bool teardown) const noexcept;
     // instance의 정지 실행이 동시 실행 상한에 닿았는지다.

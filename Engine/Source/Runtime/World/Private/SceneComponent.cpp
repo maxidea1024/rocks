@@ -824,6 +824,9 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
     }
 
     Transform relative = relative_;
+    // 같은 부모·socket이면 부착이 그대로라 앵커를 지키고, 바뀌면 지운다(앵커는 그때의 부모 frame
+    // 앞 값 — Docs/Design/Prefab 14.6절).
+    const bool relink = parent != parent_ || socket != attachSocket_.View();
     const bool keepWorld = rules.location == AttachmentRule::KeepWorld ||
                            rules.rotation == AttachmentRule::KeepWorld ||
                            rules.scale == AttachmentRule::KeepWorld;
@@ -835,6 +838,16 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
             });
         if (!current || !target) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 앵커를 지키면 새 frame = 앵커 × 부모 socket frame이다.
+        if (!relink && anchored_) {
+            auto framed = Transform::TryMultiply(AnchorTransform(), target.Value());
+            if (!framed) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            target = Move(framed);
         }
 
         // 정확한 역변환(Rocks 월드 행렬과 짝 — 월드 Transform을 그대로 지킨다)을 먼저 쓰고, 상대
@@ -900,8 +913,11 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
     }
 
     // 앵커는 앞 부모 frame 앞의 값이다 — KeepWorld 상대 값은 앵커 없는 새 부모 frame 기준으로
-    // 계산했다(Docs/Design/Prefab 14.6절).
-    DropAnchor();
+    // 계산했다(Docs/Design/Prefab 14.6절). 부착이 그대로면 앵커를 지킨다.
+    if (relink) {
+        DropAnchor();
+    }
+
     relative_ = relative;
     worldDirty_ = false;
     MarkDirty();
