@@ -129,6 +129,24 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // World가 끝나 엔진 객체가 없으니 붙은 instance가 남았으면 bridge 버그다: 알리고 hook 없이
+    // 뗀 뒤 잇는다(EI3b2 D6 — 순서: session 닫기 → 클래스 해제 → 콜백 해제 → runtime 소멸).
+    auto closed = runtime_->CloseSession();
+    if (!closed) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not close the script runtime of World {World} ({Error}); "
+                   "it stays bound",
+                   world.Name(), ErrorCodeName(closed.Error()));
+        return Result<void>::Failure(closed.Error());
+    }
+
+    if (closed.Value() != 0) {
+        Log::Error(LogScriptWorld,
+                   "Script session of World {World} still had {Count} script instances attached "
+                   "after the World ended; they were detached without hooks ({Code})",
+                   world.Name(), closed.Value(), DiagScriptInstancesLeftAtEndWorld);
+    }
+
     if (auto unregistered = runtime_->UnregisterClasses(); !unregistered) {
         Log::Error(LogScriptWorld,
                    "Script session could not unregister the script classes of World {World} "

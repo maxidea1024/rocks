@@ -107,6 +107,18 @@ public:
     // 진입이 끝날 때마다 부른다).
     void FlushFieldWrites() noexcept;
 
+    // 묶음을 닫는다(ScriptRuntime 12장 15절 EI3b2 D6 — World가 끝난 뒤 ScriptWorld EndWorld가
+    // 클래스 해제 앞에 부른다): VM session을 닫고(붙은 instance를 hook 없이 떼고 실행 문맥 ledger가
+    // 0이 된다 — 다시 열지 않는다) host instance 표·바뀐 필드 대기열·Start 작업 목록·관찰자
+    // 대기열을 비운다. 결과는 닫기 전 붙어 있던 instance 수다(World가 끝난 뒤라면 0이어야 한다 —
+    // 0이 아니면 호출자가 버그 신호로 알린다). 다시 불러도 된다(0). 실패: 수명 진입 안(VM 실행 중
+    // 포함) WrongContext.
+    //
+    // 사용 예:
+    //   auto closed = runtime.CloseSession();
+    //   if (closed && closed.Value() != 0) { /* Error 로그 */ }
+    Result<uint32> CloseSession() noexcept;
+
     // ---- 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b) ----
     //
     // RegisterClasses가 Sparks 클래스의 수명 칸(RuntimeExternalInstanceOps lifecycle)을 채우고,
