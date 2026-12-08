@@ -126,6 +126,14 @@ void TextEntryPopup::ApplyStyles(const UiHostServices& host) noexcept {
         style_ = next;
         InvalidatePaint();
     }
+
+    const float padding = host.Metric(TextEntryPopupPaddingMetric);
+    const float labelGap = host.Metric(TextEntryPopupLabelGapMetric);
+    if (padding != padding_ || labelGap != labelGap_) {
+        padding_ = padding;
+        labelGap_ = labelGap;
+        InvalidateLayout();
+    }
 }
 
 Vec2 TextEntryPopup::ComputeDesiredSize(float) const noexcept {
@@ -136,8 +144,7 @@ Vec2 TextEntryPopup::ComputeDesiredSize(float) const noexcept {
     const Vec2 label = label_->GetDesiredSize();
     const Vec2 box = box_->GetDesiredSize();
     const float width = math::Max(label.x, math::Max(box.x, TextEntryPopupMinBoxWidth));
-    return {width + TextEntryPopupPadding * 2,
-            label.y + TextEntryPopupLabelGap + box.y + TextEntryPopupPadding * 2};
+    return {width + padding_ * 2, label.y + labelGap_ + box.y + padding_ * 2};
 }
 
 Result<void> TextEntryPopup::Arrange(const Geometry& geometry) noexcept {
@@ -147,13 +154,13 @@ Result<void> TextEntryPopup::Arrange(const Geometry& geometry) noexcept {
     }
 
     const Vec2 label = label_->GetDesiredSize();
-    const float width = math::Max(0.0f, geometry.size.x - TextEntryPopupPadding * 2);
-    auto arranged = label_->ArrangeIfNeeded(geometry.MakeChild(
-        {width, label.y}, {1, 0, 0, 1, TextEntryPopupPadding, TextEntryPopupPadding}, {}, {}));
+    const float width = math::Max(0.0f, geometry.size.x - padding_ * 2);
+    auto arranged = label_->ArrangeIfNeeded(
+        geometry.MakeChild({width, label.y}, {1, 0, 0, 1, padding_, padding_}, {}, {}));
     if (arranged) {
-        const float boxY = TextEntryPopupPadding + label.y + TextEntryPopupLabelGap;
-        arranged = box_->ArrangeIfNeeded(geometry.MakeChild(
-            {width, box_->GetDesiredSize().y}, {1, 0, 0, 1, TextEntryPopupPadding, boxY}, {}, {}));
+        const float boxY = padding_ + label.y + labelGap_;
+        arranged = box_->ArrangeIfNeeded(geometry.MakeChild({width, box_->GetDesiredSize().y},
+                                                            {1, 0, 0, 1, padding_, boxY}, {}, {}));
     }
 
     return arranged;

@@ -7,9 +7,8 @@ namespace rocks::ui {
 
 class Separator;
 
-// 머리글 값이다(UE SHeader.cpp: 내용 좌우 여백 5, "Header.Pre/Post" 흰색 50% —
-// StarshipCoreStyle.cpp 730–731행).
-inline constexpr float SectionHeaderContentPadding = 5;
+// 머리글 값이다(UE "Header.Pre/Post" 흰색 50% — StarshipCoreStyle.cpp 730–731행). 내용 좌우 여백
+// 5(UE SHeader.cpp)는 테마 키 "SectionHeader.ContentPadding"이다(Docs/Design/UiToolkit 42.7절).
 inline constexpr float SectionHeaderLineAlpha = 0.5f;
 
 // 머리글이다(Docs/Design/UiToolkit 31.3절 — UE SHeader): 선 · 내용 · 선. 내용은 요소 하나(보통
@@ -39,8 +38,12 @@ public:
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     Allocator& allocator_;
+    float contentPadding_ = DefaultMetricValue(SectionHeaderContentPaddingMetric);
     SharedPtr<Separator> leading_;
     SharedPtr<Separator> trailing_;
     SharedPtr<Element> content_;

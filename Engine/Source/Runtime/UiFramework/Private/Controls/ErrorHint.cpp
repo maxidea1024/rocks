@@ -9,6 +9,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -97,7 +98,7 @@ Result<SharedPtr<Element>> ErrorHint::MakeErrorToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto label = MakePlainLabel(allocator_, shaper_, error_, DefaultToolTipStyle().text.font.size);
+    auto label = MakePlainLabel(allocator_, shaper_, error_, ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

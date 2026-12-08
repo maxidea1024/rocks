@@ -62,7 +62,8 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
         auto copied = SetToolTipFactory(
             ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
                 auto text = context_->MakeLabel(
-                    toolTip_, FindStyle<ToolTipStyle>("ToolTip", DefaultToolTipStyle()).text.font);
+                    toolTip_,
+                    FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()).text.font);
                 if (!text) {
                     return Result<SharedPtr<Element>>::Failure(text.Error());
                 }

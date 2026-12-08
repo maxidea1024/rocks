@@ -802,6 +802,11 @@ void Element::InvalidateLayout() noexcept {
     InvalidatePaintPlan();
 }
 
+void Element::InvalidateStyles() noexcept {
+    styleHost_ = nullptr;
+    InvalidateLayout();
+}
+
 Result<void> Element::ArrangeIfNeeded(const Geometry& geometry) noexcept {
     if (!arrangeDirty_ && allotted_ == geometry) {
         return Result<void>::Success();

@@ -89,6 +89,10 @@ void Frame::BindDesiredSize(Bindable<Vec2> source) noexcept {
     desiredSize_.Assign(Move(source));
 }
 
+Vec4 Frame::GetPadding() const noexcept {
+    return padding_;
+}
+
 Result<void> Frame::SetPadding(Vec4 padding) noexcept {
     if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 || padding.w < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
