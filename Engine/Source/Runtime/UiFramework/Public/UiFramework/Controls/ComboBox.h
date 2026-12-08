@@ -8,6 +8,9 @@
 
 namespace rocks::ui {
 
+// SetThemeComboStyle 대체 스타일을 내주는 함수다(ButtonStyleSource와 같은 규칙).
+using ComboBoxStyleSource = const ComboBoxStyle& (*)() noexcept;
+
 // 선택 값의 표현과 메뉴 행의 표현을 생성기로 분리한다. 생성기는 매번 부모 없는 새 Element를
 // 반환해야 한다. 선택 인덱스 -1은 선택 해제다. 열려 있는 동안 방향키로 이동하고 Enter로 확정한다.
 // 모양은 ComboBoxStyle(UE "ComboBox")과 행 스타일(UE "ComboBox.Row")이다(Docs/Design/UiToolkit
@@ -81,7 +84,15 @@ public:
     // 콤보 모양이다(UE FComboBoxStyle). 부르지 않으면 활성 앱 스타일의 "ComboBox"(없으면
     // DefaultComboBoxStyle)다(20.11절). 버튼 brush·여백이 잘못되면 InvalidArgument다. 버튼 모양
     // (Button::GetStyle)은 comboButton.button이다.
+    // SetThemeComboStyle 이름을 지운다.
     Result<void> SetComboStyle(const ComboBoxStyle& style) noexcept;
+    // 활성 앱 스타일의 name 콤보 항목을 따르게 한다(Button::SetThemeStyle과 같은 규칙 —
+    // Docs/Design/UiToolkit 42.7절 UWS5 리뷰 반영, 예: SetThemeComboStyle(SimpleComboBoxStyleName,
+    // DefaultSimpleComboBoxStyle)). 붙지 않았거나 활성 집합에 없으면 fallback()이다. 붙은 뒤
+    // 테마가 바뀌면 다시 찾는다. name은 복사한다. SetComboStyle을 부르면 이름을 지운다.
+    // 오류: name이 비거나 fallback이 null이거나 찾은 값이 그릴 수 없으면 InvalidArgument, 이름 복사
+    // 실패는 그 오류 — 실패하면 아무것도 바뀌지 않는다.
+    Result<void> SetThemeComboStyle(StringView name, ComboBoxStyleSource fallback) noexcept;
     const ComboBoxStyle& GetComboStyle() const noexcept;
     // 펼침 목록 행 모양이다(UE "ComboBox.Row"). 부르지 않으면 활성 앱 스타일의 "ComboBox.Row"다.
     void SetRowStyle(const TableRowStyle& style) noexcept;
@@ -120,6 +131,9 @@ private:
     Array<WeakPtr<Button>> rows_;
     ComboBoxStyle comboStyle_ = DefaultComboBoxStyle();
     TableRowStyle rowStyle_ = DefaultComboBoxRowStyle();
+    // SetThemeComboStyle 이름(복사본)과 대체 스타일이다(대체가 null이면 "ComboBox"·명시 규칙).
+    String comboThemeName_;
+    ComboBoxStyleSource comboThemeFallback_ = nullptr;
     bool comboStyleExplicit_ = false;
     bool rowStyleExplicit_ = false;
     bool changing_ = false;

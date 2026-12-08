@@ -3,6 +3,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/AsciiIdentifier.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 #include <ReflectionText/TextJson.h>
@@ -15,20 +16,6 @@ namespace {
 
 Span<const char> ConfigContextToSpan(StringView text) noexcept {
     return Span<const char>(text.Data(), text.ByteCount());
-}
-
-bool IsAsciiIdentifier(StringView text) noexcept {
-    bool first = true;
-    for (const char c : text) {
-        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-        if (!letter && (first || c < '0' || c > '9')) {
-            return false;
-        }
-
-        first = false;
-    }
-
-    return !first;
 }
 
 } // namespace
@@ -665,7 +652,7 @@ Result<void> ConfigContext::Initialize() noexcept {
 
 Result<void> ConfigContext::RegisterBranch(StringView name) noexcept {
     ConfigState* state = state_.Get();
-    if (state == nullptr || !detail::IsAsciiIdentifier(name)) {
+    if (state == nullptr || !::rocks::IsAsciiIdentifier(name)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

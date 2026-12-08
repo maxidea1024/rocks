@@ -205,5 +205,22 @@
 - **파일:** 이벤트 등록·thunk·블록은 `ScriptClassEvents.cpp`(`detail::ScriptEventOps` — ScriptRuntime의 friend)로 둔다(ScriptClasses.cpp는 5천 줄이 넘는다).
 - **시험(`ScriptClassEvent_*`):** schema(필드 kind·flag·매개변수 이름·형식·offset, 기반 Sparks 사슬의 이벤트 순서), 노출하지 않는 형식과 `_`의 Info 로그, id 0 이벤트의 등록 거부, 연산표 subscribe(구독 없는 instance는 블록 없음)·bind(CallTarget `Add`·`Note`·`Bump`)·broadcastFromFrame(construct·칸 쓰기·destroy)·bindings·unbind·clear·compact, 상속 이벤트의 thunk가 파생 instance에 동작, 다른 클래스 발행자는 `TypeMismatch`, Destroy 뒤 `Destroyed`·release 한 번, 발행 중 발행자 파괴(해제 지연), 그래프 저장 왕복(바인딩이 다시 묶인다).
 - **구현:** `ScriptClassEvents.cpp`(형식 표·`BuildScriptEvents`·host thunk·이벤트 블록), `ScriptClasses.h`(`ScriptEventRecord`·클래스 레코드 칸), `InstanceState::events`·`ForgetInstanceEvents`(ForgetInstance·runtime 닫기). 시험 `ScriptClassEvent_SchemaAndExposure`·`_PendingIdRefusesClass`·`_HostOps`.
+- **다음:** d2c2 리뷰 반영(17.5절), d2d.
+
+### 17.5 d2c2 리뷰 반영(개정 107)
+
+- 손상 bytecode(R1): 매개변수 이름 수와 인자 수가 다르면(적거나 많거나) 노출을 조용히 빼지 않고 클래스 등록을 `CorruptData`와 사유로 거부한다(verifier는 둘이 함께 있는지만 본다). 시험 `ScriptClassEvent_CorruptNamesRefuseClass`.
+- 이후 단계 규칙(R2):
+  - 블록의 진행 중 발행 계수(`broadcasting`)는 그 블록의 `FrameEvent`로 발행하는 모든 길이 올린다 — d2d의 `EMIT` 훅도 같은 도움 함수를 쓴다(아니면 발행 중 해제가 Fatal이거나 해제된 메모리를 쓴다).
+  - 블록 크기·`chainIndex`는 instance의 클래스 레코드(Attach 때 정함) 사슬 기준이다. reload가 instance의 레코드를 바꾸게 되면 그 단계가 블록을 다시 만들거나 옮긴다.
+- 종료 경로(R3):
+  - CloseSession의 순회 안 `Clear`가 부르는 구독자 release는 runtime에 재진입하지 않는다(Core `EventSubscriberOps` 계약 — 할당하지 않고 사용자 코드를 부르지 않는다). 리플렉션 바인딩은 콜백이 없다.
+  - `~ScriptRuntime`: VM에 붙은 instance가 없는데 host instance 표가 남으면(host·VM 불일치 버그) Error 로그 뒤 이벤트 블록을 놓는다.
+- 작은 것(R4):
+  - host thunk는 registry가 runtime의 것인지 해석 **앞에** 본다.
+  - ASCII 식별자 판정을 Core 공용 `Core/Text/AsciiIdentifier.h`(`IsAsciiIdentifier(StringView)`)로 모았다 — Config·TypeRegistry 등록·이 파일이 같은 함수를 쓴다.
+  - subscribe가 블록을 만든 뒤 `TrySubscribe`가 실패하면(alive 거짓 등) 빈 블록이 남는다(할당 하나 — instance 수명 동안, 다음 구독이 쓴다).
+  - `?<x>` 인자는 `WeakObjectRef<Object>` 칸이라 대상 TypeId가 없다: 바인딩할 C++ 함수의 매개변수도 `WeakObjectRef<Object>`여야 한다(`WeakObjectRef<Actor>`면 서명 불일치 — 17.3절과 같다).
+- 시험(R5): 블록 할당 실패(release 한 번, 다음 구독이 블록을 만든다), 같은 블록의 중첩 발행 중 논리 파괴(계수 2 → 0에서 해제, 구독마다 release 한 번), 구독이 살아 있는 CloseSession(release 한 번 — 뒤 연산은 `Destroyed`), 상속 엔진 필드와 이름이 겹치는 이벤트(TypeRegistry 거부 사유 — 컴파일러는 schema에 없는 엔진 필드 이름을 모른다), 손상 bytecode.
 - **다음:** d2d(VM `EMIT` 훅 — C++ 구독자 동기 전달, 엔진 쪽 발행의 Sparks handler 전달).
 

@@ -84,11 +84,12 @@ CreateStandardStyleRegistry(Allocator& allocator,
                             const StyleMetrics& metrics = DefaultStyleMetrics()) noexcept;
 
 // 표준 등록부의 CoreStyle·EditorStyle을 metrics 단계로 새로 만들어 같은 이름으로
-// 바꾼다(Docs/Design/ UiToolkit 42.7절 UWS5 — 밀도 전환, GameWidgetStyle은 게임 데이터라 그대로).
+// 바꾼다(Docs/Design/UiToolkit 42.7절 UWS5 — 밀도 전환, GameWidgetStyle은 게임 데이터라 그대로).
 // 두 집합을 다 만든 뒤에 바꾸므로 만들기가 실패하면 아무것도 바뀌지 않는다. 등록부 revision이 올라
 // 붙은 모든 Application이 다음 Prepass에 부품 스타일을 다시 적용한다. 앱이 옛 집합에 직접 더한
 // 항목은 새 집합에 없다(필요하면 다시 더한다). 오류: metrics가 IsValid가 아니면 InvalidArgument,
-// 할당 실패는 그 오류다.
+// 등록부에 CoreStyle·EditorStyle 이름이 없으면(표준 등록부가 아님) NotFound, 할당 실패는 그
+// 오류다 — 실패하면 아무것도 바뀌지 않는다.
 //
 // 사용 예:
 //   if (auto rebuilt = RebuildStandardStyles(allocator, *app.GetStyleRegistry(),

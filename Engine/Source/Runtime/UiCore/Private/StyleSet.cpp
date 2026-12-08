@@ -437,12 +437,12 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("ToggleButtonCheckbox",
+        added = styles.Set<CheckBoxStyle>(ToggleButtonCheckBoxStyleName,
                                           detail::MakeToggleButtonCheckBoxStyle(metrics));
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("ToggleButtonCheckboxAlt",
+        added = styles.Set<CheckBoxStyle>(ToggleButtonCheckBoxAltStyleName,
                                           detail::MakeToggleButtonCheckBoxAltStyle(metrics));
     }
 
@@ -452,7 +452,8 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("RadioButton", detail::MakeRadioButtonStyle(metrics));
+        added =
+            styles.Set<CheckBoxStyle>(RadioButtonStyleName, detail::MakeRadioButtonStyle(metrics));
     }
 
     if (added) {
@@ -515,12 +516,12 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ComboBoxStyle>("ComboBox", detail::MakeComboBoxStyle(metrics));
+        added = styles.Set<ComboBoxStyle>(ComboBoxStyleName, detail::MakeComboBoxStyle(metrics));
     }
 
     if (added) {
-        added =
-            styles.Set<ComboBoxStyle>("SimpleComboBox", detail::MakeSimpleComboBoxStyle(metrics));
+        added = styles.Set<ComboBoxStyle>(SimpleComboBoxStyleName,
+                                          detail::MakeSimpleComboBoxStyle(metrics));
     }
 
     if (added) {

@@ -163,7 +163,7 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
     }
 
     if (ready) {
-        ready = settings.Value()->SetStyle(SimpleButtonStyle());
+        ready = settings.Value()->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
     }
 
     if (ready) {
