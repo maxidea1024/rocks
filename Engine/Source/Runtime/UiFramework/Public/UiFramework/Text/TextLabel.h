@@ -93,6 +93,8 @@ public:
     Result<void>
     SetLayoutOptions(float width, text::TextAlignment alignment, bool autoWrap,
                      text::TextWrapPolicy policy = text::TextWrapPolicy::WordOrCluster) noexcept;
+    // SetLayoutOptions로 정한 줄바꿈 방식이다(사본을 같은 방식으로 지을 때 — 27.9절).
+    text::TextWrapPolicy GetWrapPolicy() const noexcept;
     // 편집 컨트롤은 자식의 최종 위치를 정하기 전 이 폭으로 줄을 배치해 커서 좌표를 얻는다.
     Result<void> ArrangeForWidth(float width) noexcept;
     // ArrangeForWidth처럼 그 폭으로 줄을 다시 나누고(배치 폭 기록도 바뀐다) 크기를 돌려준다. 실제로

@@ -404,6 +404,10 @@ Result<void> TextLabel::SetLayoutOptions(float width, text::TextAlignment alignm
     return Result<void>::Success();
 }
 
+text::TextWrapPolicy TextLabel::GetWrapPolicy() const noexcept {
+    return policy_;
+}
+
 Result<void> TextLabel::ArrangeForWidth(float width) noexcept {
     if (!math::IsFinite(width) || width < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -962,8 +966,8 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
     boundShaper_ = Move(shaper);
     boundStyle_ = style;
     bool shown = false;
-    auto shaped = ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(),
-                             true, shown);
+    auto shaped =
+        ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(), true, shown);
     if (!shown) {
         boundText_ = Move(previousText);
         boundShaper_ = Move(previousShaper);
