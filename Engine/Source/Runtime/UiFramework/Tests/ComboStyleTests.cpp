@@ -1,7 +1,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
@@ -181,6 +183,61 @@ TEST(UiFramework_ScrollViewRevealsARequestedChildInTheSameArrange) {
     REQUIRE(scroll.Value()->SetScrollOffset(0));
     REQUIRE(scroll.Value()->ArrangeIfNeeded(Geometry::Root({40, 50}, {})));
     CHECK(scroll.Value()->GetScrollOffset() == 0);
+}
+
+// SetThemeComboStyle은 활성 앱 스타일의 이름 항목을 따른다(Docs/Design/UiToolkit 42.7절 UWS5 리뷰
+// 반영): 붙기 전에는 대체, 붙은 뒤 테마가 바뀌면 다시 찾고, 그릴 수 없는 값은 옛 스타일을 지키고,
+// SetComboStyle을 부르면 이름을 지운다.
+TEST(UiFramework_ComboThemeStyleFollowsNamedStyle) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    auto box = SharedPtr<ComboBox>::TryMake(allocator, allocator);
+    REQUIRE(registry && box);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ComboBoxStyle>(SimpleComboBoxStyleName));
+    ComboBox& combo = *box.Value();
+    CHECK(combo.SetThemeComboStyle({}, DefaultSimpleComboBoxStyle).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(combo.SetThemeComboStyle(SimpleComboBoxStyleName, nullptr).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(combo.SetThemeComboStyle(SimpleComboBoxStyleName, DefaultSimpleComboBoxStyle));
+    CHECK(combo.GetComboStyle() == DefaultSimpleComboBoxStyle());
+
+    Application app(allocator);
+    app.SetStyleRegistry(registry.Value());
+    REQUIRE(app.SetAppStyle(CoreStyleName));
+    app.SetRoot(box.Value());
+    const Geometry viewport = Geometry::Root({200, 40}, {});
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(combo.GetComboStyle() == *core->Find<ComboBoxStyle>(SimpleComboBoxStyleName));
+
+    // 테마 항목이 바뀌면 따른다("ComboBox" 키가 아니다).
+    ComboBoxStyle wide = DefaultSimpleComboBoxStyle();
+    wide.contentPadding = {7, 1, 7, 1};
+    REQUIRE(core->Set<ComboBoxStyle>(SimpleComboBoxStyleName, wide));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(combo.GetComboStyle() == wide);
+
+    // 그릴 수 없는 항목이면 옛 스타일을 지킨다(Warning). 그 값으로 다시 붙이기도 InvalidArgument다.
+    ComboBoxStyle broken = wide;
+    broken.contentPadding = {-1, 0, 0, 0};
+    REQUIRE(core->Set<ComboBoxStyle>(SimpleComboBoxStyleName, broken));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(combo.GetComboStyle() == wide);
+    CHECK(combo.SetThemeComboStyle(SimpleComboBoxStyleName, DefaultSimpleComboBoxStyle).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(combo.GetComboStyle() == wide);
+
+    // 명시 스타일은 이름을 지운다.
+    REQUIRE(combo.SetComboStyle(DefaultComboBoxStyle()));
+    REQUIRE(core->Set<ComboBoxStyle>(SimpleComboBoxStyleName, DefaultSimpleComboBoxStyle()));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(combo.GetComboStyle() == DefaultComboBoxStyle());
+    app.Shutdown();
 }
 
 } // namespace rocks::ui

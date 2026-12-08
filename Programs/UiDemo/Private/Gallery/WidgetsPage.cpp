@@ -190,15 +190,17 @@ StringView CommitPrefix(TextCommitReason reason) noexcept {
                                              : StringView("Committed (focus lost)");
 }
 
-// 레이블이 붙은 체크 상자를 style로 만든다.
-Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const CheckBoxStyle& style,
-                                               CheckState state, StringView label) noexcept {
+// 레이블이 붙은 체크 상자를 활성 앱 스타일의 styleName 항목(없으면 fallback())으로 만든다(밀도·
+// 테마를 바꾸면 다시 찾는다 — Docs/Design/UiToolkit 42.7절 UWS5).
+Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, StringView styleName,
+                                               CheckBoxStyleSource fallback, CheckState state,
+                                               StringView label) noexcept {
     auto check = SharedPtr<CheckBox>::TryMake(context.allocator, context.allocator);
     if (!check) {
         return check;
     }
 
-    auto result = check.Value()->SetCheckBoxStyle(style);
+    auto result = check.Value()->SetThemeCheckBoxStyle(styleName, fallback);
     if (result) {
         result = check.Value()->SetState(state);
     }
@@ -221,16 +223,19 @@ Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const Ch
 // UE처럼 호출자가 묶는다).
 void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                       CheckSamples& samples) noexcept {
-    auto toggle =
-        MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(), CheckState::Checked, "On");
-    auto toggleOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(),
-                                        CheckState::Unchecked, "Off");
-    auto alt = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
-                                  CheckState::Checked, "On");
-    auto altOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
-                                     CheckState::Unchecked, "Off");
-    auto transparent = MakeStyledCheckBox(context, DefaultTransparentCheckBoxStyle(),
-                                          CheckState::Checked, "Transparent");
+    auto toggle = MakeStyledCheckBox(context, ToggleButtonCheckBoxStyleName,
+                                     DefaultToggleButtonCheckBoxStyle, CheckState::Checked, "On");
+    auto toggleOff =
+        MakeStyledCheckBox(context, ToggleButtonCheckBoxStyleName, DefaultToggleButtonCheckBoxStyle,
+                           CheckState::Unchecked, "Off");
+    auto alt = MakeStyledCheckBox(context, ToggleButtonCheckBoxAltStyleName,
+                                  DefaultToggleButtonCheckBoxAltStyle, CheckState::Checked, "On");
+    auto altOff =
+        MakeStyledCheckBox(context, ToggleButtonCheckBoxAltStyleName,
+                           DefaultToggleButtonCheckBoxAltStyle, CheckState::Unchecked, "Off");
+    auto transparent =
+        MakeStyledCheckBox(context, TransparentCheckBoxStyleName, DefaultTransparentCheckBoxStyle,
+                           CheckState::Checked, "Transparent");
     if (!status.Take(toggle, "Toggle Button") || !status.Take(toggleOff) || !status.Take(alt) ||
         !status.Take(altOff) || !status.Take(transparent)) {
         return;
@@ -246,7 +251,7 @@ void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     constexpr const char* RadioLabels[RadioSampleCount] = {"One", "Two", "Three"};
     SharedPtr<Element> radios[RadioSampleCount];
     for (usize i = 0; i < RadioSampleCount; ++i) {
-        auto radio = MakeStyledCheckBox(context, DefaultRadioButtonStyle(),
+        auto radio = MakeStyledCheckBox(context, RadioButtonStyleName, DefaultRadioButtonStyle,
                                         i == 0 ? CheckState::Checked : CheckState::Unchecked,
                                         RadioLabels[i]);
         if (!status.Take(radio, "Radio Button")) {
@@ -603,7 +608,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
                          return AsElement(MakeText(*target, ComboItems[index]));
                      })});
             if (built) {
-                built = combo.Value()->SetComboStyle(DefaultSimpleComboBoxStyle());
+                built = combo.Value()->SetThemeComboStyle(SimpleComboBoxStyleName,
+                                                          DefaultSimpleComboBoxStyle);
             }
 
             if (status.Take(built)) {

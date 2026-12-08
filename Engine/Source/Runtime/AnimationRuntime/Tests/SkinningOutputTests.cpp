@@ -336,6 +336,36 @@ TEST(SkinningOutput_HistoryRewritePrevious) {
     CHECK(PreviousValue(history) == 3.0f);
 }
 
+// 같은 프레임 다시 열기: 이번 이전이 현재 복사였으면 다시 쓴 현재로 다시 채운다, 이어진 이전은
+// 그대로, 끝낸 뒤 무효 요청은 다시 연 프레임에 적용된다, Clear는 둘을 비우고 다음 이전 = 현재.
+TEST(SkinningOutput_HistoryReopen) {
+    SystemAllocator system;
+    SkinningMatrixHistory history(system);
+    auto rewrite = [&](float value) noexcept {
+        history.ReopenFrame();
+        for (SkinningMatrix& matrix : history.Current()) {
+            matrix = Filled(value);
+        }
+
+        history.EndFrame();
+    };
+    REQUIRE(RunFrame(history, 2, LayoutA, 1, 1.0f));
+    rewrite(2.0f);
+    CHECK(PreviousValue(history) == 2.0f);
+    REQUIRE(RunFrame(history, 2, LayoutA, 2, 3.0f));
+    rewrite(4.0f);
+    CHECK(PreviousValue(history) == 2.0f && history.Current()[0].columns[0][3] == 4.0f);
+    history.InvalidatePrevious();
+    rewrite(5.0f);
+    CHECK(PreviousValue(history) == 5.0f);
+    REQUIRE(RunFrame(history, 2, LayoutA, 3, 6.0f));
+    CHECK(PreviousValue(history) == 5.0f);
+    history.Clear();
+    CHECK(history.Current().IsEmpty() && history.Previous().IsEmpty());
+    REQUIRE(RunFrame(history, 2, LayoutA, 4, 7.0f));
+    CHECK(PreviousValue(history) == 7.0f);
+}
+
 // 두 배열 각각의 할당 실패면 현재·이전·표지가 그대로다.
 TEST(SkinningOutput_HistoryFailure) {
     SystemAllocator system;

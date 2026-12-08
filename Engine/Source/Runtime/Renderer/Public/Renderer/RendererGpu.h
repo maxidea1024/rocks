@@ -132,9 +132,9 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
-    // Deferred view의 화면 AO(30.4절 RS7c1 — 조명 pass가 읽는 것: 켜졌으면 RGBA8Unorm R 장면
-    // extent, 꺼졌으면 1×1 흰 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은
-    // null)다.
+    // view의 화면 AO(30.4절 RS7c1·RS7c2 — Deferred는 조명 pass, Forward+는 base pass가 읽는 것:
+    // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
+    // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
     GraphTexture screenAmbientOcclusion{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
