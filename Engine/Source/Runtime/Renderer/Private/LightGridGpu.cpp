@@ -290,8 +290,9 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
 
     out.lightData = lightData.Value();
     out.lightDataView = lightDataView;
-    // local 광원이 없으면 CS 없이 (0, 0) 머리만 올린다(셰이딩은 local 수 0이면 grid를 읽지 않는다).
-    if (grid.localCount == 0) {
+    // local 광원도 반사 capture도 없으면 CS 없이 (0, 0) 머리만 올린다(셰이딩은 둘 다 0이면 grid를
+    // 읽지 않는다).
+    if (grid.localCount == 0 && grid.captureCount == 0) {
         const uint32 empty[LightGridHeaderUints] = {};
         graphics::BufferDesc desc;
         desc.size = sizeof(empty);
@@ -322,10 +323,12 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
 
     const LightGridLayout& layout = grid.layout;
     const uint32 cells = layout.CellCount();
+    // 머리 수(capture가 있으면 셀 × 2 — 30.3절 RS7b3)다. 개수·scan·쓰기 CS가 이 수만큼 돈다.
+    const uint32 virtualCells = layout.VirtualCellCount();
     GraphBufferView cullingView;
     auto culling =
         UploadFloat4Buffer(graph, grid.localCulling.View(), "LightGridCulling", cullingView);
-    auto counts = CreateUintBuffer(graph, cells, "LightGridCounts");
+    auto counts = CreateUintBuffer(graph, virtualCells, "LightGridCounts");
     auto gridBuffer = CreateUintBuffer(graph, layout.GridElements(), "LightGrid");
     if (!culling || !counts || !gridBuffer) {
         return Result<void>::Failure(!culling  ? culling.Error()
@@ -348,8 +351,9 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     constants.tile = {static_cast<float>(2.0 * layout.pixelSize / view.renderSize.x),
                       static_cast<float>(-2.0 * layout.pixelSize / view.renderSize.y),
                       static_cast<float>(LightGridLastSliceDepth), 0.0f};
-    constants.counts = {grid.localCount, layout.listCapacity, cells, 0u};
-    const ComputeGroupCount cellGroups = WrapGroupCount(GroupsFor(cells, LightGridCellGroupSize));
+    constants.counts = {grid.localCount, layout.listCapacity, cells, grid.captureCount};
+    const ComputeGroupCount cellGroups =
+        WrapGroupCount(GroupsFor(virtualCells, LightGridCellGroupSize));
 
     // 1. 셀마다 개수.
     LightGridDispatch countDispatch;
@@ -365,8 +369,8 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     }
 
     // 2. 다단계 배타 scan(셀 시작).
-    auto offsets =
-        AddExclusiveScanPasses(graph, pipelines, counts.Value().read, cells, "LightGridScan");
+    auto offsets = AddExclusiveScanPasses(graph, pipelines, counts.Value().read, virtualCells,
+                                          "LightGridScan");
     if (!offsets) {
         return Result<void>::Failure(offsets.Error());
     }

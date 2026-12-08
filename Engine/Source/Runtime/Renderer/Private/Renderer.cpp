@@ -528,7 +528,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
         const RenderView& previous = historyReset ? view : entry->previous;
         if (auto added =
-                AddViewResult(scene, gpuScene, frame, view, historyReset, previous, skipped);
+                AddViewResult(scene, gpuScene, frame, view, historyReset, previous, false, skipped);
             !added) {
             return added;
         }
@@ -570,7 +570,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
 Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& gpuScene,
                                      uint64 frame, const RenderView& view, bool historyReset,
-                                     const RenderView& previous, uint32& skipped) noexcept {
+                                     const RenderView& previous, bool reflectionCapture,
+                                     uint32& skipped) noexcept {
     auto next = NextViewResult();
     if (!next) {
         return Result<void>::Failure(next.Error());
@@ -590,8 +591,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return gathered;
     }
 
-    if (auto grid = BuildViewLightGrid(result.view, result.lights, scene.Lights(), lightGrid_,
-                                       maxLightGridEntries_, result.lightGrid);
+    // 반사 capture(30.3절 RS7b3 — 셰이딩 순서, capture view는 0개)다.
+    const Span<const RenderReflectionCaptureDesc> captures =
+        reflectionCapture ? Span<const RenderReflectionCaptureDesc>()
+                          : reflectionCaptures_.shadingDescs.View();
+    const Span<const uint32> captureSlots =
+        reflectionCapture ? Span<const uint32>() : reflectionCaptures_.shadingSlots.View();
+    if (auto grid =
+            BuildViewLightGrid(result.view, result.lights, scene.Lights(), captures, captureSlots,
+                               lightGrid_, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
     }
@@ -632,6 +640,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
                                          static_cast<float>(gridLayout.zParams.o),
                                          static_cast<float>(gridLayout.zParams.s), 0.0f};
+    // 반사 capture 상수(30.3절 RS7b3): capture view 표지(AddReflectionCaptureViews가 1로), capture
+    // 수, 데이터 시작, cube 최대 mip(log₂N)이다.
+    result.constants.reflectionCaptureParameters = {
+        reflectionCapture ? 1u : 0u, result.lightGrid.captureCount,
+        result.lightGrid.captureDataStart, SkyLightCubeMipCount(reflectionCaptureResolution_) - 1u};
     if (result.lightGrid.pixelSizeRaised && !lightGridRaiseLogged_) {
         lightGridRaiseLogged_ = true;
         Log::Warning(LogRenderer,
@@ -807,14 +820,13 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             }
 
             if (auto added = AddViewResult(scene, gpuScene, frame, made.Value(), true, made.Value(),
-                                           skipped);
+                                           true, skipped);
                 !added) {
                 return added;
             }
 
             RenderViewResult& result = views_[viewCount_ - 1];
             result.reflectionCapture = true;
-            result.constants.reflectionCaptureParameters.x = 1u;
             result.captureJob = jobIndex;
             result.captureFace = face;
             result.occlusionFromHistory = false;

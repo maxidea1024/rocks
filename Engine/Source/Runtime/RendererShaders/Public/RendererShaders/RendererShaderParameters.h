@@ -296,7 +296,8 @@ struct alignas(16) LightGridConstants {
     shader::ShaderFloat4 projectionY;
     // 타일 ndc 크기 x(2·pixel/폭)·y(−2·pixel/높이), 마지막 단 깊이(cm), 예약 0이다.
     shader::ShaderFloat4 tile;
-    // local 광원 수, 목록 용량, 셀 수, 예약 0이다.
+    // local 광원 수, 목록 용량, 셀 수, 반사 capture 수(30.3절 RS7b3 — 0보다 크면 머리가 두 벌: 가상
+    // 셀 c ≥ 셀 수는 셀 c − 셀 수의 capture 목록, culling 항목은 local 뒤)다.
     shader::ShaderUint4 counts;
 };
 
