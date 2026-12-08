@@ -11,12 +11,14 @@ namespace rocks {
 inline constexpr uint32 ComponentMeshAssetSlot = 0;
 // body 물리 재질 override slot이다(PhysicsModule 7.1.31절 PH7a2 — BodyMaterialResolverSubsystem).
 inline constexpr uint32 ComponentBodyMaterialAssetSlot = 1;
+// 단일 클립 애니메이션 slot이다(SkeletalMeshComponent — EngineRuntime 38.10절 CM7e1).
+inline constexpr uint32 ComponentAnimationAssetSlot = 2;
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
 inline constexpr uint32 ComponentMaterialSlotFirst = 16;
 inline constexpr uint32 ComponentMaterialSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentBodyMaterialAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentAnimationAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

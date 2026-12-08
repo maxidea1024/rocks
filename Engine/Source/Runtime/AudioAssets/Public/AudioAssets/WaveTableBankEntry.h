@@ -18,8 +18,7 @@ ROCKS_STRUCT()
 struct WaveTableBankEntry {
     ROCKS_GENERATED_BODY()
 
-    explicit WaveTableBankEntry(Allocator& allocator) noexcept
-        : custom(allocator), file(allocator) {
+    explicit WaveTableBankEntry(Allocator& allocator) noexcept : custom(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Entry")

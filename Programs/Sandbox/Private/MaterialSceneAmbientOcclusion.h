@@ -7,16 +7,17 @@
 #include <Renderer/AmbientOcclusion.h>
 #include <Renderer/RenderView.h>
 
-// 머티리얼 장면 self-test의 화면 AO 몫이다(Docs/Design/Renderer 30.4절 RS7c1·RS7c2). 장면 E
-// Deferred·Forward+ view에 AO를 켠 프레임을 읽어 단계마다(setup·step·final) 앞 단계의 GPU 결과를
-// 입력으로 CPU 참조와 대조하고, AO를 끈 앞 프레임 장면 색과 비교해 조명이 AO를 쓰는지 본다.
+// 머티리얼 장면 self-test의 화면 AO 몫이다(Docs/Design/Renderer 30.4절 RS7c1·RS7c2·RS7c3). 장면 E
+// Deferred·Forward+ view에 AO를 켠 프레임을 읽어 단계마다(SSAO setup·step·final, GTAO Combined·공간
+// 필터·upsample) 앞 단계의 GPU 결과를 입력으로 CPU 참조와 대조하고, AO를 끈 앞 프레임 장면 색과
+// 비교해 조명이 AO를 쓰는지 본다.
 namespace sandbox {
 
 // AO 프레임 하나의 readback이다(view bufferSize·계획 extent 그대로).
 struct AmbientOcclusionFrameReadback {
     explicit AmbientOcclusionFrameReadback(rocks::Allocator& allocator) noexcept
         : depth(allocator), gbufferA(allocator), gbufferC(allocator), color(allocator),
-          screen(allocator), hzb(allocator),
+          screen(allocator), gtaoCombined(allocator), gtaoFiltered(allocator), hzb(allocator),
           setup{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           step{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
     }
@@ -37,6 +38,9 @@ struct AmbientOcclusionFrameReadback {
     rocks::Array<rocks::uint8> gbufferC;
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> screen;
+    // GTAO Combined·공간 필터 출력(RGBA8Unorm — gtao 계획만, 아니면 비어 있음)이다.
+    rocks::Array<rocks::uint8> gtaoCombined;
+    rocks::Array<rocks::uint8> gtaoFiltered;
     // furthest HZB mip 사슬(mip 0부터 이어 붙인 float)과 mip 0 크기다.
     rocks::Array<float> hzb;
     rocks::IntVec2 hzbSize;

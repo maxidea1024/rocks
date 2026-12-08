@@ -19,7 +19,8 @@
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), animationToPlay_(allocator), morphOverrideNames_(allocator),
+    : SkinnedMeshComponent(allocator), animationToPlay_(allocator), currentClip_(allocator),
+      clipBinding_(allocator), clipBindingReport_(allocator), morphOverrideNames_(allocator),
       morphOverrideValues_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
@@ -47,12 +48,12 @@ Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> SkeletalMeshComponent::SetPlayRate(float rate) noexcept {
+Result<void> SkeletalMeshComponent::SetInitialPlayRate(float rate) noexcept {
     if (!math::IsFinite(rate)) {
         return component_checks::Invalid();
     }
 
-    Change(playRate_, rate);
+    Change(initialPlayRate_, rate);
     return Result<void>::Success();
 }
 

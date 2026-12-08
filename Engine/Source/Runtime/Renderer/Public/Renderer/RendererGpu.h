@@ -138,6 +138,9 @@ struct RendererSceneOutput {
     GraphTexture screenAmbientOcclusion{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
+    // GTAO Combined·공간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
+    GraphTexture ambientOcclusionGtaoCombined{};
+    GraphTexture ambientOcclusionGtaoFiltered{};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
@@ -604,8 +607,8 @@ private:
     AmbientOcclusionShaders ambientOcclusion_;
     bool ambientOcclusionOpen_ = false;
     bool ambientOcclusionMissingReported_ = false;
-    // 30.4절 개정 121: GTAO 요청을 SSAO로 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프 실행이
-    // 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
+    // 30.4절 RS7c3a: GTAO를 시간 필터 없이 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프
+    // 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
     bool ambientOcclusionGtaoReported_ = false;
     uint32 ambientOcclusionBindFailures_ = 0;
     bool ambientOcclusionDisabledReported_ = false;

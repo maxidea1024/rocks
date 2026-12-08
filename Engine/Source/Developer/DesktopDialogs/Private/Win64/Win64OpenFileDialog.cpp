@@ -95,7 +95,7 @@ Result<void> ToWide(StringView text, platform::windows::WideString& out) noexcep
 }
 
 Result<bool> Fail(const char* call, HRESULT result) noexcept {
-    Log::Warning(LogDesktopDialogs, "The open file dialog failed in {Call} (HRESULT {Result})",
+    Log::Warning(LogDesktopDialogs, "The open file dialog failed in {Call} (HRESULT 0x{Result:x})",
                  StringView(call), static_cast<uint32>(result));
     return Result<bool>::Failure(HresultError(result));
 }
@@ -232,7 +232,7 @@ Result<bool> ShowOpenFileDialog(Allocator& allocator, const OpenFileDialogArgs& 
         if (FAILED(result)) {
             Log::Warning(LogDesktopDialogs,
                          "The start folder '{Folder}' of the open file dialog could not be used "
-                         "(HRESULT {Result}); the dialog opens at its default folder",
+                         "(HRESULT 0x{Result:x}); the dialog opens at its default folder",
                          args.initialDirectory, static_cast<uint32>(result));
         }
     }
