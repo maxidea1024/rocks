@@ -115,10 +115,11 @@ public:
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
           archetype_(archetype), input_(input), out_(out), issues_(issues), table_(allocator),
           alive_(allocator), expected_(allocator), numbers_(allocator), entities_(allocator),
-          topRoots_(allocator), instanceIndex_(allocator), bodyIndex_(allocator),
-          baseIndex_(allocator), explicitUsed_(allocator), nodeGuids_(allocator),
-          removedActors_(allocator), excluded_(allocator), addedHandles_(allocator),
-          addedLeases_(allocator), addedRootComponents_(allocator), removedArchetype_(allocator) {
+          topRoots_(allocator), detachedRoots_(allocator), instanceIndex_(allocator),
+          bodyIndex_(allocator), baseIndex_(allocator), explicitUsed_(allocator),
+          nodeGuids_(allocator), removedActors_(allocator), excluded_(allocator),
+          addedHandles_(allocator), addedLeases_(allocator), addedRootComponents_(allocator),
+          removedArchetype_(allocator) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
         relativeTransformField_ =
@@ -148,6 +149,8 @@ private:
     Result<void> CheckRooted(AssetDiagnosticCode& code) noexcept;
     // 최상위 root(원형 기준)를 정하고 원형 최상위 root를 노드에 붙인 변경을 진단한다.
     Result<void> FindTopRoots() noexcept;
+    // 인스턴스 root component의 지금 부착 부모다.
+    Result<ObjectHandle> InstanceParent(ObjectHandle root) noexcept;
     // 추가 노드 index의 Record를 만든다(Event 바인딩은 진단).
     Result<void> CollectAddedRecord(usize index, AssetDiagnosticCode& code) noexcept;
     Result<void> CollectNode(usize node, AssetDiagnosticCode& code) noexcept;
@@ -210,6 +213,9 @@ private:
     HashMap<Guid, Guid> entities_;
     // 최상위 root(원형 Actor 노드의 root component 중 부착 부모가 노드가 아닌 것)다.
     HashSet<ObjectHandle> topRoots_;
+    // 원형에서 붙어 있던 root 중 인스턴스에서 떼었고 앵커가 없는 것이다(배치를 기록하지 않는다 —
+    // Docs/Design/Prefab 14.6절 PF5d3).
+    HashSet<ObjectHandle> detachedRoots_;
     RecordUnitIndex instanceIndex_;
     RecordUnitIndex bodyIndex_;
     RecordUnitIndex baseIndex_;
@@ -478,7 +484,26 @@ Result<void> Collector::FindTopRoots() noexcept {
         }
 
         null = parentNumber == 0;
+        auto parent = InstanceParent(root);
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
         if (!null) {
+            // 원형에서 붙어 있던 root를 인스턴스에서 뗐는데 앵커가 없으면 그 relative는 prefab
+            // 공간 값이 아니다(월드 값 — 다시 spawn하면 편입이 부모 없는 root로 보고 인스턴스
+            // 원점을 한 번 더 곱한다). 부착·Transform을 기록하지 않고 진단한다(PF5d3 — 14.6절,
+            // 편집기가 뗄 때 인스턴스 앵커를 두면 기록한다).
+            if (parent.Value().IsNull() && !world_.GetComponentAnchor(root)) {
+                if (auto added = detachedRoots_.Add(root); !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
+                    return reported;
+                }
+            }
+
             continue;
         }
 
@@ -486,18 +511,7 @@ Result<void> Collector::FindTopRoots() noexcept {
             return Result<void>::Failure(added.Error());
         }
 
-        auto scene = registry_.Resolve<SceneComponent>(access_, root);
-        if (!scene) {
-            return Result<void>::Failure(scene.Error());
-        }
-
-        auto component = scene.Value().Get();
-        if (!component) {
-            return Result<void>::Failure(component.Error());
-        }
-
-        const ObjectHandle parent = component.Value()->Parent();
-        if (!parent.IsNull() && numbers_.Contains(parent)) {
+        if (!parent.Value().IsNull() && numbers_.Contains(parent.Value())) {
             if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
                 return reported;
             }
@@ -505,6 +519,20 @@ Result<void> Collector::FindTopRoots() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<ObjectHandle> Collector::InstanceParent(ObjectHandle root) noexcept {
+    auto scene = registry_.Resolve<SceneComponent>(access_, root);
+    if (!scene) {
+        return Result<ObjectHandle>::Failure(scene.Error());
+    }
+
+    auto component = scene.Value().Get();
+    if (!component) {
+        return Result<ObjectHandle>::Failure(component.Error());
+    }
+
+    return Result<ObjectHandle>::Success(component.Value()->Parent());
 }
 
 Result<bool> Collector::IsLive(ObjectHandle handle, const TypeLease& lease) noexcept {
@@ -1252,6 +1280,9 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
             skipped_[skippedCount_++] = relativeTransformField_;
         }
 
+        skipped_[skippedCount_++] = attachParentField_;
+    } else if (detachedRoots_.Contains(handle)) {
+        skipped_[skippedCount_++] = relativeTransformField_;
         skipped_[skippedCount_++] = attachParentField_;
     }
 

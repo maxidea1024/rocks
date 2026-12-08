@@ -20,6 +20,7 @@
 #include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
@@ -1233,6 +1234,58 @@ TEST(UiFramework_InputTextsFollowTheHostLanguage) {
                             .labelFor = TextComboBox::LabelFactory::CreateLambda(
                                 [](usize) noexcept { return Text(); })})
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 세그먼트 글자·툴팁(Docs/Design/Localization 9.2b절 LZ2b4b2b): 칸 레이블은 묶여 언어 전환을
+// 따르고, 툴팁은 열 때 묶으며, 접근성 이름(키보드 자리 칸의 툴팁)도 그 창의 언어로 풀린다.
+TEST(UiFramework_SegmentTextsFollowTheHostLanguage) {
+    SystemAllocator allocator;
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const SharedPtr<TextShaper> segmentShaper = shaper.Value();
+    auto control = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, segmentShaper);
+    REQUIRE(control);
+    const SegmentOption options[] = {
+        {.value = 0, .text = Greeting(), .toolTip = Greeting()},
+        {.value = 1, .text = Text::FromValue("Plain"), .toolTip = Text::FromValue("")}};
+    REQUIRE(control.Value()->Initialize({.options = options}));
+    CheckBox* first = control.Value()->Segment(0);
+    REQUIRE(first);
+    TextLabel* label = FindLabel(*first);
+    REQUIRE(label && label->IsTextBound());
+    // 빈 툴팁 문구인 칸은 툴팁이 없다.
+    REQUIRE(control.Value()->Segment(1));
+    CHECK(!control.Value()->Segment(1)->HasToolTip());
+
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(control.Value());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label->GetText() == StringView(GreetingSource));
+    provider.Set(GermanContext());
+    REQUIRE(app.PrepareLayout(Viewport(), 1));
+    CHECK(label->GetText() == StringView(GreetingGerman));
+    String out(allocator);
+    REQUIRE(control.Value()->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    REQUIRE(first->HasToolTip());
+    auto tip = first->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = FindLabel(*tip.Value());
+    REQUIRE(tipLabel && tipLabel->IsTextBound());
+    REQUIRE(tipLabel->RefreshText(GermanContext()));
+    CHECK(tipLabel->GetText() == StringView(GreetingGerman));
+    // 툴팁은 칸의 접근성 설명이기도 하다(이름을 툴팁 설명으로 읽게 한다).
+    REQUIRE(first->SetAccessibility({}, {}, AccessibleBehavior::ToolTip, AccessibleBehavior::Auto,
+                                    false));
+    REQUIRE(first->GetAccessibleText(out));
+    CHECK(out.View() == StringView(GreetingGerman));
+    // 키보드 자리 칸에 툴팁이 없으면 접근성 이름은 자식 글자 잇기다.
+    const uint64 second = 1;
+    REQUIRE(control.Value()->SetValues(Span<const uint64>(&second, 1)));
+    REQUIRE(control.Value()->GetAccessibleText(out));
+    CHECK(out.View().Contains("Plain"));
 }
 
 TEST(UiFramework_HostWithoutProviderKeepsUnboundLabels) {

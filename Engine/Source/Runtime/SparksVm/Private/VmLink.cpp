@@ -563,14 +563,8 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
                 }
             }
 
-            // host가 묶은 엔진 Event의 대기·발행은 d1a에서 받지 않는다(ScriptRuntime 13장 d1-D2 —
-            // 대기는 구독을 열지 않아 영원히 멈추고, EMIT은 C++ 구독자를 건너뛴다).
-            if (op == Opcode::WaitEv &&
-                out.hosts_[DecodeAx(module.words[function.firstWord + address + 1])].id != 0) {
-                return RejectWord(reason, module, function, address,
-                                  "waiting on an engine event is not supported yet (EI3d1b)");
-            }
-
+            // host가 묶은 엔진 Event의 발행은 엔진만 한다(ScriptRuntime 13장 d1-D2 — EMIT은 C++
+            // 구독자를 건너뛴다). 대기는 host 구독을 연다(d1b1).
             if (op == Opcode::Emit && out.hosts_[DecodeBx(word)].id != 0) {
                 return RejectWord(reason, module, function, address,
                                   "a script cannot emit an engine event");

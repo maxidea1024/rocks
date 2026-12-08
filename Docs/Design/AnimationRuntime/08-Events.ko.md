@@ -66,12 +66,14 @@ UE `FAnimNotifyQueue::AddAnimNotifiesToDest`(`E/Private/Animation/AnimNotifyQueu
 
 ```cpp
 struct DispatchedClipEvent { QueuedClipEvent event; uint64 instanceId = 0; };            // 구간 이벤트는 instanceId로 시작·진행·끝을 짝짓는다
-struct ClipEventDispatch { Array<DispatchedClipEvent> triggered, began, ended, ticked; }; // 한 프레임 결과
+struct ClipEventDispatch { explicit ClipEventDispatch(Allocator&); void Clear();
+                           Array<DispatchedClipEvent> triggered, began, ended, ticked; }; // 한 프레임 결과
 class ClipEventStateTracker {                                                         // 인스턴스마다 하나(UE ActiveAnimNotifyState)
+    explicit ClipEventStateTracker(Allocator& allocator) noexcept;
     Result<void> Update(Span<const QueuedClipEvent> queue, ClipEventDispatch& out) noexcept;
     Result<void> EndAll(ClipEventDispatch& out) noexcept;
     void Reset() noexcept;
-    Span<const QueuedClipEvent> Active() const noexcept;
+    Span<const DispatchedClipEvent> Active() const noexcept;
 };
 ```
 
@@ -84,16 +86,56 @@ UE `UAnimInstance::TriggerAnimNotifies`(`E/Private/Animation/AnimInstance.cpp`)�
 
 - 처리 순서는 UE와 같다: 일반 이벤트(queue 순, 2단계에서 바로 — UE `TriggerSingleAnimNotify`), 끝(3), 시작(2단계에서 모은 순), 진행(4). 부르는 쪽이 이 순서로 처리기를 부른다.
 - UE `NoMergeOnConcurrentPlay`(같은 이벤트를 여러 플레이어가 동시에 재생할 때 플레이어별로 따로)·montage/그래프만 처리 방식·출처 갱신 정책은 그래프·montage 단계다. 지금은 같은 source·eventIndex를 하나로 합친다(UE 기본).
+- UE와 다른 점: UE `GetNextNotifyInstanceID`는 프로세스 전역 static 수(int32 끝에서 0으로)라 모든 인스턴스에서 유일하다. Rocks는 tracker마다 1부터 센다(결정 — 전역 상태·스레드 경쟁 없이 결정적, uint64라 돌지 않는다). 여러 인스턴스에 걸친 상태(처리기·전역 서비스)의 키는 (인스턴스, instanceId)다.
 - `Reset()`: 활성 목록을 비운다(끝을 내지 않는다 — 부르는 쪽이 필요하면 `EndAll`로 받는다).
-- `EndAll(out)`: 활성 목록 전부를 `ended`로 내고 비운다(UE `EndNotifyStates` — 인스턴스 정리).
-- 할당 실패면 그 오류이고 상태는 그대로다(새 목록을 다 만든 뒤 바꾼다).
+- `EndAll(out)`: 활성 목록 전부를 `ended`로 내고 비운다(UE `EndNotifyStates` — 인스턴스 정리). out의 다른 목록은 비운다.
+- 할당 실패면 그 오류이고 활성 목록·instanceId는 그대로다(남은 목록 사본·새 목록을 다 만든 뒤 바꾼다 — 세 buffer를 돌려 써 프레임마다 새로 할당하지 않는다). out 내용은 정하지 않는다.
+- 파일: `DispatchedClipEvent.h`·`ClipEventDispatch.h`·`ClipEventStateTracker.h`·`Private/ClipEventStateTracker.cpp`, 시험 `ClipEventStateTrackerTests.cpp`(수명 — 시작·진행·끝·재시작·다른 source, swap 끝 순서·queue 순 ticked, `EndAll`·`Reset`, queue에 같은 구간 이벤트 둘(UE처럼 시작 둘), `Update`·`EndAll`의 모든 할당 실패 위치).
 
-## 8.4 AR5d — 동기 마커(예정)
+## 8.4 AR5d — 동기 마커 질의
 
-UE `UAnimSequence::GetMarkerIndicesForTime`·`GetMarkerSyncPositionFromMarkerIndicies`·`GetFirstMatchingPosFromMarkerSyncPos`·`GetNextMatchingPosFromMarkerSyncPos`·`GetPrevMatchingPosFromMarkerSyncPos`. 동기 그룹(leader·follower 진행)은 그래프 단계다.
+클립의 동기 마커(`ClipSyncMarker` — 이름·시간, 시간 순·[0, 길이] 안·이름 None 아님은 `ValidateAnimationClip`이 보장)를 marker 공간 위치로 바꾸고 되돌리는 질의다. UE `UAnimSequence`(`E/Private/Animation/AnimSequence.cpp:4138–4505`)와 같은 식이다. 동기 그룹(leader 진행 `AdvanceMarkerPhaseAsLeader`·follower 진행 `AdvanceMarkerPhaseAsFollower`·공통 이름 교집합)은 그래프 단계이고 이 질의를 쓴다. mirror 표(`MarkerOrMirroredName`)는 mirror 단계에서 이름 대응 인자로 더한다.
+
+```cpp
+inline constexpr int32 ClipMarkerBoundary = -1;       // UE MarkerIndexSpecialValues::AnimationBoundary(= INDEX_NONE)
+inline constexpr int32 ClipMarkerUninitialized = -2;  // UE MarkerIndexSpecialValues::Uninitialized
+struct ClipMarkerPair { int32 markerIndex = ClipMarkerUninitialized; float timeToMarker = 0.0f; };  // UE FMarkerPair
+struct MarkerSyncPosition { Name previousMarker; Name nextMarker; float positionBetweenMarkers = 0.0f; }; // UE FMarkerSyncAnimPosition
+
+Result<void> CollectUniqueMarkerNames(Span<const ClipSyncMarker> markers, Array<Name>& out) noexcept;
+void FindMarkersForTime(Span<const ClipSyncMarker> markers, float playLength, float time, bool loop,
+                        Span<const Name> validNames, ClipMarkerPair& previous, ClipMarkerPair& next) noexcept;
+MarkerSyncPosition MakeMarkerSyncPosition(Span<const ClipSyncMarker> markers, float playLength,
+                                          int32 previousIndex, int32 nextIndex, float time) noexcept;
+float TimeFromMarkers(Span<const ClipSyncMarker> markers, float playLength, ClipMarkerPair& previous,
+                      ClipMarkerPair& next, float position) noexcept;
+void FindMarkersForPosition(Span<const ClipSyncMarker> markers, float playLength, const MarkerSyncPosition& position,
+                            bool loop, ClipMarkerPair& previous, ClipMarkerPair& next, float& time) noexcept;
+float FirstMatchingTime(Span<const ClipSyncMarker> markers, const MarkerSyncPosition& position) noexcept;
+float NextMatchingTime(Span<const ClipSyncMarker> markers, const MarkerSyncPosition& position, float start) noexcept;
+float PreviousMatchingTime(Span<const ClipSyncMarker> markers, const MarkerSyncPosition& position, float start) noexcept;
+```
+
+1. `CollectUniqueMarkerNames`(UE `RefreshSyncMarkerDataFromAuthored`의 `UniqueMarkerNames`): out을 비우고 처음 나온 순서로 같은 이름을 한 번씩 넣는다.
+2. `FindMarkersForTime`(UE `GetMarkerIndicesForTime`): 처음에 previous = (Boundary, −time), next = (Boundary, length − time). 반복이면 바퀴 −1, 0, 1, 아니면 0만 본다. 바퀴마다 validNames에 있는 marker를 순서대로 보고 시간 + 바퀴 × length가 time보다 작으면 previous, 크거나 같으면 next로 하고 그 바퀴를 멈춘다. next를 찾은 바퀴에서 끝낸다.
+3. `MakeMarkerSyncPosition`(UE `GetMarkerSyncPositionFromMarkerIndicies`): 앞·뒤 시간은 marker 시간(Boundary면 0·length), 이름은 marker 이름(Boundary면 None). 앞 > 뒤(반복 넘김)면 앞 > time일 때 앞 −= length, 뒤 < time일 때 뒤 += length. 아니고 앞 > time이면 time += length. 앞 = 뒤면 앞 −= length. 위치 = (time − 앞) / (뒤 − 앞).
+4. `TimeFromMarkers`(UE `GetCurrentTimeFromMarkers`): 앞 ≥ 뒤면 앞 −= length. 시간 = 앞 + position × (뒤 − 앞), timeToMarker는 앞 − 시간·뒤 − 시간. 시간 < 0이면 += length, [0, length]로 clamp.
+5. `FindMarkersForPosition`(UE `GetMarkerIndicesForPosition`): 시작할 때 previous·next를 Uninitialized로 둔다(UE 호출자가 `Reset`한 상태). time은 입력이자 출력이다.
+   - 반복이 아니거나 두 이름이 다 None이면: 둘 다 Boundary로 두고, marker를 순서대로 보며 time > 시간이고 이름 = 앞 이름이면 previous(timeToMarker 포함), 아니고 time < 시간이고 이름 = 뒤 이름이면 next로 하고 멈춘다. time은 그대로다.
+   - 앞 이름이 None이면 previous = Boundary, 뒤 이름의 첫 marker를 next로 하고 time = `TimeFromMarkers`.
+   - 뒤 이름이 None이면 next = Boundary, 앞 이름의 마지막 marker를 previous로 하고 time = `TimeFromMarkers`.
+   - 그 밖(반복): 앞 이름 marker마다 그 뒤(반복이라 한 바퀴 돌아)에서 뒤 이름의 첫 marker를 찾는다. 뒤 시간 < 앞 시간이면 += length(돌았음). 후보 시간 = 앞 + position × (뒤 − 앞). 입력 time과의 거리가 지금까지 최소보다 작으면 그 짝을 고르고 time = `TimeFromMarkers`. 아니고 돌았으면 후보 − length로 한 번 더 본다. 앞 이름 marker 뒤에 뒤 이름이 없고 아직 아무것도 못 골랐으면 UE의 "가장 가까운 앞 marker" 처리(:4391–4405)를 그대로 따른다.
+   - 이름을 못 찾으면(UE `checkf`) 계약 위반이다(assert). 동기 그룹은 모든 참가 클립에 있는 이름만 쓴다.
+6. `FirstMatchingTime`·`NextMatchingTime`·`PreviousMatchingTime`(UE `Get{First,Next,Prev}MatchingPosFromMarkerSyncPos`): 이웃 marker 짝(i, i + 1)의 이름이 위치의 두 이름과 같은 곳에서 lerp(앞, 뒤, position). First는 첫 짝(없거나 이름이 None이면 0). Next는 뒤 시간 ≥ start이고 결과 ≥ start인 첫 짝(없으면 start). Previous는 끝에서부터 앞 시간 ≤ start이고 결과 ≤ start인 첫 짝(marker가 둘 미만이거나 없으면 start).
+
+- 계약: playLength > 0, markers는 검증된 클립의 것. `MakeMarkerSyncPosition`의 번호는 Boundary이거나 범위 안이어야 하고(UE `ensureAlways` 뒤 Boundary로 대체 — Rocks는 대체하지 않고 assert), 결과 뒤 > 앞(UE `check`)이다.
+- 비반복 위치 찾기의 time은 [0, length] 안이어야 한다(UE `ensureMsgf` — Rocks assert).
+- 시험(`SyncMarkerQueryTests.cpp`): marker L 0.2·R 0.6·L 0.9, 길이 1.2로 손 계산 — 반복·비반복·validNames 거르기·marker와 같은 시간(next), 반복 경계(time 0·길이, 시간 0의 marker), 반복 넘김 위치(L→L), Boundary 양쪽, `TimeFromMarkers`의 역재생 넘김(음수 → +length), 위치 찾기 네 경우(비반복·앞 None·뒤 None·반복 최근접 — 넘김 짝이 더 가까운 경우 포함, 뒤 이름 없음의 UE 대체), matching 셋(없음·None·경계), 같은 이름 모으기.
+- 파일: `ClipMarkerPair.h`·`MarkerSyncPosition.h`·`SyncMarkerQuery.h`·`Private/SyncMarkerQuery.cpp`.
 
 ## 8.5 시험
 
 - AR5a: 앞·역재생 손 계산, 이동 0(구간 이벤트만), 끝 넘김(반복 끔 — 끝에서 멈춤, 반복 켬 — 두 구간), 여러 바퀴(앞 최대 반복, 1000 상한, 역재생 부분 바퀴까지), 시간 0·끝 이벤트의 오프셋(0에 놓인 이벤트는 0에서 시작하는 재생에서 이동 0이면 안 걸림, 끝 이벤트는 끝까지 가면 걸림), 0에서 시작하는 구간·끝에서 끝나는 구간(앞·역 reachedEnd 경계), 시작 위치 = 이벤트 시간 경계(앞 `≤ 현재`, 역 `< 이전`), 덧붙이기, 빈 이벤트, 길이 0.
 - AR5b: 조건마다(follower·전용 서버·가중 문턱·LOD·확률 0·1), 구간 이벤트 확률 무시·중복 제거, 앞 조건이 거짓이면 난수 안 뽑음(수열 비교), 필드 검증.
+- AR5d: 8.4절 시험 목록.
 - AR5c: 시작·진행·끝 순서, 계속 걸리는 구간(진행만, 같은 instanceId), 끝난 뒤 다시 시작(새 instanceId), swap 제거 순서(UE와 같은 끝 순서), 일반 이벤트, `EndAll`·`Reset`, 할당 실패(상태 그대로).

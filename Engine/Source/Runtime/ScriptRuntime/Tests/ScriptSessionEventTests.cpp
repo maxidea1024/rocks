@@ -10,7 +10,7 @@
 // DisconnectPublisher·reload의 handler 삭제·CloseSession이 해제 통지), 통지 할당 실패는 Enable의
 // 실패, 정규 key(host가 준 글자 — 참조 이름이 아니다)로 대조, 실행 밖 native 발행은 다른 진입이
 // 전달하지 않고 다음 OpenPhase가 전달, 실행 중 발행은 같은 진입에서 전달, inbox 상한의 버림 수,
-// 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event의 await 링크 거부다.
+// 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event 대기의 통지 짝(d1b1)이다.
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_runtime;
@@ -68,10 +68,23 @@ constexpr StringView ProgramWithoutPinged = R"(class Watcher : Actor {
 
 constexpr StringView AwaitProgram = R"(class Waiter : Actor {
     var Source: Beacon?;
+    var Woke: int32 = 0;
 
     async fn Wait() {
-        if (let s = Source) { await s.Pinged; }
+        if (let s = Source) {
+            await s.Pinged;
+            Woke = Woke + 1;
+        }
     }
+
+    async fn WaitRace() {
+        if (let s = Source) {
+            await Race(s.Pinged, NextTick());
+            Woke = Woke + 100;
+        }
+    }
+
+    fn Track(b: Beacon?) { Source = b; }
 }
 )";
 
@@ -84,6 +97,7 @@ constexpr uint64 BindingCount = 4;
 constexpr uint64 Publisher = 7000;
 constexpr uint64 WatcherA = 1001;
 constexpr uint64 WatcherB = 1002;
+constexpr uint32 MaxDrainPhases = 64; // 범람 이월 항목을 다 전달하는 단계 수 상한(시험)
 
 // host 정규 key는 참조 이름과 다른 글자다(대조가 host 정체성으로 맞는지 본다).
 const VmEventKey ScoredKey{StringView(), "engine/scored"};
@@ -212,9 +226,10 @@ struct Scene {
     VmLinkedModule fresh;
     VmSession session;
     const BytecodeModule* module = nullptr;
+    StringView className = "Watcher";
 
-    bool Build(Allocator& allocator) noexcept {
-        module = compiled.Build(Schema, Program);
+    bool Build(Allocator& allocator, StringView program = Program) noexcept {
+        module = compiled.Build(Schema, program);
         if (module == nullptr) {
             return FailWith("compile", compiled.FirstDiagnostic());
         }
@@ -231,7 +246,7 @@ struct Scene {
     // 연결한다 — 쓴 필드라 reload가 옮긴다).
     Result<uint32> Spawn(uint64 handle) noexcept {
         VmCallResult init;
-        auto created = session.CreateInstance(handle, linked, ClassNamed(*module, "Watcher"), init);
+        auto created = session.CreateInstance(handle, linked, ClassNamed(*module, className), init);
         if (!created) {
             return created;
         }
@@ -243,9 +258,11 @@ struct Scene {
         }
 
         const uint64 publisher = Publisher;
-        auto tracked = session.Call(created.Value(), linked,
-                                    FunctionNamed(*module, "Watcher.Track"), Span<const uint64>(),
-                                    Span<const uint64>(&publisher, 1), Span<VmBuffer* const>());
+        const StringView track =
+            className == "Waiter" ? StringView("Waiter.Track") : StringView("Watcher.Track");
+        auto tracked = session.Call(created.Value(), linked, FunctionNamed(*module, track),
+                                    Span<const uint64>(), Span<const uint64>(&publisher, 1),
+                                    Span<VmBuffer* const>());
         if (!tracked) {
             return Result<uint32>::Failure(tracked.Error());
         }
@@ -255,7 +272,7 @@ struct Scene {
 
     // Watcher 필드 name의 bank 저장소 자리다(없으면 NoBytecodeIndex).
     uint32 Slot(StringView name, uint32 bank) const noexcept {
-        const uint32 classIndex = ClassNamed(*module, "Watcher");
+        const uint32 classIndex = ClassNamed(*module, className);
         const BytecodeClass& entry = module->classes[classIndex];
         for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
             VmFieldLocation location;
@@ -273,6 +290,12 @@ struct Scene {
         return slot == NoBytecodeIndex
                    ? -1
                    : static_cast<int64>(session.InstanceStorage(instance).scalars[slot]);
+    }
+
+    // 인자 없는 메서드 name을 instance에서 부른다(async면 Suspended로 돌아온다).
+    Result<VmCallResult> Start(uint32 instance, StringView name) noexcept {
+        return session.Call(instance, linked, FunctionNamed(*module, name), Span<const uint64>(),
+                            Span<const uint64>(), Span<VmBuffer* const>());
     }
 
     Result<void> Post(const VmEventKey& key, uint64 value) noexcept {
@@ -425,6 +448,15 @@ TEST(ScriptSession_EngineEventInboxLimit) {
         CHECK(scene.session.NativeQueuedCount() ==
               VmSession::MaxNativeInboxItems - VmSession::MaxDeliveriesPerPhase);
         CHECK(scene.session.DroppedNativeEvents() == 1 + uint64{carried});
+        CHECK(scene.session.NativePendingPublishers() == 1);
+        // 이월 항목을 다 전달하면 발행자별 수 표가 빈다(버림·전달이 수를 맞춘다).
+        for (uint32 phase = 0; phase < MaxDrainPhases && scene.session.NativeQueuedCount() != 0;
+             ++phase) {
+            REQUIRE(scene.session.OpenPhase());
+        }
+
+        CHECK(scene.session.NativeQueuedCount() == 0);
+        CHECK(scene.session.NativePendingPublishers() == 0);
         REQUIRE(scene.session.CloseSession());
         CHECK(scene.session.InboxCount() == 0);
     }
@@ -467,25 +499,84 @@ TEST(ScriptSession_EngineEventReloadNotices) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 엔진 Event의 await는 d1b까지 링크가 거부한다(원인 글자와 함께).
-TEST(ScriptSession_EngineEventAwaitRefused) {
+// 엔진 Event 대기(d1b1): 대기마다 host 통지 한 쌍(끝남·Race 진 쪽 취소·DisconnectPublisher
+// 실패·CloseSession), 등록 전 항목은 깨우지 않음, inbox 항목이 다음 단계에 대기를 깨움, 통지
+// 할당 실패는 그 실행의 실패다.
+TEST(ScriptSession_EngineEventAwait) {
     SystemAllocator allocator;
     {
-        Compiled compiled(allocator);
-        const BytecodeModule* module = compiled.Build(Schema, AwaitProgram);
-        if (module == nullptr) {
-            FailWith("compile", compiled.FirstDiagnostic());
-        }
+        Scene scene(allocator);
+        scene.className = "Waiter";
+        REQUIRE(scene.Build(allocator, AwaitProgram));
+        auto waiter = scene.Spawn(WatcherA);
+        REQUIRE(waiter);
+        CHECK(scene.host.connects == 0); // 대기만 있는 클래스 — 연결 없음
 
-        REQUIRE(module != nullptr);
-        EventHost host;
-        VmLinkedModule linked(allocator);
-        StringBuilder<256> reason(allocator);
-        auto bound = LinkModule(*module, &host, linked, reason);
-        CHECK(!bound && bound.Error() == ErrorCode::InvalidArgument);
-        if (reason.View().Find("EI3d1b", StringComparison::CaseSensitive) == StringView::NotFound) {
-            FailWith("reason", reason.View());
-        }
+        // 등록 전 항목(inbox)은 깨우지 않는다.
+        REQUIRE(scene.Post(PingedKey, 0));
+        auto waited = scene.Start(waiter.Value(), "Waiter.Wait");
+        REQUIRE(waited);
+        CHECK(waited.Value().outcome == VmOutcome::Suspended);
+        CHECK(scene.host.connects == 1 && scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 0);
+        CHECK(scene.host.live[PingedBinding] == 1);
+
+        // 등록 뒤 항목은 다음 단계에 깨운다 — 끝난 대기는 구독을 놓는다.
+        REQUIRE(scene.Post(PingedKey, 0));
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 0);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 1);
+        CHECK(scene.host.live[PingedBinding] == 0 && scene.host.disconnects == 1);
+        CHECK(scene.session.SuspendedCount() == 0);
+
+        // Race의 진 쪽(이벤트)은 취소 표시 때 구독을 놓는다.
+        auto raced = scene.Start(waiter.Value(), "Waiter.WaitRace");
+        REQUIRE(raced);
+        CHECK(raced.Value().outcome == VmOutcome::Suspended);
+        CHECK(scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.Advance(1.0 / 60.0, 1.0 / 60.0));
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 101);
+        CHECK(scene.host.live[PingedBinding] == 0 && scene.host.disconnects == 2);
+
+        // 발행자가 죽어 host가 연결을 정리하면 대기도 실패한다(기다리는 실행 취소).
+        REQUIRE(scene.Start(waiter.Value(), "Waiter.Wait"));
+        CHECK(scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.DisconnectPublisher(Publisher, PingedBinding));
+        CHECK(scene.session.SuspendedCount() == 0);
+        CHECK(scene.host.live[PingedBinding] == 0 && scene.host.disconnects == 3);
+        REQUIRE(scene.Post(PingedKey, 0));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 101);
+
+        // 통지 할당 실패: 대기를 만들지 못하고 그 실행이 실패한다(짝이 남지 않는다).
+        scene.host.failConnect = true;
+        auto failed = scene.Start(waiter.Value(), "Waiter.Wait");
+        CHECK(!failed || failed.Value().outcome != VmOutcome::Suspended);
+        scene.host.failConnect = false;
+        CHECK(scene.session.SuspendedCount() == 0);
+        CHECK(scene.host.connects == scene.host.disconnects);
+
+        // 발행자가 Sparks instance여도 Detach는 엔진 Event 대기를 끝내지 않는다(C++ Event는 엔진
+        // 객체의 것 — 이월 항목 먼저, 정리는 host 수리의 DisconnectPublisher).
+        REQUIRE(scene.Start(waiter.Value(), "Waiter.Wait"));
+        auto publisher = scene.Spawn(Publisher);
+        REQUIRE(publisher);
+        REQUIRE(scene.Post(PingedKey, 0));
+        REQUIRE(scene.session.Detach(publisher.Value()));
+        CHECK(scene.session.SuspendedCount() == 1);
+        CHECK(scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(waiter.Value(), "Woke") == 102);
+        CHECK(scene.host.live[PingedBinding] == 0);
+        CHECK(scene.session.NativePendingPublishers() == 0);
+
+        // 기다리는 채 닫으면 해제 통지가 짝을 맞춘다.
+        REQUIRE(scene.Start(waiter.Value(), "Waiter.Wait"));
+        CHECK(scene.host.live[PingedBinding] == 1);
+        REQUIRE(scene.session.CloseSession());
+        CHECK(scene.host.live[PingedBinding] == 0);
+        CHECK(scene.host.connects == scene.host.disconnects);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
