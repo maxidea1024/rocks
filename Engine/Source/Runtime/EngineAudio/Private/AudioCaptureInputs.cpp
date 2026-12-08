@@ -24,7 +24,13 @@ Result<void> AudioEngineSubsystem::RequestMicrophonePermission() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return captureRegistry_->Permission().Request();
+    auto requested = captureRegistry_->Permission().Request();
+    if (!requested) {
+        Log::Warning(LogEngineAudio, "Microphone permission request failed ({Error})",
+                     ErrorCodeName(requested.Error()));
+    }
+
+    return requested;
 }
 
 Result<SharedPtr<audio::AudioCaptureStream>>

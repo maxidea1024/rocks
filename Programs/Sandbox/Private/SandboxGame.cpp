@@ -46,6 +46,9 @@
 #include <World/Lights/PointLightComponent.h>
 #include <World/Lights/SkyLight.generated.h>
 #include <World/Lights/SkyLight.h>
+#include <World/Environment/ReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLight.generated.h>
@@ -537,6 +540,9 @@ Result<void> PopulateMain(World& world, void*) noexcept {
     }
 
     constexpr double MeshDistance = 400.0;
+    // 반사 capture 위치(카메라 앞 cm, 바닥 위 높이 cm — 30.3절 RS7b4)다.
+    constexpr double SandboxReflectionCaptureDistance = 200.0;
+    constexpr double SandboxReflectionCaptureHeight = 40.0;
     // 바닥은 cube 아래(cube −50 cm)에 두되 100 cm 격자 경계는 피한다(경계 위면 격자 parity가
     // 부동소수 오차로 뒤집혀 줄이 생긴다).
     constexpr double FloorHeight = -60.0;
@@ -554,6 +560,16 @@ Result<void> PopulateMain(World& world, void*) noexcept {
     // 않는다).
     if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor, SandboxLitMaterial); !spawned) {
         return spawned;
+    }
+
+    // 반사 capture 하나(Renderer 30.3절 RS7b4 — cube와 카메라 사이 바닥 위, 컴포넌트 기본 영향 반경
+    // 3000 cm)다. 바닥·cube의 반사가 하늘 대신 찍힌 장면을 비춘다.
+    Transform capture = Transform::Identity();
+    capture.translation =
+        Vec3d(SandboxReflectionCaptureDistance, 0.0, SandboxReflectionCaptureHeight);
+    if (auto spawned = world.SpawnActor<SphereReflectionCapture>(SpawnParams::At(capture));
+        !spawned) {
+        return Result<void>::Failure(spawned.Error());
     }
 
     // directional: 액터 기본 pitch −46°(UE ADirectionalLight)에 스폰 yaw 25°만 더한다(스폰

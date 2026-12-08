@@ -253,6 +253,9 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 }
 
 void World::FlushDestroyRound() noexcept {
+    // 정리 round 하나가 스크립트 단계다(7.4절 ERD104): Disable·Destroy hook이 낸 활성 전환은 round
+    // 경계에 적용하고, 파괴는 다음 round 몫이 된다(종료 정리 중이면 끝에 버린다).
+    ChangeWindow window(*this);
     // 정리 hook이 다른 파괴를 요청할 수 있다. 이 round는 시작 때 있던 항목만 처리하고, 처리 중
     // 추가된 항목은 다음 round로 넘긴다(Docs/Design/EngineRuntime 7.4절 ERD102 — round 경계).
     const usize components = destroyComponents_.Size();
@@ -371,7 +374,7 @@ void World::NoteCarriedDestroys(bool emptied) noexcept {
 }
 
 Result<void> World::CheckSettle() const noexcept {
-    if (inTick_ || hookDepth_ != 0) {
+    if (inTick_ || hookDepth_ != 0 || scriptEntryDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -393,6 +396,8 @@ Result<void> World::Settle() noexcept {
         // Tick과 같은 순서다: 편집 효과(Tick 시작) -> 우회 파괴 복구 -> 파괴 정리(빈 Level 회수
         // 포함).
         FlushDeferredEditEffects();
+        // 진입 밖에서 남은(넘긴) 지연 변경도 적용한다(7.4절 ERD104).
+        ApplyDeferredChangesAtBoundary();
         (void)RepairBypassedObjects();
         FlushDestroys();
         // 파괴 정리 hook이 World API 밖에서 또 파괴했을 수 있다(IsSettled는 Registry의 파괴
@@ -405,16 +410,17 @@ Result<void> World::Settle() noexcept {
 
     Log::Error(LogWorld,
                "World could not settle for save within {Passes} passes ({Effects} deferred edit "
-               "effects, {Actors} actor and {Components} component destroys still pending); a "
-               "hook keeps queuing work",
+               "effects, {Actors} actor and {Components} component destroys, {Changes} deferred "
+               "changes still pending); a hook keeps queuing work",
                MaxSettlePasses, pendingEditEffects_.Size(), destroyActors_.Size(),
-               destroyComponents_.Size());
+               destroyComponents_.Size(), deferredChanges_.Size());
     return Result<void>::Failure(ErrorCode::Busy);
 }
 
 bool World::IsSettled() const noexcept {
-    if (inTick_ || hookDepth_ != 0 || pendingEditEffects_.Size() != 0 ||
-        destroyActors_.Size() != 0 || destroyComponents_.Size() != 0) {
+    if (inTick_ || hookDepth_ != 0 || scriptEntryDepth_ != 0 || pendingEditEffects_.Size() != 0 ||
+        destroyActors_.Size() != 0 || destroyComponents_.Size() != 0 ||
+        deferredChanges_.Size() != 0) {
         return false;
     }
 

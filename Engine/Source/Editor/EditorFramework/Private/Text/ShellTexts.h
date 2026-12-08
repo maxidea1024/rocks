@@ -22,6 +22,10 @@ enum class ShellText : uint8 {
     EditUndo,
     EditRedo,
     HelpAbout,
+    WindowSaveLayout,
+    WindowSaveLayoutToolTip,
+    WindowResetLayout,
+    WindowResetLayoutToolTip,
     Count
 };
 
@@ -44,6 +48,10 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
     {ShellTextNamespace, "Menu.Edit.Undo", "Undo"},
     {ShellTextNamespace, "Menu.Edit.Redo", "Redo"},
     {ShellTextNamespace, "Menu.Help.About", "About Rocks Strata"},
+    {ShellTextNamespace, "Menu.Window.SaveLayout", "Save Layout"},
+    {ShellTextNamespace, "Menu.Window.SaveLayout.ToolTip", "Saves the current panel layout"},
+    {ShellTextNamespace, "Menu.Window.ResetLayout", "Reset Layout"},
+    {ShellTextNamespace, "Menu.Window.ResetLayout.ToolTip", "Restores the default panel layout"},
 };
 
 static_assert(sizeof(ShellTextTable) / sizeof(ShellTextTable[0]) ==

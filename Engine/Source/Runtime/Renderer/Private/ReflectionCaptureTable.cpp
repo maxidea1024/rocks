@@ -178,6 +178,12 @@ void ReflectionCaptureTable::Apply(const SceneChangeList& changes) noexcept {
     }
 }
 
+void ReflectionCaptureTable::MarkNotCaptured(uint32 row) noexcept {
+    if (IsRowAlive(row)) {
+        capturedVersions_[row] = 0;
+    }
+}
+
 void ReflectionCaptureTable::ReleaseSlot(uint32 row) noexcept {
     const uint32 slot = slots_[row];
     if (slot != ReflectionCaptureNoSlot) {
@@ -203,6 +209,7 @@ Result<uint32> ReflectionCaptureTable::AcquireSlot() noexcept {
 
 Result<void> ReflectionCaptureTable::PlanCaptures(bool skyLightPresent, double skyDistanceThreshold,
                                                   uint32 limit, uint32 capturesPerFrame,
+                                                  bool allowCapture,
                                                   ReflectionCapturePlan& out) noexcept {
     out.captures.Clear();
     out.shadingRows.Clear();
@@ -255,9 +262,9 @@ Result<void> ReflectionCaptureTable::PlanCaptures(bool skyLightPresent, double s
         }
     }
 
-    // 대기(찍은 판 ≠ 내용 판)를 내용 판 오름차순으로 고른다.
+    // 대기(찍은 판 ≠ 내용 판)를 내용 판 오름차순으로 고른다(찍기를 미루면 고르지 않는다).
     for (const uint32 row : out.shadingRows) {
-        if (capturedVersions_[row] != versions_[row]) {
+        if (allowCapture && capturedVersions_[row] != versions_[row]) {
             (void)out.captures.TryPushBack(ReflectionCaptureJob{row, ReflectionCaptureNoSlot});
         }
     }

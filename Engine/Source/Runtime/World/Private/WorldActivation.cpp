@@ -190,7 +190,7 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
             if (outcome == ExternalLifecycleOutcome::Faulted) {
                 // 생성 중 Enable fault: 그 Component를 제거한다(C++ OnAwake 실패 규칙 — 통로
                 // Enable이 끝나지 않았으므로 Disable은 없다).
-                auto destroyed = DestroyComponent(component);
+                auto destroyed = MarkComponentDestroy(component);
                 (void)destroyed;
                 return false;
             }
@@ -216,8 +216,28 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
     return true;
 }
 
+// Actor::enabled_가 원하는 값이다(인자는 호출자가 막 쓴 그 값 — 지연 적용도 적용 때 값을 읽는다).
 Result<void> World::SetActorEnabled(ObjectHandle actor, bool enabled) noexcept {
     (void)enabled;
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 적용할 hook이 없는 상태(Spawning 등)는 값만 바뀐다 — 큐에도 넣지 않는다.
+    if (record->state != ActorState::Initialized && record->state != ActorState::Playing) {
+        return Result<void>::Success();
+    }
+
+    // 스크립트 진입 안(또는 적용 중)이면 스크립트 단계 끝에 적용한다(7.4절 ERD104).
+    if (DefersChanges()) {
+        return DeferChange(actor, DeferredChangeKind::Enable, true);
+    }
+
+    return ApplyActorEnabled(actor);
+}
+
+Result<void> World::ApplyActorEnabled(ObjectHandle actor) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -247,9 +267,35 @@ Result<void> World::SetActorEnabled(ObjectHandle actor, bool enabled) noexcept {
     return Result<void>::Success();
 }
 
+// Component::enabled_가 원하는 값이다(SetActorEnabled와 같다).
 Result<void> World::SetComponentEnabled(ObjectHandle component, bool enabled) noexcept {
+    (void)enabled;
+    if (!DefersChanges()) {
+        return ApplyComponentEnabled(component);
+    }
+
+    // 적용할 hook이 없는 상태(파괴 대기·Awake 전·소유 레코드 없음)는 큐에 넣지 않는다.
     ObjectAccessScope scope(Access());
     auto owner = With<Component>(component, [](Component& value) noexcept {
+        return value.state_ == ComponentState::PendingDestroy || !value.awake_ ? ObjectHandle{}
+                                                                               : value.owner_;
+    });
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    if (FindActorRecord(owner.Value()) == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return DeferChange(component, DeferredChangeKind::Enable, false);
+}
+
+Result<void> World::ApplyComponentEnabled(ObjectHandle component) noexcept {
+    ObjectAccessScope scope(Access());
+    bool enabled = false;
+    auto owner = With<Component>(component, [&enabled](Component& value) noexcept {
+        enabled = value.enabled_;
         return value.state_ == ComponentState::PendingDestroy || !value.awake_ ? ObjectHandle{}
                                                                                : value.owner_;
     });

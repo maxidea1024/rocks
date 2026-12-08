@@ -130,10 +130,35 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
            "the Tool Parts tab header is drawn");
 }
 
+// 배치 왕복 검사다(Docs/Design/RocksStrata 20.5절 — 메모리 안): Tool Parts를 닫은 배치를 떠 두고
+// Reset Layout이 둘 다 열고, 그 배치를 적용하면 Tool Parts가 닫히고, 다시 Reset하면 둘 다 열린다.
+// 패널 열림(Window 메뉴 체크 표시의 원천)이 독 영역을 따른다. 끝나면 기본 배치로 돌아간다.
+void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content,
+                          const PanelRegistry& panels, ShellLayout& layout,
+                          const auto& expect) noexcept {
+    ui::DockManager& area = *content.area;
+    const auto bothOpen = [&]() noexcept {
+        return panels.IsOpen(LogPanelId) && panels.IsOpen(PartsPanelId);
+    };
+    expect(layout.HasDefault() && !layout.IsPersistent(),
+           "the default layout is captured and no user layout file is used");
+    Array<uint8> saved(allocator);
+    const bool closed = area.CloseTab(PartsPanelId).IsOk();
+    expect(closed && panels.IsOpen(LogPanelId) && !panels.IsOpen(PartsPanelId),
+           "the panel check state follows a closed panel");
+    expect(area.SaveLayout(ShellLayoutVersion, saved).IsOk(), "the layout is serialized");
+    expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout reopens the default panels");
+    expect(area.RestoreLayout(ShellLayoutVersion, saved.View()).IsOk() &&
+               panels.IsOpen(LogPanelId) && !panels.IsOpen(PartsPanelId),
+           "a saved layout restores the closed panel state");
+    expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout returns to the default layout");
+}
+
 } // namespace
 
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       const ShellContent& content, const ui::MenuBar* menu) noexcept {
+                       const ShellContent& content, const PanelRegistry& panels,
+                       ShellLayout& layout, const ui::MenuBar* menu) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -157,6 +182,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
+    CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     if (!passed) {
         return ExitCode(ShellExit::SelfTestFailed);
     }

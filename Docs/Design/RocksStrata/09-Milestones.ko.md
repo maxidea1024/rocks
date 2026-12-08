@@ -13,7 +13,7 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장, ST5b 로그 패널 | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널 | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작, ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
@@ -140,3 +140,7 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST4e4c | 완료 — `AutosaveService::LoadRestoreTable`(검증·4 MiB 상한·`CorruptData`, 정상 종료 표는 사본 정리)·`Restore`(원래 파일 있던 항목 먼저, 미해결 import 대상이 같이 복구된 항목이면 다시 열기, 성공 항목은 열린 패키지의 자동 저장 항목이 됨, 낡은 사본 `StaleAutosave` 유지)·`Discard`, ST4e4b 리뷰 반영(사본 이름에 id, handle·경로 비교, 참여자 없는 레벨 제외, 이어받은 항목은 결정 전 덮지 않음, 지우기 실패 시 항목 유지, missing 패키지는 새 패키지로 복구), `Duplicate` LostBulk. 시험 EditorTests `AutosaveService_Restore`·`_RestoreStaleAndDiscard`·`_LoadRestoreTableRules`·`_LevelsTableAndDeleteFailure`, EngineTests `EditorPackageSet_DuplicateLostBulk`(19장 개정 12) | 19장 |
 | ST4e4c 리뷰 | 완료 — 복구 다시 열기는 연 항목을 모두 닫고 묶음 안 의존 순서(대상 먼저)로, `ForgetPackage`는 이어받은 항목을 지우지 않음, 표 항목 `pending`(고르지 않은 항목은 정상 종료 뒤에도 남음), 같은 사본 경로·제어 문자 `CorruptData`, `Discard`가 남은 수. 시험 `AutosaveService_RestoreReopensChain`·`_RestoreReopensReferencedChain`·`_PendingSurvivesCleanShutdown`(19장 개정 14) | 19장 |
 | ST4e5a | 완료 — `WorldDocument::TrackLevels`(기록부 패키지 dirty 추적 — 편입한 Level의 레벨 패키지, Actor는 소속 Level·그 밖은 Outer)·`SaveLevel`(앞검사 `NotReady`·`Busy`·`NotFound`, LevelAssetsEditor `SaveLevel`), EditorBackend → LevelAssetsEditor 공개 의존. 시험 EditorTests `WorldDocument_TrackAndSaveLevel`(19장 개정 14) | 19장 |
+| ST4e5b | 완료 — AssetRuntime `FilePackageBulkStore::RemoveUnsaved`, `EditorPackageSet::UnstageBulk`(19.9절 8), LevelAssetsEditor `SaveLevelCopy`(저장 1–5단계 공용 `PrepareLevelSave`, 저장 필드는 `EditorCopyFields`로 사본 쓰기 동안만, 본문 bulk는 뒤에 뗌), `WorldDocument` 자동 저장 참여자(`Autosave()` — 막힘·`OwnsLevel`·`WriteLevelCopy`). 시험 EngineTests `FilePackageBulkStore_RemoveUnsaved`·`EditorPackageSave_StageBulkAndSaveFields`(UnstageBulk)·`LevelEditing_SaveLevelCopy`, EditorTests `WorldDocument_AutosavesLevelCopies`(19장 개정 14) | 19장 |
+| ST4e5b 리뷰 | 완료 — 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음(레벨 사본이 의존 패키지를 열 수 있음 — 닫기만 Fatal), 시험 `WorldDocument_AutosavesLevelCopies`에 열리지 않은 에셋 참조(19장 개정 15) | 19장 |
+| ST4e5c | 완료 — 18장이 미룬 시험: `WorldCommand_SelectInsideStructuralHookIsBusy`(Component `OnRegister` 안 Select `Busy`), `_SpawnSelectUndoFailsAfterSelection`(실패 allocator로 쓴 뒤 실패 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Failed로 알리게 고침), `_BatchDestroyThenComponentFailure`(19장 개정 15) — ST4e 끝 | 19장 |
+| ST5a | 완료 — 설계 20장(STD32–STD37), EditorFramework 공개 `LayoutFile`(이름 + 판, `<UserData>/RocksStrata/Config/Layouts`, 거부 원본 `.rejected.json`, 읽지 못한 파일 덮어쓰지 않음), 셸 `ShellLayout`(기본 배치 사본·종료 저장 `LayoutSaveFailed`), Window 메뉴 패널 체크·Save Layout·Reset Layout, `PanelRegistry::IsOpen`. EditorTests `LayoutFile_*` 8, self-test 배치 왕복 | 20장 |

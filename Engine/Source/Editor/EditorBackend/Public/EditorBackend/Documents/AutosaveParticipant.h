@@ -32,9 +32,10 @@ public:
         return false;
     }
 
-    // OwnsLevel이 참인 id 패키지의 같은 id 사본을 path(절대 경로)에
-    // 쓴다(EditorPackageSet::WriteCopy와 같은 계약 — 집합을 바꾸지 않는다). 오류는 그 쓰기의
-    // 오류(failure 진단)다. 기본은 Unsupported다.
+    // OwnsLevel이 참인 id 패키지의 같은 id 사본을 path(절대 경로)에 쓴다(EditorPackageSet::
+    // WriteCopy와 같은 계약 — 그 패키지의 집합 정보를 바꾸지 않는다). 의존 패키지를 여는 것은 된다
+    // (SaveLevel과 같은 부수 효과), 패키지를 닫으면 계약 위반이라 AutosaveService가 Fatal로 멈춘다.
+    // 오류는 그 쓰기의 오류(failure 진단)다. 기본은 Unsupported다.
     virtual Result<void> WriteLevelCopy(AssetId id, StringView path,
                                         AssetDiagnostic* failure) noexcept {
         (void)id;

@@ -1,6 +1,6 @@
 # Rocks 물리 어댑터 경계: Jolt 좌표·단위 변환 계약
 
-기준일: 2026-12-08, 개정 8. 개정 8: 반경 선형 한계·선형 soft 규칙 추적 수정(10.10절 — 물리 모듈 PH8e2). 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
+기준일: 2026-12-08, 개정 9. 개정 9: 한계 restitution 추적 수정(10.11절 — 물리 모듈 PH8e3). 개정 8: 반경 선형 한계·선형 soft 규칙 추적 수정(10.10절 — 물리 모듈 PH8e2). 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
 
 이 문서는 Rocks 물리 모듈이 Jolt Physics와 주고받는 값의 좌표·방향·단위 변환 계약과 Jolt 라이브러리 반입 방식을 정한다. 물리 모듈(CR16)과 어댑터는 구현되지 않았다. 상태 표기는 **설계**(이 문서가 정한 계약, 코드 없음), **확인**(고정 판 소스·문서로 확인함, 근거 경로·행은 8절), **미확인**(남은 검증 항목)이다. Jolt 경로는 `Jolt/`(원본 저장소의 라이브러리 폴더) 기준, UE 경로는 `Engine/Source/Runtime/` 기준이다.
 
@@ -313,6 +313,19 @@ UE는 Limited 선형 축이 셋이면 구, 둘이면 나머지 축 둘레 원기
 - 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상과 무관).
 - 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `PhysicsConstraintRadialLimitTests.cpp` 9개 — 구(대각·X·XY 대각 하중이 반지름 L 0.05 cm 안, 구속 힘 = 하중 3% 안·반대 방향, 근사 Warning 없음), 원기둥(세 축 짝 × 나머지 축 Free — 등가속 거리 1% 안·Locked, 경우마다 장면), soft 반경 정적 거리 L + a/(1.5·k)(구·원기둥), 반경 몫 끊김(한계 위에서 하중 절반 문턱 끊김·두 배 견딤), 선형 감쇠만 있는 damper(축별·반경 — v/c 더 가고 멈춤), 선형 강성 경계 양쪽(축별·반경, ωdt ≈ 2.9 soft·3.4 hard), 실행 중 구 → 축별 → 모두 Locked → 원기둥, 원 궤도(반지름 0.1 cm 안, 빠르기 = cos(v·dt/L) 모델 2% 안, 구속 힘 = 구심력), 두 동적 body·팔(frame 점 거리 L + 0.5 cm 안, 질량 중심 속도 1% 안). 시험 고정 장치는 `PhysicsConstraintSoftScene.h`(PH8e1 시험과 같이 쓴다). Jolt 연결 시험 4개도 그대로 통과했다.
 - 판을 올릴 때: upstream에 반경 한계가 생기면 수정을 지우고 그 API로 바꾼다. 선형 spring 규칙은 upstream 거동과 따로 비교한다.
+
+### 10.11 추적 가능한 수정: 한계 restitution(2026-12-08)
+
+UE는 hard Limited 축(선형·swing·twist — soft 한계와 Locked는 아니다)이 그 step에 작용했으면 속도 단계에서 축 상대 속도를 −e·v로 맞춘다(v는 step 시작 때 접근 속도, 문턱 선형 0.01 cm/s·각 0.01 rad/s 이하면 0 — `CH/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:491–499, 911–980, 1683–1740`, `JointConstraintsCVars.cpp:22–25`). Jolt `SixDOFConstraint`에는 한계 restitution이 없어 더했다(물리 모듈 8.4절 PH8e3, `ThirdParty.json` `modifications` 6개 파일 + `Rocks.patch`).
+
+- `SixDOFConstraint::SetLimitsRestitution(선형, swing, twist, 선형 문턱 m/s, 각 문턱 rad/s)`: 값은 0 이상(assert). Jolt settings 직렬화에는 넣지 않았다(장면은 만든 뒤와 한계를 바꿀 때 `SetRadialTranslationLimit` 다음에 넣는다). 상태 저장에도 넣지 않는다(설정 값).
+- 적용: `SetupVelocityConstraint` 끝(모든 part를 만든 뒤)에서 활성인 hard 한계 part마다 접근 속도 Jv를 읽고(`AxisConstraintPart::GetRelativeVelocity` — 그 part의 J·v, 각 part는 축 · (ω2 − ω1)) Jv가 문턱을 넘으면 `SetVelocityBias(e·Jv)`로 목표를 −e·Jv로 바꾼다(Jolt 접촉 restitution과 같은 꼴). 축별 선형 min 쪽은 Jv < 0이 접근이라 −Jv로 판정한다. 고정 축(min = max)과 soft part(softness > 0 — `SetVelocityBias`가 assert)는 건드리지 않는다. swing·twist는 `SwingTwistConstraintPart`가 Setup에서 hard로 만든 한계 part(Locked 아님)를 기억해 `ApplyLimitsRestitution`이 같은 규칙을 쓴다.
+- job 순서(`PhysicsSystem.cpp`): Jolt 원래는 constraint Setup job과 중력·힘 적용 job 사이에 의존이 없다. Setup job이 중력 job을 기다리게 했다(Setup job을 중력 job보다 먼저 만들고 의존 수에 중력 job 수를 더한다 — 첫 스텝의 중력 job은 바로 돌 수 있어 그 handle이 있어야 한다). 그래서 Setup은 힘 적용 뒤, 어느 warm start 충격량도 들어가기 전 속도를 읽는다 — UE가 모든 joint의 Init 속도를 풀기 전에 구하는 것과 같다. Setup job끼리는 속도를 읽기만 하고(debug 접근 검사 `BodyAccess::Grant`도 속도 Read로 바꿨다), 같은 때 도는 충돌 찾기 job도 속도를 쓰지 않는다. warm start 직전에 읽는 방식은 같은 island에서 먼저 warm start된 constraint·접촉 충격량이 섞여(중력 아래 쉬는 사슬이 순서에 따라 되튄다) 버렸다. 비용은 중력 job(body마다 가볍다)만큼 Setup이 늦게 시작하는 것이다.
+- UE와 다른 점: Jolt 한계 λ는 한쪽이라 다른 구속이 같은 축을 더 밀어 내면 되튀는 속도가 −e·v보다 클 수 있다(UE 속도 단계는 λ를 자르지 않는다). 혼자 부딪히는 경우와 두 동적 body 사이는 같다.
+- Jolt 원래 거동은 바뀌지 않는다(restitution 0이 기본 — 다른 constraint는 쓰지 않는다). job 순서만 바뀐다(Setup이 중력 뒤 — 결과는 같다).
+- 쿠킹 형상 형식 `libraryPatch`는 올리지 않는다(형상과 무관).
+- 시험(물리 모듈 시험, Windows x64 Debug 통과 2026-12-08): `PhysicsConstraintRestitutionTests.cpp` 10개 — 선형(축별 max·min, 반경 구·원기둥 대각 × e = 0.5·1·0 — 되튄 속도 −e·v 1% 안, 다른 방향 속도 1% 아래, 근사 Warning 없음), 각(twist 양쪽, swing 한 축 Z·Y, cone Z·대각 × e 셋), soft 한계는 restitution 1과 0의 궤적이 같음(선형 축별·반경·twist·cone)·Locked는 되튀지 않음(다른 축 Limited일 때 고정 축, 선형 모두 Locked, twist Locked, 각 모두 Locked), 문턱(한계 밖에서 바깥으로 0.005는 멈춤·0.02는 −0.02 — 선형 축별·구, twist), 실행 중 바꾼 값, 두 동적 body(같은 질량 — 자식 (1 − e)·v/2·부모 (1 + e)·v/2, 회전 없음), 힘 뒤 속도(한계 밖에 정지한 body에 힘·토크 — 첫 스텝 뒤 −e·a·dt, 선형 축별·구·twist), 같은 하중을 받는 사슬이 쉼(constraint 순서 둘 다), 팔(frame 점 속도 −e·v, 질량 중심은 덜 되돌아옴), 두 동적 body twist(각운동량 보존). Jolt 연결 시험 4개도 그대로 통과했다.
+- 판을 올릴 때: upstream에 constraint 한계 restitution이 생기면 수정을 지우고 그 API로 바꾼다(접근 속도를 읽는 자리 — 중력 뒤·warm start 전 — 와 job 의존은 따로 확인).
 
 ## 11. 다른 구현 대조: UnrealJolt
 

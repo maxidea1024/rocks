@@ -1585,6 +1585,15 @@ Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) 
     return open_[at].store->AddUnsaved(rocks::Move(raw));
 }
 
+Result<void> EditorPackageSet::UnstageBulk(AssetId id, const BulkDataRef& ref) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id) || open_[at].store == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return open_[at].store->RemoveUnsaved(ref);
+}
+
 Result<void>
 EditorPackageSet::WriteSaveFields(AssetId id,
                                   Result<void> (*write)(ObjectRegistry&, const ObjectAccessContext&,

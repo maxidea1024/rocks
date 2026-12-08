@@ -311,7 +311,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 - **격리:** Disable hook을 실행하지 않고 모든 실행을 EndExec하며 유지 자원 해제와 연결 key 폐기를 수행하고 값 필드는 검사용으로 보존한다. admission은 그 instance가 파괴될 때의 Destroy hook 1회만 허용한다. 다시 활성화할 수 없고, 그 instance가 파괴될 때(component는 소유 Actor 파괴, WorldService는 World 종료, WidgetController는 widget 제거) Destroy hook을 실행한 뒤 Detach한다(§5.1 종료 경로 표). 필수 `@edit` 참조 대상이 제거된 component도 같은 방식으로 격리한다(§4.3).
 - **예산:** 엔진이 실행 조각을 시작할 때마다(호출·재개) 명령어 수 예산을 새로 부여하고 그 조각과 조각이 동기 호출한 함수가 공유한다. 예산은 플랫폼 allocator가 아닌 논리 단위(명령어 수, 원소 수 × 원소 크기)로 계산하므로 모든 플랫폼·빌드·재시뮬레이션에서 결과가 같다.
 - **보고:** fault는 (모듈 hash, 함수, 위치, 종류)별로 1회 상세 보고하고 이후 횟수만 집계한다. Tryout은 새 fault 위치에서 일시 정지한다. 출시 빌드는 hash·위치를 기록해 오프라인에서 소스 위치로 변환한다.
-- 격리는 Sparks 쪽 상태이며 World는 모른다. 스크립트 bridge는 격리된 instance에 대한 엔진의 `SetEnabled(true)`·OnEnable을 무시하고, Tick 중지는 `SetTickEnabled(false)`로 구현하므로 Disable·Enable로 풀리지 않는다. 이 bridge 계약을 ER 7절에 추가한다(§17.2).
+- 격리는 Sparks 쪽 상태이며 World는 모른다. 스크립트 bridge는 격리된 instance에 대한 엔진의 `SetEnabled(true)`·OnEnable을 무시하고, Tick 중지는 World의 객체별 런타임 표지(`StopExternalTicks` — 외부 Tick 계열 hook만 없는 것으로 본다, 저장하지 않는다)로 구현하므로 Disable·Enable·Tick 설정 변경으로 풀리지 않는다. 저장되는 `tickSettings`는 바꾸지 않고 Sparks 파생의 C++ 기반 Tick은 멈추지 않는다(ScriptRuntime 12장 15절 EI3b2 D5). 이 bridge 계약을 ER 7절에 추가한다(§17.2).
 - 개발·출시 빌드와 두 backend(VM·AOT)는 같은 검사를 수행한다. 게임 실행에서 이미 엔진에 요청한 외부 효과는 되돌리지 않는다(전체 계획 §23.4). 편집기 문맥은 §8.4를 따른다.
 
 ### 8.4 오류 방어 경계

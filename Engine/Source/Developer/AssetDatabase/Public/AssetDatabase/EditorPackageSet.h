@@ -419,6 +419,17 @@ public:
     //   auto body = set.StageBulk(levelId, Move(encoded.bytes));
     Result<BulkDataRef> StageBulk(AssetId id, Array<uint8>&& raw) noexcept;
 
+    // id 패키지 저장소에서 저장하지 않은 bulk ref를 뗀다(Docs/Design/RocksStrata/
+    // 19-EditDocuments.ko.md 19.9절 8 — 레벨 사본 모드가 StageBulk로 둔 본문을 사본에만 쓰고 뗀다,
+    // 자동 저장마다 메모리가 쌓이지 않게). dirty·세대는 그대로다. 오류: 열리지 않음·저장소 없음
+    // NotFound, FilePackageBulkStore::RemoveUnsaved의 오류(파일 entry·없는 ref NotFound).
+    //
+    // 사용 예:
+    //   auto body = set.StageBulk(levelId, Move(encoded.bytes));
+    //   ... set.WriteCopy(levelId, path, &fields) ...
+    //   (void)set.UnstageBulk(levelId, body.Value());
+    Result<void> UnstageBulk(AssetId id, const BulkDataRef& ref) noexcept;
+
     // 열린 패키지 id의 대표 에셋에 저장 산출물 필드(ReadOnly — 레벨 본문 ref·지문 표·의존 표)를
     // 쓴다(3.2절 6). write는 Registry·소유 문맥·대표 에셋 handle을 받아 값은 ResolveForWrite로,
     // 참조 필드는 Registry 참조 API(AssignReferences 등)로 쓴다. 편집 기록·변경 통지를 만들지

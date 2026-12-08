@@ -107,6 +107,9 @@ void World::ProcessStarts() noexcept {
         return;
     }
 
+    // 시작 처리 묶음이 스크립트 단계다(7.4절 ERD104).
+    ChangeWindow window(*this);
+
     // 1) 초기화된 Actor 중 준비된 활성 Actor를 시작한다. hook이 새 Actor를 큐 뒤에 추가할 수
     // 있으므로
     //    시작 시점의 개수만 처리하고, 아직 시작할 수 없는 항목은 앞쪽으로 모아 남긴다.

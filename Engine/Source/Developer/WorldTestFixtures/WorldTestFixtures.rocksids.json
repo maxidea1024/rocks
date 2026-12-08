@@ -234,6 +234,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::nameScores",
+      "id": "de88a7cc56c248fdb9ecde691c40feac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::named",
       "id": "c560af5f1d8543f19033f09abd43d0a1",
       "aliases": [],
@@ -306,6 +313,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::weights",
       "id": "f0b96a83bd914c2da3b799d8f07c1c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::words",
+      "id": "fd896d37c330414daeebed65d7507a5d",
       "aliases": [],
       "retired": false
     },

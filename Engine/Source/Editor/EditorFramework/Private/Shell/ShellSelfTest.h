@@ -8,9 +8,11 @@ namespace rocks::editor {
 
 // 셸 self-test다(Docs/Design/RocksStrata 16.6·16.14절): 몇 프레임을 그린 뒤 구조 검사(메뉴 수·패널
 // 둘·배치 관계·상태 표시줄 스타일)와 픽셀 표본 검사(주 창 캡처 — 영역마다 그렸는지, 글자를
-// 그렸는지)를 한다. 실패한 검사마다 Error 로그를 남기고 종료 코드(ShellExit)를 돌려준다.
+// 그렸는지), 배치 왕복 검사(20.5절 — 메모리 안, 사용자 파일 없음)를 한다. 실패한 검사마다 Error
+// 로그를 남기고 종료 코드(ShellExit)를 돌려준다.
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       const ShellContent& content, const ui::MenuBar* menu) noexcept;
+                       const ShellContent& content, const PanelRegistry& panels,
+                       ShellLayout& layout, const ui::MenuBar* menu) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

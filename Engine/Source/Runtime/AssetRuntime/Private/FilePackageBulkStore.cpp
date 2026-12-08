@@ -506,6 +506,26 @@ usize FilePackageBulkStore::UnloadedCount() const noexcept {
     return count;
 }
 
+Result<void> FilePackageBulkStore::RemoveUnsaved(const BulkDataRef& ref) noexcept {
+    auto found = FindSlot(ref);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    Slot& slot = *found.Value();
+    if (slot.fileId != 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // slot은 자리만 남긴다(표의 index가 slots_ 자리를 가리킨다) — raw는 놓는다.
+    (void)table_.Erase(ref.bulkId);
+    slot.raw = Array<uint8>(*allocator_);
+    slot.rawBytes = 0;
+    slot.hash = ContentHash{};
+    ++revision_;
+    return Result<void>::Success();
+}
+
 Result<uint32> FilePackageBulkStore::FileBulkId(const BulkDataRef& ref) const noexcept {
     const usize* index = table_.Find(ref.bulkId);
     if (index == nullptr) {
