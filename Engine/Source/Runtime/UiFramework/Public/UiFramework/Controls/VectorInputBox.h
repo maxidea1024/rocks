@@ -1,12 +1,14 @@
 #pragma once
 
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/VectorInputOptions.h>
 
 namespace rocks::ui {
 
 // 성분 칸의 미정 글자다(UE SVectorInputBox "Multiple Values").
-inline constexpr StringView VectorMultipleValuesText = "Multiple Values";
+inline constexpr TextLiteral VectorMultipleValuesText =
+    Loc("UiFramework.VectorInputBox.MultipleValues", "Multiple Values");
 // 성분 칸 끌기 기본값이다(UE SVectorInputBox SpinDelta·LinearDeltaSensitivity 기본 1).
 inline constexpr double VectorDefaultSpinDelta = 1.0;
 inline constexpr int32 VectorDefaultLinearDeltaSensitivity = 1;
@@ -50,8 +52,9 @@ public:
     // 모든 성분이 값이 있는지다.
     bool IsDetermined() const noexcept;
 
-    // 성분 이름(툴팁 "X: ")과 축 색(colorAxisLabels일 때 막대)이다.
-    Result<void> SetComponentName(uint32 component, StringView name) noexcept;
+    // 성분 이름(툴팁 "X: " — 창의 언어를 따른다, 빈 문구면 앞말 없음)과 축 색(colorAxisLabels일
+    // 때 막대)이다.
+    Result<void> SetComponentName(uint32 component, const Text& name) noexcept;
     Result<void> SetComponentColor(uint32 component, LinearColor color) noexcept;
     LinearColor ComponentColor(uint32 component) const noexcept;
 
@@ -109,7 +112,7 @@ private:
     float fontSize_ = 0;
     VectorInputOptions options_{};
     SharedPtr<NumericEntryBox> entries_[MaxVectorComponents];
-    String names_[MaxVectorComponents];
+    Text names_[MaxVectorComponents];
     LinearColor colors_[MaxVectorComponents];
     // 마지막으로 알린(또는 정한) 성분 값이다 — 비율 고정의 옛 벡터다.
     Optional<double> values_[MaxVectorComponents];

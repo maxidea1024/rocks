@@ -107,18 +107,17 @@ void TransformInputBox::ApplyStyles(const UiHostServices& host) noexcept {
     Result<void> applied = Result<void>::Success();
     bool firstRow = true;
     for (const RowParts& parts : rows_) {
-        if (!applied || !parts.line) {
+        if (!applied) {
             continue;
         }
 
-        const StackSlot* slot = column.FindSlotLayout(*parts.line);
-        const float before = firstRow ? 0.0f : rowGap;
-        firstRow = false;
-        if (slot && slot->before != before) {
-            StackSlot next = *slot;
-            next.before = before;
-            applied = column.SetSlotLayout(*parts.line, next);
+        if (!parts.line || !parts.nameCell) {
+            applied = Result<void>::Failure(ErrorCode::NotFound);
+            continue;
         }
+
+        applied = column.SetSlotBefore(*parts.line, firstRow ? 0.0f : rowGap);
+        firstRow = false;
 
         const SlotPlacement* placement = parts.nameCell->GetSlotPlacement();
         if (applied && (!placement || placement->padding != namePadding)) {

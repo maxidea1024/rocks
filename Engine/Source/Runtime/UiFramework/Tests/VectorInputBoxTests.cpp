@@ -148,7 +148,7 @@ TEST(UiFramework_VectorInputBoxLaysOutComponentsInSwizzleOrder) {
     CHECK(bench.vector->ComponentColor(3) == AxisColorW);
     // 미정 성분은 "Multiple Values"다.
     CHECK(!bench.vector->IsDetermined());
-    CHECK(bench.BoxText(0) == VectorMultipleValuesText);
+    CHECK(bench.BoxText(0) == VectorMultipleValuesText.Source());
     const double values[] = {1, 2, 3};
     REQUIRE(bench.vector->SetVector(values));
     CHECK(bench.vector->IsDetermined());
@@ -157,7 +157,7 @@ TEST(UiFramework_VectorInputBoxLaysOutComponentsInSwizzleOrder) {
     CHECK(!bench.vector->SetVector(wrongCount));
     CHECK(!bench.vector->SetComponent(3, 1.0));
     REQUIRE(bench.vector->SetComponent(1, {}));
-    CHECK(!bench.vector->IsDetermined() && bench.BoxText(1) == VectorMultipleValuesText);
+    CHECK(!bench.vector->IsDetermined() && bench.BoxText(1) == VectorMultipleValuesText.Source());
     bench.app.Shutdown();
 }
 

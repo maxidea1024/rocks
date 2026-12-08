@@ -78,7 +78,8 @@ TEST(UiFramework_TextEntryPopupPaddingFollowsTheme) {
     Allocator& allocator = theme.bench.allocator;
     auto popup =
         SharedPtr<TextEntryPopup>::TryMake(allocator, allocator, theme.bench.shaper, Platform{});
-    REQUIRE(popup && popup.Value()->Initialize({.label = "Name", .fontSize = ThemeTestFontSize}));
+    REQUIRE(popup && popup.Value()->Initialize(
+                         {.label = Text::FromValue("Name"), .fontSize = ThemeTestFontSize}));
     REQUIRE(theme.bench.Make(popup.Value()));
     const Vec2 before = popup.Value()->GetDesiredSize();
     const float padding = DefaultMetricValue(TextEntryPopupPaddingMetric);
@@ -98,9 +99,9 @@ TEST(UiFramework_DragDecoratorFollowsTheme) {
     REQUIRE(theme.Attach());
     Allocator& allocator = theme.bench.allocator;
     auto decorator = SharedPtr<DragDecorator>::TryMake(allocator, allocator, theme.bench.shaper);
-    REQUIRE(decorator &&
-            decorator.Value()->Initialize(
-                {.text = "Move", .icon = icons::MenuCheck, .fontSize = ThemeTestFontSize}));
+    REQUIRE(decorator && decorator.Value()->Initialize({.text = Text::FromValue("Move"),
+                                                        .icon = icons::MenuCheck,
+                                                        .fontSize = ThemeTestFontSize}));
     REQUIRE(theme.bench.Make(decorator.Value()));
     CHECK(decorator.Value()->GetPadding() == DefaultComboButtonStyle().menuBorderPadding);
     const Vec2 size = decorator.Value()->GetDesiredSize();

@@ -160,7 +160,7 @@ Result<SharedPtr<Element>> FilteringSample::BuildSearchRow(Platform platform) no
 
     FilteringSample* self = this;
     auto built = search.Value()->Initialize(
-        {.hint = FilteringSearchHint,
+        {.hint = Text::FromValue(FilteringSearchHint),
          .fontSize = NormalFontSize,
          .delayChanges = false,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(

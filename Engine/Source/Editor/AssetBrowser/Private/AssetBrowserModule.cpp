@@ -1,5 +1,5 @@
 #include "AssetBrowserLog.h"
-#include "Views/AssetBrowserPanel.h"
+#include "Views/AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
@@ -28,9 +28,9 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto panel =
-        SharedPtr<AssetBrowserPanel>::TryMake(context.allocator, context.allocator, *context.assets,
-                                              *context.assetEvents, context.shaper);
+    auto panel = SharedPtr<AssetBrowserView>::TryMake(context.allocator, context.allocator,
+                                                      *context.assets, *context.assetEvents,
+                                                      context.types, context.shaper, context.texts);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
@@ -45,13 +45,13 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
 }
 
 bool CheckAssetBrowserPanel(ui::Element& content) noexcept {
-    if (&content.GetType() != &AssetBrowserPanel::StaticType()) {
+    if (&content.GetType() != &AssetBrowserView::StaticType()) {
         Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
-                                    "AssetBrowserPanel");
+                                    "AssetBrowserView");
         return false;
     }
 
-    return ui::StaticElementCast<AssetBrowserPanel>(content).SelfCheck();
+    return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck();
 }
 
 class AssetBrowserModule final : public ModuleImplementation {

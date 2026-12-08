@@ -12,8 +12,8 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
-#include <UiFramework/Text/TextShapeRun.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -61,20 +61,15 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
 
     Result<void> built = Result<void>::Success();
     if (titled) {
-        auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+        // 제목은 SmallBold다(UE "ExpandableArea.TitleFont").
+        const float size = args.fontSize > 0 ? args.fontSize : SmallFontSize;
+        auto label = MakeStyledLabel(allocator_, shaper_, args.title, {Typeface::Bold, size});
         if (!label) {
             return Result<void>::Failure(label.Error());
         }
 
-        // 제목은 SmallBold다(UE "ExpandableArea.TitleFont").
-        const float size = args.fontSize > 0 ? args.fontSize : SmallFontSize;
-        const TextShapeRun runs[] = {
-            {.byteEnd = args.title.ByteCount(), .font = {Typeface::Bold, size}}};
-        built = shaper_->ShapeRuns(allocator_, *label.Value(), args.title, runs, {});
-        if (built) {
-            label.Value()->SetVisibility(Visibility::HitTestInvisible);
-            built = headerSlot.Value()->TryAddChild(label.Value());
-        }
+        label.Value()->SetVisibility(Visibility::HitTestInvisible);
+        built = headerSlot.Value()->TryAddChild(label.Value());
     } else if (args.header) {
         built = headerSlot.Value()->TryAddChild(args.header);
     }

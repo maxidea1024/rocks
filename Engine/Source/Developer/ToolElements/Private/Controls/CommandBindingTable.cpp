@@ -754,18 +754,27 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 간격은 자식 사이에만 둔다(칸 네 변 여백이면 간격이 반으로 나뉘고 바깥에도 붙는다).
     const float confirmGap = FindMetric(CommandBindingTableConfirmGapMetric);
     StackPanel::SlotArgs buttonSlots[2] = {
         {.align = StackAlignment::Center, .content = ok.Value()},
-        {.padding = confirmGap * 0.5f, .align = StackAlignment::Center, .content = cancel.Value()}};
+        {.align = StackAlignment::Center, .content = cancel.Value()}};
     auto built =
         buttons.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(buttonSlots, 2)});
+    if (built) {
+        built = buttons.Value()->SetSpacing(confirmGap);
+    }
+
     StackPanel::SlotArgs columnSlots[2] = {
         {.align = StackAlignment::Start, .content = question.Value()},
-        {.padding = confirmGap * 0.5f, .align = StackAlignment::End, .content = buttons.Value()}};
+        {.align = StackAlignment::End, .content = buttons.Value()}};
     if (built) {
         built =
             column.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(columnSlots, 2)});
+    }
+
+    if (built) {
+        built = column.Value()->SetSpacing(confirmGap);
     }
 
     if (built) {

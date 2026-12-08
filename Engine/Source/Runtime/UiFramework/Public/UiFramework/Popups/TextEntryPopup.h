@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Application/Platform.h>
@@ -25,7 +26,8 @@ inline constexpr float TextEntryPopupMinBoxWidth = 200.0f;
 //
 // 사용 예(메뉴 factory 안에서):
 //   auto popup = SharedPtr<TextEntryPopup>::TryMake(allocator, allocator, shaper, platform);
-//   (void)popup.Value()->Initialize({.label = "Color Label", .text = current, .fontSize = 13,
+//   (void)popup.Value()->Initialize({.label = Loc("Colors.Label", "Color Label"), .text = current,
+//       .fontSize = 13,
 //       .onCommitted = Delegate<void(StringView)>::CreateLambda([&](StringView text) noexcept {
 //           (void)store.SetColorLabel(t, i, text);
 //           anchor.Close();
@@ -39,9 +41,10 @@ public:
     using Verifier = Delegate<StringView(StringView)>;
 
     struct Args {
-        StringView label{};
+        // 위 레이블과 상자 힌트다(창의 언어를 따른다 — 비우면 없다). text는 처음 편집 글자다.
+        Text label{};
         StringView text{};
-        StringView hint{};
+        Text hint{};
         float fontSize = 0;
         Verifier verify{};
         Delegate<void(StringView)> onCommitted{};

@@ -1,19 +1,17 @@
 #pragma once
 
-#include "../Model/AssetBrowserModel.h"
-
-#include <Core/Memory/SharedPtr.h>
 #include <UiFramework/Lists/TableRowSource.h>
-#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
 
-// Asset Browser 폴더 트리의 행 원본이다(Docs/Design/RocksStrata 22.5절): 뿌리는 마운트, 자식은
-// 비교 키 순 폴더다. 키는 폴더의 viewKey(비교 키 해시)다. model은 이 원본보다 오래 산다(패널이 함께
-// 쥔다).
-class AssetFolderSource final : public ui::TableRowSource {
+class AssetBrowserView;
+
+// 폴더 트리의 행 원본이다(Docs/Design/RocksStrata 22.5절 ST8a4 1·8 — 견본 BrowserFolderSource):
+// 뿌리는 가상 폴더 All 하나(AssetBrowserAllViewKey), 그 아래 보이는 마운트 뿌리, 자식은 키 순
+// 폴더다. 키는 폴더 viewKey다(다시 만들어도 같은 폴더는 같은 키 — 펼침·선택이 따라간다).
+class AssetBrowserFolderSource final : public ui::TableRowSource {
 public:
-    AssetFolderSource(const AssetBrowserModel& model, SharedPtr<ui::TextShaper> shaper) noexcept;
+    explicit AssetBrowserFolderSource(AssetBrowserView& view) noexcept;
 
     uint32 RootCount() const noexcept override;
     uint64 RootKey(uint32 index) const noexcept override;
@@ -24,8 +22,7 @@ public:
     void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
 private:
-    const AssetBrowserModel& model_;
-    SharedPtr<ui::TextShaper> shaper_;
+    AssetBrowserView& view_;
 };
 
 } // namespace rocks::editor

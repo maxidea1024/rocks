@@ -1,0 +1,55 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Lists/TableRowSource.h>
+
+namespace rocks::ui {
+
+class ExpanderArrow;
+class Frame;
+class TextLabel;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AssetBrowserView;
+
+// 폴더 트리 행 높이다(트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다 — UE SPathView 22).
+inline constexpr float AssetBrowserFolderRowHeight = 22.0f;
+
+// 폴더 트리 행이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserFolderRow, UE SPathView
+// 폴더 행): 들여쓰기 + 펼침 화살표(단추 — 누름이 선택으로 가지 않는다) + 폴더 아이콘 + 이름.
+// 가상 뿌리 All은 "All"이다.
+class AssetBrowserFolderRow final : public ui::Element {
+    ROCKS_UI_ELEMENT(AssetBrowserFolderRow, ui::Element)
+
+public:
+    AssetBrowserFolderRow(Allocator& allocator, AssetBrowserView& view) noexcept;
+    ~AssetBrowserFolderRow() noexcept override;
+
+    // 부품을 만든다. 오류: 할당 실패, 두 번 부르면 AlreadyExists.
+    Result<void> Initialize() noexcept;
+    // item(폴더 viewKey 또는 All 키)을 보인다. 오류: Initialize 전·모르는 키 NotReady, 셰이핑
+    // 오류(Warning을 남긴다).
+    Result<void> Bind(ui::TableItem item) noexcept;
+    void SetSelected(bool selected) noexcept;
+    uint64 Key() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+
+private:
+    Allocator& allocator_;
+    AssetBrowserView& view_;
+    SharedPtr<ui::ExpanderArrow> expander_;
+    SharedPtr<ui::Frame> icon_;
+    SharedPtr<ui::TextLabel> name_;
+    ui::TableItem item_{};
+    bool selected_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

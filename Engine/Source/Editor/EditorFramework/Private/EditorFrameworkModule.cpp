@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Shell/EditorImages.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -168,6 +169,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 에디터 그림(Asset Browser 형식 아이콘 등 — 22.5절 ST8a4 5)이다. 실패는 Warning(아이콘 없이
+    // 연다 — RegisterEditorImages가 원인을 남긴다).
+    (void)RegisterEditorImages(icons);
+
     // 창 아이콘(Rocks 로고)과 스포이드 커서 그림이다(UI 툴킷 19.6·25.2절). 읽지 못하면 원인을
     // 남기고 OS 기본 아이콘·Crosshair로 연다.
     ui::WindowRasterImages windowIcons(allocator, ui::WindowIconPath, ui::WindowIconSizes);
@@ -231,7 +236,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                          MakeLabelFactory(allocator, font),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
-                                       .assetEvents = &assets.Events()});
+                                       .assetEvents = &assets.Events(),
+                                       .types = &assets.Types()});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);

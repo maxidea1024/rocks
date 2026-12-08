@@ -186,7 +186,7 @@ TEST(UiWidget_NumericEntryBoxWidgetCommitsValuesAndUndeterminedText) {
     REQUIRE(live);
     auto& entry = StaticElementCast<NumericEntryBox>(*live.Value());
     CHECK(!entry.Value());
-    CHECK(entry.TextBox()->Editor().GetText() == NumericUndeterminedText);
+    CHECK(entry.TextBox()->Editor().GetText() == NumericUndeterminedText.Source());
     bench.app.SetRoot(live.Value());
     REQUIRE(bench.app.PrepareLayout(Geometry::Root(NumericWidgetView, {}), 1));
     // 미정 글자 구독이 있으면 글자를 그대로 받는다.
@@ -231,7 +231,7 @@ TEST(UiWidget_VectorInputBoxWidgetReportsComponentCommits) {
     auto& vector = StaticElementCast<VectorInputBox>(*live.Value());
     REQUIRE(vector.ComponentCount() == 3);
     CHECK(vector.Component(0).Value() == 1 && !vector.Component(1));
-    CHECK(vector.Entry(1)->TextBox()->Editor().GetText() == VectorMultipleValuesText);
+    CHECK(vector.Entry(1)->TextBox()->Editor().GetText() == VectorMultipleValuesText.Source());
     bench.app.SetRoot(live.Value());
     REQUIRE(bench.app.PrepareLayout(Geometry::Root(NumericWidgetView, {}), 1));
     int32 component = -1;

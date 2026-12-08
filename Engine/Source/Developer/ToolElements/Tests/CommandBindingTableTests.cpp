@@ -362,14 +362,15 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
         return static_cast<StackPanel*>(resetAll.Parent())->FindSlotLayout(resetAll)->before;
     };
     CHECK(topGap() == DefaultMetricValue(CommandBindingTableTopGapMetric));
-    const ChordEditBox* firstPrimary = save->primary.Get();
+    // 소유 참조를 쥐어 다시 지어져도 옛 칸 주소가 새 칸에 다시 쓰이지 않게 한다.
+    const SharedPtr<ChordEditBox> firstPrimary = save->primary;
     REQUIRE(editor->Set<float>(CommandBindingTableTopGapMetric.name, 7.0f));
     REQUIRE(bench.Frame());
     REQUIRE(bench.Frame());
     CHECK(topGap() == 7.0f);
     save = table.Value()->FindRow(SaveCommand);
     REQUIRE(save);
-    CHECK(save->primary.Get() == firstPrimary);
+    CHECK(save->primary.Get() == firstPrimary.Get());
     REQUIRE(editor->Set<Vec4>(CommandBindingTableHeaderPaddingMetric.name, Vec4(6, 5, 6, 3)));
     REQUIRE(editor->Set<float>(CommandBindingTableBundleIndentMetric.name, 15.0f));
     REQUIRE(editor->Set<Vec4>(CommandBindingTableRowPaddingMetric.name, Vec4(5, 2, 5, 2)));
@@ -407,9 +408,16 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     auto* confirm = static_cast<Frame*>(resetAll.MenuContent());
     REQUIRE(confirm && confirm->ChildCount() == 1);
     CHECK(confirm->GetPadding() == Vec4(9, 7, 9, 7));
+    // 간격은 자식 사이에만 키 값 그대로다(칸 여백은 없다).
     const auto* confirmColumn = static_cast<const StackPanel*>(confirm->ChildAt(0));
     REQUIRE(confirmColumn->ChildCount() == 2);
-    CHECK(confirmColumn->FindSlotLayout(*confirmColumn->ChildAt(1))->before == 5.0f);
+    CHECK(confirmColumn->GetSpacing() == 10.0f);
+    CHECK(confirmColumn->FindSlotLayout(*confirmColumn->ChildAt(1))->before == 0.0f);
+    const auto* confirmButtons = static_cast<const StackPanel*>(confirmColumn->ChildAt(1));
+    CHECK(confirmButtons->GetSpacing() == 10.0f);
+    const StackSlot* cancelSlot = confirmButtons->FindSlotLayout(*confirmButtons->ChildAt(1));
+    CHECK(cancelSlot->before == 0.0f && cancelSlot->after == 0.0f &&
+          cancelSlot->crossBefore == 0.0f && cancelSlot->crossAfter == 0.0f);
     bench.app.Shutdown();
 }
 
@@ -465,7 +473,16 @@ TEST(ToolElements_ChordEditBoxSpacingFollowsTheme) {
     CHECK(panel->GetPadding() == Vec4(9, 7, 9, 7));
     const auto* column = static_cast<const StackPanel*>(panel->ChildAt(0));
     REQUIRE(column->ChildCount() == 2);
-    CHECK(column->FindSlotLayout(*column->ChildAt(1))->before == 5.0f);
+    CHECK(column->GetSpacing() == 10.0f);
+    CHECK(column->FindSlotLayout(*column->ChildAt(1))->before == 0.0f);
+    // Override 단추 안 가로 줄(체크·글자)도 자식 사이에만 키 값이다.
+    const Element* overrideRow = column->ChildAt(1);
+    while (overrideRow && overrideRow->ChildCount() == 1) {
+        overrideRow = overrideRow->ChildAt(0);
+    }
+
+    REQUIRE(overrideRow && overrideRow->ChildCount() == 2);
+    CHECK(static_cast<const StackPanel*>(overrideRow)->GetSpacing() == 10.0f);
     bench.Press(input::Key::Escape);
     REQUIRE(bench.Frame());
     bench.app.Shutdown();

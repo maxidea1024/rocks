@@ -251,6 +251,10 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(core.Find<NoticeBoxStyle>("NoticeBox")->padding == 20.0f);
     CHECK(core.Find<DropTargetStyle>("DropTarget")->active.cornerRadii == Radii(6));
     CHECK(core.Find<OutputLogStyle>("OutputLog")->background.cornerRadii == Radii(6));
+    const OutputLogStyle* log = core.Find<OutputLogStyle>("OutputLog");
+    REQUIRE(log);
+    CHECK(log->outerPadding == 4.5f && log->barGap == 5.0f && log->textInset == 5.0f &&
+          log->filterLabelGap == 3.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 

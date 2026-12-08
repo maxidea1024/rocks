@@ -3,6 +3,7 @@
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/AdditiveEvaluation.h>
 #include <AnimationRuntime/ClipBinding.h>
+#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
@@ -191,6 +192,37 @@ bool EvaluateAdditiveClipPose(const PoseSkeleton& bones, const ClipBinding& bind
     }
 
     return true;
+}
+
+Result<void> EvaluateAdditiveClipCurves(const ClipPlayback& playback, double seconds,
+                                        const AdditiveClipInput& input, CurveSet& out,
+                                        CurveSet& baseScratch) noexcept {
+    ROCKS_ASSERT(input.type != AdditiveType::None);
+    ROCKS_ASSERT(&out != &baseScratch);
+    if (!IsValidAdditive(input)) {
+        out.Clear();
+        return Result<void>::Success();
+    }
+
+    if (auto evaluated = EvaluateClipCurveSet(playback, seconds, out); !evaluated) {
+        return evaluated;
+    }
+
+    // RefPose 기준은 커브가 없다(UE GetAdditiveBasePose는 pose만 기준으로 바꾼다).
+    if (input.basePose == AdditiveBasePose::RefPose) {
+        return Result<void>::Success();
+    }
+
+    const bool localFrame = input.basePose == AdditiveBasePose::LocalFrame;
+    const double baseSeconds =
+        animation_runtime_detail::AdditiveBaseSeconds(input, playback, seconds);
+    if (auto evaluated = EvaluateClipCurveSet(localFrame ? playback : *input.basePlayback,
+                                              baseSeconds, baseScratch);
+        !evaluated) {
+        return evaluated;
+    }
+
+    return ConvertCurvesToAdditive(out, baseScratch);
 }
 
 } // namespace rocks
