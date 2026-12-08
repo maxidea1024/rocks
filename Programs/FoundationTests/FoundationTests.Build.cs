@@ -67,6 +67,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintBreakTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintDriveTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsConstraintSoftLimitTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCylinderTests.cpp",

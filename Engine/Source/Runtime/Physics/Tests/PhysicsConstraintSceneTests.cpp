@@ -286,7 +286,8 @@ TEST(Physics_ConstraintAngularAxesFollowUe) {
 }
 
 // hard twist 한계 30°에서 X축으로 돌리면 30°에서 멈추고 ReadConstraint가 양의 twist와 0 swing을
-// 준다. 0.01 rad보다 작은 hard 한계는 Locked다. 기본 soft twist도 hard로 푼다(PH8e 전 — Warning).
+// 준다. 0.01 rad보다 작은 hard 한계는 Locked다. 기본 soft twist(UE 기본 강성 — 약 356 Hz)는 60 Hz
+// step에서 hard와 거의 같다.
 TEST(Physics_ConstraintTwistLimitAndRead) {
     ConstraintScene world;
     REQUIRE(world.scene);
