@@ -261,8 +261,9 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
             sample.header = header.Value();
             auto ready = sample.header->Initialize(NormalFontSize);
             for (usize i = 0; ready && i < ColumnTableColumnCount; ++i) {
-                auto column = sample.header->AddColumn(
-                    {.id = ColumnIds[i], .label = ColumnIds[i], .hideable = i != 0});
+                auto column = sample.header->AddColumn({.id = ColumnIds[i],
+                                                        .label = Text::FromValue(ColumnIds[i]),
+                                                        .hideable = i != 0});
                 ready = column ? Result<void>::Success() : Result<void>::Failure(column.Error());
             }
 

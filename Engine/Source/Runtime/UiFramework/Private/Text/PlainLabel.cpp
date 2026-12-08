@@ -10,6 +10,10 @@ Result<void> BindPlainLabel(TextLabel& label, const SharedPtr<TextShaper>& shape
     return label.BindText(text, shaper, FontStyle{.size = fontSize});
 }
 
+Text BlankIfEmpty(const Text& text) noexcept {
+    return text.IsEmpty() ? Text::FromValue(StringView()) : text.Clone();
+}
+
 Result<SharedPtr<TextLabel>> MakePlainLabel(Allocator& allocator,
                                             const SharedPtr<TextShaper>& shaper, const Text& text,
                                             float fontSize) noexcept {

@@ -401,7 +401,8 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<CheckBoxStyle>("TransparentCheckBox", DefaultTransparentCheckBoxStyle());
+        added = styles.Set<CheckBoxStyle>("TransparentCheckBox",
+                                          detail::MakeTransparentCheckBoxStyle(metrics));
     }
 
     if (added) {
@@ -521,7 +522,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
 
     // 열 머리(UE "TableView.Header" — 26.5절).
     if (added) {
-        added = styles.Set<HeaderRowStyle>("TableView.Header", DefaultHeaderRowStyle());
+        added = styles.Set<HeaderRowStyle>("TableView.Header", detail::MakeHeaderRowStyle(metrics));
     }
 
     if (added) {

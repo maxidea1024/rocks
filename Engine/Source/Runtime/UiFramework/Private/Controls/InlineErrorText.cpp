@@ -78,35 +78,15 @@ Result<void> InlineErrorText::SetError(const Text& message) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!message.IsValid()) {
-        return ApplyError({});
-    }
-
-    String resolved(allocator_);
-    auto done = shaper_->Resolve(message, resolved);
-    if (!done) {
-        return done;
-    }
-
-    return ApplyError(resolved.View());
-}
-
-Result<void> InlineErrorText::SetErrorText(StringView message) noexcept {
-    if (!label_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    return ApplyError(message);
-}
-
-Result<void> InlineErrorText::ApplyError(StringView message) noexcept {
     const bool had = HasError();
-    auto shaped = BindPlainLabel(*label_, shaper_, Text::FromValue(message), fontSize_);
+    const bool empty = message.IsEmpty();
+    auto shaped = BindPlainLabel(*label_, shaper_, BlankIfEmpty(message), fontSize_);
     if (!shaped) {
         return shaped;
     }
 
-    if (message.IsEmpty()) {
+    error_ = empty ? Text() : message.Clone();
+    if (empty) {
         SetVisibility(Visibility::Collapsed);
         return Result<void>::Success();
     }
@@ -122,11 +102,11 @@ Result<void> InlineErrorText::ApplyError(StringView message) noexcept {
 }
 
 bool InlineErrorText::HasError() const noexcept {
-    return label_ && !label_->GetText().IsEmpty();
+    return !error_.IsEmpty();
 }
 
-StringView InlineErrorText::Error() const noexcept {
-    return label_ ? label_->GetText() : StringView{};
+const Text& InlineErrorText::Error() const noexcept {
+    return error_;
 }
 
 void InlineErrorText::SetShownVisibility(Visibility visibility) noexcept {
@@ -177,7 +157,7 @@ AccessibleRole InlineErrorText::GetAccessibleRole() const noexcept {
 }
 
 Text InlineErrorText::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(Error());
+    return error_.Clone();
 }
 
 } // namespace rocks::ui

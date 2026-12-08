@@ -19,9 +19,9 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiFramework/Text/TextShapeRun.h>
 
 namespace rocks::ui {
 
@@ -84,7 +84,7 @@ constexpr double NotificationIntroScaleEnd =
 NotificationItem::NotificationItem(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                    Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      buttons_(allocator), textValue_(allocator), subTextValue_(allocator) {
+      buttons_(allocator) {
     // 나타나는 동안 줄어든 칸 밖의 내용은 잘린다(UE SNotificationBackground ClipToBounds).
     SetClipToBounds(true);
 }
@@ -132,7 +132,7 @@ Result<void> NotificationItem::Construct(NotificationInfo&& info) noexcept {
 }
 
 Result<SharedPtr<TextLabel>> NotificationItem::MakeLabel(const Text& text, bool bold, bool wrap,
-                                                         String* kept) noexcept {
+                                                         Text* kept) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     if (!label) {
         return Result<SharedPtr<TextLabel>>::Failure(label.Error());
@@ -147,33 +147,25 @@ Result<SharedPtr<TextLabel>> NotificationItem::MakeLabel(const Text& text, bool 
 }
 
 Result<void> NotificationItem::ShapeLabel(TextLabel& label, const Text& text, bool bold, bool wrap,
-                                          String* kept) noexcept {
-    String plain(allocator_);
-    if (text.IsValid()) {
-        if (auto resolved = shaper_->Resolve(text, plain); !resolved) {
-            return resolved;
-        }
-    }
-
-    // 글자는 굵게 12(UE NotificationList.FontBold), 그 밖은 보통
-    // 글자다(NotificationList.WidgetText). 빈 글자는 run이 없다(길이 0 run은 셰이퍼가 거부한다) —
-    // 문단 글꼴이 줄 높이를 준다.
+                                          Text* kept) noexcept {
+    // 글자는 굵게 12(UE NotificationList.FontBold), 그 밖은 보통 글자다(NotificationList.
+    // WidgetText). 묶인 레이블이라 언어가 바뀌면 다시 푼다(Docs/Design/Localization 9.2b절
+    // LZ2b4a). 빈 문구는 빈 글자로 묶는다(줄 높이는 글꼴이 준다).
     const FontStyle font{bold ? Typeface::Bold : Typeface::Regular,
                          bold ? NotificationTextFontSize : NormalFontSize};
-    const TextShapeRun runs[] = {{.byteEnd = plain.ByteCount(), .font = font}};
-    auto shaped = shaper_->ShapeRuns(allocator_, label, plain.View(),
-                                     Span<const TextShapeRun>(runs, plain.IsEmpty() ? 0 : 1),
-                                     {.defaultFont = font});
-    // 글자·보조 글자는 widthOverride − 50에서 줄바꿈한다(UE WrapTextAt).
-    if (shaped && wrap && wrapWidth_ > 0) {
-        shaped = label.SetWrapping(wrapWidth_, text::TextAlignment::Left);
-    }
-
+    auto shaped = label.BindText(BlankIfEmpty(text), shaper_, font);
     if (!shaped) {
         return shaped;
     }
 
-    return kept ? kept->TryAssign(plain.View()) : Result<void>::Success();
+    // 남긴 문구는 레이블이 보이는 문구와 같다(줄바꿈이 실패해도 묶음은 바뀌었다).
+    if (kept) {
+        *kept = text.IsEmpty() ? Text() : text.Clone();
+    }
+
+    // 글자·보조 글자는 widthOverride − 50에서 줄바꿈한다(UE WrapTextAt).
+    return wrap && wrapWidth_ > 0 ? label.SetWrapping(wrapWidth_, text::TextAlignment::Left)
+                                  : Result<void>::Success();
 }
 
 Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info) noexcept {
@@ -245,7 +237,6 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
             return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
         }
 
-        String tip(allocator_);
         glyph.Value()->SetDesiredSize(NotificationCopyIconSize);
         glyph.Value()->SetVisibility(Visibility::HitTestInvisible);
         built = glyph.Value()->SetStyleBrush(
@@ -264,12 +255,9 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built) {
-            built = shaper_->Resolve(
-                Loc("UiFramework.Notification.CopyToClipboard", "Copy to Clipboard"), tip);
-        }
-
-        if (built) {
-            built = SetTextToolTip(*copy.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
+            built = SetTextToolTip(
+                *copy.Value(), allocator_, shaper_,
+                Loc("UiFramework.Notification.CopyToClipboard", "Copy to Clipboard"));
         }
 
         if (built) {
@@ -292,21 +280,20 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     // 하이퍼링크(콜백이 있을 때만 보인다 — 기본 글자 "Show Log", 툴팁은 같은 글자).
     if (built) {
         auto link = SharedPtr<Hyperlink>::TryMake(allocator_, allocator_, shaper_);
-        String linkText(allocator_);
-        Text fallback = Loc("UiFramework.Notification.ShowLog", "Show Log");
-        const Text& shown = info.hyperlinkText.IsValid() ? info.hyperlinkText : fallback;
-        built = link ? shaper_->Resolve(shown, linkText) : Result<void>::Failure(link.Error());
+        Text shown = info.hyperlinkText.IsEmpty()
+                         ? Text(Loc("UiFramework.Notification.ShowLog", "Show Log"))
+                         : info.hyperlinkText.Clone();
+        built = link ? Result<void>::Success() : Result<void>::Failure(link.Error());
         hyperlinkAction_ = Move(info.onHyperlink);
         if (built) {
             built = link.Value()->Initialize(
-                {.text = linkText.View(),
+                {.text = shown.Clone(),
                  .onNavigate = Delegate<void()>::CreateLambda(
                      [this]() noexcept { hyperlinkAction_.ExecuteIfBound(); })});
         }
 
         if (built) {
-            built = SetTextToolTip(*link.Value(), allocator_, shaper_,
-                                   Text::FromValue(linkText.View()));
+            built = SetTextToolTip(*link.Value(), allocator_, shaper_, shown);
         }
 
         if (built) {
@@ -322,7 +309,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     // 체크 상자(콜백이 있을 때만 — UE GetCheckBoxVisibility, 툴팁은 글자).
     if (built && info.onCheckBoxChanged.IsBound()) {
         auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
-        String checkText(allocator_);
+        Text checkText;
         auto label = MakeLabel(info.checkBoxText, false, false, &checkText);
         if (!check || !label) {
             return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : check.Error());
@@ -334,8 +321,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built && !checkText.IsEmpty()) {
-            built = SetTextToolTip(*check.Value(), allocator_, shaper_,
-                                   Text::FromValue(checkText.View()));
+            built = SetTextToolTip(*check.Value(), allocator_, shaper_, checkText);
         }
 
         if (built) {
@@ -357,17 +343,11 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
             return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : button.Error());
         }
 
-        String tip(allocator_);
-        const Text& tipText = source.toolTip.IsValid() ? source.toolTip : source.text;
-        built = tipText.IsValid() ? shaper_->Resolve(tipText, tip) : Result<void>::Success();
-        if (built) {
-            built = button.Value()->Construct(
-                {.content = label.Value(), .onClicked = Move(source.onClicked)});
-        }
-
-        if (built && !tip.IsEmpty()) {
-            built =
-                SetTextToolTip(*button.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
+        const Text& tipText = source.toolTip.IsEmpty() ? source.text : source.toolTip;
+        built = button.Value()->Construct(
+            {.content = label.Value(), .onClicked = Move(source.onClicked)});
+        if (built && !tipText.IsEmpty()) {
+            built = SetTextToolTip(*button.Value(), allocator_, shaper_, tipText);
         }
 
         if (built) {
@@ -418,13 +398,29 @@ Result<void> NotificationItem::CopyToClipboard() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 글자와 보조 글자를 줄바꿈으로 잇는다(UE OnCopyTextToClipboard).
+    // 글자와 보조 글자를 그 창의 언어로 풀어 줄바꿈으로 잇는다(UE OnCopyTextToClipboard). 해석
+    // 실패는 ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담는다 — 화면 레이블과 같은
+    // 글자로 복사한다(메모리 부족만 돌려준다 — 접근성 글자와 같은 규칙).
     String copied(allocator_);
-    auto built = copied.TryAssign(textValue_.View());
+    auto built =
+        textValue_.IsEmpty() ? Result<void>::Success() : ResolveDisplayText(textValue_, copied);
+    if (!built && built.Error() != ErrorCode::OutOfMemory) {
+        built = Result<void>::Success();
+    }
+
     if (built && !subTextValue_.IsEmpty()) {
-        built = copied.TryAppend("\n");
+        String sub(allocator_);
+        built = ResolveDisplayText(subTextValue_, sub);
+        if (!built && built.Error() != ErrorCode::OutOfMemory) {
+            built = Result<void>::Success();
+        }
+
         if (built) {
-            built = copied.TryAppend(subTextValue_.View());
+            built = copied.TryAppend("\n");
+        }
+
+        if (built) {
+            built = copied.TryAppend(sub.View());
         }
     }
 
@@ -466,16 +462,15 @@ Result<void> NotificationItem::SetHyperlink(Delegate<void()>&& onHyperlink,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (text.IsValid()) {
-        String plain(allocator_);
-        auto changed = shaper_->Resolve(text, plain);
+    if (!text.IsEmpty()) {
+        // 툴팁을 달지 못하면 글자도 앞 문구로 되돌린다(글자와 툴팁이 어긋나지 않게).
+        const Text previous = hyperlink_->DefaultAccessibleText();
+        auto changed = hyperlink_->SetText(text);
         if (changed) {
-            changed = hyperlink_->SetText(plain.View());
-        }
-
-        if (changed) {
-            changed =
-                SetTextToolTip(*hyperlink_, allocator_, shaper_, Text::FromValue(plain.View()));
+            changed = SetTextToolTip(*hyperlink_, allocator_, shaper_, text);
+            if (!changed && !previous.IsEmpty()) {
+                (void)hyperlink_->SetText(previous);
+            }
         }
 
         if (!changed) {

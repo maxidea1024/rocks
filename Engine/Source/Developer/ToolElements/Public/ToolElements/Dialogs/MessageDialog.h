@@ -54,14 +54,16 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
     // from이 붙은 창 위 모달로 연다(CustomDialog::Show 오류). onResult는 닫힐 때 한 번 부른다.
     Result<void> Show(const Element& from, ResultCallback&& onResult) noexcept;
-    // 메시지를 클립보드에 쓴다. 클립보드가 없으면 Unsupported, 그 밖은 쓰기 오류다.
+    // 메시지를 그 창의 언어로 풀어 클립보드에 쓴다(트리 밖이면 원문 — Element::ResolveDisplayText).
+    // 클립보드가 없으면 Unsupported, 그 밖은 해석·쓰기 오류다.
     Result<void> CopyMessage() noexcept;
     // 단추가 돌려줄 값이다(Apply to All 전 — 범위 밖은 Cancel).
     AppReturnType ButtonValue(usize index) const noexcept;
     // Apply to All 체크 상자다(Initialize 전에는 빈 포인터 — 숨은 형식도 있다).
     CheckBox* ApplyToAllCheckBox() const noexcept;
     Button* CopyButton() const noexcept;
-    StringView MessageText() const noexcept;
+    // 본문 문구다(빈 메시지면 빈 Text).
+    const Text& MessageText() const noexcept;
 
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 
@@ -72,7 +74,7 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
-    String message_;
+    Text message_;
     Array<AppReturnType> values_;
     SharedPtr<CheckBox> applyToAll_;
     SharedPtr<Button> copy_;

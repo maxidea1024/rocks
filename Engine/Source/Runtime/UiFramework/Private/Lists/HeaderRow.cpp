@@ -7,10 +7,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -96,22 +97,18 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
 
     Column column(allocator_);
     auto cell = SharedPtr<HeaderColumnCell>::TryMake(allocator_, allocator_);
-    if (!cell || !column.id.TryAssign(args.id) || !column.label.TryAssign(args.label) ||
-        !column.toolTip.TryAssign(args.toolTip)) {
+    if (!cell || !column.id.TryAssign(args.id)) {
         return Result<usize>::Failure(ErrorCode::OutOfMemory);
     }
 
+    column.label = args.label.Clone();
+    column.toolTip = args.toolTip.Clone();
     SharedPtr<Element> label = args.content;
     if (!label && !args.label.IsEmpty()) {
-        auto made = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-        Text text = Text::FromValue(args.label);
-        if (!made || !text.IsValid()) {
-            return Result<usize>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        auto shaped = shaper_->Shape(*made.Value(), text, fontSize_);
-        if (!shaped) {
-            return Result<usize>::Failure(shaped.Error());
+        // 머리 글자는 묶인 레이블이다(언어가 바뀌면 다시 푼다).
+        auto made = MakePlainLabel(allocator_, shaper_, args.label, fontSize_);
+        if (!made) {
+            return Result<usize>::Failure(made.Error());
         }
 
         label = made.Value();
@@ -128,9 +125,9 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
     head.SetSortMode(args.sortMode);
     head.SetOnClicked(
         Delegate<void()>::CreateLambda([this, index]() noexcept { RequestSort(index); }));
+    // 머리 툴팁은 열 때 그 창의 언어로 묶는다(접근성 설명도 같은 문구 — SetTextToolTip).
     if (!args.toolTip.IsEmpty()) {
-        ready = head.SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
-            [this, index]() noexcept { return MakeColumnToolTip(index); }));
+        ready = SetTextToolTip(head, allocator_, shaper_, args.toolTip);
         if (!ready) {
             return Result<usize>::Failure(ready.Error());
         }
@@ -312,30 +309,6 @@ void HeaderRow::HandleResized(usize column, float value) noexcept {
     columnsChanged_.ExecuteIfBound();
 }
 
-Result<SharedPtr<Element>> HeaderRow::MakeColumnToolTip(usize column) noexcept {
-    if (column >= columns_.Size() || columns_[column].toolTip.IsEmpty()) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
-    }
-
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    Text text = Text::FromValue(columns_[column].toolTip.View());
-    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !text.IsValid() || !tip) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
-    if (shaped) {
-        shaped = tip.Value()->Construct({.text = label.Value()});
-    }
-
-    if (!shaped) {
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
-    }
-
-    return Result<SharedPtr<Element>>::Success(tip.Value());
-}
-
 void HeaderRow::ApplyStyles(const UiHostServices& host) noexcept {
     const HeaderRowStyle* style = host.FindStyle<HeaderRowStyle>(HeaderRowStyleKey);
     const HeaderRowStyle& next = style ? *style : DefaultHeaderRowStyle();
@@ -498,20 +471,21 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
          .check = MenuCheckKind::Check});
     for (usize i = 0; i < columns_.Size(); ++i) {
         const Column& column = columns_[i];
-        menu.AddEntry(
-            Text::FromValue(column.label.IsEmpty() ? column.id.View() : column.label.View()),
-            {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
-                 if (auto set = SetColumnVisible(i, !IsColumnVisible(i)); !set) {
-                     Log::Warning(LogHeaderRow,
-                                  "Column {Column} visibility could not change: {Error}", i,
-                                  ErrorCodeName(set.Error()));
-                 }
-             }),
-             .canExecute = Delegate<bool()>::CreateLambda(
-                 [this, i]() noexcept { return IsColumnHideable(i); }),
-             .isChecked = Delegate<bool()>::CreateLambda(
-                 [this, i]() noexcept { return IsColumnVisible(i); }),
-             .check = MenuCheckKind::Check});
+        // 머리 글자가 없는 열은 id로 보인다(실행 중 값).
+        const Text idText = column.label.IsEmpty() ? Text::FromValue(column.id.View()) : Text();
+        menu.AddEntry(column.label.IsEmpty() ? idText : column.label,
+                      {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
+                           if (auto set = SetColumnVisible(i, !IsColumnVisible(i)); !set) {
+                               Log::Warning(LogHeaderRow,
+                                            "Column {Column} visibility could not change: {Error}",
+                                            i, ErrorCodeName(set.Error()));
+                           }
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this, i]() noexcept { return IsColumnHideable(i); }),
+                       .isChecked = Delegate<bool()>::CreateLambda(
+                           [this, i]() noexcept { return IsColumnVisible(i); }),
+                       .check = MenuCheckKind::Check});
     }
 
     auto panel = menu.MakePanel();
