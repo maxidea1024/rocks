@@ -868,8 +868,9 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         (cursor.root_ == PathTarget::Kind::Object || cursor.root_ == PathTarget::Kind::Staged) &&
         cursor.topOps_ && cursor.topOps_->external != nullptr && !cursor.reference_ &&
         !cursor.stage_ && !cursor.elements_;
+    // 쓰기 검사(checkOnly)는 이 dispatcher 쓰기로 가지 않고 아래 검증을 거쳐 멈춘다.
     if (externalTop && cursor.root_ == PathTarget::Kind::Staged && steps.Size() == 1 &&
-        !FieldIsAggregate(*end.field) &&
+        !FieldIsAggregate(*end.field) && !cursor.checkOnly_ &&
         (operation == PathOperation::Read || operation == PathOperation::Write)) {
         return RunTopStagedExternal(cursor);
     }

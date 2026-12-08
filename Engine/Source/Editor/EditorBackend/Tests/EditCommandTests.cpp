@@ -253,6 +253,47 @@ bool RejectedWith(const CommandResult& result, CommandIssue issue,
            result.targetIndex == target;
 }
 
+// 편집 Before 안(열린 편집)에서 명령을 불러 본다(명령 진입 Busy — 18.6절 2단계).
+class BeforeEditCommander final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+        if (fixture == nullptr) {
+            return;
+        }
+
+        Fixture& target = *fixture;
+        fixture = nullptr;
+        const ObjectHandle pick[] = {probe};
+        selected = target.commands.Select(target.Header(), {SelectionMode::Replace, pick});
+        set = target.commands.SetProperty(target.Header(), pick, path,
+                                          Int32Value(target.allocator, 6));
+        opened = target.History().Depth();
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    Fixture* fixture = nullptr;
+    ObjectHandle probe{};
+    PropertyPath path{};
+    CommandResult selected{};
+    CommandResult set{};
+    uint32 opened = 0;
+};
+
+float Intensity(Fixture& fixture, ObjectHandle probe) noexcept {
+    float value = -1.0f;
+    fixture.WithProbe(
+        probe, [&](CommandProbeComponent& component) noexcept { value = component.intensity; });
+    return value;
+}
+
 } // namespace
 
 // SetProperty는 자기 범위로 undo 하나를 남기고 revision을 올린다. Undo·Redo 명령이 되돌린다. 같은
@@ -288,10 +329,13 @@ TEST(EditCommand_SetPropertyUndoRedo) {
     CHECK(redone.IsSuccess());
     CHECK(fixture.Count(probe) == 5);
 
-    // 되돌릴 것이 없으면 Failed다.
+    // 되돌릴 것이 없으면 적용 전 거부(NoHistory)다.
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     auto nothing = fixture.commands.Undo(fixture.Header());
-    CHECK(nothing.status == CommandStatus::Failed);
+    CHECK(RejectedWith(nothing, CommandIssue::NoHistory));
+    CHECK(nothing.error == ErrorCode::NotFound);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(RejectedWith(fixture.commands.Redo(fixture.Header()), CommandIssue::NoHistory));
 }
 
 // 기대 revision이 다르면 아무것도 바꾸지 않고 지금 revision과 대상별 지금 값을 돌려준다.
@@ -627,6 +671,225 @@ TEST(EditCommand_SelectKeepsRevision) {
 
     REQUIRE(fixture.History().Undo());
     CHECK(fixture.document->Selection().Count() == 0);
+}
+
+// 명령 진입 Busy: 편집 관찰자 Before 안(열린 편집)의 Select·SetProperty는 범위를 열기 전에
+// 거부되고 Transaction이 남지 않는다(ST4d3 리뷰 필수 1). 열린 Transaction 안의 Undo는 Busy다.
+// 원격 출처의 End·Cancel은 열린 번호를 줘야 한다.
+TEST(EditCommand_EntryAndHistoryRejections) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    PropertyPathBuffer count;
+    PropertyPathBuffer limit;
+    REQUIRE(fixture.Path(probe, "count", count));
+    REQUIRE(fixture.Path(probe, "instanceOnly", limit));
+    const ObjectHandle targets[] = {probe};
+    TransactionHistory& history = fixture.History();
+    auto& document = static_cast<WorldDocument&>(*fixture.document);
+
+    BeforeEditCommander commander;
+    commander.fixture = &fixture;
+    commander.probe = probe;
+    commander.path = limit.View();
+    REQUIRE(document.Editing().Observers().Add(commander));
+    auto outer = fixture.commands.SetProperty(fixture.Header(), targets, count.View(),
+                                              Int32Value(fixture.allocator, 2));
+    document.Editing().Observers().Remove(commander);
+    CHECK(outer.IsSuccess());
+    CHECK(RejectedWith(commander.selected, CommandIssue::Busy));
+    CHECK(RejectedWith(commander.set, CommandIssue::Busy));
+    CHECK(commander.opened == 1);
+    CHECK(!history.IsOpen());
+    CHECK(document.Selection().Count() == 0);
+    CHECK(history.UndoCount() == 1);
+    CHECK(fixture.Count(probe) == 2);
+
+    // 열린 Transaction 안의 Undo·Redo는 Busy다(적용 전 거부).
+    auto begun = fixture.commands.BeginTransaction(fixture.Header(), "Batch");
+    REQUIRE(begun.IsSuccess());
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = begun.transactionId;
+    auto undo = fixture.commands.Undo(inside);
+    CHECK(RejectedWith(undo, CommandIssue::Busy));
+    CHECK(undo.error == ErrorCode::Busy);
+    CHECK(fixture.Count(probe) == 2);
+    REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
+
+    // 원격 End·Cancel.
+    fixture.document->SetAcceptsRemote(true);
+    CommandHeader remote = fixture.Header();
+    remote.origin = CommandOrigin::Remote;
+    auto remoteBegun = fixture.commands.BeginTransaction(remote, "Remote");
+    REQUIRE(remoteBegun.IsSuccess());
+    CommandHeader remoteZero = fixture.Header();
+    remoteZero.origin = CommandOrigin::Remote;
+    CHECK(RejectedWith(fixture.commands.EndTransaction(remoteZero),
+                       CommandIssue::TransactionMismatch));
+    CommandHeader remoteInside = remoteZero;
+    remoteInside.transactionId = remoteBegun.transactionId;
+    REQUIRE(fixture.commands
+                .SetProperty(remoteInside, targets, count.View(), Int32Value(fixture.allocator, 9))
+                .IsSuccess());
+    REQUIRE(fixture.commands.CancelTransaction(remoteInside).IsSuccess());
+    CHECK(fixture.Count(probe) == 2);
+    CHECK(!history.IsOpen());
+    CHECK(history.UndoCount() == 1);
+}
+
+// 끌기: Update 여러 번 → Commit이 undo 하나다. Update 값은 사용자 출처면 자른다, 거부된 갱신은
+// Rejected이고 끌기는 계속된다. 끌기 중 다른 명령(선택 포함)은 Busy, 다른 번호는
+// TransactionMismatch다. 끝난 끌기 번호도 TransactionMismatch다.
+TEST(EditCommand_InteractiveCommitIsOneUndo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(probe, "intensity", path));
+    const ObjectHandle targets[] = {probe};
+    TransactionHistory& history = fixture.History();
+    const float initial = Intensity(fixture, probe);
+    const uint64 start = fixture.document->Revision();
+
+    // 값 없이 필드를 본다(숨긴 필드는 NotEditable).
+    PropertyPathBuffer hidden;
+    REQUIRE(fixture.Path(probe, "hidden", hidden));
+    CHECK(RejectedWith(fixture.commands.BeginInteractive(fixture.Header(), targets, hidden.View()),
+                       CommandIssue::NotEditable, 0));
+    CHECK(
+        fixture.commands.BeginInteractive(fixture.Header(start + 7), targets, path.View()).status ==
+        CommandStatus::Conflict);
+    CHECK(!history.IsOpen());
+
+    auto begun = fixture.commands.BeginInteractive(fixture.Header(start), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    CHECK(begun.transactionId != 0);
+    CHECK(history.IsOpen());
+    CommandHeader drag = fixture.Header();
+    drag.transactionId = begun.transactionId;
+
+    CHECK(RejectedWith(fixture.commands.SetProperty(fixture.Header(), targets, path.View(),
+                                                    FloatValue(fixture.allocator, 2.0f)),
+                       CommandIssue::Busy));
+    CHECK(RejectedWith(fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, targets}),
+                       CommandIssue::Busy));
+    CHECK(fixture.document->Selection().Count() == 0);
+    CHECK(RejectedWith(fixture.commands.BeginInteractive(fixture.Header(), targets, path.View()),
+                       CommandIssue::Busy));
+    CommandHeader end = drag;
+    CHECK(RejectedWith(fixture.commands.EndTransaction(end), CommandIssue::Busy));
+    CommandHeader wrong = drag;
+    wrong.transactionId += 1000;
+    CHECK(
+        RejectedWith(fixture.commands.UpdateInteractive(wrong, FloatValue(fixture.allocator, 3.0f)),
+                     CommandIssue::TransactionMismatch));
+
+    auto first = fixture.commands.UpdateInteractive(drag, FloatValue(fixture.allocator, 10.0f));
+    CHECK(first.IsSuccess() && !first.clamped);
+    CHECK(Intensity(fixture, probe) == 10.0f);
+    auto clamped = fixture.commands.UpdateInteractive(drag, FloatValue(fixture.allocator, 500.0f));
+    CHECK(clamped.IsSuccess() && clamped.clamped);
+    CHECK(Intensity(fixture, probe) == 100.0f);
+    auto nan = fixture.commands.UpdateInteractive(
+        drag, FloatValue(fixture.allocator, platform::BitCast<float>(QuietNaNBits)));
+    CHECK(RejectedWith(nan, CommandIssue::InvalidValue));
+    CHECK(RejectedWith(fixture.commands.UpdateInteractive(drag, Int32Value(fixture.allocator, 4)),
+                       CommandIssue::TypeMismatch, 0));
+    CHECK(Intensity(fixture, probe) == 100.0f);
+    CHECK(history.UndoCount() == 0);
+
+    auto committed = fixture.commands.CommitInteractive(drag, FloatValue(fixture.allocator, 30.0f));
+    CHECK(committed.IsSuccess());
+    CHECK(committed.outcome.written == 1);
+    CHECK(Intensity(fixture, probe) == 30.0f);
+    CHECK(history.UndoCount() == 1);
+    CHECK(!history.IsOpen());
+    CHECK(committed.revision > start && committed.revision == fixture.document->Revision());
+    CHECK(
+        RejectedWith(fixture.commands.UpdateInteractive(drag, FloatValue(fixture.allocator, 5.0f)),
+                     CommandIssue::TransactionMismatch));
+
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(Intensity(fixture, probe) == initial);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(Intensity(fixture, probe) == 30.0f);
+}
+
+// 끌기 취소: 기록 없이 시작 값으로 돌아가고 revision이 오른다(OnEditCancelled). 묶음 안에서
+// 취소하면 앞 SetProperty는 남는다(범위는 End로 닫는다). 끝나지 않은 끌기는 명령 객체 소멸 때
+// 취소된다.
+TEST(EditCommand_InteractiveCancel) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    PropertyPathBuffer path;
+    PropertyPathBuffer count;
+    REQUIRE(fixture.Path(probe, "intensity", path));
+    REQUIRE(fixture.Path(probe, "count", count));
+    const ObjectHandle targets[] = {probe};
+    TransactionHistory& history = fixture.History();
+    const float initial = Intensity(fixture, probe);
+
+    auto begun = fixture.commands.BeginInteractive(fixture.Header(), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    CommandHeader drag = fixture.Header();
+    drag.transactionId = begun.transactionId;
+    REQUIRE(
+        fixture.commands.UpdateInteractive(drag, FloatValue(fixture.allocator, 40.0f)).IsSuccess());
+    CHECK(Intensity(fixture, probe) == 40.0f);
+    const uint64 during = fixture.document->Revision();
+    auto canceled = fixture.commands.CancelInteractive(drag);
+    CHECK(canceled.IsSuccess());
+    CHECK(Intensity(fixture, probe) == initial);
+    CHECK(history.UndoCount() == 0);
+    CHECK(!history.IsOpen());
+    CHECK(fixture.document->Revision() > during);
+    CHECK(canceled.revision == fixture.document->Revision());
+    CHECK(
+        RejectedWith(fixture.commands.CancelInteractive(drag), CommandIssue::TransactionMismatch));
+
+    // 묶음 안.
+    auto batch = fixture.commands.BeginTransaction(fixture.Header(), "Batch");
+    REQUIRE(batch.IsSuccess());
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = batch.transactionId;
+    REQUIRE(fixture.commands
+                .SetProperty(inside, targets, count.View(), Int32Value(fixture.allocator, 2))
+                .IsSuccess());
+    auto nested = fixture.commands.BeginInteractive(inside, targets, path.View());
+    REQUIRE(nested.IsSuccess());
+    CHECK(nested.transactionId == batch.transactionId);
+    CommandHeader nestedDrag = fixture.Header();
+    nestedDrag.transactionId = nested.transactionId;
+    REQUIRE(fixture.commands.UpdateInteractive(nestedDrag, FloatValue(fixture.allocator, 50.0f))
+                .IsSuccess());
+    REQUIRE(fixture.commands.CancelInteractive(nestedDrag).IsSuccess());
+    CHECK(Intensity(fixture, probe) == initial);
+    CHECK(fixture.Count(probe) == 2);
+    CHECK(history.IsOpen());
+    REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
+    CHECK(history.UndoCount() == 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.Count(probe) == 0);
+    REQUIRE(history.Redo());
+
+    // 끝나지 않은 끌기는 명령 객체 소멸 때 시작 값으로 돌아가고 범위가 닫힌다.
+    {
+        EditCommands local(fixture.allocator, fixture.documents);
+        auto left = local.BeginInteractive(fixture.Header(), targets, path.View());
+        REQUIRE(left.IsSuccess());
+        CommandHeader leftDrag = fixture.Header();
+        leftDrag.transactionId = left.transactionId;
+        REQUIRE(
+            local.UpdateInteractive(leftDrag, FloatValue(fixture.allocator, 70.0f)).IsSuccess());
+    }
+
+    CHECK(Intensity(fixture, probe) == initial);
+    CHECK(!history.IsOpen());
+    CHECK(history.UndoCount() == 1);
 }
 
 } // namespace edit_command_tests_file

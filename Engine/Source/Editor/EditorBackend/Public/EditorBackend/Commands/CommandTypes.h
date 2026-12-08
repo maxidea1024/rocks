@@ -35,6 +35,12 @@ enum class CommandIssue : uint8 {
     ReadOnly,
     NotPermitted,
     TransactionMismatch,
+    // Registry가 종료 중이다(코어 편집 진입 ShuttingDown).
+    ShuttingDown,
+    // Undo·Redo: 그 방향으로 적용할 Transaction이 없다.
+    NoHistory,
+    // Undo·Redo: undo 장벽에 막혔다(TransactionHistory::CanUndo의 Unsupported).
+    UndoBarrier,
     // 대상.
     NoTargets,
     StaleTarget,

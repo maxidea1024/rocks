@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
@@ -25,6 +26,8 @@ namespace rocks::editor {
 class ROCKS_EDITORBACKEND_API EditCommands {
 public:
     EditCommands(Allocator& allocator, EditDocuments& documents) noexcept;
+    // 끝나지 않은 끌기는 시작 값으로 되돌리고 범위를 닫는다(Warning).
+    ~EditCommands();
 
     EditCommands(const EditCommands&) = delete;
     EditCommands& operator=(const EditCommands&) = delete;
@@ -59,13 +62,45 @@ public:
     // 기록이 남지 않는다. 선택 거부(Busy 등)는 Rejected다.
     CommandResult Select(const CommandHeader& header, const SelectionEdit& edit) noexcept;
 
+    // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
+    // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
+    // Registry의 다른 명령은 Busy다(끌기 자신의 Update·Commit·Cancel은 빠진다). 값은 보지 않고
+    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다.
+    CommandResult BeginInteractive(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                   PropertyPath path) noexcept;
+
+    // 끌기 중의 값을 쓴다(kind Interactive — 기록은 Commit 때 하나). 값마다 형식·범위를 다시 본다
+    // (사용자 출처는 자른다). 거부된 갱신은 Rejected이고 끌기는 계속된다. revision은 검사하지
+    // 않는다.
+    CommandResult UpdateInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
+
+    // 마지막 값을 쓰고 끝낸다(undo 하나). 거부된 값은 Rejected이고 끌기는 계속된다.
+    CommandResult CommitInteractive(const CommandHeader& header, const FieldValue& value) noexcept;
+
+    // 시작 값으로 되돌리고 끝낸다(기록 없음 — 범위는 End로 닫는다. 묶음의 앞선 명령은 남는다).
+    CommandResult CancelInteractive(const CommandHeader& header) noexcept;
+
 private:
+    // 진행 중인 끌기다(정의는 EditCommands.cpp).
+    struct Drag;
+
     // 18.6절 1–4단계다. 통과하면 document에 문서를 둔다. mutates면 읽기 전용 문서를 거부한다.
+    // allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신).
     bool CheckDocument(const CommandHeader& header, bool mutates, EditDocument*& document,
-                       CommandResult& result) const noexcept;
+                       CommandResult& result, bool allowInteractive = false) const noexcept;
+
+    // header의 문서·끌기 번호에 맞는 끌기다(없으면 TransactionMismatch로 거부하고 null).
+    Drag* FindDrag(const CommandHeader& header, CommandResult& result) const noexcept;
+
+    // Update·Commit의 값 갱신이다.
+    CommandResult StepInteractive(const CommandHeader& header, const FieldValue& value,
+                                  bool commit) noexcept;
+
+    void RemoveDrag(const Drag* drag) noexcept;
 
     Allocator& allocator_;
     EditDocuments& documents_;
+    Array<UniquePtr<Drag>> drags_;
 };
 
 } // namespace rocks::editor
